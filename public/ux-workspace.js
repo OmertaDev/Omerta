@@ -94,7 +94,7 @@
       try {
         const reply = await write('/v1/ux/workspace', { revision, changes });
         if (requested !== account || requestedEpoch !== epoch) return;
-        if (reply.code === 409) {
+        if (reply.code === 409 && reply.body?.error === 'workspace_conflict' && reply.body?.values && typeof reply.body.values === 'object') {
           // Namespace-level conflict requires a choice. Never silently overwrite another device.
           state = 'conflict'; pending = { remote: reply.body }; emit(); return;
         }
@@ -115,7 +115,7 @@
     }
     function resolveConflict(useLocal) {
       const remote = pending?.remote;
-      if (!remote || !remote.values) { hydrated = false; pending = null; return hydrate(); }
+      if (!remote || !remote.values) { state = 'local'; hydrated = false; pending = null; emit(); return hydrate(); }
       revision = Number(remote.revision || 0);
       if (useLocal) values = { ...remote.values, ...dirty };
       else { values = { ...remote.values }; dirty = {}; changesLog = []; }

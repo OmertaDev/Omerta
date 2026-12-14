@@ -2,6 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import { upgradeBoard } from './deed-upgrades.ts';
 import crypto from 'node:crypto';
 import { GameError, cleanText, ledger } from './game.ts';
+import { isBleedingOut } from './social/shared.ts';
 import { vaultHistoryFor, vaultLiveBalances, deedTargetRows, deliveryKeeperReady } from './stockdeliver.ts';
 import { paintedDeedSvg } from './nft-art.ts';
 import { DEED_ALLOCATION, buildingForDeed, reserveDeedBuilding, deedBuildingById } from './deedbuildings.ts';
@@ -37,10 +38,15 @@ async function loadDeed(client: PoolClientLike, accountId: DomainValue) {
   return (await client.query('SELECT * FROM street_deeds WHERE account_id=$1', [accountId])).rows[0] || null;
 }
 
-async function deedHistory(client: PoolClientLike, accountId: DomainValue) {
-  return (await client.query(
-    'SELECT kind, detail, at FROM street_deed_history WHERE account_id=$1 ORDER BY at DESC LIMIT $2',
-    [accountId, DEEDS.HISTORY_MAX])).rows.map((r: DomainValue) => ({ kind: r.kind, detail: r.detail || '', at: r.at }));
+async function deedHistoryAndRenown(client: PoolClientLike, accountId: DomainValue) {
+  const all = (await client.query(
+    'SELECT kind, detail, at FROM street_deed_history WHERE account_id=$1 ORDER BY at DESC',
+    [accountId],
+  )).rows;
+  return {
+    renown: deedRenown(all),
+    history: all.slice(0, DEEDS.HISTORY_MAX).map((r: DomainValue) => ({ kind: r.kind, detail: r.detail || '', at: r.at })),
+  };
 }
 
 export async function recordDeedEvent(client: PoolClientLike, accountId: DomainValue, kind: DomainValue, detail = '') {
@@ -96,6 +102,18 @@ export async function claimDeed(ch: CharacterRecord, body: DomainValue, client: 
   }
   await client.query('UPDATE street_deed_supply SET issued=$1 WHERE id=1', [supply.issued + 1]);
   await consumeDiscoveredDeedClaim(client, ch, name, eligibility);
+  const openBuyerOffers = (await client.query(
+    "SELECT id, amount FROM street_deed_offers WHERE buyer_character=$1 AND status='open' FOR UPDATE",
+    [ch.id],
+  )).rows;
+  for (const o of openBuyerOffers) {
+    const refundAmt = Number(o.amount || 0);
+    await client.query("UPDATE street_deed_offers SET status='cancelled' WHERE id=$1", [o.id]);
+    if (refundAmt > 0) {
+      ch.cash = Number(ch.cash) + refundAmt;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: refundAmt, reason: 'deed:offer:refund' });
+    }
+  }
   await recordDeedEvent(client, ch.account_id, 'claim', `claimed by ${ch.name}`);
   if (h?.track) await h.track(client, ch.account_id, 'deed_claim', { district });
   return { ok: true, name, district, districtName: districtName(district), building, issuanceKind: building.issuanceKind };
@@ -106,8 +124,7 @@ export async function deedBoard(ch: CharacterRecord, client: PoolClientLike, h: 
   const supply = await deedSupply(client);
   const discovery = await discoveryAvailability(ch, client);
   const acct = (await client.query('SELECT minted, wallet_address FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0] || {};
-  const history = deed ? await deedHistory(client, ch.account_id) : [];
-  const renown = deedRenown(history);
+  const { history, renown } = deed ? await deedHistoryAndRenown(client, ch.account_id) : { history: [], renown: 0 };
   const counts = new Map<DomainValue, DomainValue>();
   for (const r of (await client.query('SELECT district FROM street_deeds')).rows)
     counts.set(r.district, (counts.get(r.district) || 0) + 1);
@@ -141,7 +158,7 @@ export async function deedBoard(ch: CharacterRecord, client: PoolClientLike, h: 
   const here = (await client.query(
     `SELECT d.name, d.controller_account, d.control_until, c.id AS char_id, c.name AS steward
        FROM street_deeds d JOIN characters c ON c.account_id = d.account_id AND c.alive
-       WHERE d.district=$1 AND d.account_id <> $2`, [ch.loc, ch.account_id])).rows
+       WHERE d.district=$1 AND d.account_id <> $2 AND d.onchain_token_id IS NULL`, [ch.loc, ch.account_id])).rows
     .map((r: DomainValue) => ({ street: r.name, targetId: r.char_id, steward: r.steward,
       mine: deedController(r, now) === ch.account_id }));
   const corner = {
@@ -178,12 +195,14 @@ export async function deedBoard(ch: CharacterRecord, client: PoolClientLike, h: 
     neighborhood: (deedNeighborhoodOf(r.name, r.district, population) || {}).name || null }));
   const offerRows = (await client.query(
     `SELECT o.id, o.buyer_character, o.buyer_account, o.buyer_name, o.street_name_lc,
-            o.district, o.amount, o.expires_at, d.name AS street_name
+            o.district, o.amount, o.expires_at, d.name AS street_name, d.onchain_token_id
        FROM street_deed_offers o
        JOIN street_deeds d ON d.name_lc = o.street_name_lc
       WHERE o.status='open' AND o.expires_at > now()
+        AND (d.onchain_token_id IS NULL OR o.buyer_character=$1 OR o.buyer_account=$2)
       ORDER BY o.amount DESC, o.created_at ASC
       LIMIT 50`,
+    [ch.id, ch.account_id],
   )).rows;
   const offers = offerRows.map((o: DomainValue) => ({
     id: o.id,
@@ -193,7 +212,7 @@ export async function deedBoard(ch: CharacterRecord, client: PoolClientLike, h: 
     amount: Number(o.amount),
     buyerId: o.buyer_character,
     buyer: o.buyer_name,
-    incoming: !!(deed && deed.name_lc === o.street_name_lc),
+    incoming: !!(deed && !o.onchain_token_id && deed.name_lc === o.street_name_lc),
     mine: o.buyer_character === ch.id || o.buyer_account === ch.account_id,
     expiresSeconds: Math.max(0, Math.ceil((new Date(o.expires_at).getTime() - now) / 1000)),
   }));
@@ -337,6 +356,8 @@ export async function shakedownCorner(ch: CharacterRecord, targetCharacterId: Do
 // ══════════ Phase 3 — THE SECONDARY MARKET (off-chain core) ══════════
 export async function listDeed(ch: CharacterRecord, price: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse to list a street.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Witness protection bars deed listings.');
   const deed = (await client.query('SELECT * FROM street_deeds WHERE account_id=$1 FOR UPDATE', [ch.account_id])).rows[0];
   if (!deed) throw new GameError('no_deed', "You don't hold a street to sell.");
   if (deed.onchain_token_id) throw new GameError('onchain', "That street is on-chain — trade the NFT on a marketplace, or re-import it first.");
@@ -348,6 +369,7 @@ export async function listDeed(ch: CharacterRecord, price: DomainValue, client: 
   return { ok: true, name: deed.name, price: p };
 }
 export async function unlistDeed(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
   const deed = await loadDeed(client, ch.account_id);
   if (!deed) throw new GameError('no_deed', "You don't hold a street.");
   if (deed.sale_price == null) throw new GameError('not_listed', "It's not for sale.");
@@ -369,6 +391,8 @@ export async function deedVaultLive(street: DomainValue) {
 
 export async function buyDeed(buyer: DomainValue, seller: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(buyer)) throw new GameError('jailed', 'No dealing from lockup.');
+  if (safeHoused(buyer)) throw new GameError('safe', 'Step out of the safehouse to buy a street.');
+  if (witproActive(buyer)) throw new GameError('witpro', 'Witness protection bars deed purchases.');
   if (buyer.account_id === seller.account_id) throw new GameError('own', "That's your own street.");
   if (await loadDeed(client, buyer.account_id)) throw new GameError('have_deed', 'You already hold a street — sell it before buying another.');
   const deed = (await client.query('SELECT * FROM street_deeds WHERE account_id=$1 FOR UPDATE', [seller.account_id])).rows[0];
@@ -382,7 +406,6 @@ export async function buyDeed(buyer: DomainValue, seller: DomainValue, client: P
   seller.cash = Number(seller.cash) + net;
   await h.ledger(client, { characterId: buyer.id, currency: 'cash', amount: -price, reason: 'deed:sale', counterparty: seller.id });
   await h.ledger(client, { characterId: seller.id, currency: 'cash', amount: net, reason: 'deed:sale', counterparty: buyer.id });
-  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]);
   await client.query(`UPDATE city_home_activities SET status='closed',close_reason='ownership_changed',closed_at=now()
     WHERE home_key=$1 AND authority_token=$2 AND status='open'`, [deed.name_lc, deed.home_authority_token]);
   await client.query(
@@ -404,6 +427,7 @@ export async function buyDeed(buyer: DomainValue, seller: DomainValue, client: P
   await recordDeedEvent(client, buyer.account_id, 'sold', `${seller.name} sold the street to ${buyer.name} for $${price.toLocaleString()}`);
   await h.notify(client, seller.id, 'deed_sold', { street: deed.name, to: buyer.name, price });
   await h.track(client, buyer.account_id, 'deed_buy', { street: deed.name, price });
+  if (tax > 0) await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]);
   return { ok: true, street: deed.name, price, net };
 }
 
@@ -513,6 +537,8 @@ export async function acceptDeedOffer(
         [preOffer.buyer_character],
       )).rows[0];
   if (!buyer || !buyer.alive) throw new GameError('gone', 'The bidder is no longer among the living.');
+  if (await isBleedingOut(client, buyer.id))
+    throw new GameError('bleeding', 'That bidder is bleeding out — the deal cannot close right now.');
 
   const deed = (await client.query('SELECT * FROM street_deeds WHERE account_id=$1 FOR UPDATE', [ch.account_id])).rows[0];
   if (!deed || deed.name_lc !== preOffer.street_name_lc)
@@ -543,9 +569,6 @@ export async function acceptDeedOffer(
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: net, reason: 'deed:offer:pay', counterparty: buyer.id });
   if (take > 0) {
     await h.ledger(client, { characterId: null, currency: 'cash', amount: -take, reason: 'deed:offer:take', counterparty: ch.id });
-  }
-  if (tax > 0) {
-    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]);
   }
 
   await client.query(
@@ -581,6 +604,9 @@ export async function acceptDeedOffer(
 
   await h.notify(client, buyer.id, 'deed_sold', { street: deed.name, from: ch.name, to: buyer.name, price });
   await h.track(client, buyer.account_id, 'deed_buy', { street: deed.name, price });
+  if (tax > 0) {
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]);
+  }
   return { ok: true, op: 'deed_offer_accept', id: offer.id, street: deed.name, buyer: buyer.name, price, net };
 }
 
@@ -630,11 +656,12 @@ export async function sweepExpiredDeedOffers(pool: DbPool) {
 export async function deedByToken(pool: DbPool, tokenId: DomainValue) {
   const d = (await pool.query('SELECT account_id, name, district, building_id FROM street_deeds WHERE onchain_token_id=$1', [String(tokenId)])).rows[0];
   if (!d) return null;
-  const hist = (await pool.query('SELECT kind, detail, at FROM street_deed_history WHERE account_id=$1 ORDER BY at DESC LIMIT $2', [d.account_id, DEEDS.HISTORY_MAX])).rows;
+  const allHist = (await pool.query('SELECT kind, detail, at FROM street_deed_history WHERE account_id=$1 ORDER BY at DESC', [d.account_id])).rows;
+  const renown = deedRenown(allHist);
   return { name: d.name, district: d.district, districtName: districtName(d.district),
     building: buildingForDeed(d),
-    renown: deedRenown(hist), rank: deedRankOf(deedRenown(hist)).name,
-    history: hist.map((r: DomainValue) => ({ kind: r.kind, detail: r.detail || '', at: r.at })) };
+    renown, rank: deedRankOf(renown).name,
+    history: allHist.slice(0, DEEDS.HISTORY_MAX).map((r: DomainValue) => ({ kind: r.kind, detail: r.detail || '', at: r.at })) };
 }
 
 const esc = (s: DomainValue) => String(s == null ? '' : s).replace(/[<>&"']/g, (c: DomainValue) =>

@@ -1260,15 +1260,6 @@
         next = [tabId, ...pins.slice(0, 3)];
       }
       safeSet(STORAGE_PINS, JSON.stringify(next));
-      try {
-        const me = (getState() || {}).me;
-        const acct = me ? String(me.accountId || me.id || me.name || '') : '';
-        if (acct) {
-          const navKey = 'omerta_ux_navigation:' + acct;
-          const cur = JSON.parse(safeGet(navKey) || '{}') || {};
-          safeSet(navKey, JSON.stringify({ ...cur, favorites: next.slice(0, 3) }));
-        }
-      } catch {}
       retroSfx('click');
       render();
     }

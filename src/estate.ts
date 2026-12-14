@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts';
 // THE ESTATE ("the compound") — the deep PERSONAL $OMR sink + a "home" surface that displays your
 import { GameError, cleanText, bus } from './game.ts';
-import { ESTATE, AUCTION, MADE, isMade, estateTierOf, estateFeatureOf, estateStaffOf, carVal, hitmanRankOf, sealOf, collectorRankOf, collectionSetsOf, jailed, art } from './rules.ts';
+import { ESTATE, AUCTION, MADE, isMade, estateTierOf, estateFeatureOf, estateStaffOf, carVal, hitmanRankOf, sealOf, collectorRankOf, collectionSetsOf, jailed, hospitalized, safeHoused, witproActive, art } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 
 const featureSet = (features: DomainValue) => new Set(String(features || '').split(',').filter(Boolean));
@@ -148,6 +148,7 @@ export async function upgradeEstate(ch: CharacterRecord, client: PoolClientLike,
   await bumpPrestige(client, ch.account_id, next.omr); // THE COLLECTOR legend
   const spent = Number(cur.spent_omr || 0) + next.omr;
   await upsertEstate(client, ch.account_id, { tier: next.tier, spent_omr: spent });
+  if (h.owned) h.owned.estate = { name: cur.name || null, tier: next.tier, spent_omr: spent };
   await h.track(client, ch.account_id, 'estate_tier', { tier: next.tier, omr: next.omr });
   return { ok: true, tier: next.tier, name: next.name, spent, omr: next.omr,
     nextTier: estateTierOf(next.tier + 1) ? { name: estateTierOf(next.tier + 1).name, omr: estateTierOf(next.tier + 1).omr } : null };
@@ -163,9 +164,11 @@ export async function unlockFeature(ch: CharacterRecord, featureId: DomainValue,
   await spendOmr(client, h, f.omr, 'estate:feature');
   await bumpPrestige(client, ch.account_id, f.omr);
   set.add(f.id);
-  await upsertEstate(client, ch.account_id, { features: [...set].join(','), spent_omr: Number(cur.spent_omr || 0) + f.omr });
+  const spent = Number(cur.spent_omr || 0) + f.omr;
+  await upsertEstate(client, ch.account_id, { features: [...set].join(','), spent_omr: spent });
+  if (h.owned) h.owned.estate = { name: cur.name || null, tier: Number(cur.tier || 0), spent_omr: spent };
   await h.track(client, ch.account_id, 'estate_feature', { feature: f.id, omr: f.omr });
-  return { ok: true, feature: f.id, name: f.name, omr: f.omr, spent: Number(cur.spent_omr || 0) + f.omr };
+  return { ok: true, feature: f.id, name: f.name, omr: f.omr, spent };
 }
 
 export async function nameEstate(ch: CharacterRecord, name: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -173,10 +176,13 @@ export async function nameEstate(ch: CharacterRecord, name: DomainValue, client:
   if (Number(cur.tier || 0) < 1) throw new GameError('no_estate', "Buy a place before you name it.");
   const n = cleanText(name).replace(/\s+/g, ' ').trim().slice(0, 32); // strip HTML-injection chars (stored-XSS fix, R6)
   if (n.length < 2) throw new GameError('name', 'Give the place a name (2–32 characters, no < > " markup).');
+  if (n === (cur.name || null)) throw new GameError('same', 'The estate already carries that name.');
   await spendOmr(client, h, ESTATE.NAME_OMR, 'estate:name');
   await bumpPrestige(client, ch.account_id, ESTATE.NAME_OMR);
-  await upsertEstate(client, ch.account_id, { name: n, spent_omr: Number(cur.spent_omr || 0) + ESTATE.NAME_OMR });
-  return { ok: true, estate: 'named', name: n, omr: ESTATE.NAME_OMR, spent: Number(cur.spent_omr || 0) + ESTATE.NAME_OMR };
+  const spent = Number(cur.spent_omr || 0) + ESTATE.NAME_OMR;
+  await upsertEstate(client, ch.account_id, { name: n, spent_omr: spent });
+  if (h.owned) h.owned.estate = { name: n, tier: Number(cur.tier || 0), spent_omr: spent };
+  return { ok: true, estate: 'named', name: n, omr: ESTATE.NAME_OMR, spent };
 }
 
 // ── STEP TWO: THE STAFF (the recurring $OMR payroll) + THE GALA (design §A) ──
@@ -248,6 +254,10 @@ export async function payStaffWages(ch: CharacterRecord, client: PoolClientLike,
 }
 
 export async function throwGala(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No hosting galas from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No hosting galas from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', "Can't throw a gala while you're to ground.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No throwing galas under witness protection.');
   const cur = await loadEstate(client, ch.account_id);
   const r = await resolveWalk(client, ch.account_id, cur, await staffRows(client, ch.account_id));
   const tier = Number(r.estate.tier || 0);
@@ -275,6 +285,9 @@ export async function attendGala(ch: CharacterRecord, hostCharacterId: DomainVal
   if (hostCharacterId === ch.id) throw new GameError('self', "You can't be a guest at your own party.");
   if (jailed(ch))
     throw new GameError('jailed', 'No parties from a cell.'); // (red-team LOW) the design's 'not in lockup' gate
+  if (hospitalized(ch)) throw new GameError('hosp', 'No parties from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', "Can't attend a gala while you're to ground.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No galas under witness protection.');
   const host = (await client.query('SELECT id, name, account_id, alive FROM characters WHERE id=$1', [hostCharacterId])).rows[0];
   if (!host || !host.alive) throw new GameError('gone', 'That host is gone.');
   const e = await loadEstate(client, host.account_id);
@@ -289,7 +302,14 @@ export async function attendGala(ch: CharacterRecord, hostCharacterId: DomainVal
   }
   const n = Number((await client.query('SELECT COUNT(*) n FROM gala_guests WHERE host_account=$1 AND gala_key=$2',
     [host.account_id, e.gala_until])).rows[0].n);
-  await client.query('UPDATE estates SET gala_best=$2 WHERE account_id=$1 AND gala_best < $2', [host.account_id, n]);
+  const humanGuests = Number((await client.query(
+    `SELECT COUNT(*) n FROM gala_guests g
+       LEFT JOIN account_persistent ap ON ap.account_id = g.guest_account
+      WHERE g.host_account=$1 AND g.gala_key=$2 AND NOT COALESCE(ap.agent_flag, false)`,
+    [host.account_id, e.gala_until])).rows[0].n);
+  if (humanGuests > 0) {
+    await client.query('UPDATE estates SET gala_best=$2 WHERE account_id=$1 AND gala_best < $2', [host.account_id, humanGuests]);
+  }
   await h.notify(client, host.id, 'gala_guest', { guest: ch.name, guests: n });
   await h.track(client, ch.account_id, 'estate_gala_attend', { host: host.name });
   return { ok: true, host: host.name, estate: e.name || null, guests: n };

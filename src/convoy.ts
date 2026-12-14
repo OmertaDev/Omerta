@@ -52,6 +52,8 @@ const arrived = (c: DomainValue) => c.status === 'transit' && c.arrives_at && ne
 // OPEN + first load — at your current district, goods straight from the trunk (or Wave 7 bulk Kitchen stash).
 export async function openConvoy(ch: CharacterRecord, to: DomainValue, goodId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainRow = {}) {
   if (jailed(ch)) throw new GameError('jailed', 'No shipping from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "No running freight while you're to ground — come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No running freight under witness protection.');
   if (!DISTRICTS.find((d: DomainValue) => d.id === to)) throw new GameError('bad_district', 'No such destination.');
   if (to === ch.loc) throw new GameError('same', "It's already here.");
   if (await myActive(client, ch.id)) throw new GameError('busy', 'One shipment on the road at a time.');
@@ -95,6 +97,8 @@ async function loadConvoyRow(ch: CharacterRecord, convoy: DomainValue, goodId: D
 
 export async function loadConvoy(ch: CharacterRecord, goodId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No shipping from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "No loading freight while you're to ground — come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No loading freight under witness protection.');
   const convoy = await myActive(client, ch.id);
   if (!convoy || convoy.status !== 'loading') throw new GameError('no_convoy', 'No shipment loading.');
   const contract = (await client.query('SELECT * FROM convoy_contracts WHERE convoy_id=$1 FOR UPDATE', [convoy.id])).rows[0];
@@ -124,6 +128,8 @@ export async function loadConvoy(ch: CharacterRecord, goodId: DomainValue, qty: 
 // LOST value back at collect, capped at whatever the pool holds. Insurance is never public.
 export async function departConvoy(ch: CharacterRecord, guardTier: DomainValue, insure: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainRow = {}) {
   if (jailed(ch)) throw new GameError('jailed', 'No shipping from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "No dispatching freight while you're to ground — come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No dispatching freight under witness protection.');
   const convoy = await myActive(client, ch.id);
   if (!convoy || convoy.status !== 'loading') throw new GameError('no_convoy', 'No shipment loading.');
   const tier = guardTierOf(guardTier || 'none');
@@ -173,7 +179,7 @@ export async function departConvoy(ch: CharacterRecord, guardTier: DomainValue, 
   let leadCarDefAdd = 0;
   if (opts?.leadCarId) {
     leadCar = (h.owned.cars || []).find((c: DomainValue) => String(c.id) === String(opts.leadCarId));
-    if (!leadCar || leadCar.listed || leadCar.pledged || leadCar.minted_onchain || Number(leadCar.dmg || 0) >= 80) {
+    if (!leadCar || leadCar.listed || leadCar.pledged || leadCar.minted_onchain || leadCar.race_limit != null || leadCar.pink_slip || Number(leadCar.dmg || 0) >= 80) {
       throw new GameError('no_car', 'Choose a clean, unencumbered garage car (< 80% damage) as your convoy lead escort.');
     }
     const tune = Math.max(0, Math.min(5, Number(leadCar.tune || 0)));
@@ -249,6 +255,9 @@ export async function departConvoy(ch: CharacterRecord, guardTier: DomainValue, 
 }
 
 export async function cancelConvoy(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No shipping from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "No cancelling freight while you're to ground — come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No cancelling freight under witness protection.');
   const convoy = await myActive(client, ch.id);
   if (!convoy || convoy.status !== 'loading') throw new GameError('no_convoy', 'No shipment loading.');
   if (ch.loc !== convoy.origin) {
@@ -356,7 +365,7 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
   if (arrived(c)) throw new GameError('arrived', 'It already reached the docks.');
   if (c.owner_character === ch.id) throw new GameError('own', "It's your own truck.");
   if (c.owner_gang && h.owned.gangId === c.owner_gang) throw new GameError('family', "That's the family's freight. Omertà.");
-  const preContract = (await client.query('SELECT escort_id FROM convoy_contracts WHERE convoy_id=$1', [convoyId])).rows[0];
+  const preContract = (await client.query('SELECT cargo_kind, escort_id FROM convoy_contracts WHERE convoy_id=$1', [convoyId])).rows[0];
   if (preContract?.escort_id === ch.id) {
     throw new GameError('escort', "You're riding shotgun on this convoy — you can't ambush your own escort contract.");
   }
@@ -364,6 +373,12 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
   if (prior >= CONVOY.MAX_AMBUSHES) throw new GameError('spent', 'That road has seen enough — the law is thick out there now.');
   const mine = (await client.query('SELECT 1 FROM convoy_ambushes WHERE convoy_id=$1 AND character_id=$2', [convoyId, ch.id])).rows[0];
   if (mine) throw new GameError('once', 'You already made your play on that run.');
+  if (preContract?.cargo_kind !== 'stash') {
+    const cap = trunkCap(h);
+    if (cap - cargoCount(h.owned.cargo) <= 0) {
+      throw new GameError('full', `Your trunk is full (${cargoCount(h.owned.cargo)}/${cap}) — make room before hitting a convoy.`);
+    }
+  }
 
   ch.energy = Number(ch.energy) - CONVOY.AMBUSH_ENERGY;
   ch.ammo = Number(ch.ammo) - CONVOY.AMBUSH_AMMO;
@@ -454,6 +469,7 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
 
 export async function collectConvoy(ch: CharacterRecord, convoyId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No collecting from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'Not in your condition — sign for freight once you leave the ward.');
   if (safeHoused(ch)) throw new GameError('safe', "Nobody signs for freight from a safehouse — come out first.");
   if (witproActive(ch)) throw new GameError('witpro', "Nobody signs for freight from witness protection — come out first.");
   const c = (await client.query('SELECT * FROM convoys WHERE id=$1 FOR UPDATE', [convoyId])).rows[0];
@@ -571,16 +587,17 @@ export async function collectConvoy(ch: CharacterRecord, convoyId: DomainValue, 
     }
     await client.query('UPDATE convoys SET insured_loss=0 WHERE id=$1', [convoyId]);
   }
-  let escortPaid = 0, escortRefunded = 0;
+  let escortPaid = 0, escortRefunded = 0, streetTaxTake = 0;
   if (left === 0) {
     if (contract) {
       const reward = Math.floor(Number(contract.escort_reward || 0));
       await client.query('DELETE FROM convoy_contracts WHERE convoy_id=$1', [convoyId]);
       if (reward > 0) {
-        const escortAlive = contract.escort_id
+        const escortFulfilled = Boolean(contract.escort_id) && (taken > 0 || !c.ambushed);
+        const escortAlive = escortFulfilled
           ? (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [contract.escort_id])).rows[0]
           : null;
-        if (escortAlive && (taken > 0 || !c.ambushed)) {
+        if (escortAlive) {
           const take = Math.ceil(reward * 0.03);
           const net = reward - take;
           const paidEsc = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [escortAlive.id, net]);
@@ -588,15 +605,16 @@ export async function collectConvoy(ch: CharacterRecord, convoyId: DomainValue, 
             await h.ledger(client, { characterId: escortAlive.id, currency: 'cash', amount: net, reason: 'convoy:escort:pay', counterparty: convoyId });
             if (take > 0) {
               await h.ledger(client, { currency: 'cash', amount: -take, reason: 'convoy:escort:take', counterparty: convoyId });
-              await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [take]);
+              streetTaxTake = take;
             }
             await h.notify(client, escortAlive.id, 'convoy_escort_paid', { from: c.origin, to: c.destination, net });
             escortPaid = net;
           } else {
-            ch.cash = Number(ch.cash) + reward;
-            await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'convoy:escort:refund', counterparty: convoyId });
-            escortRefunded = reward;
+            await h.ledger(client, { characterId: null, currency: 'cash', amount: -reward, reason: 'convoy:escort:death', counterparty: convoyId });
           }
+        } else if (escortFulfilled) {
+          // Escort fulfilled the transit and died before collection: never refund the shipper.
+          await h.ledger(client, { characterId: null, currency: 'cash', amount: -reward, reason: 'convoy:escort:death', counterparty: convoyId });
         } else {
           ch.cash = Number(ch.cash) + reward;
           await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'convoy:escort:refund', counterparty: convoyId });
@@ -606,8 +624,11 @@ export async function collectConvoy(ch: CharacterRecord, convoyId: DomainValue, 
     }
     await client.query("UPDATE convoys SET status='done' WHERE id=$1", [convoyId]);
     if (taken > 0) await bumpMastery(client, h, ch, 'commerce', 'convoy');
+    if (taken > 0) await bumpStanding(client, h, ch, 'harbor', 3, { action: 'collect' }); // landed freight seals the relationship
   }
-  if (taken > 0) await bumpStanding(client, h, ch, 'harbor', 3, { action: 'collect' }); // landed freight seals the relationship
+  if (streetTaxTake > 0) {
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [streetTaxTake]);
+  }
   return {
     ok: true,
     ...(isStash ? { cargoKind: 'stash', drug: contract.drug_id } : {}),
@@ -731,9 +752,9 @@ export async function convoyBoard(pool: DomainValue, characterId: DomainValue, a
        FROM convoys c
        JOIN characters ch ON ch.id = c.owner_character
        LEFT JOIN convoy_contracts ct ON ct.convoy_id = c.id
-      WHERE c.status='transit' AND NOT c.is_npc ORDER BY c.arrives_at ASC LIMIT 30`)).rows;
+      WHERE c.status='transit' AND NOT c.is_npc AND c.arrives_at > now() ORDER BY c.arrives_at ASC LIMIT 30`)).rows;
   const npc = (await pool.query(
-    "SELECT * FROM convoys WHERE is_npc AND status='transit' ORDER BY arrives_at ASC LIMIT 30")).rows;
+    "SELECT * FROM convoys WHERE is_npc AND status='transit' AND arrives_at > now() ORDER BY arrives_at ASC LIMIT 30")).rows;
   const cargo = (await pool.query(
     'SELECT convoy_id, good_id, qty FROM convoy_cargo WHERE qty > 0')).rows;
   const actorState = actor || (characterId ? (await pool.query(
@@ -751,6 +772,9 @@ export async function convoyBoard(pool: DomainValue, characterId: DomainValue, a
   const byConvoy: DomainRow = {};
   for (const r of cargo) (byConvoy[r.convoy_id] = byConvoy[r.convoy_id] || []).push(r);
   const mapConvoy = (c: DomainValue, owner: DomainValue) => {
+    const remainingUnits = c.cargo_kind === 'stash'
+      ? Math.floor(Number(c.drug_qty || 0))
+      : (byConvoy[c.id] || []).reduce((s: DomainValue, r: DomainValue) => s + Number(r.qty || 0), 0);
     const estVal = c.cargo_kind === 'stash'
       ? Math.floor((drugOf(c.drug_id)?.base || 120) * (Number(c.drug_quality || 100) / 100) * Number(c.drug_qty || 0))
       : manifestValue(byConvoy[c.id] || [], c.destination);
@@ -761,7 +785,7 @@ export async function convoyBoard(pool: DomainValue, characterId: DomainValue, a
       escortReward: Number(c.escort_reward || 0),
       escortOpen: Number(c.escort_reward || 0) > 0 && !c.escort_id && !arrived(c),
       ambushed: c.ambushed, ambushes: Number(c.ambushes || 0), ambushesLeft: Math.max(0, CONVOY.MAX_AMBUSHES - Number(c.ambushes || 0)),
-      canAmbush: actorCanAmbush && c.owner_character !== characterId && (!c.owner_gang || c.owner_gang !== myGang)
+      canAmbush: actorCanAmbush && remainingUnits > 0 && c.owner_character !== characterId && (!c.owner_gang || c.owner_gang !== myGang)
         && (!c.escort_id || c.escort_id !== characterId)
         && !arrived(c) && Number(c.ambushes || 0) < CONVOY.MAX_AMBUSHES && !tried.has(c.id),
       arrivesSeconds: Math.max(0, Math.ceil((new Date(c.arrives_at).getTime() - Date.now()) / 1000)),

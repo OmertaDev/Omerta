@@ -3067,16 +3067,18 @@
       .map((item) => `${fmt(item.quantity || 0)}× ${txt(item.title || item.itemId || 'material')}`).join(', ');
     if (body?.ok && body.op === 'intel_meet' && body.met) return `you met ${txt(body.met.name || 'them')} — their number and this sighting are in your notebook`;
     if (body?.ok && body.op === 'intel_share' && body.intel) return `you passed on what you know about ${txt(body.intel.name || 'them')} — the original sighting time stays with it`;
-    if (!body?.error && body?.op === 'salvage_car')
-      return `Stripped ${txt(body.carName || 'car')} into workshop salvage: ${(body.materials || []).map((m) => `${m.qty}× ${txt(m.templateId)}`).join(', ') || 'scrap, vehicle parts & wire'}.`;
+    if (!body?.error && (body?.op === 'salvage_car' || body?.kind === 'salvage_car')) {
+      const mats = Array.isArray(body.outputs) ? body.outputs : Array.isArray(body.materials) ? body.materials : [];
+      return `Stripped ${txt(body.carName || 'car')} into workshop salvage: ${mats.map((m) => `${m.quantity ?? m.qty}× ${txt(m.templateId)}`).join(', ') || 'scrap, vehicle parts & wire'}.`;
+    }
     if (!body?.error && body?.op === 'wire_rig')
       return `Wire bypass rig active for 6h (−15% crime heat & +1 signal-lock mistake buffer; ${body.consumed || 2}× mat:wire consumed).`;
     if (!body?.error && body?.op === 'business_produce')
-      return `Front workshop produced ${body.qty || 1}× ${txt(body.output || body.recipe || 'lot')} ($${fmt(body.cost || 0)} input).`;
+      return `Front workshop produced ${body.qty || 1}× ${txt(body.productName || body.product || body.output || body.recipe || 'lot')} ($${fmt(body.cashCost ?? body.cost ?? 0)} input).`;
     if (!body?.error && body?.op === 'b2b_post')
       return `Posted B2B supply order: ${body.qty}× ${txt(body.itemKind)} for $${fmt(body.price)} escrowed.`;
     if (!body?.error && body?.op === 'b2b_fill')
-      return `Filled B2B supply order (${body.qty}× ${txt(body.itemKind)}) — netted $${fmt(body.net)}${body.autoStocked ? ' · auto-stocked buyer front' : ''}.`;
+      return `Filled B2B supply order (${body.qty}× ${txt(goodName(body.goodId || body.itemKind) || body.itemKind || body.goodId)}) — netted $${fmt(body.net)}${body.autoStockedKind || body.autoStocked ? ' · auto-stocked buyer front' : ''}.`;
     if (!body?.error && body?.op === 'b2b_cancel')
       return `Cancelled B2B supply order — $${fmt(body.refunded)} returned from escrow.`;
     if (!body?.error && body?.op === 'business_stock_ally')
@@ -3104,11 +3106,11 @@
     if (!body?.error && body?.op === 'concession_refund')
       return `Reclaimed $${fmt(body.refunded)} from settled/outbid municipal charter bids.`;
     if (!body?.error && body?.op === 'convoy_escort_claimed')
-      return `Signed on as armed escort for ${txt(body.ownerName || 'convoy')} (+${body.defBoost} defense, $${fmt(body.escortReward)} escrowed on arrival).`;
+      return `Signed on as armed escort for ${txt(body.ownerName || 'convoy')} (+${body.defBoost} defense, $${fmt(body.reward ?? body.escortReward ?? 0)} escrowed on arrival).`;
     if (!body?.error && body?.op === 'gear_loadout')
       return `Gear loadout updated (${(body.loadout || []).length}/${body.gearSlots || 3} active slots).`;
     if (!body?.error && body?.op === 'gear_craft_salvage')
-      return `Forged ${txt(body.name || body.gearId)} from workshop salvage ($${fmt(body.cashSpent || 25000)}).`;
+      return `Forged ${txt(body.name || body.gear || body.gearId)} from workshop salvage ($${fmt(body.cost ?? body.cashSpent ?? 15000)}).`;
     if (!body?.error && body?.op === 'garage_armor_kit')
       return `Fitted Chassis Armor Kit — restored from ${body.previousDamage ?? 35}% to ${body.dmg ?? 0}% damage.`;
     if (!body?.error && body?.op === 'skill_tier2_active')
@@ -3122,13 +3124,13 @@
     if (!body?.error && body?.op === 'territory_policy')
       return `District policy updated on ${txt(body.districtName || body.district)} — protection ${(Number(body.protectionBps || 0) / 100).toFixed(1)}% · customs toll ${(Number(body.customsTollBps || 0) / 100).toFixed(1)}%${body.blockadeActive ? ' · port blockade armed' : ''}.`;
     if (!body?.error && body?.op === 'contract_buyout')
-      return `Bought out the ${txt(body.kind)} contract via Vinnie's sit-down ($${fmt(body.totalPaid || body.paid || 0)} — 24h contract immunity).`;
+      return `Bought out the ${txt(body.kind)} contract via Vinnie's sit-down ($${fmt(body.cost ?? body.totalPaid ?? body.paid ?? 0)} — 24h contract immunity).`;
     if (!body?.error && body?.op === 'sabotage_post')
       return `Posted $${fmt(body.reward)} sabotage bounty on ${txt(body.targetKind)} in ${txt(body.districtName || body.district)}.`;
     if (!body?.error && body?.op === 'sabotage_cancel')
       return `Cancelled sabotage bounty ($${fmt(body.refunded || body.reward || 0)} refunded).`;
     if (!body?.error && body?.op === 'megaproject_treasury')
-      return `Committed $${fmt(body.contributed || body.amount || 0)} from the family treasury to ${txt(body.project || 'the Megaproject')}.`;
+      return `Committed $${fmt(body.credited ?? body.contributed ?? body.amount ?? 0)} from the family treasury to ${txt(body.monument || body.project || 'the Megaproject')}.`;
     if (!body?.error && body?.op === 'commission_lobby')
       return `Escrowed $${fmt(body.amount)} Commission lobby pot backing ${txt(body.motionName || body.motionId)}.`;
     if (!body?.error && body?.op === 'deed_offer_post')
@@ -3142,7 +3144,7 @@
     if (!body?.error && body?.op === 'war_book_bet')
       return `Placed $${fmt(body.amount)} War Book wager backing ${txt(body.sideName || body.side)}.`;
     if (!body?.error && body?.op === 'capo_directives')
-      return `Updated Capo standing directives (daily cap $${fmt(body.dailySpendCap || 100000)}).`;
+      return `Updated Capo standing directives (daily cap $${fmt(body.directives?.dailySpendCap ?? body.dailySpendCap ?? 100000)}).`;
     if (!body?.error && body?.op === 'loan_settle_debt')
       return body.cleared
         ? `Squared defaulted marker debt ($${fmt(body.paid)} paid — $${fmt(body.toLender)} to lender, $${fmt(body.vig)} house vig). Garnishment lifted.`
@@ -3212,7 +3214,7 @@
         ? `Approved & executed Consigliere proposal (${txt(body.capability.replaceAll('_', ' '))}).`
         : `Consigliere proposal status: ${txt(body.state)}.`;
     if (!body?.error && body?.duty === 'guard' && body?.soldier)
-      return `${txt(body.name || 'Your soldier')} posted on personal & front guard duty (+front defense, intercepts one lethal shot).`;
+      return `${txt(body.soldier || body.name || 'Your soldier')} posted on personal & front guard duty (+front defense, intercepts one lethal shot).`;
     if (!body?.error && body?.cellblockWorked)
       return `Cellblock angle worked — shaved ${body.shavedSeconds}s off your stretch${body.insideTip ? ` and picked up a 15m tip on ${txt(body.insideTip.districtName)}` : ''}.`;
     if (!body?.error && body?.flashpointClaimed)
@@ -5691,6 +5693,7 @@
       _backfilledNoteIds.clear();
       if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; }
       if (ws) { try { ws.close(); } catch {} ws = null; }
+      $('#ally-bleed-banner')?.remove();
       for (const sel of ['#feed', '#chat-city', '#chat-district', '#chat-crew', '#chat-family', '#sheet-body', '#claim-card', '#resp']) {
         const el = $(sel); if (el) el.innerHTML = '';
       }
@@ -8088,6 +8091,7 @@
     // the Doc's care is PROTECTION, not lockup — you still work jobs; only fighting is off (combat protection rule)
     if (me.hospSeconds > 0) chips.push(['cold', `DOC'S CARE ${mins(me.hospSeconds)}`]);
     if (me.safeSeconds > 0) chips.push(['cold', `SAFEHOUSE ${mins(me.safeSeconds)}`]);
+    if (me.law?.witproSeconds > 0) chips.push(['cold', `WITPRO ${mins(me.law.witproSeconds)}`]);
     if (me.wanted) chips.push(['bad', 'WANTED']);
     if (me.welsher) chips.push(['bad', 'WELSHER']);
     if (me.law?.indicted) chips.push(['bad', 'INDICTED']);
@@ -8106,6 +8110,7 @@
       let readiness = { tone: 'ready', label: 'READY', detail: 'Costs and risk are shown beside each operation.' };
       if (me.jailSeconds > 0) readiness = { tone: 'blocked', label: 'LOCKUP', detail: 'Street moves are blocked. Work the Pen or find a way out.' };
       else if (me.safeSeconds > 0) readiness = { tone: 'caution', label: 'SAFEHOUSE', detail: 'Offense, extraction, and money movement are blocked while you are under.' };
+      else if (me.law?.witproSeconds > 0) readiness = { tone: 'caution', label: 'WITPRO', detail: 'Protective custody — street jobs, travel, healing, and money movement wait until the marshals clear you.' };
       else if (me.law?.indicted) readiness = { tone: 'blocked', label: 'INDICTED', detail: 'The grace clock is running. Resolve the case before it goes to trial.' };
       else if (me.wanted) readiness = { tone: 'blocked', label: 'WANTED', detail: 'Family protection is void and hired guns can move on you.' };
       else if (Number(me.health) < 30) readiness = { tone: 'caution', label: 'LOW HEALTH', detail: 'Heal before a risky fight. Routine jobs remain available.' };
@@ -8407,7 +8412,13 @@
     if (terms) {
       const ci = me.checkin || {}, lines = [];
       const healBtn = $('[data-do="POST /v1/heal"]'), ciBtn = $('[data-do="POST /v1/daily/checkin"], [data-do="POST /v1/checkin"]');
-      if (healBtn) { healBtn.disabled = !me.healCost; healBtn.title = me.healCost ? `the Doc wants $${fmt(me.healCost)}` : 'nothing to patch up'; }
+      if (healBtn) {
+        const healBlocked = Number(me.safeSeconds) > 0 ? `The Doc doesn't visit safehouses — surface first (${minsTxt(me.safeSeconds)} left)`
+          : Number(me.law?.witproSeconds) > 0 ? `Unavailable in witness protection (${minsTxt(me.law.witproSeconds)} left)`
+          : !me.healCost ? 'nothing to patch up' : '';
+        healBtn.disabled = !!healBlocked;
+        healBtn.title = healBlocked || `the Doc wants $${fmt(me.healCost)}`;
+      }
       if (ciBtn) { ciBtn.disabled = !!ci.done; ciBtn.title = ci.done ? 'already checked in today' : (ci.pay ? `day ${ci.streak} pays $${fmt(ci.pay)}` : ''); }
       if (me.healCost) lines.push(`<b>heal</b> — the Doc wants <b class="neon">$${fmt(me.healCost)}</b> to put you back on 100`);
       if (ci.done) lines.push(`<b>checked in</b> — day ${ci.streak}`
@@ -9422,6 +9433,26 @@
   const drugName = (id) => (rules?.drugs || []).find((d) => d.id === id)?.name || id;
   const discName = (id) => (rules?.regimen?.disciplines || []).find((x) => x.id === id)?.name || id;
   const goodName = (id) => (rules?.goods || []).find((g) => g.id === id)?.name || id;
+  const GEAR_NAMES = Object.freeze({
+    brasspin: 'Union Lapel Pin', newscap: 'Newsboy Cap', knuckles: 'Brass Knuckles', dice: 'Weighted Dice',
+    matchbook: "Every Club's Matchbook", gloves: 'Driving Gloves', laces: 'Waxed Laces', pipe: 'Lead Pipe Section',
+    blade: 'Pearl Switchblade', hook: "Dockworker's Hook", cosh: 'Leather Cosh', deck: 'Marked Deck',
+    plimsolls: 'Canvas Plimsolls', hshoe: 'Horseshoe Ring', loupe: "Appraiser's Loupe", sap: 'Blackjack Sap',
+    bookpad: "Bookmaker's Pad", crepesoles: 'Crepe-Soled Oxfords', vest: 'Tailored Kevlar Vest',
+    lockpick: "Locksmith's Roll", barchain: 'Bar-Room Chain', cipher: 'Cipher Wheel', stopwatch: "Pacer's Stopwatch",
+    suit: 'Chalk-Striped Suit', wingtips: 'Wingtip Runners', wraps: "Champion's Wraps", harness: "Docker's Harness",
+    blackbook: 'The Black Book', silks: "Jockey's Silks", maul: 'Foundry Maul', wirekey: 'The Wire Room Key',
+    supercharger: 'Supercharger Kit', wheels: 'Blacked-Out Coupe', ironcorset: 'Iron Corset',
+    forgebench: "Forger's Bench", railpass: 'Every Conductor Owes You', sawed: "Sawed-Off 'Persuader'",
+    shovel: "Gravedigger's Shovel", anvilfists: 'Anvil Fists', switchboard: 'The Switchboard Girls',
+    ironcrown: 'The Iron Crown', cityshadow: "The City's Shadow", confessor: "The Confessor's Seal",
+    ledger: "The Accountant's Ledger", signet: "Don's Signet Ring", midnight: 'The Midnight Special',
+    colossus: 'Colossus Frame', zephyr: 'The Zephyr Engine', apocase: "Apothecary's Case",
+    chemscales: "Chemist's Scales", supledger: "The Supplier's Ledger",
+  });
+  const gearName = (id) => (rules?.gear || []).find((g) => g.id === id)?.name
+    || Object.values(rules?.pathStarterKit || {}).find((g) => g?.id === id)?.name
+    || GEAR_NAMES[id] || id;
   // a LIVE countdown (founder: dynamic cooldown timers) — every `mins(seconds)` render site ticks
   // down in place via the 1s ticker; at zero it reads READY and the ticker re-renders the screen so
   // the control beside it flips with the clock rather than at the next board poll (red-team F6).
@@ -9451,12 +9482,15 @@
   // LIVE button, and the server answered `safe`. The state is charted (the SAFEHOUSE chip counts
   // down) and the refusals read well — what was missing is that twelve take-buttons never asked.
   // ONE rule, twelve readers: a second copy is how they come to disagree.
-  const toGround = () => Number(me?.safeSeconds) > 0;
+  const inWitpro = () => Number(me?.law?.witproSeconds) > 0;
+  const toGround = () => Number(me?.safeSeconds) > 0 || inWitpro();
   // Disable a take-control while you're under, and say WHY on the button itself — the Port-lane
   // precedent: still shown (the figure is the reason to surface), just not pressable. minsTxt, not
   // mins: a title attribute takes plain text, and mins() emits a ticking span.
-  const groundOff = (what) => toGround()
-    ? ` disabled title="${what} waits until you surface — you're to ground for ${minsTxt(me.safeSeconds)}"` : '';
+  const groundOff = (what) => Number(me?.safeSeconds) > 0
+    ? ` disabled title="${what} waits until you surface — you're to ground for ${minsTxt(me.safeSeconds)}"`
+    : inWitpro()
+      ? ` disabled title="${what} waits until witness protection ends (${minsTxt(me.law.witproSeconds)} left)"` : '';
   // empty-state coaching: a friendly "what this is / do this first" card instead of a blank grid
   const coachCard = (title, body) => `<div class="card coach-card"><span class="t" style="color:var(--neon)">${title}</span><div class="d">${body}</div></div>`;
   // THE HERO BAND — a screen's headline stats, big and focal. Each stat: { v (the big value), label, sub?, cls? }.
@@ -9477,9 +9511,13 @@
 
   // ── THE KITCHEN: lab → makings → cook → collect → deal, the crew, heat management ──
   async function renderKitchen() {
-    const t = $('#tab-kitchen');
+    const t = $('#tab-kitchen'), revision = renderKitchen.revision = (renderKitchen.revision || 0) + 1, authSnap = token;
     await refresh();
+    if (!me || token !== authSnap || revision !== renderKitchen.revision) return;
+    const actor = `${me.id}:${me.generation}`;
+    const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderKitchen.revision;
     const prices = (await api('GET', '/v1/market/prices')).body || {};
+    if (!current()) return;
     const ranks = rules?.tradeRanks || [];
     const rankIdx = me.tradeRank ?? 0; // server-computed — the client never re-derives game math
     const rank = ranks[rankIdx] || { name: '?', bonus: 0 };
@@ -9536,16 +9574,24 @@
 
       <h2 style="margin-top:12px">The Corner <span class="d" style="font-size:11px">(demand at ${me.loc})</span></h2>
       ${streetActionClock()}
-      ${(me.stash || []).length ? `<div class="grid">${me.stash.map((s) => `
+      ${(me.stash || []).length ? (() => {
+        const dealBlock = Number(me?.jailSeconds || 0) > 0 ? 'No dealing from a cell.'
+          : Number(me?.hospSeconds || 0) > 0 ? `Under the Doc's care (${minsTxt(me.hospSeconds)} left).`
+          : Number(me?.safeSeconds || 0) > 0 ? `No corner work while you're to ground (${minsTxt(me.safeSeconds)} left).`
+          : Number(me?.law?.witproSeconds || 0) > 0 ? `Unavailable in witness protection (${minsTxt(me.law.witproSeconds)} left).`
+          : '';
+        const dealOff = dealBlock ? ` disabled aria-disabled="true" title="${esc(dealBlock)}"` : streetActionOff();
+        return `<div class="grid">${me.stash.map((s) => `
         <div class="card"><span class="t">${drugName(s.drug)}</span>
           <div class="d">${s.qty} units · quality ${s.quality} · demand here ×${demandHere[s.drug] ?? '?'}</div>
           <input data-deal="${s.drug}" placeholder="qty" size="5">
           <div class="verbrow">
-            <button class="act" style="opacity:.8" data-dealgo="${s.drug}" data-play="careful" title="work your regulars — half the heat, but it takes patience (double nerve)"${streetActionOff()}>quiet</button>
-            <button class="act prime" data-dealgo="${s.drug}" data-play="standard"${streetActionOff()}>deal</button>
-            <button class="act risk" data-dealgo="${s.drug}" data-play="flood" title="move weight — half the nerve, but DOUBLE the heat (and churn burns your name)"${streetActionOff()}>move weight</button>
+            <button class="act" style="opacity:.8" data-dealgo="${s.drug}" data-play="careful" title="${esc(dealBlock || 'work your regulars — half the heat, but it takes patience (double nerve)')}"${dealBlock ? ' disabled aria-disabled="true"' : streetActionOff()}>quiet</button>
+            <button class="act prime" data-dealgo="${s.drug}" data-play="standard"${dealOff}>deal</button>
+            <button class="act risk" data-dealgo="${s.drug}" data-play="flood" title="${esc(dealBlock || 'move weight — half the nerve, but DOUBLE the heat (and churn burns your name)')}"${dealBlock ? ' disabled aria-disabled="true"' : streetActionOff()}>move weight</button>
           </div>
-          <button class="act" data-cut="${s.drug}" title="stretch the line — more units, weaker product">cut it ($${fmt(rules?.kitchen?.cut?.cost || 8000)})</button></div>`).join('')}</div>`
+          <button class="act" data-cut="${s.drug}" title="stretch the line — more units, weaker product">cut it ($${fmt(rules?.kitchen?.cut?.cost || 8000)})</button></div>`).join('')}</div>`;
+      })()
         : '<span class="d" style="color:var(--dim)">the stash is empty — cook something</span>'}
 
       ${sect('kitchen-crew', 'The Crew', 'they move the cheapest lines while you sleep — mind the nut', `<div class="card"><span class="t">${me.crew || 0} hand${(me.crew || 0) === 1 ? '' : 's'}${me.crewCold ? ' — DOWNED TOOLS' : ''}</span>
@@ -9610,10 +9656,14 @@
 
   // ── THE FAMILY: your family's dashboard, or the boards to found/join one ──
   async function renderFamily() {
-    const t = $('#tab-family');
+    const t = $('#tab-family'), revision = renderFamily.revision = (renderFamily.revision || 0) + 1, authSnap = token;
     await refresh();
+    if (!me || token !== authSnap || revision !== renderFamily.revision) return;
+    const actor = `${me.id}:${me.generation}`;
+    const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderFamily.revision;
     if (!me.gang) {
       const gl = (await api('GET', '/v1/gangs')).body?.gangs || [];
+      if (!current()) return;
       t.innerHTML = `
         <h2>The Families</h2>
         ${gl.length ? `<div class="grid">${gl.sort((a, b) => b.standing - a.standing).map((g) => `
@@ -9634,12 +9684,14 @@
     }
     const g = (await api('GET', `/v1/gangs/${me.gang.id}`)).body?.gang;
     const rost = (await api('GET', '/v1/roster')).body || {};
+    if (!current()) return;
     if (!g) { t.innerHTML = '<span class="d">the family is gone.</span>'; retroUX?.family?.(t, 'unavailable'); return; }
     const com = (await api('GET', '/v1/commission')).body || {};
     const tkb = (await api('GET', '/v1/commission/ticker')).body || {};
     const ord = (await api('GET', '/v1/commission/ordinances')).body || {};
     const mySeat = (com.seats || []).find((s) => s.name === g.name);
-    const boss = me.gang.role === 'boss' || me.gang.role === 'underboss';
+    const boss = me.gang.role === 'boss';
+    const canCommand = boss || me.gang.role === 'underboss';
     const distr = (await api('GET', '/v1/districts')).body?.districts || [];
     const dip = (await api('GET', '/v1/diplomacy')).body || {};
     const sov = (await api('GET', '/v1/sov')).body || {};
@@ -9647,6 +9699,7 @@
     // the OTHER families — war, pacts and coalitions all named a target by hand-typed UUID, which is
     // not something a person can do. One list, three pickers.
     const rivals = ((await api('GET', '/v1/gangs')).body?.gangs || []).filter((x) => x.id !== me.gang.id);
+    if (!current()) return;
     const rivalOpts = rivals.length
       ? rivals.map((x) => `<option value="${x.id}">[${esc(x.tag)}] ${esc(x.name)} — ${x.members} made</option>`).join('')
       : '';
@@ -9661,7 +9714,7 @@
       ])}
       ${g.war ? `<div class="card" style="border-color:var(--blood);margin-top:8px"><span class="t" style="color:var(--bad)">AT WAR${g.war.ops?.mode === 'campaign' ? ' · CAMPAIGN WAR' : ''}</span>
         <div class="d">kills us ${g.war.us} — them ${g.war.them}${g.war.ops ? ` · infra pts us ${g.war.ops.infraUs || 0} — them ${g.war.ops.infraThem || 0} (racket raids, torching, sieges &amp; takeovers score campaign points)` : ''}</div>
-        ${boss ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+        ${canCommand ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
           ${g.war.ops?.truceBy && g.war.ops.truceBy !== me.gang.id ? `<button class="act prime" id="war-truce-accept">accept truce (${((g.war.ops.truceBps || 0) / 100).toFixed(0)}% reparations)</button>` : ''}
           <input id="war-truce-bps" type="number" min="0" max="2500" step="100" value="500" style="width:92px" placeholder="rep bps">
           <button class="act" id="war-truce-offer">propose war truce (0–2500 bps)</button>
@@ -9669,8 +9722,8 @@
       <div class="card" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
         <span class="t">Armory &amp; Recruiting</span>
         <span class="d">Armory reserve: <b>${fmt(g.ammoBank || 0)}</b> rounds · Door: <b>${g.openJoin ? (g.probationJoin ? 'open (probationary associates)' : 'open') : 'invite-only'}</b></span>
-        ${(boss || me.gang.role !== 'associate') ? `<span style="display:inline-flex;gap:4px;align-items:center"><input id="fam-ammo-draw" type="number" min="25" max="500" value="100" style="width:76px" placeholder="rounds"><button class="act" id="fam-ammo-go">draw ammo</button></span>` : '<span class="chip">associates promote after 3 tributes/war ops</span>'}
-        ${boss ? `<span style="display:inline-flex;gap:6px;align-items:center"><label class="d" style="font-size:11.5px"><input type="checkbox" id="fam-openjoin"${g.openJoin ? ' checked' : ''}> open join</label><label class="d" style="font-size:11.5px"><input type="checkbox" id="fam-probjoin"${g.probationJoin ? ' checked' : ''}> probation associates</label><button class="act" id="fam-recruiting-save">save door policy</button></span>` : ''}
+        ${(canCommand || me.gang.role !== 'associate') ? `<span style="display:inline-flex;gap:4px;align-items:center"><input id="fam-ammo-draw" type="number" min="25" max="500" value="100" style="width:76px" placeholder="rounds"><button class="act" id="fam-ammo-go">draw ammo</button></span>` : '<span class="chip">associates promote after 3 tributes/war ops</span>'}
+        ${canCommand ? `<span style="display:inline-flex;gap:6px;align-items:center"><label class="d" style="font-size:11.5px"><input type="checkbox" id="fam-openjoin"${g.openJoin ? ' checked' : ''}> open join</label><label class="d" style="font-size:11.5px"><input type="checkbox" id="fam-probjoin"${g.probationJoin ? ' checked' : ''}> probation associates</label><button class="act" id="fam-recruiting-save">save door policy</button></span>` : ''}
       </div>
 
       ${sect('fam-members', `Made Men (${g.members.length})`, 'the roster', `<div class="grid">${g.members.map((m) => `
@@ -9686,7 +9739,7 @@
           <div class="d">${p.holder
             ? `${esc(p.holder.name)}${p.holder.away ? ` — ${p.holder.away}, so this chair is worth nothing right now` : ''}`
             : 'nobody in the chair'}</div>
-          ${boss ? `<div style="margin-top:4px"><select id="rp-${p.id}"><option value="">— put a man in —</option>${g.members.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select>
+          ${canCommand ? `<div style="margin-top:4px"><select id="rp-${p.id}"><option value="">— put a man in —</option>${g.members.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select>
             <button class="act" data-post="${p.id}">post him</button>${p.holder ? ` <button class="act" data-unpost="${p.id}">stand down</button>` : ''}</div>` : ''}
         </div>`).join('')}</div>
       <div class="d" style="color:var(--dim);margin-top:6px">Posts require level ${rost.minLevel}. Once assigned, a member cannot move posts for ${mins(rost.reassignSeconds)}. If your Enforcer is killed, appoint another eligible member.</div>`)}
@@ -9695,22 +9748,22 @@
       ${production && (g.territory || []).length ? `<section class="card" aria-label="Family production summary"><span class="t">Keep the Family supplied</span>
         <div class="d">Active listed income: $${fmt(production.activeIncomePerHr)}/hr. Total upkeep: $${fmt(production.upkeepPerHr)}/hr.</div>
         <div class="d">Pending income: $${fmt(production.pending)}. Upkeep owed: $${fmt(production.upkeepOwed)}. ${production.cold} operation${production.cold===1?'':'s'} stopped.</div>
-        <div class="d">${production.cold ? 'Pay upkeep to restart cold operations. ' : ''}Rates can change with raids and other effects. ${boss ? 'Use the collection and upkeep controls below.' : 'Ask a boss or underboss to collect income and pay upkeep.'}</div></section>` : ''}
+        <div class="d">${production.cold ? 'Pay upkeep to restart cold operations. ' : ''}Rates can change with raids and other effects. ${canCommand ? 'Use the collection and upkeep controls below.' : 'Ask a boss or underboss to collect income and pay upkeep.'}</div></section>` : ''}
       ${g.empire ? `<div class="card" style="border-color:var(--neon)"><span class="t">🏙️ ${g.empire.rank}</span> <span class="d">$${fmt(g.empire.earned)} lifetime territory income — <a href="#" id="terr-lb">the Empire board →</a></span>${g.syndicate ? `<div style="margin-top:4px">🃏 <b>${esc(g.syndicate.name)}</b> <span class="d">— ${g.syndicate.count} ${esc(g.syndicate.kind)} operations. Specialization pays in prestige.</span></div>` : ''}</div>` : ''}
       ${(g.territory || []).length ? `<div class="grid">${g.territory.map((op) => `
         <div class="card"><span class="t">${op.district}: ${esc(op.name || op.tier)}</span>${op.raidRisk ? ' <span class="chip bad">FEDS WATCHING</span>' : ''}${op.fortitude ? ` <span class="chip">🛡️ ${op.fortitude}/${op.fortMax}</span>` : ''}${op.specialist ? ` <span class="chip good">specialist +${op.specFortBonus}🛡️</span>` : ''}${op.ghostSeconds > 0 ? ' <span class="chip">👻 ghosted</span>' : ''}
           <div class="d">$${fmt(op.incomePerHr || 0)}/hr · pending $${fmt(op.pending || 0)} · <span style="color:var(--warn)">the pad $${fmt(op.upkeepPerHr || 0)}/hr</span>${op.upkeepOwed ? `, owed $${fmt(op.upkeepOwed)}` : ''}${op.cold ? ' · COLD (pay the upkeep)' : ''}</div>
           ${op.scrutiny > 0 ? `<div class="d" style="color:var(--dim)">Bureau heat ${op.scrutiny}/${op.raidThreshold} — a crackdown seizes the pending + fines the treasury</div>` : ''}
-          ${(boss || me.gang.role === 'capo') && op.nextTier ? `<button class="act" data-do="POST /v1/territory/${op.district}/upgrade">move up to ${esc(art(op.nextTier.name))} ($${fmt(op.nextTier.cost)} → $${fmt(op.nextTier.incomePerHr)}/hr)</button>` : ((boss || me.gang.role === 'capo') && op.tier ? '<span class="d" style="color:var(--dim)">running at full strength</span>' : '')}
-          ${(boss || me.gang.role === 'capo') && op.fortCost != null ? `<button class="act" data-do="POST /v1/territory/${op.district}/fortify">fortify → lvl ${op.fortitude + 1} ($${fmt(op.fortCost)})</button>` : ''}
-          ${(boss || me.gang.role === 'capo') ? `<div style="margin-top:4px">
-            ${boss ? (op.specialist
+          ${(canCommand || me.gang.role === 'capo') && op.nextTier ? `<button class="act" data-do="POST /v1/territory/${op.district}/upgrade">move up to ${esc(art(op.nextTier.name))} ($${fmt(op.nextTier.cost)} → $${fmt(op.nextTier.incomePerHr)}/hr)</button>` : ((canCommand || me.gang.role === 'capo') && op.tier ? '<span class="d" style="color:var(--dim)">running at full strength</span>' : '')}
+          ${(canCommand || me.gang.role === 'capo') && op.fortCost != null ? `<button class="act" data-do="POST /v1/territory/${op.district}/fortify">fortify → lvl ${op.fortitude + 1} ($${fmt(op.fortCost)})</button>` : ''}
+          ${(canCommand || me.gang.role === 'capo') ? `<div style="margin-top:4px">
+            ${canCommand ? (op.specialist
               ? `<button class="act" data-do="DELETE /v1/territory/${op.district}/specialist">pull specialist</button>`
               : `<select id="spec-${op.district}">${(g.members || []).map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select> <button class="act" data-spec="${op.district}">assign specialist</button>`) : ''}
             <button class="act" data-terrop="${op.district}" ${op.opReady ? '' : 'disabled'}>${op.opId === 'show_of_force' ? 'Show of Force' : op.opId === 'ghost_route' ? 'Ghost the Route' : 'Cook the Books'}${op.opReady ? '' : ` (${Math.ceil((op.opCdSeconds || 0) / 60)}m)`}</button>
           </div>` : ''}</div>`).join('')}</div>`
         : '<span class="d" style="color:var(--dim)">no operations — a boss, underboss or capo can establish one on held turf</span>'}
-      ${(boss || me.gang.role === 'capo') ? `<div style="margin-top:6px">
+      ${(canCommand || me.gang.role === 'capo') ? `<div style="margin-top:6px">
         <button class="act" data-do="POST /v1/territory/collect"${groundOff('The operations\' take')}>collect income → treasury</button>
         <button class="act" data-do="POST /v1/territory/upkeep">pay the upkeep${(() => { const o = (g.territory || []).reduce((a, t2) => a + (Number(t2.upkeepOwed) || 0), 0); return o > 0 ? ` — $${fmt(o)} owed` : ''; })()} (treasury)</button>
         <select id="terr-kind"><option value="numbers">Numbers Game (safe ×1.0)</option><option value="protection">Protection Racket (×1.15)</option><option value="loansharking">Loansharking Book (×1.20)</option><option value="chop_shop">Chop Shop (×1.25)</option><option value="smuggling">Smuggling Ring (×1.35, hot)</option><option value="counterfeiting">Counterfeiting Plant (×1.45, hottest)</option></select>
@@ -9740,7 +9793,7 @@
             : `<span class="chip ${d.watch.open ? 'good' : ''}">watch ${String(d.watch.hour).padStart(2, '0')}:00 UTC +${d.watch.windowH}h</span> ${d.watch.open
               ? "they're at the mattresses right now — plain price"
               : `off-watch: catching them cold costs \u00d7${d.watch.surpriseMult}`}`}</div>` : ''}
-          ${d.holder && d.holder.tag === g.tag && boss ? `<div style="margin-top:4px"><input id="wh-${d.id}" type="number" min="0" max="23" placeholder="hr UTC" size="4" style="width:78px" ${d.contest ? 'disabled' : ''}> <button class="act" data-watch="${d.id}" ${d.contest ? 'disabled' : ''}>set the watch</button>${d.contest ? ' <span class="chip bad">frozen — you are held to the hour you committed to while a contest runs</span>' : ''}</div>
+          ${d.holder && d.holder.tag === g.tag && canCommand ? `<div style="margin-top:4px"><input id="wh-${d.id}" type="number" min="0" max="23" placeholder="hr UTC" size="4" style="width:78px" ${d.contest ? 'disabled' : ''}> <button class="act" data-watch="${d.id}" ${d.contest ? 'disabled' : ''}>set the watch</button>${d.contest ? ' <span class="chip bad">frozen — you are held to the hour you committed to while a contest runs</span>' : ''}</div>
             <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><input id="pol-prot-${d.id}" type="number" min="0" max="1000" step="50" placeholder="pad bps (0-1000)" style="width:112px">${d.id === 'docks' ? `<input id="pol-toll-${d.id}" type="number" min="200" max="900" step="50" placeholder="port toll bps" style="width:105px"><label class="d"><input type="checkbox" id="pol-blk-${d.id}"> blockade ($50k)</label>` : ''}<button class="act" data-policydist="${d.id}">set district policy</button></div>` : ''}
           ${(d.neighbours || []).length ? `<div class="d" style="font-size:11.5px;color:var(--dim)">borders ${(d.neighbours || []).map((n) => {
             const nb = distr.find((x) => x.id === n);
@@ -9749,30 +9802,30 @@
             return `<span class="chip"${theirs ? ' style="color:var(--bad)"' : mine ? ' style="color:var(--good,#6a9)"' : ''}>${esc(n)}${theirs ? ' ✦' : mine ? ' ✓' : ''}</span>`;
           }).join(' ')}${d.holder ? ' — <b>✦</b> the holder\'s own ground makes it dearer; <b>✓</b> yours makes it cheaper' : ''}</div>` : ''}
           ${d.contest ? `<div class="d"><span class="chip bad">CONTESTED</span> ${d.contest.families} ${d.contest.families === 1 ? 'family has' : 'families have'} staked — closes in ${mins(d.contest.resolvesSeconds)}. Nobody sees another number until it does.</div>` : ''}
-          ${boss && d.id === me.loc && d.holder && d.holder.tag !== g.tag
+          ${canCommand && d.id === me.loc && d.holder && d.holder.tag !== g.tag
             ? `<div style="margin-top:4px"><span class="d" style="color:var(--dim)">a sealed stake starts at $${fmt(d.claimFloor)} — highest takes it, the holder wins ties, a loser forfeits half</span><br><input id="cl-${d.id}" type="number" placeholder="${d.claimFloor}" style="width:130px"> <button class="act risk" data-claim="${d.id}">stake a claim</button></div>`
-            : (boss && d.holder && d.holder.tag === g.tag && d.contest
+            : (canCommand && d.holder && d.holder.tag === g.tag && d.contest
               ? `<div style="margin-top:4px"><span class="d" style="color:var(--bad)">somebody is coming for this. Answer it or lose it.</span><br><input id="cl-${d.id}" type="number" placeholder="${d.claimFloor}" style="width:130px"> <button class="act risk" data-claim="${d.id}">defend it</button></div>`
               : '')}
-          ${boss && d.contest && d.holder && d.holder.tag !== g.tag
+          ${canCommand && d.contest && d.holder && d.holder.tag !== g.tag
             ? `<div style="margin-top:4px"><input id="coalc-${d.id}" type="number" min="10000" placeholder="ally pool $" style="width:110px"> <button class="act" data-coalcontrib="${d.id}">pool coalition stake</button></div>` : ''}
-          ${boss && d.id === me.loc && !d.holder ? `<button class="act" data-do="POST /v1/districts/${d.id}/seize" style="${d.occupiedBy ? 'border-color:var(--blood)' : ''}">${d.occupiedBy ? 'liberate' : 'claim'} (stand here)</button>` : (boss && d.id !== me.loc && (!d.holder || d.holder.tag !== g.tag) ? '<span class="d" style="color:var(--dim)">travel here to take it</span>' : '')}</div>`).join('')}</div>
-      ${boss ? `<div style="margin-top:8px">${rivalOpts ? `<select id="war-gang">${rivalOpts}</select> <select id="war-mode" aria-label="War mode"><option value="campaign">Campaign War (kills + raids + sieges)</option><option value="skirmish">Blood Skirmish (kills only)</option></select> <button class="act risk" id="war-go">declare war</button> <span class="d" style="color:var(--dim)">the war chest scales with their treasury — you ante a cut of the spoils</span>` : '<span class="d" style="color:var(--dim)">no rival family to fight yet</span>'}</div>` : '<span class="d" style="color:var(--dim)">wars and turf are the boss’s to call</span>'}`, !!g.war)}
+          ${canCommand && d.id === me.loc && !d.holder ? `<button class="act" data-do="POST /v1/districts/${d.id}/seize" style="${d.occupiedBy ? 'border-color:var(--blood)' : ''}">${d.occupiedBy ? 'liberate' : 'claim'} (stand here)</button>` : (canCommand && d.id !== me.loc && (!d.holder || d.holder.tag !== g.tag) ? '<span class="d" style="color:var(--dim)">travel here to take it</span>' : '')}</div>`).join('')}</div>
+      ${canCommand ? `<div style="margin-top:8px">${rivalOpts ? `<select id="war-gang">${rivalOpts}</select> <select id="war-mode" aria-label="War mode"><option value="campaign">Campaign War (kills + raids + sieges)</option><option value="skirmish">Blood Skirmish (kills only)</option></select> <button class="act risk" id="war-go">declare war</button> <span class="d" style="color:var(--dim)">the war chest scales with their treasury — you ante a cut of the spoils</span>` : '<span class="d" style="color:var(--dim)">no rival family to fight yet</span>'}</div>` : '<span class="d" style="color:var(--dim)">wars and turf are the boss’s to call</span>'}`, !!g.war)}
 
       ${sect('fam-diplomacy', 'Diplomacy', 'sworn PACTS block war between families; a COALITION of the small ganging up on a DOMINANT family fights it at a discount', `
       ${dip.oathbreaker ? `<div class="card" style="border-color:var(--blood)"><span class="t" style="color:var(--bad)">OATHBREAKER</span> <span class="d">you broke a sworn treaty — marked for ${mins(dip.oathbreaker.seconds)}</span></div>` : ''}
       ${(dip.dominant || []).length ? `<div class="d" style="color:var(--dim);font-size:12px">dominant families (fair game for a coalition): ${dip.dominant.map((x) => `[${esc(x.tag)}] ${esc(x.name)}`).join(', ')}</div>` : ''}
       <div class="grid" style="margin-top:4px">${(dip.relations || []).map((r) => `
         <div class="card"><span class="t">${esc(r.with)}</span> <span class="chip ${r.active ? 'good' : ''}">${r.active ? `pact — ${mins(r.seconds || 0)}` : r.pending ? (r.mine ? 'offered — awaiting them' : 'they offered you a pact') : 'lapsed'}</span>
-          ${boss && r.pending && !r.mine ? `<button class="act" data-pactaccept="${r.withId}">accept the pact</button>` : ''}
-          ${boss && r.active ? `<button class="act" data-pactbreak="${r.withId}" style="border-color:var(--blood)">break it (oathbreak)</button>` : ''}</div>`).join('')
+          ${canCommand && r.pending && !r.mine ? `<button class="act" data-pactaccept="${r.withId}">accept the pact</button>` : ''}
+          ${canCommand && r.active ? `<button class="act" data-pactbreak="${r.withId}" style="border-color:var(--blood)">break it (oathbreak)</button>` : ''}</div>`).join('')
         || '<span class="d" style="color:var(--dim)">no treaties. A pact is a handshake that stops a war before it starts.</span>'}</div>
       <div class="grid" style="margin-top:4px">${(dip.coalitions || []).map((c) => `
         <div class="card"><span class="t">vs ${esc(c.against)}</span> <span class="chip ${c.armed ? 'good' : ''}">${c.members} famil${c.members === 1 ? 'y' : 'ies'} — ${c.armed ? 'ARMED' : `need ${(dip.levers?.coalitionMin || 2)}`}</span>
           ${c.targetsMe ? '<span class="chip bad">aimed at YOU</span>' : ''}
-          ${boss && !c.mine && !c.targetsMe ? `<button class="act" data-coaljoin="${c.id}">join the coalition</button>` : ''}
-          ${boss && c.mine ? `<button class="act" data-coalleave="${c.id}">walk out</button>` : ''}</div>`).join('')}</div>
-      ${boss ? `<div style="margin-top:6px">
+          ${canCommand && !c.mine && !c.targetsMe ? `<button class="act" data-coaljoin="${c.id}">join the coalition</button>` : ''}
+          ${canCommand && c.mine ? `<button class="act" data-coalleave="${c.id}">walk out</button>` : ''}</div>`).join('')}</div>
+      ${canCommand ? `<div style="margin-top:6px">
         ${rivalOpts ? `<select id="pact-gang">${rivalOpts}</select> <button class="act" id="pact-go">propose a pact</button>
         <div style="margin-top:6px"><select id="coal-gang">${rivalOpts}</select> <button class="act" id="coal-go">form a coalition against them</button></div>`
           : '<span class="d" style="color:var(--dim)">there is nobody else to treat with yet</span>'}</div>`
@@ -9784,15 +9837,15 @@
       <div class="grid" style="margin-top:4px">${(sov.structures || []).filter((s) => s.mine).map((s) => `
         <div class="card"><span class="t">${s.district} — ${esc(s.tierName || 'Outpost')} (t${s.tier})</span> <span class="chip ${s.vulnerable ? 'bad' : 'good'}">${s.vulnerable ? 'VULNERABLE NOW' : `safe — window ${String(s.windowHour).padStart(2, '0')}:00 UTC`}</span>
           <div class="d">garrison bonus +${s.garrisonBonus ?? 0} · income $${fmt(s.incomePerDay || 0)}/day${s.incomeOwed ? ` · tribute due $${fmt(s.incomeOwed)}` : ''}${s.upkeepOwed ? ` · upkeep owed $${fmt(s.upkeepOwed)}` : ''}</div>
-          ${boss ? `${s.nextTier ? `<button class="act" data-sovup="${s.district}">upgrade to ${esc(s.nextTier.name)} ($${fmt(s.nextTier.cost)})</button>` : '<span class="chip good">The Iron Capital — the strongest hold</span>'}
+          ${canCommand ? `${s.nextTier ? `<button class="act" data-sovup="${s.district}">upgrade to ${esc(s.nextTier.name)} ($${fmt(s.nextTier.cost)})</button>` : '<span class="chip good">The Iron Capital — the strongest hold</span>'}
             ${s.upkeepOwed ? `<button class="act" data-sovkeep="${s.district}">pay upkeep ($${fmt(s.upkeepOwed)})</button>` : ''}` : ''}</div>`).join('')
         || '<span class="d" style="color:var(--dim)">no strongholds. Build one on turf you hold to make it costly to take — and to draw tribute.</span>'}</div>
       ${(sov.structures || []).some((s) => s.mine && s.incomeOwed) ? `<button class="act" data-do="POST /v1/sov/collect" style="margin-top:4px"${groundOff('The stronghold tribute')}>collect tribute → treasury</button>` : ''}
       ${(sov.structures || []).some((s) => !s.mine && s.vulnerable) ? `<div class="grid" style="margin-top:4px">${(sov.structures || []).filter((s) => !s.mine && s.vulnerable).map((s) => `
         <div class="card" style="border-color:var(--blood)"><span class="t">${esc(s.district)} — ${s.holderTag ? `[${esc(s.holderTag)}]` : 'a rival'}'s ${esc(s.tierName)} <span class="chip bad">VULNERABLE</span></span>
           <div class="d">stand at ${s.district} and lay siege ($${fmt(s.siegeCost || sov.siegeCost || 50000)}) — a win knocks a tier off</div>
-          ${boss ? `<button class="act" data-sovsiege="${s.district}" style="border-color:var(--blood)">lay siege</button>` : ''}</div>`).join('')}</div>` : ''}
-      ${boss && (g.held || []).length ? `<div style="margin-top:6px">
+          ${canCommand ? `<button class="act" data-sovsiege="${s.district}" style="border-color:var(--blood)">lay siege</button>` : ''}</div>`).join('')}</div>` : ''}
+      ${canCommand && (g.held || []).length ? `<div style="margin-top:6px">
         <select id="sov-dist">${(g.held || []).filter((d) => !(sov.structures || []).some((s) => s.district === d && s.mine)).map((d) => `<option value="${d}">${d}</option>`).join('')}</select>
         <select id="sov-hour">${Array.from({ length: 24 }, (_, i) => `<option value="${i}">${String(i).padStart(2, '0')}:00 UTC window</option>`).join('')}</select>
         <button class="act" id="sov-build">build a stronghold ($${fmt(sov.buildCost || 250000)})</button></div>` : ''}
@@ -9806,7 +9859,7 @@
       <div class="grid" style="margin-top:4px">${(com.seats || []).map((s, i) => `
         <div class="card"><span class="t">#${i + 1} [${esc(s.tag)}] ${esc(s.name)}</span><div class="d">standing ${fmt(s.standing)} · weight ${s.weight}</div></div>`).join('')}</div>
       ${(com.proposals || []).length ? `<div class="d" style="margin-top:4px">motions on the table (ONLY these are votable this week): ${com.proposals.map((p) => `<span class="chip">${esc(p.decree)} — ${p.tag ? '[' + esc(p.tag) + '] ' : ''}${esc(p.family)}</span>`).join(' ')}</div>` : ''}
-      ${boss && mySeat ? `<div style="margin-top:6px">
+      ${canCommand && mySeat ? `<div style="margin-top:6px">
         <select id="com-decree">${(com.book || []).map((d) => `<option value="${d.id}">${d.id} — ${esc(d.name || d.desc || '')}</option>`).join('')}</select>
         <button class="act" id="com-vote">cast the family's vote</button>
         <button class="act" id="com-propose">table a motion ($${fmt(com.proposalDeposit || 100000)} deposit)</button>
@@ -9822,20 +9875,20 @@
           <input id="com-lobby-amt" type="number" min="25000" max="2000000" value="50000" style="width:105px" placeholder="lobby $">
           <button class="act" id="com-lobby-go">escrow lobby pot (treasury)</button>
         </div>
-        ${(com.seats || []).indexOf(mySeat) === 0 ? `<button class="act" data-do="POST /v1/commission/veto">VETO (head of the table)</button>` : ''}
+        ${boss && (com.seats || []).indexOf(mySeat) === 0 ? `<button class="act" data-do="POST /v1/commission/veto">VETO (head of the table)</button>` : ''}
         ${(com.seats || []).indexOf(mySeat) > 0 && com.veto ? `<button class="act" data-do="POST /v1/commission/override">move to OVERRIDE the veto</button>` : ''}</div>
         <div class="d" style="color:var(--dim);font-size:12px">a motion stakes a treasury deposit — it refunds if your decree is enacted, forfeits if the chamber goes another way. The head can VETO; a floor supermajority can OVERRIDE.</div>` : ''}
       <div class="d" style="color:var(--dim);font-size:12px;margin-top:6px">city ordinance (wk ${ord.week ?? '—'}): ${ord.active ? `<b>${esc(ord.active.name)}</b> — ${esc(ord.active.summary)}` : 'no ordinance in force'}${(ord.votes || []).length ? ` · ballot: ${(ord.votes || []).map((v) => `<span class="chip">${v.tag ? '[' + esc(v.tag) + '] ' : ''}${esc(v.family)} → ${esc(v.name)} (w${v.weight})</span>`).join(' ')}` : ''}</div>
       ${(com.record || []).length ? `<div class="d" style="color:var(--dim);font-size:12px;margin-top:6px">the record: ${com.record.map((r) => `<span class="chip">wk${r.week}: ${esc(r.name)}</span>`).join(' ')}</div>` : ''}
       ${(com.statesmenTop || []).length ? `<div class="d" style="color:var(--dim);font-size:12px;margin-top:4px">statesmen: ${com.statesmenTop.map((s) => `<span class="chip">${esc(s.name)} · ${s.rank} (${s.statecraft})</span>`).join(' ')}</div>` : ''}
       ${me.statesman ? `<div class="d" style="color:var(--dim);font-size:12px;margin-top:2px">your political capital: <b>${me.statesman.statecraft}</b> — ${me.statesman.rank}</div>` : ''}`,
-        !!(boss && mySeat))}
+        !!(canCommand && mySeat))}
 
       ${sect('fam-foundation', `The Foundation ${g.foundation ? '· ' + g.foundation : ''}`, 'the family charity — public philanthropy that softens every member\'s RICO odds', `
       <div class="d" style="color:var(--dim);font-size:12.5px">the family charity — public philanthropy that launders the family's reputation: every member's RICO conviction odds ×${g.foundationBustMult ?? 1} AND their investigation meter cools ${g.foundationBleedMult ?? 1}× faster (keeps files thin)${g.foundationTier ? ` (tier ${g.foundationTier})` : ''}. Endowed from the $OMR reserve.</div>
       ${g.nextFoundation ? `<div class="card" style="margin-top:4px"><span class="t">Next: ${esc(g.nextFoundation.name)} — ${g.nextFoundation.omr} $OMR</span>
         <div class="d">${esc(g.nextFoundation.blurb || '')} · softens odds ×${g.nextFoundation.bustMult}</div>
-        ${boss ? `<button class="act" data-do="POST /v1/gangs/foundation">endow ${esc(g.nextFoundation.name)} (${g.nextFoundation.omr} $OMR from reserve)</button>` : '<span class="d" style="color:var(--dim)">the boss/underboss endows the foundation</span>'}</div>`
+        ${canCommand ? `<button class="act" data-do="POST /v1/gangs/foundation">endow ${esc(g.nextFoundation.name)} (${g.nextFoundation.omr} $OMR from reserve)</button>` : '<span class="d" style="color:var(--dim)">the boss/underboss endows the foundation</span>'}</div>`
         : '<span class="d" style="color:var(--dim)">the family is the highest pillar of the community there is.</span>'}
       <div class="d" style="margin-top:4px"><a href="#" id="foundation-lb-link">the philanthropy leaderboard →</a></div>
       <div id="foundation-lb"></div>`)}
@@ -9861,7 +9914,7 @@
         <div style="margin-top:4px"><input id="fam-rename" placeholder="new family name" size="16"> <input id="fam-retag" placeholder="TAG" size="5" maxlength="4"> <button class="act" id="fam-rename-go">rename the family (${rules?.seals?.renameOmr ?? ''} $OMR)</button></div></div>` : ''}`)}
 
       ${sect('fam-bonds', 'Family War Bonds', 'raise war-chest capital from bondholders — automatic revenue-share coupons pay down active bonds from tribute & territory inflows', `
-      ${boss ? `<div class="card"><span class="t">Issue a War Bond</span>
+      ${canCommand ? `<div class="card"><span class="t">Issue a War Bond</span>
         <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
           <input id="wb-prin" type="number" min="25000" max="25000000" value="100000" placeholder="principal $" style="width:115px">
           <input id="wb-yield" type="number" min="1000" max="3500" step="100" value="2000" placeholder="yield bps" style="width:88px">
@@ -9872,7 +9925,7 @@
         <div class="card"><span class="t">$${fmt(bd.principal)} → $${fmt(bd.repayCap)}</span> <span class="chip ${bd.status === 'repaid' ? 'good' : ''}">${esc(bd.status)}</span>
           <div class="d">repaid $${fmt(bd.repaid)} · remaining $${fmt(bd.bondRemaining)} · ${(bd.revShareBps / 100).toFixed(0)}% inflow coupon${bd.holderName ? ` · holder ${esc(bd.holderName)}` : ''}</div>
           ${bd.status === 'open' ? `<button class="act" data-wbbuy="${bd.id}"${groundOff('Subscribing to a war bond')}>subscribe ($${fmt(bd.principal)})</button>`
-            : (boss && bd.status === 'active' ? `<button class="act" data-wbrepay="${bd.id}">repay from treasury</button>` : '')}</div>`).join('')}</div>` : ''}
+            : (canCommand && bd.status === 'active' ? `<button class="act" data-wbrepay="${bd.id}">repay from treasury</button>` : '')}</div>`).join('')}</div>` : ''}
       ${(wbb.open || []).length ? `<div class="d" style="margin-top:6px"><b>Citywide War Bond Desk</b></div><div class="grid" style="margin-top:4px">${wbb.open.map((bd) => `
         <div class="card"><span class="t">[${esc(bd.gangTag || '?')}] ${esc(bd.gangName || 'Family')} — $${fmt(bd.principal)}</span> <span class="chip">${esc(bd.status)}</span>
           <div class="d">cap $${fmt(bd.repayCap)} (+${(bd.yieldBps / 100).toFixed(0)}%) · ${(bd.revShareBps / 100).toFixed(0)}% coupon · remaining $${fmt(bd.bondRemaining)}</div>
@@ -10264,6 +10317,9 @@
     const nerveRate = Number(rules?.pacing?.nerveRegenPerMin);
     const nerveHelp = `Wait for Nerve to recover or choose a job you can afford.${nerveRate > 0 ? ` Base recovery: ${fmt(nerveRate)} nerve/min; bonuses may increase this.` : ''}`;
     const blocked = Number(me?.jailSeconds || 0) > 0 ? 'No street jobs in lockup.'
+      : Number(me?.hospSeconds || 0) > 0 ? `Under the Doc's care for ${minsTxt(me.hospSeconds)}.`
+      : Number(me?.safeSeconds || 0) > 0 ? `In a safehouse for ${minsTxt(me.safeSeconds)} — surface first.`
+      : Number(me?.law?.witproSeconds || 0) > 0 ? `In witness protection for ${minsTxt(me.law.witproSeconds)} — keep your head down.`
       : PX.access(me, crime.lvl) ? PX.access(me, crime.lvl)
       : streetActionLeft() > 0 ? `The street is cooling down for ${minsTxt(streetActionLeft())}.`
       : Number(me?.nerve || 0) < crime.nerve ? `Needs ${crime.nerve} nerve. You have ${fmt(me?.nerve || 0)}. ${nerveHelp}` : '';
@@ -11240,9 +11296,11 @@
           const actRows = openActs.map((a) => `
             <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
               <span class="d"><b>${esc(a.puzzleId || 'briefing')}</b> · ${esc(a.streetName || a.homeKey || 'deed room')} (${esc(a.hostName || 'host')})</span>
-              ${a.solvedByMe
-                ? '<span class="chip good">✓ Solved</span>'
-                : `<input data-prep-ans="${esc(a.id)}" placeholder="clue note (optional)" size="20"><button type="button" class="act prime" data-prep-solve="${esc(a.id)}">solve (+5% prep)</button>`}
+              ${a.mine
+                ? '<span class="chip">Hosted by you</span>'
+                : a.solvedByMe
+                  ? '<span class="chip good">✓ Solved</span>'
+                  : `${a.clue ? `<div class="d" style="width:100%;font-size:12px">Clue: ${esc(a.clue)}</div>` : ''}<input data-prep-ans="${esc(a.id)}" placeholder="enter puzzle answer" size="24"><button type="button" class="act prime" data-prep-solve="${esc(a.id)}">solve (+5% prep)</button>`}
             </div>`).join('');
           prepHost.innerHTML = `<div class="card" style="margin-top:8px;border-color:var(--gold)">
             <span class="t">🧩 Hosted Home Prep Room &amp; Syndicate Briefing</span>
@@ -11264,7 +11322,9 @@
             btn.onclick = () => {
               const aid = btn.dataset.prepSolve;
               const inp = prepHost.querySelector(`[data-prep-ans="${CSS.escape(aid)}"]`);
-              cityAct('POST', `/v1/city/home/activities/${encodeURIComponent(aid)}/solve`, { answer: (inp?.value || '').trim() || 'confirmed' }).then(() => { if (det.isConnected) loadDrawer(); });
+              const answer = (inp?.value || '').trim();
+              if (!answer) { toast('Enter the answer to the room clue first.', true); inp?.focus(); return; }
+              cityAct('POST', `/v1/city/home/activities/${encodeURIComponent(aid)}/solve`, { answer }).then(() => { if (det.isConnected) loadDrawer(); });
             };
           });
         }
@@ -11847,7 +11907,7 @@
     const t = $('#tab-market'), revision = renderMarket.revision = (renderMarket.revision || 0) + 1;
     await refresh();
     const actor = `${me?.id}:${me?.generation}`;
-    const current = () => actor === `${me?.id}:${me?.generation}` && revision === renderMarket.revision;
+    const current = () => !!me && actor === `${me.id}:${me.generation}` && revision === renderMarket.revision;
     const board = (await api('GET', '/v1/market')).body || {};
     const prices = (await api('GET', '/v1/market/prices')).body || {};
     const pt = (await api('GET', '/v1/port')).body || {};
@@ -11944,7 +12004,7 @@
 
       <h2 style="margin-top:12px">List Lab Precursors or Bonded Contraband <span class="d" style="font-size:11px">(pinned to ${me.loc} — Port/Workshop supply chain)</span></h2>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-        <select id="mk-sp-kind"><option value="precursor">Kitchen precursor</option><option value="contraband">Warehoused contraband ($1k book/unit)</option></select>
+        <select id="mk-sp-kind"><option value="precursor">Kitchen precursor</option><option value="contraband">Warehoused contraband ($2.5k book/unit)</option></select>
         <select id="mk-sp-drug">${(rules?.drugs || []).map((d) => `<option value="${d.id}">${esc(d.name || d.id)}</option>`).join('')}</select>
         <input id="mk-sp-qty" type="number" min="1" value="1" placeholder="qty" style="width:68px">
         <input id="mk-sp-price" type="number" min="100" placeholder="$/unit" style="width:90px">
@@ -12055,7 +12115,9 @@
 
   // ── START HERE: the guided First-Week funnel — the new-player on-ramp over the /v1/onboard board ──
 async function renderStart() {
-    const t = $('#tab-start');
+    const t = $('#tab-start'), revision = renderStart.revision = (renderStart.revision || 0) + 1, authSnap = token;
+    const actor = me ? `${me.id}:${me.generation}` : '';
+    const current = () => !!me && token === authSnap && (!actor || actor === `${me.id}:${me.generation}`) && revision === renderStart.revision;
     // ONE read for the whole screen. Home was measured at 19 requests a tick — the worst screen in
     // the game, and the one a returning player LANDS on — because sixteen boards each fetched
     // themselves and twelve of those each opened their own transaction and took this character's row
@@ -12064,6 +12126,7 @@ async function renderStart() {
     // WRITES (it materialises the week's snapshot) and the read path refuses writes — 16 becomes 2,
     // not 1, and that is the honest number. Every route it folds in is still mounted for agents.
     const [hmR, blR] = await Promise.all([api('GET', '/v1/home'), api('GET', '/v1/bulletin')]);
+    if (hmR.ignored || blR.ignored || !current()) return;
     refreshConsigliereDrawer(false).catch(() => {});
     const hm = hmR.body || {};
     const bl = blR.body || {};
@@ -12087,10 +12150,10 @@ async function renderStart() {
     const lv = hm.live || {};
     const qf = hm.qualification || {};
     const obCrime = (ob.tasks || []).find((x) => x.id === 'ob_crime');
-    const firstJobDone = Boolean(obCrime?.done);
+    const firstJobDone = Boolean(obCrime?.ready || obCrime?.claimed || Number(me?.crimeStreak || 0) >= 1);
     const firstJobClaimed = Boolean(obCrime?.claimed);
     const hlTried = Number(me?.hotLoot?.pity || 0) > 0 || Number(me?.hotLoot?.itemsCount || 0) > 0 || Number(me?.hotLoot?.slotsUsed || 0) > 0;
-    const canActOnStart = !(me?.jailSeconds > 0) && !(me?.hospSeconds > 0) && !(me?.safeSeconds > 0);
+    const canActOnStart = !(me?.jailSeconds > 0) && !(me?.hospSeconds > 0) && !(me?.safeSeconds > 0) && !(Number(me?.law?.witproSeconds) > 0);
     const firstJobBeat = !firstJobDone && Number(me?.level || 1) <= 2 ? 1
       : (firstJobDone && !firstJobClaimed && Number(me?.level || 1) <= 4 ? 2
       : (firstJobClaimed && !hlTried && Number(me?.level || 1) <= 3 ? 3 : 0));
@@ -12363,7 +12426,7 @@ async function renderStart() {
         ${ob.allDone ? paperCard : ''}
         ${nem ? `<div class="card" style="border-color:var(--bad)"><span class="t" style="color:var(--bad)">${av(nem.street?.id, 30)}YOUR NEMESIS${nem.street?.alive === false ? ' — LINE FALLEN' : ''}${vouchChipOf(nem.street)}</span>
           <div class="d"><b>${esc(nem.street?.name || 'a fallen line')}</b> has moved on you <b>${nem.total}</b> time${nem.total === 1 ? '' : 's'}${nem.bloodOwed > 0 ? ` — and their line owes yours <b>${nem.bloodOwed} bod${nem.bloodOwed === 1 ? 'y' : 'ies'}</b>` : nem.bloodOwed < 0 ? ` — your line owes theirs ${-nem.bloodOwed}` : ''}.${nem.vendetta?.mine ? ' A vendetta is SWORN.' : ''}${nem.vendetta?.theirs ? ' Their line has sworn one on YOU.' : ''}</div>
-          <div class="row">${nem.street?.id ? `<button class="act" data-story="${nem.street.id}" data-story-name="${esc(nem.street.name)}">the story of you two</button><button class="act" data-go-tab="pvp">settle it →</button>${me?.name ? `<a class="act" href="${xIntent(`Me vs ${esc(nem.street.name)} in OMERTÀ — ${nem.total} bod${nem.total === 1 ? 'y' : 'ies'} between us and counting. Come help me end them.`, beefUrl(me.name, nem.street.name))}" target="_blank" rel="noopener noreferrer" data-beacon="beef">call them out ↗</a>` : ''}` : `<button class="act" ${''}disabled>their line is dead — for now</button>`}</div></div>` : ''}
+          <div class="row">${nem.street?.id ? `<button class="act" data-story="${nem.street.id}" data-story-name="${esc(nem.street.name)}">the story of you two</button><button class="act" data-go-tab="pvp">settle it →</button>${me?.name ? `<a class="act" href="${xIntent(`Me vs ${nem.street.name} in OMERTÀ — ${nem.total} bod${nem.total === 1 ? 'y' : 'ies'} between us and counting. Come help me end them.`, beefUrl(me.name, nem.street.name))}" target="_blank" rel="noopener noreferrer" data-beacon="beef">call them out ↗</a>` : ''}` : `<button class="act" ${''}disabled>their line is dead — for now</button>`}</div></div>` : ''}
         ${(pp.family || pp.spouse || pp.consigliere || pp.guardedBy || (pp.guarding || []).length || (pp.bonds || []).length) ? `<div class="card" style="border-color:var(--gold)"><span class="t" style="color:var(--gold)">YOUR PEOPLE</span>
           <div class="d">${[
             pp.family ? `<b>${esc(pp.family.name)}</b> [${esc(pp.family.tag || '')}] — your family (${esc(pp.family.role)})` : null,
@@ -12896,7 +12959,7 @@ async function renderStart() {
       ${decisionCard('Death and inheritance', [
         'Seal a free Bloodline Trust Will below to pass 30% of cleared bank cash (up to $250,000) to your heir, re-seat your heir as a soldier in a surviving Family (or Boss of a solo Family), and carry 25% of your Regimen training + 2× Ancestor Muscle Memory.',
         'Kept at account level: the bloodline, prestige, mastery legend, Street Deeds, Estate wings, and any gun/car locked inside a Compound Family Vault Annex ($5M cash on The Estate).',
-        'Conditional: liquid and unbonding $OMR can be reduced by loot and death duty. Staked balances and surviving rewards remain on the account. At lvl 20+ (or Made), your Will can also designate one owned business front.',
+        'Conditional: liquid and unbonding $OMR can be reduced by loot and death duty. Staked balances and surviving rewards remain on the account. At lvl 12+ (or Made), your Will can also designate one owned business front.',
         'Review your estate and current server rules before an irreversible decision. The extraction rail remains gated.'
       ])}
       <div class="card" style="margin-bottom:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
@@ -13094,7 +13157,7 @@ async function renderStart() {
     const fp = (await api('GET', '/v1/streets/flashpoint')).body || {};
     const mh = (await api('GET', '/v1/streets/manhunt')).body || {};
     const stRoster = ((await api('GET', '/v1/streets')).body?.streets || []).filter((s) => s.id !== me?.id);
-    if (seq !== _streetsRenderSeq) return;
+    if (seq !== _streetsRenderSeq || !me) return;
     const prices = blk.prices || {};
     const buySpot = (prices.goodsBuy || prices.goods)?.[me?.loc] || {};
     const sellSpot = (prices.goodsSell || prices.goods)?.[me?.loc] || {};
@@ -13273,16 +13336,17 @@ async function renderStart() {
     const dailyReady = (daily.jobs || []).some((j) => !j.claimed && j.progress >= j.goal);
     const soldierBlock = `${sq.commander && sq.commander.led > 0 ? `<div class="d" style="color:var(--gold,#c9a227);font-size:12px;margin-bottom:4px">🎖 ${esc(sq.commander.rank)} — ${sq.commander.led} job${sq.commander.led === 1 ? '' : 's'} led</div>` : ''}<div class="grid">
         ${(sq.roster || []).map((s) => `
-        <div class="card"><span class="t">${esc(s.name)}</span> <span class="chip">${esc(s.rank || '')}</span> <span class="chip ${s.onJob ? 'good' : ''}">${s.injuredSeconds > 0 ? `laid up ${mins(s.injuredSeconds)}` : s.onJob ? 'ON THE JOB' : 'benched'}</span>
+        <div class="card"><span class="t">${esc(s.name)}</span> <span class="chip">${esc(s.rank || '')}</span> <span class="chip ${s.onJob || s.onGuard ? 'good' : ''}">${s.injuredSeconds > 0 ? `laid up ${mins(s.injuredSeconds)}` : s.onJob ? 'ON THE JOB' : s.onGuard ? 'ON GUARD' : 'benched'}</span>
           <div class="d">${s.traitName} — ${esc(s.desc)} · lvl ${s.level} (${s.xp} xp)</div>
-          ${s.onJob ? '<button class="act" data-do="POST /v1/soldiers/unassign">bench him</button>'
+          ${s.onJob ? `<button class="act" data-do="POST /v1/soldiers/unassign" data-body='{"duty":"job"}'>bench him</button>`
+            : s.onGuard ? `<button class="act" data-do="POST /v1/soldiers/unassign" data-body='{"duty":"guard"}'>stand down guard</button>`
             : s.injuredSeconds > 0 ? '' : `<button class="act" data-soldassign="${s.id}" data-soldduty="job">take on jobs</button> <button class="act" data-soldassign="${s.id}" data-soldduty="guard" title="Intercepts 30% of lethal PvP fire shots">stand bodyguard</button>`}
           <button class="act" data-solddismiss="${s.id}" style="font-size:11px;padding:2px 6px">cut him loose</button></div>`).join('')}
         ${(sq.roster || []).length < (sq.max || 3) ? `<div class="card"><span class="t">Hire muscle</span>
           <div class="d">$${fmt(sq.hireCost || 25000)} — a name, one talent, no guarantees they come home</div>
           <button class="act" data-do="POST /v1/soldiers/hire">put the word out</button></div>` : ''}
       </div>
-      ${(sq.memorial || []).length ? `<div class="d" style="margin-top:6px;color:var(--dim)">⚰ The wall: ${sq.memorial.map((m) => `<b>${esc(m.name)}</b> (${m.rank || m.trait}) — ${m.cause}`).join(' · ')}</div>` : ''}`;
+      ${(sq.memorial || []).length ? `<div class="d" style="margin-top:6px;color:var(--dim)">⚰ The wall: ${sq.memorial.map((m) => `<b>${esc(m.name)}</b> (${esc(m.rank || m.trait)}) — ${esc(m.cause)}`).join(' · ')}</div>` : ''}`;
     // F6 — THE TRADES, where the work happens. Mastery XP has accrued on every action since level 1
     // and the perks at 10/25/40 are real, but the board lives on the Life tab, so 200 crime clicks
     // read as repetition instead of progress. This strip carries the two tracks THIS screen feeds —
@@ -13791,7 +13855,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     // and patched this slot in a beat late; it is a board in /v1/block like the rest).
     { const slot = t.querySelector('#clue-slot');
       const c = blk.clues;
-      if (slot && c && !window.renderOmertaCluePuzzle?.(slot, c, { action: act, refresh: renderStreets })) {
+      if (slot && c && !window.renderOmertaCluePuzzle?.(slot, c, { action: act, refresh: renderStreets, characterId: me?.id })) {
         slot.innerHTML = c.scroll ? `<div class="card" style="border-color:var(--gold,#c9a227);margin-top:8px">
             <span class="t" style="color:var(--gold,#c9a227)">🗺 THE TREASURE TRAIL</span> <span class="chip">${esc(c.scroll.tierName || 'a Scroll')}</span> <span class="d">step ${c.scroll.step} of ${c.scroll.of}${c.scroll.kind && c.scroll.kind !== 'riddle' ? ` · ${c.scroll.kind}` : ''}</span>
             <div class="d" style="font-style:italic">“${esc(c.scroll.riddle)}”</div>
@@ -14145,11 +14209,17 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     { const lv = area.querySelector('#ring-leave'); if (lv) lv.onclick = () => act('POST', `/v1/casino/ring/${lob.yourTable}/leave`, {}).then(rr); }
   }
   async function renderDen() {
-    const t = $('#tab-den');
+    const t = $('#tab-den'), revision = renderDen.revision = (renderDen.revision || 0) + 1, authSnap = token;
+    const actor = me ? `${me.id}:${me.generation}` : '';
+    const current = () => !!me && token === authSnap && (!actor || actor === `${me.id}:${me.generation}`) && revision === renderDen.revision;
     const r = await api('GET', '/v1/casino');
+    if (r.ignored || !current()) return;
     const den = r.code < 400 ? r.body : {};
     const wb = (await api('GET', '/v1/casino/war-book')).body || {};
     const stBoard = (await api('GET', '/v1/stable')).body || {};
+    if (!current()) return;
+    const fightLvlOk = (me?.level || 0) >= 5;
+    const fightOff = !fightLvlOk ? ' disabled title="The fight book opens at level 5"' : groundOff('Betting the fight');
     const myRacers = stBoard.stable || [];
     const racerOpts = myRacers.length
       ? myRacers.map((y) => `<option value="${y.id}">${esc(y.name)} (${esc(y.kindName)}, form ${y.form})</option>`).join('')
@@ -14174,11 +14244,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${den.jackpot ? `<div class="d" style="margin-top:6px;font-size:13px">💰 <b>THE VIG POT</b> rides at <b style="color:var(--neon)">$${fmt(den.jackpot.pot)}</b> — an exact hit takes ${den.jackpot.winBps / 100}% of it on top of the 600:1, the rest reseeds. Every den stake feeds it (${den.jackpot.feedBps / 100}% of the action, only out of the house's own winnings).</div>` : ''}
       <h2 style="margin-top:14px">The Fight</h2>
       <div class="d" style="color:var(--dim);font-size:13.5px">${den.fight ? `<b>${den.fight.a}</b> ★ favorite (pays ${den.fight.favPays}×) &nbsp;vs&nbsp; <b>${den.fight.b}</b> underdog (pays ${den.fight.dogPays}×)` : '—'}</div>
-      <button class="act" id="fight-a">back ${den.fight ? den.fight.a : 'the favorite'} (fav)</button>
-      <button class="act" id="fight-b">back ${den.fight ? den.fight.b : 'the dog'} (dog)</button>
+      <button class="act" id="fight-a"${fightOff}>back ${den.fight ? den.fight.a : 'the favorite'} (fav)</button>
+      <button class="act" id="fight-b"${fightOff}>back ${den.fight ? den.fight.b : 'the dog'} (dog)</button>
       <input id="fight-amt" placeholder="stake" size="8" value="1000">
       <button class="act" data-do="POST /v1/casino/fight/claim">claim bets</button>
-      ${me?.gang && (me.gang.role === 'boss' || me.gang.role === 'underboss') ? `<div class="d" style="margin-top:6px">Neon Mile turf perk — buy this week's referee ($250,000 family treasury): <select id="fight-fix-side"><option value="a">${esc(den.fight ? den.fight.a : 'corner a')}</option><option value="b">${esc(den.fight ? den.fight.b : 'corner b')}</option></select> <button class="act" id="fight-fix-go">fix bout</button></div>` : ''}
+      ${me?.gang && (me.gang.role === 'boss' || me.gang.role === 'underboss') && (me.gang.held || []).includes('neon') ? `<div class="d" style="margin-top:6px">Neon Mile turf perk — buy this week's referee ($250,000 family treasury): <select id="fight-fix-side"><option value="a">${esc(den.fight ? den.fight.a : 'corner a')}</option><option value="b">${esc(den.fight ? den.fight.b : 'corner b')}</option></select> <button class="act" id="fight-fix-go"${groundOff('Fixing the bout')}>fix bout</button></div>` : ''}
       <h2 style="margin-top:14px">The Track <span class="d" style="font-size:11px">(the dogs &amp; the ponies — daily card, one bet a race, pays the posted odds)</span></h2>
       ${(() => { const tk = den.track || {};
         const card = (race, runners) => `<div class="d" style="font-size:12.5px;margin:3px 0"><b>${race === 'dogs' ? '🐕 The Greyhounds' : '🐎 The Ponies'}:</b> ${(runners || []).map((rn) => `${rn.post}. ${rn.player ? '<span style="color:var(--neon)">' + esc(rn.name) + ' ★</span>' : esc(rn.name)} <span style="color:var(--gold)">${rn.odds}:1</span>`).join(' &nbsp;·&nbsp; ') || '—'}</div>`;
@@ -14485,6 +14555,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const seq = ++_pvpRenderSeq;
     const t = $('#tab-pvp');
     await refresh();
+    if (seq !== _pvpRenderSeq || !me) return;
     const board = (await api('GET', '/v1/contracts')).body?.contracts || [];
     const streets = ((await api('GET', '/v1/streets')).body?.streets || []).filter((s) => s.id !== me.id);
     // YOUR OWN TAIL — the SERVER is the source of truth now. This used to read localStorage alone,
@@ -14508,8 +14579,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const duels = duelsRes.code < 400 ? duelsRes.body : null; // (red-team MED) an error must not blank Wet Work
     const sabRes = await api('GET', '/v1/contracts/sabotage');
     const sab = sabRes.code < 400 ? sabRes.body : {};
-    if (seq !== _pvpRenderSeq) return;
+    if (seq !== _pvpRenderSeq || !me) return;
     const rivalsRes = await api('GET', '/v1/rivals');
+    if (seq !== _pvpRenderSeq || !me || rivalsRes.ignored) return;
     const rivals = rivalsRes.code < 400 ? (rivalsRes.body?.rivals || []) : [];
     const rivalIds = new Set(rivals.map((r) => r.street && r.street.id).filter(Boolean));
     // THE BLACK BOOK: the roster 📱 only dials a number you HOLD — everyone else gets the honest
@@ -14614,6 +14686,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         const kinTag = me?.gang?.tag || null;
         const styleName = (id) => (d.styles.find((s) => s.id === id) || {}).name || null;
         const beats = (id) => { const s = d.styles.find((x) => x.id === id); return s ? styleName(s.beats) : null; };
+        const duelLvlOk = (me.level || 0) >= (d.minLevel || 5);
         return `<h2 style="margin-top:12px">⚔ The Dueling Circuit <span class="d" style="font-size:11px">— ranked. Seasonal. The number follows you.</span></h2>
         ${d.belt ? `<div class="card" style="border-color:var(--gold);background:rgba(212,175,55,.06)"><span class="t" style="color:var(--gold)">🏆 THE BELT</span>
           <div>${d.belt.mine ? 'YOU HOLD IT' : esc(d.belt.name)} <span class="d">— top rating on the circuit, ${d.belt.elo}. Crowned into a lifetime title at season's end.</span></div></div>` : ''}
@@ -14629,7 +14702,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             </div>
             <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
               <input id="du-limit" type="number" placeholder="stake cap $" style="width:110px">
-              <button class="act" id="du-list">${d.you.listed ? 're-list' : 'enter the circuit'}</button>
+              <button class="act" id="du-list"${!duelLvlOk ? ` disabled title="The circuit opens at level ${d.minLevel || 5}"` : groundOff('Entering the dueling circuit')}>${!duelLvlOk ? `🔒 lvl ${d.minLevel || 5}+ — ` : ''}${d.you.listed ? 're-list' : 'enter the circuit'}</button>
               ${d.you.listed ? '<button class="act" id="du-unlist">step off</button>' : ''}
             </div>
             <div class="d" style="font-size:11px;margin-top:4px">stakes $${fmt(d.stakeMin)}+ · 5% rake · win takes the stake · level ${d.minLevel}+ · elo resets each season · a favorable stance is a +${Math.round(((d.styleEdge || 1.15) - 1) * 100)}% combat edge</div>
@@ -14640,8 +14713,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
               <div class="d" style="font-size:11px">${x.styleHidden ? 'stance: sealed — tap via The Wire to reveal' : x.style ? `stance: ${esc(styleName(x.style) || x.style)}` : 'no stance declared'}</div>
               ${x.tag && x.tag === kinTag ? '<div class="d" style="font-size:11px;color:var(--warn)">your own family — no matchups inside the house</div>' : ''}
               <div style="display:flex;gap:6px;margin-top:6px">
-                <input data-duamt="${x.id}" type="number" placeholder="stake $" style="width:100px"${x.tag && x.tag === kinTag ? ' disabled' : ''}>
-                <button class="act" data-duel="${x.id}"${x.tag && x.tag === kinTag ? ' disabled' : ''}>DUEL</button>
+                <input data-duamt="${x.id}" type="number" placeholder="stake $" style="width:100px"${(x.tag && x.tag === kinTag) || !duelLvlOk || toGround() ? ' disabled' : ''}>
+                <button class="act" data-duel="${x.id}"${(x.tag && x.tag === kinTag) ? ' disabled title="No matchups inside the family"' : !duelLvlOk ? ` disabled title="The circuit opens at level ${d.minLevel || 5}"` : groundOff('Challenging a duelist')}>DUEL</button>
               </div></div>`).join('') || '<div class="card"><div class="d">the circuit is empty — list yourself and start the ladder</div></div>'}
         </div>`; })()}
       <h2 style="margin-top:12px">The Hitmen for Hire <span class="d" style="font-size:11px">(pay a fixed fee — the house rolls the hit; pick the tier on any mark below)</span></h2>
@@ -15238,9 +15311,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
   // ── THE STORE: ETH revenue packages (informational — purchases are made at the on-chain paywall) ──
   async function renderStore() {
-    const t = $('#tab-store');
+    const t = $('#tab-store'), revision = renderStore.revision = (renderStore.revision || 0) + 1, authSnap = token;
     await refresh();
+    if (!me || token !== authSnap || revision !== renderStore.revision) return;
+    const actor = `${me.id}:${me.generation}`;
+    const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderStore.revision;
     const r = await api('GET', '/v1/store');
+    if (r.ignored || !current()) return;
     if (r.code >= 400) { t.innerHTML = '<span class="d">the store is closed.</span>'; return; }
     const S = r.body, o = S.owned;
     const eth = (n) => `Ξ${n}`;
@@ -15462,11 +15539,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <div style="margin-top:8px"><button class="act" id="craft-ammo">roll 30 rounds (1 crate + $400)</button></div>
       <h2 style="margin-top:12px">Active Gear Loadout (${(me.gearLoadout || []).length}/${me.gearSlots || 3} slots) &amp; Salvage Forge</h2>
       <div class="card">
-        <div class="d">Equip up to <b>${me.gearSlots || 3}</b> owned gear pieces at once, or forge starter Common gear from workshop salvage + $25,000 cash.</div>
-        ${(me.gear || []).length ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">${(me.gear || []).map((gid) => `<label class="d"><input type="checkbox" data-gear-slot="${esc(gid)}"${(me.gearLoadout || []).includes(gid) ? ' checked' : ''}> ${esc((rules?.gear || []).find((g) => g.id === gid)?.name || gid)}</label>`).join('')}
+        <div class="d">Equip up to <b>${me.gearSlots || 3}</b> owned gear pieces at once, or forge starter Common gear from workshop salvage + $15,000 cash.</div>
+        ${(me.gear || []).length ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">${(me.gear || []).map((gid) => `<label class="d"><input type="checkbox" data-gear-slot="${esc(gid)}"${(me.gearLoadout || []).includes(gid) ? ' checked' : ''}> ${esc(gearName(gid))}</label>`).join('')}
           <button class="act" id="gear-loadout-save">save 3-slot loadout</button></div>` : '<div class="d" style="color:var(--dim);margin-top:4px">No gear owned yet — forge a starter piece below.</div>'}
         <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
-          ${['hshoe', 'loupe', 'blade'].filter((gid) => !(me.gear || []).includes(gid)).map((gid) => `<button class="act" data-gearcraft="${gid}">forge ${esc((rules?.gear || []).find((g) => g.id === gid)?.name || gid)} ($25k + salvage)</button>`).join('')}
+          ${['hshoe', 'loupe', 'blade'].filter((gid) => !(me.gear || []).includes(gid)).map((gid) => `<button class="act" data-gearcraft="${gid}">forge ${esc(gearName(gid))} ($15k + salvage)</button>`).join('')}
         </div>
       </div>`;
     t.querySelectorAll('[data-craft]').forEach((b) => b.onclick = () =>
@@ -15546,7 +15623,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const dir = (await api('GET', '/v1/business/directory')).body || {};
     const b2b = (await api('GET', '/v1/business/b2b')).body || {};
     const capo = (await api('GET', '/v1/syndicate/directives')).body || {};
-    if (seq !== _empireRenderSeq) return;
+    if (seq !== _empireRenderSeq || !me || frontsReply.ignored) return;
     const ownedKinds = new Set(owned.map((b) => b.kind));
     const emp = rules?.empire || {};
     // THE HERO BAND — the two numbers that matter on this screen: what the empire earns, and what's
@@ -15559,7 +15636,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       // says when it thaws instead of urging a button the server will refuse.
       { v: '$' + fmt(totalPending), label: 'ready to collect', cls: totalPending > 0 ? 'warn' : '',
         sub: totalPending <= 0 ? 'all collected'
-          : toGround() ? `frozen while you're to ground — ${minsTxt(me.safeSeconds)}` : 'collect before the pad or a raid eats it' },
+          : toGround() ? (Number(me.safeSeconds) > 0 ? `frozen while you're to ground — ${minsTxt(me.safeSeconds)}` : `frozen while in witness protection — ${minsTxt(me.law?.witproSeconds || 0)}`) : 'collect before the pad or a raid eats it' },
       { v: String(owned.length), label: 'fronts' },
     ]) : '';
     t.innerHTML = `
@@ -15625,9 +15702,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <select id="biz-takeover-id" aria-label="Rival front to take over">${(dir.fronts || []).map((f) => `<option value="${f.id}">${esc(f.name)} T${f.tier} — ${esc(f.owner)} · $${fmt(f.buyoutPrice)} buyout + $${fmt(f.takeoverFee)} fee${f.distressed ? ' [DISTRESSED −35%]' : f.atWar ? ' [WAR −20%]' : ''}</option>`).join('') || '<option value="">no rival fronts on the board</option>'}</select>
         <button class="act" id="biz-takeover-go"${(me.level || 0) >= (rules?.empire?.takeover?.minLevel || 20) && (dir.fronts || []).length ? '' : ' disabled'}>${(me.level || 0) >= (rules?.empire?.takeover?.minLevel || 20) ? '' : `🔒 lvl ${rules?.empire?.takeover?.minLevel || 20}+ — `}muscle in</button></div>
       <div class="card" style="margin-top:6px"><span class="t">📜 Underworld Will &amp; Bloodline Trust</span> ${me.willBusinessKind ? `<span class="chip good">designated: ${esc(me.willBusinessKind === 'trust' ? 'Bloodline Trust' : me.willBusinessKind)}</span>` : '<span class="chip">none designated</span>'}
-        <div class="d">Seal a Will to pass <b>30% of cleared bank cash (up to $250,000)</b> and <b>solo-founded family leadership</b> to your heir on death. At lvl 20+ (or Made), you may also designate one owned front (25% tier succession tax from estate, or 1-tier downgrade fallback; shielded from killer sacking).</div>
+        <div class="d">Seal a Will to pass <b>30% of cleared bank cash (up to $250,000)</b> and <b>solo-founded family leadership</b> to your heir on death. At lvl 12+ (or Made), you may also designate one owned front (25% tier succession tax from estate, or 1-tier downgrade fallback; shielded from killer sacking).</div>
         <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
-          <select id="will-kind" aria-label="Underworld Will designation"><option value="trust"${me.willBusinessKind === 'trust' ? ' selected' : ''}>Bloodline Trust &amp; Family Charter (all levels, $0 fee)</option>${owned.map((b) => `<option value="${esc(b.kind)}"${me.willBusinessKind === b.kind ? ' selected' : ''}${((me.level || 0) >= 20 || me.made) ? '' : ' disabled'}>${esc(b.name)} (tier ${b.tier})${((me.level || 0) >= 20 || me.made) ? '' : ' — lvl 20+ / Made'}</option>`).join('')}</select>
+          <select id="will-kind" aria-label="Underworld Will designation"><option value="trust"${me.willBusinessKind === 'trust' ? ' selected' : ''}>Bloodline Trust &amp; Family Charter (all levels, $0 fee)</option>${owned.map((b) => `<option value="${esc(b.kind)}"${me.willBusinessKind === b.kind ? ' selected' : ''}${((me.level || 0) >= 12 || me.made) ? '' : ' disabled'}>${esc(b.name)} (tier ${b.tier})${((me.level || 0) >= 12 || me.made) ? '' : ' — lvl 12+ / Made'}</option>`).join('')}</select>
           <button class="act" id="will-save">seal will</button>
           ${me.willBusinessKind ? '<button class="act" id="will-clear">clear will</button>' : ''}
         </div></div>
@@ -15774,9 +15851,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
   // ── THE SPEAKEASY: the social hub — your club, the nightlife map, buying rounds where you stand ──
   async function renderSpeakeasy() {
-    const t = $('#tab-speakeasy');
+    const t = $('#tab-speakeasy'), revision = renderSpeakeasy.revision = (renderSpeakeasy.revision || 0) + 1, authSnap = token;
     await refresh();
+    if (!me || token !== authSnap || revision !== renderSpeakeasy.revision) return;
+    const actor = `${me.id}:${me.generation}`;
+    const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderSpeakeasy.revision;
     const b = (await api('GET', '/v1/speakeasy')).body || {};
+    if (!current()) return;
     const sp = rules?.speakeasy || {};
     const distName = (id) => (rules?.districts || []).find((d) => d.id === id)?.name || id;
     const mine = me.speakeasy;
@@ -15785,6 +15866,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const styles = sp.decorStyles || {};                                    // { id: displayName }
     const store = (await api('GET', '/v1/store')).body || {};               // for owned cosmetics
     const spStreets = ((await api('GET', '/v1/streets')).body?.streets || []).filter((s) => s.id !== me?.id);
+    if (!current()) return;
     const spNearby = spStreets.filter((s) => s.nearby).slice(0, 8);
     const ownedDecor = store.owned?.cosmetics || [];
     const rn = b.yourRenown || { renown: 0, rank: 'Nobody' };
@@ -15803,7 +15885,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         ${mine.nextTier ? `<button class="act" id="sp-up">redo the decor → ${esc(mine.nextTier.name)} ($${fmt(mine.nextTier.cost)})</button>` : '<span class="chip good">The Cathedral — finest room in the city</span>'}
         <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span class="d">Stock cellar (5 trunk units → +50% round prestige):</span>
           <select id="sp-cellar-good"><option value="gin">bathtub gin</option><option value="shine">moonshine</option></select>
-          <button class="act" id="sp-stock-go">stock cellar</button>
+          <button class="act" id="sp-stock-go"${groundOff('Stocking the cellar')}>stock cellar</button>
         </div>
         <div style="margin-top:6px"><input id="sp-name" placeholder="${mine.name ? 'rename the club' : 'name the club'}" size="18" maxlength="24">
           <button class="act" id="sp-name-go">${mine.name ? 'rename' : 'name it'} (${sp.nameOmr} $OMR)</button></div>
@@ -15822,13 +15904,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <h2 style="margin-top:12px">Tonight at ${esc(here.name || distName(here.district))} <span class="d" style="font-size:11px">(${esc(here.owner)}'s house${here.shut ? ' · DARK — raided' : ''})</span></h2>
       ${here.shut ? '<div class="d" style="color:var(--bad)">The place is shuttered — the Prohibition boys shut it down. Come back later.</div>' : `
       <div class="card"><div class="d">Buy the house a round — the owner keeps 98%, and your name goes up on the guest list.</div>
-        ${(sp.rounds || []).map((r) => `<button class="act" data-round="${r.id}">${esc(r.name)} ($${fmt(r.cost)})</button>`).join(' ')}
+        ${(sp.rounds || []).map((r) => `<button class="act" data-round="${r.id}"${groundOff('Buying a round')}>${esc(r.name)} ($${fmt(r.cost)})</button>`).join(' ')}
         <div style="margin-top:6px" class="d">Bottle service — burn $OMR for pure prestige:</div>
-        ${(sp.bottles || []).map((x) => `<button class="act" data-bottle="${x.id}">${esc(x.name)} (${x.omr} $OMR)</button>`).join(' ')}
+        ${(sp.bottles || []).map((x) => `<button class="act" data-bottle="${x.id}"${groundOff('Ordering bottle service')}>${esc(x.name)} (${x.omr} $OMR)</button>`).join(' ')}
         <div style="margin-top:6px" class="d">The back-room table — the wheel ($${fmt(sp.table?.minBet || 1000)}–$${fmt(sp.table?.maxBet || 100000)}, the house takes ${(sp.table?.rakeBps ?? 300) / 100}%):</div>
-        <input id="sp-bet" placeholder="bet $" size="8"> <button class="act" id="sp-table">spin the wheel</button></div>`}`
+        <input id="sp-bet" placeholder="bet $" size="8"> <button class="act" id="sp-table"${groundOff('Playing the back-room table')}>spin the wheel</button></div>`}`
       : here && here.mine ? '<div class="d" style="color:var(--dim);margin-top:8px">You own this room — order a bottle to flex, but you don\'t buy your own rounds or play your own table.</div>' : ''}
-      ${here && here.mine ? `<div class="card">${(sp.bottles || []).map((x) => `<button class="act" data-bottle="${x.id}">${esc(x.name)} (${x.omr} $OMR)</button>`).join(' ')}</div>` : ''}
+      ${here && here.mine ? `<div class="card">${(sp.bottles || []).map((x) => `<button class="act" data-bottle="${x.id}"${groundOff('Ordering bottle service')}>${esc(x.name)} (${x.omr} $OMR)</button>`).join(' ')}</div>` : ''}
 
       <h2 style="margin-top:12px">The Nightlife <span class="d" style="font-size:11px">(ranked by prestige — where the city goes to be seen)</span></h2>
       <div class="grid">${(b.clubs || []).map((c) => `
@@ -15867,9 +15949,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
   // ── THE FIGHTS: sign a contender, train them, stake them in PvP bouts ──
   async function renderBoxing() {
-    const t = $('#tab-boxing');
+    const t = $('#tab-boxing'), revision = renderBoxing.revision = (renderBoxing.revision || 0) + 1, authSnap = token;
     await refresh();
+    if (!me || token !== authSnap || revision !== renderBoxing.revision) return;
+    const actor = `${me.id}:${me.generation}`;
+    const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderBoxing.revision;
     const b = (await api('GET', '/v1/boxing')).body || {};
+    if (!current()) return;
     const stable = b.stable || [], max = b.stableMax || 3;
     const ready = stable.filter((f) => !f.injuredSeconds); // your fighters available to make a match
     const npc = b.npcTiers || [];
@@ -15954,9 +16040,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
   // ── THE STABLE: own the dogs & the ponies (buy/train/list/circuit(PvE)/match(PvP) + the legend) ──
   async function renderStable() {
-    const t = $('#tab-stable');
+    const t = $('#tab-stable'), revision = renderStable.revision = (renderStable.revision || 0) + 1, authSnap = token;
     await refresh();
+    if (!me || token !== authSnap || revision !== renderStable.revision) return;
+    const actor = `${me.id}:${me.generation}`;
+    const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderStable.revision;
     const b = (await api('GET', '/v1/stable')).body || {};
+    if (!current()) return;
     const stable = b.stable || [], max = b.stableMax || 4;
     const ready = stable.filter((r) => !r.injuredSeconds); // your racers available for a match
     const kinds = b.kinds || {}, meets = b.meets || {};
@@ -16042,9 +16132,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
   // ── STREET RACES: the car catalog as a competitive loop (PvE circuit + tuning + PvP wagers) ──
   async function renderRaces() {
-    const t = $('#tab-races');
+    const t = $('#tab-races'), revision = renderRaces.revision = (renderRaces.revision || 0) + 1, authSnap = token;
     await refresh();
+    if (!me || token !== authSnap || revision !== renderRaces.revision) return;
+    const actor = `${me.id}:${me.generation}`;
+    const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderRaces.revision;
     const b = (await api('GET', '/v1/races')).body || {};
+    if (!current()) return;
     const cars = b.cars || [], strip = b.strip || [], tiers = b.tiers || [];
     const cd = b.cooldownSeconds || 0;
     const carOpts = cars.map((c) => `<option value="${c.id}">${c.model} — power ${c.power}${c.tune ? ` (tune ${c.tune})` : ''}${c.nos ? ` · ${c.nos} NOS` : ''}${c.dmg ? ` · ${c.dmg}% dmg` : ''}</option>`).join('');
@@ -16123,9 +16217,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
   // ── THE PORT: maritime smuggling — boats + the run + the Coast Guard ──
   async function renderPort() {
-    const t = $('#tab-port');
+    const t = $('#tab-port'), revision = renderPort.revision = (renderPort.revision || 0) + 1, authSnap = token;
     await refresh();
+    if (!me || token !== authSnap || revision !== renderPort.revision) return;
+    const actor = `${me.id}:${me.generation}`;
+    const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderPort.revision;
     const b = (await api('GET', '/v1/port')).body || {};
+    if (!current()) return;
     const fleet = b.fleet || [], routes = b.routes || [], cat = b.catalog || [];
     // A LANE YOU CANNOT RUN SAYS SO, IN THE PICKER. The board sends `minLvl` per route and this list
     // ignored it, so every lane looked available: you picked one, pressed "run it", and the server
@@ -16148,7 +16246,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${routes.length ? `<div class="card"><span class="t" data-retro-port-target="lanes">Sea Lanes <span class="chip">route notoriety</span></span><div class="d">Run the same lane and the Coast Guard learns it — interdiction climbs. Vary your lanes to stay cool (they cool on their own).<br>
         ${routes.map((r) => `${esc(r.name)}: ~${r.interdictPct}% caught ${r.notoriety > 0 ? `<span class="chip ${r.hot ? 'bad' : ''}">heat ${r.notoriety}/${r.notorietyMax}${r.hot ? ' 🔥' : ''}</span>` : '<span class="chip good">cold</span>'}`).join(' · ')}<br>${repLine}</div></div>` : ''}
       ${b.contraband ? `<div class="card"><span class="t" data-retro-port-target="warehouse">The Warehouse & Fence</span><div class="d">Warehoused contraband: <b>$${fmt(b.contraband.book)}</b> book value · today's fence rate <b>${b.contraband.fenceRate}×</b> → ~$${fmt(b.contraband.estimate)} <span class="chip">time the market — warehouse a landing, fence high</span>${b.contraband.book > 0 ? ' <span class="chip bad">at risk — a killer loots half your stash, so don\'t sit on it marked</span>' : ''}
-        ${b.contraband.book > 0 ? `<button class="act" data-fence="1"${b.atDocks ? '' : ' disabled'}>fence it all</button>` : ''}</div></div>` : ''}
+        ${b.contraband.book > 0 ? `<button class="act" data-fence="1"${b.atDocks ? groundOff('Fencing contraband') : ' disabled'}>fence it all</button>` : ''}</div></div>` : ''}
       <div class="grid wide">
         <div class="card"><span class="t" data-retro-port-target="fleet">Your Fleet <span class="chip">${fleet.length}/${b.fleetMax || 5}</span></span>
           ${fleet.length ? fleet.map((f) => `<div class="row" style="margin-top:4px"><span><img class="ico row" alt="" src="/v1/art/boat/${f.kind || ''}">${esc(f.name)} — hold ${f.hold} · ${f.speed} kn ${f.utilityBps ? `<span class="chip good">${esc(f.rarity.toUpperCase())} +${f.utilityBps / 100}% base</span>` : ''} ${f.status === 'at_sea' ? `<span class="chip">at sea · ${mins(f.etaSeconds)}</span>` : f.status === 'arrived' ? '<span class="chip good">home — collect</span>' : '<span class="chip">docked</span>'}</span>
@@ -16204,10 +16302,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
   // ── BIG SCORES: the solo score, crew heists, smuggling convoys ──
   async function renderScores() {
-    const t = $('#tab-scores');
+    const t = $('#tab-scores'), revision = renderScores.revision = (renderScores.revision || 0) + 1, authSnap = token;
     await refresh();
+    if (!me || token !== authSnap || revision !== renderScores.revision) return;
+    const actor = `${me.id}:${me.generation}`;
+    const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderScores.revision;
     const hb = (await api('GET', '/v1/heists')).body || {};
     const cb = (await api('GET', '/v1/convoys')).body || {};
+    if (!current()) return;
     const my = hb.mine, cv = cb.mine;
     const stashQty = (drugId) => Array.isArray(me?.stash)
       ? me.stash.filter((s) => s.drug === drugId).reduce((a, s) => a + Number(s.qty || 0), 0)
@@ -16408,10 +16510,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
   // ── THE SHYLOCK: the loan board, your book, the paper market ──
   async function renderLoans() {
-    const t = $('#tab-loans');
+    const t = $('#tab-loans'), revision = renderLoans.revision = (renderLoans.revision || 0) + 1, authSnap = token;
     await refresh();
+    if (!me || token !== authSnap || revision !== renderLoans.revision) return;
+    const actor = `${me.id}:${me.generation}`;
+    const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderLoans.revision;
     const b = (await api('GET', '/v1/loans')).body || {};
     const streets = ((await api('GET', '/v1/streets')).body?.streets || []).filter((s) => s.id !== me.id);
+    if (!current()) return;
     t.innerHTML = `
       <!-- WANTED means NPC bounty hunters are rolling to kill you every worker tick. It surfaced as
            a button on the LAST line of the screen, under the paper market. -->
@@ -16579,19 +16685,19 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
   async function renderPortfolio() {
     const t = $('#tab-portfolio');
-    const revision = navigationRevision;
+    const revision = navigationRevision, seq = renderPortfolio.revision = (renderPortfolio.revision || 0) + 1, authSnap = token;
     t.setAttribute('aria-busy', 'true');
     if (characterCheckoutOnly) {
       t.innerHTML = '<h2>Mint your character NFT</h2><p role="status">Checking your wallet and character checkout…</p>';
       try {
         const identityR = await characterCheckoutStep(() => readCharacterReadiness(), 'Checking your wallet and character checkout…');
-        if (navigationRevision !== revision || !characterCheckoutOnly) return;
+        if (navigationRevision !== revision || seq !== renderPortfolio.revision || token !== authSnap || identityR?.ignored || !characterCheckoutOnly) return;
         t.innerHTML = characterWalletHtml(identityR.body || {}, identityR.code) + '<button class="act" id="character-finance">Open the full finance dashboard</button>';
         const wl = $('#wallet-link'); if (wl) wl.onclick = () => linkWallet();
         $('#character-finance').onclick = () => setTab('portfolio');
       } catch (error) {
-        if (navigationRevision === revision) t.innerHTML = `<p role="status">${esc(error?.message || 'Character checkout could not load. Try opening it again.')}</p>`;
-      } finally { if (navigationRevision === revision) t.setAttribute('aria-busy', 'false'); }
+        if (navigationRevision === revision && seq === renderPortfolio.revision) t.innerHTML = `<p role="status">${esc(error?.message || 'Character checkout could not load. Try opening it again.')}</p>`;
+      } finally { if (navigationRevision === revision && seq === renderPortfolio.revision) t.setAttribute('aria-busy', 'false'); }
       return;
     }
     try {
@@ -16601,6 +16707,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <h2 class="capital-desk__title">Reading the books…</h2><p class="capital-desk__lede">Checking launch, market, reserve and wallet state.</p></div></div>
       </section>`;
       await refresh();
+      if (navigationRevision !== revision || seq !== renderPortfolio.revision || token !== authSnap || !me || characterCheckoutOnly) return;
+      const actor = `${me.id}:${me.generation}`;
     // eight serial awaits before a single pixel painted. Issuing them together doesn't make the
     // AUTHED ones concurrent (api() queues those on purpose — same-account calls serialize on the
     // character row at the database anyway), but it removes the client-side turnaround between each
@@ -16616,7 +16724,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       api('GET', '/v1/identity/readiness'),
     ]);
     const fgR = await api('GET', '/v1/forge');
-    if (navigationRevision !== revision || characterCheckoutOnly) return;
+    if (navigationRevision !== revision || seq !== renderPortfolio.revision || token !== authSnap || !me || actor !== `${me.id}:${me.generation}` || fgR.ignored || [vaultR, deskR, bdR, winR, yldR, wdR, bkR, bkrR, drR, pvR, identityR].some((x) => x?.ignored) || characterCheckoutOnly) return;
     const fg = fgR.body || {};
     const vault = vaultR.body || {}, desk = deskR.body || {}, bd = bdR.body || {};
     const win = winR.body || {}, yld = yldR.body || {};
@@ -17141,19 +17249,23 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', '/v1/stake/lock', { tier: t.id }).then(() => renderPortfolio());
     }; });
     } finally {
-      if (navigationRevision === revision) t.setAttribute('aria-busy', 'false');
+      if (navigationRevision === revision && seq === renderPortfolio.revision) t.setAttribute('aria-busy', 'false');
     }
   }
 
   // ── THE ESTATE: the compound — a tiered, furnishable home that displays your legend ──
   async function renderEstate() {
-    const t = $('#tab-estate');
+    const t = $('#tab-estate'), revision = renderEstate.revision = (renderEstate.revision || 0) + 1, authSnap = token;
     await refresh();
+    if (!me || token !== authSnap || revision !== renderEstate.revision) return;
+    const actor = `${me.id}:${me.generation}`;
+    const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderEstate.revision;
     const e = (await api('GET', '/v1/estate')).body || {};
     const auc = (await api('GET', '/v1/auction')).body || {};
     const col = (await api('GET', '/v1/collection')).body || {};
     const fst = (await api('GET', '/v1/firsts')).body || {};
     const hv = (await api('GET', '/v1/dynasty/heirlooms')).body || {};
+    if (!current()) return;
     const tr = e.trophies || {};
     t.innerHTML = `
       ${e.tier === 0 ? coachCard('Build your estate', 'Spend $OMR to buy and furnish an estate. Display your rare cars, financial record, and kills there. The estate belongs to your account, so your heir inherits it.') : ''}
@@ -17235,7 +17347,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div style="margin-top:4px"><select id="consign-lot">${auc.wins.filter((w) => !w.listed).map((w) => `<option value="${w.lot}">${esc(w.name)} #${w.serial}</option>`).join('')}</select>
         <input id="consign-res" placeholder="reserve $OMR" size="10"> <button class="act" id="consign-go">put it on the block (${auc.consign?.FEE_OMR ?? 12} $OMR fee)</button></div></div>` : ''}
       ${(me.gear || []).length ? `<div class="card" style="margin-top:6px"><span class="t">Consign unminted crafted gear</span>
-        <div style="margin-top:4px"><select id="consign-gear-id">${(me.gear || []).map((gid) => `<option value="${esc(gid.id || gid)}">${esc(gid.name || gid.id || gid)}</option>`).join('')}</select>
+        <div style="margin-top:4px"><select id="consign-gear-id">${(me.gear || []).map((gid) => `<option value="${esc(gid.id || gid)}">${esc(gid.name || gearName(gid.id || gid))}</option>`).join('')}</select>
         <input id="consign-gear-res" placeholder="reserve $OMR" size="10"> <button class="act" id="consign-gear-go">consign gear (${auc.consign?.FEE_OMR ?? 12} $OMR fee)</button></div></div>` : ''}
       ${(auc.consignments || []).length ? `<div class="grid" style="margin-top:6px">${auc.consignments.map((c) => `
         <div class="card" ${c.youLead ? 'style="border-color:var(--neon)"' : ''}><span class="t">${esc(c.name)} <span class="d">#${c.serial}</span></span>
@@ -17311,8 +17423,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
   // ── THE LIFE: the skill tree + the five fixtures who remember your name ──
   async function renderLife() {
-    const t = $('#tab-life');
+    const t = $('#tab-life'), revision = renderLife.revision = (renderLife.revision || 0) + 1, authSnap = token;
     await refresh();
+    if (!me || token !== authSnap || revision !== renderLife.revision) return;
+    const actor = `${me.id}:${me.generation}`;
+    const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderLife.revision;
     const sk = (await api('GET', '/v1/skills')).body || {};
     const ms = (await api('GET', '/v1/mastery')).body || {};
     const uw = (await api('GET', '/v1/underworld')).body || {};
@@ -17320,6 +17435,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const bl = (await api('GET', '/v1/bloodline')).body || {};
     const dyn = (await api('GET', '/v1/dynasty')).body || {};
     const sr = (await api('GET', '/v1/season/recap')).body || {};   // THE SEASON RECAP — your "your season" keepsakes
+    if (!current()) return;
     const hon = me.honor || { value: 0, tier: 'Unproven' };
     const honClass = hon.value >= 60 ? 'good' : hon.value <= -60 ? 'bad' : '';
     const branches = {};
@@ -17586,11 +17702,16 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
   // ── THE PEN: dead time made a place (jailed only) ──
   async function renderPen() {
-    const t = $('#tab-pen');
+    const t = $('#tab-pen'), revision = renderPen.revision = (renderPen.revision || 0) + 1, authSnap = token;
     await refresh();
+    if (!me || token !== authSnap || revision !== renderPen.revision) return;
+    const actor = `${me.id}:${me.generation}`;
+    const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderPen.revision;
     const r = await api('GET', '/v1/pen');
+    if (r.ignored || !current()) return;
     const p = r.body || {};
     const bb = (await api('GET', '/v1/pen/breaks')).body || {};
+    if (!current()) return;
     const retroFocus = currentTab === 'pen' && retroUX?.pen && t.contains(document.activeElement)
       ? document.activeElement.dataset.retroDossierTarget : null;
     if (!p.inside) {
@@ -17919,7 +18040,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       crew_objective_done: () => `🤝 YOUR CREW CRACKED THE WEEK'S JOB — collect your cut${d.reward ? ` (${fmt(d.reward)})` : ''} on The Crew screen`,
       streak_milestone: () => `🏅 ${d.day}-DAY STREAK — you're now ${d.title}${d.bonus ? ` (+${fmt(d.bonus)})` : ''}`,
       mastery_up: () => `your ${d.name || d.track} trade hit L${d.lvl}${d.rank ? ` — ${d.rank}` : ''}`,
-      first_claimed: () => d.name && d.blurb === undefined && !d.id ? `${d.who || 'somebody'} took ${d.first}` : `✦ ${d.name} — you were FIRST in this city, and nobody can take it`,
+      first_claimed: () => d.first != null && d.id === undefined ? `✦ ${d.who || 'somebody'} was FIRST — ${d.first}` : `✦ ${d.name} — you were FIRST in this city, and nobody can take it`,
       limited_run: () => (d.who ? `🚗 ${d.who} took delivery of ${d.name || d.run} — number ${d.serial} of ${d.cap}`
         : `🚗 ${d.name} — number ${d.serial} of ${d.cap}. Only ${d.cap} will ever exist.`),
       commissioned: () => (d.who ? `✦ ${d.who} commissioned ${d.piece} — number ${d.serial}`
@@ -18027,7 +18148,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       bracket_out: () => `knocked out before round ${d.round} — ${d.hand}`,
       track_result: () => `${d.racer} ran the ${d.race} — ${d.won ? 'FIRST' : 'nowhere'}`,
       // ── the fights
-      boxing_bout: () => `${d.from} matched ${d.yours} against your ${d.mine} — ${d.theyWon ? 'they took' : 'you took'} ${$c(d.amount)}${d.belt ? ' AND THE BELT' : ''}`,
+      boxing_bout: () => d.by !== undefined && d.fighters !== undefined
+        ? `🥊 ${d.by} matched ${Array.isArray(d.fighters) ? d.fighters.join(' v ') : d.fighters} for ${$c(d.amount)} — ${d.win ? `${d.by} took it` : 'upset in the ring'}${d.belt ? ' · THE BELT' : ''}`
+        : `${d.from} matched ${d.yours} against your ${d.mine} — ${d.theyWon ? 'they took' : 'you took'} ${$c(d.amount)}${d.belt ? ' AND THE BELT' : ''}`,
       boxing_callout: () => `${d.by} called out ${d.acceptWithinSeconds ? 'your champion' : 'the champion'} — ${d.challenger} v ${d.champion}${d.acceptWithinSeconds ? `, ${minsTxt(d.acceptWithinSeconds)} to answer` : ''}`,
       boxing_callout_accepted: () => `${d.champion} answered — the title fight is booked against ${d.challenger}`,
       boxing_main_event: () => (d.card ? `${d.by} booked a main event — ${d.card}`
@@ -18037,10 +18160,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         : `${d.card} — ${d.winner} took it${d.belt ? ' · THE BELT' : ''}`),
       belt_won_callout: () => `${d.fighter} took the belt off ${d.was} without a punch thrown — they ducked`,
       belt_ducked: () => `you ducked ${d.challenger} — the belt is theirs`,
-      belt_stripped: () => `${d.fighter} was stripped after ${d.defenses} defence${d.defenses === 1 ? '' : 's'} — the belt is vacant`,
+      belt_stripped: () => `${d.fighter} was stripped${d.defenses != null ? ` after ${d.defenses} defence${d.defenses === 1 ? '' : 's'}` : ''} — the belt is vacant`,
       // ── the strip & the stable
-      race_pvp: () => `${d.from} raced you for ${$c(d.amount)} — ${d.theyWon ? 'they took it' : 'you took it'}`,
-      race_pink: () => `${d.from} raced you for pinks — ${d.theyWon ? `your ${d.name || d.car} is theirs` : `their ${d.name || d.car} is yours`}`,
+      race_pvp: () => d.by !== undefined && d.vs !== undefined
+        ? `🏁 ${d.by} raced ${d.vs} for ${$c(d.amount)} — ${d.win ? d.by : d.vs} took it`
+        : `${d.from} raced you for ${$c(d.amount)} — ${d.theyWon ? 'they took it' : 'you took it'}`,
+      race_pink: () => d.by !== undefined && d.vs !== undefined
+        ? `🏁 ${d.by} raced ${d.vs} for pinks — ${d.win ? d.by : d.vs} drove off with the keys`
+        : `${d.from} raced you for pinks — ${d.theyWon ? `your ${d.name || d.car} is theirs` : `their ${d.name || d.car} is yours`}`,
       gp_refund: () => `the Grand Prix was short a grid — ${$c(d.buyin)} back`,
       stable_race: () => `${d.from} matched ${d.yours} against your ${d.mine} — ${d.theyWon ? 'they took' : 'you took'} ${$c(d.amount)}`,
       stakes_result: () => d.place != null
@@ -18057,7 +18184,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       consigliere_sworn: () => `${d.adviser} is your consigliere now`,
       consigliere_proposal: () => `your Consigliere prepared a move: ${String(d.capability || 'proposal').replace(/_/g, ' ')}`,
       crew_accepted: () => `you're in — ${d.crew} runs together`,
-      crew_kicked: () => `you're out of ${d.crew}`,
+      crew_kicked: () => d.who !== undefined && d.crew === undefined ? `${d.who} is out of the crew` : `you're out of ${d.crew}`,
       // ── the work
       hustle_paid: () => `the hustle paid off — ${$c(d.pay)}`,
       career_claim: () => `${d.task} — ${$c(d.pay)}${d.capstone ? ` · you cleared the rank of ${d.tier}` : ''}`,
