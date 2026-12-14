@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Query
 // Story Reader, Questing Legacy & Community Mystery Workshop (Wave 23 #63).
 // Read/metadata surfaces only — zero §10.4 currency mutations.
 import crypto from 'node:crypto';
-import { GameError, cleanText } from './game.ts';
+import { GameError, cleanText, effectiveStat } from './game.ts';
 import {
   ASSETS,
   CRIMES,
@@ -97,15 +97,16 @@ export async function tacticsBoard(client: Queryable, ch: CharacterRecord, h: Ac
   const reqSkills = parseListParam(query?.skills);
   const proposedSkills = reqSkills !== null ? reqSkills.filter((id) => Boolean(skillOf(id))) : knownSkills;
 
+  const hotFx = h?.owned?.hotLootFx || {};
   const actualStats = {
-    muscle: effStat(Number(ch.muscle || 5), 'muscle', ownedAssets, actualGear),
-    cunning: effStat(Number(ch.cunning || 5), 'cunning', ownedAssets, actualGear),
-    speed: effStat(Number(ch.speed || 5), 'speed', ownedAssets, actualGear),
+    muscle: effectiveStat(ch, 'muscle', h?.owned, { pvpScale: 1 }),
+    cunning: effectiveStat(ch, 'cunning', h?.owned, { pvpScale: 1 }),
+    speed: effectiveStat(ch, 'speed', h?.owned, { pvpScale: 1 }),
   };
   const proposedStats = {
-    muscle: Number(ch.muscle || 5) + assetStat(ownedAssets, 'muscle') + gearStat(proposedGear, 'muscle'),
-    cunning: Number(ch.cunning || 5) + assetStat(ownedAssets, 'cunning') + gearStat(proposedGear, 'cunning'),
-    speed: Number(ch.speed || 5) + assetStat(ownedAssets, 'speed') + gearStat(proposedGear, 'speed'),
+    muscle: Number(ch.muscle || 5) + assetStat(ownedAssets, 'muscle') + gearStat(proposedGear, 'muscle') + Number(hotFx.muscle || 0),
+    cunning: Number(ch.cunning || 5) + assetStat(ownedAssets, 'cunning') + gearStat(proposedGear, 'cunning') + Number(hotFx.cunning || 0),
+    speed: Number(ch.speed || 5) + assetStat(ownedAssets, 'speed') + gearStat(proposedGear, 'speed') + Number(hotFx.speed || 0),
   };
 
   const conflicts: string[] = [];
@@ -195,34 +196,77 @@ export async function tacticsBoard(client: Queryable, ch: CharacterRecord, h: Ac
   };
 }
 
-// ── 2. CREW MEMBERSHIP HELPER ───────────────────────────────────────────────────────────────────
-async function loadCrewContext(db: Queryable, ch: CharacterRecord) {
-  const row = (await db.query(
-    `SELECT c.id, c.name, c.leader_account
-       FROM crew_members m
-       JOIN crews c ON c.id = m.crew_id
-      WHERE m.account_id=$1
+// ── 2. CREW / FAMILY MEMBERSHIP HELPER ──────────────────────────────────────────────────────────
+async function loadCrewContext(db: Queryable, ch: CharacterRecord, rawScope: DomainValue = 'auto') {
+  const scope = rawScope === 'family' ? 'family' : rawScope === 'crew' ? 'crew' : 'auto';
+  if (scope !== 'family') {
+    const row = (await db.query(
+      `SELECT c.id, c.name, c.leader_account
+         FROM crew_members m
+         JOIN crews c ON c.id = m.crew_id
+        WHERE m.account_id=$1
+        LIMIT 1`,
+      [ch.account_id],
+    )).rows[0];
+    if (row) {
+      const memberRows = (await db.query(
+        `SELECT m.account_id, m.name AS snap_name, c.id AS character_id, c.name AS live_name
+           FROM crew_members m
+           LEFT JOIN characters c ON c.account_id = m.account_id AND c.alive
+          WHERE m.crew_id=$1
+          ORDER BY m.joined_at ASC`,
+        [row.id],
+      )).rows;
+      const members = memberRows.map((m: DomainValue) => ({
+        accountId: m.account_id,
+        characterId: m.character_id || null,
+        name: m.live_name || m.snap_name,
+        mine: m.account_id === ch.account_id,
+        leader: m.account_id === row.leader_account,
+      }));
+      return {
+        scope: 'crew' as const,
+        crew: { id: row.id, name: row.name, scope: 'crew' as const, leader: row.leader_account === ch.account_id, leaderAccount: row.leader_account },
+        members,
+      };
+    }
+    if (scope === 'crew') return null;
+  }
+  const gangRow = (await db.query(
+    `SELECT g.id, g.name, gm.role
+       FROM gang_members gm
+       JOIN gangs g ON g.id = gm.gang_id
+      WHERE gm.character_id=$1
       LIMIT 1`,
-    [ch.account_id],
+    [ch.id],
   )).rows[0];
-  if (!row) return null;
-  const memberRows = (await db.query(
-    `SELECT m.account_id, m.name AS snap_name, c.id AS character_id, c.name AS live_name
-       FROM crew_members m
-       LEFT JOIN characters c ON c.account_id = m.account_id AND c.alive
-      WHERE m.crew_id=$1
-      ORDER BY m.joined_at ASC`,
-    [row.id],
+  if (!gangRow) return null;
+  const gMembers = (await db.query(
+    `SELECT c.account_id, c.id AS character_id, c.name, gm.role
+       FROM gang_members gm
+       JOIN characters c ON c.id = gm.character_id AND c.alive
+      WHERE gm.gang_id=$1
+      ORDER BY CASE gm.role WHEN 'boss' THEN 0 WHEN 'underboss' THEN 1 ELSE 2 END, c.respect DESC`,
+    [gangRow.id],
   )).rows;
-  const members = memberRows.map((m: DomainValue) => ({
+  const boss = gMembers.find((m: DomainValue) => m.role === 'boss');
+  const members = gMembers.map((m: DomainValue) => ({
     accountId: m.account_id,
     characterId: m.character_id || null,
-    name: m.live_name || m.snap_name,
+    name: m.name,
     mine: m.account_id === ch.account_id,
-    leader: m.account_id === row.leader_account,
+    leader: m.role === 'boss' || m.role === 'underboss',
   }));
   return {
-    crew: { id: row.id, name: row.name, leader: row.leader_account === ch.account_id, leaderAccount: row.leader_account },
+    scope: 'family' as const,
+    crew: {
+      id: `family:${gangRow.id}`,
+      rawGangId: gangRow.id,
+      name: gangRow.name,
+      scope: 'family' as const,
+      leader: gangRow.role === 'boss' || gangRow.role === 'underboss',
+      leaderAccount: boss?.account_id || ch.account_id,
+    },
     members,
   };
 }
@@ -308,17 +352,17 @@ async function loadCrewOperations(db: Queryable, ctx: { crew: { id: string; name
   return ops;
 }
 
-// ── 3. CREW PLANNING WORKSPACE (/v1/ux/crew-workspace) ──────────────────────────────────────────
-export async function crewWorkspaceBoard(db: Queryable, ch: CharacterRecord) {
+// ── 3. CREW / FAMILY PLANNING WORKSPACE (/v1/ux/crew-workspace) ─────────────────────────────────
+export async function crewWorkspaceBoard(db: Queryable, ch: CharacterRecord, opts: DomainValue = {}) {
   const serverTime = new Date().toISOString();
-  const ctx = await loadCrewContext(db, ch);
+  const ctx = await loadCrewContext(db, ch, opts?.scope);
   if (!ctx) {
     return {
       available: false,
       reason: 'no_crew',
       crew: null,
       serverTime,
-      message: 'Join a crew to use its planning room.',
+      message: 'Join a crew or family to use its planning room.',
     };
   }
   const rows = (await db.query(
@@ -367,7 +411,8 @@ export async function crewWorkspaceBoard(db: Queryable, ch: CharacterRecord) {
   return {
     available: true,
     serverTime,
-    crew: { id: ctx.crew.id, name: ctx.crew.name, leader: ctx.crew.leader },
+    scope: ctx.scope,
+    crew: { id: ctx.crew.id, name: ctx.crew.name, scope: ctx.scope, leader: ctx.crew.leader },
     members: ctx.members,
     operations,
     signals,
@@ -376,8 +421,8 @@ export async function crewWorkspaceBoard(db: Queryable, ch: CharacterRecord) {
 }
 
 export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterRecord, body: DomainValue = {}) {
-  const ctx = await loadCrewContext(client, ch);
-  if (!ctx) throw new GameError('no_crew', 'Join a crew before updating its planning room.');
+  const ctx = await loadCrewContext(client, ch, body?.scope);
+  if (!ctx) throw new GameError('no_crew', 'Join a crew or family before updating its planning room.');
   const type = String(body?.type || '').trim();
   const opId = typeof body?.operationId === 'string' && body.operationId.trim() ? body.operationId.trim().slice(0, 80) : null;
   const subjectId = type === 'presence' ? 'crew' : (opId || 'crew');
@@ -533,7 +578,7 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
   } else {
     throw new GameError('bad_type', 'Unsupported crew planning action.');
   }
-  return crewWorkspaceBoard(client, ch);
+  return crewWorkspaceBoard(client, ch, { scope: ctx.scope });
 }
 
 // ── 4. CREW COMMUNITY ROOM (/v1/ux/community) ───────────────────────────────────────────────────
@@ -556,16 +601,16 @@ const CREST_OPTIONS = Object.freeze({
   symbols: ['key', 'star', 'laurel', 'crown'],
 });
 
-export async function crewCommunityBoard(db: Queryable, ch: CharacterRecord) {
+export async function crewCommunityBoard(db: Queryable, ch: CharacterRecord, opts: DomainValue = {}) {
   const serverTime = new Date().toISOString();
-  const ctx = await loadCrewContext(db, ch);
+  const ctx = await loadCrewContext(db, ch, opts?.scope);
   if (!ctx) {
     return {
       available: false,
       reason: 'no_crew',
       crew: null,
       serverTime,
-      message: 'Join a crew to share its community record.',
+      message: 'Join a crew or family to share its community record.',
     };
   }
   const docRows = (await db.query(
@@ -623,7 +668,8 @@ export async function crewCommunityBoard(db: Queryable, ch: CharacterRecord) {
   return {
     available: true,
     serverTime,
-    crew: { id: ctx.crew.id, name: ctx.crew.name, leader: ctx.crew.leader },
+    scope: ctx.scope,
+    crew: { id: ctx.crew.id, name: ctx.crew.name, scope: ctx.scope, leader: ctx.crew.leader },
     members: ctx.members,
     anchors: {
       operations: operations.map((o: DomainValue) => ({ id: o.id, title: o.title, status: o.status })),
@@ -639,8 +685,8 @@ export async function crewCommunityBoard(db: Queryable, ch: CharacterRecord) {
 }
 
 export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterRecord, body: DomainValue = {}) {
-  const ctx = await loadCrewContext(client, ch);
-  if (!ctx) throw new GameError('no_crew', 'Join a crew to update its community record.');
+  const ctx = await loadCrewContext(client, ch, body?.scope);
+  if (!ctx) throw new GameError('no_crew', 'Join a crew or family to update its community record.');
   const type = String(body?.type || '').trim();
 
   if (type === 'thread') {
@@ -698,7 +744,8 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
       [crypto.randomUUID(), ctx.crew.id, ch.account_id, ch.id, ch.name, JSON.stringify({ title, destinationId, note, spoiler: Boolean(body?.spoiler) })],
     );
   } else if (type === 'manual') {
-    await client.query('SELECT id FROM crews WHERE id=$1 FOR UPDATE', [ctx.crew.id]);
+    if (ctx.scope === 'family') await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [ctx.crew.rawGangId]);
+    else await client.query('SELECT id FROM crews WHERE id=$1 FOR UPDATE', [ctx.crew.id]);
     const expectedRev = Number(body?.revision ?? 0);
     const cur = (await client.query(`SELECT * FROM ux_crew_community WHERE crew_id=$1 AND kind='manual' ORDER BY revision DESC LIMIT 1 FOR UPDATE`, [ctx.crew.id])).rows[0];
     const currentRev = cur && cur.status !== 'removed' ? Number(cur.revision) : 0;
@@ -726,8 +773,9 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
       );
     }
   } else if (type === 'crest') {
-    if (!ctx.crew.leader) throw new GameError('leader_only', 'Only the crew leader can publish the crew crest.');
-    await client.query('SELECT id FROM crews WHERE id=$1 FOR UPDATE', [ctx.crew.id]);
+    if (!ctx.crew.leader) throw new GameError('leader_only', 'Only the crew or family leader can publish the crest.');
+    if (ctx.scope === 'family') await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [ctx.crew.rawGangId]);
+    else await client.query('SELECT id FROM crews WHERE id=$1 FOR UPDATE', [ctx.crew.id]);
     const expectedRev = Number(body?.revision ?? 0);
     const cur = (await client.query(`SELECT * FROM ux_crew_community WHERE crew_id=$1 AND kind='crest' ORDER BY revision DESC LIMIT 1 FOR UPDATE`, [ctx.crew.id])).rows[0];
     const currentRev = cur && cur.status !== 'removed' ? Number(cur.revision) : 0;
@@ -792,7 +840,7 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
   } else {
     throw new GameError('bad_type', 'Unsupported crew community action.');
   }
-  return crewCommunityBoard(client, ch);
+  return crewCommunityBoard(client, ch, { scope: ctx.scope });
 }
 
 export async function crewPortraitSvg(db: Queryable, ch: CharacterRecord, portraitId: DomainValue) {

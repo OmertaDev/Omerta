@@ -1,9 +1,11 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 import crypto from 'node:crypto';
-import { GameError } from './game.ts';
-import { CALLBACKS, CRIME_SYNERGY, DISTRICTS, districtName, levelOf } from './rules.ts';
+import { GameError, ledger } from './game.ts';
+import { CALLBACKS, CRIME_SYNERGY, DISTRICTS, districtName, levelOf, pickHotLootItem } from './rules.ts';
 import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 import { generateContactCalls, recordContact } from './contacts.ts';
+import { bumpHonor } from './honor.ts';
+import { grantHotLootItem } from './hotloot.ts';
 
 export const CHAPTER1_DILEMMA = Object.freeze({
   id: 'dockhand_witness',
@@ -44,10 +46,37 @@ export async function chooseDilemma(ch: CharacterRecord, choiceRaw: DomainValue,
   }
   const latched = await takeAccountDailyClaim(client, ch.account_id, 0, 'dilemma', choice);
   if (!latched) throw new GameError('already', 'You already settled that business on Pier 4.');
+  const effects: Record<string, DomainValue> = {};
+  if (choice === 'spare') {
+    await bumpHonor(client, ch, 15);
+    const prevHeat = Number(ch.heat || 0);
+    ch.heat = Math.max(0, prevHeat - 5);
+    const tipDist = DISTRICTS.find((d: DomainValue) => d.id !== ch.loc) || DISTRICTS[0];
+    const tipUntil = new Date(Date.now() + CRIME_SYNERGY.INSIDE_TIP_MS);
+    await client.query(
+      'UPDATE characters SET inside_tip_district=$2, inside_tip_until=$3 WHERE id=$1',
+      [ch.id, tipDist.id, tipUntil],
+    );
+    ch.inside_tip_district = tipDist.id;
+    ch.inside_tip_until = tipUntil;
+    effects.honorDelta = 15;
+    effects.heatDelta = ch.heat - prevHeat;
+    effects.insideTip = { districtId: tipDist.id, name: districtName(tipDist.id), expiresAt: tipUntil.toISOString() };
+  } else {
+    await bumpHonor(client, ch, -15);
+    const prevHeat = Number(ch.heat || 0);
+    ch.heat = Math.min(100, prevHeat + 6);
+    const cashGain = 2500;
+    ch.cash = Number(ch.cash) + cashGain;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: cashGain, reason: 'crime:dilemma_lean' });
+    effects.honorDelta = -15;
+    effects.heatDelta = ch.heat - prevHeat;
+    effects.cash = cashGain;
+  }
   const note = choice === 'spare'
-    ? 'You let the dockhand walk into the fog. Word stays quiet — for now.'
-    : 'You made your name clear under the pier lamps. He will not forget your face.';
-  return { ok: true, op: 'dilemma', id: CHAPTER1_DILEMMA.id, choice, note };
+    ? 'You let the dockhand walk into the fog (+15 Honor, -5 Heat, and a 2-hour Inside Tip on a clean district).'
+    : 'You made your name clear under the pier lamps (-15 Honor, +6 Heat, and $2,500 hush money in your pocket).';
+  return { ok: true, op: 'dilemma', id: CHAPTER1_DILEMMA.id, choice, effects, note };
 }
 
 const uid = () => crypto.randomUUID();
@@ -203,6 +232,22 @@ export async function maybeCallback(pool: DbPool, accountId: DomainValue) {
         'UPDATE characters SET inside_tip_district=$2, inside_tip_until=$3 WHERE id=$1',
         [me.id, tipDist.id, tipUntil],
       );
+    }
+
+    if (chosen.id === 'dilemma_spare_echo') {
+      await client.query(
+        'UPDATE characters SET heat_exposure = GREATEST(0, COALESCE(heat_exposure, 0) - 25) WHERE id=$1',
+        [me.id],
+      );
+      payload.heatExposureReduced = 25;
+    } else if (chosen.id === 'dilemma_lean_echo') {
+      const bonusCash = 5000;
+      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [me.id, bonusCash]);
+      await ledger(client, { characterId: me.id, currency: 'cash', amount: bonusCash, reason: 'crime:callback', counterparty: chosen.id });
+      const burnerDef = pickHotLootItem('rare', Math.random(), { kind: 'burner', level: lvl });
+      const burnerDrop = await grantHotLootItem(client, me as CharacterRecord, burnerDef, { source: 'dilemma_lean_echo' });
+      payload.cash = bonusCash;
+      payload.hotLootDrop = { id: burnerDrop.id, itemId: burnerDrop.itemId, name: burnerDrop.name, tier: burnerDrop.tier };
     }
 
     await client.query(

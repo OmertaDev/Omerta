@@ -302,7 +302,9 @@ export async function exhibitionBout(ch: CharacterRecord, fighterId: DomainValue
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: tier.purse, reason: 'boxing:purse' });
     await client.query('UPDATE fighters SET wins=$2 WHERE id=$1', [f.id, Number(f.wins) + 1]);
     await bumpLegend(client, ch.account_id);
-    gainRespect(h, ch, 12);
+    const tierIdx = Math.max(0, (BOXING.NPC_TIERS || []).findIndex((t: DomainValue) => t.id === tier.id));
+    const repGain = Math.min(90, 12 + tierIdx * 12 + Math.floor(levelOf(Number(ch.respect)) / 2));
+    gainRespect(h, ch, repGain);
   }
   let injuredMs = 0;
   if (!win) {
@@ -373,7 +375,10 @@ export async function fightBout(ch: CharacterRecord, opponent: DomainValue, body
   await client.query('UPDATE fighters SET losses=$2, injured_until=$3 WHERE id=$1', [loserF.id, Number(loserF.losses) + 1, new Date(Date.now() + Math.round(BOXING.INJURY_MS * loserFx))]);
   if (levelOf(Number(loser.respect)) >= BOXING.LEGEND_MIN_LVL) {
     await bumpLegend(client, winner.account_id);
-    if (win) gainRespect(h, ch, 15);
+    if (win) {
+      const boutRep = Math.min(120, Math.max(15, Math.round(15 + levelOf(Number(opponent.respect)) * 1.2 + Math.floor(amt / 25000) * 5)));
+      gainRespect(h, ch, boutRep);
+    }
   }
   const { belt: beltWon, defended } = await applyBeltResult(client, winnerF, winner.id, loserF);
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(rake / 2)]); // half → the buyback, half burns

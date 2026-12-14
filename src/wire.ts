@@ -27,6 +27,7 @@ const wealthBand = (v: DomainValue) => {
 const WEALTH_BANDS = ['broke', 'getting by', 'comfortable', 'flush', 'a whale — deep pockets'];
 const HEAT_BANDS = ['cold', 'warm', 'hot', 'red hot'];
 const LAW_STAGES = ['clean', 'watched', 'investigation'];
+const DUEL_STYLES_FAKE = ['brawler', 'gunslinger', 'fencer'];
 function scrambleTap(intel: DomainValue, t: DomainValue) {
   const s = hash01('disinfo:' + t.id + ':' + dayOf());   // stable within a day, wrong on purpose
   return {
@@ -35,6 +36,7 @@ function scrambleTap(intel: DomainValue, t: DomainValue) {
     wealth: WEALTH_BANDS[Math.floor(s * 500) % 5],
     ops: { ...intel.ops, businesses: Math.floor(s * 7) % 5, rackets: Math.floor(s * 70) % 4, territory: 0 }, // family (public record) stays true
     huntingYou: false,   // the disinfo hides the hunt from a bug
+    duelStyle: intel.duelStyle ? DUEL_STYLES_FAKE[Math.floor(s * 900) % DUEL_STYLES_FAKE.length] : null,
   };
 }
 
@@ -55,6 +57,7 @@ async function tapIntel(client: Queryable, watcherId: DomainValue, t: DomainValu
     wealth: wealthBand(Number(t.cash) + Number(t.bank)),
     ops: { businesses: biz, rackets, territory, family },
     huntingYou,
+    duelStyle: t.duel_style || null,
     wanted: !!(t.wanted_until && new Date(t.wanted_until) > new Date()),
   };
 }
@@ -220,6 +223,7 @@ export async function pullDossier(ch: CharacterRecord, targetId: DomainValue, cl
       record: { kills, deaths },
       flags: { wanted: !!(t.wanted_until && new Date(t.wanted_until) > new Date()), welsher: !!t.welsher, rat, indicted: !!t.indicted_at },
       family: gm ? { name: gm.name, role: gm.role } : null,
+      duelStyle: t.duel_style || null,
       watching, // who this mark has wires on — counter-intel
     } };
 }

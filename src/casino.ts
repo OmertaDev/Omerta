@@ -3,7 +3,8 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 import crypto from 'node:crypto';
 import { recordEventResult } from './events.ts';
 import { fairSummary } from './fairness.ts';
-import { GameError, bus, npcTier, bumpStanding, bumpMastery, masteryFx, ledger, notify, rngLog } from './game.ts';
+import { GameError, bus, npcTier, bumpStanding, bumpMastery, masteryFx, gainRespect, ledger, notify, rngLog } from './game.ts';
+import { takeBoundedAccountDailyClaim } from './accountdaily.ts';
 import { CASINO, UNDERWORLD, MASTERY, POPULATION, numbersDrawOf, dayOf, weekOf, levelOf, hash01, MARKET_SEED, ACCESS_STAKE , jailed, hospitalized, usd , districtName } from './rules.ts';
 
 const d6 = () => 1 + Math.floor(Math.random() * 6);
@@ -163,11 +164,19 @@ export async function playDice(ch: CharacterRecord, amount: DomainValue, client:
   await bumpVolume(client, amt);
   await bumpStanding(client, h, ch, 'madame', 1, { action: 'dice' }); // action on her floor is business
   if (amt >= MASTERY.GAMBLER_MIN_STAKE) await bumpMastery(client, h, ch, 'gambling', 'dice'); // the den floor — no min-bet XP farm
+  let repGained = 0;
+  if (win && amt >= MASTERY.GAMBLER_MIN_STAKE) {
+    const slotOk = await takeBoundedAccountDailyClaim(client, ch.account_id, dayOf(), 'casino_rep', `d:${crypto.randomUUID().slice(0, 8)}`, 10);
+    if (slotOk) {
+      repGained = Math.min(15, Math.max(2, Math.floor(amt / 10000) + 2));
+      gainRespect(h, ch, repGained);
+    }
+  }
   await h.rngLog(client, ch.id, 'casino:dice', rolls[0], `${win ? 'win' : 'loss'} $${amt} [${rolls.join(',')}]`);
   await h.track(client, ch.account_id, 'casino', { game: 'dice', amt, win, rolls: rolls.length });
   if (amt >= CASINO.HIGH_FEED) bus.emit('streets', { type: 'highroller', who: ch.name, amount: amt, win }); // whale theater
   return { ok: true, game: 'dice', bet: amt, rolls, point: ![7, 11, 2, 3, 12].includes(rolls[0]) ? rolls[0] : null,
-    win, net: win ? amt : -amt };
+    win, net: win ? amt : -amt, ...(repGained > 0 ? { repGained } : {}) };
 }
 
 function parseOptionalLimit(limit: DomainValue): number | null {
@@ -245,12 +254,20 @@ export async function pvpDice(ch: CharacterRecord, fader: DomainValue, amount: D
   await bumpVolume(client, pot);
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(rake / 2)]);
   await h.bumpDaily(client, winner.id, 'dice');
+  let repGained = 0;
+  if (win && amt >= MASTERY.GAMBLER_MIN_STAKE) {
+    const slotOk = await takeBoundedAccountDailyClaim(client, ch.account_id, dayOf(), 'casino_rep', `p:${crypto.randomUUID().slice(0, 8)}`, 10);
+    if (slotOk) {
+      repGained = Math.min(20, Math.max(4, Math.floor(amt / 8000) + 4));
+      gainRespect(h, ch, repGained);
+    }
+  }
   await bumpStanding(client, h, ch, 'madame', 3, { action: 'fade' }); // back-room action is her favorite kind
   await h.rngLog(client, ch.id, `casino:pvp:${fader.id}`, mine, `${win ? 'win' : 'loss'} $${amt} (${mine} vs ${theirs})`);
   await h.notify(client, fader.id, 'backroom_dice', { from: ch.name, amount: amt, theyWon: !win });
   await h.track(client, ch.account_id, 'casino', { game: 'pvp', amt, win });
   if (pot >= CASINO.HIGH_FEED) bus.emit('streets', { type: 'highroller', who: `${ch.name} v ${fader.name}`, amount: pot, win });
-  return { ok: true, game: 'pvp', bet: amt, you: mine, them: theirs, win, rake, net: win ? amt - rake : -amt };
+  return { ok: true, game: 'pvp', bet: amt, you: mine, them: theirs, win, rake, net: win ? amt - rake : -amt, ...(repGained > 0 ? { repGained } : {}) };
 }
 
 // ── THE FIGHT (weekly bout): bet the book, or FIX it if your family runs the Neon Mile ──

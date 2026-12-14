@@ -41,7 +41,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
 
   app.get('/v1/ux/crew-workspace', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
-      crewWorkspaceBoard(client, ch),
+      crewWorkspaceBoard(client, ch, req.query || {}),
     ).then(stripChar));
 
   app.post('/v1/ux/crew-workspace', { preHandler: auth }, async (req: DomainValue) =>
@@ -51,7 +51,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
 
   app.get('/v1/ux/community', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
-      crewCommunityBoard(client, ch),
+      crewCommunityBoard(client, ch, req.query || {}),
     ).then(stripChar));
 
   app.post('/v1/ux/community', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {
