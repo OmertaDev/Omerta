@@ -1770,7 +1770,7 @@ async function hotLootAndActivityActions(
   const blocked = jailed(ch) || hospitalized(ch) || safeHoused(ch);
 
   // 1. Hot Loot — claim Road to 30 milestones, equip empty slot, activate unused burner, salvage surplus common.
-  try {
+  if (!blocked) try {
     const hl = await getHotLootBoard(ch, db, { accountId: ch.account_id, acct, owned } as DomainValue);
     const claimableMs = (hl.milestones || []).find((m: DomainValue) => m.claimable);
     if (claimableMs) {
