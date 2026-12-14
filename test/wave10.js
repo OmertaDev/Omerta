@@ -154,7 +154,7 @@ try {
     [userBot.accountId, humanPlayer.accountId]);
   const arena = await call('GET', '/v1/arena');
   assert.equal(arena.code, 200);
-  assert.ok(Array.isArray(arena.body.frameworkBenchmarks) && arena.body.frameworkBenchmarks.some((f) => f.framework === 'claude-agent-sdk'));
+  assert.ok(Array.isArray(arena.body.frameworkBenchmarks) && arena.body.frameworkBenchmarks.some((f) => f.framework === 'Claude'));
   assert.ok(Array.isArray(arena.body.cityBlotter) && arena.body.cityBlotter.some((b) => b.headline.includes('[AI]')));
 
   // 8. High-tier (L35+) 1-click human crime lock bypass (0.85x) & agent refusal

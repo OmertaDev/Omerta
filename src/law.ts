@@ -252,6 +252,13 @@ export async function flip(ch: CharacterRecord, victim: CharacterRecord, client:
   if (victim.heat_exposure >= LAW.INDICT_AT && !victim.indicted_at) {
     victim.indicted_at = new Date(); namedIndicted = true;
     await notify(client, victim.id, 'indicted', { graceHours: Math.round(LAW.INDICT_GRACE_MS / 3600000) });
+    bus.emit('agent:indicted', {
+      accountId: victim.account_id,
+      characterId: victim.id,
+      exposure: Math.round(Number(victim.heat_exposure || 0)),
+      indictedAt: victim.indicted_at.toISOString(),
+      source: 'informant',
+    });
   }
   await client.query(
     'INSERT INTO informants (id, witness_character, witness_account, target_character, target_account, seed) VALUES ($1,$2,$3,$4,$5,$6)',

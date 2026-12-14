@@ -76,11 +76,17 @@ const authenticate = async (player, base) => {
   return page;
 };
 const wetWork = async (page) => {
-  const directory = page.locator('#city-directory');
-  if (!await directory.evaluate(node => node.open)) await directory.locator(':scope > summary').click();
-  await page.locator('#grouprail [data-group="blood"]').click();
-  if (!await directory.evaluate(node => node.open)) await directory.locator(':scope > summary').click();
-  await page.locator('#tabs [data-tab="pvp"]').click();
+  const retro = page.locator('#retro-city-directory');
+  if (await retro.count()) {
+    await retro.locator(':scope > summary').click();
+    await retro.locator('[data-retro-tab="pvp"]').click();
+  } else {
+    const directory = page.locator('#city-directory');
+    if (!await directory.evaluate(node => node.open)) await directory.locator(':scope > summary').click();
+    await page.locator('#grouprail [data-group="blood"]').click();
+    if (!await directory.evaluate(node => node.open)) await directory.locator(':scope > summary').click();
+    await page.locator('#tabs [data-tab="pvp"]').click();
+  }
   await page.locator('#tab-pvp h2').filter({ hasText: 'People you know' }).waitFor();
 };
 

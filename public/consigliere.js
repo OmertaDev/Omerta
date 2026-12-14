@@ -86,10 +86,32 @@
       const entry = element('article', undefined, 'connection');
       const heading = element('div', undefined, 'row');
       heading.append(element('h3', (item.capability || 'Proposed action').replaceAll('_', ' ')));
+      const btns = element('div', undefined, 'row');
       const review = element('button', 'Review proposal', 'secondary');
       review.type = 'button';
       review.addEventListener('click', () => loadPreparation(item.id).catch(err => status(err.message, true)));
-      heading.append(review);
+      btns.append(review);
+      if (item.state === 'pending') {
+        const dismiss = element('button', 'Dismiss', 'secondary');
+        dismiss.type = 'button';
+        dismiss.addEventListener('click', async () => {
+          dismiss.disabled = true;
+          try {
+            await api(`/preparations/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+            if (preparation?.id === item.id) {
+              preparation = null;
+              $('approval-section').hidden = true;
+            }
+            await refresh();
+            status('Proposal dismissed.');
+          } catch (err) {
+            status(err.message, true);
+            dismiss.disabled = false;
+          }
+        });
+        btns.append(dismiss);
+      }
+      heading.append(btns);
       entry.append(heading);
       entry.append(element('p', `State: ${item.state} · Expires ${new Date(item.expiresAt).toLocaleString()}`, 'meta'));
       target.append(entry);
@@ -121,7 +143,8 @@
     $('prepare-scopes').replaceChildren();
     for (const entry of data.scopes || []) {
       const name = typeof entry === 'string' ? entry : entry.name;
-      if (typeof name !== 'string' || name === 'omerta.actions.commit') continue;
+      if (typeof name !== 'string' || name === 'omerta.actions.commit'
+          || name === 'omerta.coordination.read' || name === 'omerta.coordination.prepare') continue;
       const prepare = name.endsWith('.prepare');
       if (!prepare && !name.endsWith('.read')) continue;
       const label = element('label', undefined, 'scope');
@@ -165,6 +188,10 @@
     $('approve').textContent = preparation.state === 'executing' ? 'Check action result' : 'Approve this action';
     $('approve').disabled = !['pending', 'executing'].includes(preparation.state)
       || (preparation.state === 'pending' && new Date(preparation.expiresAt).getTime() <= Date.now());
+    if ($('dismiss-proposal')) {
+      $('dismiss-proposal').hidden = preparation.state !== 'pending';
+      $('dismiss-proposal').disabled = preparation.state !== 'pending';
+    }
     if (preparation.result) showReceipt(preparation);
   }
   function showReceipt(result) {
@@ -186,6 +213,10 @@
       || (result.state === 'expired' && !result.result)
       || (result.state === 'refused' && !ambiguousRefusal);
     $('approve').hidden = terminal;
+    if ($('dismiss-proposal')) {
+      $('dismiss-proposal').hidden = result.state !== 'pending';
+      $('dismiss-proposal').disabled = result.state !== 'pending';
+    }
     if (terminal) {
       $('approve').disabled = true;
     } else if (result.result || result.state === 'executing' || retryPending) {
@@ -228,15 +259,29 @@
       } });
       $('token-value').value = result.token;
       if ($('mcp-config-snippet')) {
-        $('mcp-config-snippet').textContent = JSON.stringify({
-          mcpServers: {
-            'omerta-consigliere': {
-              type: 'streamable-http',
-              url: `${location.origin}/mcp`,
-              headers: { Authorization: `Bearer ${result.token}` },
+        const snippetObj = provider === 'claude'
+          ? {
+            mcpServers: {
+              'omerta-consigliere': {
+                command: 'npx',
+                args: ['-y', 'omerta-mcp'],
+                env: {
+                  OMERTA_TOKEN: result.token,
+                  OMERTA_BASE_URL: location.origin,
+                },
+              },
             },
-          },
-        }, null, 2);
+          }
+          : {
+            mcpServers: {
+              'omerta-consigliere': {
+                type: 'streamable-http',
+                url: `${location.origin}/mcp`,
+                headers: { Authorization: `Bearer ${result.token}` },
+              },
+            },
+          };
+        $('mcp-config-snippet').textContent = JSON.stringify(snippetObj, null, 2);
       }
       $('token-result').hidden = false;
       await refresh();
@@ -284,7 +329,44 @@
       }
     }
   });
-  addEventListener('pagehide', clearToken);
+  if ($('dismiss-proposal')) {
+    $('dismiss-proposal').addEventListener('click', async () => {
+      if (!preparation) return;
+      $('dismiss-proposal').disabled = true;
+      try {
+        const res = await api(`/preparations/${encodeURIComponent(preparation.id)}`, { method: 'DELETE' });
+        showReceipt(res);
+        await refresh();
+        status('Proposal dismissed.');
+      } catch (error) {
+        status(error.message, true);
+        $('dismiss-proposal').disabled = false;
+      }
+    });
+  }
+  let liveWs = null;
+  function connectConsigliereWs() {
+    if (!token || typeof WebSocket !== 'function' || liveWs) return;
+    try {
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const sock = new WebSocket(`${proto}://${location.host}/v1/ws`, ['bearer', token]);
+      liveWs = sock;
+      sock.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          if (msg?.type === 'consigliere_proposal' || msg?.payload?.type === 'consigliere_proposal') {
+            refresh().catch(() => {});
+          }
+        } catch { /* ignore non-JSON frames */ }
+      };
+      sock.onclose = () => { if (liveWs === sock) liveWs = null; };
+      sock.onerror = () => { try { sock.close(); } catch { /* noop */ } };
+    } catch { /* fallback to manual refresh */ }
+  }
+  addEventListener('pagehide', () => {
+    clearToken();
+    try { liveWs?.close(); } catch { /* noop */ }
+  });
   if (!token) { $('signed-out').hidden = false; status(''); return; }
   let retryButton = null;
   async function startWorkspace() {
@@ -295,6 +377,7 @@
       await refresh();
       $('workspace').hidden = false;
       status('Connections and activity loaded.');
+      connectConsigliereWs();
       const id = new URLSearchParams(location.search).get('preparation');
       if (id) await loadPreparation(id);
     } catch (error) {

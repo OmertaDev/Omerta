@@ -9,6 +9,7 @@ import {
   CRIMES,
   DISTRICTS,
   MARKET,
+  MENTOR,
   SKILLS,
   activeGearOf,
   assetStat,
@@ -39,7 +40,17 @@ const escXml = (v: DomainValue) => String(v ?? '').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c] || c));
 
-const clampStr = (v: DomainValue, max: number) => cleanText(String(v ?? '')).trim().slice(0, max);
+const safeStr = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+
+const safeNum = (v: unknown, fallback = 0) => {
+  const n = typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const clampStr = (v: DomainValue, max: number) => {
+  if (typeof v !== 'string') return '';
+  return [...cleanText(v).trim()].slice(0, max).join('').trim();
+};
 
 // ── 1. TACTICS & BUILD COMPARISON (/v1/ux/tactics) ──────────────────────────────────────────────
 const APPROACH_SPECS = Object.freeze([
@@ -62,7 +73,9 @@ function crimeEstimate(crime: DomainValue, stats: { muscle: number; cunning: num
 
 function parseListParam(raw: DomainValue): string[] | null {
   if (raw === undefined || raw === null || raw === '') return null;
-  const s = String(raw).trim();
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  if (!s) return null;
   if (s === 'none') return [];
   return [...new Set(s.split(',').map((x) => x.trim()).filter(Boolean))].slice(0, 32);
 }
@@ -423,7 +436,7 @@ export async function crewWorkspaceBoard(db: Queryable, ch: CharacterRecord, opt
 export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterRecord, body: DomainValue = {}) {
   const ctx = await loadCrewContext(client, ch, body?.scope);
   if (!ctx) throw new GameError('no_crew', 'Join a crew or family before updating its planning room.');
-  const type = String(body?.type || '').trim();
+  const type = safeStr(body?.type);
   const opId = typeof body?.operationId === 'string' && body.operationId.trim() ? body.operationId.trim().slice(0, 80) : null;
   const subjectId = type === 'presence' ? 'crew' : (opId || 'crew');
 
@@ -439,7 +452,7 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
   } else if (type === 'pledge') {
     const what = clampStr(body?.what, 80);
     if (!what) throw new GameError('bad_pledge', 'Describe what you intend to contribute.');
-    const qty = Math.max(0, Math.min(1_000_000, Math.floor(Number(body?.quantity) || 0)));
+    const qty = Math.max(0, Math.min(1_000_000, Math.floor(safeNum(body?.quantity, 0))));
     await client.query(`DELETE FROM ux_crew_planning WHERE crew_id=$1 AND kind='pledge' AND subject_id=$2 AND account_id=$3`, [ctx.crew.id, subjectId, ch.account_id]);
     await client.query(
       `INSERT INTO ux_crew_planning (id, crew_id, operation_id, kind, subject_id, account_id, character_id, author_name, status, data_json)
@@ -448,7 +461,7 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
     );
   } else if (type === 'presence') {
     await client.query(`DELETE FROM ux_crew_planning WHERE crew_id=$1 AND kind='presence' AND account_id=$2`, [ctx.crew.id, ch.account_id]);
-    const mins = Math.max(0, Math.min(60, Math.floor(Number(body?.minutes) || 0)));
+    const mins = Math.max(0, Math.min(60, Math.floor(safeNum(body?.minutes, 0))));
     const msg = clampStr(body?.message, 100);
     if (mins > 0 && msg) {
       await client.query(
@@ -480,7 +493,7 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
     const title = clampStr(body?.title, 100);
     const options = Array.isArray(body?.options) ? body.options.map((x: DomainValue) => clampStr(x, 80)).filter(Boolean).slice(0, 6) : [];
     if (!title || options.length < 2) throw new GameError('bad_poll', 'Provide a question and 2 to 6 choices.');
-    const mins = Math.max(15, Math.min(1440, Math.floor(Number(body?.minutes) || 60)));
+    const mins = Math.max(15, Math.min(1440, Math.floor(safeNum(body?.minutes, 60) || 60)));
     const closesAt = new Date(Date.now() + mins * 60_000).toISOString();
     await client.query(
       `INSERT INTO ux_crew_planning (id, crew_id, operation_id, kind, subject_id, account_id, character_id, author_name, status, data_json)
@@ -488,7 +501,7 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
       [crypto.randomUUID(), ctx.crew.id, opId, subjectId, ch.account_id, ch.id, ch.name, JSON.stringify({ title, options, closesAt })],
     );
   } else if (type === 'availability') {
-    const title = clampStr(body?.title || 'When can we meet?', 100);
+    const title = clampStr(body?.title, 100) || 'When can we meet?';
     const slots = Array.isArray(body?.slots)
       ? body.slots
         .map((s: DomainValue) => {
@@ -502,7 +515,7 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
         .slice(0, 6)
       : [];
     if (slots.length < 2) throw new GameError('bad_availability', 'Provide 2 to 6 valid time options.');
-    const timezone = clampStr(body?.timezone || 'UTC', 60);
+    const timezone = clampStr(body?.timezone, 60) || 'UTC';
     const closesAt = new Date(Date.now() + 24 * 3600_000).toISOString();
     await client.query(
       `INSERT INTO ux_crew_planning (id, crew_id, operation_id, kind, subject_id, account_id, character_id, author_name, status, data_json)
@@ -558,7 +571,7 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
       [crypto.randomUUID(), ctx.crew.id, opId, type, subjectId, ch.account_id, ch.id, ch.name, JSON.stringify(payload)],
     );
   } else if (type === 'vote') {
-    const noteId = String(body?.noteId || '');
+    const noteId = safeStr(body?.noteId);
     const opt = parseStrictInt(body?.option);
     const row = (await client.query(`SELECT * FROM ux_crew_planning WHERE id=$1 AND crew_id=$2 FOR UPDATE`, [noteId, ctx.crew.id])).rows[0];
     if (!row || row.status !== 'open') throw new GameError('poll_closed', 'That planning poll is closed.');
@@ -570,7 +583,7 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
     votes[ch.account_id] = opt;
     await client.query(`UPDATE ux_crew_planning SET votes_json=$2, updated_at=now() WHERE id=$1`, [row.id, JSON.stringify(votes)]);
   } else if (type === 'close' || type === 'remove') {
-    const noteId = String(body?.noteId || '');
+    const noteId = safeStr(body?.noteId);
     const row = (await client.query(`SELECT * FROM ux_crew_planning WHERE id=$1 AND crew_id=$2 FOR UPDATE`, [noteId, ctx.crew.id])).rows[0];
     if (!row || row.status === 'removed') throw new GameError('not_found', 'That planning entry could not be found.');
     if (row.account_id !== ch.account_id && !ctx.crew.leader) throw new GameError('forbidden', 'Only the author or crew leader can moderate that entry.');
@@ -658,7 +671,7 @@ export async function crewCommunityBoard(db: Queryable, ch: CharacterRecord, opt
       const parts = Array.isArray(data.participants) ? data.participants : [];
       base.participants = parts.map((p: DomainValue) => ({
         ...p,
-        mine: p.accountId === ch.account_id,
+        mine: p.accountId === ch.account_id && p.characterId === ch.id,
       }));
     }
     entries.push(base);
@@ -687,14 +700,14 @@ export async function crewCommunityBoard(db: Queryable, ch: CharacterRecord, opt
 export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterRecord, body: DomainValue = {}) {
   const ctx = await loadCrewContext(client, ch, body?.scope);
   if (!ctx) throw new GameError('no_crew', 'Join a crew or family to update its community record.');
-  const type = String(body?.type || '').trim();
+  const type = safeStr(body?.type);
 
   if (type === 'thread') {
     const title = clampStr(body?.title, 100);
     const text = clampStr(body?.body, 1200);
     if (!title || !text) throw new GameError('bad_thread', 'Provide a title and message for the conversation.');
     const anchorKind = ['question', 'operation', 'plan'].includes(body?.anchorKind) ? body.anchorKind : 'question';
-    const anchorId = body?.anchorId ? String(body.anchorId).slice(0, 80) : null;
+    const anchorId = typeof body?.anchorId === 'string' && body.anchorId.trim() ? body.anchorId.trim().slice(0, 80) : null;
     const steps = Array.isArray(body?.steps)
       ? body.steps.map((s: DomainValue, i: number) => ({ id: `step-${i + 1}`, title: clampStr(s, 100) })).filter((s: DomainValue) => s.title).slice(0, 8)
       : [];
@@ -705,7 +718,7 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
       [crypto.randomUUID(), ctx.crew.id, anchorKind, anchorId, ch.account_id, ch.id, ch.name, JSON.stringify({ title, body: text, spoiler: Boolean(body?.spoiler), anchorTitle, steps })],
     );
   } else if (type === 'reply') {
-    const threadId = String(body?.threadId || '');
+    const threadId = safeStr(body?.threadId);
     const text = clampStr(body?.body, 1200);
     if (!threadId || !text) throw new GameError('bad_reply', 'Provide a reply comment.');
     const thread = (await client.query(`SELECT * FROM ux_crew_community WHERE id=$1 AND crew_id=$2 AND kind='thread'`, [threadId, ctx.crew.id])).rows[0];
@@ -718,10 +731,10 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
       [crypto.randomUUID(), ctx.crew.id, thread.id, ch.account_id, ch.id, ch.name, JSON.stringify({ body: text, spoiler: Boolean(body?.spoiler), stepId: step?.id || null, stepTitle: step?.title || null })],
     );
   } else if (type === 'emote') {
-    const emoteId = String(body?.emote || '');
+    const emoteId = safeStr(body?.emote);
     const line = Object.hasOwn(COMMUNITY_EMOTES, emoteId) ? (COMMUNITY_EMOTES as Record<string, string>)[emoteId] : null;
     if (!line) throw new GameError('bad_emote', 'Choose one of the listed emotes.');
-    const threadId = body?.threadId ? String(body.threadId) : null;
+    const threadId = typeof body?.threadId === 'string' && body.threadId.trim() ? body.threadId.trim() : null;
     if (threadId) {
       const thread = (await client.query(`SELECT id, status FROM ux_crew_community WHERE id=$1 AND crew_id=$2 AND kind='thread'`, [threadId, ctx.crew.id])).rows[0];
       if (!thread || thread.status !== 'open') throw new GameError('thread_closed', 'That conversation is closed.');
@@ -733,7 +746,7 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
     );
   } else if (type === 'pin') {
     const title = clampStr(body?.title, 100);
-    const destinationId = String(body?.destinationId || '');
+    const destinationId = safeStr(body?.destinationId);
     if (!title || !DISTRICTS.some((d: DomainValue) => d.id === destinationId)) {
       throw new GameError('bad_pin', 'Provide a title and valid public district destination.');
     }
@@ -744,9 +757,12 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
       [crypto.randomUUID(), ctx.crew.id, ch.account_id, ch.id, ch.name, JSON.stringify({ title, destinationId, note, spoiler: Boolean(body?.spoiler) })],
     );
   } else if (type === 'manual') {
+    const expectedRev = body?.revision === undefined || body?.revision === null ? 0 : parseStrictInt(body.revision);
+    if (!Number.isInteger(expectedRev) || expectedRev < 0) {
+      throw new GameError('bad_revision', 'Provide a valid non-negative integer revision.');
+    }
     if (ctx.scope === 'family') await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [ctx.crew.rawGangId]);
     else await client.query('SELECT id FROM crews WHERE id=$1 FOR UPDATE', [ctx.crew.id]);
-    const expectedRev = Number(body?.revision ?? 0);
     const cur = (await client.query(`SELECT * FROM ux_crew_community WHERE crew_id=$1 AND kind='manual' ORDER BY revision DESC LIMIT 1 FOR UPDATE`, [ctx.crew.id])).rows[0];
     const currentRev = cur && cur.status !== 'removed' ? Number(cur.revision) : 0;
     if (expectedRev !== currentRev) {
@@ -774,16 +790,21 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
     }
   } else if (type === 'crest') {
     if (!ctx.crew.leader) throw new GameError('leader_only', 'Only the crew or family leader can publish the crest.');
+    const expectedRev = body?.revision === undefined || body?.revision === null ? 0 : parseStrictInt(body.revision);
+    if (!Number.isInteger(expectedRev) || expectedRev < 0) {
+      throw new GameError('bad_revision', 'Provide a valid non-negative integer revision.');
+    }
     if (ctx.scope === 'family') await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [ctx.crew.rawGangId]);
     else await client.query('SELECT id FROM crews WHERE id=$1 FOR UPDATE', [ctx.crew.id]);
-    const expectedRev = Number(body?.revision ?? 0);
     const cur = (await client.query(`SELECT * FROM ux_crew_community WHERE crew_id=$1 AND kind='crest' ORDER BY revision DESC LIMIT 1 FOR UPDATE`, [ctx.crew.id])).rows[0];
     const currentRev = cur && cur.status !== 'removed' ? Number(cur.revision) : 0;
     if (expectedRev !== currentRev) throw new GameError('community_conflict', 'The crew crest changed. Refresh before publishing.');
     const shape = CREST_OPTIONS.shapes.includes(body?.shape) ? body.shape : 'shield';
     const symbol = CREST_OPTIONS.symbols.includes(body?.symbol) ? body.symbol : 'key';
-    const primary = /^#[0-9a-f]{6}$/i.test(String(body?.primary || '')) ? String(body.primary) : '#1e262b';
-    const secondary = /^#[0-9a-f]{6}$/i.test(String(body?.secondary || '')) ? String(body.secondary) : '#d3b16c';
+    const rawPrimary = typeof body?.primary === 'string' ? body.primary : '';
+    const primary = /^#[0-9a-f]{6}$/i.test(rawPrimary) ? rawPrimary : '#1e262b';
+    const rawSecondary = typeof body?.secondary === 'string' ? body.secondary : '';
+    const secondary = /^#[0-9a-f]{6}$/i.test(rawSecondary) ? rawSecondary : '#d3b16c';
     const motto = clampStr(body?.motto, 24);
     const payload = JSON.stringify({ shape, symbol, primary, secondary, motto });
     if (cur) {
@@ -802,7 +823,7 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
   } else if (type === 'portrait') {
     const caption = clampStr(body?.caption, 140);
     if (!caption) throw new GameError('bad_portrait', 'Provide a caption for the group portrait.');
-    const invitedIds = new Set(Array.isArray(body?.participants) ? body.participants.map(String) : []);
+    const invitedIds = new Set(Array.isArray(body?.participants) ? body.participants.filter((x: unknown): x is string => typeof x === 'string') : []);
     invitedIds.add(ch.id);
     const participants = ctx.members
       .filter((m) => m.characterId && invitedIds.has(m.characterId))
@@ -819,7 +840,7 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
       [crypto.randomUUID(), ctx.crew.id, ch.account_id, ch.id, ch.name, JSON.stringify({ caption, participants, expiresAt })],
     );
   } else if (type === 'consent') {
-    const portraitId = String(body?.portraitId || '');
+    const portraitId = safeStr(body?.portraitId);
     const row = (await client.query(`SELECT * FROM ux_crew_community WHERE id=$1 AND crew_id=$2 AND kind='portrait' FOR UPDATE`, [portraitId, ctx.crew.id])).rows[0];
     if (!row || row.status !== 'open') throw new GameError('not_found', 'That group portrait is no longer open.');
     const data = safeJson<DomainValue>(row.data_json, {});
@@ -827,12 +848,12 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
       throw new GameError('expired', 'That group portrait has expired.');
     }
     const parts = Array.isArray(data.participants) ? data.participants : [];
-    const mine = parts.find((p: DomainValue) => p.accountId === ch.account_id);
+    const mine = parts.find((p: DomainValue) => p.accountId === ch.account_id && p.characterId === ch.id);
     if (!mine) throw new GameError('forbidden', 'You are not invited to that portrait.');
     mine.status = body?.accept ? 'accepted' : 'revoked';
     await client.query(`UPDATE ux_crew_community SET data_json=$2, updated_at=now() WHERE id=$1`, [row.id, JSON.stringify({ ...data, participants: parts })]);
   } else if (type === 'close' || type === 'remove') {
-    const entryId = String(body?.entryId || '');
+    const entryId = safeStr(body?.entryId);
     const row = (await client.query(`SELECT * FROM ux_crew_community WHERE id=$1 AND crew_id=$2 FOR UPDATE`, [entryId, ctx.crew.id])).rows[0];
     if (!row || row.status === 'removed') throw new GameError('not_found', 'That community record could not be found.');
     if (row.account_id !== ch.account_id && !ctx.crew.leader) throw new GameError('forbidden', 'Only the author or crew leader can moderate that record.');
@@ -846,15 +867,15 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
 export async function crewPortraitSvg(db: Queryable, ch: CharacterRecord, portraitId: DomainValue) {
   const ctx = await loadCrewContext(db, ch);
   if (!ctx) throw new GameError('no_crew', 'Crew membership required.');
-  const row = (await db.query(`SELECT * FROM ux_crew_community WHERE id=$1 AND crew_id=$2 AND kind='portrait'`, [String(portraitId || ''), ctx.crew.id])).rows[0];
+  const row = (await db.query(`SELECT * FROM ux_crew_community WHERE id=$1 AND crew_id=$2 AND kind='portrait'`, [safeStr(portraitId), ctx.crew.id])).rows[0];
   if (!row || row.status !== 'open') throw new GameError('not_found', 'Portrait record not found.');
   const data = safeJson<DomainValue>(row.data_json, {});
   if (data.expiresAt && Date.parse(String(data.expiresAt)) <= Date.now()) {
     throw new GameError('expired', 'That group portrait has expired.');
   }
-  const currentAccounts = new Set(ctx.members.map((m) => m.accountId));
+  const liveCharIds = new Set(ctx.members.map((m) => m.characterId).filter(Boolean));
   const accepted = (Array.isArray(data.participants) ? data.participants : [])
-    .filter((p: DomainValue) => p.status === 'accepted' && currentAccounts.has(p.accountId));
+    .filter((p: DomainValue) => p.status === 'accepted' && Boolean(p.characterId) && liveCharIds.has(p.characterId));
   if (accepted.length < 2) throw new GameError('consent_required', 'At least two crewmates must consent before downloading a portrait.');
   const width = Math.max(480, accepted.length * 140 + 80);
   const cards = accepted.map((p: DomainValue, i: number) => {
@@ -868,11 +889,14 @@ export async function crewPortraitSvg(db: Queryable, ch: CharacterRecord, portra
 export async function crewOperationPlayback(db: Queryable, ch: CharacterRecord, operationId: DomainValue) {
   const ctx = await loadCrewContext(db, ch);
   if (!ctx) throw new GameError('no_crew', 'Crew membership required.');
-  const opId = String(operationId || '').slice(0, 80);
+  const opId = safeStr(operationId).slice(0, 80);
   const operations = await loadCrewOperations(db, ctx);
   const matchedOp = operations.find((o: DomainValue) => o.id === opId) || null;
   const rows = (await db.query(
-    `SELECT kind, author_name, data_json, created_at FROM ux_crew_planning WHERE crew_id=$1 AND operation_id=$2 ORDER BY created_at ASC LIMIT 50`,
+    `SELECT kind, author_name, data_json, created_at
+       FROM ux_crew_planning
+      WHERE crew_id=$1 AND operation_id=$2 AND status <> 'removed'
+      ORDER BY created_at ASC LIMIT 50`,
     [ctx.crew.id, opId],
   )).rows;
   return {
@@ -891,41 +915,89 @@ export async function crewOperationPlayback(db: Queryable, ch: CharacterRecord, 
 // ── 5. MENTOR SUBJECTS (/v1/ux/mentor-subjects) ─────────────────────────────────────────────────
 export async function mentorSubjectsBoard(db: Queryable, ch: CharacterRecord) {
   const lvl = levelOf(Number(ch.respect || 0));
-  const own = (await db.query('SELECT * FROM ux_mentor_subjects WHERE account_id=$1', [ch.account_id])).rows[0] || null;
+  const acctInfo = (await db.query(
+    `SELECT COALESCE(ap.agent_flag, false) AS agent_flag,
+            EXISTS (SELECT 1 FROM mentorships m WHERE m.protege_account = $1) AS has_mentor
+       FROM account_persistent ap
+      WHERE ap.account_id = $1`,
+    [ch.account_id],
+  )).rows[0] || null;
+  const isHuman = !ch.is_npc && !acctInfo?.agent_flag;
+  const canOffer = isHuman && lvl >= MENTOR.MIN_LVL;
+  const canSeek = isHuman && lvl <= MENTOR.PROTEGE_MAX_LVL && !acctInfo?.has_mentor;
+  const own = (await db.query(
+    'SELECT * FROM ux_mentor_subjects WHERE account_id=$1 AND character_id=$2',
+    [ch.account_id, ch.id],
+  )).rows[0] || null;
   const rows = (await db.query(
-    `SELECT * FROM ux_mentor_subjects
-      WHERE published_until IS NOT NULL AND published_until > now()
-      ORDER BY updated_at DESC LIMIT 40`,
+    `SELECT u.account_id, u.character_id, c.name, c.respect, u.specialties_json, u.help_subject, u.published_until,
+            EXISTS (SELECT 1 FROM mentorships m WHERE m.protege_account = u.account_id) AS has_mentor
+       FROM ux_mentor_subjects u
+       JOIN characters c ON c.id = u.character_id AND c.alive AND NOT c.is_npc
+       JOIN accounts a ON a.id = u.account_id AND a.status <> 'banned'
+       LEFT JOIN account_persistent ap ON ap.account_id = u.account_id
+      WHERE u.published_until IS NOT NULL AND u.published_until > now()
+        AND COALESCE(ap.agent_flag, false) = false
+      ORDER BY u.updated_at DESC LIMIT 40`,
   )).rows;
+  const people = rows.map((r: DomainValue) => {
+    const pLvl = levelOf(Number(r.respect || 0));
+    const specialties = pLvl >= MENTOR.MIN_LVL ? safeJson<string[]>(r.specialties_json, []) : [];
+    const helpSubject = pLvl <= MENTOR.PROTEGE_MAX_LVL && !r.has_mentor ? String(r.help_subject || '') : '';
+    return {
+      characterId: r.character_id,
+      name: r.name,
+      specialties,
+      helpSubject,
+      publishedUntil: new Date(r.published_until).toISOString(),
+      mine: r.account_id === ch.account_id,
+    };
+  }).filter((p: DomainValue) => p.specialties.length > 0 || p.helpSubject.length > 0);
   return {
     me: {
       characterId: ch.id,
-      canOffer: lvl >= 5,
-      canSeek: true,
-      specialties: own ? safeJson<string[]>(own.specialties_json, []) : [],
+      canOffer,
+      canSeek,
+      specialties: own && canOffer ? safeJson<string[]>(own.specialties_json, []) : [],
       helpSubject: own ? String(own.help_subject || '') : '',
       publishedUntil: own?.published_until ? new Date(own.published_until).toISOString() : null,
     },
-    people: rows.map((r: DomainValue) => ({
-      characterId: r.character_id,
-      name: r.name,
-      specialties: safeJson<string[]>(r.specialties_json, []),
-      helpSubject: String(r.help_subject || ''),
-      publishedUntil: new Date(r.published_until).toISOString(),
-      mine: r.account_id === ch.account_id,
-    })),
+    people,
   };
 }
 
 export async function saveMentorSubjects(client: PoolClientLike, ch: CharacterRecord, body: DomainValue = {}) {
   const lvl = levelOf(Number(ch.respect || 0));
-  if (body?.publish && lvl < 5) {
-    throw new GameError('level', 'Reach Level 5 before publishing mentor availability.');
+  if (body?.specialties !== undefined && body?.specialties !== null
+    && (!Array.isArray(body.specialties) || body.specialties.some((s: unknown) => typeof s !== 'string'))) {
+    throw new GameError('bad_specialties', 'Specialties must be a list of strings.');
+  }
+  if (body?.helpSubject !== undefined && body?.helpSubject !== null && typeof body.helpSubject !== 'string') {
+    throw new GameError('bad_subject', 'Help subject must be a string.');
   }
   const specialties = Array.isArray(body?.specialties)
     ? body.specialties.map((s: DomainValue) => clampStr(s, 40)).filter(Boolean).slice(0, 5)
     : [];
   const helpSubject = clampStr(body?.helpSubject, 120);
+  if (specialties.length > 0 && lvl < MENTOR.MIN_LVL) {
+    throw new GameError('level', `Reach Level ${MENTOR.MIN_LVL} before offering mentor specialties.`);
+  }
+  if (body?.publish) {
+    const acctInfo = (await client.query(
+      `SELECT COALESCE(ap.agent_flag, false) AS agent_flag,
+              EXISTS (SELECT 1 FROM mentorships m WHERE m.protege_account = $1) AS has_mentor
+         FROM account_persistent ap
+        WHERE ap.account_id = $1`,
+      [ch.account_id],
+    )).rows[0] || null;
+    if (ch.is_npc || acctInfo?.agent_flag) throw new GameError('no', 'Not available.');
+    if (lvl < MENTOR.MIN_LVL) {
+      if (acctInfo?.has_mentor) throw new GameError('have_mentor', 'You already have a mentor.');
+      if (lvl > MENTOR.PROTEGE_MAX_LVL || !helpSubject) {
+        throw new GameError('level', `Reach Level ${MENTOR.MIN_LVL} to publish mentor availability, or provide a help subject at Level 1-${MENTOR.PROTEGE_MAX_LVL}.`);
+      }
+    }
+  }
   const publishedUntil = body?.publish ? new Date(Date.now() + 30 * 86400_000) : null;
   await client.query(
     `INSERT INTO ux_mentor_subjects (account_id, character_id, name, specialties_json, help_subject, published_until, updated_at)
@@ -962,9 +1034,10 @@ function storyCaseState(board: DomainValue) {
 
 export async function investigationsCatalog(db: Queryable, accountId: DomainValue, ch: CharacterRecord) {
   const catalog = await mysteryCatalogForCharacter(db, accountId, ch);
+  const nowMs = Date.now();
   return {
     cases: catalog.map((c: DomainValue) => {
-      const graph = resolveMysteryGraph(c.graphId);
+      const graph = resolveMysteryGraph(c.graphId, nowMs, { allowHistoricalTimed: true });
       const trail = (graph?.nodes || []).map((n: DomainValue) => ({
         id: n.id,
         title: n.title,
@@ -1007,7 +1080,7 @@ async function safeProjection(db: Queryable, accountId: DomainValue, ch: Charact
 }
 
 export async function investigationDetail(db: Queryable, accountId: DomainValue, ch: CharacterRecord, graphId: DomainValue) {
-  const graph = resolveMysteryGraph(graphId);
+  const graph = resolveMysteryGraph(graphId, Date.now(), { allowHistoricalTimed: true });
   if (!graph) throw new GameError('mystery_graph', 'No such investigation file.');
   const proj = await safeProjection(db, accountId, ch, graph);
   const cast = speakerForGraph(graph);
@@ -1041,12 +1114,12 @@ export async function investigationDetail(db: Queryable, accountId: DomainValue,
 }
 
 export async function investigationHint(db: Queryable, accountId: DomainValue, ch: CharacterRecord, graphId: DomainValue, nodeId: DomainValue, rawLevel: DomainValue) {
-  const level = Math.floor(Number(rawLevel));
+  const level = parseStrictInt(rawLevel);
   if (!Number.isInteger(level) || level < 1 || level > 3) throw new GameError('bad_hint_level', 'Hint level must be 1, 2, or 3.');
-  const graph = resolveMysteryGraph(graphId);
+  const graph = resolveMysteryGraph(graphId, Date.now(), { allowHistoricalTimed: true });
   if (!graph) throw new GameError('mystery_graph', 'No such investigation file.');
   const proj = await safeProjection(db, accountId, ch, graph);
-  const visible = (proj.nodes || []).find((n: DomainValue) => n.id === String(nodeId || ''));
+  const visible = (proj.nodes || []).find((n: DomainValue) => n.id === safeStr(nodeId));
   if (!visible) throw new GameError('mystery_node_unavailable', 'That step has not been revealed yet.');
   const raw = (graph.nodes || []).find((g: DomainValue) => g.id === visible.id) || {};
   const districtNote = raw.district ? `Stand in ${raw.district}` : 'Review your current district';
@@ -1087,7 +1160,7 @@ export async function investigationItemsBoard(db: Queryable, accountId: DomainVa
 }
 
 export async function storyCaseDetail(db: Queryable, accountId: DomainValue, ch: CharacterRecord, graphId: DomainValue) {
-  const graph = resolveMysteryGraph(graphId);
+  const graph = resolveMysteryGraph(graphId, Date.now(), { allowHistoricalTimed: true });
   if (!graph) throw new GameError('mystery_graph', 'No such story file.');
   const proj = await safeProjection(db, accountId, ch, graph);
   const castInfo = speakerForGraph(graph);
@@ -1152,8 +1225,9 @@ export async function storyOverview(db: Queryable, accountId: DomainValue, ch: C
   }
   const cases: DomainValue[] = [];
   const castMap = new Map<string, DomainValue>();
+  const nowMs = Date.now();
   for (const gid of byGraph.keys()) {
-    const graph = resolveMysteryGraph(gid);
+    const graph = resolveMysteryGraph(gid, nowMs, { allowHistoricalTimed: true });
     if (!graph) continue;
     const detail = await storyCaseDetail(db, accountId, ch, graph.id);
     cases.push(detail);
@@ -1189,12 +1263,17 @@ export async function questingBoard(db: Queryable, accountId: DomainValue, ch: C
     `SELECT graph_id, completed_at FROM mystery_instances WHERE authority_account_id=$1 AND status='completed' ORDER BY completed_at DESC`,
     [accountId],
   )).rows;
+  const ownerGen = Math.max(1, Math.floor(Number(ch.generation || 1)));
   const favors = (await db.query(
     `SELECT f.npc_character_id, f.favor, c.name, c.loc
        FROM city_npc_favors f
-       LEFT JOIN characters c ON c.id = f.npc_character_id
-      WHERE f.owner_character_id=$1`,
-    [ch.id],
+       INNER JOIN characters c
+         ON c.id = f.npc_character_id
+        AND c.alive
+        AND c.is_npc
+        AND c.generation = f.npc_generation
+      WHERE f.owner_character_id=$1 AND f.owner_generation=$2 AND f.favor > 0`,
+    [ch.id, ownerGen],
   )).rows;
   const solvedPractice = (await db.query(
     `SELECT 1 FROM ux_questing_practice WHERE account_id=$1 AND exercise_id=$2`,
@@ -1210,9 +1289,10 @@ export async function questingBoard(db: Queryable, accountId: DomainValue, ch: C
     uniqueCompleted.push(r);
   }
   const distinctCases = uniqueCompleted.length;
+  const nowMs = Date.now();
   const districtScenes = uniqueCompleted
     .map((r: DomainValue) => {
-      const graph = resolveMysteryGraph(r.graph_id);
+      const graph = resolveMysteryGraph(r.graph_id, nowMs, { allowHistoricalTimed: true });
       const dist = graph?.district || graph?.nodes?.[0]?.district || null;
       if (!graph || !dist) return null;
       return {
@@ -1261,9 +1341,12 @@ export async function questingBoard(db: Queryable, accountId: DomainValue, ch: C
 }
 
 export async function submitQuestingPractice(client: PoolClientLike, accountId: DomainValue, body: DomainValue = {}) {
-  const exerciseId = String(body?.exerciseId || '');
+  const exerciseId = safeStr(body?.exerciseId);
   if (exerciseId !== PRACTICE_EXERCISE.id) throw new GameError('bad_exercise', 'Unknown practice exercise.');
-  const ids = Array.isArray(body?.ids) ? [...new Set(body.ids.map(String))].sort() : [];
+  if (body?.ids !== undefined && (!Array.isArray(body.ids) || body.ids.some((x: unknown) => typeof x !== 'string'))) {
+    throw new GameError('bad_ids', 'Provide an array of clue IDs.');
+  }
+  const ids = Array.isArray(body?.ids) ? [...new Set((body.ids as string[]).map((x) => x.trim()))].sort() : [];
   const expected = [...PRACTICE_EXERCISE.solution].sort();
   const solved = ids.length === expected.length && ids.every((v, i) => v === expected[i]);
   if (solved) {
@@ -1355,6 +1438,7 @@ export async function questWorkshopBoard(db: Queryable, accountId: DomainValue) 
       id: r.id,
       title: r.title,
       authorCredit: r.author_name,
+      isAuthor: r.author_account_id === accountId,
       solved: Boolean(r.solved_by_me),
       rating: Number(r.avg_rating || 0),
       ratings: Number(r.rating_count || 0),
@@ -1363,15 +1447,19 @@ export async function questWorkshopBoard(db: Queryable, accountId: DomainValue) 
   };
 }
 
+const MAX_MYSTERIES_PER_ACCOUNT = 20;
+
 export async function createCommunityMystery(client: PoolClientLike, ch: CharacterRecord, body: DomainValue = {}) {
-  const title = clampStr(body?.title, 80);
+  if (typeof body?.title !== 'string') throw new GameError('bad_title', 'Mystery title must be 3 to 80 characters.');
+  const title = clampStr(body.title, 80);
   if (title.length < 3) throw new GameError('bad_title', 'Mystery title must be 3 to 80 characters.');
-  const templateId = String(body?.templateId || '');
-  const sceneId = String(body?.sceneId || '');
-  const culpritId = String(body?.culpritId || '');
-  const clueIds: string[] = Array.isArray(body?.clueIds)
-    ? [...new Set((body.clueIds as DomainValue[]).map((x: DomainValue) => String(x)))]
-    : [];
+  const templateId = safeStr(body?.templateId);
+  const sceneId = safeStr(body?.sceneId);
+  const culpritId = safeStr(body?.culpritId);
+  if (!Array.isArray(body?.clueIds) || body.clueIds.some((x: unknown) => typeof x !== 'string')) {
+    throw new GameError('bad_clues', 'Choose 2 to 6 approved clues.');
+  }
+  const clueIds: string[] = [...new Set((body.clueIds as string[]).map((x) => x.trim()))];
   if (!WORKSHOP_TEMPLATES.some((t) => t.id === templateId)) throw new GameError('bad_template', 'Choose an approved story template.');
   if (!WORKSHOP_SCENES.some((s) => s.id === sceneId)) throw new GameError('bad_scene', 'Choose an approved scene.');
   if (!WORKSHOP_SUSPECTS.some((s) => s.id === culpritId)) throw new GameError('bad_culprit', 'Choose an approved suspect.');
@@ -1381,6 +1469,13 @@ export async function createCommunityMystery(client: PoolClientLike, ch: Charact
   const matches = matchingSuspectsForClues(clueIds);
   if (matches.length !== 1 || matches[0].id !== culpritId) {
     throw new GameError('ambiguous_mystery', 'The selected clues must uniquely identify your chosen culprit (and no other suspect).');
+  }
+  const existingCount = Number((await client.query(
+    'SELECT COUNT(*) n FROM ux_community_mysteries WHERE author_account_id=$1',
+    [ch.account_id],
+  )).rows[0]?.n || 0);
+  if (existingCount >= MAX_MYSTERIES_PER_ACCOUNT) {
+    throw new GameError('mystery_limit', `You may create at most ${MAX_MYSTERIES_PER_ACCOUNT} community mysteries.`);
   }
   const id = crypto.randomUUID();
   await client.query(
@@ -1392,7 +1487,7 @@ export async function createCommunityMystery(client: PoolClientLike, ch: Charact
 }
 
 export async function getCommunityMystery(db: Queryable, accountId: DomainValue, id: DomainValue) {
-  const row = (await db.query('SELECT * FROM ux_community_mysteries WHERE id=$1', [String(id || '')])).rows[0];
+  const row = (await db.query('SELECT * FROM ux_community_mysteries WHERE id=$1', [safeStr(id)])).rows[0];
   if (!row || (row.status !== 'published' && row.author_account_id !== accountId)) {
     throw new GameError('not_found', 'That community mystery is not available.');
   }
@@ -1405,6 +1500,7 @@ export async function getCommunityMystery(db: Queryable, accountId: DomainValue,
       id: row.id,
       title: row.title,
       authorCredit: row.author_name,
+      isAuthor: row.author_account_id === accountId,
       setup: tpl.setup,
       question: tpl.question,
       scene,
@@ -1417,7 +1513,7 @@ export async function getCommunityMystery(db: Queryable, accountId: DomainValue,
 }
 
 export async function publishCommunityMystery(client: PoolClientLike, accountId: DomainValue, id: DomainValue) {
-  const row = (await client.query('SELECT * FROM ux_community_mysteries WHERE id=$1 AND author_account_id=$2 FOR UPDATE', [String(id || ''), accountId])).rows[0];
+  const row = (await client.query('SELECT * FROM ux_community_mysteries WHERE id=$1 AND author_account_id=$2 FOR UPDATE', [safeStr(id), accountId])).rows[0];
   if (!row) throw new GameError('not_found', 'Mystery draft not found.');
   if (row.status === 'published') return { ok: true, id: row.id, status: 'published' };
   const clueIds = safeJson<string[]>(row.clue_ids_json, []);
@@ -1430,10 +1526,13 @@ export async function publishCommunityMystery(client: PoolClientLike, accountId:
 }
 
 export async function solveCommunityMystery(client: PoolClientLike, accountId: DomainValue, id: DomainValue, body: DomainValue = {}) {
-  const row = (await client.query(`SELECT * FROM ux_community_mysteries WHERE id=$1 AND status='published'`, [String(id || '')])).rows[0];
+  const row = (await client.query(`SELECT * FROM ux_community_mysteries WHERE id=$1 AND status='published'`, [safeStr(id)])).rows[0];
   if (!row) throw new GameError('not_found', 'Published mystery not found.');
   if (row.author_account_id === accountId) throw new GameError('own_mystery', 'You authored this mystery.');
-  const suspectId = String(body?.suspectId || '');
+  if (typeof body?.suspectId !== 'string' || !body.suspectId.trim()) {
+    throw new GameError('bad_suspect', 'Choose a suspect.');
+  }
+  const suspectId = body.suspectId.trim();
   const solved = suspectId === row.culprit_id;
   if (solved) {
     await client.query(
@@ -1450,7 +1549,7 @@ export async function solveCommunityMystery(client: PoolClientLike, accountId: D
 export async function rateCommunityMystery(client: PoolClientLike, accountId: DomainValue, id: DomainValue, body: DomainValue = {}) {
   const stars = parseStrictInt(body?.stars);
   if (!Number.isInteger(stars) || stars < 1 || stars > 5) throw new GameError('bad_rating', 'Choose a rating between 1 and 5 stars.');
-  const row = (await client.query(`SELECT * FROM ux_community_mysteries WHERE id=$1 AND status='published'`, [String(id || '')])).rows[0];
+  const row = (await client.query(`SELECT * FROM ux_community_mysteries WHERE id=$1 AND status='published'`, [safeStr(id)])).rows[0];
   if (!row) throw new GameError('not_found', 'Published mystery not found.');
   if (row.author_account_id === accountId) throw new GameError('own_mystery', 'You cannot rate your own mystery.');
   const solve = (await client.query(`SELECT solved FROM ux_community_mystery_solves WHERE mystery_id=$1 AND account_id=$2`, [row.id, accountId])).rows[0];

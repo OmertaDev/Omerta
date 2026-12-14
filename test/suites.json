@@ -199,6 +199,8 @@
     "node test/wave30.js",
     "node test/wave31.js",
     "node test/wave32.js",
+    "node test/wave33.js",
+    "node test/wave34.js",
     "node test/qualification.js",
     "node test/early-game-hooks.js",
     "node test/async-social.js",

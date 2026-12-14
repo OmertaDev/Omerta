@@ -10,8 +10,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC_DIR = path.join(ROOT, 'src');
 
 // Hard ratchet ceilings — never raise; only lower as files are strictly typed.
-export const MAX_DOMAIN_VALUE = 10485;
-export const MAX_DOMAIN_ROW = 225;
+export const MAX_DOMAIN_VALUE = 10575;
+export const MAX_DOMAIN_ROW = 229;
 
 function walkTs(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

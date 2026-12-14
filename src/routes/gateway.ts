@@ -27,11 +27,34 @@ const TOOL_ALIASES: DomainValue = Object.freeze({
   get_crafting_recipes: 'find_crafting_options',
 });
 
+const CURATED_MCP_CAPABILITIES = new Set([
+  'get_player_context',
+  'get_inventory',
+  'get_crafting_recipes',
+  'get_active_mysteries',
+  'get_mystery_context',
+  'get_crew',
+  'get_family',
+  'get_territory_state',
+  'get_available_missions',
+  'get_season_progress',
+  'get_economy_context',
+  'get_syndicate_operations',
+  'get_actionable_context',
+  'prepare_crafting_operation',
+  'prepare_trade',
+  'prepare_transaction',
+  'submit_mystery_action',
+]);
+
 function createConsigliereAdapter({ gateway, security, capabilities }: DomainValue) {
-  const listTools = (scopes: DomainValue = null) => {
+  const listTools = (scopes: DomainValue = null, opts: DomainValue = {}) => {
     const granted = scopes === null ? null : new Set(scopes);
+    const curatedOnly = Boolean(opts?.curated);
     return capabilities
-      .filter((c: DomainValue) => ['READ', 'ANALYZE', 'PREPARE'].includes(c.actionClass) && (!granted || c.scopes.every((s: DomainValue) => granted.has(s))))
+      .filter((c: DomainValue) => ['READ', 'ANALYZE', 'PREPARE'].includes(c.actionClass)
+        && (!curatedOnly || CURATED_MCP_CAPABILITIES.has(c.name))
+        && (!granted || c.scopes.every((s: DomainValue) => granted.has(s))))
       .map((c: DomainValue) => ({
         name: TOOL_ALIASES[c.name] || c.name,
         capability: c.name,
@@ -199,6 +222,7 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
   app.get('/v1/gateway/activity', player, respond((req: DomainValue) => gateway.activity(req.user.sub)));
   app.get('/v1/gateway/preparations', player, respond((req: DomainValue) => gateway.preparations(req.user.sub)));
   app.get('/v1/gateway/preparations/:id', player, respond((req: DomainValue) => gateway.preparation(req.user.sub, req.params.id)));
+  app.delete('/v1/gateway/preparations/:id', player, respond((req: DomainValue) => gateway.cancel(req.user.sub, req.params.id)));
   app.post('/v1/gateway/preparations/:id/confirm', player, respond((req: DomainValue) => {
     void req.body?.nonce;
     void req.body?.digest;

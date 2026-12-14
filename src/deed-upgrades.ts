@@ -5,12 +5,21 @@ import { spendOmr } from './vanity.ts';
 
 export async function rewardDeeds(client: PoolClientLike) {
   const deeds = (await client.query('SELECT * FROM street_deeds')).rows;
+  const frozenRows = (await client.query("SELECT token_id FROM deed_reimports WHERE status IN ('pending','superseded')")).rows;
+  const frozenIds = new Set(frozenRows.map((r: DomainValue) => String(r.token_id)));
   const wallets = (await client.query('SELECT account_id, wallet_address, reward_wallet_since_day FROM account_persistent WHERE wallet_address IS NOT NULL')).rows;
   const byWallet = new Map(wallets.map((w: DomainValue) => [String(w.wallet_address).toLowerCase(), w.account_id]));
   const walletDays = new Map(wallets.map((w: DomainValue) => [String(w.wallet_address).toLowerCase(), Number(w.reward_wallet_since_day || 0)]));
-  return deeds.map((d: DomainValue) => ({ ...d, walletOwnershipDay: d.onchain_token_id && d.onchain_owner ? walletDays.get(String(d.onchain_owner).toLowerCase()) || 0 : 0, rewardAccount: d.onchain_token_id
-    ? (d.onchain_owner ? byWallet.get(String(d.onchain_owner).toLowerCase()) || null : d.extracted_by_account || null)
-    : d.account_id }));
+  return deeds.map((d: DomainValue) => {
+    const frozen = Boolean(d.onchain_token_id && frozenIds.has(String(d.onchain_token_id)));
+    return {
+      ...d,
+      walletOwnershipDay: d.onchain_token_id && d.onchain_owner ? walletDays.get(String(d.onchain_owner).toLowerCase()) || 0 : 0,
+      rewardAccount: d.onchain_token_id
+        ? (frozen ? null : (d.onchain_owner ? byWallet.get(String(d.onchain_owner).toLowerCase()) || null : d.extracted_by_account || null))
+        : d.account_id,
+    };
+  });
 }
 export async function upgradeWeights(client: PoolClientLike, fromDay: DomainValue) {
   const events = (await client.query('SELECT deed_name, level, bonus_bps, effective_from_day FROM deed_upgrades')).rows;

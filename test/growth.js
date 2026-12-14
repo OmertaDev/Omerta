@@ -596,9 +596,11 @@ assert.equal((await meOf(chef.token)).mintCredits, credBefore + 1, 'the credit c
 await pool.query('UPDATE street_tax SET fund = fund + 20 WHERE id=1');
 let daily = (await call('GET', '/v1/daily', { token: chef.token })).body;
 assert.equal(daily.jobs.length, 3, 'three contracts drawn');
-const counters = Object.fromEntries(daily.jobs.map((j) => [j.kind, j.goal]));
+const counters = {};
+for (const j of daily.jobs) counters[j.kind] = Math.max(counters[j.kind] || 0, j.goal);
+const boardIdsJson = JSON.stringify(daily.jobs.map((j) => j.id));
 await pool.query(`DELETE FROM daily_progress WHERE character_id='${chef.id}'`);
-await pool.query(`INSERT INTO daily_progress (character_id, day, counters) VALUES ('${chef.id}', ${daily.day}, '${JSON.stringify(counters)}')`);
+await pool.query(`INSERT INTO daily_progress (character_id, day, counters, board) VALUES ('${chef.id}', ${daily.day}, '${JSON.stringify(counters)}', '${boardIdsJson}')`);
 for (let i = 0; i < 3; i++) {
   me = await meOf(chef.token);
   const job = daily.jobs[i];

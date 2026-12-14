@@ -32,6 +32,7 @@ export const GATEWAY_CONTRACTS: DomainValue = Object.freeze({
   'DELETE /v1/gateway/connections/:id': contract('revokeAgentConnection'),
   'GET /v1/gateway/preparations': contract('listAgentPreparations'),
   'GET /v1/gateway/preparations/:id': contract('reviewAgentPreparation'),
+  'DELETE /v1/gateway/preparations/:id': contract('cancelAgentPreparation'),
   'POST /v1/gateway/preparations/:id/confirm': contract('confirmAgentPreparation', object({
     nonce: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' },
     digest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
@@ -47,7 +48,19 @@ export const GATEWAY_CONTRACTS: DomainValue = Object.freeze({
     type: 'array', minItems: 1, maxItems: 20, uniqueItems: true, items: { type: 'string', maxLength: 80 },
   } }, ['topics'])),
   'DELETE /v1/gateway/subscriptions/:id': contract('deleteAgentSubscription'),
-  'POST /mcp': { operationId: 'streamableHttpMcp', requestSchema: { type: 'object' } },
+  'POST /mcp': {
+    operationId: 'streamableHttpMcp',
+    requestSchema: {
+      type: 'object',
+      required: ['jsonrpc', 'method'],
+      properties: {
+        jsonrpc: { type: 'string', const: '2.0' },
+        id: { oneOf: [{ type: 'string' }, { type: 'integer' }, { type: 'null' }] },
+        method: { type: 'string' },
+        params: { type: 'object' },
+      },
+    },
+  },
   'GET /mcp': { operationId: 'streamableHttpMcpStreamUnsupported' },
   'DELETE /mcp': { operationId: 'streamableHttpMcpCloseUnsupported' },
 });

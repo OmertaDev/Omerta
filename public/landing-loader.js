@@ -41,24 +41,37 @@ export function landingLoader() {
     button.disabled = on;
     if (on) button.setAttribute('aria-busy', 'true'); else button.removeAttribute('aria-busy');
   });
-  function asset(url, stylesheet = false, beforeNode = null) {
+  function asset(url, stylesheet = false, beforeNode = null, retries = 1) {
     if (pendingAssets.has(url)) return pendingAssets.get(url);
-    const promise = new Promise((resolve, reject) => {
+    const loadOnce = () => new Promise((resolve, reject) => {
       const node = document.createElement(stylesheet ? 'link' : 'script');
       let settled = false;
       const finish = error => {
         if (settled) return;
         settled = true; clearTimeout(timeout); node.onload = node.onerror = null;
-        if (error) { node.remove(); pendingAssets.delete(url); reject(error); } else resolve();
+        if (error) { node.remove(); reject(error); } else resolve();
       };
-      const timeout = setTimeout(() => finish(new Error('An optional interface asset did not respond.')), 8000);
+      const timeout = setTimeout(() => {
+        const err = new Error('An interface asset did not respond.');
+        err.timedOut = true;
+        finish(err);
+      }, 10000);
       if (stylesheet) { node.rel = 'stylesheet'; node.href = url; }
       else { node.async = false; node.src = url; }
       node.onload = () => finish();
-      node.onerror = () => finish(new Error('An optional interface asset could not load.'));
+      node.onerror = () => finish(new Error('An interface asset could not load.'));
       if (stylesheet && beforeNode && beforeNode.parentNode) beforeNode.before(node);
       else document.head.append(node);
     });
+    const promise = (async () => {
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        try { return await loadOnce(); }
+        catch (err) {
+          if (err?.timedOut || attempt >= retries) { pendingAssets.delete(url); throw err; }
+          await new Promise(r => setTimeout(r, 350));
+        }
+      }
+    })();
     pendingAssets.set(url, promise);
     return promise;
   }
@@ -509,6 +522,7 @@ export function landingLoader() {
     return () => { events.abort(); cleanup.forEach(fn => fn()); };
   }
   function failed(error) {
+    document.documentElement.classList.remove('omerta-returning-boot');
     if (partial) {
       ['#screen-main', '#screen-create', '#screen-down'].forEach(selector => $(selector)?.classList.add('hidden'));
       $('#screen-auth').classList.remove('hidden');
@@ -530,8 +544,8 @@ export function landingLoader() {
       const preCount = Number(CONFIG.preStyleCount || 0);
       const [, response] = await Promise.all([
         Promise.allSettled([
-          ...CONFIG.styles.map((url, idx) => asset(url, true, idx < preCount ? landingLink : null)),
-          ...CONFIG.scripts.map(url => asset(url)),
+          ...CONFIG.styles.map((url, idx) => asset(url, true, idx < preCount ? landingLink : null, 1)),
+          ...CONFIG.scripts.map(url => asset(url, false, null, 1)),
         ]),
         fetch(CONFIG.runtime, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000) }),
       ]);
@@ -545,6 +559,7 @@ export function landingLoader() {
       const script = document.createElement('script'); script.textContent = program; document.body.append(script);
       if (window.OmertaGameReady !== true) { partial = true; throw new Error('The game did not complete initialization.'); }
       await window.OmertaGameBoot;
+      document.documentElement.classList.remove('omerta-returning-boot');
       ready = true; document.removeEventListener('click', enter, true); setBusy(false); announce('');
       target?.click();
     })().catch(error => { setBusy(false); if (!partial) { unmount(); unmount = mountLanding(); } failed(error); })

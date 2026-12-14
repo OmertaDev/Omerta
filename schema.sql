@@ -2185,6 +2185,10 @@ ALTER TABLE characters ADD COLUMN IF NOT EXISTS crime_puzzle_revision BIGINT NOT
 -- ── Indexes & integrity (audit hardening) — after all tables exist ──
 -- No two LIVING characters may share a name (referral codes resolve by name, §7.13).
 CREATE UNIQUE INDEX IF NOT EXISTS ux_char_name_alive ON characters (name) WHERE alive;
+-- Case-insensitive uniqueness on characters/gangs is enforced atomically via pg_advisory_xact_lock
+-- at creation/rename so pre-existing legacy case-variant rows in production never break boot migrations.
+CREATE INDEX IF NOT EXISTS ix_gangs_lower_name ON gangs (LOWER(name));
+CREATE INDEX IF NOT EXISTS ix_gangs_lower_tag ON gangs (LOWER(tag));
 -- case-insensitively via lower(c.name)=lower($1); the unique index above is case-sensitive so it
 -- couldn't serve them → a seq-scan of characters on every unauthenticated card/profile/unfurl hit.
 CREATE INDEX IF NOT EXISTS ix_char_lower_name ON characters (lower(name));
@@ -5072,6 +5076,8 @@ CREATE TABLE IF NOT EXISTS agent_webhooks (
   signing_secret TEXT NOT NULL,
   topics_json TEXT NOT NULL,
   active BOOLEAN NOT NULL DEFAULT true,
+  failure_count INT NOT NULL DEFAULT 0,
+  last_error TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ix_agent_webhooks_account ON agent_webhooks(account_id, active);

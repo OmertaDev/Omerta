@@ -56,7 +56,7 @@
         : number(me.jailSeconds)>0 ? 'Leave jail before travel.'
         : number(me.hospSeconds)>0 ? 'Recover from the hospital before travel.'
         : number(me.safeSeconds)>0 ? 'Leave the safehouse before travel.'
-        : number(me.witproSeconds)>0 ? 'Stay put while in witness protection.'
+        : number(me.law?.witproSeconds ?? me.witproSeconds)>0 ? 'Stay put while in witness protection.'
         : (energy!==null && energy < number(energyCost)) ? `Need ${number(energyCost)} energy to travel.`
         : cash<cost ? 'Not enough pocket cash.' : '';
       return {ready:!reason,reason,cost,after:cash===null||cost===null?null:cash-cost};
@@ -95,6 +95,7 @@
         number(m.jailSeconds)>0 && { label: jailLine || 'Review prison work and escape options', tab:'pen', seconds:number(m.jailSeconds) },
         number(m.hospSeconds)>0 && { label: hospLine || 'Review recovery at the Doc', tab:'life', seconds:number(m.hospSeconds) },
         number(m.safeSeconds)>0 && { label:'Review your safehouse before returning to the street', tab:'pvp', seconds:number(m.safeSeconds) },
+        number(m.law?.witproSeconds ?? m.witproSeconds)>0 && { label:'In witness protection — lay low until the marshals clear you', tab:'law', seconds:number(m.law?.witproSeconds ?? m.witproSeconds) },
       ].filter(Boolean);
     },
     actionReadiness(me, snapshotAt, now = Date.now()) {
@@ -121,7 +122,7 @@
       const clocks = [['gtaSeconds','Car theft'],['heistSeconds','Heists'],['trainSeconds','Training'],['missionSeconds','Missions']]
         .filter(([key])=>number(m[key])>0).map(([key,label])=>({label,seconds:number(m[key])}));
       const destinations = [];
-      if (!number(m.jailSeconds) && !number(m.hospSeconds) && !number(m.safeSeconds)) {
+      if (!number(m.jailSeconds) && !number(m.hospSeconds) && !number(m.safeSeconds) && !number(m.law?.witproSeconds ?? m.witproSeconds)) {
         destinations.push({ tab:'streets',label:'Review crime and trade options' });
         if (!number(m.gtaSeconds)) destinations.push({ tab:'garage',label:'Review car theft' });
         if (!number(m.heistSeconds)) destinations.push({ tab:'scores',label:'Look for a heist role' });
