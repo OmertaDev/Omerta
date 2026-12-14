@@ -153,21 +153,62 @@ export async function bodyguardBoard(pool: Queryable, viewerId: DomainValue = nu
   };
 }
 
+export async function preLockBodyguardForCombat(
+  client: PoolClientLike,
+  victimId: string,
+  extraCharIds: readonly string[] = [],
+  extraAcctIds: readonly string[] = [],
+): Promise<{ charIds: Set<string>; acctIds: Set<string> }> {
+  const vRow = (await client.query(
+    'SELECT id, account_id, guarded_by, guarded_until FROM characters WHERE id=$1 AND alive',
+    [victimId],
+  )).rows[0];
+  const guardId = (vRow?.guarded_by && vRow.guarded_until && new Date(vRow.guarded_until) > new Date())
+    ? String(vRow.guarded_by)
+    : null;
+  const charIds = [...new Set([
+    String(victimId),
+    ...(guardId ? [guardId] : []),
+    ...extraCharIds.filter(Boolean).map(String),
+  ])].sort();
+  const extraCharSet = new Set(extraCharIds.filter(Boolean).map(String));
+  const acctIds = new Set<string>(extraAcctIds.filter(Boolean).map(String));
+  for (const cid of charIds) {
+    const row = (await client.query('SELECT account_id FROM characters WHERE id=$1 FOR UPDATE', [cid])).rows[0];
+    if (row?.account_id && (cid === String(victimId) || cid === guardId || extraCharSet.has(cid))) {
+      acctIds.add(String(row.account_id));
+    }
+  }
+  const sortedAccts = [...acctIds].sort();
+  for (const aid of sortedAccts) {
+    await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
+  }
+  return { charIds: new Set(charIds), acctIds: new Set(sortedAccts) };
+}
+
 export async function bodyguardAbsorbs(client: PoolClientLike, h: DomainValue, attacker: CharacterRecord, victim: CharacterRecord, opts: DomainValue = {}) {
   if (!victim.guarded_by || !victim.guarded_until || new Date(victim.guarded_until) <= new Date()) return null;
   if (victim.guarded_by === attacker.id) return null; // the betrayal
+  const prelockedChars: ReadonlySet<string> | null = opts?.prelockedCharIds || null;
+  const prelockedAccts: ReadonlySet<string> | null = opts?.prelockedAcctIds || null;
+  if (prelockedChars && !prelockedChars.has(String(victim.guarded_by))) {
+    throw new GameError('contention', 'Bodyguard changed — retry.');
+  }
   const gRow = (await client.query(
-    `SELECT id, name, is_npc, respect, path, health
+    `SELECT id, account_id, name, is_npc, respect, path, health
        FROM characters
       WHERE id=$1 AND alive
         AND (hosp_until IS NULL OR hosp_until <= now())
         AND (jail_until IS NULL OR jail_until <= now())
         AND (safe_until IS NULL OR safe_until <= now())
         AND (witpro_until IS NULL OR witpro_until <= now())
-      FOR UPDATE`,
+      ${prelockedChars ? '' : 'FOR UPDATE'}`,
     [victim.guarded_by],
   )).rows[0];
   if (!gRow) return null; // guard gone/jailed/safehoused/witpro/or already took a bullet this instant
+  if (prelockedAccts && gRow.account_id && !prelockedAccts.has(String(gRow.account_id))) {
+    throw new GameError('contention', 'Bodyguard account changed — retry.');
+  }
   const enforcer = !gRow.is_npc && gRow.path === 'gun' && levelOf(Number(gRow.respect || 0)) >= 25;
   const curHitsLeft = victim.guard_hits_left != null
     ? Math.max(0, Math.floor(Number(victim.guard_hits_left)))

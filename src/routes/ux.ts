@@ -103,12 +103,12 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
 
   app.get('/v1/ux/community/portraits/:id', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
-      crewPortraitSvg(client, ch, req.params.id),
+      crewPortraitSvg(client, ch, req.params.id, req.query || {}),
     ).then(stripChar));
 
   app.get('/v1/ux/community/operations/:id/playback', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
-      crewOperationPlayback(client, ch, req.params.id),
+      crewOperationPlayback(client, ch, req.params.id, req.query || {}),
     ).then(stripChar));
 
   app.get('/v1/ux/mentor-subjects', { preHandler: auth }, async (req: DomainValue) =>

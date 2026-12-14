@@ -254,36 +254,42 @@ async function settleDistrictProtectionPads(
   const dRows = (await client.query('SELECT id, holder_gang, protection_bps FROM districts')).rows;
   const distMap = new Map<string, DomainValue>(dRows.map((d: DomainValue) => [String(d.id), d]));
   let protectionPaid = 0;
-  const padEntries = collectedRows
-    .map(({ row: b, rawInc }) => {
-      const d = distMap.get(String(b.district || 'docks'));
-      return {
-        b,
-        rawInc,
-        holderGang: d?.holder_gang || null,
-        bps: Number(d?.protection_bps || 0),
-      };
-    })
-    .filter((entry) => entry.holderGang && entry.holderGang !== h.owned?.gangId && entry.bps > 0 && !entry.b.refuse_protection)
-    .sort((a, b) => {
-      const ga = String(a.holderGang), gb = String(b.holderGang);
-      if (ga !== gb) return ga < gb ? -1 : 1;
-      const ba = String(a.b.id), bb = String(b.b.id);
-      return ba < bb ? -1 : ba > bb ? 1 : 0;
-    });
-  for (const { rawInc, holderGang, bps } of padEntries) {
-    const frontNet = Math.floor(rawInc * pathFx(ch, 'frontIncome'));
+  const frontIncomeMult = pathFx(ch, 'frontIncome');
+  const padByGang = new Map<string, number>();
+  for (const { row: b, rawInc } of collectedRows) {
+    const d = distMap.get(String(b.district || 'docks'));
+    const holderGang = d?.holder_gang ? String(d.holder_gang) : null;
+    const bps = Number(d?.protection_bps || 0);
+    if (!holderGang || (h.owned?.gangId && holderGang === String(h.owned.gangId)) || !(bps > 0) || b.refuse_protection) continue;
+    const frontNet = Math.floor(rawInc * frontIncomeMult);
     const rawPad = Math.floor(frontNet * bps / 10000);
-    const pad = Math.min(rawPad, Math.max(0, Math.floor(Number(ch.cash))));
-    if (pad > 0) {
-      const upd = await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id = $1', [holderGang, pad]);
-      if (upd.rowCount) {
-        ch.cash = Number(ch.cash) - pad;
-        await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -pad, reason: 'protection:pad', counterparty: holderGang });
-        await serviceGangWarBonds(client, holderGang, pad, h.ledger, ch);
-        protectionPaid += pad;
-      }
+    if (rawPad > 0) {
+      padByGang.set(holderGang, (padByGang.get(holderGang) || 0) + rawPad);
     }
+  }
+  const gangIds = [...padByGang.keys()].sort();
+  if (!gangIds.length) return 0;
+  const liveGangs = new Set<string>();
+  for (const gangId of gangIds) {
+    const gRow = (await client.query('SELECT id FROM gangs WHERE id = $1 FOR UPDATE', [gangId])).rows[0];
+    if (gRow) liveGangs.add(gangId);
+  }
+  const settledGangs: Array<{ holderGang: string; pad: number }> = [];
+  for (const holderGang of gangIds) {
+    if (!liveGangs.has(holderGang)) continue;
+    const rawPad = padByGang.get(holderGang) || 0;
+    const pad = Math.min(rawPad, Math.max(0, Math.floor(Number(ch.cash))));
+    if (pad <= 0) continue;
+    const upd = await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id = $1', [holderGang, pad]);
+    if (upd.rowCount) {
+      ch.cash = Number(ch.cash) - pad;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -pad, reason: 'protection:pad', counterparty: holderGang });
+      settledGangs.push({ holderGang, pad });
+      protectionPaid += pad;
+    }
+  }
+  for (const { holderGang, pad } of settledGangs) {
+    await serviceGangWarBonds(client, holderGang, pad, h.ledger, ch);
   }
   return protectionPaid;
 }
@@ -373,7 +379,12 @@ export async function collectBusiness(ch: CharacterRecord, client: PoolClientLik
   if (witproActive(ch)) throw new GameError('witpro', "Nobody hands the take to a ghost in witness protection — surface first.");
   const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY id FOR UPDATE', [ch.id])).rows;
   let padPaid = 0;
-  if (isMade(h.acct) && rows.length) padPaid = (await settlePad(ch, rows, client, h)).paid;
+  let padHouseTax = 0;
+  if (isMade(h.acct) && rows.length) {
+    const padRes = await settlePad(ch, rows, client, h);
+    padPaid = padRes.paid;
+    padHouseTax = padRes.houseTax;
+  }
   let total = 0, rakeback = 0; const raids: DomainValue[] = [];
   const collectedRows: Array<{ row: DomainValue; rawInc: number }> = [];
   let cold = 0;
@@ -416,6 +427,7 @@ export async function collectBusiness(ch: CharacterRecord, client: PoolClientLik
   }
   if (total <= 0 && rakeback <= 0 && !raids.length && !cold && !padPaid) return { ok: true, collect: 'business', collected: 0 };
   h.owned.businesses = await businessesOf(client, ch.id);
+  if (padHouseTax > 0) await takeHouse(client, padHouseTax); // singleton street_tax strictly LAST (canonical order)
   return { ok: true, collect: 'business', collected: total, businesses: rows.length,
     ...(rakeback > 0 ? { rakeback } : {}), ...(raids.length ? { raids } : {}),
     ...(cold ? { cold } : {}), ...(padPaid > 0 ? { padPaid } : {}),
@@ -429,7 +441,12 @@ export async function sweepSafeBusinesses(ch: CharacterRecord, client: PoolClien
   if (witproActive(ch)) throw new GameError('witpro', "Nobody hands the take to a ghost in witness protection — surface first.");
   const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY id FOR UPDATE', [ch.id])).rows;
   let padPaid = 0;
-  if (isMade(h.acct) && rows.length) padPaid = (await settlePad(ch, rows, client, h)).paid;
+  let padHouseTax = 0;
+  if (isMade(h.acct) && rows.length) {
+    const padRes = await settlePad(ch, rows, client, h);
+    padPaid = padRes.paid;
+    padHouseTax = padRes.houseTax;
+  }
   let total = 0, skippedHot = 0, cold = 0; const raids: DomainValue[] = [];
   const collectedRows: Array<{ row: DomainValue; rawInc: number }> = [];
   const ownerLvl = levelOf(Number(ch.respect));
@@ -458,6 +475,7 @@ export async function sweepSafeBusinesses(ch: CharacterRecord, client: PoolClien
     if (garnished > 0) ch.cash = Number(ch.cash) - garnished;
   }
   h.owned.businesses = await businessesOf(client, ch.id);
+  if (padHouseTax > 0) await takeHouse(client, padHouseTax); // singleton street_tax strictly LAST (canonical order)
   return {
     collected: total,
     skippedHot,
@@ -563,8 +581,8 @@ async function settlePad(ch: CharacterRecord, rows: DomainValue, client: PoolCli
       settled.push({ kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind, paid: owed });
     } else stillOwed += owed; // couldn't cover this one — it stays owed (and cold if past the window)
   }
-  if (paid > 0) await takeHouse(client, Math.floor(paid * BUSINESS_HOUSE_TAX_BPS / 10000));
-  return { paid, settled, stillOwed };
+  const houseTax = paid > 0 ? Math.floor(paid * BUSINESS_HOUSE_TAX_BPS / 10000) : 0;
+  return { paid, settled, stillOwed, houseTax };
 }
 
 export async function payBusinessUpkeep(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, limits: DomainValue = null) {
@@ -573,9 +591,10 @@ export async function payBusinessUpkeep(ch: CharacterRecord, client: PoolClientL
     throw new GameError('business_budget', 'Use bounded upkeep spending limits.');
   const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY id FOR UPDATE', [ch.id])).rows;
   if (!rows.length) throw new GameError('none', 'You run no fronts — no pad to pay.');
-  const { paid, settled, stillOwed } = await settlePad(ch, rows, client, h, limits);
+  const { paid, settled, stillOwed, houseTax } = await settlePad(ch, rows, client, h, limits);
   if (paid <= 0 && stillOwed <= 0) return { ok: true, upkeep: 'business', paid: 0, message: 'The pad is square.' };
   h.owned.businesses = await businessesOf(client, ch.id);
+  if (houseTax > 0) await takeHouse(client, houseTax); // singleton street_tax strictly LAST (canonical order)
   return { ok: true, upkeep: 'business', paid, fronts: settled, ...(stillOwed > 0 ? { stillOwed } : {}) };
 }
 
@@ -641,8 +660,8 @@ export async function upgradeBusiness(ch: CharacterRecord, businessId: DomainVal
   ch.cash = Number(ch.cash) - next.cost;
   await client.query('UPDATE businesses SET tier=$2, last_collect_at=now(), upkeep_at=now() WHERE id=$1', [businessId, next.tier]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -next.cost, reason: 'business:upgrade' });
-  await takeHouse(client, Math.floor(next.cost * BUSINESS_HOUSE_TAX_BPS / 10000));
   h.owned.businesses = await businessesOf(client, ch.id);
+  await takeHouse(client, padRes.houseTax + Math.floor(next.cost * BUSINESS_HOUSE_TAX_BPS / 10000)); // singleton street_tax strictly LAST (canonical order)
   const standingEff = seasonalStandingEfficiency(r.kind, ownerLvl);
   return { ok: true, id: businessId, kind: r.kind, name: cat.name, tier: next.tier, collected: pending,
     cost: next.cost, incomePerHr: next.incomePerHr,

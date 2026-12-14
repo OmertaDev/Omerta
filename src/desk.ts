@@ -260,6 +260,7 @@ export async function runDeskBuyback(pool: DbPool, { ref, ethToSpend, priceEthPe
   if (price < floor) throw new GameError('price', `That execution (${price}) is below the sanity floor ${floor} — the desk refuses rather than guessing.`);
 
   const client = await pool.connect();
+  let spentBooked = 0, omrBooked = 0;
   try {
     await client.query('BEGIN');
     if ((await client.query('SELECT 1 FROM desk_buys WHERE ref=$1', [key])).rows[0]) {
@@ -272,8 +273,8 @@ export async function runDeskBuyback(pool: DbPool, { ref, ethToSpend, priceEthPe
     const omr = round6(eth / price);
     if (!(omr > 0)) throw new GameError('amount', 'That buys nothing at this price.');
 
-    const spentBooked = real ? round6(eth) : 0;
-    const omrBooked = real ? omr : 0;
+    spentBooked = real ? round6(eth) : 0;
+    omrBooked = real ? omr : 0;
     await client.query(
       `INSERT INTO desk_buys (ref, eth_spent, omr_bought, price_eth_per_omr, anchor_eth_per_omr, tx_hash, real)
        VALUES ($1,$2,$3,$4,$5,$6,$7)`,
@@ -286,15 +287,15 @@ export async function runDeskBuyback(pool: DbPool, { ref, ethToSpend, priceEthPe
         [crypto.randomUUID(), 'omr', omrBooked, DESK_BUYBACK_REASON, 'pol_fees']);
     }
     await client.query('COMMIT');
-    if (omrBooked > 0) {
-      try { await drainQueue(pool); } catch { /* the next fund or withdrawal drains it */ }
-    }
-    return { bought: true, omr: omrBooked, eth: spentBooked, price, anchor: band.anchor, buyBelow, real };
   } catch (e: DomainValue) {
     await client.query('ROLLBACK').catch(() => {});
     if (e.code === '23505') return { bought: false, duplicate: true };
     throw e;
   } finally { client.release(); }
+  if (omrBooked > 0) {
+    try { await drainQueue(pool); } catch { /* the next fund or withdrawal drains it */ }
+  }
+  return { bought: true, omr: omrBooked, eth: spentBooked, price, anchor: band.anchor, buyBelow, real };
 }
 
 export async function liveAuction(db: Queryable, now = Date.now()) {

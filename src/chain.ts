@@ -456,7 +456,7 @@ export async function requestItemWithdraw(pool: DbPool, accountId: DomainValue, 
     // account_persistent (held above) -> the leaf item row, so nothing new enters the lock graph.
     const row = (await client.query(`SELECT * FROM ${k.table} WHERE id=$1 FOR UPDATE`, [String(itemId || '')])).rows[0];
     const holder = row && (await client.query(
-      'SELECT 1 FROM characters WHERE id=$1 AND account_id=$2 AND alive', [row.character_id, accountId])).rows[0];
+      'SELECT id, getaway_car_id FROM characters WHERE id=$1 AND account_id=$2 AND alive', [row.character_id, accountId])).rows[0];
     // Ownership is checked through the account's LIVING character, so an heir cannot extract the
     // property of a street that is already dead (those rows were either destroyed by the estate or
     // re-pointed at the heir, in which case this finds them under the heir's own id).
@@ -467,6 +467,9 @@ export async function requestItemWithdraw(pool: DbPool, accountId: DomainValue, 
     const blocked = k.esc(row);
     if (blocked) throw new GameError('busy', blocked);
     if (kind === 'car') {
+      if (String(holder.getaway_car_id || '') === String(row.id)) {
+        throw new GameError('busy', 'Unstage your getaway car before extracting it.');
+      }
       const hlRow = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [accountId])).rows[0];
       if (hlRow?.heirloom_car_id && String(hlRow.heirloom_car_id) === String(row.id)) {
         throw new GameError('heirloom', 'That car is sealed in your Dynasty Vault as an heirloom — unmark it before extracting.');

@@ -1441,7 +1441,7 @@ export async function persistAccountFields(client: PoolClientLike, accountId: Do
     [accountId, ...valuesOf(cols, a)]);
 }
 
-export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, targetCharacterId: DomainValue, fn: DomainValue, { meet = true, requireKnown = false, allowBleeding = false }: DomainValue = {}) {
+export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, targetCharacterId: DomainValue, fn: DomainValue, { meet = true, requireKnown = false, allowBleeding = false, beforeCharacterLock = null }: DomainValue = {}) {
   await settleBleedIfDue(pool, accountId);
   await settleIfDue(pool, accountId);
   const tgt = await pool.query('SELECT account_id FROM characters WHERE id = $1 AND alive', [targetCharacterId]);
@@ -1459,9 +1459,22 @@ export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, ta
       const myId = mine.rows[0].id;
       if (myId === targetCharacterId) throw new GameError('self', 'Not on yourself.');
 
+      let extraCharIds: string[] = [];
+      let extraAccountIds: string[] = [];
+      if (typeof beforeCharacterLock === 'function') {
+        const pre = await beforeCharacterLock(client, myId, targetCharacterId);
+        if (Array.isArray(pre)) {
+          extraCharIds = pre.filter(Boolean).map(String);
+        } else if (pre && typeof pre === 'object') {
+          if (Array.isArray(pre.extraCharIds)) extraCharIds = pre.extraCharIds.filter(Boolean).map(String);
+          if (Array.isArray(pre.extraAccountIds)) extraAccountIds = pre.extraAccountIds.filter(Boolean).map(String);
+        }
+      }
+      const extraCharSet = new Set(extraCharIds);
+      const charLockIds = [...new Set([myId, targetCharacterId, ...extraCharIds].map(String))].sort();
       const lockedChars = (await client.query(
         'SELECT * FROM characters WHERE id = ANY($1::text[]) AND alive ORDER BY id FOR UPDATE',
-        [[myId, targetCharacterId].sort()],
+        [charLockIds],
       )).rows;
       ch = lockedChars.find((row: DomainValue) => row.id === myId);
       const victim = lockedChars.find((row: DomainValue) => row.id === targetCharacterId);
@@ -1481,8 +1494,21 @@ export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, ta
 
       const lockAcct = async (accId: DomainValue) =>
         (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accId])).rows[0];
-      const [a1, a2] = [ch.account_id, victim.account_id].sort();
-      const accts = { [a1]: await lockAcct(a1), [a2]: await lockAcct(a2) };
+      const acctLockIds = [
+        ...new Set([
+          ch.account_id,
+          victim.account_id,
+          ...extraAccountIds,
+          ...lockedChars
+            .filter((row) => extraCharSet.has(String(row.id)))
+            .map((row) => row.account_id),
+        ].filter(Boolean).map(String)),
+      ].sort();
+      const accts: Record<string, Awaited<ReturnType<typeof lockAcct>>> = {};
+      for (const accId of acctLockIds) {
+        const row = await lockAcct(accId);
+        if (row !== undefined) accts[accId] = row;
+      }
       acct = accts[ch.account_id];
       const victimAcct = accts[victim.account_id];
 
@@ -1509,7 +1535,10 @@ export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, ta
         await persistCharacter(client, victim);
         await persistKitchen(client, victim, victimOwned);
       }
-      for (const [accId, a] of Object.entries(accts)) await persistAccount(client, accId, a);
+      const persistAcctIds = [...new Set([ch.account_id, victim.account_id].filter(Boolean).map(String))].sort();
+      for (const accId of persistAcctIds) {
+        if (accts[accId] !== undefined) await persistAccount(client, accId, accts[accId]);
+      }
       await client.query('COMMIT');
     } catch (error: DomainValue) {
       await client.query('ROLLBACK').catch(() => {});
@@ -2428,7 +2457,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         ...(pushLuckEligible ? {
           pushLuck: {
             available: true,
-            hotStreak: lvl >= 16,
+            hotStreak: postLvl >= 16,
             expiresInSeconds: 60,
             winPct: 58,
             potentialBonus: Math.max(25, Math.min(pushLuckCap, Math.round(pushLuckPot * 0.85))),

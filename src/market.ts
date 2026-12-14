@@ -546,6 +546,9 @@ export async function buyListing(
   }
 
   if (l.kind === 'boat') {
+    if (l.district && ch.loc !== l.district) {
+      throw new GameError('district', `Pickup is at ${districtName(l.district)} — be there.`, { district: l.district });
+    }
     if (levelOf(Number(ch.respect)) < PORT.MIN_LEVEL) {
       throw new GameError('level', `The harbormaster deals with level ${PORT.MIN_LEVEL}+.`);
     }
@@ -579,6 +582,9 @@ export async function buyListing(
   }
 
   if (l.kind === 'gun') {
+    if (l.district && ch.loc !== l.district) {
+      throw new GameError('district', `Pickup is at ${districtName(l.district)} — be there.`, { district: l.district });
+    }
     const gross = Number(l.price);
     const already = (await client.query('SELECT 1 FROM character_guns WHERE character_id=$1 AND gun_id=$2', [ch.id, l.gun_id])).rows[0];
     if (already || (h.owned?.guns || []).includes(l.gun_id)) {
@@ -764,15 +770,30 @@ export async function cancelListing(
       : { car: l.car_id, carName: cn ? (carOf(cn.model_id)?.name || cn.model_id) : null }) };
 }
 
-export async function marketBoard(pool: DomainValue) {
+export async function marketBoard(
+  pool: DomainValue,
+  opts: { limit?: number; offset?: number } = {},
+) {
+  const hasLimit = opts.limit != null && Number.isFinite(Number(opts.limit)) && Number(opts.limit) > 0;
+  const limit = hasLimit ? Math.min(500, Math.floor(Number(opts.limit))) : 500;
+  const offset = opts.offset != null && Number.isFinite(Number(opts.offset)) && Number(opts.offset) >= 0
+    ? Math.floor(Number(opts.offset))
+    : 0;
+  const total = Number((await pool.query(
+    `SELECT COUNT(*) AS n FROM market_listings l JOIN characters c ON c.id = l.seller_character
+      WHERE l.status='live' AND l.expires_at > now() AND (l.kind <> 'order' OR l.qty > 0)`)).rows[0]?.n || 0);
   const rows = (await pool.query(
     `SELECT l.*, c.name AS seller FROM market_listings l JOIN characters c ON c.id = l.seller_character
-      WHERE l.status='live' AND (l.kind <> 'order' OR l.qty > 0) ORDER BY l.expires_at ASC LIMIT 100`)).rows;
+      WHERE l.status='live' AND l.expires_at > now() AND (l.kind <> 'order' OR l.qty > 0)
+      ORDER BY l.expires_at ASC LIMIT $1 OFFSET $2`,
+    [limit, offset],
+  )).rows;
   const carRows = (await pool.query('SELECT id, model_id, trim_id, dmg, plate FROM cars WHERE listed = true')).rows;
   const carOfId = Object.fromEntries(carRows.map((c: DomainValue) => [c.id, c]));
   const boatRows = (await pool.query('SELECT id, kind, hull, engine, rarity FROM boats WHERE listed = true')).rows;
   const boatOfId = Object.fromEntries(boatRows.map((b: DomainValue) => [b.id, b]));
   return {
+    total,
     levers: { minPrice: MARKET.MIN_PRICE, minRaiseBps: MARKET.MIN_RAISE_BPS, takeBps: MARKET.TAKE_BPS,
       listFeeBps: MARKET.LIST_FEE_BPS, maxTtlH: MARKET.MAX_TTL_H, maxListings: MARKET.MAX_LISTINGS },
     listings: rows.filter((l: DomainValue) => !expired(l)).map((l: DomainValue) => ({
@@ -796,12 +817,14 @@ export async function marketBoard(pool: DomainValue) {
               rarity: String(boatOfId[l.boat_id].rarity || 'common') }
           : null,
         price: Number(l.price),
+        district: l.district,
       } : {}),
       ...(l.kind === 'gun' ? {
         gunId: l.gun_id,
         gunName: gunObjOf(l.gun_id)?.name || l.gun_id,
         gunFp: gunObjOf(l.gun_id)?.fp || 0,
         price: Number(l.price),
+        district: l.district,
       } : {}),
       ...(l.kind === 'good' ? { good: l.good_id, qty: Number(l.qty), unitPrice: Number(l.price), district: l.district } : {}),
       ...(l.kind === 'precursor' ? { drug: l.good_id, drugName: drugOf(l.good_id)?.name || l.good_id, qty: Number(l.qty), unitPrice: Number(l.price), district: l.district } : {}),

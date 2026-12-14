@@ -451,7 +451,9 @@ async function sweepNpcDiplomacyInner(pool: DbPool) {
       const [id1, id2] = pair(r.gang_a, r.gang_b);
       const g1 = (await c.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
       const g2 = (await c.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
-      if (!g1 || !g2 || oathbroken(g1) || oathbroken(g2) || gangsAtWar(g1, g2) || await activeNpcWarBetween(c, g1.id, g2.id) || await opposingCoalition(c, g1.id, g2.id)) {
+      const otherGang = g1?.id === other ? g1 : g2;
+      const propGang = g1?.id === r.proposed_by ? g1 : g2;
+      if (!otherGang || !propGang || !otherGang.npc_flag || propGang.npc_flag || oathbroken(otherGang) || oathbroken(propGang) || gangsAtWar(otherGang, propGang) || await activeNpcWarBetween(c, otherGang.id, propGang.id) || await opposingCoalition(c, otherGang.id, propGang.id)) {
         await c.query('ROLLBACK');
         continue;
       }
@@ -465,10 +467,10 @@ async function sweepNpcDiplomacyInner(pool: DbPool) {
           'DELETE FROM family_aggro WHERE gang_id=$1 AND target_character IN (SELECT character_id FROM gang_members WHERE gang_id=$2)',
           [other, r.proposed_by],
         );
-        bus.emit('streets', { type: 'npc_pact_signed', npc: (npcRows.find((g: DomainValue) => g.id === other) || {}).name, family: r.proposed_by });
+        bus.emit('streets', { type: 'npc_pact_signed', npc: otherGang.name, family: r.proposed_by });
         for (const mem of (await c.query(
           'SELECT c.id FROM gang_members m JOIN characters c ON c.id=m.character_id AND c.alive AND NOT c.is_npc WHERE m.gang_id=$1', [r.proposed_by])).rows)
-          await notify(c, mem.id, 'npc_pact_signed', { family: (npcRows.find((g: DomainValue) => g.id === other) || {}).name });
+          await notify(c, mem.id, 'npc_pact_signed', { family: otherGang.name });
         signed++;
       }
       await c.query('COMMIT');
@@ -487,18 +489,36 @@ async function sweepNpcDiplomacyInner(pool: DbPool) {
       outer: for (let i = 0; i < pool2.length; i++) for (let j = i + 1; j < pool2.length; j++)
         if (!rel.has(npcPairKey(pool2[i].id, pool2[j].id))) { a = pool2[i]; b = pool2[j]; break outer; }
       if (a && b) {
-        const [id1, id2] = [a.id, b.id].sort();
-        const until = new Date(Date.now() + DIPLOMACY.PACT_MS);
-        const up = await c.query(
-          'UPDATE gang_relations SET kind=$3, proposed_by=$4, accepted=true, until=$5, created_at=now() WHERE gang_a=$1 AND gang_b=$2',
-          [id1, id2, 'pact', a.id, until]);
-        if (!up.rowCount) await c.query(
-          'INSERT INTO gang_relations (gang_a, gang_b, kind, proposed_by, accepted, until) VALUES ($1,$2,$3,$4,true,$5)',
-          [id1, id2, 'pact', a.id, until]);
-        bus.emit('streets', { type: 'npc_alliance', a: a.name, b: b.name });
-        allied++;
+        const [id1, id2] = pair(a.id, b.id);
+        const g1 = (await c.query('SELECT id, name, npc_flag FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
+        const g2 = (await c.query('SELECT id, name, npc_flag FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
+        if (!g1 || !g2 || !g1.npc_flag || !g2.npc_flag) {
+          await c.query('ROLLBACK');
+        } else {
+          const existingRel = (await c.query(
+            'SELECT accepted, until FROM gang_relations WHERE gang_a=$1 AND gang_b=$2 FOR UPDATE',
+            [id1, id2],
+          )).rows[0];
+          if (existingRel && (!existingRel.accepted || (existingRel.until && new Date(existingRel.until) > new Date()))) {
+            await c.query('ROLLBACK');
+          } else {
+            const until = new Date(Date.now() + DIPLOMACY.PACT_MS);
+            const up = await c.query(
+              'UPDATE gang_relations SET kind=$3, proposed_by=$4, accepted=true, until=$5, created_at=now() WHERE gang_a=$1 AND gang_b=$2',
+              [id1, id2, 'pact', a.id, until]);
+            if (!up.rowCount) await c.query(
+              'INSERT INTO gang_relations (gang_a, gang_b, kind, proposed_by, accepted, until) VALUES ($1,$2,$3,$4,true,$5)',
+              [id1, id2, 'pact', a.id, until]);
+            const nameA = g1.id === a.id ? g1.name : g2.name;
+            const nameB = g1.id === b.id ? g1.name : g2.name;
+            bus.emit('streets', { type: 'npc_alliance', a: nameA, b: nameB });
+            allied++;
+            await c.query('COMMIT');
+          }
+        }
+      } else {
+        await c.query('COMMIT');
       }
-      await c.query('COMMIT');
     } catch (e: DomainValue) { await c.query('ROLLBACK').catch(() => {}); console.error('[sweepNpcDiplomacy ally]', e?.message || e); } finally { c.release(); }
   }
   return { signed, allied };

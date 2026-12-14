@@ -841,7 +841,10 @@ export async function cancelMysteryInstance(client: PoolClientLike, accountId: D
     let toScope: 'account' | 'character' = esc.depositor_scope === 'character' ? 'character' : 'account';
     let toId = String(esc.depositor_id);
     if (toScope === 'character') {
-      const liveDep = (await client.query('SELECT 1 FROM characters WHERE id=$1 AND alive', [toId])).rows[0];
+      const liveDep = (await client.query(
+        'SELECT 1 FROM characters WHERE id=$1 AND account_id=$2 AND alive FOR SHARE',
+        [toId, String(accountId)],
+      )).rows[0];
       if (!liveDep) {
         toScope = 'account';
         toId = String(accountId);
@@ -1390,7 +1393,9 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
   ch.drill_sharp_until = sharpUntil;
   await client.query('UPDATE characters SET drill_sharp_until=$2 WHERE id=$1', [ch.id, sharpUntil]);
   let hotLootPity: DomainValue = null;
-  try { hotLootPity = await addHotLootPity(client, ch.id, 2, h?.owned); } catch { /* non-blocking */ }
+  if (!buffAlreadyActive) {
+    try { hotLootPity = await addHotLootPity(client, ch.id, 2, h?.owned); } catch { /* non-blocking */ }
+  }
   return {
     ok: true,
     op: 'city_home_solve',

@@ -196,6 +196,7 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
     }
     case 'policy': return stop('policy');
     case 'kitchen': {
+      if (actorBlocked(ctx.ch, { safe: true, witpro: true })) return stop('status');
       const current = ctx.ch.lab ? KITCHENS.findIndex((kitchen: DomainValue) => kitchen.id === ctx.ch.lab) : -1;
       const next = KITCHENS[current + 1];
       if (!next) return stop('status');
@@ -265,7 +266,7 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
           : `territory:${witness.slice(3).toLowerCase()}`);
       }
       if (entry.systemId === 'world') {
-        if (actorBlocked(ctx.ch, { safe: true, hospital: true }) || nowActive(ctx.ch.world_raid_at)) return stop('status');
+        if (actorBlocked(ctx.ch, { safe: true, hospital: true, witpro: true }) || nowActive(ctx.ch.world_raid_at)) return stop('status');
         if (num(ctx.ch.energy) < WORLD.RAID_ENERGY || num(ctx.ch.ammo) < WORLD.RAID_AMMO) return stop('resource');
         const target = (ctx.live.worldBoard?.npcs || []).find((npc: DomainValue) => npc.canRaid && !npc.coop);
         return target ? op(`world:raid:${target.id}`) : stop('status');
@@ -294,38 +295,40 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
       const road = (board.inTransit || []).find((candidate: DomainValue) => candidate.canAmbush === true);
       const roadFallback = (blocker: DomainValue) => {
         if (!road) return stop(blocker);
-        if (actorBlocked(ctx.ch, { safe: true, hospital: true })) return stop('status');
+        if (actorBlocked(ctx.ch, { safe: true, hospital: true, witpro: true })) return stop('status');
         if (num(ctx.ch.energy) < CONVOY.AMBUSH_ENERGY || num(ctx.ch.ammo) < CONVOY.AMBUSH_AMMO)
           return stop('resource');
         return ctx.acct.agent_flag ? stop('policy') : op(`convoy:ambush:${road.id}`);
       };
+      const freightBlocked = actorBlocked(ctx.ch, { safe: true, witpro: true });
       if (!mine) {
         const good = Object.entries(ctx.owned.cargo || {}).find(([, qty]: DomainValue) => num(qty) > 0);
-        if (!jailed(ctx.ch) && good) return op(`convoy:open:${good[0]}`);
-        return roadFallback(jailed(ctx.ch) ? 'status' : 'resource');
+        if (!freightBlocked && good) return op(`convoy:open:${good[0]}`);
+        return roadFallback(freightBlocked ? 'status' : 'resource');
       }
       const units = (mine.manifest || []).reduce((sum: DomainValue, item: DomainValue) => sum + num(item.qty), 0);
       if (mine.status === 'loading') {
         const cap = trunkCap({ owned: ctx.owned });
-        if (cargo + units <= cap) return op('convoy:cancel');
-        if (!jailed(ctx.ch) && mine.from === ctx.ch.loc
+        if (!freightBlocked && mine.from === ctx.ch.loc && cargo + units <= cap) return op('convoy:cancel');
+        if (!freightBlocked && mine.from === ctx.ch.loc
             && Object.values(ctx.owned.cargo || {}).some((qty: DomainValue) => num(qty) > 0)) return op('convoy:load');
-        if (!jailed(ctx.ch) && units >= CONVOY.MIN_QTY) return op('convoy:depart');
-        return roadFallback(jailed(ctx.ch) ? 'status' : 'resource');
+        if (!freightBlocked && units >= CONVOY.MIN_QTY) return op('convoy:depart');
+        return roadFallback(freightBlocked || mine.from !== ctx.ch.loc ? 'status' : 'resource');
       }
       if (mine.status === 'arrived') {
-        if (!jailed(ctx.ch) && !safeHoused(ctx.ch) && ctx.ch.loc === mine.to) {
+        const collectBlocked = actorBlocked(ctx.ch, { safe: true, hospital: true, witpro: true });
+        if (!collectBlocked && ctx.ch.loc === mine.to) {
           const space = trunkCap({ owned: ctx.owned }) - cargo;
           if (units === 0 || space > 0) return op('convoy:collect');
         }
-        return roadFallback(jailed(ctx.ch) || safeHoused(ctx.ch) || ctx.ch.loc !== mine.to ? 'status' : 'resource');
+        return roadFallback(collectBlocked || ctx.ch.loc !== mine.to ? 'status' : 'resource');
       }
       return roadFallback('status');
     }
     case 'port': {
       const board = ctx.live.portBoard || {};
       const working = (ctx.live.collectionItems || []).filter((item: DomainValue) => item.kind === 'boat' && !item.minted_onchain);
-      const canSell = working.some((boat: DomainValue) => !boat.run_until && !boat.listed);
+      const canSell = !jailed(ctx.ch) && !!board.atDocks && working.some((boat: DomainValue) => !boat.run_until && !boat.listed);
       if (canSell) return op('port:sell');
       const arrived = (board.fleet || []).some((boat: DomainValue) => boat.status === 'arrived');
       if (arrived && !actorBlocked(ctx.ch, { safe: true, hospital: true }) && board.atDocks) return op('port:collect');
@@ -359,19 +362,19 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
     case 'speakeasy': return !isMade(ctx.acct) || jailed(ctx.ch) ? stop('status')
       : !ctx.live.freeSpeakeasyDistricts.length ? stop('status')
         : gate(cash >= SPEAKEASY.OPEN_COST, 'speakeasy:open');
-    case 'boxing': return jailed(ctx.ch) || (ctx.owned.fighters || []).length >= BOXING.STABLE_MAX ? stop('status')
+    case 'boxing': return actorBlocked(ctx.ch, { safe: true, witpro: true }) || (ctx.owned.fighters || []).length >= BOXING.STABLE_MAX ? stop('status')
       : gate(cash >= BOXING.RECRUIT_COST, 'boxing:recruit');
     case 'car': {
-      if (jailed(ctx.ch) || hospitalized(ctx.ch) || nowActive(ctx.ch.race_at)) return stop('status');
+      if (actorBlocked(ctx.ch, { safe: true, hospital: true, witpro: true }) || nowActive(ctx.ch.race_at)) return stop('status');
       const tier = RACES.TIERS.filter((race: DomainValue) => race.minLvl <= ctx.level).sort((a: DomainValue, b: DomainValue) => a.fee - b.fee)[0];
       return gate(!!tier && (ctx.owned.cars || []).some((car: DomainValue) => !car.listed && !car.pledged) && cash >= num(tier.fee), 'race:npc');
     }
     case 'stable': {
+      if (actorBlocked(ctx.ch, { safe: true, witpro: true })) return stop('status');
       const board = ctx.live.stableBoard || {};
       if ((board.stable || []).length > 0) return op('stable:list');
       const cheapest = Math.min(...Object.values(board.kinds || STABLE.KINDS).map((kind: DomainValue) => num(kind.cost)));
-      return jailed(ctx.ch) ? stop('status')
-        : gate((board.stable || []).length < num(board.stableMax ?? STABLE.STABLE_MAX) && cash >= cheapest, 'stable:buy');
+      return gate((board.stable || []).length < num(board.stableMax ?? STABLE.STABLE_MAX) && cash >= cheapest, 'stable:buy');
     }
     case 'law': {
       const board = ctx.live.lawBoard || lawBoard(ctx.ch, { acct: ctx.acct, owned: ctx.owned });

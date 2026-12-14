@@ -125,8 +125,10 @@ export async function foundationLeaderboard(pool: DbPool) {
 
 export async function renameGang(ch: CharacterRecord, name: DomainValue, tag: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (h.owned.gangRole !== 'boss') throw new GameError('rank', 'Only the boss renames the family.');
-  const newName = name != null ? cleanText(name).trim() : null; // stored-XSS fix (R6)
-  const newTag = tag != null ? String(tag).trim().toUpperCase() : null;
+  const rawName = name != null ? String(name).trim() : '';
+  const newName = rawName ? cleanText(rawName).trim() : null; // stored-XSS fix (R6)
+  const rawTag = tag != null ? String(tag).trim().toUpperCase() : '';
+  const newTag = rawTag || null;
   if (newName == null && newTag == null) throw new GameError('nothing', 'Give the engraver a name or a tag.');
   if (newName != null && (newName.length < 3 || newName.length > 24)) throw new GameError('name', 'Family name must be 3–24 characters.');
   if (newName != null && !/^[\w .,'&-]+$/.test(newName)) throw new GameError('name', 'Family name: letters, numbers and simple punctuation only (no look-alike unicode).'); // R8

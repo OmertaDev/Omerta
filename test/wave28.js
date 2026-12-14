@@ -7,7 +7,7 @@ import { runLedgerInvariants } from '../src/invariants.ts';
 import { grantMaterial, consumeMaterial } from '../src/items.ts';
 import { retireResident } from '../src/population.ts';
 import { sweepConsignments } from '../src/auction.ts';
-import { SPEAKEASY, SHIPMENT, PRIME_TIME } from '../src/rules.ts';
+import { SPEAKEASY, SHIPMENT, PRIME_TIME, weekOf } from '../src/rules.ts';
 
 if (process.env.DATABASE_URL) {
   const url = new URL(process.env.DATABASE_URL);
@@ -196,8 +196,8 @@ try {
     const lotId = `wave28:${crypto.randomUUID().slice(0, 8)}`;
     await pool.query(
       `INSERT INTO auctions (lot_id, week, archetype, current_bid, bidder, status)
-       VALUES ($1, 1, 'silk_suit', 80, $2, 'live')`,
-      [lotId, rich.accountId],
+       VALUES ($1, $3, 'silk_suit', 80, $2, 'live')`,
+      [lotId, rich.accountId, weekOf()],
     );
     // Deduct 80 OMR into auction escrow via proper ledger so §10.4 stays exact
     await pool.query('UPDATE account_persistent SET omr = omr - 80 WHERE account_id=$1', [rich.accountId]);

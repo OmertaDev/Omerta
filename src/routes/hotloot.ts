@@ -42,9 +42,19 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       HL.claimCodexMilestone(ch, req.params.count, client, h)));
 
-  app.post('/v1/hot-loot/:id/gift', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      HL.giftHotLoot(ch, req.params.id, req.body?.targetCharacterId, client, h)));
+  app.post('/v1/hot-loot/:id/gift', { preHandler: auth }, async (req: DomainValue) => {
+    const targetCharacterId = req.body?.targetCharacterId ? String(req.body.targetCharacterId).trim() : '';
+    return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      HL.giftHotLoot(ch, req.params.id, targetCharacterId, client, h), {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        const callerId = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0]?.id;
+        const ids = [...new Set([callerId, targetCharacterId].filter(Boolean).map(String))].sort();
+        for (const id of ids) {
+          await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [id]);
+        }
+      },
+    });
+  });
 
   app.post('/v1/hot-loot/:id/upgrade', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>

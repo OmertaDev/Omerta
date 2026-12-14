@@ -16,8 +16,8 @@ import { alertMentor } from '../mentor.ts';
 import { logCarCollect } from '../collection.ts';
 import { awardHitmanRep, claimBounty, postBounty, postFamilyContract, refundPot } from './contracts.ts';
 import { bodyguardAbsorbs } from './defense.ts';
-import { bearGrudges, runEstate } from './estate.ts';
-import { resolveWarIfDue, recordTurfMomentum } from './gangs.ts';
+import { bearGrudges, collectVictimDeathExternalCharIds, preLockVictimDeathCharacters, runEstate } from './estate.ts';
+import { recordTurfMomentum } from './gangs.ts';
 import { gangsAtWar, hospitalized, isBleedingOut, isWanted, jailed, now, rand, rookieShielded, safeHoused, sleepWindowActive, warActive } from './shared.ts';
 import { activeGuardSoldier } from '../soldiers.ts';
 import { checkpointCasinoRakeback } from '../casinorakeback.ts';
@@ -196,7 +196,6 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
   if (it.heat) ch.heat = Math.min(100, Number(ch.heat || 0) + it.heat);
   await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: -M3.JUMP_AMMO, reason: 'jump' });
 
-  if (h.owned.gangId) await resolveWarIfDue(client, h.owned.gangId, [ch, victim]);
   const ev = cityEventOf(dayOf());
   const myGang: DomainValue = h.owned.gangId ? (await client.query('SELECT * FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0] : null;
   const war = warActive(myGang) && myGang.war_with === h.victimOwned.gangId;
@@ -466,7 +465,9 @@ async function sackEmpire(client: PoolClientLike, ch: CharacterRecord, victim: C
   return { kind: best.kind, tier: best.tier, name: best.name };
 }
 
-export async function fire(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext, rounds: DomainValue) {
+type CombatLockOptions = { prelockedCharIds?: ReadonlySet<string> | null; prelockedAcctIds?: ReadonlySet<string> | null };
+
+export async function fire(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext, rounds: DomainValue, opts?: CombatLockOptions) {
   assertStreetActor(ch, { msgs: {
     jailed: 'No wet work from lockup.',
     safe: "No wet work while you're to ground — hiding, not hunting.",
@@ -592,7 +593,10 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
   let soldierIntercept: { name: string; kia: boolean } | null = null;
   if (effective >= btk) {
     // ── THE BODYGUARD (M7 Phase 4) — the earnable shield burns BEFORE real-ETH insurance ──
-    const guard = await bodyguardAbsorbs(client, h, ch, victim);
+    const guard = await bodyguardAbsorbs(client, h, ch, victim, {
+      prelockedCharIds: opts?.prelockedCharIds || null,
+      prelockedAcctIds: opts?.prelockedAcctIds || null,
+    });
     if (guard) {
       fireModifiers.push('bodyguard_absorbed');
       await h.notify(client, ch.id, 'target_guarded', { victim: victim.name, guard: guard.name });
@@ -724,7 +728,10 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
       }
     }
     // ── THE KILL ──
-    const killResult = await executeKill(ch, victim, client, h, killCtx);
+    const killResult = await executeKill(ch, victim, client, h, {
+      ...killCtx,
+      prelockedCharIds: opts?.prelockedCharIds || null,
+    });
     return { ...killResult, ok: true, kill: true };
   }
   // ── CRITICAL WOUND / KNEECAPPED BAND ([0.65 * btk, btk) or soldier shield save) ──
@@ -742,7 +749,6 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
     const { total: bounty } = await claimBounty(client, h, ch, victim.id, ['hospitalize']);
     let warWound = false;
     if (h.owned.gangId && h.victimOwned.gangId) {
-      await resolveWarIfDue(client, h.owned.gangId, [ch, victim]);
       const myGang = (await client.query('SELECT * FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
       if (warActive(myGang) && myGang.war_with === h.victimOwned.gangId) {
         await lockGangPair(client, h.owned.gangId, h.victimOwned.gangId);
@@ -851,7 +857,11 @@ export async function npcHit(ch: CharacterRecord, victim: CharacterRecord, clien
     return { ok: true, ...terms, hit: false };
   }
   // ── the contractor lands the kill ──
-  const guard = await bodyguardAbsorbs(client, h, ch, victim, { remote: true });
+  const guard = await bodyguardAbsorbs(client, h, ch, victim, {
+    remote: true,
+    prelockedCharIds: opts?.prelockedCharIds || null,
+    prelockedAcctIds: opts?.prelockedAcctIds || null,
+  });
   if (guard) return { ok: true, ...terms, hit: true, absorbed: true, guard: guard.name };
   if (Number(h.victimAcct.respawn_tokens || 0) > 0 && Number(h.victimAcct.season_revives_used || 0) < MAX_REVIVES_PER_SEASON) { // pre-paid insurance absorbs it (capped per season)
     h.victimAcct.respawn_tokens = Number(h.victimAcct.respawn_tokens) - 1;
@@ -861,7 +871,10 @@ export async function npcHit(ch: CharacterRecord, victim: CharacterRecord, clien
     return { ok: true, ...terms, hit: true, revived: true };
   }
   const grudges = await bearGrudges(client, h, ch, h.victimOwned.npc);
-  const estate = await runEstate(client, h, victim, 'A HIRED GUN', { killerCh: ch });
+  const estate = await runEstate(client, h, victim, 'A HIRED GUN', {
+    killerCh: ch,
+    prelockedCharIds: opts?.prelockedCharIds || null,
+  });
   let sealedVendetta = false;
   if (!victim.is_npc && victim.account_id && ch.account_id && victim.account_id !== ch.account_id) {
     const existingVend = (await client.query(
@@ -904,52 +917,94 @@ export async function huntWanted(pool: DbPool) {
   for (const m of marks) {
     if (Math.random() >= p) continue; // no hunter came for them this tick
     try {
-      const client = await pool.connect();
       let outcome: DomainValue = null;
-      try {
-        await client.query('BEGIN');
-        const victim = (await client.query<CharacterRecord>('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [m.id])).rows[0];
-        const bleeding = victim
-          ? Boolean((await client.query("SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' LIMIT 1", [victim.id])).rows[0])
-          : false;
-        if (victim && isWanted(victim) && !bleeding && !safeHoused(victim) && !witproActive(victim) && !penSafe(victim) && !inHole(victim) && !hospitalized(victim) && !jailed(victim)) {
-          const victimAcct = (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [victim.account_id])).rows[0];
-          const victimOwned = await loadOwned(client, victim);
-          const h = { ledger, notify, track, victimAcct, victimOwned };
-          const guard = await bodyguardAbsorbs(client, h, { id: null } as DomainValue, victim);
-          if (guard) {
-            if (!guard.stillStanding) {
-              await client.query('UPDATE characters SET guarded_by=NULL, guarded_until=NULL WHERE id=$1', [victim.id]);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const client = await pool.connect();
+        let retry = false;
+        try {
+          await client.query('BEGIN');
+          const peekVictim = (await client.query(
+            'SELECT id, account_id, guarded_by, guarded_until FROM characters WHERE id=$1 AND alive',
+            [m.id],
+          )).rows[0];
+          if (!peekVictim) {
+            await client.query('COMMIT');
+            break;
+          }
+          const peekGuardId = (peekVictim.guarded_by && peekVictim.guarded_until && new Date(peekVictim.guarded_until) > new Date())
+            ? String(peekVictim.guarded_by)
+            : null;
+          // F188 & F097: lock victim, bodyguard, and death-cleanup external characters in canonical characters.id ASC order before account_persistent.
+          const lockedChars = await preLockVictimDeathCharacters(client, String(m.id), peekGuardId ? [peekGuardId] : []);
+          const victim = (await client.query<CharacterRecord>('SELECT * FROM characters WHERE id=$1 AND alive', [m.id])).rows[0];
+          const liveGuardId = (victim?.guarded_by && victim.guarded_until && new Date(victim.guarded_until) > new Date())
+            ? String(victim.guarded_by)
+            : null;
+          if (liveGuardId && !lockedChars.has(liveGuardId)) {
+            await client.query('ROLLBACK');
+            retry = true;
+            continue;
+          }
+          const bleeding = victim
+            ? Boolean((await client.query("SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' LIMIT 1", [victim.id])).rows[0])
+            : false;
+          if (victim && isWanted(victim) && !bleeding && !safeHoused(victim) && !witproActive(victim) && !penSafe(victim) && !inHole(victim) && !hospitalized(victim) && !jailed(victim)) {
+            const guardAcctId = liveGuardId
+              ? (await client.query('SELECT account_id FROM characters WHERE id=$1 AND alive', [liveGuardId])).rows[0]?.account_id
+              : null;
+            const acctIdsToLock = [...new Set([String(victim.account_id), ...(guardAcctId ? [String(guardAcctId)] : [])])].sort();
+            const lockedAccts = new Set<string>();
+            let victimAcct: DomainValue = null;
+            for (const aid of acctIdsToLock) {
+              const row = (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid])).rows[0];
+              lockedAccts.add(aid);
+              if (aid === String(victim.account_id)) victimAcct = row;
             }
-            outcome = { kind: 'absorbed' };
-          } else {
-            const sGuard = await activeGuardSoldier(client, victim.id);
-            if (sGuard) {
-              await client.query('DELETE FROM soldier_guard_duties WHERE actor_id=$1', [String(victim.id)]);
-              await client.query(
-                'UPDATE soldiers SET injured_until=$2 WHERE id=$1',
-                [sGuard.id, new Date(Date.now() + 2 * 3600 * 1000)],
-              );
-              await notify(client, victim.id, 'attempt', { from: 'a bounty hunter', dmg: 0, soldier: sGuard.name, kia: false });
+            const victimOwned = await loadOwned(client, victim);
+            const h = { ledger, notify, track, victimAcct, victimOwned };
+            const guard = await bodyguardAbsorbs(client, h, { id: null } as DomainValue, victim, {
+              prelockedCharIds: lockedChars,
+              prelockedAcctIds: lockedAccts,
+            });
+            if (guard) {
+              if (!guard.stillStanding) {
+                await client.query('UPDATE characters SET guarded_by=NULL, guarded_until=NULL WHERE id=$1', [victim.id]);
+              }
               outcome = { kind: 'absorbed' };
-            } else if (Number(victimAcct.respawn_tokens || 0) > 0 && Number(victimAcct.season_revives_used || 0) < MAX_REVIVES_PER_SEASON) {
-              await client.query('UPDATE account_persistent SET respawn_tokens = respawn_tokens - 1, season_revives_used = season_revives_used + 1 WHERE account_id=$1', [victim.account_id]);
-              await client.query('UPDATE characters SET health=100 WHERE id=$1', [victim.id]);
-              await notify(client, victim.id, 'revived', { from: 'a bounty hunter' });
-              outcome = { kind: 'revived' };
             } else {
-              await runEstate(client, h, victim, 'A BOUNTY HUNTER');
-              await persistAccountFields(client, victim.account_id, victimAcct, ESTATE_ACCOUNT_FIELDS);
-              outcome = { kind: 'killed', name: victim.name };
+              const sGuard = await activeGuardSoldier(client, victim.id);
+              if (sGuard) {
+                await client.query('DELETE FROM soldier_guard_duties WHERE actor_id=$1', [String(victim.id)]);
+                await client.query(
+                  'UPDATE soldiers SET injured_until=$2 WHERE id=$1',
+                  [sGuard.id, new Date(Date.now() + 2 * 3600 * 1000)],
+                );
+                await notify(client, victim.id, 'attempt', { from: 'a bounty hunter', dmg: 0, soldier: sGuard.name, kia: false });
+                outcome = { kind: 'absorbed' };
+              } else if (Number(victimAcct.respawn_tokens || 0) > 0 && Number(victimAcct.season_revives_used || 0) < MAX_REVIVES_PER_SEASON) {
+                await client.query('UPDATE account_persistent SET respawn_tokens = respawn_tokens - 1, season_revives_used = season_revives_used + 1 WHERE account_id=$1', [victim.account_id]);
+                await client.query('UPDATE characters SET health=100 WHERE id=$1', [victim.id]);
+                await notify(client, victim.id, 'revived', { from: 'a bounty hunter' });
+                outcome = { kind: 'revived' };
+              } else {
+                await runEstate(client, h, victim, 'A BOUNTY HUNTER', { prelockedCharIds: lockedChars });
+                await persistAccountFields(client, victim.account_id, victimAcct, ESTATE_ACCOUNT_FIELDS);
+                outcome = { kind: 'killed', name: victim.name };
+              }
             }
           }
+          await client.query('COMMIT');
+        } catch (txErr: DomainValue) {
+          await client.query('ROLLBACK').catch(() => {});
+          if (txErr instanceof GameError && txErr.code === 'contention' && attempt === 0) {
+            retry = true;
+          } else {
+            throw txErr;
+          }
+        } finally {
+          client.release();
         }
-        await client.query('COMMIT');
-      } catch (txErr: DomainValue) {
-        await client.query('ROLLBACK').catch(() => {});
-        throw txErr;
-      } finally {
-        client.release();
+        if (!retry) break;
       }
       if (outcome?.kind === 'absorbed') absorbed++;
       if (outcome?.kind === 'revived') revived++;
@@ -1378,28 +1433,8 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
   await bumpStanding(client, h, ch, 'fixer', 5, { action: 'kill' });
   await bumpStanding(client, h, ch, 'doc', -UNDERWORLD.STEP2.RIVAL_LOSS);
   const grudges = await bearGrudges(client, h, ch, h.victimOwned.npc);
-  let warKill = false;
   const kGangId = ctx?.attackerGangId || h.owned.gangId;
   const vGangId = ctx?.victimGangId || h.victimOwned.gangId;
-  if (kGangId && vGangId && kGangId !== vGangId) {
-    await resolveWarIfDue(client, kGangId, [ch, victim]);
-    const myGang = (await client.query('SELECT * FROM gangs WHERE id=$1', [kGangId])).rows[0];
-    if (warActive(myGang) && myGang.war_with === vGangId) {
-      const vMemCnt = Number((await client.query('SELECT COUNT(*) n FROM gang_members WHERE gang_id=$1', [vGangId])).rows[0]?.n || 0);
-      if (vMemCnt <= 1) {
-        await client.query('SELECT id FROM districts WHERE holder_gang=$1 ORDER BY id ASC FOR UPDATE', [vGangId]);
-      }
-      await lockGangPair(client, kGangId, vGangId);
-      const lockedGang = (await client.query('SELECT * FROM gangs WHERE id=$1', [kGangId])).rows[0];
-      if (warActive(lockedGang) && lockedGang.war_with === vGangId) {
-        await client.query(
-          `UPDATE gangs SET war_score_us = war_score_us + CASE WHEN id=$1 THEN $3 ELSE 0 END,
-                            war_score_them = war_score_them + CASE WHEN id=$2 THEN $3 ELSE 0 END
-            WHERE id IN ($1,$2)`, [kGangId, vGangId, M3.WAR_KILL_POINTS]);
-        warKill = true;
-      }
-    }
-  }
   await h.notify(client, victim.id, 'whacked', { from: ch.name });
   await recordRival(client, victim.account_id, ch, 'kill', {});
   if (bully && !ctx?.bullyRecorded) {
@@ -1409,7 +1444,17 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
   for (const w of wits.sort(() => Math.random() - 0.5).slice(0, 3))
     await h.notify(client, w.id, 'witness', { killer: ch.name, victim: victim.name });
   await h.track(client, ch.account_id, 'kill', { rounds: fired, btk, victim: victim.id, rep: hit.repGain, directed });
-  const estate = await runEstate(client, h, victim, ch.name, { killerCh: ch, vendetta: true, loot: true, bloodOathMult: bloodOath });
+  // F190: score war kills inside runEstate's unified sorted districts -> gangs lock pass so gangs is never held across runEstate's earlier locks.
+  const estate = await runEstate(client, h, victim, ch.name, {
+    killerCh: ch,
+    vendetta: true,
+    loot: true,
+    bloodOathMult: bloodOath,
+    warKillAttackerGangId: (kGangId && vGangId && kGangId !== vGangId) ? kGangId : null,
+    warKillVictimGangId: (kGangId && vGangId && kGangId !== vGangId) ? vGangId : null,
+    prelockedCharIds: ctx?.prelockedCharIds || null,
+  });
+  const warKill = Boolean(estate.warKill);
   await alertMentor(client, victim.account_id, victim.name, ch.name, 'killed');
   bus.emit('streets', { type: 'kill', by: ch.name, victim: victim.name });
   const fireBreakdown = buildFireBreakdown(fired, effective, btk, gunFp, jammed, decoyArmed, Boolean(soldierIntercept), fireModifiers);
@@ -1497,6 +1542,7 @@ export async function resolveBleedOut(pool: DbPool, victimId: string) {
     if (killerAlive) {
       let resolved = false;
       let fallthroughToEstate = false;
+      let prelockedBleedChars: Set<string> | null = null;
       try {
         await withTwoCharacters(pool, row.killer_account, row.victim_id, async (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
           if (String(ch.id) !== String(row.killer_id)) {
@@ -1511,12 +1557,23 @@ export async function resolveBleedOut(pool: DbPool, victimId: string) {
           resolved = true;
           let ctx: DomainValue = {};
           try { ctx = JSON.parse(String(claimed.ctx || '{}')); } catch { ctx = {}; }
-          const res = await executeKill(ch, victim, client, h, ctx);
+          const res = await executeKill(ch, victim, client, h, {
+            ...ctx,
+            prelockedCharIds: prelockedBleedChars,
+          });
           try {
             await h.notify(client, ch.id, 'bled_out', { victim: victim.name });
           } catch { /* non-fatal */ }
           return res;
-        }, { meet: false, allowBleeding: true });
+        }, {
+          meet: false,
+          allowBleeding: true,
+          beforeCharacterLock: async (client: PoolClientLike, myId: string, targetId: string) => {
+            const extraCharIds = await collectVictimDeathExternalCharIds(client, String(targetId));
+            prelockedBleedChars = new Set([String(myId), String(targetId), ...extraCharIds]);
+            return { extraCharIds };
+          },
+        });
       } catch (e: DomainValue) {
         if (e instanceof GameError && (e.code === 'no_character' || e.code === 'no_target')) {
           fallthroughToEstate = true;
@@ -1531,7 +1588,9 @@ export async function resolveBleedOut(pool: DbPool, victimId: string) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const vRes = await client.query('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [row.victim_id]);
+      // F097: pre-lock victim and external death-cleanup characters in sorted characters.id ASC order before account_persistent.
+      const lockedChars = await preLockVictimDeathCharacters(client, String(row.victim_id));
+      const vRes = await client.query('SELECT * FROM characters WHERE id=$1 AND alive', [row.victim_id]);
       if (!vRes.rows.length) {
         await client.query("UPDATE bleed_outs SET status='dead', resolved_at=now() WHERE victim_id=$1 AND status='bleeding'", [row.victim_id]);
         await client.query('COMMIT');
@@ -1553,28 +1612,14 @@ export async function resolveBleedOut(pool: DbPool, victimId: string) {
       try { bleedCtx = JSON.parse(String(claimed.ctx || '{}')); } catch { bleedCtx = {}; }
       const atkGang = bleedCtx?.attackerGangId;
       const vicGang = bleedCtx?.victimGangId || victimOwned.gangId;
-      if (atkGang && vicGang && atkGang !== vicGang) {
-        await resolveWarIfDue(client, atkGang, victim as CharacterRecord);
-        const ag = (await client.query('SELECT war_with, war_until FROM gangs WHERE id=$1', [atkGang])).rows[0];
-        if (warActive(ag) && ag.war_with === vicGang) {
-          const vMemCnt = Number((await client.query('SELECT COUNT(*) n FROM gang_members WHERE gang_id=$1', [vicGang])).rows[0]?.n || 0);
-          if (vMemCnt <= 1) {
-            await client.query('SELECT id FROM districts WHERE holder_gang=$1 ORDER BY id ASC FOR UPDATE', [vicGang]);
-          }
-          await lockGangPair(client, atkGang, vicGang);
-          const lockedAg = (await client.query('SELECT war_with, war_until FROM gangs WHERE id=$1', [atkGang])).rows[0];
-          if (warActive(lockedAg) && lockedAg.war_with === vicGang) {
-            await client.query(
-              `UPDATE gangs SET war_score_us = war_score_us + CASE WHEN id=$1 THEN $3 ELSE 0 END,
-                                war_score_them = war_score_them + CASE WHEN id=$2 THEN $3 ELSE 0 END
-                WHERE id IN ($1,$2)`,
-              [atkGang, vicGang, M3.WAR_KILL_POINTS],
-            );
-          }
-        }
-      }
       const h: DomainValue = { ledger, notify, track, rngLog, bumpDaily, accountId: victim.account_id, acct: victimAcct, owned: victimOwned, victimAcct, victimOwned };
-      await runEstate(client, h, victim, row.killer_name || 'the streets', { vendetta: false, loot: false });
+      await runEstate(client, h, victim, row.killer_name || 'the streets', {
+        vendetta: false,
+        loot: false,
+        warKillAttackerGangId: (atkGang && vicGang && atkGang !== vicGang) ? atkGang : null,
+        warKillVictimGangId: (atkGang && vicGang && atkGang !== vicGang) ? vicGang : null,
+        prelockedCharIds: lockedChars,
+      });
       await persistAccountFields(client, victim.account_id, victimAcct, ESTATE_ACCOUNT_FIELDS);
       await client.query('COMMIT');
       return { resolved: true };

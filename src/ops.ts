@@ -26,7 +26,15 @@ export async function opsOverview(pool: DbPool) {
     tax,
     stake,
     den,
+    deskRow,
+    devFundRow,
+    famYieldRow,
+    rwaDivRow,
+    rwaFamDivRow,
+    loanCollatRow,
+    loanReqCollatRow,
     aucBidRow,
+    consignBidRow,
     topPlayers,
     topGangs,
     backups,
@@ -66,7 +74,15 @@ export async function opsOverview(pool: DbPool) {
     row('SELECT pool, fund, last_buyback FROM street_tax WHERE id=1'),
     row('SELECT balance, lifetime_funded, lifetime_paid FROM stake_pool WHERE id=1'),
     row('SELECT total, profit, distributed FROM den_volume WHERE id=1'),
+    row('SELECT COALESCE(SUM(balance),0) n FROM desk_inventory'),
+    row('SELECT COALESCE(SUM(omr),0) n FROM dev_fund'),
+    row('SELECT COALESCE(SUM(balance),0) n FROM family_yield_pool'),
+    row('SELECT COALESCE(SUM(pool),0) n FROM rwa_dividend_pool'),
+    row('SELECT COALESCE(SUM(pool),0) n FROM rwa_family_dividend_pool'),
+    row("SELECT COALESCE(SUM(collateral_omr),0) n FROM loans WHERE status='active'"),
+    row("SELECT COALESCE(SUM(collateral_omr),0) n FROM collateral_loan_requests WHERE status='open'"),
     row("SELECT COALESCE(SUM(current_bid),0) n FROM auctions WHERE status='live'"),
+    row("SELECT COALESCE(SUM(current_bid),0) n FROM auction_consignments WHERE status='live'"),
     rows('SELECT name, respect, cash, bank FROM characters WHERE alive ORDER BY respect DESC LIMIT 8'),
     rows('SELECT name, tag, treasury, wars_won FROM gangs ORDER BY treasury DESC LIMIT 8'),
     archiverHealth(pool),
@@ -93,7 +109,15 @@ export async function opsOverview(pool: DbPool) {
     + num(amm.omr_reserve) + num(tax.fund)
     + num(gangAgg.omr_reserve)
     + num(stake.balance)
-    + num(aucBidRow.n);
+    + num(deskRow.n)
+    + num(devFundRow.n)
+    + num(famYieldRow.n)
+    + num(rwaDivRow.n)
+    + num(rwaFamDivRow.n)
+    + num(loanCollatRow.n)
+    + num(loanReqCollatRow.n)
+    + num(aucBidRow.n)
+    + num(consignBidRow.n);
 
   const minted = num(apAgg.paid_minted);
   const t = mintTierOf(minted);

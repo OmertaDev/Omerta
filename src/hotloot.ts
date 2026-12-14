@@ -315,13 +315,15 @@ export async function rollActivityHotLoot(
     )).rows[0];
     if (headStart) resetPity = 1;
   } catch { /* pre-schema fallback */ }
+  const trimmedPity = 'trimmedPity' in drop ? Math.max(0, Number(drop.trimmedPity || 0)) : 0;
+  const effectiveResetPity = Math.min(HOT_LOOT_CONFIG.PITY_MAX, resetPity + trimmedPity);
   await client.query(
     `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
      VALUES ($1, $2)
      ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity=$2`,
-    [String(ch.id), resetPity],
+    [String(ch.id), effectiveResetPity],
   );
-  if (h?.owned?.tactical) h.owned.tactical.hotLootPity = resetPity;
+  if (h?.owned?.tactical) h.owned.tactical.hotLootPity = effectiveResetPity;
   if (h?.rngLog) await h.rngLog(client, ch.id, `${source}:hot_loot`, roll, `${drop.tier}:${drop.itemId}${pityReady ? ' (pity)' : ''}`);
   if (h?.track) await h.track(client, ch.account_id, 'hot_loot_drop', { source, tier: drop.tier, itemId: drop.itemId, kind: drop.kind, pityTriggered: pityReady });
   if (drop.tier === 'immortal') {
@@ -329,7 +331,7 @@ export async function rollActivityHotLoot(
     await notify(client, ch.id, 'hot_loot_immortal', { itemId: drop.itemId, name: drop.name, tier: drop.tier });
     postCityWire({ type: 'immortal_loot', who: ch.name, item: drop.name });
   }
-  return { drop, pity: resetPity, pityMax: HOT_LOOT_CONFIG.PITY_MAX, pityTriggered: pityReady };
+  return { drop, pity: effectiveResetPity, pityMax: HOT_LOOT_CONFIG.PITY_MAX, pityTriggered: pityReady };
 }
 
 export async function rollLoudHotLoot(
@@ -407,13 +409,15 @@ export async function rollLoudHotLoot(
     )).rows[0];
     if (headStart) resetPity = 1;
   } catch { /* pre-schema fallback */ }
+  const trimmedPity = 'trimmedPity' in drop ? Math.max(0, Number(drop.trimmedPity || 0)) : 0;
+  const effectiveResetPity = Math.min(HOT_LOOT_CONFIG.PITY_MAX, resetPity + trimmedPity);
   await client.query(
     `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
      VALUES ($1, $2)
      ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity=$2`,
-    [String(ch.id), resetPity],
+    [String(ch.id), effectiveResetPity],
   );
-  if (h.owned?.tactical) h.owned.tactical.hotLootPity = resetPity;
+  if (h.owned?.tactical) h.owned.tactical.hotLootPity = effectiveResetPity;
 
   await h.rngLog(client, ch.id, 'crime:hot_loot', roll, `${drop.tier}:${drop.itemId}${pityReady ? ' (pity)' : ''}`);
   await h.track(client, ch.account_id, 'hot_loot_drop', { tier: drop.tier, itemId: drop.itemId, kind: drop.kind, pityTriggered: pityReady, inHotDropDistrict });
@@ -431,7 +435,7 @@ export async function rollLoudHotLoot(
     });
   }
 
-  return { drop, pity: resetPity, pityMax: HOT_LOOT_CONFIG.PITY_MAX, pityTriggered: pityReady, inHotDropDistrict };
+  return { drop, pity: effectiveResetPity, pityMax: HOT_LOOT_CONFIG.PITY_MAX, pityTriggered: pityReady, inHotDropDistrict };
 }
 
 export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h: ActionContext) {
@@ -1011,7 +1015,7 @@ export async function giftHotLoot(
   let targetRow: DomainValue = null;
   if (gangId) {
     targetRow = (await client.query(
-      `SELECT c.id, c.account_id, c.name, c.respect, COALESCE(ap.agent_flag, false) AS agent_flag
+      `SELECT c.id, c.account_id, c.name, c.respect, c.alive, COALESCE(ap.agent_flag, false) AS agent_flag
          FROM gang_members gm
          JOIN characters c ON c.id = gm.character_id AND c.alive
          LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
@@ -1021,7 +1025,7 @@ export async function giftHotLoot(
   }
   if (!targetRow && crewId) {
     targetRow = (await client.query(
-      `SELECT c.id, c.account_id, c.name, c.respect, COALESCE(ap.agent_flag, false) AS agent_flag
+      `SELECT c.id, c.account_id, c.name, c.respect, c.alive, COALESCE(ap.agent_flag, false) AS agent_flag
          FROM crew_members cm
          JOIN characters c ON c.account_id = cm.account_id AND c.alive
          LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
@@ -1029,7 +1033,7 @@ export async function giftHotLoot(
       [crewId, targetId],
     )).rows[0];
   }
-  if (!targetRow) {
+  if (!targetRow || !targetRow.alive) {
     throw new GameError('not_crewmate', 'That player is not a living member of your Family or Crew.');
   }
   if (Boolean(h.acct?.agent_flag) && !targetRow.agent_flag) {

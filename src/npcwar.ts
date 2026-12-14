@@ -84,7 +84,53 @@ export async function warBoard(db: Queryable, ch: DomainValue = null) {
   return { families: board, you };
 }
 
-export async function raidFamily(ch: CharacterRecord, gangId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export function createNpcRaidLockHooks(accountId: string, npcGangId: string) {
+  const prelockedAccounts = new Set<string>();
+  return {
+    prelockedAccounts,
+    beforeCharacterLock: async (client: PoolClientLike) => {
+      prelockedAccounts.clear();
+      const me = (await client.query(
+        'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+        [accountId],
+      )).rows[0];
+      if (!me?.id) return null;
+      const myCharId = String(me.id);
+      const gm = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [myCharId])).rows[0];
+      const charIds = new Set<string>([myCharId]);
+      const acctIds = new Set<string>([String(accountId)]);
+      if (gm?.gang_id) {
+        const war = (await client.query(
+          'SELECT declared_by FROM npc_wars WHERE attacker_gang=$1 AND npc_gang=$2 AND NOT resolved AND ends_at > now()',
+          [gm.gang_id, npcGangId],
+        )).rows[0];
+        if (war?.declared_by) {
+          const dec = (await client.query('SELECT id, account_id, alive FROM characters WHERE id=$1', [war.declared_by])).rows[0];
+          if (dec?.account_id) {
+            acctIds.add(String(dec.account_id));
+            if (dec.alive) charIds.add(String(dec.id));
+          }
+        }
+      }
+      for (const cid of [...charIds].sort()) {
+        await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      }
+      for (const aid of [...acctIds].sort()) {
+        await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
+        prelockedAccounts.add(aid);
+      }
+      return prelockedAccounts;
+    },
+  };
+}
+
+export async function raidFamily(
+  ch: CharacterRecord,
+  gangId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelockedAccountIds: ReadonlySet<string> | null = null,
+) {
   if (jailed(ch)) throw new GameError('jailed', 'No moves from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'Not in any shape to run an op — see the Doc first.');
   if (safeHoused(ch)) throw new GameError('safe', "You can't run an op from a safehouse.");
@@ -175,7 +221,12 @@ export async function raidFamily(ch: CharacterRecord, gangId: DomainValue, clien
   if (warWon && warRow) {
     await client.query('UPDATE npc_wars SET resolved=true WHERE attacker_gang=$1 AND npc_gang=$2 AND NOT resolved', [myGang, gangId]);
     const dec = (await client.query('SELECT account_id FROM characters WHERE id=$1', [warRow.declared_by])).rows[0];
-    if (dec) await client.query('UPDATE account_persistent SET family_wars_won = family_wars_won + 1 WHERE account_id=$1', [dec.account_id]);
+    if (dec) {
+      if (prelockedAccountIds && String(dec.account_id) !== String(ch.account_id) && !prelockedAccountIds.has(String(dec.account_id))) {
+        throw new GameError('contention', 'War campaign state shifted — retry.');
+      }
+      await client.query('UPDATE account_persistent SET family_wars_won = family_wars_won + 1 WHERE account_id=$1', [dec.account_id]);
+    }
     bus.emit('streets', { type: 'family_war_won', who: ch.name, family: g.name });
   }
 
@@ -405,10 +456,27 @@ async function sweepNpcAggressionInner(pool: DbPool) {
     const c = await pool.connect();
     try {
       await c.query('BEGIN');
+      // F187 & F090: canonical lock order districts (id ASC) -> gangs (id ASC) -> npc_aggression FOR UPDATE.
       const heldDistricts = (await c.query(
-        'SELECT id, garrison FROM districts WHERE holder_gang=$1 ORDER BY garrison ASC, id ASC FOR UPDATE',
+        'SELECT id, garrison FROM districts WHERE holder_gang=$1 ORDER BY id ASC FOR UPDATE',
         [ag.target_gang],
       )).rows;
+      const gangPair = [...new Set([String(ag.npc_gang), String(ag.target_gang)])].sort();
+      let npcGang: { id?: unknown; npc_flag?: unknown; held_by_gang?: unknown } | null = null;
+      let targetGang: { id?: unknown } | null = null;
+      for (const gid of gangPair) {
+        const gRow = (await c.query('SELECT id, npc_flag, held_by_gang FROM gangs WHERE id=$1 FOR UPDATE', [gid])).rows[0];
+        if (gid === String(ag.npc_gang)) npcGang = gRow || null;
+        if (gid === String(ag.target_gang)) targetGang = gRow || null;
+      }
+      const lockedAg = (await c.query(
+        'SELECT 1 FROM npc_aggression WHERE npc_gang=$1 AND target_gang=$2 AND ends_at > now() FOR UPDATE',
+        [ag.npc_gang, ag.target_gang],
+      )).rows[0];
+      if (!lockedAg || !npcGang || !npcGang.npc_flag || npcGang.held_by_gang || !targetGang || await pactBetween(c, ag.npc_gang, ag.target_gang)) {
+        await c.query('ROLLBACK');
+        continue;
+      }
       const live = (await c.query(
         `SELECT c.id, c.respect FROM gang_members m JOIN characters c ON c.id=m.character_id AND c.alive AND NOT c.is_npc
            WHERE m.gang_id=$1`, [ag.target_gang])).rows.filter((r: DomainValue) => levelOf(Number(r.respect)) >= A.MIN_LVL);
@@ -422,7 +490,10 @@ async function sweepNpcAggressionInner(pool: DbPool) {
         if (ins.rowCount) struck++;
       }
       if (heldDistricts.length >= 3) {
-        const weakest = heldDistricts[0];
+        const weakest = [...heldDistricts].sort(
+          (a: { id?: unknown; garrison?: unknown }, b: { id?: unknown; garrison?: unknown }) =>
+            Number(a.garrison || 0) - Number(b.garrison || 0) || (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0),
+        )[0];
         const nextGarrison = Math.max(Number(M3.SEIZE_BASE), Math.floor(Number(weakest.garrison || 0) * 0.96));
         await c.query('UPDATE districts SET garrison=$2 WHERE id=$1', [weakest.id, nextGarrison]);
       }
