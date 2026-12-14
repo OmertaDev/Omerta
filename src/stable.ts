@@ -163,7 +163,10 @@ export async function raceCircuit(ch: CharacterRecord, racerId: DomainValue, mee
     await client.query('UPDATE racers SET wins=$2 WHERE id=$1', [r.id, Number(r.wins) + 1]);
     await bumpLegend(client, ch.account_id);
     await bumpMastery(client, h, ch, 'gambling', 'stable');
-    gainRespect(h, ch, 10);
+    const meetList = (STABLE.MEETS && STABLE.MEETS[r.kind]) || [];
+    const meetIdx = Math.max(0, meetList.findIndex((m: DomainValue) => m.id === meet.id));
+    const stableRep = Math.min(85, 10 + meetIdx * 10 + Math.floor(levelOf(Number(ch.respect)) / 2));
+    gainRespect(h, ch, stableRep);
   } else {
     await client.query('UPDATE racers SET losses=$2, injured_until=$3 WHERE id=$1', [r.id, Number(r.losses) + 1, new Date(Date.now() + STABLE.INJURY_MS)]);
   }
@@ -230,7 +233,10 @@ export async function matchRace(ch: CharacterRecord, opponent: DomainValue, body
   if (win) await bumpMastery(client, h, ch, 'gambling', 'stable');
   if (levelOf(Number(loser.respect)) >= STABLE.LEGEND_MIN_LVL) {
     await bumpLegend(client, winner.account_id);
-    if (win) gainRespect(h, ch, 12);
+    if (win) {
+      const matchRep = Math.min(110, Math.max(12, Math.round(12 + levelOf(Number(opponent.respect)) * 1.1)));
+      gainRespect(h, ch, matchRep);
+    }
   }
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(rake / 2)]); // half → the buyback, half burns
   await h.rngLog(client, ch.id, `stable:race:${or.id}`, mine, `${win ? 'win' : 'loss'} $${amt} (${mine} vs ${theirs})`);

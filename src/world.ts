@@ -1,7 +1,8 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE LIVING WORLD Phase 2 — NPC RIVAL FAMILIES (design omerta-living-world-design.md).
 import crypto from 'node:crypto';
-import { GameError, bus, assignedSoldier, soldierResult } from './game.ts';
+import { GameError, bus, assignedSoldier, effectiveStat, soldierResult } from './game.ts';
+import { primeTimeActiveBuffs } from './primetime.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { WORLD_NPCS, worldNpcOf, worldRankOf, WORLD, LIVING, PACING, M3, levelOf, effStat, cityHourOf, frontierTributePerHr, cartelUprisingOf, dayOf, soldierFxOf , jailed, hospitalized, safeHoused, witproActive , SHIPMENT, usd , coolLeft, coolWait } from './rules.ts';
 
@@ -192,8 +193,9 @@ export async function worldLeaderboard(pool: DbPool) {
 }
 
 function raiderPower(ch: CharacterRecord, h: DomainValue) {
-  const assets = h?.owned?.assets || [], gear = h?.owned?.gear || [];
-  return effStat(Number(ch.muscle), 'muscle', assets, gear) + effStat(Number(ch.speed), 'speed', assets, gear) / 2;
+  const base = effectiveStat(ch, 'muscle', h?.owned, { pvpScale: 1 }) + effectiveStat(ch, 'speed', h?.owned, { pvpScale: 1 }) / 2;
+  const ptMult = primeTimeActiveBuffs().pveRaidPowerMult;
+  return base * ptMult;
 }
 function raidChance(fixture: DomainValue, power: DomainValue, patrol: DomainValue, enraged = false, rising = false) {
   const def = fixture.def * (patrol ? 1 : LIVING.NIGHT_RAID_MULT) + (enraged ? WORLD.ENRAGE_DEF : 0) + (rising ? WORLD.UPRISING.DEF : 0);

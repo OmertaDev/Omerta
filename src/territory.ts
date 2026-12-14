@@ -8,11 +8,11 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // the character-cash check is untouched and the treasury check reconciles them. The on-chain
 // tradeable-NFT layer (minted_onchain) is dormant/deferred, the M6 pattern.
 import { postPower } from './roster.ts';
-import { GameError, assertStreetActor, bus } from './game.ts';
+import { GameError, assertStreetActor, bus, effectiveStat } from './game.ts';
 import { DISTRICTS, TERRITORY_RACKETS, TERRITORY_TYPES, territoryTierOf, territoryTypeOf, territoryBuildCost, territoryFortCost, territoryRankOf, syndicateOf, TERRITORY_SYNDICATE_MIN, levelOf, CONSTANTS, rosterMult, charterFx, M3, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
 import { canFieldCommand, recordInfrastructureWarPoints } from './social/shared.ts';
 import { claimMatchingSabotage } from './social/contracts.ts';
-import { serviceGangWarBonds } from './social/gangs.ts';
+import { serviceGangWarBonds, recordTurfMomentum } from './social/gangs.ts';
 
 const canCommand = (h: ActionContext) => canFieldCommand(h);
 
@@ -408,7 +408,7 @@ export async function raidRivalRacket(ch: CharacterRecord, districtId: DomainVal
   const pending = accrued(r, now);
   const cut = Math.floor(pending * CONSTANTS.TERRITORY_RIVAL_CUT_BPS / 10000);
   if (pending <= 0 || cut <= 0) throw new GameError('nothing', "There's not enough in the till to make a move worth it.");
-  const eff = Number(ch.muscle) + Number(ch.cunning) / 2;
+  const eff = effectiveStat(ch, 'muscle', h.owned, { pvpScale: 1 }) + effectiveStat(ch, 'cunning', h.owned, { pvpScale: 1 }) / 2;
   const specActive = await specialistLive(client, r);
   const effFort = Number(r.fortitude) + specFort(r, specActive); // step five: a live specialist stiffens the defense on top of bought fortitude
   const p = Math.max(CONSTANTS.TERRITORY_RIVAL_MIN_P, Math.min(CONSTANTS.TERRITORY_RIVAL_MAX_P,
@@ -434,11 +434,13 @@ export async function raidRivalRacket(ch: CharacterRecord, districtId: DomainVal
   await h.ledger(client, { currency: 'cash', amount: cut, reason: 'territory:muscle', counterparty: h.owned.gangId });
   if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) + cut;
   await recordInfrastructureWarPoints(client, h.owned.gangId, r.owner_gang, 2);
+  const turfMom = await recordTurfMomentum(client, h.owned.gangId, districtId, 6);
   const sab = await claimMatchingSabotage(client, ch, h, 'racket', String(districtId), String(districtId));
   bus.emit(`gang:${r.owner_gang}`, { type: 'racket_raided', district: districtId, lost: cut });
   await h.track(client, ch.account_id, 'territory_raid', { district: districtId, win: true, cut });
   return { ok: true, op: 'racket', district: districtId, win: true, cut,
     cooldownSeconds: Math.round(CONSTANTS.TERRITORY_RIVAL_CD_MS / 1000),
+    ...(turfMom > 0 ? { turfMomentum: 6 } : {}),
     ...(sab.claimed > 0 ? { sabotageClaimed: sab.paid } : {}) };
 }
 

@@ -2968,6 +2968,22 @@ export async function buildServer() {
     const bidCounts = new Map<DomainValue, DomainValue>();
     for (const b of (await pool.query('SELECT district_id FROM district_bids')).rows)
       bidCounts.set(b.district_id, (bidCounts.get(b.district_id) || 0) + 1);
+    const momentumByDistrict = new Map<string, Array<{ gangId: string; name: string; tag: string; points: number; bonusPct: number }>>();
+    try {
+      const mRows = (await pool.query(
+        `SELECT m.district_id, m.gang_id, m.points, g.name, g.tag
+           FROM turf_contest_momentum m
+           JOIN gangs g ON g.id = m.gang_id
+          WHERE m.points > 0
+          ORDER BY m.points DESC`,
+      )).rows;
+      for (const m of mRows) {
+        const list = momentumByDistrict.get(String(m.district_id)) || [];
+        const pts = Number(m.points || 0);
+        list.push({ gangId: m.gang_id, name: m.name, tag: m.tag, points: pts, bonusPct: Math.min(30, pts) });
+        momentumByDistrict.set(String(m.district_id), list);
+      }
+    } catch { /* pre-migration safe */ }
     const out: DomainValue[] = [];
     for (const d of r.rows) {
       const base: DomainValue = { id: d.id, perk: DISTRICTS.find((x: DomainValue) => x.id === d.id)?.perk,
@@ -2980,7 +2996,8 @@ export async function buildServer() {
         base.claimFloor = (await S.turfQuote(pool, { respect: 0 }, d, null)).cost;
         base.contest = d.contest_until && new Date(d.contest_until).getTime() > Date.now()
           ? { resolvesSeconds: Math.max(0, Math.round((new Date(d.contest_until).getTime() - Date.now()) / 1000)),
-              families: bidCounts.get(d.id) || 0 }
+              families: bidCounts.get(d.id) || 0,
+              momentum: momentumByDistrict.get(String(d.id)) || [] }
           : null;
       }
       if (d.npc_holder) {
@@ -4196,6 +4213,8 @@ export async function buildServer() {
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Career.careerBoard(ch, client, h)));
   app.get('/v1/book', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Book.bookBoard(ch, client, h)));
+  app.post('/v1/book/chapters/:id/claim', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Book.claimBookChapter(ch, req.params.id, client, h)));
   app.post('/v1/career/:taskId', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Career.claimCareer(ch, req.params.taskId, client, h)));
   app.post('/v1/referral/claim', { preHandler: auth }, async (req: DomainValue) =>
@@ -4474,7 +4493,8 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Duels.pickStyle(ch, req.body?.style, client)));
   app.post('/v1/duels/:targetId', { preHandler: auth }, async (req: DomainValue) =>
     G.withTwoCharacters(pool, req.user.sub, req.params.targetId,
-      (ch: CharacterRecord, opponent: DomainValue, client: PoolClientLike, h: ActionContext) => Duels.challenge(ch, opponent, req.body?.amount, client, h)));
+      (ch: CharacterRecord, opponent: DomainValue, client: PoolClientLike, h: ActionContext) =>
+        Duels.challenge(ch, opponent, req.body?.amount, client, h, { style: req.body?.style })));
 
   app.get('/v1/clues', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Clues.clueBoard(client, ch, h.acct)));

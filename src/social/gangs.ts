@@ -1160,15 +1160,57 @@ export async function contributeCoalitionTurf(
   };
 }
 
+export async function recordTurfMomentum(
+  client: PoolClientLike,
+  gangId: DomainValue,
+  districtId: DomainValue,
+  points: number,
+) {
+  if (!gangId || !districtId) return 0;
+  const add = Math.max(0, Math.floor(Number(points || 0)));
+  if (add <= 0) return 0;
+  try {
+    const d = (await client.query(
+      'SELECT contest_until FROM districts WHERE id=$1',
+      [districtId],
+    )).rows[0];
+    if (!d || !contestLive(d)) return 0;
+    const res = await client.query(
+      `INSERT INTO turf_contest_momentum (district_id, gang_id, points, updated_at)
+       VALUES ($1, $2, $3, now())
+       ON CONFLICT (district_id, gang_id)
+       DO UPDATE SET points = turf_contest_momentum.points + EXCLUDED.points, updated_at = now()
+       RETURNING points`,
+      [districtId, gangId, add],
+    );
+    return Number(res.rows[0]?.points || add);
+  } catch {
+    return 0;
+  }
+}
+
 export async function settleContest(client: PoolClientLike, districtId: DomainValue) {
   const d = (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!d || contestLive(d)) return null;
   const bids = (await client.query('SELECT * FROM district_bids WHERE district_id=$1 ORDER BY gang_id', [districtId])).rows;
   if (!bids.length) {
     await client.query('DELETE FROM turf_contest_contributions WHERE district_id=$1', [districtId]);
+    await client.query('DELETE FROM turf_contest_momentum WHERE district_id=$1', [districtId]);
     await client.query('UPDATE districts SET contest_until=NULL WHERE id=$1', [districtId]);
     return { district: districtId, bids: 0, emit: null };
   }
+  const momentumRows = (await client.query(
+    'SELECT gang_id, points FROM turf_contest_momentum WHERE district_id=$1',
+    [districtId],
+  )).rows;
+  const momentumByGang = new Map<string, number>(
+    momentumRows.map((r: DomainValue) => [String(r.gang_id), Math.max(0, Number(r.points || 0))]),
+  );
+  const effectiveBidOf = (b: DomainValue) => {
+    const pts = momentumByGang.get(String(b.gang_id)) || 0;
+    const mult = 1 + Math.min(0.30, pts * 0.01);
+    return Math.round(Number(b.amount) * mult);
+  };
   const contribRows = (await client.query(
     'SELECT * FROM turf_contest_contributions WHERE district_id=$1 ORDER BY lead_gang_id, contributor_gang_id',
     [districtId],
@@ -1186,7 +1228,7 @@ export async function settleContest(client: PoolClientLike, districtId: DomainVa
   for (const b of bids) {
     if (!live.has(b.gang_id)) continue;
     if (!win) { win = b; continue; }
-    const a = Number(b.amount), w = Number(win.amount);
+    const a = effectiveBidOf(b), w = effectiveBidOf(win);
     if (a > w || (a === w && b.gang_id === d.holder_gang)) win = b;
   }
   const results: DomainValue[] = [];
@@ -1276,6 +1318,7 @@ export async function settleContest(client: PoolClientLike, districtId: DomainVa
     await client.query('UPDATE districts SET contest_until=NULL WHERE id=$1', [districtId]);
   }
   await client.query('DELETE FROM turf_contest_contributions WHERE district_id=$1', [districtId]);
+  await client.query('DELETE FROM turf_contest_momentum WHERE district_id=$1', [districtId]);
   await client.query('DELETE FROM district_bids WHERE district_id=$1', [districtId]);
   const winner = win ? live.get(win.gang_id) : null;
   for (const r of results) {

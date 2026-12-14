@@ -198,9 +198,31 @@ export async function activeMonumentEras(db: Queryable) {
       leadTag: r.gang_tag || null,
       completedAt: r.completed_at,
       eraUntil: r.era_until,
+      buff: {
+        cityCrimeRepPct: 10,
+        districtHotLootPct: 15,
+        architectMult: 1.5,
+      },
       remainingSeconds: Math.max(0, Math.ceil((new Date(r.era_until).getTime() - now) / 1000)),
     };
   });
+}
+
+export async function activeMonumentEraBonus(db: Queryable, districtId: DomainValue, gangId: DomainValue = null) {
+  try {
+    const eras = await activeMonumentEras(db);
+    if (!eras.length) {
+      return { activeCount: 0, crimeRepMult: 1, districtHotLootBonus: 0, isArchitectFamily: false };
+    }
+    const isArchitectFamily = Boolean(gangId && eras.some((e: DomainValue) => e.leadGang === gangId));
+    const districtEra = eras.find((e: DomainValue) => e.district === districtId) || null;
+    const isDistrictArchitect = Boolean(gangId && districtEra?.leadGang === gangId);
+    const crimeRepMult = isArchitectFamily ? 1.15 : 1.10;
+    const districtHotLootBonus = districtEra ? (isDistrictArchitect ? 0.225 : 0.15) : 0;
+    return { activeCount: eras.length, crimeRepMult, districtHotLootBonus, isArchitectFamily };
+  } catch {
+    return { activeCount: 0, crimeRepMult: 1, districtHotLootBonus: 0, isArchitectFamily: false };
+  }
 }
 
 // ── the board (authed read): the monument, the plaque, your share, the skyline ──

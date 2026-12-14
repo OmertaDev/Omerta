@@ -2,6 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // PRIME TIME — the nightly synchronous window (the answer to "nothing draws players to be online at
 import { PRIME_TIME, primeTimeOf, dayOf, levelOf } from './rules.ts';
 import { GameError, ledger, notify, bumpMastery } from './game.ts';
+import { addHotLootPity } from './hotloot.ts';
 import { accountDailyClaimRows, accountDailyClaims, takeAccountDailyClaim, takeBoundedAccountDailyClaim } from './accountdaily.ts';
 
 const HOUR = 3600000, DAY = 86400000;
@@ -65,26 +66,82 @@ async function persistedSiegeTarget(client: PoolClientLike, day: DomainValue, pe
 }
 export const siegeDamage = (fighters: DomainValue) => fighters * PRIME_TIME.SIEGE_STRIKE;
 
+export function primeTimeActiveBuffs(now = Date.now()) {
+  const s = statusNow(now);
+  if (!s.live) {
+    return {
+      live: false,
+      mechanic: s.pt.mechanic,
+      label: null as string | null,
+      hotLootDropBonus: 0,
+      hotLootPityBonus: 0,
+      crimeRepMult: 1,
+      pveRaidPowerMult: 1,
+    };
+  }
+  if (s.pt.mechanic === 'happyhour') {
+    return {
+      live: true,
+      mechanic: 'happyhour',
+      label: 'Happy Hour Surge: +15% Hot Loot odds & +1 Tip-Off pity on Go Loud',
+      hotLootDropBonus: 0.15,
+      hotLootPityBonus: 1,
+      crimeRepMult: 1,
+      pveRaidPowerMult: 1,
+    };
+  }
+  if (s.pt.mechanic === 'siege') {
+    return {
+      live: true,
+      mechanic: 'siege',
+      label: 'City Siege Surge: +15% PvE Raid power & +1 Tip-Off pity on Go Loud',
+      hotLootDropBonus: 0,
+      hotLootPityBonus: 1,
+      crimeRepMult: 1,
+      pveRaidPowerMult: 1.15,
+    };
+  }
+  return {
+    live: true,
+    mechanic: 'rally',
+    label: 'Rally Surge: +20% Crime Respect city-wide',
+    hotLootDropBonus: 0,
+    hotLootPityBonus: 0,
+    crimeRepMult: 1.20,
+    pveRaidPowerMult: 1,
+  };
+}
+
 export function primeTimeSummary(now = Date.now()) {
   const s = statusNow(now);
   const mode = s.pt.mode, happy = s.pt.mechanic === 'happyhour', siege = s.pt.mechanic === 'siege';
   const title = happy
     ? 'Prime Time — Happy Hour'
     : siege
-      ? 'Prime Time — Siege'
+      ? 'Prime Time — City Siege'
       : 'Prime Time — Answer the Call';
   const sub = happy
     ? (s.live
-      ? (mode === 'value' ? `The house is buying — ${PRIME_TIME.HAPPY_ROUNDS} rounds of walking-around money while the bar's open.` : 'The house is buying — a few rounds with the crew sharpen the card sense.')
-      : 'Tonight the house buys rounds for one hour — be at the bar.')
+      ? (mode === 'value'
+        ? `The house is buying — ${PRIME_TIME.HAPPY_ROUNDS} rounds + live +15% Hot Loot odds while the bar's open.`
+        : 'The house is buying — sharpen the card sense + live +15% Hot Loot odds while the bar\'s open.')
+      : 'Tonight the house buys rounds for one hour — plus +15% Hot Loot drop odds.')
     : siege
       ? (s.live
-        ? (mode === 'value' ? `The gates are open. Storm the compound with the city — crack it for $${PRIME_TIME.SIEGE_CASH.toLocaleString()} each.` : `The gates are open. Storm the compound with the city for tonight's badge: ${PRIME_TIME.SIEGE_TITLE}.`)
-        : (mode === 'value' ? 'Tonight the city storms the compound for one hour — crack the gates together for the purse.' : `Tonight the city storms the compound for one hour — crack the gates for the ${PRIME_TIME.SIEGE_TITLE} badge.`))
+        ? (mode === 'value'
+          ? 'The city is storming the gates — join the siege for the purse, +2 Hot Loot pity, and +15% PvE raid power.'
+          : `The city is storming the gates — crack them for ${PRIME_TIME.SIEGE_TITLE}, +2 Hot Loot pity, and +15% PvE raid power.`)
+        : 'Tonight the city storms the cartel gates for one hour — join in for the siege bonus and +15% raid power.')
       : (s.live
-        ? (mode === 'value' ? 'The city\'s out. Answer the call — the more who show, the bigger the cut.' : `The city's out. Answer the call for tonight's badge: ${s.pt.title}.`)
-        : (mode === 'value' ? 'Tonight the whole city gathers for one hour — show up and share the take.' : 'Tonight the whole city gathers for one hour — show up for the badge.'));
-  return { kind: 'primetime', icon: '🌃', title, subtitle: sub, tab: 'start',
+        ? (mode === 'value'
+          ? 'The city\'s out. Answer the call — bigger turnout pays bigger, plus +20% crime respect city-wide.'
+          : `The city's out. Answer the call for tonight's badge (${s.pt.title}) and +20% crime respect city-wide.`)
+        : (mode === 'value'
+          ? 'Tonight the whole city gathers for one hour — show up to share the take and +20% crime respect.'
+          : 'Tonight the whole city gathers for one hour — show up for the badge and +20% crime respect.'));
+  return { kind: 'primetime', icon: siege ? '🔥' : '🌃', title, subtitle: sub, tab: 'start',
+    mechanic: s.pt.mechanic,
+    activeBuff: primeTimeActiveBuffs(now),
     live: s.live, closesSeconds: s.live ? s.secondsToEnd : null, opensSeconds: s.live ? null : s.secondsToStart };
 }
 
@@ -122,6 +179,7 @@ export async function primeTimeBoard(client: PoolClientLike, ch: CharacterRecord
     joined: siege ? partic : false, fighters: siege ? fighters : 0,
     damage: siege ? siegeDamage(fighters) : 0, target, cracked: siege ? siegeDamage(fighters) >= target : false,
     siegeCash: PRIME_TIME.SIEGE_CASH,
+    activeBuff: primeTimeActiveBuffs(),
   };
 }
 
@@ -169,16 +227,18 @@ export async function buyRound(ch: CharacterRecord, client: PoolClientLike, h: A
   const upd = await client.query('UPDATE primetime_happy SET rounds=$3 WHERE day=$1 AND character_id=$2', [day, ch.id, next]);
   if (!upd.rowCount) await client.query('INSERT INTO primetime_happy (day, character_id, rounds) VALUES ($1,$2,$3)', [day, ch.id, next]);
   const left = PRIME_TIME.HAPPY_ROUNDS - next;
+  let hotLootPity: DomainValue = null;
+  try { hotLootPity = await addHotLootPity(client, ch.id, 1, h?.owned); } catch { /* non-blocking */ }
   if (s.pt.mode === 'value') {
     const cash = PRIME_TIME.HAPPY_CASH;
     ch.cash = Number(ch.cash) + cash;      // paid immediately (persistCharacter commits); the faucet is character_id'd
     await ledger(client, { characterId: ch.id, currency: 'cash', amount: cash, reason: 'primetime:happy', counterparty: `d${day}` });
     await notify(client, ch.id, 'primetime_round', { mode: 'value', cash, left });
-    return { round: next, of: PRIME_TIME.HAPPY_ROUNDS, left, mode: 'value', cash };
+    return { round: next, of: PRIME_TIME.HAPPY_ROUNDS, left, mode: 'value', cash, ...(hotLootPity ? { hotLootPity } : {}) };
   }
   await bumpMastery(client, h, ch, 'gambling', 'primetime');
   await notify(client, ch.id, 'primetime_round', { mode: 'honor', left });
-  return { round: next, of: PRIME_TIME.HAPPY_ROUNDS, left, mode: 'honor' };
+  return { round: next, of: PRIME_TIME.HAPPY_ROUNDS, left, mode: 'honor', ...(hotLootPity ? { hotLootPity } : {}) };
 }
 
 export async function joinSiege(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
@@ -197,9 +257,12 @@ export async function joinSiege(ch: CharacterRecord, client: PoolClientLike, h: 
   await client.query('INSERT INTO primetime_rally (day, character_id, settled) VALUES ($1,$2,false)', [day, ch.id]);  // settled at close (win or lose)
   const fighters = await turnoutOf(client, day);
   const dmg = siegeDamage(fighters), target = await persistedSiegeTarget(client, day, true);
+  let hotLootPity: DomainValue = null;
+  try { hotLootPity = await addHotLootPity(client, ch.id, 2, h?.owned); } catch { /* non-blocking */ }
   await notify(client, ch.id, 'primetime_siege', { fighters, damage: dmg, target });
   return { joined: true, fighters, damage: dmg, target, cracked: dmg >= target, pending: true,
-    mode: s.pt.mode, reward: s.pt.mode === 'value' ? PRIME_TIME.SIEGE_CASH : PRIME_TIME.SIEGE_TITLE };
+    mode: s.pt.mode, reward: s.pt.mode === 'value' ? PRIME_TIME.SIEGE_CASH : PRIME_TIME.SIEGE_TITLE,
+    ...(hotLootPity ? { hotLootPity } : {}) };
 }
 
 export async function settlePrimeTime(pool: DbPool) {
