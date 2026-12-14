@@ -395,7 +395,7 @@ html.landing-motion-ready #screen-auth [data-reveal].is-revealed {
   align-items: center;
   width: 100%;
   min-height: 68px;
-  padding: 10px max(32px, calc((100vw - var(--land-max)) / 2));
+  padding: calc(10px + var(--sat, env(safe-area-inset-top, 0px))) max(32px, calc((100vw - var(--land-max)) / 2)) 10px;
   background: var(--land-nav-bg);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -2854,7 +2854,7 @@ html[data-omerta-skin="retro"] #screen-auth .ux-practice .ux-practice-launch {
   #screen-auth .lfoot { width: calc(100% - 32px); }
   #screen-auth .public-nav {
     min-height: 62px;
-    padding: 9px 16px;
+    padding: calc(9px + var(--sat, env(safe-area-inset-top, 0px))) 16px 9px;
     gap: 10px;
   }
   #screen-auth .public-nav__menu { display: block; }
@@ -3046,7 +3046,7 @@ html[data-omerta-skin="retro"] #screen-auth .ux-practice .ux-practice-launch {
 @media (max-width: 360px) {
   #screen-auth #landing-main,
   #screen-auth .lfoot { width: calc(100% - 24px); }
-  #screen-auth .public-nav { min-height: 56px; padding: 6px 12px; }
+  #screen-auth .public-nav { min-height: 56px; padding: calc(6px + var(--sat, env(safe-area-inset-top, 0px))) 12px 6px; }
   #screen-auth .public-nav__brand { font-size: 20px; letter-spacing: 0.14em; }
   #screen-auth .public-nav__links .public-nav__cta { padding: 8px 12px; font-size: 12px; }
   #screen-auth .public-nav__menu summary { padding: 8px 10px; font-size: 13px; }
