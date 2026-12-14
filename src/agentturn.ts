@@ -1942,7 +1942,8 @@ function applyCapoDirectives(actions: DomainValue[], directives: DomainRow | nul
 export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: AccountPersistentRecord, owned: OwnedState, { onlineAccounts = [], compact = false }: DomainValue = {}) {
   const sheet = view(ch, acct, owned);
   const activePolicy = policyOf(acct);
-  const isPool = typeof (db as DomainValue).connect === 'function';
+  const isPool = typeof (db as DomainValue)?.connect === 'function'
+    && typeof (db as DomainValue)?.release !== 'function';
   let activeBleed: DomainValue;
   let ord: DomainValue;
   let hasDistrictCurator: boolean;

@@ -735,7 +735,9 @@ async function coverageLiveContext(db: Queryable, ch: CharacterRecord, acct: Acc
     tasks.social = () => scopedSocialContext(db, ch, onlineAccounts);
   const loaded: DomainRow = {};
   const entries = Object.entries(tasks);
-  if (typeof (db as DomainValue).connect === 'function' && entries.length > 1) {
+  const isPool = typeof (db as DomainValue)?.connect === 'function'
+    && typeof (db as DomainValue)?.release !== 'function';
+  if (isPool && entries.length > 1) {
     const resolved = await Promise.all(entries.map(async ([key, load]) => [key, await load()] as const));
     for (const [key, val] of resolved) loaded[key] = val;
   } else {

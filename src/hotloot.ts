@@ -434,40 +434,50 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
   const lvl = levelOf(Number(ch.respect || 0));
   const maxSlots = hotLootSlotsOf(lvl);
   const today = dayOf();
-  const [itemsRes, tacRes, msRes, colRes, codexMsRes, giftRes, myListRes] = await Promise.all([
-    client.query(
+  const queries = [
+    () => client.query(
       `SELECT * FROM character_hot_loot
         WHERE character_id=$1 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
         ORDER BY equipped DESC, obtained_at DESC`,
       [ch.id],
     ),
-    client.query(
+    () => client.query(
       `SELECT hot_loot_pity, hot_burner_id, hot_burner_until, hot_burner_jobs_left, hot_burner_fx,
               crew_burner_until, crew_burner_by, crew_burner_fx
          FROM character_tactical_state WHERE actor_id=$1`,
       [String(ch.id)],
     ),
-    client.query(
+    () => client.query(
       'SELECT level_req, claimed_at FROM character_road_milestones WHERE character_id=$1',
       [ch.id],
     ),
-    client.query(
+    () => client.query(
       "SELECT item_id FROM collection_log WHERE account_id=$1 AND category='hotloot'",
       [ch.account_id],
     ),
-    client.query(
+    () => client.query(
       'SELECT count_req FROM account_codex_milestones WHERE account_id=$1',
       [ch.account_id],
     ),
-    client.query(
+    () => client.query(
       "SELECT COUNT(*)::int AS n FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope='hot_loot_gift'",
       [ch.account_id, today],
     ),
-    client.query(
+    () => client.query(
       "SELECT id, loot_id, price_cash FROM hot_loot_listings WHERE seller_character_id=$1 AND status='open'",
       [ch.id],
     ),
-  ]);
+  ];
+  const isPool = typeof (client as DomainValue)?.connect === 'function'
+    && typeof (client as DomainValue)?.release !== 'function';
+  let results: DomainValue[];
+  if (isPool) {
+    results = await Promise.all(queries.map((q) => q()));
+  } else {
+    results = [];
+    for (const q of queries) results.push(await q());
+  }
+  const [itemsRes, tacRes, msRes, colRes, codexMsRes, giftRes, myListRes] = results;
   const myListingByLootId = new Map<string, { id: string; priceCash: number }>(
     myListRes.rows.map((r: DomainValue) => [String(r.loot_id), { id: String(r.id), priceCash: Number(r.price_cash) }]),
   );

@@ -429,11 +429,15 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     await safe('capo directives', () => sweepCapoDirectives(pool));
     await safe('flashpoint webhook broadcast', async () => {
       const fp = flashpointOf();
-      const prev = (await pool.query("SELECT value FROM kv WHERE key='last_flashpoint_slot'")).rows[0]?.value;
-      if (String(prev || '') !== String(fp.slot)) {
+      const prev = (await pool.query("SELECT after_key FROM worker_sweep_cursors WHERE sweep_key='last_flashpoint_slot'")).rows[0]?.after_key;
+      const curSlot = String(fp.slot);
+      if (String(prev || '') !== curSlot) {
         await pool.query(
-          "INSERT INTO kv (key, value) VALUES ('last_flashpoint_slot', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",
-          [String(fp.slot)],
+          `INSERT INTO worker_sweep_cursors (sweep_key, after_key, upper_key, updated_at)
+             VALUES ('last_flashpoint_slot', $1, $1, now())
+           ON CONFLICT (sweep_key) DO UPDATE
+             SET after_key=EXCLUDED.after_key, upper_key=EXCLUDED.upper_key, updated_at=now()`,
+          [curSlot],
         );
         if (prev) {
           await emitAgentWakeup(pool, {
