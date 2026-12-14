@@ -8,15 +8,18 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $contractsRoot = Split-Path -Parent $PSScriptRoot
-$forge = Join-Path $contractsRoot 'cache\verify\node_modules\@foundry-rs\forge-win32-amd64\bin\forge.exe'
-$cast = Join-Path $contractsRoot 'cache\verify\node_modules\@foundry-rs\cast-win32-amd64\bin\cast.exe'
-$solc = Join-Path $contractsRoot 'cache\verify\solc-0.8.26.exe'
+$marketV2ParamsPath = Join-Path $contractsRoot 'config\market-v2-params.json'
+$solcVersion = [string](Get-Content -LiteralPath $marketV2ParamsPath -Raw | ConvertFrom-Json).solidityVersion
+$forgeCmd = Get-Command forge -ErrorAction SilentlyContinue
+$castCmd = Get-Command cast -ErrorAction SilentlyContinue
+$forge = if ($forgeCmd) { $forgeCmd.Source } else { Join-Path $contractsRoot 'cache\verify\node_modules\@foundry-rs\forge-win32-amd64\bin\forge.exe' }
+$cast = if ($castCmd) { $castCmd.Source } else { Join-Path $contractsRoot 'cache\verify\node_modules\@foundry-rs\cast-win32-amd64\bin\cast.exe' }
 $envPath = Join-Path $contractsRoot '.env'
 $manifestPath = Join-Path $contractsRoot 'deployments\46630\manifest.json'
 $deployerKeystore = Join-Path $contractsRoot 'keystores-testnet\omerta-deployer-owner-1'
 $utilitiesPath = Join-Path $PSScriptRoot 'Deploy-TestnetCore.Utilities.ps1'
 
-foreach ($path in @($forge, $cast, $solc, $envPath, $manifestPath, $deployerKeystore, $utilitiesPath)) {
+foreach ($path in @($forge, $cast, $marketV2ParamsPath, $envPath, $manifestPath, $deployerKeystore, $utilitiesPath)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         throw "Required file is missing: $path"
     }
@@ -105,7 +108,7 @@ $simulationArguments = @(
     'script', 'script\DeployTestnetBank.s.sol:DeployTestnetBank',
     '--rpc-url', $RpcUrl,
     '--sender', $deployer,
-    '--use', $solc,
+    '--use', $solcVersion,
     '--offline',
     '--cache-path', 'foundry-cache',
     '-vv'
@@ -199,7 +202,7 @@ $broadcastArguments = @(
     '--keystore', $deployerKeystore,
     '--broadcast',
     '--slow',
-    '--use', $solc,
+    '--use', $solcVersion,
     '--offline',
     '--cache-path', 'foundry-cache',
     '-vvvv'

@@ -133,6 +133,7 @@ const padFixture = ({ cash = 10000000, age = 0, count = 1, tier = 1 } = {}) => {
   const records = [], ch = { id: 'pad-owner', cash };
   const client = { query: async (sql, args) => {
     if (sql.startsWith('SELECT')) return { rows };
+    if (sql.startsWith('UPDATE street_tax SET pool')) return { rowCount: 1, rows: [] };
     assert.match(sql, /^UPDATE businesses SET upkeep_at=\$2/);
     rows.find((row) => row.id === args[0]).upkeep_at = args[1];
     return { rowCount: 1, rows: [] };

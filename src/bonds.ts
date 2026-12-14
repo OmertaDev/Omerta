@@ -84,13 +84,13 @@ async function unlimitedDailyIssuance() {
     && (await import('./liquiditykeeper.ts')).liquidityKeeperConfig().manifest.bondDailyIssuance === 'unlimited';
 }
 
-// the live OMR-per-ETH oracle (the DEX TWAP on mainnet; the latest Vig buyback print off-chain). null if
-// no price has ever printed — bonding needs a price, so recordBond takes one explicitly (the watcher/mod
-// supplies the TWAP), and the board falls back to this read for display.
+// Primary on-chain TWAP oracle (market_oracle_state) with vig_buyback fallback for display/quotes.
 async function oraclePrice(db: Queryable) {
-  const last = (await db.query('SELECT price_omr_per_eth FROM vig_buyback WHERE real ORDER BY created_at DESC LIMIT 1')).rows[0];
-  const p = last ? Number(last.price_omr_per_eth) : null;
-  return (p != null && Number.isFinite(p) && p > 0) ? p : null;
+  const { readPrimaryOracle } = await import('./oracle.ts');
+  const reading = await readPrimaryOracle(db);
+  return (reading.omrPerEth != null && Number.isFinite(reading.omrPerEth) && reading.omrPerEth > 0)
+    ? reading.omrPerEth
+    : null;
 }
 
 // ── ingest one bond (the recordFeePayment / Store recordStorePurchase twin; chain-dormant, mod/test-driven).

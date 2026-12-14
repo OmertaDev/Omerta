@@ -86,7 +86,23 @@ export const windowRateOf = (balance: DomainValue) => {
 };
 export const headroomOf = (acct: AccountPersistentRecord, now: DomainValue) =>
   Math.floor(Math.max(0, EXCHANGE.DAILY_CAP_OMR - spentToday(acct, now)) * 100) / 100;
-export const poolOmrOf = (balance: DomainValue) => Math.floor(num(balance) / windowRateOf(balance));
+
+// Exact inversion of windowCashForUnits tiers so displayed till capacity always agrees
+// with redemption settlement to the whole OMR unit (above and below DYNAMIC_ABOVE).
+export function poolOmrOf(balance: DomainValue): number {
+  const bal = Math.floor(Math.max(0, num(balance)));
+  if (bal < EXCHANGE.RATE) return 0;
+  const above = EXCHANGE.DYNAMIC_ABOVE ?? 1000000;
+  if (bal <= above) return Math.floor(bal / EXCHANGE.RATE);
+  let lo = Math.floor(bal / Math.max(1, windowRateOf(bal)));
+  let hi = Math.floor(bal / Math.max(1, EXCHANGE.RATE));
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi + 1) / 2);
+    if (windowCashForUnits(bal, BigInt(mid) * 1000000n) <= bal) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
 
 // Integrate downward across DYNAMIC_STEP tiers above DYNAMIC_ABOVE so large single redemptions
 // cannot drain the entire till at the top-of-pool marginal rate.
@@ -196,8 +212,11 @@ export async function redeem(ch: CharacterRecord, amount: DomainValue, client: P
 
   const units = windowUnits(amount);
   const p = (await client.query('SELECT balance FROM exchange_pool WHERE id=1 FOR UPDATE')).rows[0];
-  const rate = windowRateOf(p?.balance);
+  const marginalRateBefore = windowRateOf(p?.balance);
   const cash = windowCashForUnits(p?.balance, units);
+  const poolLeft = num(p?.balance) - cash;
+  const marginalRateAfter = windowRateOf(Math.max(0, poolLeft));
+  const effectiveRate = omr > 0 ? round2(cash / omr) : marginalRateBefore;
   if (num(p?.balance) < cash) {
     // NOTHING is burned on a dry pool. The window is a claim on what was funded, not a promise —
     // burning into an empty till would be taking the token and giving nothing back.
@@ -249,8 +268,11 @@ export async function redeem(ch: CharacterRecord, amount: DomainValue, client: P
     [h.accountId, round2(decayed + omr)]);
   h.acct.exchange_used = round2(decayed + omr); h.acct.exchange_at = new Date(now);
 
-  return { ok: true, burned: burn, familyCut: cut, spent: omr, cash, rate,
-    poolLeft: num(p.balance) - cash };
+  return {
+    ok: true, burned: burn, familyCut: cut, spent: omr, cash,
+    rate: effectiveRate, effectiveRate, marginalRateBefore, marginalRateAfter,
+    poolLeft,
+  };
 }
 
 // Convert Family $OMR reserve into a cash stipend for a living member via the Window till.
@@ -289,8 +311,11 @@ export async function redeemGangStipend(actor: DomainValue, recipient: DomainVal
   if (remainingReserve.startsWith('-'))
     throw new GameError('reserve', `Your family reserve holds ${round6(num(gang?.omr_reserve))} $OMR.`);
   const p = (await client.query('SELECT balance FROM exchange_pool WHERE id=1 FOR UPDATE')).rows[0];
-  const rate = windowRateOf(p?.balance);
+  const marginalRateBefore = windowRateOf(p?.balance);
   const cash = windowCashForUnits(p?.balance, units);
+  const poolLeft = num(p?.balance) - cash;
+  const marginalRateAfter = windowRateOf(Math.max(0, poolLeft));
+  const effectiveRate = omr > 0 ? round2(cash / omr) : marginalRateBefore;
   if (num(p?.balance) < cash) {
     const canOmr = poolOmrOf(p?.balance);
     throw new GameError('dry', canOmr >= EXCHANGE.MIN_OMR
@@ -318,19 +343,36 @@ export async function redeemGangStipend(actor: DomainValue, recipient: DomainVal
     hActor.acct.exchange_used = round2(decayed + omr);
     hActor.acct.exchange_at = new Date(now);
   }
-  return { ok: true, gangId, recipientId: recipient.id, spentOmr: omr, burned: burn, familyCut: cut, cash, rate,
-    reserveLeft: Number(remainingReserve), poolLeft: num(p.balance) - cash };
+  return {
+    ok: true, gangId, recipientId: recipient.id, spentOmr: omr, burned: burn, familyCut: cut, cash,
+    rate: effectiveRate, effectiveRate, marginalRateBefore, marginalRateAfter,
+    reserveLeft: Number(remainingReserve), poolLeft,
+  };
 }
 
 // The public window: the rate, what the till holds, and your own headroom.
 export async function exchangeBoard(db: Queryable, h: DomainValue) {
   const p = await exchangePool(db);
   const rate = windowRateOf(p.balance);
+  const capacityOmr = poolOmrOf(p.balance);
+  const previewLots = [1, 10, 50, 100, 500].filter((n) => n >= EXCHANGE.MIN_OMR && n <= capacityOmr);
+  const quotePreview = previewLots.map((omr) => {
+    const cash = windowCashForUnits(p.balance, BigInt(omr) * 1000000n);
+    const remainingPool = Math.max(0, p.balance - cash);
+    return {
+      omr,
+      cash,
+      effectiveRate: round2(cash / omr),
+      marginalRateBefore: rate,
+      marginalRateAfter: windowRateOf(remainingPool),
+    };
+  });
   return {
     rate, baseRate: EXCHANGE.RATE, minOmr: EXCHANGE.MIN_OMR, dailyCapOmr: EXCHANGE.DAILY_CAP_OMR,
     pool: Math.floor(p.balance),
-    // what the till could pay you right now, in $OMR terms — the honest number to show
-    poolOmr: poolOmrOf(p.balance),
+    // what the till could pay you right now, in $OMR terms — exact tier inversion matching settlement
+    poolOmr: capacityOmr,
+    quotePreview,
     yourHeadroomOmr: headroomOf(h?.acct, Date.now()),
     open: exchangeOpen(),
     note: exchangeOpen()

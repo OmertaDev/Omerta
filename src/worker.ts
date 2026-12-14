@@ -1,5 +1,6 @@
 import type { DbPool, DomainValue } from './types.ts';
 import { startEthRewardsWorker } from './ethrewardsworker.ts';
+import { startMarketV2KeeperWorker } from './marketv2worker.ts';
 import { runHouseAgents, runHouseAgentRingTurns, runMarqueePromoter } from './house-agents.ts';
 import crypto from 'node:crypto';
 import { withWorkerJobLease } from './workerlease.ts';
@@ -811,6 +812,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   };
   trackInterval(guardedMarqueeTick, 60000);
   startEthRewardsWorker(pool);
+  startMarketV2KeeperWorker(pool);
 
   initPush(); // Arm Web Push VAPID signing inside omerta-worker so sweepPush delivers browser push notifications.
   let pushTicking = false;

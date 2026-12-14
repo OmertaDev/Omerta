@@ -5760,3 +5760,15 @@ CREATE INDEX IF NOT EXISTS idx_crew_heists_status_open_agents ON crew_heists (st
 CREATE INDEX IF NOT EXISTS idx_bounties_target_expires ON bounties (target_character, expires_at);
 CREATE INDEX IF NOT EXISTS idx_rng_audit_character_at ON rng_audit (character_id, at DESC);
 CREATE INDEX IF NOT EXISTS idx_activity_log_day ON activity_log (day);
+
+-- Wave 36: Primary on-chain TWAP oracle state (decouples Desk/Treasury/Bonds/PLEX from 48h vig_buyback lulls)
+CREATE TABLE IF NOT EXISTS market_oracle_state (
+  id           INT PRIMARY KEY DEFAULT 1,
+  omr_per_eth  NUMERIC NOT NULL,
+  twap_24h     NUMERIC,
+  twap_7d      NUMERIC,
+  source       TEXT NOT NULL DEFAULT 'twap',
+  block_number BIGINT,
+  observed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT market_oracle_state_one CHECK (id = 1)
+);

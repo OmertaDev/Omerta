@@ -12,13 +12,17 @@ $ErrorActionPreference = 'Stop'
 $contractsRoot = Split-Path -Parent $PSScriptRoot
 $repositoryRoot = Split-Path -Parent $contractsRoot
 if (-not $ConfigPath) { $ConfigPath = Join-Path $contractsRoot '.env.mainnet' }
-$forge = Join-Path $contractsRoot 'cache\verify\node_modules\@foundry-rs\forge-win32-amd64\bin\forge.exe'
-$cast = Join-Path $contractsRoot 'cache\verify\node_modules\@foundry-rs\cast-win32-amd64\bin\cast.exe'
-$solc = Join-Path $contractsRoot 'cache\verify\solc-0.8.26.exe'
+$marketV2ParamsPath = Join-Path $contractsRoot 'config\market-v2-params.json'
+$marketV2Params = Get-Content -LiteralPath $marketV2ParamsPath -Raw | ConvertFrom-Json
+$solcVersion = [string]$marketV2Params.solidityVersion
+$forgeCmd = Get-Command forge -ErrorAction SilentlyContinue
+$castCmd = Get-Command cast -ErrorAction SilentlyContinue
+$forge = if ($forgeCmd) { $forgeCmd.Source } else { Join-Path $contractsRoot 'cache\verify\node_modules\@foundry-rs\forge-win32-amd64\bin\forge.exe' }
+$cast = if ($castCmd) { $castCmd.Source } else { Join-Path $contractsRoot 'cache\verify\node_modules\@foundry-rs\cast-win32-amd64\bin\cast.exe' }
 $utilitiesPath = Join-Path $PSScriptRoot 'Deploy-Mainnet.Utilities.ps1'
 $manifestPath = Join-Path $contractsRoot 'deployments\4663\manifest.json'
 
-foreach ($path in @($forge, $cast, $solc, $utilitiesPath)) {
+foreach ($path in @($forge, $cast, $marketV2ParamsPath, $utilitiesPath)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required file is missing: $path" }
 }
 . $utilitiesPath
@@ -131,7 +135,7 @@ Write-Host ''
 Write-Host 'Running a fresh, non-broadcast Phase 1 mainnet simulation...'
 $simulationArguments = @(
     'script', 'script\Deploy.s.sol:Deploy', '--rpc-url', $RpcUrl,
-    '--sender', $deployer, '--use', $solc, '--offline', '--cache-path', 'foundry-cache', '-vv'
+    '--sender', $deployer, '--use', $solcVersion, '--offline', '--cache-path', 'foundry-cache', '-vv'
 )
 Push-Location $contractsRoot
 try {
@@ -215,7 +219,7 @@ if ($networkNonce -ne $expectedInitialNonce) {
 $broadcastArguments = @(
     'script', 'script\Deploy.s.sol:Deploy', '--rpc-url', $RpcUrl,
     '--sender', $deployer, '--account', $Account, '--broadcast', '--slow',
-    '--use', $solc, '--offline', '--cache-path', 'foundry-cache', '-vvvv'
+    '--use', $solcVersion, '--offline', '--cache-path', 'foundry-cache', '-vvvv'
 )
 Push-Location $contractsRoot
 try {
@@ -309,7 +313,7 @@ $manifest = [ordered]@{
     }
     source = [ordered]@{
         commit = [string]$config.EXPECTED_SOURCE_COMMIT
-        solc = '0.8.26'
+        solc = $solcVersion
         forge = '1.7.1'
         optimizerRuns = 800
         evmVersion = 'cancun'

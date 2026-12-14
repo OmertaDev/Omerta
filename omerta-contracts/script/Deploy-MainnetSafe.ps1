@@ -12,12 +12,15 @@ $ErrorActionPreference = 'Stop'
 $contractsRoot = Split-Path -Parent $PSScriptRoot
 $repositoryRoot = Split-Path -Parent $contractsRoot
 if (-not $ConfigPath) { $ConfigPath = Join-Path $contractsRoot '.env.mainnet' }
-$forge = Join-Path $contractsRoot 'cache\verify\node_modules\@foundry-rs\forge-win32-amd64\bin\forge.exe'
-$cast = Join-Path $contractsRoot 'cache\verify\node_modules\@foundry-rs\cast-win32-amd64\bin\cast.exe'
-$solc = Join-Path $contractsRoot 'cache\verify\solc-0.8.26.exe'
+$marketV2ParamsPath = Join-Path $contractsRoot 'config\market-v2-params.json'
+$solcVersion = [string](Get-Content -LiteralPath $marketV2ParamsPath -Raw | ConvertFrom-Json).solidityVersion
+$forgeCmd = Get-Command forge -ErrorAction SilentlyContinue
+$castCmd = Get-Command cast -ErrorAction SilentlyContinue
+$forge = if ($forgeCmd) { $forgeCmd.Source } else { Join-Path $contractsRoot 'cache\verify\node_modules\@foundry-rs\forge-win32-amd64\bin\forge.exe' }
+$cast = if ($castCmd) { $castCmd.Source } else { Join-Path $contractsRoot 'cache\verify\node_modules\@foundry-rs\cast-win32-amd64\bin\cast.exe' }
 $utilitiesPath = Join-Path $PSScriptRoot 'Deploy-Mainnet.Utilities.ps1'
 
-foreach ($path in @($forge, $cast, $solc, $utilitiesPath)) {
+foreach ($path in @($forge, $cast, $marketV2ParamsPath, $utilitiesPath)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required file is missing: $path" }
 }
 . $utilitiesPath
@@ -128,7 +131,7 @@ Write-Host ''
 Write-Host 'Running a fresh, non-broadcast Phase 0 simulation...'
 $simulationArguments = @(
     'script', 'script\DeploySafe.s.sol:DeploySafe', '--rpc-url', $RpcUrl,
-    '--sender', $deployer, '--use', $solc, '--offline', '--cache-path', 'foundry-cache', '-vv'
+    '--sender', $deployer, '--use', $solcVersion, '--offline', '--cache-path', 'foundry-cache', '-vv'
 )
 Push-Location $contractsRoot
 try {
@@ -162,7 +165,7 @@ Assert-ScalarEquals 'Deployer nonce after simulation' $networkNonce ([string]$co
 $broadcastArguments = @(
     'script', 'script\DeploySafe.s.sol:DeploySafe', '--rpc-url', $RpcUrl,
     '--sender', $deployer, '--account', $Account, '--broadcast', '--slow',
-    '--use', $solc, '--offline', '--cache-path', 'foundry-cache', '-vvvv'
+    '--use', $solcVersion, '--offline', '--cache-path', 'foundry-cache', '-vvvv'
 )
 Push-Location $contractsRoot
 try {

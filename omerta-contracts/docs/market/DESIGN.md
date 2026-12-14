@@ -10,10 +10,11 @@ flowchart TD
     ROUTER --> PM[OmertaPoolManagerV2]
     TOKEN[OmertaRestrictedOMRV2 sealed operators] --> PM
     PM <--> H[OmertaHookV2]
-    PM --> DEV[2% founder / operations]
-    PM --> RWA[1% RWA recipient]
-    PM --> COMMUNITY[1% community recipient]
-    PM --> POL[1% POL funding adapter]
+    PM --> DEV[1.27% developer treasury]
+    PM --> RWA[0.51% RWA reserve]
+    PM --> COMMUNITY[0.76% community treasury]
+    PM --> POL[0.96% POL funding adapter]
+    PM --> STAKE[0.50% native ETH staking rewards]
     H --> SURGE[0–0.5% surge / reserve adapter]
     H --> O[Finalized market observations]
     O --> C[Stability controller]
@@ -36,8 +37,8 @@ flowchart TD
 
 | Requested capability | Implementation | Exact meaning |
 | --- | --- | --- |
-| Mandatory LP trade revenue | `OmertaPoolManagerV2` | 500 bps on buys and sells in every supported ETH/OMR pool: 200 founder/operations (`dev`), 100 RWA, 100 community, 100 POL. Rounding residual belongs to POL. |
-| Protocol charge ceiling | `OmertaPoolManagerV2` | Rejects a positive post-swap hook surcharge above 50 bps of the actual raw swap delta, enforcing at most 550 bps including the base across reviewed hooks. LP fees are additional. |
+| Mandatory LP trade revenue | `OmertaPoolManagerV2` | 400 bps ordinary protocol charge on buys and sells in every supported ETH/OMR pool (canonical config `config/market-v2-params.json`): 350 bps base (`127` developer, `51` RWA, `76` community, `96` POL + rounding residual) plus `50` bps native ETH staking rewards. |
+| Protocol charge ceiling | `OmertaPoolManagerV2` | Rejects a positive post-swap hook surcharge above 50 bps of the actual raw swap delta, enforcing at most 450 bps including the 400 bps base+staking charge across reviewed hooks. LP fees (30 bps static) are additional. |
 | Enforced settlement boundary | `OmertaRestrictedOMRV2` | New fixed-supply token; one settlement manager and immutable reviewed operator/runtime policy. Ordinary wallet transfers and unapproved venue funding fail after sealing. |
 | Wallet swap entry point | `OmertaSwapRouterV2` | Direct payer-to-manager OMR settlement, actual fee-adjusted limits, exact input/output and partial-fill accounting. |
 | Surge response | Hook pressure accumulator | Additional 0–50 bps on sells, paid exclusively to stability. Tick pressure decays over time. Buys cannot instantly erase accumulated pressure. |
@@ -63,15 +64,15 @@ The contracts expose the market facts and bounded game settlement needed for the
 
 ## Taxes and routing
 
-The manager charges 500 bps on the actual unspecified-side swap delta for both buys and sells, including partial fills. For exact input it reduces output; for exact output it increases required input. Its accounting records independent founder/operations, RWA, community and POL buckets for both ETH and OMR, and requires the caller to settle the fee-adjusted debt before unlocking ends. The fixed base is 5%; the manager rejects any positive post-swap hook surcharge above 0.5% of the raw delta, enforcing a maximum 5.5% protocol charge per swap across reviewed hooks. The canonical hook uses that bounded addition for opening or sell surge. The founder/operations share remains 2%. A multihop or arbitrage cycle pays on each executed swap. Never assume every receipt is ETH. LP fees are additional and are explicitly selected in the PoolKey.
+The manager charges 400 bps on the actual unspecified-side swap delta for both buys and sells, including partial fills (350 bps base split 127 developer / 51 RWA / 76 community / 96 POL + rounding remainder, plus 50 bps native ETH staking rewards — defined in `omerta-contracts/config/market-v2-params.json`). For exact input it reduces output; for exact output it increases required input. Its accounting records independent developer, RWA, community, POL, and ETH-staking-rewards buckets (0–4) for both ETH and OMR, and requires the caller to settle the fee-adjusted debt before unlocking ends. The manager rejects any positive post-swap hook surcharge above 0.5% of the raw delta, enforcing a maximum 4.5% protocol charge per swap across reviewed hooks. The canonical hook uses that bounded addition for opening or sell surge. A multihop or arbitrage cycle pays on each executed swap. Never assume every receipt is ETH. LP fees (30 bps static) are additional and are explicitly selected in the PoolKey.
 
 Each manager bucket can be swept to its fixed recipient independently. A recipient may claim its own bucket to another destination while the manager is locked. A failed recipient does not stop swaps or unrelated bucket claims. The canonical hook applies only its bounded sell surge or temporary opening buy charge, with separate accounting; it does not repeat the manager's base fee. Recipient addresses, base rates, maximum surge, and opening policy are immutable.
 
 Keeper manifests use `manager_claim` against the pinned `OmertaPoolManagerV2` runtime for base buckets 0–3, separately for ETH and OMR. `hook_claim` bucket 4 delivers canonical opening/surge revenue. A Core `funding_flush` job can forward the POL bucket only after the manager sweep delivers it to the funding adapter.
 
-The replacement token's sealed policy restricts direct OMR transfers to reviewed typed operators and its bound manager, with a separate receiving policy for the pinned genesis Safe, live operators, reviewed receiving-only contracts and self-enrolled undelegated EOAs. The manager supports native ETH/OMR pools, including unhooked alternatives; its 5% charge applies in every supported pool. JIT liquidity does not exempt a swap. Liquidity additions and withdrawals do not incur the base trade fee. Unsupported deployed or counterfactual contracts cannot directly receive native OMR. Independent managers, other token pairs, arbitrary routers and ordinary wallet transfers are outside the supported settlement path. Wrapper claims, custody IOUs, internal ledgers and EIP-7702 delegation after receiving tokens remain outside this guarantee.
+The replacement token's sealed policy restricts direct OMR transfers to reviewed typed operators and its bound manager, with a separate receiving policy for the pinned genesis Safe, live operators, reviewed receiving-only contracts and self-enrolled EOAs (including EIP-7702 delegated EOAs for safe withdrawals and OMR → ETH sell exits). The manager supports native ETH/OMR pools, including unhooked alternatives; its 4% charge applies in every supported pool. JIT liquidity does not exempt a swap. Liquidity additions and withdrawals do not incur the base trade fee. Unsupported deployed or counterfactual contracts cannot directly receive native OMR. Independent managers, other token pairs, arbitrary routers and ordinary wallet transfers are outside the supported settlement path. Wrapper claims, custody IOUs, and internal ledgers remain outside this guarantee.
 
-Route the manager's 1% POL bucket to a Core `OmertaReserveFundingV2` instance. Route hook additions, inventory-bond proceeds and the arbitrage reserve share to a War Chest funding instance. Non-Turf LP fee recipients may also be that reserve instance. `flush()` forwards actual received ETH/OMR into the fixed compartment. It grants no new deployment capacity. The RWA, founder/operations (`dev`) and community recipients remain explicit deployment inputs; downstream source-specific revenue policies remain separate.
+Route the manager's 0.96% POL bucket to a Core `OmertaReserveFundingV2` instance. Route hook additions, inventory-bond proceeds and the arbitrage reserve share to a War Chest funding instance. Non-Turf LP fee recipients may also be that reserve instance. `flush()` forwards actual received ETH/OMR into the fixed compartment. It grants no new deployment capacity. The RWA, developer (`dev`), community, and native ETH staking rewards recipients remain explicit deployment inputs; downstream source-specific revenue policies remain separate.
 
 This requires deploying `OmertaRestrictedOMRV2`, `OmertaPoolManagerV2` and a PositionManager paired to that manager. It cannot be retrofitted through `ammPairs(PoolManager)` on an existing ERC20. Every operator must exist with its reviewed actual runtime before the Safe binds the manager and irrevocably seals the policy; bootstrap and protocol funding follow sealing. Live checks must establish an empty operator registry before binding, then compare the complete `operatorCount()`/`operatorAt(index)` registry and each role/runtime pin with the manifest immediately before the seal. Enumeration includes revoked entries, which cannot hide earlier permissions. The offline plan emits these conditions and does not perform live verification. Manager ERC6909 claims cannot be transferred into a substitute trading asset. See [restricted market bootstrap](RESTRICTED-BOOTSTRAP.md) for the staged deployment and migration boundary.
 

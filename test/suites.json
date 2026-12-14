@@ -213,6 +213,7 @@
     "node test/pacing-hooks.js",
     "node test/polish-fairness.js",
     "node test/hot-loot.js",
-    "node test/wave35.js"
+    "node test/wave35.js",
+    "node test/wave36.js"
   ]
 }
