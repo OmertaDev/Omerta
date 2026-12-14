@@ -125,7 +125,7 @@ contract OmertaArbitrageV2 is IUnlockCallback, ReentrancyGuard {
         bytes32 h = hashPlan(msg.sender, plan);
         Commitment memory c = commitments[msg.sender];
         uint256 nowBlock = _blockNumber();
-        if (c.planHash != h || nowBlock <= c.blockNumber || nowBlock > uint256(c.blockNumber) + 64) {
+        if (c.planHash != h || nowBlock <= c.blockNumber || nowBlock > uint256(c.blockNumber) + 256) {
             revert InvalidCommitment();
         }
         delete commitments[msg.sender];

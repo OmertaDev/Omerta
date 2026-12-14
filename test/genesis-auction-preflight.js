@@ -20,7 +20,7 @@ const base = vm.runInNewContext('(' + text.slice(declaration.init.start, declara
 base.chainId = 4663; base.localRehearsal = false; base.nativeClock.chainId = 4663; base.nativeClock.mode = 'arbsys'; base.startingNonce = '27';
 base.roles.deployer = getAddress('0x5ae54b5555ae5dc9f899e03cb9aac74dccdc4e7e');
 base.roles.safe = getAddress('0xbe225658718dcb3865902437887a11830e4a9b10'); base.allocation.safeAddress = base.roles.safe; base.roles.hookRecipients[0] = getAddress('0xa87b7a7eecb6f4c771445f5cba5bb0d4b29e5ced');
-base.external.omr.address = getAddress('0x2e82f8c1cfd5172612b3af56088d7d68d920545d');
+base.external.omr.address = getAddress('0x2000000000000000000000000000000000000002');
 base.hook.opening = { blocks: 0, buyBps: 0, maxBuyQuote: '0' };
 const factoryCode = '0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3';
 base.create2.runtimeHash = keccak256(factoryCode);
@@ -96,7 +96,9 @@ function fixture(options = {}) {
         distributor: base.external.ethRewards.address, distributorRuntimeHash: base.external.ethRewards.runtimeHash,
         EPOCH_DURATION: 2592000n, LOCK_DURATION: 2592000n })[functionName];
       const values = { totalSupply: options.supplyDrift ? 100000000n * E + 1n : 100000000n * E, balanceOf: 100000000n * E, decimals: 18,
-        minter: A(0), sellTaxBps: 0n, ammPairs: false, poolManager: base.external.poolManager.address, permit2: base.external.permit2.address,
+        policySealed: false, genesisTreasury: base.roles.safe, settlementManager: base.external.poolManager.address,
+        REVENUE_POLICY_ID: keccak256(new TextEncoder().encode('OMERTA_RESTRICTED_LP_REVENUE_V2_350_BASE_50_ETH_STAKERS_BOTH_DIRECTIONS')),
+        poolManager: base.external.poolManager.address, permit2: base.external.permit2.address,
         getOwners: owners, getThreshold: options.badThreshold ? 1n : 2n, arbBlockNumber: 1000n };
       assert(Object.hasOwn(values, functionName)); return values[functionName]; },
   };
@@ -129,7 +131,7 @@ function fixture(options = {}) {
 }
 let f = fixture(), result = await verifyGenesisAuctionPreflight(f);
 assert.equal(result.signingReady, false); assert.equal(result.forkVerified, true); assert.equal(result.forkSnapshots.length, 7);
-assert.equal(result.deploymentTransactions.length, 5); assert.equal(result.safeFundingCalls.length, 3);
+assert.equal(result.deploymentTransactions.length, 5); assert.equal(result.safeFundingCalls.length, 4);
 assert.deepEqual(result.auxiliaryRuntimeChecks.map(x => x.name), ['validator', 'scheduleStore']);
 assert.equal(result.forkNativeClock.constructorArbSysSelectionVerified, true); assert.equal(result.forkNativeClock.nativeExecutionProof, false);
 assert(f.requests.every(r => r.blockNumber === 1000n));

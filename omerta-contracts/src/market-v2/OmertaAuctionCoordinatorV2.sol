@@ -17,6 +17,11 @@ import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol"
 import {IPositionManager} from "../../lib/v4-periphery/src/interfaces/IPositionManager.sol";
 import {LiquidityAmounts} from "../../lib/v4-periphery/src/libraries/LiquidityAmounts.sol";
 import {Actions} from "../../lib/v4-periphery/src/libraries/Actions.sol";
+import {IGenesisInventoryToken} from "../GenesisPlayerSale.sol";
+
+interface IAuctionPositionManager {
+    function permit2() external view returns (IAllowanceTransfer);
+}
 
 
 interface ISingleGenesisAuctionOutcome {
@@ -88,14 +93,17 @@ contract OmertaAuctionCoordinatorV2 is ReentrancyGuard {
     uint256 public lpNativeBudget;
     uint256 public publicProceeds;
     bool public migrationSucceeded;
+    bool public inventoryFunded;
     mapping(address => uint256) public residualCredit;
     uint256 public totalOutstandingCredit;
     event Bound(address auction);
+    event InventoryFunded(address indexed treasury, uint256 amount);
     event AuctionFinalized(uint256 priceX96);
     event Migrated(uint256 positionId, uint128 liquidity, uint256 publicProceeds);
     error BadConfiguration();
     error WrongPhase();
     error SettlementMismatch();
+    error InvalidInventoryFunding();
 
     constructor(IPoolManager manager_, IPositionManager positions_, IAllowanceTransfer permit2_,
         IERC20 token_, IHooks hook_, uint24 fee_, int24 spacing_, uint128 reserve_,
@@ -104,7 +112,8 @@ contract OmertaAuctionCoordinatorV2 is ReentrancyGuard {
             || address(permit2_).code.length == 0 || address(token_).code.length == 0
             || address(hook_) == address(0) || address(characterNft_).code.length == 0 || spacing_ <= 0 || reserve_ == 0
             || reserve_ > uint128(type(int128).max) || safe_ == address(0) || safe_ == address(this)
-            || address(positions_.poolManager()) != address(manager_)) revert BadConfiguration();
+            || address(positions_.poolManager()) != address(manager_)
+            || address(IAuctionPositionManager(address(positions_)).permit2()) != address(permit2_)) revert BadConfiguration();
         poolManager = manager_; positionManager = positions_; permit2 = permit2_; omr = token_;
         configurator = msg.sender; liquidityOwner = safe_; tokenReserve = reserve_;
         safe = safe_; familyYieldTreasury = safe_;
@@ -116,6 +125,37 @@ contract OmertaAuctionCoordinatorV2 is ReentrancyGuard {
     }
 
     function poolKey() external view returns (PoolKey memory) { return _key; }
+
+    /// @notice Treasury alias matching OmertaGameCustodyV2's IGameCustodyGenesisV2 interface.
+    function treasury() external view returns (address) { return safe; }
+
+    /// @notice Pull only the immutable LP reserve from the fixed genesis treasury after policy sealing.
+    function fundInventory() external nonReentrant {
+        IGenesisInventoryToken policy = IGenesisInventoryToken(address(omr));
+        address source = policy.genesisTreasury();
+        if (
+            msg.sender != source || !policy.policySealed() || inventoryFunded || address(auction) == address(0)
+                || block.chainid != chainId || address(auction).codehash != auctionCodeHash
+                || auction.blockNumberish() >= auction.startBlock()
+        ) revert InvalidInventoryFunding();
+        inventoryFunded = true;
+        uint256 beforeBalance = omr.balanceOf(address(this));
+        omr.safeTransferFrom(source, address(this), tokenReserve);
+        if (omr.balanceOf(address(this)) - beforeBalance != tokenReserve) revert InvalidInventoryFunding();
+        emit InventoryFunded(source, tokenReserve);
+    }
+
+    /// @notice Fail-closed bid gate: requires bound auction, live codehash, funded LP reserve, and sealed OMR policy.
+    function genesisBidsOpen() external view returns (bool) {
+        if (
+            address(auction) == address(0) || migrationSucceeded || block.chainid != chainId
+                || address(auction).codehash != auctionCodeHash || omr.balanceOf(address(this)) < tokenReserve
+        ) return false;
+        (bool okSealed, bytes memory sealedData) =
+            address(omr).staticcall(abi.encodeWithSignature("policySealed()"));
+        if (okSealed && sealedData.length == 32 && !abi.decode(sealedData, (bool))) return false;
+        return true;
+    }
 
     /// @notice Bind the reviewed auction exactly once, before bidding starts.
     function bind(ISingleGenesisAuction auction_) external {

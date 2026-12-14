@@ -7,6 +7,10 @@ import {OmrTwapOracle, IUniswapV2Factory, IUniswapV2Pair} from "../src/OmrTwapOr
 /// @notice Phase 3: deploy the normal-operation oracle after the OMR/WETH V2-compatible pair exists.
 contract DeployTwapOracle is Script {
     function run() external returns (OmrTwapOracle oracle) {
+        require(
+            vm.envOr("RETIRED_V1_ALLOW_LEGACY", false),
+            "DeployTwapOracle: retired V1 oracle script; use OmertaMarketStateV2 via script/DeployMarketV2.s.sol (set RETIRED_V1_ALLOW_LEGACY=true only for legacy rehearsal)"
+        );
         uint256 expectedChainId = vm.envUint("EXPECTED_CHAIN_ID");
         address safe = _requiredAddress("SAFE");
         address omr = _requiredContract("OMR_ADDRESS");

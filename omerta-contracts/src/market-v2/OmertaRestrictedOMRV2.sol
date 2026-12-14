@@ -87,7 +87,9 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
     /// @notice Configure receiving-only holders before sealing; later additions require the public delay.
     /// @dev A zero hash removes a holder before sealing; enumeration retains its historical entry.
     function setContractHolder(address holder, bytes32 expectedRuntimeHash) external onlyOwner onlyUnsealed {
-        if (holder == address(0) || holder == genesisTreasury) revert InvalidRecipient();
+        if (holder == address(0) || holder == genesisTreasury || operatorRole[holder] != OperatorRole.None) {
+            revert InvalidRecipient();
+        }
         if (expectedRuntimeHash != bytes32(0)) _checkRuntimeHash(holder, expectedRuntimeHash);
         if (!_contractHolderListed[holder]) {
             _contractHolderListed[holder] = true;
@@ -97,13 +99,14 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
         emit ContractHolderSet(holder, expectedRuntimeHash);
     }
 
-    /// @notice An EOA (undelegated or EIP-7702 delegated) proves its own recipient address directly or through a pinned input router.
-    /// @dev Registration remains open after sealing; arbitrary deployed contract bytecode revokes EOA receipt,
-    ///      while valid EIP-7702 delegation indicators (`0xef0100 || 20-byte delegate`) remain eligible so delegated EOAs
-    ///      never trap staked principal or exit paths.
+    /// @notice An undelegated EOA proves its own recipient address directly or through a pinned input router.
+    /// @dev Registration remains open after sealing for clean EOAs (`code.length == 0`) so EIP-7702 wrapper
+    ///      delegations cannot self-enroll anew. Already-registered EOAs that later attach an EIP-7702 delegation
+    ///      indicator (`0xef0100 || 20-byte delegate`) remain eligible recipients in `isRecipient()` so staked
+    ///      principal and exit paths are never trapped; arbitrary deployed contract bytecode revokes EOA receipt.
     function registerWallet(address wallet) external override {
         if (
-            wallet == address(0) || wallet != tx.origin || !_isEoaOrEip7702(wallet)
+            wallet == address(0) || wallet != tx.origin || wallet.code.length != 0
                 || (msg.sender != wallet
                     && (operatorRole[msg.sender] != OperatorRole.SettlementInput || !isOperator(msg.sender)))
         ) revert UnauthorizedWalletRegistration();
@@ -126,7 +129,10 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
         onlyOwner
         onlyUnsealed
     {
-        if (operator == address(0) || role == OperatorRole.SettlementManager || operator == settlementManager) revert InvalidOperator();
+        if (
+            operator == address(0) || operator == genesisTreasury || role == OperatorRole.SettlementManager
+                || operator == settlementManager || contractHolderRuntimeHash[operator] != bytes32(0)
+        ) revert InvalidOperator();
         if (role == OperatorRole.None) {
             if (expectedRuntimeHash != bytes32(0)) revert InvalidRuntimeHash();
         } else {
@@ -331,21 +337,23 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
         }
     }
 
+    /// @notice Ownership cannot be renounced; post-seal 7-day module admissions require the pinned genesis Safe.
+    function renounceOwnership() public view override onlyOwner {
+        revert InvalidPolicyUpdate();
+    }
+
     function _update(address from, address to, uint256 value) internal override {
         if (from != address(0)) {
+            if (!policySealed) revert PolicyNotSealed();
             if (!isRecipient(to)) revert InvalidRecipient();
             address caller = _msgSender();
-            if (!policySealed) {
-                if (caller != owner() || from != owner()) revert UnauthorizedTransfer();
-            } else {
-                if (!isOperator(caller)) revert UnauthorizedTransfer();
-                OperatorRole role = operatorRole[caller];
-                if (
-                    (role == OperatorRole.SettlementInput && to != settlementManager)
-                        || (role == OperatorRole.ProtocolCustody && from != caller && to != caller)
-                        || (role == OperatorRole.SettlementManager && from != settlementManager)
-                ) revert UnauthorizedTransfer();
-            }
+            if (!isOperator(caller)) revert UnauthorizedTransfer();
+            OperatorRole role = operatorRole[caller];
+            if (
+                (role == OperatorRole.SettlementInput && to != settlementManager)
+                    || (role == OperatorRole.ProtocolCustody && from != caller && to != caller)
+                    || (role == OperatorRole.SettlementManager && from != settlementManager)
+            ) revert UnauthorizedTransfer();
         }
         super._update(from, to, value);
     }

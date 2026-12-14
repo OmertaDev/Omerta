@@ -145,8 +145,20 @@ abstract contract FlashGuard {
     ///         and the ACTUAL atomic defense is L0 + L1 above, which no wallet type can bypass.
     ///         `code.length == 0` is a deliberately loose check — it is false inside a
     ///         constructor — but nothing security-critical rests on it.
+    function _isEip7702Delegation(address account) internal view returns (bool) {
+        if (account.code.length != 23) return false;
+        bytes3 prefix;
+        assembly ("memory-safe") {
+            extcodecopy(account, 0, 0, 3)
+            prefix := mload(0)
+        }
+        return prefix == 0xef0100;
+    }
+
     modifier onlyAllowedCaller() {
-        if (msg.sender.code.length != 0 && !_allowedContract[msg.sender]) revert CallerNotAllowed();
+        if (msg.sender.code.length != 0 && !_isEip7702Delegation(msg.sender) && !_allowedContract[msg.sender]) {
+            revert CallerNotAllowed();
+        }
         _;
     }
 }

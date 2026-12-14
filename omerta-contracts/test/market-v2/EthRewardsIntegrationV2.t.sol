@@ -19,6 +19,8 @@ import {OmertaSwapRouterV2} from "../../src/market-v2/OmertaSwapRouterV2.sol";
 import {OmertaMarketStateV2} from "../../src/market-v2/OmertaMarketStateV2.sol";
 import {OmertaEthStakingV2} from "../../src/market-v2/OmertaEthStakingV2.sol";
 import {OmertaEthRewardsV2} from "../../src/market-v2/OmertaEthRewardsV2.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {RestrictedSeedCustodyV2} from "../helpers/RestrictedSeedCustodyV2.sol";
 
 interface IEthRewardsIntegrationRevenueV2 {
     function rewardsRecipient() external view returns (address);
@@ -33,6 +35,7 @@ contract EthRewardsDeploymentFixtureV2 {
     function deploy(
         IOmertaRestrictedOMRV2 omr,
         address safe,
+        address keeper,
         address vault,
         address manager,
         OmertaSwapRouterV2 router,
@@ -42,7 +45,7 @@ contract EthRewardsDeploymentFixtureV2 {
     ) external returns (OmertaEthRewardsV2 rewards) {
         require(!used);
         used = true;
-        rewards = new OmertaEthRewardsV2(omr, safe, safe, vault, manager, router, marketState, key, policy);
+        rewards = new OmertaEthRewardsV2(omr, safe, keeper, vault, manager, router, marketState, key, policy);
     }
 }
 
@@ -56,6 +59,8 @@ contract EthRewardsIntegrationV2Test is Test {
     address private constant ALICE = address(0xA11CE);
     address private constant BOB = address(0xB0B);
     address private constant TRADER = address(0xCAFE);
+    address private constant KEEPER = address(0xFEED01);
+    address private constant GUARDIAN = address(0xFEED02);
 
     IPoolManager private manager;
     IEthRewardsIntegrationRevenueV2 private revenue;
@@ -65,6 +70,7 @@ contract EthRewardsIntegrationV2Test is Test {
     OmertaMarketStateV2 private marketState;
     OmertaEthStakingV2 private vault;
     OmertaEthRewardsV2 private rewards;
+    RestrictedSeedCustodyV2 private seeder;
     PoolModifyLiquidityTest private lpRouter;
     PoolKey private key;
     uint64 private origin;
@@ -86,14 +92,16 @@ contract EthRewardsIntegrationV2Test is Test {
         router = new OmertaSwapRouterV2(manager, omr);
         lpRouter = new PoolModifyLiquidityTest(manager);
         vault = new OmertaEthStakingV2(omr, address(this));
+        seeder = new RestrictedSeedCustodyV2(IERC20(address(omr)));
         hook = _deployHook(predictedRewards, 0xABCD);
         key = hook.poolKey();
         marketState = new OmertaMarketStateV2(hook, 1, 1 days, 1000);
-        rewards = factory.deploy(omr, address(this), address(vault), address(manager), router, marketState, key, _policy());
+        rewards = factory.deploy(omr, address(this), KEEPER, address(vault), address(manager), router, marketState, key, _policy());
+        rewards.setGuardian(GUARDIAN);
         assertEq(address(rewards), predictedRewards, "fixed fee recipient must match explicit CREATE prediction");
         vault.setDistributor(address(rewards), address(rewards).codehash);
 
-        _register(address(this), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody);
+        _register(address(seeder), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody);
         _register(address(hook), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody);
         _register(address(vault), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody);
         omr.setContractHolder(address(rewards), address(rewards).codehash);
@@ -101,12 +109,14 @@ contract EthRewardsIntegrationV2Test is Test {
         _register(address(lpRouter), IOmertaRestrictedOMRV2.OperatorRole.SettlementInput);
         omr.bindSettlementManager(address(manager), address(manager).codehash);
         omr.sealPolicy();
+        omr.approve(address(seeder), type(uint256).max);
         _fundWallet(ALICE);
         _fundWallet(BOB);
         _fundWallet(TRADER);
         vm.deal(TRADER, 10_000 ether);
         vm.prank(TRADER, TRADER);
         omr.approve(address(router), type(uint256).max);
+        vm.prank(address(seeder));
         manager.initialize(key, Q96);
         omr.approve(address(lpRouter), type(uint256).max);
         lpRouter.modifyLiquidity{value: 1001 ether}(
@@ -221,7 +231,7 @@ contract EthRewardsIntegrationV2Test is Test {
         PoolKey memory wrongKey = key;
         wrongKey.fee += 1;
         vm.expectRevert(OmertaEthRewardsV2.InvalidConfiguration.selector);
-        new OmertaEthRewardsV2(omr, address(this), address(this), address(vault), address(manager),
+        new OmertaEthRewardsV2(omr, address(this), KEEPER, address(vault), address(manager),
             router, marketState, wrongKey, _policy());
     }
 
@@ -229,8 +239,37 @@ contract EthRewardsIntegrationV2Test is Test {
         OmertaHookV2 otherHook = _deployHook(address(rewards), 0xBCDE);
         OmertaMarketStateV2 otherState = new OmertaMarketStateV2(otherHook, 1, 1 days, 1000);
         vm.expectRevert(OmertaEthRewardsV2.InvalidConfiguration.selector);
-        new OmertaEthRewardsV2(omr, address(this), address(this), address(vault), address(manager),
+        new OmertaEthRewardsV2(omr, address(this), KEEPER, address(vault), address(manager),
             router, otherState, key, _policy());
+    }
+
+    function testRoleSeparationAndGuardianExtendedLeaseAuthority() public {
+        // keeper == safe rejected at construction and rotation
+        vm.expectRevert(OmertaEthRewardsV2.InvalidConfiguration.selector);
+        new OmertaEthRewardsV2(omr, address(this), address(this), address(vault), address(manager),
+            router, marketState, key, _policy());
+        vm.expectRevert(OmertaEthRewardsV2.InvalidConfiguration.selector);
+        rewards.setKeeper(address(this));
+        vm.expectRevert(OmertaEthRewardsV2.InvalidConfiguration.selector);
+        rewards.setKeeper(GUARDIAN);
+        vm.expectRevert(OmertaEthRewardsV2.InvalidConfiguration.selector);
+        rewards.setGuardian(KEEPER);
+
+        // Guardian can renew health up to maxHealthLease (72h), revoke, and pause — but CANNOT convertOmr.
+        vm.prank(GUARDIAN);
+        rewards.confirmHealthyUntil(uint64(block.timestamp + 72 hours));
+        vm.warp(block.timestamp + 120);
+        marketState.refresh();
+        rewards.activate();
+        vm.prank(GUARDIAN);
+        vm.expectRevert(OmertaEthRewardsV2.Unauthorized.selector);
+        rewards.convertOmr(1 ether, 1, uint64(block.timestamp + 60));
+        vm.prank(GUARDIAN);
+        rewards.pause();
+        assertTrue(rewards.paused());
+        vm.prank(GUARDIAN);
+        rewards.revokeHealth();
+        assertFalse(rewards.healthReady());
     }
 
     function _deployHook(address receiver, uint256 prefix) private returns (OmertaHookV2 deployed) {
@@ -239,7 +278,7 @@ contract EthRewardsIntegrationV2Test is Test {
             | Hooks.AFTER_SWAP_FLAG | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG);
         address target = address(uint160((prefix << 144) | flags));
         address[5] memory hookRecipients = [recipients[0], recipients[1], recipients[2], recipients[3], address(0x11)];
-        deployCodeTo("OmertaHookV2.sol:OmertaHookV2", abi.encode(manager, address(omr), address(this),
+        deployCodeTo("OmertaHookV2.sol:OmertaHookV2", abi.encode(manager, address(omr), address(seeder),
             uint24(3000), int24(60), hookRecipients, OmertaHookV2.OpeningConfig(200, 50, 10 ether),
             uint24(100), uint32(60), receiver), target);
         deployed = OmertaHookV2(payable(target));
@@ -255,7 +294,7 @@ contract EthRewardsIntegrationV2Test is Test {
             maxStressBps: 10_000,
             maxMarketAge: 1 days,
             maxDeadlineDelay: 1 hours,
-            maxHealthLease: 1 hours,
+            maxHealthLease: 72 hours,
             recoveryGrace: 60
         });
     }
@@ -267,7 +306,7 @@ contract EthRewardsIntegrationV2Test is Test {
     function _fundWallet(address account) private {
         vm.prank(account, account);
         omr.registerWallet(account);
-        omr.transfer(account, 10_000 ether);
+        seeder.distribute(address(this), account, 10_000 ether);
         vm.prank(account);
         omr.approve(address(vault), type(uint256).max);
     }

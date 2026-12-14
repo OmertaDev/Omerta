@@ -294,7 +294,9 @@ contract OmertaEthStakingV2 is Ownable2Step, ReentrancyGuard {
     function _checkStaker(address account) private view {
         if (!active) revert Inactive();
         if (paused) revert StakingPaused();
-        if (account == governanceSafe || account == owner() || account == distributor
+        // Only undelegated EOAs may create or renew locks, preventing EIP-7702 liquid-staking wrappers.
+        // Existing stakers who later attach EIP-7702 code remain free to withdraw() and claim() without restriction.
+        if (account.code.length != 0 || account == governanceSafe || account == owner() || account == distributor
             || omr.operatorRole(account) != IOmertaRestrictedOMRV2.OperatorRole.None
             || IEthStakingTokenPolicyV2(address(omr)).contractHolderRuntimeHash(account) != bytes32(0)
             || !omr.isRecipient(account)) revert ExcludedStaker();

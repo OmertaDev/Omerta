@@ -27,8 +27,13 @@ for (const source of sources) {
   const bytes = fs.readFileSync(artifactPath); const a = JSON.parse(bytes);
   const runtime = a.deployedBytecode.object; const creation = a.bytecode.object;
   const metadata = typeof a.metadata === 'string' ? JSON.parse(a.metadata) : a.metadata;
-  const sourceKey = `src/market-v2/${name}.sol`;
-  if (metadata.sources[sourceKey].keccak256 !== keccak256(toHex(fs.readFileSync(source)))) throw new Error(`stale artifact: ${name}`);
+  const sourceKey = path.relative(contracts, source).replaceAll('\\', '/');
+  const rawSource = fs.readFileSync(source);
+  const lfSource = Buffer.from(rawSource.toString('utf8').replace(/\r\n/g, '\n'));
+  const expectedKeccak = metadata.sources[sourceKey]?.keccak256;
+  if (!expectedKeccak || ![keccak256(toHex(rawSource)), keccak256(toHex(lfSource))].includes(expectedKeccak)) {
+    throw new Error(`stale artifact: ${name}`);
+  }
   const runtimeBytes = (runtime.length - 2) / 2;
   if (runtimeBytes > 24576 || (creation.length - 2) / 2 > 49152) throw new Error(`template size limit: ${name}`);
   artifacts.push({ contract: name, file: rel(artifactPath), sha256: digest(bytes), compiler: metadata.compiler.version,

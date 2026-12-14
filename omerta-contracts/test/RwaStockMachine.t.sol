@@ -4,6 +4,8 @@ pragma solidity 0.8.38;
 import {Test} from "forge-std/Test.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {StockTokenRegistry} from "../src/StockTokenRegistry.sol";
+import {StockTokenRegistryV2} from "../src/StockTokenRegistryV2.sol";
+import {IStockTokenRegistryV2} from "../src/interfaces/IStockTokenRegistryV2.sol";
 import {RwaStockBuyer, IStockSwapAdapter, IStockQuoteOracle} from "../src/RwaStockBuyer.sol";
 
 contract MockRobinhoodStockToken is ERC20 {
@@ -353,5 +355,48 @@ contract RwaStockMachineTest is Test {
         registry.upsertAsset(
             keccak256("NVDA"), makeAddr("NVDA EOA"), keccak256("robinhood-nvda-asset-id"), "NVDA", "Nvidia", true
         );
+    }
+
+    function test_buyer_supports_StockTokenRegistryV2_eight_tuple_ballot_and_bounds() public {
+        StockTokenRegistryV2 regV2 = new StockTokenRegistryV2(safe, ballotPublisher);
+        RwaStockBuyer buyerV2 = new RwaStockBuyer(safe, buyKeeper, address(regV2), address(adapter), stockVault, 5 ether);
+        vm.deal(address(buyerV2), 10 ether);
+
+        vm.warp(90 days);
+        vm.startPrank(safe);
+        buyerV2.setQuoteOracle(address(quoteOracle), 1 hours);
+        bytes32 versionKey = regV2.activateVersion(
+            IStockTokenRegistryV2.Activation({
+                ticker: "AAPL",
+                name: "Apple Stock Token",
+                token: address(aapl),
+                tokenDecimals: 18,
+                robinhoodAssetIdHash: AAPL_UID_HASH,
+                evidenceHash: keccak256("evidence"),
+                reviewId: keccak256("review-1"),
+                approvedAt: uint64(block.timestamp),
+                validUntil: uint64(block.timestamp + 7 days)
+            })
+        );
+        buyerV2.unpause();
+        vm.stopPrank();
+
+        vm.warp(100 days);
+        quoteOracle.set(5e18, block.timestamp);
+        uint256 ballotDay = block.timestamp / 1 days - 1;
+        vm.prank(ballotPublisher);
+        regV2.publishBallot(ballotDay, versionKey, keccak256("tally-v2"), 1, 2 ether, uint64(block.timestamp + 1 days));
+
+        // Exceeding ballot maxEthWei (2 ether) reverts DailyCapExceeded even though dailyEthCap is 5 ether.
+        vm.prank(buyKeeper);
+        vm.expectRevert(RwaStockBuyer.DailyCapExceeded.selector);
+        buyerV2.buy(ballotDay, 3 ether, 1e18, "");
+
+        // Within ballot maxEthWei succeeds cleanly and settles AAPL into stockVault.
+        vm.prank(buyKeeper);
+        (address resolvedToken, uint256 units) = buyerV2.buy(ballotDay, 1 ether, 5e18, "");
+        assertEq(resolvedToken, address(aapl));
+        assertEq(units, 25e18);
+        assertEq(aapl.balanceOf(stockVault), 25e18);
     }
 }

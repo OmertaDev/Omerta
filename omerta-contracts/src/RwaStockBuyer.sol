@@ -14,6 +14,23 @@ interface IStockTokenRegistry {
         returns (bytes32 assetKey, address token, string memory ticker, bytes32 tallyHash, bool active);
 }
 
+interface IStockTokenRegistryV2Ballot {
+    function catalogVersion() external view returns (uint256);
+    function resolveBallot(uint256 day)
+        external
+        view
+        returns (
+            bytes32 versionKey,
+            address token,
+            uint8 tokenDecimals,
+            bytes32 tallyHash,
+            uint256 catalogVersion_,
+            uint256 maxEthWei,
+            uint64 purchaseUntil,
+            bool active
+        );
+}
+
 /// @notice Venue-specific adapters implement the actual Robinhood Chain DEX call. The Safe approves
 ///         exactly one adapter at a time; the buyer still measures the canonical token arriving in the
 ///         vault, so arbitrary route data cannot make another asset count as a successful purchase.
@@ -187,7 +204,7 @@ contract RwaStockBuyer is Ownable2Step, Pausable, ReentrancyGuard {
         if (currentDay == 0 || ballotDay != currentDay - 1) revert UnexpectedBallotDay();
         if (purchased[ballotDay]) revert AlreadyPurchased();
 
-        (bytes32 assetKey, address resolvedToken) = _resolveActiveBallot(ballotDay);
+        (bytes32 assetKey, address resolvedToken) = _resolveActiveBallot(ballotDay, ethIn);
         uint256 enforcedMinUnits = _enforcedMinimum(resolvedToken, ethIn, minUnits);
         if (address(this).balance < ethIn) revert InsufficientBalance();
 
@@ -209,7 +226,24 @@ contract RwaStockBuyer is Ownable2Step, Pausable, ReentrancyGuard {
         emit StockBought(ballotDay, assetKey, token, actualEthSpent, units, stockVault);
     }
 
-    function _resolveActiveBallot(uint256 ballotDay) private view returns (bytes32 assetKey, address token) {
+    function _resolveActiveBallot(uint256 ballotDay, uint256 ethIn)
+        private
+        view
+        returns (bytes32 assetKey, address token)
+    {
+        (bool okV2, bytes memory v2Data) =
+            address(registry).staticcall(abi.encodeWithSelector(IStockTokenRegistryV2Ballot.catalogVersion.selector));
+        if (okV2 && v2Data.length == 32) {
+            uint256 maxEthWei;
+            uint64 purchaseUntil;
+            bool activeV2;
+            (assetKey, token,,,, maxEthWei, purchaseUntil, activeV2) =
+                IStockTokenRegistryV2Ballot(address(registry)).resolveBallot(ballotDay);
+            if (!activeV2 || token == address(0)) revert BallotAssetInactive();
+            if (block.timestamp > purchaseUntil) revert UnexpectedBallotDay();
+            if (ethIn > maxEthWei) revert DailyCapExceeded();
+            return (assetKey, token);
+        }
         bool active;
         (assetKey, token,,, active) = registry.resolveBallot(ballotDay);
         if (!active || token == address(0)) revert BallotAssetInactive();

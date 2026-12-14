@@ -13,8 +13,8 @@ const sha = code => createHash('sha256').update(Buffer.from(code.slice(2), 'hex'
 const equal = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 const assert = (ok, message) => { if (!ok) throw Error(message); };
 const LIVE_ABI = parseAbi(['function totalSupply() view returns(uint256)', 'function decimals() view returns(uint8)',
-  'function balanceOf(address) view returns(uint256)', 'function minter() view returns(address)', 'function sellTaxBps() view returns(uint256)',
-  'function ammPairs(address) view returns(bool)', 'function poolManager() view returns(address)', 'function permit2() view returns(address)',
+  'function balanceOf(address) view returns(uint256)', 'function policySealed() view returns(bool)', 'function genesisTreasury() view returns(address)',
+  'function settlementManager() view returns(address)', 'function REVENUE_POLICY_ID() view returns(bytes32)', 'function poolManager() view returns(address)', 'function permit2() view returns(address)',
   'function revenuePolicyId() view returns(bytes32)', 'function TRADE_FEE_BPS() view returns(uint16)',
   'function omr() view returns(address)', 'function developerRecipient() view returns(address)', 'function rwaRecipient() view returns(address)',
   'function owner() view returns(address)', 'function governanceSafe() view returns(address)',
@@ -62,7 +62,7 @@ export async function verifyGenesisAuctionPreflight({ candidate, evidence, evide
   assert(factoryCode && factoryCode !== '0x' && equal(keccak256(factoryCode), input.create2.runtimeHash)
     && equal(keccak256(factoryCode), '0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989'), 'CREATE2 salt-prefix factory differs from reviewed runtime');
   runtimeChecks.push({ name: 'factory', address: input.create2.factory, keccak256: keccak256(factoryCode), sha256: sha(factoryCode) });
-  const [nonce, latestNonce, pendingNonce, deployerCode, safeCode, balance, supply, decimals, minter, tax, managerTaxed, pmManager, pmPermit,
+  const [nonce, latestNonce, pendingNonce, deployerCode, safeCode, balance, supply, decimals, policySealed, genesisTreasury, settlementManager, tokenPolicyId, pmManager, pmPermit,
     owners, threshold, native, arbCode] = await Promise.all([
     client.getTransactionCount({ address: input.roles.deployer, blockNumber: head.number }),
     client.getTransactionCount({ address: input.roles.deployer, blockTag: 'latest' }),
@@ -70,8 +70,8 @@ export async function verifyGenesisAuctionPreflight({ candidate, evidence, evide
     client.getCode({ address: input.roles.deployer, blockNumber: head.number }),
     client.getCode({ address: input.roles.safe, blockNumber: head.number }),
     read(input.external.omr.address, 'balanceOf', [input.roles.safe]), read(input.external.omr.address, 'totalSupply'),
-    read(input.external.omr.address, 'decimals'), read(input.external.omr.address, 'minter'), read(input.external.omr.address, 'sellTaxBps'),
-    read(input.external.omr.address, 'ammPairs', [input.external.poolManager.address]), read(input.external.positionManager.address, 'poolManager'),
+    read(input.external.omr.address, 'decimals'), read(input.external.omr.address, 'policySealed'), read(input.external.omr.address, 'genesisTreasury'),
+    read(input.external.omr.address, 'settlementManager'), read(input.external.omr.address, 'REVENUE_POLICY_ID'), read(input.external.positionManager.address, 'poolManager'),
     read(input.external.positionManager.address, 'permit2'), read(input.roles.safe, 'getOwners'), read(input.roles.safe, 'getThreshold'),
     read('0x0000000000000000000000000000000000000064', 'arbBlockNumber'),
     client.getCode({ address: '0x0000000000000000000000000000000000000064', blockNumber: head.number }),
@@ -84,7 +84,9 @@ export async function verifyGenesisAuctionPreflight({ candidate, evidence, evide
   assert(BigInt(threshold) === 2n && owners.length >= 2 && JSON.stringify(owners.map(x => x.toLowerCase()).sort())
     === JSON.stringify(evidence.reads.safeOwners.map(x => x.toLowerCase()).sort()), 'Safe owner/threshold record changed');
   assert(BigInt(supply) === BigInt(input.allocation.totalSupply) && Number(decimals) === 18 && BigInt(balance) === BigInt(supply), '100M supply or full Safe inventory changed');
-  assert(equal(minter, '0x' + '0'.repeat(40)) && BigInt(tax) === 0n && managerTaxed === false, 'Minter/tax configuration differs from reviewed funding assumptions');
+  const expectedPolicyId = keccak256(new TextEncoder().encode('OMERTA_RESTRICTED_LP_REVENUE_V2_350_BASE_50_ETH_STAKERS_BOTH_DIRECTIONS'));
+  assert(policySealed === false || equal(settlementManager, input.external.poolManager.address), 'Sealed OMR token settlementManager differs from poolManager');
+  assert(equal(genesisTreasury, input.roles.safe) && equal(tokenPolicyId, expectedPolicyId), 'Restricted OMR genesisTreasury or revenue policy differs from reviewed Market V2 assumptions');
   let managerPolicy;
   try {
     managerPolicy = await Promise.all(['revenuePolicyId', 'TRADE_FEE_BPS', 'omr', 'developerRecipient',

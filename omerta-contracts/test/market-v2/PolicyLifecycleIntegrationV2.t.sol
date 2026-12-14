@@ -76,11 +76,12 @@ contract PolicyLifecycleIntegrationV2Test is Test {
         hook = OmertaHookV2(payable(target));
         key = hook.poolKey();
         observations = new StabilityObservationFixture();
-        game = new Game(address(this), address(this));
+        game = new Game(address(this), address(0xAD01));
         registry = new Turf(address(this), token, address(game), observations, 60, 600);
         game.bindRegistry(registry);
         vm.prank(address(0xA11CE), address(0xA11CE));
         token.registerWallet(address(0xA11CE));
+        vm.prank(address(0xAD01));
         game.setFamilyTreasury(1, address(0xA11CE), 0);
         firstStart = uint64(vm.getBlockTimestamp() + 1);
         firstEnd = firstStart + 28 days;

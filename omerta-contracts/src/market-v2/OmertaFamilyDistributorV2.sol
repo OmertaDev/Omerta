@@ -245,6 +245,7 @@ contract OmertaFamilyDistributorV2 is EIP712, ReentrancyGuard {
     }
 
     function _collect() private {
+        if (!omr.isOperator(address(this))) revert InvalidConfiguration();
         (uint256 nativeAmount, uint256 omrAmount) = registry.credits(address(this));
         if (nativeAmount == 0 && omrAmount == 0) return;
         uint256 nativeBefore = address(this).balance;

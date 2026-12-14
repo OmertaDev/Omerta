@@ -121,6 +121,13 @@ contract FlashGuardTest is Test {
         h.gated();
     }
 
+    function test_eip7702_delegated_EOA_is_allowed() public {
+        address delegated = address(0x7702A11CE);
+        vm.etch(delegated, abi.encodePacked(bytes3(0xef0100), address(0x1234567890123456789012345678901234567890)));
+        vm.prank(delegated);
+        h.gated();
+    }
+
     function test_an_unlisted_contract_is_refused() public {
         Caller c = new Caller(h);
         vm.expectRevert(FlashGuard.CallerNotAllowed.selector);

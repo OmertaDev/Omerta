@@ -139,6 +139,18 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
             || terms.referenceHalfWidth == 0 || terms.referenceHalfWidth > 50_000
             || terms.maxEpochDepthWei == 0 || terms.maxRewardPerEpoch == 0 || terms.rewardWeiPerEthDay == 0
             || msg.value == 0) revert InvalidConfiguration();
+        // Ensure observation gap can span at least one finalized epoch from the underlying hook source.
+        (bool okSrc, bytes memory srcData) = address(marketState).staticcall(abi.encodeWithSignature("source()"));
+        if (okSrc && srcData.length == 32) {
+            address src = abi.decode(srcData, (address));
+            if (src.code.length != 0) {
+                (bool okDur, bytes memory durData) = src.staticcall(abi.encodeWithSignature("epochDuration()"));
+                if (okDur && durData.length == 32) {
+                    uint256 dur = abi.decode(durData, (uint256));
+                    if (dur != 0 && terms.maxObservationGap < dur) revert InvalidConfiguration();
+                }
+            }
+        }
         id = ++campaignCount;
         _campaigns[id] = Campaign(terms, msg.value, 0, 0, 0, false);
         availableBudget += msg.value;

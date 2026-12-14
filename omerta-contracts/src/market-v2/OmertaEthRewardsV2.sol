@@ -66,6 +66,7 @@ contract OmertaEthRewardsV2 is Pausable, ReentrancyGuard {
     }
 
     address public immutable safe;
+    address public guardian;
     address public keeper;
     IOmertaRestrictedOMRV2 public immutable omr;
     address public immutable rewardVault;
@@ -106,6 +107,7 @@ contract OmertaEthRewardsV2 is Pausable, ReentrancyGuard {
     event RewardsFunded(uint256 amount);
     event HealthLeaseConfirmed(uint64 healthySince, uint64 validUntil);
     event HealthRevoked();
+    event GuardianChanged(address indexed guardian);
     event KeeperChanged(address indexed keeper);
     event Activated();
 
@@ -114,7 +116,7 @@ contract OmertaEthRewardsV2 is Pausable, ReentrancyGuard {
         address manager_, OmertaSwapRouterV2 canonicalRouter_, IOmertaMarketStateV2 marketState_,
         PoolKey memory canonicalKey_, Policy memory policy_
     ) {
-        if (safe_ == address(0) || keeper_ == address(0) || address(omr_).code.length == 0
+        if (safe_ == address(0) || keeper_ == address(0) || keeper_ == safe_ || address(omr_).code.length == 0
             || rewardVault_.code.length == 0 || manager_.code.length == 0
             || address(canonicalRouter_).code.length == 0 || address(marketState_).code.length == 0
             || Currency.unwrap(canonicalKey_.currency0) != address(0)
@@ -137,6 +139,16 @@ contract OmertaEthRewardsV2 is Pausable, ReentrancyGuard {
 
     modifier onlySafe() { if (msg.sender != safe) revert Unauthorized(); _; }
     modifier onlyExecutor() { if (msg.sender != safe && msg.sender != keeper) revert Unauthorized(); _; }
+    modifier onlyHealthAuthority() {
+        if (msg.sender != safe && (guardian == address(0) || msg.sender != guardian)) revert Unauthorized();
+        _;
+    }
+    modifier onlyEmergencyAuthority() {
+        if (msg.sender != safe && msg.sender != keeper && (guardian == address(0) || msg.sender != guardian)) {
+            revert Unauthorized();
+        }
+        _;
+    }
     function policy() external view returns (Policy memory) { return _policy; }
     function poolKey() external view returns (PoolKey memory) { return _key; }
 
@@ -146,16 +158,20 @@ contract OmertaEthRewardsV2 is Pausable, ReentrancyGuard {
         _checkCap(amount, true);
         return _nativeFloor(amount, effectiveOmrPerEth);
     }
+    function setGuardian(address next) external onlySafe {
+        if (next == safe || next == keeper) revert InvalidConfiguration();
+        guardian = next; emit GuardianChanged(next);
+    }
     function setKeeper(address next) external onlySafe {
-        if (next == address(0)) revert InvalidConfiguration();
+        if (next == address(0) || next == safe || next == guardian) revert InvalidConfiguration();
         keeper = next; emit KeeperChanged(next);
     }
-    function confirmHealthyUntil(uint64 until) external onlySafe {
+    function confirmHealthyUntil(uint64 until) external onlyHealthAuthority {
         if (until <= block.timestamp || until > block.timestamp + _policy.maxHealthLease) revert InvalidConfiguration();
         if (healthValidUntil <= block.timestamp || healthySince == 0) healthySince = uint64(block.timestamp);
         healthValidUntil = until; emit HealthLeaseConfirmed(healthySince, until);
     }
-    function revokeHealth() external onlyExecutor {
+    function revokeHealth() external onlyEmergencyAuthority {
         healthValidUntil = 0; healthySince = 0; emit HealthRevoked();
     }
     function healthReady() public view returns (bool) {
@@ -167,7 +183,7 @@ contract OmertaEthRewardsV2 is Pausable, ReentrancyGuard {
         _checkConversionCore(); _checkHealthAndMarket(); _checkVault();
         active = true; _unpause(); emit Activated();
     }
-    function pause() external onlyExecutor { _pause(); }
+    function pause() external onlyEmergencyAuthority { _pause(); }
     function unpause() external onlySafe {
         if (!active) revert NotReady();
         _checkConversionCore(); _checkHealthAndMarket(); _checkVault(); _unpause();
@@ -256,6 +272,11 @@ contract OmertaEthRewardsV2 is Pausable, ReentrancyGuard {
         if (!s.valid || s.epoch == 0 || s.observedAt == 0 || s.observedAt > block.timestamp
             || block.timestamp - s.observedAt > _policy.maxMarketAge || s.minLiquidity == 0
             || s.omrPerEth == 0 || s.stressBps > _policy.maxStressBps) revert MarketUnavailable();
+        (bool okDur, bytes memory durData) = address(_key.hooks).staticcall(abi.encodeWithSignature("epochDuration()"));
+        if (okDur && durData.length == 32) {
+            uint256 dur = abi.decode(durData, (uint256));
+            if (dur != 0 && block.timestamp / dur > uint256(s.epoch) + 1) revert MarketUnavailable();
+        }
         PoolId id = PoolId.wrap(canonicalPoolId);
         if (IPoolManager(manager).getLiquidity(id) == 0) revert MarketUnavailable();
         (uint160 spot, int24 tick,,) = IPoolManager(manager).getSlot0(id);
@@ -298,7 +319,7 @@ contract OmertaEthRewardsV2 is Pausable, ReentrancyGuard {
         if (p.maxOmrPerCall == 0 || p.maxOmrPerDay < p.maxOmrPerCall || p.maxNativePerCall == 0
             || p.maxNativePerDay < p.maxNativePerCall || p.maxSlippageBps > 1000 || p.maxStressBps > 10_000
             || p.maxMarketAge == 0 || p.maxMarketAge > 7 days || p.maxDeadlineDelay == 0
-            || p.maxDeadlineDelay > 1 hours || p.recoveryGrace == 0 || p.maxHealthLease > 1 hours
+            || p.maxDeadlineDelay > 1 hours || p.recoveryGrace == 0 || p.maxHealthLease > 7 days
             || p.maxHealthLease <= p.recoveryGrace) revert InvalidConfiguration();
     }
     receive() external payable {

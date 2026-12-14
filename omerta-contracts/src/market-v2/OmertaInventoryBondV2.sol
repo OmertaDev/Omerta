@@ -173,9 +173,11 @@ contract OmertaInventoryBondV2 is ReentrancyGuard {
             nonce == bytes32(0) || deadline < block.timestamp || deadline > block.timestamp + 5 minutes
                 || msg.value < minNativePurchase || msg.value > maxNativePurchase || minimumOmr == 0
         ) revert InvalidQuote();
-        // Notes cannot change beneficiary. Reject buyers the token cannot pay before reserving inventory.
-        // EOAs register directly before purchase; this custody module has no wallet-registration authority.
-        if (!IOmertaRestrictedOMRV2(address(omr)).isRecipient(msg.sender)) revert InvalidRecipient();
+        // Notes cannot change beneficiary. Reject EIP-7702 delegation wrappers and non-recipients before reserving
+        // inventory; undelegated registered EOAs and Safe-admitted contract holders remain eligible.
+        if (_isEip7702Delegation(msg.sender) || !IOmertaRestrictedOMRV2(address(omr)).isRecipient(msg.sender)) {
+            revert InvalidRecipient();
+        }
         (IOmertaMarketStateV2.Snapshot memory s, uint256 effectiveOmrPerEth) = _observation(expectedEpoch);
         id = keccak256(abi.encode(block.chainid, address(this), msg.sender, nonce));
         if (notes[id].beneficiary != address(0)) revert Replay();
@@ -235,13 +237,34 @@ contract OmertaInventoryBondV2 is ReentrancyGuard {
     }
 
     function claimProceeds() external nonReentrant {
+        _claimProceeds(payable(proceedsRecipient));
+    }
+
+    /// @notice Safe escape hatch if the fixed proceedsRecipient cannot receive native ETH.
+    function claimProceedsTo(address payable recipient) external nonReentrant {
+        if (msg.sender != safe) revert Unauthorized();
+        if (recipient == address(0) || recipient == address(this)) revert InvalidRecipient();
+        _claimProceeds(recipient);
+    }
+
+    function _claimProceeds(address payable recipient) private {
         uint256 amount = proceedsOwed;
         proceedsOwed = 0;
         if (amount != 0) {
-            (bool ok,) = proceedsRecipient.call{value: amount}("");
+            (bool ok,) = recipient.call{value: amount}("");
             if (!ok) revert TransferFailed();
         }
-        emit ProceedsClaimed(proceedsRecipient, amount);
+        emit ProceedsClaimed(recipient, amount);
+    }
+
+    function _isEip7702Delegation(address account) private view returns (bool) {
+        if (account.code.length != 23) return false;
+        bytes3 prefix;
+        assembly ("memory-safe") {
+            extcodecopy(account, 0, 0, 3)
+            prefix := mload(0)
+        }
+        return prefix == 0xef0100;
     }
 
     /// @notice Safe can retire only unpromised inventory. Note collateral is never withdrawable.

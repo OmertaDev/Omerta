@@ -17,6 +17,8 @@ import {OmertaHookV2} from "../../src/market-v2/OmertaHookV2.sol";
 import {OmertaRestrictedOMRV2} from "../../src/market-v2/OmertaRestrictedOMRV2.sol";
 import {IOmertaRestrictedOMRV2} from "../../src/market-v2/IOmertaRestrictedOMRV2.sol";
 import {OmertaSwapRouterV2} from "../../src/market-v2/OmertaSwapRouterV2.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {RestrictedSeedCustodyV2} from "../helpers/RestrictedSeedCustodyV2.sol";
 
 interface IRewardsRevenueManagerV2 {
     function owed(Currency, uint8) external view returns (uint256);
@@ -39,6 +41,7 @@ contract RewardsFeeV2Test is Test {
     OmertaRestrictedOMRV2 private omr;
     OmertaHookV2 private hook;
     OmertaSwapRouterV2 private router;
+    RestrictedSeedCustodyV2 private seeder;
     PoolKey private key;
     Currency private eth = Currency.wrap(address(0));
     Currency private token;
@@ -56,24 +59,27 @@ contract RewardsFeeV2Test is Test {
         token = Currency.wrap(address(omr));
         router = new OmertaSwapRouterV2(manager, omr);
         PoolModifyLiquidityTest lpRouter = new PoolModifyLiquidityTest(manager);
+        seeder = new RestrictedSeedCustodyV2(IERC20(address(omr)));
         uint160 flags = uint160(Hooks.BEFORE_INITIALIZE_FLAG | Hooks.AFTER_INITIALIZE_FLAG | Hooks.AFTER_ADD_LIQUIDITY_FLAG
             | Hooks.AFTER_REMOVE_LIQUIDITY_FLAG | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG);
         address target = address(uint160((uint256(0xABC1) << 144) | flags));
         address[5] memory hookRecipients = [recipients[0], recipients[1], recipients[2], recipients[3], address(0x11)];
-        deployCodeTo("OmertaHookV2.sol:OmertaHookV2", abi.encode(manager, address(omr), address(this), uint24(3000), int24(60),
+        deployCodeTo("OmertaHookV2.sol:OmertaHookV2", abi.encode(manager, address(omr), address(seeder), uint24(3000), int24(60),
             hookRecipients, OmertaHookV2.OpeningConfig(200, 50, 10 ether), uint24(100), uint32(60), rewardRecipient), target);
         hook = OmertaHookV2(payable(target));
         key = hook.poolKey();
-        _register(address(this), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody);
+        _register(address(seeder), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody);
         _register(address(hook), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody);
         _register(rewardRecipient, IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody);
         _register(address(router), IOmertaRestrictedOMRV2.OperatorRole.SettlementInput);
         _register(address(lpRouter), IOmertaRestrictedOMRV2.OperatorRole.SettlementInput);
         omr.bindSettlementManager(address(manager), address(manager).codehash);
         omr.sealPolicy();
+        omr.approve(address(seeder), type(uint256).max);
         vm.prank(trader, trader);
         omr.registerWallet(trader);
-        omr.transfer(trader, 10_000 ether);
+        seeder.distribute(address(this), trader, 10_000 ether);
+        vm.prank(address(seeder));
         manager.initialize(key, Q96);
         vm.deal(address(this), 1_000_000 ether);
         vm.deal(trader, 10_000 ether);

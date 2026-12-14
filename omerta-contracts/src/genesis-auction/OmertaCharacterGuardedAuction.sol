@@ -92,7 +92,7 @@ contract OmertaCharacterGuardedAuction is ContinuousClearingAuction {
         }
         (bool okGate, bytes memory gateData) =
             address(launchGate).staticcall(abi.encodeWithSignature("genesisBidsOpen()"));
-        if (okGate && gateData.length == 32 && !abi.decode(gateData, (bool))) revert LaunchBidsClosed();
+        if (!okGate || gateData.length != 32 || !abi.decode(gateData, (bool))) revert LaunchBidsClosed();
         (bool okRec, bytes memory recData) =
             address(TOKEN).staticcall(abi.encodeWithSelector(IOmertaRestrictedOMRV2.isRecipient.selector, owner));
         if (okRec && recData.length == 32 && !abi.decode(recData, (bool))) revert UnsupportedBidOwner();

@@ -20,6 +20,10 @@ contract DeployV4TwapOracle is Script {
     int24 internal constant POOL_TICK_SPACING = 60;
 
     function run() external returns (OmrV4TwapOracle oracle) {
+        require(
+            vm.envOr("RETIRED_V1_ALLOW_LEGACY", false),
+            "DeployV4TwapOracle: retired V1 oracle script; use OmertaMarketStateV2 via script/DeployMarketV2.s.sol (set RETIRED_V1_ALLOW_LEGACY=true only for legacy rehearsal)"
+        );
         uint256 expectedChainId = vm.envUint("EXPECTED_CHAIN_ID");
         address omr = _requiredContract("OMR_ADDRESS");
         address hook = _requiredContract("OMERTA_HOOK_ADDRESS");

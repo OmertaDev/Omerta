@@ -541,6 +541,30 @@ contract StabilityV2Test is StabilityV2Fixture {
         _assertCustody();
     }
 
+    function testKeeperGatesCoreAndTurfDeploymentsWhenConfigured() public {
+        address keeperAddr = address(0xBEEF01);
+        vm.prank(safe);
+        vm.expectRevert(Controller.BadConfiguration.selector);
+        controller.setKeeper(safe);
+        vm.prank(safe);
+        controller.setKeeper(keeperAddr);
+        assertEq(controller.keeper(), keeperAddr);
+
+        // Unauthorized caller cannot deploy Core or Turf once keeper is set.
+        vm.expectRevert(Controller.Unauthorized.selector);
+        controller.deploy(CORE, epoch);
+        vm.expectRevert(Controller.Unauthorized.selector);
+        controller.deploy(Controller.Tranche.Turf, epoch);
+
+        // Keeper can deploy Core and Turf; safe can too.
+        vm.prank(keeperAddr);
+        controller.deploy(CORE, epoch);
+        assertGt(controller.position(CORE).liquidity, 0);
+        vm.prank(safe);
+        controller.deploy(Controller.Tranche.Turf, epoch);
+        assertGt(controller.position(Controller.Tranche.Turf).liquidity, 0);
+    }
+
     function testCurrentBlockUsesArbSysWhenPresent() public {
         assertEq(controller.currentBlock(), uint64(block.number));
         address arbSys = address(100);

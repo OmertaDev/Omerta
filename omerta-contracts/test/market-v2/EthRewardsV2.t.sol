@@ -18,6 +18,7 @@ import {IOmertaMarketStateV2} from "../../src/market-v2/IOmertaMarketStateV2.sol
 import {OmertaSwapRouterV2} from "../../src/market-v2/OmertaSwapRouterV2.sol";
 import {OmertaEthStakingV2} from "../../src/market-v2/OmertaEthStakingV2.sol";
 import {OmertaEthRewardsV2} from "../../src/market-v2/OmertaEthRewardsV2.sol";
+import {RestrictedSeedCustodyV2} from "../helpers/RestrictedSeedCustodyV2.sol";
 
 contract EthRewardsMarketMock is IOmertaMarketStateV2 {
     Snapshot private _s;
@@ -119,6 +120,7 @@ contract EthRewardsV2Test is Test {
     EthRewardsHookMock private hook;
     OmertaEthStakingV2 private vault;
     OmertaEthRewardsV2 private rewards;
+    RestrictedSeedCustodyV2 private seeder;
     PoolKey private key;
 
     function setUp() public {
@@ -133,13 +135,15 @@ contract EthRewardsV2Test is Test {
         rewards = new OmertaEthRewardsV2(omr, address(this), KEEPER, address(vault), address(manager), canonical, market, key, _policy());
         manager.configure(address(rewards), key); vault.setDistributor(address(rewards), address(rewards).codehash);
         hook.setRecipient(address(rewards));
-        omr.setOperator(address(this), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody, address(this).codehash);
+        seeder = new RestrictedSeedCustodyV2(IERC20(address(omr)));
+        omr.setOperator(address(seeder), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody, address(seeder).codehash);
         omr.setOperator(address(canonical), IOmertaRestrictedOMRV2.OperatorRole.SettlementInput, address(canonical).codehash);
         omr.setOperator(address(vault), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody, address(vault).codehash);
         omr.setContractHolder(address(rewards), address(rewards).codehash);
         omr.bindSettlementManager(address(manager), address(manager).codehash); omr.sealPolicy(); vault.activate();
+        omr.approve(address(seeder), type(uint256).max);
         vm.prank(ALICE, ALICE); omr.registerWallet(ALICE);
-        omr.transfer(ALICE, 1000 ether); vm.prank(ALICE); omr.approve(address(vault), type(uint256).max);
+        seeder.distribute(address(this), ALICE, 1000 ether); vm.prank(ALICE); omr.approve(address(vault), type(uint256).max);
         vm.deal(address(manager), 10 ether);
     }
 
@@ -150,9 +154,9 @@ contract EthRewardsV2Test is Test {
         rewards.confirmHealthyUntil(uint64(vm.getBlockTimestamp() + 1 hours)); vm.warp(vm.getBlockTimestamp() + 10 minutes);
         market.set(true, uint64(vm.getBlockTimestamp()), 0); rewards.activate();
     }
-    function _supplyOmr(uint256 amount) private { omr.transfer(address(rewards), amount); }
+    function _supplyOmr(uint256 amount) private { seeder.distribute(address(this), address(rewards), amount); }
     function _collect(uint256 ethAmount, uint256 omrAmount) private {
-        if (omrAmount != 0) omr.transfer(address(manager), omrAmount);
+        if (omrAmount != 0) seeder.distribute(address(this), address(manager), omrAmount);
         manager.setTax(ethAmount, omrAmount); rewards.collectTax();
     }
 
@@ -165,7 +169,7 @@ contract EthRewardsV2Test is Test {
     }
 
     function testPermissionlessCollectionOnlyUsesExtraAllocationBucket() public {
-        omr.transfer(address(manager), 3 ether); manager.setTax(0.1 ether, 3 ether);
+        seeder.distribute(address(this), address(manager), 3 ether); manager.setTax(0.1 ether, 3 ether);
         vm.prank(ALICE); rewards.collectTax();
         assertEq(rewards.totalNativeCollected(), 0.1 ether); assertEq(rewards.totalOmrCollected(), 3 ether);
         assertEq(address(rewards).balance, 0.1 ether); assertEq(omr.balanceOf(address(rewards)), 3 ether);

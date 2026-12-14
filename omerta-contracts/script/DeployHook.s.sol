@@ -20,6 +20,10 @@ contract DeployHook is Script {
     );
 
     function run() external returns (OmertaHook hook) {
+        require(
+            vm.envOr("RETIRED_V1_ALLOW_LEGACY", false),
+            "DeployHook: retired V1 hook script; use script/DeployMarketV2.s.sol (set RETIRED_V1_ALLOW_LEGACY=true only for legacy rehearsal)"
+        );
         uint256 expectedChainId = vm.envUint("EXPECTED_CHAIN_ID");
         address safe = _requiredAddress("SAFE");
         address omr = _requiredContract("OMR_ADDRESS");
