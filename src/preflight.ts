@@ -89,7 +89,7 @@ export const OPERATIONAL_ENV = [
   'LIQUIDITY_KEEPER_PK', 'LIQUIDITY_RPC_URLS', 'BOND_AUTOMATION_DAILY_OMR',
   'DEX_BOT_ENABLED', 'OMERTA_ORACLE_PK', 'ORACLE_KEEPER_PK',
   'POL_POSITION_OWNER', 'DEX_POOL_FEE', 'DEX_POOL_TICK_SPACING',
-  'MARKET_V2_RPC_URL', 'MARKET_V2_KEEPER_KEY', 'OMR_GAME_TOKEN_ADDRESS', 'OMR_GAME_TOKEN_RUNTIME_HASH',
+  'MARKET_V2_RPC_URL', 'MARKET_V2_KEEPER_KEY', 'ETH_REWARDS_KEEPER_KEY', 'OMR_GAME_TOKEN_ADDRESS', 'OMR_GAME_TOKEN_RUNTIME_HASH',
   'ETH_REWARDS_AUTOMATION_ENABLED', 'ETH_REWARDS_MANIFEST_PATH', 'ETH_REWARDS_MANIFEST_SHA256', 'ETH_STAKING_UI_ENABLED',
   'MARKET_V2_AUTOMATION_ENABLED', 'MARKET_V2_MANIFEST_PATH', 'MARKET_V2_MANIFEST_SHA256',
   'DEX_BUYBACK_MAX_ETH', 'POL_PAIR_MAX_ETH', 'DEX_MAX_SLIPPAGE_BPS', 'DEX_TWAP_MAX_AGE_S', 'DEX_BOT_EVERY_MS',
@@ -323,10 +323,45 @@ export function preflight(env: DomainValue = process.env) {
   {
     const disc = Number(env.BOND_DISCOUNT_BPS ?? 800); // rules.tail.js BONDS.DISCOUNT_BPS
     const tax = Number(env.SELL_TAX_BPS ?? 900); // rules.tail.js SELL_TAX.BPS
-    if (disc >= tax)
+    // Market V2 uses fixed 400 bps manager fees (SELL_TAX_BPS=0 disables legacy V1 sell tax).
+    if (tax > 0 && disc >= tax)
       warnings.push(`BOND_DISCOUNT_BPS (${disc}) is not below SELL_TAX_BPS (${tax}) — a bond flipped `
         + 'straight back through the pool now makes money, so bonding is a subsidy on selling rather '
         + 'than capital formation. Keep the discount strictly under the sell tax.');
+  }
+
+  // Market V2 / ETH rewards / custody completeness checks
+  if (env.MARKET_V2_AUTOMATION_ENABLED === 'on') {
+    for (const k of ['MARKET_V2_MANIFEST_PATH', 'MARKET_V2_MANIFEST_SHA256', 'MARKET_V2_RPC_URL', 'MARKET_V2_KEEPER_KEY']) {
+      if (!String(env[k] || '').trim()) {
+        errors.push(`MARKET_V2_AUTOMATION_ENABLED=on requires ${k} to be configured.`);
+      }
+    }
+  }
+  if (env.ETH_REWARDS_AUTOMATION_ENABLED === 'on') {
+    for (const k of ['ETH_REWARDS_MANIFEST_PATH', 'ETH_REWARDS_MANIFEST_SHA256', 'MARKET_V2_RPC_URL']) {
+      if (!String(env[k] || '').trim()) {
+        errors.push(`ETH_REWARDS_AUTOMATION_ENABLED=on requires ${k} to be configured.`);
+      }
+    }
+    if (!String(env.ETH_REWARDS_KEEPER_KEY || env.MARKET_V2_KEEPER_KEY || '').trim()) {
+      errors.push('ETH_REWARDS_AUTOMATION_ENABLED=on requires ETH_REWARDS_KEEPER_KEY (or MARKET_V2_KEEPER_KEY).');
+    }
+  }
+  if (env.ETH_STAKING_UI_ENABLED === 'on') {
+    for (const k of ['OMR_GAME_TOKEN_ADDRESS', 'OMR_GAME_TOKEN_RUNTIME_HASH', 'CHAIN_RPC_URL']) {
+      if (!String(env[k] || '').trim()) {
+        errors.push(`ETH_STAKING_UI_ENABLED=on requires ${k} to be configured.`);
+      }
+    }
+    const hasEthPin = Boolean(String(env.ETH_REWARDS_MANIFEST_PATH || '').trim() && String(env.ETH_REWARDS_MANIFEST_SHA256 || '').trim());
+    const hasV2Pin = Boolean(String(env.MARKET_V2_MANIFEST_PATH || '').trim() && String(env.MARKET_V2_MANIFEST_SHA256 || '').trim());
+    if (!hasEthPin && !hasV2Pin) {
+      errors.push('ETH_STAKING_UI_ENABLED=on requires a SHA-256 pinned ETH_REWARDS_MANIFEST_PATH or MARKET_V2_MANIFEST_PATH.');
+    }
+  }
+  if (String(env.OMR_CUSTODY_ADDRESS || '').trim() && !String(env.OMR_GAME_TOKEN_ADDRESS || '').trim()) {
+    warnings.push('OMR_CUSTODY_ADDRESS is configured without OMR_GAME_TOKEN_ADDRESS — pre-debit OmertaRestrictedOMRV2.isRecipient checks are skipped.');
   }
 
   for (const [k, why] of Object.entries(RETIRED_ENV)) if (env[k]) warnings.push(`${k} is set but ${why}`);

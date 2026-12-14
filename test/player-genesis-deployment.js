@@ -285,8 +285,8 @@ if (process.argv.includes('--example')) {
   await test('mainnet profile requires approved economics, fresh native cadence and exact auction and claim periods', () => {
     const mainnet = mainnetProfileExample(fixture);
     const production = buildPlayerGenesisDeploymentPlan(mainnet);
-    assert.equal(BigInt(production.auctionParameters.endBlock) - BigInt(production.auctionParameters.startBlock), 604_800n);
-    assert.equal(BigInt(production.auctionParameters.claimBlock) - BigInt(production.auctionParameters.endBlock), 86_400n);
+    assert.equal(BigInt(production.auctionParameters.endBlock) - BigInt(production.auctionParameters.startBlock), 432_000n);
+    assert.equal(BigInt(production.auctionParameters.claimBlock) - BigInt(production.auctionParameters.endBlock), 0n);
     assert.equal(production.auctionCadence.evidenceSha256, mainnet.auction.cadence.evidenceSha256);
     for (const [mutate, reason] of [
       [x => { delete x.auction.cadence; }, /cadence/],
@@ -298,9 +298,9 @@ if (process.argv.includes('--example')) {
       [x => { x.snapshot.maxAgeSeconds = '301'; }, /300/],
       [x => { x.auction.inventory = String(2_000_000n * E); }, /60000000.*20 ETH/],
       [x => { x.auction.requiredCurrencyRaised = String(E); }, /60000000.*20 ETH/],
-      [x => { x.auction.claimBlock = x.auction.endBlock; }, /one-day cliff/],
+      [x => { x.auction.claimBlock = String(BigInt(x.auction.endBlock) + 1n); }, /immediate claim/],
       [x => { x.auction.endBlock = String(BigInt(x.auction.startBlock) + 5n);
-        x.auction.claimBlock = x.auction.endBlock; x.auction.steps = clone(fixture.auction.steps); }, /seven-day/],
+        x.auction.claimBlock = x.auction.endBlock; x.auction.steps = clone(fixture.auction.steps); }, /five-day/],
       [x => { x.localRehearsal = true; delete x.auction.cadence; }, /cadence/],
     ]) {
       const changed = clone(mainnet); mutate(changed);

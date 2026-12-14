@@ -125,7 +125,7 @@ export const CHAIN_PARAMS = [
     why: 'The live tax on the canonical pool. There is deliberately NO pause on the hook, so '
       + 'setSellTax(0,0,0,0) IS the off switch: the fee stops and the pool keeps trading.',
     mirror: () => ({ label: 'backend SELL_TAX', value: `${SELL_TAX.BPS} total / ${SELL_TAX.DEV_BPS} dev / ${SELL_TAX.RWA_BPS} treasury / ${Number(process.env.SELL_TAX_COMMUNITY_BPS ?? 0)} community bps` }),
-    relation: () => (BONDS.DISCOUNT_BPS >= SELL_TAX.BPS
+    relation: () => (SELL_TAX.BPS > 0 && BONDS.DISCOUNT_BPS >= SELL_TAX.BPS
       ? `BOND DISCOUNT (${BONDS.DISCOUNT_BPS}) IS NOT BELOW THE TAX (${SELL_TAX.BPS}) — a bond flipped `
         + 'straight back through the pool now makes money, so bonding is a subsidy on selling rather '
         + 'than capital formation. The bonder holds known size on a known schedule and is the most '

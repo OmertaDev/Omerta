@@ -110,14 +110,18 @@ const RECLAIM_GRACE_SEC = Number(process.env.VOUCHER_RECLAIM_GRACE_SEC || 3600);
 export const VOUCHER_CLAIM_KINDS = ['omr', 'gear', 'car', 'boat'];
 
 // Chain config from env (never hardcode chainId — see the F-3 audit note).
-export function chainConfig() {
+// For 'omr' vouchers, Market V2 routes through OMR_CUSTODY_ADDRESS (OmertaGameCustodyV2) when set,
+// falling back to VOUCHER_CLAIM_ADDRESS. Gear/car/boat vouchers always use VOUCHER_CLAIM_ADDRESS.
+export function chainConfig(kind: DomainValue = 'omr') {
   // AUDIT (chain trust lens F1 + OMR lens F-5): NO defaults. A chainId or verifyingContract that
   // silently defaults to testnet/zero signs vouchers under the WRONG EIP-712 domain — every on-chain
   // claim then reverts (`VC: bad signature`) while the backend has already burned the $OMR, a total
   // (fail-closed-for-funds but invisible) withdrawal outage. Fail hard instead: no chain config, no
   // signing (parity with signerAccount()'s chain_unconfigured throw).
   const chainId = Number(process.env.CHAIN_ID);
-  const verifyingContract = process.env.VOUCHER_CLAIM_ADDRESS;
+  const verifyingContract = kind === 'omr'
+    ? (process.env.OMR_CUSTODY_ADDRESS || process.env.VOUCHER_CLAIM_ADDRESS)
+    : process.env.VOUCHER_CLAIM_ADDRESS;
   if (!chainId || !verifyingContract || !isAddress(verifyingContract))
     throw new GameError('chain_unconfigured', 'Withdrawals are not enabled on this server yet (chain config missing).');
   return { name: 'OmertaVoucherClaim', version: '1', chainId, verifyingContract: getAddress(verifyingContract) };
@@ -134,8 +138,11 @@ function confirmationDepth(): number | null {
   return Number.isSafeInteger(depth) && depth >= 0 ? depth : null;
 }
 
-export async function makeChainReader() {
-  if (!process.env.CHAIN_RPC_URL || !process.env.VOUCHER_CLAIM_ADDRESS || !isAddress(process.env.VOUCHER_CLAIM_ADDRESS)) return null;
+export async function makeChainReader(kind: DomainValue = 'omr') {
+  const targetAddr = kind === 'omr'
+    ? (process.env.OMR_CUSTODY_ADDRESS || process.env.VOUCHER_CLAIM_ADDRESS)
+    : process.env.VOUCHER_CLAIM_ADDRESS;
+  if (!process.env.CHAIN_RPC_URL || !targetAddr || !isAddress(targetAddr)) return null;
   const { createPublicClient, http } = await import('viem');
   const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL, { timeout: CHAIN_HTTP_TIMEOUT_MS }) });
   // WRONG-CHAIN GUARD (red-team R1): reclaim runs OUTSIDE the worker's assertChainId gate, and a voucher
@@ -152,7 +159,7 @@ export async function makeChainReader() {
   }
   const depth = confirmationDepth();
   if (depth === null) return null;
-  const address = getAddress(process.env.VOUCHER_CLAIM_ADDRESS);
+  const address = getAddress(targetAddr);
   const abi = [{ type: 'function', name: 'usedNonce', stateMutability: 'view',
     inputs: [{ name: '', type: 'uint256' }], outputs: [{ name: '', type: 'bool' }] }];
   return {
@@ -264,7 +271,7 @@ export function gearNumId(gearId: DomainValue) {
 
 async function signVoucher(row: DomainValue) {
   const message = toVoucherMessage(row);
-  const domain = chainConfig();
+  const domain = chainConfig(row.kind);
   const signature = await signerAccount().signTypedData({ domain, types: VOUCHER_TYPES, primaryType: 'Voucher', message });
   // serialize bigints as strings for storage / client transport
   const voucher = Object.fromEntries(Object.entries(message).map(([k, v]: DomainValue) => [k, typeof v === 'bigint' ? v.toString() : v]));
@@ -287,12 +294,65 @@ async function committedOutstanding(client: PoolClientLike) {
     "SELECT COALESCE(SUM(amount),0) s FROM vouchers WHERE kind='omr' AND (status='signed' OR claimed_onchain)")).rows[0].s);
 }
 
+// Pre-debit on-chain recipient check for OmertaRestrictedOMRV2 so unregistered wallets fail before
+// paying non-refundable exit tolls or stranding a voucher until expiry.
+async function verifyRestrictedOmrRecipient(to: string, opts: { checkRecipient?: (addr: string) => Promise<boolean> } = {}) {
+  if (opts.checkRecipient) {
+    const ok = await opts.checkRecipient(getAddress(to));
+    if (!ok) {
+      throw new GameError('wallet_not_registered', 'Register your wallet with OmertaRestrictedOMRV2 before withdrawing $OMR so your claim does not revert on-chain.');
+    }
+    return;
+  }
+  const tokenAddr = process.env.OMR_GAME_TOKEN_ADDRESS;
+  const rpcUrl = process.env.CHAIN_RPC_URL;
+  if (!tokenAddr || !isAddress(tokenAddr) || !rpcUrl) return;
+  let ok: boolean;
+  try {
+    const { createPublicClient, http } = await import('viem');
+    const client = createPublicClient({ transport: http(rpcUrl, { timeout: Math.min(CHAIN_HTTP_TIMEOUT_MS, 5000) }) });
+    if (process.env.CHAIN_ID) {
+      const rpcChainId = Number(await client.getChainId());
+      if (rpcChainId !== Number(process.env.CHAIN_ID)) {
+        throw new Error('chain_id_mismatch');
+      }
+    }
+    ok = Boolean(await client.readContract({
+      address: getAddress(tokenAddr),
+      abi: [{ type: 'function', name: 'isRecipient', stateMutability: 'view', inputs: [{ name: 'account', type: 'address' }], outputs: [{ name: '', type: 'bool' }] }],
+      functionName: 'isRecipient',
+      args: [getAddress(to)],
+    }));
+  } catch (err) {
+    if (err instanceof GameError) throw err;
+    throw new GameError('chain_unreachable', 'Could not verify wallet OMR registration on-chain right now; try again shortly.');
+  }
+  if (!ok) {
+    throw new GameError('wallet_not_registered', 'Register your wallet with OmertaRestrictedOMRV2 before withdrawing $OMR so your claim does not revert on-chain.');
+  }
+}
+
 // ── OMR withdrawal (full-reserve queue) ──
-export async function requestWithdraw(pool: DbPool, accountId: DomainValue, amount: DomainValue, toAddress: DomainValue) {
-  chainConfig();
+export async function requestWithdraw(
+  pool: DbPool,
+  accountId: DomainValue,
+  amount: DomainValue,
+  toAddress: DomainValue,
+  opts: { checkRecipient?: (addr: string) => Promise<boolean> } = {},
+) {
+  chainConfig('omr');
   signerAccount();
   const amt = Math.floor(Number(amount) * 1e6) / 1e6;          // clamp to the ledger's 6-dp precision
   if (!(amt > 0)) throw new GameError('amount', 'Positive amounts only.');
+  // Check restricted-OMR recipient registration BEFORE taking row locks or non-refundable tolls.
+  let preTo = toAddress;
+  if (!preTo) {
+    const preAcct = (await pool.query('SELECT wallet_address FROM account_persistent WHERE account_id=$1', [accountId])).rows[0];
+    preTo = preAcct?.wallet_address;
+  }
+  if (isNonZeroAddress(preTo)) {
+    await verifyRestrictedOmrRecipient(String(preTo), opts);
+  }
   // THE EXIT TOLL (founder-directed): every withdrawal pays a tax that splits DEV revenue + the
   // community buyback/yield pool (stake_pool — the same pool the 12h buyback funds). The player is
   // debited the GROSS; the voucher signs the NET; the toll is NON-refundable (a cancelled queued
@@ -777,11 +837,20 @@ export async function reclaimExpiredVouchers(pool: DbPool, reader = undefined) {
   // AUDIT CRITICAL: the wall-clock `deadline + grace` is NOT proof the watcher saw a claim — if the
   // watcher/RPC stalled past the grace while a real claim landed, refunding here double-spends (tokens
   // on-chain AND $OMR back), and §10.4 is blind to it (both rows net to zero). So consult the chain
-  // DIRECTLY: `usedNonce(nonce)` is the on-chain truth. reader===undefined → build from env; null (RPC
-  // unset/down/wrong-chain) → FAIL CLOSED: skip every expired voucher, never refund on the wall clock
-  // (see the F1 note below — no reader is NOT proof the chain is dormant). An RPC error → likewise SKIP
-  // this voucher (fail safe: a delayed refund is recoverable, a double-spend is not).
-  const chain = reader !== undefined ? reader : await makeChainReader();
+  // DIRECTLY: `usedNonce(nonce)` is the on-chain truth. reader===undefined → build per-kind readers from
+  // env (OmertaGameCustodyV2 for 'omr', VoucherClaim for gear/car/boat); null (RPC unset/down/wrong-chain)
+  // → FAIL CLOSED: skip every expired voucher, never refund on the wall clock.
+  let omrChain: DomainValue;
+  let gearChain: DomainValue;
+  if (reader !== undefined) {
+    omrChain = reader;
+    gearChain = reader;
+  } else {
+    omrChain = await makeChainReader('omr');
+    const omrAddr = (process.env.OMR_CUSTODY_ADDRESS || process.env.VOUCHER_CLAIM_ADDRESS || '').toLowerCase();
+    const gearAddr = (process.env.VOUCHER_CLAIM_ADDRESS || '').toLowerCase();
+    gearChain = omrAddr && omrAddr === gearAddr ? omrChain : await makeChainReader('gear');
+  }
   let omrReclaimed = 0, gearRestored = 0, reconciled = 0, skipped = 0;
   const cutoff = Math.floor(Date.now() / 1000) - RECLAIM_GRACE_SEC;
   // VoucherClaim's kinds only — `chain` below is VoucherClaim's reader, and a nonce from another
@@ -790,19 +859,12 @@ export async function reclaimExpiredVouchers(pool: DbPool, reader = undefined) {
   const expired = (await pool.query(
     `SELECT id, account_id, kind, amount, gear_id, nonce, deadline FROM vouchers
       WHERE status='signed' AND NOT claimed_onchain AND deadline < $1 AND kind IN (${kindPh})`, [cutoff, ...VOUCHER_CLAIM_KINDS])).rows;
-  // AUDIT (full-system v3, chain lens F1): a `signed` voucher exists ONLY because the chain was
-  // configured enough to sign it (chainConfig + signer) — signing does NOT require CHAIN_RPC_URL,
-  // but the on-chain reader DOES. So "no reader" is NOT proof the chain is dormant: it can mean a
-  // signing-enabled box whose RPC is unset/down, where the voucher may ALREADY be claimed on-chain.
-  // Refunding on the wall clock there double-spends (tokens on-chain AND $OMR back), invisibly to
-  // §10.4. So WITHOUT a reader we NEVER refund — we skip and retry (a delayed refund is recoverable,
-  // a double-spend is not; the same fail-safe the RPC-error branch already uses). A genuinely
-  // torn-down chain's stuck vouchers are a manual/mod reconciliation, not a blind auto-refund.
-  if (!chain && expired.length)
+  if (!omrChain && !gearChain && expired.length)
     console.error(`reclaim: ${expired.length} expired voucher(s) but no on-chain reader (CHAIN_RPC_URL unset/down) — skipping to avoid a blind refund; set the RPC so usedNonce can confirm before refunding`);
   for (const v of expired) {
     // ask the chain first — a used nonce means this voucher WAS claimed (tokens left the tranche);
     // record the claim the watcher missed and NEVER refund it. NO reader → skip (never refund blind).
+    const chain = v.kind === 'omr' ? omrChain : gearChain;
     if (!chain) { skipped++; continue; }
     let used: DomainValue = false;
     let chainExpired = true;
@@ -2067,8 +2129,8 @@ export async function onchainParams() {
   if (!rpc) return { state: 'dormant' };
   const fees = process.env.OMERTA_FEES_ADDRESS;
   const bond = process.env.OMERTA_BOND_ADDRESS;
-  const claim = process.env.VOUCHER_CLAIM_ADDRESS;
-  const any = [fees, bond, claim, process.env.OMR_ADDRESS, process.env.OMERTA_HOOK_ADDRESS];
+  const claim = process.env.OMR_CUSTODY_ADDRESS || process.env.VOUCHER_CLAIM_ADDRESS;
+  const any = [fees, bond, claim, process.env.VOUCHER_CLAIM_ADDRESS, process.env.OMR_ADDRESS, process.env.OMERTA_HOOK_ADDRESS];
   if (!any.some((a: DomainValue) => a && isAddress(a))) return { state: 'dormant' };
   try {
     const { createPublicClient, http } = await import('viem');

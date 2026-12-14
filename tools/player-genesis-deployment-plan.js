@@ -109,7 +109,7 @@ function productionCadence(m, start, end, claim, inventory, minimumRaise) {
     || cadence.samples.at(-1).latestTimestamp > BigInt(m.snapshot.timestamp))
     throw Error('Auction cadence samples cannot be ahead of the pinned snapshot');
   if (end - start !== cadence.summary.auctionBlocks || claim - end !== cadence.summary.claimDelayBlocks)
-    throw Error('Mainnet bidding and claim delay must equal the cadence-derived seven-day auction and one-day cliff');
+    throw Error('Mainnet bidding and claim delay must equal the cadence-derived five-day auction and immediate claim schedule');
   return cadence;
 }
 

@@ -108,7 +108,19 @@
         const provider=await pickProvider();if(!provider){message('Connect your linked wallet to continue.');return;}
         const accounts=await provider.request({method:'eth_requestAccounts'}),from=accounts?.[0];
         if(lower(from)!==lower(board.wallet))fail('Select the wallet linked to this account.');
-        await provider.request({method:'wallet_switchEthereumChain',params:[{chainId:'0x1237'}]});
+        try{
+          await provider.request({method:'wallet_switchEthereumChain',params:[{chainId:'0x1237'}]});
+        }catch(switchErr){
+          if(switchErr?.code===4902){
+            await provider.request({method:'wallet_addEthereumChain',params:[{
+              chainId:'0x1237',
+              chainName:'Robinhood Chain',
+              nativeCurrency:{name:'Ether',symbol:'ETH',decimals:18},
+              rpcUrls:['https://rpc.mainnet.chain.robinhood.com/'],
+              blockExplorerUrls:['https://robinhoodchain.blockscout.com'],
+            }]});
+          }else{throw switchErr;}
+        }
         if(BigInt(await provider.request({method:'eth_chainId'}))!==4663n)fail('Switch your wallet to Robinhood Chain.');
         // Prepare after any approval confirmation; never reuse a pre-approval stake call.
         const prepared=await api('POST','/v1/eth-staking/transaction',intent);

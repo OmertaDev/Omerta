@@ -2812,7 +2812,7 @@ export async function buildServer() {
   registerWorldGraph(app, { pool, auth });
   registerCommands(app, { pool, auth });
   registerGateway(app, { pool, auth });
-  registerDefi(app, { pool });
+  registerDefi(app, { pool, checkPublicRateLimit: (o) => (rateLimitsEnabled() ? checkPublicRateLimit(o) : Promise.resolve(null)) });
   registerUx(app, { pool, auth });
   registerHotLoot(app, { pool, auth });
   app.post('/v1/loans/square', { preHandler: auth }, async (req: DomainValue) =>

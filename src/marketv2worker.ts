@@ -5,6 +5,9 @@ import type { DbPool } from './types.ts';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { validateMarketV2Manifest, makeMarketV2Clients, runMarketV2, approvedManifestTargets } from './marketv2keeper.ts';
+import { withKeeperAddressMutex } from './keepertransactions.ts';
+import { alertDrift } from './invariants.ts';
+import { reportUnhandledError } from './observability.ts';
 import { checkEthRewardsHealthLease, ethRewardsWorkerConfig, stopEthRewardsWorkers } from './ethrewardsworker.ts';
 
 const INTERVAL_MS = 60_000;
@@ -87,7 +90,21 @@ export function createMarketV2KeeperWorker(pool: DbPool, deps: WorkerDeps = {}) 
   const postgres = deps.postgres ?? (() => true);
   const schedule = deps.schedule ?? setInterval;
   const cancel = deps.cancel ?? clearInterval;
-  const report = deps.report ?? ((summary) => console[summary.alert ? 'error' : 'log']('market v2 upkeep', summary));
+  const report = deps.report ?? ((summary) => {
+    console[summary.alert ? 'error' : 'log']('market v2 upkeep', summary);
+    if (summary?.alert) {
+      void alertDrift(pool, [{
+        name: `market_v2_keeper:${String(summary.state || 'blocked')}`,
+        reason: String(summary.reason || 'alert'),
+        note: JSON.stringify(summary),
+      }], 'market-v2').catch(() => {});
+      reportUnhandledError(new Error(`market_v2_keeper:${String(summary.state)}:${String(summary.reason || 'alert')}`), {
+        service: 'omerta-worker',
+        surface: 'market-v2-worker',
+        job: String(summary.state || 'blocked'),
+      });
+    }
+  });
 
   let inFlight = false;
   let activeTick: Promise<unknown> | null = null;
@@ -152,7 +169,8 @@ export function createMarketV2KeeperWorker(pool: DbPool, deps: WorkerDeps = {}) 
         }
         const peerTargets = sharedPeerTargets(current.manifest);
         const runOpts = peerTargets ? { dryRun: false, extraAllowedTargets: peerTargets } : { dryRun: false };
-        const res = await run(pool, current.manifest, clients, runOpts) as { state?: string; reason?: string; alert?: boolean };
+        const mutexKey = `${current.manifest.chainId}:${String(current.manifest.keeper || '').toLowerCase()}`;
+        const res = await withKeeperAddressMutex(mutexKey, () => run(pool, current.manifest, clients, runOpts)) as { state?: string; reason?: string; alert?: boolean };
         return publish(res);
       } catch (error) {
         const code = (error as KeeperError | undefined)?.keeperCode;

@@ -7,7 +7,7 @@ import { runHouseAgents, runHouseAgentRingTurns, runMarqueePromoter } from './ho
 import crypto from 'node:crypto';
 import { withWorkerJobLease } from './workerlease.ts';
 import { makeDb } from './db.ts';
-import { testOnlyLeaks } from './preflight.ts';
+import { preflight, testOnlyLeaks } from './preflight.ts';
 import { reportUnhandledError } from './observability.ts';
 import { closeRateLimiter } from './ratelimit.ts';
 import { pingDb, archiverHealth } from './dbhealth.ts';
@@ -407,6 +407,10 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     console.error('Refusing to start worker — test-only roll/timer overrides are set in a real deployment '
       + '(they pin money rolls to always-win and collapse pacing timers): ' + _leaks.join(', '));
     process.exit(1);
+  }
+  const _pf = preflight();
+  if (_pf.warnings.length) {
+    for (const w of _pf.warnings) console.warn(`[worker preflight] ${w}`);
   }
   const pool = await makeDb();
   console.log('OMERTÀ worker up — hourly: buyback + season check; daily: §10.4 invariant sweep.');
@@ -961,11 +965,11 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
             const sp = await safe('store sync', () => syncStorePaidEvents(pool, source, { startBlock }));
             if (sp?.processed) console.log(`🛒 store sync: recorded ${sp.processed} package payment(s) (blocks ${sp.from}–${sp.to})`);
           }
-          if (process.env.VOUCHER_CLAIM_ADDRESS) {
+          if (process.env.VOUCHER_CLAIM_ADDRESS || process.env.OMR_CUSTODY_ADDRESS) {
             const c = await safe('claimed sync', () => syncClaimedEvents(pool, source, { startBlock }));
             if (c?.processed) console.log(`👁  claimed sync: freed ${c.processed} voucher(s) (blocks ${c.from}–${c.to})`);
           }
-          if (process.env.OMR_CUSTODY_ADDRESS) {
+          if (process.env.OMR_CUSTODY_ADDRESS || process.env.VOUCHER_CLAIM_ADDRESS) {
             const od = await safe('omr deposit sync', () => syncOmrDepositEvents(pool, source, { startBlock }));
             if (od?.processed || od?.parked) console.log(`💎 omr deposit sync: credited ${od.processed || 0}, parked ${od.parked || 0} (blocks ${od.from}–${od.to})`);
           }

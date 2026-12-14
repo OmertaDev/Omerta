@@ -8,7 +8,34 @@ import {
 } from 'viem';
 
 const LOCAL_WALLETS = new Set<DomainValue>();
+const KEEPER_ADDRESS_MUTEX = new Map<string, Promise<unknown>>();
 const TERMINAL = new Set(['settled', 'reverted']);
+
+/**
+ * In-process per-wallet mutex shared by peer keeper schedulers (e.g. Market V2 core + ETH rewards)
+ * when both run against the same keeper address, preventing avoidable contention on the shared nonce domain.
+ */
+export function withKeeperAddressMutex<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = KEEPER_ADDRESS_MUTEX.get(key);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const tail = prev ? prev.then(() => gate, () => gate) : gate;
+  KEEPER_ADDRESS_MUTEX.set(key, tail);
+  const cleanup = () => {
+    release();
+    if (KEEPER_ADDRESS_MUTEX.get(key) === tail) {
+      KEEPER_ADDRESS_MUTEX.delete(key);
+    }
+  };
+  const runNow = () => {
+    let p: Promise<T>;
+    try { p = fn(); } catch (err) { cleanup(); throw err; }
+    p.then(cleanup, cleanup);
+    return p;
+  };
+  if (!prev) return runNow();
+  return prev.then(runNow, runNow);
+}
 const HASH = /^0x[0-9a-f]{64}$/i;
 const UINT256_MAX = (1n << 256n) - 1n;
 const json = (value: DomainValue) => JSON.stringify(value, (_key: DomainValue, item: DomainValue) => typeof item === 'bigint' ? item.toString() : item);
@@ -262,6 +289,18 @@ async function checkLastFinalized(q: Queryable, domain: DomainValue) {
   if (!row) return null;
   const receipt = await receiptFor(domain.clients.publicClient, row.tx_hash);
   if (!receipt) {
+    // Distinguish a transient RPC receipt-indexer gap from an actual reorg: if the canonical block
+    // at row.block_number still has the exact same hash, pause cleanly without corrupting status='reorged'.
+    if (row.block_number != null && row.block_hash) {
+      try {
+        const block = await domain.clients.publicClient.getBlock({ blockNumber: BigInt(row.block_number) });
+        if (block && HASH.test(block.hash || '') && lower(block.hash) === lower(row.block_hash)) {
+          return { ...result(row, 'finalized_receipt_unavailable'), state: 'blocked' };
+        }
+      } catch {
+        return { ...result(row, 'finalized_receipt_unavailable'), state: 'blocked' };
+      }
+    }
     await update(q, row, { status: 'reorged', last_error: 'finalized_receipt_missing' });
     return result(row, 'finalized_receipt_missing');
   }
@@ -293,8 +332,14 @@ function spendBudgets(opts: DomainValue, gas: DomainValue, fee: DomainValue) {
 }
 
 async function enforceBudgets(q: Queryable, domain: DomainValue, budgets: DomainValue) {
-  const rows = (await q.query('SELECT budget_json,status FROM keeper_transactions WHERE chain_id=$1 AND wallet=$2',
-    [domain.chainId, domain.wallet])).rows;
+  const allDaily = Array.isArray(budgets) && budgets.length > 0 && budgets.every((b: DomainValue) => /^day:/.test(String(b.period || '')));
+  const rows = allDaily
+    ? (await q.query(
+      "SELECT budget_json,status FROM keeper_transactions WHERE chain_id=$1 AND wallet=$2 AND (created_at >= $3 OR status NOT IN ('settled','reverted'))",
+      [domain.chainId, domain.wallet, new Date(Date.now() - 7 * 86400_000)],
+    )).rows
+    : (await q.query('SELECT budget_json,status FROM keeper_transactions WHERE chain_id=$1 AND wallet=$2',
+      [domain.chainId, domain.wallet])).rows;
   for (const budget of budgets) {
     let allocated = 0n;
     for (const row of rows) for (const other of JSON.parse(row.budget_json)) {
@@ -359,18 +404,34 @@ export async function runKeeperTransaction(pool: DbPool, opts: DomainValue) {
         to: getAddress(target), data, value: BigInt(value) }));
       if (estimated <= 0n || estimated > maxGas) throw fail('gas_limit_exceeded', 'Simulation exceeds the approved gas limit');
       const gas = estimated + estimated / 5n < maxGas ? estimated + estimated / 5n : maxGas;
-      const budgets = spendBudgets(opts, gas, maxFee);
+      let effectiveMaxFee = maxFee;
+      let effectivePriority = priority;
+      if (typeof domain.clients.publicClient.estimateFeesPerGas === 'function') {
+        try {
+          const fees = await domain.clients.publicClient.estimateFeesPerGas();
+          if (fees?.maxFeePerGas != null && BigInt(fees.maxFeePerGas) > 0n) {
+            const estFee = BigInt(fees.maxFeePerGas);
+            effectiveMaxFee = estFee < maxFee ? estFee : maxFee;
+          }
+          if (fees?.maxPriorityFeePerGas != null && BigInt(fees.maxPriorityFeePerGas) >= 0n) {
+            const estPrio = BigInt(fees.maxPriorityFeePerGas);
+            effectivePriority = estPrio < priority ? estPrio : priority;
+          }
+          if (effectivePriority > effectiveMaxFee) effectivePriority = effectiveMaxFee;
+        } catch { /* fall back to approved manifest ceiling */ }
+      }
+      const budgets = spendBudgets(opts, gas, effectiveMaxFee);
       await enforceBudgets(q, domain, budgets);
       const prepared = await domain.clients.walletClient.prepareTransactionRequest({
         account: domain.clients.account, chainId: domain.chainId, type: 'eip1559', to: getAddress(target),
-        data, value: BigInt(value), nonce, gas, maxFeePerGas: maxFee, maxPriorityFeePerGas: priority,
+        data, value: BigInt(value), nonce, gas, maxFeePerGas: effectiveMaxFee, maxPriorityFeePerGas: effectivePriority,
       });
       const raw = await domain.clients.walletClient.signTransaction({ ...prepared, account: domain.clients.account });
       const row = { id, chain_id: domain.chainId, wallet: domain.wallet, target,
         target_code_hash: targetCodeHash, job_key: opts.jobKey, action_hash: actionHash,
         nonce, raw_tx: raw, tx_hash: lower(keccak256(raw)), request_json: json(request), budget_json: json(budgets),
-        metadata_json: json(opts.metadata || {}), gas_limit: String(gas), max_fee_per_gas: String(maxFee),
-        priority_fee_per_gas: String(priority), confirmations, accounting_required: !!opts.accountingRequired,
+        metadata_json: json(opts.metadata || {}), gas_limit: String(gas), max_fee_per_gas: String(effectiveMaxFee),
+        priority_fee_per_gas: String(effectivePriority), confirmations, accounting_required: !!opts.accountingRequired,
         status: 'prepared', broadcast_attempts: 0, last_broadcast_at: null, last_error: null,
         block_number: null, block_hash: null, receipt_json: null, accounted_at: null };
       await validateSigned(row);

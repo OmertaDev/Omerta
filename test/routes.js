@@ -74,6 +74,9 @@ const PUBLIC = {
   'GET /v1/desk': 'ECONOMY v3 the desk\'s shelf — published on purpose: a player told that every $OMR they '
     + 'spend comes back to the desk to be sold again is entitled to read the shelf and the sink list',
   'GET /v1/defi': 'CAPITAL DESK PUBLIC SNAPSHOT — the read-only status board behind GET /defi; publishes honest chain dormancy, fixed Market V2 400 bps fee routing, and verification evidence with zero wallet secrets or private account state',
+  'POST /v1/defi/actions/:id/prepare': 'CAPITAL DESK UNSIGNED CALLDATA BUILDER — public per-IP rate-limited wallet transaction encoder for /defi; validates verified Market V2 manifests and simulates unsigned staking calls with zero DB writes or server keys',
+  'GET /v1/swap/quote': 'SELF-ROUTED SWAP QUOTE — public read-only quote against OmertaSwapRouterV2 and pinned Uniswap v4 pool state on Robinhood Chain; returns dormant when unconfigured and holds zero signing keys',
+  'POST /v1/swap/prepare': 'SELF-ROUTED SWAP CALLDATA BUILDER — public per-IP rate-limited unsigned transaction encoder for OmertaSwapRouterV2 (register/approve/swap); verifies runtime hashes, enforces EIP-7702 buy guard, simulates on pinned block, and holds zero server keys',
   'GET /v1/deeds/plate/:tokenId': 'STREET DEEDS — the on-chain deed\'s block-plate SVG, the ERC-721 tokenURI image a marketplace/crawler fetches with no token; the untrusted street name is escaped (the /v1/art precedent)',
   'POST /v1/auth/guest': 'an auth entry point — there is no token to present yet',
   'POST /v1/auth/agent': 'permanent agent admission issues the first bearer without a human age check',

@@ -3,12 +3,39 @@ import type { DbPool, DomainValue } from './types.ts';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {validateMarketV2Manifest,makeMarketV2Clients,runMarketV2,approvedManifestTargets} from './marketv2keeper.ts';
+import {withKeeperAddressMutex} from './keepertransactions.ts';
+import {alertDrift} from './invariants.ts';
+import {reportUnhandledError} from './observability.ts';
 import {marketV2WorkerConfig} from './marketv2worker.ts';
 const INTERVAL_MS=60000;
 export const ETH_REWARDS_HEALTH_WARN_SECONDS = 48 * 3600;
 export const ETH_REWARDS_HEALTH_CRIT_SECONDS = 24 * 3600;
 const HEALTH_LEASE_ABI = [
   { name: 'healthValidUntil', type: 'function', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint64' }] },
+  {
+    name: 'policy',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [
+      {
+        name: '',
+        type: 'tuple',
+        components: [
+          { name: 'maxOmrPerCall', type: 'uint256' },
+          { name: 'maxOmrPerDay', type: 'uint256' },
+          { name: 'maxNativePerCall', type: 'uint256' },
+          { name: 'maxNativePerDay', type: 'uint256' },
+          { name: 'maxSlippageBps', type: 'uint16' },
+          { name: 'maxStressBps', type: 'uint16' },
+          { name: 'maxMarketAge', type: 'uint64' },
+          { name: 'maxDeadlineDelay', type: 'uint64' },
+          { name: 'maxHealthLease', type: 'uint64' },
+          { name: 'recoveryGrace', type: 'uint64' },
+        ],
+      },
+    ],
+  },
 ] as const;
 
 export interface HealthLeaseWatchResult {
@@ -17,24 +44,36 @@ export interface HealthLeaseWatchResult {
   alert: boolean;
   remainingSeconds: number | null;
   healthValidUntil: string | null;
+  maxHealthLeaseSeconds?: number | null;
 }
 
-export function evaluateHealthLease(healthValidUntilSec: number, nowSec = Math.floor(Date.now() / 1000)): HealthLeaseWatchResult {
+export function evaluateHealthLease(
+  healthValidUntilSec: number,
+  nowSec = Math.floor(Date.now() / 1000),
+  maxHealthLeaseSec?: number | null,
+): HealthLeaseWatchResult {
+  const leaseCap = maxHealthLeaseSec != null && Number.isFinite(maxHealthLeaseSec) && maxHealthLeaseSec > 0
+    ? Math.floor(maxHealthLeaseSec)
+    : null;
   if (!Number.isFinite(healthValidUntilSec) || healthValidUntilSec <= 0) {
-    return { checked: true, status: 'expired', alert: true, remainingSeconds: 0, healthValidUntil: null };
+    return { checked: true, status: 'expired', alert: true, remainingSeconds: 0, healthValidUntil: null, ...(leaseCap ? { maxHealthLeaseSeconds: leaseCap } : {}) };
   }
   const remaining = Math.floor(healthValidUntilSec - nowSec);
   const iso = new Date(healthValidUntilSec * 1000).toISOString();
   if (remaining <= 0) {
-    return { checked: true, status: 'expired', alert: true, remainingSeconds: 0, healthValidUntil: iso };
+    return { checked: true, status: 'expired', alert: true, remainingSeconds: 0, healthValidUntil: iso, ...(leaseCap ? { maxHealthLeaseSeconds: leaseCap } : {}) };
   }
-  if (remaining <= ETH_REWARDS_HEALTH_CRIT_SECONDS) {
-    return { checked: true, status: 'crit_24h', alert: true, remainingSeconds: remaining, healthValidUntil: iso };
+  // Scale thresholds proportionally for shorter lease policies (e.g. 1h–72h); preserve 48h/24h for >=72h leases.
+  const useScaled = leaseCap != null && leaseCap < 72 * 3600;
+  const critSec = useScaled ? Math.max(1, Math.min(ETH_REWARDS_HEALTH_CRIT_SECONDS, Math.floor(leaseCap * 0.15))) : ETH_REWARDS_HEALTH_CRIT_SECONDS;
+  const warnSec = useScaled ? Math.max(critSec + 1, Math.min(ETH_REWARDS_HEALTH_WARN_SECONDS, Math.floor(leaseCap * 0.33))) : ETH_REWARDS_HEALTH_WARN_SECONDS;
+  if (remaining <= critSec) {
+    return { checked: true, status: 'crit_24h', alert: true, remainingSeconds: remaining, healthValidUntil: iso, ...(leaseCap ? { maxHealthLeaseSeconds: leaseCap } : {}) };
   }
-  if (remaining <= ETH_REWARDS_HEALTH_WARN_SECONDS) {
-    return { checked: true, status: 'warn_48h', alert: true, remainingSeconds: remaining, healthValidUntil: iso };
+  if (remaining <= warnSec) {
+    return { checked: true, status: 'warn_48h', alert: true, remainingSeconds: remaining, healthValidUntil: iso, ...(leaseCap ? { maxHealthLeaseSeconds: leaseCap } : {}) };
   }
-  return { checked: true, status: 'ok', alert: false, remainingSeconds: remaining, healthValidUntil: iso };
+  return { checked: true, status: 'ok', alert: false, remainingSeconds: remaining, healthValidUntil: iso, ...(leaseCap ? { maxHealthLeaseSeconds: leaseCap } : {}) };
 }
 
 export async function checkEthRewardsHealthLease(
@@ -43,17 +82,23 @@ export async function checkEthRewardsHealthLease(
   nowSec = Math.floor(Date.now() / 1000),
 ): Promise<HealthLeaseWatchResult> {
   const entry = Object.values(manifest?.contracts || {}).find((c) => c?.artifact === 'OmertaEthRewardsV2' && c?.address);
-  const pub = clients?.publicClient as { readContract?: (args: { address: string; abi: typeof HEALTH_LEASE_ABI; functionName: 'healthValidUntil' }) => Promise<unknown> } | undefined;
+  const pub = clients?.publicClient as { readContract?: (args: { address: string; abi: typeof HEALTH_LEASE_ABI; functionName: 'healthValidUntil' | 'policy' }) => Promise<unknown> } | undefined;
   if (!entry?.address || typeof pub?.readContract !== 'function') {
     return { checked: false, status: 'unconfigured', alert: false, remainingSeconds: null, healthValidUntil: null };
   }
   try {
-    const raw = await pub.readContract({
-      address: entry.address,
-      abi: HEALTH_LEASE_ABI,
-      functionName: 'healthValidUntil',
-    });
-    return evaluateHealthLease(Number(raw), nowSec);
+    const [raw, policyRaw] = await Promise.all([
+      pub.readContract({ address: entry.address, abi: HEALTH_LEASE_ABI, functionName: 'healthValidUntil' }),
+      pub.readContract({ address: entry.address, abi: HEALTH_LEASE_ABI, functionName: 'policy' }).catch(() => null),
+    ]);
+    const policyObj = policyRaw as Record<string, unknown> | unknown[] | null;
+    const maxLeaseRaw = policyObj
+      ? (Array.isArray(policyObj) ? policyObj[8] : (policyObj as Record<string, unknown>).maxHealthLease)
+      : null;
+    const maxLeaseSec = maxLeaseRaw != null && Number.isFinite(Number(maxLeaseRaw)) && Number(maxLeaseRaw) > 0
+      ? Number(maxLeaseRaw)
+      : null;
+    return evaluateHealthLease(Number(raw), nowSec, maxLeaseSec);
   } catch {
     return { checked: false, status: 'read_error', alert: false, remainingSeconds: null, healthValidUntil: null };
   }
@@ -87,18 +132,30 @@ export function ethRewardsWorkerConfig({readFile=fs.readFileSync}: DomainValue={
 }
 
 export function ethRewardsWorkerCredentials(){
-  return{rpcUrl:process.env.MARKET_V2_RPC_URL,privateKey:process.env.MARKET_V2_KEEPER_KEY};
+  return{rpcUrl:process.env.MARKET_V2_RPC_URL,privateKey:process.env.ETH_REWARDS_KEEPER_KEY||process.env.MARKET_V2_KEEPER_KEY};
 }
 
 export function createEthRewardsWorker(pool: DbPool,{enabled=ethRewardsAutomationEnabled,config=ethRewardsWorkerConfig,
   peerConfig=marketV2WorkerConfig,credentials=ethRewardsWorkerCredentials,makeClients=makeMarketV2Clients,run=runMarketV2,
-  postgres=()=>true,schedule=setInterval,cancel=clearInterval,
-  report=(summary: DomainValue)=>console[summary.alert?'error':'log']('native ETH upkeep',summary)}: DomainValue={}){
+  postgres=()=>true,schedule=setInterval,cancel=clearInterval,report}: DomainValue={}){
+  const emitReport=report??((summary: DomainValue)=>{
+    console[summary.alert?'error':'log']('native ETH upkeep',summary);
+    if(summary?.alert){
+      void alertDrift(pool,[{
+        name:`eth_rewards_keeper:${String(summary.state||'blocked')}`,
+        reason:String(summary.reason||'alert'),
+        note:JSON.stringify(summary),
+      }],'eth-rewards').catch(()=>{});
+      reportUnhandledError(new Error(`eth_rewards_keeper:${String(summary.state)}:${String(summary.reason||'alert')}`),{
+        service:'omerta-worker',surface:'eth-rewards-worker',job:String(summary.state||'blocked'),
+      });
+    }
+  });
   let inFlight=false,activeTick: Promise<unknown> | null=null,timer: DomainValue=null,lastNotice: DomainValue=null,stopped=false;
   const publish=(value: DomainValue)=>{
     const summary={state:publicStates.has(value?.state)?value.state:'blocked',reason:value?.reason?safeCode(value.reason):null,alert:Boolean(value?.alert)};
     const notice=JSON.stringify(summary);
-    if(notice!==lastNotice){lastNotice=notice;try{report(summary);}catch{/* Logging cannot strand the scheduler. */}}
+    if(notice!==lastNotice){lastNotice=notice;try{emitReport(summary);}catch{/* Logging cannot strand the scheduler. */}}
     return summary;
   };
   const sharedPeerTargets=(manifest: {chainId?: number; keeper?: string})=>{
@@ -124,7 +181,7 @@ export function createEthRewardsWorker(pool: DbPool,{enabled=ethRewardsAutomatio
         const lease = await checkEthRewardsHealthLease(current.manifest, clients);
         if (lease.checked && lease.alert) {
           try {
-            report({
+            emitReport({
               state: 'health_lease',
               reason: lease.status,
               remainingSeconds: lease.remainingSeconds,
@@ -135,7 +192,8 @@ export function createEthRewardsWorker(pool: DbPool,{enabled=ethRewardsAutomatio
         }
         const peerTargets=sharedPeerTargets(current.manifest);
         const runOpts=peerTargets?{dryRun:false,extraAllowedTargets:peerTargets}:{dryRun:false};
-        return publish(await run(pool,current.manifest,clients,runOpts));
+        const mutexKey=`${current.manifest.chainId}:${String(current.manifest.keeper||'').toLowerCase()}`;
+        return publish(await withKeeperAddressMutex(mutexKey,()=>run(pool,current.manifest,clients,runOpts)));
       }catch(error: DomainValue){return publish({state:'blocked',reason:safeCode(error?.keeperCode),alert:true});}
       finally{inFlight=false;activeTick=null;}
     })();

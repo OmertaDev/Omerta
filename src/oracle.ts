@@ -1,4 +1,46 @@
 import type { Queryable } from './types.ts';
+import { createPublicClient, getAddress, http, isAddress } from 'viem';
+
+const MARKET_STATE_SNAPSHOT_ABI = [
+  {
+    inputs: [],
+    name: 'snapshot',
+    outputs: [
+      {
+        name: 'reading',
+        type: 'tuple',
+        components: [
+          { name: 'epoch', type: 'uint64' },
+          { name: 'observedAt', type: 'uint64' },
+          { name: 'meanTick', type: 'int24' },
+          { name: 'volatilityTicks', type: 'uint24' },
+          { name: 'minLiquidity', type: 'uint128' },
+          { name: 'omrPerEth', type: 'uint256' },
+          { name: 'stressBps', type: 'uint16' },
+          { name: 'sellImbalanceBps', type: 'uint16' },
+          { name: 'valid', type: 'bool' },
+        ],
+      },
+    ],
+    stateMutability: 'view',
+    type: 'function',
+  },
+] as const;
+
+export interface MarketV2OracleSnapshot {
+  epoch: number;
+  observedAt: string | null;
+  observedAtSec: number;
+  meanTick: number;
+  volatilityTicks: number;
+  minLiquidity: string;
+  omrPerEthWei: string | null;
+  omrPerEth: number | null;
+  stressBps: number;
+  sellImbalanceBps: number;
+  valid: boolean;
+  source: 'market_state_v2';
+}
 
 export interface TwapOracleInput {
   omrPerEth: number;
@@ -150,5 +192,47 @@ export async function readPrimaryOracle(
     omrPerEth, twap24h: null, twap7d: null, source: 'vig_buyback',
     stale: false, fallback: true, reason: null, ageMs,
     observedAt: obsDate ? obsDate.toISOString() : null,
+  };
+}
+
+export async function readMarketV2OracleSnapshot(
+  rpcUrl: string,
+  marketStateAddress: string,
+  opts: { blockNumber?: bigint; publicClient?: { readContract: (args: { address: `0x${string}`; abi: readonly unknown[]; functionName: string; blockNumber?: bigint }) => Promise<unknown> } } = {},
+): Promise<MarketV2OracleSnapshot | null> {
+  if (!rpcUrl || !isAddress(marketStateAddress)) return null;
+  const client = opts.publicClient ?? createPublicClient({ transport: http(rpcUrl, { timeout: 5000, retryCount: 0 }), cacheTime: 0 });
+  const raw = await client.readContract({
+    address: getAddress(marketStateAddress),
+    abi: MARKET_STATE_SNAPSHOT_ABI,
+    functionName: 'snapshot',
+    ...(opts.blockNumber !== undefined ? { blockNumber: opts.blockNumber } : {}),
+  }) as Record<string, unknown>;
+  if (!raw || typeof raw !== 'object') return null;
+  const arr = Array.isArray(raw) ? raw : null;
+  const epoch = Number(raw.epoch ?? arr?.[0] ?? 0);
+  const observedAtSec = Number(raw.observedAt ?? arr?.[1] ?? 0);
+  const meanTick = Number(raw.meanTick ?? arr?.[2] ?? 0);
+  const volatilityTicks = Number(raw.volatilityTicks ?? arr?.[3] ?? 0);
+  const minLiquidity = String(raw.minLiquidity ?? arr?.[4] ?? 0n);
+  const omrPerEthRaw = BigInt(String(raw.omrPerEth ?? arr?.[5] ?? 0n));
+  const stressBps = Number(raw.stressBps ?? arr?.[6] ?? 0);
+  const sellImbalanceBps = Number(raw.sellImbalanceBps ?? arr?.[7] ?? 0);
+  const valid = Boolean(raw.valid ?? arr?.[8] ?? false);
+  const omrPerEthWei = omrPerEthRaw > 0n ? omrPerEthRaw.toString() : null;
+  const omrPerEth = omrPerEthRaw > 0n ? Number(omrPerEthRaw) / 1e18 : null;
+  return {
+    epoch,
+    observedAt: observedAtSec > 0 ? new Date(observedAtSec * 1000).toISOString() : null,
+    observedAtSec,
+    meanTick,
+    volatilityTicks,
+    minLiquidity,
+    omrPerEthWei,
+    omrPerEth: omrPerEth != null && Number.isFinite(omrPerEth) && omrPerEth > 0 ? omrPerEth : null,
+    stressBps,
+    sellImbalanceBps,
+    valid,
+    source: 'market_state_v2',
   };
 }
