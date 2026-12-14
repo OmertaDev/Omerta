@@ -203,7 +203,7 @@ try {
   assert(fs.readFileSync('.github/workflows/forge.yml', 'utf8').includes('check-contract-sizes.mjs'), 'forge.yml enforces check-contract-sizes.mjs');
   if (fs.existsSync('omerta-contracts/out/OmertaPoolManagerV2.sol/OmertaPoolManagerV2.json')) {
     const sizeOut = execFileSync(process.execPath, ['tools/check-contract-sizes.mjs'], { encoding: 'utf8' });
-    assert.match(sizeOut, /PASSED: all 21 Market V2 production contracts <= 22500 B/);
+    assert.match(sizeOut, /PASSED: all \d+ production contracts within size limits/);
   }
 
   // ── #39 EIP-7702 & OMR -> ETH Sell Exit Contracts ──

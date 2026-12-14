@@ -1,0 +1,717 @@
+// Self-routed ETH <-> OMR swap quote and unsigned transaction builder for OmertaSwapRouterV2.
+// Read-only against verified Market V2 manifests and pinned chain snapshots; never holds a signing key.
+import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  createPublicClient,
+  encodeAbiParameters,
+  encodeFunctionData,
+  getAddress,
+  http,
+  isAddress,
+  keccak256,
+  parseAbi,
+  parseUnits,
+} from 'viem';
+import { GameError } from './game.ts';
+
+const CHAIN_ID = 4663;
+const HASH_RE = /^0x[0-9a-f]{64}$/i;
+const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
+const ZERO_HASH = '0x' + '0'.repeat(64);
+const MIN_SQRT_PRICE_LIMIT = 4295128740n; // TickMath.MIN_SQRT_PRICE + 1
+const MAX_SQRT_PRICE_LIMIT = 1461446703485210103287273052203988822378723970341n; // TickMath.MAX_SQRT_PRICE - 1
+const Q96 = 1n << 96n;
+const Q192 = 1n << 192n;
+const POOLS_SLOT = 6n; // Uniswap v4 StateLibrary.POOLS_SLOT
+const LIQUIDITY_OFFSET = 3n; // Uniswap v4 StateLibrary.LIQUIDITY_OFFSET
+const DEFAULT_SLIPPAGE_BPS = 100;
+const MIN_SLIPPAGE_BPS = 10;
+const MAX_SLIPPAGE_BPS = 1000;
+const DEFAULT_DEADLINE_SECONDS = 300;
+const BASE_PLUS_REWARDS_BPS = 400n;
+const MAX_SELL_SURGE_BPS = 50n;
+
+const TOKEN_ABI = parseAbi([
+  'function balanceOf(address) view returns (uint256)',
+  'function allowance(address,address) view returns (uint256)',
+  'function decimals() view returns (uint8)',
+  'function isRecipient(address) view returns (bool)',
+  'function isOperator(address) view returns (bool)',
+  'function policySealed() view returns (bool)',
+  'function settlementManager() view returns (address)',
+  'function registerWallet(address)',
+  'function approve(address,uint256) returns (bool)',
+]);
+
+const HOOK_ABI = parseAbi([
+  'function poolKey() view returns ((address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks))',
+  'function initialized() view returns (bool)',
+  'function sellPressureTicks() view returns (uint24)',
+  'function surgeFullTicks() view returns (uint24)',
+]);
+
+const MANAGER_ABI = parseAbi([
+  'function extsload(bytes32 slot) view returns (bytes32)',
+  'function TRADE_FEE_BPS() view returns (uint16)',
+]);
+
+const SWAP_ROUTER_ABI = [
+  {
+    type: 'function',
+    name: 'swap',
+    stateMutability: 'payable',
+    inputs: [
+      {
+        name: 'key',
+        type: 'tuple',
+        components: [
+          { name: 'currency0', type: 'address' },
+          { name: 'currency1', type: 'address' },
+          { name: 'fee', type: 'uint24' },
+          { name: 'tickSpacing', type: 'int24' },
+          { name: 'hooks', type: 'address' },
+        ],
+      },
+      {
+        name: 'params',
+        type: 'tuple',
+        components: [
+          { name: 'zeroForOne', type: 'bool' },
+          { name: 'amountSpecified', type: 'int256' },
+          { name: 'sqrtPriceLimitX96', type: 'uint160' },
+        ],
+      },
+      { name: 'minOut', type: 'uint256' },
+      { name: 'maxInput', type: 'uint256' },
+      { name: 'deadline', type: 'uint64' },
+    ],
+    outputs: [{ name: 'delta', type: 'int256' }],
+  },
+] as const;
+
+export interface SwapContractEntry {
+  address: `0x${string}`;
+  artifact: string;
+  runtimeHash: `0x${string}`;
+}
+
+export interface ResolvedSwapConfig {
+  chainId: number;
+  rpcUrl: string;
+  confirmations: number;
+  maxSnapshotAgeSeconds: number;
+  omr: SwapContractEntry;
+  poolManager: SwapContractEntry;
+  hook: SwapContractEntry;
+  router: SwapContractEntry;
+}
+
+export interface SwapPoolKey {
+  currency0: `0x${string}`;
+  currency1: `0x${string}`;
+  fee: number;
+  tickSpacing: number;
+  hooks: `0x${string}`;
+}
+
+export interface SwapPublicClient {
+  getChainId: () => Promise<number | bigint>;
+  getBlock: (args: { blockTag?: 'latest'; blockNumber?: bigint }) => Promise<{ number: bigint | null; hash: string | null; timestamp: bigint }>;
+  getCode: (args: { address: `0x${string}`; blockNumber?: bigint }) => Promise<string | undefined>;
+  getBalance: (args: { address: `0x${string}`; blockNumber?: bigint }) => Promise<bigint>;
+  readContract: (args: {
+    address: `0x${string}`;
+    abi: readonly unknown[];
+    functionName: string;
+    args?: readonly unknown[];
+    blockNumber?: bigint;
+  }) => Promise<unknown>;
+  simulateContract: (args: {
+    address: `0x${string}`;
+    abi: readonly unknown[];
+    functionName: string;
+    args?: readonly unknown[];
+    account?: `0x${string}`;
+    value?: bigint;
+    blockNumber?: bigint;
+  }) => Promise<unknown>;
+}
+
+export interface SwapDeps {
+  env?: NodeJS.ProcessEnv;
+  readFile?: (filePath: string) => Buffer;
+  publicClient?: SwapPublicClient;
+  nowSec?: () => number;
+}
+
+interface RawManifest {
+  chainId?: number;
+  gas?: { maxSnapshotAgeSeconds?: number };
+  contracts?: Record<string, { address?: string; artifact?: string; runtimeHash?: string }>;
+}
+
+const lower = (v: unknown) => String(v || '').toLowerCase();
+const isEip7702Code = (code: string | undefined) => /^0xef0100[0-9a-f]{40}$/i.test(String(code || ''));
+const isCleanEoaCode = (code: string | undefined) => !code || code === '0x';
+
+function fail(code: string, message: string): never {
+  throw new GameError(code, message);
+}
+
+function readVerifiedManifest(
+  manifestPath: string | undefined,
+  expectedSha: string | undefined,
+  readFile: (p: string) => Buffer,
+): RawManifest | null {
+  if (!manifestPath || !manifestPath.trim()) return null;
+  if (!expectedSha || !/^[0-9a-f]{64}$/i.test(expectedSha.trim())) return null;
+  let bytes: Buffer;
+  try {
+    bytes = readFile(manifestPath.trim());
+  } catch {
+    return null;
+  }
+  const actual = createHash('sha256').update(bytes).digest('hex');
+  if (actual !== expectedSha.trim().toLowerCase()) return null;
+  try {
+    const parsed = JSON.parse(bytes.toString('utf8')) as RawManifest;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveSwapConfig(deps: Pick<SwapDeps, 'env' | 'readFile'> = {}): ResolvedSwapConfig | null {
+  const env = deps.env ?? process.env;
+  const readFile = deps.readFile ?? fs.readFileSync;
+  const core = readVerifiedManifest(env.MARKET_V2_MANIFEST_PATH, env.MARKET_V2_MANIFEST_SHA256, readFile);
+  const eth = readVerifiedManifest(env.ETH_REWARDS_MANIFEST_PATH, env.ETH_REWARDS_MANIFEST_SHA256, readFile);
+  const manifests = [core, eth].filter((m): m is RawManifest => m !== null);
+  if (!manifests.length) return null;
+
+  const merged: SwapContractEntry[] = [];
+  let chainId: number | null = null;
+  let maxSnapshotAgeSeconds = 120;
+  for (const m of manifests) {
+    if (Number.isSafeInteger(m.chainId)) {
+      if (chainId != null && chainId !== Number(m.chainId)) return null;
+      chainId = Number(m.chainId);
+    }
+    if (Number.isSafeInteger(m.gas?.maxSnapshotAgeSeconds) && Number(m.gas?.maxSnapshotAgeSeconds) > 0) {
+      maxSnapshotAgeSeconds = Math.min(maxSnapshotAgeSeconds, Number(m.gas!.maxSnapshotAgeSeconds));
+    }
+    for (const entry of Object.values(m.contracts || {})) {
+      if (!entry?.address || !entry?.artifact || !entry?.runtimeHash) continue;
+      if (!isAddress(entry.address) || !HASH_RE.test(entry.runtimeHash) || lower(entry.runtimeHash) === ZERO_HASH) continue;
+      const addr = getAddress(entry.address);
+      const existing = merged.find((x) => x.artifact === entry.artifact);
+      if (existing) {
+        if (lower(existing.address) !== lower(addr) || lower(existing.runtimeHash) !== lower(entry.runtimeHash)) return null;
+      } else {
+        merged.push({ address: addr, artifact: entry.artifact, runtimeHash: lower(entry.runtimeHash) as `0x${string}` });
+      }
+    }
+  }
+  if (chainId !== CHAIN_ID) return null;
+
+  const byArtifact = (artifact: string) => merged.find((c) => c.artifact === artifact) ?? null;
+  let omr = byArtifact('OmertaRestrictedOMRV2');
+  if (!omr && env.OMR_GAME_TOKEN_ADDRESS && env.OMR_GAME_TOKEN_RUNTIME_HASH
+    && isAddress(env.OMR_GAME_TOKEN_ADDRESS) && HASH_RE.test(env.OMR_GAME_TOKEN_RUNTIME_HASH)) {
+    omr = {
+      address: getAddress(env.OMR_GAME_TOKEN_ADDRESS),
+      artifact: 'OmertaRestrictedOMRV2',
+      runtimeHash: lower(env.OMR_GAME_TOKEN_RUNTIME_HASH) as `0x${string}`,
+    };
+  }
+  const poolManager = byArtifact('OmertaPoolManagerV2');
+  const hook = byArtifact('OmertaHookV2');
+  const router = byArtifact('OmertaSwapRouterV2');
+  if (!omr || !poolManager || !hook || !router) return null;
+
+  const rawRpc = (env.MARKET_V2_RPC_URL || env.CHAIN_RPC_URL || '').trim();
+  if (!rawRpc) return null;
+  let parsedRpc: URL;
+  try {
+    parsedRpc = new URL(rawRpc);
+  } catch {
+    return null;
+  }
+  if (parsedRpc.protocol !== 'https:' && !(env.NODE_ENV !== 'production' && parsedRpc.protocol === 'http:'
+    && ['127.0.0.1', 'localhost', '[::1]'].includes(parsedRpc.hostname))) {
+    return null;
+  }
+
+  const rawConf = env.CHAIN_CONFIRMATIONS;
+  const confirmations = Number(rawConf == null || String(rawConf).trim() === '' ? 1 : rawConf);
+  if (!Number.isSafeInteger(confirmations) || confirmations < 0 || confirmations > 100) return null;
+
+  return {
+    chainId,
+    rpcUrl: parsedRpc.href,
+    confirmations,
+    maxSnapshotAgeSeconds,
+    omr,
+    poolManager,
+    hook,
+    router,
+  };
+}
+
+export function poolIdOf(key: SwapPoolKey): `0x${string}` {
+  return keccak256(encodeAbiParameters(
+    [
+      { type: 'address' },
+      { type: 'address' },
+      { type: 'uint24' },
+      { type: 'int24' },
+      { type: 'address' },
+    ],
+    [key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks],
+  ));
+}
+
+export function decodeSlot0(word: string): { sqrtPriceX96: bigint; tick: number } {
+  const value = BigInt(word);
+  const sqrtPriceX96 = value & ((1n << 160n) - 1n);
+  const rawTick = Number((value >> 160n) & 0xffffffn);
+  const tick = rawTick >= 0x800000 ? rawTick - 0x1000000 : rawTick;
+  return { sqrtPriceX96, tick };
+}
+
+function parseAmountWei(raw: unknown, label: string): bigint {
+  const text = String(raw ?? '').trim();
+  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,18})?$/.test(text) || text.length > 98) {
+    fail('swap_input', `Enter a positive ${label} amount with at most 18 decimals.`);
+  }
+  const wei = parseUnits(text, 18);
+  if (wei <= 0n || wei >= (1n << 127n)) {
+    fail('swap_input', `${label} amount must be positive and within pool bounds.`);
+  }
+  return wei;
+}
+
+function parseSlippageBps(raw: unknown): number {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return DEFAULT_SLIPPAGE_BPS;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < MIN_SLIPPAGE_BPS || n > MAX_SLIPPAGE_BPS) {
+    fail('swap_input', `Slippage must be an integer between ${MIN_SLIPPAGE_BPS} and ${MAX_SLIPPAGE_BPS} bps.`);
+  }
+  return n;
+}
+
+/**
+ * Constant-liquidity v4 single-range swap estimate (conservative lower bound on output).
+ * Exact-input ETH -> OMR (zeroForOne=true):
+ *   dx_net = dx * (1e6 - lpFeePpm) / 1e6
+ *   nextSqrt = floor(L * Q96 * sqrtP / (L * Q96 + dx_net * sqrtP))
+ *   rawOut1  = floor(L * (sqrtP - nextSqrt) / Q96)
+ *   netOut1  = rawOut1 - floor(rawOut1 * protocolFeeBps / 10000)
+ * Exact-input OMR -> ETH (zeroForOne=false):
+ *   dy_net = dy * (1e6 - lpFeePpm) / 1e6
+ *   nextSqrt = sqrtP + floor(dy_net * Q96 / L)
+ *   rawOut0  = floor(L * Q96 * (nextSqrt - sqrtP) / (sqrtP * nextSqrt))
+ *   netOut0  = rawOut0 - floor(rawOut0 * (protocolFeeBps + surgeBps) / 10000)
+ */
+export function estimateExactInputSwap(params: {
+  side: 'buy' | 'sell';
+  amountInWei: bigint;
+  sqrtPriceX96: bigint;
+  liquidity: bigint;
+  lpFeePpm: number;
+  protocolFeeBps: bigint;
+  surgeBps: bigint;
+  slippageBps: number;
+}) {
+  const { side, amountInWei, sqrtPriceX96, liquidity, lpFeePpm, protocolFeeBps, surgeBps, slippageBps } = params;
+  if (sqrtPriceX96 <= 0n || liquidity <= 0n) {
+    fail('swap_no_liquidity', 'The canonical ETH/OMR pool has no active liquidity.');
+  }
+  const effectiveIn = (amountInWei * BigInt(1_000_000 - lpFeePpm)) / 1_000_000n;
+  if (effectiveIn <= 0n) fail('swap_input', 'Input amount is too small after LP fee.');
+
+  let rawOutWei = 0n;
+  let nextSqrtPriceX96 = sqrtPriceX96;
+  if (side === 'buy') {
+    const lq = liquidity * Q96;
+    const denom = lq + effectiveIn * sqrtPriceX96;
+    nextSqrtPriceX96 = (lq * sqrtPriceX96) / denom;
+    if (nextSqrtPriceX96 < MIN_SQRT_PRICE_LIMIT) nextSqrtPriceX96 = MIN_SQRT_PRICE_LIMIT;
+    rawOutWei = (liquidity * (sqrtPriceX96 - nextSqrtPriceX96)) / Q96;
+  } else {
+    const deltaSqrt = (effectiveIn * Q96) / liquidity;
+    nextSqrtPriceX96 = sqrtPriceX96 + deltaSqrt;
+    if (nextSqrtPriceX96 > MAX_SQRT_PRICE_LIMIT) nextSqrtPriceX96 = MAX_SQRT_PRICE_LIMIT;
+    rawOutWei = (liquidity * Q96 * (nextSqrtPriceX96 - sqrtPriceX96)) / (sqrtPriceX96 * nextSqrtPriceX96);
+  }
+  if (rawOutWei <= 0n) fail('swap_insufficient_output', 'Swap output rounds to zero for this size.');
+
+  const baseAndRewardsFee = (rawOutWei * protocolFeeBps) / 10_000n;
+  const surgeFee = side === 'sell' ? (rawOutWei * surgeBps) / 10_000n : 0n;
+  const totalFeeWei = baseAndRewardsFee + surgeFee;
+  const expectedOutWei = rawOutWei > totalFeeWei ? rawOutWei - totalFeeWei : 0n;
+  if (expectedOutWei <= 0n) fail('swap_insufficient_output', 'Swap output does not cover protocol fees.');
+
+  const minOutWei = (expectedOutWei * BigInt(10_000 - slippageBps)) / 10_000n;
+  if (minOutWei <= 0n) fail('swap_insufficient_output', 'Minimum output after slippage is zero.');
+
+  const spotOmrPerEthWei = (sqrtPriceX96 * sqrtPriceX96 * 10n ** 18n) / Q192;
+  const execOmrPerEthWei = side === 'buy'
+    ? (expectedOutWei * 10n ** 18n) / amountInWei
+    : (amountInWei * 10n ** 18n) / expectedOutWei;
+  const priceImpactBps = spotOmrPerEthWei > 0n
+    ? Number(((spotOmrPerEthWei > execOmrPerEthWei ? spotOmrPerEthWei - execOmrPerEthWei : execOmrPerEthWei - spotOmrPerEthWei) * 10_000n) / spotOmrPerEthWei)
+    : 0;
+
+  return {
+    rawOutWei,
+    protocolFeeWei: totalFeeWei,
+    expectedOutWei,
+    minOutWei,
+    spotOmrPerEthWei,
+    executionOmrPerEthWei: execOmrPerEthWei,
+    priceImpactBps,
+    protocolFeeBps: Number(protocolFeeBps + (side === 'sell' ? surgeBps : 0n)),
+    lpFeeBps: Math.round(lpFeePpm / 100),
+  };
+}
+
+async function readSwapSnapshot(cfg: ResolvedSwapConfig, walletAddress: `0x${string}` | null, deps: SwapDeps) {
+  const pub: SwapPublicClient = deps.publicClient ?? (createPublicClient({
+    transport: http(cfg.rpcUrl, { retryCount: 0, timeout: 10_000 }),
+    cacheTime: 0,
+  }) as unknown as SwapPublicClient);
+
+  const chainId = Number(await pub.getChainId());
+  if (chainId !== cfg.chainId) fail('swap_unavailable', 'RPC chain ID does not match Robinhood Chain (4663).');
+
+  const head = await pub.getBlock({ blockTag: 'latest' });
+  if (head.number == null || !head.hash) fail('swap_unavailable', 'Could not read chain head.');
+  const targetNum = head.number > BigInt(cfg.confirmations) ? head.number - BigInt(cfg.confirmations) : head.number;
+  const block = targetNum === head.number ? head : await pub.getBlock({ blockNumber: targetNum });
+  if (block.number == null || !HASH_RE.test(block.hash || '')) fail('swap_unavailable', 'Snapshot block unavailable.');
+
+  const now = BigInt(deps.nowSec ? deps.nowSec() : Math.floor(Date.now() / 1000));
+  if (block.timestamp > now + 15n || now - block.timestamp > BigInt(cfg.maxSnapshotAgeSeconds)) {
+    fail('swap_stale', 'Chain snapshot is stale; try again shortly.');
+  }
+
+  for (const pin of [cfg.omr, cfg.poolManager, cfg.hook, cfg.router]) {
+    const code = await pub.getCode({ address: pin.address, blockNumber: block.number });
+    if (!code || code === '0x' || lower(keccak256(code as `0x${string}`)) !== pin.runtimeHash) {
+      fail('swap_unavailable', `Verified runtime check failed for ${pin.artifact}.`);
+    }
+  }
+
+  const [policySealed, settlementManager, routerIsOp, managerIsOp, hookInitialized, rawPoolKey, tradeFeeBpsRaw] = await Promise.all([
+    pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'policySealed', blockNumber: block.number }),
+    pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'settlementManager', blockNumber: block.number }),
+    pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'isOperator', args: [cfg.router.address], blockNumber: block.number }),
+    pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'isOperator', args: [cfg.poolManager.address], blockNumber: block.number }),
+    pub.readContract({ address: cfg.hook.address, abi: HOOK_ABI, functionName: 'initialized', blockNumber: block.number }),
+    pub.readContract({ address: cfg.hook.address, abi: HOOK_ABI, functionName: 'poolKey', blockNumber: block.number }),
+    pub.readContract({ address: cfg.poolManager.address, abi: MANAGER_ABI, functionName: 'TRADE_FEE_BPS', blockNumber: block.number }),
+  ]);
+
+  if (!policySealed || lower(settlementManager) !== lower(cfg.poolManager.address) || !routerIsOp || !managerIsOp || !hookInitialized) {
+    fail('swap_unavailable', 'Market V2 pool is not sealed and initialized for trading yet.');
+  }
+
+  const pkObj = rawPoolKey as Record<string, unknown>;
+  const poolKey: SwapPoolKey = {
+    currency0: getAddress(String(pkObj.currency0 ?? (rawPoolKey as unknown[])[0])),
+    currency1: getAddress(String(pkObj.currency1 ?? (rawPoolKey as unknown[])[1])),
+    fee: Number(pkObj.fee ?? (rawPoolKey as unknown[])[2]),
+    tickSpacing: Number(pkObj.tickSpacing ?? (rawPoolKey as unknown[])[3]),
+    hooks: getAddress(String(pkObj.hooks ?? (rawPoolKey as unknown[])[4])),
+  };
+  if (lower(poolKey.currency0) !== ZERO_ADDR || lower(poolKey.currency1) !== lower(cfg.omr.address)
+    || lower(poolKey.hooks) !== lower(cfg.hook.address)) {
+    fail('swap_unavailable', 'Canonical pool key mismatch.');
+  }
+
+  const poolId = poolIdOf(poolKey);
+  const stateSlot = keccak256(encodeAbiParameters([{ type: 'bytes32' }, { type: 'uint256' }], [poolId, POOLS_SLOT]));
+  const liquiditySlot = ('0x' + (BigInt(stateSlot) + LIQUIDITY_OFFSET).toString(16).padStart(64, '0')) as `0x${string}`;
+
+  const [slot0Word, liqWord, pressureTicksRaw, surgeFullTicksRaw] = await Promise.all([
+    pub.readContract({ address: cfg.poolManager.address, abi: MANAGER_ABI, functionName: 'extsload', args: [stateSlot], blockNumber: block.number }),
+    pub.readContract({ address: cfg.poolManager.address, abi: MANAGER_ABI, functionName: 'extsload', args: [liquiditySlot], blockNumber: block.number }),
+    pub.readContract({ address: cfg.hook.address, abi: HOOK_ABI, functionName: 'sellPressureTicks', blockNumber: block.number }).catch(() => 0),
+    pub.readContract({ address: cfg.hook.address, abi: HOOK_ABI, functionName: 'surgeFullTicks', blockNumber: block.number }).catch(() => 100),
+  ]);
+
+  const { sqrtPriceX96, tick } = decodeSlot0(String(slot0Word));
+  const liquidity = BigInt(String(liqWord)) & ((1n << 128n) - 1n);
+  const tradeFeeBps = BigInt(Number(tradeFeeBpsRaw || BASE_PLUS_REWARDS_BPS));
+  const pressureTicks = BigInt(Math.max(0, Number(pressureTicksRaw || 0)));
+  const surgeFullTicks = BigInt(Math.max(1, Number(surgeFullTicksRaw || 100)));
+  const currentSurgeBps = pressureTicks >= surgeFullTicks
+    ? MAX_SELL_SURGE_BPS
+    : (pressureTicks * MAX_SELL_SURGE_BPS) / surgeFullTicks;
+
+  let wallet: {
+    address: `0x${string}`;
+    ethBalanceWei: bigint;
+    omrBalanceWei: bigint;
+    omrAllowanceWei: bigint;
+    isRecipient: boolean;
+    isCleanEoa: boolean;
+    isEip7702: boolean;
+  } | null = null;
+
+  if (walletAddress) {
+    const [ethBalanceWei, omrBalanceWei, omrAllowanceWei, isRecipient, userCode] = await Promise.all([
+      pub.getBalance({ address: walletAddress, blockNumber: block.number }),
+      pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'balanceOf', args: [walletAddress], blockNumber: block.number }),
+      pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'allowance', args: [walletAddress, cfg.router.address], blockNumber: block.number }),
+      pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'isRecipient', args: [walletAddress], blockNumber: block.number }),
+      pub.getCode({ address: walletAddress, blockNumber: block.number }),
+    ]);
+    wallet = {
+      address: walletAddress,
+      ethBalanceWei: BigInt(ethBalanceWei),
+      omrBalanceWei: BigInt(omrBalanceWei as bigint),
+      omrAllowanceWei: BigInt(omrAllowanceWei as bigint),
+      isRecipient: Boolean(isRecipient),
+      isCleanEoa: isCleanEoaCode(userCode),
+      isEip7702: isEip7702Code(userCode),
+    };
+  }
+
+  return {
+    pub,
+    block: { number: block.number, hash: block.hash!, timestamp: block.timestamp },
+    poolKey,
+    poolId,
+    sqrtPriceX96,
+    tick,
+    liquidity,
+    tradeFeeBps,
+    currentSurgeBps,
+    wallet,
+  };
+}
+
+export async function quoteSwap(
+  query: { side?: string; amount?: string; slippageBps?: string | number; wallet?: string },
+  deps: SwapDeps = {},
+) {
+  const cfg = resolveSwapConfig(deps);
+  if (!cfg) {
+    return {
+      available: false,
+      reason: 'Market V2 swap router is dormant in this deployment.',
+    };
+  }
+  const side = query.side === 'sell' ? 'sell' : query.side === 'buy' ? 'buy' : null;
+  if (!side) fail('swap_input', 'Specify side="buy" (ETH -> OMR) or side="sell" (OMR -> ETH).');
+  const amountInWei = parseAmountWei(query.amount, side === 'buy' ? 'ETH' : 'OMR');
+  const slippageBps = parseSlippageBps(query.slippageBps);
+  const walletAddr = query.wallet && String(query.wallet).trim()
+    ? (isAddress(String(query.wallet).trim()) ? getAddress(String(query.wallet).trim()) : fail('swap_input', 'Invalid wallet address.'))
+    : null;
+
+  const snap = await readSwapSnapshot(cfg, walletAddr, deps);
+  const estimate = estimateExactInputSwap({
+    side,
+    amountInWei,
+    sqrtPriceX96: snap.sqrtPriceX96,
+    liquidity: snap.liquidity,
+    lpFeePpm: snap.poolKey.fee,
+    protocolFeeBps: snap.tradeFeeBps,
+    surgeBps: side === 'sell' ? (snap.currentSurgeBps > 0n ? snap.currentSurgeBps : MAX_SELL_SURGE_BPS) : 0n,
+    slippageBps,
+  });
+
+  const buyBlockedReason = side === 'buy' && snap.wallet
+    ? (snap.wallet.isEip7702
+      ? 'EIP-7702 delegated wallets cannot buy OMR through the restricted router (sell exits remain unconditionally open).'
+      : !snap.wallet.isRecipient && !snap.wallet.isCleanEoa
+        ? 'Unregistered smart-contract wallets cannot receive OMR.'
+        : null)
+    : null;
+
+  return {
+    available: true,
+    chainId: cfg.chainId,
+    router: cfg.router.address,
+    omr: cfg.omr.address,
+    poolId: snap.poolId,
+    side,
+    inputAsset: side === 'buy' ? 'ETH' : 'OMR',
+    outputAsset: side === 'buy' ? 'OMR' : 'ETH',
+    amountInWei: amountInWei.toString(),
+    rawOutWei: estimate.rawOutWei.toString(),
+    protocolFeeWei: estimate.protocolFeeWei.toString(),
+    expectedOutWei: estimate.expectedOutWei.toString(),
+    minOutWei: estimate.minOutWei.toString(),
+    slippageBps,
+    lpFeeBps: estimate.lpFeeBps,
+    protocolFeeBps: estimate.protocolFeeBps,
+    priceImpactBps: estimate.priceImpactBps,
+    spotOmrPerEthWei: estimate.spotOmrPerEthWei.toString(),
+    executionOmrPerEthWei: estimate.executionOmrPerEthWei.toString(),
+    tick: snap.tick,
+    liquidity: snap.liquidity.toString(),
+    blockNumber: snap.block.number.toString(),
+    blockHash: snap.block.hash,
+    observedAt: new Date(Number(snap.block.timestamp) * 1000).toISOString(),
+    eip7702ExitSafe: true,
+    wallet: snap.wallet ? {
+      address: snap.wallet.address,
+      ethBalanceWei: snap.wallet.ethBalanceWei.toString(),
+      omrBalanceWei: snap.wallet.omrBalanceWei.toString(),
+      omrAllowanceWei: snap.wallet.omrAllowanceWei.toString(),
+      isRecipient: snap.wallet.isRecipient,
+      isCleanEoa: snap.wallet.isCleanEoa,
+      isEip7702: snap.wallet.isEip7702,
+      needsApproval: side === 'sell' && snap.wallet.omrAllowanceWei < amountInWei,
+      autoRegistersOnBuy: side === 'buy' && !snap.wallet.isRecipient && snap.wallet.isCleanEoa,
+      buyBlockedReason,
+    } : null,
+  };
+}
+
+export async function prepareSwapTransaction(
+  body: { action?: string; side?: string; amount?: string; slippageBps?: string | number; wallet?: string; deadlineSeconds?: number },
+  deps: SwapDeps = {},
+) {
+  const cfg = resolveSwapConfig(deps);
+  if (!cfg) fail('swap_unavailable', 'Market V2 swap router is dormant in this deployment.');
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    fail('swap_input', 'Invalid swap request body.');
+  }
+  const action = String(body.action || 'swap');
+  if (!['swap', 'approve', 'register'].includes(action)) {
+    fail('swap_input', 'Supported swap actions are register, approve, and swap.');
+  }
+  const rawWallet = String(body.wallet || '').trim();
+  if (!isAddress(rawWallet)) fail('swap_wallet', 'Connect a valid EVM wallet address first.');
+  const walletAddr = getAddress(rawWallet);
+
+  const snap = await readSwapSnapshot(cfg, walletAddr, deps);
+  const w = snap.wallet!;
+  const deadlineSecs = body.deadlineSeconds == null ? DEFAULT_DEADLINE_SECONDS : Number(body.deadlineSeconds);
+  if (!Number.isInteger(deadlineSecs) || deadlineSecs < 30 || deadlineSecs > 1800) {
+    fail('swap_input', 'Deadline must be between 30 and 1800 seconds.');
+  }
+  const deadline = snap.block.timestamp + BigInt(deadlineSecs);
+
+  let to: `0x${string}` = cfg.router.address;
+  let valueWei = 0n;
+  let data: `0x${string}`;
+  let functionName: string;
+  let summary: string;
+  let quoteSummary: Record<string, unknown> | null = null;
+
+  if (action === 'register') {
+    if (w.isRecipient) fail('swap_wallet', 'Wallet is already registered for OMR.');
+    if (!w.isCleanEoa) fail('swap_wallet', 'Only undelegated EOAs can self-register for OMR.');
+    to = cfg.omr.address;
+    functionName = 'registerWallet';
+    data = encodeFunctionData({ abi: TOKEN_ABI, functionName: 'registerWallet', args: [walletAddr] });
+    summary = 'Register wallet with OmertaRestrictedOMRV2';
+    await snap.pub.simulateContract({
+      address: to, abi: TOKEN_ABI, functionName: 'registerWallet', args: [walletAddr],
+      account: walletAddr, blockNumber: snap.block.number,
+    });
+  } else if (action === 'approve') {
+    const amountInWei = parseAmountWei(body.amount, 'OMR');
+    if (amountInWei > w.omrBalanceWei) fail('swap_balance', 'Wallet OMR balance is lower than the requested approval amount.');
+    to = cfg.omr.address;
+    functionName = 'approve';
+    data = encodeFunctionData({ abi: TOKEN_ABI, functionName: 'approve', args: [cfg.router.address, amountInWei] });
+    summary = `Approve ${body.amount} OMR for OmertaSwapRouterV2`;
+    await snap.pub.simulateContract({
+      address: to, abi: TOKEN_ABI, functionName: 'approve', args: [cfg.router.address, amountInWei],
+      account: walletAddr, blockNumber: snap.block.number,
+    });
+  } else {
+    const side = body.side === 'sell' ? 'sell' : body.side === 'buy' ? 'buy' : null;
+    if (!side) fail('swap_input', 'Specify side="buy" or side="sell".');
+    const amountInWei = parseAmountWei(body.amount, side === 'buy' ? 'ETH' : 'OMR');
+    const slippageBps = parseSlippageBps(body.slippageBps);
+
+    if (side === 'buy') {
+      if (w.isEip7702) fail('swap_wallet', 'EIP-7702 delegated wallets cannot buy OMR through the restricted router.');
+      if (!w.isRecipient && !w.isCleanEoa) fail('swap_wallet', 'This wallet is not eligible to receive OMR.');
+      if (amountInWei > w.ethBalanceWei) fail('swap_balance', 'Wallet ETH balance is lower than the buy amount.');
+    } else {
+      // Sell exits remain unconditionally open for EIP-7702 and existing holders.
+      if (amountInWei > w.omrBalanceWei) fail('swap_balance', 'Wallet OMR balance is lower than the sell amount.');
+      if (amountInWei > w.omrAllowanceWei) fail('swap_approval', 'Approve OMR for OmertaSwapRouterV2 first, then wait for confirmation.');
+    }
+
+    const estimate = estimateExactInputSwap({
+      side,
+      amountInWei,
+      sqrtPriceX96: snap.sqrtPriceX96,
+      liquidity: snap.liquidity,
+      lpFeePpm: snap.poolKey.fee,
+      protocolFeeBps: snap.tradeFeeBps,
+      surgeBps: side === 'sell' ? (snap.currentSurgeBps > 0n ? snap.currentSurgeBps : MAX_SELL_SURGE_BPS) : 0n,
+      slippageBps,
+    });
+
+    const zeroForOne = side === 'buy';
+    const swapParams = {
+      zeroForOne,
+      amountSpecified: -amountInWei,
+      sqrtPriceLimitX96: zeroForOne ? MIN_SQRT_PRICE_LIMIT : MAX_SQRT_PRICE_LIMIT,
+    };
+    valueWei = zeroForOne ? amountInWei : 0n;
+    functionName = 'swap';
+    data = encodeFunctionData({
+      abi: SWAP_ROUTER_ABI,
+      functionName: 'swap',
+      args: [snap.poolKey, swapParams, estimate.minOutWei, amountInWei, deadline],
+    });
+    summary = zeroForOne
+      ? `Buy OMR with ${body.amount} ETH via OmertaSwapRouterV2`
+      : `Sell ${body.amount} OMR for ETH via OmertaSwapRouterV2`;
+
+    await snap.pub.simulateContract({
+      address: cfg.router.address,
+      abi: SWAP_ROUTER_ABI,
+      functionName: 'swap',
+      args: [snap.poolKey, swapParams, estimate.minOutWei, amountInWei, deadline],
+      account: walletAddr,
+      value: valueWei,
+      blockNumber: snap.block.number,
+    });
+
+    quoteSummary = {
+      side,
+      amountInWei: amountInWei.toString(),
+      expectedOutWei: estimate.expectedOutWei.toString(),
+      minOutWei: estimate.minOutWei.toString(),
+      protocolFeeWei: estimate.protocolFeeWei.toString(),
+      slippageBps,
+      priceImpactBps: estimate.priceImpactBps,
+      deadline: deadline.toString(),
+    };
+  }
+
+  // Re-verify canonical block hash after simulation to prevent preparing across a reorg.
+  const recheck = await snap.pub.getBlock({ blockNumber: snap.block.number });
+  if (lower(recheck.hash) !== lower(snap.block.hash)) {
+    fail('swap_reorg', 'Chain snapshot reorganized during simulation; prepare again.');
+  }
+
+  return {
+    action,
+    chainId: cfg.chainId,
+    from: walletAddr,
+    to,
+    value: '0x' + valueWei.toString(16),
+    data,
+    functionName,
+    summary,
+    snapshotBlockNumber: snap.block.number.toString(),
+    blockHash: snap.block.hash,
+    validUntil: new Date(Number(deadline) * 1000).toISOString(),
+    quote: quoteSummary,
+  };
+}

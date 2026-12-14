@@ -29,15 +29,23 @@ const amount=(value: DomainValue)=>{
     error('eth_staking_input','Enter a positive OMR amount with at most 18 decimal places.');
   const n=parseUnits(value,18);if(n<=0n||n>=(1n<<256n))error('eth_staking_input','Enter a positive OMR amount.');return n;
 };
+function findContractByArtifact(m: DomainValue, artifact: string, fallbackKey: string) {
+  const byFallback = m.contracts?.[fallbackKey];
+  if (byFallback?.artifact === artifact) return byFallback;
+  return Object.values(m.contracts || {}).find((c: DomainValue) => c?.artifact === artifact) ?? null;
+}
 function config(env: DomainValue,readFile=fs.readFileSync){
   if(env.ETH_STAKING_UI_ENABLED!=='on')return null;
-  const filename=env.ETH_REWARDS_MANIFEST_PATH,expected=env.ETH_REWARDS_MANIFEST_SHA256;
+  const hasEthManifest=Boolean(env.ETH_REWARDS_MANIFEST_PATH);
+  const filename=hasEthManifest?env.ETH_REWARDS_MANIFEST_PATH:env.MARKET_V2_MANIFEST_PATH;
+  const expected=hasEthManifest?env.ETH_REWARDS_MANIFEST_SHA256:env.MARKET_V2_MANIFEST_SHA256;
   if(!filename||!/^[a-f0-9]{64}$/i.test(expected||''))unavailable();
   const bytes=readFile(filename),digest=createHash('sha256').update(bytes).digest('hex');
   if(digest!==expected.toLowerCase())unavailable();
   const m=validateMarketV2Manifest(JSON.parse(bytes.toString()));
-  if(m.chainId!==CHAIN_ID||m.contracts.vault?.artifact!=='OmertaEthStakingV2'
-    ||m.contracts.rewards?.artifact!=='OmertaEthRewardsV2')unavailable();
+  const vault=findContractByArtifact(m,'OmertaEthStakingV2','vault');
+  const rewards=findContractByArtifact(m,'OmertaEthRewardsV2','rewards');
+  if(m.chainId!==CHAIN_ID||!vault||!rewards)unavailable();
   const token=address(env.OMR_GAME_TOKEN_ADDRESS),tokenHash=lower(env.OMR_GAME_TOKEN_RUNTIME_HASH);
   if(!HASH.test(tokenHash)||tokenHash===ZERO_HASH)unavailable();
   const endpoint=new URL(env.CHAIN_RPC_URL);
@@ -47,7 +55,7 @@ function config(env: DomainValue,readFile=fs.readFileSync){
   const confirmations=Number(rawConf==null||String(rawConf).trim()===''?5:rawConf);
   if(!Number.isSafeInteger(confirmations)||confirmations<1||confirmations>100)unavailable();
   const fingerprint=JSON.stringify([filename,digest,token,tokenHash,endpoint.href,confirmations,m.governanceSafe]);
-  return {manifest:m,token,tokenHash,endpoint:endpoint.href,confirmations,fingerprint};
+  return {manifest:m,vault,rewards,token,tokenHash,endpoint:endpoint.href,confirmations,fingerprint};
 }
 async function wallet(pool: DbPool,accountId: DomainValue){
   const row=(await pool.query('SELECT wallet_address FROM account_persistent WHERE account_id=$1',[accountId])).rows[0];
@@ -68,7 +76,7 @@ async function snapshot(cfg: DomainValue,account: DomainValue,{publicClient,env,
       ||block.timestamp>now+5n||now-block.timestamp>BigInt(cfg.manifest.gas.maxSnapshotAgeSeconds))unavailable();
   };
   age();
-  const vault=cfg.manifest.contracts.vault,rewards=cfg.manifest.contracts.rewards;
+  const vault=cfg.vault,rewards=cfg.rewards;
   for(const pin of [vault,rewards,{address:cfg.token,runtimeHash:cfg.tokenHash}]){
     const code=await pub.getCode({address:getAddress(pin.address),blockNumber:block.number});
     if(!code||code==='0x'||lower(keccak256(code))!==pin.runtimeHash)unavailable();
@@ -100,7 +108,7 @@ async function snapshot(cfg: DomainValue,account: DomainValue,{publicClient,env,
   const holder=lower(await read(cfg.token,'contractHolderRuntimeHash',[account],tokenAbi));
   const eligible=role===0&&holder===ZERO_HASH&&lower(account)!==lower(cfg.manifest.governanceSafe)
     &&lower(account)!==lower(rewards.address);
-  const userCode=recipient?'0x':await pub.getCode({address:account,blockNumber:block.number});
+  const userCode=await pub.getCode({address:account,blockNumber:block.number});
   const currentEpoch=active?BigInt(await read(vault.address,'currentEpoch')):0n;
   const assertFresh=async()=>{
     age();
@@ -108,9 +116,9 @@ async function snapshot(cfg: DomainValue,account: DomainValue,{publicClient,env,
     if(!latest||latest.fingerprint!==cfg.fingerprint||Number(await pub.getChainId())!==CHAIN_ID
       ||(await pub.getBlock({blockNumber:block.number})).hash!==block.hash)unavailable();
   };
-  const isEoa=!userCode||userCode==='0x'||/^0xef0100[0-9a-f]{40}$/i.test(userCode);
-  return {pub,read,assertFresh,abi,vault,block,active,paused,balance,allowance,recipient,eligible,
-    canRegister:eligible&&!recipient&&isEoa,currentEpoch};
+  const isCleanEoa=!userCode||userCode==='0x';
+  return {pub,read,assertFresh,abi,vault,block,active,paused,balance,allowance,recipient,eligible,isCleanEoa,
+    canRegister:eligible&&!recipient&&isCleanEoa,currentEpoch};
 }
 async function guarded(work: DomainValue){try{return await work();}catch(e: DomainValue){if(e instanceof GameError)throw e;unavailable();}}
 
@@ -140,7 +148,7 @@ export async function ethStakingBoard(pool: DbPool,accountId: DomainValue,query:
     const locked=BigInt(await s.read(s.vault.address,'lockedBalance',[account]));
     await s.assertFresh();if(await wallet(pool,accountId)!==account)unavailable();
     return {available:true,chainId:CHAIN_ID,wallet:account,token:getAddress(cfg.token),vault:getAddress(s.vault.address),
-      active:s.active,paused:s.paused,canStake:s.active&&!s.paused&&s.eligible&&s.recipient,canRegister:s.active&&!s.paused&&s.canRegister,
+      active:s.active,paused:s.paused,canStake:s.active&&!s.paused&&s.eligible&&s.recipient&&s.isCleanEoa,canRegister:s.active&&!s.paused&&s.canRegister,
       eligible:s.eligible,recipient:s.recipient,balanceWei:String(s.balance),allowanceWei:String(s.allowance),stakedWei:String(held),
       lockedWei:String(locked),withdrawableWei:String(held-locked),claimableOnPageWei:String(claimable),
       minimumLockSeconds:String(DURATION),rewardsContinueAfterMaturity:true,currentEpoch:String(s.currentEpoch),positions,epochs,
@@ -179,6 +187,7 @@ export async function prepareEthStakingTransaction(pool: DbPool,accountId: Domai
       }else{
         const n: DomainValue=requestedAmount;
         if(!s.recipient)error('eth_staking_wallet','Register this wallet for OMR first.');
+        if(!s.isCleanEoa)error('eth_staking_wallet','EIP-7702 delegated or contract wallets cannot open new stakes. Mature withdrawals and earned claims remain available.');
         if(n>s.balance)error('eth_staking_balance','The linked wallet does not hold that much OMR.');
         if(body.action==='approve'){target=cfg.token;abi=tokenAbi;functionName='approve';args=[s.vault.address,n];}
         else{if(n>s.allowance)error('eth_staking_approval','Approve this OMR amount first, then wait for confirmation.');functionName='stake';args=[n];}

@@ -515,9 +515,25 @@ export async function makeViemSource({ publicClient }: DomainValue = {}) {
       return payments;
     },
     claimedLogs: async (from: DomainValue, to: DomainValue) => {
-      if (!claimAddr) return [];
-      const logs = await client.getLogs({ address: claimAddr, event: claimedEv, ...range(from, to) });
-      return logs.map((l: DomainValue) => ({ nonce: Number(l.args.nonce) }));
+      const targets: string[] = [];
+      if (claimAddr) targets.push(claimAddr);
+      if (custodyAddr && (!claimAddr || custodyAddr.toLowerCase() !== claimAddr.toLowerCase())) {
+        targets.push(custodyAddr);
+      }
+      if (!targets.length) return [];
+      const seen = new Set<number>();
+      const out: Array<{ nonce: number }> = [];
+      for (const addr of targets) {
+        const logs = await client.getLogs({ address: addr, event: claimedEv, ...range(from, to) });
+        for (const l of logs) {
+          const nonce = Number(l.args.nonce);
+          if (!seen.has(nonce)) {
+            seen.add(nonce);
+            out.push({ nonce });
+          }
+        }
+      }
+      return out;
     },
     omrDepositLogs: async (from: DomainValue, to: DomainValue) => {
       if (!custodyAddr) return [];
