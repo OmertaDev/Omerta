@@ -944,25 +944,42 @@ export async function bumpDaily(client: Queryable, characterId: DomainValue, kin
   counters[kind] = Math.round((Number(counters[kind] || 0) + delta) * 1e6) / 1e6;
   let boardJson: string | null = row?.board ?? null;
   if (!boardJson) {
-    const cRow = (await client.query('SELECT respect, lab, account_id FROM characters WHERE id=$1', [characterId])).rows[0];
-    const gangId = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [characterId])).rows[0]?.gang_id || null;
-    const ctx = {
-      lvl: levelOf(Number(cRow?.respect || 0)),
-      hasLab: Boolean(cRow?.lab),
-      accountId: cRow?.account_id || null,
-      gangId,
-    };
-    boardJson = JSON.stringify(dailyJobsFor(day, ctx).map((j: DomainValue) => j.id));
+    try {
+      const cRow = (await client.query('SELECT respect, lab, account_id FROM characters WHERE id=$1', [characterId])).rows[0];
+      const gangId = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [characterId])).rows[0]?.gang_id || null;
+      const ctx = {
+        lvl: levelOf(Number(cRow?.respect || 0)),
+        hasLab: Boolean(cRow?.lab),
+        accountId: cRow?.account_id || null,
+        gangId,
+      };
+      boardJson = JSON.stringify(dailyJobsFor(day, ctx).map((j: DomainValue) => j.id));
+    } catch (e: DomainValue) {
+      if (e?.code) throw e;
+      boardJson = null;
+    }
   }
   if (row) {
+    if (boardJson !== null) {
+      await client.query(
+        'UPDATE daily_progress SET counters=$3, board=COALESCE(board, $4) WHERE character_id=$1 AND day=$2',
+        [characterId, day, JSON.stringify(counters), boardJson],
+      );
+    } else {
+      await client.query(
+        'UPDATE daily_progress SET counters=$3 WHERE character_id=$1 AND day=$2',
+        [characterId, day, JSON.stringify(counters)],
+      );
+    }
+  } else if (boardJson !== null) {
     await client.query(
-      'UPDATE daily_progress SET counters=$3, board=COALESCE(board, $4) WHERE character_id=$1 AND day=$2',
+      'INSERT INTO daily_progress (character_id, day, counters, board) VALUES ($1,$2,$3,$4)',
       [characterId, day, JSON.stringify(counters), boardJson],
     );
   } else {
     await client.query(
-      'INSERT INTO daily_progress (character_id, day, counters, board) VALUES ($1,$2,$3,$4)',
-      [characterId, day, JSON.stringify(counters), boardJson],
+      'INSERT INTO daily_progress (character_id, day, counters) VALUES ($1,$2,$3)',
+      [characterId, day, JSON.stringify(counters)],
     );
   }
 }
@@ -1277,7 +1294,7 @@ export async function readCharacter(pool: DbPool, accountId: DomainValue, fn: Do
 
 // ═══ THE PERSIST COLUMN LISTS — named columns, never positions ═══════════════════════════════════
 export const ACCOUNT_PERSIST_COLUMNS = [
-  ['omr'], ['staked'], ['rewards'], ['prestige'], ['deaths'],
+  ['omr'], ['staked'], ['rewards', 0], ['prestige'], ['deaths'],
   ['recruits'], ['checkins_lifetime'], ['checkin_day', 0], ['checkin_streak', 0], ['ref_paid'], ['onboard'], ['wallet_address'],
   ['minted', false], ['mint_credits', 0], ['respawn_tokens', 0], ['season_revives_used', 0], ['hitman_rep', 0], ['kills', 0],
   ['unbonding', 0], ['unbond_at', null], ['rat', false],
