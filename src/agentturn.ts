@@ -1825,8 +1825,8 @@ async function hotLootAndActivityActions(
     }
   } catch { /* optional Hot Loot read */ }
 
-  // 2. Daily Hustle — advance ready non-puzzle stop or travel to stop district.
-  if (!blocked) {
+  // 2. Daily Hustle — advance ready non-puzzle stop or travel to stop district (respects street cooldown).
+  if (!blocked && coolLeft(ch.street_action_at) <= 0) {
     try {
       const hu = await hustleBoard(ch, db as DomainValue);
       if (hu && !hu.done && hu.contact && !hu.puzzle?.required) {
