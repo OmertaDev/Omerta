@@ -1,8 +1,9 @@
 import type { DomainValue } from './types.ts';
 import { EXPANDED_HOT_GEAR } from './hotloot-catalog-gear.ts';
 import { EXPANDED_HOT_BURNERS } from './hotloot-catalog-burners.ts';
+import { buildRealWorldEditions } from './hotloot-catalog-editions.ts';
 
-// 1,000+ distinct real-life noir, luxury, street & underworld Hot Loot items across all 5 tiers and L1-L100+.
+// 5,000+ distinct real-life noir, luxury, street & underworld Hot Loot items across all 5 tiers and L1-L100+.
 // Preserves all original item IDs so existing player inventories and Codex logs remain 100% compatible.
 const CORE_HOT_LOOT_CATALOG: readonly DomainValue[] = Object.freeze([
   // ═══════════════════════════════════════════════════════════════════════════════════════════════
@@ -250,8 +251,28 @@ const CORE_HOT_LOOT_CATALOG: readonly DomainValue[] = Object.freeze([
   Object.freeze({ id: 'hl_hope_diamond', name: 'Hope Diamond Vault Receipt', tier: 'immortal', kind: 'gear', category: 'heirloom', minLvl: 100, fx: { cunning: 30, muscle: 12, speed: 12, loudSuccessBonus: 0.14, heatMult: 0.60, repMult: 1.25 }, desc: 'PERMANENT Immortal Relic (L100+): +30 Cunning, +12 Muscle/Speed, +14% Loud, -40% heat & +25% respect.' }),
 ]);
 
-export const HOT_LOOT_CATALOG: readonly DomainValue[] = Object.freeze([
+const BASE_HOT_LOOT_CATALOG: readonly DomainValue[] = Object.freeze([
   ...CORE_HOT_LOOT_CATALOG,
   ...EXPANDED_HOT_GEAR,
   ...EXPANDED_HOT_BURNERS,
 ]);
+
+export const HOT_LOOT_CATALOG: readonly DomainValue[] = Object.freeze([
+  ...BASE_HOT_LOOT_CATALOG,
+  ...buildRealWorldEditions(BASE_HOT_LOOT_CATALOG),
+]);
+
+// O(1) lookup map and pre-indexed tier buckets for instant runtime access at 5,000+ scale.
+export const HOT_LOOT_BY_ID: ReadonlyMap<string, DomainValue> = new Map(
+  HOT_LOOT_CATALOG.map((item) => [String(item.id), item]),
+);
+
+const _byTier: Record<string, DomainValue[]> = {};
+for (const item of HOT_LOOT_CATALOG) {
+  const t = String(item.tier || 'common');
+  if (!_byTier[t]) _byTier[t] = [];
+  _byTier[t].push(item);
+}
+export const HOT_LOOT_BY_TIER: Readonly<Record<string, readonly DomainValue[]>> = Object.freeze(
+  Object.fromEntries(Object.entries(_byTier).map(([k, v]) => [k, Object.freeze(v)])),
+);
