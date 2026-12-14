@@ -1083,7 +1083,15 @@ export async function runHouseAgents(pool: DbPool, { maxTurns = 2, force = false
     out.acted += floorSeeded;
     out.actions.board_liquidity = (out.actions.board_liquidity || 0) + floorSeeded;
   }
-  const order = [...accountIds].sort(() => Math.random() - 0.5).slice(0, maxTurns);
+  const seatedAccounts = new Set(
+    (await pool.query(
+      'SELECT DISTINCT c.account_id FROM poker_ring_seats s JOIN characters c ON c.id = s.character_id WHERE c.alive',
+    )).rows.map((r: DomainValue) => String(r.account_id)),
+  );
+  const order = accountIds
+    .filter((aid: DomainValue) => !seatedAccounts.has(String(aid)))
+    .sort(() => Math.random() - 0.5)
+    .slice(0, maxTurns);
   for (const accountId of order) {
     try {
       const observed = await G.readCharacter(pool, accountId, (ch: CharacterRecord, _client: DomainValue, h: ActionContext) => ({
