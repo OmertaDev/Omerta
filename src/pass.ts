@@ -73,6 +73,8 @@ export async function claimPass(ch: CharacterRecord, client: PoolClientLike, h: 
 
 export async function settlePassStipend(pool: DbPool, accountId: DomainValue) {
   const client = await pool.connect();
+  let paid = 0;
+  let owedAfter = 0;
   try {
     await client.query('BEGIN');
     // Canonical lock order: vig_prize_pool -> account_persistent (matching Vig.payPrizes) to prevent AB-BA deadlocks.
@@ -94,10 +96,14 @@ export async function settlePassStipend(pool: DbPool, accountId: DomainValue) {
     await ledger(client, { accountId, currency: 'omr', amount: pay, reason: 'prize:omr' }); // backed below
     await fundReserveInTx(client, pay);
     await client.query('COMMIT');
-    await drainQueue(pool); // drain queued withdrawals once funded_omr commits
-    return { paid: pay, owed: round6(Math.max(0, owedExact - pay)) };
+    paid = pay;
+    owedAfter = round6(Math.max(0, owedExact - pay));
   } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw deadlockToRetry(e); }
   finally { client.release(); }
+  if (paid > 0) {
+    try { await drainQueue(pool); } catch (e) { console.error('[settlePassStipend] drainQueue', e instanceof Error ? e.message : e); } // drain queued withdrawals once funded_omr commits
+  }
+  return { paid, owed: owedAfter };
 }
 
 export async function sweepPassStipends(pool: DbPool) {

@@ -474,9 +474,10 @@ async function collectLedgerChecks(pool: DomainValue) {
   const boxWins = await sum(pool, "currency='cash' AND reason='boxing:bet:win'");
   const boxRefunds = await sum(pool, "currency='cash' AND reason='boxing:bet:refund'");
   const boxPurse = await sum(pool, "currency='cash' AND reason='boxing:purse:main'");
+  const boxChampWin = await sum(pool, "currency='cash' AND reason='boxing:win'");
   const boxTake = -(await sum(pool, "currency='cash' AND reason='boxing:bet:take'"));
   const boxDeath = -(await sum(pool, "currency='cash' AND reason='boxing:bet:death'"));
-  push('boxing bet escrow', boxEscrow, boxPosted - boxWins - boxRefunds - boxPurse - boxTake - boxDeath);
+  push('boxing bet escrow', boxEscrow, boxPosted - boxWins - boxRefunds - boxPurse - boxChampWin - boxTake - boxDeath);
 
   const denRow = (await pool.query('SELECT profit, distributed FROM den_volume WHERE id=1')).rows[0];
   if (denRow) {

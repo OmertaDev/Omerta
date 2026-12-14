@@ -1130,22 +1130,22 @@ await pool.query('INSERT INTO character_cargo (character_id,good_id,qty) VALUES 
 const { body: { token: marketBuyerToken } } = await call('POST', '/v1/auth/guest');
 await call('POST', '/v1/character', { token: marketBuyerToken, body: { name: 'Buyer Bruno' } });
 const marketBuyer = (await call('GET', '/v1/me', { token: marketBuyerToken })).body.character;
-for (let index = 0; index < 100; index++) {
+for (let index = 0; index < 200; index++) {
   await pool.query(
     `INSERT INTO market_listings
        (id,seller_character,kind,good_id,qty,district,price,status,expires_at)
-     VALUES ($1,$2,'order','booze',1,'brick',100,'live',$3)`,
-    [`capped-expired-order-${index}`, marketBuyer.id, new Date(Date.now() - (200 - index) * 1000)]);
+     VALUES ($1,$2,'order','booze',1,'docks',100,'live',$3)`,
+    [`capped-earlier-order-${index}`, marketBuyer.id, new Date(Date.now() + (600 + index) * 1000)]);
 }
-const cappedMarketOrder = 'capped-live-order-101';
+const cappedMarketOrder = 'capped-live-order-201';
 await pool.query(
   `INSERT INTO market_listings
      (id,seller_character,kind,good_id,qty,district,price,status,expires_at)
    VALUES ($1,$2,'order','booze',1,'brick',100,'live',$3)`,
   [cappedMarketOrder, marketBuyer.id, new Date(Date.now() + 3600_000)]);
 const cappedMarketBoard = (await call('GET', '/v1/market')).body;
-assert.equal(cappedMarketBoard.listings.length, 0,
-  'the ordinary Market UI stays capped and filters its first 100 expired rows');
+assert.equal(cappedMarketBoard.listings.some((row) => row.id === cappedMarketOrder), false,
+  'the ordinary Market UI default 200-row presentation page omits the 201st live order');
 await markVisitedExcept('the black market', cappedMarketAccount, 'coverage-market-cap');
 routeBoard = (await call('GET', '/v1/explore', { token: cappedMarketToken })).body;
 assert.equal(routeBoard.next?.systemId, 'black-market',

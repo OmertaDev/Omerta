@@ -44,6 +44,7 @@ export async function peopleBoard(client: PoolClientLike, ch: CharacterRecord) {
     const vend = (await client.query(
       `SELECT avenger_account FROM vendettas
         WHERE ((avenger_account=$1 AND target_account=$2) OR (avenger_account=$2 AND target_account=$1))
+          AND NOT COALESCE(concealed, false)
           AND expires_at > now()`, [me, top.acct])).rows;
     nemesis = {
       street: await faceOf(client, top.acct, intel), total: Number(top.n), lastAt: top.last_at,
@@ -77,7 +78,7 @@ export async function peopleBoard(client: PoolClientLike, ch: CharacterRecord) {
       WHERE ct.owner_account=$1 AND ct.jobs > 0 ORDER BY ct.jobs DESC LIMIT 5`, [me])).rows
     .map((b: DomainValue) => ({ id: b.id, name: b.name, jobs: Number(b.jobs) }));
   const vendettas = Number((await client.query(
-    'SELECT COUNT(*) n FROM vendettas WHERE avenger_account=$1 AND expires_at > now()', [me])).rows[0].n);
+    'SELECT COUNT(*) n FROM vendettas WHERE avenger_account=$1 AND NOT COALESCE(concealed, false) AND expires_at > now()', [me])).rows[0].n);
   const faceIds = [nemesis?.street?.id, spouse?.street?.id, consigliere?.street?.id,
     guardedBy?.id, ...guarding.map((g: DomainValue) => g.id), ...bonds.map((b: DomainValue) => b.id)].filter(Boolean);
   const vch = await vouchCounts(client, faceIds);

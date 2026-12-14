@@ -80,7 +80,7 @@ export async function loanBoard(pool: DomainValue, ch: DomainValue) {
       secured: Number(r.collateral_min) > 0 || Number(r.collateral_omr) > 0,
       directed: !!r.offered_to, forMe: r.offered_to === ch.id }));
   const active = (await pool.query(
-    `SELECT l.id, l.principal, l.rate, l.due_at, l.lender_character, l.borrower_character, l.collateral_car, l.collateral_omr, l.for_sale,
+    `SELECT l.id, l.principal, l.rate, l.due_at, l.lender_character, l.borrower_character, l.collateral_car, l.collateral_omr, l.for_sale, l.inherited,
             lc.name AS lender, bc.name AS borrower
        FROM loans l JOIN characters lc ON lc.id=l.lender_character
        LEFT JOIN characters bc ON bc.id=l.borrower_character
@@ -90,10 +90,11 @@ export async function loanBoard(pool: DomainValue, ch: DomainValue) {
       counterparty: r.lender_character === ch.id ? r.borrower : r.lender,
       collateral: !!r.collateral_car, pledgedOmr: Number(r.collateral_omr) || 0,
       forSale: r.for_sale != null ? Number(r.for_sale) : null,
+      inherited: Boolean(r.inherited),
       dueSeconds: Math.ceil((new Date(r.due_at).getTime() - Date.now()) / 1000),
       overdue: new Date(r.due_at) <= new Date() }));
   const paper = (await pool.query(
-    `SELECT l.id, l.principal, l.rate, l.due_at, l.for_sale, l.collateral_car, l.collateral_omr, l.lender_character,
+    `SELECT l.id, l.principal, l.rate, l.due_at, l.for_sale, l.collateral_car, l.collateral_omr, l.lender_character, l.inherited,
             lc.name AS lender, bc.name AS borrower, bc.welsher AS borrower_welsher
        FROM loans l JOIN characters lc ON lc.id=l.lender_character
        JOIN characters bc ON bc.id=l.borrower_character
@@ -102,6 +103,7 @@ export async function loanBoard(pool: DomainValue, ch: DomainValue) {
       lender: r.lender, borrower: r.borrower, mine: r.lender_character === ch.id,
       borrowerMe: r.borrower_character === ch.id,
       collateral: !!r.collateral_car, pledgedOmr: Number(r.collateral_omr) || 0, borrowerWelsher: !!r.borrower_welsher,
+      inherited: Boolean(r.inherited),
       dueSeconds: Math.ceil((new Date(r.due_at).getTime() - Date.now()) / 1000), overdue: new Date(r.due_at) <= new Date() }));
   const houseRow = (await pool.query('SELECT pool FROM loan_house WHERE id=1')).rows[0];
   const lvl = levelOf(Number(ch.respect));
@@ -547,7 +549,7 @@ export async function repayLoan(ch: CharacterRecord, lender: DomainValue, loanId
   ch.cash = Number(ch.cash) - owed;
   await bumpHonor(client, ch, HONOR.REPAY); // #1: a squared debt is the everyday honorable deed
   lender.cash = Number(lender.cash) + toLender;
-  await client.query("UPDATE loans SET status='repaid' WHERE id=$1", [loanId]);
+  await client.query("UPDATE loans SET status='repaid', for_sale=NULL WHERE id=$1", [loanId]);
   if (loan.collateral_car) { // square the debt → the pledged car comes home (unlock it)
     await client.query('UPDATE cars SET pledged=false WHERE id=$1', [loan.collateral_car]);
     const c = (h.owned.cars || []).find((x: DomainValue) => x.id === loan.collateral_car); if (c) c.pledged = false;
@@ -635,7 +637,7 @@ export async function collectLoan(ch: CharacterRecord, borrower: DomainValue, lo
   if (borrower.account_id) {
     await client.query('DELETE FROM vouches WHERE (voucher_account=$1 AND target_account=$2) OR target_account=$2', [ch.account_id, borrower.account_id]);
   }
-  await client.query("UPDATE loans SET status='collected' WHERE id=$1", [loanId]);
+  await client.query("UPDATE loans SET status='collected', for_sale=NULL WHERE id=$1", [loanId]);
   await h.notify(client, borrower.id, 'loan_collected', { by: ch.name, seized: collected, shortfall, car: !!carSeized, omr: omrSeized, wanted: true });
   bus.emit('streets', { type: 'welsher', who: borrower.name, by: ch.name });
   await track(client, ch.account_id, 'loan_collect', { seized: collected, shortfall, car: !!carSeized });
@@ -659,13 +661,16 @@ export async function sellPaper(ch: CharacterRecord, loanId: DomainValue, body: 
   await client.query('UPDATE loans SET for_sale=$2 WHERE id=$1', [loanId, price]);
   const borrower = (await client.query('SELECT name FROM characters WHERE id=$1', [loan.borrower_character])).rows[0];
   await h.track(client, ch.account_id, 'loan_paper_list', { price });
-  return { ok: true, paper: 'listed', price, net: price - paperTake(price), owed: loanOwed(loan.principal, loan.rate),
+  const baseTake = paperTake(price);
+  const take = loan.inherited ? baseTake + Math.floor((price - baseTake) * 0.75) : baseTake;
+  return { ok: true, paper: 'listed', price, net: price - take, owed: loanOwed(loan.principal, loan.rate),
     borrower: borrower?.name || null, secured: loan.collateral_car != null };
 }
 
 export async function unsellPaper(ch: CharacterRecord, loanId: DomainValue, client: PoolClientLike, h: ActionContext) {
   const loan = (await client.query('SELECT * FROM loans WHERE id=$1 FOR UPDATE', [loanId])).rows[0];
   if (!loan || loan.lender_character !== ch.id) throw new GameError('not_yours', 'That’s not your book.');
+  if (loan.status !== 'active') throw new GameError('no_loan', 'That loan is already settled.');
   if (loan.for_sale == null) throw new GameError('not_listed', 'That paper isn’t on the market.');
   await client.query('UPDATE loans SET for_sale=NULL WHERE id=$1', [loanId]);
   return { ok: true, paper: 'pulled' };
@@ -1069,7 +1074,7 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
       const loan = (await client.query("SELECT * FROM loans WHERE id=$1 AND status='active' FOR UPDATE", [id])).rows[0];
       if (!loan) { await client.query('ROLLBACK'); continue; }
       if (!b) { // a dead borrower's row is normally estate-voided; belt-and-braces resolve
-        await client.query("UPDATE loans SET status='collected' WHERE id=$1", [id]);
+        await client.query("UPDATE loans SET status='collected', for_sale=NULL WHERE id=$1", [id]);
         await client.query('COMMIT'); continue;
       }
       const owed = loanOwed(loan.principal, loan.rate);
@@ -1085,7 +1090,7 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
         await client.query('UPDATE loan_house SET pool = pool + $1 WHERE id=1', [collected]);
         await ledger(client, { characterId: b.id, currency: 'cash', amount: -collected, reason: 'loan:house:seize' });
       }
-      await client.query("UPDATE loans SET status='collected' WHERE id=$1", [id]);
+      await client.query("UPDATE loans SET status='collected', for_sale=NULL WHERE id=$1", [id]);
       await notify(client, b.id, 'loan_collected', { by: 'the house', seized: collected, wanted: true });
       await client.query('COMMIT'); houseCollected++;
     } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('sweepLoans house', id, e.message); }
@@ -1123,7 +1128,7 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
         await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [lenderInfo.account_id, pomr]);
         await ledger(client, { accountId: lenderInfo.account_id, currency: 'omr', amount: pomr, reason: 'loan:seize:omr', counterparty: loan.borrower_character });
       }
-      await client.query("UPDATE loans SET status='collected' WHERE id=$1", [id]);
+      await client.query("UPDATE loans SET status='collected', for_sale=NULL WHERE id=$1", [id]);
       await notify(client, loan.lender_character, 'loan_forfeited', { car: !!car, omr: pomr });
       await notify(client, loan.borrower_character, 'loan_forfeited', { car: !!car, omr: pomr, lost: true });
       await client.query('COMMIT'); forfeited++;

@@ -1,6 +1,7 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Queryable } from '../types.ts';
 // Shared predicates and the house take — the leaf of the social package.
 import crypto from 'node:crypto';
+import { GameError } from '../game.ts';
 import { LOAN, M3, levelOf } from '../rules.ts';
 
 export const uid = () => crypto.randomUUID();
@@ -33,7 +34,7 @@ export const rookieShielded = (victim: DomainValue, victimAcct?: DomainValue) =>
 export async function isBleedingOut(q: Queryable, charId: DomainValue): Promise<boolean> {
   if (!charId) return false;
   const r = (await q.query(
-    `SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' AND expires_at > now() LIMIT 1`,
+    `SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' LIMIT 1`,
     [charId],
   )).rows[0];
   return Boolean(r);
@@ -49,6 +50,17 @@ export async function takeHouse(client: PoolClientLike, tax: DomainValue) {
 
 export const canCommand = (h: ActionContext) => h.owned.gangRole === 'boss' || h.owned.gangRole === 'underboss';
 export const canFieldCommand = (h: ActionContext) => canCommand(h) || h.owned.gangRole === 'capo';
+
+export async function assertNoPendingTruceOffer(client: PoolClientLike, gangId: unknown) {
+  if (!gangId) return;
+  const row = (await client.query(
+    'SELECT truce_bps FROM family_war_ops WHERE truce_by=$1 AND truce_bps > 0 LIMIT 1',
+    [gangId],
+  )).rows[0];
+  if (row) {
+    throw new GameError('truce_pending', 'Withdraw or settle your pending war truce reparations offer before spending treasury cash.');
+  }
+}
 
 // ═══════════════════ WARS (§5.5) ═══════════════════
 export const warActive = (g: DomainValue) => g && g.war_with && new Date(g.war_until) > new Date();

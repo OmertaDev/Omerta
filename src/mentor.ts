@@ -54,7 +54,14 @@ export async function offerMentor(ch: CharacterRecord, targetCharId: DomainValue
   if (await hasMentor(client, t.account_id)) throw new GameError('taken', `${t.name} already has a mentor.`);
   const active = Number((await client.query('SELECT COUNT(*) n FROM mentorships WHERE mentor_account=$1 AND NOT graduated', [ch.account_id])).rows[0].n);
   if (active >= MENTOR.ACTIVE_MAX) throw new GameError('full', `You already have ${MENTOR.ACTIVE_MAX} protégés under your wing.`);
-  await client.query('INSERT INTO mentor_offers (mentor_account, protege_account, from_name) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [ch.account_id, t.account_id, ch.name]);
+  const offerCutoff = new Date(Date.now() - MENTOR.OFFER_TTL_MS);
+  await client.query(
+    `INSERT INTO mentor_offers (mentor_account, protege_account, from_name) VALUES ($1,$2,$3)
+     ON CONFLICT (mentor_account, protege_account) DO UPDATE
+       SET from_name = EXCLUDED.from_name, at = now()
+     WHERE mentor_offers.at <= $4`,
+    [ch.account_id, t.account_id, ch.name, offerCutoff],
+  );
   await notifyOnce(client, targetCharId, 'mentor_offer', { from: ch.name }).catch(() => {});
   return { ok: true, mentor: 'offered', to: t.name };
 }

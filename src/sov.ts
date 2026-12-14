@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // ═══ FIVE PILLARS #3 — SOVEREIGNTY (the EVE layer): turf you fight to KEEP ═══
 import { GameError, bus } from './game.ts';
 import { SOV, sovRankOf, cityHourOf, DISTRICTS, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
-import { recordInfrastructureWarPoints } from './social/shared.ts';
+import { assertNoPendingTruceOffer, recordInfrastructureWarPoints } from './social/shared.ts';
 
 const canCommand = (h: ActionContext) => h.owned.gangRole === 'boss' || h.owned.gangRole === 'underboss';
 const isCommandRole = (role: string | null) => role === 'boss' || role === 'underboss';
@@ -50,10 +50,10 @@ export async function razeSov(client: PoolClientLike, districtId: DomainValue) {
 }
 export async function dissolveSov(client: PoolClientLike, gangId: DomainValue) {
   await client.query(
-    'DELETE FROM sov_siege_cooldowns WHERE district_id IN (SELECT district_id FROM sov_structures WHERE gang_id=$1) OR gang_id=$1',
+    `WITH razed AS (DELETE FROM sov_structures WHERE gang_id=$1 RETURNING district_id)
+     DELETE FROM sov_siege_cooldowns WHERE gang_id=$1 OR district_id IN (SELECT district_id FROM razed)`,
     [gangId],
   );
-  await client.query('DELETE FROM sov_structures WHERE gang_id=$1', [gangId]);
 }
 
 export async function buildSov(ch: CharacterRecord, districtId: DomainValue, windowHour: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -71,6 +71,7 @@ export async function buildSov(ch: CharacterRecord, districtId: DomainValue, win
   if (!isCommandRole(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss raises walls.');
   }
+  await assertNoPendingTruceOffer(client, h.owned.gangId);
   if (d?.holder_gang !== h.owned.gangId) throw new GameError('not_yours', 'You can only build on turf your family holds.');
   const existing = (await client.query('SELECT 1 FROM sov_structures WHERE district_id=$1', [districtId])).rows[0];
   if (existing) throw new GameError('exists', 'A stronghold already stands there.');
@@ -95,6 +96,7 @@ export async function upgradeSov(ch: CharacterRecord, districtId: DomainValue, c
   if (!isCommandRole(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss raises walls.');
   }
+  await assertNoPendingTruceOffer(client, h.owned.gangId);
   const s = (await client.query('SELECT * FROM sov_structures WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!s || s.gang_id !== h.owned.gangId) throw new GameError('not_yours', 'No stronghold of yours there.');
   if (crumbling(s)) throw new GameError('crumbling', 'The walls are crumbling — settle the upkeep first.');
@@ -125,6 +127,7 @@ export async function paySovUpkeep(ch: CharacterRecord, client: PoolClientLike, 
   if (!isCommandRole(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss settles the pad.');
   }
+  await assertNoPendingTruceOffer(client, h.owned.gangId);
   const rows = (await client.query('SELECT * FROM sov_structures WHERE gang_id=$1 ORDER BY district_id FOR UPDATE', [g.id])).rows;
   if (!rows.length) throw new GameError('nothing', 'No walls to keep.');
   const mult = await overextMult(client, g.id);
@@ -183,6 +186,7 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
   if (!isCommandRole(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss orders a siege.');
   }
+  await assertNoPendingTruceOffer(client, h.owned.gangId);
   const s = (await client.query('SELECT * FROM sov_structures WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!s) throw new GameError('no_structure', 'Nothing stands there to tear down.');
   if (s.gang_id === h.owned.gangId) throw new GameError('own', 'Those are YOUR walls.');
@@ -217,7 +221,7 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
       await client.query('DELETE FROM sov_structures WHERE district_id=$1', [districtId]);
       await client.query('DELETE FROM sov_siege_cooldowns WHERE district_id=$1', [districtId]);
     } else {
-      await client.query('UPDATE sov_structures SET tier=$2, income_at=now(), upkeep_at=now() WHERE district_id=$1', [districtId, tier - 1]);
+      await client.query('UPDATE sov_structures SET tier=$2, income_at=now() WHERE district_id=$1', [districtId, tier - 1]);
     }
     if (defenderGang) await recordInfrastructureWarPoints(client, g.id, defenderGang, 5);
     bus.emit('streets', { type: 'sov_breached', gang: g.name, district: districtId, razed: tier <= 1 });

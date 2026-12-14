@@ -13758,8 +13758,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="card"><span class="t">${tk.conflict ? '🗡 ' : ''}${esc(tk.how)}</span>
             ${tk.conflict ? '<span class="chip" style="border-color:var(--bad);color:var(--bad)">CONFLICT</span>' : ''}
             ${tk.claimed ? '<span class="chip good">PAID</span>'
-              : tk.accepted ? `<button class="act prime" data-corner-claim="${tk.slot}"${tk.canClaim !== false ? '' : ' disabled'}>collect the envelope</button>`
-              : `<button class="act" data-corner-take="${tk.slot}"${tk.canAccept !== false ? '' : ' disabled'}>take the job</button>`}
+              : tk.accepted ? `<button class="act prime" data-corner-claim="${tk.slot}"${toGround() ? groundOff('Collecting corner pay') : (tk.canClaim !== false ? '' : ' disabled')}>collect the envelope</button>`
+              : `<button class="act" data-corner-take="${tk.slot}"${toGround() ? groundOff('Working the corner') : (tk.canAccept !== false ? '' : ' disabled')}>take the job</button>`}
           </div>`).join('')}</div>
         <div class="d" style="color:var(--dim);font-size:11.5px;margin-top:4px">only work done AFTER you take a job counts — travel to another district for a different board</div>
         <div class="d" style="margin-top:6px;border-top:1px solid var(--line2);padding-top:6px">

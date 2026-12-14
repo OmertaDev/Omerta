@@ -18,7 +18,11 @@ export async function pickStyle(ch: CharacterRecord, styleId: DomainValue, clien
   const s = duelStyleOf(styleId);
   if (!s) throw new GameError('style', 'No such fighting style.');
   const cdMs = styleCdMs();
-  if (cdMs > 0 && ch.duel_style && ch.duel_style !== s.id) {
+  if (ch.duel_style === s.id) {
+    const rem = coolLeft(ch.duel_style_at);
+    return { ok: true, style: s.id, name: s.name, ...(rem > 0 ? { cooldownSeconds: rem } : {}) };
+  }
+  if (cdMs > 0 && ch.duel_style) {
     const cool = coolLeft(ch.duel_style_at);
     if (cool) {
       throw new GameError('cooldown', `Your stance is set — switch fighting styles again in ${coolWait(cool)}.`, { cooldownSeconds: cool });
@@ -112,17 +116,19 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
   if (opts?.style != null && String(opts.style).trim()) {
     const picked = duelStyleOf(opts.style);
     if (!picked) throw new GameError('style', 'No such fighting style.');
-    const cd = styleCdMs();
-    if (cd > 0 && ch.duel_style && ch.duel_style !== picked.id) {
-      const cool = coolLeft(ch.duel_style_at);
-      if (cool) {
-        throw new GameError('cooldown', `Your stance is set — switch fighting styles again in ${coolWait(cool)}.`, { cooldownSeconds: cool });
+    if (ch.duel_style !== picked.id) {
+      const cd = styleCdMs();
+      if (cd > 0 && ch.duel_style) {
+        const cool = coolLeft(ch.duel_style_at);
+        if (cool) {
+          throw new GameError('cooldown', `Your stance is set — switch fighting styles again in ${coolWait(cool)}.`, { cooldownSeconds: cool });
+        }
       }
+      const nextAt = cd > 0 ? new Date(Date.now() + cd) : null;
+      await client.query('UPDATE characters SET duel_style=$2, duel_style_at=$3 WHERE id=$1', [ch.id, picked.id, nextAt]);
+      ch.duel_style = picked.id;
+      ch.duel_style_at = nextAt;
     }
-    const nextAt = cd > 0 ? new Date(Date.now() + cd) : null;
-    await client.query('UPDATE characters SET duel_style=$2, duel_style_at=$3 WHERE id=$1', [ch.id, picked.id, nextAt]);
-    ch.duel_style = picked.id;
-    ch.duel_style_at = nextAt;
   }
 
   const eff = (c: DomainValue, owned: OwnedState) => ['muscle', 'cunning', 'speed']

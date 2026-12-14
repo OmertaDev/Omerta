@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE SPEAKEASY — the social hub (omerta-speakeasy-design.md). ONE club per district, opened by a made
 import { GameError, assertStreetActor, bus, skillMult, bumpMastery } from './game.ts';
-import { SPEAKEASY, DISTRICTS, speakeasyTierOf, speakeasyRoundOf, speakeasyBottleOf, levelOf, renownRankOf, decorStyleOf, styleUnlockOf, assessedValueOf, effStat, SKILLS, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, nerveCapOf, ladderFx } from './rules.ts';
+import { SPEAKEASY, DISTRICTS, speakeasyTierOf, speakeasyRoundOf, speakeasyBottleOf, levelOf, renownRankOf, decorStyleOf, styleUnlockOf, assessedValueOf, activeGearOf, effStat, SKILLS, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, nerveCapOf, ladderFx } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
@@ -86,6 +86,7 @@ export async function openSpeakeasy(ch: CharacterRecord, districtId: DomainValue
 
 export async function collectSpeakeasy(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (safeHoused(ch)) throw new GameError('safe', 'The take waits for a man on the floor, not a ghost.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const row = (await client.query('SELECT * FROM speakeasies WHERE owner_character=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!row) throw new GameError('no_club', "You don't run a house.");
   const raid = await resolveRaid(ch, row, client, h);
@@ -104,6 +105,7 @@ export async function collectSpeakeasy(ch: CharacterRecord, client: PoolClientLi
 export async function upgradeSpeakeasy(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', "You can't renovate from a cell.");
   if (safeHoused(ch)) throw new GameError('safe', 'The take waits for a man on the floor, not a ghost.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const row = (await client.query('SELECT * FROM speakeasies WHERE owner_character=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!row) throw new GameError('no_club', "You don't run a house.");
   const next = speakeasyTierOf(Number(row.tier) + 1);
@@ -181,6 +183,7 @@ export async function visitSpeakeasy(ch: CharacterRecord, owner: DomainValue, di
   if (jailed(ch)) throw new GameError('jailed', 'No nights out from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to be out on the town.");
   if (safeHoused(ch)) throw new GameError('safe', "You can't be seen at the club while you're supposed to be to ground.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (ch.loc !== districtId) throw new GameError('travel', "You're not in that district — go there first.");
   if (owner.id === ch.id) throw new GameError('own_club', "You don't buy rounds at your own joint.");
   const row = (await client.query('SELECT * FROM speakeasies WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
@@ -229,6 +232,7 @@ export async function visitSpeakeasy(ch: CharacterRecord, owner: DomainValue, di
 export async function stockSpeakeasyCellar(ch: CharacterRecord, districtId: DomainValue, goodId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No stocking the cellar from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', 'The cellar waits until you surface.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const good = String(goodId || '').trim().toLowerCase();
   if (good !== 'gin' && good !== 'shine') throw new GameError('bad_good', "Stock the speakeasy cellar with 'gin' or 'shine'.");
   const row = districtId
@@ -255,6 +259,7 @@ export async function bottleService(ch: CharacterRecord, districtId: DomainValue
   if (jailed(ch)) throw new GameError('jailed', 'No bottle service from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to be out on the town.");
   if (safeHoused(ch)) throw new GameError('safe', "You can't be seen at the club while you're supposed to be to ground.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (ch.loc !== districtId) throw new GameError('travel', "You're not in that district — go there first.");
   const row = (await client.query('SELECT * FROM speakeasies WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!row) throw new GameError('no_club', "There's no club in that district.");
@@ -274,6 +279,7 @@ export async function playTable(ch: CharacterRecord, owner: DomainValue, distric
   if (jailed(ch)) throw new GameError('jailed', 'No table from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to be out on the town.");
   if (safeHoused(ch)) throw new GameError('safe', "You can't be seen at the table while you're supposed to be to ground.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (ch.loc !== districtId) throw new GameError('travel', "You're not in that district — go there first.");
   const row = (await client.query('SELECT * FROM speakeasies WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!row || row.owner_character !== owner.id) throw new GameError('gone', 'The club changed hands — try again.');
@@ -332,6 +338,7 @@ export async function buySpeakeasy(ch: CharacterRecord, seller: DomainValue, dis
   if (jailed(ch)) throw new GameError('jailed', "You can't take the keys from a cell.");
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to be taking over a club.");
   if (safeHoused(ch)) throw new GameError('safe', "You can't do a public sit-down while you're supposed to be to ground.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (levelOf(Number(ch.respect)) < SPEAKEASY.MIN_LEVEL)
     throw new GameError('level', `Running a house of your own opens up at level ${SPEAKEASY.MIN_LEVEL}.`);
   if (!isMade(h.acct)) throw new GameError('made', 'The room only hands a house to a made man. Pay your dues first.');
@@ -424,8 +431,14 @@ export async function standoverSpeakeasy(ch: CharacterRecord, owner: DomainValue
   ch.heat = Math.min(100, Number(ch.heat || 0) + S.HEAT);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -S.FEE, reason: 'speakeasy:standover' });
   await client.query('UPDATE speakeasies SET standover_cd_until=$2 WHERE district_id=$1', [districtId, new Date(Date.now() + S.CD_MS)]);
-  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, h.owned.gear);
-  const oEff = (s: DomainValue) => effStat(owner[s], s, h.victimOwned.assets, h.victimOwned.gear);
+  const myGear = Array.isArray(h.owned?.equippedGear)
+    ? h.owned.equippedGear
+    : activeGearOf(h.owned?.gear || [], ch.gear_loadout, 3);
+  const ownerGear = Array.isArray(h.victimOwned?.equippedGear)
+    ? h.victimOwned.equippedGear
+    : activeGearOf(h.victimOwned?.gear || [], owner.gear_loadout, 3);
+  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, myGear);
+  const oEff = (s: DomainValue) => effStat(owner[s], s, h.victimOwned.assets, ownerGear);
   const atk = (eff('muscle') + eff('cunning') * 0.5) * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT) * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT);
   const def = oEff('muscle') + oEff('cunning') * 0.5;
   let p = Math.max(S.MIN_P, Math.min(S.MAX_P, S.BASE_P + (atk - def) / S.STAT_SCALE));

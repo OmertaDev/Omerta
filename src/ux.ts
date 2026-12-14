@@ -864,8 +864,8 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
   return crewCommunityBoard(client, ch, { scope: ctx.scope });
 }
 
-export async function crewPortraitSvg(db: Queryable, ch: CharacterRecord, portraitId: DomainValue) {
-  const ctx = await loadCrewContext(db, ch);
+export async function crewPortraitSvg(db: Queryable, ch: CharacterRecord, portraitId: DomainValue, opts: { scope?: unknown } = {}) {
+  const ctx = await loadCrewContext(db, ch, opts?.scope);
   if (!ctx) throw new GameError('no_crew', 'Crew membership required.');
   const row = (await db.query(`SELECT * FROM ux_crew_community WHERE id=$1 AND crew_id=$2 AND kind='portrait'`, [safeStr(portraitId), ctx.crew.id])).rows[0];
   if (!row || row.status !== 'open') throw new GameError('not_found', 'Portrait record not found.');
@@ -886,8 +886,8 @@ export async function crewPortraitSvg(db: Queryable, ch: CharacterRecord, portra
   return { ok: true, id: row.id, svg };
 }
 
-export async function crewOperationPlayback(db: Queryable, ch: CharacterRecord, operationId: DomainValue) {
-  const ctx = await loadCrewContext(db, ch);
+export async function crewOperationPlayback(db: Queryable, ch: CharacterRecord, operationId: DomainValue, opts: { scope?: unknown } = {}) {
+  const ctx = await loadCrewContext(db, ch, opts?.scope);
   if (!ctx) throw new GameError('no_crew', 'Crew membership required.');
   const opId = safeStr(operationId).slice(0, 80);
   const operations = await loadCrewOperations(db, ctx);

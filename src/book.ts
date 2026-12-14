@@ -4,6 +4,7 @@ import { BOOK, CRIMES, RACKETS, isMade, levelOf, madeRungIdx, masteryLvlOf, pick
 import { GameError, gainRespect } from './game.ts';
 import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 import { grantHotLootItem } from './hotloot.ts';
+import { logCollect } from './collection.ts';
 import { CHECKS, extraSignals } from './career.ts';
 import { commissionChair } from './commission.ts';
 
@@ -395,6 +396,7 @@ export async function claimBookChapter(
   const tier = reward.hotTier === 'immortal' && acct?.agent_flag ? 'epic' : reward.hotTier;
   const itemDef = pickHotLootItem(tier, Math.random(), { level: Math.max(lvl, Number(chDef.lvl || 1)) });
   const hotLootDrop = await grantHotLootItem(client, ch, itemDef, { source: `book_${chDef.id}` });
+  if (tier === 'immortal') await logCollect(client, ch.account_id, 'immortals', itemDef.id);
   await h.track(client, ch.account_id, 'book_chapter_claim', { chapterId: chDef.id, cash: reward.cash, respect: reward.respect });
   return {
     ok: true,

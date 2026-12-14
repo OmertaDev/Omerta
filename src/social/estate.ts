@@ -19,7 +19,7 @@ import { fire, huntWanted, npcHit } from './combat.ts';
 import { claimBounty, postBounty, refundPot, refundTargetedSabotage } from './contracts.ts';
 import { bodyguardAbsorbs } from './defense.ts';
 import { removeMember } from './gangs.ts';
-import { now, uid } from './shared.ts';
+import { now, uid, warActive } from './shared.ts';
 import { takeAccountDailyClaim, takeBoundedAccountDailyClaim } from '../accountdaily.ts';
 import { transferItem } from '../items.ts';
 
@@ -42,6 +42,62 @@ export async function bearGrudges(client: PoolClientLike, h: ActionContext, kill
 // ═══════════════════ DEATH — THE ESTATE (§7.9, atomic) ═══════════════════
 
 // ═══════════════════ DEATH — THE ESTATE (§7.9, atomic) ═══════════════════
+
+export async function collectVictimDeathExternalCharIds(
+  client: PoolClientLike,
+  victimId: string,
+): Promise<string[]> {
+  const charIds = new Set<string>();
+  const bidderRows = (await client.query(
+    "SELECT DISTINCT bidder FROM market_listings WHERE seller_character=$1 AND status IN ('live','expired') AND bidder IS NOT NULL",
+    [victimId],
+  )).rows;
+  for (const r of bidderRows) {
+    if (r.bidder) charIds.add(String(r.bidder));
+  }
+  const guardPrincipals = (await client.query(
+    'SELECT principal_id FROM bodyguard_escrow WHERE guard_id=$1',
+    [victimId],
+  )).rows;
+  for (const r of guardPrincipals) {
+    if (r.principal_id) charIds.add(String(r.principal_id));
+  }
+  const sabPosters = (await client.query(
+    `SELECT DISTINCT sc.poster_character
+       FROM sabotage_contracts sc
+       JOIN businesses b ON b.id = sc.target_id
+      WHERE sc.status='open' AND sc.target_kind='front' AND b.character_id=$1 AND sc.poster_character IS NOT NULL`,
+    [victimId],
+  )).rows;
+  for (const r of sabPosters) {
+    if (r.poster_character) charIds.add(String(r.poster_character));
+  }
+  const bountyFunders = (await client.query(
+    `SELECT DISTINCT bc.contributor
+       FROM bounty_contributors bc
+       JOIN bounties b ON b.target_character = bc.target_character AND b.kind = bc.kind
+      WHERE bc.target_character=$1 AND NOT bc.funder_gang AND bc.contributor <> 'HOUSE'
+        AND ((b.hitman IS NOT NULL AND b.opens_at > now()) OR (b.expires_at IS NOT NULL AND b.expires_at <= now()))`,
+    [victimId],
+  )).rows;
+  for (const r of bountyFunders) {
+    if (r.contributor) charIds.add(String(r.contributor));
+  }
+  return [...charIds].sort();
+}
+
+export async function preLockVictimDeathCharacters(
+  client: PoolClientLike,
+  victimId: string,
+  extraCharIds: readonly string[] = [],
+): Promise<Set<string>> {
+  const external = await collectVictimDeathExternalCharIds(client, victimId);
+  const sorted = [...new Set([String(victimId), ...external, ...extraCharIds.filter(Boolean).map(String)])].sort();
+  for (const cid of sorted) {
+    await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+  }
+  return new Set(sorted);
+}
 
 export async function clearInboundPointers(client: PoolClientLike, charId: DomainValue, accountId: DomainValue) {
   await client.query('UPDATE characters SET guarded_by=NULL, guarded_until=NULL WHERE guarded_by=$1', [charId]);
@@ -290,16 +346,24 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   await client.query('DELETE FROM convoy_contracts WHERE shipper_id=$1', [String(victim.id)]);
   const escortDefBoost = 18 + Math.floor((Number(victim.muscle || 0) + Number(victim.speed || 0)) / 6);
   const escContracts = (await client.query(
-    'SELECT convoy_id FROM convoy_contracts WHERE escort_id=$1 ORDER BY convoy_id ASC FOR UPDATE',
+    `SELECT cc.convoy_id
+       FROM convoy_contracts cc
+       JOIN convoys c ON c.id = cc.convoy_id
+      WHERE cc.escort_id=$1 AND c.status='transit' AND c.arrives_at > now()
+      ORDER BY cc.convoy_id ASC
+      FOR UPDATE OF cc`,
     [String(victim.id)],
   )).rows;
   for (const ec of escContracts) {
     await client.query(
-      "UPDATE convoys SET guards = GREATEST(0, guards - $2) WHERE id=$1 AND status='transit'",
+      "UPDATE convoys SET guards = GREATEST(0, guards - $2) WHERE id=$1 AND status='transit' AND arrives_at > now()",
       [ec.convoy_id, escortDefBoost],
     );
+    await client.query(
+      'UPDATE convoy_contracts SET escort_id=NULL WHERE convoy_id=$1 AND escort_id=$2',
+      [ec.convoy_id, String(victim.id)],
+    );
   }
-  await client.query('UPDATE convoy_contracts SET escort_id=NULL WHERE escort_id=$1', [String(victim.id)]);
 
   await client.query('DELETE FROM character_tactical_state WHERE actor_id=$1', [String(victim.id)]);
   await client.query('DELETE FROM soldier_guard_duties WHERE actor_id=$1', [String(victim.id)]);
@@ -501,17 +565,6 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   );
   for (const table of ['rigs', 'character_rackets', 'character_assets', 'character_cargo', 'character_items', 'character_guns', 'makings', 'stash', 'batches', 'numbers_tickets', 'fight_bets', 'track_bets', 'racers', 'blackjack_hands', 'crew_heist_members', 'gang_invites', 'pen_break_members', 'world_raid_members', 'character_skills', 'npc_standing', 'npc_leads', 'npc_grudges', 'npc_favors', 'npc_errands', 'npc_gain', 'pen_contraband', 'convoy_ambushes', 'port_intercepts', 'route_notoriety', 'daily_progress', 'missions_done', 'wage_snapshots', 'campaign_progress', 'soldiers', 'digs', 'clue_scrolls', 'masteries', 'character_traits', 'character_disciplines', 'npc_drills', 'hustles', 'pen_talks', 'corner_jobs', 'corner_chains', 'contact_calls', 'primetime_rally', 'primetime_happy', 'shipment_takes'])
     await client.query(`DELETE FROM ${table} WHERE character_id=$1`, [victim.id]);
-  const doomedFronts = (willedBusiness
-    ? await client.query('SELECT id FROM businesses WHERE character_id=$1 AND id<>$2 ORDER BY id ASC', [victim.id, willedBusiness.id])
-    : await client.query('SELECT id FROM businesses WHERE character_id=$1 ORDER BY id ASC', [victim.id])).rows;
-  for (const df of doomedFronts) {
-    await refundTargetedSabotage(client, 'front', df.id, { killerCh: opts.killerCh, skipCharIds: [String(victim.id)] });
-  }
-  if (willedBusiness) {
-    await client.query('DELETE FROM businesses WHERE character_id=$1 AND id<>$2', [victim.id, willedBusiness.id]);
-  } else {
-    await client.query('DELETE FROM businesses WHERE character_id=$1', [victim.id]);
-  }
   await client.query('DELETE FROM contact_calls WHERE npc_character=$1', [victim.id]);
   const raidOrphans = (await client.query(
     `SELECT m.character_id FROM world_raids wr JOIN world_raid_members m ON m.raid_id = wr.id
@@ -565,10 +618,134 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   }
   for (const tid of [...new Set(collapsed)]) await h.notify(client, tid, 'witness_down', {});
   await client.query('DELETE FROM informants WHERE witness_character=$1 OR target_character=$1', [victim.id]);
+  await client.query("SELECT 1 FROM listings WHERE seller_character=$1 AND item_kind IN ('cb','ammo') FOR UPDATE", [victim.id]);
+  const escrowed = (await client.query("SELECT item_kind, SUM(qty) q FROM listings WHERE seller_character=$1 AND item_kind IN ('cb','ammo') GROUP BY item_kind", [victim.id])).rows;
+  for (const e of escrowed)
+    await h.ledger(client, { currency: e.item_kind, amount: -Number(e.q), reason: 'death:escrow', counterparty: victim.id });
+  await client.query('DELETE FROM listings WHERE seller_character=$1', [victim.id]);
+  // F097: Lock standing market_listings bidders in sorted characters.id ASC order before voidListingsAtDeath locks market_listings.
+  const prelockedDeathChars: ReadonlySet<string> | null = opts?.prelockedCharIds || null;
+  const openListingBidders = (await client.query(
+    "SELECT DISTINCT bidder FROM market_listings WHERE seller_character=$1 AND status IN ('live','expired') AND bidder IS NOT NULL ORDER BY bidder ASC",
+    [victim.id],
+  )).rows.map((r: { bidder?: unknown }) => String(r.bidder));
+  for (const bid of openListingBidders) {
+    if (bid === String(victim.id) || (opts.killerCh && bid === String(opts.killerCh.id))) continue;
+    if (!prelockedDeathChars || !prelockedDeathChars.has(bid)) {
+      await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [bid]);
+    }
+  }
+  const mkt = await voidListingsAtDeath(client, victim.id, opts.killerCh, estateLootRate);
+  if (opts.killerCh && mkt.selfRefund) opts.killerCh.cash = Number(opts.killerCh.cash) + mkt.selfRefund;
+  await burnBidsAtDeath(client, victim.id);
+  const ln = await voidLoansAtDeath(client, victim.id, h, opts.killerCh, estateLootRate, heirId);
+  const repossessedCars = Number(ln?.repossessedCars || 0);
+  report.lost.cars = Math.max(0, initialVictimCars - preservedHeirloomCars - repossessedCars);
+  if (opts.killerCh && ln.looted) report.loanLoot = ln.looted;
+  const fv = await voidFavorsAtDeath(client, victim.id, opts.killerCh, estateLootRate);
+  if (opts.killerCh && fv.looted) report.favorLoot = fv.looted;
+
+  // Canonical estate lock ordering (F079, F190):
+  // characters (id ASC) -> districts (id ASC) -> district_bids -> gangs (id ASC) -> child tables.
+  const doomedFronts = (willedBusiness
+    ? await client.query('SELECT id FROM businesses WHERE character_id=$1 AND id<>$2 ORDER BY id ASC', [victim.id, willedBusiness.id])
+    : await client.query('SELECT id FROM businesses WHERE character_id=$1 ORDER BY id ASC', [victim.id])).rows;
+  const doomedFrontIds = doomedFronts.map((df: { id?: unknown }) => String(df.id));
   const refundablePots = (await client.query(
     'SELECT kind FROM bounties WHERE target_character=$1 AND ((hitman IS NOT NULL AND opens_at > now()) OR (expires_at IS NOT NULL AND expires_at <= now())) ORDER BY kind ASC',
     [victim.id],
   )).rows;
+  const refundableKinds = refundablePots.map((p: { kind?: unknown }) => String(p.kind));
+
+  const externalCharIds = new Set<string>();
+  const allEstateGangIds = new Set<string>();
+  if (doomedFrontIds.length) {
+    const sabRows = (await client.query(
+      "SELECT poster_character, poster_gang FROM sabotage_contracts WHERE status='open' AND target_kind='front' AND target_id = ANY($1::text[])",
+      [doomedFrontIds],
+    )).rows;
+    for (const r of sabRows) {
+      if (r.poster_character) externalCharIds.add(String(r.poster_character));
+      if (r.poster_gang) allEstateGangIds.add(String(r.poster_gang));
+    }
+  }
+  if (refundableKinds.length) {
+    const potFunders = (await client.query(
+      'SELECT contributor, funder_gang FROM bounty_contributors WHERE target_character=$1 AND kind = ANY($2::text[])',
+      [victim.id, refundableKinds],
+    )).rows;
+    for (const r of potFunders) {
+      if (!r.contributor) continue;
+      if (r.funder_gang) allEstateGangIds.add(String(r.contributor));
+      else if (String(r.contributor) !== 'HOUSE') externalCharIds.add(String(r.contributor));
+    }
+  }
+  const skipEstateCharIds = new Set<string>([
+    String(victim.id),
+    ...(opts.killerCh?.id ? [String(opts.killerCh.id)] : []),
+  ]);
+  for (const cid of [...externalCharIds].filter((id) => !skipEstateCharIds.has(id)).sort()) {
+    if (!prelockedDeathChars || !prelockedDeathChars.has(cid)) {
+      await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+    }
+  }
+
+  const lockedDistSet = new Set<string>();
+  if (h.victimOwned.gangId) {
+    const heldDistRows = (await client.query('SELECT id FROM districts WHERE holder_gang=$1', [h.victimOwned.gangId])).rows;
+    const bidDistRows = (await client.query('SELECT DISTINCT district_id AS id FROM district_bids WHERE gang_id=$1', [h.victimOwned.gangId])).rows;
+    const contribDistRows = (await client.query('SELECT DISTINCT district_id AS id FROM turf_contest_contributions WHERE contributor_gang_id=$1', [h.victimOwned.gangId])).rows;
+    const distIdsToLock = [...new Set([
+      ...heldDistRows.map((r: { id?: unknown }) => String(r.id)),
+      ...bidDistRows.map((r: { id?: unknown }) => String(r.id)),
+      ...contribDistRows.map((r: { id?: unknown }) => String(r.id)),
+    ])].sort();
+    for (const did of distIdsToLock) {
+      await client.query('SELECT id FROM districts WHERE id=$1 FOR UPDATE', [did]);
+      lockedDistSet.add(did);
+    }
+    if (distIdsToLock.length) {
+      await client.query(
+        'SELECT district_id, gang_id FROM district_bids WHERE district_id = ANY($1::text[]) ORDER BY district_id ASC, gang_id ASC FOR UPDATE',
+        [distIdsToLock],
+      );
+    }
+    const peekGang = (await client.query('SELECT war_with FROM gangs WHERE id=$1', [h.victimOwned.gangId])).rows[0];
+    allEstateGangIds.add(String(h.victimOwned.gangId));
+    if (peekGang?.war_with) allEstateGangIds.add(String(peekGang.war_with));
+  }
+  const wkAtk = opts.warKillAttackerGangId ? String(opts.warKillAttackerGangId) : null;
+  const wkVic = opts.warKillVictimGangId
+    ? String(opts.warKillVictimGangId)
+    : (h.victimOwned.gangId ? String(h.victimOwned.gangId) : null);
+  if (wkAtk && wkVic && wkAtk !== wkVic) {
+    allEstateGangIds.add(wkAtk);
+    allEstateGangIds.add(wkVic);
+  }
+  const gangIdsToLock = [...allEstateGangIds].sort();
+  for (const gid of gangIdsToLock) {
+    await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [gid]);
+  }
+  if (h.victimOwned.gangId) {
+    const gCheck = (await client.query('SELECT war_with FROM gangs WHERE id=$1', [h.victimOwned.gangId])).rows[0];
+    if (gCheck?.war_with && !gangIdsToLock.includes(String(gCheck.war_with))) {
+      const maxLocked = gangIdsToLock[gangIdsToLock.length - 1];
+      if (!maxLocked || String(gCheck.war_with) > maxLocked) {
+        await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [gCheck.war_with]);
+      } else {
+        throw new GameError('contention', 'Family war state shifted — retry.');
+      }
+    }
+  }
+
+  for (const df of doomedFronts) {
+    await refundTargetedSabotage(client, 'front', df.id, { killerCh: opts.killerCh, skipCharIds: [String(victim.id)] });
+  }
+  if (willedBusiness) {
+    await client.query('DELETE FROM businesses WHERE character_id=$1 AND id<>$2', [victim.id, willedBusiness.id]);
+  } else {
+    await client.query('DELETE FROM businesses WHERE character_id=$1', [victim.id]);
+  }
   for (const p of refundablePots) {
     const { selfRefund } = await refundPot(client, victim.id, p.kind, opts.killerCh?.id);
     if (opts.killerCh && selfRefund) opts.killerCh.cash = Number(opts.killerCh.cash) + selfRefund;
@@ -617,42 +794,26 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
       }
     }
   }
-  await client.query("SELECT 1 FROM listings WHERE seller_character=$1 AND item_kind IN ('cb','ammo') FOR UPDATE", [victim.id]);
-  const escrowed = (await client.query("SELECT item_kind, SUM(qty) q FROM listings WHERE seller_character=$1 AND item_kind IN ('cb','ammo') GROUP BY item_kind", [victim.id])).rows;
-  for (const e of escrowed)
-    await h.ledger(client, { currency: e.item_kind, amount: -Number(e.q), reason: 'death:escrow', counterparty: victim.id });
-  await client.query('DELETE FROM listings WHERE seller_character=$1', [victim.id]);
-  const mkt = await voidListingsAtDeath(client, victim.id, opts.killerCh, estateLootRate);
-  if (opts.killerCh && mkt.selfRefund) opts.killerCh.cash = Number(opts.killerCh.cash) + mkt.selfRefund;
-  await burnBidsAtDeath(client, victim.id);
-  const ln = await voidLoansAtDeath(client, victim.id, h, opts.killerCh, estateLootRate, heirId);
-  const repossessedCars = Number(ln?.repossessedCars || 0);
-  report.lost.cars = Math.max(0, initialVictimCars - preservedHeirloomCars - repossessedCars);
-  if (opts.killerCh && ln.looted) report.loanLoot = ln.looted;
-  const fv = await voidFavorsAtDeath(client, victim.id, opts.killerCh, estateLootRate);
-  if (opts.killerCh && fv.looted) report.favorLoot = fv.looted;
+
+  let warKillScored = false;
+  if (wkAtk && wkVic && wkAtk !== wkVic) {
+    const lockedAtk = (await client.query('SELECT id, war_with, war_until FROM gangs WHERE id=$1', [wkAtk])).rows[0];
+    if (warActive(lockedAtk) && String(lockedAtk.war_with) === wkVic) {
+      await client.query(
+        `UPDATE gangs SET war_score_us = war_score_us + CASE WHEN id=$1 THEN $3 ELSE 0 END,
+                          war_score_them = war_score_them + CASE WHEN id=$2 THEN $3 ELSE 0 END
+          WHERE id IN ($1,$2)`,
+        [wkAtk, wkVic, M3.WAR_KILL_POINTS],
+      );
+      warKillScored = true;
+    }
+  }
+
   let inheritSoloGangId: DomainValue = null;
   let rejoinMultiplayerGangId: DomainValue = null;
   let rejoinRole = 'soldier';
   if (h.victimOwned.gangId) {
-    const memberCntPre = Number((await client.query('SELECT COUNT(*) n FROM gang_members WHERE gang_id=$1', [h.victimOwned.gangId])).rows[0]?.n || 0);
-    if (memberCntPre <= 1 && (victim.is_npc || !victim.will_business_kind)) {
-      await client.query('SELECT id FROM districts WHERE holder_gang=$1 ORDER BY id ASC FOR UPDATE', [h.victimOwned.gangId]);
-    }
-    const peekGang = (await client.query('SELECT war_with FROM gangs WHERE id=$1', [h.victimOwned.gangId])).rows[0];
-    const gangIdsToLock = [h.victimOwned.gangId, ...(peekGang?.war_with ? [peekGang.war_with] : [])].map(String).sort();
-    for (const gid of gangIdsToLock) {
-      await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [gid]);
-    }
     const gRow = (await client.query('SELECT id, name, npc_flag, war_with, treasury, omr_reserve, ammo_bank FROM gangs WHERE id=$1', [h.victimOwned.gangId])).rows[0];
-    if (gRow?.war_with && !gangIdsToLock.includes(String(gRow.war_with))) {
-      const maxLocked = gangIdsToLock[gangIdsToLock.length - 1];
-      if (String(gRow.war_with) > maxLocked) {
-        await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [gRow.war_with]);
-      } else {
-        throw new GameError('contention', 'Family war state shifted — retry.');
-      }
-    }
     const mRows = (await client.query('SELECT character_id, role FROM gang_members WHERE gang_id=$1', [h.victimOwned.gangId])).rows;
     const victimMember = mRows.find((m: DomainValue) => String(m.character_id) === String(victim.id));
     if (victimMember) {
@@ -733,6 +894,76 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
             }
           }
         }
+        // F079: Burn solo-gang open turf contest contributions and own district_bids shares so turf escrow cannot shelter cash past death/retirement tax caps.
+        let soloTurfBurn = 0;
+        const soloContribs = (await client.query(
+          'SELECT district_id, lead_gang_id, amount FROM turf_contest_contributions WHERE contributor_gang_id=$1 ORDER BY district_id ASC, lead_gang_id ASC FOR UPDATE',
+          [gRow.id],
+        )).rows;
+        for (const sc of soloContribs) {
+          if (!lockedDistSet.has(String(sc.district_id))) {
+            throw new GameError('contention', 'District contest state shifted — retry.');
+          }
+          const cAmt = Math.max(0, Math.floor(Number(sc.amount || 0)));
+          await client.query(
+            'DELETE FROM turf_contest_contributions WHERE district_id=$1 AND lead_gang_id=$2 AND contributor_gang_id=$3',
+            [sc.district_id, sc.lead_gang_id, gRow.id],
+          );
+          if (cAmt <= 0) continue;
+          const leadBid = (await client.query(
+            'SELECT amount FROM district_bids WHERE district_id=$1 AND gang_id=$2 FOR UPDATE',
+            [sc.district_id, sc.lead_gang_id],
+          )).rows[0];
+          if (leadBid) {
+            const curAmt = Math.max(0, Math.floor(Number(leadBid.amount || 0)));
+            const actualBurn = Math.min(curAmt, cAmt);
+            const nextAmt = curAmt - actualBurn;
+            if (nextAmt > 0) {
+              await client.query(
+                'UPDATE district_bids SET amount=$3 WHERE district_id=$1 AND gang_id=$2',
+                [sc.district_id, sc.lead_gang_id, nextAmt],
+              );
+            } else {
+              await client.query(
+                'DELETE FROM district_bids WHERE district_id=$1 AND gang_id=$2',
+                [sc.district_id, sc.lead_gang_id],
+              );
+            }
+            soloTurfBurn += actualBurn;
+          }
+        }
+        const soloBids = (await client.query(
+          'SELECT district_id, amount FROM district_bids WHERE gang_id=$1 ORDER BY district_id ASC FOR UPDATE',
+          [gRow.id],
+        )).rows;
+        for (const sb of soloBids) {
+          if (!lockedDistSet.has(String(sb.district_id))) {
+            throw new GameError('contention', 'District contest state shifted — retry.');
+          }
+          const bidAmt = Math.max(0, Math.floor(Number(sb.amount || 0)));
+          const allyContribSum = Math.max(0, Math.floor(Number((await client.query(
+            'SELECT COALESCE(SUM(amount), 0) AS s FROM turf_contest_contributions WHERE district_id=$1 AND lead_gang_id=$2 AND contributor_gang_id<>$2',
+            [sb.district_id, gRow.id],
+          )).rows[0]?.s || 0)));
+          const ownShare = Math.max(0, bidAmt - allyContribSum);
+          if (ownShare <= 0) continue;
+          const nextAmt = bidAmt - ownShare;
+          if (nextAmt > 0) {
+            await client.query(
+              'UPDATE district_bids SET amount=$3 WHERE district_id=$1 AND gang_id=$2',
+              [sb.district_id, gRow.id, nextAmt],
+            );
+          } else {
+            await client.query(
+              'DELETE FROM district_bids WHERE district_id=$1 AND gang_id=$2',
+              [sb.district_id, gRow.id],
+            );
+          }
+          soloTurfBurn += ownShare;
+        }
+        if (soloTurfBurn > 0) {
+          await h.ledger(client, { characterId: null, currency: 'cash', amount: -soloTurfBurn, reason: 'turf:claim:burn', counterparty: gRow.id });
+        }
       } else if (!victim.is_npc && gRow && !gRow.npc_flag && mRows.length >= 2) {
         rejoinRole = victimMember.role === 'associate' ? 'associate' : 'soldier';
         await removeMember(client, h.victimOwned.gangId, victim.id, { gangsLocked: true, preserveRivalWarScore: true });
@@ -740,6 +971,12 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
         report.kept.family = gRow.name;
         report.kept.familyRole = rejoinRole;
       } else {
+        if (mRows.length <= 1) {
+          const nowHeld = (await client.query('SELECT id FROM districts WHERE holder_gang=$1', [h.victimOwned.gangId])).rows;
+          if (nowHeld.some((r: { id?: unknown }) => !lockedDistSet.has(String(r.id)))) {
+            throw new GameError('contention', 'Family turf changed — retry.');
+          }
+        }
         await removeMember(client, h.victimOwned.gangId, victim.id, { gangsLocked: true, preserveRivalWarScore: true });
       }
     }
@@ -900,7 +1137,7 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   }
   await client.query('INSERT INTO telemetry (id, account_id, event, props) VALUES ($1,$2,$3,$4)',
     [uid(), victim.account_id, 'death', JSON.stringify({ by: killerName, cars: report.lost.cars, lvl })]);
-  return { heirId, report, orderLoot: mkt.looted, retireCarry, estateTax: lostCash, willedTaxPaid };
+  return { heirId, report, orderLoot: mkt.looted, retireCarry, estateTax: lostCash, willedTaxPaid, warKill: warKillScored };
 }
 
 function defaultHeirName(currentName: string, nextGen: number): string {

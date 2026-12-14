@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, P
 import crypto from 'node:crypto';
 import { recordEventResult } from './events.ts';
 import { GameError, bus, ledger, notify, rngLog, bumpMastery, masteryFx, gainRespect } from './game.ts';
-import { RACES, POPULATION, REGIMEN, raceTierOf, raceRankOf, carOf, carPower, carVal, levelOf, disciplineLvlOf, jailed, hospitalized, usd, coolLeft, coolWait, bloodlineDoctrineOf } from './rules.ts';
+import { RACES, POPULATION, REGIMEN, raceTierOf, raceRankOf, carOf, carPower, carVal, levelOf, disciplineLvlOf, jailed, hospitalized, safeHoused, witproActive, usd, coolLeft, coolWait, bloodlineDoctrineOf } from './rules.ts';
 import { logCarCollect } from './collection.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
@@ -83,6 +83,8 @@ async function spendNos(client: PoolClientLike, car: DomainValue, use: DomainVal
 export async function raceNpc(ch: CharacterRecord, carId: DomainValue, tierId: DomainValue, useNos: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No racing from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to drive — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const lvl = levelOf(Number(ch.respect));
   if (lvl < RACES.MIN_LEVEL) throw new GameError('level', `Racing takes level ${RACES.MIN_LEVEL}.`);
   const tier = raceTierOf(tierId);
@@ -124,6 +126,8 @@ export async function raceNpc(ch: CharacterRecord, carId: DomainValue, tierId: D
 
 export async function buyNos(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No shop time from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const car = raceable(h, carId);
   if (Number(car.nos || 0) >= RACES.NOS_MAX) throw new GameError('maxed', `That car already holds ${RACES.NOS_MAX} charges.`);
   if (Number(ch.cash) < RACES.NOS_COST) throw new GameError('cash', `A nitrous charge costs ${usd(RACES.NOS_COST)}.`);
@@ -138,6 +142,8 @@ export async function buyNos(ch: CharacterRecord, carId: DomainValue, client: Po
 
 export async function tuneCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No shop time from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const car = raceable(h, carId);
   if (Number(car.tune) >= RACES.TUNE_MAX) throw new GameError('maxed', `That engine is already maxed (${RACES.TUNE_MAX}).`);
   const tuneCost = Math.floor(RACES.TUNE_COST * masteryFx(h, 'wheels'));
@@ -201,9 +207,12 @@ function requireCarId(v: DomainValue, code: string, msg: string): string {
 export async function raceChallenge(ch: CharacterRecord, opponent: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No racing from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to drive.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (opponent.id === ch.id) throw new GameError('self', "You don't race your own garage.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', 'No racing family for money.');
-  if (jailed(opponent) || hospitalized(opponent)) throw new GameError('unavailable', "They can't make the start line right now.");
+  if (jailed(opponent) || hospitalized(opponent) || safeHoused(opponent) || witproActive(opponent))
+    throw new GameError('unavailable', "They can't make the start line right now.");
   const amt = Math.floor(Number(body?.wager));
   if (!(Number.isFinite(amt) && amt >= RACES.WAGER_MIN)) throw new GameError('min', `The minimum wager is ${usd(RACES.WAGER_MIN)}.`);
   if (amt > RACES.WAGER_MAX) throw new GameError('max', `The strip caps wagers at ${usd(RACES.WAGER_MAX)}.`);
@@ -274,9 +283,12 @@ export async function raceChallenge(ch: CharacterRecord, opponent: DomainValue, 
 export async function pinkSlipRace(ch: CharacterRecord, opponent: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No racing from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to drive.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (opponent.id === ch.id) throw new GameError('self', "You don't race your own garage.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', 'No taking family iron.');
-  if (jailed(opponent) || hospitalized(opponent)) throw new GameError('unavailable', "They can't make the start line right now.");
+  if (jailed(opponent) || hospitalized(opponent) || safeHoused(opponent) || witproActive(opponent))
+    throw new GameError('unavailable', "They can't make the start line right now.");
   const now = new Date();
   const rideCool = coolLeft(ch.race_at, now.getTime());
   if (rideCool) throw new GameError('cooldown', `Your ride needs ${coolWait(rideCool)} to cool down before the next run.`, { cooldownSeconds: rideCool });
@@ -297,6 +309,12 @@ export async function pinkSlipRace(ch: CharacterRecord, opponent: DomainValue, b
   if (their.listed || their.pledged) throw new GameError('their_unavailable', 'Their car is on the block or pledged.');
   if (their.minted_onchain) throw new GameError('their_extracted', "Their car is on-chain — the title isn't on the table.");
   if (!their.pink_slip) throw new GameError('not_offered', "That car isn't up for pinks.");
+  if (await isCarInOpenGrandPrix(client, my.id)) {
+    throw new GameError('unavailable', 'Your car is entered in the open Grand Prix — wait until the race settles.');
+  }
+  if (await isCarInOpenGrandPrix(client, their.id)) {
+    throw new GameError('their_unavailable', 'Their car is entered in the open Grand Prix — wait until the race settles.');
+  }
   const myHl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
   if (myHl?.heirloom_car_id && String(myHl.heirloom_car_id) === String(my.id)) {
     throw new GameError('heirloom', 'That car is locked as your Dynasty Heirloom — unmark it in Dynasty before racing for pinks.');
@@ -383,8 +401,11 @@ const gpMs = () => Number(process.env.GRAND_PRIX_MS) || RACES.GP.REGISTER_MS; //
 export async function enterGrandPrix(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No racing from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to drive.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (levelOf(Number(ch.respect)) < RACES.GP.MIN_LEVEL) throw new GameError('level', `The Grand Prix runs at level ${RACES.GP.MIN_LEVEL}.`);
   const car = raceable(h, carId); // a car you own, not on the block / pledged
+  if (car.pink_slip) throw new GameError('unavailable', 'Pull the pink-slip listing before entering the Grand Prix.');
   const buyin = RACES.GP.BUYIN;
   if (Number(ch.cash) < buyin) throw new GameError('cash', `The buy-in is ${usd(buyin)}.`);
   const power = carPower(car.model_id, car.trim_id, car.tune, ch.speed, car.dmg, car.rarity); // SNAPSHOT the form at entry
@@ -440,7 +461,7 @@ export async function residentEnterGrandPrix(client: PoolClientLike, r: DomainVa
   const full = (await client.query('SELECT respect, speed FROM characters WHERE id=$1', [r.id])).rows[0];
   if (!full || levelOf(Number(full.respect)) < RACES.GP.MIN_LEVEL) return null;
   const candCars = (await client.query(
-    'SELECT id, model_id, trim_id, tune, dmg, rarity FROM cars WHERE character_id=$1 AND NOT listed AND NOT pledged AND NOT minted_onchain ORDER BY id',
+    'SELECT id, model_id, trim_id, tune, dmg, rarity FROM cars WHERE character_id=$1 AND NOT listed AND NOT pledged AND NOT minted_onchain AND NOT COALESCE(pink_slip, false) ORDER BY id',
     [r.id],
   )).rows;
   let car: DomainValue = null;

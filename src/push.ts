@@ -610,26 +610,26 @@ export async function sweepPush(pool: DbPool) {
   const types = Object.keys(PUSH_TITLES);
   const inList = types.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',');
   const activeSubsSql = configured ? SUBSCRIBED_ACCOUNTS_SQL : ALERT_CHANNEL_ACCOUNTS_SQL;
+  const activeMin = Number(process.env.PUSH_SKIP_ACTIVE_MIN ?? 3);
+  const params: Array<string | Date> = [...types];
+  let activeFilterSql = '';
+  if (activeMin > 0) {
+    params.push(new Date(Date.now() - activeMin * 60000));
+    activeFilterSql = `\n        AND NOT EXISTS (SELECT 1 FROM telemetry t WHERE t.account_id = c.account_id AND t.at > $${params.length})`;
+  }
   const rows = (await pool.query(
     `SELECT n.id, n.type, n.payload, c.account_id
        FROM notifications n
        JOIN characters c ON c.id=n.character_id AND (c.alive OR n.type = 'whacked')
        JOIN ${activeSubsSql} ps ON ps.account_id = c.account_id
       WHERE NOT n.pushed AND NOT n.delivered AND n.type IN (${inList})
-        AND n.created_at > now() - interval '2 hours'
-      ORDER BY c.account_id, n.created_at LIMIT 200`, types)).rows;
+        AND n.created_at > now() - interval '2 hours'${activeFilterSql}
+      ORDER BY c.account_id, n.created_at LIMIT 200`, params)).rows;
   if (!rows.length) return 0;
-  const activeMin = Number(process.env.PUSH_SKIP_ACTIVE_MIN ?? 3);
-  const active = new Set<DomainValue>();
-  if (activeMin > 0) {
-    const a = await pool.query('SELECT DISTINCT account_id FROM telemetry WHERE at > $1',
-      [new Date(Date.now() - activeMin * 60000)]);
-    for (const r of a.rows) active.add(r.account_id);
-  }
-  const byAcct = new Map<DomainValue, DomainValue>();
+  const byAcct = new Map<string, typeof rows>();
   for (const n of rows) {
-    if (active.has(n.account_id)) continue;
-    let g = byAcct.get(n.account_id); if (!g) byAcct.set(n.account_id, g = []);
+    const acctId = String(n.account_id);
+    let g = byAcct.get(acctId); if (!g) byAcct.set(acctId, g = []);
     g.push(n);
   }
   let pushed = 0;

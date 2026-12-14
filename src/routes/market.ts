@@ -30,20 +30,20 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     };
   };
   app.get('/v1/market', async (req: DomainValue) => {
-    const board = await Market.marketBoard(pool);
     const hasPaging = req.query?.limit !== undefined || req.query?.offset !== undefined;
     const rawLimit = Number(req.query?.limit);
     const rawOffset = Number(req.query?.offset);
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(500, Math.floor(rawLimit)) : 200;
     const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
-    const allListings = Array.isArray(board?.listings) ? board.listings : [];
-    const total = allListings.length;
-    if (!hasPaging && total <= 200) return board;
-    const page = allListings.slice(offset, offset + limit);
+    const board = await Market.marketBoard(pool, { limit, offset });
+    const listings = Array.isArray(board?.listings) ? board.listings : [];
+    const total = Number(board?.total ?? listings.length);
+    const { total: _total, ...rest } = board;
+    if (!hasPaging && total <= 200) return rest;
     return {
-      ...board,
-      listings: page,
-      pagination: { total, limit, offset, hasMore: offset + page.length < total },
+      ...rest,
+      listings,
+      pagination: { total, limit, offset, hasMore: offset + listings.length < total },
     };
   });
   app.post('/v1/market', { preHandler: auth }, async (req: DomainValue) =>

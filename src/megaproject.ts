@@ -116,6 +116,13 @@ export async function giveTreasury(ch: CharacterRecord, amount: DomainValue, cli
     throw new GameError('amount', `The smallest brick is ${usd(MEGAPROJECT.MIN_CASH)}.`);
   const g = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'The family is gone.');
+  const liveRole = (await client.query(
+    'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2',
+    [gangId, ch.id],
+  )).rows[0]?.role;
+  if (liveRole !== 'boss' && liveRole !== 'underboss') {
+    throw new GameError('rank', 'Only the boss or underboss commits the family treasury.');
+  }
   const p = await lockProject(client);
   const need = Number(p.target) - Number(p.progress);
   if (p.status !== 'building' || need <= 0) throw new GameError('amount', 'This monument already has its bricks.');
@@ -125,6 +132,7 @@ export async function giveTreasury(ch: CharacterRecord, amount: DomainValue, cli
   if (give <= 0) throw new GameError('amount', 'This monument already has its bricks.');
   if (Number(g.treasury) < give) throw new GameError('treasury', 'Not enough in the family treasury.');
   await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [gangId, give]);
+  if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - give;
   await h.ledger(client, { characterId: null, currency: 'cash', amount: -give, reason: 'megaproject:treasury', counterparty: gangId });
   await h.track(client, ch.account_id, 'megaproject_give', { kind: 'treasury', value: give, gangId });
   return { ok: true, op: 'megaproject_treasury', ...(await credit(client, ch, p, give, gangId)), gangId };

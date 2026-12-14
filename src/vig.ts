@@ -78,6 +78,7 @@ export async function runVigBuyback(pool: DbPool, { priceOmrPerEth, maxEth, txHa
     }
   }
   const client = await pool.connect();
+  let spentBooked = 0, boughtBooked = 0, reserveBooked = 0, prizeBooked = 0;
   try {
     await client.query('BEGIN');
     await client.query('SELECT balance FROM vig_prize_pool WHERE id=1 FOR UPDATE');
@@ -120,10 +121,10 @@ export async function runVigBuyback(pool: DbPool, { priceOmrPerEth, maxEth, txHa
     }
     const toReserve = round6(omrBought * RESERVE_BPS / 10000);
     const toPrize = round6(omrBought - toReserve);
-    const spentBooked = real ? ethToSpend : 0;
-    const boughtBooked = real ? omrBought : 0;
-    const reserveBooked = real ? toReserve : 0;
-    const prizeBooked = real ? toPrize : 0;
+    spentBooked = real ? ethToSpend : 0;
+    boughtBooked = real ? omrBought : 0;
+    reserveBooked = real ? toReserve : 0;
+    prizeBooked = real ? toPrize : 0;
     await client.query(
       'INSERT INTO vig_buyback (id, eth_spent, omr_bought, price_omr_per_eth, to_reserve, to_prize, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
       [uid(), spentBooked, boughtBooked, price, reserveBooked, prizeBooked, normTxHash, real]);
@@ -131,10 +132,12 @@ export async function runVigBuyback(pool: DbPool, { priceOmrPerEth, maxEth, txHa
     if (reserveBooked > 0) await fundReserveInTx(client, reserveBooked);
     if (markSwapRef) await client.query('UPDATE dex_swaps SET booked=true WHERE ref=$1', [String(markSwapRef)]);
     await client.query('COMMIT');
-    if (reserveBooked > 0) await drainQueue(pool);
-    return { ethSpent: spentBooked, omrBought: boughtBooked, toReserve: reserveBooked, toPrize: prizeBooked, real };
   } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
+  if (reserveBooked > 0) {
+    try { await drainQueue(pool); } catch (e) { console.error('[runVigBuyback] drainQueue', e instanceof Error ? e.message : e); }
+  }
+  return { ethSpent: spentBooked, omrBought: boughtBooked, toReserve: reserveBooked, toPrize: prizeBooked, real };
 }
 
 // ── the PLEX bridge (pay a real-money fee in earned $OMR instead of ETH) ──
@@ -163,10 +166,12 @@ export async function payPrizes(pool: DbPool, winners: DomainValue) {
     await client.query('UPDATE vig_prize_pool SET balance=$1, paid_total = paid_total + $2 WHERE id=1', [balance, paid]);
     if (toReserve > 0) await fundReserveInTx(client, toReserve);
     await client.query('COMMIT');
-    if (toReserve > 0) await drainQueue(pool); // drain queued withdrawals once funded_omr commits
-    return { paid, winners: paidWinners };
   } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
+  if (toReserve > 0) {
+    try { await drainQueue(pool); } catch (e) { console.error('[payPrizes] drainQueue', e instanceof Error ? e.message : e); } // drain queued withdrawals once funded_omr commits
+  }
+  return { paid, winners: paidWinners };
 }
 
 export async function fundEventPoolFromPrizes(pool: DbPool, maxOmr = M4.EVENT_FUND_TARGET_OMR) {
@@ -186,10 +191,12 @@ export async function fundEventPoolFromPrizes(pool: DbPool, maxOmr = M4.EVENT_FU
     await ledger(client, { currency: 'omr', amount: moved, reason: 'prize:omr', counterparty: 'event_fund' });
     await fundReserveInTx(client, moved);
     await client.query('COMMIT');
-    await drainQueue(pool);
-    return { moved };
   } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
+  if (moved > 0) {
+    try { await drainQueue(pool); } catch (e) { console.error('[fundEventPoolFromPrizes] drainQueue', e instanceof Error ? e.message : e); }
+  }
+  return { moved };
 }
 
 // ── read model ──
