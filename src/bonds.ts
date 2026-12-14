@@ -19,6 +19,7 @@ const uid = () => crypto.randomUUID();
 const round6 = (x: DomainValue) => Math.round(Number(x) * 1e6) / 1e6;
 const num = (x: DomainValue) => (Number.isFinite(Number(x)) ? Number(x) : NaN);
 const norm = (addr: DomainValue) => { try { return getAddress(addr); } catch { return null; } };
+const MAX_BOND_AMOUNT = 1e15;
 
 function fixedDecimal(value: DomainValue, maxDecimals = 18): string {
   if (typeof value === 'string') {
@@ -26,9 +27,28 @@ function fixedDecimal(value: DomainValue, maxDecimals = 18): string {
     if (/^\d+(?:\.\d+)?$/.test(t)) return t;
   }
   const n = Number(value ?? 0);
-  if (!Number.isFinite(n) || n < 0) return '0';
+  if (!Number.isFinite(n) || n <= 0) return '0';
   const s = n.toFixed(maxDecimals);
-  return s.includes('.') ? s.replace(/\.?0+$/, '') || '0' : s;
+  if (!/[eE]/.test(s)) {
+    return s.includes('.') ? s.replace(/\.?0+$/, '') || '0' : s;
+  }
+  const raw = n.toString();
+  const [coeff, expStr = '0'] = raw.split(/[eE]/);
+  const exp = Number(expStr);
+  const [wholePart, fracPart = ''] = coeff.split('.');
+  const digits = wholePart + fracPart;
+  const decPos = wholePart.length + exp;
+  let expanded: string;
+  if (decPos <= 0) {
+    expanded = `0.${'0'.repeat(-decPos)}${digits}`;
+  } else if (decPos >= digits.length) {
+    expanded = digits + '0'.repeat(decPos - digits.length);
+  } else {
+    expanded = `${digits.slice(0, decPos)}.${digits.slice(decPos)}`;
+  }
+  const [w, f = ''] = expanded.split('.');
+  const trimmed = f.slice(0, maxDecimals).replace(/0+$/, '');
+  return trimmed ? `${w}.${trimmed}` : w;
 }
 
 // Mirror Solidity's two integer divisions, then reserve upward to the ledger's six decimals.
@@ -83,21 +103,28 @@ export async function recordBond(pool: DbPool, { nonce, accountId = null, payer 
   // reconciled at wallet-link (the Store precedent). The mod/test path supplies accountId directly.
   const addr = payer == null ? null : norm(payer);
   if (payer != null && !addr) throw new GameError('bad_payer', 'Payer is not a valid EVM address.');
+  const onchain = onchainPayout != null;
   const eth = num(principalEth);
-  if (!Number.isFinite(eth) || !(eth >= BONDS.MIN_PRINCIPAL_ETH)) throw new GameError('min', `A bond takes at least ${BONDS.MIN_PRINCIPAL_ETH} ETH.`);
+  const ethBooked = round6(eth);
+  if (!Number.isFinite(eth) || !Number.isFinite(ethBooked) || !(eth >= BONDS.MIN_PRINCIPAL_ETH) || (!onchain && ethBooked > MAX_BOND_AMOUNT)) {
+    throw new GameError('min', `A bond takes at least ${BONDS.MIN_PRINCIPAL_ETH} ETH within safe numeric bounds.`);
+  }
   // THE ON-CHAIN (WATCHER) PATH vs THE MOD/SIMULATE PATH. The `Bonded` event carries the AUTHORITATIVE
   // payout + POL/Vig split the contract already computed from the signed quote — but it does NOT re-emit
   // the quote's price/discount. So when `onchainPayout` is set (the watcher), BOOK the event's values
   // directly (the chain is the source of truth); store the effective rate (payout/eth) as oracle_price for
   // the record. The mod/simulate path (no onchainPayout) re-derives payout from an explicit price+discount.
-  const onchain = onchainPayout != null;
   const price = onchain ? (eth > 0 ? round6(num(onchainPayout) / eth) : 0) : num(priceOmrPerEth);
-  if (!onchain && (!Number.isFinite(price) || !(price > 0))) throw new GameError('price', 'A bond needs a live OMR-ETH price.');
+  if (!onchain && (!Number.isFinite(price) || !(price > 0) || price > MAX_BOND_AMOUNT || !Number.isFinite(round6(price)))) {
+    throw new GameError('price', 'A bond needs a live OMR-ETH price within safe numeric bounds.');
+  }
   const disc = discountBps == null ? (onchain ? 0 : BONDS.DISCOUNT_BPS) : Number(discountBps);
   if (!(Number.isFinite(disc) && disc >= 0 && disc <= BONDS.MAX_DISCOUNT_BPS))
     throw new GameError('discount', `The discount runs 0–${BONDS.MAX_DISCOUNT_BPS} bps.`);
   const payout = onchain ? round6(num(onchainPayout)) : bondPayout(eth, price, disc);
-  if (!Number.isFinite(payout) || !(payout > 0)) throw new GameError('payout', 'A bond payout must be positive.');
+  if (!Number.isFinite(payout) || !(payout > 0) || (!onchain && payout > MAX_BOND_AMOUNT)) {
+    throw new GameError('payout', 'A bond payout must be a positive finite amount within safe numeric bounds.');
+  }
   const vestMs = BONDS.VEST_HOURS * 3600000;
   const client = await pool.connect();
   try {
@@ -157,9 +184,12 @@ export async function recordBond(pool: DbPool, { nonce, accountId = null, payer 
         await client.query("UPDATE bond_quotes SET status='bonded' WHERE nonce=$1", [n]);
       }
     }
+    if (![polEth, devEth, rwaEth, vigEth, recPrice].every(Number.isFinite)) {
+      throw new GameError('payout', 'Bond accounting values exceed safe numeric bounds.');
+    }
     await client.query(
       'INSERT INTO bonds (id, nonce, account_id, payer_address, principal_eth, payout_omr, oracle_price, discount_bps, vest_ms, tx_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
-      [uid(), n, acct, addr, round6(eth), payout, recPrice, recDisc, vestMs, txHash]);
+      [uid(), n, acct, addr, ethBooked, payout, recPrice, recDisc, vestMs, txHash]);
     await client.query('UPDATE bond_reserve SET committed_omr = committed_omr + $1, pol_eth = pol_eth + $2, dev_eth = dev_eth + $3, rwa_eth = rwa_eth + $4 WHERE id=1', [payout, polEth, devEth, rwaEth]);
     if (real && !(await client.query("SELECT 1 FROM vig_revenue WHERE source='bond' AND ref=$1", [String(n)])).rows[0])
       await client.query("INSERT INTO vig_revenue (source, ref, kind, gross_eth, vig_eth) VALUES ('bond',$1,'bond',$2,$2)", [String(n), vigEth]);
@@ -218,12 +248,26 @@ export async function reconcileBonds(pool: DbPool, accountId: DomainValue, addre
 // ── the treasury tops up the bond tranche (the budget the protocol will bond out). A treasury act (mod). ──
 export async function fundBondTranche(pool: DbPool, omr: DomainValue) {
   const amt = num(omr);
-  // (red-team R15 L1) reject Infinity/NaN too — `Number(Infinity) > 0` would set capacity_omr to Infinity
-  // (mod-gated + out-of-band bucket, but parity with the player-facing finite guards).
-  if (!Number.isFinite(amt) || !(amt > 0)) throw new GameError('bad_amount', 'Fund a positive OMR amount.');
-  await pool.query('UPDATE bond_reserve SET capacity_omr = capacity_omr + $1 WHERE id=1', [round6(amt)]);
-  const r = (await pool.query('SELECT capacity_omr, committed_omr FROM bond_reserve WHERE id=1')).rows[0];
-  return { ok: true, added: round6(amt), capacityOmr: round6(Number(r.capacity_omr)), committedOmr: round6(Number(r.committed_omr)) };
+  const added = round6(amt);
+  // (red-team R15 L1) reject Infinity/NaN and post-rounding overflow — `round6(1e305)` overflows to Infinity
+  if (!Number.isFinite(amt) || !Number.isFinite(added) || !(added > 0) || added > MAX_BOND_AMOUNT) {
+    throw new GameError('bad_amount', 'Fund a positive finite OMR amount within safe bounds.');
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const cur = (await client.query('SELECT capacity_omr, committed_omr FROM bond_reserve WHERE id=1 FOR UPDATE')).rows[0];
+    const nextCap = round6(Number(cur?.capacity_omr || 0) + added);
+    if (!Number.isFinite(nextCap) || nextCap > MAX_BOND_AMOUNT) {
+      await client.query('ROLLBACK');
+      throw new GameError('bad_amount', 'Bond reserve capacity exceeds safe numeric bounds.');
+    }
+    await client.query('UPDATE bond_reserve SET capacity_omr = capacity_omr + $1 WHERE id=1', [added]);
+    const r = (await client.query('SELECT capacity_omr, committed_omr FROM bond_reserve WHERE id=1')).rows[0];
+    await client.query('COMMIT');
+    return { ok: true, added, capacityOmr: round6(Number(r.capacity_omr)), committedOmr: round6(Number(r.committed_omr)) };
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+  finally { client.release(); }
 }
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════
@@ -340,8 +384,10 @@ async function standingOf(pool: DomainValue, accountId: DomainValue) {
 // Uncapped, repeatable, additive-to-score. A §10.4 BURN (bond:pledge) through the vanity spendOmr till. ──
 export async function pledgeTreasury(ch: CharacterRecord, omr: DomainValue, client: PoolClientLike, h: ActionContext) {
   const amt = num(omr);
-  if (!Number.isFinite(amt) || amt < BONDS.PLEDGE_MIN) throw new GameError('min', `Pledge at least ${BONDS.PLEDGE_MIN} $OMR.`);
   const cost = round6(amt);
+  if (!Number.isFinite(amt) || !Number.isFinite(cost) || amt < BONDS.PLEDGE_MIN || cost < BONDS.PLEDGE_MIN) {
+    throw new GameError('min', `Pledge at least ${BONDS.PLEDGE_MIN} $OMR.`);
+  }
   await spendOmr(client, h, cost, 'bond:pledge'); // debits h.acct.omr + ledgers the burn (throws 'omr' if short)
   // bump the account legend by DIRECT SQL on the same already-locked account row (NUMERIC → pg-mem arith-safe;
   // OFF persistAccount's positional list, so no clobber). h.acct arrives via loadOwned's SELECT *.

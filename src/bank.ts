@@ -10,6 +10,7 @@ import { ACTIVITY, activityScore, activityQualifies, dayOf } from './rules.ts';
 
 const num = (x: DomainValue) => Number(x || 0);
 const round6 = (x: DomainValue) => Math.round(x * 1e6) / 1e6;
+const MAX_BANK_AMOUNT = 1e15;
 
 export const CITY_EPOCH_DAYS = 1;
 
@@ -37,9 +38,15 @@ async function spentByAsset(client: PoolClientLike) {
 
 export async function recordBankBuy(pool: DbPool, { ref, asset = 'USDC', spent, omrBought, txHash = null, bootstrap = false }: DomainValue = {}) {
   if (!ref) throw new GameError('ref', 'Every buy needs a reference.');
+  const assetNorm = String(asset || 'USDC').trim().toUpperCase() || 'USDC';
   const sp = Number(spent); const got = Number(omrBought);
-  if (!Number.isFinite(sp) || !(sp > 0)) throw new GameError('spent', 'Positive amounts only.');
-  if (!Number.isFinite(got) || !(got > 0)) throw new GameError('bought', 'Positive amounts only.');
+  const spBooked = round6(sp); const gotBooked = round6(got);
+  if (!Number.isFinite(sp) || !Number.isFinite(spBooked) || !(spBooked >= 1e-6) || spBooked > MAX_BANK_AMOUNT) {
+    throw new GameError('spent', 'Positive amounts only.');
+  }
+  if (!Number.isFinite(got) || !Number.isFinite(gotBooked) || !(gotBooked >= 1e-6) || gotBooked > MAX_BANK_AMOUNT) {
+    throw new GameError('bought', 'Positive amounts only.');
+  }
   const real = !!txHash;
 
   const client = await pool.connect();
@@ -51,43 +58,55 @@ export async function recordBankBuy(pool: DbPool, { ref, asset = 'USDC', spent, 
       return { already: true, ref };
     }
     if (real) {
-      const rev = (await revenueByAsset(client))[asset] || 0;
-      const already = (await spentByAsset(client))[asset] || 0;
-      if (round6(already + sp) > round6(rev) + 1e-6) {
+      const rev = (await revenueByAsset(client))[assetNorm] || 0;
+      const already = (await spentByAsset(client))[assetNorm] || 0;
+      const nextSpent = round6(already + spBooked);
+      if (!Number.isFinite(nextSpent) || nextSpent > rev + 1e-9) {
         await client.query('ROLLBACK');
-        throw new GameError('budget', `Only ${round6(rev - already)} ${asset} of protocol profit has arrived.`);
+        throw new GameError('budget', `Only ${round6(Math.max(0, rev - already))} ${assetNorm} of protocol profit has arrived.`);
       }
-      const price = round6(got / sp);
+      const price = round6(gotBooked / spBooked);
+      if (!Number.isFinite(price) || !(price > 0)) {
+        await client.query('ROLLBACK');
+        throw new GameError('price_sanity', 'Buy price is outside safe numeric bounds.');
+      }
       const jump = Number(process.env.BANK_MAX_PRICE_JUMP) || 10;
       const lastRow = (await client.query(
         'SELECT spent, omr_bought FROM bank_buys WHERE asset=$1 AND real AND spent > 0 ORDER BY created_at DESC LIMIT 1',
-        [asset])).rows[0];
+        [assetNorm])).rows[0];
       const ref0 = lastRow ? round6(num(lastRow.omr_bought) / num(lastRow.spent)) : 0;
       if (ref0 > 0 && (price > ref0 * jump || price < ref0 / jump)) {
         await client.query('ROLLBACK');
         throw new GameError('price_sanity',
-          `${price} $OMR per ${asset} is more than ${jump}x away from the last real buy (${ref0}).`);
+          `${price} $OMR per ${assetNorm} is more than ${jump}x away from the last real buy (${ref0}).`);
       }
       if (!(ref0 > 0) && !bootstrap) {
         await client.query('ROLLBACK');
         throw new GameError('price_unanchored',
-          `No prior real buy in ${asset} to check ${price} $OMR per ${asset} against — pass bootstrap:true to seed the reference deliberately.`);
+          `No prior real buy in ${assetNorm} to check ${price} $OMR per ${assetNorm} against — pass bootstrap:true to seed the reference deliberately.`);
       }
     }
-    const booked = real ? round6(got) : 0;
+    const booked = real ? gotBooked : 0;
+    const spentStored = real ? spBooked : 0;
+    const p = pool0; // already locked above — re-reading would drop the row lock's whole point
+    const nextBalance = round6(num(p.balance) + booked);
+    const nextBought = round6(num(p.bought_total) + booked);
+    if (!Number.isFinite(nextBalance) || !Number.isFinite(nextBought) || nextBalance > MAX_BANK_AMOUNT || nextBought > MAX_BANK_AMOUNT) {
+      await client.query('ROLLBACK');
+      throw new GameError('bought', 'City pool balance exceeds safe numeric bounds.');
+    }
     const ins = await client.query(
       'INSERT INTO bank_buys (ref, asset, spent, omr_bought, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (ref) DO NOTHING RETURNING ref',
-      [ref, asset, real ? sp : 0, booked, txHash, real]);
+      [ref, assetNorm, spentStored, booked, txHash, real]);
     if (!ins.rowCount) {
       await client.query('COMMIT');
       return { already: true, ref };
     }
-    const p = pool0; // already locked above — re-reading would drop the row lock's whole point
     await client.query(
       'UPDATE bank_city_pool SET balance = $1, bought_total = $2 WHERE id=1',
-      [round6(num(p.balance) + booked), round6(num(p.bought_total) + booked)]);
+      [nextBalance, nextBought]);
     await client.query('COMMIT');
-    return { ref, asset, spent: real ? sp : 0, omrBought: booked, real };
+    return { ref, asset: assetNorm, spent: spentStored, omrBought: booked, real };
   } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
@@ -150,11 +169,12 @@ async function runCityLegInner(pool: DbPool, { endDay = dayOf() - 1, days = CITY
 
     const acctMeta = new Map<string, { agent: boolean }>((await client.query(
       `SELECT ap.account_id, COALESCE(ap.agent_flag, false) AS agent_flag, COALESCE(ap.npc_flag, false) AS npc_flag,
-              COALESCE(a.auth_subject, '') AS auth_subject
+              COALESCE(a.auth_subject, '') AS auth_subject, COALESCE(a.status, 'active') AS status
          FROM account_persistent ap
          LEFT JOIN accounts a ON a.id = ap.account_id`)).rows
       .filter((r: DomainValue) => !(ACTIVITY.EXCLUDE_AGENTS && r.agent_flag) && !(ACTIVITY.EXCLUDE_NPC && r.npc_flag)
-        && !String(r.auth_subject || '').startsWith('house_agent:'))
+        && !String(r.auth_subject || '').startsWith('house_agent:')
+        && String(r.status || 'active') !== 'banned')
       .map((r: DomainValue) => [String(r.account_id), { agent: !!r.agent_flag }]));
 
     const by = await gainsByAccount(client, startDay, endDay);

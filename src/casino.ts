@@ -5,7 +5,7 @@ import { recordEventResult } from './events.ts';
 import { fairSummary } from './fairness.ts';
 import { GameError, bus, npcTier, bumpStanding, bumpMastery, masteryFx, gainRespect, ledger, notify, rngLog } from './game.ts';
 import { takeBoundedAccountDailyClaim } from './accountdaily.ts';
-import { CASINO, UNDERWORLD, MASTERY, POPULATION, numbersDrawOf, dayOf, weekOf, levelOf, hash01, MARKET_SEED, ACCESS_STAKE , jailed, hospitalized, usd , districtName } from './rules.ts';
+import { CASINO, UNDERWORLD, MASTERY, POPULATION, numbersDrawOf, dayOf, weekOf, levelOf, hash01, MARKET_SEED, ACCESS_STAKE, jailed, hospitalized, safeHoused, witproActive, usd, districtName } from './rules.ts';
 
 const d6 = () => 1 + Math.floor(Math.random() * 6);
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1)); // inclusive (the stable.js form-roll)
@@ -55,6 +55,9 @@ async function bumpVolume(client: PoolClientLike, amt: DomainValue) {
 
 function gateBet(ch: CharacterRecord, amount: DomainValue, min: DomainValue, max: DomainValue, roomTerms?: DomainValue) {
   if (jailed(ch)) throw new GameError('jailed', 'No dice in lockup — yet.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape for the den — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The den runs on ${districtName(CASINO.DISTRICT)} — the games are where the lights are.`, { district: CASINO.DISTRICT });
   const amt = Math.floor(Number(amount));
   if (!(amt >= min)) throw new GameError('min', `Table minimum is ${usd(min)}.`);
@@ -79,6 +82,9 @@ export async function hasVelvetPass(db: Queryable, accountId: DomainValue): Prom
 
 export async function buyVelvetRopePass(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No buying into the Velvet Rope room from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape for the Velvet Rope room — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (Number(ch.cash) < VELVET_PASS_COST) {
     throw new GameError('cash', `A 7-day Velvet Rope VIP pass runs ${usd(VELVET_PASS_COST)}.`);
   }
@@ -190,6 +196,10 @@ function parseOptionalLimit(limit: DomainValue): number | null {
 
 // ── BACK-ROOM DICE (PvP, runs under withTwoCharacters) ──
 export async function setFadeLimit(ch: CharacterRecord, limit: DomainValue, client?: Queryable) {
+  if (jailed(ch)) throw new GameError('jailed', 'No hosting back-room dice from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to fade action — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const velvetActive = client
     ? await hasVelvetPass(client, ch.account_id)
     : (velvetPassCache.get(String(ch.account_id)) || 0) > Date.now();
@@ -206,12 +216,18 @@ const HOUSE_FADE_CAP = 2500;
 export async function pvpDice(ch: CharacterRecord, fader: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No dice in lockup — yet.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape for the back room — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The back room is on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
   const houseStandin = !fader;
   if (!houseStandin && fader.id === ch.id) throw new GameError('self', "You can't fade your own action."); // defense-in-depth: withTwoCharacters already throws self (one alive char/account) — explicit like every sibling
-  const limit = houseStandin ? HOUSE_FADE_CAP : (fader.fade_limit != null ? Math.floor(Number(fader.fade_limit)) : 0);
+  const rawLimit = houseStandin ? HOUSE_FADE_CAP : (fader.fade_limit != null ? Math.floor(Number(fader.fade_limit)) : 0);
+  const hostCap = houseStandin
+    ? HOUSE_FADE_CAP
+    : ((await hasVelvetPass(client, fader.account_id)) ? CASINO.HIGH_MAX : CASINO.MAX_BET);
+  const limit = Math.min(rawLimit, hostCap);
   if (!(limit > 0)) throw new GameError('not_fading', "They're not taking action.");
-  if (!houseStandin && (jailed(fader) || hospitalized(fader) || fader.loc !== CASINO.DISTRICT))
+  if (!houseStandin && (jailed(fader) || hospitalized(fader) || safeHoused(fader) || witproActive(fader) || fader.loc !== CASINO.DISTRICT))
     throw new GameError('unavailable', "They're not at the den right now.");
   const amt = Math.floor(Number(amount));
   if (!(amt >= CASINO.MIN_BET)) throw new GameError('min', `Table minimum is ${usd(CASINO.MIN_BET)}.`);
@@ -331,6 +347,10 @@ export async function claimFight(ch: CharacterRecord, client: PoolClientLike, h:
 }
 
 export async function fixFight(ch: CharacterRecord, winner: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No buying referees from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to buy a referee — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss buys a referee.');
   if (winner !== 'a' && winner !== 'b') throw new GameError('side', "Fix it for 'a' or 'b'.");
@@ -339,6 +359,10 @@ export async function fixFight(ch: CharacterRecord, winner: DomainValue, client:
     throw new GameError('turf', `The fix belongs to whoever runs the ${CASINO.DISTRICT}.`);
   const week = weekOf();
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  const gm = (await client.query('SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2', [h.owned.gangId, ch.id])).rows[0];
+  if (!gm || (gm.role !== 'boss' && gm.role !== 'underboss'))
+    throw new GameError('rank', 'Only the boss or underboss buys a referee.');
   const existing = (await client.query('SELECT 1 FROM fight_fixes WHERE week=$1', [week])).rows[0];
   if (existing) throw new GameError('fixed', "This bout's already been bought.");
   if (Number(g.treasury) < CASINO.FIGHT_FIX_COST)
@@ -363,7 +387,7 @@ const GREYHOUNDS = ['Grey Ghost', 'Blue Streak', 'Ol’ Rocket', 'Ash-Can Annie'
 const RACEHORSES = ['War Admiral', 'Sea Biscuit', 'Man o’ Sand', 'Dark Star', 'Native Dancer',
   'Whirlaway', 'Gallant Fox', 'Citation', 'Northern Bell', 'Silky Sullivan'];
 const TRACK_RACES: DomainValue = { dogs: GREYHOUNDS, horses: RACEHORSES };
-const trackPoolOf = (race: DomainValue) => (Object.prototype.hasOwnProperty.call(TRACK_RACES, race) ? TRACK_RACES[race] : null);
+const trackPoolOf = (race: DomainValue) => (typeof race === 'string' && Object.prototype.hasOwnProperty.call(TRACK_RACES, race) ? TRACK_RACES[race] : null);
 
 const trackWeight = (form: DomainValue) => 0.2 + Math.min(1, Math.max(0, Number(form)) / 75) * 1.8;
 export function trackFieldOf(race: DomainValue, day = dayOf(), entries: DomainValue = []) {
@@ -390,6 +414,7 @@ export function trackFieldOf(race: DomainValue, day = dayOf(), entries: DomainVa
 }
 function trackWinnerOf(race: DomainValue, day: DomainValue, entries: DomainValue = []) {
   const runners: DomainValue = trackFieldOf(race, day, entries);
+  if (!runners || !runners.length) return -1;
   const r = hash01(`trackwin:${race}:${day}:${MARKET_SEED}`);
   let acc = 0;
   for (let k = 0; k < runners.length; k++) { acc += runners[k].p; if (r < acc) return k; }
@@ -431,8 +456,17 @@ export async function claimTrack(ch: CharacterRecord, client: PoolClientLike, h:
   for (const b of bets) {
     const d = Number(b.day);
     const entries = await entriesFor(client, b.race, d);
-    const winner = trackWinnerOf(b.race, d, entries);
     const field: DomainValue = trackFieldOf(b.race, d, entries);
+    if (!field || !field.length) {
+      const refund = Number(b.stake);
+      refunded += refund; ch.cash = Number(ch.cash) + refund;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: refund, reason: 'casino:win:track' });
+      await bumpProfit(client, -refund);
+      results.push({ day: d, race: b.race, runner: Number(b.runner), winner: -1, winnerName: null, hit: false, scratched: true });
+      await client.query('DELETE FROM track_bets WHERE character_id=$1 AND day=$2 AND race=$3', [ch.id, d, b.race]);
+      continue;
+    }
+    const winner = trackWinnerOf(b.race, d, entries);
     const cur = field[Number(b.runner)];
     const backed = b.bet_racer_id || null;
     const nowAt = cur ? (cur.racerId || null) : null;
@@ -471,10 +505,14 @@ export async function claimTrack(ch: CharacterRecord, client: PoolClientLike, h:
 
 export async function enterTrackRace(ch: CharacterRecord, racerId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No entries from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to run the track — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The track runs on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
   const r = (await client.query('SELECT * FROM racers WHERE id=$1 FOR UPDATE', [racerId])).rows[0];
   if (!r || r.character_id !== ch.id) throw new GameError('no_racer', "That's not one of your racers.");
   if (r.injured_until && new Date(r.injured_until) > new Date()) throw new GameError('injured', 'That racer is laid up — let them heal.');
+  if (r.kind !== 'horse' && r.kind !== 'dog') throw new GameError('kind', 'Unknown racer kind.');
   const race = r.kind === 'horse' ? 'horses' : 'dogs';
   const day = dayOf();
   if ((await client.query('SELECT 1 FROM track_entries WHERE day=$1 AND race=$2 AND character_id=$3', [day, race, ch.id])).rows[0])
@@ -530,6 +568,9 @@ const futurityMs = () => Number(process.env.FUTURITY_MS) || CASINO.FUTURITY.REGI
 
 export async function nominateFuturity(ch: CharacterRecord, racerId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No nominations from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to nominate a runner — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The futurity runs on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
   const st = (await client.query('SELECT current FROM futurity_state WHERE id=1 FOR UPDATE')).rows[0];
   let g = st.current ? (await client.query("SELECT * FROM futurities WHERE id=$1 AND status='open' FOR UPDATE", [st.current])).rows[0] : null;
@@ -547,12 +588,16 @@ export async function nominateFuturity(ch: CharacterRecord, racerId: DomainValue
   if (Number(ch.cash) < CASINO.FUTURITY.NOMINATE_FEE) throw new GameError('cash', `The nomination fee is ${usd(CASINO.FUTURITY.NOMINATE_FEE)}.`);
   if ((await client.query('SELECT 1 FROM futurity_runners WHERE futurity_id=$1 AND character_id=$2', [g.id, ch.id])).rows[0])
     throw new GameError('entered', "You've already got a runner in this futurity.");
-  const n = Number((await client.query('SELECT COUNT(*) n FROM futurity_runners WHERE futurity_id=$1', [g.id])).rows[0].n);
+  if ((await client.query('SELECT 1 FROM futurity_bets WHERE futurity_id=$1 AND bettor_char=$2', [g.id, ch.id])).rows[0])
+    throw new GameError('own_event', "You've already got action on this card — no nominating into a race you're betting.");
+  const n = Number((await client.query(
+    'SELECT COUNT(*) n FROM futurity_runners r JOIN characters c ON c.id=r.character_id AND c.alive WHERE r.futurity_id=$1',
+    [g.id],
+  )).rows[0].n);
   if (n >= CASINO.FUTURITY.FIELD_MAX) throw new GameError('full', `The card's full — ${CASINO.FUTURITY.FIELD_MAX} runners.`);
   const f = Number(r.speed) + Number(r.stamina) + Number(r.heart);
   ch.cash = Number(ch.cash) - CASINO.FUTURITY.NOMINATE_FEE;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -CASINO.FUTURITY.NOMINATE_FEE, reason: 'casino:futurity:nom', counterparty: g.id });
-  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [CASINO.FUTURITY.NOMINATE_FEE]); // → the buyback (non-refundable, the track-entry precedent)
   await client.query('INSERT INTO futurity_runners (futurity_id, racer_id, character_id, racer_name, kind, form) VALUES ($1,$2,$3,$4,$5,$6)',
     [g.id, r.id, ch.id, r.name, r.kind, f]);
   await h.track(client, ch.account_id, 'casino', { game: 'futurity_nominate' });
@@ -569,7 +614,10 @@ export async function residentNominateFuturity(client: PoolClientLike, r: Domain
   if (!st?.current) return null;                         // REACTIVE: only a futurity a human already opened
   const g = (await client.query("SELECT id, resolves_at FROM futurities WHERE id=$1 AND status='open' FOR UPDATE", [st.current])).rows[0];
   if (!g || new Date(g.resolves_at) <= new Date()) return null;
-  const n = Number((await client.query('SELECT COUNT(*) n FROM futurity_runners WHERE futurity_id=$1', [g.id])).rows[0].n);
+  const n = Number((await client.query(
+    'SELECT COUNT(*) n FROM futurity_runners r JOIN characters c ON c.id=r.character_id AND c.alive WHERE r.futurity_id=$1',
+    [g.id],
+  )).rows[0].n);
   if (n >= POPULATION.EVENTS.FUTURITY_FIELD) return null; // leave room for humans (FIELD_MAX is 8)
   if ((await client.query('SELECT 1 FROM futurity_runners WHERE futurity_id=$1 AND character_id=$2', [g.id, r.id])).rows[0]) return null;
   const racer = (await client.query(
@@ -578,7 +626,6 @@ export async function residentNominateFuturity(client: PoolClientLike, r: Domain
   const f = Number(racer.speed) + Number(racer.stamina) + Number(racer.heart);
   await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [r.id, fee]);
   await ledger(client, { characterId: r.id, currency: 'cash', amount: -fee, reason: 'casino:futurity:nom', counterparty: g.id });
-  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [fee]); // the human path's sink — non-refundable to the buyback
   await client.query('INSERT INTO futurity_runners (futurity_id, racer_id, character_id, racer_name, kind, form) VALUES ($1,$2,$3,$4,$5,$6)',
     [g.id, racer.id, r.id, racer.name, racer.kind, f]);
   return 'nominated_futurity';
@@ -586,12 +633,18 @@ export async function residentNominateFuturity(client: PoolClientLike, r: Domain
 
 export async function betFuturity(ch: CharacterRecord, racerId: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No action from a cell.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to bet the futurity — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const st = (await client.query('SELECT current FROM futurity_state WHERE id=1 FOR UPDATE')).rows[0];
   const g = st?.current ? (await client.query("SELECT * FROM futurities WHERE id=$1 AND status='open' FOR UPDATE", [st.current])).rows[0] : null;
   if (!g) throw new GameError('no_futurity', "There's no futurity taking bets right now.");
   if (new Date(g.resolves_at) <= new Date()) throw new GameError('closed', 'Betting on the futurity is closed.');
   const amt = gateBet(ch, amount, CASINO.FUTURITY.MIN_BET, CASINO.FUTURITY.MAX_BET);
-  const runner = (await client.query('SELECT racer_name FROM futurity_runners WHERE futurity_id=$1 AND racer_id=$2', [g.id, racerId])).rows[0];
+  const runner = (await client.query(
+    'SELECT r.racer_name FROM futurity_runners r JOIN characters c ON c.id=r.character_id AND c.alive WHERE r.futurity_id=$1 AND r.racer_id=$2',
+    [g.id, racerId],
+  )).rows[0];
   if (!runner) throw new GameError('bad_runner', 'Bet on one of the runners in the field.');
   if ((await client.query('SELECT 1 FROM futurity_runners WHERE futurity_id=$1 AND character_id=$2', [g.id, ch.id])).rows[0])
     throw new GameError('own_event', "You've got a runner in this card — no betting on your own race.");
@@ -620,10 +673,9 @@ export async function resolveFuturity(client: PoolClientLike, futurityId: Domain
   const clearCurrent = async () => { await client.query('UPDATE futurity_state SET current=NULL WHERE id=1 AND current=$1', [futurityId]); };
   const lateRunnerChars = (await client.query('SELECT character_id FROM futurity_runners WHERE futurity_id=$1', [futurityId])).rows.map((r: DomainValue) => String(r.character_id));
   const lateBetChars = (await client.query('SELECT bettor_char FROM futurity_bets WHERE futurity_id=$1', [futurityId])).rows.map((r: DomainValue) => String(r.bettor_char));
-  const extraChars = [...new Set([...lateRunnerChars, ...lateBetChars])].filter((cid) => !lockedChars.has(cid)).sort();
-  for (const cid of extraChars) {
-    await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
-    lockedChars.add(cid);
+  const extraChars = [...new Set([...lateRunnerChars, ...lateBetChars])].filter((cid) => !lockedChars.has(cid));
+  if (extraChars.length > 0) {
+    throw new GameError('contention', 'Futurity roster shifted before lock — retry.');
   }
   const runners = (await client.query(
     'SELECT r.racer_id, r.character_id, r.racer_name, r.form, c.alive FROM futurity_runners r LEFT JOIN characters c ON c.id=r.character_id WHERE r.futurity_id=$1', [futurityId])).rows;
@@ -636,8 +688,10 @@ export async function resolveFuturity(client: PoolClientLike, futurityId: Domain
     await ledger(client, { characterId: b.bettor_char, currency: 'cash', amount: Number(b.amount), reason: 'casino:futurity:refund', counterparty: futurityId });
   };
   if (live.length >= CASINO.FUTURITY.MIN_RUNNERS) {
-    // race: snapshotted form + rand(0,VARIANCE) each; rank DESC (the best animal wins, the going is fickle)
-    const ranked = live.map((r: DomainValue) => ({ ...r, score: Number(r.form) + rand(0, CASINO.FUTURITY.VARIANCE) })).sort((a: DomainValue, b: DomainValue) => b.score - a.score);
+    // race: snapshotted form + rand(0,VARIANCE) each; break ties uniformly at random
+    const ranked = live
+      .map((r: DomainValue) => ({ ...r, score: Number(r.form) + rand(0, CASINO.FUTURITY.VARIANCE), tie: Math.random() }))
+      .sort((a: DomainValue, b: DomainValue) => (b.score - a.score) || (b.tie - a.tie));
     const winner = ranked[0];
     // status: the winner's record + the owner LEGEND (account-level, survives death — the sweepTrackEntries pattern).
     // LOCK ORDER: account_persistent BEFORE racers — every player-side racer action holds account_persistent[owner]
@@ -687,6 +741,10 @@ export async function resolveFuturity(client: PoolClientLike, futurityId: Domain
         await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(houseCut / 2)]); // half → the buyback, half burns
       }
     }
+    const nomTotal = runners.length * CASINO.FUTURITY.NOMINATE_FEE;
+    if (nomTotal > 0) {
+      await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [nomTotal]); // nomination fees sweep to buyback once the card runs
+    }
     await client.query("UPDATE futurities SET status='resolved', winner_racer=$2 WHERE id=$1", [futurityId, winner.racer_id]);
     await clearCurrent();
     await rngLog(client, winner.character_id, `casino:futurity:${futurityId}`, winner.score, `winner ${winner.racer_name} · ${ranked.length} runners · pool $${Number(g.pool)}`);
@@ -695,20 +753,24 @@ export async function resolveFuturity(client: PoolClientLike, futurityId: Domain
     for (const r of ranked) await notify(client, r.character_id, 'futurity_result', { racer: r.racer_name, place: ranked.indexOf(r) + 1, of: ranked.length, won: r.racer_id === winner.racer_id });
     return { futurity: futurityId, winner: winner.racer_name, runners: ranked.length, pot: totalWin + totalLose, purse, houseCut };
   }
-  // the card didn't fill — scrap it, refund every LIVE bet + live nomination fee from street_tax (singletons LAST)
+  // the card didn't fill — scrap it, refund every LIVE bet + live nomination fee directly (never drained by buyback)
   for (const b of bets) {
-    if (b.alive) await refundBet(b);
-    else await ledger(client, { currency: 'cash', amount: -Number(b.amount), reason: 'casino:futurity:death', counterparty: futurityId });
+    if (b.alive) {
+      await refundBet(b);
+      await notify(client, b.bettor_char, 'event_result', { kind: 'futurity', icon: '🎠', headline: 'Futurity card scrapped — stakes refunded', outcome: 'scratched', stake: Number(b.amount), payout: Number(b.amount) });
+    } else {
+      await ledger(client, { currency: 'cash', amount: -Number(b.amount), reason: 'casino:futurity:death', counterparty: futurityId });
+    }
   }
-  const taxRow = (await client.query('SELECT pool FROM street_tax WHERE id=1 FOR UPDATE')).rows[0];
-  let availTax = Math.floor(Number(taxRow?.pool || 0));
   const nomFee = CASINO.FUTURITY.NOMINATE_FEE;
   for (const runner of live) {
-    if (availTax < nomFee) break;
-    availTax -= nomFee;
-    await client.query('UPDATE street_tax SET pool=$1 WHERE id=1', [availTax]);
     await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [runner.character_id, nomFee]);
     await ledger(client, { characterId: runner.character_id, currency: 'cash', amount: nomFee, reason: 'casino:futurity:nom:refund', counterparty: futurityId });
+    await notify(client, runner.character_id, 'futurity_scrapped', { racer: runner.racer_name, refund: nomFee });
+  }
+  const deadNomTotal = Math.max(0, runners.length - live.length) * nomFee;
+  if (deadNomTotal > 0) {
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [deadNomTotal]);
   }
   await client.query("UPDATE futurities SET status='scrapped' WHERE id=$1", [futurityId]);
   await clearCurrent();
@@ -733,7 +795,10 @@ async function futurityInfo(pool: DbPool, characterId: DomainValue) {
   const base = { nominateFee: CASINO.FUTURITY.NOMINATE_FEE, minRunners: CASINO.FUTURITY.MIN_RUNNERS, fieldMax: CASINO.FUTURITY.FIELD_MAX,
     minBet: CASINO.FUTURITY.MIN_BET, maxBet: CASINO.FUTURITY.MAX_BET };
   if (!g || new Date(g.resolves_at) <= new Date()) return { ...base, open: false };
-  const runners = (await pool.query('SELECT racer_id, racer_name, kind, form, character_id FROM futurity_runners WHERE futurity_id=$1 ORDER BY form DESC', [g.id])).rows;
+  const runners = (await pool.query(
+    'SELECT r.racer_id, r.racer_name, r.kind, r.form, r.character_id FROM futurity_runners r JOIN characters c ON c.id=r.character_id AND c.alive WHERE r.futurity_id=$1 ORDER BY r.form DESC',
+    [g.id],
+  )).rows;
   const bets = (await pool.query('SELECT racer_id, amount FROM futurity_bets WHERE futurity_id=$1', [g.id])).rows;
   const poolByRunner: DomainRow = {}; for (const b of bets) poolByRunner[b.racer_id] = (poolByRunner[b.racer_id] || 0) + Number(b.amount);
   const myBet = (await pool.query('SELECT racer_id, amount FROM futurity_bets WHERE futurity_id=$1 AND bettor_char=$2', [g.id, characterId])).rows[0];
@@ -884,6 +949,9 @@ export async function blackjackDeal(ch: CharacterRecord, amount: DomainValue, cl
 
 export async function blackjackHit(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No cards in lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape for the table — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The table is on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
   const hand = (await client.query('SELECT * FROM blackjack_hands WHERE character_id=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!hand) throw new GameError('no_hand', 'No hand in play — deal first.');
@@ -904,6 +972,9 @@ export async function blackjackHit(ch: CharacterRecord, client: PoolClientLike, 
 
 export async function blackjackStand(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No cards in lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape for the table — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The table is on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
   const hand = (await client.query('SELECT * FROM blackjack_hands WHERE character_id=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!hand) throw new GameError('no_hand', 'No hand in play — deal first.');
@@ -912,6 +983,9 @@ export async function blackjackStand(ch: CharacterRecord, client: PoolClientLike
 
 export async function blackjackDouble(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No cards in lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape for the table — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The table is on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
   const hand = (await client.query('SELECT * FROM blackjack_hands WHERE character_id=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!hand) throw new GameError('no_hand', 'No hand in play — deal first.');
@@ -982,6 +1056,10 @@ function dealPoker() { // a real 52-card shuffle — distinct cards matter for p
 }
 
 export async function setPokerLimit(ch: CharacterRecord, limit: DomainValue, client?: Queryable) {
+  if (jailed(ch)) throw new GameError('jailed', 'No dealing cards from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to deal — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const velvetActive = client
     ? await hasVelvetPass(client, ch.account_id)
     : (velvetPassCache.get(String(ch.account_id)) || 0) > Date.now();
@@ -996,11 +1074,15 @@ export async function setPokerLimit(ch: CharacterRecord, limit: DomainValue, cli
 export async function playPoker(ch: CharacterRecord, dealer: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No cards in lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to sit down — see the Doc."); // the sibling actor gate (red-team F2)
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The table is on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
   if (dealer.id === ch.id) throw new GameError('self', "You can't play your own table."); // defense-in-depth: withTwoCharacters already throws self — explicit like every sibling
-  const limit = dealer.poker_limit != null ? Math.floor(Number(dealer.poker_limit)) : 0;
+  const rawLimit = dealer.poker_limit != null ? Math.floor(Number(dealer.poker_limit)) : 0;
+  const hostCap = (await hasVelvetPass(client, dealer.account_id)) ? CASINO.HIGH_MAX : CASINO.MAX_BET;
+  const limit = Math.min(rawLimit, hostCap);
   if (!(limit > 0)) throw new GameError('not_dealing', "They're not dealing a hand.");
-  if (jailed(dealer) || hospitalized(dealer) || dealer.loc !== CASINO.DISTRICT)
+  if (jailed(dealer) || hospitalized(dealer) || safeHoused(dealer) || witproActive(dealer) || dealer.loc !== CASINO.DISTRICT)
     throw new GameError('unavailable', "They're not at the table right now.");
   const amt = Math.floor(Number(amount));
   if (!(amt >= CASINO.POKER_MIN)) throw new GameError('min', `Table minimum is ${usd(CASINO.POKER_MIN)}.`);
@@ -1046,6 +1128,9 @@ function deal7() { // an independent 7-card hand from a fresh shuffle (scales to
 
 export async function enterTournament(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   if (jailed(ch)) throw new GameError('jailed', 'No cards in lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape for the big table — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The big table is on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
   const buyin = CASINO.TOURNEY.BUYIN;
   if (Number(ch.cash) < buyin) throw new GameError('cash', `The buy-in is ${usd(buyin)}.`);
@@ -1205,10 +1290,9 @@ export async function resolveTournament(client: PoolClientLike, tid: DomainValue
   if (!t) return null;
   const extraChars = [...new Set(
     (await client.query('SELECT character_id FROM poker_entries WHERE tournament_id=$1', [tid])).rows.map((r: DomainValue) => String(r.character_id)),
-  )].filter((cid) => !lockedChars.has(cid)).sort();
-  for (const cid of extraChars) {
-    await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
-    lockedChars.add(cid);
+  )].filter((cid) => !lockedChars.has(cid));
+  if (extraChars.length > 0) {
+    throw new GameError('contention', 'Tournament roster shifted before lock — retry.');
   }
   const pool = Number(t.pool);
   const entries = (await client.query(
@@ -1297,21 +1381,45 @@ export async function denInfo(pool: DbPool, characterId: DomainValue) {
   const trackBetRows = (await pool.query('SELECT day, race, runner, stake, odds FROM track_bets WHERE character_id=$1 ORDER BY day', [characterId])).rows;
   const trackBets: DomainValue[] = [];
   for (const t of trackBetRows) {
-    const f: DomainValue = trackFieldOf(t.race, Number(t.day), await entriesFor(pool, t.race, Number(t.day))); const r = f[Number(t.runner)];
+    const f: DomainValue = trackFieldOf(t.race, Number(t.day), await entriesFor(pool, t.race, Number(t.day)));
+    const r = f ? f[Number(t.runner)] : null;
     trackBets.push({ day: Number(t.day), race: t.race, runner: Number(t.runner), post: r?.post, name: r?.name,
       odds: t.odds != null ? Number(t.odds) : r?.odds, stake: Number(t.stake), matured: Number(t.day) < today });
   }
   const myTrackEntries = (await pool.query('SELECT race, post, racer_name, form FROM track_entries WHERE character_id=$1 AND day=$2', [characterId, today])).rows
     .map((e: DomainValue) => ({ race: e.race, post: Number(e.post) + 1, racer: e.racer_name, form: Number(e.form) }));
+  const nowMs = Date.now();
   const faders = (await pool.query(
-    `SELECT id, name, fade_limit FROM characters WHERE alive AND fade_limit IS NOT NULL AND loc=$1 AND id<>$2 ORDER BY fade_limit DESC LIMIT 20`,
-    [CASINO.DISTRICT, characterId])).rows.map((f: DomainValue) => ({ id: f.id, name: f.name, fadeLimit: Math.floor(Number(f.fade_limit)) }));
+    `SELECT c.id, c.name, c.fade_limit, vp.expires_at AS velvet_expires_at
+       FROM characters c
+       LEFT JOIN casino_velvet_passes vp ON vp.account_id = c.account_id
+      WHERE c.alive AND c.fade_limit IS NOT NULL AND c.loc=$1 AND c.id<>$2
+        AND (c.jail_until IS NULL OR c.jail_until <= now())
+        AND (c.hosp_until IS NULL OR c.hosp_until <= now())
+        AND (c.safe_until IS NULL OR c.safe_until <= now())
+        AND (c.witpro_until IS NULL OR c.witpro_until <= now())
+      ORDER BY c.fade_limit DESC LIMIT 20`,
+    [CASINO.DISTRICT, characterId])).rows.map((f: DomainValue) => {
+    const cap = (f.velvet_expires_at && new Date(f.velvet_expires_at).getTime() > nowMs) ? CASINO.HIGH_MAX : CASINO.MAX_BET;
+    return { id: f.id, name: f.name, fadeLimit: Math.min(Math.floor(Number(f.fade_limit)), cap) };
+  });
   const bj = (await pool.query('SELECT bet, dbl, player, dealer FROM blackjack_hands WHERE character_id=$1', [characterId])).rows[0];
   const hand = bj ? (() => { const p = parseCards(bj.player), d = parseCards(bj.dealer);
     return { bet: Number(bj.bet), doubled: !!bj.dbl, player: p, playerTotal: handValue(p).total, dealerUp: d[0], canDouble: p.length === 2 && !bj.dbl }; })() : null;
   const pokerTables = (await pool.query(
-    `SELECT id, name, poker_limit FROM characters WHERE alive AND poker_limit IS NOT NULL AND loc=$1 AND id<>$2 ORDER BY poker_limit DESC LIMIT 20`,
-    [CASINO.DISTRICT, characterId])).rows.map((f: DomainValue) => ({ id: f.id, name: f.name, limit: Math.floor(Number(f.poker_limit)) }));
+    `SELECT c.id, c.name, c.poker_limit, vp.expires_at AS velvet_expires_at
+       FROM characters c
+       LEFT JOIN casino_velvet_passes vp ON vp.account_id = c.account_id
+      WHERE c.alive AND c.poker_limit IS NOT NULL AND c.loc=$1 AND c.id<>$2
+        AND (c.jail_until IS NULL OR c.jail_until <= now())
+        AND (c.hosp_until IS NULL OR c.hosp_until <= now())
+        AND (c.safe_until IS NULL OR c.safe_until <= now())
+        AND (c.witpro_until IS NULL OR c.witpro_until <= now())
+      ORDER BY c.poker_limit DESC LIMIT 20`,
+    [CASINO.DISTRICT, characterId])).rows.map((f: DomainValue) => {
+    const cap = (f.velvet_expires_at && new Date(f.velvet_expires_at).getTime() > nowMs) ? CASINO.HIGH_MAX : CASINO.MAX_BET;
+    return { id: f.id, name: f.name, limit: Math.min(Math.floor(Number(f.poker_limit)), cap) };
+  });
   const st = (await pool.query('SELECT current FROM poker_state WHERE id=1')).rows[0];
   const tr = st?.current ? (await pool.query("SELECT * FROM poker_tournaments WHERE id=$1 AND status='open'", [st.current])).rows[0] : null;
   const tourney = tr ? {
@@ -1425,9 +1533,15 @@ export async function settleWarBookPool(
     )).rows.map((r: DomainRow) => String(r.character_id)),
   )].filter((cid) => !actorIds.has(cid)).sort();
   const lockedBettors = new Set<string>(actorIds);
+  const aliveByChar = new Map<string, boolean>();
+  for (const act of actors) {
+    const row = (await client.query('SELECT alive FROM characters WHERE id=$1', [act.id])).rows[0];
+    aliveByChar.set(String(act.id), Boolean(row?.alive));
+  }
   for (const cid of preBettors) {
-    await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+    const row = (await client.query('SELECT alive FROM characters WHERE id=$1 FOR UPDATE', [cid])).rows[0];
     lockedBettors.add(cid);
+    aliveByChar.set(cid, Boolean(row?.alive));
   }
   const pools = (await client.query(
     "SELECT * FROM war_book_pools WHERE ref_id=$1 AND status='open' ORDER BY id FOR UPDATE",
@@ -1437,20 +1551,17 @@ export async function settleWarBookPool(
   let settled = 0;
   for (const p of pools) {
     const bets = (await client.query(
-      'SELECT b.*, c.alive FROM war_book_bets b LEFT JOIN characters c ON c.id = b.character_id WHERE b.pool_id=$1 ORDER BY b.id FOR UPDATE OF b',
+      'SELECT b.* FROM war_book_bets b WHERE b.pool_id=$1 ORDER BY b.id FOR UPDATE',
       [p.id],
     )).rows;
-    const extraBettors = [...new Set(bets.map((b: DomainRow) => String(b.character_id)))]
-      .filter((cid) => !lockedBettors.has(cid))
-      .sort();
-    for (const cid of extraBettors) {
-      await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
-      lockedBettors.add(cid);
+    if (bets.some((b: DomainRow) => !lockedBettors.has(String(b.character_id)))) {
+      throw new GameError('contention', 'War book bet roster shifted before lock — retry.');
     }
     const liveBets: DomainRow[] = [];
     for (const b of bets) {
       const amt = Math.max(0, Math.floor(Number(b.amount || 0)));
-      if (!b.alive) {
+      const isAlive = aliveByChar.get(String(b.character_id)) === true;
+      if (!isAlive) {
         if (amt > 0) {
           await ledger(client, { characterId: null, currency: 'cash', amount: -amt, reason: 'war_book:death', counterparty: p.id });
         }
@@ -1615,17 +1726,41 @@ export async function placeWarBookBet(
   h: ActionContext,
 ) {
   if (jailed(ch)) throw new GameError('jailed', 'No betting the war book from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to bet the war book — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const p = (await client.query('SELECT * FROM war_book_pools WHERE id=$1 FOR UPDATE', [String(poolId || '')])).rows[0];
   if (!p || p.status !== 'open') throw new GameError('closed', 'That war book pool is no longer open.');
   if (new Date(p.closes_at).getTime() <= Date.now()) {
     throw new GameError('closed', 'Betting on that war has closed.');
+  }
+  if (String(p.event_kind) === 'war') {
+    const gRows = (await client.query(
+      'SELECT id, war_with, war_until FROM gangs WHERE id IN ($1, $2)',
+      [String(p.side_a), String(p.side_b)],
+    )).rows;
+    const gA = gRows.find((r: DomainRow) => String(r.id) === String(p.side_a));
+    const gB = gRows.find((r: DomainRow) => String(r.id) === String(p.side_b));
+    const nowMs = Date.now();
+    const activeA = Boolean(gA && String(gA.war_with || '') === String(p.side_b) && gA.war_until && new Date(gA.war_until).getTime() > nowMs);
+    const activeB = Boolean(gB && String(gB.war_with || '') === String(p.side_a) && gB.war_until && new Date(gB.war_until).getTime() > nowMs);
+    if (!activeA || !activeB) {
+      throw new GameError('closed', 'That syndicate war is no longer active.');
+    }
   }
   const rawSide = String(side || '').trim();
   const chosenSide = rawSide === 'a' ? String(p.side_a) : rawSide === 'b' ? String(p.side_b) : rawSide;
   if (chosenSide !== String(p.side_a) && chosenSide !== String(p.side_b)) {
     throw new GameError('bad_side', 'Back one of the two belligerents in this pool.');
   }
-  const myGang = h.owned?.gangId || null;
+  const liveGangRow = (await client.query(
+    `SELECT gm.gang_id FROM gang_members gm
+       JOIN characters c ON c.id = gm.character_id AND c.alive
+      WHERE c.account_id = $1
+      LIMIT 1`,
+    [ch.account_id],
+  )).rows[0];
+  const myGang = liveGangRow?.gang_id || h.owned?.gangId || null;
   if (myGang && (myGang === String(p.side_a) || myGang === String(p.side_b)) && chosenSide !== myGang) {
     throw new GameError('conflict', 'Made family members cannot bet against their own family in a syndicate war.');
   }

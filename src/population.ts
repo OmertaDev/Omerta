@@ -3,7 +3,7 @@ import type { DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts'
 import crypto from 'node:crypto';
 import { payVig } from './loans.ts';
 import { GameError, ledger, notify } from './game.ts';
-import { wipeFighterAtDeath } from './boxing.ts';
+import { cancelMainEventsAtDeath, wipeFighterAtDeath } from './boxing.ts';
 import { residentEnterTournament, residentNominateFuturity } from './casino.ts';
 import { residentEnterGrandPrix } from './races.ts';
 import { residentEnterStakes } from './stable.ts';
@@ -12,6 +12,7 @@ import { goodsBuyQuote } from './goodsquote.ts';
 import { checkpointCasinoRakeback, checkpointCasinoOwnerRemoval } from './casinorakeback.ts';
 import { createGang, joinGang, removeMember } from './social/gangs.ts';
 import { clearInboundPointers } from './social/estate.ts';
+import { refundPot } from './social/contracts.ts';
 import { POPULATION, NPC_FIRST, NPC_LAST, npcBandOf, DISTRICTS, PACING, dayOf, seasonIdxOf,
          LOAN, loanOwed, loanVig, GOODS, BLACK_MARKET, M3, DUELS, CASINO, CARS, RACES, SPEAKEASY, priceBlock,
          BOXING, STABLE, stableKindOf, FIGHTER_MONIKERS, RACER_NAMES, rollRarity, FAMILY_WAR } from './rules.ts';
@@ -142,7 +143,7 @@ export async function spawnResident(client: PoolClientLike, opts: DomainValue = 
  * ledgered SINK) so the §10.4 books close exactly, then marks them dead WITHOUT an estate: a retired
  * resident leaves no heir, which is how headcount makes room for fresh faces.
  */
-export async function retireResident(client: PoolClientLike, charId: DomainValue) {
+export async function retireResident(client: PoolClientLike, charId: DomainValue, opts?: DomainValue) {
   const preLenders = (await client.query(
     "SELECT lender_character FROM loans WHERE borrower_character=$1 AND status='active' AND lender_character IS NOT NULL AND lender_character <> 'HOUSE'",
     [charId],
@@ -159,7 +160,30 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
         AND sc.poster_gang IS NULL AND sc.poster_character IS NOT NULL`,
     [charId],
   )).rows.map((r: DomainValue) => String(r.poster_character));
-  const lockIds = [...new Set([String(charId), ...preLenders, ...preBorrowers, ...preSabPosters])].sort();
+  const preBgPrincipals = (await client.query(
+    'SELECT principal_id FROM bodyguard_escrow WHERE guard_id=$1',
+    [charId],
+  )).rows.map((r: DomainValue) => String(r.principal_id));
+  const preBountyFunders = (await client.query(
+    "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND NOT funder_gang AND contributor <> 'HOUSE'",
+    [charId],
+  )).rows.map((r: DomainValue) => String(r.contributor));
+  const preBoxingBettors = (await client.query(
+    `SELECT b.bettor_char
+       FROM boxing_bets b
+       JOIN boxing_bouts o ON o.id = b.bout_id
+      WHERE o.status='booked' AND (o.a_char=$1 OR o.b_char=$1)`,
+    [charId],
+  )).rows.map((r: DomainValue) => String(r.bettor_char));
+  const lockIds = [...new Set([
+    String(charId),
+    ...preLenders,
+    ...preBorrowers,
+    ...preSabPosters,
+    ...preBgPrincipals,
+    ...preBountyFunders,
+    ...preBoxingBettors,
+  ])].sort();
   let c: DomainValue = null;
   const lockedChars = new Map<string, DomainValue>();
   for (const id of lockIds) {
@@ -172,6 +196,13 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
     }
   }
   if (!c) return null;
+  if (opts && typeof opts === 'object' && opts.skipActiveLender) {
+    const activeLent = (await client.query(
+      "SELECT id FROM loans WHERE lender_character=$1 AND status='active' FOR UPDATE",
+      [charId],
+    )).rows[0];
+    if (activeLent) return null;
+  }
   await checkpointCasinoOwnerRemoval(client, charId);
 
   let reclaimed = 0;
@@ -261,6 +292,98 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
     await client.query('UPDATE characters SET ammo=$2, cb=$3 WHERE id=$1',
       [charId, Number(c.ammo || 0) + restoredAmmo, Number(c.cb || 0) + restoredCb]);
   }
+  const bgOwn = (await client.query(
+    'SELECT bonus FROM bodyguard_escrow WHERE principal_id=$1 FOR UPDATE',
+    [charId],
+  )).rows[0];
+  if (bgOwn) {
+    const bAmt = Math.max(0, Math.floor(Number(bgOwn.bonus || 0)));
+    await client.query('DELETE FROM bodyguard_escrow WHERE principal_id=$1', [charId]);
+    if (bAmt > 0) {
+      await ledger(client, { characterId: null, currency: 'cash', amount: -bAmt, reason: 'bodyguard:escrow:death', counterparty: charId });
+    }
+  }
+  const bgGuarding = (await client.query(
+    'SELECT principal_id, bonus FROM bodyguard_escrow WHERE guard_id=$1 ORDER BY principal_id FOR UPDATE',
+    [charId],
+  )).rows;
+  for (const row of bgGuarding) {
+    const principalKey = String(row.principal_id);
+    if (principalKey !== String(charId) && !lockedChars.has(principalKey)) {
+      throw new GameError('contention', 'Roster shifted before retire lock — retry.');
+    }
+    const bAmt = Math.max(0, Math.floor(Number(row.bonus || 0)));
+    await client.query('DELETE FROM bodyguard_escrow WHERE principal_id=$1', [row.principal_id]);
+    if (bAmt <= 0) continue;
+    const pRow = lockedChars.get(principalKey);
+    if (pRow?.alive) {
+      const paidP = await client.query(
+        'UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id',
+        [row.principal_id, bAmt],
+      );
+      if (paidP.rowCount) {
+        await ledger(client, { characterId: row.principal_id, currency: 'cash', amount: bAmt, reason: 'bodyguard:escrow:refund', counterparty: charId });
+        continue;
+      }
+    }
+    await ledger(client, { characterId: null, currency: 'cash', amount: -bAmt, reason: 'bodyguard:escrow:death', counterparty: charId });
+  }
+  const targetBounties = (await client.query(
+    'SELECT kind, amount FROM bounties WHERE target_character=$1 ORDER BY kind FOR UPDATE',
+    [charId],
+  )).rows;
+  for (const tb of targetBounties) {
+    const liveFunders = (await client.query(
+      "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang AND contributor <> 'HOUSE'",
+      [charId, tb.kind],
+    )).rows;
+    if (liveFunders.some((f: DomainValue) => String(f.contributor) !== String(charId) && !lockedChars.has(String(f.contributor)))) {
+      throw new GameError('contention', 'Roster shifted before retire lock — retry.');
+    }
+    const potAmt = Math.max(0, Math.floor(Number(tb.amount || 0)));
+    const { refunded, selfRefund } = await refundPot(client, charId, tb.kind, charId);
+    if (selfRefund > 0) reclaimed += selfRefund;
+    const residual = potAmt - refunded;
+    if (residual > 0) {
+      await ledger(client, { currency: 'cash', amount: -residual, reason: 'death:bounty', counterparty: charId });
+    }
+  }
+  await client.query('UPDATE bounties SET hitman=NULL, opens_at=NULL WHERE hitman=$1', [charId]);
+  const fundedTargets = (await client.query(
+    `SELECT target_character, kind FROM bounty_contributors
+      WHERE contributor=$1 AND NOT funder_gang
+      ORDER BY target_character ASC, kind ASC`,
+    [charId],
+  )).rows;
+  for (const ft of fundedTargets) {
+    const pot = (await client.query(
+      'SELECT amount FROM bounties WHERE target_character=$1 AND kind=$2 FOR UPDATE',
+      [ft.target_character, ft.kind],
+    )).rows[0];
+    const contrib = (await client.query(
+      'SELECT amount FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3 AND NOT funder_gang FOR UPDATE',
+      [ft.target_character, ft.kind, charId],
+    )).rows[0];
+    if (!contrib) continue;
+    const burnAmt = Math.max(0, Math.floor(Number(contrib.amount || 0)));
+    await client.query(
+      'DELETE FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3 AND NOT funder_gang',
+      [ft.target_character, ft.kind, charId],
+    );
+    if (pot) {
+      const rem = Math.max(0, Math.floor(Number(pot.amount || 0)) - burnAmt);
+      if (rem > 0) {
+        await client.query('UPDATE bounties SET amount=$3 WHERE target_character=$1 AND kind=$2', [ft.target_character, ft.kind, rem]);
+      } else {
+        await client.query('DELETE FROM bounties WHERE target_character=$1 AND kind=$2', [ft.target_character, ft.kind]);
+        await client.query('DELETE FROM bounty_gang_roster WHERE target_character=$1 AND kind=$2', [ft.target_character, ft.kind]);
+      }
+      if (burnAmt > 0) {
+        await ledger(client, { characterId: null, currency: 'cash', amount: -burnAmt, reason: 'death:bounty', counterparty: ft.target_character });
+      }
+    }
+  }
+  await client.query('DELETE FROM bounty_immunities WHERE target_character=$1 OR poster_key=$1', [charId]);
   if (reclaimed > 0) await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [charId, reclaimed]);
 
   const actives = (await client.query(
@@ -333,6 +456,20 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
   }
   await client.query('DELETE FROM boats WHERE character_id=$1', [charId]);
   await client.query('DELETE FROM businesses WHERE character_id=$1', [charId]);
+  const openBouts = (await client.query(
+    "SELECT id FROM boxing_bouts WHERE status='booked' AND (a_char=$1 OR b_char=$1) ORDER BY id FOR UPDATE",
+    [charId],
+  )).rows;
+  for (const ob of openBouts) {
+    const liveBettors = (await client.query(
+      'SELECT bettor_char FROM boxing_bets WHERE bout_id=$1',
+      [ob.id],
+    )).rows;
+    if (liveBettors.some((b: DomainValue) => String(b.bettor_char) !== String(charId) && !lockedChars.has(String(b.bettor_char)))) {
+      throw new GameError('contention', 'Roster shifted before retire lock — retry.');
+    }
+  }
+  await cancelMainEventsAtDeath(client, charId, null);
   await wipeFighterAtDeath(client, charId);
   await client.query('DELETE FROM racers WHERE character_id=$1', [charId]);
   await client.query('DELETE FROM character_cargo WHERE character_id=$1', [charId]);
@@ -383,7 +520,13 @@ const NOT_ON_A_JOB = `AND id NOT IN (SELECT m.character_id FROM crew_heist_membe
                       AND id NOT IN (SELECT wm.character_id FROM world_raid_members wm
                         JOIN world_raids wr ON wr.id = wm.raid_id WHERE wr.status='planning')
                       AND id NOT IN (SELECT l.borrower_character FROM loans l
-                        WHERE l.status='active' AND l.borrower_character IS NOT NULL AND l.lender_character <> 'HOUSE')`;
+                        WHERE l.status='active' AND l.borrower_character IS NOT NULL AND l.lender_character <> 'HOUSE')
+                      AND id NOT IN (SELECT l.lender_character FROM loans l
+                        WHERE l.status='active' AND l.lender_character IS NOT NULL)
+                      AND id NOT IN (SELECT bb.a_char FROM boxing_bouts bb
+                        WHERE bb.status='booked' AND bb.a_char IS NOT NULL)
+                      AND id NOT IN (SELECT bb.b_char FROM boxing_bouts bb
+                        WHERE bb.status='booked' AND bb.b_char IS NOT NULL)`;
 
 async function runPopulationInner(pool: DbPool) {
   const out: DomainValue = { spawned: 0, retired: 0, drained: 0, population: 0, turnoverLeft: 0 };
@@ -412,7 +555,7 @@ async function runPopulationInner(pool: DbPool) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const done = await retireResident(client, r.id);
+      const done = await retireResident(client, r.id, { skipActiveLender: true });
       if (done) await client.query(
         `UPDATE population_state SET day=$1, retired = CASE WHEN day=$1 THEN retired + 1 ELSE 1 END WHERE id=1`,
         [today]);

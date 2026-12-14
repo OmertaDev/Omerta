@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts';
 import { upgradeBoard, upgradeWeights } from './deed-upgrades.ts';
 import { GameError } from './game.ts';
-import { BROKERS, ACTIVITY, DEED_UPGRADES, brokerTier, brokerActive, activityScore, activityQualifies, dayOf }
+import { BROKERS, ACTIVITY, DEED_UPGRADES, brokerTier, brokerActive, activityScore, activityTracks, activityQualifies, dayOf }
   from './rules.ts';
 import { allocateStock } from './treasury.ts';
 import crypto from 'node:crypto';
@@ -64,7 +64,7 @@ export async function brokerBoard(client: PoolClientLike, ch: CharacterRecord) {
       spentOmr: Number(a?.spent_omr || 0),
     },
     epoch: { fromDay: from, toDay: today, days: BROKERS.EPOCH_DAYS },
-    activity: { gains, score, qualifies, tracks: Object.keys(gains).length },
+    activity: { gains, score, qualifies, tracks: activityTracks(gains) },
     participation: { baseEligible, activationRequired: false, upgradeRequired: false },
     upgrade: { level: upgrade.level, bonusBps: upgrade.bonusBps, effectiveBonusBps, maxBonusBps: 2500, effectiveFromDay: upgrade.effectiveFromDay },
     weight: baseEligible ? score * mult : 0,
@@ -72,7 +72,24 @@ export async function brokerBoard(client: PoolClientLike, ch: CharacterRecord) {
   };
 }
 
-export async function allocateEpoch(pool: DbPool, { endDay = dayOf() - 1, days = BROKERS.EPOCH_DAYS }: DomainValue = {}) {
+export async function allocateEpoch(pool: DbPool, { endDay: rawEndDay, days: rawDays }: DomainValue = {}) {
+  const today = dayOf();
+  const endDay = rawEndDay === undefined
+    ? today - 1
+    : (typeof rawEndDay === 'number' || (typeof rawEndDay === 'string' && rawEndDay.trim() !== ''))
+      ? Number(rawEndDay)
+      : NaN;
+  const days = rawDays === undefined
+    ? BROKERS.EPOCH_DAYS
+    : (typeof rawDays === 'number' || (typeof rawDays === 'string' && rawDays.trim() !== ''))
+      ? Number(rawDays)
+      : NaN;
+  if (!Number.isSafeInteger(days) || days < 1 || days > 365) {
+    throw new GameError('bad_days', 'Epoch days must be a positive integer between 1 and 365.');
+  }
+  if (!Number.isSafeInteger(endDay) || endDay < days || endDay > today || endDay > 2147483647) {
+    throw new GameError('bad_end_day', 'Epoch endDay must be a valid non-future day.');
+  }
   const startDay = endDay - (days - 1);
   const client = await pool.connect();
   try {
@@ -171,7 +188,7 @@ export async function distributeBuy(pool: DbPool, { ref }: DomainValue = {}) {
 
     const units = Number(buy.units);
     const epoch = (await client.query(
-      'SELECT id, total_weight FROM broker_epochs WHERE computed_at <= $1 ORDER BY computed_at DESC LIMIT 1',
+      'SELECT id, total_weight FROM broker_epochs WHERE computed_at <= $1 ORDER BY end_day DESC, computed_at DESC LIMIT 1',
       [buy.created_at])).rows[0];
 
     let holders = 0;

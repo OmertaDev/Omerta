@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import crypto from 'node:crypto';
 import { recordEventResult } from './events.ts';
 import { GameError, bus, ledger, notify, rngLog, bumpStanding, bumpMastery, npcMult, npcTier, gainRespect } from './game.ts';
-import { STABLE, UNDERWORLD, POPULATION, stableKindOf, stableMeetOf, racerRankOf, racerLegendOf, levelOf, jailed, hospitalized, usd, art , coolLeft, coolWait } from './rules.ts';
+import { STABLE, UNDERWORLD, POPULATION, stableKindOf, stableMeetOf, racerRankOf, racerLegendOf, levelOf, jailed, hospitalized, safeHoused, witproActive, usd, art, coolLeft, coolWait } from './rules.ts';
 
 const stakesMs = () => Number(process.env.STAKES_MS) || STABLE.STAKES.REGISTER_MS; // TEST-ONLY env (SEARCH_MS pattern)
 
@@ -12,6 +12,37 @@ const onCooldown = (r: DomainValue) => coolLeft(r.circuit_at);
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
 const form = (r: DomainValue) => Number(r.speed) + Number(r.stamina) + Number(r.heart);
 const secsTo = (t: DomainValue) => (t && new Date(t) > new Date()) ? Math.ceil((new Date(t).getTime() - Date.now()) / 1000) : 0;
+
+function parseOptionalInt(raw: DomainValue): number | null {
+  if (raw == null) return null;
+  if (typeof raw === 'boolean' || typeof raw === 'object') return Number.NaN;
+  if (typeof raw === 'string') {
+    const t = raw.trim();
+    if (!t || !/^[+-]?\d+$/.test(t)) return Number.NaN;
+    const n = Number(t);
+    if (!Number.isSafeInteger(n)) return Number.NaN;
+    return n === 0 ? null : n;
+  }
+  if (typeof raw === 'number') {
+    if (!Number.isSafeInteger(raw)) return Number.NaN;
+    return raw === 0 ? null : raw;
+  }
+  return Number.NaN;
+}
+
+function parseStrictIntVal(raw: DomainValue): number {
+  if (raw == null || typeof raw === 'boolean' || typeof raw === 'object') return Number.NaN;
+  if (typeof raw === 'string') {
+    const t = raw.trim();
+    if (!t || !/^[+-]?\d+$/.test(t)) return Number.NaN;
+    const n = Number(t);
+    return Number.isSafeInteger(n) ? n : Number.NaN;
+  }
+  if (typeof raw === 'number') {
+    return Number.isSafeInteger(raw) ? raw : Number.NaN;
+  }
+  return Number.NaN;
+}
 
 const bumpLegend = (client: PoolClientLike, accountId: DomainValue) =>
   client.query('UPDATE account_persistent SET racer_wins = racer_wins + 1 WHERE account_id=$1', [accountId]);
@@ -27,7 +58,7 @@ function rollPedigreeStat(k: DomainValue, sireVal: DomainValue, damVal: DomainVa
 }
 
 const racerView = (r: DomainValue) => ({
-  id: r.id, kind: r.kind, kindName: stableKindOf(r.kind)?.name || r.kind, name: r.name,
+  id: r.id, kind: r.kind, kindName: (typeof r.kind === 'string' ? stableKindOf(r.kind)?.name : null) || r.kind, name: r.name,
   generation: Number(r.generation || 0), statCap: statCapForGen(r.generation),
   speed: Number(r.speed), stamina: Number(r.stamina), heart: Number(r.heart), form: form(r),
   record: `${Number(r.wins)}-${Number(r.losses)}`, wins: Number(r.wins), rank: racerRankOf(r.wins).name,
@@ -41,9 +72,11 @@ const racerView = (r: DomainValue) => ({
 // ── BUY a racer — level-gated, one of two kinds, stats rolled in the kind's range. A cash SINK. ──
 export async function buyRacer(ch: CharacterRecord, kind: DomainValue, name: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', "You can't buy stock from a cell.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (levelOf(Number(ch.respect)) < STABLE.MIN_LEVEL)
     throw new GameError('level', `Owning a racer opens up at level ${STABLE.MIN_LEVEL}.`);
-  const k = stableKindOf(kind);
+  const k = typeof kind === 'string' ? stableKindOf(kind) : null;
   if (!k) throw new GameError('kind', "Buy a 'dog' (greyhound) or a 'horse' (racehorse).");
   const n = String(name || '').trim();
   if (n.length < 3 || n.length > 24) throw new GameError('name', "A racer's name runs 3–24 characters.");
@@ -71,6 +104,8 @@ async function myRacer(client: PoolClientLike, ch: CharacterRecord, racerId: Dom
 // ── TRAIN — cash + energy → +1 to a stat, capped. A cash SINK. ──
 export async function trainRacer(ch: CharacterRecord, racerId: DomainValue, stat: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No morning workouts from a cell.');
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const s = String(stat || '').toLowerCase();
   if (!STABLE.STATS.includes(s)) throw new GameError('bad_stat', 'Train speed, stamina or heart.');
   const r = await myRacer(client, ch, racerId);
@@ -91,10 +126,13 @@ export async function trainRacer(ch: CharacterRecord, racerId: DomainValue, stat
   return { ok: true, id: r.id, name: r.name, stat: s, value: nv, spent: cost, cap };
 }
 
-export async function listRacer(ch: CharacterRecord, racerId: DomainValue, limit: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function listRacer(ch: CharacterRecord, racerId: DomainValue, limit: DomainValue, client: PoolClientLike, _h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No listing stock from a cell.');
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const r = await myRacer(client, ch, racerId);
-  const v = limit == null || Number(limit) === 0 ? null : Math.floor(Number(limit));
-  if (v != null && !(Number.isFinite(v) && v >= STABLE.MIN_STAKE && v <= STABLE.MAX_STAKE))
+  const v = parseOptionalInt(limit);
+  if (v != null && !(Number.isSafeInteger(v) && v >= STABLE.MIN_STAKE && v <= STABLE.MAX_STAKE))
     throw new GameError('stake', `Match wagers run ${usd(STABLE.MIN_STAKE)}–${usd(STABLE.MAX_STAKE)} (0 clears).`);
   await client.query('UPDATE racers SET race_limit=$2 WHERE id=$1', [r.id, v]);
   return { ok: true, id: r.id, name: r.name, raceLimit: v };
@@ -104,6 +142,8 @@ export async function listRacer(ch: CharacterRecord, racerId: DomainValue, limit
 export async function raceCircuit(ch: CharacterRecord, racerId: DomainValue, meetId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No race days from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to run them.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const r = await myRacer(client, ch, racerId);
   const meet = stableMeetOf(r.kind, meetId);
   if (!meet) throw new GameError('bad_meet', 'No such meet on that card.');
@@ -142,11 +182,14 @@ export async function raceCircuit(ch: CharacterRecord, racerId: DomainValue, mee
 export async function matchRace(ch: CharacterRecord, opponent: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No race days from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to run them.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (opponent.id === ch.id) throw new GameError('self', "You don't race your own stable against itself.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family — no family matchups.");
-  const amt = Math.floor(Number(body?.stake));
-  if (!(Number.isFinite(amt) && amt >= STABLE.MIN_STAKE)) throw new GameError('min', `The minimum wager is ${usd(STABLE.MIN_STAKE)}.`);
-  if (jailed(opponent) || hospitalized(opponent)) throw new GameError('unavailable', "Their owner can't make a match right now.");
+  const amt = parseStrictIntVal(body?.stake);
+  if (!(Number.isSafeInteger(amt) && amt >= STABLE.MIN_STAKE)) throw new GameError('min', `The minimum wager is ${usd(STABLE.MIN_STAKE)}.`);
+  if (jailed(opponent) || hospitalized(opponent) || safeHoused(opponent) || witproActive(opponent))
+    throw new GameError('unavailable', "Their owner can't make a match right now.");
   const myRacerId = typeof body?.myRacer === 'string' ? body.myRacer.trim() : '';
   const theirRacerId = typeof body?.theirRacer === 'string' ? body.theirRacer.trim() : '';
   if (!myRacerId) throw new GameError('no_racer', 'Pick one of your own racers.');
@@ -209,6 +252,9 @@ export async function matchRace(ch: CharacterRecord, opponent: DomainValue, body
 
 export async function breedRacers(ch: CharacterRecord, sireId: DomainValue, damId: DomainValue, name: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No stud farm business from a cell.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to run the breeding barn.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const sId = typeof sireId === 'string' ? sireId.trim() : '';
   const dId = typeof damId === 'string' ? damId.trim() : '';
   if (!sId || !dId) throw new GameError('no_racer', 'Both parents must be your own racers.');
@@ -225,7 +271,8 @@ export async function breedRacers(ch: CharacterRecord, sireId: DomainValue, damI
     throw new GameError('no_racer', 'Both parents must be your own racers.');
   if (sire.kind !== dam.kind) throw new GameError('kind', 'A dog and a horse cannot be bred — match the kind.');
   if (Number(ch.cash) < STABLE.BREED_COST) throw new GameError('cash', `The stud fee runs ${usd(STABLE.BREED_COST)}.`);
-  const k = stableKindOf(sire.kind);
+  const k = typeof sire.kind === 'string' ? stableKindOf(sire.kind) : null;
+  if (!k) throw new GameError('kind', 'Unknown racer kind.');
   const parentGen = Math.max(Number(sire.generation || 0), Number(dam.generation || 0));
   const foalGen = parentGen + 1;
   const speed = rollPedigreeStat(k, sire.speed, dam.speed, parentGen);
@@ -249,9 +296,11 @@ const STUD_CD_MS = 12 * 3600 * 1000;
 
 export async function setStudFee(ch: CharacterRecord, racerId: DomainValue, fee: DomainValue, client: PoolClientLike, _h?: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No stud farm business from a cell.');
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const r = await myRacer(client, ch, racerId);
-  const v = fee == null || Number(fee) === 0 ? null : Math.floor(Number(fee));
-  if (v != null && !(Number.isFinite(v) && v >= STUD_FEE_MIN && v <= STUD_FEE_MAX))
+  const v = parseOptionalInt(fee);
+  if (v != null && !(Number.isSafeInteger(v) && v >= STUD_FEE_MIN && v <= STUD_FEE_MAX))
     throw new GameError('fee', `Stud fees run ${usd(STUD_FEE_MIN)}–${usd(STUD_FEE_MAX)} (0 clears).`);
   await client.query('UPDATE racers SET stud_fee=$2 WHERE id=$1', [r.id, v]);
   return { ok: true, op: 'stable_stud_list', id: r.id, name: r.name, studFee: v };
@@ -260,7 +309,11 @@ export async function setStudFee(ch: CharacterRecord, racerId: DomainValue, fee:
 export async function breedWithStud(ch: CharacterRecord, sireOwner: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No stud farm business from a cell.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to run the stud barn.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (sireOwner.id === ch.id) throw new GameError('self', 'Use your own breeding barn for two of your own racers.');
+  if (jailed(sireOwner) || hospitalized(sireOwner) || safeHoused(sireOwner) || witproActive(sireOwner))
+    throw new GameError('unavailable', "Their owner can't run the stud barn right now.");
   const n = String(body?.name ?? body?.foalName ?? '').trim();
   if (n.length < 3 || n.length > 24) throw new GameError('name', "A foal's name runs 3–24 characters.");
   if (!/^[\w .,'&-]+$/.test(n)) throw new GameError('name', 'Letters, numbers and simple punctuation only.');
@@ -289,7 +342,8 @@ export async function breedWithStud(ch: CharacterRecord, sireOwner: DomainValue,
   if (Number(ch.cash) < totalCost) throw new GameError('cash', `Stud service plus ${usd(STUD_VET_FEE)} vet fee runs ${usd(totalCost)}.`);
   const rake = Math.ceil(studFee * 0.05);
   const toSireOwner = studFee - rake;
-  const k = stableKindOf(dam.kind);
+  const k = typeof dam.kind === 'string' ? stableKindOf(dam.kind) : null;
+  if (!k) throw new GameError('kind', 'Unknown racer kind.');
   const parentGen = Math.max(Number(sire.generation || 0), Number(dam.generation || 0));
   const foalGen = parentGen + 1;
   const speed = rollPedigreeStat(k, sire.speed, dam.speed, parentGen);
@@ -331,6 +385,8 @@ export async function breedWithStud(ch: CharacterRecord, sireOwner: DomainValue,
 export async function enterStakes(ch: CharacterRecord, racerId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No racing from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to saddle up.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const r = await myRacer(client, ch, racerId);
   if (injured(r)) throw new GameError('injured', 'That racer is laid up — let them heal.');
   const buyin = STABLE.STAKES.BUYIN;
@@ -354,11 +410,16 @@ export async function enterStakes(ch: CharacterRecord, racerId: DomainValue, cli
     [g.id, ch.id, buyin, r.name, r.kind, f]);
   await client.query('UPDATE stakes_races SET pool = pool + $2 WHERE id=$1', [g.id, buyin]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -buyin, reason: 'stable:stakes:buyin', counterparty: g.id });
-  const entrants = Number((await client.query('SELECT COUNT(*) n FROM stakes_entries WHERE race_id=$1', [g.id])).rows[0].n);
+  const liveRow = (await client.query(
+    'SELECT COUNT(*) n, COALESCE(SUM(e.buyin),0) p FROM stakes_entries e JOIN characters c ON c.id=e.character_id AND c.alive WHERE e.race_id=$1',
+    [g.id],
+  )).rows[0];
+  const entrants = Number(liveRow.n);
+  const livePool = Number(liveRow.p);
   await bumpStanding(client, h, ch, 'cornerman', 2, { action: 'race' });
   await h.track(client, ch.account_id, 'stable_stakes', { buyin });
   bus.emit('streets', { type: 'stakes_entry', who: ch.name, racer: r.name, entrants });
-  return { ok: true, stakes: g.id, racer: r.name, form: f, buyin, pool: Number(g.pool) + buyin, entrants,
+  return { ok: true, stakes: g.id, racer: r.name, form: f, buyin, pool: livePool, entrants,
     minEntrants: STABLE.STAKES.MIN_ENTRANTS,
     closesSeconds: Math.max(0, Math.ceil((new Date(g.resolves_at).getTime() - Date.now()) / 1000)) };
 }
@@ -370,7 +431,10 @@ export async function residentEnterStakes(client: PoolClientLike, r: DomainValue
   if (!st?.current) return null;                         // REACTIVE: only a stakes a human already opened
   const g = (await client.query("SELECT id, resolves_at FROM stakes_races WHERE id=$1 AND status='open' FOR UPDATE", [st.current])).rows[0];
   if (!g || new Date(g.resolves_at) <= new Date()) return null;
-  const entrants = Number((await client.query('SELECT COUNT(*) n FROM stakes_entries WHERE race_id=$1', [g.id])).rows[0].n);
+  const entrants = Number((await client.query(
+    'SELECT COUNT(*) n FROM stakes_entries e JOIN characters c ON c.id=e.character_id AND c.alive WHERE e.race_id=$1',
+    [g.id],
+  )).rows[0].n);
   if (entrants >= POPULATION.EVENTS.STAKES_FIELD) return null;
   if ((await client.query('SELECT 1 FROM stakes_entries WHERE race_id=$1 AND character_id=$2', [g.id, r.id])).rows[0]) return null;
   const racer = (await client.query(
@@ -389,14 +453,15 @@ export async function resolveStakes(client: PoolClientLike, raceId: DomainValue)
   const g0 = (await client.query('SELECT * FROM stakes_races WHERE id=$1', [raceId])).rows[0];
   if (!g0 || g0.status !== 'open') return null;
   const entChars = (await client.query('SELECT character_id FROM stakes_entries WHERE race_id=$1', [raceId])).rows.map((r: DomainValue) => r.character_id).sort();
-  const locked = new Set(entChars);
+  const locked = new Set(entChars.map(String));
   for (const cid of entChars) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
   await client.query('SELECT current FROM stakes_state WHERE id=1 FOR UPDATE');
   const g = (await client.query("SELECT * FROM stakes_races WHERE id=$1 AND status='open' FOR UPDATE", [raceId])).rows[0];
   if (!g) return null;
-  const postChars = (await client.query('SELECT character_id FROM stakes_entries WHERE race_id=$1', [raceId])).rows.map((r: DomainValue) => r.character_id);
-  const extra = [...new Set(postChars.filter((cid: DomainValue) => cid && !locked.has(cid)))].sort();
-  for (const cid of extra) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+  const postChars = (await client.query('SELECT character_id FROM stakes_entries WHERE race_id=$1', [raceId])).rows.map((r: DomainValue) => String(r.character_id));
+  if (postChars.some((cid: string) => cid && !locked.has(cid))) {
+    throw new GameError('contention', 'Stakes roster shifted before lock — retry.');
+  }
   const pool = Number(g.pool);
   const entries = (await client.query(
     'SELECT e.character_id, e.buyin, e.form, e.racer_name, c.alive, c.name FROM stakes_entries e LEFT JOIN characters c ON c.id=e.character_id WHERE e.race_id=$1', [raceId])).rows;
@@ -450,10 +515,10 @@ export async function resolveStakes(client: PoolClientLike, raceId: DomainValue)
   }
   await client.query("UPDATE stakes_races SET status='resolved' WHERE id=$1", [raceId]);
   await clearCurrent();
-  await rngLog(client, ranked[0].character_id, `stable:stakes:${raceId}`, ranked[0].score, `winner ${ranked[0].racer_name} · ${ranked.length} runners · pool $${pool}`);
-  await recordEventResult(client, { kind: 'stakes', icon: '🐎', headline: `${ranked[0].racer_name} wins the Stakes (${ranked.length} ran)`, winnerName: ranked[0].racer_name, pool, detail: { runners: ranked.length } });
-  bus.emit('streets', { type: 'stakes_result', winner: ranked[0].racer_name, pool, runners: ranked.length });
-  return { stakes: raceId, runners: ranked.length, pool, winner: ranked[0].racer_name, take: totalTake };
+  await rngLog(client, ranked[0].character_id, `stable:stakes:${raceId}`, ranked[0].score, `winner ${ranked[0].racer_name} · ${ranked.length} runners · pool $${livePool}`);
+  await recordEventResult(client, { kind: 'stakes', icon: '🐎', headline: `${ranked[0].racer_name} wins the Stakes (${ranked.length} ran)`, winnerName: ranked[0].racer_name, pool: livePool, detail: { runners: ranked.length } });
+  bus.emit('streets', { type: 'stakes_result', winner: ranked[0].racer_name, pool: livePool, runners: ranked.length });
+  return { stakes: raceId, runners: ranked.length, pool: livePool, winner: ranked[0].racer_name, take: totalTake };
 }
 
 export async function sweepStakes(pool: DbPool) {
@@ -473,8 +538,12 @@ async function stakesInfo(pool: DbPool, characterId: DomainValue) {
   const g = st?.current ? (await pool.query("SELECT * FROM stakes_races WHERE id=$1 AND status='open'", [st.current])).rows[0] : null;
   const base = { buyin: STABLE.STAKES.BUYIN, minEntrants: STABLE.STAKES.MIN_ENTRANTS, payouts: STABLE.STAKES.PAYOUTS };
   if (!g || new Date(g.resolves_at) <= new Date()) return { ...base, open: false };
-  const ent = (await pool.query('SELECT racer_name, kind, form, character_id FROM stakes_entries WHERE race_id=$1 ORDER BY form DESC', [g.id])).rows;
-  return { ...base, open: true, id: g.id, pool: Number(g.pool),
+  const ent = (await pool.query(
+    'SELECT e.racer_name, e.kind, e.form, e.buyin, e.character_id FROM stakes_entries e JOIN characters c ON c.id=e.character_id AND c.alive WHERE e.race_id=$1 ORDER BY e.form DESC',
+    [g.id],
+  )).rows;
+  const livePool = ent.reduce((sum: number, e: DomainValue) => sum + Number(e.buyin || 0), 0);
+  return { ...base, open: true, id: g.id, pool: livePool,
     entrants: ent.length, mine: ent.some((e: DomainValue) => e.character_id === characterId),
     field: ent.map((e: DomainValue) => ({ racer: e.racer_name, kind: e.kind, form: Number(e.form) })),
     closesSeconds: Math.max(0, Math.ceil((new Date(g.resolves_at).getTime() - Date.now()) / 1000)) };
@@ -482,13 +551,15 @@ async function stakesInfo(pool: DbPool, characterId: DomainValue) {
 
 export async function stableBoard(pool: DomainValue, characterId: DomainValue) {
   const rows = (await pool.query(
-    `SELECT r.*, c.name AS owner FROM racers r JOIN characters c ON c.id = r.character_id AND c.alive`)).rows;
+    `SELECT r.*, c.name AS owner, c.jail_until, c.hosp_until, c.safe_until, c.witpro_until
+       FROM racers r JOIN characters c ON c.id = r.character_id AND c.alive`)).rows;
+  const ownerReady = (r: DomainValue) => !jailed(r) && !hospitalized(r) && !safeHoused(r) && !witproActive(r);
   const field = rows.map((r: DomainValue) => ({
     racerId: r.id, ownerId: r.character_id, owner: r.owner, kind: r.kind, name: r.name, form: form(r),
     record: `${Number(r.wins)}-${Number(r.losses)}`, wins: Number(r.wins), rank: racerRankOf(r.wins).name,
     mine: r.character_id === characterId,
     raceLimit: r.race_limit == null ? null : Math.floor(Number(r.race_limit)), injured: !!injured(r),
-    taking: r.race_limit != null && !injured(r) && r.character_id !== characterId,
+    taking: r.race_limit != null && !injured(r) && ownerReady(r) && r.character_id !== characterId,
   })).sort((a: DomainValue, b: DomainValue) => b.wins - a.wins || b.form - a.form);
   const studMarket = rows
     .filter((r: DomainValue) => r.stud_fee != null && Number(r.stud_fee) > 0)
@@ -509,7 +580,7 @@ export async function stableBoard(pool: DomainValue, characterId: DomainValue) {
       injured: !!injured(r),
       studCooldownSeconds: secsTo(r.stud_at),
       mine: r.character_id === characterId,
-      available: !injured(r) && secsTo(r.stud_at) === 0 && r.character_id !== characterId,
+      available: !injured(r) && ownerReady(r) && secsTo(r.stud_at) === 0 && r.character_id !== characterId,
     }))
     .sort((a: DomainValue, b: DomainValue) => b.generation - a.generation || b.form - a.form);
   const legend = (await pool.query('SELECT racer_wins FROM account_persistent WHERE account_id=(SELECT account_id FROM characters WHERE id=$1)', [characterId])).rows[0];

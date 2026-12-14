@@ -36,10 +36,18 @@ async function driverAndPatinaBonus(client: PoolClientLike, accountId: DomainVal
   let isHeirloom = false;
   if (hl?.heirloom_car_id) {
     if (carId != null) {
-      isHeirloom = String(hl.heirloom_car_id) === String(carId);
+      if (String(hl.heirloom_car_id) === String(carId)) {
+        const owns = characterId
+          ? (await client.query(
+            'SELECT 1 FROM cars WHERE id=$1 AND character_id=$2 AND NOT minted_onchain',
+            [hl.heirloom_car_id, characterId],
+          )).rows[0]
+          : true;
+        isHeirloom = Boolean(owns);
+      }
     } else if (characterId) {
       const owns = (await client.query(
-        'SELECT 1 FROM cars WHERE id=$1 AND character_id=$2',
+        'SELECT 1 FROM cars WHERE id=$1 AND character_id=$2 AND NOT minted_onchain',
         [hl.heirloom_car_id, characterId],
       )).rows[0];
       isHeirloom = Boolean(owns);
@@ -50,6 +58,14 @@ async function driverAndPatinaBonus(client: PoolClientLike, accountId: DomainVal
     }
   }
   return { bonus: driverBonus + patinaBonus, isHeirloom };
+}
+
+async function isCarInOpenGrandPrix(client: PoolClientLike, carId: DomainValue): Promise<boolean> {
+  const st = (await client.query('SELECT current FROM grand_prix_state WHERE id=1')).rows[0];
+  if (!st?.current) return false;
+  const g = (await client.query("SELECT id FROM grand_prix WHERE id=$1 AND status='open'", [st.current])).rows[0];
+  if (!g) return false;
+  return Boolean((await client.query('SELECT 1 FROM telemetry WHERE id=$1', [`gp_car:${g.id}:${carId}`])).rows[0]);
 }
 
 async function logHeirloomWin(client: PoolClientLike, accountId: DomainValue, isHeirloom: boolean) {
@@ -142,6 +158,10 @@ export async function listRace(ch: CharacterRecord, carId: DomainValue, limit: D
   const cap = Math.min(lim, RACES.WAGER_MAX);
   await client.query('UPDATE cars SET race_limit=$2 WHERE id=$1', [car.id, cap]);
   car.race_limit = cap;
+  if (ch.getaway_car_id && String(ch.getaway_car_id) === String(car.id)) {
+    ch.getaway_car_id = null;
+    await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
+  }
   return { ok: true, carId: car.id, car: car.model_id, name: carOf(car.model_id)?.name || car.model_id, limit: cap, asked: lim };
 }
 export async function unlistRace(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -156,6 +176,9 @@ export async function pinkSlipList(ch: CharacterRecord, carId: DomainValue, on: 
   if (on !== undefined && typeof on !== 'boolean') throw new GameError('invalid_input', 'pinkSlip must be a boolean.');
   const flag = on !== false; // default on; explicit false pulls it
   if (flag) {
+    if (await isCarInOpenGrandPrix(client, car.id)) {
+      throw new GameError('unavailable', 'That car is entered in the open Grand Prix — wait until the race settles.');
+    }
     const hl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
     if (hl?.heirloom_car_id && String(hl.heirloom_car_id) === String(car.id)) {
       throw new GameError('heirloom', 'That car is locked as your Dynasty Heirloom — unmark it in Dynasty before putting it up for pinks.');
@@ -163,6 +186,10 @@ export async function pinkSlipList(ch: CharacterRecord, carId: DomainValue, on: 
   }
   await client.query('UPDATE cars SET pink_slip=$2 WHERE id=$1', [car.id, flag]);
   car.pink_slip = flag;
+  if (flag && ch.getaway_car_id && String(ch.getaway_car_id) === String(car.id)) {
+    ch.getaway_car_id = null;
+    await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
+  }
   return { ok: true, carId: car.id, car: car.model_id, name: carOf(car.model_id)?.name || car.model_id, pinkSlip: flag };
 }
 
@@ -374,14 +401,25 @@ export async function enterGrandPrix(ch: CharacterRecord, carId: DomainValue, cl
   }
   if ((await client.query('SELECT 1 FROM grand_prix_entries WHERE gp_id=$1 AND character_id=$2', [g.id, ch.id])).rows[0])
     throw new GameError('entered', "You're already on the grid for this race.");
+  const gpCarKey = `gp_car:${g.id}:${car.id}`;
+  if ((await client.query('SELECT 1 FROM telemetry WHERE id=$1', [gpCarKey])).rows[0])
+    throw new GameError('car_entered', 'That car is already on the grid for this Grand Prix.');
   ch.cash = Number(ch.cash) - buyin;
   await client.query('INSERT INTO grand_prix_entries (gp_id, character_id, buyin, power) VALUES ($1,$2,$3,$4)', [g.id, ch.id, buyin, power]);
   await client.query('UPDATE grand_prix SET pool = pool + $2 WHERE id=$1', [g.id, buyin]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -buyin, reason: 'race:gp:buyin', counterparty: g.id });
-  const entrants = Number((await client.query('SELECT COUNT(*) n FROM grand_prix_entries WHERE gp_id=$1', [g.id])).rows[0].n);
-  await h.track(client, ch.account_id, 'race', { mode: 'gp', buyin });
+  await client.query(
+    'INSERT INTO telemetry (id, account_id, event, props) VALUES ($1,$2,$3,$4)',
+    [gpCarKey, ch.account_id, 'race', JSON.stringify({ mode: 'gp', buyin, gpId: g.id, carId: car.id, characterId: ch.id })],
+  );
+  const liveRow = (await client.query(
+    'SELECT COUNT(*) n, COALESCE(SUM(e.buyin),0) p FROM grand_prix_entries e JOIN characters c ON c.id=e.character_id AND c.alive WHERE e.gp_id=$1',
+    [g.id],
+  )).rows[0];
+  const entrants = Number(liveRow.n);
+  const livePool = Number(liveRow.p);
   bus.emit('streets', { type: 'gp_entry', who: ch.name, entrants });
-  return { ok: true, grandPrix: g.id, buyin, power, pool: Number(g.pool) + buyin, entrants,
+  return { ok: true, grandPrix: g.id, buyin, power, pool: livePool, entrants,
     minEntrants: RACES.GP.MIN_ENTRANTS,
     closesSeconds: Math.max(0, Math.ceil((new Date(g.resolves_at).getTime() - Date.now()) / 1000)) };
 }
@@ -393,18 +431,33 @@ export async function residentEnterGrandPrix(client: PoolClientLike, r: DomainVa
   if (!st?.current) return null;                         // REACTIVE: only a GP a human already opened
   const g = (await client.query("SELECT id, resolves_at FROM grand_prix WHERE id=$1 AND status='open' FOR UPDATE", [st.current])).rows[0];
   if (!g || new Date(g.resolves_at) <= new Date()) return null; // gone / closed → about to run
-  const entrants = Number((await client.query('SELECT COUNT(*) n FROM grand_prix_entries WHERE gp_id=$1', [g.id])).rows[0].n);
+  const entrants = Number((await client.query(
+    'SELECT COUNT(*) n FROM grand_prix_entries e JOIN characters c ON c.id=e.character_id AND c.alive WHERE e.gp_id=$1',
+    [g.id],
+  )).rows[0].n);
   if (entrants >= POPULATION.EVENTS.GP_FIELD) return null; // leave room for humans
   if ((await client.query('SELECT 1 FROM grand_prix_entries WHERE gp_id=$1 AND character_id=$2', [g.id, r.id])).rows[0]) return null;
   const full = (await client.query('SELECT respect, speed FROM characters WHERE id=$1', [r.id])).rows[0];
   if (!full || levelOf(Number(full.respect)) < RACES.GP.MIN_LEVEL) return null;
-  const car = (await client.query('SELECT model_id, trim_id, tune, dmg, rarity FROM cars WHERE character_id=$1 AND NOT listed AND NOT pledged ORDER BY id LIMIT 1', [r.id])).rows[0];
+  const candCars = (await client.query(
+    'SELECT id, model_id, trim_id, tune, dmg, rarity FROM cars WHERE character_id=$1 AND NOT listed AND NOT pledged AND NOT minted_onchain ORDER BY id',
+    [r.id],
+  )).rows;
+  let car: DomainValue = null;
+  for (const cand of candCars) {
+    const taken = (await client.query('SELECT 1 FROM telemetry WHERE id=$1', [`gp_car:${g.id}:${cand.id}`])).rows[0];
+    if (!taken) { car = cand; break; }
+  }
   if (!car) return null;
   const power = carPower(car.model_id, car.trim_id, car.tune, Number(full.speed), car.dmg, car.rarity);
   await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [r.id, buyin]);
   await client.query('INSERT INTO grand_prix_entries (gp_id, character_id, buyin, power) VALUES ($1,$2,$3,$4)', [g.id, r.id, buyin, power]);
   await client.query('UPDATE grand_prix SET pool = pool + $2 WHERE id=$1', [g.id, buyin]);
   await ledger(client, { characterId: r.id, currency: 'cash', amount: -buyin, reason: 'race:gp:buyin', counterparty: g.id });
+  await client.query(
+    'INSERT INTO telemetry (id, account_id, event, props) VALUES ($1,NULL,$2,$3)',
+    [`gp_car:${g.id}:${car.id}`, 'race', JSON.stringify({ mode: 'gp', buyin, gpId: g.id, carId: car.id, characterId: r.id })],
+  );
   return 'joined_gp';
 }
 
@@ -440,9 +493,21 @@ export async function resolveGrandPrix(client: PoolClientLike, gpId: DomainValue
     await clearCurrent();
     return { grandPrix: gpId, refunded: live.length };
   }
+  const gpCarRows = (await client.query(
+    'SELECT props FROM telemetry WHERE id LIKE $1',
+    [`gp_car:${gpId}:%`],
+  )).rows;
+  const gpCarByChar = new Map<string, string>();
+  for (const row of gpCarRows) {
+    try {
+      const p = JSON.parse(String(row.props || '{}'));
+      if (p?.characterId && p?.carId) gpCarByChar.set(String(p.characterId), String(p.carId));
+    } catch { /* ignore malformed legacy telemetry */ }
+  }
   const scored: DomainValue[] = [];
   for (const e of live) {
-    const { bonus, isHeirloom } = await driverAndPatinaBonus(client, e.account_id, e.character_id, null);
+    const entryCarId = gpCarByChar.get(String(e.character_id)) || null;
+    const { bonus, isHeirloom } = await driverAndPatinaBonus(client, e.account_id, e.character_id, entryCarId);
     scored.push({ ...e, isHeirloom, score: Number(e.power) + bonus + rand(0, RACES.VARIANCE) });
   }
   const ranked = scored.sort((a: DomainValue, b: DomainValue) => b.score - a.score);
@@ -504,11 +569,11 @@ export async function resolveGrandPrix(client: PoolClientLike, gpId: DomainValue
   }
   await client.query("UPDATE grand_prix SET status='resolved' WHERE id=$1", [gpId]);
   await clearCurrent();
-  await rngLog(client, ranked[0].character_id, `race:gp:${gpId}`, ranked[0].score, `winner ${ranked[0].name} · ${ranked.length} runners · pool $${pool}`);
+  await rngLog(client, ranked[0].character_id, `race:gp:${gpId}`, ranked[0].score, `winner ${ranked[0].name} · ${ranked.length} runners · pool $${livePool}`);
   const grid = ranked.slice(0, 5).map((e: DomainValue) => ({ name: e.name, score: Math.round(e.score) }));
-  await recordEventResult(client, { kind: 'grandprix', icon: '🏁', headline: `${ranked[0].name} wins the Grand Prix (${ranked.length} cars)`, winnerName: ranked[0].name, pool, detail: { runners: ranked.length, grid } });
-  bus.emit('streets', { type: 'gp_result', winner: ranked[0].name, pool, runners: ranked.length });
-  return { grandPrix: gpId, runners: ranked.length, pool, winner: ranked[0].name, take: totalTake, ...(champHotLoot ? { champHotLoot } : {}) };
+  await recordEventResult(client, { kind: 'grandprix', icon: '🏁', headline: `${ranked[0].name} wins the Grand Prix (${ranked.length} cars)`, winnerName: ranked[0].name, pool: livePool, detail: { runners: ranked.length, grid } });
+  bus.emit('streets', { type: 'gp_result', winner: ranked[0].name, pool: livePool, runners: ranked.length });
+  return { grandPrix: gpId, runners: ranked.length, pool: livePool, winner: ranked[0].name, take: totalTake, ...(champHotLoot ? { champHotLoot } : {}) };
 }
 
 export async function sweepGrandPrix(pool: DbPool) {
@@ -528,10 +593,15 @@ async function grandPrixInfo(client: PoolClientLike, ch: CharacterRecord) {
   const g = st?.current ? (await client.query("SELECT * FROM grand_prix WHERE id=$1 AND status='open'", [st.current])).rows[0] : null;
   if (!g || new Date(g.resolves_at) <= new Date()) return { open: false, id: null, buyin: RACES.GP.BUYIN, minLevel: RACES.GP.MIN_LEVEL, minEntrants: RACES.GP.MIN_ENTRANTS,
     pool: 0, entrants: 0, entered: false, closesSeconds: 0 };
-  const entrants = Number((await client.query('SELECT COUNT(*) n FROM grand_prix_entries WHERE gp_id=$1', [g.id])).rows[0].n);
+  const liveRow = (await client.query(
+    'SELECT COUNT(*) n, COALESCE(SUM(e.buyin),0) p FROM grand_prix_entries e JOIN characters c ON c.id=e.character_id AND c.alive WHERE e.gp_id=$1',
+    [g.id],
+  )).rows[0];
+  const entrants = Number(liveRow.n);
+  const livePool = Number(liveRow.p);
   const mine = !!(await client.query('SELECT 1 FROM grand_prix_entries WHERE gp_id=$1 AND character_id=$2', [g.id, ch.id])).rows[0];
   return { open: true, id: g.id, buyin: RACES.GP.BUYIN, minLevel: RACES.GP.MIN_LEVEL, minEntrants: RACES.GP.MIN_ENTRANTS,
-    pool: Number(g.pool), entrants, entered: mine,
+    pool: livePool, entrants, entered: mine,
     closesSeconds: Math.max(0, Math.ceil((new Date(g.resolves_at).getTime() - Date.now()) / 1000)) };
 }
 
