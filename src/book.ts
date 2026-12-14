@@ -1,8 +1,23 @@
-import type { ActionContext, CharacterRecord, DomainValue, Queryable } from './types.ts';
+import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE BOOK — server-defined nine-chapter progression ledger over existing city facts (Track C).
-import { BOOK, CRIMES, RACKETS, isMade, levelOf, madeRungIdx, masteryLvlOf } from './rules.ts';
+import { BOOK, CRIMES, RACKETS, isMade, levelOf, madeRungIdx, masteryLvlOf, pickHotLootItem } from './rules.ts';
+import { GameError, gainRespect } from './game.ts';
+import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
+import { grantHotLootItem } from './hotloot.ts';
 import { CHECKS, extraSignals } from './career.ts';
 import { commissionChair } from './commission.ts';
+
+export const BOOK_CHAPTER_REWARDS: Record<string, { cash: number; respect: number; hotTier: string; title: string }> = Object.freeze({
+  ch1_street_thug: { cash: 10_000, respect: 80, hotTier: 'uncommon', title: 'MADE THE BLOCK' },
+  ch2_hustler: { cash: 25_000, respect: 250, hotTier: 'rare', title: 'STREET HUSTLER' },
+  ch3_runner: { cash: 55_000, respect: 600, hotTier: 'rare', title: 'NIGHT RUNNER' },
+  ch4_enforcer: { cash: 110_000, respect: 1_200, hotTier: 'epic', title: 'HEAVY HAND' },
+  ch5_associate: { cash: 200_000, respect: 2_200, hotTier: 'epic', title: 'INNER CIRCLE' },
+  ch6_soldier: { cash: 350_000, respect: 4_000, hotTier: 'epic', title: 'BLOOD OATH' },
+  ch7_capo: { cash: 600_000, respect: 7_500, hotTier: 'epic', title: 'CAPO OF THE BOOK' },
+  ch8_underboss: { cash: 1_000_000, respect: 12_000, hotTier: 'epic', title: 'RIGHT HAND' },
+  ch9_don: { cash: 2_000_000, respect: 25_000, hotTier: 'immortal', title: 'THE LAST WORD' },
+});
 
 const n = (x: DomainValue) => Number(x || 0);
 
@@ -274,10 +289,15 @@ export async function bookBoard(ch: CharacterRecord, client: Queryable, h: Actio
   cacheExtra(ch?.id, extra);
 
   const chair = await commissionChair(client).catch(() => null);
+  const claimedChapters = await accountDailyClaims(client, ch.account_id, 0, 'book_chapter').catch(() => new Set<string>());
 
-  const evaluated = chaptersDef.map((chDef: DomainValue, idx: number) =>
-    evaluateChapter(chDef, idx, currentIdx, ch, acct, owned, extra, lvl, onboard, mdone, liveBonds),
-  );
+  const evaluated = chaptersDef.map((chDef: DomainValue, idx: number) => {
+    const ev = evaluateChapter(chDef, idx, currentIdx, ch, acct, owned, extra, lvl, onboard, mdone, liveBonds);
+    const reward = BOOK_CHAPTER_REWARDS[chDef.id] || null;
+    const claimed = claimedChapters.has(chDef.id);
+    const claimable = Boolean(reward && ev.of > 0 && ev.done >= ev.of && !claimed);
+    return { ...ev, reward, claimed, claimable };
+  });
   const cur = evaluated[currentIdx];
   let activeMission = cur.firstIncompleteMission;
   if (!activeMission) {
@@ -329,5 +349,60 @@ export async function bookBoard(ch: CharacterRecord, client: Queryable, h: Actio
     },
     weenies,
     chapters: evaluated.map(({ firstIncompleteMission: _drop, ...rest }: DomainValue) => rest),
+  };
+}
+
+export async function claimBookChapter(
+  ch: CharacterRecord,
+  chapterId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  const id = String(chapterId || '').trim();
+  const chaptersDef = BOOK.CHAPTERS || [];
+  const idx = chaptersDef.findIndex((c: DomainValue) => c.id === id);
+  if (idx < 0) throw new GameError('bad_chapter', 'No such chapter in The Book.');
+  const chDef = chaptersDef[idx];
+  const reward = BOOK_CHAPTER_REWARDS[chDef.id];
+  if (!reward) throw new GameError('bad_chapter', 'This chapter has no chest reward.');
+  const acct = h.acct || {};
+  const owned = h.owned || {};
+  const lvl = levelOf(n(ch?.respect));
+  const onboard = parseOnboard(acct);
+  const mdone = missionsDoneSet(owned);
+  const liveBonds = bondsActive();
+  const extra: DomainValue = await extraSignals(client, ch).catch(() => ({
+    hustleDone: false, hasRacer: false, boughtShield: false, builtMonument: false,
+  }));
+  if (liveBonds) {
+    try {
+      const b = await client.query('SELECT 1 FROM bonds WHERE account_id=$1 LIMIT 1', [ch.account_id]);
+      extra.hasBond = !!b.rows[0];
+    } catch { extra.hasBond = false; }
+  }
+  const ev = evaluateChapter(chDef, idx, chapterIndexForLevel(lvl), ch, acct, owned, extra, lvl, onboard, mdone, liveBonds);
+  if (!(ev.of > 0 && ev.done >= ev.of)) {
+    throw new GameError('incomplete', `Finish all goals in Chapter ${idx + 1} (${ev.done}/${ev.of}) before claiming its chest.`);
+  }
+  const latched = await takeAccountDailyClaim(client, ch.account_id, 0, 'book_chapter', chDef.id);
+  if (!latched) throw new GameError('already_claimed', `You already claimed the Chapter ${idx + 1} chest.`);
+
+  ch.cash = Number(ch.cash) + reward.cash;
+  gainRespect(h, ch, reward.respect);
+  ch.title = reward.title;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward.cash, reason: 'career:book_chapter', counterparty: chDef.id });
+
+  const tier = reward.hotTier === 'immortal' && acct?.agent_flag ? 'epic' : reward.hotTier;
+  const itemDef = pickHotLootItem(tier, Math.random(), { level: Math.max(lvl, Number(chDef.lvl || 1)) });
+  const hotLootDrop = await grantHotLootItem(client, ch, itemDef, { source: `book_${chDef.id}` });
+  await h.track(client, ch.account_id, 'book_chapter_claim', { chapterId: chDef.id, cash: reward.cash, respect: reward.respect });
+  return {
+    ok: true,
+    bookChapterClaim: true,
+    chapterId: chDef.id,
+    chapterName: chDef.name,
+    reward,
+    hotLootDrop,
+    earnedTitle: reward.title,
   };
 }

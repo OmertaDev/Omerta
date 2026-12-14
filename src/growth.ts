@@ -154,9 +154,13 @@ export function missionReadiness(ch: CharacterRecord, mission: DomainValue, owne
     .filter((s: DomainValue) => s.got < s.need);
   const lvl = levelOf(Number(ch.respect));
   const isInitiation = !opts.isAgent && FIRST_SESSION_GRACE.INITIATION_MISSION_IDS.includes(mission.id);
+  const stepCdMs = lvl <= 10 ? 5 * 60 * 1000
+    : lvl <= 18 ? 20 * 60 * 1000
+    : lvl <= 25 ? 45 * 60 * 1000
+    : PACING.MISSION_CD_MS;
   const cooldownMs = process.env.MISSION_CD_MS !== undefined
     ? Number(process.env.MISSION_CD_MS)
-    : (isInitiation ? FIRST_SESSION_GRACE.MISSION_CD_MS : (lvl <= 10 ? 5 * 60 * 1000 : PACING.MISSION_CD_MS));
+    : (isInitiation ? FIRST_SESSION_GRACE.MISSION_CD_MS : stepCdMs);
   const cooldownSeconds = cooldownMs > 0 ? coolLeft(ch.mission_at) : 0;
   return { available: missing.length === 0 && !cooldownSeconds, missing, cooldownSeconds, cooldownMs };
 }

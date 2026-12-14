@@ -444,7 +444,7 @@ export const RANKS = [
   { lvl: 35, name: "ENFORCER", perk: "+5 to attack rolls" },
   { lvl: 50, name: "ASSOCIATE", perk: "The Doc charges 10% less" },
   { lvl: 65, name: "SOLDIER", perk: "Made man — jail stints 20% shorter" },
-  { lvl: 80, name: "CAPO", perk: "+1 nerve regen per tick" },
+  { lvl: 80, name: "CAPO", perk: "+0.5 nerve regen per minute" },
   { lvl: 95, name: "UNDERBOSS", perk: "+10% racket & front income" },
   { lvl: 110, name: "MOB BOSS", perk: "+10% crime payouts (stacks)" },
   { lvl: 125, name: "DON OF THE CITY", perk: "+2% crime success — the city moves for you" },
@@ -456,7 +456,7 @@ export const DISTRICTS = [
   { id: "foundry", name: "Old Foundry", perk: "Workshop crafts cost 25% less cash" },
   { id: "brick", name: "Brick Yards", perk: "+2% crime success for all members" },
   { id: "canal", name: "Canal Row", perk: "+10% crime payouts" },
-  { id: "cathedral", name: "Cathedral Hill", perk: "Double nerve regeneration" },
+  { id: "cathedral", name: "Cathedral Hill", perk: "+35% nerve regeneration" },
 ]
 
 export const ONBOARD_TASKS = [

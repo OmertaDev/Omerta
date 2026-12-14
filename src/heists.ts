@@ -11,7 +11,7 @@ import { hasActivePrecisionLockTool } from './syndicate.ts';
 import { wearItemDurability } from './items.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { heistMemberReadiness, recommendHeistRole } from './heist-readiness.ts';
-import { awardCrewHeistLoot } from './hotloot.ts';
+import { aggregateHotLootFx, awardCrewHeistLoot, rollActivityHotLoot } from './hotloot.ts';
 
 const uid = () => crypto.randomUUID();
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
@@ -571,7 +571,28 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
 
   const roleOf = Object.fromEntries(members.map((m: DomainValue) => [m.character_id, m.role]));
   const realCrew = crewRows.filter((m: DomainValue) => !hiredIds.has(m.id));
-  const avgRoleStat = realCrew.reduce((a: DomainValue, m: DomainValue) => a + Number(m[HEIST_ROLES[roleOf[m.id]] || 'muscle']), 0) / realCrew.length;
+  const hotLootByChar = new Map<string, DomainValue[]>();
+  if (realCrew.length) {
+    const placeholders = realCrew.map((_: DomainValue, i: number) => `$${i + 1}`).join(',');
+    const hlRows = (await client.query(
+      `SELECT character_id, id, item_id, equipped, COALESCE(upgrade_level, 0) AS upgrade_level, expires_at
+         FROM character_hot_loot
+        WHERE character_id IN (${placeholders}) AND equipped AND NOT consumed AND NOT COALESCE(listed, false)
+          AND (expires_at IS NULL OR expires_at > now())`,
+      realCrew.map((m: DomainValue) => m.id),
+    )).rows;
+    for (const r of hlRows) {
+      const k = String(r.character_id);
+      const list = hotLootByChar.get(k) || [];
+      list.push(r);
+      hotLootByChar.set(k, list);
+    }
+  }
+  const avgRoleStat = realCrew.reduce((a: DomainValue, m: DomainValue) => {
+    const statKey = HEIST_ROLES[roleOf[m.id]] || 'muscle';
+    const hlFx = aggregateHotLootFx(hotLootByChar.get(String(m.id)) || []);
+    return a + Number(m[statKey]) + Number((hlFx as DomainValue)[statKey] || 0);
+  }, 0) / realCrew.length;
   const standinSeats = members.filter((m: DomainValue) => m.hired && m.committed_until).length;
   const caseBonus = Math.min(HEIST_CASE_MAX, members.filter((m: DomainValue) => m.cased).length * HEIST_CASE_STEP + standinSeats * 0.02);
   let lockToolBonus = 0;
@@ -703,10 +724,22 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
       await client.query('SAVEPOINT hl_award');
       try {
         const hlAward = await awardCrewHeistLoot(client, m);
+        const mAcct = (await client.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [m.account_id])).rows[0];
+        const actDrop = await rollActivityHotLoot(client, m.id === ch.id ? h : null, m, {
+          source: 'crew_heist',
+          dropChance: 0.35,
+          pityDelta: 1,
+          isHuman: !mAcct?.agent_flag,
+        });
+        const mergedAward = { ...hlAward, drop: actDrop.drop, pity: actDrop.pity };
         if (m.id === ch.id) {
-          crewLootAward = hlAward;
-        } else if (hlAward.burner) {
-          await h.notify(client, m.id, 'heist_crew_burner', { job: job.name, burner: hlAward.burner.name, pityGain: hlAward.pityGain });
+          crewLootAward = mergedAward;
+        } else if (hlAward.burner || actDrop.drop) {
+          await h.notify(client, m.id, 'heist_crew_burner', {
+            job: job.name,
+            burner: (actDrop.drop || hlAward.burner)?.name,
+            pityGain: hlAward.pityGain,
+          });
         }
         await client.query('RELEASE SAVEPOINT hl_award');
       } catch {

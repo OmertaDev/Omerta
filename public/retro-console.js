@@ -689,6 +689,7 @@
       const dossier = tab?.querySelector('.start-first-week');
       if (!dossier || dossier.dataset.retroFirstWeek) return;
       dossier.dataset.retroFirstWeek = 'dossier';
+      if (tab.querySelector('#start-first-job-card')) return;
       const entry = dossier.querySelector('.start-next-card [data-obgo="ob_crime"]');
       if (!entry) return;
       const strip = document.createElement('ol');

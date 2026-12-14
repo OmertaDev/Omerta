@@ -4156,6 +4156,8 @@
     if (body && body.ok && body.bout && body.card)
       return `\u{1F94A} ${body.titleBout ? 'TITLE FIGHT' : 'the card is booked'} — ${txt(body.card)}. `
         + `Betting closes in ${minsTxt(body.closesSeconds)}; both fighters are booked until it settles.`;
+    if (body && body.ok && body.bookChapterClaim)
+      return `\u{1F4D6} ${txt(body.chapterName || body.chapterId)} chest claimed — $${fmt(body.reward?.cash || 0)} · +${fmt(body.reward?.respect || 0)} rep${body.earnedTitle ? ` · "${txt(body.earnedTitle)}"` : ''}`;
     if (body && body.ok && 'title' in body && body.tier === undefined)
       return body.title ? `they call you ${txt(body.title)} now${body.omr ? ` \u00B7 ${fmt(body.omr)} $OMR` : ''}` : 'title dropped — just your name from here, and that costs nothing';
     if (body && body.ok && body.lab && body.cap !== undefined) return `\u{1F9EA} the lab is ${art(body.name || body.lab, 'a')} now — ${body.cap} units a batch${body.cost ? ` · $${fmt(body.cost)}` : ''}${body.omr ? ` + ${fmt(body.omr)} $OMR` : ''}`;
@@ -9623,6 +9625,10 @@
     wireSects(t);
     const fj = t.querySelector('#start-first-job-go');
     if (fj) fj.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'standard' }).then(() => renderStart());
+    const fjc = t.querySelector('#start-first-job-claim');
+    if (fjc) fjc.onclick = () => act('POST', '/v1/onboard/ob_crime/claim').then(() => renderStart());
+    const fjl = t.querySelector('#start-first-job-loud');
+    if (fjl) fjl.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'loud' }).then(() => renderStart());
     t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
     t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
 
@@ -9932,6 +9938,10 @@
     wireSects(t);
     const fj = t.querySelector('#start-first-job-go');
     if (fj) fj.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'standard' }).then(() => renderStart());
+    const fjc = t.querySelector('#start-first-job-claim');
+    if (fjc) fjc.onclick = () => act('POST', '/v1/onboard/ob_crime/claim').then(() => renderStart());
+    const fjl = t.querySelector('#start-first-job-loud');
+    if (fjl) fjl.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'loud' }).then(() => renderStart());
     t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
     t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
     t.querySelectorAll('[data-spec]').forEach((b) => b.onclick = () => {
@@ -12140,15 +12150,33 @@ async function renderStart() {
     const dy = hm.day || {};
     const lv = hm.live || {};
     const qf = hm.qualification || {};
-    const firstJobDone = Boolean((ob.tasks || []).find((x) => x.id === 'ob_crime')?.done);
-    const firstJobCard = !firstJobDone && Number(me?.level || 1) === 1 && !(me?.jailSeconds > 0) && !(me?.hospSeconds > 0) && !(me?.safeSeconds > 0) ? `
+    const obCrime = (ob.tasks || []).find((x) => x.id === 'ob_crime');
+    const firstJobDone = Boolean(obCrime?.done);
+    const firstJobClaimed = Boolean(obCrime?.claimed);
+    const hlTried = Number(me?.hotLoot?.pity || 0) > 0 || Number(me?.hotLoot?.itemsCount || 0) > 0 || Number(me?.hotLoot?.slotsUsed || 0) > 0;
+    const canActOnStart = !(me?.jailSeconds > 0) && !(me?.hospSeconds > 0) && !(me?.safeSeconds > 0);
+    const firstJobBeat = !firstJobDone && Number(me?.level || 1) <= 2 ? 1
+      : (firstJobDone && !firstJobClaimed && Number(me?.level || 1) <= 4 ? 2
+      : (firstJobClaimed && !hlTried && Number(me?.level || 1) <= 3 ? 3 : 0));
+    const firstJobCard = firstJobBeat && canActOnStart ? `
       <div class="card" id="start-first-job-card" style="margin-bottom:12px;border-color:var(--gold)">
+        <div class="d" style="font-size:11px;color:var(--gold);letter-spacing:.06em;text-transform:uppercase;margin-bottom:4px">
+          ${firstJobBeat === 1 ? 'Step 1 of 3 · Pull your first job' : firstJobBeat === 2 ? 'Step 2 of 3 · Collect your first-job reward' : 'Step 3 of 3 · Go Loud for your first Hot Drop'}
+        </div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
           <div>
-            <span class="t" style="color:var(--gold)">⚡ Your First Job — Pickpocket a Tourist</span>
-            <div class="d" style="margin-top:3px">Pull your first street job right here in one click (2 nerve · $40–$120 · no lockup at Level 1).</div>
+            <span class="t" style="color:var(--gold)">${firstJobBeat === 1 ? '⚡ Pickpocket a Tourist' : firstJobBeat === 2 ? '💵 Claim First-Job Reward (+$500 & +10 Energy)' : '🔥 Go Loud — Fill Your Tip-Off Gauge'}</span>
+            <div class="d" style="margin-top:3px">${firstJobBeat === 1
+              ? 'Pull your first street job right here in one click (2 nerve · $40–$120 · no lockup at Level 1).'
+              : firstJobBeat === 2
+                ? 'First job is in the books — bank your rookie bonus right here before moving on.'
+                : 'Go Loud on Pickpocket (+40% cash, +25% rep, and rolls for Hot Gear + Burners — safe from lockup at Level 1–2).'}</div>
           </div>
-          <button type="button" class="act prime" id="start-first-job-go"${Number(me?.nerve || 0) >= 2 && !(streetActionLeft() > 0) ? '' : ' disabled'}>Pull Pickpocket now →</button>
+          ${firstJobBeat === 1
+            ? `<button type="button" class="act prime" id="start-first-job-go"${Number(me?.nerve || 0) >= 2 && !(streetActionLeft() > 0) ? '' : ' disabled'}>Pull Pickpocket now →</button>`
+            : firstJobBeat === 2
+              ? `<button type="button" class="act prime" id="start-first-job-claim">Claim $500 + 10 Energy →</button>`
+              : `<button type="button" class="act prime" id="start-first-job-loud"${Number(me?.nerve || 0) >= 2 && !(streetActionLeft() > 0) ? '' : ' disabled'}>Go Loud on Pickpocket →</button>`}
         </div>
       </div>` : '';
     const bk = hm.book || me?.book || {};
@@ -12689,6 +12717,10 @@ async function renderStart() {
     wireSects(t);
     const fj = t.querySelector('#start-first-job-go');
     if (fj) fj.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'standard' }).then(() => renderStart());
+    const fjc = t.querySelector('#start-first-job-claim');
+    if (fjc) fjc.onclick = () => act('POST', '/v1/onboard/ob_crime/claim').then(() => renderStart());
+    const fjl = t.querySelector('#start-first-job-loud');
+    if (fjl) fjl.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'loud' }).then(() => renderStart());
     t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
     t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
     const bindLazySect = (sectKey, load) => {
@@ -13595,6 +13627,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     wireSects(t);
     const fj = t.querySelector('#start-first-job-go');
     if (fj) fj.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'standard' }).then(() => renderStart());
+    const fjc = t.querySelector('#start-first-job-claim');
+    if (fjc) fjc.onclick = () => act('POST', '/v1/onboard/ob_crime/claim').then(() => renderStart());
+    const fjl = t.querySelector('#start-first-job-loud');
+    if (fjl) fjl.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'loud' }).then(() => renderStart());
     t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
     t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
     t.querySelectorAll('[data-soldassign]').forEach((b) => b.onclick = () =>
@@ -14726,7 +14762,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${d.duelists.filter((x) => !x.me).slice(0, 8).map((x) => `
             <div class="card"><span class="t">${esc(x.name)}</span> <span class="d">lvl ${x.level}${x.tag ? ' · ' + esc(x.tag) : ''}</span>
               <div class="d"><b>${x.elo}</b> ${esc(x.rank)} <span class="chip">${esc(x.division.name)}</span> · takes up to $${fmt(x.limit)}</div>
-              <div class="d" style="font-size:11px">${x.style ? `stance: ${esc(styleName(x.style) || x.style)} — counter with ${esc(d.styles.find((s) => s.beats === x.style)?.name || '—')}` : 'no stance declared'}</div>
+              <div class="d" style="font-size:11px">${x.styleHidden ? 'stance: sealed — tap via The Wire to reveal' : x.style ? `stance: ${esc(styleName(x.style) || x.style)}` : 'no stance declared'}</div>
               ${x.tag && x.tag === kinTag ? '<div class="d" style="font-size:11px;color:var(--warn)">your own family — no matchups inside the house</div>' : ''}
               <div style="display:flex;gap:6px;margin-top:6px">
                 <input data-duamt="${x.id}" type="number" placeholder="stake $" style="width:100px"${x.tag && x.tag === kinTag ? ' disabled' : ''}>
@@ -14866,7 +14902,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       const du = t.querySelector('#du-unlist');
       if (du) du.onclick = () => act('POST', '/v1/duels/list', { limit: null }).then(() => renderPvp());
       t.querySelectorAll('[data-duel]').forEach((b) => b.onclick = () =>
-        act('POST', `/v1/duels/${b.dataset.duel}`, { amount: Number(t.querySelector(`[data-duamt="${b.dataset.duel}"]`).value) }).then(() => renderPvp())); }
+        act('POST', `/v1/duels/${b.dataset.duel}`, {
+          amount: Number(t.querySelector(`[data-duamt="${b.dataset.duel}"]`).value),
+          style: t.querySelector('#du-style')?.value || undefined,
+        }).then(() => renderPvp())); }
     t.querySelectorAll('[data-dm]').forEach((b) => b.onclick = () => {
       $('#phone').classList.remove('hidden'); openPhoneThread(b.dataset.dm);
     });
@@ -17094,6 +17133,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     wireSects(t);
     const fj = t.querySelector('#start-first-job-go');
     if (fj) fj.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'standard' }).then(() => renderStart());
+    const fjc = t.querySelector('#start-first-job-claim');
+    if (fjc) fjc.onclick = () => act('POST', '/v1/onboard/ob_crime/claim').then(() => renderStart());
+    const fjl = t.querySelector('#start-first-job-loud');
+    if (fjl) fjl.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'loud' }).then(() => renderStart());
     t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
     t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
     t.setAttribute('aria-busy', 'false');

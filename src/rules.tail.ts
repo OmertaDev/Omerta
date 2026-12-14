@@ -3143,7 +3143,6 @@ export const BOOK: DomainValue = {
           { id: 'b_swear_path', title: 'Swear a Path at level 5', tab: 'streets', goals: [
             { id: 'g_lvl_5', label: 'Reach Level 5', kind: 'level', at: 5 },
             { id: 'g_ob_path', label: 'Choose your Path', kind: 'onboard', ref: 'ob_path' },
-            { id: 'g_ca_path', label: 'Declare your Path', kind: 'career', ref: 'ca_path' },
           ] },
           { id: 'b_early_jobs', title: 'Run your first contracts', tab: 'streets', goals: [
             { id: 'g_m1', label: 'Prove Yourself', kind: 'mission', ref: 'm1' },

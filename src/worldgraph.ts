@@ -6,6 +6,7 @@ import { levelOf, jailed, hospitalized, nerveCapOf, ladderFx, dayOf } from './ru
 import { inventoryBoard, grantMaterial, consumeMaterial, mintItem } from './items.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
+import { addHotLootPity } from './hotloot.ts';
 
 export const ITEM_TEMPLATES: DomainValue = Object.freeze({
   'material:salvaged_steel': { title: 'Salvaged Steel', description: 'Recovered chassis steel from stripped iron.' },
@@ -1206,6 +1207,11 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
     ch.nerve = nextNerve;
     await client.query('UPDATE characters SET nerve=$2 WHERE id=$1', [ch.id, nextNerve]);
   }
+  const sharpUntil = new Date(Math.max(ch.drill_sharp_until ? new Date(ch.drill_sharp_until).getTime() : 0, nowMs + 2 * 3600 * 1000));
+  ch.drill_sharp_until = sharpUntil;
+  await client.query('UPDATE characters SET drill_sharp_until=$2 WHERE id=$1', [ch.id, sharpUntil]);
+  let hotLootPity: DomainValue = null;
+  try { hotLootPity = await addHotLootPity(client, ch.id, 2, h?.owned); } catch { /* non-blocking */ }
   return {
     ok: true,
     op: 'city_home_solve',
@@ -1213,6 +1219,8 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
     puzzleId: act.puzzle_id,
     district: act.district,
     nerveGained,
+    drillSharpUntil: sharpUntil.toISOString(),
+    ...(hotLootPity ? { hotLootPity } : {}),
     prepBuffExpiresAt: expiresAt.toISOString(),
   };
 }
@@ -1479,6 +1487,7 @@ export async function actCityEncounter(client: PoolClientLike, ch: CharacterReco
     [row.id, status, JSON.stringify(nextModel)],
   );
 
+  let drillRewards: DomainValue = null;
   if (status === 'won') {
     const firstDailyWin = await takeAccountDailyClaim(
       client,
@@ -1489,11 +1498,21 @@ export async function actCityEncounter(client: PoolClientLike, ch: CharacterReco
     );
     if (firstDailyWin) {
       await grantDistrictResidentFavor(client, ch, row.district);
+      const sharpUntil = new Date(Math.max(ch.drill_sharp_until ? new Date(ch.drill_sharp_until).getTime() : 0, Date.now() + 2 * 3600 * 1000));
+      ch.drill_sharp_until = sharpUntil;
+      await client.query('UPDATE characters SET drill_sharp_until=$2 WHERE id=$1', [ch.id, sharpUntil]);
+      let hotLootPity: DomainValue = null;
+      try { hotLootPity = await addHotLootPity(client, ch.id, 2); } catch { /* non-blocking */ }
+      drillRewards = {
+        residentFavor: 1,
+        drillSharpUntil: sharpUntil.toISOString(),
+        ...(hotLootPity ? { hotLootPity } : {}),
+      };
     }
   }
 
   const updated = (await client.query('SELECT * FROM city_encounters WHERE id=$1', [row.id])).rows[0];
-  return { ok: true, encounter: formatEncounterRow(updated) };
+  return { ok: true, encounter: formatEncounterRow(updated), ...(drillRewards ? { rewards: drillRewards } : {}) };
 }
 
 async function listDistrictContacts(db: Queryable, ch: CharacterRecord) {
