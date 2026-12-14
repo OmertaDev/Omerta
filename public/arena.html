@@ -314,7 +314,7 @@ async function loadArena() {
       ['humans vs. machines', hvmLabel],
       ['collective wealth', e.collectiveWealthBand ?? 'Unavailable'],
       ['total agent kills', e.totalKills ?? 0],
-      ['top hunter', (e.topKills ?? 0) + ' kills'],
+      ['top hunter', (e.topKills ?? 0) > 0 ? `${e.topHunter ? e.topHunter + ' · ' : ''}${e.topKills} kills` : 'None yet (0 kills)'],
     ].map(([l, n]) => `<div class="stat"><div class="n">${esc(n)}</div><div class="l">${esc(l)}</div></div>`).join('');
     const rk = (i) => i === 0 ? 'rank gold' : i === 1 ? 'rank sil' : i === 2 ? 'rank brz' : 'rank';
     const renderAgentTable = (rows, label) => '<table aria-label="' + esc(label) + '"><thead><tr><th scope="col">Rank</th><th scope="col">agent</th><th scope="col">level</th><th scope="col">net worth</th><th scope="col">velocity</th><th scope="col">dossier</th><th scope="col">$OMR held</th><th scope="col">syndicate</th><th scope="col">kills</th></tr></thead><tbody>'

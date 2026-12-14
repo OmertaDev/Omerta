@@ -312,7 +312,8 @@
   .verbrow { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
   .verbrow .act { padding: 7px 9px; margin: 0; font-size: 12.5px; flex: 1 1 auto; text-align: center; }
   .chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; }
-  .chip { font-size: 11px; letter-spacing: 1px; padding: 3px 9px; border-radius: 999px;
+  .chip { display: inline-block; max-width: 100%; box-sizing: border-box;
+    font-size: 11px; letter-spacing: 1px; line-height: 1.3; padding: 3px 9px; border-radius: 999px; vertical-align: middle;
     border: 1px solid var(--line2); color: var(--dim); background: rgba(255,255,255,.02); }
   .chip.bad { border-color: color-mix(in srgb, var(--blood) 65%, var(--line)); color: var(--bad);
     background: rgba(192,57,43,.08); animation: pulseBad 2.6s ease-in-out infinite; }
@@ -2277,7 +2278,7 @@
   }, { passive: true });
   const HAPTIC = { tap: 8, success: [12, 30, 14], error: [40, 60, 40], big: [18, 40, 18, 40, 70] };
   const feedbackPreferences = () => window.createOmertaFeedback?.preferences() || { volume: 70, ambience: true, haptics: true, celebration: 'full' };
-  const haptic = (kind) => { if (REDUCED || !feedbackPreferences().haptics) return; try { navigator.vibrate?.(HAPTIC[kind] || 8); } catch {} };
+  const haptic = (kind) => { if (REDUCED || !feedbackPreferences().haptics) return; if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return; try { navigator.vibrate?.(HAPTIC[kind] || 8); } catch {} };
   // ── THE SOUNDTRACK (task #307, founder: "addition of sounds when playing and when clicking …
   // addictive tones … fit the mafia theme"). WebAudio-SYNTHESIZED — zero assets, zero deps,
   // license-free, so the single-file console stays self-contained. The context is created lazily
@@ -2357,7 +2358,7 @@
       if (!enabled() || !SOUNDS[name]) return;
       if (recentlyPlayed(name, 60)) return;
       lastPlayed.set(name, Date.now());
-      try { if (!REDUCED && feedbackPreferences().haptics && BUZZ[name]) navigator.vibrate?.(BUZZ[name]); } catch { /* not supported */ }
+      try { if (!REDUCED && feedbackPreferences().haptics && BUZZ[name] && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate?.(BUZZ[name]); } catch { /* not supported */ }
       try { if (!ensure()) return; master.gain.value = 0.28 * feedbackPreferences().volume / 100; SOUNDS[name](ctx.currentTime, detail); } catch { /* silence, never an error */ }
     };
     const toggle = () => {
@@ -7197,8 +7198,21 @@
   }
   $('#btn-down-retry').onclick = () => { downStop(); $('#down-tick').textContent = 'trying again…'; boot(); };
 
-  const landToken = async (r) => {
-    if (r.body?.token) { token = r.body.token; projections.setSession(token); localStorage.setItem('omerta_token', token); await api('POST', '/v1/access/session', {}); await boot(); return true; }
+  const landToken = async (r, { freshGuest = false } = {}) => {
+    if (r.body?.token) {
+      token = r.body.token; projections.setSession(token); localStorage.setItem('omerta_token', token);
+      await api('POST', '/v1/access/session', {});
+      if (freshGuest) {
+        const stashed = localStorage.getItem('omerta_ref');
+        if (stashed && $('#new-ref') && !$('#new-ref').value) {
+          $('#new-ref').value = stashed;
+          $('#referral-details')?.setAttribute('open', '');
+        }
+        show('screen-create');
+        return true;
+      }
+      await boot(); return true;
+    }
     else toast(r.body?.message || r.body?.error || 'no dice', true);
     return false;
   };
@@ -7215,7 +7229,7 @@
       const inviteCode = undefined;
       const result = await api('POST', '/v1/auth/guest', inviteCode ? { inviteCode } : {});
       globalThis.OmertaSiteAnalytics?.signupResult?.(result);
-      if (await landToken(result)) { status.textContent = ''; status.hidden = true; }
+      if (await landToken(result, { freshGuest: true })) { status.textContent = ''; status.hidden = true; }
       else status.textContent = result.body?.message || (result.code === 429 ? 'Too many attempts. Wait a moment, then try again.' : 'Your street could not open. Please try again.');
     } catch {
       status.textContent = 'Your session could not open. Please try again.';
@@ -7447,7 +7461,6 @@
     if (!answer) return;
     const logoutToken = token;
     projections.setSession(null);
-    show('screen-auth');
     if (answer === 'alt') {
       // Only clear on a CONFIRMED revoke. Telling a worried player their sessions are dead when the
       // call failed is the worst possible lie on this particular button.
@@ -7455,11 +7468,24 @@
       if (token !== logoutToken) return;
       if (r.code >= 400) { boot(); toast(ERRMAP[r.body?.error] || 'couldn’t reach the city to kill those sessions — try again', true); return; }
     }
-    const cleared = await api('POST', '/v1/access/logout', {});
+    try { ws?.close(); } catch {}
+    let clearOk = false;
+    try {
+      const ac = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ac ? setTimeout(() => ac.abort(), 4000) : null;
+      const resp = await fetch('/v1/access/logout', {
+        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+        body: '{}', ...(ac ? { signal: ac.signal } : {}),
+      });
+      if (timer) clearTimeout(timer);
+      clearOk = resp.status < 400;
+    } catch { clearOk = false; }
     if (token !== logoutToken) return;
-    if (cleared.code >= 400) { boot(); toast('Could not sign out of this browser. Try again.', true); return; }
+    if (!clearOk) { boot(); toast('Could not sign out of this browser. Try again.', true); return; }
     token = null; projections.setSession(null);
-    localStorage.removeItem('omerta_token'); location.reload();
+    localStorage.removeItem('omerta_token');
+    show('screen-auth');
+    location.reload();
   };
   $('#btn-refresh').onclick = async () => {
     const stamp = projections.snapshot(), identity = cityIdentity(), navigation = navigationRevision;
@@ -8952,7 +8978,7 @@
       const bnavBtns = [...bn.children].filter((b) => !b.classList.contains('hidden'));
       const goBtns = bnavBtns.filter((b) => b.dataset.go);
       const exactBtn = goBtns.find((b) => b.dataset.go === id);
-      const groupBtn = exactBtn || goBtns.find((b) => groupOf(b.dataset.go) === grp) || null;
+      const groupBtn = exactBtn || null;
       const activeBtn = groupBtn || bnavBtns.find((b) => b.hasAttribute('data-more')) || null;
       for (const b of bn.children) {
         const on = b === activeBtn;
@@ -10382,6 +10408,9 @@
       : PX.access(me, crime.lvl) ? PX.access(me, crime.lvl)
       : streetActionLeft() > 0 ? `The street is cooling down for ${minsTxt(streetActionLeft())}.`
       : Number(me?.nerve || 0) < crime.nerve ? `Needs ${crime.nerve} nerve. You have ${fmt(me?.nerve || 0)}. ${nerveHelp}` : '';
+    const blockedHtml = blocked.startsWith('The street is cooling down for ') && streetActionLeft() > 0
+      ? `The street is cooling down for <span class="cdt" data-until="${streetActionReadyAt}">${minsTxt(streetActionLeft())}</span>.`
+      : esc(blocked);
     const approaches = Object.fromEntries((rules?.crimeApproaches || []).map(approach => [approach.id, approach]));
     const quiet = approaches.quiet || {}, loud = approaches.loud || {};
     const terms = `<div id="${termsId}" class="operation-action-terms">
@@ -10393,7 +10422,7 @@
       ${(crime.minigameRequired ?? (crime.lvl >= (rules?.crimeMinigameMinLevel || 35)))
         ? '<div class="d operation-choice-terms">Required lock minigame: mistakes lower your crime odds; three alarms fail the job.</div>'
         : ''}
-      ${blocked ? `<div class="d operation-terms"><b>BLOCKED:</b> ${esc(blocked)}</div>` : ''}</div>`;
+      ${blocked ? `<div class="d operation-terms"><b>BLOCKED:</b> ${blockedHtml}</div>` : ''}</div>`;
     const choices = [['quiet', 'case it', ''], ['standard', 'do it', 'prime'], ['loud', 'go loud', 'risk']].map(([approach, label, style]) =>
       `<button class="act ${style}" data-operation-label="${esc(crime.name)}: ${approach}" aria-describedby="${termsId}" ${compact
         ? `data-city-crime="${crime.id}" data-city-approach="${approach}"`
@@ -13257,7 +13286,7 @@ async function renderStart() {
       const modeLabel = c.lvl >= lockMinLvl ? 'Required lock minigame' : 'Direct street job';
       const isHot = me?.hotCrime && me.hotCrime.id === c.id;
       const badges = [
-        isHot ? `<span class="chip good" style="border-color:var(--gold)">🔥 ${me.hotCrime.mult || 2}× HOT TODAY</span>` : '',
+        isHot ? `<span class="chip good" style="border-color:var(--gold);white-space:nowrap">🔥 ${me.hotCrime.mult || 2}× HOT TODAY</span>` : '',
         me?.fixerFavor && (me.fixerFavor.maxLvl == null || c.lvl <= me.fixerFavor.maxLvl) ? `<span class="chip">⚖️ FIXER'S FAVOR +${Math.round((me.fixerFavor.bonus || 0.08) * 100)}% (${me.fixerFavor.jobsLeft} left)</span>` : '',
         Number(me?.rankLapSeconds || 0) > 0 && c.lvl < (me?.level || 1) ? `<span class="chip good">🏆 RANK LAP · 1.5× · NO JAIL</span>` : '',
       ].filter(Boolean).join(' ');
@@ -13628,7 +13657,7 @@ async function renderStart() {
       ${flashpointCard}
       ${manhuntRadarCard}
 
-${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [`Pocket: ${guideMoney(b.pocket)}. Bank total: ${guideMoney(b.total)}.`, `Cleared: ${guideMoney(b.cleared)}. In transit: ${guideMoney(b.transit)}. Clearing: ${b.seconds == null ? 'unknown' : minsTxt(b.seconds)}.`, 'A killer can loot pocket cash and deposits in transit. Cleared cash avoids that cut. All bank cash is lost on death.'];})())}
+${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [`Pocket: ${guideMoney(b.pocket)}. Bank total: ${guideMoney(b.total)}.`, b.transit > 0 ? `Cleared: ${guideMoney(b.cleared)}. In transit: ${guideMoney(b.transit)}. Clearing: ${b.seconds == null ? 'unknown' : minsTxt(b.seconds)}.` : `Cleared: ${guideMoney(b.cleared)}. In transit: ${guideMoney(b.transit)}. All banked cash is cleared.`, 'A killer can loot pocket cash and deposits in transit. Cleared cash avoids that cut. All bank cash is lost on death.'];})())}
       <div class="card" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
         <span class="t" style="margin-right:2px">The Bank</span>
         <label class="visually-hidden" for="bank-amt">Bank amount</label><input id="bank-amt" inputmode="numeric" placeholder="amount" size="9">
@@ -13712,8 +13741,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       bankAmount.value = bankDraft;
       bankAmount.focus({ preventScroll: true });
     }
-    t.querySelector('#bank-dep').onclick = () => act('POST', '/v1/bank/deposit', { amount: Number(t.querySelector('#bank-amt').value) });
-    t.querySelector('#bank-wd').onclick = () => act('POST', '/v1/bank/withdraw', { amount: Number(t.querySelector('#bank-amt').value) });
+    t.querySelector('#bank-dep').onclick = () => act('POST', '/v1/bank/deposit', { amount: Number(t.querySelector('#bank-amt').value) }).then((r) => { if (r && r.code < 400) renderStreets(); });
+    t.querySelector('#bank-wd').onclick = () => act('POST', '/v1/bank/withdraw', { amount: Number(t.querySelector('#bank-amt').value) }).then((r) => { if (r && r.code < 400) renderStreets(); });
     t.querySelectorAll('[data-bank-preset]').forEach((btn) => { btn.onclick = () => {
       const bk = PlayerExperience.bank(me);
       const v = btn.dataset.bankPreset === 'keep' ? Math.max(0, Math.floor((bk.pocket || 0) - 2500))
@@ -15901,7 +15930,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <div class="grid">${(rules?.assets || []).map((a) => { const owned = (me.assets || []).includes(a.id);
         // Only the metered category takes a seat — so only those buttons can be gated by one.
         const seats = a.cat === (rules?.operations?.meteredCat || ''), noSeat = seats && !owned && (me.ops?.free || 0) <= 0;
-        return `<div class="card"><span class="t">${esc(a.name)}</span>${owned ? '<span class="chip good">owned</span>' : `<span class="chip">${a.cat}</span>`}${seats ? '<span class="chip">takes a seat</span>' : ''}
+        return `<div class="card"><div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px"><span class="t" style="margin:0">${esc(a.name)}</span>${owned ? '<span class="chip good">owned</span>' : `<span class="chip">${a.cat}</span>`}${seats ? '<span class="chip">takes a seat</span>' : ''}</div>
           <div class="d">$${fmt(a.price)}${a.boost ? ` · +${a.boost} ${a.stat}` : ''}${a.cargo ? ` · +${a.cargo} cargo` : ''} · ${esc(a.desc)}</div>
           ${owned ? '' : `<button class="act" data-asbuy="${a.id}"${noSeat ? ' disabled' : ''}>${noSeat ? '🔒 no free seat' : 'buy'}</button>`}</div>`; }).join('')}</div>`;
     if (currentTab === 'empire') retroUX?.empire?.(t, frontsReply.body?.businesses, toGround());

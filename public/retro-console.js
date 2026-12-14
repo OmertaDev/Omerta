@@ -392,14 +392,15 @@
           </div>
         </div>
         <div class="omerta-prefs-pane" data-pref-pane="lang" hidden>
-          <p class="d">Select interface display language.</p>
-          <select id="prefs-lang-sel" aria-label="Display language">
-            <option value="en"${activeLang === 'en' ? ' selected' : ''}>English</option>
-            <option value="es"${activeLang === 'es' ? ' selected' : ''}>Español</option>
-            <option value="pt"${activeLang === 'pt' ? ' selected' : ''}>Português</option>
-            <option value="it"${activeLang === 'it' ? ' selected' : ''}>Italiano</option>
-            <option value="fr"${activeLang === 'fr' ? ' selected' : ''}>Français</option>
-          </select>
+          <p class="d">Select interface display language (menus &amp; chrome).</p>
+          <select id="prefs-lang-sel" aria-label="Display language">${(() => {
+            const existing = document.querySelector('#game-menu-content select.langpick, select.langpick');
+            if (existing && existing.options && existing.options.length) {
+              return [...existing.options].map((o) => `<option value="${o.value}"${o.value === activeLang ? ' selected' : ''}>${o.textContent}</option>`).join('');
+            }
+            return [['en', 'English'], ['es', 'Español (menus)'], ['pt', 'Português (menus)'], ['fr', 'Français (menus)']]
+              .map(([v, l]) => `<option value="${v}"${v === activeLang ? ' selected' : ''}>${l}</option>`).join('');
+          })()}</select>
         </div>
       </div>`;
       document.body.append(dlg);
@@ -455,7 +456,7 @@
       dlg.querySelector('#prefs-lang-sel')?.addEventListener('change', (e) => {
         const next = e.currentTarget.value;
         safeSet('omerta_lang', next);
-        const nativeLang = document.querySelector('#ux-lang-select, [data-lang-select]');
+        const nativeLang = document.querySelector('#game-menu-content select.langpick, select.langpick, #ux-lang-select, [data-lang-select]');
         if (nativeLang) { nativeLang.value = next; nativeLang.dispatchEvent(new Event('change', { bubbles: true })); }
       });
       if (typeof dlg.showModal === 'function') dlg.showModal();
@@ -1708,9 +1709,11 @@
           dirDock = document.createElement('div');
           dirDock.id = 'retro-dir-dock';
           dirDock.className = 'retro-dir-dock';
-          if (typeof nav.before === 'function') nav.before(dirDock);
         }
-        if (dirDock.parentElement === directory || dirDock.isConnected) {
+        if (dirDock.parentElement !== nav && typeof nav.prepend === 'function') {
+          nav.prepend(dirDock);
+        }
+        if (dirDock.parentElement === nav || dirDock.isConnected) {
           buildCommandDockContents(dirDock, me, tabs, currentTab, true);
         }
       }
@@ -2089,6 +2092,7 @@
       if (next !== signature) {
         signature = next;
         nav.textContent = '';
+        if (dirDock && typeof nav.prepend === 'function') nav.prepend(dirDock);
         buttons = new Map();
         const grouped = new Map();
         for (const [id, label] of Object.entries(tabs)) {
