@@ -8,14 +8,17 @@ import {
   CODEX_MILESTONES,
   HOT_LOOT_CATALOG,
   HOT_LOOT_CONFIG,
+  HOT_LOOT_DISTRICT_POOLS,
   HOT_LOOT_MARKET,
   HOT_LOOT_SETS,
   HOT_LOOT_TIERS,
   HOT_LOOT_UPGRADE,
   ROAD_TO_30_MILESTONES,
   dayOf,
+  districtName,
   hotDropDistrictOf,
   hotLootArchetypeOf,
+  hotLootDistrictPoolOf,
   hotLootDropChanceOf,
   hotLootItemOf,
   hotLootSlotsOf,
@@ -283,6 +286,7 @@ export async function rollLoudHotLoot(
   const itemDef = pickHotLootItem(tierId, Math.random(), {
     level,
     favoredArchetype: inHotDropDistrict ? hotDrop.archetype : null,
+    districtId: ch.loc,
   });
   const drop = await grantHotLootItem(client, ch, itemDef, { source: pityReady ? 'loud_pity' : 'loud', nowMs });
 
@@ -480,25 +484,15 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
     claimed: claimedCodexSet.has(m.count),
     claimable: discoveredSet.size >= m.count && !claimedCodexSet.has(m.count),
   }));
-  const codexItems = HOT_LOOT_CATALOG.map((item) => {
-    const tier = hotLootTierOf(item.tier);
-    const discovered = discoveredSet.has(item.id);
-    const minLvl = Number(item.minLvl || 1);
-    return {
-      id: item.id,
-      name: discovered ? item.name : '???',
-      tier: tier.id,
-      tierName: tier.name,
-      color: tier.color,
-      kind: item.kind,
-      category: item.category || 'heirloom',
-      archetype: hotLootArchetypeOf(item),
-      minLvl,
-      discovered,
-      unlocked: lvl >= minLvl,
-      desc: discovered ? item.desc : `Undiscovered — Go Loud at Level ${minLvl}+`,
-    };
-  });
+  const curDistrictPool = hotLootDistrictPoolOf(ch.loc);
+  const districtPools = Object.entries(HOT_LOOT_DISTRICT_POOLS).map(([dId, p]) => ({
+    districtId: dId,
+    districtName: districtName(dId),
+    label: p.label,
+    categories: [...p.categories],
+    weightMult: p.weightMult,
+    here: ch.loc === dId,
+  }));
 
   return {
     level: lvl,
@@ -514,6 +508,14 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
     activeFx,
     activeSet: activeFx.activeSet,
     hotDropDistrict: { ...hotDrop, here: inHotDropDistrict },
+    districtPool: curDistrictPool ? {
+      districtId: ch.loc,
+      districtName: districtName(ch.loc),
+      label: curDistrictPool.label,
+      categories: [...curDistrictPool.categories],
+      weightMult: curDistrictPool.weightMult,
+    } : null,
+    districtPools,
     activeBurner: burnerActive ? {
       itemId: tacRow.hot_burner_id,
       name: hotLootItemOf(tacRow.hot_burner_id)?.name || tacRow.hot_burner_id,
@@ -530,7 +532,6 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
     items,
     milestones,
     codexMilestones,
-    codexItems,
     crewMates,
     giftsLeftToday,
     giftsMaxDay: HOT_LOOT_CONFIG.GIFT_MAX_DAY,
@@ -1382,4 +1383,74 @@ export async function sweepExpiredHotLootListings(pool: Queryable) {
     );
   }
   return { cancelled: expired.rows.length };
+}
+
+export async function getHotLootCodex(
+  ch: CharacterRecord,
+  { tier = 'all', category = 'all', q = '', discovered = 'all', page = 1, limit = 60 }: DomainValue = {},
+  client: Queryable,
+) {
+  const lvl = levelOf(Number(ch.respect || 0));
+  const colRes = await client.query(
+    "SELECT item_id FROM collection_log WHERE account_id=$1 AND category='hotloot'",
+    [ch.account_id],
+  );
+  const discoveredSet = new Set(colRes.rows.map((r: DomainValue) => String(r.item_id)));
+
+  const tierStr = String(tier || 'all').trim().toLowerCase();
+  const catStr = String(category || 'all').trim().toLowerCase();
+  const qStr = String(q || '').trim().toLowerCase();
+  const discStr = String(discovered || 'all').trim().toLowerCase();
+  const safeLimit = Math.max(1, Math.min(120, Math.floor(Number(limit) || 60)));
+
+  const matched: DomainValue[] = [];
+  for (const item of HOT_LOOT_CATALOG) {
+    if (tierStr && tierStr !== 'all' && item.tier !== tierStr) continue;
+    const itemCat = String(item.category || 'heirloom');
+    if (catStr && catStr !== 'all' && itemCat !== catStr) continue;
+    const isDisc = discoveredSet.has(item.id);
+    if (discStr === 'only' && !isDisc) continue;
+    if (discStr === 'missing' && isDisc) continue;
+    if (qStr) {
+      const hay = isDisc
+        ? `${item.name} ${item.desc} ${itemCat} ${item.tier}`.toLowerCase()
+        : `${itemCat} ${item.tier} l${item.minLvl || 1}`.toLowerCase();
+      if (!hay.includes(qStr)) continue;
+    }
+    matched.push(item);
+  }
+
+  const total = matched.length;
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+  const safePage = Math.max(1, Math.min(totalPages, Math.floor(Number(page) || 1)));
+  const start = (safePage - 1) * safeLimit;
+  const slice = matched.slice(start, start + safeLimit).map((item) => {
+    const tierMeta = hotLootTierOf(item.tier);
+    const isDisc = discoveredSet.has(item.id);
+    const minLvl = Number(item.minLvl || 1);
+    return {
+      id: item.id,
+      name: isDisc ? item.name : '???',
+      tier: tierMeta.id,
+      tierName: tierMeta.name,
+      color: tierMeta.color,
+      kind: item.kind,
+      category: item.category || 'heirloom',
+      archetype: hotLootArchetypeOf(item),
+      minLvl,
+      discovered: isDisc,
+      unlocked: lvl >= minLvl,
+      desc: isDisc ? item.desc : `Undiscovered — Go Loud at Level ${minLvl}+`,
+    };
+  });
+
+  return {
+    items: slice,
+    page: safePage,
+    limit: safeLimit,
+    total,
+    totalPages,
+    discoveredCount: discoveredSet.size,
+    catalogTotal: HOT_LOOT_CATALOG.length,
+  };
 }

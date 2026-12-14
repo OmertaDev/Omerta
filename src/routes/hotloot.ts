@@ -7,6 +7,17 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       HL.getHotLootBoard(ch, client, h)));
 
+  app.get('/v1/hot-loot/codex', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      HL.getHotLootCodex(ch, {
+        tier: req.query?.tier,
+        category: req.query?.category,
+        q: req.query?.q,
+        discovered: req.query?.discovered,
+        page: req.query?.page,
+        limit: req.query?.limit,
+      }, client)));
+
   app.post('/v1/hot-loot/:id/equip', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       HL.equipHotGear(ch, req.params.id, client, h)));

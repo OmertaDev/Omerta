@@ -13538,15 +13538,24 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     }; }
     { const hlToggle = t.querySelector('#st-hotloot-toggle');
       const hlDrawer = t.querySelector('#st-hotloot-drawer');
-      const renderHotLootDrawer = async (codexTierFilter = 'all', showCodex = false, showMarket = false, marketTierFilter = 'all', marketQuery = '', codexCatFilter = 'all', codexQuery = '') => {
+      const renderHotLootDrawer = async (codexTierFilter = 'all', showCodex = false, showMarket = false, marketTierFilter = 'all', marketQuery = '', codexCatFilter = 'all', codexQuery = '', codexPage = 1, codexDiscFilter = 'all') => {
         if (!hlDrawer) return;
         hlDrawer.innerHTML = '<div class="d">Loading Hot Loot, Codex &amp; Market…</div>';
         const mktParams = new URLSearchParams();
         if (marketTierFilter && marketTierFilter !== 'all') mktParams.set('tier', marketTierFilter);
         if (marketQuery) mktParams.set('q', marketQuery);
         const mktQs = mktParams.toString();
+        const codexParams = new URLSearchParams();
+        codexParams.set('page', String(Math.max(1, Number(codexPage) || 1)));
+        codexParams.set('limit', '60');
+        if (codexTierFilter && codexTierFilter !== 'all') codexParams.set('tier', codexTierFilter);
+        if (codexCatFilter && codexCatFilter !== 'all') codexParams.set('category', codexCatFilter);
+        if (codexQuery) codexParams.set('q', codexQuery);
+        if (codexDiscFilter && codexDiscFilter !== 'all') codexParams.set('discovered', codexDiscFilter);
+        const codexQs = codexParams.toString();
         const r = await api('GET', '/v1/hot-loot');
         const mktRes = showMarket ? await api('GET', mktQs ? `/v1/hot-loot/market?${mktQs}` : '/v1/hot-loot/market') : null;
+        const codexRes = showCodex ? await api('GET', codexQs ? `/v1/hot-loot/codex?${codexQs}` : '/v1/hot-loot/codex') : null;
         if (!hlDrawer.isConnected) return;
         const b = r?.body;
         if (!b || r.code >= 400) { hlDrawer.innerHTML = '<div class="d">Could not load Hot Loot right now.</div>'; return; }
@@ -13610,19 +13619,17 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         </div>`).join('');
         const disc = b.discovery || null;
         const codexBar = disc ? `<div class="d" style="margin-bottom:6px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between"><span>📖 Hot Loot Codex: <b>${Number(disc.discovered || 0)}/${Number(disc.total || 0)}</b> discovered (${Number(disc.unlockedAtLevel || 0)} unlocked at L${Number(b.level || 1)})${disc.nextUnlockLevel ? ` · Next unlocks at <b>L${disc.nextUnlockLevel}</b> (+${Number(disc.nextUnlockCount || 0)} new)` : ' · All level tiers unlocked'}</span><span style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="act ${showMarket ? 'prime' : ''}" id="st-hl-market-btn">${showMarket ? 'Hide Loot Market' : '🏪 Open Loot Market'}</button><button type="button" class="act ${showCodex ? 'prime' : ''}" id="st-hl-codex-btn">${showCodex ? 'Hide Visual Codex' : 'Open Visual Codex'}</button></span></div>` : '';
-        const codexItems = Array.isArray(b.codexItems) ? b.codexItems : [];
-        const codexQ = String(codexQuery || '').trim().toLowerCase();
-        const filteredCodex = codexItems.filter((ci) => {
-          if (codexTierFilter !== 'all' && ci.tier !== codexTierFilter) return false;
-          if (codexCatFilter !== 'all' && ci.category !== codexCatFilter) return false;
-          if (codexQ && !String(ci.name || '').toLowerCase().includes(codexQ) && !String(ci.desc || '').toLowerCase().includes(codexQ) && !String(ci.category || '').toLowerCase().includes(codexQ)) return false;
-          return true;
-        });
+        const codexData = codexRes?.body || null;
+        const codexItems = Array.isArray(codexData?.items) ? codexData.items : [];
+        const codexCurPage = Number(codexData?.page || 1);
+        const codexTotalPages = Number(codexData?.totalPages || 1);
+        const codexTotalMatched = Number(codexData?.total || 0);
         const codexCats = ['all', 'watch', 'vehicle', 'weapon', 'tailoring', 'spirit', 'cigar', 'tech', 'document', 'tool', 'heirloom'];
         const codexGrid = showCodex ? `<div style="margin:8px 0;padding:8px;border:1px solid var(--line);border-radius:6px">
-          <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-bottom:6px">${['all', 'common', 'uncommon', 'rare', 'epic', 'immortal'].map((tf) => `<button type="button" class="act ${codexTierFilter === tf ? 'prime' : ''}" data-hl-codex-filter="${tf}">${tf === 'all' ? 'All Tiers' : tf.charAt(0).toUpperCase() + tf.slice(1)}</button>`).join('')}<input type="text" id="st-hl-codex-q" value="${esc(codexQuery)}" placeholder="Search Codex…" style="width:140px;font-size:11px;padding:2px 6px"><button type="button" class="act" id="st-hl-codex-search">Filter</button><span class="d" style="font-size:11px">Showing ${Math.min(filteredCodex.length, 120)} of ${filteredCodex.length}</span></div>
-          <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px">${codexCats.map((cf) => `<button type="button" class="act ${codexCatFilter === cf ? 'prime' : ''}" data-hl-codex-cat="${cf}">${cf === 'all' ? 'All Categories' : cf.charAt(0).toUpperCase() + cf.slice(1)}</button>`).join('')}</div>
-          <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px;max-height:260px;overflow:auto">${filteredCodex.slice(0, 120).map((ci) => `<div class="card" style="padding:6px;opacity:${ci.discovered ? '1' : '0.58'};border-color:${ci.discovered ? esc(ci.color || 'var(--line)') : 'var(--line)'}">
+          <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-bottom:6px">${['all', 'common', 'uncommon', 'rare', 'epic', 'immortal'].map((tf) => `<button type="button" class="act ${codexTierFilter === tf ? 'prime' : ''}" data-hl-codex-filter="${tf}">${tf === 'all' ? 'All Tiers' : tf.charAt(0).toUpperCase() + tf.slice(1)}</button>`).join('')}${[['all', 'All'], ['only', 'Discovered'], ['missing', 'Missing']].map(([df, lbl]) => `<button type="button" class="act ${codexDiscFilter === df ? 'prime' : ''}" data-hl-codex-disc="${df}">${lbl}</button>`).join('')}<input type="text" id="st-hl-codex-q" value="${esc(codexQuery)}" placeholder="Search Codex…" style="width:140px;font-size:11px;padding:2px 6px"><button type="button" class="act" id="st-hl-codex-search">Filter</button></div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px">${codexCats.map((cf) => `<button type="button" class="act ${codexCatFilter === cf ? 'prime' : ''}" data-hl-codex-cat="${cf}">${cf === 'all' ? 'All Categories' : cf.charAt(0).toUpperCase() + cf.slice(1)}</button>`).join('')}</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px"><span class="d" style="font-size:11px">Page <b>${codexCurPage}/${codexTotalPages}</b> · ${codexTotalMatched.toLocaleString()} matching items</span><span style="display:flex;gap:4px"><button type="button" class="act" id="st-hl-codex-prev" ${codexCurPage <= 1 ? 'disabled' : ''}>← Prev</button><button type="button" class="act" id="st-hl-codex-next" ${codexCurPage >= codexTotalPages ? 'disabled' : ''}>Next →</button></span></div>
+          <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px;max-height:260px;overflow:auto">${codexItems.map((ci) => `<div class="card" style="padding:6px;opacity:${ci.discovered ? '1' : '0.58'};border-color:${ci.discovered ? esc(ci.color || 'var(--line)') : 'var(--line)'}">
             <div style="font-size:11.5px;font-weight:700;color:${ci.discovered ? esc(ci.color || 'var(--ink)') : 'var(--dim)'}">${esc(ci.tierName)} · ${esc(ci.name)}</div>
             <div class="d" style="font-size:10.5px">${ci.category ? `[${esc(ci.category)}] · ` : ''}${ci.archetype ? `[${esc(ci.archetype)}] · ` : ''}L${ci.minLvl}+ · ${esc(ci.desc)}</div>
           </div>`).join('')}</div>
@@ -13655,26 +13662,36 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
               </div>`).join('')}</div>`
             : '<div class="d">No matching listings right now. List an unequipped piece from your stash below to start the market!</div>'}
         </div>` : '';
+        const dp = b.districtPool || null;
+        const districtPoolBar = dp ? `<div class="d" style="margin-bottom:6px">📍 <b>${esc(dp.districtName)}</b> Loot Pool (<b>${Number(dp.weightMult || 2.5)}×</b> drop weight): <b>${esc(dp.label)}</b> — ${(dp.categories || []).map((c) => `[${esc(c)}]`).join(' ')}</div>` : '';
         hlDrawer.innerHTML = `
           <div class="d" style="margin-bottom:6px">Go Loud drop chance right now: <b>${Number(b.dropChancePreview || 0)}%</b> · Tip-Off Gauge: <b>${b.pity}/${b.pityMax}</b>${b.activeSet ? ` · Active Set: <b>${esc(b.activeSet.name)}</b> (${esc(b.activeSet.desc)})` : ''}${b.activeBurner ? ` · Active Burner: <b>${esc(b.activeBurner.name)}</b> (${cd(b.activeBurner.remainingSeconds, 'done')})` : ''}${b.crewBurner ? ` · Crew Buff by <b>${esc(b.crewBurner.by)}</b> (${cd(b.crewBurner.remainingSeconds, 'done')})` : ''}</div>
-          ${codexBar}${marketPanel}${codexGrid}
+          ${districtPoolBar}${codexBar}${marketPanel}${codexGrid}
           <div class="grid" style="margin-bottom:10px">${itemCards}</div>
           <div class="t" style="margin-bottom:4px">Road to 30 Milestones</div>
           <div>${msCards}</div>`;
         const cBtn = hlDrawer.querySelector('#st-hl-codex-btn');
-        if (cBtn) cBtn.onclick = () => renderHotLootDrawer(codexTierFilter, !showCodex, showMarket, marketTierFilter, marketQuery, codexCatFilter, codexQuery);
+        if (cBtn) cBtn.onclick = () => renderHotLootDrawer(codexTierFilter, !showCodex, showMarket, marketTierFilter, marketQuery, codexCatFilter, codexQuery, 1, codexDiscFilter);
         const cSearch = hlDrawer.querySelector('#st-hl-codex-search');
         if (cSearch) cSearch.onclick = () => {
           const cq = hlDrawer.querySelector('#st-hl-codex-q')?.value || '';
-          renderHotLootDrawer(codexTierFilter, true, showMarket, marketTierFilter, marketQuery, codexCatFilter, cq);
+          renderHotLootDrawer(codexTierFilter, true, showMarket, marketTierFilter, marketQuery, codexCatFilter, cq, 1, codexDiscFilter);
         };
+        const cPrev = hlDrawer.querySelector('#st-hl-codex-prev');
+        if (cPrev) cPrev.onclick = () => renderHotLootDrawer(codexTierFilter, true, showMarket, marketTierFilter, marketQuery, codexCatFilter, codexQuery, Math.max(1, codexCurPage - 1), codexDiscFilter);
+        const cNext = hlDrawer.querySelector('#st-hl-codex-next');
+        if (cNext) cNext.onclick = () => renderHotLootDrawer(codexTierFilter, true, showMarket, marketTierFilter, marketQuery, codexCatFilter, codexQuery, Math.min(codexTotalPages, codexCurPage + 1), codexDiscFilter);
+        hlDrawer.querySelectorAll('[data-hl-codex-disc]').forEach((el) => el.onclick = () => {
+          const cq = hlDrawer.querySelector('#st-hl-codex-q')?.value || '';
+          renderHotLootDrawer(codexTierFilter, true, showMarket, marketTierFilter, marketQuery, codexCatFilter, cq, 1, el.dataset.hlCodexDisc);
+        });
         hlDrawer.querySelectorAll('[data-hl-codex-cat]').forEach((el) => el.onclick = () => {
           const cq = hlDrawer.querySelector('#st-hl-codex-q')?.value || '';
-          renderHotLootDrawer(codexTierFilter, true, showMarket, marketTierFilter, marketQuery, el.dataset.hlCodexCat, cq);
+          renderHotLootDrawer(codexTierFilter, true, showMarket, marketTierFilter, marketQuery, el.dataset.hlCodexCat, cq, 1, codexDiscFilter);
         });
         hlDrawer.querySelectorAll('[data-hl-codex-filter]').forEach((el) => el.onclick = () => {
           const cq = hlDrawer.querySelector('#st-hl-codex-q')?.value || '';
-          renderHotLootDrawer(el.dataset.hlCodexFilter, true, showMarket, marketTierFilter, marketQuery, codexCatFilter, cq);
+          renderHotLootDrawer(el.dataset.hlCodexFilter, true, showMarket, marketTierFilter, marketQuery, codexCatFilter, cq, 1, codexDiscFilter);
         });
         const mBtn = hlDrawer.querySelector('#st-hl-market-btn');
         if (mBtn) mBtn.onclick = () => renderHotLootDrawer(codexTierFilter, showCodex, !showMarket, marketTierFilter, marketQuery);

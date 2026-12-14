@@ -323,7 +323,10 @@ try {
   await seedCh(p.id, `loc='${hd.districtId}'`);
   const hdBoard = await call('GET', '/v1/hot-loot', { token: p.token });
   assert.equal(hdBoard.body.hotDropDistrict?.here, true, 'Board flags hotDropDistrict.here=true when standing in Hot Drop district');
-  assert.equal(hdBoard.body.codexItems.length, HOT_LOOT_CATALOG.length, 'Board exposes full 76-item visual Codex');
+  assert.equal(hdBoard.body.discovery.total, HOT_LOOT_CATALOG.length, 'Board exposes full discovery total while keeping payload lean');
+  assert.equal(hdBoard.body.codexItems, undefined, 'Board omits full codexItems array (served via paginated /v1/hot-loot/codex)');
+  assert.equal(hdBoard.body.districtPools.length, 6, 'Board exposes all 6 district drop pools');
+  assert.ok(hdBoard.body.districtPool?.categories?.length >= 2, 'Board exposes current district thematic drop pool');
 
   // Codex Collector Milestone (10 discovered -> Tip-Off Head Start: pity resets to 1 after drop)
   for (const item of HOT_LOOT_CATALOG.slice(0, 12)) {
@@ -362,10 +365,12 @@ try {
   assert.equal(giftImm.code, 400);
   assert.equal(giftImm.body.error, 'immortal_bound', 'Immortal Relics cannot be gifted');
 
-  // ── 9. EXPANDED 1,000+ REAL-LIFE CATALOG, UPGRADES (+0->+5) & MARKETPLACE ──
+  // ── 9. EXPANDED 5,000+ REAL-LIFE CATALOG, O(1) LOOKUP, DISTRICT POOLS, PAGINATED CODEX, UPGRADES & MARKETPLACE ──
   {
-    const { HOT_LOOT_CATALOG, hotLootUpgradeCostOf, scaleHotLootFx } = await import('../src/rules.ts');
-    assert.ok(HOT_LOOT_CATALOG.length >= 1000, `expected 1000+ real-life Hot Loot items (got ${HOT_LOOT_CATALOG.length})`);
+    const { HOT_LOOT_BY_ID, HOT_LOOT_CATALOG, hotLootItemOf, hotLootUpgradeCostOf, pickHotLootItem, scaleHotLootFx } = await import('../src/rules.ts');
+    assert.ok(HOT_LOOT_CATALOG.length >= 5000, `expected 5000+ real-life Hot Loot items (got ${HOT_LOOT_CATALOG.length})`);
+    assert.equal(HOT_LOOT_BY_ID.size, HOT_LOOT_CATALOG.length, 'O(1) HOT_LOOT_BY_ID map indexes every item');
+    assert.equal(hotLootItemOf('hl_rolex_daydate')?.id, 'hl_rolex_daydate', 'O(1) hotLootItemOf lookup works');
     const uniqueIds = new Set(HOT_LOOT_CATALOG.map((x) => x.id));
     const uniqueNames = new Set(HOT_LOOT_CATALOG.map((x) => x.name));
     assert.equal(uniqueIds.size, HOT_LOOT_CATALOG.length, 'all Hot Loot catalog IDs must be unique');
@@ -373,9 +378,40 @@ try {
     for (const reqId of [
       'hl_rolex_daydate', 'hl_ferrari_250gto', 'hl_patek_grandmaster', 'hl_cohiba_behike', 'hl_colt_1911', 'hl_hope_diamond',
       'hl_mclaren_f1', 'hl_patek_1518', 'hl_colt_python', 'hl_romanee_conti', 'hl_enigma_m4', 'hl_gibson_lp59',
+      'hl_rolex_daydate__tiffany', 'hl_ferrari_250gto__concours',
     ]) {
       assert.ok(uniqueIds.has(reqId), `real-life item ${reqId} must be in HOT_LOOT_CATALOG`);
     }
+
+    // District drop pool weighting: Neon Mile favors spirit/cigar/vehicle; Cathedral Hill favors tailoring/heirloom/watch
+    let neonMatch = 0, cathMatch = 0;
+    const neonCats = new Set(['spirit', 'cigar', 'vehicle']);
+    const cathCats = new Set(['tailoring', 'heirloom', 'watch']);
+    for (let i = 0; i < 100; i++) {
+      const r = (i + 0.5) / 100;
+      const nItem = pickHotLootItem('rare', r, { level: 50, districtId: 'neon' });
+      const cItem = pickHotLootItem('rare', r, { level: 50, districtId: 'cathedral' });
+      if (neonCats.has(nItem.category)) neonMatch++;
+      if (cathCats.has(cItem.category)) cathMatch++;
+    }
+    assert.ok(neonMatch >= 45, `Neon Mile 2.5x pool should favor spirit/cigar/vehicle (got ${neonMatch}/100)`);
+    assert.ok(cathMatch >= 45, `Cathedral Hill 2.5x pool should favor tailoring/heirloom/watch (got ${cathMatch}/100)`);
+
+    // Paginated & filterable Codex endpoint
+    const cx1 = await call('GET', '/v1/hot-loot/codex?page=1&limit=25', { token: p.token });
+    assert.equal(cx1.code, 200, JSON.stringify(cx1.body));
+    assert.equal(cx1.body.items.length, 25);
+    assert.equal(cx1.body.catalogTotal, HOT_LOOT_CATALOG.length);
+    assert.ok(cx1.body.totalPages > 100, 'paginated Codex spans 100+ pages at 25/page');
+    const cx2 = await call('GET', '/v1/hot-loot/codex?page=2&limit=25', { token: p.token });
+    assert.equal(cx2.code, 200);
+    assert.notEqual(cx1.body.items[0].id, cx2.body.items[0].id, 'page 2 returns distinct items from page 1');
+    const cxWatch = await call('GET', '/v1/hot-loot/codex?tier=immortal&category=watch&limit=50', { token: p.token });
+    assert.equal(cxWatch.code, 200);
+    assert.ok(cxWatch.body.items.length > 0 && cxWatch.body.items.every((x) => x.tier === 'immortal' && x.category === 'watch'), 'Codex tier+category filter works');
+    const cxDisc = await call('GET', '/v1/hot-loot/codex?discovered=only&limit=50', { token: p.token });
+    assert.equal(cxDisc.code, 200);
+    assert.ok(cxDisc.body.items.length >= 10 && cxDisc.body.items.every((x) => x.discovered), 'Codex discovered=only filter works');
     const scaled = scaleHotLootFx({ cunning: 15, loudSuccessBonus: 0.08 }, 5);
     assert.equal(scaled.cunning, 24, '+5 upgrade boosts primary stat by +60% (15 * 1.6 = 24)');
     assert.equal(scaled.loudSuccessBonus, 0.13, '+5 upgrade adds +5% Go Loud odds');
