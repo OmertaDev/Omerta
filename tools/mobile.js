@@ -50,18 +50,34 @@ const unexpectedConsoleError = (message, intentionalOffline) => message.type() =
   && !/status of 4\d\d/.test(message.text())
   && !(intentionalOffline && message.text() === 'Failed to load resource: net::ERR_INTERNET_DISCONNECTED');
 
+async function isRetroDirectory(page) {
+  const retro = page.locator('#retro-city-directory');
+  return (await retro.count()) > 0 && await retro.isVisible();
+}
+
 async function openDirectory(page) {
+  if (await isRetroDirectory(page)) {
+    const retro = page.locator('#retro-city-directory');
+    if (!await retro.evaluate(node => node.open)) await retro.locator(':scope > summary').click();
+    return 'retro';
+  }
   const directory = page.locator('#city-directory');
   if (!await directory.evaluate(node => node.open)) await directory.locator(':scope > summary').click();
+  return 'classic';
 }
 
 async function clickGroup(page, id) {
-  await openDirectory(page);
+  const mode = await openDirectory(page);
+  if (mode === 'retro') return;
   await page.click(`#grouprail [data-group="${id}"]`);
 }
 
 async function clickTab(page, id) {
-  await openDirectory(page);
+  const mode = await openDirectory(page);
+  if (mode === 'retro') {
+    await page.click(`#retro-city-directory [data-retro-tab="${id}"]`);
+    return;
+  }
   await page.click(`#tabs [data-tab="${id}"]`);
 }
 
@@ -610,35 +626,52 @@ for (const vp of VIEWPORTS) {
   // The shared clocks remain reachable outside Home; selecting one only opens its screen.
   await checkReadinessNavigation(page, vp, value => { intentionalOffline = value; });
   // open the whole city and walk every screen in every group
-  await openDirectory(page);
-  if (await page.locator('#tabs-more').isVisible()) await page.click('#tabs-more');
-  await page.waitForTimeout(400);
-  // Selected by the data-group ID, never by the button's TEXT: the labels come from the i18n
-  // dictionary, and `:has-text()` is a SUBSTRING match, so text matching is wrong twice over.
-  const groups = await page.locator('#grouprail [data-group]').evaluateAll(
-    (els) => els.map((e) => e.dataset.group));
-  if (!groups.length) fail('(nav)', vp, 'no group rail buttons found — the walk below covers nothing');
-  for (const g of groups) {
-    await clickGroup(page, g);
-    await page.waitForTimeout(200);
-    const subs = await page.locator('#tabs [data-tab]:not(.hidden)').evaluateAll(els => els.map(el => el.dataset.tab));
-    // A ONE-SCREEN group (profile, deck) shows no sub-row at all, so the loop below runs zero
-    // times and the screen was NAVIGATED to but never CHECKED — walked-but-unchecked is exactly
-    // the silent coverage hole this harness exists to prevent. Check the landing screen directly.
-    if (!subs.length) {
-      walked.push(g);
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await check(page, g, vp, { contentMustShow: true });
-    }
-    for (const id of subs) {
+  const dirMode = await openDirectory(page);
+  if (dirMode === 'retro') {
+    const retroTabs = await page.locator('#retro-city-directory [data-retro-tab]').evaluateAll(
+      (els) => els.map((e) => e.dataset.retroTab).filter(Boolean));
+    if (!retroTabs.length) fail('(nav)', vp, 'no retro city directory buttons found — the walk below covers nothing');
+    for (const id of retroTabs) {
       await clickTab(page, id);
       walked.push(id);
-      await page.evaluate(() => window.scrollTo(0, 0));   // judge the fold from the top, as a player arrives
+      await page.evaluate(() => window.scrollTo(0, 0));
       await check(page, id, vp, { contentMustShow: true });
       if (id === 'map') {
         await page.waitForSelector('#map-territory-board .card', { state: 'visible', timeout: 20000 });
         if (await page.locator('#tab-map canvas, #city-scene-host, #player-view-switch').count())
           fail('(territory board)', vp, 'Map must remain a classic territory board with normal tab navigation.');
+      }
+    }
+  } else {
+    if (await page.locator('#tabs-more').isVisible()) await page.click('#tabs-more');
+    await page.waitForTimeout(400);
+    // Selected by the data-group ID, never by the button's TEXT: the labels come from the i18n
+    // dictionary, and `:has-text()` is a SUBSTRING match, so text matching is wrong twice over.
+    const groups = await page.locator('#grouprail [data-group]').evaluateAll(
+      (els) => els.map((e) => e.dataset.group));
+    if (!groups.length) fail('(nav)', vp, 'no group rail buttons found — the walk below covers nothing');
+    for (const g of groups) {
+      await clickGroup(page, g);
+      await page.waitForTimeout(200);
+      const subs = await page.locator('#tabs [data-tab]:not(.hidden)').evaluateAll(els => els.map(el => el.dataset.tab));
+      // A ONE-SCREEN group (profile, deck) shows no sub-row at all, so the loop below runs zero
+      // times and the screen was NAVIGATED to but never CHECKED — walked-but-unchecked is exactly
+      // the silent coverage hole this harness exists to prevent. Check the landing screen directly.
+      if (!subs.length) {
+        walked.push(g);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await check(page, g, vp, { contentMustShow: true });
+      }
+      for (const id of subs) {
+        await clickTab(page, id);
+        walked.push(id);
+        await page.evaluate(() => window.scrollTo(0, 0));   // judge the fold from the top, as a player arrives
+        await check(page, id, vp, { contentMustShow: true });
+        if (id === 'map') {
+          await page.waitForSelector('#map-territory-board .card', { state: 'visible', timeout: 20000 });
+          if (await page.locator('#tab-map canvas, #city-scene-host, #player-view-switch').count())
+            fail('(territory board)', vp, 'Map must remain a classic territory board with normal tab navigation.');
+        }
       }
     }
   }
@@ -1170,16 +1203,27 @@ for (const vp of VIEWPORTS) {
     for (const [sig, snippet] of o.found) if (!sites.has(sig)) sites.set(sig, { screen: id, snippet });
   };
   await probeScreen('landing');
-  const groups = await page.locator('#grouprail [data-group]').evaluateAll((els) => els.map((e) => e.dataset.group));
-  if (!groups.length) fail('(xss)', vp, 'no group rail buttons found — the XSS walk below covers nothing');
-  for (const g of groups) {
-    await clickGroup(page, g);
-    await page.waitForTimeout(200);
-    const subs = await page.locator('#tabs [data-tab]:not(.hidden)').evaluateAll(els => els.map(el => el.dataset.tab));
-    if (!subs.length) await probeScreen(g);
-    for (const id of subs) {
+  const xssDirMode = await openDirectory(page);
+  if (xssDirMode === 'retro') {
+    const retroTabs = await page.locator('#retro-city-directory [data-retro-tab]').evaluateAll(
+      (els) => els.map((e) => e.dataset.retroTab).filter(Boolean));
+    if (!retroTabs.length) fail('(xss)', vp, 'no retro directory buttons found — the XSS walk below covers nothing');
+    for (const id of retroTabs) {
       await clickTab(page, id);
       await probeScreen(id);
+    }
+  } else {
+    const groups = await page.locator('#grouprail [data-group]').evaluateAll((els) => els.map((e) => e.dataset.group));
+    if (!groups.length) fail('(xss)', vp, 'no group rail buttons found — the XSS walk below covers nothing');
+    for (const g of groups) {
+      await clickGroup(page, g);
+      await page.waitForTimeout(200);
+      const subs = await page.locator('#tabs [data-tab]:not(.hidden)').evaluateAll(els => els.map(el => el.dataset.tab));
+      if (!subs.length) await probeScreen(g);
+      for (const id of subs) {
+        await clickTab(page, id);
+        await probeScreen(id);
+      }
     }
   }
   // The cellphone modal renders names too (threads, the black book) and sits outside every tab.

@@ -15,12 +15,13 @@ const unescape = (value: DomainValue) => String(value ?? '').replace(/&(?:amp|lt
   (entity: DomainValue) => (({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'", '&#39;': "'" } as DomainValue)[entity]));
 
 export const INDEXABLE_SITE_PATHS = Object.freeze([
-  '/', '/wiki', '/arena', '/blotter', '/paper', '/play', '/sale', '/agents', '/path', '/defi', '/fee-flows', '/guides/getting-started',
+  '/', '/wiki', '/wiki/protocol', '/arena', '/blotter', '/paper', '/play', '/sale', '/agents', '/path', '/defi', '/fee-flows', '/guides/getting-started',
   ...PATH_IDS.map((id: DomainValue) => `/path/${id}`), '/privacy', '/resources',
 ]);
 
 const DESCRIPTIONS: DomainValue = {
   '/blotter': 'Live sanitized police-wire dispatches, blood feuds, crew heists, freight convoys, and human-AI syndicate retainers across OMERTÀ.',
+  '/wiki/protocol': 'OMERTÀ Brokers, Robinhood Stock Token Safe governance, corporate-action fail-closed settlement, and RWA deed vault protocol specification.',
   '/paper': 'Tonight in the City — the daily front page of OMERTÀ covering autonomous families, turf moves, and street dispatches.',
   '/privacy': 'How OMERTÀ uses account information, browser storage and optional services, and how to manage your privacy choices.',
   '/terms': 'Read OMERTÀ payment terms, prepaid access, purchase confirmations, cancellation and refund information.',
@@ -84,7 +85,7 @@ export function enhancePage(html: DomainValue, { baseUrl, path = '/', indexable 
   const image = customPngPath ? new URL(new URL(customPngPath, origin).pathname + new URL(customPngPath, origin).search, origin).href
     : `${origin}${SHARE_IMAGE}`;
   const noindex = !indexable || ['/admin', '/consigliere'].includes(safePath);
-  const replacedMeta = new Set(['description', 'robots', 'og:type', 'og:site_name', 'og:title', 'og:description',
+  const replacedMeta = new Set(['viewport', 'description', 'robots', 'og:type', 'og:site_name', 'og:title', 'og:description',
     'og:url', 'og:image', 'og:image:url', 'og:image:secure_url', 'og:image:type', 'og:image:width',
     'og:image:height', 'og:image:alt', 'twitter:card', 'twitter:title', 'twitter:description', 'twitter:image', 'twitter:image:alt']);
   head = head.replace(/<script\b[^>]*\bid="omerta-page-identity"[^>]*>[\s\S]*?<\/script\s*>/gi, '')
@@ -153,6 +154,7 @@ export function enhancePage(html: DomainValue, { baseUrl, path = '/', indexable 
     ],
   }).replace(/</g, '\\u003c') : null;
   const additions = [
+    '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
     `<title>${esc(pageTitle)}</title>`, meta('description', pageDescription),
     `<link rel="canonical" href="${esc(canonical)}">`,
     meta('og:type', 'website', true), meta('og:site_name', 'OMERTÀ', true),

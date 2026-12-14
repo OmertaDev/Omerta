@@ -220,10 +220,10 @@ try {
     await returning.goto(origin+'/?ui=retro',{waitUntil:'domcontentloaded'});
     await returning.locator('#retro-city-directory > summary').waitFor();
     const actual=await returning.evaluate(()=>[
-      document.querySelector('script[src^="/retro-console.js"]')?.getAttribute('src'),
-      document.querySelector('link[href^="/retro-console.css"]')?.getAttribute('href'),
+      (document.querySelector('script[src^="/dist/omerta-core."]')||document.querySelector('script[src^="/retro-console.js"]'))?.getAttribute('src'),
+      (document.querySelector('link[href^="/dist/omerta-core-post."]')||document.querySelector('link[href^="/retro-console.css"]'))?.getAttribute('href'),
     ]);
-    for(const url of actual) assert.match(url,/&client=[a-f0-9]{16}$/);
+    for(const url of actual) assert.match(url,/(?:\.[a-f0-9]{12}\.(?:js|css)|&client=[a-f0-9]{16})$/);
     assert.equal(await returning.evaluate(()=>window.__staleRetroJS),undefined);
     assert.equal(await returning.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--stale-retro')),'');
     const shell=returning.locator('#retro-city-directory');

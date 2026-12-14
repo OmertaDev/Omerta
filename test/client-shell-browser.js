@@ -152,7 +152,7 @@ try {
   const delayed = await browser.newContext({ reducedMotion: 'reduce' });
   await delayed.addInitScript(token => { localStorage.setItem('omerta_token', token); localStorage.setItem('omerta_tour2', '1'); localStorage.setItem('omerta_welcomed', '1'); }, guest.token);
   const delayedPage = await delayed.newPage(); let releaseOptional;
-  await delayedPage.route('**/ux-coordination.js?*', async route => {
+  await delayedPage.route(/\/(?:dist\/omerta-core\.[^/]+\.js|ux-coordination\.js\?)/, async route => {
     await new Promise(resolve => { releaseOptional = resolve; }); await route.abort().catch(() => {});
   });
   await delayedPage.goto(base, { waitUntil: 'domcontentloaded' });

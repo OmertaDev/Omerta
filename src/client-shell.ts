@@ -20,9 +20,17 @@ const LANDING_CRITICAL_CSS = [
   '.center { max-width: 560px; margin: 10vh auto; padding: 20px; text-align: center; }',
   '.act { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 13px; border: 1px solid var(--line2); border-radius: 6px; background: #181a1d; color: var(--ink); font: 600 12.5px/1.3 var(--mono); cursor: pointer; text-decoration: none; }',
   '.act:disabled { opacity: 0.55; cursor: not-allowed; }',
+  'html.omerta-returning-boot #screen-auth { display: none !important; }',
+  'html.omerta-returning-boot::after { content: "OMERTÀ · Reconnecting to the city…"; position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; background: #0a0a0e; color: #e8b34b; font: 600 14px/1.4 ui-monospace, monospace; letter-spacing: .12em; text-transform: uppercase; }',
 ].join('\n');
 
-export function prepareClientShell(source: DomainValue, readAsset: DomainValue = () => null) {
+const RETURNING_BOOT_SCRIPT = '<script id="omerta-returning-boot">(function(){try{var h=new URLSearchParams(location.hash.slice(1));if(localStorage.getItem("omerta_token")||h.has("token")||h.has("claimed")){document.documentElement.classList.add("omerta-returning-boot");}}catch(e){}})();</script>';
+
+export function prepareClientShell(
+  source: DomainValue,
+  readAsset: DomainValue = () => null,
+  { bundle = false }: { bundle?: boolean } = {},
+) {
   const html = source.replaceAll('\r\n', '\n');
   const runtime = html.match(/<script>\n(\(\(\) => \{[\s\S]*?)\n<\/script>\s*<\/body>/)?.[1];
   if (!runtime) throw new Error('The canonical game runtime is missing.');
@@ -51,11 +59,54 @@ export function prepareClientShell(source: DomainValue, readAsset: DomainValue =
   const publicStyles = readAsset('/ux-navigation.css')?.toString().split(/\r?\n/)
     .filter((line: DomainValue) => /\.ux-(?:practice|landing-details)\b|^\.ux-kicker\b/.test(line)).join('\n') || '';
   const dependency = (url: DomainValue) => tagged(url, version(readAsset(url.split('?')[0]) || html));
-  const preStyles = [`/game-styles.css?v=${revision}`, ...preLinks.map(dependency)];
-  const postStyles = postLinks.map(dependency);
+  const virtualBundles = new Map<string, { content: string; contentType: string }>();
+
+  let configScripts: string[] = scripts.map(dependency);
+  let preStyles: string[] = [`/game-styles.css?v=${revision}`, ...preLinks.map(dependency)];
+  let postStyles: string[] = postLinks.map(dependency);
+
+  if (bundle) {
+    let distManifest: DomainValue = null;
+    try {
+      const rawManifest = readAsset('/dist/manifest.json');
+      if (rawManifest) distManifest = JSON.parse(rawManifest.toString('utf8'));
+    } catch { distManifest = null; }
+
+    const buildVirtual = (name: string, ext: string, urls: string[], contentType: string, isJs: boolean) => {
+      const parts: string[] = [];
+      for (const u of urls) {
+        const clean = u.split('?')[0];
+        const raw = readAsset(clean);
+        if (!raw) return null;
+        parts.push(isJs ? `/* ${clean} */\n${raw.toString('utf8')};\n` : `/* ${clean} */\n${raw.toString('utf8')}\n`);
+      }
+      if (!parts.length) return null;
+      const content = parts.join('\n');
+      const hash = version(content).slice(0, 12);
+      const file = `${name}.${hash}${ext}`;
+      virtualBundles.set(file, { content, contentType });
+      return `/dist/${file}`;
+    };
+
+    const distCoreJs = distManifest?.bundles?.coreJs?.url && readAsset(distManifest.bundles.coreJs.url)
+      ? String(distManifest.bundles.coreJs.url)
+      : buildVirtual('omerta-core', '.js', scripts, 'application/javascript; charset=utf-8', true);
+    if (distCoreJs) configScripts = [distCoreJs];
+
+    const distPreCss = distManifest?.bundles?.corePreCss?.url && readAsset(distManifest.bundles.corePreCss.url)
+      ? String(distManifest.bundles.corePreCss.url)
+      : buildVirtual('omerta-core-pre', '.css', preLinks, 'text/css; charset=utf-8', false);
+    if (distPreCss) preStyles = [`/game-styles.css?v=${revision}`, distPreCss];
+
+    const distPostCss = distManifest?.bundles?.corePostCss?.url && readAsset(distManifest.bundles.corePostCss.url)
+      ? String(distManifest.bundles.corePostCss.url)
+      : buildVirtual('omerta-core-post', '.css', postLinks, 'text/css; charset=utf-8', false);
+    if (distPostCss) postStyles = [distPostCss];
+  }
+
   const config = {
     runtime: `/game-runtime.js?v=${revision}`,
-    scripts: scripts.map(dependency),
+    scripts: configScripts,
     styles: [...preStyles, ...postStyles],
     preStyleCount: preStyles.length,
   };
@@ -64,7 +115,7 @@ export function prepareClientShell(source: DomainValue, readAsset: DomainValue =
     .replace('/* OMERTA_LANDING_LANGUAGES */', () => runtime.slice(languageStart, languageEnd))
     .replace('/* OMERTA_LANDING_SCENES */', () => `const scenes = ${scenes};`)
     .replace('/* OMERTA_PUBLIC_LANDING */', () => publicLanding || 'function landing() {}');
-  let landing = html.replace(styleMatch[0], () => `<style id="omerta-landing-base">\n${LANDING_CRITICAL_CSS}\n</style>`)
+  let landing = html.replace(styleMatch[0], () => `<style id="omerta-landing-base">\n${LANDING_CRITICAL_CSS}\n</style>\n${RETURNING_BOOT_SCRIPT}`)
     .replace(/<style id="district-refresh-style">[\s\S]*?<\/style>\n?/g, '')
     .replace(`<script>\n${runtime}\n</script>`, '')
     .replace(/<script src="[^"]+"[^>]*><\/script>/g, '')
@@ -73,8 +124,8 @@ export function prepareClientShell(source: DomainValue, readAsset: DomainValue =
   if (publicStyles) landing = landing.replace('</head>', () => `<style id="omerta-public-navigation">${publicStyles}</style>\n</head>`);
   landing = landing.replace(/(<p id="guest-status"[^>]*><\/p>)/,
     '$1<p id="client-load-failure" class="ctahint" role="alert" hidden>The city could not load. Check your connection, then <button class="act" type="button" onclick="location.reload()">reload the page</button>.</p>');
-  const transport = '<script>(()=>{const failure=document.getElementById("client-load-failure");const timer=setTimeout(()=>{if(failure)failure.hidden=false},15000);window.OmertaLandingTransport={failed(){clearTimeout(timer);if(failure)failure.hidden=false},loaded(){clearTimeout(timer);if(failure)failure.hidden=window.OmertaLandingReady===true}}})();</script>';
+  const transport = '<script>(()=>{const failure=document.getElementById("client-load-failure");const timer=setTimeout(()=>{document.documentElement.classList.remove("omerta-returning-boot");if(failure)failure.hidden=false},15000);window.OmertaLandingTransport={failed(){clearTimeout(timer);document.documentElement.classList.remove("omerta-returning-boot");if(failure)failure.hidden=false},loaded(){clearTimeout(timer);if(failure)failure.hidden=window.OmertaLandingReady===true}}})();</script>';
   landing = landing.replace('</body>', '<noscript><p class="center">JavaScript is needed to enter the city. You can still read the <a href="/wiki">Codex</a> or the <a href="/play">agent setup guide</a>.</p></noscript>'
     + transport + `<script src="/landing-loader.js?v=${version(loader)}" defer onload="window.OmertaLandingTransport.loaded()" onerror="window.OmertaLandingTransport.failed()"></script>\n</body>`);
-  return Object.freeze({ html: landing, runtime, gameStyles, loader, revision, loaderRevision: version(loader), scripts: Object.freeze(scripts), styles: Object.freeze(styles) });
+  return Object.freeze({ html: landing, runtime, gameStyles, loader, revision, loaderRevision: version(loader), scripts: Object.freeze(scripts), styles: Object.freeze(styles), virtualBundles });
 }
