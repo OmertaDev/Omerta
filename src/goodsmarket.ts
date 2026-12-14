@@ -1,6 +1,7 @@
 import type { DomainValue, PoolClientLike, Queryable } from './types.ts';
 import { GameError } from './game.ts';
 import { DISTRICTS, GOODS, priceBlock } from './rules.ts';
+import { GOODS_SLIPPAGE_BPS_PER_100 } from './goodsquote.ts';
 
 export const GOODS_MARKET = {
   STOCK_PER_BLOCK: 250,
@@ -23,6 +24,18 @@ export function decayedGoodsCount(raw: DomainValue, updatedAt: DomainValue, nowM
   return Math.max(0, count - recovered);
 }
 
+export function nextGoodsRegenSeconds(row: DomainValue, side: 'buy' | 'sell', nowMs = Date.now()): number {
+  const col = side === 'buy' ? 'bought' : 'sold';
+  const decayed = decayedGoodsCount(row?.[col], row?.updated_at, nowMs);
+  if (decayed <= 0 || !row?.updated_at) return 0;
+  const priorMs = new Date(row.updated_at).getTime();
+  if (!Number.isFinite(priorMs)) return 0;
+  const unitMs = Math.max(1000, Math.round(3600000 / GOODS_MARKET.REGEN_PER_HOUR));
+  const elapsed = Math.max(0, nowMs - priorMs);
+  const remMs = unitMs - (elapsed % unitMs);
+  return Math.max(1, Math.ceil(remMs / 1000));
+}
+
 const remaining = (row: DomainValue, nowMs = Date.now()) => ({
   stock: Math.max(0, GOODS_MARKET.STOCK_PER_BLOCK - decayedGoodsCount(row?.bought, row?.updated_at, nowMs)),
   buying: Math.max(0, GOODS_MARKET.DEMAND_PER_BLOCK - decayedGoodsCount(row?.sold, row?.updated_at, nowMs)),
@@ -35,15 +48,33 @@ export async function goodsLiquidityBoard(client: Queryable, block = priceBlock(
     [block],
   )).rows;
   const buckets = new Map(rows.map((row: DomainValue) => [`${row.district}:${row.good_id}`, row]));
+  const districts = Object.fromEntries(DISTRICTS.map((district: DomainValue) => [district.id,
+    Object.fromEntries(GOODS.map((good: DomainValue) => [good.id, remaining(buckets.get(`${district.id}:${good.id}`), nowMs)])),
+  ]));
+  const agentDistricts = Object.fromEntries(DISTRICTS.map((district: DomainValue) => [district.id,
+    Object.fromEntries(GOODS.map((good: DomainValue) => {
+      const row = buckets.get(`${district.id}:${good.id}`);
+      const rem = districts[district.id][good.id];
+      return [good.id, {
+        agentBuyRemaining: Math.max(0, rem.stock - GOODS_MARKET.HUMAN_RESERVE_UNITS),
+        agentSellRemaining: Math.max(0, rem.buying - GOODS_MARKET.HUMAN_RESERVE_UNITS),
+        nextUnitRegenSeconds: {
+          buy: nextGoodsRegenSeconds(row, 'buy', nowMs),
+          sell: nextGoodsRegenSeconds(row, 'sell', nowMs),
+        },
+      }];
+    })),
+  ]));
   return {
     stockPerBlock: GOODS_MARKET.STOCK_PER_BLOCK,
     demandPerBlock: GOODS_MARKET.DEMAND_PER_BLOCK,
+    humanReserveUnits: GOODS_MARKET.HUMAN_RESERVE_UNITS,
+    slippageBpsPer100: GOODS_SLIPPAGE_BPS_PER_100,
     dailyLotUnits: GOODS_MARKET.DAILY_LOT_UNITS,
     regenPerHour: GOODS_MARKET.REGEN_PER_HOUR,
     refreshAt: new Date((block + 1) * GOODS_MARKET.BLOCK_MS).toISOString(),
-    districts: Object.fromEntries(DISTRICTS.map((district: DomainValue) => [district.id,
-      Object.fromEntries(GOODS.map((good: DomainValue) => [good.id, remaining(buckets.get(`${district.id}:${good.id}`), nowMs)])),
-    ])),
+    districts,
+    agentDistricts,
   };
 }
 
@@ -79,9 +110,11 @@ export async function consumeGoodsLiquidity(client: PoolClientLike, good: Domain
     'SELECT price_block, bought, sold, updated_at FROM goods_market_liquidity WHERE good_id=$1 AND district=$2 FOR UPDATE',
     [good, district],
   )).rows[0];
+  let decBought = Number(prior?.bought || 0);
+  let decSold = Number(prior?.sold || 0);
   if (prior && Number(prior.price_block) === block && prior.updated_at) {
-    const decBought = decayedGoodsCount(prior.bought, prior.updated_at, nowMs);
-    const decSold = decayedGoodsCount(prior.sold, prior.updated_at, nowMs);
+    decBought = decayedGoodsCount(prior.bought, prior.updated_at, nowMs);
+    decSold = decayedGoodsCount(prior.sold, prior.updated_at, nowMs);
     if (decBought < Number(prior.bought) || decSold < Number(prior.sold)) {
       const priorMs = new Date(prior.updated_at).getTime();
       const recovered = recoveredGoodsUnits(nowMs - priorMs);
@@ -95,6 +128,7 @@ export async function consumeGoodsLiquidity(client: PoolClientLike, good: Domain
       );
     }
   }
+  const depletedBefore = Math.max(0, side === 'buy' ? decBought : decSold);
   assertCurrentBlock();
   const taken = qty <= limit ? (side === 'buy' ? await client.query(
     `UPDATE goods_market_liquidity
@@ -112,7 +146,18 @@ export async function consumeGoodsLiquidity(client: PoolClientLike, good: Domain
     [...key, qty, limit, nowDate],
   )).rows[0] : null;
   assertCurrentBlock();
-  if (taken) return { ...remaining(taken, nowMs), priceBlock: Number(taken.price_block) };
+  if (taken) {
+    const rem = remaining(taken, nowMs);
+    return {
+      ...rem,
+      priceBlock: Number(taken.price_block),
+      depletedBefore,
+      depletedAfter: depletedBefore + qty,
+      agentBuyRemaining: Math.max(0, rem.stock - GOODS_MARKET.HUMAN_RESERVE_UNITS),
+      agentSellRemaining: Math.max(0, rem.buying - GOODS_MARKET.HUMAN_RESERVE_UNITS),
+      nextUnitRegenSeconds: nextGoodsRegenSeconds(taken, side as 'buy' | 'sell', nowMs),
+    };
+  }
 
   const row = (await client.query(
     'SELECT price_block, bought, sold, updated_at FROM goods_market_liquidity WHERE good_id=$1 AND district=$2',
@@ -124,9 +169,16 @@ export async function consumeGoodsLiquidity(client: PoolClientLike, good: Domain
       { available, requested: qty, cooldownSeconds: 0 });
   }
   const cooldownSeconds = Math.max(0, Math.ceil(((block + 1) * GOODS_MARKET.BLOCK_MS - Date.now()) / 1000));
+  const nextUnitRegenSeconds = nextGoodsRegenSeconds(row, side as 'buy' | 'sell', nowMs);
   throw new GameError(side === 'buy' ? 'goods_stock' : 'goods_demand',
     side === 'buy'
       ? `This shop has ${available} units left to sell before goods prices refresh.`
       : `This shop is buying ${available} more units before goods prices refresh.`,
-    { available, requested: qty, cooldownSeconds });
+    {
+      available,
+      requested: qty,
+      cooldownSeconds,
+      nextUnitRegenSeconds,
+      humanReserveUnits: GOODS_MARKET.HUMAN_RESERVE_UNITS,
+    });
 }

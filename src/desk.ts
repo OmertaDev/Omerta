@@ -10,6 +10,7 @@ import { GameError } from './game.ts';
 import { drainQueue } from './chain.ts';
 import { BAND, DESK, DESK_AUCTION, DESK_BUYBACK, DESK_SURGE, DESK_RECYCLE_REASON, COMMUNITY, auctionPriceAt, dayOf } from './rules.ts';
 import { assertExistingDeskFillOpen, genesisLaunchStatus } from './genesislaunch.ts';
+import { readPrimaryOracle } from './oracle.ts';
 
 const round6 = (n: DomainValue) => Math.round(n * 1e6) / 1e6;
 const round8 = (n: DomainValue) => Math.round(n * 1e8) / 1e8;
@@ -21,17 +22,27 @@ export async function deskInventory(client: Queryable) {
     || { balance: 0, lifetime_in: 0, lifetime_sold: 0, lifetime_bought: 0 };
 }
 
-// ── THE ANCHOR (the band's centre, and the only oracle on the path) ──
+// ── THE ANCHOR (primary on-chain TWAP oracle with vig_buyback fallback) ──
 export async function bandAnchor(db: Queryable, now = Date.now()) {
-  const last = (await db.query(
-    'SELECT price_omr_per_eth, created_at FROM vig_buyback WHERE real ORDER BY created_at DESC LIMIT 1')).rows[0];
-  if (!last) return { anchor: null, stale: true, reason: 'no_price' };
-  const omrPerEth = Number(last.price_omr_per_eth);
-  if (!(omrPerEth > 0)) return { anchor: null, stale: true, reason: 'no_price' };
-  const ageMs = now - new Date(last.created_at).getTime();
-  if (ageMs < 0) return { anchor: null, stale: true, reason: 'future_price', ageMs, omrPerEth };
-  if (ageMs > DESK_AUCTION.ORACLE_MAX_AGE_MS) return { anchor: null, stale: true, reason: 'stale_price', ageMs, omrPerEth };
-  return { anchor: round8(1 / omrPerEth), omrPerEth, stale: false, ageMs, windowDays: BAND.ANCHOR_DAYS };
+  const oracle = await readPrimaryOracle(db, { now, maxAgeMs: DESK_AUCTION.ORACLE_MAX_AGE_MS });
+  if (oracle.stale || !(oracle.omrPerEth && oracle.omrPerEth > 0)) {
+    return {
+      anchor: null,
+      stale: true,
+      reason: oracle.reason || 'no_price',
+      ...(oracle.ageMs != null ? { ageMs: oracle.ageMs } : {}),
+      ...(oracle.omrPerEth != null ? { omrPerEth: oracle.omrPerEth } : {}),
+      ...(oracle.source ? { source: oracle.source } : {}),
+    };
+  }
+  return {
+    anchor: round8(1 / oracle.omrPerEth),
+    omrPerEth: oracle.omrPerEth,
+    stale: false,
+    ageMs: oracle.ageMs ?? 0,
+    windowDays: BAND.ANCHOR_DAYS,
+    source: oracle.source,
+  };
 }
 
 export async function floatOmr(db: Queryable) {
@@ -43,14 +54,43 @@ export async function floatOmr(db: Queryable) {
 
 // ── THE UPPER LEG (NetNet rec H) — sell more into GENUINE euphoria, by formula ─────────────────
 export async function deskSurge(db: Queryable, now = Date.now()) {
+  const oracle = await readPrimaryOracle(db, { now, maxAgeMs: DESK_AUCTION.ORACLE_MAX_AGE_MS });
+  if (!oracle.stale && !oracle.fallback && oracle.twap24h && oracle.twap7d) {
+    const premiumBps = Math.round((oracle.twap7d / oracle.twap24h) * 10000);
+    if (premiumBps < DESK_SURGE.START_BPS) {
+      return { surge: 1, premiumBps, prints: DESK_SURGE.MIN_PRINTS, reason: 'inside_band', source: oracle.source };
+    }
+    return {
+      surge: Math.min(DESK_SURGE.MAX_X, premiumBps / 10000),
+      premiumBps,
+      prints: DESK_SURGE.MIN_PRINTS,
+      reason: null,
+      source: oracle.source,
+    };
+  }
   const since = new Date(now - BAND.ANCHOR_DAYS * 86400000);
   const rows = (await db.query(
-    'SELECT price_omr_per_eth FROM vig_buyback WHERE real AND created_at >= $1 ORDER BY created_at DESC',
+    'SELECT price_omr_per_eth, eth_spent, created_at FROM vig_buyback WHERE real AND created_at >= $1 ORDER BY created_at DESC',
     [since])).rows;
   const prints = rows.length;
   if (prints < DESK_SURGE.MIN_PRINTS) return { surge: 1, premiumBps: null, prints, reason: 'thin_window' };
-  const spot = Number(rows[0].price_omr_per_eth);
-  const ref = rows.reduce((t: DomainValue, r: DomainValue) => t + Number(r.price_omr_per_eth), 0) / prints;
+  const latestMs = new Date(rows[0].created_at).getTime();
+  const spotCutoff = Number.isFinite(latestMs) ? latestMs - 12 * 3600000 : now - 12 * 3600000;
+  let refNum = 0, refDen = 0, spotNum = 0, spotDen = 0;
+  for (const r of rows) {
+    const p = Number(r.price_omr_per_eth);
+    if (!(p > 0)) continue;
+    const w = Math.max(1e-6, Number(r.eth_spent || 0));
+    refNum += p * w;
+    refDen += w;
+    const t = new Date(r.created_at).getTime();
+    if (!Number.isFinite(t) || t >= spotCutoff) {
+      spotNum += p * w;
+      spotDen += w;
+    }
+  }
+  const spot = spotDen > 0 ? spotNum / spotDen : Number(rows[0].price_omr_per_eth);
+  const ref = refDen > 0 ? refNum / refDen : 0;
   if (!(spot > 0) || !(ref > 0)) return { surge: 1, premiumBps: null, prints, reason: 'no_price' };
   const premiumBps = Math.round((ref / spot) * 10000);
   if (premiumBps < DESK_SURGE.START_BPS) return { surge: 1, premiumBps, prints, reason: 'inside_band' };

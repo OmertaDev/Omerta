@@ -5,20 +5,31 @@ import { GameError } from './game.ts';
 import { spendOmr } from './vanity.ts';
 import { recordCommunityRevenue } from './community.ts';
 import { BONDS, PORTFOLIO, SELL_TAX, TREASURY, COMMUNITY, jailed, safeHoused } from './rules.ts';
+import { readPrimaryOracle } from './oracle.ts';
 
 const round6 = (n: DomainValue) => Math.round(n * 1e6) / 1e6;
 const floor6 = (n: DomainValue) => Math.floor(n * 1e6) / 1e6;
 
-// ── THE PRICE (the only oracle on the path) ──
+// ── THE PRICE (primary on-chain TWAP oracle with vig_buyback fallback) ──
 async function ethPrice(db: Queryable) {
-  const last = (await db.query(
-    'SELECT price_omr_per_eth, created_at FROM vig_buyback WHERE real ORDER BY created_at DESC LIMIT 1')).rows[0];
-  if (!last) return { spot: null, price: null, stale: true, reason: 'no_price' };
-  const spot = Number(last.price_omr_per_eth);
-  const ageMs = Date.now() - new Date(last.created_at).getTime();
-  if (!(spot > 0)) return { spot: null, price: null, stale: true, reason: 'no_price' };
-  if (ageMs > TREASURY.ORACLE_MAX_AGE_MS) return { spot, price: null, stale: true, reason: 'stale_price', ageMs };
-  return { spot, price: round6(spot * (1 + TREASURY.CLAIM_PREMIUM_BPS / 10000)), stale: false, ageMs };
+  const oracle = await readPrimaryOracle(db, { maxAgeMs: TREASURY.ORACLE_MAX_AGE_MS });
+  if (oracle.stale || !(oracle.omrPerEth && oracle.omrPerEth > 0)) {
+    return {
+      spot: oracle.omrPerEth,
+      price: null,
+      stale: true,
+      reason: oracle.reason || 'no_price',
+      ...(oracle.ageMs != null ? { ageMs: oracle.ageMs } : {}),
+      ...(oracle.source ? { source: oracle.source } : {}),
+    };
+  }
+  return {
+    spot: oracle.omrPerEth,
+    price: round6(oracle.omrPerEth * (1 + TREASURY.CLAIM_PREMIUM_BPS / 10000)),
+    stale: false,
+    ageMs: oracle.ageMs ?? 0,
+    source: oracle.source,
+  };
 }
 
 async function heldAndAllocated(db: Queryable) {

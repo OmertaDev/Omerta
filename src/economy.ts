@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, OwnerRef, PoolClientLike } from './types.ts';
 // M2 economy — garage, workshop, goods, rackets/assets, exchange, swap, staking, gear.
 import crypto from 'node:crypto';
-import { goodsBuyQuote, goodsSellQuote } from './goodsquote.ts';
+import { goodsBuyQuote, goodsSellQuote, goodsDepthImpactBps } from './goodsquote.ts';
 import { carChoiceQuote } from './car-choices.ts';
 import { GOODS_MARKET, consumeGoodsLiquidity } from './goodsmarket.ts';
 import { recordSyndicateTributeFromTax } from './syndicate.ts';
@@ -490,9 +490,12 @@ export async function buyGood(ch: CharacterRecord, goodId: DomainValue, qty: Dom
   const cap = trunkCap(h);
   if (cargoCount(h.owned.cargo) + n > cap) throw new GameError('cargo', `The trunk holds ${cap} units. Better Wheels carry more.`);
   const block = priceBlock();
-  const { unit, subtotal: cost, fee, tax } = goodsBuyQuote(goodId, ch.loc, n, h.owned, block);
-  if (Number(ch.cash) < cost + fee + tax) throw new GameError('cash', `That runs ${usd(cost + fee + tax)} with the 2% house take.`);
+  const baseQuote = goodsBuyQuote(goodId, ch.loc, n, h.owned, block);
+  if (Number(ch.cash) < baseQuote.total) throw new GameError('cash', `That runs ${usd(baseQuote.total)} with the 2% house take.`);
   const liquidity = await consumeGoodsLiquidity(client, goodId, ch.loc, 'buy', n, block, { isAgent: !!h.acct?.agent_flag });
+  const depletedUnits = liquidity.depletedBefore + Math.floor(n / 2);
+  const { unit, subtotal: cost, fee, tax } = goodsBuyQuote(goodId, ch.loc, n, h.owned, block, { depletedUnits });
+  if (Number(ch.cash) < cost + fee + tax) throw new GameError('cash', `That runs ${usd(cost + fee + tax)} with depth impact and the 2% house take.`);
   ch.cash = Number(ch.cash) - cost - fee - tax;
   const have = (h.owned.cargo[goodId] || 0) + n;
   h.owned.cargo[goodId] = have;
@@ -502,7 +505,7 @@ export async function buyGood(ch: CharacterRecord, goodId: DomainValue, qty: Dom
   await takeHouse(client, buyTrib.houseTax);
   await logCollect(client, ch.account_id, 'goods', goodId); // THE COLLECTION
   await h.bumpDaily(client, ch.id, 'goods', n / GOODS_MARKET.DAILY_LOT_UNITS);
-  return { ok: true, good: goodId, unit, qty: n, spent: cost + fee + tax, liquidity };
+  return { ok: true, good: goodId, unit, qty: n, spent: cost + fee + tax, depthImpactBps: goodsDepthImpactBps(depletedUnits), liquidity };
 }
 
 export async function sellGood(ch: CharacterRecord, goodId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -519,11 +522,12 @@ export async function sellGood(ch: CharacterRecord, goodId: DomainValue, qty: Do
   const n = Math.min(req, have);
   if (n <= 0) throw new GameError('none', 'Nothing of that in the trunk.');
   const block = priceBlock();
-  const { unit, gross, fee, tax, net } = goodsSellQuote(goodId, ch.loc, n, h.owned, ch, block);
+  const liquidity = await consumeGoodsLiquidity(client, goodId, ch.loc, 'sell', n, block, { isAgent: !!h.acct?.agent_flag });
+  const depletedUnits = liquidity.depletedBefore + Math.floor(n / 2);
+  const { unit, gross, fee, tax, net } = goodsSellQuote(goodId, ch.loc, n, h.owned, ch, block, { depletedUnits });
   const doc: DomainValue = bloodlineDoctrineOf(h.acct?.bloodline_doctrine);
   const feeWaiver = doc?.id === 'shark' ? fee : 0;
   const effNet = net + feeWaiver;
-  const liquidity = await consumeGoodsLiquidity(client, goodId, ch.loc, 'sell', n, block, { isAgent: !!h.acct?.agent_flag });
   ch.cash = Number(ch.cash) + effNet;
   const left = have - n;
   h.owned.cargo[goodId] = left;
@@ -533,7 +537,7 @@ export async function sellGood(ch: CharacterRecord, goodId: DomainValue, qty: Do
   await takeHouse(client, sellTrib.houseTax);
   await h.bumpDaily(client, ch.id, 'goods', n / GOODS_MARKET.DAILY_LOT_UNITS);
   await bumpMastery(client, h, ch, 'commerce', 'sell', { units: n }); // THE TRADES — XP follows freight, not request count
-  return { ok: true, good: goodId, unit, qty: n, earned: effNet, liquidity };
+  return { ok: true, good: goodId, unit, qty: n, earned: effNet, depthImpactBps: goodsDepthImpactBps(depletedUnits), liquidity };
 }
 
 // ═══════════════════ RACKETS & ASSETS (§5.4) ═══════════════════

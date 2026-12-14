@@ -190,13 +190,15 @@ function arbitragePlans(
     const availStock = Math.max(0, Number(edge.stock || 0) - humanReserve);
     const held = Math.min(Number(owned.cargo?.[edge.good] || 0), availBuying);
     const id = `arbitrage:${edge.good}:${edge.buyIn}:${edge.sellIn}`;
+    const buyDepleted = Math.max(0, GOODS_MARKET.STOCK_PER_BLOCK - Number(edge.stock ?? GOODS_MARKET.STOCK_PER_BLOCK));
+    const sellDepleted = Math.max(0, GOODS_MARKET.DEMAND_PER_BLOCK - Number(edge.buying ?? GOODS_MARKET.DEMAND_PER_BLOCK));
     if (held > 0) {
       const atSeller = ch.loc === edge.sellIn;
       const travel = atSeller ? 0 : travelFare;
-      const sell = goodsSellQuote(edge.good, edge.sellIn, held, owned, ch, block);
+      const sell = goodsSellQuote(edge.good, edge.sellIn, held, owned, ch, block, { depletedUnits: sellDepleted + Math.floor(held / 2) });
       const proceeds = sell.net;
       const estimate = valuation({ cash: proceeds - travel, inventory: -held * goodPriceOf(edge.good, ch.loc), confidence: 0.75,
-        basis: 'Expected liquidation proceeds after the 2% sell take and travel, less current district value of held cargo; acquisition cost is already sunk and unavailable.' });
+        basis: 'Expected liquidation proceeds after depth slippage, the 2% sell take, and travel, less current district value of held cargo; acquisition cost is already sunk and unavailable.' });
       const nextActionId = `${id}:${atSeller ? 'sell' : 'travel-sell'}`;
       plans.push({
         id, kind: 'arbitrage', label: `${edge.name}: ${edge.buyIn} to ${edge.sellIn}`,
@@ -225,15 +227,36 @@ function arbitragePlans(
     const preBuyTravel = ch.loc === edge.buyIn ? 0 : travelFare;
     const sellTravel = edge.buyIn === edge.sellIn ? 0 : travelFare;
     const spendable = Number(ch.cash) - reserve - preBuyTravel - sellTravel;
-    const buyUnit = goodsBuyQuote(edge.good, edge.buyIn, 1, owned, block).unit;
-    let quantity = Math.min(capacity, availStock, availBuying, Math.floor(spendable / Math.max(1, buyUnit * 1.02)));
-    while (quantity > 0 && goodsBuyQuote(edge.good, edge.buyIn, quantity, owned, block).total > spendable) quantity--;
-    if (quantity <= 0) continue;
-    const buy = goodsBuyQuote(edge.good, edge.buyIn, quantity, owned, block);
-    const sell = goodsSellQuote(edge.good, edge.sellIn, quantity, owned, ch, block);
+    const buyUnit = goodsBuyQuote(edge.good, edge.buyIn, 1, owned, block, { depletedUnits: buyDepleted }).unit;
+    let maxQty = Math.min(capacity, availStock, availBuying, Math.floor(spendable / Math.max(1, buyUnit * 1.02)));
+    while (maxQty > 0 && goodsBuyQuote(edge.good, edge.buyIn, maxQty, owned, block, { depletedUnits: buyDepleted + Math.floor(maxQty / 2) }).total > spendable) maxQty--;
+    if (maxQty <= 0) continue;
+    const evalQty = (q: number) => {
+      const b = goodsBuyQuote(edge.good, edge.buyIn, q, owned, block, { depletedUnits: buyDepleted + Math.floor(q / 2) });
+      const s = goodsSellQuote(edge.good, edge.sellIn, q, owned, ch, block, { depletedUnits: sellDepleted + Math.floor(q / 2) });
+      return { q, buy: b, sell: s, profit: s.net - b.total - preBuyTravel - sellTravel };
+    };
+    let best = evalQty(maxQty);
+    // Depth slippage makes profit(q) concave — size down to the profit-maximizing lot if maxQty overshoots.
+    let loQ = 1, hiQ = maxQty;
+    while (hiQ - loQ > 3) {
+      const m1 = loQ + Math.floor((hiQ - loQ) / 3);
+      const m2 = hiQ - Math.floor((hiQ - loQ) / 3);
+      const r1 = evalQty(m1);
+      const r2 = evalQty(m2);
+      if (r1.profit > best.profit) best = r1;
+      if (r2.profit > best.profit) best = r2;
+      if (r1.profit < r2.profit) loQ = m1 + 1;
+      else hiQ = m2 - 1;
+    }
+    for (let q = loQ; q <= hiQ; q++) {
+      const r = evalQty(q);
+      if (r.profit > best.profit) best = r;
+    }
+    const quantity = best.q;
+    const { buy, sell, profit } = best;
     const acquisition = buy.total;
     const proceeds = sell.net;
-    const profit = proceeds - acquisition - preBuyTravel - sellTravel;
     if (profit < minProfit) continue;
     const estimate = valuation({ cash: profit, confidence: 0.8,
       basis: 'Exact current-block settlement quotes after both 2% takes and required travel, including personal turf, path, city-event, and season modifiers.' });

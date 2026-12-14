@@ -5738,3 +5738,15 @@ CREATE TABLE IF NOT EXISTS turf_contest_momentum (
   PRIMARY KEY (district_id, gang_id)
 );
 CREATE INDEX IF NOT EXISTS idx_turf_contest_momentum_dist ON turf_contest_momentum (district_id, points DESC);
+
+-- Wave 36: Primary on-chain TWAP oracle state (decouples Desk/Treasury/Bonds/PLEX from 48h vig_buyback lulls)
+CREATE TABLE IF NOT EXISTS market_oracle_state (
+  id           INT PRIMARY KEY DEFAULT 1,
+  omr_per_eth  NUMERIC NOT NULL,
+  twap_24h     NUMERIC,
+  twap_7d      NUMERIC,
+  source       TEXT NOT NULL DEFAULT 'twap',
+  block_number BIGINT,
+  observed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT market_oracle_state_one CHECK (id = 1)
+);

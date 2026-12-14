@@ -5,6 +5,7 @@ import { parseEther } from 'viem';
 import { GameError, ledger } from './game.ts';
 import { genesisOmrFor, BONDS, SELL_TAX, COMMUNITY, M4 } from './rules.ts';
 import { drainQueue, fundReserveInTx, onchainParams } from './chain.ts';
+import { readPrimaryOracle } from './oracle.ts';
 
 const uid = () => crypto.randomUUID();
 const num = (x: DomainValue) => Number(x || 0);
@@ -22,12 +23,11 @@ export const PLEX_RESPAWN_OMR = Number(process.env.PLEX_RESPAWN_OMR
 
 export async function plexQuote(db: Queryable, kind: DomainValue) {
   if (kind !== 'respawn') return null;
-  const last = (await db.query(
-    'SELECT price_omr_per_eth FROM vig_buyback WHERE real ORDER BY created_at DESC LIMIT 1')).rows[0];
-  if (!last) return { price: PLEX_RESPAWN_OMR, oracle: null };
-  const oracle = Number(last.price_omr_per_eth);
+  const reading = await readPrimaryOracle(db);
+  const oracle = reading.omrPerEth;
+  if (!(oracle && oracle > 0)) return { price: PLEX_RESPAWN_OMR, oracle: null };
   const price = Math.max(PLEX_RESPAWN_OMR, round6(RESPAWN_FEE_ETH * oracle * PLEX_PREMIUM_BPS / 10000));
-  return { price, oracle };
+  return { price, oracle, source: reading.source };
 }
 
 export async function payPlex(ch: CharacterRecord, kind: DomainValue, client: PoolClientLike, h: ActionContext) {
