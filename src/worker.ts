@@ -24,6 +24,7 @@ import { sweepExpiredBounties, sweepExpiredBodyguardEscrow, sweepExpiredSabotage
 import { sweepCapoDirectives, sweepDueConcessions } from './syndicate.ts';
 import { snapshotWeeklyBulletin } from './bulletin.ts';
 import { sweepExpiredDeedOffers } from './deeds.ts';
+import { sweepExpiredHotLootListings } from './hotloot.ts';
 import { sweepUncreditedFees } from './fees.ts';
 import { sweepGrandReferrals } from './game.ts';
 import { sweepSocialClaims, sweepCapoLicense } from './growth.ts';
@@ -379,6 +380,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     await safe('bleed-out sweep', () => sweepBleedOuts(pool));
     await safe('sabotage sweep', () => sweepExpiredSabotage(pool));
     await safe('deed offer sweep', () => sweepExpiredDeedOffers(pool));
+    await safe('hot loot listing sweep', () => sweepExpiredHotLootListings(pool));
     await safe('family pvp war settle', () => settleWars(pool));
     await safe('capo directives', () => sweepCapoDirectives(pool));
     const cs = await safe('concession sweep', () => sweepDueConcessions(pool));

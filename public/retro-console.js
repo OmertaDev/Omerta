@@ -3,10 +3,15 @@
 (function () {
   'use strict';
   window.createOmertaRetroConsole = function ({ getState, navigate }) {
-    if (new URLSearchParams(location.search).get('ui') === 'classic') return { render() {} };
+    const uiParam = new URLSearchParams(location.search).get('ui');
+    const savedUiMode = (() => { try { return typeof localStorage !== 'undefined' ? localStorage.getItem('omerta_ui_mode') : null; } catch { return null; } })();
+    if (uiParam === 'classic' || (savedUiMode === 'classic' && uiParam !== 'retro')) {
+      try { delete document.documentElement.dataset.omertaSkin; } catch { /* noop */ }
+      return { render() {} };
+    }
     const root = document.documentElement;
     root.dataset.omertaSkin = 'retro';
-    const THEMES = [['xbox', 'Xbox Green'], ['winamp', 'Winamp Steel'], ['amber', 'CRT Amber']];
+    const THEMES = [['xbox', 'Retro Phosphor'], ['winamp', 'Winamp Steel'], ['amber', 'CRT Amber']];
     const STORAGE_THEME = 'omerta_retro_theme';
     const STORAGE_PINS = 'omerta_retro_pins_v1';
     const STORAGE_SHADE = 'omerta_retro_shade_v1';
@@ -63,15 +68,25 @@
     if (THEMES.some(([id]) => id === savedTheme)) root.dataset.retroTheme = savedTheme;
 
     let audioCtx = null, audioGestured = false;
+    function retroSfxEnabled() {
+      if (typeof window !== 'undefined' && window.OmertaAudio && typeof window.OmertaAudio.enabled === 'function') {
+        return Boolean(window.OmertaAudio.enabled());
+      }
+      const raw = safeGet('omerta_sfx');
+      return raw !== 'off' && raw !== '0';
+    }
     function retroVolumeScale() {
-      try {
-        const feel = JSON.parse(safeGet('omerta_feel_v1') || 'null');
-        if (feel && Number.isFinite(Number(feel.volume))) return Math.max(0, Math.min(2, Number(feel.volume) / 100));
-      } catch { /* default scale */ }
+      for (const key of ['omerta_feedback', 'omerta_feel_v1']) {
+        try {
+          const feel = JSON.parse(safeGet(key) || 'null');
+          if (feel && Number.isFinite(Number(feel.volume))) return Math.max(0, Math.min(2, Number(feel.volume) / 100));
+        } catch { /* default scale */ }
+      }
       return 1;
     }
     function retroSfx(kind) {
-      if (!audioGestured || safeGet('omerta_sfx') === 'off' || root.dataset.omertaSkin !== 'retro') return;
+      if (!audioGestured || !retroSfxEnabled() || root.dataset.omertaSkin !== 'retro') return;
+      if (kind === 'chime' && typeof window !== 'undefined' && window.OmertaAudio && typeof window.OmertaAudio.recentlyPlayed === 'function' && window.OmertaAudio.recentlyPlayed('cash', 250)) return;
       const vol = retroVolumeScale();
       if (vol <= 0) return;
       const Ctx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
@@ -308,8 +323,9 @@
       btn.type = 'button';
       btn.id = 'retro-switch-classic';
       btn.className = 'act';
-      btn.textContent = 'Classic UI fallback';
+      btn.textContent = 'Classic Noir';
       btn.addEventListener('click', () => {
+        safeSet('omerta_ui_mode', 'classic');
         const state = getState() || {};
         const params = new URLSearchParams(location.search || '');
         params.set('ui', 'classic');

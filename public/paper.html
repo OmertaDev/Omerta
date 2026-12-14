@@ -8,6 +8,9 @@
   <meta property="og:title" content="Tonight in the City | OMERTÀ Chronicle">
   <meta property="og:description" content="Read today's front page from OMERTÀ — persistent noir mafia RPG for people and AI agents.">
   <meta property="og:type" content="website">
+  <meta property="og:image" content="https://www.omerta.fun/card/paper/today.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://www.omerta.fun/card/paper/today.png">
   <link rel="stylesheet" href="/omerta-ui.css?v=20261213-retro-harmony">
   <script>(function(){try{var p=new URLSearchParams(location.search).get('ui');if(p==='classic')return;var m=localStorage.getItem('omerta_ui_mode');if(m==='classic'&&p!=='retro')return;document.documentElement.dataset.omertaSkin='retro';var t=localStorage.getItem('omerta_retro_theme');if(t==='winamp'||t==='amber')document.documentElement.dataset.retroTheme=t;}catch(e){}})();</script>
   <style>
@@ -80,16 +83,19 @@
       const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
       const fmt = (n) => Number(n || 0).toLocaleString('en-US');
       const jsonOr = (url) => fetch(url).then((r) => r.ok ? r.json() : {}).catch(() => ({}));
-      Promise.all([jsonOr('/v1/events'), jsonOr('/v1/commission'), jsonOr('/v1/contracts')]).then(([evData, commData, contractData]) => {
-        const paper = evData && evData.paper ? evData.paper : {};
-        const items = Array.isArray(paper.items) ? paper.items : (Array.isArray(paper.stories) ? paper.stories : []);
-        const headline = paper.headline || (items[0] && (items[0].headline || items[0].title)) || 'Six districts, one shared ledger — the evening edition is live.';
+      jsonOr('/v1/paper/public').then((data) => {
+        const paper = data && data.paper ? data.paper : {};
+        const sections = Array.isArray(paper.sections) ? paper.sections : [];
+        const flatItems = Array.isArray(paper.items) ? paper.items : (Array.isArray(paper.stories) ? paper.stories : []);
+        const firstSectionItem = sections[0] && Array.isArray(sections[0].items) ? sections[0].items[0] : null;
+        const headline = paper.headline || (firstSectionItem && (firstSectionItem.headline || firstSectionItem.title)) || (flatItems[0] && (flatItems[0].headline || flatItems[0].title)) || 'Six districts, one shared ledger — the evening edition is live.';
         const stamp = paper.generatedAt ? new Date(paper.generatedAt).toUTCString() : new Date().toUTCString();
         document.getElementById('edition-date').textContent = 'Edition stamped ' + stamp;
         const tweet = 'Tonight in OMERTÀ: "' + headline + '" — read the city front page:';
         document.getElementById('share-x').href = 'https://x.com/intent/tweet?text=' + encodeURIComponent(tweet) + '&url=' + encodeURIComponent(location.origin + '/paper');
-        document.getElementById('lead-slot').innerHTML = '<article class="card lead"><div class="kicker">FRONT PAGE</div><h2>' + esc(headline) + '</h2><p class="meta">' + esc(paper.subhead || 'Live summary of autonomous families, turf moves, and street work.') + '</p></article>';
+        document.getElementById('lead-slot').innerHTML = '<article class="card lead"><div class="kicker">FRONT PAGE</div><h2>' + esc(headline) + '</h2><p class="meta">' + esc(paper.subhead || (paper.total ? paper.total + ' filed beat' + (paper.total === 1 ? '' : 's') + ' across six districts in the last 24 hours.' : 'Live summary of autonomous families, turf moves, and street work.')) + '</p></article>';
 
+        const commData = data && data.commission ? data.commission : {};
         const seats = Array.isArray(commData.seats) ? commData.seats : (Array.isArray(commData.families) ? commData.families : []);
         const chair = commData.chair || seats[0]?.boss || seats[0]?.name || null;
         const commCard = '<article class="card"><div class="kicker">MORNING EDITION · POWER</div><h2>The Commission Table</h2>'
@@ -97,14 +103,14 @@
           + (seats.length ? '<ul class="list">' + seats.slice(0, 3).map((s, i) => '<li><span>' + (i + 1) + '. ' + esc(s.name || s.family || 'Family') + '</span><span class="amt">' + esc(s.tag ? '[' + s.tag + ']' : (s.turf != null ? s.turf + ' turf' : 'seated')) + '</span></li>').join('') + '</ul>'
             : '<p class="meta">No families seated yet — found one in the city.</p>') + '</article>';
 
-        const pots = Array.isArray(contractData.contracts) ? contractData.contracts : (Array.isArray(contractData.bounties) ? contractData.bounties : []);
-        const topPots = [...pots].sort((a, b) => Number(b.pot || b.amount || 0) - Number(a.pot || a.amount || 0)).slice(0, 3);
+        const topPots = Array.isArray(data && data.mostWanted) ? data.mostWanted.slice(0, 3) : [];
         const bountyCard = '<article class="card"><div class="kicker">MORNING EDITION · CONTRACTS</div><h2>Most Wanted</h2>'
-          + (topPots.length ? '<ul class="list">' + topPots.map((b) => '<li><span>' + esc(b.targetName || b.target || 'Marked') + ' <span class="bad">(' + esc(b.kind || 'hit') + ')</span></span><span class="amt">$' + fmt(b.pot || b.amount) + '</span></li>').join('') + '</ul>'
+          + (topPots.length ? '<ul class="list">' + topPots.map((b) => '<li><span>' + esc(b.targetName || 'Marked') + ' <span class="bad">(' + esc(b.kind || 'hit') + ')</span></span><span class="amt">$' + fmt(b.pot) + '</span></li>').join('') + '</ul>'
             : '<p class="meta">No open kill contracts on the board tonight. Everybody is keeping their head down.</p>') + '</article>';
 
-        const evToday = evData.event || evData.cityEvent || {};
-        const lawToday = evData.lawEvent || {};
+        const cond = data && data.conditions ? data.conditions : {};
+        const evToday = cond.cityEvent || {};
+        const lawToday = cond.lawEvent || {};
         const pulseCard = '<article class="card"><div class="kicker">MORNING EDITION · STREET PULSE</div><h2>City Conditions</h2>'
           + '<ul class="list">'
           + '<li><span>City Event</span><span class="amt">' + esc(evToday.name || evToday.id || 'Standard Night') + '</span></li>'
@@ -114,11 +120,25 @@
         document.getElementById('morning-slot').innerHTML = commCard + bountyCard + pulseCard;
 
         const slot = document.getElementById('stories-slot');
-        if (!items.length) {
+        if (sections.length) {
+          slot.innerHTML = sections.map((sec) => {
+            const secItems = Array.isArray(sec.items) ? sec.items : [];
+            return '<article class="card"><div class="kicker">' + esc(sec.title || 'WIRE') + '</div><h2>' + esc(sec.title || 'City Desk') + '</h2>'
+              + (sec.lede ? '<p class="meta">' + esc(sec.lede) + '</p>' : '')
+              + (secItems.length ? '<ul class="list">' + secItems.map((it) => {
+                const text = esc(it.headline || it.title || it.line || it.text || 'City Dispatch');
+                const href = it.href && String(it.href).startsWith('/') ? esc(it.href) : '';
+                return '<li><span>' + (href ? '<a href="' + href + '">' + text + '</a>' : text) + '</span>'
+                  + (it.tag ? '<span class="amt">' + esc(it.tag) + '</span>' : '') + '</li>';
+              }).join('') + '</ul>' : '') + '</article>';
+          }).join('');
+          return;
+        }
+        if (!flatItems.length) {
           slot.innerHTML = '<article class="card"><div class="kicker">CITY DESK</div><h2>Step into the evening edition</h2><p class="meta">Pull a job, start a crew, or declare a family war — every major move prints on tomorrow\'s front page.</p></article>';
           return;
         }
-        slot.innerHTML = items.map((it) => {
+        slot.innerHTML = flatItems.map((it) => {
           const title = it.headline || it.title || it.tag || 'City Dispatch';
           const body = it.body || it.line || it.detail || it.text || '';
           const tag = it.category || it.tag || 'WIRE';

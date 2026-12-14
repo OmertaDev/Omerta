@@ -626,6 +626,15 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     "UPDATE bleed_outs SET status='dead', resolved_at=now() WHERE victim_id=$1 AND status='bleeding'",
     [victim.id],
   );
+  // Cancel any open Hot Loot marketplace listings held by the deceased character so dead rows never stay buyable
+  await client.query(
+    "UPDATE hot_loot_listings SET status='cancelled', cancelled_at=now() WHERE seller_character_id=$1 AND status='open'",
+    [victim.id],
+  );
+  await client.query(
+    'UPDATE character_hot_loot SET listed=false WHERE character_id=$1 AND listed',
+    [victim.id],
+  );
 
   const heirName = opts.heirName ? String(opts.heirName) : victim.name;
   const stake = 500 + 100 * Number(acct.prestige);

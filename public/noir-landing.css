@@ -2953,7 +2953,7 @@ html[data-omerta-skin="retro"] #screen-auth .ux-practice .ux-practice-launch {
     gap: 10px;
     padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--land-line-strong);
-    background: rgba(11, 14, 12, 0.96);
+    background: var(--land-panel, rgba(11, 14, 12, 0.96));
     backdrop-filter: blur(10px);
     box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.5);
   }
@@ -2983,9 +2983,9 @@ html[data-omerta-skin="retro"] #screen-auth .ux-practice .ux-practice-launch {
     white-space: nowrap;
   }
   html[data-omerta-skin="retro"] #screen-auth #btn-guest-sticky {
-    background: var(--retro-phosphor);
-    border: 1px solid #d9efae;
-    color: #15210e;
+    background: var(--retro-phosphor, var(--om-action-primary));
+    border: 1px solid var(--om-border-strong, var(--retro-phosphor));
+    color: #11140e;
   }
   #screen-auth .mobile-sticky-cta__close {
     flex: 0 0 auto;

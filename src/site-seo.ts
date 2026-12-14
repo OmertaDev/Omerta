@@ -89,6 +89,7 @@ export function enhancePage(html: DomainValue, { baseUrl, path = '/', indexable 
     'og:image:height', 'og:image:alt', 'twitter:card', 'twitter:title', 'twitter:description', 'twitter:image', 'twitter:image:alt']);
   head = head.replace(/<script\b[^>]*\bid="omerta-page-identity"[^>]*>[\s\S]*?<\/script\s*>/gi, '')
     .replace(/<script\b[^>]*\bid="omerta-landing-faq"[^>]*>[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/<script\b[^>]*\bid="omerta-skin-ref-boot"[^>]*>[\s\S]*?<\/script\s*>/gi, '')
     .replace(/<title\b[^>]*>[\s\S]*?<\/title\s*>/gi, '')
     .replace(/<meta\b[^>]*>/gi, (tag: DomainValue) => {
       const attrs = attributes(tag);
@@ -165,6 +166,7 @@ export function enhancePage(html: DomainValue, { baseUrl, path = '/', indexable 
     ...(noindex ? [meta('robots', 'noindex, follow')] : []),
     ...(!noindex ? [`<script type="application/ld+json" id="omerta-page-identity">${pageIdentity}</script>`] : []),
     ...(landingFaq ? [`<script type="application/ld+json" id="omerta-landing-faq">${landingFaq}</script>`] : []),
+    '<script id="omerta-skin-ref-boot">(function(){try{var q=new URLSearchParams(location.search);var ref=q.get("ref");if(ref)localStorage.setItem("omerta_ref",ref);var ui=q.get("ui");if(ui==="classic"){localStorage.setItem("omerta_ui_mode","classic");delete document.documentElement.dataset.omertaSkin;return;}if(ui==="retro"){localStorage.setItem("omerta_ui_mode","retro");}var m=localStorage.getItem("omerta_ui_mode");if(m==="classic"&&ui!=="retro"){delete document.documentElement.dataset.omertaSkin;return;}document.documentElement.dataset.omertaSkin="retro";var t=localStorage.getItem("omerta_retro_theme");if(t==="winamp"||t==="amber")document.documentElement.dataset.retroTheme=t;}catch(e){}})();</script>',
   ];
   return `${head}\n${additions.join('\n')}\n${tail}`;
 }

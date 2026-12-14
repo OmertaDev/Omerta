@@ -1,7 +1,7 @@
 import type { DomainValue, PoolClientLike, Queryable } from './types.ts';
 // TONIGHT IN THE CITY (omerta-first-contact-and-events-design.md, MOVE 2) — the live-events aggregator.
 import crypto from 'node:crypto';
-import { HEIST_PLAN_TTL_MS, districtName, heistJobOf, megaMonumentAt } from './rules.ts';
+import { HEIST_PLAN_TTL_MS, cityEventOf, cityLawEventOf, dayOf, districtName, heistJobOf, megaMonumentAt } from './rules.ts';
 import { primeTimeSummary } from './primetime.ts';   // events.js → primetime.js → game.js is acyclic (game.js imports neither)
 import { cityPaperBoard } from './arena.ts';
 
@@ -158,5 +158,6 @@ export async function cityEventBoard(client: Queryable) {
   });
 
   const paper = await runOptional(() => cityPaperBoard(client), null);
-  return { events, daily, primetime: pt, marqueeClock, paper };
+  const today = dayOf();
+  return { events, daily, primetime: pt, marqueeClock, paper, event: cityEventOf(today), lawEvent: cityLawEventOf(today) };
 }

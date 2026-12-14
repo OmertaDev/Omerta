@@ -159,12 +159,6 @@ export function accrue(ch: CharacterRecord, acct: DomainValue = null, ctx: Domai
     }
   }
 
-  if (acct && Number(acct.staked) > 0) {
-    const gain = Number(acct.staked) * CONSTANTS.APY / (365 * 24 * 60) * dtMin;
-    acct.rewards = Number(acct.rewards) + gain;
-    acct._accruedRewards = gain;
-  }
-
   ch.last_accrued_at = now;
   return ch;
 }
