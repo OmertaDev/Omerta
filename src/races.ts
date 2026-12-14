@@ -6,6 +6,7 @@ import { GameError, bus, ledger, notify, rngLog, bumpMastery, masteryFx, gainRes
 import { RACES, POPULATION, REGIMEN, raceTierOf, raceRankOf, carOf, carPower, carVal, levelOf, disciplineLvlOf, jailed, hospitalized, usd, coolLeft, coolWait, bloodlineDoctrineOf } from './rules.ts';
 import { logCarCollect } from './collection.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
 
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
 const raceCdMs = () => (process.env.RACE_CD_MS != null ? Number(process.env.RACE_CD_MS) : RACES.CD_MS); // TEST-ONLY knob (SEARCH_MS precedent)
@@ -107,7 +108,9 @@ export async function raceNpc(ch: CharacterRecord, carId: DomainValue, tierId: D
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: tier.purse, reason: 'race:purse' });
     await bumpWheel(client, ch.account_id);
     await logHeirloomWin(client, ch.account_id, isHeirloom);
-    gainRespect(h, ch, 10);
+    const tierIdx = Math.max(0, (RACES.TIERS || []).findIndex((t: DomainValue) => t.id === tier.id));
+    const raceRep = Math.min(85, 10 + tierIdx * 10 + Math.floor(lvl / 2));
+    gainRespect(h, ch, raceRep);
     await h.track(client, ch.account_id, 'race', { mode: 'npc', tier: tier.id, win: true });
     bus.emit('streets', { type: 'race_win', by: ch.name, race: tier.name, purse: tier.purse });
     return { ok: true, win: true, tier: tier.id, name: tier.name, purse: tier.purse, fee: tier.fee, net: tier.purse - tier.fee, power: mine, field, nos: nos > 0, cooldownSeconds: Math.ceil(raceCdMs() / 1000) };
@@ -254,7 +257,10 @@ export async function raceChallenge(ch: CharacterRecord, opponent: DomainValue, 
   await logHeirloomWin(client, winner.account_id, win ? myExtra.isHeirloom : theirExtra.isHeirloom);
   if (levelOf(Number(loser.respect)) >= RACES.WHEEL_MIN_LVL) {
     await bumpWheel(client, winner.account_id);
-    if (win) gainRespect(h, ch, 12);
+    if (win) {
+      const pvpRep = Math.min(120, Math.max(12, Math.round(12 + levelOf(Number(opponent.respect)) * 1.1)));
+      gainRespect(h, ch, pvpRep);
+    }
   }
   await h.rngLog(client, ch.id, `race:pvp:${their.id}`, mine, `${win ? 'win' : 'loss'} $${amt} (${mine} vs ${theirs})`);
   await h.notify(client, opponent.id, 'race_pvp', { from: ch.name, amount: amt, theyWon: !win });
@@ -322,7 +328,10 @@ export async function pinkSlipRace(ch: CharacterRecord, opponent: DomainValue, b
   if (winner.id !== ch.id) await client.query('UPDATE characters SET race_at=$2 WHERE id=$1', [winner.id, cd]);
   if (levelOf(Number(loser.respect)) >= RACES.WHEEL_MIN_LVL) {
     await bumpWheel(client, winner.account_id);
-    if (win) gainRespect(h, ch, 12);
+    if (win) {
+      const pinkRep = Math.min(145, Math.max(35, Math.round(35 + levelOf(Number(opponent.respect)) * 1.2)));
+      gainRespect(h, ch, pinkRep);
+    }
   }
   await logHeirloomWin(client, winner.account_id, win ? myExtra.isHeirloom : theirExtra.isHeirloom);
   await bumpMastery(client, h, ch, 'wheels', 'race');
@@ -533,10 +542,30 @@ export async function resolveGrandPrix(client: PoolClientLike, gpId: DomainValue
     await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(totalTake / 2)]); // half → the buyback, half burns
   }
   const champ = ranked[0];
+  let champHotLoot: DomainValue = null;
   if (champ) {
     if (champ.account_id) await bumpWheel(client, champ.account_id);
-    await client.query('UPDATE characters SET respect = respect + 25 WHERE id=$1', [champ.character_id]);
+    const gpRep = Math.max(100, 100 + ranked.length * 10);
+    await client.query('UPDATE characters SET respect = respect + $2 WHERE id=$1', [champ.character_id, gpRep]);
     await logHeirloomWin(client, champ.account_id, Boolean(champ.isHeirloom));
+    await client.query('SAVEPOINT gp_hl');
+    try {
+      const champRow = (await client.query('SELECT * FROM characters WHERE id=$1', [champ.character_id])).rows[0];
+      const champAcct = champRow ? (await client.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [champRow.account_id])).rows[0] : null;
+      if (champRow) {
+        const hl = await rollActivityHotLoot(client, null, champRow as CharacterRecord, {
+          source: 'grand_prix',
+          dropChance: 1.0,
+          pityDelta: 1,
+          minTier: 'rare',
+          isHuman: !champAcct?.agent_flag,
+        });
+        champHotLoot = hl.drop;
+      }
+      await client.query('RELEASE SAVEPOINT gp_hl');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT gp_hl').catch(() => {});
+    }
   }
   await client.query("UPDATE grand_prix SET status='resolved' WHERE id=$1", [gpId]);
   await clearCurrent();
@@ -544,7 +573,7 @@ export async function resolveGrandPrix(client: PoolClientLike, gpId: DomainValue
   const grid = ranked.slice(0, 5).map((e: DomainValue) => ({ name: e.name, score: Math.round(e.score) }));
   await recordEventResult(client, { kind: 'grandprix', icon: '🏁', headline: `${ranked[0].name} wins the Grand Prix (${ranked.length} cars)`, winnerName: ranked[0].name, pool: livePool, detail: { runners: ranked.length, grid } });
   bus.emit('streets', { type: 'gp_result', winner: ranked[0].name, pool: livePool, runners: ranked.length });
-  return { grandPrix: gpId, runners: ranked.length, pool: livePool, winner: ranked[0].name, take: totalTake };
+  return { grandPrix: gpId, runners: ranked.length, pool: livePool, winner: ranked[0].name, take: totalTake, ...(champHotLoot ? { champHotLoot } : {}) };
 }
 
 export async function sweepGrandPrix(pool: DbPool) {

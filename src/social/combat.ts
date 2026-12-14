@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from '../types.ts';
 // Violence — jumps, the search, the shot, NPC hits, the hunter, and busting.
-import { GameError, assertStreetActor, bumpFamilyTask, bus, ledger, notify, track, loadOwned, skillMult, npcMult, npcTier, bumpStanding, bumpMastery, masteryFx, trunkCap, gainRespect, bumpCrewObjective, hunterSearchMs, persistAccountFields, ESTATE_ACCOUNT_FIELDS, persistCharacter, persistKitchen, persistAccount, accrueAndLedger, rngLog, bumpDaily, withTwoCharacters } from '../game.ts';
+import { GameError, assertStreetActor, bumpFamilyTask, bus, effectiveStat, ledger, notify, track, loadOwned, skillMult, npcMult, npcTier, bumpStanding, bumpMastery, masteryFx, trunkCap, gainRespect, bumpCrewObjective, hunterSearchMs, persistAccountFields, ESTATE_ACCOUNT_FIELDS, persistCharacter, persistKitchen, persistAccount, accrueAndLedger, rngLog, bumpDaily, withTwoCharacters } from '../game.ts';
+import { rollActivityHotLoot } from '../hotloot.ts';
 import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, effStat, activeGearOf, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW } from '../rules.ts';
 import { activeDecree, activeOrdinance } from '../commission.ts';
 import { bumpHonor } from '../honor.ts';
@@ -14,7 +15,7 @@ import { logCarCollect } from '../collection.ts';
 import { awardHitmanRep, claimBounty, postBounty, postFamilyContract, refundPot } from './contracts.ts';
 import { bodyguardAbsorbs } from './defense.ts';
 import { bearGrudges, runEstate } from './estate.ts';
-import { resolveWarIfDue } from './gangs.ts';
+import { resolveWarIfDue, recordTurfMomentum } from './gangs.ts';
 import { hospitalized, isBleedingOut, isWanted, jailed, now, rand, rookieShielded, safeHoused, sleepWindowActive, warActive } from './shared.ts';
 import { activeGuardSoldier } from '../soldiers.ts';
 import { checkpointCasinoRakeback } from '../casinorakeback.ts';
@@ -193,10 +194,8 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
   const war = warActive(myGang) && myGang.war_with === h.victimOwned.gangId;
 
   const rIdx = rankIdxOf(levelOf(Number(ch.respect)));
-  const myGear = equippedGearOf(h.owned, ch);
-  const victimGear = equippedGearOf(h.victimOwned, victim);
-  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, myGear);
-  const vEff = (s: DomainValue) => effStat(victim[s], s, h.victimOwned.assets, victimGear);
+  const eff = (s: DomainValue) => effectiveStat(ch, s, h.owned, { pvpScale: 0.5 });
+  const vEff = (s: DomainValue) => effectiveStat(victim, s, h.victimOwned, { pvpScale: 0.5 });
   const revenge = await revengeOwed(client, ch.account_id, victim.account_id);
   const atkTac = await tacticalModifiersOf(client, ch.id);
   const vicTac = await tacticalModifiersOf(client, victim.id);
@@ -297,11 +296,34 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
     await h.bumpDaily(client, ch.id, 'jump');
     await bumpFamilyTask(client, h, 'jump', 1);
     await bumpMastery(client, h, ch, 'muscle', 'jump'); // THE TRADES — a won jump works the protection racketeer's craft
+    let hotLootDrop: DomainValue = null;
+    if (!bully && levelOf(Number(victim.respect)) >= 10) {
+      await client.query('SAVEPOINT jump_hl');
+      try {
+        const hl = await rollActivityHotLoot(client, h, ch, {
+          source: 'pvp_jump',
+          dropChance: 0.22,
+          pityDelta: 1,
+          isHuman: !h.acct?.agent_flag,
+        });
+        hotLootDrop = hl.drop;
+        await client.query('RELEASE SAVEPOINT jump_hl');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT jump_hl').catch(() => {});
+      }
+    }
+    let turfMomentum = 0;
+    if (rival && h.owned.gangId) {
+      const mTotal = await recordTurfMomentum(client, h.owned.gangId, ch.loc, 5);
+      if (mTotal > 0) turfMomentum = 5;
+    }
     bus.emit('streets', { type: 'jump', by: ch.name, on: victim.name, war: !!war });
     return {
       ok: true, win: true, intent: it.id, energy: energyCost, hospSeconds: Math.round(hospMs / 1000),
       stolen, crates, rep, bounty, war: !!war, revenge, firstBlood, breakdown: jumpBreakdown,
       levelGap: gap, zeroRep: bully,
+      ...(hotLootDrop ? { hotLootDrop } : {}),
+      ...(turfMomentum > 0 ? { turfMomentum } : {}),
       ...(bully ? { revengeWindowSeconds: Math.round(M3.REVENGE_WINDOW_MS / 1000) } : {}),
       ...(revWindow ? { revengeWindow: true } : {}),
       ...(rattledSeconds ? { rattledSeconds } : {}),

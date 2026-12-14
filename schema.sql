@@ -5726,3 +5726,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_hot_loot_listings_open_loot ON hot_loot_li
 CREATE INDEX IF NOT EXISTS idx_hot_loot_listings_open ON hot_loot_listings (status, tier, price_cash, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_hot_loot_listings_seller ON hot_loot_listings (seller_character_id, status);
 ALTER TABLE hot_loot_listings ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+
+-- Wave 32: Duel stance cooldown, hourly L16+ hot-streak push-luck, and Turf Contest street momentum
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS duel_style_at TIMESTAMPTZ;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS push_luck_last_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS turf_contest_momentum (
+  district_id TEXT NOT NULL,
+  gang_id TEXT NOT NULL,
+  points INT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (district_id, gang_id)
+);
+CREATE INDEX IF NOT EXISTS idx_turf_contest_momentum_dist ON turf_contest_momentum (district_id, points DESC);

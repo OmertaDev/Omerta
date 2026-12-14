@@ -54,7 +54,7 @@ export const SYSTEMS: DomainValue = {
   'vanity': ['vanity_name', 'vanity_gang_name'],
   'the store / pass': ['plex', 'plex_package', 'pass_claim'],
   'growth / social': ['social_task', 'social_post', 'social_boost', 'broadcast_share', 'first_week_step',
-    'referral_qualified', 'referral_spark', 'referral_same_ip_flag', 'referral_claim_late'],
+    'referral_qualified', 'referral_spark', 'referral_same_ip_flag', 'referral_claim_late', 'book_chapter_claim'],
 };
 
 export const SYSTEM_IDS: DomainValue = Object.freeze({

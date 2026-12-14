@@ -1,17 +1,34 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, PoolClientLike } from './types.ts';
 // THE DUELING LADDER (slate #5 — the ranked ELO circuit; design
 import crypto from 'crypto';
-import { GameError, notify, bumpMastery } from './game.ts';
-import { DUELS, duelRankOf, duelDivisionOf, duelStyleOf, duelTitleRankOf, levelOf, dayOf, effStat, activeGearOf, gunObjOf, gunConcealOf, pathFx, REGIMEN, disciplineLvlOf , jailed, hospitalized, safeHoused, witproActive, PG_INT4_MAX, usd , coolLeft, coolWait } from './rules.ts';
+import { GameError, effectiveStat, notify, bumpMastery } from './game.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
+import { DUELS, duelRankOf, duelDivisionOf, duelStyleOf, duelTitleRankOf, levelOf, dayOf, gunObjOf, gunConcealOf, pathFx, REGIMEN, disciplineLvlOf , jailed, hospitalized, safeHoused, witproActive, PG_INT4_MAX, usd , coolLeft, coolWait } from './rules.ts';
+
+const DUEL_STYLE_CD_MS = 15 * 60 * 1000;
+const styleCdMs = () => {
+  if (process.env.DUEL_STYLE_CD_MS != null) return Math.max(0, Number(process.env.DUEL_STYLE_CD_MS));
+  if (process.env.DUEL_CD_MS === '0') return 0;
+  return DUEL_STYLE_CD_MS;
+};
 
 const rand = (lo: DomainValue, hi: DomainValue) => lo + Math.random() * (hi - lo);
 
 export async function pickStyle(ch: CharacterRecord, styleId: DomainValue, client: PoolClientLike) {
   const s = duelStyleOf(styleId);
   if (!s) throw new GameError('style', 'No such fighting style.');
-  await client.query('UPDATE characters SET duel_style=$2 WHERE id=$1', [ch.id, s.id]);
+  const cdMs = styleCdMs();
+  if (cdMs > 0 && ch.duel_style && ch.duel_style !== s.id) {
+    const cool = coolLeft(ch.duel_style_at);
+    if (cool) {
+      throw new GameError('cooldown', `Your stance is set — switch fighting styles again in ${coolWait(cool)}.`, { cooldownSeconds: cool });
+    }
+  }
+  const nextAt = cdMs > 0 ? new Date(Date.now() + cdMs) : null;
+  await client.query('UPDATE characters SET duel_style=$2, duel_style_at=$3 WHERE id=$1', [ch.id, s.id, nextAt]);
   ch.duel_style = s.id;
-  return { ok: true, style: s.id, name: s.name };
+  ch.duel_style_at = nextAt;
+  return { ok: true, style: s.id, name: s.name, ...(cdMs > 0 ? { cooldownSeconds: Math.ceil(cdMs / 1000) } : {}) };
 }
 
 // ── list / unlist yourself on the circuit (consent-by-listing) ──
@@ -47,7 +64,9 @@ export async function duelBoard(pool: DomainValue, ch: CharacterRecord) {
   const duelists = rows
     .map((r: DomainValue) => ({ id: r.id, name: r.name, level: levelOf(Number(r.respect)),
       elo: Number(r.duel_elo), rank: duelRankOf(r.duel_elo).title, division: div(Number(r.duel_elo)),
-      style: r.duel_style || null, limit: Number(r.duel_limit), tag: r.tag || null, me: r.id === ch.id }))
+      style: r.id === ch.id ? (r.duel_style || null) : null,
+      styleHidden: r.id !== ch.id && Boolean(r.duel_style),
+      limit: Number(r.duel_limit), tag: r.tag || null, me: r.id === ch.id }))
     .sort((a: DomainValue, b: DomainValue) => Math.abs(a.elo - mine) - Math.abs(b.elo - mine));
   const champ = (await pool.query(
     `SELECT c.id, c.name, c.duel_elo FROM characters c WHERE c.alive AND c.duel_limit IS NOT NULL
@@ -63,7 +82,7 @@ export async function duelBoard(pool: DomainValue, ch: CharacterRecord) {
 }
 
 // ── the duel — one atomic two-party contest (withTwoCharacters holds both char+account locks) ──
-export async function challenge(ch: CharacterRecord, opponent: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function challenge(ch: CharacterRecord, opponent: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   if (jailed(ch)) throw new GameError('jailed', 'No duels from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to duel.");
   if (safeHoused(ch)) throw new GameError('safe', 'No dueling from a safehouse — a shield, not a bunker.');
@@ -90,11 +109,24 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
   if (Number(ch.cash) < amt) throw new GameError('cash', 'Not enough pocket cash for the stake.');
   if (Number(opponent.cash) < amt) throw new GameError('their_cash', "They can't cover that stake right now.");
 
-  const eff = (c: DomainValue, owned: OwnedState) => {
-    const equipped = Array.isArray(owned?.equippedGear) ? owned.equippedGear : activeGearOf(owned?.gear || [], c?.gear_loadout, 3);
-    return ['muscle', 'cunning', 'speed']
-      .reduce((s: DomainValue, st: DomainValue) => s + effStat(c[st], st, owned?.assets || [], equipped), 0);
-  };
+  if (opts?.style != null && String(opts.style).trim()) {
+    const picked = duelStyleOf(opts.style);
+    if (!picked) throw new GameError('style', 'No such fighting style.');
+    const cd = styleCdMs();
+    if (cd > 0 && ch.duel_style && ch.duel_style !== picked.id) {
+      const cool = coolLeft(ch.duel_style_at);
+      if (cool) {
+        throw new GameError('cooldown', `Your stance is set — switch fighting styles again in ${coolWait(cool)}.`, { cooldownSeconds: cool });
+      }
+    }
+    const nextAt = cd > 0 ? new Date(Date.now() + cd) : null;
+    await client.query('UPDATE characters SET duel_style=$2, duel_style_at=$3 WHERE id=$1', [ch.id, picked.id, nextAt]);
+    ch.duel_style = picked.id;
+    ch.duel_style_at = nextAt;
+  }
+
+  const eff = (c: DomainValue, owned: OwnedState) => ['muscle', 'cunning', 'speed']
+    .reduce((s: DomainValue, st: DomainValue) => s + effectiveStat(c, st, owned, { pvpScale: 0.5 }), 0);
   const gunEdge = (c: DomainValue) => c?.gun
     ? (Number(gunObjOf(c.gun)?.fp || 0) * 0.25 + Number(gunConcealOf(c.gun) || 0) * 0.5)
     : 0;
@@ -155,6 +187,22 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
     elo: Number(opponent.duel_elo), delta: win ? loserApplied : delta,
     ...(rattled ? { rattled: true } : {}) });
   await h.track(client, ch.account_id, 'duel', { win, stake: amt, kEff: Math.round(kEff) });
+  let hotLootDrop: DomainValue = null;
+  if (win && prior === 0 && levelOf(Number(loser.respect)) >= DUELS.MIN_LVL) {
+    await client.query('SAVEPOINT duel_hl');
+    try {
+      const hl = await rollActivityHotLoot(client, h, ch, {
+        source: 'duel',
+        dropChance: 0.28,
+        pityDelta: 1,
+        isHuman: !h.acct?.agent_flag,
+      });
+      hotLootDrop = hl.drop;
+      await client.query('RELEASE SAVEPOINT duel_hl');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT duel_hl').catch(() => {});
+    }
+  }
   const stanceEdge = myEdge > 1 ? 'advantage' : theirEdge > 1 ? 'countered' : 'neutral';
   const breakdown = {
     myScore: Math.round(mine),
@@ -165,6 +213,7 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
   };
   return { ok: true, win, stake: amt, rake, myScore: Math.round(mine), theirScore: Math.round(theirs),
     stanceEdge, breakdown, ...(rattled ? { rattled: true } : {}),
+    ...(hotLootDrop ? { hotLootDrop } : {}),
     elo: Number(ch.duel_elo), delta: win ? delta : loserApplied,
     rank: duelRankOf(ch.duel_elo).title, pairDuelsToday: prior + 1 };
 }
