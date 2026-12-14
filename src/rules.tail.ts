@@ -1,6 +1,6 @@
 import type { AccountPersistentRecord, ActionContext, CharacterRecord, DomainRow, DomainValue, OwnedState } from './types.ts';
-import { HOT_LOOT_CATALOG } from './hotloot-catalog.ts';
-export { HOT_LOOT_CATALOG };
+import { HOT_LOOT_BY_ID, HOT_LOOT_BY_TIER, HOT_LOOT_CATALOG } from './hotloot-catalog.ts';
+export { HOT_LOOT_BY_ID, HOT_LOOT_BY_TIER, HOT_LOOT_CATALOG };
 // The HAND-WRITTEN half of the rules: every constant, catalog, ladder, helper and founder-signed
 import {
   ASSETS, CARS, CITY_EVENTS, CRIMES, DAILY_POOL, DISTRICTS, DRUGS, FAMILY_TASKS, GOODS, GUNS, KITCHENS, MARKET, RACKETS, RANKS, RECRUIT_MILESTONES, SECRET_COMBOS, TRADE_RANKS, TRIMS, VESTS,
@@ -4365,8 +4365,20 @@ export const HOT_LOOT_MARKET = Object.freeze({
   LISTING_LIMIT: 60,
 });
 
+export const HOT_LOOT_DISTRICT_POOLS: Readonly<Record<string, { label: string; categories: readonly string[]; weightMult: number }>> = Object.freeze({
+  docks:     Object.freeze({ label: 'Harbor Smuggling & Maritime',   categories: Object.freeze(['tool', 'watch', 'document']),     weightMult: 2.5 }),
+  neon:      Object.freeze({ label: 'High-Roller Vice & Exotics',    categories: Object.freeze(['spirit', 'cigar', 'vehicle']),    weightMult: 2.5 }),
+  foundry:   Object.freeze({ label: 'Heavy Iron, Muscle & Breaching', categories: Object.freeze(['weapon', 'tool', 'vehicle']),    weightMult: 2.5 }),
+  brick:     Object.freeze({ label: 'Street Armory & Wiretap Tech',  categories: Object.freeze(['weapon', 'tech', 'tool']),        weightMult: 2.5 }),
+  canal:     Object.freeze({ label: 'Espionage, Banking & Horology', categories: Object.freeze(['tech', 'document', 'watch']),     weightMult: 2.5 }),
+  cathedral: Object.freeze({ label: 'Savile Row, Fine Art & Relics', categories: Object.freeze(['tailoring', 'heirloom', 'watch']), weightMult: 2.5 }),
+});
+
+export const hotLootDistrictPoolOf = (districtId: DomainValue) =>
+  HOT_LOOT_DISTRICT_POOLS[String(districtId || '')] || null;
+
 export const hotLootItemOf = (itemId: DomainValue) =>
-  HOT_LOOT_CATALOG.find((item) => item.id === itemId) || null;
+  HOT_LOOT_BY_ID.get(String(itemId || '')) || null;
 
 export const hotLootSlotsOf = (lvl: DomainValue) =>
   Number(lvl || 1) >= HOT_LOOT_CONFIG.SLOT2_MIN_LVL ? 2 : 1;
@@ -4401,16 +4413,26 @@ export function rollHotLootTier(level: DomainValue, roll: DomainValue, { isHuman
   return pool[0].id;
 }
 
-export function pickHotLootItem(tierId: DomainValue, roll: DomainValue, { kind = null, level = 1, favoredArchetype = null }: DomainValue = {}) {
+export function pickHotLootItem(
+  tierId: DomainValue,
+  roll: DomainValue,
+  { kind = null, level = 1, favoredArchetype = null, districtId = null }: DomainValue = {},
+) {
   const lvl = Math.max(1, Number(level) || 1);
-  const byTier = HOT_LOOT_CATALOG.filter((item) => item.tier === tierId && (!kind || item.kind === kind));
+  const tierBucket = HOT_LOOT_BY_TIER[String(tierId || 'common')] || HOT_LOOT_BY_TIER.common || HOT_LOOT_CATALOG;
+  const byTier = kind ? tierBucket.filter((item) => item.kind === kind) : tierBucket;
   const unlocked = byTier.filter((item) => Number(item.minLvl || 1) <= lvl);
-  const pool = unlocked.length ? unlocked : (byTier.length ? byTier : HOT_LOOT_CATALOG.filter((item) => item.tier === 'common'));
+  const pool = unlocked.length ? unlocked : (byTier.length ? byTier : (HOT_LOOT_BY_TIER.common || HOT_LOOT_CATALOG));
   const maxMinLvl = pool.reduce((m, item) => Math.max(m, Number(item.minLvl || 1)), 1);
-  // Bias 2.5x toward highest unlocked level band + 2x toward Hot Drop District's favored archetype
+  const districtPool = hotLootDistrictPoolOf(districtId);
+  const districtCats = districtPool ? new Set(districtPool.categories) : null;
+  const districtMult = districtPool ? districtPool.weightMult : 1;
+  // Bias 2.5x toward highest unlocked level band, 2x toward Hot Drop District's favored archetype,
+  // and 2.5x toward the current district's thematic real-world categories.
   const weighted = pool.map((item) => {
     let w = maxMinLvl > 1 && Number(item.minLvl || 1) >= maxMinLvl ? 2.5 : 1;
     if (favoredArchetype && hotLootArchetypeOf(item) === favoredArchetype) w *= 2;
+    if (districtCats && districtCats.has(String(item.category || ''))) w *= districtMult;
     return { item, w };
   });
   const total = weighted.reduce((sum, entry) => sum + entry.w, 0);
