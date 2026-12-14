@@ -65,12 +65,12 @@ export async function buildSov(ch: CharacterRecord, districtId: DomainValue, win
   if (!DISTRICTS.find((d: DomainValue) => d.id === districtId)) throw new GameError('bad_district', 'No such district.');
   const wh = Number(windowHour);
   if (!Number.isInteger(wh) || wh < 0 || wh > 23) throw new GameError('bad_window', 'Pick the vulnerability hour (0–23 UTC).');
+  const d = (await client.query('SELECT holder_gang FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'The family is gone.');
   if (!isCommandRole(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss raises walls.');
   }
-  const d = (await client.query('SELECT holder_gang FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
   if (d?.holder_gang !== h.owned.gangId) throw new GameError('not_yours', 'You can only build on turf your family holds.');
   const existing = (await client.query('SELECT 1 FROM sov_structures WHERE district_id=$1', [districtId])).rows[0];
   if (existing) throw new GameError('exists', 'A stronghold already stands there.');

@@ -115,12 +115,12 @@ export async function setDistrictPolicy(ch: CharacterRecord, districtId: DomainV
   if (witproActive(ch)) throw new GameError('witpro', 'Cannot set district policy from witness protection.');
   if (!DISTRICTS.find((x: DomainValue) => x.id === districtId)) throw new GameError('bad_district', 'No such district.');
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
+  const d = (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
   const g = (await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
   if (!isTopCommand(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss sets district policy.');
   }
-  const d = (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!d || d.holder_gang !== h.owned.gangId) {
     throw new GameError('turf', 'Your family must hold that district to set its policy.');
   }
@@ -178,12 +178,12 @@ export async function establishRacket(ch: CharacterRecord, districtId: DomainVal
   if (!DISTRICTS.find((d: DomainValue) => d.id === districtId)) throw new GameError('bad_district', 'No such district.');
   const type = territoryTypeOf(kind);
   if (kind && type.id !== kind) throw new GameError('bad_kind', `Pick a business: ${TERRITORY_TYPES.map((t: DomainValue) => t.name).join(', ')}.`);
+  const d = (await client.query('SELECT holder_gang FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
   if (!isFieldCommand(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss runs the rackets.');
   }
-  const d = (await client.query('SELECT holder_gang FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!d || d.holder_gang !== h.owned.gangId) throw new GameError('turf', 'Your family must hold that district first.');
   const existing = (await client.query('SELECT district_id FROM territory_rackets WHERE district_id=$1', [districtId])).rows[0];
   if (existing) throw new GameError('exists', 'An operation already runs there — upgrade it instead.');
