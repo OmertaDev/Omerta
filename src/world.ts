@@ -414,29 +414,57 @@ export async function leaveRaid(ch: CharacterRecord, raidId: DomainValue, client
   return { ok: true, op: 'raid', left: true };
 }
 
-export async function executeRaid(ch: CharacterRecord, raidId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function executeRaid(
+  ch: CharacterRecord,
+  raidId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelockedMemberIds: readonly string[] | null = null,
+) {
   if (jailed(ch)) throw new GameError('jailed', 'No raids from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'Not in any shape to run an op — see the Doc first.');
   if (safeHoused(ch)) throw new GameError('safe', "You can't run an op from a safehouse.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no running ops under marshal cover.");
-  const pre = (await client.query("SELECT * FROM world_raids WHERE id=$1 AND status='planning'", [raidId])).rows[0];
-  if (!pre) throw new GameError('no_raid', 'That raid is gone.');
-  if (pre.leader_character !== ch.id) throw new GameError('not_leader', 'The leader calls the go.');
-  if (staleRaid(pre)) throw new GameError('stale', 'That plan went cold — walk away and start fresh.');
-  const fixture: DomainValue = worldNpcOf(pre.npc_id);
-  const preIds = (await client.query('SELECT character_id FROM world_raid_members WHERE raid_id=$1', [raidId])).rows.map((r: DomainValue) => r.character_id);
   const others: DomainRow = {};
-  for (const id of preIds.filter((id: DomainValue) => id !== ch.id).sort()) {
-    const r = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [id])).rows[0];
-    if (!r) throw new GameError('crew_not_ready', 'One of the crew is in the ground. Recrew.');
-    others[id] = r;
+  let fixture: DomainValue;
+  let memberRows: Array<Record<string, unknown>>;
+  let members: string[];
+  if (Array.isArray(prelockedMemberIds)) {
+    const prelockedSet = new Set(prelockedMemberIds.map(String));
+    const row = (await client.query("SELECT * FROM world_raids WHERE id=$1 AND status='planning' FOR UPDATE", [raidId])).rows[0];
+    if (!row) throw new GameError('no_raid', 'That raid is gone.');
+    if (row.leader_character !== ch.id) throw new GameError('not_leader', 'The leader calls the go.');
+    if (staleRaid(row)) throw new GameError('stale', 'That plan went cold — walk away and start fresh.');
+    fixture = worldNpcOf(row.npc_id);
+    memberRows = (await client.query('SELECT character_id, hired FROM world_raid_members WHERE raid_id=$1', [raidId])).rows;
+    members = memberRows.map((r) => String(r.character_id));
+    if (members.some((id) => !prelockedSet.has(id))) {
+      throw new GameError('crew_changed', 'The crew shifted under you — call the go again.');
+    }
+    for (const id of members.filter((id) => id !== String(ch.id)).sort()) {
+      const r = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [id])).rows[0];
+      if (!r) throw new GameError('crew_not_ready', 'One of the crew is in the ground. Recrew.');
+      others[id] = r;
+    }
+  } else {
+    const pre = (await client.query("SELECT * FROM world_raids WHERE id=$1 AND status='planning'", [raidId])).rows[0];
+    if (!pre) throw new GameError('no_raid', 'That raid is gone.');
+    if (pre.leader_character !== ch.id) throw new GameError('not_leader', 'The leader calls the go.');
+    if (staleRaid(pre)) throw new GameError('stale', 'That plan went cold — walk away and start fresh.');
+    fixture = worldNpcOf(pre.npc_id);
+    const preIds: string[] = (await client.query('SELECT character_id FROM world_raid_members WHERE raid_id=$1', [raidId])).rows.map((r: Record<string, unknown>) => String(r.character_id));
+    for (const id of preIds.filter((id) => id !== String(ch.id)).sort()) {
+      const r = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [id])).rows[0];
+      if (!r) throw new GameError('crew_not_ready', 'One of the crew is in the ground. Recrew.');
+      others[id] = r;
+    }
+    const row = (await client.query("SELECT * FROM world_raids WHERE id=$1 AND status='planning' FOR UPDATE", [raidId])).rows[0];
+    if (!row) throw new GameError('no_raid', 'That raid is gone.');
+    memberRows = (await client.query('SELECT character_id, hired FROM world_raid_members WHERE raid_id=$1', [raidId])).rows;
+    members = memberRows.map((r) => String(r.character_id));
+    if (members.slice().sort().join() !== [...preIds].sort().join()) throw new GameError('crew_changed', 'The crew shifted under you — call the go again.');
   }
-  const row = (await client.query("SELECT * FROM world_raids WHERE id=$1 AND status='planning' FOR UPDATE", [raidId])).rows[0];
-  if (!row) throw new GameError('no_raid', 'That raid is gone.');
-  const memberRows = (await client.query('SELECT character_id, hired FROM world_raid_members WHERE raid_id=$1', [raidId])).rows;
-  const members = memberRows.map((r: DomainValue) => r.character_id);
-  const hiredIds = new Set(memberRows.filter((r: DomainValue) => r.hired).map((r: DomainValue) => r.character_id));
-  if (members.slice().sort().join() !== [...preIds].sort().join()) throw new GameError('crew_changed', 'The crew shifted under you — call the go again.');
+  const hiredIds = new Set(memberRows.filter((r) => Boolean(r.hired)).map((r) => String(r.character_id)));
   if (members.length < WORLD.COOP_MIN) throw new GameError('crew_short', `A raid on ${fixture.name} needs at least ${WORLD.COOP_MIN} — you have ${members.length}.`);
   const crewRows = [ch, ...Object.values(others)];
   const crewIds = crewRows.map((m: DomainValue) => m.id);

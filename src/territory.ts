@@ -10,7 +10,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 import { postPower } from './roster.ts';
 import { GameError, assertStreetActor, bus, effectiveStat } from './game.ts';
 import { DISTRICTS, TERRITORY_RACKETS, TERRITORY_TYPES, territoryTierOf, territoryTypeOf, territoryBuildCost, territoryFortCost, territoryRankOf, syndicateOf, TERRITORY_SYNDICATE_MIN, levelOf, CONSTANTS, rosterMult, charterFx, M3, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
-import { canFieldCommand, recordInfrastructureWarPoints } from './social/shared.ts';
+import { assertNoPendingTruceOffer, canFieldCommand, recordInfrastructureWarPoints } from './social/shared.ts';
 import { claimMatchingSabotage } from './social/contracts.ts';
 import { serviceGangWarBonds, recordTurfMomentum } from './social/gangs.ts';
 
@@ -184,6 +184,7 @@ export async function establishRacket(ch: CharacterRecord, districtId: DomainVal
   if (!isFieldCommand(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss runs the rackets.');
   }
+  await assertNoPendingTruceOffer(client, h.owned.gangId);
   if (!d || d.holder_gang !== h.owned.gangId) throw new GameError('turf', 'Your family must hold that district first.');
   const existing = (await client.query('SELECT district_id FROM territory_rackets WHERE district_id=$1', [districtId])).rows[0];
   if (existing) throw new GameError('exists', 'An operation already runs there — upgrade it instead.');
@@ -197,7 +198,13 @@ export async function establishRacket(ch: CharacterRecord, districtId: DomainVal
     spent: tier.cost, incomePerHr: Math.floor(tier.incomePerHr * type.incomeMult) };
 }
 
-export async function upgradeRacket(ch: CharacterRecord, districtId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function upgradeRacket(
+  ch: CharacterRecord,
+  districtId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelockedCharIds: ReadonlySet<string> | null = null,
+) {
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss runs the rackets.');
   if (jailed(ch)) throw new GameError('jailed', 'Not from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', "You can't run the rackets from a safehouse — the take waits.");
@@ -207,6 +214,7 @@ export async function upgradeRacket(ch: CharacterRecord, districtId: DomainValue
   if (!isFieldCommand(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss runs the rackets.');
   }
+  await assertNoPendingTruceOffer(client, h.owned.gangId);
   const r = (await client.query('SELECT * FROM territory_rackets WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!r) throw new GameError('no_racket', 'No operation there to upgrade.');
   if (r.owner_gang !== h.owned.gangId) throw new GameError('not_yours', "That's not your operation.");
@@ -256,7 +264,7 @@ export async function upgradeRacket(ch: CharacterRecord, districtId: DomainValue
   let bondServiced = 0;
   if (pending > 0) {
     await h.ledger(client, { currency: 'cash', amount: pending, reason: 'territory:income', counterparty: h.owned.gangId });
-    bondServiced = await serviceGangWarBonds(client, h.owned.gangId, pending, h.ledger, ch);
+    bondServiced = await serviceGangWarBonds(client, h.owned.gangId, pending, h.ledger, ch, prelockedCharIds);
   }
   if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - next.cost - upkeepDue + pending - raidFine - bondServiced;
   return { ok: true, upgraded: true, district: districtId, tier: next.tier, kind: r.kind, name: `${next.name} ${territoryTypeOf(r.kind).name}`, collected: pending,
@@ -264,7 +272,12 @@ export async function upgradeRacket(ch: CharacterRecord, districtId: DomainValue
     ...(raid.raided ? { raided: { seized: raid.seized, fine: raid.fine } } : {}) };
 }
 
-export async function collectTerritory(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+export async function collectTerritory(
+  ch: CharacterRecord,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelockedCharIds: ReadonlySet<string> | null = null,
+) {
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
   if (safeHoused(ch))
     throw new GameError('safe', 'The runners report to a man on the street, not a ghost — collection waits until you surface.');
@@ -305,7 +318,7 @@ export async function collectTerritory(ch: CharacterRecord, client: PoolClientLi
   let bondServiced = 0;
   if (total > 0) {
     await h.ledger(client, { currency: 'cash', amount: total, reason: 'territory:income', counterparty: h.owned.gangId });
-    bondServiced = await serviceGangWarBonds(client, h.owned.gangId, total, h.ledger, ch);
+    bondServiced = await serviceGangWarBonds(client, h.owned.gangId, total, h.ledger, ch, prelockedCharIds);
   }
   let kickback = 0;
   if (total > 0) {
@@ -336,6 +349,7 @@ export async function payTerritoryUpkeep(ch: CharacterRecord, client: PoolClient
   if (!isFieldCommand(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss squares the pad.');
   }
+  await assertNoPendingTruceOffer(client, h.owned.gangId);
   const rackets = (await client.query('SELECT * FROM territory_rackets WHERE owner_gang=$1 ORDER BY district_id FOR UPDATE', [h.owned.gangId])).rows;
   if (!rackets.length) throw new GameError('none', 'Your family runs no operations — no pad to pay.');
   const { padMult } = await familyMults(client, h.owned.gangId, g.charter);
@@ -370,6 +384,7 @@ export async function fortifyRacket(ch: CharacterRecord, districtId: DomainValue
   if (!isFieldCommand(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss fortifies the rackets.');
   }
+  await assertNoPendingTruceOffer(client, h.owned.gangId);
   const r = (await client.query('SELECT * FROM territory_rackets WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!r) throw new GameError('no_racket', 'No operation there to fortify.');
   if (r.owner_gang !== h.owned.gangId) throw new GameError('not_yours', "That's not your operation.");

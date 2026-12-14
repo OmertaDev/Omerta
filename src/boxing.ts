@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { GameError, bus, ledger, notify, rngLog, bumpStanding, bumpMastery, masteryFx, npcMult, npcTier, gainRespect } from './game.ts';
 import { recordEventResult } from './events.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
-import { BOXING, UNDERWORLD, boxerRankOf, boxerLegendOf, npcBoxerOf, levelOf, pathFx, jailed, hospitalized, usd, art , coolLeft, coolWait } from './rules.ts';
+import { BOXING, UNDERWORLD, boxerRankOf, boxerLegendOf, npcBoxerOf, levelOf, pathFx, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
 
 const injured = (f: DomainValue) => f.injured_until && new Date(f.injured_until) > new Date();
 const onCooldown = (f: DomainValue) => coolLeft(f.exhib_at);
@@ -145,6 +145,8 @@ export async function enforceBeltDefense(pool: DbPool) {
 export async function callOutChamp(ch: CharacterRecord, fighterId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No callouts from a cell.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to work a corner.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const t0 = (await client.query('SELECT * FROM boxing_title WHERE id=1')).rows[0];
   if (!t0 || !t0.holder_fighter) throw new GameError('no_champ', 'There is no champion to call out.');
   if (t0.holder_char === ch.id) throw new GameError('self', "You hold the belt — you can't call yourself out.");
@@ -210,6 +212,8 @@ export async function callOutChamp(ch: CharacterRecord, fighterId: DomainValue, 
 export async function acceptCallout(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', "You can't take the fight from a cell.");
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to make the walk.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const t0 = (await client.query('SELECT * FROM boxing_title WHERE id=1')).rows[0];
   if (!t0 || !t0.callout_fighter) throw new GameError('no_callout', 'Nobody has called you out.');
   if (t0.holder_char !== ch.id) throw new GameError('not_champ', 'Only the champion can accept the challenge.');
@@ -276,6 +280,8 @@ export async function acceptCallout(ch: CharacterRecord, client: PoolClientLike,
 // ── the stable: sign a contender (up to STABLE_MAX). A cash SINK; stats rolled. ──
 export async function recruitFighter(ch: CharacterRecord, name: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', "You can't sign a fighter from a cell.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (levelOf(Number(ch.respect)) < BOXING.MANAGER_MIN_LEVEL)
     throw new GameError('level', `Managing a fighter opens up at level ${BOXING.MANAGER_MIN_LEVEL}.`);
   const n = String(name || '').trim();
@@ -304,6 +310,8 @@ export async function trainFighter(ch: CharacterRecord, fighterId: DomainValue, 
   const s = String(stat || '');
   if (!BOXING.STATS.includes(s)) throw new GameError('bad_stat', 'Train power, chin or speed.');
   if (jailed(ch)) throw new GameError('jailed', 'No gym time from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const f = await myFighter(client, ch, fighterId);
   if (booked(f)) throw new GameError('booked', "That fighter is on a card — no changing their form before the bell."); // freeze form during the betting window
   if (Number(f[s]) >= BOXING.STAT_CAP) throw new GameError('maxed', `Their ${s} is already maxed (${BOXING.STAT_CAP}).`);
@@ -333,6 +341,8 @@ export async function listBout(ch: CharacterRecord, fighterId: DomainValue, stak
 export async function exhibitionBout(ch: CharacterRecord, fighterId: DomainValue, tierId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No fight nights from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to work a corner.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const tier = npcBoxerOf(tierId);
   if (!tier) throw new GameError('bad_tier', 'No such exhibition card.');
   const f = await myFighter(client, ch, fighterId);
@@ -382,11 +392,14 @@ export async function exhibitionBout(ch: CharacterRecord, fighterId: DomainValue
 export async function fightBout(ch: CharacterRecord, opponent: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No fight nights from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to work a corner.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (opponent.id === ch.id) throw new GameError('self', "You don't fight your own stable.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family — no family matchups.");
   const amt = Math.floor(Number(body?.stake));
   if (!(Number.isFinite(amt) && amt >= BOXING.MIN_STAKE)) throw new GameError('min', `The minimum purse is ${usd(BOXING.MIN_STAKE)}.`);
-  if (jailed(opponent) || hospitalized(opponent)) throw new GameError('unavailable', "Their manager can't make a match right now.");
+  if (jailed(opponent) || hospitalized(opponent) || safeHoused(opponent) || witproActive(opponent))
+    throw new GameError('unavailable', "Their manager can't make a match right now.");
   const [first, second] = [String(body?.myFighter || ''), String(body?.theirFighter || '')].sort();
   await client.query('SELECT 1 FROM fighters WHERE id=$1 FOR UPDATE', [first]);
   await client.query('SELECT 1 FROM fighters WHERE id=$1 FOR UPDATE', [second]);
@@ -456,9 +469,12 @@ export async function fightBout(ch: CharacterRecord, opponent: DomainValue, body
 export async function announceMainEvent(ch: CharacterRecord, opponent: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No promoting from a cell.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to promote a card.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (opponent.id === ch.id) throw new GameError('self', "You can't headline your own stable against itself.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family — no family matchups.");
-  if (jailed(opponent) || hospitalized(opponent)) throw new GameError('unavailable', "Their manager can't make a match right now.");
+  if (jailed(opponent) || hospitalized(opponent) || safeHoused(opponent) || witproActive(opponent))
+    throw new GameError('unavailable', "Their manager can't make a match right now.");
   const [first, second] = [String(body?.myFighter || ''), String(body?.theirFighter || '')].sort();
   await client.query('SELECT 1 FROM fighters WHERE id=$1 FOR UPDATE', [first]);
   await client.query('SELECT 1 FROM fighters WHERE id=$1 FOR UPDATE', [second]);
@@ -499,6 +515,9 @@ export async function announceMainEvent(ch: CharacterRecord, opponent: DomainVal
 
 export async function placeBoutBet(ch: CharacterRecord, boutId: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No action from a cell.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to play the book.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const bout = (await client.query("SELECT *, (resolves_at <= now()) AS closed FROM boxing_bouts WHERE id=$1 FOR UPDATE", [boutId])).rows[0];
   if (!bout || bout.status !== 'booked') throw new GameError('no_bout', 'No such open card.');
   if (bout.closed || new Date(bout.resolves_at) <= new Date()) throw new GameError('closed', 'Betting on that card is closed.');
@@ -646,10 +665,14 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
       await ledger(client, { characterId: winnerChar, currency: 'cash', amount: purse, reason: 'boxing:purse:main', counterparty: boutId });
     }
     if (houseCut > 0) {
-      await ledger(client, { currency: 'cash', amount: -houseCut, reason: 'boxing:bet:take', counterparty: boutId });
-      if (champPurse > 0 && champCharId) {
-        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [champCharId, champPurse]);
-        await ledger(client, { characterId: champCharId, currency: 'cash', amount: champPurse, reason: 'boxing:win', counterparty: boutId });
+      const paidChampPurse = (champPurse > 0 && champCharId) ? champPurse : 0;
+      const houseTake = Math.max(0, houseCut - paidChampPurse);
+      if (houseTake > 0) {
+        await ledger(client, { currency: 'cash', amount: -houseTake, reason: 'boxing:bet:take', counterparty: boutId });
+      }
+      if (paidChampPurse > 0) {
+        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [champCharId, paidChampPurse]);
+        await ledger(client, { characterId: champCharId, currency: 'cash', amount: paidChampPurse, reason: 'boxing:win', counterparty: boutId });
       }
       if (buybackCut > 0) {
         await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [buybackCut]); // half → the buyback, remainder burns/pays reigning champ

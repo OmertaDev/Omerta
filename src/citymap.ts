@@ -1,7 +1,7 @@
 import type { CharacterRecord, DomainRow, DomainValue, PoolClientLike } from './types.ts';
 // THE MAP — the visible, shared, contested world in one read. Mafia IS territory, and turf was the
 import { DISTRICTS, MEGAPROJECT, CONSTANTS, districtNeighbours, worldNpcOf, liberationCost,
-  territoryTypeOf, territoryTierOf, SOV, M3, seasonPhaseOf, dayOf, flashpointOf, regionShockOf, megaMonumentAt } from './rules.ts';
+  territoryTypeOf, territoryTierOf, SOV, seasonPhaseOf, dayOf, flashpointOf, regionShockOf, megaMonumentAt } from './rules.ts';
 import * as S from './social/gangs.ts';
 import * as World from './world.ts';
 import { activeOrdinance } from './commission.ts';
@@ -96,7 +96,7 @@ export async function cityMap(client: PoolClientLike, ch: CharacterRecord, myGan
     }
     if (d.holder_gang) {
       tile.watch = { hour: d.watch_hour == null ? null : Number(d.watch_hour),
-        windowH: M3.WATCH_WINDOW_H, open: S.onWatch(d) };
+        windowH: S.watchWindowH(), open: S.onWatch(d) };
       tile.state = tile.holder?.mine ? 'mine' : 'held';
       try {
         tile.claimFloor = (await S.turfQuote(client, { respect: 0 }, d, null)).cost;

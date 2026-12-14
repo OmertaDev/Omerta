@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DomainRow, DomainValue, PoolClient
 // WORD ON THE STREET (STREET LIFE, task #318 — founder-directed "more tasks located in each area
 import crypto from 'node:crypto';
 import { GameError, dailyCounterAdvanced, gainRespect } from './game.ts';
-import { CORNER, DISTRICTS, cornerTasksOf, dayOf , jailed, districtName } from './rules.ts';
+import { CORNER, DISTRICTS, cornerTasksOf, dayOf, jailed, hospitalized, safeHoused, witproActive, districtName } from './rules.ts';
 import { accountDailyClaims, takeBoundedAccountDailyClaim } from './accountdaily.ts';
 
 async function countersOf(client: Queryable, chId: DomainValue, day: DomainValue) {
@@ -33,7 +33,7 @@ export async function cornerBoard(ch: CharacterRecord, client: Queryable) {
       const job = here.get(t.slot);
       const accepted = !!job;
       const claimed = !!job?.claimed || claimedKinds.has(t.kind);
-      const actorOpen = !jailed(ch);
+      const actorOpen = !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch);
       const claimOpen = actorOpen && claimedToday < CORNER.MAX_DAY && !claimedKinds.has(t.kind);
       let baseline: DomainRow = {};
       try { baseline = job?.baseline ? JSON.parse(job.baseline) : {}; } catch { baseline = {}; }
@@ -77,6 +77,9 @@ async function advanceChain(client: PoolClientLike, ch: CharacterRecord, day: Do
 
 export async function acceptCorner(ch: CharacterRecord, slot: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No working the corner from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No working the corner from a safehouse — a shield, not a bunker.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const day = dayOf();
   const tasks = cornerTasksOf(ch.loc, day);
   const t = tasks.find((x: DomainValue) => x.slot === Number(slot));
@@ -94,6 +97,9 @@ export async function acceptCorner(ch: CharacterRecord, slot: DomainValue, clien
 
 export async function claimCorner(ch: CharacterRecord, slot: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No collecting from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No collecting the corner from a safehouse — a shield, not a bunker.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const day = dayOf();
   const tasks = cornerTasksOf(ch.loc, day);
   const t = tasks.find((x: DomainValue) => x.slot === Number(slot));

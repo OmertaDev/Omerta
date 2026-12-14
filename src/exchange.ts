@@ -306,6 +306,14 @@ export async function redeemGangStipend(actor: DomainValue, recipient: DomainVal
     { headroomOmr: left, dailyCapOmr: EXCHANGE.DAILY_CAP_OMR });
   }
   const gang = (await client.query('SELECT id, omr_reserve FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+  if (!gang) throw new GameError('no_gang', 'That family no longer exists.');
+  const actorMember = (await client.query(
+    'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2', [gangId, actor.id])).rows[0];
+  if (!actorMember || !['boss', 'underboss'].includes(actorMember.role))
+    throw new GameError('rank', 'Only the boss or underboss can issue a family stipend.');
+  const liveMember = (await client.query(
+    'SELECT 1 FROM gang_members WHERE gang_id=$1 AND character_id=$2', [gangId, recipient.id])).rows[0];
+  if (!liveMember) throw new GameError('not_member', 'Recipient is not in your family.');
   const units = windowUnits(amount);
   const remainingReserve = windowBalanceAfter(gang?.omr_reserve || 0, units);
   if (remainingReserve.startsWith('-'))

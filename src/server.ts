@@ -2077,6 +2077,72 @@ export async function buildServer() {
       return null;
     },
   };
+  const collectWarBondLockHooks = ({ includeBusinesses = false, includeOwnGang = false, includeWelsher = true } = {}) => ({
+    beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+      const me = (await client.query(
+        'SELECT id, welsher_debt, welsher_lender FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+        [accountId],
+      )).rows[0];
+      if (!me) return null;
+      const charIds: string[] = [String(me.id)];
+      if (includeWelsher && Number(me.welsher_debt || 0) > 0) {
+        const wdRows = (await client.query(
+          "SELECT DISTINCT lender_id FROM welsher_debts WHERE borrower_id=$1 AND amount > 0 AND lender_id <> 'HOUSE'",
+          [me.id],
+        )).rows;
+        for (const r of wdRows) if (r.lender_id) charIds.push(String(r.lender_id));
+        if (me.welsher_lender && me.welsher_lender !== 'HOUSE') charIds.push(String(me.welsher_lender));
+      }
+      const gangIds = new Set<string>();
+      if (includeOwnGang) {
+        const ownGang = (await client.query(
+          'SELECT gang_id FROM gang_members WHERE character_id=$1 LIMIT 1',
+          [me.id],
+        )).rows[0]?.gang_id;
+        if (ownGang) gangIds.add(String(ownGang));
+      }
+      if (includeBusinesses) {
+        const bizRows = (await client.query(
+          'SELECT DISTINCT district FROM businesses WHERE character_id=$1',
+          [me.id],
+        )).rows;
+        const dists = bizRows.map((r: { district?: string | null }) => String(r.district || 'docks'));
+        if (dists.length) {
+          const dRows = (await client.query(
+            'SELECT DISTINCT holder_gang FROM districts WHERE id = ANY($1::text[]) AND holder_gang IS NOT NULL',
+            [dists],
+          )).rows;
+          for (const d of dRows) if (d.holder_gang) gangIds.add(String(d.holder_gang));
+        }
+      }
+      if (gangIds.size) {
+        const bonds = (await client.query(
+          "SELECT holder_character, holder_account FROM gang_war_bonds WHERE gang_id = ANY($1::text[]) AND status='active'",
+          [[...gangIds]],
+        )).rows;
+        for (const b of bonds) {
+          if (b.holder_character) {
+            charIds.push(String(b.holder_character));
+          } else if (b.holder_account) {
+            const row = (await client.query(
+              'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+              [b.holder_account],
+            )).rows[0];
+            if (row?.id) charIds.push(String(row.id));
+          }
+        }
+      }
+      const uniqueIds = [...new Set(charIds.filter(Boolean))].sort();
+      if (uniqueIds.length <= 1) return null;
+      for (const cid of uniqueIds) {
+        await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      }
+      return null;
+    },
+  });
+  const businessCollectLockHooks = collectWarBondLockHooks({ includeBusinesses: true, includeWelsher: true });
+  const syndicateRoundsLockHooks = collectWarBondLockHooks({ includeBusinesses: true, includeOwnGang: true, includeWelsher: true });
+  const territoryBondLockHooks = collectWarBondLockHooks({ includeOwnGang: true, includeWelsher: false });
   app.post('/v1/bank/:dir', { preHandler: auth, schema: { body: amountBodySchema } }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.bank(ch, req.params.dir, req.body?.amount, client, h),
       req.params.dir === 'deposit' ? welsherDebtsLockHooks : null));
@@ -2531,13 +2597,13 @@ export async function buildServer() {
   app.post('/v1/business/:kind/buy', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.buyBusiness(ch, req.params.kind, client, h)));
   app.post('/v1/business/collect', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.collectBusiness(ch, client, h), welsherDebtsLockHooks));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.collectBusiness(ch, client, h), businessCollectLockHooks));
   app.post('/v1/business/sweep', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.sweepSafeBusinesses(ch, client, h, {}), welsherDebtsLockHooks));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.sweepSafeBusinesses(ch, client, h, {}), businessCollectLockHooks));
   app.post('/v1/business/upkeep', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.payBusinessUpkeep(ch, client, h)));
   app.post('/v1/business/:id/upgrade', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.upgradeBusiness(ch, req.params.id, client, h), welsherDebtsLockHooks));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.upgradeBusiness(ch, req.params.id, client, h), businessCollectLockHooks));
   app.delete('/v1/business/:id', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.shutterBusiness(ch, req.params.id, client, h)));
   app.post('/v1/business/:id/launder', { preHandler: auth }, async (req: DomainValue) =>
@@ -2569,7 +2635,7 @@ export async function buildServer() {
   app.post('/v1/business/:id/repair', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.repairTorchedBusiness(ch, req.params.id, client, h)));
   app.post('/v1/business/:id/stock', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.stockBusiness(ch, req.params.id, { goodId: req.body?.goodId, drugId: req.body?.drugId }, client, h), welsherDebtsLockHooks));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.stockBusiness(ch, req.params.id, { goodId: req.body?.goodId, drugId: req.body?.drugId }, client, h), businessCollectLockHooks));
   app.post('/v1/business/:id/stock-ally', { preHandler: auth }, async (req: DomainValue) => {
     const owner = (await pool.query('SELECT character_id FROM businesses WHERE id=$1', [req.params.id])).rows[0];
     if (!owner) throw new G.GameError('bad_business', 'No such front.');
@@ -2878,7 +2944,7 @@ export async function buildServer() {
   app.get('/v1/syndicate/rounds', { preHandler: auth }, async (req: DomainValue) =>
     Syndicate.syndicateRoundsQuote(pool, req.user.sub));
   app.post('/v1/syndicate/rounds', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.runSyndicateRounds(ch, client, h, req.body || {}), welsherDebtsLockHooks));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.runSyndicateRounds(ch, client, h, req.body || {}), syndicateRoundsLockHooks));
   app.get('/v1/streets/manhunt', { preHandler: auth }, async (req: DomainValue) =>
     Syndicate.manhuntBoard(pool, req.user.sub));
   app.post('/v1/streets/manhunt/evade', { preHandler: auth }, async (req: DomainValue) =>
@@ -3816,9 +3882,15 @@ export async function buildServer() {
         const ids = [...new Set([meRow?.id, empRow?.id].filter(Boolean))].sort();
         for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
       },
-    } : (actionId === 'bank:deposit' || actionId === 'business:collect' || actionId.startsWith('business:upgrade:') || actionId === 'syndicate:rounds')
+    } : actionId === 'bank:deposit'
       ? welsherDebtsLockHooks
-      : null);
+      : (actionId === 'business:collect' || actionId.startsWith('business:upgrade:'))
+        ? businessCollectLockHooks
+        : actionId === 'syndicate:rounds'
+          ? syndicateRoundsLockHooks
+          : actionId === 'territory:collect'
+            ? territoryBondLockHooks
+            : null);
 
     let result: DomainValue;
     try {
@@ -4025,8 +4097,50 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.proposePeace(ch, req.params.targetId, client, h, { tributeCash: req.body?.tributeCash })));
   app.post('/v1/feud/:targetId/peace/accept', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.acceptPeace(ch, req.params.targetId, client, h)));
+  const combatKillLockHooks = (targetId: string) => {
+    let hookRan = false;
+    let prelockedExtra = new Set<string>();
+    return {
+      beforeCharacterLock: async (client: PoolClientLike, _myId: string, lockedTargetId: string) => {
+        hookRan = true;
+        const tid = String(lockedTargetId || targetId);
+        const vic = (await client.query(
+          'SELECT guarded_by FROM characters WHERE id=$1 AND alive LIMIT 1',
+          [tid],
+        )).rows[0];
+        const bidders = (await client.query(
+          "SELECT DISTINCT bidder FROM market_listings WHERE seller_character=$1 AND status='live' AND bidder IS NOT NULL",
+          [tid],
+        )).rows;
+        const extraCharIds = [...new Set([
+          vic?.guarded_by,
+          ...bidders.map((r: { bidder?: string | null }) => r.bidder),
+        ].filter(Boolean).map(String))];
+        prelockedExtra = new Set(extraCharIds);
+        return { extraCharIds };
+      },
+      assertLocked: async (client: PoolClientLike, ch: CharacterRecord, victim: CharacterRecord) => {
+        if (!hookRan) return;
+        const lockedIds = new Set<string>([String(ch.id), String(victim.id), ...prelockedExtra]);
+        if (victim.guarded_by && victim.guarded_until && new Date(victim.guarded_until).getTime() > Date.now() && !lockedIds.has(String(victim.guarded_by))) {
+          throw new G.GameError('again', 'The street shifted — try again.');
+        }
+        const liveBidders = (await client.query(
+          "SELECT DISTINCT bidder FROM market_listings WHERE seller_character=$1 AND status='live' AND bidder IS NOT NULL",
+          [victim.id],
+        )).rows;
+        if (liveBidders.some((r: { bidder?: string | null }) => r.bidder && !lockedIds.has(String(r.bidder)))) {
+          throw new G.GameError('again', 'The street shifted — try again.');
+        }
+      },
+    };
+  };
   app.post('/v1/streets/:targetId/npchit', { preHandler: auth }, async (req: DomainValue) => {
-    const r = await G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.npcHit(ch, victim, client, h, req.body?.tier), { meet: false, requireKnown: true });
+    const lock = combatKillLockHooks(req.params.targetId);
+    const r = await G.withTwoCharacters(pool, req.user.sub, req.params.targetId, async (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      await lock.assertLocked(client, ch, victim);
+      return S.npcHit(ch, victim, client, h, req.body?.tier);
+    }, { meet: false, requireKnown: true, beforeCharacterLock: lock.beforeCharacterLock });
     await closeSocketsOnKill(r, req.params.targetId);
     return r;
   });
@@ -4082,7 +4196,11 @@ export async function buildServer() {
   app.delete('/v1/streets/search', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.callOffSearch(ch, client, h)));
   app.post('/v1/streets/:targetId/fire', { preHandler: auth }, async (req: DomainValue) => {
-    const r = await G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.fire(ch, victim, client, h, req.body?.rounds), { requireKnown: true });
+    const lock = combatKillLockHooks(req.params.targetId);
+    const r = await G.withTwoCharacters(pool, req.user.sub, req.params.targetId, async (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      await lock.assertLocked(client, ch, victim);
+      return S.fire(ch, victim, client, h, req.body?.rounds);
+    }, { requireKnown: true, beforeCharacterLock: lock.beforeCharacterLock });
     await closeSocketsOnKill(r, req.params.targetId); // a kill left the victim's account gangless — cut its stale gang: feed
     return r;
   });
@@ -4884,7 +5002,31 @@ export async function buildServer() {
   app.get('/v1/npcfamily', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => NpcWar.warBoard(client, ch)));
   app.post('/v1/npcfamily/:gangId/raid', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => NpcWar.raidFamily(ch, req.params.gangId, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => NpcWar.raidFamily(ch, req.params.gangId, client, h), {
+      beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+        if (!meRow) return null;
+        const myGang = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1 LIMIT 1', [meRow.id])).rows[0]?.gang_id || null;
+        if (!myGang) return null;
+        const warRow = (await client.query(
+          'SELECT declared_by FROM npc_wars WHERE attacker_gang=$1 AND npc_gang=$2 AND NOT resolved AND ends_at > now() LIMIT 1',
+          [myGang, req.params.gangId],
+        )).rows[0];
+        if (!warRow?.declared_by || String(warRow.declared_by) === String(meRow.id)) return null;
+        const decRow = (await client.query('SELECT account_id FROM characters WHERE id=$1', [warRow.declared_by])).rows[0];
+        if (!decRow?.account_id || String(decRow.account_id) === String(accountId)) return null;
+        const liveDec = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [decRow.account_id])).rows[0];
+        const charIds = [...new Set([meRow.id, warRow.declared_by, liveDec?.id].filter(Boolean).map(String))].sort();
+        for (const cid of charIds) {
+          await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        }
+        const acctIds = [String(accountId), String(decRow.account_id)].sort();
+        for (const aid of acctIds) {
+          await client.query('SELECT 1 FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
+        }
+        return null;
+      },
+    }));
   app.post('/v1/npcfamily/collect', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => NpcWar.collectFamilyTribute(ch, client, h)));
   app.post('/v1/npcfamily/:gangId/war', { preHandler: auth }, async (req: DomainValue) =>
@@ -4901,8 +5043,9 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => World.dismissGun(ch, req.params.id, client, h)));
   app.post('/v1/world/raids/:id/leave', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => World.leaveRaid(ch, req.params.id, client, h)));
-  app.post('/v1/world/raids/:id/go', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => World.executeRaid(ch, req.params.id, client, h), {
+  app.post('/v1/world/raids/:id/go', { preHandler: auth }, async (req: DomainValue) => {
+    let prelockedMemberIds: string[] = [];
+    return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => World.executeRaid(ch, req.params.id, client, h, prelockedMemberIds), {
       beforeCharacterLock: async (client: PoolClientLike) => {
         const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
         const memberRows = (await client.query(
@@ -4910,6 +5053,7 @@ export async function buildServer() {
           [req.params.id],
         )).rows;
         const ids = [...new Set([meRow?.id, ...memberRows.map((r: DomainValue) => r.character_id)].filter(Boolean).map(String))].sort();
+        prelockedMemberIds = ids;
         const acctIds: string[] = [String(req.user.sub)];
         for (const cid of ids) {
           const row = (await client.query('SELECT account_id FROM characters WHERE id=$1 FOR UPDATE', [cid])).rows[0];
@@ -4919,7 +5063,8 @@ export async function buildServer() {
           await client.query('SELECT 1 FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
         }
       },
-    }));
+    });
+  });
   app.post('/v1/world/collect', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => World.collectFrontier(ch, client, h)));
   app.post('/v1/world/:npcId/invade', { preHandler: auth }, async (req: DomainValue) =>

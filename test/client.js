@@ -7803,10 +7803,13 @@ const ACTFNS = new Map();   // route path → the handler names its registration
   // ── PINKS: the loudest ownership transfer in the game named the iron by its raw catalog key ────
   const B = await mkV('Rival ');
   await app.pool.query("UPDATE characters SET cash=9000000, respect=900000, energy=500, health=100, loc='neon' WHERE id=$1", [B.id]);
+  const carA2 = (await app.pool.query(
+    "INSERT INTO cars (id, character_id, model_id, trim_id, dmg) VALUES ($1,$2,'meridian','base',0) RETURNING id",
+    [crypto.randomUUID(), A.id])).rows[0].id;
   const carB = (await app.pool.query(
     "INSERT INTO cars (id, character_id, model_id, trim_id, dmg, pink_slip) VALUES ($1,$2,'tsarina','base',0,true) RETURNING id",
     [crypto.randomUUID(), B.id])).rows[0].id;
-  const pk = await driveV(`/v1/races/pinks/${B.id}`, A.t, { myCar: carA, theirCar: carB }, 'the pinks race');
+  const pk = await driveV(`/v1/races/pinks/${B.id}`, A.t, { myCar: carA2, theirCar: carB }, 'the pinks race');
   const slip = pk.r.body.win ? pk.r.body.wonCar : pk.r.body.lostCar;
   assert.ok(slip && slip.name, 'WAVE 73: the pinks reply must SEND the car\'s display name');
   assert.notEqual(slip.name, slip.model, 'WAVE 73 precondition: this car\'s name must genuinely differ from its catalog key');

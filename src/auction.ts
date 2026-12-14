@@ -113,8 +113,8 @@ export async function bidAuction(
 
 export async function refundOpenAuctionBidsAtDeath(client: PoolClientLike, accountId: DomainValue, acct: DomainValue) {
   const liveAucs = (await client.query(
-    "SELECT lot_id, current_bid FROM auctions WHERE status='live' AND bidder=$1 AND current_bid > 0 ORDER BY lot_id FOR UPDATE",
-    [accountId],
+    "SELECT lot_id, current_bid FROM auctions WHERE status='live' AND week >= $2 AND bidder=$1 AND current_bid > 0 ORDER BY lot_id FOR UPDATE",
+    [accountId, weekOf()],
   )).rows;
   let refunded = 0;
   for (const a of liveAucs) {

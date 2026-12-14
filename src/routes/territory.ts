@@ -16,12 +16,49 @@ function parsePolicyBps(raw: DomainValue, field: string): number | undefined {
 }
 
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
+    const warBondLockHooks = {
+      beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        const me = (await client.query(
+          'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+          [accountId],
+        )).rows[0];
+        if (!me) return null;
+        const gangId = (await client.query(
+          'SELECT gang_id FROM gang_members WHERE character_id=$1 LIMIT 1',
+          [me.id],
+        )).rows[0]?.gang_id || null;
+        if (!gangId) return null;
+        const bonds = (await client.query(
+          'SELECT holder_character, holder_account FROM gang_war_bonds WHERE gang_id=$1 AND status=$2',
+          [gangId, 'active'],
+        )).rows;
+        if (!bonds.length) return null;
+        const holderIds: string[] = [];
+        for (const b of bonds) {
+          if (b.holder_character) {
+            holderIds.push(String(b.holder_character));
+          } else if (b.holder_account) {
+            const row = (await client.query(
+              'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+              [b.holder_account],
+            )).rows[0];
+            if (row?.id) holderIds.push(String(row.id));
+          }
+        }
+        if (!holderIds.length) return null;
+        const ids = [...new Set([String(me.id), ...holderIds])].sort();
+        for (const cid of ids) {
+          await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        }
+        return null;
+      },
+    };
     app.post('/v1/territory/:districtId/establish', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Territory.establishRacket(ch, req.params.districtId, req.body?.kind, client, h)));
     app.post('/v1/territory/:districtId/upgrade', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Territory.upgradeRacket(ch, req.params.districtId, client, h)));
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Territory.upgradeRacket(ch, req.params.districtId, client, h), warBondLockHooks));
     app.post('/v1/territory/collect', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Territory.collectTerritory(ch, client, h)));
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Territory.collectTerritory(ch, client, h), warBondLockHooks));
     app.post('/v1/territory/upkeep', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Territory.payTerritoryUpkeep(ch, client, h)));
     app.post('/v1/territory/:districtId/fortify', { preHandler: auth }, async (req: DomainValue) =>
