@@ -436,7 +436,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   } : null;
   const medianLvl = seasonDayOf() >= CATCHUP.MIN_SEASON_DAY ? await cityMedianLevel(client) : 1;
   const catchupMult = catchupMultOf(levelOf(Number(ch.respect || 0)), medianLvl, seasonDayOf());
-  return {
+  const ownedResult = {
     catchupMult,
     hotLootEquipped,
     hotLootUnequipped,
@@ -492,6 +492,8 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     missionsDone: new Set(mdone.rows.map((r: DomainValue) => r.mission_id)),
     tactical,
   };
+  kitchenSnapshots.set(ownedResult, kitchenSnapshotOf(ownedResult.stash, ownedResult.makings));
+  return ownedResult;
 }
 
 function decayedGrudges(count: DomainValue, since: DomainValue) {
@@ -882,9 +884,6 @@ export function accrueInMemory(ch: DomainValue, acct: AccountPersistentRecord, o
     foundationTier: owned.gang?.foundation || 0 }); // THE FOUNDATION step two: the family charity speeds the exposure bleed
 }
 
-const accrualMark = (ch: DomainValue, acct: AccountPersistentRecord) =>
-  `${+new Date(ch.last_accrued_at)}|${Number(ch.bank_intransit || 0)}|${Number(acct?.unbonding || 0)}`;
-
 export async function accrueAndLedger(client: PoolClientLike, ch: DomainValue, acct: AccountPersistentRecord, owned: OwnedState) {
   const economyBefore = captureAccrualEconomy(ch, owned);
   accrueInMemory(ch, acct, owned);
@@ -916,7 +915,30 @@ export async function accrueAndLedger(client: PoolClientLike, ch: DomainValue, a
   }
 }
 
+const kitchenSnapshotOf = (stash: DomainValue[], makings: DomainRow) => {
+  const sPart = (stash || [])
+    .filter((s: DomainValue) => Number(s.qty) > 0)
+    .map((s: DomainValue) => `${s.drug_id}:${Number(s.qty)}:${Number(s.quality)}`)
+    .sort()
+    .join(',');
+  const mPart = Object.entries(makings || {})
+    .filter(([, qty]: DomainValue) => Number(qty) > 0)
+    .map(([id, qty]: DomainValue) => `${id}:${Number(qty)}`)
+    .sort()
+    .join(',');
+  return `${sPart}|${mPart}`;
+};
+const kitchenSnapshots = new WeakMap<object, string>();
+const accountSnapshots = new WeakMap<object, string>();
+
+const accountSnapshotOf = (a: DomainValue) => {
+  if (!a) return '';
+  return JSON.stringify(valuesOf(ACCOUNT_PERSIST_COLUMNS, a).map((v: DomainValue) => (v instanceof Date ? v.toISOString() : v)));
+};
+
 export async function persistKitchen(client: PoolClientLike, ch: DomainValue, owned: OwnedState) {
+  const nextSnap = kitchenSnapshotOf(owned.stash, owned.makings);
+  if (owned && typeof owned === 'object' && kitchenSnapshots.get(owned) === nextSnap) return;
   await client.query('DELETE FROM stash WHERE character_id=$1', [ch.id]);
   const stashRows = owned.stash.filter((s: DomainValue) => Number(s.qty) > 0);
   if (stashRows.length) {
@@ -931,6 +953,7 @@ export async function persistKitchen(client: PoolClientLike, ch: DomainValue, ow
     for (const [drugId, qty] of mkRows) { const b = params.length; params.push(drugId, qty); vals.push(`($1,$${b + 1},$${b + 2})`); }
     await client.query(`INSERT INTO makings (character_id, drug_id, qty) VALUES ${vals.join(',')}`, params);
   }
+  if (owned && typeof owned === 'object') kitchenSnapshots.set(owned, nextSnap);
 }
 
 export async function track(client: Queryable, accountId: DomainValue, event: DomainValue, props: DomainValue = {}) {
@@ -1081,12 +1104,19 @@ export function gainRespect(h: ActionContext, ch: CharacterRecord, rep: DomainVa
 
 async function settleIfDue(pool: DbPool, accountId: DomainValue) {
   const probe = await pool.query(
-    `SELECT c.last_accrued_at, c.bank_intransit, c.bank_intransit_at, a.unbonding, a.unbond_at
+    `SELECT c.last_accrued_at, c.heat, c.heat_exposure, c.indicted_at,
+            c.bank_intransit, c.bank_intransit_at, a.unbonding, a.unbond_at,
+            EXISTS (SELECT 1 FROM stash s WHERE s.character_id = c.id AND s.qty > 0) AS has_stash
        FROM characters c LEFT JOIN account_persistent a ON a.account_id = c.account_id
       WHERE c.account_id = $1 AND c.alive`, [accountId]);
   if (!probe.rows.length) return false; // no street — the action's own no_character refusal speaks
   const p = probe.rows[0], now = Date.now();
-  const due = (now - +new Date(p.last_accrued_at)) >= 1000
+  const elapsedDue = (now - +new Date(p.last_accrued_at)) >= 1000;
+  const raidOrIndictEligible = elapsedDue && (
+    (Boolean(p.has_stash) && Number(p.heat || 0) > 60)
+    || (!p.indicted_at && Number(p.heat || 0) > LAW.WATCH)
+  );
+  const due = raidOrIndictEligible
     || (Number(p.bank_intransit) > 0 && p.bank_intransit_at && now - +new Date(p.bank_intransit_at) >= CONSTANTS.BANK_CLEAR_MS)
     || (Number(p.unbonding) > 0 && p.unbond_at && now >= +new Date(p.unbond_at));
   if (!due) return false;
@@ -1098,6 +1128,7 @@ async function settleIfDue(pool: DbPool, accountId: DomainValue) {
     if (!r.rows.length) { await client.query('ROLLBACK'); return false; }
     const ch = r.rows[0];
     const acct = (await client.query('SELECT * FROM account_persistent WHERE account_id = $1 FOR UPDATE', [accountId])).rows[0];
+    if (acct && typeof acct === 'object') accountSnapshots.set(acct, accountSnapshotOf(acct));
     const owned = await loadOwned(client, ch);
     await accrueAndLedger(client, ch, acct, owned); // the real roll — this is the one place a read never reaches
     if (ch.alive !== false) {
@@ -1181,6 +1212,7 @@ export async function withCharacter(pool: DbPool, accountId: DomainValue, fn: Do
         ch.sleep_until = null;
       }
       acct = (await client.query('SELECT * FROM account_persistent WHERE account_id = $1 FOR UPDATE', [accountId])).rows[0];
+      if (acct && typeof acct === 'object') accountSnapshots.set(acct, accountSnapshotOf(acct));
       if (lockHooks?.afterAccountLock) {
         await lockHooks.afterAccountLock(client, accountId, ch, prelockState);
       }
@@ -1282,9 +1314,26 @@ export async function withCharacterRead(pool: DbPool, accountId: DomainValue, fn
     }
     const owned = await loadOwned(runner, ch);
 
-    const before = accrualMark(ch, acct);
+    const dtBeforeReadMs = Math.max(0, Date.now() - new Date(ch.last_accrued_at).getTime());
+    const bankIntransitBefore = Number(ch.bank_intransit || 0);
+    const unbondingBefore = Number(acct?.unbonding || 0);
+    const indictedBefore = Boolean(ch.indicted_at);
+    const stashBefore = owned.stash.reduce((sum: number, s: DomainValue) => sum + Number(s.qty || 0), 0);
     accrueInMemory(ch, acct, owned, { preview: true }); // never rolls the Bureau raid — a read rolls nothing
-    if (accrualMark(ch, acct) !== before) return null; // caller re-runs under the lock (see below)
+    // Wave 35 (#41): serve pure time-tick regen/decay previews directly from memory during normal
+    // 3s agent / 30s browser polling without falling back to a write transaction, while still
+    // checkpointing on any material economic/legal transition (including sub-cent bank interest
+    // for §10.4 zero-drift ledgering) or after >= 15 min idle (well below the 12h OFFLINE_CAP_MS cap).
+    const READ_CHECKPOINT_MS = 15 * 60 * 1000;
+    const needsPersist = dtBeforeReadMs >= READ_CHECKPOINT_MS
+      || (bankIntransitBefore > 0 && Number(ch.bank_intransit || 0) === 0)
+      || (unbondingBefore > 0 && Number(acct?.unbonding || 0) === 0)
+      || Number(ch._accruedIncome || 0) > 0
+      || Number(ch._bankInterest || 0) > 0
+      || Number(ch._crewSale?.units || 0) > 0
+      || (!indictedBefore && Boolean(ch.indicted_at || ch._indicted))
+      || (stashBefore > 0 && Math.min(100, Number(ch.heat || 0)) > 60);
+    if (needsPersist) return null; // caller re-runs under the lock to ledger/roll cleanly
 
     const h = { ledger, rngLog, notify, track, bumpDaily, acct, owned, accountId, readOnly: true };
     const result = await fn(ch, readOnlyClient(runner), h);
@@ -1361,8 +1410,11 @@ const ACCOUNT_SET = accountSetClauseOf(ACCOUNT_PERSIST_COLUMNS);
 const CHARACTER_SET = setClauseOf(CHARACTER_PERSIST_COLUMNS);
 
 export async function persistAccount(client: PoolClientLike, accountId: DomainValue, a: DomainValue) {
+  const nextSnap = accountSnapshotOf(a);
+  if (a && typeof a === 'object' && accountSnapshots.get(a) === nextSnap) return;
   await client.query(`UPDATE account_persistent SET ${ACCOUNT_SET} WHERE account_id=$1`,
     [accountId, ...valuesOf(ACCOUNT_PERSIST_COLUMNS, a)]);
+  if (a && typeof a === 'object') accountSnapshots.set(a, nextSnap);
 }
 
 export async function persistAccountFields(client: PoolClientLike, accountId: DomainValue, a: DomainValue, fields: DomainValue) {

@@ -2,8 +2,9 @@ import type { DbPool, DomainRow, DomainValue } from '../types.ts';
 // Compact player & world command projection + UI workspace state routes.
 import * as G from '../game.ts';
 import { isDbDown } from '../dbhealth.ts';
+import { reportUnhandledError } from '../observability.ts';
 
-function safeError(error: DomainValue, _req: DomainValue, reply: DomainValue) {
+function safeError(error: DomainValue, req: DomainValue, reply: DomainValue) {
   reply.header('cache-control', 'no-store');
   if (error?.statusCode === 401) return reply.code(401).send({ error: 'unauthorized', message: 'A valid bearer token is required.' });
   if (isDbDown(error)) return reply.code(503).send({ error: 'db_down', message: 'The database is temporarily unavailable.' });
@@ -22,6 +23,14 @@ function safeError(error: DomainValue, _req: DomainValue, reply: DomainValue) {
       message: error?.message || 'Invalid request.',
     });
   }
+  void reportUnhandledError(error, {
+    service: 'omerta-api',
+    surface: 'commands',
+    method: req?.method,
+    url: req?.url,
+    reqId: req?.reqId,
+    statusCode: 500,
+  });
   return reply.code(500).send({ error: 'internal', message: 'The view could not be loaded.' });
 }
 

@@ -55,7 +55,77 @@ const rankTitle = (s: DomainValue) => s >= 480 ? 'Capo di Tutti Capi' : s >= 360
   s >= 120 ? 'Rising Name' : s >= 40 ? 'Known on the Street' : 'Nobody Yet';
 
 export const standingCacheMs = () => Number(process.env.STANDING_CACHE_MS ?? 30000);
-const scoredPopulation = memo(async (pool: DbPool) => scoreAll(await population(pool)), standingCacheMs);
+export const leaderboardCacheMs = () => {
+  if (process.env.LEADERBOARD_CACHE_MS !== undefined) return Math.max(0, Number(process.env.LEADERBOARD_CACHE_MS) || 0);
+  if (process.env.STANDING_CACHE_MS !== undefined) return Math.max(0, Number(process.env.STANDING_CACHE_MS) || 0);
+  return (process.env.NODE_ENV === 'production' || Boolean(process.env.DATABASE_URL)) ? 30000 : 0;
+};
+
+// Wave 35 (#46): Compute pillar scores and standings inside PostgreSQL using window functions
+// instead of transferring raw 20+ column rows into Node heap and sorting in JavaScript.
+const PILLAR_RAW_SQL = STANDING_PILLARS.map((p) => {
+  const sumExpr = p.cols.map((c) => `GREATEST(0::double precision, COALESCE(a.${c}, 0)::double precision)`).join(' + ');
+  return `(${sumExpr}) AS raw_${p.key}`;
+}).join(',\n         ');
+
+const PILLAR_MAX_SQL = STANDING_PILLARS.map((p) => {
+  const maxSumExpr = p.cols.map((c) => `MAX(GREATEST(0::double precision, COALESCE(a.${c}, 0)::double precision)) OVER ()`).join(' + ');
+  return `(${maxSumExpr}) AS max_${p.key}`;
+}).join(',\n         ');
+
+const PILLAR_SCORE_SQL = STANDING_PILLARS.map((p) => (
+  `CASE WHEN max_${p.key} <= 0 OR raw_${p.key} <= 0 THEN 0 `
+  + `ELSE ROUND((100.0 * LN(1.0 + raw_${p.key}) / LN(1.0 + max_${p.key}))::numeric)::int END AS s_${p.key}`
+)).join(',\n         ');
+
+const TOTAL_STANDING_SQL = STANDING_PILLARS.map((p) => `s_${p.key}`).join(' + ');
+
+const SCORED_POPULATION_SQL = `
+WITH base AS (
+  SELECT a.account_id,
+         c.name,
+         c.respect,
+         ${PILLAR_RAW_SQL},
+         ${PILLAR_MAX_SQL}
+    FROM account_persistent a
+    JOIN characters c ON c.account_id = a.account_id AND c.alive
+    JOIN accounts ac ON ac.id = a.account_id
+   WHERE NOT a.agent_flag AND NOT a.npc_flag AND ac.status <> 'banned'
+),
+scored AS (
+  SELECT account_id,
+         name,
+         respect,
+         ${PILLAR_SCORE_SQL}
+    FROM base
+)
+SELECT account_id,
+       name,
+       respect,
+       ${STANDING_PILLARS.map((p) => `s_${p.key}`).join(', ')},
+       (${TOTAL_STANDING_SQL})::int AS standing,
+       ROW_NUMBER() OVER (ORDER BY (${TOTAL_STANDING_SQL}) DESC, respect DESC, account_id ASC)::int AS rank
+  FROM scored
+ ORDER BY standing DESC, respect DESC, account_id ASC
+`;
+
+async function queryScoredPopulation(pool: DbPool) {
+  const rows = (await pool.query(SCORED_POPULATION_SQL)).rows;
+  return rows.map((r: DomainValue) => {
+    const pillars: DomainRow = {};
+    for (const p of STANDING_PILLARS) pillars[p.key] = Number(r[`s_${p.key}`] || 0);
+    return {
+      accountId: r.account_id,
+      name: r.name,
+      level: levelOf(Number(r.respect)),
+      standing: Number(r.standing || 0),
+      rank: Number(r.rank || 0),
+      pillars,
+    };
+  });
+}
+
+const scoredPopulation = memo(async (pool: DbPool) => queryScoredPopulation(pool), standingCacheMs);
 
 export async function cityStanding(pool: DbPool, limit = 25) {
   const scored = await scoredPopulation(pool);

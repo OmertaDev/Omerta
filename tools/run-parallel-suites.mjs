@@ -85,6 +85,18 @@ function expandScript(scripts, scriptName, visiting = new Set()) {
   return out;
 }
 
+function expandManifestEntries(entries, scripts) {
+  const out = [];
+  for (const raw of entries) {
+    const cmd = String(raw || '').trim();
+    if (!cmd) continue;
+    const nested = /^npm\s+run\s+([A-Za-z0-9:_-]+)$/.exec(cmd);
+    if (nested) out.push(...expandScript(scripts, nested[1]));
+    else out.push(cmd);
+  }
+  return out;
+}
+
 function uniqueCommands(commands, exclude = new Set()) {
   const seen = new Set(exclude);
   const out = [];
@@ -224,9 +236,19 @@ async function main() {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const scripts = pkg.scripts || {};
 
-  const pretestList = uniqueCommands(expandScript(scripts, 'pretest'));
+  const suitesManifestPath = path.join(ROOT, 'test', 'suites.json');
+  const suitesManifest = fs.existsSync(suitesManifestPath)
+    ? JSON.parse(fs.readFileSync(suitesManifestPath, 'utf8'))
+    : null;
+  const pretestList = uniqueCommands(
+    suitesManifest?.pretest
+      ? expandManifestEntries(suitesManifest.pretest, scripts)
+      : expandScript(scripts, 'pretest'),
+  );
   const testList = uniqueCommands(
-    expandScript(scripts, 'test'),
+    suitesManifest?.test
+      ? expandManifestEntries(suitesManifest.test, scripts)
+      : expandScript(scripts, 'test'),
     standalone ? new Set() : new Set(pretestList),
   );
 

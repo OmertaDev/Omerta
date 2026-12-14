@@ -144,8 +144,22 @@ import { register as registerSocialHub } from './routes/social-hub.ts';
 import { register as registerDefi } from './routes/defi.ts';
 import { register as registerUx } from './routes/ux.ts';
 import { register as registerHotLoot } from './routes/hotloot.ts';
-import { fastifyLoggerConfig, reportUnhandledError, recordCspViolation } from './observability.ts';
-import { emailAuthStartBodySchema, emailAuthVerifyBodySchema, broadcastSharedBodySchema, screensBodySchema } from './schemas.ts';
+import {
+  fastifyLoggerConfig,
+  reportUnhandledError,
+  recordCspViolation,
+  requestLogContext,
+  formatPrometheusMetrics,
+} from './observability.ts';
+import {
+  emailAuthStartBodySchema,
+  emailAuthVerifyBodySchema,
+  broadcastSharedBodySchema,
+  screensBodySchema,
+  createCharacterBodySchema,
+  amountBodySchema,
+  goodsTradeBodySchema,
+} from './schemas.ts';
 import * as Phone from './phone.ts';
 import * as Mega from './megaproject.ts';
 import { CRIME_MINIGAME_MIN_LEVEL, crimeChallenge, crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.ts';
@@ -258,7 +272,7 @@ export async function buildServer() {
     try { mediaOrigin = new URL(mediaBaseUrl).origin; } catch { mediaOrigin = null; }
   }
   const app = Fastify({ logger: fastifyLoggerConfig(), trustProxy: false,
-    forceCloseConnections: false });
+    forceCloseConnections: false, ajv: { customOptions: { removeAdditional: false } } });
   app.addContentTypeParser('application/csp-report', { parseAs: 'string', bodyLimit: 8192 }, (_req, body, done) => {
     try { done(null, JSON.parse(String(body || '{}'))); } catch { done(null, {}); }
   });
@@ -290,13 +304,14 @@ export async function buildServer() {
         const cspHeader = process.env.CSP_ENFORCE === 'on'
           ? 'Content-Security-Policy'
           : 'Content-Security-Policy-Report-Only';
+        const nonceClause = req.cspNonce ? ` 'nonce-${req.cspNonce}'` : '';
         const imgSrc = mediaOrigin ? `img-src 'self' ${mediaOrigin} data: blob:;` : "img-src 'self' data: blob:;";
         const mediaSrc = mediaOrigin ? `media-src 'self' ${mediaOrigin};` : "media-src 'self';";
         const fontSrc = mediaOrigin ? `font-src 'self' ${mediaOrigin};` : "font-src 'self';";
         const connectOrigin = mediaOrigin ? ` ${mediaOrigin}` : '';
         reply.header(cspHeader,
           "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; "
-          + "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+          + `script-src 'self'${nonceClause} 'unsafe-inline'; style-src 'self'${nonceClause} 'unsafe-inline'; `
           + `${imgSrc} ${mediaSrc} ${fontSrc} connect-src 'self'${connectOrigin} https://api.web3modal.org https://rpc.walletconnect.org https://verify.walletconnect.org https://relay.walletconnect.com https://relay.walletconnect.org wss://relay.walletconnect.com wss://relay.walletconnect.org; `
           + "manifest-src 'self'; worker-src 'self' blob:; report-uri /v1/csp-report");
       }
@@ -308,6 +323,8 @@ export async function buildServer() {
   });
 
   const routeRegistry: DomainValue[] = [];
+  // Wave 35 (#45): O(1) route metadata lookup map replacing linear scans on every mutating request.
+  const routeRegistryMap = new Map<string, DomainValue>();
   app.addHook('onRoute', (r: DomainValue) => {
     const pre = [].concat(r.preHandler || []);
     const names = pre.map((f: DomainValue) => (f && f.name) || '');
@@ -317,9 +334,13 @@ export async function buildServer() {
     const hasAuth = playerAuth || gatewayAuth || isMod;
     const authKind = isMod ? 'modAuth' : gatewayAuth ? 'gatewayAuth' : playerAuth ? 'auth' : null;
     const methods = Array.isArray(r.method) ? r.method : [r.method];
-    for (const m of methods) if (m !== 'HEAD' && m !== 'OPTIONS') routeRegistry.push({
-      method: m, url: r.url, hasAuth, isMod, isRwaReviewer: false, authKind,
-    });
+    for (const m of methods) {
+      if (m !== 'HEAD' && m !== 'OPTIONS') {
+        const entry = { method: m, url: r.url, hasAuth, isMod, isRwaReviewer: false, authKind };
+        routeRegistry.push(entry);
+        routeRegistryMap.set(`${m} ${r.url}`, entry);
+      }
+    }
   });
   app.decorate('routes', routeRegistry);
   const baseUrl = canonicalOrigin(process.env.PUBLIC_URL || SOCIAL_GAME_URL);
@@ -329,8 +350,19 @@ export async function buildServer() {
   const COMPRESSIBLE = /^(?:text\/|application\/(?:json|javascript|manifest\+json|xml)|image\/svg)/;
 
   const analyticsRevision = crypto.createHash('sha256').update(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'site-analytics.js'))).digest('hex').slice(0, 16);
-  const publicPageHtml = (html: DomainValue, path: DomainValue) => enhancePage(html, { baseUrl, path })
-    .replace('</head>', `<script src="/site-analytics.js?v=${analyticsRevision}" defer></script></head>`);
+  // Wave 35 (#47): Rewrite /art/* image & video attributes directly to MEDIA_BASE_URL when configured,
+  // eliminating Node 302 redirects on public pages while keeping local .woff2/.json untouched.
+  const rewriteMediaUrls = (html: string) => {
+    if (!mediaBaseUrl) return html;
+    return html.replace(
+      /\b(src|poster|srcset)="(\/art\/[^"]+\.(?:webp|png|jpe?g|mp4|m4a)(?:\?[^"]*)?)"/gi,
+      (_m, attr, assetUrl) => `${attr}="${mediaBaseUrl}${assetUrl}"`,
+    );
+  };
+  const publicPageHtml = (html: DomainValue, path: DomainValue) => rewriteMediaUrls(
+    enhancePage(html, { baseUrl, path })
+      .replace('</head>', `<script src="/site-analytics.js?v=${analyticsRevision}" defer></script></head>`),
+  );
   const servePage = (html: DomainValue, extra: DomainValue = {}, path: DomainValue = null) => {
     if (path) html = publicPageHtml(html, path);
     const raw = Buffer.from(html, 'utf8');
@@ -599,7 +631,7 @@ export async function buildServer() {
     try {
       const path = join(strategyArtDir, name), stat = statSync(path);
       if (!stat.isFile()) continue;
-      if (name.endsWith('.mp4')) ART_VIDEOS.set('grand-strategy/' + name, { path, size: stat.size, type: 'video/mp4', cacheControl: 'no-cache' });
+      if (name.endsWith('.mp4')) ART_VIDEOS.set('grand-strategy/' + name, { path, size: stat.size, type: 'video/mp4', cacheControl: 'public, max-age=31536000, immutable' });
       else strategyFiles.set(name, { path, size: stat.size, type: name.endsWith('.webp') ? 'image/webp' : 'application/json; charset=utf-8' });
     } catch { /* The still view remains available while optional atmosphere exports are absent. */ }
   }
@@ -620,22 +652,34 @@ export async function buildServer() {
     const redirected = maybeRedirectMedia(req, reply, req.params.file);
     if (redirected) return redirected;
     const key = 'grand-strategy/' + req.params.file;
-    if (ART_VIDEOS.has(key)) return sendVideo(key, req, reply);
+    if (ART_VIDEOS.has(key)) return sendVideo(key, req, reply, 'public, max-age=31536000, immutable');
     const hit = strategyFiles.get(req.params.file);
     if (!hit) return reply.code(404).send({ error: 'not_found' });
-    return reply.type(hit.type).header('cache-control', 'no-cache').header('content-length', String(hit.size)).send(createReadStream(hit.path));
+    const cc = String(req.params.file).endsWith('.webp') ? 'public, max-age=31536000, immutable' : 'public, max-age=300';
+    return reply.type(hit.type).header('cache-control', cc).header('content-length', String(hit.size)).send(createReadStream(hit.path));
   });
   app.get('/art/grand-strategy/motion/:file', async (req: DomainValue, reply: DomainValue) => {
     const redirected = maybeRedirectMedia(req, reply, req.params.file);
     if (redirected) return redirected;
-    return sendVideo('grand-strategy/motion/' + req.params.file, req, reply);
+    return sendVideo('grand-strategy/motion/' + req.params.file, req, reply, 'public, max-age=31536000, immutable');
   });
   app.get('/art/:file', async (req: DomainValue, reply: DomainValue) => {
     const redirected = maybeRedirectMedia(req, reply, req.params.file);
     if (redirected) return redirected;
-    const hit = ART_FILES.get(req.params.file);
-    if (hit) return sendArtFile(hit, req, reply, 'public, max-age=604800, immutable');
-    if (ART_VIDEOS.has(req.params.file)) return sendVideo(req.params.file, req, reply);
+    const reqFile = String(req.params.file || '');
+    const cacheHdr = req.query?.v ? 'public, max-age=31536000, immutable' : 'public, max-age=604800, immutable';
+    // Wave 35 (#47): Serve matching .webp derivative automatically on Accept: image/webp for heavy PNG/JPG plates.
+    if (/\.(?:png|jpe?g)$/i.test(reqFile) && /\bimage\/webp\b/i.test(String(req.headers.accept || ''))) {
+      const webpKey = reqFile.replace(/\.(?:png|jpe?g)$/i, '.webp');
+      const webpHit = ART_FILES.get(webpKey);
+      if (webpHit) {
+        reply.header('vary', 'Accept');
+        return sendArtFile(webpHit, req, reply, cacheHdr);
+      }
+    }
+    const hit = ART_FILES.get(reqFile);
+    if (hit) return sendArtFile(hit, req, reply, cacheHdr);
+    if (ART_VIDEOS.has(reqFile)) return sendVideo(reqFile, req, reply, cacheHdr);
     return reply.code(404).send({ error: 'not_found' });
   });
   app.get('/art/hype/:file', async (req: DomainValue, reply: DomainValue) => {
@@ -923,17 +967,30 @@ export async function buildServer() {
   const elLoopDelay = monitorEventLoopDelay({ resolution: 20 });
   elLoopDelay.enable();
   const reqRing = new Array(4096); let reqRingI = 0;
+  let totalReqCount = 0; let totalErr4xx = 0; let totalErr5xx = 0;
   const minuteBuckets = new Map<DomainValue, DomainValue>(); // minute-epoch → { n, e4, e5 }
-  const routeLatencies = new Map<string, number[]>();
+  // Wave 35 (#48): Track cumulative count + rolling 64-sample latency ring per mounted route without 128-route silent eviction.
+  const routeMetrics = new Map<string, { count: number; samples: number[] }>();
   app.addHook('onRequest', async (req: DomainValue, reply: DomainValue) => {
     const incomingId = typeof req.headers['x-request-id'] === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(req.headers['x-request-id'])
       ? req.headers['x-request-id'] : uid();
     req.reqId = incomingId;
+    if (process.env.CSP_NONCE === 'on') {
+      req.cspNonce = crypto.randomBytes(16).toString('base64');
+    }
+    requestLogContext.enterWith({
+      reqId: incomingId,
+      method: req.method,
+      url: String(req.url || '').split('?')[0],
+    });
     reply.header('x-request-id', incomingId);
   });
   app.addHook('onResponse', async (req: DomainValue, reply: DomainValue) => {
     const ms = reply.elapsedTime || 0;
     reqRing[reqRingI] = ms; reqRingI = (reqRingI + 1) % reqRing.length;
+    totalReqCount++;
+    if (reply.statusCode >= 500) totalErr5xx++;
+    else if (reply.statusCode >= 400) totalErr4xx++;
     const min = Math.floor(Date.now() / 60_000);
     let b = minuteBuckets.get(min);
     if (!b) { minuteBuckets.set(min, b = { n: 0, e4: 0, e5: 0 }); for (const k of minuteBuckets.keys()) if (k < min - 6) minuteBuckets.delete(k); }
@@ -941,29 +998,33 @@ export async function buildServer() {
     const routePath = req.routeOptions?.url;
     if (routePath && routePath.startsWith('/v1/')) {
       const rKey = `${req.method} ${routePath}`;
-      let arr = routeLatencies.get(rKey);
-      if (!arr) {
-        if (routeLatencies.size >= 128) routeLatencies.delete(routeLatencies.keys().next().value!);
-        routeLatencies.set(rKey, arr = []);
+      let entry = routeMetrics.get(rKey);
+      if (!entry) {
+        entry = { count: 0, samples: [] };
+        routeMetrics.set(rKey, entry);
       }
-      arr.push(ms);
-      if (arr.length > 128) arr.shift();
+      entry.count++;
+      entry.samples.push(ms);
+      if (entry.samples.length > 64) entry.samples.shift();
     }
     if (ms > 1000) console.warn(JSON.stringify({ level: 'warn', event: 'slow_request', reqId: req.reqId, method: req.method, url: req.routeOptions?.url || req.url.split('?')[0], statusCode: reply.statusCode, ms: Math.round(ms) }));
   });
+  const routeStatsSummary = () => [...routeMetrics.entries()]
+    .map(([route, entry]) => {
+      const sorted = [...entry.samples].sort((a, b) => a - b);
+      const p95Ms = sorted.length ? Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]) : 0;
+      return { route, count: entry.count, p95Ms };
+    });
   const loadStats = () => {
     const nowMin = Math.floor(Date.now() / 60_000);
     let n = 0, e4 = 0, e5 = 0;
     for (const [k, b] of minuteBuckets) if (k > nowMin - 5) { n += b.n; e4 += b.e4; e5 += b.e5; }
     const xs = reqRing.filter((v: DomainValue) => v !== undefined).sort((a: DomainValue, b: DomainValue) => a - b);
-    const slowestRoutes = [...routeLatencies.entries()]
-      .filter(([, samples]) => samples.length >= 3)
-      .map(([route, samples]) => {
-        const sorted = [...samples].sort((a, b) => a - b);
-        return { route, p95Ms: Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]) };
-      })
+    const slowestRoutes = routeStatsSummary()
+      .filter((r) => (routeMetrics.get(r.route)?.samples.length || 0) >= 3)
       .sort((a, b) => b.p95Ms - a.p95Ms)
-      .slice(0, 5);
+      .slice(0, 5)
+      .map(({ route, p95Ms }) => ({ route, p95Ms }));
     return { req5m: n, err4xx5m: e4, err5xx5m: e5,
       p95Ms: xs.length ? Math.round(xs[Math.min(xs.length - 1, Math.floor(xs.length * 0.95))]) : 0,
       maxMs: xs.length ? Math.round(xs[xs.length - 1]) : 0,
@@ -1068,17 +1129,33 @@ export async function buildServer() {
     const a = Buffer.from(given), b = Buffer.from(secret);
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   };
-  const modKeyOk = (given: DomainValue, readOnly = false) => {
-    if (timingMatch(process.env.MOD_KEY, given)) return 'write';
-    if (readOnly && timingMatch(process.env.MOD_READ_KEY, given)) return 'read';
+  const parseNamedModKeys = (): Array<{ operator: string; secret: string }> => {
+    const raw = String(process.env.MOD_KEYS || '').trim();
+    if (!raw) return [];
+    const out: Array<{ operator: string; secret: string }> = [];
+    for (const part of raw.split(',')) {
+      const idx = part.indexOf(':');
+      if (idx <= 0) continue;
+      const operator = part.slice(0, idx).trim().slice(0, 64);
+      const secret = part.slice(idx + 1).trim();
+      if (operator && secret) out.push({ operator, secret });
+    }
+    return out;
+  };
+  const modKeyOk = (given: DomainValue, readOnly = false): { role: 'write' | 'read'; operator: string } | false => {
+    for (const entry of parseNamedModKeys()) {
+      if (timingMatch(entry.secret, given)) return { role: 'write', operator: entry.operator };
+    }
+    if (timingMatch(process.env.MOD_KEY, given)) return { role: 'write', operator: 'mod' };
+    if (readOnly && timingMatch(process.env.MOD_READ_KEY, given)) return { role: 'read', operator: 'mod-read' };
     return false;
   };
   const moderatorAuthenticated = Symbol('moderatorAuthenticated');
   const modAuth = async (req: DomainValue, reply: DomainValue) => {
     const isRead = req.method === 'GET' || req.method === 'HEAD';
     if (req[moderatorAuthenticated] === 'write' || (isRead && req[moderatorAuthenticated] === 'read')) return;
-    const role = modKeyOk(req.headers['x-mod-key'], isRead);
-    if (!role) {
+    const match = modKeyOk(req.headers['x-mod-key'], isRead);
+    if (!match) {
       if (rateLimitsEnabled()) {
         const limited = await checkAuthRateLimit({ ip: 'mod:' + req.clientIp });
         if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
@@ -1093,28 +1170,52 @@ export async function buildServer() {
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
     }
-    req[moderatorAuthenticated] = role;
+    req[moderatorAuthenticated] = match.role;
+    req.modOperator = match.operator;
     if (!isRead) {
       const concretePath = String(req.url || req.routeOptions?.url || '').split('?')[0] || (req.routeOptions?.url || '/');
-      pool.query('INSERT INTO mod_actions (id, ip, method, path) VALUES ($1,$2,$3,$4)',
-        [uid(), req.clientIp, req.method, concretePath])
-        .catch((e: DomainValue) => console.error('mod_actions audit write failed (non-fatal)', e?.message));
+      // Wave 35 (#49): Fail-closed attributed mod_actions audit insert before destructive mod mutations.
+      await pool.query('INSERT INTO mod_actions (id, ip, method, path, by_mod) VALUES ($1,$2,$3,$4,$5)',
+        [uid(), req.clientIp, req.method, concretePath, match.operator]);
     }
   };
   app.addHook('onRequest', async (req: DomainValue, reply: DomainValue) => {
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)
-      && routeRegistry.some((route: DomainValue) => route.method === req.method
-        && route.url === req.routeOptions.url && route.authKind === 'modAuth')) await modAuth(req, reply);
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      const route = routeRegistryMap.get(`${req.method} ${req.routeOptions.url}`);
+      if (route?.authKind === 'modAuth') await modAuth(req, reply);
+    }
   });
   registerSiteAnalytics(app, { pool, modAuth, baseUrl });
   app.get('/v1/mod/actions', { preHandler: modAuth }, async (req: DomainValue) => {
     const rawLimit = Number(req.query?.limit);
     const n = Math.min(200, Math.max(1, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 100));
     const [rows, recentBans] = await Promise.all([
-      pool.query('SELECT id, at, ip, method, path FROM mod_actions ORDER BY at DESC LIMIT $1', [n]),
+      pool.query('SELECT id, at, ip, method, path, by_mod FROM mod_actions ORDER BY at DESC LIMIT $1', [n]),
       pool.query('SELECT account_id, kind, reason, by_mod, created_at FROM bans ORDER BY created_at DESC LIMIT $1', [Math.min(50, n)]),
     ]);
     return { actions: rows.rows, recentBans: recentBans.rows };
+  });
+  // Wave 35 (#48): Prometheus text-format metrics endpoint behind modAuth.
+  app.get('/metrics', { preHandler: modAuth }, async (_req: DomainValue, reply: DomainValue) => {
+    const stats = loadStats();
+    const mem = process.memoryUsage();
+    const text = formatPrometheusMetrics({
+      uptimeSeconds: Math.round(process.uptime()),
+      rssBytes: mem.rss,
+      heapUsedBytes: mem.heapUsed,
+      eventLoopLagP95Ms: stats.eventLoopLagP95Ms,
+      pgPool: stats.pgPool,
+      http: {
+        total: totalReqCount,
+        err4xx: totalErr4xx,
+        err5xx: totalErr5xx,
+        p95Ms: stats.p95Ms,
+        maxMs: stats.maxMs,
+      },
+      routes: routeStatsSummary().sort((a, b) => b.count - a.count),
+      cluster: clusterRef ? clusterRef.health() : undefined,
+    });
+    return reply.type('text/plain; version=0.0.4; charset=utf-8').header('cache-control', 'no-store').send(text);
   });
 
   // ── the live intel-feed socket & SSE registries ────────────────────────────────────────────────
@@ -1647,7 +1748,7 @@ export async function buildServer() {
   });
 
   // ── character ──
-  app.post('/v1/character', { preHandler: auth }, async (req: DomainValue) => {
+  app.post('/v1/character', { preHandler: auth, schema: { body: createCharacterBodySchema } }, async (req: DomainValue) => {
     const name = G.cleanText(req.body?.name).trim().slice(0, 24); // strip HTML-injection chars (stored-XSS fix)
     if (name.length < 2) throw new G.GameError('name', 'Pick a name (2–24 chars).');
     if (!/^[\w .,'&-]+$/.test(name)) throw new G.GameError('name', "Letters, numbers and simple punctuation only (no look-alike unicode).");
@@ -1889,7 +1990,7 @@ export async function buildServer() {
       return null;
     },
   };
-  app.post('/v1/bank/:dir', { preHandler: auth }, async (req: DomainValue) =>
+  app.post('/v1/bank/:dir', { preHandler: auth, schema: { body: amountBodySchema } }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.bank(ch, req.params.dir, req.body?.amount, client, h),
       req.params.dir === 'deposit' ? welsherDebtsLockHooks : null));
   app.post('/v1/travel/:district', { preHandler: auth }, async (req: DomainValue) =>
@@ -1924,9 +2025,9 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => E.useItem(ch, req.params.id, client, h)));
 
   // ── M2: trade goods (§7.11) ──
-  app.post('/v1/goods/buy', { preHandler: auth }, async (req: DomainValue) =>
+  app.post('/v1/goods/buy', { preHandler: auth, schema: { body: goodsTradeBodySchema } }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => E.buyGood(ch, req.body?.goodId, req.body?.qty, client, h)));
-  app.post('/v1/goods/sell', { preHandler: auth }, async (req: DomainValue) =>
+  app.post('/v1/goods/sell', { preHandler: auth, schema: { body: goodsTradeBodySchema } }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => E.sellGood(ch, req.body?.goodId, req.body?.qty, client, h)));
 
   // ── M2: rackets & assets (§5.4) ──
@@ -1946,7 +2047,7 @@ export async function buildServer() {
   // ── TOKENOMICS v2 — THE EXCHANGE (the one-way window) + THE FAMILY YIELD ──
   app.get('/v1/window', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Exchange.exchangeBoard(client, h)));
-  app.post('/v1/window/redeem', { preHandler: auth }, async (req: DomainValue) =>
+  app.post('/v1/window/redeem', { preHandler: auth, schema: { body: amountBodySchema } }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Exchange.redeem(ch, req.body?.amount, client, h)));
   app.get('/v1/yield', async () => Exchange.yieldBoard(pool));           // public: who draws the family yield
   app.get('/v1/desk', async () => Desk.deskBoard(pool));                 // public: the shelf a spent $OMR lands on
@@ -2902,17 +3003,27 @@ export async function buildServer() {
   registerGenesisAuction(app, { auth });
   registerEthStaking(app, { pool, auth });
 
-  app.get('/v1/gangs', async () => {
-    const r = await pool.query('SELECT id, name, tag, seal, foundation, charter, treasury, wars_won, lifetime_tribute, npc_flag, open_join FROM gangs');
-    const counts = await pool.query('SELECT gang_id, COUNT(*) n FROM gang_members GROUP BY gang_id');
+  app.get('/v1/gangs', async (req: DomainValue) => {
+    const hasPaging = req.query?.limit !== undefined || req.query?.offset !== undefined;
+    const rawLimit = Number(req.query?.limit);
+    const rawOffset = Number(req.query?.offset);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(500, Math.floor(rawLimit)) : 200;
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
+    const [r, counts] = await Promise.all([
+      pool.query('SELECT id, name, tag, seal, foundation, charter, treasury, wars_won, lifetime_tribute, npc_flag, open_join FROM gangs ORDER BY (COALESCE(lifetime_tribute,0) + 10000 * COALESCE(wars_won,0)) DESC, id ASC'),
+      pool.query('SELECT gang_id, COUNT(*) n FROM gang_members GROUP BY gang_id'),
+    ]);
     const members = Object.fromEntries(counts.rows.map((c: DomainValue) => [c.gang_id, Number(c.n)]));
-    return { gangs: r.rows.map((g: DomainValue) => ({ id: g.id, name: g.name, tag: g.tag,
+    const all = r.rows.map((g: DomainValue) => ({ id: g.id, name: g.name, tag: g.tag,
       openJoin: g.open_join !== false,
       seal: sealOf(g.seal)?.name || null, foundation: foundationOf(g.foundation)?.name || null,
       charter: familyCharterOf(g.charter)?.name || null,
       members: members[g.id] || 0, warsWon: Number(g.wars_won),
       npc: !!g.npc_flag,
-      standing: Number(g.lifetime_tribute) + 10000 * Number(g.wars_won) })) };
+      standing: Number(g.lifetime_tribute) + 10000 * Number(g.wars_won) }));
+    if (!hasPaging && all.length <= 200) return { gangs: all };
+    const page = all.slice(offset, offset + limit);
+    return { gangs: page, pagination: { total: all.length, limit, offset, hasMore: offset + page.length < all.length } };
   });
   app.get('/v1/gangs/:id', async (req: DomainValue) => {
     const client = await pool.connect();
@@ -3761,10 +3872,18 @@ export async function buildServer() {
     G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.bust(ch, victim, client, h), { requireKnown: true }));
 
   // ── M3: the exchange (§5.4, escrowed order book) ──
-  app.get('/v1/exchange', async () => {
+  app.get('/v1/exchange', async (req: DomainValue) => {
+    const hasPaging = req.query?.limit !== undefined || req.query?.offset !== undefined;
+    const rawLimit = Number(req.query?.limit);
+    const rawOffset = Number(req.query?.offset);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(500, Math.floor(rawLimit)) : 200;
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
     const r = await pool.query('SELECT l.*, c.name AS seller_name FROM listings l JOIN characters c ON c.id = l.seller_character ORDER BY l.created_at');
-    return { listings: r.rows.map((l: DomainValue) => ({ id: l.id, seller: l.seller_name, kind: l.item_kind,
-      itemId: l.item_id, qty: Number(l.qty), unitPrice: Number(l.unit_price) })) };
+    const all = r.rows.map((l: DomainValue) => ({ id: l.id, seller: l.seller_name, kind: l.item_kind,
+      itemId: l.item_id, qty: Number(l.qty), unitPrice: Number(l.unit_price) }));
+    if (!hasPaging && all.length <= 200) return { listings: all };
+    const page = all.slice(offset, offset + limit);
+    return { listings: page, pagination: { total: all.length, limit, offset, hasMore: offset + page.length < all.length } };
   });
   app.post('/v1/exchange/list', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.listItem(ch, req.body?.kind, req.body?.itemId, req.body?.qty, req.body?.unitPrice, client, h)));
@@ -3833,7 +3952,48 @@ export async function buildServer() {
     }
     return loc;
   };
+  let pendingPrivateMemberBatch: { ids: Set<string>; promise: Promise<Map<string, DomainValue>> } | null = null;
+  // Wave 35 (#46): Collapse N concurrent privateSend membership checks for one gang/crew broadcast
+  // into a single batched SQL query per microtask tick with zero stale-membership security window.
+  const resolvePrivateMembership = async (acctId: string) => {
+    if (!pendingPrivateMemberBatch) {
+      const ids = new Set<string>();
+      const promise = new Promise<Map<string, DomainValue>>((resolve, reject) => {
+        queueMicrotask(async () => {
+          pendingPrivateMemberBatch = null;
+          const list = [...ids];
+          if (!list.length) { resolve(new Map()); return; }
+          try {
+            const ph = list.map((_, i) => `$${i + 1}`).join(',');
+            const rows = (await pool.query(
+              `SELECT a.id AS account_id, a.status, a.token_version, c.id AS character_id, gm.gang_id, cm.crew_id
+                 FROM accounts a
+                 LEFT JOIN characters c ON c.account_id = a.id AND c.alive
+                 LEFT JOIN gang_members gm ON gm.character_id = c.id
+                 LEFT JOIN crew_members cm ON cm.account_id = a.id
+                WHERE a.id IN (${ph})`,
+              list,
+            )).rows;
+            const map = new Map<string, DomainValue>();
+            for (const r of rows) map.set(String(r.account_id), r);
+            resolve(map);
+          } catch (err) {
+            reject(err);
+          }
+        });
+      });
+      pendingPrivateMemberBatch = { ids, promise };
+    }
+    pendingPrivateMemberBatch.ids.add(String(acctId));
+    const map = await pendingPrivateMemberBatch.promise;
+    return map.get(String(acctId)) || null;
+  };
   app.get('/v1/ws', { websocket: true }, async (socket: DomainValue, req: DomainValue) => {
+    // Wave 35 (#49): Per-IP WS handshake rate limit BEFORE JWT verification and DB queries.
+    if (rateLimitsEnabled()) {
+      const limited = await checkAuthRateLimit({ ip: 'ws:' + req.clientIp });
+      if (limited) { socket.close(4029, 'rate_limited'); return; }
+    }
     let accountId: DomainValue, tokenTv: DomainValue, tokenExpMs: number | null = null;
     const sub = String(req.headers['sec-websocket-protocol'] || '').split(',').map((s: DomainValue) => s.trim());
     const headerBearer = sub[0] === 'bearer' ? sub[1] : null;
@@ -3872,14 +4032,7 @@ export async function buildServer() {
       const send = (channel: DomainValue) => (event: DomainValue) => { try { if (wsSendable(socket)) socket.send(JSON.stringify({ channel, ...event })); } catch { /* gone */ } };
       const privateSend = (kind: DomainValue, groupId: DomainValue, channel: DomainValue) => async (event: DomainValue) => {
         try {
-          const row = (await pool.query(
-            `SELECT a.status, a.token_version, c.id AS character_id, gm.gang_id, cm.crew_id
-               FROM accounts a
-               LEFT JOIN characters c ON c.account_id = a.id AND c.alive
-               LEFT JOIN gang_members gm ON gm.character_id = c.id
-               LEFT JOIN crew_members cm ON cm.account_id = a.id
-              WHERE a.id = $1`, [accountId],
-          )).rows[0];
+          const row = await resolvePrivateMembership(String(accountId));
           const valid = row && row.status === 'active'
             && (tokenTv === undefined || Number(tokenTv) === Number(row.token_version))
             && row.character_id === me.id
