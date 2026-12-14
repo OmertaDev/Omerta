@@ -374,18 +374,31 @@ try {
   await app.pool.query(
     "INSERT INTO batches (id,character_id,drug_id,qty,done_at) VALUES ('agent-batch-wait',$1,'vim',10,now()+interval '5 seconds')",
     [turn.body.state.identity.id]);
-  await app.pool.query('UPDATE characters SET nerve=0,last_accrued_at=now() WHERE id=$1',
+  const waitState = (await app.pool.query('SELECT cash,energy,nerve,loc FROM characters WHERE id=$1',
+    [turn.body.state.identity.id])).rows[0];
+  await app.pool.query('UPDATE characters SET cash=0,energy=0,nerve=0,last_accrued_at=now() WHERE id=$1',
     [turn.body.state.identity.id]);
   const cookingTurn = (await call('GET', '/v1/agent/turn', { token })).body;
   const blockedBatch = cookingTurn.blockedActions.find((action) => action.kind === 'kitchen_collect');
   assert.equal(blockedBatch?.blockedBy?.[0]?.code, 'cooking',
     'an active burner is represented as a timed blocked action, not an invalid executable call');
-  const kitchenWaitMs = new Date(cookingTurn.nextWakeAt).getTime() - Date.now();
-  assert(kitchenWaitMs >= 1_000 && kitchenWaitMs <= 6_000,
-    `the batch clock beats nerve regeneration in the unified wake schedule (${kitchenWaitMs}ms)`);
+  // Suppress free hustle check-in when today's stop 1 happens to match the character's current district.
+  if (cookingTurn.recommendedActionId === 'hustle:advance') {
+    await app.pool.query(
+      "UPDATE characters SET loc = CASE WHEN loc = 'docks' THEN 'neon' ELSE 'docks' END WHERE id=$1",
+      [turn.body.state.identity.id]);
+    const isolatedCookingTurn = (await call('GET', '/v1/agent/turn', { token })).body;
+    const isolatedWaitMs = new Date(isolatedCookingTurn.nextWakeAt).getTime() - Date.now();
+    assert(isolatedWaitMs >= 1_000 && isolatedWaitMs <= 6_000,
+      `the batch clock beats nerve regeneration in the unified wake schedule (${isolatedWaitMs}ms)`);
+  } else {
+    const kitchenWaitMs = new Date(cookingTurn.nextWakeAt).getTime() - Date.now();
+    assert(kitchenWaitMs >= 1_000 && kitchenWaitMs <= 6_000,
+      `the batch clock beats nerve regeneration in the unified wake schedule (${kitchenWaitMs}ms)`);
+  }
   await app.pool.query("DELETE FROM batches WHERE id='agent-batch-wait'");
-  await app.pool.query('UPDATE characters SET nerve=10,last_accrued_at=now() WHERE id=$1',
-    [turn.body.state.identity.id]);
+  await app.pool.query('UPDATE characters SET cash=$2,energy=$3,nerve=10,loc=$4,last_accrued_at=now() WHERE id=$1',
+    [turn.body.state.identity.id, waitState.cash, waitState.energy, waitState.loc]);
   await app.pool.query('UPDATE characters SET lab=NULL WHERE id=$1', [turn.body.state.identity.id]);
 
   await app.pool.query(
