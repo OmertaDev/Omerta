@@ -7148,14 +7148,13 @@
     const who = r.body?.player?.character || r.body?.player;
     if (r.code >= 400 || !who || typeof who.name !== 'string') return showDown(r);
     downStop();
-    const [sessionResult, rulesResult] = await Promise.all([
-      api('GET', '/v1/session', undefined, { isCurrent: () => projections.current(r.stamp) }),
-      rules ? Promise.resolve(null) : api('GET', '/v1/rules'),
-    ]);
+    const rulesReq = rules ? null : api('GET', '/v1/rules');
+    const sessionResult = await api('GET', '/v1/session', undefined, { isCurrent: () => projections.current(r.stamp) });
     if (!projections.current(r.stamp)) return;
     session = sessionResult.body || null;
-    if (rulesResult && rulesResult.code < 400 && rulesResult.body && !rulesResult.body.error) {
-      rules = rulesResult.body;
+    if (rulesReq) {
+      const rr = await rulesReq;
+      if (rr.code < 400 && rr.body && !rr.body.error) rules = rr.body;
     }
     if (!projections.current(r.stamp)) return;
     show('screen-main');
@@ -13704,11 +13703,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         if (codexQuery) codexParams.set('q', codexQuery);
         if (codexDiscFilter && codexDiscFilter !== 'all') codexParams.set('discovered', codexDiscFilter);
         const codexQs = codexParams.toString();
-        const [r, mktRes, codexRes] = await Promise.all([
-          api('GET', '/v1/hot-loot'),
-          showMarket ? api('GET', mktQs ? `/v1/hot-loot/market?${mktQs}` : '/v1/hot-loot/market') : Promise.resolve(null),
-          showCodex ? api('GET', codexQs ? `/v1/hot-loot/codex?${codexQs}` : '/v1/hot-loot/codex') : Promise.resolve(null),
-        ]);
+        const mktReq = showMarket ? api('GET', mktQs ? `/v1/hot-loot/market?${mktQs}` : '/v1/hot-loot/market') : null;
+        const codexReq = showCodex ? api('GET', codexQs ? `/v1/hot-loot/codex?${codexQs}` : '/v1/hot-loot/codex') : null;
+        const r = await api('GET', '/v1/hot-loot');
+        const mktRes = mktReq ? await mktReq : null;
+        const codexRes = codexReq ? await codexReq : null;
         if (!hlDrawer.isConnected) return;
         const b = r?.body;
         if (!b || r.code >= 400) { hlDrawer.innerHTML = '<div class="d">Could not load Hot Loot right now.</div>'; return; }

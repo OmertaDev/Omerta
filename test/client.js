@@ -731,6 +731,10 @@ const NOT_API = new Set([
   'initialView', // in-world Fieldwork renderer bootstrap; never sent in an API body
   'themeMode',   // WalletConnect SDK modal appearance; never sent to the game API
   'celebration', // Browser feedback preference; never a gameplay request field
+  'codexCat',    // Hot Loot Codex local category filter state; never sent to the API
+  'codexDisc',   // Hot Loot Codex local discovered filter state; never sent to the API
+  'codexTier',   // Hot Loot Codex local tier filter state; never sent to the API
+  'marketTier',  // Hot Loot Market local tier filter state; never sent to the API
 ]);
 // `field: 'value'` (deck bodies, JS objects) and `"field":"value"` (data-body attributes).
 // A TERNARY's colon looks exactly like a key's: `alt: guest ? null : 'everywhere'` contains the

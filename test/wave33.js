@@ -72,7 +72,7 @@ const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
   const indexSrc = read('public/index.html');
   const bundled = prepareClientShell(indexSrc, undefined, { bundle: true });
   assert.match(bundled.html, /omerta-returning-boot/, 'returning player boot overlay injected in <head>');
-  assert.match(indexSrc, /const \[sessionResult, rulesResult\] = await Promise\.all\(\[/, 'boot() fetches /v1/session and /v1/rules in parallel');
+  assert.match(indexSrc, /const rulesReq = rules \? null : api\('GET', '\/v1\/rules'\);[\s\S]{0,160}const sessionResult = await api\('GET', '\/v1\/session'/, 'boot() fetches /v1/session and /v1/rules in parallel');
   assert.match(indexSrc, /id="btn-roll-name"/, 'character creation includes Roll a street name button');
   assert.match(indexSrc, /id="create-name-chips"/, 'character creation includes clickable noir alias chips');
   assert.match(indexSrc, /id="btn-create-signin"/, 'character creation includes Already have an account? Sign in button');
