@@ -676,7 +676,7 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/auth/logout-all': { operationId: 'revokeAllSessions', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/character': {
     operationId: 'createCharacter',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', minLength: 2, maxLength: 24 }, referralCode: { type: 'string', maxLength: 64 }, ref: { type: 'string', maxLength: 64 }, path: { type: 'string', maxLength: 24 } } },
+    requestSchema: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', minLength: 2, maxLength: 24 }, referralCode: { type: 'string', maxLength: 64 } } },
   },
   'POST /v1/character/mint': { operationId: 'mintCharacterOnChain', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/character/reroll': { operationId: 'rerollCharacter', requestSchema: WORLDGRAPH_EMPTY_BODY },
@@ -793,21 +793,24 @@ const OPERATION_CONTRACTS: DomainValue = {
   },
   'POST /v1/convoy': {
     operationId: 'startConvoyRun',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['to'], properties: { to: { type: 'string', enum: ['docks', 'neon', 'foundry', 'brick', 'canal', 'cathedral'] }, goodId: { type: 'string' }, drugId: { type: 'string' }, cargoKind: { type: 'string', enum: ['good', 'drug'] }, qty: { type: 'integer', minimum: 1 }, insure: { type: 'boolean' } } },
+    requestSchema: { type: 'object', additionalProperties: false, required: ['to', 'qty'], properties: { to: { type: 'string', enum: ['docks', 'neon', 'foundry', 'brick', 'canal', 'cathedral'] }, goodId: { type: 'string' }, drugId: { type: 'string' }, cargoKind: { type: 'string', enum: ['goods', 'stash'] }, qty: { type: 'integer', minimum: 1 } } },
   },
   'POST /v1/convoy/load': {
     operationId: 'loadConvoyCargo',
     requestSchema: { type: 'object', additionalProperties: false, required: ['goodId', 'qty'], properties: { goodId: { type: 'string' }, qty: { type: 'integer', minimum: 1 }, insure: { type: 'boolean' } } },
   },
-  'POST /v1/convoy/depart': { operationId: 'departConvoy', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/convoy/depart': {
+    operationId: 'departConvoy',
+    requestSchema: { type: 'object', additionalProperties: false, properties: { guards: { type: 'string', enum: ['none', 'crew', 'heavy'] }, insure: { type: 'boolean' }, leadCarId: { type: 'string' }, escortReward: { type: 'integer', minimum: 0, maximum: 500000 } } },
+  },
   'POST /v1/convoy/cancel': { operationId: 'cancelConvoy', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/convoy/:id/ambush': { operationId: 'ambushRivalConvoy', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/convoy/:id/collect': { operationId: 'collectArrivedConvoy', requestSchema: WORLDGRAPH_EMPTY_BODY },
-  'POST /v1/convoy/rig/:kind': {
-    operationId: 'buyConvoyRig',
-    requestSchema: { type: 'object', additionalProperties: false, properties: { track: { type: 'string', maxLength: 32 } } },
+  'POST /v1/convoy/rig/:kind': { operationId: 'buyConvoyRig', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/convoy/rig/upgrade': {
+    operationId: 'upgradeConvoyRig',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['track'], properties: { track: { type: 'string', enum: ['engine', 'armor'] } } },
   },
-  'POST /v1/convoy/rig/upgrade': { operationId: 'upgradeConvoyRig', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/kitchen/makings/:drugId': {
     operationId: 'buyKitchenMakings',
     requestSchema: { type: 'object', additionalProperties: false, required: ['qty'], properties: { qty: { type: 'integer', minimum: 1 } } },
@@ -820,7 +823,7 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/kitchen/collect': { operationId: 'collectKitchenBatch', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/kitchen/deal': {
     operationId: 'dealKitchenStash',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['drugId'], properties: { drugId: { type: 'string' }, qty: { type: 'integer', minimum: 1 }, play: { type: 'string', enum: ['corner', 'bulk', 'wholesale', 'vip'] } } },
+    requestSchema: { type: 'object', additionalProperties: false, required: ['drugId', 'qty'], properties: { drugId: { type: 'string' }, qty: { type: 'integer', minimum: 1 }, play: { type: 'string', enum: ['careful', 'standard', 'flood'] } } },
   },
   'POST /v1/kitchen/crew/hire': { operationId: 'hireKitchenCrew', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/kitchen/crew/wages': { operationId: 'payKitchenCrewWages', requestSchema: WORLDGRAPH_EMPTY_BODY },
@@ -869,7 +872,7 @@ const OPERATION_CONTRACTS: DomainValue = {
   },
   'POST /v1/gangs/contract/:targetId': {
     operationId: 'postFamilyBountyContract',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['amount', 'kind'], properties: { amount: { type: 'integer', minimum: 1000 }, kind: { type: 'string', enum: ['kill', 'hosp'] }, reason: { type: 'string', maxLength: 120 }, hours: { type: 'integer', minimum: 1, maximum: 72 }, anon: { type: 'boolean' } } },
+    requestSchema: { type: 'object', additionalProperties: false, required: ['amount', 'kind'], properties: { amount: { type: 'integer', minimum: 500 }, kind: { type: 'string', enum: ['kill', 'hospitalize'] }, reason: { type: 'string', maxLength: 120 }, hours: { type: 'integer', minimum: 1, maximum: 168 }, anon: { type: 'boolean' } } },
   },
   'POST /v1/gangs/contract/:targetId/:kind/cancel': { operationId: 'cancelFamilyBountyContract', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/gangs/vanity/color': {
@@ -896,14 +899,14 @@ const OPERATION_CONTRACTS: DomainValue = {
         autoPadUpkeep: { type: 'boolean' },
         autoRepayMarker: { type: 'boolean' },
         preferredDistrict: { type: ['string', 'null'], maxLength: 24 },
-        priorityLoop: { type: 'string', enum: ['balanced', 'crime', 'arbitrage', 'empire', 'retainers', 'hotloot'] },
+        priorityLoop: { type: 'string', enum: ['balanced', 'trade', 'empire', 'retainers', 'scores', 'hotloot'] },
         dailySpendCap: { type: 'integer', minimum: 10000, maximum: 5000000 },
       },
     },
   },
   'POST /v1/heists/plan': {
     operationId: 'planCrewHeist',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['job'], properties: { job: { type: 'string' }, fence: { type: 'string' }, openToAgents: { type: 'boolean' }, autoGoWhenReady: { type: 'boolean' }, commit: { type: 'boolean' } } },
+    requestSchema: { type: 'object', additionalProperties: false, required: ['job'], properties: { job: { type: 'string' }, role: { type: 'string', enum: ['brains', 'muscle', 'wheelman', 'gun', 'lookout', 'hacker'] }, businessId: { type: 'string' }, fence: { type: 'boolean' }, openToAgents: { type: 'boolean' }, autoGoWhenReady: { type: 'boolean' }, commit: { type: 'boolean' }, asyncWindow: { type: 'boolean' } } },
   },
   'POST /v1/heists/:id/leave': { operationId: 'leaveCrewHeist', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/heists/:id/fill': {
@@ -919,7 +922,7 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/contracts/:kind/buyout': { operationId: 'buyoutSelfBounty', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/contracts/sabotage': {
     operationId: 'postSabotageContract',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['targetKind', 'targetId', 'reward'], properties: { targetKind: { type: 'string', enum: ['business', 'territory', 'convoy'] }, targetId: { type: 'string' }, reward: { type: 'integer', minimum: 1000 }, hours: { type: 'integer', minimum: 1, maximum: 72 }, fromTreasury: { type: 'boolean' } } },
+    requestSchema: { type: 'object', additionalProperties: false, required: ['targetKind', 'targetId', 'reward'], properties: { targetKind: { type: 'string', enum: ['racket', 'front'] }, targetId: { type: 'string' }, reward: { type: 'integer', minimum: 25000, maximum: 5000000 }, hours: { type: 'integer', minimum: 1, maximum: 168 }, fromTreasury: { type: 'boolean' } } },
   },
   'POST /v1/contracts/sabotage/:id/cancel': { operationId: 'cancelSabotageContract', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/crew/chat': {
@@ -939,7 +942,7 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/crew/leave': { operationId: 'leaveCrew', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/crew/target': {
     operationId: 'markCrewTarget',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', minLength: 2, maxLength: 24 }, kind: { type: 'string', enum: ['kill', 'hosp', 'rob'] } } },
+    requestSchema: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', minLength: 2, maxLength: 24 }, kind: { type: 'string', enum: ['kill', 'hospitalize'] } } },
   },
   'POST /v1/crew/autoinvite': {
     operationId: 'setCrewAutoInvite',
@@ -954,7 +957,10 @@ const OPERATION_CONTRACTS: DomainValue = {
     requestSchema: { type: 'object', additionalProperties: false, required: ['kind'], properties: { kind: { type: 'string', minLength: 1, maxLength: 32 } } },
   },
   'POST /v1/crew/sap/:districtId': { operationId: 'sapDistrictForCrew', requestSchema: WORLDGRAPH_EMPTY_BODY },
-  'POST /v1/referral/claim': { operationId: 'claimReferralReward', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/referral/claim': {
+    operationId: 'claimReferralReward',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['code'], properties: { code: { type: 'string', minLength: 1, maxLength: 40 } } },
+  },
 };
 
 const AGENT_SCHEMAS = {
@@ -1078,7 +1084,24 @@ const AGENT_SCHEMAS = {
       },
       coach: { type: ['object', 'null'] }, coachPlan: { type: 'array', items: { type: 'object' } },
       recommendationSource: { type: 'string', enum: ['owner_policy', 'cash_equivalent'] },
-      policy: { type: 'object' }, ranking: { type: 'object' },
+      policy: { type: 'object' },
+      directives: {
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            required: ['priorityLoop', 'preferredDistrict', 'dailySpendCap', 'remainingSpendToday'],
+            properties: {
+              priorityLoop: { type: 'string', enum: ['balanced', 'trade', 'empire', 'retainers', 'scores', 'hotloot'] },
+              preferredDistrict: { type: ['string', 'null'] },
+              dailySpendCap: { type: 'integer', minimum: 0 },
+              remainingSpendToday: { type: 'integer', minimum: 0 },
+            },
+          },
+          { type: 'null' },
+        ],
+      },
+      ranking: { type: 'object' },
       recommendedActionId: { type: ['string', 'null'] },
       actions: { type: 'array', items: { $ref: '#/components/schemas/AgentAction' } },
       blockedActions: { type: 'array', items: { $ref: '#/components/schemas/AgentAction' } },

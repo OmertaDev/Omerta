@@ -368,12 +368,17 @@ async function waitForReceipt(pool: DbPool, row: DomainValue, config: DomainValu
       await markJournal(pool, row, { tx_hash: replacementHash });
       row.tx_hash = replacementHash;
     }
-    // Never mark a cancelled or unrelated (wrong `to`) replacement transaction as a confirmed oracle update.
-    const wrongTarget = receipt?.to && row.oracle_address && lower(receipt.to) !== lower(row.oracle_address);
+    // Never mark a cancelled or unrelated (wrong `to`, including contract creation) replacement transaction as a confirmed oracle update.
+    const wrongTarget = Boolean(
+      row.oracle_address && (
+        (replacementHash != null && !receipt?.to)
+        || (receipt?.to && lower(receipt.to) !== lower(row.oracle_address))
+      ),
+    );
     if (replacementReason === 'cancelled' || wrongTarget) {
       const why = replacementReason === 'cancelled'
         ? 'update transaction was cancelled by a replacement transaction'
-        : `replacement transaction targeted ${receipt.to} instead of oracle ${row.oracle_address}`;
+        : `replacement transaction targeted ${receipt?.to ?? 'contract creation'} instead of oracle ${row.oracle_address}`;
       await markJournal(pool, row, { status: 'replaced', last_error: why });
       return { state: 'replaced', txHash: row.tx_hash, error: why };
     }
@@ -398,9 +403,11 @@ async function submitPrepared(pool: DbPool, row: DomainValue, config: DomainValu
       if (sentHash && lower(sentHash) !== lower(row.tx_hash)) {
         throw new Error(`RPC returned ${sentHash} for signed transaction ${row.tx_hash}`);
       }
+      const sentAt = new Date();
       row.tx_hash = sentHash || row.tx_hash;
       row.status = 'submitted';
-      await markJournal(pool, row, { status: 'submitted', tx_hash: row.tx_hash, sent_at: new Date(), last_error: null });
+      row.sent_at = sentAt;
+      await markJournal(pool, row, { status: 'submitted', tx_hash: row.tx_hash, sent_at: sentAt, last_error: null });
     } catch (error: DomainValue) {
       const message = errorMessage(error);
       if (/nonce too low/i.test(message)) {
@@ -436,8 +443,10 @@ async function submitPrepared(pool: DbPool, row: DomainValue, config: DomainValu
         await markJournal(pool, row, { last_error: message });
         return { state: 'prepared', txHash: row.tx_hash, error: message };
       }
+      const sentAt = new Date();
       row.status = 'submitted';
-      await markJournal(pool, row, { status: 'submitted', sent_at: new Date(), last_error: null });
+      row.sent_at = sentAt;
+      await markJournal(pool, row, { status: 'submitted', sent_at: sentAt, last_error: null });
     }
   }
   return waitForReceipt(pool, row, config, clients.publicClient);
@@ -584,6 +593,7 @@ export async function runV4OracleKeeper(pool: DbPool, opts: DomainValue = {}) {
       const claimed = await claimBaseline(pool, snapshot, config.leaseMs, opts.nowMs ?? Date.now());
       if (!claimed) return { action: 'in_flight', health };
 
+      let txHash = '';
       try {
         await clients.publicClient.simulateContract({
           address: snapshot.oracleAddress,
@@ -591,33 +601,33 @@ export async function runV4OracleKeeper(pool: DbPool, opts: DomainValue = {}) {
           functionName: 'update',
           account: clients.account,
         });
+        const data = encodeFunctionData({ abi: ORACLE_ABI, functionName: 'update' });
+        const request = await clients.walletClient.prepareTransactionRequest({
+          account: clients.account,
+          to: snapshot.oracleAddress,
+          data,
+          value: 0n,
+        });
+        const rawTx = await clients.walletClient.signTransaction(request);
+        txHash = keccak256(rawTx);
+        const nonce = request.nonce == null ? null : request.nonce.toString();
+        await markJournal(pool, claimed, { status: 'prepared', raw_tx: rawTx, tx_hash: txHash,
+          nonce, last_error: null });
+        claimed.status = 'prepared';
+        claimed.raw_tx = rawTx;
+        claimed.tx_hash = txHash;
+        claimed.nonce = nonce;
       } catch (error: DomainValue) {
         const next = await readV4OracleSnapshot(config, clients.publicClient).catch(() => null);
         const superseded = next && journalBaseline(next) !== journalBaseline(snapshot);
         const errMsg = errorMessage(error);
         await markJournal(pool, claimed, { status: superseded ? 'superseded' : 'failed',
-          last_error: superseded ? null : errMsg });
+          last_error: superseded ? null : errMsg }).catch(() => {});
         const journal = superseded ? null : { ...claimed, status: 'failed', last_error: errMsg };
         return { action: superseded ? 'superseded' : 'failed', health: next
           ? classifyV4OracleHealth({ ...next, keeperConfigured: true, ...(journal ? { journal } : {}) })
           : classifyV4OracleHealth({ ...snapshot, keeperConfigured: true, journal }) };
       }
-
-      const data = encodeFunctionData({ abi: ORACLE_ABI, functionName: 'update' });
-      const request = await clients.walletClient.prepareTransactionRequest({
-        account: clients.account,
-        to: snapshot.oracleAddress,
-        data,
-        value: 0n,
-      });
-      const rawTx = await clients.walletClient.signTransaction(request);
-      const txHash = keccak256(rawTx);
-      claimed.status = 'prepared';
-      claimed.raw_tx = rawTx;
-      claimed.tx_hash = txHash;
-      claimed.nonce = request.nonce == null ? null : request.nonce.toString();
-      await markJournal(pool, claimed, { status: 'prepared', raw_tx: rawTx, tx_hash: txHash,
-        nonce: claimed.nonce, last_error: null });
 
       const receipt = await submitPrepared(pool, claimed, config, clients);
       const next = receipt.state === 'confirmed'

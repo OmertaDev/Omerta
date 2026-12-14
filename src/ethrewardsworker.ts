@@ -2,7 +2,8 @@ import type { DbPool, DomainValue } from './types.ts';
 // Existing-worker native ETH upkeep clock. Public policy is checked before any credential/client.
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
-import {validateMarketV2Manifest,makeMarketV2Clients,runMarketV2} from './marketv2keeper.ts';
+import {validateMarketV2Manifest,makeMarketV2Clients,runMarketV2,approvedManifestTargets} from './marketv2keeper.ts';
+import {marketV2WorkerConfig} from './marketv2worker.ts';
 const INTERVAL_MS=60000;
 export const ETH_REWARDS_HEALTH_WARN_SECONDS = 48 * 3600;
 export const ETH_REWARDS_HEALTH_CRIT_SECONDS = 24 * 3600;
@@ -90,41 +91,56 @@ export function ethRewardsWorkerCredentials(){
 }
 
 export function createEthRewardsWorker(pool: DbPool,{enabled=ethRewardsAutomationEnabled,config=ethRewardsWorkerConfig,
-  credentials=ethRewardsWorkerCredentials,makeClients=makeMarketV2Clients,run=runMarketV2,
+  peerConfig=marketV2WorkerConfig,credentials=ethRewardsWorkerCredentials,makeClients=makeMarketV2Clients,run=runMarketV2,
   postgres=()=>true,schedule=setInterval,cancel=clearInterval,
   report=(summary: DomainValue)=>console[summary.alert?'error':'log']('native ETH upkeep',summary)}: DomainValue={}){
-  let inFlight=false,timer: DomainValue=null,lastNotice: DomainValue=null,stopped=false;
+  let inFlight=false,activeTick: Promise<unknown> | null=null,timer: DomainValue=null,lastNotice: DomainValue=null,stopped=false;
   const publish=(value: DomainValue)=>{
     const summary={state:publicStates.has(value?.state)?value.state:'blocked',reason:value?.reason?safeCode(value.reason):null,alert:Boolean(value?.alert)};
     const notice=JSON.stringify(summary);
     if(notice!==lastNotice){lastNotice=notice;try{report(summary);}catch{/* Logging cannot strand the scheduler. */}}
     return summary;
   };
+  const sharedPeerTargets=(manifest: {chainId?: number; keeper?: string})=>{
+    try{
+      const peer=peerConfig();
+      if(!peer?.enabled||!peer.manifest)return null;
+      if(peer.manifest.chainId!==manifest.chainId||peer.manifest.keeper!==manifest.keeper)return null;
+      const targets=approvedManifestTargets(peer.manifest);
+      return Object.keys(targets).length?targets:null;
+    }catch{return null;}
+  };
   const tick=async()=>{
     if(inFlight)return{state:'busy',reason:null,alert:false};
     if(stopped)return{state:'disabled',reason:'disabled',alert:false};
     inFlight=true;
-    try{
-      const current=config();
-      if(!current.enabled)return publish({state:'disabled',reason:current.reason,alert:false});
-      if(!pool||typeof pool.query!=='function'||typeof pool.connect!=='function'||!postgres())throw problem('postgres_required');
-      const access=credentials();
-      const clients=makeClients(current.manifest,{rpcUrl:access.rpcUrl,privateKey:access.privateKey,signing:true});
-      const lease = await checkEthRewardsHealthLease(current.manifest, clients);
-      if (lease.checked && lease.alert) {
-        try {
-          report({
-            state: 'health_lease',
-            reason: lease.status,
-            remainingSeconds: lease.remainingSeconds,
-            healthValidUntil: lease.healthValidUntil,
-            alert: true,
-          });
-        } catch { /* Watchdog log failure cannot block upkeep. */ }
-      }
-      return publish(await run(pool,current.manifest,clients,{dryRun:false}));
-    }catch(error: DomainValue){return publish({state:'blocked',reason:safeCode(error?.keeperCode),alert:true});}
-    finally{inFlight=false;}
+    const work=(async()=>{
+      try{
+        const current=config();
+        if(!current.enabled)return publish({state:'disabled',reason:current.reason,alert:false});
+        if(!pool||typeof pool.query!=='function'||typeof pool.connect!=='function'||!postgres())throw problem('postgres_required');
+        const access=credentials();
+        const clients=makeClients(current.manifest,{rpcUrl:access.rpcUrl,privateKey:access.privateKey,signing:true});
+        const lease = await checkEthRewardsHealthLease(current.manifest, clients);
+        if (lease.checked && lease.alert) {
+          try {
+            report({
+              state: 'health_lease',
+              reason: lease.status,
+              remainingSeconds: lease.remainingSeconds,
+              healthValidUntil: lease.healthValidUntil,
+              alert: true,
+            });
+          } catch { /* Watchdog log failure cannot block upkeep. */ }
+        }
+        const peerTargets=sharedPeerTargets(current.manifest);
+        const runOpts=peerTargets?{dryRun:false,extraAllowedTargets:peerTargets}:{dryRun:false};
+        return publish(await run(pool,current.manifest,clients,runOpts));
+      }catch(error: DomainValue){return publish({state:'blocked',reason:safeCode(error?.keeperCode),alert:true});}
+      finally{inFlight=false;activeTick=null;}
+    })();
+    activeTick=work;
+    return work;
   };
   const start=()=>{
     if(timer!==null)return{state:'scheduled',intervalMs:INTERVAL_MS};
@@ -136,9 +152,24 @@ export function createEthRewardsWorker(pool: DbPool,{enabled=ethRewardsAutomatio
     return{state:'scheduled',intervalMs:INTERVAL_MS};
   };
   const stop=()=>{stopped=true;if(timer!==null)cancel(timer);timer=null;};
-  return{tick,start,stop};
+  const drain=async()=>{stop();if(activeTick)await activeTick.catch(()=>{});};
+  return{tick,start,stop,drain};
 }
 
+const activeEthRewardsWorkers=new Set<ReturnType<typeof createEthRewardsWorker>>();
+
 export function startEthRewardsWorker(pool: DbPool,dependencies?: DomainValue){
-  const controller=createEthRewardsWorker(pool,dependencies);controller.start();return controller;
+  const controller=createEthRewardsWorker(pool,dependencies);
+  const origStop=controller.stop;
+  controller.stop=()=>{activeEthRewardsWorkers.delete(controller);origStop();};
+  activeEthRewardsWorkers.add(controller);
+  controller.start();
+  return controller;
+}
+
+export async function stopEthRewardsWorkers(){
+  const workers=[...activeEthRewardsWorkers];
+  activeEthRewardsWorkers.clear();
+  for(const w of workers)w.stop();
+  await Promise.allSettled(workers.map(w=>w.drain()));
 }

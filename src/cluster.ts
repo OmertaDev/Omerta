@@ -261,15 +261,34 @@ export function createPostgresNotifyTransport(connectionString: DomainValue, { c
 
 // Wave 35 (#46): Optional Redis Pub/Sub transport activated automatically when REDIS_URL is configured.
 // Falls back seamlessly to PostgreSQL LISTEN/NOTIFY when REDIS_URL is unset ($0/mo default).
+interface RedisPubSubClient {
+  status?: unknown;
+  on?: (event: string, fn: (...args: unknown[]) => void) => unknown;
+  once?: (event: string, fn: (...args: unknown[]) => void) => unknown;
+  off?: (event: string, fn: (...args: unknown[]) => void) => unknown;
+  removeListener?: (event: string, fn: (...args: unknown[]) => void) => unknown;
+  subscribe?: (channel: string) => Promise<unknown>;
+  unsubscribe?: (channel: string) => Promise<unknown>;
+  publish?: (channel: string, payload: string) => Promise<unknown>;
+  quit?: () => Promise<unknown>;
+  disconnect?: () => unknown;
+}
+
 export function createRedisPubSubTransport(redisUrl: string, { createClient = null }: DomainValue = {}) {
-  let sub: DomainValue = null;
-  let pub: DomainValue = null;
-  let listener: DomainValue = null;
+  let sub: RedisPubSubClient | null = null;
+  let pub: RedisPubSubClient | null = null;
+  let listener: ((msg: unknown) => void) | null = null;
   let closed = false;
-  const makeRedis = async () => {
+  let startPromise: Promise<void> | null = null;
+  let startAbort: AbortController | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  const RECONNECT_MS = 2000;
+  const READY_TIMEOUT_MS = 3000;
+
+  const makeRedis = async (): Promise<RedisPubSubClient> => {
     if (typeof createClient === 'function') return createClient(redisUrl);
-    const mod: DomainValue = await import('ioredis');
-    const Redis = mod.default || mod;
+    const mod: unknown = await import('ioredis');
+    const Redis = ((mod as { default?: unknown }).default || mod) as new (url: string, opts: Record<string, unknown>) => RedisPubSubClient;
     return new Redis(redisUrl, {
       connectTimeout: 2500,
       commandTimeout: 2000,
@@ -277,31 +296,139 @@ export function createRedisPubSubTransport(redisUrl: string, { createClient = nu
       enableOfflineQueue: false,
     });
   };
+
+  const clearReconnect = () => {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  };
+
+  const teardownClient = async (client: RedisPubSubClient | null, unsubChannel = false) => {
+    if (!client) return;
+    if (unsubChannel && typeof client.unsubscribe === 'function') {
+      try { await client.unsubscribe(CLUSTER_CHANNEL); } catch { /* ignore */ }
+    }
+    let quitOk = false;
+    if (typeof client.quit === 'function') {
+      try {
+        await client.quit();
+        quitOk = true;
+      } catch { /* fall through to disconnect */ }
+    }
+    if (!quitOk && typeof client.disconnect === 'function') {
+      try { client.disconnect(); } catch { /* ignore */ }
+    }
+  };
+
+  const waitUntilReady = (client: RedisPubSubClient, signal?: AbortSignal): Promise<void> => {
+    if (typeof client?.status !== 'string' || client.status === 'ready' || typeof client.once !== 'function') {
+      return Promise.resolve();
+    }
+    if (closed || signal?.aborted) return Promise.reject(new Error('redis transport closed'));
+    return new Promise<void>((resolve, reject) => {
+      const detach = (event: string, fn: (...args: unknown[]) => void) => {
+        if (typeof client.off === 'function') client.off(event, fn);
+        else if (typeof client.removeListener === 'function') client.removeListener(event, fn);
+      };
+      const cleanup = () => {
+        clearTimeout(timer);
+        detach('ready', onReady);
+        detach('error', onError);
+        detach('end', onEnd);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onReady = () => { cleanup(); resolve(); };
+      const onError = (err: unknown) => {
+        cleanup();
+        reject(err instanceof Error ? err : new Error(String(err || 'redis error')));
+      };
+      const onEnd = () => { cleanup(); reject(new Error('redis connection ended before ready')); };
+      const onAbort = () => { cleanup(); reject(new Error('redis transport closed')); };
+      const timer = setTimeout(() => { cleanup(); reject(new Error('redis ready timeout')); }, READY_TIMEOUT_MS);
+      timer.unref?.();
+      client.once!('ready', onReady);
+      client.once!('error', onError);
+      client.once!('end', onEnd);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  };
+
+  const scheduleReconnect = () => {
+    if (closed || reconnectTimer) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (!closed && !sub && !pub) void connect();
+    }, RECONNECT_MS);
+    reconnectTimer.unref?.();
+  };
+
+  const connect = (): Promise<void> => {
+    if (closed || sub || pub) return Promise.resolve();
+    if (startPromise) return startPromise;
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
+    startAbort = ac;
+    let run: Promise<void> | null = null;
+    run = (async () => {
+      let s: RedisPubSubClient | null = null;
+      let p: RedisPubSubClient | null = null;
+      try {
+        const [sRes, pRes] = await Promise.allSettled([makeRedis(), makeRedis()]);
+        if (sRes.status === 'fulfilled') s = sRes.value;
+        if (pRes.status === 'fulfilled') p = pRes.value;
+        s?.on?.('error', () => {});
+        p?.on?.('error', () => {});
+        if (sRes.status === 'rejected') throw sRes.reason;
+        if (pRes.status === 'rejected') throw pRes.reason;
+        if (!s || !p) throw new Error('redis client factory returned empty client');
+        if (closed) {
+          await Promise.allSettled([teardownClient(s), teardownClient(p)]);
+          return;
+        }
+        await Promise.all([waitUntilReady(s, ac?.signal), waitUntilReady(p, ac?.signal)]);
+        if (closed) {
+          await Promise.allSettled([teardownClient(s), teardownClient(p)]);
+          return;
+        }
+        s.on?.('message', (channel: unknown, payload: unknown) => {
+          if (channel !== CLUSTER_CHANNEL || !listener || closed || typeof payload !== 'string') return;
+          try { listener(JSON.parse(payload)); } catch { /* ignore malformed frame */ }
+        });
+        await s.subscribe?.(CLUSTER_CHANNEL);
+        if (closed) {
+          await Promise.allSettled([teardownClient(s, true), teardownClient(p)]);
+          return;
+        }
+        sub = s;
+        pub = p;
+        const onEnded = () => {
+          if (closed || (sub !== s && pub !== p)) return;
+          sub = null;
+          pub = null;
+          void Promise.allSettled([teardownClient(s), teardownClient(p)]).then(() => scheduleReconnect());
+        };
+        s.once?.('end', onEnded);
+        p.once?.('end', onEnded);
+      } catch {
+        await Promise.allSettled([teardownClient(s), teardownClient(p)]);
+        scheduleReconnect();
+      } finally {
+        if (startAbort === ac) startAbort = null;
+        if (startPromise === run) startPromise = null;
+      }
+    })();
+    startPromise = run;
+    return run;
+  };
+
   return {
     kind: 'redis',
     start(onMessage: DomainValue) {
       listener = onMessage;
-      void (async () => {
-        try {
-          const [s, p] = await Promise.all([makeRedis(), makeRedis()]);
-          if (closed) {
-            await Promise.allSettled([s.quit?.(), p.quit?.()]);
-            return;
-          }
-          s.on?.('error', () => {});
-          p.on?.('error', () => {});
-          s.on?.('message', (channel: string, payload: string) => {
-            if (channel !== CLUSTER_CHANNEL || !listener || closed) return;
-            try { listener(JSON.parse(payload)); } catch { /* ignore malformed frame */ }
-          });
-          await s.subscribe?.(CLUSTER_CHANNEL);
-          sub = s;
-          pub = p;
-        } catch { /* non-fatal: local delivery continues */ }
-      })();
+      void connect();
     },
     async publish(envelope: DomainValue) {
-      if (closed || !pub) return false;
+      if (closed || !pub || typeof pub.publish !== 'function') return false;
       try {
         await pub.publish(CLUSTER_CHANNEL, JSON.stringify(envelope));
         return true;
@@ -312,12 +439,15 @@ export function createRedisPubSubTransport(redisUrl: string, { createClient = nu
     async close() {
       closed = true;
       listener = null;
+      clearReconnect();
+      startAbort?.abort();
+      if (startPromise) await Promise.allSettled([startPromise]);
+      clearReconnect();
       const s = sub, p = pub;
       sub = null; pub = null;
       await Promise.allSettled([
-        s?.unsubscribe?.(CLUSTER_CHANNEL),
-        s?.quit?.(),
-        p?.quit?.(),
+        teardownClient(s, true),
+        teardownClient(p),
       ]);
     },
   };
@@ -611,7 +741,7 @@ export function createClusterCoordinator({
     health() {
       prunePeers();
       return {
-        mode: customTransport ? 'custom' : 'postgres-notify',
+        mode: customTransport ? 'custom' : (transport.kind === 'redis' ? 'redis' : 'postgres-notify'),
         nodeId: nodeId.slice(0, 8),
         peers: remotePeers.size,
         localOnline: wsClients.size,

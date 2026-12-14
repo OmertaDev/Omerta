@@ -60,7 +60,6 @@ export const createCharacterBodySchema = {
   properties: {
     name: { anyOf: [{ type: 'string', maxLength: 128 }, { type: 'null' }] },
     referralCode: {},
-    path: { anyOf: [{ type: 'string', maxLength: 32 }, { type: 'null' }] },
   },
 } as const;
 

@@ -108,8 +108,9 @@ async function snapshot(cfg: DomainValue,account: DomainValue,{publicClient,env,
     if(!latest||latest.fingerprint!==cfg.fingerprint||Number(await pub.getChainId())!==CHAIN_ID
       ||(await pub.getBlock({blockNumber:block.number})).hash!==block.hash)unavailable();
   };
+  const isEoa=!userCode||userCode==='0x'||/^0xef0100[0-9a-f]{40}$/i.test(userCode);
   return {pub,read,assertFresh,abi,vault,block,active,paused,balance,allowance,recipient,eligible,
-    canRegister:eligible&&!recipient&&(!userCode||userCode==='0x'),currentEpoch};
+    canRegister:eligible&&!recipient&&isEoa,currentEpoch};
 }
 async function guarded(work: DomainValue){try{return await work();}catch(e: DomainValue){if(e instanceof GameError)throw e;unavailable();}}
 
@@ -156,6 +157,8 @@ export async function prepareEthStakingTransaction(pool: DbPool,accountId: Domai
       error('eth_staking_input','Use a supported staking action.');
     if(!['register','approve','stake','withdraw','claim'].includes(body.action))error('eth_staking_input','Use a supported staking action.');
     const requestedAmount=['approve','stake','withdraw'].includes(body.action)?amount(body.amount):null;
+    if(['approve','stake'].includes(body.action)&&requestedAmount!=null&&requestedAmount<10n**18n)
+      error('eth_staking_input','Minimum stake is 1 OMR.');
     const requestedLock=body.action==='withdraw'?uint(body.lockId):null;
     let requestedEpochs: DomainValue;
     if(body.action==='claim'){

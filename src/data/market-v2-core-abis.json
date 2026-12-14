@@ -1,0 +1,5420 @@
+{
+  "contracts": {
+    "OmertaArbitrageV2": {
+      "abi": [
+        {
+          "inputs": [
+            {
+              "internalType": "contract IPoolManager",
+              "name": "manager_",
+              "type": "address"
+            },
+            {
+              "components": [
+                {
+                  "internalType": "Currency",
+                  "name": "currency0",
+                  "type": "address"
+                },
+                {
+                  "internalType": "Currency",
+                  "name": "currency1",
+                  "type": "address"
+                },
+                {
+                  "internalType": "uint24",
+                  "name": "fee",
+                  "type": "uint24"
+                },
+                {
+                  "internalType": "int24",
+                  "name": "tickSpacing",
+                  "type": "int24"
+                },
+                {
+                  "internalType": "contract IHooks",
+                  "name": "hooks",
+                  "type": "address"
+                }
+              ],
+              "internalType": "struct PoolKey",
+              "name": "canonical_",
+              "type": "tuple"
+            },
+            {
+              "internalType": "address",
+              "name": "stabilityRecipient_",
+              "type": "address"
+            },
+            {
+              "internalType": "uint16",
+              "name": "reserveProfitBps_",
+              "type": "uint16"
+            },
+            {
+              "internalType": "uint128",
+              "name": "maxInput_",
+              "type": "uint128"
+            }
+          ],
+          "stateMutability": "nonpayable",
+          "type": "constructor"
+        },
+        {
+          "stateMutability": "payable",
+          "type": "receive"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address payable",
+              "name": "receiver",
+              "type": "address"
+            }
+          ],
+          "name": "claim",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address payable",
+              "name": "beneficiary",
+              "type": "address"
+            }
+          ],
+          "name": "claimFor",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "name": "claimable",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "bytes32",
+              "name": "planHash",
+              "type": "bytes32"
+            }
+          ],
+          "name": "commit",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "name": "commitments",
+          "outputs": [
+            {
+              "internalType": "bytes32",
+              "name": "planHash",
+              "type": "bytes32"
+            },
+            {
+              "internalType": "uint64",
+              "name": "blockNumber",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "currentBlock",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "components": [
+                {
+                  "components": [
+                    {
+                      "internalType": "Currency",
+                      "name": "currency0",
+                      "type": "address"
+                    },
+                    {
+                      "internalType": "Currency",
+                      "name": "currency1",
+                      "type": "address"
+                    },
+                    {
+                      "internalType": "uint24",
+                      "name": "fee",
+                      "type": "uint24"
+                    },
+                    {
+                      "internalType": "int24",
+                      "name": "tickSpacing",
+                      "type": "int24"
+                    },
+                    {
+                      "internalType": "contract IHooks",
+                      "name": "hooks",
+                      "type": "address"
+                    }
+                  ],
+                  "internalType": "struct PoolKey",
+                  "name": "alternative",
+                  "type": "tuple"
+                },
+                {
+                  "internalType": "bool",
+                  "name": "canonicalFirst",
+                  "type": "bool"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "amount",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "minimumProfit",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "deadline",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "bytes32",
+                  "name": "salt",
+                  "type": "bytes32"
+                }
+              ],
+              "internalType": "struct OmertaArbitrageV2.Plan",
+              "name": "plan",
+              "type": "tuple"
+            }
+          ],
+          "name": "execute",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "profit",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "payable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "solver",
+              "type": "address"
+            },
+            {
+              "components": [
+                {
+                  "components": [
+                    {
+                      "internalType": "Currency",
+                      "name": "currency0",
+                      "type": "address"
+                    },
+                    {
+                      "internalType": "Currency",
+                      "name": "currency1",
+                      "type": "address"
+                    },
+                    {
+                      "internalType": "uint24",
+                      "name": "fee",
+                      "type": "uint24"
+                    },
+                    {
+                      "internalType": "int24",
+                      "name": "tickSpacing",
+                      "type": "int24"
+                    },
+                    {
+                      "internalType": "contract IHooks",
+                      "name": "hooks",
+                      "type": "address"
+                    }
+                  ],
+                  "internalType": "struct PoolKey",
+                  "name": "alternative",
+                  "type": "tuple"
+                },
+                {
+                  "internalType": "bool",
+                  "name": "canonicalFirst",
+                  "type": "bool"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "amount",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "minimumProfit",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "deadline",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "bytes32",
+                  "name": "salt",
+                  "type": "bytes32"
+                }
+              ],
+              "internalType": "struct OmertaArbitrageV2.Plan",
+              "name": "plan",
+              "type": "tuple"
+            }
+          ],
+          "name": "hashPlan",
+          "outputs": [
+            {
+              "internalType": "bytes32",
+              "name": "",
+              "type": "bytes32"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "manager",
+          "outputs": [
+            {
+              "internalType": "contract IPoolManager",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "maxInput",
+          "outputs": [
+            {
+              "internalType": "uint128",
+              "name": "",
+              "type": "uint128"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "omr",
+          "outputs": [
+            {
+              "internalType": "address",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "poolKey",
+          "outputs": [
+            {
+              "components": [
+                {
+                  "internalType": "Currency",
+                  "name": "currency0",
+                  "type": "address"
+                },
+                {
+                  "internalType": "Currency",
+                  "name": "currency1",
+                  "type": "address"
+                },
+                {
+                  "internalType": "uint24",
+                  "name": "fee",
+                  "type": "uint24"
+                },
+                {
+                  "internalType": "int24",
+                  "name": "tickSpacing",
+                  "type": "int24"
+                },
+                {
+                  "internalType": "contract IHooks",
+                  "name": "hooks",
+                  "type": "address"
+                }
+              ],
+              "internalType": "struct PoolKey",
+              "name": "",
+              "type": "tuple"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "reserveProfitBps",
+          "outputs": [
+            {
+              "internalType": "uint16",
+              "name": "",
+              "type": "uint16"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "stabilityRecipient",
+          "outputs": [
+            {
+              "internalType": "address",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "totalClaimable",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "bytes",
+              "name": "data",
+              "type": "bytes"
+            }
+          ],
+          "name": "unlockCallback",
+          "outputs": [
+            {
+              "internalType": "bytes",
+              "name": "",
+              "type": "bytes"
+            }
+          ],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "solver",
+              "type": "address"
+            },
+            {
+              "indexed": true,
+              "internalType": "PoolId",
+              "name": "alternativePool",
+              "type": "bytes32"
+            },
+            {
+              "indexed": false,
+              "internalType": "bool",
+              "name": "canonicalFirst",
+              "type": "bool"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "inputCollateral",
+              "type": "uint256"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "realizedProfit",
+              "type": "uint256"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "stabilityShare",
+              "type": "uint256"
+            }
+          ],
+          "name": "ArbitrageSettled",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "beneficiary",
+              "type": "address"
+            },
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "receiver",
+              "type": "address"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "amount",
+              "type": "uint256"
+            }
+          ],
+          "name": "Claimed",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "solver",
+              "type": "address"
+            },
+            {
+              "indexed": true,
+              "internalType": "bytes32",
+              "name": "planHash",
+              "type": "bytes32"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint64",
+              "name": "blockNumber",
+              "type": "uint64"
+            }
+          ],
+          "name": "Committed",
+          "type": "event"
+        },
+        {
+          "inputs": [],
+          "name": "IncompleteCycle",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InsufficientProfit",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidCallback",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidCommitment",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidConfiguration",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidPlan",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "ReentrancyGuardReentrantCall",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "TransferFailed",
+          "type": "error"
+        }
+      ],
+      "artifactSha256": "7a786456b7766a53e983ed67329dd3afb04a32339a089ea220affacf7a11196d",
+      "compiler": {
+        "evmVersion": "cancun",
+        "optimizer": true,
+        "runs": 800,
+        "version": "0.8.38+commit.1835d247",
+        "viaIr": true
+      },
+      "creationBytecodeHash": "0x9ca3dd97b80bbb2d3e2ed6ab8aa43d7d682db1aa824383f3c086dc80df7187d6",
+      "runtimeTemplateHash": "0x1771d6cb275bb764757db312349973d1a93d1aa21b639b0ffacf85de8ce09d32",
+      "source": "src/market-v2/OmertaArbitrageV2.sol",
+      "sourcePins": {
+        "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol": "0xa516cbf1c7d15d3517c2d668601ce016c54395bf5171918a14e2686977465f53",
+        "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol": "0xcf74f855663ce2ae00ed8352666b7935f6cddea2932fdf2c3ecd30a9b1cd0e97",
+        "lib/v4-core/src/interfaces/IExtsload.sol": "0x80b53ca4907d6f0088c3b931f2b72cad1dc4615a95094d96bd0fb8dff8d5ba43",
+        "lib/v4-core/src/interfaces/IExttload.sol": "0xc6b68283ebd8d1c789df536756726eed51c589134bb20821b236a0d22a135937",
+        "lib/v4-core/src/interfaces/IHooks.sol": "0xc131ffa2d04c10a012fe715fe2c115811526b7ea34285cf0a04ce7ce8320da8d",
+        "lib/v4-core/src/interfaces/IPoolManager.sol": "0xbdab3544da3d32dfdf7457baa94e17d5a3012952428559e013ffac45d067038e",
+        "lib/v4-core/src/interfaces/IProtocolFees.sol": "0x32a666e588a2f66334430357bb1e2424fe7eebeb98a3364b1dd16eb6ccca9848",
+        "lib/v4-core/src/interfaces/callback/IUnlockCallback.sol": "0x58c82f2bd9d7c097ed09bd0991fedc403b0ec270eb3d0158bfb095c06a03d719",
+        "lib/v4-core/src/interfaces/external/IERC20Minimal.sol": "0xeccadf1bf69ba2eb51f2fe4fa511bc7bb05bbd6b9f9a3cb8e5d83d9582613e0f",
+        "lib/v4-core/src/interfaces/external/IERC6909Claims.sol": "0xa586f345739e52b0488a0fe40b6e375cce67fdd25758408b0efcb5133ad96a48",
+        "lib/v4-core/src/libraries/BitMath.sol": "0x51b9be4f5c4fd3e80cbc9631a65244a2eb2be250b6b7f128a2035080e18aee8d",
+        "lib/v4-core/src/libraries/CustomRevert.sol": "0x111ed3031b6990c80a93ae35dde6b6ac0b7e6af471388fdd7461e91edda9b7de",
+        "lib/v4-core/src/libraries/SafeCast.sol": "0x42c4a24f996a14d358be397b71f7ec9d7daf666aaec78002c63315a6ee67aa86",
+        "lib/v4-core/src/libraries/TickMath.sol": "0x4e1a11e154eb06106cb1c4598f06cca5f5ca16eaa33494ba2f0e74981123eca8",
+        "lib/v4-core/src/types/BalanceDelta.sol": "0xa719c8fe51e0a9524280178f19f6851bcc3b3b60e73618f3d60905d35ae5569f",
+        "lib/v4-core/src/types/BeforeSwapDelta.sol": "0x2a774312d91285313d569da1a718c909655da5432310417692097a1d4dc83a78",
+        "lib/v4-core/src/types/Currency.sol": "0x4a0b84b282577ff6f8acf13ec9f4d32dbb9348748b49611d00e68bee96609c93",
+        "lib/v4-core/src/types/PoolId.sol": "0x308311916ea0f5c2fd878b6a2751eb223d170a69e33f601fae56dfe3c5d392af",
+        "lib/v4-core/src/types/PoolKey.sol": "0xf89856e0580d7a4856d3187a76858377ccee9d59702d230c338d84388221b786",
+        "lib/v4-core/src/types/PoolOperation.sol": "0x7a1a107fc1f2208abb2c9364c8c54e56e98dca27673e9441bed2b949b6382162",
+        "src/market-v2/OmertaArbitrageV2.sol": "0x1ca22739f065550f0e7b3e02964b504cf7e7f1880811f5e2880c85409d32a704"
+      }
+    },
+    "OmertaCommitmentVaultV2": {
+      "abi": [
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "safe",
+              "type": "address"
+            },
+            {
+              "internalType": "contract ICommitmentPositionManagerV2",
+              "name": "manager",
+              "type": "address"
+            },
+            {
+              "internalType": "contract IOmertaMarketStateV2",
+              "name": "state",
+              "type": "address"
+            },
+            {
+              "components": [
+                {
+                  "internalType": "Currency",
+                  "name": "currency0",
+                  "type": "address"
+                },
+                {
+                  "internalType": "Currency",
+                  "name": "currency1",
+                  "type": "address"
+                },
+                {
+                  "internalType": "uint24",
+                  "name": "fee",
+                  "type": "uint24"
+                },
+                {
+                  "internalType": "int24",
+                  "name": "tickSpacing",
+                  "type": "int24"
+                },
+                {
+                  "internalType": "contract IHooks",
+                  "name": "hooks",
+                  "type": "address"
+                }
+              ],
+              "internalType": "struct PoolKey",
+              "name": "canonicalKey",
+              "type": "tuple"
+            },
+            {
+              "internalType": "uint32",
+              "name": "maxAge",
+              "type": "uint32"
+            },
+            {
+              "internalType": "uint128",
+              "name": "minLiquidity",
+              "type": "uint128"
+            }
+          ],
+          "stateMutability": "nonpayable",
+          "type": "constructor"
+        },
+        {
+          "inputs": [],
+          "name": "acceptOwnership",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "name": "activeCampaign",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "availableBudget",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint64",
+              "name": "id",
+              "type": "uint64"
+            }
+          ],
+          "name": "campaign",
+          "outputs": [
+            {
+              "components": [
+                {
+                  "components": [
+                    {
+                      "internalType": "uint64",
+                      "name": "startsAt",
+                      "type": "uint64"
+                    },
+                    {
+                      "internalType": "uint64",
+                      "name": "endsAt",
+                      "type": "uint64"
+                    },
+                    {
+                      "internalType": "uint32",
+                      "name": "minLock",
+                      "type": "uint32"
+                    },
+                    {
+                      "internalType": "uint32",
+                      "name": "maxLock",
+                      "type": "uint32"
+                    },
+                    {
+                      "internalType": "uint32",
+                      "name": "maxObservationGap",
+                      "type": "uint32"
+                    },
+                    {
+                      "internalType": "uint24",
+                      "name": "referenceHalfWidth",
+                      "type": "uint24"
+                    },
+                    {
+                      "internalType": "uint128",
+                      "name": "maxEpochDepthWei",
+                      "type": "uint128"
+                    },
+                    {
+                      "internalType": "uint128",
+                      "name": "maxRewardPerEpoch",
+                      "type": "uint128"
+                    },
+                    {
+                      "internalType": "uint128",
+                      "name": "rewardWeiPerEthDay",
+                      "type": "uint128"
+                    }
+                  ],
+                  "internalType": "struct OmertaCommitmentVaultV2.CampaignTerms",
+                  "name": "terms",
+                  "type": "tuple"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "available",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "paidOrOwed",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "totalDepthSeconds",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "settlementBudget",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "bool",
+                  "name": "finalized",
+                  "type": "bool"
+                }
+              ],
+              "internalType": "struct OmertaCommitmentVaultV2.Campaign",
+              "name": "",
+              "type": "tuple"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "campaignCount",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint256",
+              "name": "tokenId",
+              "type": "uint256"
+            }
+          ],
+          "name": "checkpoint",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address payable",
+              "name": "recipient",
+              "type": "address"
+            }
+          ],
+          "name": "claimReward",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint256",
+              "name": "tokenId",
+              "type": "uint256"
+            },
+            {
+              "internalType": "uint64",
+              "name": "campaignId",
+              "type": "uint64"
+            },
+            {
+              "internalType": "uint32",
+              "name": "duration",
+              "type": "uint32"
+            }
+          ],
+          "name": "commit",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint256",
+              "name": "id",
+              "type": "uint256"
+            }
+          ],
+          "name": "commitment",
+          "outputs": [
+            {
+              "components": [
+                {
+                  "internalType": "address",
+                  "name": "depositor",
+                  "type": "address"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "campaignId",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "depositedAt",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "maturesAt",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "lastEpoch",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "lastObservedAt",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "generation",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "lastDepth",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "usefulDepthSeconds",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "rewardCredited",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "bool",
+                  "name": "withdrawn",
+                  "type": "bool"
+                },
+                {
+                  "internalType": "bool",
+                  "name": "rewardSettled",
+                  "type": "bool"
+                }
+              ],
+              "internalType": "struct OmertaCommitmentVaultV2.Commitment",
+              "name": "",
+              "type": "tuple"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint64",
+              "name": "campaignId",
+              "type": "uint64"
+            },
+            {
+              "internalType": "uint256",
+              "name": "id",
+              "type": "uint256"
+            }
+          ],
+          "name": "commitmentFor",
+          "outputs": [
+            {
+              "components": [
+                {
+                  "internalType": "address",
+                  "name": "depositor",
+                  "type": "address"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "campaignId",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "depositedAt",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "maturesAt",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "lastEpoch",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "lastObservedAt",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "generation",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "lastDepth",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "usefulDepthSeconds",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "rewardCredited",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "bool",
+                  "name": "withdrawn",
+                  "type": "bool"
+                },
+                {
+                  "internalType": "bool",
+                  "name": "rewardSettled",
+                  "type": "bool"
+                }
+              ],
+              "internalType": "struct OmertaCommitmentVaultV2.Commitment",
+              "name": "",
+              "type": "tuple"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "components": [
+                {
+                  "internalType": "uint64",
+                  "name": "startsAt",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "endsAt",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint32",
+                  "name": "minLock",
+                  "type": "uint32"
+                },
+                {
+                  "internalType": "uint32",
+                  "name": "maxLock",
+                  "type": "uint32"
+                },
+                {
+                  "internalType": "uint32",
+                  "name": "maxObservationGap",
+                  "type": "uint32"
+                },
+                {
+                  "internalType": "uint24",
+                  "name": "referenceHalfWidth",
+                  "type": "uint24"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "maxEpochDepthWei",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "maxRewardPerEpoch",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "rewardWeiPerEthDay",
+                  "type": "uint128"
+                }
+              ],
+              "internalType": "struct OmertaCommitmentVaultV2.CampaignTerms",
+              "name": "terms",
+              "type": "tuple"
+            }
+          ],
+          "name": "createCampaign",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "id",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "payable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint64",
+              "name": "id",
+              "type": "uint64"
+            }
+          ],
+          "name": "finalizeCampaign",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint64",
+              "name": "id",
+              "type": "uint64"
+            }
+          ],
+          "name": "fundCampaign",
+          "outputs": [],
+          "stateMutability": "payable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "marketState",
+          "outputs": [
+            {
+              "internalType": "contract IOmertaMarketStateV2",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "maxObservationAge",
+          "outputs": [
+            {
+              "internalType": "uint32",
+              "name": "",
+              "type": "uint32"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "minimumMarketLiquidity",
+          "outputs": [
+            {
+              "internalType": "uint128",
+              "name": "",
+              "type": "uint128"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "internalType": "address",
+              "name": "from",
+              "type": "address"
+            },
+            {
+              "internalType": "uint256",
+              "name": "tokenId",
+              "type": "uint256"
+            },
+            {
+              "internalType": "bytes",
+              "name": "",
+              "type": "bytes"
+            }
+          ],
+          "name": "onERC721Received",
+          "outputs": [
+            {
+              "internalType": "bytes4",
+              "name": "",
+              "type": "bytes4"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "owner",
+          "outputs": [
+            {
+              "internalType": "address",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "pauseGeneration",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "paused",
+          "outputs": [
+            {
+              "internalType": "bool",
+              "name": "",
+              "type": "bool"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "pendingOwner",
+          "outputs": [
+            {
+              "internalType": "address",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "poolId",
+          "outputs": [
+            {
+              "internalType": "bytes32",
+              "name": "",
+              "type": "bytes32"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "positionManager",
+          "outputs": [
+            {
+              "internalType": "contract ICommitmentPositionManagerV2",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint64",
+              "name": "id",
+              "type": "uint64"
+            },
+            {
+              "internalType": "address payable",
+              "name": "recipient",
+              "type": "address"
+            }
+          ],
+          "name": "recoverSettlementDust",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint64",
+              "name": "id",
+              "type": "uint64"
+            },
+            {
+              "internalType": "address payable",
+              "name": "recipient",
+              "type": "address"
+            }
+          ],
+          "name": "recoverUnusedBudget",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "renounceOwnership",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "rewardLiability",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "name": "rewards",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "bool",
+              "name": "value",
+              "type": "bool"
+            }
+          ],
+          "name": "setPaused",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint64",
+              "name": "campaignId",
+              "type": "uint64"
+            },
+            {
+              "internalType": "uint256",
+              "name": "tokenId",
+              "type": "uint256"
+            }
+          ],
+          "name": "settleCampaignReward",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint256",
+              "name": "tokenId",
+              "type": "uint256"
+            }
+          ],
+          "name": "settleReward",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint64",
+              "name": "id",
+              "type": "uint64"
+            }
+          ],
+          "name": "settlementClosesAt",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "newOwner",
+              "type": "address"
+            }
+          ],
+          "name": "transferOwnership",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint256",
+              "name": "tokenId",
+              "type": "uint256"
+            },
+            {
+              "components": [
+                {
+                  "internalType": "uint64",
+                  "name": "epoch",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "observedAt",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "int24",
+                  "name": "meanTick",
+                  "type": "int24"
+                },
+                {
+                  "internalType": "uint24",
+                  "name": "volatilityTicks",
+                  "type": "uint24"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "minLiquidity",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "omrPerEth",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "uint16",
+                  "name": "stressBps",
+                  "type": "uint16"
+                },
+                {
+                  "internalType": "uint16",
+                  "name": "sellImbalanceBps",
+                  "type": "uint16"
+                },
+                {
+                  "internalType": "bool",
+                  "name": "valid",
+                  "type": "bool"
+                }
+              ],
+              "internalType": "struct IOmertaMarketStateV2.Snapshot",
+              "name": "s",
+              "type": "tuple"
+            },
+            {
+              "internalType": "uint24",
+              "name": "halfWidth",
+              "type": "uint24"
+            }
+          ],
+          "name": "usefulDepth",
+          "outputs": [
+            {
+              "internalType": "uint128",
+              "name": "",
+              "type": "uint128"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint256",
+              "name": "tokenId",
+              "type": "uint256"
+            },
+            {
+              "internalType": "address",
+              "name": "recipient",
+              "type": "address"
+            }
+          ],
+          "name": "withdraw",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "uint64",
+              "name": "campaignId",
+              "type": "uint64"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "fundedAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "CampaignCreated",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "uint64",
+              "name": "campaignId",
+              "type": "uint64"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "depthSeconds",
+              "type": "uint256"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "reservedReward",
+              "type": "uint256"
+            }
+          ],
+          "name": "CampaignFinalized",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "uint64",
+              "name": "campaignId",
+              "type": "uint64"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "fundedAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "CampaignFunded",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "uint256",
+              "name": "tokenId",
+              "type": "uint256"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint64",
+              "name": "epoch",
+              "type": "uint64"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "depthSeconds",
+              "type": "uint256"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "reward",
+              "type": "uint256"
+            }
+          ],
+          "name": "Checkpointed",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "uint256",
+              "name": "tokenId",
+              "type": "uint256"
+            },
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "depositor",
+              "type": "address"
+            },
+            {
+              "indexed": true,
+              "internalType": "uint64",
+              "name": "campaignId",
+              "type": "uint64"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint64",
+              "name": "maturesAt",
+              "type": "uint64"
+            }
+          ],
+          "name": "Committed",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "uint256",
+              "name": "tokenId",
+              "type": "uint256"
+            }
+          ],
+          "name": "ObservationSkipped",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "previousOwner",
+              "type": "address"
+            },
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "newOwner",
+              "type": "address"
+            }
+          ],
+          "name": "OwnershipTransferStarted",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "previousOwner",
+              "type": "address"
+            },
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "newOwner",
+              "type": "address"
+            }
+          ],
+          "name": "OwnershipTransferred",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": false,
+              "internalType": "bool",
+              "name": "paused",
+              "type": "bool"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint64",
+              "name": "generation",
+              "type": "uint64"
+            }
+          ],
+          "name": "PauseChanged",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "depositor",
+              "type": "address"
+            },
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "recipient",
+              "type": "address"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "amount",
+              "type": "uint256"
+            }
+          ],
+          "name": "RewardClaimed",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "uint256",
+              "name": "tokenId",
+              "type": "uint256"
+            },
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "depositor",
+              "type": "address"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "amount",
+              "type": "uint256"
+            }
+          ],
+          "name": "RewardSettled",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "uint64",
+              "name": "campaignId",
+              "type": "uint64"
+            },
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "recipient",
+              "type": "address"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "amount",
+              "type": "uint256"
+            }
+          ],
+          "name": "UnusedBudgetRecovered",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "uint256",
+              "name": "tokenId",
+              "type": "uint256"
+            },
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "depositor",
+              "type": "address"
+            },
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "recipient",
+              "type": "address"
+            }
+          ],
+          "name": "Withdrawn",
+          "type": "event"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidCampaign",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidConfiguration",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidObservation",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidPosition",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidTransfer",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "NotMature",
+          "type": "error"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "owner",
+              "type": "address"
+            }
+          ],
+          "name": "OwnableInvalidOwner",
+          "type": "error"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "account",
+              "type": "address"
+            }
+          ],
+          "name": "OwnableUnauthorizedAccount",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "Paused",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "ReentrancyGuardReentrantCall",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "Unauthorized",
+          "type": "error"
+        }
+      ],
+      "artifactSha256": "261390ed4431b9e73f833e60c8b2696165a8b8dd6c813e542dccf431f3201412",
+      "compiler": {
+        "evmVersion": "cancun",
+        "optimizer": true,
+        "runs": 800,
+        "version": "0.8.38+commit.1835d247",
+        "viaIr": true
+      },
+      "creationBytecodeHash": "0xf9bbe0cae46aa02206ff069f58b1705af304ab0dd4c1ea00fddc41c8604a6421",
+      "runtimeTemplateHash": "0x82c0d0846c21236a55126bf97717372265806bb23344c3dca2194c69669a6d65",
+      "source": "src/market-v2/OmertaCommitmentVaultV2.sol",
+      "sourcePins": {
+        "lib/openzeppelin-contracts/contracts/access/Ownable.sol": "0xff6d0bb2e285473e5311d9d3caacb525ae3538a80758c10649a4d61029b017bb",
+        "lib/openzeppelin-contracts/contracts/access/Ownable2Step.sol": "0xdcad8898fda432696597752e8ec361b87d85c82cb258115427af006dacf7128c",
+        "lib/openzeppelin-contracts/contracts/token/ERC721/IERC721Receiver.sol": "0x88cd5e3bee2e8c36b8d9058fbcaa81ad5704281b25634122234b55ea853d8055",
+        "lib/openzeppelin-contracts/contracts/utils/Context.sol": "0x493033a8d1b176a037b2cc6a04dad01a5c157722049bbecf632ca876224dd4b2",
+        "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol": "0xa516cbf1c7d15d3517c2d668601ce016c54395bf5171918a14e2686977465f53",
+        "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol": "0xcf74f855663ce2ae00ed8352666b7935f6cddea2932fdf2c3ecd30a9b1cd0e97",
+        "lib/permit2/src/interfaces/IAllowanceTransfer.sol": "0x37f0ac203b6ef605c9533e1a739477e8e9dcea90710b40e645a367f8a21ace29",
+        "lib/permit2/src/interfaces/IEIP712.sol": "0xfdccf2b9639070803cd0e4198427fb0df3cc452ca59bd3b8a0d957a9a4254138",
+        "lib/v4-core/src/interfaces/IExtsload.sol": "0x80b53ca4907d6f0088c3b931f2b72cad1dc4615a95094d96bd0fb8dff8d5ba43",
+        "lib/v4-core/src/interfaces/IExttload.sol": "0xc6b68283ebd8d1c789df536756726eed51c589134bb20821b236a0d22a135937",
+        "lib/v4-core/src/interfaces/IHooks.sol": "0xc131ffa2d04c10a012fe715fe2c115811526b7ea34285cf0a04ce7ce8320da8d",
+        "lib/v4-core/src/interfaces/IPoolManager.sol": "0xbdab3544da3d32dfdf7457baa94e17d5a3012952428559e013ffac45d067038e",
+        "lib/v4-core/src/interfaces/IProtocolFees.sol": "0x32a666e588a2f66334430357bb1e2424fe7eebeb98a3364b1dd16eb6ccca9848",
+        "lib/v4-core/src/interfaces/external/IERC20Minimal.sol": "0xeccadf1bf69ba2eb51f2fe4fa511bc7bb05bbd6b9f9a3cb8e5d83d9582613e0f",
+        "lib/v4-core/src/interfaces/external/IERC6909Claims.sol": "0xa586f345739e52b0488a0fe40b6e375cce67fdd25758408b0efcb5133ad96a48",
+        "lib/v4-core/src/libraries/BitMath.sol": "0x51b9be4f5c4fd3e80cbc9631a65244a2eb2be250b6b7f128a2035080e18aee8d",
+        "lib/v4-core/src/libraries/CustomRevert.sol": "0x111ed3031b6990c80a93ae35dde6b6ac0b7e6af471388fdd7461e91edda9b7de",
+        "lib/v4-core/src/libraries/FixedPoint96.sol": "0xef5c3fd41aee26bb12aa1c32873cfee88e67eddfe7c2b32283786265ac669741",
+        "lib/v4-core/src/libraries/FullMath.sol": "0x4fc73a00817193fd3cac1cc03d8167d21af97d75f1815a070ee31a90c702b4c2",
+        "lib/v4-core/src/libraries/SafeCast.sol": "0x42c4a24f996a14d358be397b71f7ec9d7daf666aaec78002c63315a6ee67aa86",
+        "lib/v4-core/src/libraries/SqrtPriceMath.sol": "0xf8079fe6e3460db495451d06b1705e18f1c4075c1af96a31ad313545f7082982",
+        "lib/v4-core/src/libraries/TickMath.sol": "0x4e1a11e154eb06106cb1c4598f06cca5f5ca16eaa33494ba2f0e74981123eca8",
+        "lib/v4-core/src/libraries/UnsafeMath.sol": "0xa6e55e0a43a15df2df471d9972cd48f613d07c663ecb8bbeaf7623f6f99bcce4",
+        "lib/v4-core/src/types/BalanceDelta.sol": "0xa719c8fe51e0a9524280178f19f6851bcc3b3b60e73618f3d60905d35ae5569f",
+        "lib/v4-core/src/types/BeforeSwapDelta.sol": "0x2a774312d91285313d569da1a718c909655da5432310417692097a1d4dc83a78",
+        "lib/v4-core/src/types/Currency.sol": "0x4a0b84b282577ff6f8acf13ec9f4d32dbb9348748b49611d00e68bee96609c93",
+        "lib/v4-core/src/types/PoolId.sol": "0x308311916ea0f5c2fd878b6a2751eb223d170a69e33f601fae56dfe3c5d392af",
+        "lib/v4-core/src/types/PoolKey.sol": "0xf89856e0580d7a4856d3187a76858377ccee9d59702d230c338d84388221b786",
+        "lib/v4-core/src/types/PoolOperation.sol": "0x7a1a107fc1f2208abb2c9364c8c54e56e98dca27673e9441bed2b949b6382162",
+        "lib/v4-periphery/src/interfaces/IEIP712_v4.sol": "0xd7f7115476e307a0bfc32a0f0a0f5434e9e5ca62a6c5af1e18b75e48161bb408",
+        "lib/v4-periphery/src/interfaces/IERC721Permit_v4.sol": "0x103adbba724ef536abc536fe8a4d7dc12880724c562109b69f2adce4a91fa017",
+        "lib/v4-periphery/src/interfaces/IImmutableState.sol": "0x36ab3100e87457ecf04887f4f540e34fd7f21d8e3b83880cb679239e60b7b06b",
+        "lib/v4-periphery/src/interfaces/IMulticall_v4.sol": "0x336bec303f7ff86497d2679464c5adad5040f412b3d0769ce5e1d2a42f7e2c08",
+        "lib/v4-periphery/src/interfaces/INotifier.sol": "0xfdc5187a98240a1691aae98b7dd2444d4c2bfb4746f3c34de9f3d18399c17c5e",
+        "lib/v4-periphery/src/interfaces/IPermit2Forwarder.sol": "0xfad472937280e861125ff12aa6f9c2cf7440fbb20a2cc29485c24662ad4279c5",
+        "lib/v4-periphery/src/interfaces/IPoolInitializer_v4.sol": "0x2e4feda94650a2642039e0309ffdec480ee050bc40864bf5e1dba42bb4dc9e98",
+        "lib/v4-periphery/src/interfaces/IPositionManager.sol": "0x62dfa0cbee8314ee7e6787db8bc1d364245c340f940875ac7ff11e89d074fc7e",
+        "lib/v4-periphery/src/interfaces/ISubscriber.sol": "0x34ceadec4a63019680e543fe73197f198a55c825d86e18f327840354760b57e7",
+        "lib/v4-periphery/src/interfaces/IUnorderedNonce.sol": "0xd7f32fee74dc7d1a3b078ca1263961baccaa6bf434c79e8fe0e092e30c3e0ec3",
+        "lib/v4-periphery/src/libraries/PositionInfoLibrary.sol": "0xc5ddf96bd088bc87ea50a20f907fc932fb28397a42682a301b268a11b7f34078",
+        "src/market-v2/IOmertaMarketStateV2.sol": "0x6b8deba1c3a95d5b617dab08696d8b2603b4cda3b755d4976b6eb6ac28b34ab4",
+        "src/market-v2/OmertaCommitmentVaultV2.sol": "0xf6a5e9ab5f0edfaa9a2b5c440a7cd527ec5ea717217955b00a821ea6119e6bfa"
+      }
+    },
+    "OmertaInventoryBondV2": {
+      "abi": [
+        {
+          "inputs": [
+            {
+              "components": [
+                {
+                  "internalType": "address",
+                  "name": "safe",
+                  "type": "address"
+                },
+                {
+                  "internalType": "address",
+                  "name": "proceedsRecipient",
+                  "type": "address"
+                },
+                {
+                  "internalType": "contract IPoolManager",
+                  "name": "manager",
+                  "type": "address"
+                },
+                {
+                  "components": [
+                    {
+                      "internalType": "Currency",
+                      "name": "currency0",
+                      "type": "address"
+                    },
+                    {
+                      "internalType": "Currency",
+                      "name": "currency1",
+                      "type": "address"
+                    },
+                    {
+                      "internalType": "uint24",
+                      "name": "fee",
+                      "type": "uint24"
+                    },
+                    {
+                      "internalType": "int24",
+                      "name": "tickSpacing",
+                      "type": "int24"
+                    },
+                    {
+                      "internalType": "contract IHooks",
+                      "name": "hooks",
+                      "type": "address"
+                    }
+                  ],
+                  "internalType": "struct PoolKey",
+                  "name": "key",
+                  "type": "tuple"
+                },
+                {
+                  "internalType": "contract IOmertaMarketStateV2",
+                  "name": "marketState",
+                  "type": "address"
+                },
+                {
+                  "internalType": "uint32",
+                  "name": "maxObservationAge",
+                  "type": "uint32"
+                },
+                {
+                  "internalType": "uint32",
+                  "name": "vestingSeconds",
+                  "type": "uint32"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "minLiquidity",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint24",
+                  "name": "maxSpotDeviationTicks",
+                  "type": "uint24"
+                },
+                {
+                  "internalType": "uint16",
+                  "name": "discountBps",
+                  "type": "uint16"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "minNativePurchase",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "maxNativePurchase",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "maxNativePerEpoch",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "maxNativeLifetime",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "maxOmrPerPurchase",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "maxOmrPerEpoch",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "maxOmrLifetime",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "maxOmrPerEth",
+                  "type": "uint256"
+                }
+              ],
+              "internalType": "struct OmertaInventoryBondV2.Config",
+              "name": "c",
+              "type": "tuple"
+            }
+          ],
+          "stateMutability": "nonpayable",
+          "type": "constructor"
+        },
+        {
+          "inputs": [],
+          "name": "availableInventory",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "bytes32",
+              "name": "id",
+              "type": "bytes32"
+            }
+          ],
+          "name": "claim",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "amount",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "claimProceeds",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "bytes32",
+              "name": "id",
+              "type": "bytes32"
+            }
+          ],
+          "name": "claimable",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "discountBps",
+          "outputs": [
+            {
+              "internalType": "uint16",
+              "name": "",
+              "type": "uint16"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "epochNativePurchased",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "epochOmrPurchased",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint256",
+              "name": "amount",
+              "type": "uint256"
+            }
+          ],
+          "name": "fundInventory",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "lastPurchaseEpoch",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "lastPurchaseObservedAt",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "manager",
+          "outputs": [
+            {
+              "internalType": "contract IPoolManager",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "marketState",
+          "outputs": [
+            {
+              "internalType": "contract IOmertaMarketStateV2",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "maxNativeLifetime",
+          "outputs": [
+            {
+              "internalType": "uint128",
+              "name": "",
+              "type": "uint128"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "maxNativePerEpoch",
+          "outputs": [
+            {
+              "internalType": "uint128",
+              "name": "",
+              "type": "uint128"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "maxNativePurchase",
+          "outputs": [
+            {
+              "internalType": "uint128",
+              "name": "",
+              "type": "uint128"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "maxObservationAge",
+          "outputs": [
+            {
+              "internalType": "uint32",
+              "name": "",
+              "type": "uint32"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "maxOmrLifetime",
+          "outputs": [
+            {
+              "internalType": "uint128",
+              "name": "",
+              "type": "uint128"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "maxOmrPerEpoch",
+          "outputs": [
+            {
+              "internalType": "uint128",
+              "name": "",
+              "type": "uint128"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "maxOmrPerEth",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "maxOmrPerPurchase",
+          "outputs": [
+            {
+              "internalType": "uint128",
+              "name": "",
+              "type": "uint128"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "maxSpotDeviationTicks",
+          "outputs": [
+            {
+              "internalType": "uint24",
+              "name": "",
+              "type": "uint24"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "minLiquidity",
+          "outputs": [
+            {
+              "internalType": "uint128",
+              "name": "",
+              "type": "uint128"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "minNativePurchase",
+          "outputs": [
+            {
+              "internalType": "uint128",
+              "name": "",
+              "type": "uint128"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "nativePurchased",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "bytes32",
+              "name": "",
+              "type": "bytes32"
+            }
+          ],
+          "name": "notes",
+          "outputs": [
+            {
+              "internalType": "address",
+              "name": "beneficiary",
+              "type": "address"
+            },
+            {
+              "internalType": "uint64",
+              "name": "start",
+              "type": "uint64"
+            },
+            {
+              "internalType": "uint64",
+              "name": "end",
+              "type": "uint64"
+            },
+            {
+              "internalType": "uint128",
+              "name": "amount",
+              "type": "uint128"
+            },
+            {
+              "internalType": "uint128",
+              "name": "claimed",
+              "type": "uint128"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "omr",
+          "outputs": [
+            {
+              "internalType": "contract IERC20",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "omrPurchased",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "outstandingClaims",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "paused",
+          "outputs": [
+            {
+              "internalType": "bool",
+              "name": "",
+              "type": "bool"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "poolId",
+          "outputs": [
+            {
+              "internalType": "PoolId",
+              "name": "",
+              "type": "bytes32"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "proceedsOwed",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "proceedsRecipient",
+          "outputs": [
+            {
+              "internalType": "address",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint64",
+              "name": "expectedEpoch",
+              "type": "uint64"
+            },
+            {
+              "internalType": "uint256",
+              "name": "minimumOmr",
+              "type": "uint256"
+            },
+            {
+              "internalType": "uint64",
+              "name": "deadline",
+              "type": "uint64"
+            },
+            {
+              "internalType": "bytes32",
+              "name": "nonce",
+              "type": "bytes32"
+            }
+          ],
+          "name": "purchase",
+          "outputs": [
+            {
+              "internalType": "bytes32",
+              "name": "id",
+              "type": "bytes32"
+            },
+            {
+              "internalType": "uint256",
+              "name": "amount",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "payable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint256",
+              "name": "nativeAmount",
+              "type": "uint256"
+            },
+            {
+              "internalType": "uint64",
+              "name": "expectedEpoch",
+              "type": "uint64"
+            }
+          ],
+          "name": "quote",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "amount",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint256",
+              "name": "amount",
+              "type": "uint256"
+            }
+          ],
+          "name": "retireInventory",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "safe",
+          "outputs": [
+            {
+              "internalType": "address",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "bool",
+              "name": "value",
+              "type": "bool"
+            }
+          ],
+          "name": "setPaused",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "vestingSeconds",
+          "outputs": [
+            {
+              "internalType": "uint32",
+              "name": "",
+              "type": "uint32"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "bytes32",
+              "name": "noteId",
+              "type": "bytes32"
+            },
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "beneficiary",
+              "type": "address"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "omrAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "Claimed",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "donor",
+              "type": "address"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "omrAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "InventoryFunded",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "omrAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "InventoryRetired",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": false,
+              "internalType": "bool",
+              "name": "paused",
+              "type": "bool"
+            }
+          ],
+          "name": "PauseSet",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "recipient",
+              "type": "address"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "nativeAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "ProceedsClaimed",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "bytes32",
+              "name": "noteId",
+              "type": "bytes32"
+            },
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "buyer",
+              "type": "address"
+            },
+            {
+              "indexed": true,
+              "internalType": "uint64",
+              "name": "epoch",
+              "type": "uint64"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "nativePaid",
+              "type": "uint256"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "omrReserved",
+              "type": "uint256"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint64",
+              "name": "vestingEnd",
+              "type": "uint64"
+            }
+          ],
+          "name": "Purchased",
+          "type": "event"
+        },
+        {
+          "inputs": [],
+          "name": "BadConfiguration",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "BudgetExceeded",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InsufficientInventory",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidObservation",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidQuote",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidRecipient",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "NoClaim",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "Paused",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "ReentrancyGuardReentrantCall",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "Replay",
+          "type": "error"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "token",
+              "type": "address"
+            }
+          ],
+          "name": "SafeERC20FailedOperation",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "TransferFailed",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "Unauthorized",
+          "type": "error"
+        }
+      ],
+      "artifactSha256": "eb9808df507b645e104cd4d13c1feb2531f7c09109780e19a80eda7ff2ae8a3d",
+      "compiler": {
+        "evmVersion": "cancun",
+        "optimizer": true,
+        "runs": 800,
+        "version": "0.8.38+commit.1835d247",
+        "viaIr": true
+      },
+      "creationBytecodeHash": "0x9507d34f91bf67aaf0a80ef213b567d25b6271b224beea7b0754b8e59c0d9986",
+      "runtimeTemplateHash": "0xd316622191080ed4aa7a941ae0ef4580b5725c3276ce442c693ef321d1f30638",
+      "source": "src/market-v2/OmertaInventoryBondV2.sol",
+      "sourcePins": {
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol": "0xd5ea07362ab630a6a3dee4285a74cf2377044ca2e4be472755ad64d7c5d4b69d",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol": "0x0afcb7e740d1537b252cb2676f600465ce6938398569f09ba1b9ca240dde2dfc",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol": "0x1a6221315ce0307746c2c4827c125d821ee796c74a676787762f4778671d4f44",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol": "0x74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol": "0x304d732678032a9781ae85c8f204c8fba3d3a5e31c02616964e75cfdc5049098",
+        "lib/openzeppelin-contracts/contracts/utils/Panic.sol": "0xf7fe324703a64fc51702311dc51562d5cb1497734f074e4f483bfb6717572d7a",
+        "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol": "0xa516cbf1c7d15d3517c2d668601ce016c54395bf5171918a14e2686977465f53",
+        "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol": "0xcf74f855663ce2ae00ed8352666b7935f6cddea2932fdf2c3ecd30a9b1cd0e97",
+        "lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol": "0x8891738ffe910f0cf2da09566928589bf5d63f4524dd734fd9cedbac3274dd5c",
+        "lib/openzeppelin-contracts/contracts/utils/math/Math.sol": "0x59973a93b1f983f94e10529f46ca46544a9fec2b5f56fb1390bbe9e0dc79f857",
+        "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol": "0xc8cae21c9ae4a46e5162ff9bf5b351d6fa6a6eba72d515f3bc1bdfeda7fdf083",
+        "lib/v4-core/src/interfaces/IExtsload.sol": "0x80b53ca4907d6f0088c3b931f2b72cad1dc4615a95094d96bd0fb8dff8d5ba43",
+        "lib/v4-core/src/interfaces/IExttload.sol": "0xc6b68283ebd8d1c789df536756726eed51c589134bb20821b236a0d22a135937",
+        "lib/v4-core/src/interfaces/IHooks.sol": "0xc131ffa2d04c10a012fe715fe2c115811526b7ea34285cf0a04ce7ce8320da8d",
+        "lib/v4-core/src/interfaces/IPoolManager.sol": "0xbdab3544da3d32dfdf7457baa94e17d5a3012952428559e013ffac45d067038e",
+        "lib/v4-core/src/interfaces/IProtocolFees.sol": "0x32a666e588a2f66334430357bb1e2424fe7eebeb98a3364b1dd16eb6ccca9848",
+        "lib/v4-core/src/interfaces/external/IERC20Minimal.sol": "0xeccadf1bf69ba2eb51f2fe4fa511bc7bb05bbd6b9f9a3cb8e5d83d9582613e0f",
+        "lib/v4-core/src/interfaces/external/IERC6909Claims.sol": "0xa586f345739e52b0488a0fe40b6e375cce67fdd25758408b0efcb5133ad96a48",
+        "lib/v4-core/src/libraries/CustomRevert.sol": "0x111ed3031b6990c80a93ae35dde6b6ac0b7e6af471388fdd7461e91edda9b7de",
+        "lib/v4-core/src/libraries/FixedPoint128.sol": "0xad236e10853f4b4b20a35a9bb52b857c4fc79874846b7e444e06ead7f2630542",
+        "lib/v4-core/src/libraries/FullMath.sol": "0x4fc73a00817193fd3cac1cc03d8167d21af97d75f1815a070ee31a90c702b4c2",
+        "lib/v4-core/src/libraries/LiquidityMath.sol": "0x000ef2eadcc1eb7b2c18a77655f94e76e0e860f605783484657ef65fd6eda353",
+        "lib/v4-core/src/libraries/Position.sol": "0xddab2a831f1befb6abf5567e77c4582169ca8156cf69eb4f22d8e87f7226a3f9",
+        "lib/v4-core/src/libraries/SafeCast.sol": "0x42c4a24f996a14d358be397b71f7ec9d7daf666aaec78002c63315a6ee67aa86",
+        "lib/v4-core/src/libraries/StateLibrary.sol": "0x96db333ee126a841dd959e38e452cc59d73583cb0437a1d48b2052e33a74f952",
+        "lib/v4-core/src/types/BalanceDelta.sol": "0xa719c8fe51e0a9524280178f19f6851bcc3b3b60e73618f3d60905d35ae5569f",
+        "lib/v4-core/src/types/BeforeSwapDelta.sol": "0x2a774312d91285313d569da1a718c909655da5432310417692097a1d4dc83a78",
+        "lib/v4-core/src/types/Currency.sol": "0x4a0b84b282577ff6f8acf13ec9f4d32dbb9348748b49611d00e68bee96609c93",
+        "lib/v4-core/src/types/PoolId.sol": "0x308311916ea0f5c2fd878b6a2751eb223d170a69e33f601fae56dfe3c5d392af",
+        "lib/v4-core/src/types/PoolKey.sol": "0xf89856e0580d7a4856d3187a76858377ccee9d59702d230c338d84388221b786",
+        "lib/v4-core/src/types/PoolOperation.sol": "0x7a1a107fc1f2208abb2c9364c8c54e56e98dca27673e9441bed2b949b6382162",
+        "src/market-v2/IOmertaMarketStateV2.sol": "0x6b8deba1c3a95d5b617dab08696d8b2603b4cda3b755d4976b6eb6ac28b34ab4",
+        "src/market-v2/IOmertaRestrictedOMRV2.sol": "0xcea3bdf1451b2c4d60903366c75516105762384f00525c44698d84d002443a51",
+        "src/market-v2/OmertaInventoryBondV2.sol": "0x6d7fe79727ea07ab5d50eacd866ca61c461dd2f0df696c4038b969d35e0ac62b"
+      }
+    },
+    "OmertaReserveFundingV2": {
+      "abi": [
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "safe_",
+              "type": "address"
+            },
+            {
+              "internalType": "contract IERC20",
+              "name": "omr_",
+              "type": "address"
+            },
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "tranche_",
+              "type": "uint8"
+            }
+          ],
+          "stateMutability": "nonpayable",
+          "type": "constructor"
+        },
+        {
+          "stateMutability": "payable",
+          "type": "receive"
+        },
+        {
+          "inputs": [],
+          "name": "CONTROLLER_UPDATE_DELAY",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "PROPOSAL_GRACE_PERIOD",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "contract OmertaStabilityControllerV2",
+              "name": "controller_",
+              "type": "address"
+            }
+          ],
+          "name": "bindController",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "cancelControllerProposal",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "controller",
+          "outputs": [
+            {
+              "internalType": "contract OmertaStabilityControllerV2",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "controllerExecutableAt",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "executeControllerProposal",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "flush",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "forceExecuteControllerProposal",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "omr",
+          "outputs": [
+            {
+              "internalType": "contract IERC20",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "pendingController",
+          "outputs": [
+            {
+              "internalType": "contract OmertaStabilityControllerV2",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "pendingControllerRuntimeHash",
+          "outputs": [
+            {
+              "internalType": "bytes32",
+              "name": "",
+              "type": "bytes32"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "contract OmertaStabilityControllerV2",
+              "name": "candidate",
+              "type": "address"
+            },
+            {
+              "internalType": "bytes32",
+              "name": "expectedRuntimeHash",
+              "type": "bytes32"
+            }
+          ],
+          "name": "proposeController",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "safe",
+          "outputs": [
+            {
+              "internalType": "address",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "totalNativeFunded",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "totalOmrFunded",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "tranche",
+          "outputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "",
+              "type": "uint8"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "controller",
+              "type": "address"
+            }
+          ],
+          "name": "ControllerBound",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "previous",
+              "type": "address"
+            },
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "current",
+              "type": "address"
+            }
+          ],
+          "name": "ControllerChanged",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "controller",
+              "type": "address"
+            }
+          ],
+          "name": "ControllerProposalCancelled",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "controller",
+              "type": "address"
+            },
+            {
+              "indexed": false,
+              "internalType": "bytes32",
+              "name": "runtimeHash",
+              "type": "bytes32"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint64",
+              "name": "executableAt",
+              "type": "uint64"
+            }
+          ],
+          "name": "ControllerProposed",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "nativeAmount",
+              "type": "uint256"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "omrAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "Funded",
+          "type": "event"
+        },
+        {
+          "inputs": [],
+          "name": "AlreadyBound",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "ControllerUpdateExpired",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "ControllerUpdateNotReady",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidConfiguration",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "ReentrancyGuardReentrantCall",
+          "type": "error"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "token",
+              "type": "address"
+            }
+          ],
+          "name": "SafeERC20FailedOperation",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "Unauthorized",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "Unbound",
+          "type": "error"
+        }
+      ],
+      "artifactSha256": "dd72bc35ab792136018bb7394eeab9f79a00c63a35e4c54aa6a25ba1440df190",
+      "compiler": {
+        "evmVersion": "cancun",
+        "optimizer": true,
+        "runs": 800,
+        "version": "0.8.38+commit.1835d247",
+        "viaIr": true
+      },
+      "creationBytecodeHash": "0xb773dd0bc9e50d01f9e71ca73022b95fe64c37097382e80f101cac905cde7d8f",
+      "runtimeTemplateHash": "0xf20cfb46e13ea3b311324edccd50d94eb1568c50fc23aea26b8a94f9600c3bd8",
+      "source": "src/market-v2/OmertaReserveFundingV2.sol",
+      "sourcePins": {
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol": "0xd5ea07362ab630a6a3dee4285a74cf2377044ca2e4be472755ad64d7c5d4b69d",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol": "0x0afcb7e740d1537b252cb2676f600465ce6938398569f09ba1b9ca240dde2dfc",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol": "0x1a6221315ce0307746c2c4827c125d821ee796c74a676787762f4778671d4f44",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol": "0x74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol": "0x304d732678032a9781ae85c8f204c8fba3d3a5e31c02616964e75cfdc5049098",
+        "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol": "0xa516cbf1c7d15d3517c2d668601ce016c54395bf5171918a14e2686977465f53",
+        "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol": "0xcf74f855663ce2ae00ed8352666b7935f6cddea2932fdf2c3ecd30a9b1cd0e97",
+        "lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol": "0x8891738ffe910f0cf2da09566928589bf5d63f4524dd734fd9cedbac3274dd5c",
+        "lib/v4-core/src/interfaces/IExtsload.sol": "0x80b53ca4907d6f0088c3b931f2b72cad1dc4615a95094d96bd0fb8dff8d5ba43",
+        "lib/v4-core/src/interfaces/IExttload.sol": "0xc6b68283ebd8d1c789df536756726eed51c589134bb20821b236a0d22a135937",
+        "lib/v4-core/src/interfaces/IHooks.sol": "0xc131ffa2d04c10a012fe715fe2c115811526b7ea34285cf0a04ce7ce8320da8d",
+        "lib/v4-core/src/interfaces/IPoolManager.sol": "0xbdab3544da3d32dfdf7457baa94e17d5a3012952428559e013ffac45d067038e",
+        "lib/v4-core/src/interfaces/IProtocolFees.sol": "0x32a666e588a2f66334430357bb1e2424fe7eebeb98a3364b1dd16eb6ccca9848",
+        "lib/v4-core/src/interfaces/callback/IUnlockCallback.sol": "0x58c82f2bd9d7c097ed09bd0991fedc403b0ec270eb3d0158bfb095c06a03d719",
+        "lib/v4-core/src/interfaces/external/IERC20Minimal.sol": "0xeccadf1bf69ba2eb51f2fe4fa511bc7bb05bbd6b9f9a3cb8e5d83d9582613e0f",
+        "lib/v4-core/src/interfaces/external/IERC6909Claims.sol": "0xa586f345739e52b0488a0fe40b6e375cce67fdd25758408b0efcb5133ad96a48",
+        "lib/v4-core/src/libraries/BitMath.sol": "0x51b9be4f5c4fd3e80cbc9631a65244a2eb2be250b6b7f128a2035080e18aee8d",
+        "lib/v4-core/src/libraries/CustomRevert.sol": "0x111ed3031b6990c80a93ae35dde6b6ac0b7e6af471388fdd7461e91edda9b7de",
+        "lib/v4-core/src/libraries/FixedPoint128.sol": "0xad236e10853f4b4b20a35a9bb52b857c4fc79874846b7e444e06ead7f2630542",
+        "lib/v4-core/src/libraries/FixedPoint96.sol": "0xef5c3fd41aee26bb12aa1c32873cfee88e67eddfe7c2b32283786265ac669741",
+        "lib/v4-core/src/libraries/FullMath.sol": "0x4fc73a00817193fd3cac1cc03d8167d21af97d75f1815a070ee31a90c702b4c2",
+        "lib/v4-core/src/libraries/Hooks.sol": "0xd679b4b2d429689bc44f136050ebc958fb2d7d0d3a3c7b3e48c08ab4fba09aaa",
+        "lib/v4-core/src/libraries/LPFeeLibrary.sol": "0xbf6914e01014e7c1044111feb7df7a3d96bb503b3da827ad8464b1955580d13b",
+        "lib/v4-core/src/libraries/LiquidityMath.sol": "0x000ef2eadcc1eb7b2c18a77655f94e76e0e860f605783484657ef65fd6eda353",
+        "lib/v4-core/src/libraries/ParseBytes.sol": "0x7533b13f53ee2c2c55500100b22ffd6e37e7523c27874edc98663d53a8672b15",
+        "lib/v4-core/src/libraries/Position.sol": "0xddab2a831f1befb6abf5567e77c4582169ca8156cf69eb4f22d8e87f7226a3f9",
+        "lib/v4-core/src/libraries/SafeCast.sol": "0x42c4a24f996a14d358be397b71f7ec9d7daf666aaec78002c63315a6ee67aa86",
+        "lib/v4-core/src/libraries/SqrtPriceMath.sol": "0xf8079fe6e3460db495451d06b1705e18f1c4075c1af96a31ad313545f7082982",
+        "lib/v4-core/src/libraries/StateLibrary.sol": "0x96db333ee126a841dd959e38e452cc59d73583cb0437a1d48b2052e33a74f952",
+        "lib/v4-core/src/libraries/TickMath.sol": "0x4e1a11e154eb06106cb1c4598f06cca5f5ca16eaa33494ba2f0e74981123eca8",
+        "lib/v4-core/src/libraries/UnsafeMath.sol": "0xa6e55e0a43a15df2df471d9972cd48f613d07c663ecb8bbeaf7623f6f99bcce4",
+        "lib/v4-core/src/types/BalanceDelta.sol": "0xa719c8fe51e0a9524280178f19f6851bcc3b3b60e73618f3d60905d35ae5569f",
+        "lib/v4-core/src/types/BeforeSwapDelta.sol": "0x2a774312d91285313d569da1a718c909655da5432310417692097a1d4dc83a78",
+        "lib/v4-core/src/types/Currency.sol": "0x4a0b84b282577ff6f8acf13ec9f4d32dbb9348748b49611d00e68bee96609c93",
+        "lib/v4-core/src/types/PoolId.sol": "0x308311916ea0f5c2fd878b6a2751eb223d170a69e33f601fae56dfe3c5d392af",
+        "lib/v4-core/src/types/PoolKey.sol": "0xf89856e0580d7a4856d3187a76858377ccee9d59702d230c338d84388221b786",
+        "lib/v4-core/src/types/PoolOperation.sol": "0x7a1a107fc1f2208abb2c9364c8c54e56e98dca27673e9441bed2b949b6382162",
+        "lib/v4-periphery/src/libraries/LiquidityAmounts.sol": "0x8ea74b89831877ffe657f8461164a01a6f3c7e46f415410854fca8d28a8cab53",
+        "src/market-v2/IOmertaMarketStateV2.sol": "0x6b8deba1c3a95d5b617dab08696d8b2603b4cda3b755d4976b6eb6ac28b34ab4",
+        "src/market-v2/IOmertaRestrictedOMRV2.sol": "0xcea3bdf1451b2c4d60903366c75516105762384f00525c44698d84d002443a51",
+        "src/market-v2/OmertaReserveFundingV2.sol": "0xf07510d35b371141f1090e054f5977f85616e660b0fd9e2a0ac551a5adf8a80e",
+        "src/market-v2/OmertaStabilityControllerV2.sol": "0xdd7934f6a28368529d8f2f28b4739f64e639de64d0c7ccc20a90bf65f8c9f105"
+      }
+    },
+    "OmertaStabilityControllerV2": {
+      "abi": [
+        {
+          "inputs": [
+            {
+              "components": [
+                {
+                  "internalType": "address",
+                  "name": "safe",
+                  "type": "address"
+                },
+                {
+                  "internalType": "contract IPoolManager",
+                  "name": "manager",
+                  "type": "address"
+                },
+                {
+                  "components": [
+                    {
+                      "internalType": "Currency",
+                      "name": "currency0",
+                      "type": "address"
+                    },
+                    {
+                      "internalType": "Currency",
+                      "name": "currency1",
+                      "type": "address"
+                    },
+                    {
+                      "internalType": "uint24",
+                      "name": "fee",
+                      "type": "uint24"
+                    },
+                    {
+                      "internalType": "int24",
+                      "name": "tickSpacing",
+                      "type": "int24"
+                    },
+                    {
+                      "internalType": "contract IHooks",
+                      "name": "hooks",
+                      "type": "address"
+                    }
+                  ],
+                  "internalType": "struct PoolKey",
+                  "name": "key",
+                  "type": "tuple"
+                },
+                {
+                  "internalType": "contract IOmertaMarketStateV2",
+                  "name": "marketState",
+                  "type": "address"
+                },
+                {
+                  "internalType": "address[7]",
+                  "name": "feeRecipients",
+                  "type": "address[7]"
+                },
+                {
+                  "components": [
+                    {
+                      "internalType": "uint128",
+                      "name": "nativePerAction",
+                      "type": "uint128"
+                    },
+                    {
+                      "internalType": "uint128",
+                      "name": "omrPerAction",
+                      "type": "uint128"
+                    },
+                    {
+                      "internalType": "uint128",
+                      "name": "nativePerEpisode",
+                      "type": "uint128"
+                    },
+                    {
+                      "internalType": "uint128",
+                      "name": "omrPerEpisode",
+                      "type": "uint128"
+                    },
+                    {
+                      "internalType": "uint128",
+                      "name": "nativeLifetime",
+                      "type": "uint128"
+                    },
+                    {
+                      "internalType": "uint128",
+                      "name": "omrLifetime",
+                      "type": "uint128"
+                    },
+                    {
+                      "internalType": "uint128",
+                      "name": "nativeRegeneration",
+                      "type": "uint128"
+                    },
+                    {
+                      "internalType": "uint128",
+                      "name": "omrRegeneration",
+                      "type": "uint128"
+                    }
+                  ],
+                  "internalType": "struct OmertaStabilityControllerV2.Limits[7]",
+                  "name": "limits",
+                  "type": "tuple[7]"
+                },
+                {
+                  "internalType": "uint32",
+                  "name": "maxObservationAge",
+                  "type": "uint32"
+                },
+                {
+                  "internalType": "uint32",
+                  "name": "cooldown",
+                  "type": "uint32"
+                },
+                {
+                  "internalType": "uint32",
+                  "name": "recoveryInterval",
+                  "type": "uint32"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "minLiquidity",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint24",
+                  "name": "maxSpotDeviationTicks",
+                  "type": "uint24"
+                },
+                {
+                  "internalType": "uint24",
+                  "name": "minBandTicks",
+                  "type": "uint24"
+                },
+                {
+                  "internalType": "uint24",
+                  "name": "maxBandTicks",
+                  "type": "uint24"
+                },
+                {
+                  "internalType": "uint16",
+                  "name": "stressOnBps",
+                  "type": "uint16"
+                },
+                {
+                  "internalType": "uint16",
+                  "name": "stressOffBps",
+                  "type": "uint16"
+                },
+                {
+                  "internalType": "uint8",
+                  "name": "recoveryX",
+                  "type": "uint8"
+                },
+                {
+                  "internalType": "uint8",
+                  "name": "recoveryY",
+                  "type": "uint8"
+                },
+                {
+                  "internalType": "int24",
+                  "name": "turfLower",
+                  "type": "int24"
+                },
+                {
+                  "internalType": "int24",
+                  "name": "turfUpper",
+                  "type": "int24"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "turfSeasonStart",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "turfSeasonEnd",
+                  "type": "uint64"
+                }
+              ],
+              "internalType": "struct OmertaStabilityControllerV2.Config",
+              "name": "c",
+              "type": "tuple"
+            }
+          ],
+          "stateMutability": "nonpayable",
+          "type": "constructor"
+        },
+        {
+          "stateMutability": "payable",
+          "type": "receive"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "t",
+              "type": "uint8"
+            }
+          ],
+          "name": "account",
+          "outputs": [
+            {
+              "components": [
+                {
+                  "internalType": "uint256",
+                  "name": "idleNative",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "idleOmr",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "nativeFees",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "omrFees",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "nativeDeployed",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "omrDeployed",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "nativeReturned",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "uint256",
+                  "name": "omrReturned",
+                  "type": "uint256"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "nativeCapacity",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "omrCapacity",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "lastDeploymentEpoch",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "lastDeploymentAt",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "lastRecoveryEpoch",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "lastRecoveryAt",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint32",
+                  "name": "recoveryVotes",
+                  "type": "uint32"
+                },
+                {
+                  "internalType": "uint8",
+                  "name": "recoverySamples",
+                  "type": "uint8"
+                }
+              ],
+              "internalType": "struct OmertaStabilityControllerV2.Account",
+              "name": "",
+              "type": "tuple"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "t",
+              "type": "uint8"
+            }
+          ],
+          "name": "claimFees",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "t",
+              "type": "uint8"
+            },
+            {
+              "internalType": "address payable",
+              "name": "nativeRecipient",
+              "type": "address"
+            },
+            {
+              "internalType": "address",
+              "name": "omrRecipient",
+              "type": "address"
+            }
+          ],
+          "name": "claimFeesTo",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "name": "claimedNativeFees",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "name": "claimedOmrFees",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "t",
+              "type": "uint8"
+            }
+          ],
+          "name": "collect",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "cooldown",
+          "outputs": [
+            {
+              "internalType": "uint32",
+              "name": "",
+              "type": "uint32"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "currentBlock",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "t",
+              "type": "uint8"
+            },
+            {
+              "internalType": "uint64",
+              "name": "expectedEpoch",
+              "type": "uint64"
+            }
+          ],
+          "name": "deploy",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "t",
+              "type": "uint8"
+            }
+          ],
+          "name": "exit",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "expireTurf",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "name": "feeRecipients",
+          "outputs": [
+            {
+              "internalType": "address",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "t",
+              "type": "uint8"
+            }
+          ],
+          "name": "finalize",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "t",
+              "type": "uint8"
+            },
+            {
+              "internalType": "uint256",
+              "name": "omrAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "fund",
+          "outputs": [],
+          "stateMutability": "payable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "lastRegimeAt",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "lastRegimeEpoch",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "t",
+              "type": "uint8"
+            }
+          ],
+          "name": "limits",
+          "outputs": [
+            {
+              "components": [
+                {
+                  "internalType": "uint128",
+                  "name": "nativePerAction",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "omrPerAction",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "nativePerEpisode",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "omrPerEpisode",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "nativeLifetime",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "omrLifetime",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "nativeRegeneration",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "omrRegeneration",
+                  "type": "uint128"
+                }
+              ],
+              "internalType": "struct OmertaStabilityControllerV2.Limits",
+              "name": "",
+              "type": "tuple"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "manager",
+          "outputs": [
+            {
+              "internalType": "contract IPoolManager",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "marketState",
+          "outputs": [
+            {
+              "internalType": "contract IOmertaMarketStateV2",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "maxBandTicks",
+          "outputs": [
+            {
+              "internalType": "uint24",
+              "name": "",
+              "type": "uint24"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "maxObservationAge",
+          "outputs": [
+            {
+              "internalType": "uint32",
+              "name": "",
+              "type": "uint32"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "maxSpotDeviationTicks",
+          "outputs": [
+            {
+              "internalType": "uint24",
+              "name": "",
+              "type": "uint24"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "minBandTicks",
+          "outputs": [
+            {
+              "internalType": "uint24",
+              "name": "",
+              "type": "uint24"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "minLiquidity",
+          "outputs": [
+            {
+              "internalType": "uint128",
+              "name": "",
+              "type": "uint128"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "t",
+              "type": "uint8"
+            },
+            {
+              "internalType": "uint64",
+              "name": "expectedEpoch",
+              "type": "uint64"
+            }
+          ],
+          "name": "observeRecovery",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "omr",
+          "outputs": [
+            {
+              "internalType": "contract IERC20",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "paused",
+          "outputs": [
+            {
+              "internalType": "bool",
+              "name": "",
+              "type": "bool"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "poolId",
+          "outputs": [
+            {
+              "internalType": "PoolId",
+              "name": "",
+              "type": "bytes32"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "poolKey",
+          "outputs": [
+            {
+              "components": [
+                {
+                  "internalType": "Currency",
+                  "name": "currency0",
+                  "type": "address"
+                },
+                {
+                  "internalType": "Currency",
+                  "name": "currency1",
+                  "type": "address"
+                },
+                {
+                  "internalType": "uint24",
+                  "name": "fee",
+                  "type": "uint24"
+                },
+                {
+                  "internalType": "int24",
+                  "name": "tickSpacing",
+                  "type": "int24"
+                },
+                {
+                  "internalType": "contract IHooks",
+                  "name": "hooks",
+                  "type": "address"
+                }
+              ],
+              "internalType": "struct PoolKey",
+              "name": "",
+              "type": "tuple"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "t",
+              "type": "uint8"
+            }
+          ],
+          "name": "position",
+          "outputs": [
+            {
+              "components": [
+                {
+                  "internalType": "int24",
+                  "name": "lower",
+                  "type": "int24"
+                },
+                {
+                  "internalType": "int24",
+                  "name": "upper",
+                  "type": "int24"
+                },
+                {
+                  "internalType": "uint128",
+                  "name": "liquidity",
+                  "type": "uint128"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "nonce",
+                  "type": "uint64"
+                },
+                {
+                  "internalType": "uint64",
+                  "name": "deployedBlock",
+                  "type": "uint64"
+                }
+              ],
+              "internalType": "struct OmertaStabilityControllerV2.Position",
+              "name": "",
+              "type": "tuple"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "t",
+              "type": "uint8"
+            }
+          ],
+          "name": "positionInventory",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "nativeAmount",
+              "type": "uint256"
+            },
+            {
+              "internalType": "uint256",
+              "name": "omrAmount",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "t",
+              "type": "uint8"
+            },
+            {
+              "internalType": "uint64",
+              "name": "expectedEpoch",
+              "type": "uint64"
+            }
+          ],
+          "name": "previewRange",
+          "outputs": [
+            {
+              "internalType": "int24",
+              "name": "lower",
+              "type": "int24"
+            },
+            {
+              "internalType": "int24",
+              "name": "upper",
+              "type": "int24"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "recoveryInterval",
+          "outputs": [
+            {
+              "internalType": "uint32",
+              "name": "",
+              "type": "uint32"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "recoveryX",
+          "outputs": [
+            {
+              "internalType": "uint8",
+              "name": "",
+              "type": "uint8"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "recoveryY",
+          "outputs": [
+            {
+              "internalType": "uint8",
+              "name": "",
+              "type": "uint8"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "t",
+              "type": "uint8"
+            },
+            {
+              "internalType": "uint64",
+              "name": "expectedEpoch",
+              "type": "uint64"
+            }
+          ],
+          "name": "regenerate",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "t",
+              "type": "uint8"
+            },
+            {
+              "internalType": "uint256",
+              "name": "nativeAmount",
+              "type": "uint256"
+            },
+            {
+              "internalType": "uint256",
+              "name": "omrAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "retire",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "safe",
+          "outputs": [
+            {
+              "internalType": "address",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "bool",
+              "name": "value",
+              "type": "bool"
+            }
+          ],
+          "name": "setPaused",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "stressOffBps",
+          "outputs": [
+            {
+              "internalType": "uint16",
+              "name": "",
+              "type": "uint16"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "stressOnBps",
+          "outputs": [
+            {
+              "internalType": "uint16",
+              "name": "",
+              "type": "uint16"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "stressed",
+          "outputs": [
+            {
+              "internalType": "bool",
+              "name": "",
+              "type": "bool"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "totalIdleNative",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "totalIdleOmr",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "totalNativeFees",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "totalOmrFees",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "turfLower",
+          "outputs": [
+            {
+              "internalType": "int24",
+              "name": "",
+              "type": "int24"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "turfSeasonEnd",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "turfSeasonStart",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "turfUpper",
+          "outputs": [
+            {
+              "internalType": "int24",
+              "name": "",
+              "type": "int24"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "bytes",
+              "name": "data",
+              "type": "bytes"
+            }
+          ],
+          "name": "unlockCallback",
+          "outputs": [
+            {
+              "internalType": "bytes",
+              "name": "",
+              "type": "bytes"
+            }
+          ],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "tranche",
+              "type": "uint8"
+            },
+            {
+              "indexed": true,
+              "internalType": "uint64",
+              "name": "epoch",
+              "type": "uint64"
+            },
+            {
+              "indexed": false,
+              "internalType": "int24",
+              "name": "lower",
+              "type": "int24"
+            },
+            {
+              "indexed": false,
+              "internalType": "int24",
+              "name": "upper",
+              "type": "int24"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint128",
+              "name": "liquidity",
+              "type": "uint128"
+            }
+          ],
+          "name": "Deployed",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "tranche",
+              "type": "uint8"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint64",
+              "name": "nonce",
+              "type": "uint64"
+            }
+          ],
+          "name": "Exited",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "tranche",
+              "type": "uint8"
+            },
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "recipient",
+              "type": "address"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "nativeAmount",
+              "type": "uint256"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "omrAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "FeesClaimed",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "tranche",
+              "type": "uint8"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "nativeAmount",
+              "type": "uint256"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "omrAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "FeesCollected",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "tranche",
+              "type": "uint8"
+            },
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "donor",
+              "type": "address"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "nativeAmount",
+              "type": "uint256"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "omrAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "Funded",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": false,
+              "internalType": "bool",
+              "name": "paused",
+              "type": "bool"
+            }
+          ],
+          "name": "PauseSet",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "tranche",
+              "type": "uint8"
+            },
+            {
+              "indexed": false,
+              "internalType": "bool",
+              "name": "deployed",
+              "type": "bool"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "nativeAmount",
+              "type": "uint256"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "omrAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "PrincipalMoved",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "tranche",
+              "type": "uint8"
+            },
+            {
+              "indexed": true,
+              "internalType": "uint64",
+              "name": "epoch",
+              "type": "uint64"
+            },
+            {
+              "indexed": false,
+              "internalType": "bool",
+              "name": "recovered",
+              "type": "bool"
+            }
+          ],
+          "name": "RecoveryObserved",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "tranche",
+              "type": "uint8"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "nativeAmount",
+              "type": "uint256"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "omrAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "Regenerated",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "enum OmertaStabilityControllerV2.Tranche",
+              "name": "tranche",
+              "type": "uint8"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "nativeAmount",
+              "type": "uint256"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "omrAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "Retired",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": false,
+              "internalType": "bool",
+              "name": "stressed",
+              "type": "bool"
+            },
+            {
+              "indexed": true,
+              "internalType": "uint64",
+              "name": "epoch",
+              "type": "uint64"
+            }
+          ],
+          "name": "StressLatched",
+          "type": "event"
+        },
+        {
+          "inputs": [],
+          "name": "ActivePosition",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "BadCallback",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "BadConfiguration",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "BadSettlement",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "BudgetExhausted",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "Cooldown",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InsufficientDepth",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidObservation",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidTranche",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "NoPosition",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "Paused",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "RecoveryNotReady",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "ReentrancyGuardReentrantCall",
+          "type": "error"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "token",
+              "type": "address"
+            }
+          ],
+          "name": "SafeERC20FailedOperation",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "SpotDeviation",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "TransferFailed",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "Unauthorized",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "WrongRegime",
+          "type": "error"
+        }
+      ],
+      "artifactSha256": "65af368dcce40cc9f3e392b0040c613bc4b31f56570ca8849b3ead391192f3f9",
+      "compiler": {
+        "evmVersion": "cancun",
+        "optimizer": true,
+        "runs": 800,
+        "version": "0.8.38+commit.1835d247",
+        "viaIr": true
+      },
+      "creationBytecodeHash": "0x94500111b8d53819663f8a958a2fd28cd40174c58c570a937a755176ba4a734b",
+      "runtimeTemplateHash": "0xa5ac4c1ce04dedac41ce7c4562a7a8c9f28fe4dfdbee3c16145e69ed29ea8662",
+      "source": "src/market-v2/OmertaStabilityControllerV2.sol",
+      "sourcePins": {
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol": "0xd5ea07362ab630a6a3dee4285a74cf2377044ca2e4be472755ad64d7c5d4b69d",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol": "0x0afcb7e740d1537b252cb2676f600465ce6938398569f09ba1b9ca240dde2dfc",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol": "0x1a6221315ce0307746c2c4827c125d821ee796c74a676787762f4778671d4f44",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol": "0x74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol": "0x304d732678032a9781ae85c8f204c8fba3d3a5e31c02616964e75cfdc5049098",
+        "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol": "0xa516cbf1c7d15d3517c2d668601ce016c54395bf5171918a14e2686977465f53",
+        "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol": "0xcf74f855663ce2ae00ed8352666b7935f6cddea2932fdf2c3ecd30a9b1cd0e97",
+        "lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol": "0x8891738ffe910f0cf2da09566928589bf5d63f4524dd734fd9cedbac3274dd5c",
+        "lib/v4-core/src/interfaces/IExtsload.sol": "0x80b53ca4907d6f0088c3b931f2b72cad1dc4615a95094d96bd0fb8dff8d5ba43",
+        "lib/v4-core/src/interfaces/IExttload.sol": "0xc6b68283ebd8d1c789df536756726eed51c589134bb20821b236a0d22a135937",
+        "lib/v4-core/src/interfaces/IHooks.sol": "0xc131ffa2d04c10a012fe715fe2c115811526b7ea34285cf0a04ce7ce8320da8d",
+        "lib/v4-core/src/interfaces/IPoolManager.sol": "0xbdab3544da3d32dfdf7457baa94e17d5a3012952428559e013ffac45d067038e",
+        "lib/v4-core/src/interfaces/IProtocolFees.sol": "0x32a666e588a2f66334430357bb1e2424fe7eebeb98a3364b1dd16eb6ccca9848",
+        "lib/v4-core/src/interfaces/callback/IUnlockCallback.sol": "0x58c82f2bd9d7c097ed09bd0991fedc403b0ec270eb3d0158bfb095c06a03d719",
+        "lib/v4-core/src/interfaces/external/IERC20Minimal.sol": "0xeccadf1bf69ba2eb51f2fe4fa511bc7bb05bbd6b9f9a3cb8e5d83d9582613e0f",
+        "lib/v4-core/src/interfaces/external/IERC6909Claims.sol": "0xa586f345739e52b0488a0fe40b6e375cce67fdd25758408b0efcb5133ad96a48",
+        "lib/v4-core/src/libraries/BitMath.sol": "0x51b9be4f5c4fd3e80cbc9631a65244a2eb2be250b6b7f128a2035080e18aee8d",
+        "lib/v4-core/src/libraries/CustomRevert.sol": "0x111ed3031b6990c80a93ae35dde6b6ac0b7e6af471388fdd7461e91edda9b7de",
+        "lib/v4-core/src/libraries/FixedPoint128.sol": "0xad236e10853f4b4b20a35a9bb52b857c4fc79874846b7e444e06ead7f2630542",
+        "lib/v4-core/src/libraries/FixedPoint96.sol": "0xef5c3fd41aee26bb12aa1c32873cfee88e67eddfe7c2b32283786265ac669741",
+        "lib/v4-core/src/libraries/FullMath.sol": "0x4fc73a00817193fd3cac1cc03d8167d21af97d75f1815a070ee31a90c702b4c2",
+        "lib/v4-core/src/libraries/Hooks.sol": "0xd679b4b2d429689bc44f136050ebc958fb2d7d0d3a3c7b3e48c08ab4fba09aaa",
+        "lib/v4-core/src/libraries/LPFeeLibrary.sol": "0xbf6914e01014e7c1044111feb7df7a3d96bb503b3da827ad8464b1955580d13b",
+        "lib/v4-core/src/libraries/LiquidityMath.sol": "0x000ef2eadcc1eb7b2c18a77655f94e76e0e860f605783484657ef65fd6eda353",
+        "lib/v4-core/src/libraries/ParseBytes.sol": "0x7533b13f53ee2c2c55500100b22ffd6e37e7523c27874edc98663d53a8672b15",
+        "lib/v4-core/src/libraries/Position.sol": "0xddab2a831f1befb6abf5567e77c4582169ca8156cf69eb4f22d8e87f7226a3f9",
+        "lib/v4-core/src/libraries/SafeCast.sol": "0x42c4a24f996a14d358be397b71f7ec9d7daf666aaec78002c63315a6ee67aa86",
+        "lib/v4-core/src/libraries/SqrtPriceMath.sol": "0xf8079fe6e3460db495451d06b1705e18f1c4075c1af96a31ad313545f7082982",
+        "lib/v4-core/src/libraries/StateLibrary.sol": "0x96db333ee126a841dd959e38e452cc59d73583cb0437a1d48b2052e33a74f952",
+        "lib/v4-core/src/libraries/TickMath.sol": "0x4e1a11e154eb06106cb1c4598f06cca5f5ca16eaa33494ba2f0e74981123eca8",
+        "lib/v4-core/src/libraries/UnsafeMath.sol": "0xa6e55e0a43a15df2df471d9972cd48f613d07c663ecb8bbeaf7623f6f99bcce4",
+        "lib/v4-core/src/types/BalanceDelta.sol": "0xa719c8fe51e0a9524280178f19f6851bcc3b3b60e73618f3d60905d35ae5569f",
+        "lib/v4-core/src/types/BeforeSwapDelta.sol": "0x2a774312d91285313d569da1a718c909655da5432310417692097a1d4dc83a78",
+        "lib/v4-core/src/types/Currency.sol": "0x4a0b84b282577ff6f8acf13ec9f4d32dbb9348748b49611d00e68bee96609c93",
+        "lib/v4-core/src/types/PoolId.sol": "0x308311916ea0f5c2fd878b6a2751eb223d170a69e33f601fae56dfe3c5d392af",
+        "lib/v4-core/src/types/PoolKey.sol": "0xf89856e0580d7a4856d3187a76858377ccee9d59702d230c338d84388221b786",
+        "lib/v4-core/src/types/PoolOperation.sol": "0x7a1a107fc1f2208abb2c9364c8c54e56e98dca27673e9441bed2b949b6382162",
+        "lib/v4-periphery/src/libraries/LiquidityAmounts.sol": "0x8ea74b89831877ffe657f8461164a01a6f3c7e46f415410854fca8d28a8cab53",
+        "src/market-v2/IOmertaMarketStateV2.sol": "0x6b8deba1c3a95d5b617dab08696d8b2603b4cda3b755d4976b6eb6ac28b34ab4",
+        "src/market-v2/OmertaStabilityControllerV2.sol": "0xdd7934f6a28368529d8f2f28b4739f64e639de64d0c7ccc20a90bf65f8c9f105"
+      }
+    },
+    "OmertaTurfFeeBridgeV2": {
+      "abi": [
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "safe_",
+              "type": "address"
+            },
+            {
+              "internalType": "contract OmertaTurfV2",
+              "name": "registry_",
+              "type": "address"
+            },
+            {
+              "internalType": "uint64",
+              "name": "season_",
+              "type": "uint64"
+            },
+            {
+              "internalType": "uint32",
+              "name": "turf_",
+              "type": "uint32"
+            }
+          ],
+          "stateMutability": "nonpayable",
+          "type": "constructor"
+        },
+        {
+          "stateMutability": "payable",
+          "type": "receive"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "contract OmertaStabilityControllerV2",
+              "name": "controller",
+              "type": "address"
+            }
+          ],
+          "name": "bindSource",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "checkpointFees",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "close",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "closed",
+          "outputs": [
+            {
+              "internalType": "bool",
+              "name": "",
+              "type": "bool"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "forwardedNative",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "forwardedOmr",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "omr",
+          "outputs": [
+            {
+              "internalType": "contract IERC20",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "registry",
+          "outputs": [
+            {
+              "internalType": "contract OmertaTurfV2",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "safe",
+          "outputs": [
+            {
+              "internalType": "address",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "seasonId",
+          "outputs": [
+            {
+              "internalType": "uint64",
+              "name": "",
+              "type": "uint64"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "source",
+          "outputs": [
+            {
+              "internalType": "contract OmertaStabilityControllerV2",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "turfId",
+          "outputs": [
+            {
+              "internalType": "uint32",
+              "name": "",
+              "type": "uint32"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "anonymous": false,
+          "inputs": [],
+          "name": "Closed",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "nativeAmount",
+              "type": "uint256"
+            },
+            {
+              "indexed": false,
+              "internalType": "uint256",
+              "name": "omrAmount",
+              "type": "uint256"
+            }
+          ],
+          "name": "FeesForwarded",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "address",
+              "name": "controller",
+              "type": "address"
+            }
+          ],
+          "name": "SourceBound",
+          "type": "event"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidAccounting",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "InvalidBinding",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "NotExpired",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "ReentrancyGuardReentrantCall",
+          "type": "error"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "token",
+              "type": "address"
+            }
+          ],
+          "name": "SafeERC20FailedOperation",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "Unauthorized",
+          "type": "error"
+        }
+      ],
+      "artifactSha256": "2f50092ed07a999df43b8542eefdb7037ba94306574f069f0f91f913ee048b97",
+      "compiler": {
+        "evmVersion": "cancun",
+        "optimizer": true,
+        "runs": 800,
+        "version": "0.8.38+commit.1835d247",
+        "viaIr": true
+      },
+      "creationBytecodeHash": "0x8cbe8a108f41fd3693f999b5a8bb624dcf4abcb1d7ef130842a2760a92161cbc",
+      "runtimeTemplateHash": "0xd35ad1aeb32720c9106d7cd9fbb487114ac7a2d4bbb245399c9bbe3cb7cebd3d",
+      "source": "src/market-v2/OmertaTurfFeeBridgeV2.sol",
+      "sourcePins": {
+        "lib/openzeppelin-contracts/contracts/access/Ownable.sol": "0xff6d0bb2e285473e5311d9d3caacb525ae3538a80758c10649a4d61029b017bb",
+        "lib/openzeppelin-contracts/contracts/access/Ownable2Step.sol": "0xdcad8898fda432696597752e8ec361b87d85c82cb258115427af006dacf7128c",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol": "0xd5ea07362ab630a6a3dee4285a74cf2377044ca2e4be472755ad64d7c5d4b69d",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol": "0x0afcb7e740d1537b252cb2676f600465ce6938398569f09ba1b9ca240dde2dfc",
+        "lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol": "0x1a6221315ce0307746c2c4827c125d821ee796c74a676787762f4778671d4f44",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol": "0x74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2",
+        "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol": "0x304d732678032a9781ae85c8f204c8fba3d3a5e31c02616964e75cfdc5049098",
+        "lib/openzeppelin-contracts/contracts/utils/Context.sol": "0x493033a8d1b176a037b2cc6a04dad01a5c157722049bbecf632ca876224dd4b2",
+        "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol": "0xa516cbf1c7d15d3517c2d668601ce016c54395bf5171918a14e2686977465f53",
+        "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol": "0xcf74f855663ce2ae00ed8352666b7935f6cddea2932fdf2c3ecd30a9b1cd0e97",
+        "lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol": "0x8891738ffe910f0cf2da09566928589bf5d63f4524dd734fd9cedbac3274dd5c",
+        "lib/v4-core/src/interfaces/IExtsload.sol": "0x80b53ca4907d6f0088c3b931f2b72cad1dc4615a95094d96bd0fb8dff8d5ba43",
+        "lib/v4-core/src/interfaces/IExttload.sol": "0xc6b68283ebd8d1c789df536756726eed51c589134bb20821b236a0d22a135937",
+        "lib/v4-core/src/interfaces/IHooks.sol": "0xc131ffa2d04c10a012fe715fe2c115811526b7ea34285cf0a04ce7ce8320da8d",
+        "lib/v4-core/src/interfaces/IPoolManager.sol": "0xbdab3544da3d32dfdf7457baa94e17d5a3012952428559e013ffac45d067038e",
+        "lib/v4-core/src/interfaces/IProtocolFees.sol": "0x32a666e588a2f66334430357bb1e2424fe7eebeb98a3364b1dd16eb6ccca9848",
+        "lib/v4-core/src/interfaces/callback/IUnlockCallback.sol": "0x58c82f2bd9d7c097ed09bd0991fedc403b0ec270eb3d0158bfb095c06a03d719",
+        "lib/v4-core/src/interfaces/external/IERC20Minimal.sol": "0xeccadf1bf69ba2eb51f2fe4fa511bc7bb05bbd6b9f9a3cb8e5d83d9582613e0f",
+        "lib/v4-core/src/interfaces/external/IERC6909Claims.sol": "0xa586f345739e52b0488a0fe40b6e375cce67fdd25758408b0efcb5133ad96a48",
+        "lib/v4-core/src/libraries/BitMath.sol": "0x51b9be4f5c4fd3e80cbc9631a65244a2eb2be250b6b7f128a2035080e18aee8d",
+        "lib/v4-core/src/libraries/CustomRevert.sol": "0x111ed3031b6990c80a93ae35dde6b6ac0b7e6af471388fdd7461e91edda9b7de",
+        "lib/v4-core/src/libraries/FixedPoint128.sol": "0xad236e10853f4b4b20a35a9bb52b857c4fc79874846b7e444e06ead7f2630542",
+        "lib/v4-core/src/libraries/FixedPoint96.sol": "0xef5c3fd41aee26bb12aa1c32873cfee88e67eddfe7c2b32283786265ac669741",
+        "lib/v4-core/src/libraries/FullMath.sol": "0x4fc73a00817193fd3cac1cc03d8167d21af97d75f1815a070ee31a90c702b4c2",
+        "lib/v4-core/src/libraries/Hooks.sol": "0xd679b4b2d429689bc44f136050ebc958fb2d7d0d3a3c7b3e48c08ab4fba09aaa",
+        "lib/v4-core/src/libraries/LPFeeLibrary.sol": "0xbf6914e01014e7c1044111feb7df7a3d96bb503b3da827ad8464b1955580d13b",
+        "lib/v4-core/src/libraries/LiquidityMath.sol": "0x000ef2eadcc1eb7b2c18a77655f94e76e0e860f605783484657ef65fd6eda353",
+        "lib/v4-core/src/libraries/ParseBytes.sol": "0x7533b13f53ee2c2c55500100b22ffd6e37e7523c27874edc98663d53a8672b15",
+        "lib/v4-core/src/libraries/Position.sol": "0xddab2a831f1befb6abf5567e77c4582169ca8156cf69eb4f22d8e87f7226a3f9",
+        "lib/v4-core/src/libraries/SafeCast.sol": "0x42c4a24f996a14d358be397b71f7ec9d7daf666aaec78002c63315a6ee67aa86",
+        "lib/v4-core/src/libraries/SqrtPriceMath.sol": "0xf8079fe6e3460db495451d06b1705e18f1c4075c1af96a31ad313545f7082982",
+        "lib/v4-core/src/libraries/StateLibrary.sol": "0x96db333ee126a841dd959e38e452cc59d73583cb0437a1d48b2052e33a74f952",
+        "lib/v4-core/src/libraries/TickMath.sol": "0x4e1a11e154eb06106cb1c4598f06cca5f5ca16eaa33494ba2f0e74981123eca8",
+        "lib/v4-core/src/libraries/UnsafeMath.sol": "0xa6e55e0a43a15df2df471d9972cd48f613d07c663ecb8bbeaf7623f6f99bcce4",
+        "lib/v4-core/src/types/BalanceDelta.sol": "0xa719c8fe51e0a9524280178f19f6851bcc3b3b60e73618f3d60905d35ae5569f",
+        "lib/v4-core/src/types/BeforeSwapDelta.sol": "0x2a774312d91285313d569da1a718c909655da5432310417692097a1d4dc83a78",
+        "lib/v4-core/src/types/Currency.sol": "0x4a0b84b282577ff6f8acf13ec9f4d32dbb9348748b49611d00e68bee96609c93",
+        "lib/v4-core/src/types/PoolId.sol": "0x308311916ea0f5c2fd878b6a2751eb223d170a69e33f601fae56dfe3c5d392af",
+        "lib/v4-core/src/types/PoolKey.sol": "0xf89856e0580d7a4856d3187a76858377ccee9d59702d230c338d84388221b786",
+        "lib/v4-core/src/types/PoolOperation.sol": "0x7a1a107fc1f2208abb2c9364c8c54e56e98dca27673e9441bed2b949b6382162",
+        "lib/v4-periphery/src/libraries/LiquidityAmounts.sol": "0x8ea74b89831877ffe657f8461164a01a6f3c7e46f415410854fca8d28a8cab53",
+        "src/market-v2/IOmertaMarketStateV2.sol": "0x6b8deba1c3a95d5b617dab08696d8b2603b4cda3b755d4976b6eb6ac28b34ab4",
+        "src/market-v2/OmertaStabilityControllerV2.sol": "0xdd7934f6a28368529d8f2f28b4739f64e639de64d0c7ccc20a90bf65f8c9f105",
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol": "0xbd52ab7be6ad520f1ce8769eb5800201156ffde05cf8a43dc6d42cec80811c1d",
+        "src/market-v2/OmertaTurfV2.sol": "0x909ff9c168f27d46854d338d6f9f80d55a22bc765e3bbcfa2ec5f89383ee7f29"
+      }
+    }
+  },
+  "kind": "market-v2-core-keeper-abis",
+  "schemaVersion": 1,
+  "sources": {
+    "lib/openzeppelin-contracts/contracts/access/Ownable.sol": {
+      "sha256Lf": "38578bd71c0a909840e67202db527cc6b4e6b437e0f39f0c909da32c1e30cb81"
+    },
+    "lib/openzeppelin-contracts/contracts/access/Ownable2Step.sol": {
+      "sha256Lf": "c75345d7b9feef17ae29f2a800ca2f65f8021cf80436a41d6ec00f57f5180f36"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol": {
+      "sha256Lf": "9c3a75a925a6dac9e88b03cddc58d42fe3131b0aaaad84408521f3f7af2f991b"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol": {
+      "sha256Lf": "dfb3f56fa928a7c6cae41a7ce2c86b9210fa18d33fa26389099d66a0fa790368"
+    },
+    "lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol": {
+      "sha256Lf": "0158e2d3e0e28bedd99eec13dcf1a8aa3a70a5b7e4bb2ad709609c95fcc740d1"
+    },
+    "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol": {
+      "sha256Lf": "01b6f5c4fa45fd38822b286ecef6daf983d27306dd6362496fa71b3e4600b72c"
+    },
+    "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol": {
+      "sha256Lf": "c2394cb2a327f234711da34884947f4aa0f6dd2791d1d6303a0c7acfaf81bca3"
+    },
+    "lib/openzeppelin-contracts/contracts/token/ERC721/IERC721Receiver.sol": {
+      "sha256Lf": "eafee3ffdc7cb2fba4bf6bd16fb28f8e5b4679742e81c2ad42a1b1df5c179feb"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/Context.sol": {
+      "sha256Lf": "847fda5460fee70f56f4200f59b82ae622bb03c79c77e67af010e31b7e2cc5b6"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/Panic.sol": {
+      "sha256Lf": "270fc8401c1a13fae6a7a4a2dd6e381b95d658896701e51f0d3e2688acab3dec"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol": {
+      "sha256Lf": "94e409e8f6e3184236651a6cc2b1a6a3ea0f0a25eb85b71e524ad5791bb2fbc8"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol": {
+      "sha256Lf": "75704538dcb223239280c6726d9a31cf769a7816718517c997fc7d63bdb70778"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol": {
+      "sha256Lf": "9055c2994b37dea1a41b7b7926dcb510f05dbe2540b0aafc5fbee9558fffd0ca"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/math/Math.sol": {
+      "sha256Lf": "bdfdbe133991c0c78042957ff5cd97167926fcaf6d15664f3835a076cb066457"
+    },
+    "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol": {
+      "sha256Lf": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134"
+    },
+    "lib/permit2/src/interfaces/IAllowanceTransfer.sol": {
+      "sha256Lf": "a31c712c5cc8d171818a4225c09011f9ba86b2d5edf6045ac812bab93b6bbb87"
+    },
+    "lib/permit2/src/interfaces/IEIP712.sol": {
+      "sha256Lf": "e386407da496dbe874c10a81801c55744fb2922a51389a51c79001422e81e0cd"
+    },
+    "lib/v4-core/src/interfaces/IExtsload.sol": {
+      "sha256Lf": "9421ef4ba198d94058cd9a4c9fd2d663c61fc682f7dafa449a873456853f0025"
+    },
+    "lib/v4-core/src/interfaces/IExttload.sol": {
+      "sha256Lf": "c21643d2c7f48d2d2407438a64a3ff0f376324cf6a0c62608977713652308c9e"
+    },
+    "lib/v4-core/src/interfaces/IHooks.sol": {
+      "sha256Lf": "6eb35c9c598eb932e963219f1ff180748bc4c30ac6a02d924893b3c29abb1d73"
+    },
+    "lib/v4-core/src/interfaces/IPoolManager.sol": {
+      "sha256Lf": "a98405333567e4ab344489728014795721cf0071c151536377d2fcc986e0600c"
+    },
+    "lib/v4-core/src/interfaces/IProtocolFees.sol": {
+      "sha256Lf": "807d68adea106ec2aa51a8009155de09ebfe09e1ee7053d5a5ae448d7e840654"
+    },
+    "lib/v4-core/src/interfaces/callback/IUnlockCallback.sol": {
+      "sha256Lf": "2e4a514730654da2e08a82eff5b3eabae12dc1c6198951396e1d466d4c0e223e"
+    },
+    "lib/v4-core/src/interfaces/external/IERC20Minimal.sol": {
+      "sha256Lf": "5e966a2d22b3b234a56af4b17e36bf7be90f9b29b1ddb6a15bfefc0b6dab4282"
+    },
+    "lib/v4-core/src/interfaces/external/IERC6909Claims.sol": {
+      "sha256Lf": "1cd65496c829036bc6aee67bc71363ab5fb6989c65e793087d0e1e2379f7d7d8"
+    },
+    "lib/v4-core/src/libraries/BitMath.sol": {
+      "sha256Lf": "e8a45eb3d57f9427fc47bbb2543c1a6a5f394113b378123ac7ca9f113a7502b4"
+    },
+    "lib/v4-core/src/libraries/CustomRevert.sol": {
+      "sha256Lf": "9d3dbe6b742cb1ac30f57df89d879ade9649389de1165fc637114bd062d39fca"
+    },
+    "lib/v4-core/src/libraries/FixedPoint128.sol": {
+      "sha256Lf": "1ca2f55160697b73bd66fd27c8724d79a57108121ce1e8a0ab8b79f38bb58fbb"
+    },
+    "lib/v4-core/src/libraries/FixedPoint96.sol": {
+      "sha256Lf": "66ee26d4fb3ac639124bdfa27d3256d196970997fa127c09e9bf7154e30d4590"
+    },
+    "lib/v4-core/src/libraries/FullMath.sol": {
+      "sha256Lf": "a9607255a6fd604d9c92f6b7416811c38b9d86e5dfdb0c345a494ebd35f7a4a3"
+    },
+    "lib/v4-core/src/libraries/Hooks.sol": {
+      "sha256Lf": "297d577998cdede64d48b47b12f15e4f442eea032fbb9676bb3c2f89da89b83c"
+    },
+    "lib/v4-core/src/libraries/LPFeeLibrary.sol": {
+      "sha256Lf": "e96c3fa7deac991dc09b6c5e560a340d01d6c68ccba483d4b29f8a66e5aa44e0"
+    },
+    "lib/v4-core/src/libraries/LiquidityMath.sol": {
+      "sha256Lf": "67a39e58732340af4870342ba9230691f35501d89ed8725ca1b338deaa0eb26a"
+    },
+    "lib/v4-core/src/libraries/ParseBytes.sol": {
+      "sha256Lf": "6a6f3d1cec0143fd70ea68c34e6dce3bde72f368b213f1a225ada23dbfd99bb8"
+    },
+    "lib/v4-core/src/libraries/Position.sol": {
+      "sha256Lf": "3dc4e2ad1564fa94eddf3ff06ce9ac592c9d578ea64ca194050382da454c8fcb"
+    },
+    "lib/v4-core/src/libraries/SafeCast.sol": {
+      "sha256Lf": "c1a815a41607be5b4c86ca588a951f368156da8ee21bdfc18b5d51b58a0f27be"
+    },
+    "lib/v4-core/src/libraries/SqrtPriceMath.sol": {
+      "sha256Lf": "42440c21bbab86c7eed4716b281ed5ca281cf14af8b5e06dc6dc3bc6864bcfdf"
+    },
+    "lib/v4-core/src/libraries/StateLibrary.sol": {
+      "sha256Lf": "eebdbc1b6e431072ce5521b9e1b603d43831e3b6e062743e6665e070d5cf8a1a"
+    },
+    "lib/v4-core/src/libraries/TickMath.sol": {
+      "sha256Lf": "272d4f6d3ff9ae33596ebcdb84a71a3c2d4542ae8fb5c88ddf1aca8043f5d06b"
+    },
+    "lib/v4-core/src/libraries/UnsafeMath.sol": {
+      "sha256Lf": "2de236e7ca0b9572a6b0184557565b6fd54e177224e202c727fe248785ede427"
+    },
+    "lib/v4-core/src/types/BalanceDelta.sol": {
+      "sha256Lf": "320d9c13dec135c3903729e66d3a1040fe86d537a7ee53728915012ca183af32"
+    },
+    "lib/v4-core/src/types/BeforeSwapDelta.sol": {
+      "sha256Lf": "6aee06f1553e879f5909e8f4c0eac26ec23dd4821a7e56e4d5077db39a227e12"
+    },
+    "lib/v4-core/src/types/Currency.sol": {
+      "sha256Lf": "ba6726fd24fbc66848208dfbb2899116c10729c505e6e5552316ac2444f1dfc3"
+    },
+    "lib/v4-core/src/types/PoolId.sol": {
+      "sha256Lf": "548424ac50ad58212545da70207283fb8990731578c115c85d5acbcb0e1d3c9f"
+    },
+    "lib/v4-core/src/types/PoolKey.sol": {
+      "sha256Lf": "99e1afe285b5c614ebc9586ab5196db9d24a63fd924a449f5d99f490a6a6d6a9"
+    },
+    "lib/v4-core/src/types/PoolOperation.sol": {
+      "sha256Lf": "cf72ad0c3e5e91662029e862acd841fabce8753040b0d4e802dee64ef1157232"
+    },
+    "lib/v4-periphery/src/interfaces/IEIP712_v4.sol": {
+      "sha256Lf": "ee4cc46349cc7f1f894197f368ddea0f71f2564c2962822eead755714f3ba57d"
+    },
+    "lib/v4-periphery/src/interfaces/IERC721Permit_v4.sol": {
+      "sha256Lf": "80680771bccd7bf47641417d5a656f950746072766e24703f354e58c2ee0875c"
+    },
+    "lib/v4-periphery/src/interfaces/IImmutableState.sol": {
+      "sha256Lf": "86f06a1f388f91ee0185495cb5d2912d564f73fabb163b3767e9c292c5069276"
+    },
+    "lib/v4-periphery/src/interfaces/IMulticall_v4.sol": {
+      "sha256Lf": "0c0f4f1cccb7cf63c1ee3dc53e8d48cf867cbff08f5a8f85dd820873277e9481"
+    },
+    "lib/v4-periphery/src/interfaces/INotifier.sol": {
+      "sha256Lf": "7fadc8550f73d9ae57925bb27f5ab3a134d4c020972a13683e1121fc11691249"
+    },
+    "lib/v4-periphery/src/interfaces/IPermit2Forwarder.sol": {
+      "sha256Lf": "3b28167d65673e7de2bbed1e6f3508350cf889f8439e8680da23ad7586f4cc57"
+    },
+    "lib/v4-periphery/src/interfaces/IPoolInitializer_v4.sol": {
+      "sha256Lf": "ca6ecf95cfbc647d49b774801d84c49c8213010771b44555b056118102d644fc"
+    },
+    "lib/v4-periphery/src/interfaces/IPositionManager.sol": {
+      "sha256Lf": "b7aa2a13c92f5f2e5612948359120d1b92263e575ce8d134b4576227f8629569"
+    },
+    "lib/v4-periphery/src/interfaces/ISubscriber.sol": {
+      "sha256Lf": "9672e03c964da7cd484df290ad3395b6beacd90adcdd8ea2236f835407fb8e2e"
+    },
+    "lib/v4-periphery/src/interfaces/IUnorderedNonce.sol": {
+      "sha256Lf": "12e02d4e7e03a668fc1d493840315b4f2aaee2f366ca677574d37d3811d45701"
+    },
+    "lib/v4-periphery/src/libraries/LiquidityAmounts.sol": {
+      "sha256Lf": "dbfbef7aed94a6a56885124f0802b42adf7ee7bdd658f11fed40ffbb93fe6ba5"
+    },
+    "lib/v4-periphery/src/libraries/PositionInfoLibrary.sol": {
+      "sha256Lf": "5c889e1d5f259291045413e28069101eba1e7b8b72df6586bf54e4de5e525099"
+    },
+    "src/market-v2/IOmertaMarketStateV2.sol": {
+      "sha256Lf": "f3d960dacb445a2ee5057986e6a8adfd3348f6e49a5488db611a0fc2165a4538"
+    },
+    "src/market-v2/IOmertaRestrictedOMRV2.sol": {
+      "sha256Lf": "d6af03909291e3d5d3d33a59da87b51952492bf5feef9f55538b7272616f6654"
+    },
+    "src/market-v2/OmertaArbitrageV2.sol": {
+      "sha256Lf": "dd1b7140371fc14a5a358d4709f3ab24664695ac8ff969d3986c8a98b3478935"
+    },
+    "src/market-v2/OmertaCommitmentVaultV2.sol": {
+      "sha256Lf": "c6a520aab2b406d97f9f74a470fd3be6c38846335aeae7cb04122a6dad551087"
+    },
+    "src/market-v2/OmertaInventoryBondV2.sol": {
+      "sha256Lf": "18956d89f492f80198f56ac7417b18e6862a9aee6f5cdcbb65afa84854b0a0b0"
+    },
+    "src/market-v2/OmertaReserveFundingV2.sol": {
+      "sha256Lf": "37278c312ef02750eb037c7da55f1244faa036bc0e58a90e0f4562b244074559"
+    },
+    "src/market-v2/OmertaStabilityControllerV2.sol": {
+      "sha256Lf": "c869a9f657bb83e482cf3be8912797ddde64ad60b646e41c16d59c0a1e6ecf6b"
+    },
+    "src/market-v2/OmertaTurfFeeBridgeV2.sol": {
+      "sha256Lf": "578325d5072987aca93ce3c7e94486b9af10ab8eba99679c1aaf4f02692dfe31"
+    },
+    "src/market-v2/OmertaTurfV2.sol": {
+      "sha256Lf": "b5fa6d167c6abd73ea32d7597b148edfcb2126b4cc61135dd5ea74f5491c5c8d"
+    }
+  }
+}

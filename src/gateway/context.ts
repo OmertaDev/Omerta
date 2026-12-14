@@ -906,7 +906,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const ownerLevel = levelOf(Number(ch.respect));
           const nowMs = Date.now();
           const totalUpkeep = bizRows.reduce((sum: number, row: DomainValue) => sum + Math.max(0, Math.floor(Number(upkeepOwed(row, rowPadCount(row, bizRows), nowMs, ownerLevel) || 0))), 0);
-          return { available: bizRows.length > 0 && Number(ch.cash) >= totalUpkeep, action: name, characterId: ch.id, kind: 'business_upkeep', businessCount: bizRows.length };
+          return { available: bizRows.length > 0 && Number(ch.cash) >= totalUpkeep, action: name, characterId: ch.id, kind: 'business_upkeep', businessCount: bizRows.length, totalUpkeep };
         }
         if (args.action === 'syndicate_rounds') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'syndicate_rounds takes no extra parameters.');
@@ -920,6 +920,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
             action: name,
             characterId: ch.id,
             kind: 'heal',
+            cost,
           };
         }
         if (args.action === 'law_bribe') {
@@ -931,6 +932,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
             action: name,
             characterId: ch.id,
             kind: 'law_bribe',
+            cost,
           };
         }
         if (args.action === 'post_retainer') {

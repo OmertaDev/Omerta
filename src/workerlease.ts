@@ -32,20 +32,36 @@ export async function withWorkerJobLease(
     if (local.has(name)) return onLocked;
     local.add(name);
   }
-  let lockConn: DomainValue = null, acquisitionKnown = false, acquired = false;
+  let lockConn: DomainValue = null, acquisitionKnown = false, acquired = false, lockLost = false;
   let released = false;
   const key = workerJobLockKey(name);
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const onLockConnLost = () => {
+    lockLost = true;
+    controller?.abort();
+  };
+  const detachLockListeners = (conn: { removeListener?: Function; off?: Function }) => {
+    if (typeof conn.removeListener === 'function') {
+      conn.removeListener('error', onLockConnLost);
+      conn.removeListener('end', onLockConnLost);
+    } else if (typeof conn.off === 'function') {
+      conn.off('error', onLockConnLost);
+      conn.off('end', onLockConnLost);
+    }
+  };
   const cleanup = async (forceDiscard = false) => {
     if (released) return;
     released = true;
     const conn = lockConn;
     lockConn = null;
     if (conn) {
-      let discard = forceDiscard || !acquisitionKnown;
-      if (acquired && !forceDiscard) {
+      let discard = forceDiscard || lockLost || !acquisitionKnown;
+      if (acquired && !forceDiscard && !lockLost) {
         try { await conn.query('SELECT pg_advisory_unlock($1,$2)', [WORKER_JOB_LOCK_CLASS, key]); }
         catch { discard = true; }
       }
+      if (lockLost) discard = true;
+      detachLockListeners(conn);
       try { conn.release(discard || undefined); } catch { /* connection already discarded */ }
     }
     if (local) local.delete(name);
@@ -53,13 +69,16 @@ export async function withWorkerJobLease(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let timedOut = false;
   let deferredCleanup = false;
-  const controller = typeof AbortController === 'function' ? new AbortController() : null;
   try {
     if ((process.env.DATABASE_URL || forceAdvisory) && typeof pool?.connect === 'function') {
       lockConn = await pool.connect();
+      if (typeof lockConn?.on === 'function') {
+        lockConn.on('error', onLockConnLost);
+        lockConn.on('end', onLockConnLost);
+      }
       acquired = Boolean((await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [WORKER_JOB_LOCK_CLASS, key])).rows[0]?.ok);
       acquisitionKnown = true;
-      if (!acquired) return onLocked;
+      if (!acquired || lockLost) return onLocked;
     }
     const work = Promise.resolve().then(() => fn({ signal: controller?.signal }));
     if (Number(timeoutMs) > 0) {

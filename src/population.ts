@@ -205,6 +205,27 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
   }
   await checkpointCasinoOwnerRemoval(client, charId);
 
+  // Canonical lock order: characters -> den_volume -> gangs (id ASC) -> sabotage_contracts / bounties.
+  // Pre-lock all gang funders/posters before locking sabotage_contracts or bounties so refund paths
+  // never invert gangs -> bounties / sabotage_contracts ordering.
+  const preSabPosterGangs = (await client.query<{ poster_gang: unknown }>(
+    `SELECT DISTINCT sc.poster_gang
+       FROM sabotage_contracts sc
+       JOIN businesses b ON b.id = sc.target_id
+      WHERE b.character_id=$1 AND sc.target_kind='front' AND sc.status='open'
+        AND sc.poster_gang IS NOT NULL`,
+    [charId],
+  )).rows.map((r) => String(r.poster_gang));
+  const preBountyGangFunders = (await client.query<{ contributor: unknown }>(
+    'SELECT DISTINCT contributor FROM bounty_contributors WHERE target_character=$1 AND funder_gang ORDER BY contributor ASC',
+    [charId],
+  )).rows.map((r) => String(r.contributor));
+  const lockedGangs = new Set<string>();
+  for (const gid of [...new Set([...preSabPosterGangs, ...preBountyGangFunders])].sort()) {
+    await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [gid]);
+    lockedGangs.add(gid);
+  }
+
   let reclaimed = 0;
   const offers = (await client.query(
     "SELECT id, principal FROM loans WHERE lender_character=$1 AND status='open' FOR UPDATE", [charId])).rows;
@@ -244,6 +265,9 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
     )).rows;
     for (const ts of targetedSabs) {
       if (ts.poster_gang) {
+        if (!lockedGangs.has(String(ts.poster_gang))) {
+          throw new GameError('contention', 'Roster shifted before retire lock — retry.');
+        }
         const gRow = (await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [ts.poster_gang])).rows[0];
         if (gRow) {
           const rew = Math.max(0, Math.floor(Number(ts.reward || 0)));
@@ -338,6 +362,13 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
       [charId, tb.kind],
     )).rows;
     if (liveFunders.some((f: DomainValue) => String(f.contributor) !== String(charId) && !lockedChars.has(String(f.contributor)))) {
+      throw new GameError('contention', 'Roster shifted before retire lock — retry.');
+    }
+    const liveGangFunders = (await client.query<{ contributor: unknown }>(
+      'SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND funder_gang',
+      [charId, tb.kind],
+    )).rows;
+    if (liveGangFunders.some((f) => !lockedGangs.has(String(f.contributor)))) {
       throw new GameError('contention', 'Roster shifted before retire lock — retry.');
     }
     const potAmt = Math.max(0, Math.floor(Number(tb.amount || 0)));
@@ -497,18 +528,28 @@ export async function runPopulation(pool: DbPool, { force = false }: DomainValue
   if (!force && (process.env.POPULATION_OFF || 'off') === 'on') {
     return { spawned: 0, retired: 0, drained: 0, population: 0, turnoverLeft: 0, skipped: 'population_off' };
   }
-  let lockConn: DomainValue = null;
-  if (process.env.DATABASE_URL) {
-    lockConn = await pool.connect();
-    const got = (await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [POP_LOCK_CLASS, 0])).rows[0].ok;
-    if (!got) { lockConn.release(); return { spawned: 0, retired: 0, drained: 0, population: await population(pool), turnoverLeft: 0, skipped: 'locked' }; }
-  }
+  let lockConn: PoolClientLike | null = null, acquisitionKnown = false, acquired = false;
   try {
+    if (process.env.DATABASE_URL) {
+      lockConn = await pool.connect();
+      acquired = Boolean((await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [POP_LOCK_CLASS, 0])).rows[0]?.ok);
+      acquisitionKnown = true;
+      if (!acquired) {
+        const conn = lockConn;
+        lockConn = null;
+        conn.release();
+        return { spawned: 0, retired: 0, drained: 0, population: await population(pool), turnoverLeft: 0, skipped: 'locked' };
+      }
+    }
     return await runPopulationInner(pool);
   } finally {
     if (lockConn) {
-      await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [POP_LOCK_CLASS, 0]).catch(() => {});
-      lockConn.release();
+      let discard = !acquisitionKnown;
+      if (acquired) {
+        try { await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [POP_LOCK_CLASS, 0]); }
+        catch { discard = true; }
+      }
+      lockConn.release(discard || undefined);
     }
   }
 }

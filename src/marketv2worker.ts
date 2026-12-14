@@ -4,8 +4,8 @@ import type { DbPool } from './types.ts';
 // Dormant unless MARKET_V2_AUTOMATION_ENABLED=on with a SHA-256 verified manifest.
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
-import { validateMarketV2Manifest, makeMarketV2Clients, runMarketV2 } from './marketv2keeper.ts';
-import { checkEthRewardsHealthLease } from './ethrewardsworker.ts';
+import { validateMarketV2Manifest, makeMarketV2Clients, runMarketV2, approvedManifestTargets } from './marketv2keeper.ts';
+import { checkEthRewardsHealthLease, ethRewardsWorkerConfig, stopEthRewardsWorkers } from './ethrewardsworker.ts';
 
 const INTERVAL_MS = 60_000;
 
@@ -20,8 +20,10 @@ const PUBLIC_CODES = new Set([
   'market_v2_manifest_unavailable', 'market_v2_manifest_sha_mismatch', 'market_v2_manifest_invalid',
   'market_v2_manifest_no_core_jobs', 'postgres_required', 'rpc_required', 'keeper_key_required',
   'signer_mismatch', 'wrong_chain', 'runtime_mismatch', 'target_code_mismatch', 'snapshot_reorg',
-  'stale_block', 'budget_exceeded', 'gas_limit_exceeded', 'journal_integrity',
-  'rpc_or_storage_unavailable', 'wallet_has_pending_transaction', 'receipt_mismatch',
+  'stale_block', 'pending_target_not_approved', 'unknown_pending_nonce', 'unknown_consumed_nonce',
+  'invalid_nonce', 'budget_exceeded', 'budget_policy_changed', 'gas_limit_exceeded',
+  'journal_integrity', 'action_rebound', 'rpc_or_storage_unavailable',
+  'wallet_has_pending_transaction', 'receipt_mismatch', 'broadcast_hash_mismatch',
 ]);
 
 const PUBLIC_STATES = new Set([
@@ -65,6 +67,7 @@ export function marketV2WorkerCredentials() {
 interface WorkerDeps {
   enabled?: () => boolean;
   config?: () => ReturnType<typeof marketV2WorkerConfig>;
+  peerConfig?: () => ReturnType<typeof ethRewardsWorkerConfig>;
   credentials?: () => { rpcUrl?: string; privateKey?: string };
   makeClients?: typeof makeMarketV2Clients;
   run?: typeof runMarketV2;
@@ -77,6 +80,7 @@ interface WorkerDeps {
 export function createMarketV2KeeperWorker(pool: DbPool, deps: WorkerDeps = {}) {
   const enabled = deps.enabled ?? marketV2AutomationEnabled;
   const config = deps.config ?? marketV2WorkerConfig;
+  const peerConfig = deps.peerConfig ?? ethRewardsWorkerConfig;
   const credentials = deps.credentials ?? marketV2WorkerCredentials;
   const makeClients = deps.makeClients ?? makeMarketV2Clients;
   const run = deps.run ?? runMarketV2;
@@ -86,6 +90,7 @@ export function createMarketV2KeeperWorker(pool: DbPool, deps: WorkerDeps = {}) 
   const report = deps.report ?? ((summary) => console[summary.alert ? 'error' : 'log']('market v2 upkeep', summary));
 
   let inFlight = false;
+  let activeTick: Promise<unknown> | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   let lastNotice: string | null = null;
   let stopped = false;
@@ -104,42 +109,61 @@ export function createMarketV2KeeperWorker(pool: DbPool, deps: WorkerDeps = {}) 
     return summary;
   };
 
+  const sharedPeerTargets = (manifest: { chainId?: number; keeper?: string }) => {
+    try {
+      const peer = peerConfig();
+      if (!peer?.enabled || !peer.manifest) return null;
+      if (peer.manifest.chainId !== manifest.chainId || peer.manifest.keeper !== manifest.keeper) return null;
+      const targets = approvedManifestTargets(peer.manifest);
+      return Object.keys(targets).length ? targets : null;
+    } catch {
+      return null;
+    }
+  };
+
   const tick = async () => {
     if (inFlight) return { state: 'busy', reason: null, alert: false };
     if (stopped) return { state: 'disabled', reason: 'disabled', alert: false };
     inFlight = true;
-    try {
-      const current = config();
-      if (!current.enabled) return publish({ state: 'disabled', reason: current.reason, alert: false });
-      if (!pool || typeof pool.query !== 'function' || typeof pool.connect !== 'function' || !postgres()) {
-        throw problem('postgres_required');
+    const work = (async () => {
+      try {
+        const current = config();
+        if (!current.enabled) return publish({ state: 'disabled', reason: current.reason, alert: false });
+        if (!pool || typeof pool.query !== 'function' || typeof pool.connect !== 'function' || !postgres()) {
+          throw problem('postgres_required');
+        }
+        const access = credentials();
+        const clients = makeClients(current.manifest, {
+          rpcUrl: access.rpcUrl,
+          privateKey: access.privateKey,
+          signing: true,
+        });
+        const lease = await checkEthRewardsHealthLease(current.manifest, clients);
+        if (lease.checked && lease.alert) {
+          try {
+            report({
+              state: 'health_lease',
+              reason: lease.status,
+              remainingSeconds: lease.remainingSeconds,
+              healthValidUntil: lease.healthValidUntil,
+              alert: true,
+            });
+          } catch { /* non-fatal */ }
+        }
+        const peerTargets = sharedPeerTargets(current.manifest);
+        const runOpts = peerTargets ? { dryRun: false, extraAllowedTargets: peerTargets } : { dryRun: false };
+        const res = await run(pool, current.manifest, clients, runOpts) as { state?: string; reason?: string; alert?: boolean };
+        return publish(res);
+      } catch (error) {
+        const code = (error as KeeperError | undefined)?.keeperCode;
+        return publish({ state: 'blocked', reason: safeCode(code), alert: true });
+      } finally {
+        inFlight = false;
+        activeTick = null;
       }
-      const access = credentials();
-      const clients = makeClients(current.manifest, {
-        rpcUrl: access.rpcUrl,
-        privateKey: access.privateKey,
-        signing: true,
-      });
-      const lease = await checkEthRewardsHealthLease(current.manifest, clients);
-      if (lease.checked && lease.alert) {
-        try {
-          report({
-            state: 'health_lease',
-            reason: lease.status,
-            remainingSeconds: lease.remainingSeconds,
-            healthValidUntil: lease.healthValidUntil,
-            alert: true,
-          });
-        } catch { /* non-fatal */ }
-      }
-      const res = await run(pool, current.manifest, clients, { dryRun: false }) as { state?: string; reason?: string; alert?: boolean };
-      return publish(res);
-    } catch (error) {
-      const code = (error as KeeperError | undefined)?.keeperCode;
-      return publish({ state: 'blocked', reason: safeCode(code), alert: true });
-    } finally {
-      inFlight = false;
-    }
+    })();
+    activeTick = work;
+    return work;
   };
 
   const start = () => {
@@ -158,11 +182,34 @@ export function createMarketV2KeeperWorker(pool: DbPool, deps: WorkerDeps = {}) 
     timer = null;
   };
 
-  return { tick, start, stop };
+  const drain = async () => {
+    stop();
+    if (activeTick) await activeTick.catch(() => {});
+  };
+
+  return { tick, start, stop, drain };
 }
+
+const activeMarketV2Workers = new Set<ReturnType<typeof createMarketV2KeeperWorker>>();
 
 export function startMarketV2KeeperWorker(pool: DbPool, deps?: WorkerDeps) {
   const controller = createMarketV2KeeperWorker(pool, deps);
+  const origStop = controller.stop;
+  controller.stop = () => {
+    activeMarketV2Workers.delete(controller);
+    origStop();
+  };
+  activeMarketV2Workers.add(controller);
   controller.start();
   return controller;
+}
+
+export async function stopMarketV2Workers() {
+  const workers = [...activeMarketV2Workers];
+  activeMarketV2Workers.clear();
+  for (const w of workers) w.stop();
+  await Promise.allSettled([
+    stopEthRewardsWorkers(),
+    ...workers.map((w) => w.drain()),
+  ]);
 }

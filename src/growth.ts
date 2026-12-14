@@ -760,8 +760,9 @@ export async function agentLeaderboard(pool: DbPool, limit = 25) {
     `SELECT c.name, c.respect, c.cash, c.bank, c.created_at, a.omr, a.kills, a.account_id,
             a.ref_code, a.capo_recruits, a.builder_name, a.builder_url, a.agent_framework, a.agent_policy
        FROM account_persistent a
+       LEFT JOIN accounts ac ON ac.id = a.account_id
        JOIN characters c ON c.account_id = a.account_id AND c.alive
-      WHERE a.agent_flag
+      WHERE a.agent_flag AND COALESCE(ac.auth_subject, '') NOT LIKE 'house_agent:%'
       ORDER BY (c.cash + c.bank) DESC LIMIT $1`, [limit])).rows;
   const ext: DomainRow = {};
   const acctIds = rows.map((r: DomainValue) => r.account_id);
@@ -787,16 +788,23 @@ export async function agentLeaderboard(pool: DbPool, limit = 25) {
 
 export async function agentEconomyStats(pool: DbPool) {
   const acc = (await pool.query(
-    `SELECT COUNT(*) AS total, COALESCE(SUM(kills),0) AS kills, COALESCE(MAX(kills),0) AS top_kills
-       FROM account_persistent WHERE agent_flag`)).rows[0];
+    `SELECT COUNT(*) AS total, COALESCE(SUM(p.kills),0) AS kills, COALESCE(MAX(p.kills),0) AS top_kills
+       FROM account_persistent p
+       LEFT JOIN accounts a ON a.id = p.account_id
+      WHERE p.agent_flag AND COALESCE(a.auth_subject, '') NOT LIKE 'house_agent:%'`)).rows[0];
   const liv = (await pool.query(
     `SELECT COUNT(*) AS living, COALESCE(SUM(c.cash + c.bank),0) AS wealth
-       FROM characters c JOIN account_persistent p ON p.account_id = c.account_id
-      WHERE p.agent_flag AND c.alive`)).rows[0];
+       FROM characters c
+       JOIN account_persistent p ON p.account_id = c.account_id
+       LEFT JOIN accounts a ON a.id = p.account_id
+      WHERE p.agent_flag AND c.alive AND COALESCE(a.auth_subject, '') NOT LIKE 'house_agent:%'`)).rows[0];
   const ex = (await pool.query(
     `SELECT COALESCE(SUM(t.amount),0) AS s
-       FROM transactions t JOIN account_persistent p ON p.account_id = t.account_id
-      WHERE p.agent_flag AND t.currency='omr' AND t.reason='withdraw:omr'`)).rows[0];
+       FROM transactions t
+       JOIN account_persistent p ON p.account_id = t.account_id
+       LEFT JOIN accounts a ON a.id = p.account_id
+      WHERE p.agent_flag AND COALESCE(a.auth_subject, '') NOT LIKE 'house_agent:%'
+        AND t.currency='omr' AND t.reason='withdraw:omr'`)).rows[0];
   const w = Number(liv.wealth);
   const wealthBand = w < 1e5 ? '<$100k' : w < 1e6 ? '$100k–1M' : w < 1e7 ? '$1M–10M' : w < 1e8 ? '$10M–100M' : '$100M+';
   return {

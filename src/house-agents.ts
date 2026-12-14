@@ -12,10 +12,13 @@ import * as Casino from './casino.ts';
 import * as Convoy from './convoy.ts';
 import * as Crew from './crew.ts';
 import * as Heists from './heists.ts';
+import * as HotLoot from './hotloot.ts';
+import * as Hustle from './hustle.ts';
 import * as Law from './law.ts';
 import * as Loans from './loans.ts';
 import * as Market from './market.ts';
 import * as Port from './port.ts';
+import * as PrimeTime from './primetime.ts';
 import * as Races from './races.ts';
 import * as Ring from './ring.ts';
 import * as S from './social/defense.ts';
@@ -40,6 +43,7 @@ export const HOUSE_ROSTER = Object.freeze([
 const SKIP_KINDS = new Set([
   'depot_restock', 'depot_receive', 'depot_travel',
   'delivery_accept', 'delivery_buy', 'delivery_depot_buy', 'delivery_travel', 'delivery_deliver',
+  'duel_challenge',
 ]);
 
 function houseActionLockHooks(actionId: string) {
@@ -131,6 +135,7 @@ async function executeHouseAction(action: DomainValue, ch: CharacterRecord, clie
     case 'retainer_travel':
     case 'flashpoint_travel':
     case 'convoy_travel':
+    case 'hustle_travel':
       return G.travel(ch, tail('/v1/travel/'), client, h);
     case 'arbitrage_buy':
     case 'restock_buy':
@@ -249,6 +254,18 @@ async function executeHouseAction(action: DomainValue, ch: CharacterRecord, clie
       return Crew.setRecruiting(ch, action.body?.on, client, h);
     case 'crew_accept':
       return Crew.acceptRequest(ch, tail('/v1/crew/request/').replace(/\/accept$/, ''), client, h);
+    case 'hotloot_milestone':
+      return HotLoot.claimRoadMilestone(ch, Number(tail('/v1/hot-loot/milestones/').replace(/\/claim$/, '')), client, h);
+    case 'hotloot_equip':
+      return HotLoot.equipHotGear(ch, tail('/v1/hot-loot/').replace(/\/equip$/, ''), client, h);
+    case 'hotloot_activate':
+      return HotLoot.activateHotBurner(ch, tail('/v1/hot-loot/').replace(/\/activate$/, ''), client, h);
+    case 'hotloot_salvage':
+      return HotLoot.salvageHotLoot(ch, tail('/v1/hot-loot/').replace(/\/salvage$/, ''), client, h);
+    case 'hustle_advance':
+      return Hustle.advanceHustle(ch, client, h, undefined);
+    case 'primetime_siege_join':
+      return PrimeTime.joinSiege(ch, client, h);
     default:
       return null;
   }

@@ -125,7 +125,8 @@ async function main() {
 
   let uploaded = 0;
   let skipped = 0;
-  const concurrency = Math.max(1, Math.min(8, Number(process.env.R2_CONCURRENCY || 4)));
+  const rawConcurrency = Number(process.env.R2_CONCURRENCY ?? 4);
+  const concurrency = Math.max(1, Math.min(8, Number.isFinite(rawConcurrency) && rawConcurrency > 0 ? Math.trunc(rawConcurrency) : 4));
   let nextIdx = 0;
 
   await Promise.all(Array.from({ length: concurrency }, async () => {

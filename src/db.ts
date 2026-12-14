@@ -409,6 +409,13 @@ export async function migrateSocialProofReceipts(q: Queryable, options: DomainVa
   return total;
 }
 
+const CONCURRENT_INDEX_STMT_RE =
+  /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*))\s*\.\s*)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*))\s+ON\b/i;
+
+function quotePgIdent(ident: string) {
+  return `"${ident.replace(/"/g, '""')}"`;
+}
+
 export async function runSqlMigrations(
   q: Queryable,
   { migrationsDir = path.join(here, '..', 'migrations'), concurrent = false }: { migrationsDir?: string; concurrent?: boolean } = {},
@@ -422,32 +429,110 @@ export async function runSqlMigrations(
   const files = fs.readdirSync(migrationsDir)
     .filter((f) => /^\d+_[A-Za-z0-9_.-]+\.sql$/.test(f))
     .sort();
-  const appliedRows = (await q.query('SELECT id, checksum FROM schema_migrations')).rows;
-  const appliedMap = new Map<string, string>(appliedRows.map((r: DomainValue) => [String(r.id), String(r.checksum)]));
+  const appliedRows = (await q.query<{ id: unknown; checksum: unknown }>('SELECT id, checksum FROM schema_migrations')).rows;
+  const appliedMap = new Map<string, string>(appliedRows.map((r) => [String(r.id), String(r.checksum)]));
   const applied: string[] = [];
   let skipped = 0;
+  const pending: Array<{ id: string; rawSql: string; checksum: string }> = [];
   for (const file of files) {
     const id = file.replace(/\.sql$/, '');
     const rawSql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
     const checksum = createHash('sha256').update(rawSql).digest('hex').slice(0, 16);
     if (appliedMap.has(id)) {
+      const recorded = appliedMap.get(id);
+      if (recorded && recorded !== checksum) {
+        const lfChecksum = createHash('sha256').update(rawSql.replace(/\r\n/g, '\n')).digest('hex').slice(0, 16);
+        if (recorded !== lfChecksum) {
+          throw new Error(`Migration checksum mismatch for ${id}: expected ${recorded}, got ${checksum}`);
+        }
+      }
       skipped++;
       continue;
     }
-    const stmts = rawSql
-      .replace(/--[^\n]*/g, '')
-      .split(';')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    for (const stmt of stmts) {
-      const execSql = concurrent ? stmt : stmt.replace(/\bCREATE\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY\b/gi, 'CREATE $1INDEX');
-      await q.query(execSql);
+    pending.push({ id, rawSql, checksum });
+  }
+  if (!pending.length) return { applied, skipped };
+
+  const maybePool = q as Queryable & {
+    connect?: () => Promise<Queryable & { release: (err?: boolean | Error) => void }>;
+    end?: () => Promise<void>;
+    release?: unknown;
+  };
+  const checkedOut = concurrent && typeof maybePool.release !== 'function'
+    && typeof maybePool.connect === 'function' && typeof maybePool.end === 'function'
+    ? await maybePool.connect()
+    : null;
+  const execClient: Queryable = checkedOut || q;
+  let prevTimeout: string | null = null;
+  let timeoutChanged = false;
+  let discardClient = false;
+  try {
+    if (concurrent) {
+      const cur = await execClient.query<{ v?: unknown }>("SELECT current_setting('statement_timeout', true) AS v");
+      const rawPrev = cur.rows?.[0]?.v;
+      if (typeof rawPrev === 'string' && rawPrev !== '' && rawPrev !== '0') {
+        prevTimeout = rawPrev;
+        await execClient.query("SELECT set_config('statement_timeout', '0', false)");
+        timeoutChanged = true;
+      }
     }
-    await q.query(
-      'INSERT INTO schema_migrations (id, checksum) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING',
-      [id, checksum],
-    );
-    applied.push(id);
+    for (const { id, rawSql, checksum } of pending) {
+      const stmts = rawSql
+        .replace(/--[^\n]*/g, '')
+        .split(';')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const stmt of stmts) {
+        const execSql = concurrent ? stmt : stmt.replace(/\bCREATE\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY\b/gi, 'CREATE $1INDEX');
+        const idxMatch = concurrent ? CONCURRENT_INDEX_STMT_RE.exec(execSql) : null;
+        const schemaName = idxMatch ? (idxMatch[1] || idxMatch[2]?.toLowerCase() || null) : null;
+        const idxName = idxMatch ? (idxMatch[3] || idxMatch[4]?.toLowerCase() || null) : null;
+        if (idxName) {
+          const invalidBefore = await execClient.query(
+            `SELECT c.relname
+               FROM pg_index i
+               JOIN pg_class c ON c.oid = i.indexrelid
+               JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = COALESCE($2::text, current_schema())
+                AND c.relname = $1
+                AND NOT i.indisvalid`,
+            [idxName, schemaName],
+          );
+          if (invalidBefore.rows.length > 0) {
+            const target = schemaName ? `${quotePgIdent(schemaName)}.${quotePgIdent(idxName)}` : quotePgIdent(idxName);
+            await execClient.query(`DROP INDEX CONCURRENTLY IF EXISTS ${target}`);
+          }
+        }
+        await execClient.query(execSql);
+        if (idxName) {
+          const invalidAfter = await execClient.query(
+            `SELECT c.relname
+               FROM pg_index i
+               JOIN pg_class c ON c.oid = i.indexrelid
+               JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = COALESCE($2::text, current_schema())
+                AND c.relname = $1
+                AND NOT i.indisvalid`,
+            [idxName, schemaName],
+          );
+          if (invalidAfter.rows.length > 0) {
+            throw new Error(`Migration ${id} left index ${idxName} invalid`);
+          }
+        }
+      }
+      await execClient.query(
+        'INSERT INTO schema_migrations (id, checksum) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING',
+        [id, checksum],
+      );
+      applied.push(id);
+    }
+  } finally {
+    if (timeoutChanged && prevTimeout !== null) {
+      await execClient.query("SELECT set_config('statement_timeout', $1, false)", [prevTimeout]).catch(() => {
+        discardClient = true;
+      });
+    }
+    if (checkedOut) checkedOut.release(discardClient || undefined);
   }
   return { applied, skipped };
 }
@@ -552,26 +637,31 @@ export async function migrateSchemaUnderLock(boot: DomainValue, { schemaText = S
   // trigger + database-wide RLS catalog checks pass via pure read-only SELECTs, skip re-running 2,246
   // ALTER TABLEs and acquiring ACCESS EXCLUSIVE locks across all 347 tables on rolling restarts/deploys.
   if (schemaText === SCHEMA && compatibility === 'postgres') {
+    const pkg = JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8'));
+    const expectedVer = pkg.version || '0.0.0';
+    const expectedSha = createHash('sha256').update(SCHEMA).digest('hex').slice(0, 16);
+    let existing: { app_version?: string; schema_sha?: string } | undefined;
     try {
-      const pkg = JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8'));
-      const expectedVer = pkg.version || '0.0.0';
-      const expectedSha = createHash('sha256').update(SCHEMA).digest('hex').slice(0, 16);
-      const existing = (await boot.query('SELECT app_version, schema_sha FROM schema_meta WHERE id=1')).rows[0];
-      if (existing && existing.app_version === expectedVer && existing.schema_sha === expectedSha) {
-        const sqlMigrations = await runSqlMigrations(boot, { concurrent: concurrentSqlMigrations });
-        const guardOk = await verifyLegacySocialReceiptGuard(boot).then(() => true, () => false);
-        const rls = guardOk ? await verifyDatabaseRls(boot, { compatibility }).catch(() => null) : null;
-        if (guardOk && rls?.verified) {
-          return {
-            migration: { total: 0, failed: 0, skipped: true },
-            sqlMigrations,
-            socialReceiptMigration: { applied: false, complete: true, batches: 0, scanned: 0, canonical: 0, inserted: 0 },
-            stamp: { appVer: expectedVer, sha: expectedSha, rolledBack: false },
-            rls,
-          };
-        }
+      existing = (await boot.query('SELECT app_version, schema_sha FROM schema_meta WHERE id=1')).rows[0];
+    } catch (err: unknown) {
+      const code = (err as { code?: unknown } | null)?.code;
+      // Only treat undefined_table (42P01) / undefined_column (42703) as a fresh/pre-stamp database.
+      if (code !== '42P01' && code !== '42703') throw err;
+    }
+    if (existing && existing.app_version === expectedVer && existing.schema_sha === expectedSha) {
+      const sqlMigrations = await runSqlMigrations(boot, { concurrent: concurrentSqlMigrations });
+      const guardOk = await verifyLegacySocialReceiptGuard(boot).then(() => true, () => false);
+      const rls = guardOk ? await verifyDatabaseRls(boot, { compatibility }).catch(() => null) : null;
+      if (guardOk && rls?.verified) {
+        return {
+          migration: { total: 0, failed: 0, skipped: true },
+          sqlMigrations,
+          socialReceiptMigration: { applied: false, complete: true, batches: 0, scanned: 0, canonical: 0, inserted: 0 },
+          stamp: { appVer: expectedVer, sha: expectedSha, rolledBack: false },
+          rls,
+        };
       }
-    } catch { /* schema_meta does not exist yet on a fresh database — run full setup below */ }
+    }
   }
   await boot.query(schemaText);
   await installLegacySocialReceiptGuard(boot, { compatibility });

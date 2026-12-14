@@ -18,6 +18,40 @@ function rememberBounded(map: DomainValue, key: DomainValue, value: DomainValue,
   map.set(key, value);
 }
 
+function isPrimitiveStringable(v: unknown): boolean {
+  return typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+}
+
+function asString(v: unknown): string {
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  return '';
+}
+
+function isBadOptionalString(v: unknown): boolean {
+  return v !== undefined && v !== null && !isPrimitiveStringable(v);
+}
+
+const DOMAIN_TOOL_OP_LISTS: Record<string, readonly string[]> = {
+  omerta_builder: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'set_will', 'vault_annex'],
+  omerta_ops: ['rounds', 'sweep_rounds', 'flashpoint', 'claim_flashpoint', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'b2b_cancel', 'concessions', 'concession_bid', 'concession_refund', 'convoy_escort'],
+  omerta_retainers: ['retainers', 'post_retainer', 'fulfill_retainer', 'cancel_retainer'],
+  omerta_defense: ['manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'cellblock'],
+  omerta_automation: ['directives', 'set_directives', 'agent_events', 'list_webhooks', 'register_webhook', 'delete_webhook', 'ping_webhook'],
+};
+
+const DOMAIN_TOOL_OPS = new Map<string, ReadonlySet<string>>([
+  ...Object.entries(DOMAIN_TOOL_OP_LISTS).map(([k, list]): [string, ReadonlySet<string>] => [k, new Set(list)]),
+  ['omerta_syndicate', new Set(Object.values(DOMAIN_TOOL_OP_LISTS).flat())],
+]);
+
+const MCP_RESOURCE_ROUTES = new Map<string, { path: string; mimeType: string }>([
+  ['omerta://rules', { path: '/v1/rules', mimeType: 'application/json' }],
+  ['omerta://guide', { path: '/agents', mimeType: 'text/markdown' }],
+  ['omerta://arena', { path: '/v1/arena', mimeType: 'application/json' }],
+  ['omerta://openapi/core', { path: '/openapi/core.json', mimeType: 'application/json' }],
+]);
+
 const AGENT_TOOLS = Object.freeze([
   {
     name: 'omerta_start',
@@ -180,7 +214,7 @@ const AGENT_TOOLS = Object.freeze([
         autoPadUpkeep: { type: 'boolean' },
         autoRepayMarker: { type: 'boolean' },
         preferredDistrict: { type: 'string' },
-        priorityLoop: { type: 'string', enum: ['balanced', 'crime', 'arbitrage', 'empire', 'retainers', 'hotloot'] },
+        priorityLoop: { type: 'string', enum: ['balanced', 'trade', 'empire', 'retainers', 'scores', 'hotloot'] },
         dailySpendCap: { type: 'integer' },
         webhookId: { type: 'string', description: 'For delete_webhook or ping_webhook.' },
         webhookUrl: { type: 'string', description: 'For register_webhook: https:// webhook endpoint.' },
@@ -338,7 +372,10 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
   async function injectApi(method: DomainValue, rawPath: DomainValue, body: DomainValue, { bearer, operationId, clientIp, cfConnectingIp, remoteAddress }: DomainValue = {}) {
     const url = safeInternalPath(rawPath);
     if (!url) return { status: 0, body: { error: 'bad_path', message: 'Path must target a public or player non-streaming /v1 route on this origin.' } };
-    const upper = String(method || 'GET').trim().toUpperCase();
+    if (method !== undefined && typeof method !== 'string') {
+      return { status: 400, body: { error: 'bad_method', message: 'Method must be one of GET, POST, PUT, DELETE.' } };
+    }
+    const upper = (method || 'GET').trim().toUpperCase();
     if (!ALLOWED_INJECT_METHODS.has(upper)) {
       return { status: 400, body: { error: 'bad_method', message: 'Method must be one of GET, POST, PUT, DELETE.' } };
     }
@@ -348,7 +385,10 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
     if (clientIp) headers['x-forwarded-for'] = clientIp;
     let opId: DomainValue;
     if (upper !== 'GET' && upper !== 'HEAD') {
-      opId = String(operationId || randomUUID());
+      if (isBadOptionalString(operationId)) {
+        return { status: 400, body: { error: 'invalid_arguments', message: 'operationId must be a string.' } };
+      }
+      opId = asString(operationId) || randomUUID();
       headers['idempotency-key'] = createHash('sha256').update(opId).digest('hex').slice(0, 32);
     }
     let res: DomainValue;
@@ -467,6 +507,18 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
       }
       case 'omerta_act': {
         if (!bearer) return textResult({ error: 'auth', message: 'Pass Authorization: Bearer <token> to execute a turn action.' }, true);
+        if (args.turnId !== undefined && args.turnId !== null && typeof args.turnId !== 'string') {
+          return textResult({ error: 'invalid_arguments', message: 'turnId must be a string.' }, true);
+        }
+        if (args.turnToken !== undefined && args.turnToken !== null && typeof args.turnToken !== 'string') {
+          return textResult({ error: 'invalid_arguments', message: 'turnToken must be a string.' }, true);
+        }
+        if (args.actionId !== undefined && args.actionId !== null && typeof args.actionId !== 'string') {
+          return textResult({ error: 'invalid_arguments', message: 'actionId must be a string.' }, true);
+        }
+        if (isBadOptionalString(args.operationId)) {
+          return textResult({ error: 'invalid_arguments', message: 'operationId must be a string.' }, true);
+        }
         const bearerKey = tokenCacheKey(bearer);
         let cached = mcpTurns.get(bearerKey);
         let turnId = args.turnId || cached?.turnId;
@@ -476,7 +528,7 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
         if (!turnId || !actionId) {
           return textResult({ error: 'unknown_turn', message: 'Call omerta_turn first (or supply both turnId and actionId).' }, true);
         }
-        const opId = String(args.operationId || randomUUID());
+        const opId = asString(args.operationId) || randomUUID();
         let minigame = args.minigame;
         if (minigame === undefined && args.solveChallenge === true && !action) {
           const refreshed = await injectApi('GET', '/v1/agent/turn?compact=1', undefined, { bearer, ...ipCtx });
@@ -520,20 +572,34 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
         return apiTextResult(await injectApi('GET', '/v1/opportunities', undefined, { bearer, ...ipCtx }));
       case 'omerta_arena':
         return apiTextResult(await injectApi('GET', '/v1/arena', undefined, { bearer, ...ipCtx }));
-      case 'omerta_leaderboard':
-        return apiTextResult(await injectApi('GET', `/v1/leaderboard/${encodeURIComponent(args.board || 'agents')}`, undefined, { bearer, ...ipCtx }));
+      case 'omerta_leaderboard': {
+        if (isBadOptionalString(args.board)) {
+          return textResult({ error: 'invalid_arguments', message: 'board must be a string.' }, true);
+        }
+        return apiTextResult(await injectApi('GET', `/v1/leaderboard/${encodeURIComponent(asString(args.board) || 'agents')}`, undefined, { bearer, ...ipCtx }));
+      }
       case 'omerta_builder':
       case 'omerta_ops':
       case 'omerta_retainers':
       case 'omerta_defense':
       case 'omerta_automation':
       case 'omerta_syndicate': {
+        if (isBadOptionalString(args.operationId)) {
+          return textResult({ error: 'invalid_arguments', message: 'operationId must be a string.' }, true);
+        }
         const defaultOp = name === 'omerta_retainers' ? 'retainers'
           : name === 'omerta_automation' ? 'directives'
           : name === 'omerta_defense' ? 'rico'
           : name === 'omerta_ops' ? 'rounds'
           : 'status';
-        const op = args.op || defaultOp;
+        const op = args.op === undefined ? defaultOp : args.op;
+        const allowedOps = DOMAIN_TOOL_OPS.get(name);
+        if (typeof op !== 'string' || !allowedOps || !allowedOps.has(op)) {
+          return textResult({
+            error: 'invalid_op',
+            message: `Unsupported op for ${name}. Allowed: ${allowedOps ? [...allowedOps].join(', ') : ''}.`,
+          }, true);
+        }
         if (op === 'set_builder') {
           const res = await injectApi('POST', '/v1/agent/builder', {
             ...(args.builderName !== undefined ? { builderName: args.builderName } : {}),
@@ -578,11 +644,13 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'cancel_retainer') {
-          const res = await injectApi('POST', `/v1/syndicate/retainers/${encodeURIComponent(args.retainerId || '')}/cancel`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          if (isBadOptionalString(args.retainerId)) return textResult({ error: 'invalid_arguments', message: 'retainerId must be a string.' }, true);
+          const res = await injectApi('POST', `/v1/syndicate/retainers/${encodeURIComponent(asString(args.retainerId))}/cancel`, {}, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'fulfill_retainer') {
-          const res = await injectApi('POST', `/v1/syndicate/retainers/${encodeURIComponent(args.retainerId || '')}/fulfill`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          if (isBadOptionalString(args.retainerId)) return textResult({ error: 'invalid_arguments', message: 'retainerId must be a string.' }, true);
+          const res = await injectApi('POST', `/v1/syndicate/retainers/${encodeURIComponent(asString(args.retainerId))}/fulfill`, {}, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'manhunt') {
@@ -618,7 +686,8 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'standin_heist') {
-          const res = await injectApi('POST', `/v1/heists/${encodeURIComponent(args.heistId || '')}/standin`, {
+          if (isBadOptionalString(args.heistId)) return textResult({ error: 'invalid_arguments', message: 'heistId must be a string.' }, true);
+          const res = await injectApi('POST', `/v1/heists/${encodeURIComponent(asString(args.heistId))}/standin`, {
             ...(args.role !== undefined ? { role: args.role } : {}),
             ...(args.openToAgents !== undefined ? { openToAgents: args.openToAgents } : {}),
           }, { bearer, operationId: args.operationId, ...ipCtx });
@@ -648,11 +717,13 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'b2b_fill') {
-          const res = await injectApi('POST', `/v1/business/b2b/${encodeURIComponent(args.orderId || '')}/fill`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          if (isBadOptionalString(args.orderId)) return textResult({ error: 'invalid_arguments', message: 'orderId must be a string.' }, true);
+          const res = await injectApi('POST', `/v1/business/b2b/${encodeURIComponent(asString(args.orderId))}/fill`, {}, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'b2b_cancel') {
-          const res = await injectApi('POST', `/v1/business/b2b/${encodeURIComponent(args.orderId || '')}/cancel`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          if (isBadOptionalString(args.orderId)) return textResult({ error: 'invalid_arguments', message: 'orderId must be a string.' }, true);
+          const res = await injectApi('POST', `/v1/business/b2b/${encodeURIComponent(asString(args.orderId))}/cancel`, {}, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'concessions') {
@@ -660,7 +731,8 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'concession_bid') {
-          const res = await injectApi('POST', `/v1/concessions/${encodeURIComponent(args.concessionId || '')}/bid`, {
+          if (isBadOptionalString(args.concessionId)) return textResult({ error: 'invalid_arguments', message: 'concessionId must be a string.' }, true);
+          const res = await injectApi('POST', `/v1/concessions/${encodeURIComponent(asString(args.concessionId))}/bid`, {
             amount: args.price,
           }, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
@@ -677,7 +749,8 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'convoy_escort') {
-          const res = await injectApi('POST', `/v1/convoy/${encodeURIComponent(args.convoyId || '')}/escort`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          if (isBadOptionalString(args.convoyId)) return textResult({ error: 'invalid_arguments', message: 'convoyId must be a string.' }, true);
+          const res = await injectApi('POST', `/v1/convoy/${encodeURIComponent(asString(args.convoyId))}/escort`, {}, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'directives') {
@@ -701,8 +774,13 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'agent_events') {
+          if (isBadOptionalString(args.after)) return textResult({ error: 'invalid_arguments', message: 'after must be a string.' }, true);
+          if (args.topics !== undefined && (!Array.isArray(args.topics) || args.topics.some((t: unknown) => typeof t !== 'string'))) {
+            return textResult({ error: 'invalid_arguments', message: 'topics must be an array of strings.' }, true);
+          }
           const qs = new URLSearchParams();
-          if (args.after) qs.set('after', String(args.after));
+          const afterStr = asString(args.after);
+          if (afterStr) qs.set('after', afterStr);
           if (Array.isArray(args.topics) && args.topics.length) qs.set('topics', args.topics.join(','));
           const q = qs.toString();
           const res = await injectApi('GET', `/v1/agent/events${q ? `?${q}` : ''}`, undefined, { bearer, ...ipCtx });
@@ -713,11 +791,13 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
           return apiTextResult(res);
         }
         if (op === 'delete_webhook') {
-          const res = await injectApi('DELETE', `/v1/agent/webhooks/${encodeURIComponent(args.webhookId || '')}`, undefined, { bearer, operationId: args.operationId, ...ipCtx });
+          if (isBadOptionalString(args.webhookId)) return textResult({ error: 'invalid_arguments', message: 'webhookId must be a string.' }, true);
+          const res = await injectApi('DELETE', `/v1/agent/webhooks/${encodeURIComponent(asString(args.webhookId))}`, undefined, { bearer, operationId: args.operationId, ...ipCtx });
           return apiTextResult(res);
         }
         if (op === 'ping_webhook') {
-          const res = await injectApi('POST', `/v1/agent/webhooks/${encodeURIComponent(args.webhookId || '')}/ping`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          if (isBadOptionalString(args.webhookId)) return textResult({ error: 'invalid_arguments', message: 'webhookId must be a string.' }, true);
+          const res = await injectApi('POST', `/v1/agent/webhooks/${encodeURIComponent(asString(args.webhookId))}/ping`, {}, { bearer, operationId: args.operationId, ...ipCtx });
           return apiTextResult(res);
         }
         if (op === 'register_webhook') {
@@ -728,11 +808,19 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
           }, { bearer, operationId: args.operationId, ...ipCtx });
           return apiTextResult(res);
         }
-        const res = await injectApi('GET', '/v1/syndicate', undefined, { bearer, ...ipCtx });
-        return textResult(res, res.status >= 400 || res.status === 0);
+        if (op === 'status') {
+          const res = await injectApi('GET', '/v1/syndicate', undefined, { bearer, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        return textResult({ error: 'invalid_op', message: `Unsupported op for ${name}.` }, true);
       }
       case 'omerta_request': {
-        if (!args.method || !args.path) return textResult({ error: 'invalid_arguments', message: 'method and path are required.' }, true);
+        if (typeof args.method !== 'string' || !args.method || typeof args.path !== 'string' || !args.path) {
+          return textResult({ error: 'invalid_arguments', message: 'method and path must be non-empty strings.' }, true);
+        }
+        if (isBadOptionalString(args.operationId)) {
+          return textResult({ error: 'invalid_arguments', message: 'operationId must be a string.' }, true);
+        }
         const res = await injectApi(args.method, args.path, args.body, { bearer, operationId: args.operationId, ...ipCtx });
         return textResult(res, res.status >= 400 || res.status === 0);
       }
@@ -772,13 +860,7 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
     }
     if (method === 'resources/read') {
       const uri = typeof params?.uri === 'string' ? params.uri : '';
-      const routeByUri: Record<string, { path: string; mimeType: string }> = {
-        'omerta://rules': { path: '/v1/rules', mimeType: 'application/json' },
-        'omerta://guide': { path: '/agents', mimeType: 'text/markdown' },
-        'omerta://arena': { path: '/v1/arena', mimeType: 'application/json' },
-        'omerta://openapi/core': { path: '/openapi/core.json', mimeType: 'application/json' },
-      };
-      const hit = routeByUri[uri];
+      const hit = MCP_RESOURCE_ROUTES.get(uri);
       if (!hit) return rpcErr(id, -32602, `Unknown resource URI: ${uri}`);
       const res = await injectApi('GET', hit.path, undefined, { clientIp, cfConnectingIp, remoteAddress });
       const text = typeof res.body === 'string' ? res.body : JSON.stringify(res.body, null, 2);
@@ -853,9 +935,16 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
       if (typeof toolName !== 'string' || !toolName) {
         return rpcErr(id, -32602, 'Tool name is required.');
       }
-      const res = await callAgentTool(toolName, toolArgs, { bearer, clientIp, cfConnectingIp, remoteAddress });
-      if (!res) return rpcErr(id, -32602, `Unknown tool: ${toolName}`);
-      return rpcOk(id, res);
+      try {
+        const res = await callAgentTool(toolName, toolArgs, { bearer, clientIp, cfConnectingIp, remoteAddress });
+        if (!res) return rpcErr(id, -32602, `Unknown tool: ${toolName}`);
+        return rpcOk(id, res);
+      } catch (err: unknown) {
+        if (err instanceof TypeError) {
+          return rpcErr(id, -32602, 'Invalid tool arguments.');
+        }
+        return rpcOk(id, textResult({ error: 'tool_error', message: 'Tool invocation failed.' }, true));
+      }
     }
 
     return rpcErr(id, -32601, `Method not found: ${method}`);

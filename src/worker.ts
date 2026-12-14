@@ -1,6 +1,8 @@
 import type { DbPool, DomainValue } from './types.ts';
 import { startEthRewardsWorker } from './ethrewardsworker.ts';
-import { startMarketV2KeeperWorker } from './marketv2worker.ts';
+import { startMarketV2KeeperWorker, stopMarketV2Workers } from './marketv2worker.ts';
+import { formatUnits } from 'viem';
+import { recordTwapOracle } from './oracle.ts';
 import { runHouseAgents, runHouseAgentRingTurns, runMarqueePromoter } from './house-agents.ts';
 import crypto from 'node:crypto';
 import { withWorkerJobLease } from './workerlease.ts';
@@ -352,6 +354,40 @@ export async function chunkedDelete(
   return total;
 }
 
+export async function syncObservedTwapOracle(pool: DbPool, observation: unknown): Promise<boolean> {
+  if (!observation || typeof observation !== 'object') return false;
+  const obs = observation as Record<string, unknown>;
+  if (obs.bondOracleMismatch) return false;
+  if (['dormant', 'rpc_down', 'misconfigured', 'unset', 'reorg_requires_review'].includes(String(obs.state || ''))) {
+    return false;
+  }
+  const rawPrice = obs.priceAverage;
+  const lastUpdateS = Number(obs.lastUpdateS || 0);
+  if (rawPrice == null || !/^\d+$/.test(String(rawPrice)) || !(Number.isFinite(lastUpdateS) && lastUpdateS > 0)) {
+    return false;
+  }
+  const priceWei = BigInt(String(rawPrice));
+  if (priceWei <= 0n) return false;
+  const omrPerEth = Number(formatUnits(priceWei, 18));
+  if (!(Number.isFinite(omrPerEth) && omrPerEth > 0)) return false;
+  const parsedBlock = obs.blockNumber != null && /^\d+$/.test(String(obs.blockNumber))
+    ? Number(obs.blockNumber)
+    : null;
+  const blockNumber = parsedBlock != null && Number.isSafeInteger(parsedBlock) ? parsedBlock : null;
+  try {
+    await recordTwapOracle(pool, {
+      omrPerEth,
+      source: 'v4_twap',
+      blockNumber,
+      observedAt: new Date(lastUpdateS * 1000),
+    });
+    return true;
+  } catch (err) {
+    console.warn('worker: failed to record v4 TWAP oracle observation:', err instanceof Error ? err.message : String(err));
+    return false;
+  }
+}
+
 export async function runBounded<T>(tasks: Array<() => Promise<T>>, concurrency = 4): Promise<T[]> {
   const limit = Math.max(1, Math.min(concurrency, tasks.length || 1));
   const out = new Array<T>(tasks.length);
@@ -657,6 +693,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       }
     }
     const oh = await safe('oracle keeper health', () => bondOracleHealth(pool));
+    if (oh) await syncObservedTwapOracle(pool, oh);
     if (oh && oh.state !== 'dormant') {
       const ohBad = oh.alert === true;
       if (ohBad && !oracleKeeperAlerted) {
@@ -721,6 +758,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   };
   let ticking = false;
   const guardedTick = async () => {
+    if (shuttingDown) return;
     if (ticking) { console.warn('worker: previous tick still running — skipping this interval'); return; }
     ticking = true;
     const started = Date.now();
@@ -760,12 +798,14 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     shuttingDown = true;
     console.log(`[worker] ${sig} received — stopping timers and draining ${activeJobs.size} active job(s)`);
     for (const t of scheduledTimers) clearInterval(t);
+    let keepersDrained = false;
+    void stopMarketV2Workers().finally(() => { keepersDrained = true; });
     const drainDeadline = Date.now() + Math.max(1000, Number(process.env.DRAIN_MS || 25_000));
-    while (activeJobs.size > 0 && Date.now() < drainDeadline) {
+    while ((activeJobs.size > 0 || !keepersDrained) && Date.now() < drainDeadline) {
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
-    if (activeJobs.size > 0) {
-      console.warn(`[worker] drain timeout with ${activeJobs.size} active job(s): [${[...activeJobs.keys()].join(', ')}]`);
+    if (activeJobs.size > 0 || !keepersDrained) {
+      console.warn(`[worker] drain timeout with ${activeJobs.size} active job(s): [${[...activeJobs.keys()].join(', ')}]${keepersDrained ? '' : ' + market-v2/eth-rewards keeper'}`);
     }
     await Promise.allSettled([pool.end(), closeRateLimiter()]);
     process.exit(0);
@@ -775,7 +815,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
 
   let houseAgentTicking = false;
   const guardedHouseAgentsTick = async () => {
-    if (houseAgentTicking || (process.env.POPULATION_OFF || 'off') === 'on') return;
+    if (shuttingDown || houseAgentTicking || (process.env.POPULATION_OFF || 'off') === 'on') return;
     houseAgentTicking = true;
     try {
       const ha = await safe('house agents', () => runHouseAgents(pool));
@@ -787,19 +827,26 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
 
   let houseRingTicking = false;
   const guardedHouseRingTick = async () => {
-    if (houseRingTicking || (process.env.POPULATION_OFF || 'off') === 'on') return;
+    if (shuttingDown || houseRingTicking || (process.env.POPULATION_OFF || 'off') === 'on') return;
     houseRingTicking = true;
+    const jobKey = 'house ring';
+    activeJobs.set(jobKey, (activeJobs.get(jobKey) || 0) + 1);
     try {
       await runHouseAgentRingTurns(pool);
     } catch (err: DomainValue) {
       console.error('worker: house ring tick failed', err?.message || err);
-    } finally { houseRingTicking = false; }
+    } finally {
+      const nextCount = (activeJobs.get(jobKey) || 0) - 1;
+      if (nextCount <= 0) activeJobs.delete(jobKey);
+      else activeJobs.set(jobKey, nextCount);
+      houseRingTicking = false;
+    }
   };
   trackInterval(guardedHouseRingTick, 15000);
 
   let marqueeTicking = false;
   const guardedMarqueeTick = async () => {
-    if (marqueeTicking || (process.env.POPULATION_OFF || 'off') === 'on') return;
+    if (shuttingDown || marqueeTicking || (process.env.POPULATION_OFF || 'off') === 'on') return;
     marqueeTicking = true;
     try {
       const mp = await safe('marquee promoter', () => runMarqueePromoter(pool));
@@ -817,7 +864,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   initPush(); // Arm Web Push VAPID signing inside omerta-worker so sweepPush delivers browser push notifications.
   let pushTicking = false;
   const guardedPushTick = async () => {
-    if (pushTicking) return;
+    if (shuttingDown || pushTicking) return;
     pushTicking = true;
     try {
       const pu = await safe('web push', () => sweepPush(pool));
@@ -828,7 +875,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
 
   let economyTicking = false;
   const guardedEconomyTick = async () => {
-    if (economyTicking) return;
+    if (shuttingDown || economyTicking) return;
     economyTicking = true;
     try {
       const summary = await safe('economy monitor', () => runEconomyMonitor(pool, { alert: alertDrift }));
@@ -844,7 +891,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   const seasonPeriodMs = 3600 * 1000;
   let seasonTicking = false;
   const guardedSeasonTick = async () => {
-    if (seasonTicking) return;
+    if (shuttingDown || seasonTicking) return;
     seasonTicking = true;
     try {
       const s = await safe('season rollover', () => runSeasonRollover(pool));
@@ -867,7 +914,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   if (process.env.LIQUIDITY_AUTOMATION_ENABLED === 'on') {
     let liquidityTicking = false;
     const guardedLiquidityTick = async () => {
-      if (liquidityTicking) return;
+      if (shuttingDown || liquidityTicking) return;
       liquidityTicking = true;
       try {
         const automation = await safe('liquidity automation', () => runLiquidityAutomationCycle(pool),
@@ -932,6 +979,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
           }
           if (v4OracleKeeperReady()) {
             const ok = await safe('v4 oracle keeper', () => runV4OracleKeeper(pool));
+            if (ok?.health) await syncObservedTwapOracle(pool, ok.health);
             if (ok?.action === 'confirmed')
               console.log(`🔭 v4 oracle keeper: update confirmed (${ok.txHash}); state ${ok.health?.state}`);
             else if (['failed', 'reverted'].includes(ok?.action))
@@ -990,7 +1038,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       };
       let syncing = false;
       const guardedSync = async () => {
-        if (syncing) return;
+        if (shuttingDown || syncing) return;
         syncing = true;
         try { await syncTick(); } finally { syncing = false; }
       };
