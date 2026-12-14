@@ -54,7 +54,7 @@
       const board = detail.mysteryDetail || detail, nodes = list(board.nodes || detail.nodes);
       for (const node of nodes) {
         const cards = [...detail.root.querySelectorAll('[data-fieldwork-node],[data-story-document],[data-story-transcript]')].filter(card => [card.dataset.fieldworkNode, card.dataset.storyDocument, card.dataset.storyTranscript].includes(node.id));
-        const lines = typeof node.dialogue === 'string' ? [node.dialogue] : list(node.dialogue).map(line => typeof line === 'string' ? line : `${line.speaker ? `${line.speaker}: ` : ''}${line.text || ''}`), text = [...lines, node.description, node.prompt].filter(Boolean).join('\n');
+        const lines = typeof node.dialogue === 'string' ? [node.dialogue] : list(node.dialogue).map(line => typeof line === 'string' ? line : `${line.speaker ? `${line.speaker}: ` : ''}${line.text || ''}`), text = [...lines, node.text, node.description, node.prompt].filter(Boolean).join('\n');
         if (!text) continue;
         for (const card of cards) {
           if (card.querySelector('[data-feel-reading]')) continue;

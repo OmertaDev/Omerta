@@ -167,7 +167,7 @@
   window.createOmertaProgression = function ({ getState, read, navigate, notify, workspace }) {
     let scope = '', character = '', data = {}, boards = {}, loaded = {}, pending = {}, failed = {}, revision = 0, lastTab = '';
     let characterViews = [];
-    const openPanels = new Map();
+    const openPanels = new Map(), priorRecords = new Map();
     const document = window.document;
     const el = (tag, cls, text) => {
       const node = document.createElement(tag); if (cls) node.className = cls;
@@ -184,11 +184,12 @@
     function ensureScope() {
       const next = activeScope();
       if (next === scope) {
-        if (character !== actorKey(getState().me)) { character = actorKey(getState().me); characterViews = []; boards = {}; loaded = {}; pending = {}; failed = {}; lastTab = ''; revision++; }
+        if (character !== actorKey(getState().me)) { character = actorKey(getState().me); characterViews = []; priorRecords.clear(); boards = {}; loaded = {}; pending = {}; failed = {}; lastTab = ''; revision++; }
         return !!scope;
       }
       character = actorKey(getState().me);
       characterViews = [];
+      priorRecords.clear();
       scope = next; boards = {}; loaded = {}; pending = {}; failed = {}; lastTab = ''; openPanels.clear(); revision++;
       let stored = null;
       try {
@@ -524,7 +525,12 @@
       }
       for (const item of milestoneChanges(before, after)) {
         const track = item.kind === 'trade' && list(after?.trades).find(t => item.id === `trade:${after.id}:${t.id}:${t.lvl}`);
-        if (track && number(track.lvl) > number(data.records[track.id]?.level)) item.detail += ' A new personal high in this browser.';
+        if (track) {
+          const prior = priorRecords.get(track.id);
+          const previousBest = prior && prior.level === number(track.lvl) ? prior.priorLevel : number(data.records[track.id]?.level);
+          if (number(track.lvl) > previousBest) item.detail += ' A new personal high in this browser.';
+          if (prior && prior.level === number(track.lvl)) priorRecords.delete(track.id);
+        }
         remember(item);
       }
       if (response.learned) remember({ id: `skill:${after?.id}:${response.learned}`, title: `Learned ${response.name || response.learned}`,
@@ -632,8 +638,12 @@
         remember({ id: `visit:${me.loc}`, title: `Set foot in ${name}`, detail: 'Visit observed in this browser.', tab: 'map', kind: 'discovery' }); save(true);
       }
       let updatedRecords = false;
-      for (const track of list(me.trades)) if (number(track.lvl) > number(data.records[track.id]?.level)) {
-        data.records[track.id] = { level: number(track.lvl), rank: String(track.rank || ''), at: new Date().toISOString() }; updatedRecords = true;
+      for (const track of list(me.trades)) {
+        const prevLevel = number(data.records[track.id]?.level);
+        if (number(track.lvl) > prevLevel) {
+          priorRecords.set(track.id, { level: number(track.lvl), priorLevel: prevLevel });
+          data.records[track.id] = { level: number(track.lvl), rank: String(track.rank || ''), at: new Date().toISOString() }; updatedRecords = true;
+        }
       }
       if (updatedRecords) save(true);
       mount(document.querySelector('#sheet-body'), 'goal', goalTracker);

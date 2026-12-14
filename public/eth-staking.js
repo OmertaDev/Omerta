@@ -22,6 +22,7 @@
     if(intent.action==='register')return'0x779beedf'+own;
     if(['approve','stake','withdraw'].includes(intent.action)){
       const n=parse(intent.amount);if(n===null)fail('Enter a positive OMR amount with at most 18 decimal places.');
+      if(intent.action!=='withdraw'&&n<10n**18n)fail('Minimum stake is 1 OMR.');
       if(intent.action==='approve')return'0x095ea7b3'+spender+word(n);
       if(intent.action==='stake')return'0xa694fc3a'+word(n);
       return'0x0ad58d2f'+word(intent.lockId)+word(n)+own;
@@ -66,9 +67,9 @@
         +(!board.active?'<p class="d">Staking is awaiting activation.</p>':board.paused?'<p class="d">New deposits are paused. Mature withdrawals and earned claims remain available.</p>':'')
         +(!board.eligible?'<p class="d">This wallet is not eligible to open new staking positions.</p>':'')
         +(board.canRegister?'<p class="d">Register your wallet with OMR before approving a stake.</p><button class="act" data-eth-register type="button">Register wallet</button>':'')
-        +'<div class="card"><label class="d">Amount of wallet OMR <input data-eth-amount inputmode="decimal" maxlength="98" autocomplete="off" placeholder="100" aria-label="OMR amount to stake"></label>'
+        +'<div class="card"><label class="d">Amount of wallet OMR (min 1 OMR) <input data-eth-amount inputmode="decimal" maxlength="98" autocomplete="off" placeholder="100" aria-label="OMR amount to stake"></label>'
         +'<div style="margin-top:8px"><button class="act" data-eth-approve type="button" disabled>Approve exact amount</button> <button class="act" data-eth-stake type="button" disabled>Stake for ETH rewards</button></div>'
-        +'<p class="d">Approval grants this vault permission for only the amount entered. Wait for approval confirmation before staking. Each new stake starts a separate 30-day withdrawal timer.</p></div>';
+        +'<p class="d">Minimum stake is 1 OMR. Approval grants this vault permission for only the amount entered. Wait for approval confirmation before staking. Each new stake starts a separate 30-day withdrawal timer.</p></div>';
       // Positions and claim controls are appended below, then bound to typed actions.
       renderActions(claimIds);
     }
@@ -82,11 +83,14 @@
         +'<button class="act" data-eth-claim type="button"'+(!claimIds.length?' disabled':'')+'>Claim earned ETH on this page</button>'
         +pages('epochs',board.previousEpochsOffset,board.nextEpochsOffset)
         +'<p><button class="act" data-eth-refresh type="button">Refresh confirmed balances</button></p><p class="d" data-eth-status role="status" aria-live="polite">'+esc(notice)+'</p>';
+      const minStake=10n**18n;
       const input=root.querySelector('[data-eth-amount]');
       input.addEventListener('input',()=>{
-        const n=parse(input.value),valid=board.canStake&&n!==null&&n<=BigInt(board.balanceWei)&&!busy;
+        const n=parse(input.value),valid=board.canStake&&n!==null&&n>=minStake&&n<=BigInt(board.balanceWei)&&!busy;
         root.querySelector('[data-eth-approve]').disabled=!valid||BigInt(board.allowanceWei)>=n;
         root.querySelector('[data-eth-stake]').disabled=!valid||BigInt(board.allowanceWei)<n;
+        if(n!==null&&n<minStake)message('Minimum stake is 1 OMR.');
+        else if(notice==='Minimum stake is 1 OMR.')message('');
       });
       root.querySelector('[data-eth-approve]').onclick=()=>submit({action:'approve',amount:input.value});
       root.querySelector('[data-eth-stake]').onclick=()=>submit({action:'stake',amount:input.value});

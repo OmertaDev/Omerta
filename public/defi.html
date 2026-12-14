@@ -754,7 +754,8 @@
         : blockers.length ? blockers.map(humanize).join(' · ')
         : action.tx ? 'A transaction is ready for review.'
         : 'Enter the details, then prepare the transaction for review.';
-      const field = spec.field && !action?.tx ? '<div class="field"><label for="field-' + esc(spec.id) + '">' + esc(spec.label) + '</label><input id="field-' + esc(spec.id) + '" data-field="' + esc(spec.field) + '" inputmode="' + (spec.field === 'bondId' ? 'numeric' : 'decimal') + '" autocomplete="off" placeholder="' + esc(spec.placeholder) + '"' + (enabled ? '' : ' disabled') + '></div>' : '<div></div>';
+      const inputMode = ['lockId', 'epochId'].includes(spec.field) ? 'numeric' : spec.field === 'epochIds' ? 'text' : 'decimal';
+      const field = spec.field && !action?.tx ? '<div class="field"><label for="field-' + esc(spec.id) + '">' + esc(spec.label) + '</label><input id="field-' + esc(spec.id) + '" data-field="' + esc(spec.field) + '" inputmode="' + inputMode + '" autocomplete="off" placeholder="' + esc(spec.placeholder) + '"' + (enabled ? '' : ' disabled') + '></div>' : '<div></div>';
       return '<article class="wallet-action" data-action-row="' + esc(spec.id) + '"><div class="wallet-action__copy"><h3>' + esc(action?.label || spec.title) + '</h3><p>' + esc(spec.copy) + '</p></div>' + field + '<button class="control' + (enabled ? ' primary' : '') + ' wallet-action-button" type="button" data-action="' + esc(spec.id) + '" data-enabled="' + (enabled ? 'true' : 'false') + '" aria-describedby="state-' + esc(spec.id) + '" aria-label="' + esc((action?.tx ? 'Review ' : 'Prepare ') + (action?.label || spec.title) + ' transaction') + '"' + (busy ? ' aria-busy="true"' : '') + (!enabled || busy ? ' disabled' : '') + '>' + (action?.tx ? 'Review transaction' : 'Prepare transaction') + '</button><div class="action-state' + (blockers.length ? ' bad' : '') + '" id="state-' + esc(spec.id) + '">' + esc(reason) + '</div></article>';
     }).join('');
     savedValues.forEach((value, id) => {
@@ -1183,12 +1184,52 @@
     renderActions();
   }
 
+  function parseUintStrict(text, label, max = (1n << 256n) - 1n) {
+    const clean = String(text ?? '').trim();
+    if (!/^(?:0|[1-9]\d*)$/.test(clean)) throw new Error('Enter a valid numeric ' + label + '.');
+    const n = BigInt(clean);
+    if (n > max) throw new Error(label + ' is out of range.');
+    return n;
+  }
+
+  function parseEpochIdsStrict(text) {
+    const clean = String(text ?? '').trim();
+    if (!clean) throw new Error('Enter 1 to 24 comma-separated numeric epoch IDs.');
+    const parts = clean.split(',').map((part) => part.trim());
+    if (parts.length > 24 || parts.some((part) => !/^(?:0|[1-9]\d*)$/.test(part))) {
+      throw new Error('Enter 1 to 24 comma-separated non-negative numeric epoch IDs.');
+    }
+    const maxUint64 = (1n << 64n) - 1n;
+    const ids = parts.map((part) => {
+      const n = BigInt(part);
+      if (n > maxUint64) throw new Error('Epoch ID is out of uint64 range.');
+      return n;
+    });
+    if (ids.some((id, idx) => idx > 0 && id <= ids[idx - 1])) {
+      throw new Error('Epoch IDs must be unique and in ascending order.');
+    }
+    return ids;
+  }
+
+  function encodeAddressWord(address) {
+    if (!/^0x[0-9a-f]{40}$/i.test(String(address || ''))) throw new Error('Connect a valid wallet address before reviewing this transaction.');
+    return String(address).slice(2).toLowerCase().padStart(64, '0');
+  }
+
   function validateInput(spec, value) {
     const clean = String(value || '').trim();
     if (spec.field === 'amountOmr') {
       if (!/^(?:0|[1-9]\d*)(?:\.\d{1,18})?$/.test(clean) || !/[1-9]/.test(clean)) throw new Error('Enter a positive OMR amount with at most 18 decimal places.');
     }
-    if (spec.field === 'bondId' && !/^(?:0|[1-9]\d*)$/.test(clean)) throw new Error('Enter a valid numeric bond ID.');
+    if (spec.field === 'lockId') {
+      return parseUintStrict(clean, 'lock ID').toString();
+    }
+    if (spec.field === 'epochId') {
+      return parseUintStrict(clean, 'epoch ID', (1n << 64n) - 1n).toString();
+    }
+    if (spec.field === 'epochIds') {
+      return parseEpochIdsStrict(clean).map((id) => id.toString()).join(',');
+    }
     return clean;
   }
 
@@ -1288,7 +1329,6 @@
   }
 
   function expectedCalldata(spec, submittedValue) {
-    if (spec.id === 'staking.claim') return spec.selector;
     if (submittedValue == null) return null;
     if (spec.id === 'staking.approve') {
       const staking = expectedContract({ contractKind: 'staking' });
@@ -1298,13 +1338,19 @@
       const spenderWord = String(staking.address).slice(2).toLowerCase().padStart(64, '0');
       return spec.selector + spenderWord + encodeUint256Word(parseOmrWeiStrict(submittedValue));
     }
-    if (spec.id === 'staking.stake' || spec.id === 'staking.unstake') {
+    if (spec.id === 'staking.stake') {
       return spec.selector + encodeUint256Word(parseOmrWeiStrict(submittedValue));
     }
-    if (spec.id === 'bond.claim') {
-      const clean = String(submittedValue).trim();
-      if (!/^(0|[1-9]\d*)$/.test(clean)) throw new Error('Bond ID must be a non-negative integer.');
-      return spec.selector + encodeUint256Word(BigInt(clean));
+    if (spec.id === 'staking.finalize') {
+      return spec.selector + encodeUint256Word(parseUintStrict(submittedValue, 'epoch ID', (1n << 64n) - 1n));
+    }
+    if (spec.id === 'staking.claim') {
+      const ids = parseEpochIdsStrict(submittedValue);
+      return spec.selector
+        + encodeUint256Word(64n)
+        + encodeAddressWord(activeAddress)
+        + encodeUint256Word(BigInt(ids.length))
+        + ids.map((id) => encodeUint256Word(id)).join('');
     }
     return null;
   }
@@ -1321,8 +1367,58 @@
     if (tx.functionName !== spec.functionName) throw new Error('The transaction function does not match the selected action.');
     const normalizedData = String(tx.data).toLowerCase();
     if (!normalizedData.startsWith(spec.selector)) throw new Error('The calldata selector does not match the selected action.');
-    const expectedLengths = { 'staking.approve': 138, 'staking.stake': 74, 'staking.unstake': 74, 'staking.claim': 10, 'bond.claim': 74 };
+    const expectedLengths = {
+      'staking.approve': 138,
+      'staking.stake': 74,
+      'staking.withdraw': 202,
+      'staking.relock': 138,
+      'staking.finalize': 74,
+    };
     if (expectedLengths[spec.id] && normalizedData.length !== expectedLengths[spec.id]) throw new Error('The transaction calldata length does not match the selected action.');
+    if (spec.id === 'staking.claim') {
+      if (normalizedData.length < 266 || (normalizedData.length - 202) % 64 !== 0) {
+        throw new Error('The transaction calldata length does not match the selected action.');
+      }
+      const offsetWord = normalizedData.slice(10, 74);
+      const recipientWord = normalizedData.slice(74, 138);
+      const count = BigInt('0x' + normalizedData.slice(138, 202));
+      if (offsetWord !== encodeUint256Word(64n)
+        || recipientWord !== encodeAddressWord(activeAddress)
+        || count < 1n || count > 24n
+        || normalizedData.length !== 202 + Number(count) * 64) {
+        throw new Error('The prepared claim calldata does not match your wallet or epoch list.');
+      }
+      const maxUint64 = (1n << 64n) - 1n;
+      let prev = -1n;
+      for (let i = 0; i < Number(count); i++) {
+        const val = BigInt('0x' + normalizedData.slice(202 + i * 64, 266 + i * 64));
+        if (val > maxUint64 || (i > 0 && val <= prev)) {
+          throw new Error('The prepared claim calldata contains invalid or unordered epoch IDs.');
+        }
+        prev = val;
+      }
+    }
+    if (spec.id === 'staking.withdraw') {
+      const lockWord = normalizedData.slice(10, 74);
+      const amountVal = BigInt('0x' + normalizedData.slice(74, 138));
+      const recipientWord = normalizedData.slice(138, 202);
+      if (amountVal <= 0n || recipientWord !== encodeAddressWord(activeAddress)
+        || (submittedValue != null && lockWord !== encodeUint256Word(parseUintStrict(submittedValue, 'lock ID')))) {
+        throw new Error('The prepared withdrawal calldata does not match your wallet or lock ID.');
+      }
+    }
+    if (spec.id === 'staking.relock') {
+      const lockWord = normalizedData.slice(10, 74);
+      const amountVal = BigInt('0x' + normalizedData.slice(74, 138));
+      if (amountVal <= 0n
+        || (submittedValue != null && lockWord !== encodeUint256Word(parseUintStrict(submittedValue, 'lock ID')))) {
+        throw new Error('The prepared relock calldata does not match your lock ID.');
+      }
+    }
+    if (spec.id === 'staking.finalize') {
+      const epochVal = BigInt('0x' + normalizedData.slice(10, 74));
+      if (epochVal >= (1n << 64n)) throw new Error('The prepared epoch finalization calldata has an invalid epoch ID.');
+    }
     const exactData = expectedCalldata(spec, submittedValue);
     if (exactData && normalizedData !== exactData) throw new Error('The prepared calldata does not match your entered parameters.');
     const contract = expectedContract(spec);

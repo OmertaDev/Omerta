@@ -145,9 +145,25 @@
       save(v); v.pending = true; v.retry = false; inflight.add(p.id); v.message = 'Submitting the answer and executing the job…'; paint(v);
       try {
         const result = await action('POST', v.path, v.attempt.body, { idempotencyKey: v.attempt.key, isCurrent: () => getActor() === v.actor });
+        inflight.delete(p.id);
         if (!result || result.ignored || result.code === 0) {
-          v.attempt = null; v.uncertain = false; save(v);
-          v.message = result?.body?.message || 'Submission cancelled. No job was sent.';
+          if (retry || v.uncertain) {
+            v.uncertain = true; v.retry = !inflight.has(p.id);
+            v.message = result?.body?.message || 'Retry cancelled. Check task status or retry the same submission.';
+          } else {
+            v.attempt = null; v.uncertain = false; save(v);
+            v.message = result?.body?.message || 'Submission cancelled. No job was sent.';
+          }
+        } else if (result.code === 429) {
+          if (retry || v.uncertain) {
+            v.uncertain = true; v.retry = !inflight.has(p.id);
+            v.message = result.body?.message
+              ? `${result.body.message} Wait a moment, then check task status or retry the same submission.`
+              : 'Rate-limited or another action is in progress. Wait a moment, then check task status or retry the same submission.';
+          } else {
+            v.attempt = null; v.uncertain = false; save(v);
+            v.message = result.body?.message || 'Rate-limited or another action is in progress. Wait a moment and try again.';
+          }
         } else if (result.code >= 500 || result.code === 499 || (result.code === 409 && result.body?.error === 'in_progress') || result.body?.error === 'idempotency_in_progress') {
           v.uncertain = true; v.message = 'The response was interrupted. The job may have completed. Check task status; do not submit another job.';
         } else if (result.code >= 200 && result.code < 400) {

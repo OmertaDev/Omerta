@@ -495,7 +495,7 @@
   @media (max-width: 1000px) { #installbar { bottom: calc(66px + env(safe-area-inset-bottom, 0px)); } }
   body:has(#game-menu[open]) #installbar { display: none !important; }
   #toast { position: fixed; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); left: 50%;
-    display: flex; align-items: center; gap: 9px; max-width: min(70vw, 520px); z-index: 10;
+    display: flex; align-items: center; gap: 9px; max-width: min(70vw, 520px); z-index: var(--om-z-toast, 120);
     background: linear-gradient(180deg, var(--raise), var(--panel2)); border: 1px solid var(--neon);
     color: var(--ink); padding: 11px 16px; border-radius: 10px; font-size: 14px; line-height: 1.4;
     box-shadow: var(--shadow-pop), 0 0 24px var(--neon-soft);
@@ -2238,7 +2238,8 @@
   const MOTION = { clips: new Set(), beds: new Set() };
   const motionOK = () => !REDUCED && !navigator.connection?.saveData;
   (async () => { try { const r = await fetch('/v1/art/motion'); const j = await r.json();
-    (j.clips || []).forEach((c) => MOTION.clips.add(c)); (j.beds || []).forEach((b) => MOTION.beds.add(b)); } catch { /* stills stand in */ } })();
+    (j.clips || []).forEach((c) => MOTION.clips.add(c)); (j.beds || []).forEach((b) => MOTION.beds.add(b));
+    AMBIENT.sync(); } catch { /* stills stand in */ } })();
   // mount a living clip over a still — shared by the tab plate, card art and the vignette. The
   // still stays as the poster, so a clip that never loads/plays leaves the photograph (fail-safe).
   const liveVideo = (key, cls, poster) => {
@@ -2452,7 +2453,7 @@
   // every button press gets the felt-damped click (pointerdown so it lands on the GESTURE — which
   // is also what unlocks the AudioContext); disabled buttons never fire pointer events
   document.addEventListener('pointerdown', (e) => {
-    if (e.target?.closest?.('button.act, .tab, .grp, .bn')) sfx('click');
+    if (e.target?.closest?.('button.act, #tabs [role="tab"], #grouprail [data-group], #bnav button')) sfx('click');
   }, { passive: true });
   // one delegated listener arms every button in the app with a touch tick — no per-site wiring.
   // It also remembers WHICH button was pressed, so a payout can float up from the control that
@@ -4206,7 +4207,7 @@
     if (body && body.ok && body.estate === 'named')
       return `the place has a name now — ${txt(body.name)}${body.omr ? ` · ${fmt(body.omr)} $OMR${body.spent ? `, ${fmt(body.spent)} sunk into it all told` : ''}` : ''}`;
     if (!body || typeof body !== 'object') return code < 400 ? 'done.' : 'no dice.';
-    if (code >= 400) { const e = body.error; return body.message || (e && ERRMAP[e]) || (e ? e.replace(/_/g, ' ') : `the city said no (${code})`); }
+    if (code >= 400 || (code == null && body.error)) { const e = body.error; return body.message || (e && ERRMAP[e]) || (e ? String(e).replace(/_/g, ' ') : `the city said no (${code})`); }
     if (body.chat === 'sent' && body.message && typeof body.message === 'object' && ['text', 'emote'].includes(body.message.kind))
       return body.message.kind === 'emote' ? 'Emote shared with nearby players.' : 'Message sent to nearby players.';
     const bits = [];
@@ -5618,6 +5619,36 @@
       idempotencyKey: saved.executionId, confirmed: saved.confirmed,
       label: typeof saved.label === 'string' ? saved.label : 'Saved move' };
   }
+  function unauthorized() {
+    token = null; localStorage.removeItem('omerta_token');
+    session = null; me = null; pushLuckOffer = null;
+    renderSheet._cash = renderSheet._lvl = renderSheet._jailed = undefined;
+    _backfilledNoteIds.clear();
+    if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; }
+    if (ws) { try { ws.close(); } catch {} ws = null; }
+    $('#ally-bleed-banner')?.remove();
+    const claimCard = $('#claim-card');
+    if (claimCard) delete claimCard.dataset.guestClaimBuilt;
+    window.__omertaGuestClaim = null;
+    for (const sel of ['#phone', '#consigliere-modal', '#deathmodal', '#jumpmodal', '#glossary', '#welcome', '#walletpick', '#brag', '#city-pulse-strip']) {
+      $(sel)?.classList.add('hidden');
+    }
+    const wirePanel = $('#wirepanel'); if (wirePanel) wirePanel.hidden = true;
+    $('#city-feed-toggle')?.setAttribute('aria-expanded', 'false');
+    phoneUnread = 0; phoneOpenThread = null; ++_phoneRenderSeq; wireUnreadCount = 0;
+    for (const k of Object.keys(chatDrafts)) chatDrafts[k] = '';
+    const chatInput = $('#chatinput'); if (chatInput) chatInput.value = '';
+    for (const sel of ['#phone-badge', '#bnav-phone-badge', '#wire-badge', '#consigliere-badge']) {
+      const badge = $(sel); if (badge) { badge.textContent = ''; badge.classList.add('hidden'); }
+    }
+    for (const sel of ['#feed', '#chat-city', '#chat-district', '#chat-crew', '#chat-family', '#sheet-body', '#claim-card', '#resp', '#phone-main', '#consigliere-main', '#brag', '#city-pulse-line']) {
+      const el = $(sel); if (el) el.innerHTML = '';
+    }
+    for (const key of Object.keys(TABS)) {
+      const pane = $('#tab-' + key); if (pane) pane.innerHTML = '';
+    }
+    show('screen-auth');
+  }
   const projections = createProjectionRefresh({
     worldPath: '/v1/commands',
     request: (path, ticket) => path === '/v1/projections/player'
@@ -5642,6 +5673,9 @@
         _authQueue = Promise.resolve(); me = null; session = null;
         renderSheet._cash = renderSheet._lvl = renderSheet._jailed = undefined;
         _backfilledNoteIds.clear();
+        for (const sel of ['#feed', '#chat-city', '#chat-district', '#chat-crew', '#chat-family', '#resp']) {
+          const el = $(sel); if (el) el.innerHTML = '';
+        }
         if (ws) { const previousSocket = ws; ws = null; previousSocket.close(); }
         worldSelection = null; worldMysterySelection = null; worldRetry = null; worldBusy = false; worldAccountId = null;
       }
@@ -5700,22 +5734,7 @@
         : 'The city could not refresh this board. Try again.';
       paintWorld();
     },
-    unauthorized: () => {
-      token = null; localStorage.removeItem('omerta_token');
-      session = null; me = null; pushLuckOffer = null;
-      renderSheet._cash = renderSheet._lvl = renderSheet._jailed = undefined;
-      _backfilledNoteIds.clear();
-      if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; }
-      if (ws) { try { ws.close(); } catch {} ws = null; }
-      $('#ally-bleed-banner')?.remove();
-      for (const sel of ['#feed', '#chat-city', '#chat-district', '#chat-crew', '#chat-family', '#sheet-body', '#claim-card', '#resp']) {
-        const el = $(sel); if (el) el.innerHTML = '';
-      }
-      for (const key of Object.keys(TABS)) {
-        const pane = $('#tab-' + key); if (pane) pane.innerHTML = '';
-      }
-      show('screen-auth');
-    },
+    unauthorized,
   });
 
   async function renderWorld() {
@@ -5765,7 +5784,9 @@
     const result = await api('POST', '/v1/commands/execute', { executionId: pending.executionId, confirmed: pending.confirmed === true }, options);
     if (!options.isCurrent()) return;
     worldBusy = false;
-    const uncertain = result.code >= 500 || ['idempotency_in_progress', 'command_in_progress', 'item_commit_unknown', 'item_recovery_required'].includes(result.body?.error);
+    const uncertain = result.code >= 500
+      || (result.code === 409 && result.body?.error === 'in_progress')
+      || ['idempotency_in_progress', 'command_in_progress', 'item_commit_unknown', 'item_recovery_required'].includes(result.body?.error);
     if (!uncertain) {
       worldRetry = null;
       try { sessionStorage.removeItem('omerta_world_pending'); } catch { /* storage unavailable */ }
@@ -6168,7 +6189,7 @@
       run: () => act(context.method, context.path, context.body, { label: context.label,
         beforeDispatch: context.beforeDispatch, isCurrent: context.isCurrent, onReceipt: context.onReceipt, onResult: context.onResult }),
     };
-    if (['offline', 'db_down', 'internal', 'contention', 'again', 'item_commit_unknown', 'item_recovery_required'].includes(code)) return {
+    if (result.code >= 500 || code === 'response_unreadable' || ['offline', 'db_down', 'internal', 'contention', 'again', 'item_commit_unknown', 'item_recovery_required'].includes(code)) return {
       sameKey: true,
       text: code === 'offline'
         ? 'No response reached you. Retry the same move; its request key protects against a duplicate.'
@@ -7099,12 +7120,21 @@
     plates.forEach((node) => landingArtObserver.observe(node));
   }
 
-  // ── ONE-CLICK X SIGN-IN: the OAuth callback lands results in the URL FRAGMENT (never sent to
-  // servers/logs) — collect them before anything renders, then scrub the hash from history. ──
+  // ── ONE-CLICK X SIGN-IN & EMAIL MAGIC-LINK: callback results land in the URL FRAGMENT (never
+  // sent to servers/logs) — collect them before anything renders, then scrub the hash from history. ──
+  let pendingEmailVerify = null;
   (function collectOAuthLanding() {
     const h = new URLSearchParams((location.hash || '').replace(/^#/, ''));
     if (h.get('token')) { token = h.get('token'); localStorage.setItem('omerta_token', token); }
     if (h.get('claimed')) setTimeout(() => toast('account claimed — this street is yours for keeps now'), 600);
+    if (h.get('emailVerify')) {
+      const raw = h.get('emailVerify');
+      const sep = raw.lastIndexOf(':');
+      const email = sep > 0 ? raw.slice(0, sep).trim() : '';
+      const code = sep > 0 ? raw.slice(sep + 1).trim() : '';
+      if (email && code) pendingEmailVerify = { email, code };
+      else setTimeout(() => toast('that sign-in link is incomplete — request a new email code', true), 600);
+    }
     if (h.get('autherr')) {
       const AUTHERR = {
         oauth_state: 'that sign-in link expired — hit the X button again',
@@ -7119,7 +7149,7 @@
       const code = h.get('autherr');
       setTimeout(() => toast(AUTHERR[code] || `sign-in failed (${code}) — try again`, true), 600);
     }
-    if (h.get('token') || h.get('claimed') || h.get('autherr')) history.replaceState(null, '', location.pathname);
+    if (h.get('token') || h.get('claimed') || h.get('autherr') || h.get('emailVerify')) history.replaceState(null, '', location.pathname);
   })();
   const startXOAuth = async () => {
     const inviteCode = $('#invite-code')?.value?.trim();
@@ -7129,6 +7159,17 @@
   };
 
   async function boot() {
+    if (pendingEmailVerify) {
+      const verify = pendingEmailVerify;
+      pendingEmailVerify = null;
+      const vr = await api('POST', '/v1/auth/email/verify', verify);
+      if (vr.code < 400 && vr.body?.token) {
+        const ok = await landToken(vr);
+        if (ok && vr.body.upgraded) toast('Your email is linked to this street.');
+        return;
+      }
+      toast(vr.body?.message || describe(vr.body, vr.code) || 'Email sign-in link failed — request a new code.', true);
+    }
     projections.setSession(token);
     if (!token) return show('screen-auth');
     const r = await projections.player();
@@ -7154,8 +7195,13 @@
     downStop();
     const rulesReq = rules ? null : api('GET', '/v1/rules');
     const sessionResult = await api('GET', '/v1/session', undefined, { isCurrent: () => projections.current(r.stamp) });
-    if (!projections.current(r.stamp)) return;
-    session = sessionResult.body || null;
+    if (sessionResult.ignored || !projections.current(r.stamp)) return;
+    if (sessionResult.code === 401 || sessionResult.code === 403) {
+      projections.setSession(null);
+      unauthorized();
+      return;
+    }
+    session = sessionResult.code < 400 && !sessionResult.body?.error ? (sessionResult.body || null) : null;
     if (rulesReq) {
       const rr = await rulesReq;
       if (rr.code < 400 && rr.body && !rr.body.error) rules = rr.body;
@@ -9827,7 +9873,7 @@
           ${canCommand ? `<div style="margin-top:4px"><select id="rp-${p.id}"><option value="">— put a man in —</option>${g.members.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select>
             <button class="act" data-post="${p.id}">post him</button>${p.holder ? ` <button class="act" data-unpost="${p.id}">stand down</button>` : ''}</div>` : ''}
         </div>`).join('')}</div>
-      <div class="d" style="color:var(--dim);margin-top:6px">Posts require level ${rost.minLevel}. Once assigned, a member cannot move posts for ${mins(rost.reassignSeconds)}. If your Enforcer is killed, appoint another eligible member.</div>`)}
+      <div class="d" style="color:var(--dim);margin-top:6px">Posts require level ${rost.minLevel}. Once assigned, a member cannot move posts for ${minsTxt(rost.reassignSeconds)}. If your Enforcer is killed, appoint another eligible member.</div>`)}
 
       <h2 style="margin-top:12px">Territory Operations</h2>
       ${production && (g.territory || []).length ? `<section class="card" aria-label="Family production summary"><span class="t">Keep the Family supplied</span>
@@ -10266,7 +10312,7 @@
               : (o.claimed ? '<div class="d" style="font-size:11px;color:var(--neon);margin-top:4px">✓ your cut is collected</div>'
                 : '<div class="d" style="font-size:11px;color:var(--dim);margin-top:4px">Cracked — but you didn\'t work it, so there\'s no cut for you this week.</div>'))
             : `<div class="d" style="font-size:11px;color:var(--dim);margin-top:4px">Crack it together — every member who helped takes $${fmt(o.reward)}.</div>`}
-          ${crew.leader && !o.done && !o.pivotedThisWeek && o.progress === 0 ? `<div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><select id="crew-pivot-kind"><option value="crime">Crimes</option><option value="gta">Car Boosts</option><option value="product">Kitchen Product</option><option value="earn">Cash Earned</option></select><button class="act" id="crew-pivot-go">pivot weekly objective (1/wk)</button></div>` : ''}
+          ${crew.leader && !o.done && !o.pivotedThisWeek && o.progress === 0 ? `<div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><select id="crew-pivot-kind"><option value="crimes">Crimes</option><option value="earn">Cash Earned</option></select><button class="act" id="crew-pivot-go">pivot weekly objective (1/wk)</button></div>` : ''}
           ${mem.length >= 2 ? `<div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><button class="act" id="crew-sap-here"${groundOff('Sapping hegemon turf')}>🗡 sap hegemon garrison in ${esc(me.loc)} (10 en · 4 nv)</button></div>` : ''}</div>`; })()}
 
       ${crew.leader && mem.length < b.maxMembers ? `<div class="card" style="margin-top:8px${crew.recruiting ? ';border-color:var(--gold)' : ''}"><span class="t"${crew.recruiting ? ' style="color:var(--gold)"' : ''}>${crew.recruiting ? 'Recruiting — the doors are open' : 'Open the crew to new blood'}</span> <span class="d" style="font-size:11px">— players near your level can ask to join</span>
@@ -10384,8 +10430,11 @@
   function coreTrainingMarkup({ termsId = 'streets-gym-terms', compact = false } = {}) {
     const gymCd = Number(me?.trainSeconds || 0), trainEnergy = Number(rules?.pacing?.trainCooldownEnergy || rules?.pacing?.trainEnergy || 10);
     const gymBlock = Number(me?.jailSeconds || 0) > 0 ? 'No gym in lockup.'
-      : gymCd > 0 ? `Gym reopens in ${compact ? minsTxt(gymCd) : mins(gymCd)}.`
+      : gymCd > 0 ? `Gym reopens in ${minsTxt(gymCd)}.`
       : Number(me?.energy || 0) < trainEnergy ? `Needs ${trainEnergy} energy. You have ${fmt(me?.energy || 0)}.` : '';
+    const gymBlockHtml = !(Number(me?.jailSeconds || 0) > 0) && gymCd > 0
+      ? `Gym reopens in ${mins(gymCd)}.`
+      : esc(gymBlock);
     const statsList = (rules?.stats || []).filter(s => ['muscle', 'cunning', 'speed'].includes(s));
     const train = statsList.map((s) =>
       `<button class="act" data-operation-label="train ${s}" aria-describedby="${termsId}" ${compact ? `data-city-train="${s}"` : `data-do="POST /v1/train/${s}"`}${gymBlock ? ` disabled aria-disabled="true" title="${esc(gymBlock)}"` : ''}>${s}${compact ? ` <b>${fmt(me?.stats?.[s])}</b>` : ''}</button>`).join('');
@@ -10394,7 +10443,7 @@
       `<button class="act" data-trainheavy="${s}" aria-describedby="${termsId}"${heavyBlock ? ` disabled aria-disabled="true" title="${esc(heavyBlock)}"` : ''}>3× ${s} (${trainEnergy * 3} en)</button>`).join('');
     const terms = compact
       ? `<div class="d operation-terms" id="${termsId}"><b>Before you act</b> · ${trainEnergy} energy · raises the chosen stat · ${minsTxt(rules?.pacing?.trainCooldownSeconds || 0)} recovery${gymBlock ? ` · <b>${esc(gymBlock)}</b>` : ''}</div>`
-      : `<div class="d operation-terms" id="${termsId}" style="margin-bottom:4px"><b>CORE TRAINING</b> · ${trainEnergy} energy per session (or 3× heavy set for ${trainEnergy * 3} energy) · raises the chosen stat · shares a ${mins(rules?.pacing?.trainCooldownSeconds || 0)} recovery clock with the Regimen.${gymBlock ? ` <b>BLOCKED:</b> ${esc(gymBlock)}` : ''}</div>`;
+      : `<div class="d operation-terms" id="${termsId}" style="margin-bottom:4px"><b>CORE TRAINING</b> · ${trainEnergy} energy per session (or 3× heavy set for ${trainEnergy * 3} energy) · raises the chosen stat · shares a ${minsTxt(rules?.pacing?.trainCooldownSeconds || 0)} recovery clock with the Regimen.${gymBlock ? ` <b>BLOCKED:</b> ${gymBlockHtml}` : ''}</div>`;
     return { train, heavyTrain, terms, gymBlock };
   }
 
@@ -12960,7 +13009,7 @@ async function renderStart() {
   };
   async function showStory(charId, name) {
     const r = await api('GET', '/v1/people/history/' + charId);
-    if (r.code >= 400) return toast(describe(r.body) || 'no story to tell', true);
+    if (r.code >= 400) return toast(describe(r.body, r.code) || 'no story to tell', true);
     const h = r.body;
     const lines = (h.events || []).map((e) => {
       const when = e.at ? new Date(e.at).toLocaleDateString() : '';
@@ -13211,7 +13260,7 @@ async function renderStart() {
       };
       if (targetAgent) payload.targetAgent = targetAgent;
       act('POST', '/v1/syndicate/retainers', payload).then((r) => {
-        if (r && r.code < 400 && targetAgent) { try { localStorage.removeItem('omerta_hire_agent'); } catch {} }
+        if (r && r.code < 400 && targetAgent) { try { sessionStorage.removeItem('omerta_hire_agent'); } catch {} }
         renderProfile();
       });
     }; }
@@ -13388,21 +13437,42 @@ async function renderStart() {
     }, 0);
     const cargoFree = Math.max(0, Number(me?.cargoCap ?? 0) - cargoUsed);
     const distLabel = (id) => (rules?.districts || []).find((x) => x.id === id)?.name || String(id);
+    const stockPerBlock = Number(prices.liquidity?.stockPerBlock || 250);
+    const slippageBpsPer100 = Number(prices.liquidity?.slippageBpsPer100 ?? 500);
+    const regenPerHour = Number(prices.liquidity?.regenPerHour ?? 60);
+    const depthBps = (dep) => Math.min(2000, Math.floor((Math.max(0, Number(dep || 0)) * slippageBpsPer100) / 100));
+    const lotBuyTotal = (base, depBefore, q) => {
+      if (!(base > 0) || !(q > 0)) return 0;
+      const bps = depthBps(depBefore + Math.floor(q / 2));
+      const unit = Math.round(base * (bps > 0 ? 1 + bps / 10000 : 1));
+      const subtotal = unit * q;
+      return subtotal + Math.ceil(subtotal * 0.01) + Math.ceil(subtotal * 0.01);
+    };
     const goodsCards = (rules?.goods || []).map((g) => {
       const buyPrice = buySpot[g.id], sellPrice = sellSpot[g.id], held = cargo[g.id] || 0;
       const available = prices.liquidity?.districts[me?.loc]?.[g.id];
       const i = goodIntel(g.id);
       const here = me?.loc;
-      const unitWithTax = buyPrice > 0 ? Math.max(1, Math.ceil(buyPrice * 1.02)) : 0;
-      const maxBuyQty = unitWithTax > 0
-        ? Math.max(0, Math.min(available?.stock ?? 0, Math.floor(cargoFree / Math.max(1, g.weight || 1)), Math.floor(Number(me?.cash || 0) / unitWithTax)))
+      const depletedBefore = available ? Math.max(0, stockPerBlock - Number(available.stock ?? stockPerBlock)) : 0;
+      const curDepthBps = depthBps(depletedBefore);
+      const baseUnit = Number(prices.goods?.[here]?.[g.id] || buyPrice || 0);
+      const cashNow = Number(me?.cash || 0);
+      const capQty = buyPrice > 0
+        ? Math.max(0, Math.min(available?.stock ?? 0, Math.floor(cargoFree / Math.max(1, g.weight || 1))))
         : 0;
+      let loQ = 0, hiQ = capQty;
+      while (loQ < hiQ) {
+        const mid = Math.ceil((loQ + hiQ) / 2);
+        if (lotBuyTotal(baseUnit, depletedBefore, mid) <= cashNow) loQ = mid;
+        else hiQ = mid - 1;
+      }
+      const maxBuyQty = loQ;
       const sellAllQty = Math.max(0, Math.min(held, available?.buying ?? held));
       const flag = i && here === i.lo[0] ? '<span class="chip good">CHEAPEST HERE — buy</span>'
         : i && here === i.hi[0] ? '<span class="chip" style="border-color:var(--gold,#c9a227);color:var(--gold,#c9a227)">RICHEST HERE — sell</span>' : '';
       return `<div class="card"><img class="ico wide" loading="lazy" alt="" src="/v1/art/good/${g.id}"><span class="t">${esc(g.name)}</span> ${flag}
         <div class="d">shop asks: <b>$${buyPrice != null ? fmt(buyPrice) : '—'}</b> · buys at: <b>$${sellPrice != null ? fmt(sellPrice) : '—'}</b> · in trunk: ${held}</div>
-        ${available ? `<div class="d">shop stock: ${available.stock} · buying: ${available.buying}</div>` : ''}
+        ${available ? `<div class="d">shop stock: ${available.stock} · buying: ${available.buying}${curDepthBps > 0 ? ` · depth +${(curDepthBps / 100).toFixed(1).replace(/\.0$/, '')}%` : ''}</div>` : ''}
         ${i ? `<div class="d" style="font-size:11.5px;color:var(--dim)">cheapest: ${esc(distLabel(i.lo[0]))} $${fmt(i.lo[1])}${here !== i.lo[0] ? ` <button class="act" data-do="POST /v1/travel/${esc(i.lo[0])}" style="font-size:11px;padding:1px 6px">travel</button>` : ''} · richest: ${esc(distLabel(i.hi[0]))} $${fmt(i.hi[1])} · <b>+${i.pct}%</b> spread</div>` : ''}
         <input data-gd="${g.id}" placeholder="qty" size="5">
         <button class="act" data-gdbuy="${g.id}"${available?.stock === 0 ? ' disabled' : ''}>buy</button>
@@ -13714,7 +13784,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <img class="ico wide" loading="lazy" alt="" src="/art/interior-trade.jpg">
           <span class="t">THE FREIGHT GAME</span>
           <div class="d">Every district posts its own prices, refreshed every four hours. The whole racket in one line:
-          <b>buy where it's cheap, travel, sell where it's rich</b> — the spread is your margin. Shop stock and buying demand are shared by everyone and refresh with prices; selling does not restock a shop.
+          <b>buy where it's cheap, travel, sell where it's rich</b> — the spread is your margin. Shop stock and buying demand are shared per district, regenerate at <b>${regenPerHour} units/hr</b> inside each block, and carry <b>${(slippageBpsPer100 / 100).toFixed(1).replace(/\.0$/, '')}% depth slippage per 100 depleted units</b> (capped at 20%) plus the 2% house take; selling does not restock a shop.
           ${bestPlay ? `Today's best board: <b>${esc(bestPlay.g.name)}</b> — ${esc(distLabel(bestPlay.i.lo[0]))} $${fmt(bestPlay.i.lo[1])} → ${esc(distLabel(bestPlay.i.hi[0]))} $${fmt(bestPlay.i.hi[1])} (<b>+${bestPlay.i.pct}%</b>).` : ''}
           Bulk players move the same freight by <b>convoy</b> (Big Scores) and by <b>boat</b> (the Port).</div>
         </div>
@@ -13840,7 +13910,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             return `<div class="card" style="padding:8px;border-color:${esc(it.color || 'var(--line)')}">
               <div style="display:flex;justify-content:space-between;gap:6px;align-items:center">
                 <b style="color:${esc(it.color || 'var(--ink)')}">${catBadgeSvg(it.category, it.color)}${esc(it.tierName)} · ${esc(it.name)}${upg > 0 ? ` <span class="chip" style="border-color:var(--gold);color:var(--gold)">+${upg}</span>` : ''}${it.archetype ? ` <span class="d">[${esc(it.archetype)}]</span>` : ''}</b>
-                <span class="chip">${it.listed ? `LISTED · ${usd(it.listedPriceCash || 0)}` : it.kind === 'burner' ? (it.crew ? 'CREW BURNER' : 'BURNER') : it.permanent ? 'IMMORTAL' : it.remainingSeconds != null ? cd(it.remainingSeconds, 'cooled') : 'HOT GEAR'}</span>
+                <span class="chip">${it.listed ? `LISTED · $${fmt(it.listedPriceCash || 0)}` : it.kind === 'burner' ? (it.crew ? 'CREW BURNER' : 'BURNER') : it.permanent ? 'IMMORTAL' : it.remainingSeconds != null ? cd(it.remainingSeconds, 'cooled') : 'HOT GEAR'}</span>
               </div>
               <div class="d" style="margin:4px 0">${esc(it.desc || '')}${fxLine ? ` · <b>${upg > 0 ? `Upgraded +${upg}` : 'Stats'}: ${esc(fxLine)}</b>` : ''}</div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
@@ -13851,7 +13921,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
                         ? `<button type="button" class="act" data-hl-unequip="${esc(it.id)}">Unequip</button>`
                         : `<button type="button" class="act prime" data-hl-equip="${esc(it.id)}">Equip</button>`)
                       : `<button type="button" class="act prime" data-hl-activate="${esc(it.id)}">Activate${it.crew ? ' (Crew)' : ''}</button>`}
-                    ${canUpg && it.upgradeCost ? `<button type="button" class="act" data-hl-upgrade-cash="${esc(it.id)}">Upgrade +${upg + 1} (${usd(it.upgradeCost)})</button>` : ''}
+                    ${canUpg && it.upgradeCost ? `<button type="button" class="act" data-hl-upgrade-cash="${esc(it.id)}">Upgrade +${upg + 1} ($${fmt(it.upgradeCost)})</button>` : ''}
                     ${canUpg && catalysts.length ? `<select data-hl-cat-sel="${esc(it.id)}" style="font-size:12px;padding:3px 6px">${catalysts.slice(0, 12).map((c) => `<option value="${esc(c.id)}">Fuse: ${esc(c.name)} (${esc(c.tierName)})</option>`).join('')}</select><button type="button" class="act" data-hl-upgrade-cat="${esc(it.id)}" data-hl-name="${esc(it.name)}">Fuse +${upg + 1}</button>` : ''}
                     ${!it.equipped && it.tier !== 'immortal' ? `<input type="number" min="500" max="50000000" step="500" placeholder="$ price" data-hl-list-price="${esc(it.id)}" style="width:96px;font-size:12px;padding:3px 6px"><button type="button" class="act" data-hl-list="${esc(it.id)}">List</button>` : ''}
                     ${it.tier !== 'immortal' ? `<button type="button" class="act" data-hl-salvage="${esc(it.id)}" data-hl-name="${esc(it.name)}">Salvage (+${Number(it.salvagePity || 1)} tip-off)</button>` : ''}
@@ -13912,10 +13982,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
                 </div>
                 <div class="d" style="font-size:12px;margin:4px 0">${esc(fmtFx(l.fx) || l.desc)}</div>
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:4px">
-                  <span class="d" style="font-size:12px">by <b>${esc(l.sellerName)}</b> · <b>${usd(l.priceCash)}</b></span>
+                  <span class="d" style="font-size:12px">by <b>${esc(l.sellerName)}</b> · <b>$${fmt(l.priceCash)}</b></span>
                   ${l.isMine
                     ? `<button type="button" class="act" data-hl-mkt-cancel="${esc(l.id)}">Cancel</button>`
-                    : `<button type="button" class="act prime" data-hl-mkt-buy="${esc(l.id)}">Buy ${usd(l.priceCash)}</button>`}
+                    : `<button type="button" class="act prime" data-hl-mkt-buy="${esc(l.id)}">Buy $${fmt(l.priceCash)}</button>`}
                 </div>
               </div>`).join('')}</div>`
             : '<div class="d">No matching listings right now. Switch to Stash &amp; Forge to list an unequipped piece!</div>'}
@@ -14746,6 +14816,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     // THE BLACK BOOK: the roster 📱 only dials a number you HOLD — everyone else gets the honest
     // "no number" hint (meet them, tap them, or let them call you)
     const bookRes = await api('GET', '/v1/contacts');
+    if (seq !== _pvpRenderSeq || !me || bookRes.ignored) return;
     const bookIds = new Set(bookRes.code < 400
       ? (bookRes.body?.contacts || []).map((c) => c.street && c.street.id).filter(Boolean) : []);
     const strangers = streets.filter((s) => !s.name);
@@ -15152,11 +15223,12 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const t = $('#tab-law');
     await refresh();
     const r = await api('GET', '/v1/law');
-    if (seq !== _lawRenderSeq) return;
+    if (seq !== _lawRenderSeq || !me || r.ignored) return;
     if (r.code >= 400) { t.innerHTML = '<span class="d">the docket is sealed.</span>'; return; }
     const L = r.body;
-    const rico = (await api('GET', '/v1/syndicate/rico')).body || {};
-    if (seq !== _lawRenderSeq) return;
+    const ricoRes = await api('GET', '/v1/syndicate/rico');
+    if (seq !== _lawRenderSeq || !me || ricoRes.ignored) return;
+    const rico = ricoRes.body || {};
     const meterMax = Math.max(L.thresholds.indict * 1.2, L.exposure);
     const mark = (v) => `${Math.min(100, 100 * v / meterMax)}%`;
     const stageColor = { clean: 'var(--ok)', watched: 'var(--neon)', investigation: 'var(--neon)', indicted: 'var(--bad)' }[L.stage] || 'var(--dim)';
@@ -15227,7 +15299,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         ${L.witpro.active ? `<span class="chip cold">WITPRO — untargetable ${mins(L.witpro.seconds)}</span> <button class="act" data-do="POST /v1/law/witpro/break">break witpro early (resume combat)</button>` : ''}
       </div>`;
     const streetsRes = await api('GET', '/v1/streets');
-    if (seq !== _lawRenderSeq || !me) return;
+    if (seq !== _lawRenderSeq || !me || streetsRes.ignored) return;
     const streets = (streetsRes.body?.streets || []).filter((s) => s.id !== me.id);
     if (currentTab === 'law') retroUX?.law?.(t, L);
     const namedStreets = streets.filter((s) => s.name);
@@ -15427,7 +15499,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     };
     $('#wire-trace').onclick = async () => {
       const r = await api('POST', '/v1/wire/trace', {});
-      if (r.code >= 400) { toast(describe(r.body) || 'trace failed'); return; }
+      if (r.code >= 400) { toast(describe(r.body, r.code) || 'trace failed', true); return; }
       const w = r.body.watchers || [];
       sheetModal('BUGS TRACED', w.length
         ? `<p class="dim">These players are listening to you. A trace identifies them; a sweep removes their taps.</p>${rankRows(w.map((x) => ({ name: x.name, val: `${minsTxt(x.expiresSeconds)} left` })), '')}`
@@ -15437,7 +15509,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     $('#wire-dossier-go').onclick = async () => {
       const tgt = $('#wire-dossier-target').value; if (!tgt) return;
       const r = await api('POST', `/v1/wire/dossier/${tgt}`, {});
-      if (r.code >= 400) { toast(describe(r.body) || 'no dossier'); return; }
+      if (r.code >= 400) { toast(describe(r.body, r.code) || 'no dossier', true); return; }
       const d = r.body.dossier;
       // The dossier is the priciest read on the screen ($OMR, once, non-refundable). Rendering it
       // as a case file rather than a \n-joined alert is the difference between "a receipt" and
@@ -15515,8 +15587,16 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <div id="pass-slot"></div>
       <h2 style="margin-top:14px">The Benefactors <span class="d" style="font-size:11px">(the family's biggest patrons — a status board, no power)</span> <a href="#" id="patron-lb" style="font-size:12px">🏛 the league →</a></h2>
       <div id="patron-board"></div>`;
+    t.querySelectorAll('[data-plex]').forEach((b) => { b.onclick = () =>
+      act('POST', `/v1/store/plex/${b.dataset.plex}`, {}).then(() => renderStore()); });
+    { const lk = $('#patron-lb'); if (lk) lk.onclick = async (e) => { e.preventDefault();
+      const b = (await api('GET', '/v1/leaderboard/patrons')).body || {};
+      $('#patron-board').innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">
+        <div style="flex:1;min-width:200px"><div class="d"><b>THE BENEFACTORS</b>${b.favor ? ` · 👑 ${esc(b.favor.steward)} holds the House's Favor` : ''}</div>${(b.patrons || []).slice(0, 10).map((p) => `<div class="d">${p.favor ? '' : `#${p.rank} `}${esc(p.steward)} — ${esc(p.tierName)} (Ξ${p.spentEth})${p.seasons ? ` · ${p.prestigeName}` : ''}</div>`).join('') || '<div class="d">none yet</div>'}</div>
+        <div style="flex:1;min-width:200px"><div class="d"><b>PATRON FAMILIES</b></div>${(b.families || []).slice(0, 8).map((g) => `<div class="d">#${g.rank} ${esc(g.name)}${g.tag ? ` [${esc(g.tag)}]` : ''} — Ξ${g.spentEth} (${g.patrons})</div>`).join('') || '<div class="d">none yet</div>'}</div></div>`; }; }
     // THE LEDGER — the Season Pass reward track (shown when you hold an active pass)
     const P = (await api('GET', '/v1/pass')).body;
+    if (!current()) return;
     if (P && P.active) {
       $('#pass-slot').innerHTML = `
         <h2 style="margin-top:14px">The Ledger <span class="chip cold">${mins(P.passSeconds)} of pass left</span></h2>
@@ -15534,13 +15614,6 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             <span class="t">${t.claimed ? '✓ ' : ''}Tier ${t.tier}</span><div class="d">${t.reward}</div></div>`).join('')}</div>`;
       const cb = $('#pass-claim'); if (cb) cb.onclick = () => act('POST', '/v1/pass/claim', {}).then(() => renderStore());
     }
-    t.querySelectorAll('[data-plex]').forEach((b) => { b.onclick = () =>
-      act('POST', `/v1/store/plex/${b.dataset.plex}`, {}).then(() => renderStore()); });
-    { const lk = $('#patron-lb'); if (lk) lk.onclick = async (e) => { e.preventDefault();
-      const b = (await api('GET', '/v1/leaderboard/patrons')).body || {};
-      $('#patron-board').innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">
-        <div style="flex:1;min-width:200px"><div class="d"><b>THE BENEFACTORS</b>${b.favor ? ` · 👑 ${esc(b.favor.steward)} holds the House's Favor` : ''}</div>${(b.patrons || []).slice(0, 10).map((p) => `<div class="d">${p.favor ? '' : `#${p.rank} `}${esc(p.steward)} — ${esc(p.tierName)} (Ξ${p.spentEth})${p.seasons ? ` · ${p.prestigeName}` : ''}</div>`).join('') || '<div class="d">none yet</div>'}</div>
-        <div style="flex:1;min-width:200px"><div class="d"><b>PATRON FAMILIES</b></div>${(b.families || []).slice(0, 8).map((g) => `<div class="d">#${g.rank} ${esc(g.name)}${g.tag ? ` [${esc(g.tag)}]` : ''} — Ξ${g.spentEth} (${g.patrons})</div>`).join('') || '<div class="d">none yet</div>'}</div></div>`; }; }
     if (currentTab === 'store') retroUX?.store?.(t,S,myOmr);
   }
 
@@ -15597,17 +15670,18 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const ownedGuns = new Set(me.guns || []);
     // THE COLLECTION — rarity + the on-chain rail. Bound the covered way (GETBIND) so the
     // mirror guard actually checks these reads.
-    const nft = (await api('GET', '/v1/nft')).body || {};
-    if (seq !== _garageRenderSeq) return;
+    const nftRes = await api('GET', '/v1/nft');
+    if (seq !== _garageRenderSeq || !me || nftRes.ignored) return;
+    const nft = nftRes.body || {};
     // THE EXCHANGE (M3 §5.4) — the escrowed cb/ammo order book, promoted out of the raw deck (it was
     // the last whole player MARKET reachable only through "Everything Else"). GETBIND so the mirror
     // guard checks every read.
-    const exch = (await api('GET', '/v1/exchange')).body || {};
-    if (seq !== _garageRenderSeq) return;
+    const exchRes = await api('GET', '/v1/exchange');
+    if (seq !== _garageRenderSeq || !me || exchRes.ignored) return;
+    const exch = exchRes.body || {};
     const batchableCars = (me.cars || []).filter((c) =>
       (!c.rarity || c.rarity === 'common') && !c.run && !(c.tune > 0) && !c.listed && !c.pledged && !c.pinkSlip && !c.raceLimit && c.id !== me.getawayCarId);
     t.innerHTML = `
-      <section id="native-garage" class="native-garage" aria-label="Onchain garage and foundry"><h2>Onchain Garage</h2><p role="status">Reading confirmed chain state…</p></section>
       ${!(me.cars || []).length && !(me.guns || []).length ? coachCard('Your garage &amp; armory', 'Boost cars to fence for cash or melt into ammo. Buy a gun and a vest below before fighting or taking a contract.') : ''}
       <h2>The Fleet (${(me.cars || []).length}) <button class="act" data-do="POST /v1/garage/boost" style="margin-left:8px">boost a car (GTA)</button>
         <button class="act" id="cars-batch-fence"${batchableCars.length && !(me.jailSeconds > 0) ? '' : ' disabled'}>fence common (${batchableCars.length})</button>
@@ -15766,7 +15840,6 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         .then(() => renderGarage()); }
     t.querySelectorAll('[data-vestdo]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/armory/vest/${b.dataset.vestdo}`, {}).then(() => renderGarage()));
-    mountNativeGarage(t.querySelector('#native-garage'));
   }
 
   // ── THE EMPIRE: personal fronts — income, the pad, PvP risk + the Bureau (heat from earning) ──
@@ -16068,8 +16141,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         ${(sp.bottles || []).map((x) => `<button class="act" data-bottle="${x.id}"${groundOff('Ordering bottle service')}>${esc(x.name)} (${x.omr} $OMR)</button>`).join(' ')}
         <div style="margin-top:6px" class="d">The back-room table — the wheel ($${fmt(sp.table?.minBet || 1000)}–$${fmt(sp.table?.maxBet || 100000)}, the house takes ${(sp.table?.rakeBps ?? 300) / 100}%):</div>
         <input id="sp-bet" placeholder="bet $" size="8"> <button class="act" id="sp-table"${groundOff('Playing the back-room table')}>spin the wheel</button></div>`}`
-      : here && here.mine ? '<div class="d" style="color:var(--dim);margin-top:8px">You own this room — order a bottle to flex, but you don\'t buy your own rounds or play your own table.</div>' : ''}
-      ${here && here.mine ? `<div class="card">${(sp.bottles || []).map((x) => `<button class="act" data-bottle="${x.id}"${groundOff('Ordering bottle service')}>${esc(x.name)} (${x.omr} $OMR)</button>`).join(' ')}</div>` : ''}
+      : here && here.mine ? (here.shut ? '<div class="d" style="color:var(--bad);margin-top:8px">Your room is shuttered — the Prohibition boys shut it down. Come back later.</div>' : '<div class="d" style="color:var(--dim);margin-top:8px">You own this room — order a bottle to flex, but you don\'t buy your own rounds or play your own table.</div>') : ''}
+      ${here && here.mine && !here.shut ? `<div class="card">${(sp.bottles || []).map((x) => `<button class="act" data-bottle="${x.id}"${groundOff('Ordering bottle service')}>${esc(x.name)} (${x.omr} $OMR)</button>`).join(' ')}</div>` : ''}
 
       <h2 style="margin-top:12px">The Nightlife <span class="d" style="font-size:11px">(ranked by prestige — where the city goes to be seen)</span></h2>
       <div class="grid">${(b.clubs || []).map((c) => `
@@ -16710,7 +16783,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${o.mine ? '<span class="chip">your paper</span>' : ''}${o.forMe ? '<span class="chip good">FOR YOU</span>' : ''}${o.directed && !o.forMe && !o.mine ? '<span class="chip cold">spoken for</span>' : ''}
           <div class="d">owe $${fmt(o.owed)} in ${o.hours}h · ${esc(o.lender)}${o.collateralMin > 0 ? ` · SECURED: pledge a car worth $${fmt(o.collateralMin)}+` : ''}${o.collateralOmr > 0 ? ` · pledge ${fmt(o.collateralOmr)} $OMR (escrowed till it's squared — seized if you default)` : ''}</div>
           ${o.mine ? `<button class="act" data-loando="cancel:${o.id}">pull it</button>`
-            : `${o.secured ? (() => {
+            : `${o.collateralMin > 0 ? (() => {
                  // this asked the player to TYPE A UUID to pledge collateral. me.cars is already on
                  // the view and each car carries its book value, so the picker can also grey out the
                  // ones that don't clear the lender's floor rather than letting the server refuse them.
@@ -17488,7 +17561,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <button class="act prime" id="hv-save">lock heirlooms</button>
         </div>
         <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
-          <input id="hv-inscribe-txt" maxlength="60" size="26" placeholder="engrave motto (25 $OMR or $100k)" value="${esc(hv.inscription || '')}">
+          <input id="hv-inscribe-txt" maxlength="48" size="26" placeholder="engrave motto (2–48 chars)" value="${esc(hv.inscription || '')}">
           <button class="act" id="hv-inscribe-go">engrave heirloom</button>
         </div>`}
       </div>
@@ -17758,7 +17831,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <label class="d">cunning <input id="respec-cun" type="number" min="${rules?.respecStatMin ?? 5}" value="${me.stats.cunning}" style="width:56px"></label>
           <label class="d">speed <input id="respec-spd" type="number" min="${rules?.respecStatMin ?? 5}" value="${me.stats.speed}" style="width:56px"></label>
           <button class="act" id="respec-go">respec (${rules?.respecOmr ?? 90} $OMR)</button>
-          <button class="act" id="respec-cash-go">respec cash ($${fmt(Math.max(50000, (me.level || 1) * 8000))})</button>
+          <button class="act" id="respec-cash-go">respec cash ($${fmt(25000 + (me.level || 1) * 1500)})</button>
         </div>
         <div class="d" id="respec-note" style="font-size:11px;color:var(--dim);margin-top:4px"></div>
       </div>`;
@@ -18024,7 +18097,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       const yes = parts.length >= 3 && parts[2] ? parts[2] : (btn.dataset.confirmYes || 'do it');
       confirm = { title, body: detail, yes, danger: true };
     }
-    act(m, p, body, confirm ? { confirm } : undefined);
+    const inPhone = Boolean(btn.closest('#phone'));
+    const res = await act(m, p, body, confirm ? { confirm } : undefined);
+    if (inPhone && res && res.code < 400 && !$('#phone')?.classList.contains('hidden')) renderPhone();
   });
 
   // ── the wire (websocket feed) — HUMAN lines only, color-coded by what happened.
@@ -18562,6 +18637,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const line = el(`<div class="ev fresh ${mine ? 'me' : ''}${urgent ? ' urgent' : ''}" data-cat="${cat}"><span class="dot" style="color:${urgent ? 'var(--bad)' : color}">●</span> ` +
       `<span style="color:${mine ? 'var(--fg)' : color}">${esc(lineText)}</span></div>`);
     f.prepend(line);
+    uxCall('decorateFeed', line, { channel, ev, mine });
     setTimeout(() => line.classList.remove('fresh'), 1600); // the neon wash is one-shot; drop it so re-renders don't re-flash
     while (f.childElementCount > 120) f.lastElementChild.remove();
   }

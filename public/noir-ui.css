@@ -207,7 +207,8 @@ button, summary, a { -webkit-tap-highlight-color: transparent; }
 .noir-job-approaches summary { cursor: pointer; padding: 3px 0; min-height: 28px; color: var(--dim); }
 .noir-job-approaches[open] .operation-choice-terms { margin: 10px 0 0; padding: 10px; background: #11141660; border-radius: 4px; line-height: 1.8; }
 #screen-main .noir-job-content .verbrow { margin-top: auto; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
-#screen-main .noir-job-content .verbrow .act { width: 100%; padding: 10px 5px; font-size: 12px; opacity: 1 !important; }
+#screen-main .noir-job-content .verbrow .act { width: 100%; padding: 10px 5px; font-size: 12px; }
+#screen-main .noir-job-content .verbrow .act:not(:disabled):not([aria-disabled="true"]) { opacity: 1; }
 #screen-main .noir-job-card .operation-action-terms { padding: 0; margin: 0; background: transparent; border: 0; }
 #screen-main .noir-job-card .ux-action-label { display: none; }
 #screen-main .noir-jobs-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 26px 0 16px; }

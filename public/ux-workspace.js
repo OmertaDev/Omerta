@@ -119,8 +119,16 @@
       revision = Number(remote.revision || 0);
       if (useLocal) values = { ...remote.values, ...dirty };
       else { values = { ...remote.values }; dirty = {}; changesLog = []; }
-      applyOld(values, true); onHydrate?.();
-      pending = null; state = useLocal ? 'pending' : 'saved'; persist(); emit(); if (useLocal) schedule();
+      hydrated = true;
+      pending = null;
+      state = useLocal ? 'pending' : 'saved';
+      applyOld(values, true);
+      onHydrate?.();
+      if (Object.keys(dirty).length) state = 'pending';
+      else state = 'saved';
+      persist();
+      emit();
+      if (Object.keys(dirty).length) schedule();
     }
     const service = {
       get(key, fallback) { scope(); return clone(Object.hasOwn(values, key) ? values[key] : fallback); },

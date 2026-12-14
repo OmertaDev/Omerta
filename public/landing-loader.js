@@ -32,7 +32,7 @@ export function landingLoader() {
   }
   const $ = selector => document.querySelector(selector);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const entries = '#btn-guest, #btn-guest2, #btn-xoauth, #btn-provider, #btn-wallet-onboard';
+  const entries = '#btn-guest, #btn-guest2, #btn-xoauth, #btn-provider, #btn-wallet-onboard, #btn-recover, #btn-email-start, #btn-email-verify';
   const status = $('#guest-status');
   const pendingAssets = new Map();
   let loading = null, ready = false, partial = false, lastTarget = null, unmount = () => {};
@@ -577,7 +577,7 @@ export function landingLoader() {
   let restore = false;
   try { restore = !!localStorage.getItem('omerta_token'); } catch { /* public landing still works */ }
   const fragment = new URLSearchParams(location.hash.slice(1));
-  restore ||= ['token', 'claimed', 'autherr'].some(key => fragment.has(key));
+  restore ||= ['token', 'claimed', 'autherr', 'emailVerify'].some(key => fragment.has(key));
   window.OmertaLandingReady = true;
   if (restore) void openCity(null);
   else fetch('/site-entry.json', { credentials: 'omit', referrerPolicy: 'no-referrer' }).then(response => response.ok ? response.json() : null)

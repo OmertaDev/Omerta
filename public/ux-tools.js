@@ -38,9 +38,15 @@
     function scope() {
       const next = account(), nextCharacter = String(state().me?.id || '');
       if (owner === next && character === nextCharacter) return !!owner;
-      owner = next; character = nextCharacter; loadSequence++; compareSequence++; inventory = {}; inventoryRead = false; custody = []; recipes = []; tactics = null; cases = new Map(); currentContext = null; comparison = null; loading = false; selection = {}; nameDrafts = {}; pendingBookmark = null; pendingFieldworkNav = null; formDrafts.clear(); dialog?.close();
+      owner = next; character = nextCharacter; loadSequence++; compareSequence++; inventory = {}; inventoryRead = false; custody = []; recipes = []; tactics = null; cases = new Map(); currentContext = null; compare = []; comparison = null; message = ''; loading = false; selection = {}; nameDrafts = {}; pendingBookmark = null; pendingFieldworkNav = null; formDrafts.clear(); dialog?.close();
       data = storage() || {}; return !!owner;
     }
+    const pruneCompare = (clearComparison = true) => {
+      const valid = new Set(list(data.builds).filter(build => build.characterId === character).map(build => build.id));
+      const prevLen = compare.length;
+      compare = compare.filter(id => valid.has(id));
+      if (clearComparison || compare.length !== prevLen) { compareSequence++; comparison = null; }
+    };
     const save = label => workspace?.set?.('tools', data, { label });
     const rows = () => [...inventoryRows(inventory, custody), ...Object.entries(state().me?.items || {}).map(([id, qty]) => { const item = list(state().rules?.consumables).find(item => item.id === id); return { key: 'consumable:' + id, templateId: id, title: item?.name || words(id), qty: num(qty), scope: 'Current consumables', available: true, state: 'held', quality: 'standard', origin: item?.desc || 'Current character consumable inventory' }; })];
     function ensureDialog() {
@@ -127,7 +133,7 @@
       } else if (button.dataset.toolsDeleteBuild) { data.builds = list(data.builds).filter(build => build.id !== button.dataset.toolsDeleteBuild); compare = compare.filter(id => id !== button.dataset.toolsDeleteBuild); comparison = null; save('Delete saved build'); paint(); }
       else if (button.hasAttribute('data-tools-compare-builds')) compareBuilds();
       else if (button.dataset.toolsGo) { goFieldwork({ view: button.dataset.toolsGo }); }
-      else if (button.dataset.toolsUndo) { if (workspace?.undo?.(button.dataset.toolsUndo)) { data = storage() || {}; paint(); renderTray(); } }
+      else if (button.dataset.toolsUndo) { if (workspace?.undo?.(button.dataset.toolsUndo)) { data = storage() || {}; pruneCompare(true); paint(); renderTray(); } }
       else if (button.dataset.toolsBookmarkDelete) { data.bookmarks = list(data.bookmarks).filter(mark => mark.id !== button.dataset.toolsBookmarkDelete); save('Remove passage bookmark'); paint(); }
       else if (button.dataset.toolsBookmarkOpen) { pendingBookmark = list(data.bookmarks).find(mark => mark.id === button.dataset.toolsBookmarkOpen && mark.characterId === character); if (!pendingBookmark) return; goFieldwork({ view: 'mysteries', graphId: pendingBookmark.graphId }); }
     }
@@ -195,7 +201,7 @@
     document.addEventListener('keydown', event => { if (event.ctrlKey && event.shiftKey && typeof event.key === 'string' && event.key.toLowerCase() === 'k') { event.preventDefault(); palette(); } }, sig);
     document.addEventListener('omerta:fieldwork-rendered', event => { scope(); currentContext = event.detail; if (event.detail.boards?.inventory) { inventory = event.detail.boards.inventory; inventoryRead = true; } if (event.detail.boards?.recipes) recipes = list(event.detail.boards.recipes.recipes); if (pendingFieldworkNav) { const nav = pendingFieldworkNav; pendingFieldworkNav = null; document.dispatchEvent(new CustomEvent('omerta:fieldwork-navigate', { detail: nav })); } bookmarkControls(event.detail); renderTray(); }, sig);
     document.addEventListener('omerta:story-rendered', event => bookmarkControls(event.detail), sig);
-    document.addEventListener('omerta:workspace-undo', () => { scope(); data = storage() || {}; renderTray(); if (dialog?.open) paint(); }, sig);
+    document.addEventListener('omerta:workspace-undo', () => { scope(); data = storage() || {}; pruneCompare(true); renderTray(); if (dialog?.open) paint(); }, sig);
     function observe(path, body) { if (!scope()) return; if (path === '/v1/worldgraph/inventory') { inventory = body || {}; inventoryRead = true; } else if (path === '/v1/worldgraph/recipes') recipes = list(body?.recipes); else if (path === '/v1/ux/investigation-items') custody = list(body?.items); else if (path === '/v1/ux/tactics' && body?.tactics?.characterId === character) tactics = body.tactics; renderTray(); }
     function render() {
       if (!scope()) { document.querySelector('[data-tools-open]')?.remove(); document.querySelectorAll('[data-tools-personal-tray]').forEach(node => node.remove()); return; }
@@ -205,7 +211,7 @@
       if (host && button && button.parentElement !== host) host.append(button);
       renderTray();
     }
-    return { render, observe, open, afterRender() { render(); restoreForms(); }, beforeRender() { if (scope()) root()?.querySelectorAll('form').forEach(rememberForm); }, reloadWorkspace() { scope(); data = storage() || {}; render(); if (dialog?.open) paint(); }, palette, destroy() { ac?.abort(); dialog?.remove(); } };
+    return { render, observe, open, afterRender() { render(); restoreForms(); }, beforeRender() { if (scope()) root()?.querySelectorAll('form').forEach(rememberForm); }, reloadWorkspace() { scope(); data = storage() || {}; pruneCompare(false); render(); if (dialog?.open) paint(); }, palette, destroy() { ac?.abort(); dialog?.remove(); } };
   }
   create.inventoryRows = inventoryRows; create.materialNeeds = materialNeeds;
   window.createOmertaTools = create;
