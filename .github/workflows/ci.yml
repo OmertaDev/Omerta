@@ -148,7 +148,9 @@ jobs:
           node test/site-analytics.js
 
       - name: Task puzzles and signal-lock browser flows
-        run: node test/task-puzzles-browser.js
+        run: |
+          node test/task-puzzles-browser.js
+          node test/crime-minigame-browser.js
 
       - name: Native ETH staking browser intent and EIP-1193 guards
         run: npm run test:eth-staking:browser

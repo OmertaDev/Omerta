@@ -140,7 +140,8 @@ const api = await localApi();
 let mcp, peer;
 try {
   mcp = await mcpProcess(api.base, sessionFile);
-  assert.equal(mcp.serverInfo.version, '1.5.2',
+  const mcpPkgVersion = JSON.parse(await readFile(new URL('../omerta-mcp/package.json', import.meta.url), 'utf8')).version;
+  assert.equal(mcp.serverInfo.version, mcpPkgVersion,
     'the MCP handshake version stays aligned with the published package version');
   const started = await mcp.call('omerta_start');
   const admission = api.requests.find(r => r.path === '/v1/auth/agent');

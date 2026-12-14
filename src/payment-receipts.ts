@@ -20,7 +20,8 @@ function receiptMessage(row: DomainValue) {
   const terms = row.kind === 'watch'
     ? `Your standing watch renews every ${duration} using in-game $OMR until cancelled, paused for insufficient funds, or your Wire pass expires. Cancel future charges online: open the Wire tab and choose "drop the watch".`
     : `This purchase adds ${duration}. It expires unless you manually renew; it does not automatically charge again.`;
-  const text = `OMERTA purchase confirmation\nReceipt: ${row.id}\n${names[row.kind] || 'Game purchase'}\nCharged: ${Number(row.amount)} in-game $OMR\n${terms}\nPayment and refund terms: https://omerta.fun/terms#payments\nThis is a transaction receipt, not a marketing email.`;
+  const baseUrl = (process.env.PUBLIC_URL || process.env.SOCIAL_GAME_URL || 'https://www.omerta.fun').replace(/\/$/, '');
+  const text = `OMERTA purchase confirmation\nReceipt: ${row.id}\n${names[row.kind] || 'Game purchase'}\nCharged: ${Number(row.amount)} in-game $OMR\n${terms}\nPayment and refund terms: ${baseUrl}/terms#payments\nThis is a transaction receipt, not a marketing email.`;
   const escape = (s: DomainValue) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
   return { subject: `OMERTA receipt — ${names[row.kind] || 'Game purchase'}`, text, html: `<pre style="white-space:pre-wrap">${escape(text)}</pre>` };
 }

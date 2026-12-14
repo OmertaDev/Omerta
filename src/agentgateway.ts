@@ -599,20 +599,12 @@ const OPERATION_CONTRACTS: DomainValue = {
       },
     },
   },
-  'POST /v1/auth/email/request': {
-    operationId: 'requestEmailAuthCode',
+  'POST /v1/auth/email/start': {
+    operationId: 'startEmailAuth',
     requestSchema: { type: 'object', additionalProperties: false, required: ['email'], properties: { email: { type: 'string', maxLength: 160 }, inviteCode: { type: 'string', maxLength: 128 } } },
   },
   'POST /v1/auth/email/verify': {
-    operationId: 'verifyEmailAuthCode',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['email', 'code'], properties: { email: { type: 'string', maxLength: 160 }, code: { type: 'string', minLength: 6, maxLength: 16 } } },
-  },
-  'POST /v1/auth/email/upgrade/request': {
-    operationId: 'requestGuestEmailUpgrade',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['email'], properties: { email: { type: 'string', maxLength: 160 } } },
-  },
-  'POST /v1/auth/email/upgrade/verify': {
-    operationId: 'verifyGuestEmailUpgrade',
+    operationId: 'verifyEmailAuth',
     requestSchema: { type: 'object', additionalProperties: false, required: ['email', 'code'], properties: { email: { type: 'string', maxLength: 160 }, code: { type: 'string', minLength: 6, maxLength: 16 } } },
   },
   'POST /v1/daily/checkin': { operationId: 'claimUnifiedDailyCheckin', requestSchema: WORLDGRAPH_EMPTY_BODY },

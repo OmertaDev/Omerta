@@ -58,8 +58,12 @@ try {
       await page.locator('html[data-omerta-skin="retro"]').waitFor({ state: 'attached' });
     }
     await page.locator('#screen-main:not(.hidden)').waitFor();
-    await page.evaluate(() => document.querySelectorAll('.modal-bg:not(.hidden)').forEach(node => node.classList.add('hidden')));
+    await page.evaluate(() => {
+      document.querySelectorAll('.modal-bg:not(.hidden)').forEach(node => node.classList.add('hidden'));
+      document.getElementById('chapter-unlock-modal')?.remove();
+    });
     await page.locator('#btn-jump').click(); await page.locator('#jump-q').fill('streets');
+    await page.evaluate(() => document.getElementById('chapter-unlock-modal')?.remove());
     await page.locator('#jump-list [data-jump="streets"]').first().click();
     await page.locator('#tab-streets .noir-job-card .prime:enabled').first().waitFor();
     if (!classic) {

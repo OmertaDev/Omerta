@@ -586,7 +586,7 @@ async function withEmailAuthLock<T>(addr: string, operation: () => Promise<T>): 
 
 export async function startEmailAuth(
   pool: DbPool,
-  { email, accountId = null, inviteCode = null }: DomainValue,
+  { email, accountId = null, inviteCode = null, requireInvite = inviteModeEnabled() }: DomainValue,
 ) {
   if (!emailAuthConfigured()) {
     throw new GameError('provider_unavailable', 'Email sign-in is not configured on this server yet.');
@@ -613,6 +613,20 @@ export async function startEmailAuth(
     const id = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + EMAIL_CODE_TTL_MS);
     const normInvite = inviteCode ? normalizeInviteCode(inviteCode) : null;
+    if (purpose === 'login' && requireInvite) {
+      const existingAcct = (await pool.query(
+        "SELECT id FROM accounts WHERE auth_provider='email' AND auth_subject=$1",
+        [addr],
+      )).rows[0];
+      if (!existingAcct) {
+        const validInvite = normInvite
+          ? (await pool.query('SELECT 1 FROM invite_codes WHERE code=$1 AND uses_left > 0', [normInvite])).rows[0]
+          : null;
+        if (!validInvite) {
+          throw new GameError('invite', 'This launch is invite-only. Enter an unused invite code.');
+        }
+      }
+    }
     const client = await pool.connect();
     try {
       await client.query('BEGIN');

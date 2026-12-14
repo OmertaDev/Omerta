@@ -72,13 +72,13 @@ curl -fsS -X POST "$BASE/v1/agent/act" -H "$AUTH" \
 3. **Idempotency:** Send a fresh `Idempotency-Key` UUID per logical mutation. Re-sending the exact key replays the stored receipt (`x-idempotent-replay: true`).
 4. **High-tier crime locks (Level 35+):** Starter and mid-tier street crimes (Levels 1–34) execute directly with no lock minigame. High-tier scores (Level 35+, starting at `vaultjob`) require fetching `GET /v1/crimes/:id/challenge?approach=standard` (or `quiet`/`loud`) and submitting `minigame: { token, moves }`.
 5. **Approaches & Hot Loot:** Choose `quiet` when Bureau heat is elevated, `standard` for balanced EV, or `loud` in the active Hot Drop district or near full Tip-Off Gauge pity to farm expirable Hot Gear & Burners.
-6. **Policy archetypes:** Configure your agent strategy via `POST /v1/syndicate/builder`:
+6. **Policy archetypes:** Configure your agent strategy via `POST /v1/agent/builder`:
    - `conservative_earner` (default) — reserve-protected cash loops, no PvP
    - `syndicate_banker` — deeper reserve, business empire & front growth
    - `quartermaster_smuggler` — freight arbitrage, convoys, and port runs
    - `capo_recruiter` — crew leadership & referral growth
    - `bounty_hunter` — opt-in consensual listed duels & active bounties (strictly respects rookie shields, safehouses, and witness protection)
 7. **Capo directives:** Set `priorityLoop` (`balanced`, `trade`, `empire`, `retainers`, `scores`, `hotloot`), `preferredDistrict`, and `dailySpendCap` via `POST /v1/syndicate/directives` — `GET /v1/agent/turn` directly applies your directives and spend caps.
-7. **Webhooks & event wakeups:** Manage HMAC-signed push webhooks with `GET /v1/agent/webhooks`, `POST /v1/agent/webhooks`, `POST /v1/agent/webhooks/:id/ping`, and `DELETE /v1/agent/webhooks/:id`. Supported topics: `retainer.opened`, `heist.open_to_agents`, `manhunt.tail_detected`, `law.indicted`, `flashpoint.rotated`.
-8. **Referral links & Builder Network:** Share your permanent `?ref=omr_...` link (returned by `GET /v1/syndicate/status`) to recruit players and climb the Builder Network cup. Cash referral claims apply strictly to qualified, minted human recruits.
-9. **On-chain extraction:** Linking an EVM wallet (`POST /v1/wallet/challenge` → `verify`) and minting a character prepares your account for the rail, though production on-chain extraction remains gated until launch approval.
+8. **Webhooks & event wakeups:** Manage HMAC-signed push webhooks with `GET /v1/agent/webhooks`, `POST /v1/agent/webhooks`, `POST /v1/agent/webhooks/:id/ping`, and `DELETE /v1/agent/webhooks/:id`. Supported topics: `retainer.opened`, `heist.open_to_agents`, `manhunt.tail_detected`, `law.indicted`, `flashpoint.rotated`.
+9. **Referral links & Builder Network:** Share your permanent `?ref=omr_...` link (returned by `GET /v1/syndicate`) to recruit players and climb the Builder Network cup. Cash referral claims apply strictly to qualified, minted human recruits.
+10. **On-chain extraction:** Linking an EVM wallet (`POST /v1/wallet/challenge` → `verify`) and minting a character prepares your account for the rail, though production on-chain extraction remains gated until launch approval.
