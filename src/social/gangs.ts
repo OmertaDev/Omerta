@@ -70,6 +70,8 @@ export async function createGang(ch: DomainValue, name: DomainValue, tag: Domain
   if (!/^[\w .,'&-]+$/.test(name)) throw new GameError('name', 'Family name: letters, numbers and simple punctuation only (no look-alike unicode).');
   if (!/^[A-Z0-9]{2,4}$/.test(tag)) throw new GameError('tag', 'Tag must be 2–4 letters or numbers.');
   if (Number(ch.cash) < M3.GANG_FOUND_COST) throw new GameError('cash', `Founding a family costs ${usd(M3.GANG_FOUND_COST)}.`);
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('gang_name:' || LOWER($1::text)))", [name]);
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('gang_tag:' || LOWER($1::text)))", [tag]);
   const clash = await client.query('SELECT id FROM gangs WHERE LOWER(name)=LOWER($1) OR LOWER(tag)=LOWER($2)', [name, tag]);
   if (clash.rows.length) throw new GameError('taken', 'That name or tag is already claimed.');
   ch.cash = Number(ch.cash) - M3.GANG_FOUND_COST;
