@@ -16,6 +16,7 @@ export async function changeName(ch: CharacterRecord, name: DomainValue, client:
   if (!/^[\w .,'&-]+$/.test(name)) throw new GameError('name', 'Letters, numbers and simple punctuation only (no look-alike unicode).'); // R8: no homoglyph impersonation
   if (/^omr_/i.test(name)) throw new GameError('name', 'Names starting with omr_ are reserved for referral codes.');
   if (name === ch.name) throw new GameError('name', "That's already what they call you.");
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('char_name:' || LOWER($1::text)))", [name]);
   const clash = await client.query('SELECT 1 FROM characters WHERE LOWER(name)=LOWER($1) AND alive AND id<>$2', [name, ch.id]);
   if (clash.rows.length) throw new GameError('name_taken', 'Someone on the streets already goes by that name.');
   const refClash = await client.query('SELECT 1 FROM account_persistent WHERE LOWER(ref_code)=LOWER($1)', [name]);
@@ -138,6 +139,8 @@ export async function renameGang(ch: CharacterRecord, name: DomainValue, tag: Do
   const finalName = newName ?? g.name, finalTag = newTag ?? g.tag;
   if (finalName === g.name && finalTag === g.tag)
     throw new GameError('same', 'The family already goes by that name and tag.');
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('gang_name:' || LOWER($1::text)))", [finalName]);
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('gang_tag:' || LOWER($1::text)))", [finalTag]);
   const clash = await client.query('SELECT id FROM gangs WHERE (LOWER(name)=LOWER($1) OR LOWER(tag)=LOWER($2)) AND id<>$3', [finalName, finalTag, h.owned.gangId]);
   if (clash.rows.length) throw new GameError('taken', 'That name or tag is already claimed.');
   await spendOmr(client, h, VANITY.GANG_RENAME_OMR, 'vanity:gang:name');
