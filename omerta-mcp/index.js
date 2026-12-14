@@ -133,6 +133,13 @@ function cacheTurn(turn) {
   turnToken = typeof turn?.turnToken === 'string' ? turn.turnToken : null;
 }
 
+const STREAM_PATHS = new Set([
+  '/v1/blotter/stream',
+  '/v1/agent/events/stream',
+  '/v1/gateway/events/stream',
+  '/v1/ws',
+]);
+
 // One HTTP call to the game. Sends the bearer token if we have one + a fresh idempotency key on
 // mutations (the server replays a repeated key instead of double-spending). Never throws — returns
 // { status, body } so the agent can branch on the game's stable string error codes.
@@ -148,14 +155,38 @@ async function api(method, path, body, { operationId } = {}) {
   if (!['GET', 'POST', 'PUT', 'DELETE'].includes(upper)) {
     return { status: 400, body: { error: 'bad_method', message: 'method must be GET, POST, PUT, or DELETE' } };
   }
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) {
+    return { status: 0, body: { error: 'bad_path', message: 'path must start with / on the OMERTA origin' } };
+  }
   let url;
   try { url = new URL(path, BASE + '/'); } catch { return { status: 0, body: { error: 'bad_path', message: 'unparseable path' } }; }
-  if (url.origin !== new URL(BASE).origin) return { status: 0, body: { error: 'bad_path', message: 'path must stay on the OMERTA origin' } };
+  const baseOrigin = new URL(BASE).origin;
+  if (url.origin !== baseOrigin) return { status: 0, body: { error: 'bad_path', message: 'path must stay on the OMERTA origin' } };
   let decodedPath;
   try { decodedPath = decodeURIComponent(url.pathname); } catch { return { status: 0, body: { error: 'bad_path', message: 'unparseable path' } }; }
-  if (decodedPath.startsWith('/v1/mod') || decodedPath === '/v1/ws' || decodedPath.endsWith('/stream')) {
+  if (decodedPath.includes('%') || decodedPath.includes('\\') || decodedPath.includes('\0')) {
+    return { status: 0, body: { error: 'bad_path', message: 'path contains disallowed encoding or characters' } };
+  }
+  let canonical;
+  try { canonical = new URL(decodedPath + url.search, BASE + '/'); } catch { return { status: 0, body: { error: 'bad_path', message: 'unparseable path' } }; }
+  if (canonical.origin !== baseOrigin) return { status: 0, body: { error: 'bad_path', message: 'path must stay on the OMERTA origin' } };
+  const p = canonical.pathname;
+  if (p.startsWith('/v1/mod') || p === '/mcp' || STREAM_PATHS.has(p) || p.endsWith('/stream')) {
     return { status: 0, body: { error: 'bad_path', message: 'path must target a non-streaming player route' } };
   }
+  const allowedPath = p.startsWith('/v1/')
+    || p === '/openapi.json'
+    || p === '/openapi/core.json'
+    || p === '/openapi/syndicate.json'
+    || p === '/openapi/markets.json'
+    || p === '/agents'
+    || p === '/AGENTS.md'
+    || p === '/llms.txt';
+  if (!allowedPath) {
+    return { status: 0, body: { error: 'bad_path', message: 'path must target a public doc or non-streaming /v1 route' } };
+  }
+  if (canonical.searchParams.has('stream')) canonical.searchParams.delete('stream');
+  url = canonical;
   const headers = {};
   if (token) headers.authorization = `Bearer ${token}`;
   // (red-team R20) redirect:'manual' — the origin hard-assert above validates only the initial URL; an
@@ -462,24 +493,32 @@ async function handleToolCall(name, args = {}) {
         const session = await api('GET', '/v1/session');
         if (session.status === 200) {
           let agent = !!session.body?.agent;
+          let issuedToken = null;
           if (!agent) {
             const key = await api('POST', '/v1/auth/agent-key', {});
             if (key.status !== 200 || !key.body?.token) return ok({ authed: true, agent: false,
               resumed: true, step: 'agent_key', status: key.status, body: key.body });
             token = key.body.token;
             agent = true;
-            try { writeSession(token); }
-            catch (e) { return ok({ authed: true, agent: true, resumed: true, error: 'session_write',
-              message: `Agent key created but its durable session could not be saved: ${e?.message || e}` }); }
+            if (process.env.OMERTA_TOKEN) {
+              issuedToken = token;
+            } else {
+              try { writeSession(token); }
+              catch (e) { return ok({ authed: true, agent: true, resumed: true, error: 'session_write',
+                message: `Agent key created but its durable session could not be saved: ${e?.message || e}` }); }
+            }
           }
           let character = null;
           if (args.name && !session.body?.hasCharacter) {
             const c = await api('POST', '/v1/character', { name: args.name, referralCode: args.referralCode });
             if (c.status !== 200) return ok({ authed: true, agent, resumed: true,
+              ...(issuedToken ? { token: issuedToken } : {}),
               step: 'character', status: c.status, body: c.body, character: null, next: preCharacterNext });
             character = c.body;
           }
-          return ok({ authed: true, agent, resumed: true, base: BASE, session: session.body, character,
+          return ok({ authed: true, agent, resumed: true, base: BASE,
+            ...(issuedToken ? { token: issuedToken } : {}),
+            session: session.body, character,
             next: session.body?.hasCharacter || character
               ? 'Call omerta_turn, choose a current action, then execute it with omerta_act. See GET /agents for the full guide.'
               : preCharacterNext,
@@ -536,9 +575,11 @@ async function handleToolCall(name, args = {}) {
       if (!turnId) return ok({ error: 'unknown_turn', message: 'The latest response had no turnId. Call omerta_turn again.' });
       let minigame = args.minigame;
       let opId = args.operationId;
+      let challengeKey = null;
       if (minigame === undefined && args.solveChallenge === true && action.minigame?.required && typeof action.minigame.challengePath === 'string') {
         opId = String(opId || randomUUID());
-        minigame = solvedChallenges.get(opId);
+        challengeKey = `${turnId}:${actionId}:${opId}`;
+        minigame = solvedChallenges.get(challengeKey);
         if (!minigame) {
           const ch = await api('GET', action.minigame.challengePath);
           if (ch.status !== 200 || !Array.isArray(ch.body?.minigame?.rounds)) {
@@ -546,7 +587,7 @@ async function handleToolCall(name, args = {}) {
           }
           minigame = { token: ch.body.minigame.token, moves: ch.body.minigame.rounds.flat() };
           if (solvedChallenges.size >= 128) solvedChallenges.delete(solvedChallenges.keys().next().value);
-          solvedChallenges.set(opId, minigame);
+          solvedChallenges.set(challengeKey, minigame);
         }
       }
       const result = await api('POST', '/v1/agent/act', {
@@ -555,6 +596,12 @@ async function handleToolCall(name, args = {}) {
         ...(turnToken ? { turnToken } : {}),
         ...(minigame === undefined ? {} : { minigame }),
       }, { operationId: opId });
+      if (challengeKey && (
+        (result.status === 409 && result.body?.error === 'stale_turn')
+        || (result.status === 400 && result.body?.error === 'stale_crime_minigame')
+      )) {
+        solvedChallenges.delete(challengeKey);
+      }
       // Success and stale_turn both carry the server's replacement snapshot. Ambiguous network
       // results retain the prior authority so an explicit same-operation retry stays possible.
       if (result.body?.turn) cacheTurn(result.body.turn);
@@ -737,6 +784,16 @@ function readCliFlag(argv, flag) {
 }
 
 async function runAutopilotCli(argv) {
+  if (typeof token === 'string' && token.startsWith('ogw_')) {
+    process.stdout.write(`${JSON.stringify({
+      ok: false,
+      phase: 'start',
+      error: 'consigliere_token_unsupported',
+      message: '--autopilot requires an autonomous agent JWT, not a delegated Consigliere ogw_ token.',
+    })}\n`);
+    process.exitCode = 1;
+    return;
+  }
   const rawMax = Number(readCliFlag(argv, '--max-actions') ?? 10);
   const maxActions = Math.max(1, Math.min(50, Number.isFinite(rawMax) ? Math.floor(rawMax) : 10));
   const minInterval = process.env.OMERTA_AUTOPILOT_TEST_FAST === '1' ? 20 : 3100;

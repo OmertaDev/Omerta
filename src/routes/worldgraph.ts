@@ -8,6 +8,7 @@ import {
   decorateInventory,
   recipeCatalogView,
   mysteryCatalogForCharacter,
+  historicalMysteriesForAccount,
   loadMysteryProjection,
   startMysteryInstance,
   completeMysteryNode,
@@ -54,8 +55,26 @@ async function requireKey(req: DomainValue) {
   innerIdempotencyKey(req.user.sub, req.headers['idempotency-key']);
 }
 
+function assertStrictBody(allowedKeys: readonly string[]) {
+  const allowed = new Set(allowedKeys);
+  return async (req: DomainValue) => {
+    const body = req.body;
+    if (body === undefined || body === null) return;
+    if (typeof body !== 'object' || Array.isArray(body)) {
+      throw new G.GameError('bad_request', 'Request body must be a JSON object.');
+    }
+    for (const key of Object.keys(body)) {
+      if (!allowed.has(key)) {
+        throw new G.GameError('bad_request', `Unexpected request body field: ${key}.`);
+      }
+    }
+  };
+}
+
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
-  const mut = { preHandler: [auth, requireKey] };
+  const mutEmpty = { preHandler: [auth, requireKey, assertStrictBody([])] };
+  const mutComplete = { preHandler: [auth, requireKey, assertStrictBody(['interactionId'])] };
+  const mutCancel = { preHandler: [auth, requireKey, assertStrictBody(['instanceId'])] };
 
   app.get('/v1/worldgraph/inventory', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => {
@@ -64,8 +83,9 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       return { ...account, currentCharacterItems: carried.items, currentCharacterStacks: carried.stacks };
     }).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
 
-  app.post('/v1/worldgraph/items/:itemId/assign-current-character', mut, async (req: DomainValue) =>
+  app.post('/v1/worldgraph/items/:itemId/assign-current-character', mutEmpty, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => {
+      G.assertStreetActor(ch);
       const row = (await client.query(
         `SELECT template_id FROM item_instances
           WHERE id=$1 AND owner_scope='account' AND owner_id=$2 AND state='active'
@@ -81,22 +101,25 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     }));
 
   app.get('/v1/worldgraph/recipes', { preHandler: auth }, async (req: DomainValue) =>
-    G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => ({
-      recipes: recipeCatalogView(ch, h.owned, await inventoryBoard(client, { scope: 'account', id: req.user.sub })),
-    })).then((r: DomainValue) => ({ recipes: r.recipes })));
+    G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      const hl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [req.user.sub])).rows[0];
+      return {
+        recipes: recipeCatalogView(ch, h.owned, await inventoryBoard(client, { scope: 'account', id: req.user.sub }), hl?.heirloom_car_id || null),
+      };
+    }).then((r: DomainValue) => ({ recipes: r.recipes })));
 
-  app.post('/v1/worldgraph/recipes/:recipeId/craft', mut, async (req: DomainValue) =>
+  app.post('/v1/worldgraph/recipes/:recipeId/craft', mutEmpty, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       executeCraftRecipe(client, req.user.sub, ch, h, req.params.recipeId)));
 
-  app.post('/v1/worldgraph/recipes/:recipeId/salvage/:carId', mut, async (req: DomainValue) =>
+  app.post('/v1/worldgraph/recipes/:recipeId/salvage/:carId', mutEmpty, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       salvageGarageCar(client, req.user.sub, ch, h, req.params.recipeId, req.params.carId)));
 
   app.get('/v1/worldgraph/mysteries', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => ({
       mysteries: await mysteryCatalogForCharacter(client, req.user.sub, ch),
-      historicalInstances: [],
+      historicalInstances: await historicalMysteriesForAccount(client, req.user.sub, ch),
     })).then((r: DomainValue) => ({ mysteries: r.mysteries, historicalInstances: r.historicalInstances })));
 
   app.get('/v1/worldgraph/mysteries/:graphId', { preHandler: auth }, async (req: DomainValue) =>
@@ -104,17 +127,17 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       loadMysteryProjection(client, req.user.sub, ch, req.params.graphId)
     ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
 
-  app.post('/v1/worldgraph/mysteries/:graphId/start', mut, async (req: DomainValue) =>
+  app.post('/v1/worldgraph/mysteries/:graphId/start', mutEmpty, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
       startMysteryInstance(client, req.user.sub, ch, req.params.graphId)
     ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
 
-  app.post('/v1/worldgraph/mysteries/:graphId/nodes/:nodeId/complete', mut, async (req: DomainValue) =>
+  app.post('/v1/worldgraph/mysteries/:graphId/nodes/:nodeId/complete', mutComplete, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
       completeMysteryNode(client, req.user.sub, ch, req.params.graphId, req.params.nodeId, req.body?.interactionId)
     ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
 
-  app.post('/v1/worldgraph/mysteries/:graphId/cancel', mut, async (req: DomainValue) => {
+  app.post('/v1/worldgraph/mysteries/:graphId/cancel', mutCancel, async (req: DomainValue) => {
     const instanceId = typeof req.body?.instanceId === 'string' ? req.body.instanceId.trim() : '';
     if (!instanceId) {
       throw new G.GameError('mystery_unavailable', 'That mystery instance is unavailable.');
@@ -133,16 +156,21 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     }
   });
 
-  app.get('/v1/worldgraph/operations', { preHandler: auth }, async () => ({
-    operations: [],
-    recoverableOperations: [],
-  }));
+  app.get('/v1/worldgraph/operations', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, async () => ({
+      operations: [],
+      recoverableOperations: [],
+    })).then((r: DomainValue) => ({ operations: r.operations, recoverableOperations: r.recoverableOperations })));
 
-  app.get('/v1/worldgraph/operations/:operationId', { preHandler: auth }, async (_req: DomainValue, reply: DomainValue) =>
-    reply.code(404).send({ error: 'operation_unavailable', message: 'That crew operation is not active on your board.' }));
+  app.get('/v1/worldgraph/operations/:operationId', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {
+    await G.readCharacter(pool, req.user.sub, async () => ({}));
+    return reply.code(404).send({ error: 'operation_unavailable', message: 'That crew operation is not active on your board.' });
+  });
 
-  app.get('/v1/worldgraph/operations/:operationId/role', { preHandler: auth }, async (_req: DomainValue, reply: DomainValue) =>
-    reply.code(404).send({ error: 'operation_unavailable', message: 'No active role assignment exists for that operation.' }));
+  app.get('/v1/worldgraph/operations/:operationId/role', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {
+    await G.readCharacter(pool, req.user.sub, async () => ({}));
+    return reply.code(404).send({ error: 'operation_unavailable', message: 'No active role assignment exists for that operation.' });
+  });
 
   app.get('/v1/city/opportunities', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
@@ -179,7 +207,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
 
   app.get('/v1/city/home/invitations', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
-      getHomeInvitations(client, ch)
+      getHomeInvitations(client, ch, req.query?.homeKey)
     ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
 
   app.post('/v1/city/home/invitations', { preHandler: auth }, async (req: DomainValue) =>
@@ -206,11 +234,11 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
 
   app.post('/v1/city/home/layout', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
-      updateHomeLayout(ch, { furnishings: req.body?.furnishings, layout: req.body?.layout }, client)));
+      updateHomeLayout(ch, { homeKey: req.body?.homeKey, furnishings: req.body?.furnishings, layout: req.body?.layout }, client)));
 
   app.post('/v1/city/home/host', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
-      hostHomeActivity(ch, { puzzleId: req.body?.puzzleId }, client)));
+      hostHomeActivity(ch, { homeKey: req.body?.homeKey, puzzleId: req.body?.puzzleId }, client)));
 
   app.post('/v1/city/home/activities/:activityId/solve', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>

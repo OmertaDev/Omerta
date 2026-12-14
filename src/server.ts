@@ -1739,6 +1739,7 @@ export async function buildServer() {
       const existing = await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub]);
       if (existing.rows.length) throw new G.GameError('exists', 'One living character per account.');
       if (/^omr_/i.test(name)) throw new G.GameError('name', 'Names starting with omr_ are reserved for referral codes.');
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('char_name:' || LOWER($1::text)))", [name]);
       const nameClash = await client.query('SELECT 1 FROM characters WHERE LOWER(name)=LOWER($1) AND alive', [name]);
       if (nameClash.rows.length) throw new G.GameError('name_taken', 'Someone on the streets already goes by that name.');
       const refClash = await client.query('SELECT 1 FROM account_persistent WHERE LOWER(ref_code)=LOWER($1)', [name]);
