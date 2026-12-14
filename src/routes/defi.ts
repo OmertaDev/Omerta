@@ -6,7 +6,7 @@ import type { DbPool } from '../types.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createPublicClient, http } from 'viem';
+import { createPublicClient, http, parseUnits } from 'viem';
 import * as Chain from '../chain.ts';
 import { readPrimaryOracle } from '../oracle.ts';
 
@@ -144,7 +144,17 @@ async function readLiveMarketV2Rpc(): Promise<LiveDefiReadResult | null> {
   const manifest = readConfiguredManifest();
   if (!rpcUrl || !manifest?.contracts) return null;
   const warnings: string[] = [];
-  const contracts: LiveDefiReadResult['contracts'] = [];
+  const manifestEntries = Object.entries(manifest.contracts).filter(
+    ([, entry]) => Boolean(entry?.address && /^0x[0-9a-fA-F]{40}$/.test(entry.address)),
+  );
+  const contracts: LiveDefiReadResult['contracts'] = manifestEntries.map(([key, entry]) => ({
+    key,
+    name: entry.artifact || key,
+    address: entry.address as `0x${string}`,
+    runtimeVerified: null,
+    ownerVerified: null,
+    paused: null,
+  }));
   let blockNumber: number | null = null;
   let marketHealth: boolean | null = null;
   const staking: LiveDefiReadResult['staking'] = {
@@ -160,12 +170,22 @@ async function readLiveMarketV2Rpc(): Promise<LiveDefiReadResult | null> {
   };
   try {
     const client = createPublicClient({ transport: http(rpcUrl, { timeout: 3000, retryCount: 0 }) });
+    const rpcChainId = Number(await client.getChainId());
+    if (Number.isSafeInteger(manifest.chainId) && rpcChainId !== Number(manifest.chainId)) {
+      return {
+        blockNumber: null,
+        chainId: Number(manifest.chainId),
+        contracts,
+        marketHealth: null,
+        staking,
+        warnings: [`Live Market V2 RPC chainId (${rpcChainId}) does not match manifest chainId (${manifest.chainId}); showing static manifest posture.`],
+      };
+    }
     const bn = await client.getBlockNumber();
     blockNumber = Number(bn);
-    for (const [key, entry] of Object.entries(manifest.contracts)) {
-      if (!entry?.address || !/^0x[0-9a-fA-F]{40}$/.test(entry.address)) continue;
+    for (let i = 0; i < manifestEntries.length; i++) {
+      const [, entry] = manifestEntries[i];
       const address = entry.address as `0x${string}`;
-      let paused: boolean | null = null;
       if (entry.artifact === 'OmertaEthStakingV2') {
         try {
           const [totalStaked, totalEthFunded, totalEthClaimed, active, isPaused] = await Promise.all([
@@ -180,7 +200,7 @@ async function readLiveMarketV2Rpc(): Promise<LiveDefiReadResult | null> {
           staking.totalEthClaimedWei = String(totalEthClaimed);
           staking.active = Boolean(active);
           staking.paused = Boolean(isPaused);
-          paused = Boolean(isPaused);
+          contracts[i].paused = Boolean(isPaused);
         } catch {
           warnings.push('Live OmertaEthStakingV2 read failed; staking figures remain unreported.');
         }
@@ -193,7 +213,7 @@ async function readLiveMarketV2Rpc(): Promise<LiveDefiReadResult | null> {
           ]);
           staking.healthReady = Boolean(healthReady);
           marketHealth = Boolean(healthReady);
-          paused = Boolean(isPaused);
+          contracts[i].paused = Boolean(isPaused);
           const untilSec = Number(healthValidUntil);
           if (untilSec > 0) {
             staking.healthValidUntil = new Date(untilSec * 1000).toISOString();
@@ -203,14 +223,6 @@ async function readLiveMarketV2Rpc(): Promise<LiveDefiReadResult | null> {
           warnings.push('Live OmertaEthRewardsV2 health read failed; health lease status remains unreported.');
         }
       }
-      contracts.push({
-        key,
-        name: entry.artifact || key,
-        address,
-        runtimeVerified: null,
-        ownerVerified: null,
-        paused,
-      });
     }
     return {
       blockNumber,
@@ -307,10 +319,16 @@ export async function buildDefiSnapshot(
   if (!oracleRateWei) {
     try {
       const primary = await readPrimaryOracle(pool, { maxAgeMs: 48 * 3600 * 1000 });
-      if (!primary.stale && primary.omrPerEth && primary.omrPerEth > 0) {
-        oracleRateWei = (BigInt(Math.round(primary.omrPerEth * 1e6)) * 10n ** 12n).toString();
-        oracleSource = primary.source;
-        if (oracleHealthy === null) oracleHealthy = true;
+      if (!primary.stale && primary.omrPerEth != null && Number.isFinite(primary.omrPerEth) && primary.omrPerEth > 0) {
+        const fixed = primary.omrPerEth.toFixed(18);
+        const rateWei = /^\d+(?:\.\d+)?$/.test(fixed)
+          ? parseUnits(fixed, 18)
+          : BigInt(Math.round(primary.omrPerEth)) * 10n ** 18n;
+        if (rateWei > 0n) {
+          oracleRateWei = rateWei.toString();
+          oracleSource = primary.source;
+          if (oracleHealthy === null) oracleHealthy = true;
+        }
       }
     } catch { /* non-fatal */ }
   }

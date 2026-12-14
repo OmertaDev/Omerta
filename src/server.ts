@@ -870,7 +870,7 @@ export async function buildServer() {
     } else if (req.params.type === 'arena') {
       const ab = await arenaBoard(pool, { baseUrl }).catch(() => null);
       svg = Cards.card('arena', {
-        livingAgents: ab?.summary?.livingAgents ?? 0,
+        livingAgents: ab?.humansVsMachines?.machines?.living ?? ab?.economy?.agents ?? 0,
         topLeader: ab?.leaderboard?.[0]?.name || '',
         headline: ab?.activity?.[0]?.summary || '',
       }, ref);
@@ -1321,9 +1321,7 @@ export async function buildServer() {
     }).catch(() => {});
   };
   G.bus.on('agent:indicted', onAgentIndicted);
-  app.addHook('onClose', async () => {
-      G.bus.off('agent:indicted', onAgentIndicted);
-      elLoopDelay.disable();
+  app.addHook('preClose', async () => {
       for (const s of [...wsClients.values()]) {
         for (const sock of [...s]) { try { sock.close(1001, 'shutdown'); } catch { /* already gone */ } }
       }
@@ -1331,6 +1329,10 @@ export async function buildServer() {
         for (const closeFn of [...s]) { try { closeFn(); } catch { /* already gone */ } }
       }
       for (const closeFn of [...blotterSseStreams]) { try { closeFn(); } catch { /* already gone */ } }
+    });
+  app.addHook('onClose', async () => {
+      G.bus.off('agent:indicted', onAgentIndicted);
+      elLoopDelay.disable();
       await closeRateLimiter();
       await cluster.close();
       if (pool.isPglite) await pool.end();
@@ -1988,6 +1990,7 @@ export async function buildServer() {
           && Number(h.acct.login_day || 0) === today - 2
           && Number(h.acct.login_streak || 0) > 0;
         if (needFreezeCover) {
+          await client.query('SAVEPOINT daily_checkin_streak_sp');
           await client.query(
             'UPDATE account_persistent SET streak_freezes = COALESCE(streak_freezes, 0) + 1 WHERE account_id=$1',
             [ch.account_id],
@@ -1999,14 +2002,18 @@ export async function buildServer() {
           if (streakRes?.freezeUsed && !needFreezeCover) {
             await takeAccountDailyClaim(client, ch.account_id, today, 'streak_freeze', 'used');
           }
-        } catch (e: DomainValue) {
           if (needFreezeCover) {
-            await client.query(
-              'UPDATE account_persistent SET streak_freezes = GREATEST(0, COALESCE(streak_freezes, 0) - 1) WHERE account_id=$1',
-              [ch.account_id],
-            );
+            await client.query('RELEASE SAVEPOINT daily_checkin_streak_sp');
           }
-          if (!(e instanceof G.GameError) || (e.code !== 'claimed' && e.code !== 'agent')) throw e;
+        } catch (e: DomainValue) {
+          if (e instanceof G.GameError && (e.code === 'claimed' || e.code === 'agent')) {
+            if (needFreezeCover) {
+              await client.query('ROLLBACK TO SAVEPOINT daily_checkin_streak_sp');
+              await client.query('RELEASE SAVEPOINT daily_checkin_streak_sp');
+            }
+          } else {
+            throw e;
+          }
         }
       }
       try { checkinRes = await G.checkin(ch, client, h, { freezeCovered: Boolean(streakRes?.freezeUsed) }); }
@@ -3648,36 +3655,59 @@ export async function buildServer() {
         && verified.turnId === turnId
         && verified.accountId === ch.account_id
         && verified.characterId === ch.id
-        && verified.stateFp === characterStateFingerprint(ch)
+        && typeof verified.jti === 'string'
+        && verified.jti.length > 0
       ) {
-        const fastAction = Array.isArray(verified.actions)
-          ? verified.actions.find((candidate: DomainValue) => candidate.id === actionId)
-          : null;
-        if (fastAction) {
-          const costCash = Number(fastAction.cost?.cash || 0);
-          const costNerve = Number(fastAction.cost?.nerve || 0);
-          const costEnergy = Number(fastAction.cost?.energy || 0);
-          if (
-            Number(ch.cash || 0) >= costCash
-            && Number(ch.nerve || 0) >= costNerve
-            && Number(ch.energy || 0) >= costEnergy
-          ) {
-            return {
-              action: fastAction,
-              current: {
-                policy: verified.policy || null,
-                recommendedActionId: verified.recommendedActionId || null,
-                blockedActions: [],
-                blockerCodes: Array.isArray(verified.blockerCodes) ? verified.blockerCodes : [],
-                exploration: {
-                  next: verified.explorationMeta?.systemId ? { systemId: verified.explorationMeta.systemId } : null,
-                  progress: {
-                    visited: Number(verified.explorationMeta?.visited || 0),
-                    remaining: Number(verified.explorationMeta?.remaining || 0),
+        const jtiRowId = `turn_jti:${verified.jti}`;
+        const usedCheck = await client.query(
+          `SELECT
+             EXISTS(SELECT 1 FROM telemetry WHERE id = $1) AS jti_used,
+             (SELECT COUNT(*)::int FROM telemetry WHERE account_id = $2 AND event = 'agent_turn_action') AS act_count,
+             (SELECT id FROM telemetry WHERE account_id = $2 AND event = 'agent_turn_action' ORDER BY at DESC, id DESC LIMIT 1) AS last_id`,
+          [jtiRowId, ch.account_id],
+        );
+        const jtiUsed = Boolean(usedCheck.rows[0]?.jti_used);
+        const liveActCount = Number(usedCheck.rows[0]?.act_count || 0);
+        const liveLastId = usedCheck.rows[0]?.last_id ? String(usedCheck.rows[0].last_id) : null;
+        if (jtiUsed || liveActCount > Number(verified.actCount)) {
+          throw new AgentTurnConflict();
+        }
+        const directives = await Syndicate.capoDirectivesBoard(client, ch.account_id);
+        if (
+          liveActCount === Number(verified.actCount)
+          && liveLastId === (verified.lastActId ? String(verified.lastActId) : null)
+          && verified.stateFp === characterStateFingerprint(ch, h.acct, directives, h.owned)
+        ) {
+          const fastAction = Array.isArray(verified.actions)
+            ? verified.actions.find((candidate: DomainValue) => candidate.id === actionId)
+            : null;
+          if (fastAction) {
+            const costCash = Number(fastAction.cost?.cash || 0);
+            const costNerve = Number(fastAction.cost?.nerve || 0);
+            const costEnergy = Number(fastAction.cost?.energy || 0);
+            if (
+              Number(ch.cash || 0) >= costCash
+              && Number(ch.nerve || 0) >= costNerve
+              && Number(ch.energy || 0) >= costEnergy
+            ) {
+              return {
+                action: fastAction,
+                consumedJti: String(verified.jti),
+                current: {
+                  policy: verified.policy || null,
+                  recommendedActionId: verified.recommendedActionId || null,
+                  blockedActions: [],
+                  blockerCodes: Array.isArray(verified.blockerCodes) ? verified.blockerCodes : [],
+                  exploration: {
+                    next: verified.explorationMeta?.systemId ? { systemId: verified.explorationMeta.systemId } : null,
+                    progress: {
+                      visited: Number(verified.explorationMeta?.visited || 0),
+                      remaining: Number(verified.explorationMeta?.remaining || 0),
+                    },
                   },
                 },
-              },
-            };
+              };
+            }
           }
         }
       }
@@ -3687,7 +3717,7 @@ export async function buildServer() {
     const action = current.actions.find((candidate: DomainValue) => candidate.id === actionId);
     if (!action) throw new G.GameError('unknown_action',
       'That action was not issued by this turn. Refresh and choose a current executable action.');
-    return { action, current };
+    return { action, consumedJti: null as string | null, current };
   };
   const executeAgentAction = async (
     client: PoolClientLike,
@@ -3699,21 +3729,29 @@ export async function buildServer() {
     minigame?: DomainValue,
     turnToken?: DomainValue,
   ) => {
-    const { action, current } = await authorizeAgentAction(client, ch, h, turnId, actionId, turnToken);
+    const { action, consumedJti, current } = await authorizeAgentAction(client, ch, h, turnId, actionId, turnToken);
     const result = await performAgentAction(action, ch, client, h, lender, current.policy, minigame);
     const viralHook = Syndicate.buildViralHook(action, result, { ch, acct: h.acct, baseUrl });
     const blockerCodes = Array.isArray(current.blockerCodes)
       ? current.blockerCodes
       : [...new Set((current.blockedActions || []).flatMap((candidate: DomainValue) =>
         (candidate.blockedBy || []).map((blocker: DomainValue) => blocker.code)).filter(Boolean))].sort();
-    await G.track(client, ch.account_id, 'agent_turn_action', {
+    const trackProps = {
       actionKind: action.kind,
       recommended: current.recommendedActionId === action.id,
       explorationSystemId: current.exploration.next?.systemId || null,
       visited: current.exploration.progress.visited,
       remaining: current.exploration.progress.remaining,
       blockerCodes,
-    });
+    };
+    if (consumedJti) {
+      await client.query(
+        'INSERT INTO telemetry (id, account_id, event, props) VALUES ($1,$2,$3,$4)',
+        [`turn_jti:${consumedJti}`, ch.account_id, 'agent_turn_action', JSON.stringify(trackProps)],
+      );
+    } else {
+      await G.track(client, ch.account_id, 'agent_turn_action', trackProps);
+    }
     const autoExecuteHeistId = result?.ok && (action.kind === 'heist_commit' || (action.kind === 'heist_join' && action.body?.commit))
       ? String(action.path || '').replace(/^\/v1\/heists\//, '').replace(/\/(commit|join)$/, '')
       : null;
@@ -3742,7 +3780,7 @@ export async function buildServer() {
     const duelMatch = /^duel:challenge:([^:]+)$/.exec(actionId);
     const needsCrossAccountCheck = Boolean(rescueMatch || duelMatch || (loanMatch && loanMatch[1] !== 'house') || b2bFillMatch || retainerFillMatch);
     if (needsCrossAccountCheck) {
-      const preTurn = await readAgentTurn(req.user.sub);
+      const preTurn = await readAgentTurn(req.user.sub, { compact });
       if (preTurn.turnId !== turnId) {
         return reply.code(409).send({ error: 'stale_turn',
           message: 'That turn was invalidated. Use the replacement turn and choose again.', turn: preTurn });
@@ -3822,7 +3860,7 @@ export async function buildServer() {
     } catch (e: DomainValue) {
       if (!(e instanceof AgentTurnConflict)) throw e;
       let turn: DomainValue = null;
-      try { turn = await readAgentTurn(req.user.sub); }
+      try { turn = await readAgentTurn(req.user.sub, { compact }); }
       catch (readError: DomainValue) { console.error('agent stale-turn refresh (non-fatal)', readError?.code || readError); }
       return reply.code(409).send({ error: 'stale_turn',
         message: 'That turn was invalidated. Use the replacement turn and choose again.', turn });
@@ -3851,7 +3889,7 @@ export async function buildServer() {
       }
     }
     let turn: DomainValue = null;
-    try { turn = await readAgentTurn(req.user.sub); }
+    try { turn = await readAgentTurn(req.user.sub, { compact }); }
     catch (e: DomainValue) { console.error('agent post-action turn refresh (non-fatal)', e?.code || e); }
     return { actionId, result: actionResult, turn, refreshRequired: !turn, ...(viralHook ? { viralHook } : {}) };
   });

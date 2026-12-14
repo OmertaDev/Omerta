@@ -207,6 +207,7 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
         if (!claimed.rowCount) {
           const fresh = await loadPreparation(accountId, row.id);
           if (fresh.state === 'completed') return previewView(fresh, true);
+          if (fresh.state !== 'executing') fail('preparation_unavailable', 409);
           fail('in_progress', 409);
         }
       }
@@ -243,7 +244,12 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
       `UPDATE agent_gateway_preparations SET state='canceled' WHERE id=$1 AND account_id=$2 AND state='pending' RETURNING *`,
       [row.id, accountId],
     );
-    const updated = res.rows[0] || await loadPreparation(accountId, row.id);
+    if (!res.rows[0]) {
+      const fresh = await loadPreparation(accountId, row.id);
+      if (fresh.state === 'canceled') return previewView(fresh, true);
+      fail('preparation_unavailable', 409);
+    }
+    const updated = res.rows[0];
     const view = previewView(updated, true);
     if (typeof onPreparation === 'function') {
       Promise.resolve(onPreparation({ accountId, event: 'canceled', state: updated.state, preparation: previewView(updated, false) })).catch(() => {});

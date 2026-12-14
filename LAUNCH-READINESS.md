@@ -55,7 +55,7 @@ product.
 | Mobile layout, real Chromium, two viewports | `npm run mobile` | ✅ |
 | Client wiring — every button reaches a real route, sends fields the handler reads, and reads fields the board sends | `node test/client.js` | ✅ 7 checks |
 | Contracts | `cd omerta-contracts && forge test` | ✅ 531/531 across 27 suites (2026-08-27) |
-| Docs match the tree | `node test/docs.js` | ✅ |
+| Docs, routes, and public copy match the tree | `node test/routes.js && node test/current-copy.js && node test/site-basics.js` | ✅ |
 | Signed levers pinned + register complete | `node test/levers.js` | ✅ |
 
 **Ground rule #8 applies to all of it: a green `npm test` is not a green build.** The suite runs on
@@ -110,8 +110,7 @@ that screen.
 
 ## 1.4 Content and copy ⬜
 
-- [ ] `/wiki` and `docs/WIKI.md` agree with the tree ✅ *(drift detector + the `$OMR` figure guard in
-      `test/docs.js`)*
+- [ ] `/wiki`, `/openapi.json`, and public copy agree with the tree ✅ *(verified by `node test/routes.js`, `node test/current-copy.js`, and `node test/site-basics.js`)*
 - [ ] The five never-claim rules are on the wall for whoever writes public copy — including Discord
       replies, which is where an earnings claim actually happens.
 - [ ] The landing page, `/arena`, `/play` and `/agents` all resolve and describe the current build ✅
@@ -220,30 +219,28 @@ Under `docs/ADR-MARKET-V2-CANONICAL.md`, **Market V2** is the sole canonical lau
 - **G-1 the genesis window (1–3 days)** — bonding at the genesis price on a `GenesisOracle`, throttled
   per day by THE DAILY OFFERING (live). The 120h bond vest outlasts the longest window, so **nobody
   can dump the genesis at the bell, by construction.**
-- **G-2 the pool** — pair POL ETH with Safe genesis OMR at the genesis price, deploy the canonical v4
-  pool with `OmertaHook`, warm the TWAP one full period, then cut `OmertaBond.setOracle` over to the
-  real TWAP. Gate 4 must already be green before the pool is announced. **The cutover is one operation**
-  — a gap between them is a bond outage.
+- **G-2 the pool & canonical Market V2 deployment** — run `DeployMarketV2.s.sol` (and generate the pinned manifest via `tools/market-v2-deployment-plan.js`) with distinct `guardian`, `keeper`, and `governanceSafe` addresses: deploy `OmertaRestrictedOMRV2` (fixed 100M OMR supply, no post-genesis minting), `OmertaPoolManagerV2` (immutable `400 bps` trade fee), `OmertaHookV2` (ownerless, bounded `0–50 bps` sell surcharge), `OmertaSwapRouterV2` (self-routed canonical swaps with EIP-7702 sell-exit continuity), `OmertaMarketStateV2`, `OmertaStabilityControllerV2`, `OmertaInventoryBondV2`, `OmertaEthRewardsV2`, and `OmertaEthStakingV2`. Seed the canonical pool, verify runtime/owner bindings, call `OmertaRestrictedOMRV2.sealPolicy()`, warm `OmertaMarketStateV2` epoch TWAP observations, and verify live `/v1/defi` parity before public trading opens. Gate 4 must already be green before the pool is announced.
 - **G-3 the community drop** — snapshot-before-announce, published merkle roots, claims-never-pushes,
   90–180 day window, unclaimed reverts to the Safe.
 
 ### Deploy items that fail *silently* — the ones to double-check
 
-Three configuration steps produce a market that looks healthy and is not:
+Three configuration steps produce a deployment that looks healthy and is not:
 
-1. **Seed THE BANK's buffer before arming it.** At zero supply the required buffer is zero, so the
-   first borrow always passes and every one after it deadlocks. `test_an_unseeded_market_bricks_after_one_borrow`
-   pins it.
-2. **Set `alchemist.setMintCaps`.** Zero means *unlimited* here — these fail OPEN, unlike
-   `maxOmrPerEth` and the gear caps.
-3. **Set `dailyCapOMR` on `OmertaBond` and `VoucherClaim`.** Zero means unlimited; with no tranche,
-   `dailyCapOMR` is the entire blast radius of a leaked quote-signer.
-
-Plus: **arm the mint last** (`OMR.setMinter(bond)` only after both caps and the oracle hold real
-values), and **start the oracle keeper** — `update()` is permissionless and must be poked at least
-once per `maxOracleAge` or bonding halts. That failure direction is deliberate, but it makes the
-keeper a production dependency; the worker watches it and alerts on `keeper-late` while bonding still
-works, which is the lead time.
+1. **Enforce distinct `guardian`, `keeper`, and `governanceSafe` roles and seal `OmertaRestrictedOMRV2.sealPolicy()` last.**
+   Once `sealPolicy()` executes, the operator/recipient allowlist policy is permanent; confirm every
+   Market V2 operator (`OmertaPoolManagerV2`, `OmertaSwapRouterV2`, `OmertaEthStakingV2`,
+   `OmertaStabilityControllerV2`, `OmertaInventoryBondV2`, `OmertaGameCustodyV2`) and the full
+   100,000,000 OMR genesis allocation before sealing.
+2. **Verify `omerta-contracts/config/market-v2-params.json` and pinned manifest SHA-256 hashes.**
+   `OmertaPoolManagerV2` enforces an immutable `400 bps` fee (`127` dev / `51` RWA / `76` community /
+   `96` POL + `50` ETH staking) and `OmertaHookV2` caps surcharges at `50 bps`; verify runtime code
+   hashes in `MARKET_V2_MANIFEST_PATH` / `ETH_REWARDS_MANIFEST_PATH` before enabling keeper automation.
+3. **Verify `OmertaInventoryBondV2` inventory funding and `OmertaEthRewardsV2` health lease.**
+   `OmertaInventoryBondV2` distributes only pre-funded inventory (never mints), and `OmertaEthRewardsV2`
+   OMR → ETH conversion halts fail-closed when `healthValidUntil` expires (`ethrewardsworker` warns at
+   48h and alerts critically at 24h). Keep `OmertaMarketStateV2.refresh()` / keeper automation running
+   so TWAP snapshots and native ETH epoch finalizations never go stale.
 
 ---
 
@@ -251,9 +248,10 @@ works, which is the lead time.
 
 | Situation | Switch |
 |---|---|
-| Supply is being inflated | `OMR.setMinter(address(0))` — one transaction, minting off |
-| The sell tax needs to stop | `setSellTax(0,0,0)` — the fee stops, the pool keeps trading. **There is no pause, deliberately:** a hook that can revert `beforeSwap` can halt a public market |
-| THE BANK is issuing against a bad sleeve | `Denari.setMinter(0)` — halts issuance **without** touching redemption. The asymmetry is the point: stop issuing before you stop paying |
+| Inventory bond issuance needs to stop | `OmertaInventoryBondV2.setPaused(true)` — halts new bond purchases (`OmertaRestrictedOMRV2` has a fixed 100M supply and cannot mint) |
+| Automated POL / stability actions need to pause | `OmertaStabilityControllerV2.setPaused(true)` — halts automated tranche deployments/rebalances while keeping canonical swaps live (**`OmertaHookV2` has no owner and no swap pause, deliberately:** swaps and OMR → ETH exits remain open) |
+| ETH rewards conversion or new OMR staking needs to pause | `OmertaEthRewardsV2.pause()` and `OmertaEthStakingV2.setPaused(true)` — halts new conversions/stakes while preserving mature withdrawals and earned ETH claims |
+| Game custody or commitment vault deposits need to pause | `OmertaGameCustodyV2.pause()` / `OmertaCommitmentVaultV2.setPaused(true)` — halts new deposits while keeping withdrawal paths intact |
 | A player token is compromised | `POST /v1/mod/revoke` (lighter than a ban) or `POST /v1/auth/logout-all` |
 | The game itself | `INVITE_MODE=on` closes the doors without touching anyone already inside |
 

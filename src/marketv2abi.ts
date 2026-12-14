@@ -7,6 +7,11 @@ export const MARKET_V2_ETH_ABI_NAMES=Object.freeze([
   'OmertaEthRewardsV2','OmertaEthStakingV2','OmertaMarketStateV2','OmertaHookV2','OmertaPoolManagerV2',
 ]);
 export const MARKET_V2_ETH_ABI_DIGEST='0b9a1f406ba603171d8f431e1b0a78cc761e47e21dd3e4ce95a194794497bcdc';
+export const MARKET_V2_CORE_ABI_NAMES=Object.freeze([
+  'OmertaStabilityControllerV2','OmertaReserveFundingV2','OmertaTurfFeeBridgeV2',
+  'OmertaCommitmentVaultV2','OmertaInventoryBondV2','OmertaArbitrageV2',
+]);
+export const MARKET_V2_CORE_ABI_DIGEST='43bd3c16e8c542e022ab92204ec87299ef379b787f2ef013e688a5e588dd4c33';
 const canonical: (v: DomainValue) => DomainValue=(value: DomainValue)=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'
   ?Object.fromEntries(Object.keys(value).sort().map((key: DomainValue): DomainValue=>[key,canonical(value[key])])):value;
 export const ethAbiPackDigest=(value: DomainValue)=>createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
@@ -33,13 +38,13 @@ function checkAbi(abi: DomainValue){
     }
   }
 }
-function validate(pack: DomainValue){
-  requireThat(object(pack)&&pack.schemaVersion===1&&pack.kind==='native-eth-keeper-abis','invalid_bundled_abi_schema');
-  requireThat(object(pack.contracts)&&Object.keys(pack.contracts).length===MARKET_V2_ETH_ABI_NAMES.length
-    &&MARKET_V2_ETH_ABI_NAMES.every((name: DomainValue)=>Object.hasOwn(pack.contracts,name)),'invalid_bundled_abi_contracts');
+function validatePack(pack: DomainValue, expectedKind: string, expectedNames: readonly string[]){
+  requireThat(object(pack)&&pack.schemaVersion===1&&pack.kind===expectedKind,'invalid_bundled_abi_schema');
+  requireThat(object(pack.contracts)&&Object.keys(pack.contracts).length===expectedNames.length
+    &&expectedNames.every((name: string)=>Object.hasOwn(pack.contracts,name)),'invalid_bundled_abi_contracts');
   requireThat(object(pack.sources)&&Object.keys(pack.sources).length>0,'invalid_bundled_abi_sources');
   for(const[file,pin]of Object.entries(pack.sources as DomainRow))requireThat(sourceName(file)&&object(pin)&&hash.test(pin.sha256Lf),'invalid_bundled_abi_source_pin');
-  for(const name of MARKET_V2_ETH_ABI_NAMES){
+  for(const name of expectedNames){
     const c=pack.contracts[name];
     requireThat(object(c)&&sourceName(c.source)&&hash.test(c.artifactSha256)&&codeHash.test(c.creationBytecodeHash)
       &&codeHash.test(c.runtimeTemplateHash)&&object(c.compiler),'invalid_bundled_abi_contract_pin');
@@ -52,6 +57,7 @@ function validate(pack: DomainValue){
 }
 function freeze(value: DomainValue){if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;}
 let bundle: DomainValue;
+let coreBundle: unknown;
 export function loadBundledMarketV2Abi(name: DomainValue){
   if(!MARKET_V2_ETH_ABI_NAMES.includes(name))return undefined;
   if(!bundle){
@@ -59,7 +65,18 @@ export function loadBundledMarketV2Abi(name: DomainValue){
     try{parsed=JSON.parse(fs.readFileSync(new URL('./data/market-v2-eth-abis.json',import.meta.url),'utf8'));}
     catch{reject('bundled_abi_unavailable');}
     requireThat(ethAbiPackDigest(parsed)===MARKET_V2_ETH_ABI_DIGEST,'bundled_abi_integrity_mismatch');
-    validate(parsed);bundle=freeze(parsed);
+    validatePack(parsed,'native-eth-keeper-abis',MARKET_V2_ETH_ABI_NAMES);bundle=freeze(parsed);
   }
   return bundle.contracts[name].abi;
+}
+export function loadBundledMarketV2CoreAbi(name: unknown){
+  if(typeof name!=='string'||!MARKET_V2_CORE_ABI_NAMES.includes(name))return undefined;
+  if(!coreBundle){
+    let parsed: unknown;
+    try{parsed=JSON.parse(fs.readFileSync(new URL('./data/market-v2-core-abis.json',import.meta.url),'utf8'));}
+    catch{reject('bundled_abi_unavailable');}
+    requireThat(ethAbiPackDigest(parsed)===MARKET_V2_CORE_ABI_DIGEST,'bundled_abi_integrity_mismatch');
+    validatePack(parsed,'market-v2-core-keeper-abis',MARKET_V2_CORE_ABI_NAMES);coreBundle=freeze(parsed);
+  }
+  return (coreBundle as {contracts:Record<string,{abi:unknown}>}).contracts[name].abi;
 }

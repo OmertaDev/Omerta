@@ -744,6 +744,67 @@ async function closeLockServer(server, endpoint = null) {
   }
 }
 
+const DARWIN_RECOVER_STALE_MS = 15_000;
+
+async function acquireDarwinRecoveryGuard(recoverPath) {
+  const flags = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | (fsConstants.O_NOFOLLOW || 0);
+  try {
+    return await open(recoverPath, flags, 0o600);
+  } catch (error) {
+    if (error?.code !== 'EEXIST') throw error;
+    const stale = await lstat(recoverPath, { bigint: true }).catch(() => null);
+    if (!stale || !stale.isFile() || (Date.now() - Number(stale.mtimeMs)) <= DARWIN_RECOVER_STALE_MS) {
+      throw new Error('Agent Alpha session is locked by another live runner');
+    }
+    const recheck = await lstat(recoverPath, { bigint: true }).catch(() => null);
+    if (!recheck || !sameFileIdentity(stale, recheck)) {
+      throw new Error('Agent Alpha session is locked by another live runner');
+    }
+    await unlink(recoverPath).catch(() => {});
+    try {
+      return await open(recoverPath, flags, 0o600);
+    } catch (retryError) {
+      if (retryError?.code === 'EEXIST') {
+        throw new Error('Agent Alpha session is locked by another live runner');
+      }
+      throw retryError;
+    }
+  }
+}
+
+async function recoverStaleDarwinLock(server, endpoint) {
+  const recoverPath = `${endpoint}.recover`;
+  const guardHandle = await acquireDarwinRecoveryGuard(recoverPath);
+  try {
+    const before = await lstat(endpoint, { bigint: true }).catch(() => null);
+    if (before) {
+      if (!before.isSocket()) {
+        throw new Error('Agent Alpha session is locked by another live runner');
+      }
+      const live = await isUnixSocketLive(endpoint);
+      if (live) throw new Error('Agent Alpha session is locked by another live runner');
+      const after = await lstat(endpoint, { bigint: true }).catch(() => null);
+      if (after) {
+        if (!after.isSocket() || !sameFileIdentity(before, after)) {
+          throw new Error('Agent Alpha session is locked by another live runner');
+        }
+        await unlink(endpoint).catch(() => {});
+      }
+    }
+    try {
+      await listenForLock(server, endpoint);
+    } catch (retryError) {
+      if (retryError?.code === 'EADDRINUSE') {
+        throw new Error('Agent Alpha session is locked by another live runner');
+      }
+      throw retryError;
+    }
+  } finally {
+    await guardHandle.close().catch(() => {});
+    await unlink(recoverPath).catch(() => {});
+  }
+}
+
 async function acquireLock(sessionFile, path, stateStore) {
   await mkdir(dirname(sessionFile), { recursive: true });
   const endpoint = lockEndpoint(sessionFile);
@@ -753,17 +814,7 @@ async function acquireLock(sessionFile, path, stateStore) {
     await listenForLock(server, endpoint);
   } catch (error) {
     if (error?.code === 'EADDRINUSE' && process.platform === 'darwin') {
-      const live = await isUnixSocketLive(endpoint);
-      if (live) throw new Error('Agent Alpha session is locked by another live runner');
-      await unlink(endpoint).catch(() => {});
-      try {
-        await listenForLock(server, endpoint);
-      } catch (retryError) {
-        if (retryError?.code === 'EADDRINUSE') {
-          throw new Error('Agent Alpha session is locked by another live runner');
-        }
-        throw retryError;
-      }
+      await recoverStaleDarwinLock(server, endpoint);
     } else if (error?.code === 'EADDRINUSE') {
       throw new Error('Agent Alpha session is locked by another live runner');
     } else {
@@ -1088,15 +1139,14 @@ async function settlePending({ base, fetchImpl, reportStore, stateStore, session
     });
   } catch (error) {
     const staleTurn = error?.status === 409 && error?.code === 'stale_turn';
-    const staleMinigame = error?.status === 400
-      && ['stale_crime_minigame', 'crime_minigame_required'].includes(error?.code);
-    if (!staleTurn && !staleMinigame) throw error;
+    const terminalRejection = error?.status === 400;
+    if (!staleTurn && !terminalRejection) throw error;
     session = { ...session, pending: null };
     await writeIdentityState(stateStore, session);
     await appendReport(reportStore, {
       timestamp: new Date().toISOString(),
       status: 'stale',
-      errorCode: error.code,
+      errorCode: error.code || 'bad_request',
       actionId: pending.actionId,
       ...(actionKind ? { actionKind } : {}),
     });

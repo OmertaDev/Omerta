@@ -75,7 +75,6 @@
     "test:genesis-auction": "node test/genesisauction.js && node test/genesis-auction-http.js && node test/player-genesis-client.js && node test/genesis-auction-operations.js && node test/genesis-deploy-client.js",
     "test:genesis-auction:deployment": "node test/genesis-deploy-trust-checks.js && node test/genesis-auction-deployment-plan.js && node test/genesis-auction-preflight.js && node tools/build-genesis-deploy-trust.js --check",
     "test:goods-market:postgres": "node test/goods-market-postgres.js",
-    "test:resources:postgres": "node test/agent-business-transactions.js --postgres",
     "test:city": "node test/pwa.js && node test/citymap.js",
     "test:gateway": "node test/gateway-security.js && node test/gateway-consent.js && node test/gateway-projection-security.js && node test/gateway-events.js && node test/gateway-api.js",
     "test:gateway:postgres": "node test/gateway-postgres.js",

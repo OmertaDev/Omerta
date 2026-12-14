@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS accounts (
 );
 -- CREATE TABLE IF NOT EXISTS is a no-op on a live DB, so an inline column would never land on the
 -- existing accounts table (the 2026-08-06 boot-crash lesson).
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS created_ip_authority TEXT;
+
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS token_version INT NOT NULL DEFAULT 0;
 
 -- Agent Alpha's first request must be recoverable before any bearer exists. Only a domain-separated
@@ -125,6 +127,8 @@ CREATE TABLE IF NOT EXISTS account_persistent (
 -- CHECK-IN LINEAGE GATE: the account survives death, so the once-per-day claim and its streak
 -- must live here too. Character columns remain as a display/backward-compatibility mirror.
 -- Kept as ALTERs so the gate lands on existing databases where CREATE TABLE IF NOT EXISTS is a no-op.
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS referral_same_ip_hold BOOLEAN;
+
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS checkin_day INT NOT NULL DEFAULT 0;
 
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS checkin_streak INT NOT NULL DEFAULT 0;
@@ -255,6 +259,8 @@ CREATE TABLE IF NOT EXISTS characters (
   last_accrued_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS street_action_at TIMESTAMPTZ;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS crew_sale_credit_ms BIGINT NOT NULL DEFAULT 0;
 
 -- ── M2 street-side possessions (spec §3.2) ──
 CREATE TABLE IF NOT EXISTS cars (
@@ -797,6 +803,8 @@ CREATE TABLE IF NOT EXISTS social_claims (
   proof_contract TEXT,
   PRIMARY KEY (account_id, day, task_id)
 );
+ALTER TABLE social_claims ADD COLUMN IF NOT EXISTS legacy_proof_bridge BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE social_claims ADD COLUMN IF NOT EXISTS proof_contract TEXT;
 
 -- Receipt-aware housekeeping reads paid seven-day and pending 48-hour tails in bounded pages. Lead
 -- with state/time so each page stays proportional to its limit as the player population grows.
@@ -904,6 +912,7 @@ CREATE TABLE IF NOT EXISTS store_payments (
   granted BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE store_payments ADD COLUMN IF NOT EXISTS revenue_split JSONB;
 
 CREATE INDEX IF NOT EXISTS ix_store_payments_payer ON store_payments (payer_address) WHERE NOT granted;
 
@@ -1025,6 +1034,7 @@ CREATE TABLE IF NOT EXISTS businesses (
   acquired_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (character_id, kind)
 );
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS rake_index_cursor TEXT;
 
 CREATE INDEX IF NOT EXISTS ix_businesses_character ON businesses (character_id);
 -- rounds + bottles and floored by the decor tier; it ranks the nightlife. Dies with the proprietor's
@@ -1289,6 +1299,9 @@ CREATE TABLE IF NOT EXISTS den_volume (
   rake_checkpoint_volume NUMERIC,                  -- NULL until legacy claims are snapshotted before an ownership change
   rake_legacy_owners INT NOT NULL DEFAULT 0
 );
+ALTER TABLE den_volume ADD COLUMN IF NOT EXISTS rake_index TEXT NOT NULL DEFAULT '0';
+ALTER TABLE den_volume ADD COLUMN IF NOT EXISTS rake_checkpoint_volume NUMERIC;
+ALTER TABLE den_volume ADD COLUMN IF NOT EXISTS rake_legacy_owners INT NOT NULL DEFAULT 0;
 
 INSERT INTO den_volume (id, total) SELECT 1, 0 WHERE NOT EXISTS (SELECT 1 FROM den_volume);
 -- cuts and rakeback can never tip out money the pot has already claimed.
@@ -5080,6 +5093,8 @@ CREATE TABLE IF NOT EXISTS agent_webhooks (
   last_error TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE agent_webhooks ADD COLUMN IF NOT EXISTS failure_count INT NOT NULL DEFAULT 0;
+ALTER TABLE agent_webhooks ADD COLUMN IF NOT EXISTS last_error TEXT;
 CREATE INDEX IF NOT EXISTS ix_agent_webhooks_account ON agent_webhooks(account_id, active);
 
 CREATE TABLE IF NOT EXISTS agent_wakeup_events (
@@ -5148,6 +5163,16 @@ CREATE TABLE IF NOT EXISTS character_tactical_state (
   favor_bonus NUMERIC NOT NULL DEFAULT 0,
   favor_max_lvl INT
 );
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS crime_streak INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS rookie_bail_used BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS buzz_until TIMESTAMPTZ;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS buzz_kind TEXT;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS buzz_cd_mult NUMERIC NOT NULL DEFAULT 1;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS buzz_rep_mult NUMERIC NOT NULL DEFAULT 1;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS buzz_cash_mult NUMERIC NOT NULL DEFAULT 1;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS buzz_success_bonus NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS buzz_jobs_left INTEGER;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS buzz_nerve_mult NUMERIC NOT NULL DEFAULT 1;
 ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS push_luck_until TIMESTAMPTZ;
 ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS push_luck_crime TEXT;
 ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS push_luck_pot INTEGER NOT NULL DEFAULT 0;
@@ -5745,21 +5770,15 @@ CREATE TABLE IF NOT EXISTS turf_contest_momentum (
 );
 CREATE INDEX IF NOT EXISTS idx_turf_contest_momentum_dist ON turf_contest_momentum (district_id, points DESC);
 
--- Wave 35 (#42, #43, #49): Forward-only SQL migrations table, attributed mod audit, and high-frequency secondary indexes
+-- Wave 35 (#42, #43, #49): Forward-only SQL migrations table and attributed mod audit.
+-- Wave 35 secondary indexes are built lock-free via CREATE INDEX CONCURRENTLY in migrations/0001_wave35_indexes.sql
+-- (and sweep-100 secondary indexes in migrations/0002_sweep100_indexes.sql) so populated prod upgrades avoid SHARE locks.
 CREATE TABLE IF NOT EXISTS schema_migrations (
   id TEXT PRIMARY KEY,
   checksum TEXT NOT NULL,
   applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE mod_actions ADD COLUMN IF NOT EXISTS by_mod TEXT;
-CREATE INDEX IF NOT EXISTS idx_referrals_recruiter_account ON referrals (recruiter_account);
-CREATE INDEX IF NOT EXISTS idx_loans_status_parties ON loans (status, borrower_character, lender_character);
-CREATE INDEX IF NOT EXISTS idx_vouchers_account_kind_status ON vouchers (account_id, kind, status);
-CREATE INDEX IF NOT EXISTS idx_street_deeds_controller_account ON street_deeds (controller_account);
-CREATE INDEX IF NOT EXISTS idx_crew_heists_status_open_agents ON crew_heists (status, open_to_agents);
-CREATE INDEX IF NOT EXISTS idx_bounties_target_expires ON bounties (target_character, expires_at);
-CREATE INDEX IF NOT EXISTS idx_rng_audit_character_at ON rng_audit (character_id, at DESC);
-CREATE INDEX IF NOT EXISTS idx_activity_log_day ON activity_log (day);
 
 -- Wave 36: Primary on-chain TWAP oracle state (decouples Desk/Treasury/Bonds/PLEX from 48h vig_buyback lulls)
 CREATE TABLE IF NOT EXISTS market_oracle_state (

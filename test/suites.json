@@ -30,6 +30,9 @@
   "test": [
     "npm run test:questing",
     "npm run test:ux",
+    "node test/site-seo.js",
+    "node test/site-basics.js",
+    "node test/site-analytics-isolation.js",
     "npm run test:player-experience",
     "node test/player-intel.js",
     "node test/player-intel-projections.js",

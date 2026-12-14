@@ -10462,7 +10462,7 @@
       <div class="card" style="border-color:var(--neon)">
         <span class="t">🕵️ City 1.5 Intelligence Bridge</span>
         <div class="d">Turn completed district investigations, PvE drills and resident favors into core-game leverage: <b>−8 Heat</b> plus a <b>90-minute +18% Inside Tip</b> in your current district.</div>
-        <div class="row" style="margin-top:6px"><button type="button" class="act prime" id="fw-city-intel-go">Extract City Intel (−8 Heat + Inside Tip)</button></div>
+        <div class="row" style="margin-top:6px"><button type="button" class="act prime" id="fw-city-intel-go"${groundOff('Extracting city intel')}>Extract City Intel (−8 Heat + Inside Tip)</button></div>
       </div>
       <details class="card" id="fw-city-adventures-details" style="margin-top:8px">
         <summary style="cursor:pointer;font-weight:700">🎭 District Adventures, PvE Drills &amp; Resident Favors</summary>
@@ -12316,7 +12316,7 @@ async function renderStart() {
         <div style="margin-top:6px">${alertsList.map((a) => `
           <div class="row" style="padding:4px 0;border-bottom:1px solid #1a1a22;gap:8px">
             <span>${esc(a.icon || '•')} <b style="color:${a.severity === 'critical' ? 'var(--bad)' : a.severity === 'warn' ? 'var(--warn)' : 'var(--fg)'}">${esc(a.label)}</b></span>
-            <button type="button" class="act${a.severity === 'ready' ? ' prime' : ''}" data-alert-id="${esc(a.id)}" data-alert-tab="${esc(a.tab)}">${esc(a.cta)}</button>
+            <button type="button" class="act${a.severity === 'ready' ? ' prime' : ''}" data-alert-id="${esc(a.id)}" data-alert-tab="${esc(a.tab)}"${a.id === 'city_intel' ? groundOff('Extracting city intel') : ''}>${esc(a.cta)}</button>
           </div>`).join('')}</div>
       </div>` : '';
     const dayCard = (dy.items && dy.items.length) ? `
@@ -12940,7 +12940,7 @@ async function renderStart() {
       const aid = b.dataset.alertId;
       if (aid === 'fronts_sweep' && !toGround()) return act('POST', '/v1/business/sweep', {}).then(() => renderStart());
       if (aid === 'kitchen_ready' && !toGround()) return act('POST', '/v1/kitchen/collect', {}).then(() => renderStart());
-      if (aid === 'city_intel') return act('POST', '/v1/syndicate/city-intel', {}).then(() => renderStart());
+      if (aid === 'city_intel' && !toGround()) return act('POST', '/v1/syndicate/city-intel', {}).then(() => renderStart());
       if (aid === 'will_unsealed') return act('POST', '/v1/syndicate/will', { kind: 'trust' }).then(() => renderStart());
       setTab(b.dataset.alertTab || 'streets');
     });
@@ -13138,7 +13138,7 @@ async function renderStart() {
         <div class="msp-box">
           <div class="d" style="font-size:12px">Capo tier ${syn.capo?.tier ?? 0} (${syn.capo?.recruits ?? 0} qualified) · ${syn.associates?.activeAgents ?? 0} active AI associates · street-tax tribute waiting: <b style="color:var(--neon)">$${fmt(syn.tribute?.pendingCash || 0)}</b> ($${fmt(syn.tribute?.lifetimeCash || 0)} lifetime)</div>
           <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:6px">
-            <button class="act" id="syn-claim"${(syn.tribute?.pendingCash || 0) > 0 ? '' : ' disabled'}>claim tribute</button>
+            <button class="act" id="syn-claim"${toGround() ? groundOff('Claiming tribute') : ((syn.tribute?.pendingCash || 0) > 0 ? '' : ' disabled')}>claim tribute</button>
             <button class="act" id="syn-badge-copy" type="button">copy README badge</button>
           </div>
           <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
@@ -13569,7 +13569,7 @@ async function renderStart() {
         <button class="act" type="button" data-dailygo="kitchen">🧪 Run Kitchen</button>
         <button class="act" type="button" data-dailygo="market">📦 Trade Market</button>
         <button class="act" type="button" data-dailygo="fieldwork">🗺️ Fieldwork &amp; Drills</button>
-        <button class="act" type="button" id="st-pivot-intel">🕵️ Extract City Intel (−8 Heat)</button>
+        <button class="act" type="button" id="st-pivot-intel"${groundOff('Extracting city intel')}>🕵️ Extract City Intel (−8 Heat)</button>
       </div></div>` : '';
     const stShareHandle = (rules?.share?.xHandle || 'OmertaOnRH').replace(/^@/, '');
     const stShareBase = me?.name ? shareUrl(me.name) : (rules?.share?.gameUrl || location.origin);

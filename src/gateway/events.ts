@@ -1,5 +1,6 @@
 import type { DomainRow, DomainValue } from '../types.ts';
 import crypto from 'node:crypto';
+import { isValidIsoDateTime } from './security.ts';
 
 const TOPICS: DomainValue = Object.freeze({
   'crew.request.created': { scope: 'omerta.social.read', source: 'notifications', types: ['crew_request'], coverage: 'Requests to join the current crew, visible to its current leader.' },
@@ -37,7 +38,7 @@ function decodeCursor(after: DomainValue, identity: DomainValue) {
   for (const source of SOURCES) {
     const position = value.positions[source];
     if (!isObj(position) || typeof position.at !== 'string' || position.at.length > 40
-        || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(position.at) || !Number.isFinite(Date.parse(position.at))
+        || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(position.at) || !isValidIsoDateTime(position.at)
         || typeof position.id !== 'string' || (position.id !== '' && !textId(position.id))) fail('invalid_event_cursor');
   }
   return Object.fromEntries(SOURCES.map((key: DomainValue) => [key, value.positions[key]]));

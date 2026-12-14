@@ -36,14 +36,18 @@ export const stockTokenCatalogReady = () =>
   _registryReader !== readStockTokenRegistryOnchain
   || !!(process.env.CHAIN_RPC_URL && process.env.STOCK_TOKEN_REGISTRY_ADDRESS);
 
-const normalizeAsset = (a: DomainValue) => ({
-  assetKey: String(a.assetKey),
-  robinhoodAssetIdHash: String(a.robinhoodAssetIdHash),
-  ticker: String(a.ticker || '').trim().toUpperCase(),
-  name: String(a.name || '').trim(),
-  tokenAddress: String(a.tokenAddress || a.token || ''),
-  active: !!a.active,
-});
+const normalizeAsset = (a: DomainValue) => {
+  const rawToken = String(a.tokenAddress || a.token || '').trim();
+  const tokenAddress = /^0x[0-9a-f]{40}$/i.test(rawToken) ? getAddress(rawToken.toLowerCase()) : rawToken;
+  return {
+    assetKey: String(a.assetKey),
+    robinhoodAssetIdHash: String(a.robinhoodAssetIdHash),
+    ticker: String(a.ticker || '').trim().toUpperCase(),
+    name: String(a.name || '').trim(),
+    tokenAddress,
+    active: !!a.active,
+  };
+};
 
 export function parseRobinhoodStockTokenAssets(payload: DomainValue, { chainId = ROBINHOOD_CHAIN_ID }: DomainValue = {}) {
   if (!payload || !Array.isArray(payload.assets)) throw new Error('invalid Robinhood Stock Token asset payload');
@@ -313,16 +317,12 @@ export async function syncApprovedStockTokenCatalog(pool: DbPool) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query('UPDATE stock_token_catalog SET active=false');
+    await client.query('DELETE FROM stock_token_catalog');
     for (const a of observed) {
-      const upd = await client.query(
-        `UPDATE stock_token_catalog SET robinhood_asset_id_hash=$2, ticker=$3, name=$4,
-           token_address=$5, active=$6, registry_index=$7, synced_at=now() WHERE asset_key=$1`,
-        [a.assetKey, a.robinhoodAssetIdHash, a.ticker, a.name, a.tokenAddress, a.active, a.registryIndex]);
-      if (!upd.rowCount) await client.query(
+      await client.query(
         `INSERT INTO stock_token_catalog
-           (asset_key, robinhood_asset_id_hash, ticker, name, token_address, active, registry_index)
-         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+           (asset_key, robinhood_asset_id_hash, ticker, name, token_address, active, registry_index, synced_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,now())`,
         [a.assetKey, a.robinhoodAssetIdHash, a.ticker, a.name, a.tokenAddress, a.active, a.registryIndex]);
     }
     const state = await client.query(

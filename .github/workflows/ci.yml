@@ -124,6 +124,9 @@ jobs:
       - name: install chromium for the client harness
         run: npx playwright-core install --with-deps chromium
 
+      - name: export Playwright Chromium path for browser suites
+        run: echo "CHROMIUM_PATH=$(node -e "import('playwright-core').then(p => console.log(p.chromium.executablePath()))")" >> "$GITHUB_ENV"
+
       - name: Invite gate and Crew invitation controls in the browser
         run: npm run test:invites:browser
 
@@ -139,8 +142,16 @@ jobs:
       - name: Consigliere gateway recovery in the browser
         run: npm run test:gateway:browser
 
-      - name: Site entry and shell non-blocking controls
-        run: npm run test:site:browser
+      - name: Site entry, shell non-blocking controls, and opt-in browser analytics
+        run: |
+          npm run test:site:browser
+          node test/site-analytics.js
+
+      - name: Task puzzles and signal-lock browser flows
+        run: node test/task-puzzles-browser.js
+
+      - name: Native ETH staking browser intent and EIP-1193 guards
+        run: npm run test:eth-staking:browser
 
       - name: mobile (every screen at phone size — overflow, the fold, nav targets, page errors)
         env:

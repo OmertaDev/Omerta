@@ -75,7 +75,9 @@ export async function readPrimaryOracle(
       const rate = Number(row.omr_per_eth);
       const t24 = row.twap_24h != null && Number(row.twap_24h) > 0 ? Number(row.twap_24h) : null;
       const t7 = row.twap_7d != null && Number(row.twap_7d) > 0 ? Number(row.twap_7d) : null;
-      const obsDate = row.observed_at ? new Date(String(row.observed_at)) : null;
+      const obsDate = row.observed_at instanceof Date
+        ? row.observed_at
+        : (row.observed_at ? new Date(String(row.observed_at)) : null);
       const ageMs = obsDate && Number.isFinite(obsDate.getTime()) ? now - obsDate.getTime() : NaN;
       const source = String(row.source || 'twap');
       if (Number.isFinite(rate) && rate > 0 && Number.isFinite(ageMs)) {
@@ -120,17 +122,25 @@ export async function readPrimaryOracle(
       stale: true, fallback: true, reason: 'no_price', observedAt: null,
     };
   }
-  const obsDate = last.created_at ? new Date(String(last.created_at)) : null;
-  const ageMs = obsDate && Number.isFinite(obsDate.getTime()) ? now - obsDate.getTime() : 0;
+  const obsDate = last.created_at instanceof Date
+    ? last.created_at
+    : (last.created_at ? new Date(String(last.created_at)) : null);
+  const ageMs = obsDate && Number.isFinite(obsDate.getTime()) ? now - obsDate.getTime() : NaN;
+  if (!Number.isFinite(ageMs)) {
+    return twapStale || {
+      omrPerEth, twap24h: null, twap7d: null, source: 'vig_buyback',
+      stale: true, fallback: true, reason: 'stale_price', observedAt: null,
+    };
+  }
   if (ageMs < 0) {
-    return {
+    return twapStale || {
       omrPerEth, twap24h: null, twap7d: null, source: 'vig_buyback',
       stale: true, fallback: true, reason: 'future_price', ageMs,
       observedAt: obsDate ? obsDate.toISOString() : null,
     };
   }
   if (maxAgeMs != null && ageMs > maxAgeMs) {
-    return {
+    return twapStale || {
       omrPerEth, twap24h: null, twap7d: null, source: 'vig_buyback',
       stale: true, fallback: true, reason: 'stale_price', ageMs,
       observedAt: obsDate ? obsDate.toISOString() : null,

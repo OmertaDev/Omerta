@@ -21,15 +21,22 @@ function collectSolFiles(dir, acc = []) {
 const files = collectSolFiles(srcDir);
 const rows = [];
 const failures = [];
+const missing = [];
 
 for (const fileName of files) {
   const contractName = fileName.replace(/\.sol$/, '');
   const artifactPath = path.join(outDir, fileName, `${contractName}.json`);
-  if (!fs.existsSync(artifactPath)) continue;
+  if (!fs.existsSync(artifactPath)) {
+    missing.push({ contract: contractName, reason: 'missing_artifact' });
+    continue;
+  }
   const artifact = JSON.parse(fs.readFileSync(artifactPath, 'utf8'));
   const deployedHex = String(artifact?.deployedBytecode?.object || '');
   const cleaned = deployedHex.startsWith('0x') ? deployedHex.slice(2) : deployedHex;
-  if (!cleaned) continue;
+  if (!cleaned) {
+    missing.push({ contract: contractName, reason: 'empty_deployed_bytecode' });
+    continue;
+  }
   const bytes = cleaned.length / 2;
   rows.push({ contract: contractName, bytes, margin: 24576 - bytes, safeMargin: limit - bytes });
   if (bytes > limit) failures.push({ contract: contractName, bytes, limit });
@@ -44,6 +51,11 @@ rows.sort((a, b) => b.bytes - a.bytes);
 for (const r of rows) {
   const status = r.bytes > limit ? 'FAIL' : 'OK';
   console.log(`[contract-sizes] ${status.padEnd(4)} ${r.contract.padEnd(32)} ${String(r.bytes).padStart(6)} B (EIP-170 margin: ${r.margin} B, gate <= ${limit} B)`);
+}
+
+if (missing.length) {
+  console.error(`[contract-sizes] FAILED: ${missing.length} Market V2 contract(s) missing compiled deployed bytecode:`, missing);
+  process.exit(1);
 }
 
 if (failures.length) {

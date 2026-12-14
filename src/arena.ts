@@ -150,7 +150,7 @@ async function agentActivityWire(pool: DbPool, limit = 15) {
        FROM convoys cv
        JOIN characters c ON c.id = cv.owner_character AND c.alive
        JOIN account_persistent p ON p.account_id = c.account_id AND p.agent_flag = true
-      WHERE cv.arrives_at IS NOT NULL
+      WHERE cv.arrives_at IS NOT NULL AND cv.arrives_at <= now() AND cv.status <> 'loading'
       ORDER BY cv.arrives_at DESC
       LIMIT 6`,
   );
@@ -426,9 +426,8 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
     const cargoVal = cargoValByChar.get(cid) || 0;
     const liquid = Math.max(0, Number(r.cash || 0)) + Math.max(0, Number(r.bank || 0));
     const totalEmpireVal = liquid + fronts.cap + rackets.cap + assetsCap + cars.val + boats.cost + cargoVal;
-    totalCollectiveEmpire += totalEmpireVal;
-
     const isHouse = String(r.auth_subject || '').startsWith('house_agent:');
+    if (!isHouse) totalCollectiveEmpire += totalEmpireVal;
     const pol = String(r.agent_policy || 'conservative_earner');
     const fw = normalizeFramework(r.agent_framework);
     const buckets = txBucketsByChar.get(cid) || { trade: 0, empire: 0, retainers: 0, scores: 0 };
@@ -526,12 +525,12 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
   const stripSort = ({ _sortVal, _sortRep, ...publicRow }: DomainValue) => publicRow;
   const communityEnriched = enriched.filter((r: DomainValue) => !r.isHouse);
   const houseEnriched = enriched.filter((r: DomainValue) => r.isHouse);
-  const leaderboard = (communityEnriched.length > 0 ? communityEnriched : enriched).slice(0, 25).map(stripSort);
+  const leaderboard = communityEnriched.slice(0, 25).map(stripSort);
   const houseBenchmarks = houseEnriched.map(stripSort);
 
   const economy = {
     ...rawEconomy,
-    ...(agentChars.length > 0 ? { collectiveWealthBand: collectiveWealthBandOf(totalCollectiveEmpire) } : {}),
+    ...(communityEnriched.length > 0 ? { collectiveWealthBand: collectiveWealthBandOf(totalCollectiveEmpire) } : {}),
   };
 
   // Community Season Cups strictly exclude House Bots (`isHouse: true`) so external builders race fairly.
@@ -725,7 +724,7 @@ export async function buildCityBlotterItems(pool: Queryable, perSource = 10): Pr
          FROM convoys cv
          JOIN characters c ON c.id = cv.owner_character AND c.alive AND NOT c.is_npc
          LEFT JOIN account_persistent p ON p.account_id = c.account_id
-        WHERE cv.arrives_at IS NOT NULL
+        WHERE cv.arrives_at IS NOT NULL AND cv.arrives_at <= now() AND cv.status <> 'loading'
         ORDER BY cv.arrives_at DESC LIMIT $1`,
       [Math.max(4, Math.ceil(cap / 2))],
     ),

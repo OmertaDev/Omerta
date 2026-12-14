@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createPublicClient, createWalletClient, defineChain, encodeAbiParameters, encodePacked, encodeFunctionData, getAddress, http, isAddress, keccak256, toHex, zeroAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { keeperTransactionStatus, reconcileKeeperTransactions, runKeeperTransaction } from './keepertransactions.ts';
-import { loadBundledMarketV2Abi } from './marketv2abi.ts';
+import { loadBundledMarketV2Abi, loadBundledMarketV2CoreAbi } from './marketv2abi.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const fail = (code: DomainValue) => Object.assign(new Error(code), { keeperCode: code });
@@ -116,7 +116,9 @@ export function validateMarketV2Manifest(input: DomainValue) {
 
 export function marketV2Abi(name: DomainValue) {
   if (!Object.values(kinds).some(([a]: DomainValue) => a === name)) throw fail('invalid_artifact');
-  return loadBundledMarketV2Abi(name) ?? JSON.parse(fs.readFileSync(path.join(root, 'omerta-contracts', 'out', `${name}.sol`, `${name}.json`), 'utf8')).abi;
+  return loadBundledMarketV2Abi(name)
+    ?? loadBundledMarketV2CoreAbi(name)
+    ?? JSON.parse(fs.readFileSync(path.join(root, 'omerta-contracts', 'out', `${name}.sol`, `${name}.json`), 'utf8')).abi;
 }
 
 export function makeMarketV2Clients(manifest: DomainValue, { rpcUrl, signing = false, privateKey }: DomainValue = {}) {
@@ -405,13 +407,14 @@ export async function planMarketV2(input: DomainValue, clients: DomainValue, { c
   }));
   const actions: DomainValue[] = []; const blocked: DomainValue[] = [];
   for (const j of m.jobs) {
-    const target = m.contracts[j.target]; const abi = marketV2Abi(target.artifact);
+    const target = m.contracts[j.target];
     const jobKey = `marketv2:${j.id}:${block.timestamp / BigInt(j.intervalSeconds)}`;
     if (completedJobKeys.includes(jobKey)) { blocked.push({ jobId: j.id, reason: 'interval_already_attempted' }); continue; }
     if (j.kind.startsWith('eth_') && (!m.ethAutomation?.enabled || (m.chainId !== 31337 && !m.ethAutomation?.productionEnabled))) {
       blocked.push({jobId:j.id,reason:'eth_automation_disabled'});continue;
     }
     try {
+      const abi = marketV2Abi(target.artifact);
       const args = await jobArgs(j, target, block, pub, abi, m);
       if (args === null) { blocked.push({ jobId: j.id, reason: 'not_ready' }); continue; }
       const functionName = kinds[j.kind][1];
@@ -449,16 +452,34 @@ export function prioritizeEthUpkeepActions(actions: DomainValue, history: Domain
   return actions.map((a: DomainValue) => Object.hasOwn(priority, a.metadata?.kind) ? eth[index++] : a);
 }
 
-export async function runMarketV2(pool: DbPool, input: DomainValue, clients: DomainValue, { dryRun = true }: DomainValue = {}) {
+export function approvedManifestTargets(input: unknown): Record<string, string> {
+  const m = validateMarketV2Manifest(input);
+  const onlyEthJobs = m.jobs.length > 0 && m.jobs.every((j: { kind: string }) => j.kind.startsWith('eth_'));
+  const ethEnabled = Boolean(m.ethAutomation?.enabled && (m.chainId === 31337 || m.ethAutomation?.productionEnabled));
+  return Object.fromEntries(
+    Object.entries(m.contracts as Record<string, { address: string; runtimeHash: string; artifact: string }>)
+      .filter(([name, c]) => onlyEthJobs
+        ? ethEnabled && m.jobs.some((j: { target: string }) => j.target === name)
+        : !['OmertaEthRewardsV2', 'OmertaEthStakingV2'].includes(c.artifact) || ethEnabled)
+      .map(([, c]) => [c.address, c.runtimeHash]),
+  );
+}
+
+export async function runMarketV2(pool: DbPool, input: DomainValue, clients: DomainValue, { dryRun = true, extraAllowedTargets }: DomainValue = {}) {
   const m = validateMarketV2Manifest(input);
   if (!dryRun && !process.env.DATABASE_URL) throw fail('postgres_required');
   if (!dryRun) {
-    const onlyEthJobs = m.jobs.length > 0 && m.jobs.every((j: DomainValue) => j.kind.startsWith('eth_'));
-    const ethEnabled = m.ethAutomation?.enabled && (m.chainId === 31337 || m.ethAutomation?.productionEnabled);
-    const pending = await reconcileKeeperTransactions(pool, { chainId: m.chainId, wallet: m.keeper, clients,
-      allowedTargets: Object.fromEntries(Object.entries(m.contracts).filter(([name, c]: DomainValue) => onlyEthJobs
-        ? ethEnabled && m.jobs.some((j: DomainValue) => j.target === name)
-        : !['OmertaEthRewardsV2', 'OmertaEthStakingV2'].includes(c.artifact) || ethEnabled).map(([, c]: DomainValue) => [c.address, c.runtimeHash])) });
+    const allowedTargets = approvedManifestTargets(m);
+    if (extraAllowedTargets && typeof extraAllowedTargets === 'object') {
+      for (const [targetAddr, runtimeHash] of Object.entries(extraAllowedTargets as Record<string, unknown>)) {
+        const normAddr = String(targetAddr || '').toLowerCase();
+        const normHash = String(runtimeHash || '').toLowerCase();
+        if (!/^0x[0-9a-f]{40}$/.test(normAddr) || !/^0x[0-9a-f]{64}$/.test(normHash)) continue;
+        if (Object.hasOwn(allowedTargets, normAddr) && allowedTargets[normAddr] !== normHash) continue;
+        allowedTargets[normAddr] = normHash;
+      }
+    }
+    const pending = await reconcileKeeperTransactions(pool, { chainId: m.chainId, wallet: m.keeper, clients, allowedTargets });
     if (pending.state !== 'idle') return pending;
   }
   const initial = await planMarketV2(m, clients);

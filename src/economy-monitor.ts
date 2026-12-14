@@ -1,7 +1,7 @@
 import type { CharacterRecord, DbPool, DomainRow, DomainValue } from './types.ts';
 import crypto from 'node:crypto';
 import {
-  CONSTANTS, CITY_EVENTS, CORNER, M4, assetIncome, dailyJobsOf, drugOf,
+  CONSTANTS, CITY_EVENTS, CORNER, DAILY_POOL, M4, assetIncome, dailyJobsOf, drugOf,
   levelOf, pathFx, racketIncomeLeveled, rankIdxOf,
 } from './rules.ts';
 
@@ -139,7 +139,7 @@ export async function runEconomyMonitor(pool: DbPool, options: DomainValue = {})
   const rows = await readRows(`SELECT ${COLUMNS} FROM transactions t LEFT JOIN characters c ON c.id=t.character_id
     WHERE t.at >= $1 AND t.at <= $2 ORDER BY t.at DESC,t.id DESC LIMIT $3`, [since, now, rowLimit + 1], 'recent_ledger');
   const dailySources = [['cash', 'checkin'], ['cash', 'corner:job'], ['omr', 'daily:all'],
-    ...[...new Set([utcDay(now) - 1, utcDay(now)].flatMap((day: DomainValue) => dailyJobsOf(day).map((job: DomainValue) => job.id)))].map((id: DomainValue) => ['cash', 'daily:' + id])];
+    ...[...new Set(DAILY_POOL.map((job) => job.id))].map((id) => ['cash', 'daily:' + id])];
   const dailyRows: DomainValue[] = [];
   for (const [currency, reason] of dailySources) {
     const available = rowLimit - dailyRows.length;
