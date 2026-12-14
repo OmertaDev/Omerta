@@ -398,10 +398,11 @@ export async function claimBookChapter(
   await h.track(client, ch.account_id, 'book_chapter_claim', { chapterId: chDef.id, cash: reward.cash, respect: reward.respect });
   return {
     ok: true,
+    bookChapterClaim: true,
     chapterId: chDef.id,
     chapterName: chDef.name,
     reward,
     hotLootDrop,
-    title: reward.title,
+    earnedTitle: reward.title,
   };
 }

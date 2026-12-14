@@ -4143,6 +4143,8 @@
     if (body && body.ok && body.bout && body.card)
       return `\u{1F94A} ${body.titleBout ? 'TITLE FIGHT' : 'the card is booked'} — ${txt(body.card)}. `
         + `Betting closes in ${minsTxt(body.closesSeconds)}; both fighters are booked until it settles.`;
+    if (body && body.ok && body.bookChapterClaim)
+      return `\u{1F4D6} ${txt(body.chapterName || body.chapterId)} chest claimed — $${fmt(body.reward?.cash || 0)} · +${fmt(body.reward?.respect || 0)} rep${body.earnedTitle ? ` · "${txt(body.earnedTitle)}"` : ''}`;
     if (body && body.ok && 'title' in body && body.tier === undefined)
       return body.title ? `they call you ${txt(body.title)} now${body.omr ? ` \u00B7 ${fmt(body.omr)} $OMR` : ''}` : 'title dropped — just your name from here, and that costs nothing';
     if (body && body.ok && body.lab && body.cap !== undefined) return `\u{1F9EA} the lab is ${art(body.name || body.lab, 'a')} now — ${body.cap} units a batch${body.cost ? ` · $${fmt(body.cost)}` : ''}${body.omr ? ` + ${fmt(body.omr)} $OMR` : ''}`;
