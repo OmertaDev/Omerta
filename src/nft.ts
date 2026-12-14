@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from
 // THE RARITY NFTs — economy v3 step 7 (design §7, §9.7).
 import { GameError } from './game.ts';
 import { spendOmr } from './vanity.ts';
-import { RARITY, CARS, PORT, carOf, boatOf, rarityOf, rarityIdx, rarityUtilityBps, nftTokenId } from './rules.ts';
+import { RARITY, CARS, PORT, carOf, boatOf, rarityOf, rarityIdx, rarityUtilityBps, nftTokenId, jailed } from './rules.ts';
 
 const KINDS: DomainValue = {
   car: {
@@ -18,7 +18,8 @@ const KINDS: DomainValue = {
     label: (row: DomainValue) => boatOf(row.kind)?.name || row.kind,
     catalog: (row: DomainValue) => row.kind,
     esc: (row: DomainValue) => (row.listed ? "She's on the block — cancel the listing first."
-      : row.run_until ? "She's out on a run or awaiting collection — clear the deck first." : null),
+      : row.run_until ? "She's out on a run or awaiting collection — clear the deck first."
+        : row.rendezvous ? 'Cancel the open rendezvous handoff offer on that boat first.' : null),
     clear: 'rendezvous=false',
   },
 };
@@ -32,11 +33,14 @@ async function itemsOf(client: PoolClientLike, ch: CharacterRecord, kind: Domain
   return (await client.query(`SELECT * FROM ${k.table} WHERE character_id=$1 ORDER BY created_at`, [ch.id])).rows;
 }
 
-const describe = (kind: DomainValue, row: DomainValue) => {
+const describe = (kind: DomainValue, row: DomainValue, heirloomCarId: DomainValue = null) => {
   const k = KINDS[kind];
   const rarity = String(row.rarity || 'common');
   const utilityBps = rarityUtilityBps(rarity);
   const next = RARITY.TIERS[rarityIdx(rarity) + 1] || null;
+  const heirloomBlocked = kind === 'car' && heirloomCarId && String(heirloomCarId) === String(row.id)
+    ? 'That car is sealed in your Dynasty Vault as an heirloom — unmark it before extracting.'
+    : null;
   return {
     id: row.id, kind, name: k.label(row), rarity, rarityName: rarityOf(rarity).name,
     onChain: !!row.minted_onchain,
@@ -45,13 +49,15 @@ const describe = (kind: DomainValue, row: DomainValue) => {
       active: !row.minted_onchain },
     tokenId: nftTokenId(kind, k.catalog(row), rarity),
     upgrade: next ? { to: next.id, toName: next.name, omr: RARITY.UPGRADE_OMR[rarityIdx(next.id)] } : null,
-    blocked: k.esc(row) || null,
+    blocked: k.esc(row) || heirloomBlocked || null,
   };
 };
 
 export async function nftBoard(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   const out: DomainValue[] = [];
-  for (const kind of Object.keys(KINDS)) for (const row of await itemsOf(client, ch, kind)) out.push(describe(kind, row));
+  const hlRow = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
+  const heirloomCarId = hlRow?.heirloom_car_id || null;
+  for (const kind of Object.keys(KINDS)) for (const row of await itemsOf(client, ch, kind)) out.push(describe(kind, row, heirloomCarId));
   return {
     tiers: RARITY.TIERS.map((t: DomainValue) => ({ id: t.id, name: t.name,
       utilityBps: rarityUtilityBps(t.id), utilityPct: rarityUtilityBps(t.id) / 100 })),
@@ -65,6 +71,7 @@ export async function nftBoard(ch: CharacterRecord, client: PoolClientLike, h: A
 }
 
 export async function upgradeRarity(ch: CharacterRecord, kind: DomainValue, itemId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No refitting from lockup.');
   const k = nftKind(kind);
   if (!k) throw new GameError('bad_kind', 'Nothing of that sort to upgrade.');
   const row = (await client.query(

@@ -316,7 +316,7 @@ async function collectLedgerChecks(pool: DomainValue) {
   const npcCarGrants = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='npc:car' AND outcome='grant'");
   const npcCarRetires = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='npc:car' AND outcome='retire'");
   const salvageCarSinks = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='worldgraph:salvage' AND outcome='salvage'");
-  const reimportedCars = await one(pool, "SELECT COUNT(*) s FROM nft_reimports WHERE kind='car' AND status='applied'");
+  const reimportedCars = await one(pool, "SELECT COALESCE(SUM(amount),0) s FROM nft_reimports WHERE kind='car' AND status='applied'");
   push('car conservation', carsHeld, boosts + npcCarGrants + reimportedCars - melts - fences - deathCars - npcCarRetires - salvageCarSinks, 0, { salvageCarSinks, reimportedCars });
 
   for (const cur of ['cb', 'ammo']) {

@@ -8,6 +8,10 @@ import { fundFamilyYield } from './exchange.ts';
 
 const round6 = (n: DomainValue) => Math.round(n * 1e6) / 1e6;
 const num = (v: DomainValue) => Number(v || 0);
+const canonicalCurrency = (raw: DomainValue) => {
+  const trimmed = String(raw || 'eth').trim() || 'eth';
+  return trimmed.toLowerCase() === 'eth' ? 'eth' : trimmed.toUpperCase();
+};
 
 // ── the inflow ledger ────────────────────────────────────────────────────────────────────────────
 export async function recordCommunityRevenue(client: PoolClientLike, { source, ref, currency = 'eth', gross, amount }: DomainValue) {
@@ -19,7 +23,7 @@ export async function recordCommunityRevenue(client: PoolClientLike, { source, r
     return { recorded: false, duplicate: true };
   await client.query(
     'INSERT INTO community_revenue (source, ref, currency, gross, amount) VALUES ($1,$2,$3,$4,$5)',
-    [source, key, String(currency || 'eth'), grossVal, amt]);
+    [source, key, canonicalCurrency(currency), grossVal, amt]);
   return { recorded: true, amount: amt };
 }
 
@@ -32,7 +36,7 @@ export async function runFamilyBuyback(pool: DbPool, { currency = 'eth', priceOm
     maxSpendCap = Number(maxSpend);
     if (!(Number.isFinite(maxSpendCap) && maxSpendCap > 0)) throw new GameError('max_spend', 'maxSpend must be a positive finite number.');
   }
-  let ccy = String(currency || 'eth').trim();
+  const ccy = canonicalCurrency(currency);
   const txRef = txHash == null ? null : String(txHash).trim() || null;
   const real = !!txRef;
   const client = await pool.connect();
@@ -46,12 +50,12 @@ export async function runFamilyBuyback(pool: DbPool, { currency = 'eth', priceOm
       )).rows[0];
       if (dup) throw new GameError('duplicate_tx', 'That buyback transaction has already been booked.');
     }
-    const known = (await client.query('SELECT DISTINCT currency FROM community_revenue')).rows.map((r: DomainValue) => r.currency);
-    ccy = known.find((k: DomainValue) => String(k).toLowerCase() === ccy.toLowerCase()) || ccy;
+    const known = [...new Set((await client.query('SELECT DISTINCT currency FROM community_revenue')).rows
+      .map((r: DomainValue) => canonicalCurrency(r.currency)))];
     const rev = num((await client.query(
-      'SELECT COALESCE(SUM(amount),0) s FROM community_revenue WHERE currency=$1', [ccy])).rows[0].s);
+      'SELECT COALESCE(SUM(amount),0) s FROM community_revenue WHERE lower(currency)=lower($1)', [ccy])).rows[0].s);
     const spent = num((await client.query(
-      'SELECT COALESCE(SUM(spent),0) s FROM family_buybacks WHERE currency=$1', [ccy])).rows[0].s);
+      'SELECT COALESCE(SUM(spent),0) s FROM family_buybacks WHERE lower(currency)=lower($1)', [ccy])).rows[0].s);
     let toSpend = round6(rev - spent);
     if (maxSpendCap != null) toSpend = round6(Math.min(toSpend, maxSpendCap));
     if (!(toSpend > 0)) {
@@ -61,7 +65,7 @@ export async function runFamilyBuyback(pool: DbPool, { currency = 'eth', priceOm
     }
     const jump = Number(process.env.FAMILY_MAX_PRICE_JUMP) || 10;
     let ref = num((await client.query(
-      'SELECT price_omr FROM family_buybacks WHERE currency=$1 AND real ORDER BY created_at DESC LIMIT 1',
+      'SELECT price_omr FROM family_buybacks WHERE lower(currency)=lower($1) AND real ORDER BY created_at DESC LIMIT 1',
       [ccy])).rows[0]?.price_omr);
     let anchor = ref > 0 ? 'family' : null;
     if (!(ref > 0) && ccy.toLowerCase() === 'eth') {
@@ -107,7 +111,10 @@ export async function runFamilyBuybackInvariants(pool: DbPool) {
 
   const fold = (rows: DomainValue) => {
     const out: DomainRow = {};
-    for (const r of rows) out[r.currency] = round6(num(r.s));
+    for (const r of rows) {
+      const key = canonicalCurrency(r.currency);
+      out[key] = round6((out[key] || 0) + num(r.s));
+    }
     return out;
   };
   const revenue = fold((await pool.query(

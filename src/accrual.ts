@@ -2,7 +2,7 @@ import type { CharacterRecord, DomainValue } from './types.ts';
 // §7.1 of the spec — lazy accrual. Runs inside the caller's transaction,
 import { CONSTANTS, LAW, levelOf, rankIdxOf, cityEventOf, cityLawEventOf, dayOf,
          assetIncome, assetEnergyCap, drugOf, crewCold, envelopeActive, foundationBleedMult , seasonModOf, KITCHEN, M4, PACING, pathFx, racketIncomeLeveled,
-         energyCapOf, nerveCapOf, ladderFx } from './rules.ts';
+         energyCapOf, nerveCapOf, ladderFx, witproActive } from './rules.ts';
 
 function bankAfterInterest(principal: DomainValue, eligibleMs: DomainValue) {
   const elapsedPeriods = eligibleMs / CONSTANTS.BANK_PERIOD_MS;
@@ -137,7 +137,11 @@ export function accrue(ch: CharacterRecord, acct: DomainValue = null, ctx: Domai
         lost += Number(s.qty) - kept;
         s.qty = kept;
       }
-      ch.jail_until = new Date(now.getTime() + (60 + Math.floor(Math.random() * 61)) * 1000); // 60–120 s
+      if (!witproActive(ch, now.getTime())) {
+        const raidUntil = now.getTime() + (60 + Math.floor(Math.random() * 61)) * 1000; // 60–120 s
+        const curJail = ch.jail_until ? new Date(ch.jail_until).getTime() : 0;
+        ch.jail_until = new Date(Math.max(Number.isFinite(curJail) ? curJail : 0, raidUntil));
+      }
       ch.heat = Math.max(0, raidHeat - 40);
       ch._raid = { roll, pWindow, lost, keepPct: Math.round(keep * 100) };  // caller notifies + logs
     }

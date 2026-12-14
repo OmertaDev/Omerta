@@ -26,6 +26,7 @@ import { makeDb } from './db.ts';
 import { createClusterCoordinator } from './cluster.ts';
 import { isDbDown, pingDb } from './dbhealth.ts';
 import { finalizeHttpIdempotency, readHttpIdempotency } from './http-idempotency.ts';
+import { takeAccountDailyClaim } from './accountdaily.ts';
 import { preflight } from './preflight.ts';
 import * as G from './game.ts';
 import * as E from './economy.ts';
@@ -1009,16 +1010,25 @@ export async function buildServer() {
   const cachedAuthAccount = Symbol('cachedAuthAccount');
   const verifyJwtOnce = async (req: DomainValue) => {
     if (req[cachedJwtVerified] !== undefined) {
-      if (!req[cachedJwtVerified]) throw req[cachedJwtError] || new Error('jwt_invalid');
+      if (!req[cachedJwtVerified]) {
+        throw req[cachedJwtError] || Object.assign(new Error('jwt_invalid'), { statusCode: 401, code: 'FST_JWT_AUTHORIZATION_TOKEN_INVALID' });
+      }
       return;
     }
     try {
+      const authHeader = req.headers?.authorization;
+      if (typeof authHeader === 'string' && /^bearer\s*$/i.test(authHeader.trim())) {
+        throw Object.assign(new Error('Missing authorization token'), { statusCode: 401, code: 'FST_JWT_NO_AUTHORIZATION_IN_HEADER' });
+      }
       await req.jwtVerify();
       req[cachedJwtVerified] = true;
     } catch (err: DomainValue) {
+      const authErr = (err && typeof err === 'object' && (/^(FAST_JWT_|FST_JWT_)/.test(String(err.code || '')) || err.statusCode === 401))
+        ? err
+        : Object.assign(new Error('Invalid authorization header'), { statusCode: 401, code: 'FST_JWT_AUTHORIZATION_TOKEN_INVALID' });
       req[cachedJwtVerified] = false;
-      req[cachedJwtError] = err;
-      throw err;
+      req[cachedJwtError] = authErr;
+      throw authErr;
     }
   };
   const loadAuthAccountOnce = async (req: DomainValue) => {
@@ -1239,6 +1249,9 @@ export async function buildServer() {
     let idemBodyHash: string | null = null;
     if (idem) {
       idemKey = String(idem);
+      if (idemKey.length > 200) {
+        return reply.code(400).send({ error: 'bad_idempotency_key', message: 'Idempotency-Key must be at most 200 characters.' });
+      }
       const qIdx = String(req.url || '').indexOf('?');
       const canonicalRawUrl = safeDecodePathname(req.url) + (qIdx >= 0 ? String(req.url).slice(qIdx) : '');
       idemBodyHash = crypto.createHash('sha256')
@@ -1497,11 +1510,22 @@ export async function buildServer() {
   });
   app.post('/v1/auth/agent-key', { preHandler: auth }, async (req: DomainValue) => {
     await A.acknowledgeGuestBootstrap(pool, req.user.sub);
-    await pool.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [req.user.sub]);
-    await pool.query(
-      'UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL',
-      [req.user.sub],
-    );
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [req.user.sub]);
+      await client.query('DELETE FROM vouches WHERE target_account=$1', [req.user.sub]);
+      await client.query(
+        'UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL',
+        [req.user.sub],
+      );
+      await client.query('COMMIT');
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
     closeAccountSockets(req.user.sub, 4009, 'agent_converted');
     cluster.markAgentPresence(req.user.sub);
     return { token: await signFor(req.user.sub, { agent: true }, '90d'), agent: true };
@@ -1632,14 +1656,48 @@ export async function buildServer() {
       );
       await Store.claimPendingWire(client, req.user.sub, id);
       if (req.body?.referralCode) {
-        const rec = await Syndicate.resolveReferralCode(client, req.body.referralCode, req.user.sub);
-        if (rec) {
-          await client.query('UPDATE account_persistent SET referred_by=$1 WHERE account_id=$2 AND referred_by IS NULL', [rec.accountId, req.user.sub]);
-          const already = await client.query('SELECT 1 FROM referrals WHERE recruit_account=$1', [req.user.sub]);
-          if (!already.rows.length)
-            await client.query('INSERT INTO referrals (recruit_account, recruiter_account) VALUES ($1,$2)', [req.user.sub, rec.accountId]);
-          referral = 'credited';
-        } else referral = 'unknown';
+        if (typeof req.body.referralCode !== 'string') {
+          referral = 'unknown';
+        } else {
+          const born = (await client.query('SELECT created_at FROM accounts WHERE id=$1', [req.user.sub])).rows[0];
+          const inWindow = born && Date.now() - new Date(born.created_at).getTime() <= M4.REF_CLAIM_WINDOW_MS;
+          if (!inWindow) {
+            referral = 'window';
+          } else {
+            const rec = await Syndicate.resolveReferralCode(client, req.body.referralCode, req.user.sub);
+            if (rec) {
+              // Serialize referral-graph mutations on street_tax (strictly after account_persistent)
+              // and reject cycles identically to claimReferral().
+              await client.query('SELECT id FROM street_tax WHERE id=1 FOR UPDATE');
+              let cursor: string | null = String(rec.accountId);
+              const seen = new Set<string>([String(req.user.sub)]);
+              for (let hop = 0; hop < 32 && cursor; hop++) {
+                if (seen.has(cursor)) {
+                  throw new G.GameError('cycle', 'That referral chain loops back to your own account.');
+                }
+                seen.add(cursor);
+                const parent: DomainValue = (await client.query(
+                  'SELECT referred_by FROM account_persistent WHERE account_id=$1',
+                  [cursor],
+                )).rows[0];
+                cursor = parent?.referred_by ? String(parent.referred_by) : null;
+              }
+              if (cursor) {
+                throw new G.GameError('cycle', 'That referral chain loops back to your own account.');
+              }
+              const upd = await client.query(
+                'UPDATE account_persistent SET referred_by=$1 WHERE account_id=$2 AND referred_by IS NULL',
+                [rec.accountId, req.user.sub],
+              );
+              if (upd.rowCount) {
+                const already = await client.query('SELECT 1 FROM referrals WHERE recruit_account=$1', [req.user.sub]);
+                if (!already.rows.length)
+                  await client.query('INSERT INTO referrals (recruit_account, recruiter_account) VALUES ($1,$2)', [req.user.sub, rec.accountId]);
+                referral = 'credited';
+              }
+            } else referral = 'unknown';
+          }
+        }
       }
       await client.query('COMMIT');
     } catch (e: DomainValue) {
@@ -1714,12 +1772,39 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
       let checkinRes: DomainValue = null;
       let streakRes: DomainValue = null;
-      try { checkinRes = await G.checkin(ch, client, h); }
-      catch (e: DomainValue) { if (!(e instanceof G.GameError) || e.code !== 'done') throw e; }
       if (!h.acct?.agent_flag) {
-        try { streakRes = await Streak.claimStreak(ch, client, h); }
-        catch (e: DomainValue) { if (!(e instanceof G.GameError) || (e.code !== 'claimed' && e.code !== 'agent')) throw e; }
+        const today = dayOf();
+        const freezeUsedEarlier = Boolean((await client.query(
+          "SELECT 1 FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope='streak_freeze' AND claim_id='used' LIMIT 1",
+          [ch.account_id, today],
+        )).rows[0]);
+        const needFreezeCover = freezeUsedEarlier
+          && Number(h.acct.login_day || 0) === today - 2
+          && Number(h.acct.login_streak || 0) > 0;
+        if (needFreezeCover) {
+          await client.query(
+            'UPDATE account_persistent SET streak_freezes = COALESCE(streak_freezes, 0) + 1 WHERE account_id=$1',
+            [ch.account_id],
+          );
+        }
+        try {
+          streakRes = await Streak.claimStreak(ch, client, h);
+          if (streakRes?.streakFreezes != null) h.acct.streak_freezes = Number(streakRes.streakFreezes);
+          if (streakRes?.freezeUsed && !needFreezeCover) {
+            await takeAccountDailyClaim(client, ch.account_id, today, 'streak_freeze', 'used');
+          }
+        } catch (e: DomainValue) {
+          if (needFreezeCover) {
+            await client.query(
+              'UPDATE account_persistent SET streak_freezes = GREATEST(0, COALESCE(streak_freezes, 0) - 1) WHERE account_id=$1',
+              [ch.account_id],
+            );
+          }
+          if (!(e instanceof G.GameError) || (e.code !== 'claimed' && e.code !== 'agent')) throw e;
+        }
       }
+      try { checkinRes = await G.checkin(ch, client, h, { freezeCovered: Boolean(streakRes?.freezeUsed) }); }
+      catch (e: DomainValue) { if (!(e instanceof G.GameError) || e.code !== 'done') throw e; }
       if (!checkinRes && !streakRes) {
         throw new G.GameError('done', 'You already claimed your daily check-in and streak today.');
       }
@@ -1757,18 +1842,31 @@ export async function buildServer() {
     if (!seen.size) return { ok: true, counted: 0 };
     return { ok: true, counted: 0 };
   });
+  const welsherDebtsLockHooks = {
+    beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
+      const me = (await client.query(
+        'SELECT id, welsher_debt, welsher_lender FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+        [accountId],
+      )).rows[0];
+      if (!me || !(Number(me.welsher_debt || 0) > 0)) return null;
+      const wdRows = (await client.query(
+        "SELECT DISTINCT lender_id FROM welsher_debts WHERE borrower_id=$1 AND amount > 0 AND lender_id <> 'HOUSE'",
+        [me.id],
+      )).rows;
+      const ids = [...new Set([
+        String(me.id),
+        ...wdRows.map((r: DomainValue) => String(r.lender_id)),
+        ...(me.welsher_lender && me.welsher_lender !== 'HOUSE' ? [String(me.welsher_lender)] : []),
+      ].filter(Boolean))].sort();
+      for (const cid of ids) {
+        await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      }
+      return null;
+    },
+  };
   app.post('/v1/bank/:dir', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.bank(ch, req.params.dir, req.body?.amount, client, h),
-      req.params.dir === 'deposit' ? {
-        beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
-          const me = (await client.query('SELECT id, welsher_debt, welsher_lender FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
-          if (!me || !(Number(me.welsher_debt || 0) > 0) || !me.welsher_lender || me.welsher_lender === me.id) return null;
-          for (const cid of [String(me.id), String(me.welsher_lender)].sort()) {
-            await client.query('SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid]);
-          }
-          return null;
-        },
-      } : null));
+      req.params.dir === 'deposit' ? welsherDebtsLockHooks : null));
   app.post('/v1/travel/:district', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.travel(ch, req.params.district, client, h)));
 
@@ -2133,7 +2231,7 @@ export async function buildServer() {
     port: { minLevel: PORT.MIN_LEVEL, district: PORT.DISTRICT, boats: PORT.BOATS.map((b: DomainValue) => ({ id: b.id, name: b.name, cost: b.cost, hold: b.hold, speed: b.speed })), routes: PORT.ROUTES.map((r: DomainValue) => ({ id: r.id, name: r.name, minLvl: r.minLvl, minSpeed: r.minSpeed, buy: r.buy, sell: r.sell })), upgrade: { max: PORT.STEP2.UPGRADE_MAX, hullStep: PORT.STEP2.HULL_STEP, engineStep: PORT.STEP2.ENGINE_STEP }, piracy: { minLevel: PORT.STEP2.PIRATE_MIN_LEVEL, energy: PORT.STEP2.PIRATE_ENERGY, ammo: PORT.STEP2.PIRATE_AMMO } },
     smuggling: { gain: NOTORIETY.GAIN, max: NOTORIETY.MAX, decayPerHr: NOTORIETY.DECAY_PER_HR,
       reputation: [{ tier: NOTORIETY.REP_DECAY_TIER, perk: 'your lanes cool 2× faster' }, { tier: NOTORIETY.REP_TOLL_TIER, perk: 'docks toll halved' }, { tier: NOTORIETY.REP_GAIN_TIER, perk: 'your lanes heat half as fast' }] },
-    vests: VESTS.map((v: DomainValue) => ({ id: v.id, name: v.name, mult: v.mult, omr: v.omr, desc: v.desc })),
+    vests: VESTS.map((v: DomainValue) => ({ id: v.id, name: v.name, mult: v.mult, omr: v.omr, cash: v.cash, crates: v.crates, lvl: v.lvl, desc: v.desc })),
     drugs: DRUGS.map((d: DomainValue) => ({ id: d.id, name: d.name, tag: d.tag, base: d.base, unlock: d.unlock })),
     goods: GOODS.map((g: DomainValue) => ({ id: g.id, name: g.name, base: g.base })),
     kitchens: KITCHENS.map((k: DomainValue) => ({ id: k.id, name: k.name, cost: k.cost, omr: k.omr, cap: k.cap, mins: k.mins, fire: k.fire, desc: k.desc })),
@@ -2220,13 +2318,13 @@ export async function buildServer() {
   app.post('/v1/business/:kind/buy', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.buyBusiness(ch, req.params.kind, client, h)));
   app.post('/v1/business/collect', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.collectBusiness(ch, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.collectBusiness(ch, client, h), welsherDebtsLockHooks));
   app.post('/v1/business/sweep', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.sweepSafeBusinesses(ch, client, h, {})));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.sweepSafeBusinesses(ch, client, h, {}), welsherDebtsLockHooks));
   app.post('/v1/business/upkeep', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.payBusinessUpkeep(ch, client, h)));
   app.post('/v1/business/:id/upgrade', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.upgradeBusiness(ch, req.params.id, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.upgradeBusiness(ch, req.params.id, client, h), welsherDebtsLockHooks));
   app.delete('/v1/business/:id', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.shutterBusiness(ch, req.params.id, client, h)));
   app.post('/v1/business/:id/launder', { preHandler: auth }, async (req: DomainValue) =>
@@ -2244,15 +2342,21 @@ export async function buildServer() {
       Business.robBusiness(ch, victim, req.params.id, client, h), { requireKnown: true });
   });
   app.post('/v1/business/:id/torch', { preHandler: auth }, async (req: DomainValue) => {
-    const owner = (await pool.query('SELECT character_id FROM businesses WHERE id=$1', [req.params.id])).rows[0];
+    const owner = (await pool.query('SELECT character_id, district FROM businesses WHERE id=$1', [req.params.id])).rows[0];
     if (!owner) throw new G.GameError('bad_business', 'No such front.');
+    const meRow = (await pool.query('SELECT loc FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+    const openSab = (await pool.query(
+      "SELECT 1 FROM sabotage_contracts WHERE target_kind='front' AND target_id=$1 AND status='open' AND expires_at > now() LIMIT 1",
+      [req.params.id],
+    )).rows.length > 0;
+    const requireKnown = !(openSab || (meRow && owner.district && meRow.loc === owner.district));
     return G.withTwoCharacters(pool, req.user.sub, owner.character_id, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      Business.torchBusiness(ch, victim, req.params.id, client, h), { requireKnown: true });
+      Business.torchBusiness(ch, victim, req.params.id, client, h), { requireKnown });
   });
   app.post('/v1/business/:id/repair', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.repairTorchedBusiness(ch, req.params.id, client, h)));
   app.post('/v1/business/:id/stock', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.stockBusiness(ch, req.params.id, { goodId: req.body?.goodId, drugId: req.body?.drugId }, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.stockBusiness(ch, req.params.id, { goodId: req.body?.goodId, drugId: req.body?.drugId }, client, h), welsherDebtsLockHooks));
   app.post('/v1/business/:id/stock-ally', { preHandler: auth }, async (req: DomainValue) => {
     const owner = (await pool.query('SELECT character_id FROM businesses WHERE id=$1', [req.params.id])).rows[0];
     if (!owner) throw new G.GameError('bad_business', 'No such front.');
@@ -2260,7 +2364,7 @@ export async function buildServer() {
       Business.stockAlliedBusiness(ch, ally, req.params.id, { goodId: req.body?.goodId, drugId: req.body?.drugId }, client, h), { meet: false });
   });
   app.post('/v1/business/:id/produce', { preHandler: auth }, async (req: DomainValue) =>
-    Business.produceAtFront(pool, req.user.sub, req.params.id, { recipe: req.body?.recipe }, req.headers['idempotency-key']));
+    Business.produceAtFront(pool, req.user.sub, req.params.id, { recipe: req.body?.recipe, product: req.body?.product, goodId: req.body?.goodId }, req.headers['idempotency-key']));
   app.get('/v1/business/b2b', { preHandler: auth }, async (req: DomainValue) =>
     Business.b2bBoard(pool, req.user.sub));
   app.post('/v1/business/b2b', { preHandler: auth }, async (req: DomainValue) =>
@@ -2407,16 +2511,7 @@ export async function buildServer() {
   app.post('/v1/loans/square', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.squareWanted(ch, client, h)));
   app.post('/v1/loans/settle-debt', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.settleWelsherDebt(ch, req.body?.amount, client, h), {
-      beforeCharacterLock: async (client: PoolClientLike) => {
-        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
-        const lenderRows = meRow
-          ? (await client.query("SELECT DISTINCT lender_character FROM loans WHERE borrower_character=$1 AND status='defaulted' AND lender_character IS NOT NULL", [meRow.id])).rows
-          : [];
-        const ids = [...new Set([meRow?.id, ...lenderRows.map((r: DomainValue) => r.lender_character)].filter(Boolean))].sort();
-        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
-      },
-    }));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.settleWelsherDebt(ch, req.body?.amount, client, h), welsherDebtsLockHooks));
   app.post('/v1/loans/:id/buy', { preHandler: auth }, async (req: DomainValue) => {
     const l = (await pool.query("SELECT lender_character FROM loans WHERE id=$1 AND status='active' AND for_sale IS NOT NULL", [req.params.id])).rows[0];
     if (!l) throw new G.GameError('gone', 'That paper is off the market.');
@@ -2460,6 +2555,18 @@ export async function buildServer() {
         prelocked.clear();
         const row = (await client.query(sql, [id])).rows[0];
         const ids = [...new Set([accountId, row?.bidder].filter(Boolean).map(String))].sort();
+        // Canonical global lock order: lock living characters in sorted id order BEFORE account_persistent.
+        const charIds: string[] = [];
+        for (const acctId of ids) {
+          const chRow = (await client.query(
+            'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+            [acctId],
+          )).rows[0];
+          if (chRow?.id) charIds.push(String(chRow.id));
+        }
+        for (const cid of [...new Set(charIds)].sort()) {
+          await client.query('SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid]);
+        }
         for (const acctId of ids) {
           await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [acctId]);
           prelocked.add(acctId);
@@ -2499,8 +2606,18 @@ export async function buildServer() {
   app.post('/v1/brokers/activate', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Brokers.activate(ch, client, h, req.body?.tier)));
   app.get('/v1/mod/brokers', { preHandler: modAuth }, async () => Brokers.epochBoard(pool));
-  app.post('/v1/mod/brokers/allocate', { preHandler: modAuth }, async (req: DomainValue) =>
-    Brokers.allocateEpoch(pool, { endDay: req.body?.endDay != null ? Number(req.body.endDay) : undefined }));
+  app.post('/v1/mod/brokers/allocate', { preHandler: modAuth }, async (req: DomainValue) => {
+    const raw = req.body?.endDay;
+    if (raw == null) return Brokers.allocateEpoch(pool, {});
+    if (typeof raw !== 'number' && (typeof raw !== 'string' || !raw.trim())) {
+      throw new G.GameError('args', 'endDay must be a completed non-negative day integer.');
+    }
+    const n = Number(raw);
+    if (!Number.isSafeInteger(n) || n < 0 || n > 2147483647 || n >= dayOf()) {
+      throw new G.GameError('args', 'endDay must be a completed non-negative day integer.');
+    }
+    return Brokers.allocateEpoch(pool, { endDay: n });
+  });
   app.post('/v1/mod/agent-budgets', { preHandler: modAuth }, async (req: DomainValue) => {
     const budget = await provisionAgentAcquisitionBudget(pool, req.body || {});
     const swept = req.body?.sweep === false ? { released: 0, totalPaid: 0 }
@@ -2520,7 +2637,7 @@ export async function buildServer() {
   app.get('/v1/syndicate/rounds', { preHandler: auth }, async (req: DomainValue) =>
     Syndicate.syndicateRoundsQuote(pool, req.user.sub));
   app.post('/v1/syndicate/rounds', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.runSyndicateRounds(ch, client, h, req.body || {})));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.runSyndicateRounds(ch, client, h, req.body || {}), welsherDebtsLockHooks));
   app.get('/v1/streets/manhunt', { preHandler: auth }, async (req: DomainValue) =>
     Syndicate.manhuntBoard(pool, req.user.sub));
   app.post('/v1/streets/manhunt/evade', { preHandler: auth }, async (req: DomainValue) =>
@@ -2896,17 +3013,50 @@ export async function buildServer() {
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => People.paperBoard(client, ch)));
   app.post('/v1/paper/read', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => People.foldPaper(client, ch)));
+  const bountyRefundLockHooks = (targetId: DomainValue, rawKind: DomainValue, accountId: DomainValue) => ({
+    beforeCharacterLock: async (client: PoolClientLike) => {
+      if (rawKind != null && rawKind !== 'kill' && rawKind !== 'hospitalize') return;
+      const kind = rawKind || 'kill';
+      const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+      const prePot = (await client.query(
+        'SELECT expires_at FROM bounties WHERE target_character=$1 AND kind=$2',
+        [targetId, kind],
+      )).rows[0];
+      const funderIds = prePot && prePot.expires_at && new Date(prePot.expires_at).getTime() <= Date.now() + 5000
+        ? (await client.query(
+          "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang AND contributor <> 'HOUSE'",
+          [targetId, kind],
+        )).rows.map((r: DomainValue) => String(r.contributor))
+        : [];
+      const ids = [...new Set([meRow?.id, ...funderIds].filter(Boolean).map(String))].sort();
+      for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+    },
+  });
   app.post('/v1/streets/:targetId/bounty', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.postBounty(ch, req.params.targetId, req.body?.amount, client, h,
       { kind: req.body?.kind, reason: req.body?.reason, hours: req.body?.hours, anon: req.body?.anon,
-        hitman: req.body?.hitman, exclusiveHours: req.body?.exclusiveHours })));
+        hitman: req.body?.hitman, exclusiveHours: req.body?.exclusiveHours }),
+      bountyRefundLockHooks(req.params.targetId, req.body?.kind, req.user.sub)));
   app.get('/v1/contracts', { preHandler: auth }, async () => ({ contracts: await S.listContracts(pool) }));
   app.post('/v1/contracts/peek', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.peekContracts(ch, client, h)));
   app.post('/v1/contracts/:targetId/:kind/cancel', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.cancelBounty(ch, req.params.targetId, req.params.kind, client, h)));
   app.post('/v1/contracts/:kind/buyout', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.buyoutContract(ch, req.params.kind, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.buyoutContract(ch, req.params.kind, client, h), {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        const k = req.params.kind || 'kill';
+        if (k !== 'kill' && k !== 'hospitalize') return;
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        if (!meRow) return;
+        const funderRows = (await client.query(
+          "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang AND contributor <> 'HOUSE'",
+          [meRow.id, k],
+        )).rows;
+        const ids = [...new Set([meRow.id, ...funderRows.map((r: DomainValue) => r.contributor)].filter(Boolean).map(String))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    }));
   app.get('/v1/contracts/sabotage', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       S.sabotageBoard(client, ch.id, h.owned?.gangId)
@@ -2917,6 +3067,7 @@ export async function buildServer() {
         targetKind: req.body?.targetKind,
         targetId: req.body?.targetId,
         reward: req.body?.reward,
+        hours: req.body?.hours,
         fromTreasury: req.body?.fromTreasury,
       }, client, h)));
   app.post('/v1/contracts/sabotage/:id/cancel', { preHandler: auth }, async (req: DomainValue) =>
@@ -3213,12 +3364,39 @@ export async function buildServer() {
     const turnId = typeof req.body?.turnId === 'string' ? req.body.turnId : '';
     const actionId = typeof req.body?.actionId === 'string' ? req.body.actionId : '';
     if (!turnId || !actionId) throw new G.GameError('invalid_turn', 'Send both turnId and actionId from the latest agent turn.');
+    if (!/^turn_[0-9a-f]{64}$/.test(turnId)) {
+      let turn: DomainValue = null;
+      try { turn = await readAgentTurn(req.user.sub); }
+      catch (readError: DomainValue) {
+        if (readError instanceof G.GameError && readError.code === 'no_character') throw readError;
+        console.error('agent stale-turn refresh (non-fatal)', readError?.code || readError);
+      }
+      return reply.code(409).send({ error: 'stale_turn',
+        message: 'That turn was invalidated. Use the replacement turn and choose again.', turn });
+    }
     const b2bFillMatch = /^b2b:fill:([^:]+)$/.exec(actionId);
     const retainerFillMatch = /^retainer:fulfill:([^:]+)$/.exec(actionId);
+    const loanMatch = /^loan:([^:]+):repay$/.exec(actionId);
+    const rescueMatch = /^rescue:([^:]+)$/.exec(actionId);
+    const needsCrossAccountCheck = Boolean(rescueMatch || (loanMatch && loanMatch[1] !== 'house') || b2bFillMatch || retainerFillMatch);
+    if (needsCrossAccountCheck) {
+      const preTurn = await readAgentTurn(req.user.sub);
+      if (preTurn.turnId !== turnId) {
+        return reply.code(409).send({ error: 'stale_turn',
+          message: 'That turn was invalidated. Use the replacement turn and choose again.', turn: preTurn });
+      }
+      if (!preTurn.actions.some((candidate: DomainValue) => candidate.id === actionId)) {
+        throw new G.GameError('unknown_action',
+          'That action was not issued by this turn. Refresh and choose a current executable action.');
+      }
+    }
     const agentActionLocks = Crew.agentActionLockHooks(actionId) || (b2bFillMatch ? {
       beforeCharacterLock: async (client: PoolClientLike) => {
         const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
-        const ordRow = (await client.query('SELECT buyer_account FROM business_b2b_orders WHERE id=$1', [b2bFillMatch[1]])).rows[0];
+        const ordRow = (await client.query(
+          "SELECT buyer_account FROM business_b2b_orders WHERE id=$1 AND status='open' AND buyer_account <> $2",
+          [b2bFillMatch[1], req.user.sub],
+        )).rows[0];
         const buyerRow = ordRow?.buyer_account
           ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [ordRow.buyer_account])).rows[0]
           : null;
@@ -3228,34 +3406,43 @@ export async function buildServer() {
     } : retainerFillMatch ? {
       beforeCharacterLock: async (client: PoolClientLike) => {
         const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
-        const retRow = (await client.query('SELECT employer_account FROM agent_retainers WHERE id=$1', [retainerFillMatch[1]])).rows[0];
+        const retRow = (await client.query(
+          "SELECT employer_account FROM agent_retainers WHERE id=$1 AND status='open' AND employer_account <> $2",
+          [retainerFillMatch[1], req.user.sub],
+        )).rows[0];
         const empRow = retRow?.employer_account
           ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [retRow.employer_account])).rows[0]
           : null;
         const ids = [...new Set([meRow?.id, empRow?.id].filter(Boolean))].sort();
         for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
       },
-    } : actionId === 'bank:deposit' ? {
-      beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
-        const me = (await client.query('SELECT id, welsher_debt, welsher_lender FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
-        if (!me || !(Number(me.welsher_debt || 0) > 0) || !me.welsher_lender || me.welsher_lender === me.id) return null;
-        for (const cid of [String(me.id), String(me.welsher_lender)].sort()) {
-          await client.query('SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid]);
-        }
-        return null;
-      },
-    } : null);
+    } : (actionId === 'bank:deposit' || actionId === 'business:collect' || actionId.startsWith('business:upgrade:') || actionId === 'syndicate:rounds')
+      ? welsherDebtsLockHooks
+      : null);
 
     let result: DomainValue;
     try {
-      const loanMatch = /^loan:([^:]+):repay$/.exec(actionId);
-      const rescueMatch = /^rescue:([^:]+)$/.exec(actionId);
       if (rescueMatch) {
-        result = await G.withTwoCharacters(pool, req.user.sub, rescueMatch[1], async (ch: CharacterRecord, victim: DomainValue, client: PoolClientLike, h: ActionContext) =>
-          executeAgentAction(client, ch, h, turnId, actionId, victim, req.body?.minigame), { meet: false });
+        const activeBleed = (await pool.query(
+          `SELECT 1 FROM bleed_outs
+            WHERE victim_id=$1 AND status='bleeding' AND expires_at > now()
+              AND victim_account <> $2 AND killer_account <> $2
+            LIMIT 1`,
+          [rescueMatch[1], req.user.sub],
+        )).rows.length > 0;
+        if (activeBleed) {
+          result = await G.withTwoCharacters(pool, req.user.sub, rescueMatch[1], async (ch: CharacterRecord, victim: DomainValue, client: PoolClientLike, h: ActionContext) =>
+            executeAgentAction(client, ch, h, turnId, actionId, victim, req.body?.minigame), { meet: false });
+        } else {
+          result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame), agentActionLocks);
+        }
       } else if (loanMatch && loanMatch[1] !== 'house') {
-        const lenderId = (await pool.query(
-          "SELECT lender_character FROM loans WHERE id=$1 AND status='active'", [loanMatch[1]])).rows[0]?.lender_character;
+        const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const lenderId = meRow ? (await pool.query(
+          "SELECT lender_character FROM loans WHERE id=$1 AND status='active' AND borrower_character=$2 AND lender_character <> 'HOUSE' AND lender_character <> $2",
+          [loanMatch[1], meRow.id],
+        )).rows[0]?.lender_character : null;
         if (lenderId) {
           result = await G.withTwoCharacters(pool, req.user.sub, lenderId, async (ch: CharacterRecord, lender: DomainValue, client: PoolClientLike, h: ActionContext) =>
             executeAgentAction(client, ch, h, turnId, actionId, lender, req.body?.minigame));
@@ -3415,7 +3602,7 @@ export async function buildServer() {
     const oursDown = await count(theirs.account_id, myAcct);   // bodies they took from us
     const theirsDown = await count(myAcct, theirs.account_id); // bodies we took from them
     const vend = async (a: DomainValue, b: DomainValue) => (await pool.query(
-      'SELECT sworn, expires_at, kills FROM vendettas WHERE avenger_account=$1 AND target_account=$2 AND expires_at > now()', [a, b])).rows[0] || null;
+      'SELECT sworn, expires_at, kills FROM vendettas WHERE avenger_account=$1 AND target_account=$2 AND expires_at > now() AND NOT COALESCE(concealed, false)', [a, b])).rows[0] || null;
     const mineV = await vend(myAcct, theirs.account_id), theirsV = await vend(theirs.account_id, myAcct);
     const offer = async (from: DomainValue, to: DomainValue) => !!(await pool.query('SELECT 1 FROM feud_peace_offers WHERE from_account=$1 AND target_account=$2', [from, to])).rows[0];
     const trib = async (from: DomainValue, to: DomainValue) => Number((await pool.query('SELECT tribute_cash FROM feud_tribute_escrow WHERE from_account=$1 AND target_account=$2', [from, to])).rows[0]?.tribute_cash || 0);
@@ -3444,15 +3631,21 @@ export async function buildServer() {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.enterSafehouse(ch, client, h)));
   app.post('/v1/gangs/contract/:targetId', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.postFamilyContract(ch, req.params.targetId, req.body?.amount, client, h,
-      { kind: req.body?.kind, reason: req.body?.reason, hours: req.body?.hours, anon: req.body?.anon })));
+      { kind: req.body?.kind, reason: req.body?.reason, hours: req.body?.hours, anon: req.body?.anon }),
+      bountyRefundLockHooks(req.params.targetId, req.body?.kind, req.user.sub)));
   app.post('/v1/gangs/contract/:targetId/:kind/cancel', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.cancelFamilyContract(ch, req.params.targetId, req.params.kind, client, h)));
   app.get('/v1/bodyguards', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => S.bodyguardBoard(client, ch.id)));
   app.post('/v1/bodyguard/offer', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.offerBodyguard(ch, req.body?.price, client, h)));
-  app.post('/v1/bodyguard/hire/:guardId', { preHandler: auth }, async (req: DomainValue) =>
-    G.withTwoCharacters(pool, req.user.sub, req.params.guardId, (ch: CharacterRecord, guard: DomainValue, client: PoolClientLike, h: ActionContext) => S.hireBodyguard(ch, guard, client, h, { hazardBonus: req.body?.hazardBonus }), { requireKnown: true }));
+  app.post('/v1/bodyguard/hire/:guardId', { preHandler: auth }, async (req: DomainValue) => {
+    const offered = (await pool.query(
+      'SELECT 1 FROM characters WHERE id=$1 AND alive AND guard_price IS NOT NULL AND guard_price > 0',
+      [req.params.guardId],
+    )).rows.length > 0;
+    return G.withTwoCharacters(pool, req.user.sub, req.params.guardId, (ch: CharacterRecord, guard: DomainValue, client: PoolClientLike, h: ActionContext) => S.hireBodyguard(ch, guard, client, h, { hazardBonus: req.body?.hazardBonus }), { requireKnown: !offered });
+  });
   app.post('/v1/vanity/name', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => V.changeName(ch, req.body?.name, client, h)));
   app.post('/v1/vanity/title', { preHandler: auth }, async (req: DomainValue) =>
@@ -4261,7 +4454,24 @@ export async function buildServer() {
   app.post('/v1/world/raids/:id/leave', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => World.leaveRaid(ch, req.params.id, client, h)));
   app.post('/v1/world/raids/:id/go', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => World.executeRaid(ch, req.params.id, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => World.executeRaid(ch, req.params.id, client, h), {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const memberRows = (await client.query(
+          'SELECT character_id FROM world_raid_members WHERE raid_id=$1',
+          [req.params.id],
+        )).rows;
+        const ids = [...new Set([meRow?.id, ...memberRows.map((r: DomainValue) => r.character_id)].filter(Boolean).map(String))].sort();
+        const acctIds: string[] = [String(req.user.sub)];
+        for (const cid of ids) {
+          const row = (await client.query('SELECT account_id FROM characters WHERE id=$1 FOR UPDATE', [cid])).rows[0];
+          if (row?.account_id) acctIds.push(String(row.account_id));
+        }
+        for (const aid of [...new Set(acctIds)].sort()) {
+          await client.query('SELECT 1 FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
+        }
+      },
+    }));
   app.post('/v1/world/collect', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => World.collectFrontier(ch, client, h)));
   app.post('/v1/world/:npcId/invade', { preHandler: auth }, async (req: DomainValue) =>

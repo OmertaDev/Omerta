@@ -11,7 +11,7 @@ import type { DbPool, DomainValue, PoolClientLike } from './types.ts';
 import crypto from 'node:crypto';
 import { hashTypedData, recoverTypedDataAddress, parseUnits, isAddress, getAddress, verifyMessage, encodeFunctionData, keccak256, toBytes } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { GameError, ledger } from './game.ts';
+import { GameError, ledger, notify } from './game.ts';
 import { reconcileFees } from './fees.ts';
 import { reconcileStore } from './store.ts';
 import { reconcileBonds, bondQuoteBudgetUsage, bondQuoteBudgetAmount } from './bonds.ts';
@@ -289,6 +289,8 @@ async function committedOutstanding(client: PoolClientLike) {
 
 // ── OMR withdrawal (full-reserve queue) ──
 export async function requestWithdraw(pool: DbPool, accountId: DomainValue, amount: DomainValue, toAddress: DomainValue) {
+  chainConfig();
+  signerAccount();
   const amt = Math.floor(Number(amount) * 1e6) / 1e6;          // clamp to the ledger's 6-dp precision
   if (!(amt > 0)) throw new GameError('amount', 'Positive amounts only.');
   // THE EXIT TOLL (founder-directed): every withdrawal pays a tax that splits DEV revenue + the
@@ -385,9 +387,11 @@ export async function cancelQueuedWithdraw(pool: DbPool, accountId: DomainValue,
     if (!v) throw new GameError('no_voucher', 'No such withdrawal on your account.');
     if (v.kind !== 'omr') throw new GameError('not_omr', 'Only a queued $OMR withdrawal can be cancelled here.');
     if (v.status !== 'queued') throw new GameError('not_queued', 'Only an unsigned (queued) withdrawal can be cancelled — a signed voucher may already be claimable on-chain.');
-    // reverse the burn (net 0): +withdraw:omr credits the $OMR back — the reclaimExpiredVouchers pattern
+    // reverse the burn (net 0): +withdraw:omr credits the $OMR back — the reclaimExpiredVouchers pattern.
+    // Stamp outside the fresh early-exit window so cancelling/reclaiming never resets aged or already-taxed OMR to age 0.
     await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [accountId, Number(v.amount)]);
-    await ledger(client, { accountId, currency: 'omr', amount: Number(v.amount), reason: 'withdraw:omr' });
+    const refundTxId = await ledger(client, { accountId, currency: 'omr', amount: Number(v.amount), reason: 'withdraw:omr' });
+    await client.query('UPDATE transactions SET at = $2 WHERE id = $1', [refundTxId, new Date(0)]);
     await client.query("UPDATE vouchers SET status='cancelled' WHERE id=$1", [voucherId]);
     await client.query('COMMIT');
     return { cancelled: true, refunded: Number(v.amount) };
@@ -408,6 +412,7 @@ export async function requestGearWithdraw(pool: DbPool, accountId: DomainValue, 
     const g = (await client.query('SELECT * FROM account_gear WHERE account_id=$1 AND gear_id=$2 FOR UPDATE', [accountId, gearId])).rows[0];
     if (!g) throw new GameError('no_gear', "You don't own that gear.");
     if (g.minted_onchain) throw new GameError('already', 'That gear is already on-chain.');
+    if (g.listed) throw new GameError('listed', 'Cancel the auction consignment before extracting that gear.');
     await client.query('UPDATE account_gear SET minted_onchain=true WHERE account_id=$1 AND gear_id=$2', [accountId, gearId]);
 
     const res = (await client.query('SELECT * FROM chain_reserve WHERE id=1 FOR UPDATE')).rows[0];
@@ -461,6 +466,16 @@ export async function requestItemWithdraw(pool: DbPool, accountId: DomainValue, 
     // a lender's collateral or a cargo run.
     const blocked = k.esc(row);
     if (blocked) throw new GameError('busy', blocked);
+    if (kind === 'car') {
+      const hlRow = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [accountId])).rows[0];
+      if (hlRow?.heirloom_car_id && String(hlRow.heirloom_car_id) === String(row.id)) {
+        throw new GameError('heirloom', 'That car is sealed in your Dynasty Vault as an heirloom — unmark it before extracting.');
+      }
+    }
+    if (kind === 'boat') {
+      const openRv = (await client.query('SELECT 1 FROM port_rendezvous_offers WHERE boat_id=$1', [row.id])).rows[0];
+      if (openRv) throw new GameError('busy', 'Cancel the open rendezvous handoff offer on that boat first.');
+    }
     const tokenKey = `${kind}:${k.catalog(row)}:${String(row.rarity || 'common')}:${row.id}`;
     itemTokenId(tokenKey); // fail closed BEFORE anything is written if the class is unknown
     await client.query(`UPDATE ${k.table} SET minted_onchain=true, ${k.clear} WHERE id=$1`, [row.id]);
@@ -808,7 +823,8 @@ export async function reclaimExpiredVouchers(pool: DbPool, reader = undefined) {
         if (v.kind === 'omr') {
           await client.query('SELECT 1 FROM account_persistent WHERE account_id=$1 FOR UPDATE', [v.account_id]);
           await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [v.account_id, Number(v.amount)]);
-          await ledger(client, { accountId: v.account_id, currency: 'omr', amount: Number(v.amount), reason: 'withdraw:omr' }); // reverses the burn (net 0)
+          const refundTxId = await ledger(client, { accountId: v.account_id, currency: 'omr', amount: Number(v.amount), reason: 'withdraw:omr' }); // reverses the burn (net 0)
+          await client.query('UPDATE transactions SET at = $2 WHERE id = $1', [refundTxId, new Date(0)]);
           omrReclaimed += Number(v.amount);
         } else if (v.kind === 'car' || v.kind === 'boat') {
           const { itemId } = itemKeyParts(v.gear_id);
@@ -892,6 +908,13 @@ async function applyReimport(client: PoolClientLike, ref: DomainValue, wallet: D
       'SELECT minted_onchain FROM account_gear WHERE account_id=$1 AND gear_id=$2 FOR UPDATE',
       [acct.account_id, catalogId])).rows[0];
     if (row && !row.minted_onchain) return null; // case 3 — in-game copy held; wait
+    if (row) {
+      const pendingVoucher = (await client.query(
+        "SELECT 1 FROM vouchers WHERE account_id=$1 AND kind='gear' AND gear_id=$2 AND status='signed' AND NOT claimed_onchain LIMIT 1",
+        [acct.account_id, catalogId],
+      )).rows[0];
+      if (pendingVoucher) return null; // extraction voucher still unresolved — wait until claimed or expired
+    }
     if (!row)
       await client.query('INSERT INTO account_gear (account_id, gear_id, minted_onchain) VALUES ($1,$2,false)',
         [acct.account_id, catalogId]);
@@ -984,8 +1007,15 @@ export async function strandedItems(pool: DbPool) {
       if (p.kind === 'gear') {
         const row = (await pool.query(
           'SELECT minted_onchain FROM account_gear WHERE account_id=$1 AND gear_id=$2', [acct.account_id, p.catalog_id])).rows[0];
+        const pendingVoucher = row?.minted_onchain
+          ? (await pool.query(
+            "SELECT 1 FROM vouchers WHERE account_id=$1 AND kind='gear' AND gear_id=$2 AND status='signed' AND NOT claimed_onchain LIMIT 1",
+            [acct.account_id, p.catalog_id],
+          )).rows[0]
+          : null;
         reason = row && !row.minted_onchain ? 'in-game copy held — applies when it extracts or is lost'
-          : 'resolvable — the next sweep should apply it';
+          : pendingVoucher ? 'pending gear extraction voucher — applies once claimed or expired'
+            : 'resolvable — the next sweep should apply it';
       } else {
         const ch = (await pool.query(
           'SELECT 1 FROM characters WHERE account_id=$1 AND alive LIMIT 1', [acct.account_id])).rows[0];
@@ -1331,9 +1361,10 @@ export async function recordDeedTransfer(pool: DbPool, { tokenId, to, from }: Do
       if (row.extracted_by_account) {
         const ch = (await client.query(
           'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [row.extracted_by_account])).rows[0];
-        if (ch) await client.query(
-          `INSERT INTO notifications (character_id, type, payload) VALUES ($1,'deed_transferred',$2)`,
-          [ch.id, JSON.stringify({ name: row.name, note: 'your extracted street changed hands on-chain — new deliveries stop targeting it' })]);
+        if (ch) await notify(client, ch.id, 'deed_transferred', {
+          name: row.name,
+          note: 'your extracted street changed hands on-chain — new deliveries stop targeting it',
+        });
       }
     }
     await client.query('COMMIT');

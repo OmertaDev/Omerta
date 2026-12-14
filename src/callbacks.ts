@@ -99,16 +99,14 @@ async function findSignal(pool: DbPool, pre: DomainValue, source: string): Promi
     const row = (await pool.query(
       `SELECT f.npc_character_id, n.id AS npc_id, n.account_id AS npc_account, n.name AS npc_name, n.loc AS npc_loc
          FROM city_npc_favors f
-         LEFT JOIN characters n ON n.id = f.npc_character_id AND n.alive AND n.is_npc
-        WHERE f.owner_character_id=$1 AND f.favor >= 1
+         INNER JOIN characters n ON n.id = f.npc_character_id AND n.alive AND n.is_npc AND n.generation = f.npc_generation
+        WHERE f.owner_character_id=$1 AND f.owner_generation=$2 AND f.favor >= 1
         ORDER BY f.favor DESC LIMIT 1`,
-      [pre.id],
+      [pre.id, Number(pre.generation || 1)],
     )).rows[0];
     if (row) {
       return {
-        npc: row.npc_id
-          ? { id: row.npc_id, account_id: row.npc_account, name: row.npc_name, loc: row.npc_loc }
-          : null,
+        npc: { id: row.npc_id, account_id: row.npc_account, name: row.npc_name, loc: row.npc_loc },
       };
     }
     const fav = (await pool.query(
@@ -147,7 +145,7 @@ async function findSignal(pool: DbPool, pre: DomainValue, source: string): Promi
 
 export async function maybeCallback(pool: DbPool, accountId: DomainValue) {
   const pre = (await pool.query(
-    'SELECT id, account_id, respect, loc, aha_stage, aha_rival, aha_rival_name, is_npc FROM characters WHERE account_id=$1 AND alive',
+    'SELECT id, account_id, generation, respect, loc, aha_stage, aha_rival, aha_rival_name, is_npc FROM characters WHERE account_id=$1 AND alive',
     [accountId],
   )).rows[0];
   if (!pre || pre.is_npc) return null;

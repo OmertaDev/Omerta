@@ -179,7 +179,13 @@ export async function forgeCharacter(pool: DbPool, accountId: DomainValue) {
     // audited addXp (XP is not a currency; zero §10.4 surface). Max 5 bands = 200 XP ≈ level 4
     // against a cap of 25: schooling, never mastery.
     let affinity: DomainValue = null;
-    if (arche && !ch.forged) {
+    const priorAffinity = arche
+      ? (await client.query(
+        "SELECT 1 FROM rng_audit WHERE character_id=$1 AND action='wallet_forge' AND outcome NOT LIKE 'unknown %' LIMIT 1",
+        [ch.id],
+      )).rows[0]
+      : null;
+    if (arche && !ch.forged && !priorAffinity) {
       const a = WALLET_FORGE.ARCHETYPES[arche];
       const affXp = WALLET_FORGE.AFFINITY_XP_PER_BAND * (tiers.ageTier + tiers.velTier);
       if (affXp > 0) {

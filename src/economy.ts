@@ -462,14 +462,31 @@ export async function useItem(ch: CharacterRecord, itemId: DomainValue, client: 
 }
 
 // ═══════════════════ TRADE GOODS (§7.11) ═══════════════════
+function parsePositiveQty(qty: DomainValue): number {
+  if (typeof qty === 'boolean') throw new GameError('bad_qty', 'Choose a positive whole number of goods.');
+  if (typeof qty !== 'number' && !(typeof qty === 'string' && /^\d+$/.test(qty.trim()))) {
+    throw new GameError('bad_qty', 'Choose a positive whole number of goods.');
+  }
+  const n = Number(qty);
+  if (!Number.isSafeInteger(n) || n <= 0) {
+    throw new GameError('bad_qty', 'Choose a positive whole number of goods.');
+  }
+  return n;
+}
+
 export async function buyGood(ch: CharacterRecord, goodId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp', msgs: {
+    jailed: 'No working the shops from lockup.',
+    safe: "No trading goods while you're to ground — a safehouse is a shield, not a bunker.",
+    witpro: "You're in protective custody — keep your head down.",
+    hosp: "You're laid up under the Doc's care.",
+  } });
   const g = GOODS.find((x: DomainValue) => x.id === goodId);
   if (!g) throw new GameError('bad_good', 'No such good.');
   const minLvl = goodMinLevelOf(goodId);
   if (levelOf(Number(ch.respect)) < minLvl)
     throw new GameError('level', `Need level ${minLvl} to source ${g.name}.`);
-  const n = Number(qty);
-  if (!Number.isSafeInteger(n) || n <= 0) throw new GameError('bad_qty', 'Choose a positive whole number of goods.');
+  const n = parsePositiveQty(qty);
   const cap = trunkCap(h);
   if (cargoCount(h.owned.cargo) + n > cap) throw new GameError('cargo', `The trunk holds ${cap} units. Better Wheels carry more.`);
   const block = priceBlock();
@@ -489,10 +506,15 @@ export async function buyGood(ch: CharacterRecord, goodId: DomainValue, qty: Dom
 }
 
 export async function sellGood(ch: CharacterRecord, goodId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp', msgs: {
+    jailed: 'No working the shops from lockup.',
+    safe: "No trading goods while you're to ground — a safehouse is a shield, not a bunker.",
+    witpro: "You're in protective custody — keep your head down.",
+    hosp: "You're laid up under the Doc's care.",
+  } });
   const g = GOODS.find((x: DomainValue) => x.id === goodId);
   if (!g) throw new GameError('bad_good', 'No such good.');
-  const req = Number(qty);
-  if (!Number.isSafeInteger(req) || req <= 0) throw new GameError('bad_qty', 'Choose a positive whole number of goods.');
+  const req = parsePositiveQty(qty);
   const have = h.owned.cargo[goodId] || 0;
   const n = Math.min(req, have);
   if (n <= 0) throw new GameError('none', 'Nothing of that in the trunk.');
@@ -605,6 +627,10 @@ export async function sellAsset(ch: CharacterRecord, assetId: DomainValue, clien
   const a = ASSETS.find((x: DomainValue) => x.id === assetId);
   if (!a) throw new GameError('bad_asset', 'No such asset.');
   if (!h.owned.assets.includes(a.id)) throw new GameError('none', "You don't own that.");
+  const cargoLoss = Number(a.cargo || 0);
+  if (cargoLoss > 0 && cargoCount(h.owned.cargo || {}) > trunkCap(h) - cargoLoss) {
+    throw new GameError('cargo', 'Unload your trunk before selling those wheels.');
+  }
   const back = Math.floor(a.price * 0.8); // prototype sells back at 80% (spec §5.4 says 70% — discrepancy; prototype wins per CLAUDE.md)
   const fee = Math.ceil(back * 0.01), tax = Math.ceil(back * 0.01);
   const net = back - fee - tax;

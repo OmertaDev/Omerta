@@ -2,25 +2,49 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // LOAN SHARKING — the Shylock (design omerta-loan-sharking-design.md). The game's first player-to-
 import crypto from 'node:crypto';
 import { GameError, ledger, notify, bus, track } from './game.ts';
-import { LOAN, loanVig, loanOwed, paperTake, M3, EXCHANGE, carCollateralValue, levelOf, HONOR , jailed, hospitalized, safeHoused, usd } from './rules.ts';
+import { LOAN, loanVig, loanOwed, paperTake, M3, EXCHANGE, carCollateralValue, levelOf, HONOR, jailed, hospitalized, safeHoused, witproActive, usd } from './rules.ts';
 import { logCarCollect } from './collection.ts';
 import { bumpHonor, sqlHonorDelta } from './honor.ts';
+import { refundPot } from './social/contracts.ts';
 
 const uid = () => crypto.randomUUID();
 const isWanted = (ch: CharacterRecord) => ch.wanted_until && new Date(ch.wanted_until) > new Date();
 const SECURED_LOAN_MAX = Number((LOAN as DomainValue).SECURED_MAX || 25_000_000);
 
-async function postWantedBounty(client: PoolClientLike, targetId: DomainValue, h: DomainValue) {
-  const already = (await client.query("SELECT 1 FROM bounty_contributors WHERE target_character=$1 AND kind='kill' AND contributor='HOUSE'", [targetId])).rows[0];
-  if (already) return; // already has a standing price on their head
+async function postWantedBounty(client: PoolClientLike, targetId: DomainValue, h: DomainValue, callerCh: CharacterRecord | null = null) {
   const tgt = (await client.query('SELECT respect FROM characters WHERE id=$1', [targetId])).rows[0];
   if (!tgt || levelOf(Number(tgt.respect)) < LOAN.WANTED_MIN_LVL) return;
-  const bounty = LOAN.WANTED_BOUNTY;
+  const prePot = (await client.query("SELECT expires_at FROM bounties WHERE target_character=$1 AND kind='kill'", [targetId])).rows[0];
+  if (prePot && prePot.expires_at && new Date(prePot.expires_at).getTime() <= Date.now() + 5000) {
+    const skip = new Set<string>([String(targetId), ...(callerCh?.id ? [String(callerCh.id)] : [])]);
+    const preFunders = (await client.query(
+      "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind='kill' AND NOT funder_gang AND contributor <> 'HOUSE'",
+      [targetId],
+    )).rows.map((r: DomainValue) => String(r.contributor)).filter((id: string) => !skip.has(id)).sort();
+    for (const id of preFunders) {
+      await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [id]);
+    }
+    const preGangFunders = (await client.query(
+      "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind='kill' AND funder_gang",
+      [targetId],
+    )).rows.map((r: DomainValue) => String(r.contributor)).sort();
+    for (const id of preGangFunders) {
+      await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [id]);
+    }
+  }
   const pot = (await client.query("SELECT amount, expires_at FROM bounties WHERE target_character=$1 AND kind='kill' FOR UPDATE", [targetId])).rows[0];
+  const live = Boolean(pot && !(pot.expires_at && new Date(pot.expires_at) <= new Date()));
+  if (pot && !live) {
+    const { selfRefund } = await refundPot(client, targetId, 'kill', callerCh?.id || null);
+    if (callerCh && selfRefund > 0) callerCh.cash = Number(callerCh.cash) + selfRefund;
+  }
+  const already = (await client.query("SELECT 1 FROM bounty_contributors WHERE target_character=$1 AND kind='kill' AND contributor='HOUSE'", [targetId])).rows[0];
+  if (already) return; // already has a standing price on their head
+  const bounty = LOAN.WANTED_BOUNTY;
   const poolRow = (await client.query('SELECT pool FROM street_tax WHERE id=1 FOR UPDATE')).rows[0];
   if (!poolRow || Number(poolRow.pool) < bounty) return; // never drive the confiscation pool negative
   const wantedExp = new Date(Date.now() + LOAN.WANTED_MS);
-  if (pot) { // ride a player's existing kill pot — top it up, keep it live for the pursuit window
+  if (live) { // ride a player's existing live kill pot — top it up, keep it live for the pursuit window
     const exp = pot.expires_at && new Date(pot.expires_at) > wantedExp ? new Date(pot.expires_at) : wantedExp;
     await client.query("UPDATE bounties SET amount=$2, expires_at=$3 WHERE target_character=$1 AND kind='kill'", [targetId, Number(pot.amount) + bounty, exp]);
   } else {
@@ -139,15 +163,15 @@ export async function loanBoard(pool: DomainValue, ch: DomainValue) {
 }
 
 export async function loanExactAvailability(pool: DomainValue, ch: CharacterRecord, acct: DomainValue = {}, owned: DomainValue = {}) {
-  const maxCar = (owned.cars || []).filter((car: DomainValue) => !car.listed && !car.pledged)
+  const maxCar = (owned.cars || []).filter((car: DomainValue) => !car.listed && !car.pledged && car.race_limit == null && !car.pink_slip)
     .reduce((best: DomainValue, car: DomainValue) => Math.max(best, carCollateralValue(car.model_id, car.trim_id, car.dmg)), 0);
-  const canTakeOffer = !jailed(ch) && !ch.welsher && !(Number(ch.welsher_debt || 0) > 0) && !!(await pool.query(
+  const canTakeOffer = !jailed(ch) && !safeHoused(ch) && !witproActive(ch) && !ch.welsher && !(Number(ch.welsher_debt || 0) > 0) && !!(await pool.query(
     `SELECT 1 FROM loans l
       WHERE l.status='open' AND l.lender_character <> $1
         AND (l.offered_to IS NULL OR l.offered_to=$1)
         AND l.collateral_min <= $2 AND l.collateral_omr <= $3
       LIMIT 1`, [ch.id, maxCar, Number(acct.omr || 0)])).rows[0];
-  const canBuyPaper = !jailed(ch) && !safeHoused(ch) && !!(await pool.query(
+  const canBuyPaper = !jailed(ch) && !safeHoused(ch) && !witproActive(ch) && !!(await pool.query(
     `SELECT 1 FROM loans l JOIN characters seller ON seller.id=l.lender_character AND seller.alive
       WHERE l.status='active' AND l.for_sale IS NOT NULL AND l.for_sale <= $2
         AND (l.due_at IS NULL OR l.due_at > now())
@@ -162,21 +186,21 @@ export function loanAvailability(ch: CharacterRecord, acct: DomainValue = {}, ow
   const hasBorrowerDebt = active.some((loan: DomainValue) => loan.role === 'borrower') || !!board.house?.yourMarker;
   const canRepay = active.some((loan: DomainValue) => loan.role === 'borrower' && cash >= Number(loan.owed || Infinity))
     || (!!board.house?.yourMarker && cash >= Number(board.house.yourMarker.owed || Infinity));
-  const canLend = !jailed(ch) && !safeHoused(ch) && cash >= Number(board.terms?.min || LOAN.MIN);
+  const canLend = !jailed(ch) && !safeHoused(ch) && !witproActive(ch) && cash >= Number(board.terms?.min || LOAN.MIN);
   const collateralFits = (offer: DomainValue) => {
     if (Number(offer.collateralOmr || 0) > Number(acct.omr || 0)) return false;
     const minimum = Number(offer.collateralMin || 0);
     if (minimum <= 0) return true;
-    return (owned.cars || []).some((car: DomainValue) => !car.listed && !car.pledged
+    return (owned.cars || []).some((car: DomainValue) => !car.listed && !car.pledged && car.race_limit == null && !car.pink_slip
       && carCollateralValue(car.model_id, car.trim_id, car.dmg) >= minimum);
   };
-  const canTakeOffer = !jailed(ch) && !ch.welsher && !(Number(ch.welsher_debt || 0) > 0) && !hasBorrowerDebt
+  const canTakeOffer = !jailed(ch) && !safeHoused(ch) && !witproActive(ch) && !ch.welsher && !(Number(ch.welsher_debt || 0) > 0) && !hasBorrowerDebt
     && (exact && Object.hasOwn(exact, 'canTakeOffer') ? !!exact.canTakeOffer
       : (board.offers || []).some((offer: DomainValue) => !offer.mine && (!offer.directed || offer.forMe) && collateralFits(offer)));
   const house = board.house || {};
-  const canTakeHouse = !jailed(ch) && !ch.welsher && !(Number(ch.welsher_debt || 0) > 0) && !hasBorrowerDebt && !!house.eligible
+  const canTakeHouse = !jailed(ch) && !safeHoused(ch) && !witproActive(ch) && !ch.welsher && !(Number(ch.welsher_debt || 0) > 0) && !hasBorrowerDebt && !!house.eligible
     && Number(house.available || 0) >= Number(house.min || LOAN.HOUSE_MIN);
-  const canBuyPaper = !jailed(ch) && !safeHoused(ch)
+  const canBuyPaper = !jailed(ch) && !safeHoused(ch) && !witproActive(ch)
     && (exact && Object.hasOwn(exact, 'canBuyPaper') ? !!exact.canBuyPaper
       : (board.paper || []).some((paper: DomainValue) => !paper.mine && !paper.borrowerMe && !paper.overdue
         && cash >= Number(paper.price || Infinity)));
@@ -185,13 +209,15 @@ export function loanAvailability(ch: CharacterRecord, acct: DomainValue = {}, ow
   const policyOnly = agent && (canBorrow || canBuyPaper) && !canRepay && !canLend;
   return {
     ready, blocker: ready ? null : policyOnly ? 'policy'
-      : (jailed(ch) || safeHoused(ch)) ? 'status' : 'resource',
+      : (jailed(ch) || safeHoused(ch) || witproActive(ch)) ? 'status' : 'resource',
     canLend, canRepay, canBorrow, canTakeHouse, canTakeOffer, canBuyPaper,
   };
 }
 
 export async function takeHouseLoan(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No taking a loan from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'No taking loans from a safehouse — surface first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no taking markers under marshal cover.");
   if (ch.welsher || Number(ch.welsher_debt || 0) > 0) throw new GameError('welsher', 'The house knows your name. Nobody lends to a welsher — square up first.');
   const lvl = levelOf(Number(ch.respect));
   if (lvl < LOAN.HOUSE_MIN_LVL) throw new GameError('level', `The window opens at level ${LOAN.HOUSE_MIN_LVL}.`);
@@ -279,6 +305,7 @@ export async function offerLoan(ch: CharacterRecord, body: DomainValue, client: 
   const maxCollateral = Math.max(LOAN.COLLATERAL_MAX, isSecured && amount > LOAN.MAX ? SECURED_LOAN_MAX : LOAN.COLLATERAL_MAX);
   if (jailed(ch)) throw new GameError('jailed', 'No running your book from a cell.');
   if (safeHoused(ch)) throw new GameError('safe', 'No fronting money from a safehouse — come out first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no running your book under marshal cover.");
   if (amount < LOAN.MIN || amount > maxLoan) throw new GameError('amount', `A loan is ${usd(LOAN.MIN)}–${usd(maxLoan)}.`);
   if (!(rate > 0) || rate > LOAN.RATE_MAX) throw new GameError('rate', `The vig runs up to ${Math.round(LOAN.RATE_MAX * 100)}%.`);
   if (hours < LOAN.TERM_MIN_H || hours > LOAN.TERM_MAX_H) throw new GameError('hours', `Terms run ${LOAN.TERM_MIN_H}–${LOAN.TERM_MAX_H} hours.`);
@@ -307,6 +334,7 @@ export async function offerLoan(ch: CharacterRecord, body: DomainValue, client: 
 export async function requestCollateralLoan(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No posting loan requests from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', 'No pledging collateral from a safehouse — come out first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no pledging collateral under marshal cover.");
   if (ch.welsher || Number(ch.welsher_debt || 0) > 0) throw new GameError('welsher', 'Nobody funds a welsher — square your name first.');
   const principal = Math.floor(Number(body?.principal ?? body?.amount) || 0);
   const rawRate = body?.rate != null ? Number(body.rate) : (Number(body?.maxVigBps) || 0) / 10000;
@@ -335,6 +363,7 @@ export async function requestCollateralLoan(ch: CharacterRecord, body: DomainVal
     if (!car) throw new GameError('no_car', 'Pledge a car from your garage.');
     if (car.listed) throw new GameError('listed', "That car's on the block — cancel the listing before pledging it.");
     if (car.pledged) throw new GameError('pledged', 'That car is already pledged.');
+    if (car.race_limit != null || car.pink_slip) throw new GameError('race_reserved', "It's reserved on the race board — withdraw it first.");
     if (car.onchain_token_id) throw new GameError('extracted', 'Extracted cars cannot secure an in-city loan.');
     const hl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
     if (hl?.heirloom_car_id === car.id) throw new GameError('heirloom', 'Heirloom vehicles cannot be pledged as loan collateral.');
@@ -381,6 +410,7 @@ export const postCollateralRequest = requestCollateralLoan;
 export async function fundLoanRequest(lender: CharacterRecord, borrower: CharacterRecord, requestId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(lender)) throw new GameError('jailed', 'No funding loans from a cell.');
   if (safeHoused(lender)) throw new GameError('safe', 'No fronting capital from a safehouse.');
+  if (witproActive(lender)) throw new GameError('witpro', "You're in protective custody — no fronting capital under marshal cover.");
   if (lender.id === borrower.id) throw new GameError('own', "You can't fund your own loan request.");
   const reqRow = (await client.query('SELECT * FROM collateral_loan_requests WHERE id=$1 FOR UPDATE', [requestId])).rows[0];
   if (!reqRow || reqRow.status !== 'open' || new Date(reqRow.expires_at) <= new Date())
@@ -450,6 +480,8 @@ export async function cancelLoanRequest(ch: CharacterRecord, requestId: DomainVa
 // ≥ collateral_min — the car locks (`cars.pledged`) and is seized to the lender on default.
 export async function takeLoan(ch: CharacterRecord, loanId: DomainValue, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No taking a loan from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'No taking loans from a safehouse — surface first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no borrowing under marshal cover.");
   const loan = (await client.query('SELECT * FROM loans WHERE id=$1 FOR UPDATE', [loanId])).rows[0];
   if (!loan || loan.status !== 'open') throw new GameError('gone', 'That offer is off the table.');
   if (loan.lender_character === ch.id) throw new GameError('own', "You can't take your own money.");
@@ -463,6 +495,7 @@ export async function takeLoan(ch: CharacterRecord, loanId: DomainValue, carId: 
     if (!car) throw new GameError('no_car', 'That offer wants collateral — pledge a car from your garage.');
     if (car.listed) throw new GameError('listed', "That car's on the block — cancel the listing before pledging it.");
     if (car.pledged) throw new GameError('pledged', 'That car is already pledged against another debt.');
+    if (car.race_limit != null || car.pink_slip) throw new GameError('race_reserved', "It's reserved on the race board — withdraw it first.");
     const hl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
     if (hl?.heirloom_car_id && String(hl.heirloom_car_id) === String(car.id)) {
       throw new GameError('heirloom', 'That car is locked as your Dynasty Heirloom — unmark it in Dynasty before pledging it.');
@@ -535,6 +568,7 @@ export async function repayLoan(ch: CharacterRecord, lender: DomainValue, loanId
 export async function collectLoan(ch: CharacterRecord, borrower: DomainValue, loanId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No collecting debts from a cell.');
   if (safeHoused(ch)) throw new GameError('safe', 'No shaking anyone down while you’re to ground.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no shaking anyone down under marshal cover.");
   if (hospitalized(ch)) throw new GameError('hurt', 'You’re in no shape to break legs.');
   const loan = (await client.query('SELECT * FROM loans WHERE id=$1 FOR UPDATE', [loanId])).rows[0];
   if (!loan || loan.status !== 'active') throw new GameError('no_loan', 'No such debt to collect.');
@@ -554,7 +588,7 @@ export async function collectLoan(ch: CharacterRecord, borrower: DomainValue, lo
   borrower.welsher = true;                                          // marked — can't borrow again
   await bumpHonor(client, borrower, HONOR.WELSH); // #1: a broken word stains the name (direct SQL — honor isn't positional)
   borrower.wanted_until = new Date(Date.now() + LOAN.WANTED_MS);     // WANTED: omertà stripped + hunted
-  await postWantedBounty(client, borrower.id, h);                   // the underworld puts a price on their head
+  await postWantedBounty(client, borrower.id, h, ch);               // the underworld puts a price on their head
   if (collected > 0) {
     borrower.cash = Number(borrower.cash) - fromPocket;
     borrower.bank = Number(borrower.bank) - fromTransit;
@@ -567,6 +601,8 @@ export async function collectLoan(ch: CharacterRecord, borrower: DomainValue, lo
   let carSeized: DomainValue = null;
   if (loan.collateral_car) {
     await client.query('UPDATE cars SET character_id=$2, pledged=false, race_limit=NULL, pink_slip=false, nos=0 WHERE id=$1', [loan.collateral_car, ch.id]); // clear race flags on seizure (lender consent)
+    await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [borrower.id, loan.collateral_car]);
+    if (String(borrower.getaway_car_id || '') === String(loan.collateral_car)) borrower.getaway_car_id = null;
     await logCarCollect(client, ch.id, loan.collateral_car); // THE COLLECTION
     if (h.victimOwned?.cars) h.victimOwned.cars = h.victimOwned.cars.filter((c: DomainValue) => c.id !== loan.collateral_car);
     if (h.owned?.cars && !h.owned.cars.some((x: DomainValue) => x.id === loan.collateral_car)) {
@@ -610,6 +646,8 @@ export async function collectLoan(ch: CharacterRecord, borrower: DomainValue, lo
 
 export async function sellPaper(ch: CharacterRecord, loanId: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No trading paper from a cell.');
+  if (safeHoused(ch)) throw new GameError('safe', 'No trading paper from a safehouse — surface first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no trading paper under marshal cover.");
   const price = Math.floor(Number(body?.price) || 0);
   if (price < LOAN.PAPER_MIN || price > LOAN.PAPER_MAX) throw new GameError('price', `A paper sells for ${usd(LOAN.PAPER_MIN)}–${usd(LOAN.PAPER_MAX)}.`);
   const loan = (await client.query('SELECT * FROM loans WHERE id=$1 FOR UPDATE', [loanId])).rows[0];
@@ -636,6 +674,7 @@ export async function unsellPaper(ch: CharacterRecord, loanId: DomainValue, clie
 export async function buyPaper(ch: CharacterRecord, seller: DomainValue, loanId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No buying paper from a cell.');
   if (safeHoused(ch)) throw new GameError('safe', 'Nobody signs paper over to a ghost — surface first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no buying paper under marshal cover.");
   const loan = (await client.query('SELECT * FROM loans WHERE id=$1 FOR UPDATE', [loanId])).rows[0];
   if (!loan || loan.status !== 'active' || loan.for_sale == null) throw new GameError('gone', 'That paper is off the market.');
   if (loan.lender_character !== seller.id) throw new GameError('mismatch', 'The book doesn’t match.');
@@ -651,7 +690,7 @@ export async function buyPaper(ch: CharacterRecord, seller: DomainValue, loanId:
   const toSeller = price - take;
   ch.cash = Number(ch.cash) - price;
   seller.cash = Number(seller.cash) + toSeller;
-  await client.query('UPDATE loans SET lender_character=$2, for_sale=NULL, inherited=false WHERE id=$1', [loanId, ch.id]);
+  await client.query('UPDATE loans SET lender_character=$2, for_sale=NULL WHERE id=$1', [loanId, ch.id]);
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [take]); // the house take → the buyback pool
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -price, reason: 'loan:paper', counterparty: seller.id });
   await h.ledger(client, { characterId: seller.id, currency: 'cash', amount: toSeller, reason: 'loan:paper', counterparty: ch.id });
@@ -690,12 +729,13 @@ export async function squareWanted(ch: CharacterRecord, client: PoolClientLike, 
   return { ok: true, cost, cleared: true, welsherDebt: Math.max(0, Math.floor(Number(ch.welsher_debt || 0))) };
 }
 
-async function distributeWelsherPayment(
+export async function distributeWelsherPayment(
   client: PoolClientLike,
   ch: CharacterRecord,
   payTotal: number,
   ledgerFn: ActionContext['ledger'],
   notifyFn: ActionContext['notify'] | null = null,
+  opts: { skipLocked?: boolean } = {},
 ) {
   const rows = (await client.query(
     'SELECT lender_id, amount FROM welsher_debts WHERE borrower_id=$1 AND amount > 0 ORDER BY created_at ASC, lender_id ASC FOR UPDATE',
@@ -704,13 +744,13 @@ async function distributeWelsherPayment(
   const lenderIds = [...new Set([
     ...rows.map((r: DomainValue) => String(r.lender_id)),
     ...(ch.welsher_lender ? [String(ch.welsher_lender)] : []),
-  ].filter((id) => id && id !== 'HOUSE'))].sort();
+  ].filter((id) => id && id !== 'HOUSE' && id !== String(ch.id)))].sort();
+  const lockSql = opts.skipLocked
+    ? 'SELECT id FROM characters WHERE id = ANY($1) AND alive ORDER BY id FOR UPDATE SKIP LOCKED'
+    : 'SELECT id FROM characters WHERE id = ANY($1) AND alive ORDER BY id FOR UPDATE';
   const aliveLenders = new Set<string>(
     lenderIds.length
-      ? (await client.query(
-        'SELECT id FROM characters WHERE id = ANY($1) AND alive ORDER BY id FOR UPDATE',
-        [lenderIds],
-      )).rows.map((r: DomainValue) => String(r.id))
+      ? (await client.query(lockSql, [lenderIds])).rows.map((r: DomainValue) => String(r.id))
       : [],
   );
   let remToPay = payTotal;
@@ -783,7 +823,7 @@ export async function garnishWelsherDebt(
   if (debt <= 0 || !(grossInflow > 0)) return 0;
   const g = Math.min(debt, Math.floor(grossInflow * 0.5));
   if (g <= 0) return 0;
-  await distributeWelsherPayment(client, ch, g, ledgerFn, null);
+  await distributeWelsherPayment(client, ch, g, ledgerFn, null, { skipLocked: true });
   return g;
 }
 
@@ -872,6 +912,7 @@ export async function voidLoansAtDeath(client: PoolClientLike, victimId: DomainV
           if (moved.rowCount) {
             carRepossessed = true;
             repossessedCars++;
+            await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [victimId, l.collateral_car]);
             await logCarCollect(client, l.lender_character, l.collateral_car);
             if (killerCh && killerCh.id === l.lender_character && h.owned?.cars && !h.owned.cars.some((x: DomainValue) => x.id === l.collateral_car)) {
               h.owned.cars.push(moved.rows[0]);
@@ -1072,8 +1113,11 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
       if (!loan || (!loan.collateral_car && !(Number(loan.collateral_omr) > 0)) || new Date(loan.due_at) >= graceCut) { await client.query('ROLLBACK'); continue; }
       if (loan.lender_character !== pre.lender_character || loan.borrower_character !== pre.borrower_character) { await client.query('ROLLBACK'); continue; }
       const car = (await client.query('SELECT id FROM cars WHERE id=$1', [loan.collateral_car])).rows[0];
-      if (car) await client.query('UPDATE cars SET character_id=$2, pledged=false, race_limit=NULL, pink_slip=false, nos=0 WHERE id=$1', [loan.collateral_car, loan.lender_character]); // clear race flags on forfeit (lender consent)
-      if (car) await logCarCollect(client, loan.lender_character, loan.collateral_car); // THE COLLECTION
+      if (car) {
+        await client.query('UPDATE cars SET character_id=$2, pledged=false, race_limit=NULL, pink_slip=false, nos=0 WHERE id=$1', [loan.collateral_car, loan.lender_character]); // clear race flags on forfeit (lender consent)
+        await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [loan.borrower_character, loan.collateral_car]);
+        await logCarCollect(client, loan.lender_character, loan.collateral_car); // THE COLLECTION
+      }
       const pomr = Math.floor(Number(loan.collateral_omr) || 0);
       if (pomr > 0) {
         await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [lenderInfo.account_id, pomr]);

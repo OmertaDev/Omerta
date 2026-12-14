@@ -55,9 +55,20 @@ async function applyBeltResult(client: PoolClientLike, winnerF: DomainValue, win
   return { belt: false, defended: false, holderChar: title.holder_char || null };
 }
 
-function contenderOf(rows: DomainValue, beltFighterId: DomainValue) {
-  return rows.filter((f: DomainValue) => f.id !== beltFighterId && !f.is_npc && Number(f.wins) >= 1)
-    .sort((a: DomainValue, b: DomainValue) => Number(b.wins) - Number(a.wins) || form(b) - form(a))[0] || null;
+function contenderOf(
+  rows: DomainValue,
+  beltFighterId: DomainValue,
+  beltHolderChar: DomainValue = null,
+  holderGangId: DomainValue = null,
+) {
+  return rows.filter((f: DomainValue) =>
+    f.id !== beltFighterId
+    && (!beltHolderChar || f.character_id !== beltHolderChar)
+    && (!holderGangId || !f.gang_id || f.gang_id !== holderGangId)
+    && !f.is_npc
+    && Number(f.wins) >= 1)
+    .sort((a: DomainValue, b: DomainValue) =>
+      Number(b.wins) - Number(a.wins) || form(b) - form(a) || String(a.id).localeCompare(String(b.id)))[0] || null;
 }
 
 export async function enforceBeltDefense(pool: DbPool) {
@@ -80,7 +91,17 @@ export async function enforceBeltDefense(pool: DbPool) {
       const openBout = chal
         ? (await client.query("SELECT 1 FROM boxing_bouts WHERE status='booked' AND (a_fighter=$1 OR b_fighter=$1) LIMIT 1", [chal.id])).rows[0]
         : null;
-      const unavailable = unavailableCalloutReason(chal) || (openBout ? 'booked' : null);
+      let sameGang = false;
+      if (chal && t.holder_char && chal.character_id) {
+        const gRows = (await client.query(
+          'SELECT character_id, gang_id FROM gang_members WHERE character_id IN ($1, $2)',
+          [t.holder_char, chal.character_id],
+        )).rows;
+        const hg = gRows.find((r: DomainValue) => r.character_id === t.holder_char)?.gang_id || null;
+        const cg = gRows.find((r: DomainValue) => r.character_id === chal.character_id)?.gang_id || null;
+        sameGang = Boolean(hg && cg && hg === cg);
+      }
+      const unavailable = unavailableCalloutReason(chal) || (openBout ? 'booked' : null) || (sameGang ? 'family' : null);
       if (!unavailable) { // crown an available challenger — you can't duck the #1 contender
         await client.query('UPDATE boxing_title SET holder_fighter=$1, holder_char=$2, holder_name=$3, since=now(), defenses=0, last_defense=now(), callout_fighter=NULL, callout_char=NULL, callout_deadline=NULL WHERE id=1',
           [chal.id, chal.character_id, chal.name]);
@@ -96,6 +117,18 @@ export async function enforceBeltDefense(pool: DbPool) {
     }
     const clock = t.last_defense || t.since;
     if (clock && Date.now() - new Date(clock).getTime() > BOXING.DEFENSE_MS) {
+      if (t.callout_fighter) {
+        await client.query('ROLLBACK');
+        return {};
+      }
+      const champOpenBout = (await client.query(
+        "SELECT 1 FROM boxing_bouts WHERE status='booked' AND (a_fighter=$1 OR b_fighter=$1) LIMIT 1",
+        [t.holder_fighter],
+      )).rows[0];
+      if (champOpenBout) {
+        await client.query('ROLLBACK');
+        return {};
+      }
       await client.query('UPDATE boxing_title SET holder_fighter=NULL, holder_char=NULL, holder_name=NULL, since=NULL, defenses=0, last_defense=NULL, callout_fighter=NULL, callout_char=NULL, callout_deadline=NULL WHERE id=1');
       if (t.holder_char) await notify(client, t.holder_char, 'belt_stripped', { fighter: t.holder_name, defenses: Number(t.defenses) });
       bus.emit('streets', { type: 'belt_stripped', fighter: t.holder_name });
@@ -116,9 +149,15 @@ export async function callOutChamp(ch: CharacterRecord, fighterId: DomainValue, 
   if (!t0 || !t0.holder_fighter) throw new GameError('no_champ', 'There is no champion to call out.');
   if (t0.holder_char === ch.id) throw new GameError('self', "You hold the belt — you can't call yourself out.");
   if (t0.callout_fighter) throw new GameError('callout_exists', "The champ's already been called out.");
+  const holderGangRow = t0.holder_char
+    ? (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [t0.holder_char])).rows[0]
+    : null;
+  const holderGangId = holderGangRow?.gang_id || null;
+  if (h.owned.gangId && holderGangId && h.owned.gangId === holderGangId)
+    throw new GameError('family', "They're family — no family matchups.");
   const rows = (await client.query(
-    'SELECT f.*, c.is_npc FROM fighters f JOIN characters c ON c.id=f.character_id AND c.alive')).rows;
-  const top = contenderOf(rows, t0.holder_fighter);
+    'SELECT f.*, c.is_npc, gm.gang_id FROM fighters f JOIN characters c ON c.id=f.character_id AND c.alive LEFT JOIN gang_members gm ON gm.character_id=f.character_id')).rows;
+  const top = contenderOf(rows, t0.holder_fighter, t0.holder_char, holderGangId);
   if (!top || top.character_id !== ch.id || top.id !== String(fighterId)) throw new GameError('not_contender', 'Only the #1 contender can call out the champ.');
   const [first, second] = [top.id, t0.holder_fighter].sort();
   await client.query('SELECT 1 FROM fighters WHERE id=$1 FOR UPDATE', [first]);
@@ -133,6 +172,14 @@ export async function callOutChamp(ch: CharacterRecord, fighterId: DomainValue, 
     throw new GameError('contention', 'The belt changed hands under you — try again.');
   if (!champF || champF.character_id !== title.holder_char)
     throw new GameError('contention', 'The champion changed under you — try again.');
+  const liveGangs = (await client.query(
+    'SELECT character_id, gang_id FROM gang_members WHERE character_id IN ($1, $2)',
+    [ch.id, title.holder_char],
+  )).rows;
+  const myGangLive = liveGangs.find((r: DomainValue) => r.character_id === ch.id)?.gang_id || null;
+  const champGangLive = liveGangs.find((r: DomainValue) => r.character_id === title.holder_char)?.gang_id || null;
+  if (myGangLive && champGangLive && myGangLive === champGangLive)
+    throw new GameError('family', "They're family — no family matchups.");
   if (injured(f)) throw new GameError('injured', 'Your fighter is laid up — heal before you call anybody out.');
   if (booked(f)) throw new GameError('booked', 'Your fighter is already on a card.');
   requireRested(f);
@@ -182,6 +229,16 @@ export async function acceptCallout(ch: CharacterRecord, client: PoolClientLike,
   if (!chalF) { // the challenger's fighter is gone — commit the void instead of rolling back on throw
     await client.query('UPDATE boxing_title SET callout_fighter=NULL, callout_char=NULL, callout_deadline=NULL WHERE id=1');
     return { ok: true, voided: true, reason: 'gone', message: 'The challenger is no longer in the game; callout cleared.' };
+  }
+  const liveGangs = (await client.query(
+    'SELECT character_id, gang_id FROM gang_members WHERE character_id IN ($1, $2)',
+    [ch.id, title.callout_char],
+  )).rows;
+  const myGangLive = liveGangs.find((r: DomainValue) => r.character_id === ch.id)?.gang_id || null;
+  const chalGangLive = liveGangs.find((r: DomainValue) => r.character_id === title.callout_char)?.gang_id || null;
+  if (myGangLive && chalGangLive && myGangLive === chalGangLive) {
+    await client.query('UPDATE boxing_title SET callout_fighter=NULL, callout_char=NULL, callout_deadline=NULL WHERE id=1');
+    return { ok: true, voided: true, reason: 'family', message: 'You and the challenger are now in the same family; callout cleared.' };
   }
   if (injured(champF)) throw new GameError('injured', 'Your fighter is laid up — heal before defending.');
   if (injured(chalF)) throw new GameError('challenger_unavailable', 'The challenger is laid up; their callout cannot cost you the belt.');
@@ -462,7 +519,7 @@ async function cancelBout(client: PoolClientLike, bout: DomainValue, killerCh?: 
   if (!locked || locked.status !== 'booked') return; // already resolved/cancelled — no double refund
   bout = locked;
   const bets = (await client.query(
-    'SELECT b.bettor_char, b.amount, c.alive FROM boxing_bets b LEFT JOIN characters c ON c.id=b.bettor_char WHERE b.bout_id=$1', [bout.id])).rows;
+    'SELECT b.bettor_char, b.amount, c.alive FROM boxing_bets b LEFT JOIN characters c ON c.id=b.bettor_char WHERE b.bout_id=$1 ORDER BY b.bettor_char', [bout.id])).rows;
   for (const b of bets) {
     const amt = Number(b.amount);
     if (b.alive) {
@@ -672,7 +729,10 @@ export async function boxingBoard(pool: DbPool, characterId: DomainValue) {
   const title = (await pool.query('SELECT * FROM boxing_title WHERE id=1')).rows[0] || {};
   const beltId = title.holder_fighter || null;
   const rows = (await pool.query(
-    `SELECT f.*, c.name AS manager, c.is_npc FROM fighters f JOIN characters c ON c.id = f.character_id AND c.alive`)).rows;
+    `SELECT f.*, c.name AS manager, c.is_npc, gm.gang_id
+       FROM fighters f
+       JOIN characters c ON c.id = f.character_id AND c.alive
+       LEFT JOIN gang_members gm ON gm.character_id = f.character_id`)).rows;
   const circuit = rows.map((f: DomainValue) => ({
     fighterId: f.id, managerId: f.character_id, manager: f.manager, name: f.name, form: form(f),
     record: `${Number(f.wins)}-${Number(f.losses)}`, wins: Number(f.wins), rank: boxerRankOf(f.wins).name,
@@ -686,7 +746,8 @@ export async function boxingBoard(pool: DbPool, characterId: DomainValue) {
     circuit,
     mainEvents: await openMainEvents(pool, characterId, beltId),
     champion: beltId ? (() => {
-      const c = contenderOf(rows, beltId); // the #1 contender (top living non-champ with a record)
+      const holderGangId = rows.find((f: DomainValue) => f.id === beltId || f.character_id === title.holder_char)?.gang_id || null;
+      const c = contenderOf(rows, beltId, title.holder_char, holderGangId); // the #1 contender (top living non-champ outside champ's stable/family)
       return {
         fighter: title.holder_name, onMe: title.holder_char === characterId,
         heldSeconds: title.since ? Math.floor((Date.now() - new Date(title.since).getTime()) / 1000) : null,
