@@ -228,7 +228,14 @@
    reset(); if (!account || !character) return;
    if (path === route) acceptBoard(body);
    if (path === mentorRoute && body?.me?.characterId === character) { mentors = body; mentorLoaded = Date.now(); }
-   if (path === '/v1/crew' && Object.hasOwn(body || {}, 'crew') && (body.crew?.id || null) !== crewId) { epoch++; clearCrew(); crewId = body.crew?.id || null; observeAllowed = false; unavailable = crewId === null; error = unavailable ? 'Join a crew to share its community record.' : ''; if (unavailable) { loaded = Date.now(); schedulePaint(); } else render(); }
+   if (path === '/v1/crew' && Object.hasOwn(body || {}, 'crew')) {
+    const nextCrewId = body.crew?.id || null;
+    const keepFamilyOrUnset = nextCrewId === null && (crewId === undefined || String(crewId).startsWith('family:'));
+    if (!keepFamilyOrUnset && nextCrewId !== crewId) {
+     epoch++; clearCrew(); crewId = nextCrewId; observeAllowed = false; unavailable = false; loaded = 0; board = null; error = '';
+     render();
+    }
+   }
    if ([route, mentorRoute].includes(path)) schedulePaint();
   }
   return { render, observe, recordOperation(receipt, _before, _after, result) { reset(); if (result?.code >= 200 && result.code < 300 && String(receipt.path).startsWith('/v1/worldgraph/')) { loaded = 0; } }, destroy() { epoch++; stop(); document.removeEventListener('input', remember); document.removeEventListener('change', remember); document.removeEventListener('toggle', rememberDisclosure, true); document.removeEventListener('click', rememberDisclosureIntent, true); document.removeEventListener('focusin', rememberFocus); } };

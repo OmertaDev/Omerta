@@ -128,6 +128,7 @@
     const api = {
       name: 'session',
       recordOutcome,
+      render: () => maybeRender(),
       onState: () => maybeRender(),
     };
     window.__omertaSession = api;

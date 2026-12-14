@@ -13,7 +13,7 @@ if (process.argv.includes('--postgres')) {
 }
 
 import assert from 'node:assert/strict';
-import { goodPriceOf, energyCapOf, nerveCapOf, levelOf, businessTierOf, PACING } from '../src/rules.ts';
+import { goodPriceOf, energyCapOf, nerveCapOf, levelOf, businessTierOf, PACING, dayOf, hustleOf } from '../src/rules.ts';
 import { buildServer } from './server-fixture.js';
 import { agentActionLockHooks, CREW_FIRST_CHARACTER_LOCKS } from '../src/crew.ts';
 import { withCharacter } from '../src/game.ts';
@@ -371,18 +371,38 @@ try {
     'the batch action values expected inventory and publishes the lab fire risk');
   await app.pool.query("DELETE FROM batches WHERE id='agent-batch'");
 
+  // Helper to isolate wake-schedule assertions from unrelated zero-nerve actions (such as today's Hustle stop
+  // when stop 1 matches the character's current district, or travel/arbitrage when a prior random crime pushed
+  // cash above reserve).
+  const withIsolatedWakeState = async (fn) => {
+    const chId = turn.body.state.identity.id;
+    const prev = (await app.pool.query('SELECT cash,energy,nerve,loc FROM characters WHERE id=$1', [chId])).rows[0];
+    const stop0 = hustleOf(chId, dayOf()).stops[0];
+    const awayLoc = stop0 === 'docks' ? 'neon' : 'docks';
+    await app.pool.query(
+      'UPDATE characters SET cash=0,energy=0,nerve=0,loc=$2,last_accrued_at=now() WHERE id=$1',
+      [chId, awayLoc]);
+    try {
+      return await fn();
+    } finally {
+      await app.pool.query(
+        'UPDATE characters SET cash=$2,energy=$3,nerve=$4,loc=$5,last_accrued_at=now() WHERE id=$1',
+        [chId, prev.cash, prev.energy, prev.nerve, prev.loc]);
+    }
+  };
+
   await app.pool.query(
     "INSERT INTO batches (id,character_id,drug_id,qty,done_at) VALUES ('agent-batch-wait',$1,'vim',10,now()+interval '5 seconds')",
     [turn.body.state.identity.id]);
-  await app.pool.query('UPDATE characters SET nerve=0,last_accrued_at=now() WHERE id=$1',
-    [turn.body.state.identity.id]);
-  const cookingTurn = (await call('GET', '/v1/agent/turn', { token })).body;
-  const blockedBatch = cookingTurn.blockedActions.find((action) => action.kind === 'kitchen_collect');
-  assert.equal(blockedBatch?.blockedBy?.[0]?.code, 'cooking',
-    'an active burner is represented as a timed blocked action, not an invalid executable call');
-  const kitchenWaitMs = new Date(cookingTurn.nextWakeAt).getTime() - Date.now();
-  assert(kitchenWaitMs >= 1_000 && kitchenWaitMs <= 6_000,
-    `the batch clock beats nerve regeneration in the unified wake schedule (${kitchenWaitMs}ms)`);
+  await withIsolatedWakeState(async () => {
+    const cookingTurn = (await call('GET', '/v1/agent/turn', { token })).body;
+    const blockedBatch = cookingTurn.blockedActions.find((action) => action.kind === 'kitchen_collect');
+    assert.equal(blockedBatch?.blockedBy?.[0]?.code, 'cooking',
+      'an active burner is represented as a timed blocked action, not an invalid executable call');
+    const kitchenWaitMs = new Date(cookingTurn.nextWakeAt).getTime() - Date.now();
+    assert(kitchenWaitMs >= 1_000 && kitchenWaitMs <= 6_000,
+      `the batch clock beats nerve regeneration in the unified wake schedule (${kitchenWaitMs}ms)`);
+  });
   await app.pool.query("DELETE FROM batches WHERE id='agent-batch-wait'");
   await app.pool.query('UPDATE characters SET nerve=10,last_accrued_at=now() WHERE id=$1',
     [turn.body.state.identity.id]);
@@ -417,15 +437,15 @@ try {
     "INSERT INTO convoys (id,owner_character,origin,destination,status,departed_at,arrives_at) VALUES ('agent-convoy-wait',$1,'neon','docks','transit',now(),now()+interval '5 seconds')",
     [turn.body.state.identity.id]);
   await app.pool.query("INSERT INTO convoy_cargo (convoy_id,good_id,qty) VALUES ('agent-convoy-wait','gin',6)");
-  await app.pool.query('UPDATE characters SET nerve=0,last_accrued_at=now() WHERE id=$1',
-    [turn.body.state.identity.id]);
-  const rollingTurn = (await call('GET', '/v1/agent/turn', { token })).body;
-  const blockedConvoy = rollingTurn.blockedActions.find((action) => action.kind === 'convoy_collect');
-  assert.equal(blockedConvoy?.blockedBy?.[0]?.code, 'en_route',
-    'in-transit freight is a timed blocked action until its authoritative arrival clock');
-  const convoyWaitMs = new Date(rollingTurn.nextWakeAt).getTime() - Date.now();
-  assert(convoyWaitMs >= 1_000 && convoyWaitMs <= 6_000,
-    `convoy arrival participates in the unified wake schedule (${convoyWaitMs}ms)`);
+  await withIsolatedWakeState(async () => {
+    const rollingTurn = (await call('GET', '/v1/agent/turn', { token })).body;
+    const blockedConvoy = rollingTurn.blockedActions.find((action) => action.kind === 'convoy_collect');
+    assert.equal(blockedConvoy?.blockedBy?.[0]?.code, 'en_route',
+      'in-transit freight is a timed blocked action until its authoritative arrival clock');
+    const convoyWaitMs = new Date(rollingTurn.nextWakeAt).getTime() - Date.now();
+    assert(convoyWaitMs >= 1_000 && convoyWaitMs <= 6_000,
+      `convoy arrival participates in the unified wake schedule (${convoyWaitMs}ms)`);
+  });
   await app.pool.query("DELETE FROM convoy_cargo WHERE convoy_id='agent-convoy-wait'");
   await app.pool.query("DELETE FROM convoys WHERE id='agent-convoy-wait'");
   await app.pool.query('UPDATE characters SET nerve=10,last_accrued_at=now() WHERE id=$1',
@@ -550,17 +570,18 @@ try {
     'cash receipts are not ranked as profit without accounting for the goods surrendered');
 
   await app.pool.query('DELETE FROM character_cargo WHERE character_id=$1', [turn.body.state.identity.id]);
-  await app.pool.query('UPDATE characters SET nerve=0,last_accrued_at=now() WHERE id=$1', [turn.body.state.identity.id]);
-  const exhausted = (await call('GET', '/v1/agent/turn', { token })).body;
-  assert.equal(exhausted.actions.some((a) => a.kind === 'crime'), false,
-    'a nerve-gated crime is not presented as executable');
-  assert.ok(Array.isArray(exhausted.blockedActions), 'the turn separates blocked actions from executable actions');
-  const blockedCrime = exhausted.blockedActions.find((a) => a.kind === 'crime');
-  assert.equal(blockedCrime.blockedBy[0].code, 'nerve', 'the turn names the resource blocking the action');
-  const waitMs = new Date(exhausted.nextWakeAt).getTime() - Date.now();
-  const expectedCrimeWaitMs = Math.ceil(2 / PACING.NERVE_REGEN_PER_MIN * 60_000);
-  assert(waitMs >= expectedCrimeWaitMs - 5_000 && waitMs <= expectedCrimeWaitMs + 2_000,
-    `the turn schedules the earliest crime refill instead of inviting blind polling (${waitMs}ms)`);
+  await withIsolatedWakeState(async () => {
+    const exhausted = (await call('GET', '/v1/agent/turn', { token })).body;
+    assert.equal(exhausted.actions.some((a) => a.kind === 'crime'), false,
+      'a nerve-gated crime is not presented as executable');
+    assert.ok(Array.isArray(exhausted.blockedActions), 'the turn separates blocked actions from executable actions');
+    const blockedCrime = exhausted.blockedActions.find((a) => a.kind === 'crime');
+    assert.equal(blockedCrime.blockedBy[0].code, 'nerve', 'the turn names the resource blocking the action');
+    const waitMs = new Date(exhausted.nextWakeAt).getTime() - Date.now();
+    const expectedCrimeWaitMs = Math.ceil(2 / PACING.NERVE_REGEN_PER_MIN * 60_000);
+    assert(waitMs >= expectedCrimeWaitMs - 5_000 && waitMs <= expectedCrimeWaitMs + 2_000,
+      `the turn schedules the earliest crime refill instead of inviting blind polling (${waitMs}ms)`);
+  });
 
   const openapi = (await call('GET', '/openapi.json')).body;
   const turnOperation = openapi.paths['/v1/agent/turn'].get;

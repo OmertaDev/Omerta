@@ -148,13 +148,15 @@
       }
       if (nav && Array.isArray(nav.children)) {
         for (const sec of nav.children) {
-          if (sec && Array.isArray(sec.children)) {
+          if (!sec || sec === dirDock || sec.id === 'retro-dir-dock') continue;
+          if (Array.isArray(sec.children)) {
             const hasVisible = sec.children.some((c) => c?.dataset?.retroTab && !c.hidden);
             sec.hidden = activeTierFilter !== 'all' && !hasVisible;
           }
         }
       } else if (nav && typeof nav.querySelectorAll === 'function') {
-        for (const sec of nav.querySelectorAll(':scope > div')) {
+        for (const sec of nav.querySelectorAll(':scope > .retro-directory-section')) {
+          if (sec === dirDock || sec.id === 'retro-dir-dock') continue;
           const hasVisible = [...sec.querySelectorAll('button[data-retro-tab]')].some((b) => !b.hidden);
           sec.hidden = activeTierFilter !== 'all' && !hasVisible;
         }
@@ -200,11 +202,21 @@
       navigate(id);
       if (!opts?.focusSelector && !opts?.keepFocus) {
         if (typeof document.querySelector === 'function') {
+          const isFocusVisible = (el) => Boolean(
+            el
+            && typeof el.focus === 'function'
+            && (typeof el.getClientRects !== 'function' || el.getClientRects().length > 0)
+          );
           const focusScreen = () => {
             if (lastFocus.id) return;
             const active = document.activeElement;
             if (active && active !== document.body && active.closest?.(`#tab-${id}`)) return;
-            const target = document.querySelector(`#tab-${id} h2, #noir-screen-heading h2`) || directory?.querySelector?.('summary');
+            const target = [
+              document.querySelector('#noir-screen-heading h2'),
+              document.querySelector(`#tab-${id} h2`),
+              document.querySelector(`#tab-${id}`),
+              directory?.querySelector?.('summary'),
+            ].find(isFocusVisible);
             if (target && typeof target.focus === 'function') {
               if (!target.hasAttribute?.('tabindex') && !/^(BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY|A)$/i.test(target.tagName || '')) {
                 target.setAttribute?.('tabindex', '-1');
@@ -212,8 +224,15 @@
               target.focus({ preventScroll: true });
             }
           };
-          if (typeof setTimeout === 'function') setTimeout(focusScreen, 30);
-          else focusScreen();
+          focusScreen();
+          if (typeof setTimeout === 'function') {
+            setTimeout(() => {
+              const active = document.activeElement;
+              const stranded = !active || active === document.body || active === document.documentElement
+                || (active.closest?.('.tab') && !active.closest?.('.tab.on'));
+              if (stranded) focusScreen();
+            }, 30);
+          }
         } else {
           directory?.querySelector?.('summary')?.focus?.();
         }
@@ -311,8 +330,9 @@
         pBtn.textContent = 'Preferences (Appearance, Audio, Nav)';
         pBtn.addEventListener('click', () => {
           const menuDetails = document.getElementById('game-menu');
+          const returnTarget = menuDetails?.querySelector?.(':scope > summary') || null;
           if (menuDetails) menuDetails.open = false;
-          openPrefsDialog();
+          openPrefsDialog(returnTarget);
         });
         insertBeforeLogout(pBtn);
         prefsOpenBtn = pBtn;
@@ -325,8 +345,9 @@
         keysBtn.textContent = 'Keyboard shortcuts (?)';
         keysBtn.addEventListener('click', () => {
           const menuDetails = document.getElementById('game-menu');
+          const returnTarget = menuDetails?.querySelector?.(':scope > summary') || null;
           if (menuDetails) menuDetails.open = false;
-          toggleKeysDialog(true);
+          toggleKeysDialog(true, returnTarget);
         });
         insertBeforeLogout(keysBtn);
         keysOpenBtn = keysBtn;
@@ -349,12 +370,50 @@
       classicToggle = btn;
     }
 
-    function openPrefsDialog() {
+    let prefsReturnFocus = null;
+    function isFocusableReturnTarget(el) {
+      if (!el || typeof el.focus !== 'function' || el === document.body || el === document.documentElement) return false;
+      if (el.isConnected === false || el.disabled || el.hidden) return false;
+      if (el.closest?.('[hidden], .hidden')) return false;
+      const tabPanel = el.closest?.('.tab');
+      if (tabPanel && !tabPanel.classList?.contains('on')) return false;
+      const closedDetails = el.closest?.('details:not([open])');
+      if (closedDetails) {
+        const isOwnSummary = el.tagName?.toUpperCase?.() === 'SUMMARY' && el.parentElement === closedDetails;
+        if (!isOwnSummary && el !== closedDetails.querySelector?.(':scope > summary')) return false;
+      }
+      if (el.closest?.('#omerta-prefs-dialog, #retro-keys-dialog')) return false;
+      return true;
+    }
+    function resolveReturnFocus(preferred) {
+      const menuSummary = () => document.querySelector?.('#game-menu > summary') || null;
+      const tryTarget = (el) => {
+        if (!el) return null;
+        if (el.closest?.('#game-menu')) {
+          const menuDetails = document.getElementById?.('game-menu');
+          if (!menuDetails?.open) {
+            const sum = menuSummary();
+            if (isFocusableReturnTarget(sum)) return sum;
+          }
+        }
+        return isFocusableReturnTarget(el) ? el : null;
+      };
+      const chosen = tryTarget(preferred) || tryTarget(document.activeElement);
+      if (chosen) return chosen;
+      const sum = menuSummary();
+      if (isFocusableReturnTarget(sum)) return sum;
+      const dirSummary = directory?.querySelector?.('summary') || null;
+      return isFocusableReturnTarget(dirSummary) ? dirSummary : null;
+    }
+
+    function openPrefsDialog(returnFocus) {
       if (typeof document.createElement !== 'function' || !document.body) return;
+      const returnTarget = resolveReturnFocus(returnFocus || prefsReturnFocus);
       if (prefsDialog) {
         try { prefsDialog.close?.(); } catch { /* noop */ }
         prefsDialog.remove();
       }
+      prefsReturnFocus = returnTarget;
       const dlg = document.createElement('dialog');
       dlg.id = 'omerta-prefs-dialog';
       dlg.className = 'omerta-prefs-dialog';
@@ -405,10 +464,21 @@
       </div>`;
       document.body.append(dlg);
       prefsDialog = dlg;
-      const close = () => { try { dlg.close?.(); } catch { /* noop */ } dlg.remove(); prefsDialog = null; };
-      dlg.querySelector('#prefs-close-x')?.addEventListener('click', close);
-      dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
-      dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+      const close = (restore = true) => {
+        try { dlg.close?.(); } catch { /* noop */ }
+        dlg.remove();
+        if (prefsDialog === dlg) {
+          prefsDialog = null;
+          prefsReturnFocus = null;
+        }
+        if (restore) {
+          const target = resolveReturnFocus(returnTarget);
+          target?.focus?.({ preventScroll: true });
+        }
+      };
+      dlg.querySelector('#prefs-close-x')?.addEventListener('click', () => close(true));
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) close(true); });
+      dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(true); });
       const tabsEls = [...dlg.querySelectorAll('[data-pref-tab]')];
       const panes = [...dlg.querySelectorAll('[data-pref-pane]')];
       for (const tb of tabsEls) {
@@ -429,7 +499,7 @@
           retroSfx('click');
         });
       }
-      dlg.querySelector('#prefs-switch-classic')?.addEventListener('click', () => { close(); classicToggle?.click(); });
+      dlg.querySelector('#prefs-switch-classic')?.addEventListener('click', () => { close(false); classicToggle?.click(); });
       dlg.querySelector('#prefs-sfx-toggle')?.addEventListener('click', (e) => {
         const next = window.OmertaAudio?.toggle ? window.OmertaAudio.toggle() : !retroSfxEnabled();
         if (!window.OmertaAudio?.toggle) safeSet('omerta_sfx', next ? 'on' : 'off');
@@ -452,7 +522,7 @@
         if (st.me && st.tabs) syncCommandDock(st.me, st.tabs, st.currentTab);
         retroSfx('chime');
       });
-      dlg.querySelector('#prefs-open-keys')?.addEventListener('click', () => { close(); toggleKeysDialog(true); });
+      dlg.querySelector('#prefs-open-keys')?.addEventListener('click', () => { close(false); toggleKeysDialog(true, returnTarget); });
       dlg.querySelector('#prefs-lang-sel')?.addEventListener('change', (e) => {
         const next = e.currentTarget.value;
         safeSet('omerta_lang', next);
@@ -1561,6 +1631,19 @@
       const existingPinGroup = typeof container.querySelector === 'function' ? container.querySelector(':scope > .retro-quick-pins') : null;
       const pinMatches = existingPinGroup && existingPinGroup.dataset?.pinSig === pinSig;
       if (!pinMatches) {
+        const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+        let restorePinKind = '', restorePinTab = '';
+        if (existingPinGroup && activeEl && typeof existingPinGroup.contains === 'function' && existingPinGroup.contains(activeEl)) {
+          const pinControl = activeEl.dataset?.retroPinCurrent || activeEl.dataset?.retroPinTab
+            ? activeEl
+            : activeEl.closest?.('[data-retro-pin-current], [data-retro-pin-tab]');
+          if (pinControl?.dataset?.retroPinCurrent) {
+            restorePinKind = 'current';
+          } else if (pinControl?.dataset?.retroPinTab) {
+            restorePinKind = 'tab';
+            restorePinTab = pinControl.dataset.retroPinTab;
+          }
+        }
         const pinGroup = document.createElement('div');
         pinGroup.className = 'retro-quick-pins';
         pinGroup.dataset.pinSig = pinSig;
@@ -1601,6 +1684,14 @@
         }
         if (existingPinGroup && typeof existingPinGroup.replaceWith === 'function') existingPinGroup.replaceWith(pinGroup);
         else { container.textContent = ''; container.append(pinGroup); }
+        if (restorePinKind && typeof pinGroup.querySelector === 'function') {
+          const replacement = restorePinKind === 'current'
+            ? pinGroup.querySelector('[data-retro-pin-current]')
+            : ([...(pinGroup.querySelectorAll?.('[data-retro-pin-tab]') || [])].find((b) => b.dataset?.retroPinTab === restorePinTab)
+              || pinGroup.querySelector('[data-retro-pin-current]')
+              || pinGroup.querySelector('.retro-pin-btn'));
+          replacement?.focus?.({ preventScroll: true });
+        }
       } else {
         for (const btn of existingPinGroup.querySelectorAll?.('[data-retro-pin-tab]') || []) {
           const active = btn.dataset.retroPinTab === currentTab;
@@ -1852,7 +1943,7 @@
     }
 
     let keysReturnFocus = null;
-    function toggleKeysDialog(forceOpen) {
+    function toggleKeysDialog(forceOpen, returnFocus) {
       if (typeof document.createElement !== 'function' || !document.body) return;
       if (!keysDialog) {
         keysDialog = document.createElement('div');
@@ -1930,15 +2021,15 @@
       }
       const wasOpen = !keysDialog.classList.contains('hidden');
       const open = typeof forceOpen === 'boolean' ? forceOpen : !wasOpen;
-      if (open && !wasOpen) keysReturnFocus = document.activeElement;
+      if (open && !wasOpen) keysReturnFocus = resolveReturnFocus(returnFocus);
       keysDialog.classList.toggle('hidden', !open);
       if (open) {
         retroSfx('click');
         keysDialog.querySelector('.retro-keys-foot button')?.focus?.();
-      } else if (wasOpen && keysReturnFocus && typeof keysReturnFocus.focus === 'function') {
-        const ret = keysReturnFocus;
+      } else if (wasOpen) {
+        const ret = resolveReturnFocus(keysReturnFocus);
         keysReturnFocus = null;
-        if (ret.isConnected !== false) ret.focus({ preventScroll: true });
+        if (ret && typeof ret.focus === 'function') ret.focus({ preventScroll: true });
       }
     }
 
@@ -1983,8 +2074,8 @@
           const dest = CHORD_ROUTES[lower];
           if (dest) {
             event.preventDefault();
-            if (dest === 'streets:bank') openScreen('streets', { focusSelector: '#bank-amt', keepFocus: true });
-            else if (state.tabs[dest]) openScreen(dest, { keepFocus: true });
+            if (dest === 'streets:bank') openScreen('streets', { focusSelector: '#bank-amt' });
+            else if (state.tabs[dest]) openScreen(dest);
             return;
           }
         }
@@ -1999,7 +2090,7 @@
           const pinTab = pins[Number(key) - 1];
           if (pinTab && state.tabs[pinTab]) {
             event.preventDefault();
-            openScreen(pinTab, { keepFocus: true });
+            openScreen(pinTab);
           }
           return;
         }
@@ -2104,6 +2195,7 @@
           const items = grouped.get(group);
           if (!items || !items.length) continue;
           const section = document.createElement('div');
+          section.className = 'retro-directory-section';
           const heading = document.createElement('div');
           heading.className = 'retro-directory-group';
           heading.textContent = group;

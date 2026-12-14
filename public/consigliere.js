@@ -8,6 +8,8 @@
   const token = readStoredToken();
   let preparation = null;
   let loading = false;
+  let refreshQueued = false;
+  let refreshPromise = null;
   const friendlyScope = name => name.replace(/^omerta\./, '').split('.').join(' · ');
   function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -32,11 +34,13 @@
       catch { data = {}; }
     }
     if (!response.ok) {
-      if (response.status === 401 || (response.status === 403 && (data?.error === 'player_confirmation_required' || $('workspace').hidden))) {
+      const isPrepConfirm = method === 'POST' && /^\/preparations\/[^/]+\/confirm$/.test(path);
+      if ((response.status === 401 && !isPrepConfirm) || (response.status === 403 && (data?.error === 'player_confirmation_required' || $('workspace').hidden))) {
         $('workspace').hidden = true;
         $('signed-out').hidden = false;
       }
       const error = new Error(data?.message || data?.error || 'The request failed. Try again.');
+      error.status = response.status;
       if (data?.error) error.code = data.error;
       throw error;
     }
@@ -156,18 +160,33 @@
     }
   }
   async function refresh() {
-    if (loading) return;
+    if (loading) {
+      refreshQueued = true;
+      return refreshPromise;
+    }
     loading = true; $('refresh').disabled = true;
-    try {
-      const [connections, activity, preps] = await Promise.all([
-        api('/connections'),
-        api('/activity'),
-        api('/preparations').catch(() => ({ preparations: [] })),
-      ]);
-      showConnections(connections.connections || []);
-      showActivity(activity.activity || []);
-      showPreparationsInbox(preps.preparations || []);
-    } finally { loading = false; $('refresh').disabled = false; }
+    const run = (async () => {
+      try {
+        do {
+          refreshQueued = false;
+          const [connections, activity, preps] = await Promise.all([
+            api('/connections'),
+            api('/activity'),
+            api('/preparations').catch(() => ({ preparations: [] })),
+          ]);
+          showConnections(connections.connections || []);
+          showActivity(activity.activity || []);
+          showPreparationsInbox(preps.preparations || []);
+        } while (refreshQueued);
+      } finally {
+        loading = false;
+        refreshQueued = false;
+        refreshPromise = null;
+        $('refresh').disabled = false;
+      }
+    })();
+    refreshPromise = run;
+    return run;
   }
   async function loadPreparation(id) {
     preparation = await api(`/preparations/${encodeURIComponent(id)}`);
@@ -195,17 +214,22 @@
     if (preparation.result) showReceipt(preparation);
   }
   function showReceipt(result) {
-    const retryPending = result.state === 'pending' && new Date(result.expiresAt).getTime() > Date.now();
+    const expired = Boolean(result.expiresAt) && new Date(result.expiresAt).getTime() <= Date.now();
+    const retryPending = result.state === 'pending' && !expired;
+    const canceled = result.state === 'canceled';
     $('approval-result').textContent = result.state === 'completed' ? 'Action completed. Review the receipt below.'
-      : result.state === 'refused' ? 'The game refused the last attempt. Check the result before proposing another action.'
-        : retryPending ? 'Completion has not been confirmed. Retrying may carry out the action you approved.'
-          : result.state === 'pending' ? 'Completion has not been confirmed. Check the result before proposing another action.'
-          : 'The result is not final. Check it before proposing another action.';
+      : canceled ? 'Proposal dismissed. No action was carried out.'
+        : result.state === 'refused' ? 'The game refused the last attempt. Check the result before proposing another action.'
+          : retryPending ? 'Completion has not been confirmed. Retrying may carry out the action you approved.'
+            : result.state === 'pending' ? 'Completion has not been confirmed. Check the result before proposing another action.'
+              : 'The result is not final. Check it before proposing another action.';
     $('approval-arguments').textContent = JSON.stringify(result, null, 2);
     $('approval-state').textContent = `Proposal ${result.state}`;
-    $('approval-kind').textContent = 'Action receipt';
-    $('approval-heading').textContent = result.state === 'completed' ? 'Your action is complete' : 'Review the action result';
-    $('approval-payload-label').textContent = 'Action receipt';
+    $('approval-kind').textContent = canceled ? 'Proposal dismissed' : 'Action receipt';
+    $('approval-heading').textContent = result.state === 'completed' ? 'Your action is complete'
+      : canceled ? 'Proposal canceled'
+        : 'Review the action result';
+    $('approval-payload-label').textContent = canceled ? 'Canceled proposal' : 'Action receipt';
     $('approval-payload').open = true;
     const statusCode = Number(result.result?.status || 0);
     const ambiguousRefusal = result.state === 'refused' && (!statusCode || statusCode >= 500 || [408, 409, 429].includes(statusCode));
@@ -218,11 +242,12 @@
       $('dismiss-proposal').disabled = result.state !== 'pending';
     }
     if (terminal) {
+      preparation = result;
       $('approve').disabled = true;
     } else if (result.result || result.state === 'executing' || retryPending) {
       preparation = result;
       $('approve').textContent = retryPending ? 'Retry approved action' : 'Check action result';
-      $('approve').disabled = false;
+      $('approve').disabled = result.state === 'executing' && expired;
     }
   }
   function clearToken() {
@@ -312,17 +337,31 @@
       try { await refresh(); }
       catch (refreshError) { status(refreshError.message, true); }
     } catch (error) {
-      $('approval-result').textContent = error.message;
+      let connectionRevoked = false;
+      if (error?.status === 401) {
+        try {
+          const connections = await api('/connections');
+          showConnections(connections.connections || []);
+          connectionRevoked = true;
+        } catch {
+          if (!$('signed-out').hidden) return;
+        }
+      }
+      const displayMessage = (connectionRevoked && error?.code === 'invalid_token')
+        ? 'That adviser connection was revoked or expired.'
+        : error.message;
+      $('approval-result').textContent = displayMessage;
+      if (connectionRevoked) status(displayMessage, true);
       // Fetch the current proposal before another attempt; never reuse an uncertain confirmation blindly.
       let reloaded = false;
       try {
         await loadPreparation(preparation.id);
         reloaded = true;
       } catch { /* keep error visible below */ }
-      if (!$('approval-result').textContent) {
-        $('approval-result').textContent = error.message;
+      if (!reloaded || preparation?.state !== 'completed') {
+        $('approval-result').textContent = displayMessage;
       }
-      if (error?.code === 'preparation_unavailable') {
+      if (connectionRevoked || error?.code === 'preparation_unavailable' || error?.code === 'preparation_expired') {
         $('approve').disabled = true;
       } else if (!reloaded) {
         $('approve').disabled = false;

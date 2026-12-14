@@ -160,9 +160,21 @@
       button.textContent = 'View district'; button.setAttribute('aria-haspopup', 'dialog'); button.onclick = open; frame.append(button);
     }
 
+    const media = typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 1001px)') : null;
+    const onMediaChange = () => {
+      render();
+      if (!destroyed) Promise.resolve().then(render);
+    };
+    media?.addEventListener?.('change', onMediaChange);
+
     return {
       render,
-      destroy() { destroyed = true; stop(); dialog?.close(); dialog?.remove(); dialog = null; for (const frame of document.querySelectorAll('.strategy-art-frame')) { const image = frame.querySelector('.strategy-district-art'); if (image) frame.replaceWith(image); } },
+      destroy() {
+        destroyed = true;
+        media?.removeEventListener?.('change', onMediaChange);
+        stop(); dialog?.close(); dialog?.remove(); dialog = null;
+        for (const frame of document.querySelectorAll('.strategy-art-frame')) { const image = frame.querySelector('.strategy-district-art'); if (image) frame.replaceWith(image); }
+      },
     };
   };
 })();

@@ -2308,11 +2308,6 @@ html[data-omerta-skin="retro"][data-retro-theme="amber"] #screen-auth .hero-kick
   font: 600 13.5px/1.3 var(--land-mono);
   cursor: pointer;
 }
-  background: var(--land-surface);
-  color: var(--land-ink);
-  font: 500 13.5px/1.3 var(--land-mono);
-  cursor: pointer;
-}
 #screen-auth .lfoot #site-analytics-choices {
   margin: 14px 0 0;
   border-color: var(--land-line-strong);

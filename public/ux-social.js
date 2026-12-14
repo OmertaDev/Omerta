@@ -152,15 +152,24 @@
       node.innerHTML = `<strong>More than the books</strong><ul>${growth.map((h) => `<li>${fmt(h.n)} ${esc(GROWTH[h.type])}</li>`).join('')}</ul>`;
     }
 
+    function feedPeople() {
+      const people = new Set();
+      for (const p of boards.circle?.people || []) if (p?.name) people.add(String(p.name).toLowerCase());
+      for (const m of crew()?.members || []) if (m?.name) people.add(String(m.name).toLowerCase());
+      return people;
+    }
+
+    function applyLinePreferences(line, prefs = settings(), people = feedPeople(), mineOverride) {
+      const mine = mineOverride ?? line.classList.contains('me'), urgent = line.classList.contains('urgent');
+      const name = String(line.dataset.uxWho || '').toLowerCase();
+      const personal = mine || line.dataset.uxPersonal === 'true' || (!!name && people.has(name));
+      const group = groupOf(line.dataset.cat);
+      line.classList.toggle('ux-feed-hidden', !urgent && ((!personal && prefs.feedScope === 'circle') || (!mine && (prefs.mutedInterests || []).includes(group))));
+    }
+
     function applyFeedPreferences() {
-      const prefs = settings(), people = new Set((boards.circle?.people || crew()?.members || []).map((p) => p.name?.toLowerCase()).filter(Boolean));
-      document.querySelectorAll('#feed > .ev').forEach((line) => {
-        const mine = line.classList.contains('me'), urgent = line.classList.contains('urgent');
-        const name = String(line.dataset.uxWho || '').toLowerCase();
-        const personal = mine || line.dataset.uxPersonal === 'true' || people.has(name);
-        const group = groupOf(line.dataset.cat);
-        line.classList.toggle('ux-feed-hidden', !urgent && ((!personal && prefs.feedScope === 'circle') || (!mine && (prefs.mutedInterests || []).includes(group))));
-      });
+      const prefs = settings(), people = feedPeople();
+      document.querySelectorAll('#feed > .ev').forEach((line) => applyLinePreferences(line, prefs, people));
     }
 
     function renderFeed() {
@@ -189,11 +198,11 @@
     }
 
     function observe(path, body) {
-      sync();
+      const me = sync();
       const route = String(path).split('?')[0];
-      if (route === '/v1/home') { boards.crew = body?.crew; boards.paper = body?.paper; }
-      else if (route === '/v1/crew') boards.crew = body;
-      else if (route === '/v1/circle') boards.circle = body;
+      if (route === '/v1/home') { boards.crew = body?.crew; boards.paper = body?.paper; if (me) applyFeedPreferences(); }
+      else if (route === '/v1/crew') { boards.crew = body; if (me) applyFeedPreferences(); }
+      else if (route === '/v1/circle') { boards.circle = body; if (me) applyFeedPreferences(); }
       else if (route === '/v1/mentor') boards.mentor = body;
       else if (route === '/v1/paper') boards.paper = body;
     }
@@ -215,14 +224,13 @@
       render();
     }
 
-    function decorateFeed(line, { channel, ev, mine }) {
+    function decorateFeed(line, { channel, ev, mine } = {}) {
+      if (!line) return;
       sync();
-      line.dataset.uxWho = String(ev?.who || ev?.payload?.from || ev?.from || '');
-      line.dataset.uxPersonal = String(!!mine || channel === 'gang' || channel === 'crew');
-      const prefs = settings();
-      const people = new Set((boards.circle?.people || crew()?.members || []).map((p) => p.name?.toLowerCase()).filter(Boolean));
-      const personal = mine || channel === 'gang' || channel === 'crew' || people.has(line.dataset.uxWho.toLowerCase());
-      line.classList.toggle('ux-feed-hidden', !line.classList.contains('urgent') && ((!personal && prefs.feedScope === 'circle') || (!mine && (prefs.mutedInterests || []).includes(groupOf(line.dataset.cat)))));
+      const isMine = Boolean(mine ?? line.classList.contains('me'));
+      line.dataset.uxWho = String(ev?.who || ev?.payload?.who || ev?.by || ev?.payload?.by || ev?.payload?.from || ev?.from || '');
+      line.dataset.uxPersonal = String(isMine || channel === 'gang' || channel === 'crew');
+      applyLinePreferences(line, settings(), feedPeople(), isMine);
     }
 
     return { render, observe, recordOperation, decorateFeed, applyFeedPreferences, queueMilestone, reloadWorkspace: render };

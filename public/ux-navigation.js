@@ -444,7 +444,7 @@
     const sig = ac ? { signal: ac.signal } : undefined;
     const onFieldDirty = (event) => { if (event.target.closest?.('#tabbodies') && safeField(event.target)) dirty.add(event.target); };
     const onShortcut = (event) => {
-      if (event.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey || typeof event.key !== 'string' || event.key.toLowerCase() !== 'k' || !state().me || document.querySelector('.modal-bg:not(.hidden),dialog[open],.fieldwork-confirm,[role="alertdialog"]')) return;
+      if (event.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || typeof event.key !== 'string' || event.key.toLowerCase() !== 'k' || !state().me || document.querySelector('.modal-bg:not(.hidden),dialog[open],.fieldwork-confirm,[role="alertdialog"]')) return;
       event.preventDefault(); $('#btn-jump')?.click();
     };
     const onMediaChange = () => reachAction(activePanel());

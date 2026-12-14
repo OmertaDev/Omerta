@@ -245,9 +245,18 @@
 
   var reconnectTimer = null;
   var reconnectDelayMs = 2000;
+  var pollTimer = null;
 
   function clearReconnect() {
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  }
+
+  function startPoll() {
+    if (!pollTimer) pollTimer = setInterval(function () { if (autoOn && !sse && !document.hidden) loadBlotter(); }, 20000);
+  }
+
+  function stopPoll() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   }
 
   function closeStream() {
@@ -294,7 +303,7 @@
       });
       sse.onerror = function () {
         if (sse) { try { sse.close(); } catch (_e) {} sse = null; }
-        if (autoOn) {
+        if (autoOn && !document.hidden) {
           loadBlotter();
           scheduleReconnect();
         }
@@ -306,9 +315,16 @@
   }
 
   window.addEventListener('pagehide', closeStream);
+  window.addEventListener('pagehide', stopPoll);
   window.addEventListener('beforeunload', closeStream);
+  window.addEventListener('beforeunload', stopPoll);
+  window.addEventListener('pageshow', function () {
+    startPoll();
+    if (autoOn && !sse && !document.hidden) openStream();
+  });
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && autoOn && !sse) openStream();
+    if (document.hidden) closeStream();
+    else if (autoOn && !sse) openStream();
   });
 
   document.querySelectorAll('[data-cat]').forEach(function (btn) {
@@ -326,11 +342,11 @@
     autoOn = !autoOn;
     $('auto-watch').setAttribute('aria-pressed', autoOn ? 'true' : 'false');
     $('auto-watch').textContent = autoOn ? 'Live stream: on' : 'Live stream: paused';
-    if (autoOn) openStream(); else closeStream();
+    if (autoOn) { if (!document.hidden) openStream(); } else closeStream();
   });
 
-  setInterval(function () { if (autoOn && !sse && !document.hidden) loadBlotter(); }, 20000);
-  openStream();
+  startPoll();
+  if (!document.hidden) openStream();
 })();
 </script>
 </body>

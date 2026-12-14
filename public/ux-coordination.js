@@ -43,12 +43,13 @@
     const signals = (kind) => (board?.signals || []).filter((s) => s.kind === kind && s.subjectId === (kind === 'presence' ? 'crew' : scope));
     const own = (kind) => signals(kind).find((s) => s.mine);
     const field = (label, name, max, value = '', multiline = false, required = true) => `<label>${esc(label)}${multiline ? `<textarea name="${name}" maxlength="${max}"${required ? ' required' : ''}>${esc(value)}</textarea>` : `<input name="${name}" maxlength="${max}" value="${esc(value)}"${required ? ' required' : ''}>`}</label>`;
+    const isFamilyScope = () => board?.scope === 'family' || board?.crew?.scope === 'family' || String(board?.crew?.id || '').startsWith('family:');
     const shareText = (note) => {
-      const d = note.data;
-      if (note.kind === 'help') return `[Crew help] ${d.title}. Next: ${d.nextStep || 'Open the planning room'}`.slice(0, 240);
-      if (['handoff', 'debrief'].includes(note.kind)) return `[Crew ${note.kind}] ${d.title}: ${d.status}; ${d.contributionCount} recorded contributions; ${(d.awaitedSteps || []).length} shared steps pending.`.slice(0, 240);
-      if (note.kind === 'clue') return `[Shared lead] ${d.title} · ${d.status}. Reference in the crew planning room.`.slice(0, 240);
-      return `[Crew planning] ${d.title} · Open the crew planning room to ${['poll', 'availability'].includes(note.kind) ? 'vote' : 'review the next step'}.`.slice(0, 240);
+      const d = note.data, family = isFamilyScope(), tag = family ? 'Family' : 'Crew', group = family ? 'family' : 'crew';
+      if (note.kind === 'help') return `[${tag} help] ${d.title}. Next: ${d.nextStep || 'Open the planning room'}`.slice(0, 240);
+      if (['handoff', 'debrief'].includes(note.kind)) return `[${tag} ${note.kind}] ${d.title}: ${d.status}; ${d.contributionCount} recorded contributions; ${(d.awaitedSteps || []).length} shared steps pending.`.slice(0, 240);
+      if (note.kind === 'clue') return `[Shared lead] ${d.title} · ${d.status}. Reference in the ${group} planning room.`.slice(0, 240);
+      return `[${tag} planning] ${d.title} · Open the ${group} planning room to ${['poll', 'availability'].includes(note.kind) ? 'vote' : 'review the next step'}.`.slice(0, 240);
     };
     function operationFlow(op) {
       const notes = board.notes.filter((note) => note.operationId === op.id), plans = notes.filter((note) => note.kind === 'plan' && note.status === 'open');
@@ -97,8 +98,8 @@
       const d = note.data, closed = note.status !== 'open' || (d.closesAt && Date.parse(d.closesAt) <= Date.now()), options = d.options || d.slots;
       const vote = options ? `<div class="ux-coord-votes">${options.map((o, index) => `<button type="button" class="act" data-coord-vote="${esc(note.id)}" data-option="${index}" aria-pressed="${note.myVote === index}"${closed ? ' disabled' : ''}><span>${esc(d.slots ? localTime(o) : o)}</span><b>${Number(note.votes?.[index] || 0)} votes${note.myVote === index ? ' · your choice' : ''}</b></button>`).join('')}</div><small>${d.slots ? `Shown in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)} · creator timezone ${esc(d.timezone)}. ` : ''}${closed ? 'Voting closed' : `Closes ${esc(localTime(d.closesAt))}`}. One current vote per crewmate; you can change yours.</small>` : '';
       const summary = ['handoff', 'debrief'].includes(note.kind) ? `<dl><div><dt>Shared status</dt><dd>${esc(d.status)}</dd></div><div><dt>Recorded contributions</dt><dd>${Number(d.contributionCount)}</dd></div><div><dt>Completed steps</dt><dd>${(d.completedSteps || []).map(esc).join(' · ') || 'None recorded'}</dd></div><div><dt>${['forming', 'active'].includes(d.status) ? 'Next shared steps' : 'Uncompleted shared steps'}</dt><dd>${(d.awaitedSteps || []).map(esc).join(' · ') || 'None pending'}</dd></div></dl>` : '';
-      const preview = shareText(note);
-      return `<article class="ux-coord-note" data-coord-note-kind="${esc(note.kind)}"><div class="ux-coord-note-head"><span class="ux-kicker">${esc(words(note.kind))}</span><span class="chip">${esc(note.status)}</span></div><h4>${esc(d.title)}</h4><small>${esc(note.author)} · ${esc(localTime(note.createdAt))}</small>${d.details ? `<p>${esc(d.details)}</p>` : ''}${d.nextStep ? `<p><b>Next:</b> ${esc(d.nextStep)}</p>` : ''}${d.note ? `<p>${esc(d.note)}</p>` : ''}${summary}${vote}<details class="ux-coord-share"><summary>Preview a Crew Room message</summary><p>${esc(preview)}</p><button type="button" class="act" data-coord-share="${esc(preview)}">Send this message to the crew</button></details>${note.canModerate ? `<div class="row">${note.status === 'open' ? `<button type="button" class="act" data-coord-close="${esc(note.id)}">Close entry</button>` : ''}<button type="button" class="act" data-coord-remove="${esc(note.id)}">Remove entry</button></div>` : ''}</article>`;
+      const preview = shareText(note), family = isFamilyScope(), roomName = family ? 'Family Room' : 'Crew Room', groupNoun = family ? 'family' : 'crew';
+      return `<article class="ux-coord-note" data-coord-note-kind="${esc(note.kind)}"><div class="ux-coord-note-head"><span class="ux-kicker">${esc(words(note.kind))}</span><span class="chip">${esc(note.status)}</span></div><h4>${esc(d.title)}</h4><small>${esc(note.author)} · ${esc(localTime(note.createdAt))}</small>${d.details ? `<p>${esc(d.details)}</p>` : ''}${d.nextStep ? `<p><b>Next:</b> ${esc(d.nextStep)}</p>` : ''}${d.note ? `<p>${esc(d.note)}</p>` : ''}${summary}${vote}<details class="ux-coord-share"><summary>Preview a ${roomName} message</summary><p>${esc(preview)}</p><button type="button" class="act" data-coord-share="${esc(preview)}">Send this message to the ${groupNoun}</button></details>${note.canModerate ? `<div class="row">${note.status === 'open' ? `<button type="button" class="act" data-coord-close="${esc(note.id)}">Close entry</button>` : ''}<button type="button" class="act" data-coord-remove="${esc(note.id)}">Remove entry</button></div>` : ''}</article>`;
     }
     function paint() {
       if (destroyed || !['crew', 'fieldwork'].includes(getState().currentTab) || !account) return;
@@ -216,15 +217,15 @@
       for (const type of ['close', 'remove']) root.querySelectorAll(`[data-coord-${type}]`).forEach((b) => { b.onclick = () => submit({ type, noteId: b.dataset[type === 'close' ? 'coordClose' : 'coordRemove'] }, b); });
       root.querySelectorAll('[data-coord-share]').forEach((b) => { b.onclick = async () => {
         if (busy) return; busy = true; b.disabled = true;
-        const requested = context();
+        const requested = context(), family = isFamilyScope(), chatPath = family ? '/v1/gangs/chat' : '/v1/crew/chat', roomName = family ? 'Family Room' : 'Crew Room';
         try {
-          const r = await action('POST', '/v1/crew/chat', { text: b.dataset.coordShare }, { label: 'Send crew planning message' });
+          const r = await action('POST', chatPath, { text: b.dataset.coordShare }, { label: family ? 'Send family planning message' : 'Send crew planning message' });
           if (!current(requested)) return;
-          if (r?.code >= 200 && r.code < 300) { if (b.isConnected) b.textContent = 'Sent to the Crew Room'; notify('Your previewed message is in the Crew Room.'); }
+          if (r?.code >= 200 && r.code < 300) { if (b.isConnected) b.textContent = `Sent to the ${roomName}`; notify(`Your previewed message is in the ${roomName}.`); }
           else if (b.isConnected) b.disabled = false;
         } catch {
           if (current(requested)) {
-            notify('Could not send the crew planning message.', true);
+            notify(family ? 'Could not send the family planning message.' : 'Could not send the crew planning message.', true);
             if (b.isConnected) b.disabled = false;
           }
         } finally { if (current(requested)) busy = false; }
@@ -248,7 +249,12 @@
       reset();
       if (!account || !character) return;
       if (url === path) accept(body);
-      if (url === '/v1/crew' && crewId !== (body?.crew?.id || null)) { epoch++; crewId = body?.crew?.id || null; observeAllowed = false; board = null; loading = busy = false; loadedAt = 0; unavailable = ''; stage = ''; issuedTarget = fieldworkView = null; }
+      if (url === '/v1/crew') {
+        const nextCrewId = body?.crew?.id || null;
+        if (!(nextCrewId === null && (crewId === undefined || String(crewId).startsWith('family:'))) && crewId !== nextCrewId) {
+          epoch++; crewId = nextCrewId; observeAllowed = false; board = null; loading = busy = false; loadedAt = 0; unavailable = ''; stage = ''; issuedTarget = fieldworkView = null;
+        }
+      }
       if (url === path || url === '/v1/crew' || String(url).startsWith('/v1/worldgraph/')) schedule();
     }
     return { render, observe, recordOperation(receipt, _before, _after, result) { if (!destroyed && result?.code >= 200 && result.code < 300 && String(receipt?.path).startsWith('/v1/worldgraph/')) { loadedAt = 0; render(); } }, destroy() { destroyed = true; epoch++; if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } pendingFrame = false; ac?.abort(); document.getElementById('ux-coordination')?.remove(); } };
