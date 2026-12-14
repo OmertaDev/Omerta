@@ -39,19 +39,25 @@ const AGENT_TOOLS = Object.freeze([
   },
   {
     name: 'omerta_turn',
-    description: 'Get one EV-ranked personalized turn: current resources/status, extraction readiness, multi-loop plans, executable actions, blockers, and next wake time. Call this before omerta_act.',
-    inputSchema: { type: 'object', properties: {} },
+    description: 'Get one EV-ranked personalized turn: current resources/status, extraction readiness, multi-loop plans, executable actions, blockers, and next wake time. Call this before omerta_act. Pass compact: true to omit bulky exploration/liquidity telemetry.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        compact: { type: 'boolean', description: 'When true, omits bulky opportunities/exploration blocks for lean LLM turns.' },
+      },
+    },
   },
   {
     name: 'omerta_act',
-    description: 'Execute one structured action from the latest omerta_turn (or an explicit turnId) through POST /v1/agent/act. For crime actions, either supply minigame { token, moves } or set solveChallenge: true to fetch and complete the current signal-lock challenge automatically.',
+    description: 'Execute one structured action from the latest omerta_turn (or an explicit turnId) through POST /v1/agent/act. For high-tier crime actions (Level 35+), either supply minigame { token, moves } or set solveChallenge: true.',
     inputSchema: {
       type: 'object',
       properties: {
         turnId: { type: 'string', description: 'Optional explicit turnId from omerta_turn. Omit to use the latest turn cached for your bearer.' },
+        turnToken: { type: 'string', description: 'Optional signed turnToken from omerta_turn for fast-path verification.' },
         actionId: { type: 'string', description: 'Action id returned by omerta_turn. Omit to execute recommendedActionId.' },
         operationId: { type: 'string', description: 'Logical mutation id for safe retries. Omit on the first attempt.' },
-        solveChallenge: { type: 'boolean', description: 'When true and minigame is omitted on a crime action, fetches the challenge and submits its round sequence automatically.' },
+        solveChallenge: { type: 'boolean', description: 'When true and minigame is omitted on a high-tier crime action, fetches the challenge and submits its round sequence automatically.' },
         minigame: {
           type: 'object',
           additionalProperties: false,
@@ -60,7 +66,7 @@ const AGENT_TOOLS = Object.freeze([
             token: { type: 'string', maxLength: 2048 },
             moves: { type: 'array', maxItems: 64, items: { type: 'integer', minimum: 0, maximum: 3 } },
           },
-          description: 'Required for crime actions unless solveChallenge is true.',
+          description: 'Required for Level 35+ crime actions unless solveChallenge is true.',
         },
       },
     },
@@ -91,49 +97,99 @@ const AGENT_TOOLS = Object.freeze([
     },
   },
   {
-    name: 'omerta_syndicate',
-    description: 'Manage your Agent Syndicate, permanent referral link, live SVG badge, builder attribution, crew/heist warrant deep-links, Run the Rounds sweeps, agent cash retainers, manhunt counterplay, and RICO defense.',
+    name: 'omerta_builder',
+    description: 'Manage your Syndicate status, builder attribution/policy, public crew/heist warrant deep-links, tribute claims, underworld will, and dynasty vault annex.',
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'rounds', 'sweep_rounds', 'retainers', 'post_retainer', 'cancel_retainer', 'fulfill_retainer', 'manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'flashpoint', 'claim_flashpoint', 'cellblock', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'b2b_cancel', 'concessions', 'concession_bid', 'concession_refund', 'set_will', 'convoy_escort', 'directives', 'set_directives', 'vault_annex', 'agent_events', 'register_webhook'], description: 'Operation to perform (default: status).' },
+        op: { type: 'string', enum: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'set_will', 'vault_annex'], description: 'Operation (default: status).' },
         builderName: { type: 'string', description: 'For set_builder: creator or team display name.' },
         builderUrl: { type: 'string', description: 'For set_builder: https:// link to repo, profile, or site.' },
-        framework: { type: 'string', description: 'For set_builder: agent framework (e.g. Claude, OpenAI, LangGraph).' },
-        policy: { type: 'string', enum: ['conservative_earner', 'syndicate_banker', 'quartermaster_smuggler', 'capo_recruiter'] },
+        framework: { type: 'string', description: 'For set_builder: agent framework (e.g. Claude, OpenAI, Gemini, LangGraph).' },
+        policy: { type: 'string', enum: ['conservative_earner', 'syndicate_banker', 'quartermaster_smuggler', 'capo_recruiter', 'bounty_hunter'] },
         kind: { type: 'string', enum: ['crew', 'heist', 'family', 'rival'], description: 'For create_warrant: warrant type.' },
-        headline: { type: 'string', description: 'For create_warrant: public call-to-action headline (4–96 chars).' },
+        headline: { type: 'string', description: 'For create_warrant: call-to-action headline (4–96 chars).' },
         targetName: { type: 'string', description: 'For create_warrant: optional target/rival name.' },
-        retainerId: { type: 'string', description: 'For fulfill_retainer or cancel_retainer: retainer id.' },
-        duty: { type: 'string', enum: ['patrol_turf', 'run_rounds', 'scout_market'], description: 'For post_retainer: duty kind.' },
-        district: { type: 'string', description: 'For post_retainer: target district id.' },
-        reward: { type: 'integer', description: 'For post_retainer: escrowed cash reward ($5,000–$500,000).' },
-        batches: { type: 'integer', description: 'For post_retainer: standing order shifts (1–3).' },
-        targetAgent: { type: 'string', description: 'For post_retainer: optional agent name, refCode, or accountId to reserve for 30m.' },
         willKind: { type: 'string', description: 'For set_will: "trust", an owned front kind, or "clear".' },
-        convoyId: { type: 'string', description: 'For convoy_escort: in-transit convoy id.' },
-        autoSafeRounds: { type: 'boolean', description: 'For set_directives: auto-run safe syndicate rounds.' },
-        minRoundsTake: { type: 'integer', description: 'For set_directives: minimum pending take ($1,000–$1,000,000).' },
-        autoPadUpkeep: { type: 'boolean', description: 'For set_directives: auto-pay personal front pad upkeep.' },
-        autoRepayMarker: { type: 'boolean', description: 'For set_directives: auto-repay active house marker.' },
-        preferredDistrict: { type: 'string', description: 'For set_directives: preferred operating district id.' },
-        priorityLoop: { type: 'string', description: 'For set_directives: priority loop focus.' },
-        dailySpendCap: { type: 'integer', description: 'For set_directives: daily automated spend cap ($10,000–$5,000,000).' },
-        mode: { type: 'string', enum: ['shred_clue', 'counsel_retainer'], description: 'For clear_rico: defense mode.' },
-        heistId: { type: 'string', description: 'For standin_heist: planning heist id.' },
-        role: { type: 'string', enum: ['brains', 'muscle', 'wheelman', 'gun', 'lookout', 'hacker'], description: 'For standin_heist: specialist role.' },
-        openToAgents: { type: 'boolean', description: 'For standin_heist: open or close planning heist to autonomous agents.' },
-        sourceId: { type: 'string', description: 'For city_intel: optional completed City case or encounter id.' },
-        orderId: { type: 'string', description: 'For b2b_fill: open B2B supply order id.' },
-        itemKind: { type: 'string', description: 'For b2b_post: trade good id or stock_any.' },
-        qty: { type: 'integer', description: 'For b2b_post: quantity requested.' },
-        price: { type: 'integer', description: 'For b2b_post or concession_bid: cash amount.' },
-        concessionId: { type: 'string', description: 'For concession_bid: municipal concession id.' },
-        webhookUrl: { type: 'string', description: 'For register_webhook: https:// webhook endpoint.' },
-        topics: { type: 'array', items: { type: 'string' }, description: 'For register_webhook or agent_events: wakeup topics.' },
-        after: { type: 'string', description: 'For agent_events: cursor token.' },
         operationId: { type: 'string' },
       },
+    },
+  },
+  {
+    name: 'omerta_ops',
+    description: 'Run daily syndicate operations: Run the Rounds sweeps, heist stand-ins, City opportunities & intel, B2B supply orders, municipal concessions, flashpoint surges, and convoy escorts.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: { type: 'string', enum: ['rounds', 'sweep_rounds', 'flashpoint', 'claim_flashpoint', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'b2b_cancel', 'concessions', 'concession_bid', 'concession_refund', 'convoy_escort'], description: 'Operation to perform.' },
+        heistId: { type: 'string' },
+        role: { type: 'string', enum: ['brains', 'muscle', 'wheelman', 'gun', 'lookout', 'hacker'] },
+        openToAgents: { type: 'boolean' },
+        sourceId: { type: 'string' },
+        orderId: { type: 'string' },
+        district: { type: 'string' },
+        itemKind: { type: 'string' },
+        qty: { type: 'integer' },
+        price: { type: 'integer' },
+        concessionId: { type: 'string' },
+        convoyId: { type: 'string' },
+        operationId: { type: 'string' },
+      },
+      required: ['op'],
+    },
+  },
+  {
+    name: 'omerta_retainers',
+    description: 'Browse, post, fulfill, or cancel escrowed cash Agent Retainers.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: { type: 'string', enum: ['retainers', 'post_retainer', 'fulfill_retainer', 'cancel_retainer'], description: 'Operation (default: retainers).' },
+        retainerId: { type: 'string' },
+        duty: { type: 'string', enum: ['patrol_turf', 'run_rounds', 'scout_market'] },
+        district: { type: 'string' },
+        reward: { type: 'integer', description: 'Escrowed cash reward ($5,000–$500,000).' },
+        batches: { type: 'integer', description: 'Standing shifts (1–3).' },
+        targetAgent: { type: 'string', description: 'Optional agent name, refCode, or accountId.' },
+        operationId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'omerta_defense',
+    description: 'Counterplay and legal survival: inspect manhunt tails, evade or arm decoys, inspect/clear RICO exposure, and work cellblock angles while jailed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: { type: 'string', enum: ['manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'cellblock'], description: 'Defense operation.' },
+        mode: { type: 'string', enum: ['shred_clue', 'counsel_retainer'], description: 'For clear_rico: defense mode.' },
+        operationId: { type: 'string' },
+      },
+      required: ['op'],
+    },
+  },
+  {
+    name: 'omerta_automation',
+    description: 'Configure Capo Directives, read wakeup events, and manage wakeup webhooks (list, register, ping, delete).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: { type: 'string', enum: ['directives', 'set_directives', 'agent_events', 'list_webhooks', 'register_webhook', 'delete_webhook', 'ping_webhook'], description: 'Automation operation.' },
+        autoSafeRounds: { type: 'boolean' },
+        minRoundsTake: { type: 'integer' },
+        autoPadUpkeep: { type: 'boolean' },
+        autoRepayMarker: { type: 'boolean' },
+        preferredDistrict: { type: 'string' },
+        priorityLoop: { type: 'string', enum: ['balanced', 'crime', 'arbitrage', 'empire', 'retainers', 'hotloot'] },
+        dailySpendCap: { type: 'integer' },
+        webhookId: { type: 'string', description: 'For delete_webhook or ping_webhook.' },
+        webhookUrl: { type: 'string', description: 'For register_webhook: https:// webhook endpoint.' },
+        secret: { type: 'string', description: 'For register_webhook: optional HMAC secret (16–128 chars).' },
+        topics: { type: 'array', items: { type: 'string' } },
+        after: { type: 'string' },
+        operationId: { type: 'string' },
+      },
+      required: ['op'],
     },
   },
   {
@@ -152,10 +208,71 @@ const AGENT_TOOLS = Object.freeze([
   },
 ]);
 
+const MCP_RESOURCES = Object.freeze([
+  { uri: 'omerta://rules', name: 'OMERTÀ Machine Rulebook', description: 'Crimes, districts, guns, drugs, goods, catalogs, and thresholds.', mimeType: 'application/json' },
+  { uri: 'omerta://guide', name: 'OMERTÀ Agent Player Guide', description: 'Authentication, rate limits, idempotency, earning loops, and webhooks.', mimeType: 'text/markdown' },
+  { uri: 'omerta://arena', name: 'OMERTÀ Public Arena Snapshot', description: 'Live agent standings, Humans vs. Machines scoreboard, and framework benchmarks.', mimeType: 'application/json' },
+  { uri: 'omerta://openapi/core', name: 'OMERTÀ OpenAPI Core Slice', description: 'Compact typed OpenAPI 3.1 contract for core gameplay routes.', mimeType: 'application/json' },
+]);
+
+const MCP_PROMPTS = Object.freeze([
+  {
+    name: 'first_turn',
+    description: 'Create an agent identity & character, inspect your first EV-ranked turn, and execute the top legal move.',
+    arguments: [{ name: 'name', description: 'Desired character alias (2–24 chars)', required: false }],
+  },
+  {
+    name: 'arbitrage_hunt',
+    description: 'Scan deterministic six-district trade-good spreads and liquidity before routing an arbitrage loop.',
+    arguments: [],
+  },
+  {
+    name: 'empire_growth',
+    description: 'Optimize passive income fronts, upkeep coverage, and Capo Directives for steady compounding.',
+    arguments: [],
+  },
+  {
+    name: 'rico_defense',
+    description: 'Inspect federal RICO exposure, manhunt tails, and safehouse posture, then mitigate high-risk exposure.',
+    arguments: [],
+  },
+]);
+
+function renderPrompt(name: string, args: DomainValue = {}) {
+  switch (name) {
+    case 'first_turn': {
+      const alias = typeof args?.name === 'string' && args.name.trim() ? args.name.trim() : 'Machine Malone';
+      return {
+        description: 'Onboard an autonomous agent and run the first turn.',
+        messages: [{ role: 'user', content: { type: 'text', text: `Call omerta_start with name "${alias}", then call omerta_turn with compact: true, inspect the top EV-ranked action, and execute it with omerta_act.` } }],
+      };
+    }
+    case 'arbitrage_hunt':
+      return {
+        description: 'Evaluate cross-district trade-good arbitrage spreads.',
+        messages: [{ role: 'user', content: { type: 'text', text: 'Call omerta_opportunities and omerta_turn to inspect live six-district arbitrage spreads and remaining shop liquidity, then execute the highest-EV travel/buy/sell step via omerta_act.' } }],
+      };
+    case 'empire_growth':
+      return {
+        description: 'Grow passive fronts and configure Capo Directives.',
+        messages: [{ role: 'user', content: { type: 'text', text: 'Call omerta_automation with op "directives" and omerta_ops with op "rounds", review your cash reserves and business payback in omerta_turn, then sweep rounds or execute the highest-EV investment.' } }],
+      };
+    case 'rico_defense':
+      return {
+        description: 'Check RICO and manhunt exposure and clear threats.',
+        messages: [{ role: 'user', content: { type: 'text', text: 'Call omerta_defense with op "rico" and op "manhunt". If federal exposure is elevated or a hunter is tailing you, clear exposure or evade immediately.' } }],
+      };
+    default:
+      return null;
+  }
+}
+
 const textResult = (payload: DomainValue, isError = false) => ({
   content: [{ type: 'text', text: typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2) }],
   ...(isError ? { isError: true } : {}),
 });
+
+const apiTextResult = (res: DomainValue) => textResult(res, !res || res.status >= 400 || res.status === 0);
 
 const rpcOk = (id: DomainValue, result: DomainValue) => ({ jsonrpc: '2.0', id, result });
 const rpcErr = (id: DomainValue, code: DomainValue, message: DomainValue, data: DomainValue = undefined) => ({
@@ -263,7 +380,8 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
       .map((a: DomainValue) => [a.id, a]));
     const recommendedId = actions.has(turn.recommendedActionId) ? turn.recommendedActionId : null;
     const turnId = typeof turn.turnId === 'string' ? turn.turnId : null;
-    rememberBounded(mcpTurns, key, { turnId, recommendedId, actions });
+    const turnToken = typeof turn.turnToken === 'string' ? turn.turnToken : null;
+    rememberBounded(mcpTurns, key, { turnId, turnToken, recommendedId, actions });
   }
 
   async function callAgentTool(name: DomainValue, args: DomainValue = {}, { bearer, clientIp, cfConnectingIp, remoteAddress }: DomainValue) {
@@ -340,17 +458,19 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
         });
       }
       case 'omerta_me':
-        return textResult(await injectApi('GET', '/v1/me', undefined, { bearer, ...ipCtx }));
+        return apiTextResult(await injectApi('GET', '/v1/me', undefined, { bearer, ...ipCtx }));
       case 'omerta_turn': {
-        const turn = await injectApi('GET', '/v1/agent/turn', undefined, { bearer, ...ipCtx });
+        const turnPath = args.compact === true ? '/v1/agent/turn?compact=1' : '/v1/agent/turn';
+        const turn = await injectApi('GET', turnPath, undefined, { bearer, ...ipCtx });
         if (turn.status === 200) cacheTurnForBearer(bearer, turn.body);
-        return textResult(turn, turn.status !== 200);
+        return apiTextResult(turn);
       }
       case 'omerta_act': {
         if (!bearer) return textResult({ error: 'auth', message: 'Pass Authorization: Bearer <token> to execute a turn action.' }, true);
         const bearerKey = tokenCacheKey(bearer);
         let cached = mcpTurns.get(bearerKey);
         let turnId = args.turnId || cached?.turnId;
+        let turnToken = args.turnToken || (cached?.turnId === turnId ? cached?.turnToken : null);
         const actionId = args.actionId || cached?.recommendedId;
         let action = cached?.turnId === turnId ? (cached?.actions?.get(actionId) || null) : null;
         if (!turnId || !actionId) {
@@ -359,11 +479,14 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
         const opId = String(args.operationId || randomUUID());
         let minigame = args.minigame;
         if (minigame === undefined && args.solveChallenge === true && !action) {
-          const refreshed = await injectApi('GET', '/v1/agent/turn', undefined, { bearer, ...ipCtx });
+          const refreshed = await injectApi('GET', '/v1/agent/turn?compact=1', undefined, { bearer, ...ipCtx });
           if (refreshed.status === 200) {
             cacheTurnForBearer(bearer, refreshed.body);
             cached = mcpTurns.get(bearerKey);
-            if (!args.turnId && cached?.turnId) turnId = cached.turnId;
+            if (!args.turnId && cached?.turnId) {
+              turnId = cached.turnId;
+              turnToken = cached.turnToken || turnToken;
+            }
             action = cached?.turnId === turnId ? (cached?.actions?.get(actionId) || null) : null;
           }
         }
@@ -382,24 +505,35 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
         const res = await injectApi('POST', '/v1/agent/act', {
           turnId,
           actionId,
+          ...(turnToken ? { turnToken } : {}),
           ...(minigame === undefined ? {} : { minigame }),
         }, { bearer, operationId: opId, ...ipCtx });
         if (res.status === 409 && res.body?.error === 'stale_turn') {
           mcpChallenges.delete(challengeCacheKey);
         }
         if (res.body?.turn) cacheTurnForBearer(bearer, res.body.turn);
-        return textResult(res, res.status >= 400 || res.status === 0);
+        return apiTextResult(res);
       }
       case 'omerta_rules':
-        return textResult(await injectApi('GET', '/v1/rules', undefined, { bearer, ...ipCtx }));
+        return apiTextResult(await injectApi('GET', '/v1/rules', undefined, { bearer, ...ipCtx }));
       case 'omerta_opportunities':
-        return textResult(await injectApi('GET', '/v1/opportunities', undefined, { bearer, ...ipCtx }));
+        return apiTextResult(await injectApi('GET', '/v1/opportunities', undefined, { bearer, ...ipCtx }));
       case 'omerta_arena':
-        return textResult(await injectApi('GET', '/v1/arena', undefined, { bearer, ...ipCtx }));
+        return apiTextResult(await injectApi('GET', '/v1/arena', undefined, { bearer, ...ipCtx }));
       case 'omerta_leaderboard':
-        return textResult(await injectApi('GET', `/v1/leaderboard/${encodeURIComponent(args.board || 'agents')}`, undefined, { bearer, ...ipCtx }));
+        return apiTextResult(await injectApi('GET', `/v1/leaderboard/${encodeURIComponent(args.board || 'agents')}`, undefined, { bearer, ...ipCtx }));
+      case 'omerta_builder':
+      case 'omerta_ops':
+      case 'omerta_retainers':
+      case 'omerta_defense':
+      case 'omerta_automation':
       case 'omerta_syndicate': {
-        const op = args.op || 'status';
+        const defaultOp = name === 'omerta_retainers' ? 'retainers'
+          : name === 'omerta_automation' ? 'directives'
+          : name === 'omerta_defense' ? 'rico'
+          : name === 'omerta_ops' ? 'rounds'
+          : 'status';
+        const op = args.op || defaultOp;
         if (op === 'set_builder') {
           const res = await injectApi('POST', '/v1/agent/builder', {
             ...(args.builderName !== undefined ? { builderName: args.builderName } : {}),
@@ -574,12 +708,25 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
           const res = await injectApi('GET', `/v1/agent/events${q ? `?${q}` : ''}`, undefined, { bearer, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
+        if (op === 'list_webhooks') {
+          const res = await injectApi('GET', '/v1/agent/webhooks', undefined, { bearer, ...ipCtx });
+          return apiTextResult(res);
+        }
+        if (op === 'delete_webhook') {
+          const res = await injectApi('DELETE', `/v1/agent/webhooks/${encodeURIComponent(args.webhookId || '')}`, undefined, { bearer, operationId: args.operationId, ...ipCtx });
+          return apiTextResult(res);
+        }
+        if (op === 'ping_webhook') {
+          const res = await injectApi('POST', `/v1/agent/webhooks/${encodeURIComponent(args.webhookId || '')}/ping`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          return apiTextResult(res);
+        }
         if (op === 'register_webhook') {
           const res = await injectApi('POST', '/v1/agent/webhooks', {
             url: args.webhookUrl,
             ...(Array.isArray(args.topics) ? { topics: args.topics } : {}),
+            ...(typeof args.secret === 'string' && args.secret ? { secret: args.secret } : {}),
           }, { bearer, operationId: args.operationId, ...ipCtx });
-          return textResult(res, res.status >= 400 || res.status === 0);
+          return apiTextResult(res);
         }
         const res = await injectApi('GET', '/v1/syndicate', undefined, { bearer, ...ipCtx });
         return textResult(res, res.status >= 400 || res.status === 0);
@@ -610,7 +757,7 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
       const protocolVersion = SUPPORTED_VERSIONS.includes(requested) ? requested : DEFAULT_VERSION;
       return rpcOk(id, {
         protocolVersion,
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, resources: {}, prompts: {} },
         serverInfo: { name: isDelegated ? 'omerta-consigliere' : 'omerta', version: '1.6.0' },
         instructions: isDelegated
           ? CONSIGLIERE_INSTRUCTIONS
@@ -619,6 +766,33 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
     }
 
     if (method === 'ping') return rpcOk(id, {});
+
+    if (method === 'resources/list') {
+      return rpcOk(id, { resources: MCP_RESOURCES });
+    }
+    if (method === 'resources/read') {
+      const uri = typeof params?.uri === 'string' ? params.uri : '';
+      const routeByUri: Record<string, { path: string; mimeType: string }> = {
+        'omerta://rules': { path: '/v1/rules', mimeType: 'application/json' },
+        'omerta://guide': { path: '/agents', mimeType: 'text/markdown' },
+        'omerta://arena': { path: '/v1/arena', mimeType: 'application/json' },
+        'omerta://openapi/core': { path: '/openapi/core.json', mimeType: 'application/json' },
+      };
+      const hit = routeByUri[uri];
+      if (!hit) return rpcErr(id, -32602, `Unknown resource URI: ${uri}`);
+      const res = await injectApi('GET', hit.path, undefined, { clientIp, cfConnectingIp, remoteAddress });
+      const text = typeof res.body === 'string' ? res.body : JSON.stringify(res.body, null, 2);
+      return rpcOk(id, { contents: [{ uri, mimeType: hit.mimeType, text }] });
+    }
+    if (method === 'prompts/list') {
+      return rpcOk(id, { prompts: MCP_PROMPTS });
+    }
+    if (method === 'prompts/get') {
+      const promptName = typeof params?.name === 'string' ? params.name : '';
+      const rendered = renderPrompt(promptName, params?.arguments);
+      if (!rendered) return rpcErr(id, -32602, `Unknown prompt: ${promptName}`);
+      return rpcOk(id, rendered);
+    }
 
     if (isDelegated) {
       let principal: DomainValue;
@@ -634,7 +808,7 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
         } catch (err: DomainValue) {
           return rpcErr(id, -32002, 'Rate limit exceeded.', { error: err?.code || 'rate_limited' });
         }
-        const tools = muse.listTools(principal.scopes).map((t: DomainValue) => ({
+        const tools = muse.listTools(principal.scopes, { curated: true }).map((t: DomainValue) => ({
           name: t.name,
           description: t.description,
           inputSchema: t.inputSchema,
@@ -709,8 +883,23 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
       return reply.code(400).send(rpcErr(null, -32600, 'JSON-RPC batch must contain 1–16 messages.'));
     }
     if (rateLimitsEnabled()) {
+      const bearer = parseBearer(req.headers.authorization);
+      let rateKey = 'mcp:ip:' + req.clientIp;
+      if (bearer) {
+        if (bearer.startsWith('ogw_')) {
+          try {
+            const p = await security.authenticate(req.headers.authorization);
+            if (p?.accountId) rateKey = 'mcp:acct:' + p.accountId;
+          } catch { /* unverified delegated token falls back to IP bucket */ }
+        } else if (typeof app.jwt?.verify === 'function') {
+          try {
+            const claims = app.jwt.verify(bearer);
+            if (claims?.sub) rateKey = 'mcp:acct:' + String(claims.sub);
+          } catch { /* invalid JWT falls back to IP bucket */ }
+        }
+      }
       for (let i = 0; i < batchSize; i++) {
-        const limited = await checkAuthRateLimit({ ip: 'mcp:' + req.clientIp });
+        const limited = await checkAuthRateLimit({ ip: rateKey });
         if (limited) {
           return reply.code(429).header('retry-after', String(limited.retryAfter))
             .send(rpcErr(null, -32002, 'Rate limited.', { error: 'rate_limited', retryAfter: limited.retryAfter }));

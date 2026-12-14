@@ -16,9 +16,11 @@ function arbitrage(blk: DomainValue, liquidity: DomainValue, ch: DomainValue = {
     let lo: DomainValue = null, hi: DomainValue = null, cheapest: DomainValue = null;
     const held = Number(owned.cargo?.[g.id] || 0) > 0;
     for (const d of DISTRICTS) {
-      const price = goodsBuyQuote(g.id, d.id, 1, owned, blk).unit;
-      const sellPrice = goodsSellQuote(g.id, d.id, 1, owned, ch, blk).unit;
       const available = liquidity.districts[d.id][g.id];
+      const buyDepleted = Math.max(0, GOODS_MARKET.STOCK_PER_BLOCK - Number(available?.stock ?? GOODS_MARKET.STOCK_PER_BLOCK));
+      const sellDepleted = Math.max(0, GOODS_MARKET.DEMAND_PER_BLOCK - Number(available?.buying ?? GOODS_MARKET.DEMAND_PER_BLOCK));
+      const price = goodsBuyQuote(g.id, d.id, 1, owned, blk, { depletedUnits: buyDepleted }).unit;
+      const sellPrice = goodsSellQuote(g.id, d.id, 1, owned, ch, blk, { depletedUnits: sellDepleted }).unit;
       if (!cheapest || price < cheapest.price) cheapest = { district: d.id, price, stock: available.stock };
       if (available.stock > reserve && (!lo || price < lo.price)) lo = { district: d.id, price, stock: available.stock };
       if (available.buying > reserve && (!hi || sellPrice > hi.price)) hi = { district: d.id, price: sellPrice, buying: available.buying };

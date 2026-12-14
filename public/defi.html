@@ -522,13 +522,14 @@
   const boundProviders = new WeakSet();
 
   const ACTIONS = [
-    { id: 'staking.approve', title: 'Approve OMR', copy: 'Authorize the staking contract to use exactly the amount you choose.', field: 'amountOmr', label: 'OMR amount', placeholder: '0.00', functionName: 'approve', selector: '0x095ea7b3', contractKind: 'token' },
-    { id: 'staking.stake', title: 'Stake OMR', copy: 'Commit approved OMR to the published staking contract.', field: 'amountOmr', label: 'OMR amount', placeholder: '0.00', functionName: 'stake', selector: '0xa694fc3a', contractKind: 'staking' },
-    { id: 'staking.unstake', title: 'Unstake OMR', copy: 'Return part of your current position to your wallet.', field: 'amountOmr', label: 'OMR amount', placeholder: '0.00', functionName: 'unstake', selector: '0x2e17de78', contractKind: 'staking' },
-    { id: 'staking.claim', title: 'Claim rewards', copy: 'Claim rewards currently recorded for your connected wallet.', functionName: 'claimRewards', selector: '0x372500ab', contractKind: 'staking' },
-    { id: 'bond.claim', title: 'Claim an existing bond', copy: 'Claim vested OMR from an existing numeric bond ID issued by this contract.', field: 'bondId', label: 'Bond ID', placeholder: 'Server-issued ID', functionName: 'claim', selector: '0x379607f5', contractKind: 'bond' },
+    { id: 'staking.approve', title: 'Approve OMR', copy: 'Authorize OmertaEthStakingV2 to lock exactly the OMR amount you choose.', field: 'amountOmr', label: 'OMR amount', placeholder: '0.00', functionName: 'approve', selector: '0x095ea7b3', contractKind: 'token' },
+    { id: 'staking.stake', title: 'Stake OMR (30-day lock)', copy: 'Lock approved OMR in OmertaEthStakingV2 to earn native ETH reward epochs.', field: 'amountOmr', label: 'OMR amount', placeholder: '0.00', functionName: 'stake', selector: '0xa694fc3a', contractKind: 'staking' },
+    { id: 'staking.withdraw', title: 'Withdraw matured lock', copy: 'Withdraw matured OMR principal from a deposit lock ID (supports EIP-7702 wallets).', field: 'lockId', label: 'Lock ID', placeholder: '0', functionName: 'withdraw', selector: '0x0ad58d2f', contractKind: 'staking' },
+    { id: 'staking.claim', title: 'Claim native ETH rewards', copy: 'Claim finalized native ETH rewards from OmertaEthStakingV2.', field: 'epochIds', label: 'Epoch IDs', placeholder: '0', functionName: 'claim', selector: '0x6c68279f', contractKind: 'staking' },
+    { id: 'staking.relock', title: 'Relock matured principal', copy: 'Optionally relock matured OMR principal into a new 30-day lock without interrupting rewards.', field: 'lockId', label: 'Lock ID', placeholder: '0', functionName: 'relock', selector: '0xb2fb30cb', contractKind: 'staking' },
+    { id: 'staking.finalize', title: 'Finalize closed epoch', copy: 'Finalize a closed 30-day ETH reward epoch so stakers can claim.', field: 'epochId', label: 'Epoch ID', placeholder: '0', functionName: 'finalizeEpoch', selector: '0x4f6ec99b', contractKind: 'staking' },
   ];
-  const INPUT_BLOCKERS = new Set(['amount_required', 'bond_id_required', 'input_required']);
+  const INPUT_BLOCKERS = new Set(['amount_required', 'lock_id_required', 'epoch_id_required', 'bond_id_required', 'input_required']);
 
   function requestWalletAnnouncements() {
     try { window.dispatchEvent(new Event('eip6963:requestProvider')); } catch {}
@@ -588,6 +589,13 @@
     const text = String(value);
     const amount = options.wei ? formatWei(text) : formatDecimal(text);
     return amount === '—' ? '—' : amount + ' OMR';
+  }
+
+  function formatEth(value, options = {}) {
+    if (!present(value)) return '—';
+    const text = String(value);
+    const amount = options.wei ? formatWei(text, 6) : formatDecimal(text, 6);
+    return amount === '—' ? '—' : amount + ' ETH';
   }
 
   function statePill(value, yes = 'verified', no = 'failed', unknown = 'unreported') {
@@ -710,11 +718,12 @@
   function renderAccount() {
     const account = activeAddress ? projection?.account || projection?.wallet || {} : {};
     const omrVal = (wei, dec) => present(wei) ? formatOmr(wei, { wei: true }) : formatOmr(dec);
+    const ethVal = (wei, dec) => present(wei) ? formatEth(wei, { wei: true }) : formatEth(dec);
     const values = [
       ['Wallet OMR', omrVal(account.omrBalanceWei ?? account.balanceWei, account.omrBalance ?? account.balanceOmr ?? account.balance)],
       ['Approved', omrVal(account.allowanceWei, account.allowanceOmr ?? account.allowance)],
-      ['Staked', omrVal(account.stakedWei, account.stakedOmr ?? account.staked)],
-      ['Rewards', omrVal(account.pendingRewardsWei ?? account.rewardsWei, account.pendingRewardsOmr ?? account.pendingRewards ?? account.rewards)],
+      ['Staked OMR', omrVal(account.stakedWei, account.stakedOmr ?? account.staked)],
+      ['ETH Rewards', ethVal(account.pendingRewardsEthWei ?? account.pendingRewardsWei ?? account.rewardsWei, account.pendingRewardsEth ?? account.pendingRewards ?? account.rewards)],
     ];
     $('account-strip').innerHTML = values.map(([label, value]) => '<div class="account-stat"><span>' + esc(label) + '</span><b>' + esc(value) + '</b></div>').join('');
   }

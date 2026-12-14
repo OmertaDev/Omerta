@@ -92,15 +92,26 @@ export const effectivePadCount = (rows: DomainValue[] = []) =>
 export const rowPadCount = (row: DomainValue, rows: DomainValue[] = []) =>
   (businessOf(row?.kind)?.lvl || 15) < 15 ? 1 : effectivePadCount(rows);
 
+export const BUSINESS_UPKEEP_DISCOUNT_FLOOR = 0.70;
+export const BUSINESS_HOUSE_TAX_BPS = 2500;
+
 export const upkeepPerHr = (tier: DomainValue, count = 1, standingEff = 1) =>
   Math.floor((tier?.incomePerHr || 0) * standingEff * (upkeepBps(count) / 10000));
 
-export function upkeepOwed(row: DomainValue, count = 1, now = Date.now(), ownerLevel?: number | null) {
+export function upkeepOwed(
+  row: DomainValue,
+  count = 1,
+  now = Date.now(),
+  ownerLevel?: number | null,
+  effectiveIncomeMult = 1,
+) {
   const tier = businessTierOf(row.kind, row.tier);
   if (!tier) return 0;
   const elapsed = Math.min(now - new Date(row.upkeep_at).getTime(), CONSTANTS.BUSINESS_UPKEEP_CAP_MS);
   const eff = seasonalStandingEfficiency(row.kind, ownerLevel);
-  return Math.floor(tier.incomePerHr * eff * (upkeepBps(count) / 10000) * Math.max(0, elapsed) / 3600000);
+  const stockedMult = isStocked(row, now) ? STOCK_INCOME_MULT : 1;
+  const incomeMult = Math.max(1, Number(effectiveIncomeMult) || 1) * stockedMult;
+  return Math.floor(tier.incomePerHr * eff * incomeMult * (upkeepBps(count) / 10000) * Math.max(0, elapsed) / 3600000);
 }
 export const isCold = (row: DomainValue, now = Date.now()) =>
   now - new Date(row.upkeep_at).getTime() >= CONSTANTS.BUSINESS_UPKEEP_COLD_MS;
@@ -304,6 +315,7 @@ export async function buyBusiness(ch: CharacterRecord, kind: DomainValue, client
     await client.query('UPDATE businesses SET rake_cursor=$2, rake_index_cursor=$3 WHERE id=$1', [id, rake.volume, rake.index]);
   }
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -tier.cost, reason: 'business:buy' });
+  await takeHouse(client, Math.floor(tier.cost * BUSINESS_HOUSE_TAX_BPS / 10000));
   h.owned.businesses = await businessesOf(client, ch.id); // keep the returned view fresh
   return { ok: true, id, kind, name: cat.name, tier: 1, district: dist };
 }
@@ -488,7 +500,7 @@ async function padUpkeepDiscountMult(client: PoolClientLike, ch: CharacterRecord
   const doc: DomainValue = bloodlineDoctrineOf(h?.acct?.bloodline_doctrine);
   const docUpkeepMult = typeof doc?.upkeepMult === 'number' ? doc.upkeepMult : (doc?.id === 'kingpin' ? 0.90 : 1);
   mult *= docUpkeepMult;
-  return mult;
+  return Math.max(BUSINESS_UPKEEP_DISCOUNT_FLOOR, mult);
 }
 
 async function frontDefenseDelta(client: PoolClientLike, ownerCh: DomainValue, ownerGangId: DomainValue, district: DomainValue = null) {
@@ -526,9 +538,10 @@ async function settlePad(ch: CharacterRecord, rows: DomainValue, client: PoolCli
     if (!discountByDist.has(d)) discountByDist.set(d, await padUpkeepDiscountMult(client, ch, h, d));
     return discountByDist.get(d)!;
   };
+  const frontIncomeMult = Math.max(1, pathFx(ch, 'frontIncome'));
   for (const r of rows) {
     const count = rowPadCount(r, padCountRows);
-    const rawOwed = upkeepOwed(r, count, now, ownerLvl); // starter fronts (< L15) never inflate premier empire pad
+    const rawOwed = upkeepOwed(r, count, now, ownerLvl, frontIncomeMult); // starter fronts (< L15) never inflate premier empire pad
     if (rawOwed <= 0) continue;
     const discountMult = await discountFor(r);
     const owed = discountMult !== 1 ? Math.max(1, Math.floor(rawOwed * discountMult)) : rawOwed;
@@ -539,7 +552,8 @@ async function settlePad(ch: CharacterRecord, rows: DomainValue, client: PoolCli
       paid += owed;
       const elapsed = Math.min(Math.max(0, now - new Date(r.upkeep_at).getTime()), CONSTANTS.BUSINESS_UPKEEP_CAP_MS);
       const eff = seasonalStandingEfficiency(r.kind, ownerLvl);
-      const rate = Math.max(1e-6, businessTierOf(r.kind, r.tier).incomePerHr * eff * upkeepBps(count) / 10000);
+      const stockedMult = isStocked(r, now) ? STOCK_INCOME_MULT : 1;
+      const rate = Math.max(1e-6, businessTierOf(r.kind, r.tier).incomePerHr * eff * frontIncomeMult * stockedMult * upkeepBps(count) / 10000);
       const paidThrough = discountMult !== 1
         ? new Date(now)
         : new Date(Math.min(now, now - elapsed + Math.floor(owed * 3600000 / rate)));
@@ -549,6 +563,7 @@ async function settlePad(ch: CharacterRecord, rows: DomainValue, client: PoolCli
       settled.push({ kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind, paid: owed });
     } else stillOwed += owed; // couldn't cover this one — it stays owed (and cold if past the window)
   }
+  if (paid > 0) await takeHouse(client, Math.floor(paid * BUSINESS_HOUSE_TAX_BPS / 10000));
   return { paid, settled, stillOwed };
 }
 
@@ -592,7 +607,7 @@ export async function upgradeBusiness(ch: CharacterRecord, businessId: DomainVal
   if (isCold(r)) throw new GameError('cold', `${art(cat.name, 'The')} is dark — pay the pad before you pour money into it.`);
   const ownerLvl = levelOf(Number(ch.respect));
   const discountMult = await padUpkeepDiscountMult(client, ch, h, r.district || ch.loc || 'docks');
-  const rawPad = upkeepOwed(r, rowPadCount(r, allRows), Date.now(), ownerLvl);
+  const rawPad = upkeepOwed(r, rowPadCount(r, allRows), Date.now(), ownerLvl, Math.max(1, pathFx(ch, 'frontIncome')));
   const padDue = rawPad > 0 ? (discountMult !== 1 ? Math.max(1, Math.floor(rawPad * discountMult)) : rawPad) : 0;
   const curTier: DomainValue = businessTierOf(r.kind, r.tier);
   const fineMult = (r.spec && BUSINESS_EMPIRE.SPECS[r.spec]?.fineMult) || 1;
@@ -626,6 +641,7 @@ export async function upgradeBusiness(ch: CharacterRecord, businessId: DomainVal
   ch.cash = Number(ch.cash) - next.cost;
   await client.query('UPDATE businesses SET tier=$2, last_collect_at=now(), upkeep_at=now() WHERE id=$1', [businessId, next.tier]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -next.cost, reason: 'business:upgrade' });
+  await takeHouse(client, Math.floor(next.cost * BUSINESS_HOUSE_TAX_BPS / 10000));
   h.owned.businesses = await businessesOf(client, ch.id);
   const standingEff = seasonalStandingEfficiency(r.kind, ownerLvl);
   return { ok: true, id: businessId, kind: r.kind, name: cat.name, tier: next.tier, collected: pending,
@@ -1169,7 +1185,7 @@ export async function laundererLeaderboard(pool: DbPool, limit = 20) {
 
 export async function businessesOf(pool: DomainValue, characterId: DomainValue) {
   const rows = (await pool.query(
-    `SELECT b.*, d.protection_bps, c.respect AS owner_respect
+    `SELECT b.*, d.protection_bps, c.respect AS owner_respect, c.path AS owner_path
        FROM businesses b
        JOIN characters c ON c.id = b.character_id
        LEFT JOIN districts d ON d.id = COALESCE(b.district, 'docks')
@@ -1181,7 +1197,10 @@ export async function businessesOf(pool: DomainValue, characterId: DomainValue) 
     const cat = businessOf(r.kind), tier = businessTierOf(r.kind, r.tier);
     const ownerLvl = levelOf(Number(r.owner_respect || 0));
     const standingEff = seasonalStandingEfficiency(r.kind, ownerLvl);
+    const frontMult = Math.max(1, pathFx({ path: r.owner_path, respect: r.owner_respect }, 'frontIncome'));
+    const stockedMult = isStocked(r) ? STOCK_INCOME_MULT : 1;
     const pending = accrued(r, ownerLvl);
+    const owedNow = upkeepOwed(r, rowPadCount(r, rows), Date.now(), ownerLvl, frontMult);
     const refill = (Date.now() - new Date(r.launder_at).getTime()) / (24 * 3600 * 1000) * (tier?.launderCapDay || 0);
     const usedToday = Math.max(0, Number(r.launder_used) - Math.max(0, refill));
     return {
@@ -1192,9 +1211,9 @@ export async function businessesOf(pool: DomainValue, characterId: DomainValue) 
       incomePerHr: tier?.incomePerHr || 0, pending,
       requiredLevel: Number(cat?.lvl || 1),
       standingEfficiencyPct: Math.round(standingEff * 100),
-      upkeepOwed: upkeepOwed(r, rowPadCount(r, rows), Date.now(), ownerLvl), upkeepPerHr: upkeepPerHr(tier, rowPadCount(r, rows), standingEff),
+      upkeepOwed: owedNow, upkeepPerHr: upkeepPerHr(tier, rowPadCount(r, rows), standingEff * frontMult * stockedMult),
       cold: isCold(r), coldSeconds: coldSeconds(r),
-      padOutran: upkeepOwed(r, rowPadCount(r, rows), Date.now(), ownerLvl) > pending,
+      padOutran: owedNow > pending,
       shutterValue: Math.floor(businessAssessedValue(r.kind, r.tier) * (CONSTANTS.BUSINESS_SHUTTER_BPS / 10000)),
       launderCapDay: tier?.launderCapDay || 0, launderHeadroom: Math.max(0, (tier?.launderCapDay || 0) - usedToday),
       scrutiny: Math.round(decayedScrutiny(r)), raidRisk: Number(r.scrutiny) >= CONSTANTS.BUSINESS_RAID_THRESHOLD || decayedScrutiny(r) >= CONSTANTS.BUSINESS_RAID_THRESHOLD,

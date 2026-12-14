@@ -6,6 +6,20 @@ BEGIN
   FOR game_table IN
     SELECT c.relname, n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname=current_schema() AND c.relkind IN ('r', 'p')
+      AND (
+        NOT c.relrowsecurity
+        OR NOT EXISTS (
+          SELECT 1 FROM pg_policy p WHERE p.polrelid=c.oid
+            AND p.polname='omerta_direct_access_denied' AND NOT p.polpermissive
+            AND p.polcmd='*' AND p.polroles=ARRAY[0::oid]
+            AND pg_get_expr(p.polqual,p.polrelid)='false'
+            AND pg_get_expr(p.polwithcheck,p.polrelid)='false'
+        )
+        OR EXISTS (
+          SELECT 1 FROM aclexplode(COALESCE(c.relacl,acldefault('r',c.relowner))) a
+          WHERE a.grantee=0
+        )
+      )
   LOOP
     EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', game_table.nspname, game_table.relname);
     EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM PUBLIC', game_table.nspname, game_table.relname);

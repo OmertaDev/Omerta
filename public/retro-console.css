@@ -1641,7 +1641,8 @@ html[data-omerta-skin="retro"] body.share-page .public-nav {
   border-bottom: 1px solid var(--retro-chrome);
 }
 html[data-omerta-skin="retro"] body.share-page .public-nav__cta,
-html[data-omerta-skin="retro"] body.share-page .share-cta {
+html[data-omerta-skin="retro"] body.share-page .share-cta,
+html[data-omerta-skin="retro"] body.share-page .share-cta-secondary {
   background: var(--retro-phosphor);
   color: #172310;
   border: 1px solid #dcf3b3;

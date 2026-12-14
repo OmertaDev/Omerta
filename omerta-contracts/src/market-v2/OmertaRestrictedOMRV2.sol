@@ -97,11 +97,13 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
         emit ContractHolderSet(holder, expectedRuntimeHash);
     }
 
-    /// @notice An EOA proves its own recipient address directly or through a pinned input router.
-    /// @dev Registration remains open after sealing and stops being valid if code appears at the address.
+    /// @notice An EOA (undelegated or EIP-7702 delegated) proves its own recipient address directly or through a pinned input router.
+    /// @dev Registration remains open after sealing; arbitrary deployed contract bytecode revokes EOA receipt,
+    ///      while valid EIP-7702 delegation indicators (`0xef0100 || 20-byte delegate`) remain eligible so delegated EOAs
+    ///      never trap staked principal or exit paths.
     function registerWallet(address wallet) external override {
         if (
-            wallet == address(0) || wallet != tx.origin || wallet.code.length != 0
+            wallet == address(0) || wallet != tx.origin || !_isEoaOrEip7702(wallet)
                 || (msg.sender != wallet
                     && (operatorRole[msg.sender] != OperatorRole.SettlementInput || !isOperator(msg.sender)))
         ) revert UnauthorizedWalletRegistration();
@@ -276,10 +278,24 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
             && operator.codehash == operatorRuntimeHash[operator];
     }
 
+    function _isEip7702Delegation(address account) private view returns (bool) {
+        if (account.code.length != 23) return false;
+        bytes3 prefix;
+        assembly ("memory-safe") {
+            extcodecopy(account, 0, 0, 3)
+            prefix := mload(0)
+        }
+        return prefix == 0xef0100;
+    }
+
+    function _isEoaOrEip7702(address account) private view returns (bool) {
+        return account.code.length == 0 || _isEip7702Delegation(account);
+    }
+
     function isRecipient(address recipient) public view override returns (bool) {
         if (recipient == genesisTreasury) return _validGenesisTreasury();
         if (isOperator(recipient)) return true;
-        if (recipient.code.length == 0) return registeredWallet[recipient];
+        if (_isEoaOrEip7702(recipient)) return registeredWallet[recipient];
         bytes32 runtimeHash = contractHolderRuntimeHash[recipient];
         return runtimeHash != bytes32(0) && recipient.codehash == runtimeHash;
     }

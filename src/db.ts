@@ -409,12 +409,64 @@ export async function migrateSocialProofReceipts(q: Queryable, options: DomainVa
   return total;
 }
 
-export async function migrateReferralOriginHolds(q: Queryable) {
+export async function runSqlMigrations(
+  q: Queryable,
+  { migrationsDir = path.join(here, '..', 'migrations'), concurrent = false }: { migrationsDir?: string; concurrent?: boolean } = {},
+) {
+  await q.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    id TEXT PRIMARY KEY,
+    checksum TEXT NOT NULL,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`);
+  if (!fs.existsSync(migrationsDir)) return { applied: [] as string[], skipped: 0 };
+  const files = fs.readdirSync(migrationsDir)
+    .filter((f) => /^\d+_[A-Za-z0-9_.-]+\.sql$/.test(f))
+    .sort();
+  const appliedRows = (await q.query('SELECT id, checksum FROM schema_migrations')).rows;
+  const appliedMap = new Map<string, string>(appliedRows.map((r: DomainValue) => [String(r.id), String(r.checksum)]));
+  const applied: string[] = [];
+  let skipped = 0;
+  for (const file of files) {
+    const id = file.replace(/\.sql$/, '');
+    const rawSql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
+    const checksum = createHash('sha256').update(rawSql).digest('hex').slice(0, 16);
+    if (appliedMap.has(id)) {
+      skipped++;
+      continue;
+    }
+    const stmts = rawSql
+      .replace(/--[^\n]*/g, '')
+      .split(';')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const stmt of stmts) {
+      const execSql = concurrent ? stmt : stmt.replace(/\bCREATE\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY\b/gi, 'CREATE $1INDEX');
+      await q.query(execSql);
+    }
+    await q.query(
+      'INSERT INTO schema_migrations (id, checksum) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING',
+      [id, checksum],
+    );
+    applied.push(id);
+  }
+  return { applied, skipped };
+}
+
+export async function migrateReferralOriginHolds(q: Queryable, { skipIfApplied = false }: { skipIfApplied?: boolean } = {}) {
   await q.query('BEGIN');
   try {
     const migrationId = 'referral-origin-hold-2026-10-23';
     const alreadyApplied = (await q.query('SELECT 1 FROM economy_migrations WHERE id=$1', [migrationId])).rowCount > 0;
-    const accounts = (await q.query('SELECT id, created_ip, last_ip FROM accounts WHERE created_ip IS NOT NULL OR last_ip IS NOT NULL')).rows;
+    if (skipIfApplied && alreadyApplied) {
+      await q.query('COMMIT');
+      return { applied: false, normalized: 0, held: 0, skipped: true };
+    }
+    const accounts = (await q.query(
+      `SELECT id, created_ip, last_ip FROM accounts
+        WHERE created_ip LIKE '::ffff:%' OR last_ip LIKE '::ffff:%'
+           OR created_ip LIKE '% %' OR last_ip LIKE '% %'
+           OR created_ip ~ '[A-F]' OR last_ip ~ '[A-F]'`,
+    )).rows;
     let normalized = 0;
     for (const row of accounts) {
       const createdIp = normalizeClientIp(row.created_ip), lastIp = normalizeClientIp(row.last_ip);
@@ -433,7 +485,8 @@ export async function migrateReferralOriginHolds(q: Queryable) {
          JOIN account_persistent recruiter ON recruiter.account_id=recruit.referred_by
          JOIN accounts recruit_account ON recruit_account.id=recruit.account_id
          JOIN accounts recruiter_account ON recruiter_account.id=recruiter.account_id
-        WHERE recruit.referred_by IS NOT NULL`)).rows;
+        WHERE recruit.referred_by IS NOT NULL
+          AND recruit.referral_same_ip_hold IS NULL`)).rows;
     let held = 0;
     for (const edge of edges) {
       if (edge.referral_same_ip_hold !== null && edge.referral_same_ip_hold !== undefined) continue;
@@ -455,13 +508,21 @@ export async function migrateReferralOriginHolds(q: Queryable) {
   }
 }
 
-export async function migrateCrewWageClocks(q: Queryable, now = new Date()) {
+export async function migrateCrewWageClocks(q: Queryable, now = new Date(), { skipIfApplied = false }: { skipIfApplied?: boolean } = {}) {
   await q.query('BEGIN');
   try {
+    const migrationId = 'crew-wage-clock-backfill-2026-10-26';
+    if (skipIfApplied) {
+      const done = (await q.query('SELECT 1 FROM economy_migrations WHERE id=$1', [migrationId])).rowCount > 0;
+      if (done) {
+        await q.query('COMMIT');
+        return { stamped: 0, skipped: true };
+      }
+    }
     const stamped = await q.query(
       'UPDATE characters SET crew_paid_at=$1, crew_sale_credit_ms=0 WHERE alive=true AND crew>0 AND crew_paid_at IS NULL',
       [now]);
-    await q.query("INSERT INTO economy_migrations (id) VALUES ('crew-wage-clock-backfill-2026-10-26') ON CONFLICT DO NOTHING");
+    await q.query('INSERT INTO economy_migrations (id) VALUES ($1) ON CONFLICT DO NOTHING', [migrationId]);
     await q.query('COMMIT');
     return { stamped: stamped.rowCount };
   } catch (error: DomainValue) {
@@ -486,7 +547,7 @@ export async function resetStartingLevels(q: Queryable) {
   }
 }
 
-export async function migrateSchemaUnderLock(boot: DomainValue, { schemaText = SCHEMA, compatibility = 'postgres' }: DomainValue = {}) {
+export async function migrateSchemaUnderLock(boot: DomainValue, { schemaText = SCHEMA, compatibility = 'postgres', concurrentSqlMigrations = false }: DomainValue = {}) {
   // Fast-path: when schema_meta already matches the exact app_version + schema_sha AND the legacy receipt
   // trigger + database-wide RLS catalog checks pass via pure read-only SELECTs, skip re-running 2,246
   // ALTER TABLEs and acquiring ACCESS EXCLUSIVE locks across all 347 tables on rolling restarts/deploys.
@@ -497,11 +558,13 @@ export async function migrateSchemaUnderLock(boot: DomainValue, { schemaText = S
       const expectedSha = createHash('sha256').update(SCHEMA).digest('hex').slice(0, 16);
       const existing = (await boot.query('SELECT app_version, schema_sha FROM schema_meta WHERE id=1')).rows[0];
       if (existing && existing.app_version === expectedVer && existing.schema_sha === expectedSha) {
+        const sqlMigrations = await runSqlMigrations(boot, { concurrent: concurrentSqlMigrations });
         const guardOk = await verifyLegacySocialReceiptGuard(boot).then(() => true, () => false);
         const rls = guardOk ? await verifyDatabaseRls(boot, { compatibility }).catch(() => null) : null;
         if (guardOk && rls?.verified) {
           return {
             migration: { total: 0, failed: 0, skipped: true },
+            sqlMigrations,
             socialReceiptMigration: { applied: false, complete: true, batches: 0, scanned: 0, canonical: 0, inserted: 0 },
             stamp: { appVer: expectedVer, sha: expectedSha, rolledBack: false },
             rls,
@@ -518,6 +581,7 @@ export async function migrateSchemaUnderLock(boot: DomainValue, { schemaText = S
     error.code = 'schema_migration_incomplete';
     throw error;
   }
+  const sqlMigrations = await runSqlMigrations(boot, { concurrent: concurrentSqlMigrations });
   await migrateEconomyDailyClaims(boot);
   const socialReceiptMigration = await migrateSocialProofReceipts(boot, { timestampText: true });
   if (!socialReceiptMigration.complete) {
@@ -526,15 +590,15 @@ export async function migrateSchemaUnderLock(boot: DomainValue, { schemaText = S
     error.progress = socialReceiptMigration;
     throw error;
   }
-  await migrateReferralOriginHolds(boot);
-  await migrateCrewWageClocks(boot);
+  await migrateReferralOriginHolds(boot, { skipIfApplied: true });
+  await migrateCrewWageClocks(boot, new Date(), { skipIfApplied: true });
   await resetStartingLevels(boot);
   await boot.query('BEGIN');
   try { await migrateDeedBenefitStorage(boot); await ensureDeedBuildings(boot); await boot.query('COMMIT'); }
   catch (error: DomainValue) { await boot.query('ROLLBACK').catch(() => {}); throw error; }
   const rls = await enforceDatabaseRls(boot, { compatibility });
   const stamp = await stampSchema(boot);
-  return { migration, socialReceiptMigration, stamp, rls };
+  return { migration, sqlMigrations, socialReceiptMigration, stamp, rls };
 }
 
 export async function createPglitePool(): Promise<DbPool> {
@@ -730,10 +794,45 @@ async function openDatabaseEngine(): Promise<DatabaseEngine> {
   return { kind: 'pglite', pool: await createPglitePool() };
 }
 
+export async function runPreDeployMigrations() {
+  const engine = await openDatabaseEngine();
+  try {
+    const boot = await engine.pool.connect();
+    let schemaLocked = false;
+    try {
+      if (engine.kind === 'postgres') {
+        await boot.query("SELECT set_config('statement_timeout','0',false),set_config('lock_timeout','0',false)");
+        await boot.query('SELECT pg_advisory_lock($1)', [SCHEMA_LOCK_KEY]);
+        schemaLocked = true;
+      }
+      const res = await migrateSchemaUnderLock(boot, {
+        concurrentSqlMigrations: engine.kind === 'postgres',
+      });
+      return {
+        engine: engine.kind,
+        columnMigrations: res.migration,
+        sqlMigrations: res.sqlMigrations,
+        stamp: res.stamp,
+        rlsVerified: Boolean(res.rls?.verified),
+      };
+    } finally {
+      if (schemaLocked) await boot.query('SELECT pg_advisory_unlock($1)', [SCHEMA_LOCK_KEY]).catch(() => {});
+      boot.release();
+    }
+  } finally {
+    await engine.pool.end();
+  }
+}
+
 export async function makeDb(): Promise<DbPool> {
   const engine = await openDatabaseEngine();
   switch (engine.kind) {
     case 'postgres': {
+      if (process.env.SKIP_BOOT_DDL === 'on') {
+        await verifyDatabaseRls(engine.pool, { compatibility: 'postgres' });
+        console.log('[db] Postgres ready (SKIP_BOOT_DDL=on — verified RLS read-only; schema managed via preDeploy db:migrate).');
+        return engine.pool;
+      }
       const boot = await engine.pool.connect();
       let schemaLocked = false;
       try {
@@ -742,7 +841,7 @@ export async function makeDb(): Promise<DbPool> {
         schemaLocked = true;
         await boot.query("SELECT set_config('statement_timeout',$1,false),set_config('lock_timeout',$2,false)",
           [`${engine.statementTimeoutMs}ms`, `${engine.lockTimeoutMs}ms`]);
-        const { migration: mig } = await migrateSchemaUnderLock(boot);
+        const { migration: mig } = await migrateSchemaUnderLock(boot, { concurrentSqlMigrations: true });
         console.log(`[db] Postgres ready — column migration ran ${mig.total} ADD COLUMN IF NOT EXISTS statements${mig.failed ? ` (${mig.failed} skipped)` : ''}.`);
       } finally {
         if (schemaLocked) await boot.query('SELECT pg_advisory_unlock($1)', [SCHEMA_LOCK_KEY]).catch(() => {});
@@ -753,7 +852,7 @@ export async function makeDb(): Promise<DbPool> {
     case 'pglite': {
       const boot = await engine.pool.connect();
       try {
-        await migrateSchemaUnderLock(boot);
+        await migrateSchemaUnderLock(boot, { concurrentSqlMigrations: false });
       } finally {
         boot.release();
       }

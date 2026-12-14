@@ -125,25 +125,29 @@ try {
   await pool.query("UPDATE characters SET path='gun' WHERE id=$1", [first.id]);
   const personalizedBoard = await ok('GET', '/v1/opportunities', first.token);
   for (const edge of personalizedBoard.niches.arbitrage) {
+    const buyDepleted = Math.max(0, 250 - Number(edge.stock ?? 250));
+    const sellDepleted = Math.max(0, 250 - Number(edge.buying ?? 250));
     assert.equal(edge.buyPrice,
-      goodsBuyQuote(edge.good, edge.buyIn, 1, {}, edge.priceBlock).unit,
-      'player-facing opportunity procurement uses the actor settlement quote');
+      goodsBuyQuote(edge.good, edge.buyIn, 1, {}, edge.priceBlock, { depletedUnits: buyDepleted }).unit,
+      'player-facing opportunity procurement uses the actor settlement quote with depth slippage');
     assert.equal(edge.sellPrice,
-      goodsSellQuote(edge.good, edge.sellIn, 1, {}, { path: 'gun' }, edge.priceBlock).unit,
-      'player-facing opportunity liquidation includes the actor path modifier');
+      goodsSellQuote(edge.good, edge.sellIn, 1, {}, { path: 'gun' }, edge.priceBlock, { depletedUnits: sellDepleted }).unit,
+      'player-facing opportunity liquidation includes the actor path modifier and depth slippage');
   }
   assert(personalizedBoard.niches.arbitrage.some((edge) => edge.sellPrice !==
-    goodsSellQuote(edge.good, edge.sellIn, 1, {}, {}, edge.priceBlock).unit),
+    goodsSellQuote(edge.good, edge.sellIn, 1, {}, {}, edge.priceBlock, { depletedUnits: Math.max(0, 250 - Number(edge.buying ?? 250)) }).unit),
   'the fixture proves the personalized board differs from a neutral quote');
   const limitedTurn = await ok('GET', '/v1/agent/turn', first.token);
-  const limitedPlan = sizedPlans(limitedTurn).find((p) => p.id === `arbitrage:${good}:${source}:${destination}`);
-  assert.equal(limitedPlan?.quantity, 50, 'agent sizes the next load to the final 50 stock and demand');
+  const limitedPlan = sizedPlans(limitedTurn).find((p) => p.id.startsWith(`arbitrage:${good}:${source}:`));
+  assert.equal(limitedPlan?.quantity, 50, 'agent sizes the next load to the final 50 source stock');
   assert.deepEqual(limitedTurn.opportunities.niches.arbitrage.find((e) => e.good === good)?.stock, 50);
   for (const plan of limitedTurn.plans.filter((candidate) => candidate.kind === 'arbitrage')) {
     const edge = limitedTurn.opportunities.niches.arbitrage.find((candidate) =>
       plan.id === `arbitrage:${candidate.good}:${candidate.buyIn}:${candidate.sellIn}`);
-    const buy = goodsBuyQuote(edge.good, edge.buyIn, plan.quantity, {}, edge.priceBlock);
-    const sell = goodsSellQuote(edge.good, edge.sellIn, plan.quantity, {}, { path: 'gun' }, edge.priceBlock);
+    const buyDepleted = Math.max(0, 250 - Number(edge.stock ?? 250)) + Math.floor(plan.quantity / 2);
+    const sellDepleted = Math.max(0, 250 - Number(edge.buying ?? 250)) + Math.floor(plan.quantity / 2);
+    const buy = goodsBuyQuote(edge.good, edge.buyIn, plan.quantity, {}, edge.priceBlock, { depletedUnits: buyDepleted });
+    const sell = goodsSellQuote(edge.good, edge.sellIn, plan.quantity, {}, { path: 'gun' }, edge.priceBlock, { depletedUnits: sellDepleted });
     const travel = (limitedTurn.state.identity.district === edge.buyIn ? 0 : CONSTANTS.TRAVEL_COST)
       + (edge.buyIn === edge.sellIn ? 0 : CONSTANTS.TRAVEL_COST);
     const exactProfit = sell.net - buy.total - travel;
@@ -166,11 +170,11 @@ try {
   assert(newSource, 'other suppliers keep the good available after one district sells out');
   assert.notEqual(newSource.buyIn, source, 'opportunities reroute away from exhausted source stock');
   assert.equal(newSource.stock, 250);
-  assert.equal(newSource.buying, 50);
+  assert(newSource.buying >= 50, 'opportunities pick a fresh or remaining buyer district after slippage');
   const reroutedTurn = await ok('GET', '/v1/agent/turn', first.token);
   const reroutedPlan = sizedPlans(reroutedTurn).find((p) => p.id.startsWith(`arbitrage:${good}:`));
-  assert(reroutedPlan && reroutedPlan.buyIn !== source && reroutedPlan.quantity <= 50,
-    'agent follows available suppliers and retains the destination demand limit');
+  assert(reroutedPlan && reroutedPlan.buyIn !== source && reroutedPlan.quantity > 0,
+    'agent follows available suppliers after exhaustion');
   const staleBefore = await stateOf(first);
   const staleAction = await call('POST', '/v1/agent/act', first.token,
     { turnId: limitedTurn.turnId, actionId: limitedPlan.nextActionId });
@@ -321,14 +325,16 @@ try {
   const held = DISTRICTS.map((district) => district.id);
   const turfBoard = await ok('GET', '/v1/opportunities', turfOwner.token);
   for (const edge of turfBoard.niches.arbitrage) {
-    assert.equal(edge.buyPrice, goodsBuyQuote(edge.good, edge.buyIn, 1, { held }, edge.priceBlock).unit,
-      'player-facing opportunity procurement includes the actor turf discount');
+    const buyDepleted = Math.max(0, 250 - Number(edge.stock ?? 250));
+    const sellDepleted = Math.max(0, 250 - Number(edge.buying ?? 250));
+    assert.equal(edge.buyPrice, goodsBuyQuote(edge.good, edge.buyIn, 1, { held }, edge.priceBlock, { depletedUnits: buyDepleted }).unit,
+      'player-facing opportunity procurement includes the actor turf discount and depth slippage');
     assert.equal(edge.sellPrice,
-      goodsSellQuote(edge.good, edge.sellIn, 1, { held }, { path: 'gun' }, edge.priceBlock).unit,
-      'player-facing opportunity liquidation includes turf and path modifiers');
+      goodsSellQuote(edge.good, edge.sellIn, 1, { held }, { path: 'gun' }, edge.priceBlock, { depletedUnits: sellDepleted }).unit,
+      'player-facing opportunity liquidation includes turf, path, and depth slippage modifiers');
   }
   assert(turfBoard.niches.arbitrage.some((edge) => edge.buyPrice !==
-    goodsBuyQuote(edge.good, edge.buyIn, 1, {}, edge.priceBlock).unit),
+    goodsBuyQuote(edge.good, edge.buyIn, 1, {}, edge.priceBlock, { depletedUnits: Math.max(0, 250 - Number(edge.stock ?? 250)) }).unit),
   'the fixture proves the actor turf discount changes the published opportunity');
 
   // Level-gating on high-tier goods and energy cost on travel

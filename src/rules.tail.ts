@@ -1253,34 +1253,34 @@ export const territoryFortCost = (level: DomainValue, tier = 1) =>
   Math.floor(CONSTANTS.TERRITORY_FORT_COST_BASE * (Number(level) + 1) * Number(tier));
 export const BUSINESSES = [
   { kind: 'laundromat', name: 'Laundromat', lvl: 15, tiers: [
-    { tier: 1, cost: 250000,   incomePerHr: 8000,   launderCapDay: 20000 },
-    { tier: 2, cost: 600000,   incomePerHr: 19000,  launderCapDay: 50000 },
-    { tier: 3, cost: 1500000,  incomePerHr: 45000,  launderCapDay: 120000 },
+    { tier: 1, cost: 250000,   incomePerHr: 2500,   launderCapDay: 20000 },
+    { tier: 2, cost: 600000,   incomePerHr: 4800,   launderCapDay: 50000 },
+    { tier: 3, cost: 1500000,  incomePerHr: 10800,  launderCapDay: 120000 },
   ] },
   { kind: 'restaurant', name: 'Restaurant', lvl: 22, tiers: [
-    { tier: 1, cost: 500000,   incomePerHr: 15000,  launderCapDay: 40000 },
-    { tier: 2, cost: 1200000,  incomePerHr: 36000,  launderCapDay: 95000 },
-    { tier: 3, cost: 3000000,  incomePerHr: 85000,  launderCapDay: 230000 },
+    { tier: 1, cost: 500000,   incomePerHr: 4500,   launderCapDay: 40000 },
+    { tier: 2, cost: 1200000,  incomePerHr: 9000,   launderCapDay: 95000 },
+    { tier: 3, cost: 3000000,  incomePerHr: 20000,  launderCapDay: 230000 },
   ] },
   { kind: 'nightclub', name: 'Nightclub', lvl: 30, tiers: [
-    { tier: 1, cost: 1200000,  incomePerHr: 34000,  launderCapDay: 90000 },
-    { tier: 2, cost: 2800000,  incomePerHr: 78000,  launderCapDay: 210000 },
-    { tier: 3, cost: 6500000,  incomePerHr: 185000, launderCapDay: 480000 },
+    { tier: 1, cost: 1200000,  incomePerHr: 9500,   launderCapDay: 90000 },
+    { tier: 2, cost: 2800000,  incomePerHr: 18500,  launderCapDay: 210000 },
+    { tier: 3, cost: 6500000,  incomePerHr: 42000,  launderCapDay: 480000 },
   ] },
   { kind: 'hotel', name: 'Hotel', lvl: 42, tiers: [
-    { tier: 1, cost: 3000000,  incomePerHr: 55000,  launderCapDay: 200000 },
-    { tier: 2, cost: 7000000,  incomePerHr: 128000, launderCapDay: 460000 },
-    { tier: 3, cost: 16000000, incomePerHr: 300000, launderCapDay: 1050000 },
+    { tier: 1, cost: 3000000,  incomePerHr: 20000,  launderCapDay: 200000 },
+    { tier: 2, cost: 7000000,  incomePerHr: 42000,  launderCapDay: 460000 },
+    { tier: 3, cost: 16000000, incomePerHr: 95000,  launderCapDay: 1050000 },
   ] },
   { kind: 'casino', name: 'Casino', lvl: 58, tiers: [
-    { tier: 1, cost: 8000000,  incomePerHr: 140000, launderCapDay: 500000 },
-    { tier: 2, cost: 18000000, incomePerHr: 320000, launderCapDay: 1150000 },
-    { tier: 3, cost: 40000000, incomePerHr: 750000, launderCapDay: 2600000 },
+    { tier: 1, cost: 8000000,  incomePerHr: 48000,  launderCapDay: 500000 },
+    { tier: 2, cost: 18000000, incomePerHr: 100000, launderCapDay: 1150000 },
+    { tier: 3, cost: 40000000, incomePerHr: 210000, launderCapDay: 2600000 },
   ] },
   { kind: 'newsstand', name: 'Corner Newsstand', lvl: 12, tiers: [
-    { tier: 1, cost: 65000,    incomePerHr: 2200,   launderCapDay: 6000 },
-    { tier: 2, cost: 150000,   incomePerHr: 5200,   launderCapDay: 14000 },
-    { tier: 3, cost: 350000,   incomePerHr: 12000,  launderCapDay: 32000 },
+    { tier: 1, cost: 65000,    incomePerHr: 1000,   launderCapDay: 6000 },
+    { tier: 2, cost: 150000,   incomePerHr: 1500,   launderCapDay: 14000 },
+    { tier: 3, cost: 350000,   incomePerHr: 2800,   launderCapDay: 32000 },
   ] },
 ];
 export const businessOf: DomainValue = (kind: DomainValue) => BUSINESSES.find((b: DomainValue) => b.kind === kind) || null;

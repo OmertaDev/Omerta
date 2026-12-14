@@ -2,7 +2,6 @@
 pragma solidity 0.8.38;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
@@ -11,11 +10,9 @@ import {PoolId, PoolIdLibrary} from "v4-core/types/PoolId.sol";
 import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import {Currency} from "v4-core/types/Currency.sol";
 import {IHooks} from "v4-core/interfaces/IHooks.sol";
-import {StateLibrary} from "v4-core/libraries/StateLibrary.sol";
 import {TickMath} from "v4-core/libraries/TickMath.sol";
 import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol";
 import {IPositionManager} from "../../lib/v4-periphery/src/interfaces/IPositionManager.sol";
-import {LiquidityAmounts} from "../../lib/v4-periphery/src/libraries/LiquidityAmounts.sol";
 import {Actions} from "../../lib/v4-periphery/src/libraries/Actions.sol";
 import {GenesisPlayerSale, IGenesisPlayerIntegration, IGenesisInventoryToken} from "../GenesisPlayerSale.sol";
 import {IOmertaRestrictedOMRV2} from "./IOmertaRestrictedOMRV2.sol";
@@ -57,9 +54,7 @@ interface IGenesisMarketHook {
 /// initialization and position minting roll back together on any failure. The optional paired-sale
 /// binding remains available for existing integrations; a public-only binding never uses that sale.
 contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuard {
-    using SafeERC20 for IERC20;
     using PoolIdLibrary for PoolKey;
-    using StateLibrary for IPoolManager;
     uint16 public constant INITIAL_LP_BPS = 5000;
     uint256 public constant LIQUIDITY_LOCK_SECONDS = 90 days;
     IPoolManager public immutable poolManager;
@@ -77,6 +72,10 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
     bytes32 private immutable _positionsHash;
     bytes32 private immutable _permitHash;
     bytes32 private immutable _tokenHash;
+    int24 private immutable _lowerTick;
+    int24 private immutable _upperTick;
+    uint160 private immutable _lowerSqrt;
+    uint160 private immutable _upperSqrt;
     bytes32 public auctionCodeHash;
     bytes32 public saleCodeHash;
     bytes32 public hookCodeHash;
@@ -146,6 +145,12 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
         _positionsHash = address(positions_).codehash;
         _permitHash = address(permit2_).codehash;
         _tokenHash = address(token_).codehash;
+        int24 lower = TickMath.minUsableTick(spacing_);
+        int24 upper = TickMath.maxUsableTick(spacing_);
+        _lowerTick = lower;
+        _upperTick = upper;
+        _lowerSqrt = TickMath.getSqrtPriceAtTick(lower);
+        _upperSqrt = TickMath.getSqrtPriceAtTick(upper);
         _key = PoolKey(Currency.wrap(address(0)), Currency.wrap(address(token_)), fee_, spacing_, hook_);
     }
 
@@ -166,7 +171,7 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
         ) revert WrongPhase();
         inventoryFunded = true;
         uint256 beforeBalance = omr.balanceOf(address(this));
-        omr.safeTransferFrom(source, address(this), tokenReserve);
+        _erc20Call(abi.encodeCall(IERC20.transferFrom, (source, address(this), tokenReserve)));
         if (omr.balanceOf(address(this)) - beforeBalance != tokenReserve) revert SettlementMismatch();
         emit InventoryFunded(source, tokenReserve);
     }
@@ -199,55 +204,47 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
             marketHook.authorized() != address(this)
                 || PoolId.unwrap(marketHook.poolKey().toId()) != PoolId.unwrap(_key.toId())
         ) revert BadConfiguration();
-        if (tokenReserve < _minimumTokenReserve(auction_, sale_, publicOnly_)) revert BadConfiguration();
         auctionCodeHash = address(auction_).codehash;
         if (!publicOnly_) saleCodeHash = address(sale_).codehash;
         hookCodeHash = address(_key.hooks).codehash;
         publicOnly = publicOnly_;
         auction = auction_;
         playerSale = sale_;
+        if (tokenReserve < minimumTokenReserve()) revert BadConfiguration();
         emit Bound(address(auction_), address(sale_));
     }
 
     /// @notice Public proceeds (plus paired player-sale inventory when enabled) cannot exceed supply times price.
     function minimumTokenReserve() public view returns (uint256) {
         if (address(auction) == address(0)) revert WrongPhase();
-        return _minimumTokenReserve(auction, playerSale, publicOnly);
-    }
-
-    function _minimumTokenReserve(IGenesisGatedAuction source, GenesisPlayerSale sale_, bool publicOnly_)
-        private
-        view
-        returns (uint256)
-    {
-        uint256 floor = source.floorPrice();
-        uint256 maximum = source.MAX_BID_PRICE();
-        uint256 supply = uint256(source.totalSupply()) + (publicOnly_ ? 0 : sale_.inventory());
+        uint256 floor = auction.floorPrice();
+        uint256 maximum = auction.MAX_BID_PRICE();
+        uint256 supply = uint256(auction.totalSupply()) + (publicOnly ? 0 : playerSale.inventory());
         if (
             floor < (uint256(1) << 32) + 1 || maximum < floor || maximum > type(uint160).max || supply == 0
                 || supply > uint256(1) << 100
         ) revert BadConfiguration();
-        uint160 upper = TickMath.getSqrtPriceAtTick(TickMath.maxUsableTick(_key.tickSpacing));
-        uint160 lower = TickMath.getSqrtPriceAtTick(TickMath.minUsableTick(_key.tickSpacing));
+        uint160 upper = _upperSqrt;
+        uint160 lower = _lowerSqrt;
         uint160 largestSqrt = _sqrtPrice(floor);
         uint160 smallestSqrt = _sqrtPrice(maximum);
         if (smallestSqrt <= lower || largestSqrt >= upper / 2) revert BadConfiguration();
-        // At any accepted price, floor(supply * price / Q96) bounds public proceeds.
-        // The worst token matching ratio is at the floor; dropping the lower-tick
-        // subtraction only increases this conservative matching reserve.
-        uint256 share = Math.mulDiv(supply, INITIAL_LP_BPS, 10_000, Math.Rounding.Ceil);
-        uint256 required = Math.mulDiv(share, upper, upper - largestSqrt, Math.Rounding.Ceil) + 2;
-        // Very small graduation thresholds can round the LP's native leg to zero
-        // or lose more than the existing 1% utilization allowance at a high price.
-        uint256 roundingBudget = 100 * (Math.ceilDiv(uint256(1) << 96, smallestSqrt) + 2);
-        uint256 minimumRaise = source.requiredCurrencyRaised();
+        uint256 share = _mulDivUp(supply, INITIAL_LP_BPS, 10_000);
+        uint256 required = _mulDivUp(share, upper, upper - largestSqrt) + 2;
+        uint256 roundingBudget = 100 * ((((uint256(1) << 96) + smallestSqrt - 1) / smallestSqrt) + 2);
+        uint256 minimumRaise = auction.requiredCurrencyRaised();
         if (
             Math.mulDiv(minimumRaise, INITIAL_LP_BPS, 10_000) < roundingBudget
-                || minimumRaise < Math.ceilDiv(maximum, uint256(1) << 96)
+                || minimumRaise < ((maximum + (uint256(1) << 96) - 1) >> 96)
         ) {
             revert BadConfiguration();
         }
         return required;
+    }
+
+    function _mulDivUp(uint256 x, uint256 y, uint256 d) private pure returns (uint256 r) {
+        r = Math.mulDiv(x, y, d);
+        if (mulmod(x, y, d) != 0) ++r;
     }
 
     /// @notice Acceptance checks remain effective even if inventory was directly donated/notified.
@@ -285,30 +282,33 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
 
     function migrate() public nonReentrant {
         if (playerPriceX96 == 0 || playerMigrationSucceeded || _migrating) revert WrongPhase();
-        if (publicOnly || playerSale.cancelled()) {
-            _initializeLiquidity(0);
-            return;
-        }
         _migrating = true;
-        playerSale.releaseProceeds();
+        if (publicOnly || playerSale.cancelled()) {
+            this.finalizePlayerProceeds();
+        } else {
+            playerSale.releaseProceeds();
+        }
         _migrating = false;
         if (!playerMigrationSucceeded) revert SettlementMismatch();
     }
 
     /// @dev Callback intentionally has no second reentrancy guard: migrate holds the outer guard.
     function finalizePlayerProceeds() external payable override {
-        if (
-            publicOnly || !_migrating || msg.sender != address(playerSale) || playerMigrationSucceeded
+        if (!_migrating || playerMigrationSucceeded) revert WrongPhase();
+        if (msg.sender == address(this)) {
+            if ((!publicOnly && !playerSale.cancelled()) || msg.value != 0) revert WrongPhase();
+        } else if (
+            publicOnly || msg.sender != address(playerSale)
                 || !playerSale.released() || msg.value != playerSale.totalAccepted()
-        ) revert WrongPhase();
+        ) {
+            revert WrongPhase();
+        }
         _initializeLiquidity(msg.value);
     }
 
     /// @notice A timed-out player tranche refunds its buyers without permanently locking public buyers.
     function migratePublicAfterCancellation() external {
-        if (publicOnly || playerPriceX96 == 0 || playerMigrationSucceeded || !playerSale.cancelled()) {
-            revert WrongPhase();
-        }
+        if (publicOnly || !playerSale.cancelled()) revert WrongPhase();
         migrate();
     }
 
@@ -340,24 +340,21 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
         uint160 sqrtPrice = _sqrtPrice(liquidityPriceX96);
         if (sqrtPrice < TickMath.MIN_SQRT_PRICE || sqrtPrice >= TickMath.MAX_SQRT_PRICE) revert SettlementMismatch();
         PoolKey memory key = _key;
-        (uint160 existing,,,) = poolManager.getSlot0(key.toId());
-        if (existing != 0) revert WrongPhase();
+        if (uint160(uint256(poolManager.extsload(keccak256(abi.encode(key.toId(), bytes32(uint256(6))))))) != 0) {
+            revert WrongPhase();
+        }
         poolManager.initialize(key, sqrtPrice);
-        int24 lower = TickMath.minUsableTick(key.tickSpacing);
-        int24 upper = TickMath.maxUsableTick(key.tickSpacing);
-        uint160 upperSqrt = TickMath.getSqrtPriceAtTick(upper);
-        uint128 liquidity = LiquidityAmounts.getLiquidityForAmounts(
-            sqrtPrice,
-            TickMath.getSqrtPriceAtTick(lower),
-            upperSqrt,
-            nativeBudget,
-            tokenReserve
-        );
-        // OMR must fund the ETH budget; insufficient matching tokens cannot silently reduce LP.
-        if (
-            liquidity == 0
-                || liquidity != LiquidityAmounts.getLiquidityForAmount0(sqrtPrice, upperSqrt, nativeBudget)
-        ) revert SettlementMismatch();
+        int24 lower = _lowerTick;
+        int24 upper = _upperTick;
+        uint160 upperSqrt = _upperSqrt;
+        uint256 liq0 = sqrtPrice < upperSqrt
+            ? Math.mulDiv(nativeBudget, Math.mulDiv(sqrtPrice, upperSqrt, uint256(1) << 96), upperSqrt - sqrtPrice)
+            : 0;
+        uint256 liq1 = sqrtPrice > _lowerSqrt
+            ? Math.mulDiv(tokenReserve, uint256(1) << 96, sqrtPrice - _lowerSqrt)
+            : 0;
+        if (liq0 == 0 || liq0 > type(uint128).max || liq1 < liq0) revert SettlementMismatch();
+        uint128 liquidity = uint128(liq0);
         uint256 positionId = positionManager.nextTokenId();
         bytes[] memory params = new bytes[](3);
         params[0] = abi.encode(
@@ -365,7 +362,7 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
         );
         params[1] = abi.encode(key.currency0, key.currency1);
         params[2] = abi.encode(key.currency0, address(this));
-        omr.forceApprove(address(permit2), tokenReserve);
+        _erc20Approve(address(permit2), tokenReserve);
         permit2.approve(address(omr), address(positionManager), tokenReserve, uint48(block.timestamp));
         uint256 nativeBefore = address(this).balance;
         uint256 positionManagerDust = address(positionManager).balance;
@@ -377,7 +374,7 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
             block.timestamp
         );
         permit2.approve(address(omr), address(positionManager), 0, 0);
-        omr.forceApprove(address(permit2), 0);
+        _erc20Approve(address(permit2), 0);
         (PoolKey memory positionKey,) = positionManager.getPoolAndPositionInfo(positionId);
         if (
             PoolId.unwrap(positionKey.toId()) != PoolId.unwrap(key.toId())
@@ -493,7 +490,20 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
                 if (IGenesisAuctionOutcome(address(auction)).isGraduated()) revert WrongPhase();
             }
         }
-        omr.safeTransfer(treasury, omr.balanceOf(address(this)));
+        _erc20Call(abi.encodeCall(IERC20.transfer, (treasury, omr.balanceOf(address(this)))));
+    }
+
+    function _erc20Call(bytes memory data) private {
+        (bool ok, bytes memory ret) = address(omr).call(data);
+        if (!ok || (ret.length != 0 && !abi.decode(ret, (bool)))) revert SettlementMismatch();
+    }
+
+    function _erc20Approve(address spender, uint256 amount) private {
+        (bool ok, bytes memory ret) = address(omr).call(abi.encodeCall(IERC20.approve, (spender, amount)));
+        if (!ok || (ret.length != 0 && !abi.decode(ret, (bool)))) {
+            _erc20Call(abi.encodeCall(IERC20.approve, (spender, 0)));
+            _erc20Call(abi.encodeCall(IERC20.approve, (spender, amount)));
+        }
     }
 
     receive() external payable {

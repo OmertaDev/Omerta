@@ -61,7 +61,7 @@ jobs:
 
       - name: Install isolated MCP client dependencies
         if: matrix.shard == '1/4'
-        run: npm install --prefix omerta-mcp --ignore-scripts --package-lock=false
+        run: npm ci --prefix omerta-mcp --ignore-scripts
       - name: MCP identity, recovery and shared-session regressions
         if: matrix.shard == '1/4'
         run: node test/mcp.js

@@ -1,9 +1,9 @@
-// Reusable Fastify Ajv JSON Schemas for core mutation endpoints.
-// Additive runtime type/length validation before hitting DB locks.
+// Reusable Fastify Ajv JSON Schemas for core mutation endpoints (Wave 35 #49).
+// Strict additionalProperties: false validation rejects unexpected keys & oversized payloads before DB locks.
 
 export const emailAuthStartBodySchema = {
   type: 'object',
-  additionalProperties: true,
+  additionalProperties: false,
   properties: {
     email: { type: 'string', maxLength: 320 },
     inviteCode: { anyOf: [{ type: 'null' }, { type: 'string', maxLength: 128 }] },
@@ -12,7 +12,7 @@ export const emailAuthStartBodySchema = {
 
 export const emailAuthVerifyBodySchema = {
   type: 'object',
-  additionalProperties: true,
+  additionalProperties: false,
   properties: {
     email: { type: 'string', maxLength: 320 },
     code: { type: 'string', maxLength: 16 },
@@ -21,7 +21,7 @@ export const emailAuthVerifyBodySchema = {
 
 export const alertChannelBodySchema = {
   type: 'object',
-  additionalProperties: true,
+  additionalProperties: false,
   properties: {
     kind: { type: 'string', maxLength: 24 },
     webhookUrl: { type: 'string', maxLength: 400 },
@@ -33,7 +33,7 @@ export const alertChannelBodySchema = {
 
 export const broadcastSharedBodySchema = {
   type: 'object',
-  additionalProperties: true,
+  additionalProperties: false,
   properties: {
     kind: { type: 'string', maxLength: 32 },
   },
@@ -52,4 +52,66 @@ export const screensBodySchema = {
 
 export const optionalEmptyBodySchema = {
   anyOf: [{ type: 'object', additionalProperties: true }, { type: 'null' }],
+} as const;
+
+export const createCharacterBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    name: { anyOf: [{ type: 'string', maxLength: 128 }, { type: 'null' }] },
+    referralCode: {},
+    path: { anyOf: [{ type: 'string', maxLength: 32 }, { type: 'null' }] },
+  },
+} as const;
+
+export const amountBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    amount: {},
+  },
+} as const;
+
+export const goodsTradeBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    goodId: { anyOf: [{ type: 'string', maxLength: 64 }, { type: 'null' }] },
+    qty: {},
+  },
+} as const;
+
+export const modBanBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    accountId: { type: 'string', maxLength: 128 },
+    reason: { anyOf: [{ type: 'string', maxLength: 500 }, { type: 'null' }] },
+  },
+} as const;
+
+export const modRevokeBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    accountId: { type: 'string', maxLength: 128 },
+  },
+} as const;
+
+export const modKillBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    characterId: { type: 'string', maxLength: 128 },
+    reason: { anyOf: [{ type: 'string', maxLength: 500 }, { type: 'null' }] },
+  },
+} as const;
+
+export const modConfiscateBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    characterId: { type: 'string', maxLength: 128 },
+    amount: {},
+  },
 } as const;

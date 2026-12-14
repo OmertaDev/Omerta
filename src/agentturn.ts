@@ -1,7 +1,7 @@
-import type { AccountPersistentRecord, CharacterRecord, DomainValue, OwnedState, Queryable } from './types.ts';
+import type { AccountPersistentRecord, CharacterRecord, DomainRow, DomainValue, OwnedState, Queryable } from './types.ts';
 // THE AGENT TURN — one compact, personalized observation for an autonomous player. Agent reads share
 import crypto from 'node:crypto';
-import { ASSETS, BLACK_MARKET, BUSINESSES, CONSTANTS, CONVOY, CRIMES, DISTRICTS, DRUGS, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PORT, RACKETS, RACKET_EMPIRE, SKILLS, UNDERWORLD, VESTS, boatOf, bribeCostOf, carOf, cityEventOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, kitchenOf, ladderFx, levelOf, makingsPriceOf, opSlotsOf, racketUpgradeCost, rankIdxOf, retainerActive, skillOf, tradeRankIdx, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
+import { ASSETS, BLACK_MARKET, BUSINESSES, CONSTANTS, CONVOY, CRIMES, DISTRICTS, DRUGS, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PORT, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, UNDERWORLD, VESTS, boatOf, bribeCostOf, carOf, cityEventOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootSlotsOf, kitchenOf, ladderFx, levelOf, makingsPriceOf, opSlotsOf, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, tradeRankIdx, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
 import { activeOrdinance } from './commission.ts';
 import { carChoiceQuote } from './car-choices.ts';
 import { healCostOf, npcMult, view } from './game.ts';
@@ -20,7 +20,11 @@ import { careerBoard } from './career.ts';
 import { exploreBoard } from './explore.ts';
 import { crimeRequiresMinigame } from './crime-minigame.ts';
 import { REQUIRED_PUZZLE_MISSIONS } from './task-puzzle-jobs.ts';
-import { CONCESSION_MIN_RAISE, MUNICIPAL_CONCESSIONS, manhuntBoard, ricoBoard, tacticalBridgesOf } from './syndicate.ts';
+import { CONCESSION_MIN_RAISE, MUNICIPAL_CONCESSIONS, capoDirectivesBoard, manhuntBoard, ricoBoard, tacticalBridgesOf } from './syndicate.ts';
+import { getHotLootBoard } from './hotloot.ts';
+import { hustleBoard } from './hustle.ts';
+import { statusNow as primeTimeStatusNow } from './primetime.ts';
+import { duelBoard } from './duels.ts';
 
 const RANKING = Object.freeze({
   method: 'cash_equivalent', cashUnit: 'dollars', respectCashValue: 25,
@@ -39,6 +43,9 @@ const POLICY_ARCHETYPES: DomainValue = Object.freeze({
   }),
   capo_recruiter: Object.freeze({
     cashReserve: 1000, minArbitrageProfit: 25, allowPvP: false, allowBorrowing: false, archetype: 'capo_recruiter',
+  }),
+  bounty_hunter: Object.freeze({
+    cashReserve: 2500, minArbitrageProfit: 25, allowPvP: true, allowBorrowing: false, archetype: 'bounty_hunter', pvpMode: 'consensual_duels_and_bounties',
   }),
 });
 function policyOf(acct: AccountPersistentRecord) {
@@ -94,34 +101,47 @@ function extractionState(acct: AccountPersistentRecord) {
   return { stage, wallet, minted, canExtract: stage === 'ready' };
 }
 
-function crimeDescriptor(crime: DomainValue, { executable, blockedBy }: DomainValue = {}) {
-  const standard = M3.CRIME_APPROACHES.standard;
-  const success = crime.base * standard.successMult;
+function crimeDescriptor(crime: DomainValue, { executable, blockedBy, approach = 'standard', hotDropHere = false, pity = 0, heatExposure = 0 }: DomainValue = {}) {
+  const mode = M3.CRIME_APPROACHES[approach] || M3.CRIME_APPROACHES.standard;
+  const success = Math.min(0.95, Math.max(0.05, Number(crime.base) * Number(mode.successMult || 1)));
+  const cashMult = Number(mode.cashMult || 1);
+  const repMult = Number(mode.repMult || 1);
   const baseJail = crime.jail > 0 ? Math.max(crime.jail, PACING.CRIME_JAIL_FLOOR_S) : 0;
   const needsLock = crimeRequiresMinigame(crime);
+  const midCash = ((crime.cash[0] + crime.cash[1]) / 2) * cashMult;
+  const loudHotBonus = approach === 'loud'
+    ? (pity >= HOT_LOOT_CONFIG.PITY_MAX - 1 ? 650 : hotDropHere ? 320 : 120) * success
+    : 0;
+  const quietLiabilityCredit = approach === 'quiet' && heatExposure >= 60 ? 180 : 0;
+  const loudHeatPenalty = approach === 'loud' && heatExposure >= 75 ? -350 : 0;
   return valued({
-    id: `crime:${crime.id}:standard`, kind: 'crime', label: crime.name,
-    method: 'POST', path: `/v1/crimes/${crime.id}`, body: { approach: 'standard' }, executable,
+    id: `crime:${crime.id}:${approach}`, kind: 'crime', label: approach === 'standard' ? crime.name : `${crime.name} (${approach})`,
+    method: 'POST', path: `/v1/crimes/${crime.id}`, body: { approach }, executable,
     ...(needsLock ? {
-      minigame: { required: true, challengePath: `/v1/crimes/${crime.id}/challenge?approach=standard`,
+      minigame: { required: true, challengePath: `/v1/crimes/${crime.id}/challenge?approach=${approach}`,
         kind: 'signal-lock', note: 'Fetch and play the challenge, then include {token,moves} as minigame when executing this high-tier action. Three mistakes fail the job.' },
     } : {}),
     cost: { nerve: crime.nerve },
-    reward: { cash: { min: crime.cash[0], max: crime.cash[1] }, respect: crime.respect },
-    risk: { baseSuccessPct: Math.round(success * 1000) / 10, baseJailSeconds: baseJail, jailMinutes: baseJail / 60 },
+    reward: { cash: { min: Math.round(crime.cash[0] * cashMult), max: Math.round(crime.cash[1] * cashMult) }, respect: Math.round(crime.respect * repMult * 10) / 10 },
+    risk: { approach, baseSuccessPct: Math.round(success * 1000) / 10, baseJailSeconds: baseJail, jailMinutes: baseJail / 60 },
     ...(blockedBy ? { blockedBy } : {}),
   }, {
-    cash: ((crime.cash[0] + crime.cash[1]) / 2) * success,
-    respect: crime.respect * success,
+    cash: midCash * success + loudHotBonus,
+    respect: crime.respect * repMult * success,
+    liability: quietLiabilityCredit + loudHeatPenalty,
     confidence: 0.6,
-    basis: 'Published base success rate times midpoint reward; excludes personalized stats and jail cost.',
+    basis: approach === 'loud'
+      ? 'Loud approach midpoint reward plus Hot Drop / Tip-Off pity expected drop value, penalized near RICO indictment.'
+      : approach === 'quiet'
+        ? 'Quiet approach midpoint reward with heat/indictment exposure protection.'
+        : 'Published base success rate times midpoint reward; excludes personalized stats and jail cost.',
   });
 }
 
-function crimePlan(ch: CharacterRecord, owned: OwnedState, bleedingUntil: string | null = null) {
+function crimePlan(ch: CharacterRecord, owned: OwnedState, directives: DomainRow | null = null, bleedingUntil: string | null = null) {
   const lvl = levelOf(Number(ch.respect));
   const unlocked = CRIMES.filter((c: DomainValue) => c.lvl <= lvl);
-  if (!unlocked.length) return null;
+  if (!unlocked.length) return { executable: [], blocked: [] };
   if (bleedingUntil || jailed(ch) || hospitalized(ch) || safeHoused(ch) || witproActive(ch)) {
     const earliest = unlocked.sort((a: DomainValue, b: DomainValue) => a.nerve - b.nerve)[0];
     const blockedBy: DomainValue[] = [];
@@ -130,23 +150,46 @@ function crimePlan(ch: CharacterRecord, owned: OwnedState, bleedingUntil: string
     if (hospitalized(ch)) blockedBy.push({ code: 'hosp', availableAt: new Date(ch.hosp_until).toISOString() });
     if (safeHoused(ch)) blockedBy.push({ code: 'safe', availableAt: new Date(ch.safe_until).toISOString() });
     if (witproActive(ch)) blockedBy.push({ code: 'witpro', availableAt: new Date(ch.witpro_until).toISOString() });
-    return crimeDescriptor(earliest, { executable: false, blockedBy });
+    return { executable: [], blocked: [crimeDescriptor(earliest, { executable: false, blockedBy })] };
   }
   const eligible = unlocked.filter((c: DomainValue) => c.nerve <= Number(ch.nerve));
   const best = eligible.sort((a: DomainValue, b: DomainValue) =>
     (((b.cash[0] + b.cash[1]) / 2) * b.base) - (((a.cash[0] + a.cash[1]) / 2) * a.base))[0];
   const streetBlocked = coolLeft(ch.street_action_at) > 0
     ? [{ code: 'street_cooldown', availableAt: new Date(ch.street_action_at).toISOString() }] : [];
-  if (best) return crimeDescriptor(best, { executable: !streetBlocked.length,
-    ...(streetBlocked.length ? { blockedBy: streetBlocked } : {}) });
+  if (best) {
+    const isExec = !streetBlocked.length;
+    const heatExp = Math.max(Number(ch.heat_exposure || 0), Number(ch.heat || 0));
+    const hotDrop = hotDropDistrictOf();
+    const hotDropHere = Boolean(hotDrop && ch.loc === hotDrop.districtId);
+    const pity = Number(owned?.tactical?.hotLootPity || 0);
+    const list: DomainValue[] = [
+      crimeDescriptor(best, { executable: isExec, approach: 'standard', ...(streetBlocked.length ? { blockedBy: streetBlocked } : {}) }),
+    ];
+    if (isExec) {
+      if (heatExp >= 60 || rapStageOf(ch.heat_exposure, null) === 'investigation') {
+        list.push(crimeDescriptor(best, { executable: true, approach: 'quiet', heatExposure: heatExp }));
+      }
+      if (lvl >= 2 && (hotDropHere || pity >= HOT_LOOT_CONFIG.PITY_MAX - 1 || directives?.priorityLoop === 'hotloot')) {
+        list.push(crimeDescriptor(best, { executable: true, approach: 'loud', hotDropHere, pity, heatExposure: heatExp }));
+      }
+    }
+    return {
+      executable: list.filter((x) => x.executable),
+      blocked: list.filter((x) => !x.executable),
+    };
+  }
   const earliest = unlocked.sort((a: DomainValue, b: DomainValue) => a.nerve - b.nerve)[0];
   const rIdx = rankIdxOf(levelOf(Number(ch.respect)));
   const nerveRate = PACING.NERVE_REGEN_PER_MIN + (rIdx >= 6 ? PACING.NERVE_REGEN_RANK_BONUS : 0);
   const regenPerMinute = nerveRate * ((owned.held || []).includes('cathedral') ? 1 + PACING.CATHEDRAL_NERVE_BONUS : 1);
   const waitMs = Math.ceil(Math.max(0, earliest.nerve - Number(ch.nerve)) / regenPerMinute * 60000);
-  return crimeDescriptor(earliest, { executable: false,
-    blockedBy: [...streetBlocked, { code: 'nerve', current: Number(ch.nerve), required: earliest.nerve,
-      availableAt: new Date(Date.now() + waitMs).toISOString() }] });
+  return {
+    executable: [],
+    blocked: [crimeDescriptor(earliest, { executable: false,
+      blockedBy: [...streetBlocked, { code: 'nerve', current: Number(ch.nerve), required: earliest.nerve,
+        availableAt: new Date(Date.now() + waitMs).toISOString() }] })],
+  };
 }
 
 function marketActions(ch: CharacterRecord, owned: OwnedState, opportunities: DomainValue) {
@@ -190,13 +233,15 @@ function arbitragePlans(
     const availStock = Math.max(0, Number(edge.stock || 0) - humanReserve);
     const held = Math.min(Number(owned.cargo?.[edge.good] || 0), availBuying);
     const id = `arbitrage:${edge.good}:${edge.buyIn}:${edge.sellIn}`;
+    const buyDepleted = Math.max(0, GOODS_MARKET.STOCK_PER_BLOCK - Number(edge.stock ?? GOODS_MARKET.STOCK_PER_BLOCK));
+    const sellDepleted = Math.max(0, GOODS_MARKET.DEMAND_PER_BLOCK - Number(edge.buying ?? GOODS_MARKET.DEMAND_PER_BLOCK));
     if (held > 0) {
       const atSeller = ch.loc === edge.sellIn;
       const travel = atSeller ? 0 : travelFare;
-      const sell = goodsSellQuote(edge.good, edge.sellIn, held, owned, ch, block);
+      const sell = goodsSellQuote(edge.good, edge.sellIn, held, owned, ch, block, { depletedUnits: sellDepleted + Math.floor(held / 2) });
       const proceeds = sell.net;
       const estimate = valuation({ cash: proceeds - travel, inventory: -held * goodPriceOf(edge.good, ch.loc), confidence: 0.75,
-        basis: 'Expected liquidation proceeds after the 2% sell take and travel, less current district value of held cargo; acquisition cost is already sunk and unavailable.' });
+        basis: 'Expected liquidation proceeds after depth slippage, the 2% sell take, and travel, less current district value of held cargo; acquisition cost is already sunk and unavailable.' });
       const nextActionId = `${id}:${atSeller ? 'sell' : 'travel-sell'}`;
       plans.push({
         id, kind: 'arbitrage', label: `${edge.name}: ${edge.buyIn} to ${edge.sellIn}`,
@@ -225,15 +270,36 @@ function arbitragePlans(
     const preBuyTravel = ch.loc === edge.buyIn ? 0 : travelFare;
     const sellTravel = edge.buyIn === edge.sellIn ? 0 : travelFare;
     const spendable = Number(ch.cash) - reserve - preBuyTravel - sellTravel;
-    const buyUnit = goodsBuyQuote(edge.good, edge.buyIn, 1, owned, block).unit;
-    let quantity = Math.min(capacity, availStock, availBuying, Math.floor(spendable / Math.max(1, buyUnit * 1.02)));
-    while (quantity > 0 && goodsBuyQuote(edge.good, edge.buyIn, quantity, owned, block).total > spendable) quantity--;
-    if (quantity <= 0) continue;
-    const buy = goodsBuyQuote(edge.good, edge.buyIn, quantity, owned, block);
-    const sell = goodsSellQuote(edge.good, edge.sellIn, quantity, owned, ch, block);
+    const buyUnit = goodsBuyQuote(edge.good, edge.buyIn, 1, owned, block, { depletedUnits: buyDepleted }).unit;
+    let maxQty = Math.min(capacity, availStock, availBuying, Math.floor(spendable / Math.max(1, buyUnit * 1.02)));
+    while (maxQty > 0 && goodsBuyQuote(edge.good, edge.buyIn, maxQty, owned, block, { depletedUnits: buyDepleted + Math.floor(maxQty / 2) }).total > spendable) maxQty--;
+    if (maxQty <= 0) continue;
+    const evalQty = (q: number) => {
+      const b = goodsBuyQuote(edge.good, edge.buyIn, q, owned, block, { depletedUnits: buyDepleted + Math.floor(q / 2) });
+      const s = goodsSellQuote(edge.good, edge.sellIn, q, owned, ch, block, { depletedUnits: sellDepleted + Math.floor(q / 2) });
+      return { q, buy: b, sell: s, profit: s.net - b.total - preBuyTravel - sellTravel };
+    };
+    let best = evalQty(maxQty);
+    // Depth slippage makes profit(q) concave — size down to the profit-maximizing lot if maxQty overshoots.
+    let loQ = 1, hiQ = maxQty;
+    while (hiQ - loQ > 3) {
+      const m1 = loQ + Math.floor((hiQ - loQ) / 3);
+      const m2 = hiQ - Math.floor((hiQ - loQ) / 3);
+      const r1 = evalQty(m1);
+      const r2 = evalQty(m2);
+      if (r1.profit > best.profit) best = r1;
+      if (r2.profit > best.profit) best = r2;
+      if (r1.profit < r2.profit) loQ = m1 + 1;
+      else hiQ = m2 - 1;
+    }
+    for (let q = loQ; q <= hiQ; q++) {
+      const r = evalQty(q);
+      if (r.profit > best.profit) best = r;
+    }
+    const quantity = best.q;
+    const { buy, sell, profit } = best;
     const acquisition = buy.total;
     const proceeds = sell.net;
-    const profit = proceeds - acquisition - preBuyTravel - sellTravel;
     if (profit < minProfit) continue;
     const estimate = valuation({ cash: profit, confidence: 0.8,
       basis: 'Exact current-block settlement quotes after both 2% takes and required travel, including personal turf, path, city-event, and season modifiers.' });
@@ -276,8 +342,8 @@ function kitchenPlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState
         id: 'kitchen:lab:buy', kind: 'empire_growth', label: `Open ${starterLab.name} Kitchen`,
         method: 'POST', path: '/v1/kitchen/lab/upgrade', body: {}, executable: true,
         cost: { cash: starterLab.cost }, reward: { lab: starterLab.id, batchCap: starterLab.cap }, risk: { level: 'low' },
-      }, { cash: -starterLab.cost, inventory: Math.floor(starterLab.cost * 0.85), respect: 2.5, confidence: 0.9,
-        basis: 'Opens starter Kitchen capacity from surplus cash above reserve so cooked batches and street deals unlock.' }));
+      }, { cash: -starterLab.cost, inventory: starterLab.cost + Math.min(Math.round(starterLab.cost * 0.2), Number(starterLab.cap || 10) * 120), respect: 2.5, confidence: 0.9,
+        basis: 'Opens starter Kitchen capacity from surplus cash above reserve with capped payback NPV credit.' }));
     }
   } else if (lab && !batch && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch)) {
     const curIdx = KITCHENS.findIndex((k) => k.id === lab.id);
@@ -287,8 +353,8 @@ function kitchenPlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState
         id: `kitchen:lab:upgrade:${nextLab.id}`, kind: 'empire_growth', label: `Upgrade Kitchen to ${nextLab.name}`,
         method: 'POST', path: '/v1/kitchen/lab/upgrade', body: {}, executable: true,
         cost: { cash: nextLab.cost }, reward: { lab: nextLab.id, batchCap: nextLab.cap }, risk: { level: 'low' },
-      }, { cash: -nextLab.cost, inventory: Math.floor(nextLab.cost * 0.85), respect: 2, confidence: 0.85,
-        basis: 'Expands Kitchen batch cap and cuts fire risk from surplus cash above reserve.' }));
+      }, { cash: -nextLab.cost, inventory: nextLab.cost + Math.min(Math.round(nextLab.cost * 0.18), Number(nextLab.cap || 20) * 100), respect: 2, confidence: 0.85,
+        basis: 'Expands Kitchen batch cap and cuts fire risk from surplus cash above reserve with capped payback NPV credit.' }));
     }
   }
   if (batch && lab) {
@@ -543,11 +609,12 @@ async function businessActions(db: Queryable, ch: CharacterRecord, policy: Domai
   const upkeepMaximum = Math.ceil(owed / upkeepQuantum) * upkeepQuantum;
   const maintenanceDue = owned.some((front: DomainValue) => front.cold || front.coldSeconds <= 3600)
     || owed > 0 && owed >= owned.reduce((sum: DomainValue, front: DomainValue) => sum + front.upkeepPerHr, 0);
+  const protectedHourlyRev = owned.reduce((sum: DomainValue, front: DomainValue) => sum + Math.max(0, Number(front.incomePerHr || 0)), 0);
   if (owed > 0 && maintenanceDue && cash - upkeepMaximum >= reserve) actions.push(valued({
     id: 'business:upkeep', kind: 'business_upkeep', label: 'Pay all business upkeep',
     method: 'POST', path: '/v1/business/upkeep', body: {}, executable: true,
     cost: { cash: upkeepMaximum }, reward: { restoredOperatingFronts: owned.filter((front: DomainValue) => front.cold).length, maximumUpkeepSpend: upkeepMaximum }, risk: { level: 'low' },
-  }, { cash: -upkeepMaximum, confidence: 1, basis: 'Upkeep planning maximum rounded up by at least 100 cash or one hour of aggregate upkeep; actual debit is bounded by this allowance and the cash reserve. Creates no immediate cash income.' }));
+  }, { cash: -upkeepMaximum, liability: Math.max(Math.round(upkeepMaximum * 1.5), Math.round(protectedHourlyRev * 6)), confidence: 1, basis: 'Protects operating fronts from going cold; liability credit scales with protected 6-hour revenue.' }));
   const level = levelOf(Number(ch.respect));
   if (!jailed(ch) && !maintenanceDue && !owned.some((front: DomainValue) => front.cold || front.raidRisk)) for (const business of BUSINESSES) {
     if (level < business.lvl || owned.some((front: DomainValue) => front.kind === business.kind)) continue;
@@ -556,11 +623,12 @@ async function businessActions(db: Queryable, ch: CharacterRecord, policy: Domai
     const aggregateUpkeep = upkeep + owned.reduce((sum: DomainValue, front: DomainValue) => sum + upkeepPerHr({ incomePerHr: front.incomePerHr }, count), 0);
     const portfolioNetGain = tier.incomePerHr - aggregateUpkeep + owned.reduce((sum: DomainValue, front: DomainValue) => sum + front.upkeepPerHr, 0);
     if (portfolioNetGain <= 0 || cash - tier.cost - owed - aggregateUpkeep * 24 < reserve) continue;
+    const npvBonus = Math.min(Math.round(tier.cost * 0.2), Math.round(portfolioNetGain * 24));
     actions.push(valued({ id: `business:buy:${business.kind}`, kind: 'business_buy', label: `Open ${business.name}`,
       method: 'POST', path: `/v1/business/${business.kind}/buy`, body: {}, executable: true,
       cost: { cash: tier.cost }, reward: { incomePerHr: tier.incomePerHr, upkeepPerHr: upkeep, projectedNetPerHr: tier.incomePerHr - upkeep, projectedPortfolioNetGainPerHr: portfolioNetGain },
       risk: { level: 'medium', requiresActiveCollection: true, incomeCapHours: CONSTANTS.BUSINESS_CAP_MS / 3600000 },
-    }, { cash: -tier.cost, confidence: 1, basis: 'Immediate setup cash cost; projected hourly income requires active collection and excludes raids. Reserves one day of aggregate upkeep.' }));
+    }, { cash: -tier.cost, inventory: tier.cost + npvBonus, confidence: 0.9, basis: 'Setup cost offset by capitalized front asset value plus capped 24h net payback NPV; reserves one day of aggregate upkeep.' }));
   }
   for (const front of owned) {
     const next = front.nextTier;
@@ -569,11 +637,12 @@ async function businessActions(db: Queryable, ch: CharacterRecord, policy: Domai
     const netGain = next.incomePerHr - nextUpkeep - (front.incomePerHr - front.upkeepPerHr);
     const aggregateUpkeep = nextUpkeep + owned.filter((other: DomainValue) => other.id !== front.id).reduce((sum: DomainValue, other: DomainValue) => sum + other.upkeepPerHr, 0);
     if (netGain <= 0 || cash - next.cost - owed - aggregateUpkeep * 24 < reserve) continue;
+    const npvBonus = Math.min(Math.round(next.cost * 0.2), Math.round(netGain * 24));
     actions.push(valued({ id: `business:upgrade:${front.id}`, kind: 'business_upgrade', label: `Upgrade ${front.name}`,
       method: 'POST', path: `/v1/business/${front.id}/upgrade`, body: {}, executable: true,
       cost: { cash: next.cost }, reward: { nextTier: next.tier, projectedNetIncomeGainPerHr: netGain },
       risk: { level: 'medium', requiresActiveCollection: true },
-    }, { cash: -next.cost, confidence: 1, basis: 'Immediate upgrade cost without spending uncertain pending income; positive projected net hourly gain and one day upkeep reserve.' }));
+    }, { cash: -next.cost, inventory: next.cost + npvBonus, confidence: 0.9, basis: 'Upgrade cost offset by permanent tier value plus capped 24h net hourly gain; reserves one day of upkeep.' }));
   }
   const fronts = owned.filter((front: DomainValue) => !front.cold && !front.torched && Number(front.pending) > 0);
   const pending = fronts.reduce((sum: DomainValue, front: DomainValue) => sum + Number(front.pending), 0);
@@ -1661,33 +1730,323 @@ async function rewardActions(db: Queryable, ch: CharacterRecord, acct: AccountPe
   ];
 }
 
-export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: AccountPersistentRecord, owned: OwnedState, { onlineAccounts = [] }: DomainValue = {}) {
+const TURN_TOKEN_TTL_MS = 60_000;
+
+function turnTokenKey() {
+  return process.env.JWT_SECRET || 'omerta-turn-token-dev-secret';
+}
+
+export function characterStateFingerprint(ch: CharacterRecord) {
+  return crypto.createHash('sha256').update(JSON.stringify({
+    id: ch.id,
+    gen: Number(ch.generation || 1),
+    loc: ch.loc,
+    cash: Math.floor(Number(ch.cash || 0)),
+    nerve: Math.floor(Number(ch.nerve || 0)),
+    energy: Math.floor(Number(ch.energy || 0)),
+    rep: Math.floor(Number(ch.respect || 0)),
+    jail: ch.jail_until ? new Date(ch.jail_until).getTime() : 0,
+    hosp: ch.hosp_until ? new Date(ch.hosp_until).getTime() : 0,
+    safe: ch.safe_until ? new Date(ch.safe_until).getTime() : 0,
+    witpro: ch.witpro_until ? new Date(ch.witpro_until).getTime() : 0,
+    street: ch.street_action_at ? new Date(ch.street_action_at).getTime() : 0,
+    indicted: ch.indicted_at ? new Date(ch.indicted_at).getTime() : 0,
+  })).digest('hex').slice(0, 24);
+}
+
+export function signTurnToken(payload: DomainRow): string {
+  const raw = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', turnTokenKey()).update(raw).digest('base64url');
+  return `${raw}.${sig}`;
+}
+
+export function verifyTurnToken(token: unknown): DomainRow | null {
+  if (typeof token !== 'string' || !token.includes('.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [raw, sig] = parts;
+  if (!raw || !sig) return null;
+  const expected = crypto.createHmac('sha256', turnTokenKey()).update(raw).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (!parsed || typeof parsed !== 'object' || Number(parsed.exp || 0) <= Date.now()) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function hotLootAndActivityActions(
+  db: Queryable,
+  ch: CharacterRecord,
+  acct: AccountPersistentRecord,
+  owned: OwnedState,
+  policy: DomainValue,
+) {
+  const out: DomainValue[] = [];
+  const reserve = Number(policy?.cashReserve ?? POLICY.cashReserve);
+  const cash = Number(ch.cash || 0);
+  const lvl = levelOf(Number(ch.respect || 0));
+  const blocked = jailed(ch) || hospitalized(ch) || safeHoused(ch);
+
+  // 1. Hot Loot — claim Road to 30 milestones, equip empty slot, activate unused burner, salvage surplus common.
+  if (!blocked) try {
+    const hl = await getHotLootBoard(ch, db, { accountId: ch.account_id, acct, owned } as DomainValue);
+    const claimableMs = (hl.milestones || []).find((m: DomainValue) => m.claimable);
+    if (claimableMs) {
+      const def = ROAD_TO_30_MILESTONES.find((r) => r.level === claimableMs.level);
+      out.push(valued({
+        id: `hotloot:milestone:${claimableMs.level}`, kind: 'hotloot_milestone',
+        label: `Claim Road to 30 L${claimableMs.level} milestone (${claimableMs.title})`,
+        method: 'POST', path: `/v1/hot-loot/milestones/${claimableMs.level}/claim`, body: {}, executable: true,
+        cost: {}, reward: { cash: Number(def?.cash || 0), rewardLabel: claimableMs.rewardLabel }, risk: { level: 'none' },
+      }, { cash: Number(def?.cash || 0) + 500, respect: 2, confidence: 1,
+        basis: 'Guaranteed unclaimed Road to 30 progression milestone reward.' }));
+    }
+    const items = Array.isArray(hl.items) ? hl.items : [];
+    const tierScore: Record<string, number> = { common: 300, uncommon: 550, rare: 900, epic: 1400, immortal: 2200 };
+    const equippedCount = items.filter((i: DomainValue) => i.kind === 'gear' && i.equipped).length;
+    if (equippedCount < hotLootSlotsOf(lvl)) {
+      const bestGear = items
+        .filter((i: DomainValue) => i.kind === 'gear' && !i.equipped && !i.listed)
+        .sort((a: DomainValue, b: DomainValue) => (tierScore[b.tier] || 0) - (tierScore[a.tier] || 0))[0];
+      if (bestGear) {
+        out.push(valued({
+          id: `hotloot:equip:${bestGear.id}`, kind: 'hotloot_equip',
+          label: `Equip Hot Gear (${bestGear.name})`,
+          method: 'POST', path: `/v1/hot-loot/${bestGear.id}/equip`, body: {}, executable: true,
+          cost: {}, reward: { itemId: bestGear.itemId, tier: bestGear.tier }, risk: { level: 'none' },
+        }, { inventory: tierScore[bestGear.tier] || 300, confidence: 1,
+          basis: 'Equips highest-tier Hot Gear into an open slot for crime/combat bonuses.' }));
+      }
+    }
+    if (!hl.activeBurner) {
+      const burner = items.find((i: DomainValue) => i.kind === 'burner' && !i.listed);
+      if (burner) {
+        out.push(valued({
+          id: `hotloot:activate:${burner.id}`, kind: 'hotloot_activate',
+          label: `Activate Hot Burner (${burner.name})`,
+          method: 'POST', path: `/v1/hot-loot/${burner.id}/activate`, body: {}, executable: true,
+          cost: {}, reward: { itemId: burner.itemId, crew: Boolean(burner.crew) }, risk: { level: 'none' },
+        }, { inventory: 450, confidence: 0.9,
+          basis: 'Activates an unused timed or crew Hot Burner before crime runs.' }));
+      }
+    }
+    const unequippedCommons = items.filter((i: DomainValue) => !i.equipped && !i.listed && i.tier === 'common');
+    if (unequippedCommons.length >= 8) {
+      const target = unequippedCommons[unequippedCommons.length - 1];
+      out.push(valued({
+        id: `hotloot:salvage:${target.id}`, kind: 'hotloot_salvage',
+        label: `Salvage surplus Hot Loot (${target.name})`,
+        method: 'POST', path: `/v1/hot-loot/${target.id}/salvage`, body: {}, executable: true,
+        cost: {}, reward: { pity: Number(target.salvagePity || 1) }, risk: { level: 'none' },
+      }, { inventory: 180, confidence: 0.9,
+        basis: 'Salvages surplus common Hot Loot into Tip-Off Gauge pity progress.' }));
+    }
+  } catch { /* optional Hot Loot read */ }
+
+  // 2. Daily Hustle — advance ready non-puzzle stop or travel to stop district (respects street cooldown).
+  if (!blocked && coolLeft(ch.street_action_at) <= 0) {
+    try {
+      const hu = await hustleBoard(ch, db as DomainValue);
+      if (hu && !hu.done && hu.contact && !hu.puzzle?.required) {
+        const payEst = Math.max(400, Number(hu.pay || 0) || (lvl * 350));
+        if (hu.here && hu.legworkDone !== false) {
+          out.push(valued({
+            id: 'hustle:advance', kind: 'hustle_advance',
+            label: `Check in on Tonight's Hustle (Stop ${Number(hu.step || 0) + 1}/${Number(hu.of || 3)})`,
+            method: 'POST', path: '/v1/hustle/advance', body: {}, executable: true,
+            cost: {}, reward: { cash: payEst }, risk: { level: 'none' },
+          }, { cash: Math.round(payEst / Math.max(1, 3 - Number(hu.step || 0))), respect: 1, confidence: 1,
+            basis: 'Advances Tonight\'s Hustle stop in current district with zero travel cost.' }));
+        } else if (!hu.here && hu.district && !witproActive(ch) && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY && cash - CONSTANTS.TRAVEL_COST >= reserve && payEst > CONSTANTS.TRAVEL_COST * 2) {
+          out.push(valued({
+            id: `hustle:travel:${hu.district}`, kind: 'hustle_travel',
+            label: `Travel to ${hu.districtName || hu.district} for Tonight's Hustle`,
+            method: 'POST', path: `/v1/travel/${hu.district}`, body: {}, executable: true,
+            cost: { cash: CONSTANTS.TRAVEL_COST, energy: CONSTANTS.TRAVEL_ENERGY }, reward: { district: hu.district }, risk: { level: 'none' },
+          }, { cash: Math.round(payEst * 0.35) - CONSTANTS.TRAVEL_COST, confidence: 0.85,
+            basis: 'Travels to next Hustle district when projected payout comfortably covers fare.' }));
+        }
+      }
+    } catch { /* optional Hustle read */ }
+  }
+
+  // 3. Prime Time Siege — join active city siege window once per window (honor nights for agents).
+  if (!blocked && !witproActive(ch)) {
+    const pt = primeTimeStatusNow();
+    if (pt.live && pt.pt?.mechanic === 'siege' && lvl >= 5 && !(acct?.agent_flag && pt.pt.mode === 'value')) {
+      const already = (await db.query(
+        'SELECT 1 FROM primetime_rally WHERE day=$1 AND character_id=$2',
+        [pt.pt.day, ch.id],
+      )).rows.length > 0;
+      if (!already) {
+        out.push(valued({
+          id: 'primetime:siege:join', kind: 'primetime_siege_join',
+          label: `Join Prime Time City Siege (${pt.pt.title || 'Siege'})`,
+          method: 'POST', path: '/v1/primetime/siege/join', body: {}, executable: true,
+          cost: {}, reward: { cash: 2500, respect: 3 }, risk: { level: 'none' },
+        }, { cash: 2500, respect: 3, confidence: 0.95,
+          basis: 'Joins live Prime Time City Siege window for bonus payout and Tip-Off pity.' }));
+      }
+    }
+  }
+
+  // 4. Opt-in Bounty Hunter archetype — consensual listed duels (never rookies/safehoused/witpro).
+  if (policy?.allowPvP === true && !blocked && !witproActive(ch) && lvl >= 22 && Number(ch.energy) >= 5) {
+    try {
+      const duels = await duelBoard(db, ch);
+      const openOpps = Array.isArray(duels?.duelists) ? duels.duelists : [];
+      const opp = openOpps.find((o: DomainValue) =>
+        !o.mine
+        && Number(o.level || 0) >= 10
+        && Number(o.limit || 0) >= 500
+        && Math.abs(Number(o.level || 0) - lvl) <= 12);
+      if (opp) {
+        const stake = Math.min(Number(opp.limit), Math.floor((cash - reserve) * 0.15));
+        if (stake >= 500 && cash - stake >= reserve) {
+          out.push(valued({
+            id: `duel:challenge:${opp.id}`, kind: 'duel_challenge',
+            label: `Challenge listed duelist ${opp.name} for $${stake}`,
+            method: 'POST', path: `/v1/duels/${opp.id}`, body: { amount: stake }, executable: true,
+            cost: { cash: stake, energy: 5 }, reward: { potentialStake: stake * 2 }, risk: { level: 'high', consensualDuel: true },
+          }, { cash: Math.round(stake * 0.15), respect: 4, confidence: 0.55,
+            basis: 'Opt-in bounty_hunter archetype challenging a consenting non-rookie listed duelist.' }));
+        }
+      }
+    } catch { /* optional duel read */ }
+  }
+
+  return out;
+}
+
+function applyCapoDirectives(actions: DomainValue[], directives: DomainRow | null, currentLoc: string) {
+  if (!directives || !directives.configured) return actions;
+  const loop = String(directives.priorityLoop || 'balanced');
+  const prefDist = directives.preferredDistrict ? String(directives.preferredDistrict) : null;
+  const remainingCap = Math.max(0, Number(directives.remainingSpendToday ?? directives.dailySpendCap ?? 100000));
+  const loopMatches = (a: DomainValue): boolean => {
+    const k = String(a.kind || '');
+    if (loop === 'trade') return k.startsWith('arbitrage_') || k === 'market_fill' || k.startsWith('convoy_') || k.startsWith('kitchen_');
+    if (loop === 'empire') return k.startsWith('business_') || k === 'empire_growth' || k.startsWith('territory_') || k === 'syndicate_rounds';
+    if (loop === 'retainers') return k.startsWith('retainer_') || k === 'syndicate_claim';
+    if (loop === 'scores') return k === 'crime' || k === 'heist_join' || k === 'heist_commit' || k === 'hustle_advance' || k === 'duel_challenge';
+    if (loop === 'hotloot') return k.startsWith('hotloot_') || (k === 'crime' && a.body?.approach === 'loud');
+    return false;
+  };
+  const discretionaryKinds = new Set(['business_buy', 'business_upgrade', 'empire_growth', 'shop_buy_asset', 'shop_buy_gun', 'shop_buy_ammo']);
+  const out: DomainValue[] = [];
+  for (const a of actions) {
+    const cashCost = Number(a.cost?.cash || 0);
+    if (cashCost > 0 && discretionaryKinds.has(String(a.kind || '')) && cashCost > remainingCap) {
+      continue;
+    }
+    let mult = 1;
+    let bonus = 0;
+    if (loop !== 'balanced' && loopMatches(a)) mult *= 1.2;
+    if (prefDist) {
+      const targetDist = a.path?.startsWith('/v1/travel/') ? a.path.slice('/v1/travel/'.length) : null;
+      if (targetDist === prefDist) bonus += 150;
+      else if (currentLoc === prefDist && (a.kind === 'crime' || a.kind === 'arbitrage_buy' || a.kind === 'arbitrage_sell')) mult *= 1.1;
+    }
+    if (mult !== 1 || bonus !== 0) {
+      const adjusted = rounded(Number(a.score || 0) * mult + bonus);
+      out.push({ ...a, score: adjusted, directiveMultiplier: rounded(mult) });
+    } else {
+      out.push(a);
+    }
+  }
+  return out;
+}
+
+export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: AccountPersistentRecord, owned: OwnedState, { onlineAccounts = [], compact = false }: DomainValue = {}) {
   const sheet = view(ch, acct, owned);
   const activePolicy = policyOf(acct);
-  const activeBleed = (await db.query(
+  const isPool = typeof (db as DomainValue)?.connect === 'function'
+    && typeof (db as DomainValue)?.release !== 'function';
+  let activeBleed: DomainValue;
+  let ord: DomainValue;
+  let hasDistrictCurator: boolean;
+  let opportunities: DomainValue;
+  let convoyBoardState: DomainValue;
+  let loanBoardState: DomainValue;
+  let crewBoardState: DomainValue;
+  let rewards: DomainValue;
+  let rescues: DomainValue;
+  let tactics: DomainValue;
+  let businessState: DomainValue;
+  let territoryState: DomainValue;
+  let directives: DomainValue;
+  let activityExtras: DomainValue;
+  const loadBleed = () => db.query(
     `SELECT expires_at FROM bleed_outs
       WHERE victim_id=$1 AND status='bleeding' AND expires_at > now()
       ORDER BY expires_at ASC LIMIT 1`,
     [ch.id],
-  )).rows[0] || null;
+  ).then((r: DomainValue) => r.rows[0] || null);
+  const loadDistrictCurator = () => owned?.curator100?.has?.('districts')
+    ? Promise.resolve(true)
+    : db.query(
+      "SELECT 1 FROM account_collection_claims WHERE account_id=$1 AND category='districts' AND tier=100 LIMIT 1",
+      [ch.account_id],
+    ).then((r: DomainValue) => r.rows.length > 0);
+  if (isPool) {
+    [
+      activeBleed,
+      ord,
+      hasDistrictCurator,
+      opportunities,
+      convoyBoardState,
+      loanBoardState,
+      crewBoardState,
+      rewards,
+      rescues,
+      tactics,
+      businessState,
+      territoryState,
+      directives,
+      activityExtras,
+    ] = await Promise.all([
+      loadBleed(),
+      activeOrdinance(db),
+      loadDistrictCurator(),
+      opportunityBoard(db, ch, owned),
+      convoyBoard(db, ch.id),
+      loanBoard(db, ch),
+      crewBoard(ch, db),
+      rewardActions(db, ch, acct, owned),
+      rescueActions(db, ch, owned),
+      tacticalBridgesOf(db, ch, owned),
+      businessActions(db, ch, activePolicy),
+      territoryActions(db, ch, owned),
+      capoDirectivesBoard(db, ch.account_id),
+      hotLootAndActivityActions(db, ch, acct, owned, activePolicy),
+    ]);
+  } else {
+    activeBleed = await loadBleed();
+    ord = await activeOrdinance(db);
+    hasDistrictCurator = await loadDistrictCurator();
+    opportunities = await opportunityBoard(db, ch, owned);
+    convoyBoardState = await convoyBoard(db, ch.id);
+    loanBoardState = await loanBoard(db, ch);
+    crewBoardState = await crewBoard(ch, db);
+    rewards = await rewardActions(db, ch, acct, owned);
+    rescues = await rescueActions(db, ch, owned);
+    tactics = await tacticalBridgesOf(db, ch, owned);
+    businessState = await businessActions(db, ch, activePolicy);
+    territoryState = await territoryActions(db, ch, owned);
+    directives = await capoDirectivesBoard(db, ch.account_id);
+    activityExtras = await hotLootAndActivityActions(db, ch, acct, owned, activePolicy);
+  }
   const bleedingUntil = activeBleed?.expires_at ? new Date(activeBleed.expires_at).toISOString() : null;
-  const ord = await activeOrdinance(db);
-  const hasDistrictCurator = Boolean(owned?.curator100?.has?.('districts')) || (await db.query(
-    "SELECT 1 FROM account_collection_claims WHERE account_id=$1 AND category='districts' AND tier=100 LIMIT 1",
-    [ch.account_id],
-  )).rows.length > 0;
   const travelFare = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1) * (hasDistrictCurator ? 0.90 : 1)));
-  const opportunities = await opportunityBoard(db, ch, owned);
-  const convoyBoardState = await convoyBoard(db, ch.id);
-  const loanBoardState = await loanBoard(db, ch);
-  const crewBoardState = await crewBoard(ch, db);
-  const rewards = await rewardActions(db, ch, acct, owned);
-  const rescues = await rescueActions(db, ch, owned);
-  const exploration = await exploreBoard(db, ch, acct, owned, { onlineAccounts });
-  const tactics = await tacticalBridgesOf(db, ch, owned);
-  const crime = crimePlan(ch, owned, bleedingUntil);
-  const businessState = await businessActions(db, ch, activePolicy);
-  const territoryState = await territoryActions(db, ch, owned);
+  const exploration = compact
+    ? { catalog: [], progress: { visited: 0, remaining: 0, total: 0 }, next: null, blocked: [], compact: true }
+    : await exploreBoard(db, ch, acct, owned, { onlineAccounts, preloaded: { convoyBoard: convoyBoardState, loanBoard: loanBoardState } });
+  const crime = crimePlan(ch, owned, directives, bleedingUntil);
   const passive = [...businessState.actions, ...territoryState.actions];
   const arbitrage = arbitragePlans(ch, sheet, owned, opportunities.niches.arbitrage, activePolicy, !!acct?.agent_flag, travelFare);
   const kitchen = kitchenPlans(ch, sheet, owned, activePolicy);
@@ -1706,14 +2065,15 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   });
   const hasTimedLoop = kitchen.blockedActions.length > 0 || convoy.blockedActions.length > 0;
   const progression = await progressionActions(db, ch, owned, activePolicy, acct, sheet, hasTimedLoop, travelFare);
+  const rawExecutable = [...rescues, ...rewards, ...activityExtras, ...syndicate, ...passive, ...progression, ...marketActions(ch, owned, opportunities.opportunities),
+    ...arbitrage.actions, ...kitchen.actions, ...convoy.actions, ...loans.actions,
+    ...organization.actions, ...crime.executable]
+    .filter((action: DomainValue) => action?.executable);
   const actions = bleedingUntil
     ? []
-    : rankActions([...rescues, ...rewards, ...syndicate, ...passive, ...progression, ...marketActions(ch, owned, opportunities.opportunities),
-      ...arbitrage.actions, ...kitchen.actions, ...convoy.actions, ...loans.actions,
-      ...organization.actions, crime]
-      .filter((action: DomainValue) => action?.executable));
+    : rankActions(applyCapoDirectives(rawExecutable, directives, ch.loc));
   const blockedActions = [...kitchen.blockedActions, ...convoy.blockedActions, ...loans.blockedActions,
-    ...organization.blockedActions, crime]
+    ...organization.blockedActions, ...crime.blocked]
     .filter((action: DomainValue) => action && !action.executable);
   const heistReadyAt = (ch.solo_heist_at ?? ch.heist_at) ? new Date(ch.solo_heist_at ?? ch.heist_at).getTime() : null;
   const crewHeistReadyAt = ch.crew_heist_at ? new Date(ch.crew_heist_at).getTime() : null;
@@ -1723,6 +2083,7 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   const blockedClocks = blockedActions.flatMap((action: DomainValue) => action.blockedBy || [])
     .map((blocker: DomainValue) => blocker.availableAt && new Date(blocker.availableAt).getTime())
     .filter((value: DomainValue) => Number.isFinite(value) && value > Date.now());
+  const recommended = actions.find((a: DomainValue) => Number(a.score || 0) > 0) || null;
   const turn: DomainValue = {
     observedAt: new Date().toISOString(),
     state: {
@@ -1737,16 +2098,22 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     coach: sheet.coach,
     coachPlan: sheet.coachPlan,
     policy: activePolicy,
+    directives: directives?.configured ? {
+      priorityLoop: directives.priorityLoop,
+      preferredDistrict: directives.preferredDistrict,
+      dailySpendCap: directives.dailySpendCap,
+      remainingSpendToday: directives.remainingSpendToday,
+    } : null,
     ranking: RANKING,
-    recommendedActionId: actions[0]?.id || null,
+    recommendedActionId: recommended?.id || null,
     recommendationSource: 'cash_equivalent',
     actions,
     blockedActions,
     plans: rankPlans([...arbitrage.plans, ...kitchen.plans, ...convoy.plans, ...loans.plans,
       ...organization.plans]),
-    nextWakeAt: actions.length || !(futureClocks.length || blockedClocks.length)
+    nextWakeAt: recommended || !(futureClocks.length || blockedClocks.length)
       ? null : new Date(Math.min(...futureClocks, ...blockedClocks)).toISOString(),
-    opportunities,
+    opportunities: compact ? { best: opportunities.best || null, niches: opportunities.niches || {} } : opportunities,
     exploration,
     tactics,
   };
@@ -1765,5 +2132,24 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
       ({ id, kind, method, path, body, cost, risk })),
   };
   turn.turnId = `turn_${crypto.createHash('sha256').update(JSON.stringify(authority)).digest('hex')}`;
+  const blockerCodes = [...new Set(blockedActions.flatMap((c: DomainValue) =>
+    (c.blockedBy || []).map((b: DomainValue) => b.code)).filter(Boolean))].sort();
+  turn.turnToken = signTurnToken({
+    turnId: turn.turnId,
+    accountId: ch.account_id,
+    characterId: ch.id,
+    stateFp: characterStateFingerprint(ch),
+    recommendedActionId: turn.recommendedActionId,
+    policy: activePolicy,
+    explorationMeta: {
+      systemId: exploration.next?.systemId || null,
+      visited: Number(exploration.progress?.visited || 0),
+      remaining: Number(exploration.progress?.remaining || 0),
+    },
+    blockerCodes,
+    actions: turn.actions.slice(0, 40).map(({ id, kind, method, path, body, cost }: DomainValue) =>
+      ({ id, kind, method, path, body, cost })),
+    exp: Date.now() + TURN_TOKEN_TTL_MS,
+  });
   return turn;
 }
