@@ -24,6 +24,7 @@ export const AGENT_POLICIES = Object.freeze([
   'syndicate_banker',
   'quartermaster_smuggler',
   'capo_recruiter',
+  'bounty_hunter',
 ]);
 
 export const WARRANT_KINDS = Object.freeze(['crew', 'heist', 'family', 'rival']);
@@ -1715,6 +1716,89 @@ export async function registerAgentWebhook(pool: DbPool, accountId: DomainValue,
   return { ok: true, id, url: parsed.href, topics, active: true, signingSecret: rawSecret };
 }
 
+export async function listAgentWebhooks(pool: DbPool, accountId: string) {
+  const rows = (await pool.query(
+    `SELECT id, url, topics_json, active, failure_count, last_error, created_at
+       FROM agent_webhooks
+      WHERE account_id=$1
+      ORDER BY created_at ASC`,
+    [accountId],
+  )).rows;
+  return {
+    webhooks: rows.map((r: DomainValue) => {
+      let topics: string[] = [];
+      try { topics = JSON.parse(String(r.topics_json || '[]')); } catch { topics = []; }
+      return {
+        id: r.id,
+        url: r.url,
+        topics,
+        active: Boolean(r.active),
+        failureCount: Number(r.failure_count || 0),
+        lastError: r.last_error || null,
+        createdAt: r.created_at ? new Date(r.created_at).toISOString() : null,
+      };
+    }),
+    maxActive: 5,
+    availableTopics: AGENT_WAKEUP_TOPICS,
+  };
+}
+
+export async function deleteAgentWebhook(pool: DbPool, accountId: string, webhookId: string) {
+  const id = String(webhookId || '').trim();
+  if (!id) throw new GameError('bad_webhook', 'Webhook id is required.');
+  const res = await pool.query(
+    'DELETE FROM agent_webhooks WHERE id=$1 AND account_id=$2 RETURNING id',
+    [id, accountId],
+  );
+  if (!res.rowCount) throw new GameError('not_found', 'Webhook not found.');
+  return { ok: true, id, deleted: true };
+}
+
+export async function pingAgentWebhook(pool: DbPool, accountId: string, webhookId: string) {
+  const id = String(webhookId || '').trim();
+  if (!id) throw new GameError('bad_webhook', 'Webhook id is required.');
+  const hk = (await pool.query(
+    'SELECT id, account_id, url, signing_secret, active FROM agent_webhooks WHERE id=$1 AND account_id=$2',
+    [id, accountId],
+  )).rows[0];
+  if (!hk) throw new GameError('not_found', 'Webhook not found.');
+  let targetUrl: URL;
+  try {
+    targetUrl = new URL(String(hk.url || ''));
+    await assertPublicWebhookUrl(targetUrl);
+  } catch (err: DomainValue) {
+    throw new GameError('bad_url', err?.message || 'Webhook URL is not reachable.');
+  }
+  const payload = {
+    id: 'ping_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16),
+    topic: 'webhook.ping',
+    data: { webhookId: hk.id, test: true },
+    occurredAt: new Date().toISOString(),
+  };
+  const bodyStr = JSON.stringify(payload);
+  const sig = crypto.createHmac('sha256', String(hk.signing_secret || '')).update(bodyStr).digest('hex');
+  try {
+    const res = await fetch(targetUrl.href, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-omerta-topic': 'webhook.ping',
+        'x-omerta-signature': `sha256=${sig}`,
+      },
+      body: bodyStr,
+      redirect: 'error',
+      signal: AbortSignal.timeout(3000),
+    });
+    const delivered = res.status >= 200 && res.status < 300;
+    if (delivered) {
+      await pool.query('UPDATE agent_webhooks SET failure_count=0, last_error=NULL, active=true WHERE id=$1', [hk.id]).catch(() => {});
+    }
+    return { ok: true, id: hk.id, delivered, statusCode: res.status };
+  } catch (err: DomainValue) {
+    return { ok: true, id: hk.id, delivered: false, statusCode: 0, error: String(err?.message || 'delivery_failed').slice(0, 160) };
+  }
+}
+
 export async function emitAgentWakeup(pool: DbPool, { accountId = null, topic, payload = {} }: DomainRow = {}, bus: DomainValue = gameBus) {
   if (!AGENT_WAKEUP_TOPICS.includes(topic)) return null;
   const id = 'awk_' + crypto.randomUUID().replace(/-/g, '');
@@ -1732,37 +1816,72 @@ export async function emitAgentWakeup(pool: DbPool, { accountId = null, topic, p
   bus?.emit('agent:wakeup', { id, accountId: accountId || null, topic });
   void (async () => {
     try {
-      const hooks = accountId
-        ? (await pool.query('SELECT id, account_id, url, signing_secret, topics_json FROM agent_webhooks WHERE active AND account_id=$1', [accountId])).rows
-        : (await pool.query('SELECT id, account_id, url, signing_secret, topics_json FROM agent_webhooks WHERE active LIMIT 50')).rows;
-      for (const hk of hooks) {
-        let subscribed: DomainValue[] = [];
-        try { subscribed = JSON.parse(hk.topics_json); } catch { subscribed = []; }
-        if (!subscribed.includes(topic)) continue;
-        if (topic === 'manhunt.tail_detected') {
-          const mh = await manhuntBoard(pool, hk.account_id).catch(() => null);
-          if (!mh?.tailDetection) continue;
+      const BATCH_SIZE = 50;
+      const MAX_FAILURES = 5;
+      let cursorId = '';
+      for (let page = 0; page < 40; page++) {
+        const hooks = accountId
+          ? (page === 0 ? (await pool.query('SELECT id, account_id, url, signing_secret, topics_json, failure_count FROM agent_webhooks WHERE active AND account_id=$1 ORDER BY id ASC', [accountId])).rows : [])
+          : (await pool.query('SELECT id, account_id, url, signing_secret, topics_json, failure_count FROM agent_webhooks WHERE active AND id > $1 ORDER BY id ASC LIMIT $2', [cursorId, BATCH_SIZE])).rows;
+        if (!hooks.length) break;
+        cursorId = String(hooks[hooks.length - 1].id || '');
+        for (const hk of hooks) {
+          let subscribed: DomainValue[] = [];
+          try { subscribed = JSON.parse(hk.topics_json); } catch { subscribed = []; }
+          if (!subscribed.includes(topic)) continue;
+          if (topic === 'manhunt.tail_detected') {
+            const mh = await manhuntBoard(pool, hk.account_id).catch(() => null);
+            if (!mh?.tailDetection) continue;
+          }
+          const bodyStr = JSON.stringify(event);
+          const sig = crypto.createHmac('sha256', String(hk.signing_secret || '')).update(bodyStr).digest('hex');
+          let targetUrl: URL;
+          try {
+            targetUrl = new URL(String(hk.url || ''));
+            await assertPublicWebhookUrl(targetUrl);
+          } catch {
+            continue;
+          }
+          let delivered = false;
+          let lastErr = '';
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const res = await fetch(targetUrl.href, {
+                method: 'POST',
+                headers: {
+                  'content-type': 'application/json',
+                  'x-omerta-topic': topic,
+                  'x-omerta-signature': `sha256=${sig}`,
+                },
+                body: bodyStr,
+                redirect: 'error',
+                signal: AbortSignal.timeout(3000),
+              });
+              if (res.status >= 200 && res.status < 300) {
+                delivered = true;
+                break;
+              }
+              lastErr = `http_${res.status}`;
+              if (res.status >= 400 && res.status < 500 && res.status !== 429) break;
+            } catch (err: DomainValue) {
+              lastErr = String(err?.message || 'network_error').slice(0, 120);
+            }
+            if (attempt === 0) await new Promise((r) => setTimeout(r, 350));
+          }
+          if (delivered) {
+            if (Number(hk.failure_count || 0) > 0) {
+              await pool.query('UPDATE agent_webhooks SET failure_count=0, last_error=NULL WHERE id=$1', [hk.id]).catch(() => {});
+            }
+          } else {
+            const nextFail = Number(hk.failure_count || 0) + 1;
+            const keepActive = nextFail < MAX_FAILURES;
+            await pool.query(
+              'UPDATE agent_webhooks SET failure_count=$2, last_error=$3, active=$4 WHERE id=$1',
+              [hk.id, nextFail, lastErr || 'delivery_failed', keepActive],
+            ).catch(() => {});
+          }
         }
-        const bodyStr = JSON.stringify(event);
-        const sig = crypto.createHmac('sha256', String(hk.signing_secret || '')).update(bodyStr).digest('hex');
-        let targetUrl: URL;
-        try {
-          targetUrl = new URL(String(hk.url || ''));
-          await assertPublicWebhookUrl(targetUrl);
-        } catch {
-          continue;
-        }
-        await fetch(targetUrl.href, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'x-omerta-topic': topic,
-            'x-omerta-signature': `sha256=${sig}`,
-          },
-          body: bodyStr,
-          redirect: 'error',
-          signal: AbortSignal.timeout(3000),
-        }).catch(() => {});
+        if (accountId || hooks.length < BATCH_SIZE) break;
       }
     } catch { /* non-blocking webhook fanout */ }
   })();
@@ -2316,6 +2435,7 @@ export const CAPO_PRIORITY_LOOPS = Object.freeze([
   'empire',
   'retainers',
   'scores',
+  'hotloot',
 ]);
 
 export async function capoDirectivesBoard(db: Queryable, accountId: string) {
@@ -2326,6 +2446,7 @@ export async function capoDirectivesBoard(db: Queryable, accountId: string) {
   const dailySpendCap = Number(row?.daily_spend_cap || 100000);
   const spentToday = Number(row?.spent_day || 0) === curDay ? Number(row?.spent_today || 0) : 0;
   return {
+    configured: Boolean(row),
     autoSafeRounds: Boolean(row?.auto_safe_rounds),
     minRoundsTake: Number(row?.min_rounds_take || 5000),
     autoPadUpkeep: Boolean(row?.auto_pad_upkeep),

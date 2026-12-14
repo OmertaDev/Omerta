@@ -5076,6 +5076,8 @@ CREATE TABLE IF NOT EXISTS agent_webhooks (
   signing_secret TEXT NOT NULL,
   topics_json TEXT NOT NULL,
   active BOOLEAN NOT NULL DEFAULT true,
+  failure_count INT NOT NULL DEFAULT 0,
+  last_error TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ix_agent_webhooks_account ON agent_webhooks(account_id, active);

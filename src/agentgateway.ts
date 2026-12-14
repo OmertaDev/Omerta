@@ -189,13 +189,20 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/access/logout': { operationId: 'clearBrowserAccess', requestSchema: { type: 'object' } },
   'GET /v1/invites': { operationId: 'getLaunchInvites' },
   'POST /v1/invites': { operationId: 'issueCrewLaunchInvite', requestSchema: { type: 'object' } },
-  'GET /v1/agent/turn': { operationId: 'getAgentTurn', responseSchema: { $ref: '#/components/schemas/AgentTurn' } },
+  'GET /v1/agent/turn': {
+    operationId: 'getAgentTurn',
+    requestParameters: [
+      { name: 'compact', in: 'query', required: false, schema: { type: 'string', enum: ['0', '1'] } },
+    ],
+    responseSchema: { $ref: '#/components/schemas/AgentTurn' },
+  },
   'POST /v1/agent/act': {
     operationId: 'executeAgentTurnAction',
     requestSchema: {
       type: 'object', additionalProperties: false, required: ['turnId', 'actionId'], properties: {
         turnId: { type: 'string', pattern: '^turn_[0-9a-f]{64}$' },
         actionId: { type: 'string', minLength: 1 },
+        turnToken: { type: 'string', maxLength: 1024 },
         minigame: CRIME_MINIGAME_SUBMISSION,
         decisionCallId: { type: 'string', maxLength: 128 },
       },
@@ -277,7 +284,7 @@ const OPERATION_CONTRACTS: DomainValue = {
         builderName: { type: ['string', 'null'], maxLength: 32 },
         builderUrl: { type: ['string', 'null'], maxLength: 160 },
         framework: { type: ['string', 'null'], maxLength: 32 },
-        policy: { type: 'string', enum: ['conservative_earner', 'syndicate_banker', 'quartermaster_smuggler', 'capo_recruiter'] },
+        policy: { type: 'string', enum: ['conservative_earner', 'syndicate_banker', 'quartermaster_smuggler', 'capo_recruiter', 'bounty_hunter'] },
       },
     },
   },
@@ -296,6 +303,12 @@ const OPERATION_CONTRACTS: DomainValue = {
       { name: 'topics', in: 'query', required: false, schema: { type: 'string' } },
       { name: 'stream', in: 'query', required: false, schema: { type: 'string', enum: ['1'] } },
     ],
+  },
+  'GET /v1/agent/webhooks': { operationId: 'listAgentWakeupWebhooks' },
+  'DELETE /v1/agent/webhooks/:id': { operationId: 'deleteAgentWakeupWebhook' },
+  'POST /v1/agent/webhooks/:id/ping': {
+    operationId: 'pingAgentWakeupWebhook',
+    requestSchema: WORLDGRAPH_EMPTY_BODY,
   },
   'POST /v1/agent/webhooks': {
     operationId: 'registerAgentWakeupWebhook',
@@ -637,6 +650,311 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/worldgraph/mysteries/:graphId/nodes/:nodeId/complete': worldGraphMutation('completeWorldGraphMysteryNode', WORLDGRAPH_INTERACTION_BODY),
   'POST /v1/worldgraph/mysteries/:graphId/cancel': worldGraphMutation('cancelWorldGraphMystery', WORLDGRAPH_MYSTERY_CANCEL_BODY),
   'GET /v1/worldgraph/operations': worldGraphRead('getWorldGraphOperations', '#/components/schemas/WorldGraphOperationDiscovery'),
+  // ── Core slice typed contracts (#28) ──
+  'POST /v1/auth/guest': {
+    operationId: 'createGuestSession',
+    requestSchema: { type: 'object', additionalProperties: false, properties: { bootstrapSecret: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' }, inviteCode: { type: 'string', maxLength: 128 }, birthDate: { type: 'string', maxLength: 32 }, adult: { type: 'boolean' } } },
+  },
+  'POST /v1/auth/guest/bootstrap/ack': { operationId: 'acknowledgeBootstrapSecret', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/auth/x': {
+    operationId: 'authenticateWithX',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['token'], properties: { token: { type: 'string', minLength: 1 }, inviteCode: { type: 'string', maxLength: 128 }, birthDate: { type: 'string', maxLength: 32 }, adult: { type: 'boolean' } } },
+  },
+  'POST /v1/auth/privy': {
+    operationId: 'authenticateWithPrivy',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['token'], properties: { token: { type: 'string', minLength: 1 }, inviteCode: { type: 'string', maxLength: 128 }, birthDate: { type: 'string', maxLength: 32 }, adult: { type: 'boolean' } } },
+  },
+  'POST /v1/auth/x/start': {
+    operationId: 'startXOAuthFlow',
+    requestSchema: { type: 'object', additionalProperties: false, properties: { inviteCode: { type: 'string', maxLength: 128 }, birthDate: { type: 'string', maxLength: 32 }, adult: { type: 'boolean' } } },
+  },
+  'POST /v1/auth/upgrade': {
+    operationId: 'upgradeGuestAccount',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['provider', 'token'], properties: { provider: { type: 'string', enum: ['x', 'privy'] }, token: { type: 'string', minLength: 1 } } },
+  },
+  'POST /v1/auth/agent-key': { operationId: 'upgradeToPermanentAgentKey', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/auth/logout-all': { operationId: 'revokeAllSessions', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/character': {
+    operationId: 'createCharacter',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', minLength: 2, maxLength: 24 }, referralCode: { type: 'string', maxLength: 64 }, ref: { type: 'string', maxLength: 64 }, path: { type: 'string', maxLength: 24 } } },
+  },
+  'POST /v1/character/mint': { operationId: 'mintCharacterOnChain', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/character/reroll': { operationId: 'rerollCharacter', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/character/forge': { operationId: 'forgeCharacterFromWallet', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/bank/:dir': {
+    operationId: 'transferBankCash',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['amount'], properties: { amount: { type: 'integer', minimum: 1 } } },
+  },
+  'POST /v1/travel/:district': { operationId: 'travelToDistrict', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/daily/:id/claim': { operationId: 'claimDailyContract', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/daily/:id/reroll': { operationId: 'rerollDailyContract', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/career/:taskId': { operationId: 'claimCareerMilestone', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/onboard/:taskId/claim': { operationId: 'claimFirstWeekTask', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /mcp': {
+    operationId: 'invokeStreamableMcp',
+    requestSchema: {
+      type: 'object',
+      required: ['jsonrpc', 'method'],
+      properties: {
+        jsonrpc: { type: 'string', const: '2.0' },
+        id: { oneOf: [{ type: 'string' }, { type: 'integer' }, { type: 'null' }] },
+        method: { type: 'string' },
+        params: { type: 'object' },
+      },
+    },
+  },
+  // ── Markets slice typed contracts (#28) ──
+  'POST /v1/window/redeem': {
+    operationId: 'redeemOmrAtWindow',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['amount'], properties: { amount: { type: 'integer', minimum: 1 } } },
+  },
+  'POST /v1/territory/:districtId/establish': { operationId: 'establishTerritoryRacket', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/territory/:districtId/upgrade': { operationId: 'upgradeTerritoryRacket', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/territory/collect': { operationId: 'collectTerritoryIncome', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/territory/upkeep': { operationId: 'payTerritoryUpkeep', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/territory/:districtId/fortify': { operationId: 'fortifyTerritoryRacket', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/territory/:districtId/raid': { operationId: 'raidRivalTerritory', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/territory/:districtId/specialist': {
+    operationId: 'assignTerritorySpecialist',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['memberId'], properties: { memberId: { type: 'string', minLength: 1 } } },
+  },
+  'POST /v1/territory/:districtId/op': {
+    operationId: 'setTerritoryProtectionRate',
+    requestSchema: { type: 'object', additionalProperties: false, properties: { protectionBps: { type: 'integer', minimum: 0, maximum: 2500 } } },
+  },
+  'POST /v1/territory/:districtId/policy': {
+    operationId: 'setTerritoryDistrictPolicy',
+    requestSchema: { type: 'object', additionalProperties: false, properties: { protectionBps: { type: 'integer', minimum: 0, maximum: 2500 }, customsTollBps: { type: 'integer', minimum: 0, maximum: 1000 } } },
+  },
+  'POST /v1/business/:kind/buy': { operationId: 'buyPersonalBusiness', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/business/collect': { operationId: 'collectPersonalBusinesses', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/business/upkeep': { operationId: 'payPersonalBusinessUpkeep', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/business/:id/upgrade': { operationId: 'upgradePersonalBusiness', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/business/:id/launder': {
+    operationId: 'launderAtBusiness',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['amount'], properties: { amount: { type: 'integer', minimum: 1 } } },
+  },
+  'POST /v1/business/:id/shakedown': { operationId: 'shakedownRivalBusiness', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/business/:id/rob': { operationId: 'robRivalBusiness', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/business/:id/specialize': {
+    operationId: 'specializePersonalBusiness',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['spec'], properties: { spec: { type: 'string', minLength: 1, maxLength: 32 } } },
+  },
+  'POST /v1/business/:id/relocate': {
+    operationId: 'relocatePersonalBusiness',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['district'], properties: { district: { type: 'string', enum: ['docks', 'neon', 'foundry', 'brick', 'canal', 'cathedral'] } } },
+  },
+  'POST /v1/business/:id/defiance': {
+    operationId: 'setBusinessProtectionDefiance',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['refuse'], properties: { refuse: { type: 'boolean' } } },
+  },
+  'POST /v1/business/:id/takeover': { operationId: 'attemptBusinessTakeover', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/loans': {
+    operationId: 'offerPlayerLoan',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['principal', 'rate'], properties: { principal: { type: 'integer', minimum: 1000 }, rate: { type: 'number', minimum: 0.01, maximum: 0.5 }, hours: { type: 'integer', minimum: 1, maximum: 168 }, toName: { type: 'string', maxLength: 24 }, collateralCar: { type: 'boolean' } } },
+  },
+  'POST /v1/loans/:id/take': {
+    operationId: 'takePlayerLoan',
+    requestSchema: { type: 'object', additionalProperties: false, properties: { carId: { type: 'string' } } },
+  },
+  'POST /v1/loans/:id/cancel': { operationId: 'cancelLoanOffer', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/loans/:id/repay': { operationId: 'repayPlayerLoan', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/loans/:id/collect': { operationId: 'collectDefaultedLoan', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/loans/:id/sell': {
+    operationId: 'listLoanPaperForSale',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['ask'], properties: { ask: { type: 'integer', minimum: 100 } } },
+  },
+  'POST /v1/loans/:id/unsell': { operationId: 'unlistLoanPaper', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/loans/:id/buy': { operationId: 'buyLoanPaper', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/loans/house': {
+    operationId: 'borrowHouseMarker',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['amount'], properties: { amount: { type: 'integer', minimum: 500 } } },
+  },
+  'POST /v1/loans/house/repay': { operationId: 'repayHouseMarker', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/loans/square': { operationId: 'squareWelsherStanding', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/loans/settle-debt': {
+    operationId: 'settleWelsherDebt',
+    requestSchema: { type: 'object', additionalProperties: false, properties: { amount: { type: 'integer', minimum: 1 } } },
+  },
+  'POST /v1/market': {
+    operationId: 'postBlackMarketListing',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['kind'], properties: { kind: { type: 'string', enum: ['car', 'boat', 'gun', 'good', 'drug'] }, carId: { type: 'string' }, boatId: { type: 'string' }, gunId: { type: 'string' }, goodId: { type: 'string' }, drugId: { type: 'string' }, qty: { type: 'integer', minimum: 1 }, minBid: { type: 'integer', minimum: 1 }, reserve: { type: 'integer', minimum: 1 }, buyNow: { type: 'integer', minimum: 1 }, hours: { type: 'integer', minimum: 1, maximum: 72 } } },
+  },
+  'POST /v1/market/:id/bid': {
+    operationId: 'bidBlackMarketListing',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['amount'], properties: { amount: { type: 'integer', minimum: 1 } } },
+  },
+  'POST /v1/market/:id/buy': { operationId: 'buyNowBlackMarketListing', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/market/:id/cancel': { operationId: 'cancelBlackMarketListing', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/market/:id/claim': { operationId: 'claimBlackMarketWin', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/market/order': {
+    operationId: 'postTradeGoodBuyOrder',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['goodId', 'qty', 'price'], properties: { goodId: { type: 'string' }, qty: { type: 'integer', minimum: 1 }, price: { type: 'integer', minimum: 1 }, hours: { type: 'integer', minimum: 1, maximum: 72 } } },
+  },
+  'POST /v1/convoy': {
+    operationId: 'startConvoyRun',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['to'], properties: { to: { type: 'string', enum: ['docks', 'neon', 'foundry', 'brick', 'canal', 'cathedral'] }, goodId: { type: 'string' }, drugId: { type: 'string' }, cargoKind: { type: 'string', enum: ['good', 'drug'] }, qty: { type: 'integer', minimum: 1 }, insure: { type: 'boolean' } } },
+  },
+  'POST /v1/convoy/load': {
+    operationId: 'loadConvoyCargo',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['goodId', 'qty'], properties: { goodId: { type: 'string' }, qty: { type: 'integer', minimum: 1 }, insure: { type: 'boolean' } } },
+  },
+  'POST /v1/convoy/depart': { operationId: 'departConvoy', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/convoy/cancel': { operationId: 'cancelConvoy', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/convoy/:id/ambush': { operationId: 'ambushRivalConvoy', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/convoy/:id/collect': { operationId: 'collectArrivedConvoy', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/convoy/rig/:kind': {
+    operationId: 'buyConvoyRig',
+    requestSchema: { type: 'object', additionalProperties: false, properties: { track: { type: 'string', maxLength: 32 } } },
+  },
+  'POST /v1/convoy/rig/upgrade': { operationId: 'upgradeConvoyRig', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/kitchen/makings/:drugId': {
+    operationId: 'buyKitchenMakings',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['qty'], properties: { qty: { type: 'integer', minimum: 1 } } },
+  },
+  'POST /v1/kitchen/lab/upgrade': { operationId: 'upgradeKitchenLab', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/kitchen/cook': {
+    operationId: 'startKitchenCook',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['drugId'], properties: { drugId: { type: 'string' }, qty: { type: 'integer', minimum: 1 } } },
+  },
+  'POST /v1/kitchen/collect': { operationId: 'collectKitchenBatch', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/kitchen/deal': {
+    operationId: 'dealKitchenStash',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['drugId'], properties: { drugId: { type: 'string' }, qty: { type: 'integer', minimum: 1 }, play: { type: 'string', enum: ['corner', 'bulk', 'wholesale', 'vip'] } } },
+  },
+  'POST /v1/kitchen/crew/hire': { operationId: 'hireKitchenCrew', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/kitchen/crew/wages': { operationId: 'payKitchenCrewWages', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/kitchen/laylow': { operationId: 'layLowKitchenHeat', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/kitchen/cleanpapers': { operationId: 'buyKitchenCleanPapers', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/kitchen/module/:mod': { operationId: 'installKitchenModule', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/kitchen/cut/:drugId': { operationId: 'cutKitchenStash', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  // ── Syndicate slice typed contracts (#28) ──
+  'POST /v1/gangs': {
+    operationId: 'foundFamily',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['name', 'tag'], properties: { name: { type: 'string', minLength: 2, maxLength: 24 }, tag: { type: 'string', minLength: 2, maxLength: 5 } } },
+  },
+  'POST /v1/gangs/:id/join': { operationId: 'joinFamily', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/gangs/leave': { operationId: 'leaveFamily', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/gangs/kick': {
+    operationId: 'kickFamilyMember',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['characterId'], properties: { characterId: { type: 'string', minLength: 1 } } },
+  },
+  'POST /v1/gangs/promote': {
+    operationId: 'promoteFamilyMember',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['characterId', 'role'], properties: { characterId: { type: 'string', minLength: 1 }, role: { type: 'string', enum: ['soldier', 'capo', 'underboss', 'don'] } } },
+  },
+  'POST /v1/gangs/tribute': {
+    operationId: 'contributeFamilyCashTribute',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['amount'], properties: { amount: { type: 'integer', minimum: 1 } } },
+  },
+  'POST /v1/gangs/tribute/omr': {
+    operationId: 'contributeFamilyOmrTribute',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['amount'], properties: { amount: { type: 'integer', minimum: 1 } } },
+  },
+  'POST /v1/gangs/bonds': {
+    operationId: 'issueFamilyBond',
+    requestSchema: { type: 'object', additionalProperties: false, properties: { principal: { type: 'integer', minimum: 1000 }, amount: { type: 'integer', minimum: 1000 }, yieldBps: { type: 'integer', minimum: 100, maximum: 5000 }, revShareBps: { type: 'integer', minimum: 0, maximum: 5000 } } },
+  },
+  'POST /v1/gangs/bonds/:id/buy': { operationId: 'buyFamilyBond', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/gangs/bonds/:id/repay': { operationId: 'repayFamilyBond', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/gangs/war/:targetGangId': { operationId: 'declareFamilyWar', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/gangs/portfolio/invest': {
+    operationId: 'investFamilyPortfolio',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['ticker', 'omr'], properties: { ticker: { type: 'string', maxLength: 16 }, omr: { type: 'integer', minimum: 1 } } },
+  },
+  'POST /v1/gangs/portfolio/dividend': { operationId: 'distributeFamilyDividend', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/gangs/portfolio/name': {
+    operationId: 'renameFamilyPortfolio',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', minLength: 2, maxLength: 32 } } },
+  },
+  'POST /v1/gangs/contract/:targetId': {
+    operationId: 'postFamilyBountyContract',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['amount', 'kind'], properties: { amount: { type: 'integer', minimum: 1000 }, kind: { type: 'string', enum: ['kill', 'hosp'] }, reason: { type: 'string', maxLength: 120 }, hours: { type: 'integer', minimum: 1, maximum: 72 }, anon: { type: 'boolean' } } },
+  },
+  'POST /v1/gangs/contract/:targetId/:kind/cancel': { operationId: 'cancelFamilyBountyContract', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/gangs/vanity/color': {
+    operationId: 'setFamilyColor',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['color'], properties: { color: { type: 'string', maxLength: 24 } } },
+  },
+  'POST /v1/gangs/vanity/name': {
+    operationId: 'renameFamily',
+    requestSchema: { type: 'object', additionalProperties: false, properties: { name: { type: 'string', minLength: 2, maxLength: 24 }, tag: { type: 'string', minLength: 2, maxLength: 5 } } },
+  },
+  'POST /v1/gangs/vanity/seal': { operationId: 'buyFamilySeal', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/gangs/foundation': { operationId: 'buyFamilyFoundation', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/gangs/charter/:id': { operationId: 'chooseFamilyCharter', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/gangs/chat': {
+    operationId: 'postFamilyChat',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['text'], properties: { text: { type: 'string', minLength: 1, maxLength: 240 } } },
+  },
+  'POST /v1/syndicate/directives': {
+    operationId: 'setCapoDirectives',
+    requestSchema: {
+      type: 'object', additionalProperties: false, properties: {
+        autoSafeRounds: { type: 'boolean' },
+        minRoundsTake: { type: 'integer', minimum: 1000, maximum: 1000000 },
+        autoPadUpkeep: { type: 'boolean' },
+        autoRepayMarker: { type: 'boolean' },
+        preferredDistrict: { type: ['string', 'null'], maxLength: 24 },
+        priorityLoop: { type: 'string', enum: ['balanced', 'crime', 'arbitrage', 'empire', 'retainers', 'hotloot'] },
+        dailySpendCap: { type: 'integer', minimum: 10000, maximum: 5000000 },
+      },
+    },
+  },
+  'POST /v1/heists/plan': {
+    operationId: 'planCrewHeist',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['job'], properties: { job: { type: 'string' }, fence: { type: 'string' }, openToAgents: { type: 'boolean' }, autoGoWhenReady: { type: 'boolean' }, commit: { type: 'boolean' } } },
+  },
+  'POST /v1/heists/:id/leave': { operationId: 'leaveCrewHeist', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/heists/:id/fill': {
+    operationId: 'fillHeistRoleWithNpc',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['role'], properties: { role: { type: 'string', enum: ['brains', 'muscle', 'wheelman', 'gun', 'lookout', 'hacker'] } } },
+  },
+  'POST /v1/heists/:id/case': { operationId: 'caseCrewHeist', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/heists/:id/rat': { operationId: 'ratOutCrewHeist', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/heists/:id/execute': { operationId: 'executeCrewHeist', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/heists/fence': { operationId: 'fenceHeistHaul', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/contracts/peek': { operationId: 'peekContractBoard', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/contracts/:targetId/:kind/cancel': { operationId: 'cancelBountyContract', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/contracts/:kind/buyout': { operationId: 'buyoutSelfBounty', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/contracts/sabotage': {
+    operationId: 'postSabotageContract',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['targetKind', 'targetId', 'reward'], properties: { targetKind: { type: 'string', enum: ['business', 'territory', 'convoy'] }, targetId: { type: 'string' }, reward: { type: 'integer', minimum: 1000 }, hours: { type: 'integer', minimum: 1, maximum: 72 }, fromTreasury: { type: 'boolean' } } },
+  },
+  'POST /v1/contracts/sabotage/:id/cancel': { operationId: 'cancelSabotageContract', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/crew/chat': {
+    operationId: 'postCrewChat',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['text'], properties: { text: { type: 'string', minLength: 1, maxLength: 240 } } },
+  },
+  'POST /v1/crew': {
+    operationId: 'foundCrew',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', minLength: 2, maxLength: 24 } } },
+  },
+  'POST /v1/crew/invite': {
+    operationId: 'inviteCrewMember',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', minLength: 2, maxLength: 24 } } },
+  },
+  'POST /v1/crew/accept/:crewId': { operationId: 'acceptCrewInvite', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/crew/decline/:crewId': { operationId: 'declineCrewInvite', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/crew/leave': { operationId: 'leaveCrew', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/crew/target': {
+    operationId: 'markCrewTarget',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', minLength: 2, maxLength: 24 }, kind: { type: 'string', enum: ['kill', 'hosp', 'rob'] } } },
+  },
+  'POST /v1/crew/autoinvite': {
+    operationId: 'setCrewAutoInvite',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['on'], properties: { on: { type: 'boolean' } } },
+  },
+  'POST /v1/crew/ai-starter': { operationId: 'assignAiStarterCrew', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/crew/request/:crewId': { operationId: 'requestToJoinCrew', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/crew/request/:characterId/accept': { operationId: 'acceptCrewJoinRequest', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/crew/objective/claim': { operationId: 'claimCrewObjective', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/crew/objective/pivot': {
+    operationId: 'pivotCrewObjective',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['kind'], properties: { kind: { type: 'string', minLength: 1, maxLength: 32 } } },
+  },
+  'POST /v1/crew/sap/:districtId': { operationId: 'sapDistrictForCrew', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/referral/claim': { operationId: 'claimReferralReward', requestSchema: WORLDGRAPH_EMPTY_BODY },
 };
 
 const AGENT_SCHEMAS = {
@@ -750,6 +1068,7 @@ const AGENT_SCHEMAS = {
       'actions', 'blockedActions', 'plans', 'nextWakeAt', 'opportunities', 'exploration'],
     properties: {
       turnId: { type: 'string', pattern: '^turn_[0-9a-f]{64}$' },
+      turnToken: { type: 'string' },
       observedAt: { type: 'string', format: 'date-time' }, state: { type: 'object' },
       extraction: {
         type: 'object', required: ['stage', 'wallet', 'minted', 'canExtract'], properties: {
@@ -795,6 +1114,31 @@ const tagOf = (url: DomainValue) => {
 const oapiPath = (url: DomainValue) => url.replace(/:([A-Za-z0-9_]+)/g, '{$1}');
 const paramsOf = (url: DomainValue) => (url.match(/:([A-Za-z0-9_]+)/g) || []).map((p: DomainValue) => p.slice(1));
 
+function defaultOperationId(method: string, url: string) {
+  const verb = String(method || 'get').toLowerCase();
+  const clean = String(url || '/').replace(/^\/v1\//, '').replace(/^\//, '');
+  const parts = clean.split('/').filter(Boolean).map((seg) => {
+    if (seg.startsWith(':')) {
+      const p = seg.slice(1).replace(/[^A-Za-z0-9]+/g, ' ').trim();
+      return 'By' + p.split(/\s+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join('');
+    }
+    return seg.replace(/[^A-Za-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean)
+      .map((w) => w[0].toUpperCase() + w.slice(1)).join('');
+  });
+  return verb + (parts.join('') || 'Root');
+}
+
+function fastifyQuerystringParams(qsSchema: DomainValue): DomainValue[] {
+  if (!qsSchema || typeof qsSchema !== 'object' || !qsSchema.properties) return [];
+  const reqSet = new Set(Array.isArray(qsSchema.required) ? qsSchema.required : []);
+  return Object.entries(qsSchema.properties).map(([name, schema]) => ({
+    name,
+    in: 'query',
+    required: reqSet.has(name),
+    schema,
+  }));
+}
+
 let pkgVersion: DomainValue;
 export function appVersion() {
   if (!pkgVersion) {
@@ -810,6 +1154,7 @@ export function appVersion() {
 export function buildOpenApi(routes: DomainValue, { baseUrl = 'https://www.omerta.fun', version = appVersion() }: DomainValue = {}) {
   const paths: DomainRow = {};
   const tagsSeen = new Set<DomainValue>();
+  const usedOperationIds = new Set<string>();
   for (const r of routes) {
     const { method, url } = r;
     if (DOC_PATHS.has(url)) continue;
@@ -823,10 +1168,20 @@ export function buildOpenApi(routes: DomainValue, { baseUrl = 'https://www.omert
     const isPublic = (r.hasAuth !== undefined) ? !r.hasAuth : PUBLIC_PATHS.has(url);
     const security = isPublic ? [] : [{ [r.authKind === 'gatewayAuth' ? 'delegatedAgentAuth' : 'bearerAuth']: [] }];
     const contract = GATEWAY_CONTRACTS[`${method} ${url}`] || MUSE_CONTRACTS[`${method} ${url}`] || OPERATION_CONTRACTS[`${method} ${url}`];
+    let opId = contract?.operationId || defaultOperationId(method, url);
+    if (usedOperationIds.has(opId)) {
+      let n = 2;
+      while (usedOperationIds.has(`${opId}${n}`)) n++;
+      opId = `${opId}${n}`;
+    }
+    usedOperationIds.add(opId);
+    const fastifyBodySchema = r.schema?.body && typeof r.schema.body === 'object' ? r.schema.body : null;
+    const fastifyQueryParams = contract?.requestParameters ? [] : fastifyQuerystringParams(r.schema?.querystring);
+    const effectiveRequestSchema = contract?.requestSchema || fastifyBodySchema || null;
     const op: DomainValue = {
       tags: [tag],
       summary: `${method} ${url}`,
-      ...(contract?.operationId ? { operationId: contract.operationId } : {}),
+      operationId: opId,
       security,
       parameters: [
         ...paramsOf(url).map((name: DomainValue) => ({
@@ -834,6 +1189,7 @@ export function buildOpenApi(routes: DomainValue, { baseUrl = 'https://www.omert
           schema: contract?.pathSchemas?.[name] || { type: 'string' },
         })),
         ...(contract?.requestParameters || []),
+        ...fastifyQueryParams,
       ],
       responses: {
         ...(contract?.responseStatus === 503 && contract?.executable === false ? {} : { 200: { description: 'OK' } }),
@@ -850,8 +1206,8 @@ export function buildOpenApi(routes: DomainValue, { baseUrl = 'https://www.omert
     };
     if (method !== 'GET' && method !== 'DELETE' && contract?.executable !== false) {
       op.requestBody = {
-        required: !!(contract?.requestSchema?.required || contract?.requestSchema?.oneOf),
-        content: { 'application/json': { schema: contract?.requestSchema || { type: 'object' } } },
+        required: !!(effectiveRequestSchema?.required || effectiveRequestSchema?.oneOf),
+        content: { 'application/json': { schema: effectiveRequestSchema || { type: 'object' } } },
       };
     }
     paths[p] = paths[p] || {};

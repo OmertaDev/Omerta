@@ -6,7 +6,8 @@ import { execFile, spawn } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { constants as fsConstants } from 'node:fs';
 import { lstat, mkdir, open, readFile, realpath, rename, stat, unlink } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { createConnection, createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
@@ -690,13 +691,31 @@ async function canonicalRunnerPaths(sessionFile, reportFile) {
   };
 }
 
-function lockEndpoint(sessionFile) {
+function lockEndpoint(sessionFile, platformOverride = process.platform) {
   const digest = crypto.createHash('sha256').update(physicalPathKey(sessionFile)).digest('hex');
-  if (process.platform === 'win32') return `\\\\.\\pipe\\omerta-agent-alpha-${digest}`;
-  if (process.platform === 'linux') return `\0omerta-agent-alpha-${digest}`;
-  // A filesystem Unix socket can remain after SIGKILL, so unsupported hosts fail closed instead
-  // of falling back to a lease that either strands the session or permits concurrent owners.
+  if (platformOverride === 'win32') return `\\\\.\\pipe\\omerta-agent-alpha-${digest}`;
+  if (platformOverride === 'linux') return `\0omerta-agent-alpha-${digest}`;
+  if (platformOverride === 'darwin') return join(tmpdir(), `omerta-alpha-${digest.slice(0, 24)}.sock`);
   throw new Error('Agent Alpha cannot provide a crash-releasing session lock on this platform');
+}
+
+async function isUnixSocketLive(endpoint) {
+  return new Promise((resolveProbe) => {
+    const client = createConnection({ path: endpoint });
+    let settled = false;
+    const finish = (live) => {
+      if (settled) return;
+      settled = true;
+      client.destroy();
+      resolveProbe(live);
+    };
+    client.once('connect', () => finish(true));
+    client.once('error', (err) => {
+      if (err?.code === 'ECONNREFUSED' || err?.code === 'ENOENT') finish(false);
+      else finish(true);
+    });
+    client.setTimeout(500, () => finish(true));
+  });
 }
 
 async function listenForLock(server, endpoint) {
@@ -715,10 +734,14 @@ async function listenForLock(server, endpoint) {
   });
 }
 
-async function closeLockServer(server) {
-  if (!server.listening) return;
-  await new Promise((resolveClose, rejectClose) => server.close((error) =>
-    error ? rejectClose(error) : resolveClose()));
+async function closeLockServer(server, endpoint = null) {
+  if (server.listening) {
+    await new Promise((resolveClose, rejectClose) => server.close((error) =>
+      error ? rejectClose(error) : resolveClose()));
+  }
+  if (process.platform === 'darwin' && typeof endpoint === 'string' && endpoint.endsWith('.sock')) {
+    await unlink(endpoint).catch(() => {});
+  }
 }
 
 async function acquireLock(sessionFile, path, stateStore) {
@@ -729,10 +752,23 @@ async function acquireLock(sessionFile, path, stateStore) {
   try {
     await listenForLock(server, endpoint);
   } catch (error) {
-    if (error?.code === 'EADDRINUSE') {
+    if (error?.code === 'EADDRINUSE' && process.platform === 'darwin') {
+      const live = await isUnixSocketLive(endpoint);
+      if (live) throw new Error('Agent Alpha session is locked by another live runner');
+      await unlink(endpoint).catch(() => {});
+      try {
+        await listenForLock(server, endpoint);
+      } catch (retryError) {
+        if (retryError?.code === 'EADDRINUSE') {
+          throw new Error('Agent Alpha session is locked by another live runner');
+        }
+        throw retryError;
+      }
+    } else if (error?.code === 'EADDRINUSE') {
       throw new Error('Agent Alpha session is locked by another live runner');
+    } else {
+      throw error;
     }
-    throw error;
   }
 
   try {
@@ -752,9 +788,9 @@ async function acquireLock(sessionFile, path, stateStore) {
     if (!identity.isFile() || identity.nlink !== 1n) {
       throw new Error('Agent Alpha lock metadata is not a single regular file');
     }
-    return { path, nonce, server, identity, stateStore };
+    return { path, nonce, server, endpoint, identity, stateStore };
   } catch (error) {
-    await closeLockServer(server).catch(() => {});
+    await closeLockServer(server, endpoint).catch(() => {});
     throw error;
   }
 }
@@ -785,7 +821,7 @@ async function releaseLock(lock) {
     if (error?.code !== 'ENOENT') throw error;
   } finally {
     await handle?.close().catch(() => {});
-    await closeLockServer(lock.server);
+    await closeLockServer(lock.server, lock.endpoint);
   }
 }
 

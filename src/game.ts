@@ -912,6 +912,12 @@ export async function accrueAndLedger(client: PoolClientLike, ch: DomainValue, a
   if (ch._indicted) {
     await notify(client, ch.id, 'indicted', { graceHours: Math.round(LAW.INDICT_GRACE_MS / 3600000) });
     await track(client, ch.account_id, 'indicted', { exposure: Math.round(Number(ch.heat_exposure)) });
+    bus.emit('agent:indicted', {
+      accountId: ch.account_id,
+      characterId: ch.id,
+      exposure: Math.round(Number(ch.heat_exposure || 0)),
+      indictedAt: ch.indicted_at ? new Date(ch.indicted_at).toISOString() : new Date().toISOString(),
+    });
     delete ch._indicted;
   }
 }
