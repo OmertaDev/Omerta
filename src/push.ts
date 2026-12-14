@@ -9,19 +9,42 @@ import { uid } from './social/shared.ts';
 export function isPrivateAddr(ip: DomainValue) {
   const s = String(ip).toLowerCase().replace(/^\[|\]$/g, '');
   if (s.includes(':')) {
-    if (s === '::1' || s === '::' || /^fe[89ab][0-9a-f]:/.test(s) || /^f[cd][0-9a-f]{2}:/.test(s) || /^64:ff9b(?::[0-9a-f]{0,4})?:/.test(s) || s.startsWith('fc') || s.startsWith('fd')) return true;
-    let m = s.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);   // IPv4-mapped (dotted)
-    if (m) return isPrivateAddr(m[1]);
-    m = s.match(/::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);   // …and hex-compressed (Node normalizes ::ffff:169.254.169.254 → ::ffff:a9fe:a9fe)
-    if (m) { const hi = parseInt(m[1], 16), lo = parseInt(m[2], 16); return isPrivateAddr(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`); }
-    if (s.startsWith('::ffff:')) return true; // any unparsed IPv4-mapped prefix fails closed
+    if (s === '::1' || s === '::' || /^fe[89ab][0-9a-f]:/.test(s) || /^f[cd][0-9a-f]{2}:/.test(s)
+      || /^64:ff9b(?::[0-9a-f]{0,4})?:/.test(s) || s.startsWith('fc') || s.startsWith('fd')
+      || s.startsWith('::ffff:')) {
+      if (s.startsWith('::ffff:')) {
+        let m = s.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+        if (m) return isPrivateAddr(m[1]);
+        m = s.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+        if (m) {
+          const hi = parseInt(m[1], 16), lo = parseInt(m[2], 16);
+          return isPrivateAddr(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+        }
+        return true; // unparsed IPv4-mapped prefix fails closed
+      }
+      return true;
+    }
+    // Deprecated IPv4-compatible IPv6 (::/96, e.g. ::127.0.0.1 or ::7f00:1) — check embedded IPv4 or fail closed.
+    let compat = s.match(/^::(\d+\.\d+\.\d+\.\d+)$/);
+    if (compat) return isPrivateAddr(compat[1]);
+    compat = s.match(/^::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (compat) {
+      const hi = parseInt(compat[1], 16), lo = parseInt(compat[2], 16);
+      return isPrivateAddr(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+    }
+    if (/^0{0,4}(?::0{0,4}){0,5}:/.test(s) && s.startsWith('::')) return true;
     return false;
   }
   const o = s.split('.').map(Number);
   if (o.length !== 4 || o.some((n: DomainValue) => !(Number.isInteger(n) && n >= 0 && n <= 255))) return true; // not clean IPv4 → refuse
   return o[0] === 0 || o[0] === 127 || o[0] === 10 || o[0] >= 224
     || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168)
-    || (o[0] === 169 && o[1] === 254) || (o[0] === 100 && o[1] >= 64 && o[1] <= 127);
+    || (o[0] === 169 && o[1] === 254) || (o[0] === 100 && o[1] >= 64 && o[1] <= 127)
+    // RFC 6890 special-use / benchmark / documentation ranges
+    || (o[0] === 192 && o[1] === 0 && (o[2] === 0 || o[2] === 2))
+    || (o[0] === 198 && (o[1] === 18 || o[1] === 19))
+    || (o[0] === 198 && o[1] === 51 && o[2] === 100)
+    || (o[0] === 203 && o[1] === 0 && o[2] === 113);
 }
 
 let configured = false;
@@ -93,7 +116,8 @@ export async function endpointAllowed(endpoint: DomainValue) {
   const bare = host.replace(/^\[|\]$/g, '');
   const normalizedHost = bare.toLowerCase().replace(/\.+$/, '');
   const isIpLiteral = bare.includes(':') || /^\d+\.\d+\.\d+\.\d+$/.test(bare);
-  if (!normalizedHost || normalizedHost === 'localhost' || normalizedHost.endsWith('.localhost') || normalizedHost.endsWith('.local')) return false;
+  if (!normalizedHost || normalizedHost === 'localhost' || normalizedHost.endsWith('.localhost')
+    || normalizedHost.endsWith('.local') || normalizedHost.endsWith('.internal') || normalizedHost.endsWith('.home.arpa')) return false;
   if (isIpLiteral) return !isPrivateAddr(bare);
   try {
     const addrs = await dns.lookup(host, { all: true });

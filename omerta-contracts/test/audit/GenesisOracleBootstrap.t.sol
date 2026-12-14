@@ -100,6 +100,7 @@ contract GenesisOracleBootstrapIntegrationTest is Test {
     }
 
     function _setScriptEnvironment() private {
+        vm.setEnv("RETIRED_V1_ALLOW_LEGACY", "true");
         vm.setEnv("EXPECTED_CHAIN_ID", vm.toString(block.chainid));
         vm.setEnv("OMR_ADDRESS", vm.toString(address(omr)));
         vm.setEnv("OMERTA_HOOK_ADDRESS", vm.toString(address(hook)));

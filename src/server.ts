@@ -368,12 +368,26 @@ export async function buildServer() {
     enhancePage(html, { baseUrl, path })
       .replace('</head>', `<script src="/site-analytics.js?v=${analyticsRevision}" defer></script></head>`),
   );
+  const injectCspNonce = (sourceHtml: string, nonce: string) =>
+    sourceHtml.replace(/<(script|style)(?=\s|>)(?![^>]*\bnonce=)/gi, `<$1 nonce="${nonce}"`);
   const servePage = (html: DomainValue, extra: DomainValue = {}, path: DomainValue = null) => {
     if (path) html = publicPageHtml(html, path);
-    const raw = Buffer.from(html, 'utf8');
+    const htmlStr = String(html);
+    const raw = Buffer.from(htmlStr, 'utf8');
     const gz = zlib.gzipSync(raw, { level: 9 });   // level 9: paid once at boot, saved on every hit
     const etag = '"' + crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16) + '"';
     return async (req: DomainValue, reply: DomainValue) => {
+      if (req.cspNonce) {
+        const stamped = Buffer.from(injectCspNonce(htmlStr, String(req.cspNonce)), 'utf8');
+        reply.type('text/html; charset=utf-8').header('cache-control', 'private, no-store').header('Vary', 'Accept-Encoding');
+        for (const [k, v] of Object.entries(extra)) {
+          if (k.toLowerCase() !== 'cache-control') reply.header(k, v);
+        }
+        if (/\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) {
+          return reply.header('content-encoding', 'gzip').send(await gzipAsync(stamped, { level: 6 }));
+        }
+        return reply.send(stamped);
+      }
       reply.type('text/html; charset=utf-8').header('etag', etag)
         .header('cache-control', 'no-cache').header('Vary', 'Accept-Encoding');
       for (const [k, v] of Object.entries(extra)) reply.header(k, v);
@@ -1771,7 +1785,37 @@ export async function buildServer() {
     recordCspViolation(req.body || {});
     return reply.code(204).send();
   });
+  const emailSendWindow = new Map<string, number[]>();
+  const EMAIL_SEND_WINDOW_MS = 15 * 60 * 1000;
+  const EMAIL_SEND_MAX_PER_IP = 5;
+  const checkEmailStartIpLimit = (ip: string): number | null => {
+    const now = Date.now();
+    const cutoff = now - EMAIL_SEND_WINDOW_MS;
+    const prev = (emailSendWindow.get(ip) || []).filter((ts) => ts > cutoff);
+    if (prev.length >= EMAIL_SEND_MAX_PER_IP) {
+      emailSendWindow.set(ip, prev);
+      return Math.max(1, Math.ceil((prev[0] + EMAIL_SEND_WINDOW_MS - now) / 1000));
+    }
+    prev.push(now);
+    emailSendWindow.delete(ip);
+    emailSendWindow.set(ip, prev);
+    if (emailSendWindow.size > 10_000) {
+      const oldest = emailSendWindow.keys().next().value;
+      if (oldest !== undefined) emailSendWindow.delete(oldest);
+    }
+    return null;
+  };
   app.post('/v1/auth/email/start', { schema: { body: emailAuthStartBodySchema } }, async (req: DomainValue, reply: DomainValue) => {
+    if (rateLimitsEnabled()) {
+      const retryAfter = checkEmailStartIpLimit(String(req.clientIp || req.ip || 'unknown'));
+      if (retryAfter !== null) {
+        return reply.code(429).header('retry-after', retryAfter).send({
+          error: 'rate_limited',
+          message: 'Too many sign-in emails requested from this address — wait a few minutes and try again.',
+          retryAfter,
+        });
+      }
+    }
     let accountId: DomainValue = null;
     let accountTv = 0;
     try { await req.jwtVerify(); accountId = req.user.sub; } catch { /* unauthed start = cross-device login */ }
@@ -4257,6 +4301,13 @@ export async function buildServer() {
   await app.register(websocket);
   const wsReserving = new Map<DomainValue, DomainValue>(); // accountId -> in-flight connection count (TOCTOU-safe cap)
   const WS_MAX_PER_ACCOUNT = 8; // (red-team R7 DoS) one token can't open unlimited sockets — each adds a
+  const WS_MAX_CONNECTIONS = Math.max(10, Number(process.env.WS_MAX_CONNECTIONS || 1500));
+  const totalWsConnections = () => {
+    let total = 0;
+    for (const set of wsClients.values()) total += set.size;
+    for (const n of wsReserving.values()) total += Number(n || 0);
+    return total;
+  };
   const WS_PING_MS = Number(process.env.WS_PING_MS || 30_000); // heartbeat: reap half-open/dead sockets
   let pendingLocBatch: { ids: Set<string>; promise: Promise<Map<string, string>> } | null = null;
   const resolveLiveCharacterLoc = async (charId: string, accountIdForCov?: string) => {
@@ -4348,6 +4399,7 @@ export async function buildServer() {
     const live = wsClients.get(accountId)?.size || 0;
     const reserving = wsReserving.get(accountId) || 0;
     if (live + reserving >= WS_MAX_PER_ACCOUNT) { socket.close(4008, 'too_many'); return; }
+    if (totalWsConnections() >= WS_MAX_CONNECTIONS) { socket.close(4008, 'server_busy'); return; }
     wsReserving.set(accountId, reserving + 1);
     const releaseReservation = () => { const n = (wsReserving.get(accountId) || 1) - 1; if (n > 0) wsReserving.set(accountId, n); else wsReserving.delete(accountId); };
     let closedEarly = socket.readyState !== 1;

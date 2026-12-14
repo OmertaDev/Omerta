@@ -1825,13 +1825,43 @@ export async function sweepDeedVouchers(pool: DbPool, reader = undefined) {
   return { cleared, extracted, skipped };
 }
 
-// ── SIWE wallet link (§4, EVM) — proves the player controls the address ──
+// ── SIWE wallet link (§4, EVM / EIP-4361 structured message) — proves the player controls the address ──
+function siweLinkParams() {
+  const rawUri = (process.env.PUBLIC_URL || process.env.SOCIAL_GAME_URL || 'https://www.omerta.fun').trim().replace(/\/$/, '');
+  let uri = 'https://www.omerta.fun';
+  let domain = 'www.omerta.fun';
+  try {
+    const u = new URL(rawUri);
+    uri = `${u.protocol}//${u.host}`;
+    domain = u.host;
+  } catch { /* keep canonical default */ }
+  const chainId = Number(process.env.CHAIN_ID) || 4663;
+  return { domain, uri, chainId };
+}
+
+function buildWalletLinkMessage(accountId: string, nonce: string, issuedAtIso: string) {
+  const { domain, uri, chainId } = siweLinkParams();
+  return [
+    `${domain} wants you to sign in with your Ethereum account to link your wallet to OMERTÀ.`,
+    '',
+    `URI: ${uri}`,
+    'Version: 1',
+    `Chain ID: ${chainId}`,
+    `Nonce: ${nonce}`,
+    `Issued At: ${issuedAtIso}`,
+    'Resources:',
+    `- omerta:account:${accountId}`,
+  ].join('\n');
+}
+
 export async function walletChallenge(pool: DbPool, accountId: DomainValue) {
   const nonce = crypto.randomBytes(16).toString('hex');
+  // Truncate to whole seconds so Postgres TIMESTAMPTZ readback reproduces the exact Issued At string.
+  const issuedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
   await pool.query(
-    `INSERT INTO wallet_challenges (account_id, nonce, issued_at) VALUES ($1,$2,now())
-       ON CONFLICT (account_id) DO UPDATE SET nonce=$2, issued_at=now()`, [accountId, nonce]);
-  const message = `OMERTÀ wallet link\naccount: ${accountId}\nnonce: ${nonce}`;
+    `INSERT INTO wallet_challenges (account_id, nonce, issued_at) VALUES ($1,$2,$3)
+       ON CONFLICT (account_id) DO UPDATE SET nonce=$2, issued_at=$3`, [accountId, nonce, issuedAt]);
+  const message = buildWalletLinkMessage(String(accountId), nonce, issuedAt.toISOString());
   // the marker exists so the toast does not render the SIGNING PAYLOAD. describe() falls through to
   // `body.message` when no branch matches, and this one carries the account UUID — the raw deck
   // pressed it through act() and showed the blob (the curated flow uses the silent api() and hands
@@ -1842,8 +1872,10 @@ export async function walletVerify(pool: DbPool, accountId: DomainValue, address
   if (!isAddress(address)) throw new GameError('bad_address', 'Not a valid EVM address.');
   const ch = (await pool.query('SELECT nonce, issued_at FROM wallet_challenges WHERE account_id=$1', [accountId])).rows[0];
   if (!ch) throw new GameError('no_challenge', 'Request a challenge first.');
-  if (Date.now() - new Date(ch.issued_at).getTime() > 10 * 60 * 1000) throw new GameError('expired', 'Challenge expired — request a new one.');
-  const message = `OMERTÀ wallet link\naccount: ${accountId}\nnonce: ${ch.nonce}`;
+  const issuedMs = new Date(ch.issued_at).getTime();
+  if (Date.now() - issuedMs > 10 * 60 * 1000) throw new GameError('expired', 'Challenge expired — request a new one.');
+  const issuedAtIso = new Date(Math.floor(issuedMs / 1000) * 1000).toISOString();
+  const message = buildWalletLinkMessage(String(accountId), String(ch.nonce), issuedAtIso);
   let ok = false;
   try { ok = await verifyMessage({ address: getAddress(address), message, signature }); }
   catch { ok = false; } // a malformed signature must be a clean rejection, not a 500

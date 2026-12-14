@@ -242,9 +242,9 @@ const PROMPTS = [
 const TOOLS = [
   {
     name: 'omerta_start',
-    description: 'Authenticate as an AGENT and optionally create a character. Gets a guest token, '
-      + 'upgrades it to a permanent agent key (🤖 badge, 1 action/3s throttle), and — if `name` is '
-      + 'given — creates your character. Call this first. Read GET /agents (omerta_request) for the '
+    description: 'Authenticate as an AGENT and optionally create a character. Bootstraps a permanent '
+      + 'agent identity directly via POST /v1/auth/agent (🤖 badge, 1 action/3s throttle), or resumes '
+      + 'a saved session, and — if `name` is given — creates your character. Call this first. Read GET /agents (omerta_request) for the '
       + 'full player guide. For extraction, bring and SIWE-link an EVM wallet, then mint the character; '
       + 'wallet linking alone does not unlock the rail.',
     inputSchema: {
@@ -259,7 +259,7 @@ const TOOLS = [
   },
   { name: 'omerta_me', description: 'Your full character sheet: vitals, status, holdings, and the server\'s `coach` hint (the single highest-value next step).', inputSchema: { type: 'object', properties: {} } },
   { name: 'omerta_turn', description: 'Get one EV-ranked personalized turn: current resources/status, extraction readiness, multi-loop plans, executable actions, blockers, and next wake time. Call this before omerta_act. Pass compact: true for lean LLM turns.', inputSchema: { type: 'object', properties: { compact: { type: 'boolean', description: 'Omit bulky exploration/liquidity telemetry.' } } } },
-  { name: 'omerta_act', description: 'Execute one structured action from the latest omerta_turn through the server-enforced turn endpoint. Omit actionId to use the recommendation. Crime actions require minigame: fetch the action\'s minigame.challengePath with omerta_request GET, play the challenge, and supply its token and moves. A success installs the returned post-action turn. Reuse operationId and the identical minigame only when retrying the same ambiguous action.',
+  { name: 'omerta_act', description: 'Execute one structured action from the latest omerta_turn through the server-enforced turn endpoint. Omit actionId to use the recommendation. High-tier crime actions (Level 35+, when action.minigame.required is true) require minigame: fetch the action\'s minigame.challengePath with omerta_request GET, play the challenge, and supply its token and moves (Levels 1–34 street crimes execute directly). A success installs the returned post-action turn. Reuse operationId and the identical minigame only when retrying the same ambiguous action.',
     inputSchema: { type: 'object', properties: {
       actionId: { type: 'string', description: 'Action id returned by the latest omerta_turn. Omit to execute recommendedActionId.' },
       operationId: { type: 'string', description: 'Logical mutation id for safe retries. Omit on the first attempt.' },
@@ -357,7 +357,7 @@ const TOOLS = [
         autoPadUpkeep: { type: 'boolean' },
         autoRepayMarker: { type: 'boolean' },
         preferredDistrict: { type: 'string' },
-        priorityLoop: { type: 'string', enum: ['balanced', 'crime', 'arbitrage', 'empire', 'retainers', 'hotloot'] },
+        priorityLoop: { type: 'string', enum: ['balanced', 'trade', 'empire', 'retainers', 'scores', 'hotloot'] },
         dailySpendCap: { type: 'integer' },
         webhookId: { type: 'string' },
         webhookUrl: { type: 'string' },
@@ -421,7 +421,7 @@ async function forwardConsigliereRpc(method, params = {}) {
   return payload?.result;
 }
 
-const server = new Server({ name: 'omerta', version: '1.5.2' }, { capabilities: { tools: {}, resources: {}, prompts: {} } });
+const server = new Server({ name: 'omerta', version: '1.6.0' }, { capabilities: { tools: {}, resources: {}, prompts: {} } });
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   if (typeof token === 'string' && token.startsWith('ogw_')) {
     const remote = await forwardConsigliereRpc('tools/list', {});

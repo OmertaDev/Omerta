@@ -60,7 +60,7 @@ export const OPERATIONAL_ENV = [
   'DATABASE_URL', 'NODE_ENV', 'PORT', 'PG_POOL_MAX', 'REDIS_URL', 'RENDER', 'TRUST_PROXY', 'PUBLIC_URL',
   'PG_STATEMENT_TIMEOUT_MS', 'PG_LOCK_TIMEOUT_MS', 'PG_IDLE_TX_TIMEOUT_MS',
   'PG_CONNECT_TIMEOUT_MS', 'PG_IDLE_TIMEOUT_MS',
-  'WS_PING_MS', 'WS_MAX_BUFFER', 'INVARIANT_WEBHOOK_URL', 'CITY_WIRE_WEBHOOK_URL',
+  'WS_PING_MS', 'WS_MAX_BUFFER', 'WS_MAX_CONNECTIONS', 'INVARIANT_WEBHOOK_URL', 'CITY_WIRE_WEBHOOK_URL',
   'ECONOMY_MONITOR_LEDGER_ROWS_WARN', 'ECONOMY_MONITOR_NET_CASH_WARN', 'ECONOMY_MONITOR_NET_OMR_WARN',
   'DRAIN_MS',
   'WORKER_STALE_SEC', 'WORKER_WATCH_MS', 'WORKER_JOB_TIMEOUT_MS', 'WORKER_JOB_SLOW_MS',
@@ -298,6 +298,38 @@ export function preflight(env: DomainValue = process.env) {
     warnings.push('TRUST_PROXY is off: behind a load balancer every request looks like one IP, so the per-IP auth throttle collapses to a single shared bucket.');
   if (!env.MOD_KEY || (env.MOD_KEY || '').length < 24)
     warnings.push('MOD_KEY is short — it is the only credential on the mod perimeter (ban, mod-kill, confiscate, comp grants). Use a long random secret.');
+  if (env.MOD_KEYS != null && String(env.MOD_KEYS).trim() !== '') {
+    const parts = String(env.MOD_KEYS).split(',');
+    const seenOps = new Set<string>();
+    const seenSecrets = new Set<string>();
+    const sharedSecrets = new Set([env.MOD_KEY, env.MOD_READ_KEY, env.RWA_REVIEWER_KEY].map((v) => String(v || '').trim()).filter(Boolean));
+    for (const rawPart of parts) {
+      const part = rawPart.trim();
+      const idx = part.indexOf(':');
+      if (!part || idx <= 0) {
+        errors.push('MOD_KEYS contains a malformed entry — each entry must use operator:secret format.');
+        continue;
+      }
+      const operator = part.slice(0, idx).trim();
+      const secret = part.slice(idx + 1).trim();
+      if (!operator || operator.length > 64) {
+        errors.push('MOD_KEYS operator name must be 1..64 characters.');
+      } else if (seenOps.has(operator.toLowerCase())) {
+        errors.push(`MOD_KEYS contains duplicate operator name "${operator}".`);
+      } else {
+        seenOps.add(operator.toLowerCase());
+      }
+      if (secret.length < 24 || new Set(secret).size < 8) {
+        errors.push(`MOD_KEYS secret for "${operator || 'unknown'}" is too weak (require >=24 chars and >=8 distinct characters).`);
+      } else if (seenSecrets.has(secret)) {
+        errors.push(`MOD_KEYS contains duplicate secrets across operators (operator "${operator}").`);
+      } else if (sharedSecrets.has(secret)) {
+        errors.push(`MOD_KEYS secret for "${operator}" must be distinct from MOD_KEY, MOD_READ_KEY, and RWA_REVIEWER_KEY.`);
+      } else {
+        seenSecrets.add(secret);
+      }
+    }
+  }
 
   {
     const PREMIUM = Number(env.PLEX_PREMIUM_BPS ?? 10000) / 10000;

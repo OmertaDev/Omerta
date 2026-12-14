@@ -97,6 +97,10 @@ envVarGroups:
                                  # Bot"). For a Public client leave this UNSET — sending a secret an app
                                  # does not have, or omitting one it does, fails the token exchange with
                                  # an unhelpful error. Match it to the app type you picked.
+      - key: X_BEARER_TOKEN
+        sync: false              # X API v2 app bearer token used by SOCIAL_VERIFY_MODE=live to verify Spread-the-Word posts & follows.
+      - key: X_TARGET_USER_ID
+        sync: false              # Numeric X user ID of @OmertaOnRH for the "Follow on X" First-Week verification check.
       - key: PUBLIC_URL
         sync: false              # your real origin, e.g. https://omerta.example.com — no trailing slash.
                                  # The callback to register on the X app is EXACTLY this + the path:
@@ -170,14 +174,14 @@ envVarGroups:
       - key: MOD_KEYS
         sync: false              # Optional comma-separated per-operator named mod keys (e.g. "alice:secret1,bob:secret2") for attributed mod_actions & bans.
       - key: SKIP_BOOT_DDL
-        value: "off"             # Set to "on" once preDeployCommand (npm run db:migrate) is verified to skip startup schema DDL locks entirely.
+        value: "on"              # Both omerta-api and omerta-worker run preDeployCommand (npm run db:migrate), so boot skips startup DDL locks and verifies RLS read-only.
 
 services:
   # 1) the game server — serves the website (/), the admin dashboard (/admin), the wiki (/wiki), and the API
   - type: web
     name: omerta-api
     runtime: node
-    plan: starter                # always-on (~$7/mo). The free tier SLEEPS when idle — bad for a live game.
+    plan: standard               # 2 GB RAM / 1 CPU (~$25/mo) — launch headroom for concurrent WS connections & PNG card unfurls.
     # ⚠ RUN EXACTLY ONE INSTANCE OF THIS SERVICE BY DEFAULT (numInstances is deliberately not declared —
     # it defaults to 1). Cross-replica coordination now covers realtime fanout and flood brakes on Postgres:
     #   · the in-process event bus (game.js `bus`) + socket revocations — bridged across replicas over
@@ -298,6 +302,7 @@ services:
     runtime: node
     plan: starter
     buildCommand: npm ci --omit=dev   # honour the audited lockfile (blue-team M5)
+    preDeployCommand: npm run db:migrate
     startCommand: npm run worker
     autoDeployTrigger: checksPass    # deploy automatically once required CI checks pass on main
     envVars:

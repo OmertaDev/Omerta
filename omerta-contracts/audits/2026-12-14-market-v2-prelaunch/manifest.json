@@ -1,0 +1,598 @@
+{
+  "schemaVersion": 1,
+  "reviewDate": "2026-12-14",
+  "releasePhase": "pre-deployment repository release candidate; all on-chain rails dormant",
+  "contractSourceCommit": "63f60e6370cbc321aabbef8ec5a877f78b7ae7f7",
+  "backendIntegrationCommit": "1074cc2a995d8e64cb1574f41c58856cbd1f465e",
+  "toolchain": {
+    "forge": "1.7.1 (4072e48705af9d93e3c0f6e29e93b5e9a40caed8, dist)",
+    "solc": "0.8.38+commit.1835d247",
+    "optimizer": {
+      "enabled": true,
+      "runs": 800
+    },
+    "evmVersion": "cancun",
+    "viaIR": "enabled for src/market-v2/Omerta*.sol & test/market-v2/*.sol; disabled for src/market-v2/core/OmertaPoolManagerV2.sol",
+    "slither": "0.11.6",
+    "solhint": "unconfigured (no .solhint.json in repository; exited 255)"
+  },
+  "dependencies": {
+    "v4-core": "1074cc2a995d8e64cb1574f41c58856cbd1f465e",
+    "v4-periphery": "ad04c9f24a170accf5ea1b2836bbafd514537ca6",
+    "openzeppelin-contracts": "1074cc2a995d8e64cb1574f41c58856cbd1f465e",
+    "forge-std": "1074cc2a995d8e64cb1574f41c58856cbd1f465e"
+  },
+  "files": [
+    {
+      "file": "omerta-contracts/src/market-v2/core/OmertaPoolManagerV2.sol",
+      "sha256": "e7152344138e60074de3607f1c258b275337498de701a494693e0deee006e787"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/IOmertaMarketStateV2.sol",
+      "sha256": "4149f575c8c9562e32085a3d74290af6b5faae6e41fb717d57a40c32a19123d6"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/IOmertaRestrictedOMRV2.sol",
+      "sha256": "1c6db8c22aff661942cb6c63c4662c8bf7a1a68e6e56a357e09040ba05c7c8c0"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaArbitrageV2.sol",
+      "sha256": "629f48a993e69fa79e9b1142b50ef7d14377ec149405751ab634777f8d39afec"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaAuctionCoordinatorV2.sol",
+      "sha256": "176dd1f0131d7ca7c047aa8c3a15697c93371e95094c0b6c59861c35f324b3b9"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaCommitmentVaultV2.sol",
+      "sha256": "c012171298dc94235642c5bf530a74f42a5754aa7cf9986ca521efa4b8b5da83"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaEthRewardsV2.sol",
+      "sha256": "6d9564ded4b99db4e7d68990e5d02cbe718be2b7a7c0dfadd7dd1c41e2c1bd29"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaEthStakingV2.sol",
+      "sha256": "1564c012a2bff9050346fd486d4bf92a7b714ed931ebbdc47696b99ec6d463b1"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaFamilyDistributorV2.sol",
+      "sha256": "4b040a8c344fb55666beb8c02cff7176161b3ab278f698b266f6e66af5ceaae5"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaGameCustodyV2.sol",
+      "sha256": "1d8be12595b1cf1b9a8664280899d57005f489fe2ca5f4ca0ae5c96db5884cce"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaGameSettlementV2.sol",
+      "sha256": "160ac45be469197199cc3d6cd3fc036239b3f7c2c8a08ca4f22d8311fb769316"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaGenesisCoordinatorV2.sol",
+      "sha256": "9c4794b7fb905e96d0a3b01a1da26c76fb6abede580fe9b0cfb2446153c2da15"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaHookV2.sol",
+      "sha256": "4d4adbdf6c2d2d1d69be7c5d96d1a495dc64fc7e2776bd5fc5c1b8e4cdb10e8c"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaInventoryBondV2.sol",
+      "sha256": "e11c8f8f3f8d0a96da7008a2a9a799835e96d88b0bb92d2697ff6703c5c13816"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaMarketStateV2.sol",
+      "sha256": "79590d29029c0705c2c56dfbc9ca03efba47cb6ebb5fd0176396969b43985a31"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaPositionDescriptorV2.sol",
+      "sha256": "f349324da1ff50431e07ebb5322ca9175582794102b4d8af6759fd339c1bd53c"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaPositionManagerV2.sol",
+      "sha256": "29aa820d31e3754e71cc786363ccd05818e629e1852b35739dfaf3143b4a5ef1"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaReserveFundingV2.sol",
+      "sha256": "37278c312ef02750eb037c7da55f1244faa036bc0e58a90e0f4562b244074559"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaRestrictedOMRV2.sol",
+      "sha256": "5d7eba2841e8c7a4b012ffb65986d7f5b1cbd11a745acf440c0a2516ba10ac3e"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaStabilityControllerV2.sol",
+      "sha256": "d4b68620d16c7327f195a614c78866f64ca7102fa0ce655e2cf418e0f3ee79b1"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaSwapRouterV2.sol",
+      "sha256": "614a90528a875b31ad4be3e37fa996048c1f1a66d56ef62385b652c3e668cf91"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaTurfFeeBridgeV2.sol",
+      "sha256": "9b97cedefe5d6180759bebf2936e917c7245271c47d8ad5ff34fd7c6b1fe1ba6"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaTurfV2.sol",
+      "sha256": "3d5e29de0960368171d14838bfe52de115ef0836d8700ec9646158b0f7c0a606"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaWorkEscrowV2.sol",
+      "sha256": "e540f8e9fb16162ce727aa88a18bfd820e7d7f932a173f4c92d2b408f18373df"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/ArbitrageV2.t.sol",
+      "sha256": "6abdc7c6badeb39f453167e30094bc7a79ec8652995f7c3a705aca6b78203925"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/AuctionCoordinatorV2.t.sol",
+      "sha256": "c0a8b36db7d26472f23e7c3b5f292f442362e91f171b9c14bff381936f264df5"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/AuctionGenesisRobinhoodFork.t.sol",
+      "sha256": "6529aa315cf2288c1ab1ea492efeb4ba55cb53ac1980f03ddcfb1ae0d4c25d3c"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/CommitmentV2.t.sol",
+      "sha256": "e505aaaec520d37b40d9c00a1accdebce63634bdd3feb749b03e0f96e5f4e439"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/Eip7702AndDeployV2.t.sol",
+      "sha256": "06adec55d1ce9b6ae531422957c115df83128d85183eeb0a55c661a39d0e7482"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/EthRewardsIntegrationV2.t.sol",
+      "sha256": "5288f348f7157110cca897da3b43bc3ccaeaf60d185918d33c0be9d0085105ef"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/EthRewardsV2.t.sol",
+      "sha256": "6808997d15f639d6e3a4587f24aacbfec5ce387ff481dfb1c216c544b894379e"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/EthStakingV2.t.sol",
+      "sha256": "86eabd797001144ead5fbeee4372a2456af60ec35dcbf410f04ede17daf7f1cc"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/FamilyDeparturePolicyV2.t.sol",
+      "sha256": "1dee45d8eb87971a031aba2979c44a623c7f942bf15cd162575405f029094420"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/FamilyDissolutionPolicyV2.t.sol",
+      "sha256": "5fa8b3ac34a48598c87c22651d5e39a9c5d8b4c60ac5910f3348cf6beda1292b"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/FamilyDistributorAdversarialV2.t.sol",
+      "sha256": "f200de1f40917d36dc826e36508e9eeef4a52b63c28d967976ab2f0b34e048bc"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/FamilyDistributorV2.t.sol",
+      "sha256": "cc720208f9725e792a0e2f0890253e0a2fb089a7b85702405db768a109bdadef"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/FundingIntegrationV2.t.sol",
+      "sha256": "1a22a0c7a6652ee4dc4deef3c03eeeceb9fcf9b80d8403c7b379af06b964067d"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/GameCustodyAdversarialV2.t.sol",
+      "sha256": "68be8700129dd6cf01d50597dfcd4f515da4007e9d408c2a19e4bf84db428a0e"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/GameCustodyV2.t.sol",
+      "sha256": "05a9baa5d4740f8b45a6cb70fedc3d05d70d8b0a10001a2cb28c9e253d0ac98e"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/GameFixtureV2.sol",
+      "sha256": "6f2aedc6cd298d76561135df570cbb05a500813794fdfc9d50e1d3fe1900ce94"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/GenesisCoordinatorV2.t.sol",
+      "sha256": "23d46fb0cb2e39abaf0f3b35c945c10cc7df547d14c17463626903207af80b3f"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/GraduationSettlementRegressionV2.t.sol",
+      "sha256": "096a5ea5ebfb4eeae0b808c1a96812c0bf8931ba6b0dd5ca037547d42c9b285a"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/HookExploitRegressionV2.t.sol",
+      "sha256": "139c39113acd4e3eb49d6a665486e9f5ccff3f5dc2a65d7c67a4090b8886f165"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/HookTaxGovernanceV2.t.sol",
+      "sha256": "b1fd85c24a92a7b521e58a9706d9c3a3e9d4106d1b5b7e673b5c2b7630b7e76d"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/IntegrationV2.t.sol",
+      "sha256": "d845874076e70bee5b270678ac1052a136de4cdef76e712a1561dbb9b9f69f43"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/InventoryBondV2.t.sol",
+      "sha256": "fe72e20bd587f0c931ca91ad2fc8f2be4917e1ad025bb90192c6c421882adaa3"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/LPRevenueEnforcementV2.t.sol",
+      "sha256": "13aea70c81bcbfc4726d5f31f608a7151826b0a64907300de1032deaf0eadb4f"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/MarketStateV2.t.sol",
+      "sha256": "4de6785e80e2d1d164df6ab8a0796dd88545ca85c356a19b3f7bd9e81a710ce5"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/OmertaHookV2.t.sol",
+      "sha256": "6873506952c0bd77867abb746d8eb20eedc9def54b5d9d88e7e7e58f029e031f"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/PlayerGenesisIntegrationV2.t.sol",
+      "sha256": "b56813acbabaeb11f69105ca03f7dbe71eb37408d9c7af39b60652504ce91468"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/PlayerGenesisProductionStackV2.t.sol",
+      "sha256": "0768ef9e31f523ef96fb4a55401addcb1f6b591470fb75545744dc98867ccab2"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/PlayerGenesisRobinhoodFork.t.sol",
+      "sha256": "a8b20b610198a71be47d92c7a1f21335ae5799e7f737d268e82604ba12d746a2"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/PolicyLifecycleIntegrationV2.t.sol",
+      "sha256": "e39b548e29ad4aa7fde693ce7fc13eacfb5cda59226fb000f412fc6250639b62"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/PolicyLifecycleInvariantV2.t.sol",
+      "sha256": "a04de834a5896390939f548eeab877dd5e597f766d1352726738fe228e4ed00a"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/PolicyLifecycleV2.t.sol",
+      "sha256": "a74c857eef45e0c3ef4cf664c0cae40d7df09588ed99123df86d442a80818450"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/PositionDescriptorV2.t.sol",
+      "sha256": "8ea9d21583d84dbb3ece69afc037d5ee5ba6932e7c00a7ac2b00265a0c4079d2"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/PositionManagerV2.t.sol",
+      "sha256": "0c2fb406858395208214c482801950da8ce9fc52d2a35f357c17e0a0fe83c150"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/PublicGenesisProductionStackV2.t.sol",
+      "sha256": "6ff89c0b930f79d4174f9a9b569d77f6ebd253c80644476a65a75dc5c4598a54"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/ReserveFundingV2.t.sol",
+      "sha256": "5780a1d596f91d4bfedbcc13d991e1c0268d1fc6f27d8bf06468d2b7aa4f463c"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/RestrictedMarketIntegrationV2.t.sol",
+      "sha256": "28ebb3e0d3d75a63c67aec3869facd2be2ccf7b84b45a9b110c12743b7a99304"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/RestrictedOMRV2.t.sol",
+      "sha256": "5673281b667d2dbd4aa7d419f40ccbc94705b4843e9dc797da531f214ca133b9"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/RestrictedPoolManagerV2.t.sol",
+      "sha256": "461ad98067245402ee4e95f9fb96619fec8db8a86afd5721bc82b4fe3f2a353f"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/RestrictedRevenueBoundariesV2.t.sol",
+      "sha256": "4baa5519e74b8e1fd00e7e2aadd6683f5968ffb8a09615ffb883aeb420faf203"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/RewardsFeeV2.t.sol",
+      "sha256": "0172c86bfd130bda3addb984f0710d803ca670adbde82dc83009fa2a962947e0"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/SolverHashV2.t.sol",
+      "sha256": "086703a6cc678c9e96b0b0cdab030c0b996544f608647596e128bd0330a2419b"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/StabilityV2.t.sol",
+      "sha256": "fcef771870813f1a414258acafd64e78f1bce64014a0f8713d7d8870c265da1c"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/StabilityV2Invariant.t.sol",
+      "sha256": "69365d733809916843cbf444432058fdc2632c39d346e4e03abb4a3fdaf8a2a2"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/TurfV2.t.sol",
+      "sha256": "046cbe484d520344a627d4f65e192be9c1b20f190372ab521ed749de8b66fb87"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/Wave30MarketV2Hardening.t.sol",
+      "sha256": "03389b19fb472bbfbdf3b34a513b409deb878ad090e1f9550414d0735b5ac8bc"
+    },
+    {
+      "file": "omerta-contracts/test/market-v2/WorkEscrowV2.t.sol",
+      "sha256": "06e679947e61bde0a115fdeb351268012e25a1a5aee384d24ab484cd0cfd1cb3"
+    },
+    {
+      "file": "omerta-contracts/docs/market-v2/DESIGN.md",
+      "sha256": "962205b65c565c9afe95681edd3532192c8929b557d19a95db6d1f867c1aede6"
+    },
+    {
+      "file": "omerta-contracts/docs/market-v2/PILOT.md",
+      "sha256": "b7d8a3dbdbca4a05db2048c178e573d6bb0610f258f52e86da54fb58442c83d8"
+    },
+    {
+      "file": "omerta-contracts/docs/market-v2/RESTRICTED-BOOTSTRAP.md",
+      "sha256": "541fd2e46bacbccec66abd86fa4e98bcfad8384934fd6f6daee6f79a2a0903a3"
+    },
+    {
+      "file": "omerta-contracts/docs/market-v2/tokenomics-pilot.schema.json",
+      "sha256": "7a6f0f8c8fba44252ca662d171327bee5427ef84e88a64a46b3aa451fe9d7d9b"
+    },
+    {
+      "file": "omerta-contracts/foundry.toml",
+      "sha256": "5e6debb1d207b449fff9f0a99e9ca8b6996ea40eb6679cd8c84d4acee869ecee"
+    },
+    {
+      "file": "src/marketv2keeper.ts",
+      "sha256": "d37932a76871e83b8a98876eb8c74bf1224be6554cff2bd62df0a216abc412a3"
+    },
+    {
+      "file": "src/marketv2solver.ts",
+      "sha256": "03887b5d897e9728aee2c8a3dac88416684e1a3218ecc7804404852bf2074113"
+    },
+    {
+      "file": "tools/market-v2-keeper.js",
+      "sha256": "122731c4ffd372565dcccef1ac736675b6b0eaf90bee652d0ef3ef8595bf361b"
+    },
+    {
+      "file": "tools/market-v2-solver.js",
+      "sha256": "2b633ccb946feb548059da45f4ecc62db360c03e4d7af516596759ed3c3b40b0"
+    },
+    {
+      "file": "tools/market-v2-deployment-plan.js",
+      "sha256": "92f214dc00f8d8ba796f30ce861a5e2ad4bebc46d6ca43caae7101076deee89b"
+    },
+    {
+      "file": "tools/market-v2-review-manifest.js",
+      "sha256": "be80b18258b60b2c482bba3c666c17472843da134ab1574be6cca90149b866fe"
+    },
+    {
+      "file": "tools/market-v2-static-triage.js",
+      "sha256": "ba7cbaac93c67b51fe2683ab7d15ece8af3c16e1ef21dd5f04717a4d587d5a0f"
+    },
+    {
+      "file": "test/marketv2keeper.js",
+      "sha256": "7663088d87047c49cedb24d25290ccc774052d61aba864bef0def04feb5c5520"
+    },
+    {
+      "file": "test/marketv2solver.js",
+      "sha256": "3eb1cbb38b68a76d23a85bcd3c207b5028a7790a8b09da7a2c574c7669a706fb"
+    },
+    {
+      "file": "test/market-v2-deployment-plan.js",
+      "sha256": "1ce972c406896268b115465e9b42091ba29cba7b1a849a1d7c60ba987adaf99c"
+    }
+  ],
+  "artifacts": [
+    {
+      "contract": "OmertaPoolManagerV2",
+      "file": "omerta-contracts/out/OmertaPoolManagerV2.sol/OmertaPoolManagerV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 23210,
+      "runtimeTemplateBytes": 22356,
+      "runtimeTemplateKeccak256": "0x34fa79a83a15ab993f30679b9492b1cc832cc084b0b93feab504ff739d865675",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "IOmertaMarketStateV2",
+      "file": "omerta-contracts/out/IOmertaMarketStateV2.sol/IOmertaMarketStateV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 0,
+      "runtimeTemplateBytes": 0,
+      "runtimeTemplateKeccak256": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "IOmertaRestrictedOMRV2",
+      "file": "omerta-contracts/out/IOmertaRestrictedOMRV2.sol/IOmertaRestrictedOMRV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 0,
+      "runtimeTemplateBytes": 0,
+      "runtimeTemplateKeccak256": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaArbitrageV2",
+      "file": "omerta-contracts/out/OmertaArbitrageV2.sol/OmertaArbitrageV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 6434,
+      "runtimeTemplateBytes": 5592,
+      "runtimeTemplateKeccak256": "0xc78f9443c726f51203ad22c78d10714fa74827a80fd4eaf49e4ea99352be48bd",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaAuctionCoordinatorV2",
+      "file": "omerta-contracts/out/OmertaAuctionCoordinatorV2.sol/OmertaAuctionCoordinatorV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 19135,
+      "runtimeTemplateBytes": 17219,
+      "runtimeTemplateKeccak256": "0x1f9d99e9033471ce7ec3b75bffc4deec611dfd74f5dbff09dc2bed9eb0540fa2",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaCommitmentVaultV2",
+      "file": "omerta-contracts/out/OmertaCommitmentVaultV2.sol/OmertaCommitmentVaultV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 16080,
+      "runtimeTemplateBytes": 15065,
+      "runtimeTemplateKeccak256": "0xb48411b4a85e0fe365b5d38d70954b0cac9cd92d125a0efe4c89c1353a0d2dda",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaEthRewardsV2",
+      "file": "omerta-contracts/out/OmertaEthRewardsV2.sol/OmertaEthRewardsV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 15681,
+      "runtimeTemplateBytes": 12196,
+      "runtimeTemplateKeccak256": "0x2af8991989d0f0dc6e7e257d129d1a1c67e77ad023d6fee99c41d8dc77cb75cd",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaEthStakingV2",
+      "file": "omerta-contracts/out/OmertaEthStakingV2.sol/OmertaEthStakingV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 10813,
+      "runtimeTemplateBytes": 10251,
+      "runtimeTemplateKeccak256": "0x6d32fd13633ef398bb21dcbb76e46d64c7e3af13d55ade10ea13d1ba14c20725",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaFamilyDistributorV2",
+      "file": "omerta-contracts/out/OmertaFamilyDistributorV2.sol/OmertaFamilyDistributorV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 16067,
+      "runtimeTemplateBytes": 13790,
+      "runtimeTemplateKeccak256": "0xa0e9cdd5a3ab94996d435cbbc2571208ff377f920893a4c3d0ff90336f4e03e6",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaGameCustodyV2",
+      "file": "omerta-contracts/out/OmertaGameCustodyV2.sol/OmertaGameCustodyV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 9266,
+      "runtimeTemplateBytes": 7348,
+      "runtimeTemplateKeccak256": "0x1290249a5243547b36e6511cc4d5475a37a3ab0872b16b3b41f2152078b0d731",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaGameSettlementV2",
+      "file": "omerta-contracts/out/OmertaGameSettlementV2.sol/OmertaGameSettlementV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 6832,
+      "runtimeTemplateBytes": 6497,
+      "runtimeTemplateKeccak256": "0x4bc4162fad404b3ea3caa07e29e6a09027829fc990315bfd0d7247eaaa0d039c",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaGenesisCoordinatorV2",
+      "file": "omerta-contracts/out/OmertaGenesisCoordinatorV2.sol/OmertaGenesisCoordinatorV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 22603,
+      "runtimeTemplateBytes": 19867,
+      "runtimeTemplateKeccak256": "0xae78e22a76aa324ee6c2ad6cd379955533321160d343e9571939759233153ecf",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaHookV2",
+      "file": "omerta-contracts/out/OmertaHookV2.sol/OmertaHookV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 15378,
+      "runtimeTemplateBytes": 13090,
+      "runtimeTemplateKeccak256": "0x3934acf22b630fc483cfda48788552562f82abd1f247975136f50f04b2543f87",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaInventoryBondV2",
+      "file": "omerta-contracts/out/OmertaInventoryBondV2.sol/OmertaInventoryBondV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 10963,
+      "runtimeTemplateBytes": 8811,
+      "runtimeTemplateKeccak256": "0x4a18cc8bf4e0af4ddeecd15454e41509cfbcb05b3b0eced6416636edb9ebc202",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaMarketStateV2",
+      "file": "omerta-contracts/out/OmertaMarketStateV2.sol/OmertaMarketStateV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 5421,
+      "runtimeTemplateBytes": 4894,
+      "runtimeTemplateKeccak256": "0xc5b015e548fad0edf17dd05e3534c1a86899b59941be7b0927ea835d08b05f8d",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaPositionDescriptorV2",
+      "file": "omerta-contracts/out/OmertaPositionDescriptorV2.sol/OmertaPositionDescriptorV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 3257,
+      "runtimeTemplateBytes": 3039,
+      "runtimeTemplateKeccak256": "0xbbdf64358a7e7d26eff1b8ed04bffbba8c28d9609d534d47770d33cd9ccdc671",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaPositionManagerV2",
+      "file": "omerta-contracts/out/OmertaPositionManagerV2.sol/OmertaPositionManagerV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 23422,
+      "runtimeTemplateBytes": 21590,
+      "runtimeTemplateKeccak256": "0x6b92e8e386bb185575204c4d7645b1b481781d001add693ff4dc95447c0753bd",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaReserveFundingV2",
+      "file": "omerta-contracts/out/OmertaReserveFundingV2.sol/OmertaReserveFundingV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 5678,
+      "runtimeTemplateBytes": 5315,
+      "runtimeTemplateKeccak256": "0xcb3a3143b77b1aaf348dc4272fa744965ac3ff66e4ba9db502ed95491e6bd68c",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaRestrictedOMRV2",
+      "file": "omerta-contracts/out/OmertaRestrictedOMRV2.sol/OmertaRestrictedOMRV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 12747,
+      "runtimeTemplateBytes": 10479,
+      "runtimeTemplateKeccak256": "0x91a5622d2e87664018c839e31f69a9e6b4928ff76b8c3d92b7d73f7f77a25865",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaStabilityControllerV2",
+      "file": "omerta-contracts/out/OmertaStabilityControllerV2.sol/OmertaStabilityControllerV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 23410,
+      "runtimeTemplateBytes": 19041,
+      "runtimeTemplateKeccak256": "0xc4580db43467f3bd5a1846ec51f49b66d3b2c4df20e872f5089e33f36fd0f911",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaSwapRouterV2",
+      "file": "omerta-contracts/out/OmertaSwapRouterV2.sol/OmertaSwapRouterV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 5074,
+      "runtimeTemplateBytes": 4776,
+      "runtimeTemplateKeccak256": "0x1c930e3000721b68f1f398147c0dfc5f82da6e89488f1ab0267e6b5d1e108613",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaTurfFeeBridgeV2",
+      "file": "omerta-contracts/out/OmertaTurfFeeBridgeV2.sol/OmertaTurfFeeBridgeV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 7454,
+      "runtimeTemplateBytes": 6515,
+      "runtimeTemplateKeccak256": "0xb26db56287911c583c14ddde3b24610d7f2f165a8cfda459cb5e477ee030a0ae",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaTurfV2",
+      "file": "omerta-contracts/out/OmertaTurfV2.sol/OmertaTurfV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 15122,
+      "runtimeTemplateBytes": 14479,
+      "runtimeTemplateKeccak256": "0x68aca142506c2a089daa1cfa076c8848bcfb353f992b660806c804af271e8692",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    },
+    {
+      "contract": "OmertaWorkEscrowV2",
+      "file": "omerta-contracts/out/OmertaWorkEscrowV2.sol/OmertaWorkEscrowV2.json",
+      "compiler": "0.8.38+commit.1835d247",
+      "creationTemplateBytes": 4524,
+      "runtimeTemplateBytes": 4405,
+      "runtimeTemplateKeccak256": "0xfb71b9e8d439b2a6b0e9dc748b9ff747eba9e476fbcdae34a1c12a0761ef5c77",
+      "note": "Template hash is not a deployed-instance runtime hash. Constructor arguments and actual runtime must be verified at release."
+    }
+  ],
+  "staticAnalysis": {
+    "triageFile": "omerta-contracts/audits/2026-12-14-market-v2-prelaunch/STATIC-TRIAGE.json",
+    "triageSha256": "72e9464f0571ff67af806525700e857057d158bffcabf931d9ad781b631ee975",
+    "rawSlitherSha256": "8441903d06ac200b7ddb1728c12f4af78ca612ba969b6ed119cca3361a200703",
+    "inScopeDiagnostics": 149,
+    "unresolvedHighOrCritical": 0
+  },
+  "excluded": [
+    "mainnet contract deployment, transaction broadcast, Safe initialization, and funding",
+    "legacy V1 retired/dormant contracts outside src/market-v2/** and src/genesis-auction/**",
+    "economic calibration or yield/return guarantees",
+    "external operational secrets (X_BEARER_TOKEN, X_TARGET_USER_ID, DNS, legal policies)"
+  ]
+}

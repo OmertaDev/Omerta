@@ -268,8 +268,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          pattern="$(node -e 'const fs=require("fs"),path=require("path"),files=[];(function w(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.posix.join(d,e.name);if(e.isDirectory())w(p);else if(e.name.endsWith(".sol")&&/\bfunction\s+(?:test|invariant)[A-Za-z0-9_]*\s*\(/.test(fs.readFileSync(p,"utf8")))files.push(p)}}("test"));files.sort();if(files.length<90)throw new Error("too few test files: "+files.length);const shard=files.filter((_,i)=>i%4===(${{ matrix.shard }}-1)).map(f=>f.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"));if(!shard.length)throw new Error("empty shard");process.stdout.write("^("+shard.join("|")+")$");')"
-          forge test -vvv --match-path "$pattern"
+          pattern="$(node -e 'const fs=require("fs"),path=require("path"),files=[];(function w(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.posix.join(d,e.name);if(e.isDirectory())w(p);else if(e.name.endsWith(".sol")&&/\bfunction\s+(?:test|invariant)[A-Za-z0-9_]*\s*\(/.test(fs.readFileSync(p,"utf8")))files.push(p)}}("test"));files.sort();if(files.length<90)throw new Error("too few test files: "+files.length);const shard=files.filter((_,i)=>i%4===(${{ matrix.shard }}-1));if(!shard.length)throw new Error("empty shard");process.stdout.write(shard.length===1?shard[0]:"{"+shard.join(",")+"}");')"
+          forge test -vvv --match-path "$pattern" | tee "$RUNNER_TEMP/forge-shard.log"
+          if grep -Fq 'No tests found in project!' "$RUNNER_TEMP/forge-shard.log"; then
+            echo "Forge shard executed zero tests for pattern: $pattern" >&2
+            exit 1
+          fi
+          grep -Eq 'Suite result: ok\.' "$RUNNER_TEMP/forge-shard.log"
 
   forge:
     if: ${{ always() }}

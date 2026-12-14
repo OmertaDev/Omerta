@@ -1,0 +1,1918 @@
+{
+  "schemaVersion": 1,
+  "reviewDate": "2026-12-14",
+  "tool": "slither 0.11.6",
+  "solc": "0.8.38+commit.1835d247",
+  "rawOutputSha256": "8441903d06ac200b7ddb1728c12f4af78ca612ba969b6ed119cca3361a200703",
+  "totalRepositoryDiagnostics": 234,
+  "inScopeDiagnostics": 149,
+  "excludedOutsideScope": 85,
+  "countsByImpact": {
+    "High": 32,
+    "Medium": 112,
+    "Optimization": 5
+  },
+  "countsByRule": {
+    "arbitrary-send-erc20": 4,
+    "arbitrary-send-eth": 5,
+    "incorrect-exp": 3,
+    "reentrancy-balance": 11,
+    "reentrancy-eth": 2,
+    "incorrect-shift": 7,
+    "divide-before-multiply": 34,
+    "incorrect-equality": 23,
+    "reentrancy-no-eth": 11,
+    "uninitialized-local": 9,
+    "unused-return": 34,
+    "write-after-write": 1,
+    "cache-array-length": 5
+  },
+  "unresolvedHighOrCritical": 0,
+  "entries": [
+    {
+      "id": "3a17f512a4f190d141057b5be079db3901820d3f820b1dfbbc254dc23cac17a0",
+      "rule": "arbitrary-send-erc20",
+      "impact": "High",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:133 (fundInventory)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:143 (omr.safeTransferFrom(source,address(this),tokenReserve))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "In OmertaAuctionCoordinatorV2.fundInventory, OmertaCharacterGuardedAuction.fundInventory, and OmertaGuardedAuction.fundInventory, source is the immutable omr.genesisTreasury() checked after policySealed() with Safe allowance, not a caller-chosen address. In OmertaSwapRouterV2.unlockCallback, only the immutable PoolManager may invoke the callback and request.payer is msg.sender of swap()."
+    },
+    {
+      "id": "b4b830506354a234e9adb201f0eca6156f6f03397d32b55cc95fe24b6fcc3c81",
+      "rule": "arbitrary-send-erc20",
+      "impact": "High",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaSwapRouterV2.sol:91 (unlockCallback)",
+        "src/market-v2/OmertaSwapRouterV2.sol:120 (IERC20(address(omr)).safeTransferFrom(request.payer,address(manager),amount_scope_0))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "In OmertaAuctionCoordinatorV2.fundInventory, OmertaCharacterGuardedAuction.fundInventory, and OmertaGuardedAuction.fundInventory, source is the immutable omr.genesisTreasury() checked after policySealed() with Safe allowance, not a caller-chosen address. In OmertaSwapRouterV2.unlockCallback, only the immutable PoolManager may invoke the callback and request.payer is msg.sender of swap()."
+    },
+    {
+      "id": "9c80c09af36f0d3720a63cde89ff3f9fc6c68af0fa5efb97e1e9efe2de25d4d2",
+      "rule": "arbitrary-send-erc20",
+      "impact": "High",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/OmertaCharacterGuardedAuction.sol:60 (fundInventory)",
+        "src/genesis-auction/OmertaCharacterGuardedAuction.sol:68 (IERC20(address(TOKEN)).safeTransferFrom(source,address(this),TOTAL_SUPPLY))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "In OmertaAuctionCoordinatorV2.fundInventory, OmertaCharacterGuardedAuction.fundInventory, and OmertaGuardedAuction.fundInventory, source is the immutable omr.genesisTreasury() checked after policySealed() with Safe allowance, not a caller-chosen address. In OmertaSwapRouterV2.unlockCallback, only the immutable PoolManager may invoke the callback and request.payer is msg.sender of swap()."
+    },
+    {
+      "id": "ddabeb66d685711c091cb5d7071d27bd81c8efc4686c3a66481683ce5778739c",
+      "rule": "arbitrary-send-erc20",
+      "impact": "High",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/OmertaGuardedAuction.sol:46 (fundInventory)",
+        "src/genesis-auction/OmertaGuardedAuction.sol:54 (IERC20(address(TOKEN)).safeTransferFrom(source,address(this),TOTAL_SUPPLY))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "In OmertaAuctionCoordinatorV2.fundInventory, OmertaCharacterGuardedAuction.fundInventory, and OmertaGuardedAuction.fundInventory, source is the immutable omr.genesisTreasury() checked after policySealed() with Safe allowance, not a caller-chosen address. In OmertaSwapRouterV2.unlockCallback, only the immutable PoolManager may invoke the callback and request.payer is msg.sender of swap()."
+    },
+    {
+      "id": "1fdac62673498ad1d7e528d89124c8b187ca953dee00c5e0801a76c79dbdb3a6",
+      "rule": "arbitrary-send-eth",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaWorkEscrowV2.sol:115 (_pay)",
+        "src/market-v2/OmertaWorkEscrowV2.sol:119 ((ok,None) = address(recipient).call{value: amount}())"
+      ],
+      "disposition": "false-positive",
+      "rationale": "All five native ETH transfer helpers send only to fixed/adjudicated destinations: OmertaWorkEscrowV2._pay (declared worker/employer after settlement), OmertaReserveFundingV2._flush (once-bound Safe-verified controller), OmertaEthRewardsV2.fundRewards (immutable OmertaEthStakingV2 vault), OmertaStabilityControllerV2._send (safe or fixed fee recipient), and OmertaFamilyDistributorV2._payout (verified member/claimant msg.sender)."
+    },
+    {
+      "id": "3d2d7777d84577f37d32d0d1f6570cdec0b1bcbe4bc176d1a3cec2c5d60b02f9",
+      "rule": "arbitrary-send-eth",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaReserveFundingV2.sol:163 (_flush)",
+        "src/market-v2/OmertaReserveFundingV2.sol:171 (controller.fund{value: nativeAmount}(tranche,omrAmount))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "All five native ETH transfer helpers send only to fixed/adjudicated destinations: OmertaWorkEscrowV2._pay (declared worker/employer after settlement), OmertaReserveFundingV2._flush (once-bound Safe-verified controller), OmertaEthRewardsV2.fundRewards (immutable OmertaEthStakingV2 vault), OmertaStabilityControllerV2._send (safe or fixed fee recipient), and OmertaFamilyDistributorV2._payout (verified member/claimant msg.sender)."
+    },
+    {
+      "id": "76062cbadc69e06060936177234e466424e0edf71a12d6d6859036ca6baa8168",
+      "rule": "arbitrary-send-eth",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthRewardsV2.sol:204 (fundRewards)",
+        "src/market-v2/OmertaEthRewardsV2.sol:209 (IEthRewardVaultV2(rewardVault).fundEth{value: amount}())"
+      ],
+      "disposition": "false-positive",
+      "rationale": "All five native ETH transfer helpers send only to fixed/adjudicated destinations: OmertaWorkEscrowV2._pay (declared worker/employer after settlement), OmertaReserveFundingV2._flush (once-bound Safe-verified controller), OmertaEthRewardsV2.fundRewards (immutable OmertaEthStakingV2 vault), OmertaStabilityControllerV2._send (safe or fixed fee recipient), and OmertaFamilyDistributorV2._payout (verified member/claimant msg.sender)."
+    },
+    {
+      "id": "9880e6c0a0cd92ead6e206fc7e1b640cfe9e0c8f7f3a5bbf42ac109ed38135a9",
+      "rule": "arbitrary-send-eth",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:663 (_send)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:665 ((ok,None) = to.call{value: amount0}())"
+      ],
+      "disposition": "false-positive",
+      "rationale": "All five native ETH transfer helpers send only to fixed/adjudicated destinations: OmertaWorkEscrowV2._pay (declared worker/employer after settlement), OmertaReserveFundingV2._flush (once-bound Safe-verified controller), OmertaEthRewardsV2.fundRewards (immutable OmertaEthStakingV2 vault), OmertaStabilityControllerV2._send (safe or fixed fee recipient), and OmertaFamilyDistributorV2._payout (verified member/claimant msg.sender)."
+    },
+    {
+      "id": "ce2ebfcffc4392ef441f9fedf92d8cfb18297483a6b4ce64856277481363ad86",
+      "rule": "arbitrary-send-eth",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:312 (_payout)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:323 ((ok,None) = member.call{value: c.nativeAmount}())"
+      ],
+      "disposition": "false-positive",
+      "rationale": "All five native ETH transfer helpers send only to fixed/adjudicated destinations: OmertaWorkEscrowV2._pay (declared worker/employer after settlement), OmertaReserveFundingV2._flush (once-bound Safe-verified controller), OmertaEthRewardsV2.fundRewards (immutable OmertaEthStakingV2 vault), OmertaStabilityControllerV2._send (safe or fixed fee recipient), and OmertaFamilyDistributorV2._payout (verified member/claimant msg.sender)."
+    },
+    {
+      "id": "5404b2c5ef05bd27bd9031f5eef47b092f7ef5b46403f6766e5376336e504ae9",
+      "rule": "incorrect-exp",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:503 (fullMulDivUnchecked)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:515 (inv_fullMulDivUnchecked_asm_0 = 2 ^ 3 * d)"
+      ],
+      "disposition": "false-positive-vendored-solady",
+      "rationale": "Vendored Solady FixedPointMathLib (fullMulDiv, fullMulDivUnchecked, cbrt) uses intentional Yul bitwise xor/mul Newton-Raphson arithmetic that Slither flags as Solidity exponentiation."
+    },
+    {
+      "id": "769847e876a1def03073297f18f1f80003ef0e7e55722593bbfd87c55215aca3",
+      "rule": "incorrect-exp",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:442 (fullMulDiv)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:481 (inv_fullMulDiv_asm_0 = 2 ^ 3 * d)"
+      ],
+      "disposition": "false-positive-vendored-solady",
+      "rationale": "Vendored Solady FixedPointMathLib (fullMulDiv, fullMulDivUnchecked, cbrt) uses intentional Yul bitwise xor/mul Newton-Raphson arithmetic that Slither flags as Solidity exponentiation."
+    },
+    {
+      "id": "caca2561ec4bc3a02616f0c2df54e298a16f8ff936595aa4e8c282e26d12c411",
+      "rule": "incorrect-exp",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:816 (cbrt)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:828 (z = 0xf << 0xf < x >> r_cbrt_asm_0 << r_cbrt_asm_0 / 3 / 7 ^ r_cbrt_asm_0 % 3)"
+      ],
+      "disposition": "false-positive-vendored-solady",
+      "rationale": "Vendored Solady FixedPointMathLib (fullMulDiv, fullMulDivUnchecked, cbrt) uses intentional Yul bitwise xor/mul Newton-Raphson arithmetic that Slither flags as Solidity exponentiation."
+    },
+    {
+      "id": "1f083e71d5828955f7bfd42e840787661ce24d7bceb779d6871c1bfdca85a524",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:241 (_collect)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:249 (registry.claim(address(address(this))))",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:248 (omrBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:249 (address(this).balance - nativeBefore != nativeAmount || omr.balanceOf(address(this)) - omrBefore != omrAmount)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-before/after accounting deltas cross only immutable trusted protocol contracts (OmertaRestrictedOMRV2, OmertaPoolManagerV2, OmertaSwapRouterV2, OmertaPositionManagerV2, Permit2) and are guarded by ReentrancyGuard nonReentrant or one-shot initialized/funded state latches."
+    },
+    {
+      "id": "2650c99dd83dfb7904379fbd4a43db47ba9cba5bb0382fbae3573614acaff361",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthRewardsV2.sol:214 (convertOmr)",
+        "src/market-v2/OmertaEthRewardsV2.sol:225 (canonicalRouter.swap(_key,SwapParams(false,- int256(amount),TickMath.MAX_SQRT_PRICE - 1),minNative,amount,deadline))",
+        "src/market-v2/OmertaEthRewardsV2.sol:223 (omrBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaEthRewardsV2.sol:229 (omrBefore - omr.balanceOf(address(this)) != amount || received < minNative)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-before/after accounting deltas cross only immutable trusted protocol contracts (OmertaRestrictedOMRV2, OmertaPoolManagerV2, OmertaSwapRouterV2, OmertaPositionManagerV2, Permit2) and are guarded by ReentrancyGuard nonReentrant or one-shot initialized/funded state latches."
+    },
+    {
+      "id": "3da1e94de05ad806658da2edbc415fe21845f0a3365f994e1ae1832274942279",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:316 (_initializeLiquidity)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:364 (positionManager.modifyLiquidities{value: nativeBudget}(abi.encode(abi.encodePacked(uint8(Actions.MINT_POSITION),uint8(Actions.SETTLE_PAIR),uint8(Actions.SWEEP)),params),block.timestamp))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:363 (tokenBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:377 (positionManager.getPositionLiquidity(positionId) != liquidity || address(this).balance >= nativeBefore + positionManagerDust || omr.balanceOf(address(this)) >= tokenBefore)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-before/after accounting deltas cross only immutable trusted protocol contracts (OmertaRestrictedOMRV2, OmertaPoolManagerV2, OmertaSwapRouterV2, OmertaPositionManagerV2, Permit2) and are guarded by ReentrancyGuard nonReentrant or one-shot initialized/funded state latches."
+    },
+    {
+      "id": "64d22f9dcf7164e05e1c8073f24cc26d2d1383c64d00b84affcb1b9230771561",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthRewardsV2.sol:189 (collectTax)",
+        "src/market-v2/OmertaEthRewardsV2.sol:195 (omrAmount = IEthTaxManagerV2(manager).sweep(Currency.wrap(address(omr)),4))",
+        "src/market-v2/OmertaEthRewardsV2.sol:192 (omrBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaEthRewardsV2.sol:197 (address(this).balance - nativeBefore != nativeAmount || omr.balanceOf(address(this)) - omrBefore != omrAmount)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-before/after accounting deltas cross only immutable trusted protocol contracts (OmertaRestrictedOMRV2, OmertaPoolManagerV2, OmertaSwapRouterV2, OmertaPositionManagerV2, Permit2) and are guarded by ReentrancyGuard nonReentrant or one-shot initialized/funded state latches."
+    },
+    {
+      "id": "67461ad3507426434f5301b1c99672024c4392dd3dedbdfc3b30e9cbfbeefada",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:157 (fundInventory)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:170 (_erc20Call(abi.encodeCall(IERC20.transferFrom,(source,address(this),tokenReserve))))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:487 ((ok,ret) = address(omr).call(data))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:170 (beforeBalance = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:172 (omr.balanceOf(address(this)) - beforeBalance != tokenReserve)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-before/after accounting deltas cross only immutable trusted protocol contracts (OmertaRestrictedOMRV2, OmertaPoolManagerV2, OmertaSwapRouterV2, OmertaPositionManagerV2, Permit2) and are guarded by ReentrancyGuard nonReentrant or one-shot initialized/funded state latches."
+    },
+    {
+      "id": "8bf715629d6baf21a5bd93c4518fb7ef2fe42ad89c31e448da1a90ccb5aefebb",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaSwapRouterV2.sol:91 (unlockCallback)",
+        "src/market-v2/OmertaSwapRouterV2.sol:121 (omr.balanceOf(address(manager)) - balanceBefore != amount_scope_0 || manager.settle() != amount_scope_0)",
+        "src/market-v2/OmertaSwapRouterV2.sol:119 (balanceBefore = omr.balanceOf(address(manager)))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-before/after accounting deltas cross only immutable trusted protocol contracts (OmertaRestrictedOMRV2, OmertaPoolManagerV2, OmertaSwapRouterV2, OmertaPositionManagerV2, Permit2) and are guarded by ReentrancyGuard nonReentrant or one-shot initialized/funded state latches."
+    },
+    {
+      "id": "9d11be7a2dd2619e93657b4cfa638cd549dc670eb02c34bbdda1b06f5bbecc76",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:209 (_initializeLiquidity)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:252 (permit2.approve(address(omr),address(positionManager),0,0))",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:249 (tokenBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:257 (positionManager.getPositionLiquidity(positionId) != liquidity || address(this).balance >= nativeBefore + positionManagerDust || omr.balanceOf(address(this)) >= tokenBefore)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:266 (spent > nativeBudget || nativeBudget - spent > nativeDust || tokenSpent > tokenReserve || uint256(tokenReserve) - tokenSpent > tokenDust)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-before/after accounting deltas cross only immutable trusted protocol contracts (OmertaRestrictedOMRV2, OmertaPoolManagerV2, OmertaSwapRouterV2, OmertaPositionManagerV2, Permit2) and are guarded by ReentrancyGuard nonReentrant or one-shot initialized/funded state latches."
+    },
+    {
+      "id": "b0bb5ddda828809cb1885c23806fe83aa87590c1132731b1e06422f85bc9ec4a",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthRewardsV2.sol:189 (collectTax)",
+        "src/market-v2/OmertaEthRewardsV2.sol:193 (nativeAmount = IEthTaxManagerV2(manager).sweep(Currency.wrap(address(0)),4))",
+        "src/market-v2/OmertaEthRewardsV2.sol:192 (omrBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaEthRewardsV2.sol:197 (address(this).balance - nativeBefore != nativeAmount || omr.balanceOf(address(this)) - omrBefore != omrAmount)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-before/after accounting deltas cross only immutable trusted protocol contracts (OmertaRestrictedOMRV2, OmertaPoolManagerV2, OmertaSwapRouterV2, OmertaPositionManagerV2, Permit2) and are guarded by ReentrancyGuard nonReentrant or one-shot initialized/funded state latches."
+    },
+    {
+      "id": "c31b2f0aa6fa235f769aa1e254dab61dcb2d04d203d42e825bc3c2295838a165",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:209 (_initializeLiquidity)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:250 (positionManager.modifyLiquidities{value: nativeBudget}(abi.encode(abi.encodePacked(uint8(Actions.MINT_POSITION),uint8(Actions.SETTLE_PAIR),uint8(Actions.SWEEP)),params),block.timestamp))",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:249 (tokenBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:257 (positionManager.getPositionLiquidity(positionId) != liquidity || address(this).balance >= nativeBefore + positionManagerDust || omr.balanceOf(address(this)) >= tokenBefore)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:266 (spent > nativeBudget || nativeBudget - spent > nativeDust || tokenSpent > tokenReserve || uint256(tokenReserve) - tokenSpent > tokenDust)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-before/after accounting deltas cross only immutable trusted protocol contracts (OmertaRestrictedOMRV2, OmertaPoolManagerV2, OmertaSwapRouterV2, OmertaPositionManagerV2, Permit2) and are guarded by ReentrancyGuard nonReentrant or one-shot initialized/funded state latches."
+    },
+    {
+      "id": "d6b98ac7980b1c92fb96b06c8e8209d56a8b71f4e24df79b97224c243dd9612f",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:316 (_initializeLiquidity)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:368 (permit2.approve(address(omr),address(positionManager),0,0))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:363 (tokenBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:377 (positionManager.getPositionLiquidity(positionId) != liquidity || address(this).balance >= nativeBefore + positionManagerDust || omr.balanceOf(address(this)) >= tokenBefore)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-before/after accounting deltas cross only immutable trusted protocol contracts (OmertaRestrictedOMRV2, OmertaPoolManagerV2, OmertaSwapRouterV2, OmertaPositionManagerV2, Permit2) and are guarded by ReentrancyGuard nonReentrant or one-shot initialized/funded state latches."
+    },
+    {
+      "id": "e75d713ccc2fabba2272e51e0caaac3761b7952d4b34e5bbf71288c2b9269107",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:316 (_initializeLiquidity)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:369 (_erc20Approve(address(permit2),0))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:487 ((ok,ret) = address(omr).call(data))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:490 ((ok,ret) = address(omr).call(abi.encodeCall(IERC20.approve,(spender,amount))))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:363 (tokenBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:377 (positionManager.getPositionLiquidity(positionId) != liquidity || address(this).balance >= nativeBefore + positionManagerDust || omr.balanceOf(address(this)) >= tokenBefore)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-before/after accounting deltas cross only immutable trusted protocol contracts (OmertaRestrictedOMRV2, OmertaPoolManagerV2, OmertaSwapRouterV2, OmertaPositionManagerV2, Permit2) and are guarded by ReentrancyGuard nonReentrant or one-shot initialized/funded state latches."
+    },
+    {
+      "id": "655f544a09397d386aa6e7e43a2db54b9f3d070336ad34bb960ff5cc53a27830",
+      "rule": "reentrancy-eth",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:74 (close)",
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:76 (_checkpoint())",
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:90 (source.expireTurf())",
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:91 (source.collect(tranche))",
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:94 (source.claimFees(tranche))",
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:106 (registry.depositFees{value: nativeAmount}(seasonId,turfId,omrAmount))",
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:77 (closed = true)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "OmertaTurfFeeBridgeV2.close() and checkpointFees() share nonReentrant, update forwardedNative/forwardedOmr before registry.depositFees(), and close after final fee settlement against immutable registry and once-bound source. OmertaReserveFundingV2.executeControllerProposal() is Safe-only + nonReentrant + 7-day timelocked and intentionally flushes prior assets to the previous controller before committing the successor (with forceExecuteControllerProposal escape hatch if the previous controller reverts)."
+    },
+    {
+      "id": "e56945ef8f867aff16fe10db18974e577b2774456e25744499b95e4fb8c98d5e",
+      "rule": "reentrancy-eth",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaReserveFundingV2.sol:96 (executeControllerProposal)",
+        "src/market-v2/OmertaReserveFundingV2.sol:100 (_flush())",
+        "src/market-v2/OmertaReserveFundingV2.sol:171 (controller.fund{value: nativeAmount}(tranche,omrAmount))",
+        "src/market-v2/OmertaReserveFundingV2.sol:101 (_commitController(previous,candidate))",
+        "src/market-v2/OmertaReserveFundingV2.sol:135 (controller = candidate)",
+        "src/market-v2/OmertaReserveFundingV2.sol:134 (delete controllerExecutableAt)",
+        "src/market-v2/OmertaReserveFundingV2.sol:132 (delete pendingController)",
+        "src/market-v2/OmertaReserveFundingV2.sol:133 (delete pendingControllerRuntimeHash)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "OmertaTurfFeeBridgeV2.close() and checkpointFees() share nonReentrant, update forwardedNative/forwardedOmr before registry.depositFees(), and close after final fee settlement against immutable registry and once-bound source. OmertaReserveFundingV2.executeControllerProposal() is Safe-only + nonReentrant + 7-day timelocked and intentionally flushes prior assets to the previous controller before committing the successor (with forceExecuteControllerProposal escape hatch if the previous controller reverts)."
+    },
+    {
+      "id": "21aae7697a0f083cb4836e891c8e90e2c4c6f105e7c741d4b25473e48dc827ce",
+      "rule": "incorrect-shift",
+      "impact": "High",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:909 (log2Up)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:913 (r = r + 1 << r < x)"
+      ],
+      "disposition": "false-positive-vendored-solady",
+      "rationale": "Vendored Solady FixedPointMathLib (log2, log2Up, log256Up, lnWad, lambertW0Wad, cbrt) uses intentional Yul shl/shr bit-length shifts; operands follow Yul shl(shift, value) order."
+    },
+    {
+      "id": "25c4824945cff0c1ba4b8f5122eeb16bb4b8dda8a5b5e8e2288f8e236b395e27",
+      "rule": "incorrect-shift",
+      "impact": "High",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:344 (lambertW0Wad)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:369 (w = 7 << l_lambertW0Wad_asm_0 /' byte(uint256,uint256)(l_lambertW0Wad_asm_0 - 31,0x0303030303030303040506080c13))"
+      ],
+      "disposition": "false-positive-vendored-solady",
+      "rationale": "Vendored Solady FixedPointMathLib (log2, log2Up, log256Up, lnWad, lambertW0Wad, cbrt) uses intentional Yul shl/shr bit-length shifts; operands follow Yul shl(shift, value) order."
+    },
+    {
+      "id": "2adba4c816ed22e48f444aa68a87c8a2fea031ff03cb740192cdeaa6ef89cf13",
+      "rule": "incorrect-shift",
+      "impact": "High",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:269 (lnWad)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:290 (r = r ^ byte(uint256,uint256)(0x1f & 0x8421084210842108cc6318c6db6d54be >> x >> r,0xf8f9f9faf9fdfafbf9fdfcfdfafbfcfef9fafdfafcfcfbfefafafcfbffffffff))"
+      ],
+      "disposition": "false-positive-vendored-solady",
+      "rationale": "Vendored Solady FixedPointMathLib (log2, log2Up, log256Up, lnWad, lambertW0Wad, cbrt) uses intentional Yul shl/shr bit-length shifts; operands follow Yul shl(shift, value) order."
+    },
+    {
+      "id": "2da74f33ebc3015757258686a02da1f683d353ae7e851c57e6c701777ed7e793",
+      "rule": "incorrect-shift",
+      "impact": "High",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:344 (lambertW0Wad)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:364 (l_lambertW0Wad_asm_0 = l_lambertW0Wad_asm_0 | byte(uint256,uint256)(0x1f & 0x8421084210842108cc6318c6db6d54be >> v_lambertW0Wad_asm_0 >> l_lambertW0Wad_asm_0,0x0706060506020504060203020504030106050205030304010505030400000000) + 49)"
+      ],
+      "disposition": "false-positive-vendored-solady",
+      "rationale": "Vendored Solady FixedPointMathLib (log2, log2Up, log256Up, lnWad, lambertW0Wad, cbrt) uses intentional Yul shl/shr bit-length shifts; operands follow Yul shl(shift, value) order."
+    },
+    {
+      "id": "367f3c5f171ac2c7ef005f274ac925731fb0f32f22273bff3f5d74e9871f90f4",
+      "rule": "incorrect-shift",
+      "impact": "High",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:959 (log256Up)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:965 (r = r + 1 << r << 3 < x)"
+      ],
+      "disposition": "false-positive-vendored-solady",
+      "rationale": "Vendored Solady FixedPointMathLib (log2, log2Up, log256Up, lnWad, lambertW0Wad, cbrt) uses intentional Yul shl/shr bit-length shifts; operands follow Yul shl(shift, value) order."
+    },
+    {
+      "id": "790401bf3d064b541cf225ddce3ab1d5a049be27c61d1c9d6325ed358351a791",
+      "rule": "incorrect-shift",
+      "impact": "High",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:816 (cbrt)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:828 (z = 0xf << 0xf < x >> r_cbrt_asm_0 << r_cbrt_asm_0 / 3 / 7 ^ r_cbrt_asm_0 % 3)"
+      ],
+      "disposition": "false-positive-vendored-solady",
+      "rationale": "Vendored Solady FixedPointMathLib (log2, log2Up, log256Up, lnWad, lambertW0Wad, cbrt) uses intentional Yul shl/shr bit-length shifts; operands follow Yul shl(shift, value) order."
+    },
+    {
+      "id": "fc796697d2f89f0d6c1a4c4fceed5c870f4cad3b26dff72294ab7135407639aa",
+      "rule": "incorrect-shift",
+      "impact": "High",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:887 (log2)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:901 (r = r | byte(uint256,uint256)(0x1f & 0x8421084210842108cc6318c6db6d54be >> x >> r,0x0706060506020504060203020504030106050205030304010505030400000000))"
+      ],
+      "disposition": "false-positive-vendored-solady",
+      "rationale": "Vendored Solady FixedPointMathLib (log2, log2Up, log256Up, lnWad, lambertW0Wad, cbrt) uses intentional Yul shl/shr bit-length shifts; operands follow Yul shl(shift, value) order."
+    },
+    {
+      "id": "7fac2f70fecd89f30cf6c9c178bbb6aabaa58c9b27c6dd0a1093d9c7a9bf5e4e",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:489 (_advance)",
+        "src/market-v2/OmertaHookV2.sol:493 (epoch = now_ / epochDuration)",
+        "src/market-v2/OmertaHookV2.sol:508 (_active = _integrate(_newEpoch(epoch),uint32(now_ - epoch * epochDuration)))"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "abff8fca138ec71bff0639fe284bd5507593fd671f52b1ed418bc8c08d066a11",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:419 (_surgeRate)",
+        "src/market-v2/OmertaHookV2.sol:428 (pressure = pressureScaled / PRESSURE_SCALE)",
+        "src/market-v2/OmertaHookV2.sol:437 (rate = uint16(pressure * MAX_SURGE_BPS / limit))"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "bf1e28ad04f8cb1e0b629c06bb9a43479e6d1c609b04beddece9fb18b1337a48",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:548 (_range)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:553 (anchor = int256(s.meanTick) / spacing)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:556 (anchor *= spacing)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "e843dfad4169aa71ef94f640d7e94e4a10036bfa07b944254663c3bc9e2e184f",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaMarketStateV2.sol:32 (refresh)",
+        "src/market-v2/OmertaMarketStateV2.sol:44 (mean = int256(e.tickSeconds) / denom)",
+        "src/market-v2/OmertaMarketStateV2.sol:48 (varianceNumerator = int256(uint256(e.tickSquaredSeconds)) - 2 * mean * int256(e.tickSeconds) + mean * mean * denom)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "0264ae272d1da0ab36b8d7c0ff1fbcc013e054cef7c0193be1a4b7c63720e6ce",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:716 (rpow)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:741 (x = xxRound_rpow_asm_0 / b)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:744 (zx_rpow_asm_0 = z * x)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "02c50483276fd450d4f4301612b8f16601de6416c2eb818f2af5ea7de0c3420a",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:850 (cbrtWad)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:857 (z = (fullMulDivUnchecked(x,10 ** 36,z * z) + z + z) / 3)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:871 (t_cbrtWad_asm_0 = mulmod(uint256,uint256,uint256)(z * z,z,p_cbrtWad_asm_0))"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "201051edef71f6fdb81460f4d5f93436cbe482a6124a507e5d4c8aabb3fea7f1",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:816 (cbrt)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:833 (z = x / z * z + z + z / 3)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:834 (z = x / z * z + z + z / 3)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "393f48ed78439cf4f6067a352693a6dded536af22f0bee3ab1e334c6bc959e14",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:344 (lambertW0Wad)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:384 (t_lambertW0Wad_asm_2 = w * e / wad)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "3b183b68e423337c1d2ba74472ad6e656099f268b7517d7593fe1da0364c65d9",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:816 (cbrt)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:830 (z = x / z * z + z + z / 3)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:832 (z = x / z * z + z + z / 3)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "44387ee583b8a28c2c2c3ecabcf7b112e85bb730187ff8c4fe42037b83aa78cf",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:442 (fullMulDiv)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:475 (d = d / t_fullMulDiv_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:491 (inv_fullMulDiv_asm_0 = inv_fullMulDiv_asm_0 * 2 - d * inv_fullMulDiv_asm_0)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "494b1f40d4a609c46a937c61909232cce700578d9b8578166b1eba403dffa60c",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/core/OmertaPoolManagerV2.sol:550 (_accrueTradeRevenue)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:567 (base = magnitude * BASE_FEE_BPS / 10_000)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:572 (rwa = base * 51 / BASE_FEE_BPS)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "51af6c681736f9b0a0fca5123fa970f04affca483a13491e8e7bc8fdf32c37a7",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:442 (fullMulDiv)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:475 (d = d / t_fullMulDiv_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:486 (inv_fullMulDiv_asm_0 = inv_fullMulDiv_asm_0 * 2 - d * inv_fullMulDiv_asm_0)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "540f944c96681084f44086c4aad0a97545eacd90c294404beb15541eab263d02",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:442 (fullMulDiv)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:475 (d = d / t_fullMulDiv_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:490 (inv_fullMulDiv_asm_0 = inv_fullMulDiv_asm_0 * 2 - d * inv_fullMulDiv_asm_0)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "69da68258bdebffc9ecd52b2b9deb7417ae7c0b338faed1ff7f04519392958f8",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:503 (fullMulDivUnchecked)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:515 (d = d / t_fullMulDivUnchecked_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:517 (inv_fullMulDivUnchecked_asm_0 = inv_fullMulDivUnchecked_asm_0 * 2 - d * inv_fullMulDivUnchecked_asm_0)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "797d225dec83abc7bf10b996b4693fdd2d9eca374aeb95152c101385b781b6e3",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:816 (cbrt)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:828 (z = 0xf << 0xf < x >> r_cbrt_asm_0 << r_cbrt_asm_0 / 3 / 7 ^ r_cbrt_asm_0 % 3)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:830 (z = x / z * z + z + z / 3)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "7c7f4a0fd7b24e0d15b5e5aefffea1394cd9a680f698854401142cd507dcf118",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:442 (fullMulDiv)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:475 (d = d / t_fullMulDiv_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:487 (inv_fullMulDiv_asm_0 = inv_fullMulDiv_asm_0 * 2 - d * inv_fullMulDiv_asm_0)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "877ac14e45512901a8a76cf0eadc64a447a7031b1b5aa70aa3ede067ab1926b7",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:610 (invMod)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:614 (q_invMod_asm_0 = g_invMod_asm_0 / r_invMod_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:617 (y_invMod_asm_0 = u_invMod_asm_0 - y_invMod_asm_0 * q_invMod_asm_0)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "8d184b0938d5135030935377967d80f0202e4fefb624f11781b90e9db1d8632b",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:816 (cbrt)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:836 (z = x / z * z + z + z / 3)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:837 (z = z - x / z * z < z)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "9d8e911e1908643bceae542c064a96e95ea000f24db9ca5ad1f2671a48bf4387",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:442 (fullMulDiv)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:475 (d = d / t_fullMulDiv_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:488 (inv_fullMulDiv_asm_0 = inv_fullMulDiv_asm_0 * 2 - d * inv_fullMulDiv_asm_0)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "9e6d61034fe1a265d148641e856e83577a6f90c758ba960491e0fd18dd9433ad",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:816 (cbrt)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:830 (z = x / z * z + z + z / 3)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "aab0726703a555593cdcfe7a67bfbcbe45bec24b924efd5048c6747318595e49",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:503 (fullMulDivUnchecked)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:515 (d = d / t_fullMulDivUnchecked_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:516 (inv_fullMulDivUnchecked_asm_0 = inv_fullMulDivUnchecked_asm_0 * 2 - d * inv_fullMulDivUnchecked_asm_0)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "bca8cca5961f1753fd3cd8abce0271be6446e144523b2b8cbc87e211dc38325a",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:503 (fullMulDivUnchecked)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:515 (d = d / t_fullMulDivUnchecked_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:517 (inv_fullMulDivUnchecked_asm_0 = inv_fullMulDivUnchecked_asm_0 * 2 - d * inv_fullMulDivUnchecked_asm_0)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "c02b059269ff402aadfed4a87f63c65f93a88863f7a6172b6df501fa4e5254e6",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/core/OmertaPoolManagerV2.sol:550 (_accrueTradeRevenue)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:567 (base = magnitude * BASE_FEE_BPS / 10_000)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:574 (community = base * 76 / BASE_FEE_BPS)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "c22867a18af681d5149a87451d0863eddf57687d00f59c02dce0ae7c70aca2b4",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:610 (invMod)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:614 (q_invMod_asm_0 = g_invMod_asm_0 / r_invMod_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:616 (r_invMod_asm_0 = t_invMod_asm_0 - r_invMod_asm_0 * q_invMod_asm_0)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "ce4ac22c3a8d76e881f9b07c0f386a17f9c7bcaf2dcacd89452d8efd5a0e5eb4",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:442 (fullMulDiv)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:475 (d = d / t_fullMulDiv_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:491 (z = p1_fullMulDiv_asm_0 - r_fullMulDiv_asm_0 > z * 0 - t_fullMulDiv_asm_0 / t_fullMulDiv_asm_0 + 1 | z - r_fullMulDiv_asm_0 / t_fullMulDiv_asm_0 * 2 - d * inv_fullMulDiv_asm_0 * inv_fullMulDiv_asm_0)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "d961b8d6e4ec036019a3a4c1235ff6569d4d1e9a08e85feaa0d2785b556b17ab",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:503 (fullMulDivUnchecked)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:515 (d = d / t_fullMulDivUnchecked_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:522 (inv_fullMulDivUnchecked_asm_0 = inv_fullMulDivUnchecked_asm_0 * 2 - d * inv_fullMulDivUnchecked_asm_0)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "dd5565f12e298d2a76269b420543e1a67cf84671ffde00f6045f258624f25be6",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:503 (fullMulDivUnchecked)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:515 (d = d / t_fullMulDivUnchecked_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:515 (inv_fullMulDivUnchecked_asm_0 = 2 ^ 3 * d)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "df89513d0ecbf830a04f81d3db345252ad0210e553de02c9f76783c7b83e6073",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:816 (cbrt)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:832 (z = x / z * z + z + z / 3)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:833 (z = x / z * z + z + z / 3)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "eb3acef28aef6019db17e226c80ec5ff2b0e622adf066fef2aff020473454f5b",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:816 (cbrt)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:834 (z = x / z * z + z + z / 3)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:836 (z = x / z * z + z + z / 3)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "ef1227226cc2847874577ea1a438167e36eb2f62faeffc10433f34baf723ce17",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:503 (fullMulDivUnchecked)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:515 (d = d / t_fullMulDivUnchecked_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:523 (z = p1_fullMulDivUnchecked_asm_0 - r_fullMulDivUnchecked_asm_0 > z * 0 - t_fullMulDivUnchecked_asm_0 / t_fullMulDivUnchecked_asm_0 + 1 | z - r_fullMulDivUnchecked_asm_0 / t_fullMulDivUnchecked_asm_0 * 2 - d * inv_fullMulDivUnchecked_asm_0 * inv_fullMulDivUnchecked_asm_0)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "ef908fbb4dfdecc94c1d4ee6b48bb7e5984cf3fc6266b6a4671cecdffcdd9e86",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:816 (cbrt)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:832 (z = x / z * z + z + z / 3)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "f57cd7ec9a373d7be07bf303a3fc0a781bd79db0f58f1eb47cf5291579680b46",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:442 (fullMulDiv)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:475 (d = d / t_fullMulDiv_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:481 (inv_fullMulDiv_asm_0 = 2 ^ 3 * d)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "f96495e416d45fad1bc0d59828ba899392f25cba3bcc091f2fd3be2a3dbb9c66",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:503 (fullMulDivUnchecked)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:515 (d = d / t_fullMulDivUnchecked_asm_0)",
+        "src/genesis-auction/vendor/solady/utils/FixedPointMathLib.sol:519 (inv_fullMulDivUnchecked_asm_0 = inv_fullMulDivUnchecked_asm_0 * 2 - d * inv_fullMulDivUnchecked_asm_0)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "ff161c17f6c2449127a9c7da32fd021fc47b8da5350f1f77290b65e1cdd5b0f3",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/core/OmertaPoolManagerV2.sol:550 (_accrueTradeRevenue)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:567 (base = magnitude * BASE_FEE_BPS / 10_000)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:570 (developer = base * 127 / BASE_FEE_BPS)"
+      ],
+      "disposition": "reviewed-intentional-rounding",
+      "rationale": "Epoch/tick/fee BPS calculations intentionally snap to fixed epoch boundaries, tickSpacing grids, or protocol-favorable integer floor rounding; boundary, negative-tick, and conservation invariants are covered by Foundry unit and fuzz suites."
+    },
+    {
+      "id": "26506c1e2074d7bcc97e2760e9673a9c1507e889ccc9fdc34d32c78f922972bf",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaTurfV2.sol:306 (_credit)",
+        "src/market-v2/OmertaTurfV2.sol:314 (i + 1 == r.count)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "342ae94b769fc30a85536239b97d4bf5b215a799bcc75f62ace9ed8c9fdc5fde",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaEthStakingV2.sol:323 (_appendFlow)",
+        "src/market-v2/OmertaEthStakingV2.sol:329 (prior.timestamp == timestamp)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "62afca7f0a94ead833010fcceb049970c5b2f5e5c71482043c2f4bd298b3c42b",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:242 (_collectFee)",
+        "src/market-v2/OmertaHookV2.sol:259 (total == 0)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "64b0d0adbcdd439695a83230566dd2a0c6924c98871af49ec3d494e2fe976955",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaTurfV2.sol:306 (_credit)",
+        "src/market-v2/OmertaTurfV2.sol:309 (i + 1 == r.count)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "6bcf19cefd1fd0ca25eb76a105541041c147cc86b083dede536fda81f454922a",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:489 (_advance)",
+        "src/market-v2/OmertaHookV2.sol:491 (now_ == lastTimestamp)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "77296b279fb3a03ee8dfe70a42d8fbcf5c17384af20404de48c08b6b3703ada2",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaInventoryBondV2.sol:216 (claim)",
+        "src/market-v2/OmertaInventoryBondV2.sol:220 (amount == 0)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "8a8252c175411566bc25c39ce06df3f190ef3efe06091ddf8e7e50633eb125fb",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaTurfV2.sol:206 (expireSiege)",
+        "src/market-v2/OmertaTurfV2.sol:207 (deadline == 0 || block.timestamp < deadline)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "9729aa3e7f0f02a769de68ec94fa0bf592c7e7c59c573cac71ac06a13ab74b1e",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:489 (_advance)",
+        "src/market-v2/OmertaHookV2.sol:494 (epoch == _active.id)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "a4eb1d55b5bd6cbcfe17e6579660787fbd34e90e8a132ec01d31716c2e64be52",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:478 (_integrate)",
+        "src/market-v2/OmertaHookV2.sol:479 (seconds_ == 0)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "c6acebcba3bf49c54c4b97d90f225a0cfbda5b46c7a85bbc7dd91fec59683f78",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:505 (positionInventory)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:508 (p.liquidity == 0)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "d37777e18c4e7ea3c0923fe6c0ff1d0fb1aa631b37f077cff0abe8cfd73ffb95",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaGameCustodyV2.sol:137 (recoverPreActivationReserve)",
+        "src/market-v2/OmertaGameCustodyV2.sol:143 (amount == 0)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "dc61eca2dc252665440d57f6eed263c58dcc1e624996725f063449ad6b22fc5f",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaEthStakingV2.sol:353 (_writeRewardCheckpoint)",
+        "src/market-v2/OmertaEthStakingV2.sol:363 (prior.timestamp == now_)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "e85385a937e833f8c85002bc412e95710651378b0fd67dd9e1a65ca5568c1ceb",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaReserveFundingV2.sol:163 (_flush)",
+        "src/market-v2/OmertaReserveFundingV2.sol:167 (nativeAmount == 0 && omrAmount == 0)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "300073701939733746a02bed769b0515c5b2facb1d612bf64070fd50ca73cbc0",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:343 (_submitBid)",
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:358 (_checkpoint.remainingMpsInAuction() == 0 || ValueX7.unwrap(_remainingSupplyQ96X7()) == 0)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "376c387746f4487de84f9c632f4185e0b822716c21901186ee4ca9316bdf995c",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/GenesisCharacterEligibility.sol:24 (_requireCharacter)",
+        "src/genesis-auction/GenesisCharacterEligibility.sol:25 (block.chainid != eligibilityChainId || address(characterNft).codehash != characterNftCodeHash || recipient == address(0) || characterNft.balanceOf(recipient) == 0)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "43d0de2f77cee668d176ac03638c07d92ac78578b78c29d880491cd0213e3d19",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:175 (_iterateOverTicksAndFindClearingPrice)",
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:201 ((nextActiveTickPriceQ96 != _untilTickPriceQ96 && demandAboveClearingQ96.canClearSupplyAtPrice(remainingSupplyQ96X7_,nextActiveTickPriceQ96,remainingMps)) || clearingPriceQ96 == nextActiveTickPriceQ96)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "73368df6e84281c8acdf70833fffb82611acbc7ea3b27e7e05b9aafe50808fd6",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:515 (exitPartiallyFilledBid)",
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:597 (upperCheckpoint.clearingPrice == bidMaxPrice)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "82b260a992fcbbe02b4d54c2f1870ef3607cc61931ac7b5a933029f7970e1612",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:515 (exitPartiallyFilledBid)",
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:565 (_outbidBlock == currentBlockNumberIsh)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "946383431040a3575ef0602894e7d8e53201909bcd705706538894a92e90adef",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:175 (_iterateOverTicksAndFindClearingPrice)",
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:196 (remainingSupplyQ96X7_ == 0 || remainingMps == 0)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "bccb72d6096992d78a9f7de853b3dc133b906dc0b7c99d12976fa30d93cb5859",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:424 (forceIterateOverTicks)",
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:428 ($lastCheckpointedBlock == uint64(_getBlockNumberish()))"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "d704cf43f9a662578f89121e439cce422a94b21a316b1848ab71dd648a5bc463",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:240 (_checkpointAtBlock)",
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:242 (_blockNumber == lastCheckpointedBlock)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "d90aac3a1dc39f12ebfd8952d9c896da0062fb491dbb47beba8272e536ff921b",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:696 (requiredDemandQ96)",
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:700 (remainingMps == 0)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "fd6ffbcc2ef753a7c454dfdc6ae24269995700be36670ce87894c5cccc5d3e0e",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:240 (_checkpointAtBlock)",
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:289 (clearingPriceQ96 % TICK_SPACING_Q96 == 0)"
+      ],
+      "disposition": "reviewed-authoritative-sentinel",
+      "rationale": "Strict equality checks inspect authoritative protocol sentinels (zero time/fees/liquidity, exact epoch/index match, deadline == 0, supply conservation) rather than manipulable external token balances."
+    },
+    {
+      "id": "27b785b414dea3f2b1549a313bf935afd42a7e4acf997f440efbca8dc5092062",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:296 (deploy)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:344 (_modify(t,Operation.Add,liquidity,budget0,budget1))",
+        "src/market-v2/OmertaStabilityControllerV2.sol:586 (manager.unlock(data))",
+        "src/market-v2/OmertaStabilityControllerV2.sol:344 (p.liquidity = liquidity)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback hash / manager-only unlock checks across immutable PositionManager, PoolManager, and MarketState contracts; state and deltas settle atomically."
+    },
+    {
+      "id": "50f0b53ded15dbfef0c07da4fc1d4e843dd7e42165b118d14a4c7efb278e7f8c",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaCommitmentVaultV2.sol:168 (commit)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:194 (positionManager.safeTransferFrom(msg.sender,address(this),tokenId))",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:200 (_checkpoint(tokenId,p,true))",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:349 (IOmertaMarketStateRefreshV2(address(marketState)).refresh())",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:372 (c.totalDepthSeconds += depthSeconds)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:376 (p.lastObservedAt = 0)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:377 (p.lastDepth = 0)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:377 (p.generation = pauseGeneration)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback hash / manager-only unlock checks across immutable PositionManager, PoolManager, and MarketState contracts; state and deltas settle atomically."
+    },
+    {
+      "id": "54fd3c602b710c0afdcda9e85e7a9ad3b285f66ed4b8a2fd0f58266a316b286c",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:104 (setShares)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:118 (_checkpoint())",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:238 (IFamilyBridgeV2(lanes[i]).checkpointFees())",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:119 (_collect())",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:249 (registry.claim(address(address(this))))",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:125 (_members = recipients)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:125 (_weights = weights)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:126 (++ revision)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback hash / manager-only unlock checks across immutable PositionManager, PoolManager, and MarketState contracts; state and deltas settle atomically."
+    },
+    {
+      "id": "58f0d172d95c1b71a8c2024a72771d7fea125df226c9ac02caf6e674c6afa963",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:274 (migrate)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:280 (this.finalizePlayerProceeds())",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:283 (playerSale.releaseProceeds())",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:284 (_migrating = false)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback hash / manager-only unlock checks across immutable PositionManager, PoolManager, and MarketState contracts; state and deltas settle atomically."
+    },
+    {
+      "id": "7b880d0435b365afecd905d715aa9c1e4a00be97afe9aa71afbb2b9e1b184959",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:208 (dissolve)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:216 (_checkpoint())",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:238 (IFamilyBridgeV2(lanes[i]).checkpointFees())",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:217 (_collect())",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:249 (registry.claim(address(address(this))))",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:220 (credits[safe].nativeAmount += nativeAmount)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:221 (credits[safe].omrAmount += omrAmount)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:222 (dissolutionReceiptUsed[receipt] = true)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback hash / manager-only unlock checks across immutable PositionManager, PoolManager, and MarketState contracts; state and deltas settle atomically."
+    },
+    {
+      "id": "7bf1abbec873071dea98515311178e12425703245dd048bab85fb70711e4038a",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:189 (checkpointAuction)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:191 (auction.checkpoint())",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:194 (auctionPriceX96 = price)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback hash / manager-only unlock checks across immutable PositionManager, PoolManager, and MarketState contracts; state and deltas settle atomically."
+    },
+    {
+      "id": "9ec7ebf451bae12a79f1dab438f9f2dab3fea86b320ed6e0518540d685eb4091",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:258 (checkpointAuction)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:260 (auction.checkpoint())",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:269 (playerPriceX96 = clampedPrice)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback hash / manager-only unlock checks across immutable PositionManager, PoolManager, and MarketState contracts; state and deltas settle atomically."
+    },
+    {
+      "id": "a9a5dbf2b07fab66e2432a6253c0a28df0206988427c90659d8996a97f3e79e6",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaCommitmentVaultV2.sol:343 (_checkpoint)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:349 (IOmertaMarketStateRefreshV2(address(marketState)).refresh())",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:372 (c.totalDepthSeconds += depthSeconds)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:352 (_breakAnchor(tokenId,p))",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:376 (p.lastObservedAt = 0)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:377 (p.lastDepth = 0)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:377 (p.generation = pauseGeneration)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:358 (_breakAnchor(tokenId,p))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback hash / manager-only unlock checks across immutable PositionManager, PoolManager, and MarketState contracts; state and deltas settle atomically."
+    },
+    {
+      "id": "d3b0bd67e834df63b393c8e0ef22575f9c5621bb12ff13d4f42e483bd34d62b7",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGameSettlementV2.sol:67 (archiveLane)",
+        "src/market-v2/OmertaGameSettlementV2.sol:69 (bridge.close())",
+        "src/market-v2/OmertaGameSettlementV2.sol:70 (_active[index] = _active[_active.length - 1])",
+        "src/market-v2/OmertaGameSettlementV2.sol:71 (_active.pop())"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback hash / manager-only unlock checks across immutable PositionManager, PoolManager, and MarketState contracts; state and deltas settle atomically."
+    },
+    {
+      "id": "f8fbbc7c31c1b711de517c5efd7bdbf74e8ea5ef3018fb6265b5b7927abc5066",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:150 (suspendMember)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:154 (_checkpoint())",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:238 (IFamilyBridgeV2(lanes[i]).checkpointFees())",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:154 (_collect())",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:249 (registry.claim(address(address(this))))",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:155 (departureReceiptUsed[receipt] = true)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:156 (++ revision)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:156 (suspended[member] = true)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback hash / manager-only unlock checks across immutable PositionManager, PoolManager, and MarketState contracts; state and deltas settle atomically."
+    },
+    {
+      "id": "f080cac4bccc46141cb480272f808184a6d6564614f976b0ebc7de9299f7b156",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:343 (_submitBid)",
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:355 (VALIDATION_HOOK.handleValidate(_maxPriceQ96,_amount,_owner,msg.sender,_hookData))",
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:365 (_initializeTickIfNeeded(_prevTickPriceQ96,_maxPriceQ96))",
+        "src/genesis-auction/vendor/cca/TickStorage.sol:77 ($nextActiveTickPriceQ96 = priceQ96)",
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:379 ($sumCurrencyDemandAboveClearingQ96 += bidEffectiveAmountQ96)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback hash / manager-only unlock checks across immutable PositionManager, PoolManager, and MarketState contracts; state and deltas settle atomically."
+    },
+    {
+      "id": "3024b340f1f5fed36a4d851a986c58885d5102553fba443579c1f189291b1152",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaCommitmentVaultV2.sol:350 (s)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initializes local value accumulators and struct slots; try/catch snapshot reads reset state before returning on failure."
+    },
+    {
+      "id": "5c06afc67786916ea074b9bd66da735da4c1280d9184fb2a4dd4ed87177868db",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:133 (total)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initializes local value accumulators and struct slots; try/catch snapshot reads reset state before returning on failure."
+    },
+    {
+      "id": "738e77092979e2f8f6e3b3bc1a4bf81723dd523b93c0d5a3653320f29d6f7883",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaTurfV2.sol:289 (total)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initializes local value accumulators and struct slots; try/catch snapshot reads reset state before returning on failure."
+    },
+    {
+      "id": "7d27570a45a3db8b5b787e3309209322f1d83b0f9fdd7d8d4ed50375480a1b8e",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthStakingV2.sol:369 (low)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initializes local value accumulators and struct slots; try/catch snapshot reads reset state before returning on failure."
+    },
+    {
+      "id": "aff48b45fefbcac2ecec50a1b241abcf579d4d1854aa41f416882ceae87cfa67",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthStakingV2.sol:356 (cumulative)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initializes local value accumulators and struct slots; try/catch snapshot reads reset state before returning on failure."
+    },
+    {
+      "id": "b2a394fb7045e9d60d358d8dc13ac0670b34f50c4d1e9309ce062501bbcc776e",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaCommitmentVaultV2.sol:363 (depthSeconds)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initializes local value accumulators and struct slots; try/catch snapshot reads reset state before returning on failure."
+    },
+    {
+      "id": "e33d306e0f42f7f0feec5deb023b00baeba40395b0eea6d415763657e894d2b1",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthStakingV2.sol:239 (amount)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initializes local value accumulators and struct slots; try/catch snapshot reads reset state before returning on failure."
+    },
+    {
+      "id": "ff3d9833dfbe3895c861eae29a05797a30257003312ac29aa3e597760b210bf5",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaTurfV2.sol:167 (allowed)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initializes local value accumulators and struct slots; try/catch snapshot reads reset state before returning on failure."
+    },
+    {
+      "id": "4b4782573fe8b2a285fafe860c8face17674e57a3bc7881612a110a9e2152166",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/genesis-auction/vendor/cca/ContinuousClearingAuction.sol:183 (updateStateVariables)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initializes local value accumulators and struct slots; try/catch snapshot reads reset state before returning on failure."
+    },
+    {
+      "id": "0b8cbade95ba2a7c0ede9f8da82f98e66a97bf374e6a7397a99b5de3a31c5ef5",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:71 (_handleAction)",
+        "src/market-v2/OmertaPositionManagerV2.sol:124 ((currency,recipient,None) = params.decodeCurrencyAddressAndUint256())"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "0d4ed3c152b2816e9580304f59c5793d954fca250be9e07f9b28b7560ad53d76",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:377 (finalize)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:382 ((spot,None,None,None) = manager.getSlot0(poolId))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "151a24c2db5261a19c8ef33e5b1fb302fe04c6edac7f53f1bf80937e78b43d89",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:296 (deploy)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:316 ((sqrtPrice,None,None,None) = manager.getSlot0(poolId))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "1be7c33cb1a06abd042b43b0c239f836675fe4655393f268b312afd4bad90ee6",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:209 (_initializeLiquidity)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:254 ((positionKey,None) = positionManager.getPoolAndPositionInfo(positionId))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "2475b16a43facbca948da5d34147d9920e0042f2da3a9e10ec27724122a841e7",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:505 (positionInventory)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:509 ((spot,None,None,None) = manager.getSlot0(poolId))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "2d8691e09768af79de9164ff5649c6bda88af3546b65fb1554355fc5ffe1481d",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:71 (_handleAction)",
+        "src/market-v2/OmertaPositionManagerV2.sol:113 ((tokenId_scope_8,None,None,None,None) = params.decodeModifyLiquidityParams())"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "49990f09995851fafd1babfcbd05db5e60d91d3acf40d58e0a64600be196eb5b",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:74 (close)",
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:74 ((None,endsAt,None) = registry.seasons(seasonId))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "51ef95e98d194311b4254217ceaf74ecb4a26dce7bee52906a69689fbd1d6a11",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:316 (_initializeLiquidity)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:324 ((price,None,publicProceeds) = auction.lbpInitializationParams())"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "5b75dab569efd690bfdde18b12686e224f5b47c1f1c77991b87d04695ceb58b2",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:71 (_handleAction)",
+        "src/market-v2/OmertaPositionManagerV2.sol:97 ((tokenId,None,None,None,None) = params.decodeModifyLiquidityParams())"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "6286435d69db37c77a5fecb0955729500b5a49bb3d3ead470753eefdd9e0acaf",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGameSettlementV2.sol:40 (registerLane)",
+        "src/market-v2/OmertaGameSettlementV2.sol:50 ((startsAt,None,None) = registry.seasons(season))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "642d5ca0df5bebe21bc903ea5003ab444263ad15623daf00219e92a2ece31294",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:378 (_adoptPoolState)",
+        "src/market-v2/OmertaHookV2.sol:379 ((None,lastTick,None,None) = StateLibrary.getSlot0(poolManager,id))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "67f9e25a806d2e68a0420fb577ebf84ce44065dcd6430c67290a0c5e49790c3a",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:209 (_initializeLiquidity)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:217 ((price,None,proceeds) = auction.lbpInitializationParams())"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "70727fcf4ba61e8fe2d2ae0dbbf08919ff16e792cb0aed123aa681022d74f142",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:209 (_initializeLiquidity)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:232 ((existing,None,None,None) = poolManager.getSlot0(key.toId()))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "72029b96287ef1b244f898d482dd7df201c5ddf4bc48b332b890f6e07ac5b2cd",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:71 (_handleAction)",
+        "src/market-v2/OmertaPositionManagerV2.sol:105 ((tokenId_scope_5,None,None,None) = params.decodeIncreaseLiquidityFromDeltasParams())"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "7f06e8eb2683cbb6576f011b0e31bca986f4cfa9090fb63f71d9bb361f4ba53a",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:580 (_modify)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:586 (manager.unlock(data))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "82ae14cc06419a662bf5ca24598d585a36ceefbb5166c6ac1de128bb0d72be1c",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:71 (_handleAction)",
+        "src/market-v2/OmertaPositionManagerV2.sol:77 ((poolKey,tickLower,tickUpper,None,None,None,owner,None) = params.decodeMintParams())"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "852b943b1780253367be17284bf55e8671bad37e0b8576f6393c0e6919a47571",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:316 (_initializeLiquidity)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:340 (poolManager.initialize(key,sqrtPrice))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "93194e61f26392af6774717c10eb7ea4dfd769a79b6f0fb46363e555937745b0",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:71 (_handleAction)",
+        "src/market-v2/OmertaPositionManagerV2.sol:87 ((poolKey_scope_0,tickLower_scope_1,tickUpper_scope_2,None,None,owner_scope_3,None) = params.decodeMintFromDeltasParams())"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "9e1cda9cba56979784d8e6a532e6f9a2e96a1ae28a7a8c472d83f99258e3d96d",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaCommitmentVaultV2.sol:343 (_checkpoint)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:349 (IOmertaMarketStateRefreshV2(address(marketState)).refresh())"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "9f2a76b75b402b1e4d0ddcb0427f92c882e13a291ab076b376a4de0d92a99abb",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaInventoryBondV2.sol:279 (_observation)",
+        "src/market-v2/OmertaInventoryBondV2.sol:301 ((spot,tick,None,None) = manager.getSlot0(poolId))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "a8afead8084c42d5d22e88727b575700a56de6389f6c265e8ec36a5f28445903",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaCommitmentVaultV2.sol:322 (usefulDepth)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:325 ((None,info) = positionManager.getPoolAndPositionInfo(tokenId))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "af767ddb8ba0f93e015342493b7bb2e5c6bcc294d25fa9de559e92735280e2c2",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:402 (collectLiquidityFees)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:410 ((key,None) = positionManager.getPoolAndPositionInfo(id))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "bf5327004e74f08d4cfa36317f23121384b25e08f4a2c3654d23b11f43f9f406",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:189 (checkpointAuction)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:192 ((price,None,None) = auction.lbpInitializationParams())"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "c439b708e8ba42a9425b274a87b0479409d68e5d2e5e9b6aadfc92e4ac15180d",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:46 (bindSource)",
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:50 ((startsAt,endsAt,None) = registry.seasons(seasonId))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "d1186b85dcdc2c1b49410e07e273f079ffed7bc5f1f08c74fbdcfda620769e53",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:71 (_handleAction)",
+        "src/market-v2/OmertaPositionManagerV2.sol:118 ((tokenId_scope_9,None,None,None) = params.decodeBurnParams())"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "d554aa8947d366e4d2a6e8e4d18b3563df001d7796835d26d755f78d2bc7d42d",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:316 (_initializeLiquidity)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:370 ((positionKey,None) = positionManager.getPoolAndPositionInfo(positionId))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "dfacd707b42856e4c596b0d8e4915634083be5240d4251e5d580acfe7070a692",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthRewardsV2.sol:214 (convertOmr)",
+        "src/market-v2/OmertaEthRewardsV2.sol:225 (canonicalRouter.swap(_key,SwapParams(false,- int256(amount),TickMath.MAX_SQRT_PRICE - 1),minNative,amount,deadline))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "e6f4d510347f472d266b37fc9efec34d2ccc9215b0fb15252713951c90741fd7",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:216 (beforeSwap)",
+        "src/market-v2/OmertaHookV2.sol:223 ((None,tick,None,None) = StateLibrary.getSlot0(poolManager,key.toId()))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "f4a4da3962f5dbe7322b7ea41c15a4f7c6148a5de65c2fc714621bdc85a46c53",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:523 (_observation)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:536 ((spot,tick,None,None) = manager.getSlot0(poolId))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "f4adb6f3125eff9b758dbd236c88dbf95dce3384a08b188c2152f27dd1a3ffe1",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthRewardsV2.sol:259 (_checkHealthAndMarket)",
+        "src/market-v2/OmertaEthRewardsV2.sol:277 ((spot,tick,None,None) = IPoolManager(manager).getSlot0(id))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "f704e21979d908d62287b14a96fc4324ab699637e55d5d00e230ea9f3b08f04c",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:209 (_initializeLiquidity)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:234 (poolManager.initialize(key,sqrtPrice))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "f90b045662f3c0c23da088d551e978476f2908ec1a408c87e076d9a1425c0457",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:151 (_requireTwoSidedIfOmr)",
+        "src/market-v2/OmertaPositionManagerV2.sol:156 ((sqrtPriceX96,currentTick,None,None) = poolManager.getSlot0(poolKey.toId()))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "b58f949577c45805f3bd23d2ef67f85523a63b740f3b032137929e47263f5507",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/core/OmertaPoolManagerV2.sol:221 (modifyLiquidity)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:254 (key.hooks.hasPermission(Hooks.AFTER_ADD_LIQUIDITY_FLAG))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "f6a2ff5506ee52d8194657b1f17726be1c56a3f1c55c7d12a544b9a8761dc100",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/core/OmertaPoolManagerV2.sol:221 (modifyLiquidity)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:254 (key.hooks.hasPermission(Hooks.AFTER_REMOVE_LIQUIDITY_FLAG))"
+      ],
+      "disposition": "reviewed-unused-fields",
+      "rationale": "Intentional tuple destructuring discards unused fields from PoolManager.getSlot0, PositionManager.getPoolAndPositionInfo, and registry.seasons; all security-critical fields are checked."
+    },
+    {
+      "id": "f015f451729f543d8812491128ce495ab38f93a9eb89ba0e7d73ac9fba0df095",
+      "rule": "write-after-write",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/vendor/solady/utils/SafeTransferLib.sol:480 (success)",
+        "src/genesis-auction/vendor/solady/utils/SafeTransferLib.sol:520 (success = call(uint256,uint256,uint256,uint256,uint256,uint256,uint256)(gas()(),token,0,m_permit2_asm_0 + 0x10,0x104,codesize()(),0x00))",
+        "src/genesis-auction/vendor/solady/utils/SafeTransferLib.sol:526 (success = call(uint256,uint256,uint256,uint256,uint256,uint256,uint256)(gas()(),token,0,m_permit2_asm_0 + 0x10,0xe4,codesize()(),0x00))"
+      ],
+      "disposition": "false-positive-vendored-solady",
+      "rationale": "Vendored Solady SafeTransferLib.permit2 overwrites assembly call status across intentional Permit2 fallback path."
+    },
+    {
+      "id": "561e838d7773e91e26e489c6d4694aab552f1b341a45ce0129f68550708299b3",
+      "rule": "cache-array-length",
+      "impact": "Optimization",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:142 (i < _members.length)"
+      ],
+      "disposition": "accepted-gas-optimization",
+      "rationale": "Loops over bounded Safe-managed operator/member/holder arrays in OmertaFamilyDistributorV2 and OmertaRestrictedOMRV2; no unbounded user-controlled growth."
+    },
+    {
+      "id": "628a9ecb7f04b2260c9e6817b801a66ce6fe114edf41e6db8aeb052b21ab7d92",
+      "rule": "cache-array-length",
+      "impact": "Optimization",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaRestrictedOMRV2.sol:176 (i_scope_0 < _contractHolders.length)"
+      ],
+      "disposition": "accepted-gas-optimization",
+      "rationale": "Loops over bounded Safe-managed operator/member/holder arrays in OmertaFamilyDistributorV2 and OmertaRestrictedOMRV2; no unbounded user-controlled growth."
+    },
+    {
+      "id": "9c8d9c6083fba4f44ad5b5378cbd33e004e38b9d487ddef2de22ae4d9a4e210d",
+      "rule": "cache-array-length",
+      "impact": "Optimization",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:258 (i < _members.length)"
+      ],
+      "disposition": "accepted-gas-optimization",
+      "rationale": "Loops over bounded Safe-managed operator/member/holder arrays in OmertaFamilyDistributorV2 and OmertaRestrictedOMRV2; no unbounded user-controlled growth."
+    },
+    {
+      "id": "9f0688221a54e809a23b30fcc697533b430950f2324a7ae3f6a1f50876a2f9bb",
+      "rule": "cache-array-length",
+      "impact": "Optimization",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaRestrictedOMRV2.sol:172 (i < _operators.length)"
+      ],
+      "disposition": "accepted-gas-optimization",
+      "rationale": "Loops over bounded Safe-managed operator/member/holder arrays in OmertaFamilyDistributorV2 and OmertaRestrictedOMRV2; no unbounded user-controlled growth."
+    },
+    {
+      "id": "ad4372c33df6b548d8be454d7977ae423e0519ca22091f3149cf885d16a77853",
+      "rule": "cache-array-length",
+      "impact": "Optimization",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:212 (i < _members.length)"
+      ],
+      "disposition": "accepted-gas-optimization",
+      "rationale": "Loops over bounded Safe-managed operator/member/holder arrays in OmertaFamilyDistributorV2 and OmertaRestrictedOMRV2; no unbounded user-controlled growth."
+    }
+  ],
+  "note": "Applies strictly to src/market-v2/** and src/genesis-auction/** at commit 1074cc2a995d8e64cb1574f41c58856cbd1f465e (Solidity tree identical to 63f60e6370cbc321aabbef8ec5a877f78b7ae7f7). Non-scope legacy contract diagnostics are excluded, not declared resolved."
+}

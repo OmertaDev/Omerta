@@ -700,7 +700,7 @@ export async function migrateSchemaUnderLock(
       // Only treat undefined_table (42P01) / undefined_column (42703) as a fresh/pre-stamp database.
       if (code !== '42P01' && code !== '42703') throw err;
     }
-    if (existing && existing.app_version === expectedVer && existing.schema_sha === expectedSha) {
+    if (existing && existing.schema_sha === expectedSha && !newerVersion(existing.app_version, expectedVer)) {
       const deferNow = Boolean(deferConcurrentSqlMigrations && concurrentSqlMigrations);
       const sqlMigrations = deferNow
         ? { applied: [], skipped: 0 }
@@ -708,12 +708,15 @@ export async function migrateSchemaUnderLock(
       const guardOk = await verifyLegacySocialReceiptGuard(boot).then(() => true, () => false);
       const rls = guardOk ? await verifyDatabaseRls(boot, { compatibility }).catch(() => null) : null;
       if (guardOk && rls?.verified) {
+        const stamp = existing.app_version === expectedVer
+          ? { appVer: expectedVer, sha: expectedSha, rolledBack: false }
+          : await stampSchema(boot);
         return {
           migration: { total: 0, failed: 0, skipped: true },
           sqlMigrations,
           deferredSqlMigrations: deferNow,
           socialReceiptMigration: { applied: false, complete: true, batches: 0, scanned: 0, canonical: 0, inserted: 0 },
-          stamp: { appVer: expectedVer, sha: expectedSha, rolledBack: false },
+          stamp,
           rls,
         };
       }

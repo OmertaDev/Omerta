@@ -7556,6 +7556,7 @@
   // for real players; this solves the wall's COST (finding a screen) without guessing at its SHAPE.
   // Jumping to a hidden screen opens full mode (setTab already handles the sticky unlock).
   function openJump() {
+    $('#chapter-unlock-modal')?.remove();
     const jm = $('#jumpmodal'); if (!jm) return;
     jm.classList.remove('hidden');
     // Capture the opener before moving focus; the observer otherwise sees the search field itself.
@@ -8447,13 +8448,13 @@
             </div>
             <div id="claim-email-status" class="d" role="status" aria-live="polite" style="margin-top:4px">${esc(claimState.status)}</div>
           </div>` : ''}
-          <details style="margin-top:6px"><summary class="d" style="cursor:pointer;color:var(--dim)">developers only: paste a raw provider token</summary>
+          ${oneClick || rules?.auth?.privy ? `<details style="margin-top:6px"><summary class="d" style="cursor:pointer;color:var(--dim)">developers only: paste a raw provider token</summary>
             <div style="margin-top:6px">
               <select id="claim-provider"><option value="x">X</option><option value="privy">Privy</option></select>
               <input id="claim-token" placeholder="provider token" size="16">
               <button class="act" id="claim-go">claim it</button>
             </div>
-          </details>
+          </details>` : ''}
           <div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)">
             <button class="act" id="claim-recovery-btn" type="button">🔑 generate recovery code</button>
             <span class="d" style="margin-left:6px">Save a backup key to restore this guest street on any browser or device.</span>
@@ -8516,7 +8517,8 @@
             catch { toast(`Recovery code issued: ${r.body.recoveryCode}`); }
           } else toast(r.body?.message || r.body?.error || 'could not issue recovery code', true);
         };
-        claim.querySelector('#claim-go').onclick = async () => {
+        const cg = claim.querySelector('#claim-go');
+        if (cg) cg.onclick = async () => {
           const r = await api('POST', '/v1/auth/upgrade',
             { provider: claim.querySelector('#claim-provider').value, token: claim.querySelector('#claim-token').value.trim() });
           if (r.code < 400) {
