@@ -1,8 +1,10 @@
 import type { DomainValue } from './types.ts';
+import { EXPANDED_HOT_GEAR } from './hotloot-catalog-gear.ts';
+import { EXPANDED_HOT_BURNERS } from './hotloot-catalog-burners.ts';
 
-// 224 distinct real-life noir, luxury, street & underworld Hot Loot items across all 5 tiers and L1-L100+.
-// Preserves all original 76 item IDs so existing player inventories and Codex logs remain 100% compatible.
-export const HOT_LOOT_CATALOG: readonly DomainValue[] = Object.freeze([
+// 1,000+ distinct real-life noir, luxury, street & underworld Hot Loot items across all 5 tiers and L1-L100+.
+// Preserves all original item IDs so existing player inventories and Codex logs remain 100% compatible.
+const CORE_HOT_LOOT_CATALOG: readonly DomainValue[] = Object.freeze([
   // ═══════════════════════════════════════════════════════════════════════════════════════════════
   // COMMON (52 items — L1 to L16 | 6h Hot Gear + Burners)
   // ═══════════════════════════════════════════════════════════════════════════════════════════════
@@ -246,4 +248,10 @@ export const HOT_LOOT_CATALOG: readonly DomainValue[] = Object.freeze([
   Object.freeze({ id: 'hl_patek_grandmaster', name: 'Patek Philippe Grandmaster Chime', tier: 'immortal', kind: 'gear', category: 'watch', minLvl: 90, fx: { cunning: 28, loudSuccessBonus: 0.13, heatMult: 0.62, repMult: 1.22 }, desc: 'PERMANENT Immortal Relic (L90+): +28 Cunning, +13% Go Loud, -38% heat & +22% respect.' }),
   Object.freeze({ id: 'hl_bugatti_atlantic', name: 'Bugatti Type 57SC Atlantic #57591', tier: 'immortal', kind: 'gear', category: 'vehicle', minLvl: 95, fx: { speed: 29, loudSuccessBonus: 0.14, jailMult: 0.60, crateMult: 1.28 }, desc: 'PERMANENT Immortal Relic (L95+): +29 Speed, +14% Go Loud, -40% jail & +28% crate odds.' }),
   Object.freeze({ id: 'hl_hope_diamond', name: 'Hope Diamond Vault Receipt', tier: 'immortal', kind: 'gear', category: 'heirloom', minLvl: 100, fx: { cunning: 30, muscle: 12, speed: 12, loudSuccessBonus: 0.14, heatMult: 0.60, repMult: 1.25 }, desc: 'PERMANENT Immortal Relic (L100+): +30 Cunning, +12 Muscle/Speed, +14% Loud, -40% heat & +25% respect.' }),
+]);
+
+export const HOT_LOOT_CATALOG: readonly DomainValue[] = Object.freeze([
+  ...CORE_HOT_LOOT_CATALOG,
+  ...EXPANDED_HOT_GEAR,
+  ...EXPANDED_HOT_BURNERS,
 ]);

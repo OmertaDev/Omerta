@@ -362,13 +362,18 @@ try {
   assert.equal(giftImm.code, 400);
   assert.equal(giftImm.body.error, 'immortal_bound', 'Immortal Relics cannot be gifted');
 
-  // ── 9. EXPANDED 220+ REAL-LIFE CATALOG, UPGRADES (+0->+5) & MARKETPLACE ──
+  // ── 9. EXPANDED 1,000+ REAL-LIFE CATALOG, UPGRADES (+0->+5) & MARKETPLACE ──
   {
     const { HOT_LOOT_CATALOG, hotLootUpgradeCostOf, scaleHotLootFx } = await import('../src/rules.ts');
-    assert.ok(HOT_LOOT_CATALOG.length >= 220, `expected 220+ real-life Hot Loot items (got ${HOT_LOOT_CATALOG.length})`);
+    assert.ok(HOT_LOOT_CATALOG.length >= 1000, `expected 1000+ real-life Hot Loot items (got ${HOT_LOOT_CATALOG.length})`);
     const uniqueIds = new Set(HOT_LOOT_CATALOG.map((x) => x.id));
+    const uniqueNames = new Set(HOT_LOOT_CATALOG.map((x) => x.name));
     assert.equal(uniqueIds.size, HOT_LOOT_CATALOG.length, 'all Hot Loot catalog IDs must be unique');
-    for (const reqId of ['hl_rolex_daydate', 'hl_ferrari_250gto', 'hl_patek_grandmaster', 'hl_cohiba_behike', 'hl_colt_1911', 'hl_hope_diamond']) {
+    assert.equal(uniqueNames.size, HOT_LOOT_CATALOG.length, 'all Hot Loot catalog names must be unique');
+    for (const reqId of [
+      'hl_rolex_daydate', 'hl_ferrari_250gto', 'hl_patek_grandmaster', 'hl_cohiba_behike', 'hl_colt_1911', 'hl_hope_diamond',
+      'hl_mclaren_f1', 'hl_patek_1518', 'hl_colt_python', 'hl_romanee_conti', 'hl_enigma_m4', 'hl_gibson_lp59',
+    ]) {
       assert.ok(uniqueIds.has(reqId), `real-life item ${reqId} must be in HOT_LOOT_CATALOG`);
     }
     const scaled = scaleHotLootFx({ cunning: 15, loudSuccessBonus: 0.08 }, 5);

@@ -4311,12 +4311,16 @@ export function hotDropDistrictOf(nowMs = Date.now()) {
 }
 
 export const CODEX_MILESTONES: readonly DomainValue[] = Object.freeze([
-  Object.freeze({ count: 10,  title: 'Street Spotter',    rewardLabel: "Fixer's Tip Sheet + Permanent Tip-Off Head Start (pity resets to 1/8)", tier: 'uncommon', kind: 'burner', bonusItemId: 'hl_tipsheet', pityFloor: 1 }),
-  Object.freeze({ count: 25,  title: 'Contraband Fence',  rewardLabel: 'Guaranteed Rare Hot Gear + Syndicate War Chest Pass',                  tier: 'rare',     kind: 'gear',   bonusItemId: 'hl_warchest', pityFloor: 1 }),
-  Object.freeze({ count: 50,  title: 'Vault Archivist',   rewardLabel: 'Guaranteed Epic Hot Gear + Syndicate Banquet Toast',                   tier: 'epic',     kind: 'gear',   bonusItemId: 'hl_syndicaterally', pityFloor: 1 }),
-  Object.freeze({ count: 76,  title: 'The Collector',     rewardLabel: 'Guaranteed Permanent Immortal Relic + Master Collector Status',        tier: 'immortal', kind: 'gear',   bonusItemId: null, pityFloor: 1 }),
-  Object.freeze({ count: 150, title: 'Curator of Vice',   rewardLabel: 'Guaranteed Permanent Immortal Relic + Rémy Martin Louis XIII',         tier: 'immortal', kind: 'gear',   bonusItemId: 'hl_louis_xiii', pityFloor: 1 }),
-  Object.freeze({ count: 200, title: 'Syndicate Museum',  rewardLabel: 'Guaranteed Permanent Immortal Relic + Krug Clos du Mesnil Magnum',     tier: 'immortal', kind: 'gear',   bonusItemId: 'hl_krug_magnum', pityFloor: 1 }),
+  Object.freeze({ count: 10,   title: 'Street Spotter',     rewardLabel: "Fixer's Tip Sheet + Permanent Tip-Off Head Start (pity resets to 1/8)", tier: 'uncommon', kind: 'burner', bonusItemId: 'hl_tipsheet', pityFloor: 1 }),
+  Object.freeze({ count: 25,   title: 'Contraband Fence',   rewardLabel: 'Guaranteed Rare Hot Gear + Syndicate War Chest Pass',                  tier: 'rare',     kind: 'gear',   bonusItemId: 'hl_warchest', pityFloor: 1 }),
+  Object.freeze({ count: 50,   title: 'Vault Archivist',    rewardLabel: 'Guaranteed Epic Hot Gear + Syndicate Banquet Toast',                   tier: 'epic',     kind: 'gear',   bonusItemId: 'hl_syndicaterally', pityFloor: 1 }),
+  Object.freeze({ count: 76,   title: 'The Collector',      rewardLabel: 'Guaranteed Permanent Immortal Relic + Master Collector Status',        tier: 'immortal', kind: 'gear',   bonusItemId: null, pityFloor: 1 }),
+  Object.freeze({ count: 150,  title: 'Curator of Vice',    rewardLabel: 'Guaranteed Permanent Immortal Relic + Rémy Martin Louis XIII',         tier: 'immortal', kind: 'gear',   bonusItemId: 'hl_louis_xiii', pityFloor: 1 }),
+  Object.freeze({ count: 200,  title: 'Syndicate Museum',   rewardLabel: 'Guaranteed Permanent Immortal Relic + Krug Clos du Mesnil Magnum',     tier: 'immortal', kind: 'gear',   bonusItemId: 'hl_krug_magnum', pityFloor: 1 }),
+  Object.freeze({ count: 350,  title: 'Black Market Baron', rewardLabel: 'Guaranteed Permanent Immortal Relic + Domaine de la Romanée-Conti',    tier: 'immortal', kind: 'gear',   bonusItemId: 'hl_romanee_conti', pityFloor: 1 }),
+  Object.freeze({ count: 500,  title: 'Grand Antiquarian',  rewardLabel: 'Guaranteed Permanent Immortal Relic + Richard Hennessy Carafe',        tier: 'immortal', kind: 'gear',   bonusItemId: 'hl_richard_hennessy', pityFloor: 1 }),
+  Object.freeze({ count: 750,  title: 'Vault Sovereign',    rewardLabel: 'Guaranteed Permanent Immortal Relic + Cohiba Behike BHK 54 Box',       tier: 'immortal', kind: 'gear',   bonusItemId: 'hl_cohiba_behike54', pityFloor: 1 }),
+  Object.freeze({ count: 1000, title: 'The Thousandth Don', rewardLabel: 'Guaranteed Permanent Immortal Relic + Black Bowmore 1964',             tier: 'immortal', kind: 'gear',   bonusItemId: 'hl_black_bowmore', pityFloor: 1 }),
 ]);
 
 export const HOT_LOOT_UPGRADE = Object.freeze({
