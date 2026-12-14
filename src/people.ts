@@ -251,7 +251,30 @@ const formatPaperIncident = (row: DomainValue, nowMs: number) => {
 
 export async function paperBoard(client: PoolClientLike, ch: CharacterRecord) {
   const now = Date.now();
-  const marked = ch.paper_at ? new Date(ch.paper_at).getTime() : now - 24 * 3600 * 1000;
+  let marked: number;
+  if (ch.paper_at) {
+    marked = new Date(ch.paper_at).getTime();
+  } else {
+    const createdMs = ch.created_at ? new Date(ch.created_at).getTime() : now;
+    const lookback = new Date(now - 24 * 3600 * 1000);
+    // For brand-new characters, anchor the paper to created_at so they never see "WHILE YOU WERE GONE (1d 0h)"
+    // seconds after arriving, while still surfacing any pre-existing or backdated events from the last 24h.
+    const oldestNotif = (await client.query(
+      `SELECT MIN(created_at) t FROM notifications
+        WHERE character_id IN (SELECT id FROM characters WHERE account_id=$1) AND created_at > $2`,
+      [ch.account_id, lookback],
+    )).rows[0]?.t;
+    const oldestTx = (await client.query(
+      `SELECT MIN(at) t FROM transactions
+        WHERE character_id=$1 AND at > $2 AND currency='cash'`,
+      [ch.id, lookback],
+    )).rows[0]?.t;
+    const earliestEvent = Math.min(
+      oldestNotif ? new Date(oldestNotif).getTime() : createdMs,
+      oldestTx ? new Date(oldestTx).getTime() : createdMs,
+    );
+    marked = earliestEvent < createdMs - 60_000 ? Math.max(earliestEvent - 1000, now - 24 * 3600 * 1000) : createdMs;
+  }
   const since = new Date(Math.max(marked, now - PAPER_MAX_MS));
   const headlines = (await client.query(
     `SELECT type, COUNT(*) n, MAX(created_at) latest FROM notifications

@@ -1784,8 +1784,8 @@ body.modal-open { overflow: hidden; }
 #screen-main #game-menu[open] > summary { border-color: var(--gold); }
 #screen-main #game-menu-content {
   position: absolute; z-index: 60; right: 0; top: calc(100% + 12px);
-  width: 290px; max-width: calc(100vw - 24px); max-height: 75dvh; overflow: auto;
-  padding: 14px; border: 1px solid var(--line2); background: #191719; box-shadow: 0 16px 50px #000b;
+  width: 296px; max-width: calc(100vw - 24px); max-height: min(82dvh, calc(100dvh - 96px)); overflow: auto;
+  padding: 14px 14px 20px; border: 1px solid var(--line2); background: #191719; box-shadow: 0 16px 50px #000b;
 }
 #screen-main #game-menu-content > .act,
 #screen-main #game-menu-content > .langpick { display: flex; align-items: center; width: 100%; margin: 3px 0; text-align: left; text-decoration: none; }
