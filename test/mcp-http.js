@@ -45,8 +45,10 @@ try {
 
   // 2. Autonomous agent flow over hosted /mcp + server-side crime challenge rate-limit slot isolation
   const listed = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.equal(listed.body.result.tools.length, 10);
-  assert(listed.body.result.tools.some((t) => t.name === 'omerta_syndicate'));
+  assert.equal(listed.body.result.tools.length, 14);
+  for (const name of ['omerta_builder', 'omerta_ops', 'omerta_retainers', 'omerta_defense', 'omerta_automation']) {
+    assert(listed.body.result.tools.some((t) => t.name === name), `tools/list exposes ${name}`);
+  }
 
   const started = await rpc({
     jsonrpc: '2.0',

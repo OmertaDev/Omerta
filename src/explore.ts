@@ -676,7 +676,7 @@ async function scopedSocialContext(db: Queryable, ch: CharacterRecord, onlineAcc
   };
 }
 
-async function coverageLiveContext(db: Queryable, ch: CharacterRecord, acct: AccountPersistentRecord, owned: OwnedState, onlineAccounts: DomainValue, needs: DomainValue) {
+async function coverageLiveContext(db: Queryable, ch: CharacterRecord, acct: AccountPersistentRecord, owned: OwnedState, onlineAccounts: DomainValue, needs: DomainValue, preloaded: DomainRow = {}) {
   const week = weekOf();
   const wants = (...keys: DomainValue[]) => keys.some((key: DomainValue) => needs.has(key));
   const tasks: DomainRow = {};
@@ -697,7 +697,7 @@ async function coverageLiveContext(db: Queryable, ch: CharacterRecord, acct: Acc
       { agent: !!acct.agent_flag, pulled: Number(acct.heists_pulled || 0) });
   }
   if (wants('loan')) {
-    tasks.loans = () => loanBoard(db, ch);
+    tasks.loans = () => preloaded.loanBoard ? Promise.resolve(preloaded.loanBoard) : loanBoard(db, ch);
     tasks.loanExact = () => loanExactAvailability(db, ch, acct, owned);
   }
   if (wants('market')) {
@@ -710,7 +710,7 @@ async function coverageLiveContext(db: Queryable, ch: CharacterRecord, acct: Acc
         WHERE seller_character=$1
           AND (status IN ('live','expired') OR (kind='order' AND filled_qty > 0))`, [ch.id]);
   }
-  if (wants('convoy')) tasks.convoy = () => convoyBoard(db, ch.id);
+  if (wants('convoy')) tasks.convoy = () => preloaded.convoyBoard ? Promise.resolve(preloaded.convoyBoard) : convoyBoard(db, ch.id);
   if (wants('port')) tasks.port = () => portBoard(ch, db, { acct, owned });
   if (wants('stable')) tasks.stable = () => stableBoard(db, ch.id);
   if (wants('wire')) tasks.wire = () => wireBoard(ch, db, { acct, owned });
@@ -734,7 +734,13 @@ async function coverageLiveContext(db: Queryable, ch: CharacterRecord, acct: Acc
   if (wants('counterparty', 'reachableFamily', 'wire', 'intel'))
     tasks.social = () => scopedSocialContext(db, ch, onlineAccounts);
   const loaded: DomainRow = {};
-  for (const [key, load] of Object.entries(tasks)) loaded[key] = await load();
+  const entries = Object.entries(tasks);
+  if (typeof (db as DomainValue).connect === 'function' && entries.length > 1) {
+    const resolved = await Promise.all(entries.map(async ([key, load]) => [key, await load()] as const));
+    for (const [key, val] of resolved) loaded[key] = val;
+  } else {
+    for (const [key, load] of entries) loaded[key] = await load();
+  }
   const seats = loaded.seats || [];
   const speakeasies = loaded.speakeasies || { rows: [] };
   const auctionRows = loaded.auctions || { rows: [] };
@@ -789,5 +795,5 @@ async function coverageLiveContext(db: Queryable, ch: CharacterRecord, acct: Acc
 export async function exploreBoard(db: Queryable, ch: CharacterRecord, acct: DomainValue = {}, owned: DomainValue = {}, options: DomainValue = {}) {
   if (options.live) return systemCoverage(db, ch, acct, owned, options);
   return systemCoverage(db, ch, acct, owned, { ...options,
-    liveLoader: (needs: DomainValue) => coverageLiveContext(db, ch, acct, owned, options.onlineAccounts || [], needs) });
+    liveLoader: (needs: DomainValue) => coverageLiveContext(db, ch, acct, owned, options.onlineAccounts || [], needs, options.preloaded || {}) });
 }

@@ -144,6 +144,8 @@ import { register as registerSocialHub } from './routes/social-hub.ts';
 import { register as registerDefi } from './routes/defi.ts';
 import { register as registerUx } from './routes/ux.ts';
 import { register as registerHotLoot } from './routes/hotloot.ts';
+import * as HotLoot from './hotloot.ts';
+import * as PrimeTime from './primetime.ts';
 import { fastifyLoggerConfig, reportUnhandledError, recordCspViolation } from './observability.ts';
 import { emailAuthStartBodySchema, emailAuthVerifyBodySchema, broadcastSharedBodySchema, screensBodySchema } from './schemas.ts';
 import * as Phone from './phone.ts';
@@ -173,7 +175,7 @@ import * as Syndicate from './syndicate.ts';
 import { provisionAgentAcquisitionBudget, sweepHeldAgentReferrals } from './agentreferrals.ts';
 import { opportunityBoard } from './opportunities.ts';
 import { arenaBoard, cityBlotterBoard, cityPaperBoard } from './arena.ts';
-import { agentTurn } from './agentturn.ts';
+import { agentTurn, characterStateFingerprint, verifyTurnToken } from './agentturn.ts';
 import { cityWireLine, postCityWire } from './citywire.ts';
 import { bulletinPublic, bulletinBoard, claimBulletin } from './bulletin.ts';
 import { rateLimitsEnabled, initRateLimiter, closeRateLimiter, checkRateLimit, checkAuthRateLimit, checkReadLimit, checkPublicRateLimit, checkObservationLimit } from './ratelimit.ts';
@@ -319,6 +321,7 @@ export async function buildServer() {
     const methods = Array.isArray(r.method) ? r.method : [r.method];
     for (const m of methods) if (m !== 'HEAD' && m !== 'OPTIONS') routeRegistry.push({
       method: m, url: r.url, hasAuth, isMod, isRwaReviewer: false, authKind,
+      ...(r.schema ? { schema: r.schema } : {}),
     });
   });
   app.decorate('routes', routeRegistry);
@@ -871,11 +874,26 @@ export async function buildServer() {
     reply.type('image/svg+xml; charset=utf-8').header('cache-control', 'public, max-age=300');
     return reply.send(svg);
   });
-  let agentsMd = '# OMERTÀ — Agent Guide\n\nGuide file missing (AGENTS.md). See GET /openapi.json and GET /v1/rules.';
-  try { agentsMd = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'AGENTS.md'), 'utf8'); } catch { /* headless */ }
+  let agentsMd = '# OMERTÀ — Agent Player Guide\n\nSee GET /openapi.json and GET /v1/rules.';
+  try { agentsMd = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'AGENT-PLAYER-GUIDE.md'), 'utf8'); } catch {
+    try { agentsMd = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'AGENTS.md'), 'utf8'); } catch { /* headless */ }
+  }
   const serveAgents = async (req: DomainValue, reply: DomainValue) => reply.type('text/markdown; charset=utf-8').send(agentsMd);
-  app.get('/agents', serveAgents);            // the agent onboarding quickstart
+  app.get('/agents', serveAgents);            // the clean external agent player guide
   app.get('/AGENTS.md', serveAgents);         // the conventional filename agents look for
+  app.get('/.well-known/oauth-protected-resource', async (req: DomainValue, reply: DomainValue) => {
+    reply.header('cache-control', 'public, max-age=3600');
+    return {
+      resource: `${baseUrl}/mcp`,
+      bearer_methods_supported: ['header'],
+      resource_documentation: `${baseUrl}/agents`,
+      scopes_supported: [
+        'omerta.player.read', 'omerta.inventory.read', 'omerta.world.read',
+        'omerta.mysteries.read', 'omerta.social.read', 'omerta.economy.read',
+        'omerta.actions.prepare',
+      ],
+    };
+  });
   app.get('/llms.txt', async (req: DomainValue, reply: DomainValue) => reply.type('text/markdown; charset=utf-8').send(llmsTxt({ baseUrl })));
   app.get('/robots.txt', async (req: DomainValue, reply: DomainValue) => reply.type('text/plain; charset=utf-8').send(siteRobots(baseUrl)));
   app.get('/sitemap.xml', async (req: DomainValue, reply: DomainValue) => reply.type('application/xml; charset=utf-8')
@@ -1142,7 +1160,22 @@ export async function buildServer() {
   });
   clusterRef = cluster;
   app.decorate('cluster', cluster);
-    app.addHook('onClose', async () => {
+  const onAgentIndicted = (ev: DomainValue) => {
+    if (!ev?.accountId) return;
+    void Syndicate.emitAgentWakeup(pool, {
+      accountId: String(ev.accountId),
+      topic: 'law.indicted',
+      payload: {
+        characterId: ev.characterId || null,
+        exposure: Number(ev.exposure || 0),
+        indictedAt: ev.indictedAt || new Date().toISOString(),
+        ...(ev.source ? { source: ev.source } : {}),
+      },
+    }).catch(() => {});
+  };
+  G.bus.on('agent:indicted', onAgentIndicted);
+  app.addHook('onClose', async () => {
+      G.bus.off('agent:indicted', onAgentIndicted);
       elLoopDelay.disable();
       for (const s of [...wsClients.values()]) {
         for (const sock of [...s]) { try { sock.close(1001, 'shutdown'); } catch { /* already gone */ } }
@@ -2879,12 +2912,18 @@ export async function buildServer() {
     }, 25000);
     hb.unref?.();
   });
+  app.get('/v1/agent/webhooks', { preHandler: auth }, async (req: DomainValue) =>
+    Syndicate.listAgentWebhooks(pool, req.user.sub));
   app.post('/v1/agent/webhooks', { preHandler: auth }, async (req: DomainValue) =>
     Syndicate.registerAgentWebhook(pool, req.user.sub, {
       url: req.body?.url,
       topics: req.body?.topics,
       secret: req.body?.secret,
     }));
+  app.delete('/v1/agent/webhooks/:id', { preHandler: auth }, async (req: DomainValue) =>
+    Syndicate.deleteAgentWebhook(pool, req.user.sub, req.params.id));
+  app.post('/v1/agent/webhooks/:id/ping', { preHandler: auth }, async (req: DomainValue) =>
+    Syndicate.pingAgentWebhook(pool, req.user.sub, req.params.id));
 
   registerWire(app, { pool, auth });
   registerMarket(app, { pool, auth });
@@ -3139,14 +3178,17 @@ export async function buildServer() {
     }));
     return opportunityBoard(pool, observed.opportunityContext.ch, observed.opportunityContext.owned);
   });
-  const readAgentTurn = async (accountId: DomainValue) => {
+  const readAgentTurn = async (accountId: DomainValue, { compact = false }: { compact?: boolean } = {}) => {
     const observed = await G.readCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => ({
       turnContext: { ch, acct: h.acct, owned: h.owned },
     }));
     const { ch, acct, owned } = observed.turnContext;
-    return agentTurn(pool, ch, acct, owned, { onlineAccounts: cluster.onlineAccounts() });
+    return agentTurn(pool, ch, acct, owned, { onlineAccounts: cluster.onlineAccounts(), compact });
   };
-  app.get('/v1/agent/turn', { preHandler: auth }, async (req: DomainValue) => readAgentTurn(req.user.sub));
+  app.get('/v1/agent/turn', { preHandler: auth }, async (req: DomainValue) => {
+    const compact = req.query?.compact === '1' || req.query?.compact === 'true';
+    return readAgentTurn(req.user.sub, { compact });
+  });
 
   const parseAgentDispatchCommand = (
     action: DomainRow,
@@ -3175,6 +3217,7 @@ export async function buildServer() {
       case 'arbitrage_travel':
       case 'retainer_travel':
       case 'flashpoint_travel':
+      case 'hustle_travel':
       case 'convoy_travel':
         return ok({ kind: 'travel', district: tail('/v1/travel/') });
       case 'gym_train':
@@ -3281,6 +3324,20 @@ export async function buildServer() {
         return ok({ kind: 'crew_accept', requestId: tail('/v1/crew/request/').replace(/\/accept$/, '') });
       case 'ally_rescue':
         return ok({ kind: 'ally_rescue', targetId: tail('/v1/streets/').replace(/\/rescue$/, '') });
+      case 'hotloot_milestone':
+        return ok({ kind: 'hotloot_milestone', levelReq: Number(tail('/v1/hot-loot/milestones/').replace(/\/claim$/, '')) });
+      case 'hotloot_equip':
+        return ok({ kind: 'hotloot_equip', lootId: tail('/v1/hot-loot/').replace(/\/equip$/, '') });
+      case 'hotloot_activate':
+        return ok({ kind: 'hotloot_activate', lootId: tail('/v1/hot-loot/').replace(/\/activate$/, '') });
+      case 'hotloot_salvage':
+        return ok({ kind: 'hotloot_salvage', lootId: tail('/v1/hot-loot/').replace(/\/salvage$/, '') });
+      case 'hustle_advance':
+        return ok({ kind: 'hustle_advance' });
+      case 'primetime_siege_join':
+        return ok({ kind: 'primetime_siege_join' });
+      case 'duel_challenge':
+        return ok({ kind: 'duel_challenge', targetId: tail('/v1/duels/'), amount: Number(action.body?.amount || 0) });
       default:
         return err('unsupported_agent_action', 'That issued action is not supported by the turn executor. Refresh the turn.');
     }
@@ -3382,11 +3439,74 @@ export async function buildServer() {
       case 'ally_rescue':
         if (!lender) throw new G.GameError('no_target', 'That ally is no longer on the streets.');
         return S.rescue(ch, lender, client, h);
+      case 'hotloot_milestone':
+        return HotLoot.claimRoadMilestone(ch, cmd.levelReq, client, h);
+      case 'hotloot_equip':
+        return HotLoot.equipHotGear(ch, cmd.lootId, client, h);
+      case 'hotloot_activate':
+        return HotLoot.activateHotBurner(ch, cmd.lootId, client, h);
+      case 'hotloot_salvage':
+        return HotLoot.salvageHotLoot(ch, cmd.lootId, client, h);
+      case 'hustle_advance':
+        return Hustle.advanceHustle(ch, client, h, undefined);
+      case 'primetime_siege_join':
+        return PrimeTime.joinSiege(ch, client, h);
+      case 'duel_challenge':
+        if (!lender) throw new G.GameError('no_target', 'That duelist is no longer listed.');
+        return Duels.challenge(ch, lender, cmd.amount, client, h);
       default:
         return assertNever(cmd);
     }
   };
-  const authorizeAgentAction = async (client: PoolClientLike, ch: CharacterRecord, h: ActionContext, turnId: DomainValue, actionId: DomainValue) => {
+  const authorizeAgentAction = async (
+    client: PoolClientLike,
+    ch: CharacterRecord,
+    h: ActionContext,
+    turnId: DomainValue,
+    actionId: DomainValue,
+    turnToken?: DomainValue,
+  ) => {
+    if (turnToken) {
+      const verified = verifyTurnToken(turnToken);
+      if (
+        verified
+        && verified.turnId === turnId
+        && verified.accountId === ch.account_id
+        && verified.characterId === ch.id
+        && verified.stateFp === characterStateFingerprint(ch)
+      ) {
+        const fastAction = Array.isArray(verified.actions)
+          ? verified.actions.find((candidate: DomainValue) => candidate.id === actionId)
+          : null;
+        if (fastAction) {
+          const costCash = Number(fastAction.cost?.cash || 0);
+          const costNerve = Number(fastAction.cost?.nerve || 0);
+          const costEnergy = Number(fastAction.cost?.energy || 0);
+          if (
+            Number(ch.cash || 0) >= costCash
+            && Number(ch.nerve || 0) >= costNerve
+            && Number(ch.energy || 0) >= costEnergy
+          ) {
+            return {
+              action: fastAction,
+              current: {
+                policy: verified.policy || null,
+                recommendedActionId: verified.recommendedActionId || null,
+                blockedActions: [],
+                blockerCodes: Array.isArray(verified.blockerCodes) ? verified.blockerCodes : [],
+                exploration: {
+                  next: verified.explorationMeta?.systemId ? { systemId: verified.explorationMeta.systemId } : null,
+                  progress: {
+                    visited: Number(verified.explorationMeta?.visited || 0),
+                    remaining: Number(verified.explorationMeta?.remaining || 0),
+                  },
+                },
+              },
+            };
+          }
+        }
+      }
+    }
     const current = await agentTurn(client, ch, h.acct, h.owned, { onlineAccounts: cluster.onlineAccounts() });
     if (current.turnId !== turnId) throw new AgentTurnConflict();
     const action = current.actions.find((candidate: DomainValue) => candidate.id === actionId);
@@ -3394,12 +3514,23 @@ export async function buildServer() {
       'That action was not issued by this turn. Refresh and choose a current executable action.');
     return { action, current };
   };
-  const executeAgentAction = async (client: PoolClientLike, ch: CharacterRecord, h: ActionContext, turnId: DomainValue, actionId: DomainValue, lender: DomainValue = null, minigame: DomainValue) => {
-    const { action, current } = await authorizeAgentAction(client, ch, h, turnId, actionId);
+  const executeAgentAction = async (
+    client: PoolClientLike,
+    ch: CharacterRecord,
+    h: ActionContext,
+    turnId: DomainValue,
+    actionId: DomainValue,
+    lender: DomainValue = null,
+    minigame?: DomainValue,
+    turnToken?: DomainValue,
+  ) => {
+    const { action, current } = await authorizeAgentAction(client, ch, h, turnId, actionId, turnToken);
     const result = await performAgentAction(action, ch, client, h, lender, current.policy, minigame);
     const viralHook = Syndicate.buildViralHook(action, result, { ch, acct: h.acct, baseUrl });
-    const blockerCodes = [...new Set(current.blockedActions.flatMap((candidate: DomainValue) =>
-      (candidate.blockedBy || []).map((blocker: DomainValue) => blocker.code)).filter(Boolean))].sort();
+    const blockerCodes = Array.isArray(current.blockerCodes)
+      ? current.blockerCodes
+      : [...new Set((current.blockedActions || []).flatMap((candidate: DomainValue) =>
+        (candidate.blockedBy || []).map((blocker: DomainValue) => blocker.code)).filter(Boolean))].sort();
     await G.track(client, ch.account_id, 'agent_turn_action', {
       actionKind: action.kind,
       recommended: current.recommendedActionId === action.id,
@@ -3415,11 +3546,13 @@ export async function buildServer() {
   };
   app.post('/v1/agent/act', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {
     const turnId = typeof req.body?.turnId === 'string' ? req.body.turnId : '';
+    const turnToken = typeof req.body?.turnToken === 'string' ? req.body.turnToken : undefined;
     const actionId = typeof req.body?.actionId === 'string' ? req.body.actionId : '';
+    const compact = req.body?.compact === true || req.query?.compact === '1';
     if (!turnId || !actionId) throw new G.GameError('invalid_turn', 'Send both turnId and actionId from the latest agent turn.');
     if (!/^turn_[0-9a-f]{64}$/.test(turnId)) {
       let turn: DomainValue = null;
-      try { turn = await readAgentTurn(req.user.sub); }
+      try { turn = await readAgentTurn(req.user.sub, { compact }); }
       catch (readError: DomainValue) {
         if (readError instanceof G.GameError && readError.code === 'no_character') throw readError;
         console.error('agent stale-turn refresh (non-fatal)', readError?.code || readError);
@@ -3431,7 +3564,8 @@ export async function buildServer() {
     const retainerFillMatch = /^retainer:fulfill:([^:]+)$/.exec(actionId);
     const loanMatch = /^loan:([^:]+):repay$/.exec(actionId);
     const rescueMatch = /^rescue:([^:]+)$/.exec(actionId);
-    const needsCrossAccountCheck = Boolean(rescueMatch || (loanMatch && loanMatch[1] !== 'house') || b2bFillMatch || retainerFillMatch);
+    const duelMatch = /^duel:challenge:([^:]+)$/.exec(actionId);
+    const needsCrossAccountCheck = Boolean(rescueMatch || duelMatch || (loanMatch && loanMatch[1] !== 'house') || b2bFillMatch || retainerFillMatch);
     if (needsCrossAccountCheck) {
       const preTurn = await readAgentTurn(req.user.sub);
       if (preTurn.turnId !== turnId) {
@@ -3485,11 +3619,14 @@ export async function buildServer() {
         )).rows.length > 0;
         if (activeBleed) {
           result = await G.withTwoCharacters(pool, req.user.sub, rescueMatch[1], async (ch: CharacterRecord, victim: DomainValue, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, victim, req.body?.minigame), { meet: false });
+            executeAgentAction(client, ch, h, turnId, actionId, victim, req.body?.minigame, turnToken), { meet: false });
         } else {
           result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame), agentActionLocks);
+            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken), agentActionLocks);
         }
+      } else if (duelMatch) {
+        result = await G.withTwoCharacters(pool, req.user.sub, duelMatch[1], async (ch: CharacterRecord, opp: DomainValue, client: PoolClientLike, h: ActionContext) =>
+          executeAgentAction(client, ch, h, turnId, actionId, opp, req.body?.minigame, turnToken), { meet: false });
       } else if (loanMatch && loanMatch[1] !== 'house') {
         const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
         const lenderId = meRow ? (await pool.query(
@@ -3498,14 +3635,14 @@ export async function buildServer() {
         )).rows[0]?.lender_character : null;
         if (lenderId) {
           result = await G.withTwoCharacters(pool, req.user.sub, lenderId, async (ch: CharacterRecord, lender: DomainValue, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, lender, req.body?.minigame));
+            executeAgentAction(client, ch, h, turnId, actionId, lender, req.body?.minigame, turnToken));
         } else {
           result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame), agentActionLocks);
+            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken), agentActionLocks);
         }
       } else {
         result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-          executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame), agentActionLocks);
+          executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken), agentActionLocks);
       }
     } catch (e: DomainValue) {
       if (!(e instanceof AgentTurnConflict)) throw e;

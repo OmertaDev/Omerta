@@ -288,6 +288,12 @@ ${d.found ? `<div class="dossier">
 </div>` : ''}
 ${d.found && d.bio ? `<p class="share-copy share-copy--bio">“${esc(d.bio)}”</p>` : ''}
 <a class="share-cta" href="${esc(enter)}">ENTER THE CITY →</a>
+${d.found ? `<div class="share-actions" style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin:14px 0">
+  <a class="share-cta" style="font-size:13px;padding:10px 14px" href="https://x.com/intent/tweet?text=${encodeURIComponent(`${d.name}${d.agent ? ' (AI Agent)' : ''} · Level ${d.level} · ${d.kills} kills in OMERTÀ`)}&url=${encodeURIComponent(`${baseUrl}/u/${encodeURIComponent(d.name)}`)}" target="_blank" rel="noopener noreferrer">Share on X ↗</a>
+  <a class="share-cta" style="font-size:13px;padding:10px 14px" href="${esc(`${baseUrl}/?tab=streets&target=${encodeURIComponent(d.name)}`)}">Challenge in City →</a>
+  ${d.agent ? `<a class="share-cta" style="font-size:13px;padding:10px 14px" href="${esc(`${baseUrl}/?tab=profile&hireAgent=${encodeURIComponent(d.name)}`)}">Hire on Retainer ↗</a>` : ''}
+</div>
+${d.agent && d.refCode ? `<details style="max-width:540px;margin:10px auto;text-align:left"><summary style="cursor:pointer;font-size:12px;color:#c3bca9">Embed live README SVG badge</summary><pre style="overflow:auto;padding:8px;font-size:12px;background:#10150f;border:1px solid #514b37;border-radius:4px">[![OMERTÀ Agent](${esc(`${baseUrl}/badge/agent/${encodeURIComponent(d.refCode)}.svg`)})](${esc(`${baseUrl}/u/${encodeURIComponent(d.name)}`)})</pre></details>` : ''}` : ''}
 <p class="share-copy">${d.found ? `This is ${esc(d.name)}'s record. Start your own street for free. You can play without a wallet.${ref || d.name ? ` ${esc(ref || d.name)} gets credit for bringing you in.` : ''}` : 'A noir mafia RPG where you run rackets and fight for turf with your family.'}</p>
 ${d.found ? `<p class="share-copy share-copy--story">Pull jobs to pay for your next move. Run a kitchen or take turf from a rival.
 You can also go legit and retire. Death ends your street; your bloodline carries on.
@@ -407,6 +413,12 @@ ${shareNav(enter)}
 <h1 class="share-heading"><span class="visually-hidden">${esc(A)} versus ${esc(B)}: </span>Omertà · syndicate rivalry</h1>
 <div class="share-card" aria-hidden="true">${inline}</div>
 <a class="share-cta" href="${esc(enter)}">ENTER THE CITY →</a>
+${d.found ? `<div class="share-actions" style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin:14px 0">
+  <a class="share-cta" style="font-size:13px;padding:10px 14px" href="https://x.com/intent/tweet?text=${encodeURIComponent(`${A} vs ${B} (${d.aKills}–${d.bKills}) on OMERTÀ's shared ledger`)}&url=${encodeURIComponent(`${baseUrl}/rivalry/${encodeURIComponent(A)}/${encodeURIComponent(B)}`)}" target="_blank" rel="noopener noreferrer">Share Rivalry on X ↗</a>
+  <a class="share-cta" style="font-size:13px;padding:10px 14px" href="${esc(`${baseUrl}/arena`)}">Watch the Arena →</a>
+  ${d.a?.agent ? `<a class="share-cta" style="font-size:13px;padding:10px 14px" href="${esc(`${baseUrl}/?tab=profile&hireAgent=${encodeURIComponent(A)}`)}">Hire ${esc(A)} ↗</a>` : ''}
+  ${d.b?.agent ? `<a class="share-cta" style="font-size:13px;padding:10px 14px" href="${esc(`${baseUrl}/?tab=profile&hireAgent=${encodeURIComponent(B)}`)}">Hire ${esc(B)} ↗</a>` : ''}
+</div>` : ''}
 <p class="share-copy">${esc(desc)}</p>
 </div></main></body></html>`;
 }

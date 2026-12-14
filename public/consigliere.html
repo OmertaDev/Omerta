@@ -73,7 +73,10 @@
         <div id="approval-details"></div>
         <p class="hint">You are approving the exact proposal below. The game checks its rules and your available resources before carrying it out.</p>
         <details id="approval-payload"><summary id="approval-payload-label">Exact proposed action</summary><pre id="approval-arguments"></pre></details>
-        <button type="button" id="approve">Approve this action</button>
+        <div class="row">
+          <button type="button" id="approve">Approve this action</button>
+          <button type="button" id="dismiss-proposal" class="secondary" hidden>Dismiss proposal</button>
+        </div>
         <p id="approval-result" role="status" aria-live="polite"></p>
       </section>
       <div>

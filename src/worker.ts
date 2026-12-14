@@ -7,7 +7,7 @@ import { makeDb } from './db.ts';
 import { testOnlyLeaks } from './preflight.ts';
 import { reportUnhandledError } from './observability.ts';
 import { pingDb, archiverHealth } from './dbhealth.ts';
-import { levelOf, dayOf, seasonIdxOf, seasonModOf, CONSTANTS, DUELS, COMMISSION, POPULATION, FAMILY_YIELD, M4, recapTitleOf } from './rules.ts';
+import { levelOf, dayOf, seasonIdxOf, seasonModOf, CONSTANTS, DUELS, COMMISSION, POPULATION, FAMILY_YIELD, M4, recapTitleOf, flashpointOf } from './rules.ts';
 import { ledger } from './game.ts';
 import { recordReckoning, applySeasonDecompression } from './season.ts';
 import { runLedgerInvariants, alertDrift } from './invariants.ts';
@@ -21,7 +21,7 @@ import { runCityLeg, runBankInvariants } from './bank.ts';
 import { runTreasuryInvariants } from './treasury.ts';
 import { openAuction, closeExpired, runDeskInvariants } from './desk.ts';
 import { sweepExpiredBounties, sweepExpiredBodyguardEscrow, sweepExpiredSabotage, sweepBleedOuts, settleWars, huntWanted, sweepContests } from './social.ts';
-import { sweepCapoDirectives, sweepDueConcessions } from './syndicate.ts';
+import { emitAgentWakeup, sweepCapoDirectives, sweepDueConcessions } from './syndicate.ts';
 import { snapshotWeeklyBulletin } from './bulletin.ts';
 import { sweepExpiredDeedOffers } from './deeds.ts';
 import { sweepExpiredHotLootListings } from './hotloot.ts';
@@ -383,6 +383,28 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     await safe('hot loot listing sweep', () => sweepExpiredHotLootListings(pool));
     await safe('family pvp war settle', () => settleWars(pool));
     await safe('capo directives', () => sweepCapoDirectives(pool));
+    await safe('flashpoint webhook broadcast', async () => {
+      const fp = flashpointOf();
+      const prev = (await pool.query("SELECT value FROM kv WHERE key='last_flashpoint_slot'")).rows[0]?.value;
+      if (String(prev || '') !== String(fp.slot)) {
+        await pool.query(
+          "INSERT INTO kv (key, value) VALUES ('last_flashpoint_slot', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",
+          [String(fp.slot)],
+        );
+        if (prev) {
+          await emitAgentWakeup(pool, {
+            topic: 'flashpoint.rotated',
+            payload: {
+              slot: fp.slot,
+              districtId: fp.districtId,
+              districtName: fp.districtName,
+              title: fp.title,
+              endsAt: fp.endsAt,
+            },
+          });
+        }
+      }
+    });
     const cs = await safe('concession sweep', () => sweepDueConcessions(pool));
     if (cs?.settled > 0) console.log(`🏛️  concessions: settled ${cs.settled} expired charter auction(s)`);
     await safe('weekly bulletin snapshot', () => snapshotWeeklyBulletin(pool));
