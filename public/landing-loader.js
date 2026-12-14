@@ -51,7 +51,11 @@ export function landingLoader() {
         settled = true; clearTimeout(timeout); node.onload = node.onerror = null;
         if (error) { node.remove(); reject(error); } else resolve();
       };
-      const timeout = setTimeout(() => finish(new Error('An interface asset did not respond.')), 10000);
+      const timeout = setTimeout(() => {
+        const err = new Error('An interface asset did not respond.');
+        err.timedOut = true;
+        finish(err);
+      }, 10000);
       if (stylesheet) { node.rel = 'stylesheet'; node.href = url; }
       else { node.async = false; node.src = url; }
       node.onload = () => finish();
@@ -63,7 +67,7 @@ export function landingLoader() {
       for (let attempt = 0; attempt <= retries; attempt++) {
         try { return await loadOnce(); }
         catch (err) {
-          if (attempt >= retries) { pendingAssets.delete(url); throw err; }
+          if (err?.timedOut || attempt >= retries) { pendingAssets.delete(url); throw err; }
           await new Promise(r => setTimeout(r, 350));
         }
       }

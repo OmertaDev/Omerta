@@ -7389,16 +7389,22 @@
       const host = $('#create-name-chips');
       if (!host) return;
       const pool = [...NOIR_NAMES].sort(() => Math.random() - 0.5).slice(0, 3);
-      host.innerHTML = pool.map((alias) => `<button type="button" class="create-name-chip" data-alias="${esc(alias)}">${esc(alias)}</button>`).join('');
-      host.querySelectorAll('[data-alias]').forEach((chip) => {
+      host.replaceChildren();
+      for (const alias of pool) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'create-name-chip';
+        chip.dataset.alias = alias;
+        chip.textContent = alias;
         chip.onclick = () => {
           const inp = $('#new-name');
           if (!inp) return;
-          inp.value = chip.dataset.alias;
+          inp.value = alias;
           $('#create-error').textContent = '';
           inp.focus();
         };
-      });
+        host.appendChild(chip);
+      }
     };
     renderNameChips();
     const rollBtn = $('#btn-roll-name');
