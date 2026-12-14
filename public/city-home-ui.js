@@ -96,8 +96,9 @@
           const typed = input.value.trim();
           const picked = select ? select.value : '';
           if (!typed && !picked) return;
-          opts.onAction?.({ method: 'POST', path: '/v1/city/home/invitations' },
-            typed ? { guestName: typed } : { guestCharacterId: picked });
+          const payload = typed ? { guestName: typed } : { guestCharacterId: picked };
+          if (board.home.key) payload.homeKey = board.home.key;
+          opts.onAction?.({ method: 'POST', path: '/v1/city/home/invitations' }, payload);
         }, { cls: 'prime', disabled: opts.pending }));
         intSec.append(inviteRow);
       }

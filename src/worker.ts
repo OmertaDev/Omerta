@@ -7,8 +7,9 @@ import { withWorkerJobLease } from './workerlease.ts';
 import { makeDb } from './db.ts';
 import { testOnlyLeaks } from './preflight.ts';
 import { reportUnhandledError } from './observability.ts';
+import { closeRateLimiter } from './ratelimit.ts';
 import { pingDb, archiverHealth } from './dbhealth.ts';
-import { levelOf, dayOf, seasonIdxOf, seasonModOf, CONSTANTS, DUELS, COMMISSION, POPULATION, FAMILY_YIELD, M4, recapTitleOf } from './rules.ts';
+import { levelOf, dayOf, seasonIdxOf, seasonModOf, CONSTANTS, DUELS, COMMISSION, POPULATION, FAMILY_YIELD, M4, recapTitleOf, flashpointOf } from './rules.ts';
 import { ledger } from './game.ts';
 import { recordReckoning, applySeasonDecompression } from './season.ts';
 import { runLedgerInvariants, alertDrift } from './invariants.ts';
@@ -22,7 +23,7 @@ import { runCityLeg, runBankInvariants } from './bank.ts';
 import { runTreasuryInvariants } from './treasury.ts';
 import { openAuction, closeExpired, runDeskInvariants } from './desk.ts';
 import { sweepExpiredBounties, sweepExpiredBodyguardEscrow, sweepExpiredSabotage, sweepBleedOuts, settleWars, huntWanted, sweepContests } from './social.ts';
-import { sweepCapoDirectives, sweepDueConcessions } from './syndicate.ts';
+import { emitAgentWakeup, sweepCapoDirectives, sweepDueConcessions } from './syndicate.ts';
 import { snapshotWeeklyBulletin } from './bulletin.ts';
 import { sweepExpiredDeedOffers } from './deeds.ts';
 import { sweepExpiredHotLootListings } from './hotloot.ts';
@@ -329,6 +330,41 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
   return { season: current, converted, reckoning };
 }
 
+export async function chunkedDelete(
+  pool: DbPool,
+  table: string,
+  whereSql: string,
+  params: DomainValue[] = [],
+  { batchSize = 5000, maxBatches = 20 }: { batchSize?: number; maxBatches?: number } = {},
+) {
+  if (!/^[a-z_][a-z0-9_]*$/.test(table)) throw new Error(`chunkedDelete: invalid table ${table}`);
+  const limitParam = `$${params.length + 1}`;
+  let total = 0;
+  for (let i = 0; i < maxBatches; i++) {
+    const res = await pool.query(
+      `DELETE FROM ${table} WHERE ctid IN (SELECT ctid FROM ${table} WHERE ${whereSql} LIMIT ${limitParam})`,
+      [...params, batchSize],
+    );
+    const n = Number(res.rowCount || 0);
+    total += n;
+    if (n < batchSize) break;
+  }
+  return total;
+}
+
+export async function runBounded<T>(tasks: Array<() => Promise<T>>, concurrency = 4): Promise<T[]> {
+  const limit = Math.max(1, Math.min(concurrency, tasks.length || 1));
+  const out = new Array<T>(tasks.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: limit }, async () => {
+    while (next < tasks.length) {
+      const idx = next++;
+      out[idx] = await tasks[idx]();
+    }
+  }));
+  return out;
+}
+
 if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   const _leaks = testOnlyLeaks();
   if (_leaks.length) {
@@ -339,9 +375,17 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   const pool = await makeDb();
   console.log('OMERTÀ worker up — hourly: buyback + season check; daily: §10.4 invariant sweep.');
   let lastInvariantDay = -1;
+  let shuttingDown = false;
+  const scheduledTimers: ReturnType<typeof setInterval>[] = [];
+  const trackInterval = (fn: () => void, ms: number) => {
+    const t = setInterval(fn, ms);
+    scheduledTimers.push(t);
+    return t;
+  };
   const activeJobs = new Map<string, number>();
   const lockSkipCounts = new Map<string, number>();
   const safe = async (label: DomainValue, fnRaw: DomainValue, opts?: DomainValue) => {
+    if (shuttingDown) return null;
     const jobKey = String(label);
     const timeoutMs = Number(opts?.timeoutMs ?? process.env.WORKER_JOB_TIMEOUT_MS ?? 180_000);
     const slowWarnMs = Number(opts?.slowWarnMs ?? process.env.WORKER_JOB_SLOW_MS ?? 10_000);
@@ -428,6 +472,32 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     await safe('hot loot listing sweep', () => sweepExpiredHotLootListings(pool));
     await safe('family pvp war settle', () => settleWars(pool));
     await safe('capo directives', () => sweepCapoDirectives(pool));
+    await safe('flashpoint webhook broadcast', async () => {
+      const fp = flashpointOf();
+      const prev = (await pool.query("SELECT after_key FROM worker_sweep_cursors WHERE sweep_key='last_flashpoint_slot'")).rows[0]?.after_key;
+      const curSlot = String(fp.slot);
+      if (String(prev || '') !== curSlot) {
+        await pool.query(
+          `INSERT INTO worker_sweep_cursors (sweep_key, after_key, upper_key, updated_at)
+             VALUES ('last_flashpoint_slot', $1, $1, now())
+           ON CONFLICT (sweep_key) DO UPDATE
+             SET after_key=EXCLUDED.after_key, upper_key=EXCLUDED.upper_key, updated_at=now()`,
+          [curSlot],
+        );
+        if (prev) {
+          await emitAgentWakeup(pool, {
+            topic: 'flashpoint.rotated',
+            payload: {
+              slot: fp.slot,
+              districtId: fp.districtId,
+              districtName: fp.districtName,
+              title: fp.title,
+              endsAt: fp.endsAt,
+            },
+          });
+        }
+      }
+    });
     const cs = await safe('concession sweep', () => sweepDueConcessions(pool));
     if (cs?.settled > 0) console.log(`🏛️  concessions: settled ${cs.settled} expired charter auction(s)`);
     await safe('weekly bulletin snapshot', () => snapshotWeeklyBulletin(pool));
@@ -437,26 +507,29 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     if (st?.granted > 0) console.log(`🛒 store: granted ${st.granted} stranded purchase(s) to linked wallets`);
     const ps = await safe('pass stipend sweep', () => sweepPassStipends(pool));
     if (ps?.paid > 0) console.log(`🎟  pass: paid ${ps.paid} $OMR of owed Ledger stipend`);
-    await safe('vendetta prune', () => pool.query('DELETE FROM vendettas WHERE expires_at <= now()'));
-    await safe('troll box retention', () => pool.query('DELETE FROM chat_messages WHERE at < $1',
-      [new Date(Date.now() - 7 * 86400000)])); // 7-day chat retention — talk is ephemeral, not a ledger
-    await safe('cellphone retention', () => pool.query('DELETE FROM dm_messages WHERE at < $1',
-      [new Date(Date.now() - 30 * 86400000)])); // 30-day DM retention — a phone, not an archive
-    await safe('results retention', () => pool.query('DELETE FROM event_results WHERE resolved_at < $1',
-      [new Date(Date.now() - 7 * 86400000)])); // 7-day results retention — a board of last night's outcomes, not a ledger
-    await safe('duel log retention', () => pool.query('DELETE FROM duels WHERE at < $1',
-      [new Date(Date.now() - 60 * 86400000)])); // the pair K-decay reads only TODAY — old rows are noise
-    await safe('gala guest retention', () => pool.query('DELETE FROM gala_guests WHERE at < $1',
-      [new Date(Date.now() - 7 * 86400000)])); // (red-team LOW) a gala is a 4h window — old guest lists are noise
-    await safe('telemetry retention', () => sweepTelemetry(pool));
-    await safe('site analytics retention', () => pool.query("DELETE FROM telemetry WHERE event='website_count' AND at < $1",
-      [new Date(Date.now() - 89 * 86400000).toISOString().slice(0, 10)]));
-    await safe('oauth state sweep', () => pool.query('DELETE FROM oauth_states WHERE created_at < $1',
-      [new Date(Date.now() - 30 * 60000)])); // single-use PKCE states die in 30 min regardless
-    await safe('notifications retention', () => pool.query(
-      "DELETE FROM notifications WHERE (delivered AND created_at < now() - interval '30 days') OR created_at < now() - interval '60 days'"));
-    await safe('email auth code retention', () => pool.query(
-      "DELETE FROM email_auth_codes WHERE expires_at < now() - interval '1 day'"));
+    // Wave 35 (#43 & #48): Chunked retention deletes (LIMIT 5000 ctid batches) + rolling rng_audit/activity_log retention,
+    // executed with bounded concurrency (4) so retention never head-of-line blocks settlements or hits statement_timeout.
+    const nowMs = Date.now();
+    await runBounded([
+      () => safe('vendetta prune', () => chunkedDelete(pool, 'vendettas', 'expires_at <= now()')),
+      () => safe('troll box retention', () => chunkedDelete(pool, 'chat_messages', 'at < $1', [new Date(nowMs - 7 * 86400000)])),
+      () => safe('cellphone retention', () => chunkedDelete(pool, 'dm_messages', 'at < $1', [new Date(nowMs - 30 * 86400000)])),
+      () => safe('results retention', () => chunkedDelete(pool, 'event_results', 'resolved_at < $1', [new Date(nowMs - 7 * 86400000)])),
+      () => safe('duel log retention', () => chunkedDelete(pool, 'duels', 'at < $1', [new Date(nowMs - 60 * 86400000)])),
+      () => safe('gala guest retention', () => chunkedDelete(pool, 'gala_guests', 'at < $1', [new Date(nowMs - 7 * 86400000)])),
+      () => safe('telemetry retention', () => sweepTelemetry(pool)),
+      () => safe('site analytics retention', () => chunkedDelete(pool, 'telemetry', "event='website_count' AND at < $1",
+        [new Date(nowMs - 89 * 86400000).toISOString().slice(0, 10)])),
+      () => safe('oauth state sweep', () => chunkedDelete(pool, 'oauth_states', 'created_at < $1', [new Date(nowMs - 30 * 60000)])),
+      () => safe('notifications retention', () => chunkedDelete(
+        pool, 'notifications', "(delivered AND created_at < now() - interval '30 days') OR created_at < now() - interval '60 days'")),
+      () => safe('email auth code retention', () => chunkedDelete(
+        pool, 'email_auth_codes', "expires_at < now() - interval '1 day'")),
+      () => safe('rng audit retention', () => chunkedDelete(
+        pool, 'rng_audit', 'at < $1', [new Date(nowMs - 90 * 86400000)])),
+      () => safe('activity log retention', () => chunkedDelete(
+        pool, 'activity_log', 'day < $1', [dayOf() - 120])),
+    ], 4);
     const gr = await safe('grand-referral reconcile', () => sweepGrandReferrals(pool));
     if (gr?.paid > 0) console.log(`🌳 referral: reconciled ${gr.paid} tier-2 fee(s)`);
     await safe('social claims sweep', () => sweepSocialClaims(pool)); // drop spent Spread-the-Word rows (housekeeping)
@@ -616,8 +689,8 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     }
     const today = dayOf();
     if (today !== lastInvariantDay) {
-      await safe('idempotency prune (completed)', () => pool.query("DELETE FROM idempotency WHERE status <> 0 AND created_at < now() - interval '24 hours'"));
-      await safe('idempotency prune (orphan reservations)', () => pool.query("DELETE FROM idempotency WHERE status = 0 AND created_at < now() - interval '7 days'"));
+      await safe('idempotency prune (completed)', () => chunkedDelete(pool, 'idempotency', "status <> 0 AND created_at < now() - interval '24 hours'"));
+      await safe('idempotency prune (orphan reservations)', () => chunkedDelete(pool, 'idempotency', "status = 0 AND created_at < now() - interval '7 days'"));
       const inv = await safe('§10.4 invariants', () => runLedgerInvariants(pool));
       if (inv) console.log(inv.ok ? '✅ §10.4 ledger invariants hold' : '🚨 §10.4 DRIFT — see alert above');
       const vinv = await safe('vig invariants', () => runVigInvariants(pool));
@@ -671,7 +744,34 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     watchdog.unref?.();
     try { await tick(); } finally { clearInterval(watchdog); ticking = false; }
   };
-  setInterval(guardedTick, 3600 * 1000);
+  trackInterval(guardedTick, 3600 * 1000);
+
+  // Wave 35 (#48): Independent 60s heartbeat timer so /health never reports stale while an hourly sweep runs.
+  const pulseHeartbeat = async () => {
+    if (shuttingDown) return;
+    try { await pool.query('UPDATE worker_heartbeat SET beat_at = now() WHERE id = 1'); } catch { /* non-fatal; /health reports db status */ }
+  };
+  trackInterval(() => { void pulseHeartbeat(); }, 60_000).unref?.();
+  void pulseHeartbeat();
+
+  // Wave 35 (#48): Graceful SIGTERM/SIGINT drain so deploys never hard-kill an in-flight worker job.
+  const gracefulDrain = async (sig: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[worker] ${sig} received — stopping timers and draining ${activeJobs.size} active job(s)`);
+    for (const t of scheduledTimers) clearInterval(t);
+    const drainDeadline = Date.now() + Math.max(1000, Number(process.env.DRAIN_MS || 25_000));
+    while (activeJobs.size > 0 && Date.now() < drainDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    if (activeJobs.size > 0) {
+      console.warn(`[worker] drain timeout with ${activeJobs.size} active job(s): [${[...activeJobs.keys()].join(', ')}]`);
+    }
+    await Promise.allSettled([pool.end(), closeRateLimiter()]);
+    process.exit(0);
+  };
+  process.once('SIGTERM', () => { void gracefulDrain('SIGTERM'); });
+  process.once('SIGINT', () => { void gracefulDrain('SIGINT'); });
 
   let houseAgentTicking = false;
   const guardedHouseAgentsTick = async () => {
@@ -683,7 +783,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
         console.log(`🤖 house agents: ${Object.entries(ha.actions).map(([k, v]: DomainValue) => `${v} ${k}`).join(', ')}`);
     } finally { houseAgentTicking = false; }
   };
-  setInterval(guardedHouseAgentsTick, 90000);
+  trackInterval(guardedHouseAgentsTick, 90000);
 
   let houseRingTicking = false;
   const guardedHouseRingTick = async () => {
@@ -695,7 +795,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       console.error('worker: house ring tick failed', err?.message || err);
     } finally { houseRingTicking = false; }
   };
-  setInterval(guardedHouseRingTick, 15000);
+  trackInterval(guardedHouseRingTick, 15000);
 
   let marqueeTicking = false;
   const guardedMarqueeTick = async () => {
@@ -710,7 +810,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
         console.log(`🏟️ marquee promoter: promoted=${mp.promoted || 'none'}, entrants=${mp.entrantsFilled || 0}, settled=${settledCount}`);
     } finally { marqueeTicking = false; }
   };
-  setInterval(guardedMarqueeTick, 60000);
+  trackInterval(guardedMarqueeTick, 60000);
   startEthRewardsWorker(pool);
   startMarketV2KeeperWorker(pool);
 
@@ -724,7 +824,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       if (pu && pu > 0) console.log(`🔔 push: ${pu} alert(s) delivered`);
     } finally { pushTicking = false; }
   };
-  setInterval(guardedPushTick, 2 * 60 * 1000);
+  trackInterval(guardedPushTick, 2 * 60 * 1000);
 
   let economyTicking = false;
   const guardedEconomyTick = async () => {
@@ -737,7 +837,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       console.error('worker: economy monitor failed', error);
     } finally { economyTicking = false; }
   };
-  setInterval(guardedEconomyTick, 5 * 60 * 1000);
+  trackInterval(guardedEconomyTick, 5 * 60 * 1000);
   void guardedEconomyTick();
 
   // ── THE SEASON CLOCK ────────────────────────────────────────────────────────────────────────
@@ -755,7 +855,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       seasonTicking = false;
     }
   };
-  setInterval(guardedSeasonTick, seasonPeriodMs);
+  trackInterval(guardedSeasonTick, seasonPeriodMs);
 
   void guardedSeasonTick();
 
@@ -784,7 +884,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
         }
       } finally { liquidityTicking = false; }
     };
-    setInterval(guardedLiquidityTick, 30000);
+    trackInterval(guardedLiquidityTick, 30000);
     void guardedLiquidityTick();
   }
 
@@ -894,7 +994,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
         syncing = true;
         try { await syncTick(); } finally { syncing = false; }
       };
-      setInterval(guardedSync, Number(process.env.CHAIN_POLL_MS || 30000));
+      trackInterval(guardedSync, Number(process.env.CHAIN_POLL_MS || 30000));
       console.log(`⛓  chain sync polling every ${Number(process.env.CHAIN_POLL_MS || 30000) / 1000}s, ${DEFAULT_CONFIRMATIONS} confirmations behind head`);
       await guardedSync();
     }

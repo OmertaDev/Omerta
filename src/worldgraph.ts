@@ -1,12 +1,21 @@
 import type { ActionContext, CharacterRecord, DomainValue, OwnedState, PoolClientLike, Queryable } from './types.ts';
 // Compact data-driven World Graph: conserved crafting recipes + mystery journals (Belladonna & Property Inquiry).
 import crypto from 'node:crypto';
-import { GameError } from './game.ts';
+import { GameError, assertStreetActor } from './game.ts';
 import { levelOf, jailed, hospitalized, nerveCapOf, ladderFx, dayOf } from './rules.ts';
 import { inventoryBoard, grantMaterial, consumeMaterial, mintItem } from './items.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
 import { addHotLootPity } from './hotloot.ts';
+
+const safeStr = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+
+function parseOptionalHomeKey(raw: unknown): string | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string') throw new GameError('no_deed', 'Invalid deed home key.');
+  const trimmed = raw.trim().toLowerCase();
+  return trimmed || null;
+}
 
 export const ITEM_TEMPLATES: DomainValue = Object.freeze({
   'material:salvaged_steel': { title: 'Salvaged Steel', description: 'Recovered chassis steel from stripped iron.' },
@@ -302,6 +311,7 @@ export const MYSTERY_GRAPHS: DomainValue = Object.freeze({
 });
 
 const TIMED_CASE_WINDOW_MS = 6 * 3600 * 1000;
+const MAX_TIMED_SLOT = Math.floor(8_640_000_000_000_000 / TIMED_CASE_WINDOW_MS) - 1;
 const TIMED_CASE_ROTATION = Object.freeze([
   {
     district: 'docks',
@@ -378,12 +388,12 @@ function timedWorldGraphForSlot(slot: number) {
 }
 
 export function activeTimedWorldGraphs(now = Date.now()) {
-  const slot = Math.floor(now / TIMED_CASE_WINDOW_MS);
+  const slot = Math.max(0, Math.min(MAX_TIMED_SLOT, Math.floor(now / TIMED_CASE_WINDOW_MS)));
   return [timedWorldGraphForSlot(slot)];
 }
 
 export function resolveMysteryGraph(graphId: DomainValue, now = Date.now(), { allowHistoricalTimed = false }: { allowHistoricalTimed?: boolean } = {}) {
-  const key = String(graphId || '');
+  const key = typeof graphId === 'string' ? graphId : '';
   if (Object.hasOwn(MYSTERY_GRAPHS, key)) return MYSTERY_GRAPHS[key];
   const active = activeTimedWorldGraphs(now).find((g: DomainValue) => g.id === key);
   if (active) return active;
@@ -391,20 +401,24 @@ export function resolveMysteryGraph(graphId: DomainValue, now = Date.now(), { al
     const match = /^timed-case-(\d+)$/.exec(key);
     if (match) {
       const slot = Number(match[1]);
-      if (Number.isSafeInteger(slot)) return timedWorldGraphForSlot(slot);
+      const currentSlot = Math.floor(now / TIMED_CASE_WINDOW_MS);
+      if (Number.isSafeInteger(slot) && String(slot) === match[1] && slot >= 0 && slot <= Math.min(currentSlot, MAX_TIMED_SLOT)) {
+        return timedWorldGraphForSlot(slot);
+      }
     }
   }
   return null;
 }
 
-async function grantDistrictResidentFavor(client: PoolClientLike, ch: CharacterRecord, district: DomainValue) {
-  const npc = (await client.query(
+async function findDistrictResidentNpc(client: Queryable, ch: CharacterRecord, district: DomainValue) {
+  return (await client.query(
     'SELECT id, generation FROM characters WHERE alive AND is_npc AND loc=$1 AND id<>$2 ORDER BY id LIMIT 1',
     [district, ch.id],
-  )).rows[0] || (await client.query(
-    'SELECT id, generation FROM characters WHERE alive AND is_npc AND id<>$1 ORDER BY id LIMIT 1',
-    [ch.id],
-  )).rows[0];
+  )).rows[0] || null;
+}
+
+async function grantDistrictResidentFavor(client: PoolClientLike, ch: CharacterRecord, district: DomainValue, preferredNpc: DomainValue = null) {
+  const npc = preferredNpc || (await findDistrictResidentNpc(client, ch, district));
   if (!npc) return null;
   const ownerGen = Math.max(1, Math.floor(Number(ch.generation || 1)));
   const npcGen = Math.max(1, Math.floor(Number(npc.generation || 1)));
@@ -553,6 +567,38 @@ export async function mysteryCatalogForCharacter(q: Queryable, accountId: Domain
   return allGraphs.map((g: DomainValue) => formatCatalogMystery(g, byId.get(g.id)));
 }
 
+export async function historicalMysteriesForAccount(q: Queryable, accountId: DomainValue, ch: CharacterRecord) {
+  const rows = (await q.query(
+    `SELECT m.id, m.graph_id, m.graph_version, m.owner_scope, m.owner_id, m.status, m.created_at,
+            (SELECT COUNT(*) FROM operation_escrow e WHERE e.operation_id = m.id) AS escrow_count
+       FROM mystery_instances m
+      WHERE m.authority_account_id=$1
+        AND NOT (m.owner_scope='character' AND m.owner_id=$2)
+        AND (m.status='active' OR EXISTS (SELECT 1 FROM operation_escrow e WHERE e.operation_id = m.id))
+      ORDER BY m.created_at DESC
+      LIMIT 50`,
+    [accountId, ch.id],
+  )).rows;
+  return rows.map((r: DomainValue) => {
+    const g = resolveMysteryGraph(r.graph_id, Date.now(), { allowHistoricalTimed: true });
+    const base = `/v1/worldgraph/mysteries/${seg(r.graph_id)}`;
+    return {
+      instanceId: r.id,
+      graphId: r.graph_id,
+      version: Number(r.graph_version || 1),
+      title: g?.title || r.graph_id,
+      ownerScope: r.owner_scope,
+      ownerId: r.owner_id,
+      status: r.status,
+      escrowCount: Number(r.escrow_count || 0),
+      createdAt: new Date(r.created_at).toISOString(),
+      actions: r.status === 'active'
+        ? [issuedAction(`${r.graph_id}:cancel:${r.id}`, 'Cancel & release escrow', `${base}/cancel`, { instanceId: r.id }, [], 'Cancels this historical mystery and releases any escrowed items.')]
+        : [],
+    };
+  });
+}
+
 export async function loadMysteryProjection(q: Queryable, accountId: DomainValue, ch: CharacterRecord, graphId: DomainValue) {
   const nowMs = Date.now();
   const graph = resolveMysteryGraph(graphId, nowMs, { allowHistoricalTimed: true });
@@ -577,7 +623,9 @@ export async function loadMysteryProjection(q: Queryable, accountId: DomainValue
   for (const node of graph.nodes) {
     const st = stateMap.get(node.id);
     if (node.visibility !== 'public' && !st) continue;
-    const status = st?.state === 'completed' ? 'completed' : 'available';
+    const status = st?.state === 'completed'
+      ? 'completed'
+      : (inst.status === 'active' ? 'available' : inst.status);
     const blockedBy: DomainValue[] = [];
     if (inst.status === 'active' && status !== 'completed') {
       if (expiredTimed) blockedBy.push({ code: 'expired', endsAt: graph.endsAt });
@@ -601,7 +649,7 @@ export async function loadMysteryProjection(q: Queryable, accountId: DomainValue
       title: node.title,
       description: node.description,
       status,
-      available: blockedBy.length === 0 && status !== 'completed',
+      available: inst.status === 'active' && blockedBy.length === 0 && status !== 'completed',
       blockedBy,
       actions,
       uiActions: actions,
@@ -614,7 +662,9 @@ export async function loadMysteryProjection(q: Queryable, accountId: DomainValue
     ? [issuedAction(`${graph.id}:cancel`, 'Abandon this quest', `${base}/cancel`, { instanceId: inst.id }, [], 'Closes this quest.')]
     : [];
 
-  const nextIncomplete = visibleNodes.find((n: DomainValue) => n.status !== 'completed');
+  const nextIncomplete = inst.status === 'active'
+    ? visibleNodes.find((n: DomainValue) => n.status !== 'completed')
+    : null;
   return {
     graph: { id: graph.id, version: graph.version, title: graph.title },
     instanceId: inst.id,
@@ -631,20 +681,45 @@ export async function loadMysteryProjection(q: Queryable, accountId: DomainValue
 }
 
 export async function startMysteryInstance(client: PoolClientLike, accountId: DomainValue, ch: CharacterRecord, graphId: DomainValue) {
-  if (jailed(ch)) throw new GameError('jailed', 'Cannot investigate mysteries from lockup.');
+  assertStreetActor(ch, { msgs: { jailed: 'Cannot investigate mysteries from lockup.' } });
   const graph = resolveMysteryGraph(graphId);
   if (!graph) throw new GameError('mystery_graph', 'No such mystery graph package.');
+  const isDistrictOrTimed = (typeof graph.id === 'string' && graph.id.startsWith('district-') && graph.id.endsWith('-story'))
+    || graph.season === 'timed';
+  const entryNode = (graph.nodes || []).find((n: DomainValue) => n.visibility === 'public') || graph.nodes?.[0] || null;
+  const entryDistrict = graph.district || entryNode?.district || null;
+  if (isDistrictOrTimed) {
+    if (entryDistrict && ch.loc !== entryDistrict) {
+      throw new GameError('location', `Visit ${entryDistrict} first.`, { district: entryDistrict });
+    }
+    if (entryNode?.minLevel && levelOf(Number(ch.respect || 0)) < entryNode.minLevel) {
+      throw new GameError('level', `Requires level ${entryNode.minLevel}.`);
+    }
+  }
   const existing = (await client.query(
     `SELECT id, status FROM mystery_instances
       WHERE owner_scope='character' AND owner_id=$1 AND authority_account_id=$2 AND graph_id=$3 AND graph_version=$4 FOR UPDATE`,
     [ch.id, accountId, graph.id, graph.version],
   )).rows[0];
+  let ownerGen: number | null = null;
+  let npcCharId: string | null = null;
+  let npcGen: number | null = null;
+  if (isDistrictOrTimed && entryDistrict && (!existing || existing.status === 'canceled')) {
+    const localNpc = await findDistrictResidentNpc(client, ch, entryDistrict);
+    if (localNpc) {
+      ownerGen = Math.max(1, Math.floor(Number(ch.generation || 1)));
+      npcCharId = String(localNpc.id);
+      npcGen = Math.max(1, Math.floor(Number(localNpc.generation || 1)));
+    }
+  }
   if (!existing) {
     const id = crypto.randomUUID();
     await client.query(
-      `INSERT INTO mystery_instances (id, graph_id, graph_version, owner_scope, owner_id, authority_account_id, status, definition_hash)
-       VALUES ($1, $2, $3, 'character', $4, $5, 'active', $6)`,
-      [id, graph.id, graph.version, ch.id, accountId, crypto.createHash('sha256').update(`v${graph.version}:${graph.id}`).digest('hex')],
+      `INSERT INTO mystery_instances
+         (id, graph_id, graph_version, owner_scope, owner_id, authority_account_id, status, definition_hash,
+          owner_generation, npc_character_id, npc_generation)
+       VALUES ($1, $2, $3, 'character', $4, $5, 'active', $6, $7, $8, $9)`,
+      [id, graph.id, graph.version, ch.id, accountId, crypto.createHash('sha256').update(`v${graph.version}:${graph.id}`).digest('hex'), ownerGen, npcCharId, npcGen],
     );
     for (const node of graph.nodes.filter((n: DomainValue) => n.visibility === 'public')) {
       await client.query(
@@ -657,9 +732,10 @@ export async function startMysteryInstance(client: PoolClientLike, accountId: Do
     await client.query('DELETE FROM mystery_node_state WHERE instance_id=$1', [existing.id]);
     await client.query(
       `UPDATE mystery_instances
-          SET status='active', canceled_at=NULL, completed_at=NULL, failed_at=NULL, updated_at=now()
+          SET status='active', canceled_at=NULL, completed_at=NULL, failed_at=NULL,
+              owner_generation=$2, npc_character_id=$3, npc_generation=$4, updated_at=now()
         WHERE id=$1`,
-      [existing.id],
+      [existing.id, ownerGen, npcCharId, npcGen],
     );
     for (const node of graph.nodes.filter((n: DomainValue) => n.visibility === 'public')) {
       await client.query(
@@ -673,7 +749,7 @@ export async function startMysteryInstance(client: PoolClientLike, accountId: Do
 }
 
 export async function completeMysteryNode(client: PoolClientLike, accountId: DomainValue, ch: CharacterRecord, graphId: DomainValue, nodeId: DomainValue, interactionId: DomainValue) {
-  if (jailed(ch)) throw new GameError('jailed', 'Cannot work a mystery lead from lockup.');
+  assertStreetActor(ch, { msgs: { jailed: 'Cannot work a mystery lead from lockup.' } });
   const graph = resolveMysteryGraph(graphId);
   if (!graph) throw new GameError('mystery_graph', 'No such mystery graph package.');
   const node = graph.nodes.find((n: DomainValue) => n.id === nodeId);
@@ -723,7 +799,7 @@ export async function completeMysteryNode(client: PoolClientLike, accountId: Dom
     );
   }
   if (node.terminal) {
-    await client.query(`UPDATE mystery_instances SET status='completed', completed_at=now() WHERE id=$1`, [inst.id]);
+    await client.query(`UPDATE mystery_instances SET status='completed', completed_at=now(), updated_at=now() WHERE id=$1`, [inst.id]);
     const owner = { scope: 'account' as const, id: String(accountId) };
     if (graph.id === 'belladonna-demo') {
       await mintItem(client, owner, 'item:belladonna_artifact');
@@ -737,23 +813,71 @@ export async function completeMysteryNode(client: PoolClientLike, accountId: Dom
       await grantMaterial(client, owner, 'mat:salvage_parts', 1);
       await grantDistrictResidentFavor(client, ch, node.district || graph.district || ch.loc);
     }
+  } else {
+    await client.query(`UPDATE mystery_instances SET updated_at=now() WHERE id=$1`, [inst.id]);
   }
   return loadMysteryProjection(client, accountId, ch, graphId);
 }
 
 export async function cancelMysteryInstance(client: PoolClientLike, accountId: DomainValue, graphId: DomainValue, instanceId: DomainValue) {
   const res = await client.query(
-    `UPDATE mystery_instances SET status='canceled', canceled_at=now()
+    `UPDATE mystery_instances SET status='canceled', canceled_at=now(), updated_at=now()
       WHERE id=$1 AND authority_account_id=$2 AND graph_id=$3 AND status='active'
       RETURNING id`,
     [instanceId, accountId, graphId],
   );
   if (!res.rowCount) throw new GameError('mystery_unavailable', 'That mystery instance is unavailable.');
-  return { ok: true, instanceId, status: 'canceled' };
+  const escrows = (await client.query(
+    `SELECT e.item_id, e.depositor_scope, e.depositor_id, i.template_id
+       FROM operation_escrow e
+       JOIN item_instances i ON i.id = e.item_id
+      WHERE e.operation_id=$1
+      ORDER BY e.item_id ASC
+      FOR UPDATE`,
+    [instanceId],
+  )).rows;
+  const releasedItems: DomainValue[] = [];
+  for (const esc of escrows) {
+    let toScope: 'account' | 'character' = esc.depositor_scope === 'character' ? 'character' : 'account';
+    let toId = String(esc.depositor_id);
+    if (toScope === 'character') {
+      const liveDep = (await client.query('SELECT 1 FROM characters WHERE id=$1 AND alive', [toId])).rows[0];
+      if (!liveDep) {
+        toScope = 'account';
+        toId = String(accountId);
+      }
+    }
+    await client.query('DELETE FROM operation_escrow WHERE item_id=$1 AND operation_id=$2', [esc.item_id, instanceId]);
+    await client.query(
+      `UPDATE item_instances
+          SET owner_scope=$2, owner_id=$3, state='active', updated_at=now()
+        WHERE id=$1 AND owner_scope='operation' AND owner_id=$4 AND state='escrowed'`,
+      [esc.item_id, toScope, toId, instanceId],
+    );
+    const eventId = crypto.randomUUID();
+    const guardKey = `release:${esc.item_id}:${eventId}`;
+    const reqHash = crypto.createHash('sha256').update(guardKey).digest('hex');
+    await client.query(
+      `INSERT INTO item_mutation_guards
+         (idempotency_key, mutation_kind, owner_scope, owner_id, request_hash, reservation_id, result_json, completed_at)
+       VALUES ($1, 'release_escrow', $2, $3, $4, $5, '{}', now())`,
+      [guardKey, toScope, toId, reqHash, esc.item_id],
+    );
+    await client.query(
+      `INSERT INTO item_events
+         (id, event_key, event_kind, provenance_kind, item_id, template_id, quality,
+          from_owner_scope, from_owner_id, to_owner_scope, to_owner_id, reason, idempotency_key)
+       VALUES ($1, 'released:0', 'released', 'used_in_mystery', $2, $3, 'standard',
+               'operation', $4, $5, $6, 'cancel_mystery_escrow', $7)`,
+      [eventId, esc.item_id, esc.template_id, String(instanceId), toScope, toId, guardKey],
+    );
+    releasedItems.push({ id: String(esc.item_id), templateId: String(esc.template_id), ownerScope: toScope, ownerId: toId });
+  }
+  return { ok: true, instanceId, status: 'canceled', ...(releasedItems.length ? { releasedItems } : {}) };
 }
 
 export async function salvageGarageCar(client: PoolClientLike, accountId: DomainValue, ch: CharacterRecord, h: ActionContext, recipeId: DomainValue, carId: DomainValue) {
-  if (jailed(ch)) throw new GameError('jailed', 'Cannot salvage garage cars from lockup.');
+  assertStreetActor(ch, { msgs: { jailed: 'Cannot salvage garage cars from lockup.' } });
   const recipe = RECIPES.find((r: DomainValue) => r.id === recipeId && r.kind === 'salvage');
   if (!recipe) throw new GameError('bad_recipe', 'No such salvage recipe.');
   if (recipe.district && ch.loc !== recipe.district) throw new GameError('location', `Visit ${recipe.district} first.`);
@@ -788,7 +912,7 @@ export async function salvageGarageCar(client: PoolClientLike, accountId: Domain
 }
 
 export async function executeCraftRecipe(client: PoolClientLike, accountId: DomainValue, ch: CharacterRecord, h: ActionContext, recipeId: DomainValue) {
-  if (jailed(ch)) throw new GameError('jailed', 'Cannot craft items from lockup.');
+  assertStreetActor(ch, { msgs: { jailed: 'Cannot craft items from lockup.' } });
   const recipe = RECIPES.find((r: DomainValue) => r.id === recipeId && r.kind === 'craft');
   if (!recipe) throw new GameError('bad_recipe', 'No such crafting recipe.');
   if (recipe.district && ch.loc !== recipe.district) throw new GameError('location', `Visit ${recipe.district} first.`);
@@ -855,30 +979,33 @@ export const HOME_PUZZLE_IDS = Object.freeze([
   'visitor-welcome',
 ]);
 
-const HOME_PUZZLE_SPECS: Record<string, { clue: string; answers: readonly string[] }> = Object.freeze({
+const HOME_PUZZLE_SPECS: Record<string, { clue: string; requiredFurnishing: string; answers: readonly string[] }> = Object.freeze({
   'evening-notebook': {
     clue: 'Match the cipher notebook to the harbor desk fixture in this room (e.g. cipher_desk).',
+    requiredFurnishing: 'cipher_desk',
     answers: ['cipher_desk', 'cipher desk', 'notebook', 'ledger', 'pier'],
   },
   'lights-out': {
     clue: 'Name the hidden wall fixture that stays sealed when the room goes dark (e.g. wall_safe).',
+    requiredFurnishing: 'wall_safe',
     answers: ['wall_safe', 'wall safe', 'breaker', 'blackout', 'lights out'],
   },
   'visitor-welcome': {
     clue: 'Name the room fixture where visitors sign in and prep tools (e.g. workbench).',
+    requiredFurnishing: 'workbench',
     answers: ['workbench', 'guestbook', 'welcome', 'parlor', 'map_table', 'map table'],
   },
 });
 
 function normalizeHomeAnswer(raw: DomainValue) {
-  return String(raw ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return safeStr(raw).toLowerCase().replace(/\s+/g, ' ');
 }
 
 function safeParseFurnishings(raw: DomainValue): string[] {
-  if (Array.isArray(raw)) return raw.map((x: DomainValue) => String(x));
+  if (Array.isArray(raw)) return raw.filter((x: DomainValue): x is string => typeof x === 'string');
   try {
-    const parsed = JSON.parse(String(raw || '[]'));
-    return Array.isArray(parsed) ? parsed.map((x: DomainValue) => String(x)) : [];
+    const parsed = JSON.parse(typeof raw === 'string' ? raw : '[]');
+    return Array.isArray(parsed) ? parsed.filter((x: DomainValue): x is string => typeof x === 'string') : [];
   } catch {
     return [];
   }
@@ -903,11 +1030,11 @@ export async function getHomeInterior(pool: Queryable, ch: CharacterRecord, rawH
     if (other) {
       const invited = (await pool.query(
         `SELECT 1 FROM city_home_invitations
-          WHERE home_key=$1 AND authority_token=$2 AND guest_account_id=$3 AND status='accepted'
+          WHERE home_key=$1 AND authority_token=$2 AND guest_account_id=$3 AND guest_character_id=$4 AND status='accepted'
           LIMIT 1`,
-        [other.name_lc, other.home_authority_token || '', ch.account_id],
+        [other.name_lc, other.home_authority_token || '', ch.account_id, ch.id],
       )).rows[0];
-      if (other.account_id === ch.account_id || invited || other.district === ch.loc) deed = other;
+      if (other.account_id === ch.account_id || Boolean(invited)) deed = other;
     }
   }
   const mine = Boolean(deed && deed.account_id === ch.account_id);
@@ -924,7 +1051,21 @@ export async function getHomeInterior(pool: Queryable, ch: CharacterRecord, rawH
        FROM city_home_activities a
        JOIN street_deeds sd ON sd.name_lc = a.home_key AND sd.home_authority_token = a.authority_token AND sd.onchain_token_id IS NULL
        JOIN characters hc ON hc.id = a.host_character_id AND hc.alive
-      WHERE a.status = 'open' AND (sd.district = $1 OR a.host_account_id = $2)
+      WHERE a.status = 'open'
+        AND (
+          a.host_account_id = $2
+          OR (
+            sd.district = $1
+            AND EXISTS (
+              SELECT 1 FROM city_home_invitations inv
+               WHERE inv.home_key = a.home_key
+                 AND inv.authority_token = a.authority_token
+                 AND inv.guest_account_id = $2
+                 AND inv.guest_character_id = $3
+                 AND inv.status = 'accepted'
+            )
+          )
+        )
       ORDER BY a.created_at DESC`,
     [ch.loc, ch.account_id, ch.id],
   )).rows;
@@ -982,7 +1123,8 @@ export async function getHomeInterior(pool: Queryable, ch: CharacterRecord, rawH
 }
 
 export async function activateHomeInterior(ch: CharacterRecord, body: DomainValue, client: PoolClientLike) {
-  const wantedKey = body?.homeKey ? String(body.homeKey).trim().toLowerCase() : null;
+  assertStreetActor(ch, { msgs: { jailed: 'Cannot activate a deed room from lockup.' } });
+  const wantedKey = parseOptionalHomeKey(body?.homeKey);
   const deed = wantedKey
     ? (await client.query(
         'SELECT * FROM street_deeds WHERE account_id=$1 AND name_lc=$2 AND onchain_token_id IS NULL FOR UPDATE',
@@ -1001,7 +1143,7 @@ export async function activateHomeInterior(ch: CharacterRecord, body: DomainValu
   const homeKey = String(deed.name_lc).slice(0, 128);
   const rawFurn = body?.furnishings ?? body?.layout;
   const parsedFurn = Array.isArray(rawFurn)
-    ? [...new Set(rawFurn.map((x: DomainValue) => String(x || '').trim()).filter((x: string) => HOME_FURNISHINGS.includes(x)))].slice(0, 6)
+    ? [...new Set(rawFurn.filter((x: DomainValue): x is string => typeof x === 'string').map((x: string) => x.trim()).filter((x: string) => HOME_FURNISHINGS.includes(x)))].slice(0, 6)
     : [];
   const defaultFurnishings = parsedFurn.length ? parsedFurn : ['cipher_desk', 'workbench', 'wall_safe'];
   const defaultJson = JSON.stringify(defaultFurnishings);
@@ -1029,6 +1171,7 @@ export async function activateHomeInterior(ch: CharacterRecord, body: DomainValu
 }
 
 export async function updateHomeLayout(ch: CharacterRecord, body: DomainValue, client: PoolClientLike) {
+  assertStreetActor(ch, { msgs: { jailed: 'Cannot remodel a deed room from lockup.' } });
   const raw = body?.furnishings ?? body?.layout;
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > 6) {
     throw new GameError('bad_layout', 'Choose 1 to 6 furnishings for your deed room.');
@@ -1043,7 +1186,7 @@ export async function updateHomeLayout(ch: CharacterRecord, body: DomainValue, c
     seen.add(s);
     furnishings.push(s);
   }
-  const wantedKey = body?.homeKey ? String(body.homeKey).trim().toLowerCase() : null;
+  const wantedKey = parseOptionalHomeKey(body?.homeKey);
   const deed = wantedKey
     ? (await client.query(
         'SELECT * FROM street_deeds WHERE account_id=$1 AND name_lc=$2 AND onchain_token_id IS NULL FOR UPDATE',
@@ -1069,6 +1212,30 @@ export async function updateHomeLayout(ch: CharacterRecord, body: DomainValue, c
       WHERE home_key=$1 AND authority_token=$2`,
     [room.home_key, room.authority_token, layoutJson, nextRevision, nextLayoutRevision],
   );
+  const openAct = (await client.query(
+    `SELECT id, puzzle_id FROM city_home_activities
+      WHERE home_key=$1 AND authority_token=$2 AND status='open'
+      FOR UPDATE`,
+    [room.home_key, room.authority_token],
+  )).rows[0];
+  if (openAct) {
+    const reqFurn = HOME_PUZZLE_SPECS[String(openAct.puzzle_id)]?.requiredFurnishing;
+    if (reqFurn && !furnishings.includes(reqFurn)) {
+      await client.query(
+        `UPDATE city_home_activities
+            SET status='closed', close_reason='layout_changed', closed_at=now()
+          WHERE id=$1`,
+        [openAct.id],
+      );
+    } else {
+      await client.query(
+        `UPDATE city_home_activities
+            SET layout_revision=$2, layout_json=$3
+          WHERE id=$1`,
+        [openAct.id, nextLayoutRevision, layoutJson],
+      );
+    }
+  }
   return {
     ok: true,
     op: 'city_home_layout',
@@ -1080,12 +1247,12 @@ export async function updateHomeLayout(ch: CharacterRecord, body: DomainValue, c
 }
 
 export async function hostHomeActivity(ch: CharacterRecord, body: DomainValue, client: PoolClientLike) {
-  if (jailed(ch)) throw new GameError('jailed', 'Cannot host a deed room puzzle from lockup.');
-  const puzzleId = String(body?.puzzleId || '').trim();
+  assertStreetActor(ch, { msgs: { jailed: 'Cannot host a deed room puzzle from lockup.' } });
+  const puzzleId = safeStr(body?.puzzleId);
   if (!HOME_PUZZLE_IDS.includes(puzzleId as typeof HOME_PUZZLE_IDS[number])) {
     throw new GameError('bad_puzzle', "Choose 'evening-notebook', 'lights-out', or 'visitor-welcome'.");
   }
-  const wantedKey = body?.homeKey ? String(body.homeKey).trim().toLowerCase() : null;
+  const wantedKey = parseOptionalHomeKey(body?.homeKey);
   const deed = wantedKey
     ? (await client.query(
         'SELECT * FROM street_deeds WHERE account_id=$1 AND name_lc=$2 AND onchain_token_id IS NULL FOR UPDATE',
@@ -1096,12 +1263,20 @@ export async function hostHomeActivity(ch: CharacterRecord, body: DomainValue, c
         [ch.account_id],
       )).rows[0];
   if (!deed) throw new GameError('no_deed', 'Claim an in-game street deed first.');
+  if (ch.loc !== deed.district) {
+    throw new GameError('location', `Travel to ${deed.district} to host a room puzzle in this deed.`, { district: deed.district });
+  }
   if (!deed.home_authority_token) throw new GameError('home_not_activated', 'Activate your deed home interior first.');
   const room = (await client.query(
     'SELECT * FROM city_home_rooms WHERE home_key=$1 AND authority_token=$2 FOR UPDATE',
     [deed.name_lc, deed.home_authority_token],
   )).rows[0];
   if (!room) throw new GameError('home_not_activated', 'Activate your deed home interior first.');
+  const roomFurnishings = safeParseFurnishings(room.layout_json);
+  const puzzleSpec = HOME_PUZZLE_SPECS[puzzleId];
+  if (puzzleSpec?.requiredFurnishing && !roomFurnishings.includes(puzzleSpec.requiredFurnishing)) {
+    throw new GameError('missing_furnishing', `Install ${puzzleSpec.requiredFurnishing} in your deed room before hosting ${puzzleId}.`);
+  }
   await client.query(
     `UPDATE city_home_activities
         SET status='closed', close_reason='superseded', closed_at=now()
@@ -1134,11 +1309,15 @@ export async function hostHomeActivity(ch: CharacterRecord, body: DomainValue, c
 }
 
 export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainValue, body: DomainValue, client: PoolClientLike, h?: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'Cannot visit a deed room from lockup.');
-  if (hospitalized(ch)) throw new GameError('hosp_self', 'Cannot solve a hosted room puzzle from a hospital bed.');
-  const actId = String(activityId ?? body?.activityId ?? '').trim();
+  assertStreetActor(ch, {
+    msgs: {
+      jailed: 'Cannot visit a deed room from lockup.',
+      hosp: 'Cannot solve a hosted room puzzle from a hospital bed.',
+    },
+  });
+  const actId = safeStr(activityId) || safeStr(body?.activityId);
   if (!actId) throw new GameError('no_activity', 'Choose an open hosted room activity.');
-  const answer = String(body?.answer ?? '').trim();
+  const answer = safeStr(body?.answer);
   if (!answer || answer.length > 160) {
     throw new GameError('answer', 'Provide an answer to solve this hosted room puzzle.');
   }
@@ -1161,9 +1340,9 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
   }
   const acceptedInvite = (await client.query(
     `SELECT 1 FROM city_home_invitations
-      WHERE home_key=$1 AND authority_token=$2 AND guest_account_id=$3 AND status='accepted'
+      WHERE home_key=$1 AND authority_token=$2 AND guest_account_id=$3 AND guest_character_id=$4 AND status='accepted'
       LIMIT 1`,
-    [act.home_key, act.authority_token, ch.account_id],
+    [act.home_key, act.authority_token, ch.account_id, ch.id],
   )).rows[0];
   if (!acceptedInvite) {
     throw new GameError('invitation_required', 'Accept an invitation from the deed holder before entering this hosted room puzzle.');
@@ -1346,10 +1525,18 @@ export async function cityEncountersBoard(db: Queryable, ch: CharacterRecord) {
 }
 
 export async function startCityEncounter(client: PoolClientLike, ch: CharacterRecord, body: DomainValue) {
-  if (jailed(ch)) throw new GameError('jailed', 'Cannot run district drills from lockup.');
-  if (hospitalized(ch)) throw new GameError('hosp_self', 'Recover from the hospital before starting a tactical drill.');
+  assertStreetActor(ch, {
+    msgs: {
+      jailed: 'Cannot run district drills from lockup.',
+      hosp: 'Recover from the hospital before starting a tactical drill.',
+    },
+  });
   const gen = Math.max(1, Math.floor(Number(ch.generation || 1)));
-  const drillId = String(body?.drillId || body?.scenarioId || '').trim();
+  const rawDrillId = body?.drillId !== undefined ? body.drillId : body?.scenarioId;
+  if (rawDrillId !== undefined && rawDrillId !== null && typeof rawDrillId !== 'string') {
+    throw new GameError('bad_drill', 'Unknown district drill.');
+  }
+  const drillId = typeof rawDrillId === 'string' ? rawDrillId.trim() : '';
   const drill = DISTRICT_DRILLS.find((d) => d.id === drillId)
     || (!drillId ? DISTRICT_DRILLS.find((d) => d.district === ch.loc) : null);
   if (!drill) throw new GameError('bad_drill', 'Unknown district drill.');
@@ -1387,14 +1574,22 @@ export async function startCityEncounter(client: PoolClientLike, ch: CharacterRe
 export async function actCityEncounter(client: PoolClientLike, ch: CharacterRecord, encounterId: DomainValue, body: DomainValue) {
   if (jailed(ch)) throw new GameError('jailed', 'Cannot run a street tactical drill from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp_self', 'Recover from the hospital before continuing a street drill.');
-  const move = String(body?.move || '').trim();
+  const move = safeStr(body?.move);
   if (!DRILL_MOVES.includes(move as typeof DRILL_MOVES[number])) {
     throw new GameError('bad_move', 'Choose strike, guard, feint, negotiate, or retreat.');
+  }
+  if (move !== 'retreat') {
+    assertStreetActor(ch, {
+      msgs: {
+        jailed: 'Cannot run a street tactical drill from lockup.',
+        hosp: 'Recover from the hospital before continuing a street drill.',
+      },
+    });
   }
   const gen = Math.max(1, Math.floor(Number(ch.generation || 1)));
   const row = (await client.query(
     'SELECT * FROM city_encounters WHERE id=$1 AND owner_character_id=$2 AND owner_generation=$3 FOR UPDATE',
-    [String(encounterId || ''), ch.id, gen],
+    [safeStr(encounterId), ch.id, gen],
   )).rows[0];
   if (!row || row.status !== 'active') throw new GameError('encounter_closed', 'That tactical drill is no longer active.');
   if (move !== 'retreat' && ch.loc !== row.district) {
@@ -1489,25 +1684,28 @@ export async function actCityEncounter(client: PoolClientLike, ch: CharacterReco
 
   let drillRewards: DomainValue = null;
   if (status === 'won') {
-    const firstDailyWin = await takeAccountDailyClaim(
-      client,
-      String(ch.account_id),
-      dayOf(),
-      'drill_favor',
-      String(row.scenario_id || row.district || 'drill'),
-    );
-    if (firstDailyWin) {
-      await grantDistrictResidentFavor(client, ch, row.district);
-      const sharpUntil = new Date(Math.max(ch.drill_sharp_until ? new Date(ch.drill_sharp_until).getTime() : 0, Date.now() + 2 * 3600 * 1000));
-      ch.drill_sharp_until = sharpUntil;
-      await client.query('UPDATE characters SET drill_sharp_until=$2 WHERE id=$1', [ch.id, sharpUntil]);
-      let hotLootPity: DomainValue = null;
-      try { hotLootPity = await addHotLootPity(client, ch.id, 2); } catch { /* non-blocking */ }
-      drillRewards = {
-        residentFavor: 1,
-        drillSharpUntil: sharpUntil.toISOString(),
-        ...(hotLootPity ? { hotLootPity } : {}),
-      };
+    const localNpc = await findDistrictResidentNpc(client, ch, row.district);
+    if (localNpc) {
+      const firstDailyWin = await takeAccountDailyClaim(
+        client,
+        String(ch.account_id),
+        dayOf(),
+        'drill_favor',
+        String(row.scenario_id || row.district || 'drill'),
+      );
+      if (firstDailyWin) {
+        await grantDistrictResidentFavor(client, ch, row.district, localNpc);
+        const sharpUntil = new Date(Math.max(ch.drill_sharp_until ? new Date(ch.drill_sharp_until).getTime() : 0, Date.now() + 2 * 3600 * 1000));
+        ch.drill_sharp_until = sharpUntil;
+        await client.query('UPDATE characters SET drill_sharp_until=$2 WHERE id=$1', [ch.id, sharpUntil]);
+        let hotLootPity: DomainValue = null;
+        try { hotLootPity = await addHotLootPity(client, ch.id, 2); } catch { /* non-blocking */ }
+        drillRewards = {
+          residentFavor: 1,
+          drillSharpUntil: sharpUntil.toISOString(),
+          ...(hotLootPity ? { hotLootPity } : {}),
+        };
+      }
     }
   }
 
@@ -1531,11 +1729,11 @@ async function listDistrictContacts(db: Queryable, ch: CharacterRecord) {
     ]),
   );
   const contacts = DISTRICT_CONTACTS.map((c) => {
-    const localLive = liveNpcs.find((n: DomainValue) => n.loc === c.district);
-    const favorKey = localLive
-      ? `${String(localLive.id)}:${Math.max(1, Math.floor(Number(localLive.generation || 1)))}`
-      : null;
-    const favor = favorKey ? (favorMap.get(favorKey) || 0) : 0;
+    const localLiveNpcs = liveNpcs.filter((n: DomainValue) => n.loc === c.district);
+    const favor = localLiveNpcs.reduce((best: number, n: DomainValue) => {
+      const favorKey = `${String(n.id)}:${Math.max(1, Math.floor(Number(n.generation || 1)))}`;
+      return Math.max(best, favorMap.get(favorKey) || 0);
+    }, 0);
     return {
       id: c.id,
       name: c.name,
@@ -1550,8 +1748,8 @@ async function listDistrictContacts(db: Queryable, ch: CharacterRecord) {
 }
 
 export async function cityNpcGraphDetail(db: Queryable, accountId: DomainValue, ch: CharacterRecord, npcId: DomainValue, graphRef: DomainValue) {
-  const idStr = String(npcId || '').trim();
-  const refStr = String(graphRef || '').trim();
+  const idStr = safeStr(npcId);
+  const refStr = safeStr(graphRef);
   const contact = DISTRICT_CONTACTS.find((c) => c.id === idStr);
   let npc: DomainValue = contact ? { id: contact.id, name: contact.name, role: contact.role, district: contact.district } : null;
   if (!npc) {
@@ -1559,16 +1757,33 @@ export async function cityNpcGraphDetail(db: Queryable, accountId: DomainValue, 
     if (!live) throw new GameError('no_npc', 'That district contact could not be found.');
     npc = { id: live.id, name: live.name, role: 'District Resident', district: live.loc };
   }
-  const graph = resolveMysteryGraph(refStr);
+  const nowMs = Date.now();
+  const graph = resolveMysteryGraph(refStr, nowMs, { allowHistoricalTimed: true });
   if (!graph) throw new GameError('mystery_graph', 'No such district case file.');
+  const entryNode = (graph.nodes || []).find((n: DomainValue) => n.visibility === 'public') || graph.nodes?.[0] || null;
+  const graphDistrict = graph.district || entryNode?.district || null;
+  const boundToNpc = contact
+    ? (graph.id === contact.graphId || (graph.season === 'timed' && graphDistrict === contact.district))
+    : ((graph.id === `district-${npc.district}-story` || graph.season === 'timed') && graphDistrict === npc.district);
+  if (!boundToNpc) {
+    throw new GameError('mystery_graph', 'That case file does not belong to this district contact.');
+  }
   const existing = (await db.query(
     `SELECT id, status FROM mystery_instances
       WHERE owner_scope='character' AND owner_id=$1 AND authority_account_id=$2 AND graph_id=$3 AND graph_version=$4`,
     [ch.id, accountId, graph.id, graph.version],
   )).rows[0] || null;
+  const expiredTimed = graph.season === 'timed' && Boolean(graph.endsAt) && Date.parse(graph.endsAt) <= nowMs;
+  if (expiredTimed && !existing) {
+    throw new GameError('mystery_graph', 'That timed case window has closed.');
+  }
   const projection = existing ? await loadMysteryProjection(db, accountId, ch, graph.id) : null;
   const startBlocked: DomainValue[] = [];
-  if (ch.loc !== npc.district) startBlocked.push({ code: 'location', required: npc.district });
+  if (expiredTimed) startBlocked.push({ code: 'expired', endsAt: graph.endsAt });
+  if (graphDistrict && ch.loc !== graphDistrict) startBlocked.push({ code: 'location', required: graphDistrict });
+  if (entryNode?.minLevel && levelOf(Number(ch.respect || 0)) < entryNode.minLevel) {
+    startBlocked.push({ code: 'level', required: entryNode.minLevel });
+  }
   return {
     npc,
     graph: { id: graph.id, version: graph.version, title: graph.title, description: graph.description },
@@ -1656,7 +1871,8 @@ export async function getHomeInvitations(db: Queryable, ch: CharacterRecord, raw
 }
 
 export async function createHomeInvitation(client: PoolClientLike, ch: CharacterRecord, body: DomainValue) {
-  const wantedKey = body?.homeKey ? String(body.homeKey).trim().toLowerCase() : null;
+  assertStreetActor(ch, { msgs: { jailed: 'Cannot issue deed room invitations from lockup.' } });
+  const wantedKey = parseOptionalHomeKey(body?.homeKey);
   const deed = wantedKey
     ? (await client.query(
         'SELECT * FROM street_deeds WHERE account_id=$1 AND name_lc=$2 AND onchain_token_id IS NULL FOR UPDATE',
@@ -1668,8 +1884,17 @@ export async function createHomeInvitation(client: PoolClientLike, ch: Character
       )).rows[0];
   if (!deed) throw new GameError('no_deed', 'Claim an in-game street deed first.');
   if (!deed.home_authority_token) throw new GameError('home_not_activated', 'Activate your deed home interior before inviting guests.');
-  const targetId = String(body?.guestCharacterId || '').trim();
-  const targetName = String(body?.guestName || '').trim();
+  const room = (await client.query(
+    'SELECT 1 FROM city_home_rooms WHERE home_key=$1 AND authority_token=$2',
+    [deed.name_lc, deed.home_authority_token],
+  )).rows[0];
+  if (!room) throw new GameError('home_not_activated', 'Activate your deed home interior before inviting guests.');
+  if ((body?.guestCharacterId != null && typeof body.guestCharacterId !== 'string')
+    || (body?.guestName != null && typeof body.guestName !== 'string')) {
+    throw new GameError('bad_guest', 'Choose a living street player to invite.');
+  }
+  const targetId = safeStr(body?.guestCharacterId);
+  const targetName = safeStr(body?.guestName);
   if (!targetId && !targetName) throw new GameError('bad_guest', 'Choose a living street player to invite.');
   const guest = targetId
     ? (await client.query('SELECT id, account_id, name FROM characters WHERE id=$1 AND alive AND NOT is_npc', [targetId])).rows[0]
@@ -1678,9 +1903,9 @@ export async function createHomeInvitation(client: PoolClientLike, ch: Character
   if (guest.account_id === ch.account_id) throw new GameError('self_invite', 'You already own this deed room.');
   const existing = (await client.query(
     `SELECT id, status FROM city_home_invitations
-      WHERE home_key=$1 AND authority_token=$2 AND guest_account_id=$3 AND status IN ('pending','accepted')
+      WHERE home_key=$1 AND authority_token=$2 AND guest_account_id=$3 AND guest_character_id=$4 AND status IN ('pending','accepted')
       LIMIT 1`,
-    [deed.name_lc, deed.home_authority_token, guest.account_id],
+    [deed.name_lc, deed.home_authority_token, guest.account_id, guest.id],
   )).rows[0];
   if (existing) return { ok: true, id: existing.id, status: existing.status, guestName: guest.name };
   const id = crypto.randomUUID();
@@ -1694,25 +1919,33 @@ export async function createHomeInvitation(client: PoolClientLike, ch: Character
 }
 
 export async function respondHomeInvitation(client: PoolClientLike, ch: CharacterRecord, invitationId: DomainValue, body: DomainValue) {
+  assertStreetActor(ch, { msgs: { jailed: 'Cannot respond to deed room invitations from lockup.' } });
   const inv = (await client.query(
     `SELECT i.*, sd.home_authority_token AS current_token
        FROM city_home_invitations i
        LEFT JOIN street_deeds sd ON sd.name_lc = i.home_key AND sd.onchain_token_id IS NULL
       WHERE i.id=$1 FOR UPDATE OF i`,
-    [String(invitationId || '')],
+    [safeStr(invitationId)],
   )).rows[0];
   if (!inv) throw new GameError('no_invitation', 'That home invitation does not exist.');
   if (!inv.current_token || String(inv.current_token) !== String(inv.authority_token)) {
     throw new GameError('invitation_closed', 'That deed room authority changed — the invitation is no longer valid.');
   }
   const isOwner = inv.owner_account_id === ch.account_id;
-  const isGuest = inv.guest_account_id === ch.account_id;
+  const isGuest = inv.guest_account_id === ch.account_id && inv.guest_character_id === ch.id;
   if (!isOwner && !isGuest) throw new GameError('forbidden', 'You cannot modify that home invitation.');
   let nextStatus = inv.status;
   if (isOwner && body?.revoke) {
     nextStatus = 'revoked';
   } else if (isGuest && typeof body?.accept === 'boolean') {
     if (inv.status !== 'pending' && inv.status !== 'accepted') throw new GameError('invitation_closed', 'That invitation is already closed.');
+    if (body.accept) {
+      const room = (await client.query(
+        'SELECT 1 FROM city_home_rooms WHERE home_key=$1 AND authority_token=$2',
+        [inv.home_key, inv.authority_token],
+      )).rows[0];
+      if (!room) throw new GameError('home_not_activated', 'That deed room interior is no longer active.');
+    }
     nextStatus = body.accept ? 'accepted' : 'declined';
   } else {
     throw new GameError('bad_action', 'Specify accept: true/false (guest) or revoke: true (owner).');
@@ -1725,7 +1958,7 @@ export async function getHomeRecovery(db: Queryable, ch: CharacterRecord) {
   const archived = (await db.query(
     `SELECT id, template_id, state, owner_scope, created_at
        FROM item_instances
-      WHERE owner_scope='account' AND owner_id=$1 AND state <> 'active'
+      WHERE owner_scope='account' AND owner_id=$1 AND state='stored'
       ORDER BY created_at DESC LIMIT 30`,
     [ch.account_id],
   )).rows;
@@ -1747,7 +1980,7 @@ export async function getHomeRecovery(db: Queryable, ch: CharacterRecord) {
     recoverableCases: canceledMysteries.map((m: DomainValue) => ({
       instanceId: m.id,
       graphId: m.graph_id,
-      title: (Object.hasOwn(MYSTERY_GRAPHS, m.graph_id) ? MYSTERY_GRAPHS[m.graph_id]?.title : null) || m.graph_id,
+      title: resolveMysteryGraph(m.graph_id, Date.now(), { allowHistoricalTimed: true })?.title || m.graph_id,
       canceledAt: m.canceled_at ? new Date(m.canceled_at).toISOString() : null,
     })),
     archivedCount: archived.length,

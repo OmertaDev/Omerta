@@ -203,7 +203,7 @@ export async function grantHotLootItem(
                     obtained_at ASC
            LIMIT $2
         )
-        RETURNING id, item_id, tier, COALESCE(upgrade_level, 0) AS upgrade_level`,
+        RETURNING id, item_id, tier, source, COALESCE(upgrade_level, 0) AS upgrade_level`,
       [ch.id, countRes.rows.length - HOT_LOOT_CONFIG.MAX_INVENTORY, id],
     );
     trimmed = delRes.rows.map((r: DomainValue) => ({
@@ -213,14 +213,19 @@ export async function grantHotLootItem(
       upgradeLevel: Number(r.upgrade_level || 0),
     }));
     if (trimmed.length > 0) {
-      trimmedPity = trimmed.reduce((sum, r) => sum + Math.max(1, Number(hotLootTierOf(r.tier).salvagePity || 1)), 0);
-      await client.query(
-        `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
-         VALUES ($1, LEAST($3::int, $2::int))
-         ON CONFLICT (actor_id) DO UPDATE
-           SET hot_loot_pity = LEAST($3::int, COALESCE(character_tactical_state.hot_loot_pity, 0) + $2::int)`,
-        [String(ch.id), trimmedPity, HOT_LOOT_CONFIG.PITY_MAX],
+      trimmedPity = delRes.rows.reduce(
+        (sum: number, r: DomainValue) => sum + (String(r.source || '') === 'crew_gift' ? 0 : Math.max(1, Number(hotLootTierOf(r.tier).salvagePity || 1))),
+        0,
       );
+      if (trimmedPity > 0) {
+        await client.query(
+          `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
+           VALUES ($1, LEAST($3::int, $2::int))
+           ON CONFLICT (actor_id) DO UPDATE
+             SET hot_loot_pity = LEAST($3::int, COALESCE(character_tactical_state.hot_loot_pity, 0) + $2::int)`,
+          [String(ch.id), trimmedPity, HOT_LOOT_CONFIG.PITY_MAX],
+        );
+      }
     }
   }
   const serialized = serializeHotLootRow(res.rows[0], nowMs);
@@ -434,40 +439,50 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
   const lvl = levelOf(Number(ch.respect || 0));
   const maxSlots = hotLootSlotsOf(lvl);
   const today = dayOf();
-  const [itemsRes, tacRes, msRes, colRes, codexMsRes, giftRes, myListRes] = await Promise.all([
-    client.query(
+  const queries = [
+    () => client.query(
       `SELECT * FROM character_hot_loot
         WHERE character_id=$1 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
         ORDER BY equipped DESC, obtained_at DESC`,
       [ch.id],
     ),
-    client.query(
+    () => client.query(
       `SELECT hot_loot_pity, hot_burner_id, hot_burner_until, hot_burner_jobs_left, hot_burner_fx,
               crew_burner_until, crew_burner_by, crew_burner_fx
          FROM character_tactical_state WHERE actor_id=$1`,
       [String(ch.id)],
     ),
-    client.query(
+    () => client.query(
       'SELECT level_req, claimed_at FROM character_road_milestones WHERE character_id=$1',
       [ch.id],
     ),
-    client.query(
+    () => client.query(
       "SELECT item_id FROM collection_log WHERE account_id=$1 AND category='hotloot'",
       [ch.account_id],
     ),
-    client.query(
+    () => client.query(
       'SELECT count_req FROM account_codex_milestones WHERE account_id=$1',
       [ch.account_id],
     ),
-    client.query(
+    () => client.query(
       "SELECT COUNT(*)::int AS n FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope='hot_loot_gift'",
       [ch.account_id, today],
     ),
-    client.query(
+    () => client.query(
       "SELECT id, loot_id, price_cash FROM hot_loot_listings WHERE seller_character_id=$1 AND status='open'",
       [ch.id],
     ),
-  ]);
+  ];
+  const isPool = typeof (client as DomainValue)?.connect === 'function'
+    && typeof (client as DomainValue)?.release !== 'function';
+  let results: DomainValue[];
+  if (isPool) {
+    results = await Promise.all(queries.map((q) => q()));
+  } else {
+    results = [];
+    for (const q of queries) results.push(await q());
+  }
+  const [itemsRes, tacRes, msRes, colRes, codexMsRes, giftRes, myListRes] = results;
   const myListingByLootId = new Map<string, { id: string; priceCash: number }>(
     myListRes.rows.map((r: DomainValue) => [String(r.loot_id), { id: String(r.id), priceCash: Number(r.price_cash) }]),
   );
@@ -683,7 +698,7 @@ export async function equipHotGear(ch: CharacterRecord, lootId: DomainValue, cli
   if (row.listed) throw new GameError('listed', 'Cancel your marketplace listing before equipping this piece.');
   if (row.kind !== 'gear') throw new GameError('not_gear', 'Burners cannot be equipped — activate them instead.');
   const def = hotLootItemOf(row.item_id);
-  const reqLvl = Number(def?.minLvl || 1);
+  const reqLvl = Math.max(Number(def?.minLvl || 1), Number(hotLootTierOf(row.tier).minLvl || 1));
   if (lvl < reqLvl) {
     throw new GameError('level_locked', `Requires Level ${reqLvl} to equip ${def?.name || row.item_id}.`);
   }
@@ -736,6 +751,11 @@ export async function activateHotBurner(ch: CharacterRecord, lootId: DomainValue
   if (row.kind !== 'burner') throw new GameError('not_burner', 'Equip Hot Gear instead of activating it.');
   const def = hotLootItemOf(row.item_id);
   if (!def) throw new GameError('not_found', 'Unknown burner item.');
+  const actorLvl = levelOf(Number(ch.respect || 0));
+  const reqLvl = Math.max(Number(def.minLvl || 1), Number(hotLootTierOf(row.tier).minLvl || 1));
+  if (actorLvl < reqLvl) {
+    throw new GameError('level_locked', `Requires Level ${reqLvl} to activate ${def.name || row.item_id}.`);
+  }
 
   await client.query(
     'UPDATE character_hot_loot SET consumed=true, equipped=false, activated_at=now() WHERE id=$1',
@@ -785,7 +805,7 @@ export async function activateHotBurner(ch: CharacterRecord, lootId: DomainValue
         )).rows;
         for (const m of members) targetIds.add(String(m.id));
       }
-      for (const tid of targetIds) {
+      for (const tid of [...targetIds].sort()) {
         await client.query(
           `INSERT INTO character_tactical_state (actor_id, crew_burner_until, crew_burner_by, crew_burner_fx)
            VALUES ($1, $2, $3, $4)
@@ -831,17 +851,26 @@ export async function salvageHotLoot(ch: CharacterRecord, lootId: DomainValue, c
   if (row.tier === 'immortal') throw new GameError('immortal_permanent', 'Immortal pieces cannot be salvaged.');
 
   const tier = hotLootTierOf(row.tier);
-  const pityGain = Math.max(1, Number(tier.salvagePity || 1));
+  const pityGain = String(row.source || '') === 'crew_gift' ? 0 : Math.max(1, Number(tier.salvagePity || 1));
   await client.query('UPDATE character_hot_loot SET consumed=true, equipped=false WHERE id=$1', [row.id]);
-  const tacRes = await client.query(
-    `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
-     VALUES ($1, LEAST($3::int, $2::int))
-     ON CONFLICT (actor_id) DO UPDATE
-       SET hot_loot_pity = LEAST($3::int, character_tactical_state.hot_loot_pity + $2::int)
-     RETURNING hot_loot_pity`,
-    [String(ch.id), pityGain, HOT_LOOT_CONFIG.PITY_MAX],
-  );
-  const pity = Number(tacRes.rows[0]?.hot_loot_pity || 0);
+  let pity = 0;
+  if (pityGain > 0) {
+    const tacRes = await client.query(
+      `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
+       VALUES ($1, LEAST($3::int, $2::int))
+       ON CONFLICT (actor_id) DO UPDATE
+         SET hot_loot_pity = LEAST($3::int, character_tactical_state.hot_loot_pity + $2::int)
+       RETURNING hot_loot_pity`,
+      [String(ch.id), pityGain, HOT_LOOT_CONFIG.PITY_MAX],
+    );
+    pity = Number(tacRes.rows[0]?.hot_loot_pity || 0);
+  } else {
+    const tacRes = await client.query(
+      'SELECT hot_loot_pity FROM character_tactical_state WHERE actor_id=$1',
+      [String(ch.id)],
+    );
+    pity = Number(tacRes.rows[0]?.hot_loot_pity || 0);
+  }
   return {
     ok: true,
     salvagedId: row.id,
@@ -982,22 +1011,34 @@ export async function giftHotLoot(
   let targetRow: DomainValue = null;
   if (gangId) {
     targetRow = (await client.query(
-      `SELECT c.id, c.account_id, c.name FROM gang_members gm
+      `SELECT c.id, c.account_id, c.name, c.respect, COALESCE(ap.agent_flag, false) AS agent_flag
+         FROM gang_members gm
          JOIN characters c ON c.id = gm.character_id AND c.alive
+         LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
         WHERE gm.gang_id=$1 AND c.id=$2 LIMIT 1`,
       [gangId, targetId],
     )).rows[0];
   }
   if (!targetRow && crewId) {
     targetRow = (await client.query(
-      `SELECT c.id, c.account_id, c.name FROM crew_members cm
+      `SELECT c.id, c.account_id, c.name, c.respect, COALESCE(ap.agent_flag, false) AS agent_flag
+         FROM crew_members cm
          JOIN characters c ON c.account_id = cm.account_id AND c.alive
+         LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
         WHERE cm.crew_id=$1 AND c.id=$2 LIMIT 1`,
       [crewId, targetId],
     )).rows[0];
   }
   if (!targetRow) {
     throw new GameError('not_crewmate', 'That player is not a living member of your Family or Crew.');
+  }
+  if (Boolean(h.acct?.agent_flag) && !targetRow.agent_flag) {
+    throw new GameError('agent_gift', 'Agents cannot pass Hot Loot pieces to human accounts.');
+  }
+  const def = hotLootItemOf(row.item_id);
+  const reqLvl = Math.max(Number(def?.minLvl || 1), Number(hotLootTierOf(row.tier).minLvl || 1));
+  if (levelOf(Number(targetRow.respect || 0)) < reqLvl) {
+    throw new GameError('level_locked', `${targetRow.name} needs Level ${reqLvl} to receive ${def?.name || row.item_id}.`);
   }
 
   const today = dayOf();
@@ -1016,7 +1057,6 @@ export async function giftHotLoot(
     `UPDATE character_hot_loot SET character_id=$2, account_id=$3, equipped=false, source='crew_gift' WHERE id=$1`,
     [row.id, targetRow.id, targetRow.account_id],
   );
-  const def = hotLootItemOf(row.item_id);
   // Codex discovery is restricted to earned drops/milestones (not P2P gifts) to prevent wash-trading milestones.
   await notify(client, targetRow.id, 'hot_loot_gift', {
     from: ch.name,
@@ -1377,16 +1417,14 @@ export async function buyHotLootListing(
       counterparty: ch.id,
     });
   }
+  let houseShare = 0;
   if (fee > 0) {
     await h.ledger(client, {
       currency: 'cash',
       amount: -fee,
       reason: 'hotloot:market:fee',
     });
-    const houseShare = Math.floor(fee / 2);
-    if (houseShare > 0) {
-      await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [houseShare]);
-    }
+    houseShare = Math.floor(fee / 2);
   }
 
   // Transfer item ownership & mark listing sold
@@ -1424,6 +1462,9 @@ export async function buyHotLootListing(
     priceCash,
     fee,
   });
+  if (houseShare > 0) {
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [houseShare]);
+  }
 
   return {
     ok: true,

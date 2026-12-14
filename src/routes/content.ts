@@ -18,7 +18,8 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
 
   app.post('/v1/content/:namespace/instances', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {
     await G.readCharacter(pool, req.user.sub, async () => ({}));
-    return unavailable(reply, 'content_bundle_unavailable', `No active authored content bundle exists for "${String(req.params?.namespace || '')}".`);
+    const ns = typeof req.params?.namespace === 'string' ? req.params.namespace : '';
+    return unavailable(reply, 'content_bundle_unavailable', `No active authored content bundle exists for "${ns}".`);
   });
 
   app.get('/v1/content/instances/:instanceId', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {

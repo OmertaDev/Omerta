@@ -2,8 +2,20 @@
 // THE COMMISSION (design: omerta-commission-design.md). The top-SEATS families by standing vote
 import crypto from 'node:crypto';
 import { GameError, bus, ledger } from './game.ts';
-import { COMMISSION, COMMISSION_ORDINANCES, ordinanceOf, decreeOf, weekOf, dayOf, statesmanRankOf, TICKER_BALLOT, jailed, safeHoused, witproActive, usd } from './rules.ts';
+import { COMMISSION, COMMISSION_ORDINANCES, ordinanceOf, decreeOf, weekOf, dayOf, statesmanRankOf, TICKER_BALLOT, jailed, safeHoused, witproActive, usd, coolLeft, coolWait } from './rules.ts';
 import { approvedStockTokenCatalog } from './stockcatalog.ts';
+
+const ORDINANCE_PROVISIONAL_CHANGE_CD_MS = 12 * 3600 * 1000;
+
+async function lockGangForRole(client: PoolClientLike, ch: CharacterRecord, gangId: DomainValue) {
+  const g = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'The family is gone.');
+  const member = (await client.query(
+    'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2',
+    [gangId, ch.id],
+  )).rows[0];
+  return { g, role: member?.role || null };
+}
 
 const bumpStatecraft = (client: PoolClientLike, accountId: DomainValue, n: DomainValue) =>
   client.query('UPDATE account_persistent SET statecraft = statecraft + $2 WHERE account_id=$1', [accountId, n]);
@@ -12,10 +24,20 @@ async function overrideWeightOf(db: Queryable, week: DomainValue) {
   const seats = await seatedGangs(db);
   const vetoGangId = (await db.query('SELECT gang_id FROM commission_vetoes WHERE week=$1', [week])).rows[0]?.gang_id || null;
   const ov = new Set((await db.query('SELECT gang_id FROM commission_overrides WHERE week=$1', [week])).rows.map((r: DomainValue) => String(r.gang_id)));
+  if (!ov.size) return 0;
   let w = 0;
-  for (let i = 0; i < seats.length; i++) {
-    if (vetoGangId && String(seats[i].id) === String(vetoGangId)) continue; // exclude the family that cast the veto
-    if (ov.has(String(seats[i].id))) w += (COMMISSION.SEATS - i);
+  if (seats.length > 0) {
+    for (let i = 0; i < seats.length; i++) {
+      if (vetoGangId && String(seats[i].id) === String(vetoGangId)) continue; // exclude the family that cast the veto
+      if (ov.has(String(seats[i].id))) w += (COMMISSION.SEATS - i);
+    }
+    return w;
+  }
+  // Fallback when season rollover empties live seats: preserve historical override weight from stamped prior-week ballots.
+  const priorBallots = await rankedBallots(db, Number(week) - 1);
+  for (const b of priorBallots) {
+    if (vetoGangId && String(b.gang_id) === String(vetoGangId)) continue;
+    if (ov.has(String(b.gang_id))) w += Number(b.weight || 0);
   }
   return w;
 }
@@ -139,7 +161,11 @@ export async function activeOrdinance(db: Queryable, week = weekOf()) {
 }
 
 export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss') {
+  if (!h.owned.gangId || (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')) {
+    throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  }
+  const { role: liveRole } = await lockGangForRole(client, ch, h.owned.gangId);
+  if (liveRole !== 'boss' && liveRole !== 'underboss') {
     throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
   }
   const ord = ordinanceOf(ordinanceId);
@@ -151,12 +177,31 @@ export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: Domain
   }
   const standing = Number(seats[seatIdx].standing);
   const week = weekOf();
+  const priorActive = await tallyOrdinance(client, week - 1);
+  if (!priorActive) {
+    const existingVote = (await client.query(
+      'SELECT ordinance, updated_at FROM commission_ordinance_votes WHERE week=$1 AND gang_id=$2 FOR UPDATE',
+      [week, h.owned.gangId],
+    )).rows[0];
+    if (existingVote && existingVote.ordinance !== ord.id && existingVote.updated_at) {
+      const cd = coolLeft(new Date(existingVote.updated_at).getTime() + ORDINANCE_PROVISIONAL_CHANGE_CD_MS);
+      if (cd > 0) {
+        throw new GameError(
+          'cooldown',
+          `While the provisional city ordinance is active, your family can switch its vote again in ${coolWait(cd)}.`,
+          { cooldownSeconds: cd },
+        );
+      }
+    }
+  }
   await client.query(
     `INSERT INTO commission_ordinance_votes (week, gang_id, ordinance, standing, updated_at)
      VALUES ($1,$2,$3,$4,now())
      ON CONFLICT (week, gang_id) DO UPDATE SET ordinance=$3, standing=$4, updated_at=now()`,
     [week, h.owned.gangId, ord.id, standing],
   );
+  const minTotalWeight = seats.length === 1 ? COMMISSION.SEATS : 6;
+  const provisionalActive = !priorActive && !!(await tallyOrdinance(client, week, { minTotalWeight }));
   bus.emit(`gang:${h.owned.gangId}`, { type: 'ordinance_vote', ordinance: ord.id });
   await h.track(client, ch.account_id, 'ordinance_vote', { ordinance: ord.id, week, standing });
   return {
@@ -165,7 +210,7 @@ export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: Domain
     ordinanceId: ord.id,
     name: ord.name,
     weight: COMMISSION.SEATS - seatIdx,
-    takesEffectWeek: week + 1,
+    takesEffectWeek: provisionalActive ? week : week + 1,
   };
 }
 
@@ -198,7 +243,10 @@ export async function ordinanceBoard(pool: DbPool) {
 }
 
 export async function castVote(ch: CharacterRecord, decreeId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')
+  if (!h.owned.gangId || (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss'))
+    throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  const { role: liveRole } = await lockGangForRole(client, ch, h.owned.gangId);
+  if (liveRole !== 'boss' && liveRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
   if (!decreeOf(decreeId)) throw new GameError('bad_decree', 'No such motion before the Commission.');
   const seats = await seatedGangs(client);
@@ -222,7 +270,10 @@ export async function castVote(ch: CharacterRecord, decreeId: DomainValue, clien
 }
 
 export async function proposeDecree(ch: CharacterRecord, decreeId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')
+  if (!h.owned.gangId || (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss'))
+    throw new GameError('rank', 'Only the boss or underboss moves a motion for the family.');
+  const { g, role: liveRole } = await lockGangForRole(client, ch, h.owned.gangId);
+  if (liveRole !== 'boss' && liveRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss moves a motion for the family.');
   if (!decreeOf(decreeId)) throw new GameError('bad_decree', 'No such motion before the Commission.');
   const seats = await seatedGangs(client);
@@ -230,15 +281,13 @@ export async function proposeDecree(ch: CharacterRecord, decreeId: DomainValue, 
     throw new GameError('no_seat', `The Commission seats the top ${COMMISSION.SEATS} families. Earn the standing.`);
   const week = weekOf();
   const deposit = COMMISSION.PROPOSAL_DEPOSIT;
-  await bumpStatecraft(client, ch.account_id, COMMISSION.STATECRAFT_PROPOSE);
-  const g = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
-  if (!g) throw new GameError('no_gang', 'The family is gone.');
   if (Number(g.treasury) < deposit)
     throw new GameError('treasury', `A motion takes a ${usd(deposit)} deposit from the treasury.`);
   try {
     await client.query('INSERT INTO commission_proposals (week, gang_id, decree, deposit, proposer_account) VALUES ($1,$2,$3,$4,$5)',
       [week, h.owned.gangId, decreeId, deposit, ch.account_id]);
   } catch { throw new GameError('proposed', 'The family already has a motion on the table this week.'); }
+  await bumpStatecraft(client, ch.account_id, COMMISSION.STATECRAFT_PROPOSE);
   await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [h.owned.gangId, deposit]);
   await h.ledger(client, { currency: 'cash', amount: -deposit, reason: 'commission:proposal', counterparty: h.owned.gangId });
   bus.emit('streets', { type: 'commission_proposal', family: seats.find((s: DomainValue) => s.id === h.owned.gangId)?.name, decree: decreeId, name: decreeOf(decreeId)?.name });
@@ -256,7 +305,8 @@ export async function settleProposals(pool: DbPool, opts: DomainValue = {}) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const winner = await activeDecree(client, week + 1);
+      // Settle week W proposals against the frozen week W election tally (immune to week W+1 veto/override timing races).
+      const winner = await tallyWinner(client, week);
       const preRows = (await client.query(
         "SELECT p.gang_id FROM commission_proposals p WHERE p.status='open' AND p.week=$1 ORDER BY p.gang_id", [week])).rows;
       if (!preRows.length) { await client.query('COMMIT'); continue; }
@@ -312,7 +362,7 @@ export async function settleProposals(pool: DbPool, opts: DomainValue = {}) {
         [week],
       )).rows;
       if (!prePots.length) { await client.query('COMMIT'); continue; }
-      const decreeWinner = await activeDecree(client, week + 1);
+      const decreeWinner = await tallyWinner(client, week);
       const decreeBallots = await rankedBallots(client, week);
       const ordWinner = await tallyOrdinance(client, week);
       const ordBallots = await rankedOrdinanceBallots(client, week);
@@ -444,8 +494,9 @@ export async function postLobbyPot(ch: CharacterRecord, body: DomainValue, clien
     if (!gangId) throw new GameError('no_gang', 'Join or found a family first.');
     if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')
       throw new GameError('rank', 'Only the boss or underboss commits the family treasury.');
-    const g = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
-    if (!g) throw new GameError('no_gang', 'The family is gone.');
+    const { g, role: liveRole } = await lockGangForRole(client, ch, gangId);
+    if (liveRole !== 'boss' && liveRole !== 'underboss')
+      throw new GameError('rank', 'Only the boss or underboss commits the family treasury.');
     if (Number(g.treasury) < amt) throw new GameError('treasury', 'Not enough in the family treasury.');
     await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [gangId, amt]);
     await client.query(
@@ -522,7 +573,9 @@ export async function lobbyBoard(db: Queryable, week = weekOf()) {
 }
 
 export async function vetoDecree(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
-  if (h.owned.gangRole !== 'boss') throw new GameError('rank', 'The veto is the boss chair speaking — nobody speaks for it.');
+  if (!h.owned.gangId || h.owned.gangRole !== 'boss') throw new GameError('rank', 'The veto is the boss chair speaking — nobody speaks for it.');
+  const { role: liveRole } = await lockGangForRole(client, ch, h.owned.gangId);
+  if (liveRole !== 'boss') throw new GameError('rank', 'The veto is the boss chair speaking — nobody speaks for it.');
   const seats = await seatedGangs(client);
   if (!seats.length || seats[0].id !== h.owned.gangId)
     throw new GameError('head', 'Only the head of the table kills a decree.');
@@ -541,7 +594,10 @@ export async function vetoDecree(ch: CharacterRecord, client: PoolClientLike, h:
 }
 
 export async function overrideVeto(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
-  if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')
+  if (!h.owned.gangId || (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss'))
+    throw new GameError('rank', 'Only the boss or underboss moves the family to override.');
+  const { role: liveRole } = await lockGangForRole(client, ch, h.owned.gangId);
+  if (liveRole !== 'boss' && liveRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss moves the family to override.');
   const week = weekOf();
   const seats = await seatedGangs(client);
@@ -632,7 +688,10 @@ export async function commissionBoard(pool: DbPool) {
 }
 
 export async function castTickerVote(ch: CharacterRecord, ticker: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')
+  if (!h.owned.gangId || (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss'))
+    throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  const { role: liveRole } = await lockGangForRole(client, ch, h.owned.gangId);
+  if (liveRole !== 'boss' && liveRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
   const t = String(ticker || '').toUpperCase();
   const catalog = await approvedStockTokenCatalog(client);
@@ -678,7 +737,7 @@ export async function sweepTickerBallot(pool: DbPool) {
   const day = dayOf() - 1;
   if (day < 0) return { resolved: false };
   if ((await pool.query('SELECT 1 FROM ticker_ballot_results WHERE day=$1', [day])).rows[0]) return { resolved: false };
-  const everVoted = (await pool.query('SELECT 1 FROM commission_ticker_votes LIMIT 1')).rows[0];
+  const everVoted = (await pool.query('SELECT 1 FROM commission_ticker_votes WHERE day <= $1 LIMIT 1', [day])).rows[0];
   if (!everVoted) return { resolved: false };
   const won = await tallyTickerDay(pool, day);
   const catalog = await approvedStockTokenCatalog(pool);

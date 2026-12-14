@@ -601,7 +601,8 @@ a.artifact-card:active { transform: translateY(0) scale(var(--scale-close)); }
   text-transform: uppercase;
 }
 .share-stat--warning .share-stat__value { color: var(--om-status-warning); }
-.share-cta {
+.share-cta,
+.share-cta-secondary {
   min-height: 50px;
   display: inline-flex;
   align-items: center;
@@ -620,13 +621,15 @@ a.artifact-card:active { transform: translateY(0) scale(var(--scale-close)); }
     box-shadow var(--duration-fast) var(--ease-smooth-out),
     transform var(--duration-micro) var(--ease-out);
 }
-.share-cta:hover {
+.share-cta:hover,
+.share-cta-secondary:hover {
   border-color: var(--om-action-primary-hover);
   background: var(--om-action-primary-hover);
   box-shadow: 0 14px 34px -22px rgb(224 189 114 / 76%);
   transform: translateY(-1px);
 }
-.share-cta:active { transform: translateY(1px) scale(var(--scale-close)); }
+.share-cta:active,
+.share-cta-secondary:active { transform: translateY(1px) scale(var(--scale-close)); }
 .share-copy {
   max-width: 58ch;
   margin: 16px auto 0;

@@ -37,9 +37,50 @@ import * as World from '../world.ts';
 import * as NpcWar from '../npcwar.ts';
 
 export function register(app: DomainValue, { pool, auth, modAuth }: DomainValue) {
-    app.get('/v1/leaderboard/tycoons', { preHandler: auth }, async () => E.tycoonLeaderboard(pool));
-    app.get('/v1/leaderboard/territory', { preHandler: auth }, async () => Territory.territoryLeaderboard(pool)); // THE EMPIRE board
-    app.get('/v1/leaderboard/launderers', { preHandler: auth }, async () => ({ launderers: await Business.laundererLeaderboard(pool) }));
+    // Wave 35 (#46): Single-flight TTL cache across all global leaderboard endpoints (30s in prod / Postgres,
+    // configurable via LEADERBOARD_CACHE_MS or STANDING_CACHE_MS).
+    const cached = <T>(fn: () => Promise<T>) => memo(fn, Standing.leaderboardCacheMs);
+    const tycoonsBoard = cached(() => E.tycoonLeaderboard(pool));
+    const territoryBoard = cached(() => Territory.territoryLeaderboard(pool));
+    const launderersBoard = cached(async () => ({ launderers: await Business.laundererLeaderboard(pool) }));
+    const stableBoard = cached(() => Stable.stableLeaderboard(pool));
+    const racesBoard = cached(() => Races.raceLeaderboard(pool));
+    const portBoard = cached(() => Port.portLeaderboard(pool));
+    const statesmenBoard = cached(() => Commission.statesmenLeaderboard(pool));
+    const familyPortfolioBoard = cached(() => Portfolio.familyPortfolioLeaderboard(pool));
+    const portfolioBoard = cached(() => Portfolio.portfolioLeaderboard(pool));
+    const foundationBoard = cached(() => V.foundationLeaderboard(pool));
+    const estatesBoard = cached(() => Estate.estateLeaderboard(pool));
+    const collectorsBoard = cached(() => Estate.collectorLeaderboard(pool));
+    const streetsBoard = cached(() => Deeds.greatStreetsLeaderboard(pool));
+    const wireBoard = cached(() => Wire.wireLeaderboard(pool));
+    const convoyBoard = cached(() => Convoy.convoyLeaderboard(pool));
+    const heistsBoard = cached(() => Heists.heistLeaderboard(pool));
+    const hitmenBoard = cached(() => S.hitmanLeaderboard(pool));
+    const agentsBoard = cached(async () => ({ agents: await W.agentLeaderboard(pool) }));
+    const feudsBoard = cached(() => S.feudLeaderboard(pool));
+    const kingpinsBoard = cached(() => K.kingpinLeaderboard(pool));
+    const tradesBoard = cached(() => Mastery.tradesLeaderboard(pool));
+    const sovBoard = cached(() => Sov.sovLeaderboard(pool));
+    const bloodlineBoard = cached(() => Bloodline.bloodlineLeaderboard(pool));
+    const honorBoard = cached(() => Honor.honorLeaderboard(pool));
+    const commandersBoard = cached(() => Soldiers.commanderLeaderboard(pool));
+    const collectionBoard = cached(() => Collection.collectionLeaderboard(pool));
+    const underwritersBoard = cached(() => Bonds.underwriterLeaderboard(pool));
+    const patronsBoard = cached(() => Store.benefactorLeaderboard(pool));
+    const buildersBoard = cached(() => Mega.builderLeaderboard(pool));
+    const familyBuildBoard = cached(() => Mega.familyBuildLeaderboard(pool));
+    const duelsBoard = cached(() => Duels.duelLeaderboard(pool));
+    const cluesBoard = cached(() => Clues.clueLeaderboard(pool));
+    const worldBoard = cached(() => World.worldLeaderboard(pool));
+    const bloodWarsBoard = cached(() => NpcWar.bloodWarLeaderboard(pool));
+    const conquestBoard = cached(() => NpcWar.conquestLeaderboard(pool));
+    const familyWarsBoard = cached(() => NpcWar.familyWarWinsLeaderboard(pool));
+    const frontierBoard = cached(() => World.frontierLeaderboard(pool));
+
+    app.get('/v1/leaderboard/tycoons', { preHandler: auth }, async () => tycoonsBoard());
+    app.get('/v1/leaderboard/territory', { preHandler: auth }, async () => territoryBoard()); // THE EMPIRE board
+    app.get('/v1/leaderboard/launderers', { preHandler: auth }, async () => launderersBoard());
     app.get('/v1/leaderboard/nightlife', { preHandler: auth }, async (req: DomainValue) => {
       const cid = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0]?.id;
       return Speakeasy.nightlifeLeaderboard(pool, cid || '');
@@ -48,20 +89,20 @@ export function register(app: DomainValue, { pool, auth, modAuth }: DomainValue)
       const cid = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [req.user.sub])).rows[0]?.id;
       return Boxing.boxingLeaderboard(pool, cid || '');
     });
-    app.get('/v1/leaderboard/stable', { preHandler: auth }, async () => Stable.stableLeaderboard(pool));
-    app.get('/v1/leaderboard/races', { preHandler: auth }, async () => Races.raceLeaderboard(pool));
-    app.get('/v1/leaderboard/port', { preHandler: auth }, async () => Port.portLeaderboard(pool)); // THE SMUGGLER'S LEGEND board
-    app.get('/v1/leaderboard/statesmen', { preHandler: auth }, async () => Commission.statesmenLeaderboard(pool)); // the survives-death political legend
-    app.get('/v1/leaderboard/family-portfolio', { preHandler: auth }, async () => Portfolio.familyPortfolioLeaderboard(pool));
-    app.get('/v1/leaderboard/portfolio', { preHandler: auth }, async () => Portfolio.portfolioLeaderboard(pool));
-    app.get('/v1/leaderboard/foundation', { preHandler: auth }, async () => V.foundationLeaderboard(pool));
-    app.get('/v1/leaderboard/estates', { preHandler: auth }, async () => Estate.estateLeaderboard(pool));
-    app.get('/v1/leaderboard/collectors', { preHandler: auth }, async () => Estate.collectorLeaderboard(pool)); // the survives-death Collector legend + the Patron
-    app.get('/v1/leaderboard/streets', { preHandler: auth }, async () => Deeds.greatStreetsLeaderboard(pool)); // THE GREAT STREETS — deeds ranked by their legend
-    app.get('/v1/leaderboard/wire', { preHandler: auth }, async () => Wire.wireLeaderboard(pool));
-    app.get('/v1/leaderboard/convoy', { preHandler: auth }, async () => Convoy.convoyLeaderboard(pool));
-    app.get('/v1/leaderboard/heists', { preHandler: auth }, async () => Heists.heistLeaderboard(pool));
-    app.get('/v1/leaderboard/hitmen', { preHandler: auth }, async () => S.hitmanLeaderboard(pool));
+    app.get('/v1/leaderboard/stable', { preHandler: auth }, async () => stableBoard());
+    app.get('/v1/leaderboard/races', { preHandler: auth }, async () => racesBoard());
+    app.get('/v1/leaderboard/port', { preHandler: auth }, async () => portBoard()); // THE SMUGGLER'S LEGEND board
+    app.get('/v1/leaderboard/statesmen', { preHandler: auth }, async () => statesmenBoard()); // the survives-death political legend
+    app.get('/v1/leaderboard/family-portfolio', { preHandler: auth }, async () => familyPortfolioBoard());
+    app.get('/v1/leaderboard/portfolio', { preHandler: auth }, async () => portfolioBoard());
+    app.get('/v1/leaderboard/foundation', { preHandler: auth }, async () => foundationBoard());
+    app.get('/v1/leaderboard/estates', { preHandler: auth }, async () => estatesBoard());
+    app.get('/v1/leaderboard/collectors', { preHandler: auth }, async () => collectorsBoard()); // the survives-death Collector legend + the Patron
+    app.get('/v1/leaderboard/streets', { preHandler: auth }, async () => streetsBoard()); // THE GREAT STREETS — deeds ranked by their legend
+    app.get('/v1/leaderboard/wire', { preHandler: auth }, async () => wireBoard());
+    app.get('/v1/leaderboard/convoy', { preHandler: auth }, async () => convoyBoard());
+    app.get('/v1/leaderboard/heists', { preHandler: auth }, async () => heistsBoard());
+    app.get('/v1/leaderboard/hitmen', { preHandler: auth }, async () => hitmenBoard());
     app.get('/v1/leaderboard/city', { preHandler: auth }, async (req: DomainValue) => ({
       board: await Standing.cityStanding(pool),
       you: await Standing.myStanding(pool, req.user.sub),
@@ -71,8 +112,8 @@ export function register(app: DomainValue, { pool, auth, modAuth }: DomainValue)
     const flagshipBoard = memo(async () => {
       const [city, hitmen, tycoons, agents, recruiters, familiesRes] = await Promise.all([
         Standing.cityStanding(pool, 10),
-        S.hitmanLeaderboard(pool),
-        E.tycoonLeaderboard(pool),
+        hitmenBoard(),
+        tycoonsBoard(),
         W.agentLeaderboard(pool),
         W.recruiterLeaderboard(pool),
         pool.query(
@@ -114,25 +155,25 @@ export function register(app: DomainValue, { pool, auth, modAuth }: DomainValue)
       recruiters: await W.recruiterLeaderboard(pool), families: await W.recruitingFamilyLeaderboard(pool),
       push: await G.referralPushStatus(pool) }), Standing.standingCacheMs);
     app.get('/v1/leaderboard/recruiters', { preHandler: auth }, async () => recruitersBoard()); // the active recruitment DRIVE (2×… payouts), publicly visible
-    app.get('/v1/leaderboard/agents', { preHandler: auth }, async () => ({ agents: await W.agentLeaderboard(pool) }));
+    app.get('/v1/leaderboard/agents', { preHandler: auth }, async () => agentsBoard());
     app.get('/v1/capo', { preHandler: auth }, async (req: DomainValue) => W.capoBoard(pool, req.user.sub));
-    app.get('/v1/leaderboard/feuds', { preHandler: auth }, async () => S.feudLeaderboard(pool));
-    app.get('/v1/leaderboard/kingpins', { preHandler: auth }, async () => K.kingpinLeaderboard(pool));
-    app.get('/v1/leaderboard/trades', { preHandler: auth }, async () => Mastery.tradesLeaderboard(pool)); // THE TRADES lifetime legend
-    app.get('/v1/leaderboard/sov', { preHandler: auth }, async () => Sov.sovLeaderboard(pool));
-    app.get('/v1/leaderboard/bloodline', { preHandler: auth }, async () => Bloodline.bloodlineLeaderboard(pool));
-    app.get('/v1/leaderboard/honor', { preHandler: auth }, async () => Honor.honorLeaderboard(pool));
-    app.get('/v1/leaderboard/commanders', { preHandler: auth }, async () => Soldiers.commanderLeaderboard(pool));
-    app.get('/v1/leaderboard/collection', { preHandler: auth }, async () => Collection.collectionLeaderboard(pool));
-    app.get('/v1/leaderboard/underwriters', { preHandler: auth }, async () => Bonds.underwriterLeaderboard(pool));
-    app.get('/v1/leaderboard/patrons', { preHandler: auth }, async () => Store.benefactorLeaderboard(pool));
-    app.get('/v1/leaderboard/builders', { preHandler: auth }, async () => Mega.builderLeaderboard(pool));
-    app.get('/v1/leaderboard/family-build', { preHandler: auth }, async () => Mega.familyBuildLeaderboard(pool));
-    app.get('/v1/leaderboard/duels', { preHandler: auth }, async () => Duels.duelLeaderboard(pool));
-    app.get('/v1/leaderboard/clues', { preHandler: auth }, async () => Clues.clueLeaderboard(pool));
-    app.get('/v1/leaderboard/world', { preHandler: auth }, async () => World.worldLeaderboard(pool)); // THE WAR EFFORT board
-    app.get('/v1/leaderboard/blood-wars', { preHandler: auth }, async () => NpcWar.bloodWarLeaderboard(pool)); // THE BLOOD WAR — family-killers
-    app.get('/v1/leaderboard/conquest', { preHandler: auth }, async () => NpcWar.conquestLeaderboard(pool)); // THE CONQUEST — NPC vassals held
-    app.get('/v1/leaderboard/family-wars', { preHandler: auth }, async () => NpcWar.familyWarWinsLeaderboard(pool)); // THE FAMILY WAR — campaign wins
-    app.get('/v1/leaderboard/frontier', { preHandler: auth }, async () => World.frontierLeaderboard(pool)); // THE FRONTIER board
+    app.get('/v1/leaderboard/feuds', { preHandler: auth }, async () => feudsBoard());
+    app.get('/v1/leaderboard/kingpins', { preHandler: auth }, async () => kingpinsBoard());
+    app.get('/v1/leaderboard/trades', { preHandler: auth }, async () => tradesBoard()); // THE TRADES lifetime legend
+    app.get('/v1/leaderboard/sov', { preHandler: auth }, async () => sovBoard());
+    app.get('/v1/leaderboard/bloodline', { preHandler: auth }, async () => bloodlineBoard());
+    app.get('/v1/leaderboard/honor', { preHandler: auth }, async () => honorBoard());
+    app.get('/v1/leaderboard/commanders', { preHandler: auth }, async () => commandersBoard());
+    app.get('/v1/leaderboard/collection', { preHandler: auth }, async () => collectionBoard());
+    app.get('/v1/leaderboard/underwriters', { preHandler: auth }, async () => underwritersBoard());
+    app.get('/v1/leaderboard/patrons', { preHandler: auth }, async () => patronsBoard());
+    app.get('/v1/leaderboard/builders', { preHandler: auth }, async () => buildersBoard());
+    app.get('/v1/leaderboard/family-build', { preHandler: auth }, async () => familyBuildBoard());
+    app.get('/v1/leaderboard/duels', { preHandler: auth }, async () => duelsBoard());
+    app.get('/v1/leaderboard/clues', { preHandler: auth }, async () => cluesBoard());
+    app.get('/v1/leaderboard/world', { preHandler: auth }, async () => worldBoard()); // THE WAR EFFORT board
+    app.get('/v1/leaderboard/blood-wars', { preHandler: auth }, async () => bloodWarsBoard()); // THE BLOOD WAR — family-killers
+    app.get('/v1/leaderboard/conquest', { preHandler: auth }, async () => conquestBoard()); // THE CONQUEST — NPC vassals held
+    app.get('/v1/leaderboard/family-wars', { preHandler: auth }, async () => familyWarsBoard()); // THE FAMILY WAR — campaign wins
+    app.get('/v1/leaderboard/frontier', { preHandler: auth }, async () => frontierBoard()); // THE FRONTIER board
 }

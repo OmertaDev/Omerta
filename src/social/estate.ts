@@ -953,6 +953,7 @@ export async function retireElder(ch: CharacterRecord, body: DomainValue, client
     if (/^omr_/i.test(heirName)) {
       throw new GameError('name', 'Names starting with omr_ are reserved for referral codes.');
     }
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('char_name:' || LOWER($1::text)))", [heirName]);
     const clash = (await client.query(
       'SELECT 1 FROM characters WHERE LOWER(name)=LOWER($1) AND alive AND id<>$2 LIMIT 1',
       [heirName, ch.id],
@@ -965,6 +966,7 @@ export async function retireElder(ch: CharacterRecord, body: DomainValue, client
     if (refClash) throw new GameError('taken', 'That name collides with a reserved referral code.');
   } else {
     let candidate = defaultHeirName(String(ch.name || 'Heir'), nextGen);
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('char_name:' || LOWER($1::text)))", [candidate]);
     const clash = (await client.query(
       'SELECT 1 FROM characters WHERE LOWER(name)=LOWER($1) AND alive AND id<>$2 LIMIT 1',
       [candidate, ch.id],

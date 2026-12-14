@@ -268,4 +268,11 @@ export type AgentDispatchCommand =
   | { readonly kind: 'concession_refund' }
   | { readonly kind: 'race_npc'; readonly carId: string; readonly tier: string; readonly nos: boolean }
   | { readonly kind: 'favor_run'; readonly favorId: string }
-  | { readonly kind: 'ally_rescue'; readonly targetId: string };
+  | { readonly kind: 'ally_rescue'; readonly targetId: string }
+  | { readonly kind: 'hotloot_milestone'; readonly levelReq: number }
+  | { readonly kind: 'hotloot_equip'; readonly lootId: string }
+  | { readonly kind: 'hotloot_activate'; readonly lootId: string }
+  | { readonly kind: 'hotloot_salvage'; readonly lootId: string }
+  | { readonly kind: 'hustle_advance' }
+  | { readonly kind: 'primetime_siege_join' }
+  | { readonly kind: 'duel_challenge'; readonly targetId: string; readonly amount: number };

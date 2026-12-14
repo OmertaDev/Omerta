@@ -38,6 +38,35 @@ function resolveGatewayTarget(name: DomainValue, args: DomainValue): { url: stri
   return actionTarget(name, args);
 }
 
+const TICKING_TX_KINDS = new Set(['business_upkeep', 'heal', 'law_bribe', 'safehouse']);
+const VOLATILE_PREVIEW_KEYS = new Set(['currentHealth', 'exposure', 'totalUpkeep', 'pending', 'upkeepOwed', 'generatedAt', 'observedAt']);
+
+function spendAmountOf(preview: DomainValue): number | null {
+  if (!preview || typeof preview !== 'object') return null;
+  for (const k of ['totalUpkeep', 'cost', 'totalOutlay', 'totalCost', 'owed']) {
+    const v = Number(preview[k]);
+    if (Number.isFinite(v) && v >= 0) return v;
+  }
+  return null;
+}
+
+function stablePreviewForDigest(capability: DomainValue, preview: DomainValue) {
+  if (!preview || typeof preview !== 'object' || Array.isArray(preview)) return preview;
+  const isTickingTx = capability === 'prepare_transaction' && TICKING_TX_KINDS.has(String(preview.kind || ''));
+  const out: DomainRow = {};
+  for (const [k, v] of Object.entries(preview)) {
+    if (VOLATILE_PREVIEW_KEYS.has(k)) continue;
+    if (isTickingTx && k === 'cost') continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+function maxSpendCeiling(origSpend: number | null): number | null {
+  if (origSpend === null) return null;
+  return origSpend + Math.max(250, Math.ceil(origSpend * 0.02));
+}
+
 export function createAgentGateway({ pool, security, context, capabilities, dispatch, resolveReceipt, onPreparation, now = Date.now }: DomainValue) {
   const registry = new Map(capabilities.map((capability: DomainValue) => [capability.name, capability]));
   const inFlightConfirms = new Map<string, Promise<DomainValue>>();
@@ -69,18 +98,24 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
     const target = resolveGatewayTarget(name, args);
     const preview = await context.prepare(name, principal.accountId, args, { scopes: principal.scopes });
     if (preview.available === false) fail('action_not_available', 409);
+    const stablePreview = stablePreviewForDigest(name, preview);
+    const computedDigest = hash(canonical({ name, args, preview: stablePreview, target }));
     if (prior) {
       if (new Date(prior.expires_at).getTime() <= now()) fail('preparation_expired', 409);
-      if (hash(canonical({ name, args, preview, target })) !== prior.digest) fail('stale_preparation', 409);
+      if (computedDigest !== prior.digest) fail('stale_preparation', 409);
       return previewView(prior);
     }
     const id = crypto.randomUUID(), nonce = crypto.randomBytes(32).toString('base64url');
-    const digest = hash(canonical({ name, args, preview, target }));
+    const origSpend = name === 'prepare_transaction' && TICKING_TX_KINDS.has(String(preview?.kind || ''))
+      ? spendAmountOf(preview)
+      : null;
+    const storedPreview = origSpend !== null ? { ...preview, maxSpend: maxSpendCeiling(origSpend) } : preview;
+    const digest = computedDigest;
     const expiresAt = new Date(now() + 10 * 60000).toISOString();
     await pool.query(`INSERT INTO agent_gateway_preparations
       (id,connection_id,account_id,request_id,capability,arguments_json,preview_json,target_json,digest,nonce,expires_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (connection_id,request_id) DO NOTHING`,
-    [id, principal.connectionId, principal.accountId, requestId, name, canonical(args), canonical(preview), canonical(target), digest, nonce, expiresAt]);
+    [id, principal.connectionId, principal.accountId, requestId, name, canonical(args), canonical(storedPreview), canonical(target), digest, nonce, expiresAt]);
     const row = (await pool.query(`SELECT * FROM agent_gateway_preparations
       WHERE connection_id=$1 AND request_id=$2`, [principal.connectionId, requestId])).rows[0];
     const view = previewView(row);
@@ -153,7 +188,16 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
       if (!['pending', 'executing'].includes(row.state)) fail('preparation_unavailable', 409);
       if (new Date(row.expires_at).getTime() <= now()) fail('preparation_expired', 409);
       const preview = await context.prepare(row.capability, accountId, args, { scopes: principal.scopes });
-      if (preview.available === false || hash(canonical({ name: row.capability, args, preview, target })) !== row.digest) fail('stale_preparation', 409);
+      const liveStable = stablePreviewForDigest(row.capability, preview);
+      if (preview.available === false || hash(canonical({ name: row.capability, args, preview: liveStable, target })) !== row.digest) fail('stale_preparation', 409);
+      if (row.capability === 'prepare_transaction' && TICKING_TX_KINDS.has(String(preview?.kind || ''))) {
+        const storedPrev = JSON.parse(row.preview_json || '{}');
+        const cap = Number.isFinite(Number(storedPrev?.maxSpend))
+          ? Number(storedPrev.maxSpend)
+          : maxSpendCeiling(spendAmountOf(storedPrev));
+        const liveSpend = spendAmountOf(preview);
+        if (cap !== null && liveSpend !== null && liveSpend > cap) fail('stale_preparation', 409);
+      }
       if (row.state === 'pending') {
         const claimed = await pool.query(
           `UPDATE agent_gateway_preparations SET state='executing',confirmed_at=COALESCE(confirmed_at,$1)
@@ -190,6 +234,21 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
     } finally {
       inFlightConfirms.delete(inflightKey);
     }
+  }
+  async function cancel(accountId: DomainValue, preparationId: DomainValue) {
+    const row = await loadPreparation(accountId, preparationId);
+    if (row.state === 'canceled') return previewView(row, true);
+    if (row.state !== 'pending') fail('preparation_unavailable', 409);
+    const res = await pool.query(
+      `UPDATE agent_gateway_preparations SET state='canceled' WHERE id=$1 AND account_id=$2 AND state='pending' RETURNING *`,
+      [row.id, accountId],
+    );
+    const updated = res.rows[0] || await loadPreparation(accountId, row.id);
+    const view = previewView(updated, true);
+    if (typeof onPreparation === 'function') {
+      Promise.resolve(onPreparation({ accountId, event: 'canceled', state: updated.state, preparation: previewView(updated, false) })).catch(() => {});
+    }
+    return view;
   }
   async function activity(accountId: DomainValue) {
     const rows = (await pool.query(`SELECT r.*,c.provider,c.scopes_json,p.state AS confirmation_state
@@ -228,7 +287,7 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
       throw error;
     }
   }
-  return { execute, confirm, activity, preparations, observe,
+  return { execute, confirm, cancel, activity, preparations, observe,
     capabilities: (principal: DomainValue) => capabilities.filter((c: DomainValue) => c.scopes.every((scope: DomainValue) => principal.scopes.includes(scope))),
     preparation: async (accountId: DomainValue, id: DomainValue) => previewView(await loadPreparation(accountId, id), true),
   };
