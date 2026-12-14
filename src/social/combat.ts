@@ -174,7 +174,6 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
   if (safeHoused(victim)) throw new GameError('safe', "They've gone to ground — your people can't find them.");
   if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (penSafe(victim) || inHole(victim)) throw new GameError('protected', "They're locked down where you can't reach.");
-  if (victim.loc !== ch.loc) throw new GameError('district', "They're not in this district — track them down first.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('family', "They're family. Omertà.");
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('crew', "They run with your crew. Not you.");
   if (h.owned.gangId && h.victimOwned.gangId && h.owned.gangId !== h.victimOwned.gangId
