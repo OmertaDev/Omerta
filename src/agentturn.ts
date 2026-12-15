@@ -2596,7 +2596,7 @@ async function hotLootAndActivityActions(
           cost: {}, reward: { encounterId: enc.active.id, move }, risk: { level: 'none' },
         }, { respect: 2, confidence: 0.9,
           basis: 'Plays the tactical counter-move in an active isolated City 1.5 PvE district drill.' }));
-      } else if (enc && !enc.active) {
+      } else if (enc && !enc.active && lvl >= 3) {
         const drill = (Array.isArray(enc.drills) ? enc.drills : [])
           .find((d: { district?: string; completed?: boolean; id?: string; title?: string }) =>
             d.district === ch.loc && !d.completed && d.id);

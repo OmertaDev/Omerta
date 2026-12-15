@@ -156,6 +156,7 @@ try {
   const recFighter = await call('POST', '/v1/boxing/recruit', agentA.token, { name: 'Iron Vito' });
   assert.equal(recFighter.status, 200, JSON.stringify(recFighter.body));
   const fighterId = recFighter.body.id;
+  await app.pool.query('UPDATE fighters SET power = 18, chin = 18, speed = 18 WHERE id = $1', [fighterId]);
   const boxTrain = await actOn(agentA.token, (a) => a.kind === 'boxing_train' && a.body?.fighter === fighterId);
   assert.equal(boxTrain.actRes.status, 200, JSON.stringify(boxTrain.actRes.body));
   assert.equal(boxTrain.actRes.body.result.ok, true);
@@ -171,6 +172,7 @@ try {
   const buyDog = await call('POST', '/v1/stable/buy', agentA.token, { kind: 'dog', name: 'Docks Bullet' });
   assert.equal(buyDog.status, 200, JSON.stringify(buyDog.body));
   const racerId = buyDog.body.id;
+  await app.pool.query('UPDATE racers SET speed = 18, stamina = 18, heart = 18 WHERE id = $1', [racerId]);
   const stableTrain = await actOn(agentA.token, (a) => a.kind === 'stable_train' && a.path === `/v1/stable/train/${racerId}`);
   assert.equal(stableTrain.actRes.status, 200, JSON.stringify(stableTrain.actRes.body));
   assert.equal(stableTrain.actRes.body.result.ok, true);

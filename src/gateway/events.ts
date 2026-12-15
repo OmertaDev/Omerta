@@ -590,9 +590,16 @@ export function createEventGateway({ pool, authorize, bus, heartbeatMs = 30_000 
       })());
     }
     const batches = await Promise.all(queries);
-    const rows = batches.flat().sort((a, b) => new Date(String(a.at)).getTime() - new Date(String(b.at)).getTime()
-      || SOURCES.indexOf(a.source as typeof SOURCES[number]) - SOURCES.indexOf(b.source as typeof SOURCES[number])
-      || String(a.id).localeCompare(String(b.id)));
+    const rows = batches.flat().sort((a, b) => {
+      const atA = normalizeMicros(typeof a.cursor_at === 'string' ? a.cursor_at : iso(a.at));
+      const atB = normalizeMicros(typeof b.cursor_at === 'string' ? b.cursor_at : iso(b.at));
+      if (atA !== atB) return atA < atB ? -1 : 1;
+      const srcDiff = SOURCES.indexOf(a.source as typeof SOURCES[number]) - SOURCES.indexOf(b.source as typeof SOURCES[number]);
+      if (srcDiff !== 0) return srcDiff;
+      const idA = String(a.id);
+      const idB = String(b.id);
+      return idA < idB ? -1 : idA > idB ? 1 : 0;
+    });
     const events: DomainValue[] = [];
     let scanned = 0;
     for (const row of rows) {

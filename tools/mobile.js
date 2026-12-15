@@ -333,7 +333,9 @@ async function checkReadinessNavigation(page, vp, setIntentionalOffline) {
       const desktop = { w: 1280, h: 900 };
       try {
         await page.setViewportSize({ width: desktop.w, height: desktop.h });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         await strip.scrollIntoViewIfNeeded();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
         const layout = await strip.evaluate(nav => ({
           buttons: [...nav.querySelectorAll('[data-readiness-tab]')].filter(button => {
             const box = button.getBoundingClientRect();
