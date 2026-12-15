@@ -13,31 +13,6 @@ function safeDecodePathname(rawUrl: string): string {
   }
 }
 
-function resolveGatewayTarget(name: DomainValue, args: DomainValue): { url: string; body: DomainRow } {
-  if (name === 'prepare_transaction' && args && typeof args === 'object') {
-    const enc = encodeURIComponent;
-    if (args.action === 'concession_bid') {
-      if (!args.concessionId || !args.amount) return fail('invalid_arguments');
-      return { url: `/v1/concessions/${enc(String(args.concessionId))}/bid`, body: { amount: Number(args.amount) } };
-    }
-    if (args.action === 'concession_refund') {
-      return { url: '/v1/concessions/claim-refund', body: {} };
-    }
-    if (args.action === 'b2b_fill') {
-      if (!args.orderId) return fail('invalid_arguments');
-      return { url: `/v1/business/b2b/${enc(String(args.orderId))}/fill`, body: {} };
-    }
-    if (args.action === 'convoy_escort') {
-      if (!args.convoyId) return fail('invalid_arguments');
-      return { url: `/v1/convoy/${enc(String(args.convoyId))}/escort`, body: {} };
-    }
-    if (args.action === 'city_intel') {
-      return { url: '/v1/syndicate/city-intel', body: args.sourceId ? { sourceId: String(args.sourceId) } : {} };
-    }
-  }
-  return actionTarget(name, args);
-}
-
 const TICKING_TX_KINDS = new Set(['business_upkeep', 'heal', 'law_bribe', 'safehouse']);
 const VOLATILE_PREVIEW_KEYS = new Set(['currentHealth', 'exposure', 'totalUpkeep', 'pending', 'upkeepOwed', 'generatedAt', 'observedAt']);
 
@@ -95,7 +70,7 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
       WHERE connection_id=$1 AND request_id=$2`, [principal.connectionId, requestId])).rows[0];
     if (prior && prior.state !== 'pending') return { id: prior.id, state: prior.state,
       confirmationRequired: true, confirmationUrl: '/consigliere?preparation=' + encodeURIComponent(prior.id) };
-    const target = resolveGatewayTarget(name, args);
+    const target = actionTarget(name, args);
     const preview = await context.prepare(name, principal.accountId, args, { scopes: principal.scopes });
     if (preview.available === false) fail('action_not_available', 409);
     const stablePreview = stablePreviewForDigest(name, preview);
@@ -170,7 +145,7 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
     const run = (async () => {
       const row = await loadPreparation(accountId, preparationId);
       if (row.state === 'completed') return previewView(row, true);
-      const args = JSON.parse(row.arguments_json), target = resolveGatewayTarget(row.capability, args);
+      const args = JSON.parse(row.arguments_json), target = actionTarget(row.capability, args);
       const expectedBodyHash = hash('POST\n' + safeDecodePathname(target.url) + '\n' + JSON.stringify(target.body ?? null));
       const dispatchKey = 'gw-dispatch:' + hash(`${row.id}:${row.nonce}:${row.connection_id}`);
       if (resolveReceipt) {

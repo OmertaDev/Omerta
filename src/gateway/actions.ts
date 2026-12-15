@@ -1,10 +1,18 @@
 // Only existing, durable game commands can be prepared. No arbitrary URL, body, or signer.
 import { fail } from './security.ts';
-import { assertNever, type DomainRow, type GatewayPreparedAction } from '../types.ts';
+import { assertNever, type GatewayPreparedAction } from '../types.ts';
+
+type UnifiedGatewayPreparedAction =
+  | GatewayPreparedAction
+  | { readonly kind: 'concession_bid'; readonly concessionId: string; readonly amount: number }
+  | { readonly kind: 'concession_refund' }
+  | { readonly kind: 'b2b_fill'; readonly orderId: string }
+  | { readonly kind: 'convoy_escort'; readonly convoyId: string }
+  | { readonly kind: 'city_intel'; readonly sourceId?: string };
 
 const id = encodeURIComponent;
 
-function parseGatewayPreparedAction(name: string, args: DomainRow): GatewayPreparedAction {
+function parseGatewayPreparedAction(name: string, args: Record<string, unknown>): UnifiedGatewayPreparedAction {
   switch (name) {
     case 'prepare_crafting_operation':
       return typeof args.carId === 'string' && args.carId
@@ -74,6 +82,24 @@ function parseGatewayPreparedAction(name: string, args: DomainRow): GatewayPrepa
       if (args.action === 'heist_join' && args.heistId && args.role) {
         return { kind: 'heist_join', heistId: String(args.heistId), role: String(args.role) };
       }
+      if (args.action === 'concession_bid' && args.concessionId && args.amount) {
+        return { kind: 'concession_bid', concessionId: String(args.concessionId), amount: Number(args.amount) };
+      }
+      if (args.action === 'concession_refund') {
+        return { kind: 'concession_refund' };
+      }
+      if (args.action === 'b2b_fill' && args.orderId) {
+        return { kind: 'b2b_fill', orderId: String(args.orderId) };
+      }
+      if (args.action === 'convoy_escort' && args.convoyId) {
+        return { kind: 'convoy_escort', convoyId: String(args.convoyId) };
+      }
+      if (args.action === 'city_intel') {
+        return {
+          kind: 'city_intel',
+          ...(args.sourceId ? { sourceId: String(args.sourceId) } : {}),
+        };
+      }
       return fail('invalid_arguments');
     case 'submit_mystery_action':
       if (args.action === 'start') {
@@ -96,7 +122,7 @@ function parseGatewayPreparedAction(name: string, args: DomainRow): GatewayPrepa
   }
 }
 
-export function actionTarget(name: string, args: DomainRow): { url: string; body: DomainRow } {
+export function actionTarget(name: string, args: Record<string, unknown>): { url: string; body: Record<string, unknown> } {
   const action = parseGatewayPreparedAction(name, args);
   switch (action.kind) {
     case 'craft':
@@ -148,6 +174,16 @@ export function actionTarget(name: string, args: DomainRow): { url: string; body
       };
     case 'heist_join':
       return { url: `/v1/heists/${id(action.heistId)}/join`, body: { role: action.role } };
+    case 'concession_bid':
+      return { url: `/v1/concessions/${id(action.concessionId)}/bid`, body: { amount: action.amount } };
+    case 'concession_refund':
+      return { url: '/v1/concessions/claim-refund', body: {} };
+    case 'b2b_fill':
+      return { url: `/v1/business/b2b/${id(action.orderId)}/fill`, body: {} };
+    case 'convoy_escort':
+      return { url: `/v1/convoy/${id(action.convoyId)}/escort`, body: {} };
+    case 'city_intel':
+      return { url: '/v1/syndicate/city-intel', body: action.sourceId ? { sourceId: action.sourceId } : {} };
     case 'mystery_start':
       return { url: `/v1/worldgraph/mysteries/${id(action.graphId)}/start`, body: {} };
     case 'mystery_cancel':

@@ -5,7 +5,7 @@ import { createGatewaySecurity, SCOPES, DEFAULT_SCOPES, GatewayError, fail, vali
 import { CAPABILITIES } from '../gateway/capabilities.ts';
 import { createContextGateway } from '../gateway/context.ts';
 import { createAgentGateway } from '../gateway/service.ts';
-import { createEventGateway } from '../gateway/events.ts';
+import { createEventGateway, EVENT_TOPICS_SUMMARY } from '../gateway/events.ts';
 import { registerMcpHttp } from '../mcp-http.ts';
 import { checkAuthRateLimit, rateLimitsEnabled } from '../ratelimit.ts';
 import { bus, GameError } from '../game.ts';
@@ -33,11 +33,14 @@ const CURATED_MCP_CAPABILITIES = new Set([
   'get_crafting_recipes',
   'get_active_mysteries',
   'get_mystery_context',
+  'get_known_clues',
   'get_crew',
   'get_family',
   'get_territory_state',
+  'get_territory_events',
   'get_available_missions',
-  'get_season_progress',
+  'get_active_missions',
+  'get_season_rank_context',
   'get_economy_context',
   'get_syndicate_operations',
   'get_actionable_context',
@@ -208,7 +211,11 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
     gateway.observe(req.gatewayPrincipal, name, () => handler(req, reply)));
   const noQuery = async (req: DomainValue) => { if (Object.keys(req.query || {}).length) fail('invalid_arguments'); };
 
-  app.get('/v1/gateway/scopes', player, respond(async () => ({ scopes: SCOPES, defaultScopes: DEFAULT_SCOPES })));
+  app.get('/v1/gateway/scopes', player, respond(async () => ({
+    scopes: SCOPES,
+    defaultScopes: DEFAULT_SCOPES,
+    eventTopics: EVENT_TOPICS_SUMMARY,
+  })));
   app.get('/v1/gateway/connections', player, respond((req: DomainValue) => security.list(req.user.sub)));
   app.post('/v1/gateway/connections', {
     ...player,

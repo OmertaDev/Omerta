@@ -13,12 +13,14 @@ import {
   recipeCatalogView,
   mysteryCatalogForCharacter,
   loadMysteryProjection,
+  worldGraphOperationsBoard,
 } from '../worldgraph.ts';
 import { crewBoard } from '../crew.ts';
 import { seasonBoard, seasonRecaps } from '../season.ts';
 import { passBoard } from '../pass.ts';
 import { clueBoard } from '../clues.ts';
 import { territoryOf } from '../territory.ts';
+import { myStanding, cityStanding } from '../standing.ts';
 import { missionReadiness } from '../growth.ts';
 import { missionPuzzle } from '../task-puzzle-jobs.ts';
 import { dynastyBoard } from '../dynasty.ts';
@@ -27,8 +29,59 @@ import { accrued, decayedScrutiny, isCold, isTorched, rowPadCount, upkeepOwed } 
 import { CONCESSION_MIN_RAISE, MUNICIPAL_CONCESSIONS, capoDirectivesBoard, unclaimedCityIntelCountOf } from '../syndicate.ts';
 import { goodsBuyQuote } from '../goodsquote.ts';
 import { GOODS_MARKET, decayedGoodsCount } from '../goodsmarket.ts';
-import { MISSIONS, GOODS, DISTRICTS, BONDS, CONSTANTS, LAW, M3, goodPriceOf, goodMinLevelOf, priceBlock, businessOf, businessTierOf, bribeCostOf, seasonModOf, loanOwed, weekOf, jailed, inHole, hospitalized, safeHoused, witproActive, levelOf, heistJobOf, coolLeft, HEIST_PLAN_TTL_MS, HEIST_ASYNC_TTL_MS } from '../rules.ts';
+import { MISSIONS, GOODS, DISTRICTS, BONDS, CONSTANTS, LAW, M3, FAMILY_WAR, goodPriceOf, goodMinLevelOf, priceBlock, businessOf, businessTierOf, bribeCostOf, seasonModOf, loanOwed, weekOf, jailed, inHole, hospitalized, safeHoused, witproActive, levelOf, heistJobOf, coolLeft, HEIST_PLAN_TTL_MS, HEIST_ASYNC_TTL_MS } from '../rules.ts';
 import { chainConfig } from '../chain.ts';
+import { loadMarketV2Params, FIXED_FEE_ROUTES, readConfiguredManifests } from '../routes/defi.ts';
+import { loadInventoryBondCheckout } from '../inventorybond.ts';
+
+const MARKET_V2_PARAMS = loadMarketV2Params();
+
+function marketV2Context() {
+  const manifest = readConfiguredManifests();
+  const entries = manifest?.entries || [];
+  const stakingEntry = entries.find((e) => e.artifact === 'OmertaEthStakingV2') || null;
+  const rewardsEntry = entries.find((e) => e.artifact === 'OmertaEthRewardsV2') || null;
+  const bondEntry = entries.find((e) => e.artifact === 'OmertaInventoryBondV2') || null;
+  let inventoryCheckoutConfigured = false;
+  try {
+    inventoryCheckoutConfigured = Boolean(loadInventoryBondCheckout());
+  } catch {
+    inventoryCheckoutConfigured = false;
+  }
+  return {
+    stack: MARKET_V2_PARAMS.canonicalStack,
+    retiredLegacyStack: MARKET_V2_PARAMS.retiredLegacyStack,
+    feePolicyVersion: MARKET_V2_PARAMS.feePolicyVersion,
+    feePolicyBps: MARKET_V2_PARAMS.tradeFeeBps,
+    baseFeeBps: MARKET_V2_PARAMS.baseFeeBps,
+    stakingRewardsBps: MARKET_V2_PARAMS.stakingRewardsBps,
+    lpFeeBps: MARKET_V2_PARAMS.lpFeeBps,
+    feeSplits: MARKET_V2_PARAMS.splits,
+    feeRoutes: FIXED_FEE_ROUTES,
+    ethStaking: {
+      contract: MARKET_V2_PARAMS.staking?.contract || 'OmertaEthStakingV2',
+      rewardCurrency: MARKET_V2_PARAMS.staking?.rewardCurrency || 'ETH',
+      lockDurationDays: MARKET_V2_PARAMS.staking?.lockDurationDays ?? 30,
+      epochDurationDays: MARKET_V2_PARAMS.staking?.epochDurationDays ?? 30,
+      configured: Boolean(stakingEntry),
+      rewardsDistributorConfigured: Boolean(rewardsEntry),
+      shaVerified: Boolean(manifest?.shaVerified && stakingEntry),
+    },
+    inventoryBond: {
+      contract: 'OmertaInventoryBondV2',
+      configured: Boolean(bondEntry) || inventoryCheckoutConfigured,
+      checkoutConfigured: inventoryCheckoutConfigured,
+      shaVerified: Boolean(manifest?.shaVerified && bondEntry),
+    },
+  };
+}
+
+function familyVassalTribute(tributeAt: string | Date | null | undefined, nowMs = Date.now()): number {
+  if (tributeAt == null) return 0;
+  const perHr = Math.floor(FAMILY_WAR.POOL_REGEN_HR * FAMILY_WAR.TRIBUTE_BPS / 10000);
+  const hrs = Math.min(FAMILY_WAR.TRIBUTE_CAP_MS, Math.max(0, nowMs - new Date(tributeAt).getTime())) / 3600000;
+  return Math.floor(perHr * hrs);
+}
 
 const cargoCount = (cargo: DomainValue = {}) => Object.values(cargo || {}).reduce((sum: number, qty: DomainValue) => sum + Number(qty || 0), 0);
 const pick = (value: DomainValue, keys: DomainValue) => Object.fromEntries(keys.filter((key: DomainValue) => value?.[key] !== undefined).map((key: DomainValue) => [key, value[key]]));
@@ -128,26 +181,88 @@ export function createContextGateway({ pool }: DomainValue = {}) {
       mysteries: await mysteryCatalogForCharacter(pool, accountId, (await snapshot()).ch),
     }));
 
-    const mystery = (graphId: DomainValue) => once(`mystery:${graphId}`, async () => {
-      const known = (await mysteryCatalog()).mysteries.find((row: DomainValue) => row.graphId === graphId);
+    const mystery = (graphId: string) => once(`mystery:${graphId}`, async () => {
+      const known = (await mysteryCatalog()).mysteries.find((row: Record<string, unknown>) => row.graphId === graphId);
       const graphDef = (Object.hasOwn(MYSTERY_GRAPHS, graphId) ? MYSTERY_GRAPHS[graphId] : null)
-        || activeTimedWorldGraphs().find((g: DomainValue) => g.id === graphId);
+        || activeTimedWorldGraphs().find((g: { id: string }) => g.id === graphId);
       if (!known || !graphDef) fail();
       if (!known.started) {
+        const publicNodes = graphDef.nodes.filter((n: { visibility?: string }) => n.visibility === 'public');
         return {
           ...known,
-          nodes: graphDef.nodes.filter((n: DomainValue) => n.visibility === 'public').map((node: DomainValue) => ({
+          nodes: publicNodes.map((node: { id: string; type: string; title: string }) => ({
             id: node.id, type: node.type, title: node.title, status: 'not_started', available: false,
           })),
-          choices: [],
+          choices: publicNodes
+            .filter((node: { type: string }) => node.type === 'choice')
+            .map((node: { id: string; title: string; options?: ReadonlyArray<{ id: string; title: string; description?: string; consequence?: string; maxHeat?: number }> }) => ({
+              nodeId: node.id,
+              title: node.title,
+              status: 'not_started',
+              available: false,
+              blockedBy: [],
+              options: Array.isArray(node.options)
+                ? node.options.map((opt) => ({
+                  id: opt.id,
+                  title: opt.title,
+                  ...(opt.description ? { description: opt.description } : {}),
+                  ...(opt.consequence ? { consequence: opt.consequence } : {}),
+                  ...(opt.maxHeat != null ? { maxHeat: opt.maxHeat } : {}),
+                  chosen: false,
+                }))
+                : [],
+              committedChoiceId: null,
+              committedAt: null,
+            })),
         };
       }
       const board = await loadMysteryProjection(pool, accountId, (await snapshot()).ch, graphId);
+      const committedByNode = new Map<string, { nodeId: string; choiceId: string; committedAt: string }>(
+        (board.choices || []).map((c) => [String(c.nodeId), c]),
+      );
+      const seenChoiceNodes = new Set<string>();
+      const choices: Array<Record<string, unknown>> = [];
+      for (const node of board.nodes) {
+        if (node.type !== 'choice') continue;
+        seenChoiceNodes.add(node.id);
+        const committed = committedByNode.get(node.id) || null;
+        const rawOpts = Array.isArray(node.options) ? node.options : [];
+        choices.push({
+          nodeId: node.id,
+          title: node.title,
+          status: node.status,
+          available: Boolean(node.available),
+          blockedBy: node.blockedBy || [],
+          options: rawOpts.map((opt) => ({
+            id: opt.id,
+            title: opt.title,
+            ...(opt.description ? { description: opt.description } : {}),
+            ...(opt.consequence ? { consequence: opt.consequence } : {}),
+            ...(opt.maxHeat != null ? { maxHeat: opt.maxHeat } : {}),
+            chosen: Boolean(opt.chosen) || committed?.choiceId === opt.id,
+          })),
+          committedChoiceId: committed?.choiceId || null,
+          committedAt: committed?.committedAt || null,
+        });
+      }
+      for (const committed of board.choices || []) {
+        if (seenChoiceNodes.has(String(committed.nodeId))) continue;
+        choices.push({
+          nodeId: committed.nodeId,
+          title: committed.nodeId,
+          status: 'completed',
+          available: false,
+          blockedBy: [],
+          options: [],
+          committedChoiceId: committed.choiceId,
+          committedAt: committed.committedAt,
+        });
+      }
       return {
         ...pick(board, ['instanceId', 'status', 'graph']),
         graphId,
-        nodes: board.nodes.map((node: DomainValue) => ({ ...safeNode(node), blockedBy: node.blockedBy || [] })),
-        choices: [],
+        nodes: board.nodes.map((node) => ({ ...safeNode(node), blockedBy: node.blockedBy || [] })),
+        choices,
       };
     });
 
@@ -234,20 +349,34 @@ export function createContextGateway({ pool }: DomainValue = {}) {
 
     const missions = () => once('missions', async () => {
       const { ch, view, owned } = await snapshot();
-      const completed = (await pool.query('SELECT mission_id FROM missions_done WHERE character_id=$1', [ch.id])).rows.map((row: DomainValue) => row.mission_id);
-      const remaining = MISSIONS.filter((row: DomainValue) => !completed.includes(row.id)).map((row: DomainValue) => {
+      const completed = (await pool.query('SELECT mission_id FROM missions_done WHERE character_id=$1', [ch.id])).rows.map((row: { mission_id: string }) => row.mission_id);
+      const omrClaimedSet = has('economy.read')
+        ? new Set(
+          (await pool.query('SELECT mission_id FROM mission_omr_claimed WHERE account_id=$1', [accountId]))
+            .rows.map((row: { mission_id: string }) => row.mission_id),
+        )
+        : null;
+      const remaining = MISSIONS.filter((row) => !completed.includes(row.id)).map((row) => {
         const readiness = missionReadiness(ch, row, owned);
         return {
           id: row.id, title: row.name, brief: row.brief, requirements: row.req,
           puzzle: missionPuzzle(row.id),
-          ...(has('economy.read') ? { publishedBaseRewards: row.reward } : {}),
+          ...(has('economy.read') ? { publishedBaseRewards: row.reward, omrClaimed: omrClaimedSet?.has(row.id) || false } : {}),
           available: readiness.available, missing: readiness.missing, cooldownSeconds: readiness.cooldownSeconds,
         };
       });
+      const readyOrCooling = remaining.filter((row) => row.missing.length === 0);
+      const activeSource = readyOrCooling.length > 0 ? readyOrCooling : remaining.slice(0, 3);
+      const active = activeSource.map((row) => ({
+        ...row,
+        status: row.available ? 'ready' : (row.missing.length === 0 ? 'cooldown' : 'next_target'),
+      }));
       return {
-        missions: remaining.filter((row: DomainValue) => row.available),
-        blockedMissions: remaining.filter((row: DomainValue) => !row.available),
-        completed, active: [], cooldownSeconds: view.missionSeconds,
+        missions: remaining.filter((row) => row.available),
+        blockedMissions: remaining.filter((row) => !row.available),
+        completed,
+        active,
+        cooldownSeconds: view.missionSeconds,
         note: 'Missions resolve immediately; the game revalidates readiness.',
       };
     });
@@ -266,32 +395,47 @@ export function createContextGateway({ pool }: DomainValue = {}) {
     });
 
     const protocol = () => once('protocol', async () => {
-      let chain: DomainValue = null;
-      try { chain = chainConfig(); } catch (error: DomainValue) { if (error.code !== 'chain_unconfigured') throw error; }
+      let chain: Record<string, unknown> | null = null;
+      try { chain = chainConfig(); } catch (error: unknown) { if ((error as { code?: string })?.code !== 'chain_unconfigured') throw error; }
       const indexed = chain ? (await pool.query(
         'SELECT chain_id,phase,ready,bond_ready,block_number,observed_at,expires_at FROM liquidity_market_status WHERE chain_id=$1 ORDER BY observed_at DESC LIMIT 1', [chain.chainId],
       )).rows[0] : null;
       const fresh = !!indexed && new Date(indexed.expires_at).getTime() > Date.now();
+      const mv2 = marketV2Context();
       return {
         chain: chain ? pick(chain, ['chainId', 'verifyingContract']) : null,
         liquidity: indexed ? {
           phase: indexed.phase, ready: fresh && indexed.ready, bondReady: fresh && indexed.bond_ready,
           blockNumber: String(indexed.block_number), observedAt: indexed.observed_at, expiresAt: indexed.expires_at, stale: !fresh,
         } : unavailable('No current indexed liquidity observation is available.'),
+        stack: mv2.stack,
+        feePolicyBps: mv2.feePolicyBps,
+        feePolicyVersion: mv2.feePolicyVersion,
+        feeSplits: mv2.feeSplits,
+        ethStaking: mv2.ethStaking,
+        inventoryBond: mv2.inventoryBond,
+        marketV2: mv2,
         source: 'published_configuration_and_indexed_state',
         liveChainRead: false,
       };
     });
 
-    const bonds = () => once('bonds', async () => ({
-      offering: pick(BONDS, ['DISCOUNT_BPS', 'VEST_HOURS', 'MIN_PRINCIPAL_ETH']),
-      bonds: (await pool.query('SELECT id,principal_eth,payout_omr,claimed_omr,opened_at,vest_ms,tx_hash FROM bonds WHERE account_id=$1 ORDER BY opened_at DESC LIMIT 100', [accountId])).rows
-        .map((row: DomainValue) => ({
-          id: row.id, principalEth: Number(row.principal_eth), payoutOmr: Number(row.payout_omr), claimedOmr: Number(row.claimed_omr),
-          openedAt: row.opened_at, vestMilliseconds: Number(row.vest_ms), onchain: !!row.tx_hash,
-        })),
-      note: 'Recorded bond positions; wallet settlement and a live claim quote are not inferred.',
-    }));
+    const bonds = () => once('bonds', async () => {
+      const mv2 = marketV2Context();
+      return {
+        offering: pick(BONDS, ['DISCOUNT_BPS', 'VEST_HOURS', 'MIN_PRINCIPAL_ETH']),
+        bonds: (await pool.query('SELECT id,principal_eth,payout_omr,claimed_omr,opened_at,vest_ms,tx_hash FROM bonds WHERE account_id=$1 ORDER BY opened_at DESC LIMIT 100', [accountId])).rows
+          .map((row: Record<string, unknown>) => ({
+            id: row.id, principalEth: Number(row.principal_eth), payoutOmr: Number(row.payout_omr), claimedOmr: Number(row.claimed_omr),
+            openedAt: row.opened_at, vestMilliseconds: Number(row.vest_ms), onchain: !!row.tx_hash,
+          })),
+        stack: mv2.stack,
+        feePolicyBps: mv2.feePolicyBps,
+        ethStaking: mv2.ethStaking,
+        inventoryBond: mv2.inventoryBond,
+        note: 'Recorded bond positions; wallet settlement and a live claim quote are not inferred.',
+      };
+    });
 
     async function events(args: DomainValue = {}) {
       if (args.since !== undefined && (typeof args.since !== 'string' || !isValidIsoDateTime(args.since))) {
@@ -320,18 +464,301 @@ export function createContextGateway({ pool }: DomainValue = {}) {
       };
     }
 
-    async function worldEvents(args: DomainValue = {}) {
+    async function worldEvents(args: Record<string, unknown> = {}) {
       if (args.since !== undefined && (typeof args.since !== 'string' || !isValidIsoDateTime(args.since))) {
         fail('gateway_bad_input', 'Provide a valid ISO-8601 date-time for since.');
       }
+      const limit = Math.min(Number(args.limit || 30), 100);
       return {
         events: (await pool.query('SELECT id,kind,headline,winner_name,resolved_at FROM event_results WHERE resolved_at>$1 ORDER BY resolved_at DESC,id LIMIT $2',
-          [args.since || new Date(Date.now() - 7 * 86400000).toISOString(), Math.min(args.limit || 30, 100)],
-        )).rows.map((row: DomainValue) => ({
+          [args.since || new Date(Date.now() - 7 * 86400000).toISOString(), limit],
+        )).rows.map((row: Record<string, unknown>) => ({
           id: row.id, type: 'world.event.resolved', kind: row.kind,
           headline: row.headline, winner: row.winner_name || null, occurredAt: row.resolved_at,
         })),
         source: 'published_city_event_results',
+      };
+    }
+
+    async function territoryEvents(args: Record<string, unknown> = {}) {
+      if (args.since !== undefined && (typeof args.since !== 'string' || !isValidIsoDateTime(args.since))) {
+        fail('gateway_bad_input', 'Provide a valid ISO-8601 date-time for since.');
+      }
+      const nowMs = Date.now();
+      const sinceIso = typeof args.since === 'string' ? args.since : new Date(nowMs - 30 * 86400000).toISOString();
+      const sinceMs = Date.parse(sinceIso);
+      const limit = Math.min(Number(args.limit || 30), 100);
+      const districtNameById = new Map(DISTRICTS.map((d) => [d.id, d.name]));
+      const items: Array<Record<string, unknown>> = [];
+
+      const [distRows, sovRows] = await Promise.all([
+        pool.query(
+          `SELECT d.id, d.holder_gang, d.seized_at, d.contest_until, d.npc_holder,
+                  g.name AS gang_name, g.tag AS gang_tag
+             FROM districts d
+             LEFT JOIN gangs g ON g.id = d.holder_gang
+            ORDER BY d.id ASC`,
+        ),
+        pool.query(
+          `SELECT s.district_id, s.gang_id, s.tier, s.window_hour, s.built_at,
+                  g.name AS gang_name, g.tag AS gang_tag
+             FROM sov_structures s
+             LEFT JOIN gangs g ON g.id = s.gang_id
+            WHERE s.built_at > $1
+            ORDER BY s.built_at DESC, s.district_id ASC
+            LIMIT $2`,
+          [sinceIso, limit],
+        ),
+      ]);
+
+      for (const d of distRows.rows as Array<Record<string, unknown>>) {
+        const distId = String(d.id);
+        const distName = districtNameById.get(distId) || distId;
+        if (d.seized_at) {
+          const seizedMs = new Date(String(d.seized_at)).getTime();
+          if (Number.isFinite(seizedMs) && seizedMs > sinceMs) {
+            items.push({
+              id: `turf:seized:${distId}:${seizedMs}`,
+              type: 'territory.control.changed',
+              scope: 'public',
+              district: distId,
+              districtName: distName,
+              holderFamilyId: d.holder_gang || null,
+              holderFamilyName: d.gang_name || null,
+              holderFamilyTag: d.gang_tag || null,
+              occurredAt: new Date(seizedMs).toISOString(),
+            });
+          }
+        }
+        if (d.contest_until) {
+          const contestMs = new Date(String(d.contest_until)).getTime();
+          if (Number.isFinite(contestMs) && contestMs > nowMs) {
+            const eventAt = d.seized_at && Number.isFinite(Date.parse(String(d.seized_at)))
+              ? new Date(String(d.seized_at)).toISOString()
+              : new Date(nowMs).toISOString();
+            items.push({
+              id: `turf:contest:${distId}:${contestMs}`,
+              type: 'territory.contest.active',
+              scope: 'public',
+              district: distId,
+              districtName: distName,
+              holderFamilyId: d.holder_gang || null,
+              holderFamilyName: d.gang_name || null,
+              contestUntil: new Date(contestMs).toISOString(),
+              occurredAt: eventAt,
+            });
+          }
+        }
+      }
+
+      for (const s of sovRows.rows as Array<Record<string, unknown>>) {
+        const distId = String(s.district_id);
+        const builtMs = new Date(String(s.built_at)).getTime();
+        items.push({
+          id: `sov:structure:${distId}:${String(s.gang_id)}:${Number(s.tier || 1)}`,
+          type: 'territory.sovereignty.structure',
+          scope: 'public',
+          district: distId,
+          districtName: districtNameById.get(distId) || distId,
+          holderFamilyId: s.gang_id,
+          holderFamilyName: s.gang_name || null,
+          holderFamilyTag: s.gang_tag || null,
+          tier: Number(s.tier || 1),
+          windowHourUtc: Number(s.window_hour || 0),
+          occurredAt: Number.isFinite(builtMs) ? new Date(builtMs).toISOString() : new Date(nowMs).toISOString(),
+        });
+      }
+
+      if (has('social.read')) {
+        const { owned } = await snapshot();
+        if (owned.gangId) {
+          const famRackets = (await pool.query(
+            `SELECT district_id, kind, tier, op_at, raid_cd_until
+               FROM territory_rackets
+              WHERE owner_gang = $1
+              ORDER BY district_id ASC
+              LIMIT 20`,
+            [owned.gangId],
+          )).rows as Array<Record<string, unknown>>;
+          for (const r of famRackets) {
+            const distId = String(r.district_id);
+            const distName = districtNameById.get(distId) || distId;
+            if (r.op_at) {
+              const opMs = new Date(String(r.op_at)).getTime();
+              if (Number.isFinite(opMs) && opMs > sinceMs) {
+                items.push({
+                  id: `turf:op:${distId}:${opMs}`,
+                  type: 'territory.operation.completed',
+                  scope: 'family',
+                  district: distId,
+                  districtName: distName,
+                  kind: r.kind,
+                  tier: Number(r.tier || 1),
+                  occurredAt: new Date(opMs).toISOString(),
+                });
+              }
+            }
+            if (r.raid_cd_until) {
+              const cdMs = new Date(String(r.raid_cd_until)).getTime();
+              if (Number.isFinite(cdMs) && cdMs > nowMs) {
+                items.push({
+                  id: `turf:alert:${distId}:${cdMs}`,
+                  type: 'territory.racket.alert',
+                  scope: 'family',
+                  district: distId,
+                  districtName: distName,
+                  kind: r.kind,
+                  cooldownUntil: new Date(cdMs).toISOString(),
+                  occurredAt: new Date(nowMs).toISOString(),
+                });
+              }
+            }
+          }
+        }
+      }
+
+      items.sort((a, b) => Date.parse(String(b.occurredAt)) - Date.parse(String(a.occurredAt))
+        || String(a.id).localeCompare(String(b.id)));
+      return {
+        available: true,
+        events: items.slice(0, limit),
+        total: items.length,
+        truncated: items.length > limit,
+        source: 'districts_sovereignty_projection',
+      };
+    }
+
+    async function crewGroupResources() {
+      const { ch } = await snapshot();
+      const crewData = await crew();
+      const nowMs = Date.now();
+      const memberCharIds = [String(ch.id)];
+      for (const m of (crewData.crew?.members || []) as Array<Record<string, unknown>>) {
+        if (typeof m.characterId === 'string' && !memberCharIds.includes(m.characterId)) {
+          memberCharIds.push(m.characterId);
+        }
+      }
+      const heistRow = (await pool.query(
+        `SELECT DISTINCT h.id, h.job, h.status, h.open_to_agents, h.async_window, h.created_at,
+                lc.name AS leader_name
+           FROM crew_heists h
+           JOIN characters lc ON lc.id = h.leader_character AND lc.alive
+           LEFT JOIN crew_heist_members hm ON hm.heist_id = h.id
+          WHERE h.status = 'planning'
+            AND (hm.character_id = $1 OR h.leader_character = ANY($2::text[]))
+          ORDER BY h.created_at DESC
+          LIMIT 5`,
+        [ch.id, memberCharIds],
+      )).rows.find((h: Record<string, unknown>) => {
+        const ttlMs = h.async_window ? HEIST_ASYNC_TTL_MS : HEIST_PLAN_TTL_MS;
+        return !h.created_at || nowMs - new Date(String(h.created_at)).getTime() <= ttlMs;
+      }) as Record<string, unknown> | undefined;
+
+      let activeHeist: Record<string, unknown> | null = null;
+      if (heistRow) {
+        const jobDef = heistJobOf(String(heistRow.job));
+        const seatRows = (await pool.query(
+          `SELECT m.role, c.name, (m.character_id = $2) AS is_me
+             FROM crew_heist_members m
+             JOIN characters c ON c.id = m.character_id
+            WHERE m.heist_id = $1
+            ORDER BY m.role ASC`,
+          [heistRow.id, ch.id],
+        )).rows as Array<Record<string, unknown>>;
+        const takenRoles = new Set(seatRows.map((s) => String(s.role)));
+        const jobRoles = Array.isArray(jobDef?.roles) ? jobDef.roles as string[] : [];
+        activeHeist = {
+          id: heistRow.id,
+          job: heistRow.job,
+          status: heistRow.status,
+          leaderName: heistRow.leader_name,
+          openToAgents: Boolean(heistRow.open_to_agents),
+          createdAt: heistRow.created_at,
+          roles: seatRows.map((s) => ({ role: s.role, name: s.name, isMe: Boolean(s.is_me) })),
+          openRoles: jobRoles.filter((r) => !takenRoles.has(r)),
+          filledCount: seatRows.length,
+          requiredCount: Number(jobDef?.crew || jobRoles.length || seatRows.length),
+        };
+      }
+
+      const opsBoard = await worldGraphOperationsBoard(pool, String(accountId), ch);
+      const activeOps = opsBoard.operations
+        .filter((op) => op.status === 'forming' || op.status === 'active')
+        .slice(0, 10)
+        .map((op) => ({
+          operationId: op.operationId,
+          graphId: op.graphId,
+          title: op.title,
+          district: op.district,
+          status: op.status,
+          myRoleId: op.myRoleId,
+          filledRoleCount: op.filledRoleCount,
+          requiredRoleCount: op.requiredRoleCount,
+          progress: op.progress,
+          createdAt: op.createdAt,
+        }));
+
+      return {
+        available: true,
+        group: 'crew',
+        crew: crewData.crew ? {
+          id: crewData.crew.id,
+          name: crewData.crew.name,
+          leader: crewData.crew.leader,
+          recruiting: crewData.crew.recruiting,
+          memberCount: (crewData.crew.members || []).length,
+          members: crewData.crew.members || [],
+          target: crewData.crew.target || null,
+        } : null,
+        activeHeist,
+        operations: {
+          group: opsBoard.group,
+          active: activeOps,
+          catalog: opsBoard.catalog.map((cat) => ({
+            graphId: cat.graphId,
+            title: cat.title,
+            district: cat.district,
+            minimumDistinctAccounts: cat.minimumDistinctAccounts,
+            activeOperationId: cat.activeOperationId,
+            available: cat.available,
+          })),
+        },
+        weeklyObjective: crewData.crew?.objective || null,
+        resources: null,
+        sharedInventory: null,
+        note: 'Crew member inventories remain private; shared crew coordination, active heist, live operations, and weekly objective are returned.',
+      };
+    }
+
+    async function liveStandingRank() {
+      const [me, top] = await Promise.all([
+        myStanding(pool, accountId),
+        cityStanding(pool, 5),
+      ]);
+      const ofCount = Number(me.of || 0);
+      const rankNum = me.rank == null ? null : Number(me.rank);
+      const percentile = rankNum != null && ofCount > 0
+        ? Math.round(((ofCount - rankNum + 1) / ofCount) * 1000) / 10
+        : null;
+      const topPercent = rankNum != null && ofCount > 0
+        ? Math.round((rankNum / ofCount) * 1000) / 10
+        : null;
+      return {
+        rank: rankNum,
+        of: ofCount,
+        percentile,
+        topPercent,
+        standing: Number(me.standing || 0),
+        title: me.title,
+        pillars: me.pillars,
+        leaders: top.map((row: Record<string, unknown>) => ({
+          rank: row.rank,
+          name: row.name,
+          level: row.level,
+          standing: row.standing,
+          title: row.title,
+        })),
+        source: 'live_city_standing',
       };
     }
 
@@ -387,8 +814,8 @@ export function createContextGateway({ pool }: DomainValue = {}) {
       };
     }
 
-    async function opportunities(args: DomainValue = {}) {
-      const result: DomainValue[] = [];
+    async function opportunities(args: Record<string, unknown> = {}) {
+      const result: Array<Record<string, unknown>> = [];
       if (has('inventory.read', 'economy.read')) {
         for (const recipe of (await recipes()).recipes) {
           if (recipe.available) {
@@ -402,7 +829,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
       if (has('mysteries.read')) {
         for (const entry of (await mysteryCatalog()).mysteries) {
           if (!entry.started) continue;
-          for (const node of (await mystery(entry.graphId)).nodes.filter((n: DomainValue) => n.available)) {
+          for (const node of (await mystery(String(entry.graphId))).nodes.filter((n: Record<string, unknown>) => Boolean(n.available))) {
             result.push({ type: 'investigation', graphId: entry.graphId, id: node.id, title: node.title, available: true });
           }
         }
@@ -412,25 +839,274 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         const track = await pass();
         if (track.claimable) result.push({ type: 'season', id: 'pass_claim', tier: track.tier + 1, available: true });
       }
+      if (has('social.read')) {
+        const { ch } = await snapshot();
+        const nowMs = Date.now();
+        const crewData = await crew();
+        if (crewData.crew?.objective?.claimable) {
+          result.push({
+            type: 'crew',
+            subtype: 'crew_objective_claim',
+            id: `crew_objective:${String(crewData.crew.id)}`,
+            title: `Claim weekly Crew objective: ${String(crewData.crew.objective.label || 'Objective')}`,
+            available: true,
+          });
+        }
+        for (const inv of (crewData.invites || []).slice(0, 3) as Array<Record<string, unknown>>) {
+          result.push({
+            type: 'crew',
+            subtype: 'crew_invite',
+            id: `crew_invite:${String(inv.crewId)}`,
+            crewId: inv.crewId,
+            title: `Accept crew invite from ${String(inv.name || inv.from || 'Crew')}`,
+            available: true,
+          });
+        }
+        const alreadyInHeist = Boolean((await pool.query(
+          "SELECT 1 FROM crew_heist_members m JOIN crew_heists h ON h.id=m.heist_id WHERE m.character_id=$1 AND h.status='planning' LIMIT 1",
+          [ch.id],
+        )).rows[0]);
+        if (!alreadyInHeist) {
+          const openHeistRows = (await pool.query(
+            `SELECT h.id, h.job, h.open_to_agents, h.async_window, h.target_business, h.created_at,
+                    c.name AS leader_name, b.character_id AS target_character
+               FROM crew_heists h
+               JOIN characters c ON c.id = h.leader_character AND c.alive
+               LEFT JOIN businesses b ON b.id = h.target_business
+              WHERE h.status = 'planning'
+              ORDER BY h.created_at DESC
+              LIMIT 10`,
+          )).rows as Array<Record<string, unknown>>;
+          const validHeists = openHeistRows.filter((h) => {
+            const ttlMs = h.async_window ? HEIST_ASYNC_TTL_MS : HEIST_PLAN_TTL_MS;
+            if (h.created_at && nowMs - new Date(String(h.created_at)).getTime() > ttlMs) return false;
+            if (h.target_business && h.target_character === ch.id) return false;
+            return true;
+          }).slice(0, 5);
+          if (validHeists.length > 0) {
+            const seatRows = (await pool.query(
+              'SELECT heist_id, role FROM crew_heist_members WHERE heist_id = ANY($1::text[])',
+              [validHeists.map((h) => String(h.id))],
+            )).rows as Array<Record<string, unknown>>;
+            const takenByHeist = new Map<string, Set<string>>();
+            for (const sr of seatRows) {
+              const hid = String(sr.heist_id);
+              const set = takenByHeist.get(hid) || new Set<string>();
+              set.add(String(sr.role));
+              takenByHeist.set(hid, set);
+            }
+            for (const h of validHeists) {
+              const jobDef = heistJobOf(String(h.job));
+              const roles = Array.isArray(jobDef?.roles) ? jobDef.roles as string[] : [];
+              const taken = takenByHeist.get(String(h.id)) || new Set<string>();
+              const openRoles = roles.filter((r) => !taken.has(r));
+              if (!openRoles.length) continue;
+              result.push({
+                type: 'crew',
+                subtype: 'crew_heist',
+                id: `heist:${String(h.id)}`,
+                heistId: h.id,
+                job: h.job,
+                title: `Join ${String(h.job)} heist led by ${String(h.leader_name)}`,
+                openRoles,
+                openToAgents: Boolean(h.open_to_agents),
+                available: true,
+                prepareCapability: 'prepare_transaction',
+              });
+            }
+          }
+        }
+        const opsBoard = await worldGraphOperationsBoard(pool, String(accountId), ch);
+        for (const op of opsBoard.operations.filter((o) => o.status === 'forming' || o.status === 'active').slice(0, 5)) {
+          result.push({
+            type: 'crew',
+            subtype: 'world_operation',
+            id: `world_op:${String(op.operationId)}`,
+            operationId: op.operationId,
+            graphId: op.graphId,
+            title: `${String(op.title)} (${String(op.status)})`,
+            myRoleId: op.myRoleId,
+            filledRoleCount: op.filledRoleCount,
+            requiredRoleCount: op.requiredRoleCount,
+            available: true,
+          });
+        }
+        for (const cat of opsBoard.catalog.filter((c) => Boolean(c.available)).slice(0, 3)) {
+          if (crewData.crew || opsBoard.group.scope !== 'solo') {
+            result.push({
+              type: 'crew',
+              subtype: 'world_operation_open',
+              id: `world_op_open:${String(cat.graphId)}`,
+              graphId: cat.graphId,
+              district: cat.district,
+              title: `Open Crew operation: ${String(cat.title)}`,
+              available: true,
+            });
+          }
+        }
+
+        const famData = await family();
+        if (famData.family) {
+          const fam = famData.family;
+          const vassalRows = (await pool.query(
+            'SELECT id, name, tribute_at FROM gangs WHERE held_by_gang = $1 AND npc_flag ORDER BY id ASC LIMIT 20',
+            [fam.id],
+          )).rows as Array<Record<string, unknown>>;
+          let pendingTribute = 0;
+          for (const vr of vassalRows) {
+            pendingTribute += familyVassalTribute(vr.tribute_at as string | Date | null, nowMs);
+          }
+          if (pendingTribute > 0) {
+            result.push({
+              type: 'family',
+              subtype: 'vassal_tribute',
+              id: `family_tribute:${String(fam.id)}`,
+              title: `Collect family vassal tribute (${vassalRows.length} vassal${vassalRows.length === 1 ? '' : 's'})`,
+              vassalCount: vassalRows.length,
+              ...(has('economy.read') ? { pendingCash: pendingTribute } : {}),
+              available: true,
+            });
+          }
+          if (fam.war) {
+            result.push({
+              type: 'family',
+              subtype: 'family_war',
+              id: `family_war:${String(fam.id)}:${String(fam.war.with)}`,
+              withFamilyId: fam.war.with,
+              us: fam.war.us,
+              them: fam.war.them,
+              until: fam.war.until,
+              title: `Active family war (${String(fam.war.us)}–${String(fam.war.them)})`,
+              available: true,
+            });
+          }
+          const diplo = await alliances();
+          for (const rel of (diplo.relations || []) as Array<Record<string, unknown>>) {
+            if (rel.pending && !rel.mine) {
+              result.push({
+                type: 'family',
+                subtype: 'alliance_proposal',
+                id: `alliance:${String(rel.withId)}`,
+                withFamilyId: rel.withId,
+                withFamilyName: rel.with,
+                kind: rel.kind,
+                title: `Respond to ${String(rel.kind || 'pact')} proposal from ${String(rel.with)}`,
+                available: true,
+              });
+            }
+          }
+          for (const coal of (diplo.coalitions || []).slice(0, 3) as Array<Record<string, unknown>>) {
+            if (coal.targetsMe || (!coal.mine && !coal.armed)) {
+              result.push({
+                type: 'family',
+                subtype: 'coalition',
+                id: `coalition:${String(coal.id)}`,
+                against: coal.against,
+                targetsMe: Boolean(coal.targetsMe),
+                title: coal.targetsMe
+                  ? `Defend against coalition targeting your family`
+                  : `Join coalition against ${String(coal.against)}`,
+                available: true,
+              });
+            }
+          }
+          if (fam.weekly && !fam.weekly.done) {
+            result.push({
+              type: 'family',
+              subtype: 'family_weekly',
+              id: `family_weekly:${String(fam.id)}:${String(fam.weekly.week)}`,
+              progress: fam.weekly.progress,
+              title: 'Advance Family weekly objective',
+              available: true,
+            });
+          }
+        }
+      }
+      if (has('world.read', 'social.read')) {
+        const rackets = (await territory()).rackets as Array<Record<string, unknown>>;
+        for (const r of rackets) {
+          const distId = String(r.district);
+          if (Number(r.pending || 0) > 0 && !r.cold) {
+            result.push({
+              type: 'territory',
+              subtype: 'territory_collect',
+              id: `territory_collect:${distId}`,
+              district: distId,
+              title: `Collect ${String(r.name || 'racket')} income in ${distId}`,
+              ...(has('economy.read') ? { pendingCash: Number(r.pending) } : {}),
+              available: true,
+            });
+          }
+          if (r.cold || Number(r.upkeepOwed || 0) > 0) {
+            result.push({
+              type: 'territory',
+              subtype: 'territory_upkeep',
+              id: `territory_upkeep:${distId}`,
+              district: distId,
+              cold: Boolean(r.cold),
+              title: r.cold
+                ? `Pay overdue pad to reopen ${String(r.name || 'racket')} in ${distId}`
+                : `Pay territory upkeep for ${String(r.name || 'racket')} in ${distId}`,
+              ...(has('economy.read') ? { upkeepOwed: Number(r.upkeepOwed || 0) } : {}),
+              available: true,
+            });
+          }
+          if (r.opReady) {
+            result.push({
+              type: 'territory',
+              subtype: 'territory_op',
+              id: `territory_op:${distId}:${String(r.opId)}`,
+              district: distId,
+              opId: r.opId,
+              title: `Run ${String(r.opId)} territory op in ${distId}`,
+              available: true,
+            });
+          }
+        }
+      }
+      if (has('world.read')) {
+        for (const t of (await districts()).territories.filter((row: Record<string, unknown>) => Boolean(row.contested))) {
+          result.push({
+            type: 'territory',
+            subtype: 'territory_contest',
+            id: `territory_contest:${String(t.id)}`,
+            district: t.id,
+            districtName: t.name,
+            contestUntil: t.contestUntil,
+            title: `Active district turf contest in ${String(t.name)}`,
+            available: true,
+          });
+        }
+      }
+      const limit = Number(args.limit || 25);
       return {
-        opportunities: result.slice(0, args.limit || 25),
+        opportunities: result.slice(0, limit),
         total: result.length,
-        limit: args.limit || 25,
-        truncated: result.length > (args.limit || 25),
+        limit,
+        truncated: result.length > limit,
         authority: 'existing_service_previews',
       };
     }
 
-    async function actionable(args: DomainValue = {}) {
-      const buckets: DomainRow = { immediate: [], solo: [], crew: [], family: [], mystery: [], crafting: [], territory: [], season: [], economic: [] };
-      const candidates: DomainValue = await opportunities(args);
+    async function actionable(args: Record<string, unknown> = {}) {
+      const buckets: Record<string, Array<Record<string, unknown>>> = {
+        immediate: [], solo: [], crew: [], family: [], mystery: [], crafting: [], territory: [], season: [], economic: [],
+      };
+      const candidates = await opportunities(args);
       for (const candidate of candidates.opportunities) {
+        const type = String(candidate.type || '');
+        const subtype = String(candidate.subtype || '');
         if (candidate.available === true) buckets.immediate.push(candidate);
-        if (['mission', 'investigation', 'crafting'].includes(candidate.type)) buckets.solo.push(candidate);
-        if (candidate.type === 'investigation') buckets.mystery.push(candidate);
-        if (candidate.type === 'crafting') buckets.crafting.push(candidate);
-        if (candidate.type === 'season') buckets.season.push(candidate);
-        if (candidate.type === 'mission' || candidate.type === 'crafting') buckets.economic.push(candidate);
+        if (['mission', 'investigation', 'crafting'].includes(type)) buckets.solo.push(candidate);
+        if (type === 'crew') buckets.crew.push(candidate);
+        if (type === 'family') buckets.family.push(candidate);
+        if (type === 'territory') buckets.territory.push(candidate);
+        if (type === 'investigation') buckets.mystery.push(candidate);
+        if (type === 'crafting') buckets.crafting.push(candidate);
+        if (type === 'season') buckets.season.push(candidate);
+        if (type === 'mission' || type === 'crafting' || (type === 'territory' && ['territory_collect', 'territory_upkeep'].includes(subtype))) {
+          buckets.economic.push(candidate);
+        }
       }
       return { ...buckets, total: candidates.total, truncated: candidates.truncated, authority: 'existing_service_previews' };
     }
@@ -534,17 +1210,58 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         }
         case 'get_world_changes': case 'get_world_events': return worldEvents(args);
         case 'get_notifications': return events(args);
-        case 'get_territory_events': return { ...unavailable('No authorized durable territory transition source is registered.'), events: [] };
+        case 'get_territory_events': return territoryEvents(args);
         case 'get_active_mysteries': return mysteryCatalog();
         case 'get_mystery_context': return mystery(args.graphId);
         case 'get_related_discoveries': return { graphId: args.graphId, nodes: (await mystery(args.graphId)).nodes };
-        case 'get_investigation_options': return { graphId: args.graphId, options: (await mystery(args.graphId)).nodes.filter((node: DomainValue) => node.available) };
+        case 'get_investigation_options': return { graphId: args.graphId, options: (await mystery(args.graphId)).nodes.filter((node: Record<string, unknown>) => Boolean(node.available)) };
         case 'get_known_clues': {
           const { ch, acct } = await snapshot();
           const scroll = await clueBoard(pool, ch, acct);
+          const clues: Array<Record<string, unknown>> = [];
+          if (scroll.scroll) {
+            clues.push({
+              id: `clue_scroll:${String(scroll.scroll.tier)}:${Number(scroll.scroll.step)}`,
+              source: 'clue_scroll',
+              tier: scroll.scroll.tier,
+              tierName: scroll.scroll.tierName,
+              kind: scroll.scroll.kind,
+              step: scroll.scroll.step,
+              of: scroll.scroll.of,
+              riddle: scroll.scroll.riddle,
+            });
+          }
+          const startedMysteries = (await mysteryCatalog()).mysteries.filter((entry: Record<string, unknown>) => Boolean(entry.started));
+          for (const entry of startedMysteries) {
+            const graphId = String(entry.graphId);
+            const board = await loadMysteryProjection(pool, accountId, ch, graphId);
+            for (const node of board.nodes) {
+              const hasEvidence = node.type === 'evidence'
+                || (Array.isArray(node.privateEvidence) && node.privateEvidence.length > 0 && (node.status === 'discovered' || node.status === 'completed'));
+              if (!hasEvidence) continue;
+              clues.push({
+                id: `${graphId}:${node.id}`,
+                source: 'mystery',
+                graphId,
+                graphTitle: board.graph?.title || String(entry.title || graphId),
+                nodeId: node.id,
+                nodeType: node.type,
+                title: node.title,
+                status: node.status,
+                ...(node.district ? { district: node.district } : {}),
+                evidence: Array.isArray(node.privateEvidence) && node.privateEvidence.length > 0
+                  ? [...node.privateEvidence]
+                  : (node.description ? [node.description] : []),
+                ...(node.completedAt ? { completedAt: node.completedAt } : {}),
+              });
+            }
+          }
           return {
-            clues: [],
+            clues: clues.slice(0, 100),
+            truncated: clues.length > 100,
             scroll: scroll.scroll ? pick(scroll.scroll, ['step', 'of', 'riddle', 'kind', 'tier', 'tierName', 'interaction']) : null,
+            legend: scroll.legend,
+            cooldownSeconds: scroll.cooldownSeconds,
             theories: [],
           };
         }
@@ -558,34 +1275,50 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           return args.group === 'family' ? { objectives: (await family()).family?.weekly || null } : { objectives: (await crew()).crew?.objective || null };
         case 'get_group_resources':
           return args.group === 'family' ? { resources: (await family()).family?.resources || null }
-            : { ...unavailable('Crews have no shared inventory authority; member inventories are private.'), resources: null };
+            : crewGroupResources();
         case 'get_alliances': return alliances();
-        case 'get_conflicts': return { conflict: (await family()).family?.war || null, coalitions: (await alliances()).coalitions.filter((row: DomainValue) => row.targetsMe), source: 'persisted_state' };
+        case 'get_conflicts': return { conflict: (await family()).family?.war || null, coalitions: (await alliances()).coalitions.filter((row: Record<string, unknown>) => Boolean(row.targetsMe)), source: 'persisted_state' };
         case 'get_territory_state': return districts();
         case 'get_controlled_territory': {
           const familyId = (await snapshot()).owned.gangId;
-          return { territories: (await districts()).territories.filter((row: DomainValue) => familyId && row.holderFamilyId === familyId) };
+          return { territories: (await districts()).territories.filter((row: Record<string, unknown>) => familyId && row.holderFamilyId === familyId) };
         }
-        case 'get_contested_territory': return { territories: (await districts()).territories.filter((row: DomainValue) => row.contested) };
+        case 'get_contested_territory': return { territories: (await districts()).territories.filter((row: Record<string, unknown>) => Boolean(row.contested)) };
         case 'get_territory_requirements': case 'get_turf_economics': return territory();
         case 'get_available_missions': return missions();
         case 'get_active_missions': return pick(await missions(), ['active', 'completed', 'cooldownSeconds', 'note']);
         case 'get_season': return season();
         case 'get_season_progress': return { ...(await seasonRecaps(pool, accountId)), season: await season(), progression: pick((await snapshot()).view, ['level', 'respect', 'seasonKills', 'prestige']) };
         case 'get_season_objectives': case 'get_season_rewards': return pass();
-        case 'get_season_rank_context': return { ...(await seasonRecaps(pool, accountId)), season: await season(), liveRank: null };
-        case 'get_remaining_season_opportunities': { const board = await pass(); return { ...board, track: board.track.filter((row: DomainValue) => !row.claimed), season: await season() }; }
+        case 'get_season_rank_context': return {
+          ...(await seasonRecaps(pool, accountId)),
+          season: await season(),
+          progression: pick((await snapshot()).view, ['level', 'respect', 'seasonKills', 'prestige']),
+          liveRank: await liveStandingRank(),
+        };
+        case 'get_remaining_season_opportunities': { const board = await pass(); return { ...board, track: board.track.filter((row: Record<string, unknown>) => !row.claimed), season: await season() }; }
         case 'get_economy_context': return { player: await economicState(), protocol: await protocol() };
         case 'get_player_economic_state': case 'get_omr_context': return economicState();
         case 'get_reward_sources': { const board = await missions(); return { missions: [...board.missions, ...board.blockedMissions], pass: await pass() }; }
         case 'get_resource_values': {
           const loc = (await snapshot()).ch.loc;
-          return { district: loc, goods: GOODS.map((good: DomainValue) => ({ id: good.id, name: good.name, referencePrice: goodPriceOf(good.id, loc, priceBlock()) })) };
+          return { district: loc, goods: GOODS.map((good) => ({ id: good.id, name: good.name, referencePrice: goodPriceOf(good.id, loc, priceBlock()) })) };
         }
         case 'get_protocol_state': return protocol();
         case 'get_pol_context': {
           const row = (await pool.query('SELECT pol_eth FROM bond_reserve WHERE id=1')).rows[0];
-          return { recordedBondPolEth: Number(row?.pol_eth || 0), protocol: await protocol(), source: 'bond_ledger', livePoolValuation: null };
+          const proto = await protocol();
+          return {
+            recordedBondPolEth: Number(row?.pol_eth || 0),
+            protocol: proto,
+            stack: proto.stack,
+            feePolicyBps: proto.feePolicyBps,
+            polFeeSplitBps: proto.feeSplits.polBps,
+            ethStaking: proto.ethStaking,
+            inventoryBond: proto.inventoryBond,
+            source: 'bond_ledger',
+            livePoolValuation: null,
+          };
         }
         case 'get_liquidity_turf_context': return { protocol: await protocol(), territoryLinkage: unavailable('No authoritative liquidity-range-to-Family territory projection is registered.') };
         case 'get_bond_context': return bonds();

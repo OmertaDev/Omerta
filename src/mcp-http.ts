@@ -9,13 +9,102 @@ const CONSIGLIERE_INSTRUCTIONS = 'Scoped OMERTÀ Consigliere adviser endpoint. R
 const SUPPORTED_VERSIONS = ['2025-03-26', '2024-11-05'];
 const DEFAULT_VERSION = '2025-03-26';
 
-const mcpTurns = new Map<DomainValue, DomainValue>();
-const mcpChallenges = new Map<DomainValue, DomainValue>();
+const MCP_TURN_CACHE_TTL_MS = 10 * 60 * 1000;
+const MCP_TURN_CACHE_MAX = 2048;
+const MCP_CHALLENGE_CACHE_TTL_MS = 5 * 60 * 1000;
+const MCP_CHALLENGE_CACHE_MAX = 512;
 
-function rememberBounded(map: DomainValue, key: DomainValue, value: DomainValue, limit = 2048) {
-  if (map.has(key)) map.delete(key);
-  else if (map.size >= limit) map.delete(map.keys().next().value);
-  map.set(key, value);
+interface CachedMcpAction {
+  id: string;
+  executable?: boolean;
+  minigame?: {
+    required?: boolean;
+    challengePath?: string;
+  } | null;
+}
+
+interface CachedMcpTurn {
+  turnId: string | null;
+  turnToken: string | null;
+  recommendedId: string | null;
+  actions: Map<string, CachedMcpAction>;
+}
+
+interface CachedMcpChallenge {
+  token: string;
+  moves: number[];
+}
+
+interface TtlLruEntry<V> {
+  value: V;
+  expiresAt: number;
+}
+
+interface McpCacheOptions {
+  turnTtlMs?: number;
+  turnMaxEntries?: number;
+  challengeTtlMs?: number;
+  challengeMaxEntries?: number;
+  now?: () => number;
+}
+
+class TtlLruCache<V> {
+  private readonly store = new Map<string, TtlLruEntry<V>>();
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+  private readonly now: () => number;
+
+  constructor(maxEntries: number, ttlMs: number, now: () => number = Date.now) {
+    this.maxEntries = Math.max(1, Math.floor(maxEntries));
+    this.ttlMs = Math.max(1, Math.floor(ttlMs));
+    this.now = now;
+  }
+
+  prune(nowMs = this.now()): number {
+    let removed = 0;
+    for (const [k, entry] of this.store) {
+      if (entry.expiresAt <= nowMs) {
+        this.store.delete(k);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  get(key: string): V | undefined {
+    const entry = this.store.get(key);
+    if (!entry) return undefined;
+    const nowMs = this.now();
+    if (entry.expiresAt <= nowMs) {
+      this.store.delete(key);
+      return undefined;
+    }
+    this.store.delete(key);
+    this.store.set(key, entry);
+    return entry.value;
+  }
+
+  set(key: string, value: V, customTtlMs?: number): void {
+    const nowMs = this.now();
+    this.prune(nowMs);
+    if (this.store.has(key)) {
+      this.store.delete(key);
+    } else {
+      while (this.store.size >= this.maxEntries) {
+        const oldest = this.store.keys().next().value;
+        if (oldest === undefined) break;
+        this.store.delete(oldest);
+      }
+    }
+    const effectiveTtl = customTtlMs !== undefined && Number.isFinite(customTtlMs) && customTtlMs > 0
+      ? Math.min(this.ttlMs, Math.floor(customTtlMs))
+      : this.ttlMs;
+    this.store.set(key, { value, expiresAt: nowMs + effectiveTtl });
+  }
+
+  delete(key: string): boolean {
+    return this.store.delete(key);
+  }
 }
 
 function isPrimitiveStringable(v: unknown): boolean {
@@ -102,6 +191,7 @@ const AGENT_TOOLS = Object.freeze([
           },
           description: 'Required for Level 35+ crime actions unless solveChallenge is true.',
         },
+        clueAnswer: { type: 'string', description: 'Optional answerId for v2 Clue Scroll puzzle actions.' },
       },
     },
   },
@@ -213,6 +303,8 @@ const AGENT_TOOLS = Object.freeze([
         minRoundsTake: { type: 'integer' },
         autoPadUpkeep: { type: 'boolean' },
         autoRepayMarker: { type: 'boolean' },
+        autoTerritoryUpkeep: { type: 'boolean' },
+        autoRepayP2pLoan: { type: 'boolean' },
         preferredDistrict: { type: 'string' },
         priorityLoop: { type: 'string', enum: ['balanced', 'trade', 'empire', 'retainers', 'scores', 'hotloot'] },
         dailySpendCap: { type: 'integer' },
@@ -368,7 +460,19 @@ function safeInternalPath(rawPath: DomainValue) {
   return null;
 }
 
-export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValue) {
+export function registerMcpHttp(app: DomainValue, { security, muse, cacheOpts }: DomainValue) {
+  const opts = (cacheOpts && typeof cacheOpts === 'object' ? cacheOpts : {}) as McpCacheOptions;
+  const nowFn = typeof opts.now === 'function' ? opts.now : Date.now;
+  const mcpTurns = new TtlLruCache<CachedMcpTurn>(
+    opts.turnMaxEntries ?? MCP_TURN_CACHE_MAX,
+    opts.turnTtlMs ?? MCP_TURN_CACHE_TTL_MS,
+    nowFn,
+  );
+  const mcpChallenges = new TtlLruCache<CachedMcpChallenge>(
+    opts.challengeMaxEntries ?? MCP_CHALLENGE_CACHE_MAX,
+    opts.challengeTtlMs ?? MCP_CHALLENGE_CACHE_TTL_MS,
+    nowFn,
+  );
   async function injectApi(method: DomainValue, rawPath: DomainValue, body: DomainValue, { bearer, operationId, clientIp, cfConnectingIp, remoteAddress }: DomainValue = {}) {
     const url = safeInternalPath(rawPath);
     if (!url) return { status: 0, body: { error: 'bad_path', message: 'Path must target a public or player non-streaming /v1 route on this origin.' } };
@@ -415,13 +519,17 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
       mcpTurns.delete(key);
       return;
     }
-    const actions = new Map((Array.isArray(turn.actions) ? turn.actions : [])
-      .filter((a: DomainValue) => a?.executable && a.id)
-      .map((a: DomainValue) => [a.id, a]));
-    const recommendedId = actions.has(turn.recommendedActionId) ? turn.recommendedActionId : null;
+    const actions = new Map<string, CachedMcpAction>(
+      (Array.isArray(turn.actions) ? turn.actions : [])
+        .filter((a: CachedMcpAction | null | undefined): a is CachedMcpAction => Boolean(a?.executable && typeof a.id === 'string' && a.id))
+        .map((a: CachedMcpAction) => [a.id, a]),
+    );
+    const recommendedId = typeof turn.recommendedActionId === 'string' && actions.has(turn.recommendedActionId)
+      ? turn.recommendedActionId
+      : null;
     const turnId = typeof turn.turnId === 'string' ? turn.turnId : null;
     const turnToken = typeof turn.turnToken === 'string' ? turn.turnToken : null;
-    rememberBounded(mcpTurns, key, { turnId, turnToken, recommendedId, actions });
+    mcpTurns.set(key, { turnId, turnToken, recommendedId, actions });
   }
 
   async function callAgentTool(name: DomainValue, args: DomainValue = {}, { bearer, clientIp, cfConnectingIp, remoteAddress }: DomainValue) {
@@ -524,9 +632,21 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
         let turnId = args.turnId || cached?.turnId;
         let turnToken = args.turnToken || (cached?.turnId === turnId ? cached?.turnToken : null);
         const actionId = args.actionId || cached?.recommendedId;
-        let action = cached?.turnId === turnId ? (cached?.actions?.get(actionId) || null) : null;
+        let action = cached && cached.turnId === turnId && typeof actionId === 'string'
+          ? (cached.actions.get(actionId) || null)
+          : null;
         if (!turnId || !actionId) {
-          return textResult({ error: 'unknown_turn', message: 'Call omerta_turn first (or supply both turnId and actionId).' }, true);
+          return textResult({
+            error: 'stale_turn',
+            code: 'stale_turn',
+            reason: !cached ? 'cached_turn_missing_or_evicted' : 'missing_turn_or_action_id',
+            message: 'Cached turn is missing, expired, or evicted (for example after a server restart). Call omerta_turn to fetch a fresh turn before calling omerta_act.',
+            recovery: {
+              tool: 'omerta_turn',
+              arguments: { compact: true },
+              next: 'Call omerta_turn to obtain a fresh turnId, turnToken, and actionId, then retry omerta_act.',
+            },
+          }, true);
         }
         const opId = asString(args.operationId) || randomUUID();
         let minigame = args.minigame;
@@ -539,29 +659,55 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
               turnId = cached.turnId;
               turnToken = cached.turnToken || turnToken;
             }
-            action = cached?.turnId === turnId ? (cached?.actions?.get(actionId) || null) : null;
+            action = cached && cached.turnId === turnId && typeof actionId === 'string'
+              ? (cached.actions.get(actionId) || null)
+              : null;
           }
         }
         const challengeCacheKey = `${bearerKey}:${turnId}:${opId}`;
         if (minigame === undefined && args.solveChallenge === true && action?.minigame?.required && typeof action.minigame.challengePath === 'string') {
-          minigame = mcpChallenges.get(challengeCacheKey);
-          if (!minigame) {
+          const cachedChal = mcpChallenges.get(challengeCacheKey);
+          if (cachedChal) {
+            minigame = { token: cachedChal.token, moves: cachedChal.moves };
+          } else {
             const ch = await injectApi('GET', action.minigame.challengePath, undefined, { bearer, ...ipCtx });
             if (ch.status !== 200 || !Array.isArray(ch.body?.minigame?.rounds)) {
               return textResult({ step: 'challenge', ...ch, operationId: opId }, true);
             }
-            minigame = { token: ch.body.minigame.token, moves: ch.body.minigame.rounds.flat() };
-            rememberBounded(mcpChallenges, challengeCacheKey, minigame, 512);
+            const solved: CachedMcpChallenge = {
+              token: String(ch.body.minigame.token),
+              moves: ch.body.minigame.rounds.flat().map(Number),
+            };
+            const expMs = typeof ch.body?.minigame?.expiresAt === 'string'
+              ? Date.parse(ch.body.minigame.expiresAt) - nowFn()
+              : undefined;
+            mcpChallenges.set(challengeCacheKey, solved, expMs && expMs > 0 ? expMs : undefined);
+            minigame = { token: solved.token, moves: solved.moves };
           }
+        }
+        if (args.clueAnswer !== undefined && args.clueAnswer !== null && typeof args.clueAnswer !== 'string') {
+          return textResult({ error: 'invalid_arguments', message: 'clueAnswer must be a string.' }, true);
         }
         const res = await injectApi('POST', '/v1/agent/act', {
           turnId,
           actionId,
           ...(turnToken ? { turnToken } : {}),
           ...(minigame === undefined ? {} : { minigame }),
+          ...(typeof args.clueAnswer === 'string' && args.clueAnswer ? { clueAnswer: args.clueAnswer } : {}),
         }, { bearer, operationId: opId, ...ipCtx });
         if (res.status === 409 && res.body?.error === 'stale_turn') {
           mcpChallenges.delete(challengeCacheKey);
+          mcpTurns.delete(bearerKey);
+          if (res.body && typeof res.body === 'object') {
+            res.body = {
+              ...res.body,
+              recovery: {
+                tool: 'omerta_turn',
+                arguments: { compact: true },
+                next: 'Turn snapshot is stale or was invalidated. Call omerta_turn and retry omerta_act with the refreshed turnId and actionId.',
+              },
+            };
+          }
         }
         if (res.body?.turn) cacheTurnForBearer(bearer, res.body.turn);
         return apiTextResult(res);
@@ -763,6 +909,8 @@ export function registerMcpHttp(app: DomainValue, { security, muse }: DomainValu
             ...(args.minRoundsTake !== undefined ? { minRoundsTake: args.minRoundsTake } : {}),
             ...(args.autoPadUpkeep !== undefined ? { autoPadUpkeep: args.autoPadUpkeep } : {}),
             ...(args.autoRepayMarker !== undefined ? { autoRepayMarker: args.autoRepayMarker } : {}),
+            ...(args.autoTerritoryUpkeep !== undefined ? { autoTerritoryUpkeep: args.autoTerritoryUpkeep } : {}),
+            ...(args.autoRepayP2pLoan !== undefined ? { autoRepayP2pLoan: args.autoRepayP2pLoan } : {}),
             ...(args.preferredDistrict !== undefined ? { preferredDistrict: args.preferredDistrict } : {}),
             ...(args.priorityLoop !== undefined ? { priorityLoop: args.priorityLoop } : {}),
             ...(args.dailySpendCap !== undefined ? { dailySpendCap: args.dailySpendCap } : {}),

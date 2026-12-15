@@ -573,8 +573,8 @@
     { id: 'staking.stake', title: 'Stake OMR (30-day lock)', copy: 'Lock approved OMR in OmertaEthStakingV2 to earn native ETH reward epochs.', field: 'amountOmr', label: 'OMR amount', placeholder: '0.00', functionName: 'stake', selector: '0xa694fc3a', contractKind: 'staking' },
     { id: 'staking.withdraw', title: 'Withdraw matured lock', copy: 'Withdraw matured OMR principal from a deposit lock ID (supports EIP-7702 wallets; leave amount blank for full lock).', field: 'lockId', label: 'Lock ID', placeholder: '0', optionalAmount: true, functionName: 'withdraw', selector: '0x0ad58d2f', contractKind: 'staking' },
     { id: 'staking.claim', title: 'Claim native ETH rewards', copy: 'Claim finalized native ETH rewards from OmertaEthStakingV2.', field: 'epochIds', label: 'Epoch IDs', placeholder: '0', functionName: 'claim', selector: '0x6c68279f', contractKind: 'staking' },
-    { id: 'staking.relock', title: 'Relock matured principal', copy: 'Optionally relock matured OMR principal into a new 30-day lock without interrupting rewards (leave amount blank for full lock).', field: 'lockId', label: 'Lock ID', placeholder: '0', optionalAmount: true, functionName: 'relock', selector: '0xb2fb30cb', contractKind: 'staking' },
-    { id: 'staking.finalize', title: 'Finalize closed epoch', copy: 'Finalize a closed 30-day ETH reward epoch so stakers can claim.', field: 'epochId', label: 'Epoch ID', placeholder: '0', functionName: 'finalizeEpoch', selector: '0x4f6ec99b', contractKind: 'staking' },
+    { id: 'staking.relock', optional: true, title: 'Relock matured principal', copy: 'Optional public Capital Desk action on OmertaEthStakingV2: relock matured principal into a new 30-day lock (matured stakes already keep earning without relocking).', field: 'lockId', label: 'Lock ID', placeholder: '0', optionalAmount: true, functionName: 'relock', selector: '0xb2fb30cb', contractKind: 'staking' },
+    { id: 'staking.finalize', optional: true, title: 'Finalize closed epoch', copy: 'Optional public Capital Desk action on OmertaEthStakingV2: finalize a closed 30-day ETH reward epoch so stakers can claim.', field: 'epochId', label: 'Epoch ID', placeholder: '0', functionName: 'finalizeEpoch', selector: '0x4f6ec99b', contractKind: 'staking' },
   ];
   const ROBINHOOD_CHAIN_PARAMS = {
     chainId: '0x1237',
@@ -937,7 +937,8 @@
       start: typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null,
       end: typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null,
     } : null;
-    host.innerHTML = ACTIONS.map((spec) => {
+    const visibleActions = ACTIONS.filter((spec) => !spec.optional || Boolean(actionDescriptor(spec.id)));
+    host.innerHTML = visibleActions.map((spec) => {
       const action = actionDescriptor(spec.id);
       const walletAction = isWalletDescriptor(action);
       const blockers = nonInputBlockers(action);

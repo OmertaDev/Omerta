@@ -3482,11 +3482,38 @@ export async function buildServer() {
     return readAgentTurn(req.user.sub, { compact });
   });
 
+  type ExtendedAgentDispatchCommand = AgentDispatchCommand
+    | { kind: 'corner_claim'; slot: number }
+    | { kind: 'boxing_exhibition'; fighter: string; tier: string; style?: string }
+    | { kind: 'boxing_train'; fighter: string; stat: string }
+    | { kind: 'stable_circuit'; racerId: string; meet: string; tactic?: string }
+    | { kind: 'stable_train'; racerId: string; stat: string }
+    | { kind: 'speakeasy_collect' }
+    | { kind: 'speakeasy_stock'; districtId: string; goodId: string }
+    | { kind: 'clue_dig' }
+    | { kind: 'clue_answer'; step: number; answerId: string }
+    | { kind: 'pen_work' }
+    | { kind: 'pen_cards'; risk?: string }
+    | { kind: 'underworld_errand'; npcId: string }
+    | { kind: 'worldgraph_mystery_step'; graphId: string; nodeId: string; interactionId?: string }
+    | { kind: 'city_encounter_start'; drillId: string }
+    | { kind: 'city_encounter_act'; encounterId: string; move: string }
+    | { kind: 'business_stock'; businessId: string; goodId?: string; drugId?: string }
+    | { kind: 'business_produce'; businessId: string; recipe: string; goodId?: string }
+    | { kind: 'territory_op'; district: string }
+    | { kind: 'sov_collect' }
+    | { kind: 'loan_collect'; loanId: string }
+    | { kind: 'loan_fund_request'; requestId: string }
+    | { kind: 'loan_buy_paper'; loanId: string }
+    | { kind: 'book_claim'; chapterId: string }
+    | { kind: 'pass_claim' };
+
   const parseAgentDispatchCommand = (
     action: DomainRow,
     policy: DomainRow | null,
     minigame?: DomainValue,
-  ): Result<AgentDispatchCommand, 'unsupported_agent_action'> => {
+    clueAnswer?: string,
+  ): Result<ExtendedAgentDispatchCommand, 'unsupported_agent_action'> => {
     const path = String(action.path || '');
     const tail = (prefix: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : '');
     switch (String(action.kind)) {
@@ -3498,6 +3525,20 @@ export async function buildServer() {
         return ok({ kind: 'business_upkeep', maxCash: Number(action.cost?.cash || 0), minimumReserve: Number(policy?.cashReserve || 0) });
       case 'business_upgrade':
         return ok({ kind: 'business_upgrade', businessId: tail('/v1/business/').replace(/\/upgrade$/, '') });
+      case 'business_stock':
+        return ok({
+          kind: 'business_stock',
+          businessId: tail('/v1/business/').replace(/\/stock$/, ''),
+          ...(action.body?.goodId ? { goodId: String(action.body.goodId) } : {}),
+          ...(action.body?.drugId ? { drugId: String(action.body.drugId) } : {}),
+        });
+      case 'business_produce':
+        return ok({
+          kind: 'business_produce',
+          businessId: tail('/v1/business/').replace(/\/produce$/, ''),
+          recipe: String(action.body?.recipe || action.body?.product || 'materials'),
+          ...(action.body?.goodId ? { goodId: String(action.body.goodId) } : {}),
+        });
       case 'market_fill':
         return ok({ kind: 'market_fill', listingId: tail('/v1/market/').replace(/\/fill$/, ''), qty: Number(action.body?.qty) });
       case 'restock_buy':
@@ -3566,6 +3607,101 @@ export async function buildServer() {
         return err('unsupported_agent_action', 'Unsupported empire growth action path.');
       case 'favor_run':
         return ok({ kind: 'favor_run', favorId: tail('/v1/favors/').replace(/\/run$/, '') });
+      case 'corner_claim':
+        return ok({ kind: 'corner_claim', slot: Number(tail('/v1/corner/').replace(/\/claim$/, '')) });
+      case 'boxing_exhibition':
+        return ok({
+          kind: 'boxing_exhibition',
+          fighter: String(action.body?.fighter || ''),
+          tier: String(action.body?.tier || 'clubfighter'),
+          ...(action.body?.style ? { style: String(action.body.style) } : {}),
+        });
+      case 'boxing_train':
+        return ok({
+          kind: 'boxing_train',
+          fighter: String(action.body?.fighter || ''),
+          stat: String(action.body?.stat || 'power'),
+        });
+      case 'stable_circuit': {
+        const racerFromPath = path.startsWith('/v1/stable/circuit/') ? tail('/v1/stable/circuit/') : '';
+        return ok({
+          kind: 'stable_circuit',
+          racerId: racerFromPath || String(action.body?.racerId || action.body?.racer || ''),
+          meet: String(action.body?.meet || 'maiden'),
+          ...(action.body?.tactic ? { tactic: String(action.body.tactic) } : {}),
+        });
+      }
+      case 'stable_train': {
+        const racerFromPath = path.startsWith('/v1/stable/train/') ? tail('/v1/stable/train/') : '';
+        return ok({
+          kind: 'stable_train',
+          racerId: racerFromPath || String(action.body?.racerId || action.body?.racer || ''),
+          stat: String(action.body?.stat || 'speed'),
+        });
+      }
+      case 'speakeasy_collect':
+        return ok({ kind: 'speakeasy_collect' });
+      case 'speakeasy_stock':
+        return ok({
+          kind: 'speakeasy_stock',
+          districtId: tail('/v1/speakeasy/').replace(/\/stock$/, ''),
+          goodId: String(action.body?.goodId || action.body?.good || ''),
+        });
+      case 'clue_solve':
+        if (path === '/v1/clues/answer') {
+          return ok({
+            kind: 'clue_answer',
+            step: Number(action.body?.step || 0),
+            answerId: String(clueAnswer ?? action.body?.answerId ?? ''),
+          });
+        }
+        return ok({ kind: 'clue_dig' });
+      case 'pen_work':
+        return ok({ kind: 'pen_work' });
+      case 'pen_cards':
+        return ok({ kind: 'pen_cards', risk: String(action.body?.risk || 'safe') });
+      case 'underworld_errand':
+        return ok({ kind: 'underworld_errand', npcId: tail('/v1/underworld/').replace(/\/errand$/, '') });
+      case 'worldgraph_mystery_step': {
+        const m = /^\/v1\/worldgraph\/mysteries\/([^/]+)\/(?:nodes\/([^/]+)\/complete|steps\/([^/]+))$/.exec(path);
+        if (!m) return err('unsupported_agent_action', 'Unsupported WorldGraph mystery step path.');
+        return ok({
+          kind: 'worldgraph_mystery_step',
+          graphId: decodeURIComponent(m[1]),
+          nodeId: decodeURIComponent(m[2] || m[3] || ''),
+          ...(action.body?.interactionId ? { interactionId: String(action.body.interactionId) } : {}),
+        });
+      }
+      case 'city_encounter_start':
+        return ok({ kind: 'city_encounter_start', drillId: String(action.body?.drillId || '') });
+      case 'city_encounter_act':
+        return ok({
+          kind: 'city_encounter_act',
+          encounterId: tail('/v1/city/encounters/').replace(/\/act$/, ''),
+          move: String(action.body?.move || 'strike'),
+        });
+      case 'territory_op':
+        return ok({ kind: 'territory_op', district: tail('/v1/territory/').replace(/\/op$/, '') });
+      case 'sov_collect':
+        return ok({ kind: 'sov_collect' });
+      case 'loan_collect':
+        return ok({ kind: 'loan_collect', loanId: tail('/v1/loans/').replace(/\/collect$/, '') });
+      case 'loan_fund_request': {
+        const reqTail = path.startsWith('/v1/loans/requests/')
+          ? tail('/v1/loans/requests/').replace(/\/fund$/, '')
+          : tail('/v1/loans/request/').replace(/\/fund$/, '');
+        return ok({ kind: 'loan_fund_request', requestId: reqTail });
+      }
+      case 'loan_buy_paper':
+        return ok({ kind: 'loan_buy_paper', loanId: tail('/v1/loans/').replace(/\/(?:buy-paper|buy)$/, '') });
+      case 'book_claim': {
+        const chTail = path.startsWith('/v1/book/chapters/')
+          ? tail('/v1/book/chapters/').replace(/\/claim$/, '')
+          : tail('/v1/book/claim/');
+        return ok({ kind: 'book_claim', chapterId: chTail });
+      }
+      case 'pass_claim':
+        return ok({ kind: 'pass_claim' });
       case 'flashpoint_claim':
         return ok({ kind: 'flashpoint_claim' });
       case 'heist_join':
@@ -3643,8 +3779,9 @@ export async function buildServer() {
     lender: CharacterRecord | null = null,
     policy: DomainRow | null = null,
     minigame?: DomainValue,
+    clueAnswer?: string,
   ): Promise<DomainRow> => {
-    const parsed = parseAgentDispatchCommand(action, policy, minigame);
+    const parsed = parseAgentDispatchCommand(action, policy, minigame, clueAnswer);
     if (!parsed.ok) throw new G.GameError(parsed.error, parsed.message);
     const cmd = parsed.value;
     switch (cmd.kind) {
@@ -3656,6 +3793,93 @@ export async function buildServer() {
       case 'business_buy': return Business.buyBusiness(ch, cmd.businessKind, client, h);
       case 'business_upkeep': return Business.payBusinessUpkeep(ch, client, h, { maxCash: cmd.maxCash, minimumReserve: cmd.minimumReserve });
       case 'business_upgrade': return Business.upgradeBusiness(ch, cmd.businessId, client, h);
+      case 'business_stock': return Business.stockBusiness(ch, cmd.businessId, { goodId: cmd.goodId, drugId: cmd.drugId }, client, h);
+      case 'business_produce': {
+        const rulesMod = await import('./rules.ts');
+        const itemsMod = await import('./items.ts');
+        if (rulesMod.jailed(ch)) throw new G.GameError('jailed', "Can't run a front workshop from lockup.");
+        if (rulesMod.safeHoused(ch)) throw new G.GameError('safe', 'Surface from the safehouse before running a front workshop.');
+        if (rulesMod.witproActive(ch)) throw new G.GameError('witpro', 'Surface from witness protection before running a front workshop.');
+        const products = Business.FRONT_WORKSHOP_PRODUCTS as Record<string, {
+          id: string; name: string; cargoUnits: number; cashCost: number; cratesOut?: number; precursorQty?: number; templateId?: string;
+        }>;
+        const spec = Object.hasOwn(products, cmd.recipe) ? products[cmd.recipe] : null;
+        if (!spec) throw new G.GameError('bad_product', `Supported workshop runs: ${Object.keys(products).join(', ')}.`);
+        const bizRow = (await client.query(
+          'SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE',
+          [cmd.businessId, ch.id],
+        )).rows[0];
+        if (!bizRow) throw new G.GameError('not_yours', "That's not your business.");
+        if (Number(bizRow.tier) < 2) throw new G.GameError('tier', 'Upgrade this front to Tier 2 or higher to unlock its back-room workshop.');
+        if (Date.now() - new Date(bizRow.upkeep_at).getTime() >= rulesMod.CONSTANTS.BUSINESS_UPKEEP_COLD_MS) {
+          throw new G.GameError('cold', 'Pay the pad before running production at a cold front.');
+        }
+        if (bizRow.torched_until && new Date(bizRow.torched_until).getTime() > Date.now()) {
+          throw new G.GameError('torched', 'Repair scorched damage before running the back-room workshop.');
+        }
+        const prevCash = Math.floor(Number(ch.cash || 0));
+        const prevCb = Math.floor(Number(ch.cb || 0));
+        if (prevCash < spec.cashCost) {
+          throw new G.GameError('cash', `${spec.name} production requires ${rulesMod.usd(spec.cashCost)} operating cash.`);
+        }
+        const cargoRows = (await client.query(
+          'SELECT good_id, qty FROM character_cargo WHERE character_id=$1 AND qty > 0 ORDER BY qty DESC, good_id ASC FOR UPDATE',
+          [ch.id],
+        )).rows as Array<{ good_id: string; qty: unknown }>;
+        const pickCargo = cmd.goodId
+          ? cargoRows.find((c) => c.good_id === cmd.goodId && Number(c.qty) >= spec.cargoUnits)
+          : cargoRows.find((c) => Number(c.qty) >= spec.cargoUnits);
+        if (!pickCargo) {
+          throw new G.GameError('no_cargo', `Workshop production requires ${spec.cargoUnits} units of street trade cargo in your trunk.`);
+        }
+        const nextQty = Math.floor(Number(pickCargo.qty)) - spec.cargoUnits;
+        const cratesGained = Math.max(0, Number(spec.cratesOut || 0));
+        ch.cash = prevCash - spec.cashCost;
+        ch.cb = prevCb + cratesGained;
+        h.owned.cargo[pickCargo.good_id] = nextQty;
+        await client.query('DELETE FROM character_cargo WHERE character_id=$1 AND good_id=$2', [ch.id, pickCargo.good_id]);
+        if (nextQty > 0) {
+          await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)', [ch.id, pickCargo.good_id, nextQty]);
+        }
+        await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -spec.cashCost, reason: 'business:produce' });
+        if (cratesGained > 0) {
+          await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: cratesGained, reason: 'business:produce:cb' });
+        }
+        const owner = { scope: 'account' as const, id: String(ch.account_id) };
+        let outputs: Array<Record<string, unknown>>;
+        if (spec.precursorQty) {
+          h.owned.makings.vim = Number(h.owned.makings?.vim || 0) + Number(spec.precursorQty);
+          await itemsMod.grantMaterial(client, owner, 'mat:salvage_parts', 1);
+          outputs = [
+            { drugId: 'vim', precursorQty: spec.precursorQty },
+            { templateId: 'mat:salvage_parts', quantity: 1, quality: 'standard' },
+          ];
+        } else if (!spec.templateId) {
+          const primaryTpl = spec.id === 'steel' ? 'mat:scrap_steel' : 'mat:salvage_parts';
+          await itemsMod.grantMaterial(client, owner, primaryTpl, 2);
+          await itemsMod.grantMaterial(client, owner, 'mat:wire', 2);
+          outputs = [
+            { templateId: primaryTpl, quantity: 2, quality: 'standard' },
+            { templateId: 'mat:wire', quantity: 2, quality: 'standard' },
+          ];
+        } else {
+          const created = await itemsMod.mintItem(client, owner, spec.templateId);
+          outputs = [{ id: created.id, templateId: spec.templateId, quantity: 1 }];
+        }
+        return {
+          ok: true,
+          op: 'business_produce',
+          businessId: cmd.businessId,
+          kindName: rulesMod.businessOf(bizRow.kind)?.name || bizRow.kind,
+          product: spec.id,
+          productName: spec.name,
+          cargoConsumed: { goodId: pickCargo.good_id, qty: spec.cargoUnits },
+          cashCost: spec.cashCost,
+          ...(cratesGained > 0 ? { cratesGained } : {}),
+          ...(spec.precursorQty ? { precursorGained: spec.precursorQty } : {}),
+          outputs,
+        };
+      }
       case 'business_collect': return Business.collectBusiness(ch, client, h);
       case 'market_fill': return Market.fillOrder(ch, cmd.listingId, cmd.qty, client, h);
       case 'goods_buy': return E.buyGood(ch, cmd.goodId, cmd.qty, client, h);
@@ -3691,6 +3915,8 @@ export async function buildServer() {
       case 'safehouse_enter': return S.enterSafehouse(ch, client, h);
       case 'solo_heist': return W.heist(ch, client, h);
       case 'territory_upkeep': return Territory.payTerritoryUpkeep(ch, client, h);
+      case 'territory_op': return Territory.runTerritoryOp(ch, cmd.district, client, h);
+      case 'sov_collect': return Sov.collectSov(ch, client, h);
       case 'armory_equip_gun': return E.equipGun(ch, cmd.gunId, client, h);
       case 'armory_buy_vest': return E.buyVest(ch, cmd.vestId, client, h);
       case 'law_bribe': return Law.bribe(ch, client, h);
@@ -3704,6 +3930,8 @@ export async function buildServer() {
       case 'heist_join': return Heists.joinHeist(ch, cmd.heistId, cmd.role, client, h, { commit: Boolean(action.body?.commit) });
       case 'heist_commit': return Heists.commitHeistRole(ch, cmd.heistId, client, h);
       case 'cellblock_work': return Syndicate.workCellblockAngle(ch, client, h);
+      case 'pen_work': return Pen.workYard(ch, client, h);
+      case 'pen_cards': return Pen.yardCards(ch, client, h, { risk: cmd.risk || 'safe' });
       case 'syndicate_claim': return Syndicate.claimSyndicateTribute(ch, client, h);
       case 'syndicate_rounds': return Syndicate.runSyndicateRounds(ch, client, h, cmd.opts);
       case 'retainer_fulfill': return Syndicate.fulfillAgentRetainer(ch, cmd.retainerId, client, h);
@@ -3715,11 +3943,22 @@ export async function buildServer() {
       case 'onboard_claim': return W.claimOnboard(ch, cmd.taskId, client, h);
       case 'daily_claim': return W.claimDaily(ch, cmd.jobId, client, h);
       case 'career_claim': return Career.claimCareer(ch, cmd.milestoneId, client, h);
+      case 'book_claim': return Book.claimBookChapter(ch, cmd.chapterId, client, h);
+      case 'pass_claim': return Pass.claimPass(ch, client, h);
       case 'house_loan_repay': return Loans.repayHouseLoan(ch, client, h);
       case 'player_loan_repay':
         if (!lender) throw new G.GameError('no_loan', 'No such debt to square.');
         return Loans.repayLoan(ch, lender, cmd.loanId, client, h);
       case 'loan_offer': return Loans.offerLoan(ch, cmd.opts, client, h);
+      case 'loan_collect':
+        if (!lender) throw new G.GameError('no_loan', 'No such debt to collect.');
+        return Loans.collectLoan(ch, lender, cmd.loanId, client, h);
+      case 'loan_fund_request':
+        if (!lender) throw new G.GameError('gone', 'That loan request is no longer open.');
+        return Loans.fundLoanRequest(ch, lender, cmd.requestId, client, h);
+      case 'loan_buy_paper':
+        if (!lender) throw new G.GameError('gone', 'That paper is off the market.');
+        return Loans.buyPaper(ch, lender, cmd.loanId, client, h);
       case 'syndicate_will': return Syndicate.setUnderworldWill(ch, cmd.willKind, client, h);
       case 'syndicate_city_intel': return Syndicate.claimCityIntelAdvantage(ch, {}, client, h);
       case 'b2b_fill': return Business.fillB2bOrder(ch, cmd.orderId, client, h);
@@ -3728,6 +3967,28 @@ export async function buildServer() {
       case 'concession_refund': return Syndicate.claimConcessionRefund(ch, client, h);
       case 'race_npc': return Races.raceNpc(ch, cmd.carId, cmd.tier, cmd.nos, client, h);
       case 'favor_run': return Favors.runFavor(ch, cmd.favorId, client, h);
+      case 'corner_claim': return Corner.claimCorner(ch, cmd.slot, client, h);
+      case 'boxing_exhibition': return Boxing.exhibitionBout(ch, cmd.fighter, cmd.tier, client, h, cmd.style);
+      case 'boxing_train': return Boxing.trainFighter(ch, cmd.fighter, cmd.stat, client, h);
+      case 'stable_circuit': return Stable.raceCircuit(ch, cmd.racerId, cmd.meet, client, h, cmd.tactic);
+      case 'stable_train': return Stable.trainRacer(ch, cmd.racerId, cmd.stat, client, h);
+      case 'speakeasy_collect': return Speakeasy.collectSpeakeasy(ch, client, h);
+      case 'speakeasy_stock': return Speakeasy.stockSpeakeasyCellar(ch, cmd.districtId, cmd.goodId, client, h);
+      case 'clue_dig': return Clues.dig(ch, client, h);
+      case 'clue_answer': return Clues.answer(ch, { step: cmd.step, answerId: cmd.answerId }, client, h);
+      case 'underworld_errand': return Underworld.startErrand(ch, cmd.npcId, client, h);
+      case 'worldgraph_mystery_step': {
+        const wg = await import('./worldgraph.ts');
+        return wg.completeMysteryNode(client, ch.account_id, ch, cmd.graphId, cmd.nodeId, cmd.interactionId);
+      }
+      case 'city_encounter_start': {
+        const wg = await import('./worldgraph.ts');
+        return wg.startCityEncounter(client, ch, { drillId: cmd.drillId }, h);
+      }
+      case 'city_encounter_act': {
+        const wg = await import('./worldgraph.ts');
+        return wg.actCityEncounter(client, ch, cmd.encounterId, { move: cmd.move }, h);
+      }
       case 'ally_rescue':
         if (!lender) throw new G.GameError('no_target', 'That ally is no longer on the streets.');
         return S.rescue(ch, lender, client, h);
@@ -3838,9 +4099,10 @@ export async function buildServer() {
     lender: DomainValue = null,
     minigame?: DomainValue,
     turnToken?: DomainValue,
+    clueAnswer?: string,
   ) => {
     const { action, consumedJti, current } = await authorizeAgentAction(client, ch, h, turnId, actionId, turnToken);
-    const result = await performAgentAction(action, ch, client, h, lender, current.policy, minigame);
+    const result = await performAgentAction(action, ch, client, h, lender, current.policy, minigame, clueAnswer);
     const viralHook = Syndicate.buildViralHook(action, result, { ch, acct: h.acct, baseUrl });
     const blockerCodes = Array.isArray(current.blockerCodes)
       ? current.blockerCodes
@@ -3885,10 +4147,21 @@ export async function buildServer() {
     }
     const b2bFillMatch = /^b2b:fill:([^:]+)$/.exec(actionId);
     const retainerFillMatch = /^retainer:fulfill:([^:]+)$/.exec(actionId);
+    const favorRunMatch = /^favor:run:([^:]+)$/.exec(actionId);
     const loanMatch = /^loan:([^:]+):repay$/.exec(actionId);
+    const loanCollectMatch = /^loan:collect:([^:]+)$/.exec(actionId);
+    const loanFundMatch = /^loan:fund_request:([^:]+)$/.exec(actionId);
+    const loanBuyPaperMatch = /^loan:buy_paper:([^:]+)$/.exec(actionId);
     const rescueMatch = /^rescue:([^:]+)$/.exec(actionId);
     const duelMatch = /^duel:challenge:([^:]+)$/.exec(actionId);
-    const needsCrossAccountCheck = Boolean(rescueMatch || duelMatch || (loanMatch && loanMatch[1] !== 'house') || b2bFillMatch || retainerFillMatch);
+    const clueAnswer = typeof req.body?.clueAnswer === 'string'
+      ? req.body.clueAnswer
+      : (typeof req.body?.answerId === 'string' ? req.body.answerId : undefined);
+    const needsCrossAccountCheck = Boolean(
+      rescueMatch || duelMatch || (loanMatch && loanMatch[1] !== 'house')
+      || loanCollectMatch || loanFundMatch || loanBuyPaperMatch
+      || b2bFillMatch || retainerFillMatch || favorRunMatch,
+    );
     if (needsCrossAccountCheck) {
       const preTurn = await readAgentTurn(req.user.sub, { compact });
       if (preTurn.turnId !== turnId) {
@@ -3926,9 +4199,16 @@ export async function buildServer() {
         const ids = [...new Set([meRow?.id, empRow?.id].filter(Boolean))].sort();
         for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
       },
+    } : favorRunMatch ? {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const fRow = (await client.query("SELECT poster_character FROM favors WHERE id=$1 AND status='open'", [favorRunMatch[1]])).rows[0];
+        const ids = [...new Set([meRow?.id, fRow?.poster_character].filter(Boolean))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
     } : actionId === 'bank:deposit'
       ? welsherDebtsLockHooks
-      : (actionId === 'business:collect' || actionId.startsWith('business:upgrade:'))
+      : (actionId === 'business:collect' || actionId.startsWith('business:upgrade:') || actionId.startsWith('business:stock:'))
         ? businessCollectLockHooks
         : actionId === 'syndicate:rounds'
           ? syndicateRoundsLockHooks
@@ -3948,14 +4228,53 @@ export async function buildServer() {
         )).rows.length > 0;
         if (activeBleed) {
           result = await G.withTwoCharacters(pool, req.user.sub, rescueMatch[1], async (ch: CharacterRecord, victim: DomainValue, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, victim, req.body?.minigame, turnToken), { meet: false });
+            executeAgentAction(client, ch, h, turnId, actionId, victim, req.body?.minigame, turnToken, clueAnswer), { meet: false });
         } else {
           result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken), agentActionLocks);
+            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer), agentActionLocks);
         }
       } else if (duelMatch) {
         result = await G.withTwoCharacters(pool, req.user.sub, duelMatch[1], async (ch: CharacterRecord, opp: DomainValue, client: PoolClientLike, h: ActionContext) =>
-          executeAgentAction(client, ch, h, turnId, actionId, opp, req.body?.minigame, turnToken), { meet: false });
+          executeAgentAction(client, ch, h, turnId, actionId, opp, req.body?.minigame, turnToken, clueAnswer), { meet: false });
+      } else if (loanCollectMatch) {
+        const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const borrowerId = meRow ? (await pool.query(
+          "SELECT borrower_character FROM loans WHERE id=$1 AND status='active' AND lender_character=$2 AND borrower_character <> $2",
+          [loanCollectMatch[1], meRow.id],
+        )).rows[0]?.borrower_character : null;
+        if (borrowerId) {
+          result = await G.withTwoCharacters(pool, req.user.sub, borrowerId, async (ch: CharacterRecord, borrower: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+            executeAgentAction(client, ch, h, turnId, actionId, borrower, req.body?.minigame, turnToken, clueAnswer), { meet: false });
+        } else {
+          result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer), agentActionLocks);
+        }
+      } else if (loanFundMatch) {
+        const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const borrowerId = meRow ? (await pool.query(
+          "SELECT borrower_id FROM collateral_loan_requests WHERE id=$1 AND status='open' AND borrower_id <> $2",
+          [loanFundMatch[1], meRow.id],
+        )).rows[0]?.borrower_id : null;
+        if (borrowerId) {
+          result = await G.withTwoCharacters(pool, req.user.sub, borrowerId, async (ch: CharacterRecord, borrower: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+            executeAgentAction(client, ch, h, turnId, actionId, borrower, req.body?.minigame, turnToken, clueAnswer), { meet: false });
+        } else {
+          result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer), agentActionLocks);
+        }
+      } else if (loanBuyPaperMatch) {
+        const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const sellerId = meRow ? (await pool.query(
+          "SELECT lender_character FROM loans WHERE id=$1 AND status='active' AND for_sale IS NOT NULL AND lender_character <> 'HOUSE' AND lender_character <> $2 AND borrower_character <> $2",
+          [loanBuyPaperMatch[1], meRow.id],
+        )).rows[0]?.lender_character : null;
+        if (sellerId) {
+          result = await G.withTwoCharacters(pool, req.user.sub, sellerId, async (ch: CharacterRecord, seller: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+            executeAgentAction(client, ch, h, turnId, actionId, seller, req.body?.minigame, turnToken, clueAnswer), { meet: false });
+        } else {
+          result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer), agentActionLocks);
+        }
       } else if (loanMatch && loanMatch[1] !== 'house') {
         const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
         const lenderId = meRow ? (await pool.query(
@@ -3964,14 +4283,14 @@ export async function buildServer() {
         )).rows[0]?.lender_character : null;
         if (lenderId) {
           result = await G.withTwoCharacters(pool, req.user.sub, lenderId, async (ch: CharacterRecord, lender: DomainValue, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, lender, req.body?.minigame, turnToken));
+            executeAgentAction(client, ch, h, turnId, actionId, lender, req.body?.minigame, turnToken, clueAnswer));
         } else {
           result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken), agentActionLocks);
+            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer), agentActionLocks);
         }
       } else {
         result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-          executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken), agentActionLocks);
+          executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer), agentActionLocks);
       }
     } catch (e: DomainValue) {
       if (!(e instanceof AgentTurnConflict)) throw e;
@@ -3983,6 +4302,13 @@ export async function buildServer() {
     }
 
     const { viralHook, _autoExecuteHeistId, ...actionResult } = result;
+    if (actionId.startsWith('reward:pass:') && Number(actionResult?.owed || 0) > 0) {
+      const settle = await Pass.settlePassStipend(pool, req.user.sub).catch(() => null);
+      if (settle) {
+        actionResult.stipendPaid = settle.paid;
+        actionResult.owed = settle.owed;
+      }
+    }
     if (_autoExecuteHeistId) {
       const autoRes = await Heists.maybeAutoExecuteHeist(pool, _autoExecuteHeistId).catch(() => null);
       if (autoRes?.ok) {

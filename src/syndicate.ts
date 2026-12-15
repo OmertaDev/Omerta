@@ -5,7 +5,7 @@ import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
-import { GameError, cleanText, ledger, bus as gameBus, withCharacter } from './game.ts';
+import { GameError, cleanText, ledger, bus as gameBus, withCharacter, withTwoCharacters } from './game.ts';
 import {
   CAPO, CONSTANTS, DISTRICTS, LAW, UNDERWORLD, capoPerksOf, effectiveCapoRecruits, levelOf, dayOf, weekOf,
   SEASON_LEN, SEASON_RICO_WINDOW_START, seasonIdxOf, seasonDayOf,
@@ -15,9 +15,9 @@ import {
 } from './rules.ts';
 import { esc } from './cards.ts';
 import { businessesOf, sweepSafeBusinesses, decayedScrutiny, upkeepOwed, rowPadCount, BUSINESS_UPKEEP_DISCOUNT_FLOOR, BUSINESS_HOUSE_TAX_BPS } from './business.ts';
-import { collectTerritory, territoryOf, activeDistrictRacketAura } from './territory.ts';
+import { collectTerritory, payTerritoryUpkeep, territoryOf, activeDistrictRacketAura } from './territory.ts';
 import { serviceGangWarBonds } from './social/gangs.ts';
-import { repayHouseLoan } from './loans.ts';
+import { repayHouseLoan, repayLoan } from './loans.ts';
 import { marriedPartnerAccount, activeDynastyConsigliereOf } from './dynasty.ts';
 import { districtFavorsOf } from './worldgraph.ts';
 import { isValidIsoDateTime } from './gateway/security.ts';
@@ -1529,6 +1529,13 @@ export const AGENT_WAKEUP_TOPICS = Object.freeze([
   'manhunt.tail_detected',
   'law.indicted',
   'flashpoint.rotated',
+  'market.filled',
+  'loan.settled',
+  'b2b.opened',
+  'concession.outbid',
+  'convoy.arrived',
+  'war.declared',
+  'commission.ballot',
 ]);
 
 function parseWebhookTopics(rawTopics: DomainValue) {
@@ -2596,6 +2603,8 @@ export async function capoDirectivesBoard(db: Queryable, accountId: string) {
     minRoundsTake: Number(row?.min_rounds_take || 5000),
     autoPadUpkeep: Boolean(row?.auto_pad_upkeep),
     autoRepayMarker: Boolean(row?.auto_repay_marker),
+    autoTerritoryUpkeep: Boolean(row?.auto_territory_upkeep),
+    autoRepayP2pLoan: Boolean(row?.auto_repay_p2p_loan),
     preferredDistrict: row?.preferred_district || null,
     priorityLoop: row?.priority_loop || 'balanced',
     dailySpendCap,
@@ -2623,6 +2632,12 @@ export async function setCapoDirectives(ch: CharacterRecord, body: DomainValue, 
   }
   const autoPadUpkeep = input.autoPadUpkeep !== undefined ? Boolean(input.autoPadUpkeep) : Boolean(cur?.auto_pad_upkeep);
   const autoRepayMarker = input.autoRepayMarker !== undefined ? Boolean(input.autoRepayMarker) : Boolean(cur?.auto_repay_marker);
+  const autoTerritoryUpkeep = input.autoTerritoryUpkeep !== undefined
+    ? Boolean(input.autoTerritoryUpkeep)
+    : Boolean(cur?.auto_territory_upkeep);
+  const autoRepayP2pLoan = input.autoRepayP2pLoan !== undefined
+    ? Boolean(input.autoRepayP2pLoan)
+    : Boolean(cur?.auto_repay_p2p_loan);
 
   let preferredDistrict: string | null = cur?.preferred_district ? String(cur.preferred_district) : null;
   if (input.preferredDistrict !== undefined) {
@@ -2658,18 +2673,20 @@ export async function setCapoDirectives(ch: CharacterRecord, body: DomainValue, 
 
   await client.query(
     `INSERT INTO capo_directives
-       (account_id, auto_safe_rounds, min_rounds_take, auto_pad_upkeep, auto_repay_marker, preferred_district, priority_loop, daily_spend_cap, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
+       (account_id, auto_safe_rounds, min_rounds_take, auto_pad_upkeep, auto_repay_marker, auto_territory_upkeep, auto_repay_p2p_loan, preferred_district, priority_loop, daily_spend_cap, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())
      ON CONFLICT (account_id) DO UPDATE SET
        auto_safe_rounds = $2,
        min_rounds_take = $3,
        auto_pad_upkeep = $4,
        auto_repay_marker = $5,
-       preferred_district = $6,
-       priority_loop = $7,
-       daily_spend_cap = $8,
+       auto_territory_upkeep = $6,
+       auto_repay_p2p_loan = $7,
+       preferred_district = $8,
+       priority_loop = $9,
+       daily_spend_cap = $10,
        updated_at = now()`,
-    [accountId, autoSafeRounds, minRoundsTake, autoPadUpkeep, autoRepayMarker, preferredDistrict, priorityLoop, dailySpendCap],
+    [accountId, autoSafeRounds, minRoundsTake, autoPadUpkeep, autoRepayMarker, autoTerritoryUpkeep, autoRepayP2pLoan, preferredDistrict, priorityLoop, dailySpendCap],
   );
   return {
     ok: true,
@@ -2683,7 +2700,7 @@ export async function sweepCapoDirectives(pool: DbPool) {
     `SELECT d.account_id
        FROM capo_directives d
        JOIN characters c ON c.account_id = d.account_id AND c.alive
-      WHERE (d.auto_safe_rounds OR d.auto_pad_upkeep OR d.auto_repay_marker)
+      WHERE (d.auto_safe_rounds OR d.auto_pad_upkeep OR d.auto_repay_marker OR d.auto_territory_upkeep OR d.auto_repay_p2p_loan)
         AND (c.jail_until IS NULL OR c.jail_until <= now())
         AND (c.hosp_until IS NULL OR c.hosp_until <= now())
         AND (c.safe_until IS NULL OR c.safe_until <= now())
@@ -2699,11 +2716,15 @@ export async function sweepCapoDirectives(pool: DbPool) {
   let roundsSwept = 0;
   let upkeepSettled = 0;
   let markersRepaid = 0;
+  let territoryUpkeepSettled = 0;
+  let p2pLoansRepaid = 0;
   const curDay = dayOf();
   for (const r of rows) {
     const res = await withCharacter(pool, r.account_id, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
       const dir = (await client.query('SELECT * FROM capo_directives WHERE account_id=$1 FOR UPDATE', [ch.account_id])).rows[0];
-      if (!dir || (!dir.auto_safe_rounds && !dir.auto_pad_upkeep && !dir.auto_repay_marker)) return { skipped: true };
+      if (!dir || (!dir.auto_safe_rounds && !dir.auto_pad_upkeep && !dir.auto_repay_marker && !dir.auto_territory_upkeep && !dir.auto_repay_p2p_loan)) {
+        return { skipped: true };
+      }
       if (jailed(ch) || hospitalized(ch) || safeHoused(ch) || witproActive(ch)) {
         await client.query(
           'UPDATE capo_directives SET last_run_at=now(), updated_at=now() WHERE account_id=$1',
@@ -2718,7 +2739,9 @@ export async function sweepCapoDirectives(pool: DbPool) {
       let didRounds = false;
       let didUpkeep = false;
       let didRepay = false;
+      let didTerritoryUpkeep = false;
       let totalUpkeepPaid = 0;
+      const p2pCandidates: Array<{ loanId: string; lenderId: string }> = [];
 
       if (dir.auto_safe_rounds) {
         const fronts = await businessesOf(client, ch.id);
@@ -2791,6 +2814,35 @@ export async function sweepCapoDirectives(pool: DbPool) {
         if (didUpkeep) h.owned.businesses = await businessesOf(client, ch.id);
       }
 
+      if (dir.auto_territory_upkeep && h.owned.gangId && (h.owned.gangRole === 'boss' || h.owned.gangRole === 'underboss')) {
+        const rackets = await territoryOf(client, h.owned.gangId) as Array<{ upkeepOwed?: unknown }>;
+        const owedAmounts = rackets
+          .map((rk) => Math.max(0, Math.floor(Number(rk.upkeepOwed || 0))))
+          .filter((n) => n > 0);
+        if (owedAmounts.length > 0) {
+          const gangRow = (await client.query('SELECT treasury FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
+          const treasury = Math.max(0, Math.floor(Number(gangRow?.treasury || 0)));
+          const totalOwed = owedAmounts.reduce((sum, n) => sum + n, 0);
+          const minOwed = Math.min(...owedAmounts);
+          const maxPayable = Math.min(treasury, totalOwed);
+          if (treasury >= minOwed && maxPayable > 0 && spentToday + maxPayable <= spendCap) {
+            await client.query('SAVEPOINT capo_terr_upkeep');
+            try {
+              const tOut = await payTerritoryUpkeep(ch, client, h);
+              await client.query('RELEASE SAVEPOINT capo_terr_upkeep');
+              const paid = Math.max(0, Math.floor(Number(tOut?.paid || 0)));
+              if (paid > 0) {
+                spentToday += paid;
+                didTerritoryUpkeep = true;
+              }
+            } catch {
+              await client.query('ROLLBACK TO SAVEPOINT capo_terr_upkeep');
+              await client.query('RELEASE SAVEPOINT capo_terr_upkeep');
+            }
+          }
+        }
+      }
+
       if (dir.auto_repay_marker) {
         const marker = (await client.query(
           "SELECT id, principal, rate FROM loans WHERE borrower_character=$1 AND lender_character='HOUSE' AND status='active'",
@@ -2806,6 +2858,32 @@ export async function sweepCapoDirectives(pool: DbPool) {
         }
       }
 
+      if (dir.auto_repay_p2p_loan) {
+        const p2pRows = (await client.query(
+          `SELECT l.id, l.lender_character, l.principal, l.rate
+             FROM loans l
+             JOIN characters lender ON lender.id = l.lender_character AND lender.alive
+            WHERE l.borrower_character = $1
+              AND l.lender_character <> 'HOUSE'
+              AND l.status = 'active'
+              AND l.due_at IS NOT NULL
+              AND l.due_at <= now() + interval '6 hours'
+            ORDER BY l.due_at ASC, l.id ASC
+            LIMIT 4`,
+          [ch.id],
+        )).rows as Array<{ id: string; lender_character: string; principal: unknown; rate: unknown }>;
+        let projectedSpent = spentToday;
+        let projectedCash = Number(ch.cash || 0);
+        for (const loan of p2pRows) {
+          const owed = loanOwed(loan.principal, loan.rate);
+          if (owed <= 0) continue;
+          if (projectedSpent + owed > spendCap || projectedCash - owed < cashReserve) continue;
+          p2pCandidates.push({ loanId: String(loan.id), lenderId: String(loan.lender_character) });
+          projectedSpent += owed;
+          projectedCash -= owed;
+        }
+      }
+
       await client.query(
         'UPDATE capo_directives SET spent_today=$2, spent_day=$3, last_run_at=now(), updated_at=now() WHERE account_id=$1',
         [ch.account_id, spentToday, curDay],
@@ -2816,16 +2894,46 @@ export async function sweepCapoDirectives(pool: DbPool) {
           await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [houseTax]);
         }
       }
-      return { skipped: false, didRounds, didUpkeep, didRepay };
+      return { skipped: false, didRounds, didUpkeep, didRepay, didTerritoryUpkeep, p2pCandidates };
     }).catch(() => null);
     if (res && !res.skipped) {
       swept++;
       if (res.didRounds) roundsSwept++;
       if (res.didUpkeep) upkeepSettled++;
       if (res.didRepay) markersRepaid++;
+      if (res.didTerritoryUpkeep) territoryUpkeepSettled++;
+      const candidates = Array.isArray(res.p2pCandidates) ? res.p2pCandidates : [];
+      for (const cand of candidates) {
+        const p2pOut = await withTwoCharacters(pool, r.account_id, cand.lenderId, async (ch2: CharacterRecord, lender: CharacterRecord, client2: PoolClientLike, h2: ActionContext) => {
+          const dir2 = (await client2.query('SELECT * FROM capo_directives WHERE account_id=$1 FOR UPDATE', [ch2.account_id])).rows[0];
+          if (!dir2 || !dir2.auto_repay_p2p_loan) return { paid: 0 };
+          if (jailed(ch2) || hospitalized(ch2) || safeHoused(ch2) || witproActive(ch2)) return { paid: 0 };
+          const loan = (await client2.query(
+            `SELECT id, principal, rate, due_at, lender_character, borrower_character
+               FROM loans
+              WHERE id=$1 AND status='active' AND borrower_character=$2 AND lender_character=$3
+                AND due_at IS NOT NULL AND due_at <= now() + interval '6 hours'
+              FOR UPDATE`,
+            [cand.loanId, ch2.id, lender.id],
+          )).rows[0];
+          if (!loan) return { paid: 0 };
+          const owed = loanOwed(loan.principal, loan.rate);
+          const spentNow = Number(dir2.spent_day || 0) === curDay ? Number(dir2.spent_today || 0) : 0;
+          const capNow = Math.max(0, Number(dir2.daily_spend_cap || 100000));
+          const cashReserve = 1000;
+          if (owed <= 0 || spentNow + owed > capNow || Number(ch2.cash) - owed < cashReserve) return { paid: 0 };
+          await repayLoan(ch2, lender, cand.loanId, client2, h2);
+          await client2.query(
+            'UPDATE capo_directives SET spent_today=$2, spent_day=$3, last_run_at=now(), updated_at=now() WHERE account_id=$1',
+            [ch2.account_id, spentNow + owed, curDay],
+          );
+          return { paid: owed };
+        }, { meet: false }).catch(() => null);
+        if (p2pOut && Number(p2pOut.paid || 0) > 0) p2pLoansRepaid++;
+      }
     }
   }
-  return { swept, roundsSwept, upkeepSettled, markersRepaid };
+  return { swept, roundsSwept, upkeepSettled, markersRepaid, territoryUpkeepSettled, p2pLoansRepaid };
 }
 
 const titleCaseStreet = (raw: DomainValue) =>

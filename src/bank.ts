@@ -256,7 +256,11 @@ function dormantView(extra: DomainValue = {}) {
     payoffDays: null, liquidation: 'none', ...extra };
 }
 
-export async function bankPosition(pool: DbPool, accountId: DomainValue) {
+export async function bankPosition(
+  pool: DbPool,
+  accountId: DomainValue,
+  opts: { annualYieldBps?: number | null } = {},
+) {
   const addr = process.env.ALCHEMIST_ADDRESS;
   if (!process.env.CHAIN_RPC_URL || !addr) return dormantView();
   const { createPublicClient, http, isAddress, getAddress } = await import('viem');
@@ -276,29 +280,70 @@ export async function bankPosition(pool: DbPool, accountId: DomainValue) {
     } catch { return dormantView({ note: 'unreachable' }); }
   }
   const address = getAddress(addr); const user = getAddress(wallet);
-  const u256 = (name: DomainValue) => ({ type: 'function', name, stateMutability: 'view',
-    inputs: [{ name: 'user', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] });
-  const nullary = (name: DomainValue, out: DomainValue) => ({ type: 'function', name, stateMutability: 'view', inputs: [], outputs: [{ name: '', type: out }] });
+  const u256 = (name: string) => ({ type: 'function', name, stateMutability: 'view',
+    inputs: [{ name: 'user', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] } as const);
+  const nullary = (name: string, out: 'uint16' | 'uint256') => ({ type: 'function', name, stateMutability: 'view', inputs: [], outputs: [{ name: '', type: out }] } as const);
   const abi = [u256('collateralOf'), u256('debtOf'), u256('maxDebtOf'),
-    nullary('ltvBps', 'uint16'), nullary('scale', 'uint256')];
+    nullary('ltvBps', 'uint16'), nullary('scale', 'uint256'), nullary('harvestFeeBps', 'uint16')];
   try {
-    const [collateral, debt, maxDebt, ltvBps, scale] = await Promise.all(
-      ['collateralOf', 'debtOf', 'maxDebtOf'].map((fn: DomainValue) =>
-        client.readContract({ address, abi, functionName: fn, args: [user] }))
-        .concat(['ltvBps', 'scale'].map((fn: DomainValue) => client.readContract({ address, abi, functionName: fn }))));
-    return positionView({ wallet: user, collateral, debt, maxDebt, ltvBps, scale });
+    const [collateral, debt, maxDebt, ltvBps, scale, harvestFeeBps] = await Promise.all([
+      client.readContract({ address, abi, functionName: 'collateralOf', args: [user] }),
+      client.readContract({ address, abi, functionName: 'debtOf', args: [user] }),
+      client.readContract({ address, abi, functionName: 'maxDebtOf', args: [user] }),
+      client.readContract({ address, abi, functionName: 'ltvBps' }),
+      client.readContract({ address, abi, functionName: 'scale' }),
+      client.readContract({ address, abi, functionName: 'harvestFeeBps' }).catch(() => 0n),
+    ]);
+    return positionView({
+      wallet: user,
+      collateral: collateral as bigint,
+      debt: debt as bigint,
+      maxDebt: maxDebt as bigint,
+      ltvBps: ltvBps as bigint | number,
+      scale: scale as bigint,
+      annualYieldBps: opts.annualYieldBps ?? null,
+      harvestFeeBps: harvestFeeBps as bigint | number,
+    });
   } catch { return dormantView({ note: 'unreachable' }); }
 }
 
-export function positionView({ wallet, collateral, debt, maxDebt, ltvBps, scale }: DomainValue) {
-  const n = (x: DomainValue) => Number(x) / 1e18;                    // DEBT units — DNR is 18dp, always
-  const asset = (x: DomainValue) => (scale ? Number(x) * Number(scale) / 1e18 : n(x));
+export function positionView({
+  wallet,
+  collateral,
+  debt,
+  maxDebt,
+  ltvBps,
+  scale,
+  annualYieldBps,
+  harvestFeeBps,
+}: {
+  wallet: string;
+  collateral: bigint | number | string;
+  debt: bigint | number | string;
+  maxDebt: bigint | number | string;
+  ltvBps: bigint | number | string;
+  scale?: bigint | number | string | null;
+  annualYieldBps?: number | null;
+  harvestFeeBps?: bigint | number | string | null;
+}) {
+  const n = (x: bigint | number | string) => Number(x) / 1e18;                    // DEBT units — DNR is 18dp, always
+  const asset = (x: bigint | number | string) => (scale ? Number(x) * Number(scale) / 1e18 : n(x));
+  const collateralVal = asset(collateral);
+  const debtVal = n(debt);
+  const rawAnnualBps = Number(annualYieldBps ?? 0);
+  const feeBps = Math.max(0, Math.min(10000, Number(harvestFeeBps ?? 0) || 0));
+  const netAnnualBps = Number.isFinite(rawAnnualBps) && rawAnnualBps > 0
+    ? rawAnnualBps * (10000 - feeBps) / 10000
+    : 0;
+  const payoffDays = debtVal > 0 && collateralVal > 0 && netAnnualBps > 0
+    ? Math.max(1, Math.ceil((debtVal * 10000 * 365) / (collateralVal * netAnnualBps)))
+    : null;
   return {
     dormant: false, market: 'Denari', linked: true, wallet,
-    collateral: asset(collateral), debt: n(debt),
-    borrowable: Math.max(0, n(maxDebt) - n(debt)),
+    collateral: collateralVal, debt: debtVal,
+    borrowable: Math.max(0, n(maxDebt) - debtVal),
     ltvBps: Number(ltvBps),
-    payoffDays: null,
+    payoffDays,
     liquidation: 'none',
   };
 }

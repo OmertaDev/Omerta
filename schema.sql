@@ -5432,6 +5432,8 @@ CREATE TABLE IF NOT EXISTS capo_directives (
   min_rounds_take BIGINT NOT NULL DEFAULT 5000,
   auto_pad_upkeep BOOLEAN NOT NULL DEFAULT false,
   auto_repay_marker BOOLEAN NOT NULL DEFAULT false,
+  auto_territory_upkeep BOOLEAN NOT NULL DEFAULT false,
+  auto_repay_p2p_loan BOOLEAN NOT NULL DEFAULT false,
   preferred_district TEXT,
   priority_loop TEXT,
   daily_spend_cap BIGINT NOT NULL DEFAULT 100000,
@@ -5440,6 +5442,8 @@ CREATE TABLE IF NOT EXISTS capo_directives (
   last_run_at TIMESTAMPTZ,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE capo_directives ADD COLUMN IF NOT EXISTS auto_territory_upkeep BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE capo_directives ADD COLUMN IF NOT EXISTS auto_repay_p2p_loan BOOLEAN NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS bounty_immunities (
   target_character TEXT NOT NULL,
