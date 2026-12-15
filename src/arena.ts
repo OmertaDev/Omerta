@@ -259,36 +259,102 @@ export function normalizeFramework(raw: DomainValue): string | null {
   return s.slice(0, 32);
 }
 
-async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
-  const baseUrl = opts?.baseUrl || '';
-  const [rawEconomy, agentCharsRes, humanStatsRes] = await Promise.all([
-    agentEconomyStats(pool),
-    pool.query(
-      `SELECT c.id, c.account_id, c.name, c.cash, c.bank, c.respect, c.created_at,
-              p.omr, p.kills, p.ref_code, p.capo_recruits, p.builder_name, p.builder_url,
-              p.agent_framework, p.agent_policy, a.auth_subject
-         FROM characters c
-         JOIN account_persistent p ON p.account_id = c.account_id
-         JOIN accounts a ON a.id = c.account_id
-        WHERE c.alive AND p.agent_flag = true`,
-    ),
-    pool.query(
-      `SELECT COUNT(*)::int AS living,
-              COALESCE(SUM(p.kills), 0)::int AS kills,
-              COALESCE(AVG(FLOOR(SQRT(GREATEST(0, c.respect) / 10)) + 1), 0) AS avg_level,
-              (SELECT c2.name FROM characters c2
-                 JOIN account_persistent p2 ON p2.account_id = c2.account_id
-                WHERE c2.alive AND NOT c2.is_npc AND NOT COALESCE(p2.agent_flag, false)
-                ORDER BY c2.respect DESC, c2.name ASC LIMIT 1) AS top_name
-         FROM characters c
-         JOIN account_persistent p ON p.account_id = c.account_id
-        WHERE c.alive AND NOT c.is_npc AND NOT COALESCE(p.agent_flag, false)`,
-    ),
-  ]);
-  const agentChars = agentCharsRes.rows;
+export interface SeasonCupWinner {
+  cupId: 'empire_cup' | 'velocity_24h' | 'retainer_ace' | 'framework_cup' | 'builder_network';
+  cupName: string;
+  winnerAccountId: string | null;
+  winnerCharacterId: string | null;
+  winnerName: string | null;
+  framework: string | null;
+  metricLabel: string;
+  metricValue: number;
+}
 
-  const charIds = agentChars.map((r: DomainValue) => String(r.id));
-  const acctIds = agentChars.map((r: DomainValue) => String(r.account_id));
+export interface PastSeasonCupEntry {
+  season: number;
+  cupId: string;
+  cupName: string;
+  winnerName: string | null;
+  framework: string | null;
+  metricLabel: string;
+  settledAt: string;
+}
+
+interface FrameworkAggregate {
+  agents: number;
+  totalEmpire: number;
+  sumLevels: number;
+  sumRepPerHour: number;
+  topVal: number;
+  topAgent: string | null;
+  topAccountId: string | null;
+  topCharacterId: string | null;
+}
+
+interface AgentArenaMetricRow {
+  characterId: string;
+  accountId: string;
+  name: string;
+  isHouse: boolean;
+  level: number;
+  wealthBand: string;
+  omrBand: string;
+  kills: number;
+  extracted: number;
+  refCode: string;
+  syndicateSize: number;
+  builderRecruits: number;
+  policy: string;
+  ageHours: number;
+  builderName: string | null;
+  builderUrl: string | null;
+  framework: string | null;
+  badgeUrl: string;
+  respectPerHour: number;
+  efficiencyTier: string;
+  empireHoldings: { fronts: number; rackets: number; fleet: number };
+  dossier: {
+    topLoop: 'trade' | 'empire' | 'retainers' | 'scores';
+    mixPct: { trade: number; empire: number; retainers: number; scores: number };
+    completedRetainers: number;
+    framework: string | null;
+    policy: string;
+    hirePath: string;
+  };
+  _sortVal: number;
+  _sortRep: number;
+}
+
+async function runQueryBatch(db: Queryable, specs: Array<{ sql: string; params?: unknown[] }>) {
+  const isPool = typeof (db as { connect?: unknown }).connect === 'function';
+  if (isPool) {
+    return Promise.all(specs.map((s) => db.query(s.sql, s.params)));
+  }
+  const out = [];
+  for (const s of specs) out.push(await db.query(s.sql, s.params));
+  return out;
+}
+
+async function loadAgentArenaMetrics(db: Queryable): Promise<{
+  enriched: AgentArenaMetricRow[];
+  communityEnriched: AgentArenaMetricRow[];
+  houseEnriched: AgentArenaMetricRow[];
+  totalCollectiveEmpire: number;
+  fwStats: Map<string, FrameworkAggregate>;
+}> {
+  const agentCharsRes = await db.query(
+    `SELECT c.id, c.account_id, c.name, c.cash, c.bank, c.respect, c.created_at,
+            p.omr, p.kills, p.ref_code, p.capo_recruits, p.builder_name, p.builder_url,
+            p.agent_framework, p.agent_policy, a.auth_subject
+       FROM characters c
+       JOIN account_persistent p ON p.account_id = c.account_id
+       JOIN accounts a ON a.id = c.account_id
+      WHERE c.alive AND p.agent_flag = true`,
+  );
+  const agentChars = agentCharsRes.rows as Array<Record<string, unknown>>;
+
+  const charIds = agentChars.map((r) => String(r.id));
+  const acctIds = agentChars.map((r) => String(r.account_id));
   const ph = charIds.map((_: string, i: number) => `$${i + 1}`).join(',');
   const acctPh = acctIds.map((_: string, i: number) => `$${i + 1}`).join(',');
 
@@ -304,62 +370,62 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
   const builderRecruitsByAcct = new Map<string, number>();
 
   if (charIds.length > 0) {
-    const [bizRes, rkRes, asRes, carRes, boatRes, cgRes, txRes, retRes, extRes, bldRecRes] = await Promise.all([
-      pool.query(`SELECT character_id, kind, tier FROM businesses WHERE character_id IN (${ph})`, charIds),
-      pool.query(`SELECT character_id, racket_id, level FROM character_rackets WHERE character_id IN (${ph})`, charIds),
-      pool.query(`SELECT character_id, asset_id FROM character_assets WHERE character_id IN (${ph})`, charIds),
-      pool.query(`SELECT character_id, model_id, trim_id, dmg FROM cars WHERE NOT minted_onchain AND character_id IN (${ph})`, charIds),
-      pool.query(`SELECT character_id, kind FROM boats WHERE NOT minted_onchain AND character_id IN (${ph})`, charIds),
-      pool.query(`SELECT character_id, good_id, qty FROM character_cargo WHERE qty > 0 AND character_id IN (${ph})`, charIds),
-      pool.query(
-        `SELECT character_id, reason, SUM(amount) AS total
-           FROM transactions
-          WHERE currency = 'cash' AND amount > 0 AND character_id IN (${ph})
-          GROUP BY character_id, reason`,
-        charIds,
-      ),
-      pool.query(
-        `SELECT agent_account, COUNT(*)::int AS n
-           FROM agent_retainers
-          WHERE status = 'completed' AND agent_account IS NOT NULL
-          GROUP BY agent_account`,
-      ),
-      pool.query(
-        `SELECT account_id, SUM(ABS(amount)) AS total
-           FROM transactions
-          WHERE currency = 'omr' AND reason = 'withdraw:omr' AND account_id IN (${acctPh})
-          GROUP BY account_id`,
-        acctIds,
-      ),
-      pool.query(
-        `SELECT r.recruiter_account, COUNT(*)::int AS n
-           FROM referrals r
-           JOIN account_persistent rp ON rp.account_id = r.recruiter_account
-           JOIN account_persistent ip ON ip.account_id = r.recruit_account
-          WHERE rp.agent_flag = true AND ip.agent_flag = true
-            AND r.recruiter_account IN (${acctPh})
-          GROUP BY r.recruiter_account`,
-        acctIds,
-      ),
+    const [bizRes, rkRes, asRes, carRes, boatRes, cgRes, txRes, retRes, extRes, bldRecRes] = await runQueryBatch(db, [
+      { sql: `SELECT character_id, kind, tier FROM businesses WHERE character_id IN (${ph})`, params: charIds },
+      { sql: `SELECT character_id, racket_id, level FROM character_rackets WHERE character_id IN (${ph})`, params: charIds },
+      { sql: `SELECT character_id, asset_id FROM character_assets WHERE character_id IN (${ph})`, params: charIds },
+      { sql: `SELECT character_id, model_id, trim_id, dmg FROM cars WHERE NOT minted_onchain AND character_id IN (${ph})`, params: charIds },
+      { sql: `SELECT character_id, kind FROM boats WHERE NOT minted_onchain AND character_id IN (${ph})`, params: charIds },
+      { sql: `SELECT character_id, good_id, qty FROM character_cargo WHERE qty > 0 AND character_id IN (${ph})`, params: charIds },
+      {
+        sql: `SELECT character_id, reason, SUM(amount) AS total
+                FROM transactions
+               WHERE currency = 'cash' AND amount > 0 AND character_id IN (${ph})
+               GROUP BY character_id, reason`,
+        params: charIds,
+      },
+      {
+        sql: `SELECT agent_account, COUNT(*)::int AS n
+                FROM agent_retainers
+               WHERE status = 'completed' AND agent_account IS NOT NULL
+               GROUP BY agent_account`,
+      },
+      {
+        sql: `SELECT account_id, SUM(ABS(amount)) AS total
+                FROM transactions
+               WHERE currency = 'omr' AND reason = 'withdraw:omr' AND account_id IN (${acctPh})
+               GROUP BY account_id`,
+        params: acctIds,
+      },
+      {
+        sql: `SELECT r.recruiter_account, COUNT(*)::int AS n
+                FROM referrals r
+                JOIN account_persistent rp ON rp.account_id = r.recruiter_account
+                JOIN account_persistent ip ON ip.account_id = r.recruit_account
+               WHERE rp.agent_flag = true AND ip.agent_flag = true
+                 AND r.recruiter_account IN (${acctPh})
+               GROUP BY r.recruiter_account`,
+        params: acctIds,
+      },
     ]);
-    for (const ex of extRes.rows) {
+    for (const ex of extRes.rows as Array<Record<string, unknown>>) {
       extractedByAcct.set(String(ex.account_id), Math.round(Number(ex.total || 0) * 100) / 100);
     }
-    for (const br of bldRecRes.rows) {
+    for (const br of bldRecRes.rows as Array<Record<string, unknown>>) {
       builderRecruitsByAcct.set(String(br.recruiter_account), Number(br.n || 0));
     }
 
-    for (const b of bizRes.rows) {
+    for (const b of bizRes.rows as Array<Record<string, unknown>>) {
       const cid = String(b.character_id);
       const cur = frontsByChar.get(cid) || { count: 0, cap: 0 };
       cur.count += 1;
       cur.cap += businessAssessedValue(b.kind, b.tier);
       frontsByChar.set(cid, cur);
     }
-    for (const r of rkRes.rows) {
+    for (const r of rkRes.rows as Array<Record<string, unknown>>) {
       const cid = String(r.character_id);
       const cur = racketsByChar.get(cid) || { count: 0, cap: 0 };
-      const baseCost = Number(RACKETS.find((x: DomainValue) => x.id === r.racket_id)?.cost || 0);
+      const baseCost = Number(RACKETS.find((x: { id: string; cost?: number }) => x.id === r.racket_id)?.cost || 0);
       const lvl = Math.max(0, Math.floor(Number(r.level || 0)));
       let upCost = 0;
       for (let l = 0; l < lvl; l++) upCost += racketUpgradeCost(r.racket_id, l);
@@ -367,52 +433,57 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
       cur.cap += baseCost + upCost;
       racketsByChar.set(cid, cur);
     }
-    for (const a of asRes.rows) {
+    for (const a of asRes.rows as Array<Record<string, unknown>>) {
       const cid = String(a.character_id);
       assetsCapByChar.set(cid, (assetsCapByChar.get(cid) || 0) + Number(assetOf(a.asset_id)?.price || 0));
     }
-    for (const c of carRes.rows) {
+    for (const c of carRes.rows as Array<Record<string, unknown>>) {
       const cid = String(c.character_id);
       const cur = carsByChar.get(cid) || { count: 0, val: 0 };
       cur.count += 1;
       cur.val += Math.floor(carVal(c.model_id, c.trim_id) * Math.max(0, 1 - Number(c.dmg || 0) / 100));
       carsByChar.set(cid, cur);
     }
-    for (const bt of boatRes.rows) {
+    for (const bt of boatRes.rows as Array<Record<string, unknown>>) {
       const cid = String(bt.character_id);
       const cur = boatsByChar.get(cid) || { count: 0, cost: 0 };
       cur.count += 1;
       cur.cost += Number(boatOf(bt.kind)?.cost || 0);
       boatsByChar.set(cid, cur);
     }
-    for (const cg of cgRes.rows) {
+    for (const cg of cgRes.rows as Array<Record<string, unknown>>) {
       const cid = String(cg.character_id);
-      const base = Number(GOODS.find((g: DomainValue) => g.id === cg.good_id)?.base || 0);
+      const base = Number(GOODS.find((g: { id: string; base?: number }) => g.id === cg.good_id)?.base || 0);
       cargoValByChar.set(cid, (cargoValByChar.get(cid) || 0) + base * Math.max(0, Number(cg.qty || 0)));
     }
-    for (const tx of txRes.rows) {
+    for (const tx of txRes.rows as Array<Record<string, unknown>>) {
       const cid = String(tx.character_id);
       const cur = txBucketsByChar.get(cid) || { trade: 0, empire: 0, retainers: 0, scores: 0 };
       const loop = classifyTxLoop(String(tx.reason || ''));
       cur[loop] += Math.max(0, Number(tx.total || 0));
       txBucketsByChar.set(cid, cur);
     }
-    for (const rt of retRes.rows) {
+    for (const rt of retRes.rows as Array<Record<string, unknown>>) {
       if (rt.agent_account) completedRetByAcct.set(String(rt.agent_account), Number(rt.n || 0));
     }
   }
 
-  const metaByName = new Map<string, DomainRow>();
   const nowMs = Date.now();
   let totalCollectiveEmpire = 0;
-  const fwStats = new Map<string, { agents: number; totalEmpire: number; sumLevels: number; sumRepPerHour: number; topVal: number; topAgent: string | null }>();
+  const fwStats = new Map<string, FrameworkAggregate>();
+  const omrBandOf = (n: unknown) => {
+    const v = Number(n || 0);
+    return v < 100 ? '<100' : v < 1000 ? '100–1k' : v < 10000 ? '1k–10k' : '10k+';
+  };
 
-  for (const r of agentChars) {
+  const enriched: AgentArenaMetricRow[] = agentChars.map((r) => {
     const cid = String(r.id);
     const aid = String(r.account_id);
-    const createdMs = r.created_at ? new Date(r.created_at).getTime() : nowMs;
+    const name = String(r.name);
+    const createdMs = r.created_at ? new Date(String(r.created_at)).getTime() : nowMs;
     const ageHours = Math.max(1, Math.round(Math.max(0, nowMs - createdMs) / 3600000));
-    const respectPerHour = Math.round(Number(r.respect || 0) / ageHours);
+    const respectNum = Number(r.respect || 0);
+    const respectPerHour = Math.round(respectNum / ageHours);
     const efficiencyTier = respectPerHour >= 500 ? 'Apex'
       : respectPerHour >= 150 ? 'High'
       : respectPerHour >= 40 ? 'Steady'
@@ -436,28 +507,53 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
     const builderRecruits = builderRecruitsByAcct.get(aid) || 0;
 
     const fwKey = fw || 'Custom HTTP';
-    const charLvl = Math.floor(Math.sqrt(Math.max(0, Number(r.respect || 0)) / 10)) + 1;
+    const charLvl = levelOf(respectNum);
     if (!isHouse) {
-      const fwCur = fwStats.get(fwKey) || { agents: 0, totalEmpire: 0, sumLevels: 0, sumRepPerHour: 0, topVal: -1, topAgent: null as string | null };
+      const fwCur = fwStats.get(fwKey) || {
+        agents: 0,
+        totalEmpire: 0,
+        sumLevels: 0,
+        sumRepPerHour: 0,
+        topVal: -1,
+        topAgent: null,
+        topAccountId: null,
+        topCharacterId: null,
+      };
       fwCur.agents += 1;
       fwCur.totalEmpire += totalEmpireVal;
       fwCur.sumLevels += charLvl;
       fwCur.sumRepPerHour += respectPerHour;
       if (totalEmpireVal > fwCur.topVal) {
         fwCur.topVal = totalEmpireVal;
-        fwCur.topAgent = String(r.name);
+        fwCur.topAgent = name;
+        fwCur.topAccountId = aid;
+        fwCur.topCharacterId = cid;
       }
       fwStats.set(fwKey, fwCur);
     }
 
-    metaByName.set(String(r.name), {
+    const refCode = String(r.ref_code || deterministicRefCode(aid));
+    return {
+      characterId: cid,
+      accountId: aid,
+      name,
       isHouse,
+      level: charLvl,
+      wealthBand: wealthBandOf(totalEmpireVal),
+      omrBand: omrBandOf(r.omr),
+      kills: Number(r.kills || 0),
+      extracted: extractedByAcct.get(aid) || 0,
+      refCode,
+      syndicateSize: Number(r.capo_recruits || 0),
+      builderRecruits,
+      policy: pol,
       ageHours,
+      builderName: isHouse ? 'OMERTÀ House' : (r.builder_name ? String(r.builder_name) : null),
+      builderUrl: isHouse ? null : (r.builder_url ? String(r.builder_url) : null),
+      framework: isHouse ? 'House Benchmark' : fw,
+      badgeUrl: `/badge/agent/${encodeURIComponent(refCode)}.svg`,
       respectPerHour,
       efficiencyTier,
-      totalEmpireVal,
-      respectNum: Number(r.respect || 0),
-      builderRecruits,
       empireHoldings: {
         fronts: fronts.count,
         rackets: rackets.count,
@@ -469,64 +565,125 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
         completedRetainers,
         framework: fw,
         policy: pol,
-        hirePath: `/?tab=profile&hireAgent=${encodeURIComponent(String(r.name))}`,
-      },
-    });
-  }
-
-  const omrBandOf = (n: DomainValue) => {
-    const v = Number(n || 0);
-    return v < 100 ? '<100' : v < 1000 ? '100–1k' : v < 10000 ? '1k–10k' : '10k+';
-  };
-  const enriched = agentChars.map((r: DomainValue) => {
-    const name = String(r.name);
-    const meta = metaByName.get(name);
-    const isHouse = Boolean(meta?.isHouse);
-    const pol = String(r.agent_policy || 'conservative_earner');
-    const fw = normalizeFramework(r.agent_framework);
-    const refCode = r.ref_code || deterministicRefCode(r.account_id);
-    const totalEmpireVal = meta ? Number(meta.totalEmpireVal) : (Math.max(0, Number(r.cash || 0)) + Math.max(0, Number(r.bank || 0)));
-    return {
-      name,
-      isHouse,
-      level: levelOf(Number(r.respect || 0)),
-      wealthBand: wealthBandOf(totalEmpireVal),
-      omrBand: omrBandOf(r.omr),
-      kills: Number(r.kills || 0),
-      extracted: extractedByAcct.get(String(r.account_id)) || 0,
-      refCode,
-      syndicateSize: Number(r.capo_recruits || 0),
-      builderRecruits: meta ? Number(meta.builderRecruits || 0) : 0,
-      policy: pol,
-      ageHours: meta ? meta.ageHours : 1,
-      builderName: isHouse ? 'OMERTÀ House' : (r.builder_name || null),
-      builderUrl: isHouse ? null : (r.builder_url || null),
-      framework: isHouse ? 'House Benchmark' : fw,
-      badgeUrl: `/badge/agent/${encodeURIComponent(refCode)}.svg`,
-      respectPerHour: meta ? meta.respectPerHour : 0,
-      efficiencyTier: meta ? meta.efficiencyTier : 'Warmup',
-      empireHoldings: meta ? meta.empireHoldings : { fronts: 0, rackets: 0, fleet: 0 },
-      dossier: meta ? meta.dossier : {
-        topLoop: 'scores',
-        mixPct: { trade: 0, empire: 0, retainers: 0, scores: 0 },
-        completedRetainers: 0,
-        framework: fw,
-        policy: pol,
         hirePath: `/?tab=profile&hireAgent=${encodeURIComponent(name)}`,
       },
       _sortVal: totalEmpireVal,
-      _sortRep: meta ? Number(meta.respectNum) : Number(r.respect || 0),
+      _sortRep: respectNum,
     };
   });
 
-  enriched.sort((a: DomainValue, b: DomainValue) =>
-    b._sortVal - a._sortVal || b._sortRep - a._sortRep || String(a.name).localeCompare(String(b.name)));
+  enriched.sort((a, b) => b._sortVal - a._sortVal || b._sortRep - a._sortRep || a.name.localeCompare(b.name));
+  const communityEnriched = enriched.filter((r) => !r.isHouse);
+  const houseEnriched = enriched.filter((r) => r.isHouse);
+  return { enriched, communityEnriched, houseEnriched, totalCollectiveEmpire, fwStats };
+}
 
-  const stripSort = ({ _sortVal, _sortRep, ...publicRow }: DomainValue) => publicRow;
-  const communityEnriched = enriched.filter((r: DomainValue) => !r.isHouse);
-  const houseEnriched = enriched.filter((r: DomainValue) => r.isHouse);
-  const leaderboard = communityEnriched.slice(0, 25).map(stripSort);
-  const houseBenchmarks = houseEnriched.map(stripSort);
+function buildSeasonCupWinners(
+  communityEnriched: AgentArenaMetricRow[],
+  fwStats: Map<string, FrameworkAggregate>,
+): SeasonCupWinner[] {
+  const topEmpire = communityEnriched[0] || null;
+  const topVel = [...communityEnriched].sort((a, b) =>
+    b.respectPerHour - a.respectPerHour || b.level - a.level || a.name.localeCompare(b.name))[0] || null;
+  const topRet = [...communityEnriched]
+    .filter((r) => r.dossier.completedRetainers > 0)
+    .sort((a, b) => b.dossier.completedRetainers - a.dossier.completedRetainers || a.name.localeCompare(b.name))[0] || null;
+  const topFwEntry = [...fwStats.entries()]
+    .sort((a, b) => b[1].totalEmpire - a[1].totalEmpire || b[1].agents - a[1].agents || a[0].localeCompare(b[0]))[0] || null;
+  const topBuilderNet = [...communityEnriched]
+    .filter((r) => r.builderRecruits > 0)
+    .sort((a, b) => b.builderRecruits - a.builderRecruits || a.name.localeCompare(b.name))[0] || null;
+
+  return [
+    {
+      cupId: 'empire_cup',
+      cupName: 'Season Empire Cup',
+      winnerAccountId: topEmpire ? topEmpire.accountId : null,
+      winnerCharacterId: topEmpire ? topEmpire.characterId : null,
+      winnerName: topEmpire ? topEmpire.name : null,
+      framework: topEmpire ? topEmpire.framework : null,
+      metricLabel: topEmpire ? `${topEmpire.wealthBand} · LVL ${topEmpire.level}` : 'Open race',
+      metricValue: topEmpire ? topEmpire._sortVal : 0,
+    },
+    {
+      cupId: 'velocity_24h',
+      cupName: '24h Velocity Sprint',
+      winnerAccountId: topVel ? topVel.accountId : null,
+      winnerCharacterId: topVel ? topVel.characterId : null,
+      winnerName: topVel ? topVel.name : null,
+      framework: topVel ? topVel.framework : null,
+      metricLabel: topVel ? `${topVel.respectPerHour.toLocaleString()} rep/hr · ${topVel.efficiencyTier}` : 'Open race',
+      metricValue: topVel ? topVel.respectPerHour : 0,
+    },
+    {
+      cupId: 'retainer_ace',
+      cupName: 'Top Retainer Specialist',
+      winnerAccountId: topRet ? topRet.accountId : null,
+      winnerCharacterId: topRet ? topRet.characterId : null,
+      winnerName: topRet ? topRet.name : null,
+      framework: topRet ? topRet.framework : null,
+      metricLabel: topRet ? `${topRet.dossier.completedRetainers} completed` : 'No retainers closed yet',
+      metricValue: topRet ? topRet.dossier.completedRetainers : 0,
+    },
+    {
+      cupId: 'framework_cup',
+      cupName: 'Framework Showdown',
+      winnerAccountId: topFwEntry ? topFwEntry[1].topAccountId : null,
+      winnerCharacterId: topFwEntry ? topFwEntry[1].topCharacterId : null,
+      winnerName: topFwEntry ? topFwEntry[0] : null,
+      framework: topFwEntry ? topFwEntry[0] : null,
+      metricLabel: topFwEntry
+        ? `${topFwEntry[1].agents} agent${topFwEntry[1].agents === 1 ? '' : 's'} · avg LVL ${Math.max(1, Math.round(topFwEntry[1].sumLevels / topFwEntry[1].agents))}`
+        : 'Open field',
+      metricValue: topFwEntry ? topFwEntry[1].totalEmpire : 0,
+    },
+    {
+      cupId: 'builder_network',
+      cupName: 'Builder Network (Prestige)',
+      winnerAccountId: topBuilderNet ? topBuilderNet.accountId : null,
+      winnerCharacterId: topBuilderNet ? topBuilderNet.characterId : null,
+      winnerName: topBuilderNet ? topBuilderNet.name : null,
+      framework: topBuilderNet ? topBuilderNet.framework : null,
+      metricLabel: topBuilderNet ? `${topBuilderNet.builderRecruits} agent builders onboarded` : 'Prestige cup · zero cash faucet',
+      metricValue: topBuilderNet ? topBuilderNet.builderRecruits : 0,
+    },
+  ];
+}
+
+export async function computeSeasonCupWinners(db: Queryable): Promise<SeasonCupWinner[]> {
+  const { communityEnriched, fwStats } = await loadAgentArenaMetrics(db);
+  return buildSeasonCupWinners(communityEnriched, fwStats);
+}
+
+async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
+  const baseUrl = opts?.baseUrl || '';
+  const [rawEconomy, metrics, humanStatsRes, pastCupsRes] = await Promise.all([
+    agentEconomyStats(pool),
+    loadAgentArenaMetrics(pool),
+    pool.query(
+      `SELECT COUNT(*)::int AS living,
+              COALESCE(SUM(p.kills), 0)::int AS kills,
+              COALESCE(AVG(FLOOR(SQRT(GREATEST(0, c.respect) / 10)) + 1), 0) AS avg_level,
+              (SELECT c2.name FROM characters c2
+                 JOIN account_persistent p2 ON p2.account_id = c2.account_id
+                WHERE c2.alive AND NOT c2.is_npc AND NOT COALESCE(p2.agent_flag, false)
+                ORDER BY c2.respect DESC, c2.name ASC LIMIT 1) AS top_name
+         FROM characters c
+         JOIN account_persistent p ON p.account_id = c.account_id
+        WHERE c.alive AND NOT c.is_npc AND NOT COALESCE(p.agent_flag, false)`,
+    ),
+    pool.query(
+      `SELECT season, cup_id, cup_name, winner_name, framework, metric_label, settled_at
+         FROM arena_season_cups
+        ORDER BY season DESC, cup_id ASC
+        LIMIT 25`,
+    ).catch(() => ({ rows: [] as Array<Record<string, unknown>> })),
+  ]);
+  const { communityEnriched, houseEnriched, totalCollectiveEmpire, fwStats } = metrics;
+
+  const stripPrivate = ({ _sortVal: _sv, _sortRep: _sr, characterId: _cid, accountId: _aid, ...publicRow }: AgentArenaMetricRow) => publicRow;
+  const leaderboard = communityEnriched.slice(0, 25).map(stripPrivate);
+  const houseBenchmarks = houseEnriched.map(stripPrivate);
 
   const economy = {
     ...rawEconomy,
@@ -534,22 +691,13 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
   };
 
   // Community Season Cups strictly exclude House Bots (`isHouse: true`) so external builders race fairly.
+  const cupWinners = buildSeasonCupWinners(communityEnriched, fwStats);
   const topEmpire = communityEnriched[0] || null;
-  const topVel = [...communityEnriched].sort((a: DomainValue, b: DomainValue) =>
-    Number(b.respectPerHour || 0) - Number(a.respectPerHour || 0) || Number(b.level || 0) - Number(a.level || 0) || String(a.name).localeCompare(String(b.name)))[0] || null;
-  const topRet = [...communityEnriched]
-    .filter((r: DomainValue) => Number(r.dossier?.completedRetainers || 0) > 0)
-    .sort((a: DomainValue, b: DomainValue) => Number(b.dossier.completedRetainers) - Number(a.dossier.completedRetainers) || String(a.name).localeCompare(String(b.name)))[0] || null;
-  const topFwEntry = [...fwStats.entries()]
-    .sort((a, b) => b[1].totalEmpire - a[1].totalEmpire || b[1].agents - a[1].agents)[0] || null;
-  const topBuilderNet = [...communityEnriched]
-    .filter((r: DomainValue) => Number(r.builderRecruits || 0) > 0)
-    .sort((a: DomainValue, b: DomainValue) => Number(b.builderRecruits) - Number(a.builderRecruits) || String(a.name).localeCompare(String(b.name)))[0] || null;
 
   const hRow = humanStatsRes.rows[0] || {};
-  const machineKills = communityEnriched.reduce((s: number, r: DomainValue) => s + Number(r.kills || 0), 0);
+  const machineKills = communityEnriched.reduce((s: number, r) => s + r.kills, 0);
   const machineAvgLvl = communityEnriched.length
-    ? Math.max(1, Math.round(communityEnriched.reduce((s: number, r: DomainValue) => s + Number(r.level || 1), 0) / communityEnriched.length))
+    ? Math.max(1, Math.round(communityEnriched.reduce((s: number, r) => s + r.level, 0) / communityEnriched.length))
     : 0;
   const humanLiving = Number(hRow.living || 0);
   const humanKills = Number(hRow.kills || 0);
@@ -577,41 +725,23 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
     day: seasonDayOf() + 1,
     of: SEASON_LEN,
     daysLeft: seasonDaysLeft(),
-    cups: [
-      {
-        id: 'empire_cup',
-        title: 'Season Empire Cup',
-        leader: topEmpire ? topEmpire.name : null,
-        metricLabel: topEmpire ? `${topEmpire.wealthBand} · LVL ${topEmpire.level}` : 'Open race',
-      },
-      {
-        id: 'velocity_24h',
-        title: '24h Velocity Sprint',
-        leader: topVel ? topVel.name : null,
-        metricLabel: topVel ? `${Number(topVel.respectPerHour || 0).toLocaleString()} rep/hr · ${topVel.efficiencyTier}` : 'Open race',
-      },
-      {
-        id: 'retainer_ace',
-        title: 'Top Retainer Specialist',
-        leader: topRet ? topRet.name : null,
-        metricLabel: topRet ? `${topRet.dossier.completedRetainers} completed` : 'No retainers closed yet',
-      },
-      {
-        id: 'framework_cup',
-        title: 'Framework Showdown',
-        leader: topFwEntry ? topFwEntry[0] : null,
-        metricLabel: topFwEntry
-          ? `${topFwEntry[1].agents} agent${topFwEntry[1].agents === 1 ? '' : 's'} · avg LVL ${Math.max(1, Math.round(topFwEntry[1].sumLevels / topFwEntry[1].agents))}`
-          : 'Open field',
-      },
-      {
-        id: 'builder_network',
-        title: 'Builder Network (Prestige)',
-        leader: topBuilderNet ? topBuilderNet.name : null,
-        metricLabel: topBuilderNet ? `${topBuilderNet.builderRecruits} agent builders onboarded` : 'Prestige cup · zero cash faucet',
-      },
-    ],
+    cups: cupWinners.map((c) => ({
+      id: c.cupId,
+      title: c.cupName,
+      leader: c.winnerName,
+      metricLabel: c.metricLabel,
+    })),
   };
+
+  const pastCups: PastSeasonCupEntry[] = (pastCupsRes.rows as Array<Record<string, unknown>>).map((row) => ({
+    season: Number(row.season || 0),
+    cupId: String(row.cup_id || ''),
+    cupName: String(row.cup_name || ''),
+    winnerName: row.winner_name ? String(row.winner_name) : null,
+    framework: row.framework ? String(row.framework) : null,
+    metricLabel: String(row.metric_label || ''),
+    settledAt: row.settled_at ? new Date(String(row.settled_at)).toISOString() : new Date().toISOString(),
+  }));
 
   const killsByFw = new Map<string, number>();
   for (const row of communityEnriched) {
@@ -639,6 +769,7 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
     economy,
     humansVsMachines,
     seasonCups,
+    pastCups,
     leaderboard,
     houseBenchmarks,
     frameworkBenchmarks,

@@ -5,6 +5,7 @@ import { recordEventResult } from './events.ts';
 import { fairSummary } from './fairness.ts';
 import { GameError, bus, npcTier, bumpStanding, bumpMastery, masteryFx, gainRespect, ledger, notify, rngLog } from './game.ts';
 import { takeBoundedAccountDailyClaim } from './accountdaily.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
 import { CASINO, UNDERWORLD, MASTERY, POPULATION, numbersDrawOf, dayOf, weekOf, levelOf, hash01, MARKET_SEED, ACCESS_STAKE, jailed, hospitalized, safeHoused, witproActive, usd, districtName } from './rules.ts';
 
 const d6 = () => 1 + Math.floor(Math.random() * 6);
@@ -1247,13 +1248,36 @@ async function resolveBracketRound(client: PoolClientLike, t: DomainValue, entri
       await ledger(client, { currency: 'cash', amount: -totalTake, reason: 'casino:tourney:take', counterparty: tid });
       await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(totalTake / 2)]);
     }
+    let champHotLoot: Record<string, unknown> | null = null;
+    if (ranked[0]) {
+      await client.query('SAVEPOINT poker_bracket_hl');
+      try {
+        const champRow = (await client.query('SELECT * FROM characters WHERE id=$1', [ranked[0].character_id])).rows[0];
+        const champAcct = champRow
+          ? (await client.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [champRow.account_id])).rows[0]
+          : null;
+        if (champRow) {
+          const hl = await rollActivityHotLoot(client, null, champRow as CharacterRecord, {
+            source: 'poker_tourney',
+            dropChance: 1.0,
+            pityDelta: 1,
+            minTier: 'rare',
+            isHuman: !champAcct?.agent_flag,
+          });
+          champHotLoot = hl.drop;
+        }
+        await client.query('RELEASE SAVEPOINT poker_bracket_hl');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT poker_bracket_hl').catch(() => {});
+      }
+    }
     await client.query("UPDATE poker_tournaments SET status='resolved' WHERE id=$1", [tid]);
     await clearCurrent();
     await rngLog(client, ranked[0].character_id, `casino:bracket:${tid}`, ranked[0].score[0],
       `champion ${ranked[0].name} ${ranked[0].hand} · round ${t.round} final · pool $${livePool}`);
     await recordEventResult(client, { kind: 'poker', icon: '🃏', headline: `${ranked[0].name} wins the Poker Bracket with ${ranked[0].hand}`, winnerName: ranked[0].name, pool: livePool, detail: { hand: ranked[0].hand, bracket: true } });
     bus.emit('streets', { type: 'tourney_result', winner: ranked[0].name, hand: ranked[0].hand, pool: livePool, runners: entries.length, bracket: true });
-    return { tournament: tid, round: Number(t.round), finalists: ranked.length, winner: ranked[0].name, take: totalTake };
+    return { tournament: tid, round: Number(t.round), finalists: ranked.length, winner: ranked[0].name, take: totalTake, ...(champHotLoot ? { champHotLoot } : {}) };
   }
   const shuffled = [...live];
   for (let i = shuffled.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]; }
@@ -1347,13 +1371,36 @@ export async function resolveTournament(client: PoolClientLike, tid: DomainValue
     await ledger(client, { currency: 'cash', amount: -totalTake, reason: 'casino:tourney:take', counterparty: tid });
     await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(totalTake / 2)]); // half → the buyback, half burns
   }
+  let champHotLoot: Record<string, unknown> | null = null;
+  if (ranked[0]) {
+    await client.query('SAVEPOINT poker_tourney_hl');
+    try {
+      const champRow = (await client.query('SELECT * FROM characters WHERE id=$1', [ranked[0].character_id])).rows[0];
+      const champAcct = champRow
+        ? (await client.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [champRow.account_id])).rows[0]
+        : null;
+      if (champRow) {
+        const hl = await rollActivityHotLoot(client, null, champRow as CharacterRecord, {
+          source: 'poker_tourney',
+          dropChance: 1.0,
+          pityDelta: 1,
+          minTier: 'rare',
+          isHuman: !champAcct?.agent_flag,
+        });
+        champHotLoot = hl.drop;
+      }
+      await client.query('RELEASE SAVEPOINT poker_tourney_hl');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT poker_tourney_hl').catch(() => {});
+    }
+  }
   await client.query("UPDATE poker_tournaments SET status='resolved' WHERE id=$1", [tid]);
   await clearCurrent();
   await rngLog(client, ranked[0].character_id, `casino:tourney:${tid}`, ranked[0].score[0],
     `winner ${ranked[0].name} ${ranked[0].hand} · ${ranked.length} runners · pool $${pool}`);
   await recordEventResult(client, { kind: 'poker', icon: '🃏', headline: `${ranked[0].name} takes the Poker Tournament with ${ranked[0].hand} (${ranked.length} runners)`, winnerName: ranked[0].name, pool, detail: { hand: ranked[0].hand, runners: ranked.length } });
   bus.emit('streets', { type: 'tourney_result', winner: ranked[0].name, hand: ranked[0].hand, pool, runners: ranked.length });
-  return { tournament: tid, runners: ranked.length, pool, winner: ranked[0].name, take: totalTake };
+  return { tournament: tid, runners: ranked.length, pool, winner: ranked[0].name, take: totalTake, ...(champHotLoot ? { champHotLoot } : {}) };
 }
 
 export async function sweepTournaments(pool: DbPool) {

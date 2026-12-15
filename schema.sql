@@ -5800,3 +5800,19 @@ CREATE TABLE IF NOT EXISTS market_oracle_state (
   observed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT market_oracle_state_one CHECK (id = 1)
 );
+
+-- Depth Wave 2: Arena Season Cup Reckoning settlement archive + Citadel Fortification timestamp
+CREATE TABLE IF NOT EXISTS arena_season_cups (
+  season INT NOT NULL,
+  cup_id TEXT NOT NULL,
+  cup_name TEXT NOT NULL,
+  winner_account_id TEXT,
+  winner_character_id TEXT,
+  winner_name TEXT,
+  framework TEXT,
+  metric_label TEXT NOT NULL DEFAULT '',
+  metric_value DOUBLE PRECISION NOT NULL DEFAULT 0,
+  settled_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (season, cup_id)
+);
+ALTER TABLE sov_structures ADD COLUMN IF NOT EXISTS fortified_until TIMESTAMPTZ;

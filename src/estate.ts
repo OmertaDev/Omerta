@@ -1,8 +1,109 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts';
 // THE ESTATE ("the compound") — the deep PERSONAL $OMR sink + a "home" surface that displays your
-import { GameError, cleanText, bus } from './game.ts';
-import { ESTATE, AUCTION, MADE, isMade, estateTierOf, estateFeatureOf, estateStaffOf, carVal, hitmanRankOf, sealOf, collectorRankOf, collectionSetsOf, jailed, hospitalized, safeHoused, witproActive, art } from './rules.ts';
+import { GameError, cleanText, bus, gainRespect } from './game.ts';
+import { ESTATE, AUCTION, MADE, isMade, estateTierOf, estateFeatureOf, estateStaffOf, carVal, hitmanRankOf, sealOf, collectorRankOf, collectionSetsOf, jailed, hospitalized, safeHoused, witproActive, art, levelOf, energyCapOf, nerveCapOf, assetEnergyCap, ladderFx } from './rules.ts';
 import { spendOmr } from './vanity.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
+
+export interface EstateBonuses {
+  tier: number;
+  features: string[];
+  activeStaff: string[];
+  energyCapBonus: number;
+  crimeAndTradePrestigeMult: number;
+  kitchenAndSpeakeasyMult: number;
+  heatDecayMult: number;
+  scrutinyCutMult: number;
+  racePowerMult: number;
+  xpGainMult: number;
+  hospRecoveryMult: number;
+  boxingTrainMult: number;
+  stableFormMult: number;
+  marketPrestigeMult: number;
+  ambushEvasionBonus: number;
+  hotLootLuckMult: number;
+  defenseCombatMult: number;
+  speakeasyGuestBonus: number;
+  galaRespectMult: number;
+  galaBuffActive: boolean;
+}
+
+const STAFF_DELINQUENT_MS = 24 * 3600 * 1000;
+const GALA_BUFF_HOURS = 2;
+
+const ESTATE_FEATURE_EFFECTS: Record<string, string> = {
+  trophy_room: 'Preserves heirlooms and vaults legacy trophies across generations.',
+  wine_cellar: '+10% kitchen batch yield & speakeasy bar income.',
+  garden: '+10% faster heat decay & −5% front scrutiny growth.',
+  show_garage: '+4% street race power.',
+  study: '+8% respect & progression XP gain.',
+  chapel: '+10% faster hospital recovery.',
+  vault: 'Protects family cash & heirlooms behind steel.',
+  panic_room: '+15% defensive combat shield against hits.',
+  ballroom: '+10% boxing training effectiveness & +15% gala respect.',
+  menagerie: '+8% stable racer form & training edge.',
+  gallery: '+5% market & auction prestige bonus.',
+  observatory: '+8% ambush evasion on convoys & street travel.',
+};
+
+const ESTATE_STAFF_EFFECTS: Record<string, string> = {
+  groundskeeper: '−8% front scrutiny growth & +5% stable form (while wages current).',
+  butler: '+2 max energy, +10% gala respect & required to host galas (while wages current).',
+  sommelier: '+10% speakeasy guest tonic & cellar hospitality bonus (while wages current).',
+  curator: '+10% Hot Loot drop luck across activities (while wages current).',
+  house_capo: '+6% defensive combat power & +6% boxing training edge (while wages current).',
+  archivist: '+10% respect & progression XP gain (while wages current).',
+};
+
+const round4 = (n: number): number => Math.round(n * 10000) / 10000;
+
+function computeEstateBonuses(
+  estate: { tier?: unknown; features?: unknown; staff_paid_at?: unknown },
+  staffList: ReadonlyArray<{ staff_id?: unknown }>,
+  galaBuffActive: boolean,
+  now = Date.now(),
+): EstateBonuses {
+  const owned = featureSet(estate.features);
+  const tier = Number(estate.tier || 0);
+  const w = wageState(estate, staffList, now);
+  const delinquent = staffList.length > 0 && (w.walked || w.elapsedMs >= STAFF_DELINQUENT_MS);
+  const activeStaff = delinquent ? [] : staffList.map((r) => String(r.staff_id || '')).filter(Boolean);
+  const staffSet = new Set(activeStaff);
+  const hasFeat = (id: string): boolean => owned.has(id);
+  const hasStaff = (id: string): boolean => staffSet.has(id);
+
+  return {
+    tier,
+    features: [...owned],
+    activeStaff,
+    energyCapBonus: hasStaff('butler') ? 2 : 0,
+    crimeAndTradePrestigeMult: galaBuffActive ? 1.05 : 1,
+    kitchenAndSpeakeasyMult: hasFeat('wine_cellar') ? 1.1 : 1,
+    heatDecayMult: hasFeat('garden') ? 1.1 : 1,
+    scrutinyCutMult: round4((hasFeat('garden') ? 0.95 : 1) * (hasStaff('groundskeeper') ? 0.92 : 1)),
+    racePowerMult: hasFeat('show_garage') ? 1.04 : 1,
+    xpGainMult: round4(1 + (hasFeat('study') ? 0.08 : 0) + (hasStaff('archivist') ? 0.1 : 0)),
+    hospRecoveryMult: hasFeat('chapel') ? 1.1 : 1,
+    boxingTrainMult: round4(1 + (hasFeat('ballroom') ? 0.1 : 0) + (hasStaff('house_capo') ? 0.06 : 0)),
+    stableFormMult: round4(1 + (hasFeat('menagerie') ? 0.08 : 0) + (hasStaff('groundskeeper') ? 0.05 : 0)),
+    marketPrestigeMult: hasFeat('gallery') ? 1.05 : 1,
+    ambushEvasionBonus: hasFeat('observatory') ? 0.08 : 0,
+    hotLootLuckMult: hasStaff('curator') ? 1.1 : 1,
+    defenseCombatMult: hasStaff('house_capo') ? 1.06 : 1,
+    speakeasyGuestBonus: hasStaff('sommelier') ? 0.1 : 0,
+    galaRespectMult: round4(1 + (hasFeat('ballroom') ? 0.15 : 0) + (hasStaff('butler') ? 0.1 : 0)),
+    galaBuffActive,
+  };
+}
+
+export async function estateBonusesOf(db: DbPool | PoolClientLike, accountId: string): Promise<EstateBonuses> {
+  if (!accountId) return computeEstateBonuses({ tier: 0, features: '', staff_paid_at: null }, [], false);
+  const estRes = await db.query('SELECT tier, features, staff_paid_at FROM estates WHERE account_id=$1', [accountId]);
+  const staffRes = await db.query('SELECT staff_id, hired_at FROM estate_staff WHERE account_id=$1 ORDER BY hired_at', [accountId]);
+  const galaRes = await db.query("SELECT 1 FROM gala_guests WHERE guest_account=$1 AND at > now() - interval '2 hours' LIMIT 1", [accountId]);
+  const est = estRes.rows[0] || { tier: 0, features: '', staff_paid_at: null };
+  return computeEstateBonuses(est, staffRes.rows, Boolean(galaRes.rows[0]));
+}
 
 const featureSet = (features: DomainValue) => new Set(String(features || '').split(',').filter(Boolean));
 const round2 = (n: DomainValue) => Math.round(Number(n) * 100) / 100;
@@ -80,12 +181,15 @@ export async function estateBoard(ch: CharacterRecord, client: PoolClientLike, h
   const guests = galaLive ? (await client.query(
     'SELECT guest_name FROM gala_guests WHERE host_account=$1 AND gala_key=$2 ORDER BY at', [ch.account_id, e.gala_until])).rows
     .map((g: DomainValue) => g.guest_name) : [];
+  const activeBonuses = await estateBonusesOf(client, ch.account_id);
+  const staffDelinquent = staff.length > 0 && (w.walked || w.elapsedMs >= STAFF_DELINQUENT_MS);
   const household = {
     staff: staff.map((r: DomainValue) => { const s = estateStaffOf(r.staff_id); return { id: r.staff_id, name: s?.name || r.staff_id,
-      wageOmrDay: s?.wageOmrDay || 0 }; }),
+      wageOmrDay: s?.wageOmrDay || 0, effect: ESTATE_STAFF_EFFECTS[String(r.staff_id)] || s?.blurb || '' }; }),
     catalog: ESTATE.STAFF.map((s: DomainValue) => ({ id: s.id, name: s.name, wageOmrDay: s.wageOmrDay, hireOmr: s.hireOmr,
-      minTier: s.minTier, blurb: s.blurb, hired: staff.some((r: DomainValue) => r.staff_id === s.id), locked: tier < s.minTier })),
-    wagePerDay: w.perDay, owed: w.owed, walked: w.walked,
+      minTier: s.minTier, blurb: s.blurb, effect: ESTATE_STAFF_EFFECTS[String(s.id)] || s.blurb,
+      hired: staff.some((r: DomainValue) => r.staff_id === s.id), locked: tier < s.minTier })),
+    wagePerDay: w.perDay, owed: w.owed, walked: w.walked, delinquent: staffDelinquent,
     walkInSeconds: staff.length && e.staff_paid_at
       ? Math.max(0, Math.ceil((new Date(e.staff_paid_at).getTime() + ESTATE.STAFF_WALK_MS - Date.now()) / 1000)) : null,
   };
@@ -102,14 +206,14 @@ export async function estateBoard(ch: CharacterRecord, client: PoolClientLike, h
     canThrow: tier >= ESTATE.GALA_MIN_TIER && staff.some((r: DomainValue) => r.staff_id === 'butler') && !galaLive && !w.owed,
   };
   return {
-    household, gala,
+    household, gala, activeBonuses,
     name: e.name || null,
     tier, tierName: estateTierOf(tier)?.name || null,
     nextTier: next ? { tier: next.tier, name: next.name, omr: next.omr, blurb: next.blurb } : null,
     spent: Math.floor(Number(e.spent_omr || 0)),
     tiers: ESTATE.TIERS,
     features: ESTATE.FEATURES.map((f: DomainValue) => ({ id: f.id, name: f.name, omr: f.omr, minTier: f.minTier, blurb: f.blurb,
-      owned: owned.has(f.id), locked: tier < f.minTier })),
+      effect: ESTATE_FEATURE_EFFECTS[String(f.id)] || f.blurb, owned: owned.has(f.id), locked: tier < f.minTier })),
     trophies: trophies(h),
     collector: { sunk: Math.floor(sunk), rank: collectorRankOf(sunk).name, seasonSunk: Math.floor(Number(h.acct?.season_sunk || 0)),
       ranks: AUCTION.COLLECTOR_RANKS },
@@ -294,9 +398,24 @@ export async function throwGala(ch: CharacterRecord, client: PoolClientLike, h: 
   await upsertEstate(client, ch.account_id, { gala_until: until,
     galas_hosted: Number(r.estate.galas_hosted || 0) + 1,
     spent_omr: Number(r.estate.spent_omr || 0) + cost });
+  const hostBonuses = await estateBonusesOf(client, ch.account_id);
+  let hotLoot: unknown = null;
+  await client.query('SAVEPOINT estate_gala_host_hl');
+  try {
+    const hl = await rollActivityHotLoot(client, h, ch, {
+      source: 'estate_gala',
+      dropChance: Math.min(0.95, 0.35 * hostBonuses.hotLootLuckMult),
+      pityDelta: 1,
+      isHuman: !h.acct?.agent_flag,
+    });
+    hotLoot = hl.drop;
+    await client.query('RELEASE SAVEPOINT estate_gala_host_hl');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT estate_gala_host_hl').catch(() => {});
+  }
   bus.emit('streets', { type: 'gala', host: ch.name, estate: r.estate.name || null, tier });
   await h.track(client, ch.account_id, 'estate_gala', { omr: cost, tier });
-  return { ok: true, cost, until, hoursOpen: Math.round(ESTATE.GALA_MS / 3600000) };
+  return { ok: true, cost, until, hoursOpen: Math.round(ESTATE.GALA_MS / 3600000), ...(hotLoot ? { hotLoot } : {}) };
 }
 
 export async function attendGala(ch: CharacterRecord, hostCharacterId: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -328,9 +447,44 @@ export async function attendGala(ch: CharacterRecord, hostCharacterId: DomainVal
   if (humanGuests > 0) {
     await client.query('UPDATE estates SET gala_best=$2 WHERE account_id=$1 AND gala_best < $2', [host.account_id, humanGuests]);
   }
+  const hostBonuses = await estateBonusesOf(client, String(host.account_id));
+  const guestBonuses = await estateBonusesOf(client, ch.account_id);
+  const lvl = levelOf(Number(ch.respect || 0));
+  const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy')) + guestBonuses.energyCapBonus;
+  const maxN = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
+  const energyBefore = Number(ch.energy || 0);
+  const nerveBefore = Number(ch.nerve || 0);
+  ch.energy = Math.max(energyBefore, Math.min(maxE, energyBefore + 15));
+  ch.nerve = Math.max(nerveBefore, Math.min(maxN, nerveBefore + 10));
+  const energyRestored = Math.max(0, Math.round(Number(ch.energy) - energyBefore));
+  const nerveRestored = Math.max(0, Math.round(Number(ch.nerve) - nerveBefore));
+  const hostEstateTier = Number(e.tier || 0);
+  const respectGain = Math.min(120, Math.max(15, Math.round(35 * (1 + hostEstateTier * 0.15) * hostBonuses.galaRespectMult)));
+  gainRespect(h, ch, respectGain);
+  let hotLoot: unknown = null;
+  await client.query('SAVEPOINT estate_gala_visit_hl');
+  try {
+    const hl = await rollActivityHotLoot(client, h, ch, {
+      source: 'estate_gala_visit',
+      dropChance: Math.min(0.95, 0.2 * guestBonuses.hotLootLuckMult),
+      pityDelta: 1,
+      isHuman: !h.acct?.agent_flag,
+    });
+    hotLoot = hl.drop;
+    await client.query('RELEASE SAVEPOINT estate_gala_visit_hl');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT estate_gala_visit_hl').catch(() => {});
+  }
   await h.notify(client, host.id, 'gala_guest', { guest: ch.name, guests: n });
-  await h.track(client, ch.account_id, 'estate_gala_attend', { host: host.name });
-  return { ok: true, host: host.name, estate: e.name || null, guests: n };
+  await h.track(client, ch.account_id, 'estate_gala_attend', { host: host.name, respect: respectGain });
+  return {
+    ok: true,
+    host: host.name,
+    estate: e.name || null,
+    guests: n,
+    guestReward: { respect: respectGain, energy: energyRestored, nerve: nerveRestored, buffHours: GALA_BUFF_HOURS },
+    ...(hotLoot ? { hotLoot } : {}),
+  };
 }
 
 export async function estateLeaderboard(pool: DbPool) {

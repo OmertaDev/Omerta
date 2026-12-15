@@ -3,6 +3,7 @@ import type { DbPool, DomainValue, PoolClientLike } from './types.ts';
 import { SEASON_LEN, SEASON_PHASES, seasonPhaseOf, seasonPhaseLeft, seasonDayOf, seasonDaysLeft,
          seasonIdxOf, seasonModOf, DISTRICTS, M3, LANDMARKS } from './rules.ts';
 import { seasonStanding, captureSeasonSnapshots } from './standing.ts';
+import { clearArenaCache, computeSeasonCupWinners, type SeasonCupWinner } from './arena.ts';
 import crypto from 'node:crypto';
 
 // ── THE CLOCK, published ──────────────────────────────────────────────────────────────────────
@@ -69,6 +70,8 @@ export async function recordReckoning(pool: DbPool, season: DomainValue) {
     fam = ranked[0] || null;
   }
 
+  const cupWinners: SeasonCupWinner[] = await computeSeasonCupWinners(pool);
+
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -104,8 +107,72 @@ export async function recordReckoning(pool: DbPool, season: DomainValue) {
     if (familyGang) {
       await client.query('UPDATE gangs SET season_crowns = season_crowns + 1 WHERE id=$1', [familyGang]);
     }
+    const settledCups: Array<{ cupId: string; cupName: string; winnerName: string | null; framework: string | null; metricLabel: string }> = [];
+    for (const cup of cupWinners) {
+      const insCup = await client.query(
+        `INSERT INTO arena_season_cups (
+           season, cup_id, cup_name, winner_account_id, winner_character_id,
+           winner_name, framework, metric_label, metric_value, settled_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
+         ON CONFLICT (season, cup_id) DO NOTHING
+         RETURNING cup_id`,
+        [
+          Number(season),
+          cup.cupId,
+          cup.cupName,
+          cup.winnerAccountId,
+          cup.winnerCharacterId,
+          cup.winnerName,
+          cup.framework,
+          cup.metricLabel,
+          cup.metricValue,
+        ],
+      );
+      settledCups.push({
+        cupId: cup.cupId,
+        cupName: cup.cupName,
+        winnerName: cup.winnerName,
+        framework: cup.framework,
+        metricLabel: cup.metricLabel,
+      });
+      if (insCup.rowCount && cup.winnerAccountId) {
+        let notifyCharId = cup.winnerCharacterId;
+        if (!notifyCharId) {
+          const liv = (await client.query(
+            'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+            [cup.winnerAccountId],
+          )).rows[0] as { id?: string } | undefined;
+          notifyCharId = liv?.id || null;
+        }
+        if (notifyCharId) {
+          await client.query(
+            'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1,$2,$3,$4)',
+            [
+              crypto.randomUUID(),
+              notifyCharId,
+              'arena_cup_won',
+              JSON.stringify({
+                season: Number(season),
+                cupId: cup.cupId,
+                cupName: cup.cupName,
+                winnerName: cup.winnerName,
+                framework: cup.framework,
+                metricLabel: cup.metricLabel,
+              }),
+            ],
+          );
+        }
+      }
+    }
     await client.query('COMMIT');
-    return { season, champion: claim.champion_name, family: claim.family_name, districts: claim.family_districts };
+    clearArenaCache(pool);
+    return {
+      season,
+      champion: claim.champion_name,
+      family: claim.family_name,
+      districts: claim.family_districts,
+      arenaCups: settledCups,
+    };
   } catch (error: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw error; }
   finally { client.release(); }
 }

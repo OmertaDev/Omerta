@@ -1,10 +1,146 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE FIGHT CIRCUIT — mob boxing (omerta-fight-circuit-design.md). STEP ONE: a manager signs a
 import crypto from 'node:crypto';
-import { GameError, bus, ledger, notify, rngLog, bumpStanding, bumpMastery, masteryFx, npcMult, npcTier, gainRespect } from './game.ts';
+import { GameError, bus, ledger, notify, rngLog, bumpStanding, bumpMastery, bumpDaily, masteryFx, npcMult, npcTier, gainRespect } from './game.ts';
 import { recordEventResult } from './events.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
+import { estateBonusesOf } from './estate.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
 import { BOXING, UNDERWORLD, boxerRankOf, boxerLegendOf, npcBoxerOf, levelOf, pathFx, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
+
+export type BoxingStyle = 'balanced' | 'brawler' | 'counter' | 'outboxer';
+
+export interface BoxingRoundSummary {
+  round: number;
+  winner: string;
+  note: string;
+}
+
+interface BoxerProfile {
+  name: string;
+  power: number;
+  chin: number;
+  speed: number;
+  style: BoxingStyle;
+  mult?: number;
+}
+
+const BOXING_STYLES: readonly BoxingStyle[] = ['balanced', 'brawler', 'counter', 'outboxer'];
+
+const BOXING_STYLE_WEIGHTS: Record<BoxingStyle, { power: number; chin: number; speed: number }> = {
+  balanced: { power: 1.0, chin: 1.0, speed: 1.0 },
+  brawler: { power: 1.25, chin: 1.0, speed: 0.75 },
+  counter: { power: 0.9, chin: 1.25, speed: 0.85 },
+  outboxer: { power: 0.75, chin: 0.95, speed: 1.3 },
+};
+
+const NPC_BOXER_PROFILES: Record<string, { power: number; chin: number; speed: number; style: BoxingStyle }> = {
+  clubfighter: { power: 10, chin: 9, speed: 7, style: 'brawler' },
+  journeyman: { power: 13, chin: 16, speed: 13, style: 'counter' },
+  gatekeeper: { power: 20, chin: 20, speed: 22, style: 'outboxer' },
+};
+
+const mainEventStyles = new Map<string, { aStyle: BoxingStyle; bStyle: BoxingStyle }>();
+
+function parseBoxingStyle(raw: unknown): BoxingStyle {
+  if (raw === undefined || raw === null || raw === '') return 'balanced';
+  const s = String(raw).trim().toLowerCase();
+  if (s === 'balanced' || s === 'brawler' || s === 'counter' || s === 'outboxer') return s;
+  throw new GameError('bad_style', "Pick a boxing style: 'brawler', 'counter', 'outboxer', or 'balanced'.");
+}
+
+function styleMatchupEdge(a: BoxingStyle, b: BoxingStyle): number {
+  if ((a === 'brawler' && b === 'counter') || (a === 'counter' && b === 'outboxer') || (a === 'outboxer' && b === 'brawler')) {
+    return 0.08;
+  }
+  if ((b === 'brawler' && a === 'counter') || (b === 'counter' && a === 'outboxer') || (b === 'outboxer' && a === 'brawler')) {
+    return -0.08;
+  }
+  return 0;
+}
+
+function npcBoxerProfile(tier: { id: string; form: number }): { power: number; chin: number; speed: number; style: BoxingStyle } {
+  const preset = NPC_BOXER_PROFILES[tier.id];
+  if (preset) return preset;
+  const third = Math.floor(Number(tier.form) / 3);
+  return { power: third, chin: third, speed: Number(tier.form) - third * 2, style: 'balanced' };
+}
+
+function simulateBoxingBout(a: BoxerProfile, b: BoxerProfile): {
+  scoreA: number;
+  scoreB: number;
+  aWon: boolean;
+  rounds: BoxingRoundSummary[];
+  styleEdgeA: number;
+} {
+  const wA = BOXING_STYLE_WEIGHTS[a.style];
+  const wB = BOXING_STYLE_WEIGHTS[b.style];
+  const edgeA = styleMatchupEdge(a.style, b.style);
+  const edgeB = -edgeA;
+  const mA = a.mult ?? 1;
+  const mB = b.mult ?? 1;
+  const koSpikeA = Math.max(0, a.power * wA.power - b.chin * wB.chin) * 0.45;
+  const koSpikeB = Math.max(0, b.power * wB.power - a.chin * wA.chin) * 0.45;
+
+  const roundVar = Math.max(1, Math.floor(BOXING.VARIANCE / 3));
+  const r3Var = Math.max(1, BOXING.VARIANCE - roundVar * 2);
+  let scoreA = 0;
+  let scoreB = 0;
+  let rounds: BoxingRoundSummary[] = [];
+  for (let tries = 0; tries < 25; tries++) {
+    const r1A = ((a.speed * wA.speed * 0.85 + a.power * wA.power * 0.15) * (1 + edgeA * (1 + a.speed / 50)) + rand(0, roundVar)) * mA;
+    const r1B = ((b.speed * wB.speed * 0.85 + b.power * wB.power * 0.15) * (1 + edgeB * (1 + b.speed / 50)) + rand(0, roundVar)) * mB;
+    const r2A = (a.power * wA.power * 0.75 + a.chin * wA.chin * 0.25 + koSpikeA + rand(0, roundVar)) * mA;
+    const r2B = (b.power * wB.power * 0.75 + b.chin * wB.chin * 0.25 + koSpikeB + rand(0, roundVar)) * mB;
+    const r3A = (a.chin * wA.chin * 0.75 + a.speed * wA.speed * 0.15 + a.power * wA.power * 0.10 + rand(0, r3Var)) * mA;
+    const r3B = (b.chin * wB.chin * 0.75 + b.speed * wB.speed * 0.15 + b.power * wB.power * 0.10 + rand(0, r3Var)) * mB;
+
+    scoreA = Math.round((r1A + r2A + r3A) * 10) / 10;
+    scoreB = Math.round((r1B + r2B + r3B) * 10) / 10;
+
+    const r1Win = r1A >= r1B ? a : b;
+    const r1Lose = r1A >= r1B ? b : a;
+    const r1Edge = r1A >= r1B ? edgeA : edgeB;
+    const r1Note = r1Edge > 0
+      ? `${r1Win.name} (${r1Win.style}) reads ${r1Lose.name}'s rhythm and takes the early initiative.`
+      : `${r1Win.name} beats ${r1Lose.name} to the jab and controls range.`;
+
+    const r2Win = r2A >= r2B ? a : b;
+    const r2Lose = r2A >= r2B ? b : a;
+    const r2Spike = r2A >= r2B ? koSpikeA : koSpikeB;
+    const r2Note = r2Spike >= 4
+      ? `${r2Win.name} cracks ${r2Lose.name}'s chin with a heavy knockdown surge.`
+      : r2Win.chin >= r2Lose.power
+        ? `${r2Win.name}'s chin absorbs the heavy leather and answers cleanly.`
+        : `${r2Win.name} edges the pocket exchanges in round two.`;
+
+    const r3Win = r3A >= r3B ? a : b;
+    const r3Lose = r3A >= r3B ? b : a;
+    const r3Note = `${r3Win.name} outlasts ${r3Lose.name} down the stretch on grit and late composure.`;
+
+    rounds = [
+      { round: 1, winner: r1Win.name, note: r1Note },
+      { round: 2, winner: r2Win.name, note: r2Note },
+      { round: 3, winner: r3Win.name, note: r3Note },
+    ];
+    if (scoreA !== scoreB) break;
+  }
+  if (scoreA === scoreB) scoreA = Math.round((scoreA + 0.1) * 10) / 10;
+  return { scoreA, scoreB, aWon: scoreA > scoreB, rounds, styleEdgeA: edgeA };
+}
+
+function scaledStatsForSnapshot(
+  f: Record<string, unknown>,
+  snapshotForm: number,
+): { power: number; chin: number; speed: number } {
+  const p = Number(f.power);
+  const c = Number(f.chin);
+  const s = Number(f.speed);
+  const live = p + c + s;
+  if (!(live > 0) || live === snapshotForm) return { power: p, chin: c, speed: s };
+  const ratio = snapshotForm / live;
+  return { power: p * ratio, chin: c * ratio, speed: s * ratio };
+}
 
 const injured = (f: DomainValue) => f.injured_until && new Date(f.injured_until) > new Date();
 const onCooldown = (f: DomainValue) => coolLeft(f.exhib_at);
@@ -316,8 +452,13 @@ export async function trainFighter(ch: CharacterRecord, fighterId: DomainValue, 
   if (booked(f)) throw new GameError('booked', "That fighter is on a card — no changing their form before the bell."); // freeze form during the betting window
   if (Number(f[s]) >= BOXING.STAT_CAP) throw new GameError('maxed', `Their ${s} is already maxed (${BOXING.STAT_CAP}).`);
   if (Number(ch.energy) < BOXING.TRAIN_ENERGY) throw new GameError('energy', `Need ${BOXING.TRAIN_ENERGY} energy to run a session.`);
-  const cost = Math.round(BOXING.TRAIN_COST * npcMult(h, 'cornerman', 1, UNDERWORLD.FX.CORNER_TRAIN_MULT));
-  const gain = BOXING.TRAIN_GAIN + (npcTier(h, 'cornerman') >= 3 ? UNDERWORLD.FX.CORNER_GAIN : 0);
+  const estate = await estateBonusesOf(client, ch.account_id);
+  const baseCost = Math.round(BOXING.TRAIN_COST * npcMult(h, 'cornerman', 1, UNDERWORLD.FX.CORNER_TRAIN_MULT));
+  const cost = Math.round(baseCost / estate.boxingTrainMult);
+  const baseGain = BOXING.TRAIN_GAIN + (npcTier(h, 'cornerman') >= 3 ? UNDERWORLD.FX.CORNER_GAIN : 0);
+  const scaledGain = baseGain * estate.boxingTrainMult;
+  const bonusGain = (scaledGain - Math.floor(scaledGain)) > 0 && Math.random() < (scaledGain - Math.floor(scaledGain)) ? 1 : 0;
+  const gain = Math.floor(scaledGain) + bonusGain;
   if (Number(ch.cash) < cost) throw new GameError('cash', `A training session runs ${usd(cost)}.`);
   ch.cash = Number(ch.cash) - cost;
   ch.energy = Number(ch.energy) - BOXING.TRAIN_ENERGY;
@@ -325,8 +466,8 @@ export async function trainFighter(ch: CharacterRecord, fighterId: DomainValue, 
   await client.query(`UPDATE fighters SET ${s}=$2 WHERE id=$1`, [f.id, nv]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'boxing:train' });
   await bumpStanding(client, h, ch, 'cornerman', 1, { action: 'train' }); // gym work is the corner's business (the daily-lead task)
-  await h.track(client, ch.account_id, 'boxing_train', { stat: s });
-  return { ok: true, fighter: f.name, stat: s, value: nv, spent: cost, cap: BOXING.STAT_CAP };
+  await h.track(client, ch.account_id, 'boxing_train', { stat: s, estateMult: estate.boxingTrainMult });
+  return { ok: true, fighter: f.name, stat: s, value: nv, spent: cost, cap: BOXING.STAT_CAP, estateMult: estate.boxingTrainMult, bonusGain };
 }
 
 export async function listBout(ch: CharacterRecord, fighterId: DomainValue, stake: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -338,13 +479,21 @@ export async function listBout(ch: CharacterRecord, fighterId: DomainValue, stak
   return { ok: true, fighter: f.name, boutLimit: v };
 }
 
-export async function exhibitionBout(ch: CharacterRecord, fighterId: DomainValue, tierId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function exhibitionBout(
+  ch: CharacterRecord,
+  fighterId: DomainValue,
+  tierId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  styleInput?: unknown,
+) {
   if (jailed(ch)) throw new GameError('jailed', 'No fight nights from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to work a corner.");
   if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const tier = npcBoxerOf(tierId);
   if (!tier) throw new GameError('bad_tier', 'No such exhibition card.');
+  const myStyle = parseBoxingStyle(styleInput);
   const f = await myFighter(client, ch, fighterId);
   await requireNotCalloutReserved(client, f);
   if (injured(f)) throw new GameError('injured', 'Your fighter is laid up — let them heal.');
@@ -359,9 +508,14 @@ export async function exhibitionBout(ch: CharacterRecord, fighterId: DomainValue
   if (Number(ch.cash) < tier.fee) throw new GameError('cash', `${art(tier.name, 'The')} card runs a ${usd(tier.fee)} sanction fee.`);
   ch.cash = Number(ch.cash) - tier.fee;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -tier.fee, reason: 'boxing:fee' });
-  let mine: DomainValue, theirs: DomainValue;
-  do { mine = form(f) + rand(0, BOXING.VARIANCE); theirs = tier.form + rand(0, BOXING.VARIANCE); } while (mine === theirs);
-  const win = mine > theirs;
+  const npcProf = npcBoxerProfile(tier);
+  const sim = simulateBoxingBout(
+    { name: String(f.name), power: Number(f.power), chin: Number(f.chin), speed: Number(f.speed), style: myStyle },
+    { name: String(tier.name), power: npcProf.power, chin: npcProf.chin, speed: npcProf.speed, style: npcProf.style },
+  );
+  const mine = sim.scoreA;
+  const theirs = sim.scoreB;
+  const win = sim.aWon;
   const cd = Math.round(BOXING.EXHIBITION_CD_MS * npcMult(h, 'cornerman', 2, UNDERWORLD.FX.CORNER_CD_MULT)); // the Cornerman's cutman rests them faster
   await client.query('UPDATE fighters SET exhib_at=$2 WHERE id=$1', [f.id, new Date(Date.now() + cd)]);
   if (win) {
@@ -380,10 +534,12 @@ export async function exhibitionBout(ch: CharacterRecord, fighterId: DomainValue
   }
   await bumpStanding(client, h, ch, 'cornerman', 1, { action: 'exhibition' }); // working the card is the corner's business
   await bumpMastery(client, h, ch, 'fists', 'exhibition');
+  await h.bumpDaily(client, ch.id, 'boxing', 1);
   await h.rngLog(client, ch.id, `boxing:exhibition:${tier.id}`, mine, `${win ? 'win' : 'loss'} vs ${tier.name} (${mine} vs ${theirs})`);
-  await h.track(client, ch.account_id, 'boxing_exhibition', { tier: tier.id, win });
+  await h.track(client, ch.account_id, 'boxing_exhibition', { tier: tier.id, win, style: myStyle });
   return { ok: true, win, opponent: tier.name, fee: tier.fee, purse: win ? tier.purse : 0, net: win ? tier.purse - tier.fee : -tier.fee,
-    you: { name: f.name, score: mine }, them: { name: tier.name, score: theirs },
+    style: myStyle, opponentStyle: npcProf.style, rounds: sim.rounds,
+    you: { name: f.name, score: mine, style: myStyle }, them: { name: tier.name, score: theirs, style: npcProf.style },
     injuredSeconds: win ? 0 : Math.ceil(injuredMs / 1000),
     restSeconds: Math.ceil(cd / 1000),
     record: win ? `${Number(f.wins) + 1}-${f.losses}` : `${f.wins}-${Number(f.losses) + 1}` };
@@ -427,9 +583,15 @@ export async function fightBout(ch: CharacterRecord, opponent: DomainValue, body
   requireRested(of);
   if (Number(ch.cash) < amt) throw new GameError('cash', 'Not that much in pocket for the purse.');
   if (Number(opponent.cash) < amt) throw new GameError('their_cash', "They can't cover the purse right now.");
-  let mine: DomainValue, theirs: DomainValue;
-  do { mine = (form(f) + rand(0, BOXING.VARIANCE)) * pathFx(ch, 'contest'); theirs = (form(of) + rand(0, BOXING.VARIANCE)) * pathFx(opponent, 'contest'); } while (mine === theirs);
-  const win = mine > theirs;
+  const myStyle = parseBoxingStyle(body?.style);
+  const theirStyle = parseBoxingStyle(body?.opponentStyle);
+  const sim = simulateBoxingBout(
+    { name: String(f.name), power: Number(f.power), chin: Number(f.chin), speed: Number(f.speed), style: myStyle, mult: Number(pathFx(ch, 'contest')) },
+    { name: String(of.name), power: Number(of.power), chin: Number(of.chin), speed: Number(of.speed), style: theirStyle, mult: Number(pathFx(opponent, 'contest')) },
+  );
+  const mine = sim.scoreA;
+  const theirs = sim.scoreB;
+  const win = sim.aWon;
   const pot = amt * 2;
   const rake = Math.ceil(pot * BOXING.RAKE_BPS / 10000);
   const winner = win ? ch : opponent, loser = win ? opponent : ch;
@@ -443,7 +605,8 @@ export async function fightBout(ch: CharacterRecord, opponent: DomainValue, body
   await client.query('UPDATE fighters SET wins=$2 WHERE id=$1', [winnerF.id, Number(winnerF.wins) + 1]);
   const loserFx = masteryFx(win ? { owned: h.victimOwned } : h, 'fists');
   await client.query('UPDATE fighters SET losses=$2, injured_until=$3 WHERE id=$1', [loserF.id, Number(loserF.losses) + 1, new Date(Date.now() + Math.round(BOXING.INJURY_MS * loserFx))]);
-  if (levelOf(Number(loser.respect)) >= BOXING.LEGEND_MIN_LVL) {
+  const eligibleLegend = levelOf(Number(loser.respect)) >= BOXING.LEGEND_MIN_LVL;
+  if (eligibleLegend) {
     await bumpLegend(client, winner.account_id);
     if (win) {
       const boutRep = Math.min(120, Math.max(15, Math.round(15 + levelOf(Number(opponent.respect)) * 1.2 + Math.floor(amt / 25000) * 5)));
@@ -451,15 +614,39 @@ export async function fightBout(ch: CharacterRecord, opponent: DomainValue, body
     }
   }
   const { belt: beltWon, defended } = await applyBeltResult(client, winnerF, winner.id, loserF);
+  let titleHotLoot: unknown = null;
+  if (beltWon && eligibleLegend) {
+    await client.query('SAVEPOINT boxing_title_hl');
+    try {
+      const winnerEstate = await estateBonusesOf(client, String(winner.account_id || ''));
+      const winnerAcct = winner.id === ch.id
+        ? h.acct
+        : (await client.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [winner.account_id])).rows[0];
+      const hl = await rollActivityHotLoot(client, winner.id === ch.id ? h : null, winner as CharacterRecord, {
+        source: 'boxing_title',
+        dropChance: Math.min(0.95, 0.65 * winnerEstate.hotLootLuckMult),
+        pityDelta: 1,
+        minTier: 'uncommon',
+        isHuman: !winnerAcct?.agent_flag,
+      });
+      titleHotLoot = hl.drop;
+      await client.query('RELEASE SAVEPOINT boxing_title_hl');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT boxing_title_hl').catch(() => {});
+    }
+  }
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(rake / 2)]); // half → the buyback, half burns
   await bumpStanding(client, h, ch, 'cornerman', 2, { action: 'fight' }); // fight night is the corner's business
   await bumpMastery(client, h, ch, 'fists', 'bout');
+  await h.bumpDaily(client, ch.id, 'boxing', 1);
   await h.rngLog(client, ch.id, `boxing:bout:${of.id}`, mine, `${win ? 'win' : 'loss'} $${amt} (${mine} vs ${theirs})${beltWon ? ' — TITLE' : defended ? ' — TITLE DEFENDED' : ''}`);
   await h.notify(client, opponent.id, 'boxing_bout', { from: ch.name, yours: of.name, mine: f.name, amount: amt, theyWon: !win, belt: beltWon && winner.id === opponent.id });
   bus.emit('streets', { type: 'boxing_bout', by: ch.name, fighters: `${f.name} v ${of.name}`, amount: pot, win, belt: beltWon });
-  await h.track(client, ch.account_id, 'boxing_bout', { amt, win, belt: beltWon });
+  await h.track(client, ch.account_id, 'boxing_bout', { amt, win, belt: beltWon, style: myStyle });
   return { ok: true, win, purse: amt, rake, net: win ? amt - rake : -amt, belt: beltWon && winner.id === ch.id, defended: defended && winner.id === ch.id,
-    you: { name: f.name, score: mine }, them: { name: of.name, score: theirs },
+    style: myStyle, opponentStyle: theirStyle, rounds: sim.rounds,
+    ...(titleHotLoot && winner.id === ch.id ? { hotLoot: titleHotLoot } : {}),
+    you: { name: f.name, score: mine, style: myStyle }, them: { name: of.name, score: theirs, style: theirStyle },
     restSeconds: Math.ceil(BOXING.BOUT_CD_MS / 1000),
     yourFighter: win ? `${Number(f.wins) + 1}-${f.losses}` : `${f.wins}-${Number(f.losses) + 1}` };
 }
@@ -498,18 +685,22 @@ export async function announceMainEvent(ch: CharacterRecord, opponent: DomainVal
   }
   requireRested(f);
   requireRested(of);
+  const aStyle = parseBoxingStyle(body?.style);
+  const bStyle = parseBoxingStyle(body?.opponentStyle);
   const id = crypto.randomUUID();
   const resolvesAt = new Date(Date.now() + mainEventMs());
   await client.query(
     `INSERT INTO boxing_bouts (id, a_char, a_fighter, a_name, b_char, b_fighter, b_name, a_form, b_form, resolves_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
     [id, ch.id, f.id, f.name, opponent.id, of.id, of.name, form(f), form(of), resolvesAt]);
+  mainEventStyles.set(id, { aStyle, bStyle });
   await client.query('UPDATE fighters SET booked_until=$2 WHERE id IN ($1,$3)', [f.id, resolvesAt, of.id]);
   await bumpStanding(client, h, ch, 'cornerman', 2, { action: 'announce' }); // booking a card is the corner's business
+  await h.bumpDaily(client, ch.id, 'boxing', 1);
   await h.notify(client, opponent.id, 'boxing_main_event', { from: ch.name, yours: of.name, mine: f.name });
   bus.emit('streets', { type: 'boxing_main_event', card: `${f.name} v ${of.name}`, by: ch.name });
-  await h.track(client, ch.account_id, 'boxing_main_event', {});
-  return { ok: true, bout: id, card: `${f.name} vs ${of.name}`, closesSeconds: Math.ceil(mainEventMs() / 1000),
+  await h.track(client, ch.account_id, 'boxing_main_event', { style: aStyle });
+  return { ok: true, bout: id, card: `${f.name} vs ${of.name}`, style: aStyle, opponentStyle: bStyle, closesSeconds: Math.ceil(mainEventMs() / 1000),
     form: { [f.name]: form(f), [of.name]: form(of) } };
 }
 
@@ -563,6 +754,7 @@ async function cancelBout(client: PoolClientLike, bout: DomainValue, killerCh?: 
     }
   }
   await client.query('UPDATE fighters SET booked_until=NULL WHERE id IN ($1,$2)', [bout.a_fighter, bout.b_fighter]);
+  mainEventStyles.delete(String(bout.id));
   await client.query("UPDATE boxing_bouts SET status='cancelled' WHERE id=$1", [bout.id]);
 }
 
@@ -591,9 +783,17 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
   if (!fa || !fb) { await cancelBout(client, bout); return { bout: boutId, cancelled: true }; } // a fighter went missing (dead manager)
   const baseA = bout.a_form != null ? Number(bout.a_form) : form(fa);
   const baseB = bout.b_form != null ? Number(bout.b_form) : form(fb);
-  let sa: DomainValue, sb: DomainValue;
-  do { sa = baseA + rand(0, BOXING.VARIANCE); sb = baseB + rand(0, BOXING.VARIANCE); } while (sa === sb);
-  const aWon = sa > sb;
+  const stylePair = mainEventStyles.get(String(boutId)) || { aStyle: 'balanced' as BoxingStyle, bStyle: 'balanced' as BoxingStyle };
+  mainEventStyles.delete(String(boutId));
+  const statsA = scaledStatsForSnapshot(fa, baseA);
+  const statsB = scaledStatsForSnapshot(fb, baseB);
+  const sim = simulateBoxingBout(
+    { name: String(fa.name), power: statsA.power, chin: statsA.chin, speed: statsA.speed, style: stylePair.aStyle },
+    { name: String(fb.name), power: statsB.power, chin: statsB.chin, speed: statsB.speed, style: stylePair.bStyle },
+  );
+  const sa = sim.scoreA;
+  const sb = sim.scoreB;
+  const aWon = sim.aWon;
   const winF = aWon ? fa : fb, loseF = aWon ? fb : fa, winnerChar = aWon ? bout.a_char : bout.b_char;
   const restStarts = Date.now();
   for (const fighter of [fa, fb]) {
@@ -679,6 +879,29 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
       }
     }
   }
+  let mainHotLoot: unknown = null;
+  await client.query('SAVEPOINT boxing_main_hl');
+  try {
+    const winnerRow = (await client.query('SELECT * FROM characters WHERE id=$1', [winnerChar])).rows[0];
+    const winnerAcctRow = winnerRow
+      ? (await client.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [winnerRow.account_id])).rows[0]
+      : null;
+    if (winnerRow) {
+      const winnerEstate = await estateBonusesOf(client, String(winnerRow.account_id || ''));
+      const hl = await rollActivityHotLoot(client, null, winnerRow as CharacterRecord, {
+        source: belt ? 'boxing_title' : 'boxing_main',
+        dropChance: Math.min(0.95, (belt ? 0.85 : 0.45) * winnerEstate.hotLootLuckMult),
+        pityDelta: 1,
+        minTier: belt ? 'rare' : 'uncommon',
+        isHuman: !winnerAcctRow?.agent_flag,
+      });
+      mainHotLoot = hl.drop;
+      await bumpDaily(client, winnerChar, 'boxing', 1);
+    }
+    await client.query('RELEASE SAVEPOINT boxing_main_hl');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT boxing_main_hl').catch(() => {});
+  }
   await client.query("UPDATE boxing_bouts SET status='resolved', winner_fighter=$2 WHERE id=$1", [boutId, winF.id]);
   await rngLog(client, winnerChar, `boxing:main:${boutId}`, sa, `${winF.name} beat ${loseF.name} (${sa} vs ${sb})${belt ? ' — TITLE' : ''}`);
   await recordEventResult(client, {
@@ -687,12 +910,12 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
     headline: `${headline} — ${winF.name} takes the Main Event`,
     winnerName: winF.name,
     pool: poolA + poolB,
-    detail: { card: `${fa.name} v ${fb.name}`, belt, winnerFighter: winF.name, loserFighter: loseF.name, scoreA: sa, scoreB: sb, pool: poolA + poolB },
+    detail: { card: `${fa.name} v ${fb.name}`, belt, winnerFighter: winF.name, loserFighter: loseF.name, scoreA: sa, scoreB: sb, pool: poolA + poolB, rounds: sim.rounds },
   });
   bus.emit('streets', { type: 'boxing_main_result', card: `${fa.name} v ${fb.name}`, winner: winF.name, belt });
   await notify(client, bout.a_char, 'boxing_main_result', { won: aWon, card: `${fa.name} v ${fb.name}`, belt: belt && winnerChar === bout.a_char, purse: winnerChar === bout.a_char ? purse : 0 });
   await notify(client, bout.b_char, 'boxing_main_result', { won: !aWon, card: `${fa.name} v ${fb.name}`, belt: belt && winnerChar === bout.b_char, purse: winnerChar === bout.b_char ? purse : 0 });
-  return { bout: boutId, winner: winF.name, belt, bettors: live.length, pot: totalWin + totalLose, purse, houseCut };
+  return { bout: boutId, winner: winF.name, belt, bettors: live.length, pot: totalWin + totalLose, purse, houseCut, rounds: sim.rounds, ...(mainHotLoot ? { hotLoot: mainHotLoot } : {}) };
 }
 
 export async function sweepMainEvents(pool: DbPool) {
@@ -788,7 +1011,8 @@ export async function boxingBoard(pool: DbPool, characterId: DomainValue) {
         } : null,
       };
     })() : null,
-    npcTiers: BOXING.NPC_TIERS,
+    npcTiers: BOXING.NPC_TIERS.map((t) => ({ ...t, ...npcBoxerProfile(t) })),
+    styles: BOXING_STYLES,
     recruitCost: BOXING.RECRUIT_COST, trainCost: BOXING.TRAIN_COST, minLevel: BOXING.MANAGER_MIN_LEVEL,
     minStake: BOXING.MIN_STAKE, maxStake: BOXING.MAX_STAKE, statCap: BOXING.STAT_CAP, stats: BOXING.STATS, stableMax: BOXING.STABLE_MAX,
     betMin: BOXING.BET_MIN, betMax: BOXING.BET_MAX, betRakeBps: BOXING.BET_RAKE_BPS,

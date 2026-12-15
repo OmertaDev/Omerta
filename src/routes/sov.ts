@@ -13,6 +13,8 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     });
     app.post('/v1/sov/:district/upgrade', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Sov.upgradeSov(ch, req.params.district, client, h)));
+    app.post('/v1/sov/:district/fortify', { preHandler: auth }, async (req: { user: { sub: string }; params: { district: string } }) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Sov.fortifySov(ch, req.params.district, client, h)));
     app.post('/v1/sov/upkeep', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Sov.paySovUpkeep(ch, client, h)));
     app.post('/v1/sov/:district/siege', { preHandler: auth }, async (req: DomainValue) =>

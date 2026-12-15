@@ -1,11 +1,12 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE LIVING WORLD Phase 2 — NPC RIVAL FAMILIES (design omerta-living-world-design.md).
 import crypto from 'node:crypto';
-import { GameError, bus, assignedSoldier, effectiveStat, soldierResult } from './game.ts';
+import { GameError, bus, assignedSoldier, effectiveStat, loadOwned, skillMult, masteryFx, soldierResult } from './game.ts';
 import { primeTimeActiveBuffs } from './primetime.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { pactActive } from './diplomacy.ts';
-import { WORLD_NPCS, worldNpcOf, worldRankOf, WORLD, LIVING, PACING, M3, levelOf, effStat, cityHourOf, frontierTributePerHr, cartelUprisingOf, dayOf, soldierFxOf , jailed, hospitalized, safeHoused, witproActive , SHIPMENT, usd , coolLeft, coolWait } from './rules.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
+import { WORLD_NPCS, worldNpcOf, worldRankOf, WORLD, LIVING, PACING, M3, SKILLS, levelOf, cityHourOf, frontierTributePerHr, cartelUprisingOf, dayOf, soldierFxOf , jailed, hospitalized, safeHoused, witproActive , SHIPMENT, usd , coolLeft, coolWait } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const enragedNow = (enragedUntil: DomainValue, now = new Date()) => !!(enragedUntil && new Date(enragedUntil) > now);
@@ -193,10 +194,13 @@ export async function worldLeaderboard(pool: DbPool) {
   return { hunters: rows.map((r: DomainValue) => ({ name: r.name, damage: Number(r.cartel_damage), rank: worldRankOf(r.cartel_damage).name })) };
 }
 
-function raiderPower(ch: CharacterRecord, h: DomainValue) {
+function raiderPower(ch: CharacterRecord, h: { owned?: Record<string, unknown> } | null) {
   const base = effectiveStat(ch, 'muscle', h?.owned, { pvpScale: 1 }) + effectiveStat(ch, 'speed', h?.owned, { pvpScale: 1 }) / 2;
+  const buildMult = skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT)
+    * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT)
+    * masteryFx(h, 'muscle');
   const ptMult = primeTimeActiveBuffs().pveRaidPowerMult;
-  return base * ptMult;
+  return base * buildMult * ptMult;
 }
 function raidChance(fixture: DomainValue, power: DomainValue, patrol: DomainValue, enraged = false, rising = false) {
   const def = fixture.def * (patrol ? 1 : LIVING.NIGHT_RAID_MULT) + (enraged ? WORLD.ENRAGE_DEF : 0) + (rising ? WORLD.UPRISING.DEF : 0);
@@ -283,8 +287,31 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
     await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4 WHERE npc_id=$1', [fixture.id, after, now, newEnraged]);
   }
   await h.track(client, ch.account_id, 'world_raid', { npc: fixture.id, success: true, loot, routed });
+  if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'worldraid', 1);
+  let hotLootDrop: Record<string, unknown> | null = null;
+  if (routed) {
+    await client.query('SAVEPOINT world_solo_hl');
+    try {
+      const hl = await rollActivityHotLoot(client, h, ch, {
+        source: 'world_solo_rout',
+        dropChance: 0.40,
+        pityDelta: 1,
+        minTier: 'uncommon',
+        isHuman: !h.acct?.agent_flag,
+      });
+      hotLootDrop = hl.drop;
+      await client.query('RELEASE SAVEPOINT world_solo_hl');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT world_solo_hl').catch(() => {});
+    }
+  }
   const soldier = second ? await soldierResult(client, h, ch, second, { success: true }) : null;
-  return { ok: true, success: true, npc: fixture.id, outfit: fixture.name, loot, routed, routBonus, routUnits, material: routUnits ? SHIPMENT.MATERIAL : null, enraged, frontier: routed && !!liveGang, strengthPct: Math.round(Math.max(0, after) / fixture.max * 100), soldier };
+  return {
+    ok: true, success: true, npc: fixture.id, outfit: fixture.name, loot, routed, routBonus, routUnits,
+    material: routUnits ? SHIPMENT.MATERIAL : null, enraged, frontier: routed && !!liveGang,
+    strengthPct: Math.round(Math.max(0, after) / fixture.max * 100), soldier,
+    ...(hotLootDrop ? { hotLootDrop } : {}),
+  };
 }
 
 // ── STEP THREE — CO-OP CREW RAIDS on the apex outfits (the crew-heist machinery) ──
@@ -510,16 +537,13 @@ export async function executeRaid(
     await h.ledger(client, { characterId: m.id, currency: 'ammo', amount: -WORLD.RAID_AMMO, reason: 'world:raid' });
   }
 
-  const crewPowerContexts: Record<string, DomainValue> = { [ch.id]: h };
+  const crewPowerContexts: Record<string, { owned: Record<string, unknown> }> = { [ch.id]: h as { owned: Record<string, unknown> } };
   for (const m of crewRows) {
     if (m.id === ch.id) continue;
-    const mAssets = (await client.query('SELECT asset_id FROM character_assets WHERE character_id=$1', [m.id])).rows.map((a: DomainValue) => a.asset_id);
-    const mGear = m.account_id
-      ? (await client.query('SELECT gear_id FROM account_gear WHERE account_id=$1 AND NOT minted_onchain AND NOT listed', [m.account_id])).rows.map((g: DomainValue) => g.gear_id)
-      : [];
-    crewPowerContexts[m.id] = { owned: { assets: mAssets, gear: mGear } };
+    const mOwned = await loadOwned(client, m);
+    crewPowerContexts[m.id] = { owned: mOwned as Record<string, unknown> };
   }
-  const sumPower = crewRows.reduce((a: DomainValue, m: DomainValue) => a + raiderPower(m, crewPowerContexts[m.id] || null), 0);
+  const sumPower = crewRows.reduce((a: number, m: CharacterRecord) => a + raiderPower(m, crewPowerContexts[m.id] || null), 0);
   const def = fixture.def * (patrol ? 1 : LIVING.NIGHT_RAID_MULT) + (enraged ? WORLD.ENRAGE_DEF : 0) + (risingNow(fixture) ? WORLD.UPRISING.DEF : 0);
   const p = process.env.WORLD_RAID_P != null ? Number(process.env.WORLD_RAID_P)
     : Math.max(0.1, Math.min(WORLD.COOP_MAX_P, fixture.base + (sumPower - def) / WORLD.COOP_SCALE));
@@ -593,10 +617,37 @@ export async function executeRaid(
   } else {
     await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4 WHERE npc_id=$1', [fixture.id, after, now, newEnraged]);
   }
+  let leaderHotLoot: Record<string, unknown> | null = null;
+  const sortedRealCrew = [...realCrew].sort((a: CharacterRecord, b: CharacterRecord) => String(a.id).localeCompare(String(b.id)));
+  for (const m of sortedRealCrew) {
+    if (h.bumpDaily) await h.bumpDaily(client, m.id, 'worldraid', 1);
+    await client.query('SAVEPOINT world_coop_hl');
+    try {
+      const mIsHuman = m.id === ch.id
+        ? !h.acct?.agent_flag
+        : !(await client.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [m.account_id])).rows[0]?.agent_flag;
+      const hl = await rollActivityHotLoot(client, m.id === ch.id ? h : null, m, {
+        source: routed ? 'world_coop_rout' : 'world_coop_raid',
+        dropChance: routed ? 0.55 : 0.30,
+        pityDelta: 1,
+        minTier: routed ? 'uncommon' : null,
+        isHuman: mIsHuman,
+      });
+      if (m.id === ch.id) {
+        leaderHotLoot = hl.drop;
+      } else if (hl.drop) {
+        await h.notify(client, m.id, 'world_raid_hot_loot', { npc: fixture.name, item: hl.drop.name, tier: hl.drop.tier });
+      }
+      await client.query('RELEASE SAVEPOINT world_coop_hl');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT world_coop_hl').catch(() => {});
+    }
+  }
   await h.track(client, ch.account_id, 'world_raid', { npc: fixture.id, success: true, pot, routed, crew: crewRows.length });
   return { ok: true, success: true, npc: fixture.id, outfit: fixture.name, crew: crewRows.length, pot, share: shares[ch.id], routed,
     routUnits: routUnits[ch.id] || 0, material: routUnits[ch.id] ? SHIPMENT.MATERIAL : null,
-    frontier: routed && !!heldGang, strengthPct: Math.round(Math.max(0, after) / fixture.max * 100) };
+    frontier: routed && !!heldGang, strengthPct: Math.round(Math.max(0, after) / fixture.max * 100),
+    ...(leaderHotLoot ? { hotLootDrop: leaderHotLoot } : {}) };
 }
 
 export async function sweepStaleRaids(pool: DbPool) {

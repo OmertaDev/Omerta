@@ -66,7 +66,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
         Speakeasy.visitSpeakeasy(ch, owner, req.params.districtId, req.body?.round, client, h)));
     app.post('/v1/speakeasy/:districtId/table', { preHandler: auth }, async (req: DomainValue) =>
       withClub(pool, req.user.sub, req.params.districtId, {}, (ch: CharacterRecord, owner: DomainValue, client: PoolClientLike, h: ActionContext) =>
-        Speakeasy.playTable(ch, owner, req.params.districtId, req.body?.bet, client, h)));
+        Speakeasy.playTable(ch, owner, req.params.districtId, req.body?.bet, client, h, req.body?.betType)));
     app.post('/v1/speakeasy/list', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Speakeasy.listSpeakeasy(ch, req.body?.price, client, h)));
     app.post('/v1/speakeasy/unlist', { preHandler: auth }, async (req: DomainValue) =>

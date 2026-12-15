@@ -5,6 +5,15 @@ import { CLUES, clueRankOf, clueTierOf, cityHourOf , jailed, hospitalized, safeH
 import { logCollect } from './collection.ts';
 import { claimFirst } from './firsts.ts';
 import { cluePuzzleOf, publicCluePuzzle } from './clue-puzzles.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
+
+const CLUE_HOT_LOOT_ODDS: Record<string, { chance: number; minTier: string | null }> = {
+  easy: { chance: 0.20, minTier: null },
+  medium: { chance: 0.30, minTier: null },
+  hard: { chance: 0.45, minTier: 'uncommon' },
+  elite: { chance: 0.65, minTier: 'rare' },
+  master: { chance: 0.90, minTier: 'rare' },
+};
 
 // ── the board: your scroll + the riddle + the legend ──
 export async function clueBoard(pool: DomainValue, ch: CharacterRecord, acct: AccountPersistentRecord) {
@@ -97,14 +106,32 @@ async function attempt(ch: CharacterRecord, client: PoolClientLike, h: ActionCon
   ch.clue_at = new Date(Date.now() + CLUES.CLUE_CD_MS);
   await client.query('UPDATE account_persistent SET caskets = caskets + 1 WHERE account_id=$1', [ch.account_id]);
   await bumpMastery(client, h, ch, 'larceny', 'casket');
+  if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'clue', 1);
   if (tier.id === CLUES.TIERS[CLUES.TIERS.length - 1].id) {
     await claimFirst(client, ch.account_id, 'clue:master', { name: ch.name });
+  }
+  let hotLootDrop: Record<string, unknown> | null = null;
+  const hlSpec = CLUE_HOT_LOOT_ODDS[String(tier.id)] || CLUE_HOT_LOOT_ODDS.easy;
+  await client.query('SAVEPOINT clue_hl');
+  try {
+    const hl = await rollActivityHotLoot(client, h, ch, {
+      source: `clue_${tier.id}`,
+      dropChance: hlSpec.chance,
+      pityDelta: 1,
+      minTier: hlSpec.minTier,
+      isHuman: !h.acct?.agent_flag,
+    });
+    hotLootDrop = hl.drop;
+    await client.query('RELEASE SAVEPOINT clue_hl');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT clue_hl').catch(() => {});
   }
   await h.track(client, ch.account_id, 'clue_casket', { take, tier: tier.id, steps: Number(s.steps), relic: relic?.id });
   const caskets = Number((await client.query(
     'SELECT caskets FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0]?.caskets || 0);
   return { ok: true, casket: true, take, tier: tier.id, caskets, rank: clueRankOf(caskets).title,
-    ...(relic ? { relic: { id: relic.id, name: relic.name } } : {}) };
+    ...(relic ? { relic: { id: relic.id, name: relic.name } } : {}),
+    ...(hotLootDrop ? { hotLootDrop } : {}) };
 }
 
 // ── the diggers' leaderboard (lifetime caskets — agents excluded, the status-board posture) ──

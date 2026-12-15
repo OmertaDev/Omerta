@@ -1,8 +1,9 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnerRef, PoolClientLike, Queryable } from './types.ts';
 // Business Empire — the PREMIUM, acquired-later personal front layer. Distinct from the flat
 import crypto from 'node:crypto';
-import { GameError, assertStreetActor, bus, skillMult, trunkCap, bumpMastery, masteryFx, withCharacter } from './game.ts';
-import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, activeGearOf, effStat, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
+import { GameError, assertStreetActor, bus, effectiveStat, skillMult, trunkCap, bumpMastery, masteryFx, withCharacter } from './game.ts';
+import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
 import { activeOrdinance } from './commission.ts';
 import { recordRival, revengeOwed } from './rivals.ts';
 import { bumpHonor } from './honor.ts';
@@ -24,8 +25,6 @@ import { hasDistrictInnerCircle } from './worldgraph.ts';
 
 const uid = () => crypto.randomUUID();
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
-const combatGearOf = (owned: DomainValue, actor: DomainValue) =>
-  Array.isArray(owned?.equippedGear) ? owned.equippedGear : activeGearOf(owned?.gear, actor?.gear_loadout, 3);
 
 export const isTorched = (row: DomainValue, now = Date.now()) =>
   !!(row?.torched_until && new Date(row.torched_until).getTime() > now);
@@ -425,6 +424,7 @@ export async function collectBusiness(ch: CharacterRecord, client: PoolClientLik
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: rakeback, reason: 'casino:rakeback' });
   }
   if (total <= 0 && rakeback <= 0 && !raids.length && !cold && !padPaid) return { ok: true, collect: 'business', collected: 0 };
+  if ((total > 0 || rakeback > 0) && h.bumpDaily) await h.bumpDaily(client, ch.id, 'business', 1);
   h.owned.businesses = await businessesOf(client, ch.id);
   if (padHouseTax > 0) await takeHouse(client, padHouseTax); // singleton street_tax strictly LAST (canonical order)
   return { ok: true, collect: 'business', collected: total, businesses: rows.length,
@@ -472,6 +472,7 @@ export async function sweepSafeBusinesses(ch: CharacterRecord, client: PoolClien
     protectionPaid = await settleDistrictProtectionPads(ch, collectedRows, client, h);
     garnished = await garnishWelsherDebt(client, ch, total, h.ledger);
     if (garnished > 0) ch.cash = Number(ch.cash) - garnished;
+    if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'business', 1);
   }
   h.owned.businesses = await businessesOf(client, ch.id);
   if (padHouseTax > 0) await takeHouse(client, padHouseTax); // singleton street_tax strictly LAST (canonical order)
@@ -724,10 +725,9 @@ async function extortFront(ch: CharacterRecord, victim: CharacterRecord, busines
     ch.inside_tip_until = null;
   }
   const tipM = usedTip ? CRIME_SYNERGY.INSIDE_TIP_EXTORT_ATK_MULT : 1;
-  const myGear = combatGearOf(h.owned, ch);
-  const victimGear = combatGearOf(h.victimOwned, victim);
-  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, myGear);
-  const vEff = (s: DomainValue) => effStat(victim[s], s, h.victimOwned.assets, victimGear);
+  const eff = (s: 'muscle' | 'cunning' | 'speed') => effectiveStat(ch, s, h.owned, { pvpScale: 0.5 });
+  const vEff = (s: 'muscle' | 'cunning' | 'speed') => effectiveStat(victim, s, h.victimOwned, { pvpScale: 0.5 });
+  const victimCtx = { owned: h.victimOwned };
   const rawAtk = (rob
     ? eff('cunning') + eff('speed') * 0.5 + Math.random() * 25
     : (eff('muscle') + eff('cunning') * 0.5) * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT) * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT)
@@ -735,7 +735,8 @@ async function extortFront(ch: CharacterRecord, victim: CharacterRecord, busines
   const vDefDelta = await frontDefenseDelta(client, victim, h.victimOwned?.gangId, frontDist);
   const def = (rob
     ? vEff('cunning') + vEff('speed') * 0.5 + Math.random() * 25
-    : vEff('muscle') + vEff('cunning') * 0.5 + Math.random() * 25) + vDefDelta;
+    : (vEff('muscle') + vEff('cunning') * 0.5) * skillMult(victimCtx, 'bruiser', SKILLS.FX.BRUISER_MULT) * skillMult(victimCtx, 'made_man', SKILLS.FX.MADE_MAN_MULT)
+      * masteryFx(victimCtx, 'muscle') + Math.random() * 25) + vDefDelta;
   const atk = rawAtk + (holderEnforcing ? Math.max(9, def * 0.18) : 0);
   await h.rngLog(client, ch.id, `${verb}:${victim.id}`, Math.round(atk * 100) / 100, atk > def ? 'win' : 'loss');
 
@@ -758,8 +759,30 @@ async function extortFront(ch: CharacterRecord, victim: CharacterRecord, busines
     await recordRival(client, victim.account_id, ch, verb, { kind: r.kind, cut });
     if (revenge) await bumpHonor(client, ch, RIVALS.REVENGE_HONOR); // the code respects settled scores
     if (!rob) await bumpMastery(client, h, ch, 'muscle', 'shakedown'); // THE TRADES — extortion is the protection craft
+    if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'business', 1);
+    let hotLootDrop: Record<string, unknown> | null = null;
+    const highTierFront = Number(r.tier || 1) >= 2 || Number(businessOf(r.kind)?.lvl || 15) >= 22;
+    if (highTierFront) {
+      await client.query('SAVEPOINT extort_hl');
+      try {
+        const hl = await rollActivityHotLoot(client, h, ch, {
+          source: rob ? 'business_rob' : 'business_shakedown',
+          dropChance: 0.22,
+          pityDelta: 1,
+          isHuman: !h.acct?.agent_flag,
+        });
+        hotLootDrop = hl.drop;
+        await client.query('RELEASE SAVEPOINT extort_hl');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT extort_hl').catch(() => {});
+      }
+    }
     bus.emit('streets', { type: verb, by: ch.name, on: victim.name, kind: r.kind });
-    return { ok: true, win: true, kind: r.kind, name: kindName, kindName, cut, revenge, ...terms, ...(rob ? { robbed: true } : {}) };
+    return {
+      ok: true, win: true, kind: r.kind, name: kindName, kindName, cut, revenge, ...terms,
+      ...(rob ? { robbed: true } : {}),
+      ...(hotLootDrop ? { hotLootDrop } : {}),
+    };
   }
   if (rob) {
     ch.jail_until = new Date(Date.now() + RIVALS.ROB_JAIL_S * 1000);
@@ -818,13 +841,18 @@ export async function torchBusiness(ch: CharacterRecord, victim: CharacterRecord
   ch.heat = Math.min(100, Number(ch.heat || 0) + TORCH_HEAT);
   await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: -torchAmmo, reason: 'business:torch' });
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -torchCash, reason: 'business:torch' });
-  const myGear = combatGearOf(h.owned, ch);
-  const victimGear = combatGearOf(h.victimOwned, victim);
-  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, myGear);
-  const vEff = (s: DomainValue) => effStat(victim[s], s, h.victimOwned.assets, victimGear);
+  const eff = (s: 'muscle' | 'cunning' | 'speed') => effectiveStat(ch, s, h.owned, { pvpScale: 0.5 });
+  const vEff = (s: 'muscle' | 'cunning' | 'speed') => effectiveStat(victim, s, h.victimOwned, { pvpScale: 0.5 });
+  const victimCtx = { owned: h.victimOwned };
   const vDefDelta = await frontDefenseDelta(client, victim, h.victimOwned?.gangId, frontDist);
-  const atk = eff('cunning') * 0.8 + eff('muscle') * 0.6 + Math.random() * 25;
-  const def = vEff('muscle') * 0.7 + vEff('cunning') * 0.6 + Math.random() * 25 + vDefDelta;
+  const atk = (eff('cunning') * 0.8 + eff('muscle') * 0.6)
+    * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT)
+    * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT)
+    * masteryFx(h, 'muscle') + Math.random() * 25;
+  const def = (vEff('muscle') * 0.7 + vEff('cunning') * 0.6)
+    * skillMult(victimCtx, 'bruiser', SKILLS.FX.BRUISER_MULT)
+    * skillMult(victimCtx, 'made_man', SKILLS.FX.MADE_MAN_MULT)
+    * masteryFx(victimCtx, 'muscle') + Math.random() * 25 + vDefDelta;
   const shieldUntil = new Date(Date.now() + TORCH_SHIELD_MS);
   if (atk >= def) {
     const torchedUntil = new Date(Date.now() + TORCH_MS);
@@ -836,6 +864,24 @@ export async function torchBusiness(ch: CharacterRecord, victim: CharacterRecord
     await h.rngLog(client, ch.id, `torch:${victim.id}`, Math.round(atk * 100) / 100, 'win');
     await h.notify(client, victim.id, 'business_torched', { from: ch.name, kind: r.kind, kindName });
     await recordRival(client, victim.account_id, ch, 'torch', { kind: r.kind });
+    if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'business', 1);
+    let hotLootDrop: Record<string, unknown> | null = null;
+    const highTierFront = Number(r.tier || 1) >= 2 || Number(businessOf(r.kind)?.lvl || 15) >= 22;
+    if (highTierFront) {
+      await client.query('SAVEPOINT torch_hl');
+      try {
+        const hl = await rollActivityHotLoot(client, h, ch, {
+          source: 'business_torch',
+          dropChance: 0.28,
+          pityDelta: 1,
+          isHuman: !h.acct?.agent_flag,
+        });
+        hotLootDrop = hl.drop;
+        await client.query('RELEASE SAVEPOINT torch_hl');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT torch_hl').catch(() => {});
+      }
+    }
     await takeHouse(client, torchCash); // singleton street_tax strictly LAST
     bus.emit('streets', { type: 'business_torched', by: ch.name, on: victim.name, kind: r.kind, kindName });
     return {
@@ -843,6 +889,7 @@ export async function torchBusiness(ch: CharacterRecord, victim: CharacterRecord
       torchedHours: 8, cost: torchCash, ammoSpent: torchAmmo,
       ...(holderEnforcing ? { defianceEnforced: true } : {}),
       ...(sab.claimed > 0 ? { sabotageClaimed: sab.paid } : {}),
+      ...(hotLootDrop ? { hotLootDrop } : {}),
     };
   }
   await client.query('UPDATE businesses SET torch_shield_until=$2 WHERE id=$1', [businessId, shieldUntil]);
@@ -1094,13 +1141,18 @@ export async function takeoverBusiness(ch: CharacterRecord, owner: DomainValue, 
   await client.query('UPDATE businesses SET takeover_cd_until=$2 WHERE id=$1',
     [businessId, new Date(Date.now() + BUSINESS_EMPIRE.TAKEOVER.CD_MS)]);
 
-  const myGear = combatGearOf(h.owned, ch);
-  const ownerGear = combatGearOf(h.victimOwned, owner);
-  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, myGear);
-  const vEff = (s: DomainValue) => effStat(owner[s], s, h.victimOwned.assets, ownerGear);
-  const atk = (eff('muscle') + eff('cunning') * 0.5) * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT);
+  const eff = (s: 'muscle' | 'cunning' | 'speed') => effectiveStat(ch, s, h.owned, { pvpScale: 0.5 });
+  const vEff = (s: 'muscle' | 'cunning' | 'speed') => effectiveStat(owner, s, h.victimOwned, { pvpScale: 0.5 });
+  const ownerCtx = { owned: h.victimOwned };
+  const atk = (eff('muscle') + eff('cunning') * 0.5)
+    * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT)
+    * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT)
+    * masteryFx(h, 'muscle');
   const defBonus = ((r.spec && BUSINESS_EMPIRE.SPECS[r.spec]?.defBonus) || 0) + (await frontDefenseDelta(client, owner, h.victimOwned?.gangId, r.district || owner.loc || 'docks')); // THE FORTRESS + Wave 7 guards/turf
-  const def = vEff('muscle') + vEff('cunning') * 0.5 + defBonus;
+  const def = (vEff('muscle') + vEff('cunning') * 0.5)
+    * skillMult(ownerCtx, 'bruiser', SKILLS.FX.BRUISER_MULT)
+    * skillMult(ownerCtx, 'made_man', SKILLS.FX.MADE_MAN_MULT)
+    * masteryFx(ownerCtx, 'muscle') + defBonus;
   const T = BUSINESS_EMPIRE.TAKEOVER;
   let p = Math.max(T.MIN_P, Math.min(T.MAX_P, T.BASE_P + (atk - def) / T.STAT_SCALE));
   if (process.env.BUSINESS_TAKEOVER_P != null) p = Number(process.env.BUSINESS_TAKEOVER_P); // TEST-ONLY (the standover/raid precedent — pins p)
@@ -1127,9 +1179,30 @@ export async function takeoverBusiness(ch: CharacterRecord, owner: DomainValue, 
   h.owned.businesses = await businessesOf(client, ch.id);
   await h.notify(client, owner.id, 'takeover', { from: ch.name, kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind, net });
   await recordRival(client, owner.account_id, ch, 'takeover', { kind: r.kind });
+  if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'business', 1);
+  let hotLootDrop: Record<string, unknown> | null = null;
+  await client.query('SAVEPOINT takeover_hl');
+  try {
+    const hl = await rollActivityHotLoot(client, h, ch, {
+      source: 'business_takeover',
+      dropChance: 0.45,
+      pityDelta: 1,
+      minTier: 'uncommon',
+      isHuman: !h.acct?.agent_flag,
+    });
+    hotLootDrop = hl.drop;
+    await client.query('RELEASE SAVEPOINT takeover_hl');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT takeover_hl').catch(() => {});
+  }
   await takeHouse(client, tax); // singleton street_tax strictly LAST (canonical order)
   bus.emit('streets', { type: 'business_takeover', by: ch.name, from: owner.name, kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind });
-  return { ok: true, won: true, kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind, price, net, feeBurned: fee, ...(discounted ? { distressed, atWar } : {}), ...(ledgerForensic ? { ledgerForensic: true } : {}) };
+  return {
+    ok: true, won: true, kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind, price, net, feeBurned: fee,
+    ...(discounted ? { distressed, atWar } : {}),
+    ...(ledgerForensic ? { ledgerForensic: true } : {}),
+    ...(hotLootDrop ? { hotLootDrop } : {}),
+  };
 }
 
 export async function businessDirectory(pool: Queryable, viewerId: DomainValue = null, limit = 60) {

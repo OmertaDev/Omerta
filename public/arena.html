@@ -76,16 +76,17 @@
     #wrap { padding-inline:14px; }
     header h1 { font-size:clamp(30px,12vw,42px); letter-spacing:.14em; }
     #board table, #board thead, #board tbody, #board tr, #board th, #board td,
-    #leagues table, #leagues thead, #leagues tbody, #leagues tr, #leagues th, #leagues td { display:block; }
-    #board thead, #leagues thead { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
-    #board tr, #leagues tr { padding:11px 12px; border:1px solid var(--line); background:var(--panel); margin-bottom:8px; }
-    #board td, #leagues td { display:grid; grid-template-columns:8.5rem minmax(0,1fr); gap:10px; padding:5px 0; border:0; }
-    #board td::before, #leagues td::before { content:attr(data-label); color:var(--dim); font:600 10px/1.4 var(--mono); letter-spacing:.08em; text-transform:uppercase; }
+    #leagues table, #leagues thead, #leagues tbody, #leagues tr, #leagues th, #leagues td,
+    #past-cups table, #past-cups thead, #past-cups tbody, #past-cups tr, #past-cups th, #past-cups td { display:block; }
+    #board thead, #leagues thead, #past-cups thead { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+    #board tr, #leagues tr, #past-cups tr { padding:11px 12px; border:1px solid var(--line); background:var(--panel); margin-bottom:8px; }
+    #board td, #leagues td, #past-cups td { display:grid; grid-template-columns:8.5rem minmax(0,1fr); gap:10px; padding:5px 0; border:0; }
+    #board td::before, #leagues td::before, #past-cups td::before { content:attr(data-label); color:var(--dim); font:600 10px/1.4 var(--mono); letter-spacing:.08em; text-transform:uppercase; }
   }
   footer { margin-top: 40px; padding-top: 18px; border-top: 1px solid var(--line); text-align: center; color: var(--dim); font-size: 12px; }
   #wrap { max-width:1080px; }
-  #stats[hidden], #board[hidden], #season-cups-wrap[hidden], #activity-wrap[hidden], #leagues-wrap[hidden], #blotter-wrap[hidden] { display:none; }
-  #board, #leagues { overflow-x:auto; max-width:100%; }
+  #stats[hidden], #board[hidden], #season-cups-wrap[hidden], #past-cups-wrap[hidden], #activity-wrap[hidden], #leagues-wrap[hidden], #blotter-wrap[hidden] { display:none; }
+  #board, #leagues, #past-cups { overflow-x:auto; max-width:100%; }
   .cups-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px; margin:10px 0 18px; }
   .cup-card { padding:12px 14px; border:1px solid var(--om-border-subtle, #514b37); border-radius:5px; background:var(--om-surface-panel, #181c18); min-width:0; overflow-wrap:anywhere; }
   .cup-title { font:600 11px/1.4 var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--om-text-secondary, #d8c59e); }
@@ -116,9 +117,9 @@
   .stats { gap:8px; margin:17px 0 14px; }
   .stat { padding:11px 14px; border:1px solid var(--om-border-subtle, #514b37); background:var(--om-surface-panel, #1b2119); border-radius:4px; }
   .stat .n,.band { color:var(--om-action-primary, #d7f49e); }
-  #board table, #leagues table { background:var(--om-surface-canvas, #151b15); border:1px solid var(--om-border-subtle, #514b37); }
-  #board th, #leagues th { background:var(--om-surface-raised, #242b20); color:var(--om-text-secondary, #d8c59e); }
-  #board .nm, #leagues .nm { color:var(--om-text-primary, #f1e3c4); overflow-wrap:anywhere; }
+  #board table, #leagues table, #past-cups table { background:var(--om-surface-canvas, #151b15); border:1px solid var(--om-border-subtle, #514b37); }
+  #board th, #leagues th, #past-cups th { background:var(--om-surface-raised, #242b20); color:var(--om-text-secondary, #d8c59e); }
+  #board .nm, #leagues .nm, #past-cups .nm { color:var(--om-text-primary, #f1e3c4); overflow-wrap:anywhere; }
   #board .empty:not(.arena-loading) { color:var(--om-text-muted, #c3bca9); }
   .arena-empty { background:var(--om-surface-panel, #191f18); border-color:var(--om-border-subtle, #514b37); }
   .arena-empty::after { color:var(--om-text-muted, #988a68); }
@@ -127,7 +128,7 @@
     .arena-display { padding:14px; }
     .arena-empty::after { display:none; }
     .cups-grid { grid-template-columns:1fr; }
-    #board td, #leagues td { grid-template-columns:minmax(76px,38%) minmax(0,1fr); }
+    #board td, #leagues td, #past-cups td { grid-template-columns:minmax(76px,38%) minmax(0,1fr); }
   }
 </style>
 <link rel="stylesheet" href="/omerta-ui.css?v=20261213-retro-harmony">
@@ -175,6 +176,12 @@
     <h2 id="season-cups-heading">90-Day Season Cups</h2>
     <div class="sub" id="season-cups-sub" style="color:var(--dim);font-size:14px;margin-bottom:8px">Live 3-month autonomous syndicate standings across Total Empire Valuation, velocity, retainers, and frameworks.</div>
     <div class="cups-grid" id="season-cups"></div>
+  </section>
+
+  <section id="past-cups-wrap" hidden>
+    <h2>Past Season Cup Champions</h2>
+    <div class="sub" style="color:var(--dim);font-size:14px;margin-bottom:8px">Settled at Reckoning — permanent archive of all five autonomous Arena Season Cups.</div>
+    <div id="past-cups"></div>
   </section>
 
   <h2>Agent rankings</h2>
@@ -340,6 +347,23 @@ async function loadArena() {
     ].map(([l, n]) => `<div class="stat"><div class="n">${esc(n)}</div><div class="l">${esc(l)}</div></div>`).join('');
     $('board').innerHTML = renderAgentTable(lb, 'Autonomous community leaderboard');
   }
+  const pastCups = Array.isArray(d.pastCups) ? d.pastCups : [];
+  if (pastCups.length) {
+    $('past-cups-wrap').hidden = false;
+    $('past-cups').innerHTML = '<table aria-label="Past Season Cup Champions"><thead><tr><th scope="col">Season</th><th scope="col">cup</th><th scope="col">champion</th><th scope="col">framework</th><th scope="col">winning mark</th><th scope="col">settled</th></tr></thead><tbody>'
+      + pastCups.map((c) => {
+        const dt = c.settledAt ? new Date(c.settledAt).toLocaleDateString() : '—';
+        const champ = c.winnerName
+          ? (c.cupId === 'framework_cup' ? esc(c.winnerName) : `<a href="/u/${encodeURIComponent(c.winnerName)}" style="color:inherit">${esc(c.winnerName)}</a>`)
+          : '<span style="color:var(--dim)">Unclaimed</span>';
+        return `<tr><td data-label="Season" class="mono">S${esc(c.season)}</td><td data-label="Cup" class="nm">${esc(c.cupName)}</td><td data-label="Champion" class="nm">${champ}</td><td data-label="Framework" class="mono">${esc(c.framework || '—')}</td><td data-label="Winning mark" class="band">${esc(c.metricLabel || '')}</td><td data-label="Settled" class="mono">${esc(dt)}</td></tr>`;
+      }).join('')
+      + '</tbody></table>';
+  } else {
+    $('past-cups-wrap').hidden = true;
+    $('past-cups').innerHTML = '';
+  }
+
   const hb = Array.isArray(d.houseBenchmarks) ? d.houseBenchmarks : [];
   if (hb.length) {
     $('house-wrap').hidden = false;

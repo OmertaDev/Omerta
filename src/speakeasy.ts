@@ -1,17 +1,56 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE SPEAKEASY — the social hub (omerta-speakeasy-design.md). ONE club per district, opened by a made
-import { GameError, assertStreetActor, bus, skillMult, bumpMastery } from './game.ts';
-import { SPEAKEASY, DISTRICTS, speakeasyTierOf, speakeasyRoundOf, speakeasyBottleOf, levelOf, renownRankOf, decorStyleOf, styleUnlockOf, assessedValueOf, activeGearOf, effStat, SKILLS, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, nerveCapOf, ladderFx } from './rules.ts';
+import { GameError, assertStreetActor, bus, skillMult, bumpMastery, effectiveStat, masteryFx } from './game.ts';
+import { SPEAKEASY, DISTRICTS, speakeasyTierOf, speakeasyRoundOf, speakeasyBottleOf, levelOf, renownRankOf, decorStyleOf, styleUnlockOf, assessedValueOf, SKILLS, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, energyCapOf, assetEnergyCap, nerveCapOf, ladderFx } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { pactActive } from './diplomacy.ts';
+import { estateBonusesOf } from './estate.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
+
+export type TableBetType = 'classic' | 'high_roller' | 'safe_hand';
+
+const TABLE_BET_MODES: Record<TableBetType, { winP: number; payoutMult: number; label: string }> = {
+  classic: { winP: Number(SPEAKEASY.TABLE.WIN_P), payoutMult: 2, label: 'Classic (2x)' },
+  high_roller: { winP: 0.32, payoutMult: 3, label: 'High Roller (3x)' },
+  safe_hand: { winP: 0.64, payoutMult: 1.5, label: 'Safe Hand (1.5x)' },
+};
+
+function parseTableBetType(raw: unknown): TableBetType {
+  if (raw === undefined || raw === null || raw === '') return 'classic';
+  const s = String(raw).trim().toLowerCase();
+  if (s === 'classic' || s === 'high_roller' || s === 'safe_hand') return s;
+  throw new GameError('bad_bet_type', "Pick a table play: 'classic', 'high_roller', or 'safe_hand'.");
+}
 
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
 
-function accruedIncome(row: DomainValue) {
+async function clubIncomeMult(
+  db: DbPool | PoolClientLike,
+  row: { cellar_units?: unknown; owner_character?: unknown },
+  ownerAccountId?: string | null,
+): Promise<{ mult: number; cellarStocked: boolean; wineCellarActive: boolean }> {
+  const cellarStocked = Math.max(0, Number(row.cellar_units || 0)) > 0;
+  let acctId = ownerAccountId ? String(ownerAccountId) : '';
+  if (!acctId && row.owner_character) {
+    const r = (await db.query('SELECT account_id FROM characters WHERE id=$1', [row.owner_character])).rows[0];
+    if (r?.account_id) acctId = String(r.account_id);
+  }
+  const estate = acctId ? await estateBonusesOf(db, acctId) : null;
+  const wineCellarActive = Boolean(estate && estate.kitchenAndSpeakeasyMult > 1);
+  const cellarMult = cellarStocked ? 1.15 : 1;
+  const estateMult = estate ? estate.kitchenAndSpeakeasyMult : 1;
+  return {
+    mult: Math.round(cellarMult * estateMult * 10000) / 10000,
+    cellarStocked,
+    wineCellarActive,
+  };
+}
+
+function accruedIncome(row: DomainValue, mult = 1) {
   const tier = speakeasyTierOf(row.tier);
   if (!tier) return 0;
   const elapsed = Math.min(Date.now() - new Date(row.income_at).getTime(), SPEAKEASY.INCOME_CAP_MS);
-  return Math.floor(tier.incomePerHr * Math.max(0, elapsed) / 3600000);
+  return Math.floor(tier.incomePerHr * mult * Math.max(0, elapsed) / 3600000);
 }
 
 // ── step two — the Prohibition raid: NOTORIETY (decays hourly), the raid roll, and the shutter ──
@@ -40,7 +79,8 @@ async function resolveRaid(ch: CharacterRecord, row: DomainValue, client: PoolCl
     const pWindow = 1 - Math.pow(1 - p, minAbove);
     const roll = Math.random();
     if (roll < pWindow) {
-      const seized = accruedIncome(row);
+      const incBoost = await clubIncomeMult(client, row, ch.account_id);
+      const seized = accruedIncome(row, incBoost.mult);
       const tier = speakeasyTierOf(row.tier);
       const maxCash = Math.max(0, Math.floor(Number(ch.cash)));
       const maxBank = Math.max(0, Math.floor(Number(ch.bank)));
@@ -80,6 +120,7 @@ export async function openSpeakeasy(ch: CharacterRecord, districtId: DomainValue
   await client.query('INSERT INTO speakeasies (district_id, owner_character, tier, prestige) VALUES ($1,$2,0,$3)',
     [districtId, ch.id, speakeasyTierOf(0).prestige]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -SPEAKEASY.OPEN_COST, reason: 'speakeasy:open' });
+  await h.bumpDaily(client, ch.id, 'speakeasy', 1);
   await h.track(client, ch.account_id, 'speakeasy_open', { district: districtId });
   bus.emit('streets', { type: 'speakeasy_open', by: ch.name, district: districtId });
   return { ok: true, district: districtId, tier: 0, name: speakeasyTierOf(0).name, spent: SPEAKEASY.OPEN_COST, opened: true };
@@ -92,7 +133,8 @@ export async function collectSpeakeasy(ch: CharacterRecord, client: PoolClientLi
   if (!row) throw new GameError('no_club', "You don't run a house.");
   const raid = await resolveRaid(ch, row, client, h);
   if (raid.raided) return { ok: true, collect: 'club', collected: 0, raid, district: row.district_id };
-  const inc = accruedIncome(row); // 0 while shut (income_at was pushed to shut_until by the raid)
+  const incBoost = await clubIncomeMult(client, row, ch.account_id);
+  const inc = accruedIncome(row, incBoost.mult); // 0 while shut (income_at was pushed to shut_until by the raid)
   if (inc <= 0) return { ok: true, collect: 'club', collected: 0, ...(isShut(row) ? { shutSeconds: Math.ceil((new Date(row.shut_until).getTime() - Date.now()) / 1000) } : {}) };
   const upkeep = Math.floor(inc * SPEAKEASY.UPKEEP_BPS / 10000);
   const net = inc - upkeep;
@@ -100,7 +142,9 @@ export async function collectSpeakeasy(ch: CharacterRecord, client: PoolClientLi
   await client.query('UPDATE speakeasies SET income_at=now() WHERE district_id=$1', [row.district_id]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: inc, reason: 'speakeasy:income' });
   if (upkeep > 0) await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -upkeep, reason: 'speakeasy:upkeep' });
-  return { ok: true, collect: 'club', collected: net, gross: inc, upkeep, district: row.district_id };
+  await h.bumpDaily(client, ch.id, 'speakeasy', 1);
+  return { ok: true, collect: 'club', collected: net, gross: inc, upkeep, district: row.district_id,
+    incomeMult: incBoost.mult, cellarBoostActive: incBoost.cellarStocked, wineCellarActive: incBoost.wineCellarActive };
 }
 
 export async function upgradeSpeakeasy(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
@@ -114,7 +158,8 @@ export async function upgradeSpeakeasy(ch: CharacterRecord, client: PoolClientLi
   const raid = await resolveRaid(ch, row, client, h);
   if (raid.raided) return { ok: true, district: row.district_id, raid };
   if (isShut(row)) throw new GameError('shut', 'The place is dark — wait out the shutter before you renovate.');
-  const gross = accruedIncome(row);
+  const incBoost = await clubIncomeMult(client, row, ch.account_id);
+  const gross = accruedIncome(row, incBoost.mult);
   const upkeep = gross > 0 ? Math.floor(gross * SPEAKEASY.UPKEEP_BPS / 10000) : 0;
   const pending = gross - upkeep;
   if (Number(ch.cash) + pending < next.cost) throw new GameError('cash', `${art(next.name, 'The')} runs ${usd(next.cost)} to build out.`);
@@ -213,9 +258,20 @@ export async function visitSpeakeasy(ch: CharacterRecord, owner: DomainValue, di
     await client.query('UPDATE speakeasies SET prestige = prestige + $2 WHERE district_id=$1', [districtId, prestigeGain]); // club row already locked
   }
   const lvl = levelOf(Number(ch.respect));
+  const guestEstate = await estateBonusesOf(client, ch.account_id);
+  const hostEstate = useCellar && owner.account_id ? await estateBonusesOf(client, String(owner.account_id)) : null;
+  const sommelierMult = 1 + (hostEstate?.speakeasyGuestBonus || 0);
+  const tonicEnergyGain = useCellar ? Math.round(10 * sommelierMult) : 0;
+  const tonicNerveGain = useCellar ? Math.round(5 * sommelierMult) : 0;
+  const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy')) + guestEstate.energyCapBonus;
   const maxN = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
+  const energyBefore = Number(ch.energy || 0);
+  if (tonicEnergyGain > 0) {
+    ch.energy = Math.max(energyBefore, Math.min(maxE, energyBefore + tonicEnergyGain));
+  }
+  const energyRestored = Math.max(0, Math.round(Number(ch.energy || 0) - energyBefore));
   const nerveBefore = Number(ch.nerve || 0);
-  ch.nerve = Math.max(nerveBefore, Math.min(maxN, nerveBefore + 8));
+  ch.nerve = Math.max(nerveBefore, Math.min(maxN, nerveBefore + 8 + tonicNerveGain));
   const nerveRestored = Math.max(0, Math.round(Number(ch.nerve) - nerveBefore));
   const heatBefore = Number(ch.heat || 0);
   ch.heat = Math.max(0, heatBefore - 4);
@@ -223,11 +279,31 @@ export async function visitSpeakeasy(ch: CharacterRecord, owner: DomainValue, di
   const p = await bumpPatron(client, districtId, ch.id, { cash: round.cost }); // the patron leaf row (ensures it exists)
   await chargeNotoriety(client, districtId, row, ch.id, SPEAKEASY.ROUND_NOTORIETY); // a busy bar draws heat — capped per patron (anti-grief)
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]); // singleton LAST (audit LOW-1: keep the canonical characters→leaves→singletons order — no latent deadlock trap)
+  await h.bumpDaily(client, ch.id, 'speakeasy', 1);
+  let hotLoot: unknown = null;
+  await client.query('SAVEPOINT speakeasy_visit_hl');
+  try {
+    const hl = await rollActivityHotLoot(client, h, ch, {
+      source: 'speakeasy_visit',
+      dropChance: Math.min(0.95, 0.15 * guestEstate.hotLootLuckMult),
+      pityDelta: 1,
+      isHuman: !h.acct?.agent_flag,
+    });
+    hotLoot = hl.drop;
+    await client.query('RELEASE SAVEPOINT speakeasy_visit_hl');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT speakeasy_visit_hl').catch(() => {});
+  }
   const regular = p.visits >= SPEAKEASY.REGULAR_VISITS;
   await h.notify(client, owner.id, 'speakeasy_round', { from: ch.name, round: round.name, net });
   bus.emit('streets', { type: 'speakeasy_round', by: ch.name, at: row.name || districtId });
-  await h.track(client, ch.account_id, 'speakeasy_round', { district: districtId, round: roundId, cost: round.cost });
-  return { ok: true, district: districtId, round: round.name, paid: round.cost, toOwner: net, visits: p.visits, regular, nerveRestored, heatCooled };
+  await h.track(client, ch.account_id, 'speakeasy_round', { district: districtId, round: roundId, cost: round.cost, cellarTonic: useCellar });
+  return {
+    ok: true, district: districtId, round: round.name, paid: round.cost, toOwner: net, visits: p.visits, regular,
+    energyRestored, nerveRestored, heatCooled,
+    tonic: useCellar ? { energy: energyRestored, nerveBonus: tonicNerveGain, sommelierBoosted: (hostEstate?.speakeasyGuestBonus || 0) > 0 } : null,
+    ...(hotLoot ? { hotLoot } : {}),
+  };
 }
 
 export async function stockSpeakeasyCellar(ch: CharacterRecord, districtId: DomainValue, goodId: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -251,7 +327,11 @@ export async function stockSpeakeasyCellar(ch: CharacterRecord, districtId: Doma
   if (h.owned?.cargo) h.owned.cargo[good] = left;
   const nextUnits = Math.min(50, curUnits + 10);
   await client.query('UPDATE speakeasies SET cellar_units=$2 WHERE district_id=$1', [row.district_id, nextUnits]);
-  return { ok: true, op: 'speakeasy_stock', district: row.district_id, good, consumed: 5, cellarUnits: nextUnits, cellarCap: 50 };
+  await h.bumpDaily(client, ch.id, 'speakeasy', 1);
+  return {
+    ok: true, op: 'speakeasy_stock', district: row.district_id, good, consumed: 5, cellarUnits: nextUnits, cellarCap: 50,
+    effects: { incomeBonusPct: 15, standoverDefBonusPct: 20, visitorTonic: '+10 energy / +5 nerve' },
+  };
 }
 
 export async function bottleService(ch: CharacterRecord, districtId: DomainValue, bottleId: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -268,13 +348,40 @@ export async function bottleService(ch: CharacterRecord, districtId: DomainValue
   await spendOmr(client, h, bottle.omr, 'vanity:speakeasy'); // a $OMR burn (rides vanity:%)
   const p = await bumpPatron(client, districtId, ch.id, { omr: bottle.omr });
   await client.query('UPDATE speakeasies SET prestige = prestige + $2 WHERE district_id=$1', [districtId, bottle.prestige]);
+  await h.bumpDaily(client, ch.id, 'speakeasy', 1);
+  const guestEstate = await estateBonusesOf(client, ch.account_id);
+  let hotLoot: unknown = null;
+  await client.query('SAVEPOINT speakeasy_bottle_hl');
+  try {
+    const hl = await rollActivityHotLoot(client, h, ch, {
+      source: 'speakeasy_bottle',
+      dropChance: Math.min(0.95, 0.25 * guestEstate.hotLootLuckMult),
+      pityDelta: 1,
+      isHuman: !h.acct?.agent_flag,
+    });
+    hotLoot = hl.drop;
+    await client.query('RELEASE SAVEPOINT speakeasy_bottle_hl');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT speakeasy_bottle_hl').catch(() => {});
+  }
   bus.emit('streets', { type: 'speakeasy_bottle', by: ch.name, at: row.name || districtId, bottle: bottle.name });
   await h.track(client, ch.account_id, 'speakeasy_bottle', { district: districtId, bottle: bottleId, omr: bottle.omr });
-  return { ok: true, district: districtId, bottle: bottle.name, spent: bottle.omr, visits: p.visits };
+  return { ok: true, district: districtId, bottle: bottle.name, spent: bottle.omr, visits: p.visits, ...(hotLoot ? { hotLoot } : {}) };
 }
 
-export async function playTable(ch: CharacterRecord, owner: DomainValue, districtId: DomainValue, stake: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const bet = Math.floor(Number(stake));
+export async function playTable(
+  ch: CharacterRecord,
+  owner: DomainValue,
+  districtId: DomainValue,
+  stake: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  betTypeInput?: unknown,
+) {
+  const stakeObj = stake && typeof stake === 'object' && !Array.isArray(stake) ? stake as Record<string, unknown> : null;
+  const bet = Math.floor(Number(stakeObj ? stakeObj.bet : stake));
+  const betType = parseTableBetType(betTypeInput ?? stakeObj?.betType);
+  const mode = TABLE_BET_MODES[betType];
   if (!Number.isFinite(bet) || bet < SPEAKEASY.TABLE.MIN_BET) throw new GameError('min', `The table takes ${usd(SPEAKEASY.TABLE.MIN_BET)} minimum.`);
   if (bet > SPEAKEASY.TABLE.MAX_BET) throw new GameError('max', `The table caps at ${usd(SPEAKEASY.TABLE.MAX_BET)} a spin.`);
   if (jailed(ch)) throw new GameError('jailed', 'No table from lockup.');
@@ -289,19 +396,20 @@ export async function playTable(ch: CharacterRecord, owner: DomainValue, distric
   const rake = Math.ceil(bet * SPEAKEASY.TABLE.RAKE_BPS / 10000);
   const wager = bet - rake;
   const roll = Math.random();
-  const win = roll < SPEAKEASY.TABLE.WIN_P;
+  const win = roll < mode.winP;
   ch.cash = Number(ch.cash) - bet;              // the patron pays the full bet
   owner.cash = Number(owner.cash) + rake;       // the club's cut, carved from the stake (a transfer, not a mint)
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -bet, reason: 'speakeasy:table:bet' });
   await h.ledger(client, { characterId: owner.id, currency: 'cash', amount: rake, reason: 'speakeasy:table:rake', counterparty: ch.id });
   let payout = 0;
-  if (win) { payout = wager * 2; ch.cash = Number(ch.cash) + payout; await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: payout, reason: 'speakeasy:table:win' }); }
-  await h.rngLog(client, ch.id, `speakeasy:table:${districtId}`, Math.round(roll * 1e4) / 1e4, win ? `win $${payout}` : 'loss');
+  if (win) { payout = Math.floor(wager * mode.payoutMult); ch.cash = Number(ch.cash) + payout; await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: payout, reason: 'speakeasy:table:win' }); }
+  await h.rngLog(client, ch.id, `speakeasy:table:${districtId}`, Math.round(roll * 1e4) / 1e4, win ? `win $${payout} (${betType})` : `loss (${betType})`);
   await chargeNotoriety(client, districtId, row, ch.id, SPEAKEASY.TABLE.NOTORIETY); // gambling draws heat — capped per patron so a rival can't flood a club into a raid (audit HIGH-1)
   await bumpMastery(client, h, ch, 'gambling', 'speakeasy');
-  bus.emit('streets', { type: 'speakeasy_table', by: ch.name, at: row.name || districtId, win });
-  await h.track(client, ch.account_id, 'speakeasy_table', { district: districtId, bet, win });
-  return { ok: true, district: districtId, bet, rake, win, payout, net: (win ? payout : 0) - bet, toOwner: rake };
+  await h.bumpDaily(client, ch.id, 'speakeasy', 1);
+  bus.emit('streets', { type: 'speakeasy_table', by: ch.name, at: row.name || districtId, win, betType });
+  await h.track(client, ch.account_id, 'speakeasy_table', { district: districtId, bet, win, betType });
+  return { ok: true, district: districtId, bet, betType, payoutMult: mode.payoutMult, rake, win, payout, net: (win ? payout : 0) - bet, toOwner: rake };
 }
 
 function renownScore(cash: DomainValue, omr: DomainValue, ownPrestige: DomainValue) {
@@ -354,7 +462,8 @@ export async function buySpeakeasy(ch: CharacterRecord, seller: DomainValue, dis
   if (Number(ch.cash) < price) throw new GameError('cash', `That club runs ${usd(price)}.`);
   const raid = await resolveRaid(seller, row, client, h);
   if (!raid.raided) {
-    const inc = accruedIncome(row);
+    const incBoost = await clubIncomeMult(client, row, seller.account_id);
+    const inc = accruedIncome(row, incBoost.mult);
     if (inc > 0) {
       const upkeep = Math.floor(inc * SPEAKEASY.UPKEEP_BPS / 10000);
       const netInc = inc - upkeep;
@@ -436,27 +545,34 @@ export async function standoverSpeakeasy(ch: CharacterRecord, owner: DomainValue
   ch.heat = Math.min(100, Number(ch.heat || 0) + S.HEAT);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -S.FEE, reason: 'speakeasy:standover' });
   await client.query('UPDATE speakeasies SET standover_cd_until=$2 WHERE district_id=$1', [districtId, new Date(Date.now() + S.CD_MS)]);
-  const myGear = Array.isArray(h.owned?.equippedGear)
-    ? h.owned.equippedGear
-    : activeGearOf(h.owned?.gear || [], ch.gear_loadout, 3);
-  const ownerGear = Array.isArray(h.victimOwned?.equippedGear)
-    ? h.victimOwned.equippedGear
-    : activeGearOf(h.victimOwned?.gear || [], owner.gear_loadout, 3);
-  const eff = (s: DomainValue) => effStat(ch[s], s, h.owned.assets, myGear);
-  const oEff = (s: DomainValue) => effStat(owner[s], s, h.victimOwned.assets, ownerGear);
-  const atk = (eff('muscle') + eff('cunning') * 0.5) * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT) * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT);
-  const def = oEff('muscle') + oEff('cunning') * 0.5;
+  const defCtx = { owned: h.victimOwned };
+  const atk = (effectiveStat(ch, 'muscle', h.owned) + effectiveStat(ch, 'cunning', h.owned) * 0.5)
+    * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT)
+    * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT)
+    * masteryFx(h, 'muscle');
+  const ownerEstate = owner.account_id ? await estateBonusesOf(client, String(owner.account_id)) : null;
+  const cellarUnits = Math.max(0, Number(row.cellar_units || 0));
+  const cellarDefMult = cellarUnits > 0 ? 1.2 : 1;
+  const estateDefMult = ownerEstate ? ownerEstate.defenseCombatMult : 1;
+  const def = (effectiveStat(owner, 'muscle', h.victimOwned) + effectiveStat(owner, 'cunning', h.victimOwned) * 0.5)
+    * skillMult(defCtx, 'bruiser', SKILLS.FX.BRUISER_MULT)
+    * skillMult(defCtx, 'made_man', SKILLS.FX.MADE_MAN_MULT)
+    * masteryFx(defCtx, 'muscle')
+    * cellarDefMult
+    * estateDefMult;
   let p = Math.max(S.MIN_P, Math.min(S.MAX_P, S.BASE_P + (atk - def) / S.STAT_SCALE));
   if (process.env.SPEAKEASY_STANDOVER_P != null) p = Number(process.env.SPEAKEASY_STANDOVER_P); // TEST-ONLY (the raid precedent)
   const roll = Math.random();
   const won = roll < p;
+  const chance = Math.round(p * 1000) / 1000;
+  await h.bumpDaily(client, ch.id, 'speakeasy', 1);
   await h.rngLog(client, ch.id, `speakeasy:standover:${districtId}`, Math.round(roll * 1e4) / 1e4, won ? `won (p ${p.toFixed(3)})` : `repelled (p ${p.toFixed(3)})`);
   if (!won) {
     ch.health = Math.max(1, Number(ch.health) - rand(10, 25)); // the club's security saw you off
     await h.notify(client, owner.id, 'standover_repelled', { from: ch.name, district: districtId });
     bus.emit('streets', { type: 'speakeasy_standover', by: ch.name, at: row.name || districtId, won: false });
-    await h.track(client, ch.account_id, 'speakeasy_standover', { district: districtId, won: false });
-    return { ok: true, won: false, feePaid: S.FEE, district: districtId };
+    await h.track(client, ch.account_id, 'speakeasy_standover', { district: districtId, won: false, chance });
+    return { ok: true, won: false, feePaid: S.FEE, district: districtId, chance, cellarDefended: cellarUnits > 0 };
   }
   await bumpMastery(client, h, ch, 'muscle', 'standover'); // THE TRADES — the hostile takeover of a whole club
   await resolveRaid(owner, row, client, h); // fines the owner + may shutter the club before handover (isShut carried below)
@@ -469,8 +585,8 @@ export async function standoverSpeakeasy(ch: CharacterRecord, owner: DomainValue
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]); // singleton LAST
   await h.notify(client, owner.id, 'standover_lost', { from: ch.name, district: districtId, net });
   bus.emit('streets', { type: 'speakeasy_standover', by: ch.name, from: owner.name, at: row.name || districtId, won: true });
-  await h.track(client, ch.account_id, 'speakeasy_standover', { district: districtId, won: true, price });
-  return { ok: true, won: true, feePaid: S.FEE, paid: price, toOwner: net, tier: Number(row.tier), name: row.name || null, district: districtId };
+  await h.track(client, ch.account_id, 'speakeasy_standover', { district: districtId, won: true, price, chance });
+  return { ok: true, won: true, feePaid: S.FEE, paid: price, toOwner: net, tier: Number(row.tier), name: row.name || null, district: districtId, chance, cellarDefended: cellarUnits > 0 };
 }
 
 export async function nightlifeLeaderboard(pool: DbPool, characterId: DomainValue) {
@@ -498,8 +614,11 @@ export async function speakeasyOwnedOf(pool: DomainValue, characterId: DomainVal
   if (!row) return null;
   const tier = speakeasyTierOf(row.tier), next = speakeasyTierOf(Number(row.tier) + 1);
   const shut = isShut(row);
+  const incBoost = await clubIncomeMult(pool, row);
   return { district: row.district_id, name: row.name || null, tier: Number(row.tier), tierName: tier?.name || null,
-    incomePerHr: tier?.incomePerHr || 0, pending: accruedIncome(row), prestige: Math.round(Number(row.prestige)),
+    incomePerHr: Math.round((tier?.incomePerHr || 0) * incBoost.mult), pending: accruedIncome(row, incBoost.mult),
+    incomeMult: incBoost.mult, cellarBoostActive: incBoost.cellarStocked, wineCellarActive: incBoost.wineCellarActive,
+    prestige: Math.round(Number(row.prestige)),
     cellarUnits: Math.max(0, Number(row.cellar_units || 0)), cellarCap: 50,
     notoriety: Math.round(decayedNotoriety(row)), raidRisk: decayedNotoriety(row) >= SPEAKEASY.RAID_THRESHOLD,
     shutSeconds: shut ? Math.ceil((new Date(row.shut_until).getTime() - Date.now()) / 1000) : 0,
@@ -532,6 +651,7 @@ export async function speakeasyBoard(pool: DbPool, characterId: DomainValue) {
     return { district: s.district_id, owner: s.owner_name, name: s.name || null, mine: s.owner_character === characterId,
       tier: Number(s.tier), tierName: tier?.name || null, prestige: Math.round(Number(s.prestige)),
       cellarUnits: Math.max(0, Number(s.cellar_units || 0)),
+      cellarBoostActive: Math.max(0, Number(s.cellar_units || 0)) > 0,
       salePrice: s.sale_price == null ? null : Math.floor(Number(s.sale_price)),
       decor: s.decor_style || null, decorName: s.decor_style ? decorStyleOf(s.decor_style) : null,
       assessedValue: assessedValueOf(s.tier), // the STANDOVER forced-sale price a rival would pay to take it
@@ -544,7 +664,10 @@ export async function speakeasyBoard(pool: DbPool, characterId: DomainValue) {
   for (const s of clubs) if (s.owner_character === characterId) myPrestige += Number(s.prestige);
   const myRenown = renownScore(myCash, myOmr, myPrestige);
   return { clubs: map, open, rounds: SPEAKEASY.ROUNDS, bottles: SPEAKEASY.BOTTLES,
-    table: { minBet: SPEAKEASY.TABLE.MIN_BET, maxBet: SPEAKEASY.TABLE.MAX_BET, rakeBps: SPEAKEASY.TABLE.RAKE_BPS },
+    table: {
+      minBet: SPEAKEASY.TABLE.MIN_BET, maxBet: SPEAKEASY.TABLE.MAX_BET, rakeBps: SPEAKEASY.TABLE.RAKE_BPS,
+      betTypes: Object.entries(TABLE_BET_MODES).map(([id, m]) => ({ id, label: m.label, payoutMult: m.payoutMult, winP: m.winP })),
+    },
     yourRenown: { renown: myRenown, rank: renownRankOf(myRenown).name },
     decorStyles: SPEAKEASY.DECOR_STYLES, styleUnlocks: SPEAKEASY.RENOWN.STYLE_UNLOCKS,
     saleMin: SPEAKEASY.SALE_MIN, saleMax: SPEAKEASY.SALE_MAX,

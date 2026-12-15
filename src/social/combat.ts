@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // Violence — jumps, the search, the shot, NPC hits, the hunter, and busting.
 import { GameError, assertStreetActor, bumpFamilyTask, bus, effectiveStat, ledger, notify, track, loadOwned, skillMult, npcMult, npcTier, bumpStanding, bumpMastery, masteryFx, trunkCap, gainRespect, bumpCrewObjective, hunterSearchMs, persistAccountFields, ESTATE_ACCOUNT_FIELDS, persistCharacter, persistKitchen, persistAccount, accrueAndLedger, rngLog, bumpDaily, withTwoCharacters } from '../game.ts';
 import { rollActivityHotLoot } from '../hotloot.ts';
-import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, effStat, activeGearOf, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW, crewRankOf } from '../rules.ts';
+import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW, crewRankOf } from '../rules.ts';
 import { activeDecree, activeOrdinance } from '../commission.ts';
 import { pactActive } from '../diplomacy.ts';
 import { refundOpenAuctionBidsAtDeath } from '../auction.ts';
@@ -24,10 +24,6 @@ import { checkpointCasinoRakeback } from '../casinorakeback.ts';
 import { marriedPartnerAccount } from '../dynasty.ts';
 
 const resolvingBleed = new AsyncLocalStorage<Set<string>>();
-
-function equippedGearOf(owned: DomainValue, ch: CharacterRecord) {
-  return Array.isArray(owned?.equippedGear) ? owned.equippedGear : activeGearOf(owned?.gear || [], ch?.gear_loadout, 3);
-}
 
 async function lockGangPair(client: PoolClientLike, a: DomainValue, b: DomainValue) {
   const ids = [...new Set([a, b].filter(Boolean).map(String))].sort();
@@ -1101,9 +1097,8 @@ export async function stealCar(ch: CharacterRecord, victim: CharacterRecord, cli
   ch.heat = Math.min(100, Number(ch.heat || 0) + T.HEAT);
   ch.gta_at = new Date(); // the attempt burns the window win or lose, exactly like a street boost
   const val = carVal(car.model_id, car.trim_id);
-  const myGear = equippedGearOf(h.owned, ch);
-  const cun = effStat(ch.cunning, 'cunning', h.owned.assets, myGear);
-  const spd = effStat(ch.speed, 'speed', h.owned.assets, myGear);
+  const cun = effectiveStat(ch, 'cunning', h.owned, { pvpScale: 0.5 });
+  const spd = effectiveStat(ch, 'speed', h.owned, { pvpScale: 0.5 });
   const revenge = await revengeOwed(client, ch.account_id, victim.account_id);
   const p = Number(process.env.CAR_THEFT_P
     ?? Math.min(T.MAX_P, Math.max(T.MIN_P, (T.BASE_P + (cun + spd / 2) / T.STAT_SCALE - Math.sqrt(Math.max(0, val)) / T.ALARM_DIV)
@@ -1152,10 +1147,8 @@ async function assertStreetCrime(ch: CharacterRecord, victim: CharacterRecord, c
 }
 
 function stealthContest(ch: CharacterRecord, victim: CharacterRecord, h: ActionContext, revenge = false) {
-  const myGear = equippedGearOf(h.owned, ch);
-  const victimGear = equippedGearOf(h.victimOwned, victim);
-  const eff = (st: DomainValue) => effStat(ch[st], st, h.owned.assets, myGear);
-  const vEff = (st: DomainValue) => effStat(victim[st], st, h.victimOwned.assets, victimGear);
+  const eff = (st: 'cunning' | 'speed') => effectiveStat(ch, st, h.owned, { pvpScale: 0.5 });
+  const vEff = (st: 'cunning' | 'speed') => effectiveStat(victim, st, h.victimOwned, { pvpScale: 0.5 });
   return { atk: (eff('cunning') + eff('speed') * 0.5 + Math.random() * 25) * (revenge ? RIVALS.REVENGE_ATK_MULT : 1),
            def: vEff('cunning') + vEff('speed') * 0.5 + Math.random() * 25 };
 }
@@ -1223,9 +1216,8 @@ export async function stealBoat(ch: CharacterRecord, victim: CharacterRecord, cl
   ch.heat = Math.min(100, Number(ch.heat || 0) + BT.HEAT);
   ch.gta_at = new Date(); // the attempt burns the GTA window win or lose — the stealCar rule
   const spec = boatOf(boat.kind);
-  const myGear = equippedGearOf(h.owned, ch);
-  const cun = effStat(ch.cunning, 'cunning', h.owned.assets, myGear);
-  const spd = effStat(ch.speed, 'speed', h.owned.assets, myGear);
+  const cun = effectiveStat(ch, 'cunning', h.owned, { pvpScale: 0.5 });
+  const spd = effectiveStat(ch, 'speed', h.owned, { pvpScale: 0.5 });
   const revenge = await revengeOwed(client, ch.account_id, victim.account_id);
   const p = Number(process.env.CAR_THEFT_P
     ?? Math.min(C.MAX_P, Math.max(C.MIN_P, (C.BASE_P + (cun + spd / 2) / C.STAT_SCALE - Math.sqrt(Math.max(0, spec?.cost || 0)) / C.ALARM_DIV)
@@ -1473,6 +1465,23 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
     prelockedCharIds: ctx?.prelockedCharIds || null,
   });
   const warKill = Boolean(estate.warKill);
+  let hotLootDrop: Record<string, unknown> | null = null;
+  if (!bully && vicLvl >= 10) {
+    await client.query('SAVEPOINT kill_hl');
+    try {
+      const hl = await rollActivityHotLoot(client, h, ch, {
+        source: 'pvp_kill',
+        dropChance: 0.45,
+        pityDelta: 1,
+        minTier: vicLvl >= 20 ? 'rare' : 'uncommon',
+        isHuman: !h.acct?.agent_flag,
+      });
+      hotLootDrop = hl.drop;
+      await client.query('RELEASE SAVEPOINT kill_hl');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT kill_hl').catch(() => {});
+    }
+  }
   await alertMentor(client, victim.account_id, victim.name, ch.name, 'killed');
   bus.emit('streets', { type: 'kill', by: ch.name, victim: victim.name });
   const fireBreakdown = buildFireBreakdown(fired, effective, btk, gunFp, jammed, decoyArmed, Boolean(soldierIntercept), fireModifiers);
@@ -1480,6 +1489,7 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
     ok: true, kill: true, rep, chop, loot, omrLoot, gearLoot, gearLootName: gearLoot ? (gearOf(gearLoot)?.name || gearLoot) : null,
     heat: fireHeat, heatNow: Number(ch.heat || 0), fired, effective, btk, energy: M3.FIRE_ENERGY, lootable,
     contraLoot, matLoot, matLootName: matLoot > 0 ? SHIPMENT.MATERIAL : null, hotLoot,
+    ...(hotLootDrop ? { hotLootDrop } : {}),
     orderLoot: estate.orderLoot || 0, bounty, jammed, warKill, hitman: hit, shootCdSeconds,
     levelGap: gap, zeroRep: bully,
     ...(bully ? { revengeWindowSeconds: Math.round(M3.REVENGE_WINDOW_MS / 1000) } : {}),

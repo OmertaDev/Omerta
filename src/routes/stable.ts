@@ -15,7 +15,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.post('/v1/stable/list/:racerId', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.listRacer(ch, req.params.racerId, req.body?.limit, client, h)));
     app.post('/v1/stable/circuit/:racerId', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.raceCircuit(ch, req.params.racerId, req.body?.meet, client, h)));
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.raceCircuit(ch, req.params.racerId, req.body?.meet, client, h, req.body?.tactic)));
     app.post('/v1/stable/match/:opponentId', { preHandler: auth }, async (req: DomainValue) =>
       G.withTwoCharacters(pool, req.user.sub, req.params.opponentId, (ch: CharacterRecord, opponent: DomainValue, client: PoolClientLike, h: ActionContext) =>
         Stable.matchRace(ch, opponent, req.body, client, h)));
@@ -27,5 +27,5 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       G.withTwoCharacters(pool, req.user.sub, req.params.ownerId, (ch: CharacterRecord, sireOwner: DomainValue, client: PoolClientLike, h: ActionContext) =>
         Stable.breedWithStud(ch, sireOwner, { sire: req.body?.sire, sireId: req.body?.sireId, dam: req.body?.dam, damId: req.body?.damId, myRacer: req.body?.myRacer, theirRacer: req.body?.theirRacer, studId: req.body?.studId, name: req.body?.name, foalName: req.body?.foalName }, client, h), { meet: false }));
     app.post('/v1/stable/stakes/:racerId', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.enterStakes(ch, req.params.racerId, client, h)));
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.enterStakes(ch, req.params.racerId, client, h, req.body?.tactic)));
 }

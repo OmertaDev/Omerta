@@ -3199,7 +3199,17 @@
     if (!body?.error && body?.op === 'stable_stud_breed')
       return `🐎 Bred Gen-${body.generation} foal ${txt(body.name)} (speed ${body.speed} / stamina ${body.stamina} / heart ${body.heart}).`;
     if (!body?.error && body?.op === 'speakeasy_stock')
-      return `Stocked ${body.consumed || 5}× ${txt(goodName(body.good))} into ${txt($dist(body.district))} club cellar (${body.cellarUnits}/${body.cellarCap} units · +25% bar take).`;
+      return `Stocked ${body.consumed || 5}× ${txt(goodName(body.good))} into ${txt($dist(body.district))} club cellar (${body.cellarUnits}/${body.cellarCap} units · +15% club take · +20% standover defense · +10E/+5N guest tonic).`;
+    if (!body?.error && (body?.op === 'sov:fortify' || (body?.fortified === true && body?.district)))
+      return `\u{1F6E1} Fortified ${txt(body.name || 'stronghold')} in ${txt($dist(body.district))} ($${fmt(body.cost || 0)} from treasury) — +${body.resistPct ?? 25}% siege resistance for ${body.fortifiedSeconds ? minsTxt(body.fortifiedSeconds) : '12h'}.`;
+    if (!body?.error && (body?.op === 'alliance:propose' || (body?.kind === 'alliance' && body?.pending === true)))
+      return `\u{1F91D} Alliance offered to ${txt(body.to || 'the family')} — awaiting their boss's signature (+20% mutual citadel defense once ratified).`;
+    if (!body?.error && (body?.op === 'alliance:accept' || (body?.kind === 'alliance' && body?.accepted === true)))
+      return `\u{1F6E1} Sworn alliance sealed with ${txt(body.with || 'them')} (+${body.defenseBonusPct ?? 20}% mutual citadel defense${body.until ? ` until ${new Date(body.until).toLocaleDateString()}` : ''}).`;
+    if (!body?.error && (body?.op === 'alliance:break' || (body?.kind === 'alliance' && body?.broken === true)))
+      return body.wasActive
+        ? `\u{1F5E1} You broke the sworn alliance with ${txt(body.with || 'them')} — mutual citadel defense revoked and oathbreaker mark applied.`
+        : `\u{1F91D} Alliance offer to ${txt(body.with || 'them')} withdrawn.`;
     if (!body?.error && body?.op === 'city_home_activate')
       return `Activated deed home room at ${txt(body.homeKey)} (${(body.furnishings || []).length} furnishings staged).`;
     if (!body?.error && body?.op === 'city_home_layout')
@@ -5373,7 +5383,7 @@
         ? `\u{1F0CF} you're in seat ${body.seat} — $${fmt(body.stack)} in front of you, $${fmt(body.bb)} big blind`
         : `\u{1F0CF} the table is open — $${fmt(body.bb)} big blind. Now somebody has to sit down.`);
     if (body.host && body.estate !== undefined && body.guests !== undefined)
-      bits.push(`\u{1F942} you were seen at ${txt(body.host)}'s place — ${body.estate ? txt(body.estate) : 'an unnamed place'}, ${body.guests} on the guest list tonight`);
+      bits.push(`\u{1F942} you were seen at ${txt(body.host)}'s place — ${body.estate ? txt(body.estate) : 'an unnamed place'}, ${body.guests} on the guest list tonight${body.guestReward ? ` (+${body.guestReward.respect} respect, +${body.guestReward.energy} energy, +${body.guestReward.nerve} nerve · ${body.guestReward.buffHours || 2}h +5% crime/trade prestige buff)` : ''}`);
     // the vault claim. `clamped` is a TERM: you asked for more than the treasury had unallocated
     // and took what there was, which a player must be told rather than left to work out.
     if (body.eth !== undefined && body.omrPerEth !== undefined)
@@ -9947,21 +9957,25 @@
           ${canCommand && d.id === me.loc && !d.holder ? `<button class="act" data-do="POST /v1/districts/${d.id}/seize" style="${d.occupiedBy ? 'border-color:var(--blood)' : ''}">${d.occupiedBy ? 'liberate' : 'claim'} (stand here)</button>` : (canCommand && d.id !== me.loc && (!d.holder || d.holder.tag !== g.tag) ? '<span class="d" style="color:var(--dim)">travel here to take it</span>' : '')}</div>`).join('')}</div>
       ${canCommand ? `<div style="margin-top:8px">${rivalOpts ? `<select id="war-gang">${rivalOpts}</select> <select id="war-mode" aria-label="War mode"><option value="campaign">Campaign War (kills + raids + sieges)</option><option value="skirmish">Blood Skirmish (kills only)</option></select> <button class="act risk" id="war-go">declare war</button> <span class="d" style="color:var(--dim)">the war chest scales with their treasury — you ante a cut of the spoils</span>` : '<span class="d" style="color:var(--dim)">no rival family to fight yet</span>'}</div>` : '<span class="d" style="color:var(--dim)">wars and turf are the boss’s to call</span>'}`, !!g.war)}
 
-      ${sect('fam-diplomacy', 'Diplomacy', 'sworn PACTS block war between families; a COALITION of the small ganging up on a DOMINANT family fights it at a discount', `
+      ${sect('fam-diplomacy', 'Diplomacy', 'sworn PACTS block war; sworn ALLIANCES add +20% mutual citadel defense (max 2); a COALITION of the small ganging up on a DOMINANT family fights it at a discount', `
       ${dip.oathbreaker ? `<div class="card" style="border-color:var(--blood)"><span class="t" style="color:var(--bad)">OATHBREAKER</span> <span class="d">you broke a sworn treaty — marked for ${mins(dip.oathbreaker.seconds)}</span></div>` : ''}
+      ${(dip.alliances || []).length ? `<div class="d" style="color:var(--good);font-size:12px">active sworn alliances (+${dip.levers?.allianceDefenseBonusPct || 20}% mutual citadel defense): ${dip.alliances.map((a) => `[${esc(a.tag)}] ${esc(a.name)}`).join(', ')}</div>` : ''}
       ${(dip.dominant || []).length ? `<div class="d" style="color:var(--dim);font-size:12px">dominant families (fair game for a coalition): ${dip.dominant.map((x) => `[${esc(x.tag)}] ${esc(x.name)}`).join(', ')}</div>` : ''}
-      <div class="grid" style="margin-top:4px">${(dip.relations || []).map((r) => `
-        <div class="card"><span class="t">${esc(r.with)}</span> <span class="chip ${r.active ? 'good' : ''}">${r.active ? `pact — ${mins(r.seconds || 0)}` : r.pending ? (r.mine ? 'offered — awaiting them' : 'they offered you a pact') : 'lapsed'}</span>
-          ${canCommand && r.pending && !r.mine ? `<button class="act" data-pactaccept="${r.withId}">accept the pact</button>` : ''}
-          ${canCommand && r.active ? `<button class="act" data-pactbreak="${r.withId}" style="border-color:var(--blood)">break it (oathbreak)</button>` : ''}</div>`).join('')
-        || '<span class="d" style="color:var(--dim)">no treaties. A pact is a handshake that stops a war before it starts.</span>'}</div>
+      <div class="grid" style="margin-top:4px">${(dip.relations || []).map((r) => {
+        const isAlly = r.kind === 'alliance';
+        return `<div class="card"><span class="t">${esc(r.with)}</span> <span class="chip ${r.active ? 'good' : ''}">${r.active ? `${isAlly ? 'alliance (+20% def)' : 'pact'} — ${mins(r.seconds || 0)}` : r.pending ? (r.mine ? `${isAlly ? 'alliance' : 'pact'} offered — awaiting them` : `they offered you ${isAlly ? 'an alliance' : 'a pact'}`) : 'lapsed'}</span>
+          ${canCommand && r.pending && !r.mine ? (isAlly ? `<button class="act prime" data-allyaccept="${r.withId}">accept alliance</button>` : `<button class="act" data-pactaccept="${r.withId}">accept the pact</button>`) : ''}
+          ${canCommand && r.active ? (isAlly ? `<button class="act" data-allybreak="${r.withId}" style="border-color:var(--blood)">break alliance (oathbreak)</button>` : `<button class="act" data-pactbreak="${r.withId}" style="border-color:var(--blood)">break it (oathbreak)</button>`) : ''}
+          ${canCommand && isAlly && r.pending && r.mine ? `<button class="act" data-allybreak="${r.withId}">withdraw offer</button>` : ''}</div>`;
+      }).join('')
+        || '<span class="d" style="color:var(--dim)">no treaties. A pact stops war; an alliance reinforces both families\' strongholds.</span>'}</div>
       <div class="grid" style="margin-top:4px">${(dip.coalitions || []).map((c) => `
         <div class="card"><span class="t">vs ${esc(c.against)}</span> <span class="chip ${c.armed ? 'good' : ''}">${c.members} famil${c.members === 1 ? 'y' : 'ies'} — ${c.armed ? 'ARMED' : `need ${(dip.levers?.coalitionMin || 2)}`}</span>
           ${c.targetsMe ? '<span class="chip bad">aimed at YOU</span>' : ''}
           ${canCommand && !c.mine && !c.targetsMe ? `<button class="act" data-coaljoin="${c.id}">join the coalition</button>` : ''}
           ${canCommand && c.mine ? `<button class="act" data-coalleave="${c.id}">walk out</button>` : ''}</div>`).join('')}</div>
       ${canCommand ? `<div style="margin-top:6px">
-        ${rivalOpts ? `<select id="pact-gang">${rivalOpts}</select> <button class="act" id="pact-go">propose a pact</button>
+        ${rivalOpts ? `<select id="pact-gang">${rivalOpts}</select> <button class="act" id="pact-go">propose a pact</button> <button class="act prime" id="ally-go">propose alliance (+${dip.levers?.allianceDefenseBonusPct || 20}% def)</button>
         <div style="margin-top:6px"><select id="coal-gang">${rivalOpts}</select> <button class="act" id="coal-go">form a coalition against them</button></div>`
           : '<span class="d" style="color:var(--dim)">there is nobody else to treat with yet</span>'}</div>`
         : '<span class="d" style="color:var(--dim)">diplomacy is the boss’s to conduct</span>'}`,
@@ -9970,14 +9984,15 @@
       ${sect('fam-sov', 'Sovereignty', 'fortify held turf with a stronghold — a daily vulnerability window when rivals can lay SIEGE; sov points = the family\'s iron reputation', `
       ${sov.family ? `<div class="d" style="color:var(--dim);font-size:12px">your family holds <b>${fmt(sov.family.points || 0)} sov points</b> (${sov.family.rank || ''})</div>` : ''}
       <div class="grid" style="margin-top:4px">${(sov.structures || []).filter((s) => s.mine).map((s) => `
-        <div class="card"><span class="t">${s.district} — ${esc(s.tierName || 'Outpost')} (t${s.tier})</span> <span class="chip ${s.vulnerable ? 'bad' : 'good'}">${s.vulnerable ? 'VULNERABLE NOW' : `safe — window ${String(s.windowHour).padStart(2, '0')}:00 UTC`}</span>
+        <div class="card"><span class="t">${s.district} — ${esc(s.tierName || 'Outpost')} (t${s.tier})</span> <span class="chip ${s.vulnerable ? 'bad' : 'good'}">${s.vulnerable ? 'VULNERABLE NOW' : `safe — window ${String(s.windowHour).padStart(2, '0')}:00 UTC`}</span>${s.fortified ? ` <span class="chip good">FORTIFIED +${s.resistPct || 25}% (${mins(s.fortifiedSeconds || 0)})</span>` : ''}
           <div class="d">garrison bonus +${s.garrisonBonus ?? 0} · income $${fmt(s.incomePerDay || 0)}/day${s.incomeOwed ? ` · tribute due $${fmt(s.incomeOwed)}` : ''}${s.upkeepOwed ? ` · upkeep owed $${fmt(s.upkeepOwed)}` : ''}</div>
           ${canCommand ? `${s.nextTier ? `<button class="act" data-sovup="${s.district}">upgrade to ${esc(s.nextTier.name)} ($${fmt(s.nextTier.cost)})</button>` : '<span class="chip good">The Iron Capital — the strongest hold</span>'}
+            ${!s.fortified && !s.crumbling ? `<button class="act prime" data-sovfort="${s.district}">fortify (+25% def · $${fmt(s.fortifyCost || 0)})</button>` : ''}
             ${s.upkeepOwed ? `<button class="act" data-sovkeep="${s.district}">pay upkeep ($${fmt(s.upkeepOwed)})</button>` : ''}` : ''}</div>`).join('')
         || '<span class="d" style="color:var(--dim)">no strongholds. Build one on turf you hold to make it costly to take — and to draw tribute.</span>'}</div>
       ${(sov.structures || []).some((s) => s.mine && s.incomeOwed) ? `<button class="act" data-do="POST /v1/sov/collect" style="margin-top:4px"${groundOff('The stronghold tribute')}>collect tribute → treasury</button>` : ''}
       ${(sov.structures || []).some((s) => !s.mine && s.vulnerable) ? `<div class="grid" style="margin-top:4px">${(sov.structures || []).filter((s) => !s.mine && s.vulnerable).map((s) => `
-        <div class="card" style="border-color:var(--blood)"><span class="t">${esc(s.district)} — ${s.holderTag ? `[${esc(s.holderTag)}]` : 'a rival'}'s ${esc(s.tierName)} <span class="chip bad">VULNERABLE</span></span>
+        <div class="card" style="border-color:var(--blood)"><span class="t">${esc(s.district)} — ${s.holderTag ? `[${esc(s.holderTag)}]` : 'a rival'}'s ${esc(s.tierName)} <span class="chip bad">VULNERABLE</span>${s.fortified ? ` <span class="chip">FORTIFIED +${s.resistPct || 25}%</span>` : ''}</span>
           <div class="d">stand at ${s.district} and lay siege ($${fmt(s.siegeCost || sov.siegeCost || 50000)}) — a win knocks a tier off</div>
           ${canCommand ? `<button class="act" data-sovsiege="${s.district}" style="border-color:var(--blood)">lay siege</button>` : ''}</div>`).join('')}</div>` : ''}
       ${canCommand && (g.held || []).length ? `<div style="margin-top:6px">
@@ -10084,12 +10099,16 @@
     // diplomacy
     t.querySelectorAll('[data-pactaccept]').forEach((b) => b.onclick = () => act('POST', `/v1/diplomacy/pact/${b.dataset.pactaccept}/accept`, {}).then(() => renderFamily()));
     t.querySelectorAll('[data-pactbreak]').forEach((b) => b.onclick = () => act('DELETE', `/v1/diplomacy/pact/${b.dataset.pactbreak}`, {}).then(() => renderFamily()));
+    t.querySelectorAll('[data-allyaccept]').forEach((b) => b.onclick = () => act('POST', `/v1/diplomacy/alliance/${b.dataset.allyaccept}`, {}).then(() => renderFamily()));
+    t.querySelectorAll('[data-allybreak]').forEach((b) => b.onclick = () => act('POST', `/v1/diplomacy/alliance/${b.dataset.allybreak}/break`, {}).then(() => renderFamily()));
     t.querySelectorAll('[data-coaljoin]').forEach((b) => b.onclick = () => act('POST', `/v1/diplomacy/coalition/${b.dataset.coaljoin}/join`, {}).then(() => renderFamily()));
     t.querySelectorAll('[data-coalleave]').forEach((b) => b.onclick = () => act('DELETE', `/v1/diplomacy/coalition/${b.dataset.coalleave}`, {}).then(() => renderFamily()));
     { const b = $('#pact-go'); if (b) b.onclick = () => { const gid = $('#pact-gang').value.trim(); if (gid) act('POST', `/v1/diplomacy/pact/${gid}`, {}).then(() => renderFamily()); }; }
+    { const b = $('#ally-go'); if (b) b.onclick = () => { const gid = $('#pact-gang').value.trim(); if (gid) act('POST', `/v1/diplomacy/alliance/${gid}`, {}).then(() => renderFamily()); }; }
     { const b = $('#coal-go'); if (b) b.onclick = () => { const gid = $('#coal-gang').value.trim(); if (gid) act('POST', `/v1/diplomacy/coalition/${gid}`, {}).then(() => renderFamily()); }; }
     // sovereignty
     t.querySelectorAll('[data-sovup]').forEach((b) => b.onclick = () => act('POST', `/v1/sov/${b.dataset.sovup}/upgrade`, {}).then(() => renderFamily()));
+    t.querySelectorAll('[data-sovfort]').forEach((b) => b.onclick = () => act('POST', `/v1/sov/${b.dataset.sovfort}/fortify`, {}).then(() => renderFamily()));
     t.querySelectorAll('[data-sovkeep]').forEach((b) => b.onclick = () => act('POST', '/v1/sov/upkeep', {}).then(() => renderFamily()));
     t.querySelectorAll('[data-sovsiege]').forEach((b) => b.onclick = () => act('POST', `/v1/sov/${b.dataset.sovsiege}/siege`, {}).then(() => renderFamily()));
     { const b = $('#sov-build'); if (b) b.onclick = () => { const d = $('#sov-dist')?.value; if (d) act('POST', `/v1/sov/${d}/build`, { windowHour: Number($('#sov-hour').value) }).then(() => renderFamily()); }; }
@@ -16167,10 +16186,12 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${mine ? `
       <div class="card" style="border-color:var(--neon)">${aart('club', mine.tier)}<span class="t">${esc(mine.name || mine.tierName)} <span class="chip good">YOUR HOUSE</span></span>
         ${mine.shutSeconds ? `<span class="chip bad">RAIDED — dark ${mins(mine.shutSeconds)}</span>` : mine.raidRisk ? '<span class="chip bad">HOT — the Prohibition boys are watching</span>' : ''}
+        <span class="chip ${mine.cellarBoostActive || (mine.cellarUnits || 0) > 0 ? 'good' : ''}">CELLAR ${mine.cellarUnits || 0}/${mine.cellarCap || 50}${mine.cellarBoostActive || (mine.cellarUnits || 0) > 0 ? ' (+15% take · +20% def)' : ''}</span>
+        ${mine.wineCellarActive ? '<span class="chip good">ESTATE CELLAR +10%</span>' : ''}
         <div class="d">${esc(distName(mine.district))} · ${esc(mine.tierName)} · prestige ${mine.prestige} · $${fmt(mine.incomePerHr)}/hr · pending $${fmt(mine.pending)} · notoriety ${mine.notoriety}</div>
         <button class="act" data-do="POST /v1/speakeasy/collect" style="border-color:var(--neon)"${groundOff('The bar take')}>collect the bar take</button>
         ${mine.nextTier ? `<button class="act" id="sp-up">redo the decor → ${esc(mine.nextTier.name)} ($${fmt(mine.nextTier.cost)})</button>` : '<span class="chip good">The Cathedral — finest room in the city</span>'}
-        <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span class="d">Stock cellar (5 trunk units → +50% round prestige):</span>
+        <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span class="d">Stock cellar (5 trunk units → +15% take · +20% standover def · +10E/+5N guest tonic):</span>
           <select id="sp-cellar-good"><option value="gin">bathtub gin</option><option value="shine">moonshine</option></select>
           <button class="act" id="sp-stock-go"${groundOff('Stocking the cellar')}>stock cellar</button>
         </div>
@@ -16188,20 +16209,21 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       : ''}
 
       ${here && !here.mine ? `
-      <h2 style="margin-top:12px">Tonight at ${esc(here.name || distName(here.district))} <span class="d" style="font-size:11px">(${esc(here.owner)}'s house${here.shut ? ' · DARK — raided' : ''})</span></h2>
+      <h2 style="margin-top:12px">Tonight at ${esc(here.name || distName(here.district))} <span class="d" style="font-size:11px">(${esc(here.owner)}'s house${here.shut ? ' · DARK — raided' : ''})</span>${here.cellarBoostActive || (here.cellarUnits || 0) > 0 ? ' <span class="chip good">CELLAR STOCKED (+10E/+5N on rounds)</span>' : ''}</h2>
       ${here.shut ? '<div class="d" style="color:var(--bad)">The place is shuttered — the Prohibition boys shut it down. Come back later.</div>' : `
       <div class="card"><div class="d">Buy the house a round — the owner keeps 98%, and your name goes up on the guest list.</div>
         ${(sp.rounds || []).map((r) => `<button class="act" data-round="${r.id}"${groundOff('Buying a round')}>${esc(r.name)} ($${fmt(r.cost)})</button>`).join(' ')}
         <div style="margin-top:6px" class="d">Bottle service — burn $OMR for pure prestige:</div>
         ${(sp.bottles || []).map((x) => `<button class="act" data-bottle="${x.id}"${groundOff('Ordering bottle service')}>${esc(x.name)} (${x.omr} $OMR)</button>`).join(' ')}
         <div style="margin-top:6px" class="d">The back-room table — the wheel ($${fmt(sp.table?.minBet || 1000)}–$${fmt(sp.table?.maxBet || 100000)}, the house takes ${(sp.table?.rakeBps ?? 300) / 100}%):</div>
+        <select id="sp-bet-type" aria-label="Table bet type">${(b.table?.betTypes || [{ id: 'classic', label: 'Classic (2x)' }, { id: 'high_roller', label: 'High Roller (3x)' }, { id: 'safe_hand', label: 'Safe Hand (1.5x)' }]).map((bt) => `<option value="${esc(bt.id)}">${esc(bt.label)}</option>`).join('')}</select>
         <input id="sp-bet" placeholder="bet $" size="8"> <button class="act" id="sp-table"${groundOff('Playing the back-room table')}>spin the wheel</button></div>`}`
       : here && here.mine ? (here.shut ? '<div class="d" style="color:var(--bad);margin-top:8px">Your room is shuttered — the Prohibition boys shut it down. Come back later.</div>' : '<div class="d" style="color:var(--dim);margin-top:8px">You own this room — order a bottle to flex, but you don\'t buy your own rounds or play your own table.</div>') : ''}
       ${here && here.mine && !here.shut ? `<div class="card">${(sp.bottles || []).map((x) => `<button class="act" data-bottle="${x.id}"${groundOff('Ordering bottle service')}>${esc(x.name)} (${x.omr} $OMR)</button>`).join(' ')}</div>` : ''}
 
       <h2 style="margin-top:12px">The Nightlife <span class="d" style="font-size:11px">(ranked by prestige — where the city goes to be seen)</span></h2>
       <div class="grid">${(b.clubs || []).map((c) => `
-        <div class="card">${aart('club', c.tier)}<span class="t">${esc(c.name || distName(c.district))}</span>${c.mine ? '<span class="chip good">yours</span>' : ''}${c.decorName ? `<span class="chip">${c.decorName}</span>` : ''}${c.salePrice && !c.mine ? `<span class="chip gold">for sale $${fmt(c.salePrice)}</span>` : ''}
+        <div class="card">${aart('club', c.tier)}<span class="t">${esc(c.name || distName(c.district))}</span>${c.mine ? '<span class="chip good">yours</span>' : ''}${c.cellarBoostActive ? '<span class="chip good">cellar +15%</span>' : ''}${c.decorName ? `<span class="chip">${c.decorName}</span>` : ''}${c.salePrice && !c.mine ? `<span class="chip gold">for sale $${fmt(c.salePrice)}</span>` : ''}
           <div class="d">${esc(distName(c.district))} · ${esc(c.tierName)} · ${esc(c.owner)} · prestige ${c.prestige} · ${c.regulars} regular${c.regulars === 1 ? '' : 's'}</div>
           ${c.guestList?.length ? `<div class="d">seen here: ${c.guestList.map((g) => `${g.you ? '<b>' + esc(g.name) + '</b>' : esc(g.name)}${g.regular ? '★' : ''}`).join(', ')}</div>` : '<div class="d" style="color:var(--dim)">quiet tonight</div>'}
           ${!c.mine && c.district !== me.loc ? `<button class="act" data-travel="${c.district}">go there</button>` : ''}
@@ -16217,7 +16239,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.querySelectorAll('[data-round]').forEach((x) => x.onclick = () => act('POST', `/v1/speakeasy/${me.loc}/round`, { round: x.dataset.round }).then(() => renderSpeakeasy()));
     t.querySelectorAll('[data-bottle]').forEach((x) => x.onclick = () => act('POST', `/v1/speakeasy/${me.loc}/bottle`, { bottle: x.dataset.bottle }).then(() => renderSpeakeasy()));
     t.querySelectorAll('[data-travel]').forEach((x) => x.onclick = () => act('POST', `/v1/travel/${x.dataset.travel}`, {}).then(() => renderSpeakeasy()));
-    const tb = $('#sp-table'); if (tb) tb.onclick = () => act('POST', `/v1/speakeasy/${me.loc}/table`, { bet: Number($('#sp-bet').value) }).then(() => renderSpeakeasy());
+    const tb = $('#sp-table'); if (tb) tb.onclick = () => act('POST', `/v1/speakeasy/${me.loc}/table`, { bet: Number($('#sp-bet').value), betType: ($('#sp-bet-type') || {}).value || 'classic' }).then(() => renderSpeakeasy());
     t.querySelectorAll('[data-decor]').forEach((x) => x.onclick = () => act('POST', '/v1/speakeasy/decor', { style: x.dataset.decor || null }).then(() => renderSpeakeasy()));
     const li = $('#sp-list'); if (li) li.onclick = () => act('POST', '/v1/speakeasy/list', { price: Number($('#sp-sale').value) }).then(() => renderSpeakeasy());
     const ul = $('#sp-unlist'); if (ul) ul.onclick = () => act('POST', '/v1/speakeasy/unlist', {}).then(() => renderSpeakeasy());
@@ -16246,6 +16268,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const stable = b.stable || [], max = b.stableMax || 3;
     const ready = stable.filter((f) => !f.injuredSeconds); // your fighters available to make a match
     const npc = b.npcTiers || [];
+    const bxStyleLabels = { balanced: 'Balanced', brawler: 'Brawler (+power)', counter: 'Counter (vs brawler)', outboxer: 'Outboxer (+speed)' };
+    const bxStyleOpts = (b.styles || ['balanced', 'brawler', 'counter', 'outboxer']).map((st) => `<option value="${esc(st)}">${esc(bxStyleLabels[st] || st)}</option>`).join('');
     t.innerHTML = `
       ${!stable.length ? coachCard('Sign a contender', 'Recruit a fighter for $' + fmt(b.recruitCost || 50000) + ' at level ' + (b.minLevel || 8) + '+. Train them and enter bouts against other managers or NPC cards. You can manage up to ' + max + ' fighters. They are lost when your street dies.') : ''}
       <h2>The Fight Circuit</h2>
@@ -16265,7 +16289,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div style="margin-top:6px" class="d">Train ($${fmt(b.trainCost)} + energy, cap ${b.statCap}): ${(b.stats || []).map((s) => `<button class="act" data-train="${s}" data-fid="${y.id}">${s}</button>`).join(' ')}</div>
           <div style="margin-top:4px" class="d">${y.boutLimit ? `Taking bouts up to $${fmt(y.boutLimit)} — <button class="act" data-unlist="${y.id}">stop</button>` : 'Take bouts:'}
             <input id="bx-stake-${y.id}" placeholder="stake $" size="7"> <button class="act" data-list="${y.id}">list</button></div>
-          ${!y.injuredSeconds && !y.exhibitionCdSeconds ? `<div style="margin-top:4px" class="d">Exhibition: ${npc.map((n) => `<button class="act" data-exhib="${y.id}" data-tier="${n.id}" title="fee $${fmt(n.fee)} → win $${fmt(n.purse)}">${esc(n.name)}</button>`).join(' ')}</div>` : ''}</div>`).join('')
+          ${!y.injuredSeconds && !y.exhibitionCdSeconds ? `<div style="margin-top:4px" class="d">Exhibition: <select id="bx-exstyle-${y.id}" aria-label="Exhibition fighting style">${bxStyleOpts}</select> ${npc.map((n) => `<button class="act" data-exhib="${y.id}" data-tier="${n.id}" title="fee $${fmt(n.fee)} → win $${fmt(n.purse)}">${esc(n.name)}</button>`).join(' ')}</div>` : ''}</div>`).join('')
         || '<span class="d" style="color:var(--dim)">no fighters yet</span>'}</div>
       ${stable.length < max ? `<div class="card" style="margin-top:6px"><span class="t">Sign a contender</span>
         <div class="d">$${fmt(b.recruitCost)}, level ${b.minLevel}+.</div>
@@ -16277,6 +16301,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="d">${esc(f.manager)} · ${esc(f.record)} · form ${f.form}${f.injured ? ' · <span style="color:var(--bad)">laid up</span>' : ''}${f.boutLimit ? ' · takes $' + fmt(f.boutLimit) : ''}</div>
           ${f.taking && ready.length ? `<div style="margin-top:4px" class="d">
             <select id="bx-my-${f.fighterId}">${ready.map((m) => `<option value="${m.id}">${esc(m.name)} (${m.form})</option>`).join('')}</select>
+            <select id="bx-fstyle-${f.fighterId}" aria-label="Fighting style">${bxStyleOpts}</select>
             <input id="bx-purse-${f.fighterId}" placeholder="purse $" size="7"> <button class="act" data-fight="${f.managerId}" data-oppf="${f.fighterId}" style="border-color:var(--bad)">make the match${f.belt ? ' (TITLE)' : ''}</button>
             <button class="act" data-announce="${f.managerId}" data-oppf="${f.fighterId}" title="book a scheduled card the crowd bets on — no cash wager, just the belt/legend/record">headline it 🥊</button></div>` : ''}</div>`).join('')
         || '<span class="d" style="color:var(--dim)">no other fighters on the circuit yet</span>'}</div>
@@ -16302,10 +16327,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.querySelectorAll('[data-train]').forEach((x) => x.onclick = () => act('POST', '/v1/boxing/train', { fighter: x.dataset.fid, stat: x.dataset.train }).then(() => renderBoxing()));
     t.querySelectorAll('[data-list]').forEach((x) => x.onclick = () => act('POST', '/v1/boxing/list', { fighter: x.dataset.list, stake: Number(($(`#bx-stake-${x.dataset.list}`) || {}).value || 0) }).then(() => renderBoxing()));
     t.querySelectorAll('[data-unlist]').forEach((x) => x.onclick = () => act('POST', '/v1/boxing/list', { fighter: x.dataset.unlist, stake: 0 }).then(() => renderBoxing()));
-    t.querySelectorAll('[data-exhib]').forEach((x) => x.onclick = () => act('POST', '/v1/boxing/exhibition', { fighter: x.dataset.exhib, tier: x.dataset.tier }).then(() => renderBoxing()));
+    t.querySelectorAll('[data-exhib]').forEach((x) => x.onclick = () => act('POST', '/v1/boxing/exhibition', { fighter: x.dataset.exhib, tier: x.dataset.tier, style: ($(`#bx-exstyle-${x.dataset.exhib}`) || {}).value || 'balanced' }).then(() => renderBoxing()));
     t.querySelectorAll('[data-fight]').forEach((x) => x.onclick = () => {
       const oppF = x.dataset.oppf, myF = ($(`#bx-my-${oppF}`) || {}).value, stake = Number(($(`#bx-purse-${oppF}`) || {}).value || 0);
-      act('POST', `/v1/boxing/fight/${x.dataset.fight}`, { myFighter: myF, theirFighter: oppF, stake }).then(() => renderBoxing());
+      const style = ($(`#bx-fstyle-${oppF}`) || {}).value || 'balanced';
+      act('POST', `/v1/boxing/fight/${x.dataset.fight}`, { myFighter: myF, theirFighter: oppF, stake, style }).then(() => renderBoxing());
     });
     t.querySelectorAll('[data-announce]').forEach((x) => x.onclick = () => {
       const oppF = x.dataset.oppf, myF = ($(`#bx-my-${oppF}`) || {}).value;
@@ -16338,6 +16364,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const ready = stable.filter((r) => !r.injuredSeconds); // your racers available for a match
     const kinds = b.kinds || {}, meets = b.meets || {};
     const kindName = (k) => (kinds[k] || {}).name || k;
+    const stTacticLabels = { balanced: 'Balanced', front_run: 'Front-Run (dirt)', stalk: 'Stalk (turf)', closer: 'Closer (mud/clutch)' };
+    const stTacticOpts = (b.tactics || ['balanced', 'front_run', 'stalk', 'closer']).map((tc) => `<option value="${esc(tc)}">${esc(stTacticLabels[tc] || tc)}</option>`).join('');
     t.innerHTML = `
       ${!stable.length ? coachCard('Buy a racer', 'Buy a greyhound for $' + fmt((kinds.dog || {}).cost || 30000) + ' or a racehorse for $' + fmt((kinds.horse || {}).cost || 120000) + ' at level ' + (b.minLevel || 6) + '+. Train speed, stamina, and heart, then race the circuit for a purse or wager against another owner. You can keep up to ' + max + ' racers. They are lost when your street dies; lifetime wins stay on your account.') : ''}
       <h2>The Stable <span class="d" style="font-size:11px">(${stable.length}/${max})</span> ${b.legend ? `<span class="chip good" style="font-size:11px">${esc(b.legend.title)} — ${b.legend.wins} career win${b.legend.wins === 1 ? '' : 's'}</span>` : ''}</h2>
@@ -16350,7 +16378,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             <input id="st-stake-${y.id}" placeholder="wager $" size="7"> <button class="act" data-list="${y.id}">list</button></div>
           <div style="margin-top:4px" class="d">${y.studFee ? `At stud for $${fmt(y.studFee)} — <button class="act" data-studclear="${y.id}">pull stud</button>` : 'Stand at stud:'}
             <input id="st-studfee-${y.id}" placeholder="stud fee $" size="8"> <button class="act" data-studset="${y.id}">list stud</button></div>
-          ${!y.injuredSeconds && !y.cooldownSeconds ? `<div style="margin-top:4px" class="d">Run the circuit: ${(meets[y.kind] || []).map((m) => `<button class="act" data-circuit="${y.id}" data-meet="${m.id}" title="entry $${fmt(m.fee)} → win $${fmt(m.purse)}">${esc(m.name)}</button>`).join(' ')}</div>` : ''}</div>`).join('')
+          ${!y.injuredSeconds && !y.cooldownSeconds ? `<div style="margin-top:4px" class="d">Run the circuit: <select id="st-ctactic-${y.id}" aria-label="Circuit pacing tactic">${stTacticOpts}</select> ${(meets[y.kind] || []).map((m) => `<button class="act" data-circuit="${y.id}" data-meet="${m.id}" title="entry $${fmt(m.fee)} → win $${fmt(m.purse)}${m.trackLabel ? ` · ${m.trackLabel}` : ''}">${esc(m.name)}${m.trackLabel ? ` · ${esc(m.trackLabel)}` : ''}</button>`).join(' ')}</div>` : ''}</div>`).join('')
         || '<span class="d" style="color:var(--dim)">no racers yet</span>'}</div>
       ${stable.length < max ? `<div class="card" style="margin-top:6px"><span class="t">Buy a racer</span>
         <div class="d">level ${b.minLevel}+.</div>
@@ -16364,17 +16392,18 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <h2 style="margin-top:12px">The Stakes <span class="d" style="font-size:11px">(the marquee — enter your racer, the town's best animal takes the purse)</span></h2>
       ${(() => { const sk = b.stakes || {};
         if (!sk.open) return `<div class="d" style="color:var(--dim);font-size:12.5px">No stakes running. Enter a racer ($${fmt(sk.buyin)} buy-in) to open one — the top ${(sk.payouts || []).length} split the purse (min ${sk.minEntrants} runners or it refunds).</div>
-          ${ready.length ? `<div style="margin-top:4px"><select id="st-enter">${ready.map((m) => `<option value="${m.id}">${esc(m.name)} (form ${m.form})</option>`).join('')}</select> <button class="act" id="st-stake" style="border-color:var(--gold)">enter the stakes ($${fmt(sk.buyin)})</button></div>` : '<div class="d" style="color:var(--dim)">no fit racer to enter</div>'}`;
+          ${ready.length ? `<div style="margin-top:4px"><select id="st-enter">${ready.map((m) => `<option value="${m.id}">${esc(m.name)} (form ${m.form})</option>`).join('')}</select> <select id="st-stakes-tactic" aria-label="Stakes pacing tactic">${stTacticOpts}</select> <button class="act" id="st-stake" style="border-color:var(--gold)">enter the stakes ($${fmt(sk.buyin)})</button></div>` : '<div class="d" style="color:var(--dim)">no fit racer to enter</div>'}`;
         return `<div class="card"><span class="t">purse $${fmt(sk.pool)}</span> <span class="chip">${sk.entrants} in</span> <span class="chip">closes ${mins(sk.closesSeconds)}</span>${sk.mine ? ' <span class="chip good">you\'re in</span>' : ''}
           <div class="d">field: ${(sk.field || []).map((f) => `${f.kind === 'horse' ? '🐎' : '🐕'} ${esc(f.racer)} (${f.form})`).join(' · ') || '—'}</div>
-          ${!sk.mine && ready.length ? `<div style="margin-top:4px"><select id="st-enter">${ready.map((m) => `<option value="${m.id}">${esc(m.name)} (form ${m.form})</option>`).join('')}</select> <button class="act" id="st-stake" style="border-color:var(--gold)">enter ($${fmt(sk.buyin)})</button></div>` : ''}</div>`; })()}
+          ${!sk.mine && ready.length ? `<div style="margin-top:4px"><select id="st-enter">${ready.map((m) => `<option value="${m.id}">${esc(m.name)} (form ${m.form})</option>`).join('')}</select> <select id="st-stakes-tactic" aria-label="Stakes pacing tactic">${stTacticOpts}</select> <button class="act" id="st-stake" style="border-color:var(--gold)">enter ($${fmt(sk.buyin)})</button></div>` : ''}</div>`; })()}
 
-      <h2 style="margin-top:12px">The Field <span class="d" style="font-size:11px">(other owners' racers — match your own kind for a cash wager)</span></h2>
+      <h2 style="margin-top:12px">The Field <span class="d" style="font-size:11px">(other owners' racers — match your own kind for a cash wager)</span>${b.matchTrackLabel ? ` <span class="chip">${esc(b.matchTrackLabel)}</span>` : ''}</h2>
       <div class="grid">${(b.field || []).filter((r) => !r.mine).map((r) => `
         <div class="card"><span class="t">${r.kind === 'horse' ? '🐎' : '🐕'} ${esc(r.name)}</span><span class="chip">${r.rank}</span>
           <div class="d">${esc(r.owner)} · ${esc(r.record)} · form ${r.form}${r.injured ? ' · <span style="color:var(--bad)">laid up</span>' : ''}${r.raceLimit ? ' · takes $' + fmt(r.raceLimit) : ''}</div>
           ${r.taking && ready.some((m) => m.kind === r.kind) ? `<div style="margin-top:4px" class="d">
             <select id="st-my-${r.racerId}">${ready.filter((m) => m.kind === r.kind).map((m) => `<option value="${m.id}">${esc(m.name)} (${m.form})</option>`).join('')}</select>
+            <select id="st-mtactic-${r.racerId}" aria-label="Match pacing tactic">${stTacticOpts}</select>
             <input id="st-wager-${r.racerId}" placeholder="wager $" size="7"> <button class="act" data-match="${r.ownerId}" data-oppr="${r.racerId}" style="border-color:var(--bad)">race them</button></div>` : ''}</div>`).join('')
         || '<span class="d" style="color:var(--dim)">no other racers on the card yet</span>'}</div>
       <h2 style="margin-top:12px">P2P Stud Market <span class="d" style="font-size:11px">(breed a foal with another owner's prized sire — both parents stay active!)</span></h2>
@@ -16390,14 +16419,15 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
     const sb = $('#st-buy'); if (sb) sb.onclick = () => act('POST', '/v1/stable/buy', { kind: $('#st-kind').value, name: $('#st-name').value.trim() }).then(() => renderStable());
     const sbr = $('#st-breed'); if (sbr) sbr.onclick = () => act('POST', '/v1/stable/breed', { sire: $('#st-sire').value, dam: $('#st-dam').value, name: $('#st-foal').value.trim() }).then(() => renderStable());
-    const ss = $('#st-stake'); if (ss) ss.onclick = () => act('POST', `/v1/stable/stakes/${$('#st-enter').value}`, null).then(() => renderStable());
+    const ss = $('#st-stake'); if (ss) ss.onclick = () => act('POST', `/v1/stable/stakes/${$('#st-enter').value}`, { tactic: ($('#st-stakes-tactic') || {}).value || 'balanced' }).then(() => renderStable());
     t.querySelectorAll('[data-train]').forEach((x) => x.onclick = () => act('POST', `/v1/stable/train/${x.dataset.rid}`, { stat: x.dataset.train }).then(() => renderStable()));
     t.querySelectorAll('[data-list]').forEach((x) => x.onclick = () => act('POST', `/v1/stable/list/${x.dataset.list}`, { limit: Number(($(`#st-stake-${x.dataset.list}`) || {}).value || 0) }).then(() => renderStable()));
     t.querySelectorAll('[data-unlist]').forEach((x) => x.onclick = () => act('POST', `/v1/stable/list/${x.dataset.unlist}`, { limit: 0 }).then(() => renderStable()));
-    t.querySelectorAll('[data-circuit]').forEach((x) => x.onclick = () => act('POST', `/v1/stable/circuit/${x.dataset.circuit}`, { meet: x.dataset.meet }).then(() => renderStable()));
+    t.querySelectorAll('[data-circuit]').forEach((x) => x.onclick = () => act('POST', `/v1/stable/circuit/${x.dataset.circuit}`, { meet: x.dataset.meet, tactic: ($(`#st-ctactic-${x.dataset.circuit}`) || {}).value || 'balanced' }).then(() => renderStable()));
     t.querySelectorAll('[data-match]').forEach((x) => x.onclick = () => {
       const oppR = x.dataset.oppr, myR = ($(`#st-my-${oppR}`) || {}).value, stake = Number(($(`#st-wager-${oppR}`) || {}).value || 0);
-      act('POST', `/v1/stable/match/${x.dataset.match}`, { myRacer: myR, theirRacer: oppR, stake }).then(() => renderStable());
+      const tactic = ($(`#st-mtactic-${oppR}`) || {}).value || 'balanced';
+      act('POST', `/v1/stable/match/${x.dataset.match}`, { myRacer: myR, theirRacer: oppR, stake, tactic }).then(() => renderStable());
     });
     t.querySelectorAll('[data-studset]').forEach((x) => x.onclick = () =>
       act('POST', `/v1/stable/stud/${x.dataset.studset}`, { fee: Number(($(`#st-studfee-${x.dataset.studset}`) || {}).value || 0) }).then(() => renderStable()));
@@ -17572,6 +17602,24 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const hv = (await api('GET', '/v1/dynasty/heirlooms')).body || {};
     if (!current()) return;
     const tr = e.trophies || {};
+    const ab = e.activeBonuses || {};
+    const activeEstatePerks = [];
+    if (ab.energyCapBonus > 0) activeEstatePerks.push(`+${ab.energyCapBonus} energy cap`);
+    if (ab.xpGainMult > 1) activeEstatePerks.push(`+${Math.round((ab.xpGainMult - 1) * 100)}% XP & mastery`);
+    if (ab.kitchenAndSpeakeasyMult > 1) activeEstatePerks.push(`+${Math.round((ab.kitchenAndSpeakeasyMult - 1) * 100)}% kitchen/club`);
+    if (ab.heatDecayMult > 1) activeEstatePerks.push(`+${Math.round((ab.heatDecayMult - 1) * 100)}% heat decay`);
+    if (ab.scrutinyCutMult > 0 && ab.scrutinyCutMult < 1) activeEstatePerks.push(`−${Math.round((1 - ab.scrutinyCutMult) * 100)}% Bureau scrutiny`);
+    if (ab.racePowerMult > 1) activeEstatePerks.push(`+${Math.round((ab.racePowerMult - 1) * 100)}% race power`);
+    if (ab.hospRecoveryMult > 1) activeEstatePerks.push(`+${Math.round((ab.hospRecoveryMult - 1) * 100)}% hosp recovery`);
+    if (ab.boxingTrainMult > 1) activeEstatePerks.push(`+${Math.round((ab.boxingTrainMult - 1) * 100)}% boxing camp`);
+    if (ab.stableFormMult > 1) activeEstatePerks.push(`+${Math.round((ab.stableFormMult - 1) * 100)}% stable form`);
+    if (ab.marketPrestigeMult > 1) activeEstatePerks.push(`+${Math.round((ab.marketPrestigeMult - 1) * 100)}% market prestige`);
+    if (ab.ambushEvasionBonus > 0) activeEstatePerks.push(`+${Math.round(ab.ambushEvasionBonus * 100)}% convoy/port evasion`);
+    if (ab.hotLootLuckMult > 1) activeEstatePerks.push(`+${Math.round((ab.hotLootLuckMult - 1) * 100)}% Hot Loot luck`);
+    if (ab.defenseCombatMult > 1) activeEstatePerks.push(`+${Math.round((ab.defenseCombatMult - 1) * 100)}% defense`);
+    if (ab.speakeasyGuestBonus > 0) activeEstatePerks.push(`+${Math.round(ab.speakeasyGuestBonus * 100)}% speakeasy guest bonus`);
+    if (ab.galaRespectMult > 1) activeEstatePerks.push(`+${Math.round((ab.galaRespectMult - 1) * 100)}% gala respect`);
+    if (ab.galaBuffActive) activeEstatePerks.push('🥂 Gala buff active (+5% crime/trade prestige)');
     t.innerHTML = `
       ${e.tier === 0 ? coachCard('Build your estate', 'Spend $OMR to buy and furnish an estate. Display your rare cars, financial record, and kills there. The estate belongs to your account, so your heir inherits it.') : ''}
       <h2 data-retro-estate-target="property">${e.name ? esc(e.name) : esc(e.tierName || 'No Compound Yet')}
@@ -17579,6 +17627,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         ${auc.collector ? `<span class="chip">${auc.collector.rank} · ${fmt(auc.collector.sunk)} $OMR sunk into prestige</span>` : ''}</h2>
       <div class="card">${e.tier > 0 ? aart('estate', e.tier) : ''}<span class="t">The Deed</span>
         <div class="d">${e.tierName ? `You hold ${esc(art(e.tierName, 'a'))}.` : 'You don\'t own a thing worth showing.'} · ${fmt(Math.floor(e.omr || 0))} $OMR on hand</div>
+        ${activeEstatePerks.length ? `<div class="d" style="margin-top:4px;color:var(--good)"><b>Active Compound Perks:</b> ${activeEstatePerks.map((p) => `<span class="chip good">${esc(p)}</span>`).join(' ')}</div>` : ''}
         ${e.nextTier ? `<button class="act" id="est-up">move up → ${esc(e.nextTier.name)} (${fmt(e.nextTier.omr)} $OMR)</button> <span class="d">${esc(e.nextTier.blurb)}</span>` : '<span class="chip good">THE COMPOUND — top of the world</span>'}
         ${e.tier > 0 ? `<div style="margin-top:6px"><input id="est-name" placeholder="name the place" size="18"> <button class="act" id="est-name-go">name it (${fmt(rules?.estate?.nameOmr ?? 18)} $OMR)</button></div>` : ''}</div>
 
@@ -17586,20 +17635,22 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <h2 data-retro-estate-target="household" style="margin-top:12px">The Household <span class="d" style="font-size:11px">(staff draw $OMR wages — stiff them a week and they walk)</span></h2>
       <div class="card">
         ${hh.walked ? '<span class="chip bad">THE STAFF WALKED — back wages went unpaid. Rehire from scratch.</span>' : ''}
-        ${hh.staff.length ? `<div class="d">on the payroll: ${hh.staff.map((s) => `${esc(s.name)} (${s.wageOmrDay}/day)`).join(' · ')}</div>
+        ${hh.delinquent && !hh.walked ? '<span class="chip bad">WAGES OVERDUE — staff mechanical perks are paused until wages are paid</span>' : ''}
+        ${hh.staff.length ? `<div class="d">on the payroll: ${hh.staff.map((s) => `${esc(s.name)} (${s.wageOmrDay}/day${s.effect ? ` · ${esc(s.effect)}` : ''})`).join(' · ')}</div>
           <div class="d">wages: ${hh.wagePerDay} $OMR/day · owed <b>${hh.owed}</b> $OMR${hh.walkInSeconds != null ? ` · they walk in ${Math.ceil(hh.walkInSeconds / 3600)}h if unpaid` : ''}</div>
           ${hh.owed > 0 ? `<button class="act" data-do="POST /v1/estate/wages">pay the household (${hh.owed} $OMR)</button>` : '<span class="chip good">the book is square</span>'}`
           : '<div class="d" style="color:var(--dim)">nobody on the payroll — a great house needs help.</div>'}
         <div class="grid" style="margin-top:6px">${hh.catalog.filter((s) => !s.hired).map((s) => `
           <div class="card"><span class="t">${esc(s.name)} — ${s.hireOmr} $OMR</span>
             <div class="d">${esc(s.blurb)} · ${s.wageOmrDay} $OMR/day${s.locked ? ` · needs tier ${s.minTier}` : ''}</div>
+            ${s.effect ? `<div class="d" style="color:var(--gold)">Perk: ${esc(s.effect)}</div>` : ''}
             ${!s.locked ? `<button class="act" data-esthire="${s.id}">hire</button>` : ''}</div>`).join('')}</div>
       </div>
-      <h2 style="margin-top:12px">The Gala <span class="d" style="font-size:11px">(open the doors — the whole city can come be seen)</span></h2>
+      <h2 style="margin-top:12px">The Gala <span class="d" style="font-size:11px">(open the doors — guests earn +respect, +energy, +nerve &amp; a 2h +5% prestige buff)</span></h2>
       <div class="card">
         ${ga.live ? `<span class="chip good">THE PARTY IS ON</span> <span class="d">guests: ${ga.guests.length ? ga.guests.map(esc).join(', ') : 'the doors just opened'}</span>`
           : `${ga.canThrow ? `<button class="act" data-do="POST /v1/estate/gala">throw a gala (${ga.cost} $OMR)</button>` : `<span class="d" style="color:var(--dim)">a gala takes a tier-${ga.minTier}+ house, a Butler on staff, and a square wage book.</span>`}`}
-        <div class="d">hosted: ${ga.hosted} · best turnout: ${ga.best}</div>
+        <div class="d">hosted: ${ga.hosted} · best turnout: ${ga.best} · guest reward: +respect / +energy / +nerve + 2h buff (+5% crime &amp; trade prestige)</div>
         ${(ga.parties || []).filter((p) => !p.mine).length ? `<div style="margin-top:6px"><span class="t" style="font-size:12.5px">Parties on tonight</span>
           ${ga.parties.filter((p) => !p.mine).map((p) => `<div class="d">${esc(p.estate)} — ${esc(p.host)}'s place · ${Math.ceil(p.untilSeconds / 3600)}h left
             <button class="act" data-galago="${p.hostId}">make an entrance</button></div>`).join('')}</div>` : ''}
@@ -17613,11 +17664,12 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">bodies: ${tr.kills || 0} · ${esc(tr.hitmanTitle || 'Associate')}${tr.crest ? ` · ${esc(tr.crest)}` : ''}</div>
       </div>
 
-      <h2 data-retro-estate-target="wings" style="margin-top:12px">The Wings <span class="d" style="font-size:11px">(one-time $OMR, tier-gated)</span></h2>
+      <h2 data-retro-estate-target="wings" style="margin-top:12px">The Wings <span class="d" style="font-size:11px">(one-time $OMR, tier-gated — permanent account perks)</span></h2>
       <div class="grid">${(e.features || []).map((f) => `
         <div class="card"><span class="t">${esc(f.name)}</span>
           ${f.owned ? '<span class="chip good">built</span>' : f.locked ? `<span class="chip cold">needs tier ${f.minTier}</span>` : ''}
           <div class="d">${esc(f.blurb)}</div>
+          ${f.effect ? `<div class="d" style="color:var(--gold)">Perk: ${esc(f.effect)}</div>` : ''}
           ${f.owned ? '' : f.locked ? '' : `<button class="act" data-estfeat="${f.id}">build (${fmt(f.omr)} $OMR)</button>`}</div>`).join('')}</div>
 
       <h2 style="margin-top:12px">🏦 Compound Heirloom Vault <span class="d" style="font-size:11px">(pass 1 non-NFT gun &amp; 1 unencumbered car across character death)</span></h2>
@@ -18554,6 +18606,23 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       heist_abandoned: () => `the ${d.job} is off — ${d.reason === 'leader_dead' ? 'the man running it is dead' : 'it fell apart'}`,
       break_abandoned: () => `the break is off — ${d.reason === 'leader_dead' ? 'the man running it is dead' : 'it fell apart'}`,
       raid_abandoned: () => `the raid is off — ${d.reason === 'leader_dead' ? 'the man running it is dead' : 'it fell apart'}`,
+      arena_cup_won: () => `🏆 Season ${d.season} Arena Cup champion: ${d.cupName}${d.metricLabel ? ` (${d.metricLabel})` : ''}`,
+      alliance_offered: () => `🤝 ${d.by || 'a rival family'} offered your family a sworn alliance (+20% mutual citadel defense)`,
+      alliance_signed: () => (d.a && d.b
+        ? `🛡 ${d.a} and ${d.b} sealed a sworn alliance`
+        : `🛡 your family sealed a sworn alliance with ${d.ally || d.with || 'an ally'} (+20% mutual citadel defense)`),
+      alliance_broken: () => (d.gang && d.on
+        ? `🗡 ${d.gang} broke their sworn alliance with ${d.on}`
+        : `🗡 ${d.by || 'an ally'} broke the sworn alliance with your family`),
+      sov_fortified: () => `🛡 ${d.gang || 'a family'} fortified their tier-${d.tier || 1} stronghold in ${$d(d.district)}`,
+      sov_sieged: () => (d.win
+        ? `🏰 ${d.attacker || 'a rival'} ${d.razed ? 'RAZED' : `breached (now tier ${d.newTier})`} your stronghold in ${$d(d.district)}`
+        : `🏰 ${d.attacker || 'a rival'} besieged your stronghold in ${$d(d.district)} — your walls held`),
+      ally_sov_sieged: () => `🛡 your ally ${d.ally || 'a family'}'s stronghold in ${$d(d.district)} was besieged by ${d.attacker || 'a rival'}${d.win ? (d.razed ? ' — RAZED' : ' — breached') : ' — held'}`,
+      family_war_won: () => (d.respect != null
+        ? `⚔ your family defeated ${d.family || 'the rival outfit'} (${d.winner || 'the boss'} sealed it) — +${d.respect} respect`
+        : `⚔ ${d.who || 'a family'} defeated ${d.family || 'an outfit'}`),
+      world_raid_hot_loot: () => `🔥 Hot Loot from ${art(d.npc)}'s vault: ${d.item}${d.tier ? ` (${d.tier})` : ''}`,
       chat: () => `${d.who}: ${d.text}`,
     };
     if (T[t]) { try { return T[t](); } catch { /* fall through */ } }

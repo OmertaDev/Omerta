@@ -3,8 +3,60 @@ import { HOT_LOOT_BY_ID, HOT_LOOT_BY_TIER, HOT_LOOT_CATALOG } from './hotloot-ca
 export { HOT_LOOT_BY_ID, HOT_LOOT_BY_TIER, HOT_LOOT_CATALOG };
 // The HAND-WRITTEN half of the rules: every constant, catalog, ladder, helper and founder-signed
 import {
-  ASSETS, CARS, CITY_EVENTS, CRIMES, DAILY_POOL, DISTRICTS, DRUGS, FAMILY_TASKS, GOODS, GUNS, KITCHENS, MARKET, RACKETS, RANKS, RECRUIT_MILESTONES, SECRET_COMBOS, TRADE_RANKS, TRIMS, VESTS,
+  ASSETS, CARS, CITY_EVENTS, CRIMES, DAILY_POOL as BASE_DAILY_POOL, DISTRICTS, DRUGS, FAMILY_TASKS as BASE_FAMILY_TASKS, GOODS, GUNS, KITCHENS, MARKET, RACKETS, RANKS, RECRUIT_MILESTONES, SECRET_COMBOS, TRADE_RANKS, TRIMS, VESTS,
 } from './rules.generated.ts';
+
+export interface DailyContractDef {
+  id: string;
+  name: string;
+  k: string;
+  n: number;
+  tier: 'easy' | 'medium' | 'stretch';
+  minLvl: number;
+  needs: 'gang' | 'lab' | null;
+  pool?: boolean;
+}
+
+export interface FamilyTaskDef {
+  id: string;
+  key: string;
+  name: string;
+  goal: number;
+}
+
+export const EXTENDED_DAILY_POOL: readonly DailyContractDef[] = [
+  { id: 'boxing1',    name: 'Win a boxing bout at The Fights',              k: 'boxing',    n: 1, tier: 'medium',  minLvl: 20, needs: null },
+  { id: 'race2',      name: 'Finish 2 street races',                        k: 'race',      n: 2, tier: 'medium',  minLvl: 20, needs: null },
+  { id: 'stable1',    name: 'Run a stable racer on the card',               k: 'stable',    n: 1, tier: 'stretch', minLvl: 25, needs: null },
+  { id: 'speakeasy1', name: 'Buy a round or play the table at a Speakeasy', k: 'speakeasy', n: 1, tier: 'stretch', minLvl: 26, needs: null },
+  { id: 'duel1',      name: 'Fight a ranked duel on the Circuit',           k: 'duel',      n: 1, tier: 'stretch', minLvl: 22, needs: null },
+  { id: 'convoy1',    name: 'Deliver a freight convoy',                     k: 'convoy',    n: 1, tier: 'stretch', minLvl: 24, needs: null },
+  { id: 'port1',      name: 'Complete a smuggling run at The Port',         k: 'port',      n: 1, tier: 'medium',  minLvl: 20, needs: null },
+  { id: 'loan1',      name: 'Close or repay a Shylock marker',              k: 'loan',      n: 1, tier: 'easy',    minLvl: 20, needs: null },
+  { id: 'business2',  name: 'Collect from 2 legit fronts',                  k: 'business',  n: 2, tier: 'easy',    minLvl: 20, needs: null },
+  { id: 'territory1', name: 'Run a family territory op or raid',            k: 'territory', n: 1, tier: 'medium',  minLvl: 8,  needs: 'gang' },
+  { id: 'worldraid1', name: 'Strike a cartel outfit on Command Center',     k: 'worldraid', n: 1, tier: 'stretch', minLvl: 20, needs: null },
+  { id: 'clue1',      name: 'Dig a clue trail step',                        k: 'clue',      n: 1, tier: 'easy',    minLvl: 20, needs: null },
+];
+const ALL_DAILY_POOL: readonly DailyContractDef[] = [
+  ...(BASE_DAILY_POOL as readonly DailyContractDef[]),
+  ...EXTENDED_DAILY_POOL,
+];
+
+export const EXTENDED_FAMILY_TASKS: readonly FamilyTaskDef[] = [
+  { id: 'turfops',    key: 'territory', name: 'Turf Sweep — complete 12 family territory ops or raids', goal: 12 },
+  { id: 'warpath',    key: 'war',       name: 'Warpath — score 15 family war strikes or victories', goal: 15 },
+  { id: 'cartelweek', key: 'worldraid', name: 'Cartel Crackdown — land 10 cartel raids across the city', goal: 10 },
+  { id: 'siegeweek',  key: 'siege',     name: 'Iron Siege — launch 6 stronghold sieges or fortifications', goal: 6 },
+  { id: 'freightwk',  key: 'convoy',    name: 'Freight Run — deliver 8 bulk convoys across the map', goal: 8 },
+  { id: 'harborwk',   key: 'port',      name: 'Harbor Nights — land 12 offshore smuggling runs at The Port', goal: 12 },
+  { id: 'crewheist',  key: 'heist',     name: 'Syndicate Scores — pull off 10 crew heists together', goal: 10 },
+  { id: 'frontweek',  key: 'business',  name: 'Empire Ledger — collect from 25 legit fronts', goal: 25 },
+];
+const ALL_FAMILY_TASKS: readonly FamilyTaskDef[] = [
+  ...(BASE_FAMILY_TASKS as readonly FamilyTaskDef[]),
+  ...EXTENDED_FAMILY_TASKS,
+];
 
 export function recruitRankOf(n: DomainValue) {
   let rank: DomainValue = null;
@@ -265,30 +317,30 @@ export const fleetValue=(cars: DomainValue=[])=>cars.reduce((a: DomainValue,c: D
 export const gangLevelOf=(treasury: DomainValue)=>Math.min(5,Math.floor(Number(treasury||0)/50000));
 export const roleMultOf=(role: DomainValue)=>role==='boss'||role==='underboss'?1.10:role==='capo'?1.05:1;
 export const weekOf=(day=dayOf())=>Math.floor(day/7);
-export const familyTaskOf=(wk=weekOf())=>FAMILY_TASKS[((wk%FAMILY_TASKS.length)+FAMILY_TASKS.length)%FAMILY_TASKS.length];
+export const familyTaskOf=(wk=weekOf())=>ALL_FAMILY_TASKS[((wk%ALL_FAMILY_TASKS.length)+ALL_FAMILY_TASKS.length)%ALL_FAMILY_TASKS.length];
 // ── M4 helpers (§7.10, §5.1, §7.13) ──
 export const gunsValue=(ids: DomainValue=[])=>ids.reduce((a: DomainValue,id: DomainValue)=>a+(GUNS.find((g: DomainValue)=>g.id===id)?.cash||0),0);
 export const racketsValue=(ids: DomainValue=[])=>ids.reduce((a: DomainValue,id: DomainValue)=>a+(RACKETS.find((r: DomainValue)=>r.id===id)?.cost||0),0);
-export const dailyJobsOf=(day=dayOf())=>[0,1,2].map((i: DomainValue)=>DAILY_POOL[(day+i*2)%DAILY_POOL.length]);
+export const dailyJobsOf=(day=dayOf())=>[0,1,2].map((i: number)=>BASE_DAILY_POOL[(day+i*2)%BASE_DAILY_POOL.length]);
 export function dailyJobsFor(
   day = dayOf(),
-  { lvl = 1, gangId = null, hasLab = false, accountId = '' }: DomainValue = {},
+  { lvl = 1, gangId = null, hasLab = false, accountId = '' }: { lvl?: number; gangId?: string | null; hasLab?: boolean; accountId?: string | null } = {},
 ) {
   const level = Math.max(1, Number(lvl) || 1);
-  const eligible = DAILY_POOL.filter((j: DomainValue) => {
+  const eligible = ALL_DAILY_POOL.filter((j) => {
     if (j.pool === false) return false;
     if (level < Number(j.minLvl || 1)) return false;
     if (j.needs === 'gang' && !gangId) return false;
     if (j.needs === 'lab' && !hasLab) return false;
     return true;
   });
-  const picked: DomainValue[] = [];
+  const picked: DailyContractDef[] = [];
   const usedKinds = new Set<string>();
   const usedIds = new Set<string>();
-  for (const tier of ['easy', 'medium', 'stretch']) {
-    const tierPool = eligible.filter((j: DomainValue) => j.tier === tier && !usedIds.has(j.id));
-    const distinctKind = tierPool.filter((j: DomainValue) => !usedKinds.has(j.k));
-    const candidates = distinctKind.length ? distinctKind : (tierPool.length ? tierPool : eligible.filter((j: DomainValue) => !usedIds.has(j.id)));
+  for (const tier of ['easy', 'medium', 'stretch'] as const) {
+    const tierPool = eligible.filter((j) => j.tier === tier && !usedIds.has(j.id));
+    const distinctKind = tierPool.filter((j) => !usedKinds.has(j.k));
+    const candidates = distinctKind.length ? distinctKind : (tierPool.length ? tierPool : eligible.filter((j) => !usedIds.has(j.id)));
     if (!candidates.length) continue;
     const h = hash01(`daily:${day}:${tier}:${accountId || ''}:${MARKET_SEED}`);
     const idx = Math.floor(h * candidates.length) % candidates.length;
@@ -299,37 +351,55 @@ export function dailyJobsFor(
   }
   return picked.length === 3 ? picked : dailyJobsOf(day);
 }
-export function resolveDailyBoard(boardRaw: DomainValue, day = dayOf(), ctx: DomainValue = {}) {
+export function resolveDailyBoard(boardRaw: unknown, day = dayOf(), ctx: { lvl?: number; gangId?: string | null; hasLab?: boolean; accountId?: string | null } = {}) {
   if (boardRaw) {
     try {
       const ids = Array.isArray(boardRaw) ? boardRaw : JSON.parse(String(boardRaw));
       if (Array.isArray(ids) && ids.length > 0) {
-        const jobs = ids.map((id: DomainValue) => DAILY_POOL.find((j: DomainValue) => j.id === id)).filter(Boolean);
+        const jobs = ids
+          .map((id: unknown) => ALL_DAILY_POOL.find((j) => j.id === String(id)))
+          .filter((j): j is DailyContractDef => Boolean(j));
         if (jobs.length === ids.length) return jobs;
       }
     } catch { /* fall through */ }
   }
   return dailyJobsFor(day, ctx);
 }
-export const DAILY_GUIDANCE: DomainValue = Object.freeze({
-  crime:   { how: 'Pull jobs right here on the Streets — only CLEAN (successful) ones count.', tab: 'streets' },
-  gta:     { how: 'Boost a car in The Garage.', tab: 'garage' },
-  train:   { how: 'Gym sessions — the Train drawer below. Any stat counts.', tab: 'streets' },
-  jump:    { how: 'Jump a player: Wet Work → The Streets roster → jump. A win counts.', tab: 'pvp' },
-  dice:    { how: 'Win back-room dice at the Den — fade a player taking bets (or list your own limit and let them come to you).', tab: 'den' },
-  tribute: { how: 'Pay cash tribute to your family (The Family → tribute). You need a family first.', tab: 'family' },
-  craft:   { how: 'Craft an item at the Workshop — The Garage.', tab: 'garage' },
-  trade:   { how: 'Buy a lot on the cb/ammo Exchange (The Garage → the armory / Exchange).', tab: 'garage' },
-  goods:   { how: 'Buy or sell trade goods — the Trade Goods drawer below.', tab: 'streets' },
-  melt:    { how: 'Melt a car down for parts in The Garage.', tab: 'garage' },
-  cook:    { how: 'Cook a batch at the Kitchen.', tab: 'kitchen' },
-  deal:    { how: 'Deal product on the corner at the Kitchen.', tab: 'kitchen' },
-  heist:   { how: 'Pull the Daily Score (the card right here — the solo Score is what counts).', tab: 'streets' },
-  bust:    { how: 'Spring ANYONE from lockup — Wet Work → The Streets roster: anyone with a LOCKUP chip shows a "bust them out" button. A success frees them and pays you; best odds near the end of a stretch.', tab: 'pvp' },
+export const DAILY_GUIDANCE: Readonly<Record<string, { how: string; tab: string }>> = Object.freeze({
+  crime:     { how: 'Pull jobs right here on the Streets — only CLEAN (successful) ones count.', tab: 'streets' },
+  gta:       { how: 'Boost a car in The Garage.', tab: 'garage' },
+  train:     { how: 'Gym sessions — the Train drawer below. Any stat counts.', tab: 'streets' },
+  jump:      { how: 'Jump a player: Wet Work → The Streets roster → jump. A win counts.', tab: 'pvp' },
+  dice:      { how: 'Win back-room dice at the Den — fade a player taking bets (or list your own limit and let them come to you).', tab: 'den' },
+  tribute:   { how: 'Pay cash tribute to your family (The Family → tribute). You need a family first.', tab: 'family' },
+  craft:     { how: 'Craft an item at the Workshop — The Garage.', tab: 'garage' },
+  trade:     { how: 'Buy a lot on the cb/ammo Exchange (The Garage → the armory / Exchange).', tab: 'garage' },
+  goods:     { how: 'Buy or sell trade goods — the Trade Goods drawer below.', tab: 'streets' },
+  melt:      { how: 'Melt a car down for parts in The Garage.', tab: 'garage' },
+  cook:      { how: 'Cook a batch at the Kitchen.', tab: 'kitchen' },
+  deal:      { how: 'Deal product on the corner at the Kitchen.', tab: 'kitchen' },
+  heist:     { how: 'Pull the Daily Score (the card right here — the solo Score is what counts).', tab: 'streets' },
+  bust:      { how: 'Spring ANYONE from lockup — Wet Work → The Streets roster: anyone with a LOCKUP chip shows a "bust them out" button. A success frees them and pays you; best odds near the end of a stretch.', tab: 'pvp' },
+  boxing:    { how: 'Win an exhibition or PvP bout at The Fights.', tab: 'boxing' },
+  race:      { how: 'Run circuit or PvP street races in Street Races.', tab: 'races' },
+  stable:    { how: 'Enter a greyhound or racehorse in a meet or match at The Stable.', tab: 'stable' },
+  speakeasy: { how: 'Buy a round or play the back-room table at The Speakeasy.', tab: 'speakeasy' },
+  duel:      { how: 'Fight a ranked duel on Wet Work → Dueling Circuit.', tab: 'pvp' },
+  convoy:    { how: 'Dispatch and collect a bulk freight convoy in Big Scores → Convoys.', tab: 'scores' },
+  port:      { how: 'Complete an offshore contraband run at The Port.', tab: 'port' },
+  loan:      { how: 'Post, fund, or settle a marker at The Shylock.', tab: 'loans' },
+  business:  { how: 'Collect accrued take from your legit fronts in The Empire.', tab: 'empire' },
+  territory: { how: 'Run a family territory op, raid, or collection in The Family.', tab: 'family' },
+  worldraid: { how: 'Launch a solo or co-op cartel raid in Command Center.', tab: 'world' },
+  clue:      { how: 'Follow and dig your active clue scroll on Streets.', tab: 'streets' },
 });
-export const dailyGuidanceFor = (job: DomainValue) => DAILY_GUIDANCE[job?.k] || null;
-export const dailyBlockedFor = (job: DomainValue, { gangId }: DomainValue = {}) =>
-  (job?.k === 'tribute' && !gangId) ? 'you need a family to pay tribute' : null;
+export const dailyGuidanceFor = (job: { k?: string } | null | undefined) => (job?.k && Object.prototype.hasOwnProperty.call(DAILY_GUIDANCE, job.k) ? DAILY_GUIDANCE[job.k] : null);
+export const dailyBlockedFor = (job: { k?: string; needs?: string | null } | null | undefined, { gangId }: { gangId?: string | null } = {}) => {
+  if (gangId) return null;
+  if (job?.k === 'tribute') return 'you need a family to pay tribute';
+  if (job?.needs === 'gang' || job?.k === 'territory') return 'you need a family for territory operations';
+  return null;
+};
 export const dailyLiveFor = (claimedIds: DomainValue = [], ctx: DomainValue = {}, day = dayOf(), boardJobs?: DomainValue[]) => {
   const jobs = Array.isArray(boardJobs) && boardJobs.length
     ? boardJobs
@@ -2363,21 +2433,32 @@ export const SECRETS: DomainValue = {
 }
 export const secretKindOf = (id: DomainValue) => SECRETS.KINDS[id] || null
 export const collectionCatalog: DomainValue = () => ({
-  crimes:    { name: 'Jobs Pulled',        items: CRIMES.map((c: DomainValue) => ({ id: c.id, name: c.name })) },
-  districts: { name: 'The City',           items: DISTRICTS.map((d: DomainValue) => ({ id: d.id, name: d.name || d.id })) },
-  cars:      { name: 'The Garage',         items: CARS.map((c: DomainValue) => ({ id: c.id, name: c.name })) },
-  guns:      { name: 'The Armory',         items: GUNS.map((g: DomainValue) => ({ id: g.id, name: g.name })) },
-  gear:      { name: 'The Vault',          items: MARKET.map((m: DomainValue) => ({ id: m.id, name: m.name })) },
-  drugs:     { name: 'The Kitchen',        items: DRUGS.map((d: DomainValue) => ({ id: d.id, name: d.name })) },
-  boats:     { name: 'The Marina',         items: PORT.BOATS.map((b: DomainValue) => ({ id: b.id, name: b.name })) },
-  goods:     { name: 'The Trade',          items: GOODS.map((g: DomainValue) => ({ id: g.id, name: g.name })) },
-  fixtures:  { name: 'The Underworld',     items: UNDERWORLD.NPCS.map((n: DomainValue) => ({ id: n.id, name: n.name })) },
-  relics:    { name: 'The Relics',         items: CLUES.RELICS.map((r: DomainValue) => ({ id: r.id, name: r.name })) }, // Tier-4 §C — casket trophies
-  runs:      { name: 'The Limited Runs',   items: LIMITED_RUNS.map((r: DomainValue) => ({ id: r.id, name: r.name })) }, // scarcity §2 — N of each, ever
-  bespoke:   { name: 'The Bespoke',        items: SHIPMENT.COMMISSIONS.map((c: DomainValue) => ({ id: c.id, name: c.name })) }, // scarcity §3 — commissioned from the shipment
-  secrets:   { name: 'City Secrets',       items: SECRET_COMBOS.map((s: DomainValue) => ({ id: s.id, name: s.title })) }, // E2 — planted hidden combos (status only, zero cash)
-  hotloot:   { name: 'Hot Loot Codex',     items: HOT_LOOT_CATALOG.map((i: DomainValue) => ({ id: i.id, name: i.name })) },
-  immortals: { name: 'Immortal Relics',    items: HOT_LOOT_CATALOG.filter((i: DomainValue) => i.tier === 'immortal').map((i: DomainValue) => ({ id: i.id, name: i.name })) },
+  crimes:      { name: 'Jobs Pulled',        items: CRIMES.map((c: DomainValue) => ({ id: c.id, name: c.name })) },
+  districts:   { name: 'The City',           items: DISTRICTS.map((d: DomainValue) => ({ id: d.id, name: d.name || d.id })) },
+  cars:        { name: 'The Garage',         items: CARS.map((c: DomainValue) => ({ id: c.id, name: c.name })) },
+  guns:        { name: 'The Armory',         items: GUNS.map((g: DomainValue) => ({ id: g.id, name: g.name })) },
+  gear:        { name: 'The Vault',          items: MARKET.map((m: DomainValue) => ({ id: m.id, name: m.name })) },
+  drugs:       { name: 'The Kitchen',        items: DRUGS.map((d: DomainValue) => ({ id: d.id, name: d.name })) },
+  boats:       { name: 'The Marina',         items: PORT.BOATS.map((b: DomainValue) => ({ id: b.id, name: b.name })) },
+  goods:       { name: 'The Trade',          items: GOODS.map((g: DomainValue) => ({ id: g.id, name: g.name })) },
+  fixtures:    { name: 'The Underworld',     items: UNDERWORLD.NPCS.map((n: DomainValue) => ({ id: n.id, name: n.name })) },
+  relics:      { name: 'The Relics',         items: CLUES.RELICS.map((r: DomainValue) => ({ id: r.id, name: r.name })) }, // Tier-4 §C — casket trophies
+  runs:        { name: 'The Limited Runs',   items: LIMITED_RUNS.map((r: DomainValue) => ({ id: r.id, name: r.name })) }, // scarcity §2 — N of each, ever
+  bespoke:     { name: 'The Bespoke',        items: SHIPMENT.COMMISSIONS.map((c: DomainValue) => ({ id: c.id, name: c.name })) }, // scarcity §3 — commissioned from the shipment
+  secrets:     { name: 'City Secrets',       items: SECRET_COMBOS.map((s: DomainValue) => ({ id: s.id, name: s.title })) }, // E2 — planted hidden combos (status only, zero cash)
+  hotloot:     { name: 'Hot Loot Codex',     items: HOT_LOOT_CATALOG.map((i: DomainValue) => ({ id: i.id, name: i.name })) },
+  immortals:   { name: 'Immortal Relics',    items: HOT_LOOT_CATALOG.filter((i: DomainValue) => i.tier === 'immortal').map((i: DomainValue) => ({ id: i.id, name: i.name })) },
+  boxing:      { name: 'The Fight Circuit',  items: [...BOXING.NPC_TIERS.map((t) => ({ id: t.id, name: t.name })), { id: 'belt_holder', name: 'Heavyweight Belt' }, { id: 'main_event', name: 'Main Event Victor' }] },
+  stable:      { name: 'The Stable',         items: [...(STABLE.MEETS.dog as Array<{ id: string; name: string }>).map((m) => ({ id: `dog:${m.id}`, name: `Greyhound — ${m.name}` })), ...(STABLE.MEETS.horse as Array<{ id: string; name: string }>).map((m) => ({ id: `horse:${m.id}`, name: `Racehorse — ${m.name}` })), { id: 'stakes_win', name: 'Stakes Champion' }] },
+  speakeasies: { name: 'The Nightlife',      items: (SPEAKEASY.TIERS as Array<{ tier: number; name: string }>).map((t) => ({ id: `tier_${t.tier}`, name: t.name })) },
+  businesses:  { name: 'Legit Fronts',       items: BUSINESSES.map((b) => ({ id: b.kind, name: b.name })) },
+  heists:      { name: 'The Big Scores',     items: HEIST_JOBS.map((j) => ({ id: j.id, name: j.name })) },
+  duels:       { name: 'Dueling Divisions',  items: (DUELS.DIVISIONS as Array<{ name: string }>).map((d) => ({ id: d.name.toLowerCase(), name: `${d.name} Division` })) },
+  monuments:   { name: 'City Monuments',     items: MEGAPROJECT.MONUMENTS.map((m) => ({ id: m.id, name: m.name })) },
+  cartels:     { name: 'Cartel Outfits',     items: WORLD_NPCS.map((n) => ({ id: n.id, name: n.name })) },
+  citadels:    { name: 'Sovereign Citadels', items: SOV.TIERS.map((t, idx) => ({ id: `tier_${idx + 1}`, name: t.name })) },
+  estates:     { name: 'The Great Estates',  items: (ESTATE.TIERS as Array<{ tier: number; name: string }>).map((t) => ({ id: `tier_${t.tier}`, name: t.name })) },
+  keepsakes:   { name: 'District Keepsakes', items: DISTRICTS.map((d) => ({ id: `item:district_${d.id}_keepsake`, name: `${d.name || d.id} Keepsake` })) },
 })
 
 // ═══ THE FIRSTS (omerta-scarcity-design.md §1) — the one trophy that can only ever be won once.
@@ -4124,6 +4205,17 @@ export function curatorPerkOf(category: DomainValue) {
     gear: { label: 'Vault Collector (+3% dig luck at 100%)', cash50: 10000, cash100: 30000 },
     relics: { label: 'Antiquarian (+5% casket cash at 100%)', cash50: 10000, cash100: 30000 },
     secrets: { label: 'Whispered Name (status only — zero cash)', cash50: 0, cash100: 0 },
+    boxing: { label: 'Ringside Promoter (prestige emblem at 100%)', cash50: 6000, cash100: 18000 },
+    stable: { label: 'Turf Pedigree (prestige silks at 100%)', cash50: 6000, cash100: 18000 },
+    speakeasies: { label: 'Velvet Proprietor (nightlife renown at 100%)', cash50: 7500, cash100: 20000 },
+    businesses: { label: 'Holding Company (front magnate emblem at 100%)', cash50: 8000, cash100: 24000 },
+    heists: { label: 'Mastermind Dossier (crew score legend at 100%)', cash50: 10000, cash100: 28000 },
+    duels: { label: 'Honor of the Ring (circuit legend at 100%)', cash50: 7500, cash100: 22000 },
+    monuments: { label: 'City Architect (skyline patron plaque at 100%)', cash50: 10000, cash100: 30000 },
+    cartels: { label: 'Scourge of the Cartels (command medal at 100%)', cash50: 8000, cash100: 25000 },
+    citadels: { label: 'Lord of the Walls (sovereign crest at 100%)', cash50: 10000, cash100: 30000 },
+    estates: { label: 'Grand Estate Patron (compound provenance at 100%)', cash50: 10000, cash100: 30000 },
+    keepsakes: { label: 'Six-District Chronicler (story archive at 100%)', cash50: 5000, cash100: 15000 },
   };
   const key = String(category || '');
   return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : { label: 'Syndicate Archivist', cash50: 5000, cash100: 15000 };

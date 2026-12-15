@@ -1,9 +1,18 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // ═══ FIVE PILLARS #3 — SOVEREIGNTY (the EVE layer): turf you fight to KEEP ═══
-import { GameError, bus } from './game.ts';
+import { GameError, bus, effectiveStat, notify } from './game.ts';
 import { SOV, sovRankOf, cityHourOf, DISTRICTS, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
 import { assertNoPendingTruceOffer, recordInfrastructureWarPoints } from './social/shared.ts';
-import { pactActive } from './diplomacy.ts';
+import { ALLIANCE_DEFENSE_BONUS, alliesOf, pactActive } from './diplomacy.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
+
+export const SOV_SIEGE_ENERGY = 10;
+export const SOV_SIEGE_HEAT = 8;
+export const SOV_FORTIFY_MS = 6 * 3600 * 1000;
+export const SOV_FORTIFY_RESIST_PCT = 25;
+
+const isFortified = (s: { siege_cd_until?: unknown } | null | undefined, now = Date.now()): boolean =>
+  Boolean(s?.siege_cd_until && new Date(String(s.siege_cd_until)).getTime() > now);
 
 const canCommand = (h: ActionContext) => h.owned.gangRole === 'boss' || h.owned.gangRole === 'underboss';
 const isCommandRole = (role: string | null) => role === 'boss' || role === 'underboss';
@@ -41,7 +50,8 @@ function incomeOwed(s: DomainValue, now = Date.now()) {
 export async function sovGarrisonBonus(client: Queryable, districtId: DomainValue) {
   const s = (await client.query('SELECT * FROM sov_structures WHERE district_id=$1', [districtId])).rows[0];
   if (!s || crumbling(s)) return 0;
-  return tierOf(s).garrison;
+  const base = Number(tierOf(s).garrison);
+  return isFortified(s) ? Math.round(base * (1 + SOV_FORTIFY_RESIST_PCT / 100)) : base;
 }
 
 export async function razeSov(client: PoolClientLike, districtId: DomainValue) {
@@ -83,6 +93,7 @@ export async function buildSov(ch: CharacterRecord, districtId: DomainValue, win
     [districtId, g.id, wh]);
   await h.ledger(client, { currency: 'cash', amount: -cost, reason: 'sov:build', counterparty: g.id });
   if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - cost;
+  await h.track(client, ch.account_id, 'sov_build', { district: districtId, tier: 1, windowHour: wh, cost });
   bus.emit('streets', { type: 'sov_built', gang: g.name, district: districtId });
   return { ok: true, district: districtId, tier: 1, name: SOV.TIERS[0].name, windowHour: wh, cost };
 }
@@ -118,7 +129,60 @@ export async function upgradeSov(ch: CharacterRecord, districtId: DomainValue, c
   if (oldUpkeep > 0) await h.ledger(client, { currency: 'cash', amount: -oldUpkeep, reason: 'sov:upkeep', counterparty: g.id });
   await h.ledger(client, { currency: 'cash', amount: -cost, reason: 'sov:upgrade', counterparty: g.id });
   if (h.owned.gang) h.owned.gang.treasury = nextTreasury;
+  await h.track(client, ch.account_id, 'sov_upgrade', { district: districtId, tier: tier + 1, cost });
   return { ok: true, district: districtId, tier: tier + 1, name: SOV.TIERS[tier].name, cost, settledIncome: oldIncome, settledUpkeep: oldUpkeep };
+}
+
+export async function fortifySov(ch: CharacterRecord, districtId: string, client: PoolClientLike, h: ActionContext) {
+  if (!h.owned.gangId) throw new GameError('no_gang', 'Sovereignty is family business.');
+  if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss fortifies the walls.');
+  if (jailed(ch)) throw new GameError('jailed', 'Not from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', "You can't fortify walls from a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "You can't fortify walls from witness protection.");
+  if (!DISTRICTS.find((d: { id: string }) => d.id === districtId)) throw new GameError('bad_district', 'No such district.');
+  const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'The family is gone.');
+  if (!isCommandRole(await liveGangRole(client, h.owned.gangId, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss fortifies the walls.');
+  }
+  await assertNoPendingTruceOffer(client, h.owned.gangId);
+  const s = (await client.query('SELECT * FROM sov_structures WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
+  if (!s || s.gang_id !== h.owned.gangId) throw new GameError('not_yours', 'No stronghold of yours there.');
+  if (crumbling(s)) throw new GameError('crumbling', 'The walls are crumbling — settle the upkeep first.');
+  const nowMs = Date.now();
+  const fortCool = s.siege_cd_until ? coolLeft(s.siege_cd_until, nowMs) : 0;
+  if (fortCool) {
+    throw new GameError('cooldown', `Those walls are already fortified — reinforce again in ${coolWait(fortCool)}.`, { cooldownSeconds: fortCool });
+  }
+  const tier = Number(s.tier);
+  const tierCfg = tierOf(s);
+  const cost = Math.max(1, Math.round(Number(tierCfg.upkeepPerDay) * 0.5));
+  if (Number(g.treasury) < cost) {
+    throw new GameError('treasury', `Fortifying the ${tierCfg.name} takes ${usd(cost)} from the treasury.`);
+  }
+  const until = new Date(nowMs + SOV_FORTIFY_MS);
+  await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [g.id, cost]);
+  await client.query('UPDATE sov_structures SET siege_cd_until=$2 WHERE district_id=$1', [districtId, until]);
+  await h.ledger(client, { currency: 'cash', amount: -cost, reason: 'sov:fortify', counterparty: g.id });
+  if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - cost;
+  await h.track(client, ch.account_id, 'sov_fortify', {
+    district: districtId,
+    tier,
+    cost,
+    fortifiedUntil: until.toISOString(),
+  });
+  bus.emit('streets', { type: 'sov_fortified', gang: g.name, district: districtId, tier });
+  return {
+    ok: true,
+    fortified: true,
+    district: districtId,
+    tier,
+    name: tierCfg.name,
+    cost,
+    resistPct: SOV_FORTIFY_RESIST_PCT,
+    fortifiedUntil: until.toISOString(),
+    fortifiedSeconds: Math.round(SOV_FORTIFY_MS / 1000),
+  };
 }
 
 export async function paySovUpkeep(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
@@ -200,6 +264,9 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
     'SELECT cd_until FROM sov_siege_cooldowns WHERE district_id=$1 AND gang_id=$2 FOR UPDATE', [districtId, g.id])).rows[0];
   const wallCool = cd ? coolLeft(cd.cd_until) : 0;
   if (wallCool) throw new GameError('cooldown', `Your family already moved on those walls — ${coolWait(wallCool)} before the next.`, { cooldownSeconds: wallCool });
+  if (Number(ch.energy) < SOV_SIEGE_ENERGY) {
+    throw new GameError('energy', `Leading a siege takes ${SOV_SIEGE_ENERGY} energy.`);
+  }
   const tier = Number(s.tier);
   const tierCost = Number((SOV.TIERS[tier - 1] || SOV.TIERS[0]).cost);
   const siegeCost = Math.max(SOV.SIEGE_COST, Math.floor(tierCost * SOV.SIEGE_COST_BPS / 10000));
@@ -207,34 +274,124 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
   await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [g.id, siegeCost]);
   await h.ledger(client, { currency: 'cash', amount: -siegeCost, reason: 'sov:siege', counterparty: g.id });
   if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - siegeCost;
-  const atk = Number(ch.muscle) + Number(ch.cunning) / 2;
-  let p = Math.max(SOV.SIEGE_MIN_P, Math.min(SOV.SIEGE_MAX_P,
-    SOV.SIEGE_BASE_P + atk / SOV.SIEGE_STAT_SCALE - (tier - 1) * SOV.SIEGE_TIER_P));
+  ch.energy = Number(ch.energy) - SOV_SIEGE_ENERGY;
+  ch.heat = Math.min(100, Number(ch.heat || 0) + SOV_SIEGE_HEAT);
+  const nowMs = Date.now();
+  const fortified = isFortified(s, nowMs);
+  const defenderGang = s.gang_id ? String(s.gang_id) : null;
+  const defenderAllies = defenderGang ? await alliesOf(client, defenderGang) : [];
+  const defenderRow = defenderGang
+    ? (await client.query('SELECT name FROM gangs WHERE id=$1', [defenderGang])).rows[0]
+    : null;
+  const defenderName = String(defenderRow?.name || 'your ally');
+  const atk = effectiveStat(ch, 'muscle', h.owned) + effectiveStat(ch, 'cunning', h.owned) * 0.5;
+  const rawP = SOV.SIEGE_BASE_P + atk / SOV.SIEGE_STAT_SCALE - (tier - 1) * SOV.SIEGE_TIER_P;
+  let defMult = 1;
+  if (fortified) defMult *= (1 - SOV_FORTIFY_RESIST_PCT / 100);
+  if (defenderAllies.length > 0) defMult *= (1 - ALLIANCE_DEFENSE_BONUS);
+  const p = Math.max(SOV.SIEGE_MIN_P, Math.min(SOV.SIEGE_MAX_P, rawP * defMult));
   const pEff = process.env.SOV_SIEGE_P != null ? Number(process.env.SOV_SIEGE_P) : p; // TEST-ONLY roll knob
   const roll = Math.random();
   const win = roll < pEff;
   await h.rngLog(client, ch.id, `sov:siege:${districtId}`, roll, `${win ? 'breached' : 'repelled'} (P ${pEff.toFixed(3)}, tier ${tier})`);
-  const cdUntil = new Date(Date.now() + SOV.SIEGE_CD_MS);
+  const cdUntil = new Date(nowMs + SOV.SIEGE_CD_MS);
   await client.query(
     `INSERT INTO sov_siege_cooldowns (district_id, gang_id, cd_until) VALUES ($1,$2,$3)
        ON CONFLICT (district_id, gang_id) DO UPDATE SET cd_until=$3`, [districtId, g.id, cdUntil]);
+  if (defenderGang) {
+    bus.emit(`gang:${defenderGang}`, {
+      type: 'sov_sieged',
+      attacker: g.name,
+      district: districtId,
+      win,
+      razed: win && tier <= 1,
+      newTier: win ? tier - 1 : tier,
+    });
+    const defMembers = (await client.query(
+      'SELECT c.id FROM gang_members m JOIN characters c ON c.id=m.character_id AND c.alive AND NOT c.is_npc WHERE m.gang_id=$1',
+      [defenderGang],
+    )).rows;
+    for (const mem of defMembers) {
+      await notify(client, mem.id, 'sov_sieged', {
+        attacker: g.name,
+        district: districtId,
+        win,
+        razed: win && tier <= 1,
+        newTier: win ? tier - 1 : tier,
+      });
+    }
+    for (const ally of defenderAllies) {
+      bus.emit(`gang:${ally.gangId}`, {
+        type: 'ally_sov_sieged',
+        ally: defenderName,
+        attacker: g.name,
+        district: districtId,
+        win,
+        razed: win && tier <= 1,
+      });
+      const allyMembers = (await client.query(
+        'SELECT c.id FROM gang_members m JOIN characters c ON c.id=m.character_id AND c.alive AND NOT c.is_npc WHERE m.gang_id=$1',
+        [ally.gangId],
+      )).rows;
+      for (const mem of allyMembers) {
+        await notify(client, mem.id, 'ally_sov_sieged', {
+          ally: defenderName,
+          attacker: g.name,
+          district: districtId,
+          win,
+          razed: win && tier <= 1,
+        });
+      }
+    }
+  }
   if (win) {
-    const defenderGang = s.gang_id;
     const points = SOV.SOV_POINTS[tier] || 0;
     await client.query('UPDATE gangs SET sov_points=$2 WHERE id=$1', [g.id, Number(g.sov_points || 0) + points]);
     if (tier <= 1) {
       await client.query('DELETE FROM sov_structures WHERE district_id=$1', [districtId]);
       await client.query('DELETE FROM sov_siege_cooldowns WHERE district_id=$1', [districtId]);
     } else {
-      await client.query('UPDATE sov_structures SET tier=$2, income_at=now() WHERE district_id=$1', [districtId, tier - 1]);
+      await client.query('UPDATE sov_structures SET tier=$2, income_at=now(), siege_cd_until=NULL WHERE district_id=$1', [districtId, tier - 1]);
     }
     if (defenderGang) await recordInfrastructureWarPoints(client, g.id, defenderGang, 5);
+    let hotLootDrop: Record<string, unknown> | null = null;
+    await client.query('SAVEPOINT sov_siege_hl');
+    try {
+      const hl = await rollActivityHotLoot(client, h, ch, {
+        source: 'sov_siege',
+        dropChance: 0.45,
+        pityDelta: 1,
+        isHuman: !h.acct?.agent_flag,
+      });
+      hotLootDrop = (hl.drop as Record<string, unknown> | null) || null;
+      await client.query('RELEASE SAVEPOINT sov_siege_hl');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT sov_siege_hl').catch(() => {});
+    }
+    await h.track(client, ch.account_id, 'sov_siege', {
+      district: districtId,
+      win: true,
+      tier,
+      razed: tier <= 1,
+      cost: siegeCost,
+      fortified,
+      alliedDefense: defenderAllies.length > 0,
+    });
     bus.emit('streets', { type: 'sov_breached', gang: g.name, district: districtId, razed: tier <= 1 });
     return { ok: true, win: true, district: districtId, razed: tier <= 1, newTier: tier - 1,
-      sovPoints: points, cost: siegeCost };
+      sovPoints: points, cost: siegeCost, ...(hotLootDrop ? { hotLootDrop } : {}) };
   }
   ch.health = Math.max(1, Number(ch.health) - SOV.SIEGE_FAIL_DMG);
-  return { ok: true, win: false, district: districtId, dmg: SOV.SIEGE_FAIL_DMG, cost: siegeCost };
+  await h.track(client, ch.account_id, 'sov_siege', {
+    district: districtId,
+    win: false,
+    tier,
+    cost: siegeCost,
+    fortified,
+    alliedDefense: defenderAllies.length > 0,
+  });
+  return { ok: true, win: false, district: districtId, dmg: SOV.SIEGE_FAIL_DMG, cost: siegeCost,
+    fortified, alliedDefense: defenderAllies.length > 0 };
 }
 
 export async function sovBoard(client: PoolClientLike, h: ActionContext) {
@@ -252,10 +409,16 @@ export async function sovBoard(client: PoolClientLike, h: ActionContext) {
       const tier = Number(s.tier);
       const t = tierOf(s);
       const cd = myCd[s.district_id];
+      const fort = isFortified(s);
+      const effGarrison = fort ? Math.round(Number(t.garrison) * (1 + SOV_FORTIFY_RESIST_PCT / 100)) : t.garrison;
       return {
         district: s.district_id, gang: s.gang_name, tag: s.gang_tag, holderTag: s.gang_tag,
         mine: s.gang_id === h.owned.gangId,
-        tier, name: t.name, tierName: t.name, garrison: t.garrison, garrisonBonus: t.garrison,
+        tier, name: t.name, tierName: t.name, garrison: effGarrison, garrisonBonus: effGarrison,
+        fortified: fort,
+        fortifiedSeconds: fort ? Math.max(0, Math.floor((new Date(String(s.siege_cd_until)).getTime() - Date.now()) / 1000)) : 0,
+        fortifyCost: Math.max(1, Math.round(Number(t.upkeepPerDay) * 0.5)),
+        resistPct: fort ? SOV_FORTIFY_RESIST_PCT : 0,
         windowHour: Number(s.window_hour), windowH: SOV.WINDOW_H,
         windowOpen: windowOpen(s), vulnerable: windowOpen(s), crumbling: crumbling(s),
         nextTier: tier < SOV.TIERS.length ? { name: SOV.TIERS[tier].name, cost: SOV.TIERS[tier].cost } : null,

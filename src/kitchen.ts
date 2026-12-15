@@ -1,13 +1,14 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // M4 — THE KITCHEN (§7.10, §5.3). Fictional period product lines; an economy of
 import crypto from 'node:crypto';
-import { GameError, bumpFamilyTask, skillMult, trunkCap, bumpMastery, masteryFx } from './game.ts';
+import { GameError, bumpFamilyTask, effectiveStat, skillMult, trunkCap, bumpMastery, masteryFx } from './game.ts';
 import {
   DRUGS, KITCHENS, TRADE_RANKS, CONSTANTS, M4, COMMISSION, SKILLS, KITCHEN,
   drugOf, kitchenOf, tradeRankIdx, cityEventOf, dayOf, priceBlock,
-  makingsPriceOf, demandOf, effStat, crewWageOwed, crewRehireDebt, crewCold, HONOR,
+  makingsPriceOf, demandOf, crewWageOwed, crewRehireDebt, crewCold, HONOR,
   labModuleCost, kingpinRankOf, seasonModOf, pathFx, pathAdd , jailed, hospitalized, safeHoused, witproActive, usd, art,
   REGIMEN, disciplineLvlOf, PACING } from './rules.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
 import { activeDecree, activeOrdinance } from './commission.ts';
 import { logCollect } from './collection.ts';
 import { consumeStreetActionCooldown } from './actioncooldown.ts';
@@ -146,7 +147,7 @@ export async function collect(ch: CharacterRecord, client: PoolClientLike, h: Ac
     await h.rngLog(client, ch.id, 'cook:fire', fireRoll, 'batch lost');
     return { ok: true, op: 'collect', fire: true, qty: 0, drug: b.drug_id, name: drugOf(b.drug_id)?.name || b.drug_id };
   }
-  const cunning = effStat(ch.cunning, 'cunning', h.owned.assets, h.owned.gear);
+  const cunning = effectiveStat(ch, 'cunning', h.owned, { pvpScale: 1 });
   // LAB MODULE (Tier-4) — the Purity Rig lifts the quality floor
   const smuggledBonus = Boolean(b.smuggled);
   const rawQ = Math.min(1.6, Math.max(0.6,
@@ -233,11 +234,29 @@ export async function deal(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   await h.track(client, ch.account_id, 'deal', { drug: drugId, units: n, heat: Math.round(heatGain * 10) / 10 });
   await h.bumpDaily(client, ch.id, 'deal');
   await bumpMastery(client, h, ch, 'chemistry', 'deal', { units: n }); // THE TRADES — moving product works the same craft
+  let hotLootDrop: Record<string, unknown> | null = null;
+  if (Number(d.unlock || 0) >= 2 || n >= 20) {
+    await client.query('SAVEPOINT deal_hl');
+    try {
+      const hl = await rollActivityHotLoot(client, h, ch, {
+        source: 'kitchen_deal',
+        dropChance: Math.min(0.45, 0.16 + Math.max(0, Number(d.unlock || 0) - 1) * 0.04),
+        pityDelta: 1,
+        minTier: Number(d.unlock || 0) >= 5 ? 'uncommon' : null,
+        isHuman: !h.acct?.agent_flag,
+      });
+      hotLootDrop = hl.drop;
+      await client.query('RELEASE SAVEPOINT deal_hl');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT deal_hl').catch(() => {});
+    }
+  }
   await takeHouse(client, tax);
   return { ok: true, op: 'deal', drug: drugId, name: d.name, units: n, earned: net, heat: Math.round(heatGain * 10) / 10,
     play: pl.id, nerve: nerveCost, cooldownMs: PACING.STREET_ACTION_CD_MS,
     cornerPremium: onrampBonus > 0,
     ...(saturationMult < 1 ? { cornerSaturationMult: Math.round(saturationMult * 1000) / 1000 } : {}),
+    ...(hotLootDrop ? { hotLootDrop } : {}),
     tradeRank: tradeRankIdx(Number(ch.trade_rep)) };
 }
 

@@ -118,3 +118,11 @@ export const modConfiscateBodySchema = {
 export const convoyRigSellBodySchema = {
   anyOf: [{ type: 'object', additionalProperties: false, properties: {} }, { type: 'null' }],
 } as const;
+
+export const sovFortifyBodySchema = {
+  anyOf: [{ type: 'object', additionalProperties: false, properties: {} }, { type: 'null' }],
+} as const;
+
+export const diplomacyAllianceBodySchema = {
+  anyOf: [{ type: 'object', additionalProperties: false, properties: {} }, { type: 'null' }],
+} as const;

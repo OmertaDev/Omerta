@@ -218,6 +218,10 @@
     "node test/hot-loot.js",
     "node test/wave35.js",
     "node test/wave36.js",
-    "node test/depth-wave-1-worker-a.js"
+    "node test/depth-wave-1-worker-a.js",
+    "node test/depth-wave-2-worker-a.js",
+    "node test/depth-wave-2-worker-b.js",
+    "node test/depth-wave-2-worker-c.js",
+    "node test/depth-wave-2-worker-d.js"
   ]
 }

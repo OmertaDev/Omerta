@@ -44,6 +44,8 @@ const TAG_DESC: DomainValue = {
   loans: 'Player-to-player loan sharking + paper market.',
   business: 'Personal fronts: buy, collect, upgrade, upkeep, shakedown.',
   territory: 'Gang-owned district rackets: establish, collect, upgrade, upkeep.',
+  sov: 'Family sovereignty strongholds: build, upgrade, fortify, siege, upkeep and tribute.',
+  diplomacy: 'Inter-family treaties: non-aggression pacts, mutual defense alliances and anti-hegemon coalitions.',
   gangs: 'Families: found/join, tribute, wars, turf, the treasury, seals, foundation.',
   casino: 'The Gambling Den: craps, numbers, PvP dice, the fight card.',
   speakeasy: 'The nightclub layer: open/run a club, rounds, the back-room table.',
@@ -878,6 +880,18 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/gangs/chat': {
     operationId: 'postFamilyChat',
     requestSchema: { type: 'object', additionalProperties: false, required: ['text'], properties: { text: { type: 'string', minLength: 1, maxLength: 240 } } },
+  },
+  'POST /v1/sov/:district/fortify': {
+    operationId: 'fortifySovStronghold',
+    requestSchema: WORLDGRAPH_EMPTY_BODY,
+  },
+  'POST /v1/diplomacy/alliance/:gangId': {
+    operationId: 'proposeOrAcceptFamilyAlliance',
+    requestSchema: WORLDGRAPH_EMPTY_BODY,
+  },
+  'POST /v1/diplomacy/alliance/:gangId/break': {
+    operationId: 'breakFamilyAlliance',
+    requestSchema: WORLDGRAPH_EMPTY_BODY,
   },
   'POST /v1/syndicate/directives': {
     operationId: 'setCapoDirectives',
