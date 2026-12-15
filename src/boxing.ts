@@ -82,16 +82,18 @@ function simulateBoxingBout(a: BoxerProfile, b: BoxerProfile): {
   const koSpikeA = Math.max(0, a.power * wA.power - b.chin * wB.chin) * 0.45;
   const koSpikeB = Math.max(0, b.power * wB.power - a.chin * wA.chin) * 0.45;
 
+  const roundVar = Math.max(1, Math.floor(BOXING.VARIANCE / 3));
+  const r3Var = Math.max(1, BOXING.VARIANCE - roundVar * 2);
   let scoreA = 0;
   let scoreB = 0;
   let rounds: BoxingRoundSummary[] = [];
   for (let tries = 0; tries < 25; tries++) {
-    const r1A = ((a.speed * wA.speed * 0.85 + a.power * wA.power * 0.15) * (1 + edgeA * (1 + a.speed / 50)) + rand(0, 7)) * mA;
-    const r1B = ((b.speed * wB.speed * 0.85 + b.power * wB.power * 0.15) * (1 + edgeB * (1 + b.speed / 50)) + rand(0, 7)) * mB;
-    const r2A = (a.power * wA.power * 0.75 + a.chin * wA.chin * 0.25 + koSpikeA + rand(0, 7)) * mA;
-    const r2B = (b.power * wB.power * 0.75 + b.chin * wB.chin * 0.25 + koSpikeB + rand(0, 7)) * mB;
-    const r3A = (a.chin * wA.chin * 0.75 + a.speed * wA.speed * 0.15 + a.power * wA.power * 0.10 + rand(0, 8)) * mA;
-    const r3B = (b.chin * wB.chin * 0.75 + b.speed * wB.speed * 0.15 + b.power * wB.power * 0.10 + rand(0, 8)) * mB;
+    const r1A = ((a.speed * wA.speed * 0.85 + a.power * wA.power * 0.15) * (1 + edgeA * (1 + a.speed / 50)) + rand(0, roundVar)) * mA;
+    const r1B = ((b.speed * wB.speed * 0.85 + b.power * wB.power * 0.15) * (1 + edgeB * (1 + b.speed / 50)) + rand(0, roundVar)) * mB;
+    const r2A = (a.power * wA.power * 0.75 + a.chin * wA.chin * 0.25 + koSpikeA + rand(0, roundVar)) * mA;
+    const r2B = (b.power * wB.power * 0.75 + b.chin * wB.chin * 0.25 + koSpikeB + rand(0, roundVar)) * mB;
+    const r3A = (a.chin * wA.chin * 0.75 + a.speed * wA.speed * 0.15 + a.power * wA.power * 0.10 + rand(0, r3Var)) * mA;
+    const r3B = (b.chin * wB.chin * 0.75 + b.speed * wB.speed * 0.15 + b.power * wB.power * 0.10 + rand(0, r3Var)) * mB;
 
     scoreA = Math.round((r1A + r2A + r3A) * 10) / 10;
     scoreB = Math.round((r1B + r2B + r3B) * 10) / 10;
