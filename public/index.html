@@ -3218,6 +3218,31 @@
       return `Hosted ${txt(body.puzzleId)} prep session at ${txt(body.homeKey)} in ${txt($dist(body.district))}.`;
     if (!body?.error && body?.op === 'city_home_solve')
       return `Solved ${txt(body.puzzleId)} prep puzzle — +${body.nerveGained || 0} nerve & +5% Crime/Heist Prep Buff active for 2h.`;
+    if (!body?.error && (body?.op === 'home:store' || body?.op === 'city_home_store' || body?.kind === 'home:store'))
+      return `Stored ${txt(body.title || body.templateId || body.item?.title || 'item')} in your Deed Room storage${body.storedCount != null ? ` (${body.storedCount} stored)` : ''}.`;
+    if (!body?.error && (body?.op === 'home:retrieve' || body?.op === 'city_home_retrieve' || body?.kind === 'home:retrieve'))
+      return `Retrieved ${txt(body.title || body.templateId || body.item?.title || 'item')} from your Deed Room back to your account inventory.`;
+    if (!body?.error && (body?.op === 'wg:market:list' || body?.op === 'market_wg_list' || body?.kind === 'wg:market:list'))
+      return `Listed ${fmt(body.qty || 1)}× ${txt(body.title || body.templateId || 'material')} on the Materials Exchange for $${fmt(body.price ?? body.totalPrice ?? 0)}.`;
+    if (!body?.error && (body?.op === 'wg:market:buy' || body?.op === 'market_wg_buy' || body?.kind === 'wg:market:buy'))
+      return `Bought ${fmt(body.qty || 1)}× ${txt(body.title || body.templateId || 'material')} on the Materials Exchange ($${fmt(body.paid ?? body.price ?? body.totalPrice ?? 0)}).`;
+    if (!body?.error && (body?.op === 'wg:market:cancel' || body?.op === 'market_wg_cancel' || body?.kind === 'wg:market:cancel'))
+      return `Cancelled Materials Exchange listing — ${fmt(body.qty || 1)}× ${txt(body.title || body.templateId || 'material')} returned to inventory.`;
+    if (!body?.error && body?.op === 'worldgraph_mystery_choice')
+      return `Committed branch choice (${txt(body.choiceId || 'choice')})${body.heatAdded ? ` (+${fmt(body.heatAdded)} street heat)` : ''}.`;
+    if (!body?.error && body?.op === 'worldgraph_craft')
+      return `Crafted ${txt(body.recipeId || 'item')} at the workbench.`;
+    if (!body?.error && typeof body?.op === 'string' && (body.op.startsWith('worldgraph:op:') || body.op.startsWith('worldgraph_op_'))) {
+      const sub = body.op.startsWith('worldgraph:op:') ? body.op.slice('worldgraph:op:'.length) : body.op.slice('worldgraph_op_'.length);
+      if (sub === 'open') return `Opened Crew operation ${txt(body.operation?.title || body.title || body.graphId || 'shared job')}.`;
+      if (sub === 'claim' || sub === 'claim_role') return `Claimed the ${txt(body.roleView?.role?.title || body.roleTitle || body.roleId || 'crew')} role on ${txt(body.operation?.title || body.title || 'the operation')}.`;
+      if (sub === 'contribute' || sub === 'step') return `Contributed ${txt(body.stepTitle || body.nodeId || 'your step')} to ${txt(body.operation?.title || body.title || 'the operation')}.`;
+      if (sub === 'complete') return `Completed Crew operation ${txt(body.title || body.operation?.title || 'shared job')}${body.respect ? ` (+${fmt(body.respect)} respect)` : ''}${body.cash ? ` · +$${fmt(body.cash)}` : ''}.`;
+      if (sub === 'cancel') return `Cancelled Crew operation ${txt(body.title || 'shared job')} and released recorded escrow.`;
+      return `Crew operation update (${txt(sub.replace(/_/g, ' '))}) confirmed.`;
+    }
+    if (!body?.error && (body?.type === 'home_puzzle_host_reward' || body?.op === 'home_puzzle_host_reward'))
+      return `🏆 Hosted room puzzle solved — +${fmt(body.respect ?? 40)} respect, +${fmt(body.energy ?? 6)} energy & +${fmt(body.hotLootPity ?? 1)} Hot Loot pity.`;
     if (!body?.error && body?.op === 'crew_pivot')
       return `Pivoted this week's crew objective to ${txt(body.label || body.kind)} (target ${fmt(body.target)}).`;
     if (!body?.error && body?.op === 'crew_sap')
@@ -8715,7 +8740,7 @@
     boxing: 'interior-gym', races: 'interior-races', stable: 'interior-stable',
     pvp: 'interior-pvp', loans: 'interior-loans', law: 'interior-law', pen: 'interior-pen',
     wire: 'interior-wire', family: 'interior-family', map: 'landing-break', deeds: 'landing-break', crew: 'interior-family', discover: 'interior-family', portfolio: 'interior-legit',
-    estate: 'interior-estate', store: 'interior-store', desk: 'interior-wire',
+    estate: 'interior-estate', store: 'interior-store', desk: 'interior-wire', fieldwork: 'district-v2-foundry', world: 'district-cathedral',
   };
   // the six core districts have plates too — used on the landing pills, and on the City tab's Trade
   // Winds board so the arbitrage map is a map rather than six identical grey boxes.
@@ -10536,9 +10561,9 @@
         <div class="d">Turn completed district investigations, PvE drills and resident favors into core-game leverage: <b>−8 Heat</b> plus a <b>90-minute +18% Inside Tip</b> in your current district.</div>
         <div class="row" style="margin-top:6px"><button type="button" class="act prime" id="fw-city-intel-go"${groundOff('Extracting city intel')}>Extract City Intel (−8 Heat + Inside Tip)</button></div>
       </div>
-      <details class="card" id="fw-city-adventures-details" style="margin-top:8px">
+      <details class="card" id="fw-city-adventures-details" open style="margin-top:8px">
         <summary style="cursor:pointer;font-weight:700">🎭 District Adventures, PvE Drills &amp; Resident Favors</summary>
-        <div id="fw-city-adventures-root" style="margin-top:8px"><p class="d">Open to load your district's tactical PvE drills and NPC story favors…</p></div>
+        <div id="fw-city-adventures-root" style="margin-top:8px"><p class="d">Loading your district's tactical PvE drills and NPC story favors…</p></div>
       </details>`;
     host.append(drawer);
     drawer.querySelector('#fw-city-intel-go').onclick = () =>
@@ -10614,6 +10639,10 @@
       loaded = true;
       await loadCity15();
     });
+    if (det.open && !loaded) {
+      loaded = true;
+      loadCity15();
+    }
   }
 
   async function renderFieldwork() {
@@ -11079,6 +11108,8 @@
           ${d.protectionBps > 0 ? `<div><dt>Protection Pad</dt><dd>${(d.protectionBps / 100).toFixed(1)}%</dd></div>` : ''}
           ${monumentLabel ? `<div><dt>Monument Era</dt><dd>🏛 ${esc(monumentLabel)}</dd></div>` : ''}
           ${charterLabel ? `<div><dt>Municipal Charter</dt><dd>📜 ${esc(charterLabel)}</dd></div>` : ''}
+          ${d.contactName || d.contactFavor != null ? `<div><dt>District Contact</dt><dd>${esc(d.contactName || 'Local Contact')}${d.contactFavor != null ? ` · Favor <b>${Math.max(0, Math.min(3, Number(d.contactFavor) || 0))}/3</b>` : ''}</dd></div>` : ''}
+          ${d.storyCompleted != null || d.drillAvailable != null ? `<div><dt>District Fieldwork</dt><dd>${d.storyCompleted ? '✓ Story complete' : '📖 Story open'}${d.drillAvailable ? ' · ⚔️ Drill ready' : ''}</dd></div>` : ''}
         </dl>
         ${(d.neighbours || []).length ? `<div class="atlas-neighbors"><span class="atlas-neighbors-lbl">Borders</span>${d.neighbours.map((nb) => `<button type="button" class="atlas-nb-btn" data-atlas-focus="${esc(nb)}">${esc(distNameOf(nb))}</button>`).join('')}</div>` : ''}
         <div class="atlas-dossier-actions">
@@ -11087,6 +11118,8 @@
             : `<button type="button" class="act prime" data-do="POST /v1/travel/${esc(d.id)}"${travelBlocked ? ` disabled title="${esc(travelBlocked)}"` : ''}>Travel here ($${fmt(travelFee)} · ${travelEnergy} en)</button>`}
           <div class="atlas-dossier-subactions">
             <button type="button" class="act" data-atlas-deed-district="${esc(d.id)}">Properties</button>
+            <button type="button" class="act" data-go-tab="fieldwork">Fieldwork →</button>
+            <button type="button" class="act" data-go-tab="life" data-go-anchor="life-underworld-heading">Underworld →</button>
             ${d.occupier
               ? '<button type="button" class="act" data-go-tab="city">Raid cartel →</button>'
               : '<button type="button" class="act" data-go-tab="family">Family turf →</button>'}
@@ -11196,12 +11229,17 @@
           ${d.racket ? `<div class="d" style="font-size:11.5px;margin-top:2px">💰 ${esc(d.racket.typeName)} (t${d.racket.tier})${d.racket.ownerTag ? ' · ' + esc(d.racket.ownerTag) : ''}</div>` : ''}
           ${d.sov ? `<div class="d" style="font-size:11.5px;margin-top:2px">🏰 ${esc(d.sov.name || 'stronghold')}${d.sov.ownerTag ? ' · ' + esc(d.sov.ownerTag) : ''}</div>` : ''}
           ${d.deeds ? `<div class="d" style="font-size:11.5px;margin-top:2px">🏠 ${d.deeds} street${d.deeds === 1 ? '' : 's'}${d.myDeed ? ` · <b style="color:#5ee69c">${esc(d.myDeed)}</b> is yours` : ''}</div>` : ''}
+          ${d.contactName || d.contactFavor != null || d.storyCompleted != null || d.drillAvailable != null
+            ? `<div class="d" style="font-size:11.5px;margin-top:2px">🕵️ ${d.contactName ? `<b>${esc(d.contactName)}</b>` : 'District Contact'}${d.contactFavor != null ? ` · Favor ${Math.max(0, Math.min(3, Number(d.contactFavor) || 0))}/3` : ''}${d.storyCompleted ? ' · <span class="chip good">✓ Story</span>' : d.storyCompleted === false ? ' · <span class="chip">📖 Story</span>' : ''}${d.drillAvailable ? ' · <span class="chip">⚔️ Drill</span>' : ''}</div>`
+            : ''}
           <div class="d map-card-borders">Borders: ${(d.neighbours || []).map((nb) => esc(distNameOf(nb))).join(' · ')}</div>
           <div class="map-card-actions">
             ${d.isHere
               ? '<button type="button" class="act prime" data-go-tab="streets">Work Block →</button>'
               : `<button type="button" class="act" data-do="POST /v1/travel/${esc(d.id)}"${travelBlocked ? ` disabled title="${esc(travelBlocked)}"` : ''}>Travel ($${fmt(travelFee)} · ${travelEnergy} en)</button>`}
             <button type="button" class="act${retroMap ? ' retro-map-deeds' : ''}" data-retro-deed-district="${esc(d.id)}" aria-label="Explore properties in ${esc(d.name)}">Explore properties</button>
+            <button type="button" class="act" data-go-tab="fieldwork">Fieldwork →</button>
+            <button type="button" class="act" data-go-tab="life" data-go-anchor="life-underworld-heading">Underworld →</button>
             ${d.occupier
               ? '<button type="button" class="act" data-go-tab="city">Raid cartel →</button>'
               : '<button type="button" class="act" data-go-tab="family">Family turf →</button>'}
@@ -11234,7 +11272,13 @@
     const routeLayerEl = t.querySelector('#city-atlas-route-layer');
 
     const wireMapLinks = (rootNode) => {
-      rootNode.querySelectorAll('[data-go-tab]').forEach((btn) => { btn.onclick = () => setTab(btn.dataset.goTab); });
+      rootNode.querySelectorAll('[data-go-tab]').forEach((btn) => {
+        btn.onclick = () => {
+          setTab(btn.dataset.goTab);
+          const anchor = btn.dataset.goAnchor;
+          if (anchor) setTimeout(() => { document.getElementById(anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 250);
+        };
+      });
       rootNode.querySelectorAll('[data-retro-deed-district], [data-atlas-deed-district]').forEach((button) => {
         button.onclick = () => {
           if (!me?.id || currentTab !== 'map' || !projections.current(stamp) || identity !== cityIdentity()) return;
@@ -11504,6 +11548,50 @@
           const rm = hi.room;
           const openActs = Array.isArray(hi.openActivities) ? hi.openActivities : [];
           const buff = hi.prepBuff;
+          const FURNISHING_META = {
+            cipher_desk: { name: 'Cipher Desk', bonus: 'Unlocks Evening Notebook briefing · boosts cipher & investigation prep.' },
+            workbench: { name: 'Workbench', bonus: 'Unlocks Visitor Welcome briefing · field crafting & tool maintenance station.' },
+            wall_safe: { name: 'Wall Safe', bonus: 'Unlocks Lights Out briefing · expands secure Deed Room item storage.' },
+            map_table: { name: 'Map Table', bonus: 'Syndicate route planning · sharpens district intel & crime/heist prep.' },
+            liquor_cabinet: { name: 'Liquor Cabinet', bonus: 'Parlor hospitality · restores extra energy & nerve during hosted briefings.' },
+            trophy_case: { name: 'Trophy Case', bonus: 'Displays district keepsakes · upgrades host puzzle reward to +65 respect.' },
+          };
+          const FURNISHING_ORDER = ['cipher_desk', 'workbench', 'wall_safe', 'map_table', 'liquor_cabinet', 'trophy_case'];
+          const serverFurnMeta = hi.catalog?.furnishingDetails || hi.furnishingBonuses || hi.furnishingEffects || {};
+          const activeFurn = new Set(Array.isArray(rm?.furnishings) && rm.furnishings.length ? rm.furnishings : ['cipher_desk', 'workbench', 'wall_safe']);
+          const furnPickerRows = FURNISHING_ORDER.map((fid) => {
+            const catEntry = Array.isArray(hi.catalog?.furnishings) ? hi.catalog.furnishings.find((x) => x && typeof x === 'object' && x.id === fid) : null;
+            const meta = FURNISHING_META[fid] || { name: fid.replace(/_/g, ' '), bonus: '' };
+            const label = catEntry?.name || catEntry?.title || meta.name;
+            const bonus = (typeof serverFurnMeta[fid] === 'string' ? serverFurnMeta[fid] : serverFurnMeta[fid]?.bonus || serverFurnMeta[fid]?.description) || catEntry?.bonus || catEntry?.description || meta.bonus;
+            return `<label class="d" style="display:flex;align-items:flex-start;gap:6px;padding:4px 6px;border:1px solid var(--line);border-radius:4px;cursor:pointer">
+              <input type="checkbox" data-dh-furn="${esc(fid)}"${activeFurn.has(fid) ? ' checked' : ''} style="margin-top:2px">
+              <span><b>${esc(label)}</b> — ${esc(bonus)}</span>
+            </label>`;
+          }).join('');
+          const storedItems = Array.isArray(hi.storedItems)
+            ? hi.storedItems
+            : Array.isArray(state.recovery?.storedItems)
+              ? state.recovery.storedItems
+              : Array.isArray(state.recovery?.items)
+                ? state.recovery.items
+                : [];
+          const storableItems = Array.isArray(hi.storableItems)
+            ? hi.storableItems
+            : (invR.body?.items || []).filter((it) => it && it.id && it.state === 'active' && !it.escrowed);
+          const storageCap = Number(hi.storageCap ?? rm?.storageCap ?? 0);
+          const storedRows = storedItems.length
+            ? storedItems.map((it) => `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between">
+                <span class="d"><b>${esc(it.title || it.name || it.templateId || it.id)}</b>${it.state ? ` · ${esc(it.state)}` : ''}</span>
+                <button type="button" class="act" data-dh-retrieve="${esc(it.id)}">Retrieve</button>
+              </div>`).join('')
+            : '<div class="d" style="color:var(--dim)">No items are currently stored in your Deed Room.</div>';
+          const storableRows = storableItems.length
+            ? storableItems.map((it) => `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between">
+                <span class="d"><b>${esc(it.title || it.name || it.templateId || it.id)}</b>${it.description ? ` — ${esc(it.description)}` : ''}</span>
+                <button type="button" class="act prime" data-dh-store="${esc(it.id)}">Store in Room</button>
+              </div>`).join('')
+            : '<div class="d" style="color:var(--dim)">No eligible account items are ready to store right now.</div>';
           const actRows = openActs.map((a) => `
             <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
               <span class="d"><b>${esc(a.puzzleId || 'briefing')}</b> · ${esc(a.streetName || a.homeKey || 'deed room')} (${esc(a.hostName || 'host')})</span>
@@ -11516,19 +11604,42 @@
           prepHost.innerHTML = `<div class="card" style="margin-top:8px;border-color:var(--gold)">
             <span class="t">🧩 Hosted Home Prep Room &amp; Syndicate Briefing</span>
             ${buff ? `<span class="chip good">+${Math.round((Number(buff.crimeOddsBonus || 0.05)) * 100)}% Crime &amp; Heist Prep Active</span>` : ''}
-            <div class="d">${rm ? `Furnishings: ${(rm.furnishings || []).map(esc).join(', ') || 'standard'}` : 'Activate your deed home room to arrange furnishings and host crew prep puzzles (+5% crime &amp; heist odds for 6h).'}</div>
-            <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
-              ${!rm ? '<button type="button" class="act prime" id="dh-prep-act">activate prep room</button>' : '<button type="button" class="act" id="dh-prep-lay">arrange cipher desk &amp; map table</button>'}
-              ${rm ? '<select id="dh-prep-puz"><option value="evening-notebook">Evening Notebook</option><option value="lights-out">Lights Out</option><option value="visitor-welcome">Visitor Welcome</option></select><button type="button" class="act prime" id="dh-prep-host">host prep briefing</button>' : ''}
+            <div class="d">${rm ? `Active furnishings (${(rm.furnishings || []).length}/6): ${(rm.furnishings || []).map((f) => esc(FURNISHING_META[f]?.name || f)).join(', ') || 'standard'}` : 'Choose 1–6 furnishings below and activate your deed home room to host crew prep puzzles (+5% crime &amp; heist odds for 6h).'}</div>
+            <div style="margin-top:6px;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px">${furnPickerRows}</div>
+            <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+              ${!rm ? '<button type="button" class="act prime" id="dh-prep-act">Activate Prep Room</button>' : '<button type="button" class="act prime" id="dh-prep-lay">Save Room Layout</button>'}
+              ${rm ? '<select id="dh-prep-puz"><option value="evening-notebook">Evening Notebook (Cipher Desk)</option><option value="lights-out">Lights Out (Wall Safe)</option><option value="visitor-welcome">Visitor Welcome (Workbench)</option></select><button type="button" class="act prime" id="dh-prep-host">Host Prep Briefing</button>' : ''}
             </div>
+            <div class="d" style="margin-top:8px;padding:6px 8px;border:1px solid var(--gold);border-radius:4px">🏆 <b>Host Puzzle Reward:</b> Whenever a guest solves your hosted briefing puzzle, you earn <b>+40 respect</b> (<b>+65</b> with Trophy Case), <b>+6 energy</b>, and <b>+1 Hot Loot pity</b>.</div>
             ${actRows ? `<div style="margin-top:6px;border-top:1px solid var(--line);padding-top:6px"><div class="d"><b>Open district briefings (${openActs.length})</b></div>${actRows}</div>` : ''}
+          </div>
+          <div class="card" style="margin-top:8px">
+            <span class="t">🗄️ Deed Room Storage${storageCap > 0 ? ` (${storedItems.length}/${storageCap})` : ''}</span>
+            <div class="d" style="margin-top:4px"><b>Stored in Room</b></div>
+            ${storedRows}
+            <div class="d" style="margin-top:8px;border-top:1px solid var(--line);padding-top:6px"><b>Eligible Account Items</b></div>
+            ${storableRows}
           </div>`;
+          const selectedFurnishings = () => [...prepHost.querySelectorAll('[data-dh-furn]:checked')].map((el) => el.dataset.dhFurn);
           const bAct = prepHost.querySelector('#dh-prep-act');
-          if (bAct) bAct.onclick = () => cityAct('POST', '/v1/city/home/activate', { furnishings: ['cipher_desk', 'workbench', 'wall_safe'] }).then(() => { if (det.isConnected) loadDrawer(); });
+          if (bAct) bAct.onclick = () => {
+            const chosen = selectedFurnishings();
+            cityAct('POST', '/v1/city/home/activate', { furnishings: chosen.length ? chosen : ['cipher_desk', 'workbench', 'wall_safe'] }).then(() => { if (det.isConnected) loadDrawer(); });
+          };
           const bLay = prepHost.querySelector('#dh-prep-lay');
-          if (bLay) bLay.onclick = () => cityAct('POST', '/v1/city/home/layout', { furnishings: ['cipher_desk', 'workbench', 'wall_safe', 'map_table'] }).then(() => { if (det.isConnected) loadDrawer(); });
+          if (bLay) bLay.onclick = () => {
+            const chosen = selectedFurnishings();
+            if (!chosen.length) { toast('Select at least 1 furnishing before saving your room layout.', true); return; }
+            cityAct('POST', '/v1/city/home/layout', { furnishings: chosen }).then(() => { if (det.isConnected) loadDrawer(); });
+          };
           const bHst = prepHost.querySelector('#dh-prep-host');
           if (bHst) bHst.onclick = () => cityAct('POST', '/v1/city/home/host', { puzzleId: prepHost.querySelector('#dh-prep-puz').value }).then(() => { if (det.isConnected) loadDrawer(); });
+          prepHost.querySelectorAll('[data-dh-store]').forEach((btn) => {
+            btn.onclick = () => cityAct('POST', '/v1/city/home/store', { itemId: btn.dataset.dhStore }).then(() => { if (det.isConnected) loadDrawer(); });
+          });
+          prepHost.querySelectorAll('[data-dh-retrieve]').forEach((btn) => {
+            btn.onclick = () => cityAct('POST', '/v1/city/home/retrieve', { itemId: btn.dataset.dhRetrieve }).then(() => { if (det.isConnected) loadDrawer(); });
+          });
           prepHost.querySelectorAll('[data-prep-solve]').forEach((btn) => {
             btn.onclick = () => {
               const aid = btn.dataset.prepSolve;
@@ -11742,6 +11853,11 @@
       <details class="card" id="deed-home-keepsakes-drawer" style="margin-top:10px">
         <summary style="cursor:pointer;font-weight:700">🛋️ Deed Home Room, Storage, Workbench &amp; District Keepsakes</summary>
         <div style="margin-top:8px">
+          <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px">
+            <button type="button" class="act" data-go-tab="fieldwork">Fieldwork &amp; Stories →</button>
+            <button type="button" class="act" data-go-tab="estate">Country Estate →</button>
+            <button type="button" class="act" data-go-tab="pvp">Safehouse &amp; Wet Work →</button>
+          </div>
           <div class="t">District Story Keepsakes</div>
           <div id="deed-keepsakes-box" class="d" style="margin-top:4px">Loading keepsake trophies…</div>
           <div id="deed-home-prep-box"></div>
@@ -11893,6 +12009,7 @@
     };
     $('#deed-atlas-open').onclick = () => openPropertyDistrict(me.loc);
     $('#deed-quests-open').onclick = () => navigateGameTab('fieldwork', { initialView: 'mysteries' });
+    t.querySelectorAll('[data-go-tab]').forEach((btn) => { btn.onclick = () => setTab(btn.dataset.goTab); });
     if (typeof wireDeedHomeDrawer === 'function') wireDeedHomeDrawer(t);
     t.querySelectorAll('[data-deed-district]').forEach(el => el.onclick = () => openPropertyDistrict(el.dataset.deedDistrict));
     { const el = $('#deed-collect'); if (el) el.onclick = () => act('POST', '/v1/deeds/corner').then(() => renderDeeds()); }
@@ -12877,10 +12994,10 @@ async function renderStart() {
       }).join('') || '<span class="d" style="color:var(--dim)">level up to unlock your first mission</span>'}</div>`;
     const laterSections = `
       ${sect('start-roadmap', 'City Operations Roadmap', `${ex?.progress?.visited ?? 0}/${ex?.progress?.eligible ?? 40} eligible systems explored`, `<div class="grid">
-        <div class="card"><span class="t">L1–5 · Street Foundations</span><div class="d">Crimes, Bank, Gym, Trade Goods, Daily Contracts, Garage &amp; Armory.</div><div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="act" data-go-tab="streets">Streets</button><button type="button" class="act" data-go-tab="garage">Garage</button><button type="button" class="act" data-go-tab="market">Market</button></div></div>
-        <div class="card"><span class="t">L6–15 · Rackets &amp; Logistics</span><div class="d">Kitchen Lab, Fronts &amp; Rackets, Convoys, Port Boats, Shylock &amp; Law.</div><div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="act" data-go-tab="kitchen">Kitchen</button><button type="button" class="act" data-go-tab="empire">Empire</button><button type="button" class="act" data-go-tab="port">Port</button><button type="button" class="act" data-go-tab="scores">Convoys</button></div></div>
+        <div class="card"><span class="t">L1–5 · Street Foundations</span><div class="d">Crimes, Tonight's Hustle, Bank, Gym, Fieldwork Stories, Rolodex &amp; Mentor, Garage &amp; Market.</div><div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="act" data-go-tab="streets">Streets</button><button type="button" class="act" data-go-tab="streets" data-go-anchor="streets-hustle-card">Hustle</button><button type="button" class="act" data-go-tab="fieldwork">Fieldwork</button><button type="button" class="act" data-go-tab="discover">Rolodex &amp; Mentor</button><button type="button" class="act" data-go-tab="garage">Garage</button><button type="button" class="act" data-go-tab="market">Market</button></div></div>
+        <div class="card"><span class="t">L6–15 · Rackets &amp; Logistics</span><div class="d">Kitchen Lab, Fronts &amp; Rackets, Crews, District Atlas, Underworld Fixers, Convoys &amp; Port Boats.</div><div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="act" data-go-tab="kitchen">Kitchen</button><button type="button" class="act" data-go-tab="empire">Empire</button><button type="button" class="act" data-go-tab="crew">Crew</button><button type="button" class="act" data-go-tab="map">District Atlas</button><button type="button" class="act" data-go-tab="life" data-go-anchor="life-underworld-heading">Underworld</button><button type="button" class="act" data-go-tab="port">Port</button><button type="button" class="act" data-go-tab="scores">Convoys</button></div></div>
         <div class="card"><span class="t">L16–30 · Syndicate &amp; Turf</span><div class="d">Family Turf &amp; Policy, Crew Heists, Wet Work, Wire Intrigue &amp; Deeds.</div><div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="act" data-go-tab="family">Family</button><button type="button" class="act" data-go-tab="pvp">Wet Work</button><button type="button" class="act" data-go-tab="wire">Wire</button><button type="button" class="act" data-go-tab="deeds">Deeds</button></div></div>
-        <div class="card"><span class="t">L30+ · Commission &amp; Dynasty</span><div class="d">Commission Chamber, Megaprojects, Velvet Rope War Book, Speakeasy &amp; Estate.</div><div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="act" data-go-tab="city">City</button><button type="button" class="act" data-go-tab="den">The Den</button><button type="button" class="act" data-go-tab="speakeasy">Speakeasy</button><button type="button" class="act" data-go-tab="life">Bloodline</button></div></div>
+        <div class="card"><span class="t">L30+ · Commission &amp; Dynasty</span><div class="d">Commission Chamber, Megaprojects, Velvet Rope War Book, Speakeasy &amp; Estate.</div><div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="act" data-go-tab="city">City</button><button type="button" class="act" data-go-tab="den">The Den</button><button type="button" class="act" data-go-tab="speakeasy">Speakeasy</button><button type="button" class="act" data-go-tab="estate">Estate</button><button type="button" class="act" data-go-tab="life">Bloodline</button></div></div>
       </div>`)}
       ${careerMarkup.trim() ? sect('start-career', 'The Career', 'Your permanent climb through six ranks', careerMarkup) : ''}
       ${sect('start-qualification', 'Genesis qualification passport', `${qf.qualifyingDays || 0}/${qf.windowDays || 5} UTC play days · ${esc(qf.statusLabel || 'Prelaunch tracker')}`, qualificationMarkup)}
@@ -13058,7 +13175,11 @@ async function renderStart() {
     });
     wireStory(t); // THE SITUATION's nemesis card
     bindDeepCity(t, ex.next || null);
-    t.querySelectorAll('[data-go-tab]').forEach((b) => b.onclick = () => setTab(b.dataset.goTab));
+    t.querySelectorAll('[data-go-tab]').forEach((b) => b.onclick = () => {
+      setTab(b.dataset.goTab);
+      const anchor = b.dataset.goAnchor;
+      if (anchor) setTimeout(() => { document.getElementById(anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 250);
+    });
     t.querySelectorAll('[data-alert-id]').forEach((b) => b.onclick = () => {
       const aid = b.dataset.alertId;
       if (aid === 'fronts_sweep' && !toGround()) return act('POST', '/v1/business/sweep', {}).then(() => renderStart());
@@ -13096,17 +13217,60 @@ async function renderStart() {
     }).join('');
     const blood = h.bloodOwed > 0 ? `their line owes yours <b>${h.bloodOwed}</b> bod${h.bloodOwed === 1 ? 'y' : 'ies'}`
       : h.bloodOwed < 0 ? `your line owes theirs <b>${-h.bloodOwed}</b>` : 'the blood is even';
+    const paObj = h.actions && !Array.isArray(h.actions) && typeof h.actions === 'object' ? h.actions : null;
+    const pairActions = Array.isArray(h.actions) ? h.actions : [];
+    const pairActionMarkup = pairActions.length
+      ? pairActions.map((a, idx) => {
+          const label = a?.label || a?.title || a?.kind || 'Action';
+          const isPrime = a?.primary || idx === 0;
+          return `<button type="button" class="act${isPrime ? ' prime' : ''}" data-story-action="${idx}">${esc(label)}</button>`;
+        }).join('')
+      : paObj
+        ? [
+            paObj.canPvp ? '<button type="button" class="act prime" id="story-open-pvp">⚔️ Open Wet Work</button>' : '',
+            paObj.canWire ? '<button type="button" class="act" id="story-open-wire">🕵️ Tap Wire &amp; Bounties</button>' : '',
+            paObj.canDuel ? '<button type="button" class="act" id="story-open-duel">🔫 Challenge Duel</button>' : '',
+            paObj.canPact && paObj.targetGangId ? `<button type="button" class="act" id="story-propose-pact">🤝 Propose Pact${paObj.targetGangName ? ` (${esc(paObj.targetGangName)})` : ''}</button>` : '',
+            paObj.canAlliance && paObj.targetGangId ? `<button type="button" class="act" id="story-propose-alliance">🛡️ Propose Alliance${paObj.targetGangName ? ` (${esc(paObj.targetGangName)})` : ''}</button>` : '',
+          ].filter(Boolean).join('') || '<button type="button" class="act" id="story-open-pvp">⚔️ Open Wet Work</button>'
+        : `<button type="button" class="act prime" id="story-open-pvp">⚔️ Open Wet Work</button>
+          <button type="button" class="act" id="story-open-wire">🕵️ Tap Wire &amp; Bounties</button>
+          <button type="button" class="act" id="story-open-duel">🔫 Challenge Duel</button>`;
     const { bg: storyBg, close: closeStory } = sheetModal(`YOU & ${name || h.them?.name || 'THEM'}`, `
       <div class="d" style="margin-bottom:6px">kills — yours ${h.kills?.ours ?? 0} · theirs ${h.kills?.theirs ?? 0} · ${blood}</div>
       ${lines || '<div class="d" style="color:var(--dim)">no history between your bloodlines — yet.</div>'}
       <div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap">
-        <button type="button" class="act prime" id="story-open-pvp">⚔️ Open Wet Work</button>
-        <button type="button" class="act" id="story-open-wire">🕵️ Tap Wire &amp; Bounties</button>
+        ${pairActionMarkup}
       </div>`);
+    const runPairAct = (m, p, b) => act(m, p, b);
+    storyBg.querySelectorAll('[data-story-action]').forEach((btn) => {
+      btn.onclick = () => {
+        const a = pairActions[Number(btn.dataset.storyAction)];
+        if (!a) return;
+        if (a.method && a.path) {
+          runPairAct(a.method, a.path, a.body || {}).then(() => {
+            closeStory();
+            if (a.tab && TABS[a.tab]) setTab(a.tab);
+          });
+          return;
+        }
+        const targetTab = a.tab && TABS[a.tab]
+          ? a.tab
+          : (a.kind === 'wire' ? 'wire' : a.kind === 'pact' || a.kind === 'alliance' ? 'family' : 'pvp');
+        closeStory();
+        setTab(targetTab);
+      };
+    });
     const spvp = storyBg.querySelector('#story-open-pvp');
     if (spvp) spvp.onclick = () => { closeStory(); setTab('pvp'); };
     const swire = storyBg.querySelector('#story-open-wire');
     if (swire) swire.onclick = () => { closeStory(); setTab('wire'); };
+    const sduel = storyBg.querySelector('#story-open-duel');
+    if (sduel) sduel.onclick = () => { closeStory(); setTab('pvp'); };
+    const spact = storyBg.querySelector('#story-propose-pact');
+    if (spact && paObj?.targetGangId) spact.onclick = () => act('POST', `/v1/diplomacy/pact/${paObj.targetGangId}`, {}).then(() => { closeStory(); setTab('family'); });
+    const sally = storyBg.querySelector('#story-propose-alliance');
+    if (sally && paObj?.targetGangId) sally.onclick = () => act('POST', `/v1/diplomacy/alliance/${paObj.targetGangId}`, {}).then(() => { closeStory(); setTab('family'); });
   }
   function wireStory(scope) {
     scope.querySelectorAll('[data-story]').forEach((b) => b.onclick = () =>
@@ -13389,7 +13553,9 @@ async function renderStart() {
     const fp = (await api('GET', '/v1/streets/flashpoint')).body || {};
     const mh = (await api('GET', '/v1/streets/manhunt')).body || {};
     const stRoster = ((await api('GET', '/v1/streets')).body?.streets || []).filter((s) => s.id !== me?.id);
+    const homeInt = (await api('GET', '/v1/city/home/interior')).body || {};
     if (seq !== _streetsRenderSeq || !me) return;
+    const homePrep = homeInt.prepBuff || null;
     const prices = blk.prices || {};
     const buySpot = (prices.goodsBuy || prices.goods)?.[me?.loc] || {};
     const sellSpot = (prices.goodsSell || prices.goods)?.[me?.loc] || {};
@@ -13420,6 +13586,7 @@ async function renderStart() {
     const pacingBadges = [
       Number(me?.restedRespect || 0) > 0 ? `<span class="chip good">🌙 RESTED · ${fmt(me.restedRespect)} 2× respect banked</span>` : '',
       Number(me?.catchupMult || 1) > 1 ? `<span class="chip good">⚡ CATCH-UP · ${me.catchupMult}× respect</span>` : '',
+      homePrep?.active ? `<span class="chip good">🧩 DEED PREP +${Math.round(Number(homePrep.crimeOddsBonus || 0.05) * 100)}%${homePrep.remainingSeconds ? ` (${mins(homePrep.remainingSeconds)})` : ''}</span> <button type="button" class="act" data-go-tab="deeds">Deed Home →</button>` : '',
       Number(me?.sleepSeconds || 0) > 0 ? `<span class="chip">🏠 OFF THE CLOCK · ${mins(me.sleepSeconds)} left</span>` : '',
       me?.sleepReady ? `<button type="button" class="act" data-do="POST /v1/streets/sleep" title="8h free lethal-hit cover while offline; ends if you act">🏠 Go Off the Clock (8h free)</button>` : '',
     ].filter(Boolean).join(' ');
@@ -13815,7 +13982,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <div class="card" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
         <span class="t" style="margin-right:2px">The Map</span><span class="d" style="color:var(--dim)">you're in <b>${me?.loc || '—'}</b> ·</span> ${travel}
       </div>
-      ${hu.contact ? `<div class="card" style="margin-top:8px;border-color:var(--neon)">
+      ${hu.contact ? `<div id="streets-hustle-card" class="card" style="margin-top:8px;border-color:var(--neon)">
         <div class="d" style="font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)">😈 tonight's hustle: three stops for game cash</div>
         <span class="t">${hu.done ? 'DONE FOR THE DAY' : `Stop ${hu.step + 1} of ${hu.of}`}</span>
         <span class="d" style="margin-left:6px">${['◉', '◉', '◉'].map((d, i) => `<span style="color:${i < hu.step ? 'var(--ok)' : 'var(--dim)'}">${d}</span>`).join('​')}</span>
@@ -14154,6 +14321,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     { const sw = t.querySelector('#st-second-wind'); if (sw) sw.onclick = () => act('POST', '/v1/streets/second-wind', {}).then(renderStreets); }
     { const sr = t.querySelector('#st-safe-rounds'); if (sr) sr.onclick = () => act('POST', '/v1/syndicate/rounds', { safeOnly: true }).then(renderStreets); }
     t.querySelectorAll('[data-dailygo]').forEach((b) => b.onclick = () => { setTab(b.dataset.dailygo); spotlight(SPOT[b.dataset.dailygo]); });
+    t.querySelectorAll('[data-go-tab]').forEach((b) => b.onclick = () => setTab(b.dataset.goTab));
     // THE TREASURE TRAIL — arrives WITH the screen now (it rode in its own fetch after the render
     // and patched this slot in a beat late; it is a board in /v1/block like the rest).
     { const slot = t.querySelector('#clue-slot');
@@ -16626,7 +16794,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderScores.revision;
     const hb = (await api('GET', '/v1/heists')).body || {};
     const cb = (await api('GET', '/v1/convoys')).body || {};
+    const homeInt = (await api('GET', '/v1/city/home/interior')).body || {};
     if (!current()) return;
+    const homePrep = homeInt.prepBuff || null;
     const my = hb.mine, cv = cb.mine;
     const stashQty = (drugId) => Array.isArray(me?.stash)
       ? me.stash.filter((s) => s.drug === drugId).reduce((a, s) => a + Number(s.qty || 0), 0)
@@ -16638,6 +16808,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         ${me.heistSeconds > 0 ? `<span class="chip cold">cooling ${mins(me.heistSeconds)}</span>` : '<button class="act" data-do="POST /v1/heist">pull it</button>'}</div>
 
       <h2 data-retro-scores-target="heists" style="margin-top:12px">Crew Heists</h2>
+      ${homePrep?.active ? `<div class="card" style="border-color:var(--gold);margin-bottom:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between"><span><span class="chip good">🧩 DEED HOME PREP ACTIVE</span> <span class="d">+${Math.round(Number(homePrep.heistOddsBonus || homePrep.crimeOddsBonus || 0.05) * 100)}% heist &amp; crime odds${homePrep.remainingSeconds ? ` · ${mins(homePrep.remainingSeconds)} left` : ''}</span></span><button type="button" class="act" data-go-tab="deeds">Deed Home →</button></div>` : ''}
       ${hb.you ? `<div class="card"><span class="t">YOUR JACKET</span>
         <span class="chip">${esc(hb.you.rank)}</span> <span class="d">${hb.you.pulled} score${hb.you.pulled === 1 ? '' : 's'} pulled</span>
         ${hb.you.hotLoot > 0 ? `<div style="margin-top:6px">🔥 <b>hot loot: $${fmt(hb.you.hotLoot)}</b> <span class="d">— fence it at today's rate (draws heat; a killer loots half if you're marked)</span>
@@ -16835,6 +17006,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', '/v1/convoy/rig/upgrade', { track: b.dataset.rigup }).then(() => renderScores()));
     t.querySelectorAll('[data-rigsell]').forEach((b) => b.onclick = () =>
       act('POST', '/v1/convoy/rig/sell', {}, { confirm: { title: 'Sell your convoy rig?', body: 'Sell your rig for a 50% base-cost cash refund. Installed upgrades are cleared.', yes: 'Sell Rig', no: 'Keep Rig', danger: true } }).then(() => renderScores()));
+    t.querySelectorAll('[data-go-tab]').forEach((b) => b.onclick = () => setTab(b.dataset.goTab));
     { const lb = t.querySelector('#cv-lb'); if (lb) lb.onclick = async (e) => { e.preventDefault();
       const b = (await api('GET', '/v1/leaderboard/convoy')).body || {};
       t.querySelector('#cv-lbout').innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">
@@ -17854,7 +18026,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <div class="d" style="font-size:11px;margin-top:6px;color:var(--dim)">Grandmastery (own BOTH capstones of a pair → a combined ultimate + a faster cooldown):
         ${(sk.grandmasteries || []).map((g) => `${g.unlocked ? '◆' : '◇'} <b>${esc(g.name)}</b> (${g.reqs.join(' + ')})`).join(' · ')}</div>` : ''}
 
-      <h2 style="margin-top:12px">The Underworld
+      <h2 id="life-underworld-heading" style="margin-top:12px">The Underworld
         ${uw.lead ? `<span class="chip good">today's lead: ${esc(uw.lead.npcName || uw.lead.npc)} — ${esc(uw.lead.taskLabel || uw.lead.task || 'any business')}</span>` : ''}
         ${uw.errand ? `<span class="chip">errand: ${esc(uw.errand.npcName || uw.errand.npc)} ${uw.errand.step}/${uw.errand.of} — ${esc(uw.errand.taskLabel || uw.errand.task)}</span>` : ''}</h2>
       <div class="grid">${(uw.npcs || []).map((n) => `
@@ -18623,6 +18795,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         ? `⚔ your family defeated ${d.family || 'the rival outfit'} (${d.winner || 'the boss'} sealed it) — +${d.respect} respect`
         : `⚔ ${d.who || 'a family'} defeated ${d.family || 'an outfit'}`),
       world_raid_hot_loot: () => `🔥 Hot Loot from ${art(d.npc)}'s vault: ${d.item}${d.tier ? ` (${d.tier})` : ''}`,
+      home_puzzle_host_reward: () => `🏆 ${d.guest || d.by || 'A guest'} solved your hosted ${d.puzzleId || 'room'} briefing — +${d.respect ?? 40} respect${d.trophyBonus ? ' (Trophy Case)' : ''}, +${d.energy ?? 6} energy & +${d.hotLootPity ?? 1} Hot Loot pity`,
+      worldgraph_op_complete: () => `🤝 Crew operation completed: ${d.title || 'shared job'}${d.respect ? ` (+${d.respect} respect)` : ''}`,
       chat: () => `${d.who}: ${d.text}`,
     };
     if (T[t]) { try { return T[t](); } catch { /* fall through */ } }

@@ -126,3 +126,34 @@ export const sovFortifyBodySchema = {
 export const diplomacyAllianceBodySchema = {
   anyOf: [{ type: 'object', additionalProperties: false, properties: {} }, { type: 'null' }],
 } as const;
+
+export const cityHomeStoreBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    itemId: { type: 'string', maxLength: 128 },
+    homeKey: { anyOf: [{ type: 'string', maxLength: 128 }, { type: 'null' }] },
+  },
+} as const;
+
+export const cityHomeRetrieveBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    itemId: { type: 'string', maxLength: 128 },
+  },
+} as const;
+
+export const wgMarketListBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    templateId: { type: 'string', maxLength: 64 },
+    qty: { type: 'integer', minimum: 1, maximum: 9999 },
+    price: { type: 'integer', minimum: 100, maximum: 50_000_000 },
+  },
+} as const;
+
+export const wgMarketEmptyBodySchema = {
+  anyOf: [{ type: 'object', additionalProperties: false, properties: {} }, { type: 'null' }],
+} as const;

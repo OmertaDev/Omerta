@@ -1,9 +1,10 @@
-import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE BLACK MARKET (design: omerta-market-design.md). P2P trade: cars by AUCTION (one standing
 import crypto from 'node:crypto';
 import { GameError, bus, ledger, notify, skillMult, trunkCap, npcTier, bumpStanding, bumpMastery, masteryFx } from './game.ts';
-import { BLACK_MARKET as MARKET, GOODS, PORT, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, gunObjOf, drugOf, jailed, safeHoused, witproActive, levelOf, usd, carOf, districtName } from './rules.ts';
+import { BLACK_MARKET as MARKET, GOODS, PORT, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, gunObjOf, drugOf, hospitalized, jailed, safeHoused, witproActive, levelOf, usd, carOf, districtName } from './rules.ts';
 import { logCarCollect, logCollect } from './collection.ts';
+import { consumeMaterial, grantMaterial } from './items.ts';
 
 const uid = () => crypto.randomUUID();
 const expired = (l: DomainValue) => new Date(l.expires_at) <= new Date();
@@ -792,10 +793,12 @@ export async function marketBoard(
   const carOfId = Object.fromEntries(carRows.map((c: DomainValue) => [c.id, c]));
   const boatRows = (await pool.query('SELECT id, kind, hull, engine, rarity FROM boats WHERE listed = true')).rows;
   const boatOfId = Object.fromEntries(boatRows.map((b: DomainValue) => [b.id, b]));
+  const wgBoard = await wgMaterialMarketBoard(pool as Queryable, { limit: 100, offset: 0 });
   return {
     total,
     levers: { minPrice: MARKET.MIN_PRICE, minRaiseBps: MARKET.MIN_RAISE_BPS, takeBps: MARKET.TAKE_BPS,
       listFeeBps: MARKET.LIST_FEE_BPS, maxTtlH: MARKET.MAX_TTL_H, maxListings: MARKET.MAX_LISTINGS },
+    materials: wgBoard.listings,
     listings: rows.filter((l: DomainValue) => !expired(l)).map((l: DomainValue) => ({
       id: l.id, kind: l.kind, seller: l.seller, sellerId: l.seller_character,
       ...(l.kind === 'car' ? {
@@ -1061,4 +1064,238 @@ export async function burnBidsAtDeath(client: PoolClientLike, victimId: DomainVa
     await client.query('UPDATE market_listings SET bid=NULL, bidder=NULL WHERE id=$1', [l.id]);
   }
   return { burned: rows.length };
+}
+
+// ── WORLDGRAPH MATERIAL BLACK MARKET (item_stacks escrow, 5% street_tax fee, §10.4 conserved) ────
+export interface WgTradeableMaterialMeta {
+  readonly id: string;
+  readonly title: string;
+}
+
+export const WG_MARKET_FEE_BPS = 500;
+const WG_MARKET_MAX_OPEN_PER_ACCOUNT = 10;
+
+export const WG_TRADEABLE_MATERIALS: Readonly<Record<string, WgTradeableMaterialMeta>> = Object.freeze({
+  'material:salvaged_steel': { id: 'material:salvaged_steel', title: 'Salvaged Steel' },
+  'material:hardened_steel': { id: 'material:hardened_steel', title: 'Hardened Steel' },
+  'mat:scrap_steel': { id: 'mat:scrap_steel', title: 'Scrap Steel' },
+  'mat:wire': { id: 'mat:wire', title: 'Copper Wire' },
+  'mat:salvage_parts': { id: 'mat:salvage_parts', title: 'Salvage Parts' },
+});
+
+interface WgMarketRow {
+  id: string;
+  seller_account_id: string;
+  seller_character_id: string;
+  seller_name: string;
+  template_id: string;
+  qty: number | string;
+  price: number | string;
+  status: string;
+  created_at: Date | string;
+}
+
+export async function wgMaterialMarketBoard(
+  pool: Queryable,
+  opts: { templateId?: string | null; limit?: number; offset?: number } = {},
+) {
+  const limit = opts.limit != null && Number.isFinite(Number(opts.limit)) && Number(opts.limit) > 0
+    ? Math.min(200, Math.floor(Number(opts.limit)))
+    : 100;
+  const offset = opts.offset != null && Number.isFinite(Number(opts.offset)) && Number(opts.offset) >= 0
+    ? Math.floor(Number(opts.offset))
+    : 0;
+  const filterTpl = typeof opts.templateId === 'string' && opts.templateId.trim() ? opts.templateId.trim() : null;
+  const rows = filterTpl
+    ? (await pool.query<WgMarketRow>(
+        `SELECT id, seller_account_id, seller_character_id, seller_name, template_id, qty, price, status, created_at
+           FROM wg_market_listings
+          WHERE status='open' AND template_id=$1
+          ORDER BY price ASC, created_at DESC
+          LIMIT $2 OFFSET $3`,
+        [filterTpl, limit, offset],
+      )).rows
+    : (await pool.query<WgMarketRow>(
+        `SELECT id, seller_account_id, seller_character_id, seller_name, template_id, qty, price, status, created_at
+           FROM wg_market_listings
+          WHERE status='open'
+          ORDER BY created_at DESC
+          LIMIT $1 OFFSET $2`,
+        [limit, offset],
+      )).rows;
+  return {
+    feeBps: WG_MARKET_FEE_BPS,
+    tradeableMaterials: Object.values(WG_TRADEABLE_MATERIALS),
+    listings: rows.map((r) => {
+      const qty = Number(r.qty);
+      const price = Number(r.price);
+      const meta = Object.hasOwn(WG_TRADEABLE_MATERIALS, r.template_id) ? WG_TRADEABLE_MATERIALS[r.template_id] : null;
+      return {
+        id: String(r.id),
+        templateId: String(r.template_id),
+        title: meta?.title || String(r.template_id),
+        qty,
+        price,
+        unitPrice: Math.round((price / Math.max(1, qty)) * 100) / 100,
+        seller: String(r.seller_name),
+        sellerId: String(r.seller_character_id),
+        sellerAccountId: String(r.seller_account_id),
+        status: String(r.status),
+        createdAt: new Date(String(r.created_at)).toISOString(),
+      };
+    }),
+  };
+}
+
+export async function listWgMaterial(
+  ch: CharacterRecord,
+  body: Record<string, unknown>,
+  client: PoolClientLike,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', 'Finish recovering before listing materials.');
+  const templateId = typeof body?.templateId === 'string' ? body.templateId.trim() : '';
+  if (!templateId || !Object.hasOwn(WG_TRADEABLE_MATERIALS, templateId)) {
+    throw new GameError('bad_material', 'Choose a tradeable WorldGraph material to list.');
+  }
+  const qty = parseStrictInt(body?.qty);
+  if (qty === null || qty < 1 || qty > 9999) {
+    throw new GameError('qty', 'Quantity must be a whole number between 1 and 9999.');
+  }
+  const price = parseStrictInt(body?.price);
+  if (price === null || price < 100 || price > 50_000_000) {
+    throw new GameError('price', 'Total listing price must be between $100 and $50,000,000.');
+  }
+  const openCount = Number((await client.query<{ n: string }>(
+    `SELECT COUNT(*)::int AS n FROM wg_market_listings WHERE seller_account_id=$1 AND status='open'`,
+    [ch.account_id],
+  )).rows[0]?.n || 0);
+  if (openCount >= WG_MARKET_MAX_OPEN_PER_ACCOUNT) {
+    throw new GameError('max_listings', `You can hold at most ${WG_MARKET_MAX_OPEN_PER_ACCOUNT} open material listings.`);
+  }
+  await consumeMaterial(client, { scope: 'account', id: String(ch.account_id) }, templateId, qty);
+  const id = uid();
+  await client.query(
+    `INSERT INTO wg_market_listings
+       (id, seller_account_id, seller_character_id, seller_name, template_id, qty, price, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,'open')`,
+    [id, String(ch.account_id), String(ch.id), String(ch.name), templateId, qty, price],
+  );
+  const meta = WG_TRADEABLE_MATERIALS[templateId];
+  return {
+    ok: true,
+    op: 'market_wg_list',
+    id,
+    templateId,
+    title: meta.title,
+    qty,
+    price,
+    feeBps: WG_MARKET_FEE_BPS,
+    status: 'open',
+  };
+}
+
+export async function buyWgMaterial(
+  ch: CharacterRecord,
+  listingId: string,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelocked?: Set<string>,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', 'Finish recovering before buying materials.');
+  const id = typeof listingId === 'string' ? listingId.trim() : '';
+  const row = (await client.query<WgMarketRow>(
+    `SELECT * FROM wg_market_listings WHERE id=$1 AND status='open' FOR UPDATE`,
+    [id],
+  )).rows[0];
+  if (!row) throw new GameError('no_listing', 'That material listing is no longer available.');
+  if (String(row.seller_account_id) === String(ch.account_id)) {
+    throw new GameError('own', 'Cannot buy your own material listing.');
+  }
+  const price = Number(row.price);
+  if (Number(ch.cash) < price) {
+    throw new GameError('cash', `That lot costs ${usd(price)}.`);
+  }
+  const sellerChar = (await client.query<{ id: string; name: string }>(
+    `SELECT id, name FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1 FOR UPDATE`,
+    [row.seller_account_id],
+  )).rows[0];
+  if (!sellerChar) {
+    throw new GameError('again', 'The seller is currently off the streets — try again later.');
+  }
+  if (prelocked && !prelocked.has(String(sellerChar.id))) {
+    throw new GameError('again', 'The board moved — try again.');
+  }
+  const fee = Math.ceil((price * WG_MARKET_FEE_BPS) / 10000);
+  const sellerNet = price - fee;
+  ch.cash = Number(ch.cash) - price;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -price, reason: 'market:buy', counterparty: sellerChar.id });
+  await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive', [sellerChar.id, sellerNet]);
+  await h.ledger(client, { characterId: sellerChar.id, currency: 'cash', amount: sellerNet, reason: 'market:sell', counterparty: ch.id });
+  await h.ledger(client, { currency: 'cash', amount: -fee, reason: 'market:fee' });
+  await takeHouse(client, fee);
+  await grantMaterial(client, { scope: 'account', id: String(ch.account_id) }, String(row.template_id), Number(row.qty));
+  await client.query(
+    `UPDATE wg_market_listings
+        SET status='sold', buyer_account_id=$2, buyer_character_id=$3, sold_at=now()
+      WHERE id=$1`,
+    [row.id, String(ch.account_id), String(ch.id)],
+  );
+  const meta = Object.hasOwn(WG_TRADEABLE_MATERIALS, row.template_id) ? WG_TRADEABLE_MATERIALS[row.template_id] : null;
+  await h.notify(client, sellerChar.id, 'market_wg_sold', {
+    listing: row.id,
+    templateId: row.template_id,
+    title: meta?.title || row.template_id,
+    qty: Number(row.qty),
+    price,
+    fee,
+    net: sellerNet,
+    buyer: ch.name,
+  });
+  bus.emit('streets', { type: 'market_sale', kind: 'wg_material' });
+  return {
+    ok: true,
+    op: 'market_wg_buy',
+    id: String(row.id),
+    templateId: String(row.template_id),
+    title: meta?.title || String(row.template_id),
+    qty: Number(row.qty),
+    price,
+    fee,
+    sellerNet,
+    seller: String(row.seller_name),
+  };
+}
+
+export async function cancelWgMaterial(
+  ch: CharacterRecord,
+  listingId: string,
+  client: PoolClientLike,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
+  const id = typeof listingId === 'string' ? listingId.trim() : '';
+  const row = (await client.query<WgMarketRow>(
+    `SELECT * FROM wg_market_listings WHERE id=$1 AND status='open' FOR UPDATE`,
+    [id],
+  )).rows[0];
+  if (!row) throw new GameError('no_listing', 'That material listing is no longer open.');
+  if (String(row.seller_account_id) !== String(ch.account_id)) {
+    throw new GameError('forbidden', 'Only the seller can cancel this material listing.');
+  }
+  await client.query(
+    `UPDATE wg_market_listings SET status='cancelled', cancelled_at=now() WHERE id=$1`,
+    [row.id],
+  );
+  await grantMaterial(client, { scope: 'account', id: String(ch.account_id) }, String(row.template_id), Number(row.qty));
+  const meta = Object.hasOwn(WG_TRADEABLE_MATERIALS, row.template_id) ? WG_TRADEABLE_MATERIALS[row.template_id] : null;
+  return {
+    ok: true,
+    op: 'market_wg_cancel',
+    id: String(row.id),
+    templateId: String(row.template_id),
+    title: meta?.title || String(row.template_id),
+    qty: Number(row.qty),
+    status: 'cancelled',
+  };
 }

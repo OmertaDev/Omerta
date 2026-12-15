@@ -104,6 +104,17 @@ const WORLDGRAPH_EMPTY_BODY = { type: 'object', additionalProperties: false, pro
 const WORLDGRAPH_INTERACTION_BODY = {
   type: 'object', additionalProperties: false, properties: { interactionId: WORLDGRAPH_CANONICAL_IDENTIFIER },
 };
+const WORLDGRAPH_CHOICE_BODY = {
+  type: 'object', additionalProperties: false, required: ['optionId'], properties: {
+    optionId: WORLDGRAPH_CANONICAL_IDENTIFIER,
+    interactionId: WORLDGRAPH_CANONICAL_IDENTIFIER,
+  },
+};
+const WORLDGRAPH_OP_OPEN_BODY = {
+  type: 'object', additionalProperties: false, properties: {
+    roleId: WORLDGRAPH_CANONICAL_IDENTIFIER,
+  },
+};
 const WORLDGRAPH_MYSTERY_CANCEL_BODY = {
   type: 'object', additionalProperties: false, required: ['instanceId'], properties: {
     instanceId: WORLDGRAPH_CANONICAL_IDENTIFIER,
@@ -630,6 +641,29 @@ const OPERATION_CONTRACTS: DomainValue = {
   'GET /v1/city/home/interior': { operationId: 'getCityHomeInterior' },
   'POST /v1/city/home/activate': { operationId: 'activateCityHomeInterior', requestSchema: { type: 'object', properties: { furnishings: { type: 'array', items: { type: 'string' } } } } },
   'POST /v1/city/home/layout': { operationId: 'updateCityHomeLayout', requestSchema: { type: 'object', properties: { furnishings: { type: 'array', items: { type: 'string' } } } } },
+  'POST /v1/city/home/store': {
+    operationId: 'storeCityHomeItem',
+    requestSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['itemId'],
+      properties: {
+        itemId: { type: 'string', minLength: 1, maxLength: 128 },
+        homeKey: { type: 'string', maxLength: 128 },
+      },
+    },
+  },
+  'POST /v1/city/home/retrieve': {
+    operationId: 'retrieveCityHomeItem',
+    requestSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['itemId'],
+      properties: {
+        itemId: { type: 'string', minLength: 1, maxLength: 128 },
+      },
+    },
+  },
   'POST /v1/city/home/host': { operationId: 'hostCityHomeActivity', requestSchema: { type: 'object', properties: { puzzleId: { type: 'string' } } } },
   'POST /v1/city/home/activities/:activityId/solve': { operationId: 'solveCityHomeActivity', requestSchema: { type: 'object', properties: { answer: { type: 'string' } } } },
   'GET /v1/content': { operationId: 'getAuthoredContent', responseSchema: { $ref: '#/components/schemas/ContentBoard' } },
@@ -642,8 +676,42 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/worldgraph/mysteries/:graphId/start': worldGraphMutation('startWorldGraphMystery'),
   'GET /v1/worldgraph/mysteries/:graphId': worldGraphRead('getWorldGraphMystery', '#/components/schemas/WorldGraphMysteryBoard'),
   'POST /v1/worldgraph/mysteries/:graphId/nodes/:nodeId/complete': worldGraphMutation('completeWorldGraphMysteryNode', WORLDGRAPH_INTERACTION_BODY),
+  'POST /v1/worldgraph/mysteries/:graphId/choices/:nodeId': worldGraphMutation('chooseWorldGraphMysteryOption', WORLDGRAPH_CHOICE_BODY),
   'POST /v1/worldgraph/mysteries/:graphId/cancel': worldGraphMutation('cancelWorldGraphMystery', WORLDGRAPH_MYSTERY_CANCEL_BODY),
   'GET /v1/worldgraph/operations': worldGraphRead('getWorldGraphOperations', '#/components/schemas/WorldGraphOperationDiscovery'),
+  'POST /v1/worldgraph/operations/:graphId/open': worldGraphMutation('openWorldGraphOperation', WORLDGRAPH_OP_OPEN_BODY),
+  'GET /v1/worldgraph/operations/:operationId': worldGraphRead('getWorldGraphOperationBoard', '#/components/schemas/WorldGraphOperationBoard'),
+  'GET /v1/worldgraph/operations/:operationId/role': worldGraphRead('getWorldGraphOperationRole', '#/components/schemas/WorldGraphOperationRole'),
+  'POST /v1/worldgraph/operations/:operationId/roles/:roleId/claim': worldGraphMutation('claimWorldGraphOperationRole'),
+  'POST /v1/worldgraph/operations/:operationId/steps/:nodeId/contribute': worldGraphMutation('contributeWorldGraphOperationStep'),
+  'POST /v1/worldgraph/operations/:operationId/complete': worldGraphMutation('completeWorldGraphOperation'),
+  'POST /v1/worldgraph/operations/:operationId/cancel': worldGraphMutation('cancelWorldGraphOperation'),
+  'GET /v1/market/wg': {
+    operationId: 'getBlackMarketWorldGraphMaterials',
+    requestParameters: [
+      { name: 'templateId', in: 'query', required: false, schema: { type: 'string', maxLength: 64 } },
+      { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 200 } },
+      { name: 'offset', in: 'query', required: false, schema: { type: 'integer', minimum: 0 } },
+    ],
+  },
+  'POST /v1/market/wg/list': {
+    operationId: 'listBlackMarketWorldGraphMaterial',
+    requestSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['templateId', 'qty', 'price'],
+      properties: {
+        templateId: {
+          type: 'string',
+          enum: ['material:salvaged_steel', 'material:hardened_steel', 'mat:scrap_steel', 'mat:wire', 'mat:salvage_parts'],
+        },
+        qty: { type: 'integer', minimum: 1, maximum: 9999 },
+        price: { type: 'integer', minimum: 100, maximum: 50000000 },
+      },
+    },
+  },
+  'POST /v1/market/wg/:id/buy': { operationId: 'buyBlackMarketWorldGraphMaterial', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/market/wg/:id/cancel': { operationId: 'cancelBlackMarketWorldGraphMaterial', requestSchema: WORLDGRAPH_EMPTY_BODY },
   // ── Core slice typed contracts (#28) ──
   'POST /v1/auth/guest': {
     operationId: 'createGuestSession',
@@ -1010,7 +1078,30 @@ const AGENT_SCHEMAS = {
   },
   WorldGraphOperationDiscovery: {
     type: 'object', required: ['operations'],
-    properties: { operations: { type: 'array', items: { type: 'object' } }, recoverableOperations: { type: 'array', items: { type: 'object' } } },
+    properties: {
+      catalog: { type: 'array', items: { type: 'object' } },
+      operations: { type: 'array', items: { type: 'object' } },
+      recoverableOperations: { type: 'array', items: { type: 'object' } },
+    },
+  },
+  WorldGraphOperationBoard: {
+    type: 'object', required: ['operation'],
+    properties: {
+      operation: { type: 'object' },
+    },
+  },
+  WorldGraphOperationRole: {
+    type: 'object', required: ['operationId', 'role', 'privateEvidence'],
+    properties: {
+      operationId: { type: 'string' },
+      graphId: { type: 'string' },
+      title: { type: 'string' },
+      status: { type: 'string' },
+      role: { type: 'object' },
+      privateEvidence: { type: 'array', items: { type: 'string' } },
+      steps: { type: 'array', items: { type: 'object' } },
+      actions: { type: 'array', items: { type: 'object' } },
+    },
   },
   WorldGraphMutationReceipt: {
     type: 'object', additionalProperties: true,

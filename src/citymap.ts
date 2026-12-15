@@ -5,6 +5,16 @@ import { DISTRICTS, MEGAPROJECT, CONSTANTS, districtNeighbours, worldNpcOf, libe
 import * as S from './social/gangs.ts';
 import * as World from './world.ts';
 import { activeOrdinance } from './commission.ts';
+import { DISTRICT_DRILLS, districtFavorsOf, worldGraphKeepsakeBonusesOf } from './worldgraph.ts';
+
+const DISTRICT_CONTACT_NAMES: Record<string, string> = {
+  docks: 'Irene Bell',
+  neon: 'Nico Bellini',
+  foundry: 'Marco Ferri',
+  brick: 'Sal Romano',
+  canal: 'Clara Voss',
+  cathedral: 'Father Anselm',
+};
 
 export async function cityMap(client: PoolClientLike, ch: CharacterRecord, myGangId: DomainValue = null) {
   // ── one flat query per control table, joined in JS (the /v1/gangs pg-mem precedent) ──
@@ -59,6 +69,31 @@ export async function cityMap(client: PoolClientLike, ch: CharacterRecord, myGan
     if (ra.loc) recentActivity.set(String(ra.loc), Number(ra.n || 0));
   }
 
+  const ownerGen = Math.max(1, Math.floor(Number(ch.generation || 1)));
+  const districtFavors = await districtFavorsOf(client, String(ch.id), ownerGen);
+  const completedStories = new Set(
+    (await client.query<{ graph_id: string }>(
+      "SELECT graph_id FROM mystery_instances WHERE authority_account_id=$1 AND status='completed' AND graph_id LIKE 'district-%-story'",
+      [ch.account_id],
+    )).rows.map((r) => String(r.graph_id)),
+  );
+  const ownedKeepsakes = new Set(
+    (await client.query<{ template_id: string }>(
+      `SELECT template_id FROM item_instances
+        WHERE state='active' AND definition_hash IS NULL AND template_id LIKE 'item:district_%_keepsake'
+          AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))`,
+      [ch.account_id, ch.id],
+    )).rows.map((r) => String(r.template_id)),
+  );
+  const today = dayOf();
+  const claimedDrillsToday = new Set(
+    (await client.query<{ claim_id: string }>(
+      "SELECT claim_id FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope='drill_favor'",
+      [ch.account_id, today],
+    )).rows.map((r) => String(r.claim_id)),
+  );
+  const drillByDistrict = new Map(DISTRICT_DRILLS.map((d) => [String(d.district), String(d.id)]));
+
   const districts: DomainValue[] = [];
   const held: DomainRow = {};   // gangId -> count of core districts held (the power ranking basis)
   for (const cat of DISTRICTS) {
@@ -66,6 +101,7 @@ export async function cityMap(client: PoolClientLike, ch: CharacterRecord, myGan
     const holderGang = d.holder_gang ? gangs.get(d.holder_gang) : null;
     if (d.holder_gang) held[d.holder_gang] = (held[d.holder_gang] || 0) + 1;
     const blockadeActive = Boolean(d.customs_blockade_until && new Date(d.customs_blockade_until).getTime() > now);
+    const drillId = drillByDistrict.get(cat.id) || null;
     const tile: DomainValue = {
       id: cat.id, name: cat.name || cat.id, perk: cat.perk,
       neighbours: districtNeighbours(cat.id),
@@ -86,6 +122,11 @@ export async function cityMap(client: PoolClientLike, ch: CharacterRecord, myGan
       activeConcession: activeConcessions.get(cat.id) || null,
       monumentEra: monumentEras.get(cat.id) || null,
       recentActivityCount: recentActivity.get(cat.id) || 0,
+      storyCompleted: completedStories.has(`district-${cat.id}-story`),
+      contactName: DISTRICT_CONTACT_NAMES[cat.id] || null,
+      contactFavor: districtFavors[cat.id] || 0,
+      hasKeepsake: ownedKeepsakes.has(`item:district_${cat.id}_keepsake`),
+      drillAvailable: Boolean(drillId && !claimedDrillsToday.has(drillId)),
     };
     if (d.npc_holder) {
       const fx = worldNpcOf(d.npc_holder);
@@ -132,14 +173,28 @@ export async function cityMap(client: PoolClientLike, ch: CharacterRecord, myGan
     "SELECT 1 FROM account_collection_claims WHERE account_id=$1 AND category='districts' AND tier=100 LIMIT 1",
     [ch.account_id],
   )).rows.length > 0;
-  const effectiveTravelFee = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1) * (hasDistrictCurator ? 0.90 : 1)));
+  const keepsakeBonuses = await worldGraphKeepsakeBonusesOf(client, String(ch.account_id || '')).catch(() => ({ travelFareMult: 1 }));
+  const travelKeepsakeMult = Math.max(0.5, Math.min(1, Number(keepsakeBonuses.travelFareMult || 1)));
+  const effectiveTravelFee = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1) * (hasDistrictCurator ? 0.90 : 1) * travelKeepsakeMult));
   const phase = seasonPhaseOf(dayOf());
+  const worldGraphProgress = {
+    storiesCompleted: DISTRICTS.filter((d: { id: string }) => completedStories.has(`district-${d.id}-story`)).length,
+    storiesTotal: DISTRICTS.length,
+    keepsakesOwned: DISTRICTS.filter((d: { id: string }) => ownedKeepsakes.has(`item:district_${d.id}_keepsake`)).length,
+    keepsakesTotal: DISTRICTS.length,
+    innerCircleDistricts: DISTRICTS.filter((d: { id: string }) => (districtFavors[d.id] || 0) >= 3).length,
+    drillsAvailableToday: DISTRICTS.filter((d: { id: string }) => {
+      const did = drillByDistrict.get(d.id);
+      return Boolean(did && !claimedDrillsToday.has(did));
+    }).length,
+  };
   return {
     currentDistrict: ch.loc,
     travelFee: effectiveTravelFee,
     travelEnergy: CONSTANTS.TRAVEL_ENERGY,
     flashpoint: { ...fp, district: fp.districtId },
     districts, powers,
+    worldGraphProgress,
     season: { id: phase.id, name: phase.name, reckoning: phase.id === 'reckoning' },
     mine: { gangId: myGangId, districts: myGangId ? (held[myGangId] || 0) : 0 },
     deed: myDeed ? { name: myDeed.name, district: myDeed.district } : null, // your street, for the map header

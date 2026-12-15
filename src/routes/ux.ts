@@ -157,8 +157,8 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     ).then(stripChar));
 
   app.post('/v1/questing/practice', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (_ch: CharacterRecord, client: PoolClientLike) =>
-      submitQuestingPractice(client, req.user.sub, req.body || {}),
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      submitQuestingPractice(client, req.user.sub, req.body || {}, ch, h),
     ).then(stripChar));
 
   app.get('/v1/quest-workshop', { preHandler: auth }, async (req: DomainValue) =>
@@ -182,8 +182,8 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     ).then(stripChar));
 
   app.post('/v1/quest-workshop/:id/solve', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (_ch: CharacterRecord, client: PoolClientLike) =>
-      solveCommunityMystery(client, req.user.sub, req.params.id, req.body || {}),
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      solveCommunityMystery(client, req.user.sub, req.params.id, req.body || {}, ch, h),
     ).then(stripChar));
 
   app.post('/v1/quest-workshop/:id/rate', { preHandler: auth }, async (req: DomainValue) =>

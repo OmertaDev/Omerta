@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Query
 // Story Reader, Questing Legacy & Community Mystery Workshop (Wave 23 #63).
 // Read/metadata surfaces only — zero §10.4 currency mutations.
 import crypto from 'node:crypto';
-import { GameError, cleanText, effectiveStat } from './game.ts';
+import { GameError, cleanText, effectiveStat, gainRespect } from './game.ts';
 import {
   ASSETS,
   CRIMES,
@@ -13,14 +13,17 @@ import {
   SKILLS,
   activeGearOf,
   assetStat,
+  dayOf,
   effStat,
   gearStat,
   levelOf,
   skillOf,
 } from './rules.ts';
+import { takeAccountDailyClaim } from './accountdaily.ts';
 import { inventoryBoard } from './items.ts';
 import {
   ITEM_TEMPLATES,
+  activeTimedWorldGraphs,
   loadMysteryProjection,
   mysteryCatalogForCharacter,
   resolveMysteryGraph,
@@ -1010,17 +1013,68 @@ export async function saveMentorSubjects(client: PoolClientLike, ch: CharacterRe
 }
 
 // ── 6. INVESTIGATION READING DESK & STORY READER (/v1/ux/investigations*, /v1/ux/story*) ────────
-const CASE_SPEAKERS: Record<string, { speaker: string; role: string; expression: string; place: string; document: string }> = {
+interface CaseSpeaker {
+  speaker: string;
+  role: string;
+  expression: string;
+  place: string;
+  document: string;
+}
+
+const DISTRICT_CASE_SPEAKERS: Record<string, CaseSpeaker> = {
+  docks: { speaker: 'Irene Bell', role: 'Harbor Registry Clerk', expression: 'guarded', place: 'The Docks', document: 'letter' },
+  neon: { speaker: 'Nico Bellini', role: 'Neon Mile Fixer', expression: 'composed', place: 'The Neon Mile', document: 'telegram' },
+  foundry: { speaker: 'Marco Ferri', role: 'Foundry Toolmaker', expression: 'focused', place: 'Old Foundry', document: 'survey' },
+  brick: { speaker: 'Sal Romano', role: 'Brick Ward Super', expression: 'watchful', place: 'Brick Yards', document: 'letter' },
+  canal: { speaker: 'Clara Voss', role: 'Canal Lockhouse Keeper', expression: 'measured', place: 'Canal Row', document: 'survey' },
+  cathedral: { speaker: 'Father Anselm', role: 'Cathedral Archivist', expression: 'solemn', place: 'Cathedral Hill', document: 'letter' },
+};
+
+const CASE_SPEAKERS: Record<string, CaseSpeaker> = {
   'belladonna-demo': { speaker: 'Marco Ferri', role: 'Foundry Toolmaker', expression: 'focused', place: 'The Foundry', document: 'survey' },
   'property-investigation': { speaker: 'Irene Bell', role: 'Harbor Registry Clerk', expression: 'guarded', place: 'The Docks', document: 'letter' },
   'neighborhood-initiation': { speaker: 'Nico Bellini', role: 'Neon Mile Fixer', expression: 'composed', place: 'Neon Mile', document: 'telegram' },
+  'district-docks-story': DISTRICT_CASE_SPEAKERS.docks,
+  'district-neon-story': DISTRICT_CASE_SPEAKERS.neon,
+  'district-foundry-story': DISTRICT_CASE_SPEAKERS.foundry,
+  'district-brick-story': DISTRICT_CASE_SPEAKERS.brick,
+  'district-canal-story': DISTRICT_CASE_SPEAKERS.canal,
+  'district-cathedral-story': DISTRICT_CASE_SPEAKERS.cathedral,
+  'timed-docks-case': { ...DISTRICT_CASE_SPEAKERS.docks, document: 'telegram' },
+  'timed-neon-case': { ...DISTRICT_CASE_SPEAKERS.neon, document: 'telegram' },
+  'timed-foundry-case': { ...DISTRICT_CASE_SPEAKERS.foundry, document: 'telegram' },
+  'timed-brick-case': { ...DISTRICT_CASE_SPEAKERS.brick, document: 'telegram' },
+  'timed-canal-case': { ...DISTRICT_CASE_SPEAKERS.canal, document: 'telegram' },
+  'timed-cathedral-case': { ...DISTRICT_CASE_SPEAKERS.cathedral, document: 'telegram' },
 };
 
-function speakerForGraph(graph: DomainValue) {
-  if (CASE_SPEAKERS[graph.id]) return CASE_SPEAKERS[graph.id];
-  const dist = graph.district || graph.nodes?.[0]?.district || 'docks';
-  const distName = DISTRICTS.find((d: DomainValue) => d.id === dist)?.name || dist;
-  return { speaker: 'District Contact', role: 'Local Witness', expression: 'measured', place: distName, document: 'letter' };
+const KEEPSAKE_GRAPH_BY_TEMPLATE: Record<string, string> = {
+  'item:belladonna_artifact': 'belladonna-demo',
+  'item:neighborhood_notebook': 'neighborhood-initiation',
+  'item:district_docks_keepsake': 'district-docks-story',
+  'item:district_neon_keepsake': 'district-neon-story',
+  'item:district_foundry_keepsake': 'district-foundry-story',
+  'item:district_brick_keepsake': 'district-brick-story',
+  'item:district_canal_keepsake': 'district-canal-story',
+  'item:district_cathedral_keepsake': 'district-cathedral-story',
+};
+
+function speakerForGraph(graph: { id?: string; season?: string; district?: string; nodes?: readonly { district?: string }[] }): CaseSpeaker {
+  const graphId = typeof graph?.id === 'string' ? graph.id : '';
+  if (graphId && Object.hasOwn(CASE_SPEAKERS, graphId)) return CASE_SPEAKERS[graphId];
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const rawDist = typeof graph?.district === 'string'
+    ? graph.district
+    : (typeof nodes[0]?.district === 'string' ? nodes[0].district : 'docks');
+  const dist = rawDist.trim().toLowerCase();
+  if (Object.hasOwn(DISTRICT_CASE_SPEAKERS, dist)) {
+    const base = DISTRICT_CASE_SPEAKERS[dist];
+    return graph?.season === 'timed' || graphId.startsWith('timed-case-')
+      ? { ...base, document: 'telegram' }
+      : base;
+  }
+  const distName = (DISTRICTS as Array<{ id: string; name: string }>).find((d) => d.id === dist)?.name || dist;
+  return { ...DISTRICT_CASE_SPEAKERS.docks, place: distName };
 }
 
 function storyCaseState(board: DomainValue) {
@@ -1084,33 +1138,160 @@ export async function investigationDetail(db: Queryable, accountId: DomainValue,
   if (!graph) throw new GameError('mystery_graph', 'No such investigation file.');
   const proj = await safeProjection(db, accountId, ch, graph);
   const cast = speakerForGraph(graph);
-  const nodes = (proj.nodes || []).map((n: DomainValue) => {
-    const raw = (graph.nodes || []).find((g: DomainValue) => g.id === n.id) || {};
+  const projNodes = (Array.isArray(proj.nodes) ? proj.nodes : []) as Array<Record<string, unknown>>;
+  const graphNodes = (Array.isArray(graph.nodes) ? graph.nodes : []) as ReadonlyArray<Record<string, unknown>>;
+  const visibleNodeIds = new Set(projNodes.map((n) => String(n.id || '')));
+
+  const instanceId = typeof proj.instanceId === 'string' && proj.instanceId ? proj.instanceId : null;
+  const nodeStateResults = new Map<string, Record<string, unknown>>();
+  const committedChoiceByNode = new Map<string, string>();
+  let liveChoices: Array<{ nodeId: string; choiceId: string; committedAt: string }> = [];
+  const escrowedTemplates = new Set<string>();
+  let activeOpId: string | null = null;
+
+  if (instanceId) {
+    const stateRows = (await db.query<{ node_id: string; state: string; result_json: string | null }>(
+      'SELECT node_id, state, result_json FROM mystery_node_state WHERE instance_id=$1',
+      [instanceId],
+    )).rows;
+    for (const r of stateRows) {
+      nodeStateResults.set(String(r.node_id), safeJson<Record<string, unknown>>(r.result_json, {}));
+    }
+    const choiceRows = (await db.query<{ node_id: string; choice_id: string; committed_at: string }>(
+      'SELECT node_id, choice_id, committed_at FROM mystery_choices WHERE instance_id=$1 ORDER BY committed_at ASC',
+      [instanceId],
+    )).rows;
+    liveChoices = choiceRows.map((c) => {
+      committedChoiceByNode.set(String(c.node_id), String(c.choice_id));
+      return {
+        nodeId: String(c.node_id),
+        choiceId: String(c.choice_id),
+        committedAt: new Date(c.committed_at).toISOString(),
+      };
+    });
+    const escrowRows = (await db.query<{ template_id: string }>(
+      `SELECT ii.template_id
+         FROM operation_escrow oe
+         JOIN item_instances ii ON ii.id = oe.item_id
+        WHERE oe.operation_id=$1`,
+      [instanceId],
+    )).rows;
+    for (const er of escrowRows) {
+      if (er.template_id) escrowedTemplates.add(String(er.template_id));
+    }
+  }
+
+  const crewOpRow = (await db.query<{ id: string }>(
+    `SELECT wo.id
+       FROM world_operations wo
+       LEFT JOIN world_operation_roles wor ON wor.operation_id = wo.id AND wor.account_id = $1
+       LEFT JOIN crew_members cm ON cm.crew_id = wo.crew_id AND cm.account_id = $1
+      WHERE wo.graph_id=$2 AND wo.status IN ('forming', 'active')
+        AND (wo.opened_by_account_id=$1 OR wor.account_id IS NOT NULL OR cm.account_id IS NOT NULL)
+      ORDER BY wo.created_at DESC
+      LIMIT 1`,
+    [String(accountId), String(graph.id)],
+  )).rows[0] || null;
+  if (crewOpRow?.id) {
+    activeOpId = String(crewOpRow.id);
+    const opEscrows = (await db.query<{ template_id: string }>(
+      `SELECT ii.template_id
+         FROM operation_escrow oe
+         JOIN item_instances ii ON ii.id = oe.item_id
+        WHERE oe.operation_id=$1`,
+      [activeOpId],
+    )).rows;
+    for (const er of opEscrows) {
+      if (er.template_id) escrowedTemplates.add(String(er.template_id));
+    }
+  }
+
+  const strList = (val: unknown): string[] => (Array.isArray(val) ? val.filter((x): x is string => typeof x === 'string' && x.length > 0) : []);
+
+  const nodes = projNodes.map((n, idx) => {
+    const nodeId = String(n.id || '');
+    const raw = graphNodes.find((g) => String(g.id || '') === nodeId) || {};
+    const stateRes = nodeStateResults.get(nodeId) || {};
+    const reqItem = typeof raw.requiredItem === 'string' ? raw.requiredItem : null;
+    const uses = [...new Set([...(reqItem ? [reqItem] : []), ...strList(raw.uses)])];
+
+    const commitsSet = new Set<string>([...strList(raw.commits)]);
+    if (typeof raw.escrowItem === 'string' && raw.escrowItem) commitsSet.add(raw.escrowItem);
+    for (const t of escrowedTemplates) {
+      if (!uses.length || uses.includes(t)) commitsSet.add(t);
+    }
+
+    const consumesSet = new Set<string>([...strList(raw.consumes), ...strList(stateRes.consumedTemplates)]);
+    if (typeof raw.consumeItem === 'string' && raw.consumeItem) consumesSet.add(raw.consumeItem);
+    if (typeof stateRes.consumedTemplateId === 'string' && stateRes.consumedTemplateId) {
+      consumesSet.add(stateRes.consumedTemplateId);
+    }
+
+    const evidenceSet = new Set<string>();
+    for (const reqId of strList(raw.requires)) {
+      if (visibleNodeIds.has(reqId) && reqId !== nodeId) evidenceSet.add(reqId);
+    }
+    if (Array.isArray(raw.requiresAny)) {
+      for (const group of raw.requiresAny) {
+        for (const reqId of strList(group)) {
+          if (visibleNodeIds.has(reqId) && reqId !== nodeId) evidenceSet.add(reqId);
+        }
+      }
+    }
+    for (const evId of [...strList(raw.evidence), ...strList(raw.grantsEvidence)]) {
+      if (visibleNodeIds.has(evId) && evId !== nodeId) evidenceSet.add(evId);
+    }
+    if (raw.terminal === true || n.type === 'choice' || raw.type === 'choice') {
+      for (let i = 0; i < idx; i++) {
+        const prev = projNodes[i];
+        const prevId = String(prev.id || '');
+        if (prevId && prevId !== nodeId) evidenceSet.add(prevId);
+      }
+    }
+    for (const evNode of projNodes) {
+      const evId = String(evNode.id || '');
+      if (evNode.type === 'evidence' && evId && evId !== nodeId && (evNode.status === 'discovered' || evNode.status === 'completed')) {
+        if (raw.terminal === true || n.type === 'choice' || raw.type === 'choice') evidenceSet.add(evId);
+      }
+    }
+
+    const chosen = committedChoiceByNode.get(nodeId) || null;
     return {
-      id: n.id,
+      id: nodeId,
       speaker: cast.speaker,
       expression: cast.expression,
       document: cast.document,
-      detail: n.description || raw.description || '',
-      lore: raw.district ? `Filed in ${raw.district}.` : 'City archive step.',
+      detail: String(n.description || raw.description || ''),
+      lore: raw.district ? `Filed in ${String(raw.district)}.` : 'City archive step.',
       hintCount: 3,
-      uses: raw.requiredItem ? [raw.requiredItem] : [],
-      commits: [],
-      consumes: [],
-      evidence: [],
+      uses,
+      commits: [...commitsSet],
+      consumes: [...consumesSet],
+      evidence: [...evidenceSet],
+      ...(chosen ? { choiceId: chosen } : {}),
     };
   });
   const explanation = proj.status === 'completed'
     ? {
-        evidence: (proj.nodes || []).filter((n: DomainValue) => n.status === 'completed').map((n: DomainValue) => ({
+        evidence: projNodes.filter((n) => n.status === 'completed').map((n) => ({
           title: n.title,
           text: n.description || 'Completed step on the official case file.',
         })),
         conclusions: [{ title: graph.title, text: 'Case closed and archived in your bloodline ledger.' }],
       }
     : null;
-  const visibleState = (proj.nodes || []).map((n: DomainValue) => `${n.id}:${n.status}`).join('|');
-  return { graphId: graph.id, title: graph.title, status: proj.status, visibleState, nodes, explanation };
+  const visibleState = projNodes.map((n) => `${String(n.id)}:${String(n.status)}`).join('|');
+  return {
+    graphId: graph.id,
+    title: graph.title,
+    status: proj.status,
+    instanceId,
+    operationId: activeOpId,
+    visibleState,
+    choices: liveChoices,
+    nodes,
+    explanation,
+  };
 }
 
 export async function investigationHint(db: Queryable, accountId: DomainValue, ch: CharacterRecord, graphId: DomainValue, nodeId: DomainValue, rawLevel: DomainValue) {
@@ -1121,9 +1302,9 @@ export async function investigationHint(db: Queryable, accountId: DomainValue, c
   const proj = await safeProjection(db, accountId, ch, graph);
   const visible = (proj.nodes || []).find((n: DomainValue) => n.id === safeStr(nodeId));
   if (!visible) throw new GameError('mystery_node_unavailable', 'That step has not been revealed yet.');
-  const raw = (graph.nodes || []).find((g: DomainValue) => g.id === visible.id) || {};
-  const districtNote = raw.district ? `Stand in ${raw.district}` : 'Review your current district';
-  const itemNote = raw.requiredItem ? ` and carry ${ITEM_TEMPLATES[raw.requiredItem]?.title || raw.requiredItem} on your character` : '';
+  const raw = (graph.nodes || []).find((g) => g.id === visible.id) ?? null;
+  const districtNote = raw?.district ? `Stand in ${raw.district}` : 'Review your current district';
+  const itemNote = raw?.requiredItem ? ` and carry ${ITEM_TEMPLATES[raw.requiredItem]?.title || raw.requiredItem} on your character` : '';
   if (level === 1) {
     return { level, label: 'Nudge', text: `Check the conditions listed on "${visible.title}".` };
   }
@@ -1133,29 +1314,151 @@ export async function investigationHint(db: Queryable, accountId: DomainValue, c
   return {
     level,
     label: 'Explicit guidance',
-    text: `${districtNote}${itemNote}${raw.minLevel ? ` at Level ${raw.minLevel}+` : ''}, then select the issued button on "${visible.title}".`,
+    text: `${districtNote}${itemNote}${raw?.minLevel ? ` at Level ${raw.minLevel}+` : ''}, then select the issued button on "${visible.title}".`,
   };
 }
 
 export async function investigationItemsBoard(db: Queryable, accountId: DomainValue, ch: CharacterRecord) {
-  const acctInv = await inventoryBoard(db, { scope: 'account', id: String(accountId) });
-  const charInv = await inventoryBoard(db, { scope: 'character', id: String(ch.id) });
+  const acctId = String(accountId);
+  const charId = String(ch.id);
+  const nowMs = Date.now();
+  const acctInv = await inventoryBoard(db, { scope: 'account', id: acctId });
+  const charInv = await inventoryBoard(db, { scope: 'character', id: charId });
+
+  const mysteryRows = (await db.query<{ id: string; graph_id: string; status: string }>(
+    `SELECT id, graph_id, status
+       FROM mystery_instances
+      WHERE authority_account_id=$1 AND status IN ('active', 'completed')
+      ORDER BY updated_at DESC`,
+    [acctId],
+  )).rows;
+  const mysteryById = new Map<string, { id: string; graphId: string; status: string; title: string }>();
+  const mysteryByGraph = new Map<string, { id: string; graphId: string; status: string; title: string }>();
+  const activeReqByTemplate = new Map<string, { graphId: string; operationId: string; title: string; kind: 'mystery' }>();
+
+  for (const m of mysteryRows) {
+    const g = resolveMysteryGraph(m.graph_id, nowMs, { allowHistoricalTimed: true });
+    const entry = {
+      id: String(m.id),
+      graphId: String(m.graph_id),
+      status: String(m.status),
+      title: String(g?.title || m.graph_id),
+    };
+    mysteryById.set(entry.id, entry);
+    if (!mysteryByGraph.has(entry.graphId) || entry.status === 'active') {
+      mysteryByGraph.set(entry.graphId, entry);
+    }
+    if (entry.status === 'active' && Array.isArray(g?.nodes)) {
+      for (const node of g.nodes as Array<Record<string, unknown>>) {
+        const reqTpl = typeof node.requiredItem === 'string' ? node.requiredItem : null;
+        if (reqTpl && !activeReqByTemplate.has(reqTpl)) {
+          activeReqByTemplate.set(reqTpl, {
+            graphId: entry.graphId,
+            operationId: entry.id,
+            title: entry.title,
+            kind: 'mystery',
+          });
+        }
+      }
+    }
+  }
+
+  const opRows = (await db.query<{ id: string; graph_id: string; operation_node_id: string; status: string }>(
+    `SELECT DISTINCT wo.id, wo.graph_id, wo.operation_node_id, wo.status
+       FROM world_operations wo
+       LEFT JOIN world_operation_roles wor ON wor.operation_id = wo.id AND wor.account_id = $1
+       LEFT JOIN crew_members cm ON cm.crew_id = wo.crew_id AND cm.account_id = $1
+      WHERE wo.status IN ('forming', 'active')
+        AND (wo.opened_by_account_id=$1 OR wor.account_id IS NOT NULL OR cm.account_id IS NOT NULL)
+      ORDER BY wo.id DESC`,
+    [acctId],
+  )).rows;
+  const opById = new Map<string, { id: string; graphId: string; title: string; status: string }>();
+  for (const op of opRows) {
+    const g = resolveMysteryGraph(op.graph_id, nowMs, { allowHistoricalTimed: true });
+    opById.set(String(op.id), {
+      id: String(op.id),
+      graphId: String(op.graph_id),
+      title: String(g?.title || op.operation_node_id || op.graph_id),
+      status: String(op.status),
+    });
+  }
+  const activePierOp = opRows.length
+    ? opById.get(String(opRows[0].id)) || null
+    : null;
+
+  const escrowRows = (await db.query<{ item_id: string; operation_id: string; template_id: string; state: string }>(
+    `SELECT oe.item_id, oe.operation_id, ii.template_id, ii.state
+       FROM operation_escrow oe
+       JOIN item_instances ii ON ii.id = oe.item_id
+      WHERE (oe.depositor_scope='account' AND oe.depositor_id=$1)
+         OR (oe.depositor_scope='character' AND oe.depositor_id=$2)
+      ORDER BY oe.created_at DESC`,
+    [acctId, charId],
+  )).rows;
+
+  const escrowedIds = new Set<string>();
+  const escrowedItems = escrowRows.map((er) => {
+    const itemId = String(er.item_id);
+    const opId = String(er.operation_id);
+    const tplId = String(er.template_id);
+    escrowedIds.add(itemId);
+    const op = opById.get(opId) || null;
+    const ms = mysteryById.get(opId) || null;
+    const linkedGraphId = op?.graphId || ms?.graphId || null;
+    const titleOfWork = op?.title || ms?.title || 'Active Fieldwork Commitment';
+    return {
+      id: itemId,
+      templateId: tplId,
+      title: ITEM_TEMPLATES[tplId]?.title || tplId,
+      state: String(er.state || 'escrowed'),
+      kind: op ? 'operation' : 'mystery',
+      origin: op ? `Escrowed for ${op.title}` : ms ? `Escrowed for ${ms.title}` : 'Committed to fieldwork escrow',
+      graphId: linkedGraphId,
+      operationId: opId,
+      titleOfWork,
+      returnConditions: 'Released back to your custody when the case or operation closes or is canceled.',
+    };
+  });
+
   const all = [
-    ...acctInv.items.map((it: DomainValue) => ({ ...it, scopeLabel: 'Account custody' })),
-    ...charInv.items.map((it: DomainValue) => ({ ...it, scopeLabel: `Carried by ${ch.name}` })),
-  ];
-  return {
-    items: all.map((it: DomainValue) => ({
+    ...acctInv.items.map((it: { id: string; templateId: string; state?: string }) => ({ ...it, scopeLabel: 'Account custody' })),
+    ...charInv.items.map((it: { id: string; templateId: string; state?: string }) => ({ ...it, scopeLabel: `Carried by ${ch.name}` })),
+  ].filter((it) => !escrowedIds.has(String(it.id)));
+
+  const ownedItems = all.map((it) => {
+    const tplId = String(it.templateId);
+    const reqLink = activeReqByTemplate.get(tplId) || null;
+    const keepsakeGraphId = Object.hasOwn(KEEPSAKE_GRAPH_BY_TEMPLATE, tplId) ? KEEPSAKE_GRAPH_BY_TEMPLATE[tplId] : null;
+    const keepsakeMystery = keepsakeGraphId ? mysteryByGraph.get(keepsakeGraphId) || null : null;
+    const pierLink = tplId === 'item:quiet_pier_manifest' && activePierOp ? activePierOp : null;
+
+    const kind = pierLink ? 'operation' : (reqLink || keepsakeMystery ? 'mystery' : null);
+    const linkedGraphId = pierLink?.graphId || reqLink?.graphId || keepsakeMystery?.graphId || keepsakeGraphId || null;
+    const linkedOpId = pierLink?.id || reqLink?.operationId || (keepsakeMystery ? keepsakeMystery.id : null);
+    const titleOfWork = pierLink?.title
+      || reqLink?.title
+      || keepsakeMystery?.title
+      || (keepsakeGraphId ? String(resolveMysteryGraph(keepsakeGraphId, nowMs, { allowHistoricalTimed: true })?.title || it.scopeLabel) : it.scopeLabel);
+
+    return {
       id: it.id,
-      templateId: it.templateId,
-      title: ITEM_TEMPLATES[it.templateId]?.title || it.templateId,
+      templateId: tplId,
+      title: ITEM_TEMPLATES[tplId]?.title || tplId,
       state: it.state || 'active',
+      ...(kind ? { kind } : {}),
       origin: it.scopeLabel,
-      graphId: null,
-      operationId: null,
-      titleOfWork: it.scopeLabel,
-      returnConditions: 'Conserved item stays in your account or current character custody.',
-    })),
+      graphId: linkedGraphId,
+      operationId: linkedOpId,
+      titleOfWork,
+      returnConditions: linkedOpId
+        ? `Linked to ${titleOfWork}; conserved in your account or current character custody.`
+        : 'Conserved item stays in your account or current character custody.',
+    };
+  });
+
+  return {
+    items: [...escrowedItems, ...ownedItems],
   };
 }
 
@@ -1290,21 +1593,112 @@ export async function questingBoard(db: Queryable, accountId: DomainValue, ch: C
   }
   const distinctCases = uniqueCompleted.length;
   const nowMs = Date.now();
+  const activeTimedGraphs = activeTimedWorldGraphs(nowMs) as Array<{ id: string; district?: string; title?: string }>;
+  const timedByDistrict = new Map<string, string>();
+  for (const tg of activeTimedGraphs) {
+    if (tg?.district && tg?.id) timedByDistrict.set(String(tg.district).toLowerCase(), String(tg.id));
+  }
+  const primaryTimedId = activeTimedGraphs[0]?.id ? String(activeTimedGraphs[0].id) : null;
+  const followupForDistrict = (dist: string, excludeGraphId?: string): string | null => {
+    const key = dist.toLowerCase();
+    const timed = timedByDistrict.get(key) || null;
+    if (timed && timed !== excludeGraphId) return timed;
+    const storyId = `district-${key}-story`;
+    if (storyId !== excludeGraphId) return storyId;
+    if (primaryTimedId && primaryTimedId !== excludeGraphId) return primaryTimedId;
+    return storyId;
+  };
+
   const districtScenes = uniqueCompleted
     .map((r: DomainValue) => {
       const graph = resolveMysteryGraph(r.graph_id, nowMs, { allowHistoricalTimed: true });
       const dist = graph?.district || graph?.nodes?.[0]?.district || null;
       if (!graph || !dist) return null;
+      const distKey = String(dist).toLowerCase();
       return {
         id: `aftermath:${graph.id}`,
         scope: 'personal',
-        districtId: dist,
+        districtId: distKey,
         title: `${graph.title} — closed on the record`,
-        text: `Locals in ${dist} still remember how you settled ${graph.title}.`,
-        followupNamespace: null,
+        text: `Locals in ${distKey} still remember how you settled ${graph.title}.`,
+        followupNamespace: followupForDistrict(distKey, String(graph.id)),
       };
     })
     .filter(Boolean);
+
+  const acctStr = String(accountId);
+  const vendettaRow = (await db.query<{ avenger_account: string; target_account: string; sworn: string; kills: number }>(
+    `SELECT avenger_account, target_account, sworn, kills
+       FROM vendettas
+      WHERE (avenger_account=$1 OR target_account=$1)
+        AND NOT COALESCE(concealed, false)
+        AND expires_at > now()
+      ORDER BY expires_at DESC
+      LIMIT 1`,
+    [acctStr],
+  )).rows[0] || null;
+  const topRivalRow = (await db.query<{ acct: string; n: string | number; last_at: string }>(
+    `SELECT aggressor_account AS acct, COUNT(*) AS n, MAX(at) AS last_at
+       FROM rival_events
+      WHERE victim_account=$1
+      GROUP BY aggressor_account
+      ORDER BY COUNT(*) DESC, MAX(at) DESC
+      LIMIT 1`,
+    [acctStr],
+  )).rows[0] || null;
+
+  let nemesis: {
+    name: string;
+    characterId: string | null;
+    district: string;
+    strikes: number;
+    vendetta: boolean;
+    response: string;
+    followupNamespace: string | null;
+  } | null = null;
+
+  const nemesisAcct = vendettaRow
+    ? (String(vendettaRow.avenger_account) === acctStr ? String(vendettaRow.target_account) : String(vendettaRow.avenger_account))
+    : (topRivalRow?.acct ? String(topRivalRow.acct) : null);
+
+  if (nemesisAcct) {
+    const liveRival = (await db.query<{ id: string; name: string; loc: string }>(
+      'SELECT id, name, loc FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+      [nemesisAcct],
+    )).rows[0] || null;
+    const lastRival = liveRival || (await db.query<{ id: string; name: string; loc: string }>(
+      'SELECT id, name, loc FROM characters WHERE account_id=$1 ORDER BY created_at DESC LIMIT 1',
+      [nemesisAcct],
+    )).rows[0] || null;
+    const latestEvt = (await db.query<{ kind: string }>(
+      `SELECT kind FROM rival_events
+        WHERE victim_account=$1 AND aggressor_account=$2
+        ORDER BY at DESC LIMIT 1`,
+      [acctStr, nemesisAcct],
+    )).rows[0] || null;
+    const strikeCount = topRivalRow && String(topRivalRow.acct) === nemesisAcct
+      ? Number(topRivalRow.n || 0)
+      : Number((await db.query<{ n: string | number }>(
+          'SELECT COUNT(*) AS n FROM rival_events WHERE victim_account=$1 AND aggressor_account=$2',
+          [acctStr, nemesisAcct],
+        )).rows[0]?.n || 0);
+    const rivalName = String(lastRival?.name || 'An unnamed rival');
+    const rivalDist = String(liveRival?.loc || ch.loc || 'docks').toLowerCase();
+    const distLabel = (DISTRICTS as Array<{ id: string; name: string }>).find((d) => d.id === rivalDist)?.name || rivalDist;
+    const latestKind = latestEvt?.kind ? String(latestEvt.kind).replace(/_/g, ' ') : 'street trouble';
+    const response = vendettaRow
+      ? `A sworn vendetta over ${String(vendettaRow.sworn || 'old blood')} keeps ${rivalName} watching your trail around ${distLabel}.`
+      : `${rivalName} has moved on you ${strikeCount} time${strikeCount === 1 ? '' : 's'} (latest: ${latestKind}) and word puts them near ${distLabel}.`;
+    nemesis = {
+      name: rivalName,
+      characterId: liveRival?.id ? String(liveRival.id) : null,
+      district: rivalDist,
+      strikes: strikeCount,
+      vendetta: Boolean(vendettaRow),
+      response,
+      followupNamespace: followupForDistrict(rivalDist),
+    };
+  }
 
   return {
     reputation: {
@@ -1321,12 +1715,12 @@ export async function questingBoard(db: Queryable, accountId: DomainValue, ch: C
       summary: `Favor ${f.favor}/3 in ${f.loc || 'the city'}.`,
     })),
     districtScenes,
-    nemesis: null,
+    nemesis,
     services: [
       {
         id: 'reading-room',
         title: 'Archive Reading Room',
-        summary: 'Practice isolating decisive evidence from noise. Pure skill drill — grants no cash or items.',
+        summary: 'Practice isolating decisive evidence from noise. Awards +15 respect once per day — grants no cash or items.',
         unlocked: true,
         exercise: {
           id: PRACTICE_EXERCISE.id,
@@ -1340,7 +1734,13 @@ export async function questingBoard(db: Queryable, accountId: DomainValue, ch: C
   };
 }
 
-export async function submitQuestingPractice(client: PoolClientLike, accountId: DomainValue, body: DomainValue = {}) {
+export async function submitQuestingPractice(
+  client: PoolClientLike,
+  accountId: unknown,
+  body: Record<string, unknown> = {},
+  ch?: CharacterRecord,
+  h?: ActionContext,
+) {
   const exerciseId = safeStr(body?.exerciseId);
   if (exerciseId !== PRACTICE_EXERCISE.id) throw new GameError('bad_exercise', 'Unknown practice exercise.');
   if (body?.ids !== undefined && (!Array.isArray(body.ids) || body.ids.some((x: unknown) => typeof x !== 'string'))) {
@@ -1354,7 +1754,19 @@ export async function submitQuestingPractice(client: PoolClientLike, accountId: 
       'INSERT INTO ux_questing_practice (account_id, exercise_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
       [accountId, exerciseId],
     );
-    return { ok: true, solved: true, message: 'Correct — the unbroken 23:50 seal and 00:35 replacement wax stamp prove a post-midnight swap.' };
+    let respectGained = 0;
+    if (ch && h) {
+      const firstDaily = await takeAccountDailyClaim(client, String(accountId), dayOf(), 'ux_questing_practice', 'daily');
+      if (firstDaily) respectGained = gainRespect(h, ch, 15);
+    }
+    return {
+      ok: true,
+      solved: true,
+      ...(respectGained > 0 ? { respectGained } : {}),
+      message: respectGained > 0
+        ? `Correct — the unbroken 23:50 seal and 00:35 replacement wax stamp prove a post-midnight swap (+${respectGained} respect).`
+        : 'Correct — the unbroken 23:50 seal and 00:35 replacement wax stamp prove a post-midnight swap.',
+    };
   }
   return { ok: true, solved: false, message: 'Not quite — compare the arrival seal time against the replacement wax stamp receipt.' };
 }
@@ -1525,7 +1937,14 @@ export async function publishCommunityMystery(client: PoolClientLike, accountId:
   return { ok: true, id: row.id, status: 'published' };
 }
 
-export async function solveCommunityMystery(client: PoolClientLike, accountId: DomainValue, id: DomainValue, body: DomainValue = {}) {
+export async function solveCommunityMystery(
+  client: PoolClientLike,
+  accountId: unknown,
+  id: unknown,
+  body: Record<string, unknown> = {},
+  ch?: CharacterRecord,
+  h?: ActionContext,
+) {
   const row = (await client.query(`SELECT * FROM ux_community_mysteries WHERE id=$1 AND status='published'`, [safeStr(id)])).rows[0];
   if (!row) throw new GameError('not_found', 'Published mystery not found.');
   if (row.author_account_id === accountId) throw new GameError('own_mystery', 'You authored this mystery.');
@@ -1541,7 +1960,19 @@ export async function solveCommunityMystery(client: PoolClientLike, accountId: D
        ON CONFLICT (mystery_id, account_id) DO UPDATE SET solved=true, updated_at=now()`,
       [row.id, accountId],
     );
-    return { ok: true, solved: true, message: 'Case solved — your deduction matches the workshop record.' };
+    let respectGained = 0;
+    if (ch && h) {
+      const firstDaily = await takeAccountDailyClaim(client, String(accountId), dayOf(), 'ux_workshop_solve', 'daily');
+      if (firstDaily) respectGained = gainRespect(h, ch, 15);
+    }
+    return {
+      ok: true,
+      solved: true,
+      ...(respectGained > 0 ? { respectGained } : {}),
+      message: respectGained > 0
+        ? `Case solved — your deduction matches the workshop record (+${respectGained} respect).`
+        : 'Case solved — your deduction matches the workshop record.',
+    };
   }
   return { ok: true, solved: false, message: 'That suspect does not match every clue. Re-read the evidence.' };
 }

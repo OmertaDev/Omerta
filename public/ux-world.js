@@ -127,14 +127,36 @@
       orderPanels(); notify('Workspace panel order saved.');
     }
     function cityMarkup() {
-      const map = boards.map, events = list(boards.events?.events), cases = Object.values(boards.cases || {});
+      const map = boards.map, events = list(boards.events?.events), cases = Object.values(boards.cases || {}), ops = Object.values(boards.operations || {});
       const tabs = state().tabs || {}, validTab = tab => Object.hasOwn(tabs, tab);
       if (!map) return '<p>Your public city map opens here when its current record is available.</p><button class="act" type="button" data-world-refresh>Load current public city facts</button>';
       let content;
       if (layer === 'ownership') content = `<div class="ux-district-scenes">${list(map.districts).map(d => `<article class="ux-district-scene"><div class="ux-shopfront" aria-hidden="true"><i></i><i></i><i></i></div><h4>${esc(d.name)}</h4><div class="ux-turf-sign">${d.holder ? `Turf held by ${esc(d.holder.tag || d.holder.name)}` : d.occupier ? `Occupied by ${esc(d.occupier.name)}` : 'Unclaimed turf'}</div><p>${esc(d.state)}${d.racket ? ` · ${esc(d.racket.typeName)}` : ''}${d.sov ? ` · ${esc(d.sov.name)}` : ''}</p><small>Public district state · neighboring districts: ${esc(list(d.neighbours).join(', '))}</small></article>`).join('')}</div>`;
       else if (layer === 'events') content = events.map(event => `<article class="ux-world-news"><h4>${esc(event.title)}</h4><p>${esc(event.subtitle)}</p>${validTab(event.tab) ? `<button class="act" type="button" data-world-go="${esc(event.tab)}">Open the event</button>` : ''}</article>`).join('') || '<p>No timed public events appear in the current city record.</p>';
       else if (layer === 'venues') content = `<div class="ux-venue-links">${list(state().venues).map(venue => `<button class="act" type="button" data-world-go="${esc(venue.tab)}">${esc(venue.name)}</button>`).join('')}</div>`;
-      else content = cases.flatMap(board => list(board.nodes).filter(node => node.venueId && node.status !== 'excluded').map(node => `<article><h4>${esc(node.title)}</h4><p>${esc(node.venueId)} · ${esc(node.status)}</p><button class="act" type="button" data-world-go="fieldwork">Open your investigation</button></article>`)).join('') || '<p>Open an investigation to add its discovered destinations. Unrevealed locations stay private.</p>';
+      else {
+        const caseCards = cases.flatMap(board => {
+          const graphId = board?.graph?.id || board?.graphId || '';
+          return list(board?.nodes)
+            .filter(node => node && node.status !== 'excluded' && (node.district || node.venueId || node.type === 'evidence' || node.type === 'choice'))
+            .map(node => {
+              const place = [node.district, node.venueId].filter(Boolean).join(' · ');
+              const kindBadge = node.type === 'evidence' ? ' · Evidence' : node.type === 'choice' ? ' · Choice' : '';
+              const choiceOpts = node.type === 'choice' && list(node.options).length
+                ? `<p><small>Options: ${list(node.options).map(opt => esc(opt?.title || opt?.label || opt?.id || 'Option')).join(' / ')}</small></p>`
+                : '';
+              const opId = node.operationId || board?.operationId || '';
+              return `<article><h4>${esc(node.title || node.id || 'Lead')}</h4><p>${esc([place, node.status || 'available'].filter(Boolean).join(' · '))}${kindBadge}</p>${choiceOpts}<button class="act" type="button" data-world-go="fieldwork"${opId ? ` data-world-op="${esc(opId)}"` : graphId ? ` data-world-graph="${esc(graphId)}"` : ''}>${opId ? 'Open Crew operation' : 'Open your investigation'}</button></article>`;
+            });
+        });
+        const opCards = ops.map(op => {
+          const opId = op?.operationId || op?.id || '';
+          if (!opId) return '';
+          const stepCount = list(op.nodes?.length ? op.nodes : op.steps).length;
+          return `<article><h4>${esc(op.title || 'Crew operation')}</h4><p>Operation · ${esc(op.status || 'active')}${stepCount ? ` · ${stepCount} steps` : ''}</p><button class="act" type="button" data-world-go="fieldwork" data-world-op="${esc(opId)}">Open Crew operation</button></article>`;
+        });
+        content = [...caseCards, ...opCards].filter(Boolean).join('') || '<p>Open an investigation or Crew operation to add its discovered destinations. Unrevealed locations stay private.</p>';
+      }
       return `<label>Map layer <select data-world-layer aria-label="Public city map layer">${['ownership', 'events', 'venues', 'investigation'].map(value => `<option value="${value}" ${layer === value ? 'selected' : ''}>${value}</option>`).join('')}</select></label>${content}<button type="button" class="act" data-world-refresh>Refresh public city facts</button>`;
     }
     function projectMarkup() {
@@ -201,7 +223,14 @@
       });
       host.querySelector('[data-world-layer]')?.addEventListener('change', event => { layer = event.target.value; event.target.blur(); panelSignature = ''; render(); });
       host.querySelector('[data-world-metric]')?.addEventListener('change', event => { metric = event.target.value; event.target.blur(); panelSignature = ''; render(); });
-      host.querySelectorAll('[data-world-go]').forEach(button => button.onclick = () => navigate(button.dataset.worldGo));
+      host.querySelectorAll('[data-world-go]').forEach(button => button.onclick = () => {
+        const target = button.dataset.worldGo;
+        navigate(target);
+        if (target === 'fieldwork') {
+          if (button.dataset.worldOp) document.dispatchEvent(new CustomEvent('omerta:fieldwork-navigate', { detail: { view: 'operations', operationId: button.dataset.worldOp } }));
+          else if (button.dataset.worldGraph) document.dispatchEvent(new CustomEvent('omerta:fieldwork-navigate', { detail: { view: 'mysteries', graphId: button.dataset.worldGraph } }));
+        }
+      });
       host.querySelectorAll('[data-world-refresh]').forEach(button => button.onclick = refreshFacts);
       panelSignature = signature; orderPanels();
       if (tab !== renderedTab) { renderedTab = tab; if (['map', 'city'].includes(tab) && (!boards.map || !boards.mega)) refreshFacts(); }
@@ -216,6 +245,7 @@
       else if (route === '/v1/results') boards.results = body;
       else if (route === '/v1/home') { boards.events = body.cityEvents; boards.results = body.results; }
       else if (/^\/v1\/worldgraph\/mysteries\/[^/]+$/.test(route)) { boards.cases ||= {}; boards.cases[route] = body; }
+      else if (/^\/v1\/worldgraph\/operations\/[^/]+$/.test(route) && !route.endsWith('/role')) { boards.operations ||= {}; boards.operations[route] = body; }
       if (route === '/v1/me') {
         const me = body.character || body, current = data(), sample = { id: me.id, at: new Date().toISOString(), level: num(me.level), respect: num(me.respect), trades: Object.fromEntries(list(me.trades).map(track => [track.id, num(track.xp)])) };
         const previous = list(current.samples).at(-1);

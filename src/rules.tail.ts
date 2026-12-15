@@ -3431,9 +3431,9 @@ export const BOOK: DomainValue = {
             { id: 'g_estate_5', label: 'Upgrade Estate to The Compound (Tier 5)', kind: 'owned', check: 'estate', at: 5 },
             { id: 'g_crown_1', label: 'Crown your Dynasty (Tier 1)', kind: 'acct', field: 'dynasty_crown', at: 1 },
             { id: 'g_rico_seal_1', label: 'Earn a Clean Hands Seal', kind: 'acct', field: 'rico_seals', at: 1 },
-            { id: 'g_mast_50', label: 'Push any trade to Level 50', kind: 'mastery', at: 50 },
-            { id: 'g_ladder_3', label: 'Reach Rung 3 on the Stake Ladder', kind: 'owned', check: 'ladder', at: 3 },
-            { id: 'g_skill_10', label: 'Learn 10 skills', kind: 'owned', check: 'skills', at: 10 },
+            { id: 'g_mast_50', label: 'Push any trade to Level 35', kind: 'mastery', at: 35 },
+            { id: 'g_ladder_3', label: 'Reach Rung 2 on the Stake Ladder', kind: 'owned', check: 'ladder', at: 2 },
+            { id: 'g_skill_10', label: 'Learn 7 skills', kind: 'owned', check: 'skills', at: 7 },
           ] },
         ] },
         { id: 'ch7_contracts', title: 'Capo Contracts', missions: [
@@ -3459,7 +3459,7 @@ export const BOOK: DomainValue = {
           { id: 'b_underboss_mastery', title: 'Master the underworld craft', tab: 'life', goals: [
             { id: 'g_mast_75', label: 'Master any trade to Level 50', kind: 'mastery', at: 50 },
             { id: 'g_mast_8tracks', label: 'School 8 distinct trades', kind: 'mastery', tracks: 8 },
-            { id: 'g_ladder_5', label: 'Reach Rung 4 on the Stake Ladder', kind: 'owned', check: 'ladder', at: 4 },
+            { id: 'g_ladder_5', label: 'Reach Rung 3 on the Stake Ladder', kind: 'owned', check: 'ladder', at: 3 },
             { id: 'g_m24', label: 'The Hundred-Year Deed', kind: 'mission', ref: 'm24' },
           ] },
         ] },
@@ -3481,7 +3481,7 @@ export const BOOK: DomainValue = {
             { id: 'g_skill_15', label: 'Learn 10 skills', kind: 'owned', check: 'skills', at: 10 },
             { id: 'g_tycoon_1m', label: 'Earn $1,000,000 lifetime tycoon income', kind: 'acct', field: 'tycoon_earned', at: 1000000 },
             { id: 'g_heists_25', label: 'Pull 25 lifetime heists', kind: 'acct', field: 'heists_pulled', at: 25 },
-            { id: 'g_ladder_7', label: 'Reach the top of the Stake Ladder', kind: 'owned', check: 'ladder', at: 4 },
+            { id: 'g_ladder_7', label: 'Reach the top of the Stake Ladder (Rung 4)', kind: 'owned', check: 'ladder', at: 4 },
           ] },
         ] },
       ],
@@ -3660,6 +3660,20 @@ export const MENTOR = {
   ],
 };
 export const mentorRankOf = (n: DomainValue) => MENTOR.RANKS.reduce((a: DomainValue, r: DomainValue) => (Number(n) >= r.at ? r : a), MENTOR.RANKS[0]);
+
+export interface MentorPostGradMilestone {
+  readonly lvl: number;
+  readonly title: string;
+  readonly respect: number;
+}
+
+export const MENTOR_GRADUATE_BONUS = Object.freeze({
+  FAMILY_RECRUIT_RESPECT: 100,
+  POST_GRAD_MILESTONES: Object.freeze<readonly MentorPostGradMilestone[]>([
+    Object.freeze({ lvl: 25, title: 'Made Protege', respect: 50 }),
+    Object.freeze({ lvl: 30, title: 'Bloodline Successor', respect: 100 }),
+  ]),
+});
 
 // ═══ THE STREAK (the daily-login habit loop) ═══
 export const STREAK = {
@@ -4543,3 +4557,42 @@ export const ROAD_TO_30_MILESTONES: readonly DomainValue[] = Object.freeze([
   Object.freeze({ level: 25, title: 'Underboss Track',   rewardLabel: 'Guaranteed Epic Hot Gear + Crew Round of Rye',  tier: 'epic',     kind: 'gear',   bonusItemId: 'hl_crewrye' }),
   Object.freeze({ level: 30, title: 'Made at Thirty',    rewardLabel: 'Guaranteed Epic Hot Gear + Syndicate War Chest', tier: 'epic',    kind: 'gear',   bonusItemId: 'hl_warchest' }),
 ]);
+
+export interface EndgameMilestone {
+  readonly level: number;
+  readonly title: string;
+  readonly prestigeTitle: string;
+  readonly rewardLabel: string;
+  readonly respectBonusPct: number;
+  readonly hotLootDropBonus: number;
+  readonly hotLootPityBonus: number;
+}
+
+export const ENDGAME_MILESTONES: readonly EndgameMilestone[] = Object.freeze([
+  Object.freeze({ level: 40,  title: 'Made Legend',      prestigeTitle: 'The Heavyweight', rewardLabel: 'Prestige title "The Heavyweight" · +2% Go Loud Hot Loot luck',                   respectBonusPct: 2,  hotLootDropBonus: 0.02, hotLootPityBonus: 0 }),
+  Object.freeze({ level: 55,  title: 'City Power',       prestigeTitle: 'The Shadow Boss', rewardLabel: 'Prestige title "The Shadow Boss" · +4% Go Loud Hot Loot luck',                   respectBonusPct: 4,  hotLootDropBonus: 0.04, hotLootPityBonus: 0 }),
+  Object.freeze({ level: 70,  title: 'Syndicate Pillar', prestigeTitle: 'The Architect',   rewardLabel: 'Prestige title "The Architect" · +5% Go Loud luck & +1 Tip-Off pity',            respectBonusPct: 6,  hotLootDropBonus: 0.05, hotLootPityBonus: 1 }),
+  Object.freeze({ level: 85,  title: 'Commission Voice', prestigeTitle: 'The Kingmaker',   rewardLabel: 'Prestige title "The Kingmaker" · +7% Go Loud luck & +1 Tip-Off pity',            respectBonusPct: 8,  hotLootDropBonus: 0.07, hotLootPityBonus: 1 }),
+  Object.freeze({ level: 100, title: 'Centurion Don',    prestigeTitle: 'The Centurion',   rewardLabel: 'Prestige title "The Centurion" · +9% Go Loud luck & +1 Tip-Off pity',            respectBonusPct: 10, hotLootDropBonus: 0.09, hotLootPityBonus: 1 }),
+  Object.freeze({ level: 125, title: 'Immortal Boss',    prestigeTitle: 'Don of the City', rewardLabel: 'Prestige title "Don of the City" · +12% Go Loud luck & +2 Tip-Off pity',         respectBonusPct: 12, hotLootDropBonus: 0.12, hotLootPityBonus: 2 }),
+]);
+
+BOOK.ENDGAME_MILESTONES = ENDGAME_MILESTONES;
+
+export function endgameMilestonesOf(level: number) {
+  const lvl = Math.max(1, Math.floor(Number(level) || 1));
+  const unlocked = ENDGAME_MILESTONES.filter((m) => lvl >= m.level);
+  const highest = unlocked.length ? unlocked[unlocked.length - 1] : null;
+  const next = ENDGAME_MILESTONES.find((m) => lvl < m.level) || null;
+  return {
+    level: lvl,
+    currentTitle: highest?.prestigeTitle || null,
+    unlockedCount: unlocked.length,
+    totalCount: ENDGAME_MILESTONES.length,
+    respectBonusPct: highest?.respectBonusPct || 0,
+    hotLootDropBonus: highest?.hotLootDropBonus || 0,
+    hotLootPityBonus: highest?.hotLootPityBonus || 0,
+    next: next ? { level: next.level, title: next.title, prestigeTitle: next.prestigeTitle, rewardLabel: next.rewardLabel } : null,
+    milestones: ENDGAME_MILESTONES.map((m) => ({ ...m, unlocked: lvl >= m.level })),
+  };
+}

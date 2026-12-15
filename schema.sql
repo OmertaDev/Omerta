@@ -5816,3 +5816,27 @@ CREATE TABLE IF NOT EXISTS arena_season_cups (
   PRIMARY KEY (season, cup_id)
 );
 ALTER TABLE sov_structures ADD COLUMN IF NOT EXISTS fortified_until TIMESTAMPTZ;
+
+-- Depth Wave 3: Decoupled City 1.5 PvE drill buff + Black Market WorldGraph material trading
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS city_drill_sharp_until TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS wg_market_listings (
+  id TEXT PRIMARY KEY,
+  seller_account_id TEXT NOT NULL,
+  seller_character_id TEXT NOT NULL,
+  seller_name TEXT NOT NULL,
+  template_id TEXT NOT NULL,
+  qty INT NOT NULL,
+  price BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  buyer_account_id TEXT,
+  buyer_character_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sold_at TIMESTAMPTZ,
+  cancelled_at TIMESTAMPTZ,
+  CONSTRAINT wg_market_qty_ck CHECK (qty >= 1),
+  CONSTRAINT wg_market_price_ck CHECK (price >= 1),
+  CONSTRAINT wg_market_status_ck CHECK (status IN ('open', 'sold', 'cancelled'))
+);
+CREATE INDEX IF NOT EXISTS idx_wg_market_open ON wg_market_listings (status, template_id, price, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_wg_market_seller ON wg_market_listings (seller_account_id, status);

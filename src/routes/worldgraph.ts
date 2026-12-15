@@ -7,18 +7,30 @@ import {
   ITEM_TEMPLATES,
   decorateInventory,
   recipeCatalogView,
+  homeFurnishingBonusesOf,
   mysteryCatalogForCharacter,
   historicalMysteriesForAccount,
   loadMysteryProjection,
   startMysteryInstance,
   completeMysteryNode,
+  chooseMysteryOption,
   cancelMysteryInstance,
   salvageGarageCar,
   executeCraftRecipe,
+  worldGraphOperationsBoard,
+  openWorldGraphOperation,
+  getWorldGraphOperationBoard,
+  getWorldGraphOperationRoleView,
+  claimWorldGraphOperationRole,
+  contributeWorldGraphOperationStep,
+  completeWorldGraphOperation,
+  cancelWorldGraphOperation,
   cityOpportunitiesBoard,
   getHomeInterior,
   activateHomeInterior,
   updateHomeLayout,
+  storeHomeItem,
+  retrieveHomeItem,
   hostHomeActivity,
   solveHomeActivity,
   cityEncountersBoard,
@@ -32,6 +44,7 @@ import {
   getHomeRecovery,
   getHomeActivityHistory,
 } from '../worldgraph.ts';
+import { cityHomeRetrieveBodySchema, cityHomeStoreBodySchema } from '../schemas.ts';
 
 export const WORLD_GRAPH_CAPABILITIES = Object.freeze({
   directOnly: true,
@@ -74,7 +87,9 @@ function assertStrictBody(allowedKeys: readonly string[]) {
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
   const mutEmpty = { preHandler: [auth, requireKey, assertStrictBody([])] };
   const mutComplete = { preHandler: [auth, requireKey, assertStrictBody(['interactionId'])] };
+  const mutChoice = { preHandler: [auth, requireKey, assertStrictBody(['optionId', 'interactionId'])] };
   const mutCancel = { preHandler: [auth, requireKey, assertStrictBody(['instanceId'])] };
+  const mutOpOpen = { preHandler: [auth, requireKey, assertStrictBody(['roleId'])] };
 
   app.get('/v1/worldgraph/inventory', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => {
@@ -103,8 +118,15 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   app.get('/v1/worldgraph/recipes', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
       const hl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [req.user.sub])).rows[0];
+      const homeBonuses = await homeFurnishingBonusesOf(client, String(req.user.sub));
       return {
-        recipes: recipeCatalogView(ch, h.owned, await inventoryBoard(client, { scope: 'account', id: req.user.sub }), hl?.heirloom_car_id || null),
+        recipes: recipeCatalogView(
+          ch,
+          h.owned,
+          await inventoryBoard(client, { scope: 'account', id: req.user.sub }),
+          hl?.heirloom_car_id || null,
+          { homeWorkbenchDistrict: homeBonuses.homeWorkbenchUnlocked ? homeBonuses.homeDistrict : null },
+        ),
       };
     }).then((r: DomainValue) => ({ recipes: r.recipes })));
 
@@ -137,6 +159,11 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       completeMysteryNode(client, req.user.sub, ch, req.params.graphId, req.params.nodeId, req.body?.interactionId)
     ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
 
+  app.post('/v1/worldgraph/mysteries/:graphId/choices/:nodeId', mutChoice, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      chooseMysteryOption(client, req.user.sub, ch, req.params.graphId, req.params.nodeId, req.body?.optionId, req.body?.interactionId)
+    ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+
   app.post('/v1/worldgraph/mysteries/:graphId/cancel', mutCancel, async (req: DomainValue) => {
     const instanceId = typeof req.body?.instanceId === 'string' ? req.body.instanceId.trim() : '';
     if (!instanceId) {
@@ -157,19 +184,83 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   });
 
   app.get('/v1/worldgraph/operations', { preHandler: auth }, async (req: DomainValue) =>
-    G.readCharacter(pool, req.user.sub, async () => ({
-      operations: [],
-      recoverableOperations: [],
-    })).then((r: DomainValue) => ({ operations: r.operations, recoverableOperations: r.recoverableOperations })));
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      worldGraphOperationsBoard(client, String(req.user.sub), ch)
+    ).then((r: Record<string, unknown>) => ({
+      catalog: r.catalog,
+      operations: r.operations,
+      recoverableOperations: r.recoverableOperations,
+    })));
+
+  app.post('/v1/worldgraph/operations/:graphId/open', mutOpOpen, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      openWorldGraphOperation(client, String(req.user.sub), ch, req.params.graphId, (req.body || {}) as Record<string, unknown>)));
 
   app.get('/v1/worldgraph/operations/:operationId', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {
-    await G.readCharacter(pool, req.user.sub, async () => ({}));
-    return reply.code(404).send({ error: 'operation_unavailable', message: 'That crew operation is not active on your board.' });
+    const res = await G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => ({
+      operation: await getWorldGraphOperationBoard(client, String(req.user.sub), ch, req.params.operationId),
+    }));
+    if (!res.operation) {
+      return reply.code(404).send({ error: 'operation_unavailable', message: 'That crew operation is not active on your board.' });
+    }
+    return { operation: res.operation };
   });
 
   app.get('/v1/worldgraph/operations/:operationId/role', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {
-    await G.readCharacter(pool, req.user.sub, async () => ({}));
-    return reply.code(404).send({ error: 'operation_unavailable', message: 'No active role assignment exists for that operation.' });
+    const res = await G.readCharacter(pool, req.user.sub, async (_ch: CharacterRecord, client: PoolClientLike) => ({
+      roleView: await getWorldGraphOperationRoleView(client, String(req.user.sub), req.params.operationId),
+    }));
+    if (!res.roleView) {
+      return reply.code(404).send({ error: 'operation_unavailable', message: 'No active role assignment exists for that operation.' });
+    }
+    return res.roleView;
+  });
+
+  app.post('/v1/worldgraph/operations/:operationId/roles/:roleId/claim', mutEmpty, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      claimWorldGraphOperationRole(client, String(req.user.sub), ch, req.params.operationId, req.params.roleId)));
+
+  app.post('/v1/worldgraph/operations/:operationId/steps/:nodeId/contribute', mutEmpty, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      contributeWorldGraphOperationStep(client, String(req.user.sub), ch, req.params.operationId, req.params.nodeId)));
+
+  app.post('/v1/worldgraph/operations/:operationId/complete', mutEmpty, async (req: DomainValue) =>
+    G.withCharacter(
+      pool,
+      req.user.sub,
+      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        completeWorldGraphOperation(client, String(req.user.sub), ch, h, req.params.operationId),
+      {
+        beforeCharacterLock: async (client: PoolClientLike) => {
+          const callerId = (await client.query<{ id: string }>(
+            'SELECT id FROM characters WHERE account_id=$1 AND alive',
+            [req.user.sub],
+          )).rows[0]?.id;
+          const roleCharRows = (await client.query<{ character_id: string }>(
+            'SELECT character_id FROM world_operation_roles WHERE operation_id=$1',
+            [req.params.operationId],
+          )).rows;
+          const ids = [...new Set([callerId, ...roleCharRows.map((r) => r.character_id)].filter(Boolean).map(String))].sort();
+          for (const id of ids) {
+            await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [id]);
+          }
+        },
+      },
+    ));
+
+  app.post('/v1/worldgraph/operations/:operationId/cancel', mutEmpty, async (req: DomainValue) => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await cancelWorldGraphOperation(client, String(req.user.sub), req.params.operationId);
+      await client.query('COMMIT');
+      return res;
+    } catch (e: unknown) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw G.deadlockToRetry(e);
+    } finally {
+      client.release();
+    }
   });
 
   app.get('/v1/city/opportunities', { preHandler: auth }, async (req: DomainValue) =>
@@ -188,12 +279,12 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
 
   app.post('/v1/city/encounters/start', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
-      startCityEncounter(client, ch, req.body || {})));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      startCityEncounter(client, ch, (req.body || {}) as Record<string, unknown>, h)));
 
   app.post('/v1/city/encounters/:id/act', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
-      actCityEncounter(client, ch, req.params.id, req.body || {})));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      actCityEncounter(client, ch, req.params.id, (req.body || {}) as Record<string, unknown>, h)));
 
   app.get('/v1/city/homes', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
@@ -236,11 +327,39 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
       updateHomeLayout(ch, { homeKey: req.body?.homeKey, furnishings: req.body?.furnishings, layout: req.body?.layout }, client)));
 
+  app.post('/v1/city/home/store', { preHandler: auth, schema: { body: cityHomeStoreBodySchema } }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      storeHomeItem(ch, (req.body || {}) as Record<string, unknown>, client)));
+
+  app.post('/v1/city/home/retrieve', { preHandler: auth, schema: { body: cityHomeRetrieveBodySchema } }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      retrieveHomeItem(ch, (req.body || {}) as Record<string, unknown>, client)));
+
   app.post('/v1/city/home/host', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
       hostHomeActivity(ch, { homeKey: req.body?.homeKey, puzzleId: req.body?.puzzleId }, client)));
 
   app.post('/v1/city/home/activities/:activityId/solve', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      solveHomeActivity(ch, req.params.activityId, { answer: req.body?.answer }, client, h)));
+    G.withCharacter(
+      pool,
+      req.user.sub,
+      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        solveHomeActivity(ch, req.params.activityId, { answer: req.body?.answer }, client, h),
+      {
+        beforeCharacterLock: async (client: PoolClientLike) => {
+          const callerId = (await client.query<{ id: string }>(
+            'SELECT id FROM characters WHERE account_id=$1 AND alive',
+            [req.user.sub],
+          )).rows[0]?.id;
+          const actRow = (await client.query<{ host_character_id: string }>(
+            'SELECT host_character_id FROM city_home_activities WHERE id=$1',
+            [req.params.activityId],
+          )).rows[0];
+          const ids = [...new Set([callerId, actRow?.host_character_id].filter(Boolean).map(String))].sort();
+          for (const id of ids) {
+            await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [id]);
+          }
+        },
+      },
+    ));
 }

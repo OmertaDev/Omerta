@@ -163,6 +163,7 @@ export async function mintItem(
   client: Queryable,
   owner: OwnerRef,
   templateId: string,
+  opts: { initialDurability?: number } = {},
 ): Promise<ItemInstanceView> {
   const o = checkOwner(owner);
   const id = crypto.randomUUID();
@@ -180,12 +181,21 @@ export async function mintItem(
      VALUES ($1, 'create_item', $2, $3, $4, $5, '{}', now())`,
     [guardKey, o.scope, o.id, reqHash, id],
   );
+  const createEventId = crypto.randomUUID();
   await client.query(
     `INSERT INTO item_events
        (id, event_key, event_kind, provenance_kind, item_id, template_id, quality, to_owner_scope, to_owner_id, reason, idempotency_key)
      VALUES ($1, 'created:0', 'created', 'crafted', $2, $3, 'standard', $4, $5, 'mint_item', $6)`,
-    [crypto.randomUUID(), id, templateId, o.scope, o.id, guardKey],
+    [createEventId, id, templateId, o.scope, o.id, guardKey],
   );
+  if (opts.initialDurability != null && Number.isFinite(opts.initialDurability)) {
+    const dur = Math.max(1, Math.min(150, Math.floor(opts.initialDurability)));
+    await client.query(
+      `INSERT INTO item_durability_states (item_id, creation_event, remaining, revision)
+       VALUES ($1, $2, $3, 1)`,
+      [id, createEventId, dur],
+    );
+  }
   return {
     id: String(row.id),
     templateId: String(row.template_id),
@@ -280,6 +290,111 @@ export async function transferItem(
        (id, event_key, event_kind, provenance_kind, item_id, template_id, quality, from_owner_scope, from_owner_id, to_owner_scope, to_owner_id, reason, idempotency_key)
      VALUES ($1, 'transferred:0', 'transferred', 'transferred', $2, $3, 'standard', $4, $5, $6, $7, 'transfer_item', $8)`,
     [eventId, r.id, r.template_id, from.scope, from.id, to.scope, to.id, guardKey],
+  );
+  return {
+    id: String(r.id),
+    templateId: String(r.template_id),
+    state: r.state as ItemInstanceState,
+    escrowed: false,
+    createdAt: new Date(r.created_at).toISOString(),
+    updatedAt: new Date(r.updated_at).toISOString(),
+  };
+}
+
+export async function storeAccountItem(
+  client: Queryable,
+  accountId: string,
+  itemId: string,
+): Promise<ItemInstanceView> {
+  const acc = String(accountId || '').trim();
+  const id = String(itemId || '').trim();
+  if (!acc || !id) throw new GameError('item_unavailable', 'Choose an active account-owned item to store.');
+  const res = await client.query<{
+    id: string;
+    template_id: string;
+    state: string;
+    created_at: string | Date;
+    updated_at: string | Date;
+  }>(
+    `UPDATE item_instances
+        SET state='stored', updated_at=now()
+      WHERE id=$1 AND owner_scope='account' AND owner_id=$2 AND state='active' AND definition_hash IS NULL
+        AND NOT EXISTS (SELECT 1 FROM operation_escrow e WHERE e.item_id = item_instances.id)
+      RETURNING id, template_id, state, created_at, updated_at`,
+    [id, acc],
+  );
+  if (!res.rowCount) {
+    throw new GameError('item_unavailable', 'That item is not an active, unescrowed account item eligible for storage.');
+  }
+  const r = res.rows[0];
+  const eventId = crypto.randomUUID();
+  const guardKey = `store:${r.id}:${eventId}`;
+  const reqHash = crypto.createHash('sha256').update(guardKey).digest('hex');
+  await client.query(
+    `INSERT INTO item_mutation_guards
+       (idempotency_key, mutation_kind, owner_scope, owner_id, request_hash, reservation_id, result_json, completed_at)
+     VALUES ($1, 'store_item', 'account', $2, $3, $4, '{}', now())`,
+    [guardKey, acc, reqHash, r.id],
+  );
+  await client.query(
+    `INSERT INTO item_events
+       (id, event_key, event_kind, provenance_kind, item_id, template_id, quality,
+        from_owner_scope, from_owner_id, to_owner_scope, to_owner_id, reason, idempotency_key)
+     VALUES ($1, 'stored:0', 'stored', 'modified', $2, $3, 'standard',
+             'account', $4, 'account', $4, 'city_home_store', $5)`,
+    [eventId, r.id, r.template_id, acc, guardKey],
+  );
+  return {
+    id: String(r.id),
+    templateId: String(r.template_id),
+    state: r.state as ItemInstanceState,
+    escrowed: false,
+    createdAt: new Date(r.created_at).toISOString(),
+    updatedAt: new Date(r.updated_at).toISOString(),
+  };
+}
+
+export async function retrieveStoredAccountItem(
+  client: Queryable,
+  accountId: string,
+  itemId: string,
+): Promise<ItemInstanceView> {
+  const acc = String(accountId || '').trim();
+  const id = String(itemId || '').trim();
+  if (!acc || !id) throw new GameError('item_unavailable', 'Choose a stored item to retrieve.');
+  const res = await client.query<{
+    id: string;
+    template_id: string;
+    state: string;
+    created_at: string | Date;
+    updated_at: string | Date;
+  }>(
+    `UPDATE item_instances
+        SET state='active', updated_at=now()
+      WHERE id=$1 AND owner_scope='account' AND owner_id=$2 AND state='stored'
+      RETURNING id, template_id, state, created_at, updated_at`,
+    [id, acc],
+  );
+  if (!res.rowCount) {
+    throw new GameError('item_unavailable', 'That stored item could not be found in your custody records.');
+  }
+  const r = res.rows[0];
+  const eventId = crypto.randomUUID();
+  const guardKey = `retrieve:${r.id}:${eventId}`;
+  const reqHash = crypto.createHash('sha256').update(guardKey).digest('hex');
+  await client.query(
+    `INSERT INTO item_mutation_guards
+       (idempotency_key, mutation_kind, owner_scope, owner_id, request_hash, reservation_id, result_json, completed_at)
+     VALUES ($1, 'retrieve_stored_item', 'account', $2, $3, $4, '{}', now())`,
+    [guardKey, acc, reqHash, r.id],
+  );
+  await client.query(
+    `INSERT INTO item_events
+       (id, event_key, event_kind, provenance_kind, item_id, template_id, quality,
+        from_owner_scope, from_owner_id, to_owner_scope, to_owner_id, reason, idempotency_key)
+     VALUES ($1, 'retrieved:0', 'retrieved', 'modified', $2, $3, 'standard',
+             'account', $4, 'account', $4, 'city_home_retrieve', $5)`,
+    [eventId, r.id, r.template_id, acc, guardKey],
   );
   return {
     id: String(r.id),
