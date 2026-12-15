@@ -55,6 +55,12 @@ const PARAMS = loadMarketV2Params();
 const pct = (bps: number) => `${(bps / 100).toFixed(2)}%`;
 const ROBINHOOD_CHAIN_ID = 4663;
 const ROBINHOOD_EXPLORER_URL = 'https://robinhoodchain.blockscout.com';
+const CANONICAL_CHAIN_META: Readonly<Record<number, { name: string; explorerBaseUrl: string }>> = {
+  1: { name: 'Ethereum', explorerBaseUrl: 'https://etherscan.io' },
+  8453: { name: 'Base', explorerBaseUrl: 'https://basescan.org' },
+  84532: { name: 'Base Sepolia', explorerBaseUrl: 'https://sepolia.basescan.org' },
+  [ROBINHOOD_CHAIN_ID]: { name: 'Robinhood Chain', explorerBaseUrl: ROBINHOOD_EXPLORER_URL },
+};
 const HASH_RE = /^0x[0-9a-f]{64}$/i;
 const ZERO_HASH = '0x' + '0'.repeat(64);
 const DEFI_CACHE_TTL_MS = 10_000;
@@ -755,8 +761,9 @@ function assembleDefiSnapshot(params: {
   oracleHealthy: boolean | null;
   oracleSource: string | null;
   swapCfg: ReturnType<typeof resolveSwapConfig>;
+  viewerAddress: `0x${string}` | null;
 }) {
-  const { observedAt, chainCfg, liveRpc, reserve, oracle, oracleRateWei, oracleHealthy, oracleSource, swapCfg } = params;
+  const { observedAt, chainCfg, liveRpc, reserve, oracle, oracleRateWei, oracleHealthy, oracleSource, swapCfg, viewerAddress } = params;
   const configured = Boolean(chainCfg || (liveRpc && liveRpc.contracts.length > 0));
   const contracts: Array<Record<string, unknown>> = [];
   if (liveRpc?.contracts?.length) {
@@ -790,7 +797,11 @@ function assembleDefiSnapshot(params: {
   if (liveRpc?.warnings?.length) warnings.push(...liveRpc.warnings);
 
   const effectiveChainId = liveRpc?.chainId ?? chainCfg?.chainId ?? null;
-  const explorerBaseUrl = configured && effectiveChainId === ROBINHOOD_CHAIN_ID ? ROBINHOOD_EXPLORER_URL : null;
+  const chainMeta = effectiveChainId != null ? CANONICAL_CHAIN_META[effectiveChainId] ?? null : null;
+  const explorerBaseUrl = configured ? (chainMeta?.explorerBaseUrl ?? null) : null;
+  const networkName = configured
+    ? (chainMeta?.name ?? (effectiveChainId != null ? `Chain ${effectiveChainId}` : 'Robinhood Chain'))
+    : null;
   const oracleState = typeof oracle?.state === 'string' ? oracle.state : null;
   const oracleAlert = typeof oracle?.alert === 'boolean' ? oracle.alert : null;
   const actions = buildPublicActions(liveRpc, isLive);
@@ -800,10 +811,11 @@ function assembleDefiSnapshot(params: {
     canonicalStack: PARAMS.canonicalStack,
     retiredLegacyStack: PARAMS.retiredLegacyStack,
     network: {
-      name: configured ? 'Robinhood Chain' : null,
+      name: networkName,
       chainId: configured ? effectiveChainId : null,
       explorerBaseUrl,
     },
+    ...(viewerAddress ? { viewer: { address: viewerAddress, scope: 'public-readonly' as const } } : {}),
     status: {
       ready: isLive,
       phase: isLive ? 'live' : configured ? 'verification_pending' : 'dormant',
@@ -985,6 +997,7 @@ export async function buildDefiSnapshot(
     oracleHealthy,
     oracleSource,
     swapCfg,
+    viewerAddress: walletAddress,
   });
 
   if (canCache) {

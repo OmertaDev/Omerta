@@ -11,6 +11,58 @@
   let refreshQueued = false;
   let refreshPromise = null;
   const friendlyScope = name => name.replace(/^omerta\./, '').split('.').join(' · ');
+  const SCOPE_META = Object.freeze({
+    'omerta.player.read': {
+      badge: 'READ · PLAYER',
+      title: 'Player dossier & missions',
+      description: 'Character vitals, active/next missions, season clock, live City Standing rank, and combat/law notification signals.',
+    },
+    'omerta.inventory.read': {
+      badge: 'READ · INVENTORY',
+      title: 'Inventory, gear & crafting',
+      description: 'Account and living-character inventory, vehicles, weapons, and crafting recipe readiness.',
+    },
+    'omerta.world.read': {
+      badge: 'READ · WORLD',
+      title: 'City map & territory events',
+      description: 'District control state, active turf contests, sovereignty structures, territory events, and city event results.',
+    },
+    'omerta.social.read': {
+      badge: 'READ · SOCIAL',
+      title: 'Crew, Family & operations',
+      description: 'Crew membership, active crew heists, WorldGraph operations, Family diplomacy/conflicts, and shared group objectives.',
+    },
+    'omerta.mysteries.read': {
+      badge: 'READ · MYSTERIES',
+      title: 'Mysteries & discovered clues',
+      description: 'Started investigations, visible choice branches, active clue scrolls, and discovered evidence (never solutions).',
+    },
+    'omerta.economy.read': {
+      badge: 'READ · ECONOMY',
+      title: 'Balances, markets & Market V2',
+      description: 'Game balances, trade-good spreads, fronts/markers/concessions, Market V2 protocol posture, and market notifications.',
+    },
+    'omerta.actions.prepare': {
+      badge: 'PREPARE · APPROVAL',
+      title: 'Propose actions for your approval',
+      description: 'Stage trades, crafts, mystery moves, and syndicate transactions for explicit one-click confirmation here; never executes autonomously.',
+    },
+  });
+  const DEFAULT_EVENT_TOPICS = Object.freeze([
+    { topic: 'player.notification', scope: 'omerta.player.read', scopes: ['omerta.player.read'], coverage: 'Personal combat and law notification signals (payloads stay private).' },
+    { topic: 'economy.notification', scope: 'omerta.economy.read', scopes: ['omerta.economy.read'], coverage: 'Personal market order and auction signals.' },
+    { topic: 'crew.request.created', scope: 'omerta.social.read', scopes: ['omerta.social.read'], coverage: 'Crew join requests visible to the current crew leader.' },
+    { topic: 'family.operation.available', scope: 'omerta.social.read', scopes: ['omerta.social.read'], coverage: 'Active crew/family world operations and ready territory special ops.' },
+    { topic: 'mystery.clue.discovered', scope: 'omerta.mysteries.read', scopes: ['omerta.mysteries.read'], coverage: 'Personal clue-scroll discoveries.' },
+    { topic: 'mystery.state.changed', scope: 'omerta.mysteries.read', scopes: ['omerta.mysteries.read'], coverage: 'Mystery instance, discovered node, and committed choice updates.' },
+    { topic: 'world.event.resolved', scope: 'omerta.world.read', scopes: ['omerta.world.read'], coverage: 'Published city event outcomes.' },
+    { topic: 'territory.control.changed', scope: 'omerta.world.read', scopes: ['omerta.world.read'], coverage: 'District control seizures and sovereignty stronghold builds (no sealed bids).' },
+    { topic: 'mission.available', scope: 'omerta.player.read', scopes: ['omerta.player.read', 'omerta.economy.read'], coverage: 'Family missions whose requirements and cooldowns are satisfied.' },
+    { topic: 'season.milestone.near', scope: 'omerta.player.read', scopes: ['omerta.player.read', 'omerta.economy.read'], coverage: 'Claimable Season Pass tiers, approaching season phase changes, and nearby City Standing ranks.' },
+  ]);
+  function scopeBadgeLabel(name) {
+    return SCOPE_META[name]?.badge || friendlyScope(name).toUpperCase();
+  }
   function element(tag, text, className) {
     const node = document.createElement(tag);
     if (text !== undefined) node.textContent = text;
@@ -74,7 +126,11 @@
       entry.append(heading);
       if (connection.expiresAt) entry.append(element('p', `Expires ${new Date(connection.expiresAt).toLocaleString()}`, 'meta'));
       const scopes = element('ul', undefined, 'scope-list');
-      for (const scope of connection.scopes || []) scopes.append(element('li', friendlyScope(scope)));
+      for (const scope of connection.scopes || []) {
+        const chip = element('li', scopeBadgeLabel(scope));
+        if (SCOPE_META[scope]?.description) chip.title = SCOPE_META[scope].description;
+        scopes.append(chip);
+      }
       entry.append(scopes);
       target.append(entry);
     }
@@ -142,6 +198,41 @@
       target.append(entry);
     }
   }
+  function showEventTopics(topics) {
+    const form = $('connection-form');
+    if (!form) return;
+    let panel = $('live-event-topics');
+    if (!panel) {
+      panel = document.createElement('details');
+      panel.id = 'live-event-topics';
+      const summary = element('summary', 'Live event topics available to connected advisers');
+      const list = element('ul', undefined, 'scope-list');
+      list.id = 'live-event-topics-list';
+      list.style.flexDirection = 'column';
+      list.style.gap = '8px';
+      panel.append(summary, list);
+      const submitBtn = $('create-connection');
+      if (submitBtn && submitBtn.parentNode === form) form.insertBefore(panel, submitBtn);
+      else form.append(panel);
+    }
+    const list = $('live-event-topics-list');
+    if (!list) return;
+    list.replaceChildren();
+    const entries = Array.isArray(topics) && topics.length ? topics : DEFAULT_EVENT_TOPICS;
+    for (const item of entries) {
+      const li = element('li');
+      const reqScopes = Array.isArray(item.scopes) && item.scopes.length ? item.scopes : [item.scope].filter(Boolean);
+      const badges = reqScopes.map(scopeBadgeLabel).join(' + ');
+      const header = element('strong', item.topic);
+      header.style.color = '#eee6d7';
+      const badge = element('span', badges ? ` [${badges}]` : '', 'meta');
+      badge.style.fontFamily = 'ui-monospace, monospace';
+      badge.style.color = '#7ef29a';
+      const desc = element('div', item.coverage || '', 'hint');
+      li.append(header, badge, desc);
+      list.append(li);
+    }
+  }
   function showScopes(data) {
     $('read-scopes').replaceChildren();
     $('prepare-scopes').replaceChildren();
@@ -151,13 +242,25 @@
           || name === 'omerta.coordination.read' || name === 'omerta.coordination.prepare') continue;
       const prepare = name.endsWith('.prepare');
       if (!prepare && !name.endsWith('.read')) continue;
+      const meta = SCOPE_META[name] || null;
       const label = element('label', undefined, 'scope');
       const input = document.createElement('input');
       input.type = 'checkbox'; input.name = 'scope'; input.value = name;
       input.checked = !prepare;
-      label.append(input, element('span', entry.label || entry.description || friendlyScope(name)));
+      const body = element('span');
+      const titleRow = element('span');
+      const title = element('strong', entry.label || meta?.title || friendlyScope(name));
+      const badge = element('span', ` [${scopeBadgeLabel(name)}]`, 'meta');
+      badge.style.fontFamily = 'ui-monospace, monospace';
+      badge.style.color = prepare ? '#e0bd72' : '#7ef29a';
+      titleRow.append(title, badge);
+      body.append(titleRow);
+      const description = entry.description || meta?.description;
+      if (description) body.append(element('div', description, 'hint'));
+      label.append(input, body);
       $(prepare ? 'prepare-scopes' : 'read-scopes').append(label);
     }
+    showEventTopics(data.eventTopics);
   }
   async function refresh() {
     if (loading) {

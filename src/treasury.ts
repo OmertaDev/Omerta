@@ -297,6 +297,7 @@ export async function treasuryStatus(pool: DbPool) {
   const stock = await stockPerTicker(pool);
   return { holds: 'eth+stock', totalEth: held, allocatedEth: allocated, spentOnStockEth: spentOnStock,
     availableEth: available, safeMustHold: allocated, bySource,
+    ethClaimRailStatus: 'dormant_prelaunch', onchainPayoutLive: false,
     stock, safeMustHoldUnits: Object.fromEntries(stock.map((s: DomainValue) => [s.ticker, s.allocated])) };
 }
 
@@ -390,6 +391,9 @@ export async function vaultBoard(db: Queryable, accountId: DomainValue) {
     spentOnStockEth: spentOnStock,
     omrPerEth: px.price, spotOmrPerEth: px.spot, priceStale: px.stale,
     open: !px.stale && available > 0, premiumBps: TREASURY.CLAIM_PREMIUM_BPS,
+    ethClaimRailStatus: 'dormant_prelaunch',
+    onchainPayoutLive: false,
+    warning: 'Pre-launch disclosure: recording an eth_vault allocation burns game $OMR on the internal ledger and does not send on-chain ETH to your wallet yet.',
     mine: { eth: round6(Number(mine?.eth || 0)), costOmr: Number(mine?.cost_omr || 0) },
     claimMin: TREASURY.CLAIM_MIN_OMR, claimDailyOmr: TREASURY.CLAIM_DAILY_OMR,
     claimHeadroomOmr: accountId ? vaultHeadroomOf(acct, Date.now()) : null,

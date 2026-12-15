@@ -14447,7 +14447,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">The seated families vote daily on which stock the city treasury buys with its tax slice.
         ${tkb.leading ? `Today's ballot leads <b>${esc(tkb.leading)}</b>` : `No family has voted yet today — silence buys <b>${esc(tkb.defaultTicker)}</b>`}${(tkb.votes || []).length ? ` · votes: ${tkb.votes.map((v) => `${esc(v.family)} → ${esc(v.ticker)}`).join(' · ')}` : ''}.
         ${tkb.lastResult ? `Yesterday the chamber ${tkb.lastResult.decidedBy === 'chamber' ? 'set' : 'defaulted'} the buy: <b>${tkb.lastResult.ticker}</b>.` : ''}
-        ${tkb.buying === false ? `<span style="color:var(--dim)">(the buy desk opens with the chain — the record accrues now)</span>` : ''}</div></div>` : ''}
+        ${tkb.buying === false ? `<span style="color:var(--dim)">(${esc(tkb.executionNote || 'the buy desk opens with the chain — the record accrues now')})</span>` : ''}</div></div>` : ''}
       <div class="card coach-card"><span class="t" style="color:var(--neon)">THE CITY CHANGES EVERY DAY</span>
         <div class="d">Today's conditions move goods prices, police behavior, and raid odds. Check this board before you plan
         your day: <b>buy goods where they're cheap, sell where they're rich</b> (the Streets tab trades them; convoys and
@@ -15859,44 +15859,6 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     if (currentTab === 'store') retroUX?.store?.(t,S,myOmr);
   }
 
-  let nativeGarageView, nativeGarageSession, nativeGarageRevision = 0;
-  async function mountNativeGarage(element) {
-    const revision = ++nativeGarageRevision, expectedToken = token;
-    try {
-      const { createNativeGarageView } = await import('/nativegarage.js');
-      if (revision !== nativeGarageRevision || expectedToken !== token || !element.isConnected) return;
-      if (!nativeGarageView || nativeGarageSession !== expectedToken) {
-        nativeGarageView?.dispose();
-        nativeGarageSession = expectedToken;
-        nativeGarageView = createNativeGarageView({
-          api: async (method, path, body) => {
-            if (token !== expectedToken) throw new Error('Your session changed. Reopen the garage.');
-            const response = await api(method, path, body);
-            if (response.code >= 400) throw Object.assign(new Error(response.body?.message || response.body?.error || 'The onchain garage is unavailable. Try again.'), { code: response.body?.error });
-            return response.body;
-          },
-          pickProvider: async (pickerOptions) => {
-            if (token !== expectedToken) throw new Error('Your session changed. Reopen the garage.');
-            const provider = await pickProvider(pickerOptions);
-            if (provider) connectedProvider = provider;
-            return provider;
-          },
-          getExpectedWallet: () => {
-            if (token !== expectedToken) throw new Error('Your session changed. Reopen the garage.');
-            const board = nativeGarageView?.client.getState().board;
-            return board?.profile?.wallet || board?.wallet || me?.wallet || null;
-          },
-          storage: sessionStorage,
-        });
-      }
-      await nativeGarageView.mount(element);
-    } catch (error) {
-      if (expectedToken === token && element.isConnected) {
-        element.innerHTML = `<h2>Onchain Garage</h2><p role="alert">${esc(error?.message || 'Unable to load wallet controls. Reopen the garage to retry.')}</p>`;
-      }
-    }
-  }
-
   // ── THE GARAGE: your iron + the armory ──
   let _garageRenderSeq = 0;
   async function renderGarage() {
@@ -15904,11 +15866,6 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const t = $('#tab-garage');
     await refresh();
     if (seq !== _garageRenderSeq || !me) return;
-    if (me?.onchainCrafting) {
-      t.innerHTML = '<section id="native-garage" class="native-garage" aria-label="Onchain garage and foundry"><h2>Onchain Garage</h2><p role="status">Reading confirmed chain state…</p></section>';
-      await mountNativeGarage(t.querySelector('#native-garage'));
-      return;
-    }
     const ownedGuns = new Set(me.guns || []);
     // THE COLLECTION — rarity + the on-chain rail. Bound the covered way (GETBIND) so the
     // mirror guard actually checks these reads.
@@ -17606,6 +17563,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <h2 style="margin-top:12px">Treasury Allocation <span class="d" style="font-size:11px">(spend game $OMR to record an allocation denominated in ETH)</span></h2>
       <div class="card">
         <div class="d">This records an allocation on your account. No ETH is sent to your wallet. Minimum spend: ${vault.claimMin ?? 150} $OMR. Rolling daily limit: ${fmt(vault.claimDailyOmr ?? 12000)} $OMR per account.</div>
+        ${vault.onchainPayoutLive === false ? `<div class="d" style="margin-top:4px;color:var(--warn, #e0bd72)"><span class="chip warn">PRE-LAUNCH · ON-CHAIN ETH PAYOUT DORMANT</span> ${esc(vault.warning || 'Recording an allocation burns game $OMR without sending on-chain ETH yet.')}</div>` : ''}
         ${vault.open ? `
         <div class="d" style="margin-top:6px"><b>${vault.availableEth} ETH</b> available to allocate from ${vault.heldEth} ETH in recorded revenue · ${fmt(vault.omrPerEth)} $OMR per ETH
           <input id="vault-amt" placeholder="$OMR" size="7"> <button class="act" id="vault-claim"${groundOff('The vault')}>record allocation</button></div>

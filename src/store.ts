@@ -6,6 +6,7 @@ import { formatEther, getAddress, keccak256, toBytes } from 'viem';
 import { GameError, notify } from './game.ts';
 import { STORE, PASS, PATRON, MAX_REVIVES_PER_SEASON, packageOf, RETIRED_PACKAGES, passActive, patronTierOf, patronTierName, passPrestigeOf, wireActive, wireTierOf, wireSubTier } from './rules.ts';
 import { spendOmr } from './vanity.ts'; // the audited $OMR till — gates the balance, debits in-memory, ledgers the burn
+import { readPrimaryOracle } from './oracle.ts';
 
 const uid = () => crypto.randomUUID();
 const norm = (addr: DomainValue) => { try { return getAddress(addr); } catch { return null; } };
@@ -321,13 +322,14 @@ export async function plexPackageQuote(db: Queryable, sku: DomainValue) {
   const pkg = packageOf(sku);
   if (!pkg) return null;
   const floor = round6(pkg.priceEth * STORE.PLEX_FLOOR_OMR_PER_ETH);
-  const last = (await db.query('SELECT price_omr_per_eth FROM vig_buyback WHERE real ORDER BY created_at DESC LIMIT 1')).rows[0];
-  const oracle = last ? Number(last.price_omr_per_eth) : null;
-  // defense-in-depth (audit LOW-1): a non-finite/≤0 oracle (only reachable via a hand-corrupted buyback
-  // row — runVigBuyback guards price>0) must never propagate NaN into the price → the spend → §10.4.
-  if (oracle == null || !Number.isFinite(oracle) || oracle <= 0) return { sku, price: floor, oracle: null };
+  const reading = await readPrimaryOracle(db);
+  const oracle = !reading.stale && reading.omrPerEth != null && Number.isFinite(reading.omrPerEth) && reading.omrPerEth > 0
+    ? reading.omrPerEth
+    : null;
+  // defense-in-depth (audit LOW-1): a non-finite/≤0 oracle must never propagate NaN into the price → the spend → §10.4.
+  if (oracle == null) return { sku, price: floor, oracle: null, source: null };
   const price = Math.max(floor, round6(pkg.priceEth * oracle * STORE.PLEX_PREMIUM_BPS / 10000));
-  return { sku, price, oracle };
+  return { sku, price, oracle, source: reading.source };
 }
 
 export async function payPackagePlex(ch: CharacterRecord, sku: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -424,8 +426,10 @@ export async function storeBoard(pool: DbPool, accountId: DomainValue) {
   const nextT = PATRON.TIERS[tierIdx + 1] || null;
   const seasons = Number(a.pass_seasons || 0);
   const prIdx = passPrestigeOf(seasons);
-  const oracleRow = (await pool.query('SELECT price_omr_per_eth FROM vig_buyback WHERE real ORDER BY created_at DESC LIMIT 1')).rows[0];
-  const oracle = oracleRow ? Number(oracleRow.price_omr_per_eth) : null;
+  const oracleReading = await readPrimaryOracle(pool);
+  const oracle = !oracleReading.stale && oracleReading.omrPerEth != null && Number.isFinite(oracleReading.omrPerEth) && oracleReading.omrPerEth > 0
+    ? oracleReading.omrPerEth
+    : null;
   // `plexOmr: null` on a SKU is the POSITIVE claim that this one has a single rail and it is ETH —
   // which is now true of exactly one thing, anything that would MAKE you. Everything else quotes.
   const plexOf = (p: DomainValue) => {

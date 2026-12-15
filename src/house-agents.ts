@@ -5,11 +5,14 @@ import * as G from './game.ts';
 import * as E from './economy.ts';
 import * as K from './kitchen.ts';
 import * as W from './growth.ts';
+import * as Book from './book.ts';
 import * as Boxing from './boxing.ts';
 import * as Business from './business.ts';
 import * as Career from './career.ts';
 import * as Casino from './casino.ts';
+import * as Clues from './clues.ts';
 import * as Convoy from './convoy.ts';
+import * as Corner from './corner.ts';
 import * as Crew from './crew.ts';
 import * as Heists from './heists.ts';
 import * as HotLoot from './hotloot.ts';
@@ -17,6 +20,8 @@ import * as Hustle from './hustle.ts';
 import * as Law from './law.ts';
 import * as Loans from './loans.ts';
 import * as Market from './market.ts';
+import * as Pass from './pass.ts';
+import * as Pen from './pen.ts';
 import * as Port from './port.ts';
 import * as PrimeTime from './primetime.ts';
 import * as Races from './races.ts';
@@ -24,10 +29,12 @@ import * as Ring from './ring.ts';
 import * as S from './social/defense.ts';
 import { rescue } from './social/combat.ts';
 import * as Skills from './skills.ts';
+import * as Sov from './sov.ts';
 import * as Speakeasy from './speakeasy.ts';
 import * as Stable from './stable.ts';
 import * as Syndicate from './syndicate.ts';
 import * as Territory from './territory.ts';
+import * as Underworld from './underworld.ts';
 import { agentTurn } from './agentturn.ts';
 import { crimeChallenge, crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.ts';
 import { residentBetMainEvent, seededToday, spawnResident } from './population.ts';
@@ -41,9 +48,12 @@ export const HOUSE_ROSTER = Object.freeze([
 ]);
 
 const SKIP_KINDS = new Set([
-  'depot_restock', 'depot_receive', 'depot_travel',
-  'delivery_accept', 'delivery_buy', 'delivery_depot_buy', 'delivery_travel', 'delivery_deliver',
   'duel_challenge',
+  'favor_run',
+  'loan_collect',
+  'loan_fund_request',
+  'loan_buy_paper',
+  'business_produce',
 ]);
 
 function houseActionLockHooks(actionId: string) {
@@ -100,6 +110,7 @@ function requiresCounterpartyLock(action: DomainValue) {
   if (id === 'bank:deposit') return true;
   if (action?.kind === 'ally_rescue' || /^rescue:([^:]+)$/.test(id)) return true;
   if (action?.kind === 'loan_repay' && action?.path !== '/v1/loans/house/repay') return true;
+  if (action?.kind === 'favor_run' || action?.kind === 'loan_collect' || action?.kind === 'loan_fund_request' || action?.kind === 'loan_buy_paper') return true;
   return false;
 }
 
@@ -266,6 +277,52 @@ async function executeHouseAction(action: DomainValue, ch: CharacterRecord, clie
       return Hustle.advanceHustle(ch, client, h, undefined);
     case 'primetime_siege_join':
       return PrimeTime.joinSiege(ch, client, h);
+    case 'corner_claim':
+      return Corner.claimCorner(ch, Number(tail('/v1/corner/').replace(/\/claim$/, '')), client, h);
+    case 'boxing_exhibition':
+      return Boxing.exhibitionBout(ch, action.body?.fighter, action.body?.tier, client, h, action.body?.style);
+    case 'boxing_train':
+      return Boxing.trainFighter(ch, action.body?.fighter, action.body?.stat, client, h);
+    case 'stable_circuit':
+      return Stable.raceCircuit(ch, tail('/v1/stable/circuit/'), action.body?.meet, client, h, action.body?.tactic);
+    case 'stable_train':
+      return Stable.trainRacer(ch, tail('/v1/stable/train/'), action.body?.stat, client, h);
+    case 'speakeasy_collect':
+      return Speakeasy.collectSpeakeasy(ch, client, h);
+    case 'speakeasy_stock':
+      return Speakeasy.stockSpeakeasyCellar(ch, tail('/v1/speakeasy/').replace(/\/stock$/, ''), action.body?.goodId, client, h);
+    case 'clue_solve':
+      return action.path === '/v1/clues/dig' ? Clues.dig(ch, client, h) : null;
+    case 'pen_work':
+      return Pen.workYard(ch, client, h);
+    case 'pen_cards':
+      return Pen.yardCards(ch, client, h, { risk: 'safe' });
+    case 'underworld_errand':
+      return Underworld.startErrand(ch, tail('/v1/underworld/').replace(/\/errand$/, ''), client, h);
+    case 'business_stock':
+      return Business.stockBusiness(ch, tail('/v1/business/').replace(/\/stock$/, ''), action.body || {}, client, h);
+    case 'territory_op':
+      return Territory.runTerritoryOp(ch, tail('/v1/territory/').replace(/\/op$/, ''), client, h);
+    case 'sov_collect':
+      return Sov.collectSov(ch, client, h);
+    case 'book_claim':
+      return Book.claimBookChapter(ch, tail('/v1/book/chapters/').replace(/\/claim$/, ''), client, h);
+    case 'pass_claim':
+      return Pass.claimPass(ch, client, h);
+    case 'city_encounter_start': {
+      const wg = await import('./worldgraph.ts');
+      return wg.startCityEncounter(client, ch, { drillId: action.body?.drillId }, h);
+    }
+    case 'city_encounter_act': {
+      const wg = await import('./worldgraph.ts');
+      return wg.actCityEncounter(client, ch, tail('/v1/city/encounters/').replace(/\/act$/, ''), { move: action.body?.move }, h);
+    }
+    case 'worldgraph_mystery_step': {
+      const m = /^\/v1\/worldgraph\/mysteries\/([^/]+)\/nodes\/([^/]+)\/complete$/.exec(String(action.path || ''));
+      if (!m) return null;
+      const wg = await import('./worldgraph.ts');
+      return wg.completeMysteryNode(client, ch.account_id, ch, decodeURIComponent(m[1]), decodeURIComponent(m[2]), action.body?.interactionId);
+    }
     default:
       return null;
   }

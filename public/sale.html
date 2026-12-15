@@ -183,6 +183,8 @@
         <div><dt>Auction allocation</dt><dd id="auction-allocation">— OMR</dd></div>
         <div><dt>ETH cleared</dt><dd id="auction-raised">— ETH</dd></div>
         <div><dt>Bidding closes</dt><dd id="auction-ends">To be announced</dd></div>
+        <div><dt>Launch gate &amp; fee routing</dt><dd id="auction-fees">Dormant · 4.00% Market V2 · 0.30% LP</dd></div>
+        <div><dt>Clearing price &amp; reserve</dt><dd id="auction-price-reserve">—</dd></div>
       </dl>
       <button class="sale-action" id="auction-pending" type="button" disabled>Auction coming soon</button>
       <a class="sale-action" id="auction-link" hidden target="_blank" rel="noopener noreferrer">Open auction <span class="sale-sr-only">(opens in a new tab)</span></a>
@@ -309,6 +311,14 @@
     byId('auction-ends').textContent = end && Number.isFinite(end.getTime())
       ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(end)
       : 'To be announced';
+    const feesEl = byId('auction-fees');
+    if (feesEl && typeof data.feeRoutingText === 'string' && data.feeRoutingText.trim()) {
+      feesEl.textContent = data.feeRoutingText.trim();
+    }
+    const priceReserveEl = byId('auction-price-reserve');
+    if (priceReserveEl && typeof data.priceReserveText === 'string' && data.priceReserveText.trim()) {
+      priceReserveEl.textContent = data.priceReserveText.trim();
+    }
     let auctionUrl = null;
     try { const url = new URL(data.auctionUrl); if (url.protocol === 'https:' && !url.username && !url.password) auctionUrl = url.href; } catch { /* Not linked yet. */ }
     const link = byId('auction-link');
@@ -318,7 +328,9 @@
     if (linked) link.href = auctionUrl;
     byId('auction-pending').hidden = linked;
     byId('auction-pending').textContent = button;
-    byId('auction-message').textContent = message;
+    byId('auction-message').textContent = typeof data.statusMessage === 'string' && data.statusMessage.trim()
+      ? data.statusMessage.trim()
+      : message;
   }
   const districts = {
     docks: ['THE DOCKS', 'warehouses and boats in the misty Docks'],
@@ -376,11 +388,223 @@
     if (linked) link.href = mintUrl;
     byId('deed-pending').hidden = linked;
     byId('deed-pending').textContent = button;
-    byId('deed-message').textContent = message;
+    byId('deed-message').textContent = typeof data.statusMessage === 'string' && data.statusMessage.trim()
+      ? data.statusMessage.trim()
+      : message;
+  }
+  const weiToNumber = (weiStr, decimals = 18) => {
+    if (typeof weiStr !== 'string' || !/^\d+$/.test(weiStr)) return null;
+    try {
+      const raw = BigInt(weiStr);
+      const unit = 10n ** BigInt(decimals);
+      const whole = raw / unit;
+      const frac = String(raw % unit).padStart(decimals, '0').slice(0, 6).replace(/0+$/, '');
+      const parsed = Number(frac ? `${whole}.${frac}` : whole.toString());
+      return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+    } catch { return null; }
+  };
+  const q96ToOmrPerEth = (priceX96Str) => {
+    if (typeof priceX96Str !== 'string' || !/^\d+$/.test(priceX96Str)) return null;
+    try {
+      const p = BigInt(priceX96Str);
+      if (p <= 0n) return null;
+      const scaled = ((1n << 96n) * 1_000_000n) / p;
+      const val = Number(scaled) / 1_000_000;
+      return Number.isFinite(val) && val > 0 ? val : null;
+    } catch { return null; }
+  };
+  const q96ClearedOmr = (acceptedEthWeiStr, priceX96Str, maxOmr) => {
+    if (typeof acceptedEthWeiStr !== 'string' || !/^\d+$/.test(acceptedEthWeiStr)) return null;
+    if (typeof priceX96Str !== 'string' || !/^\d+$/.test(priceX96Str)) return null;
+    try {
+      const eth = BigInt(acceptedEthWeiStr);
+      const p = BigInt(priceX96Str);
+      if (p <= 0n) return null;
+      const omrWei = (eth << 96n) / p;
+      const cleared = weiToNumber(omrWei.toString(), 18);
+      if (cleared === null) return null;
+      return maxOmr !== null ? Math.min(maxOmr, cleared) : cleared;
+    } catch { return null; }
+  };
+  const fetchJson = async (url, headers = {}) => {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+    try {
+      const res = await fetch(url, {
+        headers: { accept: 'application/json', ...headers },
+        credentials: 'same-origin',
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      let body = null;
+      try { body = await res.json(); } catch { body = null; }
+      return { ok: res.ok, status: res.status, body };
+    } catch {
+      return { ok: false, status: 0, body: null };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+  const formatFeeRouting = (defi, genesisPhase) => {
+    const fr = defi?.feeRouting;
+    const tradePct = Number.isFinite(Number(fr?.tradeFeeBps)) ? `${(Number(fr.tradeFeeBps) / 100).toFixed(2)}%` : '4.00%';
+    const lpPct = Number.isFinite(Number(fr?.lpFeeBps)) ? `${(Number(fr.lpFeeBps) / 100).toFixed(2)}%` : '0.30%';
+    const phaseRaw = String(defi?.status?.phase || genesisPhase || 'dormant').replace(/_/g, ' ');
+    const phaseLabel = phaseRaw.charAt(0).toUpperCase() + phaseRaw.slice(1);
+    const netName = defi?.network?.name
+      ? `${defi.network.name}${defi.network.chainId ? ` (${defi.network.chainId})` : ''}`
+      : 'Chain unconfigured';
+    return `${phaseLabel} · ${netName} · ${tradePct} Market V2 · ${lpPct} LP`;
+  };
+  const mapGenesisPhaseToStatus = (genesisPhase, defi) => {
+    if (genesisPhase === 'prepare') return 'scheduled';
+    if (genesisPhase === 'auction') return 'live';
+    if (genesisPhase === 'migration' || genesisPhase === 'oracle_warmup') return 'ended';
+    if (genesisPhase === 'live') return defi?.status?.ready === true ? 'settled' : 'ended';
+    if (genesisPhase === 'failed') return 'failed';
+    if (defi?.status?.ready === true) return 'settled';
+    if (defi?.configured === true) return 'scheduled';
+    return 'pending';
+  };
+  async function syncLiveSale() {
+    try {
+      const [defiRes, deskRes] = await Promise.all([
+        fetchJson('/v1/defi'),
+        fetchJson('/v1/desk'),
+      ]);
+      const defi = defiRes.ok && defiRes.body && typeof defiRes.body === 'object' ? defiRes.body : null;
+      const desk = deskRes.ok && deskRes.body && typeof deskRes.body === 'object' ? deskRes.body : null;
+      if (!defi && !desk) {
+        updateAuction({ status: 'pending' });
+        updateDeeds({ status: 'pending' });
+        return;
+      }
+
+      const genesis = desk?.genesis && typeof desk.genesis === 'object' ? desk.genesis : null;
+      const genesisPhase = typeof genesis?.phase === 'string' ? genesis.phase : 'legacy';
+      const feeRoutingText = formatFeeRouting(defi, genesisPhase);
+
+      let token = '';
+      try { token = localStorage.getItem('omerta_token') || ''; } catch { token = ''; }
+      let account = '';
+      try {
+        const qp = new URLSearchParams(location.search).get('account') || '';
+        if (/^0x[0-9a-f]{40}$/i.test(qp)) account = qp;
+      } catch { /* ignore */ }
+      if (!account && token) {
+        const meRes = await fetchJson('/v1/me', { authorization: `Bearer ${token}` });
+        const wallet = meRes.ok ? String(meRes.body?.character?.wallet || '') : '';
+        if (/^0x[0-9a-f]{40}$/i.test(wallet)) account = wallet;
+      }
+
+      const shouldProbeAuction = Boolean(
+        token
+        || account
+        || defi?.configured === true
+        || (genesisPhase && genesisPhase !== 'legacy'),
+      );
+      let liveAuction = null;
+      if (shouldProbeAuction) {
+        const auctionUrl = account
+          ? `/v1/genesis-auction?account=${encodeURIComponent(account)}`
+          : '/v1/genesis-auction';
+        const auctionRes = await fetchJson(auctionUrl, token ? { authorization: `Bearer ${token}` } : {});
+        if (auctionRes.ok && auctionRes.body && typeof auctionRes.body === 'object' && auctionRes.body.auction) {
+          liveAuction = auctionRes.body;
+        }
+      }
+
+      const reserveOmr = amount(defi?.reserve?.availableOmr);
+      const oracleOmrPerEth = weiToNumber(defi?.market?.oracle?.omrPerEthWei, 18);
+
+      if (liveAuction) {
+        const a = liveAuction.auction || {};
+        const p = liveAuction.policy || {};
+        const m = liveAuction.migration || {};
+        const liveStatus = liveAuction.phase === 'migrated' || m.succeeded
+          ? 'settled'
+          : liveAuction.phase === 'auction'
+            ? 'live'
+            : liveAuction.phase === 'prepare'
+              ? 'scheduled'
+              : liveAuction.phase === 'auction_closed'
+                ? (a.graduated ? 'ended' : 'failed')
+                : mapGenesisPhaseToStatus(genesisPhase, defi);
+        const allocationOmr = weiToNumber(p.saleTokenAmountWei, 18) ?? 40_000_000;
+        const raisedEth = weiToNumber(a.acceptedEthWei, 18);
+        const activePriceX96 = (a.clearingPriceX96 && a.clearingPriceX96 !== '0')
+          ? a.clearingPriceX96
+          : a.floorPriceX96;
+        const clearedOmr = q96ClearedOmr(a.acceptedEthWei, activePriceX96, allocationOmr);
+        const clearedOmrPerEth = q96ToOmrPerEth(activePriceX96);
+        const minRaiseEth = weiToNumber(p.minimumRaiseWei, 18) ?? 10;
+        const pricePart = clearedOmrPerEth !== null ? `${number.format(clearedOmrPerEth)} OMR / ETH` : 'Floor pending';
+        const reservePart = reserveOmr !== null ? `Reserve ${number.format(reserveOmr)} OMR` : `Min graduation ${number.format(minRaiseEth)} ETH`;
+        const auctionSummary = liveStatus === 'live'
+          ? `Live on-chain checkpoint · block #${liveAuction.snapshot?.blockNumber || '—'} · ${a.graduated ? 'graduation met' : `min ${number.format(minRaiseEth)} ETH`}.`
+          : liveStatus === 'settled'
+            ? 'Genesis auction migrated to canonical Market V2 liquidity; claims follow the published contract.'
+            : undefined;
+        updateAuction({
+          status: liveStatus,
+          clearedOmr,
+          allocationOmr,
+          raisedEth,
+          feeRoutingText,
+          priceReserveText: `${pricePart} · ${reservePart}`,
+          statusMessage: auctionSummary,
+        });
+      } else {
+        const fallbackStatus = mapGenesisPhaseToStatus(genesisPhase, defi);
+        const pricePart = oracleOmrPerEth !== null
+          ? `${number.format(oracleOmrPerEth)} OMR / ETH`
+          : 'Awaiting genesis floor (10 ETH min / 40M OMR)';
+        const reservePart = reserveOmr !== null
+          ? ` · Reserve ${number.format(reserveOmr)} OMR`
+          : '';
+        const warningText = Array.isArray(defi?.evidence?.warnings) && defi.evidence.warnings[0]
+          ? String(defi.evidence.warnings[0])
+          : (typeof genesis?.note === 'string' && genesis.note ? genesis.note : undefined);
+        updateAuction({
+          status: fallbackStatus,
+          allocationOmr: fallbackStatus === 'pending' ? null : 40_000_000,
+          feeRoutingText,
+          priceReserveText: `${pricePart}${reservePart}`,
+          statusMessage: fallbackStatus === 'pending'
+            ? (warningText || states.pending[2])
+            : warningText,
+        });
+      }
+
+      const contracts = Array.isArray(defi?.contracts) ? defi.contracts : [];
+      const verifiedDeed = contracts.find((c) => {
+        const label = `${c?.key || ''} ${c?.name || ''}`.toLowerCase();
+        return label.includes('deed') && c?.runtimeVerified === true && c?.ownerVerified === true;
+      });
+      if (defi?.status?.ready === true && verifiedDeed) {
+        updateDeeds({
+          status: 'live',
+          statusMessage: `Street Deed contract verified on ${defi.network?.name || 'chain'}. Review mint terms before connecting a wallet.`,
+        });
+      } else if (defi?.configured === true) {
+        updateDeeds({
+          status: 'scheduled',
+          statusMessage: 'Deployment configured; Street Deed minting remains locked until runtime verification and launch approval clear.',
+        });
+      } else {
+        updateDeeds({
+          status: 'pending',
+          statusMessage: 'Launch gate dormant · Street Deed minting opens separately after verified deployment and launch approval.',
+        });
+      }
+    } catch {
+      updateAuction({ status: 'pending' });
+      updateDeeds({ status: 'pending' });
+    }
   }
   window.OmertaSale = Object.freeze({ updateAuction, updateDeeds });
   updateAuction({ status: 'pending' });
   updateDeeds({ status: 'pending' });
+  void syncLiveSale();
 })();
 </script>
 </body>

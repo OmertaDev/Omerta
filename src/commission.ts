@@ -624,7 +624,18 @@ export async function statesmenLeaderboard(pool: DbPool) {
   const rows = (await pool.query(
     `SELECT a.statecraft, c.name FROM account_persistent a JOIN characters c ON c.account_id = a.account_id AND c.alive
       WHERE a.statecraft > 0 AND NOT a.agent_flag AND NOT c.is_npc ORDER BY a.statecraft DESC LIMIT 25`)).rows;
-  return { statesmen: rows.map((r: DomainValue) => ({ name: r.name, statecraft: Number(r.statecraft), rank: statesmanRankOf(r.statecraft).name })) };
+  const agentRows = (await pool.query(
+    `SELECT a.statecraft, c.name FROM account_persistent a JOIN characters c ON c.account_id = a.account_id AND c.alive
+      WHERE a.statecraft > 0 AND a.agent_flag AND NOT c.is_npc ORDER BY a.statecraft DESC LIMIT 25`)).rows;
+  const mapEntry = (r: Record<string, unknown>) => ({
+    name: String(r.name),
+    statecraft: Number(r.statecraft),
+    rank: statesmanRankOf(Number(r.statecraft)).name,
+  });
+  return {
+    statesmen: rows.map(mapEntry),
+    agentStatesmen: agentRows.map(mapEntry),
+  };
 }
 
 async function chamberRecord(pool: DbPool) {
@@ -762,6 +773,12 @@ export async function tickerBallotBoard(db: Queryable) {
     .sort((a: DomainValue, b: DomainValue) => b.standing - a.standing);
   const live = await tallyTickerDay(db, day);
   const last = (await db.query('SELECT day, ticker, decided_by FROM ticker_ballot_results ORDER BY day DESC LIMIT 1')).rows[0];
+  const hasSyncedStockTokens = catalog.source === 'robinhood_chain_registry'
+    && catalog.assets.some((a: { active?: boolean; tokenAddress?: string | null }) => Boolean(a.active && a.tokenAddress));
+  const executionMode = hasSyncedStockTokens ? 'manual_keeper_execution' : 'awaiting_stock_registry';
+  const executionNote = hasSyncedStockTokens
+    ? 'Approved Stock Token registry is synced; automated buying stays off (buying=false) until the Phase-B keeper executes approved treasury fills.'
+    : 'No on-chain Stock Token registry is synced yet; family ballots accrue on the record while automated buying remains off (buying=false).';
   return {
     day, tickers: catalog.tickers, defaultTicker: catalog.defaultTicker,
     candidates: catalog.assets,
@@ -770,5 +787,7 @@ export async function tickerBallotBoard(db: Queryable) {
     votes, leading: live ? live.ticker : null,
     lastResult: last ? { day: Number(last.day), ticker: last.ticker, decidedBy: last.decided_by } : null,
     buying: false,
+    executionMode,
+    executionNote,
   };
 }

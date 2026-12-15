@@ -1,6 +1,6 @@
 import type { DomainValue } from './types.ts';
 // THE OPPORTUNITY BOARD — the agent-liquidity feature. One authenticated read that aggregates every open
-import { GOODS, DISTRICTS, priceBlock, goodMinLevelOf } from './rules.ts';
+import { GOODS, DISTRICTS, priceBlock, goodMinLevelOf, AUCTION, CASINO, RACES, STABLE, WORLD, auctionLotsOf, weekOf, megaMonumentAt, worldNpcOf } from './rules.ts';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.ts';
 import { goodsLiquidityBoard, GOODS_MARKET } from './goodsmarket.ts';
 import { listContracts, bodyguardBoard } from './social.ts';
@@ -8,6 +8,7 @@ import { loanBoard } from './loans.ts';
 import { convoyBoard } from './convoy.ts';
 import { marketBoard } from './market.ts';
 import { exchangeBoard } from './exchange.ts';
+import { windowOpen } from './sov.ts';
 
 function arbitrage(blk: DomainValue, liquidity: DomainValue, ch: DomainValue = {}, owned: DomainValue = {}, limit = 8, isAgent = false) {
   const reserve = isAgent ? GOODS_MARKET.HUMAN_RESERVE_UNITS : 0;
@@ -280,6 +281,422 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     });
   }
 
+  const nowMs = Date.now();
+
+  // 4h. BOXING MAIN EVENTS — open parimutuel main-event cards taking bets.
+  const boxingRows = (await pool.query(
+    `SELECT b.id, b.a_char, b.b_char, b.a_fighter, b.b_fighter, b.a_name, b.b_name, b.a_form, b.b_form, b.resolves_at,
+            COALESCE((SELECT SUM(bb.amount) FROM boxing_bets bb WHERE bb.bout_id = b.id), 0) AS pool
+       FROM boxing_bouts b
+      WHERE b.status = 'booked' AND b.resolves_at > now()
+      ORDER BY b.resolves_at ASC
+      LIMIT 10`,
+  )).rows as Array<Record<string, unknown>>;
+  for (const b of boxingRows) {
+    if (ch && (b.a_char === ch.id || b.b_char === ch.id)) continue;
+    const resolvesInSeconds = Math.max(1, Math.ceil((new Date(String(b.resolves_at)).getTime() - nowMs) / 1000));
+    const pot = Math.floor(Number(b.pool || 0));
+    opportunities.push({
+      type: 'boxing_main_event', reward: null, risk: 'medium',
+      action: 'bet',
+      boutId: publicView ? null : String(b.id),
+      card: `${String(b.a_name)} vs ${String(b.b_name)}`,
+      aFighter: publicView ? null : String(b.a_fighter),
+      bFighter: publicView ? null : String(b.b_fighter),
+      pool: pot,
+      resolvesInSeconds,
+      endpoint: publicView ? 'POST /v1/boxing/bout/:id/bet' : `POST /v1/boxing/bout/${String(b.id)}/bet`,
+      note: `Boxing main event: ${String(b.a_name)} vs ${String(b.b_name)} ($${pot} pool, closes in ${resolvesInSeconds}s)`,
+    });
+  }
+
+  // 4i. STREET RACES GRAND PRIX — open street racing prize pool accepting entries.
+  const gpRows = (await pool.query(
+    `SELECT g.id, g.resolves_at,
+            COALESCE((SELECT COUNT(*) FROM grand_prix_entries e JOIN characters c ON c.id = e.character_id AND c.alive WHERE e.gp_id = g.id), 0) AS entries,
+            COALESCE((SELECT SUM(e.buyin) FROM grand_prix_entries e JOIN characters c ON c.id = e.character_id AND c.alive WHERE e.gp_id = g.id), 0) AS pool
+       FROM grand_prix g
+      WHERE g.status = 'open' AND g.resolves_at > now()
+      ORDER BY g.resolves_at ASC
+      LIMIT 5`,
+  )).rows as Array<Record<string, unknown>>;
+  for (const gp of gpRows) {
+    const resolvesInSeconds = Math.max(1, Math.ceil((new Date(String(gp.resolves_at)).getTime() - nowMs) / 1000));
+    const pot = Math.floor(Number(gp.pool || 0));
+    const entries = Math.floor(Number(gp.entries || 0));
+    opportunities.push({
+      type: 'grand_prix', reward: null, risk: 'medium',
+      action: 'enter',
+      gpId: publicView ? null : String(gp.id),
+      buyin: Number(RACES.GP.BUYIN),
+      entries,
+      pool: pot,
+      resolvesInSeconds,
+      endpoint: 'POST /v1/races/gp',
+      note: `Street Races Grand Prix: ${entries} entries, $${pot} pool ($${Number(RACES.GP.BUYIN)} buy-in, closes in ${resolvesInSeconds}s)`,
+    });
+  }
+
+  // 4j. STABLE STAKES — open track stakes race accepting racer entries.
+  const stakesRows = (await pool.query(
+    `SELECT s.id, s.resolves_at,
+            COALESCE((SELECT COUNT(*) FROM stakes_entries e JOIN characters c ON c.id = e.character_id AND c.alive WHERE e.race_id = s.id), 0) AS entries,
+            COALESCE((SELECT SUM(e.buyin) FROM stakes_entries e JOIN characters c ON c.id = e.character_id AND c.alive WHERE e.race_id = s.id), 0) AS pool
+       FROM stakes_races s
+      WHERE s.status = 'open' AND s.resolves_at > now()
+      ORDER BY s.resolves_at ASC
+      LIMIT 5`,
+  )).rows as Array<Record<string, unknown>>;
+  for (const sr of stakesRows) {
+    const resolvesInSeconds = Math.max(1, Math.ceil((new Date(String(sr.resolves_at)).getTime() - nowMs) / 1000));
+    const pot = Math.floor(Number(sr.pool || 0));
+    const entries = Math.floor(Number(sr.entries || 0));
+    opportunities.push({
+      type: 'stable_stakes', reward: null, risk: 'medium',
+      action: 'enter',
+      raceId: publicView ? null : String(sr.id),
+      buyin: Number(STABLE.STAKES.BUYIN),
+      entries,
+      pool: pot,
+      resolvesInSeconds,
+      endpoint: 'POST /v1/stable/stakes/:racerId',
+      note: `Stable Stakes race: ${entries} entries, $${pot} pool ($${Number(STABLE.STAKES.BUYIN)} buy-in, closes in ${resolvesInSeconds}s)`,
+    });
+  }
+
+  // 4k. LISTED & OPEN SPEAKEASIES — clubs for buyout and unshuttered venues open for rounds.
+  const clubRows = (await pool.query(
+    `SELECT s.district_id, s.owner_character, s.name, s.tier, s.prestige, s.sale_price, s.cellar_units, c.name AS owner_name
+       FROM speakeasies s
+       JOIN characters c ON c.id = s.owner_character AND c.alive
+      WHERE s.shut_until IS NULL OR s.shut_until <= now()
+      ORDER BY s.tier DESC, s.prestige DESC
+      LIMIT 12`,
+  )).rows as Array<Record<string, unknown>>;
+  for (const cl of clubRows) {
+    if (ch && cl.owner_character === ch.id) continue;
+    const district = String(cl.district_id);
+    const clubLabel = cl.name ? String(cl.name) : `${district} club`;
+    const tier = Math.floor(Number(cl.tier || 0));
+    if (cl.sale_price != null && Number(cl.sale_price) > 0) {
+      const price = Math.floor(Number(cl.sale_price));
+      opportunities.push({
+        type: 'speakeasy_listing', reward: null, risk: 'low',
+        action: 'buy',
+        district,
+        name: clubLabel,
+        tier,
+        price,
+        endpoint: `POST /v1/speakeasy/${district}/buy`,
+        note: `Speakeasy for sale in ${district} (${clubLabel}, T${tier}): $${price}`,
+      });
+    }
+    opportunities.push({
+      type: 'speakeasy_open', reward: null, risk: 'none',
+      action: 'visit',
+      district,
+      name: clubLabel,
+      tier,
+      cellarUnits: Math.floor(Number(cl.cellar_units || 0)),
+      owner: publicView ? 'club proprietor' : String(cl.owner_name || 'proprietor'),
+      endpoint: `POST /v1/speakeasy/${district}/round`,
+      note: `Open speakeasy in ${district} (${clubLabel}, T${tier}${Number(cl.cellar_units || 0) > 0 ? ', cellar tonic stocked' : ''})`,
+    });
+  }
+
+  // 4l. ACTIVE AUCTION LOTS — weekly sit-down lots + live player consignments.
+  const curWeek = weekOf();
+  const weeklyLots = auctionLotsOf(curWeek) as Array<Record<string, unknown>>;
+  const auctionRows = (await pool.query(
+    'SELECT lot_id, current_bid, bidder, status FROM auctions WHERE week = $1',
+    [curWeek],
+  )).rows as Array<Record<string, unknown>>;
+  const auctionByLot = new Map<string, Record<string, unknown>>(
+    auctionRows.map((row) => [String(row.lot_id), row]),
+  );
+  const auctionClosesInSeconds = Math.max(0, (curWeek + 1) * 7 * 86400 - Math.floor(nowMs / 1000));
+  for (const lot of weeklyLots) {
+    const lotId = String(lot.id);
+    const liveRow = auctionByLot.get(lotId);
+    if (liveRow?.status === 'settled') continue;
+    const currentBid = liveRow ? Math.floor(Number(liveRow.current_bid || 0)) : 0;
+    const minNext = currentBid > 0
+      ? Math.ceil(currentBid * (1 + Number(AUCTION.MIN_RAISE_BPS) / 10000))
+      : Math.floor(Number(lot.min || 0));
+    opportunities.push({
+      type: 'auction_lot', reward: null, risk: 'none',
+      action: 'bid',
+      lotId,
+      name: String(lot.name || lotId),
+      rarity: lot.rarity ? String(lot.rarity) : null,
+      currentBid,
+      minNext,
+      currency: 'omr',
+      closesInSeconds: auctionClosesInSeconds,
+      endpoint: `POST /v1/auction/${lotId}/bid`,
+      note: `Weekly auction lot: ${String(lot.name || lotId)} — next bid ${minNext} $OMR`,
+    });
+  }
+  const consignmentRows = (await pool.query(
+    `SELECT id, seller_account, name, serial, reserve, current_bid, closes_at
+       FROM auction_consignments
+      WHERE status = 'live' AND closes_at > now()
+      ORDER BY closes_at ASC
+      LIMIT 10`,
+  )).rows as Array<Record<string, unknown>>;
+  for (const cs of consignmentRows) {
+    if (ch && cs.seller_account === ch.account_id) continue;
+    const currentBid = Math.floor(Number(cs.current_bid || 0));
+    const minNext = currentBid > 0
+      ? Math.ceil(currentBid * (1 + Number(AUCTION.CONSIGN.MIN_RAISE_BPS) / 10000))
+      : Number(AUCTION.CONSIGN.MIN_RESERVE);
+    const closesInSeconds = Math.max(1, Math.ceil((new Date(String(cs.closes_at)).getTime() - nowMs) / 1000));
+    opportunities.push({
+      type: 'auction_lot', reward: null, risk: 'none',
+      action: 'bid',
+      consignment: true,
+      lotId: publicView ? null : String(cs.id),
+      name: String(cs.name || 'Consignment lot'),
+      currentBid,
+      minNext,
+      currency: 'omr',
+      closesInSeconds,
+      endpoint: publicView ? 'POST /v1/auction/consign/:id/bid' : `POST /v1/auction/consign/${String(cs.id)}/bid`,
+      note: `Consignment auction: ${String(cs.name || 'trophy')} — next bid ${minNext} $OMR (closes in ${closesInSeconds}s)`,
+    });
+  }
+
+  // 4m. ACTIVE MEGAPROJECT MONUMENT — collective city construction in progress.
+  const activeMega = (await pool.query(
+    "SELECT id, monument, seq, target, progress FROM megaprojects WHERE status = 'building' ORDER BY seq ASC LIMIT 1",
+  )).rows[0] as Record<string, unknown> | undefined;
+  if (activeMega) {
+    const mon = megaMonumentAt(Number(activeMega.seq || 0)) as Record<string, unknown> | null;
+    const progress = Math.floor(Number(activeMega.progress || 0));
+    const target = Math.max(1, Math.floor(Number(activeMega.target || 1)));
+    const pct = Math.min(100, Math.round((progress / target) * 1000) / 10);
+    opportunities.push({
+      type: 'megaproject', reward: null, risk: 'none',
+      action: 'contribute',
+      projectId: String(activeMega.id),
+      monument: String(mon?.name || activeMega.monument),
+      progress,
+      target,
+      pct,
+      endpoint: 'POST /v1/megaproject/cash',
+      note: `Active Megaproject: ${String(mon?.name || activeMega.monument)} (${pct}% built, $${progress}/$${target})`,
+    });
+  }
+
+  // 4n. OPEN CITADEL SIEGE WINDOWS — vulnerable sovereignty strongholds open to family siege.
+  const sovRows = (await pool.query(
+    `SELECT s.district_id, s.gang_id, s.tier, s.window_hour, s.upkeep_at, g.name AS gang_name, g.tag AS gang_tag
+       FROM sov_structures s
+       LEFT JOIN gangs g ON g.id = s.gang_id
+      ORDER BY s.district_id ASC`,
+  )).rows as Array<Record<string, unknown>>;
+  for (const s of sovRows) {
+    if (owned?.gangId && s.gang_id === owned.gangId) continue;
+    if (!windowOpen(s, nowMs)) continue;
+    const district = String(s.district_id);
+    const tier = Math.floor(Number(s.tier || 1));
+    opportunities.push({
+      type: 'citadel_siege', reward: null, risk: 'high',
+      action: 'siege',
+      district,
+      tier,
+      holderTag: s.gang_tag ? String(s.gang_tag) : null,
+      holderGang: s.gang_name ? String(s.gang_name) : null,
+      windowHour: Number(s.window_hour || 0),
+      endpoint: `POST /v1/sov/${district}/siege`,
+      note: `Open Citadel siege window in ${district} (T${tier}${s.gang_tag ? ` [${String(s.gang_tag)}]` : ''})`,
+    });
+  }
+
+  // 4o. OPEN WORLD CO-OP CARTEL RAIDS — forming co-op strikes on apex NPC outfits.
+  const raidRows = (await pool.query(
+    `SELECT r.id, r.npc_id, r.leader_character, c.name AS leader_name,
+            (SELECT COUNT(*) FROM world_raid_members m WHERE m.raid_id = r.id) AS crew_count
+       FROM world_raids r
+       JOIN characters c ON c.id = r.leader_character AND c.alive
+      WHERE r.status = 'planning' AND r.created_at > $1
+      ORDER BY r.created_at DESC
+      LIMIT 10`,
+    [new Date(nowMs - Number(WORLD.COOP_TTL_MS))],
+  )).rows as Array<Record<string, unknown>>;
+  for (const rr of raidRows) {
+    if (ch && rr.leader_character === ch.id) continue;
+    const crewCount = Math.floor(Number(rr.crew_count || 0));
+    const crewMax = Math.floor(Number(WORLD.COOP_MAX_CREW || 4));
+    if (crewCount >= crewMax) continue;
+    const npcSpec = worldNpcOf(String(rr.npc_id)) as Record<string, unknown> | null;
+    opportunities.push({
+      type: 'cartel_raid', reward: null, risk: 'high',
+      action: 'join',
+      raidId: publicView ? null : String(rr.id),
+      npcId: String(rr.npc_id),
+      npcName: String(npcSpec?.name || rr.npc_id),
+      crew: crewCount,
+      crewMax,
+      endpoint: publicView ? 'POST /v1/world/raids/:id/join' : `POST /v1/world/raids/${String(rr.id)}/join`,
+      note: `Open Cartel raid on ${String(npcSpec?.name || rr.npc_id)} (${crewCount}/${crewMax} seats${publicView ? '' : `, led by ${String(rr.leader_name)}`})`,
+    });
+  }
+
+  // 4p. ACTIVE NPC BLOOD WARS — live family blood wars against rival NPC syndicates.
+  const bloodWarRows = (await pool.query(
+    `SELECT w.attacker_gang, w.npc_gang, w.score, w.ends_at,
+            ag.name AS attacker_name, ng.name AS npc_name, ng.tag AS npc_tag
+       FROM npc_wars w
+       JOIN gangs ag ON ag.id = w.attacker_gang
+       JOIN gangs ng ON ng.id = w.npc_gang
+      WHERE NOT w.resolved AND w.ends_at > now()
+      ORDER BY w.ends_at ASC
+      LIMIT 10`,
+  )).rows as Array<Record<string, unknown>>;
+  for (const bw of bloodWarRows) {
+    const endsInSeconds = Math.max(1, Math.ceil((new Date(String(bw.ends_at)).getTime() - nowMs) / 1000));
+    const npcGangId = String(bw.npc_gang);
+    opportunities.push({
+      type: 'blood_war', reward: null, risk: 'medium',
+      action: 'raid',
+      npcGangId,
+      npcGangName: String(bw.npc_name || npcGangId),
+      npcTag: bw.npc_tag ? String(bw.npc_tag) : null,
+      attackerGang: publicView ? null : String(bw.attacker_name || ''),
+      score: Math.floor(Number(bw.score || 0)),
+      endsInSeconds,
+      endpoint: `POST /v1/npcfamily/${npcGangId}/raid`,
+      note: `Active NPC Blood War vs ${String(bw.npc_name || npcGangId)} (score ${Math.floor(Number(bw.score || 0))}, ${endsInSeconds}s left)`,
+    });
+  }
+
+  // 4q. LIVE ESTATE GALAS — open high-society parties granting free energy, nerve & respect.
+  const galaRows = (await pool.query(
+    `SELECT e.account_id, e.name AS estate_name, e.tier, e.gala_until,
+            c.id AS host_id, c.name AS host_name
+       FROM estates e
+       JOIN characters c ON c.account_id = e.account_id AND c.alive
+      WHERE e.gala_until > now()
+      ORDER BY e.tier DESC, e.gala_until ASC
+      LIMIT 10`,
+  )).rows as Array<Record<string, unknown>>;
+  for (const gl of galaRows) {
+    if (ch && gl.account_id === ch.account_id) continue;
+    const endsInSeconds = Math.max(1, Math.ceil((new Date(String(gl.gala_until)).getTime() - nowMs) / 1000));
+    const tier = Math.floor(Number(gl.tier || 0));
+    opportunities.push({
+      type: 'estate_gala', reward: null, risk: 'none',
+      action: 'attend',
+      hostId: publicView ? null : String(gl.host_id),
+      host: publicView ? 'estate host' : String(gl.host_name || 'host'),
+      estateName: gl.estate_name ? String(gl.estate_name) : null,
+      tier,
+      endsInSeconds,
+      endpoint: 'POST /v1/estate/gala/attend',
+      note: `Live Estate Gala (T${tier}${publicView ? '' : ` hosted by ${String(gl.host_name)}`}, +energy/+nerve/+respect, ${endsInSeconds}s left)`,
+    });
+  }
+
+  // 4r. OPEN RING POKER TABLES & POKER TOURNAMENTS — live casino action in Neon Mile.
+  const ringRows = (await pool.query(
+    `SELECT t.id, t.bb, t.street,
+            (SELECT COUNT(*) FROM poker_ring_seats s WHERE s.table_id = t.id) AS seats
+       FROM poker_tables t
+      ORDER BY t.bb ASC, t.created_at ASC
+      LIMIT 10`,
+  )).rows as Array<Record<string, unknown>>;
+  const maxRingSeats = Number(CASINO.RING?.SEATS || 6);
+  for (const rt of ringRows) {
+    const seats = Math.floor(Number(rt.seats || 0));
+    if (seats >= maxRingSeats) continue;
+    const bb = Math.floor(Number(rt.bb || 0));
+    opportunities.push({
+      type: 'ring_poker', reward: null, risk: 'high',
+      action: 'sit',
+      tableId: publicView ? null : String(rt.id),
+      bb,
+      minBuyin: bb * Number(CASINO.RING?.BUYIN_MIN_BB || 20),
+      seats,
+      maxSeats: maxRingSeats,
+      inHand: Boolean(rt.street),
+      endpoint: publicView ? 'POST /v1/casino/ring/:id/sit' : `POST /v1/casino/ring/${String(rt.id)}/sit`,
+      note: `Open Ring Poker table ($${bb} BB, ${seats}/${maxRingSeats} seated at ${CASINO.DISTRICT})`,
+    });
+  }
+  const pokerTourneyRows = (await pool.query(
+    `SELECT t.id, t.resolves_at,
+            COALESCE((SELECT COUNT(*) FROM poker_entries e JOIN characters c ON c.id = e.character_id AND c.alive WHERE e.tournament_id = t.id), 0) AS entries,
+            COALESCE((SELECT SUM(e.buyin) FROM poker_entries e JOIN characters c ON c.id = e.character_id AND c.alive WHERE e.tournament_id = t.id), 0) AS pool
+       FROM poker_tournaments t
+      WHERE t.status = 'open' AND t.resolves_at > now()
+      ORDER BY t.resolves_at ASC
+      LIMIT 5`,
+  )).rows as Array<Record<string, unknown>>;
+  for (const pt of pokerTourneyRows) {
+    const resolvesInSeconds = Math.max(1, Math.ceil((new Date(String(pt.resolves_at)).getTime() - nowMs) / 1000));
+    const pot = Math.floor(Number(pt.pool || 0));
+    const entries = Math.floor(Number(pt.entries || 0));
+    opportunities.push({
+      type: 'poker_tournament', reward: null, risk: 'high',
+      action: 'enter',
+      tournamentId: publicView ? null : String(pt.id),
+      buyin: Number(CASINO.TOURNEY.BUYIN),
+      entries,
+      pool: pot,
+      resolvesInSeconds,
+      endpoint: 'POST /v1/casino/tournament',
+      note: `Poker Tournament: ${entries} entries, $${pot} pool ($${Number(CASINO.TOURNEY.BUYIN)} buy-in, closes in ${resolvesInSeconds}s)`,
+    });
+  }
+
+  // 4s. BLACK MARKET HOT LOOT + WORLDGRAPH MATERIAL LISTINGS — secondary player item markets.
+  const hotLootRows = (await pool.query(
+    `SELECT id, seller_character_id, item_id, tier, kind, upgrade_level, price_cash
+       FROM hot_loot_listings
+      WHERE status = 'open'
+      ORDER BY price_cash ASC, created_at DESC
+      LIMIT 15`,
+  )).rows as Array<Record<string, unknown>>;
+  for (const hl of hotLootRows) {
+    if (ch && hl.seller_character_id === ch.id) continue;
+    const price = Math.floor(Number(hl.price_cash || 0));
+    opportunities.push({
+      type: 'hot_loot_listing', reward: null, risk: 'none',
+      action: 'buy',
+      listingId: publicView ? null : String(hl.id),
+      itemId: String(hl.item_id),
+      tier: String(hl.tier),
+      kind: String(hl.kind),
+      upgradeLevel: Math.floor(Number(hl.upgrade_level || 0)),
+      price,
+      endpoint: publicView ? 'POST /v1/hot-loot/market/:listingId/buy' : `POST /v1/hot-loot/market/${String(hl.id)}/buy`,
+      note: `Hot Loot listing: ${String(hl.tier)} ${String(hl.item_id)} (+${Math.floor(Number(hl.upgrade_level || 0))}) for $${price}`,
+    });
+  }
+  const wgRows = (await pool.query(
+    `SELECT id, seller_account_id, template_id, qty, price
+       FROM wg_market_listings
+      WHERE status = 'open'
+      ORDER BY price ASC, created_at DESC
+      LIMIT 15`,
+  )).rows as Array<Record<string, unknown>>;
+  for (const wg of wgRows) {
+    if (ch && wg.seller_account_id === ch.account_id) continue;
+    const qty = Math.floor(Number(wg.qty || 1));
+    const price = Math.floor(Number(wg.price || 0));
+    opportunities.push({
+      type: 'wg_material_listing', reward: null, risk: 'none',
+      action: 'buy',
+      listingId: publicView ? null : String(wg.id),
+      templateId: String(wg.template_id),
+      qty,
+      price,
+      endpoint: publicView ? 'POST /v1/market/wg/:id/buy' : `POST /v1/market/wg/${String(wg.id)}/buy`,
+      note: `WorldGraph material listing: ${qty}× ${String(wg.template_id)} for $${price}`,
+    });
+  }
+
   // Rank the discrete opportunities: known reward first (desc), then everything else.
   opportunities.sort((a: DomainValue, b: DomainValue) => (b.reward || 0) - (a.reward || 0));
 
@@ -330,10 +747,25 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
       publicFavors: opportunities.filter((o: DomainValue) => o.type === 'public_favor').length,
       convoyEscorts: opportunities.filter((o: DomainValue) => o.type === 'convoy_escort').length,
       heistSeats: opportunities.filter((o: DomainValue) => o.type === 'heist_seat').length,
-      carAuctions: opportunities.filter((o: DomainValue) => o.type === 'car_auction').length,
-      goodLots: opportunities.filter((o: DomainValue) => o.type === 'good_lot').length,
-      bodyguards: opportunities.filter((o: DomainValue) => o.type === 'bodyguard').length,
-      retainers: opportunities.filter((o: DomainValue) => o.type === 'retainer').length },
+      carAuctions: opportunities.filter((o: Record<string, unknown>) => o.type === 'car_auction').length,
+      goodLots: opportunities.filter((o: Record<string, unknown>) => o.type === 'good_lot').length,
+      bodyguards: opportunities.filter((o: Record<string, unknown>) => o.type === 'bodyguard').length,
+      retainers: opportunities.filter((o: Record<string, unknown>) => o.type === 'retainer').length,
+      boxingMainEvents: opportunities.filter((o: Record<string, unknown>) => o.type === 'boxing_main_event').length,
+      grandPrix: opportunities.filter((o: Record<string, unknown>) => o.type === 'grand_prix').length,
+      stableStakes: opportunities.filter((o: Record<string, unknown>) => o.type === 'stable_stakes').length,
+      speakeasyListings: opportunities.filter((o: Record<string, unknown>) => o.type === 'speakeasy_listing').length,
+      speakeasiesOpen: opportunities.filter((o: Record<string, unknown>) => o.type === 'speakeasy_open').length,
+      auctionLots: opportunities.filter((o: Record<string, unknown>) => o.type === 'auction_lot').length,
+      megaprojects: opportunities.filter((o: Record<string, unknown>) => o.type === 'megaproject').length,
+      citadelSieges: opportunities.filter((o: Record<string, unknown>) => o.type === 'citadel_siege').length,
+      cartelRaids: opportunities.filter((o: Record<string, unknown>) => o.type === 'cartel_raid').length,
+      bloodWars: opportunities.filter((o: Record<string, unknown>) => o.type === 'blood_war').length,
+      estateGalas: opportunities.filter((o: Record<string, unknown>) => o.type === 'estate_gala').length,
+      ringPokerTables: opportunities.filter((o: Record<string, unknown>) => o.type === 'ring_poker').length,
+      pokerTournaments: opportunities.filter((o: Record<string, unknown>) => o.type === 'poker_tournament').length,
+      hotLootListings: opportunities.filter((o: Record<string, unknown>) => o.type === 'hot_loot_listing').length,
+      wgMaterialListings: opportunities.filter((o: Record<string, unknown>) => o.type === 'wg_material_listing').length },
     opportunities,
     niches,
     note: 'Aggregated open economic actions + standing skill-loops with EV/risk signals. `best` is the single recommended move. Read-only. See GET /agents and GET /arena.',
