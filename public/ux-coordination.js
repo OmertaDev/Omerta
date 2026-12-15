@@ -5,15 +5,18 @@
   const words = (v) => String(v || '').replace(/[_:-]+/g, ' ');
   const path = '/v1/ux/crew-workspace';
   window.createOmertaCoordination = ({ getState, read, navigate, notify, action }) => {
-    let account = '', character = '', epoch = 0, crewId, observedAt = 0, observeAllowed = true, board = null, loadedAt = 0, loading = false, busy = false, scope = 'crew', pendingFrame = false, rafId = 0, destroyed = false, unavailable = '', stage = '', issuedTarget = null, fieldworkView = null;
+    let account = '', character = '', epoch = 0, crewId, observedAt = 0, observeAllowed = true, board = null, loadedAt = 0, loading = false, busy = false, scope = 'crew', activeScope = 'auto', pendingFrame = false, rafId = 0, destroyed = false, unavailable = '', stage = '', issuedTarget = null, fieldworkView = null;
     const drafts = new Map();
     const localTime = (v) => new Date(v).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
     const key = () => String(getState().session?.accountId || getState().me?.accountId || getState().me?.id || '');
     const actor = () => String(getState().me?.id || '');
+    const inFamily = () => Boolean(getState().me?.gang);
+    const desiredScope = () => getState().currentTab === 'family' ? 'family' : 'auto';
+    const onActiveTab = () => { const tab = getState().currentTab; return ['crew', 'fieldwork'].includes(tab) || (tab === 'family' && inFamily()); };
     const context = () => ({ account, character, epoch });
     const current = (requested) => !destroyed && requested.account === key() && requested.character === actor() && requested.epoch === epoch;
-    const reset = () => { const next = key(), nextActor = actor(); if (next !== account || nextActor !== character) { account = next; character = nextActor; epoch++; crewId = undefined; observedAt = 0; observeAllowed = true; board = null; loading = busy = false; loadedAt = 0; scope = 'crew'; unavailable = ''; stage = ''; issuedTarget = fieldworkView = null; drafts.clear(); document.getElementById('ux-coordination')?.remove(); } };
-    const schedule = () => { if (!destroyed && ['crew', 'fieldwork'].includes(getState().currentTab) && !pendingFrame) { pendingFrame = true; rafId = requestAnimationFrame(() => { pendingFrame = false; rafId = 0; if (!destroyed) render(); }); } };
+    const reset = () => { const next = key(), nextActor = actor(); if (next !== account || nextActor !== character) { account = next; character = nextActor; epoch++; crewId = undefined; observedAt = 0; observeAllowed = true; board = null; loading = busy = false; loadedAt = 0; scope = 'crew'; activeScope = 'auto'; unavailable = ''; stage = ''; issuedTarget = fieldworkView = null; drafts.clear(); document.getElementById('ux-coordination')?.remove(); } };
+    const schedule = () => { if (!destroyed && onActiveTab() && !pendingFrame) { pendingFrame = true; rafId = requestAnimationFrame(() => { pendingFrame = false; rafId = 0; if (!destroyed) render(); }); } };
     const accept = (body, freshRead = false) => {
       const at = Date.parse(body?.serverTime) || 0;
       if (at < observedAt) return false;
@@ -102,21 +105,26 @@
       return `<article class="ux-coord-note" data-coord-note-kind="${esc(note.kind)}"><div class="ux-coord-note-head"><span class="ux-kicker">${esc(words(note.kind))}</span><span class="chip">${esc(note.status)}</span></div><h4>${esc(d.title)}</h4><small>${esc(note.author)} · ${esc(localTime(note.createdAt))}</small>${d.details ? `<p>${esc(d.details)}</p>` : ''}${d.nextStep ? `<p><b>Next:</b> ${esc(d.nextStep)}</p>` : ''}${d.note ? `<p>${esc(d.note)}</p>` : ''}${summary}${vote}<details class="ux-coord-share"><summary>Preview a ${roomName} message</summary><p>${esc(preview)}</p><button type="button" class="act" data-coord-share="${esc(preview)}">Send this message to the ${groupNoun}</button></details>${note.canModerate ? `<div class="row">${note.status === 'open' ? `<button type="button" class="act" data-coord-close="${esc(note.id)}">Close entry</button>` : ''}<button type="button" class="act" data-coord-remove="${esc(note.id)}">Remove entry</button></div>` : ''}</article>`;
     }
     function paint() {
-      if (destroyed || !['crew', 'fieldwork'].includes(getState().currentTab) || !account) return;
-      const host = document.getElementById(`tab-${getState().currentTab}`); if (!host) return;
-      // refresh() also calls optional renderers while the Crew renderer is still loading.
-      // Wait for either settled Crew layout, including the first-player join/form view.
-      if (getState().currentTab === 'crew' && !host.querySelector('#crew-room,#crew-form')) return;
+      const tab = getState().currentTab;
+      if (destroyed || !account) return;
+      if (tab === 'family' && !inFamily()) { document.getElementById('ux-coordination')?.remove(); return; }
+      if (!['crew', 'fieldwork', 'family'].includes(tab)) return;
+      const host = document.getElementById(`tab-${tab}`); if (!host) return;
+      // refresh() also calls optional renderers while the Crew/Family renderer is still loading.
+      // Wait for settled layout before mounting so controls keep their original order.
+      if (tab === 'crew' && !host.querySelector('#crew-room,#crew-form')) return;
+      if (tab === 'family' && !host.querySelector('[data-sect="fam-members"],[data-do="POST /v1/gangs/leave"]')) return;
       let root = document.getElementById('ux-coordination');
       if (!root || !host.contains(root)) { root?.remove(); root = document.createElement('section'); root.id = 'ux-coordination'; root.className = 'card ux-coordination'; host.append(root); }
       const focused = root.contains(document.activeElement) && document.activeElement.closest('form[data-coord-form]') ? {
         type: document.activeElement.closest('form[data-coord-form]').dataset.coordForm, name: document.activeElement.name,
         start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd,
       } : null;
-      if (!board) { root._markup = ""; root.innerHTML = `<h3>Crew planning room</h3><p>${esc(unavailable || 'Opening the shared planning room…')}</p>${unavailable && crewId === null ? '<button class="act" type="button" data-coord-join>Find a crew</button> ' : ''}${unavailable ? '<button class="act" type="button" data-coord-retry>Refresh planning room</button>' : ''}`; root.querySelector('[data-coord-join]')?.addEventListener('click', () => navigate('crew')); root.querySelector('[data-coord-retry]')?.addEventListener('click', () => { loadedAt = 0; render(); }); return; }
+      const roomTitle = activeScope === 'family' || isFamilyScope() ? 'Family planning room' : 'Crew planning room';
+      if (!board) { root._markup = ""; root.innerHTML = `<h3>${roomTitle}</h3><p>${esc(unavailable || 'Opening the shared planning room…')}</p>${unavailable && crewId === null ? '<button class="act" type="button" data-coord-join>Find a crew</button> ' : ''}${unavailable ? '<button class="act" type="button" data-coord-retry>Refresh planning room</button>' : ''}`; root.querySelector('[data-coord-join]')?.addEventListener('click', () => navigate('crew')); root.querySelector('[data-coord-retry]')?.addEventListener('click', () => { loadedAt = 0; render(); }); return; }
       if (scope !== 'crew' && !board.operations.some((o) => o.id === scope)) { scope = 'crew'; stage = ''; issuedTarget = null; }
       const entries = board.notes.filter((n) => scope === 'crew' ? !n.operationId : n.operationId === scope);
-      const markup = `<header><span class="ux-kicker">${esc(board.crew.name)} · deliberately shared</span><h3>Crew planning room</h3><p>Plans, check-ins, and intentions. The game's issued controls decide all permissions and outcomes.</p></header>${scopeSelect()}${row('Roleboard and the next step', operationPanel())}<div class="ux-coord-grid">${memberSignals()}</div><div class="ux-coord-composers">${composers()}</div><div class="ux-coord-notes">${entries.map(noteMarkup).join('') || '<p>No entries for this plan yet. Start with a plan or an actionable help request.</p>'}</div><button type="button" class="act" data-coord-retry>Refresh planning room</button>`;
+      const markup = `<header><span class="ux-kicker">${esc(board.crew.name)} · deliberately shared</span><h3>${roomTitle}</h3><p>Plans, check-ins, and intentions. The game's issued controls decide all permissions and outcomes.</p></header>${scopeSelect()}${row('Roleboard and the next step', operationPanel())}<div class="ux-coord-grid">${memberSignals()}</div><div class="ux-coord-composers">${composers()}</div><div class="ux-coord-notes">${entries.map(noteMarkup).join('') || '<p>No entries for this plan yet. Start with a plan or an actionable help request.</p>'}</div><button type="button" class="act" data-coord-retry>Refresh planning room</button>`;
       const open = [...root.querySelectorAll('details[open]')].map((d) => d.querySelector('summary')?.textContent);
       if (root._markup !== markup) {
         root.innerHTML = markup; root._markup = markup;
@@ -137,8 +145,9 @@
     async function submit(body, button, submittedDrafts = []) {
       if (busy) return; busy = true; if (button) button.disabled = true;
       const requested = context();
+      const payload = activeScope === 'family' ? { ...body, scope: 'family' } : body;
       try {
-        const reply = await action('POST', path, body, { label: 'Update crew planning' });
+        const reply = await action('POST', path, payload, { label: activeScope === 'family' ? 'Update family planning' : 'Update crew planning' });
         if (reply?.code >= 200 && reply.code < 300 && current(requested) && accept(reply.body, true)) {
           for (const [fieldKey, value] of submittedDrafts) if (drafts.get(fieldKey) === value) drafts.delete(fieldKey);
           stage = ''; notify('The shared planning room is updated.');
@@ -234,10 +243,18 @@
     async function render() {
       if (destroyed) return;
       reset(); if (getState().currentTab !== 'fieldwork') issuedTarget = null;
-      if (!account || !character || !['crew', 'fieldwork'].includes(getState().currentTab)) return;
+      if (!account || !character) return;
+      if (getState().currentTab === 'family' && !inFamily()) { document.getElementById('ux-coordination')?.remove(); return; }
+      if (!onActiveTab()) return;
+      const nextScope = desiredScope();
+      if (nextScope !== activeScope) {
+        activeScope = nextScope; epoch++; crewId = undefined; observedAt = 0; observeAllowed = true;
+        board = null; loadedAt = 0; loading = false; unavailable = ''; scope = 'crew'; stage = ''; issuedTarget = null;
+      }
       if (!loading && ((!board && !loadedAt) || Date.now() - loadedAt > 30000)) {
         loading = true; const requested = context(), tab = getState().currentTab;
-        try { const reply = await read(path); if (!current(requested)) return; loadedAt = Date.now(); if (reply?.code >= 200 && reply.code < 300) accept(reply.body, true); else unavailable = reply?.body?.message || 'Join a crew to use the shared planning room.'; }
+        const readUrl = activeScope === 'family' ? `${path}?scope=family` : path;
+        try { const reply = await read(readUrl); if (!current(requested)) return; loadedAt = Date.now(); if (reply?.code >= 200 && reply.code < 300) accept(reply.body, true); else unavailable = reply?.body?.message || 'Join a crew or family to use the shared planning room.'; }
         catch { if (current(requested)) { unavailable = 'The planning room could not load. Try refreshing it.'; loadedAt = Date.now(); } }
         finally { if (current(requested)) loading = false; }
         if (!current(requested) || tab !== getState().currentTab) return;
@@ -248,14 +265,18 @@
       if (destroyed) return;
       reset();
       if (!account || !character) return;
-      if (url === path) accept(body);
-      if (url === '/v1/crew') {
+      const base = String(url || '').split('?')[0];
+      if (base === path) accept(body);
+      if (base === '/v1/crew') {
         const nextCrewId = body?.crew?.id || null;
         if (!(nextCrewId === null && (crewId === undefined || String(crewId).startsWith('family:'))) && crewId !== nextCrewId) {
           epoch++; crewId = nextCrewId; observeAllowed = false; board = null; loading = busy = false; loadedAt = 0; unavailable = ''; stage = ''; issuedTarget = fieldworkView = null;
         }
       }
-      if (url === path || url === '/v1/crew' || String(url).startsWith('/v1/worldgraph/')) schedule();
+      if (base.startsWith('/v1/gangs/') && getState().currentTab === 'family') {
+        loadedAt = 0;
+      }
+      if (base === path || base === '/v1/crew' || base.startsWith('/v1/gangs') || base.startsWith('/v1/worldgraph/')) schedule();
     }
     return { render, observe, recordOperation(receipt, _before, _after, result) { if (!destroyed && result?.code >= 200 && result.code < 300 && String(receipt?.path).startsWith('/v1/worldgraph/')) { loadedAt = 0; render(); } }, destroy() { destroyed = true; epoch++; if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } pendingFrame = false; ac?.abort(); document.getElementById('ux-coordination')?.remove(); } };
   };

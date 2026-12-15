@@ -210,8 +210,11 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
     * (revWindow ? M3.REVENGE_WINDOW_MULT : 1)
     * pathFx(ch, 'jumpAtk') * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT) * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT) // PATHS v2 — gun keeps 1.1; the Ledger's soft hands read 0.95
     * masteryFx(h, 'muscle') + Math.random() * 25; // TRADES perk — the bruiser contest-mult precedent
-  const vicSharp = !!(victim.drill_sharp_until && new Date(victim.drill_sharp_until) > new Date());
-  const def = ((vEff('muscle') + vEff('speed') * 0.5) * vicTac.statMult + (gunObjOf(victim.gun)?.fp || 0) * 0.4 + soldierGuardDef) * vicTac.combatMult * (vicSharp ? 1.08 : 1) + Math.random() * 25;
+  const jumpNowMs = Date.now();
+  const vicRegimenSharp = Boolean(victim.drill_sharp_until && new Date(String(victim.drill_sharp_until)).getTime() > jumpNowMs);
+  const vicCitySharp = Boolean(victim.city_drill_sharp_until && new Date(String(victim.city_drill_sharp_until)).getTime() > jumpNowMs);
+  const vicSharpMult = (vicRegimenSharp && vicCitySharp) ? 1.14 : (vicRegimenSharp || vicCitySharp) ? 1.08 : 1;
+  const def = ((vEff('muscle') + vEff('speed') * 0.5) * vicTac.statMult + (gunObjOf(victim.gun)?.fp || 0) * 0.4 + soldierGuardDef) * vicTac.combatMult * vicSharpMult + Math.random() * 25;
   const jumpModifiers: string[] = [];
   if (war) jumpModifiers.push('war');
   if (revenge) jumpModifiers.push('revenge');
@@ -221,7 +224,8 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
   if (vicTac.crippled) jumpModifiers.push('defender_crippled');
   if (vicTac.rattled) jumpModifiers.push('defender_rattled');
   if (soldierGuardDef > 0) jumpModifiers.push('soldier_guard');
-  if (vicSharp) jumpModifiers.push('defender_drill_sharp');
+  if (vicRegimenSharp) jumpModifiers.push('defender_drill_sharp');
+  if (vicCitySharp) jumpModifiers.push('defender_city_drill_sharp');
   const jumpBreakdown = buildJumpBreakdown(atk, def, jumpModifiers);
   await h.rngLog(client, ch.id, `jump:${victim.id}`, Math.round(atk * 100) / 100, atk > def ? 'win' : 'loss');
 
@@ -527,10 +531,21 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
   const jammed = jamRoll > (gun.rel || 0.9);
   const decoyArmed = Boolean(s.decoy_armed);
   const decoyMult = decoyArmed ? 0.75 : 1;
-  const sharpActive = !!(ch.drill_sharp_until && new Date(ch.drill_sharp_until) > new Date());
-  if (sharpActive) {
+  const fireNowMs = Date.now();
+  const regimenSharpMs = ch.drill_sharp_until ? new Date(String(ch.drill_sharp_until)).getTime() : 0;
+  const citySharpMs = ch.city_drill_sharp_until ? new Date(String(ch.city_drill_sharp_until)).getTime() : 0;
+  const regimenSharpActive = Number.isFinite(regimenSharpMs) && regimenSharpMs > fireNowMs;
+  const citySharpActive = Number.isFinite(citySharpMs) && citySharpMs > fireNowMs;
+  const fireSharpMult = (regimenSharpActive && citySharpActive)
+    ? 1.16
+    : (regimenSharpActive || citySharpActive) ? 1.11 : 1;
+  // Consume only the active sharp charge expiring sooner so dual buffs never erase each other.
+  if (regimenSharpActive && (!citySharpActive || regimenSharpMs <= citySharpMs)) {
     await client.query('UPDATE characters SET drill_sharp_until=NULL WHERE id=$1', [ch.id]);
     ch.drill_sharp_until = null;
+  } else if (citySharpActive) {
+    await client.query('UPDATE characters SET city_drill_sharp_until=NULL WHERE id=$1', [ch.id]);
+    ch.city_drill_sharp_until = null;
   }
   const shooterTac = await tacticalModifiersOf(client, ch.id);
   const shooterDoc: DomainValue = bloodlineDoctrineOf(h.acct?.bloodline_doctrine);
@@ -561,7 +576,8 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
   const fireModifiers: string[] = [];
   if (jammed) fireModifiers.push('jammed');
   if (decoyArmed) fireModifiers.push('decoy_armed');
-  if (sharpActive) fireModifiers.push('drill_sharp');
+  if (regimenSharpActive) fireModifiers.push('drill_sharp');
+  if (citySharpActive) fireModifiers.push('city_drill_sharp');
   if (shooterTac.rattled) fireModifiers.push('rattled');
   if (doctrineFireMult !== 1) fireModifiers.push(`doctrine:${shooterDoc.id}`);
   if (patinaSteps > 0) fireModifiers.push(`heirloom_patina:${patinaSteps}`);
@@ -574,7 +590,7 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
       * (jammed ? 0.75 : 1)
       * pathFx(ch, 'hitEff')
       * decoyMult
-      * (sharpActive ? 1.11 : 1)
+      * fireSharpMult
       * shooterTac.combatMult
       * doctrineFireMult
       * patinaMult

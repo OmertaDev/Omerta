@@ -3,7 +3,7 @@
   'use strict';
   const VIEWS = [['inventory', 'Inventory'], ['recipes', 'Crafting'], ['mysteries', 'Journal'], ['operations', 'Crew operations']];
   const READS = { inventory: '/v1/worldgraph/inventory', recipes: '/v1/worldgraph/recipes', mysteries: '/v1/worldgraph/mysteries', operations: '/v1/worldgraph/operations' };
-  const ACTION_PATH = /^\/v1\/worldgraph\/(?:items\/[^/?#]+\/assign-current-character|recipes\/[^/?#]+\/(?:craft|salvage\/[^/?#]+)|mysteries\/[^/?#]+\/(?:start|cancel|explore|nodes\/[^/?#]+\/(?:discover|complete)|choices\/[^/?#]+)|operations\/(?:[^/?#]+\/[^/?#]+\/open|[^/?#]+\/(?:roles\/[^/?#]+|contributions\/[^/?#]+|complete|cancel)))$/;
+  const ACTION_PATH = /^\/v1\/(?:worldgraph\/(?:items\/[^/?#]+\/assign-current-character|recipes\/[^/?#]+\/(?:craft|salvage\/[^/?#]+)|mysteries\/[^/?#]+\/(?:start|cancel|explore|nodes\/[^/?#]+\/(?:discover|complete)|choices\/[^/?#]+)|operations\/(?:[^/?#]+(?:\/[^/?#]+)?\/open|[^/?#]+\/(?:roles\/[^/?#]+(?:\/claim)?|contributions\/[^/?#]+|steps\/[^/?#]+\/contribute|complete|cancel)))|market\/wg\/(?:list|[^/?#]+\/(?:buy|cancel)))$/;
   const list = value => Array.isArray(value) ? value : [];
   const escape = value => String(value == null ? '' : value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
   const words = value => String(value || '').replace(/^[^:]+:/, '').replace(/[_-]+/g, ' ');
@@ -19,8 +19,13 @@
     if (!action || action.method !== 'POST' || typeof action.available !== 'boolean' || typeof action.path !== 'string' || !ACTION_PATH.test(action.path)) return false;
     const body = action.body === undefined ? {} : action.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
-    return Object.entries(body).every(([key, value]) => ['optionId', 'interactionId', 'instanceId'].includes(key)
-      && typeof value === 'string' && value.length > 0 && value.length <= 200 && value.trim() === value);
+    const strKeys = ['optionId', 'choice', 'interactionId', 'instanceId', 'roleId', 'nodeId', 'templateId'];
+    const numKeys = ['qty', 'price', 'unitPrice'];
+    return Object.entries(body).every(([key, value]) => {
+      if (strKeys.includes(key)) return typeof value === 'string' && value.length > 0 && value.length <= 200 && value.trim() === value;
+      if (numKeys.includes(key)) return Number.isFinite(Number(value)) && Number(value) > 0;
+      return false;
+    });
   }
 
   function blockerText(blocker) {
@@ -44,7 +49,7 @@
 
   function mount(host, initialOptions) {
     let options = { ...initialOptions }, destroyed = false, busy = false, loading = false, revision = 0, sessionUnavailable = false, recoveryRequired = false;
-    let view = VIEWS.some(([id]) => id === options.initialView) ? options.initialView : 'inventory', selectedMystery = '', selectedOperation = '', mysteryDetail = null, operationDetail = null, roleDetail = null;
+    let view = VIEWS.some(([id]) => id === options.initialView) ? options.initialView : 'inventory', selectedMystery = '', selectedOperation = '', mysteryDetail = null, operationDetail = null, roleDetail = null, exchangeBoard = null;
     let notice = '', noticeBad = false, retry = null, cancelConfirmation = null;
     let characterId = options.character && options.character.id;
     const boards = {}, actions = new Map();
@@ -59,9 +64,10 @@
     const stamp = value => '<span class="fieldwork-stamp">' + escape(words(value || 'available')) + '</span>';
     const empty = text => '<div class="fieldwork-empty">' + escape(text) + '</div>';
 
-    function actionButtons(entity, context, parentBlockersShown = false) {
-      const shown = parentBlockersShown ? new Set(list(entity.blockedBy).map(blockerText)) : new Set();
-      return list(entity && (entity.uiActions || entity.actions)).map(action => {
+    function actionButtons(entity, context, parentBlockersShown = false, explicitActions = null) {
+      const shown = parentBlockersShown ? new Set(list(entity?.blockedBy).map(blockerText)) : new Set();
+      const source = Array.isArray(explicitActions) ? explicitActions : list(entity && (entity.uiActions || entity.actions));
+      return source.map(action => {
         if (!validAction(action)) return '';
         const key = String(++actionSequence);
         const description = consequence(action, context, entity), preview = description || 'No cost or reward estimate is available for this action.';
@@ -71,6 +77,38 @@
           + (busy || loading || panes[view].error || sessionUnavailable || action.available === false ? ' disabled' : '') + '>' + escape(action.label || 'Continue') + '</button>'
           + (action.available === false ? blockers(list(action.blockedBy).filter(blocker => !shown.has(blockerText(blocker)))) : '') + '</div>';
       }).join('');
+    }
+
+    function materialsExchangeView() {
+      const listings = list(exchangeBoard?.listings || exchangeBoard?.orders || (Array.isArray(exchangeBoard) ? exchangeBoard : []));
+      const heldStacks = list(boards.inventory?.stacks).filter(item => Number(item.qty ?? item.quantity) > 0);
+      const listingCards = listings.map(item => {
+        const lid = String(item.id || '');
+        const qty = Number(item.qty ?? item.quantity ?? 1);
+        const price = Number(item.price ?? item.totalPrice ?? item.unitPrice ?? 0);
+        const isMine = Boolean(item.mine || (item.sellerCharacterId && item.sellerCharacterId === characterId) || (item.seller && item.seller === options.character?.name));
+        const matName = item.title || words(item.templateId || item.itemId || 'Material');
+        const actObj = lid ? (isMine
+          ? { method: 'POST', path: '/v1/market/wg/' + encodeURIComponent(lid) + '/cancel', body: {}, available: true, label: 'Cancel Listing', consequence: 'Removes this listing and returns the escrowed material to your account inventory.' }
+          : { method: 'POST', path: '/v1/market/wg/' + encodeURIComponent(lid) + '/buy', body: {}, available: true, label: 'Buy ($' + count(price) + ')', consequence: 'Spends $' + count(price) + ' cash to buy ' + count(qty) + '× ' + matName + '.' }) : null;
+        return '<article class="fieldwork-card" data-fieldwork-wg-listing="' + escape(lid) + '"><header><h3>' + count(qty) + '× ' + escape(matName) + '</h3>' + stamp(isMine ? 'yours' : '$' + count(price)) + '</header>'
+          + '<p>Seller: ' + escape(item.seller || item.sellerName || 'Operator') + ' · Price: $' + count(price) + (item.unitPrice && qty > 1 ? ' ($' + count(item.unitPrice) + '/ea)' : '') + '</p>'
+          + (actObj ? actionButtons(item, matName, false, [actObj]) : '') + '</article>';
+      }).join('');
+      const listForm = heldStacks.length
+        ? '<form class="fieldwork-card" data-fieldwork-wg-list-form style="margin-top:8px"><header><h3>List a material</h3>' + stamp('exchange') + '</header>'
+          + '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px">'
+          + '<select name="templateId" aria-label="Material to list" style="max-width:100%">' + heldStacks.map(item => '<option value="' + escape(item.templateId) + '">' + escape(title(item)) + ' (' + count(item.qty ?? item.quantity) + ' held)</option>').join('') + '</select>'
+          + '<input name="qty" type="number" min="1" step="1" value="1" aria-label="Quantity" style="width:72px;max-width:100%">'
+          + '<input name="price" type="number" min="1" step="1" value="500" placeholder="Price $" aria-label="Asking price in cash" style="width:96px;max-width:100%">'
+          + '<button type="submit"' + (busy || loading || sessionUnavailable ? ' disabled' : '') + '>List on Exchange</button>'
+          + '</div></form>'
+        : '<p class="fieldwork-empty">Salvage cars or complete fieldwork to gather listable materials.</p>';
+      return '<section class="fieldwork-exchange" aria-label="Materials Exchange" style="margin-top:14px">'
+        + '<h2 class="fieldwork-section-title">Materials Exchange</h2>'
+        + '<p>Trade workshop salvage and fieldwork materials directly with other players.</p>'
+        + '<div class="fieldwork-grid">' + (listingCards || empty('No material listings are open right now.')) + '</div>'
+        + listForm + '</section>';
     }
 
     function inventoryView() {
@@ -84,7 +122,8 @@
         + (assigned.length || carriedStacks.length ? '<h2 class="fieldwork-section-title">Carried by this character</h2><div class="fieldwork-grid">'
           + carriedStacks.map(item => '<article class="fieldwork-item"><span class="fieldwork-item__mark" aria-hidden="true">◇</span><div><h3>' + escape(title(item)) + '</h3><p>' + count(item.qty ?? item.quantity) + ' held</p></div></article>').join('')
           + assigned.map(item => '<article class="fieldwork-item"><span class="fieldwork-item__mark" aria-hidden="true">◆</span><div><h3>' + escape(title(item)) + '</h3><p>' + escape(words(item.state || 'active')) + '</p>' + (item.description ? '<p>' + escape(item.description) + '</p>' : '') + actionButtons(item, title(item)) + '</div></article>').join('') + '</div>' : '')
-        + actionButtons(board, 'Inventory');
+        + actionButtons(board, 'Inventory')
+        + materialsExchangeView();
     }
 
     function ingredients(items, caption) {
@@ -102,12 +141,26 @@
     }
 
     function dialogue(node) {
-      const lines = typeof node.dialogue === 'string' ? [{ text: node.dialogue }] : list(node.dialogue);
+      const lines = typeof node.dialogue === 'string'
+        ? [{ text: node.dialogue }]
+        : (node.dialogue && typeof node.dialogue === 'object' && !Array.isArray(node.dialogue))
+          ? [node.dialogue]
+          : list(node.dialogue);
       return lines.map(line => {
         if (typeof line === 'string') line = { text: line };
         if (!line || typeof line.text !== 'string') return '';
         return '<blockquote class="fieldwork-dialogue">' + (line.speaker ? '<cite>' + escape(line.speaker) + '</cite>' : '') + '<p>' + escape(line.text) + '</p></blockquote>';
       }).join('') + (node.description ? '<p>' + escape(node.description) + '</p>' : '') + (node.prompt ? '<p class="fieldwork-prompt">' + escape(node.prompt) + '</p>' : '');
+    }
+
+    function skillCheckHint(check) {
+      if (!check) return '';
+      if (typeof check === 'string') return '<p class="fieldwork-prompt"><b>Skill check:</b> ' + escape(words(check)) + '</p>';
+      if (typeof check !== 'object') return '';
+      const name = check.label || check.name || words(check.skill || check.skillId || 'skill');
+      const met = typeof check.passed === 'boolean' ? check.passed : typeof check.met === 'boolean' ? check.met : typeof check.unlocked === 'boolean' ? check.unlocked : null;
+      const note = check.hint || check.bonus || check.description || check.effect || '';
+      return '<p class="fieldwork-prompt"><b>Skill check:</b> ' + escape(name) + (met === true ? ' · ✓ qualified' : met === false ? ' · unlearned' : '') + (note ? ' — ' + escape(note) : '') + '</p>';
     }
 
     function progress(board) {
@@ -117,12 +170,60 @@
       return total ? '<div class="fieldwork-progress"><span>' + completed + ' / ' + total + (board.progress ? ' steps' : ' visible steps') + ' complete</span><progress value="' + completed + '" max="' + total + '">' + completed + '/' + total + '</progress></div>' : '';
     }
 
-    function nodeCard(node, showActions = true) {
-      return '<article class="fieldwork-node' + (node.status === 'completed' ? ' fieldwork-node--complete' : '') + '" data-fieldwork-node="' + escape(node.id) + '"><header><h3>' + escape(title(node)) + '</h3>' + stamp(node.status) + '</header>'
-        + dialogue(node) + (node.privateEvidence ? textLines(node.privateEvidence).map(line => '<blockquote class="fieldwork-clue">' + escape(line) + '</blockquote>').join('') : '')
-        + (node.type === 'choice' ? '<div class="fieldwork-choices">' + list(node.options).map(option => '<div><b>' + escape(option.title || words(option.id)) + '</b>'
-          + (option.description ? '<p>' + escape(option.description) + '</p>' : '') + (option.consequence ? '<small>' + escape(option.consequence) + '</small>' : '') + '</div>').join('') + '</div>' : '')
-        + blockers(node.blockedBy) + (showActions ? actionButtons(node, title(node), true) : '') + '</article>';
+    function nodeCard(node, showActions = true, fallbackActions = null) {
+      const isEvidence = node.type === 'evidence' || Boolean(node.evidence || node.evidenceBadge || node.clue);
+      const evidenceLabel = typeof node.evidenceBadge === 'string' && node.evidenceBadge ? node.evidenceBadge : 'evidence';
+      const evidenceLines = [
+        ...(node.privateEvidence ? textLines(node.privateEvidence) : []),
+        ...(typeof node.clue === 'string' ? [node.clue] : []),
+        ...(typeof node.evidenceText === 'string' ? [node.evidenceText] : []),
+        ...(typeof node.evidence === 'string' ? [node.evidence] : []),
+      ];
+      const issued = list(node.uiActions || node.actions);
+      const usedActionRefs = new Set();
+      const chosenId = node.chosenOption || node.selectedChoice || node.choice || '';
+      let choicesHtml = '';
+      if (node.type === 'choice' || list(node.options).length) {
+        choicesHtml = '<div class="fieldwork-choices">' + list(node.options).map(option => {
+          if (!option || typeof option !== 'object') return '';
+          const optId = String(option.id || option.optionId || '');
+          const matched = issued.find(a => a && a.body && (a.body.choice === optId || a.body.optionId === optId));
+          if (matched) usedActionRefs.add(matched);
+          const optAction = matched || (validAction(option.action) ? option.action : null) || (
+            showActions && optId && selectedMystery && node.status !== 'completed' && node.status !== 'excluded'
+              ? {
+                  method: 'POST',
+                  path: typeof option.path === 'string' && ACTION_PATH.test(option.path)
+                    ? option.path
+                    : '/v1/worldgraph/mysteries/' + encodeURIComponent(selectedMystery) + '/nodes/' + encodeURIComponent(node.id) + '/complete',
+                  body: (option.body && typeof option.body === 'object' && !Array.isArray(option.body))
+                    ? option.body
+                    : { ...(node.interactionId ? { interactionId: node.interactionId } : {}), choice: optId },
+                  available: option.available !== false && node.available !== false && !list(option.blockedBy).length && !list(node.blockedBy).length,
+                  blockedBy: list(option.blockedBy),
+                  label: option.label || ('Choose: ' + (option.title || words(optId))),
+                  consequence: option.consequence || 'Commits this branch in the case.',
+                }
+              : null
+          );
+          return '<div><b>' + escape(option.title || words(optId)) + ((option.chosen || (chosenId && chosenId === optId)) ? ' ✓' : '') + '</b>'
+            + (option.description ? '<p>' + escape(option.description) + '</p>' : '')
+            + (option.heatDelta ? '<small>Heat impact: +' + count(option.heatDelta) + '</small>' : '')
+            + (option.maxHeat != null ? '<small>Requires street heat ≤ ' + count(option.maxHeat) + '</small>' : '')
+            + skillCheckHint(option.skillCheck || option.skillHint)
+            + (option.consequence ? '<small>' + escape(option.consequence) + '</small>' : '')
+            + (showActions && optAction ? actionButtons(option, option.title || words(optId), false, [optAction]) : '')
+            + '</div>';
+        }).join('') + '</div>';
+      }
+      const remainingActions = issued.filter(a => !usedActionRefs.has(a));
+      const finalActions = remainingActions.length ? remainingActions : list(fallbackActions);
+      return '<article class="fieldwork-node' + (node.status === 'completed' ? ' fieldwork-node--complete' : '') + '" data-fieldwork-node="' + escape(node.id) + '"><header><h3>' + escape(title(node)) + '</h3>'
+        + (isEvidence ? stamp(evidenceLabel) : '') + (node.district ? stamp(node.district) : '') + stamp(node.status) + '</header>'
+        + dialogue(node) + skillCheckHint(node.skillCheck || node.skillHint || node.skill)
+        + evidenceLines.map(line => '<blockquote class="fieldwork-clue">' + escape(line) + '</blockquote>').join('')
+        + choicesHtml
+        + blockers(node.blockedBy) + (showActions ? actionButtons(node, title(node), true, finalActions) : '') + '</article>';
     }
 
     function mysteriesView() {
@@ -145,21 +246,152 @@
     }
 
     function operationsView() {
-      const board = boards.operations || {}, operations = list(board.operations);
-      const index = operations.map(item => '<article class="fieldwork-card"><header><h3>' + escape(item.title || words(item.operationNodeId)) + '</h3>' + stamp(item.status || (item.available ? 'ready' : 'requirements')) + '</header>'
-        + '<p>' + count(item.minimumDistinctAccounts) + ' distinct Crew members required.</p>' + blockers(item.blockedBy)
-        + (item.operationId ? '<button type="button" data-fieldwork-operation="' + escape(item.operationId) + '">Open operation board</button>' : '')
-        + actionButtons(item, item.title || 'Crew operation', true) + '</article>').join('');
-      const detail = operationDetail ? '<section class="fieldwork-case"><div class="fieldwork-case__heading"><h2>Crew operation</h2>' + stamp(operationDetail.status) + '</div>'
-        + '<p>' + count(operationDetail.filledRoleCount) + ' / ' + count(operationDetail.requiredRoleCount) + ' roles filled</p>'
-        + '<div class="fieldwork-grid">' + list(operationDetail.roles).map(role => '<article class="fieldwork-card" data-fieldwork-role="' + escape(role.roleId) + '"><header><h3>' + escape(role.title || words(role.roleId)) + '</h3>' + stamp(role.filled ? 'filled' : 'open') + '</header><p>' + count(role.contributions) + ' contributions</p>' + actionButtons(role, role.title || 'Crew role') + '</article>').join('') + '</div>'
-        + progress(operationDetail) + list(operationDetail.nodes).map(node => nodeCard(node, false)).join('')
-        + (roleDetail ? '<div class="fieldwork-role"><h2>Your role</h2><p>Only your assigned role receives these clues and contribution actions.</p>' + list(roleDetail.nodes).filter(node => list(node.actions).length || node.privateEvidence).map(node => nodeCard(node)).join('') + '</div>' : '')
-        + actionButtons(operationDetail, 'Crew operation') + '</section>' : '';
-      const currentIds = new Set(operations.map(item => item.operationId).filter(Boolean));
+      const board = boards.operations || {}, operations = list(board.operations), catalog = list(board.catalog);
+      const activeOps = operations.filter(item => Boolean(item && (item.operationId || ['forming', 'active', 'in_progress', 'ready', 'completed', 'canceled'].includes(item.status))));
+      const openableRaw = [...catalog, ...operations.filter(item => item && !item.operationId && (item.graphId || item.id) && !activeOps.includes(item))];
+      const seenOpen = new Set();
+      const openable = openableRaw.filter(item => {
+        const key = String(item.graphId || item.id || item.operationNodeId || '');
+        if (!key || seenOpen.has(key)) return false;
+        seenOpen.add(key);
+        return true;
+      });
+      const catalogCards = openable.map(item => {
+        const gid = String(item.graphId || item.id || '');
+        const issued = list(item.uiActions || item.actions);
+        const roleLabels = list(item.roles).map(r => typeof r === 'string' ? words(r) : (r.title || words(r.roleId || r.id || 'role')));
+        const fallbackOpen = !issued.length && gid ? [{
+          method: 'POST',
+          path: '/v1/worldgraph/operations/' + encodeURIComponent(gid) + '/open',
+          body: {},
+          available: item.available !== false && !list(item.blockedBy).length,
+          blockedBy: list(item.blockedBy),
+          label: 'Open Operation',
+          consequence: 'Opens a shared Crew operation board so crewmates can claim roles and contribute steps.',
+        }] : null;
+        return '<article class="fieldwork-card" data-fieldwork-op-catalog="' + escape(gid) + '"><header><h3>' + escape(item.title || words(item.operationNodeId || gid)) + '</h3>' + stamp(item.available === false ? 'requirements' : 'openable') + '</header>'
+          + (item.description ? '<p>' + escape(item.description) + '</p>' : '')
+          + '<p>' + count(item.minimumDistinctAccounts || roleLabels.length || 3) + ' distinct Crew members required' + (roleLabels.length ? ' · Roles: ' + roleLabels.map(escape).join(' / ') : '') + '.</p>'
+          + blockers(item.blockedBy)
+          + actionButtons(item, item.title || 'Crew operation', true, issued.length ? issued : fallbackOpen) + '</article>';
+      }).join('');
+      const activeCards = activeOps.map(item => {
+        const oid = String(item.operationId || item.id || '');
+        const filled = item.filledRoleCount ?? list(item.roles).filter(r => r.filled).length;
+        const required = item.requiredRoleCount ?? (list(item.roles).length || item.minimumDistinctAccounts || 3);
+        return '<article class="fieldwork-card" data-fieldwork-op-item="' + escape(oid) + '"><header><h3>' + escape(item.title || words(item.operationNodeId || item.graphId || oid)) + '</h3>' + stamp(item.status || 'forming') + '</header>'
+          + (item.description ? '<p>' + escape(item.description) + '</p>' : '')
+          + '<p>' + count(filled) + ' / ' + count(required) + ' roles filled.</p>' + blockers(item.blockedBy)
+          + (oid ? '<button type="button" data-fieldwork-operation="' + escape(oid) + '">Open operation board</button>' : '')
+          + actionButtons(item, item.title || 'Crew operation', true) + '</article>';
+      }).join('');
+      let detail = '';
+      if (operationDetail) {
+        const opId = String(operationDetail.operationId || operationDetail.id || selectedOperation || '');
+        const opClosed = ['completed', 'canceled', 'abandoned'].includes(operationDetail.status);
+        const roles = list(operationDetail.roles);
+        const myRole = roles.find(r => r.mine || (r.characterId && r.characterId === characterId)) || (roleDetail?.roleId ? { roleId: roleDetail.roleId } : null);
+        const steps = list(operationDetail.nodes?.length ? operationDetail.nodes : operationDetail.steps);
+        const roleCards = roles.map(role => {
+          const rid = String(role.roleId || role.id || '');
+          const issuedRole = list(role.uiActions || role.actions);
+          const canClaimFallback = !issuedRole.length && !role.filled && !myRole && !opClosed && opId && rid;
+          const fallbackClaim = canClaimFallback ? [{
+            method: 'POST',
+            path: '/v1/worldgraph/operations/' + encodeURIComponent(opId) + '/roles/' + encodeURIComponent(rid) + '/claim',
+            body: {},
+            available: role.available !== false && !list(role.blockedBy).length,
+            blockedBy: list(role.blockedBy),
+            label: 'Claim Role',
+            consequence: 'Assigns you as ' + (role.title || words(rid)) + ' and unlocks this role’s private clue and steps.',
+          }] : null;
+          const holder = role.holderName || role.claimedBy || role.characterName || '';
+          return '<article class="fieldwork-card" data-fieldwork-role="' + escape(rid) + '"><header><h3>' + escape(role.title || words(rid)) + '</h3>' + stamp(role.mine ? 'your role' : role.filled ? 'filled' : 'open') + '</header>'
+            + (role.description ? '<p>' + escape(role.description) + '</p>' : '')
+            + '<p>' + (holder ? 'Claimed by ' + escape(holder) + ' · ' : '') + count(role.contributions) + ' contributions</p>'
+            + blockers(role.blockedBy)
+            + actionButtons(role, role.title || 'Crew role', true, issuedRole.length ? issuedRole : fallbackClaim) + '</article>';
+        }).join('');
+        const roleInfo = roleDetail?.role && typeof roleDetail.role === 'object' ? roleDetail.role : roleDetail;
+        const roleClues = roleDetail ? [
+          ...(typeof roleInfo?.clue === 'string' ? [roleInfo.clue] : []),
+          ...(typeof roleInfo?.privateClue === 'string' ? [roleInfo.privateClue] : []),
+          ...(typeof roleInfo?.briefing === 'string' ? [roleInfo.briefing] : []),
+          ...(roleInfo?.privateEvidence ? textLines(roleInfo.privateEvidence) : []),
+          ...(roleInfo !== roleDetail && roleDetail.privateEvidence ? textLines(roleDetail.privateEvidence) : []),
+        ] : [];
+        const roleNodes = roleDetail ? list(roleDetail.nodes?.length ? roleDetail.nodes : roleDetail.steps) : [];
+        const rolePanel = roleDetail
+          ? '<div class="fieldwork-role"><h2>Your role' + (roleInfo?.title || roleInfo?.roleId ? ' · ' + escape(roleInfo.title || words(roleInfo.roleId)) : '') + '</h2>'
+            + (roleInfo?.summary ? '<p>' + escape(roleInfo.summary) + '</p>' : '<p>Only your assigned role receives these private clues and staged contribution actions.</p>')
+            + roleClues.map(line => '<blockquote class="fieldwork-clue">' + escape(line) + '</blockquote>').join('')
+            + roleNodes.map(node => {
+              const issuedStep = list(node.uiActions || node.actions);
+              const fallbackStep = !issuedStep.length && !opClosed && node.status !== 'completed' && node.status !== 'excluded' && opId && node.id ? [{
+                method: 'POST',
+                path: '/v1/worldgraph/operations/' + encodeURIComponent(opId) + '/steps/' + encodeURIComponent(node.id) + '/contribute',
+                body: {},
+                available: node.available !== false && !list(node.blockedBy).length,
+                blockedBy: list(node.blockedBy),
+                label: 'Contribute Step',
+                consequence: 'Records your role contribution toward ' + title(node) + '.',
+              }] : null;
+              return nodeCard(node, true, fallbackStep);
+            }).join('') + '</div>'
+          : '';
+        const sharedNodes = steps.map(node => {
+          const isMyStep = myRole && node.roleId && node.roleId === (myRole.roleId || myRole.id);
+          const issuedStep = list(node.uiActions || node.actions);
+          const showStepActions = Boolean(issuedStep.length || node.canContribute || isMyStep);
+          const fallbackStep = !issuedStep.length && showStepActions && !opClosed && node.status !== 'completed' && node.status !== 'excluded' && opId && node.id ? [{
+            method: 'POST',
+            path: '/v1/worldgraph/operations/' + encodeURIComponent(opId) + '/steps/' + encodeURIComponent(node.id) + '/contribute',
+            body: {},
+            available: node.available !== false && !list(node.blockedBy).length,
+            blockedBy: list(node.blockedBy),
+            label: 'Contribute Step',
+            consequence: 'Records your role contribution toward ' + title(node) + '.',
+          }] : null;
+          return nodeCard(node, showStepActions, fallbackStep);
+        }).join('');
+        const opActions = [...list(operationDetail.uiActions || operationDetail.actions)];
+        const hasPath = suffix => opActions.some(a => typeof a?.path === 'string' && a.path.endsWith(suffix));
+        if (!opClosed && opId && !hasPath('/complete') && (operationDetail.canComplete || (steps.length > 0 && steps.every(s => s.status === 'completed')))) {
+          opActions.push({
+            method: 'POST',
+            path: '/v1/worldgraph/operations/' + encodeURIComponent(opId) + '/complete',
+            body: {},
+            available: operationDetail.canComplete !== false,
+            blockedBy: [],
+            label: 'Complete Operation',
+            consequence: 'Finalizes the completed operation and distributes its recorded rewards.',
+          });
+        }
+        if (!opClosed && opId && !hasPath('/cancel') && (operationDetail.canCancel || operationDetail.isOpener || operationDetail.mine)) {
+          opActions.push({
+            method: 'POST',
+            path: '/v1/worldgraph/operations/' + encodeURIComponent(opId) + '/cancel',
+            body: {},
+            available: true,
+            blockedBy: [],
+            label: 'Cancel Operation',
+            consequence: 'Cancels the operation and returns held escrow to its recorded depositors.',
+          });
+        }
+        detail = '<section class="fieldwork-case"><div class="fieldwork-case__heading"><h2>' + escape(operationDetail.title || words(operationDetail.graphId || 'Crew operation')) + '</h2>' + stamp(operationDetail.status) + '</div>'
+          + (operationDetail.description ? '<p>' + escape(operationDetail.description) + '</p>' : '')
+          + '<p>' + count(operationDetail.filledRoleCount ?? roles.filter(r => r.filled).length) + ' / ' + count(operationDetail.requiredRoleCount ?? roles.length) + ' roles filled</p>'
+          + '<div class="fieldwork-grid">' + roleCards + '</div>'
+          + progress(operationDetail) + sharedNodes + rolePanel
+          + actionButtons(operationDetail, operationDetail.title || 'Crew operation', false, opActions) + '</section>';
+      }
+      const currentIds = new Set(activeOps.map(item => item.operationId || item.id).filter(Boolean));
       const recovery = list(board.recoverableOperations).filter(item => !currentIds.has(item.operationId))
         .map(item => '<article class="fieldwork-card"><header><h3>' + escape(item.title || 'Recorded Crew operation') + '</h3>' + stamp(item.status) + '</header><p>Work you opened with an earlier Crew. Closing it returns held items to their recorded depositors.</p>' + actionButtons(item, 'Recorded Crew operation') + '</article>').join('');
-      return '<div class="fieldwork-intro"><h2>The shared job</h2><p>Take an issued role, follow its clues and contribute your part. Private evidence stays with the assigned player.</p></div><div class="fieldwork-grid">' + (index || empty('No shared operations are currently issued.')) + '</div>' + detail
+      return '<div class="fieldwork-intro"><h2>The shared job</h2><p>Open a Crew operation, claim an issued role, follow its private clues and contribute your staged steps.</p></div>'
+        + (catalogCards ? '<h2 class="fieldwork-section-title">Openable Crew operations</h2><div class="fieldwork-grid">' + catalogCards + '</div>' : '')
+        + (activeCards ? '<h2 class="fieldwork-section-title">Active Crew operations</h2><div class="fieldwork-grid">' + activeCards + '</div>' : (!catalogCards ? '<div class="fieldwork-grid">' + empty('No shared operations are currently issued.') + '</div>' : ''))
+        + detail
         + (recovery ? '<h2 class="fieldwork-section-title">Recover earlier work</h2><div class="fieldwork-grid">' + recovery + '</div>' : '');
     }
 
@@ -192,6 +424,28 @@
       root.querySelector('[data-fieldwork-retry]')?.addEventListener('click', () => run(retry.entry, retry.key, true));
       root.querySelector('[data-fieldwork-dismiss]')?.addEventListener('click', () => { retry = null; notice = ''; draw(); });
       root.querySelectorAll('[data-fieldwork-action]').forEach(button => { button.onclick = () => { const entry = actions.get(button.dataset.fieldworkAction); if (entry) run(entry); }; });
+      root.querySelector('[data-fieldwork-wg-list-form]')?.addEventListener('submit', event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const templateId = String(form.elements.templateId?.value || '').trim();
+        const qty = Math.floor(Number(form.elements.qty?.value || 0));
+        const price = Math.floor(Number(form.elements.price?.value || 0));
+        if (!templateId || !(qty >= 1) || !(price >= 1)) {
+          notice = 'Choose a material, whole quantity (at least 1), and cash price to list.'; noticeBad = true; draw(); return;
+        }
+        run({
+          action: {
+            method: 'POST',
+            path: '/v1/market/wg/list',
+            body: { templateId, qty, price },
+            available: true,
+            label: 'List ' + qty + '× ' + words(templateId),
+            consequence: 'Escrows ' + qty + '× ' + words(templateId) + ' on the Materials Exchange for $' + count(price) + '.',
+          },
+          context: 'List material on exchange',
+          description: 'Escrows ' + qty + '× ' + words(templateId) + ' on the Materials Exchange for $' + count(price) + '.',
+        });
+      });
       root.querySelectorAll('[data-fieldwork-mystery]').forEach(button => { button.onclick = () => { selectedMystery = button.dataset.fieldworkMystery; mysteryDetail = null; load(['mysteries']); }; });
       root.querySelectorAll('[data-fieldwork-operation]').forEach(button => { button.onclick = () => { selectedOperation = button.dataset.fieldworkOperation; operationDetail = roleDetail = null; load(['operations']); }; });
       root.querySelector('[data-fieldwork-keepsakes]')?.addEventListener('click', () => selectView('inventory'));
@@ -227,7 +481,7 @@
       sessionUnavailable = true; revision++; loading = false;
       for (const key of Object.keys(boards)) delete boards[key];
       for (const pane of Object.values(panes)) { pane.loading = false; pane.error = ''; }
-      selectedMystery = selectedOperation = ''; mysteryDetail = operationDetail = roleDetail = null;
+      selectedMystery = selectedOperation = ''; mysteryDetail = operationDetail = roleDetail = exchangeBoard = null;
       retry = null; cancelConfirmation?.(); notice = error.message; noticeBad = true; draw();
       const token = revision;
       // The existing session refresh owns logout and character-recovery screens.
@@ -266,6 +520,20 @@
             const fields = key === 'inventory' ? ['stacks', 'items'] : [key];
             if (fields.some(field => !Array.isArray(board[field]))) throw new Error('The record is incomplete. Retry to read it again.');
             boards[key] = board;
+            if (key === 'inventory') {
+              try {
+                const exResp = await options.api('GET', '/v1/market/wg');
+                if (destroyed || token !== revision) return;
+                if (exResp && exResp.code >= 200 && exResp.code < 400 && exResp.body && typeof exResp.body === 'object') {
+                  exchangeBoard = exResp.body;
+                } else {
+                  exchangeBoard = { listings: [] };
+                }
+              } catch {
+                if (destroyed || token !== revision) return;
+                exchangeBoard = { listings: [] };
+              }
+            }
             if (key === 'mysteries') {
               if (!selectedMystery) selectedMystery = (board.mysteries.find(item => item.instanceId && item.status === 'active')
                 || board.mysteries.find(item => item.instanceId))?.graphId || '';
@@ -277,18 +545,21 @@
               } else mysteryDetail = null;
             }
             if (key === 'operations') {
-              if (!selectedOperation) selectedOperation = board.operations.find(item => item.operationId)?.operationId || '';
-              if (selectedOperation && board.operations.some(item => item.operationId === selectedOperation)) {
+              const activeIds = board.operations.map(item => item && (item.operationId || (['forming', 'active', 'in_progress', 'ready', 'completed', 'canceled'].includes(item.status) ? item.id : null))).filter(Boolean);
+              if (!selectedOperation) selectedOperation = activeIds[0] || '';
+              if (selectedOperation && activeIds.includes(selectedOperation)) {
                 const detail = await read('/v1/worldgraph/operations/' + encodeURIComponent(selectedOperation), token);
                 if (!detail) return;
+                if (!Array.isArray(detail.nodes) && Array.isArray(detail.steps)) detail.nodes = detail.steps;
                 if (!Array.isArray(detail.nodes) || !Array.isArray(detail.roles)) throw new Error('The operation is incomplete. Retry to read it again.');
                 operationDetail = detail;
                 const role = await options.api('GET', '/v1/worldgraph/operations/' + encodeURIComponent(selectedOperation) + '/role');
                 if (destroyed || token !== revision) return;
                 if (sessionError(readError(role))) throw readError(role);
-                if (!role || (role.code >= 400 && !([400, 403, 404].includes(role.code) && role.body?.error === 'operation_unavailable'))) throw readError(role);
-                if (role.code < 400 && !Array.isArray(role.body?.nodes)) throw new Error('The role record is incomplete. Retry to read it again.');
-                roleDetail = role.code < 400 ? role.body : null;
+                const roleAbsent = role && [400, 403, 404].includes(role.code) && ['operation_unavailable', 'no_role', 'role_not_assigned', 'not_assigned'].includes(role.body?.error || (role.code === 404 ? 'operation_unavailable' : ''));
+                if (!role || (role.code >= 400 && !roleAbsent)) throw readError(role);
+                if (role.code < 400 && role.body && !Array.isArray(role.body.nodes) && Array.isArray(role.body.steps)) role.body.nodes = role.body.steps;
+                roleDetail = role.code < 400 && role.body ? role.body : null;
               } else operationDetail = roleDetail = null;
             }
             panes[key].error = '';
@@ -371,8 +642,8 @@
           notice = (action.label || entry.context) + ' completed.'; noticeBad = false; retry = null;
           const started = action.path.match(/^\/v1\/worldgraph\/mysteries\/([^/]+)\/start$/);
           if (started) { selectedMystery = decodeURIComponent(started[1]); mysteryDetail = null; }
-          if (action.path.endsWith('/open') && response.body?.operationId) {
-            selectedOperation = response.body.operationId; operationDetail = roleDetail = null;
+          if (action.path.endsWith('/open') && (response.body?.operationId || response.body?.id)) {
+            selectedOperation = response.body.operationId || response.body.id; operationDetail = roleDetail = null;
           }
           if (options.refresh) {
             const refreshed = await options.refresh();

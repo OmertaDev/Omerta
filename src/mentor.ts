@@ -1,9 +1,75 @@
 import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE MENTOR (omerta-first-contact-and-events-design.md, MOVE 1) — the positive first interaction.
 import { GameError, gainRespect, notify, notifyOnce } from './game.ts';
-import { MENTOR, mentorRankOf, levelOf, usd , coolLeft, coolWait, nerveCapOf, ladderFx } from './rules.ts';
+import { MENTOR, MENTOR_GRADUATE_BONUS, mentorRankOf, levelOf, usd , coolLeft, coolWait, nerveCapOf, ladderFx } from './rules.ts';
+import { takeAccountDailyClaim } from './accountdaily.ts';
 import { seekingMentorNewcomers } from './optin-directory.ts';
 import { requireKnownPlayer } from './playerintel.ts';
+
+async function sharedFamilyOrCrewScope(
+  client: PoolClientLike,
+  mentorAccountId: string,
+  protegeAccountId: string,
+): Promise<'family' | 'crew' | null> {
+  const sharedGang = (await client.query<{ gang_id: string }>(
+    `SELECT gm1.gang_id
+       FROM gang_members gm1
+       JOIN characters c1 ON c1.id = gm1.character_id AND c1.alive
+       JOIN gang_members gm2 ON gm2.gang_id = gm1.gang_id
+       JOIN characters c2 ON c2.id = gm2.character_id AND c2.alive
+      WHERE c1.account_id=$1 AND c2.account_id=$2
+      LIMIT 1`,
+    [mentorAccountId, protegeAccountId],
+  )).rows[0];
+  if (sharedGang?.gang_id) return 'family';
+  const sharedCrew = (await client.query<{ crew_id: string }>(
+    `SELECT cm1.crew_id
+       FROM crew_members cm1
+       JOIN crew_members cm2 ON cm2.crew_id = cm1.crew_id
+      WHERE cm1.account_id=$1 AND cm2.account_id=$2
+      LIMIT 1`,
+    [mentorAccountId, protegeAccountId],
+  )).rows[0];
+  if (sharedCrew?.crew_id) return 'crew';
+  return null;
+}
+
+async function maybeAwardMentorRecruitBonus(
+  client: PoolClientLike,
+  mentorAccountId: string,
+  protegeAccountId: string,
+  protegeName: string,
+  opts: { mentorCh?: CharacterRecord; mentorH?: ActionContext } = {},
+): Promise<{ respect: number; scope: 'family' | 'crew' } | null> {
+  if (!mentorAccountId || !protegeAccountId || mentorAccountId === protegeAccountId) return null;
+  const scope = await sharedFamilyOrCrewScope(client, mentorAccountId, protegeAccountId);
+  if (!scope) return null;
+  const mentorChar = opts.mentorCh
+    ? { id: String(opts.mentorCh.id) }
+    : (await client.query<{ id: string }>(
+        `SELECT c.id FROM characters c
+           JOIN account_persistent ap ON ap.account_id = c.account_id
+          WHERE c.account_id=$1 AND c.alive AND NOT c.is_npc AND NOT ap.agent_flag
+          LIMIT 1`,
+        [mentorAccountId],
+      )).rows[0];
+  if (!mentorChar?.id) return null;
+  const claimed = await takeAccountDailyClaim(client, mentorAccountId, 0, 'mentor_family_recruit', protegeAccountId);
+  if (!claimed) return null;
+  const baseRep: number = MENTOR_GRADUATE_BONUS.FAMILY_RECRUIT_RESPECT;
+  let awarded: number = baseRep;
+  if (opts.mentorCh && opts.mentorH) {
+    awarded = gainRespect(opts.mentorH, opts.mentorCh, baseRep);
+  } else {
+    await client.query('UPDATE characters SET respect = respect + $2 WHERE id=$1 AND alive', [mentorChar.id, baseRep]);
+  }
+  await notify(client, mentorChar.id, 'mentor_recruit_bonus', {
+    protege: protegeName,
+    respect: awarded,
+    scope,
+  }).catch(() => {});
+  return { respect: awarded, scope };
+}
 
 const lvlOf = (respect: DomainValue) => levelOf(Number(respect));
 async function whoIs(client: PoolClientLike, charId: DomainValue) {
@@ -104,7 +170,7 @@ export async function claimMentor(ch: CharacterRecord, client: PoolClientLike, h
   if (h?.acct?.agent_flag) throw new GameError('agent', 'Machines do not draw a newcomer\'s stake.');
   const lvl = lvlOf(ch.respect);
   let mask = Number(ms.claimed_mask), cash = 0, graduated = false;
-  const hit: DomainValue[] = [];
+  const hit: number[] = [];
   for (let i = 0; i < MENTOR.MILESTONES.length; i++) {
     const mDef = MENTOR.MILESTONES[i];
     if (lvl < mDef.lvl || (mask & (1 << i))) continue;   // not reached, or already claimed
@@ -113,7 +179,24 @@ export async function claimMentor(ch: CharacterRecord, client: PoolClientLike, h
     hit.push(mDef.lvl);
     if (mDef.graduate && !ms.graduated) graduated = true;
   }
-  if (!hit.length) throw new GameError('nothing', 'Nothing to claim yet — keep climbing.');
+  const postGradHit: number[] = [];
+  let postGradRespect = 0;
+  for (const pm of MENTOR_GRADUATE_BONUS.POST_GRAD_MILESTONES) {
+    if (lvl < pm.lvl) continue;
+    const claimedPg = await takeAccountDailyClaim(client, String(ch.account_id), 0, 'mentor_postgrad', String(pm.lvl));
+    if (!claimedPg) continue;
+    postGradHit.push(pm.lvl);
+    postGradRespect += pm.respect;
+  }
+  const recruitBonus = await maybeAwardMentorRecruitBonus(
+    client,
+    String(ms.mentor_account),
+    String(ch.account_id),
+    String(ch.name || ''),
+  );
+  if (!hit.length && !postGradHit.length && !recruitBonus) {
+    throw new GameError('nothing', 'Nothing to claim yet — keep climbing.');
+  }
   if (cash > 0) {
     ch.cash = Number(ch.cash) + cash;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: cash, reason: 'mentor:protege' });
@@ -144,16 +227,43 @@ export async function claimMentor(ch: CharacterRecord, client: PoolClientLike, h
       }
     }
   }
-  await client.query('UPDATE mentorships SET claimed_mask=$2, graduated = graduated OR $3 WHERE protege_account=$1', [ch.account_id, mask, graduated]);
-  if (graduated) {
-    await client.query('UPDATE account_persistent SET proteges_raised = proteges_raised + 1 WHERE account_id=$1', [ms.mentor_account]);
-    const mch = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [ms.mentor_account])).rows[0];
-    if (mch) await notify(client, mch.id, 'protege_graduated', { protege: ch.name }).catch(() => {});
-  } else {
-    const mch = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [ms.mentor_account])).rows[0];
-    if (mch && hit.length) await notify(client, mch.id, 'protege_milestone', { protege: ch.name, lvl: Math.max(...hit) }).catch(() => {});
+  let postGradRespectGained = 0;
+  if (postGradRespect > 0) {
+    postGradRespectGained = gainRespect(h, ch, postGradRespect);
+    const mentorChar = (await client.query<{ id: string }>(
+      `SELECT c.id FROM characters c
+         JOIN account_persistent ap ON ap.account_id = c.account_id
+        WHERE c.account_id=$1 AND c.alive AND NOT c.is_npc AND NOT ap.agent_flag
+        LIMIT 1`,
+      [ms.mentor_account],
+    )).rows[0];
+    if (mentorChar && mentorChar.id !== ch.id) {
+      await client.query(
+        'UPDATE characters SET respect = respect + $2 WHERE id=$1 AND alive',
+        [mentorChar.id, postGradRespect],
+      );
+      await notify(client, mentorChar.id, 'protege_milestone', { protege: ch.name, lvl: Math.max(...postGradHit), respect: postGradRespect }).catch(() => {});
+    }
   }
-  return { ok: true, cash, milestones: hit, graduated };
+  if (hit.length) {
+    await client.query('UPDATE mentorships SET claimed_mask=$2, graduated = graduated OR $3 WHERE protege_account=$1', [ch.account_id, mask, graduated]);
+    if (graduated) {
+      await client.query('UPDATE account_persistent SET proteges_raised = proteges_raised + 1 WHERE account_id=$1', [ms.mentor_account]);
+      const mch = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [ms.mentor_account])).rows[0];
+      if (mch) await notify(client, mch.id, 'protege_graduated', { protege: ch.name }).catch(() => {});
+    } else {
+      const mch = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [ms.mentor_account])).rows[0];
+      if (mch && hit.length) await notify(client, mch.id, 'protege_milestone', { protege: ch.name, lvl: Math.max(...hit) }).catch(() => {});
+    }
+  }
+  return {
+    ok: true,
+    cash,
+    milestones: [...hit, ...postGradHit],
+    graduated,
+    ...(postGradHit.length ? { postGradMilestones: postGradHit, respectGained: postGradRespectGained } : {}),
+    ...(recruitBonus ? { familyRecruitBonus: recruitBonus } : {}),
+  };
 }
 
 export async function mentorGift(ch: CharacterRecord, protege: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -181,7 +291,14 @@ export async function mentorGift(ch: CharacterRecord, protege: DomainValue, clie
   await h.ledger(client, { characterId: protege.id, currency: 'cash', amount: amt, reason: 'mentor:gift', counterparty: ch.id });
   await client.query('UPDATE mentorships SET gift_at=now() WHERE mentor_account=$1 AND protege_account=$2', [ch.account_id, protege.account_id]);
   await notify(client, protege.id, 'mentor_gift', { from: ch.name, amount: amt }).catch(() => {});
-  return { ok: true, gifted: amt, to: protege.name, nerveRestored };
+  const recruitBonus = await maybeAwardMentorRecruitBonus(
+    client,
+    String(ch.account_id),
+    String(protege.account_id),
+    String(protege.name || ''),
+    { mentorCh: ch, mentorH: h },
+  );
+  return { ok: true, gifted: amt, to: protege.name, nerveRestored, ...(recruitBonus ? { familyRecruitBonus: recruitBonus } : {}) };
 }
 
 export async function mentorWelcome(ch: CharacterRecord, protege: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -201,7 +318,14 @@ export async function mentorWelcome(ch: CharacterRecord, protege: DomainValue, c
   const respect = gainRespect(h, ch, MENTOR.WELCOME_RESPECT);
   await client.query('UPDATE mentorships SET welcome_at=now() WHERE mentor_account=$1 AND protege_account=$2', [ch.account_id, protege.account_id]);
   await notify(client, protege.id, 'mentor_welcome', { from: ch.name, amount: amt }).catch(() => {});
-  return { ok: true, welcomed: amt, to: protege.name, respect };
+  const recruitBonus = await maybeAwardMentorRecruitBonus(
+    client,
+    String(ch.account_id),
+    String(protege.account_id),
+    String(protege.name || ''),
+    { mentorCh: ch, mentorH: h },
+  );
+  return { ok: true, welcomed: amt, to: protege.name, respect, ...(recruitBonus ? { familyRecruitBonus: recruitBonus } : {}) };
 }
 
 export async function alertMentor(client: PoolClientLike, protegeAccount: DomainValue, protegeName: DomainValue, aggressorName: DomainValue, what: DomainValue) {
@@ -229,21 +353,49 @@ export async function mentorBoard(ch: CharacterRecord, client: PoolClientLike) {
        LEFT JOIN account_persistent ap ON ap.account_id=m.mentor_account
       WHERE m.protege_account=$1`, [acct])).rows[0];
   let claimable = 0;
+  let postGradClaimable: number[] = [];
   if (mine) {
     const mask = Number(mine.claimed_mask);
     MENTOR.MILESTONES.forEach((mDef: DomainValue, i: DomainValue) => { if (lvl >= mDef.lvl && !(mask & (1 << i))) claimable += mDef.cash; });
+    const pgClaimed = new Set(
+      (await client.query<{ claim_id: string }>(
+        "SELECT claim_id FROM account_daily_claims WHERE account_id=$1 AND day=0 AND scope='mentor_postgrad'",
+        [acct],
+      )).rows.map((r) => String(r.claim_id)),
+    );
+    postGradClaimable = MENTOR_GRADUATE_BONUS.POST_GRAD_MILESTONES
+      .filter((pm) => lvl >= pm.lvl && !pgClaimed.has(String(pm.lvl)))
+      .map((pm) => pm.lvl);
   }
   const mentor = mine ? {
     name: mine.name || 'a fallen mentor', charId: mine.char_id || null,
     rank: mentorRankOf(Number(mine.proteges_raised || 0)).name, graduated: !!mine.graduated, claimable,
+    postGradClaimable,
   } : null;
-  const proteges = (await client.query(
-    `SELECT c.id AS char_id, c.name, c.respect, m.graduated, m.gift_at, m.welcome_at
+  const recruitClaimedSet = new Set(
+    (await client.query<{ claim_id: string }>(
+      "SELECT claim_id FROM account_daily_claims WHERE account_id=$1 AND day=0 AND scope='mentor_family_recruit'",
+      [acct],
+    )).rows.map((r) => String(r.claim_id)),
+  );
+  const rawProteges = (await client.query(
+    `SELECT c.id AS char_id, c.account_id AS protege_account, c.name, c.respect, m.graduated, m.gift_at, m.welcome_at
        FROM mentorships m JOIN characters c ON c.account_id=m.protege_account AND c.alive
-      WHERE m.mentor_account=$1 ORDER BY m.started_at DESC LIMIT 24`, [acct]))
-    .rows.map((r: DomainValue) => ({ charId: r.char_id, name: r.name, level: lvlOf(r.respect), graduated: !!r.graduated,
-      giftReady: !r.gift_at || Date.now() - new Date(r.gift_at).getTime() >= MENTOR.GIFT_CD_MS,
-      welcomeReady: !r.welcome_at }));
+      WHERE m.mentor_account=$1 ORDER BY m.started_at DESC LIMIT 24`, [acct])).rows;
+  const proteges = await Promise.all(rawProteges.map(async (r: Record<string, unknown>) => {
+    const pAcct = String(r.protege_account || '');
+    const sharedScope = await sharedFamilyOrCrewScope(client, String(acct), pAcct);
+    return {
+      charId: r.char_id,
+      name: r.name,
+      level: lvlOf(r.respect),
+      graduated: !!r.graduated,
+      giftReady: !r.gift_at || Date.now() - new Date(String(r.gift_at)).getTime() >= MENTOR.GIFT_CD_MS,
+      welcomeReady: !r.welcome_at,
+      inMyFamilyOrCrew: Boolean(sharedScope),
+      recruitBonusClaimed: recruitClaimedSet.has(pAcct),
+    };
+  }));
   const offerCutoff = new Date(Date.now() - MENTOR.OFFER_TTL_MS);
   const offers = (await client.query(
     `SELECT o.from_name, o.mentor_account, c.id AS char_id, ap.proteges_raised
@@ -268,6 +420,14 @@ export async function mentorBoard(ch: CharacterRecord, client: PoolClientLike) {
     },
     mentor, proteges, offers, seekingNewcomers,
     milestones: MENTOR.MILESTONES.map((m: DomainValue) => ({ lvl: m.lvl, cash: m.cash, graduate: !!m.graduate })),
+    graduateBonus: {
+      familyRecruitRespect: MENTOR_GRADUATE_BONUS.FAMILY_RECRUIT_RESPECT,
+      postGradMilestones: MENTOR_GRADUATE_BONUS.POST_GRAD_MILESTONES.map((pm) => ({
+        lvl: pm.lvl,
+        title: pm.title,
+        respect: pm.respect,
+      })),
+    },
   };
 }
 

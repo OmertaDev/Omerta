@@ -12,16 +12,19 @@
   return `<svg class="ux-community-crest" viewBox="0 0 160 180" role="img" aria-label="Cosmetic crew crest"><path d="${shapes[d?.shape] || shapes.shield}" fill="${primary}" stroke="${secondary}" stroke-width="4"/><text x="80" y="100" text-anchor="middle" font-size="66" fill="${secondary}">${symbols[d?.symbol] || symbols.key}</text><text x="80" y="174" text-anchor="middle" font-size="10" fill="currentColor">${esc(d?.motto || '')}</text></svg>`;
  };
  window.createOmertaCommunity = ({ getState, read, navigate, notify, action, workspace }) => {
-  let account = '', character = '', epoch = 0, crewId, observedAt = 0, observeAllowed = true, unavailable = false, board = null, mentors = null, loading = false, mentorLoading = false, loaded = 0, mentorLoaded = 0, busy = false, queued = false, manualRows = 1;
+  let account = '', character = '', epoch = 0, crewId, activeScope = 'auto', observedAt = 0, observeAllowed = true, unavailable = false, board = null, mentors = null, loading = false, mentorLoading = false, loaded = 0, mentorLoaded = 0, busy = false, queued = false, manualRows = 1;
   let error = '', preview = null, playback = null, playIndex = 0, playTimer = null;
   const drafts = new Map(), bases = new Map(), disclosures = new Map();
   let lastFocus = null;
   const currentAccount = () => String(getState().session?.accountId || getState().me?.accountId || getState().me?.id || '');
   const currentCharacter = () => String(getState().me?.id || '');
+  const inFamily = () => Boolean(getState().me?.gang);
+  const desiredScope = (tab = getState().currentTab) => tab === 'family' ? 'family' : 'auto';
+  const isFamilyScope = () => activeScope === 'family' || board?.scope === 'family' || board?.crew?.scope === 'family' || String(board?.crew?.id || '').startsWith('family:');
   const context = () => ({ account, character, epoch });
   const current = (requested) => requested.account === currentAccount() && requested.character === currentCharacter() && requested.epoch === epoch;
   const stop = () => { if (playTimer) clearInterval(playTimer); playTimer = null; };
-  const reset = () => { const next = currentAccount(), actor = currentCharacter(); if (next !== account || actor !== character) { stop(); account = next; character = actor; epoch++; crewId = undefined; observedAt = 0; observeAllowed = true; unavailable = false; board = null; mentors = null; loading = mentorLoading = busy = queued = false; loaded = 0; mentorLoaded = 0; error = ''; preview = null; playback = null; playIndex = 0; manualRows = 1; lastFocus = null; drafts.clear(); bases.clear(); disclosures.clear(); document.querySelectorAll('[data-community-host]').forEach((n) => n.remove()); } };
+  const reset = () => { const next = currentAccount(), actor = currentCharacter(); if (next !== account || actor !== character) { stop(); account = next; character = actor; epoch++; crewId = undefined; activeScope = 'auto'; observedAt = 0; observeAllowed = true; unavailable = false; board = null; mentors = null; loading = mentorLoading = busy = queued = false; loaded = 0; mentorLoaded = 0; error = ''; preview = null; playback = null; playIndex = 0; manualRows = 1; lastFocus = null; drafts.clear(); bases.clear(); disclosures.clear(); document.querySelectorAll('[data-community-host]').forEach((n) => n.remove()); } };
   const schedulePaint = () => { if (!queued) { const requested = context(); queued = true; requestAnimationFrame(() => { queued = false; if (current(requested)) paint(); }); } };
   const clearCrew = () => {
    stop(); board = null; loading = mentorLoading = busy = queued = false; loaded = 0; preview = playback = null; playIndex = 0; manualRows = 1;
@@ -122,8 +125,9 @@
   }
   function crewMarkup() {
    const threads = board.entries.filter((e) => e.kind === 'thread'), portraits = board.entries.filter((e) => e.kind === 'portrait');
-   const anchorOptions = `<option value="question">A crew question</option>${board.anchors.operations.map((o) => `<option value="operation|${esc(o.id)}">Operation · ${esc(o.title)}</option>`).join('')}${board.anchors.plans.map((p) => `<option value="plan|${esc(p.id)}">Plan · ${esc(p.title)}</option>`).join('')}`;
-   return `<header><span class="ux-kicker">${esc(board.crew.name)} · your crew's shared record</span><h3>People behind the plans</h3><p>Conversations, advice, and commemorations posted deliberately by current members.</p></header>${form('thread', 'Start an attached conversation', `<label>Attach this conversation to<select name="anchor">${anchorOptions}</select></label>${field('Conversation title', 'title', 100)}${field('Your opening question or message', 'body', 1200, '', true)}${field('Optional extra planning steps · one per line for questions or plans', 'steps', 840, '', true, false)}${checkbox('Mark my opening message as a spoiler', 'spoiler')}`, 'Start crew conversation')}<div class="ux-community-threads">${threads.map(threadMarkup).join('') || '<p>No crew conversations yet. Ask a question or attach a conversation to a current plan.</p>'}</div>${form('emote', 'Offer an in-character gesture', `<label>Your deliberate gesture<select name="emote">${Object.entries(board.emotes).map(([id, line]) => `<option value="${esc(id)}">${esc(line)}</option>`).join('')}</select></label>`, 'Perform this emote')}<ul>${board.entries.filter((e) => e.kind === 'emote' && !e.anchorId).slice(0, 8).map((e) => `<li>${esc(e.author)} ${esc(e.data.text)} <small>${esc(local(e.createdAt))}</small></li>`).join('')}</ul>${manualMarkup()}<details><summary>Crew map planning pins</summary><p>Public district destinations only. These pins do not reveal anyone's current location.</p>${pinsMarkup()}${form('pin', 'Place a public destination pin', `${field('Planning pin title', 'title', 100)}<label>Public destination<select name="destinationId">${board.destinations.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select></label>${field('Planning note', 'note', 400, '', true, false)}${checkbox('Mark the note as a spoiler', 'spoiler')}`, 'Post crew planning pin')}<button class="act" data-community-map>Open the public map</button></details><details><summary>Commemorative group portraits</summary><p>Each participant chooses whether their current avatar may be included. Downloaded copies capture consent when generated.</p>${form('portrait', 'Propose a group portrait', `${field('Commemorative caption', 'caption', 140)}<fieldset><legend>Invite current crewmates</legend>${board.members.filter((m) => m.characterId).map((m) => `<label class="ux-community-check"><input type="checkbox" name="participant" value="${esc(m.characterId)}"${m.mine ? ' checked disabled' : ''}>${esc(m.name)}${m.mine ? ' · you' : ''}</label>`).join('')}</fieldset>${checkbox('I consent to include my own current avatar', 'consentSelf')}`, 'Propose portrait and include my avatar')}${portraits.map(portraitMarkup).join('')}</details>${crestMarkup()}${playbackMarkup()}<button class="act" type="button" data-community-refresh>Refresh crew conversations</button>`;
+   const family = isFamilyScope(), groupLabel = family ? 'family' : 'crew', GroupLabel = family ? 'Family' : 'Crew';
+   const anchorOptions = `<option value="question">A ${groupLabel} question</option>${board.anchors.operations.map((o) => `<option value="operation|${esc(o.id)}">Operation · ${esc(o.title)}</option>`).join('')}${board.anchors.plans.map((p) => `<option value="plan|${esc(p.id)}">Plan · ${esc(p.title)}</option>`).join('')}`;
+   return `<header><span class="ux-kicker">${esc(board.crew.name)} · your ${groupLabel}'s shared record</span><h3>People behind the plans</h3><p>Conversations, advice, and commemorations posted deliberately by current members.</p></header>${form('thread', 'Start an attached conversation', `<label>Attach this conversation to<select name="anchor">${anchorOptions}</select></label>${field('Conversation title', 'title', 100)}${field('Your opening question or message', 'body', 1200, '', true)}${field('Optional extra planning steps · one per line for questions or plans', 'steps', 840, '', true, false)}${checkbox('Mark my opening message as a spoiler', 'spoiler')}`, `Start ${groupLabel} conversation`)}<div class="ux-community-threads">${threads.map(threadMarkup).join('') || `<p>No ${groupLabel} conversations yet. Ask a question or attach a conversation to a current plan.</p>`}</div>${form('emote', 'Offer an in-character gesture', `<label>Your deliberate gesture<select name="emote">${Object.entries(board.emotes).map(([id, line]) => `<option value="${esc(id)}">${esc(line)}</option>`).join('')}</select></label>`, 'Perform this emote')}<ul>${board.entries.filter((e) => e.kind === 'emote' && !e.anchorId).slice(0, 8).map((e) => `<li>${esc(e.author)} ${esc(e.data.text)} <small>${esc(local(e.createdAt))}</small></li>`).join('')}</ul>${manualMarkup()}<details><summary>${GroupLabel} map planning pins</summary><p>Public district destinations only. These pins do not reveal anyone's current location.</p>${pinsMarkup()}${form('pin', 'Place a public destination pin', `${field('Planning pin title', 'title', 100)}<label>Public destination<select name="destinationId">${board.destinations.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select></label>${field('Planning note', 'note', 400, '', true, false)}${checkbox('Mark the note as a spoiler', 'spoiler')}`, `Post ${groupLabel} planning pin`)}<button class="act" data-community-map>Open the public map</button></details><details><summary>Commemorative group portraits</summary><p>Each participant chooses whether their current avatar may be included. Downloaded copies capture consent when generated.</p>${form('portrait', 'Propose a group portrait', `${field('Commemorative caption', 'caption', 140)}<fieldset><legend>Invite current ${groupLabel}mates</legend>${board.members.filter((m) => m.characterId).map((m) => `<label class="ux-community-check"><input type="checkbox" name="participant" value="${esc(m.characterId)}"${m.mine ? ' checked disabled' : ''}>${esc(m.name)}${m.mine ? ' · you' : ''}</label>`).join('')}</fieldset>${checkbox('I consent to include my own current avatar', 'consentSelf')}`, 'Propose portrait and include my avatar')}${portraits.map(portraitMarkup).join('')}</details>${crestMarkup()}${playbackMarkup()}<button class="act" type="button" data-community-refresh>Refresh ${groupLabel} conversations</button>`;
   }
   function mentorMarkup() {
    const me = mentors.me;
@@ -131,23 +135,27 @@
   }
   function paint() {
    reset(); const tab = getState().currentTab, parent = document.getElementById(`tab-${tab}`); if (!parent || !account || !character) return;
+   if (tab === 'family' && !inFamily()) { document.getElementById('ux-community')?.remove(); return; }
+   const familyReady = tab !== 'family' || Boolean(parent.querySelector('[data-sect="fam-members"],[data-do="POST /v1/gangs/leave"]'));
+   const crewReady = tab !== 'crew' || Boolean(parent.querySelector('#crew-room,#crew-form'));
    let root;
    if (tab === 'discover' && mentors && parent.querySelector('#lfg-toggle')) root = mount('ux-community-mentors', parent, mentorMarkup());
    else if (['crew', 'fieldwork', 'map'].includes(tab) && unavailable) root = mount(tab === 'map' ? 'ux-community-pins' : 'ux-community', parent, `<h3 data-community-empty>Join a crew to share its community record</h3><p>${esc(error)}</p><button type="button" class="act" data-community-refresh>Refresh crew status</button>`);
-   else if (['crew', 'fieldwork'].includes(tab) && board && (tab !== 'crew' || parent.querySelector('#crew-room,#crew-form'))) root = mount('ux-community', parent, crewMarkup());
+   else if ((['crew', 'fieldwork'].includes(tab) || (tab === 'family' && inFamily())) && board && crewReady && familyReady) root = mount('ux-community', parent, crewMarkup());
    else if (tab === 'map' && board) root = mount('ux-community-pins', parent, `<h3>The crew's public planning pins</h3>${pinsMarkup()}<p>Player planning marks · public district destinations, never live player locations.</p>`);
    if (root) { bind(root); document.dispatchEvent(new CustomEvent('omerta:ux-panels-changed')); }
   }
   async function post(body, button, draftSnapshot = [], formId = '', target = route) {
    reset(); if (busy || !account || !character) return; busy = true; if (button) button.disabled = true; const requested = context();
+   const payload = target === route && activeScope === 'family' ? { ...body, scope: 'family' } : body;
    try {
-    const r = await action('POST', target, body, { label: target === mentorRoute ? 'Publish chosen help subjects' : 'Update crew community' });
+    const r = await action('POST', target, payload, { label: target === mentorRoute ? 'Publish chosen help subjects' : (activeScope === 'family' ? 'Update family community' : 'Update crew community') });
     if (!current(requested)) return;
     if (r?.code >= 200 && r.code < 300) {
      if (target === mentorRoute) { mentors = r.body; mentorLoaded = Date.now(); } else acceptBoard(r.body, true);
      for (const [key, value] of draftSnapshot) if (drafts.get(key) === value) drafts.delete(key);
-     bases.delete(formId); if (body.type === 'crest') preview = null; notify(target === mentorRoute ? 'Your chosen help subjects are updated.' : 'The crew community record is updated.');
-    } else if (r?.body?.error === 'community_conflict') notify('A crewmate updated this document. Your draft is preserved; refresh and compare before saving.', true);
+     bases.delete(formId); if (body.type === 'crest') preview = null; notify(target === mentorRoute ? 'Your chosen help subjects are updated.' : 'The community record is updated.');
+    } else if (r?.body?.error === 'community_conflict') notify('Another member updated this document. Your draft is preserved; refresh and compare before saving.', true);
    } catch { if (current(requested)) notify('The community update could not be confirmed. Your draft is preserved.', true); }
    finally { if (current(requested)) { busy = false; if (button?.isConnected) button.disabled = false; paint(); } }
   }
@@ -178,7 +186,8 @@
     const requested = context();
     b.disabled = true;
     try {
-     const r = await read(`${route}/portraits/${encodeURIComponent(b.dataset.communityDownload)}`);
+     const scopeQs = activeScope === 'family' ? '?scope=family' : '';
+     const r = await read(`${route}/portraits/${encodeURIComponent(b.dataset.communityDownload)}${scopeQs}`);
      if (!current(requested)) return;
      if (r?.code !== 200 || !r?.body?.svg) return notify(r?.body?.message || 'The current consents could not be verified.', true);
      const url = URL.createObjectURL(new Blob([r.body.svg], { type: 'image/svg+xml' })), a = document.createElement('a'); a.href = url; a.download = 'omerta-consenting-crew-portrait.svg'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -203,7 +212,8 @@
     const id = root.querySelector('[data-community-operation]')?.value, requested = context(); if (!id) return;
     if (btn) btn.disabled = true;
     try {
-     const r = await read(`${route}/operations/${encodeURIComponent(id)}/playback`); if (!current(requested)) return;
+     const scopeQs = activeScope === 'family' ? '?scope=family' : '';
+     const r = await read(`${route}/operations/${encodeURIComponent(id)}/playback${scopeQs}`); if (!current(requested)) return;
      if (r?.code === 200) { stop(); playback = r.body; playIndex = 0; paint(); } else notify('Those operation records could not be loaded.', true);
     } catch {
      if (current(requested)) notify('Those operation records could not be loaded.', true);
@@ -211,24 +221,34 @@
    });
    click(root, '[data-community-back]', () => { stop(); playIndex = Math.max(0, playIndex - 1); paint(); });
    click(root, '[data-community-next]', () => { stop(); const len = Array.isArray(playback?.events) ? playback.events.length : 0; playIndex = len > 0 ? Math.min(len - 1, playIndex + 1) : 0; paint(); });
-   click(root, '[data-community-play]', () => { if (playTimer) stop(); else if (Array.isArray(playback?.events) && playback.events.length) { if (playIndex >= playback.events.length - 1) playIndex = 0; playTimer = setInterval(() => { const events = Array.isArray(playback?.events) ? playback.events : []; if (!events.length || playIndex >= events.length - 1 || !['crew', 'fieldwork'].includes(getState().currentTab)) stop(); else playIndex++; paint(); }, 1200); } paint(); });
+   click(root, '[data-community-play]', () => { if (playTimer) stop(); else if (Array.isArray(playback?.events) && playback.events.length) { if (playIndex >= playback.events.length - 1) playIndex = 0; playTimer = setInterval(() => { const events = Array.isArray(playback?.events) ? playback.events : []; if (!events.length || playIndex >= events.length - 1 || !['crew', 'fieldwork', 'family'].includes(getState().currentTab)) stop(); else playIndex++; paint(); }, 1200); } paint(); });
    for (const d of root.querySelectorAll('[data-community-spoiler]')) d.ontoggle = () => { const value = prefs(), ids = new Set(list(value.revealed)); d.open ? ids.add(d.dataset.communitySpoiler) : ids.delete(d.dataset.communitySpoiler); workspace?.set('community', { ...value, revealed: [...ids].slice(-100) }); };
   }
   async function render() {
-   reset(); const tab = getState().currentTab, requested = context(); if (!account || !character) return; if (!['crew', 'fieldwork'].includes(tab)) stop();
+   reset(); const tab = getState().currentTab, requested = context(); if (!account || !character) return; if (!['crew', 'fieldwork', 'family'].includes(tab)) stop();
+   if (tab === 'family' && !inFamily()) { document.getElementById('ux-community')?.remove(); return; }
    if (tab === 'discover' && !mentorLoading && (!mentors && !mentorLoaded || Date.now() - mentorLoaded > 30000)) {
     mentorLoading = true; try { const r = await read(mentorRoute); if (current(requested)) { mentorLoaded = Date.now(); if (r?.code === 200) mentors = r.body; } } finally { if (current(requested)) mentorLoading = false; }
    }
-   if (['crew', 'fieldwork', 'map'].includes(tab) && !loading && (!board && !loaded || Date.now() - loaded > 30000)) {
-    loading = true; try { const r = await read(route); if (current(requested)) { loaded = Date.now(); if (r?.code === 200) acceptBoard(r.body, true); else error = r?.body?.message || 'Join a crew to share its community record.'; } } finally { if (current(requested)) loading = false; }
+   const wantsBoard = ['crew', 'fieldwork', 'map'].includes(tab) || (tab === 'family' && inFamily());
+   if (wantsBoard) {
+    const nextScope = desiredScope(tab);
+    if (nextScope !== activeScope) {
+     activeScope = nextScope; epoch++; clearCrew(); crewId = undefined; observedAt = 0; observeAllowed = true; unavailable = false; loaded = 0; error = '';
+    }
+    if (!loading && (!board && !loaded || Date.now() - loaded > 30000)) {
+     const reqScope = context();
+     loading = true; try { const r = await read(activeScope === 'family' ? `${route}?scope=family` : route); if (current(reqScope)) { loaded = Date.now(); if (r?.code === 200) acceptBoard(r.body, true); else error = r?.body?.message || 'Join a crew or family to share its community record.'; } } finally { if (current(reqScope)) loading = false; }
+    }
    }
-   if (current(requested) && getState().currentTab === tab) paint();
+   if (current(context()) && getState().currentTab === tab) paint();
   }
   function observe(path, body) {
    reset(); if (!account || !character) return;
-   if (path === route) acceptBoard(body);
-   if (path === mentorRoute && body?.me?.characterId === character) { mentors = body; mentorLoaded = Date.now(); }
-   if (path === '/v1/crew' && Object.hasOwn(body || {}, 'crew')) {
+   const base = String(path || '').split('?')[0];
+   if (base === route) acceptBoard(body);
+   if (base === mentorRoute && body?.me?.characterId === character) { mentors = body; mentorLoaded = Date.now(); }
+   if (base === '/v1/crew' && Object.hasOwn(body || {}, 'crew')) {
     const nextCrewId = body.crew?.id || null;
     const keepFamilyOrUnset = nextCrewId === null && (crewId === undefined || String(crewId).startsWith('family:'));
     if (!keepFamilyOrUnset && nextCrewId !== crewId) {
@@ -236,7 +256,10 @@
      render();
     }
    }
-   if ([route, mentorRoute].includes(path)) schedulePaint();
+   if (base.startsWith('/v1/gangs/') && getState().currentTab === 'family') {
+    loaded = 0; schedulePaint();
+   }
+   if ([route, mentorRoute].includes(base)) schedulePaint();
   }
   return { render, observe, recordOperation(receipt, _before, _after, result) { reset(); if (result?.code >= 200 && result.code < 300 && String(receipt.path).startsWith('/v1/worldgraph/')) { loaded = 0; } }, destroy() { epoch++; stop(); document.removeEventListener('input', remember); document.removeEventListener('change', remember); document.removeEventListener('toggle', rememberDisclosure, true); document.removeEventListener('click', rememberDisclosureIntent, true); document.removeEventListener('focusin', rememberFocus); } };
  };

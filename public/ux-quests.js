@@ -21,10 +21,7 @@
     const qualityButtonDisabled = new WeakMap();
     const sectionStates = new WeakMap();
     const state = () => getState() || {};
-    const qualityUX = window.createOmertaQuestQuality?.({ getState,
-      onOperation: (instance, payload, label) => mutate('/v1/content/instances/' + encode(instance.id) + '/quality', {
-        expectedRevision: instance.revision, expectedQualityRevision: instance.quality.revision, ...payload,
-      }, label), onSubmit: submitAction, repaint: focused => paint(true, focused) });
+    const qualityUX = Object.freeze({ reset() {}, render() { return null; }, choice: null, interaction: null });
     const identity = () => [String(state().session?.accountId || state().me?.accountId || ''), String(state().me?.id || '')];
     const saved = () => workspace?.get('quests', {}) || local.get(owner) || {};
     const save = patch => { const next = { ...saved(), ...patch }; local.set(owner, next); workspace?.set('quests', next); };
@@ -297,7 +294,7 @@
       if (item.prompt) root.append(el('p', 'quest-prompt', item.prompt));
       if (item.feedback) { const feedback = el('p', 'quest-attempt-feedback', item.feedback); feedback.setAttribute('role', 'status'); root.append(feedback); }
       if (item.kind === 'start_instance') root.append(button('Start the case', () => submitAction(instance, item, {}, 'Start the case')));
-      else if (item.kind === 'choose' && instance.quality && qualityUX) root.append(qualityUX.choice(instance, item));
+      else if (item.kind === 'choose' && instance.quality && typeof qualityUX.choice === 'function') root.append(qualityUX.choice(instance, item));
       else if (item.kind === 'choose') {
         const choices = el('div', 'quest-choices');
         for (const choice of list(item.options)) {
@@ -306,7 +303,7 @@
         }
         root.append(choices);
       } else if (item.submissionKind === 'proof_sets') {
-        if (instance.quality && qualityUX) root.append(qualityUX.interaction(instance, item));
+        if (instance.quality && typeof qualityUX.interaction === 'function') root.append(qualityUX.interaction(instance, item));
         else root.append(el('p', 'quest-muted', 'The evidence-backed deduction interface could not be opened. Refresh the case file.'));
       } else if (item.interaction) root.append(interactionForm(instance, item));
       else if (item.kind === 'solve') {

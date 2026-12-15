@@ -26,7 +26,8 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          SLEEP_WINDOW, CATCHUP, catchupMultOf, DYNASTY_CROWN, dynastyCrownCost, seasonDayOf,
          STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait,
          CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS, effectiveStreetCooldownMs, activeGetawayCar, hasActiveInsideTip,
-         HOT_LOOT_CONFIG, ROAD_TO_30_MILESTONES, hotDropDistrictOf, hotLootSlotsOf } from './rules.ts';
+         HOT_LOOT_CONFIG, ROAD_TO_30_MILESTONES, endgameMilestonesOf, hotDropDistrictOf, hotLootSlotsOf } from './rules.ts';
+import { worldGraphKeepsakeBonusesOf, type WorldGraphKeepsakeBonuses } from './worldgraph.ts';
 import { aggregateHotLootFx, rollLoudHotLoot, serializeHotLootRow } from './hotloot.ts';
 import { primeTimeActiveBuffs } from './primetime.ts';
 import { activeMonumentEraBonus } from './megaproject.ts';
@@ -52,6 +53,14 @@ import { wearItemDurability } from './items.ts';
 import { heirloomSchoolingMult } from './mastery.ts';
 
 const uid = () => crypto.randomUUID();
+const NEUTRAL_KEEPSAKE_BONUSES: WorldGraphKeepsakeBonuses = Object.freeze({
+  hasBelladonnaArtifact: false,
+  hasNeighborhoodNotebook: false,
+  respectMult: 1,
+  travelFareMult: 1,
+  hustleMult: 1,
+  extraHotLootPity: 0,
+});
 const NEUTRAL_ESTATE_BONUSES: EstateBonuses = {
   tier: 0,
   features: [],
@@ -279,6 +288,9 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     UNION ALL SELECT 'col100', category, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM account_collection_claims WHERE account_id=$2 AND tier=100
     UNION ALL SELECT 'clue', NULL::text, NULL::text, step::numeric, steps::numeric, NULL::timestamptz FROM clue_scrolls WHERE character_id=$1
     UNION ALL SELECT 'mdone', mission_id, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM missions_done WHERE character_id=$1
+    UNION ALL SELECT 'dstory', graph_id, NULL::text, NULL::numeric, NULL::numeric, completed_at
+      FROM mystery_instances
+      WHERE authority_account_id=$2 AND status='completed' AND graph_id LIKE 'district-%-story'
     UNION ALL SELECT 'hl', id, item_id, CASE WHEN equipped THEN 1 ELSE 0 END::numeric, COALESCE(upgrade_level, 0)::numeric, expires_at
       FROM character_hot_loot
       WHERE character_id=$1 AND NOT consumed AND NOT COALESCE(listed, false) AND equipped AND (expires_at IS NULL OR expires_at > now())
@@ -340,6 +352,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   const rvback = of('rvback', (r: DomainValue) => ({ who: r.k, at: r.ts }));
   const refx = of('refx', (r: DomainValue) => ({ respect: Number(r.n) }));
   const mdone = of('mdone', (r: DomainValue) => ({ mission_id: r.k }));
+  const completedDistrictStories = of('dstory', (r: { k?: unknown }) => String(r.k || '')).rows.filter(Boolean);
   const hotLootEquipped = of('hl', (r: DomainValue) => ({ id: r.k, item_id: r.k2, equipped: Number(r.n) === 1, upgrade_level: Number(r.n2 || 0), consumed: false, expires_at: r.ts })).rows;
   const hotLootUnequipped = Object.fromEntries(of('hlinv', (r: DomainValue) => [r.k, Number(r.n || 0)]).rows);
   const roadMilestonesClaimed = new Set(of('rms', (r: DomainValue) => Number(r.n)).rows);
@@ -468,9 +481,12 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   const medianLvl = seasonDayOf() >= CATCHUP.MIN_SEASON_DAY ? await cityMedianLevel(client) : 1;
   const catchupMult = catchupMultOf(levelOf(Number(ch.respect || 0)), medianLvl, seasonDayOf());
   const estateBonuses: EstateBonuses = await estateBonusesOf(client as PoolClientLike, String(ch.account_id || '')).catch(() => NEUTRAL_ESTATE_BONUSES);
+  const keepsakeBonuses: WorldGraphKeepsakeBonuses = await worldGraphKeepsakeBonusesOf(client as PoolClientLike, String(ch.account_id || '')).catch(() => NEUTRAL_KEEPSAKE_BONUSES);
   const ownedResult = {
     catchupMult,
     estateBonuses,
+    keepsakeBonuses,
+    completedDistrictStories,
     hotLootEquipped,
     hotLootUnequipped,
     hotLootFx,
@@ -1134,8 +1150,10 @@ export function gainRespect(h: ActionContext, ch: CharacterRecord, rep: DomainVa
   const catchup = !h?.acct?.agent_flag ? Math.max(1, Number(h?.owned?.catchupMult || 1)) : 1;
   const estateBonuses = estateBonusesFromOwned(h?.owned);
   const estateXpMult = Math.max(1, Number(estateBonuses.xpGainMult || 1));
-  const gained = Math.round(Number(rep) * (1 + bonus) * catchup * estateXpMult);
+  const keepsakeRepMult = Math.max(1, Math.min(1.25, Number(h?.owned?.keepsakeBonuses?.respectMult || 1)));
   const before = levelOf(Number(ch.respect));
+  const endgameRepMult = 1 + (endgameMilestonesOf(before).respectBonusPct / 100);
+  const gained = Math.round(Number(rep) * (1 + bonus) * catchup * estateXpMult * keepsakeRepMult * endgameRepMult);
   ch.respect = Number(ch.respect) + gained;
   const after = levelOf(Number(ch.respect));
   if (after > before && h && PACING.LEVEL_UP_REFILL) {
@@ -1727,6 +1745,7 @@ const COACH_RULES = [
   (s: DomainValue) => s.roadMilestoneReady && [`Claim Road to 30 reward (L${s.roadMilestoneReady.level})`, `${s.roadMilestoneReady.title} is unlocked — ${s.roadMilestoneReady.rewardLabel}. Open Hot Loot & Milestones on Streets to claim it.`, 'streets'],
   (s: DomainValue) => !s.ch.will_business_kind && (s.lvl >= 6 || Number(s.ch.cash) + Number(s.ch.bank) >= 25000 || (s.owned.businesses || []).length > 0) && ['Seal your Underworld Will', 'Seal a Bloodline Trust (30% bank shielded up to $250k) or name an owned front in your Will on My Profile or Streets so your heir starts ahead.', 'profile'],
   (s: DomainValue) => !s.ch.getaway_car_id && s.lvl >= 8 && (s.owned.cars || []).some((c: DomainValue) => !c.listed && !c.pledged && Number(c.dmg || 0) < 90) && ['Stage a getaway car', 'Assign a clean garage car as your staged getaway car in The Garage to boost street crime odds and cut bust time.', 'garage'],
+  (s: { lvl: number; hasDistrictStory: boolean }) => s.lvl >= 10 && !s.hasDistrictStory && ['Work a district case file', 'District story arcs unlock at Level 10 — meet a local contact in Fieldwork to earn durable district favor and a permanent keepsake.', 'fieldwork'],
 ];
 
 const parseOnboard = (raw: DomainValue) => {
@@ -1825,6 +1844,7 @@ function coachLadder(ch: CharacterRecord, acct: AccountPersistentRecord, owned: 
     unequippedHotGear: Number(owned.hotLootUnequipped?.gear || 0) > 0
       && (owned.hotLootEquipped || []).length < hotLootSlotsOf(lvl),
     unusedHotBurner: Number(owned.hotLootUnequipped?.burner || 0) > 0,
+    hasDistrictStory: Array.isArray(owned.completedDistrictStories) && owned.completedDistrictStories.length > 0,
   };
   const rungs: DomainValue[] = [];
   for (const rule of COACH_RULES) {
@@ -2076,6 +2096,8 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
     estate: owned.estate ? { name: owned.estate.name || null, tier: Number(owned.estate.tier || 0),
       tierName: estateTierOf(Number(owned.estate.tier || 0))?.name || null } : null,
     estateBonuses,
+    keepsakeBonuses: owned.keepsakeBonuses || NEUTRAL_KEEPSAKE_BONUSES,
+    endgameMilestones: endgameMilestonesOf(lvl),
     wallet: acct.wallet_address || null,
     minted: !!acct.minted, respawnTokens: Number(acct.respawn_tokens || 0),
     seasonRevivesUsed: Number(acct.season_revives_used || 0), seasonRevivesCap: MAX_REVIVES_PER_SEASON,
@@ -2503,15 +2525,18 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       let hotLootResult: DomainValue = null;
       let turfMomentum = 0;
       if (ap.id === 'loud') {
+        const keepsakePity = Math.max(0, Math.floor(Number(h.owned?.keepsakeBonuses?.extraHotLootPity || 0)));
+        const postCrimeLvl = levelOf(Number(ch.respect || 0));
+        const endgameFx = endgameMilestonesOf(postCrimeLvl);
         try {
           hotLootResult = await rollLoudHotLoot(client, h, ch, {
-            level: levelOf(Number(ch.respect || 0)),
+            level: postCrimeLvl,
             heat: Number(ch.heat || 0),
             crimeStreak: nextStreak,
             isHuman,
             won: true,
-            dropBonus: ptBuff.hotLootDropBonus + eraBonus.districtHotLootBonus + Math.max(0, crimeEstateBonuses.hotLootLuckMult - 1),
-            extraPity: ptBuff.hotLootPityBonus,
+            dropBonus: ptBuff.hotLootDropBonus + eraBonus.districtHotLootBonus + Math.max(0, crimeEstateBonuses.hotLootLuckMult - 1) + endgameFx.hotLootDropBonus,
+            extraPity: ptBuff.hotLootPityBonus + keepsakePity + endgameFx.hotLootPityBonus,
             nowMs,
           });
         } catch { /* hot loot is non-blocking */ }
@@ -2614,6 +2639,8 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     const soldier = second ? await soldierResult(client, h, ch, second, { success: false, cause: 'busted on a job' }) : null;
     let hotLootFailPity: DomainValue = null;
     if (ap.id === 'loud') {
+      const keepsakePity = Math.max(0, Math.floor(Number(h.owned?.keepsakeBonuses?.extraHotLootPity || 0)));
+      const endgameFx = endgameMilestonesOf(lvl);
       try {
         const pr = await rollLoudHotLoot(client, h, ch, {
           level: lvl,
@@ -2621,6 +2648,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
           crimeStreak: 0,
           isHuman,
           won: false,
+          extraPity: keepsakePity + endgameFx.hotLootPityBonus,
           nowMs,
         });
         hotLootFailPity = { pity: pr.pity, max: pr.pityMax, triggered: false };
@@ -2985,7 +3013,10 @@ export async function travel(ch: CharacterRecord, district: DomainValue, client:
     "SELECT 1 FROM account_collection_claims WHERE account_id=$1 AND category='districts' AND tier=100 LIMIT 1",
     [ch.account_id],
   )).rows.length > 0;
-  const fare = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1) * (hasDistrictCurator ? 0.90 : 1)));
+  const keepsakeBonuses: WorldGraphKeepsakeBonuses = h.owned?.keepsakeBonuses
+    || await worldGraphKeepsakeBonusesOf(client, String(ch.account_id || '')).catch(() => NEUTRAL_KEEPSAKE_BONUSES);
+  const travelKeepsakeMult = Math.max(0.5, Math.min(1, Number(keepsakeBonuses.travelFareMult || 1)));
+  const fare = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1) * (hasDistrictCurator ? 0.90 : 1) * travelKeepsakeMult));
   if (Number(ch.cash) < fare) throw new GameError('cash', `A ride costs ${usd(fare)}.`);
   ch.energy = Number(ch.energy) - CONSTANTS.TRAVEL_ENERGY;
   ch.cash = Number(ch.cash) - fare; ch.loc = district;

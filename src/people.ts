@@ -2,7 +2,8 @@ import type { CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // ── THE CAST & THE STORY — the interpersonal cohesion layer ──────────────────────────────────────
 import { GameError } from './game.ts';
 import { marriageOf } from './dynasty.ts';
-import { FLASHPOINT, flashpointOf, levelOf, districtName, businessOf } from './rules.ts';
+import { DUELS, FLASHPOINT, M3, flashpointOf, levelOf, districtName, businessOf, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
+import { allianceActive, pactActive } from './diplomacy.ts';
 import { vouchCounts } from './vouch.ts';
 import { hasContact } from './contacts.ts';
 import { playerIntelMap } from './playerintel.ts';
@@ -99,7 +100,14 @@ export async function peopleBoard(client: PoolClientLike, ch: CharacterRecord) {
 // ── THE STORY OF YOU AND THEM ────────────────────────────────────────────────────────────────────
 export async function pairHistory(client: PoolClientLike, ch: CharacterRecord, targetCharacterId: DomainValue) {
   const t = (await client.query(
-    'SELECT id, account_id, name FROM characters WHERE id=$1', [targetCharacterId])).rows[0];
+    `SELECT c.id, c.account_id, c.name, c.alive, c.respect, c.is_npc,
+            c.jail_until, c.hosp_until, c.safe_until, c.witpro_until, c.wanted_until,
+            COALESCE(ap.rat, false) AS rat, COALESCE(ap.npc_flag, false) AS npc_flag
+       FROM characters c
+       LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
+      WHERE c.id=$1`,
+    [targetCharacterId],
+  )).rows[0];
   if (!t) throw new GameError('gone', 'No such soul in the city, living or dead.');
   const me = ch.account_id, them = t.account_id;
   if (them === me) throw new GameError('self', 'Your own story you already know.');
@@ -135,10 +143,75 @@ export async function pairHistory(client: PoolClientLike, ch: CharacterRecord, t
     throw new GameError('unknown_player', 'Meet them or hear about them before opening their story.');
   ev.sort((x: DomainValue, y: DomainValue) => new Date(y.at).getTime() - new Date(x.at).getTime());
   const blood = await bloodBetween(client, me, them);
+
+  const myGm = (await client.query<{ gang_id: string; role: string; war_with: string | null; war_until: string | null }>(
+    `SELECT gm.gang_id, gm.role, g.war_with, g.war_until
+       FROM gang_members gm JOIN gangs g ON g.id = gm.gang_id
+      WHERE gm.character_id=$1`,
+    [ch.id],
+  )).rows[0] || null;
+  const targetGm = t.alive
+    ? ((await client.query<{ gang_id: string; name: string; war_with: string | null; war_until: string | null }>(
+        `SELECT gm.gang_id, g.name, g.war_with, g.war_until
+           FROM gang_members gm JOIN gangs g ON g.id = gm.gang_id
+          WHERE gm.character_id=$1`,
+        [t.id],
+      )).rows[0] || null)
+    : null;
+  const myCrew = (await client.query<{ crew_id: string }>(
+    'SELECT crew_id FROM crew_members WHERE account_id=$1',
+    [me],
+  )).rows[0] || null;
+  const targetCrew = (await client.query<{ crew_id: string }>(
+    'SELECT crew_id FROM crew_members WHERE account_id=$1',
+    [them],
+  )).rows[0] || null;
+
+  const nowMs = Date.now();
+  const sameGang = Boolean(myGm?.gang_id && targetGm?.gang_id && myGm.gang_id === targetGm.gang_id);
+  const sameCrew = Boolean(myCrew?.crew_id && targetCrew?.crew_id && myCrew.crew_id === targetCrew.crew_id);
+  const myAlive = ch.alive !== false;
+  const targetAlive = Boolean(t.alive);
+  const myFree = myAlive && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch);
+  const targetFree = targetAlive && !jailed(t) && !hospitalized(t) && !safeHoused(t) && !witproActive(t);
+  const atWar = Boolean(
+    myGm?.gang_id && targetGm?.gang_id && !sameGang
+    && myGm.war_with === targetGm.gang_id
+    && myGm.war_until && new Date(String(myGm.war_until)).getTime() > nowMs,
+  );
+  const hasPact = Boolean(myGm?.gang_id && targetGm?.gang_id && !sameGang && await pactActive(client, myGm.gang_id, targetGm.gang_id));
+  const hasAlliance = Boolean(myGm?.gang_id && targetGm?.gang_id && !sameGang && await allianceActive(client, myGm.gang_id, targetGm.gang_id));
+  const targetWantedOrRat = Boolean(t.rat || (t.wanted_until && new Date(String(t.wanted_until)).getTime() > nowMs));
+  const myLvl = levelOf(Number(ch.respect || 0));
+  const targetLvl = levelOf(Number(t.respect || 0));
+  const targetRookieShield = !t.is_npc && !t.npc_flag && !targetWantedOrRat && targetLvl < M3.ROOKIE_SHIELD_LVL;
+  const isCommand = myGm?.role === 'boss' || myGm?.role === 'underboss';
+
+  const actions = {
+    canPvp: Boolean(
+      myFree && targetFree
+      && (!sameGang || targetWantedOrRat)
+      && (!sameCrew || targetWantedOrRat)
+      && (!hasPact || targetWantedOrRat)
+      && (atWar || !targetRookieShield),
+    ),
+    canWire: Boolean(myAlive && targetAlive),
+    canDuel: Boolean(
+      myFree && targetFree
+      && myLvl >= DUELS.MIN_LVL && targetLvl >= DUELS.MIN_LVL
+      && !sameGang && !sameCrew,
+    ),
+    canPact: Boolean(myGm?.gang_id && isCommand && targetGm?.gang_id && !sameGang && !atWar && !hasPact),
+    canAlliance: Boolean(myGm?.gang_id && isCommand && targetGm?.gang_id && !sameGang && !atWar && !hasAlliance),
+    targetGangId: targetGm?.gang_id ? String(targetGm.gang_id) : null,
+    targetGangName: targetGm?.name ? String(targetGm.name) : null,
+  };
+
   return {
     them: { id: t.id, name: intel.get(t.id)?.name || t.name, face: await faceOf(client, them, intel, t.name) },
     kills: { ours: blood.ours, theirs: blood.theirs }, bloodOwed: blood.bloodOwed,
     events: ev.slice(0, 60),
+    actions,
   };
 }
 

@@ -4,6 +4,22 @@
   const list = x => Array.isArray(x) ? x : [];
   const number = x => Number.isFinite(Number(x)) ? Number(x) : 0;
   const label = x => x?.title || x?.name || String(x?.templateId || x?.id || '').replace(/^[^:]+:/, '').replace(/[_-]/g, ' ');
+  const nodeText = node => {
+    if (!node || typeof node !== 'object') return '';
+    if (typeof node.dialogue === 'string' && node.dialogue) return node.dialogue;
+    if (Array.isArray(node.dialogue)) {
+      const joined = node.dialogue.map(entry => typeof entry === 'string' ? entry : entry?.text).filter(Boolean).join(' ');
+      if (joined) return joined;
+    } else if (node.dialogue && typeof node.dialogue === 'object' && typeof node.dialogue.text === 'string') {
+      return node.dialogue.text;
+    }
+    if (typeof node.prompt === 'string' && node.prompt) return node.prompt;
+    if (typeof node.description === 'string' && node.description) return node.description;
+    if (typeof node.privateEvidence === 'string' && node.privateEvidence) return node.privateEvidence;
+    if (Array.isArray(node.privateEvidence)) return node.privateEvidence.filter(line => typeof line === 'string').join(' ');
+    return '';
+  };
+  const nodePlace = node => [node?.district, node?.venueId].filter(Boolean).join(' · ');
   const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text != null) node.textContent = String(text); return node; };
   const button = (text, run) => { const node = el('button', 'act', text); node.type = 'button'; node.onclick = run; return node; };
   function recipeTrace(template, recipes, seen = new Set()) {
@@ -65,9 +81,12 @@
       navigate('fieldwork'); document.dispatchEvent(new CustomEvent('omerta:fieldwork-navigate', { detail: { view, ...extra } }));
     }
     function knownNodes() {
-      return [...list(context?.mysteryDetail?.nodes), ...list(context?.roleDetail?.nodes)].filter((node, index, all) => all.findIndex(other => other.id === node.id) === index);
+      return [...list(context?.mysteryDetail?.nodes), ...list(context?.operationDetail?.nodes), ...list(context?.roleDetail?.nodes)]
+        .filter(node => node && typeof node === 'object' && node.id)
+        .filter((node, index, all) => all.findIndex(other => other.id === node.id) === index);
     }
-    function currentGraph() { return context?.mysteryDetail?.graph?.id || ''; }
+    function currentGraph() { return context?.mysteryDetail?.graph?.id || context?.mysteryDetail?.graphId || ''; }
+    function currentOperationId() { return context?.operationDetail?.operationId || context?.operationDetail?.id || ''; }
     const readingKey = () => `${context?.view || ''}:${currentGraph()}`;
     function rememberReading() {
       const root = context?.root; if (!root?.isConnected) return;
@@ -89,7 +108,7 @@
     function boardWorkspace(graphId) {
       const root = el('section', 'investigation-workspace'); root.dataset.investigationUx = 'workspace';
       root.append(heading('Your private deduction board', 'Arrange evidence and revise your interpretation. Notes are yours; they do not submit a case answer.'));
-      const saved = caseState(graphId), nodes = knownNodes(), found = nodes.filter(node => node.type === 'evidence' && ['discovered', 'completed'].includes(node.status));
+      const saved = caseState(graphId), nodes = knownNodes(), found = nodes.filter(node => node.type === 'evidence' && ['discovered', 'available', 'completed'].includes(node.status));
       const picker = field('Pin a found clue', 'select'); picker.input.append(el('option', '', 'Choose a clue'));
       picker.input.firstChild.value = '';
       for (const node of found) { const option = el('option', '', label(node)); option.value = node.id; picker.input.append(option); }
@@ -99,7 +118,7 @@
       return root;
     }
     function drawWorkspace(root, graphId) {
-      const found = knownNodes().filter(node => node.type === 'evidence' && ['discovered', 'completed'].includes(node.status));
+      const found = knownNodes().filter(node => node.type === 'evidence' && ['discovered', 'available', 'completed'].includes(node.status));
       const content = root.querySelector('.investigation-workspace-content'); if (content) { content.replaceChildren(); paintBoard(content, graphId, caseState(graphId), found); }
     }
     function paintBoard(root, graphId, saved, found) {
@@ -110,7 +129,10 @@
       pins.forEach((node, index) => {
         const pin = el('article', 'investigation-pin'); pin.draggable = true; pin.dataset.clueId = node.id;
         pin.style.gridColumn = String(Math.min(3, Math.max(1, number(positions[node.id]) || index % 3 + 1)));
-        pin.append(el('strong', '', label(node)), el('p', '', node.dialogue || node.description || 'Evidence recorded by this case.'));
+        const place = nodePlace(node);
+        pin.append(el('strong', '', label(node)));
+        if (place) pin.append(el('small', 'investigation-note', place));
+        pin.append(el('p', '', nodeText(node) || 'Evidence recorded by this case.'));
         pin.append(button('Inspect clue', () => inspect(node, metadata[graphId]?.nodes?.find(entry => entry.id === node.id))));
         const controls = el('div', 'investigation-pin-controls');
         for (const [text, delta] of [['Move left', -1], ['Move right', 1]]) controls.append(button(text, () => {
@@ -169,9 +191,10 @@
       const head = el('header'); head.append(el('h2', '', label(node)), button('Close inspection', () => dialog.close())); dialog.append(head);
       const documentType = presentation.document || (/telegram/i.test(label(node)) ? 'telegram' : /letter|note|notebook/i.test(label(node)) ? 'letter' : 'tool');
       const art = el('div', `investigation-document investigation-document--${documentType}`), viewport = el('div', 'investigation-zoom-viewport'), plate = el('div', 'investigation-zoom-plate');
-      plate.append(el('span', 'investigation-document-mark', documentType.toUpperCase()), el('h3', '', label(node)), el('p', 'investigation-art-detail', presentation.detail || node.dialogue || node.description || 'Inspect the description in your authorized inventory record.'));
+      plate.append(el('span', 'investigation-document-mark', documentType.toUpperCase()), el('h3', '', label(node)), el('p', 'investigation-art-detail', presentation.detail || nodeText(node) || 'Inspect the description in your authorized inventory record.'));
+      if (nodePlace(node)) plate.append(el('small', 'investigation-note', 'Location: ' + nodePlace(node)));
       if (documentType === 'survey') { const diagram = el('div', 'investigation-survey'); diagram.append(el('span', '', 'Recorded parcel'), el('span', '', 'Shared wall'), el('span', '', 'Public alley easement')); plate.append(diagram); }
-      if (/clock|timing/i.test(node.id)) { const clock = el('div', 'investigation-stopped-clock'); clock.setAttribute('aria-label', 'Illustration of a stopped clock hand; no numeric time is asserted'); clock.append(el('i')); plate.append(clock); }
+      if (/clock|timing/i.test(String(node?.id || ''))) { const clock = el('div', 'investigation-stopped-clock'); clock.setAttribute('aria-label', 'Illustration of a stopped clock hand; no numeric time is asserted'); clock.append(el('i')); plate.append(clock); }
       viewport.append(plate); art.append(viewport); dialog.append(art);
       const zoom = field('Clue detail zoom'), horizontal = field('Pan horizontally'), vertical = field('Pan vertically');
       for (const [control, min, max, value] of [[zoom.input, 100, 240, 100], [horizontal.input, -120, 120, 0], [vertical.input, -100, 100, 0]]) { control.type = 'range'; control.min = min; control.max = max; control.value = value; }
@@ -179,7 +202,7 @@
       for (const control of [zoom.input, horizontal.input, vertical.input]) control.oninput = update;
       dialog.append(zoom.wrap, horizontal.wrap, vertical.wrap);
       const transcript = details('Accessible transcription'); transcript.open = true;
-      transcript.append(el('p', '', node.dialogue || node.description || 'No additional text is recorded for this object.'));
+      transcript.append(el('p', '', nodeText(node) || 'No additional text is recorded for this object.'));
       if (presentation.detail) transcript.append(el('p', '', presentation.detail)); dialog.append(transcript);
       dialog.append(el('p', 'investigation-note', 'Illustrated reading aid. Only the text from your revealed case or held item is represented.'));
       document.body.append(dialog); dialog.showModal();
@@ -189,7 +212,7 @@
       root.append(el('p', 'investigation-note', 'Select a found document or carried tool. Each object opens an inspection with transcription and detail zoom.'));
       const desk = el('div', 'investigation-desk-scene'); desk.setAttribute('role', 'group'); desk.setAttribute('aria-label', 'Illustrated case desk');
       const nodes = knownNodes(), presentation = metadata[graphId]?.nodes || [];
-      const objects = nodes.filter(node => ['evidence'].includes(node.type) && ['discovered', 'completed'].includes(node.status));
+      const objects = nodes.filter(node => ['evidence'].includes(node.type) && ['discovered', 'available', 'completed'].includes(node.status));
       const tools = [...list(context?.boards?.inventory?.items), ...list(context?.boards?.inventory?.currentCharacterItems)];
       for (const object of [...objects, ...tools].slice(0, 12)) {
         const info = presentation.find(entry => entry.id === object.id) || {}, hotspot = button(label(object), () => inspect(object, info));
@@ -233,11 +256,22 @@
     }
     function branches(graphId) {
       const root = details('Branches you have discovered'), board = context.mysteryDetail;
-      for (const node of list(board?.nodes).filter(node => node.type === 'choice')) {
-        const choice = list(board.choices).find(choice => choice.nodeId === node.id), article = el('article', 'investigation-branch'); article.append(el('h4', '', label(node)));
-        for (const option of list(node.options)) article.append(el('p', choice?.choiceId === option.id ? 'investigation-chosen' : '', `${choice?.choiceId === option.id ? 'Chosen: ' : choice ? 'Other revealed option: ' : 'Unresolved: '}${option.title || option.id}`)); root.append(article);
+      for (const node of list(board?.nodes).filter(node => node && node.type === 'choice')) {
+        const choice = list(board?.choices).find(entry => entry && entry.nodeId === node.id);
+        const chosenId = choice?.choiceId || choice?.choice || node.chosenOption || node.selectedChoice || '';
+        const article = el('article', 'investigation-branch');
+        article.append(el('h4', '', label(node)));
+        const place = nodePlace(node);
+        if (place) article.append(el('small', 'investigation-note', place));
+        for (const option of list(node.options)) {
+          if (!option || typeof option !== 'object') continue;
+          const optId = option.id || option.optionId || '';
+          const isChosen = Boolean(chosenId && chosenId === optId);
+          article.append(el('p', isChosen ? 'investigation-chosen' : '', `${isChosen ? 'Chosen: ' : chosenId ? 'Other revealed option: ' : 'Unresolved: '}${option.title || option.label || optId || 'Option'}`));
+        }
+        root.append(article);
       }
-      const unresolved = list(board?.nodes).filter(node => !['completed', 'excluded', 'failed'].includes(node.status));
+      const unresolved = list(board?.nodes).filter(node => node && !['completed', 'excluded', 'failed'].includes(node.status));
       root.append(el('p', '', `${unresolved.length} currently revealed steps remain unresolved. Unseen branches are not shown.`)); return root;
     }
     function challenge(graphId) {
@@ -293,7 +327,10 @@
       if (!custody) committed.append(button('Read my item custody records', async () => { custody = await request('/v1/ux/investigation-items'); decorate(context); }));
       else for (const item of list(custody.items)) {
         const row = el('article', 'investigation-custody-item'); row.append(el('strong', '', item.title), el('p', '', item.origin ? `Origin: ${item.origin}` : `Held by ${item.titleOfWork}`));
-        if (item.operationId) { row.append(el('p', '', `Committed to ${item.titleOfWork}`), el('p', '', item.returnConditions), button(`Open ${item.titleOfWork}`, () => emitNavigate(item.kind === 'operation' ? 'operations' : 'mysteries', item.kind === 'operation' ? { operationId: item.operationId } : { graphId: item.graphId }))); }
+        if (item.operationId) {
+          const workTitle = item.titleOfWork || item.title || item.operationId;
+          row.append(el('p', '', `Committed to ${workTitle}`), el('p', '', item.returnConditions || ''), button(`Open ${workTitle}`, () => emitNavigate(item.kind === 'operation' ? 'operations' : 'mysteries', item.kind === 'operation' ? { operationId: item.operationId } : { graphId: item.graphId })));
+        }
         committed.append(row);
       }
       panel.append(committed); root.append(panel);
@@ -331,6 +368,14 @@
           const panel = el('section', 'investigation-reading-desk'); panel.dataset.investigationUx = 'reading';
           panel.append(boardWorkspace(graphId), scene(graphId), branches(graphId), challenge(graphId));
           const solved = explanation(graphId); if (solved) panel.append(solved); root.append(panel); authoredAids(root, graphId);
+        }
+      }
+      if (context.view === 'operations') {
+        const opId = currentOperationId();
+        if (opId) {
+          const panel = el('section', 'investigation-reading-desk'); panel.dataset.investigationUx = 'operation';
+          panel.append(boardWorkspace('op:' + opId));
+          root.append(panel);
         }
       }
       if (context.view === 'recipes') recipeAids(root);
