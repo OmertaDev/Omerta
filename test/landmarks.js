@@ -41,12 +41,19 @@ assert.equal(neon.place, LANDMARKS.PLACES.neon, 'the Neon Arch is named');
 assert.equal(neon.holder, null, 'open — nobody dedicated it yet');
 assert.equal(neon.nextMin, LANDMARKS.MIN_DEDICATE, 'first dedication is the floor');
 
-// ── gates: bad district, below the floor ──
+// ── gates: bad district, below the floor, actor status ──
 assert.equal((await call('POST', '/v1/landmarks/nowhere', { token: don.token, body: { amount: DED } })).body.error, 'district', 'no landmark there');
 // audit LOW: a prototype-chain key must NOT slip past the district gate (own-property lookup)
 assert.equal((await call('POST', '/v1/landmarks/__proto__', { token: don.token, body: { amount: DED } })).body.error, 'district', '__proto__ is not a district');
 assert.equal((await call('POST', '/v1/landmarks/constructor', { token: don.token, body: { amount: DED } })).body.error, 'district', 'constructor is not a district');
 assert.equal((await call('POST', '/v1/landmarks/neon', { token: don.token, body: { amount: LANDMARKS.MIN_DEDICATE - 1 } })).body.error, 'amount', 'below the floor is refused');
+await pool.query(`UPDATE characters SET jail_until = now() + interval '10 minutes' WHERE id='${don.id}'`);
+assert.equal((await call('POST', '/v1/landmarks/neon', { token: don.token, body: { amount: DED } })).body.error, 'jailed', 'no dedicating landmarks from lockup');
+await pool.query(`UPDATE characters SET jail_until = NULL, hosp_until = now() + interval '10 minutes' WHERE id='${don.id}'`);
+assert.equal((await call('POST', '/v1/landmarks/neon', { token: don.token, body: { amount: DED } })).body.error, 'hosp', 'no dedicating landmarks from hospital');
+await pool.query(`UPDATE characters SET hosp_until = NULL, witpro_until = now() + interval '10 minutes' WHERE id='${don.id}'`);
+assert.equal((await call('POST', '/v1/landmarks/neon', { token: don.token, body: { amount: DED } })).body.error, 'witpro', 'no dedicating landmarks under witpro');
+await pool.query(`UPDATE characters SET witpro_until = NULL WHERE id='${don.id}'`);
 
 // ── name your dynasty, then dedicate — a ledgered vanity:landmark BURN ──
 // D11 (2026-08-05): dynasty naming retired with the Portfolio — an EXISTING name is frozen data a

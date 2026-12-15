@@ -1,4 +1,4 @@
-import type { ActionContext, CharacterRecord, DomainValue, OwnedState, PoolClientLike, Queryable } from './types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, PoolClientLike, Queryable } from './types.ts';
 // Compact data-driven World Graph: conserved crafting recipes + mystery journals (Belladonna & Property Inquiry).
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor } from './game.ts';
@@ -418,32 +418,104 @@ async function findDistrictResidentNpc(client: Queryable, ch: CharacterRecord, d
 }
 
 async function grantDistrictResidentFavor(client: PoolClientLike, ch: CharacterRecord, district: DomainValue, preferredNpc: DomainValue = null) {
-  const npc = preferredNpc || (await findDistrictResidentNpc(client, ch, district));
-  if (!npc) return null;
+  const distKey = safeStr(district).toLowerCase();
+  if (!distKey) return null;
   const ownerGen = Math.max(1, Math.floor(Number(ch.generation || 1)));
-  const npcGen = Math.max(1, Math.floor(Number(npc.generation || 1)));
-  const cur = (await client.query(
-    `SELECT favor FROM city_npc_favors
-      WHERE owner_character_id=$1 AND owner_generation=$2 AND npc_character_id=$3 AND npc_generation=$4`,
-    [ch.id, ownerGen, npc.id, npcGen],
-  )).rows[0];
-  const nextFavor = Math.min(3, Math.max(1, Number(cur?.favor || 0) + 1));
-  if (cur) {
-    await client.query(
-      `UPDATE city_npc_favors SET favor=$5, updated_at=now()
+  const npc = preferredNpc || (await findDistrictResidentNpc(client, ch, distKey));
+  let nextNpcFavor = 0;
+  if (npc) {
+    const npcGen = Math.max(1, Math.floor(Number(npc.generation || 1)));
+    const cur = (await client.query(
+      `SELECT favor FROM city_npc_favors
         WHERE owner_character_id=$1 AND owner_generation=$2 AND npc_character_id=$3 AND npc_generation=$4`,
-      [ch.id, ownerGen, npc.id, npcGen, nextFavor],
-    );
-  } else {
-    await client.query(
-      `INSERT INTO city_npc_favors (owner_character_id, owner_generation, npc_character_id, npc_generation, favor, updated_at)
-       VALUES ($1, $2, $3, $4, $5, now())
-       ON CONFLICT (owner_character_id, owner_generation, npc_character_id, npc_generation)
-       DO UPDATE SET favor = LEAST(3, city_npc_favors.favor + 1), updated_at = now()`,
-      [ch.id, ownerGen, npc.id, npcGen, nextFavor],
-    );
+      [ch.id, ownerGen, npc.id, npcGen],
+    )).rows[0];
+    nextNpcFavor = Math.min(3, Math.max(1, Number(cur?.favor || 0) + 1));
+    if (cur) {
+      await client.query(
+        `UPDATE city_npc_favors SET favor=$5, updated_at=now()
+          WHERE owner_character_id=$1 AND owner_generation=$2 AND npc_character_id=$3 AND npc_generation=$4`,
+        [ch.id, ownerGen, npc.id, npcGen, nextNpcFavor],
+      );
+    } else {
+      await client.query(
+        `INSERT INTO city_npc_favors (owner_character_id, owner_generation, npc_character_id, npc_generation, favor, updated_at)
+         VALUES ($1, $2, $3, $4, $5, now())
+         ON CONFLICT (owner_character_id, owner_generation, npc_character_id, npc_generation)
+         DO UPDATE SET favor = LEAST(3, city_npc_favors.favor + 1), updated_at = now()`,
+        [ch.id, ownerGen, npc.id, npcGen, nextNpcFavor],
+      );
+    }
   }
-  return { npcId: npc.id, favor: nextFavor };
+  const seedFavor = Math.min(3, Math.max(1, nextNpcFavor || 1));
+  const distRow = (await client.query<{ favor: number }>(
+    `INSERT INTO city_district_favors (owner_character_id, owner_generation, district, favor, updated_at)
+     VALUES ($1, $2, $3, $4, now())
+     ON CONFLICT (owner_character_id, owner_generation, district)
+     DO UPDATE SET favor = LEAST(3, GREATEST(city_district_favors.favor + 1, $4)), updated_at = now()
+     RETURNING favor`,
+    [ch.id, ownerGen, distKey, seedFavor],
+  )).rows[0];
+  const nextFavor = Math.max(nextNpcFavor, Math.min(3, Math.max(1, Number(distRow?.favor || seedFavor))));
+  return { npcId: npc?.id || null, district: distKey, favor: nextFavor };
+}
+
+export async function districtFavorsOf(
+  db: Queryable,
+  characterId: string,
+  generation: number,
+): Promise<Record<string, number>> {
+  const charId = safeStr(characterId);
+  if (!charId) return {};
+  const ownerGen = Math.max(1, Math.floor(Number(generation || 1)));
+  const out: Record<string, number> = {};
+  const bump = (distRaw: unknown, favRaw: unknown) => {
+    const dist = safeStr(distRaw).toLowerCase();
+    const fav = Math.max(0, Math.min(3, Number(favRaw || 0)));
+    if (dist && fav > (out[dist] || 0)) out[dist] = fav;
+  };
+  const distRows = (await db.query<{ district: string; favor: number }>(
+    `SELECT district, favor FROM city_district_favors
+      WHERE owner_character_id=$1 AND owner_generation=$2 AND favor > 0`,
+    [charId, ownerGen],
+  )).rows;
+  for (const r of distRows) bump(r.district, r.favor);
+  const npcRows = (await db.query<{ district: string; favor: number }>(
+    `SELECT c.loc AS district, f.favor
+       FROM city_npc_favors f
+       JOIN characters c ON c.id = f.npc_character_id AND c.alive AND c.is_npc AND c.generation = f.npc_generation
+      WHERE f.owner_character_id=$1 AND f.owner_generation=$2 AND f.favor > 0`,
+    [charId, ownerGen],
+  )).rows;
+  for (const r of npcRows) bump(r.district, r.favor);
+  return out;
+}
+
+export async function hasDistrictInnerCircle(
+  db: DbPool | PoolClientLike,
+  characterId: string,
+  generation: number,
+  district: string,
+): Promise<boolean> {
+  const charId = safeStr(characterId);
+  const distKey = safeStr(district).toLowerCase();
+  if (!charId || !distKey) return false;
+  const ownerGen = Math.max(1, Math.floor(Number(generation || 1)));
+  const distHit = (await db.query(
+    `SELECT 1 FROM city_district_favors
+      WHERE owner_character_id=$1 AND owner_generation=$2 AND district=$3 AND favor >= 3
+      LIMIT 1`,
+    [charId, ownerGen, distKey],
+  )).rows[0];
+  if (distHit) return true;
+  const npcHit = (await db.query(
+    `SELECT 1 FROM city_npc_favors f
+       JOIN characters c ON c.id = f.npc_character_id AND c.alive AND c.is_npc AND c.generation = f.npc_generation
+      WHERE f.owner_character_id=$1 AND f.owner_generation=$2 AND c.loc=$3 AND f.favor >= 3
+      LIMIT 1`,
+    [charId, ownerGen, distKey],
+  )).rows[0];
+  return Boolean(npcHit);
 }
 
 const seg = (v: DomainValue) => encodeURIComponent(String(v));
@@ -1689,28 +1761,26 @@ export async function actCityEncounter(client: PoolClientLike, ch: CharacterReco
 
   let drillRewards: DomainValue = null;
   if (status === 'won') {
-    const localNpc = await findDistrictResidentNpc(client, ch, row.district);
-    if (localNpc) {
-      const firstDailyWin = await takeAccountDailyClaim(
-        client,
-        String(ch.account_id),
-        dayOf(),
-        'drill_favor',
-        String(row.scenario_id || row.district || 'drill'),
-      );
-      if (firstDailyWin) {
-        await grantDistrictResidentFavor(client, ch, row.district, localNpc);
-        const sharpUntil = new Date(Math.max(ch.drill_sharp_until ? new Date(ch.drill_sharp_until).getTime() : 0, Date.now() + 2 * 3600 * 1000));
-        ch.drill_sharp_until = sharpUntil;
-        await client.query('UPDATE characters SET drill_sharp_until=$2 WHERE id=$1', [ch.id, sharpUntil]);
-        let hotLootPity: DomainValue = null;
-        try { hotLootPity = await addHotLootPity(client, ch.id, 2); } catch { /* non-blocking */ }
-        drillRewards = {
-          residentFavor: 1,
-          drillSharpUntil: sharpUntil.toISOString(),
-          ...(hotLootPity ? { hotLootPity } : {}),
-        };
-      }
+    const firstDailyWin = await takeAccountDailyClaim(
+      client,
+      String(ch.account_id),
+      dayOf(),
+      'drill_favor',
+      String(row.scenario_id || row.district || 'drill'),
+    );
+    if (firstDailyWin) {
+      const localNpc = await findDistrictResidentNpc(client, ch, row.district);
+      await grantDistrictResidentFavor(client, ch, row.district, localNpc);
+      const sharpUntil = new Date(Math.max(ch.drill_sharp_until ? new Date(ch.drill_sharp_until).getTime() : 0, Date.now() + 2 * 3600 * 1000));
+      ch.drill_sharp_until = sharpUntil;
+      await client.query('UPDATE characters SET drill_sharp_until=$2 WHERE id=$1', [ch.id, sharpUntil]);
+      let hotLootPity: DomainValue = null;
+      try { hotLootPity = await addHotLootPity(client, ch.id, 2); } catch { /* non-blocking */ }
+      drillRewards = {
+        residentFavor: 1,
+        drillSharpUntil: sharpUntil.toISOString(),
+        ...(hotLootPity ? { hotLootPity } : {}),
+      };
     }
   }
 
@@ -1719,37 +1789,16 @@ export async function actCityEncounter(client: PoolClientLike, ch: CharacterReco
 }
 
 async function listDistrictContacts(db: Queryable, ch: CharacterRecord) {
-  const liveNpcs = (await db.query(
-    'SELECT id, name, loc, generation FROM characters WHERE alive AND is_npc AND id<>$1 ORDER BY id',
-    [ch.id],
-  )).rows;
-  const favorRows = (await db.query(
-    'SELECT npc_character_id, npc_generation, favor FROM city_npc_favors WHERE owner_character_id=$1 AND owner_generation=$2',
-    [ch.id, Math.max(1, Math.floor(Number(ch.generation || 1)))],
-  )).rows;
-  const favorMap = new Map(
-    favorRows.map((r: DomainValue) => [
-      `${String(r.npc_character_id)}:${Math.max(1, Math.floor(Number(r.npc_generation || 1)))}`,
-      Number(r.favor || 0),
-    ]),
-  );
-  const contacts = DISTRICT_CONTACTS.map((c) => {
-    const localLiveNpcs = liveNpcs.filter((n: DomainValue) => n.loc === c.district);
-    const favor = localLiveNpcs.reduce((best: number, n: DomainValue) => {
-      const favorKey = `${String(n.id)}:${Math.max(1, Math.floor(Number(n.generation || 1)))}`;
-      return Math.max(best, favorMap.get(favorKey) || 0);
-    }, 0);
-    return {
-      id: c.id,
-      name: c.name,
-      role: c.role,
-      district: c.district,
-      graphRef: c.graphId,
-      favor,
-      inDistrict: ch.loc === c.district,
-    };
-  });
-  return contacts;
+  const favors = await districtFavorsOf(db, String(ch.id), Math.max(1, Math.floor(Number(ch.generation || 1))));
+  return DISTRICT_CONTACTS.map((c) => ({
+    id: c.id,
+    name: c.name,
+    role: c.role,
+    district: c.district,
+    graphRef: c.graphId,
+    favor: favors[c.district] || 0,
+    inDistrict: ch.loc === c.district,
+  }));
 }
 
 export async function cityNpcGraphDetail(db: Queryable, accountId: DomainValue, ch: CharacterRecord, npcId: DomainValue, graphRef: DomainValue) {

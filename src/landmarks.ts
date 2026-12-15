@@ -1,10 +1,13 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // NAMED LANDMARKS — one dedicable plaque per district, held by the highest $OMR flex. Pure STATUS
 import { GameError } from './game.ts';
-import { LANDMARKS, landmarkOf } from './rules.ts';
+import { LANDMARKS, landmarkOf, jailed, hospitalized, witproActive } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 
 export async function dedicateLandmark(ch: CharacterRecord, districtId: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No dedicating landmarks from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No dedicating landmarks from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No dedicating landmarks under witness protection.');
   const place = landmarkOf(districtId);
   if (!place) throw new GameError('district', 'No landmark in that district.');
   const amt = Math.floor(Number(amount));

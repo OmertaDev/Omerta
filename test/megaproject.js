@@ -82,10 +82,18 @@ const omrRow = (await pool.query(
 assert.equal(omrRow.length, 1, 'one ledgered $OMR burn');
 assert.equal(Number(omrRow[0].amount), -100, 'the burn is exact');
 
-// ── jailed gate ──
+// ── actor-status gates (jailed / hospitalized / witpro) ──
 await pool.query(`UPDATE characters SET jail_until = now() + interval '10 minutes' WHERE id='${widow.id}'`);
 assert.equal((await call('POST', '/v1/megaproject/cash', { token: widow.token, body: { amount: 1000 } })).body.error, 'jailed', 'no writing checks from lockup');
-await pool.query(`UPDATE characters SET jail_until = NULL WHERE id='${widow.id}'`);
+await pool.query(`UPDATE characters SET jail_until = NULL, hosp_until = now() + interval '10 minutes' WHERE id='${widow.id}'`);
+assert.equal((await call('POST', '/v1/megaproject/cash', { token: widow.token, body: { amount: 1000 } })).body.error, 'hosp', 'no writing checks from hospital');
+assert.equal((await call('POST', '/v1/megaproject/goods', { token: widow.token, body: { goodId: 'gin', qty: 1 } })).body.error, 'hosp', 'no hauling freight from hospital');
+assert.equal((await call('POST', '/v1/megaproject/omr', { token: widow.token, body: { amount: 5 } })).body.error, 'hosp', 'no moving tokens from hospital');
+await pool.query(`UPDATE characters SET hosp_until = NULL, witpro_until = now() + interval '10 minutes' WHERE id='${widow.id}'`);
+assert.equal((await call('POST', '/v1/megaproject/cash', { token: widow.token, body: { amount: 1000 } })).body.error, 'witpro', 'no cash bricks under witpro');
+assert.equal((await call('POST', '/v1/megaproject/goods', { token: widow.token, body: { goodId: 'gin', qty: 1 } })).body.error, 'witpro', 'no goods bricks under witpro');
+assert.equal((await call('POST', '/v1/megaproject/omr', { token: widow.token, body: { amount: 5 } })).body.error, 'witpro', 'no omr bricks under witpro');
+await pool.query(`UPDATE characters SET witpro_until = NULL WHERE id='${widow.id}'`);
 
 // ── the plaque: both names, ranked, your share; account-level ──
 await call('POST', '/v1/megaproject/cash', { token: widow.token, body: { amount: 250_000 } });

@@ -5,7 +5,7 @@ import { memo } from './memo.ts';
 
 export const STANDING_PILLARS = [
   { key: 'blood',  name: 'Blood',   cols: ['kills', 'hitman_rep', 'boxing_wins', 'duel_wins', 'cartel_damage', 'soldiers_led'] },
-  { key: 'empire', name: 'Empire',  cols: ['tycoon_earned', 'laundered_lifetime', 'smuggled', 'product_moved', 'freight_delivered', 'heists_pulled'] },
+  { key: 'empire', name: 'Empire',  cols: ['tycoon_earned', 'smuggled', 'product_moved', 'freight_delivered', 'heists_pulled'] }, // laundered_lifetime dropped — frozen since cash↔$OMR laundering retired
   { key: 'power',  name: 'Power',   cols: ['statecraft', 'recruits', 'prestige'] },
   { key: 'legit',  name: 'Legit',   cols: ['monument_built', 'prestige_sunk'] }, // (D11: rwa_invested dropped — the column froze with the Portfolio, and a frozen legend grandfathers old accounts against new ones)
   { key: 'hustle', name: 'Hustle',  cols: ['race_wins', 'racer_wins', 'caskets', 'intel_ops'] },

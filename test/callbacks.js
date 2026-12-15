@@ -104,6 +104,28 @@ assert.equal(act3.code, 200);
 const p2Row = (await pool.query('SELECT inside_tip_district, inside_tip_until FROM characters WHERE id=$1', [p2.id])).rows[0];
 assert.ok(p2Row.inside_tip_district, 'when the linked NPC is dead, callback falls back to an inside tip');
 
+// Durable district favor fallback: city_district_favors triggers npc_favor callback even with no living procedural NPC
+const p3 = await mk('District Favor Kid');
+const rep27 = respectForLevel(27);
+await pool.query('UPDATE characters SET alive=false WHERE is_npc');
+await pool.query(
+  'UPDATE characters SET respect=$2, cash=50000, energy=100, loc=$3 WHERE id=$1',
+  [p3.id, rep27, 'docks'],
+);
+await pool.query(
+  'INSERT INTO city_district_favors (owner_character_id, owner_generation, district, favor) VALUES ($1, 1, $2, 2)',
+  [p3.id, 'docks'],
+);
+const act4 = await call('POST', '/v1/travel/neon', { token: p3.token, body: {} });
+assert.equal(act4.code, 200);
+const p3Notifs = (await pool.query(
+  "SELECT payload FROM notifications WHERE character_id=$1 AND type='callback'",
+  [p3.id],
+)).rows;
+assert.equal(p3Notifs.length, 1, 'durable city_district_favors triggers npc_favor callback without a living procedural NPC');
+const p3Payload = typeof p3Notifs[0].payload === 'string' ? JSON.parse(p3Notifs[0].payload) : p3Notifs[0].payload;
+assert.equal(p3Payload.source, 'npc_favor', 'callback matched npc_favor signal via durable district favor');
+
 console.log('callbacks: PASS');
 await app.close();
 process.exit(0);

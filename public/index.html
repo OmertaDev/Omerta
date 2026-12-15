@@ -3875,9 +3875,11 @@
     // one matters most — armor and engine are a CHOICE, and anything not exactly 'engine' falls to
     // armor, so a mistyped track spends the money on the other half and reads identical.
     if (body && body.ok && body.op === 'rig')
-      return `\u{1F69A} ${art(body.name)} is in the yard — $${fmt(body.cost)}, ${body.armor} armour`;
+      return `\u{1F69A} ${art(body.name)} is in the yard — $${fmt(body.cost)}${body.tradeIn ? ` (after $${fmt(body.tradeIn)} trade-in)` : ''}, ${body.armor} armour`;
     if (body && body.ok && body.op === 'rig:up')
       return `\u{1F527} ${txt(body.track)} up to ${body.level}${body.max ? `/${body.max}` : ''} — $${fmt(body.cost)}`;
+    if (body && body.ok && (body.op === 'rig:sell' || body.op === 'rig_sell'))
+      return `\u{1F69A} sold ${body.name ? art(body.name) : 'your rig'} — +$${fmt(body.refund ?? body.cash ?? 0)} refund`;
     // CALLED IT OFF — the manifest comes back off the truck into the trunk and nothing is on the
     // road. Both halves matter to the player, and a bare {ok, returned} said neither.
     if (body && body.convoy === 'cancelled')
@@ -8719,9 +8721,9 @@
     ['pvp', ic('blade'), T('g_blood')], ['family', ic('fedora'), T('g_family')], ['portfolio', ic('bank'), T('g_legit')] ];
   // ── PROGRESSIVE DISCLOSURE BY BOOK CHAPTER (new characters only; existing keep all tabs) ──
   const TAB_CHAPTER = {
-    start: 0, streets: 0, garage: 0, life: 0, city: 0, profile: 0, fieldwork: 0, family: 0, empire: 0, pvp: 0, pen: 0,
+    start: 0, streets: 0, garage: 0, life: 0, city: 0, profile: 0, fieldwork: 0, family: 0, empire: 0, pvp: 0, pen: 0, map: 0,
     kitchen: 1, scores: 1, market: 1, den: 1, boxing: 1, races: 1, port: 1, wire: 1, loans: 1, law: 1, discover: 1, crew: 1, portfolio: 1, store: 1,
-    speakeasy: 2, stable: 2, estate: 2, map: 2, deeds: 2, business: 2, world: 2, desk: 2,
+    speakeasy: 2, stable: 2, estate: 2, deeds: 2, business: 2, world: 2, desk: 2,
     deck: 99,
   };
   const alltabsPref = () => localStorage.getItem('omerta_alltabs') === '1';
@@ -10648,11 +10650,62 @@
   }
 
   function destroyBusinessDesk() { _businessDeskEpoch++; _businessDesk?.destroy(); _businessDesk = null; }
+  let _businessRenderSeq = 0;
   async function renderBusiness() {
+    const seq = ++_businessRenderSeq;
     const host = $("#tab-business");
     if (!host || currentTab !== "business") return;
-    host.innerHTML = '<div class="card"><span class="t">🏢 Fronts &amp; Rackets</span> <span class="d">— manage your businesses, rackets and street deeds on Empire.</span><div style="margin-top:8px"><button class="act" id="business-open-empire">Open Empire</button></div></div>';
-    $("#business-open-empire").onclick = () => navigateGameTab("empire");
+    await refresh();
+    const frontsReply = await api('GET', '/v1/business');
+    if (seq !== _businessRenderSeq || !me || currentTab !== 'business' || frontsReply.ignored) return;
+    const owned = frontsReply.body?.businesses || [];
+    const totalHr = owned.reduce((a, b) => a + (Number(b.incomePerHr) || 0), 0);
+    const totalPending = owned.reduce((a, b) => a + (Number(b.pending) || 0), 0);
+    const totalUpkeep = owned.reduce((a, b) => a + (Number(b.upkeepOwed) || 0), 0);
+    const coldCount = owned.filter((b) => b.cold).length;
+    const raidCount = owned.filter((b) => b.raidRisk).length;
+    const racketCount = (me.rackets || []).length;
+    host.innerHTML = `<div class="business-desk">
+      <header class="business-mast card">
+        <div><span>FRONTS · RACKETS · DEEDS SUMMARY</span>
+        <h1 style="margin:4px 0 6px">Business Ledger</h1>
+        <p class="d">Live front income, pending envelopes, and upkeep — jump directly into full Empire management or Street Deeds.</p></div>
+      </header>
+      <div class="business-body">
+        <div class="business-summary" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:10px">
+          <div class="card"><span>Owned Fronts</span><div><strong>${fmt(owned.length)}</strong> <span class="d">(${fmt(racketCount)} racket${racketCount === 1 ? '' : 's'})</span></div></div>
+          <div class="card"><span>Earning / hr</span><div><strong>$${fmt(totalHr)}</strong></div></div>
+          <div class="card"><span>Pending / Upkeep</span><div><strong>$${fmt(totalPending)}</strong> <span class="d">· owed $${fmt(totalUpkeep)}</span></div></div>
+        </div>
+        ${coldCount || raidCount ? `<div class="card" style="border-color:var(--warn);margin-bottom:10px"><span class="t" style="color:var(--warn)">⚠ Front attention needed</span>
+          <div class="d">${[coldCount ? `${coldCount} cold front${coldCount === 1 ? '' : 's'} (pay upkeep to resume earning)` : '', raidCount ? `${raidCount} front${raidCount === 1 ? '' : 's'} drawing Bureau scrutiny` : ''].filter(Boolean).join(' · ')}</div></div>` : ''}
+        <div class="card" style="margin-bottom:10px">
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            ${totalPending > 0 ? `<button type="button" class="act prime" id="business-collect-all"${groundOff('The take')}>Collect all ($${fmt(totalPending)})</button>` : ''}
+            ${totalUpkeep > 0 ? `<button type="button" class="act" id="business-pay-upkeep">Pay upkeep ($${fmt(totalUpkeep)})</button>` : ''}
+            <button type="button" class="act" id="business-open-empire">Empire · Fronts →</button>
+            <button type="button" class="act" id="business-open-rackets">Empire · Rackets →</button>
+            <button type="button" class="act" id="business-open-deeds">Street Deeds →</button>
+          </div>
+        </div>
+        ${owned.length ? `<div class="grid">${owned.map((b) => `<div class="card business-ledger">
+          <span class="t">${esc(b.name)} · tier ${fmt(b.tier)}</span> <span class="chip">📍 ${esc(b.district || 'docks')}</span>
+          ${b.cold ? ' <span class="chip bad">COLD</span>' : ''}${b.raidRisk ? ' <span class="chip bad">FEDS WATCHING</span>' : ''}
+          <div class="d">$${fmt(b.incomePerHr)}/hr · pending $${fmt(b.pending)} · upkeep owed $${fmt(b.upkeepOwed)}</div>
+        </div>`).join('')}</div>`
+          : `<div class="card business-setup"><span class="t">No fronts owned yet</span><div class="d">Open Empire to buy your first passive-income front or rackets, or visit Street Deeds to claim district property.</div></div>`}
+      </div></div>`;
+    const openEmpireAt = (targetSel) => {
+      navigateGameTab('empire');
+      if (targetSel) spotlight(targetSel);
+    };
+    $('#business-open-empire').onclick = () => openEmpireAt('[data-retro-empire-target="fronts"]');
+    $('#business-open-rackets').onclick = () => openEmpireAt('[data-retro-empire-target="rackets"]');
+    $('#business-open-deeds').onclick = () => navigateGameTab('deeds');
+    const colBtn = $('#business-collect-all');
+    if (colBtn) colBtn.onclick = () => act('POST', '/v1/business/collect', {}).then(() => renderBusiness());
+    const upkBtn = $('#business-pay-upkeep');
+    if (upkBtn) upkBtn.onclick = () => act('POST', '/v1/business/upkeep', {}).then(() => renderBusiness());
   }
 
   async function renderMap() {
@@ -12761,7 +12814,7 @@ async function renderStart() {
         const tiers = cr.tiers || [];
         if (!tiers.length) return '';
         let teased = false;
-        return `<h2 style="margin-top:14px">The Career <span class="d" style="font-size:11px">— five ranks of once-ever jobs that pay cash as you climb. ${cr.need || 4} claims in a rank open the next; all six pay the rank's capstone. Yours for good — even death doesn't take the climb.</span></h2>
+        return `<h2 style="margin-top:14px">The Career <span class="d" style="font-size:11px">— six ranks of once-ever jobs that pay cash as you climb. ${cr.need || 4} claims in a rank open the next; all six pay the rank's capstone. Yours for good — even death doesn't take the climb.</span></h2>
         <div>${tiers.map((tr) => {
           if (!tr.open) {
             if (teased) return '';
@@ -12810,7 +12863,7 @@ async function renderStart() {
         <div class="card"><span class="t">L16–30 · Syndicate &amp; Turf</span><div class="d">Family Turf &amp; Policy, Crew Heists, Wet Work, Wire Intrigue &amp; Deeds.</div><div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="act" data-go-tab="family">Family</button><button type="button" class="act" data-go-tab="pvp">Wet Work</button><button type="button" class="act" data-go-tab="wire">Wire</button><button type="button" class="act" data-go-tab="deeds">Deeds</button></div></div>
         <div class="card"><span class="t">L30+ · Commission &amp; Dynasty</span><div class="d">Commission Chamber, Megaprojects, Velvet Rope War Book, Speakeasy &amp; Estate.</div><div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="act" data-go-tab="city">City</button><button type="button" class="act" data-go-tab="den">The Den</button><button type="button" class="act" data-go-tab="speakeasy">Speakeasy</button><button type="button" class="act" data-go-tab="life">Bloodline</button></div></div>
       </div>`)}
-      ${careerMarkup.trim() ? sect('start-career', 'The Career', 'Your permanent climb through five ranks', careerMarkup) : ''}
+      ${careerMarkup.trim() ? sect('start-career', 'The Career', 'Your permanent climb through six ranks', careerMarkup) : ''}
       ${sect('start-qualification', 'Genesis qualification passport', `${qf.qualifyingDays || 0}/${qf.windowDays || 5} UTC play days · ${esc(qf.statusLabel || 'Prelaunch tracker')}`, qualificationMarkup)}
       ${sect('start-mint', 'Your character &amp; deed', 'Wallet, character mint, and deed requirements', mintMarkup)}
       ${sect('start-standing', 'The City Standing', 'Your standing and the city leaderboard', '<div id="city-standing" class="d">loading…</div>')}`;
@@ -15980,7 +16033,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             ${o.nextAt ? `The next seat opens at <b>level ${o.nextAt}</b>` : `That's all ${o.max} seats — the most anyone runs`}.
             Wheels and Property don't take a seat.</div></div>`; })()}
 
-      <h2 style="margin-top:14px">Rackets <span class="d" style="font-size:11px">— buy once, drip pocket cash forever (each takes an operation seat)</span></h2>
+      <h2 data-retro-empire-target="rackets" style="margin-top:14px">Rackets <span class="d" style="font-size:11px">— buy once, drip pocket cash forever (each takes an operation seat)</span></h2>
       <div class="grid">${(rules?.rackets || []).map((r) => { const owned = (me.rackets || []).includes(r.id), locked = me.level < r.lvl;
         const noSeat = !owned && !locked && (me.ops?.free || 0) <= 0;
         const lvl = Number(me.racketLevels?.[r.id] || 0); const upMax = emp.upMax || 5;
@@ -16618,12 +16671,27 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         ${cb.roadBoss || cb.teamsterOfWeek ? `<div class="d">${cb.roadBoss ? `👑 ROAD BOSS this week: <b>${esc(cb.roadBoss.name)}</b> ($${fmt(cb.roadBoss.value)})` : ''}${cb.roadBoss && cb.teamsterOfWeek ? ' · ' : ''}${cb.teamsterOfWeek ? `🏅 TEAMSTER OF THE WEEK: <b>${esc(cb.teamsterOfWeek.name)}</b> ($${fmt(cb.teamsterOfWeek.value)})` : ''}</div>` : ''}
         ${cb.reputation ? `<div class="d">running the same lane heats it (bandits case it → weaker guards) — vary lanes to stay cool. ${(cb.reputation.coolsFaster || cb.reputation.tollBreak || cb.reputation.quieter) ? `<span class="chip" style="color:var(--gold)">reputation: ${[cb.reputation.coolsFaster && 'lanes cool 2× faster', cb.reputation.tollBreak && 'toll halved', cb.reputation.quieter && 'low profile'].filter(Boolean).join(' · ')}</span>` : '<span class="chip">earn the Teamster ranks to manage lane heat</span>'}</div>` : ''}
         <div id="cv-lbout"></div></div>` : ''}
-      ${cb.rig ? `<div class="card"><span class="t">THE RIG — ${esc(cb.rig.name)}</span> <span class="chip">🛡 armor ${cb.rig.armorLvl}/${cb.rig.max}</span> <span class="chip">⚙ engine ${cb.rig.engineLvl}/${cb.rig.max}</span>
+      ${cb.rig ? (() => {
+        const curRigCfg = (cb.rigs || []).find((r) => r.id === cb.rig.kind);
+        const curRigCost = Number(cb.rig.cost ?? curRigCfg?.cost ?? 0);
+        const sellRefund = Number(cb.rig.sellValue ?? cb.rig.sellRefund ?? Math.floor(curRigCost * 0.5));
+        const tradeUps = (cb.rigs || []).filter((r) => Number(r.cost) > curRigCost);
+        return `<div class="card"><span class="t">THE RIG — ${esc(cb.rig.name)}</span> <span class="chip">🛡 armor ${cb.rig.armorLvl}/${cb.rig.max}</span> <span class="chip">⚙ engine ${cb.rig.engineLvl}/${cb.rig.max}</span>
         <div class="d">+${cb.rig.armorDef} guard defense · −${(cb.rig.speedBps / 100).toFixed(0)}% transit</div>
-        ${cb.rig.nextArmorCost != null ? `<button class="act" data-rigup="armor">upgrade armor ($${fmt(cb.rig.nextArmorCost)})</button>` : '<span class="chip">armor maxed</span>'}
-        ${cb.rig.nextEngineCost != null ? `<button class="act" data-rigup="engine">upgrade engine ($${fmt(cb.rig.nextEngineCost)})</button>` : '<span class="chip">engine maxed</span>'}</div>`
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+          ${cb.rig.nextArmorCost != null ? `<button class="act" data-rigup="armor"${groundOff('Upgrading your rig')}>upgrade armor ($${fmt(cb.rig.nextArmorCost)})</button>` : '<span class="chip">armor maxed</span>'}
+          ${cb.rig.nextEngineCost != null ? `<button class="act" data-rigup="engine"${groundOff('Upgrading your rig')}>upgrade engine ($${fmt(cb.rig.nextEngineCost)})</button>` : '<span class="chip">engine maxed</span>'}
+          <button class="act" data-rigsell="1"${groundOff('Selling your rig')} style="border-color:var(--warn);color:var(--warn)">Sell Rig (50% refund${sellRefund > 0 ? ` — +$${fmt(sellRefund)}` : ''})</button>
+        </div>
+        ${tradeUps.length ? `<div class="d" style="margin-top:8px">Trade up (50% credit from your ${esc(cb.rig.name)}):</div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">${tradeUps.map((r) => {
+            const ok = (me.level || 0) >= r.minLvl;
+            const netCost = Number(r.tradeUpCost ?? Math.max(0, Number(r.cost) - sellRefund));
+            return `<button class="act" data-rigbuy="${esc(r.id)}"${ok ? groundOff('Buying a convoy rig') : ' disabled'}>${ok ? '' : `🔒 lvl ${r.minLvl}+ — `}Trade up → ${esc(r.name)} ($${fmt(netCost)} net)</button>`;
+          }).join('')}</div>` : ''}</div>`;
+      })()
         : `<div class="card"><span class="t">THE RIG</span><div class="d">a built hauler adds armor (defense) + engine (speed) to your runs. Buy one:</div>
-          <div style="display:flex;gap:4px;flex-wrap:wrap">${(cb.rigs || []).map((r) => { const ok = (me.level || 0) >= r.minLvl; return `<button class="act" data-rigbuy="${r.id}"${ok ? '' : ' disabled'}>${ok ? '' : `🔒 lvl ${r.minLvl}+ — `}${esc(r.name)} ($${fmt(r.cost)})</button>`; }).join('')}</div></div>`}
+          <div style="display:flex;gap:4px;flex-wrap:wrap">${(cb.rigs || []).map((r) => { const ok = (me.level || 0) >= r.minLvl; return `<button class="act" data-rigbuy="${r.id}"${ok ? groundOff('Buying a convoy rig') : ' disabled'}>${ok ? '' : `🔒 lvl ${r.minLvl}+ — `}${esc(r.name)} ($${fmt(r.cost)})</button>`; }).join('')}</div></div>`}
       ${cv ? `
         <div class="card" style="border-color:var(--neon)"><span class="t">your shipment · ${cv.from} → ${cv.to || '?'}</span> <span class="chip">${cv.status.toUpperCase()}</span>${cv.notoriety > 0 ? ` <span class="chip ${cv.notoriety >= ((cb.notoriety||{}).max||40) * 0.5 ? 'bad' : ''}">lane heat ${cv.notoriety}${cv.guardCut ? ` · −${cv.guardCut} guards` : ''}${cv.notoriety >= ((cb.notoriety||{}).max||40) * 0.5 ? ' 🔥' : ''}</span>` : ''}
           <div class="d">manifest: ${cv.manifest.map((x) => `${esc(cv.cargoKind === 'stash' ? drugName(x.good) : goodName(x.good))} ×${x.qty}`).join(', ') || 'empty'}${cv.insured ? ' · INSURED' : ''}${cv.ambushes ? ` · hit ${cv.ambushes}×` : ''}${cv.insuranceDue ? ` · claim due $${fmt(cv.insuranceDue)}` : ''}</div>
@@ -16735,6 +16803,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', `/v1/convoy/rig/${b.dataset.rigbuy}`, {}).then(() => renderScores()));
     t.querySelectorAll('[data-rigup]').forEach((b) => b.onclick = () =>
       act('POST', '/v1/convoy/rig/upgrade', { track: b.dataset.rigup }).then(() => renderScores()));
+    t.querySelectorAll('[data-rigsell]').forEach((b) => b.onclick = () =>
+      act('POST', '/v1/convoy/rig/sell', {}, { confirm: { title: 'Sell your convoy rig?', body: 'Sell your rig for a 50% base-cost cash refund. Installed upgrades are cleared.', yes: 'Sell Rig', no: 'Keep Rig', danger: true } }).then(() => renderScores()));
     { const lb = t.querySelector('#cv-lb'); if (lb) lb.onclick = async (e) => { e.preventDefault();
       const b = (await api('GET', '/v1/leaderboard/convoy')).body || {};
       t.querySelector('#cv-lbout').innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">

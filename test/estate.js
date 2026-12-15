@@ -191,6 +191,22 @@ const clb = await collectorLeaderboard(pool);
 assert(clb.collectors.some((c) => c.steward === heir.name && c.sunk > 0 && c.rank), 'the heir tops the collectors board with a rank — the legend survived the estate\'s death');
 assert(clb.patron && clb.patron.sunk > 0, 'the Patron of the Season is crowned by this-season spend');
 
+// ── actor-status gates on estate upgrade/feature/name/staff/wages ──
+for (const [col, code] of [
+  ['jail_until', 'jailed'],
+  ['hosp_until', 'hosp'],
+  ['witpro_until', 'witpro'],
+]) {
+  await pool.query(`UPDATE characters SET ${col} = now() + interval '10 minutes' WHERE id=$1`, [heir.id]);
+  assert.equal((await call('POST', '/v1/estate/upgrade', { token: don.token })).body.error, code, `upgrade gated by ${code}`);
+  assert.equal((await call('POST', '/v1/estate/feature/wine_cellar', { token: don.token })).body.error, code, `feature gated by ${code}`);
+  assert.equal((await call('POST', '/v1/estate/name', { token: don.token, body: { name: 'Locked Manor' } })).body.error, code, `name gated by ${code}`);
+  assert.equal((await call('POST', '/v1/estate/staff/groundskeeper', { token: don.token })).body.error, code, `hire staff gated by ${code}`);
+  assert.equal((await call('DELETE', '/v1/estate/staff/butler', { token: don.token })).body.error, code, `dismiss staff gated by ${code}`);
+  assert.equal((await call('POST', '/v1/estate/wages', { token: don.token })).body.error, code, `pay wages gated by ${code}`);
+  await pool.query(`UPDATE characters SET ${col} = NULL WHERE id=$1`, [heir.id]);
+}
+
 // ── §10.4: estate:* is a recognized burn; the ONLY drift is the unledgered SQL grant ──
 const inv = await runLedgerInvariants(pool, { alert: false });
 const vocab = inv.checks.find((c) => c.name === 'reason vocabulary');

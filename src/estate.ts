@@ -139,6 +139,9 @@ export async function patronOfSeason(pool: DomainValue) {
 }
 
 export async function upgradeEstate(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No upgrading the estate from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No upgrading the estate from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No upgrading the estate under witness protection.');
   const cur = await loadEstate(client, ch.account_id);
   const next = estateTierOf(Number(cur.tier || 0) + 1);
   if (!next) throw new GameError('maxed', "The Compound is the top of the world — there's nowhere higher.");
@@ -155,6 +158,9 @@ export async function upgradeEstate(ch: CharacterRecord, client: PoolClientLike,
 }
 
 export async function unlockFeature(ch: CharacterRecord, featureId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No building estate wings from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No building estate wings from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No building estate wings under witness protection.');
   const f = estateFeatureOf(featureId);
   if (!f) throw new GameError('feature', 'No such addition to the estate.');
   const cur = await loadEstate(client, ch.account_id);
@@ -172,6 +178,9 @@ export async function unlockFeature(ch: CharacterRecord, featureId: DomainValue,
 }
 
 export async function nameEstate(ch: CharacterRecord, name: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No naming the estate from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No naming the estate from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No naming the estate under witness protection.');
   const cur = await loadEstate(client, ch.account_id);
   if (Number(cur.tier || 0) < 1) throw new GameError('no_estate', "Buy a place before you name it.");
   const n = cleanText(name).replace(/\s+/g, ' ').trim().slice(0, 32); // strip HTML-injection chars (stored-XSS fix, R6)
@@ -206,6 +215,9 @@ async function resolveWalk(client: PoolClientLike, accountId: DomainValue, estat
 }
 
 export async function hireStaff(ch: CharacterRecord, staffId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No hiring household staff from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No hiring household staff from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No hiring household staff under witness protection.');
   const s = estateStaffOf(staffId);
   if (!s) throw new GameError('staff', 'Nobody by that trade is looking for work.');
   const cur = await loadEstate(client, ch.account_id);
@@ -226,6 +238,9 @@ export async function hireStaff(ch: CharacterRecord, staffId: DomainValue, clien
 }
 
 export async function dismissStaff(ch: CharacterRecord, staffId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No dismissing household staff from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No dismissing household staff from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No dismissing household staff under witness protection.');
   const cur = await loadEstate(client, ch.account_id);
   const r = await resolveWalk(client, ch.account_id, cur, await staffRows(client, ch.account_id));
   if (!r.staff.some((x: DomainValue) => x.staff_id === staffId)) throw new GameError('not_hired', "They don't work for you.");
@@ -239,6 +254,9 @@ export async function dismissStaff(ch: CharacterRecord, staffId: DomainValue, cl
 }
 
 export async function payStaffWages(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No settling household wages from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No settling household wages from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No settling household wages under witness protection.');
   const cur = await loadEstate(client, ch.account_id);
   const r = await resolveWalk(client, ch.account_id, cur, await staffRows(client, ch.account_id));
   if (r.walked && !r.staff.length) return { ok: true, walked: true, paid: 0 };

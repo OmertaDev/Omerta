@@ -7,6 +7,7 @@ import { logCollect } from './collection.ts';
 import { activeDecree } from './commission.ts';
 import { laneHeat, heatLane } from './notoriety.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
+import { pactActive } from './diplomacy.ts';
 
 async function smugglerRep(client: PoolClientLike, accountId: DomainValue) {
   const smuggled = Number((await client.query('SELECT smuggled FROM account_persistent WHERE account_id=$1', [accountId])).rows[0]?.smuggled || 0);
@@ -424,6 +425,10 @@ export async function interceptRun(ch: CharacterRecord, targetBoatId: DomainValu
   if (!outAtSea(boat)) throw new GameError('landed', 'She already made the dock — nothing to take.');
   const rg = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [boat.character_id])).rows[0];
   if (rg && h.owned.gangId && rg.gang_id === h.owned.gangId) throw new GameError('family', "That's a made man's boat. Omertà.");
+  if (rg?.gang_id && h.owned.gangId && rg.gang_id !== h.owned.gangId
+    && await pactActive(client, h.owned.gangId, rg.gang_id)) {
+    throw new GameError('pact', 'A sworn family treaty bars pirating their boats — break the pact first.');
+  }
   const targetCrew = (await client.query(
     'SELECT cm.crew_id, ap.rat FROM characters c LEFT JOIN crew_members cm ON cm.account_id = c.account_id LEFT JOIN account_persistent ap ON ap.account_id = c.account_id WHERE c.id=$1',
     [boat.character_id],

@@ -3,6 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import { GameError, bus } from './game.ts';
 import { SOV, sovRankOf, cityHourOf, DISTRICTS, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
 import { assertNoPendingTruceOffer, recordInfrastructureWarPoints } from './social/shared.ts';
+import { pactActive } from './diplomacy.ts';
 
 const canCommand = (h: ActionContext) => h.owned.gangRole === 'boss' || h.owned.gangRole === 'underboss';
 const isCommandRole = (role: string | null) => role === 'boss' || role === 'underboss';
@@ -190,6 +191,10 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
   const s = (await client.query('SELECT * FROM sov_structures WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!s) throw new GameError('no_structure', 'Nothing stands there to tear down.');
   if (s.gang_id === h.owned.gangId) throw new GameError('own', 'Those are YOUR walls.');
+  if (s.gang_id && h.owned.gangId && s.gang_id !== h.owned.gangId
+    && await pactActive(client, h.owned.gangId, s.gang_id)) {
+    throw new GameError('pact', 'A sworn family treaty bars besieging their stronghold — break the pact first.');
+  }
   if (!windowOpen(s)) throw new GameError('window', 'The walls only crack in their vulnerability window.');
   const cd = (await client.query(
     'SELECT cd_until FROM sov_siege_cooldowns WHERE district_id=$1 AND gang_id=$2 FOR UPDATE', [districtId, g.id])).rows[0];

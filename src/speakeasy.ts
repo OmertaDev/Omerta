@@ -3,6 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import { GameError, assertStreetActor, bus, skillMult, bumpMastery } from './game.ts';
 import { SPEAKEASY, DISTRICTS, speakeasyTierOf, speakeasyRoundOf, speakeasyBottleOf, levelOf, renownRankOf, decorStyleOf, styleUnlockOf, assessedValueOf, activeGearOf, effStat, SKILLS, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, nerveCapOf, ladderFx } from './rules.ts';
 import { spendOmr } from './vanity.ts';
+import { pactActive } from './diplomacy.ts';
 
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
 
@@ -416,6 +417,10 @@ export async function standoverSpeakeasy(ch: CharacterRecord, owner: DomainValue
   if (ch.loc !== districtId) throw new GameError('travel', "You're not in that district — go there to lean on the place.");
   if (owner.id === ch.id) throw new GameError('own_club', "You don't stand over your own joint.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
+  if (h.owned.gangId && h.victimOwned.gangId && h.owned.gangId !== h.victimOwned.gangId
+    && await pactActive(client, h.owned.gangId, h.victimOwned.gangId)) {
+    throw new GameError('pact', 'A sworn family treaty bars standing over their club — break the pact first.');
+  }
   const mine = (await client.query('SELECT district_id FROM speakeasies WHERE owner_character=$1', [ch.id])).rows[0];
   if (mine) throw new GameError('own', 'A man runs one house — you already have yours.');
   const row = (await client.query('SELECT * FROM speakeasies WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];

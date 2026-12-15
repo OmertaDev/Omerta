@@ -9,6 +9,7 @@ import { CONVOY, COMMISSION, SKILLS, UNDERWORLD, NOTORIETY, guardTierOf, DISTRIC
 import { activeDecree, activeOrdinance } from './commission.ts';
 import { laneHeat, heatLane } from './notoriety.ts';
 import { activeDistrictRacketAura } from './territory.ts';
+import { pactActive } from './diplomacy.ts';
 
 async function haulerRep(client: PoolClientLike, accountId: DomainValue) {
   const delivered = Number((await client.query('SELECT freight_delivered FROM account_persistent WHERE account_id=$1', [accountId])).rows[0]?.freight_delivered || 0);
@@ -365,6 +366,14 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
   if (arrived(c)) throw new GameError('arrived', 'It already reached the docks.');
   if (c.owner_character === ch.id) throw new GameError('own', "It's your own truck.");
   if (c.owner_gang && h.owned.gangId === c.owner_gang) throw new GameError('family', "That's the family's freight. Omertà.");
+  let targetGang: string | null = c.owner_gang || null;
+  if (!targetGang && c.owner_character) {
+    targetGang = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [c.owner_character])).rows[0]?.gang_id || null;
+  }
+  if (targetGang && h.owned.gangId && targetGang !== h.owned.gangId
+    && await pactActive(client, h.owned.gangId, targetGang)) {
+    throw new GameError('pact', 'A sworn family treaty bars ambushing their freight — break the pact first.');
+  }
   const preContract = (await client.query('SELECT cargo_kind, escort_id FROM convoy_contracts WHERE convoy_id=$1', [convoyId])).rows[0];
   if (preContract?.escort_id === ch.id) {
     throw new GameError('escort', "You're riding shotgun on this convoy — you can't ambush your own escort contract.");
@@ -686,11 +695,34 @@ export async function despawnArrivedNpc(pool: DbPool) {
 
 export async function buyRig(ch: CharacterRecord, kind: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No shopping for trucks from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — buy a rig once you leave the ward.");
+  if (safeHoused(ch)) throw new GameError('safe', "No shopping for trucks while you're to ground — come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No shopping for trucks under witness protection.');
   const cfg = rigOf(kind);
   if (!cfg) throw new GameError('bad_rig', 'No such rig — Panel Van, Box Truck, Armored Hauler, The Semi.');
   if (levelOf(Number(ch.respect)) < cfg.minLvl) throw new GameError('level', `${art(cfg.name, 'The')} is for level ${cfg.minLvl}+.`);
-  if ((await client.query('SELECT 1 FROM rigs WHERE character_id=$1', [ch.id])).rows[0])
-    throw new GameError('already', 'You run one rig — sell the old one first (well, you would if we let you; trade up later).');
+  const existing = (await client.query('SELECT * FROM rigs WHERE character_id=$1 FOR UPDATE', [ch.id])).rows[0];
+  if (existing) {
+    const oldCfg = rigOf(existing.kind);
+    if (!oldCfg || cfg.cost <= oldCfg.cost) {
+      throw new GameError('already', 'You run one rig — sell the old one first if you want a smaller or identical truck.');
+    }
+    if (await myActive(client, ch.id)) {
+      throw new GameError('busy', 'Finish or cancel your active convoy before trading up your rig.');
+    }
+    const tradeIn = Math.floor(oldCfg.cost * 0.5);
+    const netCost = cfg.cost - tradeIn;
+    if (Number(ch.cash) < netCost) {
+      throw new GameError('cash', `${art(cfg.name, 'The')} runs ${usd(netCost)} after your ${usd(tradeIn)} trade-in.`);
+    }
+    ch.cash = Number(ch.cash) - netCost;
+    await client.query('UPDATE rigs SET kind=$2, armor_lvl=0, engine_lvl=0 WHERE character_id=$1', [ch.id, cfg.id]);
+    if (tradeIn > 0) {
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: tradeIn, reason: 'convoy:rig:sell' });
+    }
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cfg.cost, reason: 'convoy:rig' });
+    return { ok: true, op: 'rig', rig: cfg.id, name: cfg.name, cost: netCost, fullCost: cfg.cost, tradeIn, tradedFrom: oldCfg.id, armor: cfg.armor };
+  }
   if (Number(ch.cash) < cfg.cost) throw new GameError('cash', `${art(cfg.name, 'The')} runs ${usd(cfg.cost)}.`);
   ch.cash = Number(ch.cash) - cfg.cost;
   await client.query('INSERT INTO rigs (character_id, kind) VALUES ($1,$2)', [ch.id, cfg.id]);
@@ -698,8 +730,32 @@ export async function buyRig(ch: CharacterRecord, kind: DomainValue, client: Poo
   return { ok: true, op: 'rig', rig: cfg.id, name: cfg.name, cost: cfg.cost, armor: cfg.armor };
 }
 
+export async function sellRig(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No selling trucks from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — sell your rig once you leave the ward.");
+  if (safeHoused(ch)) throw new GameError('safe', "No selling trucks while you're to ground — come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No selling trucks under witness protection.');
+  const rig = (await client.query('SELECT * FROM rigs WHERE character_id=$1 FOR UPDATE', [ch.id])).rows[0];
+  if (!rig) throw new GameError('no_rig', "You don't own a rig to sell.");
+  if (await myActive(client, ch.id)) {
+    throw new GameError('busy', 'Finish or cancel your active convoy before selling your rig.');
+  }
+  const oldCfg = rigOf(rig.kind);
+  if (!oldCfg) throw new GameError('bad_rig', 'No such rig on file.');
+  const refund = Math.floor(oldCfg.cost * 0.5);
+  await client.query('DELETE FROM rigs WHERE character_id=$1', [ch.id]);
+  if (refund > 0) {
+    ch.cash = Number(ch.cash) + refund;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: refund, reason: 'convoy:rig:sell' });
+  }
+  return { ok: true, op: 'rig:sell', sold: oldCfg.id, name: oldCfg.name, refund };
+}
+
 export async function upgradeRig(ch: CharacterRecord, track: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No wrenching from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — wrench on the rig once you leave the ward.");
+  if (safeHoused(ch)) throw new GameError('safe', "No wrenching on trucks while you're to ground — come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No wrenching on trucks under witness protection.');
   const t = track === 'engine' ? 'engine' : 'armor';
   const rig = (await client.query('SELECT * FROM rigs WHERE character_id=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!rig) throw new GameError('no_rig', 'Buy a rig first.');
@@ -829,7 +885,8 @@ export async function convoyBoard(pool: DomainValue, characterId: DomainValue, a
       speedBps: Math.min(CONVOY.RIG_SPEED_CAP_BPS, (cfg.speedBps || 0) + Number(rigRow.engine_lvl || 0) * CONVOY.RIG_ENGINE_STEP_BPS),
       max: CONVOY.RIG_UPGRADE_MAX,
       nextArmorCost: Number(rigRow.armor_lvl || 0) < CONVOY.RIG_UPGRADE_MAX ? rigUpgradeCost(cfg, Number(rigRow.armor_lvl || 0)) : null,
-      nextEngineCost: Number(rigRow.engine_lvl || 0) < CONVOY.RIG_UPGRADE_MAX ? rigUpgradeCost(cfg, Number(rigRow.engine_lvl || 0)) : null };
+      nextEngineCost: Number(rigRow.engine_lvl || 0) < CONVOY.RIG_UPGRADE_MAX ? rigUpgradeCost(cfg, Number(rigRow.engine_lvl || 0)) : null,
+      sellValue: Math.floor((cfg.cost || 0) * 0.5) };
   }
   const roadBoss = await topWeek(pool, 'hijack');
   const teamsterOfWeek = await topWeek(pool, 'deliver');

@@ -121,6 +121,7 @@ while (cash < 1_600_000 && guard++ < 600) {
 }
 cash = (await meOf(g.token)).cash;
 note('passive', 'grinder bankroll', `$${fmt(cash)}`, `${guard} extra crimes to fund the buys`);
+await warp(g.id, 'jail_until=NULL, hosp_until=NULL');
 
 // racket: laundro ($12.5k, $30/hr, D2b 12h/day bucket)
 let r = await call('POST', '/v1/rackets/laundro/buy', { token: g.token });

@@ -13,6 +13,7 @@ import { DISTRICTS, TERRITORY_RACKETS, TERRITORY_TYPES, territoryTierOf, territo
 import { assertNoPendingTruceOffer, canFieldCommand, recordInfrastructureWarPoints } from './social/shared.ts';
 import { claimMatchingSabotage } from './social/contracts.ts';
 import { serviceGangWarBonds, recordTurfMomentum } from './social/gangs.ts';
+import { pactActive } from './diplomacy.ts';
 
 const canCommand = (h: ActionContext) => canFieldCommand(h);
 
@@ -416,6 +417,10 @@ export async function raidRivalRacket(ch: CharacterRecord, districtId: DomainVal
   const r = (await client.query('SELECT * FROM territory_rackets WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!r) throw new GameError('no_racket', 'No operation runs there.');
   if (r.owner_gang === h.owned.gangId) throw new GameError('own', "That's your own family's operation.");
+  if (r.owner_gang && h.owned.gangId && r.owner_gang !== h.owned.gangId
+    && await pactActive(client, h.owned.gangId, r.owner_gang)) {
+    throw new GameError('pact', 'A sworn family treaty bars muscling in on their rackets — break the pact first.');
+  }
   const now = Date.now();
   if (isCold(r, now)) throw new GameError('cold', 'That operation is dark — nothing running to muscle in on.');
   const alertCool = coolLeft(r.raid_cd_until, now);

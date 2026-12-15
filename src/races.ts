@@ -277,7 +277,7 @@ export async function raceChallenge(ch: CharacterRecord, opponent: DomainValue, 
   await h.track(client, ch.account_id, 'race', { mode: 'pvp', amt, win });
   return { ok: true, game: 'street', win, wager: amt, rake, net: win ? amt - rake : -amt,
     cooldownSeconds: Math.ceil(raceCdMs() / 1000),
-    you: { car: winCar === my ? my.model_id : my.model_id, score: mine }, them: { score: theirs } };
+    you: { car: my.model_id, score: mine }, them: { car: their.model_id, score: theirs }, winnerCar: winCar.model_id };
 }
 
 export async function pinkSlipRace(ch: CharacterRecord, opponent: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {

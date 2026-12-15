@@ -6,6 +6,7 @@ import { spendOmr } from '../vanity.ts';
 import { fire, jump } from './combat.ts';
 import { canCommand, gangsAtWar, isBleedingOut, isWanted, now, rookieShielded, takeHouse, uid } from './shared.ts';
 import { ensureWeeklyBulletinSnapshot } from '../bulletin.ts';
+import { pactActive } from '../diplomacy.ts';
 
 // ═══════════════════ BOUNTIES / THE CONTRACT BOARD (§5.2, M7 Phase 1) ═══════════════════
 const BKINDS = new Set(['hospitalize', 'kill']);
@@ -47,6 +48,10 @@ export async function postBounty(ch: CharacterRecord, targetCharacterId: DomainV
   const targetRat = !!targetAcct?.rat;
   const tg = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [targetCharacterId])).rows[0];
   if (tg?.gang_id && tg.gang_id === h.owned.gangId && !targetRat && !isWanted(t)) throw new GameError('family', "They're family. Omertà.");
+  if (h.owned.gangId && tg?.gang_id && tg.gang_id !== h.owned.gangId && !targetRat && !isWanted(t)
+    && await pactActive(client, h.owned.gangId, tg.gang_id)) {
+    throw new GameError('pact', 'A sworn family treaty bars putting paper on their people — break the pact first.');
+  }
   const atWar = Boolean(h.owned.gangId && tg?.gang_id && await gangsAtWar(client, h.owned.gangId, tg.gang_id));
   if (!atWar && rookieShielded(t, targetAcct)) {
     throw new GameError('rookie_shield', `Rookies under level ${M3.ROOKIE_SHIELD_LVL} are off-limits unless wanted or flagged as a rat.`);
@@ -232,6 +237,10 @@ export async function postFamilyContract(ch: CharacterRecord, targetCharacterId:
   }
   const tg = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [targetCharacterId])).rows[0];
   if (tg?.gang_id && tg.gang_id === gangId) throw new GameError('family', "They're family. Omertà.");
+  if (gangId && tg?.gang_id && tg.gang_id !== gangId && !t.rat && !isWanted(t)
+    && await pactActive(client, gangId, tg.gang_id)) {
+    throw new GameError('pact', 'A sworn family treaty bars putting family paper on their people — break the pact first.');
+  }
   const atWar = Boolean(gangId && tg?.gang_id && await gangsAtWar(client, gangId, tg.gang_id));
   if (!atWar && rookieShielded(t, t)) {
     throw new GameError('rookie_shield', `Rookies under level ${M3.ROOKIE_SHIELD_LVL} are off-limits unless wanted or flagged as a rat.`);
@@ -739,6 +748,10 @@ export async function postSabotageContract(ch: CharacterRecord, body: DomainValu
     if (!biz) throw new GameError('no_target', 'No such active front.');
     if (biz.character_id === ch.id) throw new GameError('self', 'Cannot post sabotage against your own front.');
     if (h.owned.gangId && biz.gang_id === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
+    if (h.owned.gangId && biz.gang_id && biz.gang_id !== h.owned.gangId
+      && await pactActive(client, h.owned.gangId, biz.gang_id)) {
+      throw new GameError('pact', 'A sworn family treaty bars posting sabotage against their fronts — break the pact first.');
+    }
     district = biz.district || 'docks';
   } else {
     if (!DISTRICTS.find((d: DomainValue) => d.id === targetId)) {
@@ -750,6 +763,10 @@ export async function postSabotageContract(ch: CharacterRecord, body: DomainValu
     )).rows[0];
     if (!rk) throw new GameError('no_target', 'No territory racket operates in that district.');
     if (h.owned.gangId && rk.owner_gang === h.owned.gangId) throw new GameError('family', "That's your own family's racket.");
+    if (h.owned.gangId && rk.owner_gang && rk.owner_gang !== h.owned.gangId
+      && await pactActive(client, h.owned.gangId, rk.owner_gang)) {
+      throw new GameError('pact', 'A sworn family treaty bars posting sabotage against their rackets — break the pact first.');
+    }
     district = rk.district_id;
   }
 

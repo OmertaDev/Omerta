@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { buildServer } from './server-fixture.js';
 import { runLedgerInvariants } from '../src/invariants.ts';
+import { districtFavorsOf, hasDistrictInnerCircle } from '../src/worldgraph.ts';
+import { innerCircleDistrictsOf } from '../src/syndicate.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -353,6 +355,34 @@ try {
     assert.ok(matchesMounted(p), `Frontend API path must be mounted on server: ${p}`);
   }
   assert.ok(fs.existsSync('public/city-adventure-ui.js') && fs.existsSync('public/city-home-ui.js'));
+
+  // Durable district contact favor persists without living procedural NPCs
+  const distLoc = alice.ch.loc;
+  await pool.query('UPDATE characters SET alive=false WHERE is_npc AND loc=$1', [distLoc]);
+  const startWinEnc = await req('POST', '/v1/city/encounters/start', alice.token, { drillId: `${distLoc}-patrol` });
+  assert.equal(startWinEnc.status, 200, JSON.stringify(startWinEnc.json));
+  const winEncId = startWinEnc.json.encounter.id;
+  const encModel = JSON.parse((await pool.query('SELECT model_json FROM city_encounters WHERE id=$1', [winEncId])).rows[0].model_json);
+  encModel.enemyHp = 1;
+  encModel.enemyIntent = 'feint_jab';
+  await pool.query('UPDATE city_encounters SET model_json=$2 WHERE id=$1', [winEncId, JSON.stringify(encModel)]);
+  const winTurn = await req('POST', `/v1/city/encounters/${winEncId}/act`, alice.token, { move: 'strike' });
+  assert.equal(winTurn.status, 200, JSON.stringify(winTurn.json));
+  assert.equal(winTurn.json.encounter.status, 'won');
+  assert.equal(winTurn.json.rewards?.residentFavor, 1, 'drill win grants durable district favor even with no procedural NPC');
+  const oppAfterWin = await req('GET', '/v1/city/opportunities', alice.token);
+  const distContact = oppAfterWin.json.npcs.find((n) => n.district === distLoc);
+  assert.equal(distContact?.favor, 1, 'district contact surfaces durable favor from city_district_favors');
+  assert.equal(await hasDistrictInnerCircle(pool, alice.ch.id, alice.ch.generation, distLoc), false, 'favor 1 is not yet inner circle');
+  await pool.query(
+    'UPDATE city_district_favors SET favor=3 WHERE owner_character_id=$1 AND owner_generation=$2 AND district=$3',
+    [alice.ch.id, alice.ch.generation, distLoc],
+  );
+  assert.equal(await hasDistrictInnerCircle(pool, alice.ch.id, alice.ch.generation, distLoc), true, 'favor 3 satisfies hasDistrictInnerCircle without any living NPC');
+  const favMap = await districtFavorsOf(pool, alice.ch.id, alice.ch.generation);
+  assert.equal(favMap[distLoc], 3, 'districtFavorsOf reads durable district favor');
+  const innerDists = await innerCircleDistrictsOf(pool, alice.ch);
+  assert.ok(innerDists.includes(distLoc), 'innerCircleDistrictsOf includes durable district favor >= 3');
 
   // ── 5. §10.4 Drift-0 Invariants ───────────────────────────────────────────────────────────────
   const inv = await runLedgerInvariants(pool, { alert: false });
