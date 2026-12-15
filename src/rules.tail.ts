@@ -3061,7 +3061,7 @@ export const CAREER = {
       { id: 'ca_strap',   name: 'Get strapped',             cash: 1000, how: 'Buy any gun at the Garage armory.', tab: 'garage' },
       { id: 'ca_wheels',  name: 'Get wheels',               cash: 1000, how: 'Boost a car — The Garage.', tab: 'garage' },
       { id: 'ca_bank',    name: 'Bank $25,000',             cash: 1000, how: 'The Bank on the Streets — pocket cash is lootable, banked clears in 2h.', tab: 'streets' },
-      { id: 'ca_regimen', name: 'Train a discipline',       cash: 1000, how: 'The Gym & The Regimen drawer on the Streets — any of the five.', tab: 'streets' },
+      { id: 'ca_regimen', name: 'Train a discipline',       cash: 1000, how: 'The Gym & The Regimen drawer on the Streets — any of the eight.', tab: 'streets' },
       { id: 'ca_hustle',  name: 'Complete a daily hustle',  cash: 1000, how: "TONIGHT'S HUSTLE card on the Streets — three stops across town.", tab: 'streets' },
     ] },
     { id: 'soldier', name: 'Soldier', capstone: 7500, tasks: [

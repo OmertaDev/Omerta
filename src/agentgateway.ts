@@ -722,10 +722,6 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/business/collect': { operationId: 'collectPersonalBusinesses', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/business/upkeep': { operationId: 'payPersonalBusinessUpkeep', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/business/:id/upgrade': { operationId: 'upgradePersonalBusiness', requestSchema: WORLDGRAPH_EMPTY_BODY },
-  'POST /v1/business/:id/launder': {
-    operationId: 'launderAtBusiness',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['amount'], properties: { amount: { type: 'integer', minimum: 1 } } },
-  },
   'POST /v1/business/:id/shakedown': { operationId: 'shakedownRivalBusiness', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/business/:id/rob': { operationId: 'robRivalBusiness', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/business/:id/specialize': {
@@ -799,6 +795,7 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/convoy/:id/ambush': { operationId: 'ambushRivalConvoy', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/convoy/:id/collect': { operationId: 'collectArrivedConvoy', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/convoy/rig/:kind': { operationId: 'buyConvoyRig', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/convoy/rig/sell': { operationId: 'sellConvoyRig', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/convoy/rig/upgrade': {
     operationId: 'upgradeConvoyRig',
     requestSchema: { type: 'object', additionalProperties: false, required: ['track'], properties: { track: { type: 'string', enum: ['engine', 'armor'] } } },
@@ -1174,7 +1171,7 @@ export function buildOpenApi(routes: DomainValue, { baseUrl = 'https://www.omert
     const { method, url } = r;
     if (DOC_PATHS.has(url)) continue;
     if (!url.startsWith('/v1/') && url !== '/mcp' && !url.startsWith('/integrations/muse')) continue;
-    if (url.startsWith('/v1/ws') || url === '/v1/csp-report') continue;
+    if (url.startsWith('/v1/ws') || url === '/v1/csp-report' || url === '/v1/business/:id/launder') continue;
     const isMod = (r.isMod !== undefined) ? r.isMod : url.startsWith('/v1/mod/');
     if (isMod) continue;
     const p = oapiPath(url);

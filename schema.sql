@@ -4831,6 +4831,15 @@ CREATE TABLE IF NOT EXISTS city_npc_favors (
   CHECK (owner_character_id<>npc_character_id)
 );
 
+CREATE TABLE IF NOT EXISTS city_district_favors (
+  owner_character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  owner_generation INT NOT NULL CHECK (owner_generation>=1),
+  district TEXT NOT NULL,
+  favor INT NOT NULL DEFAULT 0 CHECK (favor BETWEEN 0 AND 3),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY(owner_character_id, owner_generation, district)
+);
+
 ALTER TABLE city_home_rooms ADD COLUMN IF NOT EXISTS layout_revision INT NOT NULL DEFAULT 1;
 
 CREATE TABLE IF NOT EXISTS city_home_activities (

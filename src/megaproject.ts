@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import { GameError, bus, notify } from './game.ts';
 import { recordEventResult } from './events.ts';
 import { spendOmr } from './vanity.ts';
-import { MEGAPROJECT, megaMonumentAt, megaTierOf, builderRankOf, GOODS , jailed, usd } from './rules.ts';
+import { MEGAPROJECT, megaMonumentAt, megaTierOf, builderRankOf, GOODS, jailed, hospitalized, witproActive, usd } from './rules.ts';
 
 const round6 = (x: DomainValue) => Math.round(Number(x) * 1e6) / 1e6;
 
@@ -88,6 +88,8 @@ async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValu
 // ── the three contribution rails ──
 export async function giveCash(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No writing checks from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No writing checks from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No contributing to monuments under witness protection.');
   const amt = Math.floor(Number(amount));
   if (!Number.isFinite(amt) || amt < MEGAPROJECT.MIN_CASH)
     throw new GameError('amount', `The smallest brick is ${usd(MEGAPROJECT.MIN_CASH)}.`);
@@ -107,6 +109,8 @@ export async function giveCash(ch: CharacterRecord, amount: DomainValue, client:
 
 export async function giveTreasury(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No writing checks from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No committing the family treasury from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No committing the family treasury under witness protection.');
   const gangId = h.owned.gangId || h.owned.gang?.id || null;
   if (!gangId) throw new GameError('no_gang', 'Join or found a family first.');
   if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')
@@ -140,6 +144,8 @@ export async function giveTreasury(ch: CharacterRecord, amount: DomainValue, cli
 
 export async function giveGoods(ch: CharacterRecord, goodId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No hauling freight from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No hauling freight from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No hauling freight under witness protection.');
   const g = GOODS.find((x: DomainValue) => x.id === goodId);
   if (!g) throw new GameError('bad_good', 'No such good.');
   const n0 = Math.floor(Number(qty));
@@ -167,6 +173,8 @@ export async function giveGoods(ch: CharacterRecord, goodId: DomainValue, qty: D
 
 export async function giveOmr(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No moving tokens from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No moving tokens from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No contributing to monuments under witness protection.');
   const amt = round6(Number(amount));
   if (!Number.isFinite(amt) || amt < MEGAPROJECT.MIN_OMR)
     throw new GameError('amount', `The smallest $OMR brick is ${MEGAPROJECT.MIN_OMR}.`);

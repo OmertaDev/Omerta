@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { GameError, assertStreetActor, cleanText, notify, notifyOnce, bus, gainRespect } from './game.ts';
 import { CREW, DISTRICTS, M3, levelOf, weekOf, crewObjectiveOf, crewRankOf, districtName, jailed, hospitalized, safeHoused, witproActive, coolLeft, coolWait } from './rules.ts';
 import { playerIntelMap } from './playerintel.ts';
+import { pactActive } from './diplomacy.ts';
 
 const uid = () => crypto.randomUUID();
 const inviteCutoff = () => new Date(Date.now() - CREW.INVITE_TTL_MS);
@@ -572,6 +573,10 @@ export async function sapHegemonTurf(ch: CharacterRecord, districtId: DomainValu
   const d = (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [distId])).rows[0];
   if (!d || !d.holder_gang) throw new GameError('unheld', 'No family holds that district.');
   if (h.owned?.gangId && d.holder_gang === h.owned.gangId) throw new GameError('own_family', "You don't sap your own family's garrison.");
+  if (h.owned?.gangId && d.holder_gang && d.holder_gang !== h.owned.gangId
+    && await pactActive(client, h.owned.gangId, d.holder_gang)) {
+    throw new GameError('pact', 'A sworn family treaty bars sapping their garrison — break the pact first.');
+  }
   if (d.contest_until && new Date(d.contest_until) > new Date()) {
     throw new GameError('contested', 'A turf contest is already live in that district — let the war settle it.');
   }

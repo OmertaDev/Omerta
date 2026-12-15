@@ -19,6 +19,8 @@ import { claimMatchingSabotage } from './social/contracts.ts';
 import { serviceGangWarBonds } from './social/gangs.ts';
 import { garnishWelsherDebt } from './loans.ts';
 import { grantMaterial, mintItem } from './items.ts';
+import { pactActive } from './diplomacy.ts';
+import { hasDistrictInnerCircle } from './worldgraph.ts';
 
 const uid = () => crypto.randomUUID();
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
@@ -200,12 +202,8 @@ async function addIncomeScrutiny(row: DomainValue, banked: DomainValue, client: 
   const frontDist = row?.district || ch?.loc || 'docks';
   let favorMult = 1;
   if (ch?.id && frontDist) {
-    const inner = (await client.query(
-      `SELECT 1 FROM city_npc_favors f
-         JOIN characters c ON c.id = f.npc_character_id AND c.alive AND c.is_npc AND c.generation = f.npc_generation
-        WHERE f.owner_character_id=$1 AND f.owner_generation=$2 AND f.favor >= 3 AND c.loc=$3 LIMIT 1`,
-      [ch.id, Math.max(1, Number(ch.generation || 1)), frontDist],
-    )).rows[0];
+    const gen = Math.max(1, Number(ch.generation || 1));
+    const inner = await hasDistrictInnerCircle(client, String(ch.id), gen, String(frontDist));
     if (inner) favorMult = 0.85;
     const arcDone = (await client.query(
       `SELECT 1 FROM mystery_instances
@@ -302,6 +300,7 @@ async function holderEnforcementActive(client: Queryable, biz: DomainValue, acto
 }
 
 export async function buyBusiness(ch: CharacterRecord, kind: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', "You can't open a front from lockup.");
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', "Can't open a front while you're to ground — surface first.");
   if (witproActive(ch)) throw new GameError('witpro', "Can't open a front under witness protection.");
@@ -693,6 +692,10 @@ async function extortFront(ch: CharacterRecord, victim: CharacterRecord, busines
   if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct?.rat) throw new GameError('crew', "They're in your crew.");
+  if (h.owned.gangId && h.victimOwned.gangId && h.owned.gangId !== h.victimOwned.gangId
+    && await pactActive(client, h.owned.gangId, h.victimOwned.gangId)) {
+    throw new GameError('pact', 'A sworn family treaty bars leaning on their fronts — break the pact first.');
+  }
   if (rob && levelOf(Number(victim.respect)) < RIVALS.VICTIM_MIN_LVL)
     throw new GameError('rookie', 'Nothing worth taking off a corner kid — pick a made mark.');
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 FOR UPDATE', [businessId])).rows[0];
@@ -790,6 +793,10 @@ export async function torchBusiness(ch: CharacterRecord, victim: CharacterRecord
   if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct?.rat) throw new GameError('crew', "They're in your crew.");
+  if (h.owned.gangId && h.victimOwned.gangId && h.owned.gangId !== h.victimOwned.gangId
+    && await pactActive(client, h.owned.gangId, h.victimOwned.gangId)) {
+    throw new GameError('pact', 'A sworn family treaty bars torching their fronts — break the pact first.');
+  }
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 FOR UPDATE', [businessId])).rows[0];
   if (!r || r.character_id !== victim.id) throw new GameError('bad_business', 'No such front on them.');
   const frontDist = r.district || victim.loc;
@@ -1056,6 +1063,10 @@ export async function takeoverBusiness(ch: CharacterRecord, owner: DomainValue, 
   if (witproActive(owner)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct?.rat) throw new GameError('crew', "They're in your crew.");
+  if (h.owned.gangId && h.victimOwned.gangId && h.owned.gangId !== h.victimOwned.gangId
+    && await pactActive(client, h.owned.gangId, h.victimOwned.gangId)) {
+    throw new GameError('pact', 'A sworn family treaty bars running takeovers on their fronts — break the pact first.');
+  }
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 FOR UPDATE', [businessId])).rows[0];
   if (!r || r.character_id !== owner.id) throw new GameError('bad_business', 'No such front on them.');
   const cat = businessOf(r.kind);
@@ -1220,8 +1231,6 @@ export async function businessesOf(pool: DomainValue, characterId: DomainValue) 
     const stockedMult = isStocked(r) ? STOCK_INCOME_MULT : 1;
     const pending = accrued(r, ownerLvl);
     const owedNow = upkeepOwed(r, rowPadCount(r, rows), Date.now(), ownerLvl, frontMult);
-    const refill = (Date.now() - new Date(r.launder_at).getTime()) / (24 * 3600 * 1000) * (tier?.launderCapDay || 0);
-    const usedToday = Math.max(0, Number(r.launder_used) - Math.max(0, refill));
     return {
       id: r.id, kind: r.kind, name: cat?.name || r.kind, tier: Number(r.tier),
       district: r.district || 'docks',
@@ -1234,7 +1243,7 @@ export async function businessesOf(pool: DomainValue, characterId: DomainValue) 
       cold: isCold(r), coldSeconds: coldSeconds(r),
       padOutran: owedNow > pending,
       shutterValue: Math.floor(businessAssessedValue(r.kind, r.tier) * (CONSTANTS.BUSINESS_SHUTTER_BPS / 10000)),
-      launderCapDay: tier?.launderCapDay || 0, launderHeadroom: Math.max(0, (tier?.launderCapDay || 0) - usedToday),
+      launderCapDay: tier?.launderCapDay || 0, launderHeadroom: 0,
       scrutiny: Math.round(decayedScrutiny(r)), raidRisk: Number(r.scrutiny) >= CONSTANTS.BUSINESS_RAID_THRESHOLD || decayedScrutiny(r) >= CONSTANTS.BUSINESS_RAID_THRESHOLD,
       raidThreshold: CONSTANTS.BUSINESS_RAID_THRESHOLD, // the territoryOf precedent — the client renders heat against the real line, never a hardcoded 60
       shakedownCdSeconds: r.shakedown_at ? Math.max(0, Math.ceil((new Date(r.shakedown_at).getTime() + CONSTANTS.SHAKEDOWN_CD_MS - Date.now()) / 1000)) : 0,

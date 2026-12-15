@@ -1936,11 +1936,19 @@ export async function serviceGangWarBonds(
     }
     const holderMember = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [holderId])).rows[0];
     if (holderMember?.gang_id === gangId) continue;
+    const vig = Math.ceil(coupon * 0.05);
+    const net = coupon - vig;
     if (inMemoryActor && holderId === String(inMemoryActor.id)) {
-      inMemoryActor.cash = Number(inMemoryActor.cash) + coupon;
-    } else {
-      const paid = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [holderId, coupon]);
+      if (net > 0) inMemoryActor.cash = Number(inMemoryActor.cash) + net;
+    } else if (net > 0) {
+      const paid = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [holderId, net]);
       if (!paid.rowCount) {
+        await client.query("UPDATE gang_war_bonds SET status='voided' WHERE id=$1", [b.id]);
+        continue;
+      }
+    } else {
+      const aliveHolder = (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [holderId])).rows[0];
+      if (!aliveHolder) {
         await client.query("UPDATE gang_war_bonds SET status='voided' WHERE id=$1", [b.id]);
         continue;
       }
@@ -1953,7 +1961,12 @@ export async function serviceGangWarBonds(
       "UPDATE gang_war_bonds SET repaid=$2, status=$3, holder_character=$4, settled_at=CASE WHEN $3='repaid' THEN now() ELSE settled_at END WHERE id=$1",
       [b.id, nextRepaid, nextStatus, holderId],
     );
-    await ledgerFn(client, { characterId: holderId, currency: 'cash', amount: coupon, reason: 'bond:redeem', counterparty: gangId });
+    if (net > 0) {
+      await ledgerFn(client, { characterId: holderId, currency: 'cash', amount: net, reason: 'bond:redeem', counterparty: gangId });
+    }
+    if (vig > 0) {
+      await ledgerFn(client, { characterId: null, currency: 'cash', amount: vig, reason: 'bond:redeem', counterparty: gangId });
+    }
   }
   if (totalDiverted > 0) {
     await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [gangId, totalDiverted]);

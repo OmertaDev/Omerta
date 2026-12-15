@@ -24,12 +24,15 @@ import {
   hotLootSlotsOf,
   hotLootTierOf,
   hotLootUpgradeCostOf,
+  hospitalized,
+  jailed,
   ladderFx,
   levelOf,
   nerveCapOf,
   pickHotLootItem,
   rollHotLootTier,
   scaleHotLootFx,
+  witproActive,
 } from './rules.ts';
 
 function parseFx(raw: DomainValue): Record<string, number> {
@@ -844,6 +847,9 @@ export async function activateHotBurner(ch: CharacterRecord, lootId: DomainValue
 }
 
 export async function salvageHotLoot(ch: CharacterRecord, lootId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No salvaging Hot Loot from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No salvaging Hot Loot from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No salvaging Hot Loot under witness protection.');
   const row = (await client.query(
     `SELECT * FROM character_hot_loot
       WHERE id=$1 AND character_id=$2 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
@@ -992,6 +998,9 @@ export async function giftHotLoot(
   client: PoolClientLike,
   h: ActionContext,
 ) {
+  if (jailed(ch)) throw new GameError('jailed', 'No passing Hot Loot from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No passing Hot Loot from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No passing Hot Loot under witness protection.');
   const targetId = String(targetCharacterId || '').trim();
   if (!targetId || targetId === String(ch.id)) {
     throw new GameError('bad_target', 'Choose a living family or crew member to pass this piece to.');
@@ -1087,6 +1096,9 @@ export async function upgradeHotLoot(
   client: PoolClientLike,
   h: ActionContext,
 ) {
+  if (jailed(ch)) throw new GameError('jailed', 'No forging Hot Gear from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No forging Hot Gear from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No forging Hot Gear under witness protection.');
   const nowMs = Date.now();
   const row = (await client.query(
     `SELECT * FROM character_hot_loot
@@ -1271,6 +1283,9 @@ export async function listHotLootOnMarket(
   client: PoolClientLike,
   h: ActionContext,
 ) {
+  if (jailed(ch)) throw new GameError('jailed', 'No listing Hot Loot from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No listing Hot Loot from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No listing Hot Loot under witness protection.');
   const priceCash = Math.floor(Number(priceCashRaw));
   if (!Number.isFinite(priceCash) || priceCash < HOT_LOOT_MARKET.MIN_PRICE || priceCash > HOT_LOOT_MARKET.MAX_PRICE) {
     throw new GameError(
@@ -1349,6 +1364,9 @@ export async function buyHotLootListing(
   client: PoolClientLike,
   h: ActionContext,
 ) {
+  if (jailed(ch)) throw new GameError('jailed', 'No buying Hot Loot from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No buying Hot Loot from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No buying Hot Loot under witness protection.');
   const listing = (await client.query(
     `SELECT * FROM hot_loot_listings WHERE id=$1 AND status='open' FOR UPDATE`,
     [String(listingId || '')],
@@ -1488,6 +1506,9 @@ export async function cancelHotLootListing(
   client: PoolClientLike,
   h: ActionContext,
 ) {
+  if (jailed(ch)) throw new GameError('jailed', 'No cancelling Hot Loot listings from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No cancelling Hot Loot listings from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No cancelling Hot Loot listings under witness protection.');
   const listing = (await client.query(
     `SELECT * FROM hot_loot_listings
       WHERE id=$1 AND seller_character_id=$2 AND status='open'

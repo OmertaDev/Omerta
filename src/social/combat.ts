@@ -818,6 +818,11 @@ export async function npcHit(ch: CharacterRecord, victim: CharacterRecord, clien
     hosp: "You're laid up under the Doc's care — no arranging wet work from a hospital bed. (R40: the offense action-lock, symmetric with the victim gate.)" } });
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('family', "They're family. Omertà."); // a rat OR a WANTED welsher forfeits family protection
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('crew', "They run with your crew — call it off.");
+  if (h.owned.gangId && h.victimOwned.gangId && h.owned.gangId !== h.victimOwned.gangId
+    && !h.victimAcct.rat && !isWanted(victim)
+    && await pactActive(client, h.owned.gangId, h.victimOwned.gangId)) {
+    throw new GameError('pact', 'A sworn family treaty bars hiring contractors on their people — break the pact first.');
+  }
   const vicLvl = levelOf(Number(victim.respect));
   if (vicLvl < M3.NPC_MIN_TARGET_LVL) throw new GameError('newbie', "The Commission doesn't sanction hits on nobodies.");
   if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
@@ -827,6 +832,9 @@ export async function npcHit(ch: CharacterRecord, victim: CharacterRecord, clien
   if (inHole(victim)) throw new GameError('segregated', "They're in the hole — nobody reaches them there.");
   if (witproActive(victim)) throw new GameError('witpro', "The marshals have them locked away — no contractor gets near.");
   if (jailed(victim)) throw new GameError('jailed', "They're in lockup — no contractor reaches them on the street.");
+  if (await isBleedingOut(client, victim.id)) {
+    throw new GameError('bleeding', "They're already bleeding out in the street.");
+  }
   const contactCool = coolLeft(ch.npchit_at);
   if (contactCool) throw new GameError('cooldown', `Your contact needs ${coolWait(contactCool)} between jobs.`, { cooldownSeconds: contactCool });
   const pair = (await client.query('SELECT last_at FROM npc_hits WHERE payer=$1 AND target=$2', [ch.id, victim.id])).rows[0];
@@ -1071,6 +1079,11 @@ export async function stealCar(ch: CharacterRecord, victim: CharacterRecord, cli
   if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection — the marshals took the cars too.');
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('crew', "They run with your crew. Omertà.");
+  if (h.owned.gangId && h.victimOwned.gangId && h.owned.gangId !== h.victimOwned.gangId
+    && !h.victimAcct?.rat && !isWanted(victim)
+    && await pactActive(client, h.owned.gangId, h.victimOwned.gangId)) {
+    throw new GameError('pact', 'A sworn family treaty bars boosting their cars — break the pact first.');
+  }
   if (levelOf(Number(victim.respect)) < RIVALS.VICTIM_MIN_LVL)
     throw new GameError('rookie', "A corner kid's beater isn't worth the heat — pick a made mark.");
   if (victim.car_stolen_at && Date.now() - new Date(victim.car_stolen_at).getTime() < T.VICTIM_SHIELD_MS)
@@ -1122,13 +1135,18 @@ export async function stealCar(ch: CharacterRecord, victim: CharacterRecord, cli
 
 // ══════════ THE STREET WAR step two (omerta-street-rivals-design.md §4) ══════════
 
-function assertStreetCrime(ch: CharacterRecord, victim: CharacterRecord, h: ActionContext, energy: DomainValue) {
+async function assertStreetCrime(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext, energy: DomainValue) {
   assertStreetActor(ch, { energy });
   if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
   if (safeHoused(victim)) throw new GameError('safe', "They've gone to ground — nothing of theirs is out in the open.");
   if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('crew', "They run with your crew. Omertà.");
+  if (h.owned.gangId && h.victimOwned.gangId && h.owned.gangId !== h.victimOwned.gangId
+    && !h.victimAcct?.rat && !isWanted(victim)
+    && await pactActive(client, h.owned.gangId, h.victimOwned.gangId)) {
+    throw new GameError('pact', 'A sworn family treaty bars moving against their people — break the pact first.');
+  }
   if (levelOf(Number(victim.respect)) < RIVALS.VICTIM_MIN_LVL)
     throw new GameError('rookie', "Nothing worth taking off a corner kid — pick a made mark.");
 }
@@ -1144,7 +1162,7 @@ function stealthContest(ch: CharacterRecord, victim: CharacterRecord, h: ActionC
 
 export async function robTrunk(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   const TR = RIVALS.TRUNK;
-  assertStreetCrime(ch, victim, h, TR.ENERGY);
+  await assertStreetCrime(ch, victim, client, h, TR.ENERGY);
   if (victim.loc !== ch.loc) throw new GameError('district', "They're not in this district — track down their freight first.");
   if (jailed(victim)) throw new GameError('jailed', "They're in lockup — the freight went in with them.");
   if (penSafe(victim) || inHole(victim)) throw new GameError('protected', "They're locked down where you can't reach.");
@@ -1186,7 +1204,7 @@ export async function robTrunk(ch: CharacterRecord, victim: CharacterRecord, cli
 
 export async function stealBoat(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   const BT = RIVALS.BOAT_THEFT, C = RIVALS.CAR_THEFT;
-  assertStreetCrime(ch, victim, h, BT.ENERGY);
+  await assertStreetCrime(ch, victim, client, h, BT.ENERGY);
   if (ch.loc !== PORT.DISTRICT) throw new GameError('district', `Boats are stolen where they float — ${districtName(PORT.DISTRICT)}.`, { district: PORT.DISTRICT });
   const boatCool = coolLeft(new Date(ch.gta_at).getTime() + CONSTANTS.GTA_CD_MS);
   if (boatCool)
@@ -1241,7 +1259,7 @@ export async function stealBoat(ch: CharacterRecord, victim: CharacterRecord, cl
 
 export async function sabotage(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   const SB = RIVALS.SABOTAGE;
-  assertStreetCrime(ch, victim, h, SB.ENERGY);
+  await assertStreetCrime(ch, victim, client, h, SB.ENERGY);
   if (victim.loc !== ch.loc) throw new GameError('district', "They're not in this district — travel there before wrecking their stable.");
   if (victim.sabotaged_at && Date.now() - new Date(victim.sabotaged_at).getTime() < SB.SHIELD_MS)
     throw new GameError('shielded', 'Their people are on alert after the last incident.');

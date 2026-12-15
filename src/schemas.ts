@@ -114,3 +114,7 @@ export const modConfiscateBodySchema = {
     amount: {},
   },
 } as const;
+
+export const convoyRigSellBodySchema = {
+  anyOf: [{ type: 'object', additionalProperties: false, properties: {} }, { type: 'null' }],
+} as const;

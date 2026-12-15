@@ -19,6 +19,7 @@ import { collectTerritory, territoryOf, activeDistrictRacketAura } from './terri
 import { serviceGangWarBonds } from './social/gangs.ts';
 import { repayHouseLoan } from './loans.ts';
 import { marriedPartnerAccount, activeDynastyConsigliereOf } from './dynasty.ts';
+import { districtFavorsOf } from './worldgraph.ts';
 import { isValidIsoDateTime } from './gateway/security.ts';
 
 export const AGENT_POLICIES = Object.freeze([
@@ -547,15 +548,9 @@ const FIXTURE_DISTRICT_BY_NPC: Record<string, string> = {
 export async function innerCircleDistrictsOf(db: Queryable, ch: CharacterRecord) {
   if (!ch?.id) return [];
   const out = new Set<string>();
-  const rows = (await db.query(
-    `SELECT DISTINCT c.loc AS district
-       FROM city_npc_favors f
-       JOIN characters c ON c.id = f.npc_character_id AND c.alive AND c.is_npc AND c.generation = f.npc_generation
-      WHERE f.owner_character_id = $1 AND f.owner_generation = $2 AND f.favor >= 3`,
-    [ch.id, Math.max(1, Number(ch.generation || 1))],
-  )).rows;
-  for (const r of rows) {
-    if (r.district) out.add(String(r.district));
+  const favors = await districtFavorsOf(db, String(ch.id), Math.max(1, Math.floor(Number(ch.generation || 1))));
+  for (const [dist, fav] of Object.entries(favors)) {
+    if (fav >= 3) out.add(dist);
   }
   const tier3Floor = Number(UNDERWORLD.THRESHOLDS?.[2] || 90);
   const fixtures = (await db.query(

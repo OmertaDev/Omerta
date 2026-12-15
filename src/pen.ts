@@ -10,6 +10,7 @@ import { isWanted, rookieShielded } from './social/shared.ts';
 import { bumpHonor } from './honor.ts';
 import { HONOR , MAX_REVIVES_PER_SEASON, jailed, hospitalized } from './rules.ts';
 import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
+import { pactActive } from './diplomacy.ts';
 
 const uid = () => crypto.randomUUID();
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
@@ -488,6 +489,11 @@ export async function shank(ch: CharacterRecord, victim: CharacterRecord, client
     throw new GameError('family', "They're family. Even in here.");
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct.rat && !isWanted(victim))
     throw new GameError('crew', "They run with your crew. Not in here either.");
+  if (h.owned.gangId && h.victimOwned.gangId && h.owned.gangId !== h.victimOwned.gangId
+    && !h.victimAcct.rat && !isWanted(victim)
+    && await pactActive(client, h.owned.gangId, h.victimOwned.gangId)) {
+    throw new GameError('pact', 'A sworn family treaty holds even in the yard — break the pact first.');
+  }
   if (ch.pen_faction && ch.pen_faction === victim.pen_faction && !h.victimAcct.rat)
     throw new GameError('crew', "They run with your crew. You don't move on your own.");
   if (hospitalized(victim)) throw new GameError('hosp', "They're in the infirmary — out of reach.");
@@ -543,21 +549,34 @@ export async function shank(ch: CharacterRecord, victim: CharacterRecord, client
     await client.query('INSERT INTO kill_log (id, killer_account, victim_account, victim_name, rep) VALUES ($1,$2,$3,$4,0)',
       [crypto.randomUUID(), ch.account_id, victim.account_id, victim.name]);
   }
-  const estate = await runEstate(client, h, victim, ch.name, { killerCh: ch, vendetta: true });
+  const kGangId = h.owned.gangId || null;
+  const vGangId = h.victimOwned.gangId || null;
+  const estate = await runEstate(client, h, victim, ch.name, {
+    killerCh: ch,
+    vendetta: true,
+    warKillAttackerGangId: (kGangId && vGangId && kGangId !== vGangId) ? kGangId : null,
+    warKillVictimGangId: (kGangId && vGangId && kGangId !== vGangId) ? vGangId : null,
+  });
+  const warKill = Boolean(estate.warKill);
   if (!victim.is_npc) {
     await bumpMastery(client, h, ch, 'wetwork', 'shank'); // THE TRADES — a real yard kill is the lethal art
   }
   await bumpHonor(client, ch, HONOR.SHANK); // #1: a shiv in the yard is a coward's kill — the street remembers
   ch.jail_until = new Date(new Date(ch.jail_until).getTime() + PEN.KILL_ADD_S * 1000); // a body means more time
   bus.emit('streets', { type: 'shank', by: ch.name, victim: victim.name });
-  await h.track(client, ch.account_id, 'shank', { victim: victim.id, bounty });
-  return { ok: true, op: 'shank', kill: true, bounty, sentenceSeconds: jailSecondsLeft(ch), estate: { heirId: estate.heirId } };
+  await h.track(client, ch.account_id, 'shank', { victim: victim.id, bounty, warKill });
+  return { ok: true, op: 'shank', kill: true, bounty, warKill, sentenceSeconds: jailSecondsLeft(ch), estate: { heirId: estate.heirId } };
 }
 
 export async function burnerHit(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext, tierId: DomainValue) {
   insideOnly(ch);
   if (penSafe(ch)) throw new GameError('safe', "You're under the yard boss's protection — take it or hunt, not both.");
   if (jailed(victim) && activeYardEvent().shankBlock) throw new GameError('lockdown', "Lockdown — no moves on anybody inside today.");
+  if (h.owned.gangId && h.victimOwned.gangId && h.owned.gangId !== h.victimOwned.gangId
+    && !h.victimAcct?.rat && !isWanted(victim)
+    && await pactActive(client, h.owned.gangId, h.victimOwned.gangId)) {
+    throw new GameError('pact', 'A sworn family treaty bars ordering hits on their people — break the pact first.');
+  }
   const held = await contrabandOf(client, ch.id);
   if (!(held.burner > 0)) throw new GameError('no_burner', 'You need a burner phone to reach the outside.');
   const res = await npcHit(ch, victim, client, h, tierId, { fromBurner: true }); // jail gate waived for the call

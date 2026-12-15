@@ -6,6 +6,7 @@ import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 import { generateContactCalls, recordContact } from './contacts.ts';
 import { bumpHonor } from './honor.ts';
 import { grantHotLootItem } from './hotloot.ts';
+import { districtFavorsOf } from './worldgraph.ts';
 
 export const CHAPTER1_DILEMMA = Object.freeze({
   id: 'dockhand_witness',
@@ -125,17 +126,33 @@ async function findSignal(pool: DbPool, pre: DomainValue, source: string): Promi
     };
   }
   if (source === 'npc_favor') {
+    const ownerGen = Math.max(1, Math.floor(Number(pre.generation || 1)));
     const row = (await pool.query(
       `SELECT f.npc_character_id, n.id AS npc_id, n.account_id AS npc_account, n.name AS npc_name, n.loc AS npc_loc
          FROM city_npc_favors f
          INNER JOIN characters n ON n.id = f.npc_character_id AND n.alive AND n.is_npc AND n.generation = f.npc_generation
         WHERE f.owner_character_id=$1 AND f.owner_generation=$2 AND f.favor >= 1
         ORDER BY f.favor DESC LIMIT 1`,
-      [pre.id, Number(pre.generation || 1)],
+      [pre.id, ownerGen],
     )).rows[0];
     if (row) {
       return {
         npc: { id: row.npc_id, account_id: row.npc_account, name: row.npc_name, loc: row.npc_loc },
+      };
+    }
+    const distFavors = await districtFavorsOf(pool, String(pre.id), ownerGen);
+    const topDistrict = Object.entries(distFavors)
+      .filter(([, fav]) => fav >= 1)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0];
+    if (topDistrict) {
+      const localNpc = (await pool.query(
+        'SELECT id, account_id, name, loc FROM characters WHERE alive AND is_npc AND loc=$1 AND id<>$2 ORDER BY id LIMIT 1',
+        [topDistrict, pre.id],
+      )).rows[0];
+      return {
+        npc: localNpc
+          ? { id: String(localNpc.id), account_id: String(localNpc.account_id), name: String(localNpc.name), loc: String(localNpc.loc) }
+          : null,
       };
     }
     const fav = (await pool.query(

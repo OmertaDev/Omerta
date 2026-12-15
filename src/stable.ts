@@ -362,6 +362,7 @@ export async function breedWithStud(ch: CharacterRecord, sireOwner: DomainValue,
   await h.ledger(client, { characterId: sireOwner.id, currency: 'cash', amount: toSireOwner, reason: 'stable:breed', counterparty: ch.id });
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [STUD_VET_FEE + Math.floor(rake / 2)]);
   await bumpStanding(client, h, ch, 'cornerman', 2, { action: 'sign' });
+  await h.track(client, ch.account_id, 'stable_breed', { kind: dam.kind, stud: true });
   await h.notify(client, sireOwner.id, 'stable_stud', { from: ch.name, sire: sire.name, foal: n, earned: toSireOwner });
   return {
     ok: true,

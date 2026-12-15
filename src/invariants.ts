@@ -219,7 +219,6 @@ async function collectLedgerChecks(pool: DomainValue) {
   const familyTributeIn = await sum(pool, "currency='cash' AND reason='family:tribute'");
   const familyStipendOut = -(await sum(pool, "currency='cash' AND reason='family:stipend'"));
   const protectionIn = -(await sum(pool, "currency='cash' AND reason='protection:pad'"));
-  const monumentTollIn = -(await sum(pool, "currency='cash' AND reason='megaproject:patronage'"));
   const megaTreasuryOut = -(await sum(pool, "currency='cash' AND reason='megaproject:treasury'"));
   const sabotageGangOut = -(await sum(pool, "currency='cash' AND reason='sabotage:gang:post'"));
   const sabotageGangRefund = await sum(pool, "currency='cash' AND reason='sabotage:gang:refund'");
@@ -232,7 +231,7 @@ async function collectLedgerChecks(pool: DomainValue) {
   const bondOut = await sum(pool, "currency='cash' AND reason='bond:redeem'");
   push('gang treasuries', treasuries,
     tributeIn + titheIn + territoryIncome + territoryMuscleIn + tollIn + portTollIn + worldTributeIn + sovIncomeIn + familyTributeIn
-    + protectionIn + monumentTollIn + lobbyGangWin + warBookPurseIn + bondIn - bondOut
+    + protectionIn + lobbyGangWin + warBookPurseIn + bondIn - bondOut
     - warOut - seizeOut - dissolvedCash - contractOut - territoryOut - sovOut - fixOut - worldInvadeOut - worldReinforceOut - familyStipendOut
     - megaTreasuryOut - sabotageGangOut + sabotageGangRefund - lobbyGangOut + lobbyGangRefund - seasonCharterOut
     + treasuryRefunds - proposalOut + proposalRefund - claimOut + claimRefund);

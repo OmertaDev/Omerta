@@ -62,6 +62,8 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       });
     });
     // ── CONVOYS → Tier 4 ──
+    app.post('/v1/convoy/rig/sell', { preHandler: auth }, async (req: { user: { sub: string } }) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Convoy.sellRig(ch, client, h)));
     app.post('/v1/convoy/rig/:kind', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Convoy.buyRig(ch, req.params.kind, client, h)));
     app.post('/v1/convoy/rig/upgrade', { preHandler: auth }, async (req: DomainValue) => {

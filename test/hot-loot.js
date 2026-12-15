@@ -514,6 +514,23 @@ try {
     // List and cancel flow
     const list2 = await call('POST', `/v1/hot-loot/${upgId}/list`, { token: mate.token, body: { priceCash: 25000 } });
     assert.equal(list2.code, 200);
+    // Actor-status gates (jailed / hosp / witpro) across salvage, gift, upgrade, market list/buy/cancel
+    for (const [col, errCode] of [
+      ['jail_until', 'jailed'],
+      ['hosp_until', 'hosp'],
+      ['witpro_until', 'witpro'],
+    ]) {
+      await seedCh(mate.id, `${col} = now() + interval '10 minutes'`);
+      assert.equal((await call('POST', `/v1/hot-loot/${upgId}/salvage`, { token: mate.token, body: {} })).body.error, errCode, `salvage gated by ${errCode}`);
+      assert.equal((await call('POST', `/v1/hot-loot/${upgId}/gift`, { token: mate.token, body: { targetCharacterId: p.id } })).body.error, errCode, `gift gated by ${errCode}`);
+      assert.equal((await call('POST', `/v1/hot-loot/${upgId}/upgrade`, { token: mate.token, body: {} })).body.error, errCode, `upgrade gated by ${errCode}`);
+      assert.equal((await call('POST', `/v1/hot-loot/${upgId}/list`, { token: mate.token, body: { priceCash: 25000 } })).body.error, errCode, `list gated by ${errCode}`);
+      assert.equal((await call('POST', `/v1/hot-loot/market/${list2.body.listingId}/cancel`, { token: mate.token, body: {} })).body.error, errCode, `cancel gated by ${errCode}`);
+      await seedCh(mate.id, `${col} = NULL`);
+      await seedCh(p.id, `${col} = now() + interval '10 minutes'`);
+      assert.equal((await call('POST', `/v1/hot-loot/market/${list2.body.listingId}/buy`, { token: p.token, body: {} })).body.error, errCode, `buy gated by ${errCode}`);
+      await seedCh(p.id, `${col} = NULL`);
+    }
     const cancel2 = await call('POST', `/v1/hot-loot/market/${list2.body.listingId}/cancel`, { token: mate.token, body: {} });
     assert.equal(cancel2.code, 200);
     assert.equal(cancel2.body.cancelledId, list2.body.listingId);

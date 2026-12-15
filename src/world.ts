@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { GameError, bus, assignedSoldier, effectiveStat, soldierResult } from './game.ts';
 import { primeTimeActiveBuffs } from './primetime.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
+import { pactActive } from './diplomacy.ts';
 import { WORLD_NPCS, worldNpcOf, worldRankOf, WORLD, LIVING, PACING, M3, levelOf, effStat, cityHourOf, frontierTributePerHr, cartelUprisingOf, dayOf, soldierFxOf , jailed, hospitalized, safeHoused, witproActive , SHIPMENT, usd , coolLeft, coolWait } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
@@ -262,6 +263,10 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: routBonus, reason: 'world:raid', counterparty: fixture.id });
     await ensureWeeklyBulletinSnapshot(client, ch.account_id, 'cartel_damage');
     await client.query('UPDATE account_persistent SET cartel_damage = cartel_damage + $2 WHERE account_id=$1', [ch.account_id, routBonus]);
+    if (SHIPMENT.ROUT_UNITS > 0) {
+      routUnits = Math.max(1, Math.floor((SHIPMENT.ROUT_UNITS || 2) / 2));
+      ch.shipment = Number(ch.shipment || 0) + routUnits;
+    }
     newEnraged = new Date(now.getTime() + WORLD.ENRAGE_MS); // the cartel goes to high alert — harder to raid for a window
     bus.emit('streets', { type: 'world_routed', who: ch.name, npc: fixture.name });
   }
@@ -667,6 +672,10 @@ export async function invadeOutpost(ch: CharacterRecord, npcId: DomainValue, cli
   const row = (await client.query('SELECT held_by_gang, garrison FROM world_npcs WHERE npc_id=$1 FOR UPDATE', [npcId])).rows[0];
   if (!row || !row.held_by_gang) throw new GameError('unheld', `Nobody holds ${fixture.name} — rout it to take the turf.`);
   if (row.held_by_gang === h.owned.gangId) throw new GameError('held', 'Your family already holds that outpost.');
+  if (row.held_by_gang && h.owned.gangId && row.held_by_gang !== h.owned.gangId
+    && await pactActive(client, h.owned.gangId, row.held_by_gang)) {
+    throw new GameError('pact', 'A sworn family treaty bars invading their frontier outpost — break the pact first.');
+  }
   const cost = invadeCost(row.garrison, fixture.max);
   if (Number(g.treasury) < cost) throw new GameError('treasury', `Marching on ${fixture.name} takes ${usd(cost)} from the treasury.`);
   const now = new Date();
