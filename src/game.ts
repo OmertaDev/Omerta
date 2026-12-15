@@ -44,6 +44,7 @@ import { businessesOf } from './business.ts';
 import { bookProgress, isBookGated } from './book.ts';
 import { speakeasyOwnedOf } from './speakeasy.ts';
 import { fightersOf } from './boxing.ts';
+import { estateBonusesOf, type EstateBonuses } from './estate.ts';
 import { normalizeClientIp, normalizeClientIpAuthority } from './client-ip.ts';
 import { DEED_BENEFITS_MIN_LEVEL, deedBenefitEligibilityAt, recordDeedBenefitEligibility } from './deedbenefits.ts';
 import { crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.ts';
@@ -51,6 +52,36 @@ import { wearItemDurability } from './items.ts';
 import { heirloomSchoolingMult } from './mastery.ts';
 
 const uid = () => crypto.randomUUID();
+const NEUTRAL_ESTATE_BONUSES: EstateBonuses = {
+  tier: 0,
+  features: [],
+  activeStaff: [],
+  energyCapBonus: 0,
+  crimeAndTradePrestigeMult: 1,
+  kitchenAndSpeakeasyMult: 1,
+  heatDecayMult: 1,
+  scrutinyCutMult: 1,
+  racePowerMult: 1,
+  xpGainMult: 1,
+  hospRecoveryMult: 1,
+  boxingTrainMult: 1,
+  stableFormMult: 1,
+  marketPrestigeMult: 1,
+  ambushEvasionBonus: 0,
+  hotLootLuckMult: 1,
+  defenseCombatMult: 1,
+  speakeasyGuestBonus: 0,
+  galaRespectMult: 1,
+  galaBuffActive: false,
+};
+
+function estateBonusesFromOwned(owned: unknown): EstateBonuses {
+  const b = owned && typeof owned === 'object' ? (owned as { estateBonuses?: unknown }).estateBonuses : null;
+  if (b && typeof b === 'object' && typeof (b as EstateBonuses).energyCapBonus === 'number') {
+    return b as EstateBonuses;
+  }
+  return NEUTRAL_ESTATE_BONUSES;
+}
 import { startFirstBlood } from './firstblood.ts';   // THE AHA MOMENT — assign a fresh player their first rival
 import { offerStarterCrew } from './crew.ts';        // D1 — consent-preserving starter crew offers at L5
 import { maybeCallback } from './callbacks.ts';       // E1 — mid-game narrative callback referencing prior history
@@ -436,8 +467,10 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   } : null;
   const medianLvl = seasonDayOf() >= CATCHUP.MIN_SEASON_DAY ? await cityMedianLevel(client) : 1;
   const catchupMult = catchupMultOf(levelOf(Number(ch.respect || 0)), medianLvl, seasonDayOf());
+  const estateBonuses: EstateBonuses = await estateBonusesOf(client as PoolClientLike, String(ch.account_id || '')).catch(() => NEUTRAL_ESTATE_BONUSES);
   const ownedResult = {
     catchupMult,
+    estateBonuses,
     hotLootEquipped,
     hotLootUnequipped,
     hotLootFx,
@@ -613,6 +646,13 @@ export async function bumpMastery(client: PoolClientLike, h: DomainValue, ch: Ch
   if (Number(ch.generation || 1) >= 2 && ch.account_id) {
     const schoolMult = await heirloomSchoolingMult(client, ch);
     if (schoolMult > 1) xp = roundMasteryXp(xp * schoolMult);
+  }
+  const estateBonuses = estateBonusesFromOwned(h?.owned);
+  if (estateBonuses.xpGainMult > 1) {
+    xp = roundMasteryXp(xp * estateBonuses.xpGainMult);
+  }
+  if (estateBonuses.galaBuffActive && (trackId === 'larceny' || trackId === 'commerce') && estateBonuses.crimeAndTradePrestigeMult > 1) {
+    xp = roundMasteryXp(xp * estateBonuses.crimeAndTradePrestigeMult);
   }
   const cur = h?.owned?.mastery
     ? Number(h.owned.mastery[trackId] || 0)
@@ -874,6 +914,10 @@ export async function activateCharacterBoost(client: PoolClientLike, ch: Charact
 
 export function accrueInMemory(ch: DomainValue, acct: AccountPersistentRecord, owned: OwnedState, { preview = false }: DomainValue = {}) {
   const boost = activeBoostOf(owned.tactical);
+  const eb = estateBonusesFromOwned(owned);
+  const lastBeforeMs = ch.last_accrued_at ? new Date(ch.last_accrued_at).getTime() : Number.NaN;
+  const energyBefore = Number(ch.energy || 0);
+  const heatBefore = Number(ch.heat || 0);
   accrue(ch, acct, { preview, rackets: owned.rackets, assets: owned.assets, held: owned.held, stash: owned.stash,
     deedHeld: owned.deedPerk, // STREET DEEDS 2C — controlled corners count at accrual's two perk reads (cathedral nerve, neon income)
     deedActiveFrom: owned.deedActiveFrom,
@@ -882,6 +926,35 @@ export function accrueInMemory(ch: DomainValue, acct: AccountPersistentRecord, o
     curatorNerveBonus: owned?.curator100?.has?.('crimes') ? 2 : 0,
     nerveRegenMult: boost?.nerveRegenMult || 1,
     foundationTier: owned.gang?.foundation || 0 }); // THE FOUNDATION step two: the family charity speeds the exposure bleed
+  const nowAfterMs = ch.last_accrued_at ? new Date(ch.last_accrued_at).getTime() : Number.NaN;
+  const dtMs = Number.isFinite(lastBeforeMs) && Number.isFinite(nowAfterMs) ? Math.max(0, nowAfterMs - lastBeforeMs) : 0;
+  if (dtMs >= 1000) {
+    const dtMin = dtMs / 60000;
+    if (eb.energyCapBonus > 0) {
+      const lvl = levelOf(Number(ch.respect || 0));
+      const rIdx = rankIdxOf(lvl);
+      const maxE = energyCapOf(lvl, assetEnergyCap(owned.assets || []), owned.disciplines, ladderFx(acct, 'energy')) + eb.energyCapBonus;
+      const regen = (PACING.ENERGY_REGEN_PER_MIN + (rIdx >= 2 ? PACING.ENERGY_REGEN_RANK_BONUS : 0)) * dtMin;
+      ch.energy = Math.max(Number(ch.energy || 0), Math.min(maxE, energyBefore + regen));
+    }
+    if (eb.heatDecayMult > 1 && heatBefore > 0) {
+      const ev = cityEventOf(dayOf());
+      const extraHeatDecay = dtMin * (ev.heatDecay || 1) * (eb.heatDecayMult - 1);
+      if (extraHeatDecay > 0) ch.heat = Math.max(0, Number(ch.heat || 0) - extraHeatDecay);
+    }
+    if (eb.hospRecoveryMult > 1) {
+      const extraHealth = 20 * dtMin * (eb.hospRecoveryMult - 1);
+      if (extraHealth > 0) ch.health = Math.min(100, Number(ch.health || 0) + extraHealth);
+      if (!preview && ch.hosp_until) {
+        const hospMs = new Date(ch.hosp_until).getTime();
+        if (Number.isFinite(hospMs) && hospMs > nowAfterMs) {
+          const trimMs = Math.floor(dtMs * (eb.hospRecoveryMult - 1));
+          const nextHospMs = hospMs - trimMs;
+          ch.hosp_until = nextHospMs <= nowAfterMs ? null : new Date(nextHospMs);
+        }
+      }
+    }
+  }
 }
 
 export async function accrueAndLedger(client: PoolClientLike, ch: DomainValue, acct: AccountPersistentRecord, owned: OwnedState) {
@@ -1059,7 +1132,9 @@ export function effectiveStat(
 export function gainRespect(h: ActionContext, ch: CharacterRecord, rep: DomainValue) {
   const bonus = Number(h?.owned?.refBonus) || 0;
   const catchup = !h?.acct?.agent_flag ? Math.max(1, Number(h?.owned?.catchupMult || 1)) : 1;
-  const gained = Math.round(Number(rep) * (1 + bonus) * catchup);
+  const estateBonuses = estateBonusesFromOwned(h?.owned);
+  const estateXpMult = Math.max(1, Number(estateBonuses.xpGainMult || 1));
+  const gained = Math.round(Number(rep) * (1 + bonus) * catchup * estateXpMult);
   const before = levelOf(Number(ch.respect));
   ch.respect = Number(ch.respect) + gained;
   const after = levelOf(Number(ch.respect));
@@ -1076,7 +1151,7 @@ export function gainRespect(h: ActionContext, ch: CharacterRecord, rep: DomainVa
     if (allow) {
       const curE = Number(ch.energy || 0);
       const curN = Number(ch.nerve || 0);
-      const maxE = energyCapOf(after, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h?.acct, 'energy'));
+      const maxE = energyCapOf(after, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h?.acct, 'energy')) + estateBonuses.energyCapBonus;
       const maxN = nerveCapOf(after, h.owned?.disciplines, ladderFx(h?.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
       if (after <= PACING.LEVEL_UP_REFILL_FULL_MAX_LVL) {
         ch.energy = Math.max(curE, maxE);
@@ -1664,7 +1739,7 @@ function coachLadder(ch: CharacterRecord, acct: AccountPersistentRecord, owned: 
   const now = Date.now();
   const future = (t: DomainValue) => Boolean(t && new Date(t).getTime() > now);
   const inSocialBand = (from: DomainValue) => !M3.COACH_SOCIAL_BAND_LVLS || lvl <= from + M3.COACH_SOCIAL_BAND_LVLS;
-  const maxEnergy = energyCapOf(lvl, assetEnergyCap(owned.assets || []), owned.disciplines, ladderFx(acct, 'energy'));
+  const maxEnergy = energyCapOf(lvl, assetEnergyCap(owned.assets || []), owned.disciplines, ladderFx(acct, 'energy')) + estateBonusesFromOwned(owned).energyCapBonus;
   const onboard = parseOnboard(acct.onboard);
   const obGameplay = ONBOARD_TASKS.filter((t: DomainValue) => !t.social && t.id !== 'ob_wallet' && t.id !== 'ob_family');
   const obGameplayDone = obGameplay.filter((t: DomainValue) => onboard[t.id]).length;
@@ -1771,6 +1846,7 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
   const eff = (s: DomainValue) => effStat(ch[s], s, assets, equippedGear) + Number(owned.hotLootFx?.[s] || 0);
   const checkinState = checkinStateOf(ch, acct);
   const checkinQuote = checkinQuoteOf(ch, acct, dayOf(), !!owned.checkinClaimed);
+  const estateBonuses = estateBonusesFromOwned(owned);
   return { id: ch.id, name: ch.name, generation: ch.generation, level: lvl, onchainCrafting: false,
     respect: Number(ch.respect), energy: Math.floor(Number(ch.energy)), nerve: Math.floor(Number(ch.nerve)),
     health: Math.floor(Number(ch.health)), cash: Math.floor(Number(ch.cash)), bank: Math.floor(Number(ch.bank)),
@@ -1830,7 +1906,7 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
     loc: ch.loc, path: ch.path, title: ch.title, bio: ch.bio || null, streak: checkinState.streak,
     healCost: healCostOf(ch, owned) || null,   // null when there is nothing to patch up
     checkin: checkinQuote,
-    maxEnergy: energyCapOf(lvl, assetEnergyCap(assets), owned.disciplines, ladderFx(acct, 'energy')),
+    maxEnergy: energyCapOf(lvl, assetEnergyCap(assets), owned.disciplines, ladderFx(acct, 'energy')) + estateBonuses.energyCapBonus,
     maxNerve: nerveCapOf(lvl, owned.disciplines, ladderFx(acct, 'nerve')) + (owned.curator100?.has?.('crimes') ? 2 : 0),
     ladder: (() => {
       const idx = madeRungIdx(acct), cur = madeRungOf(acct);
@@ -1980,6 +2056,7 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
           equipped: (owned.hotLootEquipped || []).map((r: DomainValue) => serializeHotLootRow(r, now)),
           activeFx: owned.hotLootFx || null,
           activeSet: owned.hotLootFx?.activeSet || null,
+          estateLuckMult: estateBonuses.hotLootLuckMult,
           hotDropDistrict: (() => { const hd = hotDropDistrictOf(now); return { ...hd, here: ch.loc === hd.districtId }; })(),
           claimableMilestones: ROAD_TO_30_MILESTONES
             .filter((m) => lvl >= m.level && !(owned.roadMilestonesClaimed instanceof Set && owned.roadMilestonesClaimed.has(m.level)))
@@ -1998,6 +2075,7 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
     prestige: Number(acct.prestige || 0), recruits: Number(acct.recruits || 0),
     estate: owned.estate ? { name: owned.estate.name || null, tier: Number(owned.estate.tier || 0),
       tierName: estateTierOf(Number(owned.estate.tier || 0))?.name || null } : null,
+    estateBonuses,
     wallet: acct.wallet_address || null,
     minted: !!acct.minted, respawnTokens: Number(acct.respawn_tokens || 0),
     seasonRevivesUsed: Number(acct.season_revives_used || 0), seasonRevivesCap: MAX_REVIVES_PER_SEASON,
@@ -2278,9 +2356,10 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       if (second) { soldierCut = Math.floor(take * SOLDIERS.CUT_BPS / 10000); take -= soldierCut; }
       const ptBuff = primeTimeActiveBuffs(nowMs);
       const eraBonus = await activeMonumentEraBonus(client, ch.loc, h.owned?.gangId || null);
+      const crimeEstateBonuses = estateBonusesFromOwned(h.owned);
       const rep = Math.round(
         c.respect * (ev.crimeRep || 1) * ap.repMult * boostRepMult * Number(hotLootFx.repMult || 1)
-        * ptBuff.crimeRepMult * eraBonus.crimeRepMult,
+        * ptBuff.crimeRepMult * eraBonus.crimeRepMult * crimeEstateBonuses.crimeAndTradePrestigeMult,
       ) + streakRepBonus;
       let restedUsed = 0;
       if (isHuman && restedPool >= 1) {
@@ -2431,7 +2510,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
             crimeStreak: nextStreak,
             isHuman,
             won: true,
-            dropBonus: ptBuff.hotLootDropBonus + eraBonus.districtHotLootBonus,
+            dropBonus: ptBuff.hotLootDropBonus + eraBonus.districtHotLootBonus + Math.max(0, crimeEstateBonuses.hotLootLuckMult - 1),
             extraPity: ptBuff.hotLootPityBonus,
             nowMs,
           });
@@ -2705,7 +2784,7 @@ export async function checkin(ch: CharacterRecord, client: PoolClientLike, h: Ac
   ch.cash = Number(ch.cash) + pay;
   const energyBefore = Number(ch.energy);
   const lvl = levelOf(Number(ch.respect));
-  const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+  const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy')) + estateBonusesFromOwned(h.owned).energyCapBonus;
   ch.energy = Math.max(energyBefore, Math.min(maxE, energyBefore + 20));
   const hasCrimeCurator = Boolean(h.owned?.curator100?.has?.('crimes')) || (await client.query(
     "SELECT 1 FROM account_collection_claims WHERE account_id=$1 AND category='crimes' AND tier=100 LIMIT 1",
@@ -2801,7 +2880,7 @@ export async function buyDinerCoffee(ch: CharacterRecord, client: PoolClientLike
   );
   if (prevUsed >= 2) throw new GameError('daily_cap', 'Two cups at the all-night counter is all your nerves can handle today.');
   const lvl = levelOf(Number(ch.respect));
-  const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+  const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy')) + estateBonusesFromOwned(h.owned).energyCapBonus;
   const maxN = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
   const curE = Number(ch.energy || 0);
   const curN = Number(ch.nerve || 0);
@@ -2840,7 +2919,7 @@ export async function claimSecondWind(ch: CharacterRecord, client: PoolClientLik
   if (!await takeAccountDailyClaim(client, ch.account_id, today, 'second_wind', 'claim')) {
     throw new GameError('done', 'Already claimed your Second Wind today.');
   }
-  const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+  const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy')) + estateBonusesFromOwned(h.owned).energyCapBonus;
   const maxN = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
   ch.energy = Math.max(curE, Math.min(maxE, curE + 25));
   ch.nerve = Math.max(curN, Math.min(maxN, curN + 8));

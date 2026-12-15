@@ -1813,6 +1813,9 @@ async function seedLists() {
     await q('UPDATE gangs SET lifetime_tribute=90000000, season_tribute=90000000 WHERE id=$1', [gid]);
     await si('POST', `/v1/diplomacy/pact/${g2}`, token, {});
     await si('POST', `/v1/diplomacy/coalition/${gid}`, t2, {});
+    const gAlly = 'g_seed_ally_' + Math.random().toString(36).slice(2, 6);
+    await q("INSERT INTO gangs (id, name, tag, treasury) VALUES ($1, 'Mirror Ally Family', 'ALY', 500000)", [gAlly]);
+    await q("INSERT INTO gang_relations (gang_a, gang_b, kind, proposed_by, accepted, until) VALUES ($1, $2, 'alliance', $1, TRUE, now() + interval '7 days')", [gid, gAlly]);
   });
 
   // ── the personal empire, the vices, the crews ──

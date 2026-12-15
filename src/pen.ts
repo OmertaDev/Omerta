@@ -1,9 +1,10 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts';
 // THE PEN — the prison meta-game (design omerta-the-pen-design.md). Turns `jail_until` dead time
 import crypto from 'node:crypto';
-import { GameError, bus, bumpMastery } from './game.ts';
-import { PEN, penContrabandOf, penFactionOf, jailSecondsLeft, penSafe, inHole, levelOf, effStat, activeGearOf, witproActive,
+import { GameError, bus, bumpMastery, effectiveStat } from './game.ts';
+import { PEN, penContrabandOf, penFactionOf, jailSecondsLeft, penSafe, inHole, levelOf, witproActive,
          yardEventOf, yardEventById, dayOf, yardCharacterOf, MASTERY, disciplineLvlOf, usd , coolLeft, coolWait } from './rules.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
 import { trainDiscipline, addXp } from './regimen.ts';
 import { runEstate, claimBounty, npcHit } from './social.ts';
 import { isWanted, rookieShielded } from './social/shared.ts';
@@ -127,12 +128,69 @@ export async function yardWorkout(ch: CharacterRecord, disciplineId: DomainValue
   return { ...r, yard: true };
 }
 
-export async function yardCards(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+export async function yardCards(
+  ch: CharacterRecord,
+  client: PoolClientLike,
+  h: ActionContext,
+  opts?: { risk?: string; stake?: string },
+) {
   insideOnly(ch);
-  if (Number(ch.energy) < PEN.CARDS_ENERGY) throw new GameError('energy', `A seat at the blanket takes ${PEN.CARDS_ENERGY} energy.`);
-  ch.energy = Number(ch.energy) - PEN.CARDS_ENERGY;
+  const rawRisk = opts?.risk ?? opts?.stake;
+  const risk = rawRisk === undefined || rawRisk === null || rawRisk === '' ? 'safe' : String(rawRisk).trim().toLowerCase();
+  if (risk !== 'safe' && risk !== 'high_stakes') {
+    throw new GameError('bad_risk', "Choose 'safe' or 'high_stakes' at the blanket.");
+  }
+  const trackName = MASTERY.TRACKS.find((t: { id: string; name: string }) => t.id === 'gambling')?.name || 'gambling';
+  if (risk === 'safe') {
+    if (Number(ch.energy) < PEN.CARDS_ENERGY) throw new GameError('energy', `A seat at the blanket takes ${PEN.CARDS_ENERGY} energy.`);
+    ch.energy = Number(ch.energy) - PEN.CARDS_ENERGY;
+    await bumpMastery(client, h, ch, 'gambling', 'cards');
+    return { ok: true, cards: true, risk: 'safe', track: 'gambling', trackName, xp: MASTERY.XP.cards };
+  }
+  const upfrontEnergy = PEN.CARDS_ENERGY * 2;
+  if (Number(ch.energy) < upfrontEnergy) throw new GameError('energy', `High-stakes cards take ${upfrontEnergy} energy up front.`);
+  ch.energy = Number(ch.energy) - upfrontEnergy;
+  const cunning = effectiveStat(ch, 'cunning', h?.owned, { pvpScale: 1 });
+  const winP = process.env.PEN_CARDS_WIN_P != null
+    ? Number(process.env.PEN_CARDS_WIN_P)
+    : Math.max(0.25, Math.min(0.65, 0.38 + Math.min(0.20, cunning * 0.0015)));
+  const roll = Math.random();
+  const won = roll < winP;
+  await h.rngLog(client, ch.id, 'pen:cards:high_stakes', roll, won ? 'won_pot' : 'busted');
+  if (won) {
+    await bumpMastery(client, h, ch, 'gambling', 'cards');
+    await bumpMastery(client, h, ch, 'gambling', 'cards');
+    const prizeItem = Math.random() < 0.30 ? 'cutkit' : 'shiv';
+    const held = await contrabandOf(client, ch.id);
+    await setContraband(client, ch.id, prizeItem, (held[prizeItem] || 0) + 1);
+    return {
+      ok: true,
+      cards: true,
+      risk: 'high_stakes',
+      won: true,
+      track: 'gambling',
+      trackName,
+      xp: MASTERY.XP.cards * 2,
+      energySpent: upfrontEnergy,
+      contrabandWon: prizeItem,
+      contrabandName: penContrabandOf(prizeItem)?.name || prizeItem,
+    };
+  }
+  const extraLost = Math.min(Number(ch.energy), PEN.CARDS_ENERGY);
+  ch.energy = Math.max(0, Number(ch.energy) - extraLost);
   await bumpMastery(client, h, ch, 'gambling', 'cards');
-  return { ok: true, cards: true, track: 'gambling', trackName: MASTERY.TRACKS.find((t: DomainValue) => t.id === 'gambling')?.name || 'gambling', xp: MASTERY.XP.cards };
+  return {
+    ok: true,
+    cards: true,
+    risk: 'high_stakes',
+    won: false,
+    busted: true,
+    track: 'gambling',
+    trackName,
+    xp: MASTERY.XP.cards,
+    energySpent: upfrontEnergy + extraLost,
+    extraEnergyLost: extraLost,
+  };
 }
 
 export async function yardTalk(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
@@ -221,9 +279,8 @@ export async function attemptBreak(ch: CharacterRecord, client: PoolClientLike, 
   if (process.env.PEN_BREAK_P != null) {
     p = Number(process.env.PEN_BREAK_P);
   } else {
-    const equippedGear = Array.isArray(h?.owned?.equippedGear) ? h.owned.equippedGear : activeGearOf(h?.owned?.gear || [], ch.gear_loadout, 3);
-    const cun = effStat(Number(ch.cunning || 0), 'cunning', h?.owned?.assets || [], equippedGear);
-    const spd = effStat(Number(ch.speed || 0), 'speed', h?.owned?.assets || [], equippedGear);
+    const cun = effectiveStat(ch, 'cunning', h?.owned, { pvpScale: 1 });
+    const spd = effectiveStat(ch, 'speed', h?.owned, { pvpScale: 1 });
     const cov = await factionCover(client, ch);
     const statEdge = Math.min(0.20, Math.max(0, (cun + spd - 10) * 0.002));
     p = Math.max(0.05, Math.min(0.9, PEN.BREAK_P + (ev.shankAdd || 0) + statEdge + cov.cover * 0.5));
@@ -249,8 +306,22 @@ export async function attemptBreak(ch: CharacterRecord, client: PoolClientLike, 
   ch.wanted_until = new Date(Math.max(fug, ch.wanted_until ? new Date(ch.wanted_until).getTime() : 0));
   await h.notify(client, ch.id, 'escaped', { wantedHours: Math.max(1, Math.round(wantedMs / 3600000)) });
   bus.emit('streets', { type: 'escape', who: ch.name });
+  let hotLootDrop: Record<string, unknown> | null = null;
+  await client.query('SAVEPOINT break_hl');
+  try {
+    const hl = await rollActivityHotLoot(client, h, ch, {
+      source: 'pen_break',
+      dropChance: 0.28,
+      pityDelta: 1,
+      isHuman: !h.acct?.agent_flag,
+    });
+    hotLootDrop = hl.drop;
+    await client.query('RELEASE SAVEPOINT break_hl');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT break_hl').catch(() => {});
+  }
   await h.track(client, ch.account_id, 'pen_break', { made: true });
-  return { ok: true, escaped: true, wantedSeconds: Math.ceil(wantedMs / 1000) };
+  return { ok: true, escaped: true, wantedSeconds: Math.ceil(wantedMs / 1000), ...(hotLootDrop ? { hotLootDrop } : {}) };
 }
 
 // ── STEP FOUR — THE CO-OP BREAKOUT (the crew-heist pattern, inside) ──
@@ -515,10 +586,8 @@ export async function shank(ch: CharacterRecord, victim: CharacterRecord, client
   await client.query('UPDATE characters SET shank_at=$2 WHERE id=$1', [ch.id, shankUntil]);
   ch.shank_at = shankUntil;
   await setContraband(client, ch.id, 'shiv', held.shiv - 1); // the shiv is spent whether it lands or not
-  const myEquipped = Array.isArray(h.owned.equippedGear) ? h.owned.equippedGear : activeGearOf(h.owned.gear || [], ch.gear_loadout, 3);
-  const vicEquipped = Array.isArray(h.victimOwned.equippedGear) ? h.victimOwned.equippedGear : activeGearOf(h.victimOwned.gear || [], victim.gear_loadout, 3);
-  const km = effStat(Number(ch.muscle), 'muscle', h.owned.assets || [], myEquipped);
-  const vm = effStat(Number(victim.muscle), 'muscle', h.victimOwned.assets || [], vicEquipped);
+  const km = effectiveStat(ch, 'muscle', h.owned, { pvpScale: 0.5 });
+  const vm = effectiveStat(victim, 'muscle', h.victimOwned, { pvpScale: 0.5 });
   const cov = await factionCover(client, victim);
   const p = process.env.SHANK_P != null ? Number(process.env.SHANK_P)
     : Math.max(PEN.SHANK_MIN, Math.min(PEN.SHANK_MAX, PEN.SHANK_BASE + (km - vm) / PEN.SHANK_SCALE + (ev.shankAdd || 0) - cov.cover)); // a riot makes blood cheap; a crew makes it dear

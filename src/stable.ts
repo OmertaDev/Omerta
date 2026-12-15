@@ -2,8 +2,66 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE STABLE — own the dogs & the ponies (the ownership layer under The Track's betting card).
 import crypto from 'node:crypto';
 import { recordEventResult } from './events.ts';
-import { GameError, bus, ledger, notify, rngLog, bumpStanding, bumpMastery, npcMult, npcTier, gainRespect } from './game.ts';
-import { STABLE, UNDERWORLD, POPULATION, stableKindOf, stableMeetOf, racerRankOf, racerLegendOf, levelOf, jailed, hospitalized, safeHoused, witproActive, usd, art, coolLeft, coolWait } from './rules.ts';
+import { GameError, bus, ledger, notify, rngLog, bumpStanding, bumpMastery, bumpDaily, npcMult, npcTier, gainRespect } from './game.ts';
+import { estateBonusesOf } from './estate.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
+import { STABLE, UNDERWORLD, POPULATION, HOT_LOOT_CONFIG, dayOf, stableKindOf, stableMeetOf, racerRankOf, racerLegendOf, levelOf, jailed, hospitalized, safeHoused, witproActive, usd, art, coolLeft, coolWait } from './rules.ts';
+
+export type StableTrackCondition = 'sprint_dirt' | 'turf_distance' | 'mud_clutch';
+export type StablePacingTactic = 'balanced' | 'front_run' | 'stalk' | 'closer';
+
+const TRACK_CONDITIONS: readonly StableTrackCondition[] = ['sprint_dirt', 'turf_distance', 'mud_clutch'];
+const PACING_TACTICS: readonly StablePacingTactic[] = ['balanced', 'front_run', 'stalk', 'closer'];
+
+const TRACK_WEIGHTS: Record<StableTrackCondition, { speed: number; stamina: number; heart: number }> = {
+  sprint_dirt: { speed: 1.35, stamina: 0.8, heart: 0.85 },
+  turf_distance: { speed: 0.85, stamina: 1.35, heart: 0.8 },
+  mud_clutch: { speed: 0.8, stamina: 0.85, heart: 1.35 },
+};
+
+const TRACK_LABELS: Record<StableTrackCondition, string> = {
+  sprint_dirt: 'Fast Sprint Dirt',
+  turf_distance: 'Turf Distance',
+  mud_clutch: 'Heavy Mud Clutch',
+};
+
+function trackConditionFromSeed(seed: string): StableTrackCondition {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return TRACK_CONDITIONS[Math.abs(h) % TRACK_CONDITIONS.length] || 'sprint_dirt';
+}
+
+function meetTrackCondition(meetId: string): StableTrackCondition {
+  if (meetId === 'maiden') return 'sprint_dirt';
+  if (meetId === 'graded' || meetId === 'allowance') return 'turf_distance';
+  if (meetId === 'derby' || meetId === 'goldcup') return 'mud_clutch';
+  return trackConditionFromSeed(`meet:${meetId}`);
+}
+
+function parsePacingTactic(raw: unknown): StablePacingTactic {
+  if (raw === undefined || raw === null || raw === '') return 'balanced';
+  const t = String(raw).trim().toLowerCase();
+  if (t === 'balanced' || t === 'front_run' || t === 'stalk' || t === 'closer') return t;
+  throw new GameError('bad_tactic', "Pick a pacing tactic: 'front_run', 'stalk', 'closer', or 'balanced'.");
+}
+
+function tacticSurfaceMult(tactic: StablePacingTactic, track: StableTrackCondition): number {
+  if (tactic === 'balanced') return 1;
+  if (tactic === 'front_run') return track === 'sprint_dirt' ? 1.08 : (track === 'mud_clutch' ? 0.96 : 1);
+  if (tactic === 'stalk') return track === 'turf_distance' ? 1.08 : (track === 'sprint_dirt' ? 0.96 : 1);
+  return track === 'mud_clutch' ? 1.08 : (track === 'turf_distance' ? 0.96 : 1);
+}
+
+function weightedRacerForm(
+  r: Record<string, unknown>,
+  track: StableTrackCondition,
+): number {
+  const w = TRACK_WEIGHTS[track];
+  return Math.round((Number(r.speed) * w.speed + Number(r.stamina) * w.stamina + Number(r.heart) * w.heart) * 100) / 100;
+}
 
 const stakesMs = () => Number(process.env.STAKES_MS) || STABLE.STAKES.REGISTER_MS; // TEST-ONLY env (SEARCH_MS pattern)
 
@@ -113,8 +171,13 @@ export async function trainRacer(ch: CharacterRecord, racerId: DomainValue, stat
   const cap = statCapForGen(r.generation);
   if (Number(r[s]) >= cap) throw new GameError('maxed', `Their ${s} is already maxed (${cap}).`);
   if (Number(ch.energy) < STABLE.TRAIN_ENERGY) throw new GameError('energy', `Need ${STABLE.TRAIN_ENERGY} energy to work them.`);
-  const cost = Math.round(STABLE.TRAIN_COST * npcMult(h, 'cornerman', 1, UNDERWORLD.FX.CORNER_TRAIN_MULT));
-  const gain = STABLE.TRAIN_GAIN + (npcTier(h, 'cornerman') >= 3 ? UNDERWORLD.FX.CORNER_GAIN : 0);
+  const estate = await estateBonusesOf(client, ch.account_id);
+  const baseCost = Math.round(STABLE.TRAIN_COST * npcMult(h, 'cornerman', 1, UNDERWORLD.FX.CORNER_TRAIN_MULT));
+  const cost = Math.round(baseCost / estate.stableFormMult);
+  const baseGain = STABLE.TRAIN_GAIN + (npcTier(h, 'cornerman') >= 3 ? UNDERWORLD.FX.CORNER_GAIN : 0);
+  const scaledGain = baseGain * estate.stableFormMult;
+  const bonusGain = (scaledGain - Math.floor(scaledGain)) > 0 && Math.random() < (scaledGain - Math.floor(scaledGain)) ? 1 : 0;
+  const gain = Math.floor(scaledGain) + bonusGain;
   if (Number(ch.cash) < cost) throw new GameError('cash', `A session runs ${usd(cost)}.`);
   ch.cash = Number(ch.cash) - cost;
   ch.energy = Number(ch.energy) - STABLE.TRAIN_ENERGY;
@@ -122,8 +185,8 @@ export async function trainRacer(ch: CharacterRecord, racerId: DomainValue, stat
   await client.query(`UPDATE racers SET ${s}=$2 WHERE id=$1`, [r.id, nv]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'stable:train' });
   await bumpStanding(client, h, ch, 'cornerman', 1, { action: 'train' }); // working the animals is the corner's business (his daily lead)
-  await h.track(client, ch.account_id, 'stable_train', { stat: s });
-  return { ok: true, id: r.id, name: r.name, stat: s, value: nv, spent: cost, cap };
+  await h.track(client, ch.account_id, 'stable_train', { stat: s, estateMult: estate.stableFormMult });
+  return { ok: true, id: r.id, name: r.name, stat: s, value: nv, spent: cost, cap, estateMult: estate.stableFormMult, bonusGain };
 }
 
 export async function listRacer(ch: CharacterRecord, racerId: DomainValue, limit: DomainValue, client: PoolClientLike, _h: ActionContext) {
@@ -139,11 +202,19 @@ export async function listRacer(ch: CharacterRecord, racerId: DomainValue, limit
 }
 
 // ── THE CIRCUIT — your racer vs a server-rolled NPC field. The fee is a cash SINK win or lose; the
-export async function raceCircuit(ch: CharacterRecord, racerId: DomainValue, meetId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function raceCircuit(
+  ch: CharacterRecord,
+  racerId: DomainValue,
+  meetId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  tacticInput?: unknown,
+) {
   if (jailed(ch)) throw new GameError('jailed', 'No race days from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to run them.");
   if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
+  const tactic = parsePacingTactic(tacticInput);
   const r = await myRacer(client, ch, racerId);
   const meet = stableMeetOf(r.kind, meetId);
   if (!meet) throw new GameError('bad_meet', 'No such meet on that card.');
@@ -153,8 +224,14 @@ export async function raceCircuit(ch: CharacterRecord, racerId: DomainValue, mee
   if (Number(ch.cash) < meet.fee) throw new GameError('cash', `${art(meet.name, 'The')} entry runs ${usd(meet.fee)}.`);
   ch.cash = Number(ch.cash) - meet.fee;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -meet.fee, reason: 'stable:fee' });
-  let mine: DomainValue, theirs: DomainValue;
-  do { mine = form(r) + rand(0, STABLE.VARIANCE); theirs = meet.form + rand(0, STABLE.VARIANCE); } while (mine === theirs);
+  const trackCondition = meetTrackCondition(String(meet.id));
+  const estate = await estateBonusesOf(client, ch.account_id);
+  const effectiveForm = weightedRacerForm(r, trackCondition) * tacticSurfaceMult(tactic, trackCondition) * estate.stableFormMult;
+  let mine = 0, theirs = 0;
+  do {
+    mine = Math.round((effectiveForm + rand(0, STABLE.VARIANCE)) * 10) / 10;
+    theirs = Math.round((Number(meet.form) + rand(0, STABLE.VARIANCE)) * 10) / 10;
+  } while (mine === theirs);
   const win = mine > theirs;
   await client.query('UPDATE racers SET circuit_at=$2 WHERE id=$1', [r.id, new Date(Date.now() + STABLE.CIRCUIT_CD_MS)]);
   if (win) {
@@ -171,9 +248,12 @@ export async function raceCircuit(ch: CharacterRecord, racerId: DomainValue, mee
     await client.query('UPDATE racers SET losses=$2, injured_until=$3 WHERE id=$1', [r.id, Number(r.losses) + 1, new Date(Date.now() + STABLE.INJURY_MS)]);
   }
   await bumpStanding(client, h, ch, 'cornerman', 1, { action: 'race' }); // race day is the corner's business
+  await h.bumpDaily(client, ch.id, 'stable', 1);
   await h.rngLog(client, ch.id, `stable:circuit:${meet.id}`, mine, `${win ? 'win' : 'loss'} vs ${meet.name} (${mine} vs ${theirs})`);
-  await h.track(client, ch.account_id, 'stable_circuit', { kind: r.kind, meet: meet.id, win });
-  return { ok: true, game: 'circuit', win, meet: meet.name, fee: meet.fee, purse: win ? meet.purse : 0,
+  await h.track(client, ch.account_id, 'stable_circuit', { kind: r.kind, meet: meet.id, win, trackCondition, tactic });
+  return { ok: true, game: 'circuit', win, meet: meet.name, trackCondition, trackLabel: TRACK_LABELS[trackCondition],
+    tactic, estateMult: estate.stableFormMult, effectiveForm: Math.round(effectiveForm * 10) / 10,
+    fee: meet.fee, purse: win ? meet.purse : 0,
     net: win ? meet.purse - meet.fee : -meet.fee, you: { name: r.name, score: mine }, them: { name: meet.name, score: theirs },
     injuredSeconds: win ? 0 : Math.ceil(STABLE.INJURY_MS / 1000), circuitCdSeconds: Math.ceil(STABLE.CIRCUIT_CD_MS / 1000),
     record: win ? `${Number(r.wins) + 1}-${r.losses}` : `${r.wins}-${Number(r.losses) + 1}` };
@@ -215,8 +295,18 @@ export async function matchRace(ch: CharacterRecord, opponent: DomainValue, body
     { cooldownSeconds: theirRest });
   if (Number(ch.cash) < amt) throw new GameError('cash', 'Not that much in pocket for the wager.');
   if (Number(opponent.cash) < amt) throw new GameError('their_cash', "They can't cover the wager right now.");
-  let mine: DomainValue, theirs: DomainValue;
-  do { mine = form(r) + rand(0, STABLE.VARIANCE); theirs = form(or) + rand(0, STABLE.VARIANCE); } while (mine === theirs);
+  const myTactic = parsePacingTactic(body?.tactic);
+  const theirTactic = parsePacingTactic(body?.opponentTactic);
+  const trackCondition = trackConditionFromSeed(`match:${dayOf()}`);
+  const myEstate = await estateBonusesOf(client, ch.account_id);
+  const theirEstate = opponent.account_id ? await estateBonusesOf(client, String(opponent.account_id)) : null;
+  const myBase = weightedRacerForm(r, trackCondition) * tacticSurfaceMult(myTactic, trackCondition) * myEstate.stableFormMult;
+  const theirBase = weightedRacerForm(or, trackCondition) * tacticSurfaceMult(theirTactic, trackCondition) * (theirEstate?.stableFormMult ?? 1);
+  let mine = 0, theirs = 0;
+  do {
+    mine = Math.round((myBase + rand(0, STABLE.VARIANCE)) * 10) / 10;
+    theirs = Math.round((theirBase + rand(0, STABLE.VARIANCE)) * 10) / 10;
+  } while (mine === theirs);
   const win = mine > theirs;
   const pot = amt * 2;
   const rake = Math.ceil(pot * STABLE.RAKE_BPS / 10000);
@@ -238,12 +328,14 @@ export async function matchRace(ch: CharacterRecord, opponent: DomainValue, body
       gainRespect(h, ch, matchRep);
     }
   }
+  await h.bumpDaily(client, ch.id, 'stable', 1);
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(rake / 2)]); // half → the buyback, half burns
   await h.rngLog(client, ch.id, `stable:race:${or.id}`, mine, `${win ? 'win' : 'loss'} $${amt} (${mine} vs ${theirs})`);
   await h.notify(client, opponent.id, 'stable_race', { from: ch.name, yours: or.name, mine: r.name, amount: amt, theyWon: !win });
   bus.emit('streets', { type: 'match_race', by: ch.name, racers: `${r.name} v ${or.name}`, amount: pot, win });
-  await h.track(client, ch.account_id, 'stable_race', { amt, win });
+  await h.track(client, ch.account_id, 'stable_race', { amt, win, trackCondition, tactic: myTactic });
   return { ok: true, game: 'race', win, wager: amt, rake, net: win ? amt - rake : -amt,
+    trackCondition, trackLabel: TRACK_LABELS[trackCondition], tactic: myTactic,
     you: { name: r.name, score: mine }, them: { name: or.name, score: theirs },
     injuredSeconds: win ? 0 : Math.ceil(STABLE.INJURY_MS / 1000),
       circuitCdSeconds: Math.ceil(STABLE.MATCH_CD_MS / 1000),
@@ -383,16 +475,22 @@ export async function breedWithStud(ch: CharacterRecord, sireOwner: DomainValue,
   };
 }
 
-export async function enterStakes(ch: CharacterRecord, racerId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function enterStakes(
+  ch: CharacterRecord,
+  racerId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  tacticInput?: unknown,
+) {
   if (jailed(ch)) throw new GameError('jailed', 'No racing from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to saddle up.");
   if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
+  const tactic = parsePacingTactic(tacticInput);
   const r = await myRacer(client, ch, racerId);
   if (injured(r)) throw new GameError('injured', 'That racer is laid up — let them heal.');
   const buyin = STABLE.STAKES.BUYIN;
   if (Number(ch.cash) < buyin) throw new GameError('cash', `The stakes buy-in is ${usd(buyin)}.`);
-  const f = form(r); // SNAPSHOT the form at entry (the racer isn't escrowed — race it, breed it, sell it after)
   const st = (await client.query('SELECT current FROM stakes_state WHERE id=1 FOR UPDATE')).rows[0];
   let g = st.current ? (await client.query("SELECT * FROM stakes_races WHERE id=$1 AND status='open' FOR UPDATE", [st.current])).rows[0] : null;
   if (!g) {
@@ -406,6 +504,9 @@ export async function enterStakes(ch: CharacterRecord, racerId: DomainValue, cli
   }
   if ((await client.query('SELECT 1 FROM stakes_entries WHERE race_id=$1 AND character_id=$2', [g.id, ch.id])).rows[0])
     throw new GameError('entered', "You've already got a runner in this stakes.");
+  const trackCondition = trackConditionFromSeed(`stakes:${g.id}`);
+  const estate = await estateBonusesOf(client, ch.account_id);
+  const f = Math.round(weightedRacerForm(r, trackCondition) * tacticSurfaceMult(tactic, trackCondition) * estate.stableFormMult); // SNAPSHOT the effective track+tactic+estate form at entry
   ch.cash = Number(ch.cash) - buyin;
   await client.query('INSERT INTO stakes_entries (race_id, character_id, buyin, racer_name, kind, form) VALUES ($1,$2,$3,$4,$5,$6)',
     [g.id, ch.id, buyin, r.name, r.kind, f]);
@@ -418,9 +519,11 @@ export async function enterStakes(ch: CharacterRecord, racerId: DomainValue, cli
   const entrants = Number(liveRow.n);
   const livePool = Number(liveRow.p);
   await bumpStanding(client, h, ch, 'cornerman', 2, { action: 'race' });
-  await h.track(client, ch.account_id, 'stable_stakes', { buyin });
+  await h.bumpDaily(client, ch.id, 'stable', 1);
+  await h.track(client, ch.account_id, 'stable_stakes', { buyin, trackCondition, tactic });
   bus.emit('streets', { type: 'stakes_entry', who: ch.name, racer: r.name, entrants });
-  return { ok: true, stakes: g.id, racer: r.name, form: f, buyin, pool: livePool, entrants,
+  return { ok: true, stakes: g.id, racer: r.name, form: f, trackCondition, trackLabel: TRACK_LABELS[trackCondition],
+    tactic, estateMult: estate.stableFormMult, buyin, pool: livePool, entrants,
     minEntrants: STABLE.STAKES.MIN_ENTRANTS,
     closesSeconds: Math.max(0, Math.ceil((new Date(g.resolves_at).getTime() - Date.now()) / 1000)) };
 }
@@ -441,7 +544,7 @@ export async function residentEnterStakes(client: PoolClientLike, r: DomainValue
   const racer = (await client.query(
     'SELECT id, name, kind, speed, stamina, heart FROM racers WHERE character_id=$1 AND (injured_until IS NULL OR injured_until < now()) ORDER BY id LIMIT 1', [r.id])).rows[0];
   if (!racer) return null;                               // only a resident who owns a fit racer
-  const f = Number(racer.speed) + Number(racer.stamina) + Number(racer.heart);
+  const f = Math.round(weightedRacerForm(racer, trackConditionFromSeed(`stakes:${g.id}`)));
   await client.query('UPDATE characters SET cash = cash - $2 WHERE id=$1', [r.id, buyin]);
   await client.query('INSERT INTO stakes_entries (race_id, character_id, buyin, racer_name, kind, form) VALUES ($1,$2,$3,$4,$5,$6)',
     [g.id, r.id, buyin, racer.name, racer.kind, f]);
@@ -465,7 +568,7 @@ export async function resolveStakes(client: PoolClientLike, raceId: DomainValue)
   }
   const pool = Number(g.pool);
   const entries = (await client.query(
-    'SELECT e.character_id, e.buyin, e.form, e.racer_name, c.alive, c.name FROM stakes_entries e LEFT JOIN characters c ON c.id=e.character_id WHERE e.race_id=$1', [raceId])).rows;
+    'SELECT e.character_id, e.buyin, e.form, e.racer_name, c.alive, c.name, c.account_id FROM stakes_entries e LEFT JOIN characters c ON c.id=e.character_id WHERE e.race_id=$1', [raceId])).rows;
   let deadBurn = 0;
   const live: DomainValue[] = [];
   for (const e of entries) {
@@ -514,12 +617,41 @@ export async function resolveStakes(client: PoolClientLike, raceId: DomainValue)
     await ledger(client, { currency: 'cash', amount: -totalTake, reason: 'stable:stakes:take', counterparty: raceId });
     await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(totalTake / 2)]); // half → the buyback, half burns
   }
+  const trackCondition = trackConditionFromSeed(`stakes:${raceId}`);
+  const champ = ranked[0];
+  let champHotLoot: unknown = null;
+  if (champ) {
+    if (champ.account_id) await bumpLegend(client, champ.account_id);
+    await client.query('UPDATE characters SET respect = respect + $2 WHERE id=$1', [champ.character_id, 120]);
+    await client.query('SAVEPOINT stakes_hl');
+    try {
+      const champRow = (await client.query('SELECT * FROM characters WHERE id=$1', [champ.character_id])).rows[0];
+      const champAcct = champRow
+        ? (await client.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [champRow.account_id])).rows[0]
+        : null;
+      if (champRow) {
+        await bumpMastery(client, null, champRow as CharacterRecord, 'gambling', 'stable');
+        await bumpDaily(client, champ.character_id, 'stable', 1);
+        const hl = await rollActivityHotLoot(client, null, champRow as CharacterRecord, {
+          source: 'stable_stakes',
+          dropChance: 1.0,
+          pityDelta: HOT_LOOT_CONFIG.PITY_MAX,
+          minTier: 'rare',
+          isHuman: !champAcct?.agent_flag,
+        });
+        champHotLoot = hl.drop;
+      }
+      await client.query('RELEASE SAVEPOINT stakes_hl');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT stakes_hl').catch(() => {});
+    }
+  }
   await client.query("UPDATE stakes_races SET status='resolved' WHERE id=$1", [raceId]);
   await clearCurrent();
   await rngLog(client, ranked[0].character_id, `stable:stakes:${raceId}`, ranked[0].score, `winner ${ranked[0].racer_name} · ${ranked.length} runners · pool $${livePool}`);
-  await recordEventResult(client, { kind: 'stakes', icon: '🐎', headline: `${ranked[0].racer_name} wins the Stakes (${ranked.length} ran)`, winnerName: ranked[0].racer_name, pool: livePool, detail: { runners: ranked.length } });
+  await recordEventResult(client, { kind: 'stakes', icon: '🐎', headline: `${ranked[0].racer_name} wins the Stakes (${ranked.length} ran)`, winnerName: ranked[0].racer_name, pool: livePool, detail: { runners: ranked.length, trackCondition } });
   bus.emit('streets', { type: 'stakes_result', winner: ranked[0].racer_name, pool: livePool, runners: ranked.length });
-  return { stakes: raceId, runners: ranked.length, pool: livePool, winner: ranked[0].racer_name, take: totalTake };
+  return { stakes: raceId, runners: ranked.length, pool: livePool, winner: ranked[0].racer_name, take: totalTake, trackCondition, ...(champHotLoot ? { champHotLoot } : {}) };
 }
 
 export async function sweepStakes(pool: DbPool) {
@@ -544,7 +676,8 @@ async function stakesInfo(pool: DbPool, characterId: DomainValue) {
     [g.id],
   )).rows;
   const livePool = ent.reduce((sum: number, e: DomainValue) => sum + Number(e.buyin || 0), 0);
-  return { ...base, open: true, id: g.id, pool: livePool,
+  const trackCondition = trackConditionFromSeed(`stakes:${g.id}`);
+  return { ...base, open: true, id: g.id, pool: livePool, trackCondition, trackLabel: TRACK_LABELS[trackCondition],
     entrants: ent.length, mine: ent.some((e: DomainValue) => e.character_id === characterId),
     field: ent.map((e: DomainValue) => ({ racer: e.racer_name, kind: e.kind, form: Number(e.form) })),
     closesSeconds: Math.max(0, Math.ceil((new Date(g.resolves_at).getTime() - Date.now()) / 1000)) };
@@ -586,11 +719,23 @@ export async function stableBoard(pool: DomainValue, characterId: DomainValue) {
     .sort((a: DomainValue, b: DomainValue) => b.generation - a.generation || b.form - a.form);
   const legend = (await pool.query('SELECT racer_wins FROM account_persistent WHERE account_id=(SELECT account_id FROM characters WHERE id=$1)', [characterId])).rows[0];
   const lw = Number(legend?.racer_wins || 0);
+  const decorateMeet = (m: Record<string, unknown>) => {
+    const tc = meetTrackCondition(String(m.id || ''));
+    return { ...m, trackCondition: tc, trackLabel: TRACK_LABELS[tc] };
+  };
+  const matchTrackCondition = trackConditionFromSeed(`match:${dayOf()}`);
   return {
     stable: rows.filter((r: DomainValue) => r.character_id === characterId).sort((a: DomainValue, b: DomainValue) => Number(b.wins) - Number(a.wins)).map(racerView),
     field,
     studMarket,
-    meets: STABLE.MEETS, kinds: STABLE.KINDS,
+    meets: {
+      dog: (STABLE.MEETS.dog as Record<string, unknown>[]).map(decorateMeet),
+      horse: (STABLE.MEETS.horse as Record<string, unknown>[]).map(decorateMeet),
+    },
+    kinds: STABLE.KINDS,
+    tactics: PACING_TACTICS,
+    matchTrackCondition,
+    matchTrackLabel: TRACK_LABELS[matchTrackCondition],
     minLevel: STABLE.MIN_LEVEL, trainCost: STABLE.TRAIN_COST, trainEnergy: STABLE.TRAIN_ENERGY,
     statCap: STABLE.STAT_CAP, stats: STABLE.STATS, stableMax: STABLE.STABLE_MAX,
     minStake: STABLE.MIN_STAKE, maxStake: STABLE.MAX_STAKE, breedCost: STABLE.BREED_COST,

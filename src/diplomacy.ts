@@ -28,15 +28,65 @@ async function activeNpcWarBetween(client: PoolClientLike, gangA: DomainValue, g
   return Boolean(row);
 }
 const pair = (a: DomainValue, b: DomainValue) => [a, b].sort();
-const active = (r: DomainValue) => r && r.accepted && r.until && new Date(r.until) > new Date();
+const active = (r: DomainValue) => Boolean(r && r.accepted && r.until && new Date(r.until) > new Date());
+
+export const ALLIANCE_MAX_PER_FAMILY = 2;
+export const ALLIANCE_MS = DIPLOMACY.PACT_MS; // 7-day term
+export const ALLIANCE_DEFENSE_BONUS = 0.10; // +10% joint defense when defending allied district
+
+export interface ActiveAllyView {
+  gangId: string;
+  name: string;
+  tag: string;
+  until: string | null;
+}
 
 // ── reads (unlocked — safe as quotes, the modifier convention) ──
-export async function relationBetween(client: PoolClientLike, a: DomainValue, b: DomainValue) {
+export async function relationBetween(client: Queryable, a: DomainValue, b: DomainValue) {
   if (!a || !b) return null;
   const [ga, gb] = pair(a, b);
   return (await client.query('SELECT * FROM gang_relations WHERE gang_a=$1 AND gang_b=$2', [ga, gb])).rows[0] || null;
 }
-export const pactActive = async (client: PoolClientLike, a: DomainValue, b: DomainValue) => active(await relationBetween(client, a, b));
+export const pactActive = async (client: Queryable, a: DomainValue, b: DomainValue) => {
+  const r = await relationBetween(client, a, b);
+  return Boolean(r && active(r) && (r.kind === 'pact' || r.kind === 'alliance'));
+};
+export const allianceActive = async (db: Queryable, gangA: unknown, gangB: unknown): Promise<boolean> => {
+  const r = await relationBetween(db, gangA, gangB);
+  return Boolean(r && active(r) && r.kind === 'alliance');
+};
+export async function alliesOf(db: Queryable, gangId: unknown): Promise<ActiveAllyView[]> {
+  if (!gangId) return [];
+  const gid = String(gangId);
+  const rels = (await db.query(
+    `SELECT gang_a, gang_b, until
+       FROM gang_relations
+      WHERE kind='alliance' AND accepted AND until > now()
+        AND (gang_a=$1 OR gang_b=$1)`,
+    [gid],
+  )).rows;
+  if (!rels.length) return [];
+  const untilById = new Map<string, string | null>();
+  const allyIds: string[] = [];
+  for (const r of rels) {
+    const other = String(r.gang_a) === gid ? String(r.gang_b) : String(r.gang_a);
+    if (!untilById.has(other)) {
+      allyIds.push(other);
+      untilById.set(other, r.until ? new Date(String(r.until)).toISOString() : null);
+    }
+  }
+  const placeholders = allyIds.map((_, idx) => `$${idx + 1}`).join(',');
+  const gangs = (await db.query(
+    `SELECT id, name, tag FROM gangs WHERE id IN (${placeholders}) ORDER BY name`,
+    allyIds,
+  )).rows;
+  return gangs.map((g) => ({
+    gangId: String(g.id),
+    name: String(g.name || ''),
+    tag: String(g.tag || ''),
+    until: untilById.get(String(g.id)) ?? null,
+  }));
+}
 
 export async function coalitionDiscountActive(client: Queryable, gangId: DomainValue, targetGangId: DomainValue) {
   if (!gangId || !targetGangId) return false;
@@ -158,6 +208,7 @@ export async function proposePact(ch: CharacterRecord, targetGangId: DomainValue
   if (!up.rowCount) await client.query(
     'INSERT INTO gang_relations (gang_a, gang_b, kind, proposed_by) VALUES ($1,$2,$3,$4)', [id1, id2, 'pact', us.id]);
   bus.emit(`gang:${them.id}`, { type: 'pact_offered', by: us.name });
+  await h.track(client, ch.account_id, 'diplomacy_pact_propose', { gangId: us.id, targetGangId: them.id });
   return { ok: true, pending: true, to: them.name };
 }
 
@@ -183,14 +234,15 @@ export async function acceptPact(ch: CharacterRecord, targetGangId: DomainValue,
     throw new GameError('coalition', "You can't sign a pact while standing in an opposing coalition.");
   }
   const r = (await client.query('SELECT * FROM gang_relations WHERE gang_a=$1 AND gang_b=$2 FOR UPDATE', [id1, id2])).rows[0];
-  if (!r || r.proposed_by === h.owned.gangId) throw new GameError('no_offer', 'There\'s no offer on your table from them.');
+  if (!r || r.kind !== 'pact' || r.proposed_by === h.owned.gangId) throw new GameError('no_offer', 'There\'s no offer on your table from them.');
   if (r.accepted) {
     throw new GameError(active(r) ? 'already' : 'no_offer', active(r) ? 'The treaty already stands.' : 'There\'s no offer on your table from them.');
   }
   const until = new Date(Date.now() + DIPLOMACY.PACT_MS);
-  const up = await client.query('UPDATE gang_relations SET accepted=true, until=$3 WHERE gang_a=$1 AND gang_b=$2 AND NOT accepted', [id1, id2, until]);
+  const up = await client.query("UPDATE gang_relations SET accepted=true, until=$3 WHERE gang_a=$1 AND gang_b=$2 AND kind='pact' AND NOT accepted", [id1, id2, until]);
   if (!up.rowCount) throw new GameError('no_offer', 'There\'s no offer on your table from them.');
   bus.emit('streets', { type: 'pact_signed', a: us.name, b: them.name });
+  await h.track(client, ch.account_id, 'diplomacy_pact_accept', { gangId: us.id, withGangId: them.id });
   return { ok: true, until, with: them?.name || null };
 }
 
@@ -208,6 +260,7 @@ export async function breakPact(ch: CharacterRecord, targetGangId: DomainValue, 
   if (us.npc_flag) throw new GameError('npc', 'NPC families handle their own diplomacy.');
   const r = (await client.query('SELECT * FROM gang_relations WHERE gang_a=$1 AND gang_b=$2 FOR UPDATE', [id1, id2])).rows[0];
   if (!r) throw new GameError('no_pact', 'There\'s nothing between the families to break.');
+  if (r.kind === 'alliance') throw new GameError('not_pact', 'That is a mutual defense alliance — use the break-alliance route.');
   const sworn = active(r); // breaking a mere pending offer is free; breaking a SWORN pact is the oathbreak
   await client.query('DELETE FROM gang_relations WHERE gang_a=$1 AND gang_b=$2', [id1, id2]);
   if (sworn) {
@@ -217,7 +270,162 @@ export async function breakPact(ch: CharacterRecord, targetGangId: DomainValue, 
     bus.emit('streets', { type: 'oathbreak', gang: us.name, on: them?.name });
     if (them) bus.emit(`gang:${them.id}`, { type: 'pact_broken', by: us.name });
   }
+  await h.track(client, ch.account_id, 'diplomacy_pact_break', { gangId: us.id, targetGangId: them?.id ?? targetGangId, oathbreak: sworn });
   return { ok: true, oathbreak: sworn, honor: ch.honor };
+}
+
+// ── MUTUAL DEFENSE ALLIANCES (§10.4-neutral — status + joint defense + NAP protection) ──
+async function activeAllianceCount(client: PoolClientLike, gangId: string): Promise<number> {
+  const row = (await client.query(
+    `SELECT COUNT(*) AS c FROM gang_relations
+      WHERE kind='alliance' AND accepted AND until > now()
+        AND (gang_a=$1 OR gang_b=$1)`,
+    [gangId],
+  )).rows[0];
+  return Number(row?.c || 0);
+}
+
+export async function proposeOrAcceptAlliance(
+  ch: CharacterRecord,
+  targetGangId: string,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (!h.owned.gangId) throw new GameError('no_gang', 'Alliances are family business.');
+  if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  if (targetGangId === h.owned.gangId) throw new GameError('self', 'You cannot ally with your own family.');
+  if (isMadDog(ch)) throw new GameError('mad_dog', "No family swears mutual defense with a mad dog. Earn some honor first.");
+  const [id1, id2] = pair(h.owned.gangId, targetGangId);
+  const g1 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
+  const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
+  const us = g1?.id === h.owned.gangId ? g1 : g2;
+  const them = g1?.id === h.owned.gangId ? g2 : g1;
+  if (!us || !them) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!isCommandRole(await liveGangRole(client, us.id, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  }
+  if (us.npc_flag || them.npc_flag) {
+    throw new GameError('npc', 'Mutual defense alliances are sworn between player families.');
+  }
+  if (oathbroken(us)) throw new GameError('oathbreaker', "Your family's word is mud right now — the mark has to fade first.");
+  if (gangsAtWar(us, them) || await activeNpcWarBetween(client, us.id, them.id)) {
+    throw new GameError('at_war', "You can't form an alliance while actively at war.");
+  }
+  if (await opposingCoalition(client, us.id, them.id)) {
+    throw new GameError('coalition', "You can't form an alliance while standing in an opposing coalition.");
+  }
+  const existing = (await client.query('SELECT * FROM gang_relations WHERE gang_a=$1 AND gang_b=$2 FOR UPDATE', [id1, id2])).rows[0] || null;
+  if (existing && existing.kind === 'alliance') {
+    if (active(existing)) throw new GameError('already', 'A mutual defense alliance already stands between the families.');
+    if (!existing.accepted && existing.proposed_by === us.id) {
+      throw new GameError('pending', 'Your alliance offer is already on their table.');
+    }
+    if (!existing.accepted && existing.proposed_by !== us.id) {
+      if (oathbroken(them)) throw new GameError('oathbreaker', "Their word is mud right now — wait until their mark fades.");
+      if (await activeAllianceCount(client, String(us.id)) >= ALLIANCE_MAX_PER_FAMILY) {
+        throw new GameError('alliance_cap', `Your family can hold at most ${ALLIANCE_MAX_PER_FAMILY} active mutual defense alliances.`);
+      }
+      if (await activeAllianceCount(client, String(them.id)) >= ALLIANCE_MAX_PER_FAMILY) {
+        throw new GameError('alliance_cap', `That family already holds the maximum of ${ALLIANCE_MAX_PER_FAMILY} active alliances.`);
+      }
+      const until = new Date(Date.now() + ALLIANCE_MS);
+      const up = await client.query(
+        "UPDATE gang_relations SET accepted=true, until=$3 WHERE gang_a=$1 AND gang_b=$2 AND kind='alliance' AND NOT accepted",
+        [id1, id2, until],
+      );
+      if (!up.rowCount) throw new GameError('no_offer', "There's no alliance offer on your table from them.");
+      bus.emit('streets', { type: 'alliance_signed', a: us.name, b: them.name });
+      bus.emit(`gang:${them.id}`, { type: 'alliance_signed', with: us.name });
+      const themMembers = (await client.query(
+        'SELECT c.id FROM gang_members m JOIN characters c ON c.id=m.character_id AND c.alive AND NOT c.is_npc WHERE m.gang_id=$1',
+        [them.id],
+      )).rows;
+      for (const mem of themMembers) {
+        await notify(client, mem.id, 'alliance_signed', { ally: us.name, gangId: us.id });
+      }
+      await h.track(client, ch.account_id, 'diplomacy_alliance_accept', { gangId: us.id, withGangId: them.id });
+      return {
+        ok: true,
+        kind: 'alliance',
+        accepted: true,
+        active: true,
+        until,
+        with: them.name,
+        withId: them.id,
+        defenseBonusPct: Math.round(ALLIANCE_DEFENSE_BONUS * 100),
+      };
+    }
+  } else if (existing) {
+    if (active(existing)) throw new GameError('already', 'A treaty already stands between the families.');
+    if (!existing.accepted) {
+      throw new GameError('pending', existing.proposed_by === us.id
+        ? 'Your pact offer is already on their table.'
+        : 'They already have a pact offer on your table — accept or break it first.');
+    }
+  }
+  if (await activeAllianceCount(client, String(us.id)) >= ALLIANCE_MAX_PER_FAMILY) {
+    throw new GameError('alliance_cap', `Your family can hold at most ${ALLIANCE_MAX_PER_FAMILY} active mutual defense alliances.`);
+  }
+  const up = await client.query(
+    'UPDATE gang_relations SET kind=$3, proposed_by=$4, accepted=false, until=NULL, created_at=now() WHERE gang_a=$1 AND gang_b=$2',
+    [id1, id2, 'alliance', us.id],
+  );
+  if (!up.rowCount) {
+    await client.query(
+      'INSERT INTO gang_relations (gang_a, gang_b, kind, proposed_by) VALUES ($1,$2,$3,$4)',
+      [id1, id2, 'alliance', us.id],
+    );
+  }
+  bus.emit(`gang:${them.id}`, { type: 'alliance_offered', by: us.name });
+  const themLeaders = (await client.query(
+    `SELECT c.id FROM gang_members m JOIN characters c ON c.id=m.character_id AND c.alive AND NOT c.is_npc
+      WHERE m.gang_id=$1 AND m.role IN ('boss','underboss')`,
+    [them.id],
+  )).rows;
+  for (const leader of themLeaders) {
+    await notify(client, leader.id, 'alliance_offered', { by: us.name, gangId: us.id });
+  }
+  await h.track(client, ch.account_id, 'diplomacy_alliance_propose', { gangId: us.id, targetGangId: them.id });
+  return { ok: true, kind: 'alliance', pending: true, to: them.name, toId: them.id };
+}
+
+export async function breakAlliance(
+  ch: CharacterRecord,
+  targetGangId: string,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (!h.owned.gangId) throw new GameError('no_gang', 'Alliances are family business.');
+  if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  const [id1, id2] = pair(h.owned.gangId, targetGangId);
+  const g1 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
+  const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
+  const us = g1?.id === h.owned.gangId ? g1 : g2;
+  const them = g1?.id === h.owned.gangId ? g2 : g1;
+  if (!us) throw new GameError('no_gang', 'That family no longer exists.');
+  if (!isCommandRole(await liveGangRole(client, us.id, ch.id))) {
+    throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  }
+  if (us.npc_flag) throw new GameError('npc', 'NPC families handle their own diplomacy.');
+  const r = (await client.query('SELECT * FROM gang_relations WHERE gang_a=$1 AND gang_b=$2 FOR UPDATE', [id1, id2])).rows[0];
+  if (!r || r.kind !== 'alliance') throw new GameError('no_alliance', 'There is no alliance between the families to break.');
+  const wasActive = active(r);
+  await client.query("DELETE FROM gang_relations WHERE gang_a=$1 AND gang_b=$2 AND kind='alliance'", [id1, id2]);
+  if (them) {
+    bus.emit(`gang:${them.id}`, { type: 'alliance_broken', by: us.name, active: wasActive });
+    if (wasActive) {
+      bus.emit('streets', { type: 'alliance_broken', gang: us.name, on: them.name });
+      const allyMembers = (await client.query(
+        'SELECT c.id FROM gang_members m JOIN characters c ON c.id=m.character_id AND c.alive AND NOT c.is_npc WHERE m.gang_id=$1',
+        [them.id],
+      )).rows;
+      for (const mem of allyMembers) {
+        await notify(client, mem.id, 'alliance_broken', { by: us.name, gangId: us.id });
+      }
+    }
+  }
+  await h.track(client, ch.account_id, 'diplomacy_alliance_break', { gangId: us.id, targetGangId: them?.id ?? targetGangId, wasActive });
+  return { ok: true, kind: 'alliance', broken: true, wasActive, with: them?.name || null };
 }
 
 // ── COALITIONS ──
@@ -248,6 +456,7 @@ export async function formCoalition(ch: CharacterRecord, targetGangId: DomainVal
     [id, targetGangId, h.owned.gangId, new Date(Date.now() + DIPLOMACY.COALITION_MS)]);
   await client.query('INSERT INTO coalition_members (coalition_id, gang_id) VALUES ($1,$2)', [id, h.owned.gangId]);
   bus.emit('streets', { type: 'coalition_formed', against: them.name, by: us.name });
+  await h.track(client, ch.account_id, 'diplomacy_coalition_form', { gangId: us.id, targetGangId: them.id, coalitionId: id });
   return { ok: true, id, against: them.name, needed: DIPLOMACY.COALITION_MIN };
 }
 
@@ -271,6 +480,7 @@ export async function joinCoalition(ch: CharacterRecord, coalitionId: DomainValu
   await client.query('INSERT INTO coalition_members (coalition_id, gang_id) VALUES ($1,$2)', [coalitionId, h.owned.gangId]);
   const n = Number((await client.query('SELECT COUNT(*) c FROM coalition_members WHERE coalition_id=$1', [coalitionId])).rows[0].c);
   if (n === DIPLOMACY.COALITION_MIN) bus.emit('streets', { type: 'coalition_armed', coalition: coalitionId });
+  await h.track(client, ch.account_id, 'diplomacy_coalition_join', { gangId: us.id, coalitionId, members: n, armed: n >= DIPLOMACY.COALITION_MIN });
   return { ok: true, members: n, armed: n >= DIPLOMACY.COALITION_MIN };
 }
 
@@ -299,6 +509,7 @@ export async function leaveCoalition(ch: CharacterRecord, coalitionId: DomainVal
       await client.query('UPDATE coalitions SET formed_by=$2 WHERE id=$1', [coalitionId, remaining[0].gang_id]);
     }
   }
+  await h.track(client, ch.account_id, 'diplomacy_coalition_leave', { gangId: us.id, coalitionId });
   return { ok: true, leftCoalition: true, against: co?.name || null };
 }
 
@@ -339,6 +550,7 @@ export async function diplomacyBoard(client: PoolClientLike, h: DomainValue, { l
     if (d.dominant) dom.push({ gangId: g, ...names[g], districts: d.districts, standing: d.standing });
   }
   const my = gid ? (await client.query('SELECT oathbreaker_until FROM gangs WHERE id=$1', [gid])).rows[0] : null;
+  const activeAllies = gid ? await alliesOf(client, gid) : [];
   return {
     relations: rel.map((r: DomainValue) => {
       const other = r.gang_a === gid ? r.gang_b : r.gang_a;
@@ -347,6 +559,10 @@ export async function diplomacyBoard(client: PoolClientLike, h: DomainValue, { l
         active: active(r), until: r.until,
         seconds: r.until ? Math.max(0, Math.floor((new Date(r.until).getTime() - Date.now()) / 1000)) : null };
     }),
+    alliances: activeAllies.map((a) => ({
+      ...a,
+      defenseBonusPct: Math.round(ALLIANCE_DEFENSE_BONUS * 100),
+    })),
     coalitions: coals.map((c: DomainValue) => ({ id: c.id, against: names[c.target_gang]?.name || '?', againstId: c.target_gang,
       members: Number(c.members), armed: Number(c.members) >= DIPLOMACY.COALITION_MIN,
       mine: myMemberships.has(c.id), targetsMe: c.target_gang === gid,
@@ -354,7 +570,9 @@ export async function diplomacyBoard(client: PoolClientLike, h: DomainValue, { l
     dominant: dom,
     oathbreaker: my?.oathbreaker_until && new Date(my.oathbreaker_until) > new Date()
       ? { seconds: Math.floor((new Date(my.oathbreaker_until).getTime() - Date.now()) / 1000) } : null,
-    levers: { pactDays: DIPLOMACY.PACT_MS / 86400000, coalitionMin: DIPLOMACY.COALITION_MIN,
+    levers: { pactDays: DIPLOMACY.PACT_MS / 86400000, allianceDays: ALLIANCE_MS / 86400000,
+      allianceMax: ALLIANCE_MAX_PER_FAMILY, allianceDefenseBonusPct: Math.round(ALLIANCE_DEFENSE_BONUS * 100),
+      coalitionMin: DIPLOMACY.COALITION_MIN,
       warMult: DIPLOMACY.COALITION_WAR_MULT, seizeMult: DIPLOMACY.COALITION_SEIZE_MULT },
     ...(bounded ? { truncated } : {}),
   };

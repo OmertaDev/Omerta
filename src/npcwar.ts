@@ -1,7 +1,11 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE BLOOD WAR — NPC families as a PvE antagonist (omerta-npc-families-defend-design.md).
-import { GameError, bus, notify } from './game.ts';
+import { GameError, bus, effectiveStat, gainRespect, notify } from './game.ts';
 import { FAMILY_WAR, M3, familyWarRankOf, familyWarWinRankOf, levelOf, jailed, hospitalized, safeHoused, witproActive, penSafe, inHole, usd , coolLeft, coolWait } from './rules.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
+
+const BLOOD_WAR_WINNER_RESPECT = 250;
+const BLOOD_WAR_PARTICIPANT_RESPECT = 100;
 
 const cooling = (ch: CharacterRecord) => coolLeft(ch.family_raid_at);
 const pactBetween = async (client: PoolClientLike, a: DomainValue, b: DomainValue) => {
@@ -19,7 +23,8 @@ function regenPool(row: DomainValue, now = new Date()) {
 }
 
 const defenseOf = (pool: DomainValue) => Math.round(FAMILY_WAR.DEF_MAX * Math.min(1, pool / FAMILY_WAR.POOL_MAX));
-const raiderPower = (ch: CharacterRecord) => Number(ch.muscle) + Number(ch.cunning) / 2; // the standover/shakedown contest shape
+const raiderPower = (ch: CharacterRecord, owned: Record<string, unknown> = {}) =>
+  effectiveStat(ch, 'muscle', owned) + effectiveStat(ch, 'cunning', owned) * 0.5; // the standover/shakedown contest shape
 
 export async function warBoard(db: Queryable, ch: DomainValue = null) {
   const rows = (await db.query(
@@ -110,6 +115,14 @@ export function createNpcRaidLockHooks(accountId: string, npcGangId: string) {
             acctIds.add(String(dec.account_id));
             if (dec.alive) charIds.add(String(dec.id));
           }
+          const gangMembers = (await client.query(
+            'SELECT c.id, c.account_id FROM gang_members m JOIN characters c ON c.id=m.character_id AND c.alive AND NOT c.is_npc WHERE m.gang_id=$1',
+            [gm.gang_id],
+          )).rows;
+          for (const gmRow of gangMembers) {
+            charIds.add(String(gmRow.id));
+            acctIds.add(String(gmRow.account_id));
+          }
         }
       }
       for (const cid of [...charIds].sort()) {
@@ -175,7 +188,7 @@ export async function raidFamily(
 
   const def = defenseOf(poolNow);
   const p = process.env.FAMILY_RAID_P != null ? Number(process.env.FAMILY_RAID_P)
-    : Math.min(FAMILY_WAR.MAX_P, Math.max(FAMILY_WAR.MIN_P, FAMILY_WAR.BASE_P + (raiderPower(ch) - def) / FAMILY_WAR.DEF_SCALE));
+    : Math.min(FAMILY_WAR.MAX_P, Math.max(FAMILY_WAR.MIN_P, FAMILY_WAR.BASE_P + (raiderPower(ch, h.owned) - def) / FAMILY_WAR.DEF_SCALE));
   const roll = Math.random();
   await h.rngLog(client, ch.id, `family:${gangId}`, roll, roll < p ? 'raid' : 'repelled');
 
@@ -218,14 +231,68 @@ export async function raidFamily(
     if (warRow) warWon = true;
   }
 
+  let hotLootDrop: Record<string, unknown> | null = null;
+  let warParticipants = 0;
   if (warWon && warRow) {
     await client.query('UPDATE npc_wars SET resolved=true WHERE attacker_gang=$1 AND npc_gang=$2 AND NOT resolved', [myGang, gangId]);
-    const dec = (await client.query('SELECT account_id FROM characters WHERE id=$1', [warRow.declared_by])).rows[0];
-    if (dec) {
-      if (prelockedAccountIds && String(dec.account_id) !== String(ch.account_id) && !prelockedAccountIds.has(String(dec.account_id))) {
+    const warStart = new Date(new Date(String(warRow.ends_at)).getTime() - FAMILY_WAR.WAR.MS);
+    const participantRows = (await client.query(
+      `SELECT DISTINCT c.id, c.account_id
+         FROM gang_members m
+         JOIN characters c ON c.id = m.character_id AND c.alive AND NOT c.is_npc
+        WHERE m.gang_id = $1
+          AND (
+            c.id = $2
+            OR c.id = $3
+            OR EXISTS (
+              SELECT 1 FROM rng_audit ra
+               WHERE ra.character_id = c.id
+                 AND ra.action = $4
+                 AND ra.outcome = 'raid'
+                 AND ra.at >= $5
+            )
+          )`,
+      [myGang, ch.id, warRow.declared_by, `family:${gangId}`, warStart],
+    )).rows;
+    const participantAccounts = new Set<string>([String(ch.account_id)]);
+    const otherParticipantCharIds = new Set<string>();
+    for (const row of participantRows) {
+      if (row.account_id) participantAccounts.add(String(row.account_id));
+      if (row.id && String(row.id) !== String(ch.id)) otherParticipantCharIds.add(String(row.id));
+    }
+    const dec = (await client.query('SELECT id, account_id, alive FROM characters WHERE id=$1', [warRow.declared_by])).rows[0];
+    if (dec?.account_id) {
+      participantAccounts.add(String(dec.account_id));
+      if (dec.alive && String(dec.id) !== String(ch.id)) otherParticipantCharIds.add(String(dec.id));
+    }
+    const sortedAccounts = [...participantAccounts].sort();
+    for (const aid of sortedAccounts) {
+      if (prelockedAccountIds && aid !== String(ch.account_id) && !prelockedAccountIds.has(aid)) {
         throw new GameError('contention', 'War campaign state shifted — retry.');
       }
-      await client.query('UPDATE account_persistent SET family_wars_won = family_wars_won + 1 WHERE account_id=$1', [dec.account_id]);
+    }
+    for (const aid of sortedAccounts) {
+      await client.query('UPDATE account_persistent SET family_wars_won = family_wars_won + 1 WHERE account_id=$1', [aid]);
+    }
+    warParticipants = sortedAccounts.length;
+    gainRespect(h, ch, BLOOD_WAR_WINNER_RESPECT);
+    for (const cid of [...otherParticipantCharIds].sort()) {
+      await client.query('UPDATE characters SET respect = respect + $2 WHERE id=$1 AND alive', [cid, BLOOD_WAR_PARTICIPANT_RESPECT]);
+      await notify(client, cid, 'family_war_won', { family: g.name, winner: ch.name, respect: BLOOD_WAR_PARTICIPANT_RESPECT });
+    }
+    await client.query('SAVEPOINT blood_war_hl');
+    try {
+      const hl = await rollActivityHotLoot(client, h, ch, {
+        source: 'blood_war',
+        dropChance: 1.0,
+        pityDelta: 1,
+        minTier: 'rare',
+        isHuman: !h.acct?.agent_flag,
+      });
+      hotLootDrop = (hl.drop as Record<string, unknown> | null) || null;
+      await client.query('RELEASE SAVEPOINT blood_war_hl');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT blood_war_hl').catch(() => {});
     }
     bus.emit('streets', { type: 'family_war_won', who: ch.name, family: g.name });
   }
@@ -242,11 +309,13 @@ export async function raidFamily(
       [gangId, ch.id, new Date(now.getTime() + FAMILY_WAR.AGGRO_DELAY_MS)]);
     manhunt = true;
   }
-  await h.track(client, ch.account_id, 'family_raid', { gang: gangId, success: true, loot, countered, conquered });
+  await h.track(client, ch.account_id, 'family_raid', { gang: gangId, success: true, loot, countered, conquered, warWon });
   bus.emit('streets', { type: 'family_raided', who: ch.name, family: g.name, loot });
   return { ok: true, success: true, family: g.name, loot, countered, conquered, warWon, manhunt,
     manhuntSeconds: manhunt ? Math.round(FAMILY_WAR.AGGRO_DELAY_MS / 1000) : 0,
-    hospSeconds: countered ? Math.round(FAMILY_WAR.COUNTER_HOSP_MS / 1000) : 0 };
+    hospSeconds: countered ? Math.round(FAMILY_WAR.COUNTER_HOSP_MS / 1000) : 0,
+    ...(warWon ? { warRespect: BLOOD_WAR_WINNER_RESPECT, warParticipants } : {}),
+    ...(hotLootDrop ? { hotLootDrop } : {}) };
 }
 
 // ══════════════════ THE FAMILY WAR (formal declaration) ══════════════════
@@ -294,6 +363,12 @@ export async function declareNpcWar(ch: CharacterRecord, gangId: DomainValue, cl
   await client.query('DELETE FROM npc_wars WHERE attacker_gang=$1 AND npc_gang=$2', [h.owned.gangId, gangId]);
   await client.query('INSERT INTO npc_wars (attacker_gang, npc_gang, score, ends_at, declared_by) VALUES ($1,$2,0,$3,$4)',
     [h.owned.gangId, gangId, ends, ch.id]);
+  await h.track(client, ch.account_id, 'family_war_declare', {
+    gangId: h.owned.gangId,
+    npcGangId: gangId,
+    npcFamily: g.name,
+    cost: W.COST,
+  });
   bus.emit('streets', { type: 'family_war_declared', who: ch.name, family: g.name });
   return { ok: true, family: g.name, endsSeconds: Math.round(ms / 1000), winScore: W.WIN_SCORE, points: W.RAID_POINTS, cost: W.COST };
 }

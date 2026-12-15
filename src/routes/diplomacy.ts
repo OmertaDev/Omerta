@@ -13,6 +13,10 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Diplomacy.acceptPact(ch, req.params.gangId, client, h)));
     app.delete('/v1/diplomacy/pact/:gangId', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Diplomacy.breakPact(ch, req.params.gangId, client, h)));
+    app.post('/v1/diplomacy/alliance/:gangId', { preHandler: auth }, async (req: { user: { sub: string }; params: { gangId: string } }) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Diplomacy.proposeOrAcceptAlliance(ch, req.params.gangId, client, h)));
+    app.post('/v1/diplomacy/alliance/:gangId/break', { preHandler: auth }, async (req: { user: { sub: string }; params: { gangId: string } }) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Diplomacy.breakAlliance(ch, req.params.gangId, client, h)));
     app.post('/v1/diplomacy/coalition/:gangId', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Diplomacy.formCoalition(ch, req.params.gangId, client, h)));
     app.post('/v1/diplomacy/coalition/:id/join', { preHandler: auth }, async (req: DomainValue) =>

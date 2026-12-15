@@ -901,7 +901,8 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       const s = await safe('season rollover', () => runSeasonRollover(pool));
       if (s?.converted > 0) console.log(`📅 season ${s.season}: converted ${s.converted} characters`);
       if (s?.reckoning) console.log(`🏆 season ${s.reckoning.season} closed — ${s.reckoning.champion || 'nobody'} took the city` +
-        (s.reckoning.family ? `, ${s.reckoning.family} held ${s.reckoning.districts} district(s)` : ''));
+        (s.reckoning.family ? `, ${s.reckoning.family} held ${s.reckoning.districts} district(s)` : '') +
+        (Array.isArray(s.reckoning.arenaCups) && s.reckoning.arenaCups.length ? ` · ${s.reckoning.arenaCups.length} Arena cups archived` : ''));
     } finally {
       seasonTicking = false;
     }

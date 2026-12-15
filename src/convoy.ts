@@ -2,7 +2,8 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // SMUGGLING CONVOYS (design: omerta-convoys-design.md). Bulk goods on a real clock — visible on
 import crypto from 'node:crypto';
 import { postPower } from './roster.ts';
-import { GameError, assertStreetActor, bus, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery } from './game.ts';
+import { GameError, assertStreetActor, bus, effectiveStat, loadOwned, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery } from './game.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
 import { CONVOY, COMMISSION, SKILLS, UNDERWORLD, NOTORIETY, guardTierOf, DISTRICTS, GOODS, goodPriceOf, priceBlock, drugOf, carOf,
   levelOf, weekOf, rigOf, rigUpgradeCost, haulerRankOf, banditRankOf, haulerTierOf, smuggleRepPerks, pathFx, M3 , jailed, hospitalized, safeHoused, witproActive, usd, art,
   REGIMEN, disciplineLvlOf , districtName, CRIME_SYNERGY, flashpointOf, hasActiveInsideTip } from './rules.ts';
@@ -335,7 +336,9 @@ export async function claimConvoyEscort(ch: CharacterRecord, convoyId: DomainVal
   const ambushedByMe = (await client.query('SELECT 1 FROM convoy_ambushes WHERE convoy_id=$1 AND character_id=$2', [c.id, ch.id])).rows[0];
   if (ambushedByMe) throw new GameError('ambusher', "You already ambushed this convoy — you can't ride shotgun on it.");
   ch.energy = Number(ch.energy) - ESCORT_ENERGY;
-  const defBoost = 18 + Math.floor((Number(ch.muscle || 0) + Number(ch.speed || 0)) / 6);
+  const escortPower = effectiveStat(ch, 'muscle', h.owned, { pvpScale: 0.5 })
+    + effectiveStat(ch, 'speed', h.owned, { pvpScale: 0.5 }) * 0.5;
+  const defBoost = 18 + Math.floor(escortPower / 6);
   const nextGuards = Math.floor(Number(c.guards || 0)) + defBoost;
   await client.query('UPDATE convoys SET guards=$2 WHERE id=$1', [c.id, nextGuards]);
   await client.query('UPDATE convoy_contracts SET escort_id=$2 WHERE convoy_id=$1', [c.id, ch.id]);
@@ -414,8 +417,21 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
     ch.inside_tip_district = null;
     ch.inside_tip_until = null;
   }
-  const atk = (Number(ch.muscle) + Number(ch.speed) * 0.5 + rand(30)) * (usedTip ? CRIME_SYNERGY.INSIDE_TIP_AMBUSH_ATK_MULT : 1);
-  const def = guardDef + turfDef + lockdown + qm + rand(30);
+  let defenderDef = 0;
+  const defenderId = preContract?.escort_id || c.owner_character || null;
+  if (defenderId) {
+    const defCh = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive', [defenderId])).rows[0] as CharacterRecord | undefined;
+    if (defCh) {
+      const defOwned = await loadOwned(client, defCh);
+      const defPower = effectiveStat(defCh, 'muscle', defOwned, { pvpScale: 0.5 })
+        + effectiveStat(defCh, 'speed', defOwned, { pvpScale: 0.5 }) * 0.5;
+      defenderDef = Math.floor(defPower * (preContract?.escort_id ? 0.25 : 0.15));
+    }
+  }
+  const atkPower = effectiveStat(ch, 'muscle', h.owned, { pvpScale: 0.5 })
+    + effectiveStat(ch, 'speed', h.owned, { pvpScale: 0.5 }) * 0.5;
+  const atk = (atkPower + rand(30)) * (usedTip ? CRIME_SYNERGY.INSIDE_TIP_AMBUSH_ATK_MULT : 1);
+  const def = guardDef + defenderDef + turfDef + lockdown + qm + rand(30);
   await h.rngLog(client, ch.id, `convoy:ambush:${convoyId}`,
     Math.round(atk * 100) / 100,
     `${atk > def ? 'hijacked' : 'repelled'} (def ${Math.round(def * 100) / 100}${lockdown ? ', lockdown' : ''}${qm ? `, quartermaster +${qm}` : ''}${prior ? `, guards worn ${prior}` : ''})`);
@@ -442,10 +458,27 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
       if (c.insured && lossValue > 0)
         await client.query('UPDATE convoys SET insured_loss=$2 WHERE id=$1', [convoyId, Number(c.insured_loss || 0) + lossValue]);
       await bumpFreight(client, ch, 'hijack', lossValue);
+      if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'convoy', 1);
+      let hotLootDrop: Record<string, unknown> | null = null;
+      if (grab > 0) {
+        await client.query('SAVEPOINT ambush_stash_hl');
+        try {
+          const hl = await rollActivityHotLoot(client, h, ch, {
+            source: 'convoy_ambush',
+            dropChance: 0.28,
+            pityDelta: 1,
+            isHuman: !h.acct?.agent_flag,
+          });
+          hotLootDrop = hl.drop;
+          await client.query('RELEASE SAVEPOINT ambush_stash_hl');
+        } catch {
+          await client.query('ROLLBACK TO SAVEPOINT ambush_stash_hl').catch(() => {});
+        }
+      }
       if (c.owner_character) await h.notify(client, c.owner_character, 'convoy_hit', { from: c.origin, to: c.destination, taken: grab, cargoKind: 'stash' });
       bus.emit('streets', { type: 'convoy_hijacked', by: ch.name, from: c.origin, to: c.destination });
       await h.track(client, ch.account_id, 'convoy_ambush', { win: true, taken: grab, cargoKind: 'stash' });
-      return { ok: true, win: true, cargoKind: 'stash', drug: contract.drug_id, taken: grab, trunkFull: false };
+      return { ok: true, win: true, cargoKind: 'stash', drug: contract.drug_id, taken: grab, trunkFull: false, ...(hotLootDrop ? { hotLootDrop } : {}) };
     }
     // take what the trunk holds — a pure ownership transfer; the rest rolls on to the docks
     const manifest = await manifestOf(client, convoyId);
@@ -464,10 +497,27 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
     if (c.insured && lossValue > 0)
       await client.query('UPDATE convoys SET insured_loss=$2 WHERE id=$1', [convoyId, Number(c.insured_loss || 0) + lossValue]);
     await bumpFreight(client, ch, 'hijack', lossValue); // THE HIGHWAYMAN legend (Tier-4) — the value taken off the road
+    if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'convoy', 1);
+    let hotLootDrop: Record<string, unknown> | null = null;
+    if (taken > 0) {
+      await client.query('SAVEPOINT ambush_hl');
+      try {
+        const hl = await rollActivityHotLoot(client, h, ch, {
+          source: 'convoy_ambush',
+          dropChance: 0.28,
+          pityDelta: 1,
+          isHuman: !h.acct?.agent_flag,
+        });
+        hotLootDrop = hl.drop;
+        await client.query('RELEASE SAVEPOINT ambush_hl');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT ambush_hl').catch(() => {});
+      }
+    }
     if (c.owner_character) await h.notify(client, c.owner_character, 'convoy_hit', { from: c.origin, to: c.destination, taken }); // NPC convoys have no owner to notify (step three)
     bus.emit('streets', { type: 'convoy_hijacked', by: ch.name, from: c.origin, to: c.destination });
     await h.track(client, ch.account_id, 'convoy_ambush', { win: true, taken });
-    return { ok: true, win: true, taken, trunkFull: space <= 0 };
+    return { ok: true, win: true, taken, trunkFull: space <= 0, ...(hotLootDrop ? { hotLootDrop } : {}) };
   }
   ch.health = Math.max(1, Number(ch.health) - (20 + Math.floor(rand(20))));
   ch.hosp_until = new Date(Date.now() + CONVOY.FAIL_HOSP_MS);
@@ -597,6 +647,7 @@ export async function collectConvoy(ch: CharacterRecord, convoyId: DomainValue, 
     await client.query('UPDATE convoys SET insured_loss=0 WHERE id=$1', [convoyId]);
   }
   let escortPaid = 0, escortRefunded = 0, streetTaxTake = 0;
+  let hotLootDrop: Record<string, unknown> | null = null;
   if (left === 0) {
     if (contract) {
       const reward = Math.floor(Number(contract.escort_reward || 0));
@@ -632,8 +683,24 @@ export async function collectConvoy(ch: CharacterRecord, convoyId: DomainValue, 
       }
     }
     await client.query("UPDATE convoys SET status='done' WHERE id=$1", [convoyId]);
-    if (taken > 0) await bumpMastery(client, h, ch, 'commerce', 'convoy');
-    if (taken > 0) await bumpStanding(client, h, ch, 'harbor', 3, { action: 'collect' }); // landed freight seals the relationship
+    if (taken > 0) {
+      await bumpMastery(client, h, ch, 'commerce', 'convoy');
+      await bumpStanding(client, h, ch, 'harbor', 3, { action: 'collect' }); // landed freight seals the relationship
+      if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'convoy', 1);
+      await client.query('SAVEPOINT convoy_hl');
+      try {
+        const hl = await rollActivityHotLoot(client, h, ch, {
+          source: 'convoy_deliver',
+          dropChance: 0.25,
+          pityDelta: 1,
+          isHuman: !h.acct?.agent_flag,
+        });
+        hotLootDrop = hl.drop;
+        await client.query('RELEASE SAVEPOINT convoy_hl');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT convoy_hl').catch(() => {});
+      }
+    }
   }
   if (streetTaxTake > 0) {
     await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [streetTaxTake]);
@@ -647,6 +714,7 @@ export async function collectConvoy(ch: CharacterRecord, convoyId: DomainValue, 
     insurance,
     ...(escortPaid > 0 ? { escortPaid } : {}),
     ...(escortRefunded > 0 ? { escortRefunded } : {}),
+    ...(hotLootDrop ? { hotLootDrop } : {}),
   };
 }
 

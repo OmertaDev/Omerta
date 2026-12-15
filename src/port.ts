@@ -1,7 +1,8 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE PORT — maritime smuggling (omerta-the-port-design.md). Boats are an ownable vessel class (bought
 import crypto from 'node:crypto';
-import { GameError, assertStreetActor, bus, bumpMastery, masteryFx, gainRespect } from './game.ts';
+import { GameError, assertStreetActor, bus, effectiveStat, loadOwned, bumpMastery, masteryFx, gainRespect } from './game.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
 import { PORT, COMMISSION, DRUGS, NOTORIETY, boatOf, portRouteOf, boatResale, interdictChance, effHold, effSpeed, boatUpgradeCost, portRankOf, fenceMultOf, levelOf, weekOf, priceBlock, tradeRankIdx, cityHourOf, smugglerTierOf, smuggleRepPerks, notorietyNow, rollRarity, rarityUtilityBps, jailed, hospitalized, safeHoused, witproActive, usd, art, districtName, coolLeft, coolWait } from './rules.ts';
 import { logCollect } from './collection.ts';
 import { activeDecree } from './commission.ts';
@@ -292,6 +293,23 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
     const sale = Number(boat.run_hold) * route.sell;
     gainRespect(h, ch, 10 + Math.min(25, Math.floor(sale / 10000)));
     await bumpMastery(client, h, ch, 'seamanship', 'port'); // THE TRADES — the clean LANDING is the seamanship, warehouse or fence
+    if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'port', 1);
+    let hotLootDrop: Record<string, unknown> | null = null;
+    await client.query('SAVEPOINT port_run_hl');
+    try {
+      const routeLvl = Number(route.minLvl || 1);
+      const hl = await rollActivityHotLoot(client, h, ch, {
+        source: 'port_run',
+        dropChance: Math.min(0.45, 0.20 + (routeLvl >= 20 ? 0.12 : routeLvl >= 12 ? 0.06 : 0)),
+        pityDelta: 1,
+        minTier: routeLvl >= 25 ? 'uncommon' : null,
+        isHuman: !h.acct?.agent_flag,
+      });
+      hotLootDrop = hl.drop;
+      await client.query('RELEASE SAVEPOINT port_run_hl');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT port_run_hl').catch(() => {});
+    }
     if (precursors) {
       const rankIdx = tradeRankIdx(Number(ch.trade_rep || 0));
       const unlocked = DRUGS.filter((d) => d.unlock <= rankIdx);
@@ -320,13 +338,17 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
         ok: true, interdicted: false,
         precursors: { drug: drug.id, drugName: drug.name, qty: makingsQty, crates },
         cost: Number(boat.run_cost), toll, route: route.id, routeName: route.name,
+        ...(hotLootDrop ? { hotLootDrop } : {}),
       };
     }
     if (warehouse) {
       await client.query('UPDATE characters SET contraband = contraband + $2 WHERE id=$1', [ch.id, sale]);
       await clearRun();
       await h.track(client, ch.account_id, 'port', { act: 'warehouse', route: route.id, value: sale });
-      return { ok: true, interdicted: false, warehoused: sale, cost: Number(boat.run_cost), route: route.id, routeName: route.name };
+      return {
+        ok: true, interdicted: false, warehoused: sale, cost: Number(boat.run_cost), route: route.id, routeName: route.name,
+        ...(hotLootDrop ? { hotLootDrop } : {}),
+      };
     }
     ch.cash = Number(ch.cash) + sale;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: sale, reason: 'port:sale' });
@@ -336,7 +358,11 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
     if (sale >= 250000) bus.emit('streets', { type: 'port_landing', by: ch.name, route: route.id, routeName: route.name, value: sale });
     await h.track(client, ch.account_id, 'port', { act: 'land', route: route.id, sale, toll });
     const escortSpent = boat.run_escort ? PORT.ESCORT_COST : 0;
-    return { ok: true, interdicted: false, landed: sale, cost: Number(boat.run_cost), escortCost: escortSpent, net: sale - Number(boat.run_cost) - escortSpent - toll, toll, route: route.id, routeName: route.name };
+    return {
+      ok: true, interdicted: false, landed: sale, cost: Number(boat.run_cost), escortCost: escortSpent,
+      net: sale - Number(boat.run_cost) - escortSpent - toll, toll, route: route.id, routeName: route.name,
+      ...(hotLootDrop ? { hotLootDrop } : {}),
+    };
   }
   const rawFine = Math.max(0, Math.floor(Number(boat.run_cost) * PORT.FINE_RATE));
   const fromPocket = Math.min(rawFine, Math.max(0, Math.floor(Number(ch.cash))));
@@ -445,8 +471,19 @@ export async function interceptRun(ch: CharacterRecord, targetBoatId: DomainValu
   await h.ledger(client, { characterId: ch.id, currency: 'ammo', amount: -S.PIRATE_AMMO, reason: 'port:piracy' });
 
   const route = portRouteOf(boat.run_route), spec = boatOf(boat.kind);
-  const atk = Number(ch.muscle) + Number(ch.speed) * 0.5 + pursuit * 0.4 + rand(30);
-  const def = effSpeed(boat, spec) * 0.6 + (boat.run_escort ? S.ESCORT_VS_PIRATE : 0) + rand(30);
+  const pirateStat = effectiveStat(ch, 'muscle', h.owned, { pvpScale: 0.5 })
+    + effectiveStat(ch, 'speed', h.owned, { pvpScale: 0.5 }) * 0.5;
+  let runnerStat = 0;
+  if (boat.character_id) {
+    const runnerCh = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive', [boat.character_id])).rows[0] as CharacterRecord | undefined;
+    if (runnerCh) {
+      const runnerOwned = await loadOwned(client, runnerCh);
+      runnerStat = effectiveStat(runnerCh, 'muscle', runnerOwned, { pvpScale: 0.5 }) * 0.35
+        + effectiveStat(runnerCh, 'speed', runnerOwned, { pvpScale: 0.5 }) * 0.45;
+    }
+  }
+  const atk = pirateStat + pursuit * 0.4 + rand(30);
+  const def = runnerStat + effSpeed(boat, spec) * 0.6 + (boat.run_escort ? S.ESCORT_VS_PIRATE : 0) + rand(30);
   const win = process.env.PORT_PIRATE_WIN != null ? process.env.PORT_PIRATE_WIN === '1' : atk > def; // TEST-ONLY roll knob
   await h.rngLog(client, ch.id, `port:piracy:${targetBoatId}`, Math.round(atk * 100) / 100,
     `${win ? 'boarded' : 'outrun'} (def ${Math.round(def * 100) / 100}${boat.run_escort ? ', escorted' : ''})`);
@@ -468,8 +505,23 @@ export async function interceptRun(ch: CharacterRecord, targetBoatId: DomainValu
     await h.notify(client, boat.character_id, 'port_pirated', { route: boat.run_route, routeName: route?.name, taken: take });
     if (take >= 250000) bus.emit('streets', { type: 'port_piracy', by: ch.name, route: route?.id, routeName: route?.name });
     await bumpMastery(client, h, ch, 'seamanship', 'piracy'); // THE TRADES — a prize taken at sea
+    if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'port', 1);
+    let hotLootDrop: Record<string, unknown> | null = null;
+    await client.query('SAVEPOINT piracy_hl');
+    try {
+      const hl = await rollActivityHotLoot(client, h, ch, {
+        source: 'port_piracy',
+        dropChance: 0.30,
+        pityDelta: 1,
+        isHuman: !h.acct?.agent_flag,
+      });
+      hotLootDrop = hl.drop;
+      await client.query('RELEASE SAVEPOINT piracy_hl');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT piracy_hl').catch(() => {});
+    }
     await h.track(client, ch.account_id, 'port', { act: 'piracy', win: true, take });
-    return { ok: true, op: 'piracy', win: true, take, route: boat.run_route, routeName: route?.name };
+    return { ok: true, op: 'piracy', win: true, take, route: boat.run_route, routeName: route?.name, ...(hotLootDrop ? { hotLootDrop } : {}) };
   }
   ch.health = Math.max(1, Number(ch.health) - (20 + rand(20)));
   ch.hosp_until = new Date(Date.now() + S.FAIL_HOSP_MS);

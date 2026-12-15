@@ -8,12 +8,13 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // the character-cash check is untouched and the treasury check reconciles them. The on-chain
 // tradeable-NFT layer (minted_onchain) is dormant/deferred, the M6 pattern.
 import { postPower } from './roster.ts';
-import { GameError, assertStreetActor, bus, effectiveStat } from './game.ts';
+import { GameError, assertStreetActor, bus, effectiveStat, loadOwned } from './game.ts';
 import { DISTRICTS, TERRITORY_RACKETS, TERRITORY_TYPES, territoryTierOf, territoryTypeOf, territoryBuildCost, territoryFortCost, territoryRankOf, syndicateOf, TERRITORY_SYNDICATE_MIN, levelOf, CONSTANTS, rosterMult, charterFx, M3, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
 import { assertNoPendingTruceOffer, canFieldCommand, recordInfrastructureWarPoints } from './social/shared.ts';
 import { claimMatchingSabotage } from './social/contracts.ts';
 import { serviceGangWarBonds, recordTurfMomentum } from './social/gangs.ts';
-import { pactActive } from './diplomacy.ts';
+import { ALLIANCE_DEFENSE_BONUS, alliesOf, pactActive } from './diplomacy.ts';
+import { rollActivityHotLoot } from './hotloot.ts';
 
 const canCommand = (h: ActionContext) => canFieldCommand(h);
 
@@ -431,8 +432,10 @@ export async function raidRivalRacket(ch: CharacterRecord, districtId: DomainVal
   const eff = effectiveStat(ch, 'muscle', h.owned, { pvpScale: 1 }) + effectiveStat(ch, 'cunning', h.owned, { pvpScale: 1 }) / 2;
   const specActive = await specialistLive(client, r);
   const effFort = Number(r.fortitude) + specFort(r, specActive); // step five: a live specialist stiffens the defense on top of bought fortitude
-  const p = Math.max(CONSTANTS.TERRITORY_RIVAL_MIN_P, Math.min(CONSTANTS.TERRITORY_RIVAL_MAX_P,
-    CONSTANTS.TERRITORY_RIVAL_BASE_P + (eff - 30) / CONSTANTS.TERRITORY_RIVAL_STAT_SCALE - effFort * CONSTANTS.TERRITORY_RIVAL_FORT_DEF));
+  const ownerAllies = r.owner_gang ? await alliesOf(client, r.owner_gang) : [];
+  const allyDefMult = ownerAllies.length > 0 ? (1 - ALLIANCE_DEFENSE_BONUS) : 1;
+  const rawP = CONSTANTS.TERRITORY_RIVAL_BASE_P + (eff - 30) / CONSTANTS.TERRITORY_RIVAL_STAT_SCALE - effFort * CONSTANTS.TERRITORY_RIVAL_FORT_DEF;
+  const p = Math.max(CONSTANTS.TERRITORY_RIVAL_MIN_P, Math.min(CONSTANTS.TERRITORY_RIVAL_MAX_P, rawP * allyDefMult));
   const pEff = process.env.TERRITORY_RIVAL_RAID_P != null ? Number(process.env.TERRITORY_RIVAL_RAID_P) : p; // TEST-ONLY roll knob
   const roll = Math.random();
   const win = roll < pEff;
@@ -456,12 +459,28 @@ export async function raidRivalRacket(ch: CharacterRecord, districtId: DomainVal
   await recordInfrastructureWarPoints(client, h.owned.gangId, r.owner_gang, 2);
   const turfMom = await recordTurfMomentum(client, h.owned.gangId, districtId, 6);
   const sab = await claimMatchingSabotage(client, ch, h, 'racket', String(districtId), String(districtId));
+  await h.bumpDaily(client, ch.id, 'territory', 1);
+  let hotLootDrop: Record<string, unknown> | null = null;
+  await client.query('SAVEPOINT territory_raid_hl');
+  try {
+    const hl = await rollActivityHotLoot(client, h, ch, {
+      source: 'territory_raid',
+      dropChance: 0.30,
+      pityDelta: 1,
+      isHuman: !h.acct?.agent_flag,
+    });
+    hotLootDrop = (hl.drop as Record<string, unknown> | null) || null;
+    await client.query('RELEASE SAVEPOINT territory_raid_hl');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT territory_raid_hl').catch(() => {});
+  }
   bus.emit(`gang:${r.owner_gang}`, { type: 'racket_raided', district: districtId, lost: cut });
   await h.track(client, ch.account_id, 'territory_raid', { district: districtId, win: true, cut });
   return { ok: true, op: 'racket', district: districtId, win: true, cut,
     cooldownSeconds: Math.round(CONSTANTS.TERRITORY_RIVAL_CD_MS / 1000),
     ...(turfMom > 0 ? { turfMomentum: 6 } : {}),
-    ...(sab.claimed > 0 ? { sabotageClaimed: sab.paid } : {}) };
+    ...(sab.claimed > 0 ? { sabotageClaimed: sab.paid } : {}),
+    ...(hotLootDrop ? { hotLootDrop } : {}) };
 }
 
 // ── STEP FIVE — RACKET SPECIALISTS + SPECIAL OPERATIONS ──
@@ -476,7 +495,7 @@ export async function assignSpecialist(ch: CharacterRecord, districtId: DomainVa
   const r = (await client.query('SELECT * FROM territory_rackets WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!r || r.owner_gang !== h.owned.gangId) throw new GameError('no_racket', "Your family doesn't run that operation.");
   const m = (await client.query(
-    `SELECT c.id, c.muscle, c.cunning, c.respect, c.name FROM characters c
+    `SELECT c.id, c.account_id, c.muscle, c.cunning, c.respect, c.name, c.gear_loadout FROM characters c
        JOIN gang_members gm ON gm.character_id = c.id
       WHERE c.id=$1 AND c.alive AND gm.gang_id=$2`, [memberId, h.owned.gangId])).rows[0];
   if (!m) throw new GameError('not_member', "That's not one of your made men.");
@@ -485,7 +504,8 @@ export async function assignSpecialist(ch: CharacterRecord, districtId: DomainVa
   const busy = (await client.query('SELECT district_id FROM territory_rackets WHERE owner_gang=$1 AND specialist=$2 AND district_id<>$3',
     [h.owned.gangId, memberId, districtId])).rows[0];
   if (busy) throw new GameError('assigned', `${m.name} is already running the ${busy.district_id} operation.`);
-  const power = Number(m.muscle) + Number(m.cunning);
+  const memberOwned = String(m.id) === String(ch.id) ? h.owned : await loadOwned(client, m);
+  const power = effectiveStat(m, 'muscle', memberOwned) + effectiveStat(m, 'cunning', memberOwned);
   await client.query('UPDATE territory_rackets SET specialist=$2, spec_power=$3 WHERE district_id=$1', [districtId, memberId, power]);
   await h.track(client, ch.account_id, 'territory_specialist', { district: districtId, member: memberId });
   return { ok: true, district: districtId, specialist: m.name, fortBonus: Math.floor(power / CONSTANTS.SPECIALIST_FORT_DIV) };
@@ -540,6 +560,7 @@ export async function runTerritoryOp(ch: CharacterRecord, districtId: DomainValu
     await client.query('UPDATE territory_rackets SET scrutiny=0, scrutiny_at=now(), op_at=now() WHERE district_id=$1', [districtId]);
     op = 'cook_books'; result = { scrutiny: 0 };
   }
+  await h.bumpDaily(client, ch.id, 'territory', 1);
   await h.track(client, ch.account_id, 'territory_op', { district: districtId, op });
   return { ok: true, district: districtId, op, ...result };
 }
@@ -571,6 +592,8 @@ export async function territoryOf(pool: DomainValue, gangId: DomainValue) {
   const heldCount = Number((await pool.query('SELECT COUNT(*) n FROM districts WHERE holder_gang=$1', [gangId])).rows[0]?.n || 0);
   const upkeepScale = territoryUpkeepScale(heldCount);
   const { heatMult, padMult } = await familyMults(pool, gangId, g?.charter);
+  const allies = await alliesOf(pool, gangId);
+  const alliedDefenseBonusPct = allies.length > 0 ? Math.round(ALLIANCE_DEFENSE_BONUS * 100) : 0;
   const specLiveMap: DomainRow = {};
   for (const r of rows) {
     if (r.specialist && !(r.specialist in specLiveMap)) {
@@ -601,7 +624,9 @@ export async function territoryOf(pool: DomainValue, gangId: DomainValue) {
       ghostSeconds: r.op_ghost_until ? Math.max(0, Math.ceil((new Date(r.op_ghost_until).getTime() - nowMs) / 1000)) : 0,
       protectionBps: Number(r.protection_bps || 0),
       customsTollBps: Number(r.customs_toll_bps ?? 500),
-      blockadeSeconds: r.customs_blockade_until ? Math.max(0, Math.ceil((new Date(r.customs_blockade_until).getTime() - nowMs) / 1000)) : 0 };
+      blockadeSeconds: r.customs_blockade_until ? Math.max(0, Math.ceil((new Date(r.customs_blockade_until).getTime() - nowMs) / 1000)) : 0,
+      alliedDefenseBonusPct,
+      allies: allies.map((a) => ({ gangId: a.gangId, name: a.name, tag: a.tag })) };
   });
 }
 
