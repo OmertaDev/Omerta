@@ -23,9 +23,11 @@ for (const id of ['canonical-market', 'coordination', 'worldgraph']) {
   const summary = section.html.match(/<p>(.*?)<\/p>/s)[1];
   assert(home.includes(summary) && markdown.includes(summary), `${id} status differs between site and Codex`);
 }
-// Current market copy binds to the fixed manager/Hook source, independently of legacy game levers.
+// Current market copy binds to the manager, restricted token, router and Hook source, independently of legacy game levers.
 const manager = read('omerta-contracts/src/market-v2/core/OmertaPoolManagerV2.sol');
 const hook = read('omerta-contracts/src/market-v2/OmertaHookV2.sol');
+const restrictedOmr = read('omerta-contracts/src/market-v2/OmertaRestrictedOMRV2.sol');
+const swapRouter = read('omerta-contracts/src/market-v2/OmertaSwapRouterV2.sol');
 const constant = (source, name) => {
   const value = source.match(new RegExp(`uint16 (?:public|private) constant ${name} = (\\d+);`));
   assert(value, `Current fixed ${name} must remain discoverable`);
@@ -40,8 +42,16 @@ assert.equal(constant(hook, 'BASE_SELL_BPS'), baseBps);
 assert.equal(constant(hook, 'REWARDS_BPS'), rewardsBps);
 assert.equal(constant(manager, 'MAX_HOOK_FEE_BPS'), surgeBps);
 assert.equal(constant(hook, 'MAX_HOOK_BPS'), totalBps + surgeBps);
+assert.equal(constant(restrictedOmr, 'MIN_TRADE_FEE_BPS'), 50, 'Minimum tunable trade fee must remain 50 bps');
+assert.equal(constant(restrictedOmr, 'MAX_TRADE_FEE_BPS'), totalBps, 'Maximum tunable trade fee ceiling must remain 400 bps');
+assert.match(restrictedOmr, /uint64 public constant override POLICY_UPDATE_DELAY = 7 days;/, 'Trade fee tuning must enforce a 7-day timelock');
+assert.equal(constant(swapRouter, 'DEFAULT_SELL_LIMIT_BPS'), 3300, 'Default anti-dump sell cap must remain 33%');
+assert.equal(constant(swapRouter, 'MIN_SELL_LIMIT_BPS'), 3300, 'Anti-dump sell cap floor must never drop below 33%');
+assert.match(swapRouter, /uint64 public constant SELL_WINDOW = 24 hours;/, 'Anti-dump sell cap window must remain 24 hours');
+assert.match(swapRouter, /uint64 public constant SELL_POLICY_DELAY = 7 days;/, 'Anti-dump sell cap relaxation must enforce a 7-day timelock');
+assert.match(swapRouter, /uint256 public constant FULL_EXIT_DUST_THRESHOLD = 100 ether;/, 'Dust exit threshold must remain 100 OMR');
 const allocation = (name) => {
-  const value = manager.match(new RegExp(`uint256 ${name} = base \\* (\\d+) / BASE_FEE_BPS;`));
+  const value = manager.match(new RegExp(`(?:uint256 )?${name} = base \\* (\\d+) / BASE_FEE_BPS;`));
   assert(value, `Missing fixed ${name} allocation`);
   return Number(value[1]);
 };
@@ -49,9 +59,10 @@ const developerBps = allocation('developer'), rwaBps = allocation('rwa'), commun
 const polBps = baseBps - developerBps - rwaBps - communityBps;
 assert.deepEqual([baseBps, rewardsBps, totalBps, surgeBps], [350, 50, 400, 50], 'Approved trading policy');
 assert.deepEqual([developerBps, rwaBps, communityBps, polBps], [127, 51, 76, 96], 'Approved proportional base split');
-assert.match(manager, /owed\[currency\]\[3\] \+= base - developer - rwa - community;/, 'POL receives base rounding remainder');
-const basePercent = baseBps / 100, rewardsPercent = rewardsBps / 100;
-const totalPercent = totalBps / 100, surgePercent = surgeBps / 100, maximumPercent = (totalBps + surgeBps) / 100;
+assert.match(manager, /pol = base - developer - rwa - community;/, 'POL receives base rounding remainder');
+assert.match(manager, /mapping\(uint8 bucket => uint256 amount\) storage bucketOwed = owed\[eth\];/, 'Protocol trade revenue accrues strictly in ETH');
+const basePercent = (baseBps / 100).toFixed(2), rewardsPercent = (rewardsBps / 100).toFixed(2);
+const totalPercent = (totalBps / 100).toFixed(2), surgePercent = (surgeBps / 100).toFixed(2), maximumPercent = ((totalBps + surgeBps) / 100).toFixed(2);
 const feeFlows = read('public/fee-flows.html');
 const currentMarket = sections.find(section => section.id === 'canonical-market');
 const fixedPolicy = sections.find(section => section.id === 'committee-tax');
@@ -61,9 +72,12 @@ const surfaces = [home.match(/<h3>The Canonical Market<\/h3>([\s\S]*?)<\/article
   read('public/defi.html').match(/<p>The current source configures([\s\S]*?)<\/p>/)[0],
   feeFlows.match(/<div class="scenario-notice"><b>This is an illustrative scenario([\s\S]*?)<\/div>/)[0]];
 for (const surface of surfaces.map(plain)) {
-  assert(surface.includes(`fixed ${basePercent}% base`) && surface.includes('buys and sells'), 'Both trade directions must disclose the manager fee');
-  assert(surface.includes(`separate ${rewardsPercent}% allocation`) || surface.includes(`separate ${rewardsPercent}% allocation`.replace('separate', 'Separate')), 'Holder rewards must be separate from the base');
-  assert(surface.includes('native ETH staking rewards') && surface.includes(`ordinary protocol charge ${totalPercent}%`), 'Ordinary trading cost includes funded holder rewards');
+  assert(/native ETH on both buys and sells/i.test(surface), 'Trade fees must disclose ETH-only collection on both buys and sells');
+  assert(surface.includes(`${basePercent}% base`), 'Both trade directions must disclose the launch base fee');
+  assert(new RegExp(`separate ${rewardsPercent}% allocation`, 'i').test(surface), 'Holder rewards must be separate from the base');
+  assert(/native ETH staking rewards/i.test(surface) && (surface.includes(`ordinary protocol charge is ${totalPercent}%`) || surface.includes(`${totalPercent}% ordinary protocol charge`)), 'Ordinary trading cost includes funded holder rewards');
+  assert(surface.includes(`${totalPercent}% (400 bps) is an immutable on-chain ceiling`), 'Immutable 4.00% launch ceiling must be disclosed');
+  assert(/0\.50%[–-]4\.00% \(50[–-]400 bps\)/.test(surface) && /7-day timelock/i.test(surface), 'Safe-only 7-day timelocked 0.50%-4.00% tuning bounds must be disclosed');
   assert(surface.includes(`capped at ${surgePercent}%`) || surface.includes(`at most ${surgePercent}%`), 'Sell-pressure cap must match Hook source');
   assert(surface.includes(`maximum protocol charge of ${maximumPercent}%`), 'Maximum includes base, holder rewards and surge');
   assert(surface.includes('LP fees and network gas are additional'), 'LP fees and gas are outside the protocol charge');
@@ -71,19 +85,20 @@ for (const surface of surfaces.map(plain)) {
     const percent = String(bps / 100).replace('.', '\\.');
     assert(new RegExp(`${percent}% (?:to (?:the )?)?${label}`, 'i').test(surface), `Missing ${bps}-bps ${label} allocation`);
   }
-  assert(surface.includes('planned genesis pool') && surface.includes('0.3%'), 'LP/opening terms must be scoped to the planned genesis pool');
-  assert(/opening buy charges and caps (?:are )?disabled/.test(surface), 'Genesis opening restrictions remain off');
-  assert(/no Committee or Safe fee-change queue|cannot become an executable Committee or Safe fee-change proposal/.test(surface), 'No mutable fee-governance process may be advertised');
+  assert(surface.includes('planned genesis pool') && surface.includes('0.30%'), 'LP/opening terms must be scoped to the planned genesis pool');
+  assert(/opening buy charges and caps are disabled/.test(surface), 'Genesis opening restrictions remain off');
+  assert(/no Committee fee-change queue/.test(surface), 'No Committee fee-change queue may be advertised');
+  assert(/33%/.test(surface) && /24-?hour|24h/i.test(surface) && /100 OMR/.test(surface), 'Anti-dump 33%/24h retail sell cap and 100 OMR dust exit must be disclosed');
   assert(!/fixed [45]% base|(?:^|\s)2% (?:to the )?developer|9% base|1\.6% RWA|2\.4% community|0[–-]1% surge|48.hours|10% hook-tax/.test(surface), 'Superseded fee policy must not appear in current policy sections');
   assert(surface.includes('30-day minimum withdrawal lock') && surface.includes('Matured principal continues earning until withdrawn, without renewal'), 'Native ETH terms must preserve the per-deposit minimum and continuing maturity rewards');
   assert(surface.includes('inactive'), 'Source policy must not imply production activation');
 }
-assert(!/queues an exact configuration|waits at least 48 hours/.test(plain(fixedPolicy.html)), 'The preserved policy anchor cannot promise a fee-change queue');
-assert(plain(fixedPolicy.html).includes(`ordinary protocol charge ${totalPercent}%`) && plain(fixedPolicy.html).includes('time-weighted unwithdrawn OMR stake'), 'Fixed policy must explain funded holder periods');
+assert(!/queues an exact configuration|waits at least 48 hours/.test(plain(fixedPolicy.html)), 'The preserved policy anchor cannot promise a legacy 48h queue');
+assert(plain(fixedPolicy.html).includes(`ordinary protocol charge is ${totalPercent}%`) && plain(fixedPolicy.html).includes('time-weighted unwithdrawn OMR stake') && plain(fixedPolicy.html).includes('33%'), 'Policy section must explain funded holder periods and 33%/24h cap');
 // The editor's ordinary-fee defaults use exact shares of the complete 400-bps allocation.
 const scenarioSources = JSON.parse(JSON.stringify(vm.runInNewContext(feeFlows.slice(feeFlows.indexOf('const LIVE ='), feeFlows.indexOf('/* Destination catalogue')) + '\nLIVE;')));
 const scenarioTax = scenarioSources.find(source => source.id === 'tax');
-assert(scenarioTax.name.includes(`${totalPercent}% of settled fee leg`));
+assert(scenarioTax.name.includes(`${totalBps / 100}%`) && /ETH-only/i.test(scenarioTax.name));
 assert.deepEqual(scenarioTax.splits.map(split => [split.dest, split.bps]), [
   ['operations', developerBps * 10_000 / totalBps], ['treasury', rwaBps * 10_000 / totalBps],
   ['community', communityBps * 10_000 / totalBps], ['pol', polBps * 10_000 / totalBps],
