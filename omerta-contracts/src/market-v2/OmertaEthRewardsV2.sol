@@ -206,6 +206,31 @@ contract OmertaEthRewardsV2 is Pausable, ReentrancyGuard {
     /// @notice Held ETH enters the fixed vault without a swap or conversion-health dependency.
     /// Funding caps bound releases; paused conversion never blocks this path or earned vault claims.
     function fundRewards(uint256 amount) external nonReentrant {
+        _fundRewards(amount);
+    }
+
+    /// @notice Permissionless single-tx upkeep: collects bucket 4 ETH/OMR and forwards held ETH up to cap.
+    function collectAndFund(uint256 maxAmount) external nonReentrant returns (uint256 collectedNative, uint256 funded) {
+        _checkFundingCore();
+        _checkVault();
+        uint256 nativeBefore = address(this).balance;
+        uint256 omrBefore = omr.balanceOf(address(this));
+        collectedNative = IEthTaxManagerV2(manager).sweep(Currency.wrap(address(0)), 4);
+        uint256 omrAmount = IEthTaxManagerV2(manager).sweep(Currency.wrap(address(omr)), 4);
+        if (address(this).balance - nativeBefore != collectedNative || omr.balanceOf(address(this)) - omrBefore != omrAmount) {
+            revert SettlementMismatch();
+        }
+        totalNativeCollected += collectedNative;
+        totalOmrCollected += omrAmount;
+        emit TaxCollected(collectedNative, omrAmount);
+        uint256 avail = address(this).balance;
+        uint256 dayRemaining = _policy.maxNativePerDay - nativeFundedOnDay[block.timestamp / 1 days];
+        funded = Math.min(avail, Math.min(_policy.maxNativePerCall, dayRemaining));
+        if (maxAmount != 0 && funded > maxAmount) funded = maxAmount;
+        if (funded != 0) _fundRewards(funded);
+    }
+
+    function _fundRewards(uint256 amount) private {
         _checkFundingCore(); _checkVault(); _consumeCap(amount, false);
         uint256 beforeBalance = address(this).balance;
         uint256 beforeFunded = IEthRewardVaultV2(rewardVault).totalEthFunded();
@@ -319,7 +344,7 @@ contract OmertaEthRewardsV2 is Pausable, ReentrancyGuard {
         if (p.maxOmrPerCall == 0 || p.maxOmrPerDay < p.maxOmrPerCall || p.maxNativePerCall == 0
             || p.maxNativePerDay < p.maxNativePerCall || p.maxSlippageBps > 1000 || p.maxStressBps > 10_000
             || p.maxMarketAge == 0 || p.maxMarketAge > 7 days || p.maxDeadlineDelay == 0
-            || p.maxDeadlineDelay > 1 hours || p.recoveryGrace == 0 || p.maxHealthLease > 7 days
+            || p.maxDeadlineDelay > 1 hours || p.recoveryGrace == 0 || p.maxHealthLease > 30 days
             || p.maxHealthLease <= p.recoveryGrace) revert InvalidConfiguration();
     }
     receive() external payable {

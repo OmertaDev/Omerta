@@ -1,0 +1,428 @@
+{
+  "schemaVersion": 1,
+  "reviewDate": "2026-12-16",
+  "releasePhase": "pre-deployment repository release candidate (architectural upgrades + 33%/24h anti-dump); all on-chain rails dormant",
+  "baseMainCommit": "c60792b7c518613956de26f2b53888a1806070cb",
+  "toolchain": {
+    "forge": "1.7.1 (4072e48705af9d93e3c0f6e29e93b5e9a40caed8, dist)",
+    "solc": "0.8.38+commit.1835d247",
+    "optimizer": {
+      "enabled": true,
+      "runs": 800
+    },
+    "evmVersion": "cancun",
+    "viaIR": "enabled for src/market-v2/Omerta*.sol & test/market-v2/*.sol; disabled for src/market-v2/core/OmertaPoolManagerV2.sol",
+    "slither": "0.11.6"
+  },
+  "productionContractCount": 26,
+  "files": [
+    {
+      "file": "omerta-contracts/config/market-v2-params.json",
+      "sha256": "8faf1d854964f8b9fb51c75e8cee7ea8fc3450cb988ebdd661144daec969b9c1"
+    },
+    {
+      "file": "omerta-contracts/docs/market-v2/DESIGN.md",
+      "sha256": "618d4ba2d5c4296a865b7ad8e6c372ef62cd7271935dcda21983d4efc9e5b319"
+    },
+    {
+      "file": "omerta-contracts/docs/market-v2/RESTRICTED-BOOTSTRAP.md",
+      "sha256": "2648ce48f88f7f2695a5c1a45f624066ce8e17088e8598c06f37e085b84f53a4"
+    },
+    {
+      "file": "omerta-contracts/script/DeployMarketV2.s.sol",
+      "sha256": "9ffc59cab193885607ac486858946edba8a502a33e858ddfec80c57658314512"
+    },
+    {
+      "file": "omerta-contracts/src/genesis-auction/OmertaCharacterGuardedAuction.sol",
+      "sha256": "60c324e9b8862f0e86503785aa223dc454033815ae2d60f97dbc4de2709c1ecb"
+    },
+    {
+      "file": "omerta-contracts/src/genesis-auction/OmertaGuardedAuction.sol",
+      "sha256": "f23538d37fafaabe700b4fc539ef44015ea9f0277c71b67bc9eeb52bb0d0b65c"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/IOmertaMarketStateV2.sol",
+      "sha256": "4149f575c8c9562e32085a3d74290af6b5faae6e41fb717d57a40c32a19123d6"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/IOmertaRestrictedOMRV2.sol",
+      "sha256": "1c6db8c22aff661942cb6c63c4662c8bf7a1a68e6e56a357e09040ba05c7c8c0"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaArbitrageV2.sol",
+      "sha256": "629f48a993e69fa79e9b1142b50ef7d14377ec149405751ab634777f8d39afec"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaAuctionCoordinatorV2.sol",
+      "sha256": "176dd1f0131d7ca7c047aa8c3a15697c93371e95094c0b6c59861c35f324b3b9"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaCommitmentVaultV2.sol",
+      "sha256": "c012171298dc94235642c5bf530a74f42a5754aa7cf9986ca521efa4b8b5da83"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaCreate1AnchorV2.sol",
+      "sha256": "4794931fd483bc2ab69c317818383e0ca7eefb9ce3282c9d97906cfefc76fa63"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaEthRewardsV2.sol",
+      "sha256": "923f12df5a39c2d0f52222b3575a8813514bc69d1054d41c42a616f9a513307e"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaEthStakingV2.sol",
+      "sha256": "1564c012a2bff9050346fd486d4bf92a7b714ed931ebbdc47696b99ec6d463b1"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaFamilyDistributorV2.sol",
+      "sha256": "4b040a8c344fb55666beb8c02cff7176161b3ab278f698b266f6e66af5ceaae5"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaGameCustodyV2.sol",
+      "sha256": "1d8be12595b1cf1b9a8664280899d57005f489fe2ca5f4ca0ae5c96db5884cce"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaGameSettlementV2.sol",
+      "sha256": "41abe54b3b94bc5ccdfc97b240f181459c402a4679a1412a5f521b6a36f0d75c"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaGenesisCoordinatorV2.sol",
+      "sha256": "9c4794b7fb905e96d0a3b01a1da26c76fb6abede580fe9b0cfb2446153c2da15"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaHookV2.sol",
+      "sha256": "4d4adbdf6c2d2d1d69be7c5d96d1a495dc64fc7e2776bd5fc5c1b8e4cdb10e8c"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaInventoryBondV2.sol",
+      "sha256": "e11c8f8f3f8d0a96da7008a2a9a799835e96d88b0bb92d2697ff6703c5c13816"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaMarketStateV2.sol",
+      "sha256": "79590d29029c0705c2c56dfbc9ca03efba47cb6ebb5fd0176396969b43985a31"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaPositionDescriptorV2.sol",
+      "sha256": "f349324da1ff50431e07ebb5322ca9175582794102b4d8af6759fd339c1bd53c"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaPositionManagerV2.sol",
+      "sha256": "29aa820d31e3754e71cc786363ccd05818e629e1852b35739dfaf3143b4a5ef1"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaReserveFundingV2.sol",
+      "sha256": "37278c312ef02750eb037c7da55f1244faa036bc0e58a90e0f4562b244074559"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaRestrictedOMRV2.sol",
+      "sha256": "005c4d372410ba678c04f618497c28a6e6b5ff9b95d9d258b60aadaa88e02c05"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaStabilityControllerV2.sol",
+      "sha256": "d4b68620d16c7327f195a614c78866f64ca7102fa0ce655e2cf418e0f3ee79b1"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaSwapRouterV2.sol",
+      "sha256": "e7e100b30dfeb1fc3aa7819268bd4a018db21df466f18d88d66164bdd77ba85f"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaTurfFeeBridgeV2.sol",
+      "sha256": "9b97cedefe5d6180759bebf2936e917c7245271c47d8ad5ff34fd7c6b1fe1ba6"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaTurfLiquidityControllerV2.sol",
+      "sha256": "ef00e077171327d97456cac0db2df0e0d288555b48947b52c4b42c3577152d8b"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaTurfV2.sol",
+      "sha256": "5087176be399532f10a0f95736cc86bd72105771f9aa7ed0676baea217ce8e26"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/OmertaWorkEscrowV2.sol",
+      "sha256": "e540f8e9fb16162ce727aa88a18bfd820e7d7f932a173f4c92d2b408f18373df"
+    },
+    {
+      "file": "omerta-contracts/src/market-v2/core/OmertaPoolManagerV2.sol",
+      "sha256": "2b1cea8f056770da1c9ed4e43086d1f9f6f7236dbe4854c3e55e91f1544551d0"
+    },
+    {
+      "file": "public/defi.html",
+      "sha256": "9ef2fdeee4b51413838fa94d11d8c0cf20650a9bd50e5f61ceea17b019fd2dff"
+    },
+    {
+      "file": "public/eth-staking.js",
+      "sha256": "c1552b5b073877ff1dbd093bb87969ca2daf626eef3ddace562ba55374941ea2"
+    },
+    {
+      "file": "public/fee-flows.html",
+      "sha256": "0669e75353b043af8290423a1631487bfecdad4b611c0c862c0772a5d7e8e436"
+    },
+    {
+      "file": "public/index.html",
+      "sha256": "43f9dcbcdb238765e98ac85a197774c6792e6b7cfd3ebcce6278cfaf71abb3f9"
+    },
+    {
+      "file": "public/sale.html",
+      "sha256": "a3609bf099d2f7bd8efee84f213a34866f7b8f1085af9f51cd3e08b2e061a25b"
+    },
+    {
+      "file": "public/wiki.html",
+      "sha256": "074e282a67bc7cd3efe1dc7f188f410b49016ffc302068d333f6cd9c7226386f"
+    },
+    {
+      "file": "src/data/market-v2-core-abis.json",
+      "sha256": "6fdc0e9ea990e4107d99b1802f61a50b397c544705c0da1168d41e43af38447d"
+    },
+    {
+      "file": "src/data/market-v2-eth-abis.json",
+      "sha256": "7d6c3e9cbfcb019eef8bee5b910651724e2308e8a601fd7bcee857d901324e79"
+    },
+    {
+      "file": "src/marketv2abi.ts",
+      "sha256": "5849c81602c59f1f5a6bf1cf1754dc46ad5310c895778f034996428fbb96ce38"
+    },
+    {
+      "file": "src/routes/defi.ts",
+      "sha256": "85cb2a7166437a7457155cff6cb57d96425e0db6114a2b6b026fc482d0561617"
+    },
+    {
+      "file": "src/swap.ts",
+      "sha256": "487cf1425904bf41c01d382b28a6913c74d6a496b9b79d81d9a5e49075067f58"
+    }
+  ],
+  "artifacts": [
+    {
+      "contract": "OmertaPoolManagerV2",
+      "source": "omerta-contracts/src/market-v2/core/OmertaPoolManagerV2.sol",
+      "runtimeBytes": 22491,
+      "creationBytes": 23352,
+      "eip170MarginBytes": 2085,
+      "runtimeTemplateKeccak256": "0xa2e2675a92f23d0160800c5ff9c15d8e7d73b19ae438250d6e265f325e98b8fe",
+      "creationBytecodeKeccak256": "0x21fd5dd55fb98522e016d950600875b22bd3b7b9d227908a963ebaec2ca0c755"
+    },
+    {
+      "contract": "OmertaPositionManagerV2",
+      "source": "omerta-contracts/src/market-v2/OmertaPositionManagerV2.sol",
+      "runtimeBytes": 21590,
+      "creationBytes": 23422,
+      "eip170MarginBytes": 2986,
+      "runtimeTemplateKeccak256": "0x6b92e8e386bb185575204c4d7645b1b481781d001add693ff4dc95447c0753bd",
+      "creationBytecodeKeccak256": "0xa63f14325cdaaa300d967ce96613dc65714d801fa4793470d148f189960f2cb8"
+    },
+    {
+      "contract": "OmertaGenesisCoordinatorV2",
+      "source": "omerta-contracts/src/market-v2/OmertaGenesisCoordinatorV2.sol",
+      "runtimeBytes": 19867,
+      "creationBytes": 22603,
+      "eip170MarginBytes": 4709,
+      "runtimeTemplateKeccak256": "0xae78e22a76aa324ee6c2ad6cd379955533321160d343e9571939759233153ecf",
+      "creationBytecodeKeccak256": "0x9bb60cf86f1f760b8f1ad618c54c14f4d72a1527c6c01c155c199fc323dfadcb"
+    },
+    {
+      "contract": "OmertaCharacterGuardedAuction",
+      "source": "omerta-contracts/src/genesis-auction/OmertaCharacterGuardedAuction.sol",
+      "runtimeBytes": 19387,
+      "creationBytes": 26399,
+      "eip170MarginBytes": 5189,
+      "runtimeTemplateKeccak256": "0x1815ae4bc246a4326fa3f195dee7265ee17f9c04984bb3afb9a43c76c78000e5",
+      "creationBytecodeKeccak256": "0x597ab3d32a1e1aad3efe79c64be29f4b8ab46d62df6f27b116046e38953a032a"
+    },
+    {
+      "contract": "OmertaStabilityControllerV2",
+      "source": "omerta-contracts/src/market-v2/OmertaStabilityControllerV2.sol",
+      "runtimeBytes": 19041,
+      "creationBytes": 23410,
+      "eip170MarginBytes": 5535,
+      "runtimeTemplateKeccak256": "0xc4580db43467f3bd5a1846ec51f49b66d3b2c4df20e872f5089e33f36fd0f911",
+      "creationBytecodeKeccak256": "0x902e434c2a71b76807687a9a3fe608069475a169785c8e177dcfa0c69273828c"
+    },
+    {
+      "contract": "OmertaGuardedAuction",
+      "source": "omerta-contracts/src/genesis-auction/OmertaGuardedAuction.sol",
+      "runtimeBytes": 19001,
+      "creationBytes": 23672,
+      "eip170MarginBytes": 5575,
+      "runtimeTemplateKeccak256": "0x7d8afc333526c7c82dacc98f4b82a1028d67c42ca28e9a62b37ec002b66caaf9",
+      "creationBytecodeKeccak256": "0xa98d9ec84fd8364996673caac8d0275463ec389cf250c365c52c85bbdf178cee"
+    },
+    {
+      "contract": "OmertaAuctionCoordinatorV2",
+      "source": "omerta-contracts/src/market-v2/OmertaAuctionCoordinatorV2.sol",
+      "runtimeBytes": 17219,
+      "creationBytes": 19135,
+      "eip170MarginBytes": 7357,
+      "runtimeTemplateKeccak256": "0x1f9d99e9033471ce7ec3b75bffc4deec611dfd74f5dbff09dc2bed9eb0540fa2",
+      "creationBytecodeKeccak256": "0x0dce267276dcc354d7df8479231b7f0136423c06bc73afffe3aa34840fe4a2b8"
+    },
+    {
+      "contract": "OmertaTurfV2",
+      "source": "omerta-contracts/src/market-v2/OmertaTurfV2.sol",
+      "runtimeBytes": 15645,
+      "creationBytes": 16288,
+      "eip170MarginBytes": 8931,
+      "runtimeTemplateKeccak256": "0x8b52a89f905bce143f0c15f08ee5ed83b869664de803bdbca140f3823f3e3a2b",
+      "creationBytecodeKeccak256": "0xffa9624ae0384a5dc0ea4c71fd2f4dfbbdc089c8a8e98577fc0b6a4fc33334b9"
+    },
+    {
+      "contract": "OmertaCommitmentVaultV2",
+      "source": "omerta-contracts/src/market-v2/OmertaCommitmentVaultV2.sol",
+      "runtimeBytes": 15065,
+      "creationBytes": 16080,
+      "eip170MarginBytes": 9511,
+      "runtimeTemplateKeccak256": "0xb48411b4a85e0fe365b5d38d70954b0cac9cd92d125a0efe4c89c1353a0d2dda",
+      "creationBytecodeKeccak256": "0x4289ff832fbb472802961720a3af75459b02a6a2666ce6b5b3fa5a7d6693271c"
+    },
+    {
+      "contract": "OmertaFamilyDistributorV2",
+      "source": "omerta-contracts/src/market-v2/OmertaFamilyDistributorV2.sol",
+      "runtimeBytes": 13790,
+      "creationBytes": 16067,
+      "eip170MarginBytes": 10786,
+      "runtimeTemplateKeccak256": "0xa0e9cdd5a3ab94996d435cbbc2571208ff377f920893a4c3d0ff90336f4e03e6",
+      "creationBytecodeKeccak256": "0x0e5f5d2053ec00034fb8560901aab92517fff221724056ed0fc065a7fe83852c"
+    },
+    {
+      "contract": "OmertaRestrictedOMRV2",
+      "source": "omerta-contracts/src/market-v2/OmertaRestrictedOMRV2.sol",
+      "runtimeBytes": 13445,
+      "creationBytes": 15742,
+      "eip170MarginBytes": 11131,
+      "runtimeTemplateKeccak256": "0xad1ec2f155dcaf5ad4dd08b26e895d979239b6e6588bfe22e7ad156eef88d78b",
+      "creationBytecodeKeccak256": "0xbea34373698f4dc1d3728de01680c81d5dc31e0d3f8d152e73acdd1ee50847d7"
+    },
+    {
+      "contract": "OmertaHookV2",
+      "source": "omerta-contracts/src/market-v2/OmertaHookV2.sol",
+      "runtimeBytes": 13090,
+      "creationBytes": 15378,
+      "eip170MarginBytes": 11486,
+      "runtimeTemplateKeccak256": "0x3934acf22b630fc483cfda48788552562f82abd1f247975136f50f04b2543f87",
+      "creationBytecodeKeccak256": "0x1d44f05c518eef8ff955d04682b41129c4a39e404263b8715d085f6982325c33"
+    },
+    {
+      "contract": "OmertaEthRewardsV2",
+      "source": "omerta-contracts/src/market-v2/OmertaEthRewardsV2.sol",
+      "runtimeBytes": 13044,
+      "creationBytes": 16543,
+      "eip170MarginBytes": 11532,
+      "runtimeTemplateKeccak256": "0x82c27ee6367176e9964a79a86d6f2e16ac53220b763cfa3e8c2e8e54b8999644",
+      "creationBytecodeKeccak256": "0xad082cf8fbef4c18fd3498b6beee613371489fb292236e4d806abf125568ceeb"
+    },
+    {
+      "contract": "OmertaEthStakingV2",
+      "source": "omerta-contracts/src/market-v2/OmertaEthStakingV2.sol",
+      "runtimeBytes": 10251,
+      "creationBytes": 10813,
+      "eip170MarginBytes": 14325,
+      "runtimeTemplateKeccak256": "0x6d32fd13633ef398bb21dcbb76e46d64c7e3af13d55ade10ea13d1ba14c20725",
+      "creationBytecodeKeccak256": "0xaefc5b1a2345c61223fde431ced9b4d29e9e409cec293dcbfa60c56d8e8b7642"
+    },
+    {
+      "contract": "OmertaGameSettlementV2",
+      "source": "omerta-contracts/src/market-v2/OmertaGameSettlementV2.sol",
+      "runtimeBytes": 9991,
+      "creationBytes": 10333,
+      "eip170MarginBytes": 14585,
+      "runtimeTemplateKeccak256": "0xc3a5a1aeadba06680b84b6d6a667190ef4c74eb3679e12e76cc2ae71b6462b3b",
+      "creationBytecodeKeccak256": "0x198c0506bdb1931577031e6f3fef9dbf242ad35e52c4f1cddd51eeb89b6f05bb"
+    },
+    {
+      "contract": "OmertaTurfLiquidityControllerV2",
+      "source": "omerta-contracts/src/market-v2/OmertaTurfLiquidityControllerV2.sol",
+      "runtimeBytes": 8974,
+      "creationBytes": 10298,
+      "eip170MarginBytes": 15602,
+      "runtimeTemplateKeccak256": "0x69a20a9d63d2576213b55a4347c7659297f3b688d71b03cea0cf7afe77558d8e",
+      "creationBytecodeKeccak256": "0x57495ed73146bdcaaa1336cc8419d02f35e1c1f4d9ea9644ffeb926d4015536d"
+    },
+    {
+      "contract": "OmertaInventoryBondV2",
+      "source": "omerta-contracts/src/market-v2/OmertaInventoryBondV2.sol",
+      "runtimeBytes": 8811,
+      "creationBytes": 10963,
+      "eip170MarginBytes": 15765,
+      "runtimeTemplateKeccak256": "0x4a18cc8bf4e0af4ddeecd15454e41509cfbcb05b3b0eced6416636edb9ebc202",
+      "creationBytecodeKeccak256": "0x7e66e4e2aa417f58320a942dbc0e93246805e49fb54a6de3e4d88e1b2b13ed53"
+    },
+    {
+      "contract": "OmertaSwapRouterV2",
+      "source": "omerta-contracts/src/market-v2/OmertaSwapRouterV2.sol",
+      "runtimeBytes": 8805,
+      "creationBytes": 9329,
+      "eip170MarginBytes": 15771,
+      "runtimeTemplateKeccak256": "0x975cf3384a900f95c0db8ddad6f4995d95f80f3babb952f9465c71bd73cf138f",
+      "creationBytecodeKeccak256": "0x905904c41426e8e46831d551415b8e44fdf9a4bfbab13d929e6e806aebd27d26"
+    },
+    {
+      "contract": "OmertaGameCustodyV2",
+      "source": "omerta-contracts/src/market-v2/OmertaGameCustodyV2.sol",
+      "runtimeBytes": 7348,
+      "creationBytes": 9266,
+      "eip170MarginBytes": 17228,
+      "runtimeTemplateKeccak256": "0x1290249a5243547b36e6511cc4d5475a37a3ab0872b16b3b41f2152078b0d731",
+      "creationBytecodeKeccak256": "0x0fcaa6bd599bd312c2c4ee058928567e3e47baea8a1fcaa03f7667edfeb4751a"
+    },
+    {
+      "contract": "OmertaTurfFeeBridgeV2",
+      "source": "omerta-contracts/src/market-v2/OmertaTurfFeeBridgeV2.sol",
+      "runtimeBytes": 6515,
+      "creationBytes": 7454,
+      "eip170MarginBytes": 18061,
+      "runtimeTemplateKeccak256": "0x4906da2e7b7d2336b0d27606f9dda3f9b043a341fbbc1ea7c388797bb210223d",
+      "creationBytecodeKeccak256": "0xf1be981d5b938040e3cf4feb3729a8a303f98c316bfb39e434b6efbd2cfefc2b"
+    },
+    {
+      "contract": "OmertaArbitrageV2",
+      "source": "omerta-contracts/src/market-v2/OmertaArbitrageV2.sol",
+      "runtimeBytes": 5592,
+      "creationBytes": 6434,
+      "eip170MarginBytes": 18984,
+      "runtimeTemplateKeccak256": "0xc78f9443c726f51203ad22c78d10714fa74827a80fd4eaf49e4ea99352be48bd",
+      "creationBytecodeKeccak256": "0xddc3c38a0025d2bce3ca5c5842f3a463a7ec576fe070c723330f6d7f0ce61101"
+    },
+    {
+      "contract": "OmertaReserveFundingV2",
+      "source": "omerta-contracts/src/market-v2/OmertaReserveFundingV2.sol",
+      "runtimeBytes": 5315,
+      "creationBytes": 5678,
+      "eip170MarginBytes": 19261,
+      "runtimeTemplateKeccak256": "0xcb3a3143b77b1aaf348dc4272fa744965ac3ff66e4ba9db502ed95491e6bd68c",
+      "creationBytecodeKeccak256": "0xc2b69b4e5295d3f9e8cba352547a21d34cf65074e6340b46b42999caa485325f"
+    },
+    {
+      "contract": "OmertaMarketStateV2",
+      "source": "omerta-contracts/src/market-v2/OmertaMarketStateV2.sol",
+      "runtimeBytes": 4894,
+      "creationBytes": 5421,
+      "eip170MarginBytes": 19682,
+      "runtimeTemplateKeccak256": "0xc5b015e548fad0edf17dd05e3534c1a86899b59941be7b0927ea835d08b05f8d",
+      "creationBytecodeKeccak256": "0xd9443396aca466024b1bd25ff040756e82bb49c32fc4b8afd163adb38e084e6b"
+    },
+    {
+      "contract": "OmertaWorkEscrowV2",
+      "source": "omerta-contracts/src/market-v2/OmertaWorkEscrowV2.sol",
+      "runtimeBytes": 4405,
+      "creationBytes": 4524,
+      "eip170MarginBytes": 20171,
+      "runtimeTemplateKeccak256": "0xfb71b9e8d439b2a6b0e9dc748b9ff747eba9e476fbcdae34a1c12a0761ef5c77",
+      "creationBytecodeKeccak256": "0x395e94b697f7bb533c71917aa01ec50bb2c883af46f6b6960989a90c7a2706e9"
+    },
+    {
+      "contract": "OmertaPositionDescriptorV2",
+      "source": "omerta-contracts/src/market-v2/OmertaPositionDescriptorV2.sol",
+      "runtimeBytes": 3039,
+      "creationBytes": 3257,
+      "eip170MarginBytes": 21537,
+      "runtimeTemplateKeccak256": "0xbbdf64358a7e7d26eff1b8ed04bffbba8c28d9609d534d47770d33cd9ccdc671",
+      "creationBytecodeKeccak256": "0x9572a0ed50f69c0989753fbd7b70dc10f60d1907569e8ece93d4536c77a43147"
+    },
+    {
+      "contract": "OmertaCreate1AnchorV2",
+      "source": "omerta-contracts/src/market-v2/OmertaCreate1AnchorV2.sol",
+      "runtimeBytes": 691,
+      "creationBytes": 843,
+      "eip170MarginBytes": 23885,
+      "runtimeTemplateKeccak256": "0x364217982aeb4e1678634768f24862954a259cddd368a81fffad98eb16beb790",
+      "creationBytecodeKeccak256": "0x5d87ce2b38605ebb0b753f37c9a55ef98278b6856d5c688f0c33b1f981547704"
+    }
+  ]
+}

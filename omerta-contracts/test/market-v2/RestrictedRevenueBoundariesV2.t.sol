@@ -69,15 +69,14 @@ contract RestrictedUnderpayingLockerFixtureV2 is IUnlockCallback {
     function unlockCallback(bytes calldata data) external returns (bytes memory) {
         require(msg.sender == address(manager));
         (PoolKey memory key, SwapParams memory params) = abi.decode(data, (PoolKey, SwapParams));
-        bool feeInNative = params.amountSpecified < 0 ? !params.zeroForOne : params.zeroForOne;
-        Currency feeCurrency = feeInNative ? key.currency0 : key.currency1;
+        Currency feeCurrency = key.currency0;
         uint256 owedBefore = revenueManager.totalOwed(feeCurrency);
         BalanceDelta adjusted = manager.swap(key, params, "");
         uint256 fee = revenueManager.totalOwed(feeCurrency) - owedBefore;
         require(fee != 0, "counterexample requires nonzero fee");
         BalanceDelta raw = toBalanceDelta(
-            int128(int256(adjusted.amount0()) + (feeInNative ? int256(fee) : int256(0))),
-            int128(int256(adjusted.amount1()) + (feeInNative ? int256(0) : int256(fee)))
+            int128(int256(adjusted.amount0()) + int256(fee)),
+            adjusted.amount1()
         );
 
         if (raw.amount0() < 0) {
@@ -138,7 +137,8 @@ contract RestrictedRevenueBoundariesV2Test is RestrictedPoolManagerV2Test {
             assertEq(manager.getNonzeroDeltaCount(), 0, "failed unlock cannot leave debt behind");
         }
         _swap(noHookKey, true, -1 ether, Q96 / 2);
-        assertGt(revenueManager.totalOwed(token), 0, "fully paid trades remain usable after failed unlocks");
+        assertGt(revenueManager.totalOwed(eth), 0, "fully paid trades remain usable after failed unlocks");
+        assertEq(revenueManager.totalOwed(token), 0, "trade revenue remains ETH-only");
     }
 
     function testProtocolAndTradeRevenueRemainSeparateThroughBothCurrencyWithdrawals() public {
@@ -152,7 +152,17 @@ contract RestrictedRevenueBoundariesV2Test is RestrictedPoolManagerV2Test {
         vm.prank(address(seeder));
         manager.sync(eth);
         _assertDistinctWithdrawals(eth, address(0xCAFE), true);
-        _assertDistinctWithdrawals(token, address(0xBEEF), false);
+        // Token side holds protocol fees only (trade fees are strictly ETH-settled).
+        uint256 tokenProtocol = manager.protocolFeesAccrued(token);
+        assertGt(tokenProtocol, 0, "sell leg still accrues OMR protocol fee when enabled");
+        assertEq(revenueManager.totalOwed(token), 0, "trade fees never accrue in OMR");
+        uint256 beefBefore = omr.balanceOf(address(0xBEEF));
+        vm.prank(address(seeder));
+        assertEq(manager.collectProtocolFees(address(0xBEEF), token, 0), tokenProtocol);
+        assertEq(omr.balanceOf(address(0xBEEF)) - beefBefore, tokenProtocol);
+        assertEq(manager.protocolFeesAccrued(token), 0);
+        assertEq(revenueManager.totalOwed(token), 0);
+        _assertLiabilities(token);
     }
 
     function testRecipientReentryCannotRepeatPayoutOrEnterSettlement() public {
@@ -179,8 +189,10 @@ contract RestrictedRevenueBoundariesV2Test is RestrictedPoolManagerV2Test {
             assertEq(recipient.failures(index), OmertaPoolManagerV2.WithdrawalReentered.selector);
         }
         _assertLiabilities(eth);
+        uint256 ethAfterSweep = revenueManager.totalOwed(eth);
         _swap(noHookKey, true, -1 ether, Q96 / 2);
-        assertGt(revenueManager.totalOwed(token), 0, "withdrawal guard resets after payout");
+        assertGt(revenueManager.totalOwed(eth), ethAfterSweep, "withdrawal guard resets after payout");
+        assertEq(revenueManager.totalOwed(token), 0);
     }
 
     function _assertDistinctWithdrawals(Currency currency, address protocolRecipient, bool protocolFirst) private {

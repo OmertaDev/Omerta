@@ -286,6 +286,7 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
         _checkOperatorUnlocked();
         _checkPoolKey(key);
         if (params.amountSpecified == 0) SwapAmountCannotBeZero.selector.revertWith();
+        (int256 poolAmountSpecified, uint256 feeBps) = _planPoolAmount(params);
         {
             PoolId id = key.toId();
             Pool.State storage pool = _getPool(id);
@@ -306,7 +307,7 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
                 Pool.SwapParams({
                     tickSpacing: key.tickSpacing,
                     zeroForOne: params.zeroForOne,
-                    amountSpecified: params.amountSpecified,
+                    amountSpecified: poolAmountSpecified,
                     sqrtPriceLimitX96: params.sqrtPriceLimitX96,
                     lpFeeOverride: 0
                 }),
@@ -314,7 +315,7 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
             );
         }
 
-        (uint256 tradeFee, bool feeOnCurrency0) = _accrueTradeRevenue(key, params, swapDelta);
+        uint256 tradeFee = _accrueEthTradeRevenue(key.toId(), params, swapDelta, poolAmountSpecified, feeBps);
         BalanceDelta hookDelta;
         if (msg.sender != address(key.hooks) && key.hooks.hasPermission(Hooks.AFTER_SWAP_FLAG)) {
             bytes memory res = _callHook(
@@ -331,16 +332,17 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
                 hookDeltaUnspecified = parsed.toInt128();
             }
             if (hookDeltaUnspecified != 0) {
-                hookDelta = (params.amountSpecified < 0 == params.zeroForOne)
+                bool hookOn1 = params.amountSpecified < 0 == params.zeroForOne;
+                unchecked {
+                    int256 r = int256(hookOn1 ? swapDelta.amount1() : swapDelta.amount0());
+                    if (int256(hookDeltaUnspecified) > int256(uint256(r < 0 ? -r : r) * MAX_HOOK_FEE_BPS / 10_000)) {
+                        revert RestrictedHookNotAllowed();
+                    }
+                }
+                hookDelta = hookOn1
                     ? toBalanceDelta(0, hookDeltaUnspecified)
                     : toBalanceDelta(hookDeltaUnspecified, 0);
                 swapDelta = swapDelta - hookDelta;
-            }
-        }
-        {
-            int256 maxHookFee = int256(tradeFee / (TRADE_FEE_BPS / MAX_HOOK_FEE_BPS));
-            if (int256(hookDelta.amount0()) > maxHookFee || int256(hookDelta.amount1()) > maxHookFee) {
-                revert RestrictedHookNotAllowed();
             }
         }
 
@@ -348,11 +350,7 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
 
         _accountPoolBalanceDelta(key, swapDelta, msg.sender);
         if (tradeFee != 0) {
-            int256 a0 = int256(swapDelta.amount0());
-            int256 a1 = int256(swapDelta.amount1());
-            if (feeOnCurrency0) a0 -= int256(tradeFee);
-            else a1 -= int256(tradeFee);
-            swapDelta = toBalanceDelta(a0.toInt128(), a1.toInt128());
+            swapDelta = toBalanceDelta((int256(swapDelta.amount0()) - int256(tradeFee)).toInt128(), swapDelta.amount1());
         }
         unchecked {
             int256 omrIn = (swapDelta.amount1() < 0 ? -int256(swapDelta.amount1()) : int256(0))
@@ -562,37 +560,76 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
         _endWithdrawal();
     }
 
-    function _accrueTradeRevenue(PoolKey memory key, SwapParams memory params, BalanceDelta rawDelta)
-        private
-        returns (uint256 fee, bool currency0)
-    {
-        currency0 = params.amountSpecified < 0 ? !params.zeroForOne : params.zeroForOne;
-        int256 raw = currency0 ? int256(rawDelta.amount0()) : int256(rawDelta.amount1());
+    function _tradeFeeBps() private view returns (uint16 feeBps) {
+        feeBps = TRADE_FEE_BPS;
+        address token = omr;
+        assembly ("memory-safe") {
+            mstore(0, shl(224, 0x5cd94875)) // bytes4(keccak256("currentTradeFeeBps()"))
+            if and(staticcall(gas(), token, 0, 4, 0, 32), eq(returndatasize(), 32)) {
+                let v := mload(0)
+                if and(iszero(lt(v, 50)), iszero(gt(v, 400))) { feeBps := v }
+            }
+        }
+    }
+
+    function _planPoolAmount(SwapParams memory params) private view returns (int256 poolAmt, uint256 feeBps) {
+        feeBps = _tradeFeeBps();
+        if (!params.zeroForOne || params.amountSpecified >= 0) return (params.amountSpecified, feeBps);
+        unchecked {
+            uint256 gross = uint256(-params.amountSpecified);
+            if (gross > type(uint128).max) return (params.amountSpecified, feeBps);
+            uint256 u = gross * feeBps;
+            return (-int256(gross - u * 7 / 80_000 - u / 80_000), feeBps);
+        }
+    }
+
+    function _accrueEthTradeRevenue(
+        PoolId id,
+        SwapParams memory params,
+        BalanceDelta rawDelta,
+        int256 poolAmountSpecified,
+        uint256 feeBps
+    ) private returns (uint256 fee) {
         uint256 base;
         uint256 rewards;
         unchecked {
-            // raw comes from int128: abs(raw)<=2^127, each product<2^136, fee<2^124, 127+51+76=254<350.
-            // Only these bounded locals are unchecked; ledger additions and narrowing stay checked.
+            int256 raw = int256(rawDelta.amount0());
             uint256 magnitude = uint256(raw < 0 ? -raw : raw);
-            base = magnitude * BASE_FEE_BPS / 10_000;
-            rewards = magnitude * REWARDS_BPS / 10_000;
+            uint256 gross = magnitude;
+            if (params.zeroForOne && params.amountSpecified < 0 && magnitude != 0) {
+                uint256 plannedGross = uint256(-params.amountSpecified);
+                gross = magnitude == uint256(-poolAmountSpecified)
+                    ? plannedGross
+                    : magnitude * 10_000 / (10_000 - feeBps);
+            }
+            uint256 u = gross * feeBps;
+            base = u * 7 / 80_000;
+            rewards = u / 80_000;
             fee = base + rewards;
-            if (fee == 0) return (0, currency0);
+            if (fee == 0) return 0;
         }
-        uint256 developer = base * 127 / BASE_FEE_BPS;
-        uint256 rwa = base * 51 / BASE_FEE_BPS;
-        uint256 community = base * 76 / BASE_FEE_BPS;
-        Currency currency = currency0 ? key.currency0 : key.currency1;
-        mapping(uint8 bucket => uint256 amount) storage bucketOwed = owed[currency];
-        bucketOwed[0] += developer;
-        bucketOwed[1] += rwa;
-        bucketOwed[2] += community;
-        owed[currency][3] += base - developer - rwa - community;
-        bucketOwed[4] += rewards;
-        totalOwed[currency] += fee;
-        // 4% of any int128 magnitude fits a positive int128, including abs(type(int128).min).
-        _accountDelta(currency, -(int256(fee).toInt128()), msg.sender);
-        emit TradeRevenueAccrued(msg.sender, key.toId(), currency, fee);
+        Currency eth = Currency.wrap(address(0));
+        uint256 developer;
+        uint256 rwa;
+        uint256 community;
+        uint256 pol;
+        unchecked {
+            developer = base * 127 / BASE_FEE_BPS;
+            rwa = base * 51 / BASE_FEE_BPS;
+            community = base * 76 / BASE_FEE_BPS;
+            pol = base - developer - rwa - community;
+        }
+        {
+            mapping(uint8 bucket => uint256 amount) storage bucketOwed = owed[eth];
+            bucketOwed[0] += developer;
+            bucketOwed[1] += rwa;
+            bucketOwed[2] += community;
+            bucketOwed[3] += pol;
+            bucketOwed[4] += rewards;
+        }
+        totalOwed[eth] += fee;
+        _accountDelta(eth, -(int256(fee).toInt128()), msg.sender);
+        emit TradeRevenueAccrued(msg.sender, id, eth, fee);
     }
 
     function _recipient(uint8 bucket) private view returns (address) {
@@ -638,11 +675,10 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
         if (!_isOperator(hook) || (uint160(hook) & FORBIDDEN_HOOK_FLAGS) != 0) {
             revert RestrictedHookNotAllowed();
         }
-        bytes4 sel = bytes4(keccak256("poolManager()"));
         bool ok;
         uint256 pm;
         assembly ("memory-safe") {
-            mstore(0, sel)
+            mstore(0, shl(224, 0xdc4c90d3)) // bytes4(keccak256("poolManager()"))
             ok := staticcall(gas(), hook, 0, 4, 0, 32)
             pm := mload(0)
             if iszero(eq(returndatasize(), 32)) { ok := 0 }

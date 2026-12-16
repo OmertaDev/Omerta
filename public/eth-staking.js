@@ -51,7 +51,7 @@
       +(next!==null?'<button class="act" data-eth-page="'+kind+'" data-offset="'+esc(next)+'" type="button">Older '+kind+'</button>':'')+'</p>';}
     function render(){
       if(!connected())return;
-      const intro='<h2>ETH rewards</h2><p class="d">Stake wallet OMR for native ETH trading-fee rewards. Each deposit has its own 30-day minimum withdrawal lock. After day 30 it keeps earning until you withdraw; no renewal is required. This is separate from gameplay staking. No protocol tax applies to staking, withdrawal or claims; network gas applies. Rewards depend on actual fees, with no fixed return.</p>';
+      const intro='<h2>ETH rewards</h2><p class="d">Stake wallet OMR for native ETH trading-fee rewards funded directly in ETH from both buys and sells (no OMR fee dumping). Each deposit has its own 30-day minimum withdrawal lock. After day 30 it keeps earning until you withdraw; no renewal is required. Staked OMR also counts toward your total holdings for the 33%/24h anti-dump sell quota. This is separate from gameplay staking. No protocol tax applies to staking, withdrawal or claims; network gas applies. Rewards depend on actual fees, with no fixed return.</p>';
       if(!board?.available){
         root.innerHTML=intro+'<p class="d">'+esc(board?.reason||notice||'ETH staking is not active in this deployment.')+'</p>'
           +(board?.needsWallet?'<button class="act" data-eth-link type="button">Link wallet</button>':'')

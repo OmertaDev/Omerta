@@ -62,6 +62,7 @@ contract OmertaTurfV2 is Ownable2Step, ReentrancyGuard {
     mapping(address => Credit) public credits;
     mapping(address => FeeLane) public feeSources;
     mapping(uint64 => mapping(uint32 => address)) public laneSource;
+    address public multiSlabController;
 
     error Unauthorized();
     error InvalidConfiguration();
@@ -73,6 +74,7 @@ contract OmertaTurfV2 is Ownable2Step, ReentrancyGuard {
     error InvalidTransfer();
     error NothingToClaim();
     event FeeSourceBound(address indexed source, uint64 indexed seasonId, uint32 indexed turfId);
+    event MultiSlabControllerBound(address indexed controller);
     event FamilyTreasurySet(uint64 indexed family, address indexed treasury, uint64 revision);
     event SeasonCreated(uint64 indexed season, uint64 startsAt, uint64 endsAt);
     event TurfCreated(uint64 indexed season, uint32 indexed turf, int24 lowerTick, int24 upperTick);
@@ -97,12 +99,33 @@ contract OmertaTurfV2 is Ownable2Step, ReentrancyGuard {
 
     /// @notice A bridge receives authority over exactly one immutable fee attribution lane.
     function bindFeeSource(address source, uint64 seasonId, uint32 turfId) external onlyOwner {
-        if (source.code.length == 0 || feeSources[source].bound || seasons[seasonId].endsAt == 0
-            || turfId >= seasons[seasonId].turfCount || block.timestamp >= seasons[seasonId].startsAt
+        if (source.code.length == 0 || feeSources[source].bound || source == multiSlabController
+            || seasons[seasonId].endsAt == 0 || turfId >= seasons[seasonId].turfCount
+            || block.timestamp >= seasons[seasonId].startsAt
             || laneSource[seasonId][turfId] != address(0)) revert InvalidConfiguration();
         feeSources[source] = FeeLane(seasonId, turfId, true);
         laneSource[seasonId][turfId] = source;
         emit FeeSourceBound(source, seasonId, turfId);
+    }
+
+    /// @notice Bind one consolidated multi-slab controller that can service up to 64 slabs per season.
+    function bindMultiSlabController(address controller) external onlyOwner {
+        if (multiSlabController != address(0) || controller.code.length == 0 || feeSources[controller].bound) {
+            revert InvalidConfiguration();
+        }
+        multiSlabController = controller;
+        emit MultiSlabControllerBound(controller);
+    }
+
+    /// @notice Assign a seasonal turf slab to the bound multi-slab controller before season start.
+    function bindMultiSlabLane(uint64 seasonId, uint32 turfId) external onlyOwner {
+        address controller = multiSlabController;
+        if (
+            controller == address(0) || seasons[seasonId].endsAt == 0 || turfId >= seasons[seasonId].turfCount
+                || block.timestamp >= seasons[seasonId].startsAt || laneSource[seasonId][turfId] != address(0)
+        ) revert InvalidConfiguration();
+        laneSource[seasonId][turfId] = controller;
+        emit FeeSourceBound(controller, seasonId, turfId);
     }
 
     /// @notice Historical credits remain owned by their previous treasury address.
@@ -213,12 +236,14 @@ contract OmertaTurfV2 is Ownable2Step, ReentrancyGuard {
         _finishSiege(seasonId, turfId, false, true);
     }
 
-    /// @notice Only the controller can label received assets as territorial fees.
+    /// @notice Only the bound fee source (1:1 bridge or consolidated multi-slab controller) can deposit fees.
     /// @dev Late collected fees can still be attributed to their historical season.
     function depositFees(uint64 seasonId, uint32 turfId, uint256 omrAmount) external payable nonReentrant {
-        FeeLane memory lane = feeSources[msg.sender];
-        if (!lane.bound || lane.seasonId != seasonId || lane.turfId != turfId)
-            revert Unauthorized();
+        if (laneSource[seasonId][turfId] != msg.sender) revert Unauthorized();
+        if (msg.sender != multiSlabController) {
+            FeeLane memory lane = feeSources[msg.sender];
+            if (!lane.bound || lane.seasonId != seasonId || lane.turfId != turfId) revert Unauthorized();
+        }
         Season storage season = seasons[seasonId];
         if (season.endsAt == 0 || block.timestamp < season.startsAt || turfId >= season.turfCount) revert InvalidSeason();
         if (msg.value == 0 && omrAmount == 0) revert InvalidTransfer();

@@ -14,9 +14,9 @@ Inside the city, cash pays for equipment, operations, and survival. OMR powers p
 
 OMR has a fixed supply of one hundred million tokens. Trading, gameplay accounting, and inventory programs move existing value. They do not create extra tokens. The launch plan auctions sixty million OMR. Total supply, circulating supply, and treasury inventory are different quantities.
 
-## Where the 4% goes.
+## Where the 4% goes — and the 33%/24h anti-dump cap.
 
-The base protocol fee is four percent. It splits across operations, the stock acquisition recipient, community, protocol liquidity, and ETH staking rewards, in the exact percentages shown here. Opening or sell surge can add half a percent. Liquidity provider fees are separate. Family turf can direct eligible future liquidity fees, never liquidity principal.
+All canonical protocol trade fees settle strictly in native ETH on both buys and sells, eliminating OMR fee sell-pressure. The launch rate and immutable ceiling is four percent (tunable down to 0.5% via a 7-day Safe timelock while keeping proportional splits and recipients fixed). It splits across operations, the stock acquisition recipient, community, protocol liquidity, and direct native ETH staking rewards. Sell surge can add up to half a percent. Liquidity provider fees (0.30%) are separate. Retail OMR sells are capped at 33% of total holdings (wallet plus staked OMR) per rolling 24-hour window, with full 100% exit preserved for balances up to 100 OMR. Family turf directs eligible future liquidity fees from consolidated seasonal slabs, never liquidity principal.
 
 ## Staking earns funded ETH.
 

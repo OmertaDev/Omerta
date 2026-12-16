@@ -40,6 +40,8 @@ const TOKEN_ABI = parseAbi([
   'function isOperator(address) view returns (bool)',
   'function policySealed() view returns (bool)',
   'function settlementManager() view returns (address)',
+  'function currentTradeFeeBps() view returns (uint16)',
+  'function approvedSmartWalletCodehash(bytes32) view returns (bool)',
   'function registerWallet(address)',
   'function approve(address,uint256) returns (bool)',
 ]);
@@ -54,6 +56,11 @@ const HOOK_ABI = parseAbi([
 const MANAGER_ABI = parseAbi([
   'function extsload(bytes32 slot) view returns (bytes32)',
   'function TRADE_FEE_BPS() view returns (uint16)',
+]);
+
+const ROUTER_QUOTA_ABI = parseAbi([
+  'function sellLimitBps() view returns (uint16)',
+  'function sellQuota(address) view returns (uint256 holdingsNow, uint256 windowBase, uint256 maxSellable, uint256 soldInWindow, uint256 remainingSellable, uint64 windowResetsAt, uint16 limitBps)',
 ]);
 
 const SWAP_ROUTER_ABI = [
@@ -145,6 +152,15 @@ export interface SwapDeps {
   nowSec?: () => number;
 }
 
+interface SellQuotaSnapshot {
+  holdingsNowWei: bigint;
+  windowBaseWei: bigint;
+  maxSellableWei: bigint;
+  soldInWindowWei: bigint;
+  remainingSellableWei: bigint;
+  windowResetsAt: number;
+  limitBps: number;
+}
 interface RawManifest {
   chainId?: number;
   gas?: { maxSnapshotAgeSeconds?: number };
@@ -303,16 +319,21 @@ function parseSlippageBps(raw: unknown): number {
 
 /**
  * Constant-liquidity v4 single-range swap estimate (conservative lower bound on output).
+ * Trade fees (50..400 bps) are collected strictly in native ETH on BOTH buys and sells:
  * Exact-input ETH -> OMR (zeroForOne=true):
- *   dx_net = dx * (1e6 - lpFeePpm) / 1e6
+ *   u = amountInWei * protocolFeeBps
+ *   protocolFeeEth = floor(u * 7 / 80_000) + floor(u / 80_000)
+ *   poolInEth = amountInWei - protocolFeeEth
+ *   dx_net = poolInEth * (1e6 - lpFeePpm) / 1e6
  *   nextSqrt = floor(L * Q96 * sqrtP / (L * Q96 + dx_net * sqrtP))
- *   rawOut1  = floor(L * (sqrtP - nextSqrt) / Q96)
- *   netOut1  = rawOut1 - floor(rawOut1 * protocolFeeBps / 10000)
+ *   expectedOut1 = rawOut1 = floor(L * (sqrtP - nextSqrt) / Q96)  (0 OMR trade fee)
  * Exact-input OMR -> ETH (zeroForOne=false):
  *   dy_net = dy * (1e6 - lpFeePpm) / 1e6
  *   nextSqrt = sqrtP + floor(dy_net * Q96 / L)
- *   rawOut0  = floor(L * Q96 * (nextSqrt - sqrtP) / (sqrtP * nextSqrt))
- *   netOut0  = rawOut0 - floor(rawOut0 * (protocolFeeBps + surgeBps) / 10000)
+ *   rawOut0 = floor(L * Q96 * (nextSqrt - sqrtP) / (sqrtP * nextSqrt))
+ *   u = rawOut0 * protocolFeeBps
+ *   protocolFeeEth = floor(u * 7 / 80_000) + floor(u / 80_000) + floor(rawOut0 * surgeBps / 10_000)
+ *   netOut0 = rawOut0 - protocolFeeEth
  */
 export function estimateExactInputSwap(params: {
   side: 'buy' | 'sell';
@@ -328,30 +349,40 @@ export function estimateExactInputSwap(params: {
   if (sqrtPriceX96 <= 0n || liquidity <= 0n) {
     fail('swap_no_liquidity', 'The canonical ETH/OMR pool has no active liquidity.');
   }
-  const effectiveIn = (amountInWei * BigInt(1_000_000 - lpFeePpm)) / 1_000_000n;
-  if (effectiveIn <= 0n) fail('swap_input', 'Input amount is too small after LP fee.');
 
   let rawOutWei = 0n;
+  let totalFeeWei = 0n;
+  let expectedOutWei = 0n;
   let nextSqrtPriceX96 = sqrtPriceX96;
+
   if (side === 'buy') {
+    const u = amountInWei * protocolFeeBps;
+    totalFeeWei = (u * 7n) / 80_000n + u / 80_000n;
+    const poolInEth = amountInWei > totalFeeWei ? amountInWei - totalFeeWei : 0n;
+    const effectiveIn = (poolInEth * BigInt(1_000_000 - lpFeePpm)) / 1_000_000n;
+    if (effectiveIn <= 0n) fail('swap_input', 'Input amount is too small after ETH trade and LP fees.');
     const lq = liquidity * Q96;
     const denom = lq + effectiveIn * sqrtPriceX96;
     nextSqrtPriceX96 = (lq * sqrtPriceX96) / denom;
     if (nextSqrtPriceX96 < MIN_SQRT_PRICE_LIMIT) nextSqrtPriceX96 = MIN_SQRT_PRICE_LIMIT;
     rawOutWei = (liquidity * (sqrtPriceX96 - nextSqrtPriceX96)) / Q96;
+    if (rawOutWei <= 0n) fail('swap_insufficient_output', 'Swap output rounds to zero for this size.');
+    expectedOutWei = rawOutWei;
   } else {
+    const effectiveIn = (amountInWei * BigInt(1_000_000 - lpFeePpm)) / 1_000_000n;
+    if (effectiveIn <= 0n) fail('swap_input', 'Input amount is too small after LP fee.');
     const deltaSqrt = (effectiveIn * Q96) / liquidity;
     nextSqrtPriceX96 = sqrtPriceX96 + deltaSqrt;
     if (nextSqrtPriceX96 > MAX_SQRT_PRICE_LIMIT) nextSqrtPriceX96 = MAX_SQRT_PRICE_LIMIT;
     rawOutWei = (liquidity * Q96 * (nextSqrtPriceX96 - sqrtPriceX96)) / (sqrtPriceX96 * nextSqrtPriceX96);
+    if (rawOutWei <= 0n) fail('swap_insufficient_output', 'Swap output rounds to zero for this size.');
+    const u = rawOutWei * protocolFeeBps;
+    const baseAndRewardsFee = (u * 7n) / 80_000n + u / 80_000n;
+    const surgeFee = (rawOutWei * surgeBps) / 10_000n;
+    totalFeeWei = baseAndRewardsFee + surgeFee;
+    expectedOutWei = rawOutWei > totalFeeWei ? rawOutWei - totalFeeWei : 0n;
+    if (expectedOutWei <= 0n) fail('swap_insufficient_output', 'Swap output does not cover protocol fees.');
   }
-  if (rawOutWei <= 0n) fail('swap_insufficient_output', 'Swap output rounds to zero for this size.');
-
-  const baseAndRewardsFee = (rawOutWei * protocolFeeBps) / 10_000n;
-  const surgeFee = side === 'sell' ? (rawOutWei * surgeBps) / 10_000n : 0n;
-  const totalFeeWei = baseAndRewardsFee + surgeFee;
-  const expectedOutWei = rawOutWei > totalFeeWei ? rawOutWei - totalFeeWei : 0n;
-  if (expectedOutWei <= 0n) fail('swap_insufficient_output', 'Swap output does not cover protocol fees.');
 
   const minOutWei = (expectedOutWei * BigInt(10_000 - slippageBps)) / 10_000n;
   if (minOutWei <= 0n) fail('swap_insufficient_output', 'Minimum output after slippage is zero.');
@@ -366,6 +397,7 @@ export function estimateExactInputSwap(params: {
 
   return {
     rawOutWei,
+    feeCurrency: 'ETH' as const,
     protocolFeeWei: totalFeeWei,
     expectedOutWei,
     minOutWei,
@@ -404,7 +436,7 @@ async function readSwapSnapshot(cfg: ResolvedSwapConfig, walletAddress: `0x${str
     }
   }
 
-  const [policySealed, settlementManager, routerIsOp, managerIsOp, hookInitialized, rawPoolKey, tradeFeeBpsRaw] = await Promise.all([
+  const [policySealed, settlementManager, routerIsOp, managerIsOp, hookInitialized, rawPoolKey, tradeFeeBpsRaw, liveFeeBpsRaw, sellLimitBpsRaw] = await Promise.all([
     pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'policySealed', blockNumber: block.number }),
     pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'settlementManager', blockNumber: block.number }),
     pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'isOperator', args: [cfg.router.address], blockNumber: block.number }),
@@ -412,6 +444,8 @@ async function readSwapSnapshot(cfg: ResolvedSwapConfig, walletAddress: `0x${str
     pub.readContract({ address: cfg.hook.address, abi: HOOK_ABI, functionName: 'initialized', blockNumber: block.number }),
     pub.readContract({ address: cfg.hook.address, abi: HOOK_ABI, functionName: 'poolKey', blockNumber: block.number }),
     pub.readContract({ address: cfg.poolManager.address, abi: MANAGER_ABI, functionName: 'TRADE_FEE_BPS', blockNumber: block.number }),
+    pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'currentTradeFeeBps', blockNumber: block.number }).catch(() => null),
+    pub.readContract({ address: cfg.router.address, abi: ROUTER_QUOTA_ABI, functionName: 'sellLimitBps', blockNumber: block.number }).catch(() => 3300),
   ]);
 
   if (!policySealed || lower(settlementManager) !== lower(cfg.poolManager.address) || !routerIsOp || !managerIsOp || !hookInitialized) {
@@ -444,7 +478,11 @@ async function readSwapSnapshot(cfg: ResolvedSwapConfig, walletAddress: `0x${str
 
   const { sqrtPriceX96, tick } = decodeSlot0(String(slot0Word));
   const liquidity = BigInt(String(liqWord)) & ((1n << 128n) - 1n);
-  const tradeFeeBps = BigInt(Number(tradeFeeBpsRaw || BASE_PLUS_REWARDS_BPS));
+  const parsedLiveFee = liveFeeBpsRaw != null ? BigInt(Number(liveFeeBpsRaw)) : null;
+  const tradeFeeBps = parsedLiveFee != null && parsedLiveFee >= 50n && parsedLiveFee <= 400n
+    ? parsedLiveFee
+    : BigInt(Number(tradeFeeBpsRaw || BASE_PLUS_REWARDS_BPS));
+  const sellLimitBps = BigInt(Math.max(3300, Math.min(10_000, Number(sellLimitBpsRaw || 3300))));
   const pressureTicks = BigInt(Math.max(0, Number(pressureTicksRaw || 0)));
   const surgeFullTicks = BigInt(Math.max(1, Number(surgeFullTicksRaw || 100)));
   const currentSurgeBps = pressureTicks >= surgeFullTicks
@@ -459,24 +497,62 @@ async function readSwapSnapshot(cfg: ResolvedSwapConfig, walletAddress: `0x${str
     isRecipient: boolean;
     isCleanEoa: boolean;
     isEip7702: boolean;
+    isApprovedSmartWallet: boolean;
+    sellQuota: SellQuotaSnapshot | null;
   } | null = null;
 
   if (walletAddress) {
-    const [ethBalanceWei, omrBalanceWei, omrAllowanceWei, isRecipient, userCode] = await Promise.all([
+    const [ethBalanceWei, omrBalanceWei, omrAllowanceWei, isRecipient, userCode, rawQuota] = await Promise.all([
       pub.getBalance({ address: walletAddress, blockNumber: block.number }),
       pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'balanceOf', args: [walletAddress], blockNumber: block.number }),
       pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'allowance', args: [walletAddress, cfg.router.address], blockNumber: block.number }),
       pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'isRecipient', args: [walletAddress], blockNumber: block.number }),
       pub.getCode({ address: walletAddress, blockNumber: block.number }),
+      pub.readContract({ address: cfg.router.address, abi: ROUTER_QUOTA_ABI, functionName: 'sellQuota', args: [walletAddress], blockNumber: block.number }).catch(() => null),
     ]);
+    const cleanEoa = isCleanEoaCode(userCode);
+    const eip7702 = isEip7702Code(userCode);
+    let isApprovedSmartWallet = false;
+    if (!cleanEoa && !eip7702 && userCode && userCode !== '0x') {
+      try {
+        isApprovedSmartWallet = Boolean(await pub.readContract({
+          address: cfg.omr.address,
+          abi: TOKEN_ABI,
+          functionName: 'approvedSmartWalletCodehash',
+          args: [keccak256(userCode as `0x${string}`)],
+          blockNumber: block.number,
+        }));
+      } catch {
+        isApprovedSmartWallet = false;
+      }
+    }
+    let parsedQuota: SellQuotaSnapshot | null = null;
+    if (rawQuota && (Array.isArray(rawQuota) || typeof rawQuota === 'object')) {
+      const q = rawQuota as Record<string, unknown>;
+      const arr = Array.isArray(rawQuota) ? rawQuota : null;
+      const getField = (name: string, idx: number) => (arr ? arr[idx] : q[name]);
+      if (getField('remainingSellable', 4) !== undefined) {
+        parsedQuota = {
+          holdingsNowWei: BigInt(String(getField('holdingsNow', 0) ?? 0n)),
+          windowBaseWei: BigInt(String(getField('windowBase', 1) ?? 0n)),
+          maxSellableWei: BigInt(String(getField('maxSellable', 2) ?? 0n)),
+          soldInWindowWei: BigInt(String(getField('soldInWindow', 3) ?? 0n)),
+          remainingSellableWei: BigInt(String(getField('remainingSellable', 4) ?? 0n)),
+          windowResetsAt: Number(getField('windowResetsAt', 5) ?? 0),
+          limitBps: Number(getField('limitBps', 6) ?? Number(sellLimitBps)),
+        };
+      }
+    }
     wallet = {
       address: walletAddress,
       ethBalanceWei: BigInt(ethBalanceWei),
       omrBalanceWei: BigInt(omrBalanceWei as bigint),
       omrAllowanceWei: BigInt(omrAllowanceWei as bigint),
       isRecipient: Boolean(isRecipient),
-      isCleanEoa: isCleanEoaCode(userCode),
-      isEip7702: isEip7702Code(userCode),
+      isCleanEoa: cleanEoa,
+      isEip7702: eip7702,
+      isApprovedSmartWallet,
+      sellQuota: parsedQuota,
     };
   }
 
@@ -489,6 +565,7 @@ async function readSwapSnapshot(cfg: ResolvedSwapConfig, walletAddress: `0x${str
     tick,
     liquidity,
     tradeFeeBps,
+    sellLimitBps,
     currentSurgeBps,
     wallet,
   };
@@ -528,9 +605,13 @@ export async function quoteSwap(
   const buyBlockedReason = side === 'buy' && snap.wallet
     ? (snap.wallet.isEip7702
       ? 'EIP-7702 delegated wallets cannot buy OMR through the restricted router (sell exits remain unconditionally open).'
-      : !snap.wallet.isRecipient && !snap.wallet.isCleanEoa
-        ? 'Unregistered smart-contract wallets cannot receive OMR.'
+      : !snap.wallet.isRecipient && !snap.wallet.isCleanEoa && !snap.wallet.isApprovedSmartWallet
+        ? 'Unregistered smart-contract wallets cannot receive OMR unless their proxy codehash is approved.'
         : null)
+    : null;
+
+  const sellBlockedReason = side === 'sell' && snap.wallet?.sellQuota && amountInWei > snap.wallet.sellQuota.remainingSellableWei
+    ? `Exceeds the ${(snap.wallet.sellQuota.limitBps / 100).toFixed(0)}% / 24h anti-dump sell limit. Reduce the amount to your remaining 24h quota or wait for window reset.`
     : null;
 
   return {
@@ -542,6 +623,7 @@ export async function quoteSwap(
     side,
     inputAsset: side === 'buy' ? 'ETH' : 'OMR',
     outputAsset: side === 'buy' ? 'OMR' : 'ETH',
+    feeCurrency: estimate.feeCurrency,
     amountInWei: amountInWei.toString(),
     rawOutWei: estimate.rawOutWei.toString(),
     protocolFeeWei: estimate.protocolFeeWei.toString(),
@@ -550,6 +632,7 @@ export async function quoteSwap(
     slippageBps,
     lpFeeBps: estimate.lpFeeBps,
     protocolFeeBps: estimate.protocolFeeBps,
+    sellLimitBps: Number(snap.sellLimitBps),
     priceImpactBps: estimate.priceImpactBps,
     spotOmrPerEthWei: estimate.spotOmrPerEthWei.toString(),
     executionOmrPerEthWei: estimate.executionOmrPerEthWei.toString(),
@@ -567,9 +650,22 @@ export async function quoteSwap(
       isRecipient: snap.wallet.isRecipient,
       isCleanEoa: snap.wallet.isCleanEoa,
       isEip7702: snap.wallet.isEip7702,
+      isApprovedSmartWallet: snap.wallet.isApprovedSmartWallet,
       needsApproval: side === 'sell' && snap.wallet.omrAllowanceWei < amountInWei,
-      autoRegistersOnBuy: side === 'buy' && !snap.wallet.isRecipient && snap.wallet.isCleanEoa,
+      autoRegistersOnBuy: side === 'buy' && !snap.wallet.isRecipient && (snap.wallet.isCleanEoa || snap.wallet.isApprovedSmartWallet),
       buyBlockedReason,
+      sellBlockedReason,
+      sellQuota: snap.wallet.sellQuota ? {
+        holdingsNowWei: snap.wallet.sellQuota.holdingsNowWei.toString(),
+        windowBaseWei: snap.wallet.sellQuota.windowBaseWei.toString(),
+        maxSellableWei: snap.wallet.sellQuota.maxSellableWei.toString(),
+        soldInWindowWei: snap.wallet.sellQuota.soldInWindowWei.toString(),
+        remainingSellableWei: snap.wallet.sellQuota.remainingSellableWei.toString(),
+        windowResetsAt: snap.wallet.sellQuota.windowResetsAt > 0
+          ? new Date(snap.wallet.sellQuota.windowResetsAt * 1000).toISOString()
+          : null,
+        limitBps: snap.wallet.sellQuota.limitBps,
+      } : null,
     } : null,
   };
 }
@@ -636,11 +732,17 @@ export async function prepareSwapTransaction(
 
     if (side === 'buy') {
       if (w.isEip7702) fail('swap_wallet', 'EIP-7702 delegated wallets cannot buy OMR through the restricted router.');
-      if (!w.isRecipient && !w.isCleanEoa) fail('swap_wallet', 'This wallet is not eligible to receive OMR.');
+      if (!w.isRecipient && !w.isCleanEoa && !w.isApprovedSmartWallet) fail('swap_wallet', 'This wallet is not eligible to receive OMR.');
       if (amountInWei > w.ethBalanceWei) fail('swap_balance', 'Wallet ETH balance is lower than the buy amount.');
     } else {
-      // Sell exits remain unconditionally open for EIP-7702 and existing holders.
+      // Sell exits remain unconditionally open for EIP-7702 and existing holders subject to the 33%/24h anti-dump cap.
       if (amountInWei > w.omrBalanceWei) fail('swap_balance', 'Wallet OMR balance is lower than the sell amount.');
+      if (w.sellQuota && amountInWei > w.sellQuota.remainingSellableWei) {
+        fail(
+          'sell_limit_exceeded',
+          `Sell amount exceeds your ${(w.sellQuota.limitBps / 100).toFixed(0)}% / 24h anti-dump quota. Reduce the amount or wait for the 24h window to reset.`,
+        );
+      }
       if (amountInWei > w.omrAllowanceWei) fail('swap_approval', 'Approve OMR for OmertaSwapRouterV2 first, then wait for confirmation.');
     }
 

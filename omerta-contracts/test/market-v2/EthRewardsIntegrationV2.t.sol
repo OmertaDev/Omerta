@@ -133,21 +133,25 @@ contract EthRewardsIntegrationV2Test is Test {
         uint256 nativeTax = revenue.owed(eth, 4);
         uint256 omrTax = revenue.owed(token, 4);
         uint256 nativeBase = revenue.totalOwed(eth) - nativeTax;
-        uint256 omrBase = revenue.totalOwed(token) - omrTax;
-        assertGt(nativeTax, 0);
-        assertGt(omrTax, 0);
+        assertGt(nativeTax, 0, "both buys and sells accrue native ETH rewards");
+        assertEq(omrTax, 0, "manager trade fees are collected strictly in ETH");
+        assertEq(revenue.totalOwed(token), 0, "zero OMR-side trade revenue accrued");
         assertEq(hook.owed(eth, 5), 0);
         assertEq(hook.owed(token, 5), 0);
 
         rewards.collectTax();
         assertEq(address(rewards).balance, nativeTax);
-        assertEq(omr.balanceOf(address(rewards)), omrTax);
+        assertEq(omr.balanceOf(address(rewards)), 0);
         assertEq(revenue.totalOwed(eth), nativeBase);
-        assertEq(revenue.totalOwed(token), omrBase);
+        assertEq(revenue.totalOwed(token), 0);
         assertEq(rewards.totalNativeCollected(), nativeTax);
-        assertEq(rewards.totalOmrCollected(), omrTax);
+        assertEq(rewards.totalOmrCollected(), 0);
+
+        // Also exercise the defensive OMR conversion fallback path if OMR is ever transferred to rewards.
+        uint256 fallbackOmr = 5 ether;
+        seeder.distribute(address(this), address(rewards), fallbackOmr);
         _activateConversion();
-        uint256 received = rewards.convertOmr(omrTax, rewards.minimumNativeFor(omrTax), uint64(vm.getBlockTimestamp()));
+        uint256 received = rewards.convertOmr(fallbackOmr, rewards.minimumNativeFor(fallbackOmr), uint64(vm.getBlockTimestamp()));
         assertGt(received, 0);
         assertEq(address(rewards).balance, nativeTax + received);
         assertEq(omr.balanceOf(address(rewards)), 0);

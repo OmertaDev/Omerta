@@ -378,27 +378,30 @@ contract RestrictedPoolManagerV2Test is Test {
         revert("raw swap event missing");
     }
 
+    function _ethGross(bool buy, bool exactInput, uint256 amount, int128 raw0) internal pure returns (uint256) {
+        uint256 raw0Mag = uint256(raw0 < 0 ? -int256(raw0) : int256(raw0));
+        if (!buy || !exactInput) return raw0Mag;
+        uint256 plannedNet = amount - (amount * 350 / 10_000 + amount * 50 / 10_000);
+        return raw0Mag == plannedNet ? amount : raw0Mag * 10_000 / 9_600;
+    }
+
     function _assertTradeFee(PoolKey memory key, bool buy, bool exactInput, uint160 limit) internal {
-        bool currency0 = exactInput ? !buy : buy;
-        Currency currency = currency0 ? eth : token;
-        uint256 beforeOwed = revenueManager.totalOwed(currency);
-        uint256 beforeReward = revenueManager.owed(currency, 4);
+        uint256 beforeOwed = revenueManager.totalOwed(eth);
+        uint256 beforeReward = revenueManager.owed(eth, 4);
         vm.recordLogs();
         BalanceDelta delta = _swap(key, buy, exactInput ? -int256(1 ether) : int256(1 ether), limit);
         (int128 raw0, int128 raw1) = _rawAmounts();
-        int256 raw = currency0 ? int256(raw0) : int256(raw1);
-        uint256 fee = _mandatoryFee(uint256(raw < 0 ? -raw : raw));
-        assertEq(revenueManager.owed(currency, 4) - beforeReward, uint256(raw < 0 ? -raw : raw) * 50 / 10_000,
-            "no pool or hook can bypass mandatory rewards");
+        uint256 ethGross = _ethGross(buy, exactInput, 1 ether, raw0);
+        uint256 fee = _mandatoryFee(ethGross);
+        assertEq(revenueManager.owed(eth, 4) - beforeReward, ethGross * 50 / 10_000,
+            "no pool or hook can bypass mandatory ETH rewards");
         assertGt(fee, 0);
-        assertEq(revenueManager.totalOwed(currency) - beforeOwed, fee, "mandatory fee uses raw executed delta");
-        assertEq(
-            currency0 ? int256(delta.amount0()) : int256(delta.amount1()),
-            raw - int256(fee),
-            "returned debit includes fee once"
-        );
-        assertEq(currency0 ? int256(delta.amount1()) : int256(delta.amount0()), currency0 ? int256(raw1) : int256(raw0));
-        _assertLiabilities(currency);
+        assertEq(revenueManager.totalOwed(eth) - beforeOwed, fee, "mandatory ETH fee uses executed gross ETH");
+        assertEq(revenueManager.totalOwed(token), 0, "zero OMR-side trade revenue accrued");
+        assertEq(int256(delta.amount0()), int256(raw0) - int256(fee), "returned ETH delta includes fee once");
+        assertEq(delta.amount1(), raw1, "OMR leg unchanged by ETH-only manager fee");
+        _assertLiabilities(eth);
+        _assertLiabilities(token);
         assertEq(manager.getNonzeroDeltaCount(), 0, "all fees settled at unlock");
     }
 
@@ -439,24 +442,27 @@ contract RestrictedPoolManagerV2Test is Test {
         for (uint256 mode; mode < 4; ++mode) {
             bool buy = mode < 2;
             bool exactInput = mode % 2 == 0;
-            bool nativeFee = exactInput ? !buy : buy;
-            Currency currency = nativeFee ? eth : token;
-            uint256 revenueBefore = revenueManager.totalOwed(currency);
-            uint256 hookBefore = nativeFee ? address(hook).balance : omr.balanceOf(address(hook));
+            bool hookNative = exactInput ? !buy : buy;
+            uint256 revenueBefore = revenueManager.totalOwed(eth);
+            uint256 hookBefore = hookNative ? address(hook).balance : omr.balanceOf(address(hook));
             vm.recordLogs();
             BalanceDelta delta =
                 _swap(hookedKey, buy, exactInput ? -int256(1 ether) : int256(1 ether), buy ? Q96 / 2 : Q96 * 2);
             (int128 raw0, int128 raw1) = _rawAmounts();
-            int256 raw = nativeFee ? int256(raw0) : int256(raw1);
-            uint256 magnitude = uint256(raw < 0 ? -raw : raw);
-            uint256 base = _mandatoryFee(magnitude);
-            uint256 surcharge = magnitude * 50 / 10_000;
+            uint256 ethGross = _ethGross(buy, exactInput, 1 ether, raw0);
+            int256 hookRaw = hookNative ? int256(raw0) : int256(raw1);
+            uint256 hookMag = uint256(hookRaw < 0 ? -hookRaw : hookRaw);
+            uint256 base = _mandatoryFee(ethGross);
+            uint256 surcharge = hookMag * 50 / 10_000;
             assertGt(surcharge, 0, "exercise an actual funded hook surcharge");
-            assertEq(revenueManager.totalOwed(currency) - revenueBefore, base);
-            assertEq((nativeFee ? address(hook).balance : omr.balanceOf(address(hook))) - hookBefore, surcharge);
-            assertEq(nativeFee ? int256(delta.amount0()) : int256(delta.amount1()), raw - int256(base + surcharge));
-            assertLe(base + surcharge, magnitude * 450 / 10_000, "aggregate tax never exceeds 4.5%");
-            _assertLiabilities(currency);
+            assertEq(revenueManager.totalOwed(eth) - revenueBefore, base);
+            assertEq(revenueManager.totalOwed(token), 0);
+            assertEq((hookNative ? address(hook).balance : omr.balanceOf(address(hook))) - hookBefore, surcharge);
+            assertEq(int256(delta.amount0()), int256(raw0) - int256(base + (hookNative ? surcharge : 0)));
+            assertEq(int256(delta.amount1()), int256(raw1) - int256(hookNative ? 0 : surcharge));
+            if (hookNative) assertLe(base + surcharge, ethGross * 450 / 10_000, "aggregate tax never exceeds 4.5%");
+            _assertLiabilities(eth);
+            _assertLiabilities(token);
             assertEq(manager.getNonzeroDeltaCount(), 0);
         }
         assertEq(hook.swapCalls(), 4);
@@ -478,24 +484,29 @@ contract RestrictedPoolManagerV2Test is Test {
     function testFuzzMandatoryRewardAndSeparateStabilityFitExactRawCap(uint32 amountSeed, bool buy, bool exactInput) public {
         hook.setFeeBps(50);
         uint256 amount = bound(uint256(amountSeed), 100, 1_000_000);
-        bool nativeFee = exactInput ? !buy : buy;
-        Currency currency = nativeFee ? eth : token;
+        bool hookNative = exactInput ? !buy : buy;
         vm.recordLogs();
         BalanceDelta delta = _swap(
             hookedKey, buy, exactInput ? -int256(amount) : int256(amount), buy ? Q96 / 2 : Q96 * 2
         );
         (int128 raw0, int128 raw1) = _rawAmounts();
-        int256 raw = nativeFee ? int256(raw0) : int256(raw1);
-        uint256 magnitude = uint256(raw < 0 ? -raw : raw);
-        uint256 hookFee = magnitude * 50 / 10_000;
-        uint256 base = _mandatoryFee(magnitude);
-        assertEq(base / 8, hookFee, "sumfloors recovers exact50cap");
-        assertLe(base + hookFee, magnitude * 450 / 10_000);
-        assertEq(nativeFee ? address(hook).balance : omr.balanceOf(address(hook)), hookFee);
-        assertEq(revenueManager.totalOwed(currency), base);
-        assertEq(nativeFee ? int256(delta.amount0()) : int256(delta.amount1()), raw - int256(base + hookFee));
+        uint256 ethGross = _ethGross(buy, exactInput, amount, raw0);
+        int256 hookRaw = hookNative ? int256(raw0) : int256(raw1);
+        uint256 hookMag = uint256(hookRaw < 0 ? -hookRaw : hookRaw);
+        uint256 hookFee = hookMag * 50 / 10_000;
+        uint256 base = _mandatoryFee(ethGross);
+        if (hookNative) {
+            assertEq(base / 8, hookFee, "sumfloors recovers exact50cap");
+            assertLe(base + hookFee, ethGross * 450 / 10_000);
+        }
+        assertEq(hookNative ? address(hook).balance : omr.balanceOf(address(hook)), hookFee);
+        assertEq(revenueManager.totalOwed(eth), base);
+        assertEq(revenueManager.totalOwed(token), 0);
+        assertEq(int256(delta.amount0()), int256(raw0) - int256(base + (hookNative ? hookFee : 0)));
+        assertEq(int256(delta.amount1()), int256(raw1) - int256(hookNative ? 0 : hookFee));
         assertEq(manager.getNonzeroDeltaCount(), 0);
-        _assertLiabilities(currency);
+        _assertLiabilities(eth);
+        _assertLiabilities(token);
     }
 
     function testApprovedHookOneUnitOverExactCapRollsBackEverySwapModeAndPayout() public {
@@ -538,12 +549,14 @@ contract RestrictedPoolManagerV2Test is Test {
         );
         vm.recordLogs();
         _swap(noHookKey, true, -1 ether, Q96 / 2);
-        (, int128 rawBuy) = _rawAmounts();
-        _assertGrossAllocation(token, uint256(int256(rawBuy)));
+        _assertGrossAllocation(eth, 1 ether);
+        assertEq(revenueManager.totalOwed(token), 0);
+        for (uint8 i; i < 5; ++i) revenueManager.sweep(eth, i);
         vm.recordLogs();
         _swap(noHookKey, false, -1 ether, Q96 * 2);
         (int128 rawSell,) = _rawAmounts();
         _assertGrossAllocation(eth, uint256(int256(rawSell)));
+        assertEq(revenueManager.totalOwed(token), 0);
     }
 
     function _assertGrossAllocation(Currency currency, uint256 rawMagnitude) internal view {
@@ -572,10 +585,13 @@ contract RestrictedPoolManagerV2Test is Test {
         vm.recordLogs();
         BalanceDelta delta = _swap(noHookKey, true, -1000 ether, Q96 * 999 / 1000);
         (int128 raw0, int128 raw1) = _rawAmounts();
-        assertLt(uint256(-int256(raw0)), 1000 ether, "limit causes partial fill");
-        uint256 fee = _mandatoryFee(uint256(int256(raw1)));
-        assertEq(revenueManager.totalOwed(token), fee);
-        assertEq(int256(delta.amount1()), int256(raw1) - int256(fee));
+        assertLt(uint256(-int256(raw0)), 960 ether, "limit causes partial fill");
+        uint256 ethGross = _ethGross(true, true, 1000 ether, raw0);
+        uint256 fee = _mandatoryFee(ethGross);
+        assertEq(revenueManager.totalOwed(eth), fee);
+        assertEq(revenueManager.totalOwed(token), 0);
+        assertEq(int256(delta.amount0()), int256(raw0) - int256(fee));
+        assertEq(delta.amount1(), raw1);
     }
 
     function testLiquidityAdditionAndRemovalDoNotAccrueTradeRevenue() public {
@@ -598,10 +614,10 @@ contract RestrictedPoolManagerV2Test is Test {
         assertEq(int256(buy.amount1()) + int256(sell.amount1()), 0);
         assertEq(nettingRouter.lastOmrDelta(), 0);
         assertEq(omr.balanceOf(address(manager)), beforeToken, "no underlying OMR settlement happened");
-        assertGt(revenueManager.totalOwed(token), 0, "buy pays even without transfer");
-        assertGt(revenueManager.totalOwed(eth), 0, "sale pays even without OMR transfer");
-        assertGt(revenueManager.owed(token, 4), 0, "internally netted buy still funds rewards");
-        assertGt(revenueManager.owed(eth, 4), 0, "internally netted sell still funds rewards");
+        uint256 buyOnlyFee = _mandatoryFee(1 ether);
+        assertGt(revenueManager.totalOwed(eth), buyOnlyFee, "both netted buy and sell legs pay ETH trade fees");
+        assertGt(revenueManager.owed(eth, 4), 1 ether * 50 / 10_000, "both netted legs fund ETH rewards");
+        assertEq(revenueManager.totalOwed(token), 0, "ETH-only collection leaves OMR owed at zero");
         _assertLiabilities(eth);
         _assertLiabilities(token);
     }
@@ -612,7 +628,9 @@ contract RestrictedPoolManagerV2Test is Test {
         );
         uint256 claimAmount = manager.balanceOf(address(this), token.toId());
         assertEq(claimAmount, uint256(int256(buy.amount1())));
-        assertGt(revenueManager.totalOwed(token), 0);
+        uint256 afterBuyEth = revenueManager.totalOwed(eth);
+        assertGt(afterBuyEth, 0);
+        assertEq(revenueManager.totalOwed(token), 0);
         uint256 beforeToken = omr.balanceOf(address(manager));
         manager.setOperator(address(router), true);
         router.swap(
@@ -620,7 +638,8 @@ contract RestrictedPoolManagerV2Test is Test {
         );
         assertEq(manager.balanceOf(address(this), token.toId()), 0);
         assertEq(omr.balanceOf(address(manager)), beforeToken, "claims settle input without OMR transfer");
-        assertGt(revenueManager.totalOwed(eth), 0);
+        assertGt(revenueManager.totalOwed(eth), afterBuyEth, "claim-settled sell also pays ETH trade fee");
+        assertEq(revenueManager.totalOwed(token), 0);
         _assertLiabilities(eth);
         _assertLiabilities(token);
     }
@@ -751,29 +770,32 @@ contract RestrictedPoolManagerV2Test is Test {
 
     function testOnlyRecipientMayRedirectItsOwnTokenBucket() public {
         _swap(noHookKey, true, -1 ether, Q96 / 2);
-        uint256 entitlement = revenueManager.owed(token, 0);
+        uint256 entitlement = revenueManager.owed(eth, 0);
+        assertGt(entitlement, 0);
+        uint256 beforeDest = address(0x123).balance;
         vm.prank(address(0xBAD));
         vm.expectRevert(OmertaPoolManagerV2.OnlyRevenueRecipient.selector);
-        revenueManager.claim(token, 0, address(0xBAD));
+        revenueManager.claim(eth, 0, address(0xBAD));
         vm.prank(recipients[0]);
-        revenueManager.claim(token, 0, address(0x123));
-        assertEq(omr.balanceOf(address(0x123)), entitlement);
-        assertEq(revenueManager.owed(token, 0), 0);
-        _assertLiabilities(token);
+        revenueManager.claim(eth, 0, address(0x123));
+        assertEq(address(0x123).balance - beforeDest, entitlement);
+        assertEq(revenueManager.owed(eth, 0), 0);
+        _assertLiabilities(eth);
     }
 
     function testOnlyRewardsRecipientMayRedirectMandatoryRewardBucket() public {
         _swap(noHookKey, true, -1 ether, Q96 / 2);
-        uint256 entitlement = revenueManager.owed(token, 4);
+        uint256 entitlement = revenueManager.owed(eth, 4);
         assertGt(entitlement, 0);
+        uint256 beforeDest = address(0x123).balance;
         vm.prank(recipients[0]);
         vm.expectRevert(OmertaPoolManagerV2.OnlyRevenueRecipient.selector);
-        revenueManager.claim(token, 4, address(0x123));
+        revenueManager.claim(eth, 4, address(0x123));
         vm.prank(rewardsRecipient);
-        revenueManager.claim(token, 4, address(0x123));
-        assertEq(omr.balanceOf(address(0x123)), entitlement);
-        assertEq(revenueManager.owed(token, 4), 0);
-        _assertLiabilities(token);
+        revenueManager.claim(eth, 4, address(0x123));
+        assertEq(address(0x123).balance - beforeDest, entitlement);
+        assertEq(revenueManager.owed(eth, 4), 0);
+        _assertLiabilities(eth);
     }
 
     function testClaimAndProtocolFeeWithdrawalCannotOccurDuringUnlock() public {
@@ -794,7 +816,8 @@ contract RestrictedPoolManagerV2Test is Test {
         revenueManager.sweep(token, 0);
         vm.prank(address(seeder));
         manager.sync(eth);
-        assertGt(revenueManager.sweep(token, 0), 0);
+        assertEq(revenueManager.sweep(token, 0), 0);
+        assertGt(revenueManager.sweep(eth, 0), 0);
     }
 
     function testRevenueBucketAndRecipientValidation() public {
@@ -808,26 +831,29 @@ contract RestrictedPoolManagerV2Test is Test {
     function testFeeRoundingMatchesExistingBasisPointConvention() public {
         vm.recordLogs();
         _swap(noHookKey, true, -2, Q96 / 2);
-        (, int128 raw1) = _rawAmounts();
-        assertLt(uint256(int256(raw1)), 19);
-        assertEq(revenueManager.totalOwed(token), 0, "sub-19-wei gross fees round down");
+        (int128 raw0,) = _rawAmounts();
+        assertLt(uint256(-int256(raw0)), 19);
+        assertEq(revenueManager.totalOwed(eth), 0, "sub-19-wei gross fees round down");
+        assertEq(revenueManager.totalOwed(token), 0);
     }
 
     function testFuzzBothDirectionsAndExactModesSettleAndConserveRevenue(uint96 size, bool buy, bool exactInput)
         public
     {
         uint256 amount = bound(uint256(size), 1e12, 10 ether);
-        Currency currency = (exactInput ? !buy : buy) ? eth : token;
-        uint256 beforeOwed = revenueManager.totalOwed(currency);
+        uint256 beforeOwed = revenueManager.totalOwed(eth);
         vm.recordLogs();
         BalanceDelta delta =
             _swap(noHookKey, buy, exactInput ? -int256(amount) : int256(amount), buy ? Q96 / 2 : Q96 * 2);
         (int128 raw0, int128 raw1) = _rawAmounts();
-        int256 raw = currency == eth ? int256(raw0) : int256(raw1);
-        uint256 fee = _mandatoryFee(uint256(raw < 0 ? -raw : raw));
-        assertEq(revenueManager.totalOwed(currency) - beforeOwed, fee);
-        assertEq(currency == eth ? int256(delta.amount0()) : int256(delta.amount1()), raw - int256(fee));
-        _assertLiabilities(currency);
+        uint256 ethGross = _ethGross(buy, exactInput, amount, raw0);
+        uint256 fee = _mandatoryFee(ethGross);
+        assertEq(revenueManager.totalOwed(eth) - beforeOwed, fee);
+        assertEq(revenueManager.totalOwed(token), 0);
+        assertEq(int256(delta.amount0()), int256(raw0) - int256(fee));
+        assertEq(delta.amount1(), raw1);
+        _assertLiabilities(eth);
+        _assertLiabilities(token);
         assertEq(manager.getNonzeroDeltaCount(), 0);
     }
 

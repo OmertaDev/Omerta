@@ -1,9 +1,13 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "canonicalStack": "market-v2",
   "retiredLegacyStack": "v1-chain-4663",
-  "feePolicyVersion": "market-v2-fixed-400bps",
+  "feePolicyVersion": "market-v2-eth-only-capped-400bps",
+  "feeCollectionCurrency": "ETH",
   "tradeFeeBps": 400,
+  "minTradeFeeBps": 50,
+  "maxTradeFeeBps": 400,
+  "feeUpdateDelayDays": 7,
   "baseFeeBps": 350,
   "stakingRewardsBps": 50,
   "maxHookSurchargeBps": 50,
@@ -22,11 +26,23 @@
     "contract": "OmertaEthStakingV2",
     "rewardCurrency": "ETH",
     "lockDurationDays": 30,
-    "epochDurationDays": 30
+    "epochDurationDays": 30,
+    "defaultHealthLeaseDays": 14,
+    "maxHealthLeaseDays": 30
   },
   "router": {
     "contract": "OmertaSwapRouterV2",
     "selfRouted": true,
-    "eip7702ExitSafe": true
+    "eip7702ExitSafe": true,
+    "sellLimitBps": 3300,
+    "minSellLimitBps": 3300,
+    "sellWindowHours": 24,
+    "dustExitThresholdOmr": 100
+  },
+  "policy": {
+    "guardianOperatorFreeze": true,
+    "smartWalletCodehashAdmission": true,
+    "multiSlabTurfController": "OmertaTurfLiquidityControllerV2",
+    "create1RewardsAnchor": "OmertaCreate1AnchorV2"
   }
 }
