@@ -27,7 +27,9 @@ interface MarketV2Params {
   canonicalStack: string;
   retiredLegacyStack: string;
   feePolicyVersion: string;
+  feeCollectionCurrency?: string;
   tradeFeeBps: number;
+  minTradeFeeBps?: number;
   baseFeeBps: number;
   stakingRewardsBps: number;
   maxHookSurchargeBps: number;
@@ -40,8 +42,23 @@ interface MarketV2Params {
     polBps: number;
     stakingEthRewardsBps: number;
   };
-  staking?: { contract?: string; rewardCurrency?: string; lockDurationDays?: number; epochDurationDays?: number };
-  router?: { contract?: string; selfRouted?: boolean; eip7702ExitSafe?: boolean };
+  staking?: {
+    contract?: string;
+    rewardCurrency?: string;
+    lockDurationDays?: number;
+    epochDurationDays?: number;
+    defaultHealthLeaseDays?: number;
+    maxHealthLeaseDays?: number;
+  };
+  router?: {
+    contract?: string;
+    selfRouted?: boolean;
+    eip7702ExitSafe?: boolean;
+    sellLimitBps?: number;
+    minSellLimitBps?: number;
+    sellWindowHours?: number;
+    dustExitThresholdOmr?: number;
+  };
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -68,34 +85,34 @@ const MIN_STAKE_WEI = 10n ** 18n;
 
 export const FIXED_FEE_ROUTES = Object.freeze([
   {
-    source: 'Buy & sell base fee',
+    source: 'Buy & sell base fee (ETH-only)',
     destination: 'Developer treasury',
     bps: PARAMS.splits.developerBps,
-    description: `Canonical Market V2 base fee split (${pct(PARAMS.splits.developerBps)})`,
+    description: `ETH-only Market V2 base fee split (${pct(PARAMS.splits.developerBps)} at launch 4.00%, scales proportionally 0.50%–4.00%)`,
   },
   {
-    source: 'Buy & sell base fee',
+    source: 'Buy & sell base fee (ETH-only)',
     destination: 'RWA reserve',
     bps: PARAMS.splits.rwaBps,
-    description: `Canonical Market V2 base fee split (${pct(PARAMS.splits.rwaBps)})`,
+    description: `ETH-only Market V2 base fee split (${pct(PARAMS.splits.rwaBps)} at launch 4.00%)`,
   },
   {
-    source: 'Buy & sell base fee',
+    source: 'Buy & sell base fee (ETH-only)',
     destination: 'Community treasury',
     bps: PARAMS.splits.communityBps,
-    description: `Canonical Market V2 base fee split (${pct(PARAMS.splits.communityBps)})`,
+    description: `ETH-only Market V2 base fee split (${pct(PARAMS.splits.communityBps)} at launch 4.00%)`,
   },
   {
-    source: 'Buy & sell base fee',
+    source: 'Buy & sell base fee (ETH-only)',
     destination: 'Protocol-owned liquidity (POL)',
     bps: PARAMS.splits.polBps,
-    description: `Canonical Market V2 base fee split (${pct(PARAMS.splits.polBps)} + rounding remainder)`,
+    description: `ETH-only Market V2 base fee split (${pct(PARAMS.splits.polBps)} + rounding remainder at launch 4.00%)`,
   },
   {
-    source: 'Staking rewards allocation',
+    source: 'Staking rewards allocation (ETH-only)',
     destination: 'Native ETH staking rewards',
     bps: PARAMS.splits.stakingEthRewardsBps,
-    description: `Fixed ${pct(PARAMS.splits.stakingEthRewardsBps)} allocation (${pct(PARAMS.tradeFeeBps)} total ordinary protocol charge)`,
+    description: `Direct native ETH on both buys & sells (${pct(PARAMS.splits.stakingEthRewardsBps)} at launch 4.00%; immutable 4.00% ceiling, 7-day Safe timelock down to 0.50%)`,
   },
 ]);
 
@@ -137,8 +154,17 @@ const TOKEN_ABI = parseAbi([
   'function contractHolderRuntimeHash(address) view returns (bytes32)',
   'function policySealed() view returns (bool)',
   'function owner() view returns (address)',
+  'function currentTradeFeeBps() view returns (uint16)',
+  'function pendingTradeFeeBps() view returns (uint16)',
+  'function tradeFeeExecutableAt() view returns (uint64)',
   'function registerWallet(address)',
   'function approve(address,uint256) returns (bool)',
+]);
+
+const ROUTER_POLICY_ABI = parseAbi([
+  'function sellLimitBps() view returns (uint16)',
+  'function pendingSellLimitBps() view returns (uint16)',
+  'function sellLimitExecutableAt() view returns (uint64)',
 ]);
 
 const GOVERNANCE_PROBE_ABI = parseAbi([
@@ -166,6 +192,7 @@ const SAFE_ARTIFACTS = new Set([
   'OmertaInventoryBondV2',
   'OmertaReserveFundingV2',
   'OmertaStabilityControllerV2',
+  'OmertaTurfLiquidityControllerV2',
   'OmertaTurfFeeBridgeV2',
 ]);
 
@@ -175,6 +202,7 @@ const IMMUTABLE_ARTIFACTS = new Set([
   'OmertaMarketStateV2',
   'OmertaPositionManagerV2',
   'OmertaArbitrageV2',
+  'OmertaCreate1AnchorV2',
 ]);
 
 const PAUSABLE_ARTIFACTS = new Set([
@@ -183,6 +211,7 @@ const PAUSABLE_ARTIFACTS = new Set([
   'OmertaCommitmentVaultV2',
   'OmertaInventoryBondV2',
   'OmertaStabilityControllerV2',
+  'OmertaTurfLiquidityControllerV2',
 ]);
 
 interface ManifestContractEntry {
@@ -236,6 +265,10 @@ export interface LiveDefiReadResult {
   onchainClaimBalanceWei?: string | null;
   marketStateOmrPerEthWei?: string | null;
   marketStateValid?: boolean | null;
+  currentTradeFeeBps?: number | null;
+  pendingTradeFeeBps?: number | null;
+  tradeFeeExecutableAt?: string | null;
+  sellLimitBps?: number | null;
   account?: LiveDefiAccountState | null;
   staking: {
     rewardCurrency: 'ETH';
@@ -517,6 +550,10 @@ export async function readLiveMarketV2Rpc(options: {
   let onchainClaimBalanceWei: string | null = null;
   let marketStateOmrPerEthWei: string | null = null;
   let marketStateValid: boolean | null = null;
+  let currentTradeFeeBps: number | null = null;
+  let pendingTradeFeeBps: number | null = null;
+  let tradeFeeExecutableAt: string | null = null;
+  let sellLimitBps: number | null = null;
   let accountState: LiveDefiAccountState | null = null;
 
   try {
@@ -616,8 +653,34 @@ export async function readLiveMarketV2Rpc(options: {
       }
     }));
 
-    // Read on-chain claim custody OMR balance at the same pinned block
+    // Read live tunable trade fee (50..400 bps) and router anti-dump sell cap (3300..10000 bps)
     const omrAddr = manifestByArtifact.get('OmertaRestrictedOMRV2') ?? null;
+    if (omrAddr) {
+      try {
+        const [curFee, pendFee, execAt] = await Promise.all([
+          client.readContract({ address: omrAddr, abi: TOKEN_ABI, functionName: 'currentTradeFeeBps', blockNumber: bn }).catch(() => null),
+          client.readContract({ address: omrAddr, abi: TOKEN_ABI, functionName: 'pendingTradeFeeBps', blockNumber: bn }).catch(() => null),
+          client.readContract({ address: omrAddr, abi: TOKEN_ABI, functionName: 'tradeFeeExecutableAt', blockNumber: bn }).catch(() => null),
+        ]);
+        const f = Number(curFee);
+        if (Number.isInteger(f) && f >= 50 && f <= 400) currentTradeFeeBps = f;
+        const pf = Number(pendFee);
+        if (Number.isInteger(pf) && pf >= 50 && pf <= 400) pendingTradeFeeBps = pf;
+        const ex = Number(execAt);
+        if (Number.isFinite(ex) && ex > 0) tradeFeeExecutableAt = new Date(ex * 1000).toISOString();
+      } catch { /* non-fatal */ }
+    }
+    const routerAddr = manifestByArtifact.get('OmertaSwapRouterV2') ?? null;
+    if (routerAddr) {
+      try {
+        const lim = Number(await client.readContract({
+          address: routerAddr, abi: ROUTER_POLICY_ABI, functionName: 'sellLimitBps', blockNumber: bn,
+        }).catch(() => null));
+        if (Number.isInteger(lim) && lim >= 3300 && lim <= 10_000) sellLimitBps = lim;
+      } catch { /* non-fatal */ }
+    }
+
+    // Read on-chain claim custody OMR balance at the same pinned block
     const custodyCandidate = manifestByArtifact.get('OmertaGameCustodyV2')
       ?? (env.OMR_CUSTODY_ADDRESS && isAddress(env.OMR_CUSTODY_ADDRESS) ? getAddress(env.OMR_CUSTODY_ADDRESS) : null)
       ?? (env.VOUCHER_CLAIM_ADDRESS && isAddress(env.VOUCHER_CLAIM_ADDRESS) ? getAddress(env.VOUCHER_CLAIM_ADDRESS) : null);
@@ -689,6 +752,10 @@ export async function readLiveMarketV2Rpc(options: {
       onchainClaimBalanceWei,
       marketStateOmrPerEthWei,
       marketStateValid,
+      currentTradeFeeBps,
+      pendingTradeFeeBps,
+      tradeFeeExecutableAt,
+      sellLimitBps,
       account: accountState,
       staking,
       warnings,
@@ -856,12 +923,24 @@ function assembleDefiSnapshot(params: {
       omr: swapCfg && isLive ? swapCfg.omr.address : null,
       quotePath: '/v1/swap/quote',
       preparePath: '/v1/swap/prepare',
+      feeCurrency: PARAMS.feeCollectionCurrency ?? 'ETH',
+      antiDump: {
+        sellLimitBps: liveRpc?.sellLimitBps ?? PARAMS.router?.sellLimitBps ?? 3300,
+        minSellLimitBps: PARAMS.router?.minSellLimitBps ?? 3300,
+        windowHours: PARAMS.router?.sellWindowHours ?? 24,
+        dustExitThresholdOmr: PARAMS.router?.dustExitThresholdOmr ?? 100,
+      },
     },
     contracts,
     feeRouting: {
       version: PARAMS.feePolicyVersion,
-      tradeFeeBps: PARAMS.tradeFeeBps,
-      maxProtocolChargeBps: PARAMS.maxProtocolChargeBps,
+      feeCurrency: PARAMS.feeCollectionCurrency ?? 'ETH',
+      tradeFeeBps: liveRpc?.currentTradeFeeBps ?? PARAMS.tradeFeeBps,
+      minTradeFeeBps: PARAMS.minTradeFeeBps ?? 50,
+      maxTradeFeeBps: PARAMS.tradeFeeBps,
+      pendingTradeFeeBps: liveRpc?.pendingTradeFeeBps ?? null,
+      tradeFeeExecutableAt: liveRpc?.tradeFeeExecutableAt ?? null,
+      maxProtocolChargeBps: (liveRpc?.currentTradeFeeBps ?? PARAMS.tradeFeeBps) + PARAMS.maxHookSurchargeBps,
       lpFeeBps: PARAMS.lpFeeBps,
       routes: FIXED_FEE_ROUTES,
     },

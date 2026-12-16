@@ -183,7 +183,7 @@
         <div><dt>Auction allocation</dt><dd id="auction-allocation">— OMR</dd></div>
         <div><dt>ETH cleared</dt><dd id="auction-raised">— ETH</dd></div>
         <div><dt>Bidding closes</dt><dd id="auction-ends">To be announced</dd></div>
-        <div><dt>Launch gate &amp; fee routing</dt><dd id="auction-fees">Dormant · 4.00% Market V2 · 0.30% LP</dd></div>
+        <div><dt>Launch gate &amp; fee routing</dt><dd id="auction-fees">Dormant · ≤4.00% ETH-only · 0.30% LP · 33%/24h sell cap</dd></div>
         <div><dt>Clearing price &amp; reserve</dt><dd id="auction-price-reserve">—</dd></div>
       </dl>
       <button class="sale-action" id="auction-pending" type="button" disabled>Auction coming soon</button>
@@ -257,6 +257,7 @@
       <details><summary>What is $OMR?</summary><p>$OMR is OMERTÀ’s game token. Explore the <a href="/#omr-economy">$OMR economy</a> to see how it fits into the city.</p></details>
       <details><summary>When does the token sale open?</summary><p>Check the auction panel above for the current status, published timing and bidding link. If it says “Coming soon,” launch details are still to be announced here.</p></details>
       <details><summary>What does the progress bar show?</summary><p>It tracks the share of the auction allocation cleared, using the latest available auction checkpoint. Cleared amounts remain subject to the auction’s final outcome and settlement.</p></details>
+      <details><summary>How do trading fees and the 33%/24h anti-dump cap work?</summary><p>All canonical Market V2 protocol trade fees settle strictly in native ETH on both buys and sells (4.00% launch default &amp; immutable ceiling; tunable down to 0.50% via a 7-day Safe timelock with immutable recipients and proportional splits, funding native ETH staking rewards directly without selling OMR). Retail OMR→ETH sells are capped at 33% of a wallet’s total holdings (wallet + staked OMR) per rolling 24-hour window, with full 100% exit preserved for balances ≤ 100 OMR; the Safe can never tighten below 33% and may only relax the limit via a 7-day timelock. Read the <a href="/wiki#committee-tax">Market Fee &amp; Anti-Dump Policy</a>.</p></details>
       <details><summary>How do Street Deeds work?</summary><p>From level 25, investigate an available gameplay property or complete its qualifying quest. Each account can claim one gameplay Deed in its lifetime. You can also buy an existing Deed from another player. Operating benefits begin at level 25 for any Deed you control.</p><p>When extraction opens, an account that has minted its character can take an unlisted Deed it owns on-chain with a verified wallet and eligibility attestation. The signed extraction claim costs 0 ETH plus network gas. The separate character mint terms still apply.</p></details>
     </div>
   </section>
@@ -453,7 +454,7 @@
     const netName = defi?.network?.name
       ? `${defi.network.name}${defi.network.chainId ? ` (${defi.network.chainId})` : ''}`
       : 'Chain unconfigured';
-    return `${phaseLabel} · ${netName} · ${tradePct} Market V2 · ${lpPct} LP`;
+    return `${phaseLabel} · ${netName} · ${tradePct} ETH-only · ${lpPct} LP · 33%/24h cap`;
   };
   const mapGenesisPhaseToStatus = (genesisPhase, defi) => {
     if (genesisPhase === 'prepare') return 'scheduled';

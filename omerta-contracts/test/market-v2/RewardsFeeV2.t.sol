@@ -112,30 +112,42 @@ contract RewardsFeeV2Test is Test {
     }
 
     function _assertSwap(bool buy, bool exactInput, bool isPartial) private {
-        bool nativeFee = exactInput ? !buy : buy;
-        Currency currency = nativeFee ? eth : token;
-        uint256[3] memory beforeFees = [revenue.totalOwed(currency) - revenue.owed(currency, 4),
-            revenue.owed(currency, 4), hook.owed(currency, hook.STABILITY())];
+        bool hookNative = exactInput ? !buy : buy;
+        Currency hookCurrency = hookNative ? eth : token;
+        uint256[3] memory beforeFees = [revenue.totalOwed(eth) - revenue.owed(eth, 4),
+            revenue.owed(eth, 4), hook.owed(hookCurrency, hook.STABILITY())];
         uint160 limit = isPartial ? TickMath.getSqrtPriceAtTick(buy ? int24(-10) : int24(10)) : buy ? Q96 / 2 : Q96 * 2;
         uint256 amount = isPartial ? 100 ether : 1 ether;
         (BalanceDelta delta, int128 raw0, int128 raw1) = _swap(buy, exactInput, amount, limit);
-        int256 raw = nativeFee ? int256(raw0) : int256(raw1);
-        uint256 magnitude = uint256(raw < 0 ? -raw : raw);
-        uint256 base = magnitude * 350 / 10_000;
-        uint256 rewards = magnitude * 50 / 10_000;
-        uint256 stability = hook.owed(currency, hook.STABILITY()) - beforeFees[2];
-        assertEq(revenue.totalOwed(currency) - revenue.owed(currency, 4) - beforeFees[0], base, "unchanged base");
-        assertEq(revenue.owed(currency, 4) - beforeFees[1], rewards, "mandatory manager reward50");
-        assertEq(hook.owed(currency, hook.REWARDS()), 0, "hook never duplicates manager rewards");
-        assertLe(stability, magnitude * 50 / 10_000, "unchanged pressure/opening budget");
-        assertEq(nativeFee ? int256(delta.amount0()) : int256(delta.amount1()), raw - int256(base + rewards + stability));
-        assertEq(nativeFee ? delta.amount1() : delta.amount0(), nativeFee ? raw1 : raw0, "other leg unchanged");
-        if (isPartial) assertLt(exactInput ? uint256(-int256(buy ? raw0 : raw1)) : uint256(int256(buy ? raw1 : raw0)), amount);
-        for (uint8 i; i < 4; ++i) assertEq(hook.owed(currency, i), 0, "no duplicated base in hook");
+        uint256 raw0Mag = uint256(raw0 < 0 ? -int256(raw0) : int256(raw0));
+        uint256 ethGross = raw0Mag;
+        if (buy && exactInput) {
+            uint256 plannedNet = amount - (amount * 350 / 10_000 + amount * 50 / 10_000);
+            ethGross = raw0Mag == plannedNet ? amount : raw0Mag * 10_000 / 9_600;
+        }
+        uint256 base = ethGross * 350 / 10_000;
+        uint256 rewards = ethGross * 50 / 10_000;
+        int256 hookRaw = hookNative ? int256(raw0) : int256(raw1);
+        uint256 hookMag = uint256(hookRaw < 0 ? -hookRaw : hookRaw);
+        uint256 stability = hook.owed(hookCurrency, hook.STABILITY()) - beforeFees[2];
+        assertEq(revenue.totalOwed(eth) - revenue.owed(eth, 4) - beforeFees[0], base, "unchanged ETH base");
+        assertEq(revenue.owed(eth, 4) - beforeFees[1], rewards, "mandatory ETH manager reward50");
+        assertEq(revenue.totalOwed(token), 0, "zero OMR-side manager trade fees");
+        assertEq(hook.owed(hookCurrency, hook.REWARDS()), 0, "hook never duplicates manager rewards");
+        assertLe(stability, hookMag * 50 / 10_000, "unchanged pressure/opening budget");
+        assertEq(int256(delta.amount0()), int256(raw0) - int256(base + rewards + (hookNative ? stability : 0)));
+        assertEq(int256(delta.amount1()), int256(raw1) - int256(hookNative ? 0 : stability));
+        if (isPartial) {
+            uint256 filledSpec = exactInput
+                ? (buy ? uint256(-int256(delta.amount0())) : uint256(-int256(raw1)))
+                : (buy ? uint256(int256(raw1)) : uint256(int256(raw0)));
+            assertLt(filledSpec, amount);
+        }
+        for (uint8 i; i < 4; ++i) assertEq(hook.owed(hookCurrency, i), 0, "no duplicated base in hook");
         uint256 sum;
-        for (uint8 i; i < 6; ++i) sum += hook.owed(currency, i);
-        assertEq(sum, hook.totalOwed(currency));
-        assertEq(nativeFee ? address(hook).balance : omr.balanceOf(address(hook)), sum, "hook assets cover six buckets");
+        for (uint8 i; i < 6; ++i) sum += hook.owed(hookCurrency, i);
+        assertEq(sum, hook.totalOwed(hookCurrency));
+        assertEq(hookNative ? address(hook).balance : omr.balanceOf(address(hook)), sum, "hook assets cover six buckets");
         assertEq(manager.getNonzeroDeltaCount(), 0, "all ETH/OMR settled");
     }
 
@@ -205,10 +217,14 @@ contract RewardsFeeV2Test is Test {
 
     function testRewardTokenSweepPaysOnlyImmutableTypedRecipient() public {
         _assertSwap(true, true, false);
-        uint256 amount = revenue.owed(token, 4);
-        revenue.sweep(token, 4);
-        assertEq(omr.balanceOf(rewardRecipient), amount);
-        assertEq(revenue.owed(token, 4), 0);
+        assertEq(revenue.owed(token, 4), 0, "buys pay mandatory reward in native ETH, not OMR");
+        uint256 ethAmount = revenue.owed(eth, 4);
+        assertGt(ethAmount, 0);
+        uint256 beforeTrader = trader.balance;
+        vm.prank(rewardRecipient);
+        revenue.claim(eth, 4, trader);
+        assertEq(trader.balance - beforeTrader, ethAmount);
+        assertEq(revenue.owed(eth, 4), 0);
         assertEq(hook.totalOwed(token), 0);
     }
 

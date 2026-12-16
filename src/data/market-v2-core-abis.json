@@ -591,7 +591,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "7db4b9238ca0996ccf66821aa77c3816912a7db2257edebf54a09acc83f2ed18",
+      "artifactSha256": "44a10418a5b97bddd471e2da6ba6fca64e32a05f2cc5889c0d3a7f95e28f0e0a",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -1908,7 +1908,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "6e183d640c0e10e9afb82bd663d2a1eb582c53bff33e51a5c9dc4f654ecd8cad",
+      "artifactSha256": "73b8ee4051007cef88b0c356f52c8d8228ac23850aee87ddf0223f3170b4985d",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -2876,7 +2876,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "cfeb9c27bee3866c7e3ec8cd0f499350351bc399220648531414b5ed06e7803d",
+      "artifactSha256": "f0f0864715b61a436888645191af3ce78e64cb353909ff2d7dfdfecedd67f31e",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -3289,7 +3289,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "25c3be1291564129dea0037e644789e9e8dbe638ecc7845e404140c3f3437be1",
+      "artifactSha256": "738711dab33eb08feb9da0c4ca5d9c32c803f0dd1ccf7d35a9e63cbc68d7835b",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -4899,7 +4899,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "a97959cc2ea38c31ebe25249650a4d8c95dcfbcdd1724b984fe4339978294ebc",
+      "artifactSha256": "f9b04c8298f4c5a526b85f43efb84fd0a938358d08a57c27ffd87346e480ac24",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -5204,7 +5204,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "17a20b78ec267b1a9500a2947d83c3af6264539ec79b60ee73fb26458f3c17af",
+      "artifactSha256": "04b804140cfaf513dbc055b6b41de475d488812a57bab371ab9763f33a582b07",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -5212,8 +5212,8 @@
         "version": "0.8.38+commit.1835d247",
         "viaIr": true
       },
-      "creationBytecodeHash": "0x65058935b807acddda6a91ff939964f47bb863ce512ff64ca9c42e67cfcae5ec",
-      "runtimeTemplateHash": "0xb26db56287911c583c14ddde3b24610d7f2f165a8cfda459cb5e477ee030a0ae",
+      "creationBytecodeHash": "0xf1be981d5b938040e3cf4feb3729a8a303f98c316bfb39e434b6efbd2cfefc2b",
+      "runtimeTemplateHash": "0x4906da2e7b7d2336b0d27606f9dda3f9b043a341fbbc1ea7c388797bb210223d",
       "source": "src/market-v2/OmertaTurfFeeBridgeV2.sol",
       "sourcePins": {
         "lib/openzeppelin-contracts/contracts/access/Ownable.sol": "0xff6d0bb2e285473e5311d9d3caacb525ae3538a80758c10649a4d61029b017bb",
@@ -5260,7 +5260,7 @@
         "src/market-v2/IOmertaMarketStateV2.sol": "0x6b8deba1c3a95d5b617dab08696d8b2603b4cda3b755d4976b6eb6ac28b34ab4",
         "src/market-v2/OmertaStabilityControllerV2.sol": "0x6e3de646d490eeab49595993f6776a3813cd3631e162e45ddaffdbd9e55cc6be",
         "src/market-v2/OmertaTurfFeeBridgeV2.sol": "0xbd52ab7be6ad520f1ce8769eb5800201156ffde05cf8a43dc6d42cec80811c1d",
-        "src/market-v2/OmertaTurfV2.sol": "0x909ff9c168f27d46854d338d6f9f80d55a22bc765e3bbcfa2ec5f89383ee7f29"
+        "src/market-v2/OmertaTurfV2.sol": "0xd61de1677909ce1178d783c4f4258b33196028d257799e58cb35b99f9b266c6a"
       }
     }
   },
@@ -5466,7 +5466,7 @@
       "sha256Lf": "578325d5072987aca93ce3c7e94486b9af10ab8eba99679c1aaf4f02692dfe31"
     },
     "src/market-v2/OmertaTurfV2.sol": {
-      "sha256Lf": "b5fa6d167c6abd73ea32d7597b148edfcb2126b4cc61135dd5ea74f5491c5c8d"
+      "sha256Lf": "6a11e483f613e208b8e92d6f72e910c7bd3f3b02e79d45adcea846288194bf15"
     }
   }
 }

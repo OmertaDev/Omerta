@@ -321,11 +321,13 @@ contract Eip7702AndDeployV2Test is Test, DeployPermit2 {
 
         (address[] memory targets, bytes[] memory calldatas) =
             script.encodeFullSafeSetupBatch(full, permit2, cfg.guardian);
-        assertEq(targets.length, 12);
+        assertEq(targets.length, 14);
         for (uint256 i; i < targets.length; ++i) {
             safe.execute(targets[i], calldatas[i]);
         }
         assertTrue(OmertaRestrictedOMRV2(full.omr).policySealed(), "full Safe batch seals restricted OMR");
+        assertEq(OmertaRestrictedOMRV2(full.omr).guardian(), cfg.guardian, "OMR guardian wired");
+        assertEq(address(OmertaSwapRouterV2(payable(full.swapRouter)).stakingVault()), full.ethStaking, "router staking vault bound");
         assertEq(OmertaEthRewardsV2(payable(full.ethRewards)).guardian(), cfg.guardian, "guardian wired");
         safe.execute(full.ethStaking, abi.encodeCall(OmertaEthStakingV2.activate, ()));
         assertTrue(OmertaEthStakingV2(full.ethStaking).active(), "ETH staking vault activates cleanly");

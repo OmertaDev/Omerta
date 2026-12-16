@@ -1,0 +1,1409 @@
+{
+  "schemaVersion": 1,
+  "reviewDate": "2026-12-16",
+  "tool": "slither 0.11.6",
+  "solc": "0.8.38+commit.1835d247",
+  "rawOutputSha256": "e7428f0bce853881cacbb358d7701d4bb3ea69d26e7ac01b19db774f80aa91b9",
+  "totalRepositoryDiagnostics": 679,
+  "inScopeDiagnostics": 111,
+  "excludedOutsideScope": 568,
+  "countsByImpact": {
+    "High": 25,
+    "Medium": 81,
+    "Optimization": 5
+  },
+  "countsByRule": {
+    "arbitrary-send-erc20": 4,
+    "arbitrary-send-eth": 5,
+    "reentrancy-balance": 13,
+    "reentrancy-eth": 3,
+    "divide-before-multiply": 7,
+    "incorrect-equality": 17,
+    "reentrancy-no-eth": 12,
+    "uninitialized-local": 9,
+    "unused-return": 36,
+    "cache-array-length": 5
+  },
+  "unresolvedHighOrCritical": 0,
+  "entries": [
+    {
+      "id": "9c80c09af36f0d3720a63cde89ff3f9fc6c68af0fa5efb97e1e9efe2de25d4d2",
+      "rule": "arbitrary-send-erc20",
+      "impact": "High",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/OmertaCharacterGuardedAuction.sol:60 (fundInventory)",
+        "src/genesis-auction/OmertaCharacterGuardedAuction.sol:68 (IERC20(address(TOKEN)).safeTransferFrom(source,address(this),TOTAL_SUPPLY))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Auction fundInventory pulls strictly from immutable omr.genesisTreasury() post-seal; OmertaSwapRouterV2.unlockCallback is PoolManager-only and debits request.payer == msg.sender."
+    },
+    {
+      "id": "ddabeb66d685711c091cb5d7071d27bd81c8efc4686c3a66481683ce5778739c",
+      "rule": "arbitrary-send-erc20",
+      "impact": "High",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/OmertaGuardedAuction.sol:46 (fundInventory)",
+        "src/genesis-auction/OmertaGuardedAuction.sol:54 (IERC20(address(TOKEN)).safeTransferFrom(source,address(this),TOTAL_SUPPLY))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Auction fundInventory pulls strictly from immutable omr.genesisTreasury() post-seal; OmertaSwapRouterV2.unlockCallback is PoolManager-only and debits request.payer == msg.sender."
+    },
+    {
+      "id": "3a17f512a4f190d141057b5be079db3901820d3f820b1dfbbc254dc23cac17a0",
+      "rule": "arbitrary-send-erc20",
+      "impact": "High",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:133 (fundInventory)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:143 (omr.safeTransferFrom(source,address(this),tokenReserve))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Auction fundInventory pulls strictly from immutable omr.genesisTreasury() post-seal; OmertaSwapRouterV2.unlockCallback is PoolManager-only and debits request.payer == msg.sender."
+    },
+    {
+      "id": "c1fc7039ffac6f28e8e7dd984b37eef4de11f0354e693de545cfaa9ac6e7019d",
+      "rule": "arbitrary-send-erc20",
+      "impact": "High",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaSwapRouterV2.sol:261 (unlockCallback)",
+        "src/market-v2/OmertaSwapRouterV2.sol:288 (IERC20(address(omr)).safeTransferFrom(request.payer,address(manager),amount_scope_0))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Auction fundInventory pulls strictly from immutable omr.genesisTreasury() post-seal; OmertaSwapRouterV2.unlockCallback is PoolManager-only and debits request.payer == msg.sender."
+    },
+    {
+      "id": "1fdac62673498ad1d7e528d89124c8b187ca953dee00c5e0801a76c79dbdb3a6",
+      "rule": "arbitrary-send-eth",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaWorkEscrowV2.sol:115 (_pay)",
+        "src/market-v2/OmertaWorkEscrowV2.sol:119 ((ok,None) = address(recipient).call{value: amount}())"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Transfers target fixed/verified recipients (WorkEscrow worker/funder, ReserveFunding bound controller, EthRewards immutable staking vault, StabilityController safe/fee recipient, FamilyDistributor claimant)."
+    },
+    {
+      "id": "3d2d7777d84577f37d32d0d1f6570cdec0b1bcbe4bc176d1a3cec2c5d60b02f9",
+      "rule": "arbitrary-send-eth",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaReserveFundingV2.sol:163 (_flush)",
+        "src/market-v2/OmertaReserveFundingV2.sol:171 (controller.fund{value: nativeAmount}(tranche,omrAmount))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Transfers target fixed/verified recipients (WorkEscrow worker/funder, ReserveFunding bound controller, EthRewards immutable staking vault, StabilityController safe/fee recipient, FamilyDistributor claimant)."
+    },
+    {
+      "id": "4e6c1cb9e018ed8fa581c0e482fdd67f7e624419c5ce4c4f38c7c45c12cf0a0c",
+      "rule": "arbitrary-send-eth",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthRewardsV2.sol:227 (_fundRewards)",
+        "src/market-v2/OmertaEthRewardsV2.sol:233 (IEthRewardVaultV2(rewardVault).fundEth{value: amount}())"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Transfers target fixed/verified recipients (WorkEscrow worker/funder, ReserveFunding bound controller, EthRewards immutable staking vault, StabilityController safe/fee recipient, FamilyDistributor claimant)."
+    },
+    {
+      "id": "9880e6c0a0cd92ead6e206fc7e1b640cfe9e0c8f7f3a5bbf42ac109ed38135a9",
+      "rule": "arbitrary-send-eth",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:663 (_send)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:665 ((ok,None) = to.call{value: amount0}())"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Transfers target fixed/verified recipients (WorkEscrow worker/funder, ReserveFunding bound controller, EthRewards immutable staking vault, StabilityController safe/fee recipient, FamilyDistributor claimant)."
+    },
+    {
+      "id": "ce2ebfcffc4392ef441f9fedf92d8cfb18297483a6b4ce64856277481363ad86",
+      "rule": "arbitrary-send-eth",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:312 (_payout)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:323 ((ok,None) = member.call{value: c.nativeAmount}())"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Transfers target fixed/verified recipients (WorkEscrow worker/funder, ReserveFunding bound controller, EthRewards immutable staking vault, StabilityController safe/fee recipient, FamilyDistributor claimant)."
+    },
+    {
+      "id": "1f083e71d5828955f7bfd42e840787661ce24d7bceb779d6871c1bfdca85a524",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:241 (_collect)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:249 (registry.claim(address(address(this))))",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:248 (omrBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:249 (address(this).balance - nativeBefore != nativeAmount || omr.balanceOf(address(this)) - omrBefore != omrAmount)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-delta checks cross immutable protocol contracts under OpenZeppelin nonReentrant (including collectTax and collectAndFund) or single-use initialization latches."
+    },
+    {
+      "id": "3da1e94de05ad806658da2edbc415fe21845f0a3365f994e1ae1832274942279",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:316 (_initializeLiquidity)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:364 (positionManager.modifyLiquidities{value: nativeBudget}(abi.encode(abi.encodePacked(uint8(Actions.MINT_POSITION),uint8(Actions.SETTLE_PAIR),uint8(Actions.SWEEP)),params),block.timestamp))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:363 (tokenBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:377 (positionManager.getPositionLiquidity(positionId) != liquidity || address(this).balance >= nativeBefore + positionManagerDust || omr.balanceOf(address(this)) >= tokenBefore)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-delta checks cross immutable protocol contracts under OpenZeppelin nonReentrant (including collectTax and collectAndFund) or single-use initialization latches."
+    },
+    {
+      "id": "64d22f9dcf7164e05e1c8073f24cc26d2d1383c64d00b84affcb1b9230771561",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthRewardsV2.sol:189 (collectTax)",
+        "src/market-v2/OmertaEthRewardsV2.sol:195 (omrAmount = IEthTaxManagerV2(manager).sweep(Currency.wrap(address(omr)),4))",
+        "src/market-v2/OmertaEthRewardsV2.sol:192 (omrBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaEthRewardsV2.sol:197 (address(this).balance - nativeBefore != nativeAmount || omr.balanceOf(address(this)) - omrBefore != omrAmount)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-delta checks cross immutable protocol contracts under OpenZeppelin nonReentrant (including collectTax and collectAndFund) or single-use initialization latches."
+    },
+    {
+      "id": "67461ad3507426434f5301b1c99672024c4392dd3dedbdfc3b30e9cbfbeefada",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:157 (fundInventory)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:170 (_erc20Call(abi.encodeCall(IERC20.transferFrom,(source,address(this),tokenReserve))))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:487 ((ok,ret) = address(omr).call(data))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:170 (beforeBalance = omr.balanceOf(address(this)))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-delta checks cross immutable protocol contracts under OpenZeppelin nonReentrant (including collectTax and collectAndFund) or single-use initialization latches."
+    },
+    {
+      "id": "8f67ef98fe22d3326cc844b215fe0e3521adda846e528e59fced4169375efd30",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaSwapRouterV2.sol:261 (unlockCallback)",
+        "src/market-v2/OmertaSwapRouterV2.sol:290 (omr.balanceOf(address(manager)) - balanceBefore != amount_scope_0 || manager.settle() != amount_scope_0)",
+        "src/market-v2/OmertaSwapRouterV2.sol:287 (balanceBefore = omr.balanceOf(address(manager)))",
+        "src/market-v2/OmertaSwapRouterV2.sol:290 (omr.balanceOf(address(manager)) - balanceBefore != amount_scope_0 || manager.settle() != amount_scope_0)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-delta checks cross immutable protocol contracts under OpenZeppelin nonReentrant (including collectTax and collectAndFund) or single-use initialization latches."
+    },
+    {
+      "id": "9d11be7a2dd2619e93657b4cfa638cd549dc670eb02c34bbdda1b06f5bbecc76",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:209 (_initializeLiquidity)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:252 (permit2.approve(address(omr),address(positionManager),0,0))",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:249 (tokenBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:257 (positionManager.getPositionLiquidity(positionId) != liquidity || address(this).balance >= nativeBefore + positionManagerDust || omr.balanceOf(address(this)) >= tokenBefore)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-delta checks cross immutable protocol contracts under OpenZeppelin nonReentrant (including collectTax and collectAndFund) or single-use initialization latches."
+    },
+    {
+      "id": "b0bb5ddda828809cb1885c23806fe83aa87590c1132731b1e06422f85bc9ec4a",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthRewardsV2.sol:189 (collectTax)",
+        "src/market-v2/OmertaEthRewardsV2.sol:193 (nativeAmount = IEthTaxManagerV2(manager).sweep(Currency.wrap(address(0)),4))",
+        "src/market-v2/OmertaEthRewardsV2.sol:192 (omrBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaEthRewardsV2.sol:197 (address(this).balance - nativeBefore != nativeAmount || omr.balanceOf(address(this)) - omrBefore != omrAmount)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-delta checks cross immutable protocol contracts under OpenZeppelin nonReentrant (including collectTax and collectAndFund) or single-use initialization latches."
+    },
+    {
+      "id": "c31b2f0aa6fa235f769aa1e254dab61dcb2d04d203d42e825bc3c2295838a165",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:209 (_initializeLiquidity)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:250 (positionManager.modifyLiquidities{value: nativeBudget}(abi.encode(abi.encodePacked(uint8(Actions.MINT_POSITION),uint8(Actions.SETTLE_PAIR),uint8(Actions.SWEEP)),params),block.timestamp))",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:249 (tokenBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:257 (positionManager.getPositionLiquidity(positionId) != liquidity || address(this).balance >= nativeBefore + positionManagerDust || omr.balanceOf(address(this)) >= tokenBefore)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-delta checks cross immutable protocol contracts under OpenZeppelin nonReentrant (including collectTax and collectAndFund) or single-use initialization latches."
+    },
+    {
+      "id": "cc0dc4c0f8f7245cd671d5d89a15ffc26fbbdb22e574d073829944224ff6a2ec",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthRewardsV2.sol:239 (convertOmr)",
+        "src/market-v2/OmertaEthRewardsV2.sol:250 (canonicalRouter.swap(_key,SwapParams(false,- int256(amount),TickMath.MAX_SQRT_PRICE - 1),minNative,amount,deadline))",
+        "src/market-v2/OmertaEthRewardsV2.sol:248 (omrBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaEthRewardsV2.sol:254 (omrBefore - omr.balanceOf(address(this)) != amount || received < minNative)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-delta checks cross immutable protocol contracts under OpenZeppelin nonReentrant (including collectTax and collectAndFund) or single-use initialization latches."
+    },
+    {
+      "id": "d6b98ac7980b1c92fb96b06c8e8209d56a8b71f4e24df79b97224c243dd9612f",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:316 (_initializeLiquidity)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:368 (permit2.approve(address(omr),address(positionManager),0,0))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:363 (tokenBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:377 (positionManager.getPositionLiquidity(positionId) != liquidity || address(this).balance >= nativeBefore + positionManagerDust || omr.balanceOf(address(this)) >= tokenBefore)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-delta checks cross immutable protocol contracts under OpenZeppelin nonReentrant (including collectTax and collectAndFund) or single-use initialization latches."
+    },
+    {
+      "id": "e75d713ccc2fabba2272e51e0caaac3761b7952d4b34e5bbf71288c2b9269107",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:316 (_initializeLiquidity)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:369 (_erc20Approve(address(permit2),0))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:487 ((ok,ret) = address(omr).call(data))",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:490 ((ok,ret) = address(omr).call(abi.encodeCall(IERC20.approve,(spender,amount))))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-delta checks cross immutable protocol contracts under OpenZeppelin nonReentrant (including collectTax and collectAndFund) or single-use initialization latches."
+    },
+    {
+      "id": "eb65c8506c34048b8efe9cdd9596fd3d2d00328ced906e7cd45b7075f7fa52be",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthRewardsV2.sol:208 (collectAndFund)",
+        "src/market-v2/OmertaEthRewardsV2.sol:215 (omrAmount = IEthTaxManagerV2(manager).sweep(Currency.wrap(address(omr)),4))",
+        "src/market-v2/OmertaEthRewardsV2.sol:213 (omrBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaEthRewardsV2.sol:217 (address(this).balance - nativeBefore != collectedNative || omr.balanceOf(address(this)) - omrBefore != omrAmount)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-delta checks cross immutable protocol contracts under OpenZeppelin nonReentrant (including collectTax and collectAndFund) or single-use initialization latches."
+    },
+    {
+      "id": "f3a9be4c8edce3bfb044fac42b00b3c7297bdd01bddbfca6bed426fcee445989",
+      "rule": "reentrancy-balance",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthRewardsV2.sol:208 (collectAndFund)",
+        "src/market-v2/OmertaEthRewardsV2.sol:213 (collectedNative = IEthTaxManagerV2(manager).sweep(Currency.wrap(address(0)),4))",
+        "src/market-v2/OmertaEthRewardsV2.sol:213 (omrBefore = omr.balanceOf(address(this)))",
+        "src/market-v2/OmertaEthRewardsV2.sol:217 (address(this).balance - nativeBefore != collectedNative || omr.balanceOf(address(this)) - omrBefore != omrAmount)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Balance-delta checks cross immutable protocol contracts under OpenZeppelin nonReentrant (including collectTax and collectAndFund) or single-use initialization latches."
+    },
+    {
+      "id": "2eeb0638edf9bdbeb378573fcdd9fa676284c63ee572ac05750ec6230b3001ae",
+      "rule": "reentrancy-eth",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaTurfLiquidityControllerV2.sol:192 (closeSlab)",
+        "src/market-v2/OmertaTurfLiquidityControllerV2.sol:195 (_checkpointSlab(seasonId,turfId))",
+        "src/market-v2/OmertaTurfLiquidityControllerV2.sol:234 (res = manager.unlock(data))",
+        "src/market-v2/OmertaTurfLiquidityControllerV2.sol:224 (registry.depositFees{value: nativeFees}(seasonId,turfId,omrFees))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "OmertaTurfLiquidityControllerV2.closeSlab, OmertaTurfFeeBridgeV2.close, and OmertaReserveFundingV2.executeControllerProposal are all nonReentrant; liquidity/forwarded state updates precede external fee forwarding to immutable OmertaTurfV2 or previous controller."
+    },
+    {
+      "id": "655f544a09397d386aa6e7e43a2db54b9f3d070336ad34bb960ff5cc53a27830",
+      "rule": "reentrancy-eth",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:74 (close)",
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:76 (_checkpoint())",
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:90 (source.expireTurf())",
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:91 (source.collect(tranche))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "OmertaTurfLiquidityControllerV2.closeSlab, OmertaTurfFeeBridgeV2.close, and OmertaReserveFundingV2.executeControllerProposal are all nonReentrant; liquidity/forwarded state updates precede external fee forwarding to immutable OmertaTurfV2 or previous controller."
+    },
+    {
+      "id": "e56945ef8f867aff16fe10db18974e577b2774456e25744499b95e4fb8c98d5e",
+      "rule": "reentrancy-eth",
+      "impact": "High",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaReserveFundingV2.sol:96 (executeControllerProposal)",
+        "src/market-v2/OmertaReserveFundingV2.sol:100 (_flush())",
+        "src/market-v2/OmertaReserveFundingV2.sol:171 (controller.fund{value: nativeAmount}(tranche,omrAmount))",
+        "src/market-v2/OmertaReserveFundingV2.sol:101 (_commitController(previous,candidate))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "OmertaTurfLiquidityControllerV2.closeSlab, OmertaTurfFeeBridgeV2.close, and OmertaReserveFundingV2.executeControllerProposal are all nonReentrant; liquidity/forwarded state updates precede external fee forwarding to immutable OmertaTurfV2 or previous controller."
+    },
+    {
+      "id": "42ea1153914e0cae264c33bbe8b8a2405e9d3f8871e40a0defdad5e7dffe9219",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/core/OmertaPoolManagerV2.sol:571 (_accrueEthTradeRevenue)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:593 (base = u * 7 / 80_000)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:600 (rwa = base * 51 / BASE_FEE_BPS)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tick-grid snapping, proportional ETH-only fee basis scaling (gross * feeBps -> base/rewards with POL conservation remainder), and epoch rounding verified across 512-run fuzz & 512,000-call stateful invariants."
+    },
+    {
+      "id": "b9b09de751b9fc8e432412aa7cfc785c895d55908f26b3c00b961840cab834da",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/core/OmertaPoolManagerV2.sol:571 (_accrueEthTradeRevenue)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:593 (base = u * 7 / 80_000)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:600 (developer = base * 127 / BASE_FEE_BPS)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tick-grid snapping, proportional ETH-only fee basis scaling (gross * feeBps -> base/rewards with POL conservation remainder), and epoch rounding verified across 512-run fuzz & 512,000-call stateful invariants."
+    },
+    {
+      "id": "e4960914c9c0047239edfc83f50eee57e2bc683825afaacf844c14365cf6b3bc",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/core/OmertaPoolManagerV2.sol:571 (_accrueEthTradeRevenue)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:593 (base = u * 7 / 80_000)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:601 (community = base * 76 / BASE_FEE_BPS)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tick-grid snapping, proportional ETH-only fee basis scaling (gross * feeBps -> base/rewards with POL conservation remainder), and epoch rounding verified across 512-run fuzz & 512,000-call stateful invariants."
+    },
+    {
+      "id": "7fac2f70fecd89f30cf6c9c178bbb6aabaa58c9b27c6dd0a1093d9c7a9bf5e4e",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:489 (_advance)",
+        "src/market-v2/OmertaHookV2.sol:493 (epoch = now_ / epochDuration)",
+        "src/market-v2/OmertaHookV2.sol:508 (_active = _integrate(_newEpoch(epoch),uint32(now_ - epoch * epochDuration)))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tick-grid snapping, proportional ETH-only fee basis scaling (gross * feeBps -> base/rewards with POL conservation remainder), and epoch rounding verified across 512-run fuzz & 512,000-call stateful invariants."
+    },
+    {
+      "id": "abff8fca138ec71bff0639fe284bd5507593fd671f52b1ed418bc8c08d066a11",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:419 (_surgeRate)",
+        "src/market-v2/OmertaHookV2.sol:428 (pressure = pressureScaled / PRESSURE_SCALE)",
+        "src/market-v2/OmertaHookV2.sol:437 (rate = uint16(pressure * MAX_SURGE_BPS / limit))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tick-grid snapping, proportional ETH-only fee basis scaling (gross * feeBps -> base/rewards with POL conservation remainder), and epoch rounding verified across 512-run fuzz & 512,000-call stateful invariants."
+    },
+    {
+      "id": "bf1e28ad04f8cb1e0b629c06bb9a43479e6d1c609b04beddece9fb18b1337a48",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:548 (_range)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:553 (anchor = int256(s.meanTick) / spacing)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:556 (anchor *= spacing)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tick-grid snapping, proportional ETH-only fee basis scaling (gross * feeBps -> base/rewards with POL conservation remainder), and epoch rounding verified across 512-run fuzz & 512,000-call stateful invariants."
+    },
+    {
+      "id": "e843dfad4169aa71ef94f640d7e94e4a10036bfa07b944254663c3bc9e2e184f",
+      "rule": "divide-before-multiply",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaMarketStateV2.sol:32 (refresh)",
+        "src/market-v2/OmertaMarketStateV2.sol:44 (mean = int256(e.tickSeconds) / denom)",
+        "src/market-v2/OmertaMarketStateV2.sol:48 (varianceNumerator = int256(uint256(e.tickSquaredSeconds)) - 2 * mean * int256(e.tickSeconds) + mean * mean * denom)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tick-grid snapping, proportional ETH-only fee basis scaling (gross * feeBps -> base/rewards with POL conservation remainder), and epoch rounding verified across 512-run fuzz & 512,000-call stateful invariants."
+    },
+    {
+      "id": "376c387746f4487de84f9c632f4185e0b822716c21901186ee4ca9316bdf995c",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/genesis-auction/GenesisCharacterEligibility.sol:24 (_requireCharacter)",
+        "src/genesis-auction/GenesisCharacterEligibility.sol:25 (block.chainid != eligibilityChainId || address(characterNft).codehash != characterNftCodeHash || recipient == address(0) || characterNft.balanceOf(recipient) == 0)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "2028a45730208996b6c2689265ce64350f308054c23c445b9f7a9fda5d263acc",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaTurfV2.sol:226 (expireSiege)",
+        "src/market-v2/OmertaTurfV2.sol:230 (deadline == 0 || block.timestamp < deadline)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "342ae94b769fc30a85536239b97d4bf5b215a799bcc75f62ace9ed8c9fdc5fde",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaEthStakingV2.sol:323 (_appendFlow)",
+        "src/market-v2/OmertaEthStakingV2.sol:329 (prior.timestamp == timestamp)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "37c5c76796d2f247e7132eb92cfc94e33e39503c326aaddf65fd989d13707bc1",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaSwapRouterV2.sol:115 (cancelSellLimitProposal)",
+        "src/market-v2/OmertaSwapRouterV2.sol:119 (sellLimitExecutableAt == 0)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "62afca7f0a94ead833010fcceb049970c5b2f5e5c71482043c2f4bd298b3c42b",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:242 (_collectFee)",
+        "src/market-v2/OmertaHookV2.sol:259 (total == 0)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "6bcf19cefd1fd0ca25eb76a105541041c147cc86b083dede536fda81f454922a",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:489 (_advance)",
+        "src/market-v2/OmertaHookV2.sol:491 (now_ == lastTimestamp)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "77296b279fb3a03ee8dfe70a42d8fbcf5c17384af20404de48c08b6b3703ada2",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaInventoryBondV2.sol:216 (claim)",
+        "src/market-v2/OmertaInventoryBondV2.sol:220 (amount == 0)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "77ff9692934f190c4a2edbb4ecb9932da2144a8b63b670df8fe52624a2be70b7",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaTurfV2.sol:330 (_credit)",
+        "src/market-v2/OmertaTurfV2.sol:336 (i + 1 == r.count)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "898bbee8229a58c1bdf79ba4b4d94dc32459fc6ea2046b9ea6fbdcba6c2b1b3d",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaTurfV2.sol:330 (_credit)",
+        "src/market-v2/OmertaTurfV2.sol:334 (i + 1 == r.count)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "8bc97cb21f82d7910b012477a569d8090a9803ca1cedacdd5efa10c31d5bc62c",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaSwapRouterV2.sol:123 (executeSellLimitProposal)",
+        "src/market-v2/OmertaSwapRouterV2.sol:129 (executableAt == 0 || block.timestamp < executableAt)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "9729aa3e7f0f02a769de68ec94fa0bf592c7e7c59c573cac71ac06a13ab74b1e",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:489 (_advance)",
+        "src/market-v2/OmertaHookV2.sol:494 (epoch == _active.id)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "a4eb1d55b5bd6cbcfe17e6579660787fbd34e90e8a132ec01d31716c2e64be52",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:478 (_integrate)",
+        "src/market-v2/OmertaHookV2.sol:479 (seconds_ == 0)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "c6acebcba3bf49c54c4b97d90f225a0cfbda5b46c7a85bbc7dd91fec59683f78",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:505 (positionInventory)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:508 (p.liquidity == 0)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "cf209b49a4c4a3333f2564723b6fee9e25ab5590ecbf722d12a8410b954f781c",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaEthRewardsV2.sol:318 (_checkCap)",
+        "src/market-v2/OmertaEthRewardsV2.sol:321 (amount == 0 || amount > uint256(type()(int256).max))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "d37777e18c4e7ea3c0923fe6c0ff1d0fb1aa631b37f077cff0abe8cfd73ffb95",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaGameCustodyV2.sol:137 (recoverPreActivationReserve)",
+        "src/market-v2/OmertaGameCustodyV2.sol:143 (amount == 0)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "dc61eca2dc252665440d57f6eed263c58dcc1e624996725f063449ad6b22fc5f",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaEthStakingV2.sol:353 (_writeRewardCheckpoint)",
+        "src/market-v2/OmertaEthStakingV2.sol:363 (prior.timestamp == now_)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "e85385a937e833f8c85002bc412e95710651378b0fd67dd9e1a65ca5568c1ceb",
+      "rule": "incorrect-equality",
+      "impact": "Medium",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaReserveFundingV2.sol:163 (_flush)",
+        "src/market-v2/OmertaReserveFundingV2.sol:167 (nativeAmount == 0 && omrAmount == 0)"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Authoritative state/time/index/supply checks, never manipulable donated-balance gates."
+    },
+    {
+      "id": "27b785b414dea3f2b1549a313bf935afd42a7e4acf997f440efbca8dc5092062",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:296 (deploy)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:344 (_modify(t,Operation.Add,liquidity,budget0,budget1))",
+        "src/market-v2/OmertaStabilityControllerV2.sol:586 (manager.unlock(data))",
+        "src/market-v2/OmertaStabilityControllerV2.sol:344 (p.liquidity = liquidity)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback payload hash / PoolManager-only unlock checks."
+    },
+    {
+      "id": "50f0b53ded15dbfef0c07da4fc1d4e843dd7e42165b118d14a4c7efb278e7f8c",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaCommitmentVaultV2.sol:168 (commit)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:194 (positionManager.safeTransferFrom(msg.sender,address(this),tokenId))",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:200 (_checkpoint(tokenId,p,true))",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:349 (IOmertaMarketStateRefreshV2(address(marketState)).refresh())"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback payload hash / PoolManager-only unlock checks."
+    },
+    {
+      "id": "54fd3c602b710c0afdcda9e85e7a9ad3b285f66ed4b8a2fd0f58266a316b286c",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:104 (setShares)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:118 (_checkpoint())",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:238 (IFamilyBridgeV2(lanes[i]).checkpointFees())",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:119 (_collect())"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback payload hash / PoolManager-only unlock checks."
+    },
+    {
+      "id": "58f0d172d95c1b71a8c2024a72771d7fea125df226c9ac02caf6e674c6afa963",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:274 (migrate)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:280 (this.finalizePlayerProceeds())",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:283 (playerSale.releaseProceeds())",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:284 (_migrating = false)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback payload hash / PoolManager-only unlock checks."
+    },
+    {
+      "id": "7b880d0435b365afecd905d715aa9c1e4a00be97afe9aa71afbb2b9e1b184959",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:208 (dissolve)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:216 (_checkpoint())",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:238 (IFamilyBridgeV2(lanes[i]).checkpointFees())",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:217 (_collect())"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback payload hash / PoolManager-only unlock checks."
+    },
+    {
+      "id": "7bf1abbec873071dea98515311178e12425703245dd048bab85fb70711e4038a",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:189 (checkpointAuction)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:191 (auction.checkpoint())",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:194 (auctionPriceX96 = price)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback payload hash / PoolManager-only unlock checks."
+    },
+    {
+      "id": "94f0e9896950fa0fa778badf5f4402592f19d4afbd7c7a153090c8b9c328b5af",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaTurfLiquidityControllerV2.sol:150 (deploySlab)",
+        "src/market-v2/OmertaTurfLiquidityControllerV2.sol:167 ((callerDelta,feesAccrued) = _modify(CallbackPayload(Op.Add,t.lowerTick,t.upperTick,liquidity,salt,maxNative,maxOmr)))",
+        "src/market-v2/OmertaTurfLiquidityControllerV2.sol:234 (res = manager.unlock(data))",
+        "src/market-v2/OmertaTurfLiquidityControllerV2.sol:175 (idleNative -= spentNative)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback payload hash / PoolManager-only unlock checks."
+    },
+    {
+      "id": "9ea6bab0dca8dff293e5d79d68188ebfceeb6f2efa67ce31cf8e8350c8f696f4",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGameSettlementV2.sol:109 (archiveMultiSlabLane)",
+        "src/market-v2/OmertaGameSettlementV2.sol:115 (IMultiSlabTurfControllerV2(registry.multiSlabController()).closeSlab(lane.seasonId,lane.turfId))",
+        "src/market-v2/OmertaGameSettlementV2.sol:117 (_activeMulti[index] = _activeMulti[_activeMulti.length - 1])",
+        "src/market-v2/OmertaGameSettlementV2.sol:118 (_activeMulti.pop())"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback payload hash / PoolManager-only unlock checks."
+    },
+    {
+      "id": "9ec7ebf451bae12a79f1dab438f9f2dab3fea86b320ed6e0518540d685eb4091",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:258 (checkpointAuction)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:260 (auction.checkpoint())",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:269 (playerPriceX96 = clampedPrice)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback payload hash / PoolManager-only unlock checks."
+    },
+    {
+      "id": "a9a5dbf2b07fab66e2432a6253c0a28df0206988427c90659d8996a97f3e79e6",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaCommitmentVaultV2.sol:343 (_checkpoint)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:349 (IOmertaMarketStateRefreshV2(address(marketState)).refresh())",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:372 (c.totalDepthSeconds += depthSeconds)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:352 (_breakAnchor(tokenId,p))"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback payload hash / PoolManager-only unlock checks."
+    },
+    {
+      "id": "cd0caeb769a64e07cd7ec40c0eda75de1bd91e383e4e97b0e66671981304b9f0",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGameSettlementV2.sol:104 (archiveLane)",
+        "src/market-v2/OmertaGameSettlementV2.sol:106 (bridge.close())",
+        "src/market-v2/OmertaGameSettlementV2.sol:106 (_active[index] = _active[_active.length - 1])",
+        "src/market-v2/OmertaGameSettlementV2.sol:107 (_active.pop())"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback payload hash / PoolManager-only unlock checks."
+    },
+    {
+      "id": "f8fbbc7c31c1b711de517c5efd7bdbf74e8ea5ef3018fb6265b5b7927abc5066",
+      "rule": "reentrancy-no-eth",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:150 (suspendMember)",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:154 (_checkpoint())",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:238 (IFamilyBridgeV2(lanes[i]).checkpointFees())",
+        "src/market-v2/OmertaFamilyDistributorV2.sol:154 (_collect())"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Guarded by nonReentrant and pending callback payload hash / PoolManager-only unlock checks."
+    },
+    {
+      "id": "3024b340f1f5fed36a4d851a986c58885d5102553fba443579c1f189291b1152",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaCommitmentVaultV2.sol:350 (s)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initialized accumulators; try/catch snapshot resets cleanly on failure."
+    },
+    {
+      "id": "5c06afc67786916ea074b9bd66da735da4c1280d9184fb2a4dd4ed87177868db",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:133 (total)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initialized accumulators; try/catch snapshot resets cleanly on failure."
+    },
+    {
+      "id": "738e77092979e2f8f6e3b3bc1a4bf81723dd523b93c0d5a3653320f29d6f7883",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaTurfV2.sol:314 (total)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initialized accumulators; try/catch snapshot resets cleanly on failure."
+    },
+    {
+      "id": "7d27570a45a3db8b5b787e3309209322f1d83b0f9fdd7d8d4ed50375480a1b8e",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthStakingV2.sol:369 (low)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initialized accumulators; try/catch snapshot resets cleanly on failure."
+    },
+    {
+      "id": "aff48b45fefbcac2ecec50a1b241abcf579d4d1854aa41f416882ceae87cfa67",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthStakingV2.sol:356 (cumulative)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initialized accumulators; try/catch snapshot resets cleanly on failure."
+    },
+    {
+      "id": "b2a394fb7045e9d60d358d8dc13ac0670b34f50c4d1e9309ce062501bbcc776e",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaCommitmentVaultV2.sol:363 (depthSeconds)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initialized accumulators; try/catch snapshot resets cleanly on failure."
+    },
+    {
+      "id": "e33d306e0f42f7f0feec5deb023b00baeba40395b0eea6d415763657e894d2b1",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthStakingV2.sol:239 (amount)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initialized accumulators; try/catch snapshot resets cleanly on failure."
+    },
+    {
+      "id": "fee9d5d33a6218500b5673e50cecd0175cc504149f6670fdf0f5190575b91bea",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaSwapRouterV2.sol:88 (safe)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initialized accumulators; try/catch snapshot resets cleanly on failure."
+    },
+    {
+      "id": "ff3d9833dfbe3895c861eae29a05797a30257003312ac29aa3e597760b210bf5",
+      "rule": "uninitialized-local",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaTurfV2.sol:189 (allowed)"
+      ],
+      "disposition": "false-positive",
+      "rationale": "Solidity zero-initialized accumulators; try/catch snapshot resets cleanly on failure."
+    },
+    {
+      "id": "b58f949577c45805f3bd23d2ef67f85523a63b740f3b032137929e47263f5507",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/core/OmertaPoolManagerV2.sol:221 (modifyLiquidity)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:254 (key.hooks.hasPermission(Hooks.AFTER_ADD_LIQUIDITY_FLAG))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "f6a2ff5506ee52d8194657b1f17726be1c56a3f1c55c7d12a544b9a8761dc100",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/core/OmertaPoolManagerV2.sol:221 (modifyLiquidity)",
+        "src/market-v2/core/OmertaPoolManagerV2.sol:254 (key.hooks.hasPermission(Hooks.AFTER_REMOVE_LIQUIDITY_FLAG))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "0b8cbade95ba2a7c0ede9f8da82f98e66a97bf374e6a7397a99b5de3a31c5ef5",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:71 (_handleAction)",
+        "src/market-v2/OmertaPositionManagerV2.sol:124 ((currency,recipient,None) = params.decodeCurrencyAddressAndUint256())"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "0d4ed3c152b2816e9580304f59c5793d954fca250be9e07f9b28b7560ad53d76",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:377 (finalize)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:382 ((spot,None,None,None) = manager.getSlot0(poolId))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "151a24c2db5261a19c8ef33e5b1fb302fe04c6edac7f53f1bf80937e78b43d89",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:296 (deploy)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:316 ((sqrtPrice,None,None,None) = manager.getSlot0(poolId))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "1551455fd3172c4a6fb37530b592fc44957d06a0520d41b5070fcda3f2a17808",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthRewardsV2.sol:284 (_checkHealthAndMarket)",
+        "src/market-v2/OmertaEthRewardsV2.sol:302 ((spot,tick,None,None) = IPoolManager(manager).getSlot0(id))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "1be7c33cb1a06abd042b43b0c239f836675fe4655393f268b312afd4bad90ee6",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:209 (_initializeLiquidity)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:254 ((positionKey,None) = positionManager.getPoolAndPositionInfo(positionId))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "2475b16a43facbca948da5d34147d9920e0042f2da3a9e10ec27724122a841e7",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:505 (positionInventory)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:509 ((spot,None,None,None) = manager.getSlot0(poolId))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "2d8691e09768af79de9164ff5649c6bda88af3546b65fb1554355fc5ffe1481d",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:71 (_handleAction)",
+        "src/market-v2/OmertaPositionManagerV2.sol:113 ((tokenId_scope_8,None,None,None,None) = params.decodeModifyLiquidityParams())"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "3404f8e41cbbd5741b5fd8bb67b6927ad0f4e36bcb6686f4ce0efddac0fa41cb",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGameSettlementV2.sol:54 (registerLane)",
+        "src/market-v2/OmertaGameSettlementV2.sol:64 ((startsAt,None,None) = registry.seasons(season))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "49990f09995851fafd1babfcbd05db5e60d91d3acf40d58e0a64600be196eb5b",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:74 (close)",
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:74 ((None,endsAt,None) = registry.seasons(seasonId))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "51ef95e98d194311b4254217ceaf74ecb4a26dce7bee52906a69689fbd1d6a11",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:316 (_initializeLiquidity)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:324 ((price,None,publicProceeds) = auction.lbpInitializationParams())"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "5b75dab569efd690bfdde18b12686e224f5b47c1f1c77991b87d04695ceb58b2",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:71 (_handleAction)",
+        "src/market-v2/OmertaPositionManagerV2.sol:97 ((tokenId,None,None,None,None) = params.decodeModifyLiquidityParams())"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "642d5ca0df5bebe21bc903ea5003ab444263ad15623daf00219e92a2ece31294",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:378 (_adoptPoolState)",
+        "src/market-v2/OmertaHookV2.sol:379 ((None,lastTick,None,None) = StateLibrary.getSlot0(poolManager,id))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "67f9e25a806d2e68a0420fb577ebf84ce44065dcd6430c67290a0c5e49790c3a",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:209 (_initializeLiquidity)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:217 ((price,None,proceeds) = auction.lbpInitializationParams())"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "70727fcf4ba61e8fe2d2ae0dbbf08919ff16e792cb0aed123aa681022d74f142",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:209 (_initializeLiquidity)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:232 ((existing,None,None,None) = poolManager.getSlot0(key.toId()))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "72029b96287ef1b244f898d482dd7df201c5ddf4bc48b332b890f6e07ac5b2cd",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:71 (_handleAction)",
+        "src/market-v2/OmertaPositionManagerV2.sol:105 ((tokenId_scope_5,None,None,None) = params.decodeIncreaseLiquidityFromDeltasParams())"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "7f06e8eb2683cbb6576f011b0e31bca986f4cfa9090fb63f71d9bb361f4ba53a",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:580 (_modify)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:586 (manager.unlock(data))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "82ae14cc06419a662bf5ca24598d585a36ceefbb5166c6ac1de128bb0d72be1c",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:71 (_handleAction)",
+        "src/market-v2/OmertaPositionManagerV2.sol:77 ((poolKey,tickLower,tickUpper,None,None,None,owner,None) = params.decodeMintParams())"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "852b943b1780253367be17284bf55e8671bad37e0b8576f6393c0e6919a47571",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:316 (_initializeLiquidity)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:340 (poolManager.initialize(key,sqrtPrice))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "93194e61f26392af6774717c10eb7ea4dfd769a79b6f0fb46363e555937745b0",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:71 (_handleAction)",
+        "src/market-v2/OmertaPositionManagerV2.sol:87 ((poolKey_scope_0,tickLower_scope_1,tickUpper_scope_2,None,None,owner_scope_3,None) = params.decodeMintFromDeltasParams())"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "9e1cda9cba56979784d8e6a532e6f9a2e96a1ae28a7a8c472d83f99258e3d96d",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaCommitmentVaultV2.sol:343 (_checkpoint)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:349 (IOmertaMarketStateRefreshV2(address(marketState)).refresh())"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "9f2a76b75b402b1e4d0ddcb0427f92c882e13a291ab076b376a4de0d92a99abb",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaInventoryBondV2.sol:279 (_observation)",
+        "src/market-v2/OmertaInventoryBondV2.sol:301 ((spot,tick,None,None) = manager.getSlot0(poolId))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "a8afead8084c42d5d22e88727b575700a56de6389f6c265e8ec36a5f28445903",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaCommitmentVaultV2.sol:322 (usefulDepth)",
+        "src/market-v2/OmertaCommitmentVaultV2.sol:325 ((None,info) = positionManager.getPoolAndPositionInfo(tokenId))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "af767ddb8ba0f93e015342493b7bb2e5c6bcc294d25fa9de559e92735280e2c2",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:402 (collectLiquidityFees)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:410 ((key,None) = positionManager.getPoolAndPositionInfo(id))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "bf5327004e74f08d4cfa36317f23121384b25e08f4a2c3654d23b11f43f9f406",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:189 (checkpointAuction)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:192 ((price,None,None) = auction.lbpInitializationParams())"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "c439b708e8ba42a9425b274a87b0479409d68e5d2e5e9b6aadfc92e4ac15180d",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:46 (bindSource)",
+        "src/market-v2/OmertaTurfFeeBridgeV2.sol:50 ((startsAt,endsAt,None) = registry.seasons(seasonId))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "c6b194760a292eb66bfb418361b859fc993e3aec4b709f848cb51729d17e3f66",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaTurfLiquidityControllerV2.sol:192 (closeSlab)",
+        "src/market-v2/OmertaTurfLiquidityControllerV2.sol:193 ((None,endsAt,None) = registry.seasons(seasonId))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "cd58e7ca615d8055b8509f7c8dd161d17b8015e33e1536df84b130003d9f4554",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaEthRewardsV2.sol:239 (convertOmr)",
+        "src/market-v2/OmertaEthRewardsV2.sol:250 (canonicalRouter.swap(_key,SwapParams(false,- int256(amount),TickMath.MAX_SQRT_PRICE - 1),minNative,amount,deadline))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "d1186b85dcdc2c1b49410e07e273f079ffed7bc5f1f08c74fbdcfda620769e53",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:71 (_handleAction)",
+        "src/market-v2/OmertaPositionManagerV2.sol:118 ((tokenId_scope_9,None,None,None) = params.decodeBurnParams())"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "d554aa8947d366e4d2a6e8e4d18b3563df001d7796835d26d755f78d2bc7d42d",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:316 (_initializeLiquidity)",
+        "src/market-v2/OmertaGenesisCoordinatorV2.sol:370 ((positionKey,None) = positionManager.getPoolAndPositionInfo(positionId))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "d8c002a98af061ebc9728583e6f8d5d1fcdc4c84792d8ee915397172217c28b7",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaGameSettlementV2.sol:76 (registerMultiSlabLane)",
+        "src/market-v2/OmertaGameSettlementV2.sol:83 ((startsAt,None,None) = registry.seasons(season))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "e6f4d510347f472d266b37fc9efec34d2ccc9215b0fb15252713951c90741fd7",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaHookV2.sol:216 (beforeSwap)",
+        "src/market-v2/OmertaHookV2.sol:223 ((None,tick,None,None) = StateLibrary.getSlot0(poolManager,key.toId()))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "f4a4da3962f5dbe7322b7ea41c15a4f7c6148a5de65c2fc714621bdc85a46c53",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaStabilityControllerV2.sol:523 (_observation)",
+        "src/market-v2/OmertaStabilityControllerV2.sol:536 ((spot,tick,None,None) = manager.getSlot0(poolId))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "f704e21979d908d62287b14a96fc4324ab699637e55d5d00e230ea9f3b08f04c",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:209 (_initializeLiquidity)",
+        "src/market-v2/OmertaAuctionCoordinatorV2.sol:234 (poolManager.initialize(key,sqrtPrice))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "f90b045662f3c0c23da088d551e978476f2908ec1a408c87e076d9a1425c0457",
+      "rule": "unused-return",
+      "impact": "Medium",
+      "confidence": "Medium",
+      "targets": [
+        "src/market-v2/OmertaPositionManagerV2.sol:151 (_requireTwoSidedIfOmr)",
+        "src/market-v2/OmertaPositionManagerV2.sol:156 ((sqrtPriceX96,currentTick,None,None) = poolManager.getSlot0(poolKey.toId()))"
+      ],
+      "disposition": "reviewed-intentional",
+      "rationale": "Intentional tuple destructuring on getSlot0, getPoolAndPositionInfo, seasons, and swap return values where settled balance deltas are verified separately."
+    },
+    {
+      "id": "20e4f5d334dfc5a231c0b38c20c72844fb3dee288fcd5056493d0b7f6ccd8796",
+      "rule": "cache-array-length",
+      "impact": "Optimization",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaRestrictedOMRV2.sol:307 (i_scope_0 < _contractHolders.length)"
+      ],
+      "disposition": "accepted",
+      "rationale": "Bounded Safe-managed operator/member/active-lane arrays (<=64 lanes, <=20 members)."
+    },
+    {
+      "id": "561e838d7773e91e26e489c6d4694aab552f1b341a45ce0129f68550708299b3",
+      "rule": "cache-array-length",
+      "impact": "Optimization",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:142 (i < _members.length)"
+      ],
+      "disposition": "accepted",
+      "rationale": "Bounded Safe-managed operator/member/active-lane arrays (<=64 lanes, <=20 members)."
+    },
+    {
+      "id": "68f172f32909bd73162a57c8044ef3b0c37a540fa1e712a901f63ddc7b98230a",
+      "rule": "cache-array-length",
+      "impact": "Optimization",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaRestrictedOMRV2.sol:304 (i < _operators.length)"
+      ],
+      "disposition": "accepted",
+      "rationale": "Bounded Safe-managed operator/member/active-lane arrays (<=64 lanes, <=20 members)."
+    },
+    {
+      "id": "9c8d9c6083fba4f44ad5b5378cbd33e004e38b9d487ddef2de22ae4d9a4e210d",
+      "rule": "cache-array-length",
+      "impact": "Optimization",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:258 (i < _members.length)"
+      ],
+      "disposition": "accepted",
+      "rationale": "Bounded Safe-managed operator/member/active-lane arrays (<=64 lanes, <=20 members)."
+    },
+    {
+      "id": "ad4372c33df6b548d8be454d7977ae423e0519ca22091f3149cf885d16a77853",
+      "rule": "cache-array-length",
+      "impact": "Optimization",
+      "confidence": "High",
+      "targets": [
+        "src/market-v2/OmertaFamilyDistributorV2.sol:212 (i < _members.length)"
+      ],
+      "disposition": "accepted",
+      "rationale": "Bounded Safe-managed operator/member/active-lane arrays (<=64 lanes, <=20 members)."
+    }
+  ]
+}

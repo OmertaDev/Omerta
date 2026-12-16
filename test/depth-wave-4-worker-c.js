@@ -131,7 +131,7 @@ try {
     assert.ok(seenUrls.includes('/v1/desk'), '/sale fetches live /v1/desk');
     assert.ok(!seenUrls.some((u) => u.startsWith('/v1/genesis-auction')), 'anonymous dormant /sale does not spam 401 /v1/genesis-auction');
     assert.equal(dormantHarness.els['auction-status'].dataset.status, 'pending');
-    assert.match(dormantHarness.els['auction-fees'].textContent, /4\.00% Market V2.*0\.30% LP/);
+    assert.match(dormantHarness.els['auction-fees'].textContent, /4\.00% ETH-only.*0\.30% LP.*33%\/24h/);
     assert.equal(dormantHarness.els['deed-status'].dataset.status, 'pending');
     assert.equal(dormantHarness.els['deed-pending'].hidden, false);
     assert.equal(dormantHarness.els['deed-link'].hidden, true);
@@ -198,7 +198,7 @@ try {
     assert.equal(liveHarness.els['auction-allocation'].textContent, '40,000,000 OMR');
     assert.equal(liveHarness.els['auction-raised'].textContent, '12 ETH');
     assert.match(liveHarness.els['auction-cleared'].textContent, /12,000,000 OMR/);
-    assert.match(liveHarness.els['auction-fees'].textContent, /Robinhood Chain \(4663\).*4\.00% Market V2/);
+    assert.match(liveHarness.els['auction-fees'].textContent, /Robinhood Chain \(4663\).*4\.00% ETH-only/);
     assert.match(liveHarness.els['auction-price-reserve'].textContent, /OMR \/ ETH.*Reserve 125,000 OMR/);
     assert.equal(liveHarness.els['deed-status'].dataset.status, 'live');
 

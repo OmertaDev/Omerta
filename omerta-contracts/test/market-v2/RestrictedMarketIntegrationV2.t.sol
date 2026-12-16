@@ -156,11 +156,14 @@ contract RestrictedMarketIntegrationV2Test is Test {
         assertTrue(hook.managerCollectsRevenue());
         uint256 nativeBefore = trader.balance;
         uint256 omrBefore = omr.balanceOf(trader);
-        (BalanceDelta delta,, int128 raw1) = _swap(true, -10 ether, Q96 / 2, 1, 10 ether);
-        uint256 fee = _fees(uint256(int256(raw1)));
-        _assertSplit(token, uint256(int256(raw1)));
+        (BalanceDelta delta, int128 raw0, int128 raw1) = _swap(true, -10 ether, Q96 / 2, 1, 10 ether);
+        uint256 fee = _fees(10 ether);
+        _assertSplit(eth, 10 ether);
+        assertEq(revenue.totalOwed(token), 0, "buys collect ETH-only manager trade fees");
         assertEq(hook.totalOwed(token), 0);
-        assertEq(int256(delta.amount1()), int256(raw1) - int256(fee));
+        assertEq(int256(delta.amount0()), int256(raw0) - int256(fee));
+        assertEq(delta.amount0(), -10 ether);
+        assertEq(delta.amount1(), raw1);
         assertEq(omr.balanceOf(trader) - omrBefore, uint256(int256(delta.amount1())));
         assertEq(nativeBefore - trader.balance, uint256(-int256(delta.amount0())));
     }
@@ -186,11 +189,12 @@ contract RestrictedMarketIntegrationV2Test is Test {
     }
 
     function test_realRouterExactOutputSellAddsBaseAndSurgeToActualInput() public {
-        (BalanceDelta delta,, int128 raw1) = _swap(false, 1 ether, Q96 * 2, 1 ether, 2 ether);
-        uint256 fee = _fees(uint256(-int256(raw1)));
-        _assertSplit(token, uint256(-int256(raw1)));
-        assertEq(int256(delta.amount1()), int256(raw1) - int256(fee + hook.owed(token, 4)));
-        assertEq(delta.amount0(), 1 ether);
+        (BalanceDelta delta, int128 raw0, int128 raw1) = _swap(false, 1 ether, Q96 * 2, 0.95 ether, 2 ether);
+        uint256 fee = _fees(uint256(int256(raw0)));
+        _assertSplit(eth, uint256(int256(raw0)));
+        assertEq(revenue.totalOwed(token), 0, "manager fee stays ETH-only on exact-out sell");
+        assertEq(int256(delta.amount0()), int256(raw0) - int256(fee));
+        assertEq(int256(delta.amount1()), int256(raw1) - int256(hook.owed(token, 4)));
         assertEq(omr.balanceOf(address(hook)), hook.totalOwed(token));
     }
 
@@ -198,39 +202,52 @@ contract RestrictedMarketIntegrationV2Test is Test {
         _swap(false, -10 ether, Q96 * 2, 1, 10 ether);
         assertEq(hook.sellPressureTicks(), hook.surgeFullTicks());
         for (uint8 mode; mode < 2; ++mode) {
-            Currency currency = mode == 0 ? eth : token;
-            uint256 baseBefore = revenue.totalOwed(currency);
-            uint256 surgeBefore = hook.owed(currency, 4);
+            Currency hookCurrency = mode == 0 ? eth : token;
+            uint256 ethBaseBefore = revenue.totalOwed(eth);
+            uint256 surgeBefore = hook.owed(hookCurrency, 4);
             (BalanceDelta delta, int128 raw0, int128 raw1) =
                 _swap(false, mode == 0 ? -int256(1 ether) : int256(1 ether), Q96 * 2, 1, 2 ether);
-            uint256 gross = mode == 0 ? uint256(int256(raw0)) : uint256(-int256(raw1));
-            uint256 base = revenue.totalOwed(currency) - baseBefore;
-            uint256 surge = hook.owed(currency, 4) - surgeBefore;
-            assertEq(base, _fees(gross));
-            assertEq(surge, gross * 50 / 10_000);
-            assertLe(base + surge, gross * 450 / 10_000);
-            assertEq(
-                mode == 0 ? int256(delta.amount0()) : int256(delta.amount1()),
-                (mode == 0 ? int256(raw0) : int256(raw1)) - int256(base + surge)
-            );
+            uint256 ethGross = uint256(int256(raw0));
+            uint256 hookGross = mode == 0 ? uint256(int256(raw0)) : uint256(-int256(raw1));
+            uint256 base = revenue.totalOwed(eth) - ethBaseBefore;
+            uint256 surge = hook.owed(hookCurrency, 4) - surgeBefore;
+            assertEq(base, _fees(ethGross));
+            assertEq(revenue.totalOwed(token), 0);
+            assertEq(surge, hookGross * 50 / 10_000);
+            if (mode == 0) {
+                assertLe(base + surge, ethGross * 450 / 10_000);
+                assertEq(int256(delta.amount0()), int256(raw0) - int256(base + surge));
+                assertEq(delta.amount1(), raw1);
+            } else {
+                assertEq(int256(delta.amount0()), int256(raw0) - int256(base));
+                assertEq(int256(delta.amount1()), int256(raw1) - int256(surge));
+            }
         }
     }
 
     function test_openingBuysReachFourPointFivePercentInBothExactModes() public {
         vm.roll(101);
         for (uint8 mode; mode < 2; ++mode) {
-            Currency currency = mode == 0 ? token : eth;
+            Currency hookCurrency = mode == 0 ? token : eth;
+            uint256 ethBaseBefore = revenue.totalOwed(eth);
+            uint256 surgeBefore = hook.owed(hookCurrency, 4);
             (BalanceDelta delta, int128 raw0, int128 raw1) =
                 _swap(true, mode == 0 ? -int256(1 ether) : int256(1 ether), Q96 / 2, 1, 2 ether);
-            uint256 gross = mode == 0 ? uint256(int256(raw1)) : uint256(-int256(raw0));
-            _assertSplit(currency, gross);
-            uint256 surge = hook.owed(currency, 4);
-            assertEq(surge, gross * 50 / 10_000);
-            assertLe(revenue.totalOwed(currency) + surge, gross * 450 / 10_000);
-            assertEq(
-                mode == 0 ? int256(delta.amount1()) : int256(delta.amount0()),
-                (mode == 0 ? int256(raw1) : int256(raw0)) - int256(revenue.totalOwed(currency) + surge)
-            );
+            uint256 ethGross = mode == 0 ? 1 ether : uint256(-int256(raw0));
+            uint256 hookGross = mode == 0 ? uint256(int256(raw1)) : uint256(-int256(raw0));
+            uint256 base = revenue.totalOwed(eth) - ethBaseBefore;
+            uint256 surge = hook.owed(hookCurrency, 4) - surgeBefore;
+            assertEq(base, _fees(ethGross));
+            assertEq(revenue.totalOwed(token), 0);
+            assertEq(surge, hookGross * 50 / 10_000);
+            if (mode == 0) {
+                assertEq(int256(delta.amount0()), int256(raw0) - int256(base));
+                assertEq(int256(delta.amount1()), int256(raw1) - int256(surge));
+            } else {
+                assertLe(base + surge, ethGross * 450 / 10_000);
+                assertEq(int256(delta.amount0()), int256(raw0) - int256(base + surge));
+                assertEq(delta.amount1(), raw1);
+            }
         }
     }
 
@@ -259,9 +276,13 @@ contract RestrictedMarketIntegrationV2Test is Test {
 
     function test_realPartialFillUsesFilledOutputAndRefundsETH() public {
         uint256 beforeBalance = trader.balance;
-        (BalanceDelta delta,, int128 raw1) = _swap(true, -100 ether, TickMath.getSqrtPriceAtTick(-10), 1, 100 ether);
+        (BalanceDelta delta, int128 raw0, int128 raw1) =
+            _swap(true, -100 ether, TickMath.getSqrtPriceAtTick(-10), 1, 100 ether);
         assertLt(uint256(-int256(delta.amount0())), 100 ether);
-        _assertSplit(token, uint256(int256(raw1)));
+        uint256 ethGross = uint256(-int256(raw0)) * 10_000 / 9_600;
+        _assertSplit(eth, ethGross);
+        assertEq(revenue.totalOwed(token), 0);
+        assertEq(delta.amount1(), raw1);
         assertEq(beforeBalance - trader.balance, uint256(-int256(delta.amount0())));
         assertEq(address(router).balance, 0);
     }
@@ -305,21 +326,25 @@ contract RestrictedMarketIntegrationV2Test is Test {
 
     function test_foreignManagerAndCounterfactualCannotReceiveRevenueInventory() public {
         _swap(true, -1 ether, Q96 / 2, 1, 1 ether);
-        uint256 entitlement = revenue.owed(token, 0);
-        assertGt(entitlement, 0);
+        assertEq(revenue.totalOwed(token), 0, "ETH-only trade fees never accrue OMR revenue inventory");
+        uint256 ethEntitlement = revenue.owed(eth, 0);
+        assertGt(ethEntitlement, 0);
         IPoolManager foreign = IPoolManager(deployCode("PoolManager.sol:PoolManager", abi.encode(address(this))));
         foreign.sync(token);
+        // Foreign PoolManager cannot receive ETH via bare claim transfer either.
         vm.prank(recipients[0], recipients[0]);
         vm.expectRevert();
-        revenue.claim(token, 0, address(foreign));
+        revenue.claim(eth, 0, address(foreign));
+        assertEq(address(foreign).balance, 0);
+        assertEq(revenue.owed(eth, 0), ethEntitlement, "failed foreign funding preserves owed bucket");
+        // Restricted OMR still blocks both foreign managers and counterfactual unregistered addresses.
+        vm.expectRevert();
+        seeder.distribute(address(this), address(foreign), 1 ether);
         assertEq(omr.balanceOf(address(foreign)), 0);
-        assertEq(revenue.owed(token, 0), entitlement, "failed foreign funding preserves owed bucket");
         address futureManager = address(uint160(uint256(keccak256("counterfactual manager deployment"))));
-        vm.prank(recipients[0], recipients[0]);
         vm.expectRevert();
-        revenue.claim(token, 0, futureManager);
+        seeder.distribute(address(this), futureManager, 1 ether);
         assertEq(omr.balanceOf(futureManager), 0);
-        assertEq(revenue.owed(token, 0), entitlement);
     }
 
     function test_firstWalletBuyRegistersOnlyItsAuthenticatedRecipient() public {
@@ -331,7 +356,8 @@ contract RestrictedMarketIntegrationV2Test is Test {
             router.swap{value: 1 ether}(key, SwapParams(true, -1 ether, Q96 / 2), 1, 1 ether, uint64(block.timestamp));
         assertTrue(omr.isRecipient(newcomer));
         assertEq(omr.balanceOf(newcomer), uint256(int256(delta.amount1())));
-        assertGt(revenue.totalOwed(token), 0);
+        assertGt(revenue.totalOwed(eth), 0);
+        assertEq(revenue.totalOwed(token), 0);
     }
 
     receive() external payable {}

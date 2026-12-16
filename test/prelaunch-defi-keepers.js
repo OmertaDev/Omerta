@@ -137,6 +137,22 @@ function makeMockClient(overrides = {}) {
         if (functionName === 'isRecipient') return Boolean(state.isRecipient[getAddress(args[0])]);
         if (functionName === 'operatorRole') return 0;
         if (functionName === 'contractHolderRuntimeHash') return H(0);
+        if (functionName === 'currentTradeFeeBps') return state.currentTradeFeeBps ?? 400;
+        if (functionName === 'pendingTradeFeeBps') return state.pendingTradeFeeBps ?? 0;
+        if (functionName === 'tradeFeeExecutableAt') return state.tradeFeeExecutableAt ?? 0n;
+        if (functionName === 'approvedSmartWalletCodehash') return false;
+      }
+      if (addr === ROUTER) {
+        if (functionName === 'sellLimitBps') return state.sellLimitBps ?? 3300;
+        if (functionName === 'sellQuota') {
+          const who = getAddress(args[0]);
+          const bal = state.omrBalance[who] ?? 0n;
+          const lim = BigInt(state.sellLimitBps ?? 3300);
+          const maxSell = (bal * lim) / 10_000n;
+          const sold = state.soldInWindow?.[who] ?? 0n;
+          const rem = maxSell > sold ? maxSell - sold : 0n;
+          return [bal, bal, maxSell, sold, rem, sold > 0n ? nowSec + 86400n : 0n, Number(lim)];
+        }
       }
       if (addr === HOOK) {
         if (functionName === 'initialized') return true;
@@ -242,6 +258,9 @@ try {
       slippageBps: 100,
     });
     assert(est.expectedOutWei > 9_000n * E && est.expectedOutWei < 9_700n * E, `reasonable buy output: ${est.expectedOutWei}`);
+    assert.equal(est.feeCurrency, 'ETH');
+    assert.equal(est.expectedOutWei, est.rawOutWei, 'ETH-only buy takes protocol fee in ETH upfront, leaving full OMR out');
+    assert.equal(est.protocolFeeWei, 4n * 10n ** 16n, '4.00% ETH fee on 1 ETH buy');
     assert(est.minOutWei < est.expectedOutWei);
 
     const mock = makeMockClient();
@@ -249,8 +268,23 @@ try {
       env: ENV, readFile: () => MANIFEST_BYTES, publicClient: mock.pub, nowSec: mock.nowSec,
     });
     assert.equal(qBuy.available, true);
+    assert.equal(qBuy.feeCurrency, 'ETH');
+    assert.equal(qBuy.sellLimitBps, 3300);
     assert.equal(qBuy.router, ROUTER);
     assert.equal(qBuy.wallet.buyBlockedReason, null);
+
+    // 33%/24h anti-dump sell quota: USER holds 100,000 OMR => max 33,000 OMR per 24h
+    const qSellOver = await quoteSwap({ side: 'sell', amount: '33001', slippageBps: 100, wallet: USER }, {
+      env: ENV, readFile: () => MANIFEST_BYTES, publicClient: mock.pub, nowSec: mock.nowSec,
+    });
+    assert.equal(qSellOver.wallet.sellQuota.maxSellableWei, String(33_000n * E));
+    assert(qSellOver.wallet.sellBlockedReason && qSellOver.wallet.sellBlockedReason.includes('33%'));
+    await assert.rejects(
+      prepareSwapTransaction({ action: 'swap', side: 'sell', amount: '33001', slippageBps: 100, wallet: USER }, {
+        env: ENV, readFile: () => MANIFEST_BYTES, publicClient: mock.pub, nowSec: mock.nowSec,
+      }),
+      (e) => e.code === 'sell_limit_exceeded',
+    );
 
     const txBuy = await prepareSwapTransaction({ action: 'swap', side: 'buy', amount: '1', slippageBps: 100, wallet: USER }, {
       env: ENV, readFile: () => MANIFEST_BYTES, publicClient: mock.pub, nowSec: mock.nowSec,
@@ -303,6 +337,13 @@ try {
     assert.equal(snap.market.oracle.omrPerEthWei, String(10_000n * E));
     assert.equal(snap.swap.available, true);
     assert.equal(snap.swap.router, ROUTER);
+    assert.equal(snap.swap.feeCurrency, 'ETH');
+    assert.equal(snap.swap.antiDump.sellLimitBps, 3300);
+    assert.equal(snap.swap.antiDump.windowHours, 24);
+    assert.equal(snap.swap.antiDump.dustExitThresholdOmr, 100);
+    assert.equal(snap.feeRouting.feeCurrency, 'ETH');
+    assert.equal(snap.feeRouting.minTradeFeeBps, 50);
+    assert.equal(snap.feeRouting.maxTradeFeeBps, 400);
     assert.equal(snap.actions.length, 7);
     assert.equal(snap.account.omrBalanceWei, String(100_000n * E));
     assert(snap.contracts.every((c) => c.runtimeVerified === true && c.ownerVerified === true));

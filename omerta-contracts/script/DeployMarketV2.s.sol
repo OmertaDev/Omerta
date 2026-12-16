@@ -26,7 +26,16 @@ interface IRestrictedOmrSetup {
     function setOperator(address operator, IOmertaRestrictedOMRV2.OperatorRole role, bytes32 expectedRuntimeHash)
         external;
     function setContractHolder(address holder, bytes32 expectedRuntimeHash) external;
+    function setGuardian(address next) external;
     function sealPolicy() external;
+}
+
+interface ISwapRouterSetup {
+    function bindStakingVault(address vault) external;
+}
+
+interface ICreate1Anchor {
+    function deploy(bytes memory creationCode) external returns (address);
 }
 
 interface IEthStakingSetup {
@@ -111,6 +120,7 @@ contract DeployMarketV2 is Script {
         address polFunding;
         address reserveFunding;
         address ethStaking;
+        address rewardsAnchor;
         address poolManager;
         address positionManager;
         address swapRouter;
@@ -123,12 +133,13 @@ contract DeployMarketV2 is Script {
     function verifyCanonicalParams() public view {
         string memory raw = vm.readFile("config/market-v2-params.json");
         if (
-            raw.readUint(".tradeFeeBps") != 400 || raw.readUint(".baseFeeBps") != 350
-                || raw.readUint(".stakingRewardsBps") != 50 || raw.readUint(".maxHookSurchargeBps") != 50
-                || raw.readUint(".maxProtocolChargeBps") != 450 || raw.readUint(".lpFeeBps") != 30
-                || raw.readUint(".splits.developerBps") != 127 || raw.readUint(".splits.rwaBps") != 51
-                || raw.readUint(".splits.communityBps") != 76 || raw.readUint(".splits.polBps") != 96
-                || raw.readUint(".splits.stakingEthRewardsBps") != 50
+            raw.readUint(".tradeFeeBps") != 400 || raw.readUint(".minTradeFeeBps") != 50
+                || raw.readUint(".baseFeeBps") != 350 || raw.readUint(".stakingRewardsBps") != 50
+                || raw.readUint(".maxHookSurchargeBps") != 50 || raw.readUint(".maxProtocolChargeBps") != 450
+                || raw.readUint(".lpFeeBps") != 30 || raw.readUint(".splits.developerBps") != 127
+                || raw.readUint(".splits.rwaBps") != 51 || raw.readUint(".splits.communityBps") != 76
+                || raw.readUint(".splits.polBps") != 96 || raw.readUint(".splits.stakingEthRewardsBps") != 50
+                || raw.readUint(".router.sellLimitBps") != 3300 || raw.readUint(".router.sellWindowHours") != 24
         ) revert FeePolicyDrift();
     }
 
@@ -239,12 +250,11 @@ contract DeployMarketV2 is Script {
             "OmertaEthStakingV2.sol:OmertaEthStakingV2", abi.encode(IOmertaRestrictedOMRV2(out.omr), cfg.governanceSafe)
         );
 
-        // Predict exact OmertaEthRewardsV2 CREATE address:
-        // Remaining CREATEs before ethRewards: poolManager (+0), positionManager (+1), swapRouter (+2),
-        // optional EOA tx nonce for CREATE2 hook factory call (+1 if EOA, +0 if contract), marketState (+3/+4), ethRewards (+4/+5).
-        uint64 baseNonce = vm.getNonce(deployer);
-        uint64 hookCallDelta = deployer.code.length == 0 ? 1 : 0;
-        address predictedEthRewards = vm.computeCreateAddress(deployer, baseNonce + 4 + hookCallDelta);
+        // Step 5: Deploy single-use nonce-1 CREATE anchor for OmertaEthRewardsV2.
+        // Isolating CREATE nonce 1 inside OmertaCreate1AnchorV2 makes predictedEthRewards completely
+        // immune to EOA nonce drift, RPC drops, retries, or concurrent deployer transactions.
+        out.rewardsAnchor = deployCode("OmertaCreate1AnchorV2.sol:OmertaCreate1AnchorV2", abi.encode(deployer));
+        address predictedEthRewards = vm.computeCreateAddress(out.rewardsAnchor, 1);
 
         address[4] memory managerRecipients = [
             cfg.developerRecipient,
@@ -320,8 +330,8 @@ contract DeployMarketV2 is Script {
             tickSpacing: cfg.tickSpacing,
             hooks: IHooks(out.hook)
         });
-        out.ethRewards = deployCode(
-            "OmertaEthRewardsV2.sol:OmertaEthRewardsV2",
+        bytes memory ethRewardsInit = abi.encodePacked(
+            vm.getCode("OmertaEthRewardsV2.sol:OmertaEthRewardsV2"),
             abi.encode(
                 IOmertaRestrictedOMRV2(out.omr),
                 cfg.governanceSafe,
@@ -334,17 +344,18 @@ contract DeployMarketV2 is Script {
                 cfg.rewardsPolicy
             )
         );
+        out.ethRewards = ICreate1Anchor(out.rewardsAnchor).deploy(ethRewardsInit);
         if (out.ethRewards != predictedEthRewards) revert CounterfactualAddressMismatch();
     }
 
-    /// @notice Builds the complete atomic Safe setup batch for a FullDeployment.
+    /// @notice Builds the complete atomic 14-call Safe setup batch for a FullDeployment.
     function encodeFullSafeSetupBatch(FullDeployment memory dep, address permit2, address guardian)
         public
         view
         returns (address[] memory targets, bytes[] memory calldatas)
     {
-        targets = new address[](12);
-        calldatas = new bytes[](12);
+        targets = new address[](14);
+        calldatas = new bytes[](14);
         uint256 idx;
 
         targets[idx] = dep.omr;
@@ -388,6 +399,10 @@ contract DeployMarketV2 is Script {
         calldatas[idx++] = abi.encodeCall(
             IRestrictedOmrSetup.setContractHolder, (dep.ethRewards, dep.ethRewards.codehash)
         );
+        targets[idx] = dep.omr;
+        calldatas[idx++] = abi.encodeCall(IRestrictedOmrSetup.setGuardian, (guardian));
+        targets[idx] = dep.swapRouter;
+        calldatas[idx++] = abi.encodeCall(ISwapRouterSetup.bindStakingVault, (dep.ethStaking));
         targets[idx] = dep.ethRewards;
         calldatas[idx++] = abi.encodeCall(IEthRewardsSetup.setGuardian, (guardian));
         targets[idx] = dep.ethStaking;
@@ -451,7 +466,7 @@ contract DeployMarketV2 is Script {
                 maxStressBps: uint16(vm.envOr("MARKET_V2_MAX_STRESS_BPS", uint256(3500))),
                 maxMarketAge: uint64(vm.envOr("MARKET_V2_REWARDS_MAX_MARKET_AGE", uint256(2 hours))),
                 maxDeadlineDelay: uint64(vm.envOr("MARKET_V2_MAX_DEADLINE_DELAY", uint256(10 minutes))),
-                maxHealthLease: uint64(vm.envOr("MARKET_V2_MAX_HEALTH_LEASE", uint256(72 hours))),
+                maxHealthLease: uint64(vm.envOr("MARKET_V2_MAX_HEALTH_LEASE", uint256(14 days))),
                 recoveryGrace: uint64(vm.envOr("MARKET_V2_RECOVERY_GRACE", uint256(10 minutes)))
             })
         });

@@ -21,6 +21,8 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
     bytes32 public constant REVENUE_POLICY_ID = keccak256("OMERTA_RESTRICTED_LP_REVENUE_V2_350_BASE_50_ETH_STAKERS_BOTH_DIRECTIONS");
     uint64 public constant override POLICY_UPDATE_DELAY = 7 days;
     uint64 public constant PROPOSAL_GRACE_PERIOD = 14 days;
+    uint16 public constant MAX_TRADE_FEE_BPS = 400;
+    uint16 public constant MIN_TRADE_FEE_BPS = 50;
 
     error PolicySealed();
     error InvalidOperator();
@@ -45,6 +47,16 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
     event OperatorProposalCancelled(address indexed operator);
     event ContractHolderProposed(address indexed holder, bytes32 runtimeHash, uint64 executableAt);
     event ContractHolderProposalCancelled(address indexed holder);
+    event GuardianSet(address indexed guardian);
+    event OperatorFrozen(address indexed operator, address indexed caller);
+    event OperatorUnfrozen(address indexed operator);
+    event SmartWalletCodehashSet(bytes32 indexed codehash, bool allowed);
+    event SmartWalletCodehashProposed(bytes32 indexed codehash, uint64 executableAt);
+    event SmartWalletCodehashProposalCancelled(bytes32 indexed codehash);
+    event SmartWalletRegistered(address indexed wallet, bytes32 indexed codehash);
+    event TradeFeeProposed(uint16 nextFeeBps, uint64 executableAt);
+    event TradeFeeProposalCancelled(uint16 cancelledFeeBps);
+    event TradeFeeUpdated(uint16 previousFeeBps, uint16 currentFeeBps);
 
     struct OperatorProposal {
         OperatorRole role;
@@ -72,6 +84,14 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
     mapping(address => OperatorProposal) public override operatorProposal;
     mapping(address => ContractHolderProposal) public override contractHolderProposal;
     uint256 public override pendingPolicyUpdates;
+    address public guardian;
+    mapping(address => bool) public operatorFrozen;
+    mapping(bytes32 => bool) public approvedSmartWalletCodehash;
+    mapping(bytes32 => uint64) public smartWalletCodehashProposal;
+    mapping(address => bool) public registeredSmartWallet;
+    uint16 public currentTradeFeeBps = MAX_TRADE_FEE_BPS;
+    uint16 public pendingTradeFeeBps;
+    uint64 public tradeFeeExecutableAt;
 
     modifier onlyUnsealed() {
         if (policySealed) revert PolicySealed();
@@ -114,6 +134,120 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
             registeredWallet[wallet] = true;
             emit WalletRegistered(wallet);
         }
+    }
+
+    /// @notice Set or rotate the emergency Guardian authorized to freeze non-manager peripheral operators.
+    function setGuardian(address next) external onlyOwner {
+        if (next == address(0) || next == genesisTreasury) revert InvalidOperator();
+        guardian = next;
+        emit GuardianSet(next);
+    }
+
+    /// @notice Emergency circuit-breaker: Guardian or Safe may freeze a peripheral operator post-seal.
+    /// @dev Cannot freeze the bound settlementManager so canonical swaps and market liveness remain open.
+    function freezeOperator(address operator) external {
+        if (msg.sender != guardian && msg.sender != owner()) revert UnauthorizedTransfer();
+        if (!policySealed) revert PolicyNotSealed();
+        if (
+            operator == address(0) || operator == settlementManager
+                || operatorRole[operator] == OperatorRole.None || operatorFrozen[operator]
+        ) revert InvalidOperator();
+        operatorFrozen[operator] = true;
+        emit OperatorFrozen(operator, msg.sender);
+    }
+
+    /// @notice Only the Governance Safe may unfreeze a previously frozen peripheral operator.
+    function unfreezeOperator(address operator) external onlyOwner {
+        if (!operatorFrozen[operator]) revert InvalidOperator();
+        operatorFrozen[operator] = false;
+        emit OperatorUnfrozen(operator);
+    }
+
+    /// @notice Pre-seal configuration of reviewed smart-wallet proxy runtime codehashes (e.g., ERC-4337 / Safe proxies).
+    function setSmartWalletCodehash(bytes32 codehash, bool allowed) external onlyOwner onlyUnsealed {
+        if (codehash == bytes32(0) || codehash == keccak256("")) revert InvalidRuntimeHash();
+        approvedSmartWalletCodehash[codehash] = allowed;
+        emit SmartWalletCodehashSet(codehash, allowed);
+    }
+
+    /// @notice Post-seal 7-day timelocked admission of a reviewed smart-wallet proxy runtime codehash.
+    function proposeSmartWalletCodehash(bytes32 codehash) external onlyOwner {
+        _checkExtensionAuthority();
+        if (codehash == bytes32(0) || codehash == keccak256("") || approvedSmartWalletCodehash[codehash]) {
+            revert InvalidPolicyUpdate();
+        }
+        if (smartWalletCodehashProposal[codehash] == 0) ++pendingPolicyUpdates;
+        uint64 executableAt = uint64(block.timestamp + POLICY_UPDATE_DELAY);
+        smartWalletCodehashProposal[codehash] = executableAt;
+        emit SmartWalletCodehashProposed(codehash, executableAt);
+    }
+
+    function cancelSmartWalletCodehashProposal(bytes32 codehash) external onlyOwner {
+        if (smartWalletCodehashProposal[codehash] == 0) revert InvalidPolicyUpdate();
+        delete smartWalletCodehashProposal[codehash];
+        --pendingPolicyUpdates;
+        emit SmartWalletCodehashProposalCancelled(codehash);
+    }
+
+    function executeSmartWalletCodehashProposal(bytes32 codehash) external onlyOwner {
+        _checkExtensionAuthority();
+        uint64 executableAt = smartWalletCodehashProposal[codehash];
+        if (executableAt == 0 || block.timestamp < executableAt) revert PolicyUpdateNotReady();
+        if (block.timestamp > uint256(executableAt) + PROPOSAL_GRACE_PERIOD) revert PolicyUpdateExpired();
+        delete smartWalletCodehashProposal[codehash];
+        --pendingPolicyUpdates;
+        approvedSmartWalletCodehash[codehash] = true;
+        emit SmartWalletCodehashSet(codehash, true);
+    }
+
+    /// @notice Allows an ERC-4337 or Safe smart wallet with a reviewed proxy codehash to self-enroll without tx.origin.
+    function registerSmartWallet(address wallet) external {
+        if (
+            wallet == address(0) || wallet == genesisTreasury || wallet.code.length == 0
+                || _isEip7702Delegation(wallet) || !approvedSmartWalletCodehash[wallet.codehash]
+                || (msg.sender != wallet
+                    && (operatorRole[msg.sender] != OperatorRole.SettlementInput || !isOperator(msg.sender)))
+        ) revert UnauthorizedWalletRegistration();
+        if (!registeredSmartWallet[wallet]) {
+            registeredSmartWallet[wallet] = true;
+            emit SmartWalletRegistered(wallet, wallet.codehash);
+        }
+    }
+
+    /// @notice Propose a bounded trade fee adjustment within [MIN_TRADE_FEE_BPS, MAX_TRADE_FEE_BPS] (7-day delay).
+    function proposeTradeFee(uint16 nextFeeBps) external onlyOwner {
+        _checkExtensionAuthority();
+        if (nextFeeBps < MIN_TRADE_FEE_BPS || nextFeeBps > MAX_TRADE_FEE_BPS || nextFeeBps == currentTradeFeeBps) {
+            revert InvalidPolicyUpdate();
+        }
+        if (tradeFeeExecutableAt == 0) ++pendingPolicyUpdates;
+        uint64 executableAt = uint64(block.timestamp + POLICY_UPDATE_DELAY);
+        pendingTradeFeeBps = nextFeeBps;
+        tradeFeeExecutableAt = executableAt;
+        emit TradeFeeProposed(nextFeeBps, executableAt);
+    }
+
+    function cancelTradeFeeProposal() external onlyOwner {
+        if (tradeFeeExecutableAt == 0) revert InvalidPolicyUpdate();
+        uint16 cancelled = pendingTradeFeeBps;
+        pendingTradeFeeBps = 0;
+        tradeFeeExecutableAt = 0;
+        --pendingPolicyUpdates;
+        emit TradeFeeProposalCancelled(cancelled);
+    }
+
+    function executeTradeFeeProposal() external onlyOwner {
+        _checkExtensionAuthority();
+        uint64 executableAt = tradeFeeExecutableAt;
+        if (executableAt == 0 || block.timestamp < executableAt) revert PolicyUpdateNotReady();
+        if (block.timestamp > uint256(executableAt) + PROPOSAL_GRACE_PERIOD) revert PolicyUpdateExpired();
+        uint16 prev = currentTradeFeeBps;
+        uint16 next = pendingTradeFeeBps;
+        currentTradeFeeBps = next;
+        pendingTradeFeeBps = 0;
+        tradeFeeExecutableAt = 0;
+        --pendingPolicyUpdates;
+        emit TradeFeeUpdated(prev, next);
     }
 
     function contractHolderCount() external view returns (uint256) {
@@ -280,7 +414,7 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
     }
 
     function isOperator(address operator) public view override returns (bool) {
-        return operatorRole[operator] != OperatorRole.None && operator.code.length != 0
+        return !operatorFrozen[operator] && operatorRole[operator] != OperatorRole.None && operator.code.length != 0
             && operator.codehash == operatorRuntimeHash[operator];
     }
 
@@ -302,6 +436,9 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
         if (recipient == genesisTreasury) return _validGenesisTreasury();
         if (isOperator(recipient)) return true;
         if (_isEoaOrEip7702(recipient)) return registeredWallet[recipient];
+        if (registeredSmartWallet[recipient] && recipient.code.length != 0 && approvedSmartWalletCodehash[recipient.codehash]) {
+            return true;
+        }
         bytes32 runtimeHash = contractHolderRuntimeHash[recipient];
         return runtimeHash != bytes32(0) && recipient.codehash == runtimeHash;
     }

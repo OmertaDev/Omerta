@@ -5,20 +5,34 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {OmertaTurfV2} from "./OmertaTurfV2.sol";
 import {OmertaTurfFeeBridgeV2} from "./OmertaTurfFeeBridgeV2.sol";
 
+interface IMultiSlabTurfControllerV2 {
+    function checkpointSlab(uint64 seasonId, uint32 turfId) external;
+    function closeSlab(uint64 seasonId, uint32 turfId) external;
+}
+
 /// @notice Typed game settlement boundary: earned fees settle before future rights change.
 /// @dev The adjudicator decides game outcomes. It cannot withdraw principal or create unbacked fees.
 contract OmertaGameSettlementV2 is ReentrancyGuard {
+    struct MultiSlabLane {
+        uint64 seasonId;
+        uint32 turfId;
+    }
+
     uint256 public constant MAX_ACTIVE_LANES = 64;
     address public immutable safe;
     address public immutable adjudicator;
     OmertaTurfV2 public registry;
     mapping(uint64 => mapping(uint32 => OmertaTurfFeeBridgeV2)) public bridges;
+    mapping(uint64 => mapping(uint32 => bool)) public multiSlabLanes;
     OmertaTurfFeeBridgeV2[] private _active;
+    MultiSlabLane[] private _activeMulti;
     error Unauthorized();
     error InvalidBinding();
     event RegistryBound(address indexed registry);
     event LaneRegistered(uint64 indexed seasonId, uint32 indexed turfId, address bridge);
     event LaneArchived(address indexed bridge);
+    event MultiSlabLaneRegistered(uint64 indexed seasonId, uint32 indexed turfId, address indexed controller);
+    event MultiSlabLaneArchived(uint64 indexed seasonId, uint32 indexed turfId);
 
     constructor(address safe_, address adjudicator_) {
         if (safe_ == address(0) || adjudicator_ == address(0) || adjudicator_ == safe_) revert InvalidBinding();
@@ -52,7 +66,10 @@ contract OmertaGameSettlementV2 is ReentrancyGuard {
         (uint64 startsAt,,) = registry.seasons(season);
         if (block.timestamp >= startsAt) revert InvalidBinding();
         (uint64 laneSeason, uint32 laneTurf, bool bound) = registry.feeSources(address(bridge));
-        if (!bound || laneSeason != season || laneTurf != turf || address(bridges[season][turf]) != address(0)) {
+        if (
+            !bound || laneSeason != season || laneTurf != turf || address(bridges[season][turf]) != address(0)
+                || multiSlabLanes[season][turf] || _active.length + _activeMulti.length >= MAX_ACTIVE_LANES
+        ) {
             revert InvalidBinding();
         }
         bridges[season][turf] = bridge;
@@ -60,8 +77,28 @@ contract OmertaGameSettlementV2 is ReentrancyGuard {
         emit LaneRegistered(season, turf, address(bridge));
     }
 
+    function registerMultiSlabLane(uint64 season, uint32 turf) external {
+        if (msg.sender != safe) revert Unauthorized();
+        if (address(registry) == address(0) || _active.length + _activeMulti.length >= MAX_ACTIVE_LANES) {
+            revert InvalidBinding();
+        }
+        address controller = registry.multiSlabController();
+        (uint64 startsAt,,) = registry.seasons(season);
+        if (
+            controller == address(0) || block.timestamp >= startsAt || registry.laneSource(season, turf) != controller
+                || address(bridges[season][turf]) != address(0) || multiSlabLanes[season][turf]
+        ) revert InvalidBinding();
+        multiSlabLanes[season][turf] = true;
+        _activeMulti.push(MultiSlabLane(season, turf));
+        emit MultiSlabLaneRegistered(season, turf, controller);
+    }
+
     function activeLanes() external view returns (OmertaTurfFeeBridgeV2[] memory) {
         return _active;
+    }
+
+    function activeMultiSlabLanes() external view returns (MultiSlabLane[] memory) {
+        return _activeMulti;
     }
 
     /// @dev Free capacity for later seasons only after all source fees have reached their recipients.
@@ -74,17 +111,52 @@ contract OmertaGameSettlementV2 is ReentrancyGuard {
         emit LaneArchived(address(bridge));
     }
 
+    function archiveMultiSlabLane(uint256 index) external nonReentrant {
+        if (index >= _activeMulti.length) revert InvalidBinding();
+        MultiSlabLane memory lane = _activeMulti[index];
+        IMultiSlabTurfControllerV2(registry.multiSlabController()).closeSlab(lane.seasonId, lane.turfId);
+        multiSlabLanes[lane.seasonId][lane.turfId] = false;
+        _activeMulti[index] = _activeMulti[_activeMulti.length - 1];
+        _activeMulti.pop();
+        emit MultiSlabLaneArchived(lane.seasonId, lane.turfId);
+    }
+
     function setFamilyTreasury(uint64 family, address treasury, uint64 expectedRevision)
         external
         onlyGame
         nonReentrant
     {
         if (address(registry) == address(0)) revert InvalidBinding();
-        // A wallet change affects every currently earning lane; cap bounds the work.
+        // Checkpoint only active lanes where this family currently holds ownership or active siege participation
+        // so unrelated lanes cannot cause gas blowup or cross-family treasury rotation DoS.
         for (uint256 i; i < _active.length; ++i) {
-            _active[i].checkpointFees();
+            OmertaTurfFeeBridgeV2 b = _active[i];
+            if (_laneInvolvesFamily(b.seasonId(), b.turfId(), family)) {
+                b.checkpointFees();
+            }
+        }
+        address controller = registry.multiSlabController();
+        for (uint256 i; i < _activeMulti.length; ++i) {
+            MultiSlabLane memory lane = _activeMulti[i];
+            if (_laneInvolvesFamily(lane.seasonId, lane.turfId, family)) {
+                IMultiSlabTurfControllerV2(controller).checkpointSlab(lane.seasonId, lane.turfId);
+            }
         }
         registry.setFamilyTreasury(family, treasury, expectedRevision);
+    }
+
+    function _laneInvolvesFamily(uint64 season, uint32 turf, uint64 family) private view returns (bool) {
+        OmertaTurfV2.Turf memory t = registry.turf(season, turf);
+        for (uint256 i; i < t.owners.count; ++i) {
+            if (t.owners.families[i] == family) return true;
+        }
+        OmertaTurfV2.Siege memory s = registry.siege(season, turf);
+        if (s.expiresAt != 0) {
+            for (uint256 i; i < s.attacker.count; ++i) {
+                if (s.attacker.families[i] == family) return true;
+            }
+        }
+        return false;
     }
 
     function settleOwnership(
@@ -145,7 +217,14 @@ contract OmertaGameSettlementV2 is ReentrancyGuard {
 
     function _checkpoint(uint64 season, uint32 turf) private {
         OmertaTurfFeeBridgeV2 bridge = bridges[season][turf];
-        if (address(bridge) == address(0)) revert InvalidBinding();
-        bridge.checkpointFees();
+        if (address(bridge) != address(0)) {
+            bridge.checkpointFees();
+            return;
+        }
+        if (multiSlabLanes[season][turf]) {
+            IMultiSlabTurfControllerV2(registry.multiSlabController()).checkpointSlab(season, turf);
+            return;
+        }
+        revert InvalidBinding();
     }
 }
