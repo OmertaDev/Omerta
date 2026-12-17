@@ -2710,13 +2710,18 @@ export const SEASON_MODS = [
     lootMult: 1.15, safehouseMult: 1.25 },
   { id: 'the_gold_rush', name: 'The Gold Rush', blurb: 'Trade fever. Every good sells rich — move freight while it lasts.',
     tradeSellMult: 1.03 },
+  { id: 'prohibition_blackout', name: 'Prohibition Blackout', blurb: 'Clubs run dark and loud jobs earn richer respect while federal scrutiny climbs.',
+    lawGainMult: 1.15, crimeRepMult: 1.10 },
+  { id: 'dockworkers_strike', name: "Dockworkers' Strike", blurb: 'Harbor bottlenecks squeeze freight — trade bids tick higher while safehouses run dear.',
+    tradeSellMult: 1.02, safehouseMult: 1.15 },
 ];
 export const seasonIdxOf = (day = dayOf()) => Math.floor(day / SEASON_LEN);
 export const seasonModOf = (seasonIdx = seasonIdxOf()) => {
   const ov = process.env.SEASON_MOD; // TEST-ONLY (boot-guard listed)
   if (ov != null) return SEASON_MODS.find((m: DomainValue) => m.id === ov) || SEASON_MODS[0];
   if ((process.env.SEASON_MODS || 'on') !== 'on') return SEASON_MODS[0];
-  return SEASON_MODS[Math.floor(hash01(`seasonmod:${seasonIdx}:${MARKET_SEED}`) * SEASON_MODS.length)];
+  const activePool = SEASON_MODS.slice(1);
+  return activePool[Math.floor(hash01(`seasonmod:${seasonIdx}:${MARKET_SEED}`) * activePool.length)];
 };
 export const seasonDaysLeft = (day = dayOf()) => SEASON_LEN - (day % SEASON_LEN);
 
@@ -4596,3 +4601,170 @@ export function endgameMilestonesOf(level: number) {
     milestones: ENDGAME_MILESTONES.map((m) => ({ ...m, unlocked: lvl >= m.level })),
   };
 }
+
+// ═══ FOREVER LOOPS WAVE 1 — Comeback, Clean-Hands Spark, Syndicate Synergies, Daily Caper & Referendums ═══
+export const COMEBACK = Object.freeze({
+  AWAY_DAYS: 7,
+  BUFF_HOURS: 48,
+  RESPECT_MULT: 1.25,
+  STREAK_AMNESTY_RATIO: 0.5,
+  STREAK_AMNESTY_MIN: 2,
+  RECLAIM_COOLDOWN_DAYS: 7,
+});
+
+export const CLEAN_HANDS = Object.freeze({
+  TARGET_MS: 1400,
+  WINDOW_MS: 550,
+  TTL_MS: 90 * 1000,
+  HEAT_MULT_ON_NAIL: 0.85,
+  STREAK_IRON_DISCIPLINE_AT: 3,
+  RANKS: Object.freeze([
+    { at: 0, title: 'Shaky Hands' },
+    { at: 3, title: 'Clean Operator' },
+    { at: 7, title: 'Velvet Glove' },
+    { at: 15, title: 'Ghost Fingers' },
+    { at: 30, title: 'Untouchable' },
+  ]),
+});
+
+export function cleanHandsRankOf(bestStreak: number): { at: number; title: string } {
+  const n = Math.max(0, Math.floor(Number(bestStreak) || 0));
+  let cur: { at: number; title: string } = CLEAN_HANDS.RANKS[0];
+  for (const r of CLEAN_HANDS.RANKS) {
+    if (n >= r.at) cur = r;
+  }
+  return cur;
+}
+
+export interface SyndicateSynergyDef {
+  readonly id: string;
+  readonly name: string;
+  readonly reqSet: string | null;
+  readonly reqSkill: string;
+  readonly reqApproach: string | null;
+  readonly summary: string;
+  readonly triggerText: string;
+}
+
+export const SYNDICATE_SYNERGIES: readonly SyndicateSynergyDef[] = Object.freeze([
+  Object.freeze({
+    id: 'arsonists_alibi',
+    name: "Arsonist's Alibi",
+    reqSet: 'enforcer',
+    reqSkill: 'bruiser',
+    reqApproach: 'loud',
+    summary: 'At 40+ Heat, Go Loud grants +12% respect and +25% Hot Loot luck, at +25% jail risk on bust.',
+    triggerText: 'Enforcer Set (2/2) + Bruiser + Go Loud at 40+ Heat',
+  }),
+  Object.freeze({
+    id: 'ghost_ledger',
+    name: 'Ghost Ledger',
+    reqSet: 'fixer',
+    reqSkill: 'fast_talker',
+    reqApproach: 'quiet',
+    summary: 'Once every 30m, a failed Quiet job slips the cuffs (0s lockup, -5 Heat) instead of jailing you.',
+    triggerText: 'Fixer Set (2/2) + Fast Talker + Quiet',
+  }),
+  Object.freeze({
+    id: 'midnight_wheelman',
+    name: 'Midnight Wheelman',
+    reqSet: 'wheelman',
+    reqSkill: 'getaway',
+    reqApproach: null,
+    summary: 'Working a new district with a staged Getaway Car shaves an extra 3s off street cooldown.',
+    triggerText: 'Wheelman Set (2/2) + Getaway + Staged Car + District Hop',
+  }),
+  Object.freeze({
+    id: 'dockside_fence',
+    name: 'Dockside Fence',
+    reqSet: 'smuggler',
+    reqSkill: 'fence_network',
+    reqApproach: null,
+    summary: 'Smuggler drops sharpen crate odds by +15% and add +6% respect on every clean haul.',
+    triggerText: 'Smuggler Set (2/2) + Fence Network',
+  }),
+  Object.freeze({
+    id: 'iron_discipline',
+    name: 'Iron Discipline',
+    reqSet: null,
+    reqSkill: 'doctors_friend',
+    reqApproach: null,
+    summary: 'On a 3+ Clean-Hands streak, crime Heat drops 20% and high-tier locks forgive 1 extra alarm.',
+    triggerText: "The Doc's Friend + Clean-Hands Streak 3+",
+  }),
+  Object.freeze({
+    id: 'shadow_broker',
+    name: 'Shadow Broker',
+    reqSet: 'fixer',
+    reqSkill: 'broker',
+    reqApproach: null,
+    summary: 'Pulling jobs inside the live District Flashpoint grants +15% respect and -15% Heat.',
+    triggerText: 'Fixer Set (2/2) + Broker + Live Flashpoint',
+  }),
+]);
+
+export function activeSyndicateSynergies(opts: {
+  activeSetId?: string | null;
+  skills?: ReadonlySet<string> | readonly string[] | null;
+  approach?: string | null;
+  heat?: number;
+  hasGetawayCar?: boolean;
+  districtHopped?: boolean;
+  inFlashpoint?: boolean;
+  cleanStreak?: number;
+}): readonly SyndicateSynergyDef[] {
+  const skillSet = opts.skills instanceof Set ? opts.skills : new Set(Array.isArray(opts.skills) ? opts.skills : []);
+  const setId = opts.activeSetId || null;
+  const ap = opts.approach || null;
+  const heat = Number(opts.heat || 0);
+  const cleanStreak = Number(opts.cleanStreak || 0);
+  return SYNDICATE_SYNERGIES.filter((s) => {
+    if (s.reqSet && setId !== s.reqSet) return false;
+    if (!skillSet.has(s.reqSkill)) return false;
+    if (s.reqApproach && ap && ap !== s.reqApproach) return false;
+    if (s.id === 'arsonists_alibi' && heat < 40) return false;
+    if (s.id === 'midnight_wheelman' && (!opts.hasGetawayCar || !opts.districtHopped)) return false;
+    if (s.id === 'iron_discipline' && cleanStreak < CLEAN_HANDS.STREAK_IRON_DISCIPLINE_AT) return false;
+    if (s.id === 'shadow_broker' && !opts.inFlashpoint) return false;
+    return true;
+  });
+}
+
+export const OPENING_SPRINT_DAYS = 14;
+
+export const REFERENDUM = Object.freeze({
+  CYCLE_DAYS: 14,
+  PASS_THRESHOLD: 0.70,
+  MIN_QUORUM: 5,
+  PROPOSALS: Object.freeze([
+    Object.freeze({
+      id: 'next_twist_blackout',
+      category: 'season_twist',
+      title: 'Season Spotlight: Prohibition Blackout',
+      summary: 'Favor Prohibition Blackout (+10% crime respect, clubs run dark) for the next featured seasonal event.',
+      effectLabel: 'Binds the featured seasonal spotlight at >=70% citizen approval.',
+    }),
+    Object.freeze({
+      id: 'weekend_flashpoint_surge',
+      category: 'city_rule',
+      title: 'Double-Length District Flashpoints',
+      summary: 'Extend District Flashpoint windows during weekend prime-time hours so crews can rally together.',
+      effectLabel: 'Activates extended Flashpoint schedule on passage (>=70% YES).',
+    }),
+    Object.freeze({
+      id: 'workshop_front_page',
+      category: 'ugc_spotlight',
+      title: 'Front-Page Player Cases in The Chronicle',
+      summary: 'Pin the highest-rated Community Mystery Workshop case to the front page of The Omertà Chronicle.',
+      effectLabel: 'Highlights top player-authored noir cases in the daily paper.',
+    }),
+    Object.freeze({
+      id: 'caper_double_draft',
+      category: 'caper_mode',
+      title: 'High-Wire Daily Caper Bonus Stop',
+      summary: 'Authorize high-stakes double-or-nothing final stops on Sunday Daily Caper seeds.',
+      effectLabel: 'Enables Sunday high-wire final stop variants across all seeded runs.',
+    }),
+  ]),
+});
+

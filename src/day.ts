@@ -13,9 +13,11 @@ import { getDaily } from './growth.ts';
 import { hustleBoard } from './hustle.ts';
 import { cornerBoard } from './corner.ts';
 import { regimenBoard } from './regimen.ts';
-import { CONSTANTS, ROAD_TO_30_MILESTONES, dailyLiveFor, flashpointOf, hospitalized, hotLootItemOf, jailed, levelOf, pathFx, safeHoused, usd, witproActive } from './rules.ts';
+import { CONSTANTS, DUELS, ENDGAME_MILESTONES, HOT_LOOT_CONFIG, PACING, ROAD_TO_30_MILESTONES, cleanHandsRankOf, dailyLiveFor, duelDivisionOf, flashpointOf, hospitalized, hotLootItemOf, jailed, levelOf, pathFx, safeHoused, usd, witproActive } from './rules.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
 import { accrued, decayedScrutiny, isCold, isTorched } from './business.ts';
+import { dailyCaperSeedOf } from './caper.ts';
+import { comebackBoard } from './comeback.ts';
 
 export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: ActionContext) {
   let streak: DomainValue;
@@ -288,6 +290,219 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     });
   }
 
+  const todayCaperCode = dailyCaperSeedOf();
+  let comeback: Awaited<ReturnType<typeof comebackBoard>> | null = null;
+  try {
+    comeback = await comebackBoard(client, ch, nowMs);
+  } catch {
+    comeback = null;
+  }
+
+  // Forever Loops: "Tonight's 3 Moves" — calm, zero-guilt top-3 shortlist so returning or busy
+  // players see 3 sharp moves instead of a wall of 14 overdue-bill banners.
+  const tonightMoves: Array<{
+    id: string;
+    slot: 'quick' | 'session' | 'stretch';
+    label: string;
+    detail: string;
+    cta: string;
+    tab: string;
+    actionMethod?: string;
+    actionPath?: string;
+    actionBody?: Record<string, unknown>;
+  }> = [];
+
+  if (comeback?.eligible) {
+    tonightMoves.push({
+      id: 'comeback',
+      slot: 'quick',
+      label: 'Welcome Back Dossier',
+      detail: `${comeback.awayDays} days off the grid — claim +25% respect (48h)${comeback.coldFrontsCount ? `, thaw ${comeback.coldFrontsCount} cold front(s)` : ''}${comeback.streakAmnesty.applies ? ` & restore Day ${comeback.streakAmnesty.restoredTo} streak` : ''}.`,
+      cta: 'Claim Comeback',
+      tab: 'start',
+      actionMethod: 'POST',
+      actionPath: '/v1/comeback/claim',
+      actionBody: {},
+    });
+  } else if (!streakItemDone) {
+    tonightMoves.push({
+      id: 'checkin',
+      slot: 'quick',
+      label: isAgent ? 'Daily check-in' : 'Daily check-in & streak',
+      detail: String(items[0]?.detail || 'Claim your daily check-in'),
+      cta: 'Check In',
+      tab: 'start',
+      actionMethod: 'POST',
+      actionPath: '/v1/daily/checkin',
+      actionBody: {},
+    });
+  } else {
+    const sweepAlert = alerts.find((a) => a.id === 'fronts_sweep');
+    if (sweepAlert) {
+      tonightMoves.push({
+        id: 'sweep',
+        slot: 'quick',
+        label: String(sweepAlert.label),
+        detail: 'One-click collection across all safe fronts.',
+        cta: String(sweepAlert.cta),
+        tab: String(sweepAlert.tab),
+        ...(sweepAlert.actionPath ? {
+          actionMethod: String(sweepAlert.actionMethod || 'POST'),
+          actionPath: String(sweepAlert.actionPath),
+          actionBody: (sweepAlert.actionBody || {}) as Record<string, unknown>,
+        } : {}),
+      });
+    }
+  }
+
+  tonightMoves.push({
+    id: 'daily_caper',
+    slot: 'session',
+    label: `The Daily Caper · CAPER-${todayCaperCode}`,
+    detail: '3-minute seeded 5-stop heist — same board for every human & AI agent today.',
+    cta: 'Run Daily Caper',
+    tab: 'start',
+  });
+
+  if (readyRoad) {
+    tonightMoves.push({
+      id: 'road_milestone',
+      slot: 'stretch',
+      label: `Road to 30 · L${readyRoad.level} ${readyRoad.title}`,
+      detail: String(readyRoad.rewardLabel),
+      cta: `Claim L${readyRoad.level}`,
+      tab: 'streets',
+      actionMethod: 'POST',
+      actionPath: `/v1/hot-loot/milestones/${readyRoad.level}/claim`,
+      actionBody: {},
+    });
+  } else if (target) {
+    tonightMoves.push({
+      id: 'top_contract',
+      slot: 'stretch',
+      label: String(target.name),
+      detail: targetReady ? 'Contract ready to collect.' : `${target.progress}/${target.goal} toward tonight’s payoff.`,
+      cta: targetReady ? 'Collect Contract' : 'Work Contract',
+      tab: String(targetReady ? 'streets' : target.tab || 'streets'),
+    });
+  } else if (!hustle.done) {
+    tonightMoves.push({
+      id: 'hustle_step',
+      slot: 'stretch',
+      label: "Tonight's Hustle",
+      detail: `Step ${hustle.step + 1}/3 — ${hustle.what}`,
+      cta: 'Open Streets',
+      tab: 'streets',
+    });
+  }
+
+  const criticalAlerts = alerts.filter((a) => a.severity === 'critical');
+  const quietAlertCount = Math.max(0, alerts.length - criticalAlerts.length);
+
+  // Zero-extra-query 3-Horizon Near-Miss summary piggybacked on /v1/day so Start Here & Streets
+  // render all 3 bars immediately without firing extra boot-time HTTP requests.
+  const curRep = Number(ch.respect || 0);
+  const repForLvl = (t: number) => Math.max(0, Math.pow(Math.max(0, t - 1), 2) * Number(PACING.LEVEL_DIVISOR || 10));
+  const floorRep = repForLvl(lvl);
+  const nextRep = repForLvl(lvl + 1);
+  const lvlSpan = Math.max(1, nextRep - floorRep);
+  const lvlPct = Math.max(0, Math.min(100, Math.round(((curRep - floorRep) / lvlSpan) * 100)));
+  const topC = openJobs.slice().sort((a: { progress?: unknown; goal?: unknown }, b: { progress?: unknown; goal?: unknown }) =>
+    (Number(b.progress || 0) / Math.max(1, Number(b.goal || 1))) - (Number(a.progress || 0) / Math.max(1, Number(a.goal || 1))))[0];
+  const pityMax = Number(HOT_LOOT_CONFIG.PITY_MAX || 8);
+  const nowHorizon = topC
+    ? (() => {
+        const cur = Math.min(Number(topC.goal || 1), Number(topC.progress || 0));
+        const goal = Math.max(1, Number(topC.goal || 1));
+        const pct = Math.min(100, Math.round((cur / goal) * 100));
+        return {
+          id: 'horizon:now:contract',
+          horizon: 'now',
+          eyebrow: 'NOW · 2 MIN',
+          title: String(topC.name || 'Daily Contract'),
+          current: cur,
+          target: goal,
+          pct,
+          nearMiss: pct >= 65,
+          detail: cur >= goal ? 'Ready to collect!' : `${goal - cur} more to clear`,
+          tab: String(topC.tab || 'streets'),
+          cta: cur >= goal ? 'Collect' : 'Work it',
+        };
+      })()
+    : {
+        id: 'horizon:now:caper',
+        horizon: 'now',
+        eyebrow: 'NOW · 3 MIN',
+        title: `Daily Caper · ${todayCaperCode}`,
+        current: 0,
+        target: 5,
+        pct: 0,
+        nearMiss: false,
+        detail: `5 seeded stops live · Pity cap ${pityMax} loud jobs`,
+        tab: 'start',
+        cta: 'Run Caper',
+      };
+  const tonightHorizon = !hustle.done && Number(hustle.step || 0) >= 1
+    ? {
+        id: 'horizon:tonight:hustle',
+        horizon: 'tonight',
+        eyebrow: 'TONIGHT · SESSION',
+        title: "Tonight's Hustle",
+        current: Math.min(3, Number(hustle.step || 0)),
+        target: 3,
+        pct: Math.round((Math.min(3, Number(hustle.step || 0)) / 3) * 100),
+        nearMiss: Number(hustle.step || 0) >= 2,
+        detail: `Step ${Number(hustle.step || 0) + 1}/3 — ${String(hustle.what || 'Finish the run')}`,
+        tab: 'streets',
+        cta: 'Continue Hustle',
+      }
+    : {
+        id: `horizon:tonight:level:${lvl + 1}`,
+        horizon: 'tonight',
+        eyebrow: 'TONIGHT · SESSION',
+        title: `Reach Level ${lvl + 1}`,
+        current: Math.max(0, curRep - floorRep),
+        target: lvlSpan,
+        pct: lvlPct,
+        nearMiss: lvlPct >= 70,
+        detail: `${Math.max(1, nextRep - curRep).toLocaleString()} respect to next level`,
+        tab: 'streets',
+        cta: 'Pull a Job',
+      };
+  const curElo = Number(ch.duel_elo || DUELS.ELO_START);
+  const curDiv = duelDivisionOf(curElo);
+  const nextDiv = (DUELS.DIVISIONS as Array<{ name: string; min: number }>).find((d) => d.min > curElo) || null;
+  const nextEndgame = ENDGAME_MILESTONES.find((m) => lvl < m.level) || ENDGAME_MILESTONES[ENDGAME_MILESTONES.length - 1];
+  const seasonHorizon = nextDiv && curElo > DUELS.ELO_START
+    ? {
+        id: `horizon:season:duel:${nextDiv.name}`,
+        horizon: 'season',
+        eyebrow: 'SEASON · META',
+        title: `Dueling Division · ${nextDiv.name}`,
+        current: curElo,
+        target: nextDiv.min,
+        pct: Math.max(0, Math.min(100, Math.round(((curElo - Number(curDiv.min || 0)) / Math.max(1, nextDiv.min - Number(curDiv.min || 0))) * 100))),
+        nearMiss: curElo >= nextDiv.min - 40,
+        detail: `${nextDiv.min - curElo} ELO to promote out of ${curDiv.name}`,
+        tab: 'pvp',
+        cta: 'Duel Ladder',
+      }
+    : {
+        id: `horizon:season:endgame:${nextEndgame.level}`,
+        horizon: 'season',
+        eyebrow: 'SEASON · META',
+        title: `L${nextEndgame.level} ${nextEndgame.prestigeTitle}`,
+        current: lvl,
+        target: nextEndgame.level,
+        pct: Math.min(100, Math.round((lvl / Math.max(1, nextEndgame.level)) * 100)),
+        nearMiss: lvl >= nextEndgame.level - 5,
+        detail: `${Math.max(0, nextEndgame.level - lvl)} levels to unlock ${nextEndgame.title}`,
+        tab: 'life',
+        cta: 'View Spine',
+      };
+  const cleanStreak = Number(h?.acct?.clean_streak || 0);
+  const cleanBest = Number(h?.acct?.clean_streak_best || 0);
+
   return {
     items,
     alerts,
@@ -299,6 +514,21 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       checkinDone: checkinQ.done,
       streakDone: !!streak.claimedToday,
       actionPath: '/v1/daily/checkin',
+    },
+    tonight: {
+      moves: tonightMoves.slice(0, 3),
+      criticalAlertCount: criticalAlerts.length,
+      quietAlertCount,
+      todayCaperCode,
+      comeback,
+    },
+    horizons: {
+      horizons: [nowHorizon, tonightHorizon, seasonHorizon],
+      cleanHands: {
+        streak: cleanStreak,
+        best: cleanBest,
+        rank: cleanHandsRankOf(cleanBest).title,
+      },
     },
   };
 }

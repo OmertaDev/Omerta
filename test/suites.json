@@ -227,6 +227,7 @@
     "node test/depth-wave-3-worker-b.js",
     "node test/depth-wave-4-worker-a.js",
     "node test/depth-wave-4-worker-b.js",
-    "node test/depth-wave-4-worker-c.js"
+    "node test/depth-wave-4-worker-c.js",
+    "node test/forever-loops.js"
   ]
 }

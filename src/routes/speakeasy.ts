@@ -79,4 +79,9 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.post('/v1/speakeasy/:districtId/standover', { preHandler: auth }, async (req: DomainValue) =>
       withClub(pool, req.user.sub, req.params.districtId, { meet: false }, (ch: CharacterRecord, owner: DomainValue, client: PoolClientLike, h: ActionContext) =>
         Speakeasy.standoverSpeakeasy(ch, owner, req.params.districtId, client, h)));
+    app.get('/v1/speakeasy/:districtId/booth', { preHandler: auth }, async (req: DomainValue) =>
+      Speakeasy.speakeasyBackBooth(pool, String(req.params.districtId || '')));
+    app.post('/v1/speakeasy/:districtId/booth/toast', { preHandler: auth }, async (req: DomainValue) =>
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        Speakeasy.toastBackBooth(ch, String(req.params.districtId || ''), (req.body || {}) as Record<string, unknown>, client, h)));
 }

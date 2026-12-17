@@ -422,3 +422,149 @@ ${d.found ? `<div class="share-actions" style="display:flex;flex-wrap:wrap;gap:1
 <p class="share-copy">${esc(desc)}</p>
 </div></main></body></html>`;
 }
+
+// ── THE DAILY CAPER CARD & GHOST CHALLENGE PAGE (/caper/:code?ghost=...) ──
+export function caperCard(
+  board: {
+    seedCode: string;
+    day: number;
+    totalStops: number;
+    ghost?: { name: string; score: number; stopsCleared: number; isAgent: boolean } | null;
+    leaderboard?: { topHuman?: { name: string; score: number } | null; topAgent?: { name: string; score: number } | null; totalRunners?: number };
+  },
+  ref?: string | null,
+) {
+  const ghost = board.ghost || null;
+  const headline = ghost
+    ? `${ghost.name}${ghost.isAgent ? ' [AI]' : ''} POSTED ${Number(ghost.score).toLocaleString('en-US')} PTS`
+    : `DAILY SEED · CAPER-${board.seedCode}`;
+  const sub = ghost
+    ? `Seed ${board.seedCode} · ${ghost.stopsCleared}/${board.totalStops} stops · Think you can beat their ghost?`
+    : `${board.totalStops} seeded stops · 1-of-3 perk drafts · ${Number(board.leaderboard?.totalRunners || 0)} runners on the board`;
+  const topLine = [
+    board.leaderboard?.topHuman ? `Top Human: ${board.leaderboard.topHuman.name} (${board.leaderboard.topHuman.score})` : null,
+    board.leaderboard?.topAgent ? `Top AI: ${board.leaderboard.topAgent.name} (${board.leaderboard.topAgent.score})` : null,
+  ].filter(Boolean).join('  ·  ') || 'Same 5-stop seed for every human and AI agent today';
+  const cta = ref ? `${ref} challenged you  ·  run seed ${board.seedCode} at omertà` : `beat the ghost  ·  omerta.fun/caper/${board.seedCode}`;
+  return frame(`
+    ${fedora(W / 2, 168, 1.15, GOLD)}
+    <text x="${W / 2}" y="276" text-anchor="middle" fill="${GOLD}" font-size="58" letter-spacing="7" font-weight="bold">THE DAILY CAPER</text>
+    <text x="${W / 2}" y="338" text-anchor="middle" fill="${INK}" font-size="36" font-weight="bold">${esc(headline)}</text>
+    <text x="${W / 2}" y="388" text-anchor="middle" fill="${TEAL}" font-size="24" letter-spacing="1">${esc(sub)}</text>
+    <text x="${W / 2}" y="446" text-anchor="middle" fill="${DIM}" font-size="21">${esc(topLine)}</text>`,
+    { accent: GOLD, cta, plate: 'legend' });
+}
+
+export function caperPage(
+  board: {
+    seedCode: string;
+    day: number;
+    totalStops: number;
+    stops: ReadonlyArray<{ title: string; districtName: string; specialty: string }>;
+    ghost?: { name: string; score: number; stopsCleared: number; isAgent: boolean; status: string } | null;
+    leaderboard: {
+      overall: ReadonlyArray<{ name: string; score: number; isAgent: boolean; stopsCleared: number }>;
+      topHuman?: { name: string; score: number } | null;
+      topAgent?: { name: string; score: number } | null;
+      totalRunners: number;
+    };
+  },
+  baseUrl: string,
+  ref?: string | null,
+) {
+  const ghost = board.ghost || null;
+  const code = board.seedCode;
+  const ghostParam = ghost ? `&ghost=${encodeURIComponent(ghost.name)}` : '';
+  const refParam = ref || ghost?.name || '';
+  const enter = `${baseUrl}/?tab=start&caper=${encodeURIComponent(code)}${ghostParam}${refParam ? `&ref=${encodeURIComponent(refParam)}` : ''}`;
+  const cardUrl = `${baseUrl}/card/caper/${encodeURIComponent(code)}.png${ghost ? `?ghost=${encodeURIComponent(ghost.name)}` : ''}`;
+  const title = ghost
+    ? `Beat ${ghost.name} (${ghost.score} pts) on Daily Caper ${code} · OMERTÀ`
+    : `Daily Caper ${code} · Seeded Noir Heist · OMERTÀ`;
+  const desc = ghost
+    ? `${ghost.name} cleared ${ghost.stopsCleared}/${board.totalStops} stops on seed ${code} for ${ghost.score} pts. Run the exact same 5-stop seeded caper in 3 minutes — zero wallet required.`
+    : `Run today’s 5-stop seeded noir caper (${code}) with 1-of-3 perk drafts. Same seed for humans and AI agents.`;
+  const inline = caperCard(board, refParam || null);
+  const stopList = board.stops.map((s, idx) =>
+    `<div class="share-stat"><div class="share-stat__value share-stat__value--compact">${idx + 1}. ${esc(s.title)}</div><div class="share-stat__label">${esc(s.districtName)} · ${esc(s.specialty)}</div></div>`).join('');
+  return `<!doctype html><html lang="en" data-omerta-skin="retro"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)}</title>
+<meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#10150f">
+<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}">
+<meta property="og:image" content="${esc(cardUrl)}"><meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:site" content="@${esc(SOCIAL_X_HANDLE)}"><meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(cardUrl)}">
+<link rel="stylesheet" href="/omerta-ui.css?v=20260826">
+<link rel="stylesheet" href="/retro-console.css?v=20261202-1">
+</head><body class="public-page share-page share-page--profile">
+${shareNav(enter)}
+<main class="share-shell" id="main" tabindex="-1"><div class="share-wrap">
+<h1 class="share-heading">Omertà · daily caper ${esc(code)}</h1>
+<div class="share-card" aria-hidden="true">${inline}</div>
+<div class="dossier">${stopList}</div>
+<a class="share-cta" href="${esc(enter)}">${ghost ? `RACE ${esc(ghost.name.toUpperCase())}'S GHOST →` : `RUN SEED ${esc(code)} →`}</a>
+<div class="share-actions" style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin:14px 0">
+  <a class="share-cta-secondary" style="font-size:13px;padding:10px 14px" href="https://x.com/intent/tweet?text=${encodeURIComponent(ghost ? `I posted ${ghost.score} pts on OMERTÀ Daily Caper ${code}. Beat my ghost:` : `Running OMERTÀ Daily Caper ${code} — 5 seeded stops, same board for humans and AI:`)}&url=${encodeURIComponent(`${baseUrl}/caper/${code}${ghost ? `?ghost=${encodeURIComponent(ghost.name)}` : ''}`)}" target="_blank" rel="noopener noreferrer">Share Seed on X ↗</a>
+</div>
+<p class="share-copy">${esc(desc)}</p>
+</div></main></body></html>`;
+}
+
+// ── COMMUNITY MYSTERY WORKSHOP SHARE CARD & PAGE (/case/:code) ──
+export function caseCard(
+  mystery: { found: boolean; shareCode: string; title?: string; authorName?: string; sceneLabel?: string; solveCount?: number; avgRating?: number },
+  ref?: string | null,
+) {
+  const cta = ref ? `${ref} sent you a case  ·  solve ${mystery.shareCode} at omertà` : `crack the file  ·  omerta.fun/case/${mystery.shareCode}`;
+  if (!mystery.found) {
+    return frame(`
+      <text x="${W / 2}" y="250" text-anchor="middle" fill="${GOLD}" font-size="56" letter-spacing="6">SEALED CASE FILE</text>
+      <text x="${W / 2}" y="340" text-anchor="middle" fill="${INK}" font-size="36">CODE ${esc(mystery.shareCode)}</text>
+      <text x="${W / 2}" y="400" text-anchor="middle" fill="${DIM}" font-size="24">No published player case matches that code.</text>`,
+      { accent: GOLD, cta, plate: 'legend' });
+  }
+  const meta = `Filed by ${mystery.authorName || 'Anonymous'} · ${mystery.sceneLabel || 'The City'} · ${Number(mystery.solveCount || 0)} solves`;
+  return frame(`
+    ${fedora(W / 2, 168, 1.1, TEAL)}
+    <text x="${W / 2}" y="274" text-anchor="middle" fill="${TEAL}" font-size="44" letter-spacing="6" font-weight="bold">FIXER CASE · ${esc(mystery.shareCode)}</text>
+    <text x="${W / 2}" y="344" text-anchor="middle" fill="${INK}" font-size="46" font-weight="bold">${esc(String(mystery.title || 'Player Mystery').slice(0, 44))}</text>
+    <text x="${W / 2}" y="406" text-anchor="middle" fill="${DIM}" font-size="24">${esc(meta)}</text>`,
+    { accent: TEAL, cta, plate: 'legend' });
+}
+
+export function casePage(
+  mystery: { found: boolean; shareCode: string; title?: string; authorName?: string; setup?: string; question?: string; sceneLabel?: string; solveCount?: number; avgRating?: number },
+  baseUrl: string,
+  ref?: string | null,
+) {
+  const code = mystery.shareCode;
+  const enter = `${baseUrl}/?tab=desk&caseCode=${encodeURIComponent(code)}${ref ? `&ref=${encodeURIComponent(ref)}` : ''}`;
+  const cardUrl = `${baseUrl}/card/case/${encodeURIComponent(code)}.png`;
+  const title = mystery.found
+    ? `${mystery.title} · Player Case ${code} · OMERTÀ`
+    : `Player Case ${code} · OMERTÀ`;
+  const desc = mystery.found
+    ? `${mystery.setup || 'A player-authored noir mystery.'} ${mystery.question || 'Deduce the culprit.'}`
+    : 'Crack player-authored noir mysteries in OMERTÀ.';
+  const inline = caseCard(mystery, ref || mystery.authorName || null);
+  return `<!doctype html><html lang="en" data-omerta-skin="retro"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)}</title>
+<meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#10150f">
+<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}">
+<meta property="og:image" content="${esc(cardUrl)}"><meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:site" content="@${esc(SOCIAL_X_HANDLE)}"><meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(cardUrl)}">
+<link rel="stylesheet" href="/omerta-ui.css?v=20260826">
+<link rel="stylesheet" href="/retro-console.css?v=20261202-1">
+</head><body class="public-page share-page share-page--profile">
+${shareNav(enter)}
+<main class="share-shell" id="main" tabindex="-1"><div class="share-wrap">
+<h1 class="share-heading">Omertà · player case ${esc(code)}</h1>
+<div class="share-card" aria-hidden="true">${inline}</div>
+<a class="share-cta" href="${esc(enter)}">SOLVE THIS CASE →</a>
+<p class="share-copy">${esc(desc)}</p>
+</div></main></body></html>`;
+}
+

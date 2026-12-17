@@ -8,17 +8,30 @@ import {
   ASSETS,
   CRIMES,
   DISTRICTS,
+  DUELS,
+  ENDGAME_MILESTONES,
+  HOT_LOOT_CONFIG,
+  HOT_LOOT_SETS,
   MARKET,
   MENTOR,
+  PACING,
+  ROAD_TO_30_MILESTONES,
   SKILLS,
+  SYNDICATE_SYNERGIES,
   activeGearOf,
+  activeSyndicateSynergies,
   assetStat,
+  cleanHandsRankOf,
   dayOf,
+  duelDivisionOf,
   effStat,
   gearStat,
   levelOf,
   skillOf,
 } from './rules.ts';
+import { getDaily } from './growth.ts';
+import { hustleBoard } from './hustle.ts';
+import { dailyCaperSeedOf } from './caper.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
 import { inventoryBoard } from './items.ts';
 import {
@@ -190,6 +203,26 @@ export async function tacticsBoard(client: Queryable, ch: CharacterRecord, h: Ac
       };
     });
 
+  const activeSetId = (h?.owned?.hotLootFx as { activeSet?: { id?: string } | null } | undefined)?.activeSet?.id || null;
+  const reqSetRaw = typeof query?.set === 'string' ? query.set.trim().toLowerCase() : '';
+  const proposedSetId = reqSetRaw && Object.hasOwn(HOT_LOOT_SETS as Record<string, unknown>, reqSetRaw) ? reqSetRaw : activeSetId;
+  const synergyStatus = SYNDICATE_SYNERGIES.map((syn) => {
+    const hasSkill = proposedSkills.includes(syn.reqSkill);
+    const hasSet = !syn.reqSet || proposedSetId === syn.reqSet;
+    return {
+      ...syn,
+      unlocked: hasSkill && hasSet,
+      missingSkill: !hasSkill,
+      missingSet: !hasSet,
+    };
+  });
+  const activeSynergiesNow = activeSyndicateSynergies({
+    activeSetId,
+    skills: h?.owned?.skills || null,
+    heat: Number(ch.heat || 0),
+    cleanStreak: Number(h?.acct?.clean_streak || 0),
+  });
+
   return {
     tactics: {
       characterId: ch.id,
@@ -207,7 +240,308 @@ export async function tacticsBoard(client: Queryable, ch: CharacterRecord, h: Ac
         proposed: proposedSkills,
         conflicts,
       },
+      synergies: {
+        activeSetId,
+        proposedSetId,
+        activeNow: activeSynergiesNow.map((s) => s.id),
+        catalog: synergyStatus,
+      },
       jobs,
+    },
+  };
+}
+
+// ── 1B. BUILD SHARE CODES (/v1/ux/tactics/share & /v1/ux/tactics/code/:code) ────────────────────
+const SHORT_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function makeSixCharCode(): string {
+  const bytes = crypto.randomBytes(6);
+  let out = '';
+  for (let i = 0; i < 6; i++) out += SHORT_CODE_ALPHABET[bytes[i] % SHORT_CODE_ALPHABET.length];
+  return out;
+}
+
+export async function createBuildCode(
+  client: PoolClientLike,
+  ch: CharacterRecord,
+  h: ActionContext,
+  body: Record<string, unknown> = {},
+) {
+  const title = clampStr(body.title, 60) || `${ch.name}’s Loadout`;
+  const ownedGear: string[] = Array.isArray(h?.owned?.gear) ? h.owned.gear.map(String) : [];
+  const rawGear = Array.isArray(body.gear) ? body.gear.map(String) : activeGearOf(ownedGear, ch.gear_loadout, 3);
+  const gear = [...new Set(rawGear)].filter((id) => MARKET.some((m: { id: string }) => m.id === id)).slice(0, 3);
+  const rawSkills = Array.isArray(body.skills)
+    ? body.skills.map(String)
+    : (h?.owned?.skills ? [...h.owned.skills].map(String) : []);
+  const skills = [...new Set(rawSkills)].filter((id) => Boolean(skillOf(id))).slice(0, 16);
+  const activeSetId = (h?.owned?.hotLootFx as { activeSet?: { id?: string } | null } | undefined)?.activeSet?.id || null;
+  const setRaw = typeof body.set === 'string' ? body.set.trim().toLowerCase() : '';
+  const hotLootSet = setRaw && Object.hasOwn(HOT_LOOT_SETS as Record<string, unknown>, setRaw) ? setRaw : activeSetId;
+  const payload = {
+    path: ch.path || null,
+    gear,
+    skills,
+    hotLootSet,
+    synergies: SYNDICATE_SYNERGIES.filter((s) =>
+      skills.includes(s.reqSkill) && (!s.reqSet || hotLootSet === s.reqSet),
+    ).map((s) => s.id),
+  };
+
+  let code = '';
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const candidate = makeSixCharCode();
+    const exists = (await client.query('SELECT 1 FROM ux_build_codes WHERE code=$1', [candidate])).rows[0];
+    if (!exists) { code = candidate; break; }
+  }
+  if (!code) throw new GameError('contention', 'Could not allocate a build code. Try again.');
+
+  await client.query(
+    `INSERT INTO ux_build_codes (code, author_account_id, author_name, title, payload_json)
+     VALUES ($1,$2,$3,$4,$5)`,
+    [code, ch.account_id, ch.name, title, JSON.stringify(payload)],
+  );
+  await h.track(client, ch.account_id, 'build_code_share', { code });
+  return {
+    ok: true,
+    code,
+    displayCode: `BLD-${code}`,
+    title,
+    payload,
+  };
+}
+
+export async function resolveBuildCode(db: Queryable, rawCode: unknown) {
+  const code = String(rawCode || '').trim().toUpperCase().replace(/^BLD-/, '').replace(/[^A-Z0-9]/g, '');
+  if (code.length !== 6) throw new GameError('bad_code', 'Build codes are 6 characters (for example, BLD-7K3M9Q).');
+  const row = (await db.query('SELECT * FROM ux_build_codes WHERE code=$1', [code])).rows[0] as {
+    code: string;
+    author_name: string;
+    title: string;
+    payload_json: string;
+    uses: number;
+    created_at: string | Date;
+  } | undefined;
+  if (!row) throw new GameError('not_found', 'No saved loadout matches that build code.');
+  const payload = safeJson<{
+    path?: string | null;
+    gear?: string[];
+    skills?: string[];
+    hotLootSet?: string | null;
+    synergies?: string[];
+  }>(row.payload_json, {});
+  return {
+    found: true,
+    code: row.code,
+    displayCode: `BLD-${row.code}`,
+    title: row.title,
+    authorName: row.author_name,
+    uses: Number(row.uses || 0),
+    createdAt: new Date(row.created_at).toISOString(),
+    build: {
+      path: payload.path || null,
+      gear: Array.isArray(payload.gear) ? payload.gear : [],
+      skills: Array.isArray(payload.skills) ? payload.skills : [],
+      hotLootSet: payload.hotLootSet || null,
+      synergies: Array.isArray(payload.synergies) ? payload.synergies : [],
+    },
+  };
+}
+
+// ── 1C. 3-HORIZON NEAR-MISS RAIL (/v1/ux/horizons) ──────────────────────────────────────────────
+export interface HorizonBar {
+  id: string;
+  horizon: 'now' | 'tonight' | 'season';
+  eyebrow: string;
+  title: string;
+  current: number;
+  target: number;
+  pct: number;
+  nearMiss: boolean;
+  detail: string;
+  tab: string;
+  cta: string;
+}
+
+export async function horizonsBoard(db: Queryable, ch: CharacterRecord, h: ActionContext) {
+  const lvl = levelOf(Number(ch.respect || 0));
+  const curRep = Number(ch.respect || 0);
+  const respectForLevel = (targetLvl: number) => Math.max(0, Math.pow(Math.max(0, targetLvl - 1), 2) * Number(PACING.LEVEL_DIVISOR || 10));
+  const floorRep = respectForLevel(lvl);
+  const nextRep = respectForLevel(lvl + 1);
+  const lvlSpan = Math.max(1, nextRep - floorRep);
+  const lvlPct = Math.max(0, Math.min(100, Math.round(((curRep - floorRep) / lvlSpan) * 100)));
+
+  const [daily, hustle, pityRow, caperTodayRow] = await Promise.all([
+    getDaily(db as PoolClientLike, ch.id).catch(() => ({ jobs: [] })),
+    hustleBoard(ch, db as PoolClientLike).catch(() => ({ done: true, step: 3, what: '' })),
+    db.query('SELECT hot_loot_pity FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)]).then((r) => r.rows[0] as { hot_loot_pity?: number } | undefined).catch(() => undefined),
+    db.query(
+      'SELECT stop_index, status, score FROM daily_caper_runs WHERE account_id=$1 AND seed_code=$2 ORDER BY score DESC LIMIT 1',
+      [ch.account_id, dailyCaperSeedOf()],
+    ).then((r) => r.rows[0] as { stop_index?: number; status?: string; score?: number } | undefined).catch(() => undefined),
+  ]);
+
+  // Horizon 1: NOW (2-minute micro goal)
+  const openContracts = (Array.isArray(daily?.jobs) ? daily.jobs : []).filter((j: { claimed?: boolean; goal?: number; progress?: number }) => !j.claimed && Number(j.goal || 0) > 0);
+  openContracts.sort((a: { progress?: number; goal?: number }, b: { progress?: number; goal?: number }) =>
+    (Number(b.progress || 0) / Math.max(1, Number(b.goal || 1))) - (Number(a.progress || 0) / Math.max(1, Number(a.goal || 1))));
+  const topContract = openContracts[0] as { name?: string; progress?: number; goal?: number; tab?: string } | undefined;
+  const pityMax = Number(HOT_LOOT_CONFIG.PITY_MAX || 8);
+  const pityCur = Math.min(pityMax, Math.max(0, Number(pityRow?.hot_loot_pity || 0)));
+  const pityPct = Math.round((pityCur / Math.max(1, pityMax)) * 100);
+  const contractPct = topContract ? Math.min(100, Math.round((Number(topContract.progress || 0) / Math.max(1, Number(topContract.goal || 1))) * 100)) : -1;
+
+  let nowBar: HorizonBar;
+  if (topContract && contractPct >= pityPct) {
+    const cur = Math.min(Number(topContract.goal || 1), Number(topContract.progress || 0));
+    const goal = Math.max(1, Number(topContract.goal || 1));
+    nowBar = {
+      id: 'horizon:now:contract',
+      horizon: 'now',
+      eyebrow: 'NOW · 2 MIN',
+      title: String(topContract.name || 'Daily Contract'),
+      current: cur,
+      target: goal,
+      pct: contractPct,
+      nearMiss: contractPct >= 65,
+      detail: cur >= goal ? 'Ready to collect!' : `${goal - cur} more to clear`,
+      tab: String(topContract.tab || 'streets'),
+      cta: cur >= goal ? 'Collect' : 'Work it',
+    };
+  } else if (pityCur > 0) {
+    nowBar = {
+      id: 'horizon:now:pity',
+      horizon: 'now',
+      eyebrow: 'NOW · 2 MIN',
+      title: 'Hot Loot Tip-Off Pity',
+      current: pityCur,
+      target: pityMax,
+      pct: pityPct,
+      nearMiss: pityPct >= 65,
+      detail: `${Math.max(1, pityMax - pityCur)} Go Loud job${pityMax - pityCur === 1 ? '' : 's'} to guaranteed drop`,
+      tab: 'streets',
+      cta: 'Go Loud',
+    };
+  } else {
+    const stopsDone = Math.min(5, Number(caperTodayRow?.stop_index || 0));
+    const cPct = Math.round((stopsDone / 5) * 100);
+    nowBar = {
+      id: 'horizon:now:caper',
+      horizon: 'now',
+      eyebrow: 'NOW · 3 MIN',
+      title: `Daily Caper · ${dailyCaperSeedOf()}`,
+      current: stopsDone,
+      target: 5,
+      pct: cPct,
+      nearMiss: cPct >= 60,
+      detail: caperTodayRow?.status === 'completed'
+        ? `Posted ${Number(caperTodayRow.score || 0)} pts — beat your best`
+        : `${5 - stopsDone} stops left on today’s seed`,
+      tab: 'start',
+      cta: 'Run Caper',
+    };
+  }
+
+  // Horizon 2: TONIGHT (15-45 min session goal)
+  const claimedRoad = h?.owned?.roadMilestonesClaimed instanceof Set ? h.owned.roadMilestonesClaimed : new Set<number>();
+  const nextRoad = ROAD_TO_30_MILESTONES.find((m) => !claimedRoad.has(Number(m.level)));
+  let tonightBar: HorizonBar;
+  if (!hustle.done && Number(hustle.step || 0) >= 1) {
+    const step = Math.min(3, Number(hustle.step || 0));
+    const pct = Math.round((step / 3) * 100);
+    tonightBar = {
+      id: 'horizon:tonight:hustle',
+      horizon: 'tonight',
+      eyebrow: 'TONIGHT · SESSION',
+      title: "Tonight's Hustle",
+      current: step,
+      target: 3,
+      pct,
+      nearMiss: pct >= 65,
+      detail: `Step ${step + 1}/3 — ${String(hustle.what || 'Finish the run')}`,
+      tab: 'streets',
+      cta: 'Continue Hustle',
+    };
+  } else if (nextRoad && lvlPct < 75 && lvl >= Number(nextRoad.level) - 3) {
+    const pct = Math.min(100, Math.round((lvl / Number(nextRoad.level)) * 100));
+    tonightBar = {
+      id: `horizon:tonight:road:${nextRoad.level}`,
+      horizon: 'tonight',
+      eyebrow: 'TONIGHT · ROAD TO 30',
+      title: `L${nextRoad.level} ${nextRoad.title}`,
+      current: lvl,
+      target: Number(nextRoad.level),
+      pct,
+      nearMiss: pct >= 75,
+      detail: lvl >= Number(nextRoad.level) ? 'Claim your Hot Loot drop!' : `${Number(nextRoad.level) - lvl} level(s) to ${nextRoad.rewardLabel}`,
+      tab: 'streets',
+      cta: lvl >= Number(nextRoad.level) ? 'Claim Drop' : 'Push Levels',
+    };
+  } else {
+    tonightBar = {
+      id: `horizon:tonight:level:${lvl + 1}`,
+      horizon: 'tonight',
+      eyebrow: 'TONIGHT · SESSION',
+      title: `Reach Level ${lvl + 1}`,
+      current: Math.max(0, curRep - floorRep),
+      target: lvlSpan,
+      pct: lvlPct,
+      nearMiss: lvlPct >= 70,
+      detail: `${Math.max(1, nextRep - curRep).toLocaleString()} respect to next level`,
+      tab: 'streets',
+      cta: 'Pull a Job',
+    };
+  }
+
+  // Horizon 3: THIS SEASON / LONG-TERM META
+  const nextEndgame = ENDGAME_MILESTONES.find((m) => lvl < m.level) || ENDGAME_MILESTONES[ENDGAME_MILESTONES.length - 1];
+  const curElo = Number(ch.duel_elo || DUELS.ELO_START);
+  const curDiv = duelDivisionOf(curElo);
+  const nextDiv = (DUELS.DIVISIONS as Array<{ name: string; min: number }>).find((d) => d.min > curElo) || null;
+  let seasonBar: HorizonBar;
+  if (nextDiv && curElo > DUELS.ELO_START) {
+    const span = Math.max(1, nextDiv.min - Number(curDiv.min || 0));
+    const pct = Math.max(0, Math.min(100, Math.round(((curElo - Number(curDiv.min || 0)) / span) * 100)));
+    seasonBar = {
+      id: `horizon:season:duel:${nextDiv.name}`,
+      horizon: 'season',
+      eyebrow: 'SEASON · META',
+      title: `Dueling Division · ${nextDiv.name}`,
+      current: curElo,
+      target: nextDiv.min,
+      pct,
+      nearMiss: pct >= 75,
+      detail: `${nextDiv.min - curElo} ELO to promote out of ${curDiv.name}`,
+      tab: 'pvp',
+      cta: 'Duel Ladder',
+    };
+  } else {
+    const targetLvl = Number(nextEndgame.level);
+    const pct = Math.min(100, Math.round((lvl / Math.max(1, targetLvl)) * 100));
+    seasonBar = {
+      id: `horizon:season:endgame:${targetLvl}`,
+      horizon: 'season',
+      eyebrow: 'SEASON · META',
+      title: `L${targetLvl} ${nextEndgame.prestigeTitle}`,
+      current: lvl,
+      target: targetLvl,
+      pct,
+      nearMiss: pct >= 75,
+      detail: `${Math.max(0, targetLvl - lvl)} levels to unlock ${nextEndgame.title}`,
+      tab: 'life',
+      cta: 'View Spine',
+    };
+  }
+
+  const cleanStreak = Number(h?.acct?.clean_streak || 0);
+  const cleanBest = Number(h?.acct?.clean_streak_best || 0);
+  return {
+    horizons: [nowBar, tonightBar, seasonBar],
+    cleanHands: {
+      streak: cleanStreak,
+      best: cleanBest,
+      rank: cleanHandsRankOf(cleanBest).title,
     },
   };
 }
@@ -1838,6 +2172,8 @@ export async function questWorkshopBoard(db: Queryable, accountId: DomainValue) 
     clues: WORKSHOP_CLUES,
     mine: mineRows.map((r: DomainValue) => ({
       id: r.id,
+      shareCode: r.share_code || null,
+      sharePath: r.share_code ? `/case/${r.share_code}` : null,
       title: r.title,
       status: r.status,
       templateId: r.template_id,
@@ -1848,6 +2184,8 @@ export async function questWorkshopBoard(db: Queryable, accountId: DomainValue) 
     })),
     published: pubRows.map((r: DomainValue) => ({
       id: r.id,
+      shareCode: r.share_code || null,
+      sharePath: r.share_code ? `/case/${r.share_code}` : null,
       title: r.title,
       authorCredit: r.author_name,
       isAuthor: r.author_account_id === accountId,
@@ -1927,14 +2265,116 @@ export async function getCommunityMystery(db: Queryable, accountId: DomainValue,
 export async function publishCommunityMystery(client: PoolClientLike, accountId: DomainValue, id: DomainValue) {
   const row = (await client.query('SELECT * FROM ux_community_mysteries WHERE id=$1 AND author_account_id=$2 FOR UPDATE', [safeStr(id), accountId])).rows[0];
   if (!row) throw new GameError('not_found', 'Mystery draft not found.');
-  if (row.status === 'published') return { ok: true, id: row.id, status: 'published' };
+  if (row.status === 'published') {
+    let existingCode = row.share_code ? String(row.share_code) : '';
+    if (!existingCode) {
+      existingCode = makeSixCharCode();
+      await client.query('UPDATE ux_community_mysteries SET share_code=$2 WHERE id=$1 AND share_code IS NULL', [row.id, existingCode]);
+    }
+    return { ok: true, id: row.id, status: 'published', shareCode: existingCode, sharePath: `/case/${existingCode}` };
+  }
   const clueIds = safeJson<string[]>(row.clue_ids_json, []);
   const matches = matchingSuspectsForClues(clueIds);
   if (matches.length !== 1 || matches[0].id !== row.culprit_id) {
     throw new GameError('ambiguous_mystery', 'Clues no longer uniquely identify the culprit.');
   }
-  await client.query(`UPDATE ux_community_mysteries SET status='published', published_at=now() WHERE id=$1`, [row.id]);
-  return { ok: true, id: row.id, status: 'published' };
+  let shareCode = '';
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const candidate = makeSixCharCode();
+    const taken = (await client.query('SELECT 1 FROM ux_community_mysteries WHERE share_code=$1', [candidate])).rows[0];
+    if (!taken) { shareCode = candidate; break; }
+  }
+  if (!shareCode) shareCode = makeSixCharCode();
+  await client.query(
+    `UPDATE ux_community_mysteries SET status='published', share_code=COALESCE(share_code, $2), published_at=now() WHERE id=$1`,
+    [row.id, shareCode],
+  );
+  return { ok: true, id: row.id, status: 'published', shareCode, sharePath: `/case/${shareCode}` };
+}
+
+export async function communityMysteryByCode(db: Queryable, rawCode: unknown) {
+  const shareCode = String(rawCode || '').trim().toUpperCase().replace(/^CASE-/, '').replace(/[^A-Z0-9]/g, '');
+  if (shareCode.length !== 6) {
+    return { found: false, shareCode: shareCode || '------' };
+  }
+  const row = (await db.query(
+    `SELECT m.*,
+            COALESCE(AVG(s.rating) FILTER (WHERE s.rating IS NOT NULL), 0) AS avg_rating,
+            COUNT(*) FILTER (WHERE s.solved) AS solve_count
+       FROM ux_community_mysteries m
+       LEFT JOIN ux_community_mystery_solves s ON s.mystery_id = m.id
+      WHERE m.share_code = $1 AND m.status = 'published'
+      GROUP BY m.id
+      LIMIT 1`,
+    [shareCode],
+  )).rows[0] as {
+    id: string;
+    share_code: string;
+    title: string;
+    author_name: string;
+    template_id: string;
+    scene_id: string;
+    clue_ids_json: string;
+    avg_rating: number | string;
+    solve_count: number | string;
+  } | undefined;
+  if (!row) return { found: false, shareCode };
+  const tpl = WORKSHOP_TEMPLATES.find((t) => t.id === row.template_id) || WORKSHOP_TEMPLATES[0];
+  const scene = WORKSHOP_SCENES.find((s) => s.id === row.scene_id) || WORKSHOP_SCENES[0];
+  const clueIds = safeJson<string[]>(row.clue_ids_json, []);
+  return {
+    found: true,
+    id: row.id,
+    shareCode: row.share_code,
+    sharePath: `/case/${row.share_code}`,
+    title: row.title,
+    authorName: row.author_name,
+    setup: tpl.setup,
+    question: tpl.question,
+    sceneId: scene.id,
+    sceneLabel: scene.label,
+    clues: clueIds.map((cid) => WORKSHOP_CLUES.find((c) => c.id === cid)).filter(Boolean),
+    suspects: WORKSHOP_SUSPECTS.map((s) => ({ id: s.id, label: s.label })),
+    avgRating: Math.round(Number(row.avg_rating || 0) * 10) / 10,
+    solveCount: Number(row.solve_count || 0),
+  };
+}
+
+export async function featuredCommunityCase(db: Queryable) {
+  const row = (await db.query(
+    `SELECT m.id, m.share_code, m.title, m.author_name, m.scene_id, m.template_id,
+            COALESCE(AVG(s.rating) FILTER (WHERE s.rating IS NOT NULL), 0) AS avg_rating,
+            COUNT(*) FILTER (WHERE s.solved) AS solve_count
+       FROM ux_community_mysteries m
+       LEFT JOIN ux_community_mystery_solves s ON s.mystery_id = m.id
+      WHERE m.status = 'published'
+      GROUP BY m.id
+      ORDER BY COALESCE(AVG(s.rating) FILTER (WHERE s.rating IS NOT NULL), 0) DESC,
+               COUNT(*) FILTER (WHERE s.solved) DESC,
+               m.published_at DESC
+      LIMIT 1`,
+  )).rows[0] as {
+    id: string;
+    share_code: string | null;
+    title: string;
+    author_name: string;
+    scene_id: string;
+    template_id: string;
+    avg_rating: number | string;
+    solve_count: number | string;
+  } | undefined;
+  if (!row) return null;
+  const scene = WORKSHOP_SCENES.find((s) => s.id === row.scene_id) || WORKSHOP_SCENES[0];
+  return {
+    id: row.id,
+    shareCode: row.share_code || null,
+    sharePath: row.share_code ? `/case/${row.share_code}` : null,
+    title: row.title,
+    authorName: row.author_name,
+    sceneLabel: scene.label,
+    avgRating: Math.round(Number(row.avg_rating || 0) * 10) / 10,
+    solveCount: Number(row.solve_count || 0),
+  };
 }
 
 export async function solveCommunityMystery(

@@ -7,7 +7,7 @@ const dayKey = (d: DomainValue) => new Date(d).toISOString().slice(0, 10);
 
 // ── the system catalog ───────────────────────────────────────────────────────────────────────────
 export const SYSTEMS: DomainValue = {
-  'streets / crime': ['crime_attempt', 'flashpoint_claim', 'hot_loot_drop', 'hot_loot_equip', 'hot_loot_activate', 'road_milestone_claim', 'codex_milestone_claim', 'hot_loot_gift', 'hot_loot_upgrade', 'hot_loot_list', 'hot_loot_buy', 'hot_loot_cancel'],
+  'streets / crime': ['crime_attempt', 'flashpoint_claim', 'hot_loot_drop', 'hot_loot_equip', 'hot_loot_activate', 'road_milestone_claim', 'codex_milestone_claim', 'hot_loot_gift', 'hot_loot_upgrade', 'hot_loot_list', 'hot_loot_buy', 'hot_loot_cancel', 'caper_start', 'caper_finish'],
   'the kitchen': ['deal', 'raid'],
   'wet work': ['kill', 'npchit', 'shank', 'respawn', 'safehouse', 'sleep_window', 'bodyguard_hire', 'bodyguard_absorb', 'vendetta_unmask'],
   'contracts': ['contract_post', 'contract_claim', 'family_contract'],
@@ -18,7 +18,7 @@ export const SYSTEMS: DomainValue = {
     'diplomacy_pact_propose', 'diplomacy_pact_accept', 'diplomacy_pact_break',
     'diplomacy_alliance_propose', 'diplomacy_alliance_accept', 'diplomacy_alliance_break',
     'diplomacy_coalition_form', 'diplomacy_coalition_join', 'diplomacy_coalition_leave'],
-  'the commission': ['commission_vote', 'commission_veto', 'commission_proposal', 'commission_override', 'ticker_vote', 'ordinance_vote'],
+  'the commission': ['commission_vote', 'commission_veto', 'commission_proposal', 'commission_override', 'ticker_vote', 'ordinance_vote', 'referendum_vote'],
   'territory': ['territory_raid', 'territory_op', 'territory_specialist', 'sov_income', 'sov_build', 'sov_upgrade', 'sov_siege', 'sov_fortify'],
   'the world': ['world_raid', 'world_raid_plan', 'world_raid_join', 'world_raid_hire'],
   'the blood war': ['family_raid', 'family_war_declare'],
@@ -31,7 +31,7 @@ export const SYSTEMS: DomainValue = {
   'the casino': ['casino', 'ring_sit', 'ring_deal', 'ring_act', 'ring_leave'],
   'the speakeasy': ['speakeasy_open', 'speakeasy_round', 'speakeasy_table', 'speakeasy_bottle',
     'speakeasy_upgrade', 'speakeasy_name', 'speakeasy_list', 'speakeasy_buyout', 'speakeasy_standover',
-    'speakeasy_raid'],
+    'speakeasy_raid', 'speakeasy_booth_toast'],
   'boxing': ['boxing_recruit', 'boxing_train', 'boxing_bout', 'boxing_exhibition', 'boxing_bet',
     'boxing_main_event', 'boxing_callout', 'boxing_callout_accept'],
   'street races': ['race'],
@@ -41,7 +41,7 @@ export const SYSTEMS: DomainValue = {
   'the wire': ['wiretap', 'wire_sub', 'wire_sweep', 'wire_trace', 'wire_dossier', 'wire_disinfo',
     'wire_informant', 'wire_watch', 'wire_watch_cancel', 'intel_peek'],
   'secrets': ['secret_exposed', 'hush_paid'],
-  'skills': ['skill_learned', 'skill_active', 'skill_respec', 'skill_respec_one', 'respec'],
+  'skills': ['skill_learned', 'skill_active', 'skill_respec', 'skill_respec_one', 'respec', 'build_code_share'],
   'the underworld': ['underworld_gift', 'underworld_penance', 'underworld_favor', 'underworld_errand',
     'underworld_discharge', 'underworld_gunsale'],
   'the estate': ['estate_tier', 'estate_feature', 'estate_gala', 'estate_gala_attend', 'estate_staff_hire',
@@ -57,7 +57,7 @@ export const SYSTEMS: DomainValue = {
   'vanity': ['vanity_name', 'vanity_gang_name'],
   'the store / pass': ['plex', 'plex_package', 'pass_claim'],
   'growth / social': ['social_task', 'social_post', 'social_boost', 'broadcast_share', 'first_week_step',
-    'referral_qualified', 'referral_spark', 'referral_same_ip_flag', 'referral_claim_late', 'book_chapter_claim'],
+    'referral_qualified', 'referral_spark', 'referral_same_ip_flag', 'referral_claim_late', 'book_chapter_claim', 'comeback_claim'],
 };
 
 export const SYSTEM_IDS: DomainValue = Object.freeze({

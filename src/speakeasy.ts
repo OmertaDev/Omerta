@@ -1,6 +1,9 @@
-import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE SPEAKEASY — the social hub (omerta-speakeasy-design.md). ONE club per district, opened by a made
-import { GameError, assertStreetActor, bus, skillMult, bumpMastery, effectiveStat, masteryFx } from './game.ts';
+import crypto from 'node:crypto';
+import { GameError, assertStreetActor, bus, cleanText, skillMult, bumpMastery, effectiveStat, masteryFx } from './game.ts';
+import { publicCaperSeedBoard } from './caper.ts';
+import { featuredCommunityCase } from './ux.ts';
 import { SPEAKEASY, DISTRICTS, speakeasyTierOf, speakeasyRoundOf, speakeasyBottleOf, levelOf, renownRankOf, decorStyleOf, styleUnlockOf, assessedValueOf, SKILLS, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, energyCapOf, assetEnergyCap, nerveCapOf, ladderFx } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { pactActive } from './diplomacy.ts';
@@ -679,6 +682,102 @@ export async function wipeSpeakeasyAtDeath(client: PoolClientLike, characterId: 
   await client.query('DELETE FROM speakeasy_patrons WHERE character_id=$1', [characterId]);
   await client.query("DELETE FROM speakeasy_patrons WHERE district_id IN (SELECT district_id FROM speakeasies WHERE owner_character=$1)", [characterId]);
   await client.query('DELETE FROM speakeasies WHERE owner_character=$1', [characterId]);
+}
+
+// ── FOREVER LOOPS: LEVEL-1 RAID-IMMUNE "BACK BOOTH" (Chill Tuesday-Night Third Place) ───────────
+const BOOTH_DRINKS: readonly { id: string; label: string }[] = Object.freeze([
+  { id: 'rye', label: 'House Rye (on the house)' },
+  { id: 'espresso', label: 'Midnight Espresso' },
+  { id: 'gin', label: 'Bathtub Gin Fizz' },
+  { id: 'seltzer', label: 'Cold Seltzer' },
+]);
+const BOOTH_TOAST_CD_MS = 10 * 60 * 1000;
+
+export async function speakeasyBackBooth(db: Queryable, districtId: string) {
+  const dist = DISTRICTS.find((d: DomainValue) => d.id === districtId) as { id: string; name: string } | undefined;
+  if (!dist) throw new GameError('bad_district', 'No such district.');
+  const club = (await db.query(
+    `SELECT s.name, s.tier, c.name AS owner_name, s.shut_until
+       FROM speakeasies s JOIN characters c ON c.id = s.owner_character
+      WHERE s.district_id=$1`,
+    [districtId],
+  )).rows[0] as { name?: string | null; tier?: number; owner_name?: string; shut_until?: string | Date | null } | undefined;
+
+  const toasts = (await db.query(
+    `SELECT id, character_name, drink, message, created_at
+       FROM speakeasy_booth_toasts
+      WHERE district_id=$1
+      ORDER BY created_at DESC
+      LIMIT 20`,
+    [districtId],
+  )).rows as Array<{ id: string; character_name: string; drink: string; message: string; created_at: string | Date }>;
+
+  const [caper, featuredCase] = await Promise.all([
+    publicCaperSeedBoard(db).catch(() => null),
+    featuredCommunityCase(db).catch(() => null),
+  ]);
+
+  return {
+    districtId: dist.id,
+    districtName: dist.name,
+    clubName: club?.name || `${dist.name} Back Booth`,
+    ownerName: club?.owner_name || null,
+    raidImmune: true,
+    pvpSafe: true,
+    minLevel: 1,
+    drinks: BOOTH_DRINKS,
+    toasts: toasts.map((t) => ({
+      id: t.id,
+      by: t.character_name,
+      drink: t.drink,
+      message: t.message,
+      at: new Date(t.created_at).toISOString(),
+    })),
+    dailyCaper: caper ? {
+      seedCode: caper.seedCode,
+      topHuman: caper.leaderboard.topHuman,
+      topAgent: caper.leaderboard.topAgent,
+      totalRunners: caper.leaderboard.totalRunners,
+    } : null,
+    featuredCase,
+  };
+}
+
+export async function toastBackBooth(
+  ch: CharacterRecord,
+  districtId: string,
+  body: Record<string, unknown>,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  const dist = DISTRICTS.find((d: DomainValue) => d.id === districtId) as { id: string; name: string } | undefined;
+  if (!dist) throw new GameError('bad_district', 'No such district.');
+  const drinkRaw = String(body.drink || 'rye').trim().toLowerCase();
+  const drink = BOOTH_DRINKS.find((d) => d.id === drinkRaw)?.id || 'rye';
+  const rawMsg = typeof body.message === 'string' ? cleanText(body.message).trim().slice(0, 120) : '';
+  const message = rawMsg || 'Raises a quiet glass to the room.';
+
+  const recent = (await client.query(
+    `SELECT created_at FROM speakeasy_booth_toasts
+      WHERE account_id=$1 ORDER BY created_at DESC LIMIT 1`,
+    [ch.account_id],
+  )).rows[0] as { created_at?: string | Date } | undefined;
+  if (recent?.created_at) {
+    const left = Math.ceil((new Date(recent.created_at).getTime() + BOOTH_TOAST_CD_MS - Date.now()) / 1000);
+    if (left > 0) {
+      throw new GameError('cooldown', `Slow down — pour another round in ${coolWait(left)}.`, { cooldownSeconds: left });
+    }
+  }
+
+  const id = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO speakeasy_booth_toasts (id, district_id, account_id, character_name, drink, message)
+     VALUES ($1,$2,$3,$4,$5,$6)`,
+    [id, dist.id, ch.account_id, ch.name, drink, message],
+  );
+  await h.track(client, ch.account_id, 'speakeasy_booth_toast', { district: dist.id, drink });
+  const booth = await speakeasyBackBooth(client, dist.id);
+  return { ok: true, id, booth };
 }
 
 export { playTable as houseTable };

@@ -1,6 +1,6 @@
 import type { DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE SEASON HAS AN ENDING — the arc over the 90-day (3-month) season.
-import { SEASON_LEN, SEASON_PHASES, seasonPhaseOf, seasonPhaseLeft, seasonDayOf, seasonDaysLeft,
+import { SEASON_LEN, SEASON_PHASES, OPENING_SPRINT_DAYS, seasonPhaseOf, seasonPhaseLeft, seasonDayOf, seasonDaysLeft,
          seasonIdxOf, seasonModOf, DISTRICTS, M3, LANDMARKS } from './rules.ts';
 import { seasonStanding, captureSeasonSnapshots } from './standing.ts';
 import { clearArenaCache, computeSeasonCupWinners, type SeasonCupWinner } from './arena.ts';
@@ -13,12 +13,55 @@ export async function seasonBoard(pool: DbPool, limit = 12) {
   const mod = seasonModOf();
   const past = (await pool.query(
     'SELECT * FROM season_records WHERE crowned ORDER BY season DESC LIMIT $1', [limit])).rows;
+  const curDay = seasonDayOf() + 1;
+  const sprintActive = curDay <= OPENING_SPRINT_DAYS;
+  const sprintDaysLeft = Math.max(0, OPENING_SPRINT_DAYS - curDay + 1);
+  let sprintLeaders: Array<{ name: string; isAgent: boolean; sprintScore: number; kills: number; bestCaper: number }> = [];
+  try {
+    const sRows = (await pool.query(
+      `SELECT c.name, COALESCE(ap.agent_flag, false) AS is_agent,
+              COALESCE(c.season_kills, 0) AS season_kills,
+              COALESCE(ap.caper_best_score, 0) AS caper_best_score,
+              COALESCE(ap.caper_streak, 0) AS caper_streak,
+              COALESCE(ap.clean_streak_best, 0) AS clean_streak_best
+         FROM characters c
+         JOIN account_persistent ap ON ap.account_id = c.account_id
+        WHERE c.alive AND NOT COALESCE(c.is_npc, false) AND NOT COALESCE(ap.npc_flag, false)
+        ORDER BY (COALESCE(ap.caper_best_score, 0) + COALESCE(c.season_kills, 0) * 180 + COALESCE(ap.clean_streak_best, 0) * 45 + COALESCE(ap.caper_streak, 0) * 60) DESC,
+                 c.name ASC
+        LIMIT 10`,
+    )).rows as Array<{
+      name: string;
+      is_agent: boolean;
+      season_kills: number;
+      caper_best_score: number;
+      caper_streak: number;
+      clean_streak_best: number;
+    }>;
+    sprintLeaders = sRows
+      .map((r) => {
+        const kills = Number(r.season_kills || 0);
+        const bestCaper = Number(r.caper_best_score || 0);
+        const sprintScore = bestCaper + kills * 180 + Number(r.clean_streak_best || 0) * 45 + Number(r.caper_streak || 0) * 60;
+        return { name: r.name, isAgent: Boolean(r.is_agent), sprintScore, kills, bestCaper };
+      })
+      .filter((r) => r.sprintScore > 0);
+  } catch {
+    sprintLeaders = [];
+  }
   return {
     season,
-    day: seasonDayOf() + 1, of: SEASON_LEN,
+    day: curDay, of: SEASON_LEN,
     daysLeft: seasonDaysLeft(),
     twist: { id: mod.id, name: mod.name, blurb: mod.blurb },
     phase: { id: phase.id, name: phase.name, blurb: phase.blurb, daysLeft: seasonPhaseLeft() },
+    openingSprint: {
+      active: sprintActive,
+      sprintDays: OPENING_SPRINT_DAYS,
+      daysLeft: sprintDaysLeft,
+      blurb: 'Fair Day-1 seasonal sprint scored on Daily Caper bests, Clean-Hands streaks, and seasonal kills — zero legacy treasury advantage.',
+      leaders: sprintLeaders,
+    },
     reckoning: phase.id === 'reckoning' ? {
       contestMsMult: phase.contestMsMult, floorMult: phase.floorMult, watchWindowMult: phase.watchWindowMult,
     } : null,

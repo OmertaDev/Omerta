@@ -7055,6 +7055,7 @@ const ACTFNS = new Map();   // route path → the handler names its registration
     ['collectCorner', 'the corner take renders through the collect family — driven live'],
     ['settlePassStipend', 'an internal settle called from the pass claim, whose own reply carries the line'],
     ['verifyCrimeMinigame', 'an internal grade nested under minigame; the enclosing doCrime outcome supplies the success or bust receipt'],
+    ['verifyCrimeSpark', 'an internal timing grade nested under cleanHands; the enclosing doCrime outcome supplies the success or bust receipt'],
   ]);
   const muteUsed = new Set();
   const silenceViolations = (entries, used = null) => {
