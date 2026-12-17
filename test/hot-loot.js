@@ -4,6 +4,7 @@ import { adultAuthFixture } from './auth-fixture.js';
 
 process.env.NODE_ENV = 'test';
 process.env.RATE_LIMIT = 'off';
+process.env.PRIME_TIME_LIVE = 'off';
 process.env.CLUE_DROP_P = '0';
 process.env.FAT_ENVELOPE_P = '0';
 process.env.JWT_SECRET = crypto.randomBytes(32).toString('hex');

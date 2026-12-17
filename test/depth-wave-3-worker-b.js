@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 
 process.env.NODE_ENV = 'test';
 process.env.RATE_LIMIT = 'off';
+process.env.PRIME_TIME_LIVE = 'off';
 process.env.CLUE_DROP_P = '0';
 process.env.FAT_ENVELOPE_P = '0';
 process.env.MOD_KEY = 'wave3-worker-b-mod-key';
