@@ -206,6 +206,12 @@ export function resolveSwapConfig(deps: Pick<SwapDeps, 'env' | 'readFile'> = {})
   const manifests = [core, eth].filter((m): m is RawManifest => m !== null);
   if (!manifests.length) return null;
 
+  const SWAP_SINGLETON_ARTIFACTS = new Set([
+    'OmertaRestrictedOMRV2',
+    'OmertaPoolManagerV2',
+    'OmertaHookV2',
+    'OmertaSwapRouterV2',
+  ]);
   const merged: SwapContractEntry[] = [];
   let chainId: number | null = null;
   let maxSnapshotAgeSeconds = 120;
@@ -219,6 +225,7 @@ export function resolveSwapConfig(deps: Pick<SwapDeps, 'env' | 'readFile'> = {})
     }
     for (const entry of Object.values(m.contracts || {})) {
       if (!entry?.address || !entry?.artifact || !entry?.runtimeHash) continue;
+      if (!SWAP_SINGLETON_ARTIFACTS.has(entry.artifact)) continue;
       if (!isAddress(entry.address) || !HASH_RE.test(entry.runtimeHash) || lower(entry.runtimeHash) === ZERO_HASH) continue;
       const addr = getAddress(entry.address);
       const existing = merged.find((x) => x.artifact === entry.artifact);

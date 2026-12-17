@@ -173,6 +173,7 @@ const GOVERNANCE_PROBE_ABI = parseAbi([
   'function governanceSafe() view returns (address)',
   'function paused() view returns (bool)',
   'function poolManager() view returns (address)',
+  'function manager() view returns (address)',
   'function source() view returns (address)',
 ]);
 
@@ -182,9 +183,7 @@ const OWNER_ARTIFACTS = new Set([
   'OmertaEthStakingV2',
   'OmertaCommitmentVaultV2',
   'OmertaGameCustodyV2',
-  'OmertaGameSettlementV2',
-  'OmertaFamilyDistributorV2',
-  'OmertaAuctionCoordinatorV2',
+  'OmertaTurfV2',
 ]);
 
 const SAFE_ARTIFACTS = new Set([
@@ -194,6 +193,9 @@ const SAFE_ARTIFACTS = new Set([
   'OmertaStabilityControllerV2',
   'OmertaTurfLiquidityControllerV2',
   'OmertaTurfFeeBridgeV2',
+  'OmertaGameSettlementV2',
+  'OmertaFamilyDistributorV2',
+  'OmertaAuctionCoordinatorV2',
 ]);
 
 const IMMUTABLE_ARTIFACTS = new Set([
@@ -471,12 +473,40 @@ async function verifyOwnerAtBlock(
   }
   if (IMMUTABLE_ARTIFACTS.has(entry.artifact)) {
     // Ownerless immutable contracts: verify immutable wiring against manifest where applicable.
-    if (entry.artifact === 'OmertaHookV2' || entry.artifact === 'OmertaSwapRouterV2' || entry.artifact === 'OmertaPositionManagerV2') {
+    if (entry.artifact === 'OmertaHookV2' || entry.artifact === 'OmertaPositionManagerV2') {
       const expectedMgr = manifestMap.get('OmertaPoolManagerV2');
       if (!expectedMgr) return true;
       try {
         const actual = String(await client.readContract({
           address: entry.address, abi: GOVERNANCE_PROBE_ABI, functionName: 'poolManager', blockNumber,
+        }));
+        return isAddress(actual) && lower(actual) === lower(expectedMgr);
+      } catch {
+        return false;
+      }
+    }
+    if (entry.artifact === 'OmertaSwapRouterV2') {
+      try {
+        const actualSafe = String(await client.readContract({
+          address: entry.address, abi: GOVERNANCE_PROBE_ABI, functionName: 'governanceSafe', blockNumber,
+        }));
+        if (!isAddress(actualSafe) || lower(actualSafe) !== lower(governanceSafe)) return false;
+        const expectedMgr = manifestMap.get('OmertaPoolManagerV2');
+        if (!expectedMgr) return true;
+        const actualMgr = String(await client.readContract({
+          address: entry.address, abi: GOVERNANCE_PROBE_ABI, functionName: 'manager', blockNumber,
+        }));
+        return isAddress(actualMgr) && lower(actualMgr) === lower(expectedMgr);
+      } catch {
+        return false;
+      }
+    }
+    if (entry.artifact === 'OmertaArbitrageV2') {
+      const expectedMgr = manifestMap.get('OmertaPoolManagerV2');
+      if (!expectedMgr) return true;
+      try {
+        const actual = String(await client.readContract({
+          address: entry.address, abi: GOVERNANCE_PROBE_ABI, functionName: 'manager', blockNumber,
         }));
         return isAddress(actual) && lower(actual) === lower(expectedMgr);
       } catch {

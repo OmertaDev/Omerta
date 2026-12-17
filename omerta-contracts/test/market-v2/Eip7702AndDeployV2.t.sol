@@ -271,6 +271,7 @@ contract Eip7702AndDeployV2Test is Test, DeployPermit2 {
     function testDeployMarketV2FullCanonicalStackAndSafeBatchExecution() public {
         DeployMarketV2 script = new DeployMarketV2();
         GenesisLaunchTreasuryFixture safe = new GenesisLaunchTreasuryFixture();
+        GenesisLaunchTreasuryFixture poolInit = new GenesisLaunchTreasuryFixture();
         address permit2 = deployPermit2();
         // Deploy canonical salt-prefix CREATE2 factory bytecode (same as 0x4e59b448... on mainnet).
         address create2Factory = address(0x4e59b44847b379578588920cA78FbF26c0B4956C);
@@ -290,7 +291,7 @@ contract Eip7702AndDeployV2Test is Test, DeployPermit2 {
             communityRecipient: COMM,
             permit2: permit2,
             create2Factory: create2Factory,
-            poolInitializer: address(safe),
+            poolInitializer: address(poolInit),
             weth9: address(0),
             positionDescriptor: address(0),
             poolFee: 3000,
@@ -313,6 +314,11 @@ contract Eip7702AndDeployV2Test is Test, DeployPermit2 {
                 recoveryGrace: 10 minutes
             })
         });
+
+        cfg.poolInitializer = address(safe);
+        vm.expectRevert(DeployMarketV2.RoleSeparationViolation.selector);
+        script.validateFullConfig(cfg);
+        cfg.poolInitializer = address(poolInit);
 
         DeployMarketV2.FullDeployment memory full = script.deployFull(cfg, address(script));
         assertTrue(full.omr != address(0) && full.poolManager != address(0) && full.positionManager != address(0));

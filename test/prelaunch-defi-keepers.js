@@ -46,6 +46,9 @@ const STAKING = A(0x2005);
 const REWARDS = A(0x2006);
 const MARKET_STATE = A(0x2007);
 const CUSTODY = A(0x2008);
+const POL_FUNDING = A(0x2009);
+const RESERVE_FUNDING = A(0x200a);
+const GAME_SETTLEMENT = A(0x200b);
 const USER = A(0x3001);
 const USER_7702 = A(0x3002);
 const EIP7702_CODE = `0xef0100${'ab'.repeat(20)}`;
@@ -59,6 +62,9 @@ const CODES = {
   [REWARDS]: '0x60066006',
   [MARKET_STATE]: '0x60076007',
   [CUSTODY]: '0x60086008',
+  [POL_FUNDING]: '0x60096009',
+  [RESERVE_FUNDING]: '0x600a600a',
+  [GAME_SETTLEMENT]: '0x600b600b',
 };
 
 const MANIFEST = {
@@ -74,6 +80,9 @@ const MANIFEST = {
     ethRewards: { address: REWARDS, artifact: 'OmertaEthRewardsV2', runtimeHash: keccak256(CODES[REWARDS]) },
     marketState: { address: MARKET_STATE, artifact: 'OmertaMarketStateV2', runtimeHash: keccak256(CODES[MARKET_STATE]) },
     custody: { address: CUSTODY, artifact: 'OmertaGameCustodyV2', runtimeHash: keccak256(CODES[CUSTODY]) },
+    polFunding: { address: POL_FUNDING, artifact: 'OmertaReserveFundingV2', runtimeHash: keccak256(CODES[POL_FUNDING]) },
+    reserveFunding: { address: RESERVE_FUNDING, artifact: 'OmertaReserveFundingV2', runtimeHash: keccak256(CODES[RESERVE_FUNDING]) },
+    gameSettlement: { address: GAME_SETTLEMENT, artifact: 'OmertaGameSettlementV2', runtimeHash: keccak256(CODES[GAME_SETTLEMENT]) },
   },
 };
 const MANIFEST_BYTES = Buffer.from(JSON.stringify(MANIFEST));
@@ -123,10 +132,15 @@ function makeMockClient(overrides = {}) {
     getBalance: async ({ address }) => state.ethBalance[getAddress(address)] ?? 0n,
     readContract: async ({ address, functionName, args = [] }) => {
       const addr = getAddress(address);
+      // Enforce real ABI getter surfaces (OmertaSwapRouterV2 has manager()+governanceSafe(), NOT poolManager(); OmertaGameSettlementV2 has safe(), NOT owner())
+      if (addr === ROUTER && functionName === 'poolManager') throw new Error('OmertaSwapRouterV2 has no poolManager()');
+      if (addr === GAME_SETTLEMENT && functionName === 'owner') throw new Error('OmertaGameSettlementV2 has no owner()');
+      if (addr === ROUTER && functionName === 'manager') return POOL_MGR;
       if (functionName === 'owner') return SAFE;
       if (functionName === 'safe') return SAFE;
       if (functionName === 'governanceSafe') return SAFE;
       if (functionName === 'poolManager') return POOL_MGR;
+      if (functionName === 'manager') return POOL_MGR;
       if (functionName === 'source') return HOOK;
       if (addr === OMR) {
         if (functionName === 'policySealed') return true;

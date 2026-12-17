@@ -166,6 +166,7 @@ contract DeployMarketV2 is Script {
         ) revert InvalidAddress();
         if (
             cfg.guardian == cfg.keeper || cfg.guardian == cfg.governanceSafe || cfg.keeper == cfg.governanceSafe
+                || cfg.poolInitializer == cfg.governanceSafe
         ) revert RoleSeparationViolation();
         if (cfg.requireSafeContract && cfg.governanceSafe.code.length == 0) revert InvalidSafeContract();
         if (cfg.permit2.code.length == 0 || cfg.create2Factory.code.length == 0) revert InvalidAddress();
@@ -447,7 +448,7 @@ contract DeployMarketV2 is Script {
             communityRecipient: vm.envAddress("MARKET_V2_COMMUNITY_RECIPIENT"),
             permit2: vm.envAddress("MARKET_V2_PERMIT2"),
             create2Factory: vm.envOr("MARKET_V2_CREATE2_FACTORY", CANONICAL_CREATE2_FACTORY),
-            poolInitializer: vm.envOr("MARKET_V2_POOL_INITIALIZER", safe),
+            poolInitializer: vm.envAddress("MARKET_V2_POOL_INITIALIZER"),
             weth9: vm.envOr("MARKET_V2_WETH9", address(0)),
             positionDescriptor: vm.envOr("MARKET_V2_POSITION_DESCRIPTOR", address(0)),
             poolFee: 3000,
