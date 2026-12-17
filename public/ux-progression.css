@@ -1,4 +1,6 @@
 .ux-progression { margin-top: 14px; color: var(--fg, #eee2cb); font-size: 13px; }
+.ux-progression[data-ux-primary="true"]:first-child { margin-top: 0; }
+.ux-progression[data-ux-primary="true"] { margin-bottom: 12px; }
 .ux-progression h3, .ux-progression h4, .ux-progression p { margin: 0; }
 .ux-progress-hub { border-top: 1px solid var(--line, #473722); padding-top: 18px; }
 .ux-progress-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }

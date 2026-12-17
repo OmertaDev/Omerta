@@ -1903,6 +1903,7 @@
           <button class="act hidden" id="btn-alerts" aria-label="Enable notifications" title="Get an alert while you are away"><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg> Notifications</button>
           <button class="act" id="btn-sfx" aria-label="Toggle sound effects" title="Toggle sound effects"></button>
           <button class="act help" id="btn-help" type="button" aria-label="Open help and glossary">Help &amp; glossary</button>
+          <button class="act" id="btn-feedback" type="button" aria-label="Report a rough spot or send feedback">Report friction / feedback</button>
           <a href="/arena" target="_blank" class="act" title="Live public agent and syndicate arena">Agent Arena ↗</a>
           <button class="act" id="btn-menu-consigliere" type="button" title="Review and approve Consigliere proposals">Consigliere proposals</button>
           <a href="/privacy" class="act">Privacy</a><a href="/terms" class="act">Terms</a><a href="/resources" class="act">Resources</a>
@@ -2289,8 +2290,9 @@
   // has its own switch. The palette is the noir room: felt-damped clicks, a register's coin chime,
   // a rising minor sting for the big moments, a cell door for lockup.
   const SFX = (() => {
-    let ctx = null, master = null;
+    let ctx = null, master = null, comp = null, noiseBuf = null;
     const lastPlayed = new Map();
+    const bedNodes = new WeakMap();
     const enabled = () => {
       try {
         const v = localStorage.getItem('omerta_sfx');
@@ -2302,39 +2304,53 @@
         if (!ctx) {
           const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return false;
           ctx = new AC();
-          const comp = ctx.createDynamicsCompressor();
+          comp = ctx.createDynamicsCompressor();
           master = ctx.createGain(); master.gain.value = 0.28 * feedbackPreferences().volume / 100;
           master.connect(comp); comp.connect(ctx.destination);
+          noiseBuf = null;
         }
         if (ctx.state === 'suspended') ctx.resume();
         return ctx.state !== 'closed';
       } catch { return false; }
     };
-    // one voice: a tone with optional pitch glide + exponential decay through an optional lowpass
-    const tone = (t0, { f, f2, dur = 0.15, type = 'sine', g = 0.5, lp = 0 }) => {
+    const getNoiseBuffer = () => {
+      if (noiseBuf && noiseBuf.sampleRate === ctx.sampleRate) return noiseBuf;
+      const len = Math.max(1, Math.floor(ctx.sampleRate * 1.0));
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      noiseBuf = buf;
+      return noiseBuf;
+    };
+    // one voice: a tone with optional pitch glide + smooth attack/decay through an optional lowpass
+    const tone = (t0, { f, f2, dur = 0.15, type = 'sine', g = 0.5, lp = 0, attack = 0.008 }) => {
       const o = ctx.createOscillator(), env = ctx.createGain();
       o.type = type; o.frequency.setValueAtTime(f, t0);
       if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+      const atk = Math.min(attack, Math.max(0.003, dur * 0.25));
       env.gain.setValueAtTime(0.0001, t0);
-      env.gain.exponentialRampToValueAtTime(g, t0 + 0.008);
+      env.gain.linearRampToValueAtTime(Math.max(0.0002, g), t0 + atk);
       env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
       let head = o;
       if (lp) { const fl = ctx.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = lp; o.connect(fl); head = fl; }
       head.connect(env); env.connect(master);
       o.start(t0); o.stop(t0 + dur + 0.02);
     };
+    // Pooled white-noise buffer reused across clicks/hits — zero per-click AudioBuffer allocation.
     const noise = (t0, { dur = 0.06, g = 0.3, hp = 1200, lp = 0 }) => {
-      const n = Math.max(1, Math.floor(ctx.sampleRate * dur));
-      const buf = ctx.createBuffer(1, n, ctx.sampleRate);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+      const buf = getNoiseBuffer();
       const src = ctx.createBufferSource(); src.buffer = buf;
-      const env = ctx.createGain(); env.gain.value = g;
+      const env = ctx.createGain();
+      const atk = Math.min(0.004, dur * 0.25);
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(Math.max(0.0002, g), t0 + atk);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
       let head = src;
       const f1 = ctx.createBiquadFilter(); f1.type = 'highpass'; f1.frequency.value = hp; head.connect(f1); head = f1;
       if (lp) { const f2c = ctx.createBiquadFilter(); f2c.type = 'lowpass'; f2c.frequency.value = lp; head.connect(f2c); head = f2c; }
       head.connect(env); env.connect(master);
-      src.start(t0);
+      const maxOffset = Math.max(0, buf.duration - dur - 0.05);
+      src.start(t0, maxOffset > 0 ? Math.random() * maxOffset : 0, dur + 0.02);
     };
     const SOUNDS = {
       click:   (t) => { noise(t, { dur: 0.018, g: 0.10, hp: 2500 }); tone(t, { f: 1600, dur: 0.03, g: 0.05 }); },
@@ -2352,6 +2368,12 @@
         notes.forEach((f, idx) => tone(t + idx * 0.085, { f, dur: 0.22, g: 0.14, type: wave }));
       },
     };
+    const RETRO_SOUNDS = {
+      pad:   (t, s) => tone(t, { f: 520, f2: 240, dur: 0.036, type: 'square', g: 0.14 * s, lp: 2400, attack: 0.004 }),
+      chime: (t, s) => { tone(t, { f: 660, dur: 0.055, type: 'triangle', g: 0.13 * s, attack: 0.004 }); tone(t + 0.045, { f: 990, dur: 0.095, type: 'triangle', g: 0.12 * s, attack: 0.004 }); },
+      buzz:  (t, s) => tone(t, { f: 165, f2: 148, dur: 0.085, type: 'sawtooth', g: 0.11 * s, lp: 900, attack: 0.005 }),
+      click: (t, s) => tone(t, { f: 1350, f2: 580, dur: 0.026, type: 'triangle', g: 0.10 * s, attack: 0.003 }),
+    };
     const BUZZ = { ok: [12], cash: [12, 40, 12], jail: [70, 50, 70], ring: [30, 80, 30] };
     const recentlyPlayed = (name, ms = 60) => (Date.now() - (lastPlayed.get(name) || 0)) < ms;
     const play = (name, detail) => {
@@ -2362,13 +2384,54 @@
       try { if (!REDUCED && feedbackPreferences().haptics && BUZZ[name] && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate?.(BUZZ[name]); } catch { /* not supported */ }
       try { if (!ensure()) return; master.gain.value = 0.28 * feedbackPreferences().volume / 100; SOUNDS[name](ctx.currentTime, detail); } catch { /* silence, never an error */ }
     };
+    const playRetro = (sound = 'click', volScale = 1) => {
+      if (!enabled()) return false;
+      const key = Object.hasOwn(RETRO_SOUNDS, sound) ? String(sound) : 'click';
+      if (recentlyPlayed(`retro:${key}`, 45)) return true;
+      const scale = Math.max(0, Math.min(1, Number(volScale)));
+      if (scale <= 0) return true;
+      lastPlayed.set(`retro:${key}`, Date.now());
+      try {
+        if (!ensure()) return false;
+        master.gain.value = 0.28 * feedbackPreferences().volume / 100;
+        RETRO_SOUNDS[key](ctx.currentTime, scale);
+        return true;
+      } catch { return false; }
+    };
+    // WebAudio GainNode bridge for ambient beds on platforms (notably iOS Safari) where
+    // HTMLMediaElement.volume is read-only (1.0). Routes into the shared compressor bus.
+    const attachBed = (audioEl) => {
+      try {
+        if (!ensure() || typeof ctx.createMediaElementSource !== 'function') return null;
+        if (bedNodes.has(audioEl)) return bedNodes.get(audioEl);
+        const src = ctx.createMediaElementSource(audioEl);
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0, ctx.currentTime);
+        src.connect(gain);
+        gain.connect(comp);
+        const handle = {
+          ramp(target, ms) {
+            const now = ctx.currentTime;
+            gain.gain.cancelScheduledValues(now);
+            gain.gain.setValueAtTime(gain.gain.value, now);
+            gain.gain.linearRampToValueAtTime(Math.max(0, Math.min(1, target)), now + Math.max(0.02, ms / 1000));
+          },
+          disconnect() {
+            try { src.disconnect(); gain.disconnect(); } catch {}
+            bedNodes.delete(audioEl);
+          },
+        };
+        bedNodes.set(audioEl, handle);
+        return handle;
+      } catch { return null; }
+    };
     const toggle = () => {
       const next = !enabled();
       try { localStorage.setItem('omerta_sfx', next ? 'on' : 'off'); } catch { /* optional */ }
       try { document.dispatchEvent(new CustomEvent('omerta:audio', { detail: { enabled: next } })); } catch { /* optional */ }
       return next;
     };
-    const api = { play, enabled, toggle, recentlyPlayed };
+    const api = { play, playRetro, enabled, toggle, recentlyPlayed, attachBed };
     window.OmertaAudio = api;
     return api;
   })();
@@ -2381,13 +2444,21 @@
     const GROUP_BED = { streets: 'bed-streets', earners: 'bed-streets', city: 'bed-streets', start: 'bed-streets',
       vice: 'bed-den', blood: 'bed-law', family: 'bed-family', legit: 'bed-legit' };
     let cur = null, curKey = null, wantKey = null, gestured = false, customBed = null;
-    const bedFades = new Map(), bedKills = new Map(), retiringBeds = new Set(), live = new Set();
+    const bedFades = new Map(), bedKills = new Map(), bedGains = new WeakMap(), retiringBeds = new Set(), live = new Set();
     const VOL = 0.11;
     const isOk = () => SFX.enabled() && feedbackPreferences().ambience && !navigator.connection?.saveData && !document.hidden && gestured;
+    const clearFade = (a) => {
+      const id = bedFades.get(a);
+      if (id == null) return;
+      clearInterval(id);
+      if (typeof clearTimeout === 'function') clearTimeout(id);
+      bedFades.delete(a);
+    };
     const halt = (a) => {
       if (!a) return;
-      clearInterval(bedFades.get(a)); bedFades.delete(a);
+      clearFade(a);
       if (typeof clearTimeout === 'function' && bedKills.has(a)) { clearTimeout(bedKills.get(a)); bedKills.delete(a); }
+      try { bedGains.get(a)?.disconnect(); bedGains.delete(a); } catch {}
       try { a.pause(); a.volume = 0; } catch {}
       try { a.src = ''; } catch {}
       retiringBeds.delete(a); live.delete(a);
@@ -2400,13 +2471,25 @@
       for (const a of targets) halt(a);
     };
     const fadeTo = (a, target, ms, done) => {
-      clearInterval(bedFades.get(a)); bedFades.delete(a);
-      if (Math.abs(target - a.volume) < 0.001) { a.volume = target; done?.(); return; }
-      const step = (target - a.volume) / Math.max(1, ms / 60);
+      clearFade(a);
+      const clamped = Math.max(0, Math.min(1, target));
+      const gainBridge = bedGains.get(a);
+      if (gainBridge) {
+        gainBridge.ramp(clamped, ms);
+        if (done) {
+          const timer = setTimeout(() => { bedFades.delete(a); done(); }, Math.max(20, ms));
+          bedFades.set(a, timer);
+        }
+        return;
+      }
+      const startVol = Number.isFinite(a.volume) ? a.volume : 0;
+      if (Math.abs(clamped - startVol) < 0.001) { try { a.volume = clamped; } catch {} done?.(); return; }
+      const t0 = Date.now(), dur = Math.max(60, ms);
       const timer = setInterval(() => {
-        try { a.volume = Math.max(0, Math.min(1, a.volume + step)); } catch {}
-        if ((step > 0 && a.volume >= target) || (step < 0 && a.volume <= target)) {
-          clearInterval(timer); bedFades.delete(a); a.volume = target; done?.();
+        const p = Math.min(1, (Date.now() - t0) / dur);
+        try { a.volume = Math.max(0, Math.min(1, startVol + (clamped - startVol) * p)); } catch {}
+        if (p >= 1) {
+          clearInterval(timer); bedFades.delete(a); try { a.volume = clamped; } catch {} done?.();
         }
       }, 60); bedFades.set(a, timer);
     };
@@ -2423,6 +2506,11 @@
     const start = (key) => {
       const a = new Audio(`/art/hype/${key}.m4a`);
       a.loop = true; a.preload = 'auto'; a.volume = 0;
+      // On iOS Safari HTMLMediaElement.volume is read-only (stays 1.0); bridge via WebAudio GainNode.
+      if (a.volume > 0.05) {
+        const bridge = SFX.attachBed?.(a);
+        if (bridge) bedGains.set(a, bridge);
+      }
       live.add(a); cur = a; curKey = key;
       const p = a.play?.();
       p?.then?.(() => { if (cur === a && isOk()) fadeTo(a, VOL * (customBed?.volume ?? 100) / 100, 500); else if (cur !== a || !isOk()) halt(a); })
@@ -5575,7 +5663,7 @@
   //
   // Queueing here instead costs nothing (the total wait is identical) and holds no connections.
   // KEYLESS calls stay parallel — /v1/rules, /v1/city, /v1/online take no lock and needn't wait.
-  let _authQueue = Promise.resolve(), uxReadSequence = 0;
+  let _authQueue = Promise.resolve(), uxReadSequence = 0, lastApiError = '';
   async function api(method, path, body, options = {}) {
     if (method !== 'GET') options = { ...options, idempotencyKey: options.idempotencyKey || uuid() };
     const authToken = token;
@@ -5587,7 +5675,7 @@
       const result = await apiNow(method, path, body, { ...options, authToken });
       return valid() ? result : neutral;
     };
-    if (method !== 'GET' && !['/v1/screens', '/v1/commands/observations', '/v1/ux/workspace'].includes(path)
+    if (method !== 'GET' && !['/v1/screens', '/v1/commands/observations', '/v1/ux/workspace', '/v1/feedback'].includes(path)
       && !path.startsWith('/v1/auth/') && !path.startsWith('/v1/access/')) {
       projections.invalidate('player'); projections.invalidate('world');
     }
@@ -5620,6 +5708,9 @@
       catch { readStatus = response.status >= 400 ? response.status : 502; return { code: readStatus, body: { error: 'response_unreadable' } }; }
       if (!current()) { readStatus = 499; return { ignored: true, code: 499, body: { error: 'session_changed' } }; }
       if (method === 'GET' && response.status < 400) uxCall('observe', path, parsed);
+      if (response.status >= 400 && parsed?.error && path !== '/v1/feedback') {
+        lastApiError = `${response.status} ${String(parsed.error).slice(0, 40)} @ ${String(path).split('?')[0].slice(0, 60)}`;
+      }
       // Background reads never replace the action's Last Word response.
       return { code: response.status, body: parsed, replayed: response.headers.get('x-idempotent-replay') === 'true' || parsed?.replayed === true };
     } finally {
@@ -7578,6 +7669,75 @@
   };
   // the glossary (the ? up top) + the first-session welcome (shown once per browser)
   $('#btn-help').onclick = () => $('#glossary').classList.remove('hidden');
+  function openFeedbackDialog() {
+    closeGameMenu();
+    const skin = document.documentElement.dataset.omertaSkin === 'retro'
+      ? `retro:${document.documentElement.dataset.retroTheme || 'xbox'}`
+      : 'classic';
+    const viewport = `${window.innerWidth}x${window.innerHeight}`;
+    const screen = currentTab || 'unknown';
+    const errSnap = lastApiError || '';
+    const { bg, close } = dialog(
+      `<h2>REPORT FRICTION OR FEEDBACK</h2>
+       <p class="dim" style="margin:6px 0 10px">Tell us what felt confusing, cramped, slow, or broken. Real player notes drive our weekly polish waves.</p>
+       <form id="fb-form" style="display:grid;gap:10px">
+         <label style="display:grid;gap:4px;font-size:12px;color:var(--dim)">Category
+           <select id="fb-cat" style="font-size:16px;min-height:40px">
+             <option value="friction">Confusing / rough UX</option>
+             <option value="bug">Bug / broken screen</option>
+             <option value="audio_visual">Audio / layout / phone sizing</option>
+             <option value="balance">Pacing / balance</option>
+             <option value="idea">Idea / suggestion</option>
+           </select>
+         </label>
+         <label style="display:grid;gap:4px;font-size:12px;color:var(--dim)">What happened?
+           <textarea id="fb-msg" rows="4" minlength="5" maxlength="1000" required placeholder="Example: On phone width, the button on Streets was hard to tap..." style="font-size:16px;padding:8px;width:100%;resize:vertical"></textarea>
+         </label>
+         <p class="d" style="margin:0;font-size:11.5px;color:var(--dim)">Attached context: screen <b>${esc(screen)}</b> · skin <b>${esc(skin)}</b> · ${esc(viewport)}${errSnap ? ` · last error: ${esc(errSnap)}` : ''}</p>
+         <div id="fb-err" role="alert" aria-live="assertive" style="color:var(--bad);font-size:12px;min-height:16px"></div>
+         <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+           <button type="button" class="act" data-fb-cancel>Cancel</button>
+           <button type="submit" class="act prime" id="fb-send">Send note</button>
+         </div>
+       </form>`,
+      { wide: true },
+    );
+    bg.querySelector('[data-fb-cancel]').onclick = close;
+    const form = bg.querySelector('#fb-form');
+    const errEl = bg.querySelector('#fb-err');
+    const sendBtn = bg.querySelector('#fb-send');
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      errEl.textContent = '';
+      const message = String(bg.querySelector('#fb-msg').value || '').trim();
+      if (message.length < 5) { errEl.textContent = 'Write at least 5 characters so we know what happened.'; return; }
+      sendBtn.disabled = true;
+      sendBtn.setAttribute('aria-busy', 'true');
+      try {
+        const r = await api('POST', '/v1/feedback', {
+          category: bg.querySelector('#fb-cat').value,
+          message,
+          screen,
+          skin,
+          viewport,
+          lastError: errSnap || undefined,
+        });
+        if (r.code >= 400) {
+          errEl.textContent = r.body?.message || describe(r.body, r.code);
+          return;
+        }
+        close();
+        sfx('ok');
+        toast('Note logged — thanks for helping tighten the city.');
+      } finally {
+        if (sendBtn.isConnected) {
+          sendBtn.disabled = false;
+          sendBtn.removeAttribute('aria-busy');
+        }
+      }
+    };
+  }
+  { const fb = $('#btn-feedback'); if (fb) fb.onclick = openFeedbackDialog; }
   // THE SOUNDTRACK toggle — the label IS the state; muting persists across sessions
   { const sb = $('#btn-sfx');
     const paint = () => { sb.innerHTML = SFX.enabled() ? ic('sndon') : ic('sndoff'); sb.setAttribute('aria-pressed', String(SFX.enabled())); };
@@ -14585,13 +14745,19 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.querySelectorAll('[data-familyraid]').forEach((b) => b.onclick = () => act('POST', `/v1/npcfamily/${b.dataset.familyraid}/raid`, {}).then(() => renderCity()));
     const fwlb = $('#fw-lb'); if (fwlb) fwlb.onclick = async (e) => { e.preventDefault();
       const d = (await api('GET', '/v1/leaderboard/family-wars')).body?.chiefs || [];
-      alert('THE WAR CHIEFS\n\n' + (d.map((k, i) => `${i + 1}. ${k.name} — ${k.rank} (${k.wins} won)`).join('\n') || 'no campaigns won yet')); };
+      sheetModal('THE WAR CHIEFS',
+        rankRows(d.map((k) => ({ name: k.name, note: k.rank, val: `${k.wins} won` })),
+          'no campaigns won yet')); };
     const bwlb = $('#bw-lb'); if (bwlb) bwlb.onclick = async (e) => { e.preventDefault();
       const d = (await api('GET', '/v1/leaderboard/blood-wars')).body?.warmakers || [];
-      alert('THE BLOOD WAR\n\n' + (d.map((k, i) => `${i + 1}. ${k.name} — ${k.rank} ($${fmt(k.war)})`).join('\n') || 'nobody has drawn blood yet')); };
+      sheetModal('THE BLOOD WAR',
+        rankRows(d.map((k) => ({ name: k.name, note: k.rank, val: `$${fmt(k.war)}` })),
+          'nobody has drawn blood yet')); };
     const bwclb = $('#bw-clb'); if (bwclb) bwclb.onclick = async (e) => { e.preventDefault();
       const d = (await api('GET', '/v1/leaderboard/conquest')).body?.families || [];
-      alert('THE CONQUEST\n\n' + (d.map((k, i) => `${i + 1}. [${k.tag}] ${k.name} — ${k.vassals} vassal${k.vassals === 1 ? '' : 's'}`).join('\n') || 'no families hold a vassal yet')); };
+      sheetModal('THE CONQUEST',
+        rankRows(d.map((k) => ({ name: `[${k.tag}] ${k.name}`, val: `${k.vassals} vassal${k.vassals === 1 ? '' : 's'}` })),
+          'no families hold a vassal yet')); };
     t.querySelectorAll('[data-plan]').forEach((b) => b.onclick = () => act('POST', `/v1/world/${b.dataset.plan}/plan`, {}).then(() => renderCity()));
     t.querySelectorAll('[data-joinraid]').forEach((b) => b.onclick = () => act('POST', `/v1/world/raids/${b.dataset.joinraid}/join`, {}).then(() => renderCity()));
     t.querySelectorAll('[data-leaveraid]').forEach((b) => b.onclick = () => act('POST', `/v1/world/raids/${b.dataset.leaveraid}/leave`, {}).then(() => renderCity()));

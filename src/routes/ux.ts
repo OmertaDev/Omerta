@@ -3,6 +3,7 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from
 // reader, questing legacy, and community mystery workshop routes (Wave 23 #63).
 import * as G from '../game.ts';
 import * as Crew from '../crew.ts';
+import { submitPlayerFeedback, listPlayerFeedback, updateFeedbackStatus } from '../feedback.ts';
 import {
   tacticsBoard,
   createBuildCode,
@@ -72,7 +73,7 @@ function communityLockHooks(body: DomainValue) {
   return scope === 'crew' ? Crew.CREW_FIRST_CHARACTER_LOCKS : OPTIONAL_CREW_FIRST_CHARACTER_LOCKS;
 }
 
-export function register(app: DomainValue, { pool, auth }: DomainValue) {
+export function register(app: DomainValue, { pool, auth, modAuth }: DomainValue) {
   app.get('/v1/ux/tactics', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       tacticsBoard(client, ch, h, req.query || {}),
@@ -215,4 +216,22 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     G.withCharacter(pool, req.user.sub, (_ch: CharacterRecord, client: PoolClientLike) =>
       rateCommunityMystery(client, req.user.sub, req.params.id, req.body || {}),
     ).then(stripChar));
+
+  app.post('/v1/feedback', { preHandler: auth }, async (req: DomainValue) => {
+    const { category, message, screen, skin, viewport, lastError } = req.body || {};
+    return submitPlayerFeedback(
+      pool,
+      req.user.sub,
+      { category, message, screen, skin, viewport, lastError },
+      String(req.headers?.['user-agent'] || ''),
+    );
+  });
+
+  if (modAuth) {
+    app.get('/v1/mod/feedback', { preHandler: modAuth }, async (req: DomainValue) =>
+      listPlayerFeedback(pool, (req.query || {}) as Record<string, unknown>));
+
+    app.post('/v1/mod/feedback/:id/status', { preHandler: modAuth }, async (req: DomainValue) =>
+      updateFeedbackStatus(pool, req.params.id, (req.body || {}).status));
+  }
 }

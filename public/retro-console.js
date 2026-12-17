@@ -67,7 +67,7 @@
     const savedTheme = safeGet(STORAGE_THEME);
     if (THEMES.some(([id]) => id === savedTheme)) root.dataset.retroTheme = savedTheme;
 
-    let audioCtx = null, audioGestured = false;
+    let audioCtx = null, audioComp = null, audioGestured = false;
     function retroSfxEnabled() {
       if (typeof window !== 'undefined' && window.OmertaAudio && typeof window.OmertaAudio.enabled === 'function') {
         return Boolean(window.OmertaAudio.enabled());
@@ -79,7 +79,7 @@
       for (const key of ['omerta_feedback', 'omerta_feel_v1']) {
         try {
           const feel = JSON.parse(safeGet(key) || 'null');
-          if (feel && Number.isFinite(Number(feel.volume))) return Math.max(0, Math.min(2, Number(feel.volume) / 100));
+          if (feel && Number.isFinite(Number(feel.volume))) return Math.max(0, Math.min(1, Number(feel.volume) / 100));
         } catch { /* default scale */ }
       }
       return 1;
@@ -89,41 +89,50 @@
       if (kind === 'chime' && typeof window !== 'undefined' && window.OmertaAudio && typeof window.OmertaAudio.recentlyPlayed === 'function' && window.OmertaAudio.recentlyPlayed('cash', 250)) return;
       const vol = retroVolumeScale();
       if (vol <= 0) return;
+      // Route through the unified compressed OmertaAudio bus to prevent duplicate AudioContexts and clipping.
+      if (typeof window !== 'undefined' && window.OmertaAudio && typeof window.OmertaAudio.playRetro === 'function') {
+        if (window.OmertaAudio.playRetro(kind, vol)) return;
+      }
       const Ctx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
       if (typeof Ctx !== 'function') return;
       try {
-        if (!audioCtx) audioCtx = new Ctx();
+        if (!audioCtx) {
+          audioCtx = new Ctx();
+          audioComp = typeof audioCtx.createDynamicsCompressor === 'function' ? audioCtx.createDynamicsCompressor() : null;
+          if (audioComp) audioComp.connect(audioCtx.destination);
+        }
         if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') audioCtx.resume().catch(() => {});
         const now = audioCtx.currentTime;
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
-        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.connect(gain); gain.connect(audioComp || audioCtx.destination);
+        gain.gain.setValueAtTime(0.0001, now);
         if (kind === 'pad') {
           osc.type = 'square';
           osc.frequency.setValueAtTime(520, now);
           osc.frequency.exponentialRampToValueAtTime(240, now + 0.032);
-          gain.gain.setValueAtTime(Math.max(0.002, 0.045 * vol), now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
+          gain.gain.linearRampToValueAtTime(Math.max(0.002, 0.045 * vol), now + 0.004);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
           osc.start(now); osc.stop(now + 0.038);
         } else if (kind === 'chime') {
           osc.type = 'triangle';
           osc.frequency.setValueAtTime(660, now);
           osc.frequency.setValueAtTime(990, now + 0.045);
-          gain.gain.setValueAtTime(Math.max(0.002, 0.04 * vol), now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+          gain.gain.linearRampToValueAtTime(Math.max(0.002, 0.04 * vol), now + 0.004);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
           osc.start(now); osc.stop(now + 0.14);
         } else if (kind === 'buzz') {
           osc.type = 'sawtooth';
           osc.frequency.setValueAtTime(165, now);
-          gain.gain.setValueAtTime(Math.max(0.002, 0.035 * vol), now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+          gain.gain.linearRampToValueAtTime(Math.max(0.002, 0.035 * vol), now + 0.005);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
           osc.start(now); osc.stop(now + 0.085);
         } else {
           osc.type = 'triangle';
           osc.frequency.setValueAtTime(1350, now);
           osc.frequency.exponentialRampToValueAtTime(580, now + 0.022);
-          gain.gain.setValueAtTime(Math.max(0.002, 0.032 * vol), now);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.026);
+          gain.gain.linearRampToValueAtTime(Math.max(0.002, 0.032 * vol), now + 0.003);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.026);
           osc.start(now); osc.stop(now + 0.028);
         }
       } catch { /* Hardware audio is optional. */ }

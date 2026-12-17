@@ -52,7 +52,7 @@
     family: ['family', 'crew'],
     empire: ['empire', 'business', 'kitchen', 'scores', 'market', 'port', 'portfolio', 'loans'],
   };
-  const optional = '.ux-progression[data-ux-progression],.ux-story[data-ux-story],.ux-world-panel,.ux-identity,.ux-community[data-community-host],#ux-coordination,[data-investigation-ux]';
+  const optional = '.ux-progression[data-ux-progression]:not([data-ux-primary="true"]),.ux-story[data-ux-story],.ux-world-panel,.ux-identity,.ux-community[data-community-host],#ux-coordination,[data-investigation-ux]';
   const nativeOptional = 'details.ux-tactics[data-ux-tactics],details.ux-context-rules,details[data-investigation-ux]';
   const protectedContent = '[data-do],[data-operation-primary],.operation-action-terms,.operation-choice-terms,.operation-receipt,[data-operation-retry],[data-operation-tab]';
   const words = value => String(value ?? '').replace(/[_-]+/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase());
