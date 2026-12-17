@@ -16,6 +16,8 @@ import { regimenBoard } from './regimen.ts';
 import { CONSTANTS, ROAD_TO_30_MILESTONES, dailyLiveFor, flashpointOf, hospitalized, hotLootItemOf, jailed, levelOf, pathFx, safeHoused, usd, witproActive } from './rules.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
 import { accrued, decayedScrutiny, isCold, isTorched } from './business.ts';
+import { dailyCaperSeedOf } from './caper.ts';
+import { comebackBoard } from './comeback.ts';
 
 export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: ActionContext) {
   let streak: DomainValue;
@@ -288,6 +290,115 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     });
   }
 
+  const todayCaperCode = dailyCaperSeedOf();
+  let comeback: Awaited<ReturnType<typeof comebackBoard>> | null = null;
+  try {
+    comeback = await comebackBoard(client, ch, nowMs);
+  } catch {
+    comeback = null;
+  }
+
+  // Forever Loops: "Tonight's 3 Moves" — calm, zero-guilt top-3 shortlist so returning or busy
+  // players see 3 sharp moves instead of a wall of 14 overdue-bill banners.
+  const tonightMoves: Array<{
+    id: string;
+    slot: 'quick' | 'session' | 'stretch';
+    label: string;
+    detail: string;
+    cta: string;
+    tab: string;
+    actionMethod?: string;
+    actionPath?: string;
+    actionBody?: Record<string, unknown>;
+  }> = [];
+
+  if (comeback?.eligible) {
+    tonightMoves.push({
+      id: 'comeback',
+      slot: 'quick',
+      label: 'Welcome Back Dossier',
+      detail: `${comeback.awayDays} days off the grid — claim +25% respect (48h)${comeback.coldFrontsCount ? `, thaw ${comeback.coldFrontsCount} cold front(s)` : ''}${comeback.streakAmnesty.applies ? ` & restore Day ${comeback.streakAmnesty.restoredTo} streak` : ''}.`,
+      cta: 'Claim Comeback',
+      tab: 'start',
+      actionMethod: 'POST',
+      actionPath: '/v1/comeback/claim',
+      actionBody: {},
+    });
+  } else if (!streakItemDone) {
+    tonightMoves.push({
+      id: 'checkin',
+      slot: 'quick',
+      label: isAgent ? 'Daily check-in' : 'Daily check-in & streak',
+      detail: String(items[0]?.detail || 'Claim your daily check-in'),
+      cta: 'Check In',
+      tab: 'start',
+      actionMethod: 'POST',
+      actionPath: '/v1/daily/checkin',
+      actionBody: {},
+    });
+  } else {
+    const sweepAlert = alerts.find((a) => a.id === 'fronts_sweep');
+    if (sweepAlert) {
+      tonightMoves.push({
+        id: 'sweep',
+        slot: 'quick',
+        label: String(sweepAlert.label),
+        detail: 'One-click collection across all safe fronts.',
+        cta: String(sweepAlert.cta),
+        tab: String(sweepAlert.tab),
+        ...(sweepAlert.actionPath ? {
+          actionMethod: String(sweepAlert.actionMethod || 'POST'),
+          actionPath: String(sweepAlert.actionPath),
+          actionBody: (sweepAlert.actionBody || {}) as Record<string, unknown>,
+        } : {}),
+      });
+    }
+  }
+
+  tonightMoves.push({
+    id: 'daily_caper',
+    slot: 'session',
+    label: `The Daily Caper · CAPER-${todayCaperCode}`,
+    detail: '3-minute seeded 5-stop heist — same board for every human & AI agent today.',
+    cta: 'Run Daily Caper',
+    tab: 'start',
+  });
+
+  if (readyRoad) {
+    tonightMoves.push({
+      id: 'road_milestone',
+      slot: 'stretch',
+      label: `Road to 30 · L${readyRoad.level} ${readyRoad.title}`,
+      detail: String(readyRoad.rewardLabel),
+      cta: `Claim L${readyRoad.level}`,
+      tab: 'streets',
+      actionMethod: 'POST',
+      actionPath: `/v1/hot-loot/milestones/${readyRoad.level}/claim`,
+      actionBody: {},
+    });
+  } else if (target) {
+    tonightMoves.push({
+      id: 'top_contract',
+      slot: 'stretch',
+      label: String(target.name),
+      detail: targetReady ? 'Contract ready to collect.' : `${target.progress}/${target.goal} toward tonight’s payoff.`,
+      cta: targetReady ? 'Collect Contract' : 'Work Contract',
+      tab: String(targetReady ? 'streets' : target.tab || 'streets'),
+    });
+  } else if (!hustle.done) {
+    tonightMoves.push({
+      id: 'hustle_step',
+      slot: 'stretch',
+      label: "Tonight's Hustle",
+      detail: `Step ${hustle.step + 1}/3 — ${hustle.what}`,
+      cta: 'Open Streets',
+      tab: 'streets',
+    });
+  }
+
+  const criticalAlerts = alerts.filter((a) => a.severity === 'critical');
+  const quietAlertCount = Math.max(0, alerts.length - criticalAlerts.length);
+
   return {
     items,
     alerts,
@@ -299,6 +410,13 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       checkinDone: checkinQ.done,
       streakDone: !!streak.claimedToday,
       actionPath: '/v1/daily/checkin',
+    },
+    tonight: {
+      moves: tonightMoves.slice(0, 3),
+      criticalAlertCount: criticalAlerts.length,
+      quietAlertCount,
+      todayCaperCode,
+      comeback,
     },
   };
 }

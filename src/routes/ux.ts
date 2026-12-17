@@ -5,6 +5,9 @@ import * as G from '../game.ts';
 import * as Crew from '../crew.ts';
 import {
   tacticsBoard,
+  createBuildCode,
+  resolveBuildCode,
+  horizonsBoard,
   crewWorkspaceBoard,
   mutateCrewWorkspace,
   crewCommunityBoard,
@@ -27,6 +30,8 @@ import {
   publishCommunityMystery,
   solveCommunityMystery,
   rateCommunityMystery,
+  communityMysteryByCode,
+  featuredCommunityCase,
 } from '../ux.ts';
 
 const stripChar = (r: DomainValue) => {
@@ -71,6 +76,19 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   app.get('/v1/ux/tactics', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       tacticsBoard(client, ch, h, req.query || {}),
+    ).then(stripChar));
+
+  app.post('/v1/ux/tactics/share', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      createBuildCode(client, ch, h, (req.body || {}) as Record<string, unknown>),
+    ).then(stripChar));
+
+  app.get('/v1/ux/tactics/code/:code', { preHandler: auth }, async (req: DomainValue) =>
+    resolveBuildCode(pool, req.params.code));
+
+  app.get('/v1/ux/horizons', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      horizonsBoard(client, ch, h),
     ).then(stripChar));
 
   app.get('/v1/ux/crew-workspace', { preHandler: auth }, async (req: DomainValue) =>
@@ -170,6 +188,13 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
       createCommunityMystery(client, ch, req.body || {}),
     ).then(stripChar));
+
+  app.get('/v1/quest-workshop/featured', async () => ({
+    featured: await featuredCommunityCase(pool),
+  }));
+
+  app.get('/v1/quest-workshop/code/:code', async (req: DomainValue) =>
+    communityMysteryByCode(pool, req.params.code));
 
   app.get('/v1/quest-workshop/:id', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (_ch: CharacterRecord, client: PoolClientLike) =>

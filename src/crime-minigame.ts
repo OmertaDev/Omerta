@@ -1,7 +1,7 @@
 import type { CharacterRecord, DomainValue } from './types.ts';
 import crypto from 'node:crypto';
 import { GameError } from './game.ts';
-import { CRIMES, M3, levelOf, jailed, hospitalized, safeHoused, witproActive, coolLeft, coolWait } from './rules.ts';
+import { CRIMES, CLEAN_HANDS, M3, levelOf, jailed, hospitalized, safeHoused, witproActive, coolLeft, coolWait } from './rules.ts';
 
 const KIND = 'signal-lock';
 const TTL_MS = 5 * 60 * 1000;
@@ -102,4 +102,98 @@ export function verifyCrimeMinigame(ch: CharacterRecord, crimeId: DomainValue, a
   if (!completed && mistakes !== maxMistakes) throw bad();
   const effMistakes = forgiveCount > 0 ? Math.max(0, mistakes - forgiveCount) : mistakes;
   return { kind: KIND, completed, mistakes, multiplier: completed ? Math.max(0, 1 - 0.15 * effMistakes) : 0 };
+}
+
+// ── OPTIONAL L1+ "CLEAN-HANDS" SKILL SPARK (upside-only timing beat) ────────────────────────────
+export interface CrimeSparkResult {
+  readonly kind: 'clean-hands';
+  readonly nailed: boolean;
+  readonly elapsedMs: number;
+  readonly targetMs: number;
+  readonly windowMs: number;
+}
+
+const signSpark = (value: string) =>
+  crypto.createHmac('sha256', secret()).update(`crime-spark:${value}`).digest('base64url');
+
+export function crimeSparkChallenge(ch: CharacterRecord, crimeId: string, approach: unknown) {
+  eligible(ch, crimeId);
+  const nowMs = Date.now();
+  const payload = {
+    v: 1,
+    characterId: String(ch.id),
+    accountId: String(ch.account_id),
+    crimeId,
+    approach: approachOf(approach),
+    streetClock: streetClock(ch),
+    issuedAt: nowMs,
+    targetMs: CLEAN_HANDS.TARGET_MS,
+    windowMs: CLEAN_HANDS.WINDOW_MS,
+    expires: nowMs + CLEAN_HANDS.TTL_MS,
+    nonce: crypto.randomBytes(12).toString('hex'),
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  return {
+    spark: {
+      token: `${encoded}.${signSpark(encoded)}`,
+      kind: 'clean-hands' as const,
+      targetMs: payload.targetMs,
+      windowMs: payload.windowMs,
+      expiresAt: new Date(payload.expires).toISOString(),
+    },
+  };
+}
+
+export function verifyCrimeSpark(
+  ch: CharacterRecord,
+  crimeId: string,
+  approach: unknown,
+  submission: unknown,
+  nowMs = Date.now(),
+): CrimeSparkResult | null {
+  if (!submission || typeof submission !== 'object' || Array.isArray(submission)) return null;
+  const sub = submission as { token?: unknown };
+  if (typeof sub.token !== 'string' || sub.token.length > 2048) return null;
+  const parts = sub.token.split('.');
+  if (parts.length !== 2 || !/^[A-Za-z0-9_-]+$/.test(parts[0]) || !/^[A-Za-z0-9_-]{43}$/.test(parts[1])) {
+    return null;
+  }
+  const expected = Buffer.from(signSpark(parts[0]));
+  const actual = Buffer.from(parts[1]);
+  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) return null;
+  let payload: {
+    v?: number;
+    characterId?: string;
+    accountId?: string;
+    crimeId?: string;
+    approach?: string;
+    streetClock?: string | null;
+    issuedAt?: number;
+    targetMs?: number;
+    windowMs?: number;
+    expires?: number;
+  };
+  try {
+    payload = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (
+    payload.v !== 1
+    || payload.characterId !== String(ch.id)
+    || payload.accountId !== String(ch.account_id)
+    || payload.crimeId !== crimeId
+    || payload.approach !== approachOf(approach)
+    || payload.streetClock !== streetClock(ch)
+    || typeof payload.issuedAt !== 'number'
+    || typeof payload.expires !== 'number'
+    || payload.expires <= nowMs
+  ) {
+    return null;
+  }
+  const targetMs = Number(payload.targetMs || CLEAN_HANDS.TARGET_MS);
+  const windowMs = Number(payload.windowMs || CLEAN_HANDS.WINDOW_MS);
+  const elapsedMs = Math.max(0, nowMs - payload.issuedAt);
+  const nailed = Math.abs(elapsedMs - targetMs) <= windowMs;
+  return { kind: 'clean-hands', nailed, elapsedMs, targetMs, windowMs };
 }

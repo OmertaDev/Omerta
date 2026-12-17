@@ -5844,3 +5844,85 @@ CREATE TABLE IF NOT EXISTS wg_market_listings (
 );
 CREATE INDEX IF NOT EXISTS idx_wg_market_open ON wg_market_listings (status, template_id, price, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_wg_market_seller ON wg_market_listings (seller_account_id, status);
+
+-- Forever Loops Wave 1: Daily Caper (seeded 5-stop roguelike run + ghost comparison),
+-- Out-of-the-Joint Safe Comeback, L1 Clean-Hands Skill Spark, Syndicate Synergies,
+-- Build Share Codes, Workshop Share Codes, Speakeasy Back Booth, and 70% Citywide Referendum.
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS comeback_until TIMESTAMPTZ;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS comeback_claimed_at TIMESTAMPTZ;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS comeback_away_days INT NOT NULL DEFAULT 0;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS clean_streak INT NOT NULL DEFAULT 0;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS clean_streak_best INT NOT NULL DEFAULT 0;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS caper_best_score INT NOT NULL DEFAULT 0;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS caper_runs_completed INT NOT NULL DEFAULT 0;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS caper_streak INT NOT NULL DEFAULT 0;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS caper_last_day INT NOT NULL DEFAULT 0;
+
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS last_crime_loc TEXT;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS distinct_crime_locs_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS ghost_ledger_used_at TIMESTAMPTZ;
+
+ALTER TABLE ux_community_mysteries ADD COLUMN IF NOT EXISTS share_code TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ux_community_mysteries_share_code
+  ON ux_community_mysteries (share_code) WHERE share_code IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS daily_caper_runs (
+  id TEXT PRIMARY KEY,
+  day INT NOT NULL,
+  seed_code TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  character_id TEXT NOT NULL,
+  character_name TEXT NOT NULL,
+  is_agent BOOLEAN NOT NULL DEFAULT false,
+  status TEXT NOT NULL DEFAULT 'active',
+  stop_index INT NOT NULL DEFAULT 0,
+  score INT NOT NULL DEFAULT 0,
+  heat INT NOT NULL DEFAULT 0,
+  nerve_left INT NOT NULL DEFAULT 3,
+  perks_json TEXT NOT NULL DEFAULT '[]',
+  history_json TEXT NOT NULL DEFAULT '[]',
+  draft_json TEXT NOT NULL DEFAULT '[]',
+  ghost_target TEXT,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at TIMESTAMPTZ,
+  CONSTRAINT daily_caper_status_ck CHECK (status IN ('active', 'completed', 'busted'))
+);
+CREATE INDEX IF NOT EXISTS idx_daily_caper_day_score ON daily_caper_runs (day, score DESC, finished_at ASC);
+CREATE INDEX IF NOT EXISTS idx_daily_caper_acct_day ON daily_caper_runs (account_id, day, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_daily_caper_seed_score ON daily_caper_runs (seed_code, score DESC, finished_at ASC);
+
+CREATE TABLE IF NOT EXISTS ux_build_codes (
+  code TEXT PRIMARY KEY,
+  author_account_id TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  title TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  uses INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ux_build_codes_author ON ux_build_codes (author_account_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS speakeasy_booth_toasts (
+  id TEXT PRIMARY KEY,
+  district_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  character_name TEXT NOT NULL,
+  drink TEXT NOT NULL DEFAULT 'rye',
+  message TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_speakeasy_booth_district ON speakeasy_booth_toasts (district_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS city_referendum_votes (
+  cycle INT NOT NULL,
+  proposal_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  character_name TEXT NOT NULL,
+  choice TEXT NOT NULL,
+  voted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (cycle, proposal_id, account_id),
+  CONSTRAINT city_referendum_choice_ck CHECK (choice IN ('yes', 'no'))
+);
+CREATE INDEX IF NOT EXISTS idx_city_referendum_tally ON city_referendum_votes (cycle, proposal_id, choice);
+

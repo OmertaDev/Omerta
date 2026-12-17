@@ -464,11 +464,20 @@ export async function hasActivePrecisionLockTool(db: Queryable, accountId: Domai
 export async function crimeLockForgiveCount(db: Queryable, accountId: DomainValue, characterId = '') {
   const hasTool = await hasActivePrecisionLockTool(db, accountId, characterId);
   let hasRig = false;
+  let ironDiscipline = false;
   if (characterId) {
     const tact = (await db.query('SELECT wire_rig_until FROM character_tactical_state WHERE actor_id=$1', [String(characterId)])).rows[0];
     hasRig = Boolean(tact?.wire_rig_until && new Date(tact.wire_rig_until).getTime() > Date.now());
+    const skillRow = (await db.query(
+      "SELECT 1 FROM character_skills WHERE character_id=$1 AND skill_id='doctors_friend' LIMIT 1",
+      [String(characterId)],
+    )).rows[0];
+    if (skillRow && accountId) {
+      const acctRow = (await db.query('SELECT clean_streak FROM account_persistent WHERE account_id=$1', [accountId])).rows[0];
+      ironDiscipline = Number(acctRow?.clean_streak || 0) >= 3;
+    }
   }
-  return (hasTool ? 1 : 0) + (hasRig ? 1 : 0);
+  return (hasTool ? 1 : 0) + (hasRig ? 1 : 0) + (ironDiscipline ? 1 : 0);
 }
 
 export async function districtKeepsakesOf(db: Queryable, accountId: DomainValue, characterId = '') {

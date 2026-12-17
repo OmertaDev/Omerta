@@ -144,6 +144,11 @@ import { register as registerSocialHub } from './routes/social-hub.ts';
 import { register as registerDefi } from './routes/defi.ts';
 import { register as registerUx } from './routes/ux.ts';
 import { register as registerHotLoot } from './routes/hotloot.ts';
+import { register as registerCaper } from './routes/caper.ts';
+import { publicCaperSeedBoard } from './caper.ts';
+import { comebackBoard, claimComeback } from './comeback.ts';
+import { referendumBoard, castReferendumVote } from './referendum.ts';
+import { communityMysteryByCode } from './ux.ts';
 import * as HotLoot from './hotloot.ts';
 import * as PrimeTime from './primetime.ts';
 import {
@@ -164,7 +169,7 @@ import {
 } from './schemas.ts';
 import * as Phone from './phone.ts';
 import * as Mega from './megaproject.ts';
-import { CRIME_MINIGAME_MIN_LEVEL, crimeChallenge, crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.ts';
+import { CRIME_MINIGAME_MIN_LEVEL, crimeChallenge, crimeRequiresMinigame, verifyCrimeMinigame, crimeSparkChallenge, verifyCrimeSpark } from './crime-minigame.ts';
 import { jobTaskPuzzle, missionPuzzle, crimePuzzle } from './task-puzzle-jobs.ts';
 import * as Duels from './duels.ts';
 import * as Clues from './clues.ts';
@@ -967,6 +972,50 @@ export async function buildServer() {
     reply.type('text/html; charset=utf-8');
     return reply.send(Cards.rivalryPage(d, baseUrl, clip(req.query.ref || nameA)));
   });
+  app.get('/card/caper/:code', async (req: DomainValue, reply: DomainValue) => {
+    const raw = String(req.params.code || '');
+    const wantPng = raw.endsWith('.png');
+    const code = clip(wantPng ? raw.slice(0, -4) : raw);
+    const ghost = req.query?.ghost ? clip(req.query.ghost) : undefined;
+    const ref = req.query?.ref ? clip(req.query.ref) : ghost;
+    const board = await publicCaperSeedBoard(pool, code, ghost);
+    const svg = Cards.caperCard(board, ref || null);
+    if (wantPng) {
+      const png = await renderPng(svg);
+      if (png) { reply.type('image/png').header('cache-control', 'public, max-age=180'); return reply.send(png); }
+    }
+    reply.type('image/svg+xml; charset=utf-8').header('cache-control', 'public, max-age=180');
+    return reply.send(svg);
+  });
+  app.get('/caper/:code', async (req: DomainValue, reply: DomainValue) => {
+    const code = clip(req.params.code);
+    const ghost = req.query?.ghost ? clip(req.query.ghost) : undefined;
+    const ref = req.query?.ref ? clip(req.query.ref) : ghost;
+    const board = await publicCaperSeedBoard(pool, code, ghost);
+    reply.type('text/html; charset=utf-8');
+    return reply.send(Cards.caperPage(board, baseUrl, ref || null));
+  });
+  app.get('/card/case/:code', async (req: DomainValue, reply: DomainValue) => {
+    const raw = String(req.params.code || '');
+    const wantPng = raw.endsWith('.png');
+    const code = clip(wantPng ? raw.slice(0, -4) : raw);
+    const ref = req.query?.ref ? clip(req.query.ref) : undefined;
+    const mystery = await communityMysteryByCode(pool, code);
+    const svg = Cards.caseCard(mystery, ref || null);
+    if (wantPng) {
+      const png = await renderPng(svg);
+      if (png) { reply.type('image/png').header('cache-control', 'public, max-age=300'); return reply.send(png); }
+    }
+    reply.type('image/svg+xml; charset=utf-8').header('cache-control', 'public, max-age=300');
+    return reply.send(svg);
+  });
+  app.get('/case/:code', async (req: DomainValue, reply: DomainValue) => {
+    const code = clip(req.params.code);
+    const ref = req.query?.ref ? clip(req.query.ref) : undefined;
+    const mystery = await communityMysteryByCode(pool, code);
+    reply.type('text/html; charset=utf-8');
+    return reply.send(Cards.casePage(mystery, baseUrl, ref || null));
+  });
   app.get('/warrant/:id', async (req: DomainValue, reply: DomainValue) => {
     const id = clip(req.params.id);
     const w = await Syndicate.warrantDossier(pool, id);
@@ -1402,7 +1451,8 @@ export async function buildServer() {
     }
     if (rateLimitsEnabled() && (req.method === 'GET' || req.method === 'HEAD')
       && (p.startsWith('/card/') || p.startsWith('/u/') || p.startsWith('/beef/')
-        || p.startsWith('/rivalry/') || p.startsWith('/warrant/') || p.startsWith('/badge/') || p.startsWith('/deed/'))) {
+        || p.startsWith('/rivalry/') || p.startsWith('/warrant/') || p.startsWith('/badge/') || p.startsWith('/deed/')
+        || p.startsWith('/caper/') || p.startsWith('/case/'))) {
       const limited = await checkPublicRateLimit({ ip: req.clientIp });
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
@@ -1980,12 +2030,16 @@ export async function buildServer() {
       const forgiveMistake = await Syndicate.crimeLockForgiveCount(client, ch.account_id, ch.id);
       return crimeChallenge(ch, req.params.id, req.query?.approach, { forgiveMistake });
     }));
+  app.get('/v1/crimes/:id/spark', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord) =>
+      crimeSparkChallenge(ch, String(req.params.id || ''), req.query?.approach)));
   app.post('/v1/crimes/push-luck', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.pushYourLuck(ch, client, h)));
   app.post('/v1/crimes/:id', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.crimeLockForgiveCount(client, ch.account_id, ch.id)
       .then((forgiveMistake: DomainValue) => G.doCrime(ch, req.params.id, client, h, req.body?.approach, req.body?.puzzle,
-        verifyCrimeMinigame(ch, req.params.id, req.body?.approach, req.body?.minigame, { forgiveMistake, isAgent: !!h.acct?.agent_flag })))));
+        verifyCrimeMinigame(ch, req.params.id, req.body?.approach, req.body?.minigame, { forgiveMistake, isAgent: !!h.acct?.agent_flag }),
+        verifyCrimeSpark(ch, String(req.params.id || ''), req.body?.approach, req.body?.spark)))));
   app.post('/v1/task-puzzles', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => jobTaskPuzzle(ch, req.body, client, true)));
   app.get('/v1/task-puzzles', { preHandler: auth }, async (req: DomainValue) => {
@@ -2858,6 +2912,21 @@ export async function buildServer() {
   registerGateway(app, { pool, auth });
   registerDefi(app, { pool, checkPublicRateLimit: (o) => (rateLimitsEnabled() ? checkPublicRateLimit(o) : Promise.resolve(null)) });
   registerUx(app, { pool, auth });
+  registerCaper(app, { pool, auth });
+  app.get('/v1/comeback', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      comebackBoard(client, ch)).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+  app.post('/v1/comeback/claim', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      claimComeback(ch, client, h)));
+  app.get('/v1/referendum', async (req: DomainValue) => {
+    let accountId: string | null = null;
+    try { await verifyJwtOnce(req); accountId = req.user?.sub ? String(req.user.sub) : null; } catch { accountId = null; }
+    return referendumBoard(pool, accountId);
+  });
+  app.post('/v1/referendum/vote', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      castReferendumVote(ch, (req.body || {}) as Record<string, unknown>, client, h)));
   registerHotLoot(app, { pool, auth });
   app.post('/v1/loans/square', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.squareWanted(ch, client, h)));

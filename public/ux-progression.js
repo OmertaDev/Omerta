@@ -164,7 +164,7 @@
   }
   window.OmertaProgressionModel = { goals, goalStatus, earnedTitles, nextUnlocks, skillBranches, milestoneChanges, openingUpgrades, openingReceipt };
 
-  window.createOmertaProgression = function ({ getState, read, navigate, notify, workspace }) {
+  window.createOmertaProgression = function ({ getState, read, action, navigate, notify, workspace }) {
     let scope = '', character = '', data = {}, boards = {}, loaded = {}, pending = {}, failed = {}, revision = 0, lastTab = '';
     let characterViews = [];
     const openPanels = new Map(), priorRecords = new Map();
@@ -219,7 +219,22 @@
       data.scrapbook = data.scrapbook.slice(-100); return true;
     }
     const endpoint = { mastery: '/v1/mastery', skills: '/v1/skills', underworld: '/v1/underworld',
-      collection: '/v1/collection', seasons: '/v1/season/recap', content: '/v1/content', mysteries: '/v1/worldgraph/mysteries', tactics: '/v1/ux/tactics' };
+      collection: '/v1/collection', seasons: '/v1/season/recap', content: '/v1/content', mysteries: '/v1/worldgraph/mysteries',
+      tactics: '/v1/ux/tactics', horizons: '/v1/ux/horizons', caper: '/v1/caper', comeback: '/v1/comeback', referendum: '/v1/referendum' };
+    const urlParams = (() => { try { return new URLSearchParams(window.location.search); } catch { return new URLSearchParams(); } })();
+    const initialCaperSeed = urlParams.get('caper') || '';
+    const initialCaperGhost = urlParams.get('ghost') || '';
+    let lastSharedBuildCode = '';
+    function endpointFor(key) {
+      if (key === 'booth') return `/v1/speakeasy/${encodeURIComponent(getState().me?.loc || 'docks')}/booth`;
+      if (key === 'caper' && (initialCaperSeed || initialCaperGhost)) {
+        const q = new URLSearchParams();
+        if (initialCaperSeed) q.set('seedCode', initialCaperSeed);
+        if (initialCaperGhost) q.set('ghost', initialCaperGhost);
+        return `/v1/caper?${q.toString()}`;
+      }
+      return endpoint[key];
+    }
     function observe(path, body) {
       if (!ensureScope()) return;
       if (path === '/v1/me' && body?.character && actorKey(body.character) === character) { rememberCharacter(body.character); return; }
@@ -228,10 +243,12 @@
         remember({ id: `case:${body.graph.id}`, title: body.graph.title || body.graph.id, detail: 'Case closed · server record', kind: 'case', tab: 'fieldwork' });
         save(true); return;
       }
-      const key = Object.keys(endpoint).find(k => basePath === endpoint[k]);
+      const key = Object.keys(endpoint).find(k => basePath === endpoint[k]) || (/^\/v1\/speakeasy\/[^/]+\/booth$/.test(basePath) ? 'booth' : '');
       if (!key || !body || typeof body !== 'object') return;
       if (key === 'tactics' && body.tactics?.characterId !== getState().me?.id) return;
-      boards[key] = key === 'tactics' ? { openingUpgrades: list(body.tactics.openingUpgrades), generatedAt: body.tactics.generatedAt } : body;
+      boards[key] = key === 'tactics'
+        ? { openingUpgrades: list(body.tactics.openingUpgrades), generatedAt: body.tactics.generatedAt, synergies: body.tactics.synergies || null }
+        : body;
       loaded[key] = Date.now(); delete failed[key];
       if (key === 'seasons') for (const s of list(body.recaps)) remember({ id: `season:${s.season}`,
         title: `Season ${s.season} · ${s.title || 'Your season'}`, detail: `Level ${s.level} · ${count(s.prestigeGained)} prestige gained`, kind: 'season', tab: 'life' });
@@ -258,17 +275,29 @@
       if (loaded[key] && Date.now() - loaded[key] < 60000) return;
       if (pending[key]) return pending[key];
       const requestedScope = scope, requestedActor = character, requestedRevision = revision;
-      pending[key] = Promise.resolve(read(endpoint[key])).then(response => {
+      const targetUrl = endpointFor(key);
+      if (!targetUrl) return;
+      pending[key] = Promise.resolve(read(targetUrl)).then(response => {
         if (requestedScope !== activeScope() || requestedActor !== actorKey(getState().me) || requestedRevision !== revision) return;
         if (response.code === 200) {
           if (key === 'tactics' && (response.body?.tactics?.characterId !== getState().me?.id
             || !Number.isFinite(Date.parse(response.body?.tactics?.generatedAt)))) throw new Error('Upgrade quote unavailable');
-          observe(endpoint[key], response.body);
+          observe(targetUrl, response.body);
         }
         else failed[key] = true;
       }).catch(() => { if (requestedScope === activeScope() && requestedActor === actorKey(getState().me) && requestedRevision === revision) failed[key] = true; })
         .finally(() => { if (requestedScope === scope && requestedActor === character && requestedRevision === revision) delete pending[key]; });
       return pending[key];
+    }
+    async function runPost(path, body, label, refreshKeys = []) {
+      if (typeof action !== 'function') return null;
+      const res = await action('POST', path, body || {}, { label });
+      if (res && res.code >= 200 && res.code < 300) {
+        for (const k of refreshKeys) loaded[k] = 0;
+        await Promise.all(refreshKeys.map(load));
+        await render();
+      }
+      return res;
     }
     function mount(parent, key, factory) {
       if (!parent) return;
@@ -515,6 +544,10 @@
       if (!ensureScope()) return;
       const response = result?.body || result || {}, successful = !(result?.code >= 400) && response.ok !== false;
       if (!successful) return;
+      if (['start', 'streets'].includes(getState().currentTab)) {
+        loaded.horizons = 0;
+        Promise.resolve(load('horizons')).then(() => render()).catch(() => {});
+      }
       const previousOpening = data.opening;
       rememberCharacter(getState().me);
       const nextOpening = openingReceipt(previousOpening, receipt, fullOperationView(before), fullOperationView(after), result);
@@ -627,6 +660,172 @@
         }));
       return root;
     }
+    function horizonsPanel() {
+      const board = boards.horizons;
+      const root = el('div', 'ux-fl-rail');
+      const head = heading('Three horizons', board?.cleanHands?.streak > 0
+        ? `Clean-Hands streak ${count(board.cleanHands.streak)} · Best ${count(board.cleanHands.best)} (${board.cleanHands.rank})`
+        : 'Short win · tonight’s mark · season climb');
+      root.append(head);
+      const grid = el('div', 'ux-fl-grid');
+      for (const h of list(board?.horizons)) {
+        const card = el('article', `ux-fl-card${h.nearMiss ? ' is-near' : ''}`);
+        card.append(el('span', 'ux-scope-label', h.eyebrow), el('strong', '', h.title), bar(number(h.pct), `${h.title} ${Math.round(number(h.pct))}%`),
+          el('small', '', `${Math.round(number(h.pct))}% · ${h.detail}`));
+        if (h.tab && h.tab !== getState().currentTab) card.append(button(h.cta || 'Open', () => go(h.tab)));
+        grid.append(card);
+      }
+      root.append(grid);
+      return root;
+    }
+    function comebackPanel() {
+      const cb = boards.comeback;
+      if (!cb || (!cb.eligible && !cb.active)) return el('div');
+      const root = el('div', 'ux-fl-banner');
+      root.append(el('span', 'ux-scope-label is-lasting', cb.eligible ? 'OUT OF THE JOINT · WELCOME BACK' : 'BACK IN TOWN · ACTIVE'),
+        el('h4', '', cb.briefing?.headline || 'Welcome back to the city'));
+      for (const note of list(cb.briefing?.notes)) root.append(el('p', 'ux-progress-note', note));
+      if (cb.eligible) {
+        root.append(button('Claim 48h Comeback (+25% Respect)', () => runPost('/v1/comeback/claim', {}, 'Claim comeback amnesty', ['comeback', 'horizons'])));
+      } else if (cb.active) {
+        root.append(el('small', '', `+25% Respect active · ${count(cb.remainingHours)}h remaining`));
+      }
+      return root;
+    }
+    function caperPanel() {
+      const cap = boards.caper;
+      const root = el('div', 'ux-fl-caper');
+      const seed = cap?.seedCode || '';
+      root.append(heading(`The Daily Caper · CAPER-${seed}`, '5 seeded stops · same board for humans & AI'));
+      if (cap?.ghost) {
+        const cmp = cap.ghostComparison;
+        root.append(el('p', 'ux-fl-ghost', cmp
+          ? `Ghost ${cap.ghost.name} (${count(cap.ghost.score)} pts) vs Your ${count(cmp.yourScore)} pts — ${cmp.beatGhost ? `Ahead by +${count(cmp.delta)}!` : `${count(Math.abs(cmp.delta))} behind`}`
+          : `Ghost target: ${cap.ghost.name}${cap.ghost.isAgent ? ' [AI]' : ''} posted ${count(cap.ghost.score)} pts (${cap.ghost.stopsCleared}/5 stops).`));
+      }
+      const run = cap?.activeRun;
+      if (run) {
+        root.append(el('p', 'ux-fl-meta', `Stop ${run.stopIndex + 1}/${run.totalStops} · Score ${count(run.score)} · Heat ${run.heat}/${run.maxHeat} · Nerve ${run.nerveLeft}`));
+        if (list(run.pendingDraft).length) {
+          root.append(el('p', 'ux-progress-note', 'Pick 1 of 3 rule-bending perks before the next stop:'));
+          const draftRow = el('div', 'ux-fl-draft');
+          for (const perk of run.pendingDraft) {
+            const b = button(`${perk.name} [${perk.tag}] — ${perk.desc}`, () =>
+              runPost('/v1/caper/perk', { runId: run.id, perkId: perk.id }, `Draft ${perk.name}`, ['caper', 'horizons']));
+            draftRow.append(b);
+          }
+          root.append(draftRow);
+        } else if (run.currentStop) {
+          const s = run.currentStop;
+          root.append(el('p', 'ux-progress-note', `${s.title} (${s.districtName}) — ${s.flavor}`));
+          const row = el('div', 'ux-progress-actions');
+          row.append(
+            button(`Quiet (+${s.heatQuiet} Heat)`, () => runPost('/v1/caper/play', { runId: run.id, play: 'quiet' }, 'Caper quiet play', ['caper', 'horizons'])),
+            button(`Standard (+${s.heatStandard} Heat)`, () => runPost('/v1/caper/play', { runId: run.id, play: 'standard' }, 'Caper standard play', ['caper', 'horizons'])),
+            button(`Go Loud (+${s.heatLoud} Heat)`, () => runPost('/v1/caper/play', { runId: run.id, play: 'loud' }, 'Caper loud play', ['caper', 'horizons'])),
+          );
+          if (run.canCashOut) row.append(button(`Cash Out (${count(run.score)} pts)`, () => runPost('/v1/caper/cashout', { runId: run.id }, 'Cash out Daily Caper', ['caper', 'horizons'])));
+          root.append(row);
+        }
+      } else {
+        const best = cap?.bestRunToday;
+        if (best) {
+          root.append(el('p', 'ux-fl-meta', `Today’s best: ${count(best.score)} pts (${best.status}) · Personal best ${count(cap?.profile?.bestScore)} · Streak ${count(cap?.profile?.streak)}d`));
+        }
+        const row = el('div', 'ux-progress-actions');
+        row.append(button(best ? `Run Seed ${seed} Again` : `Start Seeded Caper (${seed})`, () =>
+          runPost('/v1/caper/start', { seedCode: seed, ...(cap?.ghost?.name ? { ghost: cap.ghost.name } : {}) }, 'Start Daily Caper', ['caper', 'horizons'])));
+        if (best?.sharePath) {
+          row.append(button('Copy Ghost Challenge Link', () => {
+            const url = `${window.location.origin}${best.sharePath}`;
+            navigator.clipboard?.writeText(url).then(() => notify?.(`Copied ghost challenge link (${seed}).`, true)).catch(() => notify?.(url, true));
+          }));
+        }
+        root.append(row);
+      }
+      const lb = cap?.leaderboard;
+      if (lb && (lb.topHuman || lb.topAgent)) {
+        const line = [
+          lb.topHuman ? `Top Human: ${lb.topHuman.name} (${count(lb.topHuman.score)})` : null,
+          lb.topAgent ? `Top AI: ${lb.topAgent.name} (${count(lb.topAgent.score)})` : null,
+          `${count(lb.totalRunners)} runners today`,
+        ].filter(Boolean).join(' · ');
+        root.append(el('small', '', line));
+      }
+      return root;
+    }
+    function referendumPanel() {
+      const ref = boards.referendum;
+      if (!ref) return el('div');
+      const root = details(`Citywide Street Referendum · Cycle #${ref.cycle} (${ref.daysLeft}d left)`, 'referendum',
+        `1 verified living citizen = 1 equal vote. Proposals bind at ${ref.thresholdPct}% YES (quorum ${ref.minQuorum}).`);
+      for (const p of list(ref.proposals)) {
+        const card = el('article', 'ux-fl-prop');
+        card.append(el('strong', '', p.title), el('p', 'ux-progress-note', p.summary),
+          bar(number(p.yesPct), `${p.title} ${p.yesPct}% YES`),
+          el('small', '', `${p.yesPct}% YES (${p.yes} YES / ${p.no} NO)${p.passing ? ' · PASSING' : ''}${p.myVote ? ` · Your vote: ${p.myVote.toUpperCase()}` : ''}`));
+        const actions = el('div', 'ux-progress-actions');
+        actions.append(
+          button(p.myVote === 'yes' ? 'Voted YES ✓' : 'Vote YES', () => runPost('/v1/referendum/vote', { proposalId: p.id, choice: 'yes' }, `Vote YES: ${p.title}`, ['referendum'])),
+          button(p.myVote === 'no' ? 'Voted NO ✓' : 'Vote NO', () => runPost('/v1/referendum/vote', { proposalId: p.id, choice: 'no' }, `Vote NO: ${p.title}`, ['referendum'])),
+        );
+        card.append(actions);
+        root.append(card);
+      }
+      return root;
+    }
+    function boothPanel() {
+      const booth = boards.booth;
+      if (!booth) return el('div');
+      const root = el('div', 'ux-fl-booth');
+      root.append(heading(`${booth.clubName} · Back Booth`, 'Level 1 chill hangout · Raid-immune · PvP-safe'));
+      if (booth.featuredCase) {
+        const fc = booth.featuredCase;
+        root.append(el('p', 'ux-progress-note', `Case of the Week: “${fc.title}” by ${fc.authorName} (${fc.solveCount} solves)${fc.shareCode ? ` · Code ${fc.shareCode}` : ''}.`));
+      }
+      const form = el('div', 'ux-progress-actions');
+      const msg = el('input'); msg.type = 'text'; msg.maxLength = 120; msg.placeholder = 'Leave a quiet toast for the room…'; msg.className = 'ux-fl-input';
+      form.append(msg, button('Raise a Glass (Free)', async () => {
+        const text = msg.value.trim();
+        await runPost(`/v1/speakeasy/${encodeURIComponent(booth.districtId)}/booth/toast`, { drink: 'rye', message: text || 'Raises a quiet glass to the room.' }, 'Toast the Back Booth', ['booth']);
+        msg.value = '';
+      }));
+      root.append(form);
+      const feed = el('ul', 'ux-fl-toasts');
+      for (const t of list(booth.toasts).slice(0, 6)) {
+        const li = el('li'); li.append(el('strong', '', t.by), document.createTextNode(` (${t.drink}): ${t.message}`)); feed.append(li);
+      }
+      if (!feed.children.length) feed.append(el('li', '', 'The booth is quiet tonight. Be the first to raise a glass.'));
+      root.append(feed);
+      return root;
+    }
+    function synergyPanel() {
+      const syn = boards.tactics?.synergies;
+      const root = details('Syndicate Synergies & 6-Char Build Code', 'synergies',
+        'Rule-bending combos unlocked by pairing a Skill with a 2-piece Hot Loot Set or active street condition.');
+      const grid = el('div', 'ux-fl-grid');
+      for (const item of list(syn?.catalog)) {
+        const card = el('article', `ux-fl-card${item.unlocked ? ' is-near' : ''}`);
+        card.append(el('span', 'ux-scope-label', item.unlocked ? 'SYNERGY READY' : 'LOCKED'),
+          el('strong', '', item.name), el('small', '', item.triggerText), el('p', 'ux-progress-note', item.summary));
+        grid.append(card);
+      }
+      root.append(grid);
+      const row = el('div', 'ux-progress-actions');
+      row.append(button('Generate 6-Char Build Code', async () => {
+        const res = await runPost('/v1/ux/tactics/share', {}, 'Share build code', []);
+        const code = res?.body?.displayCode;
+        if (code) {
+          lastSharedBuildCode = code;
+          navigator.clipboard?.writeText(code).catch(() => {});
+          notify?.(`Build code ${code} saved and copied.`, true);
+          render();
+        }
+      }));
+      if (lastSharedBuildCode) row.append(el('span', 'ux-fl-code', lastSharedBuildCode));
+      root.append(row);
+      return root;
+    }
     async function render() {
       if (!ensureScope()) return;
       const me = getState().me, tab = getState().currentTab, requestedScope = scope, currentRevision = revision;
@@ -655,14 +854,28 @@
       else if (tabTracks[tab]?.length) mount(active, 'context-trades', contextualTracks);
       // Life's renderer already reads its four progression boards. Reuse observe() instead of
       // racing those reads from refresh(). Extra archives load on entry, never on sheet polls.
-      const needs = tab === 'profile' ? ['skills', 'seasons', 'collection', 'mysteries']
+      const needs = tab === 'start' ? ['horizons', 'caper', 'comeback']
+        : tab === 'streets' ? ['horizons']
+        : tab === 'speakeasy' ? ['booth']
+        : tab === 'life' ? ['tactics']
+        : tab === 'profile' ? ['skills', 'seasons', 'collection', 'mysteries']
         : tab === 'estate' ? ['collection', 'mysteries']
-        : ['map', 'city'].includes(tab) ? ['collection'] : [];
+        : tab === 'city' ? ['collection', 'referendum']
+        : tab === 'map' ? ['collection'] : [];
       if (entered) await Promise.all(needs.map(load));
       if (requestedScope !== activeScope() || currentRevision !== revision || getState().currentTab !== tab) return;
       mount(document.querySelector('#sheet-body'), 'goal', goalTracker);
+      if (tab === 'start') {
+        if (boards.comeback?.eligible || boards.comeback?.active) mount(active, 'comeback', comebackPanel);
+        else active?.querySelector('[data-ux-progression="comeback"]')?.remove();
+        if (boards.horizons) mount(active, 'horizons', horizonsPanel);
+        if (boards.caper) mount(active, 'caper', caperPanel);
+      }
+      if (tab === 'streets' && boards.horizons) mount(active, 'horizons', horizonsPanel);
+      if (tab === 'speakeasy' && boards.booth) mount(active, 'booth', boothPanel);
       if (tab === 'life') mount(active, 'life', () => {
         const root = el('div', 'ux-progress-hub'); root.append(heading('Make your next move count', 'Your progression dossier'), goalPicker(), unlockPreview(), permanencePanel(), openingPanel());
+        if (boards.tactics?.synergies) root.append(synergyPanel());
         if (boards.skills) root.append(treePanel()); if (boards.underworld) root.append(npcPanel());
         if (boards.seasons) root.append(seasonPanel()); root.append(scrapbookPanel());
         const failure = loadingNote(needs); if (failure) root.append(failure); return root;
@@ -672,7 +885,10 @@
         if (boards.collection) root.append(journalPanel()); if (boards.seasons) root.append(seasonPanel()); root.append(scrapbookPanel());
         const failure = loadingNote(needs); if (failure) root.append(failure); return root;
       });
-      if (['map', 'city'].includes(tab)) mount(active, 'map', mapPanel);
+      if (['map', 'city'].includes(tab)) {
+        mount(active, 'map', mapPanel);
+        if (tab === 'city' && boards.referendum) mount(active, 'referendum', referendumPanel);
+      }
       if (tab === 'estate') mount(active, 'estate-journal', journalPanel);
       // The selected earned title stays close to the character portrait.
       const title = earnedTitles(getState().me, boards).find(t => t.id === data.title);
