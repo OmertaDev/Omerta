@@ -13,7 +13,7 @@ import { getDaily } from './growth.ts';
 import { hustleBoard } from './hustle.ts';
 import { cornerBoard } from './corner.ts';
 import { regimenBoard } from './regimen.ts';
-import { CONSTANTS, ROAD_TO_30_MILESTONES, dailyLiveFor, flashpointOf, hospitalized, hotLootItemOf, jailed, levelOf, pathFx, safeHoused, usd, witproActive } from './rules.ts';
+import { CONSTANTS, DUELS, ENDGAME_MILESTONES, HOT_LOOT_CONFIG, PACING, ROAD_TO_30_MILESTONES, cleanHandsRankOf, dailyLiveFor, duelDivisionOf, flashpointOf, hospitalized, hotLootItemOf, jailed, levelOf, pathFx, safeHoused, usd, witproActive } from './rules.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
 import { accrued, decayedScrutiny, isCold, isTorched } from './business.ts';
 import { dailyCaperSeedOf } from './caper.ts';
@@ -399,6 +399,110 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   const criticalAlerts = alerts.filter((a) => a.severity === 'critical');
   const quietAlertCount = Math.max(0, alerts.length - criticalAlerts.length);
 
+  // Zero-extra-query 3-Horizon Near-Miss summary piggybacked on /v1/day so Start Here & Streets
+  // render all 3 bars immediately without firing extra boot-time HTTP requests.
+  const curRep = Number(ch.respect || 0);
+  const repForLvl = (t: number) => Math.max(0, Math.pow(Math.max(0, t - 1), 2) * Number(PACING.LEVEL_DIVISOR || 10));
+  const floorRep = repForLvl(lvl);
+  const nextRep = repForLvl(lvl + 1);
+  const lvlSpan = Math.max(1, nextRep - floorRep);
+  const lvlPct = Math.max(0, Math.min(100, Math.round(((curRep - floorRep) / lvlSpan) * 100)));
+  const topC = openJobs.slice().sort((a: { progress?: unknown; goal?: unknown }, b: { progress?: unknown; goal?: unknown }) =>
+    (Number(b.progress || 0) / Math.max(1, Number(b.goal || 1))) - (Number(a.progress || 0) / Math.max(1, Number(a.goal || 1))))[0];
+  const pityMax = Number(HOT_LOOT_CONFIG.PITY_MAX || 8);
+  const nowHorizon = topC
+    ? (() => {
+        const cur = Math.min(Number(topC.goal || 1), Number(topC.progress || 0));
+        const goal = Math.max(1, Number(topC.goal || 1));
+        const pct = Math.min(100, Math.round((cur / goal) * 100));
+        return {
+          id: 'horizon:now:contract',
+          horizon: 'now',
+          eyebrow: 'NOW · 2 MIN',
+          title: String(topC.name || 'Daily Contract'),
+          current: cur,
+          target: goal,
+          pct,
+          nearMiss: pct >= 65,
+          detail: cur >= goal ? 'Ready to collect!' : `${goal - cur} more to clear`,
+          tab: String(topC.tab || 'streets'),
+          cta: cur >= goal ? 'Collect' : 'Work it',
+        };
+      })()
+    : {
+        id: 'horizon:now:caper',
+        horizon: 'now',
+        eyebrow: 'NOW · 3 MIN',
+        title: `Daily Caper · ${todayCaperCode}`,
+        current: 0,
+        target: 5,
+        pct: 0,
+        nearMiss: false,
+        detail: `5 seeded stops live · Pity cap ${pityMax} loud jobs`,
+        tab: 'start',
+        cta: 'Run Caper',
+      };
+  const tonightHorizon = !hustle.done && Number(hustle.step || 0) >= 1
+    ? {
+        id: 'horizon:tonight:hustle',
+        horizon: 'tonight',
+        eyebrow: 'TONIGHT · SESSION',
+        title: "Tonight's Hustle",
+        current: Math.min(3, Number(hustle.step || 0)),
+        target: 3,
+        pct: Math.round((Math.min(3, Number(hustle.step || 0)) / 3) * 100),
+        nearMiss: Number(hustle.step || 0) >= 2,
+        detail: `Step ${Number(hustle.step || 0) + 1}/3 — ${String(hustle.what || 'Finish the run')}`,
+        tab: 'streets',
+        cta: 'Continue Hustle',
+      }
+    : {
+        id: `horizon:tonight:level:${lvl + 1}`,
+        horizon: 'tonight',
+        eyebrow: 'TONIGHT · SESSION',
+        title: `Reach Level ${lvl + 1}`,
+        current: Math.max(0, curRep - floorRep),
+        target: lvlSpan,
+        pct: lvlPct,
+        nearMiss: lvlPct >= 70,
+        detail: `${Math.max(1, nextRep - curRep).toLocaleString()} respect to next level`,
+        tab: 'streets',
+        cta: 'Pull a Job',
+      };
+  const curElo = Number(ch.duel_elo || DUELS.ELO_START);
+  const curDiv = duelDivisionOf(curElo);
+  const nextDiv = (DUELS.DIVISIONS as Array<{ name: string; min: number }>).find((d) => d.min > curElo) || null;
+  const nextEndgame = ENDGAME_MILESTONES.find((m) => lvl < m.level) || ENDGAME_MILESTONES[ENDGAME_MILESTONES.length - 1];
+  const seasonHorizon = nextDiv && curElo > DUELS.ELO_START
+    ? {
+        id: `horizon:season:duel:${nextDiv.name}`,
+        horizon: 'season',
+        eyebrow: 'SEASON · META',
+        title: `Dueling Division · ${nextDiv.name}`,
+        current: curElo,
+        target: nextDiv.min,
+        pct: Math.max(0, Math.min(100, Math.round(((curElo - Number(curDiv.min || 0)) / Math.max(1, nextDiv.min - Number(curDiv.min || 0))) * 100))),
+        nearMiss: curElo >= nextDiv.min - 40,
+        detail: `${nextDiv.min - curElo} ELO to promote out of ${curDiv.name}`,
+        tab: 'pvp',
+        cta: 'Duel Ladder',
+      }
+    : {
+        id: `horizon:season:endgame:${nextEndgame.level}`,
+        horizon: 'season',
+        eyebrow: 'SEASON · META',
+        title: `L${nextEndgame.level} ${nextEndgame.prestigeTitle}`,
+        current: lvl,
+        target: nextEndgame.level,
+        pct: Math.min(100, Math.round((lvl / Math.max(1, nextEndgame.level)) * 100)),
+        nearMiss: lvl >= nextEndgame.level - 5,
+        detail: `${Math.max(0, nextEndgame.level - lvl)} levels to unlock ${nextEndgame.title}`,
+        tab: 'life',
+        cta: 'View Spine',
+      };
+  const cleanStreak = Number(h?.acct?.clean_streak || 0);
+  const cleanBest = Number(h?.acct?.clean_streak_best || 0);
+
   return {
     items,
     alerts,
@@ -417,6 +521,14 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       quietAlertCount,
       todayCaperCode,
       comeback,
+    },
+    horizons: {
+      horizons: [nowHorizon, tonightHorizon, seasonHorizon],
+      cleanHands: {
+        streak: cleanStreak,
+        best: cleanBest,
+        rank: cleanHandsRankOf(cleanBest).title,
+      },
     },
   };
 }
