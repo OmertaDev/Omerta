@@ -2182,6 +2182,10 @@ async function seedLists() {
     await q("UPDATE characters SET loc='neon' WHERE id=$1", [charId]);
     await si('POST', '/v1/city/home/activate', token, { furnishings: ['cipher_desk', 'workbench', 'wall_safe'] });
     await si('POST', '/v1/city/home/host', token, { puzzleId: 'evening-notebook' });
+    // 7) NPC family war / blood-war / conquest rows so sheetModal leaderboards have live elements
+    await q('UPDATE account_persistent SET family_wars_won=GREATEST(family_wars_won, 1), family_war=GREATEST(family_war, 250000) WHERE account_id=$1', [acct]);
+    await q(`UPDATE gangs SET held_by_gang=(SELECT id FROM gangs WHERE NOT npc_flag LIMIT 1)
+              WHERE id=(SELECT id FROM gangs WHERE npc_flag LIMIT 1) AND held_by_gang IS NULL`);
   });
   // Warm the LAZY single-use param fixtures before the jail below — they memoize at first use,
   // which is now after seedLists, and a jailed fixture can't open a ring table or place a call.

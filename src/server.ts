@@ -2911,7 +2911,7 @@ export async function buildServer() {
   registerCommands(app, { pool, auth });
   registerGateway(app, { pool, auth });
   registerDefi(app, { pool, checkPublicRateLimit: (o) => (rateLimitsEnabled() ? checkPublicRateLimit(o) : Promise.resolve(null)) });
-  registerUx(app, { pool, auth });
+  registerUx(app, { pool, auth, modAuth });
   registerCaper(app, { pool, auth });
   app.get('/v1/comeback', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>

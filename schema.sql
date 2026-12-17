@@ -5926,3 +5926,26 @@ CREATE TABLE IF NOT EXISTS city_referendum_votes (
 );
 CREATE INDEX IF NOT EXISTS idx_city_referendum_tally ON city_referendum_votes (cycle, proposal_id, choice);
 
+-- Studio Polish Wave 1 (Stage 5 Feedback Flywheel): authenticated in-game friction & bug notes
+-- with automatic screen/skin/viewport/last-error diagnostics for agent-led weekly triage waves.
+CREATE TABLE IF NOT EXISTS player_feedback (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  character_id TEXT,
+  character_name TEXT,
+  category TEXT NOT NULL DEFAULT 'friction',
+  message TEXT NOT NULL,
+  screen TEXT,
+  skin TEXT,
+  viewport TEXT,
+  character_level INT,
+  last_error TEXT,
+  user_agent TEXT,
+  status TEXT NOT NULL DEFAULT 'new',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT player_feedback_category_ck CHECK (category IN ('bug', 'friction', 'balance', 'audio_visual', 'idea')),
+  CONSTRAINT player_feedback_status_ck CHECK (status IN ('new', 'triaged', 'shipped', 'noise'))
+);
+CREATE INDEX IF NOT EXISTS idx_player_feedback_created ON player_feedback (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_player_feedback_acct_recent ON player_feedback (account_id, created_at DESC);
+

@@ -181,10 +181,13 @@ try {
   try {
     await one.query('BEGIN'); await two.query('BEGIN');
     await one.query("UPDATE social_claims SET paid=true WHERE account_id='race-a' AND NOT paid");
-    const losing = two.query("UPDATE social_claims SET paid=true WHERE account_id='race-b' AND NOT paid");
+    const losing = two.query("UPDATE social_claims SET paid=true WHERE account_id='race-b' AND NOT paid")
+      .then(() => ({ ok: true, error: null }), (error) => ({ ok: false, error }));
     await new Promise(resolve => setTimeout(resolve, 20));
     await one.query('COMMIT');
-    await assert.rejects(losing, error => error.code === '23505');
+    const lost = await losing;
+    assert.equal(lost.ok, false, 'losing transaction must reject duplicate receipt');
+    assert.equal(lost.error?.code, '23505');
     await two.query('ROLLBACK');
   } finally {
     await one.query('ROLLBACK').catch(() => {}); await two.query('ROLLBACK').catch(() => {});

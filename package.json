@@ -39,6 +39,7 @@
     "art:responsive": "node tools/responsive-art.mjs",
     "mobile": "node tools/mobile.js",
     "ui:quality": "node tools/public-ui.js",
+    "feedback:triage": "node tools/feedback-triage.js",
     "test:identity-checkout": "node test/identity-checkout.js && node test/identity-checkout-client.js && node test/identity-checkout-api.js",
     "test:identity-checkout:postgres": "node test/identity-checkout-api.js --postgres",
     "pollcost": "node tools/pollcost.js",

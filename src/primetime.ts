@@ -14,11 +14,12 @@ function windowOf(day: DomainValue) {
 }
 
 export function statusNow(now = Date.now()) {
-  const testLive = process.env.PRIME_TIME_LIVE === 'on';
+  const testOff = process.env.PRIME_TIME_LIVE === 'off';
+  const testLive = !testOff && process.env.PRIME_TIME_LIVE === 'on';
   const today = dayOf(now);
   let w = windowOf(today);
   if (!testLive && now >= w.end) w = windowOf(today + 1);  // today's is over → the next night
-  const live = testLive || (now >= w.start && now < w.end);
+  const live = !testOff && (testLive || (now >= w.start && now < w.end));
   return {
     pt: w.pt, start: w.start, end: w.end, live,
     secondsToStart: live ? 0 : Math.max(0, Math.round((w.start - now) / 1000)),

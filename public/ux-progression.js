@@ -305,16 +305,38 @@
       }
       return res;
     }
-    function mount(parent, key, factory) {
+    const TOP_SLOT_ORDER = ['comeback', 'caper', 'horizons'];
+    function mount(parent, key, factory, opts = {}) {
       if (!parent) return;
+      const { primary = false, position = 'append' } = opts;
       let host = parent.querySelector(`[data-ux-progression="${key}"]`);
       const me = getState().me;
       const signature = JSON.stringify([{ id: me?.id, name: me?.name, generation: me?.generation,
-        level: me?.level, loc: me?.loc, honor: me?.honor, trades: me?.trades, cash: me?.cash, assets: me?.assets, eff: me?.eff }, boards, data, failed, key]);
+        level: me?.level, loc: me?.loc, honor: me?.honor, trades: me?.trades, cash: me?.cash, assets: me?.assets, eff: me?.eff }, boards, data, failed, key, primary, position]);
       if (host?.dataset.signature === signature) return;
       // Do not replace a form while its user is interacting with it.
       if (host && host.contains(document.activeElement) && /^(SELECT|INPUT)$/.test(document.activeElement.tagName)) return;
-      if (!host) { host = el('section', 'ux-progression'); host.dataset.uxProgression = key; parent.append(host); }
+      if (!host) {
+        host = el('section', 'ux-progression');
+        host.dataset.uxProgression = key;
+        if (primary) host.dataset.uxPrimary = 'true';
+        if (position === 'top') {
+          const rank = TOP_SLOT_ORDER.indexOf(key);
+          let anchor = null;
+          if (rank > 0) {
+            for (let i = rank - 1; i >= 0; i--) {
+              const prev = parent.querySelector(`:scope > [data-ux-progression="${TOP_SLOT_ORDER[i]}"]`);
+              if (prev) { anchor = prev; break; }
+            }
+          }
+          if (anchor) anchor.after(host);
+          else parent.prepend(host);
+        } else {
+          parent.append(host);
+        }
+      } else if (primary && host.dataset.uxPrimary !== 'true') {
+        host.dataset.uxPrimary = 'true';
+      }
       host.dataset.signature = signature;
       host.querySelectorAll('details').forEach(node => openPanels.set(`${key}:${node.dataset.panel}`, node.open));
       host.replaceChildren(factory());
@@ -706,11 +728,13 @@
       if (!cap) {
         root.append(el('p', 'ux-progress-note', 'Run today’s deterministic 3-minute roguelike heist with 1-of-3 perk drafts and ghost leaderboards.'));
         const row = el('div', 'ux-progress-actions');
-        row.append(button(seed ? `Open Seed ${seed}` : 'Open Today’s Caper', async () => {
+        const openBtn = button(seed ? `Open Seed ${seed}` : 'Open Today’s Caper', async () => {
           loaded.caper = 0;
           await load('caper');
           await render();
-        }));
+        });
+        openBtn.classList.add('prime');
+        row.append(openBtn);
         root.append(row);
         return root;
       }
@@ -750,8 +774,10 @@
           root.append(el('p', 'ux-fl-meta', `Today’s best: ${count(best.score)} pts (${best.status}) · Personal best ${count(cap?.profile?.bestScore)} · Streak ${count(cap?.profile?.streak)}d`));
         }
         const row = el('div', 'ux-progress-actions');
-        row.append(button(best ? `Run Seed ${seed} Again` : `Start Seeded Caper (${seed})`, () =>
-          runPost('/v1/caper/start', { seedCode: seed, ...(cap?.ghost?.name ? { ghost: cap.ghost.name } : {}) }, 'Start Daily Caper', ['caper', 'horizons'])));
+        const startBtn = button(best ? `Run Seed ${seed} Again` : `Start Seeded Caper (${seed})`, () =>
+          runPost('/v1/caper/start', { seedCode: seed, ...(cap?.ghost?.name ? { ghost: cap.ghost.name } : {}) }, 'Start Daily Caper', ['caper', 'horizons']));
+        startBtn.classList.add('prime');
+        row.append(startBtn);
         if (best?.sharePath) {
           row.append(button('Copy Ghost Challenge Link', () => {
             const url = `${window.location.origin}${best.sharePath}`;
@@ -892,13 +918,13 @@
       if (requestedScope !== activeScope() || currentRevision !== revision || getState().currentTab !== tab) return;
       mount(document.querySelector('#sheet-body'), 'goal', goalTracker);
       if (tab === 'start') {
-        if (boards.comeback?.eligible || boards.comeback?.active) mount(active, 'comeback', comebackPanel);
+        if (boards.comeback?.eligible || boards.comeback?.active) mount(active, 'comeback', comebackPanel, { primary: true, position: 'top' });
         else active?.querySelector('[data-ux-progression="comeback"]')?.remove();
-        if (boards.horizons) mount(active, 'horizons', horizonsPanel);
-        if (boards.caper || boards.caperPreview || initialCaperSeed) mount(active, 'caper', caperPanel);
+        if (boards.caper || boards.caperPreview || initialCaperSeed) mount(active, 'caper', caperPanel, { primary: true, position: 'top' });
+        if (boards.horizons) mount(active, 'horizons', horizonsPanel, { primary: true, position: 'top' });
       }
-      if (tab === 'streets' && boards.horizons) mount(active, 'horizons', horizonsPanel);
-      if (tab === 'speakeasy') mount(active, 'booth', boothPanel);
+      if (tab === 'streets' && boards.horizons) mount(active, 'horizons', horizonsPanel, { primary: true });
+      if (tab === 'speakeasy') mount(active, 'booth', boothPanel, { primary: true });
       if (tab === 'life') mount(active, 'life', () => {
         const root = el('div', 'ux-progress-hub'); root.append(heading('Make your next move count', 'Your progression dossier'), goalPicker(), unlockPreview(), permanencePanel(), openingPanel(), synergyPanel());
         if (boards.skills) root.append(treePanel()); if (boards.underworld) root.append(npcPanel());
