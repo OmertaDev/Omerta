@@ -1003,7 +1003,7 @@ async function progressionActions(
         basis: 'Caps asset forfeiture below full trial seizure when indictment grace is expiring.' }));
     }
   } else if (Number(ch.heat_exposure || 0) >= LAW.WATCH) {
-    const bribeCost = bribeCostOf(Number(ch.heat_exposure || 0));
+    const bribeCost = bribeCostOf(Number(ch.heat_exposure || 0), Number(ch.cash || 0) + Number(ch.bank || 0));
     if (bribeCost > 0 && cash - bribeCost >= reserve) {
       out.push(valued({
         id: 'law:bribe', kind: 'empire_growth', label: 'Bribe beat cops to cool Bureau file',

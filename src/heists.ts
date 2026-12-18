@@ -372,6 +372,9 @@ export async function standInHeist(ch: CharacterRecord, heistId: DomainValue, bo
   if (hospitalized(ch)) throw new GameError('hosp', "Not in your condition. See the Doc first.");
   const members = (await client.query('SELECT role, hired FROM crew_heist_members WHERE heist_id=$1', [heistId])).rows;
   if (members.length >= job.crew) throw new GameError('full', 'The crew is already set.');
+  const hiredCount = members.filter((m: DomainValue) => m.hired).length;
+  if (hiredCount >= HEIST_FILL_MAX)
+    throw new GameError('fill_capped', `${job.name} takes at most ${HEIST_FILL_MAX} hired hand or stand-in — recruit real crew for the remaining seats.`);
   const fee = Math.max(HEIST_STANDIN.MIN_FEE, Math.round(job.stake * HEIST_STANDIN.STAKE_MULT));
   if (Number(ch.cash) < fee) {
     throw new GameError('cash', `A specialist stand-in demands ${usd(fee)} up front.`);
@@ -686,8 +689,8 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     const hlFx = aggregateHotLootFx(hotLootByChar.get(String(m.id)) || []);
     return a + Number(m[statKey]) + Number((hlFx as DomainValue)[statKey] || 0);
   }, 0) / realCrew.length;
-  const standinSeats = members.filter((m: DomainValue) => m.hired && m.committed_until).length;
-  const caseBonus = Math.min(HEIST_CASE_MAX, members.filter((m: DomainValue) => m.cased).length * HEIST_CASE_STEP + standinSeats * 0.02);
+  const caseBonus = Math.min(HEIST_CASE_MAX, members.filter((m: DomainValue) => m.cased).length * HEIST_CASE_STEP);
+  const humanCrewBonus = Math.min(0.12, Math.max(0, realCrew.length - 1) * 0.04);
   let lockToolBonus = 0;
   let lockToolHolder: DomainValue = null;
   for (const m of realCrew) {
@@ -749,7 +752,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
       break;
     }
   }
-  const totalSynergyBonus = crewPactBonus + crewRankBonus + vouchBonus + homePrepBonus;
+  const totalSynergyBonus = crewPactBonus + crewRankBonus + vouchBonus + homePrepBonus + humanCrewBonus;
   const p = process.env.HEIST_P != null ? Number(process.env.HEIST_P)
     : Math.min(0.92, Math.max(0.15, job.base + (avgRoleStat * 3 - 30) / 1000 + caseBonus + lockToolBonus + totalSynergyBonus));
   const breakdown = {
@@ -757,7 +760,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     avgRoleStat: Math.round(avgRoleStat),
     caseBonusPct: Math.round(caseBonus * 100),
     lockToolPct: Math.round(lockToolBonus * 100),
-    crewSynergyPct: Math.round(((crewPactSynergy ? 0.04 : 0) + crewRankBonus + vouchBonus + homePrepBonus) * 100),
+    crewSynergyPct: Math.round(((crewPactSynergy ? 0.04 : 0) + crewRankBonus + vouchBonus + homePrepBonus + humanCrewBonus) * 100),
   };
   const roll = Math.random();
   await h.rngLog(client, ch.id, `heist:${job.id}`, roll, `${roll < p ? 'score' : 'bust'} (P ${p.toFixed(3)}, crew ${crewRows.length}${caseBonus ? `, cased +${caseBonus.toFixed(2)}` : ''})`);
@@ -778,7 +781,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
       const avgLvl = realCrew.reduce((a: DomainValue, m: DomainValue) => a + levelOf(Number(m.respect)), 0) / realCrew.length; // hired hands don't set the pot's caliber (roll-neutral)
       pot = Math.floor(rand(job.takePerLvl[0], job.takePerLvl[1]) * avgLvl);
     }
-    const effCrew = realCrew.length + hiredIds.size * 0.25;
+    const effCrew = realCrew.length + hiredIds.size * 0.50;
     const unit = pot / (HEIST_LEADER_WEIGHT + Math.max(0, effCrew - 1));
     const shares: DomainRow = {};
     for (const m of crewRows) shares[m.id] = Math.floor(unit * (m.id === row.leader_character ? HEIST_LEADER_WEIGHT : 1));
@@ -922,7 +925,7 @@ export async function heistBoard(pool: DomainValue, characterId: DomainValue) {
       readySince: autoRow?.ready_since ? new Date(autoRow.ready_since).toISOString() : null,
       deputyTriggerReady: !isLeader && crewReady && myCommitted && deputyReadySeconds === 0,
       deputyReadySeconds,
-      standinFee, standinReady: isLeader && crew.length < j.crew,
+      standinFee, standinReady: isLeader && crew.length < j.crew && hiredNow < HEIST_FILL_MAX,
       crew: crew.map((c: DomainValue) => ({ characterId: c.character_id, name: c.name, role: c.role, cased: !!c.cased, hired: !!c.hired, ...heistMemberReadiness(c) })), crewNeeded: j.crew - crew.length,
       expired: stale(mine),
       crewReady,

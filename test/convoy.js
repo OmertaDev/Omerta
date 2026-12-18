@@ -148,14 +148,18 @@ assert.equal(r.body.win, false, 'a weakling bounces off heavy guards');
 assert.equal(Number((await pool.query(`SELECT ambushes FROM convoys WHERE id='${cid3}'`)).rows[0].ambushes), 0, "willy's sacrifice consumed NO hijack slot");
 await seedCh(willy.id, 'hosp_until=NULL, energy=200, ammo=100');
 assert.equal((await call('POST', `/v1/convoy/${cid3}/ambush`, { token: willy.token })).body.error, 'once', 'but his own play is spent');
-// hijack 1 takes EVERYTHING — the insured loss is stamped; hijacks 2+3 fight worn guards
+// hijack 1 takes EVERYTHING off the truck — insured freight is bonded so raider nets 50% (collusion-proof!) while full lost value stamps onto insured_loss
 await seedCh(b1.id, 'energy=200, ammo=100, muscle=500, speed=500');
 r = await call('POST', `/v1/convoy/${cid3}/ambush`, { token: b1.token });
-assert.equal(r.body.win, true, 'bruno takes the lot'); assert.equal(r.body.taken, 10, 'the whole manifest');
+assert.equal(r.body.win, true, 'bruno hits the insured truck'); assert.equal(r.body.taken, 5, 'bonded insured freight halves raider take so shipper+raider collusion stays strictly -EV');
+assert.equal(r.body.lostByShipper, 10, 'all 10 units are cleared off the truck');
+assert.equal(r.body.bonded, true, 'response flags bonded insured seizure');
 assert.equal((await call('POST', `/v1/convoy/${cid3}/ambush`, { token: b1.token })).body.error, 'once', 'bruno had his play');
 assert.equal(Number((await pool.query(`SELECT insured_loss FROM convoys WHERE id='${cid3}'`)).rows[0].insured_loss), value, 'the lost value is on the policy');
 assert.equal((await call('GET', '/v1/convoys', { token: sam.token })).body.mine.insuranceDue,
-  Math.floor(value * CONVOY.INSURE_PAYOUT_BPS / 10000), 'the shipper sees the claim due');
+  Math.floor(value * CONVOY.INSURE_PAYOUT_BPS / 10000), 'the shipper sees the policy claim due');
+assert.equal((await call('GET', '/v1/convoys', { token: sam.token })).body.mine.insuranceClaimable,
+  Math.min(Math.floor(value * CONVOY.INSURE_PAYOUT_BPS / 10000), premium), 'the shipper also sees the exact live pool-bounded payout');
 await seedCh(b2.id, 'energy=200, ammo=100, muscle=500, speed=500');
 assert.equal((await call('POST', `/v1/convoy/${cid3}/ambush`, { token: b2.token })).body.win, true, 'hijack two (empty truck, worn guards)');
 await seedCh(b3.id, 'energy=200, ammo=100, muscle=500, speed=500');
@@ -175,11 +179,13 @@ await seedCh(sam.id, "loc='neon', safe_until = now() + interval '1 hour'");
 assert.equal((await call('POST', `/v1/convoy/${cid3}/collect`, { token: sam.token })).body.error, 'safe', 'nobody signs for freight from a safehouse');
 await seedCh(sam.id, 'safe_until=NULL');
 const samPreClaim = (await meOf(sam.token)).cash;
+const expectedPooledPayout = Math.min(Math.floor(value * CONVOY.INSURE_PAYOUT_BPS / 10000), premium + hPremium);
 r = await call('POST', `/v1/convoy/${cid3}/collect`, { token: sam.token });
 assert.equal(r.code, 200, 'the empty run settles'); assert.equal(r.body.collected, 0, 'nothing survived');
-assert.equal(r.body.insurance, premium, 'the payout is CAPPED at his own lifetime premiums — not the fattened pool');
-assert.equal((await meOf(sam.token)).cash, samPreClaim + premium, 'the claim landed');
-assert.equal(Number((await pool.query('SELECT pool FROM convoy_insurance WHERE id=1')).rows[0].pool), hPremium, "harry's premium is untouched — colluders can't drain other shippers");
+assert.equal(r.body.insurance, expectedPooledPayout, 'true risk-pooled insurance pays up to 50% of loss bounded by live pool (exceeding solo 10% premium)');
+assert(r.body.insurance > premium, 'honest shipper recovers more than their own single 10% premium');
+assert.equal((await meOf(sam.token)).cash, samPreClaim + expectedPooledPayout, 'the pooled claim landed');
+assert.equal(Number((await pool.query('SELECT pool FROM convoy_insurance WHERE id=1')).rows[0].pool), (premium + hPremium) - expectedPooledPayout, 'the insurance pool decremented cleanly');
 const checks2 = (await runLedgerInvariants(pool, { alert: false })).checks;
 assert(checks2.find((c) => c.name === 'convoy insurance pool').ok, 'the insurance-pool §10.4 check reconciles (premiums − payouts)');
 

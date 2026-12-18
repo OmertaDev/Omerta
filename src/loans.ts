@@ -926,13 +926,19 @@ export async function voidLoansAtDeath(client: PoolClientLike, victimId: DomainV
         }
       }
       const pomr = Math.floor(Number(l.collateral_omr) || 0);
+      let lenderOmrReturned = 0;
+      let lenderOmrLooted = 0;
       if (pomr > 0 && l.lender_character !== 'HOUSE') {
-        const loot = killerCh && lootRate > 0 && h.acct ? Math.floor(pomr * Math.min(1, M3.OMR_LOOT_IDLE)) : 0;
+        // Cap third-party collateral death loot at M3.OMR_LOOT_COMMITTED (20%) — equivalent to staked $OMR so alt-ring loans
+        // gain zero loot-shelter advantage over staking while protecting 80% of honest lenders' secured collateral.
+        const loot = killerCh && lootRate > 0 && h.acct ? Math.floor(pomr * Math.min(1, M3.OMR_LOOT_COMMITTED)) : 0;
         if (loot > 0) {
           h.acct.omr = Number(h.acct.omr) + loot; // the killer is the in-memory actor — never SQL
           await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: loot, reason: 'loan:pledge:loot', counterparty: victimId });
         }
         const rest = pomr - loot;
+        lenderOmrLooted = loot;
+        lenderOmrReturned = rest;
         if (rest > 0) {
           if (killerCh && killerCh.id === l.lender_character && h.acct) {
             h.acct.omr = Number(h.acct.omr) + rest; // the lender IS the killer — in-memory, never SQL
@@ -949,7 +955,9 @@ export async function voidLoansAtDeath(client: PoolClientLike, victimId: DomainV
       if (l.lender_character !== 'HOUSE') {
         await h.notify(client, l.lender_character, 'loan_defaulted', {
           reason: 'borrower_dead',
-          omr: Math.floor(Number(l.collateral_omr) || 0),
+          omr: lenderOmrReturned,
+          looted: lenderOmrLooted,
+          pledged: pomr,
           car: carRepossessed,
         });
       }

@@ -339,6 +339,28 @@ assert(lb.crews.some((c) => c.name === 'Heist Hank'), 'the notorious crew is on 
   assert.equal(execCommitted.code, 200, `committed crew executes cleanly: ${JSON.stringify(execCommitted.body)}`);
 }
 
+// ── STAND-IN CAP: solo leader cannot stack multiple NPC stand-ins past HEIST_FILL_MAX ──
+{
+  await reset();
+  // Ensure an eligible 3-person job (vault requires crew: 3) + 2 free NPC hands
+  await seedCh(hank.id, 'respect=100000, cash=500000');
+  const npc1 = await mk('Free Hand One');
+  const npc2 = await mk('Free Hand Two');
+  await seedCh(npc1.id, "is_npc=true, loc='docks', respect=50000");
+  await seedCh(npc2.id, "is_npc=true, loc='docks', respect=50000");
+  const plan3 = await call('POST', '/v1/heists/plan', { token: hank.token, body: { job: 'armored' } });
+  assert.equal(plan3.code, 200, JSON.stringify(plan3.body));
+  const hid3 = plan3.body.id;
+  const s1 = await call('POST', `/v1/heists/${hid3}/standin`, { token: hank.token, body: {} });
+  assert.equal(s1.code, 200, `first NPC stand-in allowed: ${JSON.stringify(s1.body)}`);
+  const boardAfter1 = (await call('GET', '/v1/heists', { token: hank.token })).body;
+  assert.equal(boardAfter1.mine.standinReady, false, 'standinReady turns false once HEIST_FILL_MAX is reached');
+  const s2 = await call('POST', `/v1/heists/${hid3}/standin`, { token: hank.token, body: {} });
+  assert.equal(s2.code, 400);
+  assert.equal(s2.body.error, 'fill_capped', 'second NPC stand-in is blocked — solo play cannot fill all co-op seats with NPCs');
+  await call('POST', `/v1/heists/${hid3}/leave`, { token: hank.token });
+}
+
 // ── §10.4: the vocabulary knows every heist reason (incl. heist:fence) ──
 const vocab = (await runLedgerInvariants(pool, { alert: false })).checks.find((c) => c.name === 'reason vocabulary');
 assert(vocab.ok, `heist:crew*/heist:inside/heist:fence ride the 'heist' prefix (${JSON.stringify(vocab.unknown || [])})`);

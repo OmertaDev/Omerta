@@ -45,7 +45,7 @@ export function lawBoard(ch: CharacterRecord, h: DomainValue) {
     maxFrontScrutiny,
     thresholds: { watched: LAW.WATCHED_AT, investigation: LAW.INVESTIGATE_AT, indict: LAW.INDICT_AT },
     watch: LAW.WATCH,                                   // heat above this feeds the case
-    bribeCost: indicted ? null : bribeCostOf(exposure), // the beat cop can't drop a filed case
+    bribeCost: indicted ? null : bribeCostOf(exposure, Number(ch.cash || 0) + Number(ch.bank || 0)), // the beat cop can't drop a filed case
     bribeClears: LAW.BRIBE_CLEAR,
     retainer: { cost: LAW.RETAINER_COST,
       active: retainerActive(ch),
@@ -99,7 +99,7 @@ export async function bribe(ch: CharacterRecord, client: PoolClientLike, h: Acti
   if (safeHoused(ch)) throw new GameError('safe', "You won't meet a cop while you're to ground.");
   const exposure = Number(ch.heat_exposure || 0);
   if (exposure < LAW.WATCH) throw new GameError('clean', "Nothing to bribe away — you're not on anyone's radar.");
-  const cost = bribeCostOf(exposure);
+  const cost = bribeCostOf(exposure, Number(ch.cash || 0) + Number(ch.bank || 0));
   if (Number(ch.cash) < cost) throw new GameError('cash', `The envelope needs ${usd(cost)}.`);
   ch.cash = Number(ch.cash) - cost;
   ch.heat_exposure = Math.max(0, exposure - LAW.BRIBE_CLEAR);

@@ -315,7 +315,14 @@ export function vaultRefillSeconds(acct: AccountPersistentRecord, now: DomainVal
   return Math.max(1, Math.ceil(need / TREASURY.CLAIM_DAILY_OMR * TREASURY.CLAIM_WINDOW_MS / 1000));
 }
 
+export const ethVaultPayoutLive = () => {
+  const flag = String(process.env.ETH_VAULT_PAYOUT_LIVE || '').trim().toLowerCase();
+  return flag === 'on' || flag === 'true' || flag === '1';
+};
+
 export async function claimVaulted(ch: CharacterRecord, omr: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (!ethVaultPayoutLive())
+    throw new GameError('vault_dormant', 'The ETH vault payout rail is dormant pre-launch — no $OMR was burned.');
   if (jailed(ch))
     throw new GameError('jailed', "You can't move money into the vault from a cell.");
   if (!h.acct.minted)
@@ -386,14 +393,17 @@ export async function vaultBoard(db: Queryable, accountId: DomainValue) {
     ? (await db.query('SELECT vault_used, vault_at FROM account_persistent WHERE account_id=$1', [accountId])).rows[0]
     : null;
   const px = await ethPrice(db);
+  const live = ethVaultPayoutLive();
   return {
     heldEth: held, allocatedEth: allocated, availableEth: available,
     spentOnStockEth: spentOnStock,
     omrPerEth: px.price, spotOmrPerEth: px.spot, priceStale: px.stale,
-    open: !px.stale && available > 0, premiumBps: TREASURY.CLAIM_PREMIUM_BPS,
-    ethClaimRailStatus: 'dormant_prelaunch',
-    onchainPayoutLive: false,
-    warning: 'Pre-launch disclosure: recording an eth_vault allocation burns game $OMR on the internal ledger and does not send on-chain ETH to your wallet yet.',
+    open: live && !px.stale && available > 0, premiumBps: TREASURY.CLAIM_PREMIUM_BPS,
+    ethClaimRailStatus: live ? 'live' : 'dormant_prelaunch',
+    onchainPayoutLive: live,
+    warning: live
+      ? 'ETH vault claims burn game $OMR on the internal ledger for recorded ETH treasury allocations.'
+      : 'Pre-launch protection active: ETH vault claims are closed until on-chain ETH payout rails activate, so no $OMR can be burned into dormant IOUs.',
     mine: { eth: round6(Number(mine?.eth || 0)), costOmr: Number(mine?.cost_omr || 0) },
     claimMin: TREASURY.CLAIM_MIN_OMR, claimDailyOmr: TREASURY.CLAIM_DAILY_OMR,
     claimHeadroomOmr: accountId ? vaultHeadroomOf(acct, Date.now()) : null,

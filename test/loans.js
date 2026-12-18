@@ -592,10 +592,8 @@ assert.equal(await omrOf(pShark.id) - sharkOmr1, 250, 'the grace-forfeit hands t
 assert.equal((await pool.query(`SELECT status FROM loans WHERE id='${fLoan}'`)).rows[0].status, 'collected', 'the loan resolves');
 assert((await check('loan omr pledge escrow')).ok, 'the escrow reconciles after the grace-forfeit');
 
-// borrower DEATH under a player fire-kill: the pledge is looted at the flat IDLE rate — the vault is closed.
-// (An alt-ring "loan" would otherwise be a loot-immune $OMR shelter; at OMR_LOOT_IDLE it is exactly
-// neutral vs holding loose.) Direct estate-hook call with the killer's account threaded (h.acct/h.accountId
-// — the fire path's own shape, combat.js).
+// borrower DEATH under a player fire-kill: the pledge is looted at the STAKED rate (20%) — matching staked $OMR so an
+// alt-ring loan is never a better loot shelter than staking, while protecting 80% of honest lenders' secured collateral.
 const dv = await mk('Doomed Victor');
 const dvKiller = await mk('Pledge Killer');
 await seedCh(dv.id, 'cash=100000');
@@ -603,7 +601,7 @@ await seedOmr(dv.id, 200);
 const drift2 = await consDrift();
 const dLoan = (await call('POST', '/v1/loans', { token: pShark.token, body: { amount: 10000, rate: 0.1, hours: 24, collateralOmr: 200 } })).body.id;
 await call('POST', `/v1/loans/${dLoan}/take`, { token: dv.token });
-const expectLoot = Math.floor(200 * M3.OMR_LOOT_IDLE), expectRest = 200 - expectLoot;
+const expectLoot = Math.floor(200 * M3.OMR_LOOT_COMMITTED), expectRest = 200 - expectLoot;
 assert(expectLoot > 0 && expectRest > 0, 'the fixture splits both ways — a one-sided split would make either assertion vacuous');
 const sharkOmr2 = await omrOf(pShark.id);
 {
@@ -615,8 +613,8 @@ const sharkOmr2 = await omrOf(pShark.id);
   await client.query(`UPDATE account_persistent SET omr=${Number(acct.omr)} WHERE account_id='${killerCh.account_id}'`); // persist the in-memory killer credit (the fire path's persistAccount)
   await client.query('COMMIT'); client.release();
 }
-assert.equal(await omrOf(dvKiller.id), expectLoot, `the killer loots the pledge at the IDLE rate (${M3.OMR_LOOT_IDLE})`);
-assert.equal(await omrOf(pShark.id) - sharkOmr2, expectRest, 'the remainder goes to the lender — their security survives the body');
+assert.equal(await omrOf(dvKiller.id), expectLoot, `the killer loots the pledge at the COMMITTED rate (${M3.OMR_LOOT_COMMITTED})`);
+assert.equal(await omrOf(pShark.id) - sharkOmr2, expectRest, '80% remainder goes to the lender — their security survives the body');
 assert.equal(await omrLedger('loan:pledge:loot'), expectLoot, 'the loot leg is ledgered (loan:pledge:loot)');
 assert((await check('loan omr pledge escrow')).ok, 'the escrow reconciles after the death split');
 assert.equal((await consDrift()) - drift2, 0, 'the death split is transfers all the way down — conservation unmoved');

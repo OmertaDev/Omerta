@@ -2150,7 +2150,7 @@
     <dt>Respect / Level</dt><dd>Your standing. Respect is XP; your level is derived from it and gates every job, path, and perk.</dd>
     <dt>Nerve</dt><dd>Street jobs spend nerve. It refills over time, so your nerve balance determines how often you can work. Jobs do not spend energy.</dd>
     <dt>Energy</dt><dd>The gym, car boosts, heists, cartel raids, convoy ambushes, shakedowns, and races spend energy. A full bar gives you room to do more of these activities.</dd>
-    <dt>Health / Hospital</dt><dd>Losing a fight can put you in the Doc's care. Rivals can't attack you in hospital, and you can still run jobs and businesses. Some fights can kill you when your health reaches zero.</dd>
+    <dt>Health / Hospital</dt><dd>Losing a fight can put you in the Doc's care. Rivals can't attack you in hospital, and you can still bank cash, check the markets, and plan your next move — active street jobs, dealing, and fights unlock once you're discharged (or after paying the Doc to heal). Some lethal fights can kill you when your health reaches zero.</dd>
     <dt>Heat / The Law</dt><dd>Crime draws heat. Enough heat can open a RICO case in The Law tab. Lay low or bribe to reduce it.</dd>
     <dt>Cash vs. the Bank vs. $OMR</dt><dd>Pocket cash can be looted when you're killed. Banked cash is safer (but takes time to clear). $OMR is the premium currency, redeemable for cash at the Window one way; its on-chain extraction rail is dormant until launch gates clear.</dd>
     <dt>Omertà</dt><dd>The code of silence — your family won't hunt you, and you can't contract a made brother… unless they turn rat.</dd>
@@ -5803,9 +5803,47 @@
   // Queueing here instead costs nothing (the total wait is identical) and holds no connections.
   // KEYLESS calls stay parallel — /v1/rules, /v1/city, /v1/online take no lock and needn't wait.
   let _authQueue = Promise.resolve(), uxReadSequence = 0, lastApiError = '';
+  const _prefetchGets = new Map();
+  function clearPrefetchGets() { _prefetchGets.clear(); }
+  function prefetchGets(paths, maxConcurrency = 4) {
+    const authToken = token, charSnap = me?.id || '';
+    if (!authToken || !Array.isArray(paths) || !paths.length) return;
+    const unique = [...new Set(paths.filter((p) => typeof p === 'string' && p.startsWith('/v1/')))];
+    let idx = 0;
+    const runNext = () => {
+      if (idx >= unique.length) return;
+      const p = unique[idx++];
+      const key = `${authToken}|${charSnap}|${p}`;
+      if (_prefetchGets.has(key)) { runNext(); return; }
+      const entry = {
+        at: Date.now(),
+        promise: apiNow('GET', p, undefined, { authToken }).finally(() => {
+          setTimeout(() => { if (_prefetchGets.get(key) === entry) _prefetchGets.delete(key); }, 1500);
+          runNext();
+        }),
+      };
+      _prefetchGets.set(key, entry);
+    };
+    const slots = Math.min(Math.max(1, maxConcurrency), unique.length);
+    for (let i = 0; i < slots; i++) runNext();
+  }
   async function api(method, path, body, options = {}) {
-    if (method !== 'GET') options = { ...options, idempotencyKey: options.idempotencyKey || uuid() };
+    if (method !== 'GET') {
+      if (typeof clearPrefetchGets === 'function') clearPrefetchGets();
+      options = { ...options, idempotencyKey: options.idempotencyKey || uuid() };
+    }
     const authToken = token;
+    if (method === 'GET' && authToken && !options.beforeDispatch && typeof _prefetchGets !== 'undefined') {
+      const pKey = `${authToken}|${(typeof me !== 'undefined' && me?.id) || ''}|${path}`;
+      const hit = _prefetchGets.get(pKey);
+      if (hit && Date.now() - hit.at < 4000) {
+        _prefetchGets.delete(pKey);
+        const res = await hit.promise;
+        return (token === authToken && (!options.isCurrent || options.isCurrent()))
+          ? res
+          : { ignored: true, code: 499, body: { error: 'session_changed' } };
+      }
+    }
     const valid = () => token === authToken && (!options.isCurrent || options.isCurrent());
     const run = async () => {
       const neutral = { ignored: true, code: 499, body: { error: 'session_changed' } };
@@ -6992,6 +7030,7 @@
       if (!provider) throw Error('Choose your wallet to continue.');
       const accounts = await characterCheckoutStep(() => provider.request({ method: 'eth_requestAccounts' }), 'Approve the account connection in your wallet.');
       const from = accounts?.[0];
+      const walletLabel = provider?.info?.name || 'your wallet';
       if (!/^0x[0-9a-f]{40}$/i.test(from || '')) throw Error('Connect a valid wallet.');
       await characterCheckoutStep(() => switchCharacterChain(provider, '0x1237'), 'Switch your wallet to Robinhood Chain.');
       key = 'omerta:genesis:4663:' + from.toLowerCase();
@@ -7002,18 +7041,18 @@
         const pending = JSON.parse(stored);
         if (!pending.hash) {
           const clear = await ask('Unconfirmed wallet request',
-            'Your earlier wallet request has an unknown outcome (no transaction hash was recorded). Check MetaMask activity first — if no transaction was broadcast, you can clear this stuck state to retry.',
+            `Your earlier wallet request has an unknown outcome (no transaction hash was recorded). Check ${walletLabel} activity first — if no transaction was broadcast, you can clear this stuck state to retry.`,
             { yes: 'I checked — clear stuck request', no: 'keep waiting', danger: true });
           if (clear && localStorage.getItem(key) === stored) {
             localStorage.removeItem(key);
             playerGenesisStatus('Cleared the unconfirmed request. You can try again.');
             return;
           }
-          throw Error('Your earlier wallet request has an unknown outcome. Check MetaMask activity before trying another transaction.');
+          throw Error(`Your earlier wallet request has an unknown outcome. Check ${walletLabel} activity before trying another transaction.`);
         }
         const hashValid = value => typeof value === 'string' && /^0x[0-9a-f]{64}$/i.test(value);
         const blockValid = value => typeof value === 'string' && /^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(value);
-        if (!hashValid(pending.hash)) throw Error('Recorded transaction hash is invalid. Check MetaMask activity before proceeding.');
+        if (!hashValid(pending.hash)) throw Error(`Recorded transaction hash is invalid. Check ${walletLabel} activity before proceeding.`);
         const receipt = await characterCheckoutStep(() => provider.request({ method: 'eth_getTransactionReceipt', params: [pending.hash] }), 'Checking the pending transaction…');
         if (!receipt?.blockNumber) throw Error('Transaction pending. Keep this hash and wait: ' + pending.hash);
         if (!blockValid(receipt.blockNumber) || !hashValid(receipt.blockHash) || !hashValid(receipt.transactionHash)
@@ -7117,8 +7156,12 @@
           || Date.parse(tx.validUntil) <= Date.now()) throw Error('Transaction verification failed.');
         if (BigInt(tx.value) !== expectedValue) throw Error('The transaction value differs from the ETH amount you entered.');
         if (!['bid', 'contribute'].includes(action) && BigInt(tx.value) !== 0n) throw Error('Refunds and claims must not request an ETH payment.');
-        if (!confirm(`Review ${action}\nWallet: ${from}\nContract: ${tx.to}\nETH: ${input.amountEth || '0'} plus wallet gas\n${action === 'bid' ? 'Minimum OMR per ETH: ' + reviewMinimum + '\n' : ''}${input.bidId ? 'Bid ID: ' + input.bidId + '\n' : ''}Approve or reject the transaction in MetaMask.`)) return;
-        const fresh = await characterCheckoutStep(() => api('POST', '/v1/genesis-auction/tx', input), 'Rechecking your transaction before MetaMask opens…');
+        const genesisReview = `Review ${action}\nWallet: ${from}\nContract: ${tx.to}\nETH: ${input.amountEth || '0'} plus wallet gas\n${action === 'bid' ? 'Minimum OMR per ETH: ' + reviewMinimum + '\n' : ''}${input.bidId ? 'Bid ID: ' + input.bidId + '\n' : ''}Approve or reject the transaction in ${walletLabel}.`;
+        const genesisOk = typeof ask === 'function'
+          ? await ask(`Confirm genesis ${action}`, genesisReview, { yes: `Continue in ${walletLabel}`, no: 'Cancel', danger: action === 'bid' })
+          : confirm(genesisReview);
+        if (!genesisOk) return;
+        const fresh = await characterCheckoutStep(() => api('POST', '/v1/genesis-auction/tx', input), `Rechecking your transaction before ${walletLabel} opens…`);
         if (fresh.code !== 200 || ['from', 'to', 'data', 'value', 'chainIdHex'].some(k => String(fresh.body[k]).toLowerCase() !== String(tx[k]).toLowerCase())) throw Error('Sale state or transaction changed. Review it again.');
         const latest = await characterCheckoutStep(() => provider.request({ method: 'eth_accounts' }), 'Checking your final wallet account…');
         const chain = await characterCheckoutStep(() => provider.request({ method: 'eth_chainId' }), 'Checking your final wallet network…');
@@ -7126,11 +7169,11 @@
           || !Number.isFinite(Date.parse(fresh.body.validUntil)) || Date.parse(fresh.body.validUntil) <= Date.now()) throw Error('Wallet or sale state changed. Review it again.');
         const intent = { from, to: tx.to, value: tx.value, data: tx.data, action };
         localStorage.setItem(key, JSON.stringify(intent));
-        playerGenesisStatus('Open MetaMask to approve or reject. Do not start another transaction while this request is pending.');
+        playerGenesisStatus(`Open ${walletLabel} to approve or reject. Do not start another transaction while this request is pending.`);
         let hash;
         try { hash = await provider.request({ method: 'eth_sendTransaction', params: [{ from, to: tx.to, value: tx.value, data: tx.data, chainId: tx.chainIdHex }] }); }
         catch (error) { if (error?.code === 4001) localStorage.removeItem(key); throw error; }
-        if (!/^0x[0-9a-f]{64}$/i.test(hash || '')) throw Error('Unknown submission outcome. Check MetaMask activity before trying again.');
+        if (!/^0x[0-9a-f]{64}$/i.test(hash || '')) throw Error(`Unknown submission outcome. Check ${walletLabel} activity before trying again.`);
         localStorage.setItem(key, JSON.stringify({ ...intent, hash }));
         playerGenesisStatus('Transaction submitted: ' + hash + '. Use “Check pending transaction” for confirmation and your bid ID.');
       });
@@ -7151,7 +7194,7 @@
     let timer;
     try {
       return await Promise.race([Promise.resolve().then(action), new Promise((_, reject) => {
-        timer = setTimeout(() => reject(Error('The wallet or connection did not respond. Open MetaMask and unlock it, check any pending request, then retry. No transaction was sent by this attempt.')), 45000);
+        timer = setTimeout(() => reject(Error('The wallet or connection did not respond. Open your wallet and unlock it, check any pending request, then retry. No transaction was sent by this attempt.')), 45000);
       })]);
     } finally { clearTimeout(timer); }
   }
@@ -7174,6 +7217,7 @@
     try {
       const provider = await characterCheckoutStep(() => pickProvider(), 'Choose your wallet to continue. No payment has been sent.');
       if (!provider) { characterCheckoutStatus('Wallet selection cancelled. No payment has been sent.'); return; }
+      const walletLabel = provider?.info?.name || 'your wallet';
       const response = await characterCheckoutStep(() => api('POST', paying ? '/v1/identity/checkout' : '/v1/identity/claim/calldata', paying ? { purpose } : {}), 'Checking character checkout readiness…');
       if (response.code !== 200) throw Error(describe(response.body, response.code));
       const tx = response.body;
@@ -7191,7 +7235,7 @@
         localStorage.setItem(pendingKey + ':probe', '0x' + '0'.repeat(64));
         localStorage.removeItem(pendingKey + ':probe');
       }
-      const [from] = await characterCheckoutStep(() => provider.request({ method: 'eth_requestAccounts' }), 'Open MetaMask and unlock it. Approve the account connection to continue; this does not send a payment.');
+      const [from] = await characterCheckoutStep(() => provider.request({ method: 'eth_requestAccounts' }), `Open ${walletLabel} and unlock it. Approve the account connection to continue; this does not send a payment.`);
       if (from?.toLowerCase() !== tx.from.toLowerCase()) throw Error('Select the wallet linked to this account.');
       await characterCheckoutStep(() => switchCharacterChain(provider, tx.chainIdHex), 'Check your wallet for the Robinhood Chain network request. No payment has been sent.');
       if (paying) {
@@ -7213,7 +7257,12 @@
       const wei = BigInt(tx.value), decimals = (wei % 1000000000000000000n).toString().padStart(18, '0').replace(/0+$/, '');
       const value = `${wei / 1000000000000000000n}${decimals ? '.' + decimals : ''}`;
       characterCheckoutStatus('Review the character transaction details before continuing.');
-      if (!confirm(`${paying ? (kind === 'reveal' ? 'Optionally pay to reveal character artwork (trophy claim is free)' : 'Pay the character creation fee') : 'Claim your character trophy'}?\nChain: ${tx.chainId}\nFrom: ${tx.from}\nContract: ${tx.to}\nValue: ${value} ETH + wallet gas${tx.feeRecipient ? '\nFee recipient: ' + tx.feeRecipient : ''}\n${paying ? 'Wait for confirmed payment before claiming. Never pay again for a pending confirmation.' : 'The trophy carries no gameplay entitlement.'}`)) return;
+      const txTitle = paying ? (kind === 'reveal' ? 'Reveal character artwork' : 'Confirm character creation fee') : 'Claim character trophy';
+      const txReview = `${paying ? (kind === 'reveal' ? 'Optionally pay to reveal character artwork (trophy claim is free)' : 'Pay the character creation fee') : 'Claim your character trophy'}?\nNetwork: Robinhood Chain (Chain ${tx.chainId})\nWallet (${walletLabel}): ${tx.from}\nContract: ${tx.to}\nValue: ${value} ETH + wallet gas${tx.feeRecipient ? '\nFee recipient: ' + tx.feeRecipient : ''}\n${paying ? 'Wait for confirmed payment before claiming. Never pay again for a pending confirmation.' : 'The trophy carries no gameplay entitlement.'}`;
+      const txApproved = typeof ask === 'function'
+        ? await ask(txTitle, txReview, { yes: `Continue in ${walletLabel}`, no: 'Cancel', danger: paying })
+        : confirm(txReview);
+      if (!txApproved) return;
       const [current] = await characterCheckoutStep(() => provider.request({ method: 'eth_accounts' }), 'Confirming your connected wallet account…');
       if (current?.toLowerCase() !== tx.from.toLowerCase()
         || BigInt(await characterCheckoutStep(() => provider.request({ method: 'eth_chainId' }), 'Confirming Robinhood Chain in your wallet…')) !== BigInt(tx.chainIdHex)) throw Error('Wallet account or chain changed; review again.');
@@ -7228,7 +7277,7 @@
           || BigInt(await characterCheckoutStep(() => provider.request({ method: 'eth_chainId' }), 'Performing the final wallet network check…')) !== BigInt(tx.chainIdHex))
           throw Error('Wallet account or chain changed during the final quote check; review again.');
         if (paying) localStorage.setItem(pendingKey, `intent:${Date.now()}`);
-        characterCheckoutStatus('Open MetaMask to review the transaction. Approve or reject it there. Do not start another payment while this request is pending.');
+        characterCheckoutStatus(`Open ${walletLabel} to review the transaction. Approve or reject it there. Do not start another payment while this request is pending.`);
         let hash;
         try { hash = await provider.request({ method: 'eth_sendTransaction', params: [{ from: tx.from, to: tx.to, value: tx.value, data: tx.data, chainId: tx.chainIdHex }] }); }
         catch (error) {
@@ -7248,8 +7297,9 @@
       characterCheckoutStatus(`${paying ? 'Character payment' : 'Trophy claim'} submitted: ${hash}. Wait for confirmation; do not pay again.`);
       toast(`${paying ? 'Character payment' : 'Trophy claim'} submitted: ${hash}. Wait for confirmed account status before retrying.`);
     } catch (error) {
+      const pendingWalletName = (connectedProvider?.info?.name) || 'your wallet';
       const message = error?.code === -32002
-        ? 'MetaMask already has a pending request. Open MetaMask and complete or reject that request before continuing. Do not start another payment.'
+        ? `${pendingWalletName} already has a pending request. Open ${pendingWalletName} and complete or reject that request before continuing. Do not start another payment.`
         : error?.message || 'Character checkout cancelled';
       characterCheckoutStatus(message); toast(message, true);
     }
@@ -8920,7 +8970,7 @@
     { id: 'jail', when: (m) => m.jailSeconds > 0, art: 'interior-pen', tab: 'pen',
       title: 'YOUR FIRST STRETCH', body: 'Open The Pen while you\'re jailed. You can work the yard for cash and good behaviour, buy protection, bribe a guard, or team up with other inmates.' },
     { id: 'hosp', when: (m) => m.hospSeconds > 0, art: 'npc-doc', tab: null,
-      title: 'THE DOC\'S CARE', body: 'You\'re in hospital and protected from attacks. You can still run jobs, trade, and bank while you recover, but fighting has to wait.' },
+      title: 'THE DOC\'S CARE', body: 'You\'re in hospital and protected from attacks. You can still bank cash, check markets, and manage plans while you recover — active street jobs, dealing, and fights wait until you\'re discharged or pay the Doc to heal.' },
     { id: 'heat', when: (m) => Number(m.heat) >= 30, art: 'interior-law', tab: 'law',
       title: 'THE BUREAU IS WATCHING', body: 'Heat feeds a federal case. Past 60, the Bureau can raid; sustained heat can lead to a RICO indictment. Lay low at the Kitchen to reduce heat and check your case in The Law.' },
     { id: 'investigation', when: (m) => m.law?.stage === 'investigation' && !m.law?.indicted, art: 'interior-law', tab: 'law',
@@ -10160,6 +10210,10 @@
         act('POST', '/v1/gangs', { name: t.querySelector('#g-name').value.trim(), tag: t.querySelector('#g-tag').value.trim() }).then(() => renderFamily());
       return;
     }
+    prefetchGets([
+      `/v1/gangs/${me.gang.id}`, '/v1/roster', '/v1/commission', '/v1/commission/ticker',
+      '/v1/commission/ordinances', '/v1/districts', '/v1/diplomacy', '/v1/sov', '/v1/gangs/bonds', '/v1/gangs',
+    ]);
     const g = (await api('GET', `/v1/gangs/${me.gang.id}`)).body?.gang;
     const rost = (await api('GET', '/v1/roster')).body || {};
     if (!current()) return;
@@ -10247,7 +10301,11 @@
         <select id="terr-kind"><option value="numbers">Numbers Game (safe ×1.0)</option><option value="protection">Protection Racket (×1.15)</option><option value="loansharking">Loansharking Book (×1.20)</option><option value="chop_shop">Chop Shop (×1.25)</option><option value="smuggling">Smuggling Ring (×1.35, hot)</option><option value="counterfeiting">Counterfeiting Plant (×1.45, hottest)</option></select>
         <button class="act" id="terr-establish">establish here (${me.loc})</button></div>` : ''}
       <div style="margin-top:6px"><span class="d" style="color:var(--dim);font-size:12.5px">Muscle a RIVAL family's operation for a cut of its pending income (you must be at their district):</span><br>
-        <input id="terr-raid-dist" placeholder="district (e.g. canal)" size="14">
+        <select id="terr-raid-dist" aria-label="Rival district to raid">${(() => {
+          const rivalDists = distr.filter((d) => d.holder && d.holder !== g.name);
+          const list = rivalDists.length ? rivalDists : distr;
+          return list.map((d) => `<option value="${esc(d.id)}"${d.id === me.loc ? ' selected' : ''}>${esc(d.name || d.id)}${d.holder ? ` — ${esc(d.holder)}` : ' — unclaimed'}</option>`).join('');
+        })()}</select>
         <button class="act" id="terr-raid-go">raid a rival op</button></div>
 
       <h2 style="margin-top:12px">Tribute</h2>
@@ -11012,6 +11070,7 @@
     const host = $("#tab-business");
     if (!host || currentTab !== "business") return;
     await refresh();
+    prefetchGets(['/v1/business', '/v1/catalog', '/v1/syndicate/rounds', '/v1/business/directory', '/v1/business/b2b', '/v1/syndicate/directives']);
     const frontsReply = await api('GET', '/v1/business');
     if (seq !== _businessRenderSeq || !me || currentTab !== 'business' || frontsReply.ignored) return;
     const owned = frontsReply.body?.businesses || [];
@@ -13900,6 +13959,7 @@ async function renderStart() {
     // was folded. Every route below is still mounted and still answers on its own; this is a second
     // door. Bound in the `(await api(...)).body` shape ON PURPOSE (the mirror-guard idiom; a
     // `.then((r) => r.body)` slot loader passed the guard VACUOUSLY — planted mutations survived).
+    prefetchGets(['/v1/block', '/v1/streets/flashpoint', '/v1/streets/manhunt', '/v1/streets', '/v1/city/home/interior']);
     const blk = (await api('GET', '/v1/block')).body || {};
     const fp = (await api('GET', '/v1/streets/flashpoint')).body || {};
     const mh = (await api('GET', '/v1/streets/manhunt')).body || {};
@@ -16406,6 +16466,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const seq = ++_empireRenderSeq;
     const t = $('#tab-empire');
     await refresh();
+    prefetchGets(['/v1/business', '/v1/catalog', '/v1/syndicate/rounds', '/v1/business/directory', '/v1/business/b2b', '/v1/syndicate/directives']);
     const frontsReply = await api('GET', '/v1/business');
     const owned = frontsReply.body?.businesses || [];
     const cat = (await api('GET', '/v1/catalog')).body?.businesses || [];
@@ -17108,10 +17169,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     if (!me || token !== authSnap || revision !== renderScores.revision) return;
     const actor = `${me.id}:${me.generation}`;
     const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderScores.revision;
+    prefetchGets(['/v1/heists', '/v1/convoys', '/v1/city/home/interior', '/v1/business/directory']);
     const hb = (await api('GET', '/v1/heists')).body || {};
     const cb = (await api('GET', '/v1/convoys')).body || {};
     const homeInt = (await api('GET', '/v1/city/home/interior')).body || {};
+    const bizDir = (await api('GET', '/v1/business/directory')).body || {};
     if (!current()) return;
+    const rivalFronts = (bizDir.fronts || []).filter((b) => b.id && b.ownerId !== me.id);
     const homePrep = homeInt.prepBuff || null;
     const my = hb.mine, cv = cb.mine;
     const stashQty = (drugId) => Array.isArray(me?.stash)
@@ -17158,7 +17222,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
               // refuses once pressed is the game withholding its own rule.
               return `<option value="${jb.id}"${jb.locked || !lvlOk ? ' disabled' : ''}>${lvlOk ? '' : '🔒 '}${esc(jb.name)} — ${jb.crew} crew, lvl ${jb.lvl}, stake $${fmt(jb.stake)}${jb.locked ? ` (needs ${jb.minPulled} scores)` : ''}</option>`; }).join('')}</select>
             <select id="hj-role" style="min-width:110px;max-width:100%">${(hb.jobs?.[0]?.roles || []).map((ro) => `<option>${ro}</option>`).join('')}</select>
-            <input id="hj-biz" placeholder="mark's business id (inside job)" size="24" style="display:none;min-width:0;max-width:100%">
+            <select id="hj-biz" aria-label="Target rival business (inside job)" style="display:none;min-width:160px;max-width:100%">${rivalFronts.length
+              ? `<option value="">— pick a rival front —</option>${rivalFronts.map((b) => `<option value="${esc(b.id)}">${esc(b.owner)} · ${esc(b.name)} (T${b.tier})</option>`).join('')}`
+              : '<option value="">no rival fronts listed</option>'}</select>
             <button class="act prime" id="hj-plan">plan it</button>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:8px">

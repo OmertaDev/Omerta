@@ -528,8 +528,14 @@ try {
     const vpRes = await req('POST', '/v1/casino/velvet-rope', bidder.token, {});
     assert.equal(vpRes.status, 200, JSON.stringify(vpRes.json));
     assert.equal(vpRes.json.op, 'casino_velvet');
+    // Fight-fix anti-abuse cap remains $5,000 even with Velvet Rope; Velvet Rope unlocks high-stakes tables (Craps/Dice).
     const fight50k = await req('POST', '/v1/casino/fight', bidder.token, { side: 'a', amount: 50000 });
-    assert.equal(fight50k.status, 200, `Velvet Rope unlocks $50,000 fight bet: ${JSON.stringify(fight50k.json)}`);
+    assert.equal(fight50k.status, 400);
+    assert.equal(fight50k.json.error, 'max', 'Velvet Rope must not bypass weekly fight-fix cap');
+    const fight5k = await req('POST', '/v1/casino/fight', bidder.token, { side: 'a', amount: 5000 });
+    assert.equal(fight5k.status, 200, `Weekly fight bet within cap succeeds: ${JSON.stringify(fight5k.json)}`);
+    const highDice = await req('POST', '/v1/casino/dice', bidder.token, { amount: 300000 });
+    assert.equal(highDice.status, 200, `Velvet Rope unlocks high-stakes table bets above $250k: ${JSON.stringify(highDice.json)}`);
 
     // Declare war between Salvino Syndicate & Mancuso Crew -> War Book pool opens automatically -> place bets -> settle!
     const declWar = await req('POST', `/v1/gangs/war/${rivalGangId}`, don.token, { mode: 'skirmish' });
