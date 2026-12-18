@@ -403,7 +403,7 @@ export async function vaultBoard(db: Queryable, accountId: DomainValue) {
     onchainPayoutLive: live,
     warning: live
       ? 'ETH vault claims burn game $OMR on the internal ledger for recorded ETH treasury allocations.'
-      : 'Pre-launch protection active: ETH vault claims are closed until on-chain ETH payout rails activate, so no $OMR can be burned into dormant IOUs.',
+      : 'Pre-launch protection active: recording an eth_vault allocation burns game $OMR on the internal ledger and does not send on-chain ETH to your wallet yet, so claims are closed until ETH payout rails activate.',
     mine: { eth: round6(Number(mine?.eth || 0)), costOmr: Number(mine?.cost_omr || 0) },
     claimMin: TREASURY.CLAIM_MIN_OMR, claimDailyOmr: TREASURY.CLAIM_DAILY_OMR,
     claimHeadroomOmr: accountId ? vaultHeadroomOf(acct, Date.now()) : null,
