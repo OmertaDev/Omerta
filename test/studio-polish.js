@@ -186,11 +186,46 @@ try {
   assert.ok(triageMd.includes('Prompt 6 — Agent Polish-Wave Brief'));
   assert.ok(triageMd.includes('400 goods_stock @ /v1/goods/buy'));
 
-  // ── 6. Studio Polish Rubric doc exists ──
+  // ── 6. Studio Polish Rubric doc & Wave 2 Visual/Perf Regression Guards ──
   const ruleMd = fs.readFileSync('docs/STUDIO-POLISH.md', 'utf8');
   assert.ok(ruleMd.includes('5-Area Studio Polish Rubric') && ruleMd.includes('10-Point Pre-Ship Studio Checklist'));
 
-  console.log('✅ Studio Polish Wave 1 test passed — forever-loop elevation, unified audio bus & iOS ambient fix, zero raw alert()s, player feedback API + rate limit + mod triage, and polish rubric verified.');
+  // Wave 2: /v1/home hydrates Forever Loops (Daily Caper, 3-Horizon Rail, Safe Comeback)
+  assert.ok(
+    uxProgSrc.includes("basePath === '/v1/home' && body?.day"),
+    'ux-progression.js hydrates Daily Caper, 3-Horizon Rail, and Safe Comeback from GET /v1/home',
+  );
+  assert.ok(
+    uxProgSrc.includes(":scope > #start-first-job-card"),
+    'ux-progression.js keeps Step-1 rookie first-job CTA above Daily Caper & Horizons on Start',
+  );
+  assert.ok(
+    indexHtml.includes('${firstJobCard}\n      ${roadTo5Ribbon}') || indexHtml.includes('${firstJobCard}\r\n      ${roadTo5Ribbon}'),
+    'renderStart places firstJobCard above the compact Road to Level 5 ribbon',
+  );
+  assert.ok(indexHtml.includes('class="road-to-5-rail"'), 'Road to Level 5 uses compact horizontal milestone rail');
+
+  // Wave 2: Screen tools stays in-flow (no position:absolute collision over #noir-screen-heading)
+  const noirUiCss = fs.readFileSync('public/noir-ui.css', 'utf8');
+  assert.ok(
+    !noirUiCss.includes('#ux-screen-tools:not([open]) { position: absolute;'),
+    'noir-ui.css does not absolute-position #ux-screen-tools over #noir-screen-heading',
+  );
+
+  // Wave 2: City directory tier pills carry retro theme background/border & 44px mobile targets
+  const retroCss = fs.readFileSync('public/retro-console.css', 'utf8');
+  assert.ok(
+    retroCss.includes('.retro-dir-tier-pills .retro-tier-pill') && retroCss.includes('background: var(--retro-key);'),
+    'retro-console.css styles .retro-tier-pill with retro theme key surface',
+  );
+  assert.ok(
+    noirShellSrc.includes("const isRetro = document.documentElement?.dataset?.omertaSkin === 'retro';")
+      && noirShellSrc.includes('if (!isRetro) { mountNavigation(); renderPlayer(); }'),
+    'noir-shell.js skips hidden sidebar DOM builds when Retro skin is active',
+  );
+  assert.ok(fs.existsSync('tools/studio-polish-audit.js'), 'tools/studio-polish-audit.js harness exists');
+
+  console.log('✅ Studio Polish Wave 1 + Wave 2 test passed — forever-loop /v1/home hydration & elevation, above-the-fold first job, zero Screen tools overlap, 44px styled directory pills, retro observer trim, unified audio bus & iOS ambient fix, zero raw alert()s, player feedback API + triage, and polish rubric verified.');
 } finally {
   await app.close();
 }

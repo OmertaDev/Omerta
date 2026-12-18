@@ -322,9 +322,11 @@
       if (!bodies || watched === bodies) return;
       observer?.disconnect(); watched = bodies;
       observer = new MutationObserver(records => {
+        if (document.hidden) return;
         const external = records.some(record => [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === 1 && !node.classList.contains('noir-panel-toggle') && !node.closest('.noir-panel-toggle')));
         if (!external || timer) return;
-        timer = setTimeout(() => { timer = null; foldPanels(); }, 32);
+        const schedule = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+        timer = schedule(() => { timer = null; foldPanels(); });
       });
       observer.observe(bodies, { childList: true, subtree: true });
     }
@@ -336,7 +338,9 @@
         unwrapReceipt(document.getElementById('operation-latest'));
         return;
       }
-      mountNavigation(); renderPlayer(); renderHeading(); renderReceipt(); foldPanels(); watchPanels(); watchCoach();
+      const isRetro = document.documentElement?.dataset?.omertaSkin === 'retro';
+      if (!isRetro) { mountNavigation(); renderPlayer(); }
+      renderHeading(); renderReceipt(); foldPanels(); watchPanels(); watchCoach();
     }
 
     return {
@@ -349,7 +353,11 @@
         receipt = { owner, charKey: characterKey(), id: String(value.id), tab: state().currentTab, open: false };
         renderReceipt();
       },
-      destroy() { observer?.disconnect(); coachObserver?.disconnect(); clearTimeout(timer); clearTimeout(receiptTimer); },
+      destroy() {
+        observer?.disconnect(); coachObserver?.disconnect();
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(timer);
+        clearTimeout(timer); clearTimeout(receiptTimer);
+      },
     };
   };
 })();

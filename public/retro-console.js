@@ -153,21 +153,23 @@
         const bucket = SCREEN_TIER_BUCKET[id] || 'city';
         const matches = activeTierFilter === 'all'
           || (activeTierFilter === 'starter' ? STARTER_SCREENS.has(id) : bucket === activeTierFilter);
-        button.hidden = !matches;
+        if (button.hidden !== !matches) button.hidden = !matches;
       }
       if (nav && Array.isArray(nav.children)) {
         for (const sec of nav.children) {
           if (!sec || sec === dirDock || sec.id === 'retro-dir-dock') continue;
           if (Array.isArray(sec.children)) {
             const hasVisible = sec.children.some((c) => c?.dataset?.retroTab && !c.hidden);
-            sec.hidden = activeTierFilter !== 'all' && !hasVisible;
+            const shouldHide = activeTierFilter !== 'all' && !hasVisible;
+            if (sec.hidden !== shouldHide) sec.hidden = shouldHide;
           }
         }
       } else if (nav && typeof nav.querySelectorAll === 'function') {
         for (const sec of nav.querySelectorAll(':scope > .retro-directory-section')) {
           if (sec === dirDock || sec.id === 'retro-dir-dock') continue;
           const hasVisible = [...sec.querySelectorAll('button[data-retro-tab]')].some((b) => !b.hidden);
-          sec.hidden = activeTierFilter !== 'all' && !hasVisible;
+          const shouldHide = activeTierFilter !== 'all' && !hasVisible;
+          if (sec.hidden !== shouldHide) sec.hidden = shouldHide;
         }
       }
     }
@@ -1718,7 +1720,7 @@
           ready.forEach((item, idx) => {
             const pill = pills[idx];
             if (!pill) return;
-            pill.dataset.state = item.state;
+            if (pill.dataset.state !== item.state) pill.dataset.state = item.state;
             const nameEl = pill.querySelector?.('.retro-ready-name');
             if (nameEl && nameEl.textContent !== item.label) nameEl.textContent = item.label;
             const valEl = pill.querySelector?.('.retro-ready-val');
@@ -1763,7 +1765,8 @@
         const existingTierBar = typeof container.querySelector === 'function' ? container.querySelector(':scope > .retro-dir-tier-pills') : null;
         if (existingTierBar) {
           for (const p of existingTierBar.querySelectorAll?.('[data-retro-tier-filter]') || []) {
-            p.setAttribute('aria-pressed', String(p.dataset.retroTierFilter === activeTierFilter));
+            const pressed = String(p.dataset.retroTierFilter === activeTierFilter);
+            if (p.getAttribute('aria-pressed') !== pressed) p.setAttribute('aria-pressed', pressed);
           }
         } else {
           const tierBar = document.createElement('div');
@@ -1876,16 +1879,19 @@
           rack.dataset.retroRackKey = key;
         }
         const isShaded = Boolean(shades[key]);
-        rack.classList.toggle('is-shaded', isShaded);
+        if (rack.classList.contains('is-shaded') !== isShaded) rack.classList.toggle('is-shaded', isShaded);
         const led = bar.querySelector('.retro-rack-led');
-        if (led) led.dataset.tone = statusTone;
+        if (led && led.dataset.tone !== statusTone) led.dataset.tone = statusTone;
         const sum = bar.querySelector('.retro-rack-summary');
-        if (sum) sum.textContent = summaryText;
+        if (sum && sum.textContent !== summaryText) sum.textContent = summaryText;
         const shadeBtn = bar.querySelector('.retro-shade-btn');
         if (shadeBtn) {
-          shadeBtn.setAttribute('aria-expanded', String(!isShaded));
-          shadeBtn.textContent = isShaded ? '▢' : '_';
-          shadeBtn.setAttribute('aria-label', isShaded ? 'Expand ' + channelLabel : 'Shade ' + channelLabel);
+          const expStr = String(!isShaded);
+          const btnTxt = isShaded ? '▢' : '_';
+          const btnLbl = isShaded ? 'Expand ' + channelLabel : 'Shade ' + channelLabel;
+          if (shadeBtn.getAttribute('aria-expanded') !== expStr) shadeBtn.setAttribute('aria-expanded', expStr);
+          if (shadeBtn.textContent !== btnTxt) shadeBtn.textContent = btnTxt;
+          if (shadeBtn.getAttribute('aria-label') !== btnLbl) shadeBtn.setAttribute('aria-label', btnLbl);
         }
       }
     }
