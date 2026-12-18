@@ -111,7 +111,7 @@ html[data-omerta-skin="retro"] :is(#screen-main,.crime-minigame) :is(a,button,su
 }
 @media (max-width:700px) {
   #retro-city-directory { order:8; }
-  #retro-city-directory > nav { position:absolute; top:calc(100% + 6px); inset-inline:0; z-index:95; max-height:min(56dvh,calc(100dvh - var(--sat,env(safe-area-inset-top,0px)) - var(--sab,env(safe-area-inset-bottom,0px)) - 230px)); width:auto; }
+  #retro-city-directory > nav { position:absolute; top:calc(100% + 6px); inset-inline:0; z-index:95; max-height:min(70dvh,calc(100dvh - var(--sat,env(safe-area-inset-top,0px)) - var(--sab,env(safe-area-inset-bottom,0px)) - 150px)); width:auto; }
 }
 @media(forced-colors:active) {
   html[data-omerta-skin=retro] :is(#screen-main,.crime-minigame) :focus-visible {outline-color:Highlight;}
@@ -942,7 +942,16 @@ html[data-omerta-skin="retro"] #screen-main #operation-desk #coach .go {
   font-family: var(--retro-mono);
   font-weight: 700;
 }
-html[data-omerta-skin="retro"] #screen-main #ux-screen-tools > summary,
+html[data-omerta-skin="retro"] #screen-main #ux-screen-tools > summary {
+  border-color: #74694f;
+  background: transparent;
+  width: 100%;
+  color: var(--retro-muted);
+  font-family: var(--retro-mono);
+}
+html[data-omerta-skin="retro"] #screen-main #ux-screen-tools > summary:hover {
+  color: var(--retro-fg);
+}
 html[data-omerta-skin="retro"] #screen-main .noir-foldable {
   border-color: #74694f;
   background: #181e15;
@@ -2001,19 +2010,42 @@ html[data-omerta-skin="retro"] #retro-dir-dock {
     border-radius: 4px;
   }
   html[data-omerta-skin="retro"] #retro-dir-dock .retro-quick-pins {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
     gap: 6px;
+    padding-bottom: 2px;
   }
   html[data-omerta-skin="retro"] #retro-dir-dock .retro-pin-btn,
   html[data-omerta-skin="retro"] #retro-dir-dock .retro-pin-toggle,
   html[data-omerta-skin="retro"] #retro-dir-dock .retro-ready-pill {
-    min-height: 34px;
+    min-height: 44px;
     font-size: 12px;
     width: auto;
+    flex: 0 0 auto;
+    padding: 6px 10px;
+  }
+  html[data-omerta-skin="retro"] #retro-dir-dock .retro-pin-toggle {
+    min-width: 44px;
+    justify-content: center;
   }
   html[data-omerta-skin="retro"] #retro-dir-dock .retro-ready-lcd {
-    flex-wrap: wrap;
-    gap: 5px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 6px;
+  }
+  html[data-omerta-skin="retro"] #retro-city-directory .retro-dir-tier-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 6px;
+  }
+  html[data-omerta-skin="retro"] #retro-city-directory .retro-dir-tier-pills .retro-tier-pill {
+    flex: 0 0 auto;
+    min-height: 44px;
+    padding: 6px 12px;
+    font-size: 12px;
   }
 }
 
@@ -2337,16 +2369,40 @@ html[data-omerta-skin="retro"] .retro-dir-tier-pills {
 html[data-omerta-skin="retro"] #retro-city-directory .retro-dir-tier-pills .retro-tier-pill {
   flex: 1 1 auto;
   width: auto;
-  min-height: 30px;
-  padding: 4px 8px;
+  min-height: 34px;
+  padding: 5px 10px;
   margin: 0;
-  font: 700 11px/1.2 var(--retro-mono);
+  background: var(--retro-key);
+  color: var(--retro-fg);
+  border: 1px solid var(--retro-chrome);
+  border-radius: 4px;
+  font: 700 11.5px/1.2 var(--retro-mono);
   text-align: center;
+  cursor: pointer;
+  white-space: nowrap;
+}
+html[data-omerta-skin="retro"] #retro-city-directory .retro-dir-tier-pills .retro-tier-pill:hover {
+  border-color: var(--retro-brass);
+  color: var(--retro-brass);
 }
 html[data-omerta-skin="retro"] #retro-city-directory .retro-dir-tier-pills .retro-tier-pill[aria-pressed="true"] {
   background: var(--retro-phosphor);
   color: #14210c;
   border-color: #d4edac;
+}
+@media (max-width: 1079px) {
+  html[data-omerta-skin="retro"] #retro-city-directory .retro-dir-tier-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 6px;
+  }
+  html[data-omerta-skin="retro"] #retro-city-directory .retro-dir-tier-pills .retro-tier-pill {
+    flex: 0 0 auto;
+    min-height: 44px;
+    padding: 6px 12px;
+    font-size: 12px;
+  }
 }
 
 @media (min-width: 1080px) {

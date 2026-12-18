@@ -239,11 +239,14 @@
       if (!ensureScope()) return;
       if (path === '/v1/me' && body?.character && actorKey(body.character) === character) { rememberCharacter(body.character); return; }
       const basePath = String(path || '').split('?')[0];
-      if (basePath === '/v1/day' && body && typeof body === 'object') {
-        if (body.tonight?.comeback) { boards.comeback = body.tonight.comeback; loaded.comeback = Date.now(); }
-        if (body.tonight?.todayCaperCode && !boards.caper) boards.caperPreview = { seedCode: body.tonight.todayCaperCode };
-        if (body.horizons && !boards.horizons) { boards.horizons = body.horizons; loaded.horizons = Date.now(); }
-        return;
+      const dayBody = basePath === '/v1/day'
+        ? body
+        : (basePath === '/v1/home' && body?.day && typeof body.day === 'object' ? body.day : null);
+      if (dayBody && typeof dayBody === 'object') {
+        if (dayBody.tonight?.comeback) { boards.comeback = dayBody.tonight.comeback; loaded.comeback = Date.now(); }
+        if (dayBody.tonight?.todayCaperCode && !boards.caper) boards.caperPreview = { seedCode: dayBody.tonight.todayCaperCode };
+        if (dayBody.horizons && !boards.horizons) { boards.horizons = dayBody.horizons; loaded.horizons = Date.now(); }
+        if (basePath === '/v1/day') return;
       }
       if (/^\/v1\/worldgraph\/mysteries\/[^/]+$/.test(basePath) && body?.status === 'completed' && body?.graph?.id) {
         remember({ id: `case:${body.graph.id}`, title: body.graph.title || body.graph.id, detail: 'Case closed · server record', kind: 'case', tab: 'fieldwork' });
@@ -328,6 +331,11 @@
               const prev = parent.querySelector(`:scope > [data-ux-progression="${TOP_SLOT_ORDER[i]}"]`);
               if (prev) { anchor = prev; break; }
             }
+          }
+          // Keep Step-1 rookie first-job card #1 above the fold; place Daily Caper & Horizons right below it.
+          if (!anchor && key !== 'comeback') {
+            const firstJob = parent.querySelector(':scope > #start-first-job-card');
+            if (firstJob) anchor = firstJob;
           }
           if (anchor) anchor.after(host);
           else parent.prepend(host);

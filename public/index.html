@@ -13005,13 +13005,15 @@ async function renderStart() {
         { lvl: 4, done: Number(me?.skillsCount || 0) >= 1, label: 'L4 · First Edge', perk: 'Free Skill Point on Streets' },
         { lvl: 5, done: Boolean(me?.path), label: 'L5 · Path Oath', perk: 'FREE Path + Starter Gear + 30m Overdrive' },
       ];
-      return `<div class="card" style="border-color:var(--gold);margin-bottom:12px">
-        <span class="t" style="color:var(--gold)">🎯 ROAD TO LEVEL 5 — EVERY LEVEL PAYS OUT</span>
-        <span class="chip">Rookie Pace · ${me?.effectiveStreetCooldownSeconds || 10}s jobs · No lockup L1–L3</span>
-        <div class="grid" style="margin-top:8px">${steps5.map((s) => `
-          <div class="card" style="padding:8px;${s.done ? 'border-color:var(--ok)' : s.lvl === lvlNow ? 'border-color:var(--neon)' : ''}">
-            <span class="t" style="font-size:12.5px">${s.done ? '✓ ' : ''}${esc(s.label)}</span>
-            <div class="d" style="font-size:11.5px">${esc(s.perk)}</div>
+      return `<div class="card road-to-5-card" style="border-color:var(--gold);margin-bottom:12px;padding:12px 14px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span class="t" style="color:var(--gold);font-size:14px">🎯 ROAD TO LEVEL 5 — EVERY LEVEL PAYS OUT</span>
+          <span class="chip">Rookie Pace · ${me?.effectiveStreetCooldownSeconds || 10}s jobs · No lockup L1–L3</span>
+        </div>
+        <div class="road-to-5-rail" style="display:flex;gap:8px;overflow-x:auto;margin-top:8px;padding-bottom:2px;scrollbar-width:thin">${steps5.map((s) => `
+          <div style="flex:0 0 156px;padding:8px 10px;border:1px solid ${s.done ? 'var(--ok)' : s.lvl === lvlNow ? 'var(--neon)' : 'var(--line)'};border-radius:5px;background:rgba(0,0,0,.22)">
+            <div style="font-weight:700;font-size:12px;color:${s.done ? 'var(--ok)' : s.lvl === lvlNow ? 'var(--neon)' : 'var(--ink)'}">${s.done ? '✓ ' : ''}${esc(s.label)}</div>
+            <div class="d" style="font-size:11.5px;margin-top:2px;line-height:1.35">${esc(s.perk)}</div>
           </div>`).join('')}</div>
       </div>`;
     })() : '';
@@ -13168,6 +13170,7 @@ async function renderStart() {
       ${activeBoostStartBanner}
       ${recovery.length ? `<section class="card" aria-label="Recovery options"><span class="t">Return to play</span>
         ${recovery.map(step=>`<div class="row"><span>${esc(step.label)} · ${mins(step.seconds)}</span><button class="act" data-go-tab="${step.tab}">Review options</button></div>`).join('')}</section>` : ''}
+      ${firstJobCard}
       ${roadTo5Ribbon}
       ${!ob.allDone && obTasks.length ? `<section class="start-first-week" aria-labelledby="start-week-title">
         <div class="start-week-heading"><div><p class="start-eyebrow">YOUR FIRST WEEK</p><h2 id="start-week-title">Make Your Bones</h2></div>
@@ -13185,7 +13188,7 @@ async function renderStart() {
       ${!ob.allDone ? paperCard : ''}
       ${(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}
       <details class="start-tour"><summary>Find your path through the city</summary><div id="start-tour-content"></div></details>
-      <div class="start-daily">${firstJobCard}${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
+      <div class="start-daily">${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
       ${sect('start-missions', 'Family missions', 'Story jobs, requirements, and rewards', missionsMarkup, Boolean(ob.allDone || Number(me?.level || 1) >= 2))}
       ${sect('start-outreach', 'Your crew starts with a name', `Overdrives, referral links, sharing, and the recruiters${ob.referral?.canClaim ? ' · name who sent you' : ''}`, outreachMarkup)}
       ${sect('start-city', 'Around the city', 'Events, the weekly bulletin, and your people', `${primeCard}${bulletinBanner}${chronicleCard}${eventStrip}${resultsStrip}${!(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}`)}
