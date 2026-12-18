@@ -325,6 +325,21 @@ r = await call('POST', '/v1/market', { token: brk.token, body: { goodId: 'gin', 
 assert.equal(r.code, 200, 'a tiny goods listing');
 assert.equal(r.body.fee, MARKET.LIST_FEE_MIN, 'the broker halves the %, but the anti-spam floor still holds');
 
+// ── EC-05 regressions: level floor on high-tier P2P goods + 7-day rolling median telemetry ──
+const l30Seller = await mk('Bond Seller');
+await seedCh(l30Seller.id, "respect=10000, cash=500000, loc='docks'");
+assert.equal((await call('POST', '/v1/goods/buy', { token: l30Seller.token, body: { goodId: 'bearer', qty: 2 } })).code, 200, 'L30+ seller stocks bearer bonds');
+const bList = await call('POST', '/v1/market', { token: l30Seller.token, body: { goodId: 'bearer', qty: 2, price: 5000 } });
+assert.equal(bList.code, 200, 'L30+ seller lists bearer bonds on the Black Market');
+const lvl1Buyer = await mk('Rookie Buyer');
+await seedCh(lvl1Buyer.id, "cash=100000, loc='docks'");
+const blockedBearer = await call('POST', `/v1/market/${bList.body.id}/buy`, { token: lvl1Buyer.token, body: { qty: 1 } });
+assert.equal(blockedBearer.code, 400);
+assert.equal(blockedBearer.body.error, 'level', 'L1 buyer cannot bypass L30 bearer bond floor via Black Market');
+const mktBoard = (await call('GET', '/v1/market')).body;
+assert(mktBoard.recentMedians && typeof mktBoard.recentMedians === 'object', 'market board publishes recentMedians price discovery');
+assert.equal(mktBoard.levers.maxListings, 8, 'Black Market MAX_LISTINGS raised to 8');
+
 // ── the vocabulary stays closed ──
 const vocab = (await runLedgerInvariants(pool, { alert: false })).checks.find((c) => c.name === 'reason vocabulary');
 assert(vocab.ok, `market:* is enumerated (${JSON.stringify(vocab.unknown || [])})`);

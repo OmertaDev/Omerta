@@ -257,7 +257,8 @@ try {
     const heirMe = (await req('GET', '/v1/me', elder.token)).json.character;
     assert.equal(heirMe.name, 'Aurelio II');
     assert.equal(heirMe.generation, 2);
-    assert.equal(heirMe.omr, 400, '$OMR death duty waived on voluntary Elder Retirement');
+    assert.equal(heirMe.omr, 360, 'voluntary Elder Retirement pays reduced 10% $OMR tribute (vs 25% violent death duty)');
+    assert.equal(retRes.json.retireOmrDuty, 40, 'response reports exact 10% $OMR retirement tribute');
     assert.ok(heirMe.cash >= 130000, `Expected 65% cash carry (>=130000), got ${heirMe.cash}`);
   }
 

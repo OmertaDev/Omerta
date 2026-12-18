@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // Violence — jumps, the search, the shot, NPC hits, the hunter, and busting.
 import { GameError, assertStreetActor, bumpFamilyTask, bus, effectiveStat, ledger, notify, track, loadOwned, skillMult, npcMult, npcTier, bumpStanding, bumpMastery, masteryFx, trunkCap, gainRespect, bumpCrewObjective, hunterSearchMs, persistAccountFields, ESTATE_ACCOUNT_FIELDS, persistCharacter, persistKitchen, persistAccount, accrueAndLedger, rngLog, bumpDaily, withTwoCharacters } from '../game.ts';
 import { rollActivityHotLoot } from '../hotloot.ts';
-import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW, crewRankOf } from '../rules.ts';
+import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW, crewRankOf, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds } from '../rules.ts';
 import { activeDecree, activeOrdinance } from '../commission.ts';
 import { pactActive } from '../diplomacy.ts';
 import { refundOpenAuctionBidsAtDeath } from '../auction.ts';
@@ -435,6 +435,34 @@ async function sackEmpire(client: PoolClientLike, ch: CharacterRecord, victim: C
     if (!best || income > best.income) best = { id: f.id, kind: f.kind, tier: f.tier, name: cat.name, income };
   }
   if (!best) {
+    // Veteran Raze & Liquidate: if the killer already holds the same front kind on a Tier 2+ unwilled rival front,
+    // razing it pays a bounded salvage bounty (24h anti-farm kill_log gated) instead of leaving veteran kills empty.
+    let bestRaze: DomainValue = null;
+    for (const f of fronts) {
+      if (victim.will_business_kind && f.kind === victim.will_business_kind) continue;
+      if (Number(f.tier) < 2) continue;
+      const cat = BUSINESSES.find((b: DomainValue) => b.kind === f.kind); if (!cat) continue;
+      if (killerLvl < cat.lvl || !killerKinds.has(f.kind)) continue;
+      const tierSpec = cat.tiers?.[f.tier - 1];
+      if (!tierSpec) continue;
+      const cost = Number(tierSpec.cost || 0);
+      if (!bestRaze || cost > bestRaze.cost) {
+        bestRaze = { id: f.id, kind: f.kind, tier: f.tier, name: cat.name, cost };
+      }
+    }
+    if (bestRaze) {
+      const recentVictimKill = (await client.query(
+        "SELECT 1 FROM kill_log WHERE victim_account=$1 AND at > now() - interval '24 hours' LIMIT 1",
+        [victim.account_id],
+      )).rows[0];
+      if (!recentVictimKill) {
+        const razeBounty = Math.min(500_000, Math.max(25_000, Math.floor(bestRaze.cost * 0.05)));
+        ch.cash = Number(ch.cash) + razeBounty;
+        await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: razeBounty, reason: 'whack:chop', counterparty: victim.id });
+        return { kind: bestRaze.kind, tier: bestRaze.tier, name: bestRaze.name, razedOnly: true, salvage: razeBounty };
+      }
+      return null;
+    }
     const willedFront = victim.will_business_kind
       ? fronts.find((f: DomainValue) => f.kind === victim.will_business_kind)
       : null;
@@ -447,7 +475,9 @@ async function sackEmpire(client: PoolClientLike, ch: CharacterRecord, victim: C
       const cat = BUSINESSES.find((b: DomainValue) => b.kind === willedFront.kind);
       const tierSpec = cat?.tiers?.[willedFront.tier - 1];
       if (cat && tierSpec && killerLvl >= cat.lvl) {
-        const salvage = Math.min(75000, Math.max(5000, Math.floor((tierSpec.incomePerHr || 2000) * 3)));
+        const costSalvage = Math.floor(Number(tierSpec.cost || 0) * 0.05);
+        const incomeSalvage = Math.floor((tierSpec.incomePerHr || 2000) * 3);
+        const salvage = Math.min(350_000, Math.max(10_000, costSalvage, incomeSalvage));
         ch.cash = Number(ch.cash) + salvage;
         await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: salvage, reason: 'whack:chop', counterparty: victim.id });
         return { kind: willedFront.kind, tier: willedFront.tier, name: cat.name, salvageOnly: true, salvage };
@@ -1699,6 +1729,21 @@ export async function enterSleepWindow(ch: CharacterRecord, client: PoolClientLi
   const today = dayOf();
   if (Number(ch.sleep_used_day || 0) === today) {
     throw new GameError('used', 'You already used your free Off the Clock window today.');
+  }
+  // Unified 12h/24h shelter budget: Off the Clock shares the rolling daily shelter cap with Safehouse
+  // so players cannot stack 8h Sleep + 12h Safehouse into 20h/24h permanent invulnerability.
+  const cap = M3.SAFEHOUSE_DAILY_CAP_MS || 0;
+  if (cap > 0) {
+    const used = safehouseSpentToday(ch);
+    if (used + SLEEP_WINDOW.MS > cap) {
+      const leftMs = safehouseLeftMs(ch);
+      const wait = safehouseRefillSeconds(ch, SLEEP_WINDOW.MS);
+      throw new GameError('safe_cap',
+        `Your rolling 12h daily shelter budget has ${Math.floor(leftMs / 60000)} min left — short of an 8h Off the Clock block. Refills in ${Math.ceil(wait / 60)}m.`,
+        { leftMs, stayMs: SLEEP_WINDOW.MS, capMs: cap, refillSeconds: wait });
+    }
+    ch.safehouse_used = used + SLEEP_WINDOW.MS;
+    ch.safehouse_at = new Date();
   }
   const until = new Date(Date.now() + SLEEP_WINDOW.MS);
   ch.sleep_until = until;

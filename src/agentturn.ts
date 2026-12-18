@@ -1,7 +1,7 @@
 import type { AccountPersistentRecord, CharacterRecord, DomainRow, DomainValue, OwnedState, Queryable } from './types.ts';
 // THE AGENT TURN — one compact, personalized observation for an autonomous player. Agent reads share
 import crypto from 'node:crypto';
-import { ASSETS, BLACK_MARKET, BOXING, BUSINESSES, CLUES, CONSTANTS, CONVOY, CORNER, CRIMES, DISTRICTS, DRUGS, DUELS, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, UNDERWORLD, VESTS, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, kitchenOf, ladderFx, levelOf, loanOwed, makingsPriceOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, tradeRankIdx, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
+import { ASSETS, BLACK_MARKET, BOXING, BUSINESSES, CLUES, CONSTANTS, CONVOY, CORNER, CRIMES, DISTRICTS, DRUGS, DUELS, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, UNDERWORLD, VESTS, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, kitchenOf, ladderFx, levelOf, loanOwed, makingsPriceOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, tradeRankIdx, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
 import { activeOrdinance } from './commission.ts';
 import { carChoiceQuote } from './car-choices.ts';
 import { healCostOf, npcMult, npcTier, view } from './game.ts';
@@ -186,8 +186,7 @@ function crimePlan(ch: CharacterRecord, owned: OwnedState, directives: DomainRow
     };
   }
   const earliest = unlocked.sort((a: DomainValue, b: DomainValue) => a.nerve - b.nerve)[0];
-  const rIdx = rankIdxOf(levelOf(Number(ch.respect)));
-  const nerveRate = PACING.NERVE_REGEN_PER_MIN + (rIdx >= 6 ? PACING.NERVE_REGEN_RANK_BONUS : 0);
+  const nerveRate = nerveRegenRateOf(levelOf(Number(ch.respect)));
   const regenPerMinute = nerveRate * ((owned.held || []).includes('cathedral') ? 1 + PACING.CATHEDRAL_NERVE_BONUS : 1);
   const waitMs = Math.ceil(Math.max(0, earliest.nerve - Number(ch.nerve)) / regenPerMinute * 60000);
   return {
@@ -239,8 +238,12 @@ function arbitragePlans(
     const availStock = Math.max(0, Number(edge.stock || 0) - humanReserve);
     const held = Math.min(Number(owned.cargo?.[edge.good] || 0), availBuying);
     const id = `arbitrage:${edge.good}:${edge.buyIn}:${edge.sellIn}`;
-    const buyDepleted = Math.max(0, GOODS_MARKET.STOCK_PER_BLOCK - Number(edge.stock ?? GOODS_MARKET.STOCK_PER_BLOCK));
-    const sellDepleted = Math.max(0, GOODS_MARKET.DEMAND_PER_BLOCK - Number(edge.buying ?? GOODS_MARKET.DEMAND_PER_BLOCK));
+    const buyDepleted = Number.isFinite(Number(edge.buyDepleted))
+      ? Math.max(0, Number(edge.buyDepleted))
+      : Math.max(0, GOODS_MARKET.STOCK_PER_BLOCK - Number(edge.stock ?? GOODS_MARKET.STOCK_PER_BLOCK));
+    const sellDepleted = Number.isFinite(Number(edge.sellDepleted))
+      ? Math.max(0, Number(edge.sellDepleted))
+      : Math.max(0, GOODS_MARKET.DEMAND_PER_BLOCK - Number(edge.buying ?? GOODS_MARKET.DEMAND_PER_BLOCK));
     if (held > 0) {
       const atSeller = ch.loc === edge.sellIn;
       const travel = atSeller ? 0 : travelFare;

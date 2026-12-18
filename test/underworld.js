@@ -167,9 +167,10 @@ r = await call('POST', '/v1/market', { token: ted.token, body: { goodId: 'gin', 
 assert.equal(r.code, 200, 'listed');
 assert.equal(r.body.expiresSeconds, UNDERWORLD.FX.TTL_H * 3600, 'T2 listings run the full 72h');
 await seedNpc(ted.id, 'harbor', 90);
-for (let i = 0; i < 3; i++)
-  assert.equal((await call('POST', '/v1/market/order', { token: ted.token, body: { goodId: 'gin', qty: 1, price: 100 } })).code, 200, `order ${i + 2} of 4`);
-assert.equal((await call('POST', '/v1/market/order', { token: ted.token, body: { goodId: 'gin', qty: 1, price: 100 } })).body.error, 'max_listings', 'the fifth slot does not exist');
+const harborSlots = BLACK_MARKET.MAX_LISTINGS + UNDERWORLD.FX.EXTRA_LISTING;
+for (let i = 0; i < harborSlots - 1; i++)
+  assert.equal((await call('POST', '/v1/market/order', { token: ted.token, body: { goodId: 'gin', qty: 1, price: 100 } })).code, 200, `order ${i + 2} of ${harborSlots}`);
+assert.equal((await call('POST', '/v1/market/order', { token: ted.token, body: { goodId: 'gin', qty: 1, price: 100 } })).body.error, 'max_listings', `slot ${harborSlots + 1} does not exist`);
 
 // ── STEP TWO: THE MADAME — dice bumps, T1 comped nerve, T2 velvet rope, T3 whispers ──
 const mia = await mk('Madame-friend Mia');

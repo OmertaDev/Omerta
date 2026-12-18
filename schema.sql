@@ -344,6 +344,8 @@ CREATE TABLE IF NOT EXISTS goods_market_liquidity (
   price_block INT NOT NULL CHECK (price_block >= 0),
   bought INT NOT NULL DEFAULT 0 CHECK (bought >= 0),
   sold INT NOT NULL DEFAULT 0 CHECK (sold >= 0),
+  human_bought INT NOT NULL DEFAULT 0 CHECK (human_bought >= 0),
+  human_sold INT NOT NULL DEFAULT 0 CHECK (human_sold >= 0),
   PRIMARY KEY (good_id, district)
 );
 
@@ -4965,6 +4967,8 @@ ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS agent_policy TEXT NOT NU
 CREATE UNIQUE INDEX IF NOT EXISTS ux_account_persistent_ref_code ON account_persistent(ref_code);
 
 ALTER TABLE goods_market_liquidity ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE goods_market_liquidity ADD COLUMN IF NOT EXISTS human_bought INT NOT NULL DEFAULT 0 CHECK (human_bought >= 0);
+ALTER TABLE goods_market_liquidity ADD COLUMN IF NOT EXISTS human_sold INT NOT NULL DEFAULT 0 CHECK (human_sold >= 0);
 
 ALTER TABLE gangs ADD COLUMN IF NOT EXISTS open_join BOOLEAN NOT NULL DEFAULT true;
 

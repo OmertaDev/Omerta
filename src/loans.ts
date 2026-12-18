@@ -68,7 +68,37 @@ export async function payVig(client: PoolClientLike, hLedger: DomainValue, vig: 
   }
 }
 
+function borrowerCreditGrade(repaid: number, defaulted: number, honor: number, welsher: boolean) {
+  if (welsher || defaulted >= 2) return 'Welsher';
+  if (defaulted === 1) return 'C';
+  if (repaid >= 5 && honor >= 25) return 'AAA';
+  if (repaid >= 2 && honor >= 0) return 'A';
+  return 'B';
+}
+
 export async function loanBoard(pool: DomainValue, ch: DomainValue) {
+  const histRows = (await pool.query(
+    "SELECT borrower_character, status FROM loans WHERE status IN ('repaid','collected') AND borrower_character IS NOT NULL",
+  )).rows;
+  const creditHist = new Map<string, { repaid: number; defaulted: number }>();
+  for (const hr of histRows) {
+    const id = String(hr.borrower_character);
+    const cur = creditHist.get(id) || { repaid: 0, defaulted: 0 };
+    if (hr.status === 'repaid') cur.repaid++;
+    else cur.defaulted++;
+    creditHist.set(id, cur);
+  }
+  const creditFor = (charId: DomainValue, honorVal: DomainValue, welsherVal: DomainValue) => {
+    const rec = creditHist.get(String(charId || '')) || { repaid: 0, defaulted: 0 };
+    const honor = Math.floor(Number(honorVal || 0));
+    const welsher = Boolean(welsherVal);
+    return {
+      grade: borrowerCreditGrade(rec.repaid, rec.defaulted, honor, welsher),
+      repaid: rec.repaid,
+      defaulted: rec.defaulted,
+      honor,
+    };
+  };
   const offers = (await pool.query(
     `SELECT l.id, l.principal, l.rate, l.hours, l.collateral_min, l.collateral_omr, l.offered_to, c.name AS lender, l.lender_character
        FROM loans l JOIN characters c ON c.id = l.lender_character
@@ -94,17 +124,24 @@ export async function loanBoard(pool: DomainValue, ch: DomainValue) {
       dueSeconds: Math.ceil((new Date(r.due_at).getTime() - Date.now()) / 1000),
       overdue: new Date(r.due_at) <= new Date() }));
   const paper = (await pool.query(
-    `SELECT l.id, l.principal, l.rate, l.due_at, l.for_sale, l.collateral_car, l.collateral_omr, l.lender_character, l.inherited,
-            lc.name AS lender, bc.name AS borrower, bc.welsher AS borrower_welsher
+    `SELECT l.id, l.principal, l.rate, l.due_at, l.for_sale, l.collateral_car, l.collateral_omr, l.lender_character, l.borrower_character, l.inherited,
+            lc.name AS lender, bc.name AS borrower, bc.welsher AS borrower_welsher, bc.honor AS borrower_honor
        FROM loans l JOIN characters lc ON lc.id=l.lender_character
        JOIN characters bc ON bc.id=l.borrower_character
       WHERE l.status='active' AND l.for_sale IS NOT NULL ORDER BY l.for_sale ASC LIMIT 50`)).rows
-    .map((r: DomainValue) => ({ id: r.id, price: Number(r.for_sale), owed: loanOwed(r.principal, r.rate),
-      lender: r.lender, borrower: r.borrower, mine: r.lender_character === ch.id,
-      borrowerMe: r.borrower_character === ch.id,
-      collateral: !!r.collateral_car, pledgedOmr: Number(r.collateral_omr) || 0, borrowerWelsher: !!r.borrower_welsher,
-      inherited: Boolean(r.inherited),
-      dueSeconds: Math.ceil((new Date(r.due_at).getTime() - Date.now()) / 1000), overdue: new Date(r.due_at) <= new Date() }));
+    .map((r: DomainValue) => {
+      const overdue = new Date(r.due_at) <= new Date();
+      return {
+        id: r.id, price: Number(r.for_sale), owed: loanOwed(r.principal, r.rate),
+        lender: r.lender, borrower: r.borrower, mine: r.lender_character === ch.id,
+        borrowerMe: r.borrower_character === ch.id,
+        collateral: !!r.collateral_car, pledgedOmr: Number(r.collateral_omr) || 0, borrowerWelsher: !!r.borrower_welsher,
+        borrowerCredit: creditFor(r.borrower_character, r.borrower_honor, r.borrower_welsher),
+        inherited: Boolean(r.inherited),
+        distressed: overdue,
+        dueSeconds: Math.ceil((new Date(r.due_at).getTime() - Date.now()) / 1000), overdue,
+      };
+    });
   const houseRow = (await pool.query('SELECT pool FROM loan_house WHERE id=1')).rows[0];
   const lvl = levelOf(Number(ch.respect));
   const houseCap = Math.min(LOAN.HOUSE_MAX, LOAN.HOUSE_MAX_PER_LVL * Math.max(lvl, 0));
@@ -119,9 +156,10 @@ export async function loanBoard(pool: DomainValue, ch: DomainValue) {
       overdue: new Date(marker.due_at) <= new Date() } : null,
   };
   const requests = (await pool.query(
-    `SELECT r.*, cr.model_id, cr.trim_id, cr.dmg
+    `SELECT r.*, cr.model_id, cr.trim_id, cr.dmg, bc.honor AS borrower_honor, bc.welsher AS borrower_welsher
        FROM collateral_loan_requests r
        LEFT JOIN cars cr ON cr.id = r.collateral_car_id
+       LEFT JOIN characters bc ON bc.id = r.borrower_id
       WHERE r.status='open' AND r.expires_at > now()
       ORDER BY r.created_at DESC LIMIT 30`,
   )).rows.map((r: DomainValue) => {
@@ -131,6 +169,7 @@ export async function loanBoard(pool: DomainValue, ch: DomainValue) {
       id: r.id,
       borrowerId: r.borrower_id,
       borrower: r.borrower_name,
+      borrowerCredit: creditFor(r.borrower_id, r.borrower_honor, r.borrower_welsher),
       mine: r.borrower_id === ch.id,
       district: r.district,
       principal,
@@ -655,16 +694,14 @@ export async function sellPaper(ch: CharacterRecord, loanId: DomainValue, body: 
   const loan = (await client.query('SELECT * FROM loans WHERE id=$1 FOR UPDATE', [loanId])).rows[0];
   if (!loan || loan.status !== 'active') throw new GameError('no_loan', 'No such debt to sell.');
   if (loan.lender_character !== ch.id) throw new GameError('not_yours', 'That’s not your book to sell.');
-  if (loan.due_at && new Date(loan.due_at).getTime() <= Date.now()) {
-    throw new GameError('overdue', 'Overdue paper cannot be sold on the secondary book.');
-  }
+  const distressed = Boolean(loan.due_at && new Date(loan.due_at).getTime() <= Date.now());
   await client.query('UPDATE loans SET for_sale=$2 WHERE id=$1', [loanId, price]);
   const borrower = (await client.query('SELECT name FROM characters WHERE id=$1', [loan.borrower_character])).rows[0];
-  await h.track(client, ch.account_id, 'loan_paper_list', { price });
+  await h.track(client, ch.account_id, 'loan_paper_list', { price, distressed });
   const baseTake = paperTake(price);
   const take = loan.inherited ? baseTake + Math.floor((price - baseTake) * 0.75) : baseTake;
   return { ok: true, paper: 'listed', price, net: price - take, owed: loanOwed(loan.principal, loan.rate),
-    borrower: borrower?.name || null, secured: loan.collateral_car != null };
+    borrower: borrower?.name || null, secured: loan.collateral_car != null, distressed };
 }
 
 export async function unsellPaper(ch: CharacterRecord, loanId: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -685,9 +722,7 @@ export async function buyPaper(ch: CharacterRecord, seller: DomainValue, loanId:
   if (loan.lender_character !== seller.id) throw new GameError('mismatch', 'The book doesn’t match.');
   if (loan.lender_character === ch.id) throw new GameError('own', 'You already hold that paper.');
   if (loan.borrower_character === ch.id) throw new GameError('own_debt', 'You can’t buy the paper on your own debt.');
-  if (loan.due_at && new Date(loan.due_at).getTime() <= Date.now()) {
-    throw new GameError('overdue', 'Overdue paper cannot be sold on the secondary book.');
-  }
+  const distressed = Boolean(loan.due_at && new Date(loan.due_at).getTime() <= Date.now());
   const price = Math.floor(Number(loan.for_sale));
   if (Number(ch.cash) < price) throw new GameError('cash', `That paper costs ${usd(price)}.`);
   const baseTake = paperTake(price);
@@ -700,10 +735,10 @@ export async function buyPaper(ch: CharacterRecord, seller: DomainValue, loanId:
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -price, reason: 'loan:paper', counterparty: seller.id });
   await h.ledger(client, { characterId: seller.id, currency: 'cash', amount: toSeller, reason: 'loan:paper', counterparty: ch.id });
   await h.ledger(client, { currency: 'cash', amount: -take, reason: 'loan:paper' }); // NULL-char take → pool (the market-take precedent)
-  await h.notify(client, seller.id, 'paper_sold', { to: ch.name, price: toSeller });
-  if (loan.borrower_character) await h.notify(client, loan.borrower_character, 'paper_transferred', { to: ch.name });
-  await h.track(client, ch.account_id, 'loan_paper_buy', { price, take });
-  return { ok: true, paper: 'bought', price, toSeller, take, owed: loanOwed(loan.principal, loan.rate) };
+  await h.notify(client, seller.id, 'paper_sold', { to: ch.name, price: toSeller, distressed });
+  if (loan.borrower_character) await h.notify(client, loan.borrower_character, 'paper_transferred', { to: ch.name, distressed });
+  await h.track(client, ch.account_id, 'loan_paper_buy', { price, take, distressed });
+  return { ok: true, paper: 'bought', price, toSeller, take, owed: loanOwed(loan.principal, loan.rate), distressed };
 }
 
 export async function squareWanted(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {

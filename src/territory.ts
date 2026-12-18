@@ -324,7 +324,10 @@ export async function collectTerritory(
   }
   let kickback = 0;
   if (total > 0) {
-    kickback = Math.floor(total * 0.15);
+    // Cap personal collector kickback at 5% of collected total and $250k per active racket so
+    // family treasury collections never act as an uncapped personal cash faucet.
+    const kickbackCap = 250_000 * Math.max(1, rackets.length);
+    kickback = Math.min(Math.floor(total * 0.05), kickbackCap);
     if (kickback > 0) {
       ch.cash = Number(ch.cash) + kickback;
       await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: kickback, reason: 'territory:kickback', counterparty: h.owned.gangId });

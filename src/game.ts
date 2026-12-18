@@ -2199,7 +2199,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         'SELECT clean_wins, cracked_until FROM crime_cracked_patterns WHERE account_id=$1 AND crime_id=$2',
         [ch.account_id, c.id],
       )).rows[0];
-      if (Number(cpRow?.clean_wins || 0) >= 5) {
+      if (Number(cpRow?.clean_wins || 0) >= 3) {
         crackedPattern = true;
         masteredPattern = true;
       } else if (cpRow?.cracked_until && new Date(cpRow.cracked_until).getTime() > nowMs) {
@@ -2295,6 +2295,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     [ch.account_id, ch.id, `item:district_${ch.loc}_keepsake`],
   )).rows[0];
   const cc = ch.gun != null ? gunConcealOf(ch.gun) : null;
+  const lockPerfectBonus = Boolean(crimeRequiresMinigame(c) && minigameResult?.completed && !minigameResult?.bypassed && Number(minigameResult.mistakes) === 0);
   const synergyHeatMult = (synergyIds.has('iron_discipline') ? 0.80 : 1)
     * (synergyIds.has('shadow_broker') ? 0.85 : 1)
     * (sparkNailed ? CLEAN_HANDS.HEAT_MULT_ON_NAIL : 1);
@@ -2367,6 +2368,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   const extra = {
     ...(puzzleFeedback ? { puzzle: puzzleFeedback } : {}),
     ...(minigameResult ? { minigame: minigameResult, successChance: chance } : {}),
+    ...(lockPerfectBonus ? { lockPerfectBonus: true } : {}),
     ...(crackedPattern ? { crackedPattern: true, ...(masteredPattern ? { masteredPattern: true } : {}), successChance: chance } : {}),
     ...(favorApplies ? { fixerFavor: { applied: true, bonus: favorSuccessBonus, jobsLeft: nextFavorJobsLeft }, successChance: chance } : {}),
   };
@@ -2396,7 +2398,8 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         * streakCashMult
         * boostCashMult
         * (rankLapActive ? RANK_LAP.CASH_MULT : 1)
-        * (hotCrimeMatch ? HOT_CRIME.CASH_MULT : 1);
+        * (hotCrimeMatch ? HOT_CRIME.CASH_MULT : 1)
+        * (lockPerfectBonus ? 1.10 : 1);
       let take = Math.floor((c.cash[0] + Math.random() * (c.cash[1] - c.cash[0]))
         * (held.includes('canal') ? 1.1 : 1)                       // Canal Row turf +10%
         * (rIdx >= 1 ? 1.05 : 1) * (rIdx >= 8 ? 1.10 : 1)
@@ -2427,7 +2430,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       const rep = Math.round(
         c.respect * (ev.crimeRep || 1) * ap.repMult * boostRepMult * Number(hotLootFx.repMult || 1)
         * ptBuff.crimeRepMult * eraBonus.crimeRepMult * crimeEstateBonuses.crimeAndTradePrestigeMult
-        * seasonCrimeRepMult * synergyRepMult,
+        * seasonCrimeRepMult * synergyRepMult * (lockPerfectBonus ? 1.10 : 1),
       ) + streakRepBonus;
       let cleanHandsOut: { nailed: boolean; streak: number; best: number; rank: string } | null = null;
       if (sparkNailed || (minigameResult?.completed && Number(minigameResult.mistakes) === 0)) {

@@ -190,7 +190,13 @@ async function runCityLegInner(pool: DbPool, { endDay = dayOf() - 1, days = CITY
       if (meta.agent) agentScore += score;
       else humanScore += score;
     }
-    const AGENT_MAX_SHARE = 0.50;
+    const humanRunners = runners.filter((r) => !r.agent).length;
+    const agentRunners = runners.filter((r) => r.agent).length;
+    // Population-proportional AI pool cap: bounded in [20%, 50%] when humans qualify so a lone 24/7 bot
+    // cannot capture half the city's epoch against a crowd of human players.
+    const AGENT_MAX_SHARE = humanRunners > 0
+      ? Math.min(0.50, Math.max(0.20, agentRunners / (humanRunners + agentRunners)))
+      : 0.50;
     let totalScore = humanScore + agentScore;
     let distributablePool = poolOmr;
     if (humanScore === 0 && agentScore > 0) {

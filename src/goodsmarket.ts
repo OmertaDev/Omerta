@@ -44,12 +44,21 @@ const remaining = (row: DomainValue, nowMs = Date.now()) => ({
 export async function goodsLiquidityBoard(client: Queryable, block = priceBlock()) {
   const nowMs = Date.now();
   const rows = (await client.query(
-    'SELECT good_id, district, bought, sold, updated_at FROM goods_market_liquidity WHERE price_block=$1',
+    'SELECT good_id, district, bought, sold, human_bought, human_sold, updated_at FROM goods_market_liquidity WHERE price_block=$1',
     [block],
   )).rows;
   const buckets = new Map(rows.map((row: DomainValue) => [`${row.district}:${row.good_id}`, row]));
   const districts = Object.fromEntries(DISTRICTS.map((district: DomainValue) => [district.id,
     Object.fromEntries(GOODS.map((good: DomainValue) => [good.id, remaining(buckets.get(`${district.id}:${good.id}`), nowMs)])),
+  ]));
+  const humanDepleted = Object.fromEntries(DISTRICTS.map((district: DomainValue) => [district.id,
+    Object.fromEntries(GOODS.map((good: DomainValue) => {
+      const row = buckets.get(`${district.id}:${good.id}`);
+      return [good.id, {
+        buy: decayedGoodsCount(row?.human_bought, row?.updated_at, nowMs),
+        sell: decayedGoodsCount(row?.human_sold, row?.updated_at, nowMs),
+      }];
+    })),
   ]));
   const agentDistricts = Object.fromEntries(DISTRICTS.map((district: DomainValue) => [district.id,
     Object.fromEntries(GOODS.map((good: DomainValue) => {
@@ -74,6 +83,7 @@ export async function goodsLiquidityBoard(client: Queryable, block = priceBlock(
     regenPerHour: GOODS_MARKET.REGEN_PER_HOUR,
     refreshAt: new Date((block + 1) * GOODS_MARKET.BLOCK_MS).toISOString(),
     districts,
+    humanDepleted,
     agentDistricts,
   };
 }
@@ -95,55 +105,66 @@ export async function consumeGoodsLiquidity(client: PoolClientLike, good: Domain
   const nowMs = Date.now();
   const nowDate = new Date(nowMs);
   await client.query(
-    `INSERT INTO goods_market_liquidity (good_id, district, price_block, bought, sold, updated_at)
-       VALUES ($1,$2,$3,0,0,$4) ON CONFLICT (good_id, district) DO NOTHING`,
+    `INSERT INTO goods_market_liquidity (good_id, district, price_block, bought, sold, human_bought, human_sold, updated_at)
+       VALUES ($1,$2,$3,0,0,0,0,$4) ON CONFLICT (good_id, district) DO NOTHING`,
     [...key, nowDate],
   );
   assertCurrentBlock();
   await client.query(
-    `UPDATE goods_market_liquidity SET price_block=$3, bought=0, sold=0, updated_at=$4
+    `UPDATE goods_market_liquidity SET price_block=$3, bought=0, sold=0, human_bought=0, human_sold=0, updated_at=$4
        WHERE good_id=$1 AND district=$2 AND price_block<$3`,
     [...key, nowDate],
   );
   assertCurrentBlock();
   const prior = (await client.query(
-    'SELECT price_block, bought, sold, updated_at FROM goods_market_liquidity WHERE good_id=$1 AND district=$2 FOR UPDATE',
+    'SELECT price_block, bought, sold, human_bought, human_sold, updated_at FROM goods_market_liquidity WHERE good_id=$1 AND district=$2 FOR UPDATE',
     [good, district],
   )).rows[0];
   let decBought = Number(prior?.bought || 0);
   let decSold = Number(prior?.sold || 0);
+  let decHumanBought = Number(prior?.human_bought || 0);
+  let decHumanSold = Number(prior?.human_sold || 0);
   if (prior && Number(prior.price_block) === block && prior.updated_at) {
     decBought = decayedGoodsCount(prior.bought, prior.updated_at, nowMs);
     decSold = decayedGoodsCount(prior.sold, prior.updated_at, nowMs);
-    if (decBought < Number(prior.bought) || decSold < Number(prior.sold)) {
+    decHumanBought = decayedGoodsCount(prior.human_bought, prior.updated_at, nowMs);
+    decHumanSold = decayedGoodsCount(prior.human_sold, prior.updated_at, nowMs);
+    if (decBought < Number(prior.bought) || decSold < Number(prior.sold)
+        || decHumanBought < Number(prior.human_bought) || decHumanSold < Number(prior.human_sold)) {
       const priorMs = new Date(prior.updated_at).getTime();
       const recovered = recoveredGoodsUnits(nowMs - priorMs);
-      const nextUpdatedAt = (decBought === 0 && decSold === 0)
+      const nextUpdatedAt = (decBought === 0 && decSold === 0 && decHumanBought === 0 && decHumanSold === 0)
         ? nowDate
         : new Date(priorMs + Math.floor((recovered * 3600000) / GOODS_MARKET.REGEN_PER_HOUR));
       await client.query(
-        `UPDATE goods_market_liquidity SET bought=$3, sold=$4, updated_at=$5
-           WHERE good_id=$1 AND district=$2 AND price_block=$6`,
-        [good, district, decBought, decSold, nextUpdatedAt, block],
+        `UPDATE goods_market_liquidity SET bought=$3, sold=$4, human_bought=$5, human_sold=$6, updated_at=$7
+           WHERE good_id=$1 AND district=$2 AND price_block=$8`,
+        [good, district, decBought, decSold, decHumanBought, decHumanSold, nextUpdatedAt, block],
       );
     }
   }
   const depletedBefore = Math.max(0, side === 'buy' ? decBought : decSold);
+  const humanDepletedBefore = Math.max(0, side === 'buy' ? decHumanBought : decHumanSold);
+  // Humans pay depth slippage only against human volume so 24/7 agent drainage of 0..210 cannot tax the 40-unit human reserve.
+  const slippageDepletedBefore = opts?.isAgent ? depletedBefore : humanDepletedBefore;
+  const humanDelta = opts?.isAgent ? 0 : qty;
   assertCurrentBlock();
   const taken = qty <= limit ? (side === 'buy' ? await client.query(
     `UPDATE goods_market_liquidity
         SET bought=bought+$4,
+            human_bought=human_bought+$7,
             updated_at=CASE WHEN bought=0 AND sold=0 THEN $6 ELSE updated_at END
        WHERE good_id=$1 AND district=$2 AND price_block=$3 AND bought+$4<=$5
-       RETURNING price_block, bought, sold, updated_at`,
-    [...key, qty, limit, nowDate],
+       RETURNING price_block, bought, sold, human_bought, human_sold, updated_at`,
+    [...key, qty, limit, nowDate, humanDelta],
   ) : await client.query(
     `UPDATE goods_market_liquidity
         SET sold=sold+$4,
+            human_sold=human_sold+$7,
             updated_at=CASE WHEN bought=0 AND sold=0 THEN $6 ELSE updated_at END
        WHERE good_id=$1 AND district=$2 AND price_block=$3 AND sold+$4<=$5
-       RETURNING price_block, bought, sold, updated_at`,
-    [...key, qty, limit, nowDate],
+       RETURNING price_block, bought, sold, human_bought, human_sold, updated_at`,
+    [...key, qty, limit, nowDate, humanDelta],
   )).rows[0] : null;
   assertCurrentBlock();
   if (taken) {
@@ -153,6 +174,7 @@ export async function consumeGoodsLiquidity(client: PoolClientLike, good: Domain
       priceBlock: Number(taken.price_block),
       depletedBefore,
       depletedAfter: depletedBefore + qty,
+      slippageDepletedBefore,
       agentBuyRemaining: Math.max(0, rem.stock - GOODS_MARKET.HUMAN_RESERVE_UNITS),
       agentSellRemaining: Math.max(0, rem.buying - GOODS_MARKET.HUMAN_RESERVE_UNITS),
       nextUnitRegenSeconds: nextGoodsRegenSeconds(taken, side as 'buy' | 'sell', nowMs),

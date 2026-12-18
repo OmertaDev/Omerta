@@ -164,6 +164,7 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   const estateLootRate = opts.loot ? Math.min(0.5, M3.CASH_LOOT_RATE * (seasonModOf().lootMult || 1) * (opts.bloodOathMult || 1)) : 0;
   // Wave 27 #37 + Wave 28 #48: Refund/settle open collateral_loan_requests and live auction bids BEFORE computing deathDuty.
   await settleCollateralLoanRequestsAtDeath(client, victim.id, h, opts.killerCh, estateLootRate);
+  let omrDutyPaid = 0;
   if (!isVoluntaryRetire) {
     await refundOpenAuctionBidsAtDeath(client, victim.account_id, acct);
     const dutyLiquid = Number(acct.omr), dutyUnbond = Number(acct.unbonding || 0);
@@ -172,7 +173,20 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
       const fromLiquid = Math.min(dutyLiquid, deathDuty);
       acct.omr = dutyLiquid - fromLiquid;
       if (deathDuty > fromLiquid) acct.unbonding = dutyUnbond - (deathDuty - fromLiquid);
+      omrDutyPaid = deathDuty;
       await h.ledger(client, { accountId: victim.account_id, currency: 'omr', amount: -deathDuty, reason: 'death:duty' });
+    }
+  } else {
+    // Voluntary Elder Retirement pays a reduced 10% $OMR Tribute (vs 25% violent Death Duty) so dynastic retirement
+    // never becomes a permanent zero-burn shelter around the $OMR sink.
+    const dutyLiquid = Number(acct.omr), dutyUnbond = Number(acct.unbonding || 0);
+    const retireDuty = Math.floor((dutyLiquid + dutyUnbond) * (M3.RETIRE_OMR_DUTY_RATE || 0));
+    if (retireDuty > 0) {
+      const fromLiquid = Math.min(dutyLiquid, retireDuty);
+      acct.omr = dutyLiquid - fromLiquid;
+      if (retireDuty > fromLiquid) acct.unbonding = dutyUnbond - (retireDuty - fromLiquid);
+      omrDutyPaid = retireDuty;
+      await h.ledger(client, { accountId: victim.account_id, currency: 'omr', amount: -retireDuty, reason: 'death:duty' });
     }
   }
 
@@ -1137,7 +1151,7 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   }
   await client.query('INSERT INTO telemetry (id, account_id, event, props) VALUES ($1,$2,$3,$4)',
     [uid(), victim.account_id, 'death', JSON.stringify({ by: killerName, cars: report.lost.cars, lvl })]);
-  return { heirId, report, orderLoot: mkt.looted, retireCarry, estateTax: lostCash, willedTaxPaid, warKill: warKillScored };
+  return { heirId, report, orderLoot: mkt.looted, retireCarry, estateTax: lostCash, willedTaxPaid, omrDutyPaid, warKill: warKillScored };
 }
 
 function defaultHeirName(currentName: string, nextGen: number): string {
@@ -1236,8 +1250,8 @@ export async function retireElder(ch: CharacterRecord, body: DomainValue, client
     disciplineEchoMult: 0.35,
   });
   await client.query(
-    'UPDATE account_persistent SET retired_elders = COALESCE(retired_elders, 0) + 1, prestige = $2 WHERE account_id=$1',
-    [ch.account_id, Number(acct.prestige || 0)],
+    'UPDATE account_persistent SET retired_elders = COALESCE(retired_elders, 0) + 1, prestige = $2, omr = $3, unbonding = $4 WHERE account_id=$1',
+    [ch.account_id, Number(acct.prestige || 0), Number(acct.omr || 0), Number(acct.unbonding || 0)],
   );
   bus.emit('streets', { type: 'elder_retired', elder: retiredName, heir: heirName, level: lvl });
   return {
@@ -1253,6 +1267,7 @@ export async function retireElder(ch: CharacterRecord, body: DomainValue, client
     ...(res.willedTaxPaid > 0 ? { willedTaxPaid: res.willedTaxPaid } : {}),
     carry: res.retireCarry,
     estateTax: res.estateTax,
+    retireOmrDuty: res.omrDutyPaid || 0,
     retiredElders: Number(acct.retired_elders),
     prestige: Number(acct.prestige || 0),
     report: res.report,

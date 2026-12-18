@@ -94,11 +94,23 @@ for (const k of stable) assert.equal(d1[k], d0[k], `the sacking is §10.4-neutra
 // ── the OCCUPIED-SLOT gate: the killer now runs a laundromat/restaurant; a fresh mark with the SAME kinds
 //    can't be sacked of those (the killer has no empty slot) → dies as normal, no seize ──
 const twin = await mk('Twin Tony');
-await seedFront(twin.id, richerKind, 1);       // the same kind the killer already runs
+await seedFront(twin.id, richerKind, 1);       // the same kind the killer already runs (T1 stays neutral)
 const k2 = await whack(twin.id);
 assert.ok(k2.kill, 'twin dead');
-assert.ok(!k2.empireLoot, 'no seize — the killer already runs that kind (no empty slot)');
+assert.ok(!k2.empireLoot, 'no seize — the killer already runs that T1 kind (no empty slot)');
 assert.equal((await frontsOf(don.id)).length, 1, "the killer's empire is unchanged");
+
+// ── GD-01 Veteran Raze & Liquidate: killing a rival who holds a TIER 2+ duplicate front pays a bounded raze bounty ──
+const vet = await mk('Veteran Vic');
+await seedFront(vet.id, richerKind, 3);        // same kind the killer runs, but Tier 3!
+const dv0 = driftMap(await runLedgerInvariants(pool, { alert: false }));
+const kVet = await whack(vet.id);
+assert.ok(kVet.kill, 'veteran dead');
+assert.ok(kVet.empireLoot && kVet.empireLoot.razedOnly && kVet.empireLoot.salvage >= 25000,
+  `veteran T3 duplicate front kill awards bounded Raze & Liquidate bounty (${JSON.stringify(kVet.empireLoot)})`);
+assert.equal((await frontsOf(don.id)).length, 1, 'killer does not exceed business slot cap on raze');
+const dv1 = driftMap(await runLedgerInvariants(pool, { alert: false }));
+for (const kk of stable) assert.equal(dv1[kk], dv0[kk], `veteran raze bounty is §10.4-neutral on ${kk}`);
 
 // ── the LEVEL gate: a low-level killer cannot seize a high-tier front they could never run ──
 const rookie = await mk('Rookie Rita');
