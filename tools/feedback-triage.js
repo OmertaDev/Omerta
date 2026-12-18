@@ -90,11 +90,17 @@ export function clusterFeedback(items) {
   const byCluster = new Map();
   const keywordCounts = new Map();
   let mobileCount = 0;
+  let positivePulseCount = 0;
 
   for (const item of items) {
     const width = parseViewportWidth(item.viewport);
     const isMobile = width != null && width <= 500;
     if (isMobile) mobileCount++;
+
+    if (/^\[pulse:crisp\]/i.test(String(item.message || '').trim())) {
+      positivePulseCount++;
+      continue;
+    }
 
     const screen = String(item.screen || 'unknown');
     const category = String(item.category || 'friction');
@@ -122,7 +128,7 @@ export function clusterFeedback(items) {
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, 15);
 
-  return { total: items.length, mobileCount, clusters, recurringKeywords };
+  return { total: items.length, mobileCount, positivePulseCount, clusters, recurringKeywords };
 }
 
 export function renderTriageMarkdown(report, { sourceLabel = 'player feedback' } = {}) {
@@ -132,6 +138,7 @@ export function renderTriageMarkdown(report, { sourceLabel = 'player feedback' }
     `- **Source:** ${sourceLabel}`,
     `- **Total notes:** ${report.total}`,
     `- **Mobile-width reports (≤500px):** ${report.mobileCount}`,
+    `- **Positive first-session pulse checks:** ${report.positivePulseCount || 0}`,
     `- **Distinct screen/category clusters:** ${report.clusters.length}`,
     '',
     '## Ranked Pain-Point Clusters',

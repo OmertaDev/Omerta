@@ -32,12 +32,21 @@
 .crime-lock-pad:disabled { opacity:.4; cursor:default; }
 .crime-lock-pad:not(:disabled):hover { background:#373021; }
 .crime-lock-pad:not(:disabled):active { transform:translateY(2px); background:#56462c; }
+.crime-lock-pad.is-hit { border-color:#c3e6a0; background:#2b3a22; color:#e6f7bd; transform:scale(0.97); }
+.crime-lock-pad.is-miss { border-color:#e09777; background:#3d1f18; color:#ffb6a0; }
+.crime-lock-sequence.is-armed { animation:crime-lock-arm 220ms cubic-bezier(0.22,1,0.36,1); }
+.crime-lock-board.is-stage-clear { animation:crime-lock-stage 280ms cubic-bezier(0.22,1,0.36,1); }
+.crime-lock-board.is-alarm { animation:crime-lock-shake 220ms ease-out; }
+@keyframes crime-lock-arm { 0% { opacity:.65; transform:scale(0.98); } 100% { opacity:1; transform:scale(1); } }
+@keyframes crime-lock-stage { 0% { border-color:#c3e6a0; } 100% { border-color:#bda16438; } }
+@keyframes crime-lock-shake { 0%,100% { transform:translateX(0); } 25% { transform:translateX(-6px); } 55% { transform:translateX(6px); } 80% { transform:translateX(-3px); } }
 .crime-minigame button:focus-visible { outline:2px solid #f5dc91; outline-offset:4px; }
 .crime-lock-status { min-height:3em; font-size:12px; line-height:1.5; color:var(--fg,#eee3cc); }
 .crime-lock-terms { font-size:11px; }
-.crime-lock-cancel { min-height:44px; margin-top:8px; }
+.crime-lock-cancel, .crime-lock-bypass { min-height:44px; margin-top:8px; }
 @media (max-width:360px) { .crime-lock-pads { gap:6px; } .crime-lock-alarm span:last-child { width:100%; margin-left:0; } }
-@media (prefers-reduced-motion:reduce) { .crime-lock-pad { transition:none; } }
+@media (prefers-reduced-motion:reduce) { .crime-lock-pad { transition:none; } .crime-lock-sequence.is-armed, .crime-lock-board.is-stage-clear, .crime-lock-board.is-alarm { animation:none; } }
+body[data-celebration=quiet] .crime-lock-sequence.is-armed, body[data-celebration=quiet] .crime-lock-board.is-stage-clear, body[data-celebration=quiet] .crime-lock-board.is-alarm { animation:none; }
 
 @media(max-width:760px) {
   /* Keep required crime terms and all three approaches reachable on phones. */

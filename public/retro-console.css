@@ -106,6 +106,11 @@ html[data-omerta-skin="retro"] .crime-lock-begin:not(:disabled) { background:var
 .retro-workspace-pill[aria-current="page"] {
   background:var(--retro-phosphor); color:#14210c; border-color:#d4edac;
 }
+@media (max-width:760px) {
+  .retro-workspace-bridge { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; padding:6px 8px; margin-bottom:10px; }
+  .retro-workspace-tag { flex:0 0 auto; white-space:nowrap; }
+  .retro-workspace-pill { flex:0 0 auto; min-height:44px; padding:6px 12px; white-space:nowrap; }
+}
 html[data-omerta-skin="retro"] :is(#screen-main,.crime-minigame) :is(a,button,summary,input,select):focus-visible {
   outline:3px solid #e6f7bd; outline-offset:2px;
 }
@@ -379,18 +384,28 @@ html[data-omerta-skin="retro"] #tab-streets .noir-job-content .operation-action-
 html[data-omerta-skin="retro"] #tab-streets .noir-job-content .verbrow button {min-height:44px}
 html[data-omerta-skin="retro"] #tab-streets .noir-job-content .verbrow .prime:not(:disabled) {background:var(--retro-amber);border:1px solid #f0c77d;color:#221707}
 @media(min-width:961px) {
-  html[data-omerta-skin="retro"] #tab-streets .retro-street-wire {padding:5px 12px 5px;margin-block-end:4px}
-  html[data-omerta-skin="retro"] #tab-streets .retro-street-wire .retro-rack-bar {min-height:18px;padding:1px 6px;margin:-5px -12px 3px}
-  .retro-street-live h2 {font-size:16px;line-height:1.1;margin:0}
-  .retro-street-live dl div {padding:2px 8px}
+  html[data-omerta-skin="retro"] #tab-streets .retro-street-wire {padding:5px 12px 6px;margin-block-end:6px}
+  html[data-omerta-skin="retro"] #tab-streets .retro-street-wire .retro-rack-bar {min-height:20px;padding:1px 6px;margin:-5px -12px 4px}
+  .retro-street-live {flex-wrap:nowrap}
+  .retro-street-live h2 {font-size:15px;line-height:1.1;margin:0;white-space:nowrap}
+  .retro-street-live dl {grid-template-columns:repeat(3,minmax(84px,auto));gap:6px}
+  .retro-street-live dl div {padding:3px 8px;display:flex;align-items:baseline;gap:6px}
+  .retro-street-live dt {font-size:10px}
   .retro-street-live dd {font-size:13px;line-height:1.15;margin:0;padding:1px 6px}
-  .retro-street-wire nav {margin-block-start:3px}
-  .retro-street-wire button {min-height:28px;padding:2px 6px}
+  .retro-street-wire nav {margin-block-start:5px}
+  .retro-street-wire button {min-height:36px;padding:4px 8px}
 }
-@media(max-width:570px) {
-  .retro-street-wire nav {grid-template-columns:repeat(2,minmax(0,1fr))}
-  .retro-street-live {align-items:start}
-  .retro-street-live dl {grid-template-columns:repeat(2,minmax(58px,1fr))}
+@media(max-width:760px) {
+  html[data-omerta-skin="retro"] #tab-streets .retro-street-wire {padding:8px 10px;margin-block-end:8px}
+  html[data-omerta-skin="retro"] #tab-streets .retro-street-wire .retro-rack-bar {margin:-8px -10px 6px;width:calc(100% + 20px)}
+  .retro-street-live {gap:6px;align-items:center}
+  .retro-street-live h2 {font-size:16px;margin:0}
+  .retro-street-live dl {grid-template-columns:repeat(3,minmax(0,1fr));width:100%;gap:4px}
+  .retro-street-live dl div {padding:4px 6px}
+  .retro-street-live dt {font-size:9.5px}
+  .retro-street-live dd {font-size:12px;margin-top:1px}
+  .retro-street-wire nav {display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;gap:6px;margin-block-start:6px}
+  .retro-street-wire nav button {flex:0 0 auto;min-height:44px;padding:6px 11px;white-space:nowrap}
 }
 
 /* First-week case file. The current next step and reward remain server-selected. */
@@ -464,7 +479,7 @@ html[data-omerta-skin="retro"] #tab-streets .retro-bank-counter input {max-width
 html[data-omerta-skin="retro"] #tab-streets #bank-amt {scroll-margin-top:165px}
 .retro-street-wire nav {grid-template-columns:repeat(auto-fit,minmax(100px,1fr))}
 @media(max-width:540px) {
-  .retro-bank-readings dl, .retro-street-wire nav {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .retro-bank-readings dl {grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:760px) {
   html[data-omerta-skin="retro"] #tab-streets:has(.retro-bank-counter:focus-within) #ux-action-pocket:not(:focus-within) {visibility:hidden}
@@ -2154,6 +2169,16 @@ html[data-omerta-skin="retro"] .retro-shade-btn {
 html[data-omerta-skin="retro"] .retro-shade-btn:hover {
   border-color: var(--retro-green);
   color: var(--retro-green);
+}
+@media (max-width: 760px) {
+  html[data-omerta-skin="retro"] .retro-shade-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 14px;
+    background: transparent;
+    border-color: color-mix(in srgb, var(--retro-chrome) 55%, transparent);
+  }
 }
 
 /* Recessed Phosphor LCD Digit Wells */

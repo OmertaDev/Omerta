@@ -288,8 +288,8 @@
   background: #0b1013d9;
 }
 #screen-main .atlas-lens-btn {
-  min-height: 34px;
-  padding: 5px 12px;
+  min-height: 36px;
+  padding: 6px 12px;
   border: 1px solid transparent;
   border-radius: 3px;
   background: transparent;
@@ -340,8 +340,8 @@
 .atlas-brief-tag.is-flash { border-color: #ffb84d99; background: #ffb84d26; color: #ffcf70; }
 #screen-main .atlas-brief-btn {
   margin-left: auto;
-  min-height: 32px;
-  padding: 4px 10px;
+  min-height: 36px;
+  padding: 6px 12px;
   font-size: 12px;
 }
 
@@ -940,6 +940,12 @@
     border-bottom: 1px solid #c9a6643a;
   }
   #screen-main #tabbodies #map-territory-board .map-district-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  #screen-main .atlas-lens-btn,
+  #screen-main .atlas-brief-btn,
+  #screen-main .atlas-nb-btn,
+  #screen-main .map-power-seg { min-height: 44px; padding: 6px 12px; }
 }
 @media (max-width: 640px) {
   .city-atlas-bar { padding: 10px 12px; }

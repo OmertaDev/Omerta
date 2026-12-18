@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// ── STUDIO POLISH AUDIT & DIRECTOR SCREENSHOT HARNESS (Wave 2 / Stages 3 & 4) ──────────────────
+// ── STUDIO POLISH AUDIT & DIRECTOR SCREENSHOT HARNESS (Waves 2–3 / Stages 3–5) ─────────────────
 // Boots the real app against disposable in-memory PGlite, drives Chromium across phone (375x667)
 // and desktop (1440x900) in both Retro and Classic Noir modes, captures director screenshots when
 // --shots <dir> is passed, and verifies concrete 10-Point Studio Polish metrics:
@@ -7,8 +7,10 @@
 //   2. First-10-seconds primary CTA visible above the fold on Landing and L1 Start Here
 //   3. PR #431 Forever Loops (Daily Caper + 3-Horizon Rail) hydrated from /v1/home and unfolded
 //   4. Zero collision between #ux-screen-tools and #noir-screen-heading
-//   5. Mobile City Directory touch targets >= 44px & styled tier pills (no flat browser grey)
-//   6. Tab-switch DOM mutation churn & JS heap delta telemetry
+//   5. Mobile City Directory & 4 core tabs (Streets, Scores, Garage, Map) >= 44px touch targets
+//   6. Streets primary crime button + Garage CTA above the fold on 1440x900 desktop
+//   7. Tab-switch DOM mutation churn & JS heap delta telemetry
+//   8. First-session feel pulse (#start-session-pulse) appears after job #1 and submits cleanly
 //
 // Usage:
 //   npm run studio:audit
@@ -138,6 +140,76 @@ try {
         await page.locator('#retro-city-directory > summary').click();
       }
 
+      let coreTabsCheck = null;
+      if (mode === 'retro') {
+        coreTabsCheck = {};
+        for (const tabId of ['streets', 'scores', 'garage', 'map']) {
+          const dir = page.locator('#retro-city-directory');
+          if (!(await dir.evaluate((d) => d.open))) await dir.locator(':scope > summary').click();
+          await page.locator(`#retro-city-directory button[data-retro-tab="${tabId}"]`).click();
+          await page.locator(`#tab-${tabId}.on`).waitFor({ state: 'visible', timeout: 10000 });
+          await page.waitForTimeout(300);
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await page.waitForTimeout(100);
+          if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `${tabId}-${mode}-${size}.png`) });
+          const tabMetrics = await page.evaluate((id) => {
+            const panel = document.getElementById(`tab-${id}`);
+            const vw = window.innerWidth, vh = window.innerHeight;
+            const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+            const visibleControls = [...(panel?.querySelectorAll('button:not([disabled]):not(.hidden), a.act, summary') || [])]
+              .filter((el) => {
+                const s = getComputedStyle(el);
+                const r = el.getBoundingClientRect();
+                return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+              });
+            const smallPhoneTargets = visibleControls
+              .map((el) => {
+                const r = el.getBoundingClientRect();
+                return { text: (el.textContent || '').trim().slice(0, 28), w: Math.round(r.width), h: Math.round(r.height), cls: el.className };
+              })
+              .filter((b) => b.h < 44 || b.w < 44);
+            const crimeBtn = id === 'streets' ? panel?.querySelector('.noir-job-card .verbrow .prime')?.getBoundingClientRect() : null;
+            const garageBtn = id === 'garage' ? panel?.querySelector('[data-do="POST /v1/garage/boost"]')?.getBoundingClientRect() : null;
+            return {
+              overflow,
+              smallPhoneTargets,
+              crimeBtnBottom: crimeBtn ? Math.round(crimeBtn.bottom) : null,
+              crimeBtnInFold: Boolean(crimeBtn && crimeBtn.bottom <= vh),
+              garageBtnBottom: garageBtn ? Math.round(garageBtn.bottom) : null,
+              garageBtnInFold: Boolean(garageBtn && garageBtn.bottom <= vh),
+            };
+          }, tabId);
+          assert.ok(tabMetrics.overflow <= 1, `${mode}-${size} ${tabId} horizontal overflow: ${tabMetrics.overflow}px`);
+          if (size === '375') {
+            assert.equal(
+              tabMetrics.smallPhoneTargets.length,
+              0,
+              `${mode}-375 ${tabId} has sub-44px touch targets: ${JSON.stringify(tabMetrics.smallPhoneTargets)}`,
+            );
+          }
+          if (size === '1440' && tabId === 'streets') {
+            assert.equal(
+              tabMetrics.crimeBtnInFold,
+              true,
+              `${mode}-1440 Streets primary crime button must sit above the fold (bottom=${tabMetrics.crimeBtnBottom}/${vp.height})`,
+            );
+          }
+          if (size === '1440' && tabId === 'garage') {
+            assert.equal(
+              tabMetrics.garageBtnInFold,
+              true,
+              `${mode}-1440 Garage primary boost button must sit above the fold (bottom=${tabMetrics.garageBtnBottom}/${vp.height})`,
+            );
+          }
+          coreTabsCheck[tabId] = {
+            overflow: tabMetrics.overflow,
+            smallPhoneTargets: tabMetrics.smallPhoneTargets.length,
+            ...(tabId === 'streets' ? { crimeBtnBottom: tabMetrics.crimeBtnBottom, crimeBtnInFold: tabMetrics.crimeBtnInFold } : {}),
+            ...(tabId === 'garage' ? { garageBtnBottom: tabMetrics.garageBtnBottom, garageBtnInFold: tabMetrics.garageBtnInFold } : {}),
+          };
+        }
+      }
+
       let churn = null;
       if (mode === 'retro' && size === '1440') {
         churn = await page.evaluate(async () => {
@@ -161,9 +233,40 @@ try {
         assert.equal(churn.hiddenNoirSidebarBuilt, false, 'Retro mode must not build hidden noir-shell sidebar DOM');
       }
 
-      results.push({ mode, size, startCheck, ...(dirCheck ? { dirCheck } : {}), ...(churn ? { churn } : {}) });
+      results.push({ mode, size, startCheck, ...(dirCheck ? { dirCheck } : {}), ...(coreTabsCheck ? { coreTabsCheck } : {}), ...(churn ? { churn } : {}) });
       await ctx.close();
     }
+  }
+
+  // Wave 3 Stage 5 verification: pull 1st job until succeeded, claim ob_crime, then verify #start-session-pulse renders cleanly & logs crisp pulse once
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const pick = await api('POST', '/v1/crimes/pick', token, { approach: 'quiet' });
+    if (pick?.success) break;
+    await app.pool.query('UPDATE characters SET street_action_at = 0, nerve = 10');
+  }
+  await api('POST', '/v1/onboard/ob_crime/claim', token);
+  {
+    const ctx = await browser.newContext({ viewport: { width: 375, height: 667 }, serviceWorkers: 'block' });
+    await ctx.route('**/*', (r) => (r.request().url().startsWith(`${origin}/`) ? r.continue() : r.abort()));
+    await ctx.addInitScript((t) => {
+      localStorage.setItem('omerta_token', t);
+      localStorage.setItem('omerta_tour2', '1');
+      localStorage.setItem('omerta_welcomed', '1');
+    }, token);
+    const page = await ctx.newPage();
+    await page.goto(origin + '/', { waitUntil: 'networkidle' });
+    await page.locator('#tab-start.on #start-session-pulse').waitFor({ state: 'visible', timeout: 10000 });
+    const pulseMinH = await page.locator('#start-session-pulse button').evaluateAll(
+      (btns) => Math.min(...btns.map((b) => Math.round(b.getBoundingClientRect().height))),
+    );
+    assert.ok(pulseMinH >= 44, `First-session pulse buttons must be >=44px on phone (got ${pulseMinH}px)`);
+    const fbPost = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/v1/feedback');
+    await page.locator('#pulse-crisp').click();
+    const fbRes = await fbPost;
+    assert.equal(fbRes.status(), 200, 'Crisp pulse submits cleanly to POST /v1/feedback');
+    await page.locator('#start-session-pulse').waitFor({ state: 'detached', timeout: 5000 });
+    results.push({ stage5Pulse: { pulseMinH, submittedStatus: fbRes.status() } });
+    await ctx.close();
   }
 
   if (shotsDir) fs.writeFileSync(path.join(shotsDir, 'studio-audit.json'), JSON.stringify(results, null, 2));

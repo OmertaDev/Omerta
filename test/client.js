@@ -691,6 +691,7 @@ const CATALOGS = {
   duty: new Set(['patrol', 'rounds', 'recon', 'guard', 'job', 'scout_market', 'patrol_turf', 'supply_makings', 'stock_front', 'deal_stash']),
   mode: new Set(['skirmish', 'campaign', 'counsel_retainer', 'shred_clue']),
   recipe: new Set(['crates', 'precursor', 'special']),
+  category: new Set(['friction', 'bug', 'audio_visual', 'balance', 'idea']), // POST /v1/feedback categories
   cargoKind: new Set(['goods', 'stash']),
   // `kind` is POLYMORPHIC: contracts take kill|hospitalize, the exchange cb|ammo|item, territory a
   // racket type. Check 2 scans literals without route context, so this is the UNION — it catches
@@ -735,6 +736,8 @@ const NOT_API = new Set([
   'codexDisc',   // Hot Loot Codex local discovered filter state; never sent to the API
   'codexTier',   // Hot Loot Codex local tier filter state; never sent to the API
   'marketTier',  // Hot Loot Market local tier filter state; never sent to the API
+  'defaultCategory', // openFeedbackDialog() local pre-selection option; never sent as an API key
+  'screen',      // POST /v1/feedback diagnostic screen label (freeform tab id, not an enum catalog)
 ]);
 // `field: 'value'` (deck bodies, JS objects) and `"field":"value"` (data-body attributes).
 // A TERNARY's colon looks exactly like a key's: `alt: guest ? null : 'everywhere'` contains the

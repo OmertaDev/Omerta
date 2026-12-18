@@ -9,6 +9,22 @@
     if (className) element.className = className;
     return element;
   };
+  const quietMotion = () => {
+    try {
+      return window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+        || document.body?.dataset?.celebration === 'quiet';
+    } catch { return false; }
+  };
+  const pulse = (element, className, ms = 220) => {
+    if (!element || quietMotion()) return;
+    element.classList.remove(className);
+    void element.offsetWidth;
+    element.classList.add(className);
+    setTimeout(() => { element.classList.remove(className); }, ms);
+  };
+  const sound = (name, detail) => {
+    try { window.OmertaAudio?.play?.(name, detail); } catch { /* silent fallback */ }
+  };
   let active = false;
 
   window.playOmertaCrimeMinigame = async ({ path, approach = 'standard', request, label = 'Street job', returnFocus, isCurrent = () => true }) => {
@@ -73,6 +89,7 @@
           status.textContent = 'The lock changed. Back out and start a fresh attempt.';
           cancel.focus(); return;
         }
+        sound('ok');
         close({ token: game.token, bypass: true });
       };
       const moves = [];
@@ -126,14 +143,26 @@
         moves.push(value);
         if (value === game.rounds[round][progress]) {
           progress++;
+          pulse(buttons[value], 'is-hit', 180);
           status.textContent = `Pin set. ${progress} of ${game.rounds[round].length}.`;
           if (progress === game.rounds[round].length) {
             round++; progress = 0; entering = false;
-            if (round === game.rounds.length) { close({ token: game.token, moves }); return; }
+            if (round === game.rounds.length) {
+              sound('lock_open');
+              close({ token: game.token, moves });
+              return;
+            }
+            sound('lock_stage', round);
+            pulse(board, 'is-stage-clear', 280);
             status.textContent = `Lock ${round} cleared. Memorize the next signal.`;
+          } else {
+            sound('lock_pin', progress - 1);
           }
         } else {
           mistakes++; progress = 0;
+          sound('bad');
+          pulse(buttons[value], 'is-miss', 240);
+          pulse(board, 'is-alarm', 240);
           if (mistakes >= maxMistakes) { close({ token: game.token, moves }); return; }
           status.textContent = `Wrong pin. Alarm ${mistakes} of ${maxMistakes}. Repeat this signal from the start.`;
         }
@@ -142,6 +171,8 @@
       }
       begin.onclick = () => {
         entering = true; render();
+        sound('click');
+        pulse(sequence, 'is-armed', 220);
         status.textContent = `Repeat the ${game.rounds[round].length}-pin signal. Use the buttons or keys 1 to 4.`;
         buttons[0].focus();
       };
