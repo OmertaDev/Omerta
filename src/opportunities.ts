@@ -18,19 +18,25 @@ function arbitrage(blk: DomainValue, liquidity: DomainValue, ch: DomainValue = {
     const held = Number(owned.cargo?.[g.id] || 0) > 0;
     for (const d of DISTRICTS) {
       const available = liquidity.districts[d.id][g.id];
-      const buyDepleted = Math.max(0, GOODS_MARKET.STOCK_PER_BLOCK - Number(available?.stock ?? GOODS_MARKET.STOCK_PER_BLOCK));
-      const sellDepleted = Math.max(0, GOODS_MARKET.DEMAND_PER_BLOCK - Number(available?.buying ?? GOODS_MARKET.DEMAND_PER_BLOCK));
+      const hDep = liquidity.humanDepleted?.[d.id]?.[g.id];
+      const buyDepleted = isAgent
+        ? Math.max(0, GOODS_MARKET.STOCK_PER_BLOCK - Number(available?.stock ?? GOODS_MARKET.STOCK_PER_BLOCK))
+        : Math.max(0, Number(hDep?.buy ?? (GOODS_MARKET.STOCK_PER_BLOCK - Number(available?.stock ?? GOODS_MARKET.STOCK_PER_BLOCK))));
+      const sellDepleted = isAgent
+        ? Math.max(0, GOODS_MARKET.DEMAND_PER_BLOCK - Number(available?.buying ?? GOODS_MARKET.DEMAND_PER_BLOCK))
+        : Math.max(0, Number(hDep?.sell ?? (GOODS_MARKET.DEMAND_PER_BLOCK - Number(available?.buying ?? GOODS_MARKET.DEMAND_PER_BLOCK))));
       const price = goodsBuyQuote(g.id, d.id, 1, owned, blk, { depletedUnits: buyDepleted }).unit;
       const sellPrice = goodsSellQuote(g.id, d.id, 1, owned, ch, blk, { depletedUnits: sellDepleted }).unit;
-      if (!cheapest || price < cheapest.price) cheapest = { district: d.id, price, stock: available.stock };
-      if (available.stock > reserve && (!lo || price < lo.price)) lo = { district: d.id, price, stock: available.stock };
-      if (available.buying > reserve && (!hi || sellPrice > hi.price)) hi = { district: d.id, price: sellPrice, buying: available.buying };
+      if (!cheapest || price < cheapest.price) cheapest = { district: d.id, price, stock: available.stock, buyDepleted };
+      if (available.stock > reserve && (!lo || price < lo.price)) lo = { district: d.id, price, stock: available.stock, buyDepleted };
+      if (available.buying > reserve && (!hi || sellPrice > hi.price)) hi = { district: d.id, price: sellPrice, buying: available.buying, sellDepleted };
     }
     if (!lo && held) lo = cheapest;
     if (!lo || !hi) continue;
     const spread = hi.price - lo.price;
     rows.push({ good: g.id, name: g.name, minLevel: goodMinLevelOf(g.id), priceBlock: blk, buyIn: lo.district, buyPrice: lo.price,
       sellIn: hi.district, sellPrice: hi.price, stock: lo.stock, buying: hi.buying,
+      buyDepleted: lo.buyDepleted, sellDepleted: hi.sellDepleted,
       refreshAt: liquidity.refreshAt, spread, spreadPct: Math.round((spread / lo.price) * 1000) / 10 });
   }
   const ranked = rows.sort((a: DomainValue, b: DomainValue) => b.spread - a.spread);

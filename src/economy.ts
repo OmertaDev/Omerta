@@ -493,7 +493,7 @@ export async function buyGood(ch: CharacterRecord, goodId: DomainValue, qty: Dom
   const baseQuote = goodsBuyQuote(goodId, ch.loc, n, h.owned, block);
   if (Number(ch.cash) < baseQuote.total) throw new GameError('cash', `That runs ${usd(baseQuote.total)} with the 2% house take.`);
   const liquidity = await consumeGoodsLiquidity(client, goodId, ch.loc, 'buy', n, block, { isAgent: !!h.acct?.agent_flag });
-  const depletedUnits = liquidity.depletedBefore + Math.floor(n / 2);
+  const depletedUnits = (liquidity.slippageDepletedBefore ?? liquidity.depletedBefore) + Math.floor(n / 2);
   const { unit, subtotal: cost, fee, tax } = goodsBuyQuote(goodId, ch.loc, n, h.owned, block, { depletedUnits });
   if (Number(ch.cash) < cost + fee + tax) throw new GameError('cash', `That runs ${usd(cost + fee + tax)} with depth impact and the 2% house take.`);
   ch.cash = Number(ch.cash) - cost - fee - tax;
@@ -523,7 +523,7 @@ export async function sellGood(ch: CharacterRecord, goodId: DomainValue, qty: Do
   if (n <= 0) throw new GameError('none', 'Nothing of that in the trunk.');
   const block = priceBlock();
   const liquidity = await consumeGoodsLiquidity(client, goodId, ch.loc, 'sell', n, block, { isAgent: !!h.acct?.agent_flag });
-  const depletedUnits = liquidity.depletedBefore + Math.floor(n / 2);
+  const depletedUnits = (liquidity.slippageDepletedBefore ?? liquidity.depletedBefore) + Math.floor(n / 2);
   const { unit, gross, fee, tax, net } = goodsSellQuote(goodId, ch.loc, n, h.owned, ch, block, { depletedUnits });
   const doc: DomainValue = bloodlineDoctrineOf(h.acct?.bloodline_doctrine);
   const feeWaiver = doc?.id === 'shark' ? fee : 0;

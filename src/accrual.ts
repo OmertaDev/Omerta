@@ -2,7 +2,7 @@ import type { CharacterRecord, DomainValue } from './types.ts';
 // §7.1 of the spec — lazy accrual. Runs inside the caller's transaction,
 import { CONSTANTS, LAW, levelOf, rankIdxOf, cityEventOf, cityLawEventOf, dayOf,
          assetIncome, assetEnergyCap, drugOf, crewCold, envelopeActive, foundationBleedMult , seasonModOf, KITCHEN, M4, PACING, pathFx, racketIncomeLeveled,
-         energyCapOf, nerveCapOf, ladderFx, witproActive } from './rules.ts';
+         energyCapOf, nerveCapOf, nerveRegenRateOf, ladderFx, witproActive } from './rules.ts';
 
 function bankAfterInterest(principal: DomainValue, eligibleMs: DomainValue) {
   const elapsedPeriods = eligibleMs / CONSTANTS.BANK_PERIOD_MS;
@@ -58,7 +58,7 @@ export function accrue(ch: CharacterRecord, acct: DomainValue = null, ctx: Domai
   const curN = Number(ch.nerve);
   ch.energy = Math.max(curE, Math.min(maxEnergy, curE + (PACING.ENERGY_REGEN_PER_MIN + (rIdx >= 2 ? PACING.ENERGY_REGEN_RANK_BONUS : 0)) * capoRegenMult * dtMin)); // Runner+ regen bump
   const boostNerveMult = Number.isFinite(Number(ctx.nerveRegenMult)) && Number(ctx.nerveRegenMult) > 0 ? Number(ctx.nerveRegenMult) : 1;
-  const nerveRate = (PACING.NERVE_REGEN_PER_MIN + (rIdx >= 6 ? PACING.NERVE_REGEN_RANK_BONUS : 0)) * capoRegenMult * boostNerveMult; // Capo (L80) + Crew Momentum regen bump
+  const nerveRate = nerveRegenRateOf(lvl) * capoRegenMult * boostNerveMult; // Progressive L20+ + Capo (L80) + Crew Momentum regen bump
   ch.nerve = Math.max(curN, Math.min(maxNerve, curN + nerveRate * ((dtMs + cathedralBonusMs * PACING.CATHEDRAL_NERVE_BONUS) / 60000)));
   ch.health = Math.min(100, Number(ch.health) + 20 * dtMin);
 

@@ -84,7 +84,7 @@ export const CONSTANTS = {
   RACKET_DAILY_CAP_MS: 12*3600*1000,
   LAUNDER_HEAT: 15, LAUNDER_DISTRICTS: ['docks', 'canal'], BANK_DAILY_CAP_MS: 12*3600*1000,
   TERRITORY_CAP_MS: 24*3600*1000,
-  TERRITORY_UPKEEP_BPS: 2000, TERRITORY_UPKEEP_CAP_MS: 7*24*3600*1000, TERRITORY_UPKEEP_COLD_MS: 3*24*3600*1000,
+  TERRITORY_UPKEEP_BPS: 2000, TERRITORY_UPKEEP_CAP_MS: 2*24*3600*1000, TERRITORY_UPKEEP_COLD_MS: 3*24*3600*1000,
   TERRITORY_SCRUTINY_DECAY_HR: 4, TERRITORY_SCRUTINY_CAP: 100, TERRITORY_RAID_THRESHOLD: 60,
   TERRITORY_RAID_P_PER_MIN: 0.0015, TERRITORY_RAID_FINE_RATE: 0.10,
   TERRITORY_FORT_MAX: 5, TERRITORY_FORT_COST_BASE: 100000,
@@ -594,6 +594,7 @@ export const M3: DomainValue = {
   LOOT_MIN_LVL: 10,
   GEAR_LOOT_CHANCE: 0.15,
   DEATH_DUTY_RATE: 0.25,
+  RETIRE_OMR_DUTY_RATE: 0.10,
   SAFEHOUSE_DAILY_CAP_MS: 12 * 3600 * 1000,
   CONTRACT_AMMO_REBATE: 0.5,
   SACK_ON_KILL: true,
@@ -645,6 +646,8 @@ export const PACING = {
   ENERGY_REGEN_RANK_BONUS: 1,   // Runner+ bump
   NERVE_REGEN_PER_MIN: 3,
   NERVE_REGEN_RANK_BONUS: 0.5,  // Capo (L80) rank perk
+  NERVE_REGEN_PER_20_LVL: 0.6,  // Progressive +0.6/min per 20 levels (L20..L100) to prevent endgame nerve starvation
+  NERVE_REGEN_LVL_BONUS_MAX: 3.0,
   CATHEDRAL_NERVE_BONUS: 0.35,  // +35% nerve regen for Cathedral Hill turf (was 2x)
   CRIME_JAIL_FLOOR_S: 45,       // minimum stint for crimes with c.jail > 0 so busts outlast 30s street CD
   STIM_MAX_DAY: 5,              // rolling-24h cap on energy/nerve consumables
@@ -663,6 +666,13 @@ export const PACING = {
   TRAIN_ENERGY: 10,
   TRAIN_CD_MS: 3 * 60 * 1000,
 };
+
+export function nerveRegenRateOf(lvl: DomainValue) {
+  const n = Math.max(1, Math.floor(Number(lvl) || 1));
+  const rIdx = rankIdxOf(n);
+  const lvlBonus = Math.min(PACING.NERVE_REGEN_LVL_BONUS_MAX, Math.floor(n / 20) * PACING.NERVE_REGEN_PER_20_LVL);
+  return PACING.NERVE_REGEN_PER_MIN + lvlBonus + (rIdx >= 6 ? PACING.NERVE_REGEN_RANK_BONUS : 0);
+}
 
 export const VANITY = {
   NAME_CHANGE_OMR: 30,   // a new street name (living-name uniqueness still enforced; your referral code follows it)
@@ -1283,7 +1293,7 @@ export const BLACK_MARKET = {           // (MARKET is the generated §5 goods ca
   MIN_RAISE_BPS: 500,                    // a new bid beats the standing one by ≥5%
   TAKE_BPS: 200,                         // 2% of the hammer: half → street tax, half burns
   MAX_TTL_H: 48,                         // listings run at most two days
-  MAX_LISTINGS: 3,                       // live listings per character — orders share the cap (bounds warehouse storage + fake WTB walls)
+  MAX_LISTINGS: 8,                       // live listings per character — orders share the cap (deepens P2P book while bounding warehouse storage)
   SNIPE_WINDOW_MS: 5 * 60 * 1000,        // a bid inside the last 5 min soft-closes: the clock resets to +5 min
   ORDER_MAX_QTY: 200,                     // audit #2: a buy-order's units are capped so the warehouse can't be unbounded off-trunk storage
 };
@@ -3798,7 +3808,7 @@ export const CAPO = {
   RETAIN_DAYS: 14,     // a recruit counts only while they've played inside this window
   MIN_LVL: 8,          // ...and their street has genuinely levelled (the REF_GATES.level twin)
   TRIBUTE_REBATE_BPS: 1000, // 10% of the house trade-goods tax from qualified recruits diverted to Capo claimable tribute
-  REGEN_BONUS_BPS: [1000, 2000, 3000], // +10% / +20% / +30% energy & nerve regen across Capo tiers 1-3
+  REGEN_BONUS_BPS: [0, 0, 0], // agent regen parity: Capo licenses grant cadence/tap capacity, never faster energy/nerve regen than humans
   SWEEP_FRESH_MS: 48 * 3600000, // 2,000 agents/hour gives the 50k-player target a 25h cycle + outage margin
   SWEEP_CLOCK_SKEW_MS: 5 * 60000, // DB/app hosts may differ slightly; future stamps beyond this fail closed
   TIERS: [             // sequential by qualifying recruits; rate = actions/second for the agent bucket

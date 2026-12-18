@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE BLACK MARKET (design: omerta-market-design.md). P2P trade: cars by AUCTION (one standing
 import crypto from 'node:crypto';
 import { GameError, bus, ledger, notify, skillMult, trunkCap, npcTier, bumpStanding, bumpMastery, masteryFx } from './game.ts';
-import { BLACK_MARKET as MARKET, GOODS, PORT, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, gunObjOf, drugOf, hospitalized, jailed, safeHoused, witproActive, levelOf, usd, carOf, districtName } from './rules.ts';
+import { BLACK_MARKET as MARKET, GOODS, PORT, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, goodMinLevelOf, gunObjOf, drugOf, hospitalized, jailed, safeHoused, witproActive, levelOf, usd, carOf, districtName } from './rules.ts';
 import { logCarCollect, logCollect } from './collection.ts';
 import { consumeMaterial, grantMaterial } from './items.ts';
 
@@ -658,6 +658,10 @@ export async function buyListing(
     };
   }
   if (l.kind !== 'good') throw new GameError('not_for_sale', "That's a buy-order — fill it at the dock, you don't buy it.");
+  const minGoodLvl = goodMinLevelOf(l.good_id);
+  if (levelOf(Number(ch.respect)) < minGoodLvl) {
+    throw new GameError('level', `Need level ${minGoodLvl} to deal ${l.good_id}.`);
+  }
   if (ch.loc !== l.district) throw new GameError('district', `Pickup is at ${districtName(l.district)} — be there.`, { district: l.district });
   const want = parseOptionalQty(qty, Number(l.qty));
   const space = Math.max(0, trunkCap(h) - cargoCount(h.owned.cargo));
@@ -794,10 +798,37 @@ export async function marketBoard(
   const boatRows = (await pool.query('SELECT id, kind, hull, engine, rarity FROM boats WHERE listed = true')).rows;
   const boatOfId = Object.fromEntries(boatRows.map((b: DomainValue) => [b.id, b]));
   const wgBoard = await wgMaterialMarketBoard(pool as Queryable, { limit: 100, offset: 0 });
+  // 7-day rolling median cleared-price telemetry per listing kind / good for price discovery.
+  const soldRows = (await pool.query(
+    `SELECT kind, good_id, gun_id, price, buy_now, bid
+       FROM market_listings
+      WHERE status='sold' AND expires_at > now() - interval '9 days'`,
+  )).rows;
+  const priceBuckets = new Map<string, number[]>();
+  for (const sr of soldRows) {
+    const key = sr.kind === 'good' || sr.kind === 'precursor'
+      ? `${sr.kind}:${sr.good_id}`
+      : sr.kind === 'gun' && sr.gun_id
+      ? `gun:${sr.gun_id}`
+      : String(sr.kind);
+    const clearPrice = Number(sr.kind === 'car' ? (sr.bid || sr.buy_now || sr.price) : sr.price);
+    if (!Number.isFinite(clearPrice) || clearPrice <= 0) continue;
+    const arr = priceBuckets.get(key) || [];
+    arr.push(clearPrice);
+    priceBuckets.set(key, arr);
+  }
+  const recentMedians: Record<string, { median: number; sales: number }> = {};
+  for (const [k, vals] of priceBuckets) {
+    vals.sort((a, b) => a - b);
+    const mid = Math.floor(vals.length / 2);
+    const median = vals.length % 2 === 1 ? vals[mid] : Math.round((vals[mid - 1] + vals[mid]) / 2);
+    recentMedians[k] = { median, sales: vals.length };
+  }
   return {
     total,
     levers: { minPrice: MARKET.MIN_PRICE, minRaiseBps: MARKET.MIN_RAISE_BPS, takeBps: MARKET.TAKE_BPS,
       listFeeBps: MARKET.LIST_FEE_BPS, maxTtlH: MARKET.MAX_TTL_H, maxListings: MARKET.MAX_LISTINGS },
+    recentMedians,
     materials: wgBoard.listings,
     listings: rows.filter((l: DomainValue) => !expired(l)).map((l: DomainValue) => ({
       id: l.id, kind: l.kind, seller: l.seller, sellerId: l.seller_character,

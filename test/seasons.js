@@ -10,6 +10,7 @@ process.env.MOD_KEY = 'test-mod-key';
 process.env.SEASON_MOD = 'dead_quiet'; // TEST-ONLY override (boot-guard rejects it in production)
 process.env.SEARCH_MS = '50'; process.env.SHOOT_CD_MS = '1'; // the §9 hit timers (test-only)
 import assert from 'node:assert';
+import crypto from 'node:crypto';
 import { buildServer } from './server-fixture.js';
 import { SEASON_MODS, seasonModOf, seasonPhaseOf, seasonPhaseLeft, seasonFx, cityHourOf, goodPriceOf, cityEventOf, M3, M4 } from '../src/rules.ts';
 import { runLedgerInvariants } from '../src/invariants.ts';
@@ -268,6 +269,27 @@ assert.equal(Number(lootRow.amount), Math.floor(markCash * Math.min(0.5, M3.CASH
   assert.equal(rec.champion.name, 'Reckoning Raider', 'with its champion');
   assert.equal(rec.family.tag, 'LTC', 'and the family that held the ground');
   process.env.SEASON_PHASE = 'long_game';   // leave the world neutral for the §10.4 sweep below
+
+  // ── EC-02: 90-day Seasonal Wealth Compression (balances > $10M compress 50% in $10M-$100M, 75% > $100M) ──
+  const { token: whaleT } = await mk('Season Whale');
+  const whaleCh = await meOf(whaleT);
+  const whaleAcct = (await pool.query('SELECT account_id FROM characters WHERE id=$1', [whaleCh.id])).rows[0].account_id;
+  // Ledgered cash seed so §10.4 drift remains strictly unchanged
+  const seedAmt = 120_000_000;
+  await pool.query('UPDATE characters SET cash = cash + $2, season = $3 WHERE id=$1', [whaleCh.id, seedAmt, cur]);
+  await pool.query("INSERT INTO transactions (id, character_id, currency, amount, reason) VALUES ($1,$2,'cash',$3,'crime:pick')",
+    [crypto.randomUUID(), whaleCh.id, seedAmt]);
+  const prestBefore = Number((await pool.query('SELECT prestige FROM account_persistent WHERE account_id=$1', [whaleAcct])).rows[0].prestige);
+  const compRoll = await runSeasonRollover(pool, { season: cur + 1 });
+  assert(compRoll.converted >= 1, 'whale converted in next season rollover');
+  const whaleAfter = (await pool.query('SELECT cash, bank FROM characters WHERE id=$1', [whaleCh.id])).rows[0];
+  const totalBefore = Math.floor(Number(whaleCh.cash) + seedAmt);
+  const expectedComp = Math.floor((100_000_000 - 10_000_000) * 0.50) + Math.floor((totalBefore - 100_000_000) * 0.75);
+  assert.equal(Math.floor(Number(whaleAfter.cash) + Number(whaleAfter.bank)), totalBefore - expectedComp,
+    'wealth above $10M compressed at 50% ($10M-$100M) and 75% (>$100M)');
+  const prestAfter = Number((await pool.query('SELECT prestige FROM account_persistent WHERE account_id=$1', [whaleAcct])).rows[0].prestige);
+  assert(prestAfter >= prestBefore + Math.min(25, Math.floor(expectedComp / 10_000_000)),
+    'compressed seasonal wealth awards legacy Prestige');
 }
 
 // ── §10.4: every modified number rode the normal rails — the sweep stays exact ──

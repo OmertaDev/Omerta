@@ -57,9 +57,23 @@ function accruedIncome(row: DomainValue, mult = 1) {
 }
 
 // ── step two — the Prohibition raid: NOTORIETY (decays hourly), the raid roll, and the shutter ──
+// High-tier venues (T3–T4) carry a baseline notoriety floor & slower decay while open so passive
+// endgame Cathedrals stay genuinely exposed to Prohibition scrutiny.
+function tierNotorietyFloor(tier: DomainValue) {
+  const t = Number(tier || 0);
+  if (t >= 4) return 24;
+  if (t >= 3) return 12;
+  return 0;
+}
+function tierNotorietyDecayHr(tier: DomainValue) {
+  const t = Number(tier || 0);
+  const mult = t >= 4 ? 0.55 : t >= 3 ? 0.75 : 1;
+  return SPEAKEASY.NOTORIETY_DECAY_HR * mult;
+}
 function decayedNotoriety(row: DomainValue, now = Date.now()) {
   const hrs = Math.max(0, now - new Date(row.notoriety_at).getTime()) / 3600000;
-  return Math.max(0, Number(row.notoriety) - hrs * SPEAKEASY.NOTORIETY_DECAY_HR);
+  const floor = isShut(row, now) ? 0 : tierNotorietyFloor(row.tier);
+  return Math.max(floor, Number(row.notoriety) - hrs * tierNotorietyDecayHr(row.tier));
 }
 const isShut = (row: DomainValue, now = Date.now()) => row.shut_until && new Date(row.shut_until).getTime() > now;
 
@@ -74,9 +88,11 @@ async function resolveRaid(ch: CharacterRecord, row: DomainValue, client: PoolCl
   const now = Date.now();
   const not0 = Number(row.notoriety);
   const elapsedHrs = Math.max(0, now - new Date(row.notoriety_at).getTime()) / 3600000;
-  const not = Math.max(0, not0 - elapsedHrs * SPEAKEASY.NOTORIETY_DECAY_HR);
+  const decayHr = tierNotorietyDecayHr(row.tier);
+  const floor = isShut(row, now) ? 0 : tierNotorietyFloor(row.tier);
+  const not = Math.max(floor, not0 - elapsedHrs * decayHr);
   if (not0 >= SPEAKEASY.RAID_THRESHOLD && !isShut(row, now)) {
-    const hrsAbove = Math.min(elapsedHrs, (not0 - SPEAKEASY.RAID_THRESHOLD) / SPEAKEASY.NOTORIETY_DECAY_HR);
+    const hrsAbove = Math.min(elapsedHrs, (not0 - SPEAKEASY.RAID_THRESHOLD) / Math.max(0.1, decayHr));
     const minAbove = Math.min(1440, hrsAbove * 60);
     const p = Number(process.env.SPEAKEASY_RAID_P ?? SPEAKEASY.RAID_P_PER_MIN);
     const pWindow = 1 - Math.pow(1 - p, minAbove);

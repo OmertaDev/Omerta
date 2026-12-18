@@ -135,7 +135,12 @@ export async function allocateEpoch(pool: DbPool, { endDay: rawEndDay, days: raw
       if (meta.agent) agentWeight += weight;
       else humanWeight += weight;
     }
-    const AGENT_MAX_SHARE = 0.50;
+    const humanHolders = out.filter((w) => !w.agent).length;
+    const agentHolders = out.filter((w) => w.agent).length;
+    // Population-proportional AI cap: bounded in [20%, 50%] when humans qualify.
+    const AGENT_MAX_SHARE = humanHolders > 0
+      ? Math.min(0.50, Math.max(0.20, agentHolders / (humanHolders + agentHolders)))
+      : 0.50;
     let total = humanWeight + agentWeight;
     if (humanWeight === 0 && agentWeight > 0) {
       // Zero-human epoch: keep total_weight at 2× agentWeight so agents stay capped at 50% of any distributed buy.

@@ -341,6 +341,24 @@ await call('POST', `/v1/loans/${pLoan}/sell`, { token: pLender.token, body: { pr
 // the board surfaces the receivable + its risk (owed, collateral, welsher)
 const listing = (await call('GET', '/v1/loans', { token: pBuyer.token })).body.paper.find((p) => p.id === pLoan);
 assert(listing && listing.price === 40000 && listing.owed === loanOwed(50000, 0.2), 'the paper shows price + owed (the receivable)');
+assert(listing.borrowerCredit && typeof listing.borrowerCredit.grade === 'string', 'the paper surfaces borrower credit grade');
+
+// EC-05: distressed (overdue) paper secondary market — lender can sell overdue claim to an enforcer/collector
+const distLender = await mk('Distress Dan');
+const distBorrow = await mk('Late Lou');
+const distBuyer = await mk('Collector Carl');
+await seedCh(distLender.id, 'cash=100000');
+await seedCh(distBuyer.id, 'cash=100000');
+const distLoan = (await call('POST', '/v1/loans', { token: distLender.token, body: { amount: 20000, rate: 0.2, hours: 1 } })).body.id;
+await call('POST', `/v1/loans/${distLoan}/take`, { token: distBorrow.token });
+await pool.query(`UPDATE loans SET due_at = now() - interval '2 hours' WHERE id='${distLoan}'`);
+const dSell = await call('POST', `/v1/loans/${distLoan}/sell`, { token: distLender.token, body: { price: 8000 } });
+assert.equal(dSell.code, 200, `overdue paper can be listed on distressed secondary market (${JSON.stringify(dSell.body)})`);
+assert.equal(dSell.body.distressed, true, 'overdue paper listing flags distressed=true');
+const dBuy = await call('POST', `/v1/loans/${distLoan}/buy`, { token: distBuyer.token });
+assert.equal(dBuy.code, 200, `enforcer can buy distressed overdue paper (${JSON.stringify(dBuy.body)})`);
+assert.equal(dBuy.body.distressed, true, 'distressed paper receipt flags distressed=true');
+assert.equal((await call('POST', `/v1/loans/${distLoan}/collect`, { token: distBuyer.token })).code, 200, 'new holder can immediately collect distressed overdue debt');
 assert.equal((await call('POST', `/v1/loans/${pLoan}/buy`, { token: pBorrow.token })).body.error, 'own_debt', 'you can’t buy the paper on your own debt');
 // buy: pay the ask minus the 2% take → the pool; become the new lender
 const takeP = Math.ceil(40000 * LOAN.PAPER_TAKE_BPS / 10000);

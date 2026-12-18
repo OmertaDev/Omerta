@@ -14,7 +14,7 @@ import { heistBoard as liveHeistBoard } from '../src/heists.ts';
 import { upgradeRarity } from '../src/nft.ts';
 import { vouchBoard } from '../src/vouch.ts';
 import {
-  auctionLotsOf, BOXING, CARS, CASINO, CLUES, CONVOY, CORNER, CRIMES, DISTRICTS, ESTATE, HEIST_JOBS, KITCHENS,
+  auctionLotsOf, BLACK_MARKET, BOXING, CARS, CASINO, CLUES, CONVOY, CORNER, CRIMES, DISTRICTS, ESTATE, HEIST_JOBS, KITCHENS,
   LANDMARKS, levelOf, LOAN, MADE, MEGAPROJECT, PORT, RACKETS, RACES, SKILLS, SPEAKEASY, STABLE,
   VANITY, VOUCH, WIRE, weekOf,
 } from '../src/rules.ts';
@@ -400,7 +400,7 @@ assert.equal(arrivedPortWitness.operation, 'port:collect',
   'an uncollected arrival is still at sea and must witness collection, never the rejecting boat-sale route');
 
 coverage = await Explore.systemCoverage(fakeDb(eventsExcept('the black market')), ch(30, { cash: 100 }), acct(),
-  owned({ cargo: { booze: 1 } }), { live: { marketBoard: marketBoard(), marketOwn: [0, 1, 2].map((n) => ({
+  owned({ cargo: { booze: 1 } }), { live: { marketBoard: marketBoard(), marketOwn: Array.from({ length: BLACK_MARKET.MAX_LISTINGS }, (_, n) => ({
     kind: 'order', status: 'cancelled', seller_character: 'char-me', filled_qty: 1, district: 'neon', id: `warehouse-${n}`,
   })) } });
 assert.equal(coverage.next, null, 'unclaimed order warehouses consume every market slot just like the mutation count');

@@ -84,10 +84,12 @@ players' offers, including while it runs 24/7:
 
 - **Deterministic markets** — trade-goods prices are a published hash of the
   four-hour price block + district (`GET /v1/market/prices`). Each shop has shared
-  stock and buying demand of 250 units per good per block; trading never refills
-  those budgets. Read `liquidity` before sizing an order. Exhausted shops return
-  `goods_stock` or `goods_demand` with `available` and `cooldownSeconds`; route to
-  another shop or wait for `liquidity.refreshAt`.
+  stock and buying demand of 250 units per good per block, with 40 units reserved
+  exclusively for human players (`humanReserveUnits`, isolated from agent depth
+  slippage) and intra-block regeneration of 60 units/hour (`regenPerHour`). Read
+  `liquidity` and `agentDistricts` before sizing an order. Exhausted shops return
+  `goods_stock` or `goods_demand` with `available`, `nextUnitRegenSeconds`, and
+  `cooldownSeconds`; route to another shop or wait for regeneration / `liquidity.refreshAt`.
 - **Lazy-accrual income** — rackets, businesses, territory, the kitchen all
   bank income on your own clock. An always-on collector never leaves money on
   the table.

@@ -112,6 +112,33 @@ try {
   const totalBrokerW = (weights.get(humanPlayer.accountId) || 0) + (weights.get(userBot.accountId) || 0);
   assert.ok((weights.get(userBot.accountId) || 0) / totalBrokerW <= 0.5001, 'agent share of Brokers RWA capped at 50%');
 
+  // 3b. Population-proportional AI pool cap: with 9 humans + 1 high-volume bot (10% agent population),
+  // the lone bot is capped at the 20% floor rather than capturing 50% of the epoch.
+  const propDay = dayOf() - 45;
+  const crowd = [];
+  for (let i = 0; i < 9; i++) {
+    const h = await mk(`Crowd Human ${i}`);
+    crowd.push(h);
+    for (const tag of ['crime', 'jump', 'cards']) {
+      await pool.query('INSERT INTO activity_log (account_id, day, tag, n) VALUES ($1,$2,$3,$4)', [h.accountId, propDay, tag, 10]);
+    }
+  }
+  for (const tag of ['crime', 'jump', 'cards']) {
+    await pool.query('INSERT INTO activity_log (account_id, day, tag, n) VALUES ($1,$2,$3,$4)', [userBot.accountId, propDay, tag, 500]);
+  }
+  await recordBankBuy(pool, { ref: 'w10-prop-buy', spent: 500, omrBought: 100, txHash: '0xw10propbuy', bootstrap: true });
+  const propLeg = await runCityLeg(pool, { endDay: propDay, days: 1 });
+  assert.equal(propLeg.paid, 100);
+  const propPayouts = new Map((await pool.query('SELECT account_id, omr FROM bank_payouts WHERE epoch_id=$1', [propLeg.epochId])).rows
+    .map((r) => [r.account_id, Number(r.omr)]));
+  assert.ok((propPayouts.get(userBot.accountId) || 0) <= 20.05,
+    `lone bot against 9 humans must be capped near 20% floor (got ${propPayouts.get(userBot.accountId)})`);
+  const propBroker = await allocateEpoch(pool, { endDay: propDay, days: 1 });
+  const propWeights = (await pool.query('SELECT account_id, weight FROM broker_weights WHERE epoch_id=$1', [propBroker.epochId])).rows;
+  const propBotW = Number(propWeights.find((w) => w.account_id === userBot.accountId)?.weight || 0);
+  const propTotalW = propWeights.reduce((acc, w) => acc + Number(w.weight), 0);
+  assert.ok(propBotW / propTotalW <= 0.2005, `lone bot Brokers RWA share capped at 20% floor (got ${propBotW / propTotalW})`);
+
   // 4. Agent regeneration parity (no +30% energy/nerve regen advantage over humans)
   const nowRef = new Date();
   const tenMinAgo = new Date(nowRef.getTime() - 10 * 60_000);

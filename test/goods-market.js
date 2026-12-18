@@ -363,7 +363,19 @@ try {
   assert.equal((await goodsLiquidityBoard(pool, block + 1)).districts[source][good].stock, 20,
     'settlement materializes recovered headroom atomically');
 
-  console.log('goods-market: finite shared freight stock/demand, atomic failures, concurrent fills, durable reads, intra-block trickle regen, block refresh and exhausted-supply liquidation passed');
+  // EC-03 regression: 24/7 agent drainage (0..210) must NOT inflict depth slippage on a human entering the 40-unit reserve.
+  const isoBlock = block + 2;
+  now = isoBlock * 4 * 3600 * 1000 + 1000;
+  const isoHuman = await create('Reserve Human');
+  await pool.query("UPDATE characters SET loc='canal', cash=5000000 WHERE id=$1", [isoHuman.id]);
+  await consumeGoodsLiquidity(pool, 'cigars', 'canal', 'buy', 210, isoBlock, { isAgent: true });
+  const humanBuyRes = await ok('POST', '/v1/goods/buy', isoHuman.token, { goodId: 'cigars', qty: 10 });
+  assert.equal(humanBuyRes.depthImpactBps, goodsDepthImpactBps(5),
+    `human entering the 40-unit reserve after 210 agent buys pays only their own midpoint depth slippage (got ${humanBuyRes.depthImpactBps} vs ${goodsDepthImpactBps(5)})`);
+  const baseQuote10 = goodsBuyQuote('cigars', 'canal', 10, {}, isoBlock, { depletedUnits: 5 });
+  assert.equal(humanBuyRes.unit, baseQuote10.unit, 'human reserve unit price is completely insulated from agent drainage');
+
+  console.log('goods-market: finite shared freight stock/demand, atomic failures, concurrent fills, durable reads, intra-block trickle regen, isolated human reserve slippage, block refresh and exhausted-supply liquidation passed');
 } finally {
   Date.now = realNow;
   await app.close();

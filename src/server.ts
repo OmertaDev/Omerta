@@ -2456,6 +2456,7 @@ export async function buildServer() {
     pacing: { levelDivisor: PACING.LEVEL_DIVISOR,
       energyRegenPerMin: PACING.ENERGY_REGEN_PER_MIN, energyRegenRankBonus: PACING.ENERGY_REGEN_RANK_BONUS,
       nerveRegenPerMin: PACING.NERVE_REGEN_PER_MIN, nerveRegenRankBonus: PACING.NERVE_REGEN_RANK_BONUS,
+      nerveRegenPer20Lvl: PACING.NERVE_REGEN_PER_20_LVL, nerveRegenLvlBonusMax: PACING.NERVE_REGEN_LVL_BONUS_MAX,
       cathedralNerveBonus: PACING.CATHEDRAL_NERVE_BONUS,
       travelEnergy: CONSTANTS.TRAVEL_ENERGY, stimMaxDay: PACING.STIM_MAX_DAY,
       jumpCooldownSeconds: Math.round(M3.JUMP_CD_MS / 1000),

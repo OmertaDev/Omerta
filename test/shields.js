@@ -49,6 +49,20 @@ const fresh = await mk('Fresh Frankie');
 const fm = await meOf(fresh.token);
 assert.equal(fm.safeCapSeconds, Math.floor(M3.SAFEHOUSE_DAILY_CAP_MS / 1000), 'a fresh face has the full daily safehouse allowance');
 
+// GD-01 Unified 12h/24h Shelter Budget: 8h Off the Clock consumes 8h of the rolling 12h shelter budget,
+// leaving room for at most one 4h Safehouse stay instead of stacking 8h + 12h = 20h.
+const sleeper = await mk('Sleepy Sal');
+await seedCh(sleeper.id, "cash=400000, loc='docks', jail_until=NULL");
+const sl = await call('POST', '/v1/streets/sleep', { token: sleeper.token });
+assert.equal(sl.code, 200, `sleep window starts cleanly (${JSON.stringify(sl.body)})`);
+await seedCh(sleeper.id, 'sleep_until=NULL'); // woke up after sleep
+const sh1 = await call('POST', '/v1/safehouse', { token: sleeper.token });
+assert.equal(sh1.code, 200, 'one 4h safehouse fits inside the remaining 4h of the 12h unified shelter budget');
+await seedCh(sleeper.id, 'safe_until=NULL');
+const sh2 = await call('POST', '/v1/safehouse', { token: sleeper.token });
+assert.equal(sh2.code, 400);
+assert.equal(sh2.body.error, 'safe_cap', 'a second 4h safehouse after 8h sleep breaches the unified 12h shelter cap');
+
 // ════════ L3c — THE CONTRACT'S BULLETS ════════
 const don = await mk('Don Trigger');
 await seedCh(don.id, "respect=50000, cash=500000, cb=20, muscle=500, speed=500, energy=200, ammo=8000, nerve=50, jail_until=NULL, shoot_cd_until=NULL, hosp_until=NULL, loc='docks'");

@@ -253,7 +253,30 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
       const ch = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive AND NOT is_npc FOR UPDATE', [id])).rows[0];
       if (!ch || ch.season >= current) { await client.query('ROLLBACK'); continue; }
       const seasonLevel = levelOf(Number(ch.respect));
-      const legacy = Math.floor(seasonLevel / 2);
+      // 90-day Seasonal Wealth Compression: balances above $10M compress progressively
+      // (50% of $10M–$100M, 75% above $100M) into legacy Prestige (+1 per $10M compressed, cap +25).
+      const cashNow = Math.max(0, Number(ch.cash || 0));
+      const bankNow = Math.max(0, Number(ch.bank || 0));
+      const totalLiquid = Math.floor(cashNow + bankNow);
+      let wealthCompressed = 0;
+      let nextCash = cashNow;
+      let nextBank = bankNow;
+      let nextInTransit = Number(ch.bank_intransit || 0);
+      if (totalLiquid > 10_000_000) {
+        const bracket1 = Math.min(totalLiquid, 100_000_000) - 10_000_000;
+        const bracket2 = Math.max(0, totalLiquid - 100_000_000);
+        wealthCompressed = Math.floor(bracket1 * 0.50) + Math.floor(bracket2 * 0.75);
+        if (wealthCompressed > 0) {
+          const fromPocket = Math.min(wealthCompressed, Math.floor(cashNow));
+          const fromBank = Math.min(wealthCompressed - fromPocket, Math.floor(bankNow));
+          wealthCompressed = fromPocket + fromBank;
+          nextCash = cashNow - fromPocket;
+          nextBank = bankNow - fromBank;
+          nextInTransit = Math.max(0, Math.min(nextInTransit, nextBank));
+        }
+      }
+      const compressionPrestige = wealthCompressed > 0 ? Math.min(25, Math.floor(wealthCompressed / 10_000_000)) : 0;
+      const legacy = Math.floor(seasonLevel / 2) + compressionPrestige;
       await client.query(
         `INSERT INTO season_recaps (account_id, season, level, kills, prestige_gained, title)
          VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (account_id, season) DO NOTHING`,
@@ -269,12 +292,20 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
             [crypto.randomUUID(), id, 'duel_champion', JSON.stringify({ season: Math.max(0, current - 1), elo: Number(ch.duel_elo) })]);
         }
       }
-      await client.query('UPDATE characters SET respect=0, season_kills=0, duel_elo=$3, duel_limit=NULL, season=$2 WHERE id=$1', [id, current, DUELS.ELO_START]);
+      if (wealthCompressed > 0) {
+        await client.query(
+          'UPDATE characters SET respect=0, season_kills=0, duel_elo=$3, duel_limit=NULL, season=$2, cash=$4, bank=$5, bank_intransit=$6 WHERE id=$1',
+          [id, current, DUELS.ELO_START, nextCash, nextBank, nextInTransit],
+        );
+        await ledger(client, { characterId: id, currency: 'cash', amount: -wealthCompressed, reason: 'season:compression' });
+      } else {
+        await client.query('UPDATE characters SET respect=0, season_kills=0, duel_elo=$3, duel_limit=NULL, season=$2 WHERE id=$1', [id, current, DUELS.ELO_START]);
+      }
       await client.query('UPDATE account_persistent SET season_sunk=0, season_revives_used=0 WHERE account_id=$1', [ch.account_id]);
       if (legacy > 0)
         await client.query('UPDATE account_persistent SET prestige = prestige + $2 WHERE account_id=$1', [ch.account_id, legacy]);
       await client.query('INSERT INTO telemetry (id, account_id, event, props) VALUES ($1,$2,$3,$4)',
-        [crypto.randomUUID(), ch.account_id, 'season_convert', JSON.stringify({ season: current, legacy })]);
+        [crypto.randomUUID(), ch.account_id, 'season_convert', JSON.stringify({ season: current, legacy, ...(wealthCompressed > 0 ? { wealthCompressed, compressionPrestige } : {}) })]);
       await client.query('COMMIT');
       converted++;
     } catch (e: DomainValue) {
