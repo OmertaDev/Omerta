@@ -2295,11 +2295,10 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     [ch.account_id, ch.id, `item:district_${ch.loc}_keepsake`],
   )).rows[0];
   const cc = ch.gun != null ? gunConcealOf(ch.gun) : null;
-  const lockPerfectBonus = Boolean(minigameResult?.completed && !minigameResult?.bypassed && Number(minigameResult.mistakes) === 0);
+  const lockPerfectBonus = Boolean(crimeRequiresMinigame(c) && minigameResult?.completed && !minigameResult?.bypassed && Number(minigameResult.mistakes) === 0);
   const synergyHeatMult = (synergyIds.has('iron_discipline') ? 0.80 : 1)
     * (synergyIds.has('shadow_broker') ? 0.85 : 1)
-    * (sparkNailed ? CLEAN_HANDS.HEAT_MULT_ON_NAIL : 1)
-    * (lockPerfectBonus ? 0.80 : 1);
+    * (sparkNailed ? CLEAN_HANDS.HEAT_MULT_ON_NAIL : 1);
   const heatMult = (wireRigActive ? 0.85 : 1) * (cloakActive ? 0.75 : 1) * (policeConc ? 0.75 : 1) * Number(hotLootFx.heatMult || 1) * synergyHeatMult;
   const baseHeat = (ap.heat || 0) + (cc != null && ap.id === 'loud' && cc <= 4 ? 1 : 0);
   if (baseHeat > 0) ch.heat = Math.min(100, Number(ch.heat || 0) + Math.max(0, Math.round(baseHeat * heatMult)));
@@ -2431,7 +2430,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       const rep = Math.round(
         c.respect * (ev.crimeRep || 1) * ap.repMult * boostRepMult * Number(hotLootFx.repMult || 1)
         * ptBuff.crimeRepMult * eraBonus.crimeRepMult * crimeEstateBonuses.crimeAndTradePrestigeMult
-        * seasonCrimeRepMult * synergyRepMult,
+        * seasonCrimeRepMult * synergyRepMult * (lockPerfectBonus ? 1.10 : 1),
       ) + streakRepBonus;
       let cleanHandsOut: { nailed: boolean; streak: number; best: number; rank: string } | null = null;
       if (sparkNailed || (minigameResult?.completed && Number(minigameResult.mistakes) === 0)) {
