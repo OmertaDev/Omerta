@@ -1123,6 +1123,12 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     report.kept.willedBusiness = businessOf(willedBusiness.kind)?.name || willedBusiness.kind;
   }
   await h.notify(client, heirId, 'estate', report);
+  if (!victim.is_npc && !isVoluntaryRetire) {
+    await client.query(
+      'UPDATE account_persistent SET unseen_death_report=$2 WHERE account_id=$1',
+      [victim.account_id, JSON.stringify({ ...report, generation: Number(victim.generation || 1) + 1 })],
+    );
+  }
   if (opts.vendetta && opts.killerCh) {
     const prior = Number((await client.query('SELECT kills FROM vendettas WHERE avenger_account=$1 AND target_account=$2',
       [victim.account_id, opts.killerCh.account_id])).rows[0]?.kills || 0);

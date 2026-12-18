@@ -16,10 +16,17 @@
 .crime-lock-stages li { flex:1; padding-bottom:8px; border-bottom:2px solid #ffffff18; font-size:10px; color:var(--dim,#b1aa9a); }
 .crime-lock-stages li[aria-current] { color:var(--gold,#bda164); border-color:var(--gold,#bda164); }
 .crime-lock-stages li.complete { color:#b6c7a0; border-color:#66784c; }
-.crime-lock-alarm { display:flex; align-items:center; gap:7px; font-size:10px; letter-spacing:.04em; flex-wrap:wrap; }
+.crime-lock-alarm { display:flex; align-items:center; gap:7px; font-size:12px; letter-spacing:.04em; flex-wrap:wrap; }
 .crime-lock-alarm i { width:8px; height:8px; background:#37342d; border:1px solid #6b6150; border-radius:50%; }
-.crime-lock-alarm i.tripped { background:#c36047; border-color:#e09777; }
+.crime-lock-alarm i.tripped { background:#d87b70; border-color:#f0a597; }
 .crime-lock-alarm span:last-child { margin-left:auto; color:var(--dim,#b1aa9a); }
+.crime-lock-alarm.is-final-attempt span:last-child { color:#f0a597; font-weight:700; }
+.crime-lock-timer { margin:12px 0 4px; display:grid; gap:5px; }
+.crime-lock-timer-label { font-size:12px; color:var(--dim,#b1aa9a); font-variant-numeric:tabular-nums; }
+.crime-lock-timer-track { height:5px; border-radius:999px; background:#ffffff18; overflow:hidden; }
+.crime-lock-timer-fill { height:100%; width:100%; border-radius:999px; background:var(--gold,#bda164); transition:width .9s linear, background-color .2s; }
+.crime-lock-timer.is-urgent .crime-lock-timer-label { color:#f0a597; font-weight:700; }
+.crime-lock-timer.is-urgent .crime-lock-timer-fill { background:#d87b70; }
 .crime-lock-sequence { display:flex; justify-content:center; gap:8px; margin:22px 0; }
 .crime-lock-sequence span { display:grid; place-items:center; width:42px; height:48px; border:1px solid #bda16450; border-radius:5px; color:var(--gold,#bda164); background:#0e0e0c; font:20px Georgia,serif; }
 .crime-lock-sequence span.matched { color:#b6c7a0; border-color:#66784c; }

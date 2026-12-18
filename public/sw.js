@@ -5,7 +5,7 @@
    (you always get the latest client online; cached pages are only offline fallbacks). The shared stylesheet
    also follows the network so installed players receive visual fixes. Icons and art are cache-first.
    The API (/v1/*, the websocket) is NEVER cached. */
-const CACHE = 'omerta-shell-v15';
+const CACHE = 'omerta-shell-v16';
 const ART_CACHE = 'omerta-art-v1';
 const MAX_ART_ENTRIES = 60;
 const MAX_ART_BYTES = 512 * 1024;

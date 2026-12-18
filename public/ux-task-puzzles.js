@@ -45,11 +45,47 @@
     function controls(v) {
       const p = v.puzzle, c = p.constraints, d = v.draft;
       const label = (items, id) => items.find(n => n.id === id)?.label || id;
-      if (p.kind === 'patrol') return `<p>Crossing: <b>${c.duration} minutes</b>. Finish by minute <b>${c.deadline}</b>.</p><p>Blocked patrol intervals (start included, end excluded): ${c.blocked.map(b => `${b.start} to ${b.end}`).join('; ')}.</p><fieldset><legend>Choose a start minute</legend><div class="task-puzzle-options">${p.controls.options.map(n => `<label class="task-puzzle-choice"><input type="radio" name="start" value="${n}"${d.start === n ? ' checked' : ''}>Minute ${n}</label>`).join('')}</div></fieldset>`;
+      if (p.kind === 'patrol') {
+        const dl = Math.max(1, Number(c.deadline || 10));
+        const W = 320, H = 44, padX = 12, spanW = W - padX * 2;
+        const xOf = (m) => padX + (Math.max(0, Math.min(dl, Number(m))) / dl) * spanW;
+        const blockedRects = (c.blocked || []).map((b) => {
+          const x1 = xOf(b.start), x2 = xOf(b.end);
+          return `<rect x="${x1.toFixed(1)}" y="10" width="${Math.max(2, x2 - x1).toFixed(1)}" height="18" rx="2" fill="rgba(211,107,97,.45)" stroke="#d36b61" stroke-width="1"/>`;
+        }).join('');
+        const selRect = Number.isFinite(Number(d.start)) ? (() => {
+          const x1 = xOf(d.start), x2 = xOf(Number(d.start) + Number(c.duration || 1));
+          return `<rect x="${x1.toFixed(1)}" y="7" width="${Math.max(4, x2 - x1).toFixed(1)}" height="24" rx="2" fill="rgba(120,174,138,.45)" stroke="#78ae8a" stroke-width="1.5"/>`;
+        })() : '';
+        const svg = `<svg class="task-puzzle-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Patrol timeline from minute 0 to ${dl}">${`<rect x="${padX}" y="10" width="${spanW}" height="18" rx="3" fill="rgba(255,255,255,.06)" stroke="var(--om-border-subtle,#302a2d)"/>`}${blockedRects}${selRect}<text x="${padX}" y="40" font-size="10" fill="var(--om-text-muted,#9f9688)">0m</text><text x="${W - padX}" y="40" text-anchor="end" font-size="10" fill="var(--om-text-muted,#9f9688)">${dl}m deadline</text></svg>`;
+        return `${svg}<p>Crossing: <b>${c.duration} minutes</b>. Finish by minute <b>${c.deadline}</b>.</p><p>Blocked patrol intervals (start included, end excluded): ${c.blocked.map(b => `${b.start} to ${b.end}`).join('; ')}.</p><fieldset><legend>Choose a start minute</legend><div class="task-puzzle-options">${p.controls.options.map(n => `<label class="task-puzzle-choice"><input type="radio" name="start" value="${n}"${d.start === n ? ' checked' : ''}>Minute ${n}</label>`).join('')}</div></fieldset>`;
+      }
       if (p.kind === 'route') {
         const path = Array.isArray(d.path) ? d.path : [c.start], last = path.at(-1);
         const cost = path.slice(1).reduce((total, to, i) => total + (c.edges.find(e => e.from === path[i] && e.to === to)?.cost || 0), 0);
-        return `<p>Start: <b>${esc(label(c.nodes, c.start))}</b>. Finish: <b>${esc(label(c.nodes, c.end))}</b>. Budget: <b>${c.budget}</b>.</p><p>Required stops: ${c.required.map(id => esc(label(c.nodes, id))).join(', ')}.</p><details class="task-puzzle-map" open><summary>Directed connections and costs</summary><ul>${c.edges.map(e => `<li>${esc(label(c.nodes, e.from))} → ${esc(label(c.nodes, e.to))}: ${e.cost}</li>`).join('')}</ul></details><fieldset><legend>Your ordered route</legend><ol>${path.map(id => `<li>${esc(label(c.nodes, id))}</li>`).join('')}</ol><p role="note">Cost ${cost} of ${c.budget}. ${path.length} stops chosen.</p><div class="task-puzzle-options">${c.edges.filter(e => e.from === last && !path.includes(e.to)).map(e => `<button type="button" class="act" data-route-add="${esc(e.to)}">Add ${esc(label(c.nodes, e.to))} (${e.cost})</button>`).join('') || '<p>No further connections from this stop.</p>'}</div><div class="task-puzzle-options"><button type="button" class="act" data-route-undo${path.length < 2 ? ' disabled' : ''}>Undo last stop</button><button type="button" class="act" data-route-reset>Reset route</button></div></fieldset>`;
+        const nodes = Array.isArray(c.nodes) ? c.nodes : [];
+        const W = 320, H = 132, cx = W / 2, cy = H / 2, rx = 112, ry = 44;
+        const pos = new Map(nodes.map((nd, idx) => {
+          const ang = (Math.PI * 2 * idx) / Math.max(1, nodes.length) - Math.PI / 2;
+          return [nd.id, { x: cx + Math.cos(ang) * rx, y: cy + Math.sin(ang) * ry }];
+        }));
+        const activePairs = new Set(path.slice(1).map((to, i) => `${path[i]}->${to}`));
+        const edgeSvg = (c.edges || []).map((e) => {
+          const a = pos.get(e.from), b = pos.get(e.to);
+          if (!a || !b) return '';
+          const on = activePairs.has(`${e.from}->${e.to}`);
+          return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="${on ? '#cda653' : 'rgba(201,192,177,.28)'}" stroke-width="${on ? 2.5 : 1.2}"/>`;
+        }).join('');
+        const nodeSvg = nodes.map((nd) => {
+          const pt = pos.get(nd.id);
+          const inPath = path.includes(nd.id);
+          const isReq = (c.required || []).includes(nd.id);
+          const fill = nd.id === c.start ? '#78ae8a' : nd.id === c.end ? '#cda653' : inPath ? '#e0bd72' : '#1a1719';
+          const short = esc(String(nd.label || nd.id).slice(0, 10));
+          return `<g><circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${isReq ? 8 : 6.5}" fill="${fill}" stroke="${isReq ? '#e0bd72' : '#c9c0b1'}" stroke-width="1.4"/><text x="${pt.x.toFixed(1)}" y="${(pt.y + 18).toFixed(1)}" text-anchor="middle" font-size="9.5" fill="var(--om-text-secondary,#c9c0b1)">${short}</text></g>`;
+        }).join('');
+        const routeSvg = nodes.length ? `<svg class="task-puzzle-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="District route network diagram">${edgeSvg}${nodeSvg}</svg>` : '';
+        return `${routeSvg}<p>Start: <b>${esc(label(c.nodes, c.start))}</b>. Finish: <b>${esc(label(c.nodes, c.end))}</b>. Budget: <b>${c.budget}</b>.</p><p>Required stops: ${c.required.map(id => esc(label(c.nodes, id))).join(', ')}.</p><details class="task-puzzle-map" open><summary>Directed connections and costs</summary><ul>${c.edges.map(e => `<li>${esc(label(c.nodes, e.from))} → ${esc(label(c.nodes, e.to))}: ${e.cost}</li>`).join('')}</ul></details><fieldset><legend>Your ordered route</legend><ol>${path.map(id => `<li>${esc(label(c.nodes, id))}</li>`).join('')}</ol><p role="note">Cost ${cost} of ${c.budget}. ${path.length} stops chosen.</p><div class="task-puzzle-options">${c.edges.filter(e => e.from === last && !path.includes(e.to)).map(e => `<button type="button" class="act" data-route-add="${esc(e.to)}">Add ${esc(label(c.nodes, e.to))} (${e.cost})</button>`).join('') || '<p>No further connections from this stop.</p>'}</div><div class="task-puzzle-options"><button type="button" class="act" data-route-undo${path.length < 2 ? ' disabled' : ''}>Undo last stop</button><button type="button" class="act" data-route-reset>Reset route</button></div></fieldset>`;
       }
       if (p.kind === 'matching') return `<fieldset><legend>Assign each parcel once</legend>${p.controls.leftIds.map(id => {
         const allowed = c.allowed.find(row => row.left === id).rights, value = d.pairs?.find(pair => pair.left === id)?.right;

@@ -64,9 +64,9 @@
     --bg: #0a0a0e; --panel: #121218; --panel2: #17171f; --raise: #1d1d27;
     --line: #26262f; --line2: #34343f;
     --sat: env(safe-area-inset-top, 0px); /* iOS PWA status-bar overlay (black-translucent + viewport-fit=cover) */
-    --ink: #dbd7c8; --dim: #85826f; --faint: #858276;
+    --ink: #dbd7c8; --dim: #9e9a87; --faint: #969386;
     --neon: #e8b34b; --neon-soft: rgba(232,179,75,.12); --neon-glow: rgba(232,179,75,.35);
-    --blood: #c0392b; --ok: #63b371; --bad: #d16055; --cold: #6b93b8;
+    --blood: #d87b70; --ok: #63b371; --bad: #d16055; --cold: #6b93b8;
     /* (C14) aliases a few components referenced without defining — --fg had no fallback (chat input +
        own-feed lines were rendering on inherited ink by luck). Map them to the real palette. */
     --fg: #dbd7c8; --gold: #e8b34b; --warn: #d16055;
@@ -386,7 +386,7 @@
     outline: 2px solid var(--neon); outline-offset: 2px; border-radius: var(--r-sm); }
   input, select, textarea { background: #0e0e13; border: 1px solid var(--line); color: var(--ink);
     padding: 7px 9px; border-radius: var(--r-sm); font-size: 13.5px; transition: border-color .16s, box-shadow .16s; }
-  input:focus, select:focus, textarea:focus { outline: none; border-color: color-mix(in srgb, var(--neon) 55%, var(--line));
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--neon); outline-offset: 2px; border-color: color-mix(in srgb, var(--neon) 55%, var(--line));
     box-shadow: 0 0 0 3px var(--neon-soft); }
   input::placeholder, textarea::placeholder { color: var(--faint); }
   textarea { width: 100%; min-height: 110px; }
@@ -473,7 +473,7 @@
   #chatform.hidden { display: none; }
   #chatinput { flex: 1; min-width: 0; background: #0e0e13; border: 1px solid var(--line); border-radius: var(--r-sm);
     color: var(--fg); font: inherit; font-size: 14px; padding: 8px 10px; }
-  #chatinput:focus { outline: none; border-color: var(--neon); }
+  #chatinput:focus { outline: 2px solid var(--neon); outline-offset: 2px; border-color: var(--neon); }
   .cdt { color: var(--warn, #e8a54b); font-variant-numeric: tabular-nums; }
   .cdt.cd-ready { color: var(--ok); font-weight: 600; }
   #online-badge { font-size: 12.5px; letter-spacing: .5px; }
@@ -1224,8 +1224,8 @@
     font-size: 12px; font-family: var(--mono); font-weight: 700; letter-spacing: .7px; text-transform: uppercase; border: 1px solid var(--line2); border-bottom: 0; border-radius: 4px 4px 0 0; }
   #tab-profile .msp-box { border: 1px solid var(--line2); background: var(--panel); padding: 9px 10px; margin-bottom: 12px; border-radius: 0 0 4px 4px; }
   #tab-profile .msp-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  #tab-profile .msp-tbl td { border: 1px solid var(--line); padding: 5px 8px; vertical-align: top; }
-  #tab-profile .msp-tbl td:first-child { color: var(--dim); width: 42%; background: var(--panel2); }
+  #tab-profile .msp-tbl td, #tab-profile .msp-tbl th { border: 1px solid var(--line); padding: 5px 8px; vertical-align: top; text-align: left; font-weight: 400; }
+  #tab-profile .msp-tbl td:first-child, #tab-profile .msp-tbl th[scope="row"] { color: var(--dim); width: 42%; background: var(--panel2); }
   #tab-profile .msp-pic { width: 110px; height: 110px; display: flex; align-items: center; justify-content: center;
     font-size: 52px; background: radial-gradient(circle at 35% 30%, var(--panel2), var(--bg)); border: 1px solid var(--line2); border-radius: 4px; margin: 0 auto 8px; }
   #tab-profile .msp-top8 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
@@ -1993,13 +1993,13 @@
      RESTART (every deploy) rendered a corpse: `undefined · gen undefined`, `$NaN`, and — because
      renderSheet() then threw on me.eff — no tab rail, no bottom nav, no content, with nothing on
      screen saying why. This screen says why and heals itself when the box comes back. -->
-<div id="screen-down" class="center hidden">
+<main id="screen-down" class="center hidden">
   <h1>THE LINE'S DEAD</h1>
   <p id="down-why">Can't reach the city right now.</p>
   <p class="d" style="max-width:340px;margin:0 auto">The connection is down. This message does not mean your character has died. We'll keep trying to reconnect.</p>
   <div style="margin-top:12px"><button class="act" id="btn-down-retry" style="font-size:15px;padding:10px 24px">TRY AGAIN</button></div>
   <p class="d" id="down-tick" style="margin-top:8px">retrying…</p>
-</div>
+</main>
 
 <main id="screen-main" class="hidden">
   <header id="top">
@@ -2015,16 +2015,17 @@
         <summary>Menu</summary>
         <div id="game-menu-content">
           <span class="game-menu-label">Account &amp; preferences</span>
-    <button class="act" id="btn-wallet" type="button" aria-label="Open wallet and character checkout">Connect wallet</button>
-    <button class="act" id="btn-character-nft" type="button" aria-label="Mint your character NFT">Mint your character NFT</button>
-          <button class="act capital-trigger" id="btn-capital" type="button" aria-label="Open the $OMR finance dashboard" title="The capital desk"><span class="capital-trigger__mark">$OMR</span><span class="capital-trigger__label">finance</span><span class="capital-trigger__balance" id="capital-balance">—</span></button>
           <a href="/wiki" target="_blank" class="act" title="Every system explained">The Codex ↗</a>
-          <button class="act hidden" id="btn-alerts" aria-label="Enable notifications" title="Get an alert while you are away"><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg> Notifications</button>
-          <button class="act" id="btn-sfx" aria-label="Toggle sound effects" title="Toggle sound effects"></button>
           <button class="act help" id="btn-help" type="button" aria-label="Open help and glossary">Help &amp; glossary</button>
-          <button class="act" id="btn-feedback" type="button" aria-label="Report a rough spot or send feedback">Report friction / feedback</button>
-          <a href="/arena" target="_blank" class="act" title="Live public agent and syndicate arena">Agent Arena ↗</a>
+          <button class="act" id="btn-sfx" aria-label="Toggle sound effects" title="Toggle sound effects"></button>
+          <button class="act hidden" id="btn-alerts" aria-label="Enable notifications" title="Get an alert while you are away"><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg> Notifications</button>
           <button class="act" id="btn-menu-consigliere" type="button" title="Review and approve Consigliere proposals">Consigliere proposals</button>
+          <a href="/arena" target="_blank" class="act" title="Live public agent and syndicate arena">Agent Arena ↗</a>
+          <button class="act" id="btn-feedback" type="button" aria-label="Report a rough spot or send feedback">Report friction / feedback</button>
+          <span class="game-menu-label">Wallet &amp; on-chain</span>
+          <button class="act" id="btn-wallet" type="button" aria-label="Open wallet and character checkout">Connect wallet</button>
+          <button class="act" id="btn-character-nft" type="button" aria-label="Mint your character NFT">Mint your character NFT</button>
+          <button class="act capital-trigger" id="btn-capital" type="button" aria-label="Open the $OMR finance dashboard" title="The capital desk"><span class="capital-trigger__mark">$OMR</span><span class="capital-trigger__label">finance</span><span class="capital-trigger__balance" id="capital-balance">—</span></button>
           <a href="/privacy" class="act">Privacy</a><a href="/terms" class="act">Terms</a><a href="/resources" class="act">Resources</a>
           <button class="act" id="btn-logout" title="Sign out of this account">Sign out</button>
         </div>
@@ -8451,7 +8452,17 @@
   $('#btn-alerts').onclick = () => (isPushActive() ? disablePush() : enablePush());
   $('#phone-close').onclick = () => { ++_phoneRenderSeq; $('#phone').classList.add('hidden'); phoneOpenThread = null; };
   $('#phone').onclick = (e) => { if (e.target.id === 'phone') { ++_phoneRenderSeq; $('#phone').classList.add('hidden'); phoneOpenThread = null; } };
-  $('#death-go').onclick = () => { $('#deathmodal').classList.add('hidden'); setTab('streets'); };
+  let _deathModalShownGen = 0;
+  function ackDeathReport() {
+    if (!me) return;
+    const gen = Number(me.unseenDeathReport?.generation || me.generation || 0);
+    const deathKey = `omerta_death_seen:${session?.accountId || me?.id || ''}`;
+    try { localStorage.setItem(deathKey, String(gen)); } catch {}
+    const hadServer = Boolean(me.unseenDeathReport);
+    me.unseenDeathReport = null;
+    if (hadServer) api('POST', '/v1/character/death-ack', {}).catch(() => {});
+  }
+  $('#death-go').onclick = () => { ackDeathReport(); $('#deathmodal').classList.add('hidden'); setTab('streets'); };
 
   // The sheet stays honest on its own: countdowns and accrual don't wait for a click.
   //
@@ -8513,9 +8524,19 @@
   // flows through feedLine (delivery is one-shot — never re-fetched); deduped per generation so a
   // reload or a second refresh can't re-pop it.
   function showDeath(rep = {}) {
+    if (!me) return;
+    const gen = Number(rep?.generation || me.generation || 0);
     const deathKey = `omerta_death_seen:${session?.accountId || me?.id || ''}`;
-    if (!me || Number(localStorage.getItem(deathKey) || 0) >= Number(me.generation || 0)) return;
-    localStorage.setItem(deathKey, String(me.generation || 0));
+    const hasServerReport = Boolean(me.unseenDeathReport);
+    if (hasServerReport) {
+      if (_deathModalShownGen >= gen) return;
+    } else if (Number(localStorage.getItem(deathKey) || 0) >= gen) {
+      return;
+    }
+    _deathModalShownGen = gen;
+    if (!hasServerReport) {
+      try { localStorage.setItem(deathKey, String(gen)); } catch {}
+    }
     const k = rep.kept || {}, l = rep.lost || {};
     const line = (v, s) => (v ? `${s}<br>` : '');
     const body = $('#death-body'); if (!body) return;
@@ -8539,8 +8560,8 @@
         ${rep.by ? '<button type="button" class="act" id="death-open-pvp">⚔ open Wet Work</button>' : ''}
         <a class="act" href="${xIntent(`${rep.by ? `Put in the ground by ${rep.by}` : 'My street fell'} in OMERTÀ — rising again as ${me.name} (Gen ${me.generation}).`, `${location.origin}/u/${encodeURIComponent(me.name)}?card=whacked${rep.by ? `&by=${encodeURIComponent(rep.by)}` : ''}&ref=${encodeURIComponent(me.name)}`)}" target="_blank" rel="noopener noreferrer">share obituary ↗</a>
       </div>`;
-    { const dw = body.querySelector('#death-seal-will'); if (dw) dw.onclick = () => { $('#deathmodal').classList.add('hidden'); act('POST', '/v1/syndicate/will', { kind: 'trust' }); }; }
-    { const dp = body.querySelector('#death-open-pvp'); if (dp) dp.onclick = () => { $('#deathmodal').classList.add('hidden'); setTab('pvp'); }; }
+    { const dw = body.querySelector('#death-seal-will'); if (dw) dw.onclick = () => { ackDeathReport(); $('#deathmodal').classList.add('hidden'); act('POST', '/v1/syndicate/will', { kind: 'trust' }); }; }
+    { const dp = body.querySelector('#death-open-pvp'); if (dp) dp.onclick = () => { ackDeathReport(); $('#deathmodal').classList.add('hidden'); setTab('pvp'); }; }
     $('#deathmodal').classList.remove('hidden');
   }
 
@@ -8591,6 +8612,7 @@
   }
   function renderSheet() {
     if (!me) return;
+    if (me.unseenDeathReport) showDeath(me.unseenDeathReport);
     document.body.classList.toggle('native-source-character', !!me.onchainCrafting);
     renderActionReadiness();
     phoneBadge(phoneUnread);
@@ -11083,7 +11105,7 @@
     host.innerHTML = `<div class="business-desk">
       <header class="business-mast card">
         <div><span>FRONTS · RACKETS · DEEDS SUMMARY</span>
-        <h1 style="margin:4px 0 6px">Business Ledger</h1>
+        <h2 style="margin:4px 0 6px">Business Ledger</h2>
         <p class="d">Live front income, pending envelopes, and upkeep — jump directly into full Empire management or Street Deeds.</p></div>
       </header>
       <div class="business-body">
@@ -12917,6 +12939,50 @@ async function renderStart() {
       </div>` : '';
     const DAY_ICON = { done: '<span style="color:var(--dim)">✓</span>', ready: '<span style="color:var(--neon)">●</span>', todo: '<span style="color:var(--dim)">○</span>' };
     const alertsList = dy.alerts || [];
+    const pr2 = hm.payroll || {};
+    const briefingOps = [];
+    if (st.rewards && !st.claimedToday) {
+      briefingOps.push({ short: 'Check in', method: 'POST', path: '/v1/daily/checkin', body: {} });
+    }
+    for (const a of alertsList) {
+      if (a.actionMethod && a.actionPath && ['fronts_sweep', 'kitchen_ready', 'convoy_arrived'].includes(a.id)) {
+        briefingOps.push({
+          short: a.id === 'fronts_sweep' ? 'Sweep fronts' : a.id === 'kitchen_ready' ? 'Pull lab batch' : 'Unload convoy',
+          method: a.actionMethod,
+          path: a.actionPath,
+          body: a.actionBody || {},
+        });
+      }
+    }
+    for (const it of (pr2.items || [])) {
+      if (it.currency === 'cash' && it.owed > 0 && it.canPay && it.pay && typeof it.pay === 'string') {
+        const parts = it.pay.split(' ');
+        if (parts.length === 2) {
+          briefingOps.push({ short: `Pay ${it.label}`, method: parts[0], path: parts[1], body: {} });
+        }
+      }
+    }
+    const showMorningBriefing = !firstJobBeat && (Number(me?.level || 1) >= 2 || alertsList.length > 0 || briefingOps.length > 0);
+    const morningBriefingCard = showMorningBriefing ? `
+      <section class="card" id="start-morning-briefing" aria-label="Morning briefing" style="margin-bottom:12px;border-color:var(--gold)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="t" style="color:var(--gold)">🌅 Morning Briefing</span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <span class="chip">${fmt(dy.ready || 0)} daily ready</span>
+            ${alertsList.length ? `<span class="chip ${alertsList.some((a) => a.severity === 'critical') ? 'bad' : 'good'}">${fmt(alertsList.length)} alert${alertsList.length === 1 ? '' : 's'}</span>` : ''}
+            ${phoneUnread > 0 ? `<span class="chip good">${fmt(phoneUnread)} unread DM${phoneUnread === 1 ? '' : 's'}</span>` : ''}
+            ${Number(me?.heat || 0) >= 40 ? `<span class="chip bad">heat ${fmt(me.heat)}</span>` : ''}
+            ${pr2.owedCash > 0 ? `<span class="chip ${pr2.anyCold ? 'bad' : ''}">payroll $${fmt(pr2.owedCash)}</span>` : ''}
+          </div>
+        </div>
+        <div class="d" style="margin-top:6px">${briefingOps.length
+          ? `Ready to clear in one sweep: ${briefingOps.map((o) => `<b>${esc(o.short)}</b>`).join(' · ')}.`
+          : 'Desk is clear — pick your next run on the streets or review open operations below.'}</div>
+        ${briefingOps.length ? `<div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
+          <button type="button" class="act prime" id="start-briefing-sweep">Run ${briefingOps.length} ready op${briefingOps.length === 1 ? '' : 's'} →</button>
+          ${phoneUnread > 0 ? '<button type="button" class="act" id="start-briefing-phone">Open Phone</button>' : ''}
+        </div>` : ''}
+      </section>` : '';
     const alertsCard = alertsList.length ? `
       <div class="card" style="margin-bottom:12px;border-color:var(--gold)">
         <span class="t">⚡ Operations &amp; Alerts</span> <span class="chip">${alertsList.length} active</span>
@@ -12937,7 +13003,6 @@ async function renderStart() {
     // books) on ONE page in ONE vocabulary, each row saying HOW it pays (tester feedback: "paying the
     // guys in the kitchen is not the same as paying the guys in the empire — it's not consistent").
     // Folded into the Home aggregate above; hidden when nothing is owed (the empty-state rule).
-    const pr2 = hm.payroll || {};
     const PAY_CUR = { cash: '$', omr: '', treasury: '$' };
     const payrollCard = (pr2.items && pr2.items.length && (pr2.owedCash > 0 || pr2.owedOmr > 0 || pr2.owedTreasury > 0 || pr2.anyCold)) ? `
       <div class="card" style="margin-bottom:12px"><span class="t">💼 The Payroll</span>
@@ -13395,7 +13460,7 @@ async function renderStart() {
       ${!ob.allDone ? paperCard : ''}
       ${(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}
       <details class="start-tour"><summary>Find your path through the city</summary><div id="start-tour-content"></div></details>
-      <div class="start-daily">${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
+      <div class="start-daily">${morningBriefingCard}${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
       ${sect('start-missions', 'Family missions', 'Story jobs, requirements, and rewards', missionsMarkup, Boolean(ob.allDone || Number(me?.level || 1) >= 2))}
       ${sect('start-outreach', 'Your crew starts with a name', `Overdrives, referral links, sharing, and the recruiters${ob.referral?.canClaim ? ' · name who sent you' : ''}`, outreachMarkup)}
       ${sect('start-city', 'Around the city', 'Events, the weekly bulletin, and your people', `${primeCard}${bulletinBanner}${chronicleCard}${eventStrip}${resultsStrip}${!(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}`)}
@@ -13442,6 +13507,22 @@ async function renderStart() {
     if (fjl) fjl.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'loud' }).then(() => renderStart());
     t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
     t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
+    const briefSweep = t.querySelector('#start-briefing-sweep');
+    if (briefSweep && briefingOps.length) {
+      briefSweep.onclick = async () => {
+        briefSweep.disabled = true;
+        try {
+          for (const op of briefingOps) {
+            await act(op.method, op.path, op.body || {});
+          }
+          await renderStart();
+        } finally {
+          if (briefSweep.isConnected) briefSweep.disabled = false;
+        }
+      };
+    }
+    const briefPhone = t.querySelector('#start-briefing-phone');
+    if (briefPhone) briefPhone.onclick = () => $('#btn-phone')?.click();
     const pulseCard = t.querySelector('#start-session-pulse');
     if (pulseCard) {
       const finishPulse = () => {
@@ -13786,15 +13867,15 @@ async function renderStart() {
         </div>
         <div class="msp-h">General</div>
         <div class="msp-box" style="padding:0"><table class="msp-tbl">
-          <tr><td>Member since</td><td>${p.memberSince ? new Date(p.memberSince).toLocaleDateString() : '—'} (${p.days}d)</td></tr>
-          <tr><td>Level</td><td>${p.level}</td></tr>
-          <tr><td>Generation</td><td>${p.generation}${p.prestige ? ` · prestige ${p.prestige}` : ''}</td></tr>
-          <tr><td>Family</td><td>${p.family ? `${esc(p.family.name)} [${esc(p.family.tag)}] — ${esc(p.family.role)}` : 'solo'}</td></tr>
-          <tr><td>Honor</td><td>${esc(p.honorTier)}</td></tr>
-          <tr><td>Kills</td><td>${fmt(p.kills)} — ${esc(p.hitmanRank)}</td></tr>
-          ${p.dynasty ? `<tr><td>Dynasty</td><td>${esc(p.dynasty)}</td></tr>` : ''}
-          <tr><td>Turf today</td><td>${esc(p.district || '—')}</td></tr>
-          ${p.referred ? `<tr><td>Sent by</td><td>${esc(p.sentBy)}</td></tr>` : ''}
+          <tr><th scope="row">Member since</th><td>${p.memberSince ? new Date(p.memberSince).toLocaleDateString() : '—'} (${p.days}d)</td></tr>
+          <tr><th scope="row">Level</th><td>${p.level}</td></tr>
+          <tr><th scope="row">Generation</th><td>${p.generation}${p.prestige ? ` · prestige ${p.prestige}` : ''}</td></tr>
+          <tr><th scope="row">Family</th><td>${p.family ? `${esc(p.family.name)} [${esc(p.family.tag)}] — ${esc(p.family.role)}` : 'solo'}</td></tr>
+          <tr><th scope="row">Honor</th><td>${esc(p.honorTier)}</td></tr>
+          <tr><th scope="row">Kills</th><td>${fmt(p.kills)} — ${esc(p.hitmanRank)}</td></tr>
+          ${p.dynasty ? `<tr><th scope="row">Dynasty</th><td>${esc(p.dynasty)}</td></tr>` : ''}
+          <tr><th scope="row">Turf today</th><td>${esc(p.district || '—')}</td></tr>
+          ${p.referred ? `<tr><th scope="row">Sent by</th><td>${esc(p.sentBy)}</td></tr>` : ''}
         </table></div>
         <div class="msp-h">Contact ${esc(p.name)}</div>
         <div class="msp-box">
@@ -13825,10 +13906,10 @@ async function renderStart() {
         </div>
         <div class="msp-h">The Take <span style="text-transform:none;font-weight:400">— what recruiting has paid you</span></div>
         <div class="msp-box" style="padding:0"><table class="msp-tbl">
-          <tr><td>Brought in</td><td>${p.recruitsTotal} (${p.recruitsQualified} made, ${p.recruitsSparked} coming up)</td></tr>
-          <tr><td>Cash earned</td><td style="color:var(--neon)">$${fmt(p.earnedCash)}</td></tr>
-          <tr><td>Crew bonus</td><td style="color:var(--neon)"><b>+${p.crewBonusPct}%</b> respect on everything you do</td></tr>
-          <tr><td>Recruiter rank</td><td>${esc(p.recruitRank || 'unranked')} (${p.recruitsLifetime} made ${p.recruitsLifetime === 1 ? 'man' : 'men'})</td></tr>
+          <tr><th scope="row">Brought in</th><td>${p.recruitsTotal} (${p.recruitsQualified} made, ${p.recruitsSparked} coming up)</td></tr>
+          <tr><th scope="row">Cash earned</th><td style="color:var(--neon)">$${fmt(p.earnedCash)}</td></tr>
+          <tr><th scope="row">Crew bonus</th><td style="color:var(--neon)"><b>+${p.crewBonusPct}%</b> respect on everything you do</td></tr>
+          <tr><th scope="row">Recruiter rank</th><td>${esc(p.recruitRank || 'unranked')} (${p.recruitsLifetime} made ${p.recruitsLifetime === 1 ? 'man' : 'men'})</td></tr>
         </table></div>
         <div class="d" style="font-size:11.5px;color:var(--dim)">Recruits earn you an early payout, then the full reward when they qualify. They also add a respect bonus based on their level: +5% at level 5, +10% at level 10, and so on. The bonus changes as they progress and ends when they leave.</div>
         <div class="msp-h" style="margin-top:8px">Syndicate Desk &amp; Warrants</div>
@@ -17940,8 +18021,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${yld.families?.length ? `
       <h2 style="margin-top:12px">The Family Yield <span class="d" style="font-size:11px">(the top ${yld.seats} families by this season's standing split the pot)</span></h2>
       <div class="card"><div class="d">pot ${fmt(yld.pool)} $OMR · paid out so far ${fmt(yld.lifetimePaid)}</div>
-        <table><tr><th>#</th><th>family</th><th>share</th><th>next</th></tr>
-        ${yld.families.map((f) => `<tr><td>${f.rank}</td><td>${esc(f.name)} <span class="chip">${esc(f.tag)}</span></td><td>${(f.shareBps / 100).toFixed(0)}%</td><td>${fmt(f.nextPayout)}</td></tr>`).join('')}</table>
+        <div class="table-scroll"><table><tr><th>#</th><th>family</th><th>share</th><th>next</th></tr>
+        ${yld.families.map((f) => `<tr><td>${f.rank}</td><td>${esc(f.name)} <span class="chip">${esc(f.tag)}</span></td><td>${(f.shareBps / 100).toFixed(0)}%</td><td>${fmt(f.nextPayout)}</td></tr>`).join('')}</table></div>
         <div class="d" style="font-size:11px;color:var(--dim)">${esc(yld.note)}</div></div>` : ''}
 
       <h2 class="capital-anchor" id="capital-vault" style="margin-top:12px">The Vault <span class="d" style="font-size:11px">(gameplay stake — a killer takes 20% of a staked balance against 50% of a loose or unbonding one. Losses reduce your remaining principal. The stake pays no personal yield; unstaking pulls the remaining balance and unbonds for six hours at the higher loose exposure before it is liquid)</span></h2>
@@ -17959,7 +18040,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       </div>
       <div class="card">
         <span class="t">Inventory bond receipts</span>
-        <p class="d">Find your note ID in the Purchased event of your confirmed wallet transaction. On Robinhood Chain, read claimable(bytes32) on the contract that emitted the event. Send claim(bytes32) with that note ID and zero ETH to collect vested OMR. The recorded beneficiary receives the tokens.</p>
+        <p class="d">Confirmed on-chain bond receipts vest over time and claim directly to your recorded beneficiary wallet.</p>
+        <details class="d" style="margin-top:4px"><summary>On-chain contract receipt instructions (advanced)</summary><p class="d" style="margin-top:6px">Find your note ID in the Purchased event of your confirmed wallet transaction. On Robinhood Chain, read <code>claimable(bytes32)</code> on the contract that emitted the event. Send <code>claim(bytes32)</code> with that note ID and zero ETH to collect vested OMR. The recorded beneficiary receives the tokens.</p></details>
         ${bd.purchase?.deployment && me.wallet ? `<div class="d">Bond contract: ${esc(bd.purchase.deployment.address)}</div>
           <label>Receipt ID <input id="bond-note-id" size="24" list="bond-saved" placeholder="0x…" maxlength="66"></label><datalist id="bond-saved"></datalist>
           <button class="act" id="bond-note-read">Check receipt</button><button class="act" id="bond-note-claim" hidden>Claim vested OMR in wallet</button>
@@ -17967,7 +18049,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       </div>
       <div class="card">
         <span class="t">Your historical bond records</span>
-        <div class="d">For an older on-chain purchase, find the numeric bondId in its Bonded event. Use the original contract’s claim(uint256) from the owner wallet. The claim button below updates your game record.</div>
+        <details class="d" style="margin-top:4px"><summary>Legacy on-chain bond claim instructions (advanced)</summary><div class="d" style="margin-top:6px">For an older on-chain purchase, find the numeric <code>bondId</code> in its Bonded event. Use the original contract’s <code>claim(uint256)</code> from the owner wallet. The claim button below updates your game record.</div></details>
         ${(bd.yours || []).length ? (bd.yours || []).map((b) => `<div class="row"><span class="k">bond #${b.id} — ${fmt(b.payoutOmr)} $OMR${b.fullyVested ? ' <span class="chip good">fully vested</span>' : ''}</span>
           <span>${b.claimableOmr ? `${fmt(b.claimableOmr)} ready <button class="act" data-bondclaim="${b.id}">claim</button>`
             /* CODEX R5: once the off-chain claim zeroes claimableOmr the button goes away, so this
@@ -19679,17 +19761,41 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       host.innerHTML = `<div class="d">${esc(msg)}</div>`;
       return;
     }
-    if (!preps.length) {
-      host.innerHTML = '<div class="card"><span class="t">No pending adviser proposals</span><div class="d">Connect Claude, ChatGPT or an MCP adviser with a scoped <code>ogw_...</code> token from <b>/consigliere</b>. Any prepared move appears here for 1-click review and execution.</div></div>';
-      return;
-    }
-    host.innerHTML = preps.map((p) => `<div class="card" style="margin-bottom:8px;border-color:var(--gold,#c9a227)">
-      <span class="t">${esc(String(p.capability || 'proposal').replaceAll('_', ' '))}</span>
-      <span class="chip">${esc(p.state || 'pending')}</span>
-      <div class="d" style="margin-top:4px">${esc(typeof p.summary === 'string' ? p.summary : JSON.stringify(p.summary || {}))}</div>
-      <div class="d" style="font-size:11px;color:var(--dim);margin-top:3px">Args: <code>${esc(JSON.stringify(p.arguments || {}))}</code> · expires ${esc(new Date(p.expiresAt).toLocaleTimeString())}</div>
-      <div class="row" style="margin-top:6px"><button type="button" class="act prime" data-consigliere-approve="${esc(p.id)}">Approve &amp; Execute</button></div>
-    </div>`).join('');
+    const connR = await api('GET', '/v1/gateway/connections');
+    const activeConns = (connR.body?.connections || []).filter((c) => !c.revokedAt && new Date(c.expiresAt).getTime() > Date.now());
+    const connsSection = `<details class="card" style="margin-top:10px"${activeConns.length ? ' open' : ''}>
+      <summary style="cursor:pointer;font-weight:700">Active adviser connections (${activeConns.length})</summary>
+      <div style="margin-top:8px">
+        ${activeConns.length ? activeConns.map((c) => `<div class="row" style="padding:5px 0;border-bottom:1px solid var(--line);gap:8px;align-items:center">
+          <span><b>${esc(c.label || c.provider || 'Adviser')}</b> <span class="chip">${esc(c.provider || 'mcp')}</span> <span class="d" style="font-size:11.5px">${(c.scopes || []).length} scope${(c.scopes || []).length === 1 ? '' : 's'} · expires ${esc(new Date(c.expiresAt).toLocaleDateString())}</span></span>
+          <button type="button" class="act risk" data-consigliere-revoke="${esc(c.id)}">Revoke</button>
+        </div>`).join('') : '<div class="d">No active adviser tokens. Issue a scoped <code>ogw_...</code> token on <a href="/consigliere" target="_blank" rel="noopener noreferrer">/consigliere ↗</a>.</div>'}
+      </div>
+    </details>`;
+    const proposalsHtml = preps.length
+      ? preps.map((p) => `<div class="card" style="margin-bottom:8px;border-color:var(--gold,#c9a227)">
+        <span class="t">${esc(String(p.capability || 'proposal').replaceAll('_', ' '))}</span>
+        <span class="chip">${esc(p.state || 'pending')}</span>
+        <div class="d" style="margin-top:4px">${esc(typeof p.summary === 'string' ? p.summary : JSON.stringify(p.summary || {}))}</div>
+        <div class="d" style="font-size:11px;color:var(--dim);margin-top:3px">Args: <code>${esc(JSON.stringify(p.arguments || {}))}</code> · expires ${esc(new Date(p.expiresAt).toLocaleTimeString())}</div>
+        <div class="row" style="margin-top:6px"><button type="button" class="act prime" data-consigliere-approve="${esc(p.id)}">Approve &amp; Execute</button></div>
+      </div>`).join('')
+      : '<div class="card"><span class="t">No pending adviser proposals</span><div class="d">Connect Claude, ChatGPT or an MCP adviser with a scoped <code>ogw_...</code> token from <a href="/consigliere" target="_blank" rel="noopener noreferrer">/consigliere ↗</a>. Any prepared move appears here for 1-click review and execution.</div></div>';
+    host.innerHTML = proposalsHtml + connsSection;
+    host.querySelectorAll('[data-consigliere-revoke]').forEach((btn) => {
+      btn.onclick = async () => {
+        const cid = btn.dataset.consigliereRevoke;
+        btn.disabled = true;
+        try {
+          const res = await api('DELETE', `/v1/gateway/connections/${cid}`);
+          if (res.code >= 400) toast('Could not revoke adviser connection.', true);
+          else toast('Adviser connection revoked.');
+          await refreshConsigliereDrawer(true);
+        } finally {
+          if (btn.isConnected) btn.disabled = false;
+        }
+      };
+    });
     host.querySelectorAll('[data-consigliere-approve]').forEach((btn) => {
       btn.onclick = async () => {
         const pid = btn.dataset.consigliereApprove;

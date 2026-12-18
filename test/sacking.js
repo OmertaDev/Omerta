@@ -133,5 +133,15 @@ assert.equal((await pool.query(`SELECT count(*)::int n FROM businesses WHERE cha
 const d3 = driftMap(await runLedgerInvariants(pool, { alert: false }));
 for (const kk of stable) assert.equal(d3[kk], d2[kk], `no-seize kill is §10.4-neutral on ${kk}`);
 
-console.log('ok - THE SACKING (L3a): fire-kill seizes the most-valuable holdable front (survives the wipe, rest die), occupied-slot + level gates fall through clean, §10.4-neutral');
+// ── UX-04 Server-persisted unseen death report + POST /v1/character/death-ack ──
+const whaleAfter = (await call('GET', '/v1/me', { token: whale.token })).body;
+assert.ok(whaleAfter?.character?.unseenDeathReport, 'violent death persists unseenDeathReport on account_persistent');
+assert.equal(whaleAfter.character.unseenDeathReport.by, 'Rookie Rita', 'unseenDeathReport names the killer');
+assert.equal(whaleAfter.character.unseenDeathReport.generation, 2, 'unseenDeathReport records the heir generation');
+const ackRes = await call('POST', '/v1/character/death-ack', { token: whale.token });
+assert.equal(ackRes.code, 200, 'POST /v1/character/death-ack succeeds');
+const whaleAcked = (await call('GET', '/v1/me', { token: whale.token })).body;
+assert.equal(whaleAcked.character.unseenDeathReport, null, 'death-ack clears unseenDeathReport so it will not re-pop');
+
+console.log('ok - THE SACKING (L3a): fire-kill seizes the most-valuable holdable front (survives the wipe, rest die), occupied-slot + level gates fall through clean, §10.4-neutral, unseenDeathReport + death-ack verified');
 await app.close();

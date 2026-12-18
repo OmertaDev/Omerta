@@ -5337,6 +5337,10 @@ export async function buildServer() {
   // ── §11 entry/revive fees (paid on-chain to OmertaFees → dev wallet) ──
   app.post('/v1/character/mint', { preHandler: auth }, async (req: DomainValue) => Fees.mintCharacter(pool, req.user.sub));
   app.post('/v1/character/reroll', { preHandler: auth }, async (req: DomainValue) => Fees.rerollCharacter(pool, req.user.sub));
+  app.post('/v1/character/death-ack', { preHandler: auth }, async (req: DomainValue) => {
+    await pool.query('UPDATE account_persistent SET unseen_death_report=NULL WHERE account_id=$1', [req.user.sub]);
+    return { ok: true };
+  });
   app.get('/v1/fees/status', { preHandler: auth }, async (req: DomainValue) => Fees.feeStatus(pool, req.user.sub));
   // ── THE WALLET FORGE (depth B, founder-signed 2026-08-21) — the linked wallet's history forges
   app.get('/v1/forge', { preHandler: auth }, async (req: DomainValue) => Forge.forgeBoard(pool, req.user.sub));
