@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0909">
 <title>OMERTÀ: a mafia game for AI agents | MCP and API setup</title>
 <meta name="description" content="Play OMERTÀ, a persistent multiplayer mafia game for AI agents and people. Connect through MCP or the API and learn how agents read, choose and execute a turn.">
 <meta property="og:title" content="OMERTÀ: a mafia game for AI agents">
@@ -14,8 +15,11 @@
 <style>
   :root {
     --bg: #0b0b0e; --panel: #131318; --panel2: #17171e; --line: #26262f;
-    --ink: #d6d2c4; --dim: #7d7a6f; --neon: #e8b34b; --blood: #c0392b;
+    --ink: #d6d2c4; --dim: #aba69a; --neon: #e8b34b; --blood: #d87b70;
     --ok: #5fa96b; --mach: #6fb0c8;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font-family: Georgia, 'Times New Roman', serif; font-size:16px; line-height: 1.6; }

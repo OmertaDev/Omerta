@@ -126,10 +126,10 @@ const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
   assert.match(indexSrc, /top:var\(--sat, env\(safe-area-inset-top, 0px\)\)/, 'ally-bleed-banner respects top safe-area inset');
 }
 
-// ── #24: Service Worker v15 with /dist/* cache-first and bounded omerta-art-v1 LRU cache ──
+// ── #24: Service Worker v15+ with /dist/* cache-first and bounded omerta-art-v1 LRU cache ──
 {
   const swSrc = read('public/sw.js');
-  assert.match(swSrc, /omerta-shell-v15/, 'SW bumped to v15');
+  assert.match(swSrc, /omerta-shell-v(?:1[5-9]|[2-9]\d)/, 'SW cache version bumped to v15+');
   assert.match(swSrc, /omerta-art-v1/, 'SW isolates /art/ into bounded omerta-art-v1 cache');
   assert.match(swSrc, /MAX_ART_ENTRIES = 60/, 'SW caps cached art entries at 60');
   assert.match(swSrc, /pathname\.startsWith\('\/dist\/'\)/, 'SW serves hashed /dist/* bundles cache-first');

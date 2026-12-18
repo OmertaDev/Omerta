@@ -7,7 +7,7 @@ const tagged = (url: DomainValue, revision: DomainValue) => `${url}${url.include
 
 const LANDING_CRITICAL_CSS = [
   "@font-face { font-family: 'Oswald'; font-style: normal; font-weight: 600; font-display: swap; src: url(/art/display.woff2) format('woff2'); }",
-  ":root { --bg: #0a0a0e; --panel: #121218; --line: #26262f; --line2: #34343f; --sat: env(safe-area-inset-top, 0px); --ink: #dbd7c8; --dim: #85826f; --faint: #858276; --neon: #e8b34b; --gold: #e8b34b; --fg: #dbd7c8; --mono: ui-monospace, 'Cascadia Code', Menlo, Consolas, 'Courier New', monospace; --serif: Georgia, 'Palatino Linotype', 'Times New Roman', serif; --display: 'Oswald', 'Arial Narrow', 'Helvetica Neue', 'Segoe UI', sans-serif; font-size: 16px; }",
+  ":root { --bg: #0a0a0e; --panel: #121218; --line: #26262f; --line2: #34343f; --sat: env(safe-area-inset-top, 0px); --ink: #dbd7c8; --dim: #9e9a87; --faint: #969386; --neon: #e8b34b; --gold: #e8b34b; --fg: #dbd7c8; --mono: ui-monospace, 'Cascadia Code', Menlo, Consolas, 'Courier New', monospace; --serif: Georgia, 'Palatino Linotype', 'Times New Roman', serif; --display: 'Oswald', 'Arial Narrow', 'Helvetica Neue', 'Segoe UI', sans-serif; font-size: 16px; }",
   '* { box-sizing: border-box; }',
   'html { scroll-behavior: auto; }',
   'body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--serif); line-height: 1.5; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }',
@@ -93,10 +93,17 @@ export function prepareClientShell(
       : buildVirtual('omerta-core', '.js', scripts, 'application/javascript; charset=utf-8', true);
     if (distCoreJs) configScripts = [distCoreJs];
 
+    const distGameStyles = distManifest?.bundles?.gameStyles?.url
+      && distManifest.bundles.gameStyles.sourceRevision === revision
+      && readAsset(distManifest.bundles.gameStyles.url)
+      ? String(distManifest.bundles.gameStyles.url)
+      : `/game-styles.css?v=${revision}`;
+
     const distPreCss = distManifest?.bundles?.corePreCss?.url && readAsset(distManifest.bundles.corePreCss.url)
       ? String(distManifest.bundles.corePreCss.url)
       : buildVirtual('omerta-core-pre', '.css', preLinks, 'text/css; charset=utf-8', false);
-    if (distPreCss) preStyles = [`/game-styles.css?v=${revision}`, distPreCss];
+    if (distPreCss) preStyles = [distGameStyles, distPreCss];
+    else preStyles = [distGameStyles, ...preLinks.map(dependency)];
 
     const distPostCss = distManifest?.bundles?.corePostCss?.url && readAsset(distManifest.bundles.corePostCss.url)
       ? String(distManifest.bundles.corePostCss.url)

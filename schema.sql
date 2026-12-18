@@ -121,7 +121,10 @@ CREATE TABLE IF NOT EXISTS account_persistent (
   -- lost), then paid down from the backed prize pool by settlePassStipend (pool-bounded). Decoupling
   -- the durable owe from the pool payout means an empty/contended pool never consumes a reward and a
   -- payout failure never mis-advances the track (the stake-pool "pending, no forfeit" precedent).
-  pass_owed NUMERIC NOT NULL DEFAULT 0
+  pass_owed NUMERIC NOT NULL DEFAULT 0,
+  -- Server-persisted estate death report (UX-04) so the permadeath heir ceremony renders reliably
+  -- across reloads and devices until acknowledged via POST /v1/character/death-ack.
+  unseen_death_report JSONB
 );
 
 -- CHECK-IN LINEAGE GATE: the account survives death, so the once-per-day claim and its streak
@@ -132,6 +135,8 @@ ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS referral_same_ip_hold BO
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS checkin_day INT NOT NULL DEFAULT 0;
 
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS checkin_streak INT NOT NULL DEFAULT 0;
+
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS unseen_death_report JSONB;
 
 CREATE TABLE IF NOT EXISTS characters (
   id TEXT PRIMARY KEY,

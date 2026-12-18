@@ -2121,6 +2121,11 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
     endgameMilestones: endgameMilestonesOf(lvl),
     wallet: acct.wallet_address || null,
     minted: !!acct.minted, respawnTokens: Number(acct.respawn_tokens || 0),
+    unseenDeathReport: acct?.unseen_death_report
+      ? (typeof acct.unseen_death_report === 'string'
+        ? (() => { try { return JSON.parse(acct.unseen_death_report); } catch { return null; } })()
+        : acct.unseen_death_report)
+      : null,
     seasonRevivesUsed: Number(acct.season_revives_used || 0), seasonRevivesCap: MAX_REVIVES_PER_SEASON,
     mintCredits: Number(acct.mint_credits || 0),
     hitmanRep: Number(acct.hitman_rep || 0), kills: Number(acct.kills || 0), seasonKills: Number(ch.season_kills || 0),

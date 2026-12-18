@@ -5,6 +5,7 @@
 import assert from 'node:assert';
 import vm from 'node:vm';
 import { buildServer } from './server-fixture.js';
+import { buildClientAssets } from '../tools/build-client.mjs';
 
 const app = await buildServer();
 const get = async (url) => { const r = await app.inject({ method: 'GET', url }); return r; };
@@ -186,6 +187,15 @@ assert.ok(/\.public-nav\s*\{[^}]*padding:\s*calc\(8px \+ var\(--om-safe-area-top
   const moj = JSON.parse(mo.body);
   assert.ok(Array.isArray(moj.clips) && moj.clips.includes('hero-poster'), 'the manifest lists the clips (by plate name, no extension)');
   assert.ok(Array.isArray(moj.beds) && moj.beds.includes('bed-streets'), 'and the beds');
+}
+
+// ── UI-02 buildClientAssets produces content-hashed minified gameStyles bundle ──
+{
+  const built = await buildClientAssets({ write: false });
+  assert.ok(built.bundles?.gameStyles?.url?.startsWith('/dist/game-styles.'), 'build emits immutable game-styles bundle URL');
+  assert.ok(built.bundles.gameStyles.minBytes > 0 && built.bundles.gameStyles.minBytes < built.bundles.gameStyles.rawBytes,
+    'minified gameStyles saves bytes');
+  assert.match(built.bundles.gameStyles.sourceRevision, /^[a-f0-9]{16}$/, 'gameStyles carries canonical sourceRevision');
 }
 
 console.log('pwa: PASS');

@@ -30,7 +30,7 @@
   --om-color-paper-650: #8d8578;
   --om-color-gold-300: #e0bd72;
   --om-color-gold-500: #cda653;
-  --om-color-gold-700: #80652f;
+  --om-color-gold-700: #9c7e3f;
   --om-color-blood-400: #d36b61;
   --om-color-blood-600: #a73d38;
   --om-color-green-400: #78ae8a;
@@ -144,8 +144,6 @@ html[data-omerta-skin="retro"][data-retro-theme="amber"] .public-page .public-na
 }
 
 :root {
-  --om-focus-ring: 0 0 0 2px var(--om-surface-canvas), 0 0 0 4px var(--om-action-primary-hover);
-  --om-target-min: 44px;
   --om-duration-fast: 120ms;
   --om-duration-base: 180ms;
   --om-ease-out: cubic-bezier(.2, .8, .2, 1);
@@ -154,9 +152,9 @@ html[data-omerta-skin="retro"][data-retro-theme="amber"] .public-page .public-na
   /* Shared interaction grammar: direct feedback is quick; entrances get room to settle. */
   --duration-stagger: 40ms;
   --duration-micro: 80ms;
-  --duration-quick: 150ms;
-  --duration-fast: 250ms;
-  --duration-medium: 350ms;
+  --duration-quick: 120ms;
+  --duration-fast: 180ms;
+  --duration-medium: 320ms;
   --duration-slow: 400ms;
   --duration-very-slow: 500ms;
   --ease-smooth-out: cubic-bezier(.22, 1, .36, 1);
@@ -1973,6 +1971,7 @@ body.ux-operation-focus #screen-main #layout { grid-template-columns: minmax(0, 
   #screen-main #operation-desk #coach .cl { grid-column: 1; grid-row: 1; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #screen-main #operation-desk #coach-go { grid-column: 2; grid-row: 1; min-height: 44px; margin: 0; padding: 8px; }
 }
+.table-scroll { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
 @media (prefers-reduced-motion: reduce) {
-  #screen-main *, #screen-main *::before, #screen-main *::after { scroll-behavior: auto !important; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }

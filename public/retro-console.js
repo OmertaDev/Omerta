@@ -22,7 +22,7 @@
       start: 'street', streets: 'street', garage: 'street', life: 'street', pen: 'street', law: 'street', profile: 'street',
       kitchen: 'rackets', empire: 'rackets', business: 'rackets', market: 'rackets', port: 'rackets', loans: 'rackets', portfolio: 'rackets', store: 'rackets',
       pvp: 'syndicate', family: 'syndicate', crew: 'syndicate', scores: 'syndicate', wire: 'syndicate', discover: 'syndicate', estate: 'syndicate',
-      map: 'city', city: 'city', world: 'city', deeds: 'city', desk: 'city', fieldwork: 'city', den: 'city', speakeasy: 'city', boxing: 'city', races: 'city', stable: 'city', deck: 'city', guide: 'city',
+      map: 'city', city: 'city', world: 'city', deeds: 'city', desk: 'city', fieldwork: 'city', den: 'city', speakeasy: 'city', boxing: 'city', races: 'city', stable: 'city', deck: 'city',
     };
     const TAB_UNLOCK_LEVELS = {
       portfolio: 1, empire: 3, law: 5, port: 10, world: 10, desk: 10,
@@ -145,7 +145,7 @@
       family: 'Social & Factions', crew: 'Social & Factions', discover: 'Social & Factions', deeds: 'Social & Factions',
       den: 'Vice & Sport', speakeasy: 'Vice & Sport', boxing: 'Vice & Sport', races: 'Vice & Sport', stable: 'Vice & Sport',
       map: 'City & System', city: 'City & System', world: 'City & System', desk: 'City & System',
-      fieldwork: 'City & System', estate: 'City & System', deck: 'City & System', guide: 'City & System',
+      fieldwork: 'City & System', estate: 'City & System', deck: 'City & System',
     };
     let directory, nav, buttons = new Map(), signature = '', classicToggle = null, themePicker = null, keysOpenBtn = null, prefsOpenBtn = null, prefsDialog = null, keysDialog = null, commandDock = null, dirDock = null, historyWired = false, shortcutsWired = false, dirOutsideWired = false, restoring = false, lastHistoryTab = '', userNavigated = false, lastFocus = { tab: '', id: '', at: 0 }, prevVitals = null, chordAt = 0, activeTierFilter = 'all';
     function applyDirectoryFilter() {
@@ -451,7 +451,7 @@
           <p class="d">Control unified game sound effects and master volume.</p>
           <div class="omerta-prefs-row">
             <button type="button" class="act ${activeSfx ? 'prime' : ''}" id="prefs-sfx-toggle">${activeSfx ? 'Sound Effects: ON' : 'Sound Effects: OFF'}</button>
-            <label style="display:flex;align-items:center;gap:8px">Volume <input id="prefs-vol" type="range" min="0" max="150" value="${activeVol}"> <span id="prefs-vol-val">${activeVol}%</span></label>
+            <label style="display:flex;align-items:center;gap:8px">Volume <input id="prefs-vol" type="range" min="0" max="100" value="${activeVol}"> <span id="prefs-vol-val">${activeVol}%</span></label>
           </div>
         </div>
         <div class="omerta-prefs-pane" data-pref-pane="nav" hidden>
@@ -2261,7 +2261,7 @@
       }
       const CORE_PILLAR_SCREENS = new Set([
         'start', 'streets', 'garage', 'kitchen', 'den', 'pvp', 'family', 'crew', 'map', 'profile',
-        'life', 'pen', 'law', 'discover', 'fieldwork', 'market', 'empire', 'scores', 'loans', 'guide',
+        'life', 'pen', 'law', 'discover', 'fieldwork', 'market', 'empire', 'scores', 'loans',
         'city', 'races', 'boxing', 'port', 'stable',
       ]);
       const starterCue = Number(me.level || 1) <= 3;

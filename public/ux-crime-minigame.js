@@ -80,17 +80,42 @@
       const forgiveMistakes = Math.max(0, Math.floor(Number(game.forgiveMistakes || 0)));
       const maxMistakes = Math.max(1, Math.floor(Number(game.maxMistakes || 3)));
       rules.textContent = forgiveMistakes > 0
-        ? `Memorize each signal, then repeat it on the pins. Your lock buffer forgives the first ${forgiveMistakes === 1 ? 'mistake' : `${forgiveMistakes} mistakes`}; each alarm beyond that cuts crime odds by 15%. ${maxMistakes} alarms fail the job.`
-        : `Memorize each signal, then repeat it on the pins. Each mistake cuts your crime odds by 15%. ${maxMistakes} alarms fail the job.`;
+        ? `Memorize each signal, then repeat it on the pins. A clean zero-mistake lock earns +10% cash & respect. Your buffer forgives the first ${forgiveMistakes === 1 ? 'mistake' : `${forgiveMistakes} mistakes`}; each alarm beyond that cuts crime odds by 15%. ${maxMistakes} alarms fail the job.`
+        : `Memorize each signal, then repeat it on the pins. A clean zero-mistake lock earns +10% cash & respect. Each mistake cuts crime odds by 15%. ${maxMistakes} alarms fail the job.`;
       quickBypass.hidden = false;
+      const expiresMs = new Date(game.expiresAt).getTime();
+      const totalTimerMs = Math.max(1000, expiresMs - Date.now());
+      const timerWrap = node('div', null, 'crime-lock-timer');
+      const timerLabel = node('span', '', 'crime-lock-timer-label');
+      const timerTrack = node('div', null, 'crime-lock-timer-track');
+      const timerFill = node('i', null, 'crime-lock-timer-fill');
+      timerTrack.append(timerFill);
+      timerWrap.append(timerLabel, timerTrack);
+      const updateTimer = () => {
+        const leftMs = Math.max(0, expiresMs - Date.now());
+        const secs = Math.ceil(leftMs / 1000);
+        const m = Math.floor(secs / 60), s = String(secs % 60).padStart(2, '0');
+        timerLabel.textContent = leftMs > 0 ? `Lock expires in ${m}:${s}` : 'Lock expired — back out and retry';
+        const pct = Math.max(0, Math.min(100, Math.round((leftMs / totalTimerMs) * 100)));
+        timerFill.style.width = `${pct}%`;
+        timerWrap.classList.toggle('is-urgent', secs <= 45);
+      };
+      updateTimer();
+      const timerHandle = setInterval(() => {
+        if (settled) { clearInterval(timerHandle); return; }
+        updateTimer();
+      }, 1000);
+      const origClose = close;
+      const closeWithTimer = (val) => { clearInterval(timerHandle); origClose(val); };
+      cancel.onclick = () => closeWithTimer(null);
       quickBypass.onclick = () => {
         if (settled || !isCurrent()) return;
-        if (Date.now() >= new Date(game.expiresAt).getTime()) {
+        if (Date.now() >= expiresMs) {
           status.textContent = 'The lock changed. Back out and start a fresh attempt.';
           cancel.focus(); return;
         }
         sound('ok');
-        close({ token: game.token, bypass: true });
+        closeWithTimer({ token: game.token, bypass: true });
       };
       const moves = [];
       let round = 0, progress = 0, mistakes = 0, entering = false;
@@ -109,7 +134,7 @@
         pad.append(button);
         return button;
       });
-      board.append(stages, alarm, sequence, begin, pad);
+      board.append(timerWrap, stages, alarm, sequence, begin, pad);
       const render = () => {
         stages.replaceChildren(...game.rounds.map((_, index) => {
           const stage = node('li', `${index < round ? '✓' : index + 1} · ${['Outer lock', 'Inner lock', 'The release'][index] || 'Lock'}`);
@@ -121,7 +146,9 @@
         for (let index = 0; index < maxMistakes; index++) alarm.append(node('i', null, index < mistakes ? 'tripped' : ''));
         const effMistakes = Math.max(0, mistakes - forgiveMistakes);
         const oddsPct = Math.max(0, 100 - effMistakes * 15);
-        alarm.append(node('span', `${mistakes}/${maxMistakes} · ${oddsPct}% of crime odds`));
+        const finalTry = mistakes === maxMistakes - 1;
+        alarm.classList.toggle('is-final-attempt', finalTry);
+        alarm.append(node('span', `${mistakes}/${maxMistakes} · ${oddsPct}% of crime odds${finalTry ? ' · FINAL ATTEMPT' : ''}`));
         alarm.setAttribute('aria-label', `${mistakes} of ${maxMistakes} alarms`);
         sequence.replaceChildren(...game.rounds[round].map((value, index) => {
           const chip = node('span', entering ? index < progress ? '✓' : '·' : symbols[value], entering && index < progress ? 'matched' : '');
@@ -149,7 +176,7 @@
             round++; progress = 0; entering = false;
             if (round === game.rounds.length) {
               sound('lock_open');
-              close({ token: game.token, moves });
+              closeWithTimer({ token: game.token, moves });
               return;
             }
             sound('lock_stage', round);
@@ -163,7 +190,7 @@
           sound('bad');
           pulse(buttons[value], 'is-miss', 240);
           pulse(board, 'is-alarm', 240);
-          if (mistakes >= maxMistakes) { close({ token: game.token, moves }); return; }
+          if (mistakes >= maxMistakes) { closeWithTimer({ token: game.token, moves }); return; }
           status.textContent = `Wrong pin. Alarm ${mistakes} of ${maxMistakes}. Repeat this signal from the start.`;
         }
         render();

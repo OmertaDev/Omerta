@@ -175,6 +175,37 @@ export async function buildClientAssets({ write = true } = {}) {
     }
   }
 
+  // Also extract and minify the canonical <style> block from public/index.html into a content-hashed
+  // immutable bundle so returning consoles cache gameStyles in the service worker across sessions (UI-02).
+  const indexHtml = (await readFile(path.join(publicDir, 'index.html'), 'utf8')).replaceAll('\r\n', '\n');
+  const headEnd = indexHtml.indexOf('</head>');
+  const styleMatch = (headEnd >= 0 ? indexHtml.slice(0, headEnd) : '').match(/<style>\n([\s\S]*?)\n<\/style>/);
+  if (styleMatch) {
+    const sourceRevision = crypto.createHash('sha256').update(indexHtml).digest('hex').slice(0, 16);
+    const rawCss = styleMatch[1];
+    const cssRes = await transform(rawCss, {
+      loader: 'css',
+      minify: true,
+      target: ['chrome90', 'firefox90', 'safari15'],
+      sourcefile: 'game-styles.css',
+    });
+    const outCss = cssRes.code;
+    const cssHash = crypto.createHash('sha256').update(outCss).digest('hex').slice(0, 12);
+    const outCssFile = `game-styles.${cssHash}.css`;
+    bundles.gameStyles = {
+      file: `dist/${outCssFile}`,
+      url: `/dist/${outCssFile}`,
+      sha256: cssHash,
+      sourceRevision,
+      rawBytes: Buffer.byteLength(rawCss, 'utf8'),
+      minBytes: Buffer.byteLength(outCss, 'utf8'),
+    };
+    if (write) {
+      writtenFiles.add(outCssFile);
+      await writeFile(path.join(distDir, outCssFile), outCss, 'utf8');
+    }
+  }
+
   if (write) {
     await writeFile(
       path.join(distDir, 'manifest.json'),
