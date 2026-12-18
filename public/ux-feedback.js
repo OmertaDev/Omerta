@@ -46,7 +46,8 @@
     const trades = facts.trades.map(trade => `<div class="ux-receipt-trade"><b>${escape(trade.name)} +${format(trade.xp)} XP</b><span>${trade.remaining == null ? 'Mastered' : `${format(trade.remaining)} XP to next rank`}</span></div>`).join('');
     const recovery = receipt.recovery;
     const delta = facts.changedCharacter ? 'A new character started; resource balances are not compared.' : receipt.delta;
-    return `<article class="operation-receipt operation-receipt--${tone} ux-receipt" data-operation-receipt="${receipt.id}">
+    const isBig = tone === 'success' && (facts.netCash >= 500 || facts.milestones.length > 0);
+    return `<article class="operation-receipt operation-receipt--${tone} ux-receipt${isBig ? ' ux-receipt--big' : ''}" data-operation-receipt="${receipt.id}">
       <div class="operation-receipt__head"><b>${escape(receipt.label)}</b><time datetime="${escape(receipt.atIso)}">${escape(receipt.at)}</time></div>
       <div class="ux-receipt-outcome">${escape(hero)}</div>
       ${tone !== 'success' ? `<div class="operation-receipt__summary">${escape(receipt.summary)}</div>` : ''}
@@ -139,6 +140,10 @@
       // The Sheet already celebrates character level-ups with their real unlock details.
       if (facts.milestones.length && number(after?.level) === number(before?.level) && preferences().celebration === 'full' && !reduced()) {
         celebrate?.({ kicker: 'YOUR WORK ADDS UP', title: facts.milestones[0].label, sub: 'A new milestone, recorded by the city.', fx: 'title' });
+      }
+      if (facts.verified && receipt.outcome !== false && (facts.netCash >= 500 || facts.milestones.length > 0)
+        && !window.OmertaAudio?.recentlyPlayed?.('win', 400) && !window.OmertaAudio?.recentlyPlayed?.('score', 400)) {
+        window.OmertaAudio?.play?.('score');
       }
       if (!facts.verified || facts.netCash <= 0 || reduced() || receipt.outcome === false || !getOrigin?.()) return;
       const origin = getOrigin(), target = [...document.querySelectorAll('#vitals .v-cash, #sheet-body .money')].find(node => {

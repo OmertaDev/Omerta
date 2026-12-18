@@ -1283,10 +1283,14 @@
   .create-signin-row { margin-top: 12px; display: flex; justify-content: center; }
   dialog#book-drawer-modal { border: 0; padding: 16px; background: transparent; max-width: 760px; width: min(760px, calc(100vw - 24px)); color: var(--ink); margin: auto; }
   dialog#book-drawer-modal::backdrop { background: rgba(8, 7, 10, .86); backdrop-filter: blur(2px); }
-  .streets-status-bar { margin-bottom: 8px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; background: var(--panel); }
-  .streets-status-bar > summary { cursor: pointer; font-size: 12.5px; color: var(--dim); list-style: none; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .streets-status-bar { margin-bottom: 8px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; background: var(--panel); }
+  .streets-status-bar > summary { cursor: pointer; min-height: 36px; font-size: 12.5px; color: var(--dim); list-style: none; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  @media (max-width: 760px) { .streets-status-bar > summary { min-height: 44px; } }
   .streets-status-bar > summary::-webkit-details-marker { display: none; }
   .streets-status-bar__body { margin-top: 8px; display: grid; gap: 8px; }
+  .session-pulse-card { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; border-color: var(--line2); }
+  .session-pulse-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .session-pulse-actions .act { min-height: 44px; }
   .hl-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
   .hl-cat-ic { display: inline-flex; width: 15px; height: 15px; vertical-align: -2px; margin-right: 4px; flex: none; }
 </style>
@@ -2367,6 +2371,25 @@
         const wave = tier === 'immortal' || tier === 'epic' ? 'triangle' : 'sine';
         notes.forEach((f, idx) => tone(t + idx * 0.085, { f, dur: 0.22, g: 0.14, type: wave }));
       },
+      lock_pin: (t, step) => {
+        const idx = Math.max(0, Math.min(8, Number(step) || 0));
+        const f = Math.round(520 * Math.pow(1.11, idx));
+        tone(t, { f, f2: Math.round(f * 1.03), dur: 0.065, type: 'triangle', g: 0.13, attack: 0.004 });
+        noise(t, { dur: 0.016, g: 0.06, hp: 3200 });
+      },
+      lock_stage: (t, stage) => {
+        const base = Number(stage) >= 2 ? 493.88 : 440;
+        [base, base * 1.25, base * 1.5].forEach((f, idx) => tone(t + idx * 0.045, { f, dur: 0.11, g: 0.12, type: 'triangle', attack: 0.005 }));
+        noise(t, { dur: 0.024, g: 0.07, hp: 2000, lp: 4600 });
+      },
+      lock_open: (t) => {
+        [261.63, 329.63, 392, 523.25, 659.25].forEach((f, idx) => tone(t + idx * 0.055, { f, dur: 0.24, g: 0.12, type: 'triangle', attack: 0.006 }));
+        tone(t, { f: 110, f2: 72, dur: 0.16, g: 0.12, type: 'sine', lp: 320, attack: 0.005 });
+      },
+      score: (t) => {
+        [587.33, 739.99, 880, 1174.66].forEach((f, idx) => tone(t + idx * 0.065, { f, dur: 0.2, g: 0.13, type: 'triangle', attack: 0.005 }));
+        noise(t + 0.05, { dur: 0.032, g: 0.06, hp: 4200 });
+      },
     };
     const RETRO_SOUNDS = {
       pad:   (t, s) => tone(t, { f: 520, f2: 240, dur: 0.036, type: 'square', g: 0.14 * s, lp: 2400, attack: 0.004 }),
@@ -2374,12 +2397,13 @@
       buzz:  (t, s) => tone(t, { f: 165, f2: 148, dur: 0.085, type: 'sawtooth', g: 0.11 * s, lp: 900, attack: 0.005 }),
       click: (t, s) => tone(t, { f: 1350, f2: 580, dur: 0.026, type: 'triangle', g: 0.10 * s, attack: 0.003 }),
     };
-    const BUZZ = { ok: [12], cash: [12, 40, 12], jail: [70, 50, 70], ring: [30, 80, 30] };
+    const BUZZ = { ok: [12], cash: [12, 40, 12], jail: [70, 50, 70], ring: [30, 80, 30], lock_pin: [8], lock_stage: [14, 24, 18], lock_open: [16, 30, 16, 30, 45], score: [15, 28, 22] };
     const recentlyPlayed = (name, ms = 60) => (Date.now() - (lastPlayed.get(name) || 0)) < ms;
     const play = (name, detail) => {
       if (name === 'click' && document.documentElement.dataset.omertaSkin === 'retro') return;
       if (!enabled() || !SOUNDS[name]) return;
-      if (recentlyPlayed(name, 60)) return;
+      const minGap = name === 'lock_pin' ? 25 : 60;
+      if (recentlyPlayed(name, minGap)) return;
       lastPlayed.set(name, Date.now());
       try { if (!REDUCED && feedbackPreferences().haptics && BUZZ[name] && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate?.(BUZZ[name]); } catch { /* not supported */ }
       try { if (!ensure()) return; master.gain.value = 0.28 * feedbackPreferences().volume / 100; SOUNDS[name](ctx.currentTime, detail); } catch { /* silence, never an error */ }
@@ -6587,7 +6611,13 @@
             if (d > 0 && !feedbackUX) floatVal(`+${fmt(d)}`, true, lastPressed);
           }
         }
-        if (!spec) sfx('ok'); // the cinematic carries its own sting; everything else confirms softly
+        if (!spec) {
+          const isBigScore = r.body?.success !== false && (
+            Boolean(r.body?.fatEnvelope || r.body?.hotHand)
+            || /^\/v1\/(caper\/finish|heist$|heists\/[^/]+\/run)/.test(path)
+          );
+          sfx(isBigScore ? 'score' : 'ok'); // the cinematic carries its own sting; big scores get the brass stinger
+        }
         const bt = bragText(r.body); if (bt) { haptic('big'); showBrag(bt); }
       } else if (r.code >= 400) { shake(); sfx('bad'); }
       const stateRefresh = await refresh();
@@ -7669,7 +7699,7 @@
   };
   // the glossary (the ? up top) + the first-session welcome (shown once per browser)
   $('#btn-help').onclick = () => $('#glossary').classList.remove('hidden');
-  function openFeedbackDialog() {
+  function openFeedbackDialog(opts = {}) {
     closeGameMenu();
     const skin = document.documentElement.dataset.omertaSkin === 'retro'
       ? `retro:${document.documentElement.dataset.retroTheme || 'xbox'}`
@@ -7677,17 +7707,19 @@
     const viewport = `${window.innerWidth}x${window.innerHeight}`;
     const screen = currentTab || 'unknown';
     const errSnap = lastApiError || '';
+    const defaultCategory = ['friction', 'bug', 'audio_visual', 'balance', 'idea'].includes(opts?.defaultCategory)
+      ? opts.defaultCategory : 'friction';
     const { bg, close } = dialog(
       `<h2>REPORT FRICTION OR FEEDBACK</h2>
        <p class="dim" style="margin:6px 0 10px">Tell us what felt confusing, cramped, slow, or broken. Real player notes drive our weekly polish waves.</p>
        <form id="fb-form" style="display:grid;gap:10px">
          <label style="display:grid;gap:4px;font-size:12px;color:var(--dim)">Category
-           <select id="fb-cat" style="font-size:16px;min-height:40px">
-             <option value="friction">Confusing / rough UX</option>
-             <option value="bug">Bug / broken screen</option>
-             <option value="audio_visual">Audio / layout / phone sizing</option>
-             <option value="balance">Pacing / balance</option>
-             <option value="idea">Idea / suggestion</option>
+           <select id="fb-cat" style="font-size:16px;min-height:44px">
+             <option value="friction"${defaultCategory === 'friction' ? ' selected' : ''}>Confusing / rough UX</option>
+             <option value="bug"${defaultCategory === 'bug' ? ' selected' : ''}>Bug / broken screen</option>
+             <option value="audio_visual"${defaultCategory === 'audio_visual' ? ' selected' : ''}>Audio / layout / phone sizing</option>
+             <option value="balance"${defaultCategory === 'balance' ? ' selected' : ''}>Pacing / balance</option>
+             <option value="idea"${defaultCategory === 'idea' ? ' selected' : ''}>Idea / suggestion</option>
            </select>
          </label>
          <label style="display:grid;gap:4px;font-size:12px;color:var(--dim)">What happened?
@@ -7727,6 +7759,7 @@
           return;
         }
         close();
+        if (typeof opts?.onSubmitted === 'function') opts.onSubmitted();
         sfx('ok');
         toast('Note logged — thanks for helping tighten the city.');
       } finally {
@@ -7737,7 +7770,7 @@
       }
     };
   }
-  { const fb = $('#btn-feedback'); if (fb) fb.onclick = openFeedbackDialog; }
+  { const fb = $('#btn-feedback'); if (fb) fb.onclick = () => openFeedbackDialog(); }
   // THE SOUNDTRACK toggle — the label IS the state; muting persists across sessions
   { const sb = $('#btn-sfx');
     const paint = () => { sb.innerHTML = SFX.enabled() ? ic('sndon') : ic('sndoff'); sb.setAttribute('aria-pressed', String(SFX.enabled())); };
@@ -13194,6 +13227,18 @@ async function renderStart() {
       ${sect('start-city', 'Around the city', 'Events, the weekly bulletin, and your people', `${primeCard}${bulletinBanner}${chronicleCard}${eventStrip}${resultsStrip}${!(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}`)}
       ${lvlNow < 5 ? sect('start-later', 'Later in the City', 'Roadmap, Career, Crypto Mint &amp; Standing (opens up as you climb)', laterSections) : laterSections}
       ${ob.allDone ? deepCityMarkup(ex) : ''}
+      ${(firstJobClaimed || lvlNow >= 2 || Number(me?.crimeStreak || 0) >= 1) && (() => { try { return localStorage.getItem('omerta_pulse_v1') !== 'done'; } catch { return false; } })() ? `
+      <section class="card session-pulse-card" id="start-session-pulse" aria-label="First-session feel check">
+        <div>
+          <span class="t">How did your first run feel?</span>
+          <div class="d">One tap feeds our weekly studio polish waves — no popup, never asked twice.</div>
+        </div>
+        <div class="session-pulse-actions">
+          <button type="button" class="act prime" id="pulse-crisp">Crisp</button>
+          <button type="button" class="act" id="pulse-rough">Rough spot — tell us</button>
+          <button type="button" class="act" id="pulse-dismiss">Dismiss</button>
+        </div>
+      </section>` : ''}
       ${sect('howto', 'How the city works', 'the six things worth knowing — 60 seconds', `
         <div class="grid">
           <div class="card"><img class="ico wide" loading="lazy" alt="" src="/art/interior-streets.jpg"><span class="t">The Streets</span>
@@ -13223,6 +13268,34 @@ async function renderStart() {
     if (fjl) fjl.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'loud' }).then(() => renderStart());
     t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
     t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
+    const pulseCard = t.querySelector('#start-session-pulse');
+    if (pulseCard) {
+      const finishPulse = () => {
+        try { localStorage.setItem('omerta_pulse_v1', 'done'); } catch {}
+        pulseCard.remove();
+      };
+      const crispBtn = pulseCard.querySelector('#pulse-crisp');
+      if (crispBtn) crispBtn.onclick = async () => {
+        crispBtn.disabled = true;
+        const skin = document.documentElement.dataset.omertaSkin === 'retro'
+          ? `retro:${document.documentElement.dataset.retroTheme || 'xbox'}`
+          : 'classic';
+        await api('POST', '/v1/feedback', {
+          category: 'idea',
+          message: '[pulse:crisp] First session felt crisp',
+          screen: 'start',
+          skin,
+          viewport: `${window.innerWidth}x${window.innerHeight}`,
+        });
+        finishPulse();
+        sfx('ok');
+        toast('Noted — glad your first run landed clean.');
+      };
+      const roughBtn = pulseCard.querySelector('#pulse-rough');
+      if (roughBtn) roughBtn.onclick = () => openFeedbackDialog({ defaultCategory: 'friction', onSubmitted: finishPulse });
+      const dismissBtn = pulseCard.querySelector('#pulse-dismiss');
+      if (dismissBtn) dismissBtn.onclick = finishPulse;
+    }
     const bindLazySect = (sectKey, load) => {
       const det = t.querySelector(`details[data-sect="${sectKey}"]`);
       if (!det) return;
@@ -13761,7 +13834,8 @@ async function renderStart() {
     // strongest one you can pull, and "your best jobs" should read best-first anyway)
     const best = unlocked.slice(-8).reverse();
     const rest = allCrimes.filter((c) => !best.includes(c));
-    const crimes = (pacingBadges ? `<div style="grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:4px">${pacingBadges}</div>` : '') + best.map(crimeCard).join('');
+    const crimes = best.map(crimeCard).join('');
+    const pacingBar = pacingBadges ? `<div class="streets-pacing-bar" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 8px">${pacingBadges}</div>` : '';
     const restCrimes = rest.map(crimeCard).join('');
     const travel = (rules?.districts || []).map((d) =>
       `<button class="act" data-do="POST /v1/travel/${d.id || d}">${esc(d.name || d.id || d)}</button>`).join('');
@@ -14123,8 +14197,9 @@ async function renderStart() {
       : '';
     t.innerHTML = `
       <div class="noir-jobs-heading"><h2>Find your next score</h2><span>${best.length} available · Level ${lvl}</span></div>
-      ${primaryStreetAlert}${streetStatusSummaryBar}${hotLootStrip}${streetActionClock()}
+      ${primaryStreetAlert}${streetActionClock()}
       <div class="grid noir-job-grid">${crimes || restCrimes && '<span class="d" style="color:var(--dim)">no jobs at your level yet — open the full book below</span>' || ''}</div>
+      ${pacingBar}${hotLootStrip}${streetStatusSummaryBar}
       ${streetsOverdriveCard}
       ${rest.length ? sect('crimes-all', 'The Full Book', `every job in the city (${allCrimes.length})`, `<div class="grid noir-job-grid">${restCrimes}</div>`) : ''}
       ${onYourBlockCard}

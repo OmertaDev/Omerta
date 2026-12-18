@@ -98,7 +98,7 @@ try {
   assert.ok(indexHtml.includes("sheetModal('THE CONQUEST'"), 'Conquest leaderboard uses styled sheetModal');
 
   // ── 4. In-Game Feedback Button + Modal + API + Mod Export + Rate Limit ──
-  assert.ok(indexHtml.includes('id="btn-feedback"') && indexHtml.includes('function openFeedbackDialog()'), 'Console exposes Report friction / feedback button and modal');
+  assert.ok(indexHtml.includes('id="btn-feedback"') && indexHtml.includes('function openFeedbackDialog('), 'Console exposes Report friction / feedback button and modal');
 
   const unauthSubmit = await call('POST', '/v1/feedback', { body: { message: 'Should require auth' } });
   assert.equal(unauthSubmit.code, 401, 'POST /v1/feedback requires bearer auth');
@@ -225,7 +225,54 @@ try {
   );
   assert.ok(fs.existsSync('tools/studio-polish-audit.js'), 'tools/studio-polish-audit.js harness exists');
 
-  console.log('✅ Studio Polish Wave 1 + Wave 2 test passed — forever-loop /v1/home hydration & elevation, above-the-fold first job, zero Screen tools overlap, 44px styled directory pills, retro observer trim, unified audio bus & iOS ambient fix, zero raw alert()s, player feedback API + triage, and polish rubric verified.');
+  // ── 7. Wave 3: Tactile Game-Feel Audio/Motion, Core-Tab Ergonomics & First-Session Pulse ──
+  for (const voice of ['lock_pin:', 'lock_stage:', 'lock_open:', 'score:']) {
+    assert.ok(indexHtml.includes(voice), `OmertaAudio defines Wave 3 voice ${voice}`);
+  }
+  const minigameJs = fs.readFileSync('public/ux-crime-minigame.js', 'utf8');
+  const minigameCss = fs.readFileSync('public/ux-crime-minigame.css', 'utf8');
+  assert.ok(minigameJs.includes("sound('lock_pin'") && minigameJs.includes("sound('lock_stage'") && minigameJs.includes("sound('lock_open'"),
+    'Signal-Lock minigame triggers rising pin, stage-clear, and lock-open SFX via OmertaAudio');
+  assert.ok(minigameJs.includes("pulse(board, 'is-alarm'") && minigameCss.includes('@keyframes crime-lock-shake')
+    && minigameCss.includes('body[data-celebration=quiet]'),
+    'Signal-Lock minigame includes reduced-motion & quiet-mode compliant alarm shake and hit pulses');
+
+  const feedbackJs = fs.readFileSync('public/ux-feedback.js', 'utf8');
+  const feedbackCss = fs.readFileSync('public/ux-feedback.css', 'utf8');
+  assert.ok(feedbackJs.includes('ux-receipt--big') && feedbackJs.includes("OmertaAudio?.play?.('score')"),
+    'Operation receipts highlight big payouts/milestones and play the score stinger');
+  assert.ok(feedbackCss.includes('@keyframes ux-receipt-enter') && feedbackCss.includes('@keyframes ux-receipt-shake')
+    && feedbackCss.includes('.ux-feedback-button { min-height:44px; }'),
+    'Receipt choreography defines motion-token enter/shake animations and 44px mobile Feel button');
+
+  assert.ok(
+    indexHtml.indexOf('<div class="grid noir-job-grid">') < indexHtml.indexOf('${pacingBar}${hotLootStrip}${streetStatusSummaryBar}'),
+    'Streets places primary crime cards ahead of pacing/Hot Loot/alerts stack for above-the-fold visibility',
+  );
+  const stratCss = fs.readFileSync('public/strategy-command.css', 'utf8');
+  assert.ok(
+    stratCss.includes('#screen-main .atlas-lens-btn') && stratCss.includes('#screen-main .atlas-nb-btn')
+      && stratCss.includes('#screen-main .map-power-seg { min-height: 44px;'),
+    'District Atlas mobile controls meet the 44px phone touch-target floor',
+  );
+  assert.ok(
+    retroCss.includes('.retro-workspace-pill { flex:0 0 auto; min-height:44px;')
+      && /\.retro-shade-btn\s*\{\s*min-width:\s*44px;\s*min-height:\s*44px;/.test(retroCss),
+    'Retro workspace bridge pills and rack shade controls meet the 44px phone touch-target floor',
+  );
+
+  // First-session pulse prompt + triage separation of [pulse:crisp] positive checks
+  assert.ok(indexHtml.includes('id="start-session-pulse"') && indexHtml.includes('[pulse:crisp]'),
+    'Start Here exposes the one-time non-blocking first-session feel pulse');
+  const pulseCluster = clusterFeedback([
+    { screen: 'start', category: 'idea', viewport: '375x667', message: '[pulse:crisp] First session felt crisp' },
+    { screen: 'streets', category: 'friction', viewport: '375x667', message: 'Crime button was hard to find on phone.' },
+  ]);
+  assert.equal(pulseCluster.positivePulseCount, 1, 'feedback-triage tracks positive pulse count separately');
+  assert.equal(pulseCluster.clusters.length, 1, 'positive pulse notes do not pollute ranked pain-point clusters');
+  assert.ok(renderTriageMarkdown(pulseCluster).includes('Positive first-session pulse checks:** 1'));
+
+  console.log('✅ Studio Polish Waves 1–3 test passed — tactile audio/motion choreography, above-the-fold Streets/Garage/Start, zero sub-44px phone touch targets across core tabs, first-session pulse + triage separation, unified audio bus & iOS ambient fix, zero raw alert()s, and polish rubric verified.');
 } finally {
   await app.close();
 }
