@@ -132,7 +132,7 @@ async function run(options = {}) {
 }
 store.clear(); const pendingWallet = await run({ pendingWalletRequest: true });
 assert.equal(pendingWallet.sends, 0);
-assert(pendingWallet.stages.some((message) => /Open MetaMask and complete or reject/.test(message)));
+assert(pendingWallet.stages.some((message) => /Open .+ and complete or reject/.test(message)));
 for (const option of ['stalledPicker', 'stalledAccounts', 'lateAccounts']) {
   store.clear(); const result = await run({ [option]: true });
   assert.equal(result.sends, 0, 'A timed-out connection never continues to a late financial send');

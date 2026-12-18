@@ -382,7 +382,7 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
       if (cash >= LAW.RETAINER_COST) return op('law:retainer');
       if (!jailed(ctx.ch) && omr >= num(board.envelope?.cost ?? LAW.ENVELOPE_OMR)) return op('law:envelope');
       if (!jailed(ctx.ch) && !safeHoused(ctx.ch) && num(board.exposure) >= LAW.WATCH
-          && cash >= num(board.bribeCost ?? bribeCostOf(board.exposure))) return op('law:bribe');
+          && cash >= num(board.bribeCost ?? bribeCostOf(board.exposure, cash + num(ctx.ch.bank)))) return op('law:bribe');
       if (ctx.acct.rat && !jailed(ctx.ch) && !ctx.ch.witpro_until) return op('law:witpro');
       return stop('status');
     }

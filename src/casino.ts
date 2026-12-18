@@ -39,14 +39,21 @@ export async function denDistribute(client: PoolClientLike, amt: DomainValue) {
   if (amt > 0) await client.query('UPDATE den_volume SET distributed = distributed + $1 WHERE id=1', [amt]);
 }
 async function takeHouse(client: PoolClientLike, h: ActionContext, tax: DomainValue, stake = 0) { // PvE street cut — profit-capped, ledgered
-  const pay = Math.min(tax, Math.max(0, await denAvailable(client)));
+  const rawAvail = Math.max(0, await denAvailable(client));
+  if (rawAvail <= 0) return;
+  // When players own casino fronts, reserve 40% of realized den profit for owner rakeback instead of starving it at $0.
+  const hasCasinoOwners = Boolean((await client.query("SELECT 1 FROM businesses WHERE kind='casino' LIMIT 1")).rows[0]);
+  const houseCap = hasCasinoOwners ? Math.floor(rawAvail * 0.60) : rawAvail;
+  const taxCap = hasCasinoOwners ? Math.floor(rawAvail * 0.40) : rawAvail;
+  const pay = Math.min(tax, taxCap, houseCap);
   if (pay > 0) {
     await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [pay]);
     await denDistribute(client, pay);
     await h.ledger(client, { currency: 'cash', amount: -pay, reason: 'casino:take' });
   }
   if (stake > 0 && CASINO.JACKPOT_BPS > 0) {
-    const feed = Math.min(Math.floor(stake * CASINO.JACKPOT_BPS / 10000), Math.max(0, await denAvailable(client)));
+    const remBudget = Math.max(0, houseCap - pay);
+    const feed = Math.min(Math.floor(stake * CASINO.JACKPOT_BPS / 10000), remBudget, Math.max(0, await denAvailable(client)));
     if (feed > 0) await client.query('UPDATE den_volume SET jackpot = jackpot + $1 WHERE id=1', [feed]);
   }
 }
@@ -303,8 +310,8 @@ async function fightResultOf(client: PoolClientLike, week: DomainValue) {
 export async function betFight(ch: CharacterRecord, side: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (levelOf(Number(ch.respect)) < CASINO.FIGHT_BET_MIN_LVL)
     throw new GameError('rookie', `The book doesn't take action from rookies — reach level ${CASINO.FIGHT_BET_MIN_LVL} first.`);
-  const velvetActive = await hasVelvetPass(client, ch.account_id);
-  const amt = gateBet(ch, amount, CASINO.MIN_BET, velvetActive ? 50000 : CASINO.FIGHT_MAX);
+  // Weekly fixable fight stays capped at CASINO.FIGHT_MAX ($5k) even with Velvet Rope so fixed bouts stay strictly bounded.
+  const amt = gateBet(ch, amount, CASINO.MIN_BET, CASINO.FIGHT_MAX);
   if (side !== 'a' && side !== 'b') throw new GameError('side', "Back 'a' (the favorite) or 'b' (the dog).");
   const week = weekOf();
   const existing = (await client.query('SELECT 1 FROM fight_bets WHERE character_id=$1 AND week=$2', [ch.id, week])).rows[0];

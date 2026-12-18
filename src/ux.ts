@@ -10,8 +10,10 @@ import {
   DISTRICTS,
   DUELS,
   ENDGAME_MILESTONES,
+  FIRST_SESSION_GRACE,
   HOT_LOOT_CONFIG,
   HOT_LOOT_SETS,
+  M3,
   MARKET,
   MENTOR,
   PACING,
@@ -27,6 +29,7 @@ import {
   effStat,
   gearStat,
   levelOf,
+  rankIdxOf,
   skillOf,
 } from './rules.ts';
 import { getDaily } from './growth.ts';
@@ -69,22 +72,47 @@ const clampStr = (v: DomainValue, max: number) => {
 };
 
 // ── 1. TACTICS & BUILD COMPARISON (/v1/ux/tactics) ──────────────────────────────────────────────
-const APPROACH_SPECS = Object.freeze([
-  { approach: 'quiet', oddsBonus: 0.10, jailMult: 0.65 },
-  { approach: 'standard', oddsBonus: 0, jailMult: 1.0 },
-  { approach: 'loud', oddsBonus: -0.10, jailMult: 1.45 },
-]);
-
-function crimeEstimate(crime: DomainValue, stats: { muscle: number; cunning: number; speed: number }, lvl: number, favorBonus = 0) {
-  const statVal = Number(stats[crime.stat as keyof typeof stats] ?? stats.cunning ?? 5);
+// Uses the exact same statEdge, L35+ curve, M3.CRIME_APPROACHES multipliers, and real-seconds jail floor as doCrime().
+function crimeEstimate(
+  crime: DomainValue,
+  stats: { muscle: number; cunning: number; speed: number },
+  lvl: number,
+  favorBonus = 0,
+  isHuman = true,
+) {
+  const cs = M3.CRIME_STAT;
+  const rIdx = rankIdxOf(lvl);
+  const crimeLvl = Number(crime.lvl || 1);
   const crimeBase = Number(crime.base ?? 0.48);
-  const baseProb = Math.max(0.15, Math.min(0.95, crimeBase + (statVal - Number(crime.req || crime.lvl || 1)) * 0.015 + Math.max(0, lvl - Number(crime.lvl || 1)) * 0.01 + favorBonus));
-  const baseJail = Math.max(30, Number(crime.jail || 2) * 60);
-  return APPROACH_SPECS.map((a) => ({
-    approach: a.approach,
-    probability: Math.round(Math.max(0.05, Math.min(0.98, baseProb + a.oddsBonus)) * 1000) / 1000,
-    jailSeconds: Math.round(baseJail * a.jailMult),
-  }));
+  const rawJail = Number(crime.jail || 0);
+  const baseJailS = rawJail > 0 ? Math.max(rawJail, PACING.CRIME_JAIL_FLOOR_S) : 0;
+  const alleySlip = isHuman && lvl <= FIRST_SESSION_GRACE.NO_JAIL_MAX_LVL;
+  const rookieGrace = isHuman && lvl < FIRST_SESSION_GRACE.MAX_LEVEL ? FIRST_SESSION_GRACE.JAIL_MULT : 1;
+  const rankJailMult = rIdx >= 5 ? 0.8 : 1;
+
+  return Object.values(M3.CRIME_APPROACHES || {}).map((ap: DomainValue) => {
+    let statEdge = Number(stats.cunning || 5) * cs.CUN + Number(stats.speed || 5) * cs.SPD - cs.OFFSET;
+    if (crimeLvl >= 35) {
+      if (statEdge < 0.22) {
+        const buildPower = Number(stats.cunning || 5) + Number(stats.speed || 5)
+          + (ap.id === 'loud' ? Number(stats.muscle || 5) * 0.6 : 0);
+        const lift = Math.min(0.22 - statEdge, Math.max(0, buildPower - 15) / (buildPower + 90) * 0.16);
+        statEdge = Math.min(0.22, statEdge + lift);
+      } else if (statEdge > 0.45) {
+        statEdge = 0.45 + (statEdge - 0.45) * 0.45;
+      }
+    }
+    const prob = Math.max(0, Math.min(0.97, (crimeBase + statEdge + (rIdx >= 9 ? 0.02 : 0) + favorBonus) * Number(ap.successMult || 1)));
+    const jailSeconds = (alleySlip || baseJailS === 0)
+      ? 0
+      : Math.round(baseJailS * rankJailMult * Number(ap.jailMult || 1) * rookieGrace);
+    return {
+      approach: String(ap.id),
+      probability: Math.round(prob * 1000) / 1000,
+      jailSeconds,
+      baseJailSeconds: baseJailS,
+    };
+  });
 }
 
 function parseListParam(raw: DomainValue): string[] | null {
@@ -192,13 +220,13 @@ export async function tacticsBoard(client: Queryable, ch: CharacterRecord, h: Ac
       const fBonus = Number(h?.owned?.tactical?.favorJobsLeft || 0) > 0
         && (h?.owned?.tactical?.favorMaxLvl == null || Number(c.lvl || 1) <= Number(h.owned.tactical.favorMaxLvl))
         ? Number(h?.owned?.tactical?.favorBonus || 0) : 0;
+      const isHuman = !h?.acct?.agent_flag;
       return {
         id: c.id,
         name: c.name,
-        stat: c.stat,
         level: Number(c.lvl || 1),
-        actual: crimeEstimate(c, actualStats, lvl, fBonus),
-        proposed: crimeEstimate(c, proposedStats, lvl, fBonus),
+        actual: crimeEstimate(c, actualStats, lvl, fBonus, isHuman),
+        proposed: crimeEstimate(c, proposedStats, lvl, fBonus, isHuman),
         ...(fBonus > 0 ? { fixerFavorBonus: fBonus } : {}),
       };
     });

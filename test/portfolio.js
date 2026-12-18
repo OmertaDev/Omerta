@@ -123,10 +123,14 @@ assert.equal(Number((await pool.query('SELECT balance FROM family_yield_pool WHE
 // overcharges, and the RICO graduation window survives the Portfolio's retirement (D11) — it is the
 // VAULT's window now, shared across nothing, and still structuring-proof against its own till.
 {
-  // no revenue → nothing to claim (the wall at zero: the treasury cannot owe what it does not hold)
+  // Fail-closed pre-launch guard: when ETH_VAULT_PAYOUT_LIVE is not enabled, claims are refused without burning $OMR
   const early = await mk('Vault Vinny');
   await acctOmr(early.id, 3000); grantDrift += 3000;
   await pool.query(`UPDATE account_persistent SET minted=true WHERE account_id=(SELECT account_id FROM characters WHERE id='${early.id}')`);
+  const dormantCheck = await call('POST', '/v1/vault/claim', { token: early.token, body: { omr: 300 } });
+  assert.equal(dormantCheck.body.error, 'vault_dormant', 'pre-launch vault refuses claims fail-closed so no $OMR is burned into dormant IOUs');
+  process.env.ETH_VAULT_PAYOUT_LIVE = 'on';
+  // no revenue → nothing to claim (the wall at zero: the treasury cannot owe what it does not hold)
   let r = await call('POST', '/v1/vault/claim', { token: early.token, body: { omr: 300 } });
   assert.equal(r.body.error, 'vault_dry', 'an empty treasury has nothing to allocate');
   // 1.0 ETH of real revenue lands (out-of-band real-value accounting — the vig/bond test precedent)

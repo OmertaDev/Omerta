@@ -700,7 +700,7 @@ export const LAW: DomainValue = {
   EXPOSURE_DECAY: 0.1,          // exposure bled per minute, always (a spike-and-decay costs little)
   EXPOSURE_EVENT: { crackdown: 1.5, sweep: 1.3, visit: 0.5, opencity: 0.5 }, // crackdown weather scales GAIN (CITY_EVENTS is generated — key on id here, hands off the table)
   WATCHED_AT: 200, INVESTIGATE_AT: 1000, INDICT_AT: 3000, // stage thresholds on the meter
-  BRIBE_MIN: 25000, BRIBE_BPS: 2000,   // bribe cost = max(MIN, exposure × BPS/1e4) — wealth-scaled cash sink
+  BRIBE_MIN: 25000, BRIBE_BPS: 2000, BRIBE_WEALTH_BPS: 300, // bribe cost = max(MIN, liquidWealth × (exposure/INDICT_AT) × 3%) — true wealth-scaled cash sink
   BRIBE_CLEAR: 800,                    // exposure knocked down per bribe
   RETAINER_COST: 150000, RETAINER_MS: 3 * 24 * 3600 * 1000, // the lawyer: a time-boxed retainer…
   RETAINER_BUST_MULT: 0.6, RETAINER_FORFEIT_MULT: 0.7,      // …softens the bust P and the seizure
@@ -729,7 +729,14 @@ export const rapStageOf = (exposure: DomainValue, indictedAt: DomainValue = null
   if (e >= LAW.WATCHED_AT) return 'watched';
   return 'clean';
 };
-export const bribeCostOf = (exposure: DomainValue) => Math.max(LAW.BRIBE_MIN, Math.floor(Number(exposure || 0) * LAW.BRIBE_BPS / 10000));
+export const bribeCostOf = (exposure: DomainValue, liquidWealth: DomainValue = 0) => {
+  const e = Math.max(0, Number(exposure || 0));
+  const w = Math.max(0, Number(liquidWealth || 0));
+  const cappedE = Math.min(e, LAW.INDICT_AT);
+  const wealthScaled = Math.floor((w * cappedE * (LAW.BRIBE_WEALTH_BPS || 300)) / (Math.max(1, LAW.INDICT_AT) * 10000));
+  const expScaled = Math.floor(e * LAW.BRIBE_BPS / 10000);
+  return Math.max(LAW.BRIBE_MIN, wealthScaled, expScaled);
+};
 export const retainerActive = (ch: CharacterRecord, now = Date.now()) => !!ch.retainer_until && new Date(ch.retainer_until).getTime() > now;
 export const witproActive = (ch: DomainValue, now = Date.now()) => !!ch.witpro_until && new Date(ch.witpro_until).getTime() > now;
 export const envelopeActive = (ch: CharacterRecord, now = Date.now()) => !!ch.envelope_until && new Date(ch.envelope_until).getTime() > now;

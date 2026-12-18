@@ -49,6 +49,7 @@ export const EXPLICIT_ENV = {
 
 // ── Everything else, classified so nothing can be added without a decision. `test/preflight.js`
 export const OPERATIONAL_ENV = [
+  'ETH_VAULT_PAYOUT_LIVE',
   'COMMAND_TOKEN_SECRET',
   'LEGAL_PROFILE_DEFER',
   'MOD_READ_KEY',

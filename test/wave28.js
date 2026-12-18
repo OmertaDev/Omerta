@@ -391,14 +391,16 @@ try {
     assert.equal(badMentor.status, 400);
     assert.equal(badMentor.json.error, 'level');
 
-    // Tactics board: openingUpgrades includes 1% fee + 1% tax, jailSeconds is in seconds (>=60)
+    // Tactics board: openingUpgrades includes 1% fee + 1% tax, jailSeconds matches live doCrime real-seconds math (never 60x minutes)
     const tac = await req('GET', '/v1/ux/tactics?skills=none', rook.token);
     assert.equal(tac.status, 200);
     const upg = tac.json.tactics.openingUpgrades[0];
     assert.equal(upg.cost.fee, Math.ceil(upg.cost.price * 0.01));
     assert.equal(upg.cost.tax, Math.ceil(upg.cost.price * 0.01));
     assert.equal(upg.cost.total, upg.cost.price + upg.cost.fee + upg.cost.tax);
-    assert.ok(tac.json.tactics.jobs[0].actual[1].jailSeconds >= 60, 'crime jailSeconds must be in seconds, not raw minutes');
+    assert.equal(tac.json.tactics.jobs[0].actual[1].jailSeconds, 0, 'pick has 0s jail and L1 rookies get alley-slip grace');
+    assert.ok(tac.json.tactics.jobs[1].actual[1].baseJailSeconds >= 45 && tac.json.tactics.jobs[1].actual[1].baseJailSeconds < 120,
+      'non-zero crime baseJailSeconds uses real seconds (PACING.CRIME_JAIL_FLOOR_S), not 60x inflated minutes');
 
     // Crew manual remove must not brick re-save from revision 0
     const cr = await req('POST', '/v1/crew', host.token, { name: 'Manual Recovery Crew' });

@@ -442,25 +442,30 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
     if (contract?.cargo_kind === 'stash') {
       const remStash = Math.floor(Number(contract.drug_qty || 0));
       const grab = Math.min(remStash, Math.max(10, Math.floor(remStash * 0.40)));
+      // Bonded insured freight: half of hijacked cargo is lost/seized in transit so shipper+raider collusion is strictly -EV,
+      // unlocking true risk-pooled insurance payouts without allowing alt-collusion pool draining.
+      const raiderGrab = c.insured ? Math.floor(grab * 0.5) : grab;
       const q = Number(contract.drug_quality || 100) / 100;
       const lossValue = Math.floor((drugOf(contract.drug_id)?.base || 120) * q * grab);
-      if (grab > 0) {
+      if (raiderGrab > 0) {
         const cur = (h.owned.stash || []).find((s: DomainValue) => s.drug_id === contract.drug_id);
         if (cur) {
-          const tot = Number(cur.qty) + grab;
-          cur.quality = (Number(cur.qty) * Number(cur.quality || 1) + grab * q) / tot;
+          const tot = Number(cur.qty) + raiderGrab;
+          cur.quality = (Number(cur.qty) * Number(cur.quality || 1) + raiderGrab * q) / tot;
           cur.qty = tot;
         } else {
-          h.owned.stash.push({ drug_id: contract.drug_id, qty: grab, quality: q });
+          h.owned.stash.push({ drug_id: contract.drug_id, qty: raiderGrab, quality: q });
         }
+      }
+      if (grab > 0) {
         await client.query('UPDATE convoy_contracts SET drug_qty=$2 WHERE convoy_id=$1', [convoyId, remStash - grab]);
       }
       if (c.insured && lossValue > 0)
         await client.query('UPDATE convoys SET insured_loss=$2 WHERE id=$1', [convoyId, Number(c.insured_loss || 0) + lossValue]);
-      await bumpFreight(client, ch, 'hijack', lossValue);
+      await bumpFreight(client, ch, 'hijack', c.insured ? Math.floor(lossValue * 0.5) : lossValue);
       if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'convoy', 1);
       let hotLootDrop: Record<string, unknown> | null = null;
-      if (grab > 0) {
+      if (raiderGrab > 0) {
         await client.query('SAVEPOINT ambush_stash_hl');
         try {
           const hl = await rollActivityHotLoot(client, h, ch, {
@@ -475,28 +480,34 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
           await client.query('ROLLBACK TO SAVEPOINT ambush_stash_hl').catch(() => {});
         }
       }
-      if (c.owner_character) await h.notify(client, c.owner_character, 'convoy_hit', { from: c.origin, to: c.destination, taken: grab, cargoKind: 'stash' });
+      if (c.owner_character) await h.notify(client, c.owner_character, 'convoy_hit', { from: c.origin, to: c.destination, taken: grab, cargoKind: 'stash', bonded: !!c.insured });
       bus.emit('streets', { type: 'convoy_hijacked', by: ch.name, from: c.origin, to: c.destination });
-      await h.track(client, ch.account_id, 'convoy_ambush', { win: true, taken: grab, cargoKind: 'stash' });
-      return { ok: true, win: true, cargoKind: 'stash', drug: contract.drug_id, taken: grab, trunkFull: false, ...(hotLootDrop ? { hotLootDrop } : {}) };
+      await h.track(client, ch.account_id, 'convoy_ambush', { win: true, taken: raiderGrab, cargoKind: 'stash', bonded: !!c.insured });
+      return { ok: true, win: true, cargoKind: 'stash', drug: contract.drug_id, taken: raiderGrab, lostByShipper: grab, bonded: !!c.insured, trunkFull: false, ...(hotLootDrop ? { hotLootDrop } : {}) };
     }
-    // take what the trunk holds — a pure ownership transfer; the rest rolls on to the docks
+    // take what the trunk holds — insured freight is bonded (50% seized/destroyed in transit so shipper+raider collusion stays -EV)
     const manifest = await manifestOf(client, convoyId);
     const cap = trunkCap(h);
     let space = Math.max(0, cap - cargoCount(h.owned.cargo));
-    let taken = 0, lossValue = 0;
+    let taken = 0, lostUnits = 0, lossValue = 0, raiderValue = 0;
     for (const m of manifest) {
       if (space <= 0) break;
-      const grab = Math.min(Number(m.qty), space);
-      space -= grab; taken += grab;
-      lossValue += goodPriceOf(m.good_id, c.destination) * grab;
-      h.owned.cargo[m.good_id] = (h.owned.cargo[m.good_id] || 0) + grab;
-      await setCargo(client, ch.id, m.good_id, h.owned.cargo[m.good_id]);
-      await client.query('UPDATE convoy_cargo SET qty = $3 WHERE convoy_id=$1 AND good_id=$2', [convoyId, m.good_id, Number(m.qty) - grab]);
+      const available = Number(m.qty);
+      const grab = c.insured ? Math.min(available, space * 2) : Math.min(available, space);
+      const raiderKeep = c.insured ? Math.min(space, Math.floor(grab * 0.5)) : grab;
+      space -= raiderKeep; taken += raiderKeep; lostUnits += grab;
+      const unitPrice = goodPriceOf(m.good_id, c.destination);
+      lossValue += unitPrice * grab;
+      raiderValue += unitPrice * raiderKeep;
+      if (raiderKeep > 0) {
+        h.owned.cargo[m.good_id] = (h.owned.cargo[m.good_id] || 0) + raiderKeep;
+        await setCargo(client, ch.id, m.good_id, h.owned.cargo[m.good_id]);
+      }
+      await client.query('UPDATE convoy_cargo SET qty = $3 WHERE convoy_id=$1 AND good_id=$2', [convoyId, m.good_id, available - grab]);
     }
     if (c.insured && lossValue > 0)
       await client.query('UPDATE convoys SET insured_loss=$2 WHERE id=$1', [convoyId, Number(c.insured_loss || 0) + lossValue]);
-    await bumpFreight(client, ch, 'hijack', lossValue); // THE HIGHWAYMAN legend (Tier-4) — the value taken off the road
+    await bumpFreight(client, ch, 'hijack', raiderValue); // THE HIGHWAYMAN legend (Tier-4) — the value taken off the road
     if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'convoy', 1);
     let hotLootDrop: Record<string, unknown> | null = null;
     if (taken > 0) {
@@ -514,10 +525,10 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
         await client.query('ROLLBACK TO SAVEPOINT ambush_hl').catch(() => {});
       }
     }
-    if (c.owner_character) await h.notify(client, c.owner_character, 'convoy_hit', { from: c.origin, to: c.destination, taken }); // NPC convoys have no owner to notify (step three)
+    if (c.owner_character) await h.notify(client, c.owner_character, 'convoy_hit', { from: c.origin, to: c.destination, taken: lostUnits, bonded: !!c.insured }); // NPC convoys have no owner to notify (step three)
     bus.emit('streets', { type: 'convoy_hijacked', by: ch.name, from: c.origin, to: c.destination });
-    await h.track(client, ch.account_id, 'convoy_ambush', { win: true, taken });
-    return { ok: true, win: true, taken, trunkFull: space <= 0, ...(hotLootDrop ? { hotLootDrop } : {}) };
+    await h.track(client, ch.account_id, 'convoy_ambush', { win: true, taken, bonded: !!c.insured });
+    return { ok: true, win: true, taken, lostByShipper: lostUnits, bonded: !!c.insured, trunkFull: space <= 0, ...(hotLootDrop ? { hotLootDrop } : {}) };
   }
   ch.health = Math.max(1, Number(ch.health) - (20 + Math.floor(rand(20))));
   ch.hosp_until = new Date(Date.now() + CONVOY.FAIL_HOSP_MS);
@@ -629,16 +640,11 @@ export async function collectConvoy(ch: CharacterRecord, convoyId: DomainValue, 
   }
   let insurance = 0;
   if (c.insured && Number(c.insured_loss) > 0) {
+    // True risk-pooled 50% coverage (bounded by the live pool). Collusion is closed structurally at ambush time
+    // because insured freight is bonded (raiders keep only 50%, so raider + insurer <= 100% - premium < 100%).
     const pool = Number((await client.query('SELECT pool FROM convoy_insurance WHERE id=1 FOR UPDATE')).rows[0].pool);
-    const paid = -Number((await client.query(
-      `SELECT COALESCE(SUM(t.amount),0) s FROM transactions t JOIN characters c2 ON c2.id = t.character_id
-        WHERE c2.account_id=$1 AND t.reason='convoy:insure'`, [ch.account_id])).rows[0].s);
-    const got = Number((await client.query(
-      `SELECT COALESCE(SUM(t.amount),0) s FROM transactions t JOIN characters c2 ON c2.id = t.character_id
-        WHERE c2.account_id=$1 AND t.reason='convoy:payout'`, [ch.account_id])).rows[0].s);
-    const coverage = Math.max(0, Math.floor(paid - got));
-    insurance = Math.min(Math.floor(Number(c.insured_loss) * CONVOY.INSURE_PAYOUT_BPS / 10000),
-      Math.max(0, Math.floor(pool)), coverage);
+    const rawClaim = Math.floor(Number(c.insured_loss) * CONVOY.INSURE_PAYOUT_BPS / 10000);
+    insurance = Math.min(rawClaim, Math.max(0, Math.floor(pool)));
     if (insurance > 0) {
       ch.cash = Number(ch.cash) + insurance;
       await client.query('UPDATE convoy_insurance SET pool=$1 WHERE id=1', [pool - insurance]);
@@ -927,6 +933,8 @@ export async function convoyBoard(pool: DomainValue, characterId: DomainValue, a
       [mine.id],
     )).rows[0] || null;
     const cargoKind = contract?.cargo_kind || 'goods';
+    const insPool = Math.max(0, Math.floor(Number((await pool.query('SELECT pool FROM convoy_insurance WHERE id=1')).rows[0]?.pool || 0)));
+    const rawInsDue = mine.insured ? Math.floor(Number(mine.insured_loss || 0) * CONVOY.INSURE_PAYOUT_BPS / 10000) : 0;
     my = { id: mine.id, status: arrived(mine) ? 'arrived' : mine.status, from: mine.origin, to: mine.destination,
       cargoKind,
       ...(cargoKind === 'stash' ? {
@@ -938,7 +946,9 @@ export async function convoyBoard(pool: DomainValue, characterId: DomainValue, a
         ? [{ good: contract.drug_id, qty: Number(contract.drug_qty || 0) }]
         : m.map((x: DomainValue) => ({ good: x.good_id, qty: Number(x.qty) })), ambushed: mine.ambushed,
       ambushes: Number(mine.ambushes || 0), insured: mine.insured,
-      insuranceDue: mine.insured ? Math.floor(Number(mine.insured_loss || 0) * CONVOY.INSURE_PAYOUT_BPS / 10000) : 0,
+      insuranceDue: rawInsDue,
+      insuranceClaimable: Math.min(rawInsDue, insPool),
+      insurancePool: insPool,
       arrivesSeconds: mine.arrives_at ? Math.max(0, Math.ceil((new Date(mine.arrives_at).getTime() - Date.now()) / 1000)) : null };
   }
   const acct = (await pool.query(

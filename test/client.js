@@ -9517,6 +9517,8 @@ console.log(`✅ client wiring test passed — across the console AND /admin: of
   };
 
   // ── F1: THE VAULT. A partially-spent bucket must name what is LEFT, not the day's ceiling.
+  const prevVaultFlag = process.env.ETH_VAULT_PAYOUT_LIVE;
+  process.env.ETH_VAULT_PAYOUT_LIVE = 'on';
   const vw = await mk11('W77v');
   const acctV = (await app11.pool.query('SELECT account_id FROM characters WHERE id=$1', [vw.id])).rows[0].account_id;
   await app11.pool.query('UPDATE account_persistent SET minted=true WHERE account_id=$1', [acctV]);
@@ -9549,6 +9551,8 @@ console.log(`✅ client wiring test passed — across the console AND /admin: of
     + `day, and it is the number a capped player needs. Got ${dryV.body.refillSeconds}s`);
   assert(!/tomorrow/i.test(dryV.body.message),
     `WAVE 77: "come back tomorrow" is false for a wall-clock bucket — got "${dryV.body.message}"`);
+  if (prevVaultFlag === undefined) delete process.env.ETH_VAULT_PAYOUT_LIVE;
+  else process.env.ETH_VAULT_PAYOUT_LIVE = prevVaultFlag;
 
   // ── F2: THE JAILHOUSE. 5 tries a day is one back every ~4.8h, never "today".
   const bw = await mk11('W77b'), mark = await mk11('W77m');

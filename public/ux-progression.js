@@ -789,7 +789,7 @@
         if (best?.sharePath) {
           row.append(button('Copy Ghost Challenge Link', () => {
             const url = `${window.location.origin}${best.sharePath}`;
-            navigator.clipboard?.writeText(url).then(() => notify?.(`Copied ghost challenge link (${seed}).`, true)).catch(() => notify?.(url, true));
+            navigator.clipboard?.writeText(url).then(() => notify?.(`Copied ghost challenge link (${seed}).`, false)).catch(() => notify?.(url, false));
           }));
         }
         root.append(row);
@@ -882,7 +882,7 @@
         if (code) {
           lastSharedBuildCode = code;
           navigator.clipboard?.writeText(code).catch(() => {});
-          notify?.(`Build code ${code} saved and copied.`, true);
+          notify?.(`Build code ${code} saved and copied.`, false);
           render();
         }
       }));

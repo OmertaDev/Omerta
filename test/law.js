@@ -95,6 +95,14 @@ assert.equal(r.body.exposure, 2000 - LAW.BRIBE_CLEAR, 'the bribe knocks BRIBE_CL
 assert.equal(await ledgerOf(dan.id, 'law:bribe'), -25000, 'the bribe is ledgered as a sink');
 assert.equal((await poolCash()) - pool0, 25000, 'seized cash recycles into the buyback pool');
 
+// wealth-scaled RICO bribe: a wealthy operator pays proportionally to liquid cash + bank × exposure ratio
+await seedCh(dan.id, 'heat_exposure=2000, heat=50, cash=10000000, bank=10000000');
+const whaleBoard = await lawOf(dan.token);
+assert.equal(whaleBoard.bribeCost, 400000, 'wealth-scaled bribe scales cleanly for $20M liquid wealth at 2000 exposure');
+const whaleBribe = await call('POST', '/v1/law/bribe', { token: dan.token });
+assert.equal(whaleBribe.code, 200, 'wealthy bribe succeeds');
+assert.equal(whaleBribe.body.cost, 400000, 'charged cost matches wealth-scaled board quote');
+
 // bribe is refused when clean, and blocked from a safehouse (an exposed act — D2)
 await seedCh(dan.id, 'heat_exposure=0');
 assert.equal((await call('POST', '/v1/law/bribe', { token: dan.token })).body.error, 'clean', "nothing to bribe when you're off the radar");
