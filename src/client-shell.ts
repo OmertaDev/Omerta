@@ -64,6 +64,7 @@ export function prepareClientShell(
   let configScripts: string[] = scripts.map(dependency);
   let preStyles: string[] = [`/game-styles.css?v=${revision}`, ...preLinks.map(dependency)];
   let postStyles: string[] = postLinks.map(dependency);
+  let distBundlesReady = false;
 
   if (bundle) {
     let distManifest: DomainValue = null;
@@ -88,27 +89,35 @@ export function prepareClientShell(
       return `/dist/${file}`;
     };
 
-    const distCoreJs = distManifest?.bundles?.coreJs?.url && readAsset(distManifest.bundles.coreJs.url)
+    const hasDistCoreJs = Boolean(distManifest?.bundles?.coreJs?.url && readAsset(distManifest.bundles.coreJs.url));
+    const distCoreJs = hasDistCoreJs
       ? String(distManifest.bundles.coreJs.url)
       : buildVirtual('omerta-core', '.js', scripts, 'application/javascript; charset=utf-8', true);
     if (distCoreJs) configScripts = [distCoreJs];
 
-    const distGameStyles = distManifest?.bundles?.gameStyles?.url
+    const hasDistGameStyles = Boolean(
+      distManifest?.bundles?.gameStyles?.url
       && distManifest.bundles.gameStyles.sourceRevision === revision
-      && readAsset(distManifest.bundles.gameStyles.url)
+      && readAsset(distManifest.bundles.gameStyles.url),
+    );
+    const distGameStyles = hasDistGameStyles
       ? String(distManifest.bundles.gameStyles.url)
       : `/game-styles.css?v=${revision}`;
 
-    const distPreCss = distManifest?.bundles?.corePreCss?.url && readAsset(distManifest.bundles.corePreCss.url)
+    const hasDistPreCss = Boolean(distManifest?.bundles?.corePreCss?.url && readAsset(distManifest.bundles.corePreCss.url));
+    const distPreCss = hasDistPreCss
       ? String(distManifest.bundles.corePreCss.url)
       : buildVirtual('omerta-core-pre', '.css', preLinks, 'text/css; charset=utf-8', false);
     if (distPreCss) preStyles = [distGameStyles, distPreCss];
     else preStyles = [distGameStyles, ...preLinks.map(dependency)];
 
-    const distPostCss = distManifest?.bundles?.corePostCss?.url && readAsset(distManifest.bundles.corePostCss.url)
+    const hasDistPostCss = Boolean(distManifest?.bundles?.corePostCss?.url && readAsset(distManifest.bundles.corePostCss.url));
+    const distPostCss = hasDistPostCss
       ? String(distManifest.bundles.corePostCss.url)
       : buildVirtual('omerta-core-post', '.css', postLinks, 'text/css; charset=utf-8', false);
     if (distPostCss) postStyles = [distPostCss];
+
+    distBundlesReady = hasDistCoreJs && hasDistGameStyles && hasDistPreCss && hasDistPostCss;
   }
 
   const config = {
@@ -134,5 +143,5 @@ export function prepareClientShell(
   const transport = '<script>(()=>{const failure=document.getElementById("client-load-failure");const timer=setTimeout(()=>{document.documentElement.classList.remove("omerta-returning-boot");if(failure)failure.hidden=false},15000);window.OmertaLandingTransport={failed(){clearTimeout(timer);document.documentElement.classList.remove("omerta-returning-boot");if(failure)failure.hidden=false},loaded(){clearTimeout(timer);if(failure)failure.hidden=window.OmertaLandingReady===true}}})();</script>';
   landing = landing.replace('</body>', '<noscript><p class="center">JavaScript is needed to enter the city. You can still read the <a href="/wiki">Codex</a> or the <a href="/play">agent setup guide</a>.</p></noscript>'
     + transport + `<script src="/landing-loader.js?v=${version(loader)}" defer onload="window.OmertaLandingTransport.loaded()" onerror="window.OmertaLandingTransport.failed()"></script>\n</body>`);
-  return Object.freeze({ html: landing, runtime, gameStyles, loader, revision, loaderRevision: version(loader), scripts: Object.freeze(scripts), styles: Object.freeze(styles), virtualBundles });
+  return Object.freeze({ html: landing, runtime, gameStyles, loader, revision, loaderRevision: version(loader), scripts: Object.freeze(scripts), styles: Object.freeze(styles), virtualBundles, distBundlesReady });
 }

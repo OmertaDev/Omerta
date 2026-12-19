@@ -198,6 +198,37 @@ assert.ok(/\.public-nav\s*\{[^}]*padding:\s*calc\(8px \+ var\(--om-safe-area-top
   assert.match(built.bundles.gameStyles.sourceRevision, /^[a-f0-9]{16}$/, 'gameStyles carries canonical sourceRevision');
 }
 
+// ── Wave 4: /health exposes clientBundles status + /v1/mod/economy-telemetry enforces modAuth & returns snapshot ──
+{
+  const health = await get('/health');
+  assert.equal(health.statusCode, 200, '/health responds 200');
+  const hBody = JSON.parse(health.body);
+  assert.equal(typeof hBody.clientBundles?.ready, 'boolean', '/health reports clientBundles.ready');
+  assert.match(String(hBody.clientBundles?.revision || ''), /^[a-f0-9]{16}$/, '/health reports canonical client revision');
+
+  const unauth = await app.inject({ method: 'GET', url: '/v1/mod/economy-telemetry' });
+  assert.ok([401, 403, 503].includes(unauth.statusCode), 'economy-telemetry refuses unauthenticated callers');
+  const modKey = process.env.MOD_KEY || 'dev-mod-key-change-me';
+  const prevModKey = process.env.MOD_KEY;
+  process.env.MOD_KEY = modKey;
+  try {
+    const authed = await app.inject({
+      method: 'GET',
+      url: '/v1/mod/economy-telemetry',
+      headers: { 'x-mod-key': modKey },
+    });
+    assert.equal(authed.statusCode, 200, 'economy-telemetry responds 200 with valid mod key');
+    const tel = JSON.parse(authed.body);
+    assert.ok(tel.flows24h && tel.fairness && tel.wealth && tel.credit && tel.retention,
+      'economy-telemetry exposes flows24h, fairness, wealth, credit, and retention blocks');
+    assert.equal(typeof tel.wealth.gini, 'number', 'wealth gini is numeric');
+    assert.equal(typeof tel.fairness.agentSharePct, 'number', 'fairness agentSharePct is numeric');
+  } finally {
+    if (prevModKey === undefined) delete process.env.MOD_KEY;
+    else process.env.MOD_KEY = prevModKey;
+  }
+}
+
 console.log('pwa: PASS');
 await app.close();
 process.exit(0);

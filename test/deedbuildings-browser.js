@@ -68,7 +68,14 @@ try {
   assert.match(await page.locator('#deed-property-detail').textContent(), /docks-0001/);
   assert.equal(await page.locator('#deed-property-claim').count(), 0, 'Map selection alone cannot claim a deed');
   for (let step = 1; step <= 4; step++) {
-    if (step > 1) await page.locator('#deed-objective-travel').click();
+    if (step > 1) {
+      await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname.startsWith('/v1/travel/')
+          && response.request().method() === 'POST' && response.status() === 200),
+        page.locator('#deed-objective-travel').click(),
+      ]);
+      await page.locator('#deed-investigate').waitFor({ state: 'visible', timeout: 10000 });
+    }
     await page.locator('#deed-investigate').click();
     await page.waitForFunction(expected => document.querySelector('#deed-property-detail')?.textContent
       .includes('Investigation ' + expected + '/4'), step);

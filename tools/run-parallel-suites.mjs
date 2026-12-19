@@ -39,7 +39,7 @@ function parsePositiveIntEnv(name, fallback) {
   return val;
 }
 
-const PER_SUITE_TIMEOUT_MS = parsePositiveNumberEnv('OMERTA_SUITE_TIMEOUT_MS', 25 * 60 * 1000);
+const PER_SUITE_TIMEOUT_MS = parsePositiveNumberEnv('OMERTA_SUITE_TIMEOUT_MS', 6 * 60 * 1000);
 
 function parseArgs(argv) {
   let phase = 'all';

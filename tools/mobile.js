@@ -333,9 +333,23 @@ async function checkReadinessNavigation(page, vp, setIntentionalOffline) {
       const desktop = { w: 1280, h: 900 };
       try {
         await page.setViewportSize({ width: desktop.w, height: desktop.h });
+        await page.evaluate(() => window.scrollTo(0, 0));
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         await strip.scrollIntoViewIfNeeded();
-        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+        // Wait for Chromium's responsive layout & sticky chrome to finish settling after mobile->desktop resize.
+        await page.waitForFunction(() => {
+          const nav = document.querySelector('#action-readiness');
+          const vitals = document.querySelector('#vitals');
+          const t = document.querySelector('#ux-screen-tools');
+          if (!nav || !vitals || !t?.open) return false;
+          if (getComputedStyle(vitals).display === 'none') return false;
+          const visibleBtns = [...nav.querySelectorAll('[data-readiness-tab]')].filter(button => {
+            const box = button.getBoundingClientRect();
+            return box.width > 0 && box.height > 0 && box.left >= -1 && box.right <= innerWidth + 1
+              && box.top >= -1 && box.bottom <= innerHeight + 1;
+          }).length;
+          return visibleBtns === 4;
+        }, null, { timeout: 3500 }).catch(() => {});
         const layout = await strip.evaluate(nav => ({
           buttons: [...nav.querySelectorAll('[data-readiness-tab]')].filter(button => {
             const box = button.getBoundingClientRect();
