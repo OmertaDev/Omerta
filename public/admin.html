@@ -146,7 +146,7 @@
     <button id="logout" class="danger">lock up</button>
   </div>
   <nav class="operations-index" aria-label="Operations sections">
-    <a href="#p-integrity">Integrity</a><a href="#p-economy">Economy</a><a href="#p-rwa">Acquisition desk</a><a href="#p-players">Players</a><a href="#p-chain">Reserves</a><a href="#p-tokenhealth">Token health</a><a href="#p-router">Money routing</a><a href="#p-mod">Moderation</a>
+    <a href="#p-integrity">Integrity</a><a href="#p-economy">Economy</a><a href="#p-telemetry">Fairness &amp; Telemetry</a><a href="#p-rwa">Acquisition desk</a><a href="#p-players">Players</a><a href="#p-chain">Reserves</a><a href="#p-tokenhealth">Token health</a><a href="#p-router">Money routing</a><a href="#p-mod">Moderation</a>
   </nav>
   <div class="grid">
     <section class="panel panel--wide" id="p-rwa" aria-labelledby="rwa-title">
@@ -163,6 +163,7 @@
     <div class="panel" id="p-social"><h2>Growth loop</h2><div class="body">…</div></div>
     <div class="panel" id="p-integrity"><h2>§10.4 Integrity</h2><div class="body">…</div></div>
     <div class="panel" id="p-economy"><h2>Economy</h2><div class="body">…</div></div>
+    <div class="panel" id="p-telemetry"><h2>Economy &amp; Fairness Telemetry</h2><div class="body">…</div></div>
     <div class="panel" id="p-players"><h2>Players</h2><div class="body">…</div></div>
     <div class="panel" id="p-funnel"><h2>Onboarding progress</h2><div class="body">…</div></div>
     <div class="panel" id="p-site-analytics"><h2>Public site analytics</h2><div class="body" aria-live="polite">Loading optional counts…</div></div>
@@ -296,7 +297,7 @@
     $('#status').textContent = 'refreshing…';
     try {
       const [ov, inv, fn, res, vig, em, act, rev, eng, bnd, tre, coa, intg, rtr, cpar, bkv, com, thl,
-        rwaBallot, rwaEpochs, rwaBudget, rwaDeliveries, siteAnalytics, modActs] = await Promise.all([
+        rwaBallot, rwaEpochs, rwaBudget, rwaDeliveries, siteAnalytics, modActs, econTel] = await Promise.all([
         j('GET', '/v1/mod/overview'), j('GET', '/v1/mod/invariants'), j('GET', '/v1/mod/funnel'),
         j('GET', '/v1/mod/reserve'), j('GET', '/v1/mod/vig'), j('GET', '/v1/mod/emission'),
         j('GET', '/v1/mod/activity?limit=60'), j('GET', '/v1/mod/revenue'),
@@ -306,11 +307,11 @@
         j('GET', '/v1/mod/tokenhealth'), j('GET', '/v1/commission/ticker'),
         j('GET', '/v1/mod/brokers'), j('GET', '/v1/mod/treasury/budget'),
         j('GET', '/v1/mod/treasury/deliveries'), j('GET', '/v1/mod/site-analytics'),
-        j('GET', '/v1/mod/actions?limit=30'),
+        j('GET', '/v1/mod/actions?limit=30'), j('GET', '/v1/mod/economy-telemetry'),
       ]);
       if (ov.code === 401) return $('#logout').onclick();
 
-      const allResp = [ov, inv, fn, res, vig, em, act, rev, eng, bnd, tre, coa, intg, rtr, cpar, bkv, com, thl, rwaBallot, rwaEpochs, rwaBudget, rwaDeliveries, siteAnalytics, modActs];
+      const allResp = [ov, inv, fn, res, vig, em, act, rev, eng, bnd, tre, coa, intg, rtr, cpar, bkv, com, thl, rwaBallot, rwaEpochs, rwaBudget, rwaDeliveries, siteAnalytics, modActs, econTel];
       const down = [ov, inv, fn, res, vig, em, act, rev, eng].filter((r) => r.code === 503
         || r.body?.error === 'db_down' || r.code === 0);
       const limited = allResp.filter((r) => r.code === 429);
@@ -335,7 +336,7 @@
 
       const okBody = (r) => (r && r.code === 200 ? r.body : null);
       $('#stamp').textContent = 'as of ' + new Date().toLocaleTimeString();
-      renderIntegrity(okBody(inv)); renderEconomy(okBody(ov), okBody(em)); renderPlayers(okBody(ov)); renderEngagement(okBody(eng));
+      renderIntegrity(okBody(inv)); renderEconomy(okBody(ov), okBody(em)); renderEconomyTelemetry(okBody(econTel)); renderPlayers(okBody(ov)); renderEngagement(okBody(eng));
       renderSiteAnalytics(siteAnalytics);
       renderFunnel(okBody(fn)); renderTop(okBody(ov)); renderChain(okBody(res), okBody(vig), okBody(em), okBody(rev), okBody(bnd), tre, okBody(ov), okBody(bkv), okBody(com)); renderRouter(okBody(rtr)); renderTokenHealth(okBody(thl));
       renderBackups(okBody(ov)); renderSocial(okBody(ov)); renderCoach(okBody(coa));
@@ -552,6 +553,30 @@
       + (b.failedCount > 0 && good
         ? '<div class="note">The failure count includes past attempts. The most recent archive attempt succeeded.</div>' : '')
       + alertRow;
+  }
+
+  function renderEconomyTelemetry(t) {
+    const el = $('#p-telemetry').querySelector('.body');
+    if (!t) { el.innerHTML = '<div class="note">unavailable</div>'; return; }
+    const fl = t.flows24h || {};
+    const fa = t.fairness || {};
+    const wl = t.wealth || {};
+    const cr = t.credit || {};
+    const rt = t.retention || {};
+    const topCash = (fl.topCashReasons || []).slice(0, 5)
+      .map((r) => `<tr><td><code>${esc(r.reason)}</code></td><td class="num">${fmt(r.count)}</td><td class="num" style="color:${r.net >= 0 ? 'var(--ok)' : 'var(--bad)'}">${r.net >= 0 ? '+' : ''}$${fmt(r.net)}</td></tr>`).join('');
+    el.innerHTML =
+      `<div class="big" style="color:var(--${(fl.cashNet || 0) <= 0 ? 'ok' : 'ink'})">${(fl.cashNet || 0) >= 0 ? '+' : ''}$${fmt(fl.cashNet || 0)} <span class="note">24h net cash</span></div>`
+      + rowHtml('24h cash faucet / sink', `+$${fmt(fl.cashFaucet || 0)} / -$${fmt(fl.cashSink || 0)}`)
+      + rowHtml('24h $OMR faucet / sink', `+${fmt(fl.omrFaucet || 0)} / -${fmt(fl.omrSink || 0)} (net ${fmt(fl.omrNet || 0)})`)
+      + rowHtml('living humans vs agents', `${fmt(fa.livingHumans || 0)} humans · ${fmt(fa.livingAgents || 0)} agents (${fmt(fa.agentSharePct || 0)}% AI)`)
+      + rowHtml('top-50 liquid share', `${fmt(fa.top50HumanSharePct || 0)}% human · ${fmt(fa.top50AgentSharePct || 0)}% AI`)
+      + rowHtml('goods reserve share', `${fmt(fa.marketReserveHumanUnits || 0)} / ${fmt(fa.marketTotalUnits || 0)} units (${fmt(fa.marketHumanSharePct || 0)}% human)`)
+      + rowHtml('wealth distribution', `median $${fmt(wl.medianLiquid || 0)} · p90 $${fmt(wl.p90Liquid || 0)} · Gini ${fmt(wl.gini || 0)}`)
+      + rowHtml('90d compression forecast', `${fmt(wl.over10mCount || 0)} ≥$10M (${fmt(wl.over100mCount || 0)} ≥$100M) → ~$${fmt(wl.projectedCompressionCash || 0)} sink`)
+      + rowHtml('credit & distressed paper', `${fmt(cr.activeCount || 0)} active ($${fmt(cr.activePrincipal || 0)}) · ${fmt(cr.overdueCount || 0)} overdue · ${fmt(cr.distressedForSaleCount || 0)} distressed listed`)
+      + rowHtml('human retention snapshot', `${fmt(rt.active24hHumans || 0)} DAU (${fmt(rt.returningD1Humans || 0)} returning >24h) · ${fmt(rt.active7dHumans || 0)} WAU (${fmt(rt.returningD7Humans || 0)} returning >7d)`)
+      + (topCash ? `<table style="margin-top:8px"><tr><th>Top 24h cash reasons</th><th class="num">tx</th><th class="num">net</th></tr>${topCash}</table>` : '<div class="note" style="margin-top:6px">No cash transactions in the last 24h.</div>');
   }
 
   function renderIntegrity(inv) {

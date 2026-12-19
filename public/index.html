@@ -8480,12 +8480,15 @@
   // gang's, and every action you take re-renders through act(). What is delayed is only time-DRIFT on
   // a board nobody touched — an accrual ticking up, a cooldown expiring — on a screen you are staring
   // at without doing anything. Returning to the tab is always a full render (below).
-  const BOARD_EVERY = 4;                       // ×30s ⇒ boards at most 2 minutes stale, sheet at 30s
+  const BOARD_EVERY = 4;                       // ×30s ⇒ boards at most 2 minutes stale, sheet at 30s (60s when WS live)
   let _tick = 0;
   setInterval(() => {
     if (!me || document.hidden) return;
-    refresh();
-    if (++_tick % BOARD_EVERY === 0) { renderActive(); pollOnline(); }
+    const tick = ++_tick;
+    const wsOpen = typeof WebSocket !== 'undefined' && ws && ws.readyState === WebSocket.OPEN;
+    // When live WebSocket push is connected, halve idle sheet polls to a 60s heartbeat; keep 30s fallback offline.
+    if (!wsOpen || tick % 2 === 0) refresh();
+    if (tick % BOARD_EVERY === 0) { renderActive(); pollOnline(); }
   }, 30000);
   document.addEventListener('visibilitychange', () => {
     document.body.classList.toggle('paused', document.hidden); // stop the ambient loops off-screen (battery)
@@ -10165,14 +10168,6 @@
       <button class="act" data-do="POST /v1/kitchen/cleanpapers" data-confirm="Clean your papers?|This wipes your heat to ZERO and burns ${fmt(c.cleanPapersOmr || 0)} $OMR — the premium currency, and there is no refund.">clean papers${omr} · wipes it all</button>`;
       })()}`;
     wireSects(t);
-    const fj = t.querySelector('#start-first-job-go');
-    if (fj) fj.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'standard' }).then(() => renderStart());
-    const fjc = t.querySelector('#start-first-job-claim');
-    if (fjc) fjc.onclick = () => act('POST', '/v1/onboard/ob_crime/claim').then(() => renderStart());
-    const fjl = t.querySelector('#start-first-job-loud');
-    if (fjl) fjl.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'loud' }).then(() => renderStart());
-    t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
-    t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
 
     t.querySelectorAll('[data-mkbuy]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/kitchen/makings/${b.dataset.mkbuy}`, { qty: Number(t.querySelector(`[data-mk="${b.dataset.mkbuy}"]`).value) || 1 }).then(() => renderKitchen()));
@@ -10498,14 +10493,6 @@
       <div style="margin-top:14px"><button class="act" data-do="POST /v1/gangs/leave" data-confirm="Walk away from the family?|You give up your seat, family turf perks, and treasury access. Rejoining takes a fresh invite.|Leave family" style="border-color:var(--blood)">walk away from the family</button></div>`;
     retroUX?.family?.(t, 'member');
     wireSects(t);
-    const fj = t.querySelector('#start-first-job-go');
-    if (fj) fj.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'standard' }).then(() => renderStart());
-    const fjc = t.querySelector('#start-first-job-claim');
-    if (fjc) fjc.onclick = () => act('POST', '/v1/onboard/ob_crime/claim').then(() => renderStart());
-    const fjl = t.querySelector('#start-first-job-loud');
-    if (fjl) fjl.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'loud' }).then(() => renderStart());
-    t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
-    t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
     t.querySelectorAll('[data-spec]').forEach((b) => b.onclick = () => {
       const sel = $(`#spec-${b.dataset.spec}`); act('POST', `/v1/territory/${b.dataset.spec}/specialist`, { memberId: sel && sel.value }).then(() => renderFamily()); });
     t.querySelectorAll('[data-terrop]').forEach((b) => b.onclick = () => act('POST', `/v1/territory/${b.dataset.terrop}/op`, {}).then(() => renderFamily()));
@@ -14528,14 +14515,6 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="grid">${goodsCards}</div>`)}
       ${sect('streets-second', 'Your Second', `named muscle who rides along on jobs, takes ${(sq.cutBps ?? 500) / 100}% of the take… and can DIE for good`, soldierBlock, (sq.roster || []).length > 0)}`;
     wireSects(t);
-    const fj = t.querySelector('#start-first-job-go');
-    if (fj) fj.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'standard' }).then(() => renderStart());
-    const fjc = t.querySelector('#start-first-job-claim');
-    if (fjc) fjc.onclick = () => act('POST', '/v1/onboard/ob_crime/claim').then(() => renderStart());
-    const fjl = t.querySelector('#start-first-job-loud');
-    if (fjl) fjl.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'loud' }).then(() => renderStart());
-    t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
-    t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
     t.querySelectorAll('[data-soldassign]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/soldiers/${b.dataset.soldassign}/assign`, b.dataset.soldduty === 'guard' ? { duty: 'guard' } : {}).then(() => renderStreets()));
     t.querySelectorAll('[data-solddismiss]').forEach((b) => b.onclick = () =>
@@ -18091,14 +18070,6 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 `;
 
     wireSects(t);
-    const fj = t.querySelector('#start-first-job-go');
-    if (fj) fj.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'standard' }).then(() => renderStart());
-    const fjc = t.querySelector('#start-first-job-claim');
-    if (fjc) fjc.onclick = () => act('POST', '/v1/onboard/ob_crime/claim').then(() => renderStart());
-    const fjl = t.querySelector('#start-first-job-loud');
-    if (fjl) fjl.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'loud' }).then(() => renderStart());
-    t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
-    t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
     t.setAttribute('aria-busy', 'false');
     if (currentTab === 'portfolio') retroUX?.capital?.(t,me);
     { const panel = t.querySelector('#capital-eth-staking');
@@ -19653,6 +19624,20 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const base = Math.min(30000, 2000 * Math.pow(1.6, wsRetries));
     return Math.round(base * (0.7 + Math.random() * 0.6));
   };
+  let wsSyncTimer = null, wsNeedRefresh = false, wsNeedBoard = false;
+  function scheduleWsSync({ refreshSheet = false, rerenderBoard = false } = {}) {
+    if (refreshSheet) wsNeedRefresh = true;
+    if (rerenderBoard) wsNeedBoard = true;
+    if (wsSyncTimer) return;
+    wsSyncTimer = setTimeout(() => {
+      const doRefresh = wsNeedRefresh;
+      const doBoard = wsNeedBoard;
+      wsSyncTimer = null; wsNeedRefresh = false; wsNeedBoard = false;
+      if (!me || !token) return;
+      if (doRefresh) refresh().then(() => { if (doBoard) renderActive(); });
+      else if (doBoard) renderActive();
+    }, 150);
+  }
   const FATAL_WS_CLOSE_CODES = new Set([4001, 4003, 4004, 4008]);
   function connectWs() {
     if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; }
@@ -19673,16 +19658,21 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             if (ev.changed === true) projections.world(worldSelection, worldMysterySelection);
             return;
           }
+          if (ev.channel === 'me' && ev.type === 'state_delta' && ev.vitals && me) {
+            for (const key of ['cash', 'bank', 'energy', 'nerve', 'health', 'heat', 'ammo', 'cb', 'omr', 'respect', 'level']) {
+              if (typeof ev.vitals[key] === 'number' && Number.isFinite(ev.vitals[key])) me[key] = ev.vitals[key];
+            }
+            renderSheet();
+            return;
+          }
           feedLine(ev.channel || '?', ev);
           // CONTEXTUAL PUSH OPT-IN — a LIVE urgent event (a contract on your head, a body, an
           // indictment) is the moment alerts obviously matter. Ask once; backfilled history never
           // triggers it (this is the socket path only). first_blood's own beat asks separately.
           if (ev.channel === 'me' && URGENT_TYPES.has(ev.type)) maybeAskPush('The city just made a move on you.');
-            // your own events refresh the sheet + re-render the open board; structural gang/crew/streets/district
-            // changes re-render the open board, while high-frequency ambient chat/activity/hello frames only
-            // update the live wire & badges without wiping the active tab's DOM or firing REST GET storms.
-            if (ev.channel === 'me') { refresh().then(() => { if (ev.type !== 'contact_call') renderActive(); }); }
-            else if (ev.channel !== 'chat' && ev.channel !== 'activity' && ev.channel !== 'hello') renderActive();
+          // Coalesce bursty WS frames (150ms) so rapid combat/gang/economy bursts trigger one clean sync.
+          if (ev.channel === 'me') { scheduleWsSync({ refreshSheet: true, rerenderBoard: ev.type !== 'contact_call' }); }
+          else if (ev.channel !== 'chat' && ev.channel !== 'activity' && ev.channel !== 'hello') scheduleWsSync({ rerenderBoard: true });
         } catch { /* noise */ }
       };
       socket.onclose = (ev) => {

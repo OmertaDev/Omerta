@@ -141,6 +141,7 @@ import { register as registerWire } from './routes/wire.ts';
 import { register as registerMarket } from './routes/market.ts';
 import { register as registerAlerts } from './routes/alerts.ts';
 import { register as registerSocialHub } from './routes/social-hub.ts';
+import { register as registerAdminTelemetry } from './routes/admin-telemetry.ts';
 import { register as registerDefi } from './routes/defi.ts';
 import { register as registerUx } from './routes/ux.ts';
 import { register as registerHotLoot } from './routes/hotloot.ts';
@@ -1174,6 +1175,7 @@ export async function buildServer() {
       dbLatencyMs: db.ms,
       uptimeSeconds: Math.round(process.uptime()),
       rssMb: Math.round(process.memoryUsage().rss / 1048576),
+      clientBundles: { ready: Boolean(clientShell.distBundlesReady), revision: clientShell.revision },
       load: loadStats(),
       ...(clusterRef ? { cluster: clusterRef.health() } : {}),
       at: new Date().toISOString(),
@@ -1313,6 +1315,7 @@ export async function buildServer() {
     }
   });
   registerSiteAnalytics(app, { pool, modAuth, baseUrl });
+  registerAdminTelemetry(app, { pool, modAuth });
   app.get('/v1/mod/actions', { preHandler: modAuth }, async (req: DomainValue) => {
     const rawLimit = Number(req.query?.limit);
     const n = Math.min(200, Math.max(1, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 100));
