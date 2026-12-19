@@ -1188,9 +1188,10 @@
         target.id='retro-'+key;target.tabIndex=-1;
         const button=document.createElement('button');button.type='button';button.textContent=name;
         button.addEventListener('click',()=>{
-          if(!target.isConnected)return;
-          rememberFocus(tab,target);
-          target.focus({preventScroll:true});target.scrollIntoView({block:'start'});
+          const liveTarget=target.isConnected?target:tab.querySelector('[data-retro-dossier-target="'+key+'"]');
+          if(!liveTarget)return;
+          rememberFocus(tab,liveTarget);
+          liveTarget.focus({preventScroll:true});liveTarget.scrollIntoView({block:'start'});
         });
         nav.append(button);
       }
