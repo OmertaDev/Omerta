@@ -1,0 +1,379 @@
+import type { ActionContext, CharacterRecord, DbPool, PoolClientLike } from './types.ts';
+import { GameError, bus, ledger } from './game.ts';
+import { flashpointOf, hospitalized, jailed, safeHoused, usd, witproActive } from './rules.ts';
+
+export interface FlashpointRoleDef {
+  readonly id: 'lookout' | 'wheelman' | 'muscle' | 'fixer';
+  readonly name: string;
+  readonly stat: 'cunning' | 'speed' | 'muscle';
+  readonly desc: string;
+}
+
+export const FLASHPOINT_ROLES: readonly FlashpointRoleDef[] = Object.freeze([
+  Object.freeze({ id: 'lookout', name: 'Lookout', stat: 'cunning', desc: 'Watches precinct traffic and calls the clean window.' }),
+  Object.freeze({ id: 'wheelman', name: 'Wheelman', stat: 'speed', desc: 'Stages getaway lanes out of the flashpoint district.' }),
+  Object.freeze({ id: 'muscle', name: 'Heavy Muscle', stat: 'muscle', desc: 'Locks the room down so the crew clears the take.' }),
+  Object.freeze({ id: 'fixer', name: 'Street Fixer', stat: 'cunning', desc: 'Bribing block contacts and fencing the take fast.' }),
+]);
+
+export const FLASHPOINT_COOP_NERVE = 8;
+export const FLASHPOINT_COOP_MIN_CREW = 2;
+
+export function currentFlashpointSlot(): number {
+  return flashpointOf().slot;
+}
+
+interface ContribRow {
+  slot: number | string;
+  role_id: string;
+  character_id: string;
+  account_id: string;
+  character_name: string;
+  district: string;
+  power: number | string;
+  contributed_at: string | Date;
+  settled: boolean;
+  payout_cash: number | string;
+  payout_respect: number | string;
+}
+
+export interface FlashpointCoopBoard {
+  slot: number;
+  districtId: string;
+  districtName: string;
+  title: string;
+  summary: string;
+  endsAt: string;
+  remainingSeconds: number;
+  nerveCost: number;
+  minCrew: number;
+  here: boolean;
+  settled: boolean;
+  joinedRole: string | null;
+  filledCount: number;
+  totalRoles: number;
+  estimatedShareCash: number;
+  roles: Array<{
+    id: string;
+    name: string;
+    stat: string;
+    desc: string;
+    takenBy: string | null;
+    isMine: boolean;
+    payoutCash: number;
+    payoutRespect: number;
+  }>;
+  lastWindow: {
+    slot: number;
+    district: string;
+    crewCount: number;
+    settled: boolean;
+    totalCash: number;
+  } | null;
+}
+
+function roleDefOf(roleId: unknown): FlashpointRoleDef | null {
+  const key = String(roleId || '').trim().toLowerCase();
+  return FLASHPOINT_ROLES.find((r) => r.id === key) || null;
+}
+
+function powerOf(ch: CharacterRecord, role: FlashpointRoleDef): number {
+  const raw = Number(ch[role.stat] || 5);
+  return Math.max(5, Math.min(500, Math.floor(raw)));
+}
+
+function computePool(rows: readonly ContribRow[]): { perHeadCash: number; perHeadRespect: number } {
+  const count = Math.max(1, rows.length);
+  const totalPower = rows.reduce((sum, r) => sum + Math.max(5, Number(r.power || 10)), 0);
+  const fullBonus = count >= FLASHPOINT_ROLES.length ? 1.25 : 1.0;
+  const totalCash = Math.floor((36_000 + Math.min(120_000, totalPower * 120)) * fullBonus);
+  const perHeadCash = Math.floor(totalCash / count);
+  const perHeadRespect = count >= FLASHPOINT_ROLES.length ? 28 : 16;
+  return { perHeadCash, perHeadRespect };
+}
+
+async function settleSlotInClient(
+  client: PoolClientLike,
+  slot: number,
+  activeCh: CharacterRecord | null,
+  notifyFn?: ActionContext['notify'],
+): Promise<{ settled: boolean; payoutCash: number; payoutRespect: number; paidCount: number }> {
+  const rows = (await client.query(
+    'SELECT * FROM flashpoint_contributions WHERE slot=$1 AND NOT settled ORDER BY role_id ASC FOR UPDATE',
+    [slot],
+  )).rows as ContribRow[];
+
+  if (rows.length < FLASHPOINT_COOP_MIN_CREW) {
+    return { settled: false, payoutCash: 0, payoutRespect: 0, paidCount: 0 };
+  }
+
+  const { perHeadCash, perHeadRespect } = computePool(rows);
+  const charIds = [...new Set(rows.map((r) => String(r.character_id)))].sort();
+  const livingIds = new Set<string>();
+  for (const cid of charIds) {
+    if (activeCh && String(activeCh.id) === cid) {
+      if (activeCh.alive !== false) livingIds.add(cid);
+      continue;
+    }
+    const cRes = await client.query('SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid]);
+    if (cRes.rows.length > 0) livingIds.add(cid);
+  }
+
+  let paidCount = 0;
+  for (const row of rows) {
+    const cid = String(row.character_id);
+    const isLiving = livingIds.has(cid);
+    const cashAward = isLiving ? perHeadCash : 0;
+    const repAward = isLiving ? perHeadRespect : 0;
+    if (isLiving) {
+      paidCount++;
+      if (activeCh && String(activeCh.id) === cid) {
+        activeCh.cash = Number(activeCh.cash || 0) + cashAward;
+        activeCh.respect = Number(activeCh.respect || 0) + repAward;
+      } else {
+        await client.query(
+          'UPDATE characters SET cash = cash + $2, respect = respect + $3 WHERE id=$1 AND alive',
+          [cid, cashAward, repAward],
+        );
+      }
+      await ledger(client, {
+        characterId: cid,
+        currency: 'cash',
+        amount: cashAward,
+        reason: 'heist:flashpoint',
+        counterparty: `slot:${slot}`,
+      });
+      await client.query(
+        `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
+         VALUES ($1, 1)
+         ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity = character_tactical_state.hot_loot_pity + 1`,
+        [cid],
+      ).catch(() => { /* tactical table optional in minimal fixtures */ });
+      if (notifyFn) {
+        await notifyFn(client, cid, 'flashpoint_coop', {
+          slot,
+          district: row.district,
+          cash: cashAward,
+          respect: repAward,
+          crewCount: rows.length,
+        });
+      }
+      bus.emit(`me:${cid}`, {
+        type: 'flashpoint_coop',
+        slot,
+        district: row.district,
+        cash: cashAward,
+        respect: repAward,
+      });
+    }
+    await client.query(
+      'UPDATE flashpoint_contributions SET settled=true, payout_cash=$3, payout_respect=$4 WHERE slot=$1 AND role_id=$2',
+      [slot, row.role_id, cashAward, repAward],
+    );
+  }
+
+  bus.emit('streets', {
+    type: 'flashpoint_coop_done',
+    slot,
+    district: rows[0]?.district || 'docks',
+    crewCount: rows.length,
+    perHeadCash,
+  });
+
+  return { settled: true, payoutCash: perHeadCash, payoutRespect: perHeadRespect, paidCount };
+}
+
+export async function settleClosedFlashpoints(pool: DbPool): Promise<number> {
+  const currentSlot = flashpointOf().slot;
+  const pendingSlots = (await pool.query(
+    `SELECT slot, COUNT(*)::int AS n
+       FROM flashpoint_contributions
+      WHERE NOT settled AND slot < $1
+      GROUP BY slot
+     HAVING COUNT(*) >= $2
+      ORDER BY slot ASC
+      LIMIT 6`,
+    [currentSlot, FLASHPOINT_COOP_MIN_CREW],
+  )).rows as Array<{ slot: number | string; n: number | string }>;
+
+  let settledSlots = 0;
+  for (const ps of pendingSlots) {
+    const slotNum = Number(ps.slot);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await settleSlotInClient(client, slotNum, null);
+      await client.query('COMMIT');
+      if (res.settled) settledSlots++;
+    } catch {
+      await client.query('ROLLBACK').catch(() => {});
+    } finally {
+      client.release();
+    }
+  }
+  return settledSlots;
+}
+
+export async function flashpointCoopBoard(
+  client: PoolClientLike,
+  ch: CharacterRecord,
+  accountId: string,
+): Promise<FlashpointCoopBoard> {
+  const fp = flashpointOf();
+  const rows = (await client.query(
+    'SELECT * FROM flashpoint_contributions WHERE slot=$1 ORDER BY contributed_at ASC',
+    [fp.slot],
+  )).rows as ContribRow[];
+
+  const prevRows = (await client.query(
+    'SELECT slot, district, settled, payout_cash FROM flashpoint_contributions WHERE slot=$1',
+    [fp.slot - 1],
+  )).rows as Array<{ slot: number | string; district: string; settled: boolean; payout_cash: number | string }>;
+
+  const byRole = new Map<string, ContribRow>();
+  let joinedRole: string | null = null;
+  let settled = false;
+  for (const r of rows) {
+    byRole.set(String(r.role_id), r);
+    if (String(r.account_id) === accountId) joinedRole = String(r.role_id);
+    if (r.settled) settled = true;
+  }
+
+  const previewRows: ContribRow[] = rows.length
+    ? rows
+    : [{
+      slot: fp.slot,
+      role_id: 'lookout',
+      character_id: String(ch.id),
+      account_id: accountId,
+      character_name: String(ch.name),
+      district: fp.districtId,
+      power: Math.max(10, Number(ch.cunning || 10)),
+      contributed_at: new Date(),
+      settled: false,
+      payout_cash: 0,
+      payout_respect: 0,
+    }];
+  const { perHeadCash } = computePool(previewRows);
+
+  return {
+    slot: fp.slot,
+    districtId: fp.districtId,
+    districtName: fp.districtName,
+    title: fp.title,
+    summary: fp.summary,
+    endsAt: fp.endsAt,
+    remainingSeconds: fp.remainingSeconds,
+    nerveCost: FLASHPOINT_COOP_NERVE,
+    minCrew: FLASHPOINT_COOP_MIN_CREW,
+    here: String(ch.loc || '') === fp.districtId,
+    settled,
+    joinedRole,
+    filledCount: rows.length,
+    totalRoles: FLASHPOINT_ROLES.length,
+    estimatedShareCash: perHeadCash,
+    roles: FLASHPOINT_ROLES.map((role) => {
+      const taken = byRole.get(role.id) || null;
+      return {
+        id: role.id,
+        name: role.name,
+        stat: role.stat,
+        desc: role.desc,
+        takenBy: taken ? String(taken.character_name) : null,
+        isMine: Boolean(taken && String(taken.account_id) === accountId),
+        payoutCash: taken ? Number(taken.payout_cash || 0) : 0,
+        payoutRespect: taken ? Number(taken.payout_respect || 0) : 0,
+      };
+    }),
+    lastWindow: prevRows.length
+      ? {
+        slot: fp.slot - 1,
+        district: String(prevRows[0].district),
+        crewCount: prevRows.length,
+        settled: prevRows.some((r) => Boolean(r.settled)),
+        totalCash: prevRows.reduce((s, r) => s + Number(r.payout_cash || 0), 0),
+      }
+      : null,
+  };
+}
+
+export async function joinFlashpointCoop(
+  ch: CharacterRecord,
+  roleIdInput: unknown,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot join a Flashpoint Co-op from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before joining a Flashpoint Co-op.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot work a Flashpoint Co-op from witness protection.');
+
+  const role = roleDefOf(roleIdInput);
+  if (!role) {
+    throw new GameError('bad_role', `Valid Flashpoint roles: ${FLASHPOINT_ROLES.map((r) => r.id).join(', ')}.`);
+  }
+
+  const fp = flashpointOf();
+  if (String(ch.loc || '') !== fp.districtId) {
+    throw new GameError('district', `Travel to ${fp.districtName} to join the live Flashpoint Co-op.`, { district: fp.districtId });
+  }
+  if (Number(ch.nerve || 0) < FLASHPOINT_COOP_NERVE) {
+    throw new GameError('nerve', `Joining the Flashpoint Co-op takes ${FLASHPOINT_COOP_NERVE} nerve.`);
+  }
+
+  const existing = (await client.query(
+    'SELECT * FROM flashpoint_contributions WHERE slot=$1 ORDER BY role_id ASC FOR UPDATE',
+    [fp.slot],
+  )).rows as ContribRow[];
+
+  if (existing.some((r) => Boolean(r.settled))) {
+    throw new GameError('flashpoint_settled', 'This 2-hour Flashpoint Co-op has already been pulled — wait for the next window.');
+  }
+  if (existing.some((r) => String(r.account_id) === String(h.accountId))) {
+    throw new GameError('already_joined', 'Your account already holds a seat on this Flashpoint Co-op.');
+  }
+  if (existing.some((r) => String(r.role_id) === role.id)) {
+    throw new GameError('role_taken', `${role.name} is already claimed — pick another open role.`);
+  }
+
+  const power = powerOf(ch, role);
+  ch.nerve = Number(ch.nerve || 0) - FLASHPOINT_COOP_NERVE;
+
+  await client.query(
+    `INSERT INTO flashpoint_contributions
+       (slot, role_id, character_id, account_id, character_name, district, power)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    [fp.slot, role.id, String(ch.id), String(h.accountId), String(ch.name), fp.districtId, power],
+  );
+
+  const filled = existing.length + 1;
+  let settled = false;
+  let payoutCash = 0;
+  let payoutRespect = 0;
+
+  if (filled >= FLASHPOINT_ROLES.length) {
+    const res = await settleSlotInClient(client, fp.slot, ch, h.notify);
+    settled = res.settled;
+    payoutCash = res.payoutCash;
+    payoutRespect = res.payoutRespect;
+  }
+
+  return {
+    ok: true,
+    flashpointCoop: true,
+    slot: fp.slot,
+    roleId: role.id,
+    roleName: role.name,
+    districtId: fp.districtId,
+    districtName: fp.districtName,
+    nerveSpent: FLASHPOINT_COOP_NERVE,
+    filled,
+    totalRoles: FLASHPOINT_ROLES.length,
+    settled,
+    payoutCash,
+    payoutRespect,
+    summary: settled
+      ? `Flashpoint Co-op pulled in ${fp.districtName}! Your share: ${usd(payoutCash)} + ${payoutRespect} respect.`
+      : `Locked in ${role.name} for ${fp.districtName} Flashpoint (${filled}/${FLASHPOINT_ROLES.length} roles filled).`,
+  };
+}

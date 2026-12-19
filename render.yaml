@@ -194,8 +194,8 @@ services:
     #   · the /health request-metrics ring — per-instance numbers, alongside `cluster` peer counts
     # Scaling OUT still requires setting REDIS_URL so the rate-limit buckets stay shared across boxes;
     # upgrading the database plan remains the primary throughput dial (+50% per doubling — see below).
-    buildCommand: npm ci && npm run build:client && npm prune --omit=dev
-                                      # honour the audited lockfile, emit content-hashed minified /dist/*
+    buildCommand: npm ci --include=dev && npm run build:client && npm prune --omit=dev
+                                      # honour the audited lockfile (even under NODE_ENV=production), emit content-hashed minified /dist/*
                                       # client bundles + manifest.json for omerta-api, then prune devDependencies
                                       # (playwright-core, esbuild, etc.) out of the runtime image.
                                       # Optional deps (@resvg/resvg-js) still install, so PNG cards work.

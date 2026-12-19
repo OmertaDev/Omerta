@@ -35,6 +35,7 @@ import { sweepSocialClaims, sweepCapoLicense } from './growth.ts';
 import { sweepUncreditedStore } from './store.ts';
 import { sweepPassStipends } from './pass.ts';
 import { sweepStaleHeists } from './heists.ts';
+import { settleClosedFlashpoints } from './flashpoints.ts';
 import { sweepStaleBreaks } from './pen.ts';
 import { sweepStaleRaids, sweepUprisings } from './world.ts';
 import { sweepFamilyAggro, sweepNpcWars, sweepNpcAggression } from './npcwar.ts';
@@ -634,6 +635,8 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     await safe('email digest sweep', () => sweepDispatch(pool));  // THE DISPATCH — email lapsed opted-in players a "while you were gone" digest (dormant unless EMAIL_API_KEY configured)
     const hs = await safe('heist sweep', () => sweepStaleHeists(pool));
     if (hs?.swept > 0) console.log(`🗺  heists: swept ${hs.swept} stale plan(s), stakes refunded to living leaders`);
+    const fps = await safe('flashpoint coop settle', () => settleClosedFlashpoints(pool));
+    if (fps && fps > 0) console.log(`🔥 flashpoints: settled ${fps} closed co-op window(s)`);
     const pb = await safe('pen break sweep', () => sweepStaleBreaks(pool));
     if (pb?.swept > 0) console.log(`🔓 pen: swept ${pb.swept} stale break plan(s), cutkits returned to living leaders`);
     const wrd = await safe('world raid sweep', () => sweepStaleRaids(pool));

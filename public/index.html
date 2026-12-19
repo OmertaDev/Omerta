@@ -3533,6 +3533,14 @@
       return `Posted $${fmt(body.reward)} ${txt(body.name)} retainer in ${txt(body.districtName)} (+$${fmt(body.vig)} house vig).`;
     if (!body?.error && body?.retainerCancelled)
       return `Cancelled open retainer — $${fmt(body.refunded)} returned from escrow.`;
+    if (!body?.error && body?.retainerPaused !== undefined)
+      return body.retainerPaused
+        ? 'Paused agent retainer — escrowed cash stays safe until resumed or cancelled.'
+        : 'Resumed agent retainer — visible to autonomous runners again.';
+    if (!body?.error && body?.flashpointCoop)
+      return body.settled
+        ? `Flashpoint Co-op complete in ${txt(body.districtName)}! Earned $${fmt(body.payoutCash)} and +${fmt(body.payoutRespect)} respect.`
+        : `Joined ${txt(body.districtName)} Flashpoint Co-op as ${txt(body.roleName)} (${body.filled}/${body.totalRoles} roles filled; −${body.nerveSpent} nerve).`;
     if (!body?.error && body?.sealEarned !== undefined && body?.modeId)
       return `${txt(body.name)} complete${body.cashSpent ? ` ($${fmt(body.cashSpent)})` : ''} — heat now ${body.heatAfter}${body.sealEarned ? `, earned Clean Hands Seal #${body.ricoSeals}` : ''}.`;
     // THE CONTENT DESK. These mutations move story authority and exact-hash authored objects, not
@@ -10229,7 +10237,7 @@
     }
     prefetchGets([
       `/v1/gangs/${me.gang.id}`, '/v1/roster', '/v1/commission', '/v1/commission/ticker',
-      '/v1/commission/ordinances', '/v1/districts', '/v1/diplomacy', '/v1/sov', '/v1/gangs/bonds', '/v1/gangs',
+      '/v1/commission/ordinances', '/v1/districts', '/v1/diplomacy', '/v1/sov', '/v1/gangs/bonds', '/v1/gangs', '/v1/gangs/war-room',
     ]);
     const g = (await api('GET', `/v1/gangs/${me.gang.id}`)).body?.gang;
     const rost = (await api('GET', '/v1/roster')).body || {};
@@ -10245,6 +10253,7 @@
     const dip = (await api('GET', '/v1/diplomacy')).body || {};
     const sov = (await api('GET', '/v1/sov')).body || {};
     const wbb = (await api('GET', '/v1/gangs/bonds')).body || {};
+    const wr = (await api('GET', '/v1/gangs/war-room')).body || {};
     // the OTHER families — war, pacts and coalitions all named a target by hand-typed UUID, which is
     // not something a person can do. One list, three pickers.
     const rivals = ((await api('GET', '/v1/gangs')).body?.gangs || []).filter((x) => x.id !== me.gang.id);
@@ -10268,6 +10277,38 @@
           <input id="war-truce-bps" type="number" min="0" max="2500" step="100" value="500" style="width:92px" placeholder="rep bps">
           <button class="act" id="war-truce-offer">propose war truce (0–2500 bps)</button>
         </div>` : ''}</div>` : ''}
+      ${(() => {
+        const activeWars = Array.isArray(wr.activeWars) ? wr.activeWars : [];
+        const myWar = activeWars.find((w) => w.isMine) || activeWars[0] || null;
+        const chronicles = Array.isArray(wr.recentChronicles) ? wr.recentChronicles : [];
+        if (!myWar && !chronicles.length) return '';
+        const tot = myWar ? Math.max(1, Number(myWar.us.score || 0) + Number(myWar.them.score || 0)) : 1;
+        const usPct = myWar ? Math.round((Number(myWar.us.score || 0) / tot) * 100) : 50;
+        const shareText = myWar
+          ? `[${myWar.us.tag}] ${myWar.us.name} (${myWar.us.score}) vs [${myWar.them.tag}] ${myWar.them.name} (${myWar.them.score}) — live Family War in OMERTÀ!`
+          : chronicles[0]?.headline || 'Family War Chronicle in OMERTÀ';
+        const body = `
+          ${myWar ? `<div class="card" style="border-color:${myWar.isMine ? 'var(--blood)' : 'var(--gold)'};margin-bottom:8px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="t">${myWar.isMine ? '⚔️ YOUR WAR ROOM' : '⚔️ LIVE CITY WAR'} · [${esc(myWar.us.tag)}] ${esc(myWar.us.name)} vs [${esc(myWar.them.tag)}] ${esc(myWar.them.name)}</span>
+              <span class="chip">${esc(myWar.mode)} · ${mins(myWar.remainingSeconds)} left</span>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-top:6px">
+              <b>${esc(myWar.us.tag)}: ${fmt(myWar.us.score)} pts</b>
+              <b>${esc(myWar.them.tag)}: ${fmt(myWar.them.score)} pts</b>
+            </div>
+            <div style="height:8px;background:#261a1d;border-radius:4px;overflow:hidden;margin:4px 0 6px"><div style="height:100%;width:${usPct}%;background:var(--gold)"></div></div>
+            <div class="d" style="font-size:11.5px">Turf held: ${esc(myWar.us.tag)} (${myWar.us.heldDistricts.length ? myWar.us.heldDistricts.map(esc).join(', ') : 'none'}) · ${esc(myWar.them.tag)} (${myWar.them.heldDistricts.length ? myWar.them.heldDistricts.map(esc).join(', ') : 'none'})</div>
+            ${myWar.vulnerableRivalFronts?.length ? `<div style="margin-top:8px"><div class="d" style="font-size:11.5px;color:var(--gold)">🔥 Vulnerable Tier 2+ Rival Fronts (Veteran Raze &amp; Liquidate targets):</div>
+              ${myWar.vulnerableRivalFronts.map((vf) => `<div class="d" style="font-size:11.5px;margin-top:3px">· <b>${esc(vf.ownerName)}</b> — T${fmt(vf.tier)} ${esc(vf.name)} (${esc(vf.district)}) <button type="button" class="act" data-go-tab="pvp" style="font-size:11px;padding:2px 6px">Wet Work →</button></div>`).join('')}</div>` : ''}
+            <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
+              <a class="act" href="${xIntent(shareText, `${location.origin}/arena`)}" target="_blank" rel="noopener noreferrer">📣 Share War Chronicle on X ↗</a>
+              <button type="button" class="act" id="war-room-copy">📋 Copy War Dispatch</button>
+            </div>
+          </div>` : ''}
+          ${chronicles.length ? `<div class="d" style="font-size:11.5px"><b>Recent War Chronicles:</b> ${chronicles.slice(0, 4).map((c) => `${esc(c.headline)}`).join(' · ')}</div>` : ''}`;
+        return sect('fam-war-room', '⚔️ War Room & Chronicles', myWar ? `${activeWars.length} live war${activeWars.length === 1 ? '' : 's'} · rival T2+ fronts & shareable dispatches` : `${chronicles.length} recent chronicle${chronicles.length === 1 ? '' : 's'}`, body, Boolean(myWar?.isMine));
+      })()}
       <div class="card" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
         <span class="t">Armory &amp; Recruiting</span>
         <span class="d">Armory reserve: <b>${fmt(g.ammoBank || 0)}</b> rounds · Door: <b>${g.openJoin ? (g.probationJoin ? 'open (probationary associates)' : 'open') : 'invite-only'}</b></span>
@@ -10493,6 +10534,11 @@
       <div style="margin-top:14px"><button class="act" data-do="POST /v1/gangs/leave" data-confirm="Walk away from the family?|You give up your seat, family turf perks, and treasury access. Rejoining takes a fresh invite.|Leave family" style="border-color:var(--blood)">walk away from the family</button></div>`;
     retroUX?.family?.(t, 'member');
     wireSects(t);
+    { const wrc = t.querySelector('#war-room-copy'); if (wrc) wrc.onclick = async () => {
+      const mw = (wr.activeWars || []).find((w) => w.isMine) || (wr.activeWars || [])[0];
+      const text = mw ? `[${mw.us.tag}] ${mw.us.name} (${mw.us.score}) vs [${mw.them.tag}] ${mw.them.name} (${mw.them.score}) — live Family War in OMERTÀ (${location.origin}/arena)` : `${location.origin}/arena`;
+      try { await navigator.clipboard.writeText(text); toast('War Room dispatch copied.'); } catch { toast(text); }
+    }; }
     t.querySelectorAll('[data-spec]').forEach((b) => b.onclick = () => {
       const sel = $(`#spec-${b.dataset.spec}`); act('POST', `/v1/territory/${b.dataset.spec}/specialist`, { memberId: sel && sel.value }).then(() => renderFamily()); });
     t.querySelectorAll('[data-terrop]').forEach((b) => b.onclick = () => act('POST', `/v1/territory/${b.dataset.terrop}/op`, {}).then(() => renderFamily()));
@@ -13938,7 +13984,15 @@ async function renderStart() {
             <select id="ret-batches" aria-label="Standing runs"><option value="1">1 run</option><option value="2">2 standing runs</option><option value="3">3 standing runs</option></select>
             <button class="act" id="ret-post"${groundOff('Posting a street retainer')}>post retainer</button>
           </div>
-          ${(ret.open || []).length ? `<div style="margin-top:6px">${(ret.open || []).map((r) => `<div class="d" style="font-size:11.5px;margin-top:4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span><b>$${fmt(r.reward)}</b> · ${esc(r.dutyName)} in ${esc(r.districtName)} (by ${esc(r.employerName)})</span>${r.targetAgentName ? `<span class="chip">Reserved: ${esc(r.targetAgentName)}</span>` : ''}${r.isMine ? `<button class="act" data-retcancel="${esc(r.id)}" style="font-size:11px;padding:2px 6px">cancel</button>` : ''}</div>`).join('')}</div>` : '<div class="d" style="font-size:11.5px;color:var(--dim);margin-top:4px">No open retainers right now.</div>'}
+          ${ret.kpi && ret.kpi.totalPosted > 0 ? `<div class="d" style="font-size:11.5px;margin-bottom:6px;padding:6px 8px;border:1px solid var(--line);border-radius:4px;background:var(--panel2)">
+            <b>Syndicate Retainer KPI Audit:</b> ${fmt(ret.kpi.totalCompleted)}/${fmt(ret.kpi.totalPosted)} fulfilled · ${fmt(ret.kpi.totalOpen)} open · ${fmt(ret.kpi.totalPaused)} paused · $${fmt(ret.kpi.escrowCompleted)} paid ($${fmt(ret.kpi.escrowActive)} escrowed · $${fmt(ret.kpi.vigPaid)} vig)${ret.kpi.avgFulfillMinutes > 0 ? ` · avg ${ret.kpi.avgFulfillMinutes}m turnaround` : ''}
+          </div>` : ''}
+          ${(ret.open || []).length ? `<div style="margin-top:6px">${(ret.open || []).map((r) => `<div class="d" style="font-size:11.5px;margin-top:4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span><b>$${fmt(r.reward)}</b> · ${esc(r.dutyName)} in ${esc(r.districtName)} (by ${esc(r.employerName)})</span>${r.targetAgentName ? `<span class="chip">Reserved: ${esc(r.targetAgentName)}</span>` : ''}${r.isMine ? `<button class="act" data-retpause="${esc(r.id)}" style="font-size:11px;padding:2px 6px">pause</button><button class="act" data-retcancel="${esc(r.id)}" style="font-size:11px;padding:2px 6px">cancel</button>` : ''}</div>`).join('')}</div>` : '<div class="d" style="font-size:11.5px;color:var(--dim);margin-top:4px">No open retainers right now.</div>'}
+          ${(() => {
+            const myPaused = (ret.mine || []).filter((r) => r.isMine && r.status === 'paused');
+            const myDone = (ret.mine || []).filter((r) => r.isMine && r.status === 'completed').slice(0, 5);
+            return `${myPaused.length ? `<div style="margin-top:6px"><div class="d" style="font-size:11px;color:var(--warn)">Paused standing orders (escrow held):</div>${myPaused.map((r) => `<div class="d" style="font-size:11.5px;margin-top:3px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span><b>$${fmt(r.reward)}</b> · ${esc(r.dutyName)} in ${esc(r.districtName)} <span class="chip">PAUSED</span></span><button class="act prime" data-retpause="${esc(r.id)}" style="font-size:11px;padding:2px 6px">resume</button><button class="act" data-retcancel="${esc(r.id)}" style="font-size:11px;padding:2px 6px">cancel</button></div>`).join('')}</div>` : ''}${myDone.length ? `<div style="margin-top:6px"><div class="d" style="font-size:11px;color:var(--ok)">Recent fulfilled runner audit:</div>${myDone.map((r) => `<div class="d" style="font-size:11.5px;margin-top:2px">✓ <b>${esc(r.agentName || 'Runner')}</b> completed ${esc(r.dutyName)} in ${esc(r.districtName)} ($${fmt(r.reward)})${r.completedAt ? ` · ${esc(new Date(r.completedAt).toLocaleTimeString())}` : ''}</div>`).join('')}</div>` : ''}`;
+          })()}
         </div>
       </div>
       </div>`;
@@ -13982,6 +14036,8 @@ async function renderStart() {
     }; }
     t.querySelectorAll('[data-retcancel]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/syndicate/retainers/${b.dataset.retcancel}/cancel`, {}).then(() => renderProfile()));
+    t.querySelectorAll('[data-retpause]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/syndicate/retainers/${b.dataset.retpause}/toggle-pause`, {}).then(() => renderProfile()));
     { const pwt = t.querySelector('#prof-will-trust'); if (pwt) pwt.onclick = () => act('POST', '/v1/syndicate/will', { kind: 'trust' }).then(() => renderProfile()); }
     { const pwc = t.querySelector('#prof-will-clear'); if (pwc) pwc.onclick = () => act('DELETE', '/v1/syndicate/will', {}, { confirm: { title: 'Clear your will?', body: 'Your heir loses the designated succession front or Bloodline Trust if you fall.', yes: 'Clear will', no: 'Keep will', danger: true } }).then(() => renderProfile()); }
     { const dsave = t.querySelector('#alch-discord-save'); if (dsave) dsave.onclick = () => {
@@ -17229,11 +17285,12 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     if (!me || token !== authSnap || revision !== renderScores.revision) return;
     const actor = `${me.id}:${me.generation}`;
     const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderScores.revision;
-    prefetchGets(['/v1/heists', '/v1/convoys', '/v1/city/home/interior', '/v1/business/directory']);
+    prefetchGets(['/v1/heists', '/v1/convoys', '/v1/city/home/interior', '/v1/business/directory', '/v1/flashpoints/coop']);
     const hb = (await api('GET', '/v1/heists')).body || {};
     const cb = (await api('GET', '/v1/convoys')).body || {};
     const homeInt = (await api('GET', '/v1/city/home/interior')).body || {};
     const bizDir = (await api('GET', '/v1/business/directory')).body || {};
+    const fp = (await api('GET', '/v1/flashpoints/coop')).body || {};
     if (!current()) return;
     const rivalFronts = (bizDir.fronts || []).filter((b) => b.id && b.ownerId !== me.id);
     const homePrep = homeInt.prepBuff || null;
@@ -17243,6 +17300,28 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       : Number(me?.stash?.[drugId] || 0);
     const drugName = (id) => (rules?.drugs || []).find((d) => d.id === id)?.name || id;
     t.innerHTML = `
+      ${fp.districtId ? `
+      <h2>🔥 District Flashpoint Co-op <span class="d" style="font-size:11.5px">— asynchronous 2h drop-in score</span></h2>
+      <div class="card" id="scores-flashpoint-coop" style="border-color:var(--gold);margin-bottom:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="t" style="color:var(--gold)">${esc(fp.title || fp.districtName)}</span>
+          <span class="chip ${fp.settled ? 'good' : ''}">${fp.settled ? 'PULLED' : `${fmt(fp.filledCount || 0)}/${fmt(fp.totalRoles || 4)} roles · ${mins(fp.remainingSeconds || 0)} left`}</span>
+        </div>
+        <div class="d" style="margin:4px 0 8px">${esc(fp.summary || '')} Drop in on your own clock (${fmt(fp.nerveCost || 8)} nerve, min ${fmt(fp.minCrew || 2)} crew, est. ~$${fmt(fp.estimatedShareCash || 0)}/head + Hot Drop pity).</div>
+        ${!fp.here && !fp.settled && !fp.joinedRole ? `<div style="margin-bottom:8px"><button type="button" class="act prime" id="fp-travel" data-fp-travel="${esc(fp.districtId)}">Travel to ${esc(fp.districtName)} →</button></div>` : ''}
+        <div class="grid">${(fp.roles || []).map((r) => {
+          const canJoin = !fp.settled && !fp.joinedRole && !r.takenBy && Boolean(fp.here) && Number(me?.nerve || 0) >= Number(fp.nerveCost || 8);
+          return `<div class="card" style="padding:10px;border-color:${r.isMine ? 'var(--neon)' : 'var(--line)'}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span class="t">${esc(r.name)}</span><span class="chip">${esc(r.stat)}</span></div>
+            <div class="d" style="font-size:11.5px;margin:4px 0">${esc(r.desc)}</div>
+            ${r.takenBy
+              ? `<span class="chip ${r.isMine ? 'good' : ''}">${r.isMine ? '✓ YOUR SEAT' : `Taken: ${esc(r.takenBy)}`}${r.payoutCash ? ` · +$${fmt(r.payoutCash)}` : ''}</span>`
+              : `<button type="button" class="act${canJoin ? ' prime' : ''}" data-fp-role="${esc(r.id)}"${canJoin ? groundOff('Joining a Flashpoint Co-op') : ' disabled'}>${fp.settled ? 'Closed' : fp.joinedRole ? 'Seat locked' : !fp.here ? `Go to ${esc(fp.districtName)}` : Number(me?.nerve || 0) < Number(fp.nerveCost || 8) ? `Need ${fmt(fp.nerveCost || 8)} nerve` : `Take ${esc(r.name)} (${fmt(fp.nerveCost || 8)} nerve)`}</button>`}
+          </div>`;
+        }).join('')}</div>
+        ${fp.lastWindow ? `<div class="d" style="font-size:11px;margin-top:6px">Last window (${esc(fp.lastWindow.district)}): ${fmt(fp.lastWindow.crewCount)} crew · ${fp.lastWindow.settled ? `$${fmt(fp.lastWindow.totalCash)} paid out` : 'did not hit min crew'}</div>` : ''}
+      </div>` : ''}
+
       <h2 data-retro-scores-target="solo">The Solo Score</h2>
       <div class="card"><div class="d">a one-man job — quick cash, shared cooldown with crew work</div>
         ${me.heistSeconds > 0 ? `<span class="chip cold">cooling ${mins(me.heistSeconds)}</span>` : '<button class="act" data-do="POST /v1/heist">pull it</button>'}</div>
@@ -17392,6 +17471,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         const b = (await api('GET', '/v1/leaderboard/heists')).body?.crews || [];
         toast(b.slice(0, 5).map((c, i) => `${i + 1}. ${c.name} — ${c.rank} (${c.pulled})`).join('\n') || 'no notorious crews yet'); };
     }
+    t.querySelectorAll('[data-fp-travel]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/travel/${b.dataset.fpTravel}`, {}).then(() => renderScores()));
+    t.querySelectorAll('[data-fp-role]').forEach((b) => b.onclick = () =>
+      act('POST', '/v1/flashpoints/coop/join', { roleId: b.dataset.fpRole }).then(() => renderScores()));
     t.querySelectorAll('[data-heistdo]').forEach((b) => b.onclick = () => {
       const [what, id] = b.dataset.heistdo.split(':');
       act('POST', `/v1/heists/${id}/${what}`, {}).then(() => renderScores());

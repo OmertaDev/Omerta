@@ -5060,6 +5060,25 @@ CREATE TABLE IF NOT EXISTS agent_retainers (
 
 CREATE INDEX IF NOT EXISTS ix_agent_retainers_status ON agent_retainers(status, created_at);
 
+-- Wave 5: Asynchronous drop-in District Flashpoint Co-op operations (1 row per role per 2h slot).
+CREATE TABLE IF NOT EXISTS flashpoint_contributions (
+  slot INT NOT NULL,
+  role_id TEXT NOT NULL,
+  character_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  character_name TEXT NOT NULL,
+  district TEXT NOT NULL,
+  power INT NOT NULL DEFAULT 10,
+  contributed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  settled BOOLEAN NOT NULL DEFAULT false,
+  payout_cash INT NOT NULL DEFAULT 0,
+  payout_respect INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (slot, role_id),
+  UNIQUE (slot, account_id)
+);
+
+CREATE INDEX IF NOT EXISTS ix_flashpoint_contrib_slot ON flashpoint_contributions (slot, settled);
+
 CREATE TABLE IF NOT EXISTS commission_ordinance_votes (
   week INT NOT NULL,
   gang_id TEXT NOT NULL,

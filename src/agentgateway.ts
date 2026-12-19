@@ -766,6 +766,16 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/character/mint': { operationId: 'mintCharacterOnChain', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/character/reroll': { operationId: 'rerollCharacter', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/character/death-ack': { operationId: 'acknowledgeDeathReport', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/syndicate/retainers/:id/toggle-pause': { operationId: 'togglePauseAgentRetainer', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/flashpoints/coop/join': {
+    operationId: 'joinFlashpointCoop',
+    requestSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['roleId'],
+      properties: { roleId: { type: 'string', enum: ['lookout', 'wheelman', 'muscle', 'fixer'] } },
+    },
+  },
   'POST /v1/character/forge': { operationId: 'forgeCharacterFromWallet', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/bank/:dir': {
     operationId: 'transferBankCash',
