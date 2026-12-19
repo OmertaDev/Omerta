@@ -77,12 +77,12 @@ export async function buildWarRoom(
     ),
     client.query('SELECT id, holder_gang FROM districts WHERE holder_gang IS NOT NULL'),
     client.query(
-      `SELECT at, type, payload
+      `SELECT created_at AS at, type, payload
          FROM notifications
         WHERE type IN ('war_won', 'war_lost', 'war_draw', 'war_truce')
-        ORDER BY at DESC
+        ORDER BY created_at DESC
         LIMIT 12`,
-    ).catch(() => ({ rows: [] })),
+    ),
   ]);
 
   const warRows = (warRowsRes.rows || []) as ActiveWarGangRow[];

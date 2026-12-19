@@ -126,6 +126,11 @@ try {
      VALUES ('war-front-1', $1, 'laundromat', 3, 'docks')`,
     [bossB.id],
   );
+  await pool.query(
+    `INSERT INTO notifications (id, character_id, type, payload)
+     VALUES ('war-chron-test-1', $1, 'war_won', '{"against":"Beta Cartel","us":4,"them":1}')`,
+    [bossA.id],
+  );
   await call('POST', '/v1/gangs/tribute', { token: bossA.token, body: { amount: 25000 } });
   const decl = await call('POST', `/v1/gangs/war/${gBId}`, { token: bossA.token, body: {} });
   assert.equal(decl.code, 200, `war declared (${JSON.stringify(decl.body)})`);
@@ -137,6 +142,8 @@ try {
   assert.equal(wr.body.activeWars[0].isMine, true);
   assert.equal(wr.body.activeWars[0].vulnerableRivalFronts.length, 1, 'exposes vulnerable T3 rival front');
   assert.equal(wr.body.activeWars[0].vulnerableRivalFronts[0].tier, 3);
+  assert.ok(wr.body.recentChronicles.length >= 1, 'exposes recent war chronicles from notifications.created_at');
+  assert.match(wr.body.recentChronicles[0].headline, /Beta Cartel/, 'chronicle headline formats rival name');
 
   // ── 3) Agent Retainer Pause/Resume & Employer KPI Audit ──
   const emp = await mk('RetBoss');
