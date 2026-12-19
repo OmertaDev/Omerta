@@ -2118,6 +2118,32 @@ async function seedLists() {
     await q("UPDATE characters SET jail_until=NULL, hosp_until=NULL, cash=GREATEST(cash, 500000) WHERE id=$1", [cW7Loan]);
     await si('POST', '/v1/loans/request', tW7Loan, { principal: 5000, rate: 0.2, hours: 24, collateralOmr: 50 });
   });
+  await trySeed('wave 5 war room', async () => {
+    const gm1 = (await q('SELECT gang_id FROM gang_members WHERE character_id=$1', [charId])).rows[0];
+    const rivalG = gm1?.gang_id
+      ? (await q('SELECT id FROM gangs WHERE id<>$1 LIMIT 1', [gm1.gang_id])).rows[0]
+      : null;
+    if (gm1?.gang_id && rivalG?.id) {
+      await q("UPDATE gangs SET war_with=$2, war_until=now() + interval '12 hours', war_score_us=2, war_score_them=1 WHERE id=$1", [gm1.gang_id, rivalG.id]);
+      await q("UPDATE gangs SET war_with=$2, war_until=now() + interval '12 hours', war_score_us=1, war_score_them=2 WHERE id=$1", [rivalG.id, gm1.gang_id]);
+      const pairKey = String(gm1.gang_id) < String(rivalG.id) ? `${gm1.gang_id}:${rivalG.id}` : `${rivalG.id}:${gm1.gang_id}`;
+      await q(
+        `INSERT INTO family_war_ops (war_id, mode, pts_a, pts_b)
+         VALUES ($1, 'campaign', 3, 1) ON CONFLICT DO NOTHING`,
+        [pairKey],
+      );
+      const rivalMem = (await q('SELECT character_id FROM gang_members WHERE gang_id=$1 LIMIT 1', [rivalG.id])).rows[0];
+      if (rivalMem?.character_id) {
+        await q("INSERT INTO businesses (id, character_id, kind, tier, district) VALUES ('mirror-war-front-1',$1,'laundromat',2,'docks') ON CONFLICT DO NOTHING", [rivalMem.character_id]);
+      }
+      await q(
+        `INSERT INTO notifications (id, character_id, type, payload)
+         VALUES ('mirror-war-chron-1', $1, 'war_won', '{"against":"Rival Family","us":5,"them":2}')
+         ON CONFLICT DO NOTHING`,
+        [charId],
+      );
+    }
+  });
   await trySeed('wave 8 boards', async () => {
     const tW8 = (await si('POST', '/v1/auth/guest')).body.token;
     await si('POST', '/v1/character', tW8, { name: 'Mirror Bidder ' + Math.random().toString(36).slice(2, 6) });

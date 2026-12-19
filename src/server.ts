@@ -142,6 +142,8 @@ import { register as registerMarket } from './routes/market.ts';
 import { register as registerAlerts } from './routes/alerts.ts';
 import { register as registerSocialHub } from './routes/social-hub.ts';
 import { register as registerAdminTelemetry } from './routes/admin-telemetry.ts';
+import { register as registerFlashpoints } from './routes/flashpoints.ts';
+import { register as registerWarRoom } from './routes/war-room.ts';
 import { register as registerDefi } from './routes/defi.ts';
 import { register as registerUx } from './routes/ux.ts';
 import { register as registerHotLoot } from './routes/hotloot.ts';
@@ -1316,6 +1318,8 @@ export async function buildServer() {
   });
   registerSiteAnalytics(app, { pool, modAuth, baseUrl });
   registerAdminTelemetry(app, { pool, modAuth });
+  registerFlashpoints(app, { pool, auth });
+  registerWarRoom(app, { pool, auth });
   app.get('/v1/mod/actions', { preHandler: modAuth }, async (req: DomainValue) => {
     const rawLimit = Number(req.query?.limit);
     const n = Math.min(200, Math.max(1, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 100));
@@ -3095,6 +3099,8 @@ export async function buildServer() {
   });
   app.post('/v1/syndicate/retainers/:id/cancel', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.cancelAgentRetainer(ch, req.params.id, client, h)));
+  app.post('/v1/syndicate/retainers/:id/toggle-pause', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.togglePauseAgentRetainer(ch, req.params.id, client, h)));
   app.post('/v1/syndicate/retainers/:id/fulfill', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.fulfillAgentRetainer(ch, req.params.id, client, h), {
       beforeCharacterLock: async (client: PoolClientLike) => {

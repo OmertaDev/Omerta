@@ -1,0 +1,188 @@
+// Wave 5 regression suite:
+//   1) Asynchronous drop-in District Flashpoint Co-op (join, role/district/dup gates, 4-role settle, closed-window worker settle, §10.4 zero-drift)
+//   2) Family War Room (live war tug-of-war, vulnerable T2+ rival fronts, recent chronicles)
+//   3) Agent Retainer Pause/Resume & Employer KPI Audit (open <-> paused toggle, agent fulfillment, KPI math)
+//   4) Retro Chapter Now filter & 6-hub workspace bridges
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { buildServer } from './server-fixture.js';
+import { runLedgerInvariants } from '../src/invariants.ts';
+import { settleClosedFlashpoints } from '../src/flashpoints.ts';
+import { flashpointOf } from '../src/rules.ts';
+
+const app = await buildServer();
+const pool = app.pool;
+
+const call = async (method, url, { token, body } = {}) => {
+  const r = await app.inject({
+    method,
+    url,
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+    ...(body !== undefined ? { payload: body } : {}),
+  });
+  let parsed = {};
+  try { parsed = r.json(); } catch {}
+  return { code: r.statusCode, body: parsed };
+};
+
+const mk = async (name) => {
+  const g = (await call('POST', '/v1/auth/guest')).body;
+  const c = await call('POST', '/v1/character', { token: g.token, body: { name } });
+  assert.equal(c.code, 200, `created ${name}: ${JSON.stringify(c.body)}`);
+  const me = (await call('GET', '/v1/me', { token: g.token })).body.character;
+  assert.ok(me?.id, `loaded ${name}`);
+  const acctId = (await pool.query('SELECT account_id FROM characters WHERE id=$1', [me.id])).rows[0].account_id;
+  return { token: g.token, id: me.id, accountId: acctId };
+};
+
+const driftOf = (rep) => Object.fromEntries(rep.checks.map((c) => [c.name, c.drift]));
+
+try {
+  // ── 1) Asynchronous Drop-In Flashpoint Co-op ──
+  const fp = flashpointOf();
+  const otherDistrict = fp.districtId === 'docks' ? 'neon' : 'docks';
+  const p1 = await mk('FlashOne');
+  const p2 = await mk('FlashTwo');
+  const p3 = await mk('FlashThree');
+  const p4 = await mk('FlashFour');
+
+  for (const p of [p1, p2, p3, p4]) {
+    await pool.query(
+      'UPDATE characters SET loc=$2, nerve=50, energy=50, muscle=30, cunning=30, speed=30, cash=50000 WHERE id=$1',
+      [p.id, fp.districtId],
+    );
+  }
+  await pool.query('UPDATE characters SET loc=$2 WHERE id=$1', [p1.id, otherDistrict]);
+
+  const b0 = await call('GET', '/v1/flashpoints/coop', { token: p1.token });
+  assert.equal(b0.code, 200);
+  assert.equal(b0.body.districtId, fp.districtId);
+  assert.equal(b0.body.here, false, 'board reports here=false when outside flashpoint district');
+  assert.equal(b0.body.roles.length, 4, '4 async roles published');
+
+  const wrongDist = await call('POST', '/v1/flashpoints/coop/join', { token: p1.token, body: { roleId: 'lookout' } });
+  assert.equal(wrongDist.code, 400);
+  assert.equal(wrongDist.body.error, 'district', 'must be inside flashpoint district');
+
+  await pool.query('UPDATE characters SET loc=$2 WHERE id=$1', [p1.id, fp.districtId]);
+
+  const inv0 = driftOf(await runLedgerInvariants(pool, { alert: false }));
+
+  const j1 = await call('POST', '/v1/flashpoints/coop/join', { token: p1.token, body: { roleId: 'lookout' } });
+  assert.equal(j1.code, 200);
+  assert.equal(j1.body.flashpointCoop, true);
+  assert.equal(j1.body.filled, 1);
+  assert.equal(j1.body.settled, false);
+
+  const dupAcct = await call('POST', '/v1/flashpoints/coop/join', { token: p1.token, body: { roleId: 'wheelman' } });
+  assert.equal(dupAcct.code, 400);
+  assert.equal(dupAcct.body.error, 'already_joined');
+
+  const dupRole = await call('POST', '/v1/flashpoints/coop/join', { token: p2.token, body: { roleId: 'lookout' } });
+  assert.equal(dupRole.code, 400);
+  assert.equal(dupRole.body.error, 'role_taken');
+
+  assert.equal((await call('POST', '/v1/flashpoints/coop/join', { token: p2.token, body: { roleId: 'wheelman' } })).code, 200);
+  assert.equal((await call('POST', '/v1/flashpoints/coop/join', { token: p3.token, body: { roleId: 'muscle' } })).code, 200);
+
+  const p1CashBefore = Number((await pool.query('SELECT cash FROM characters WHERE id=$1', [p1.id])).rows[0].cash);
+  const j4 = await call('POST', '/v1/flashpoints/coop/join', { token: p4.token, body: { roleId: 'fixer' } });
+  assert.equal(j4.code, 200);
+  assert.equal(j4.body.settled, true, '4th drop-in role settles the co-op immediately');
+  assert.ok(j4.body.payoutCash >= 10000, `meaningful payout awarded (${j4.body.payoutCash})`);
+  assert.equal(j4.body.payoutRespect, 28, 'full 4-role bonus respect awarded');
+
+  const p1CashAfter = Number((await pool.query('SELECT cash FROM characters WHERE id=$1', [p1.id])).rows[0].cash);
+  assert.equal(p1CashAfter - p1CashBefore, j4.body.payoutCash, 'earlier drop-in teammate received exact cash share');
+
+  // Test expired closed-window worker settlement with 2 contributors on an earlier slot
+  const oldSlot = fp.slot - 2;
+  await pool.query(
+    `INSERT INTO flashpoint_contributions (slot, role_id, character_id, account_id, character_name, district, power, settled)
+     VALUES ($1,'lookout',$2,$3,'FlashOne',$4,20,false), ($1,'muscle',$5,$6,'FlashTwo',$4,25,false)`,
+    [oldSlot, p1.id, p1.accountId, fp.districtId, p2.id, p2.accountId],
+  );
+  const settledCount = await settleClosedFlashpoints(pool);
+  assert.equal(settledCount, 1, 'worker settled expired 2-crew flashpoint slot');
+
+  const inv1 = driftOf(await runLedgerInvariants(pool, { alert: false }));
+  assert.equal(inv1.cash, inv0.cash, 'flashpoint co-op payouts are §10.4 zero-drift');
+
+  // ── 2) Family War Room ──
+  const bossA = await mk('WarBossA');
+  const bossB = await mk('WarBossB');
+  for (const b of [bossA, bossB]) {
+    await pool.query('UPDATE characters SET respect=100000, cash=500000, loc=$2 WHERE id=$1', [b.id, 'docks']);
+  }
+  const gARes = await call('POST', '/v1/gangs', { token: bossA.token, body: { name: 'Alpha Syndicate', tag: 'ALPH' } });
+  const gBRes = await call('POST', '/v1/gangs', { token: bossB.token, body: { name: 'Beta Cartel', tag: 'BETA' } });
+  assert.equal(gARes.code, 200, `founded Alpha: ${JSON.stringify(gARes.body)}`);
+  assert.equal(gBRes.code, 200, `founded Beta: ${JSON.stringify(gBRes.body)}`);
+  const gAId = gARes.body.gang?.id || gARes.body.id || (await call('GET', '/v1/me', { token: bossA.token })).body.character?.gang?.id;
+  const gBId = gBRes.body.gang?.id || gBRes.body.id || (await call('GET', '/v1/me', { token: bossB.token })).body.character?.gang?.id;
+  assert.ok(gAId && gBId, 'founded two rival families');
+  await pool.query(
+    `INSERT INTO businesses (id, character_id, kind, tier, district)
+     VALUES ('war-front-1', $1, 'laundromat', 3, 'docks')`,
+    [bossB.id],
+  );
+  await call('POST', '/v1/gangs/tribute', { token: bossA.token, body: { amount: 25000 } });
+  const decl = await call('POST', `/v1/gangs/war/${gBId}`, { token: bossA.token, body: {} });
+  assert.equal(decl.code, 200, `war declared (${JSON.stringify(decl.body)})`);
+
+  const wr = await call('GET', '/v1/gangs/war-room', { token: bossA.token });
+  assert.equal(wr.code, 200);
+  assert.equal(wr.body.myGangId, gAId);
+  assert.equal(wr.body.activeWars.length, 1);
+  assert.equal(wr.body.activeWars[0].isMine, true);
+  assert.equal(wr.body.activeWars[0].vulnerableRivalFronts.length, 1, 'exposes vulnerable T3 rival front');
+  assert.equal(wr.body.activeWars[0].vulnerableRivalFronts[0].tier, 3);
+
+  // ── 3) Agent Retainer Pause/Resume & Employer KPI Audit ──
+  const emp = await mk('RetBoss');
+  const bot = await mk('RetAgent');
+  await pool.query('UPDATE characters SET cash=200000, energy=50, loc=$2 WHERE id=$1', [emp.id, 'docks']);
+  await pool.query('UPDATE characters SET cash=5000, energy=50, loc=$2 WHERE id=$1', [bot.id, 'docks']);
+  await pool.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [bot.accountId]);
+
+  const posted = await call('POST', '/v1/syndicate/retainers', {
+    token: emp.token,
+    body: { duty: 'patrol', district: 'docks', reward: 10000, batches: 1 },
+  });
+  assert.equal(posted.code, 200);
+  const rid = posted.body.id;
+
+  const paused = await call('POST', `/v1/syndicate/retainers/${rid}/toggle-pause`, { token: emp.token, body: {} });
+  assert.equal(paused.code, 200);
+  assert.equal(paused.body.retainerPaused, true);
+
+  const blockedFulfill = await call('POST', `/v1/syndicate/retainers/${rid}/fulfill`, { token: bot.token, body: {} });
+  assert.equal(blockedFulfill.code, 400, 'paused retainer cannot be fulfilled by an agent');
+
+  const boardPaused = (await call('GET', '/v1/syndicate/retainers', { token: emp.token })).body;
+  assert.equal(boardPaused.kpi.totalPaused, 1);
+  assert.equal(boardPaused.kpi.totalOpen, 0);
+
+  const resumed = await call('POST', `/v1/syndicate/retainers/${rid}/toggle-pause`, { token: emp.token, body: {} });
+  assert.equal(resumed.code, 200);
+  assert.equal(resumed.body.retainerPaused, false);
+
+  const fulfilled = await call('POST', `/v1/syndicate/retainers/${rid}/fulfill`, { token: bot.token, body: {} });
+  assert.equal(fulfilled.code, 200, `agent fulfills resumed retainer (${JSON.stringify(fulfilled.body)})`);
+
+  const boardDone = (await call('GET', '/v1/syndicate/retainers', { token: emp.token })).body;
+  assert.equal(boardDone.kpi.totalPosted, 1);
+  assert.equal(boardDone.kpi.totalCompleted, 1);
+  assert.equal(boardDone.kpi.escrowCompleted, 10000);
+
+  // ── 4) Retro Chapter Now filter & 6-Hub Workspace Bridges ──
+  const retroSrc = fs.readFileSync('public/retro-console.js', 'utf8');
+  assert.match(retroSrc, /\['chapter',\s*'Chapter Now'\]/, 'Retro directory exposes Chapter Now filter');
+  for (const hub of ['streets:', 'casework:', 'enterprise:', 'operations:', 'vice:', 'city:']) {
+    assert.ok(retroSrc.includes(hub), `WORKSPACE_BRIDGES includes ${hub}`);
+  }
+
+  console.log('wave5-coop-warroom: PASS (async flashpoints, War Room, retainer KPI pause/resume, retro hubs)');
+} finally {
+  await app.close();
+}

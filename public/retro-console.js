@@ -17,7 +17,7 @@
     const STORAGE_SHADE = 'omerta_retro_shade_v1';
     const DEFAULT_PINS = ['streets', 'map', 'kitchen', 'market'];
     const STARTER_SCREENS = new Set(['start', 'streets', 'map', 'kitchen', 'family', 'crew', 'profile']);
-    const TIER_FILTERS = [['all', 'All'], ['starter', 'Starter'], ['street', 'Street'], ['rackets', 'Rackets'], ['syndicate', 'Syndicate'], ['city', 'City']];
+    const TIER_FILTERS = [['all', 'All'], ['chapter', 'Chapter Now'], ['starter', 'Starter'], ['street', 'Street'], ['rackets', 'Rackets'], ['syndicate', 'Syndicate'], ['city', 'City']];
     const SCREEN_TIER_BUCKET = {
       start: 'street', streets: 'street', garage: 'street', life: 'street', pen: 'street', law: 'street', profile: 'street',
       kitchen: 'rackets', empire: 'rackets', business: 'rackets', market: 'rackets', port: 'rackets', loans: 'rackets', portfolio: 'rackets', store: 'rackets',
@@ -149,10 +149,13 @@
     };
     let directory, nav, buttons = new Map(), signature = '', classicToggle = null, themePicker = null, keysOpenBtn = null, prefsOpenBtn = null, prefsDialog = null, keysDialog = null, commandDock = null, dirDock = null, historyWired = false, shortcutsWired = false, dirOutsideWired = false, restoring = false, lastHistoryTab = '', userNavigated = false, lastFocus = { tab: '', id: '', at: 0 }, prevVitals = null, chordAt = 0, activeTierFilter = 'all';
     function applyDirectoryFilter() {
+      const playerLvl = Number(getState()?.me?.level || 1);
       for (const [id, button] of buttons) {
         const bucket = SCREEN_TIER_BUCKET[id] || 'city';
+        const unlockLvl = TAB_UNLOCK_LEVELS[id] || 0;
         const matches = activeTierFilter === 'all'
-          || (activeTierFilter === 'starter' ? STARTER_SCREENS.has(id) : bucket === activeTierFilter);
+          || (activeTierFilter === 'chapter' ? (unlockLvl === 0 || playerLvl >= unlockLvl)
+          : activeTierFilter === 'starter' ? STARTER_SCREENS.has(id) : bucket === activeTierFilter);
         if (button.hidden !== !matches) button.hidden = !matches;
       }
       if (nav && Array.isArray(nav.children)) {
@@ -2190,9 +2193,12 @@
       directory.hidden = false;
       const WORKSPACE_ORDER = ['Start & Streets', 'Crime & Combat', 'Empire & Trade', 'Social & Factions', 'Vice & Sport', 'City & System', 'Other'];
       const WORKSPACE_BRIDGES = {
+        streets: { label: 'Street Hub', tabs: ['start', 'streets', 'garage', 'life', 'profile'] },
         casework: { label: 'Casework Workspace', tabs: ['desk', 'fieldwork', 'world', 'deeds'] },
         enterprise: { label: 'Empire Workspace', tabs: ['empire', 'business', 'kitchen', 'market', 'loans', 'portfolio'] },
         operations: { label: 'Syndicate Ops', tabs: ['family', 'crew', 'scores', 'discover'] },
+        vice: { label: 'Vice & Track', tabs: ['den', 'speakeasy', 'boxing', 'races', 'stable'] },
+        city: { label: 'City & Intel', tabs: ['map', 'city', 'wire', 'pvp', 'law', 'pen'] },
       };
       const next = JSON.stringify(Object.entries(tabs));
       if (next !== signature) {

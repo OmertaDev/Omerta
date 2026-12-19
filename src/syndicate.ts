@@ -1088,6 +1088,31 @@ export async function retainerBoard(pool: DbPool, accountId: DomainValue) {
     createdAt: r.created_at,
     completedAt: r.completed_at || null,
   });
+  const kpiRow = accountId ? (await pool.query(
+    `SELECT COUNT(*)::int AS total_posted,
+            COUNT(*) FILTER (WHERE status = 'completed')::int AS total_completed,
+            COUNT(*) FILTER (WHERE status = 'open')::int AS total_open,
+            COUNT(*) FILTER (WHERE status = 'paused')::int AS total_paused,
+            COUNT(*) FILTER (WHERE status = 'cancelled')::int AS total_cancelled,
+            COALESCE(SUM(reward) FILTER (WHERE status = 'completed'), 0) AS escrow_completed,
+            COALESCE(SUM(reward) FILTER (WHERE status IN ('open', 'paused')), 0) AS escrow_active,
+            COALESCE(SUM(vig), 0) AS vig_paid,
+            COALESCE(AVG(EXTRACT(EPOCH FROM (completed_at - created_at)) / 60.0) FILTER (WHERE status = 'completed' AND completed_at IS NOT NULL), 0) AS avg_minutes
+       FROM agent_retainers
+      WHERE employer_account = $1`,
+    [accountId],
+  )).rows[0] : null;
+  const kpi = {
+    totalPosted: Number(kpiRow?.total_posted || 0),
+    totalCompleted: Number(kpiRow?.total_completed || 0),
+    totalOpen: Number(kpiRow?.total_open || 0),
+    totalPaused: Number(kpiRow?.total_paused || 0),
+    totalCancelled: Number(kpiRow?.total_cancelled || 0),
+    escrowCompleted: Math.round(Number(kpiRow?.escrow_completed || 0)),
+    escrowActive: Math.round(Number(kpiRow?.escrow_active || 0)),
+    vigPaid: Math.round(Number(kpiRow?.vig_paid || 0)),
+    avgFulfillMinutes: Math.round(Number(kpiRow?.avg_minutes || 0) * 10) / 10,
+  };
   return {
     duties: RETAINER_DUTIES,
     vigBps: 500,
@@ -1096,6 +1121,7 @@ export async function retainerBoard(pool: DbPool, accountId: DomainValue) {
     open: open.map(mapRow),
     mine: mine.map(mapRow),
     agentRoster,
+    kpi,
   };
 }
 
@@ -1156,12 +1182,30 @@ export async function cancelAgentRetainer(ch: CharacterRecord, retainerId: Domai
   if (!row || row.employer_account !== h.accountId || (row.employer_character && row.employer_character !== ch.id)) {
     throw new GameError('not_yours', 'No such retainer under your living character.');
   }
-  if (row.status !== 'open') throw new GameError('closed', 'That retainer is no longer open.');
+  if (row.status !== 'open' && row.status !== 'paused') throw new GameError('closed', 'That retainer is no longer open or paused.');
   const reward = Number(row.reward);
   await client.query("UPDATE agent_retainers SET status='cancelled', completed_at=now() WHERE id=$1", [retainerId]);
   ch.cash = Number(ch.cash) + reward;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'syndicate:retainer:cancel' });
   return { ok: true, retainerCancelled: true, id: retainerId, refunded: reward };
+}
+
+export async function togglePauseAgentRetainer(ch: CharacterRecord, retainerId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const row = (await client.query('SELECT * FROM agent_retainers WHERE id=$1 FOR UPDATE', [retainerId])).rows[0];
+  if (!row || row.employer_account !== h.accountId || (row.employer_character && row.employer_character !== ch.id)) {
+    throw new GameError('not_yours', 'No such retainer under your living character.');
+  }
+  if (row.status !== 'open' && row.status !== 'paused') {
+    throw new GameError('closed', 'Only open or paused retainers can be toggled.');
+  }
+  const nextStatus = row.status === 'open' ? 'paused' : 'open';
+  await client.query('UPDATE agent_retainers SET status=$2 WHERE id=$1', [retainerId, nextStatus]);
+  return {
+    ok: true,
+    id: retainerId,
+    status: nextStatus,
+    retainerPaused: nextStatus === 'paused',
+  };
 }
 
 export async function fulfillAgentRetainer(ch: CharacterRecord, retainerId: DomainValue, client: PoolClientLike, h: ActionContext) {

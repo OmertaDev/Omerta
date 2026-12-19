@@ -463,10 +463,10 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     await client.query("UPDATE business_b2b_orders SET status='voided' WHERE id=$1", [r.id]);
   }
 
-  // Wave 26 #4: Forfeit open agent retainers posted by the dead character so retainer escrow cannot smuggle cash across permadeath.
+  // Wave 26 #4 / Wave 5: Forfeit open & paused agent retainers posted by the dead character so retainer escrow cannot smuggle cash across permadeath.
   const retRows = (await client.query(
     `SELECT id, reward FROM agent_retainers
-      WHERE status='open' AND (employer_character=$1 OR (employer_character IS NULL AND employer_account=$2))
+      WHERE status IN ('open', 'paused') AND (employer_character=$1 OR (employer_character IS NULL AND employer_account=$2))
       ORDER BY id FOR UPDATE`,
     [victim.id, victim.account_id],
   )).rows;
