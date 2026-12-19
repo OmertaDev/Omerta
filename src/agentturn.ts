@@ -1372,7 +1372,8 @@ async function progressionActions(
         basis: 'Travels to the active 2-hour Flashpoint district so the next street job unlocks its surge payout and +20% Inside Tip drop rate.' }));
     }
   }
-  if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)) {
+  const fpLvl = levelOf(Number(ch.respect));
+  if (fpLvl >= 3 && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)) {
     const coopRows = (await db.query(
       'SELECT role_id, account_id, settled FROM flashpoint_contributions WHERE slot=$1',
       [fp.slot],
@@ -1383,7 +1384,10 @@ async function progressionActions(
       const taken = new Set(coopRows.map((r) => String(r.role_id)));
       const openRoles = FLASHPOINT_ROLES.filter((r) => !taken.has(r.id));
       if (openRoles.length > 0) {
-        const bestRole = [...openRoles].sort((a, b) => Number(ch[b.stat] || 5) - Number(ch[a.stat] || 5))[0];
+        const seatTie = (roleId: string) =>
+          crypto.createHash('sha256').update(`${ch.account_id}:${fp.slot}:${roleId}`).digest().readUInt32BE(0);
+        const bestRole = [...openRoles].sort((a, b) =>
+          (Number(ch[b.stat] || 5) - Number(ch[a.stat] || 5)) || (seatTie(a.id) - seatTie(b.id)))[0];
         const nextCrew = coopRows.length + 1;
         const completesFullCrew = nextCrew >= FLASHPOINT_ROLES.length;
         const estShare = Math.round(((36_000 + nextCrew * 12_000) * (completesFullCrew ? 1.25 : 1)) / Math.max(2, nextCrew));

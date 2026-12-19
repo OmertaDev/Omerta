@@ -197,7 +197,7 @@ try {
   await pool.query('DELETE FROM flashpoint_contributions WHERE slot=$1', [fp.slot]);
   const coopAgent = await mk('CoopBot');
   await pool.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [coopAgent.accountId]);
-  await pool.query('UPDATE characters SET loc=$2, nerve=20, energy=50, cash=50000, cunning=60 WHERE id=$1', [coopAgent.id, fp.districtId]);
+  await pool.query('UPDATE characters SET loc=$2, respect=500, nerve=20, energy=50, cash=50000, cunning=60 WHERE id=$1', [coopAgent.id, fp.districtId]);
 
   const turnRes = await call('GET', '/v1/agent/turn', { token: coopAgent.token });
   assert.equal(turnRes.code, 200);
