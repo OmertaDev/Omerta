@@ -36,8 +36,10 @@ try{
      await dir.locator('summary').waitFor();
      const modal=page.locator('.modal-bg[data-managed-dialog]:visible').first();
      if(await modal.count()){await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});}
+     const racesRead=id==='races'?page.waitForResponse(r=>r.request().method()==='GET'&&new URL(r.url()).pathname==='/v1/races'):null;
      await dir.locator('summary').click();
      await dir.locator('[data-retro-tab="'+id+'"]').click();
+     if(racesRead)await racesRead;
    };
    const act=async(btn,path)=>{
      const response=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname===path);
@@ -53,10 +55,11 @@ try{
    await page.waitForLoadState('networkidle');
    await app.pool.query('UPDATE characters SET respect=9000,speed=200,cash=2000000 WHERE id=$1',[id]);
    await app.pool.query("INSERT INTO cars (id,character_id,model_id,trim_id) VALUES ($1,$2,'pigeon','stock')",[car,id]);
-   await page.reload();await page.waitForLoadState('networkidle');await open('races');await page.waitForLoadState('networkidle');
+   await page.reload({waitUntil:'networkidle'});await open('races');await page.waitForLoadState('networkidle');
    await page.locator('[data-tune="'+car+'"]').waitFor();
    await pit.getByText('No cooldown',{exact:true}).waitFor();
    await pit.getByRole('button',{name:'View garage'}).press('Enter');
+   await page.waitForFunction(()=>document.activeElement?.id==='retro-race-garage',null,{timeout:3000});
    assert.equal(await page.evaluate(()=>document.activeElement?.id),'retro-race-garage');
    assert.deepEqual(posts,[]);
    const cash=(await actor()).cash, before=await api('GET','/v1/races',token);
@@ -73,7 +76,7 @@ try{
    assert.equal((await actor()).cash,stake-race.fee+race.purse);
    await pit.getByText('Cooling down',{exact:true}).waitFor();
    assert(await page.locator('[data-npc="backalley"]').isDisabled());
-   await page.reload();await page.waitForLoadState('networkidle');await open('races');
+   await page.reload({waitUntil:'networkidle'});await open('races');await page.waitForLoadState('networkidle');
    await page.locator('[data-tune="'+car+'"]').filter({hasText:'(1/'}).waitFor();
    const to=process.env.OMERTA_PIT_CAPTURE;
    const capture=async(region,name)=>{

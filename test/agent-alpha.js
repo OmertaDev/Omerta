@@ -1011,7 +1011,7 @@ const ALLOWED_KINDS = [
   'business_buy', 'business_upkeep', 'business_upgrade',
   'delivery_accept', 'delivery_buy', 'delivery_depot_buy', 'delivery_travel', 'delivery_deliver',
   'gym_train', 'hospital_heal', 'shop_buy_asset', 'shop_buy_gun', 'shop_buy_ammo',
-  'garage_getaway', 'flashpoint_claim', 'flashpoint_travel', 'syndicate_claim', 'syndicate_rounds',
+  'garage_getaway', 'flashpoint_claim', 'flashpoint_coop_join', 'flashpoint_travel', 'syndicate_claim', 'syndicate_rounds',
   'retainer_fulfill', 'retainer_travel', 'heist_join', 'heist_commit', 'cellblock_work',
   'kitchen_cook', 'kitchen_deal', 'convoy_depart', 'bank_deposit', 'crew_create',
   'garage_manage', 'empire_growth',
@@ -1166,13 +1166,19 @@ async function exactAllowlistTest() {
       now: () => now,
       sleep: async (ms) => { delays.push(ms); now += ms; },
     });
-    const summary = await runWithRecordedTime({
-      baseUrl: api.baseUrl,
-      sessionFile,
-      reportFile,
-      maxActions: ALLOWED_KINDS.length,
-    });
-    assert.equal(summary.actions, ALLOWED_KINDS.length,
+    let totalActions = 0;
+    while (totalActions < ALLOWED_KINDS.length) {
+      const batch = Math.min(50, ALLOWED_KINDS.length - totalActions);
+      const summary = await runWithRecordedTime({
+        baseUrl: api.baseUrl,
+        sessionFile,
+        reportFile,
+        maxActions: batch,
+      });
+      totalActions += summary.actions;
+      if (summary.actions === 0) break;
+    }
+    assert.equal(totalActions, ALLOWED_KINDS.length,
       'every and only the exact design allowlist can execute through Agent Turn');
     assert.equal(api.state.actCalls, ALLOWED_KINDS.length,
       'each allowlisted recommendation is sent to the authoritative /v1/agent/act seam');

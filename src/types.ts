@@ -243,6 +243,7 @@ export type AgentDispatchCommand =
   | { readonly kind: 'port_collect_run'; readonly runId: string; readonly warehouseOrOpts: boolean | { readonly precursors: true } }
   | { readonly kind: 'port_fence' }
   | { readonly kind: 'flashpoint_claim' }
+  | { readonly kind: 'flashpoint_coop_join'; readonly roleId: string }
   | { readonly kind: 'heist_join'; readonly heistId: string; readonly role: string }
   | { readonly kind: 'heist_commit'; readonly heistId: string }
   | { readonly kind: 'cellblock_work' }

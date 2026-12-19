@@ -623,6 +623,7 @@
       title.textContent = 'Family Switchboard';
       panel.append(line, title);
       const channels = [
+        ['fam-war-room', 'War Room'],
         ['fam-members', 'Roster'], ['fam-roster', 'Posts'],
         ['fam-war', 'Turf'], ['fam-diplomacy', 'Diplomacy'],
         ['fam-sov', 'Strongholds'], ['fam-commission', 'Commission'],
@@ -1132,12 +1133,18 @@
       const panel=document.createElement('section');
       panel.className='retro-harbor-control retro-score-ops';
       panel.setAttribute('aria-labelledby','retro-scores-title');
+      const hasFp = Boolean(tab.querySelector('[data-retro-scores-target="flashpoint"]'));
       panel.innerHTML='<p class="retro-record-kicker">ACTIVE JOBS / CITY OPERATIONS</p>'
         + '<h2 id="retro-scores-title">Score Operations</h2><dl>'
+        + (hasFp ? '<div><dt>Flashpoint</dt><dd data-score-flashpoint></dd></div>' : '')
         + '<div><dt>Solo score</dt><dd data-score-solo></dd></div>'
         + '<div><dt>Crew heist</dt><dd data-score-crew></dd></div>'
         + '<div><dt>Your convoy</dt><dd data-score-convoy></dd></div>'
         + '</dl><nav aria-label="Score sections"></nav>';
+      if (hasFp) {
+        const fpChip = tab.querySelector('#scores-flashpoint-coop .chip');
+        panel.querySelector('[data-score-flashpoint]').textContent = (fpChip?.textContent || 'Active 2h co-op').trim();
+      }
       const job=heists?.mine, cargo=convoys?.mine;
       const scoreCd = Math.max(Number(me?.heistSeconds) || 0, Number(me?.crewHeistSeconds) || 0);
       panel.querySelector('[data-score-solo]').textContent=Number.isFinite(me?.heistSeconds)
@@ -1149,7 +1156,7 @@
       const statuses={loading:'Loading cargo',in_transit:'On the road',transit:'On the road',arrived:'Ready to collect'};
       panel.querySelector('[data-score-convoy]').textContent=cargo
         ?statuses[cargo.status]||'Check shipment':(convoys && typeof convoys==='object' && Object.hasOwn(convoys,'mine'))?'No active shipment':'Unavailable';
-      for(const [key,label] of [['solo','View solo score'],['heists','View crew heists'],['convoys','View convoys']]){
+      for(const [key,label] of [['flashpoint','View flashpoint'],['solo','View solo score'],['heists','View crew heists'],['convoys','View convoys']]){
         const target=tab.querySelector('[data-retro-scores-target="'+key+'"]');
         if(!target)continue;
         target.id='retro-scores-'+key;target.tabIndex=-1;
@@ -1181,9 +1188,10 @@
         target.id='retro-'+key;target.tabIndex=-1;
         const button=document.createElement('button');button.type='button';button.textContent=name;
         button.addEventListener('click',()=>{
-          if(!target.isConnected)return;
-          rememberFocus(tab,target);
-          target.focus({preventScroll:true});target.scrollIntoView({block:'start'});
+          const liveTarget=target.isConnected?target:tab.querySelector('[data-retro-dossier-target="'+key+'"]');
+          if(!liveTarget)return;
+          rememberFocus(tab,liveTarget);
+          liveTarget.focus({preventScroll:true});liveTarget.scrollIntoView({block:'start'});
         });
         nav.append(button);
       }
@@ -2245,20 +2253,24 @@
               bridge.setAttribute('aria-label', bridgeEntry.label);
               currentPanel.prepend(bridge);
             }
-            bridge.textContent = '';
-            const tag = document.createElement('span');
-            tag.className = 'retro-workspace-tag';
-            tag.textContent = bridgeEntry.label;
-            bridge.append(tag);
-            for (const id of available) {
-              const pill = document.createElement('button');
-              pill.type = 'button';
-              pill.className = 'retro-workspace-pill';
-              pill.dataset.retroWorkspaceTab = id;
-              pill.textContent = tabs[id];
-              if (id === currentTab) pill.setAttribute('aria-current', 'page');
-              pill.addEventListener('click', () => openScreen(id));
-              bridge.append(pill);
+            const bridgeSig = bridgeEntry.label + '|' + currentTab + '|' + available.map((id) => id + ':' + tabs[id]).join(',');
+            if (bridge.dataset.bridgeSig !== bridgeSig) {
+              bridge.dataset.bridgeSig = bridgeSig;
+              bridge.textContent = '';
+              const tag = document.createElement('span');
+              tag.className = 'retro-workspace-tag';
+              tag.textContent = bridgeEntry.label;
+              bridge.append(tag);
+              for (const id of available) {
+                const pill = document.createElement('button');
+                pill.type = 'button';
+                pill.className = 'retro-workspace-pill';
+                pill.dataset.retroWorkspaceTab = id;
+                pill.textContent = tabs[id];
+                if (id === currentTab) pill.setAttribute('aria-current', 'page');
+                pill.addEventListener('click', () => openScreen(id));
+                bridge.append(pill);
+              }
             }
           }
         } else if (bridge) {

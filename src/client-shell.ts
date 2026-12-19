@@ -64,6 +64,7 @@ export function prepareClientShell(
   let configScripts: string[] = scripts.map(dependency);
   let preStyles: string[] = [`/game-styles.css?v=${revision}`, ...preLinks.map(dependency)];
   let postStyles: string[] = postLinks.map(dependency);
+  let runtimeUrl = `/game-runtime.js?v=${revision}`;
   let distBundlesReady = false;
 
   if (bundle) {
@@ -117,11 +118,18 @@ export function prepareClientShell(
       : buildVirtual('omerta-core-post', '.css', postLinks, 'text/css; charset=utf-8', false);
     if (distPostCss) postStyles = [distPostCss];
 
-    distBundlesReady = hasDistCoreJs && hasDistGameStyles && hasDistPreCss && hasDistPostCss;
+    const hasDistGameRuntime = Boolean(
+      distManifest?.bundles?.gameRuntime?.url
+      && distManifest.bundles.gameRuntime.sourceRevision === revision
+      && readAsset(distManifest.bundles.gameRuntime.url),
+    );
+    if (hasDistGameRuntime) runtimeUrl = String(distManifest.bundles.gameRuntime.url);
+
+    distBundlesReady = hasDistCoreJs && hasDistGameStyles && hasDistGameRuntime && hasDistPreCss && hasDistPostCss;
   }
 
   const config = {
-    runtime: `/game-runtime.js?v=${revision}`,
+    runtime: runtimeUrl,
     scripts: configScripts,
     styles: [...preStyles, ...postStyles],
     preStyleCount: preStyles.length,

@@ -143,6 +143,7 @@ import { register as registerAlerts } from './routes/alerts.ts';
 import { register as registerSocialHub } from './routes/social-hub.ts';
 import { register as registerAdminTelemetry } from './routes/admin-telemetry.ts';
 import { register as registerFlashpoints } from './routes/flashpoints.ts';
+import { currentFlashpointSlot, joinFlashpointCoop } from './flashpoints.ts';
 import { register as registerWarRoom } from './routes/war-room.ts';
 import { register as registerDefi } from './routes/defi.ts';
 import { register as registerUx } from './routes/ux.ts';
@@ -3783,6 +3784,8 @@ export async function buildServer() {
         return ok({ kind: 'pass_claim' });
       case 'flashpoint_claim':
         return ok({ kind: 'flashpoint_claim' });
+      case 'flashpoint_coop_join':
+        return ok({ kind: 'flashpoint_coop_join', roleId: String(action.body?.roleId || '') });
       case 'heist_join':
         return ok({ kind: 'heist_join', heistId: tail('/v1/heists/').replace(/\/join$/, ''), role: String(action.body?.role || '') });
       case 'heist_commit':
@@ -4006,6 +4009,7 @@ export async function buildServer() {
       case 'port_collect_run': return Port.collectRun(ch, cmd.runId, cmd.warehouseOrOpts, client, h);
       case 'port_fence': return Port.fenceContraband(ch, client, h);
       case 'flashpoint_claim': return Syndicate.takeFlashpointSurge(ch, client, h);
+      case 'flashpoint_coop_join': return joinFlashpointCoop(ch, cmd.roleId, client, h);
       case 'heist_join': return Heists.joinHeist(ch, cmd.heistId, cmd.role, client, h, { commit: Boolean(action.body?.commit) });
       case 'heist_commit': return Heists.commitHeistRole(ch, cmd.heistId, client, h);
       case 'cellblock_work': return Syndicate.workCellblockAngle(ch, client, h);
@@ -4226,6 +4230,7 @@ export async function buildServer() {
     }
     const b2bFillMatch = /^b2b:fill:([^:]+)$/.exec(actionId);
     const retainerFillMatch = /^retainer:fulfill:([^:]+)$/.exec(actionId);
+    const flashpointCoopMatch = /^flashpoint:coop:([a-z]+)$/.exec(actionId);
     const favorRunMatch = /^favor:run:([^:]+)$/.exec(actionId);
     const loanMatch = /^loan:([^:]+):repay$/.exec(actionId);
     const loanCollectMatch = /^loan:collect:([^:]+)$/.exec(actionId);
@@ -4239,7 +4244,7 @@ export async function buildServer() {
     const needsCrossAccountCheck = Boolean(
       rescueMatch || duelMatch || (loanMatch && loanMatch[1] !== 'house')
       || loanCollectMatch || loanFundMatch || loanBuyPaperMatch
-      || b2bFillMatch || retainerFillMatch || favorRunMatch,
+      || b2bFillMatch || retainerFillMatch || flashpointCoopMatch || favorRunMatch,
     );
     if (needsCrossAccountCheck) {
       const preTurn = await readAgentTurn(req.user.sub, { compact });
@@ -4277,6 +4282,18 @@ export async function buildServer() {
           : null;
         const ids = [...new Set([meRow?.id, empRow?.id].filter(Boolean))].sort();
         for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    } : flashpointCoopMatch ? {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        const slot = currentFlashpointSlot();
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0] as { id?: string } | undefined;
+        const peerRows = (await client.query(
+          'SELECT character_id FROM flashpoint_contributions WHERE slot=$1 AND NOT settled',
+          [slot],
+        )).rows as Array<{ character_id?: string }>;
+        const ids = [...new Set([meRow?.id, ...peerRows.map((r) => r.character_id)].filter((x): x is string => Boolean(x)))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        return { lockedIds: ids };
       },
     } : favorRunMatch ? {
       beforeCharacterLock: async (client: PoolClientLike) => {

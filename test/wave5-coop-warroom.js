@@ -182,14 +182,48 @@ try {
   assert.equal(boardDone.kpi.totalCompleted, 1);
   assert.equal(boardDone.kpi.escrowCompleted, 10000);
 
-  // ── 4) Retro Chapter Now filter & 6-Hub Workspace Bridges ──
+  // ── 4) Retro Chapter Now filter, War Room / Flashpoint parity & 6-Hub Workspace Bridges ──
   const retroSrc = fs.readFileSync('public/retro-console.js', 'utf8');
   assert.match(retroSrc, /\['chapter',\s*'Chapter Now'\]/, 'Retro directory exposes Chapter Now filter');
+  assert.ok(retroSrc.includes("'fam-war-room'"), 'Retro Family Switchboard includes War Room channel');
+  assert.ok(retroSrc.includes("'View flashpoint'"), 'Retro Score Operations includes Flashpoint jump');
+  assert.ok(retroSrc.includes('bridge.dataset.bridgeSig'), 'Retro workspace bridge memoizes DOM signature');
   for (const hub of ['streets:', 'casework:', 'enterprise:', 'operations:', 'vice:', 'city:']) {
     assert.ok(retroSrc.includes(hub), `WORKSPACE_BRIDGES includes ${hub}`);
   }
 
-  console.log('wave5-coop-warroom: PASS (async flashpoints, War Room, retainer KPI pause/resume, retro hubs)');
+  // ── 5) Wave 6: Autonomous Agent Turn Flashpoint Co-op + Public /v1/arena liveCity Spectator ──
+  // Reset current slot contributions so an autonomous agent can drop in via /v1/agent/turn + /v1/agent/act
+  await pool.query('DELETE FROM flashpoint_contributions WHERE slot=$1', [fp.slot]);
+  const coopAgent = await mk('CoopBot');
+  await pool.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [coopAgent.accountId]);
+  await pool.query('UPDATE characters SET loc=$2, respect=500, nerve=20, energy=50, cash=50000, cunning=60 WHERE id=$1', [coopAgent.id, fp.districtId]);
+
+  const turnRes = await call('GET', '/v1/agent/turn', { token: coopAgent.token });
+  assert.equal(turnRes.code, 200);
+  const coopAct = (turnRes.body.actions || []).find((a) => a.kind === 'flashpoint_coop_join');
+  assert.ok(coopAct, 'GET /v1/agent/turn emits executable flashpoint_coop_join action when in active Flashpoint district');
+  assert.equal(coopAct.path, '/v1/flashpoints/coop/join');
+
+  const actRes = await call('POST', '/v1/agent/act', {
+    token: coopAgent.token,
+    body: { turnId: turnRes.body.turnId, turnToken: turnRes.body.turnToken, actionId: coopAct.id },
+  });
+  assert.equal(actRes.code, 200, `POST /v1/agent/act executes flashpoint_coop_join (${JSON.stringify(actRes.body)})`);
+  assert.equal(actRes.body.result?.flashpointCoop, true);
+
+  const inv2 = driftOf(await runLedgerInvariants(pool, { alert: false }));
+  assert.equal(inv2.cash, inv0.cash, 'agentTurn flashpoint co-op execution remains §10.4 zero-drift');
+
+  const arenaRes = await call('GET', '/v1/arena');
+  assert.equal(arenaRes.code, 200);
+  assert.equal(arenaRes.body.liveCity?.flashpoint?.districtId, fp.districtId, '/v1/arena exposes live flashpoint spectator data');
+  assert.ok(arenaRes.body.liveCity?.flashpoint?.filledCount >= 1, '/v1/arena reports live flashpoint crew count');
+  assert.ok(arenaRes.body.liveCity?.flashpoint?.crew?.some((c) => c.name === 'CoopBot' && c.isAgent === true),
+    '/v1/arena tags autonomous agent in live flashpoint crew');
+  assert.ok(arenaRes.body.liveCity?.activeWars?.length >= 1, '/v1/arena exposes active family wars for spectator proof');
+
+  console.log('wave5-coop-warroom: PASS (async flashpoints, War Room, retainer KPI pause/resume, retro hubs, Wave 6 agent co-op & arena liveCity)');
 } finally {
   await app.close();
 }

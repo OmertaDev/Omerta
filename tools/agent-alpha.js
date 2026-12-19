@@ -30,7 +30,7 @@ const ALLOWED_KINDS = new Set([
   'business_buy', 'business_upkeep', 'business_upgrade',
   'delivery_accept', 'delivery_buy', 'delivery_depot_buy', 'delivery_travel', 'delivery_deliver',
   'gym_train', 'hospital_heal', 'shop_buy_asset', 'shop_buy_gun', 'shop_buy_ammo',
-  'garage_getaway', 'flashpoint_claim', 'flashpoint_travel', 'syndicate_claim', 'syndicate_rounds',
+  'garage_getaway', 'flashpoint_claim', 'flashpoint_coop_join', 'flashpoint_travel', 'syndicate_claim', 'syndicate_rounds',
   'retainer_fulfill', 'retainer_travel', 'heist_join', 'heist_commit', 'cellblock_work',
   'kitchen_cook', 'kitchen_deal', 'convoy_depart', 'bank_deposit', 'crew_create', 'crew_accept',
   'loan_offer', 'garage_manage', 'empire_growth',
@@ -39,7 +39,7 @@ const ACTION_ROLES = {
   general: ALLOWED_KINDS,
   progression: new Set([
     'crime', 'onboard_claim', 'daily_claim', 'career_claim',
-    'gym_train', 'hospital_heal', 'garage_manage', 'empire_growth', 'flashpoint_claim', 'cellblock_work',
+    'gym_train', 'hospital_heal', 'garage_manage', 'empire_growth', 'flashpoint_claim', 'flashpoint_coop_join', 'cellblock_work',
   ]),
   business: new Set(['depot_restock', 'depot_receive', 'depot_travel', 'business_buy', 'business_upkeep', 'business_upgrade', 'business_collect']),
   supplier: new Set(['delivery_accept', 'delivery_buy', 'delivery_depot_buy', 'delivery_travel', 'delivery_deliver', 'market_fill']),

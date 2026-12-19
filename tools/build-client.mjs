@@ -175,13 +175,13 @@ export async function buildClientAssets({ write = true } = {}) {
     }
   }
 
-  // Also extract and minify the canonical <style> block from public/index.html into a content-hashed
-  // immutable bundle so returning consoles cache gameStyles in the service worker across sessions (UI-02).
+  // Also extract and minify the canonical <style> block and inline game runtime from public/index.html
+  // into content-hashed immutable bundles so returning consoles cache both in HTTP/SW across sessions.
   const indexHtml = (await readFile(path.join(publicDir, 'index.html'), 'utf8')).replaceAll('\r\n', '\n');
+  const sourceRevision = crypto.createHash('sha256').update(indexHtml).digest('hex').slice(0, 16);
   const headEnd = indexHtml.indexOf('</head>');
   const styleMatch = (headEnd >= 0 ? indexHtml.slice(0, headEnd) : '').match(/<style>\n([\s\S]*?)\n<\/style>/);
   if (styleMatch) {
-    const sourceRevision = crypto.createHash('sha256').update(indexHtml).digest('hex').slice(0, 16);
     const rawCss = styleMatch[1];
     const cssRes = await transform(rawCss, {
       loader: 'css',
@@ -203,6 +203,32 @@ export async function buildClientAssets({ write = true } = {}) {
     if (write) {
       writtenFiles.add(outCssFile);
       await writeFile(path.join(distDir, outCssFile), outCss, 'utf8');
+    }
+  }
+
+  const runtimeMatch = indexHtml.match(/<script>\n(\(\(\) => \{[\s\S]*?)\n<\/script>\s*<\/body>/);
+  if (runtimeMatch) {
+    const rawRuntime = runtimeMatch[1];
+    const jsRes = await transform(rawRuntime, {
+      loader: 'js',
+      minify: true,
+      target: 'es2020',
+      sourcefile: 'game-runtime.js',
+    });
+    const outJs = jsRes.code;
+    const jsHash = crypto.createHash('sha256').update(outJs).digest('hex').slice(0, 12);
+    const outJsFile = `game-runtime.${jsHash}.js`;
+    bundles.gameRuntime = {
+      file: `dist/${outJsFile}`,
+      url: `/dist/${outJsFile}`,
+      sha256: jsHash,
+      sourceRevision,
+      rawBytes: Buffer.byteLength(rawRuntime, 'utf8'),
+      minBytes: Buffer.byteLength(outJs, 'utf8'),
+    };
+    if (write) {
+      writtenFiles.add(outJsFile);
+      await writeFile(path.join(distDir, outJsFile), outJs, 'utf8');
     }
   }
 
