@@ -4,6 +4,7 @@ import { agentEconomyStats } from './growth.ts';
 import { deterministicRefCode } from './syndicate.ts';
 import { standingCacheMs } from './standing.ts';
 import { memo } from './memo.ts';
+import { FLASHPOINT_ROLES } from './flashpoints.ts';
 import {
   DISTRICTS,
   GOODS,
@@ -14,6 +15,7 @@ import {
   businessOf,
   carVal,
   dayOf,
+  flashpointOf,
   levelOf,
   racketUpgradeCost,
   SEASON_LEN,
@@ -761,10 +763,12 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
       topAgent: st.topAgent,
     }));
 
-  const blotterItems = await buildCityBlotterItems(pool, 8);
+  const [blotterItems, activity, liveCity] = await Promise.all([
+    buildCityBlotterItems(pool, 8),
+    agentActivityWire(pool, 15),
+    buildLiveCitySpectator(pool),
+  ]);
   const cityBlotter = blotterItems.slice(0, 12);
-
-  const activity = await agentActivityWire(pool, 15);
   return {
     economy,
     humansVsMachines,
@@ -774,6 +778,7 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
     houseBenchmarks,
     frameworkBenchmarks,
     strategyLeagues: { status: 'live', total: frameworkBenchmarks.length },
+    liveCity,
     cityBlotter,
     activity,
     links: {
@@ -808,6 +813,161 @@ function districtNameOf(id: DomainValue): string {
   const raw = String(id || '').trim();
   const hit = (DISTRICTS as DomainValue[]).find((d: DomainValue) => d.id === raw);
   return hit?.name || raw || 'the city';
+}
+
+interface PublicFlashpointRow {
+  role_id: string;
+  character_name: string;
+  settled: boolean;
+  is_agent: boolean;
+}
+
+interface PublicWarGangRow {
+  id: string;
+  name: string;
+  tag: string;
+  war_with: string;
+  war_until: string | Date;
+  war_score_us: number | string;
+  war_score_them: number | string;
+}
+
+interface PublicWarOpRow {
+  war_id: string;
+  mode: string | null;
+  pts_a: number | string;
+  pts_b: number | string;
+}
+
+interface PublicChronicleRow {
+  created_at: string | Date;
+  type: string;
+  payload: string | Record<string, unknown> | null;
+}
+
+async function buildLiveCitySpectator(pool: Queryable) {
+  const fp = flashpointOf();
+  const nowMs = Date.now();
+  const [fpRes, warsRes, chronRes] = await Promise.all([
+    pool.query(
+      `SELECT fc.role_id, fc.character_name, fc.settled, COALESCE(p.agent_flag, false) AS is_agent
+         FROM flashpoint_contributions fc
+         LEFT JOIN account_persistent p ON p.account_id = fc.account_id
+        WHERE fc.slot = $1
+        ORDER BY fc.contributed_at ASC`,
+      [fp.slot],
+    ),
+    pool.query(
+      `SELECT id, name, tag, war_with, war_until, war_score_us, war_score_them
+         FROM gangs
+        WHERE war_with IS NOT NULL AND war_until IS NOT NULL AND war_until > now()
+        ORDER BY id ASC`,
+    ),
+    pool.query(
+      `SELECT created_at, type, payload
+         FROM notifications
+        WHERE type IN ('war_won', 'war_lost', 'war_draw', 'war_truce')
+        ORDER BY created_at DESC
+        LIMIT 8`,
+    ),
+  ]);
+
+  const fpRows = (fpRes.rows || []) as PublicFlashpointRow[];
+  const flashpoint = {
+    slot: fp.slot,
+    districtId: fp.districtId,
+    districtName: fp.districtName,
+    title: fp.title,
+    endsAt: fp.endsAt,
+    remainingSeconds: Math.max(0, Math.floor((Date.parse(fp.endsAt) - nowMs) / 1000)),
+    filledCount: fpRows.length,
+    totalRoles: FLASHPOINT_ROLES.length,
+    settled: fpRows.some((r) => Boolean(r.settled)),
+    crew: fpRows.map((r) => ({
+      roleId: String(r.role_id),
+      name: String(r.character_name),
+      isAgent: Boolean(r.is_agent),
+    })),
+  };
+
+  const warRows = (warsRes.rows || []) as PublicWarGangRow[];
+  const byId = new Map<string, PublicWarGangRow>();
+  for (const row of warRows) byId.set(String(row.id), row);
+  const seenPairs = new Set<string>();
+  const pairs: Array<{ warId: string; a: PublicWarGangRow; b: PublicWarGangRow }> = [];
+  for (const row of warRows) {
+    const rival = byId.get(String(row.war_with));
+    if (!rival) continue;
+    const aId = String(row.id);
+    const bId = String(rival.id);
+    const warId = aId < bId ? `${aId}:${bId}` : `${bId}:${aId}`;
+    if (seenPairs.has(warId)) continue;
+    seenPairs.add(warId);
+    pairs.push({ warId, a: aId < bId ? row : rival, b: aId < bId ? rival : row });
+    if (pairs.length >= 4) break;
+  }
+
+  const opsByWar = new Map<string, { ptsA: number; ptsB: number; mode: string }>();
+  if (pairs.length) {
+    const opsRows = (await pool.query(
+      'SELECT war_id, mode, pts_a, pts_b FROM family_war_ops WHERE war_id = ANY($1::text[])',
+      [pairs.map((p) => p.warId)],
+    )).rows as PublicWarOpRow[];
+    for (const row of opsRows) {
+      opsByWar.set(String(row.war_id), {
+        ptsA: Number(row.pts_a || 0),
+        ptsB: Number(row.pts_b || 0),
+        mode: String(row.mode || 'standard'),
+      });
+    }
+  }
+
+  const activeWars = pairs.map(({ warId, a, b }) => {
+    const ops = opsByWar.get(warId) || { ptsA: 0, ptsB: 0, mode: 'standard' };
+    const endsAt = new Date(a.war_until).toISOString();
+    return {
+      warId,
+      mode: ops.mode,
+      endsAt,
+      remainingSeconds: Math.max(0, Math.floor((Date.parse(endsAt) - nowMs) / 1000)),
+      us: {
+        name: String(a.name),
+        tag: String(a.tag),
+        score: Number(a.war_score_us || 0) + ops.ptsA,
+      },
+      them: {
+        name: String(b.name),
+        tag: String(b.tag),
+        score: Number(b.war_score_us || 0) + ops.ptsB,
+      },
+    };
+  });
+
+  const seenHeadlines = new Set<string>();
+  const recentWarChronicles: Array<{ at: string; type: string; headline: string }> = [];
+  for (const row of (chronRes.rows || []) as PublicChronicleRow[]) {
+    const payload = typeof row.payload === 'string'
+      ? (() => { try { return JSON.parse(row.payload) as Record<string, unknown>; } catch { return {}; } })()
+      : (row.payload || {});
+    const rivalName = String(payload.against || payload.rival || payload.them || 'a rival family');
+    const scoreStr = payload.us != null && payload.them != null ? ` (${Number(payload.us)}–${Number(payload.them)})` : '';
+    const verb = row.type === 'war_won' ? 'Victory over'
+      : row.type === 'war_lost' ? 'Fell in war against'
+      : row.type === 'war_truce' ? 'Signed truce with'
+      : 'Stalemate with';
+    const headline = `${verb} ${rivalName}${scoreStr}`;
+    const key = `${row.type}:${headline}`;
+    if (seenHeadlines.has(key)) continue;
+    seenHeadlines.add(key);
+    recentWarChronicles.push({
+      at: new Date(row.created_at).toISOString(),
+      type: String(row.type),
+      headline,
+    });
+    if (recentWarChronicles.length >= 4) break;
+  }
+
+  return { flashpoint, activeWars, recentWarChronicles };
 }
 
 export async function buildCityBlotterItems(pool: Queryable, perSource = 10): Promise<DomainValue[]> {

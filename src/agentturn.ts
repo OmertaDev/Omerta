@@ -31,6 +31,7 @@ import { cornerBoard } from './corner.ts';
 import { speakeasyOwnedOf } from './speakeasy.ts';
 import { cluePuzzleOf, publicCluePuzzle } from './clue-puzzles.ts';
 import { cityEncountersBoard, loadMysteryProjection } from './worldgraph.ts';
+import { FLASHPOINT_COOP_NERVE, FLASHPOINT_ROLES } from './flashpoints.ts';
 
 const RANKING = Object.freeze({
   method: 'cash_equivalent', cashUnit: 'dollars', respectCashValue: 25,
@@ -1337,6 +1338,7 @@ async function progressionActions(
       basis: 'Stocks baseline ammunition for self-defense and mission readiness from surplus cash.' }));
   }
   const fp = flashpointOf();
+  let queuedFpTravel = false;
   if (Number(ch.flashpoint_claimed_slot || 0) < fp.slot) {
     const lvl = levelOf(Number(ch.respect));
     const surgeCash = Math.min(FLASHPOINT.SURGE_CAP, FLASHPOINT.SURGE_BASE + lvl * FLASHPOINT.SURGE_PER_LVL);
@@ -1359,6 +1361,7 @@ async function progressionActions(
       && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY
       && cash - travelFare >= reserve
       && surgeCash > travelFare * 2) {
+      queuedFpTravel = true;
       out.push(valued({
         id: `flashpoint:travel:${fp.districtId}`, kind: 'flashpoint_travel',
         label: `Travel to ${fp.districtName} for ${fp.title}`,
@@ -1367,6 +1370,50 @@ async function progressionActions(
         reward: { unlocksFlashpointCash: surgeCash }, risk: { level: 'low' },
       }, { cash: Math.round((surgeCash - travelFare) * 0.25), confidence: 0.8,
         basis: 'Travels to the active 2-hour Flashpoint district so the next street job unlocks its surge payout and +20% Inside Tip drop rate.' }));
+    }
+  }
+  if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)) {
+    const coopRows = (await db.query(
+      'SELECT role_id, account_id, settled FROM flashpoint_contributions WHERE slot=$1',
+      [fp.slot],
+    )).rows as Array<{ role_id: string; account_id: string; settled: boolean }>;
+    const coopSettled = coopRows.some((r) => Boolean(r.settled));
+    const alreadyInCoop = coopRows.some((r) => String(r.account_id) === String(ch.account_id));
+    if (!coopSettled && !alreadyInCoop) {
+      const taken = new Set(coopRows.map((r) => String(r.role_id)));
+      const openRoles = FLASHPOINT_ROLES.filter((r) => !taken.has(r.id));
+      if (openRoles.length > 0) {
+        const bestRole = [...openRoles].sort((a, b) => Number(ch[b.stat] || 5) - Number(ch[a.stat] || 5))[0];
+        const nextCrew = coopRows.length + 1;
+        const completesFullCrew = nextCrew >= FLASHPOINT_ROLES.length;
+        const estShare = Math.round(((36_000 + nextCrew * 12_000) * (completesFullCrew ? 1.25 : 1)) / Math.max(2, nextCrew));
+        const estRespect = completesFullCrew ? 28 : 16;
+        if (ch.loc === fp.districtId && Number(ch.nerve) >= FLASHPOINT_COOP_NERVE) {
+          out.push(valued({
+            id: `flashpoint:coop:${bestRole.id}`, kind: 'flashpoint_coop_join',
+            label: `Join ${fp.title} Flashpoint Co-op as ${bestRole.name} (${coopRows.length}/${FLASHPOINT_ROLES.length} seats)`,
+            method: 'POST', path: '/v1/flashpoints/coop/join', body: { roleId: bestRole.id }, executable: true,
+            cost: { nerve: FLASHPOINT_COOP_NERVE },
+            reward: { cash: { gross: estShare, net: estShare }, respect: estRespect },
+            risk: { level: 'low' },
+          }, { cash: estShare, respect: estRespect, confidence: coopRows.length >= 1 ? 0.92 : 0.72,
+            basis: 'Asynchronous 2-hour district Flashpoint Co-op seat; 4th seat triggers an immediate 1.25x full-crew payout and Hot Drop pity.' }));
+        } else if (!queuedFpTravel
+          && ch.loc !== fp.districtId
+          && Number(ch.nerve) >= FLASHPOINT_COOP_NERVE
+          && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY
+          && cash - travelFare >= reserve
+          && estShare > travelFare * 2) {
+          out.push(valued({
+            id: `flashpoint:travel:${fp.districtId}`, kind: 'flashpoint_travel',
+            label: `Travel to ${fp.districtName} for ${fp.title} Co-op`,
+            method: 'POST', path: `/v1/travel/${fp.districtId}`, body: {}, executable: true,
+            cost: { cash: travelFare, energy: CONSTANTS.TRAVEL_ENERGY },
+            reward: { unlocksFlashpointCash: estShare }, risk: { level: 'low' },
+          }, { cash: Math.round((estShare - travelFare) * 0.35), confidence: 0.78,
+            basis: 'Travels to the active 2-hour Flashpoint district to claim an open asynchronous co-op heist seat.' }));
+        }
+      }
     }
   }
   return out;

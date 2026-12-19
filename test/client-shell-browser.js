@@ -43,8 +43,22 @@ try {
   assert.ok(!landing.body.includes('async function act(') && !landing.body.includes('createOmertaWorkspace?.('));
   assert.ok(!landing.body.includes('<script src="/ux-') && !landing.body.includes('rel="stylesheet" href="/ux-'));
   const code = await app.inject(config.runtime);
-  assert.equal(code.body, runtime, 'The served program is exactly the reviewed canonical game source.');
-  assert.equal(code.headers['cache-control'], 'no-store', 'The existing service worker must not retain an old virtual program.');
+  const runtimePath = new URL(config.runtime, base).pathname;
+  const isDistRuntime = runtimePath.startsWith('/dist/game-runtime.');
+  if (isDistRuntime) {
+    assert.ok(code.rawPayload.length > 0 && code.rawPayload.length < Buffer.byteLength(runtime),
+      'Minified dist runtime saves bytes over raw canonical source.');
+    assert.match(String(code.headers['cache-control'] || ''), /immutable/i,
+      'Content-hashed dist runtime is served with immutable cache headers.');
+    const rawRevMatch = landing.body.match(/client-shell-revision/) ? null : await app.inject('/health');
+    const rev = JSON.parse(rawRevMatch.body).clientBundles.revision;
+    const rawCode = await app.inject(`/game-runtime.js?v=${rev}`);
+    assert.equal(rawCode.body, runtime, 'The canonical fallback runtime endpoint stays exact.');
+    assert.equal(rawCode.headers['cache-control'], 'no-store', 'The fallback runtime never caches stale virtual code.');
+  } else {
+    assert.equal(code.body, runtime, 'The served program is exactly the reviewed canonical game source.');
+    assert.equal(code.headers['cache-control'], 'no-store', 'The existing service worker must not retain an old virtual program.');
+  }
   assert.equal(loader.headers['cache-control'], 'no-store', 'A cached bootstrap must not bypass the current-version handshake.');
   const zipped = await app.inject({ url: config.runtime, headers: { 'accept-encoding': 'gzip' } });
   assert.deepEqual(zlib.gunzipSync(zipped.rawPayload), code.rawPayload);
@@ -72,8 +86,8 @@ try {
     if (path.startsWith('/v1/') && request.method() !== 'GET') gameWrites.push(path);
   });
   await page.goto(base, { waitUntil: 'networkidle' });
-  const gameAssets = new Set([...config.scripts, ...config.styles].map(url => new URL(url, base).pathname));
-  assert.ok(!initialRequests.includes('/game-runtime.js') && !initialRequests.some(url => gameAssets.has(url)), 'First paint requests no game scripts or styles.');
+  const gameAssets = new Set([...config.scripts, ...config.styles, config.runtime].map(url => new URL(url, base).pathname));
+  assert.ok(!initialRequests.includes('/game-runtime.js') && !initialRequests.includes(runtimePath) && !initialRequests.some(url => gameAssets.has(url)), 'First paint requests no game scripts or styles.');
   assert.ok(!initialRequests.includes('/v1/rules'), 'Provider discovery does not transfer the full game catalog.');
   assert.equal(await page.locator('#xoauth-row').isHidden(), true, 'Unconfigured X sign-in stays hidden.');
   await page.locator('#ux-practice summary').click();
@@ -84,17 +98,23 @@ try {
     assert.equal(await page.locator(`[data-practice="${approach}"]`).getAttribute('aria-pressed'), 'true');
   }
   assert.equal(gameWrites.length, 0, 'No-account practice remains entirely local.');
-  assert.ok(!initialRequests.includes('/game-runtime.js') && !initialRequests.some(url => gameAssets.has(url)), 'Practice does not load the game or its enhancement assets.');
+  assert.ok(!initialRequests.includes('/game-runtime.js') && !initialRequests.includes(runtimePath) && !initialRequests.some(url => gameAssets.has(url)), 'Practice does not load the game or its enhancement assets.');
   await page.locator('#site-analytics-choices summary').click();
   await page.getByRole('button', { name: 'Allow counts', exact: true }).click();
   const analytics = [];
   page.on('request', request => { if (new URL(request.url()).pathname === '/site-analytics/event') analytics.push(request.postDataJSON()); });
   let attempts = 0, resume;
   const held = new Promise(resolve => { resume = resolve; });
-  await page.route('**/game-runtime.js?*', async route => {
+  const matchesRuntime = url => {
+    try {
+      const p = new URL(url).pathname;
+      return p === runtimePath || p === '/game-runtime.js';
+    } catch { return false; }
+  };
+  await page.route(matchesRuntime, async route => {
     attempts++;
     if (attempts === 1) await route.fulfill({ status: 503, contentType: 'application/javascript', body: 'Unavailable' });
-    else { await held; await route.fulfill({ status: 200, contentType: 'application/javascript', body: runtime }); }
+    else { await held; await route.fulfill({ status: 200, contentType: 'application/javascript', body: code.body }); }
   });
   await page.locator('#btn-guest').focus(); await page.keyboard.press('Enter');
   await page.getByRole('button', { name: 'Try loading again', exact: true }).waitFor();
@@ -191,11 +211,11 @@ try {
   await rejected.close();
 
   const stale = await browser.newPage({ reducedMotion: 'reduce' });
-  await stale.route('**/game-runtime.js?*', route => route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"client_version_changed"}' }));
+  await stale.route(matchesRuntime, route => route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"client_version_changed"}' }));
   await stale.goto(base + '/#token=' + encodeURIComponent(guest.token));
   await stale.getByRole('button', { name: 'Reload the page', exact: true }).waitFor();
   assert.ok(new URL(stale.url()).hash.includes('token='), 'Version recovery preserves a callback credential until the real program can collect it.');
-  await stale.unroute('**/game-runtime.js?*');
+  await stale.unroute(matchesRuntime);
   await stale.getByRole('button', { name: 'Reload the page', exact: true }).click();
   await stale.locator('#screen-main:not(.hidden)').waitFor();
   assert.equal(new URL(stale.url()).hash, ''); await stale.close();
@@ -223,7 +243,7 @@ try {
 
   const broken = await browser.newPage({ reducedMotion: 'reduce' });
   broken.on('pageerror', () => {}); let brokenLoads = 0;
-  await broken.route('**/game-runtime.js?*', route => { brokenLoads++; return route.fulfill({ status: 200, contentType: 'application/javascript', body: 'throw new Error("Intentional initialization failure")' }); });
+  await broken.route(matchesRuntime, route => { brokenLoads++; return route.fulfill({ status: 200, contentType: 'application/javascript', body: 'throw new Error("Intentional initialization failure")' }); });
   await broken.goto(base); await broken.locator('#btn-guest').click();
   await broken.getByRole('button', { name: 'Reload the page', exact: true }).waitFor();
   assert.equal(brokenLoads, 1, 'A partial initialization offers a reload instead of evaluating the game twice.');

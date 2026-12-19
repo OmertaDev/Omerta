@@ -181,7 +181,7 @@ services:
   - type: web
     name: omerta-api
     runtime: node
-    plan: standard               # 2 GB RAM / 1 CPU (~$25/mo) — launch headroom for concurrent WS connections & PNG card unfurls.
+    plan: starter                # 512 MB RAM / 0.5 CPU — matches live Render service; scale DB before web CPU (see measured table below).
     # ⚠ RUN EXACTLY ONE INSTANCE OF THIS SERVICE BY DEFAULT (numInstances is deliberately not declared —
     # it defaults to 1). Cross-replica coordination now covers realtime fanout and flood brakes on Postgres:
     #   · the in-process event bus (game.js `bus`) + socket revocations — bridged across replicas over

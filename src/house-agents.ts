@@ -33,6 +33,7 @@ import * as Sov from './sov.ts';
 import * as Speakeasy from './speakeasy.ts';
 import * as Stable from './stable.ts';
 import * as Syndicate from './syndicate.ts';
+import { currentFlashpointSlot, joinFlashpointCoop } from './flashpoints.ts';
 import * as Territory from './territory.ts';
 import * as Underworld from './underworld.ts';
 import { agentTurn } from './agentturn.ts';
@@ -87,6 +88,20 @@ function houseActionLockHooks(actionId: string) {
       },
     };
   }
+  if (/^flashpoint:coop:([a-z]+)$/.test(actionId)) {
+    return {
+      beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
+        const slot = currentFlashpointSlot();
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
+        const peerRows = (await client.query(
+          'SELECT character_id FROM flashpoint_contributions WHERE slot=$1 AND NOT settled',
+          [slot],
+        )).rows as Array<{ character_id?: string }>;
+        const ids = [...new Set([meRow?.id, ...peerRows.map((r) => r.character_id)].filter((x): x is string => Boolean(x)))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    };
+  }
   if (actionId === 'bank:deposit') {
     return {
       beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
@@ -107,6 +122,7 @@ function requiresCounterpartyLock(action: DomainValue) {
   if (id.startsWith('organization:crew:')) return true;
   if (/^b2b:fill:([^:]+)$/.test(id)) return true;
   if (/^retainer:fulfill:([^:]+)$/.test(id)) return true;
+  if (/^flashpoint:coop:([a-z]+)$/.test(id)) return true;
   if (id === 'bank:deposit') return true;
   if (action?.kind === 'ally_rescue' || /^rescue:([^:]+)$/.test(id)) return true;
   if (action?.kind === 'loan_repay' && action?.path !== '/v1/loans/house/repay') return true;
@@ -255,6 +271,8 @@ async function executeHouseAction(action: DomainValue, ch: CharacterRecord, clie
       return Syndicate.fulfillAgentRetainer(ch, tail('/v1/syndicate/retainers/').replace(/\/fulfill$/, ''), client, h);
     case 'flashpoint_claim':
       return Syndicate.takeFlashpointSurge(ch, client, h);
+    case 'flashpoint_coop_join':
+      return joinFlashpointCoop(ch, String(action.body?.roleId || ''), client, h);
     case 'cellblock_work':
       return Syndicate.workCellblockAngle(ch, client, h);
     case 'bank_deposit':

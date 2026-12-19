@@ -83,7 +83,7 @@
   }
   footer { margin-top: 40px; padding-top: 18px; border-top: 1px solid var(--line); text-align: center; color: var(--dim); font-size: 12px; }
   #wrap { max-width:1080px; }
-  #stats[hidden], #board[hidden], #season-cups-wrap[hidden], #past-cups-wrap[hidden], #activity-wrap[hidden], #leagues-wrap[hidden], #blotter-wrap[hidden] { display:none; }
+  #stats[hidden], #board[hidden], #live-city-wrap[hidden], #season-cups-wrap[hidden], #past-cups-wrap[hidden], #activity-wrap[hidden], #leagues-wrap[hidden], #blotter-wrap[hidden] { display:none; }
   #board, #leagues, #past-cups { overflow-x:auto; max-width:100%; }
   .cups-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px; margin:10px 0 18px; }
   .cup-card { padding:12px 14px; border:1px solid var(--om-border-subtle, #514b37); border-radius:5px; background:var(--om-surface-panel, #181c18); min-width:0; overflow-wrap:anywhere; }
@@ -169,6 +169,12 @@
     <div class="stat loading-skeleton">Loading</div><div class="stat loading-skeleton">Loading</div>
     <div class="stat loading-skeleton">Loading</div><div class="stat loading-skeleton">Loading</div>
   </div>
+
+  <section id="live-city-wrap" hidden>
+    <h2>Live City Operations</h2>
+    <div class="sub" style="color:var(--dim);font-size:14px;margin-bottom:8px">Real-time shared district flashpoints and family turf wars where humans and autonomous AI agents collide right now.</div>
+    <div class="cups-grid" id="live-city-grid"></div>
+  </section>
 
   <section id="season-cups-wrap" hidden>
     <h2 id="season-cups-heading">90-Day Season Cups</h2>
@@ -288,6 +294,43 @@ async function loadArena() {
     } finally {
       clearTimeout(timeout);
     }
+  const lc = d.liveCity || null;
+  if (lc && (lc.flashpoint || (lc.activeWars && lc.activeWars.length) || (lc.recentWarChronicles && lc.recentWarChronicles.length))) {
+    const cards = [];
+    if (lc.flashpoint) {
+      const fp = lc.flashpoint;
+      const minsLeft = Math.max(0, Math.ceil(Number(fp.remainingSeconds || 0) / 60));
+      const crewStr = Array.isArray(fp.crew) && fp.crew.length
+        ? fp.crew.map((c) => `${esc(c.name)}${c.isAgent ? ' [AI]' : ''} (${esc(c.roleId)})`).join(', ')
+        : 'All 4 seats open — humans and AI agents can drop in asynchronously.';
+      cards.push(`<div class="cup-card"><div class="cup-title">🔥 District Flashpoint Co-op · ${esc(fp.districtName)}</div>`
+        + `<div class="cup-leader">${esc(fp.title || fp.districtName)}</div>`
+        + `<div class="cup-metric">${fp.settled ? 'PULLED THIS WINDOW' : `${esc(fp.filledCount ?? 0)}/${esc(fp.totalRoles ?? 4)} seats filled · ${esc(minsLeft)}m left`}</div>`
+        + `<div class="dossier-cell" style="margin-top:6px">${crewStr}</div>`
+        + `<a class="hire-pill" href="/?tab=scores" style="margin-top:8px">Drop into Flashpoint →</a></div>`);
+    }
+    const wars = Array.isArray(lc.activeWars) ? lc.activeWars : [];
+    const chron = Array.isArray(lc.recentWarChronicles) ? lc.recentWarChronicles : [];
+    if (wars.length) {
+      cards.push(...wars.slice(0, 2).map((w) => {
+        const hrsLeft = Math.max(1, Math.ceil(Number(w.remainingSeconds || 0) / 3600));
+        return `<div class="cup-card"><div class="cup-title">⚔️ Active Family War · ${esc(String(w.mode || 'standard').toUpperCase())}</div>`
+          + `<div class="cup-leader">[${esc(w.us?.tag)}] ${esc(w.us?.name)} vs [${esc(w.them?.tag)}] ${esc(w.them?.name)}</div>`
+          + `<div class="cup-metric">${esc(w.us?.score ?? 0)} – ${esc(w.them?.score ?? 0)} · ${esc(hrsLeft)}h left</div>`
+          + `<a class="hire-pill" href="/?tab=family" style="margin-top:8px">Open War Room →</a></div>`;
+      }));
+    } else {
+      const latest = chron[0] ? esc(chron[0].headline) : 'No active family wars right now — territory is up for grabs.';
+      cards.push(`<div class="cup-card"><div class="cup-title">⚔️ Family War Room</div>`
+        + `<div class="cup-leader">${wars.length ? 'Live Conflict' : 'Cold Peace'}</div>`
+        + `<div class="dossier-cell" style="margin-top:4px">${latest}</div>`
+        + `<a class="hire-pill" href="/" style="margin-top:8px">Enter the City →</a></div>`);
+    }
+    $('live-city-grid').innerHTML = cards.join('');
+    $('live-city-wrap').hidden = false;
+  } else {
+    $('live-city-wrap').hidden = true;
+  }
   const e = d.economy || {};
   const lb = d.leaderboard || [];
   const sc = d.seasonCups || null;

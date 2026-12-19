@@ -17302,7 +17302,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.innerHTML = `
       ${fp.districtId ? `
       <h2>🔥 District Flashpoint Co-op <span class="d" style="font-size:11.5px">— asynchronous 2h drop-in score</span></h2>
-      <div class="card" id="scores-flashpoint-coop" style="border-color:var(--gold);margin-bottom:12px">
+      <div class="card" id="scores-flashpoint-coop" data-retro-scores-target="flashpoint" style="border-color:var(--gold);margin-bottom:12px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <span class="t" style="color:var(--gold)">${esc(fp.title || fp.districtName)}</span>
           <span class="chip ${fp.settled ? 'good' : ''}">${fp.settled ? 'PULLED' : `${fmt(fp.filledCount || 0)}/${fmt(fp.totalRoles || 4)} roles · ${mins(fp.remainingSeconds || 0)} left`}</span>
@@ -19693,7 +19693,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     // case a player is actually watching FRESHER than the every-tick poll it replaced.
     if (crossed && me && !document.hidden) renderActive();
   }
-  setInterval(tickCooldowns, 1000);
+  const COOLDOWN_TICK_MS = 1000;
+  window.__omertaCooldownTickMs = COOLDOWN_TICK_MS;
+  setInterval(tickCooldowns, COOLDOWN_TICK_MS);
   // helper for renderers: a live countdown span from a seconds-remaining number
   const cd = (seconds, ready) => Number(seconds) > 0
     ? `<span class="cdt" data-until="${Date.now() + Number(seconds) * 1000}"${ready ? ` data-ready="${esc(ready)}"` : ''}></span>`

@@ -57,6 +57,7 @@ try{
    await page.locator('[data-tune="'+car+'"]').waitFor();
    await pit.getByText('No cooldown',{exact:true}).waitFor();
    await pit.getByRole('button',{name:'View garage'}).press('Enter');
+   await page.waitForFunction(()=>document.activeElement?.id==='retro-race-garage',null,{timeout:3000});
    assert.equal(await page.evaluate(()=>document.activeElement?.id),'retro-race-garage');
    assert.deepEqual(posts,[]);
    const cash=(await actor()).cash, before=await api('GET','/v1/races',token);

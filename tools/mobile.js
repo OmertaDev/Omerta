@@ -946,6 +946,8 @@ for (const vp of VIEWPORTS) {
   // client rather than written down here, and a client that changes its period moves this window
   // with it instead of silently drifting out from under it.
   const readTick = await page.evaluate(() => {
+    const exposed = Number(window.__omertaCooldownTickMs);
+    if (Number.isFinite(exposed) && exposed > 0) return exposed;
     const m = String(document.documentElement.innerHTML).match(/setInterval\(\s*tickCooldowns\s*,\s*(\d+)\s*\)/);
     return m ? Number(m[1]) : null;
   });

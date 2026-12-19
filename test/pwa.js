@@ -189,13 +189,18 @@ assert.ok(/\.public-nav\s*\{[^}]*padding:\s*calc\(8px \+ var\(--om-safe-area-top
   assert.ok(Array.isArray(moj.beds) && moj.beds.includes('bed-streets'), 'and the beds');
 }
 
-// ── UI-02 buildClientAssets produces content-hashed minified gameStyles bundle ──
+// ── UI-02 + Wave 6: buildClientAssets produces content-hashed minified gameStyles & gameRuntime bundles ──
 {
   const built = await buildClientAssets({ write: false });
   assert.ok(built.bundles?.gameStyles?.url?.startsWith('/dist/game-styles.'), 'build emits immutable game-styles bundle URL');
   assert.ok(built.bundles.gameStyles.minBytes > 0 && built.bundles.gameStyles.minBytes < built.bundles.gameStyles.rawBytes,
     'minified gameStyles saves bytes');
   assert.match(built.bundles.gameStyles.sourceRevision, /^[a-f0-9]{16}$/, 'gameStyles carries canonical sourceRevision');
+  assert.ok(built.bundles?.gameRuntime?.url?.startsWith('/dist/game-runtime.'), 'build emits immutable game-runtime bundle URL');
+  assert.ok(built.bundles.gameRuntime.minBytes > 0 && built.bundles.gameRuntime.minBytes < built.bundles.gameRuntime.rawBytes * 0.85,
+    `minified gameRuntime saves >=15% (${built.bundles.gameRuntime.rawBytes} -> ${built.bundles.gameRuntime.minBytes})`);
+  assert.equal(built.bundles.gameRuntime.sourceRevision, built.bundles.gameStyles.sourceRevision,
+    'gameRuntime shares canonical sourceRevision with gameStyles');
 }
 
 // ── Wave 4: /health exposes clientBundles status + /v1/mod/economy-telemetry enforces modAuth & returns snapshot ──
