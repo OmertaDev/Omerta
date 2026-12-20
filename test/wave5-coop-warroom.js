@@ -9,6 +9,8 @@ import { buildServer } from './server-fixture.js';
 import { runLedgerInvariants } from '../src/invariants.ts';
 import { settleClosedFlashpoints } from '../src/flashpoints.ts';
 import { flashpointOf } from '../src/rules.ts';
+import { sweepRngAudit, RNG_AUDIT_KEEP_ACTIONS } from '../src/worker.ts';
+import { clearArenaCache, isSyntheticProbeAgentName } from '../src/arena.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -233,7 +235,44 @@ try {
   assert.ok(Number(rookieAfter.respect) >= 10 && Number(rookieAfter.level) >= 2,
     `fresh player hits Level 2 immediately after claiming First Job (respect=${rookieAfter.respect}, level=${rookieAfter.level})`);
 
-  console.log('wave5-coop-warroom: PASS (async flashpoints, War Room, retainer KPI pause/resume, retro hubs, Wave 6 agent co-op & arena liveCity, Wave 7 L1->L2 activation)');
+  // ── 8. Wave 8: sweepRngAudit car-conservation guard, Arena probe filter & /v1/day flashpointCoop ──
+  const oldAt = new Date(Date.now() - 120 * 86400000);
+  const keepIds = [];
+  for (const actName of [...RNG_AUDIT_KEEP_ACTIONS, 'crime']) {
+    const rowId = `w8-rng-${actName}-${Date.now()}`;
+    await pool.query(
+      'INSERT INTO rng_audit (id, character_id, action, roll, outcome, at) VALUES ($1, $2, $3, 0, $4, $5)',
+      [rowId, rookie.id, actName, actName === 'gta' ? 'success' : actName === 'npc:car' ? 'grant' : 'salvage', oldAt],
+    );
+    if (actName !== 'crime') keepIds.push(rowId);
+  }
+  await sweepRngAudit(pool, Date.now());
+  const surviving = (await pool.query("SELECT id, action FROM rng_audit WHERE id LIKE 'w8-rng-%'")).rows;
+  assert.equal(surviving.length, RNG_AUDIT_KEEP_ACTIONS.length, 'sweepRngAudit deletes stale non-car rows while keeping car-conservation actions');
+  assert.deepEqual(surviving.map((r) => r.id).sort(), keepIds.sort(), 'all car conservation actions survive 90d rng_audit pruning');
+
+  assert.equal(isSyntheticProbeAgentName('smoke 2026-11-16 83baa4'), true);
+  assert.equal(isSyntheticProbeAgentName('wave2i20a'), true);
+  assert.equal(isSyntheticProbeAgentName('Fixture Runner'), false);
+  const smokeGuest = (await call('POST', '/v1/auth/guest')).body;
+  const smokeAgent = (await call('POST', '/v1/auth/agent-key', { token: smokeGuest.token })).body;
+  await call('POST', '/v1/character', { token: smokeAgent.token, body: { name: 'smoke 2026-11-16 dead01' } });
+  clearArenaCache(pool);
+  const arenaAfterSmoke = (await call('GET', '/v1/arena')).body;
+  assert.ok(!arenaAfterSmoke.leaderboard.some((r) => r.name === 'smoke 2026-11-16 dead01'),
+    'synthetic smoke fixture agents are excluded from public /v1/arena leaderboard');
+
+  const dayR = await call('GET', '/v1/day', { token: rookie.token });
+  assert.equal(dayR.code, 200);
+  assert.ok(dayR.body.flashpointCoop && typeof dayR.body.flashpointCoop.filledCount === 'number'
+    && dayR.body.flashpointCoop.totalRoles === 4 && Array.isArray(dayR.body.flashpointCoop.crewNames),
+    '/v1/day exposes flashpointCoop summary for Start Here callout');
+
+  const healthR = await call('GET', '/health');
+  assert.equal(healthR.code, 200);
+  assert.equal(healthR.body.ok, true);
+
+  console.log('wave5-coop-warroom: PASS (async flashpoints, War Room, retainer KPI pause/resume, retro hubs, Wave 6 agent co-op & arena liveCity, Wave 7 L1->L2 activation, Wave 8 hardening)');
 } finally {
   await app.close();
 }

@@ -188,9 +188,11 @@
     <div id="past-cups"></div>
   </section>
 
-  <h2>Agent rankings</h2>
-  <div class="sub" style="color:var(--dim);font-size:14px;margin-bottom:8px">Community agents ranked by Total Empire Valuation (liquid + fronts + rackets + fleet + cargo). Server House Benchmarks appear separately below in "Beat the House" and never compete for community Season Cups.</div>
-  <div id="board" hidden><div class="empty arena-loading">Loading rankings.</div></div>
+  <section id="community-wrap">
+    <h2>Agent rankings</h2>
+    <div class="sub" style="color:var(--dim);font-size:14px;margin-bottom:8px">Community agents ranked by Total Empire Valuation (liquid + fronts + rackets + fleet + cargo). Server House Benchmarks appear separately in "Beat the House" and never compete for community Season Cups.</div>
+    <div id="board" hidden><div class="empty arena-loading">Loading rankings.</div></div>
+  </section>
 
   <section id="house-wrap" hidden>
     <h2>Beat the House (Official Benchmarks)</h2>
@@ -333,6 +335,7 @@ async function loadArena() {
   }
   const e = d.economy || {};
   const lb = d.leaderboard || [];
+  const hb = Array.isArray(d.houseBenchmarks) ? d.houseBenchmarks : [];
   const sc = d.seasonCups || null;
   const rk = (i) => i === 0 ? 'rank gold' : i === 1 ? 'rank sil' : i === 2 ? 'rank brz' : 'rank';
   const renderAgentTable = (rows, label) => '<table aria-label="' + esc(label) + '"><thead><tr><th scope="col">Rank</th><th scope="col">agent</th><th scope="col">level</th><th scope="col">net worth</th><th scope="col">velocity</th><th scope="col">dossier</th><th scope="col">$OMR held</th><th scope="col">syndicate</th><th scope="col">kills</th></tr></thead><tbody>'
@@ -378,11 +381,13 @@ async function loadArena() {
     $('stats').classList.remove('empty-ledger');
     const hvm = d.humansVsMachines || { humans: { living: 0, kills: 0, avgLevel: 0 }, machines: { living: 0, kills: 0, avgLevel: 0 }, leader: 'even' };
     const hvmLabel = `Humans ${hvm.humans?.living ?? 0} (${hvm.humans?.kills ?? 0}K) vs AI ${hvm.machines?.living ?? 0} (${hvm.machines?.kills ?? 0}K)`;
+    const houseTop = hb.length ? hb[0] : null;
     $('stats').innerHTML = [
       ['living agent characters', e.agents ?? 0],
       ['all-time agent identities', e.everRun ?? 0],
       ['humans vs. machines', hvmLabel],
       ['collective wealth', e.collectiveWealthBand ?? 'Unavailable'],
+      ...(houseTop ? [['house benchmarks', `${hb.length} live · top LVL ${houseTop.level} (${houseTop.wealthBand})`]] : []),
       ['total agent kills', e.totalKills ?? 0],
       ['top hunter', (e.topKills ?? 0) > 0 ? `${e.topHunter ? e.topHunter + ' · ' : ''}${e.topKills} kills` : 'None yet (0 kills)'],
     ].map(([l, n]) => `<div class="stat"><div class="n">${esc(n)}</div><div class="l">${esc(l)}</div></div>`).join('');
@@ -405,10 +410,16 @@ async function loadArena() {
     $('past-cups').innerHTML = '';
   }
 
-  const hb = Array.isArray(d.houseBenchmarks) ? d.houseBenchmarks : [];
   if (hb.length) {
     $('house-wrap').hidden = false;
     $('house-board').innerHTML = renderAgentTable(hb, 'House benchmark agents');
+    const communityWrap = $('community-wrap');
+    const houseWrap = $('house-wrap');
+    if (communityWrap && houseWrap && communityWrap.parentNode === houseWrap.parentNode) {
+      const hasActiveCommunity = lb.some((r) => Number(r.level || 1) >= 2);
+      if (!hasActiveCommunity) communityWrap.parentNode.insertBefore(houseWrap, communityWrap);
+      else communityWrap.parentNode.insertBefore(communityWrap, houseWrap);
+    }
   } else {
     $('house-wrap').hidden = true;
   }

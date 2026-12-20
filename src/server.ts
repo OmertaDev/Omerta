@@ -1194,7 +1194,7 @@ export async function buildServer() {
     } catch { /* the worker_heartbeat read failing is itself a DB issue, already covered by body.db */ }
     return { body, code };
   };
-  app.get('/health', async (req: DomainValue, reply: DomainValue) => {
+  app.get('/health', { logLevel: 'silent' }, async (req: DomainValue, reply: DomainValue) => {
     if (Date.now() - healthAt >= healthTtl()) {
       healthInFlight ||= checkHealth()
         .then((r: DomainValue) => { healthAt = Date.now(); healthBody = r.body; healthCode = r.code; })
@@ -1202,7 +1202,10 @@ export async function buildServer() {
         .finally(() => { healthInFlight = null; });
       await healthInFlight;
     }
-    if (healthCode !== 200) reply.code(healthCode).header('retry-after', '15');
+    if (healthCode !== 200) {
+      app.log.warn({ statusCode: healthCode, health: healthBody }, 'health check degraded');
+      reply.code(healthCode).header('retry-after', '15');
+    }
     return healthBody;
   });
   const cachedJwtVerified = Symbol('cachedJwtVerified');

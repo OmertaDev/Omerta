@@ -22,7 +22,8 @@ const draftOf = () => dialog().locator('form').evaluate(n => ({ fields: [...new 
 const navigate = async name => {
   await page.locator('#btn-jump').click(); await page.locator('#jump-q').fill(name);
   await page.locator(`#jump-list [data-jump="${name}"]`).first().click();
-  await page.waitForLoadState('networkidle');
+  await page.locator(`#tab-${name}.on`).waitFor({ state: 'visible', timeout: 12000 });
+  await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
 };
 const missions = async () => {
   await navigate('start');

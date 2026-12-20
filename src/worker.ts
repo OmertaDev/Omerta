@@ -150,6 +150,19 @@ export async function sweepTelemetry(pool: DbPool) {
   return r.rowCount || 0;
 }
 
+// §10.4 car conservation sums all-time gta/npc:car/worldgraph:salvage rows from rng_audit against
+// unpruned transactions & death telemetry, so rolling 90-day retention must keep those action types.
+export const RNG_AUDIT_KEEP_ACTIONS = ['gta', 'npc:car', 'worldgraph:salvage'];
+export async function sweepRngAudit(pool: DbPool, nowMs = Date.now()) {
+  const inList = RNG_AUDIT_KEEP_ACTIONS.map((_: DomainValue, i: DomainValue) => `$${i + 2}`).join(',');
+  return chunkedDelete(
+    pool,
+    'rng_audit',
+    `at < $1 AND action NOT IN (${inList})`,
+    [new Date(nowMs - 90 * 86400000), ...RNG_AUDIT_KEEP_ACTIONS],
+  );
+}
+
 export async function runTimedWorkerJob<T>(
   label: DomainValue,
   fn: () => Promise<T>,
@@ -499,6 +512,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   let oracleKeeperAlerted = false; // the bond-oracle keeper watchdog, same latch discipline
   let liquidityAlerted = false;
   let chainParityAlerted = false;  // the contract-vs-lever split check, same latch discipline
+  let chainParityDormantLogged = false;
   let deskDarkAlerted = false;     // the desk's anchor went stale — same latch, same reason
   const tick = async () => {
     const health = await pingDb(pool);
@@ -597,8 +611,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
         pool, 'notifications', "(delivered AND created_at < now() - interval '30 days') OR created_at < now() - interval '60 days'")),
       () => safe('email auth code retention', () => chunkedDelete(
         pool, 'email_auth_codes', "expires_at < now() - interval '1 day'")),
-      () => safe('rng audit retention', () => chunkedDelete(
-        pool, 'rng_audit', 'at < $1', [new Date(nowMs - 90 * 86400000)])),
+      () => safe('rng audit retention', () => sweepRngAudit(pool, nowMs)),
       () => safe('activity log retention', () => chunkedDelete(
         pool, 'activity_log', 'day < $1', [dayOf() - 120])),
     ], 4);
@@ -758,9 +771,15 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
         note: 'Check the named parameters against the active deployment. Keep API and worker configuration '
           + 'in lockstep with the chain. Bond split bps are immutable; fee prices and sell tax are settable.',
       }], 'split'));
-    } else if (sp && sp.state === 'ok' && chainParityAlerted) {
-      chainParityAlerted = false;
-      console.log('✅ chain parity restored — the chain and the levers agree');
+    } else if (sp && sp.state === 'ok') {
+      if (chainParityAlerted) {
+        chainParityAlerted = false;
+        console.log('✅ chain parity restored — the chain and the levers agree');
+      }
+      if (sp.sellTaxDormant && !chainParityDormantLogged) {
+        chainParityDormantLogged = true;
+        console.log('ℹ️ chain parity: OMR/OmertaHook sell tax is dormant at 0 bps on-chain (sync render.yaml SELL_TAX_*=0 to make backend explicit)');
+      }
     }
     const today = dayOf();
     if (today !== lastInvariantDay) {

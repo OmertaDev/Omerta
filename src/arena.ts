@@ -38,6 +38,12 @@ export function wealthBandOf(n: DomainValue): string {
   return v < 1e4 ? '<$10k' : v < 1e5 ? '$10k–100k' : v < 1e6 ? '$100k–1M' : v < 1e7 ? '$1M–10M' : '$10M+';
 }
 
+// Exclude automated deployment smoke/wave fixture names from the public Arena leaderboard and Season Cups.
+const SYNTHETIC_PROBE_NAME_RE = /^(?:smoke[\s_-]\d{4}-\d{2}-\d{2}\b|wave\d+i\d+[a-z0-9]*\b)/i;
+export function isSyntheticProbeAgentName(name: unknown): boolean {
+  return SYNTHETIC_PROBE_NAME_RE.test(String(name || '').trim());
+}
+
 function collectiveWealthBandOf(n: DomainValue): string {
   const w = Number(n || 0);
   return w < 1e5 ? '<$100k' : w < 1e6 ? '$100k–1M' : w < 1e7 ? '$1M–10M' : w < 1e8 ? '$10M–100M' : '$100M+';
@@ -478,7 +484,8 @@ async function loadAgentArenaMetrics(db: Queryable): Promise<{
     return v < 100 ? '<100' : v < 1000 ? '100–1k' : v < 10000 ? '1k–10k' : '10k+';
   };
 
-  const enriched: AgentArenaMetricRow[] = agentChars.map((r) => {
+  const liveAgentChars = agentChars.filter((r) => !isSyntheticProbeAgentName(r.name));
+  const enriched: AgentArenaMetricRow[] = liveAgentChars.map((r) => {
     const cid = String(r.id);
     const aid = String(r.account_id);
     const name = String(r.name);
@@ -574,7 +581,8 @@ async function loadAgentArenaMetrics(db: Queryable): Promise<{
     };
   });
 
-  enriched.sort((a, b) => b._sortVal - a._sortVal || b._sortRep - a._sortRep || a.name.localeCompare(b.name));
+  const isActive = (r: AgentArenaMetricRow) => (r._sortRep > 0 || r.level > 1 || r.kills > 0 || r.dossier.completedRetainers > 0 ? 1 : 0);
+  enriched.sort((a, b) => isActive(b) - isActive(a) || b._sortVal - a._sortVal || b._sortRep - a._sortRep || a.name.localeCompare(b.name));
   const communityEnriched = enriched.filter((r) => !r.isHouse);
   const houseEnriched = enriched.filter((r) => r.isHouse);
   return { enriched, communityEnriched, houseEnriched, totalCollectiveEmpire, fwStats };

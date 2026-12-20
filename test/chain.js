@@ -973,6 +973,26 @@ const d0Toll = await driftOf('$OMR conservation');
   assert.deepEqual(p.mismatches.map((m) => m.what), ['OMR.sellTaxBps'],
     '…and on the ERC-20 layer, which is armed independently');
 
+  // Wave 8: On-chain sell tax explicitly dormant at 0 across both layers does not fire a false
+  // split-drift alarm while SELL_TAX_BPS env is unset, yet STILL alarms if explicitly armed.
+  const prevSellTaxEnv = process.env.SELL_TAX_BPS;
+  try {
+    delete process.env.SELL_TAX_BPS;
+    const dormantTax = { ...full, omrSellTaxBps: 0, omrTaxDevBps: 0, omrTaxRwaBps: 0, omrTaxCommunityBps: 0,
+      hookSellTaxBps: 0, hookTaxDevBps: 0, hookTaxRwaBps: 0, hookTaxCommunityBps: 0 };
+    __setChainParamsReader(async () => dormantTax);
+    p = await chainParity();
+    assert.equal(p.state, 'ok', 'all-zero dormant on-chain sell tax does not false-alarm when SELL_TAX_BPS is unset');
+    assert.equal(p.sellTaxDormant, true, 'dormant on-chain sell tax is explicitly flagged');
+    process.env.SELL_TAX_BPS = String(SELL_TAX.BPS);
+    p = await chainParity();
+    assert.equal(p.state, 'mismatch', 'explicitly armed SELL_TAX_BPS still alarms when chain is 0');
+    assert.ok(p.mismatches.some((m) => m.what === 'OMR.sellTaxBps'));
+  } finally {
+    if (prevSellTaxEnv === undefined) delete process.env.SELL_TAX_BPS;
+    else process.env.SELL_TAX_BPS = prevSellTaxEnv;
+  }
+
   __setChainParamsReader(null);
   console.log('  ✓ chain parity: all five values the chain holds and the backend restates are crossed '
     + '(the two splits, the two fee prices, the withdrawal cap and the sell tax on both layers)');
