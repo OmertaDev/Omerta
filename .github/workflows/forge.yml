@@ -17,6 +17,7 @@ on:
       - 'tools/dexbot-e2e.js'
       - 'src/stockdeliver.ts'          # the 6551 + StockVault legs the second prover executes
       - 'tools/stock-e2e.js'
+      - 'tools/deed-actor-e2e.js'
       - 'src/liquidity*.ts'
       - 'src/keepertransactions.ts'
       - 'tools/liquidity-*.js'
@@ -45,6 +46,7 @@ on:
       - 'tools/dexbot-e2e.js'
       - 'src/stockdeliver.ts'
       - 'tools/stock-e2e.js'
+      - 'tools/deed-actor-e2e.js'
       - 'src/liquidity*.ts'
       - 'src/keepertransactions.ts'
       - 'tools/liquidity-*.js'
@@ -220,6 +222,10 @@ jobs:
       - name: the stock rail on a real chain (stock-e2e)
         working-directory: .
         run: npm run stock-e2e
+
+      - name: StreetDeed actor TBA + atomic settlement on a real chain (deed-actor-e2e)
+        working-directory: .
+        run: npm run deed-actor-e2e
 
       - name: unsigned liquidity deployment plan and actual keeper flow
         working-directory: .
