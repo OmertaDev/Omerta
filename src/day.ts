@@ -18,6 +18,8 @@ import { unclaimedCityIntelCountOf } from './syndicate.ts';
 import { accrued, decayedScrutiny, isCold, isTorched } from './business.ts';
 import { dailyCaperSeedOf } from './caper.ts';
 import { comebackBoard } from './comeback.ts';
+import { flashpointCoopBoard } from './flashpoints.ts';
+import { territoryOf } from './territory.ts';
 
 export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: ActionContext) {
   let streak: DomainValue;
@@ -31,6 +33,11 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   let readyBatches = 0;
   let arrivedConvoy: DomainValue = null;
   let unclaimedIntel = 0;
+  let terrRows: DomainValue[] = [];
+  let fpCoop: Awaited<ReturnType<typeof flashpointCoopBoard>> | null = null;
+  const acctId = String(h?.accountId || ch.account_id || '');
+  const qTerritory = () => (h?.owned?.gangId ? territoryOf(client, h.owned.gangId).catch(() => []) : Promise.resolve([]));
+  const qFlashpointCoop = () => flashpointCoopBoard(client, ch, acctId).catch(() => null);
 
   const qSearches = () => client.query('SELECT COUNT(*) n FROM searches WHERE target=$1', [ch.id]);
   const qDebt = () => client.query(
@@ -51,7 +58,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   );
 
   if (h?.readOnly) {
-    const [sRes, dRes, hRes, cRes, rRes, srRes, dbRes, bzRes, btRes, cvRes, uiRes] = await Promise.all([
+    const [sRes, dRes, hRes, cRes, rRes, srRes, dbRes, bzRes, btRes, cvRes, uiRes, trRes, fpRes] = await Promise.all([
       streakBoard(ch, client),
       getDaily(client, ch.id),
       hustleBoard(ch, client),
@@ -63,6 +70,8 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       qBatches(),
       qConvoy(),
       unclaimedCityIntelCountOf(client, ch.account_id, ch),
+      qTerritory(),
+      qFlashpointCoop(),
     ]);
     streak = sRes;
     daily = dRes;
@@ -75,6 +84,8 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     readyBatches = Number(btRes.rows[0]?.n || 0);
     arrivedConvoy = cvRes.rows[0];
     unclaimedIntel = uiRes;
+    terrRows = trRes;
+    fpCoop = fpRes;
   } else {
     streak = await streakBoard(ch, client);
     daily = await getDaily(client, ch.id);
@@ -87,6 +98,8 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     readyBatches = Number((await qBatches()).rows[0]?.n || 0);
     arrivedConvoy = (await qConvoy()).rows[0];
     unclaimedIntel = await unclaimedCityIntelCountOf(client, ch.account_id, ch);
+    terrRows = await qTerritory();
+    fpCoop = await qFlashpointCoop();
   }
   const items: DomainValue[] = [];
 
@@ -252,13 +265,44 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       cta: 'Seal Family Trust', tab: 'profile', actionMethod: 'POST', actionPath: '/v1/syndicate/will', actionBody: { kind: 'trust' },
     });
   }
+  if (terrRows.length > 0 && canActOnStreet && !ch.indicted_at) {
+    const safeTerritoryPending = terrRows
+      .filter((r: DomainValue) => !r.cold && !r.raidRisk && Number(r.pending || 0) > 0)
+      .reduce((sum: number, r: DomainValue) => sum + Math.floor(Number(r.pending || 0)), 0);
+    if (safeTerritoryPending >= 100) {
+      alerts.push({
+        id: 'territory_sweep', severity: 'ready', icon: '🏴',
+        label: `Family turf banking ${usd(safeTerritoryPending)} safe take`,
+        cta: 'Collect Turf', tab: 'empire',
+        actionMethod: 'POST', actionPath: '/v1/territory/collect', actionBody: {},
+      });
+    }
+  }
   const fp = flashpointOf(nowMs);
+  const flashpointCoop = fpCoop ? {
+    slot: fpCoop.slot,
+    districtId: fpCoop.districtId,
+    districtName: fpCoop.districtName,
+    title: fpCoop.title,
+    remainingSeconds: fpCoop.remainingSeconds,
+    filledCount: fpCoop.filledCount,
+    totalRoles: fpCoop.totalRoles,
+    settled: fpCoop.settled,
+    joinedRole: fpCoop.joinedRole,
+    here: fpCoop.here,
+    estimatedShareCash: fpCoop.estimatedShareCash,
+    crewNames: fpCoop.roles.filter((r) => r.takenBy).map((r) => String(r.takenBy)),
+  } : null;
   if (fp) {
+    const openCoop = flashpointCoop && !flashpointCoop.settled && !flashpointCoop.joinedRole && flashpointCoop.filledCount < flashpointCoop.totalRoles;
+    const seatTxt = flashpointCoop && !flashpointCoop.settled
+      ? ` (${flashpointCoop.filledCount}/${flashpointCoop.totalRoles} seated${flashpointCoop.crewNames.length ? `: ${flashpointCoop.crewNames.slice(0, 2).join(', ')}` : ''})`
+      : '';
     alerts.push({
       id: 'flashpoint', severity: 'info', icon: '🔥',
-      label: `District Flashpoint live in ${fp.districtName} (+surge crime cash & tip odds)`,
-      cta: ch.loc === fp.districtId ? 'Work Flashpoint' : `Travel to ${fp.districtName}`,
-      tab: 'streets',
+      label: `District Flashpoint live in ${fp.districtName}${seatTxt}`,
+      cta: ch.loc === fp.districtId ? (openCoop ? 'Join Co-op' : 'Work Flashpoint') : `Travel to ${fp.districtName}`,
+      tab: ch.loc === fp.districtId && openCoop ? 'scores' : 'streets',
       ...(ch.loc !== fp.districtId && canActOnStreet ? { actionMethod: 'POST', actionPath: `/v1/travel/${fp.districtId}`, actionBody: {} } : {}),
     });
   }
@@ -506,6 +550,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   return {
     items,
     alerts,
+    flashpointCoop,
     ready: readyN,
     done: doneN,
     total: items.length,

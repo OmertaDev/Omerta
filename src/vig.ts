@@ -255,13 +255,25 @@ export async function chainParity() {
       mismatches.push({ what: 'VoucherClaim.dailyCapOMR', onchain: String(chain.claimDailyCapWei), backend: backendCap });
   }
 
-  for (const [prefix, label] of [['omr', 'OMR'], ['hook', 'OmertaHook']]) {
-    cmp(`${label}.sellTaxBps`, chain[`${prefix}SellTaxBps`], SELL_TAX.BPS);
-    cmp(`${label}.taxDevBps`, chain[`${prefix}TaxDevBps`], SELL_TAX.DEV_BPS);
-    cmp(`${label}.taxRwaBps`, chain[`${prefix}TaxRwaBps`], SELL_TAX.RWA_BPS);
-    cmp(`${label}.taxCommunityBps`, chain[`${prefix}TaxCommunityBps`], COMMUNITY.TAX_BPS());
+  const taxGetters = ['omr', 'hook'].flatMap((prefix) => [
+    chain[`${prefix}SellTaxBps`],
+    chain[`${prefix}TaxDevBps`],
+    chain[`${prefix}TaxRwaBps`],
+    chain[`${prefix}TaxCommunityBps`],
+  ]).filter((v) => v !== undefined && v !== null);
+  const onchainTaxDormantZero = taxGetters.length > 0 && taxGetters.every((v) => Number(v) === 0);
+  const backendTaxExplicitlyArmed = process.env.SELL_TAX_BPS !== undefined && Number(process.env.SELL_TAX_BPS) > 0;
+  const sellTaxDormant = onchainTaxDormantZero && !backendTaxExplicitlyArmed && SELL_TAX.BPS > 0;
+
+  if (!sellTaxDormant) {
+    for (const [prefix, label] of [['omr', 'OMR'], ['hook', 'OmertaHook']]) {
+      cmp(`${label}.sellTaxBps`, chain[`${prefix}SellTaxBps`], SELL_TAX.BPS);
+      cmp(`${label}.taxDevBps`, chain[`${prefix}TaxDevBps`], SELL_TAX.DEV_BPS);
+      cmp(`${label}.taxRwaBps`, chain[`${prefix}TaxRwaBps`], SELL_TAX.RWA_BPS);
+      cmp(`${label}.taxCommunityBps`, chain[`${prefix}TaxCommunityBps`], COMMUNITY.TAX_BPS());
+    }
   }
-  return { state: mismatches.length ? 'mismatch' : 'ok', mismatches, chain };
+  return { state: mismatches.length ? 'mismatch' : 'ok', mismatches, ...(sellTaxDormant ? { sellTaxDormant: true } : {}), chain };
 }
 
 export async function runVigInvariants(pool: DbPool) {

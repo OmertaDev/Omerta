@@ -12373,6 +12373,21 @@
           <div class="retro-docket-steps" aria-hidden="true">${Array.from({length:caseTotal},(_,i) =>
             `<span class="${i < caseDone ? 'recorded' : i === caseDone && discovery.actorEligible && !entry.claimed && !p.claimed && !discovery.primaryClaimed ? 'next' : ''}">${String(i+1).padStart(2,'0')}</span>`).join('')}</div>
         </section>` : '';
+    const fpCoop = dy.flashpointCoop || null;
+    const showFpCoopCard = !firstJobBeat && Number(me?.level || 1) >= 2 && fpCoop && !fpCoop.settled && !fpCoop.joinedRole && Number(fpCoop.filledCount || 0) < Number(fpCoop.totalRoles || 4);
+    const flashpointCoopCard = showFpCoopCard ? `
+      <section class="card" id="start-flashpoint-coop" aria-label="Live Flashpoint Co-op" style="margin-bottom:12px;border-color:var(--neon)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="t" style="color:var(--neon)">🔥 Flashpoint Co-op · ${esc(fpCoop.districtName)}</span>
+          <span class="chip good">${fmt(fpCoop.filledCount)}/${fmt(fpCoop.totalRoles)} seated · ~$${fmt(fpCoop.estimatedShareCash)} share</span>
+        </div>
+        <div class="d" style="margin-top:4px">${esc(fpCoop.title)} — ${Array.isArray(fpCoop.crewNames) && fpCoop.crewNames.length ? `Waiting crew: <b>${fpCoop.crewNames.map((n) => esc(n)).join(', ')}</b>.` : 'All 4 seats open for humans &amp; AI.'} Closes in ${mins(fpCoop.remainingSeconds)}.</div>
+        <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
+          ${fpCoop.here
+            ? '<button type="button" class="act prime" data-go-tab="scores">Drop into Co-op →</button>'
+            : `<button type="button" class="act prime" data-do="POST /v1/travel/${esc(fpCoop.districtId)}"${canActOnStart ? '' : ' disabled'}>Travel to ${esc(fpCoop.districtName)} →</button><button type="button" class="act" data-go-tab="scores">Preview Co-op</button>`}
+        </div>
+      </section>` : '';
         detail.innerHTML = `${docket}<span class="t">${esc(p.id)} · ${esc(p.kind.replaceAll('_', ' '))}</span>
           <div class="d">${p.claimed || entry.claimed ? `Already claimed: ${esc(entry.street || p.street || 'this permanent property')}${p.tokenId ? ' · deed ' + esc(p.tokenId) : ''}.` : `Investigation ${Number(entry.steps || 0)}/${config.stepsRequired}${entry.qualified ? ' · claim earned' : ''}.`}</div>
           ${!(p.claimed || entry.claimed) && !discovery.primaryClaimed ? `
@@ -12992,9 +13007,16 @@ async function renderStart() {
       briefingOps.push({ short: 'Check in', method: 'POST', path: '/v1/daily/checkin', body: {} });
     }
     for (const a of alertsList) {
-      if (a.actionMethod && a.actionPath && ['fronts_sweep', 'kitchen_ready', 'convoy_arrived'].includes(a.id)) {
+      if (a.actionMethod && a.actionPath && ['fronts_sweep', 'territory_sweep', 'kitchen_ready', 'convoy_arrived', 'city_intel'].includes(a.id)) {
+        const shortMap = {
+          fronts_sweep: 'Sweep fronts',
+          territory_sweep: 'Collect turf',
+          kitchen_ready: 'Pull lab batch',
+          convoy_arrived: 'Unload convoy',
+          city_intel: 'Extract intel',
+        };
         briefingOps.push({
-          short: a.id === 'fronts_sweep' ? 'Sweep fronts' : a.id === 'kitchen_ready' ? 'Pull lab batch' : 'Unload convoy',
+          short: shortMap[a.id] || a.cta || 'Collect',
           method: a.actionMethod,
           path: a.actionPath,
           body: a.actionBody || {},
@@ -13029,6 +13051,21 @@ async function renderStart() {
           <button type="button" class="act prime" id="start-briefing-sweep">Run ${briefingOps.length} ready op${briefingOps.length === 1 ? '' : 's'} →</button>
           ${phoneUnread > 0 ? '<button type="button" class="act" id="start-briefing-phone">Open Phone</button>' : ''}
         </div>` : ''}
+      </section>` : '';
+    const fpCoop = dy.flashpointCoop || null;
+    const showFpCoopCard = !firstJobBeat && Number(me?.level || 1) >= 2 && fpCoop && !fpCoop.settled && !fpCoop.joinedRole && Number(fpCoop.filledCount || 0) < Number(fpCoop.totalRoles || 4);
+    const flashpointCoopCard = showFpCoopCard ? `
+      <section class="card" id="start-flashpoint-coop" aria-label="Live Flashpoint Co-op" style="margin-bottom:12px;border-color:var(--neon)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="t" style="color:var(--neon)">🔥 Flashpoint Co-op · ${esc(fpCoop.districtName)}</span>
+          <span class="chip good">${fmt(fpCoop.filledCount)}/${fmt(fpCoop.totalRoles)} seated · ~$${fmt(fpCoop.estimatedShareCash)} share</span>
+        </div>
+        <div class="d" style="margin-top:4px">${esc(fpCoop.title)} — ${Array.isArray(fpCoop.crewNames) && fpCoop.crewNames.length ? `Waiting crew: <b>${fpCoop.crewNames.map((n) => esc(n)).join(', ')}</b>.` : 'All 4 seats open for humans &amp; AI.'} Closes in ${mins(fpCoop.remainingSeconds)}.</div>
+        <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
+          ${fpCoop.here
+            ? '<button type="button" class="act prime" data-go-tab="scores">Drop into Co-op →</button>'
+            : `<button type="button" class="act prime" data-do="POST /v1/travel/${esc(fpCoop.districtId)}"${canActOnStart ? '' : ' disabled'}>Travel to ${esc(fpCoop.districtName)} →</button><button type="button" class="act" data-go-tab="scores">Preview Co-op</button>`}
+        </div>
       </section>` : '';
     const alertsCard = alertsList.length ? `
       <div class="card" style="margin-bottom:12px;border-color:var(--gold)">
@@ -13240,7 +13277,6 @@ async function renderStart() {
       <h2>The Situation <span class="d" style="font-size:11.5px">— your threats, your people, and what's ready right now</span></h2>
       <div class="grid">
         ${liveCard}
-        ${ob.allDone ? paperCard : ''}
         ${nem ? `<div class="card" style="border-color:var(--bad)"><span class="t" style="color:var(--bad)">${av(nem.street?.id, 30)}YOUR NEMESIS${nem.street?.alive === false ? ' — LINE FALLEN' : ''}${vouchChipOf(nem.street)}</span>
           <div class="d"><b>${esc(nem.street?.name || 'a fallen line')}</b> has moved on you <b>${nem.total}</b> time${nem.total === 1 ? '' : 's'}${nem.bloodOwed > 0 ? ` — and their line owes yours <b>${nem.bloodOwed} bod${nem.bloodOwed === 1 ? 'y' : 'ies'}</b>` : nem.bloodOwed < 0 ? ` — your line owes theirs ${-nem.bloodOwed}` : ''}.${nem.vendetta?.mine ? ' A vendetta is SWORN.' : ''}${nem.vendetta?.theirs ? ' Their line has sworn one on YOU.' : ''}</div>
           <div class="row">${nem.street?.id ? `<button class="act" data-story="${nem.street.id}" data-story-name="${esc(nem.street.name)}">the story of you two</button><button class="act" data-go-tab="pvp">settle it →</button>${me?.name ? `<a class="act" href="${xIntent(`Me vs ${nem.street.name} in OMERTÀ — ${nem.total} bod${nem.total === 1 ? 'y' : 'ies'} between us and counting. Come help me end them.`, beefUrl(me.name, nem.street.name))}" target="_blank" rel="noopener noreferrer" data-beacon="beef">call them out ↗</a>` : ''}` : `<button class="act" ${''}disabled>their line is dead — for now</button>`}</div></div>` : ''}
@@ -13507,7 +13543,7 @@ async function renderStart() {
       ${!ob.allDone ? paperCard : ''}
       ${(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}
       <details class="start-tour"><summary>Find your path through the city</summary><div id="start-tour-content"></div></details>
-      <div class="start-daily">${morningBriefingCard}${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
+      <div class="start-daily">${(ob.allDone || Number(me?.level || 1) >= 2) && !firstJobBeat ? paperCard : ''}${morningBriefingCard}${flashpointCoopCard}${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
       ${sect('start-missions', 'Family missions', 'Story jobs, requirements, and rewards', missionsMarkup, Boolean(ob.allDone || Number(me?.level || 1) >= 2))}
       ${sect('start-outreach', 'Your crew starts with a name', `Overdrives, referral links, sharing, and the recruiters${ob.referral?.canClaim ? ' · name who sent you' : ''}`, outreachMarkup)}
       ${sect('start-city', 'Around the city', 'Events, the weekly bulletin, and your people', `${primeCard}${bulletinBanner}${chronicleCard}${eventStrip}${resultsStrip}${!(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}`)}
