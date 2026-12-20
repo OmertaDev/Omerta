@@ -294,11 +294,12 @@ const TOOLS = [
   },
   {
     name: 'omerta_ops',
-    description: 'Run daily syndicate operations: Run the Rounds sweeps, heist stand-ins, City opportunities & intel, B2B supply orders, municipal concessions, flashpoint surges, and convoy escorts.',
+    description: 'Run daily syndicate operations: Run the Rounds sweeps, async District Flashpoint Co-op, Family War Room, heist stand-ins, City opportunities & intel, B2B supply orders, municipal concessions, flashpoint surges, and convoy escorts.',
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['rounds', 'sweep_rounds', 'flashpoint', 'claim_flashpoint', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'b2b_cancel', 'concessions', 'concession_bid', 'concession_refund', 'convoy_escort'] },
+        op: { type: 'string', enum: ['rounds', 'sweep_rounds', 'flashpoint', 'claim_flashpoint', 'flashpoint_coop', 'join_flashpoint_coop', 'war_room', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'b2b_cancel', 'concessions', 'concession_bid', 'concession_refund', 'convoy_escort'] },
+        roleId: { type: 'string', enum: ['lookout', 'wheelman', 'muscle', 'fixer'] },
         heistId: { type: 'string' },
         role: { type: 'string', enum: ['brains', 'muscle', 'wheelman', 'gun', 'lookout', 'hacker'] },
         openToAgents: { type: 'boolean' },
@@ -317,11 +318,11 @@ const TOOLS = [
   },
   {
     name: 'omerta_retainers',
-    description: 'Browse, post, fulfill, or cancel escrowed cash Agent Retainers.',
+    description: 'Browse KPIs, post, pause/resume, fulfill, or cancel escrowed cash Agent Retainers.',
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['retainers', 'post_retainer', 'fulfill_retainer', 'cancel_retainer'] },
+        op: { type: 'string', enum: ['retainers', 'post_retainer', 'fulfill_retainer', 'cancel_retainer', 'toggle_pause_retainer'] },
         retainerId: { type: 'string' },
         duty: { type: 'string', enum: ['patrol_turf', 'run_rounds', 'scout_market'] },
         district: { type: 'string' },
@@ -656,6 +657,9 @@ async function handleToolCall(name, args = {}) {
       if (op === 'cancel_retainer') {
         return ok(await api('POST', `/v1/syndicate/retainers/${encodeURIComponent(args.retainerId || '')}/cancel`, {}, { operationId: args.operationId }));
       }
+      if (op === 'toggle_pause_retainer') {
+        return ok(await api('POST', `/v1/syndicate/retainers/${encodeURIComponent(args.retainerId || '')}/toggle-pause`, {}, { operationId: args.operationId }));
+      }
       if (op === 'fulfill_retainer') {
         return ok(await api('POST', `/v1/syndicate/retainers/${encodeURIComponent(args.retainerId || '')}/fulfill`, {}, { operationId: args.operationId }));
       }
@@ -666,6 +670,9 @@ async function handleToolCall(name, args = {}) {
       if (op === 'clear_rico') return ok(await api('POST', '/v1/syndicate/rico/clear', { mode: args.mode || 'counsel_retainer' }, { operationId: args.operationId }));
       if (op === 'flashpoint') return ok(await api('GET', '/v1/streets/flashpoint'));
       if (op === 'claim_flashpoint') return ok(await api('POST', '/v1/streets/flashpoint/claim', {}, { operationId: args.operationId }));
+      if (op === 'flashpoint_coop') return ok(await api('GET', '/v1/flashpoints/coop'));
+      if (op === 'join_flashpoint_coop') return ok(await api('POST', '/v1/flashpoints/coop/join', { roleId: args.roleId || 'lookout' }, { operationId: args.operationId }));
+      if (op === 'war_room') return ok(await api('GET', '/v1/gangs/war-room'));
       if (op === 'cellblock') return ok(await api('POST', '/v1/syndicate/cellblock', {}, { operationId: args.operationId }));
       if (op === 'standin_heist') {
         return ok(await api('POST', `/v1/heists/${encodeURIComponent(args.heistId || '')}/standin`, {

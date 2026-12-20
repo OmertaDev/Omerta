@@ -527,6 +527,53 @@ try {
     assert.equal(item.district, undefined);
   }
 
+  // Wave 7: Verify remote /mcp parity for flashpoint_coop, join_flashpoint_coop, war_room, and toggle_pause_retainer
+  for (const op of ['flashpoint_coop', 'war_room']) {
+    const res = await rpc({
+      jsonrpc: '2.0',
+      id: 70,
+      method: 'tools/call',
+      params: { name: 'omerta_ops', arguments: { op } },
+    }, agentToken);
+    assert.equal(res.body.result.isError, undefined, `MCP omerta_ops ${op} failed: ${JSON.stringify(res.body)}`);
+  }
+  const fpCoopInfo = JSON.parse((await rpc({
+    jsonrpc: '2.0',
+    id: 71,
+    method: 'tools/call',
+    params: { name: 'omerta_ops', arguments: { op: 'flashpoint_coop' } },
+  }, agentToken)).body.result.content[0].text);
+  const fpBody = fpCoopInfo.body || fpCoopInfo;
+  assert.ok(fpBody.districtId, `MCP flashpoint_coop returns districtId: ${JSON.stringify(fpCoopInfo)}`);
+  await app.pool.query('UPDATE characters SET loc = $2, nerve = 20, jail_until = NULL, hosp_until = NULL, safe_until = NULL WHERE id = $1', [agentCharId, fpBody.districtId]);
+  const fpJoinMcp = await rpc({
+    jsonrpc: '2.0',
+    id: 72,
+    method: 'tools/call',
+    params: { name: 'omerta_ops', arguments: { op: 'join_flashpoint_coop', roleId: 'fixer' } },
+  }, agentToken);
+  assert.equal(fpJoinMcp.body.result.isError, undefined, `MCP join_flashpoint_coop failed: ${JSON.stringify(fpJoinMcp.body)}`);
+  const fpJoinParsed = JSON.parse(fpJoinMcp.body.result.content[0].text);
+  assert.equal((fpJoinParsed.body || fpJoinParsed).flashpointCoop, true);
+
+  const postedWave7RetRaw = JSON.parse((await rpc({
+    jsonrpc: '2.0',
+    id: 73,
+    method: 'tools/call',
+    params: { name: 'omerta_retainers', arguments: { op: 'post_retainer', duty: 'patrol_turf', district: 'docks', reward: 10000 } },
+  }, activeHumanToken)).body.result.content[0].text);
+  const postedWave7Ret = postedWave7RetRaw.body || postedWave7RetRaw;
+  assert.ok(postedWave7Ret.id, `posted retainer via MCP: ${JSON.stringify(postedWave7RetRaw)}`);
+  const pausedRetMcp = await rpc({
+    jsonrpc: '2.0',
+    id: 74,
+    method: 'tools/call',
+    params: { name: 'omerta_retainers', arguments: { op: 'toggle_pause_retainer', retainerId: postedWave7Ret.id } },
+  }, activeHumanToken);
+  assert.equal(pausedRetMcp.body.result.isError, undefined, `MCP toggle_pause_retainer failed: ${JSON.stringify(pausedRetMcp.body)}`);
+  const pausedRetParsed = JSON.parse(pausedRetMcp.body.result.content[0].text);
+  assert.equal((pausedRetParsed.body || pausedRetParsed).retainerPaused, true);
+
   // Verify §10.4 zero-drift ledger invariants across the entire database!
   const inv = await runLedgerInvariants(app.pool, { alert: false });
   assert.deepEqual(inv.checks.filter((c) => !c.ok), [], `§10.4 ledger invariants drifted: ${JSON.stringify(inv.checks.filter((c) => !c.ok))}`);

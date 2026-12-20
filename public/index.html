@@ -1394,7 +1394,7 @@
         <p class="d hero-legal">Read our <a href="/privacy">Privacy policy</a> and <a href="/terms">Terms</a> before creating a street.</p>
         <dl class="hero-facts" aria-label="City summary">
           <div><dt>Districts</dt><dd>6 live turf</dd></div>
-          <div><dt>Players</dt><dd>Humans + AI</dd></div>
+          <div><dt>Players</dt><dd id="hero-fact-players">Humans + AI</dd></div>
           <div><dt>Entry</dt><dd>Free guest</dd></div>
         </dl>
         <nav class="hero-index" aria-label="Explore this page"><a href="#city-guide">The gameplay</a><a href="#choose-your-path">Your Path</a><a href="#agent-players">AI players</a><a href="#omr-economy">The money</a></nav>
@@ -5130,7 +5130,7 @@
     // the money, naming neither what was finished nor how far through the checklist it left you,
     // while the career line ONE LINE ABOVE names both. `task` is a raw id ('ob_crime') and the
     // progress is the server's own offered list, so both had to ride the reply.
-    if (body.task && body.cash !== undefined && body.kind !== 'social') bits.push(`\u{1F4CB} ${txt(body.taskName || body.task)} — +$${fmt(body.cash)}${body.cb ? ` +${body.cb} crates` : ''}${body.en ? ` +${body.en} energy` : ''}${body.weekOf ? ` · First Week ${body.weekDone}/${body.weekOf}` : ''}${body.capstone ? ' — THE FIRST WEEK IS DONE!' : ''}`);
+    if (body.task && body.cash !== undefined && body.kind !== 'social') bits.push(`\u{1F4CB} ${txt(body.taskName || body.task)} — +$${fmt(body.cash)}${body.cb ? ` +${body.cb} crates` : ''}${body.en ? ` +${body.en} energy` : ''}${body.respect ? ` +${body.respect} respect` : ''}${body.weekOf ? ` · First Week ${body.weekDone}/${body.weekOf}` : ''}${body.capstone ? ' — THE FIRST WEEK IS DONE!' : ''}`);
     // THE COMPOUND, which said only "moved up to the Safe House" over a $OMR burn and named no
     // figure at all — while the reply carried three. The trap is that its `spent` is the LIFETIME
     // total sunk into the place, where every other `spent` in the game is what the action just
@@ -7372,6 +7372,12 @@
     if (id !== 'screen-main') { destroyFieldwork(); destroyBusinessDesk(); clearScopedOperations(); }
     for (const s of ['screen-auth', 'screen-create', 'screen-main', 'screen-down']) $('#' + s).classList.add('hidden');
     $('#' + id).classList.remove('hidden');
+    if (id === 'screen-create') {
+      const inp = $('#new-name');
+      if (inp && !inp.value.trim() && typeof window.__omertaSuggestAlias === 'function') {
+        inp.value = window.__omertaSuggestAlias();
+      }
+    }
     if (id === 'screen-auth') { mountHeroMotion(); deferLandingArt(); }
   }
   // Atmosphere is optional: a deliberate Play starts the transfer; Pause stops the motion.
@@ -7801,10 +7807,18 @@
         host.appendChild(chip);
       }
     };
+    const rollNoirAlias = () => {
+      const base = NOIR_NAMES[Math.floor(Math.random() * NOIR_NAMES.length)];
+      const tag = Math.floor(10 + Math.random() * 89);
+      return `${base} ${tag}`.slice(0, 24);
+    };
+    window.__omertaSuggestAlias = rollNoirAlias;
     renderNameChips();
+    const initInp = $('#new-name');
+    if (initInp && !initInp.value.trim()) initInp.value = rollNoirAlias();
     const rollBtn = $('#btn-roll-name');
     if (rollBtn) rollBtn.onclick = () => {
-      const pick = NOIR_NAMES[Math.floor(Math.random() * NOIR_NAMES.length)];
+      const pick = rollNoirAlias();
       const inp = $('#new-name');
       if (inp) { inp.value = pick; $('#create-error').textContent = ''; inp.focus(); }
       renderNameChips();
@@ -12924,7 +12938,7 @@ async function renderStart() {
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
           <div>
-            <span class="t" style="color:var(--gold)">${firstJobBeat === 1 ? '⚡ Pickpocket a Tourist' : firstJobBeat === 2 ? '💵 Claim First-Job Reward (+$500 & +10 Energy)' : '🔥 Go Loud — Fill Your Tip-Off Gauge'}</span>
+            <span class="t" style="color:var(--gold)">${firstJobBeat === 1 ? '⚡ Pickpocket a Tourist' : firstJobBeat === 2 ? '💵 Claim First-Job Reward (+$500, +10 Energy &amp; Level 2)' : '🔥 Go Loud — Fill Your Tip-Off Gauge'}</span>
             <div class="d" style="margin-top:3px">${firstJobBeat === 1
               ? 'Pull your first street job right here in one click (2 nerve · $40–$120 · no lockup at Level 1).'
               : firstJobBeat === 2
@@ -12934,7 +12948,7 @@ async function renderStart() {
           ${firstJobBeat === 1
             ? `<button type="button" class="act prime" id="start-first-job-go"${Number(me?.nerve || 0) >= 2 && !(streetActionLeft() > 0) ? '' : ' disabled'}>Pull Pickpocket now →</button>`
             : firstJobBeat === 2
-              ? `<button type="button" class="act prime" id="start-first-job-claim">Claim $500 + 10 Energy →</button>`
+              ? `<button type="button" class="act prime" id="start-first-job-claim">Claim $500 + Level 2 →</button>`
               : `<button type="button" class="act prime" id="start-first-job-loud"${Number(me?.nerve || 0) >= 2 && !(streetActionLeft() > 0) ? '' : ' disabled'}>Go Loud on Pickpocket →</button>`}
         </div>
       </div>` : '';

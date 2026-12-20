@@ -138,20 +138,25 @@ assert.equal(Number(lootRow.amount), Math.floor(markCash * Math.min(0.5, M3.CASH
 // ── (red-team H) THE CRACKDOWN's lawGainMult: the investigation meter builds ×1.25 (direct accrue) ──
 { const { accrue } = await import('../src/accrual.ts');
   // the test/law.js direct-accrue mock, verbatim — the crew + hot stash PIN heat at 100 across the
-  // gap (accrue decays heat first; a bare mock cools below LAW.WATCH and builds nothing). The
-  // dead_quiet vs the_crackdown RATIO isolates lawGainMult: the event/crew terms cancel.
-  const hot = (await import('../src/rules.ts')).DRUGS.slice(-1)[0].id;
+  // gap (accrue decays heat first; a bare mock cools below LAW.WATCH and builds nothing). Adding
+  // back the constant exposure decay (`bleed`) isolates the `lawGainMult` multiplier exactly on
+  // every UTC day regardless of `cityLawEventOf(dayOf())`.
+  const { DRUGS, LAW } = await import('../src/rules.ts');
+  const hot = DRUGS.slice(-1)[0].id;
+  const now = new Date();
+  const gapMin = 8 * 60;
   const run = () => { const c = { respect: 2000, energy: 0, nerve: 0, health: 0, cash: 0, bank: 0, heat: 100,
-    heat_exposure: 0, crew: 5, crew_paid_at: new Date(Date.now() - 3600000), racket_credit_ms: 0, bank_credit_ms: 0,
-    last_accrued_at: new Date(Date.now() - 8 * 3600000), path: 'kitchen', loc: 'docks', indicted_at: null };
-    accrue(c, { staked: 0 }, { stash: [{ drug_id: hot, qty: 100000, quality: 1 }], rackets: [], assets: [], held: [] }); return c; };
+    heat_exposure: 0, crew: 5, crew_paid_at: new Date(now.getTime() - 3600000), racket_credit_ms: 0, bank_credit_ms: 0,
+    last_accrued_at: new Date(now.getTime() - gapMin * 60000), path: 'kitchen', loc: 'docks', indicted_at: null };
+    accrue(c, { staked: 0 }, { stash: [{ drug_id: hot, qty: 100000, quality: 1 }], rackets: [], assets: [], held: [] }, now); return c; };
   process.env.SEASON_MOD = 'dead_quiet';
   const quiet = run();
   process.env.SEASON_MOD = 'the_crackdown';
   const crack = run();
   assert(quiet.heat_exposure > 0, 'the meter builds at heat 100');
-  const ratio = crack.heat_exposure / quiet.heat_exposure;
-  assert(Math.abs(ratio - 1.25) < 0.02, `THE CRACKDOWN builds the case ×1.25 (${ratio.toFixed(3)})`);
+  const bleed = gapMin * LAW.EXPOSURE_DECAY;
+  const ratio = (crack.heat_exposure + bleed) / (quiet.heat_exposure + bleed);
+  assert(Math.abs(ratio - 1.25) < 0.001, `THE CRACKDOWN builds the case ×1.25 (${ratio.toFixed(4)})`);
   process.env.SEASON_MOD = 'blood_in_the_streets'; }
 
 // ═══════════ THE SEASON HAS AN ENDING (the strategy package's ARC) ═══════════

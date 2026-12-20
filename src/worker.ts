@@ -66,7 +66,7 @@ import { stampFairness } from './fairness.ts';
 import { sweepRingTables } from './ring.ts';
 import { sweepGrandPrix } from './races.ts';
 import { sweepStakes } from './stable.ts';
-import { syncFeeEvents, syncClaimedEvents, syncOmrDepositEvents, syncBondEvents, syncHarvestFees, syncRedeemedEvents, syncDeedExtractedEvents, syncDeedRedeemedEvents, syncDeedTransferEvents, syncStockDeliveredEvents, syncStorePaidEvents, syncDynastyMintEvents, syncDynastyTransferEvents, makeViemSource, DEFAULT_CONFIRMATIONS } from './watcher.ts';
+import { syncFeeEvents, syncClaimedEvents, syncOmrDepositEvents, syncBondEvents, syncHarvestFees, syncRedeemedEvents, syncDeedExtractedEvents, syncDeedRedeemedEvents, syncDeedTransferEvents, syncStockDeliveredEvents, syncStorePaidEvents, syncDynastyMintEvents, syncDynastyTransferEvents, makeViemSource, createTickSource, isRpcRateLimitError, DEFAULT_CONFIRMATIONS } from './watcher.ts';
 import { runStockDeliveryKeeper, deliveryKeeperReady } from './stockdeliver.ts';
 import { allocateEpoch } from './brokers.ts';
 import { syncApprovedStockTokenCatalog, stockTokenCatalogReady } from './stockcatalog.ts';
@@ -991,33 +991,56 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     if (chainOk) {
       const startBlock = process.env.CHAIN_START_BLOCK ? Number(process.env.CHAIN_START_BLOCK) : undefined;
       let lastDexBotRun = 0;                     // the DEX bots' cadence gate (pacing — the root caps are the safety)
+      let rateLimitUntilMs = 0;
+      let consecutiveRateLimits = 0;
       const syncTick = async () => {
+        if (Date.now() < rateLimitUntilMs) return;
+        const tickSource = createTickSource(source);
+        let rateLimitedThisTick = false;
+        const syncSafe = async (label: string, fn: () => Promise<DomainValue>) => {
+          if (rateLimitedThisTick) return null;
+          return safe(label, async () => {
+            try {
+              return await fn();
+            } catch (err: unknown) {
+              if (isRpcRateLimitError(err)) {
+                rateLimitedThisTick = true;
+                const backoffMs = Math.min(5 * 60 * 1000, 65_000 * (2 ** Math.min(2, consecutiveRateLimits)));
+                consecutiveRateLimits++;
+                rateLimitUntilMs = Date.now() + backoffMs;
+                console.warn(`⏳ chain sync: RPC rate-limited (429) on ${label} — pausing chain sync for ${Math.round(backoffMs / 1000)}s`);
+                return null;
+              }
+              throw err;
+            }
+          });
+        };
         try {
           if (automatedWatcher) await assertChainId({ publicClient: watcherPublicClient });
           if (process.env.OMERTA_FEES_ADDRESS) {
-            const f = await safe('fee sync', () => syncFeeEvents(pool, source, { startBlock }));
+            const f = await syncSafe('fee sync', () => syncFeeEvents(pool, tickSource, { startBlock }));
             if (f?.processed) console.log(`💰 fee sync: credited ${f.processed} payment(s) (blocks ${f.from}–${f.to})`);
-            const sp = await safe('store sync', () => syncStorePaidEvents(pool, source, { startBlock }));
+            const sp = await syncSafe('store sync', () => syncStorePaidEvents(pool, tickSource, { startBlock }));
             if (sp?.processed) console.log(`🛒 store sync: recorded ${sp.processed} package payment(s) (blocks ${sp.from}–${sp.to})`);
           }
           if (process.env.VOUCHER_CLAIM_ADDRESS || process.env.OMR_CUSTODY_ADDRESS) {
-            const c = await safe('claimed sync', () => syncClaimedEvents(pool, source, { startBlock }));
+            const c = await syncSafe('claimed sync', () => syncClaimedEvents(pool, tickSource, { startBlock }));
             if (c?.processed) console.log(`👁  claimed sync: freed ${c.processed} voucher(s) (blocks ${c.from}–${c.to})`);
           }
           if (process.env.OMR_CUSTODY_ADDRESS || process.env.VOUCHER_CLAIM_ADDRESS) {
-            const od = await safe('omr deposit sync', () => syncOmrDepositEvents(pool, source, { startBlock }));
+            const od = await syncSafe('omr deposit sync', () => syncOmrDepositEvents(pool, tickSource, { startBlock }));
             if (od?.processed || od?.parked) console.log(`💎 omr deposit sync: credited ${od.processed || 0}, parked ${od.parked || 0} (blocks ${od.from}–${od.to})`);
           }
           if (process.env.ALCHEMIST_ADDRESS) {
-            const hv = await safe('bank harvest sync', () => syncHarvestFees(pool, source, { startBlock }));
+            const hv = await syncSafe('bank harvest sync', () => syncHarvestFees(pool, tickSource, { startBlock }));
             if (hv?.processed) console.log(`🏛  bank sync: booked ${hv.processed} harvest fee(s) to the treasury (blocks ${hv.from}–${hv.to})`);
           }
           if (process.env.OMERTA_BOND_ADDRESS) {
-            const b = await safe('bond sync', () => syncBondEvents(pool, source, { startBlock }));
+            const b = await syncSafe('bond sync', () => syncBondEvents(pool, tickSource, { startBlock }));
             if (b?.processed) console.log(`🏦 bond sync: booked ${b.processed} bond(s) → reserve/POL/Vig (blocks ${b.from}–${b.to})`);
           }
           if (v4OracleKeeperReady()) {
-            const ok = await safe('v4 oracle keeper', () => runV4OracleKeeper(pool));
+            const ok = await syncSafe('v4 oracle keeper', () => runV4OracleKeeper(pool));
             if (ok?.health) await syncObservedTwapOracle(pool, ok.health);
             if (ok?.action === 'confirmed')
               console.log(`🔭 v4 oracle keeper: update confirmed (${ok.txHash}); state ${ok.health?.state}`);
@@ -1025,39 +1048,39 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
               console.error(`🔭 v4 oracle keeper: ${ok.action} — ${ok.health?.note || 'update did not confirm'}`);
           }
           if (process.env.GEARVAULT_ADDRESS) {
-            const rd = await safe('gear re-import sync', () => syncRedeemedEvents(pool, source, { startBlock }));
+            const rd = await syncSafe('gear re-import sync', () => syncRedeemedEvents(pool, tickSource, { startBlock }));
             if (rd?.processed) console.log(`🔁 re-import sync: processed ${rd.processed} Redeemed event(s) (blocks ${rd.from}–${rd.to})`);
           }
           if (process.env.STREET_DEED_ADDRESS) {
-            const de = await safe('deed extracted sync', () => syncDeedExtractedEvents(pool, source, { startBlock }));
+            const de = await syncSafe('deed extracted sync', () => syncDeedExtractedEvents(pool, tickSource, { startBlock }));
             if (de?.processed) console.log(`🏙️  deed sync: ${de.processed} street(s) extracted on-chain (blocks ${de.from}–${de.to})`);
-            const dr = await safe('deed redeemed sync', () => syncDeedRedeemedEvents(pool, source, { startBlock }));
-            const dt = await safe('deed transfer sync', () => syncDeedTransferEvents(pool, source, { startBlock }));
+            const dr = await syncSafe('deed redeemed sync', () => syncDeedRedeemedEvents(pool, tickSource, { startBlock }));
+            const dt = await syncSafe('deed transfer sync', () => syncDeedTransferEvents(pool, tickSource, { startBlock }));
             if (dt?.processed) console.log(`deed transfers: ${dt.processed} ownership move(s) recorded`);
             if (dr?.processed) console.log(`🏙️  deed sync: ${dr.processed} street(s) burned back to the city (blocks ${dr.from}–${dr.to})`);
           }
           if (process.env.STOCK_VAULT_ADDRESS) {
-            const sd = await safe('stock delivered sync', () => syncStockDeliveredEvents(pool, source, { startBlock }));
+            const sd = await syncSafe('stock delivered sync', () => syncStockDeliveredEvents(pool, tickSource, { startBlock }));
             if (sd?.processed) console.log(`📈 stock delivery: confirmed ${sd.processed} delivery(ies) into deed TBAs (blocks ${sd.from}–${sd.to})`);
             if (deliveryKeeperReady()) {
-              const dk = await safe('stock delivery keeper', () => runStockDeliveryKeeper(pool));
+              const dk = await syncSafe('stock delivery keeper', () => runStockDeliveryKeeper(pool));
               if (dk?.sent?.length) console.log(`📦 delivery keeper: sent ${dk.sent.length} StockVault.deliver tx(s)`);
               for (const s of dk?.skipped || []) if (s.why === 'no_token_address' || s.why === 'send_failed')
                 console.error(`📦 delivery keeper: skipped ${s.ticker || s.deliveryId} — ${s.why}${s.error ? ` (${s.error})` : ''}`);
             }
           }
           if (process.env.DYNASTY_NFT_ADDRESS) {
-            const dm = await safe('dynasty mint sync', () => syncDynastyMintEvents(pool, source, { startBlock }));
+            const dm = await syncSafe('dynasty mint sync', () => syncDynastyMintEvents(pool, tickSource, { startBlock }));
             if (dm?.processed) console.log(`👤 dynasty sync: ${dm.processed} identity mint(s) recorded (blocks ${dm.from}–${dm.to})`);
-            const dtx = await safe('dynasty transfer sync', () => syncDynastyTransferEvents(pool, source, { startBlock }));
+            const dtx = await syncSafe('dynasty transfer sync', () => syncDynastyTransferEvents(pool, tickSource, { startBlock }));
             if (dtx?.processed) console.log(`👤 dynasty sync: ${dtx.processed} transfer(s) — portraits freeze at first sale (blocks ${dtx.from}–${dtx.to})`);
           }
-          if (Date.now() - lastDexBotRun >= Number(process.env.DEX_BOT_EVERY_MS || 12 * 3600 * 1000)) {
+          if (!rateLimitedThisTick && Date.now() - lastDexBotRun >= Number(process.env.DEX_BOT_EVERY_MS || 12 * 3600 * 1000)) {
             lastDexBotRun = Date.now();
-            const lp = await safe('lp depth sync', () => syncLpDepth(pool));
+            const lp = await syncSafe('lp depth sync', () => syncLpDepth(pool));
             if (lp?.touched) console.log(`💧 lp league: depth-time accrued for ${lp.touched} wallet(s)`);
             if (dexBuybackReady()) {
-              const bb = await safe('dex buyback', () => runDexBuyback(pool));
+              const bb = await syncSafe('dex buyback', () => runDexBuyback(pool));
               if (bb?.swap) console.log(`💱 dex buyback: swapped ${bb.swap.ethSpent} ETH → ${bb.swap.omrReceived} OMR @ ${bb.swap.priceOmrPerEth}`);
               for (const s of bb?.skipped || []) if (s.why !== 'no_revenue')
                 console.error(`💱 dex buyback: skipped — ${s.why}${s.error ? ` (${s.error})` : ''}`);
@@ -1067,13 +1090,23 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
                 console.error(`💱 dex buyback: fill ${b.ref} booked SHORT — the revenue moved under it`);
             }
             if (polPairingReady()) {
-              const pp = await safe('pol pairing', () => runPolPairing(pool));
+              const pp = await syncSafe('pol pairing', () => runPolPairing(pool));
               if (pp?.paired) console.log(`💧 pol pairing: paired ${pp.paired.ethPaired} ETH + ${pp.paired.omrPaired} OMR into the pool (${pp.paired.remaining} ETH left to pair)`);
               for (const s of pp?.skipped || []) if (s.why !== 'no_budget')
                 console.error(`💧 pol pairing: skipped — ${s.why}${s.error ? ` (${s.error})` : ''}`);
             }
           }
-        } catch (e: DomainValue) { console.error('chain sync error', automatedWatcher ? e.keeperCode || 'chain_rpc_unavailable' : e.message); }
+          if (!rateLimitedThisTick) consecutiveRateLimits = 0;
+        } catch (e: DomainValue) {
+          if (isRpcRateLimitError(e)) {
+            const backoffMs = Math.min(5 * 60 * 1000, 65_000 * (2 ** Math.min(2, consecutiveRateLimits)));
+            consecutiveRateLimits++;
+            rateLimitUntilMs = Date.now() + backoffMs;
+            console.warn(`⏳ chain sync: RPC rate-limited (429) — pausing chain sync for ${Math.round(backoffMs / 1000)}s`);
+          } else {
+            console.error('chain sync error', automatedWatcher ? e.keeperCode || 'chain_rpc_unavailable' : e.message);
+          }
+        }
       };
       let syncing = false;
       const guardedSync = async () => {
@@ -1081,8 +1114,8 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
         syncing = true;
         try { await syncTick(); } finally { syncing = false; }
       };
-      trackInterval(guardedSync, Number(process.env.CHAIN_POLL_MS || 30000));
-      console.log(`⛓  chain sync polling every ${Number(process.env.CHAIN_POLL_MS || 30000) / 1000}s, ${DEFAULT_CONFIRMATIONS} confirmations behind head`);
+      trackInterval(guardedSync, Number(process.env.CHAIN_POLL_MS || 60000));
+      console.log(`⛓  chain sync polling every ${Number(process.env.CHAIN_POLL_MS || 60000) / 1000}s, ${DEFAULT_CONFIRMATIONS} confirmations behind head`);
       await guardedSync();
     }
   }

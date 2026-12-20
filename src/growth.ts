@@ -921,6 +921,8 @@ export async function claimOnboard(ch: CharacterRecord, taskId: DomainValue, cli
   const cash = (t.reward.cash || 0) + (capstoneNow ? CONSTANTS.ONBOARD_CAPSTONE.cash : 0);
   const cb = (t.reward.cb || 0) + (capstoneNow ? CONSTANTS.ONBOARD_CAPSTONE.cb : 0);
   const en = (t.reward.en || 0) + (capstoneNow ? CONSTANTS.ONBOARD_CAPSTONE.en : 0);
+  const respect = taskId === 'ob_crime' ? 8 : 0;
+  if (respect > 0) gainRespect(h, ch, respect);
   const lvl = levelOf(Number(ch.respect));
   ch.cash = Number(ch.cash) + cash;
   ch.cb = Number(ch.cb || 0) + cb;
@@ -930,7 +932,7 @@ export async function claimOnboard(ch: CharacterRecord, taskId: DomainValue, cli
   if (cb > 0) await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: cb, reason: `onboard:${taskId}` });
   await h.track(client, h.accountId, 'first_week_step', { task: taskId, capstone: capstoneNow });
   const offered = offeredTasks(onboard, ident, isAgent);
-  return { ok: true, task: taskId, taskName: t.name, cash, cb, en, capstone: capstoneNow,
+  return { ok: true, task: taskId, taskName: t.name, cash, cb, en, ...(respect > 0 ? { respect } : {}), capstone: capstoneNow,
     weekDone: offered.filter((x: DomainValue) => onboard[x.id]).length, weekOf: offered.length };
 }
 

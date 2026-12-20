@@ -333,8 +333,12 @@ async function checkReadinessNavigation(page, vp, setIntentionalOffline) {
       const desktop = { w: 1280, h: 900 };
       try {
         await page.setViewportSize({ width: desktop.w, height: desktop.h });
-        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.waitForFunction((w) => {
+          const body = document.querySelector('#ux-screen-tools .ux-screen-tools-body');
+          return innerWidth >= w && !!body && getComputedStyle(body).position !== 'fixed';
+        }, desktop.w, { timeout: 3500 }).catch(() => {});
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await strip.evaluate(nav => nav.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }));
         await strip.scrollIntoViewIfNeeded();
         // Wait for Chromium's responsive layout & sticky chrome to finish settling after mobile->desktop resize.
         await page.waitForFunction(() => {
@@ -348,7 +352,11 @@ async function checkReadinessNavigation(page, vp, setIntentionalOffline) {
             return box.width > 0 && box.height > 0 && box.left >= -1 && box.right <= innerWidth + 1
               && box.top >= -1 && box.bottom <= innerHeight + 1;
           }).length;
-          return visibleBtns === 4;
+          if (visibleBtns < 4) {
+            nav.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+            return false;
+          }
+          return true;
         }, null, { timeout: 3500 }).catch(() => {});
         const layout = await strip.evaluate(nav => ({
           buttons: [...nav.querySelectorAll('[data-readiness-tab]')].filter(button => {

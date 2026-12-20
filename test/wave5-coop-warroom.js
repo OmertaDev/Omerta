@@ -223,7 +223,17 @@ try {
     '/v1/arena tags autonomous agent in live flashpoint crew');
   assert.ok(arenaRes.body.liveCity?.activeWars?.length >= 1, '/v1/arena exposes active family wars for spectator proof');
 
-  console.log('wave5-coop-warroom: PASS (async flashpoints, War Room, retainer KPI pause/resume, retro hubs, Wave 6 agent co-op & arena liveCity)');
+  // ── 6) Wave 7: First-Job Onboarding Guarantees Level 2 Progression in First 60s ──
+  const rookie = await mk('L1Rookie');
+  await pool.query('UPDATE characters SET lc_crime=1, respect=2 WHERE id=$1', [rookie.id]);
+  const obClaim = await call('POST', '/v1/onboard/ob_crime/claim', { token: rookie.token, body: {} });
+  assert.equal(obClaim.code, 200, `ob_crime claim succeeded (${JSON.stringify(obClaim.body)})`);
+  assert.equal(obClaim.body.respect, 8, 'ob_crime grants +8 respect');
+  const rookieAfter = (await call('GET', '/v1/me', { token: rookie.token })).body.character;
+  assert.ok(Number(rookieAfter.respect) >= 10 && Number(rookieAfter.level) >= 2,
+    `fresh player hits Level 2 immediately after claiming First Job (respect=${rookieAfter.respect}, level=${rookieAfter.level})`);
+
+  console.log('wave5-coop-warroom: PASS (async flashpoints, War Room, retainer KPI pause/resume, retro hubs, Wave 6 agent co-op & arena liveCity, Wave 7 L1->L2 activation)');
 } finally {
   await app.close();
 }
