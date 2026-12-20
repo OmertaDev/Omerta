@@ -12373,21 +12373,6 @@
           <div class="retro-docket-steps" aria-hidden="true">${Array.from({length:caseTotal},(_,i) =>
             `<span class="${i < caseDone ? 'recorded' : i === caseDone && discovery.actorEligible && !entry.claimed && !p.claimed && !discovery.primaryClaimed ? 'next' : ''}">${String(i+1).padStart(2,'0')}</span>`).join('')}</div>
         </section>` : '';
-    const fpCoop = dy.flashpointCoop || null;
-    const showFpCoopCard = !firstJobBeat && Number(me?.level || 1) >= 2 && fpCoop && !fpCoop.settled && !fpCoop.joinedRole && Number(fpCoop.filledCount || 0) < Number(fpCoop.totalRoles || 4);
-    const flashpointCoopCard = showFpCoopCard ? `
-      <section class="card" id="start-flashpoint-coop" aria-label="Live Flashpoint Co-op" style="margin-bottom:12px;border-color:var(--neon)">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-          <span class="t" style="color:var(--neon)">🔥 Flashpoint Co-op · ${esc(fpCoop.districtName)}</span>
-          <span class="chip good">${fmt(fpCoop.filledCount)}/${fmt(fpCoop.totalRoles)} seated · ~$${fmt(fpCoop.estimatedShareCash)} share</span>
-        </div>
-        <div class="d" style="margin-top:4px">${esc(fpCoop.title)} — ${Array.isArray(fpCoop.crewNames) && fpCoop.crewNames.length ? `Waiting crew: <b>${fpCoop.crewNames.map((n) => esc(n)).join(', ')}</b>.` : 'All 4 seats open for humans &amp; AI.'} Closes in ${mins(fpCoop.remainingSeconds)}.</div>
-        <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
-          ${fpCoop.here
-            ? '<button type="button" class="act prime" data-go-tab="scores">Drop into Co-op →</button>'
-            : `<button type="button" class="act prime" data-do="POST /v1/travel/${esc(fpCoop.districtId)}"${canActOnStart ? '' : ' disabled'}>Travel to ${esc(fpCoop.districtName)} →</button><button type="button" class="act" data-go-tab="scores">Preview Co-op</button>`}
-        </div>
-      </section>` : '';
         detail.innerHTML = `${docket}<span class="t">${esc(p.id)} · ${esc(p.kind.replaceAll('_', ' '))}</span>
           <div class="d">${p.claimed || entry.claimed ? `Already claimed: ${esc(entry.street || p.street || 'this permanent property')}${p.tokenId ? ' · deed ' + esc(p.tokenId) : ''}.` : `Investigation ${Number(entry.steps || 0)}/${config.stepsRequired}${entry.qualified ? ' · claim earned' : ''}.`}</div>
           ${!(p.claimed || entry.claimed) && !discovery.primaryClaimed ? `
@@ -13540,10 +13525,9 @@ async function renderStart() {
         <p class="d">${waiting.clocks.map(c=>`${esc(c.label)}: ${mins(c.seconds)}`).join(' · ')}</p>
         <p class="d">These screens have other options to review. Each action checks your current resources and status.</p>
         <div class="row" style="flex-wrap:wrap;gap:6px">${waiting.destinations.map(d=>`<button class="act" data-go-tab="${d.tab}">${esc(d.label)}</button>`).join('')}${typeof Notification !== 'undefined' && Notification.permission === 'default' ? '<button class="act" type="button" onclick="document.getElementById(\'btn-alerts\')?.click()">🔔 Alert me when clocks clear</button>' : ''}</div></details>` : ''}
-      ${!ob.allDone ? paperCard : ''}
       ${(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}
       <details class="start-tour"><summary>Find your path through the city</summary><div id="start-tour-content"></div></details>
-      <div class="start-daily">${(ob.allDone || Number(me?.level || 1) >= 2) && !firstJobBeat ? paperCard : ''}${morningBriefingCard}${flashpointCoopCard}${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
+      <div class="start-daily">${!firstJobBeat ? paperCard : ''}${morningBriefingCard}${flashpointCoopCard}${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
       ${sect('start-missions', 'Family missions', 'Story jobs, requirements, and rewards', missionsMarkup, Boolean(ob.allDone || Number(me?.level || 1) >= 2))}
       ${sect('start-outreach', 'Your crew starts with a name', `Overdrives, referral links, sharing, and the recruiters${ob.referral?.canClaim ? ' · name who sent you' : ''}`, outreachMarkup)}
       ${sect('start-city', 'Around the city', 'Events, the weekly bulletin, and your people', `${primeCard}${bulletinBanner}${chronicleCard}${eventStrip}${resultsStrip}${!(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}`)}
