@@ -466,6 +466,37 @@ assert.equal(await getCursor(pool, 'dynasty_transfer'), 81, 'mint indexing lets 
     'the knob is deleted, not merely defaulted — nothing in the tree reads it');
 }
 
+// ── Wave 7: per-tick head-block cache & HTTP 429 RPC rate-limit classification ───────────────────
+{
+  const { createTickSource, isRpcRateLimitError } = await import('../src/watcher.ts');
+  let headCalls = 0;
+  let shouldFail = false;
+  const raw = {
+    head: async () => {
+      headCalls++;
+      if (shouldFail) throw { code: 429, details: 'Rate Limit Hit, limit will reset in 60 seconds' };
+      return 12345n;
+    },
+    feeLogs: async () => [],
+  };
+  const tick = createTickSource(raw);
+  const results = await Promise.all([tick.head(), tick.head(), tick.head(), tick.head(), tick.head()]);
+  assert.deepEqual(results, [12345n, 12345n, 12345n, 12345n, 12345n], 'all calls resolve to the shared tick head');
+  assert.equal(headCalls, 1, 'createTickSource coalesces all head() calls in one tick to 1 eth_blockNumber RPC');
+
+  shouldFail = true;
+  const retryTick = createTickSource(raw);
+  await assert.rejects(() => retryTick.head());
+  shouldFail = false;
+  assert.equal(await retryTick.head(), 12345n, 'a rejected head() clears the cache so the next attempt can recover');
+
+  assert.equal(isRpcRateLimitError({ code: 429, message: 'RPC Request failed.' }), true);
+  assert.equal(isRpcRateLimitError({ cause: { code: 429, message: 'Rate Limit Hit' } }), true);
+  assert.equal(isRpcRateLimitError({ details: 'Too Many Requests' }), true);
+  assert.equal(isRpcRateLimitError({ code: 500, message: 'internal server error' }), false);
+  assert.equal(isRpcRateLimitError(null), false);
+}
+
 const txn = Number((await pool.query('SELECT COUNT(*) n FROM transactions')).rows[0].n);
 assert.ok(Number.isFinite(txn), 'countable'); // (the store/dynasty rails write zero ledger rows by design — proven in test/store.js; here the streams simply must not throw on it)
 

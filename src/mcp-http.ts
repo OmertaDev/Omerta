@@ -123,8 +123,8 @@ function isBadOptionalString(v: unknown): boolean {
 
 const DOMAIN_TOOL_OP_LISTS: Record<string, readonly string[]> = {
   omerta_builder: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'set_will', 'vault_annex'],
-  omerta_ops: ['rounds', 'sweep_rounds', 'flashpoint', 'claim_flashpoint', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'b2b_cancel', 'concessions', 'concession_bid', 'concession_refund', 'convoy_escort'],
-  omerta_retainers: ['retainers', 'post_retainer', 'fulfill_retainer', 'cancel_retainer'],
+  omerta_ops: ['rounds', 'sweep_rounds', 'flashpoint', 'claim_flashpoint', 'flashpoint_coop', 'join_flashpoint_coop', 'war_room', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'b2b_cancel', 'concessions', 'concession_bid', 'concession_refund', 'convoy_escort'],
+  omerta_retainers: ['retainers', 'post_retainer', 'fulfill_retainer', 'cancel_retainer', 'toggle_pause_retainer'],
   omerta_defense: ['manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'cellblock'],
   omerta_automation: ['directives', 'set_directives', 'agent_events', 'list_webhooks', 'register_webhook', 'delete_webhook', 'ping_webhook'],
 };
@@ -241,11 +241,12 @@ const AGENT_TOOLS = Object.freeze([
   },
   {
     name: 'omerta_ops',
-    description: 'Run daily syndicate operations: Run the Rounds sweeps, heist stand-ins, City opportunities & intel, B2B supply orders, municipal concessions, flashpoint surges, and convoy escorts.',
+    description: 'Run daily syndicate operations: Run the Rounds sweeps, async District Flashpoint Co-op, Family War Room, heist stand-ins, City opportunities & intel, B2B supply orders, municipal concessions, flashpoint surges, and convoy escorts.',
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['rounds', 'sweep_rounds', 'flashpoint', 'claim_flashpoint', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'b2b_cancel', 'concessions', 'concession_bid', 'concession_refund', 'convoy_escort'], description: 'Operation to perform.' },
+        op: { type: 'string', enum: ['rounds', 'sweep_rounds', 'flashpoint', 'claim_flashpoint', 'flashpoint_coop', 'join_flashpoint_coop', 'war_room', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'b2b_cancel', 'concessions', 'concession_bid', 'concession_refund', 'convoy_escort'], description: 'Operation to perform.' },
+        roleId: { type: 'string', enum: ['lookout', 'wheelman', 'muscle', 'fixer'], description: 'For join_flashpoint_coop: co-op role seat.' },
         heistId: { type: 'string' },
         role: { type: 'string', enum: ['brains', 'muscle', 'wheelman', 'gun', 'lookout', 'hacker'] },
         openToAgents: { type: 'boolean' },
@@ -264,11 +265,11 @@ const AGENT_TOOLS = Object.freeze([
   },
   {
     name: 'omerta_retainers',
-    description: 'Browse, post, fulfill, or cancel escrowed cash Agent Retainers.',
+    description: 'Browse KPIs, post, pause/resume, fulfill, or cancel escrowed cash Agent Retainers.',
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['retainers', 'post_retainer', 'fulfill_retainer', 'cancel_retainer'], description: 'Operation (default: retainers).' },
+        op: { type: 'string', enum: ['retainers', 'post_retainer', 'fulfill_retainer', 'cancel_retainer', 'toggle_pause_retainer'], description: 'Operation (default: retainers).' },
         retainerId: { type: 'string' },
         duty: { type: 'string', enum: ['patrol_turf', 'run_rounds', 'scout_market'] },
         district: { type: 'string' },
@@ -794,6 +795,11 @@ export function registerMcpHttp(app: DomainValue, { security, muse, cacheOpts }:
           const res = await injectApi('POST', `/v1/syndicate/retainers/${encodeURIComponent(asString(args.retainerId))}/cancel`, {}, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
+        if (op === 'toggle_pause_retainer') {
+          if (isBadOptionalString(args.retainerId)) return textResult({ error: 'invalid_arguments', message: 'retainerId must be a string.' }, true);
+          const res = await injectApi('POST', `/v1/syndicate/retainers/${encodeURIComponent(asString(args.retainerId))}/toggle-pause`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
         if (op === 'fulfill_retainer') {
           if (isBadOptionalString(args.retainerId)) return textResult({ error: 'invalid_arguments', message: 'retainerId must be a string.' }, true);
           const res = await injectApi('POST', `/v1/syndicate/retainers/${encodeURIComponent(asString(args.retainerId))}/fulfill`, {}, { bearer, operationId: args.operationId, ...ipCtx });
@@ -825,6 +831,19 @@ export function registerMcpHttp(app: DomainValue, { security, muse, cacheOpts }:
         }
         if (op === 'claim_flashpoint') {
           const res = await injectApi('POST', '/v1/streets/flashpoint/claim', {}, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'flashpoint_coop') {
+          const res = await injectApi('GET', '/v1/flashpoints/coop', undefined, { bearer, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'join_flashpoint_coop') {
+          if (isBadOptionalString(args.roleId)) return textResult({ error: 'invalid_arguments', message: 'roleId must be a string.' }, true);
+          const res = await injectApi('POST', '/v1/flashpoints/coop/join', { roleId: args.roleId || 'lookout' }, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'war_room') {
+          const res = await injectApi('GET', '/v1/gangs/war-room', undefined, { bearer, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'cellblock') {

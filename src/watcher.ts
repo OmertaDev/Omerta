@@ -26,6 +26,34 @@ export const DEFAULT_CONFIRMATIONS = Number.isSafeInteger(parsedDefaultConfirmat
   ? parsedDefaultConfirmations
   : 5;
 
+export function isRpcRateLimitError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as Record<string, unknown>;
+  const cause = (e.cause && typeof e.cause === 'object' ? e.cause : null) as Record<string, unknown> | null;
+  if (Number(e.code) === 429 || Number(e.status) === 429) return true;
+  if (cause && (Number(cause.code) === 429 || Number(cause.status) === 429)) return true;
+  const text = `${String(e.details || '')} ${String(e.shortMessage || '')} ${String(e.message || '')} ${String(cause?.message || '')}`;
+  return /rate\s*limit|too many requests|\b429\b/i.test(text);
+}
+
+// Wrap a watcher source for one worker syncTick so all 13 event streams share a single
+// eth_blockNumber RPC call instead of issuing 13 redundant head reads back-to-back.
+export function createTickSource<T extends { head: () => Promise<bigint | number> }>(source: T): T {
+  let pendingHead: Promise<bigint | number> | null = null;
+  const cachedHead = () => {
+    if (!pendingHead) {
+      pendingHead = Promise.resolve()
+        .then(() => source.head())
+        .catch((err) => {
+          pendingHead = null;
+          throw err;
+        });
+    }
+    return pendingHead;
+  };
+  return Object.assign(Object.create(Object.getPrototypeOf(source)), source, { head: cachedHead }) as T;
+}
+
 // (red-team R14 F2) Per-log isolation. recordFeePayment throws on a DETERMINISTIC data fault
 // (bad_fee_kind / bad_payer / bad_nonce) BEFORE its idempotency txn — a single malformed log
 // would then throw every tick, the cursor would never advance, and every legit fee behind it

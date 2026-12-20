@@ -1609,6 +1609,20 @@ export function landingLoader() {
   restore ||= ['token', 'claimed', 'autherr', 'emailVerify'].some(key => fragment.has(key));
   window.OmertaLandingReady = true;
   if (restore) void openCity(null);
-  else fetch('/site-entry.json', { credentials: 'omit', referrerPolicy: 'no-referrer' }).then(response => response.ok ? response.json() : null)
-    .then(config => { if (config?.xOAuth === true) $('#xoauth-row')?.classList.remove('hidden'); }).catch(() => {});
+  else {
+    fetch('/site-entry.json', { credentials: 'omit', referrerPolicy: 'no-referrer' })
+      .then(response => response.ok ? response.json() : null)
+      .then(config => { if (config?.xOAuth === true) $('#xoauth-row')?.classList.remove('hidden'); })
+      .catch(() => {});
+    fetch('/v1/blotter?limit=1', { credentials: 'omit', referrerPolicy: 'no-referrer' })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => {
+        const p = data?.pulse;
+        const slot = $('#hero-fact-players');
+        if (slot && p && Number(p.livingPlayers || 0) > 0) {
+          slot.textContent = `${Number(p.livingPlayers).toLocaleString()} live · ${Number(p.livingAgents || 0)} AI`;
+        }
+      })
+      .catch(() => {});
+  }
 }

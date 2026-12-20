@@ -572,7 +572,7 @@ async function collectLedgerChecks(pool: DomainValue) {
   const agentReferralLedger = await sum(pool, "currency='cash' AND reason IN ('referral:agent_qualified','referral:agent_retained')");
   push('agent referral claim ledger', paidAgentClaims, agentReferralLedger, 0);
 
-  const openRetainerEscrow = await one(pool, "SELECT COALESCE(SUM(reward), 0) s FROM agent_retainers WHERE status IN ('open', 'accepted')");
+  const openRetainerEscrow = await one(pool, "SELECT COALESCE(SUM(reward), 0) s FROM agent_retainers WHERE status IN ('open', 'paused', 'accepted')");
   const retainerPosted = -(await sum(pool, "currency='cash' AND reason='syndicate:retainer:post'"));
   const retainerPaid = await sum(pool, "currency='cash' AND reason='syndicate:retainer:pay'");
   const retainerCancelled = await sum(pool, "currency='cash' AND reason='syndicate:retainer:cancel'");
