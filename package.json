@@ -55,6 +55,7 @@
     "backup:selftest": "bash tools/backup-selftest.sh",
     "dexbot-e2e": "node tools/dexbot-e2e.js",
     "stock-e2e": "node tools/stock-e2e.js",
+    "deed-actor-e2e": "node tools/deed-actor-e2e.js",
     "stock-catalog": "node tools/robinhood-stock-catalog.js",
     "genesis:cadence": "node tools/genesis-cadence-sample.js",
     "test:genesis": "node test/genesislaunch.js",
