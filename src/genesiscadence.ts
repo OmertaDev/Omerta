@@ -73,7 +73,8 @@ export function buildGenesisCadenceEvidence(input: DomainValue = {}, {
   if (!Number.isSafeInteger(minSamples) || minSamples < 2) {
     throw new Error('minSamples must be an integer >= 2');
   }
-  if (Number(input.chainId) !== 4663) throw new Error('cadence evidence must come from chain 4663');
+  const chainId = Number(input.chainId);
+  if (![1, 4663].includes(chainId)) throw new Error('cadence evidence must come from canonical mainnet chain 1 (or legacy 4663)');
   const generatedAt = isoTimestamp('generatedAt', input.generatedAt);
   const rpcClass = String(input.rpcClass || '');
   if (!['public', 'private', 'archive'].includes(rpcClass)) {
@@ -136,7 +137,7 @@ export function buildGenesisCadenceEvidence(input: DomainValue = {}, {
   const claimDelayBlocks = blocksForDuration(GENESIS_CLAIM_TARGET_SECONDS, medianCadenceMicros);
   const body = {
     schemaVersion: 1,
-    chainId: 4663,
+    chainId,
     rpcClass,
     finalityTag: 'finalized',
     generatedAt,

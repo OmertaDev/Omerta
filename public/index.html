@@ -7246,7 +7246,8 @@
       }
       const [from] = await characterCheckoutStep(() => provider.request({ method: 'eth_requestAccounts' }), `Open ${walletLabel} and unlock it. Approve the account connection to continue; this does not send a payment.`);
       if (from?.toLowerCase() !== tx.from.toLowerCase()) throw Error('Select the wallet linked to this account.');
-      await characterCheckoutStep(() => switchCharacterChain(provider, tx.chainIdHex), 'Check your wallet for the Robinhood Chain network request. No payment has been sent.');
+      const characterNetName = Number(tx.chainId) === 1 ? 'Ethereum' : 'Robinhood Chain';
+      await characterCheckoutStep(() => switchCharacterChain(provider, tx.chainIdHex), `Check your wallet for the ${characterNetName} network request. No payment has been sent.`);
       if (paying) {
         const pendingHash = localStorage.getItem(pendingKey);
         if (pendingHash) {
@@ -7267,14 +7268,14 @@
       const value = `${wei / 1000000000000000000n}${decimals ? '.' + decimals : ''}`;
       characterCheckoutStatus('Review the character transaction details before continuing.');
       const txTitle = paying ? (kind === 'reveal' ? 'Reveal character artwork' : 'Confirm character creation fee') : 'Claim character trophy';
-      const txReview = `${paying ? (kind === 'reveal' ? 'Optionally pay to reveal character artwork (trophy claim is free)' : 'Pay the character creation fee') : 'Claim your character trophy'}?\nNetwork: Robinhood Chain (Chain ${tx.chainId})\nWallet (${walletLabel}): ${tx.from}\nContract: ${tx.to}\nValue: ${value} ETH + wallet gas${tx.feeRecipient ? '\nFee recipient: ' + tx.feeRecipient : ''}\n${paying ? 'Wait for confirmed payment before claiming. Never pay again for a pending confirmation.' : 'The trophy carries no gameplay entitlement.'}`;
+      const txReview = `${paying ? (kind === 'reveal' ? 'Optionally pay to reveal character artwork (trophy claim is free)' : 'Pay the character creation fee') : 'Claim your character trophy'}?\nNetwork: ${characterNetName} (Chain ${tx.chainId})\nWallet (${walletLabel}): ${tx.from}\nContract: ${tx.to}\nValue: ${value} ETH + wallet gas${tx.feeRecipient ? '\nFee recipient: ' + tx.feeRecipient : ''}\n${paying ? 'Wait for confirmed payment before claiming. Never pay again for a pending confirmation.' : 'The trophy carries no gameplay entitlement.'}`;
       const txApproved = typeof ask === 'function'
         ? await ask(txTitle, txReview, { yes: `Continue in ${walletLabel}`, no: 'Cancel', danger: paying })
         : confirm(txReview);
       if (!txApproved) return;
       const [current] = await characterCheckoutStep(() => provider.request({ method: 'eth_accounts' }), 'Confirming your connected wallet account…');
       if (current?.toLowerCase() !== tx.from.toLowerCase()
-        || BigInt(await characterCheckoutStep(() => provider.request({ method: 'eth_chainId' }), 'Confirming Robinhood Chain in your wallet…')) !== BigInt(tx.chainIdHex)) throw Error('Wallet account or chain changed; review again.');
+        || BigInt(await characterCheckoutStep(() => provider.request({ method: 'eth_chainId' }), `Confirming ${characterNetName} in your wallet…`)) !== BigInt(tx.chainIdHex)) throw Error('Wallet account or chain changed; review again.');
       const fresh = await characterCheckoutStep(() => api('POST', paying ? '/v1/identity/checkout' : '/v1/identity/claim/calldata', paying ? { purpose } : {}), 'Rechecking the current fee and account before opening your wallet transaction…');
       if (fresh.code !== 200) throw Error(describe(fresh.body, fresh.code));
       if (['accountId', 'from', 'to', 'value', 'data', 'chainIdHex', 'feeRecipient'].some((field) => String(fresh.body[field]).toLowerCase() !== String(tx[field]).toLowerCase()))

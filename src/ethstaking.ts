@@ -6,7 +6,7 @@ import {createPublicClient, encodeFunctionData, getAddress, http, isAddress, kec
 import {GameError} from './game.ts';
 import {validateMarketV2Manifest, marketV2Abi} from './marketv2keeper.ts';
 
-const CHAIN_ID=4663, DURATION=2592000n, POSITION_PAGE=16n, EPOCH_PAGE=8n;
+const SUPPORTED_CHAIN_IDS=new Set([1,4663]), DURATION=2592000n, POSITION_PAGE=16n, EPOCH_PAGE=8n;
 const HASH=/^0x[0-9a-f]{64}$/i, ZERO_HASH='0x'+'0'.repeat(64);
 const tokenAbi=parseAbi(['function balanceOf(address) view returns(uint256)','function allowance(address,address) view returns(uint256)',
   'function decimals() view returns(uint8)','function isRecipient(address) view returns(bool)',
@@ -45,7 +45,7 @@ function config(env: DomainValue,readFile=fs.readFileSync){
   const m=validateMarketV2Manifest(JSON.parse(bytes.toString()));
   const vault=findContractByArtifact(m,'OmertaEthStakingV2','vault');
   const rewards=findContractByArtifact(m,'OmertaEthRewardsV2','rewards');
-  if(m.chainId!==CHAIN_ID||!vault||!rewards)unavailable();
+  if(!SUPPORTED_CHAIN_IDS.has(m.chainId)||!vault||!rewards)unavailable();
   const token=address(env.OMR_GAME_TOKEN_ADDRESS),tokenHash=lower(env.OMR_GAME_TOKEN_RUNTIME_HASH);
   if(!HASH.test(tokenHash)||tokenHash===ZERO_HASH)unavailable();
   const endpoint=new URL(env.CHAIN_RPC_URL);
@@ -54,8 +54,8 @@ function config(env: DomainValue,readFile=fs.readFileSync){
   const rawConf=env.CHAIN_CONFIRMATIONS;
   const confirmations=Number(rawConf==null||String(rawConf).trim()===''?5:rawConf);
   if(!Number.isSafeInteger(confirmations)||confirmations<1||confirmations>100)unavailable();
-  const fingerprint=JSON.stringify([filename,digest,token,tokenHash,endpoint.href,confirmations,m.governanceSafe]);
-  return {manifest:m,vault,rewards,token,tokenHash,endpoint:endpoint.href,confirmations,fingerprint};
+  const fingerprint=JSON.stringify([filename,digest,m.chainId,token,tokenHash,endpoint.href,confirmations,m.governanceSafe]);
+  return {chainId:m.chainId,manifest:m,vault,rewards,token,tokenHash,endpoint:endpoint.href,confirmations,fingerprint};
 }
 async function wallet(pool: DbPool,accountId: DomainValue){
   const row=(await pool.query('SELECT wallet_address FROM account_persistent WHERE account_id=$1',[accountId])).rows[0];
@@ -64,7 +64,7 @@ async function wallet(pool: DbPool,accountId: DomainValue){
 const valueAt=(value: DomainValue,key: DomainValue,index: DomainValue)=>value?.[key]??value?.[index];
 async function snapshot(cfg: DomainValue,account: DomainValue,{publicClient,env,readFile}: DomainValue){
   const pub=publicClient??createPublicClient({transport:http(cfg.endpoint,{retryCount:0,timeout:10000}),cacheTime:0});
-  if(Number(await pub.getChainId())!==CHAIN_ID)unavailable();
+  if(Number(await pub.getChainId())!==cfg.chainId)unavailable();
   const head=await pub.getBlock({blockTag:'latest'});
   if(head.number==null||BigInt(head.number)<BigInt(cfg.confirmations))unavailable();
   const confirmedNumber=BigInt(head.number)-BigInt(cfg.confirmations);
@@ -113,7 +113,7 @@ async function snapshot(cfg: DomainValue,account: DomainValue,{publicClient,env,
   const assertFresh=async()=>{
     age();
     const latest=config(env,readFile);
-    if(!latest||latest.fingerprint!==cfg.fingerprint||Number(await pub.getChainId())!==CHAIN_ID
+    if(!latest||latest.fingerprint!==cfg.fingerprint||Number(await pub.getChainId())!==cfg.chainId
       ||(await pub.getBlock({blockNumber:block.number})).hash!==block.hash)unavailable();
   };
   const isCleanEoa=!userCode||userCode==='0x';
@@ -147,7 +147,7 @@ export async function ethStakingBoard(pool: DbPool,accountId: DomainValue,query:
     const held=BigInt(await s.read(s.vault.address,'stakedBalance',[account]));
     const locked=BigInt(await s.read(s.vault.address,'lockedBalance',[account]));
     await s.assertFresh();if(await wallet(pool,accountId)!==account)unavailable();
-    return {available:true,chainId:CHAIN_ID,wallet:account,token:getAddress(cfg.token),vault:getAddress(s.vault.address),
+    return {available:true,chainId:cfg.chainId,wallet:account,token:getAddress(cfg.token),vault:getAddress(s.vault.address),
       active:s.active,paused:s.paused,canStake:s.active&&!s.paused&&s.eligible&&s.recipient&&s.isCleanEoa,canRegister:s.active&&!s.paused&&s.canRegister,
       eligible:s.eligible,recipient:s.recipient,balanceWei:String(s.balance),allowanceWei:String(s.allowance),stakedWei:String(held),
       lockedWei:String(locked),withdrawableWei:String(held-locked),claimableOnPageWei:String(claimable),
@@ -212,7 +212,7 @@ export async function prepareEthStakingTransaction(pool: DbPool,accountId: Domai
     }else error('eth_staking_input','Use a supported staking action.');
     await s.pub.simulateContract({address:getAddress(target),abi,functionName,args,account,blockNumber:s.block.number});
     await s.assertFresh();if(await wallet(pool,accountId)!==account)unavailable();
-    return {action:body.action,chainId:CHAIN_ID,from:account,to:getAddress(target),value:'0x0',
+    return {action:body.action,chainId:cfg.chainId,from:account,to:getAddress(target),value:'0x0',
       data:encodeFunctionData({abi,functionName,args}),blockNumber:String(s.block.number),blockHash:s.block.hash,
       expiresAt:String(s.block.timestamp+BigInt(cfg.manifest.gas.maxSnapshotAgeSeconds))};
   });

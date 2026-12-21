@@ -288,6 +288,31 @@ if (process.argv.includes('--example')) {
     assert.equal(BigInt(production.auctionParameters.endBlock) - BigInt(production.auctionParameters.startBlock), 432_000n);
     assert.equal(BigInt(production.auctionParameters.claimBlock) - BigInt(production.auctionParameters.endBlock), 0n);
     assert.equal(production.auctionCadence.evidenceSha256, mainnet.auction.cadence.evidenceSha256);
+    // Cross-chain cadence mixup (4663 cadence inside chainId = 1 manifest) MUST fail closed.
+    const crossChain = clone(mainnet);
+    crossChain.chainId = 1;
+    assert.throws(() => buildPlayerGenesisDeploymentPlan(crossChain), /must match manifest chainId/);
+    // Matching Ethereum Mainnet (chainId = 1) cadence + manifest MUST succeed.
+    const ethMainnet = clone(mainnet);
+    ethMainnet.chainId = 1;
+    const ethSnapshot = Number(ethMainnet.snapshot.timestamp);
+    const ethCadence = buildGenesisCadenceEvidence({
+      chainId: 1, rpcClass: 'public', generatedAt: new Date(ethSnapshot * 1000).toISOString(),
+      samples: [0, 1, 2, 3, 4].map(index => ({ elapsedMs: index * 48_000,
+        observedAt: new Date((ethSnapshot - 192 + index * 48) * 1000).toISOString(),
+        blockNumberish: String(21_000_000 + index * 4), latestBlock: String(21_000_000 + index * 4),
+        latestTimestamp: String(ethSnapshot - 192 + index * 48), finalizedBlock: String(20_999_936 + index * 4) })),
+    });
+    const ethStart = 21_001_000n, ethDuration = ethCadence.summary.auctionBlocks;
+    ethMainnet.snapshot.auctionClock = '21000016';
+    ethMainnet.snapshot.blockNumber = '21000016';
+    ethMainnet.auction = { ...ethMainnet.auction, cadence: JSON.parse(json(ethCadence)),
+      startBlock: String(ethStart), endBlock: String(ethStart + ethDuration),
+      claimBlock: String(ethStart + ethDuration + ethCadence.summary.claimDelayBlocks),
+      steps: [{ mps: '1', blockDelta: String(ethDuration - 1n) }, { mps: String(10_000_000n - ethDuration + 1n), blockDelta: '1' }] };
+    const builtEth = buildPlayerGenesisDeploymentPlan(ethMainnet);
+    assert.equal(builtEth.chainId, 1);
+    assert.equal(builtEth.auctionCadence.chainId, 1);
     for (const [mutate, reason] of [
       [x => { delete x.auction.cadence; }, /cadence/],
       [x => { x.auction.cadence.summary.auctionBlocks = '5'; }, /recomputed/],

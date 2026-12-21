@@ -54,15 +54,17 @@ const samples = [];
 
 try {
   const chainId = await client.getChainId();
-  if (chainId !== 4663) throw new Error(`RPC chain ${chainId} does not match Robinhood mainnet 4663`);
+  if (chainId !== 1 && chainId !== 4663) throw new Error(`RPC chain ${chainId} does not match canonical Ethereum mainnet (1) or legacy 4663`);
   for (let targetMs = 0; targetMs <= options.durationSeconds * 1000; targetMs += options.intervalSeconds * 1000) {
     const remaining = targetMs - (performance.now() - started);
     if (remaining > 0) await sleep(remaining);
-    const [blockNumberish, latest, finalized] = await Promise.all([
-      client.readContract({ address: ARBSYS, abi: ARBSYS_ABI, functionName: 'arbBlockNumber' }),
+    const [latest, finalized] = await Promise.all([
       client.getBlock({ blockTag: 'latest' }),
       client.getBlock({ blockTag: 'finalized' }),
     ]);
+    const blockNumberish = chainId === 1
+      ? latest.number
+      : await client.readContract({ address: ARBSYS, abi: ARBSYS_ABI, functionName: 'arbBlockNumber' });
     samples.push({
       elapsedMs: samples.length === 0 ? 0 : Math.round(performance.now() - started),
       observedAt: new Date().toISOString(),
