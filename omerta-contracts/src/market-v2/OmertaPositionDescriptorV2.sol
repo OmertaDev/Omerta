@@ -39,7 +39,7 @@ contract OmertaPositionDescriptorV2 is IPositionDescriptor {
         // All inserted values are generated addresses or numbers; no untrusted JSON text is accepted.
         return string.concat("data:application/json;base64,", Base64.encode(bytes(string.concat(
             '{"name":"OMERTA Liquidity Position #', Strings.toString(tokenId),
-            '","description":"Robinhood Chain liquidity position managed by ',
+            '","description":"OMERTA liquidity position managed by ',
             Strings.toHexString(address(poolManager)),
             '. Principal and fees are controlled by the NFT owner.","attributes":[{"trait_type":"Chain ID","value":',
             Strings.toString(block.chainid), '},{"trait_type":"Pool Fee","value":',

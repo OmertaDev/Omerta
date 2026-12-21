@@ -57,6 +57,8 @@ contract DeployMarketV2 is Script {
     using stdJson for string;
 
     address internal constant CANONICAL_CREATE2_FACTORY = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
+    address internal constant CANONICAL_PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
+    address internal constant ETHEREUM_MAINNET_WETH9 = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
     uint160 internal constant HOOK_FLAGS = uint160(
         Hooks.BEFORE_INITIALIZE_FLAG | Hooks.AFTER_INITIALIZE_FLAG | Hooks.AFTER_ADD_LIQUIDITY_FLAG
             | Hooks.AFTER_REMOVE_LIQUIDITY_FLAG | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG
@@ -170,6 +172,7 @@ contract DeployMarketV2 is Script {
         ) revert RoleSeparationViolation();
         if (cfg.requireSafeContract && cfg.governanceSafe.code.length == 0) revert InvalidSafeContract();
         if (cfg.permit2.code.length == 0 || cfg.create2Factory.code.length == 0) revert InvalidAddress();
+        if (cfg.weth9 != address(0) && cfg.weth9.code.length == 0) revert InvalidAddress();
         if (cfg.poolFee != 3000 || cfg.tickSpacing != 60) revert FeePolicyDrift();
     }
 
@@ -437,8 +440,9 @@ contract DeployMarketV2 is Script {
 
     function run() external returns (FullDeployment memory dep) {
         address safe = vm.envAddress("MARKET_V2_SAFE");
+        uint256 expectedChainId = vm.envOr("EXPECTED_CHAIN_ID", uint256(1));
         FullDeploymentConfig memory cfg = FullDeploymentConfig({
-            expectedChainId: vm.envOr("EXPECTED_CHAIN_ID", uint256(4663)),
+            expectedChainId: expectedChainId,
             requireSafeContract: vm.envOr("MARKET_V2_REQUIRE_SAFE_CONTRACT", true),
             governanceSafe: safe,
             guardian: vm.envAddress("MARKET_V2_GUARDIAN"),
@@ -446,10 +450,10 @@ contract DeployMarketV2 is Script {
             developerRecipient: vm.envAddress("MARKET_V2_DEV_RECIPIENT"),
             rwaRecipient: vm.envAddress("MARKET_V2_RWA_RECIPIENT"),
             communityRecipient: vm.envAddress("MARKET_V2_COMMUNITY_RECIPIENT"),
-            permit2: vm.envAddress("MARKET_V2_PERMIT2"),
+            permit2: vm.envOr("MARKET_V2_PERMIT2", CANONICAL_PERMIT2),
             create2Factory: vm.envOr("MARKET_V2_CREATE2_FACTORY", CANONICAL_CREATE2_FACTORY),
             poolInitializer: vm.envAddress("MARKET_V2_POOL_INITIALIZER"),
-            weth9: vm.envOr("MARKET_V2_WETH9", address(0)),
+            weth9: vm.envOr("MARKET_V2_WETH9", expectedChainId == 1 ? ETHEREUM_MAINNET_WETH9 : address(0)),
             positionDescriptor: vm.envOr("MARKET_V2_POSITION_DESCRIPTOR", address(0)),
             poolFee: 3000,
             tickSpacing: 60,
@@ -473,7 +477,8 @@ contract DeployMarketV2 is Script {
         });
         validateFullConfig(cfg);
         vm.startBroadcast();
-        dep = deployFull(cfg, msg.sender);
+        (, address broadcaster,) = vm.readCallers();
+        dep = deployFull(cfg, broadcaster);
         vm.stopBroadcast();
 
         (address[] memory targets, bytes[] memory calldatas) =

@@ -108,10 +108,12 @@
         const provider=await pickProvider();if(!provider){message('Connect your linked wallet to continue.');return;}
         const accounts=await provider.request({method:'eth_requestAccounts'}),from=accounts?.[0];
         if(lower(from)!==lower(board.wallet))fail('Select the wallet linked to this account.');
+        const expectedChainId=Number(board.chainId||1),expectedChainBig=BigInt(expectedChainId),expectedChainHex='0x'+expectedChainId.toString(16);
+        const chainLabel=expectedChainId===1?'Ethereum':'Robinhood Chain';
         try{
-          await provider.request({method:'wallet_switchEthereumChain',params:[{chainId:'0x1237'}]});
+          await provider.request({method:'wallet_switchEthereumChain',params:[{chainId:expectedChainHex}]});
         }catch(switchErr){
-          if(switchErr?.code===4902){
+          if(switchErr?.code===4902&&expectedChainId===4663){
             await provider.request({method:'wallet_addEthereumChain',params:[{
               chainId:'0x1237',
               chainName:'Robinhood Chain',
@@ -121,25 +123,25 @@
             }]});
           }else{throw switchErr;}
         }
-        if(BigInt(await provider.request({method:'eth_chainId'}))!==4663n)fail('Switch your wallet to Robinhood Chain.');
+        if(BigInt(await provider.request({method:'eth_chainId'}))!==expectedChainBig)fail('Switch your wallet to '+chainLabel+'.');
         // Prepare after any approval confirmation; never reuse a pre-approval stake call.
         const prepared=await api('POST','/v1/eth-staking/transaction',intent);
         if(prepared.code!==200)fail(prepared.body?.message||prepared.body?.error||'The transaction cannot be verified.');
         const tx=prepared.body,expected=intent.action==='approve'||intent.action==='register'?board.token:board.vault;
-        if(tx.action!==intent.action||tx.chainId!==4663||lower(tx.from)!==lower(from)||lower(tx.to)!==lower(expected)
+        if(tx.action!==intent.action||tx.chainId!==expectedChainId||lower(tx.from)!==lower(from)||lower(tx.to)!==lower(expected)
           ||tx.value!=='0x0'||!/^0x[0-9a-f]+$/i.test(tx.data||'')||!/^[0-9]+$/.test(tx.expiresAt||'')
           ||!/^(0|[1-9]\d*)$/.test(String(tx.blockNumber??''))||!/^0x[0-9a-f]{64}$/i.test(tx.blockHash||'')
           ||BigInt(tx.expiresAt)<BigInt(Math.floor(Date.now()/1000)))fail('The staking call changed or expired. Refresh and try again.');
         if(lower(tx.data)!==intentCalldata(intent,from,board.vault))fail('The prepared transaction does not match your staking request. Refresh and try again.');
         const selected=await provider.request({method:'eth_accounts'});
-        if(lower(selected?.[0])!==lower(from)||BigInt(await provider.request({method:'eth_chainId'}))!==4663n)fail('The selected wallet or chain changed. Refresh and try again.');
+        if(lower(selected?.[0])!==lower(from)||BigInt(await provider.request({method:'eth_chainId'}))!==expectedChainBig)fail('The selected wallet or chain changed. Refresh and try again.');
         const pinned=await provider.request({method:'eth_getBlockByNumber',params:['0x'+BigInt(tx.blockNumber).toString(16),false]});
         if(!/^0x[0-9a-f]{64}$/i.test(pinned?.hash||'')||lower(pinned.hash)!==lower(tx.blockHash))fail('The chain changed. Refresh the staking call.');
         await provider.request({method:'eth_call',params:[{from,to:tx.to,data:tx.data,value:'0x0'},'latest']});
         const finalAccounts=await provider.request({method:'eth_accounts'});
-        if(lower(finalAccounts?.[0])!==lower(from)||BigInt(await provider.request({method:'eth_chainId'}))!==4663n
+        if(lower(finalAccounts?.[0])!==lower(from)||BigInt(await provider.request({method:'eth_chainId'}))!==expectedChainBig
           ||BigInt(tx.expiresAt)<BigInt(Math.floor(Date.now()/1000)))fail('The wallet, chain or prepared call changed. Refresh and try again.');
-        const hash=await provider.request({method:'eth_sendTransaction',params:[{from,to:tx.to,data:tx.data,value:'0x0',chainId:'0x1237'}]});
+        const hash=await provider.request({method:'eth_sendTransaction',params:[{from,to:tx.to,data:tx.data,value:'0x0',chainId:expectedChainHex}]});
         if(!/^0x[0-9a-f]{64}$/i.test(hash||''))fail('The wallet did not return a transaction hash. Check its activity before trying again.');
         message('Submitted. Waiting for confirmation; network gas applies.');
         let receipt=null;

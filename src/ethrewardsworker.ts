@@ -125,7 +125,7 @@ export function ethRewardsWorkerConfig({readFile=fs.readFileSync}: DomainValue={
   if(createHash('sha256').update(bytes).digest('hex')!==expected.toLowerCase())throw problem('eth_manifest_sha_mismatch');
   let manifest: DomainValue;
   try{manifest=validateMarketV2Manifest(JSON.parse(bytes.toString()));}catch{throw problem('eth_manifest_invalid');}
-  if(manifest.chainId!==4663||!manifest.jobs.length||manifest.jobs.some((j: DomainValue)=>!j.kind.startsWith('eth_')))throw problem('eth_manifest_domain_mismatch');
+  if(![1,4663].includes(manifest.chainId)||!manifest.jobs.length||manifest.jobs.some((j: DomainValue)=>!j.kind.startsWith('eth_')))throw problem('eth_manifest_domain_mismatch');
   if(!manifest.ethAutomation?.enabled||!manifest.ethAutomation?.productionEnabled)return{enabled:false,reason:'eth_manifest_disabled'};
   if(!/^postgres(?:ql)?:\/\//.test(process.env.DATABASE_URL||''))throw problem('postgres_required');
   return{enabled:true,manifest};

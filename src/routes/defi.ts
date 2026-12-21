@@ -70,7 +70,9 @@ export function loadMarketV2Params(): MarketV2Params {
 
 const PARAMS = loadMarketV2Params();
 const pct = (bps: number) => `${(bps / 100).toFixed(2)}%`;
+const CANONICAL_CHAIN_ID = 1;
 const ROBINHOOD_CHAIN_ID = 4663;
+const SUPPORTED_DEFI_CHAIN_IDS = new Set([CANONICAL_CHAIN_ID, ROBINHOOD_CHAIN_ID]);
 const ROBINHOOD_EXPLORER_URL = 'https://robinhoodchain.blockscout.com';
 const CANONICAL_CHAIN_META: Readonly<Record<number, { name: string; explorerBaseUrl: string }>> = {
   1: { name: 'Ethereum', explorerBaseUrl: 'https://etherscan.io' },
@@ -593,14 +595,14 @@ export async function readLiveMarketV2Rpc(options: {
     }) as unknown as DefiPublicClient);
 
     const rpcChainId = Number(await client.getChainId());
-    if (merged.chainId != null && rpcChainId !== merged.chainId) {
+    if (merged.chainId == null || !SUPPORTED_DEFI_CHAIN_IDS.has(merged.chainId) || rpcChainId !== merged.chainId) {
       return {
         blockNumber: null,
         chainId: merged.chainId,
         contracts,
         marketHealth: null,
         staking,
-        warnings: [...warnings, `Live Market V2 RPC chainId (${rpcChainId}) does not match manifest chainId (${merged.chainId}); showing static manifest posture.`],
+        warnings: [...warnings, `Live Market V2 RPC chainId (${rpcChainId}) does not match supported manifest chainId (${merged.chainId ?? 'unset'}); showing static manifest posture.`],
       };
     }
 
@@ -866,15 +868,20 @@ function assembleDefiSnapshot(params: {
   if (liveRpc?.contracts?.length) {
     contracts.push(...liveRpc.contracts);
   }
+  const warnings: string[] = [];
   if (chainCfg?.verifyingContract && !contracts.some((c) => lower(c.address) === lower(chainCfg.verifyingContract))) {
-    contracts.push({
-      key: 'voucher_claim',
-      name: 'VoucherClaim',
-      address: chainCfg.verifyingContract,
-      runtimeVerified: null,
-      ownerVerified: null,
-      paused: null,
-    });
+    if (!liveRpc?.chainId || chainCfg.chainId === liveRpc.chainId) {
+      contracts.push({
+        key: 'voucher_claim',
+        name: 'VoucherClaim',
+        address: chainCfg.verifyingContract,
+        runtimeVerified: null,
+        ownerVerified: null,
+        paused: null,
+      });
+    } else {
+      warnings.push(`Legacy CHAIN_ID (${chainCfg.chainId}) differs from Market V2 chainId (${liveRpc.chainId}); omitting mismatched VoucherClaim entry.`);
+    }
   }
 
   const allVerified = Boolean(
@@ -885,7 +892,6 @@ function assembleDefiSnapshot(params: {
   );
   const isLive = configured && allVerified;
 
-  const warnings: string[] = [];
   if (!configured) {
     warnings.push('Production Market V2 deployment is dormant; wallet transactions remain disabled until verified deployment and launch approval.');
   } else if (!isLive) {
@@ -897,7 +903,7 @@ function assembleDefiSnapshot(params: {
   const chainMeta = effectiveChainId != null ? CANONICAL_CHAIN_META[effectiveChainId] ?? null : null;
   const explorerBaseUrl = configured ? (chainMeta?.explorerBaseUrl ?? null) : null;
   const networkName = configured
-    ? (chainMeta?.name ?? (effectiveChainId != null ? `Chain ${effectiveChainId}` : 'Robinhood Chain'))
+    ? (chainMeta?.name ?? (effectiveChainId != null ? `Chain ${effectiveChainId}` : 'Ethereum'))
     : null;
   const oracleState = typeof oracle?.state === 'string' ? oracle.state : null;
   const oracleAlert = typeof oracle?.alert === 'boolean' ? oracle.alert : null;
@@ -1005,6 +1011,7 @@ export async function buildDefiSnapshot(
     ? JSON.stringify([
       env.MARKET_V2_RPC_URL || '',
       env.CHAIN_RPC_URL || '',
+      env.CHAIN_ID || '',
       env.MARKET_V2_MANIFEST_PATH || '',
       env.MARKET_V2_MANIFEST_SHA256 || '',
       env.ETH_REWARDS_MANIFEST_PATH || '',
@@ -1168,7 +1175,7 @@ export async function preparePublicDefiAction(
   const readFile = deps.readFile ?? fs.readFileSync;
   const rpcUrl = (env.MARKET_V2_RPC_URL || env.CHAIN_RPC_URL || '').trim();
   const merged = readConfiguredManifests(env, readFile);
-  if (!rpcUrl || !merged || !merged.shaVerified || !merged.governanceSafe || merged.chainId !== ROBINHOOD_CHAIN_ID) {
+  if (!rpcUrl || !merged || !merged.shaVerified || !merged.governanceSafe || merged.chainId == null || !SUPPORTED_DEFI_CHAIN_IDS.has(merged.chainId)) {
     throw new GameError('defi_unavailable', 'Market V2 deployment is dormant or unverified.');
   }
 
@@ -1204,7 +1211,7 @@ export async function preparePublicDefiAction(
 
   const rpcChainId = Number(await client.getChainId());
   if (rpcChainId !== merged.chainId) {
-    throw new GameError('defi_unavailable', 'RPC chain ID does not match Robinhood Chain.');
+    throw new GameError('defi_unavailable', `RPC chain ID (${rpcChainId}) does not match configured chain (${merged.chainId}).`);
   }
 
   const block = await client.getBlock({ blockTag: 'latest' });

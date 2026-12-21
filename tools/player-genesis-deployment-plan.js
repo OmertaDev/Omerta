@@ -91,13 +91,16 @@ export function minimumGenesisTokenReserve({ supply, floorPrice, maximumBidPrice
 }
 
 function productionCadence(m, start, end, claim, inventory, minimumRaise) {
-  if (m.chainId !== 4663) return null;
+  if (m.chainId !== 1 && m.chainId !== 4663) return null;
   if (inventory !== 60_000_000n * 10n ** 18n || minimumRaise !== 20n * 10n ** 18n)
     throw Error('Mainnet launch requires the approved 60000000 OMR inventory and 20 ETH graduation threshold');
   if (BigInt(m.snapshot.maxAgeSeconds) > 300n) throw Error('Mainnet snapshot.maxAgeSeconds cannot exceed 300');
   const raw = obj('auction.cadence', m.auction.cadence);
   const cadence = buildGenesisCadenceEvidence(raw);
   if (canonicalJson(raw) !== canonicalJson(cadence)) throw Error('auction.cadence must match its recomputed evidence hash and summary');
+  if (cadence.chainId !== m.chainId) {
+    throw Error(`auction.cadence.chainId (${cadence.chainId}) must match manifest chainId (${m.chainId})`);
+  }
   const snapshotMs = Number(BigInt(m.snapshot.timestamp) * 1000n);
   const generatedMs = Date.parse(cadence.generatedAt);
   const lastObservedMs = Date.parse(cadence.samples.at(-1).observedAt);
@@ -164,8 +167,8 @@ export function buildPlayerGenesisDeploymentPlan(input, { contractsRoot = ROOT, 
   keys('manifest', m, ['schemaVersion', 'route', 'chainId', 'localRehearsal', 'sourceRevision', 'startingNonce', 'snapshot', 'roles',
     'external', 'positionManager', 'create2', 'artifactHashes', 'runtimeHashes', 'restrictedMarket', 'policies', 'season',
     'auction', 'coordinator', 'governance', 'ethRewards']);
-  if (m.schemaVersion !== 2 || m.route !== 'guarded-public-auction' || ![4663, 31337].includes(m.chainId) || typeof m.localRehearsal !== 'boolean'
-    || (m.chainId === 31337 && !m.localRehearsal)) throw Error('Explicit public-only guarded route schema v2, chain 4663 or local rehearsal 31337 required');
+  if (m.schemaVersion !== 2 || m.route !== 'guarded-public-auction' || ![1, 4663, 31337].includes(m.chainId) || typeof m.localRehearsal !== 'boolean'
+    || (m.chainId === 31337 && !m.localRehearsal)) throw Error('Explicit public-only guarded route schema v2, canonical mainnet chain 1 (or legacy 4663 / local rehearsal 31337) required');
   if (!/^[\da-f]{40}$/i.test(m.sourceRevision || '')) throw Error('sourceRevision: full commit required');
   keys('roles', m.roles, ['safe', 'deployer', 'safeExecutor', 'adjudicator', 'dev', 'rwa', 'community']);
   const roles = Object.fromEntries(Object.entries(m.roles).map(([k, v]) => [k, addr(`roles.${k}`, v)]));
@@ -195,12 +198,12 @@ export function buildPlayerGenesisDeploymentPlan(input, { contractsRoot = ROOT, 
   if (BigInt(eth.policy.maxOmrPerDay) < BigInt(eth.policy.maxOmrPerCall) || BigInt(eth.policy.maxNativePerDay) < BigInt(eth.policy.maxNativePerCall)
     || BigInt(eth.policy.maxSlippageBps) > 1000n || BigInt(eth.policy.maxStressBps) > 10000n
     || BigInt(eth.policy.maxMarketAge) > 7n * 86400n || BigInt(eth.policy.maxDeadlineDelay) > 3600n
-    || BigInt(eth.policy.maxHealthLease) > 3600n || BigInt(eth.policy.recoveryGrace) >= BigInt(eth.policy.maxHealthLease))
+    || BigInt(eth.policy.maxHealthLease) > 30n * 86400n || BigInt(eth.policy.recoveryGrace) >= BigInt(eth.policy.maxHealthLease))
     throw Error('ethRewards.policy: bounded per-call/day, slippage, stress, deadline and health lease limits required');
   keys('ethRewards.conversion', eth.conversion, ['active', 'paused']);
   if (eth.conversion.active !== false || eth.conversion.paused !== true)
     throw Error('ethRewards.conversion: conversion starts inactive and paused pending actual health lease and recovery grace');
-  if (m.chainId === 4663 && (safeOwners.length !== 3 || m.governance.threshold !== 2)) throw Error('Mainnet governance requires approved 2-of-3 Safe');
+  if ((m.chainId === 1 || m.chainId === 4663) && (safeOwners.length !== 3 || m.governance.threshold !== 2)) throw Error('Mainnet governance requires approved 2-of-3 Safe');
   const addresses = predictPlayerGenesisAddresses(roles.deployer, m.startingNonce);
   keys('snapshot', m.snapshot, ['timestamp', 'blockNumber', 'blockHash', 'auctionClock', 'maxAgeSeconds']);
   uint('snapshot.timestamp', m.snapshot.timestamp, 64);
@@ -269,7 +272,7 @@ export function buildPlayerGenesisDeploymentPlan(input, { contractsRoot = ROOT, 
       throw Error(`${label}: must not collide with predicted deployment or external contract addresses`);
   }
   keys('auction', m.auction, ['inventory', 'unsoldRecipient', 'startBlock', 'endBlock', 'claimBlock', 'tickSpacing',
-    'floorPrice', 'requiredCurrencyRaised', 'steps', ...(m.chainId === 4663 || 'cadence' in m.auction ? ['cadence'] : [])]);
+    'floorPrice', 'requiredCurrencyRaised', 'steps', ...((m.chainId === 1 || m.chainId === 4663) || 'cadence' in m.auction ? ['cadence'] : [])]);
   const auction = m.auction;
   const publicInventory = uint('auction.inventory', auction.inventory, 128);
   const start = uint('auction.startBlock', auction.startBlock, 64), end = uint('auction.endBlock', auction.endBlock, 64);
@@ -430,7 +433,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (args.length === 2 && args[0] === '--predict-addresses') {
       const input = JSON.parse(fs.readFileSync(args[1], 'utf8')); publicOnly(input);
       keys('prediction', input, ['chainId', 'deployer', 'startingNonce']);
-      if (![4663, 31337].includes(input.chainId)) throw Error('Prediction chain must be 4663 or local rehearsal 31337');
+      if (![1, 4663, 31337].includes(input.chainId)) throw Error('Prediction chain must be 1 (Ethereum), 4663, or local rehearsal 31337');
       process.stdout.write(`${stringify({ mode: 'prediction-only', chainId: input.chainId,
         addresses: predictPlayerGenesisAddresses(input.deployer, input.startingNonce),
         conditions: `CREATE prediction only; no artifact, runtime, hook or release verification. Reserve the exact ${PLAYER_GENESIS_ROLES.length}-transaction nonce sequence.` })}\n`);

@@ -15,7 +15,7 @@ import {
 } from 'viem';
 import { GameError } from './game.ts';
 
-const CHAIN_ID = 4663;
+const SUPPORTED_SWAP_CHAIN_IDS = new Set([1, 4663]);
 const HASH_RE = /^0x[0-9a-f]{64}$/i;
 const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
 const ZERO_HASH = '0x' + '0'.repeat(64);
@@ -236,7 +236,7 @@ export function resolveSwapConfig(deps: Pick<SwapDeps, 'env' | 'readFile'> = {})
       }
     }
   }
-  if (chainId !== CHAIN_ID) return null;
+  if (chainId == null || !SUPPORTED_SWAP_CHAIN_IDS.has(chainId)) return null;
 
   const byArtifact = (artifact: string) => merged.find((c) => c.artifact === artifact) ?? null;
   let omr = byArtifact('OmertaRestrictedOMRV2');
@@ -423,7 +423,7 @@ async function readSwapSnapshot(cfg: ResolvedSwapConfig, walletAddress: `0x${str
   }) as unknown as SwapPublicClient);
 
   const chainId = Number(await pub.getChainId());
-  if (chainId !== cfg.chainId) fail('swap_unavailable', 'RPC chain ID does not match Robinhood Chain (4663).');
+  if (chainId !== cfg.chainId) fail('swap_unavailable', `RPC chain ID (${chainId}) does not match configured Market V2 chain (${cfg.chainId}).`);
 
   const head = await pub.getBlock({ blockTag: 'latest' });
   if (head.number == null || !head.hash) fail('swap_unavailable', 'Could not read chain head.');

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.38;
+import {Base64} from "@openzeppelin/contracts/utils/Base64.sol";
 import {Test} from "forge-std/Test.sol";
 import {OmertaPositionDescriptorV2} from "../../src/market-v2/OmertaPositionDescriptorV2.sol";
 import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
@@ -38,7 +39,14 @@ contract PositionDescriptorV2Test is Test {
         OmertaPositionDescriptorV2 d=new OmertaPositionDescriptorV2(IPoolManager(address(1)),address(2));
         PositionDescriptorV2Fixture positions=new PositionDescriptorV2Fixture(address(1));
         string memory uri=d.tokenURI(IPositionManager(address(positions)),1);
-        assertGt(bytes(uri).length,100);
+        string memory expectedJson=string.concat(
+            '{"name":"OMERTA Liquidity Position #1","description":"OMERTA liquidity position managed by ',
+            "0x0000000000000000000000000000000000000001",
+            '. Principal and fees are controlled by the NFT owner.","attributes":[{"trait_type":"Chain ID","value":',
+            vm.toString(block.chainid),
+            '},{"trait_type":"Pool Fee","value":3000},{"trait_type":"Lower Tick","value":-148800},{"trait_type":"Upper Tick","value":149400}]}'
+        );
+        assertEq(uri,string.concat("data:application/json;base64,",Base64.encode(bytes(expectedJson))));
         assertEq(d.nativeCurrencyLabel(),"ETH");
         assertTrue(d.flipRatio(address(0),address(5)));
         assertTrue(d.flipRatio(address(2),address(5)));

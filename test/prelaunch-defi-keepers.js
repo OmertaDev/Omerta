@@ -634,6 +634,53 @@ try {
     assert(pf.errors.some((e) => /MARKET_V2_MANIFEST_PATH/.test(e)), 'incomplete MARKET_V2 automation fails preflight');
   });
 
+  // 9. Canonical Ethereum Mainnet (chainId = 1) swap, /v1/defi, staking & cadence
+  await check('canonical Ethereum Mainnet (chainId = 1) Market V2 alignment', async () => {
+    invalidateDefiCache();
+    const mainnetManifest = { ...MANIFEST, chainId: 1 };
+    const mainnetBytes = Buffer.from(JSON.stringify(mainnetManifest));
+    const mainnetSha = sha256(mainnetBytes);
+    const mainnetEnv = {
+      MARKET_V2_MANIFEST_PATH: 'mainnet-v2.json',
+      MARKET_V2_MANIFEST_SHA256: mainnetSha,
+      MARKET_V2_RPC_URL: 'https://eth-mainnet.invalid',
+      CHAIN_CONFIRMATIONS: '1',
+      NODE_ENV: 'test',
+    };
+    const mock = makeMockClient();
+    const mainnetPub = { ...mock.pub, getChainId: async () => 1 };
+    const deps = { env: mainnetEnv, readFile: () => mainnetBytes, publicClient: mainnetPub, nowSec: mock.nowSec };
+
+    const snap = await buildDefiSnapshot(pool, { ...deps, address: USER, bypassCache: true });
+    assert.equal(snap.network.chainId, 1, '/v1/defi reports Ethereum Mainnet chainId = 1');
+    assert.equal(snap.network.name, 'Ethereum', '/v1/defi reports Ethereum network name');
+    assert.equal(snap.network.explorerBaseUrl, 'https://etherscan.io', '/v1/defi links to Etherscan');
+    assert.equal(snap.configured, true);
+
+    const q = await quoteSwap({ side: 'buy', amount: '1', slippageBps: 100, wallet: USER }, deps);
+    assert.equal(q.chainId, 1, 'swap quote emits chainId = 1');
+
+    const prep = await prepareSwapTransaction({ action: 'swap', side: 'buy', amount: '1', slippageBps: 100, wallet: USER }, deps);
+    assert.equal(prep.chainId, 1, 'prepared swap emits chainId = 1');
+
+    const cadence1 = buildGenesisCadenceEvidence({
+      chainId: 1,
+      rpcClass: 'public',
+      generatedAt: '2026-12-20T00:04:00.000Z',
+      samples: [0, 1, 2, 3, 4].map((idx) => ({
+        elapsedMs: idx * 48_000,
+        observedAt: new Date(Date.parse('2026-12-20T00:00:00.000Z') + idx * 48_000).toISOString(),
+        blockNumberish: String(21_000_000 + idx * 4),
+        latestBlock: String(21_000_000 + idx * 4),
+        latestTimestamp: String(1_797_724_800 + idx * 48),
+        finalizedBlock: String(20_999_936 + idx * 4),
+      })),
+    });
+    assert.equal(cadence1.chainId, 1);
+    assert.equal(cadence1.summary.auctionBlocks, 36000n, '5 days @ 12s L1 block = 36,000 blocks');
+    assert.equal(cadence1.summary.claimDelayBlocks, 0n);
+  });
+
   console.log(`✅ prelaunch-defi-keepers: ${passed} test groups passed`);
 } finally {
   await pool.end();

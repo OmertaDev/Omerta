@@ -42,7 +42,12 @@ try {
   headTime = 800n; await assert.rejects(() => characterCheckout(pool, 'actor', client), { code: 'unavailable' }); headTime = 1000n;
   headTime = 1100n; await assert.rejects(() => characterCheckout(pool, 'actor', client), { code: 'unavailable' }); headTime = 1000n;
   chain = 1; await assert.rejects(() => characterCheckout(pool, 'actor', client), { code: 'chain_unconfigured' }); chain = 4663;
-  chain = 1; process.env.CHAIN_ID = '1'; await assert.rejects(() => characterCheckout(pool, 'actor', client), { code: 'chain_unconfigured' }); chain = 4663; process.env.CHAIN_ID = '4663';
+  // Canonical Ethereum Mainnet (chainId = 1) must pass when env and RPC match.
+  chain = 1; process.env.CHAIN_ID = '1';
+  assert.equal((await characterCheckout(pool, 'actor', client)).chainId, 1);
+  // Unsupported testnets/chains (e.g. Sepolia 11155111) must still fail closed.
+  chain = 11155111; process.env.CHAIN_ID = '11155111'; await assert.rejects(() => characterCheckout(pool, 'actor', client), { code: 'chain_unconfigured' });
+  chain = 4663; process.env.CHAIN_ID = '4663';
   actualSigner = wallet; await assert.rejects(() => characterCheckout(pool, 'actor', client), { code: 'chain_unconfigured' }); actualSigner = signer.address;
   paused = true; await assert.rejects(() => characterReadiness(pool, 'actor', client), { code: 'unavailable' }); paused = false;
   linked = null; await assert.rejects(() => characterCheckout(pool, 'actor', client), { code: 'wallet' });
