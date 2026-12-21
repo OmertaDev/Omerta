@@ -57,7 +57,7 @@ const ESTATE_STAFF_EFFECTS: Record<string, string> = {
 
 const round4 = (n: number): number => Math.round(n * 10000) / 10000;
 
-function computeEstateBonuses(
+export function computeEstateBonuses(
   estate: { tier?: unknown; features?: unknown; staff_paid_at?: unknown },
   staffList: ReadonlyArray<{ staff_id?: unknown }>,
   galaBuffActive: boolean,

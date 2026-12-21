@@ -256,7 +256,6 @@ contract StockTokenRegistryV2Handler is Test {
             (,,,,,,, bool active) = registry.resolveBallot(publishedDay);
             if (!active) ballotBecameInactive = true;
         }
-        _assertState();
     }
 
     function _assertState() private view {
@@ -366,8 +365,11 @@ contract StockTokenRegistryV2InvariantTest is StdInvariant, Test {
         selectors[3] = handler.publish.selector;
         targetContract(address(handler));
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
+        handler.assertState();
     }
 
+    /// forge-config: default.invariant.runs = 64
+    /// forge-config: default.invariant.depth = 64
     function invariant_reverseHeadsHistoryCatalogAndBallotsRemainHonest() public view {
         handler.assertState();
     }

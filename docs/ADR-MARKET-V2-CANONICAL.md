@@ -31,3 +31,6 @@
 5. **Role separation and launch safety.**
    - `guardian`, `keeper`, and `governanceSafe` MUST be distinct addresses (enforced in `DeployMarketV2.s.sol` and keeper manifest validation).
    - Production remains dormant (`configured: false`) until verified Market V2 deployment, source verification on Blockscout, sealed policy checks, and explicit launch approval.
+
+6. **Canonical chain topology and Door 3 audit partition.**
+   - See [ADR-CHAIN-TOPOLOGY-AND-AUDIT-SCOPE.md](ADR-CHAIN-TOPOLOGY-AND-AUDIT-SCOPE.md) for the single-chain Ethereum Mainnet (`chainId = 1`) topology aligning Market V2, `OmertaWorkEscrowV2`, `StreetDeed`, `OmertaStreetDeedAccountV2`, `OmertaStreetDeedSettlementV2`, `DynastyNFT`, `GearVault`, and `OmertaFees`, and separating Tier 1 canonical launch contracts from Tier 2 frozen legacy lineage.

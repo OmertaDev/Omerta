@@ -29,7 +29,7 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          HOT_LOOT_CONFIG, ROAD_TO_30_MILESTONES, endgameMilestonesOf, hotDropDistrictOf, hotLootSlotsOf,
          COMEBACK, CLEAN_HANDS, cleanHandsRankOf, activeSyndicateSynergies } from './rules.ts';
 import { comebackBuffActive, computeAwayDays } from './comeback.ts';
-import { worldGraphKeepsakeBonusesOf, type WorldGraphKeepsakeBonuses } from './worldgraph.ts';
+import { keepsakeBonusesFromTemplateIds, worldGraphKeepsakeBonusesOf, type WorldGraphKeepsakeBonuses } from './worldgraph.ts';
 import { aggregateHotLootFx, rollLoudHotLoot, serializeHotLootRow } from './hotloot.ts';
 import { primeTimeActiveBuffs } from './primetime.ts';
 import { activeMonumentEraBonus } from './megaproject.ts';
@@ -43,11 +43,11 @@ import { resolvedBoundedClaimIds, takeAccountDailyClaim } from './accountdaily.t
 import { logCollect } from './collection.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { claimFirst, firstTaken, __setAnnouncer } from './firsts.ts';
-import { businessesOf } from './business.ts';
+import { businessesFromRows } from './business.ts';
 import { bookProgress, isBookGated } from './book.ts';
-import { speakeasyOwnedOf } from './speakeasy.ts';
-import { fightersOf } from './boxing.ts';
-import { estateBonusesOf, type EstateBonuses } from './estate.ts';
+import { speakeasyOwnedFromRow } from './speakeasy.ts';
+import { fightersFromRows } from './boxing.ts';
+import { computeEstateBonuses, type EstateBonuses } from './estate.ts';
 import { normalizeClientIp, normalizeClientIpAuthority } from './client-ip.ts';
 import { DEED_BENEFITS_MIN_LEVEL, deedBenefitEligibilityAt, recordDeedBenefitEligibility } from './deedbenefits.ts';
 import { crimeRequiresMinigame, verifyCrimeMinigame, type CrimeSparkResult } from './crime-minigame.ts';
@@ -213,7 +213,10 @@ const itemMap = (rows: DomainValue) => Object.fromEntries(rows.map((r: DomainVal
 
 export async function loadOwned(client: Queryable, ch: DomainValue) {
   const today = dayOf();   // bound as $3 below AND read by the work board's claimability rules
-  const bulk = await client.query(`
+  const needDeeds = Boolean((DEEDS.PERK_TURF || DEEDS.PERK_OP_SLOTS) && levelOf(Number(ch.respect)) >= DEED_BENEFITS_MIN_LEVEL);
+  const isPool = typeof (client as DomainValue)?.connect === 'function'
+    && typeof (client as DomainValue)?.release !== 'function';
+  const bulkSql = `
     SELECT 'rk' AS src, racket_id AS k, NULL::text AS k2, level::numeric AS n, NULL::numeric AS n2, NULL::timestamptz AS ts
       FROM character_rackets WHERE character_id=$1
     UNION ALL SELECT 'as', asset_id, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM character_assets WHERE character_id=$1
@@ -325,8 +328,62 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
         'crewBurnerFx', crew_burner_fx
       )::text,
       crime_streak::numeric, CASE WHEN rookie_bail_used THEN 1 ELSE 0 END::numeric, buzz_until
-      FROM character_tactical_state WHERE actor_id=$1`,
-  [ch.id, ch.account_id, today]);
+      FROM character_tactical_state WHERE actor_id=$1`;
+  const tailSql = `
+    SELECT
+      COALESCE((SELECT json_agg(t) FROM (SELECT * FROM cars WHERE character_id=$1 ORDER BY created_at) t), '[]'::json) AS cars,
+      (SELECT row_to_json(t) FROM (SELECT * FROM batches WHERE character_id=$1 LIMIT 1) t) AS batch,
+      COALESCE((SELECT json_agg(t) FROM (SELECT commission_id, serial FROM bespoke_pieces WHERE account_id=$2 ORDER BY made_at) t), '[]'::json) AS bespoke,
+      (SELECT row_to_json(g) FROM gangs g JOIN gang_members gm ON gm.gang_id = g.id WHERE gm.character_id=$1 LIMIT 1) AS gang,
+      COALESCE((SELECT json_agg(d.id) FROM districts d JOIN gang_members gm ON gm.gang_id = d.holder_gang WHERE gm.character_id=$1), '[]'::json) AS held,
+      CASE WHEN $3 THEN COALESCE((SELECT json_agg(t) FROM (
+        SELECT district, account_id, controller_account, control_until, onchain_token_id, corner_at
+          FROM street_deeds WHERE account_id=$2 OR controller_account=$2
+      ) t), '[]'::json) ELSE '[]'::json END AS deeds,
+      COALESCE((SELECT json_agg(t) FROM (
+        SELECT b.*, d.protection_bps, c.respect AS owner_respect, c.path AS owner_path
+          FROM businesses b
+          JOIN characters c ON c.id = b.character_id
+          LEFT JOIN districts d ON d.id = COALESCE(b.district, 'docks')
+         WHERE b.character_id=$1
+         ORDER BY b.acquired_at
+      ) t), '[]'::json) AS businesses,
+      (SELECT row_to_json(t) FROM (SELECT * FROM speakeasies WHERE owner_character=$1 LIMIT 1) t) AS speakeasy,
+      COALESCE((SELECT json_agg(t) FROM (SELECT * FROM fighters WHERE character_id=$1 ORDER BY wins DESC, created_at) t), '[]'::json) AS fighters,
+      COALESCE((SELECT json_agg(t) FROM (
+        SELECT v.sworn, v.expires_at, c.name AS target_name, c.id AS target_id
+          FROM vendettas v LEFT JOIN characters c ON c.account_id = v.target_account AND c.alive
+         WHERE v.avenger_account=$2 AND v.expires_at > now() AND NOT COALESCE(v.concealed, false)
+      ) t), '[]'::json) AS vendettas,
+      (SELECT row_to_json(t) FROM (
+        SELECT cc.kind, cc.good_id, cc.qty, cc.district, cc.pay, cc.expires_at, n.name AS npc_name
+          FROM contact_calls cc
+          JOIN characters n ON n.id = cc.npc_character AND n.alive
+         WHERE cc.character_id=$1 AND cc.expires_at > now()
+         LIMIT 1
+      ) t) AS open_call,
+      (SELECT row_to_json(t) FROM (SELECT tier, features, staff_paid_at FROM estates WHERE account_id=$2 LIMIT 1) t) AS estate_row,
+      COALESCE((SELECT json_agg(t) FROM (SELECT staff_id, hired_at FROM estate_staff WHERE account_id=$2 ORDER BY hired_at) t), '[]'::json) AS estate_staff,
+      EXISTS (SELECT 1 FROM gala_guests WHERE guest_account=$2 AND at > now() - interval '2 hours') AS gala_active,
+      COALESCE((SELECT json_agg(t.template_id) FROM (
+        SELECT DISTINCT template_id
+          FROM item_instances
+         WHERE owner_scope='account' AND owner_id=$2
+           AND state IN ('active', 'stored')
+           AND template_id IN ('item:belladonna_artifact', 'item:neighborhood_notebook')
+      ) t), '[]'::json) AS keepsakes`;
+  let bulk: DomainValue;
+  let tailRes: DomainValue;
+  if (isPool) {
+    [bulk, tailRes] = await Promise.all([
+      client.query(bulkSql, [ch.id, ch.account_id, today]),
+      client.query(tailSql, [ch.id, ch.account_id, needDeeds]),
+    ]);
+  } else {
+    bulk = await client.query(bulkSql, [ch.id, ch.account_id, today]);
+    tailRes = await client.query(tailSql, [ch.id, ch.account_id, needDeeds]);
+  }
+  const tail = tailRes.rows[0] || {};
   const grp = new Map<DomainValue, DomainValue>();
   for (const r of bulk.rows) (grp.get(r.src) || grp.set(r.src, []).get(r.src)).push(r);
   const of = (src: DomainValue, map: DomainValue) => ({ rows: (grp.get(src) || []).map(map) });
@@ -429,23 +486,18 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     drillsTaken: (grp.get('drill') || []).length,
     clue: grp.get('clue')?.[0] ? { step: Number(grp.get('clue')[0].n), steps: Number(grp.get('clue')[0].n2) } : null,
   };
-  const cars = await client.query('SELECT * FROM cars WHERE character_id=$1 ORDER BY created_at', [ch.id]);
-  const batch = await client.query('SELECT * FROM batches WHERE character_id=$1', [ch.id]);
+  const cars = { rows: Array.isArray(tail.cars) ? tail.cars : [] };
+  const batch = { rows: tail.batch ? [tail.batch] : [] };
   const gangId = gm.rows[0]?.gang_id || null;
   const crewId = grp.get('crew')?.[0]?.k || null; // folded into the UNION above (was its own query)
-  const bespoke = (await client.query(
-    'SELECT commission_id, serial FROM bespoke_pieces WHERE account_id=$1 ORDER BY made_at', [ch.account_id])).rows;
-  let gang: DomainValue = null, held: DomainValue[] = [];
-  if (gangId) {
-    gang = (await client.query('SELECT * FROM gangs WHERE id=$1', [gangId])).rows[0] || null;
-    held = idList((await client.query('SELECT id FROM districts WHERE holder_gang=$1', [gangId])).rows, 'id');
-  }
+  const bespoke = Array.isArray(tail.bespoke) ? tail.bespoke : [];
+  const gang: DomainValue = gangId ? (tail.gang || null) : null;
+  const held: DomainValue[] = gangId && Array.isArray(tail.held) ? tail.held : [];
   let deedPerk: DomainValue[] = [], deedSeat = false, deedActiveFrom: DomainValue = null;
-  if ((DEEDS.PERK_TURF || DEEDS.PERK_OP_SLOTS) && levelOf(Number(ch.respect)) >= DEED_BENEFITS_MIN_LEVEL) {
+  if (needDeeds) {
     const now = Date.now();
-    const drows = (await client.query(
-      'SELECT district, account_id, controller_account, control_until, onchain_token_id, corner_at FROM street_deeds WHERE account_id=$1 OR controller_account=$1',
-      [ch.account_id])).rows.filter((d: DomainValue) => !d.onchain_token_id && deedController(d, now) === ch.account_id);
+    const rawDeeds = Array.isArray(tail.deeds) ? tail.deeds : [];
+    const drows = rawDeeds.filter((d: DomainValue) => !d.onchain_token_id && deedController(d, now) === ch.account_id);
     deedPerk = DEEDS.PERK_TURF ? [...new Set(drows.map((d: DomainValue) => d.district))] : [];
     deedSeat = drows.some((d: DomainValue) => d.account_id === ch.account_id);
     if (drows.length) {
@@ -454,20 +506,12 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
       deedActiveFrom = new Date(Math.max(+eligibleAt, ...transitions.map((at: DomainValue) => Number.isFinite(at) ? at : now)));
     }
   }
-  const businesses = await businessesOf(client, ch.id); // late-game personal fronts (usually empty)
-  const speakeasy = await speakeasyOwnedOf(client, ch.id); // the district's club, if this man runs one
-  const fighters = await fightersOf(client, ch.id); // the fight-circuit STABLE, if this man manages one
-  const vendettas = (await client.query(
-    `SELECT v.sworn, v.expires_at, c.name AS target_name, c.id AS target_id
-       FROM vendettas v LEFT JOIN characters c ON c.account_id = v.target_account AND c.alive
-      WHERE v.avenger_account=$1 AND v.expires_at > now() AND NOT COALESCE(v.concealed, false)`, [ch.account_id])).rows;
-  const openCallRow = (await client.query(
-    `SELECT cc.kind, cc.good_id, cc.qty, cc.district, cc.pay, cc.expires_at, n.name AS npc_name
-       FROM contact_calls cc
-       JOIN characters n ON n.id = cc.npc_character AND n.alive
-      WHERE cc.character_id=$1 AND cc.expires_at > now()`,
-    [ch.id],
-  )).rows[0] || null;
+  const businesses = businessesFromRows(Array.isArray(tail.businesses) ? tail.businesses : []);
+  const speakeasy = tail.speakeasy ? await speakeasyOwnedFromRow(client, tail.speakeasy) : null;
+  const rawFighters = Array.isArray(tail.fighters) ? tail.fighters : [];
+  const fighters = rawFighters.length ? await fightersFromRows(client, rawFighters) : [];
+  const vendettas = Array.isArray(tail.vendettas) ? tail.vendettas : [];
+  const openCallRow = tail.open_call || null;
   const activeCall = openCallRow ? {
     from: openCallRow.npc_name,
     kind: openCallRow.kind,
@@ -482,8 +526,21 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   } : null;
   const medianLvl = seasonDayOf() >= CATCHUP.MIN_SEASON_DAY ? await cityMedianLevel(client) : 1;
   const catchupMult = catchupMultOf(levelOf(Number(ch.respect || 0)), medianLvl, seasonDayOf());
-  const estateBonuses: EstateBonuses = await estateBonusesOf(client as PoolClientLike, String(ch.account_id || '')).catch(() => NEUTRAL_ESTATE_BONUSES);
-  const keepsakeBonuses: WorldGraphKeepsakeBonuses = await worldGraphKeepsakeBonusesOf(client as PoolClientLike, String(ch.account_id || '')).catch(() => NEUTRAL_KEEPSAKE_BONUSES);
+  let estateBonuses: EstateBonuses = NEUTRAL_ESTATE_BONUSES;
+  try {
+    if (ch.account_id) {
+      const estRow = tail.estate_row || { tier: 0, features: '', staff_paid_at: null };
+      const estStaff = Array.isArray(tail.estate_staff) ? tail.estate_staff : [];
+      estateBonuses = computeEstateBonuses(estRow, estStaff, Boolean(tail.gala_active));
+    }
+  } catch { estateBonuses = NEUTRAL_ESTATE_BONUSES; }
+  let keepsakeBonuses: WorldGraphKeepsakeBonuses = NEUTRAL_KEEPSAKE_BONUSES;
+  try {
+    if (ch.account_id) {
+      const ids = Array.isArray(tail.keepsakes) ? tail.keepsakes.map(String) : [];
+      keepsakeBonuses = keepsakeBonusesFromTemplateIds(ids);
+    }
+  } catch { keepsakeBonuses = NEUTRAL_KEEPSAKE_BONUSES; }
   const ownedResult = {
     catchupMult,
     estateBonuses,
@@ -1474,6 +1531,7 @@ const WRITE_HEAD = /^\s*(?:insert|update|delete|truncate|drop|alter|create|grant
 const WRITE_ANY = /\b(?:insert\s+into|update\s+\w+\s+set|delete\s+from|truncate\b|merge\s+into|copy\s+\w+\s+from|\binto\s+\w+\s+from|for\s+update\b|for\s+no\s+key\s+update\b|for\s+(?:key\s+)?share\b|setval\s*\(|nextval\s*\(|pg_advisory_(?:xact_)?lock\s*\()/i;
 function readOnlyClient(client: PoolClientLike) {
   return {
+    isPgQueryable: true,
     query: (text: DomainValue, params: DomainValue) => {
       const sql = typeof text === 'string' ? text : text?.text || '';
       if (WRITE_HEAD.test(sql) || WRITE_ANY.test(sql)) {

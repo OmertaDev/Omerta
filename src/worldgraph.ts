@@ -1266,30 +1266,9 @@ export async function historicalMysteriesForAccount(q: Queryable, accountId: Dom
   });
 }
 
-export async function worldGraphKeepsakeBonusesOf(
-  db: DbPool | PoolClientLike,
-  accountId: string,
-): Promise<WorldGraphKeepsakeBonuses> {
-  const acc = safeStr(accountId);
-  if (!acc) {
-    return {
-      hasBelladonnaArtifact: false,
-      hasNeighborhoodNotebook: false,
-      respectMult: 1,
-      travelFareMult: 1,
-      hustleMult: 1,
-      extraHotLootPity: 0,
-    };
-  }
-  const rows = (await db.query<{ template_id: string }>(
-    `SELECT DISTINCT template_id
-       FROM item_instances
-      WHERE owner_scope='account' AND owner_id=$1
-        AND state IN ('active', 'stored')
-        AND template_id IN ('item:belladonna_artifact', 'item:neighborhood_notebook')`,
-    [acc],
-  )).rows;
-  const held = new Set(rows.map((r) => String(r.template_id)));
+export function keepsakeBonusesFromTemplateIds(templateIds: Iterable<string>): WorldGraphKeepsakeBonuses {
+  const held = new Set<string>();
+  for (const id of templateIds) held.add(String(id));
   const hasBelladonnaArtifact = held.has('item:belladonna_artifact');
   const hasNeighborhoodNotebook = held.has('item:neighborhood_notebook');
   const respectMult = Math.round((1 + (hasBelladonnaArtifact ? 0.03 : 0) + (hasNeighborhoodNotebook ? 0.02 : 0)) * 100) / 100;
@@ -1301,6 +1280,23 @@ export async function worldGraphKeepsakeBonusesOf(
     hustleMult: hasNeighborhoodNotebook ? 1.05 : 1,
     extraHotLootPity: hasBelladonnaArtifact ? 1 : 0,
   };
+}
+
+export async function worldGraphKeepsakeBonusesOf(
+  db: DbPool | PoolClientLike,
+  accountId: string,
+): Promise<WorldGraphKeepsakeBonuses> {
+  const acc = safeStr(accountId);
+  if (!acc) return keepsakeBonusesFromTemplateIds([]);
+  const rows = (await db.query<{ template_id: string }>(
+    `SELECT DISTINCT template_id
+       FROM item_instances
+      WHERE owner_scope='account' AND owner_id=$1
+        AND state IN ('active', 'stored')
+        AND template_id IN ('item:belladonna_artifact', 'item:neighborhood_notebook')`,
+    [acc],
+  )).rows;
+  return keepsakeBonusesFromTemplateIds(rows.map((r) => String(r.template_id)));
 }
 
 interface MysteryNodeStateRow {

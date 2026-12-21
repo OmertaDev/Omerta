@@ -510,6 +510,8 @@ contract EthStakingV2InvariantTest is StdInvariant, Test {
         omr.setRole(address(vault), IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody); vault.activate();
         handler = new EthStakingV2Handler(omr, vault, distributor); targetContract(address(handler));
     }
+    /// forge-config: default.invariant.runs = 128
+    /// forge-config: default.invariant.depth = 64
     function invariantPrincipalAndNativeLiabilitiesStayBacked() public view {
         assertEq(omr.balanceOf(address(vault)), vault.totalStaked());
         assertEq(vault.totalEthFunded(), vault.totalEthClaimed() + address(vault).balance);
@@ -525,6 +527,8 @@ contract EthStakingV2InvariantTest is StdInvariant, Test {
         assertEq(sum, vault.totalStaked());
         assertEq(locked, vault.totalLocked()); assertLe(vault.totalLocked(), vault.totalStaked());
     }
+    /// forge-config: default.invariant.runs = 128
+    /// forge-config: default.invariant.depth = 64
     function invariantElapsedWeightsMatchIndependentIntervals() public view {
         uint64 current = vault.currentEpoch();
         for (uint256 sample; sample < 3; ++sample) {

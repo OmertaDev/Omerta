@@ -3546,12 +3546,17 @@ export async function buildServer() {
     }
     await auth(req, reply);
     if (reply.sent) return;
-    const live = await pool.query('SELECT 1 FROM characters WHERE account_id=$1 AND alive', [req.user.sub]);
-    if (!live.rowCount) return opportunityBoard(pool, null, {});
-    const observed = await G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => ({
-      opportunityContext: { ch, owned: h.owned },
-    }));
-    return opportunityBoard(pool, observed.opportunityContext.ch, observed.opportunityContext.owned);
+    let observed: DomainValue;
+    try {
+      observed = await G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => ({
+        opportunityContext: { ch, acct: h.acct, owned: h.owned },
+      }));
+    } catch (err: DomainValue) {
+      if (err?.code === 'no_character') return opportunityBoard(pool, null, {});
+      throw err;
+    }
+    const { ch, acct, owned } = observed.opportunityContext;
+    return opportunityBoard(pool, ch, owned, { isAgent: Boolean(acct?.agent_flag) });
   });
   const readAgentTurn = async (accountId: DomainValue, { compact = false }: { compact?: boolean } = {}) => {
     const observed = await G.readCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => ({
@@ -4434,7 +4439,10 @@ export async function buildServer() {
     catch (e: DomainValue) { console.error('agent post-action turn refresh (non-fatal)', e?.code || e); }
     return { actionId, result: actionResult, turn, refreshRequired: !turn, ...(viralHook ? { viralHook } : {}) };
   });
-  app.get('/v1/arena', async () => arenaBoard(pool, { baseUrl }));
+  app.get('/v1/arena', async (req: DomainValue, reply: DomainValue) => {
+    reply.header('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    return arenaBoard(pool, { baseUrl });
+  });
   app.get('/v1/blotter', async (req: DomainValue, reply: DomainValue) => {
     reply.header('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
     return cityBlotterBoard(pool, { baseUrl, limit: req.query?.limit });

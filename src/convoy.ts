@@ -860,7 +860,7 @@ export async function sweepConvoyHauls(pool: DbPool) {
   return { swept: r.rowCount || 0 };
 }
 
-async function topWeek(pool: DbPool, kind: DomainValue) {
+async function topWeekFallback(pool: DbPool, kind: DomainValue) {
   const since = new Date(Date.now() - CONVOY.CONTEST_WINDOW_MS);
   const rows = (await pool.query('SELECT account_id, value FROM convoy_hauls WHERE kind=$1 AND at > $2', [kind, since])).rows;
   if (!rows.length) return null;
@@ -876,29 +876,129 @@ async function topWeek(pool: DbPool, kind: DomainValue) {
 }
 
 export async function convoyBoard(pool: DomainValue, characterId: DomainValue, actor: DomainValue = null) {
-  const rows = (await pool.query(
-    `SELECT c.*, ch.name AS owner,
-            ct.cargo_kind, ct.drug_id, ct.drug_qty, ct.drug_quality, ct.escort_reward, ct.escort_id
-       FROM convoys c
-       JOIN characters ch ON ch.id = c.owner_character
-       LEFT JOIN convoy_contracts ct ON ct.convoy_id = c.id
-      WHERE c.status='transit' AND NOT c.is_npc AND c.arrives_at > now() ORDER BY c.arrives_at ASC LIMIT 30`)).rows;
-  const npc = (await pool.query(
-    "SELECT * FROM convoys WHERE is_npc AND status='transit' AND arrives_at > now() ORDER BY arrives_at ASC LIMIT 30")).rows;
-  const cargo = (await pool.query(
-    'SELECT convoy_id, good_id, qty FROM convoy_cargo WHERE qty > 0')).rows;
-  const actorState = actor || (characterId ? (await pool.query(
-    'SELECT jail_until, hosp_until, safe_until, witpro_until, energy, ammo FROM characters WHERE id=$1',
-    [characterId])).rows[0] : null);
+  const hasChar = Boolean(characterId);
+  const canBatchJson = Boolean(
+    pool && (typeof pool.connect === 'function' || typeof pool.release === 'function' || pool.isPgQueryable),
+  );
+  let rows: DomainValue[];
+  let npc: DomainValue[];
+  let cargo: DomainValue[];
+  let actorState: DomainValue;
+  let myGang: DomainValue;
+  let tried: Set<DomainValue>;
+  let mine: DomainValue;
+  let acct: DomainValue;
+  let rigRow: DomainValue;
+  let roadBoss: DomainValue;
+  let teamsterOfWeek: DomainValue;
+  if (canBatchJson) {
+    const since = new Date(Date.now() - CONVOY.CONTEST_WINDOW_MS);
+    const boardRow = (await pool.query(
+      `SELECT
+         COALESCE((SELECT json_agg(t) FROM (
+           SELECT c.*, ch.name AS owner,
+                  ct.cargo_kind, ct.drug_id, ct.drug_qty, ct.drug_quality, ct.escort_reward, ct.escort_id
+             FROM convoys c
+             JOIN characters ch ON ch.id = c.owner_character
+             LEFT JOIN convoy_contracts ct ON ct.convoy_id = c.id
+            WHERE c.status='transit' AND NOT c.is_npc AND c.arrives_at > now()
+            ORDER BY c.arrives_at ASC LIMIT 30
+         ) t), '[]'::json) AS rows,
+         COALESCE((SELECT json_agg(t) FROM (
+           SELECT * FROM convoys WHERE is_npc AND status='transit' AND arrives_at > now() ORDER BY arrives_at ASC LIMIT 30
+         ) t), '[]'::json) AS npc,
+         COALESCE((SELECT json_agg(t) FROM (
+           SELECT convoy_id, good_id, qty FROM convoy_cargo WHERE qty > 0
+         ) t), '[]'::json) AS cargo,
+         CASE WHEN $1 <> '' AND NOT $3 THEN (
+           SELECT row_to_json(t) FROM (
+             SELECT jail_until, hosp_until, safe_until, witpro_until, energy, ammo FROM characters WHERE id=$1
+           ) t
+         ) ELSE NULL END AS actor_state,
+         CASE WHEN $1 <> '' THEN (
+           SELECT gang_id FROM gang_members WHERE character_id=$1 LIMIT 1
+         ) ELSE NULL END AS my_gang,
+         CASE WHEN $1 <> '' THEN COALESCE((SELECT json_agg(ca.convoy_id) FROM convoy_ambushes ca
+           JOIN convoys c ON c.id=ca.convoy_id AND c.status='transit'
+          WHERE ca.character_id=$1), '[]'::json) ELSE '[]'::json END AS tried,
+         CASE WHEN $1 <> '' THEN (
+           SELECT row_to_json(t) FROM (
+             SELECT * FROM convoys WHERE owner_character=$1 AND status IN ('loading','transit') LIMIT 1
+           ) t
+         ) ELSE NULL END AS mine,
+         CASE WHEN $1 <> '' THEN (
+           SELECT row_to_json(t) FROM (
+             SELECT ap.freight_delivered, ap.freight_hijacked
+               FROM account_persistent ap JOIN characters c ON c.account_id=ap.account_id
+              WHERE c.id=$1 LIMIT 1
+           ) t
+         ) ELSE NULL END AS acct,
+         CASE WHEN $1 <> '' THEN (
+           SELECT row_to_json(t) FROM (SELECT * FROM rigs WHERE character_id=$1 LIMIT 1) t
+         ) ELSE NULL END AS rig_row,
+         (SELECT row_to_json(t) FROM (
+           SELECT c.name, FLOOR(SUM(h.value))::bigint AS value
+             FROM convoy_hauls h
+             JOIN characters c ON c.account_id = h.account_id AND c.alive
+             JOIN account_persistent ap ON ap.account_id = h.account_id AND NOT ap.agent_flag
+            WHERE h.kind = 'hijack' AND h.at > $2
+            GROUP BY h.account_id, c.name
+            ORDER BY SUM(h.value) DESC
+            LIMIT 1
+         ) t) AS road_boss,
+         (SELECT row_to_json(t) FROM (
+           SELECT c.name, FLOOR(SUM(h.value))::bigint AS value
+             FROM convoy_hauls h
+             JOIN characters c ON c.account_id = h.account_id AND c.alive
+             JOIN account_persistent ap ON ap.account_id = h.account_id AND NOT ap.agent_flag
+            WHERE h.kind = 'deliver' AND h.at > $2
+            GROUP BY h.account_id, c.name
+            ORDER BY SUM(h.value) DESC
+            LIMIT 1
+         ) t) AS teamster_of_week`,
+      [hasChar ? String(characterId) : '', since, Boolean(actor)],
+    )).rows[0] || {};
+    rows = Array.isArray(boardRow.rows) ? boardRow.rows : [];
+    npc = Array.isArray(boardRow.npc) ? boardRow.npc : [];
+    cargo = Array.isArray(boardRow.cargo) ? boardRow.cargo : [];
+    actorState = actor || boardRow.actor_state || null;
+    myGang = boardRow.my_gang || null;
+    tried = new Set(Array.isArray(boardRow.tried) ? boardRow.tried : []);
+    mine = boardRow.mine || null;
+    acct = boardRow.acct || {};
+    rigRow = boardRow.rig_row || null;
+    roadBoss = boardRow.road_boss ? { name: boardRow.road_boss.name, value: Math.floor(Number(boardRow.road_boss.value || 0)) } : null;
+    teamsterOfWeek = boardRow.teamster_of_week ? { name: boardRow.teamster_of_week.name, value: Math.floor(Number(boardRow.teamster_of_week.value || 0)) } : null;
+  } else {
+    rows = (await pool.query(
+      `SELECT c.*, ch.name AS owner,
+              ct.cargo_kind, ct.drug_id, ct.drug_qty, ct.drug_quality, ct.escort_reward, ct.escort_id
+         FROM convoys c
+         JOIN characters ch ON ch.id = c.owner_character
+         LEFT JOIN convoy_contracts ct ON ct.convoy_id = c.id
+        WHERE c.status='transit' AND NOT c.is_npc AND c.arrives_at > now() ORDER BY c.arrives_at ASC LIMIT 30`)).rows;
+    npc = (await pool.query(
+      "SELECT * FROM convoys WHERE is_npc AND status='transit' AND arrives_at > now() ORDER BY arrives_at ASC LIMIT 30")).rows;
+    cargo = (await pool.query('SELECT convoy_id, good_id, qty FROM convoy_cargo WHERE qty > 0')).rows;
+    actorState = actor || (characterId ? (await pool.query(
+      'SELECT jail_until, hosp_until, safe_until, witpro_until, energy, ammo FROM characters WHERE id=$1',
+      [characterId])).rows[0] : null);
+    myGang = characterId ? (await pool.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [characterId])).rows[0]?.gang_id : null;
+    tried = new Set(characterId ? (await pool.query(
+      `SELECT ca.convoy_id FROM convoy_ambushes ca
+         JOIN convoys c ON c.id=ca.convoy_id AND c.status='transit'
+        WHERE ca.character_id=$1`, [characterId])).rows.map((r: DomainValue) => r.convoy_id) : []);
+    mine = (await pool.query("SELECT * FROM convoys WHERE owner_character=$1 AND status IN ('loading','transit')", [characterId])).rows[0] || null;
+    acct = (await pool.query(
+      'SELECT ap.freight_delivered, ap.freight_hijacked FROM account_persistent ap JOIN characters c ON c.account_id=ap.account_id WHERE c.id=$1',
+      [characterId])).rows[0] || {};
+    rigRow = (await pool.query('SELECT * FROM rigs WHERE character_id=$1', [characterId])).rows[0];
+    roadBoss = await topWeekFallback(pool, 'hijack');
+    teamsterOfWeek = await topWeekFallback(pool, 'deliver');
+  }
   const actorCanAmbush = !!actorState && !jailed(actorState) && !hospitalized(actorState)
     && !safeHoused(actorState) && !witproActive(actorState) && Number(actorState.energy || 0) >= CONVOY.AMBUSH_ENERGY
     && Number(actorState.ammo || 0) >= CONVOY.AMBUSH_AMMO;
-  const myGang = characterId ? (await pool.query(
-    'SELECT gang_id FROM gang_members WHERE character_id=$1', [characterId])).rows[0]?.gang_id : null;
-  const tried = new Set(characterId ? (await pool.query(
-    `SELECT ca.convoy_id FROM convoy_ambushes ca
-       JOIN convoys c ON c.id=ca.convoy_id AND c.status='transit'
-      WHERE ca.character_id=$1`, [characterId])).rows.map((r: DomainValue) => r.convoy_id) : []);
   const byConvoy: DomainRow = {};
   for (const r of cargo) (byConvoy[r.convoy_id] = byConvoy[r.convoy_id] || []).push(r);
   const mapConvoy = (c: DomainValue, owner: DomainValue) => {
@@ -923,8 +1023,6 @@ export async function convoyBoard(pool: DomainValue, characterId: DomainValue, a
   };
   const inTransit = [...rows.map((c: DomainValue) => mapConvoy(c, c.owner)),
     ...npc.map((c: DomainValue) => mapConvoy(c, 'an unmarked truck'))];
-  const mine = (await pool.query(
-    "SELECT * FROM convoys WHERE owner_character=$1 AND status IN ('loading','transit')", [characterId])).rows[0] || null;
   let my: DomainValue = null;
   if (mine) {
     const m = (byConvoy[mine.id]) || (await pool.query('SELECT good_id, qty FROM convoy_cargo WHERE convoy_id=$1 AND qty > 0', [mine.id])).rows;
@@ -951,10 +1049,6 @@ export async function convoyBoard(pool: DomainValue, characterId: DomainValue, a
       insurancePool: insPool,
       arrivesSeconds: mine.arrives_at ? Math.max(0, Math.ceil((new Date(mine.arrives_at).getTime() - Date.now()) / 1000)) : null };
   }
-  const acct = (await pool.query(
-    'SELECT ap.freight_delivered, ap.freight_hijacked FROM account_persistent ap JOIN characters c ON c.account_id=ap.account_id WHERE c.id=$1',
-    [characterId])).rows[0] || {};
-  const rigRow = (await pool.query('SELECT * FROM rigs WHERE character_id=$1', [characterId])).rows[0];
   let rig: DomainValue = null;
   if (rigRow) {
     const cfg: DomainValue = rigOf(rigRow.kind) || {};
@@ -966,8 +1060,6 @@ export async function convoyBoard(pool: DomainValue, characterId: DomainValue, a
       nextEngineCost: Number(rigRow.engine_lvl || 0) < CONVOY.RIG_UPGRADE_MAX ? rigUpgradeCost(cfg, Number(rigRow.engine_lvl || 0)) : null,
       sellValue: Math.floor((cfg.cost || 0) * 0.5) };
   }
-  const roadBoss = await topWeek(pool, 'hijack');
-  const teamsterOfWeek = await topWeek(pool, 'deliver');
   const delivered = Number(acct.freight_delivered || 0), hijacked = Number(acct.freight_hijacked || 0);
   const rep = smuggleRepPerks(haulerTierOf(delivered));
   if (my && mine) {

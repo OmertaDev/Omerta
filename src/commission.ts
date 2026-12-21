@@ -124,16 +124,17 @@ export async function activeDecree(db: Queryable, week = weekOf()) {
   return winner;
 }
 
+const ordinanceTableConfirmed = new WeakSet<object>();
+
 async function ordinanceVotesTableExists(db: Queryable) {
+  if (db && typeof db === 'object' && ordinanceTableConfirmed.has(db)) return true;
   const row = (await db.query(
     "SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='commission_ordinance_votes'")).rows[0];
+  if (row && db && typeof db === 'object') ordinanceTableConfirmed.add(db);
   return !!row;
 }
 
-async function rankedOrdinanceBallots(db: Queryable, week: DomainValue) {
-  if (!(await ordinanceVotesTableExists(db))) return [];
-  const rows = (await db.query(
-    'SELECT gang_id, ordinance, standing FROM commission_ordinance_votes WHERE week=$1', [week])).rows;
+function rankOrdinanceBallotRows(rows: DomainValue[]) {
   return rows
     .map((r: DomainValue) => ({ gang_id: r.gang_id, ordinance: r.ordinance, standing: Number(r.standing) }))
     .sort((a: DomainValue, b: DomainValue) => b.standing - a.standing || String(a.gang_id).localeCompare(String(b.gang_id)))
@@ -141,8 +142,7 @@ async function rankedOrdinanceBallots(db: Queryable, week: DomainValue) {
     .map((r: DomainValue, i: DomainValue) => ({ ...r, weight: COMMISSION.SEATS - i }));
 }
 
-async function tallyOrdinance(db: Queryable, week: DomainValue, { minTotalWeight = 1 }: DomainValue = {}) {
-  const ballots = await rankedOrdinanceBallots(db, week);
+function resolveOrdinanceFromBallots(ballots: DomainValue[], { minTotalWeight = 1 }: DomainValue = {}) {
   const totalWeight = ballots.reduce((s: DomainValue, b: DomainValue) => s + b.weight, 0);
   if (!ballots.length || totalWeight < minTotalWeight) return null;
   const tally: DomainRow = {};
@@ -152,12 +152,31 @@ async function tallyOrdinance(db: Queryable, week: DomainValue, { minTotalWeight
   return ordinanceOf(sorted[0].ordinance);
 }
 
+async function rankedOrdinanceBallots(db: Queryable, week: DomainValue) {
+  if (!(await ordinanceVotesTableExists(db))) return [];
+  const rows = (await db.query(
+    'SELECT gang_id, ordinance, standing FROM commission_ordinance_votes WHERE week=$1', [week])).rows;
+  return rankOrdinanceBallotRows(rows);
+}
+
+async function tallyOrdinance(db: Queryable, week: DomainValue, { minTotalWeight = 1 }: DomainValue = {}) {
+  return resolveOrdinanceFromBallots(await rankedOrdinanceBallots(db, week), { minTotalWeight });
+}
+
 export async function activeOrdinance(db: Queryable, week = weekOf()) {
-  const prior = await tallyOrdinance(db, week - 1);
+  if (!(await ordinanceVotesTableExists(db))) return null;
+  const rows = (await db.query(
+    'SELECT week, gang_id, ordinance, standing FROM commission_ordinance_votes WHERE week IN ($1, $2)',
+    [week - 1, week],
+  )).rows;
+  const priorRows = rows.filter((r: DomainValue) => Number(r.week) === Number(week) - 1);
+  const prior = resolveOrdinanceFromBallots(rankOrdinanceBallotRows(priorRows));
   if (prior) return prior;
+  const curRows = rows.filter((r: DomainValue) => Number(r.week) === Number(week));
+  if (!curRows.length) return null;
   const seats = await seatedGangs(db);
   const minTotalWeight = seats.length === 1 ? COMMISSION.SEATS : 6;
-  return tallyOrdinance(db, week, { minTotalWeight });
+  return resolveOrdinanceFromBallots(rankOrdinanceBallotRows(curRows), { minTotalWeight });
 }
 
 export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: DomainValue, client: PoolClientLike, h: ActionContext) {

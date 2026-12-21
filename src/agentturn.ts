@@ -13,6 +13,7 @@ import { FRONT_WORKSHOP_PRODUCTS, STOCKABLE_GOODS, STOCK_LOT_UNITS, businessesOf
 import { territoryOf } from './territory.ts';
 import { convoyBoard } from './convoy.ts';
 import { loanBoard } from './loans.ts';
+import { marketBoard } from './market.ts';
 import { crewBoard } from './crew.ts';
 import { marriedPartnerAccount } from './dynasty.ts';
 import { getDaily, missionReadiness, onboardBoard } from './growth.ts';
@@ -631,7 +632,7 @@ function convoyPlans(ch: CharacterRecord, sheet: DomainValue, owned: OwnedState,
 async function businessActions(db: Queryable, ch: CharacterRecord, policy: DomainValue = POLICY, ownedState: OwnedState | null = null) {
   if (safeHoused(ch) || witproActive(ch)) return { actions: [], safeFrontPending: 0, hotFrontCount: 0 };
   const reserve = Number(policy?.cashReserve ?? POLICY.cashReserve);
-  const owned = await businessesOf(db, ch.id);
+  const owned = Array.isArray(ownedState?.businesses) ? ownedState.businesses : await businessesOf(db, ch.id);
   const actions: DomainValue[] = [];
   const cash = Number(ch.cash), owed = owned.reduce((sum: DomainValue, front: DomainValue) => sum + Number(front.upkeepOwed), 0);
   const upkeepQuantum = Math.max(100, owned.reduce((sum: DomainValue, front: DomainValue) => sum + front.upkeepPerHr, 0));
@@ -1179,7 +1180,9 @@ async function progressionActions(
   }
   const missionCd = Number(process.env.MISSION_CD_MS ?? PACING.MISSION_CD_MS);
   if (lvl >= 2 && (missionCd <= 0 || coolLeft(ch.mission_at) <= 0)) {
-    const doneSet = new Set((await db.query('SELECT mission_id FROM missions_done WHERE character_id=$1', [ch.id])).rows.map((r: DomainValue) => r.mission_id));
+    const doneSet = owned?.missionsDone instanceof Set
+      ? owned.missionsDone
+      : new Set((await db.query('SELECT mission_id FROM missions_done WHERE character_id=$1', [ch.id])).rows.map((r: DomainValue) => r.mission_id));
     const readyMission = MISSIONS.find((m: DomainValue) => !doneSet.has(m.id)
       && !REQUIRED_PUZZLE_MISSIONS.includes(m.id)
       && missionReadiness(ch, m, owned, { isAgent: Boolean(acct?.agent_flag) }).available);
@@ -1550,9 +1553,14 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
       }
     }
     const myConcBids = (await db.query(
-      `SELECT b.concession_id, b.amount, m.settled_at, m.closes_at
+      `SELECT b.concession_id, b.amount, m.settled_at, m.closes_at, top.account_id AS top_account_id
          FROM cash_auction_bids b
          LEFT JOIN municipal_concessions m ON m.id = b.concession_id
+         LEFT JOIN (
+           SELECT DISTINCT ON (concession_id) concession_id, account_id
+             FROM cash_auction_bids
+            ORDER BY concession_id, amount DESC, updated_at ASC
+         ) top ON top.concession_id = b.concession_id
         WHERE b.account_id = $1 AND (b.bidder_character IS NULL OR b.bidder_character = $2)`,
       [ch.account_id, ch.id],
     )).rows;
@@ -1564,11 +1572,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
         refundable += Math.floor(Number(mb.amount || 0));
         continue;
       }
-      const topBid = (await db.query(
-        'SELECT account_id FROM cash_auction_bids WHERE concession_id=$1 ORDER BY amount DESC, updated_at ASC LIMIT 1',
-        [mb.concession_id],
-      )).rows[0];
-      if (topBid && topBid.account_id !== ch.account_id) {
+      if (mb.top_account_id && mb.top_account_id !== ch.account_id) {
         refundable += Math.floor(Number(mb.amount || 0));
       }
     }
@@ -1684,11 +1688,14 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
         }
       } else if (!activeHeist && levelOf(Number(ch.respect)) >= 4) {
         const openHeists = (await db.query(
-          `SELECT id, job, created_at, async_window, target_business
-             FROM crew_heists
-            WHERE status = 'planning' AND open_to_agents = true AND leader_character <> $1
-              AND created_at >= $2
-            ORDER BY created_at DESC
+          `SELECT h.id, h.job, h.created_at, h.async_window, h.target_business,
+                  COALESCE(array_agg(m.role) FILTER (WHERE m.role IS NOT NULL), ARRAY[]::text[]) AS taken_roles
+             FROM crew_heists h
+             LEFT JOIN crew_heist_members m ON m.heist_id = h.id
+            WHERE h.status = 'planning' AND h.open_to_agents = true AND h.leader_character <> $1
+              AND h.created_at >= $2
+            GROUP BY h.id, h.job, h.created_at, h.async_window, h.target_business
+            ORDER BY h.created_at DESC
             LIMIT 30`,
           [ch.id, new Date(Date.now() - Math.max(HEIST_PLAN_TTL_MS, HEIST_ASYNC_TTL_MS))],
         )).rows;
@@ -1700,7 +1707,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
           if (hRow.target_business) continue;
           const job: DomainValue = heistJobOf(hRow.job);
           if (!job || job.rateBps || lvl < job.lvl || (job.minPulled && pulled < job.minPulled)) continue;
-          const taken = (await db.query('SELECT role FROM crew_heist_members WHERE heist_id = $1', [hRow.id])).rows.map((r: DomainValue) => r.role);
+          const taken = Array.isArray(hRow.taken_roles) ? hRow.taken_roles : [];
           if (taken.length >= job.crew) continue;
           const openRole = job.roles.find((r: DomainValue) => !taken.includes(r));
           if (!openRole) continue;
@@ -1835,7 +1842,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
   const reserve = Number(policy?.cashReserve || POLICY.cashReserve);
   const cashNow = Number(ch.cash || 0);
   if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && cashNow >= reserve) {
-    const mh = await manhuntBoard(db, ch.account_id);
+    const mh = await manhuntBoard(db, ch.account_id, { ch, owned: roundsSummary.owned });
     if (mh?.tailDetection && (mh.activeTails || []).length > 0) {
       const unEvaded = mh.activeTails.find((t: DomainValue) => !t.evaded);
       const unDecoyed = mh.activeTails.find((t: DomainValue) => !t.decoyArmed);
@@ -1855,7 +1862,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
           basis: 'Detected active hitman tail; arming a decoy raises the rounds required to whack your character.' }));
       }
     }
-    const rico = await ricoBoard(db, ch.account_id);
+    const rico = await ricoBoard(db, ch.account_id, { ch, acct, owned: roundsSummary.owned, skipConsigliere: true });
     if (rico?.canClear && rico.exposure >= 50) {
       if (rico.hasClueLead) {
         out.push(valued({
@@ -1882,10 +1889,13 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
     && coolLeft(ch.race_at) <= 0
     && cashNow - 2000 >= reserve + 5000
   ) {
-    const raceCar = (await db.query(
-      'SELECT id FROM cars WHERE character_id=$1 AND NOT listed AND NOT pledged AND NOT minted_onchain AND dmg < 40 ORDER BY created_at ASC LIMIT 1',
-      [ch.id],
-    )).rows[0];
+    const ownedCars = roundsSummary.owned?.cars;
+    const raceCar = Array.isArray(ownedCars)
+      ? ownedCars.find((c: DomainValue) => !c.listed && !c.pledged && !c.minted_onchain && Number(c.dmg || 0) < 40)
+      : (await db.query(
+        'SELECT id FROM cars WHERE character_id=$1 AND NOT listed AND NOT pledged AND NOT minted_onchain AND dmg < 40 ORDER BY created_at ASC LIMIT 1',
+        [ch.id],
+      )).rows[0];
     if (raceCar) {
       out.push(valued({
         id: `race:npc:${raceCar.id}`, kind: 'empire_growth', label: 'Run Back-Alley Sprint on the street circuit',
@@ -1994,10 +2004,25 @@ async function rescueActions(db: Queryable, ch: CharacterRecord, owned: OwnedSta
 
 async function rewardActions(db: Queryable, ch: CharacterRecord, acct: AccountPersistentRecord, owned: OwnedState) {
   const h = { accountId: ch.account_id, acct, owned };
-  const onboard = await onboardBoard(ch, h, db);
-  const daily = await getDaily(db, ch.id);
-  const career = await careerBoard(ch, db, h);
-  const book = await bookBoard(ch, db, h as Parameters<typeof bookBoard>[2]).catch(() => null);
+  const isPool = typeof (db as DomainValue)?.connect === 'function'
+    && typeof (db as DomainValue)?.release !== 'function';
+  let onboard: DomainValue;
+  let daily: DomainValue;
+  let career: DomainValue;
+  let book: DomainValue;
+  if (isPool) {
+    [onboard, daily, career, book] = await Promise.all([
+      onboardBoard(ch, h, db),
+      getDaily(db, ch.id),
+      careerBoard(ch, db, h),
+      bookBoard(ch, db, h as Parameters<typeof bookBoard>[2]).catch(() => null),
+    ]);
+  } else {
+    onboard = await onboardBoard(ch, h, db);
+    daily = await getDaily(db, ch.id);
+    career = await careerBoard(ch, db, h);
+    book = await bookBoard(ch, db, h as Parameters<typeof bookBoard>[2]).catch(() => null);
+  }
   const bookClaims = (Array.isArray(book?.chapters) ? book.chapters : [])
     .filter((chapter: { claimable?: boolean; id?: string; reward?: { cash?: number; respect?: number; hotTier?: string; title?: string } | null }) =>
       Boolean(chapter.claimable && chapter.id))
@@ -2176,497 +2201,572 @@ async function hotLootAndActivityActions(
   acct: AccountPersistentRecord,
   owned: OwnedState,
   policy: DomainValue,
+  shared?: { favorBoard?: DomainValue; cornerBoard?: DomainValue },
 ) {
-  const out: DomainValue[] = [];
   const reserve = Number(policy?.cashReserve ?? POLICY.cashReserve);
   const cash = Number(ch.cash || 0);
   const lvl = levelOf(Number(ch.respect || 0));
   const blocked = jailed(ch) || hospitalized(ch) || safeHoused(ch);
+  const isPool = typeof (db as DomainValue)?.connect === 'function'
+    && typeof (db as DomainValue)?.release !== 'function';
 
   // 1. Hot Loot — claim Road to 30 milestones, equip empty slot, activate unused burner, salvage surplus common.
-  if (!blocked) try {
-    const hl = await getHotLootBoard(ch, db, { accountId: ch.account_id, acct, owned } as DomainValue);
-    const claimableMs = (hl.milestones || []).find((m: DomainValue) => m.claimable);
-    if (claimableMs) {
-      const def = ROAD_TO_30_MILESTONES.find((r) => r.level === claimableMs.level);
-      out.push(valued({
-        id: `hotloot:milestone:${claimableMs.level}`, kind: 'hotloot_milestone',
-        label: `Claim Road to 30 L${claimableMs.level} milestone (${claimableMs.title})`,
-        method: 'POST', path: `/v1/hot-loot/milestones/${claimableMs.level}/claim`, body: {}, executable: true,
-        cost: {}, reward: { cash: Number(def?.cash || 0), rewardLabel: claimableMs.rewardLabel }, risk: { level: 'none' },
-      }, { cash: Number(def?.cash || 0) + 500, respect: 2, confidence: 1,
-        basis: 'Guaranteed unclaimed Road to 30 progression milestone reward.' }));
-    }
-    const items = Array.isArray(hl.items) ? hl.items : [];
-    const tierScore: Record<string, number> = { common: 300, uncommon: 550, rare: 900, epic: 1400, immortal: 2200 };
-    const canUseHotLoot = (i: { itemId?: string; tier?: string }) =>
-      lvl >= Math.max(Number(hotLootItemOf(i.itemId)?.minLvl || 1), Number(hotLootTierOf(i.tier).minLvl || 1));
-    const equippedCount = items.filter((i: DomainValue) => i.kind === 'gear' && i.equipped).length;
-    if (equippedCount < hotLootSlotsOf(lvl)) {
-      const bestGear = items
-        .filter((i: DomainValue) => i.kind === 'gear' && !i.equipped && !i.listed && canUseHotLoot(i))
-        .sort((a: DomainValue, b: DomainValue) => (tierScore[b.tier] || 0) - (tierScore[a.tier] || 0))[0];
-      if (bestGear) {
+  const loadHotLoot = async () => {
+    const out: DomainValue[] = [];
+    if (!blocked) try {
+      const hl = await getHotLootBoard(ch, db, { accountId: ch.account_id, acct, owned } as DomainValue);
+      const claimableMs = (hl.milestones || []).find((m: DomainValue) => m.claimable);
+      if (claimableMs) {
+        const def = ROAD_TO_30_MILESTONES.find((r) => r.level === claimableMs.level);
         out.push(valued({
-          id: `hotloot:equip:${bestGear.id}`, kind: 'hotloot_equip',
-          label: `Equip Hot Gear (${bestGear.name})`,
-          method: 'POST', path: `/v1/hot-loot/${bestGear.id}/equip`, body: {}, executable: true,
-          cost: {}, reward: { itemId: bestGear.itemId, tier: bestGear.tier }, risk: { level: 'none' },
-        }, { inventory: tierScore[bestGear.tier] || 300, confidence: 1,
-          basis: 'Equips highest-tier Hot Gear into an open slot for crime/combat bonuses.' }));
+          id: `hotloot:milestone:${claimableMs.level}`, kind: 'hotloot_milestone',
+          label: `Claim Road to 30 L${claimableMs.level} milestone (${claimableMs.title})`,
+          method: 'POST', path: `/v1/hot-loot/milestones/${claimableMs.level}/claim`, body: {}, executable: true,
+          cost: {}, reward: { cash: Number(def?.cash || 0), rewardLabel: claimableMs.rewardLabel }, risk: { level: 'none' },
+        }, { cash: Number(def?.cash || 0) + 500, respect: 2, confidence: 1,
+          basis: 'Guaranteed unclaimed Road to 30 progression milestone reward.' }));
       }
-    }
-    if (!hl.activeBurner) {
-      const burner = items.find((i: DomainValue) => i.kind === 'burner' && !i.listed && canUseHotLoot(i));
-      if (burner) {
+      const items = Array.isArray(hl.items) ? hl.items : [];
+      const tierScore: Record<string, number> = { common: 300, uncommon: 550, rare: 900, epic: 1400, immortal: 2200 };
+      const canUseHotLoot = (i: { itemId?: string; tier?: string }) =>
+        lvl >= Math.max(Number(hotLootItemOf(i.itemId)?.minLvl || 1), Number(hotLootTierOf(i.tier).minLvl || 1));
+      const equippedCount = items.filter((i: DomainValue) => i.kind === 'gear' && i.equipped).length;
+      if (equippedCount < hotLootSlotsOf(lvl)) {
+        const bestGear = items
+          .filter((i: DomainValue) => i.kind === 'gear' && !i.equipped && !i.listed && canUseHotLoot(i))
+          .sort((a: DomainValue, b: DomainValue) => (tierScore[b.tier] || 0) - (tierScore[a.tier] || 0))[0];
+        if (bestGear) {
+          out.push(valued({
+            id: `hotloot:equip:${bestGear.id}`, kind: 'hotloot_equip',
+            label: `Equip Hot Gear (${bestGear.name})`,
+            method: 'POST', path: `/v1/hot-loot/${bestGear.id}/equip`, body: {}, executable: true,
+            cost: {}, reward: { itemId: bestGear.itemId, tier: bestGear.tier }, risk: { level: 'none' },
+          }, { inventory: tierScore[bestGear.tier] || 300, confidence: 1,
+            basis: 'Equips highest-tier Hot Gear into an open slot for crime/combat bonuses.' }));
+        }
+      }
+      if (!hl.activeBurner) {
+        const burner = items.find((i: DomainValue) => i.kind === 'burner' && !i.listed && canUseHotLoot(i));
+        if (burner) {
+          out.push(valued({
+            id: `hotloot:activate:${burner.id}`, kind: 'hotloot_activate',
+            label: `Activate Hot Burner (${burner.name})`,
+            method: 'POST', path: `/v1/hot-loot/${burner.id}/activate`, body: {}, executable: true,
+            cost: {}, reward: { itemId: burner.itemId, crew: Boolean(burner.crew) }, risk: { level: 'none' },
+          }, { inventory: 450, confidence: 0.9,
+            basis: 'Activates an unused timed or crew Hot Burner before crime runs.' }));
+        }
+      }
+      const unequippedCommons = items.filter((i: DomainValue) => !i.equipped && !i.listed && i.tier === 'common');
+      if (unequippedCommons.length >= 8) {
+        const target = unequippedCommons[unequippedCommons.length - 1];
         out.push(valued({
-          id: `hotloot:activate:${burner.id}`, kind: 'hotloot_activate',
-          label: `Activate Hot Burner (${burner.name})`,
-          method: 'POST', path: `/v1/hot-loot/${burner.id}/activate`, body: {}, executable: true,
-          cost: {}, reward: { itemId: burner.itemId, crew: Boolean(burner.crew) }, risk: { level: 'none' },
-        }, { inventory: 450, confidence: 0.9,
-          basis: 'Activates an unused timed or crew Hot Burner before crime runs.' }));
+          id: `hotloot:salvage:${target.id}`, kind: 'hotloot_salvage',
+          label: `Salvage surplus Hot Loot (${target.name})`,
+          method: 'POST', path: `/v1/hot-loot/${target.id}/salvage`, body: {}, executable: true,
+          cost: {}, reward: { pity: Number(target.salvagePity || 1) }, risk: { level: 'none' },
+        }, { inventory: 180, confidence: 0.9,
+          basis: 'Salvages surplus common Hot Loot into Tip-Off Gauge pity progress.' }));
       }
-    }
-    const unequippedCommons = items.filter((i: DomainValue) => !i.equipped && !i.listed && i.tier === 'common');
-    if (unequippedCommons.length >= 8) {
-      const target = unequippedCommons[unequippedCommons.length - 1];
-      out.push(valued({
-        id: `hotloot:salvage:${target.id}`, kind: 'hotloot_salvage',
-        label: `Salvage surplus Hot Loot (${target.name})`,
-        method: 'POST', path: `/v1/hot-loot/${target.id}/salvage`, body: {}, executable: true,
-        cost: {}, reward: { pity: Number(target.salvagePity || 1) }, risk: { level: 'none' },
-      }, { inventory: 180, confidence: 0.9,
-        basis: 'Salvages surplus common Hot Loot into Tip-Off Gauge pity progress.' }));
-    }
-  } catch { /* optional Hot Loot read */ }
+    } catch { /* optional Hot Loot read */ }
+    return out;
+  };
 
   // 2. Daily Hustle — advance ready non-puzzle stop or travel to stop district (respects street cooldown).
-  if (!blocked && coolLeft(ch.street_action_at) <= 0) {
-    try {
-      const hu = await hustleBoard(ch, db as DomainValue);
-      if (hu && !hu.done && hu.contact && !hu.puzzle?.required) {
-        const payEst = Math.max(400, Number(hu.pay || 0) || (lvl * 350));
-        if (hu.here && hu.legworkDone !== false) {
-          out.push(valued({
-            id: 'hustle:advance', kind: 'hustle_advance',
-            label: `Check in on Tonight's Hustle (Stop ${Number(hu.step || 0) + 1}/${Number(hu.of || 3)})`,
-            method: 'POST', path: '/v1/hustle/advance', body: {}, executable: true,
-            cost: {}, reward: { cash: payEst }, risk: { level: 'none' },
-          }, { cash: Math.round(payEst / Math.max(1, 3 - Number(hu.step || 0))), respect: 1, confidence: 1,
-            basis: 'Advances Tonight\'s Hustle stop in current district with zero travel cost.' }));
-        } else if (!hu.here && hu.district && !witproActive(ch) && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY && cash - CONSTANTS.TRAVEL_COST >= reserve && payEst > CONSTANTS.TRAVEL_COST * 2) {
-          out.push(valued({
-            id: `hustle:travel:${hu.district}`, kind: 'hustle_travel',
-            label: `Travel to ${hu.districtName || hu.district} for Tonight's Hustle`,
-            method: 'POST', path: `/v1/travel/${hu.district}`, body: {}, executable: true,
-            cost: { cash: CONSTANTS.TRAVEL_COST, energy: CONSTANTS.TRAVEL_ENERGY }, reward: { district: hu.district }, risk: { level: 'none' },
-          }, { cash: Math.round(payEst * 0.35) - CONSTANTS.TRAVEL_COST, confidence: 0.85,
-            basis: 'Travels to next Hustle district when projected payout comfortably covers fare.' }));
+  const loadHustle = async () => {
+    const out: DomainValue[] = [];
+    if (!blocked && coolLeft(ch.street_action_at) <= 0) {
+      try {
+        const hu = await hustleBoard(ch, db as DomainValue);
+        if (hu && !hu.done && hu.contact && !hu.puzzle?.required) {
+          const payEst = Math.max(400, Number(hu.pay || 0) || (lvl * 350));
+          if (hu.here && hu.legworkDone !== false) {
+            out.push(valued({
+              id: 'hustle:advance', kind: 'hustle_advance',
+              label: `Check in on Tonight's Hustle (Stop ${Number(hu.step || 0) + 1}/${Number(hu.of || 3)})`,
+              method: 'POST', path: '/v1/hustle/advance', body: {}, executable: true,
+              cost: {}, reward: { cash: payEst }, risk: { level: 'none' },
+            }, { cash: Math.round(payEst / Math.max(1, 3 - Number(hu.step || 0))), respect: 1, confidence: 1,
+              basis: 'Advances Tonight\'s Hustle stop in current district with zero travel cost.' }));
+          } else if (!hu.here && hu.district && !witproActive(ch) && Number(ch.energy) >= CONSTANTS.TRAVEL_ENERGY && cash - CONSTANTS.TRAVEL_COST >= reserve && payEst > CONSTANTS.TRAVEL_COST * 2) {
+            out.push(valued({
+              id: `hustle:travel:${hu.district}`, kind: 'hustle_travel',
+              label: `Travel to ${hu.districtName || hu.district} for Tonight's Hustle`,
+              method: 'POST', path: `/v1/travel/${hu.district}`, body: {}, executable: true,
+              cost: { cash: CONSTANTS.TRAVEL_COST, energy: CONSTANTS.TRAVEL_ENERGY }, reward: { district: hu.district }, risk: { level: 'none' },
+            }, { cash: Math.round(payEst * 0.35) - CONSTANTS.TRAVEL_COST, confidence: 0.85,
+              basis: 'Travels to next Hustle district when projected payout comfortably covers fare.' }));
+          }
         }
-      }
-    } catch { /* optional Hustle read */ }
-  }
+      } catch { /* optional Hustle read */ }
+    }
+    return out;
+  };
 
   // 3. Prime Time Siege — join active city siege window once per window (honor nights for agents).
-  if (!blocked && !witproActive(ch)) {
-    const pt = primeTimeStatusNow();
-    if (pt.live && pt.pt?.mechanic === 'siege' && lvl >= 5 && !(acct?.agent_flag && pt.pt.mode === 'value')) {
-      const already = (await db.query(
-        'SELECT 1 FROM primetime_rally WHERE day=$1 AND character_id=$2',
-        [pt.pt.day, ch.id],
-      )).rows.length > 0;
-      if (!already) {
-        out.push(valued({
-          id: 'primetime:siege:join', kind: 'primetime_siege_join',
-          label: `Join Prime Time City Siege (${pt.pt.title || 'Siege'})`,
-          method: 'POST', path: '/v1/primetime/siege/join', body: {}, executable: true,
-          cost: {}, reward: { cash: 2500, respect: 3 }, risk: { level: 'none' },
-        }, { cash: 2500, respect: 3, confidence: 0.95,
-          basis: 'Joins live Prime Time City Siege window for bonus payout and Tip-Off pity.' }));
+  const loadPrimeTime = async () => {
+    const out: DomainValue[] = [];
+    if (!blocked && !witproActive(ch)) {
+      const pt = primeTimeStatusNow();
+      if (pt.live && pt.pt?.mechanic === 'siege' && lvl >= 5 && !(acct?.agent_flag && pt.pt.mode === 'value')) {
+        const already = (await db.query(
+          'SELECT 1 FROM primetime_rally WHERE day=$1 AND character_id=$2',
+          [pt.pt.day, ch.id],
+        )).rows.length > 0;
+        if (!already) {
+          out.push(valued({
+            id: 'primetime:siege:join', kind: 'primetime_siege_join',
+            label: `Join Prime Time City Siege (${pt.pt.title || 'Siege'})`,
+            method: 'POST', path: '/v1/primetime/siege/join', body: {}, executable: true,
+            cost: {}, reward: { cash: 2500, respect: 3 }, risk: { level: 'none' },
+          }, { cash: 2500, respect: 3, confidence: 0.95,
+            basis: 'Joins live Prime Time City Siege window for bonus payout and Tip-Off pity.' }));
+        }
       }
     }
-  }
+    return out;
+  };
 
   // 4. Opt-in Bounty Hunter archetype — consensual listed duels (never rookies/safehoused/witpro).
-  if (policy?.allowPvP === true && !blocked && !witproActive(ch) && coolLeft(ch.duel_at) <= 0 && lvl >= 22 && Number(ch.energy) >= 5) {
-    try {
-      const duels = await duelBoard(db, ch);
-      const openOpps = Array.isArray(duels?.duelists) ? duels.duelists : [];
-      const opp = openOpps.find((o: DomainValue) =>
-        !o.me && o.id !== ch.id
-        && Number(o.level || 0) >= 10
-        && Number(o.limit || 0) >= DUELS.STAKE_MIN
-        && Math.abs(Number(o.level || 0) - lvl) <= 12);
-      if (opp) {
-        const stake = Math.min(Number(opp.limit), Math.floor((cash - reserve) * 0.15));
-        if (stake >= DUELS.STAKE_MIN && cash - stake >= reserve) {
-          out.push(valued({
-            id: `duel:challenge:${opp.id}`, kind: 'duel_challenge',
-            label: `Challenge listed duelist ${opp.name} for $${stake}`,
-            method: 'POST', path: `/v1/duels/${opp.id}`, body: { amount: stake }, executable: true,
-            cost: { cash: stake, energy: 5 }, reward: { potentialStake: stake * 2 }, risk: { level: 'high', consensualDuel: true },
-          }, { cash: Math.round(stake * 0.15), respect: 4, confidence: 0.55,
-            basis: 'Opt-in bounty_hunter archetype challenging a consenting non-rookie listed duelist.' }));
+  const loadDuels = async () => {
+    const out: DomainValue[] = [];
+    if (policy?.allowPvP === true && !blocked && !witproActive(ch) && coolLeft(ch.duel_at) <= 0 && lvl >= 22 && Number(ch.energy) >= 5) {
+      try {
+        const duels = await duelBoard(db, ch);
+        const openOpps = Array.isArray(duels?.duelists) ? duels.duelists : [];
+        const opp = openOpps.find((o: DomainValue) =>
+          !o.me && o.id !== ch.id
+          && Number(o.level || 0) >= 10
+          && Number(o.limit || 0) >= DUELS.STAKE_MIN
+          && Math.abs(Number(o.level || 0) - lvl) <= 12);
+        if (opp) {
+          const stake = Math.min(Number(opp.limit), Math.floor((cash - reserve) * 0.15));
+          if (stake >= DUELS.STAKE_MIN && cash - stake >= reserve) {
+            out.push(valued({
+              id: `duel:challenge:${opp.id}`, kind: 'duel_challenge',
+              label: `Challenge listed duelist ${opp.name} for $${stake}`,
+              method: 'POST', path: `/v1/duels/${opp.id}`, body: { amount: stake }, executable: true,
+              cost: { cash: stake, energy: 5 }, reward: { potentialStake: stake * 2 }, risk: { level: 'high', consensualDuel: true },
+            }, { cash: Math.round(stake * 0.15), respect: 4, confidence: 0.55,
+              basis: 'Opt-in bounty_hunter archetype challenging a consenting non-rookie listed duelist.' }));
+          }
         }
-      }
-    } catch { /* optional duel read */ }
-  }
+      } catch { /* optional duel read */ }
+    }
+    return out;
+  };
 
   // 5. Favors & Corner tasks — ready contact/public/family favors and completed Corner envelopes.
-  if (!blocked && !witproActive(ch)) {
-    try {
-      const fBoard = await favorBoard(ch, db, { accountId: ch.account_id, acct, owned });
-      const bestFavor = (Array.isArray(fBoard?.open) ? fBoard.open : [])
-        .find((f: { canRun?: boolean; id?: string; pay?: number; good?: string; qty?: number; from?: string }) => Boolean(f.canRun && f.id));
-      if (bestFavor) {
-        const pay = Number(bestFavor.pay || 0);
-        const take = Math.ceil(pay * FAVOR.TAKE_BPS / 10000);
-        const net = pay - take;
-        const cargoCost = Number(bestFavor.qty || 0) * goodPriceOf(bestFavor.good, ch.loc);
-        if (net > cargoCost) {
-          out.push(valued({
-            id: `favor:run:${bestFavor.id}`, kind: 'favor_run',
-            label: `Run favor for ${bestFavor.from || 'contact'} (${bestFavor.qty} ${bestFavor.good} for $${net} net)`,
-            method: 'POST', path: `/v1/favors/${bestFavor.id}/run`, body: {}, executable: true,
-            cost: { cargo: { [String(bestFavor.good)]: Number(bestFavor.qty || 0) } },
-            reward: { cash: { gross: pay, net } }, risk: { level: 'none' },
-          }, { cash: net, inventory: -cargoCost, confidence: 1,
-            basis: 'Delivers held trunk cargo to a street-ready contact favor in the current district.' }));
+  const loadFavorsAndCorner = async () => {
+    const out: DomainValue[] = [];
+    if (!blocked && !witproActive(ch)) {
+      try {
+        const fBoard = shared?.favorBoard
+          ? await shared.favorBoard
+          : await favorBoard(ch, db, { accountId: ch.account_id, acct, owned });
+        if (shared && !shared.favorBoard) shared.favorBoard = fBoard;
+        const bestFavor = (Array.isArray(fBoard?.open) ? fBoard.open : [])
+          .find((f: { canRun?: boolean; id?: string; pay?: number; good?: string; qty?: number; from?: string }) => Boolean(f.canRun && f.id));
+        if (bestFavor) {
+          const pay = Number(bestFavor.pay || 0);
+          const take = Math.ceil(pay * FAVOR.TAKE_BPS / 10000);
+          const net = pay - take;
+          const cargoCost = Number(bestFavor.qty || 0) * goodPriceOf(bestFavor.good, ch.loc);
+          if (net > cargoCost) {
+            out.push(valued({
+              id: `favor:run:${bestFavor.id}`, kind: 'favor_run',
+              label: `Run favor for ${bestFavor.from || 'contact'} (${bestFavor.qty} ${bestFavor.good} for $${net} net)`,
+              method: 'POST', path: `/v1/favors/${bestFavor.id}/run`, body: {}, executable: true,
+              cost: { cargo: { [String(bestFavor.good)]: Number(bestFavor.qty || 0) } },
+              reward: { cash: { gross: pay, net } }, risk: { level: 'none' },
+            }, { cash: net, inventory: -cargoCost, confidence: 1,
+              basis: 'Delivers held trunk cargo to a street-ready contact favor in the current district.' }));
+          }
         }
-      }
-    } catch { /* optional favor read */ }
+      } catch { /* optional favor read */ }
 
-    try {
-      const cBoard = await cornerBoard(ch, db);
-      const readyCorner = (Array.isArray(cBoard?.tasks) ? cBoard.tasks : [])
-        .find((t: { canClaim?: boolean; slot?: number; name?: string }) => Boolean(t.canClaim));
-      if (readyCorner) {
-        const cornerCash = Number(cBoard.cash || CORNER.CASH);
-        const cornerRep = Number(cBoard.respect || CORNER.RESPECT);
-        out.push(valued({
-          id: `corner:claim:${readyCorner.slot}`, kind: 'corner_claim',
-          label: `Claim Corner envelope (${readyCorner.name || `slot ${readyCorner.slot}`})`,
-          method: 'POST', path: `/v1/corner/${readyCorner.slot}/claim`, body: {}, executable: true,
-          cost: {}, reward: { cash: { gross: cornerCash, net: cornerCash }, respect: cornerRep }, risk: { level: 'none' },
-        }, { cash: cornerCash, respect: cornerRep, confidence: 1,
-          basis: 'Claims a completed district Corner task envelope at zero cost.' }));
-      }
-    } catch { /* optional corner read */ }
-  }
+      try {
+        const cBoard = shared?.cornerBoard
+          ? await shared.cornerBoard
+          : await cornerBoard(ch, db);
+        if (shared && !shared.cornerBoard) shared.cornerBoard = cBoard;
+        const readyCorner = (Array.isArray(cBoard?.tasks) ? cBoard.tasks : [])
+          .find((t: { canClaim?: boolean; slot?: number; name?: string }) => Boolean(t.canClaim));
+        if (readyCorner) {
+          const cornerCash = Number(cBoard.cash || CORNER.CASH);
+          const cornerRep = Number(cBoard.respect || CORNER.RESPECT);
+          out.push(valued({
+            id: `corner:claim:${readyCorner.slot}`, kind: 'corner_claim',
+            label: `Claim Corner envelope (${readyCorner.name || `slot ${readyCorner.slot}`})`,
+            method: 'POST', path: `/v1/corner/${readyCorner.slot}/claim`, body: {}, executable: true,
+            cost: {}, reward: { cash: { gross: cornerCash, net: cornerCash }, respect: cornerRep }, risk: { level: 'none' },
+          }, { cash: cornerCash, respect: cornerRep, confidence: 1,
+            basis: 'Claims a completed district Corner task envelope at zero cost.' }));
+        }
+      } catch { /* optional corner read */ }
+    }
+    return out;
+  };
 
   // 6. Boxing — exhibition bout & fighter training when owning a healthy, unbooked fighter with energy >= 10 & reserve.
-  if (!blocked && !witproActive(ch) && Number(ch.energy) >= Math.max(10, BOXING.TRAIN_ENERGY)) {
-    try {
-      const fighters = (await db.query(
-        'SELECT id, name, power, chin, speed, exhib_at, injured_until, booked_until FROM fighters WHERE character_id=$1 ORDER BY (power+chin+speed) DESC, id ASC',
-        [ch.id],
-      )).rows as Array<{ id: string; name: string; power: unknown; chin: unknown; speed: unknown; exhib_at?: string | Date | null; injured_until?: string | Date | null; booked_until?: string | Date | null }>;
-      if (fighters.length > 0) {
-        const nowMs = Date.now();
-        const titleRow = (await db.query('SELECT holder_fighter, callout_fighter FROM boxing_title WHERE id=1')).rows[0] as { holder_fighter?: string | null; callout_fighter?: string | null } | undefined;
-        const openBouts = (await db.query(
-          "SELECT a_fighter, b_fighter FROM boxing_bouts WHERE status='booked' AND (a_char=$1 OR b_char=$1)",
+  const loadBoxing = async () => {
+    const out: DomainValue[] = [];
+    const hasNoFighters = Array.isArray(owned?.fighters) && owned.fighters.length === 0;
+    if (!hasNoFighters && !blocked && !witproActive(ch) && Number(ch.energy) >= Math.max(10, BOXING.TRAIN_ENERGY)) {
+      try {
+        const fighters = (await db.query(
+          'SELECT id, name, power, chin, speed, exhib_at, injured_until, booked_until FROM fighters WHERE character_id=$1 ORDER BY (power+chin+speed) DESC, id ASC',
           [ch.id],
-        )).rows as Array<{ a_fighter?: string; b_fighter?: string }>;
-        const bookedIds = new Set<string>();
-        for (const b of openBouts) {
-          if (b.a_fighter) bookedIds.add(String(b.a_fighter));
-          if (b.b_fighter) bookedIds.add(String(b.b_fighter));
-        }
-        const calloutReserved = (fid: string) => Boolean(
-          titleRow?.callout_fighter && (String(titleRow.callout_fighter) === fid || String(titleRow.holder_fighter || '') === fid),
-        );
-        const exhibFighter = fighters.find((f) => {
-          const isInjured = Boolean(f.injured_until && new Date(f.injured_until).getTime() > nowMs);
-          const isBooked = Boolean((f.booked_until && new Date(f.booked_until).getTime() > nowMs) || bookedIds.has(f.id));
-          return !isInjured && !isBooked && !calloutReserved(f.id) && coolLeft(f.exhib_at, nowMs) <= 0;
-        });
-        if (exhibFighter) {
-          const fForm = Number(exhibFighter.power) + Number(exhibFighter.chin) + Number(exhibFighter.speed);
-          const tiers = BOXING.NPC_TIERS as ReadonlyArray<{ id: string; name: string; form: number; fee: number; purse: number }>;
-          const pickedTier = [...tiers].reverse().find((t) => fForm >= t.form - 4 && cash - t.fee >= reserve)
-            || tiers.find((t) => cash - t.fee >= reserve);
-          if (pickedTier) {
-            const winEst = Math.max(0.45, Math.min(0.85, 0.55 + (fForm - pickedTier.form) * 0.02));
-            const netEv = Math.round(pickedTier.purse * winEst - pickedTier.fee);
-            if (netEv > 0) {
-              out.push(valued({
-                id: `boxing:exhibition:${exhibFighter.id}`, kind: 'boxing_exhibition',
-                label: `Book ${exhibFighter.name} vs ${pickedTier.name} exhibition`,
-                method: 'POST', path: '/v1/boxing/exhibition',
-                body: { fighter: exhibFighter.id, tier: pickedTier.id, style: 'balanced' }, executable: true,
-                cost: { cash: pickedTier.fee }, reward: { purse: pickedTier.purse, estimatedWinPct: Math.round(winEst * 100) },
-                risk: { level: 'medium' },
-              }, { cash: netEv, respect: 2, confidence: 0.7,
-                basis: 'Runs an off-cooldown healthy fighter on an NPC boxing exhibition card within cash reserve.' }));
-            }
+        )).rows as Array<{ id: string; name: string; power: unknown; chin: unknown; speed: unknown; exhib_at?: string | Date | null; injured_until?: string | Date | null; booked_until?: string | Date | null }>;
+        if (fighters.length > 0) {
+          const nowMs = Date.now();
+          const titleRow = (await db.query('SELECT holder_fighter, callout_fighter FROM boxing_title WHERE id=1')).rows[0] as { holder_fighter?: string | null; callout_fighter?: string | null } | undefined;
+          const openBouts = (await db.query(
+            "SELECT a_fighter, b_fighter FROM boxing_bouts WHERE status='booked' AND (a_char=$1 OR b_char=$1)",
+            [ch.id],
+          )).rows as Array<{ a_fighter?: string; b_fighter?: string }>;
+          const bookedIds = new Set<string>();
+          for (const b of openBouts) {
+            if (b.a_fighter) bookedIds.add(String(b.a_fighter));
+            if (b.b_fighter) bookedIds.add(String(b.b_fighter));
           }
-        }
-        const trainCost = Math.round(BOXING.TRAIN_COST * npcMult({ owned }, 'cornerman', 1, UNDERWORLD.FX.CORNER_TRAIN_MULT));
-        if (cash - trainCost >= reserve) {
-          const trainable = fighters.find((f) => {
-            const isBooked = Boolean(f.booked_until && new Date(f.booked_until).getTime() > nowMs);
-            return !isBooked && (Number(f.power) < BOXING.STAT_CAP || Number(f.chin) < BOXING.STAT_CAP || Number(f.speed) < BOXING.STAT_CAP);
+          const calloutReserved = (fid: string) => Boolean(
+            titleRow?.callout_fighter && (String(titleRow.callout_fighter) === fid || String(titleRow.holder_fighter || '') === fid),
+          );
+          const exhibFighter = fighters.find((f) => {
+            const isInjured = Boolean(f.injured_until && new Date(f.injured_until).getTime() > nowMs);
+            const isBooked = Boolean((f.booked_until && new Date(f.booked_until).getTime() > nowMs) || bookedIds.has(f.id));
+            return !isInjured && !isBooked && !calloutReserved(f.id) && coolLeft(f.exhib_at, nowMs) <= 0;
           });
-          if (trainable) {
-            const stat = (['power', 'chin', 'speed'] as const)
-              .filter((s) => Number(trainable[s]) < BOXING.STAT_CAP)
-              .sort((a, b) => Number(trainable[a]) - Number(trainable[b]))[0];
-            if (stat) {
-              out.push(valued({
-                id: `boxing:train:${trainable.id}:${stat}`, kind: 'boxing_train',
-                label: `Train ${trainable.name}'s ${stat} at the gym`,
-                method: 'POST', path: '/v1/boxing/train',
-                body: { fighter: trainable.id, stat }, executable: true,
-                cost: { cash: trainCost, energy: BOXING.TRAIN_ENERGY },
-                reward: { fighter: trainable.name, stat }, risk: { level: 'none' },
-              }, { cash: -trainCost, inventory: trainCost, respect: 1.5, confidence: 0.9,
-                basis: 'Trains an owned unbooked fighter\'s weakest boxing stat while preserving cash reserve.' }));
+          if (exhibFighter) {
+            const fForm = Number(exhibFighter.power) + Number(exhibFighter.chin) + Number(exhibFighter.speed);
+            const tiers = BOXING.NPC_TIERS as ReadonlyArray<{ id: string; name: string; form: number; fee: number; purse: number }>;
+            const pickedTier = [...tiers].reverse().find((t) => fForm >= t.form - 4 && cash - t.fee >= reserve)
+              || tiers.find((t) => cash - t.fee >= reserve);
+            if (pickedTier) {
+              const winEst = Math.max(0.45, Math.min(0.85, 0.55 + (fForm - pickedTier.form) * 0.02));
+              const netEv = Math.round(pickedTier.purse * winEst - pickedTier.fee);
+              if (netEv > 0) {
+                out.push(valued({
+                  id: `boxing:exhibition:${exhibFighter.id}`, kind: 'boxing_exhibition',
+                  label: `Book ${exhibFighter.name} vs ${pickedTier.name} exhibition`,
+                  method: 'POST', path: '/v1/boxing/exhibition',
+                  body: { fighter: exhibFighter.id, tier: pickedTier.id, style: 'balanced' }, executable: true,
+                  cost: { cash: pickedTier.fee }, reward: { purse: pickedTier.purse, estimatedWinPct: Math.round(winEst * 100) },
+                  risk: { level: 'medium' },
+                }, { cash: netEv, respect: 2, confidence: 0.7,
+                  basis: 'Runs an off-cooldown healthy fighter on an NPC boxing exhibition card within cash reserve.' }));
+              }
+            }
+          }
+          const trainCost = Math.round(BOXING.TRAIN_COST * npcMult({ owned }, 'cornerman', 1, UNDERWORLD.FX.CORNER_TRAIN_MULT));
+          if (cash - trainCost >= reserve) {
+            const trainable = fighters.find((f) => {
+              const isBooked = Boolean(f.booked_until && new Date(f.booked_until).getTime() > nowMs);
+              return !isBooked && (Number(f.power) < BOXING.STAT_CAP || Number(f.chin) < BOXING.STAT_CAP || Number(f.speed) < BOXING.STAT_CAP);
+            });
+            if (trainable) {
+              const stat = (['power', 'chin', 'speed'] as const)
+                .filter((s) => Number(trainable[s]) < BOXING.STAT_CAP)
+                .sort((a, b) => Number(trainable[a]) - Number(trainable[b]))[0];
+              if (stat) {
+                out.push(valued({
+                  id: `boxing:train:${trainable.id}:${stat}`, kind: 'boxing_train',
+                  label: `Train ${trainable.name}'s ${stat} at the gym`,
+                  method: 'POST', path: '/v1/boxing/train',
+                  body: { fighter: trainable.id, stat }, executable: true,
+                  cost: { cash: trainCost, energy: BOXING.TRAIN_ENERGY },
+                  reward: { fighter: trainable.name, stat }, risk: { level: 'none' },
+                }, { cash: -trainCost, inventory: trainCost, respect: 1.5, confidence: 0.9,
+                  basis: 'Trains an owned unbooked fighter\'s weakest boxing stat while preserving cash reserve.' }));
+              }
             }
           }
         }
-      }
-    } catch { /* optional boxing read */ }
-  }
+      } catch { /* optional boxing read */ }
+    }
+    return out;
+  };
 
   // 7. Stable — circuit race & racer training when owning a healthy racer with energy & cash above reserve.
-  if (!blocked && !witproActive(ch) && Number(ch.energy) >= Math.max(10, Number(STABLE.TRAIN_ENERGY || 8))) {
-    try {
-      const racers = (await db.query(
-        'SELECT id, kind, name, generation, speed, stamina, heart, circuit_at, injured_until FROM racers WHERE character_id=$1 ORDER BY (speed+stamina+heart) DESC, id ASC',
-        [ch.id],
-      )).rows as Array<{ id: string; kind: string; name: string; generation?: unknown; speed: unknown; stamina: unknown; heart: unknown; circuit_at?: string | Date | null; injured_until?: string | Date | null }>;
-      if (racers.length > 0) {
-        const nowMs = Date.now();
-        const readyRacer = racers.find((r) => {
-          const isInjured = Boolean(r.injured_until && new Date(r.injured_until).getTime() > nowMs);
-          return !isInjured && coolLeft(r.circuit_at, nowMs) <= 0;
-        });
-        if (readyRacer) {
-          const rForm = Number(readyRacer.speed) + Number(readyRacer.stamina) + Number(readyRacer.heart);
-          const meets = (Object.hasOwn(STABLE.MEETS, readyRacer.kind) ? STABLE.MEETS[readyRacer.kind] : []) as ReadonlyArray<{ id: string; name: string; form: number; fee: number; purse: number }>;
-          const pickedMeet = [...meets].reverse().find((m) => rForm >= m.form - 4 && cash - m.fee >= reserve)
-            || meets.find((m) => cash - m.fee >= reserve);
-          if (pickedMeet) {
-            const winEst = Math.max(0.45, Math.min(0.85, 0.55 + (rForm - pickedMeet.form) * 0.02));
-            const netEv = Math.round(pickedMeet.purse * winEst - pickedMeet.fee);
-            if (netEv > 0) {
-              out.push(valued({
-                id: `stable:circuit:${readyRacer.id}`, kind: 'stable_circuit',
-                label: `Enter ${readyRacer.name} in ${pickedMeet.name}`,
-                method: 'POST', path: `/v1/stable/circuit/${readyRacer.id}`,
-                body: { meet: pickedMeet.id, tactic: 'stalk' }, executable: true,
-                cost: { cash: pickedMeet.fee }, reward: { purse: pickedMeet.purse, estimatedWinPct: Math.round(winEst * 100) },
-                risk: { level: 'medium' },
-              }, { cash: netEv, respect: 2, confidence: 0.7,
-                basis: 'Runs an off-cooldown healthy racer on the PvE stable circuit within cash reserve.' }));
-            }
-          }
-        }
-        const trainCost = Math.round(Number(STABLE.TRAIN_COST) * npcMult({ owned }, 'cornerman', 1, UNDERWORLD.FX.CORNER_TRAIN_MULT));
-        if (cash - trainCost >= reserve) {
-          const trainable = racers.find((r) => {
+  const loadStable = async () => {
+    const out: DomainValue[] = [];
+    if (!blocked && !witproActive(ch) && Number(ch.energy) >= Math.max(10, Number(STABLE.TRAIN_ENERGY || 8))) {
+      try {
+        const racers = (await db.query(
+          'SELECT id, kind, name, generation, speed, stamina, heart, circuit_at, injured_until FROM racers WHERE character_id=$1 ORDER BY (speed+stamina+heart) DESC, id ASC',
+          [ch.id],
+        )).rows as Array<{ id: string; kind: string; name: string; generation?: unknown; speed: unknown; stamina: unknown; heart: unknown; circuit_at?: string | Date | null; injured_until?: string | Date | null }>;
+        if (racers.length > 0) {
+          const nowMs = Date.now();
+          const readyRacer = racers.find((r) => {
             const isInjured = Boolean(r.injured_until && new Date(r.injured_until).getTime() > nowMs);
-            const cap = Number(STABLE.STAT_CAP) + 2 * Math.min(3, Math.max(0, Math.floor(Number(r.generation || 0))));
-            return !isInjured && (Number(r.speed) < cap || Number(r.stamina) < cap || Number(r.heart) < cap);
+            return !isInjured && coolLeft(r.circuit_at, nowMs) <= 0;
           });
-          if (trainable) {
-            const cap = Number(STABLE.STAT_CAP) + 2 * Math.min(3, Math.max(0, Math.floor(Number(trainable.generation || 0))));
-            const stat = (['speed', 'stamina', 'heart'] as const)
-              .filter((s) => Number(trainable[s]) < cap)
-              .sort((a, b) => Number(trainable[a]) - Number(trainable[b]))[0];
-            if (stat) {
-              out.push(valued({
-                id: `stable:train:${trainable.id}:${stat}`, kind: 'stable_train',
-                label: `Work ${trainable.name}'s ${stat} at the track`,
-                method: 'POST', path: `/v1/stable/train/${trainable.id}`,
-                body: { stat }, executable: true,
-                cost: { cash: trainCost, energy: Number(STABLE.TRAIN_ENERGY) },
-                reward: { racer: trainable.name, stat }, risk: { level: 'none' },
-              }, { cash: -trainCost, inventory: trainCost, respect: 1.5, confidence: 0.9,
-                basis: 'Trains a healthy stable racer\'s weakest stat while preserving cash reserve.' }));
+          if (readyRacer) {
+            const rForm = Number(readyRacer.speed) + Number(readyRacer.stamina) + Number(readyRacer.heart);
+            const meets = (Object.hasOwn(STABLE.MEETS, readyRacer.kind) ? STABLE.MEETS[readyRacer.kind] : []) as ReadonlyArray<{ id: string; name: string; form: number; fee: number; purse: number }>;
+            const pickedMeet = [...meets].reverse().find((m) => rForm >= m.form - 4 && cash - m.fee >= reserve)
+              || meets.find((m) => cash - m.fee >= reserve);
+            if (pickedMeet) {
+              const winEst = Math.max(0.45, Math.min(0.85, 0.55 + (rForm - pickedMeet.form) * 0.02));
+              const netEv = Math.round(pickedMeet.purse * winEst - pickedMeet.fee);
+              if (netEv > 0) {
+                out.push(valued({
+                  id: `stable:circuit:${readyRacer.id}`, kind: 'stable_circuit',
+                  label: `Enter ${readyRacer.name} in ${pickedMeet.name}`,
+                  method: 'POST', path: `/v1/stable/circuit/${readyRacer.id}`,
+                  body: { meet: pickedMeet.id, tactic: 'stalk' }, executable: true,
+                  cost: { cash: pickedMeet.fee }, reward: { purse: pickedMeet.purse, estimatedWinPct: Math.round(winEst * 100) },
+                  risk: { level: 'medium' },
+                }, { cash: netEv, respect: 2, confidence: 0.7,
+                  basis: 'Runs an off-cooldown healthy racer on the PvE stable circuit within cash reserve.' }));
+              }
+            }
+          }
+          const trainCost = Math.round(Number(STABLE.TRAIN_COST) * npcMult({ owned }, 'cornerman', 1, UNDERWORLD.FX.CORNER_TRAIN_MULT));
+          if (cash - trainCost >= reserve) {
+            const trainable = racers.find((r) => {
+              const isInjured = Boolean(r.injured_until && new Date(r.injured_until).getTime() > nowMs);
+              const cap = Number(STABLE.STAT_CAP) + 2 * Math.min(3, Math.max(0, Math.floor(Number(r.generation || 0))));
+              return !isInjured && (Number(r.speed) < cap || Number(r.stamina) < cap || Number(r.heart) < cap);
+            });
+            if (trainable) {
+              const cap = Number(STABLE.STAT_CAP) + 2 * Math.min(3, Math.max(0, Math.floor(Number(trainable.generation || 0))));
+              const stat = (['speed', 'stamina', 'heart'] as const)
+                .filter((s) => Number(trainable[s]) < cap)
+                .sort((a, b) => Number(trainable[a]) - Number(trainable[b]))[0];
+              if (stat) {
+                out.push(valued({
+                  id: `stable:train:${trainable.id}:${stat}`, kind: 'stable_train',
+                  label: `Work ${trainable.name}'s ${stat} at the track`,
+                  method: 'POST', path: `/v1/stable/train/${trainable.id}`,
+                  body: { stat }, executable: true,
+                  cost: { cash: trainCost, energy: Number(STABLE.TRAIN_ENERGY) },
+                  reward: { racer: trainable.name, stat }, risk: { level: 'none' },
+                }, { cash: -trainCost, inventory: trainCost, respect: 1.5, confidence: 0.9,
+                  basis: 'Trains a healthy stable racer\'s weakest stat while preserving cash reserve.' }));
+              }
             }
           }
         }
-      }
-    } catch { /* optional stable read */ }
-  }
+      } catch { /* optional stable read */ }
+    }
+    return out;
+  };
 
   // 8. Speakeasy — collect pending club income and stock cellar with gin/shine when in district.
-  if (!safeHoused(ch) && !witproActive(ch)) {
-    try {
-      const club = await speakeasyOwnedOf(db, ch.id);
-      if (club) {
-        const grossPending = Math.max(0, Math.floor(Number(club.pending || 0)));
-        const upkeep = Math.floor(grossPending * Number(SPEAKEASY.UPKEEP_BPS || 0) / 10000);
-        const netPending = grossPending - upkeep;
-        if (netPending > 0 && Number(club.shutSeconds || 0) <= 0) {
-          const riskAdj = club.raidRisk ? 0.5 : 1;
-          out.push(valued({
-            id: 'speakeasy:collect', kind: 'speakeasy_collect',
-            label: `Collect $${netPending} speakeasy bar take`,
-            method: 'POST', path: '/v1/speakeasy/collect', body: {}, executable: true,
-            cost: {}, reward: { cash: { gross: grossPending, net: netPending } },
-            risk: { level: club.raidRisk ? 'high' : 'low' },
-          }, { cash: Math.round(netPending * riskAdj), confidence: club.raidRisk ? 0.4 : 1,
-            basis: 'Collects accrued passive speakeasy income from your owned district club.' }));
-        }
-        if (!jailed(ch) && ch.loc === club.district && Number(club.cellarUnits || 0) < 50) {
-          const cargoMap = (owned?.cargo || {}) as Record<string, number>;
-          const booze = (['gin', 'shine'] as const)
-            .filter((g) => Number(cargoMap[g] || 0) >= 5)
-            .sort((a, b) => goodPriceOf(a, ch.loc) - goodPriceOf(b, ch.loc))[0];
-          if (booze) {
-            const cargoCost = 5 * goodPriceOf(booze, ch.loc);
-            const boostVal = Math.max(cargoCost + 150, Math.round(Number(club.incomePerHr || 0) * 24 * 0.15));
+  const loadSpeakeasy = async () => {
+    const out: DomainValue[] = [];
+    if (!safeHoused(ch) && !witproActive(ch)) {
+      try {
+        const club = (owned && Object.hasOwn(owned, 'speakeasy'))
+          ? owned.speakeasy
+          : await speakeasyOwnedOf(db, ch.id);
+        if (club) {
+          const grossPending = Math.max(0, Math.floor(Number(club.pending || 0)));
+          const upkeep = Math.floor(grossPending * Number(SPEAKEASY.UPKEEP_BPS || 0) / 10000);
+          const netPending = grossPending - upkeep;
+          if (netPending > 0 && Number(club.shutSeconds || 0) <= 0) {
+            const riskAdj = club.raidRisk ? 0.5 : 1;
             out.push(valued({
-              id: `speakeasy:stock:${club.district}:${booze}`, kind: 'speakeasy_stock',
-              label: `Stock speakeasy cellar with 5 ${booze}`,
-              method: 'POST', path: `/v1/speakeasy/${club.district}/stock`, body: { goodId: booze }, executable: true,
-              cost: { cargo: { [booze]: 5 } }, reward: { cellarAdded: 10, incomeBonusPct: 15 }, risk: { level: 'none' },
-            }, { cash: boostVal, inventory: -cargoCost, respect: 1.5, confidence: 0.9,
-              basis: 'Stocks owned speakeasy cellar with gin/shine cargo for +15% bar income and +20% defense.' }));
+              id: 'speakeasy:collect', kind: 'speakeasy_collect',
+              label: `Collect $${netPending} speakeasy bar take`,
+              method: 'POST', path: '/v1/speakeasy/collect', body: {}, executable: true,
+              cost: {}, reward: { cash: { gross: grossPending, net: netPending } },
+              risk: { level: club.raidRisk ? 'high' : 'low' },
+            }, { cash: Math.round(netPending * riskAdj), confidence: club.raidRisk ? 0.4 : 1,
+              basis: 'Collects accrued passive speakeasy income from your owned district club.' }));
+          }
+          if (!jailed(ch) && ch.loc === club.district && Number(club.cellarUnits || 0) < 50) {
+            const cargoMap = (owned?.cargo || {}) as Record<string, number>;
+            const booze = (['gin', 'shine'] as const)
+              .filter((g) => Number(cargoMap[g] || 0) >= 5)
+              .sort((a, b) => goodPriceOf(a, ch.loc) - goodPriceOf(b, ch.loc))[0];
+            if (booze) {
+              const cargoCost = 5 * goodPriceOf(booze, ch.loc);
+              const boostVal = Math.max(cargoCost + 150, Math.round(Number(club.incomePerHr || 0) * 24 * 0.15));
+              out.push(valued({
+                id: `speakeasy:stock:${club.district}:${booze}`, kind: 'speakeasy_stock',
+                label: `Stock speakeasy cellar with 5 ${booze}`,
+                method: 'POST', path: `/v1/speakeasy/${club.district}/stock`, body: { goodId: booze }, executable: true,
+                cost: { cargo: { [booze]: 5 } }, reward: { cellarAdded: 10, incomeBonusPct: 15 }, risk: { level: 'none' },
+              }, { cash: boostVal, inventory: -cargoCost, respect: 1.5, confidence: 0.9,
+                basis: 'Stocks owned speakeasy cellar with gin/shine cargo for +15% bar income and +20% defense.' }));
+            }
           }
         }
-      }
-    } catch { /* optional speakeasy read */ }
-  }
+      } catch { /* optional speakeasy read */ }
+    }
+    return out;
+  };
 
   // 9. Clue Scrolls — solve active clue step when standing in the matching district & time window with energy.
-  if (!blocked && !witproActive(ch) && Number(ch.energy) >= Number(CLUES.DIG_ENERGY || 5)) {
-    try {
-      const scroll = (await db.query(
-        'SELECT salt, step, steps, tier FROM clue_scrolls WHERE character_id=$1 LIMIT 1',
-        [ch.id],
-      )).rows[0] as { salt?: string; step?: unknown; steps?: unknown; tier?: string } | undefined;
-      if (scroll?.salt) {
-        const curStep = Number(scroll.step || 1);
-        const totalSteps = Math.max(curStep, Number(scroll.steps || 1));
-        const puzzle = cluePuzzleOf(scroll.salt, curStep) as {
-          version?: number; district?: string; window?: { lo: number; hi: number } | null; riddle?: string;
-        };
-        const hr = cityHourOf().hour;
-        const windowOpen = !puzzle.window || (hr >= puzzle.window.lo && hr <= puzzle.window.hi);
-        if (puzzle.district === ch.loc && windowOpen) {
-          const tierCfg = clueTierOf(scroll.tier) as { id?: string; name?: string; casketMin?: number; casketMax?: number };
-          const avgCasket = Math.round((Number(tierCfg.casketMin || 1500) + Number(tierCfg.casketMax || 3500)) / 2);
-          const stepEv = Math.max(250, Math.round(avgCasket / Math.max(1, totalSteps - curStep + 1)));
-          const isV2 = puzzle.version === 2;
-          out.push(valued({
-            id: 'clue:solve', kind: 'clue_solve',
-            label: `Solve ${tierCfg.name || 'Clue'} Scroll step ${curStep}/${totalSteps} in ${ch.loc}`,
-            method: 'POST', path: isV2 ? '/v1/clues/answer' : '/v1/clues/dig',
-            body: isV2 ? { step: curStep } : {},
-            ...(isV2 ? { puzzle: publicCluePuzzle(puzzle) } : {}),
-            executable: true,
-            cost: { energy: Number(CLUES.DIG_ENERGY || 5) },
-            reward: { step: curStep, of: totalSteps, casketBand: [Number(tierCfg.casketMin || 0), Number(tierCfg.casketMax || 0)] },
-            risk: { level: 'none' },
-          }, { cash: stepEv, respect: 2, confidence: 0.9,
-            basis: isV2
-              ? 'Active v2 clue scroll in matching district and hour window; supply clueAnswer from public choices to advance.'
-              : 'Active clue scroll in matching district and hour window; digs for casket progress.' }));
+  const loadClue = async () => {
+    const out: DomainValue[] = [];
+    const noClueKnown = owned?.work !== undefined && !owned.work?.clue;
+    if (!noClueKnown && !blocked && !witproActive(ch) && Number(ch.energy) >= Number(CLUES.DIG_ENERGY || 5)) {
+      try {
+        const scroll = (await db.query(
+          'SELECT salt, step, steps, tier FROM clue_scrolls WHERE character_id=$1 LIMIT 1',
+          [ch.id],
+        )).rows[0] as { salt?: string; step?: unknown; steps?: unknown; tier?: string } | undefined;
+        if (scroll?.salt) {
+          const curStep = Number(scroll.step || 1);
+          const totalSteps = Math.max(curStep, Number(scroll.steps || 1));
+          const puzzle = cluePuzzleOf(scroll.salt, curStep) as {
+            version?: number; district?: string; window?: { lo: number; hi: number } | null; riddle?: string;
+          };
+          const hr = cityHourOf().hour;
+          const windowOpen = !puzzle.window || (hr >= puzzle.window.lo && hr <= puzzle.window.hi);
+          if (puzzle.district === ch.loc && windowOpen) {
+            const tierCfg = clueTierOf(scroll.tier) as { id?: string; name?: string; casketMin?: number; casketMax?: number };
+            const avgCasket = Math.round((Number(tierCfg.casketMin || 1500) + Number(tierCfg.casketMax || 3500)) / 2);
+            const stepEv = Math.max(250, Math.round(avgCasket / Math.max(1, totalSteps - curStep + 1)));
+            const isV2 = puzzle.version === 2;
+            out.push(valued({
+              id: 'clue:solve', kind: 'clue_solve',
+              label: `Solve ${tierCfg.name || 'Clue'} Scroll step ${curStep}/${totalSteps} in ${ch.loc}`,
+              method: 'POST', path: isV2 ? '/v1/clues/answer' : '/v1/clues/dig',
+              body: isV2 ? { step: curStep } : {},
+              ...(isV2 ? { puzzle: publicCluePuzzle(puzzle) } : {}),
+              executable: true,
+              cost: { energy: Number(CLUES.DIG_ENERGY || 5) },
+              reward: { step: curStep, of: totalSteps, casketBand: [Number(tierCfg.casketMin || 0), Number(tierCfg.casketMax || 0)] },
+              risk: { level: 'none' },
+            }, { cash: stepEv, respect: 2, confidence: 0.9,
+              basis: isV2
+                ? 'Active v2 clue scroll in matching district and hour window; supply clueAnswer from public choices to advance.'
+                : 'Active clue scroll in matching district and hour window; digs for casket progress.' }));
+          }
         }
-      }
-    } catch { /* optional clue scroll read */ }
-  }
+      } catch { /* optional clue scroll read */ }
+    }
+    return out;
+  };
 
   // 10. Underworld — start a ready NPC errand chain when at Tier 1+ standing with no active errand and energy >= 5.
-  if (!blocked && !witproActive(ch) && Number(ch.energy) >= 5) {
-    try {
-      const activeErrand = (await db.query(
-        'SELECT 1 FROM npc_errands WHERE character_id=$1 LIMIT 1',
-        [ch.id],
-      )).rows[0];
-      if (!activeErrand) {
+  const loadUnderworld = async () => {
+    const out: DomainValue[] = [];
+    if (!blocked && !witproActive(ch) && Number(ch.energy) >= 5) {
+      try {
         const eligibleNpc = (UNDERWORLD.NPCS as ReadonlyArray<{ id: string; name: string }>)
           .filter((n) => npcTier({ owned }, n.id) >= 1)
           .sort((a, b) => Number(owned?.npc?.[b.id] || 0) - Number(owned?.npc?.[a.id] || 0))[0];
         if (eligibleNpc) {
-          const spec = npcOf(eligibleNpc.id);
-          out.push(valued({
-            id: `underworld:errand:${eligibleNpc.id}`, kind: 'underworld_errand',
-            label: `Take underworld errand chain from ${spec?.name || eligibleNpc.name}`,
-            method: 'POST', path: `/v1/underworld/${eligibleNpc.id}/errand`, body: {}, executable: true,
-            cost: {}, reward: { npc: eligibleNpc.id, standingBonus: UNDERWORLD.STEP5.CHAIN_BONUS }, risk: { level: 'none' },
-          }, { respect: 2.5, confidence: 0.95,
-            basis: 'Starts a 3-day Underworld NPC standing errand chain with a Tier 1+ contact.' }));
+          const activeErrand = (await db.query(
+            'SELECT 1 FROM npc_errands WHERE character_id=$1 LIMIT 1',
+            [ch.id],
+          )).rows[0];
+          if (!activeErrand) {
+            const spec = npcOf(eligibleNpc.id);
+            out.push(valued({
+              id: `underworld:errand:${eligibleNpc.id}`, kind: 'underworld_errand',
+              label: `Take underworld errand chain from ${spec?.name || eligibleNpc.name}`,
+              method: 'POST', path: `/v1/underworld/${eligibleNpc.id}/errand`, body: {}, executable: true,
+              cost: {}, reward: { npc: eligibleNpc.id, standingBonus: UNDERWORLD.STEP5.CHAIN_BONUS }, risk: { level: 'none' },
+            }, { respect: 2.5, confidence: 0.95,
+              basis: 'Starts a 3-day Underworld NPC standing errand chain with a Tier 1+ contact.' }));
+          }
         }
-      }
-    } catch { /* optional underworld read */ }
-  }
+      } catch { /* optional underworld read */ }
+    }
+    return out;
+  };
 
   // 11. WorldGraph & City 1.5 — active linear mystery step and daily City 1.5 PvE district drill (strictly energy >= 5).
-  if (!blocked && !witproActive(ch) && Number(ch.energy) >= 5) {
-    try {
-      const mysteryRows = (await db.query(
-        `SELECT graph_id FROM mystery_instances
-          WHERE owner_scope='character' AND owner_id=$1 AND authority_account_id=$2 AND status='active'
-          ORDER BY created_at ASC LIMIT 3`,
-        [ch.id, ch.account_id],
-      )).rows as Array<{ graph_id?: string }>;
-      for (const mRow of mysteryRows) {
-        if (!mRow.graph_id) continue;
-        const proj = await loadMysteryProjection(db, ch.account_id, ch, mRow.graph_id).catch(() => null);
-        if (!proj || !Array.isArray(proj.nodes)) continue;
-        const stepNode = (proj.nodes as Array<{
-          id?: string; type?: string; title?: string; district?: string; available?: boolean;
-          actions?: Array<{ available?: boolean; method?: string; path?: string; body?: Record<string, unknown> }>;
-        }>).find((n) => n.type === 'mystery_step' && n.available === true && (!n.district || n.district === ch.loc));
-        const issued = stepNode?.actions?.find((a) => a.available && a.method === 'POST' && typeof a.path === 'string');
-        if (stepNode?.id && issued?.path) {
-          const graphId = String(proj.graph?.id || mRow.graph_id);
-          out.push(valued({
-            id: `worldgraph:mystery:${graphId}:${stepNode.id}`, kind: 'worldgraph_mystery_step',
-            label: `Advance mystery lead: ${stepNode.title || stepNode.id}`,
-            method: 'POST', path: issued.path, body: issued.body || {}, executable: true,
-            cost: {}, reward: { graphId, nodeId: stepNode.id }, risk: { level: 'none' },
-          }, { respect: 2.5, confidence: 0.95,
-            basis: 'Advances an active WorldGraph linear mystery step available in the current district.' }));
-          break;
+  const loadWorldGraphAndDrills = async () => {
+    const out: DomainValue[] = [];
+    if (!blocked && !witproActive(ch) && Number(ch.energy) >= 5) {
+      try {
+        const mysteryRows = (await db.query(
+          `SELECT graph_id FROM mystery_instances
+            WHERE owner_scope='character' AND owner_id=$1 AND authority_account_id=$2 AND status='active'
+            ORDER BY created_at ASC LIMIT 3`,
+          [ch.id, ch.account_id],
+        )).rows as Array<{ graph_id?: string }>;
+        for (const mRow of mysteryRows) {
+          if (!mRow.graph_id) continue;
+          const proj = await loadMysteryProjection(db, ch.account_id, ch, mRow.graph_id).catch(() => null);
+          if (!proj || !Array.isArray(proj.nodes)) continue;
+          const stepNode = (proj.nodes as Array<{
+            id?: string; type?: string; title?: string; district?: string; available?: boolean;
+            actions?: Array<{ available?: boolean; method?: string; path?: string; body?: Record<string, unknown> }>;
+          }>).find((n) => n.type === 'mystery_step' && n.available === true && (!n.district || n.district === ch.loc));
+          const issued = stepNode?.actions?.find((a) => a.available && a.method === 'POST' && typeof a.path === 'string');
+          if (stepNode?.id && issued?.path) {
+            const graphId = String(proj.graph?.id || mRow.graph_id);
+            out.push(valued({
+              id: `worldgraph:mystery:${graphId}:${stepNode.id}`, kind: 'worldgraph_mystery_step',
+              label: `Advance mystery lead: ${stepNode.title || stepNode.id}`,
+              method: 'POST', path: issued.path, body: issued.body || {}, executable: true,
+              cost: {}, reward: { graphId, nodeId: stepNode.id }, risk: { level: 'none' },
+            }, { respect: 2.5, confidence: 0.95,
+              basis: 'Advances an active WorldGraph linear mystery step available in the current district.' }));
+            break;
+          }
         }
-      }
-    } catch { /* optional worldgraph read */ }
+      } catch { /* optional worldgraph read */ }
 
-    try {
-      const enc = await cityEncountersBoard(db, ch);
-      if (enc?.active && enc.active.district === ch.loc) {
-        const enemyHp = Number(enc.active.enemy?.hp || 0);
-        const enemyMaxHp = Math.max(1, Number(enc.active.enemy?.maxHp || 1));
-        const intent = String(enc.active.enemy?.intent || '');
-        const stamina = Number(enc.active.player?.stamina || 0);
-        const move = enemyHp <= Math.max(10, Math.round(enemyMaxHp * 0.35))
-          ? 'negotiate'
-          : intent === 'heavy_swing'
-            ? 'guard'
-            : intent === 'guard_stance' && stamina >= 3
-              ? 'feint'
-              : 'strike';
-        out.push(valued({
-          id: `city:encounter:act:${enc.active.id}`, kind: 'city_encounter_act',
-          label: `Execute ${move} in active City 1.5 district drill`,
-          method: 'POST', path: `/v1/city/encounters/${enc.active.id}/act`, body: { move }, executable: true,
-          cost: {}, reward: { encounterId: enc.active.id, move }, risk: { level: 'none' },
-        }, { respect: 2, confidence: 0.9,
-          basis: 'Plays the tactical counter-move in an active isolated City 1.5 PvE district drill.' }));
-      } else if (enc && !enc.active && lvl >= 3) {
-        const drill = (Array.isArray(enc.drills) ? enc.drills : [])
-          .find((d: { district?: string; completed?: boolean; id?: string; title?: string }) =>
-            d.district === ch.loc && !d.completed && d.id);
-        if (drill?.id) {
+      try {
+        const enc = await cityEncountersBoard(db, ch);
+        if (enc?.active && enc.active.district === ch.loc) {
+          const enemyHp = Number(enc.active.enemy?.hp || 0);
+          const enemyMaxHp = Math.max(1, Number(enc.active.enemy?.maxHp || 1));
+          const intent = String(enc.active.enemy?.intent || '');
+          const stamina = Number(enc.active.player?.stamina || 0);
+          const move = enemyHp <= Math.max(10, Math.round(enemyMaxHp * 0.35))
+            ? 'negotiate'
+            : intent === 'heavy_swing'
+              ? 'guard'
+              : intent === 'guard_stance' && stamina >= 3
+                ? 'feint'
+                : 'strike';
           out.push(valued({
-            id: `city:encounter:start:${drill.id}`, kind: 'city_encounter_start',
-            label: `Start City 1.5 district drill (${drill.title || drill.id})`,
-            method: 'POST', path: '/v1/city/encounters/start', body: { drillId: drill.id }, executable: true,
-            cost: {}, reward: { drillId: drill.id }, risk: { level: 'none' },
-          }, { respect: 1, confidence: 0.9,
-            basis: 'Starts an uncompleted City 1.5 PvE district drill (separate drill HP/stamina, zero cash risk).' }));
+            id: `city:encounter:act:${enc.active.id}`, kind: 'city_encounter_act',
+            label: `Execute ${move} in active City 1.5 district drill`,
+            method: 'POST', path: `/v1/city/encounters/${enc.active.id}/act`, body: { move }, executable: true,
+            cost: {}, reward: { encounterId: enc.active.id, move }, risk: { level: 'none' },
+          }, { respect: 2, confidence: 0.9,
+            basis: 'Plays the tactical counter-move in an active isolated City 1.5 PvE district drill.' }));
+        } else if (enc && !enc.active && lvl >= 3) {
+          const drill = (Array.isArray(enc.drills) ? enc.drills : [])
+            .find((d: { district?: string; completed?: boolean; id?: string; title?: string }) =>
+              d.district === ch.loc && !d.completed && d.id);
+          if (drill?.id) {
+            out.push(valued({
+              id: `city:encounter:start:${drill.id}`, kind: 'city_encounter_start',
+              label: `Start City 1.5 district drill (${drill.title || drill.id})`,
+              method: 'POST', path: '/v1/city/encounters/start', body: { drillId: drill.id }, executable: true,
+              cost: {}, reward: { drillId: drill.id }, risk: { level: 'none' },
+            }, { respect: 1, confidence: 0.9,
+              basis: 'Starts an uncompleted City 1.5 PvE district drill (separate drill HP/stamina, zero cash risk).' }));
+          }
         }
-      }
-    } catch { /* optional city encounter read */ }
+      } catch { /* optional city encounter read */ }
+    }
+    return out;
+  };
+
+  const loaders = [
+    loadHotLoot,
+    loadHustle,
+    loadPrimeTime,
+    loadDuels,
+    loadFavorsAndCorner,
+    loadBoxing,
+    loadStable,
+    loadSpeakeasy,
+    loadClue,
+    loadUnderworld,
+    loadWorldGraphAndDrills,
+  ];
+  if (isPool) {
+    const groups = await Promise.all(loaders.map((fn) => fn()));
+    return groups.flat();
   }
-
+  const out: DomainValue[] = [];
+  for (const fn of loaders) out.push(...(await fn()));
   return out;
 }
 
@@ -2730,6 +2830,8 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   let directives: DomainValue;
   let activityExtras: DomainValue;
   let actMeta: { count: number; lastId: string | null };
+  let marketBoardState: DomainValue;
+  const sharedActivityBoards: { favorBoard?: DomainValue; cornerBoard?: DomainValue } = {};
   const loadBleed = () => db.query(
     `SELECT expires_at FROM bleed_outs
       WHERE victim_id=$1 AND status='bleeding' AND expires_at > now()
@@ -2752,13 +2854,17 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     lastId: r.rows?.[0]?.last_id ? String(r.rows[0].last_id) : null,
   })).catch(() => ({ count: 0, lastId: null }));
   if (isPool) {
+    const convoyPromise = convoyBoard(db, ch.id);
+    const loanPromise = loanBoard(db, ch);
+    const marketPromise = marketBoard(db);
     [
       activeBleed,
       ord,
       hasDistrictCurator,
-      opportunities,
       convoyBoardState,
       loanBoardState,
+      marketBoardState,
+      opportunities,
       crewBoardState,
       rewards,
       rescues,
@@ -2772,9 +2878,13 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
       loadBleed(),
       activeOrdinance(db),
       loadDistrictCurator(),
-      opportunityBoard(db, ch, owned),
-      convoyBoard(db, ch.id),
-      loanBoard(db, ch),
+      convoyPromise,
+      loanPromise,
+      marketPromise,
+      opportunityBoard(db, ch, owned, {
+        isAgent: Boolean(acct?.agent_flag),
+        preloaded: { convoyBoard: convoyPromise, loanBoard: loanPromise, marketBoard: marketPromise },
+      }),
       crewBoard(ch, db),
       rewardActions(db, ch, acct, owned),
       rescueActions(db, ch, owned),
@@ -2782,16 +2892,20 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
       businessActions(db, ch, activePolicy, owned),
       territoryActions(db, ch, owned),
       capoDirectivesBoard(db, ch.account_id),
-      hotLootAndActivityActions(db, ch, acct, owned, activePolicy),
+      hotLootAndActivityActions(db, ch, acct, owned, activePolicy, sharedActivityBoards),
       loadActMeta(),
     ]);
   } else {
     activeBleed = await loadBleed();
     ord = await activeOrdinance(db);
     hasDistrictCurator = await loadDistrictCurator();
-    opportunities = await opportunityBoard(db, ch, owned);
     convoyBoardState = await convoyBoard(db, ch.id);
     loanBoardState = await loanBoard(db, ch);
+    marketBoardState = await marketBoard(db);
+    opportunities = await opportunityBoard(db, ch, owned, {
+      isAgent: Boolean(acct?.agent_flag),
+      preloaded: { convoyBoard: convoyBoardState, loanBoard: loanBoardState, marketBoard: marketBoardState },
+    });
     crewBoardState = await crewBoard(ch, db);
     rewards = await rewardActions(db, ch, acct, owned);
     rescues = await rescueActions(db, ch, owned);
@@ -2799,19 +2913,11 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     businessState = await businessActions(db, ch, activePolicy, owned);
     territoryState = await territoryActions(db, ch, owned);
     directives = await capoDirectivesBoard(db, ch.account_id);
-    activityExtras = await hotLootAndActivityActions(db, ch, acct, owned, activePolicy);
+    activityExtras = await hotLootAndActivityActions(db, ch, acct, owned, activePolicy, sharedActivityBoards);
     actMeta = await loadActMeta();
   }
   const bleedingUntil = activeBleed?.expires_at ? new Date(activeBleed.expires_at).toISOString() : null;
   const travelFare = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1) * (hasDistrictCurator ? 0.90 : 1)));
-  const exploration = compact
-    ? {
-      catalog: { scope: 'engagement_systems', version: 1, count: 40 },
-      progress: { visited: 0, eligible: 0, remaining: 0 },
-      next: null,
-      blocked: { level: 0, resource: 0, status: 0, social: 0, policy: 0 },
-    }
-    : await exploreBoard(db, ch, acct, owned, { onlineAccounts, preloaded: { convoyBoard: convoyBoardState, loanBoard: loanBoardState } });
   const crime = crimePlan(ch, owned, directives, bleedingUntil);
   const passive = [...businessState.actions, ...territoryState.actions];
   const arbitrage = arbitragePlans(ch, sheet, owned, opportunities.niches.arbitrage, activePolicy, !!acct?.agent_flag, travelFare);
@@ -2819,7 +2925,26 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   const convoy = convoyPlans(ch, sheet, owned, convoyBoardState, travelFare);
   const loans = loanPlans(ch, loanBoardState);
   const organization = organizationPlans(crewBoardState, ch, activePolicy);
-  const syndicate = await syndicateActions(db, ch, activePolicy, acct, {
+  const hasTimedLoop = kitchen.blockedActions.length > 0 || convoy.blockedActions.length > 0;
+  const loadExplore = () => compact
+    ? Promise.resolve({
+      catalog: { scope: 'engagement_systems', version: 1, count: 40 },
+      progress: { visited: 0, eligible: 0, remaining: 0 },
+      next: null,
+      blocked: { level: 0, resource: 0, status: 0, social: 0, policy: 0 },
+    })
+    : exploreBoard(db, ch, acct, owned, {
+      onlineAccounts,
+      preloaded: {
+        convoyBoard: convoyBoardState,
+        loanBoard: loanBoardState,
+        marketBoard: marketBoardState,
+        ...(sharedActivityBoards.favorBoard ? { favorBoard: sharedActivityBoards.favorBoard } : {}),
+        ...(sharedActivityBoards.cornerBoard ? { cornerBoard: sharedActivityBoards.cornerBoard } : {}),
+        ...(owned?.work !== undefined && !owned.work?.clue ? { clueBoard: { scroll: null } } : {}),
+      },
+    });
+  const loadSyndicate = () => syndicateActions(db, ch, activePolicy, acct, {
     safeFrontPending: businessState.safeFrontPending,
     hotFrontCount: businessState.hotFrontCount,
     safeTerritoryPending: territoryState.safeTerritoryPending,
@@ -2829,8 +2954,21 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     cargoCap: Number(sheet.cargoCap || 0),
     travelFare,
   });
-  const hasTimedLoop = kitchen.blockedActions.length > 0 || convoy.blockedActions.length > 0;
-  const progression = await progressionActions(db, ch, owned, activePolicy, acct, sheet, hasTimedLoop, travelFare);
+  const loadProgression = () => progressionActions(db, ch, owned, activePolicy, acct, sheet, hasTimedLoop, travelFare);
+  let exploration: DomainValue;
+  let syndicate: DomainValue;
+  let progression: DomainValue;
+  if (isPool) {
+    [exploration, syndicate, progression] = await Promise.all([
+      loadExplore(),
+      loadSyndicate(),
+      loadProgression(),
+    ]);
+  } else {
+    exploration = await loadExplore();
+    syndicate = await loadSyndicate();
+    progression = await loadProgression();
+  }
   const rawExecutable = [...rescues, ...rewards, ...activityExtras, ...syndicate, ...passive, ...progression, ...marketActions(ch, owned, opportunities.opportunities),
     ...arbitrage.actions, ...kitchen.actions, ...convoy.actions, ...loans.actions,
     ...organization.actions, ...crime.executable]
