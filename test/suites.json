@@ -230,6 +230,7 @@
     "node test/depth-wave-4-worker-c.js",
     "node test/forever-loops.js",
     "node test/studio-polish.js",
-    "node test/wave5-coop-warroom.js"
+    "node test/wave5-coop-warroom.js",
+    "node test/hot-read-hardening.js"
   ]
 }

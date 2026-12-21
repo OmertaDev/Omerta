@@ -628,8 +628,7 @@ export async function nightlifeLeaderboard(pool: DbPool, characterId: DomainValu
   return { board };
 }
 
-export async function speakeasyOwnedOf(pool: DomainValue, characterId: DomainValue) {
-  const row = (await pool.query('SELECT * FROM speakeasies WHERE owner_character=$1', [characterId])).rows[0];
+export async function speakeasyOwnedFromRow(pool: DomainValue, row: DomainValue) {
   if (!row) return null;
   const tier = speakeasyTierOf(row.tier), next = speakeasyTierOf(Number(row.tier) + 1);
   const shut = isShut(row);
@@ -647,6 +646,11 @@ export async function speakeasyOwnedOf(pool: DomainValue, characterId: DomainVal
     standoverCdSeconds: row.standover_cd_until && new Date(row.standover_cd_until) > new Date()
       ? Math.ceil((new Date(row.standover_cd_until).getTime() - Date.now()) / 1000) : 0,
     nextTier: next ? { tier: next.tier, name: next.name, cost: next.cost } : null };
+}
+
+export async function speakeasyOwnedOf(pool: DomainValue, characterId: DomainValue) {
+  const row = (await pool.query('SELECT * FROM speakeasies WHERE owner_character=$1', [characterId])).rows[0];
+  return speakeasyOwnedFromRow(pool, row);
 }
 
 export async function speakeasyBoard(pool: DbPool, characterId: DomainValue) {

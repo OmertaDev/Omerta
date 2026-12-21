@@ -50,20 +50,243 @@ function arbitrage(blk: DomainValue, liquidity: DomainValue, ch: DomainValue = {
 
 export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned: DomainValue = {}, opts: DomainValue = {}) {
   const publicView = !!opts.publicView;
-  let isAgent = Boolean(opts?.isAgent);
-  if (!isAgent && !publicView && ch?.account_id) {
+  let isAgent: boolean;
+  if (typeof opts?.isAgent === 'boolean') {
+    isAgent = opts.isAgent;
+  } else if (!publicView && ch?.account_id) {
     isAgent = Boolean((await pool.query(
       'SELECT agent_flag FROM account_persistent WHERE account_id=$1',
       [ch.account_id],
     )).rows[0]?.agent_flag);
+  } else {
+    isAgent = false;
   }
   const arbReserve = isAgent ? GOODS_MARKET.HUMAN_RESERVE_UNITS : 0;
   const blk = priceBlock();
-  const goodsLiquidity = await goodsLiquidityBoard(pool, blk);
-  const window = await exchangeBoard(pool, null);
+  const nowMs = Date.now();
+  const curWeek = weekOf();
+  const retainerStaleCutoff = new Date(nowMs - 30 * 60 * 1000);
+  const raidCutoff = new Date(nowMs - Number(WORLD.COOP_TTL_MS));
+  const preloaded = opts?.preloaded || {};
+  const isPool = typeof pool?.connect === 'function' && typeof pool?.release !== 'function';
+
+  const loadBatchedCityBoards = () => pool.query(
+    `SELECT
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT r.id, r.employer_account, r.employer_name, r.duty, r.district, r.reward
+           FROM agent_retainers r
+          WHERE r.status = 'open'
+            AND (r.target_agent_account IS NULL OR r.target_agent_account = $1 OR r.created_at <= $2)
+          ORDER BY r.reward DESC, r.created_at DESC
+          LIMIT 25
+       ) t), '[]'::json) AS retainers,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT id, buyer_account, buyer_name, district, item_kind, qty, price
+           FROM business_b2b_orders
+          WHERE status = 'open'
+          ORDER BY price DESC, created_at DESC
+          LIMIT 20
+       ) t), '[]'::json) AS b2b_orders,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT f.id, f.poster_character, f.good_id, f.qty, f.pay, f.district, c.name AS poster_name
+           FROM public_favors pf
+           JOIN favors f ON f.id = pf.favor_id AND f.status = 'open' AND f.expires_at > now()
+           JOIN characters c ON c.id = f.poster_character AND c.alive
+          ORDER BY f.pay DESC
+          LIMIT 20
+       ) t), '[]'::json) AS pub_favors,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT cc.convoy_id, cc.shipper_id, cc.escort_reward, cv.origin, cv.destination, cv.arrives_at
+           FROM convoy_contracts cc
+           JOIN convoys cv ON cv.id = cc.convoy_id AND cv.status = 'transit' AND cv.arrives_at > now()
+          WHERE cc.escort_reward > 0 AND cc.escort_id IS NULL
+          ORDER BY cc.escort_reward DESC
+          LIMIT 15
+       ) t), '[]'::json) AS escorts,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT h.id, h.job, h.leader_character, c.name AS leader_name, c.loc AS district
+           FROM crew_heists h
+           JOIN characters c ON c.id = h.leader_character AND c.alive
+          WHERE h.status = 'planning'
+          ORDER BY h.created_at DESC
+          LIMIT 12
+       ) t), '[]'::json) AS heists,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT b.id, b.a_char, b.b_char, b.a_fighter, b.b_fighter, b.a_name, b.b_name, b.a_form, b.b_form, b.resolves_at,
+                COALESCE(bb.pool, 0) AS pool
+           FROM boxing_bouts b
+           LEFT JOIN (
+             SELECT bout_id, SUM(amount) AS pool FROM boxing_bets GROUP BY bout_id
+           ) bb ON bb.bout_id = b.id
+          WHERE b.status = 'booked' AND b.resolves_at > now()
+          ORDER BY b.resolves_at ASC
+          LIMIT 10
+       ) t), '[]'::json) AS boxing,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT g.id, g.resolves_at,
+                COALESCE(agg.entries, 0) AS entries,
+                COALESCE(agg.pool, 0) AS pool
+           FROM grand_prix g
+           LEFT JOIN (
+             SELECT e.gp_id, COUNT(*)::int AS entries, COALESCE(SUM(e.buyin), 0) AS pool
+               FROM grand_prix_entries e
+               JOIN characters c ON c.id = e.character_id AND c.alive
+              GROUP BY e.gp_id
+           ) agg ON agg.gp_id = g.id
+          WHERE g.status = 'open' AND g.resolves_at > now()
+          ORDER BY g.resolves_at ASC
+          LIMIT 5
+       ) t), '[]'::json) AS grand_prix,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT s.id, s.resolves_at,
+                COALESCE(agg.entries, 0) AS entries,
+                COALESCE(agg.pool, 0) AS pool
+           FROM stakes_races s
+           LEFT JOIN (
+             SELECT e.race_id, COUNT(*)::int AS entries, COALESCE(SUM(e.buyin), 0) AS pool
+               FROM stakes_entries e
+               JOIN characters c ON c.id = e.character_id AND c.alive
+              GROUP BY e.race_id
+           ) agg ON agg.race_id = s.id
+          WHERE s.status = 'open' AND s.resolves_at > now()
+          ORDER BY s.resolves_at ASC
+          LIMIT 5
+       ) t), '[]'::json) AS stakes_races,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT s.district_id, s.owner_character, s.name, s.tier, s.prestige, s.sale_price, s.cellar_units, c.name AS owner_name
+           FROM speakeasies s
+           JOIN characters c ON c.id = s.owner_character AND c.alive
+          WHERE s.shut_until IS NULL OR s.shut_until <= now()
+          ORDER BY s.tier DESC, s.prestige DESC
+          LIMIT 12
+       ) t), '[]'::json) AS speakeasies,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT lot_id, current_bid, bidder, status FROM auctions WHERE week = $3
+       ) t), '[]'::json) AS auctions,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT id, seller_account, name, serial, reserve, current_bid, closes_at
+           FROM auction_consignments
+          WHERE status = 'live' AND closes_at > now()
+          ORDER BY closes_at ASC
+          LIMIT 10
+       ) t), '[]'::json) AS consignments,
+       (SELECT row_to_json(t) FROM (
+         SELECT id, monument, seq, target, progress FROM megaprojects WHERE status = 'building' ORDER BY seq ASC LIMIT 1
+       ) t) AS active_mega,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT s.district_id, s.gang_id, s.tier, s.window_hour, s.upkeep_at, g.name AS gang_name, g.tag AS gang_tag
+           FROM sov_structures s
+           LEFT JOIN gangs g ON g.id = s.gang_id
+          ORDER BY s.district_id ASC
+       ) t), '[]'::json) AS sov_structures,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT r.id, r.npc_id, r.leader_character, c.name AS leader_name,
+                COALESCE(m.crew_count, 0) AS crew_count
+           FROM world_raids r
+           JOIN characters c ON c.id = r.leader_character AND c.alive
+           LEFT JOIN (
+             SELECT raid_id, COUNT(*)::int AS crew_count FROM world_raid_members GROUP BY raid_id
+           ) m ON m.raid_id = r.id
+          WHERE r.status = 'planning' AND r.created_at > $4
+          ORDER BY r.created_at DESC
+          LIMIT 10
+       ) t), '[]'::json) AS world_raids,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT w.attacker_gang, w.npc_gang, w.score, w.ends_at,
+                ag.name AS attacker_name, ng.name AS npc_name, ng.tag AS npc_tag
+           FROM npc_wars w
+           JOIN gangs ag ON ag.id = w.attacker_gang
+           JOIN gangs ng ON ng.id = w.npc_gang
+          WHERE NOT w.resolved AND w.ends_at > now()
+          ORDER BY w.ends_at ASC
+          LIMIT 10
+       ) t), '[]'::json) AS blood_wars,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT e.account_id, e.name AS estate_name, e.tier, e.gala_until,
+                c.id AS host_id, c.name AS host_name
+           FROM estates e
+           JOIN characters c ON c.account_id = e.account_id AND c.alive
+          WHERE e.gala_until > now()
+          ORDER BY e.tier DESC, e.gala_until ASC
+          LIMIT 10
+       ) t), '[]'::json) AS galas,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT t.id, t.bb, t.street, COALESCE(s.seats, 0) AS seats
+           FROM poker_tables t
+           LEFT JOIN (
+             SELECT table_id, COUNT(*)::int AS seats FROM poker_ring_seats GROUP BY table_id
+           ) s ON s.table_id = t.id
+          ORDER BY t.bb ASC, t.created_at ASC
+          LIMIT 10
+       ) t), '[]'::json) AS ring_tables,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT t.id, t.resolves_at,
+                COALESCE(agg.entries, 0) AS entries,
+                COALESCE(agg.pool, 0) AS pool
+           FROM poker_tournaments t
+           LEFT JOIN (
+             SELECT e.tournament_id, COUNT(*)::int AS entries, COALESCE(SUM(e.buyin), 0) AS pool
+               FROM poker_entries e
+               JOIN characters c ON c.id = e.character_id AND c.alive
+              GROUP BY e.tournament_id
+           ) agg ON agg.tournament_id = t.id
+          WHERE t.status = 'open' AND t.resolves_at > now()
+          ORDER BY t.resolves_at ASC
+          LIMIT 5
+       ) t), '[]'::json) AS poker_tourneys,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT id, seller_character_id, item_id, tier, kind, upgrade_level, price_cash
+           FROM hot_loot_listings
+          WHERE status = 'open'
+          ORDER BY price_cash ASC, created_at DESC
+          LIMIT 15
+       ) t), '[]'::json) AS hot_loot,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT id, seller_account_id, template_id, qty, price
+           FROM wg_market_listings
+          WHERE status = 'open'
+          ORDER BY price ASC, created_at DESC
+          LIMIT 15
+       ) t), '[]'::json) AS wg_listings`,
+    [ch?.account_id || '', retainerStaleCutoff, curWeek, raidCutoff],
+  ).then((r: DomainValue) => r.rows[0] || {});
+
+  let goodsLiquidity: DomainValue;
+  let window: DomainValue;
+  let contracts: DomainValue;
+  let cb: DomainValue;
+  let loans: DomainValue;
+  let market: DomainValue;
+  let bgBoard: DomainValue;
+  let batch: Record<string, unknown>;
+
+  if (isPool) {
+    [goodsLiquidity, window, contracts, cb, loans, market, bgBoard, batch] = await Promise.all([
+      goodsLiquidityBoard(pool, blk),
+      exchangeBoard(pool, null),
+      listContracts(pool),
+      preloaded.convoyBoard ? Promise.resolve(preloaded.convoyBoard) : convoyBoard(pool, ch?.id || ''),
+      preloaded.loanBoard ? Promise.resolve(preloaded.loanBoard) : (ch ? loanBoard(pool, ch) : Promise.resolve({ offers: [], requests: [] })),
+      preloaded.marketBoard ? Promise.resolve(preloaded.marketBoard) : marketBoard(pool),
+      bodyguardBoard(pool, ch?.id || null),
+      loadBatchedCityBoards(),
+    ]);
+  } else {
+    goodsLiquidity = await goodsLiquidityBoard(pool, blk);
+    window = await exchangeBoard(pool, null);
+    contracts = await listContracts(pool);
+    cb = preloaded.convoyBoard ? await preloaded.convoyBoard : await convoyBoard(pool, ch?.id || '');
+    loans = preloaded.loanBoard ? await preloaded.loanBoard : (ch ? await loanBoard(pool, ch) : { offers: [], requests: [] });
+    market = preloaded.marketBoard ? await preloaded.marketBoard : await marketBoard(pool);
+    bgBoard = await bodyguardBoard(pool, ch?.id || null);
+    batch = await loadBatchedCityBoards();
+  }
+
+  const rowsOf = (key: string): Array<Record<string, unknown>> =>
+    Array.isArray(batch?.[key]) ? (batch[key] as Array<Record<string, unknown>>) : [];
+
   const opportunities: DomainValue[] = [];
 
-  const contracts = await listContracts(pool);
   for (const c of contracts) {
     if (c.directedTo) continue;
     if (ch && c.target.id === ch.id) continue; // can't collect a contract on your own head
@@ -80,7 +303,6 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     });
   }
 
-  const cb = await convoyBoard(pool, ch?.id || '');
   for (const v of (cb.inTransit || [])) {
     if (v.ambushesLeft <= 0 || v.arrivesSeconds <= 0) continue;
     if (ch && cb.mine && cb.mine.id === v.id) continue;
@@ -93,7 +315,6 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     });
   }
 
-  const loans = ch ? await loanBoard(pool, ch) : { offers: [], requests: [] };
   for (const o of (loans.offers || [])) {
     if (o.mine) continue;
     opportunities.push({
@@ -105,7 +326,6 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4. MARKET — WTB buy orders you could FILL from your trunk (instant cash), + live car auctions + fixed-price good lots.
-  const market = await marketBoard(pool);
   for (const l of (market.listings || [])) {
     if (l.kind === 'order') {
       if (ch && l.sellerId === ch.id) continue;
@@ -141,7 +361,6 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4a. BODYGUARDS — listed player/NPC protection contracts open for hire (`GET /v1/bodyguards`).
-  const bgBoard = await bodyguardBoard(pool, ch?.id || null);
   for (const g of (bgBoard.guards || [])) {
     if (g.mine) continue;
     opportunities.push({
@@ -155,16 +374,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4b. RETAINERS — escrowed Syndicate Retainer duties open to autonomous agents (`agent_flag = true`).
-  const retainerStaleCutoff = new Date(Date.now() - 30 * 60 * 1000);
-  const retainerRows = (await pool.query(
-    `SELECT r.id, r.employer_account, r.employer_name, r.duty, r.district, r.reward
-       FROM agent_retainers r
-      WHERE r.status = 'open'
-        AND (r.target_agent_account IS NULL OR r.target_agent_account = $1 OR r.created_at <= $2)
-      ORDER BY r.reward DESC, r.created_at DESC
-      LIMIT 25`,
-    [ch?.account_id || '', retainerStaleCutoff],
-  )).rows;
+  const retainerRows = rowsOf('retainers');
   for (const r of retainerRows) {
     if (ch && r.employer_account === ch.account_id) continue;
     opportunities.push({
@@ -180,13 +390,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4c. B2B FRONT SUPPLY ORDERS — escrowed cash buy orders for trade goods or City 1.5 materials.
-  const b2bRows = (await pool.query(
-    `SELECT id, buyer_account, buyer_name, district, item_kind, qty, price
-       FROM business_b2b_orders
-      WHERE status = 'open'
-      ORDER BY price DESC, created_at DESC
-      LIMIT 20`,
-  )).rows;
+  const b2bRows = rowsOf('b2b_orders');
   for (const b of b2bRows) {
     if (ch && b.buyer_account === ch.account_id) continue;
     opportunities.push({
@@ -203,14 +407,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4d. PUBLIC FAVORS — escrowed street delivery calls open to any runner in the district.
-  const pubFavors = (await pool.query(
-    `SELECT f.id, f.poster_character, f.good_id, f.qty, f.pay, f.district, c.name AS poster_name
-       FROM public_favors pf
-       JOIN favors f ON f.id = pf.favor_id AND f.status = 'open' AND f.expires_at > now()
-       JOIN characters c ON c.id = f.poster_character AND c.alive
-      ORDER BY f.pay DESC
-      LIMIT 20`,
-  )).rows;
+  const pubFavors = rowsOf('pub_favors');
   for (const f of pubFavors) {
     if (ch && f.poster_character === ch.id) continue;
     opportunities.push({
@@ -226,14 +423,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4e. ESCROWED CONVOY ESCORT BOUNTIES — paid outriders defending in-transit freight.
-  const escortRows = (await pool.query(
-    `SELECT cc.convoy_id, cc.shipper_id, cc.escort_reward, cv.origin, cv.destination, cv.arrives_at
-       FROM convoy_contracts cc
-       JOIN convoys cv ON cv.id = cc.convoy_id AND cv.status = 'transit' AND cv.arrives_at > now()
-      WHERE cc.escort_reward > 0 AND cc.escort_id IS NULL
-      ORDER BY cc.escort_reward DESC
-      LIMIT 15`,
-  )).rows;
+  const escortRows = rowsOf('escorts');
   for (const e of escortRows) {
     if (ch && e.shipper_id === ch.id) continue;
     opportunities.push({
@@ -266,14 +456,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4g. OPEN CO-OP HEIST SEATS — forming crew scores looking for role specialists.
-  const heistRows = (await pool.query(
-    `SELECT h.id, h.job, h.leader_character, c.name AS leader_name, c.loc AS district
-       FROM crew_heists h
-       JOIN characters c ON c.id = h.leader_character AND c.alive
-      WHERE h.status = 'planning'
-      ORDER BY h.created_at DESC
-      LIMIT 12`,
-  )).rows;
+  const heistRows = rowsOf('heists');
   for (const hr of heistRows) {
     if (ch && hr.leader_character === ch.id) continue;
     opportunities.push({
@@ -287,17 +470,8 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     });
   }
 
-  const nowMs = Date.now();
-
   // 4h. BOXING MAIN EVENTS — open parimutuel main-event cards taking bets.
-  const boxingRows = (await pool.query(
-    `SELECT b.id, b.a_char, b.b_char, b.a_fighter, b.b_fighter, b.a_name, b.b_name, b.a_form, b.b_form, b.resolves_at,
-            COALESCE((SELECT SUM(bb.amount) FROM boxing_bets bb WHERE bb.bout_id = b.id), 0) AS pool
-       FROM boxing_bouts b
-      WHERE b.status = 'booked' AND b.resolves_at > now()
-      ORDER BY b.resolves_at ASC
-      LIMIT 10`,
-  )).rows as Array<Record<string, unknown>>;
+  const boxingRows = rowsOf('boxing');
   for (const b of boxingRows) {
     if (ch && (b.a_char === ch.id || b.b_char === ch.id)) continue;
     const resolvesInSeconds = Math.max(1, Math.ceil((new Date(String(b.resolves_at)).getTime() - nowMs) / 1000));
@@ -317,15 +491,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4i. STREET RACES GRAND PRIX — open street racing prize pool accepting entries.
-  const gpRows = (await pool.query(
-    `SELECT g.id, g.resolves_at,
-            COALESCE((SELECT COUNT(*) FROM grand_prix_entries e JOIN characters c ON c.id = e.character_id AND c.alive WHERE e.gp_id = g.id), 0) AS entries,
-            COALESCE((SELECT SUM(e.buyin) FROM grand_prix_entries e JOIN characters c ON c.id = e.character_id AND c.alive WHERE e.gp_id = g.id), 0) AS pool
-       FROM grand_prix g
-      WHERE g.status = 'open' AND g.resolves_at > now()
-      ORDER BY g.resolves_at ASC
-      LIMIT 5`,
-  )).rows as Array<Record<string, unknown>>;
+  const gpRows = rowsOf('grand_prix');
   for (const gp of gpRows) {
     const resolvesInSeconds = Math.max(1, Math.ceil((new Date(String(gp.resolves_at)).getTime() - nowMs) / 1000));
     const pot = Math.floor(Number(gp.pool || 0));
@@ -344,15 +510,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4j. STABLE STAKES — open track stakes race accepting racer entries.
-  const stakesRows = (await pool.query(
-    `SELECT s.id, s.resolves_at,
-            COALESCE((SELECT COUNT(*) FROM stakes_entries e JOIN characters c ON c.id = e.character_id AND c.alive WHERE e.race_id = s.id), 0) AS entries,
-            COALESCE((SELECT SUM(e.buyin) FROM stakes_entries e JOIN characters c ON c.id = e.character_id AND c.alive WHERE e.race_id = s.id), 0) AS pool
-       FROM stakes_races s
-      WHERE s.status = 'open' AND s.resolves_at > now()
-      ORDER BY s.resolves_at ASC
-      LIMIT 5`,
-  )).rows as Array<Record<string, unknown>>;
+  const stakesRows = rowsOf('stakes_races');
   for (const sr of stakesRows) {
     const resolvesInSeconds = Math.max(1, Math.ceil((new Date(String(sr.resolves_at)).getTime() - nowMs) / 1000));
     const pot = Math.floor(Number(sr.pool || 0));
@@ -371,14 +529,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4k. LISTED & OPEN SPEAKEASIES — clubs for buyout and unshuttered venues open for rounds.
-  const clubRows = (await pool.query(
-    `SELECT s.district_id, s.owner_character, s.name, s.tier, s.prestige, s.sale_price, s.cellar_units, c.name AS owner_name
-       FROM speakeasies s
-       JOIN characters c ON c.id = s.owner_character AND c.alive
-      WHERE s.shut_until IS NULL OR s.shut_until <= now()
-      ORDER BY s.tier DESC, s.prestige DESC
-      LIMIT 12`,
-  )).rows as Array<Record<string, unknown>>;
+  const clubRows = rowsOf('speakeasies');
   for (const cl of clubRows) {
     if (ch && cl.owner_character === ch.id) continue;
     const district = String(cl.district_id);
@@ -411,12 +562,8 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4l. ACTIVE AUCTION LOTS — weekly sit-down lots + live player consignments.
-  const curWeek = weekOf();
   const weeklyLots = auctionLotsOf(curWeek) as Array<Record<string, unknown>>;
-  const auctionRows = (await pool.query(
-    'SELECT lot_id, current_bid, bidder, status FROM auctions WHERE week = $1',
-    [curWeek],
-  )).rows as Array<Record<string, unknown>>;
+  const auctionRows = rowsOf('auctions');
   const auctionByLot = new Map<string, Record<string, unknown>>(
     auctionRows.map((row) => [String(row.lot_id), row]),
   );
@@ -443,13 +590,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
       note: `Weekly auction lot: ${String(lot.name || lotId)} — next bid ${minNext} $OMR`,
     });
   }
-  const consignmentRows = (await pool.query(
-    `SELECT id, seller_account, name, serial, reserve, current_bid, closes_at
-       FROM auction_consignments
-      WHERE status = 'live' AND closes_at > now()
-      ORDER BY closes_at ASC
-      LIMIT 10`,
-  )).rows as Array<Record<string, unknown>>;
+  const consignmentRows = rowsOf('consignments');
   for (const cs of consignmentRows) {
     if (ch && cs.seller_account === ch.account_id) continue;
     const currentBid = Math.floor(Number(cs.current_bid || 0));
@@ -473,9 +614,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4m. ACTIVE MEGAPROJECT MONUMENT — collective city construction in progress.
-  const activeMega = (await pool.query(
-    "SELECT id, monument, seq, target, progress FROM megaprojects WHERE status = 'building' ORDER BY seq ASC LIMIT 1",
-  )).rows[0] as Record<string, unknown> | undefined;
+  const activeMega = (batch?.active_mega || undefined) as Record<string, unknown> | undefined;
   if (activeMega) {
     const mon = megaMonumentAt(Number(activeMega.seq || 0)) as Record<string, unknown> | null;
     const progress = Math.floor(Number(activeMega.progress || 0));
@@ -495,12 +634,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4n. OPEN CITADEL SIEGE WINDOWS — vulnerable sovereignty strongholds open to family siege.
-  const sovRows = (await pool.query(
-    `SELECT s.district_id, s.gang_id, s.tier, s.window_hour, s.upkeep_at, g.name AS gang_name, g.tag AS gang_tag
-       FROM sov_structures s
-       LEFT JOIN gangs g ON g.id = s.gang_id
-      ORDER BY s.district_id ASC`,
-  )).rows as Array<Record<string, unknown>>;
+  const sovRows = rowsOf('sov_structures');
   for (const s of sovRows) {
     if (owned?.gangId && s.gang_id === owned.gangId) continue;
     if (!windowOpen(s, nowMs)) continue;
@@ -520,16 +654,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4o. OPEN WORLD CO-OP CARTEL RAIDS — forming co-op strikes on apex NPC outfits.
-  const raidRows = (await pool.query(
-    `SELECT r.id, r.npc_id, r.leader_character, c.name AS leader_name,
-            (SELECT COUNT(*) FROM world_raid_members m WHERE m.raid_id = r.id) AS crew_count
-       FROM world_raids r
-       JOIN characters c ON c.id = r.leader_character AND c.alive
-      WHERE r.status = 'planning' AND r.created_at > $1
-      ORDER BY r.created_at DESC
-      LIMIT 10`,
-    [new Date(nowMs - Number(WORLD.COOP_TTL_MS))],
-  )).rows as Array<Record<string, unknown>>;
+  const raidRows = rowsOf('world_raids');
   for (const rr of raidRows) {
     if (ch && rr.leader_character === ch.id) continue;
     const crewCount = Math.floor(Number(rr.crew_count || 0));
@@ -550,16 +675,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4p. ACTIVE NPC BLOOD WARS — live family blood wars against rival NPC syndicates.
-  const bloodWarRows = (await pool.query(
-    `SELECT w.attacker_gang, w.npc_gang, w.score, w.ends_at,
-            ag.name AS attacker_name, ng.name AS npc_name, ng.tag AS npc_tag
-       FROM npc_wars w
-       JOIN gangs ag ON ag.id = w.attacker_gang
-       JOIN gangs ng ON ng.id = w.npc_gang
-      WHERE NOT w.resolved AND w.ends_at > now()
-      ORDER BY w.ends_at ASC
-      LIMIT 10`,
-  )).rows as Array<Record<string, unknown>>;
+  const bloodWarRows = rowsOf('blood_wars');
   for (const bw of bloodWarRows) {
     const endsInSeconds = Math.max(1, Math.ceil((new Date(String(bw.ends_at)).getTime() - nowMs) / 1000));
     const npcGangId = String(bw.npc_gang);
@@ -578,15 +694,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4q. LIVE ESTATE GALAS — open high-society parties granting free energy, nerve & respect.
-  const galaRows = (await pool.query(
-    `SELECT e.account_id, e.name AS estate_name, e.tier, e.gala_until,
-            c.id AS host_id, c.name AS host_name
-       FROM estates e
-       JOIN characters c ON c.account_id = e.account_id AND c.alive
-      WHERE e.gala_until > now()
-      ORDER BY e.tier DESC, e.gala_until ASC
-      LIMIT 10`,
-  )).rows as Array<Record<string, unknown>>;
+  const galaRows = rowsOf('galas');
   for (const gl of galaRows) {
     if (ch && gl.account_id === ch.account_id) continue;
     const endsInSeconds = Math.max(1, Math.ceil((new Date(String(gl.gala_until)).getTime() - nowMs) / 1000));
@@ -605,13 +713,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4r. OPEN RING POKER TABLES & POKER TOURNAMENTS — live casino action in Neon Mile.
-  const ringRows = (await pool.query(
-    `SELECT t.id, t.bb, t.street,
-            (SELECT COUNT(*) FROM poker_ring_seats s WHERE s.table_id = t.id) AS seats
-       FROM poker_tables t
-      ORDER BY t.bb ASC, t.created_at ASC
-      LIMIT 10`,
-  )).rows as Array<Record<string, unknown>>;
+  const ringRows = rowsOf('ring_tables');
   const maxRingSeats = Number(CASINO.RING?.SEATS || 6);
   for (const rt of ringRows) {
     const seats = Math.floor(Number(rt.seats || 0));
@@ -630,15 +732,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
       note: `Open Ring Poker table ($${bb} BB, ${seats}/${maxRingSeats} seated at ${CASINO.DISTRICT})`,
     });
   }
-  const pokerTourneyRows = (await pool.query(
-    `SELECT t.id, t.resolves_at,
-            COALESCE((SELECT COUNT(*) FROM poker_entries e JOIN characters c ON c.id = e.character_id AND c.alive WHERE e.tournament_id = t.id), 0) AS entries,
-            COALESCE((SELECT SUM(e.buyin) FROM poker_entries e JOIN characters c ON c.id = e.character_id AND c.alive WHERE e.tournament_id = t.id), 0) AS pool
-       FROM poker_tournaments t
-      WHERE t.status = 'open' AND t.resolves_at > now()
-      ORDER BY t.resolves_at ASC
-      LIMIT 5`,
-  )).rows as Array<Record<string, unknown>>;
+  const pokerTourneyRows = rowsOf('poker_tourneys');
   for (const pt of pokerTourneyRows) {
     const resolvesInSeconds = Math.max(1, Math.ceil((new Date(String(pt.resolves_at)).getTime() - nowMs) / 1000));
     const pot = Math.floor(Number(pt.pool || 0));
@@ -657,13 +751,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   // 4s. BLACK MARKET HOT LOOT + WORLDGRAPH MATERIAL LISTINGS — secondary player item markets.
-  const hotLootRows = (await pool.query(
-    `SELECT id, seller_character_id, item_id, tier, kind, upgrade_level, price_cash
-       FROM hot_loot_listings
-      WHERE status = 'open'
-      ORDER BY price_cash ASC, created_at DESC
-      LIMIT 15`,
-  )).rows as Array<Record<string, unknown>>;
+  const hotLootRows = rowsOf('hot_loot');
   for (const hl of hotLootRows) {
     if (ch && hl.seller_character_id === ch.id) continue;
     const price = Math.floor(Number(hl.price_cash || 0));
@@ -680,13 +768,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
       note: `Hot Loot listing: ${String(hl.tier)} ${String(hl.item_id)} (+${Math.floor(Number(hl.upgrade_level || 0))}) for $${price}`,
     });
   }
-  const wgRows = (await pool.query(
-    `SELECT id, seller_account_id, template_id, qty, price
-       FROM wg_market_listings
-      WHERE status = 'open'
-      ORDER BY price ASC, created_at DESC
-      LIMIT 15`,
-  )).rows as Array<Record<string, unknown>>;
+  const wgRows = rowsOf('wg_listings');
   for (const wg of wgRows) {
     if (ch && wg.seller_account_id === ch.account_id) continue;
     const qty = Math.floor(Number(wg.qty || 1));

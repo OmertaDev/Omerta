@@ -807,13 +807,22 @@ async function tailDetectionSources(db: DomainValue, ch: DomainValue, owned: Dom
   return sources;
 }
 
-export async function manhuntBoard(pool: DomainValue, accountId: DomainValue) {
-  const ch = (await pool.query('SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+export async function manhuntBoard(
+  pool: DomainValue,
+  accountId: DomainValue,
+  preloaded?: { ch?: DomainValue; owned?: DomainValue },
+) {
+  const ch = preloaded?.ch
+    || (await pool.query('SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
   if (!ch) throw new GameError('no_character', 'Create a living character first.');
-  const assets = (await pool.query('SELECT asset_id FROM character_assets WHERE character_id=$1', [ch.id])).rows.map((r: DomainValue) => r.asset_id);
-  const gear = (await pool.query('SELECT gear_id FROM account_gear WHERE account_id=$1 AND NOT minted_onchain AND NOT listed', [ch.account_id])).rows.map((r: DomainValue) => r.gear_id);
-  const guns = (await pool.query('SELECT gun_id FROM character_guns WHERE character_id=$1', [ch.id])).rows.map((r: DomainValue) => r.gun_id);
-  const sources = await tailDetectionSources(pool, ch, { assets, gear, guns });
+  let ownedCtx = preloaded?.owned;
+  if (!ownedCtx) {
+    const assets = (await pool.query('SELECT asset_id FROM character_assets WHERE character_id=$1', [ch.id])).rows.map((r: DomainValue) => r.asset_id);
+    const gear = (await pool.query('SELECT gear_id FROM account_gear WHERE account_id=$1 AND NOT minted_onchain AND NOT listed', [ch.account_id])).rows.map((r: DomainValue) => r.gear_id);
+    const guns = (await pool.query('SELECT gun_id FROM character_guns WHERE character_id=$1', [ch.id])).rows.map((r: DomainValue) => r.gun_id);
+    ownedCtx = { assets, gear, guns };
+  }
+  const sources = await tailDetectionSources(pool, ch, ownedCtx);
   if (!sources.length) {
     return {
       tailDetection: false,
@@ -1316,28 +1325,46 @@ export async function fulfillAgentRetainer(ch: CharacterRecord, retainerId: Doma
   };
 }
 
-export async function ricoBoard(pool: DomainValue, accountId: DomainValue) {
+export async function ricoBoard(
+  pool: DomainValue,
+  accountId: DomainValue,
+  preloaded?: { ch?: DomainValue; acct?: DomainValue; owned?: DomainValue; skipConsigliere?: boolean },
+) {
   const day = dayOf();
   const season = seasonIdxOf(day);
   const seasonDay = seasonDayOf(day);
   const inWindow = seasonDay >= SEASON_RICO_WINDOW_START;
-  const ch = (await pool.query('SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
-  const ap = (await pool.query(
-    'SELECT rico_seals, rico_cleared_season FROM account_persistent WHERE account_id=$1',
-    [accountId],
-  )).rows[0] || {};
+  const ch = preloaded?.ch !== undefined
+    ? preloaded.ch
+    : (await pool.query('SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+  const ap = preloaded?.acct !== undefined
+    ? (preloaded.acct || {})
+    : ((await pool.query(
+      'SELECT rico_seals, rico_cleared_season FROM account_persistent WHERE account_id=$1',
+      [accountId],
+    )).rows[0] || {});
   let maxScrutiny = 0;
   let hasClueLead = false;
   if (ch) {
-    const fronts = (await pool.query('SELECT scrutiny, scrutiny_at, spec FROM businesses WHERE character_id=$1', [ch.id])).rows;
-    for (const f of fronts) maxScrutiny = Math.max(maxScrutiny, decayedScrutiny(f));
-    hasClueLead = !!(await pool.query('SELECT 1 FROM clue_scrolls WHERE character_id=$1', [ch.id])).rows[0];
+    if (Array.isArray(preloaded?.owned?.businesses)) {
+      for (const f of preloaded.owned.businesses) {
+        maxScrutiny = Math.max(maxScrutiny, Number(f.scrutinyExact ?? f.scrutiny ?? 0));
+      }
+    } else {
+      const fronts = (await pool.query('SELECT scrutiny, scrutiny_at, spec FROM businesses WHERE character_id=$1', [ch.id])).rows;
+      for (const f of fronts) maxScrutiny = Math.max(maxScrutiny, decayedScrutiny(f));
+    }
+    if (preloaded?.owned?.work !== undefined) {
+      hasClueLead = Boolean(preloaded.owned.work?.clue);
+    } else {
+      hasClueLead = !!(await pool.query('SELECT 1 FROM clue_scrolls WHERE character_id=$1', [ch.id])).rows[0];
+    }
   }
   const heat = Number(ch?.heat || 0);
   const fedPct = Math.min(100, Math.round((Number(ch?.heat_exposure || 0) / LAW.INDICT_AT) * 100));
   const exposure = Math.min(100, Math.max(fedPct, Math.round(heat * 0.6 + maxScrutiny * 0.6 + fedPct * 0.35)));
   const clearedThisSeason = Number(ap.rico_cleared_season ?? -1) >= season;
-  const consigliere = await activeDynastyConsigliereOf(pool, accountId);
+  const consigliere = preloaded?.skipConsigliere ? null : await activeDynastyConsigliereOf(pool, accountId);
   return {
     season,
     seasonDay,

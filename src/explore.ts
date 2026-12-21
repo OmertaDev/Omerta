@@ -704,7 +704,7 @@ async function coverageLiveContext(db: Queryable, ch: CharacterRecord, acct: Acc
     tasks.loanExact = () => loanExactAvailability(db, ch, acct, owned);
   }
   if (wants('market')) {
-    tasks.market = () => marketBoard(db);
+    tasks.market = () => preloaded.marketBoard ? Promise.resolve(preloaded.marketBoard) : marketBoard(db);
     tasks.marketExact = () => marketExactAvailability(db, ch, { acct, owned });
     tasks.marketOwn = () => db.query(
       `SELECT seller_character, kind, status, filled_qty, district, good_id, qty, price,
@@ -721,12 +721,12 @@ async function coverageLiveContext(db: Queryable, ch: CharacterRecord, acct: Acc
   if (wants('underworld')) tasks.underworld = () => underworldBoard(ch, db, { acct, owned });
   if (wants('megaproject')) tasks.mega = () => megaBoard(db, ch.account_id);
   if (wants('streetLife')) {
-    tasks.corner = () => cornerBoard(ch, db);
+    tasks.corner = () => preloaded.cornerBoard ? Promise.resolve(preloaded.cornerBoard) : cornerBoard(ch, db);
     tasks.contacts = () => contactsBoard(db, ch.account_id);
-    tasks.favors = () => favorBoard(ch, db, { acct, owned });
+    tasks.favors = () => preloaded.favorBoard ? Promise.resolve(preloaded.favorBoard) : favorBoard(ch, db, { acct, owned });
     tasks.favorExact = () => favorExactAvailability(ch, db, { acct, owned });
   }
-  if (wants('clue')) tasks.clue = () => clueBoard(db, ch, acct);
+  if (wants('clue')) tasks.clue = () => preloaded.clueBoard ? Promise.resolve(preloaded.clueBoard) : clueBoard(db, ch, acct);
   if (wants('deed') && !owned.deed) tasks.deedDiscovery = () => discoveryAvailability(ch, db);
   if (wants('family')) {
     tasks.territory = () => territoryExploreBoard(db, ch, owned.gangId);

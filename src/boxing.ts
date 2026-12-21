@@ -969,11 +969,15 @@ const fighterView = (f: DomainValue, beltId: DomainValue) => ({
   belt: !!beltId && f.id === beltId,
 });
 
-export async function fightersOf(pool: DomainValue, characterId: DomainValue) {
-  const rows = (await pool.query('SELECT * FROM fighters WHERE character_id=$1 ORDER BY wins DESC, created_at', [characterId])).rows;
+export async function fightersFromRows(pool: DomainValue, rows: DomainValue[]) {
   if (!rows.length) return [];
   const beltId = (await pool.query('SELECT holder_fighter FROM boxing_title WHERE id=1')).rows[0]?.holder_fighter || null;
   return rows.map((f: DomainValue) => fighterView(f, beltId));
+}
+
+export async function fightersOf(pool: DomainValue, characterId: DomainValue) {
+  const rows = (await pool.query('SELECT * FROM fighters WHERE character_id=$1 ORDER BY wins DESC, created_at', [characterId])).rows;
+  return fightersFromRows(pool, rows);
 }
 
 export async function boxingBoard(pool: DbPool, characterId: DomainValue) {

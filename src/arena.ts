@@ -105,63 +105,73 @@ function computeMixPct(buckets: { trade: number; empire: number; retainers: numb
 
 async function agentActivityWire(pool: DbPool, limit = 15) {
   const items: DomainValue[] = [];
-  const retainers = await pool.query(
-    `SELECT id, agent_name, duty, employer_name, completed_at
-       FROM agent_retainers
-      WHERE status = 'completed' AND agent_name IS NOT NULL AND completed_at IS NOT NULL
-      ORDER BY completed_at DESC
-      LIMIT 8`,
-  );
-  const warrants = await pool.query(
-    `SELECT w.id, w.creator_name, w.kind, w.headline, w.created_at
-       FROM syndicate_warrants w
-       JOIN account_persistent p ON p.account_id = w.creator_account AND p.agent_flag = true
-      ORDER BY w.created_at DESC
-      LIMIT 8`,
-  );
-  const fronts = await pool.query(
-    `SELECT b.id, c.name, b.kind, b.tier, b.acquired_at
-       FROM businesses b
-       JOIN characters c ON c.id = b.character_id AND c.alive
-       JOIN account_persistent p ON p.account_id = c.account_id AND p.agent_flag = true
-      ORDER BY b.acquired_at DESC
-      LIMIT 8`,
-  );
-  const crews = await pool.query(
-    `SELECT cr.id, c.name AS leader_name, cr.name AS crew_name, cm.joined_at
-       FROM crews cr
-       JOIN crew_members cm ON cm.crew_id = cr.id AND cm.account_id = cr.leader_account
-       JOIN account_persistent p ON p.account_id = cr.leader_account AND p.agent_flag = true
-       JOIN characters c ON c.account_id = cr.leader_account AND c.alive
-      ORDER BY cm.joined_at DESC
-      LIMIT 6`,
-  );
-  const kills = await pool.query(
-    `SELECT k.id, c.name AS killer_name, k.victim_name, k.at
-       FROM kill_log k
-       JOIN account_persistent p ON p.account_id = k.killer_account AND p.agent_flag = true
-       JOIN characters c ON c.account_id = k.killer_account AND c.alive
-      ORDER BY k.at DESC
-      LIMIT 6`,
-  );
-  const heists = await pool.query(
-    `SELECT h.id, c.name AS leader_name, h.job, h.created_at
-       FROM crew_heists h
-       JOIN characters c ON c.id = h.leader_character
-       JOIN account_persistent p ON p.account_id = c.account_id AND p.agent_flag = true
-      WHERE h.status = 'done'
-      ORDER BY h.created_at DESC
-      LIMIT 6`,
-  );
-  const convoys = await pool.query(
-    `SELECT cv.id, c.name AS owner_name, cv.arrives_at
-       FROM convoys cv
-       JOIN characters c ON c.id = cv.owner_character AND c.alive
-       JOIN account_persistent p ON p.account_id = c.account_id AND p.agent_flag = true
-      WHERE cv.arrives_at IS NOT NULL AND cv.arrives_at <= now() AND cv.status <> 'loading'
-      ORDER BY cv.arrives_at DESC
-      LIMIT 6`,
-  );
+  const wireRow = (await pool.query(
+    `SELECT
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT id, agent_name, duty, employer_name, completed_at
+           FROM agent_retainers
+          WHERE status = 'completed' AND agent_name IS NOT NULL AND completed_at IS NOT NULL
+          ORDER BY completed_at DESC
+          LIMIT 8
+       ) t), '[]'::json) AS retainers,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT w.id, w.creator_name, w.kind, w.headline, w.created_at
+           FROM syndicate_warrants w
+           JOIN account_persistent p ON p.account_id = w.creator_account AND p.agent_flag = true
+          ORDER BY w.created_at DESC
+          LIMIT 8
+       ) t), '[]'::json) AS warrants,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT b.id, c.name, b.kind, b.tier, b.acquired_at
+           FROM businesses b
+           JOIN characters c ON c.id = b.character_id AND c.alive
+           JOIN account_persistent p ON p.account_id = c.account_id AND p.agent_flag = true
+          ORDER BY b.acquired_at DESC
+          LIMIT 8
+       ) t), '[]'::json) AS fronts,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT cr.id, c.name AS leader_name, cr.name AS crew_name, cm.joined_at
+           FROM crews cr
+           JOIN crew_members cm ON cm.crew_id = cr.id AND cm.account_id = cr.leader_account
+           JOIN account_persistent p ON p.account_id = cr.leader_account AND p.agent_flag = true
+           JOIN characters c ON c.account_id = cr.leader_account AND c.alive
+          ORDER BY cm.joined_at DESC
+          LIMIT 6
+       ) t), '[]'::json) AS crews,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT k.id, c.name AS killer_name, k.victim_name, k.at
+           FROM kill_log k
+           JOIN account_persistent p ON p.account_id = k.killer_account AND p.agent_flag = true
+           JOIN characters c ON c.account_id = k.killer_account AND c.alive
+          ORDER BY k.at DESC
+          LIMIT 6
+       ) t), '[]'::json) AS kills,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT h.id, c.name AS leader_name, h.job, h.created_at
+           FROM crew_heists h
+           JOIN characters c ON c.id = h.leader_character
+           JOIN account_persistent p ON p.account_id = c.account_id AND p.agent_flag = true
+          WHERE h.status = 'done'
+          ORDER BY h.created_at DESC
+          LIMIT 6
+       ) t), '[]'::json) AS heists,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT cv.id, c.name AS owner_name, cv.arrives_at
+           FROM convoys cv
+           JOIN characters c ON c.id = cv.owner_character AND c.alive
+           JOIN account_persistent p ON p.account_id = c.account_id AND p.agent_flag = true
+          WHERE cv.arrives_at IS NOT NULL AND cv.arrives_at <= now() AND cv.status <> 'loading'
+          ORDER BY cv.arrives_at DESC
+          LIMIT 6
+       ) t), '[]'::json) AS convoys`,
+  )).rows[0] || {};
+  const retainers = { rows: Array.isArray(wireRow.retainers) ? wireRow.retainers : [] };
+  const warrants = { rows: Array.isArray(wireRow.warrants) ? wireRow.warrants : [] };
+  const fronts = { rows: Array.isArray(wireRow.fronts) ? wireRow.fronts : [] };
+  const crews = { rows: Array.isArray(wireRow.crews) ? wireRow.crews : [] };
+  const kills = { rows: Array.isArray(wireRow.kills) ? wireRow.kills : [] };
+  const heists = { rows: Array.isArray(wireRow.heists) ? wireRow.heists : [] };
+  const convoys = { rows: Array.isArray(wireRow.convoys) ? wireRow.convoys : [] };
   for (const r of retainers.rows) {
     items.push({
       id: `retainer:${r.id}`,
@@ -333,16 +343,6 @@ interface AgentArenaMetricRow {
   _sortRep: number;
 }
 
-async function runQueryBatch(db: Queryable, specs: Array<{ sql: string; params?: unknown[] }>) {
-  const isPool = typeof (db as { connect?: unknown }).connect === 'function';
-  if (isPool) {
-    return Promise.all(specs.map((s) => db.query(s.sql, s.params)));
-  }
-  const out = [];
-  for (const s of specs) out.push(await db.query(s.sql, s.params));
-  return out;
-}
-
 async function loadAgentArenaMetrics(db: Queryable): Promise<{
   enriched: AgentArenaMetricRow[];
   communityEnriched: AgentArenaMetricRow[];
@@ -363,8 +363,6 @@ async function loadAgentArenaMetrics(db: Queryable): Promise<{
 
   const charIds = agentChars.map((r) => String(r.id));
   const acctIds = agentChars.map((r) => String(r.account_id));
-  const ph = charIds.map((_: string, i: number) => `$${i + 1}`).join(',');
-  const acctPh = acctIds.map((_: string, i: number) => `$${i + 1}`).join(',');
 
   const frontsByChar = new Map<string, { count: number; cap: number }>();
   const racketsByChar = new Map<string, { count: number; cap: number }>();
@@ -378,44 +376,55 @@ async function loadAgentArenaMetrics(db: Queryable): Promise<{
   const builderRecruitsByAcct = new Map<string, number>();
 
   if (charIds.length > 0) {
-    const [bizRes, rkRes, asRes, carRes, boatRes, cgRes, txRes, retRes, extRes, bldRecRes] = await runQueryBatch(db, [
-      { sql: `SELECT character_id, kind, tier FROM businesses WHERE character_id IN (${ph})`, params: charIds },
-      { sql: `SELECT character_id, racket_id, level FROM character_rackets WHERE character_id IN (${ph})`, params: charIds },
-      { sql: `SELECT character_id, asset_id FROM character_assets WHERE character_id IN (${ph})`, params: charIds },
-      { sql: `SELECT character_id, model_id, trim_id, dmg FROM cars WHERE NOT minted_onchain AND character_id IN (${ph})`, params: charIds },
-      { sql: `SELECT character_id, kind FROM boats WHERE NOT minted_onchain AND character_id IN (${ph})`, params: charIds },
-      { sql: `SELECT character_id, good_id, qty FROM character_cargo WHERE qty > 0 AND character_id IN (${ph})`, params: charIds },
-      {
-        sql: `SELECT character_id, reason, SUM(amount) AS total
-                FROM transactions
-               WHERE currency = 'cash' AND amount > 0 AND character_id IN (${ph})
-               GROUP BY character_id, reason`,
-        params: charIds,
-      },
-      {
-        sql: `SELECT agent_account, COUNT(*)::int AS n
-                FROM agent_retainers
-               WHERE status = 'completed' AND agent_account IS NOT NULL
-               GROUP BY agent_account`,
-      },
-      {
-        sql: `SELECT account_id, SUM(ABS(amount)) AS total
-                FROM transactions
-               WHERE currency = 'omr' AND reason = 'withdraw:omr' AND account_id IN (${acctPh})
-               GROUP BY account_id`,
-        params: acctIds,
-      },
-      {
-        sql: `SELECT r.recruiter_account, COUNT(*)::int AS n
-                FROM referrals r
-                JOIN account_persistent rp ON rp.account_id = r.recruiter_account
-                JOIN account_persistent ip ON ip.account_id = r.recruit_account
-               WHERE rp.agent_flag = true AND ip.agent_flag = true
-                 AND r.recruiter_account IN (${acctPh})
-               GROUP BY r.recruiter_account`,
-        params: acctIds,
-      },
-    ]);
+    const metricsRow = (await db.query(
+      `SELECT
+         COALESCE((SELECT json_agg(t) FROM (SELECT character_id, kind, tier FROM businesses WHERE character_id = ANY($1::text[])) t), '[]'::json) AS biz,
+         COALESCE((SELECT json_agg(t) FROM (SELECT character_id, racket_id, level FROM character_rackets WHERE character_id = ANY($1::text[])) t), '[]'::json) AS rk,
+         COALESCE((SELECT json_agg(t) FROM (SELECT character_id, asset_id FROM character_assets WHERE character_id = ANY($1::text[])) t), '[]'::json) AS ast,
+         COALESCE((SELECT json_agg(t) FROM (SELECT character_id, model_id, trim_id, dmg FROM cars WHERE NOT minted_onchain AND character_id = ANY($1::text[])) t), '[]'::json) AS cars,
+         COALESCE((SELECT json_agg(t) FROM (SELECT character_id, kind FROM boats WHERE NOT minted_onchain AND character_id = ANY($1::text[])) t), '[]'::json) AS boats,
+         COALESCE((SELECT json_agg(t) FROM (SELECT character_id, good_id, qty FROM character_cargo WHERE qty > 0 AND character_id = ANY($1::text[])) t), '[]'::json) AS cargo,
+         COALESCE((SELECT json_agg(t) FROM (
+           SELECT character_id, reason, SUM(amount) AS total
+             FROM transactions
+            WHERE currency = 'cash' AND amount > 0 AND character_id = ANY($1::text[])
+            GROUP BY character_id, reason
+         ) t), '[]'::json) AS txs,
+         COALESCE((SELECT json_agg(t) FROM (
+           SELECT agent_account, COUNT(*)::int AS n
+             FROM agent_retainers
+            WHERE status = 'completed' AND agent_account IS NOT NULL
+            GROUP BY agent_account
+         ) t), '[]'::json) AS rets,
+         COALESCE((SELECT json_agg(t) FROM (
+           SELECT account_id, SUM(ABS(amount)) AS total
+             FROM transactions
+            WHERE currency = 'omr' AND reason = 'withdraw:omr' AND account_id = ANY($2::text[])
+            GROUP BY account_id
+         ) t), '[]'::json) AS exts,
+         COALESCE((SELECT json_agg(t) FROM (
+           SELECT r.recruiter_account, COUNT(*)::int AS n
+             FROM referrals r
+             JOIN account_persistent rp ON rp.account_id = r.recruiter_account
+             JOIN account_persistent ip ON ip.account_id = r.recruit_account
+            WHERE rp.agent_flag = true AND ip.agent_flag = true
+              AND r.recruiter_account = ANY($2::text[])
+            GROUP BY r.recruiter_account
+         ) t), '[]'::json) AS bld`,
+      [charIds, acctIds],
+    )).rows[0] || {};
+    const rowsOf = (k: string): Array<Record<string, unknown>> =>
+      Array.isArray(metricsRow[k]) ? (metricsRow[k] as Array<Record<string, unknown>>) : [];
+    const bizRes = { rows: rowsOf('biz') };
+    const rkRes = { rows: rowsOf('rk') };
+    const asRes = { rows: rowsOf('ast') };
+    const carRes = { rows: rowsOf('cars') };
+    const boatRes = { rows: rowsOf('boats') };
+    const cgRes = { rows: rowsOf('cargo') };
+    const txRes = { rows: rowsOf('txs') };
+    const retRes = { rows: rowsOf('rets') };
+    const extRes = { rows: rowsOf('exts') };
+    const bldRecRes = { rows: rowsOf('bld') };
     for (const ex of extRes.rows as Array<Record<string, unknown>>) {
       extractedByAcct.set(String(ex.account_id), Math.round(Number(ex.total || 0) * 100) / 100);
     }
@@ -980,74 +989,78 @@ async function buildLiveCitySpectator(pool: Queryable) {
 
 export async function buildCityBlotterItems(pool: Queryable, perSource = 10): Promise<DomainValue[]> {
   const cap = Math.max(2, Math.min(20, Math.floor(Number(perSource) || 10)));
-  const [blotterKills, blotterHeists, blotterRetainers, blotterFronts, blotterConvoys, blotterWarrants, blotterTurf] = await Promise.all([
-    pool.query(
-      `SELECT k.id, k.victim_name, k.at,
-              COALESCE(kc.name, 'An unknown gunman') AS killer_name,
-              COALESCE(kap.agent_flag, false) AS killer_agent,
-              COALESCE(vap.agent_flag, false) AS victim_agent
-         FROM kill_log k
-         LEFT JOIN characters kc ON kc.account_id = k.killer_account AND kc.alive
-         LEFT JOIN account_persistent kap ON kap.account_id = k.killer_account
-         LEFT JOIN account_persistent vap ON vap.account_id = k.victim_account
-        WHERE NOT COALESCE(kap.npc_flag, false) OR NOT COALESCE(vap.npc_flag, false)
-        ORDER BY k.at DESC LIMIT $1`,
-      [cap],
-    ),
-    pool.query(
-      `SELECT h.id, h.job, h.created_at, c.name AS leader_name, COALESCE(p.agent_flag, false) AS is_agent
-         FROM crew_heists h
-         JOIN characters c ON c.id = h.leader_character AND NOT c.is_npc
-         LEFT JOIN account_persistent p ON p.account_id = c.account_id
-        WHERE h.status = 'done'
-        ORDER BY h.created_at DESC LIMIT $1`,
-      [cap],
-    ),
-    pool.query(
-      `SELECT id, agent_name, duty, employer_name, completed_at
-         FROM agent_retainers
-        WHERE status = 'completed' AND agent_name IS NOT NULL AND completed_at IS NOT NULL
-        ORDER BY completed_at DESC LIMIT $1`,
-      [cap],
-    ),
-    pool.query(
-      `SELECT b.id, b.kind, b.tier, b.acquired_at, c.name, COALESCE(p.agent_flag, false) AS is_agent
-         FROM businesses b
-         JOIN characters c ON c.id = b.character_id AND c.alive AND NOT c.is_npc
-         LEFT JOIN account_persistent p ON p.account_id = c.account_id
-        ORDER BY b.acquired_at DESC LIMIT $1`,
-      [cap],
-    ),
-    pool.query(
-      `SELECT cv.id, cv.origin, cv.destination, cv.arrives_at, c.name, COALESCE(p.agent_flag, false) AS is_agent
-         FROM convoys cv
-         JOIN characters c ON c.id = cv.owner_character AND c.alive AND NOT c.is_npc
-         LEFT JOIN account_persistent p ON p.account_id = c.account_id
-        WHERE cv.arrives_at IS NOT NULL AND cv.arrives_at <= now() AND cv.status <> 'loading'
-        ORDER BY cv.arrives_at DESC LIMIT $1`,
-      [Math.max(4, Math.ceil(cap / 2))],
-    ),
-    pool.query(
-      `SELECT w.id, w.creator_name, w.kind, w.headline, w.created_at, COALESCE(p.agent_flag, false) AS is_agent
-         FROM syndicate_warrants w
-         LEFT JOIN account_persistent p ON p.account_id = w.creator_account
-        ORDER BY w.created_at DESC LIMIT $1`,
-      [Math.max(4, Math.ceil(cap / 2))],
-    ),
-    pool.query(
-      `SELECT d.id, d.seized_at, g.name AS gang_name, g.tag AS gang_tag,
-              EXISTS (
-                SELECT 1 FROM gang_members gm
-                  JOIN characters gc ON gc.id = gm.character_id
-                  JOIN account_persistent gp ON gp.account_id = gc.account_id
-                 WHERE gm.gang_id = g.id AND gc.alive AND COALESCE(gp.agent_flag, false)
-              ) AS is_agent
-         FROM districts d
-         JOIN gangs g ON g.id = d.holder_gang AND NOT COALESCE(g.npc_flag, false)
-        WHERE d.seized_at IS NOT NULL
-        ORDER BY d.seized_at DESC LIMIT 6`,
-    ),
-  ]);
+  const halfCap = Math.max(4, Math.ceil(cap / 2));
+  const row = (await pool.query(
+    `SELECT
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT k.id, k.victim_name, k.at,
+                COALESCE(kc.name, 'An unknown gunman') AS killer_name,
+                COALESCE(kap.agent_flag, false) AS killer_agent,
+                COALESCE(vap.agent_flag, false) AS victim_agent
+           FROM kill_log k
+           LEFT JOIN characters kc ON kc.account_id = k.killer_account AND kc.alive
+           LEFT JOIN account_persistent kap ON kap.account_id = k.killer_account
+           LEFT JOIN account_persistent vap ON vap.account_id = k.victim_account
+          WHERE NOT COALESCE(kap.npc_flag, false) OR NOT COALESCE(vap.npc_flag, false)
+          ORDER BY k.at DESC LIMIT $1
+       ) t), '[]'::json) AS kills,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT h.id, h.job, h.created_at, c.name AS leader_name, COALESCE(p.agent_flag, false) AS is_agent
+           FROM crew_heists h
+           JOIN characters c ON c.id = h.leader_character AND NOT c.is_npc
+           LEFT JOIN account_persistent p ON p.account_id = c.account_id
+          WHERE h.status = 'done'
+          ORDER BY h.created_at DESC LIMIT $1
+       ) t), '[]'::json) AS heists,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT id, agent_name, duty, employer_name, completed_at
+           FROM agent_retainers
+          WHERE status = 'completed' AND agent_name IS NOT NULL AND completed_at IS NOT NULL
+          ORDER BY completed_at DESC LIMIT $1
+       ) t), '[]'::json) AS retainers,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT b.id, b.kind, b.tier, b.acquired_at, c.name, COALESCE(p.agent_flag, false) AS is_agent
+           FROM businesses b
+           JOIN characters c ON c.id = b.character_id AND c.alive AND NOT c.is_npc
+           LEFT JOIN account_persistent p ON p.account_id = c.account_id
+          ORDER BY b.acquired_at DESC LIMIT $1
+       ) t), '[]'::json) AS fronts,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT cv.id, cv.origin, cv.destination, cv.arrives_at, c.name, COALESCE(p.agent_flag, false) AS is_agent
+           FROM convoys cv
+           JOIN characters c ON c.id = cv.owner_character AND c.alive AND NOT c.is_npc
+           LEFT JOIN account_persistent p ON p.account_id = c.account_id
+          WHERE cv.arrives_at IS NOT NULL AND cv.arrives_at <= now() AND cv.status <> 'loading'
+          ORDER BY cv.arrives_at DESC LIMIT $2
+       ) t), '[]'::json) AS convoys,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT w.id, w.creator_name, w.kind, w.headline, w.created_at, COALESCE(p.agent_flag, false) AS is_agent
+           FROM syndicate_warrants w
+           LEFT JOIN account_persistent p ON p.account_id = w.creator_account
+          ORDER BY w.created_at DESC LIMIT $2
+       ) t), '[]'::json) AS warrants,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT d.id, d.seized_at, g.name AS gang_name, g.tag AS gang_tag,
+                EXISTS (
+                  SELECT 1 FROM gang_members gm
+                    JOIN characters gc ON gc.id = gm.character_id
+                    JOIN account_persistent gp ON gp.account_id = gc.account_id
+                   WHERE gm.gang_id = g.id AND gc.alive AND COALESCE(gp.agent_flag, false)
+                ) AS is_agent
+           FROM districts d
+           JOIN gangs g ON g.id = d.holder_gang AND NOT COALESCE(g.npc_flag, false)
+          WHERE d.seized_at IS NOT NULL
+          ORDER BY d.seized_at DESC LIMIT 6
+       ) t), '[]'::json) AS turf`,
+    [cap, halfCap],
+  )).rows[0] || {};
+  const blotterKills = { rows: Array.isArray(row.kills) ? row.kills : [] };
+  const blotterHeists = { rows: Array.isArray(row.heists) ? row.heists : [] };
+  const blotterRetainers = { rows: Array.isArray(row.retainers) ? row.retainers : [] };
+  const blotterFronts = { rows: Array.isArray(row.fronts) ? row.fronts : [] };
+  const blotterConvoys = { rows: Array.isArray(row.convoys) ? row.convoys : [] };
+  const blotterWarrants = { rows: Array.isArray(row.warrants) ? row.warrants : [] };
+  const blotterTurf = { rows: Array.isArray(row.turf) ? row.turf : [] };
 
   const blotterItems: DomainValue[] = [];
   for (const k of blotterKills.rows) {

@@ -784,26 +784,62 @@ export async function marketBoard(
   const offset = opts.offset != null && Number.isFinite(Number(opts.offset)) && Number(opts.offset) >= 0
     ? Math.floor(Number(opts.offset))
     : 0;
-  const total = Number((await pool.query(
-    `SELECT COUNT(*) AS n FROM market_listings l JOIN characters c ON c.id = l.seller_character
-      WHERE l.status='live' AND l.expires_at > now() AND (l.kind <> 'order' OR l.qty > 0)`)).rows[0]?.n || 0);
-  const rows = (await pool.query(
-    `SELECT l.*, c.name AS seller FROM market_listings l JOIN characters c ON c.id = l.seller_character
-      WHERE l.status='live' AND l.expires_at > now() AND (l.kind <> 'order' OR l.qty > 0)
-      ORDER BY l.expires_at ASC LIMIT $1 OFFSET $2`,
+  const boardRow = (await pool.query(
+    `SELECT
+       (SELECT COUNT(*)::int FROM market_listings l JOIN characters c ON c.id = l.seller_character
+         WHERE l.status='live' AND l.expires_at > now() AND (l.kind <> 'order' OR l.qty > 0)) AS total,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT l.*, c.name AS seller FROM market_listings l JOIN characters c ON c.id = l.seller_character
+          WHERE l.status='live' AND l.expires_at > now() AND (l.kind <> 'order' OR l.qty > 0)
+          ORDER BY l.expires_at ASC LIMIT $1 OFFSET $2
+       ) t), '[]'::json) AS rows,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT id, model_id, trim_id, dmg, plate FROM cars WHERE listed = true
+       ) t), '[]'::json) AS car_rows,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT id, kind, hull, engine, rarity FROM boats WHERE listed = true
+       ) t), '[]'::json) AS boat_rows,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT id, seller_account_id, seller_character_id, seller_name, template_id, qty, price, status, created_at
+           FROM wg_market_listings
+          WHERE status='open'
+          ORDER BY created_at DESC
+          LIMIT 100 OFFSET 0
+       ) t), '[]'::json) AS wg_rows,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT kind, good_id, gun_id, price, buy_now, bid
+           FROM market_listings
+          WHERE status='sold' AND expires_at > now() - interval '9 days'
+       ) t), '[]'::json) AS sold_rows`,
     [limit, offset],
-  )).rows;
-  const carRows = (await pool.query('SELECT id, model_id, trim_id, dmg, plate FROM cars WHERE listed = true')).rows;
+  )).rows[0] || {};
+  const total = Number(boardRow.total || 0);
+  const rows = Array.isArray(boardRow.rows) ? boardRow.rows : [];
+  const carRows = Array.isArray(boardRow.car_rows) ? boardRow.car_rows : [];
   const carOfId = Object.fromEntries(carRows.map((c: DomainValue) => [c.id, c]));
-  const boatRows = (await pool.query('SELECT id, kind, hull, engine, rarity FROM boats WHERE listed = true')).rows;
+  const boatRows = Array.isArray(boardRow.boat_rows) ? boardRow.boat_rows : [];
   const boatOfId = Object.fromEntries(boatRows.map((b: DomainValue) => [b.id, b]));
-  const wgBoard = await wgMaterialMarketBoard(pool as Queryable, { limit: 100, offset: 0 });
+  const wgRawRows = Array.isArray(boardRow.wg_rows) ? boardRow.wg_rows : [];
+  const materials = wgRawRows.map((r: WgMarketRow) => {
+    const qty = Number(r.qty);
+    const price = Number(r.price);
+    const meta = Object.hasOwn(WG_TRADEABLE_MATERIALS, r.template_id) ? WG_TRADEABLE_MATERIALS[r.template_id] : null;
+    return {
+      id: String(r.id),
+      templateId: String(r.template_id),
+      title: meta?.title || String(r.template_id),
+      qty,
+      price,
+      unitPrice: Math.round((price / Math.max(1, qty)) * 100) / 100,
+      seller: String(r.seller_name),
+      sellerId: String(r.seller_character_id),
+      sellerAccountId: String(r.seller_account_id),
+      status: String(r.status),
+      createdAt: new Date(String(r.created_at)).toISOString(),
+    };
+  });
   // 7-day rolling median cleared-price telemetry per listing kind / good for price discovery.
-  const soldRows = (await pool.query(
-    `SELECT kind, good_id, gun_id, price, buy_now, bid
-       FROM market_listings
-      WHERE status='sold' AND expires_at > now() - interval '9 days'`,
-  )).rows;
+  const soldRows = Array.isArray(boardRow.sold_rows) ? boardRow.sold_rows : [];
   const priceBuckets = new Map<string, number[]>();
   for (const sr of soldRows) {
     const key = sr.kind === 'good' || sr.kind === 'precursor'
@@ -829,7 +865,7 @@ export async function marketBoard(
     levers: { minPrice: MARKET.MIN_PRICE, minRaiseBps: MARKET.MIN_RAISE_BPS, takeBps: MARKET.TAKE_BPS,
       listFeeBps: MARKET.LIST_FEE_BPS, maxTtlH: MARKET.MAX_TTL_H, maxListings: MARKET.MAX_LISTINGS },
     recentMedians,
-    materials: wgBoard.listings,
+    materials,
     listings: rows.filter((l: DomainValue) => !expired(l)).map((l: DomainValue) => ({
       id: l.id, kind: l.kind, seller: l.seller, sellerId: l.seller_character,
       ...(l.kind === 'car' ? {

@@ -77,16 +77,60 @@ function borrowerCreditGrade(repaid: number, defaulted: number, honor: number, w
 }
 
 export async function loanBoard(pool: DomainValue, ch: DomainValue) {
-  const histRows = (await pool.query(
-    "SELECT borrower_character, status FROM loans WHERE status IN ('repaid','collected') AND borrower_character IS NOT NULL",
-  )).rows;
+  const boardRow = (await pool.query(
+    `SELECT
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT borrower_character,
+                COUNT(*) FILTER (WHERE status='repaid')::int AS repaid,
+                COUNT(*) FILTER (WHERE status='collected')::int AS defaulted
+           FROM loans
+          WHERE status IN ('repaid','collected') AND borrower_character IS NOT NULL
+          GROUP BY borrower_character
+       ) t), '[]'::json) AS hist_rows,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT l.id, l.principal, l.rate, l.hours, l.collateral_min, l.collateral_omr, l.offered_to, c.name AS lender, l.lender_character
+           FROM loans l JOIN characters c ON c.id = l.lender_character
+          WHERE l.status='open' AND (l.offered_to IS NULL OR l.offered_to=$1 OR l.lender_character=$1)
+          ORDER BY l.offered_at DESC LIMIT 50
+       ) t), '[]'::json) AS offers,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT l.id, l.principal, l.rate, l.due_at, l.lender_character, l.borrower_character, l.collateral_car, l.collateral_omr, l.for_sale, l.inherited,
+                lc.name AS lender, bc.name AS borrower
+           FROM loans l JOIN characters lc ON lc.id=l.lender_character
+           LEFT JOIN characters bc ON bc.id=l.borrower_character
+          WHERE l.status='active' AND (l.lender_character=$1 OR l.borrower_character=$1)
+       ) t), '[]'::json) AS active,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT l.id, l.principal, l.rate, l.due_at, l.for_sale, l.collateral_car, l.collateral_omr, l.lender_character, l.borrower_character, l.inherited,
+                lc.name AS lender, bc.name AS borrower, bc.welsher AS borrower_welsher, bc.honor AS borrower_honor
+           FROM loans l JOIN characters lc ON lc.id=l.lender_character
+           JOIN characters bc ON bc.id=l.borrower_character
+          WHERE l.status='active' AND l.for_sale IS NOT NULL ORDER BY l.for_sale ASC LIMIT 50
+       ) t), '[]'::json) AS paper,
+       (SELECT pool FROM loan_house WHERE id=1) AS house_pool,
+       (SELECT row_to_json(t) FROM (
+         SELECT id, principal, rate, due_at
+           FROM loans
+          WHERE borrower_character=$1 AND lender_character='HOUSE' AND status='active'
+          LIMIT 1
+       ) t) AS marker,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT r.*, cr.model_id, cr.trim_id, cr.dmg, bc.honor AS borrower_honor, bc.welsher AS borrower_welsher
+           FROM collateral_loan_requests r
+           LEFT JOIN cars cr ON cr.id = r.collateral_car_id
+           LEFT JOIN characters bc ON bc.id = r.borrower_id
+          WHERE r.status='open' AND r.expires_at > now()
+          ORDER BY r.created_at DESC LIMIT 30
+       ) t), '[]'::json) AS requests`,
+    [ch.id],
+  )).rows[0] || {};
+  const histRows = Array.isArray(boardRow.hist_rows) ? boardRow.hist_rows : [];
   const creditHist = new Map<string, { repaid: number; defaulted: number }>();
   for (const hr of histRows) {
-    const id = String(hr.borrower_character);
-    const cur = creditHist.get(id) || { repaid: 0, defaulted: 0 };
-    if (hr.status === 'repaid') cur.repaid++;
-    else cur.defaulted++;
-    creditHist.set(id, cur);
+    creditHist.set(String(hr.borrower_character), {
+      repaid: Number(hr.repaid || 0),
+      defaulted: Number(hr.defaulted || 0),
+    });
   }
   const creditFor = (charId: DomainValue, honorVal: DomainValue, welsherVal: DomainValue) => {
     const rec = creditHist.get(String(charId || '')) || { repaid: 0, defaulted: 0 };
@@ -99,22 +143,13 @@ export async function loanBoard(pool: DomainValue, ch: DomainValue) {
       honor,
     };
   };
-  const offers = (await pool.query(
-    `SELECT l.id, l.principal, l.rate, l.hours, l.collateral_min, l.collateral_omr, l.offered_to, c.name AS lender, l.lender_character
-       FROM loans l JOIN characters c ON c.id = l.lender_character
-      WHERE l.status='open' AND (l.offered_to IS NULL OR l.offered_to=$1 OR l.lender_character=$1)
-      ORDER BY l.offered_at DESC LIMIT 50`, [ch.id])).rows
+  const offers = (Array.isArray(boardRow.offers) ? boardRow.offers : [])
     .map((r: DomainValue) => ({ id: r.id, principal: Number(r.principal), rate: Number(r.rate), hours: r.hours,
       owed: loanOwed(r.principal, r.rate), lender: r.lender, mine: r.lender_character === ch.id,
       collateralMin: Number(r.collateral_min) || 0, collateralOmr: Number(r.collateral_omr) || 0,
       secured: Number(r.collateral_min) > 0 || Number(r.collateral_omr) > 0,
       directed: !!r.offered_to, forMe: r.offered_to === ch.id }));
-  const active = (await pool.query(
-    `SELECT l.id, l.principal, l.rate, l.due_at, l.lender_character, l.borrower_character, l.collateral_car, l.collateral_omr, l.for_sale, l.inherited,
-            lc.name AS lender, bc.name AS borrower
-       FROM loans l JOIN characters lc ON lc.id=l.lender_character
-       LEFT JOIN characters bc ON bc.id=l.borrower_character
-      WHERE l.status='active' AND (l.lender_character=$1 OR l.borrower_character=$1)`, [ch.id])).rows
+  const active = (Array.isArray(boardRow.active) ? boardRow.active : [])
     .map((r: DomainValue) => ({ id: r.id, owed: loanOwed(r.principal, r.rate),
       role: r.lender_character === ch.id ? 'lender' : 'borrower',
       counterparty: r.lender_character === ch.id ? r.borrower : r.lender,
@@ -123,12 +158,7 @@ export async function loanBoard(pool: DomainValue, ch: DomainValue) {
       inherited: Boolean(r.inherited),
       dueSeconds: Math.ceil((new Date(r.due_at).getTime() - Date.now()) / 1000),
       overdue: new Date(r.due_at) <= new Date() }));
-  const paper = (await pool.query(
-    `SELECT l.id, l.principal, l.rate, l.due_at, l.for_sale, l.collateral_car, l.collateral_omr, l.lender_character, l.borrower_character, l.inherited,
-            lc.name AS lender, bc.name AS borrower, bc.welsher AS borrower_welsher, bc.honor AS borrower_honor
-       FROM loans l JOIN characters lc ON lc.id=l.lender_character
-       JOIN characters bc ON bc.id=l.borrower_character
-      WHERE l.status='active' AND l.for_sale IS NOT NULL ORDER BY l.for_sale ASC LIMIT 50`)).rows
+  const paper = (Array.isArray(boardRow.paper) ? boardRow.paper : [])
     .map((r: DomainValue) => {
       const overdue = new Date(r.due_at) <= new Date();
       return {
@@ -142,27 +172,18 @@ export async function loanBoard(pool: DomainValue, ch: DomainValue) {
         dueSeconds: Math.ceil((new Date(r.due_at).getTime() - Date.now()) / 1000), overdue,
       };
     });
-  const houseRow = (await pool.query('SELECT pool FROM loan_house WHERE id=1')).rows[0];
   const lvl = levelOf(Number(ch.respect));
   const houseCap = Math.min(LOAN.HOUSE_MAX, LOAN.HOUSE_MAX_PER_LVL * Math.max(lvl, 0));
-  const marker = (await pool.query(
-    "SELECT id, principal, rate, due_at FROM loans WHERE borrower_character=$1 AND lender_character='HOUSE' AND status='active'", [ch.id])).rows[0];
+  const marker = boardRow.marker || null;
   const house = {
     rate: LOAN.HOUSE_RATE, termHours: LOAN.HOUSE_TERM_H, min: LOAN.HOUSE_MIN, minLevel: LOAN.HOUSE_MIN_LVL,
-    cap: houseCap, available: Math.min(houseCap, Math.floor(Number(houseRow?.pool || 0))),
+    cap: houseCap, available: Math.min(houseCap, Math.floor(Number(boardRow.house_pool || 0))),
     eligible: lvl >= LOAN.HOUSE_MIN_LVL && !ch.welsher && !(Number(ch.welsher_debt || 0) > 0),
     yourMarker: marker ? { id: marker.id, owed: loanOwed(marker.principal, marker.rate),
       dueSeconds: Math.ceil((new Date(marker.due_at).getTime() - Date.now()) / 1000),
       overdue: new Date(marker.due_at) <= new Date() } : null,
   };
-  const requests = (await pool.query(
-    `SELECT r.*, cr.model_id, cr.trim_id, cr.dmg, bc.honor AS borrower_honor, bc.welsher AS borrower_welsher
-       FROM collateral_loan_requests r
-       LEFT JOIN cars cr ON cr.id = r.collateral_car_id
-       LEFT JOIN characters bc ON bc.id = r.borrower_id
-      WHERE r.status='open' AND r.expires_at > now()
-      ORDER BY r.created_at DESC LIMIT 30`,
-  )).rows.map((r: DomainValue) => {
+  const requests = (Array.isArray(boardRow.requests) ? boardRow.requests : []).map((r: DomainValue) => {
     const rate = Number(r.max_vig_bps) / 10000;
     const principal = Number(r.principal);
     return {

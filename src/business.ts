@@ -1286,16 +1286,7 @@ export async function laundererLeaderboard(pool: DbPool, limit = 20) {
     washed: Math.floor(Number(r.laundered_lifetime)), title: launderRankOf(r.laundered_lifetime).name }));
 }
 
-export async function businessesOf(pool: DomainValue, characterId: DomainValue) {
-  const rows = (await pool.query(
-    `SELECT b.*, d.protection_bps, c.respect AS owner_respect, c.path AS owner_path
-       FROM businesses b
-       JOIN characters c ON c.id = b.character_id
-       LEFT JOIN districts d ON d.id = COALESCE(b.district, 'docks')
-      WHERE b.character_id=$1
-      ORDER BY b.acquired_at`,
-    [characterId],
-  )).rows;
+export function businessesFromRows(rows: DomainValue[]) {
   return rows.map((r: DomainValue) => {
     const cat = businessOf(r.kind), tier = businessTierOf(r.kind, r.tier);
     const ownerLvl = levelOf(Number(r.owner_respect || 0));
@@ -1304,6 +1295,7 @@ export async function businessesOf(pool: DomainValue, characterId: DomainValue) 
     const stockedMult = isStocked(r) ? STOCK_INCOME_MULT : 1;
     const pending = accrued(r, ownerLvl);
     const owedNow = upkeepOwed(r, rowPadCount(r, rows), Date.now(), ownerLvl, frontMult);
+    const scrutinyExact = decayedScrutiny(r);
     return {
       id: r.id, kind: r.kind, name: cat?.name || r.kind, tier: Number(r.tier),
       district: r.district || 'docks',
@@ -1317,7 +1309,7 @@ export async function businessesOf(pool: DomainValue, characterId: DomainValue) 
       padOutran: owedNow > pending,
       shutterValue: Math.floor(businessAssessedValue(r.kind, r.tier) * (CONSTANTS.BUSINESS_SHUTTER_BPS / 10000)),
       launderCapDay: tier?.launderCapDay || 0, launderHeadroom: 0,
-      scrutiny: Math.round(decayedScrutiny(r)), raidRisk: Number(r.scrutiny) >= CONSTANTS.BUSINESS_RAID_THRESHOLD || decayedScrutiny(r) >= CONSTANTS.BUSINESS_RAID_THRESHOLD,
+      scrutiny: Math.round(scrutinyExact), scrutinyExact, raidRisk: Number(r.scrutiny) >= CONSTANTS.BUSINESS_RAID_THRESHOLD || scrutinyExact >= CONSTANTS.BUSINESS_RAID_THRESHOLD,
       raidThreshold: CONSTANTS.BUSINESS_RAID_THRESHOLD, // the territoryOf precedent — the client renders heat against the real line, never a hardcoded 60
       shakedownCdSeconds: r.shakedown_at ? Math.max(0, Math.ceil((new Date(r.shakedown_at).getTime() + CONSTANTS.SHAKEDOWN_CD_MS - Date.now()) / 1000)) : 0,
       nextTier: businessTierOf(r.kind, Number(r.tier) + 1) || null,
@@ -1333,6 +1325,19 @@ export async function businessesOf(pool: DomainValue, characterId: DomainValue) 
       workshopUnlocked: Number(r.tier) >= 2 && !isCold(r) && !isTorched(r),
     };
   });
+}
+
+export async function businessesOf(pool: DomainValue, characterId: DomainValue) {
+  const rows = (await pool.query(
+    `SELECT b.*, d.protection_bps, c.respect AS owner_respect, c.path AS owner_path
+       FROM businesses b
+       JOIN characters c ON c.id = b.character_id
+       LEFT JOIN districts d ON d.id = COALESCE(b.district, 'docks')
+      WHERE b.character_id=$1
+      ORDER BY b.acquired_at`,
+    [characterId],
+  )).rows;
+  return businessesFromRows(rows);
 }
 
 // Wave 7 — Tier 2+ Owned-Front Back-Room Workshop (`POST /v1/business/:id/produce`):

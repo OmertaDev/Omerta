@@ -56,6 +56,7 @@
     "dexbot-e2e": "node tools/dexbot-e2e.js",
     "stock-e2e": "node tools/stock-e2e.js",
     "deed-actor-e2e": "node tools/deed-actor-e2e.js",
+    "test:forge:canonical": "forge test --root omerta-contracts --match-path \"{test/market-v2/*.t.sol,test/StreetDeed.t.sol,test/DynastyNFT.t.sol,test/GearVault.t.sol,test/StockVault.t.sol}\"",
     "stock-catalog": "node tools/robinhood-stock-catalog.js",
     "genesis:cadence": "node tools/genesis-cadence-sample.js",
     "test:genesis": "node test/genesislaunch.js",
