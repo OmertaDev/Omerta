@@ -195,6 +195,7 @@ import { renderPathQuizPage, renderPathResultPage } from './path-pages.ts';
 import { PATH_IDS, PATH_QUIZ_QUESTIONS, scorePathQuiz } from './path-funnel.ts';
 import { buildOpenApi, buildOpenApiSlice, llmsTxt } from './agentgateway.ts';
 import * as Syndicate from './syndicate.ts';
+import * as CloudShift from './cloud-shift.ts';
 import { provisionAgentAcquisitionBudget, sweepHeldAgentReferrals } from './agentreferrals.ts';
 import { opportunityBoard } from './opportunities.ts';
 import { arenaBoard, cityBlotterBoard, cityPaperBoard } from './arena.ts';
@@ -575,6 +576,7 @@ export async function buildServer() {
     ['vendor/strategy-city-renderer.js', 'application/javascript'], ['vendor/strategy-city-renderer.js.LEGAL.txt', 'text/plain'],
     ['vendor/strategy-city-renderer.LICENSE.txt', 'text/plain'],
     ['site-analytics.js', 'application/javascript'],
+    ['agent-launcher.js', 'application/javascript'],
     ['world-fieldwork.js', 'application/javascript'], ['world-fieldwork.css', 'text/css'],
     ['city-adventure-ui.js', 'application/javascript'], ['city-home-ui.js', 'application/javascript'],
     ['ux-feedback.js', 'application/javascript'], ['ux-feedback.css', 'text/css'],
@@ -3066,6 +3068,16 @@ export async function buildServer() {
     Syndicate.createSyndicateWarrant(pool, req.user.sub, req.body || {}, { baseUrl }));
   app.post('/v1/agent/builder', { preHandler: auth }, async (req: DomainValue) =>
     Syndicate.setAgentBuilder(pool, req.user.sub, req.body || {}));
+  app.get('/v1/agent/shift', { preHandler: auth }, async (req: DomainValue) =>
+    CloudShift.cloudShiftStatus(pool, req.user.sub));
+  app.post('/v1/agent/shift', { preHandler: auth }, async (req: DomainValue) => {
+    if (req.body && req.body.enabled === false) {
+      return CloudShift.stopCloudShift(pool, req.user.sub);
+    }
+    return CloudShift.startCloudShift(pool, req.user.sub, { ip: req.clientIp });
+  });
+  app.delete('/v1/agent/shift', { preHandler: auth }, async (req: DomainValue) =>
+    CloudShift.stopCloudShift(pool, req.user.sub));
   app.get('/v1/syndicate/rounds', { preHandler: auth }, async (req: DomainValue) =>
     Syndicate.syndicateRoundsQuote(pool, req.user.sub));
   app.post('/v1/syndicate/rounds', { preHandler: auth }, async (req: DomainValue) =>

@@ -4,6 +4,7 @@ import { startMarketV2KeeperWorker, stopMarketV2Workers } from './marketv2worker
 import { formatUnits } from 'viem';
 import { recordTwapOracle } from './oracle.ts';
 import { runHouseAgents, runHouseAgentRingTurns, runMarqueePromoter } from './house-agents.ts';
+import { runCloudShiftAgents } from './cloud-shift.ts';
 import crypto from 'node:crypto';
 import { withWorkerJobLease } from './workerlease.ts';
 import { makeDb } from './db.ts';
@@ -881,6 +882,18 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     } finally { houseAgentTicking = false; }
   };
   trackInterval(guardedHouseAgentsTick, 90000);
+
+  let cloudShiftTicking = false;
+  const guardedCloudShiftTick = async () => {
+    if (shuttingDown || cloudShiftTicking || (process.env.CLOUD_SHIFT_OFF || 'off') === 'on') return;
+    cloudShiftTicking = true;
+    try {
+      const cs = await safe('cloud shift agents', () => runCloudShiftAgents(pool));
+      if (cs && cs.acted > 0)
+        console.log(`🤖 cloud shift: ${cs.acted}/${cs.checked} agent(s) acted (${Object.entries(cs.actions).map(([k, v]: DomainValue) => `${v} ${k}`).join(', ')})`);
+    } finally { cloudShiftTicking = false; }
+  };
+  trackInterval(guardedCloudShiftTick, 45000);
 
   let houseRingTicking = false;
   const guardedHouseRingTick = async () => {

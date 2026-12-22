@@ -5977,3 +5977,26 @@ CREATE TABLE IF NOT EXISTS player_feedback (
 CREATE INDEX IF NOT EXISTS idx_player_feedback_created ON player_feedback (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_player_feedback_acct_recent ON player_feedback (account_id, created_at DESC);
 
+-- Easy Agent Launcher: bounded 24h renewable server Cloud Shifts (~90s cadence) so agents
+-- launched from /play keep playing safely while the player's browser/phone tab is closed.
+CREATE TABLE IF NOT EXISTS agent_cloud_shifts (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  enabled BOOLEAN NOT NULL DEFAULT true,
+  expires_at TIMESTAMPTZ NOT NULL,
+  last_tick_at TIMESTAMPTZ,
+  last_action_id TEXT,
+  last_action_kind TEXT,
+  last_summary TEXT,
+  ticks_executed INT NOT NULL DEFAULT 0,
+  started_ip TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_agent_cloud_shifts_active
+  ON agent_cloud_shifts (last_tick_at ASC NULLS FIRST, account_id ASC)
+  WHERE enabled;
+CREATE INDEX IF NOT EXISTS idx_agent_cloud_shifts_ip_active
+  ON agent_cloud_shifts (started_ip, expires_at)
+  WHERE enabled;
+
+

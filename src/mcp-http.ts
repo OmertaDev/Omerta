@@ -126,7 +126,7 @@ const DOMAIN_TOOL_OP_LISTS: Record<string, readonly string[]> = {
   omerta_ops: ['rounds', 'sweep_rounds', 'flashpoint', 'claim_flashpoint', 'flashpoint_coop', 'join_flashpoint_coop', 'war_room', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'b2b_cancel', 'concessions', 'concession_bid', 'concession_refund', 'convoy_escort'],
   omerta_retainers: ['retainers', 'post_retainer', 'fulfill_retainer', 'cancel_retainer', 'toggle_pause_retainer'],
   omerta_defense: ['manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'cellblock'],
-  omerta_automation: ['directives', 'set_directives', 'agent_events', 'list_webhooks', 'register_webhook', 'delete_webhook', 'ping_webhook'],
+  omerta_automation: ['directives', 'set_directives', 'cloud_shift', 'start_cloud_shift', 'stop_cloud_shift', 'agent_events', 'list_webhooks', 'register_webhook', 'delete_webhook', 'ping_webhook'],
 };
 
 const DOMAIN_TOOL_OPS = new Map<string, ReadonlySet<string>>([
@@ -299,7 +299,7 @@ const AGENT_TOOLS = Object.freeze([
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['directives', 'set_directives', 'agent_events', 'list_webhooks', 'register_webhook', 'delete_webhook', 'ping_webhook'], description: 'Automation operation.' },
+        op: { type: 'string', enum: ['directives', 'set_directives', 'cloud_shift', 'start_cloud_shift', 'stop_cloud_shift', 'agent_events', 'list_webhooks', 'register_webhook', 'delete_webhook', 'ping_webhook'], description: 'Automation operation.' },
         autoSafeRounds: { type: 'boolean' },
         minRoundsTake: { type: 'integer' },
         autoPadUpkeep: { type: 'boolean' },
@@ -934,6 +934,18 @@ export function registerMcpHttp(app: DomainValue, { security, muse, cacheOpts }:
             ...(args.priorityLoop !== undefined ? { priorityLoop: args.priorityLoop } : {}),
             ...(args.dailySpendCap !== undefined ? { dailySpendCap: args.dailySpendCap } : {}),
           }, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'cloud_shift') {
+          const res = await injectApi('GET', '/v1/agent/shift', undefined, { bearer, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'start_cloud_shift') {
+          const res = await injectApi('POST', '/v1/agent/shift', { enabled: true }, { bearer, operationId: args.operationId, ...ipCtx });
+          return textResult(res, res.status >= 400 || res.status === 0);
+        }
+        if (op === 'stop_cloud_shift') {
+          const res = await injectApi('POST', '/v1/agent/shift', { enabled: false }, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'vault_annex') {

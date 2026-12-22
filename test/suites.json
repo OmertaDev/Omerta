@@ -153,6 +153,7 @@
     "node test/router.js",
     "node test/auth.js",
     "node test/agent-onboarding.js",
+    "node test/agent-cloud-shift.js",
     "node test/rules.js",
     "node test/path-funnel.js",
     "node test/routes.js",
