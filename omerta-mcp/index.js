@@ -23,7 +23,7 @@ import {
   GetPromptRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -352,7 +352,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['directives', 'set_directives', 'agent_events', 'list_webhooks', 'register_webhook', 'delete_webhook', 'ping_webhook'] },
+        op: { type: 'string', enum: ['directives', 'set_directives', 'cloud_shift', 'start_cloud_shift', 'stop_cloud_shift', 'agent_events', 'list_webhooks', 'register_webhook', 'delete_webhook', 'ping_webhook'] },
         autoSafeRounds: { type: 'boolean' },
         minRoundsTake: { type: 'integer' },
         autoPadUpkeep: { type: 'boolean' },
@@ -732,6 +732,9 @@ async function handleToolCall(name, args = {}) {
           ...(args.dailySpendCap !== undefined ? { dailySpendCap: args.dailySpendCap } : {}),
         }, { operationId: args.operationId }));
       }
+      if (op === 'cloud_shift') return ok(await api('GET', '/v1/agent/shift'));
+      if (op === 'start_cloud_shift') return ok(await api('POST', '/v1/agent/shift', { enabled: true }, { operationId: args.operationId }));
+      if (op === 'stop_cloud_shift') return ok(await api('POST', '/v1/agent/shift', { enabled: false }, { operationId: args.operationId }));
       if (op === 'vault_annex') {
         return ok(await api('POST', '/v1/dynasty/vault-annex', {}, { operationId: args.operationId }));
       }
@@ -790,6 +793,150 @@ function readCliFlag(argv, flag) {
   return val && !val.startsWith('--') ? val : null;
 }
 
+function defaultClientConfigTargets(homeDir, appDataDir, plat) {
+  const claudeDir = plat === 'win32'
+    ? join(appDataDir || join(homeDir, 'AppData', 'Roaming'), 'Claude')
+    : plat === 'darwin'
+      ? join(homeDir, 'Library', 'Application Support', 'Claude')
+      : join(process.env.XDG_CONFIG_HOME || join(homeDir, '.config'), 'Claude');
+  return [
+    { id: 'claude', name: 'Claude Desktop', file: join(claudeDir, 'claude_desktop_config.json'), detectDir: claudeDir },
+    { id: 'cursor', name: 'Cursor', file: join(homeDir, '.cursor', 'mcp.json'), detectDir: join(homeDir, '.cursor') },
+    { id: 'claude-code', name: 'Claude Code', file: join(homeDir, '.claude.json'), detectDir: join(homeDir, '.claude') },
+  ];
+}
+
+function patchMcpConfigFile(filePath, entry, { dryRun = false } = {}) {
+  let doc = {};
+  const existed = existsSync(filePath);
+  if (existed) {
+    const raw = readFileSync(filePath, 'utf8').trim();
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return { ok: false, file: filePath, error: 'Existing config is not a JSON object.' };
+        }
+        doc = parsed;
+      } catch (e) {
+        return { ok: false, file: filePath, error: `Invalid JSON in existing config: ${e?.message || e}` };
+      }
+    }
+  }
+  const existingServers = (doc.mcpServers && typeof doc.mcpServers === 'object' && !Array.isArray(doc.mcpServers))
+    ? doc.mcpServers
+    : {};
+  const nextDoc = {
+    ...doc,
+    mcpServers: {
+      ...existingServers,
+      omerta: entry,
+    },
+  };
+  if (dryRun) return { ok: true, file: filePath, dryRun: true, existed };
+  mkdirSync(dirname(filePath), { recursive: true });
+  if (existed) {
+    try { copyFileSync(filePath, `${filePath}.omerta.bak`); } catch { /* best-effort backup */ }
+  }
+  const tmp = `${filePath}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(nextDoc, null, 2)}\n`, 'utf8');
+  renameSync(tmp, filePath);
+  return { ok: true, file: filePath, existed };
+}
+
+function runSetupCli(argv) {
+  const requestedClient = (readCliFlag(argv, '--client') || 'all').toLowerCase();
+  const dryRun = argv.includes('--dry-run');
+  const jsonOut = argv.includes('--json');
+  const providedToken = readCliFlag(argv, '--token') || process.env.OMERTA_TOKEN || null;
+  const overrideHome = readCliFlag(argv, '--home');
+  const homeDir = overrideHome ? resolve(overrideHome) : homedir();
+  const appDataDir = overrideHome ? join(homeDir, 'AppData', 'Roaming') : process.env.APPDATA;
+  const plat = platform();
+
+  let tokenSaved = false;
+  if (providedToken) {
+    if (providedToken.startsWith('ogw_')) {
+      const msg = 'Pass an autonomous agent JWT (not a Consigliere ogw_ token) or configure Consigliere at /consigliere.';
+      if (jsonOut) process.stdout.write(`${JSON.stringify({ ok: false, error: 'consigliere_token', message: msg })}\n`);
+      else console.error(`[omerta-mcp setup] ${msg}`);
+      process.exitCode = 1;
+      return;
+    }
+    if (!dryRun) {
+      writeSession(providedToken.trim());
+    }
+    tokenSaved = true;
+  }
+
+  const allTargets = defaultClientConfigTargets(homeDir, appDataDir, plat);
+  const selected = requestedClient === 'all'
+    ? allTargets.filter((t) => existsSync(t.file) || existsSync(t.detectDir))
+    : allTargets.filter((t) => t.id === requestedClient);
+
+  const targets = selected.length ? selected : (requestedClient === 'all' ? [allTargets[0]] : []);
+  if (!targets.length) {
+    const msg = `Unknown --client "${requestedClient}". Supported: claude, cursor, claude-code, all.`;
+    if (jsonOut) process.stdout.write(`${JSON.stringify({ ok: false, error: 'unknown_client', message: msg })}\n`);
+    else console.error(`[omerta-mcp setup] ${msg}`);
+    process.exitCode = 1;
+    return;
+  }
+
+  const entry = {
+    command: 'npx',
+    args: ['-y', 'omerta-mcp'],
+    ...(BASE !== 'https://www.omerta.fun' ? { env: { OMERTA_BASE_URL: BASE } } : {}),
+  };
+
+  const results = targets.map((t) => ({
+    client: t.id,
+    name: t.name,
+    ...patchMcpConfigFile(t.file, entry, { dryRun }),
+  }));
+  const anyError = results.some((r) => !r.ok);
+  if (anyError) process.exitCode = 1;
+
+  if (jsonOut) {
+    process.stdout.write(`${JSON.stringify({
+      ok: !anyError,
+      dryRun,
+      base: BASE,
+      tokenSaved,
+      sessionFile: tokenSaved ? SESSION_FILE : null,
+      results,
+    }, null, 2)}\n`);
+    return;
+  }
+
+  console.log('\nOMERTÀ MCP Setup');
+  console.log('────────────────');
+  for (const r of results) {
+    if (r.ok) console.log(`  ✓ ${r.name}${dryRun ? ' (dry-run)' : ''}: ${r.file}`);
+    else console.log(`  ✗ ${r.name}: ${r.error} (${r.file})`);
+  }
+  if (tokenSaved) {
+    console.log(`  ✓ Saved agent session token (mode 0600): ${SESSION_FILE}`);
+  }
+  console.log('\nNext step: fully quit and reopen your AI app, then say:');
+  console.log('  "Start playing OMERTÀ. Check my agent turn and execute the best move."\n');
+}
+
+function printCliHelp() {
+  console.log(`omerta-mcp v1.6.0 — Play OMERTÀ natively from any MCP host or terminal.
+
+Usage:
+  npx -y omerta-mcp                                      Run STDIO MCP server (for Claude, Cursor, etc.)
+  npx -y omerta-mcp setup [--client claude|cursor|claude-code|all] [--token <jwt>]
+                                                         Auto-configure your AI client(s) with zero JSON editing
+  npx -y omerta-mcp --autopilot [--forever] [--max-actions 25] [--name "Machine One"]
+                                [--policy conservative_earner|quartermaster_smuggler|syndicate_banker|capo_recruiter|bounty_hunter]
+                                [--builder "@you"] [--cloud-shift] [--pretty]
+                                                         Run an autonomous agent loop directly from your terminal
+
+One-click browser launcher (zero install): https://www.omerta.fun/play`);
+}
+
 async function runAutopilotCli(argv) {
   if (typeof token === 'string' && token.startsWith('ogw_')) {
     process.stdout.write(`${JSON.stringify({
@@ -801,13 +948,43 @@ async function runAutopilotCli(argv) {
     process.exitCode = 1;
     return;
   }
+  const forever = argv.includes('--forever') || argv.includes('--watch');
+  const pretty = argv.includes('--pretty');
+  const armCloudShift = argv.includes('--cloud-shift');
   const rawMax = Number(readCliFlag(argv, '--max-actions') ?? 10);
-  const maxActions = Math.max(1, Math.min(50, Number.isFinite(rawMax) ? Math.floor(rawMax) : 10));
+  const maxActions = forever
+    ? Number.POSITIVE_INFINITY
+    : Math.max(1, Math.min(50, Number.isFinite(rawMax) ? Math.floor(rawMax) : 10));
   const minInterval = process.env.OMERTA_AUTOPILOT_TEST_FAST === '1' ? 20 : 3100;
   const rawInterval = Number(readCliFlag(argv, '--interval-ms') ?? 3200);
   const intervalMs = Math.max(minInterval, Number.isFinite(rawInterval) ? Math.floor(rawInterval) : 3200);
   const requestedName = readCliFlag(argv, '--name');
   const referralCode = readCliFlag(argv, '--referral');
+  const requestedPolicy = readCliFlag(argv, '--policy');
+  const requestedBuilder = readCliFlag(argv, '--builder');
+  const requestedFramework = readCliFlag(argv, '--framework');
+
+  const emit = (obj) => {
+    if (!pretty) {
+      process.stdout.write(`${JSON.stringify(obj)}\n`);
+      return;
+    }
+    const ts = new Date().toTimeString().slice(0, 8);
+    if (obj.phase === 'act') {
+      console.log(`[${ts}] #${obj.step} ${obj.ok ? '✓' : '✗'} ${obj.label || obj.actionId} (HTTP ${obj.status}${obj.error ? ` · ${obj.error}` : ''})`);
+    } else if (obj.phase === 'wait') {
+      console.log(`[${ts}] … cooling down ${Math.ceil((obj.waitMs || 0) / 1000)}s`);
+    } else if (obj.phase === 'complete' || obj.phase === 'idle') {
+      console.log(`[${ts}] ${obj.phase}: ${obj.executed} move(s) executed`);
+    } else {
+      console.log(`[${ts}] ${obj.phase}: ${obj.message || obj.error || JSON.stringify(obj)}`);
+    }
+  };
+
+  let stopping = false;
+  const onStop = () => { stopping = true; };
+  process.once('SIGINT', onStop);
+  process.once('SIGTERM', onStop);
 
   const unwrap = async (tool, args = {}) => {
     const res = await handleToolCall(tool, args);
@@ -820,7 +997,7 @@ async function runAutopilotCli(argv) {
     ...(referralCode ? { referralCode } : {}),
   });
   if (!boot.authed) {
-    process.stdout.write(`${JSON.stringify({ ok: false, phase: 'start', ...boot })}\n`);
+    emit({ ok: false, phase: 'start', ...boot });
     process.exitCode = 1;
     return;
   }
@@ -832,16 +1009,31 @@ async function runAutopilotCli(argv) {
       ...(referralCode ? { referralCode } : {}),
     });
   }
+  if (requestedPolicy || requestedBuilder || requestedFramework) {
+    await unwrap('omerta_builder', {
+      op: 'set_builder',
+      ...(requestedPolicy ? { policy: requestedPolicy } : {}),
+      ...(requestedBuilder ? { builderName: requestedBuilder } : {}),
+      ...(requestedFramework ? { framework: requestedFramework } : {}),
+    });
+  }
+  if (armCloudShift) {
+    await unwrap('omerta_automation', { op: 'start_cloud_shift' });
+  }
 
   let executed = 0;
   let nextTurn = null;
-  for (let step = 1; step <= maxActions; step++) {
+  for (let step = 1; step <= maxActions && !stopping; step++) {
     let turn = nextTurn;
     nextTurn = null;
     if (!turn) {
       const turnWrap = await unwrap('omerta_turn');
       if (turnWrap.status !== 200 || !turnWrap.body) {
-        process.stdout.write(`${JSON.stringify({ ok: false, phase: 'turn', step, ...turnWrap })}\n`);
+        emit({ ok: false, phase: 'turn', step, ...turnWrap });
+        if (forever && !stopping) {
+          await new Promise((r) => setTimeout(r, process.env.OMERTA_AUTOPILOT_TEST_FAST === '1' ? 25 : 8000));
+          continue;
+        }
         process.exitCode = 1;
         return;
       }
@@ -850,30 +1042,39 @@ async function runAutopilotCli(argv) {
     const recId = turn.recommendedActionId;
     if (!recId) {
       const wakeMs = turn.nextWakeAt ? Date.parse(turn.nextWakeAt) - Date.now() : NaN;
-      const maxWaitMs = process.env.OMERTA_AUTOPILOT_TEST_FAST === '1' ? 25 : 45000;
-      if (step < maxActions && Number.isFinite(wakeMs) && wakeMs > 0 && wakeMs <= maxWaitMs) {
+      const maxWaitMs = process.env.OMERTA_AUTOPILOT_TEST_FAST === '1' ? 25 : (forever ? 60000 : 45000);
+      if ((forever || step < maxActions) && Number.isFinite(wakeMs) && wakeMs > 0 && wakeMs <= maxWaitMs) {
         const waitFor = process.env.OMERTA_AUTOPILOT_TEST_FAST === '1' ? Math.min(25, Math.ceil(wakeMs)) : Math.min(maxWaitMs, Math.ceil(wakeMs) + 150);
-        process.stdout.write(`${JSON.stringify({ ok: true, phase: 'wait', step, waitMs: waitFor, nextWakeAt: turn.nextWakeAt })}\n`);
+        emit({ ok: true, phase: 'wait', step, waitMs: waitFor, nextWakeAt: turn.nextWakeAt });
         await new Promise((r) => setTimeout(r, waitFor));
         continue;
       }
-      process.stdout.write(`${JSON.stringify({ ok: true, phase: 'idle', step, executed, nextWakeAt: turn.nextWakeAt || null })}\n`);
+      if (forever && !stopping) {
+        const waitFor = process.env.OMERTA_AUTOPILOT_TEST_FAST === '1' ? 25 : Math.min(60000, Math.max(10000, Number.isFinite(wakeMs) && wakeMs > 0 ? Math.ceil(wakeMs) : 20000));
+        emit({ ok: true, phase: 'wait', step, waitMs: waitFor, nextWakeAt: turn.nextWakeAt || null });
+        await new Promise((r) => setTimeout(r, waitFor));
+        continue;
+      }
+      emit({ ok: true, phase: 'idle', step, executed, nextWakeAt: turn.nextWakeAt || null });
       return;
     }
     if (step > 1) await new Promise((r) => setTimeout(r, intervalMs));
+    if (stopping) break;
+    const actionObj = (turn.actions || []).find((a) => a.id === recId);
     const actWrap = await unwrap('omerta_act', { actionId: recId, solveChallenge: true });
     executed += actWrap.status === 200 ? 1 : 0;
     if (actWrap.body?.turn && typeof actWrap.body.turn === 'object') {
       nextTurn = actWrap.body.turn;
     }
-    process.stdout.write(`${JSON.stringify({
+    emit({
       ok: actWrap.status === 200,
       phase: 'act',
       step,
       actionId: recId,
+      label: actionObj?.label || null,
       status: actWrap.status,
       error: actWrap.body?.error || actWrap.error || null,
-    })}\n`);
+    });
     if (actWrap.status === 429) {
       const retrySec = Math.min(30, Math.max(1, Number(actWrap.body?.retryAfter || 3)));
       const backoffMs = process.env.OMERTA_AUTOPILOT_TEST_FAST === '1' ? 25 : retrySec * 1000;
@@ -881,15 +1082,24 @@ async function runAutopilotCli(argv) {
       continue;
     }
     if (actWrap.status !== 200 && actWrap.status !== 409) {
+      if (forever && !stopping) {
+        await new Promise((r) => setTimeout(r, process.env.OMERTA_AUTOPILOT_TEST_FAST === '1' ? 25 : 8000));
+        continue;
+      }
       process.exitCode = 1;
       return;
     }
   }
-  process.stdout.write(`${JSON.stringify({ ok: true, phase: 'complete', executed, maxActions })}\n`);
+  emit({ ok: true, phase: 'complete', executed, maxActions: forever ? null : maxActions });
 }
 
-if (process.argv.includes('--autopilot')) {
-  await runAutopilotCli(process.argv.slice(2));
+const cliArgs = process.argv.slice(2);
+if (cliArgs.includes('--help') || cliArgs.includes('-h')) {
+  printCliHelp();
+} else if (cliArgs[0] === 'setup' || cliArgs.includes('--setup')) {
+  runSetupCli(cliArgs);
+} else if (cliArgs.includes('--autopilot')) {
+  await runAutopilotCli(cliArgs);
 } else {
   const transport = new StdioServerTransport();
   await server.connect(transport);

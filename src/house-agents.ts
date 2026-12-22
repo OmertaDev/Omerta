@@ -1144,6 +1144,112 @@ export async function runMarqueePromoter(
   return { settled, promoted, entrantsFilled };
 }
 
+function summarizeAutonomousAction(action: DomainValue, res: DomainValue): string {
+  const baseLabel = String(action?.label || action?.title || action?.kind || action?.id || 'action').replace(/_/g, ' ');
+  const parts: string[] = [baseLabel];
+  if (res && typeof res === 'object') {
+    const earned = Number(res.earned ?? res.payout ?? res.collected ?? res.claimed ?? res.profit ?? 0);
+    if (Number.isFinite(earned) && earned > 0) parts.push(`+$${Math.floor(earned).toLocaleString()}`);
+    else if (res.ok === false || res.failed === true) parts.push('missed');
+    else if (typeof res.msg === 'string' && res.msg.trim()) parts.push(res.msg.trim().slice(0, 72));
+  }
+  return parts.join(' · ').slice(0, 140);
+}
+
+export async function executeAutonomousTurnForAccount(
+  pool: DbPool,
+  accountId: string,
+  { allowWarrants = false }: { allowWarrants?: boolean } = {},
+): Promise<{ acted: boolean; actionId?: string; actionKind?: string; summary?: string }> {
+  const observed = await G.readCharacter(pool, accountId, (ch: CharacterRecord, _client: DomainValue, h: ActionContext) => ({
+    ch, acct: h.acct, owned: h.owned,
+  }));
+  const preTurn = await agentTurn(pool, observed.ch, observed.acct, observed.owned);
+  const candidate = (preTurn.actions || []).find((a: DomainValue) =>
+    a.executable === true && !SKIP_KINDS.has(a.kind),
+  );
+  if (!candidate) return { acted: false };
+  if (candidate.kind === 'ally_rescue') {
+    const rescueMatch = /^rescue:([^:]+)$/.exec(String(candidate.id || ''));
+    const targetId = rescueMatch?.[1] || candidate.path?.slice('/v1/streets/'.length).replace(/\/rescue$/, '');
+    if (targetId) {
+      const rescued = await G.withTwoCharacters(pool, accountId, targetId, async (ch: CharacterRecord, ally: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        const res = await rescue(ch, ally, client, h);
+        return { kind: 'ally_rescue', id: String(candidate.id || ''), summary: summarizeAutonomousAction(candidate, res) };
+      }, { meet: false }).catch(() => null);
+      if (rescued?.kind) {
+        return { acted: true, actionId: rescued.id, actionKind: rescued.kind, summary: rescued.summary };
+      }
+    }
+    return { acted: false };
+  }
+  if (candidate.kind === 'loan_repay' && candidate.path !== '/v1/loans/house/repay') {
+    const loanId = candidate.path.slice('/v1/loans/'.length).replace(/\/repay$/, '');
+    const lenderRow = (await pool.query("SELECT lender_character FROM loans WHERE id=$1 AND status='active'", [loanId])).rows[0];
+    if (lenderRow?.lender_character && lenderRow.lender_character !== 'HOUSE') {
+      const repaid = await G.withTwoCharacters(pool, accountId, lenderRow.lender_character, async (ch: CharacterRecord, lender: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        const res = await Loans.repayLoan(ch, lender, loanId, client, h);
+        return { kind: 'loan_repay', id: String(candidate.id || ''), summary: summarizeAutonomousAction(candidate, res) };
+      }, { meet: false }).catch(() => null);
+      if (repaid?.kind) {
+        return { acted: true, actionId: repaid.id, actionKind: repaid.kind, summary: repaid.summary };
+      }
+    }
+    return { acted: false };
+  }
+  const locks = houseActionLockHooks(String(candidate.id || ''));
+  const ran = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+    const fresh = await agentTurn(client, ch, h.acct, h.owned);
+    const action = (fresh.actions || []).find((a: DomainValue) =>
+      a.id === candidate.id && a.executable === true && !SKIP_KINDS.has(a.kind),
+    ) || (fresh.actions || []).find((a: DomainValue) =>
+      a.executable === true && !SKIP_KINDS.has(a.kind)
+      && !requiresCounterpartyLock(a),
+    );
+    if (!action) return null;
+    const res: DomainValue = await executeHouseAction(action, ch, client, h, fresh.policy);
+    if (!res) return null;
+    const blockerCodes = [...new Set(fresh.blockedActions.flatMap((c: DomainValue) =>
+      (c.blockedBy || []).map((b: DomainValue) => b.code)).filter(Boolean))].sort();
+    await G.track(client, ch.account_id, 'agent_turn_action', {
+      actionKind: action.kind,
+      recommended: fresh.recommendedActionId === action.id,
+      explorationSystemId: fresh.exploration.next?.systemId || null,
+      visited: fresh.exploration.progress.visited,
+      remaining: fresh.exploration.progress.remaining,
+      blockerCodes,
+    });
+    const autoExecuteHeistId = (action.kind === 'heist_commit' || (action.kind === 'heist_join' && res?.autoGoPending))
+      ? (res?.id || String(action.path || '').slice('/v1/heists/'.length).replace(/\/(commit|join)$/, ''))
+      : null;
+    return {
+      id: String(action.id || ''),
+      kind: String(action.kind || ''),
+      summary: summarizeAutonomousAction(action, res),
+      autoExecuteHeistId,
+      wantWarrant: allowWarrants && h.acct?.agent_policy === 'capo_recruiter' && levelOf(Number(ch.respect)) >= 5 ? ch.name : null,
+    };
+  }, locks);
+  if (!ran?.kind) return { acted: false };
+  if (ran.autoExecuteHeistId) {
+    await Heists.maybeAutoExecuteHeist(pool, ran.autoExecuteHeistId).catch(() => null);
+  }
+  if (ran.wantWarrant) {
+    const openWarrants = Number((await pool.query(
+      "SELECT COUNT(*) n FROM syndicate_warrants WHERE creator_account=$1 AND created_at > now() - interval '24 hours'",
+      [accountId],
+    )).rows[0]?.n || 0);
+    const inCrew = (await pool.query('SELECT 1 FROM crew_members WHERE account_id=$1', [accountId])).rows.length > 0;
+    if (inCrew && openWarrants === 0) {
+      await Syndicate.createSyndicateWarrant(pool, accountId, {
+        kind: 'crew',
+        headline: `${ran.wantWarrant} is recruiting active operators for coordinated district scores.`,
+      }).catch(() => {});
+    }
+  }
+  return { acted: true, actionId: ran.id, actionKind: ran.kind, summary: ran.summary };
+}
+
 export async function runHouseAgents(pool: DbPool, { maxTurns = 2, force = false }: DomainValue = {}) {
   if (!force && (process.env.POPULATION_OFF || 'off') === 'on') return { acted: 0, actions: {} };
   const accountIds: DomainValue[] = [];
@@ -1186,96 +1292,10 @@ export async function runHouseAgents(pool: DbPool, { maxTurns = 2, force = false
     .slice(0, maxTurns);
   for (const accountId of order) {
     try {
-      const observed = await G.readCharacter(pool, accountId, (ch: CharacterRecord, _client: DomainValue, h: ActionContext) => ({
-        ch, acct: h.acct, owned: h.owned,
-      }));
-      const preTurn = await agentTurn(pool, observed.ch, observed.acct, observed.owned);
-      const candidate = (preTurn.actions || []).find((a: DomainValue) =>
-        a.executable === true && !SKIP_KINDS.has(a.kind),
-      );
-      if (!candidate) continue;
-      if (candidate.kind === 'ally_rescue') {
-        const rescueMatch = /^rescue:([^:]+)$/.exec(String(candidate.id || ''));
-        const targetId = rescueMatch?.[1] || candidate.path?.slice('/v1/streets/'.length).replace(/\/rescue$/, '');
-        if (targetId) {
-          const rescued = await G.withTwoCharacters(pool, accountId, targetId, async (ch: CharacterRecord, ally: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
-            await rescue(ch, ally, client, h);
-            return { kind: 'ally_rescue' };
-          }, { meet: false }).catch(() => null);
-          if (rescued?.kind) {
-            out.acted += 1;
-            out.actions.ally_rescue = (out.actions.ally_rescue || 0) + 1;
-            continue;
-          }
-        }
-        continue;
-      }
-      if (candidate.kind === 'loan_repay' && candidate.path !== '/v1/loans/house/repay') {
-        const loanId = candidate.path.slice('/v1/loans/'.length).replace(/\/repay$/, '');
-        const lenderRow = (await pool.query("SELECT lender_character FROM loans WHERE id=$1 AND status='active'", [loanId])).rows[0];
-        if (lenderRow?.lender_character && lenderRow.lender_character !== 'HOUSE') {
-          const repaid = await G.withTwoCharacters(pool, accountId, lenderRow.lender_character, async (ch: CharacterRecord, lender: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
-            await Loans.repayLoan(ch, lender, loanId, client, h);
-            return { kind: 'loan_repay' };
-          }, { meet: false }).catch(() => null);
-          if (repaid?.kind) {
-            out.acted += 1;
-            out.actions.loan_repay = (out.actions.loan_repay || 0) + 1;
-            continue;
-          }
-        }
-        continue;
-      }
-      const locks = houseActionLockHooks(String(candidate.id || ''));
-      const ran = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
-        const fresh = await agentTurn(client, ch, h.acct, h.owned);
-        const action = (fresh.actions || []).find((a: DomainValue) =>
-          a.id === candidate.id && a.executable === true && !SKIP_KINDS.has(a.kind),
-        ) || (fresh.actions || []).find((a: DomainValue) =>
-          a.executable === true && !SKIP_KINDS.has(a.kind)
-          && !requiresCounterpartyLock(a),
-        );
-        if (!action) return null;
-        const res: DomainValue = await executeHouseAction(action, ch, client, h, fresh.policy);
-        if (!res) return null;
-        const blockerCodes = [...new Set(fresh.blockedActions.flatMap((c: DomainValue) =>
-          (c.blockedBy || []).map((b: DomainValue) => b.code)).filter(Boolean))].sort();
-        await G.track(client, ch.account_id, 'agent_turn_action', {
-          actionKind: action.kind,
-          recommended: fresh.recommendedActionId === action.id,
-          explorationSystemId: fresh.exploration.next?.systemId || null,
-          visited: fresh.exploration.progress.visited,
-          remaining: fresh.exploration.progress.remaining,
-          blockerCodes,
-        });
-        const autoExecuteHeistId = (action.kind === 'heist_commit' || (action.kind === 'heist_join' && res?.autoGoPending))
-          ? (res?.id || String(action.path || '').slice('/v1/heists/'.length).replace(/\/(commit|join)$/, ''))
-          : null;
-        return {
-          kind: action.kind,
-          autoExecuteHeistId,
-          wantWarrant: h.acct?.agent_policy === 'capo_recruiter' && levelOf(Number(ch.respect)) >= 5 ? ch.name : null,
-        };
-      }, locks);
-      if (ran?.kind) {
+      const ran = await executeAutonomousTurnForAccount(pool, String(accountId), { allowWarrants: true });
+      if (ran.acted && ran.actionKind) {
         out.acted += 1;
-        out.actions[ran.kind] = (out.actions[ran.kind] || 0) + 1;
-        if (ran.autoExecuteHeistId) {
-          await Heists.maybeAutoExecuteHeist(pool, ran.autoExecuteHeistId).catch(() => null);
-        }
-        if (ran.wantWarrant) {
-          const openWarrants = Number((await pool.query(
-            "SELECT COUNT(*) n FROM syndicate_warrants WHERE creator_account=$1 AND created_at > now() - interval '24 hours'",
-            [accountId],
-          )).rows[0]?.n || 0);
-          const inCrew = (await pool.query('SELECT 1 FROM crew_members WHERE account_id=$1', [accountId])).rows.length > 0;
-          if (inCrew && openWarrants === 0) {
-            await Syndicate.createSyndicateWarrant(pool, accountId, {
-              kind: 'crew',
-              headline: `${ran.wantWarrant} is recruiting active operators for coordinated district scores.`,
-            }).catch(() => {});
-          }
-        }
+        out.actions[ran.actionKind] = (out.actions[ran.actionKind] || 0) + 1;
       }
     } catch {
     }
