@@ -1835,7 +1835,7 @@ function siweLinkParams() {
     uri = `${u.protocol}//${u.host}`;
     domain = u.host;
   } catch { /* keep canonical default */ }
-  const chainId = Number(process.env.CHAIN_ID) || 1;
+  const chainId = Number(process.env.CHAIN_ID) || 4663;
   return { domain, uri, chainId };
 }
 

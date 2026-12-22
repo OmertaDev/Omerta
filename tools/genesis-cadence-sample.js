@@ -54,7 +54,7 @@ const samples = [];
 
 try {
   const chainId = await client.getChainId();
-  if (chainId !== 1 && chainId !== 4663) throw new Error(`RPC chain ${chainId} does not match canonical Ethereum mainnet (1) or legacy 4663`);
+  if (chainId !== 4663 && chainId !== 1) throw new Error(`RPC chain ${chainId} does not match canonical Robinhood Chain (4663) or Ethereum (1)`);
   for (let targetMs = 0; targetMs <= options.durationSeconds * 1000; targetMs += options.intervalSeconds * 1000) {
     const remaining = targetMs - (performance.now() - started);
     if (remaining > 0) await sleep(remaining);

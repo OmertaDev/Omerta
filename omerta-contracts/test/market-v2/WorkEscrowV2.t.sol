@@ -135,6 +135,28 @@ contract WorkEscrowV2Test is Test {
         vm.prank(funder);vm.expectRevert(OmertaWorkEscrowV2.Unauthorized.selector);escrow.recover(keccak256("unrelated"));
         vm.prank(funder);vm.expectRevert(OmertaWorkEscrowV2.Unauthorized.selector);escrow.settle(id);
     }
+    function testRobinhoodChain4663BindsUsdgAndRejectsUnsupportedChains() public {
+        address usdg = 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168;
+        vm.chainId(11155111);
+        vm.expectRevert(OmertaWorkEscrowV2.InvalidTerms.selector);
+        new OmertaWorkEscrowV2();
+
+        vm.chainId(4663);
+        WorkFixtureUSDC token = new WorkFixtureUSDC();
+        vm.etch(usdg, address(token).code);
+        OmertaWorkEscrowV2 rhEscrow = new OmertaWorkEscrowV2();
+        assertEq(rhEscrow.USDC(), usdg);
+        WorkFixtureUSDC(usdg).mint(funder, 500e6);
+        vm.prank(funder);
+        WorkFixtureUSDC(usdg).approve(address(rhEscrow), 200e6);
+        vm.prank(funder);
+        bytes32 id = rhEscrow.fund(1, worker, usdg, 200e6, keccak256("rh-4663-work"), uint64(block.timestamp + 120));
+        vm.prank(worker); rhEscrow.accept(id);
+        vm.prank(funder); rhEscrow.allocate(id, outcome);
+        vm.prank(worker); rhEscrow.settle(id);
+        assertEq(WorkFixtureUSDC(usdg).balanceOf(worker), 200e6);
+        assertEq(rhEscrow.liability(usdg), 0);
+    }
 }
 
 

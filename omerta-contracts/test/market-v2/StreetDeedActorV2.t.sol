@@ -48,6 +48,17 @@ contract ActorFixtureToken is ERC20 {
         return true;
     }
 
+    function increaseApproval(address spender, uint256 addedValue) external returns (bool) {
+        _approve(msg.sender, spender, allowance(msg.sender, spender) + addedValue);
+        return true;
+    }
+
+    function decreaseApproval(address spender, uint256 subtractedValue) external returns (bool) {
+        uint256 cur = allowance(msg.sender, spender);
+        _approve(msg.sender, spender, subtractedValue >= cur ? 0 : cur - subtractedValue);
+        return true;
+    }
+
     function permitHash(address owner_, address spender, uint256 value, uint256 nonce, uint256 deadline)
         public
         view
@@ -1177,5 +1188,61 @@ contract StreetDeedActorV2Test is Test {
         assertEq(stockToken.balanceOf(fuzzTba), stockUnits);
         assertEq(deed.ownerOf(fuzzDeedId), bob);
         assertTrue(deed.transferLocked(fuzzDeedId));
+    }
+
+    function test_paxosIncreaseApprovalTrackedAndBlocksCleanSettlement() public {
+        ActorFixtureToken(CANONICAL_USDC).mint(address(bossTba), 200e6);
+        vm.startPrank(alice);
+        bossTba.execute(
+            CANONICAL_USDC,
+            0,
+            abi.encodeWithSignature("increaseApproval(address,uint256)", attacker, uint256(200e6)),
+            0
+        );
+        assertEq(bossTba.activeTrackedApprovals(), 1);
+        deed.setTransferLock(bossDeedId, false);
+        deed.approve(address(settlement), bossDeedId);
+        vm.stopPrank();
+
+        OmertaStreetDeedSettlementV2.BalanceFloor[] memory floors =
+            new OmertaStreetDeedSettlementV2.BalanceFloor[](1);
+        floors[0] = OmertaStreetDeedSettlementV2.BalanceFloor({token: CANONICAL_USDC, minAmount: 200e6});
+
+        OmertaStreetDeedSettlementV2.DeedAskOrder memory order = OmertaStreetDeedSettlementV2.DeedAskOrder({
+            seller: alice,
+            buyer: bob,
+            tokenId: bossDeedId,
+            paymentToken: address(0),
+            price: 1 ether,
+            expectedTbaState: bossTba.state(),
+            balanceCommitment: settlement.hashBalanceCommitment(0, floors),
+            requireCleanApprovals: true,
+            requireUndeployed: false,
+            nonce: 9090,
+            deadline: uint64(block.timestamp + 1 hours)
+        });
+        bytes memory sig = _signAsk(alicePk, order);
+
+        vm.deal(bob, 2 ether);
+        vm.prank(bob);
+        vm.expectRevert(OmertaStreetDeedSettlementV2.ActiveApprovalsPresent.selector);
+        settlement.fillAsk{value: 1 ether}(order, sig, 0, floors, bob);
+
+        // Decreasing approval back to zero clears the tracked approval and permits clean settlement.
+        vm.prank(alice);
+        bossTba.execute(
+            CANONICAL_USDC,
+            0,
+            abi.encodeWithSignature("decreaseApproval(address,uint256)", attacker, uint256(200e6)),
+            0
+        );
+        assertEq(bossTba.activeTrackedApprovals(), 0);
+
+        order.expectedTbaState = bossTba.state();
+        order.nonce = 9091;
+        sig = _signAsk(alicePk, order);
+        vm.prank(bob);
+        settlement.fillAsk{value: 1 ether}(order, sig, 0, floors, bob);
+        assertEq(deed.ownerOf(bossDeedId), bob);
     }
 }

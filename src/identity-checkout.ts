@@ -42,7 +42,7 @@ function makeDynastyClientReader(ctx: DomainValue) {
 
 async function context(pool: DbPool, accountId: DomainValue, client: DomainValue, requireWallet = true) {
   const domain = dynastyChainConfig(), fees: DomainValue = process.env.OMERTA_FEES_ADDRESS;
-  if (![1, 4663].includes(domain.chainId)) throw new GameError('chain_unconfigured', 'Character checkout requires Ethereum Mainnet (chainId 1).');
+  if (![4663, 1].includes(domain.chainId)) throw new GameError('chain_unconfigured', 'Character checkout requires Robinhood Chain (chainId 4663) or Ethereum Mainnet (chainId 1).');
   if (!process.env.CHAIN_RPC_URL || !isAddress(fees || '') || !process.env.VOUCHER_SIGNER_PK)
     throw new GameError('chain_unconfigured', 'Character checkout is unavailable.');
   let signer: DomainValue;

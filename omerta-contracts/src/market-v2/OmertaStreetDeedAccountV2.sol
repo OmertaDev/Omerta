@@ -86,6 +86,8 @@ contract OmertaStreetDeedAccountV2 is
     bytes4 private constant SEL_APPROVE = 0x095ea7b3; // ERC20 approve(address,uint256) / ERC721 approve(address,uint256)
     bytes4 private constant SEL_ERC20_INCREASE_ALLOWANCE = 0x39509351; // increaseAllowance(address,uint256)
     bytes4 private constant SEL_ERC20_DECREASE_ALLOWANCE = 0xa457c2d7; // decreaseAllowance(address,uint256)
+    bytes4 private constant SEL_ERC20_INCREASE_APPROVAL = 0xd73dd623; // Paxos USDG / legacy ERC20 increaseApproval(address,uint256)
+    bytes4 private constant SEL_ERC20_DECREASE_APPROVAL = 0x66188463; // Paxos USDG / legacy ERC20 decreaseApproval(address,uint256)
     bytes4 private constant SEL_SET_APPROVAL_FOR_ALL = 0xa22cb465; // setApprovalForAll(address,bool)
     bytes4 private constant SEL_PERMIT2_APPROVE = 0x87517c45; // approve(address,address,uint160,uint48)
     bytes4 private constant SEL_REGISTER_SMART_WALLET = bytes4(keccak256("registerSmartWallet(address)"));
@@ -630,12 +632,12 @@ contract OmertaStreetDeedAccountV2 is
             } else if (spender != address(0)) {
                 _setTrackedApproval(keccak256(abi.encode(uint8(1), target, spender)), valueOrTokenId != 0);
             }
-        } else if (sel == SEL_ERC20_INCREASE_ALLOWANCE && data.length >= 68) {
+        } else if ((sel == SEL_ERC20_INCREASE_ALLOWANCE || sel == SEL_ERC20_INCREASE_APPROVAL) && data.length >= 68) {
             (address spender, uint256 addedValue) = abi.decode(data[4:68], (address, uint256));
             if (spender != address(0) && addedValue != 0) {
                 _setTrackedApproval(keccak256(abi.encode(uint8(1), target, spender)), true);
             }
-        } else if (sel == SEL_ERC20_DECREASE_ALLOWANCE && data.length >= 68) {
+        } else if ((sel == SEL_ERC20_DECREASE_ALLOWANCE || sel == SEL_ERC20_DECREASE_APPROVAL) && data.length >= 68) {
             (address spender,) = abi.decode(data[4:68], (address, uint256));
             if (spender != address(0)) {
                 try IERC20(target).allowance(address(this), spender) returns (uint256 remaining) {
