@@ -54,7 +54,7 @@ contract OmertaWorkEscrowV2 is ReentrancyGuard {
     function fund(uint256 nonce, address payee, address asset, uint256 amount, bytes32 workHash, uint64 deadline)
         external payable nonReentrant returns (bytes32 id)
     {
-        if (payee == address(0) || payee == msg.sender || amount == 0 || workHash == bytes32(0)
+        if (payee == address(0) || payee == msg.sender || payee == address(this) || amount == 0 || workHash == bytes32(0)
             || deadline < block.timestamp + 60 || deadline > block.timestamp + MAX_TERM
             || (asset != address(0) && asset != USDC)) revert InvalidTerms();
         bytes32 source = keccak256(abi.encode(msg.sender, workHash));

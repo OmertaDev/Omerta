@@ -124,6 +124,8 @@ contract RewardsFeeV2Test is Test {
         if (buy && exactInput) {
             uint256 plannedNet = amount - (amount * 350 / 10_000 + amount * 50 / 10_000);
             ethGross = raw0Mag == plannedNet ? amount : raw0Mag * 10_000 / 9_600;
+        } else if (buy) {
+            ethGross = (raw0Mag * 10_000 + 9_599) / 9_600;
         }
         uint256 base = ethGross * 350 / 10_000;
         uint256 rewards = ethGross * 50 / 10_000;

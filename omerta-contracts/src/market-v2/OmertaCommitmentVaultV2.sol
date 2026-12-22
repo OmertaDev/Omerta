@@ -220,12 +220,14 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
     }
 
     /// @notice No pause, oracle, campaign budget, owner approval, or fee payment can block maturity exit.
+    /// Principal returns strictly to its original depositor so ProtocolCustody cannot forward LP NFTs between wallets.
     /// Fees accumulated inside the position remain attached to its original NFT.
     function withdraw(uint256 tokenId, address recipient) external nonReentrant {
         Commitment storage p = _commitmentsByCampaign[activeCampaign[tokenId]][tokenId];
         if (msg.sender != p.depositor || p.withdrawn) revert Unauthorized();
         if (block.timestamp < p.maturesAt) revert NotMature();
-        if (recipient == address(0) || recipient == address(this)) revert InvalidTransfer();
+        if (recipient != p.depositor) revert InvalidTransfer();
+        _tryFinalCheckpoint(tokenId, p);
         p.withdrawn = true;
         positionManager.safeTransferFrom(address(this), recipient, tokenId);
         emit Withdrawn(tokenId, p.depositor, recipient);
@@ -370,6 +372,41 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
         uint256 depthSeconds;
         if (p.lastObservedAt != 0 && p.generation == pauseGeneration
             && s.observedAt - p.lastObservedAt <= c.terms.maxObservationGap && p.lastObservedAt < p.maturesAt) {
+            uint64 until = s.observedAt < p.maturesAt ? s.observedAt : p.maturesAt;
+            uint128 minimumDepth = depth < p.lastDepth ? depth : p.lastDepth;
+            depthSeconds = uint256(minimumDepth) * (until - p.lastObservedAt);
+            p.usefulDepthSeconds += depthSeconds;
+            c.totalDepthSeconds += depthSeconds;
+        }
+        p.lastEpoch = s.epoch;
+        p.lastObservedAt = s.observedAt;
+        p.lastDepth = depth;
+        p.generation = pauseGeneration;
+        emit Checkpointed(tokenId, s.epoch, depthSeconds, 0);
+    }
+
+    function _tryFinalCheckpoint(uint256 tokenId, Commitment storage p) private {
+        if (paused) return;
+        Campaign storage c = _campaigns[p.campaignId];
+        if (c.finalized || c.terms.endsAt == 0 || block.timestamp > settlementClosesAt(p.campaignId)) return;
+        try IOmertaMarketStateRefreshV2(address(marketState)).refresh() {} catch {}
+        IOmertaMarketStateV2.Snapshot memory s;
+        try marketState.snapshot() returns (IOmertaMarketStateV2.Snapshot memory result) {
+            s = result;
+        } catch {
+            return;
+        }
+        if (
+            !s.valid || s.epoch == 0 || s.minLiquidity < minimumMarketLiquidity || s.omrPerEth == 0
+                || s.observedAt > block.timestamp || block.timestamp - s.observedAt > maxObservationAge
+                || s.observedAt < p.depositedAt || s.epoch <= p.lastEpoch || s.observedAt <= p.lastObservedAt
+        ) return;
+        uint128 depth = usefulDepth(tokenId, s, c.terms.referenceHalfWidth);
+        uint256 depthSeconds;
+        if (
+            p.lastObservedAt != 0 && p.generation == pauseGeneration
+                && s.observedAt - p.lastObservedAt <= c.terms.maxObservationGap && p.lastObservedAt < p.maturesAt
+        ) {
             uint64 until = s.observedAt < p.maturesAt ? s.observedAt : p.maturesAt;
             uint128 minimumDepth = depth < p.lastDepth ? depth : p.lastDepth;
             depthSeconds = uint256(minimumDepth) * (until - p.lastObservedAt);

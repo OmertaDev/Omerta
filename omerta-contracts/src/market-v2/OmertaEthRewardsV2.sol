@@ -332,10 +332,22 @@ contract OmertaEthRewardsV2 is Pausable, ReentrancyGuard {
         if (amount > perCall || amount > perDay - spent) revert CapExceeded();
         return spent + amount;
     }
+    function _effectiveMaxTradeCostBps() private view returns (uint16) {
+        (bool ok, bytes memory data) = address(omr).staticcall(abi.encodeWithSignature("currentTradeFeeBps()"));
+        if (ok && data.length == 32) {
+            uint256 live = abi.decode(data, (uint256));
+            if (live >= 50 && live <= 400) {
+                uint256 total = live + 50; // live manager fee + max 50 bps hook sell-pressure surge
+                return total > MAX_CANONICAL_TRADE_COST_BPS ? MAX_CANONICAL_TRADE_COST_BPS : uint16(total);
+            }
+        }
+        return MAX_CANONICAL_TRADE_COST_BPS;
+    }
+
     function _nativeFloor(uint256 amount, uint256 omrPerEth) private view returns (uint256) {
         uint256 quote = Math.mulDiv(amount, 1 ether, omrPerEth);
         quote = Math.mulDiv(quote, 1_000_000 - _key.fee, 1_000_000);
-        quote = Math.mulDiv(quote, 10_000 - MAX_CANONICAL_TRADE_COST_BPS, 10_000);
+        quote = Math.mulDiv(quote, 10_000 - _effectiveMaxTradeCostBps(), 10_000);
         uint256 minimum = Math.mulDiv(quote, 10_000 - _policy.maxSlippageBps, 10_000);
         if (minimum == 0) revert OutputBelowMinimum();
         return minimum;

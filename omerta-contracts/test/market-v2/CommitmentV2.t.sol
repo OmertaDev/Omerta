@@ -198,8 +198,10 @@ contract CommitmentV2Test is Test, DeployPermit2 {
         vault.setPaused(true); market.setReverts(true);
         vm.warp(block.timestamp + 2 days);
         vm.prank(bob); vm.expectRevert(OmertaCommitmentVaultV2.Unauthorized.selector); vault.withdraw(id, bob);
-        vm.prank(alice); vault.withdraw(id, bob);
-        assertEq(pm.ownerOf(id), bob);
+        // Principal returns strictly to its original depositor (blocks P2P LP-NFT transfer rail bypass).
+        vm.prank(alice); vm.expectRevert(OmertaCommitmentVaultV2.InvalidTransfer.selector); vault.withdraw(id, bob);
+        vm.prank(alice); vault.withdraw(id, alice);
+        assertEq(pm.ownerOf(id), alice);
         assertEq(pm.getPositionLiquidity(id), beforeLiquidity);
         vm.prank(alice); vm.expectRevert(OmertaCommitmentVaultV2.Unauthorized.selector); vault.withdraw(id, alice);
     }
@@ -419,7 +421,7 @@ contract CommitmentV2Test is Test, DeployPermit2 {
         uint256 id = _commit(-1200, 1200, 100 ether);
         _next(id, 2, 1 hours);
         vm.warp(block.timestamp + 2 days);
-        vm.prank(alice); vault.withdraw(id, bob);
+        vm.prank(alice); vault.withdraw(id, alice);
         vault.setPaused(true); market.setReverts(true);
         vm.warp(vault.settlementClosesAt(campaignId) + 1);
         vault.recoverUnusedBudget(campaignId, payable(bob));
@@ -430,7 +432,7 @@ contract CommitmentV2Test is Test, DeployPermit2 {
         assertEq(vault.rewards(alice), reserved);
         vm.prank(alice); vault.claimReward(payable(alice));
         assertEq(vault.rewardLiability(), 0);
-        assertEq(pm.ownerOf(id), bob);
+        assertEq(pm.ownerOf(id), alice);
     }
 
     function test_last_valid_paired_observation_precedes_finalization_and_score_then_closes() public {

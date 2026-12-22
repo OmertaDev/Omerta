@@ -335,7 +335,10 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
                 bool hookOn1 = params.amountSpecified < 0 == params.zeroForOne;
                 unchecked {
                     int256 r = int256(hookOn1 ? swapDelta.amount1() : swapDelta.amount0());
-                    if (int256(hookDeltaUnspecified) > int256(uint256(r < 0 ? -r : r) * MAX_HOOK_FEE_BPS / 10_000)) {
+                    if (
+                        hookDeltaUnspecified < 0
+                            || int256(hookDeltaUnspecified) > int256(uint256(r < 0 ? -r : r) * MAX_HOOK_FEE_BPS / 10_000)
+                    ) {
                         revert RestrictedHookNotAllowed();
                     }
                 }
@@ -560,16 +563,31 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
         _endWithdrawal();
     }
 
-    function _tradeFeeBps() private view returns (uint16 feeBps) {
-        feeBps = TRADE_FEE_BPS;
+    function _omrView0(bytes4 sel) private view returns (uint256 v) {
         address token = omr;
         assembly ("memory-safe") {
-            mstore(0, shl(224, 0x5cd94875)) // bytes4(keccak256("currentTradeFeeBps()"))
-            if and(staticcall(gas(), token, 0, 4, 0, 32), eq(returndatasize(), 32)) {
-                let v := mload(0)
-                if and(iszero(lt(v, 50)), iszero(gt(v, 400))) { feeBps := v }
+            mstore(0, sel)
+            if staticcall(gas(), token, 0, 4, 0, 32) {
+                if eq(returndatasize(), 32) { v := mload(0) }
             }
         }
+    }
+
+    function _omrView1(bytes4 sel, address arg) private view returns (uint256 v) {
+        address token = omr;
+        assembly ("memory-safe") {
+            mstore(0, sel)
+            mstore(4, and(arg, 0xffffffffffffffffffffffffffffffffffffffff))
+            if staticcall(gas(), token, 0, 36, 0, 32) {
+                if eq(returndatasize(), 32) { v := mload(0) }
+            }
+        }
+    }
+
+    function _tradeFeeBps() private view returns (uint16 feeBps) {
+        feeBps = TRADE_FEE_BPS;
+        uint256 v = _omrView0(bytes4(keccak256("currentTradeFeeBps()")));
+        if (v >= 50 && v <= 400) feeBps = uint16(v);
     }
 
     function _planPoolAmount(SwapParams memory params) private view returns (int256 poolAmt, uint256 feeBps) {
@@ -596,11 +614,17 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
             int256 raw = int256(rawDelta.amount0());
             uint256 magnitude = uint256(raw < 0 ? -raw : raw);
             uint256 gross = magnitude;
-            if (params.zeroForOne && params.amountSpecified < 0 && magnitude != 0) {
-                uint256 plannedGross = uint256(-params.amountSpecified);
-                gross = magnitude == uint256(-poolAmountSpecified)
-                    ? plannedGross
-                    : magnitude * 10_000 / (10_000 - feeBps);
+            if (params.zeroForOne && magnitude != 0) {
+                if (params.amountSpecified < 0) {
+                    uint256 plannedGross = uint256(-params.amountSpecified);
+                    gross = magnitude == uint256(-poolAmountSpecified)
+                        ? plannedGross
+                        : magnitude * 10_000 / (10_000 - feeBps);
+                    if (gross > plannedGross) gross = plannedGross;
+                } else {
+                    uint256 denom = 10_000 - feeBps;
+                    gross = (magnitude * 10_000 + denom - 1) / denom;
+                }
             }
             uint256 u = gross * feeBps;
             base = u * 7 / 80_000;
@@ -642,12 +666,15 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
     }
 
     function _isOperator(address account) private view returns (bool) {
-        return IOmertaRestrictedOMRV2(omr).isOperator(account);
+        return _omrView1(IOmertaRestrictedOMRV2.isOperator.selector, account) == 1;
     }
 
     function _checkRestrictedPolicy() private view {
-        IOmertaRestrictedOMRV2 token = IOmertaRestrictedOMRV2(omr);
-        if (!token.policySealed() || token.settlementManager() != address(this) || !_isOperator(address(this))) {
+        if (
+            _omrView0(IOmertaRestrictedOMRV2.policySealed.selector) != 1
+                || _omrView0(IOmertaRestrictedOMRV2.settlementManager.selector) != uint256(uint160(address(this)))
+                || !_isOperator(address(this))
+        ) {
             revert RestrictedPolicyNotSealed();
         }
     }

@@ -78,6 +78,10 @@ contract StreetDeed is ERC721, EIP712, Ownable2Step, Pausable, ReentrancyGuard {
     ///         never-trap rule the pause already honors.
     mapping(uint256 => bool) public transferLocked;
     mapping(uint256 => string) public deedDistrict;
+    /// @notice Monotonic extraction generation per street identity. Incremented on every claim() so
+    ///         re-extraction after redeem() rotates the canonical ERC-6551 TBA salt and prevents a
+    ///         prior holder's leftover TBA token approvals from draining a subsequent owner.
+    mapping(uint256 => uint64) public deedGeneration;
 
     // Off-chain pointers for the rich, LIVE parts (the block plate + the legend page). Set by the Safe.
     // The identity (name/district) is on-chain; only the image and the "see its full history" link are
@@ -151,6 +155,13 @@ contract StreetDeed is ERC721, EIP712, Ownable2Step, Pausable, ReentrancyGuard {
         return uint256(keccak256(bytes(name)));
     }
 
+    /// @notice Canonical ERC-6551 TBA salt for `tokenId`. First extraction (`deedGeneration <= 1`)
+    ///         preserves `baseSalt` unchanged; subsequent re-extractions rotate to a fresh clean TBA.
+    function tbaSalt(uint256 tokenId, bytes32 baseSalt) external view returns (bytes32) {
+        uint64 gen = deedGeneration[tokenId];
+        return gen <= 1 ? baseSalt : keccak256(abi.encode(baseSalt, gen));
+    }
+
     function hashVoucher(DeedVoucher calldata v) public view returns (bytes32) {
         return _hashTypedDataV4(
             keccak256(
@@ -193,9 +204,9 @@ contract StreetDeed is ERC721, EIP712, Ownable2Step, Pausable, ReentrancyGuard {
         } else {
             require(keccak256(bytes(deedDistrict[id])) == keccak256(bytes(v.district)), "SD: identity changed");
         }
-        _safeMint(v.to, id); // reverts if the name (tokenId) already exists — one live deed per name
-
+        ++deedGeneration[id];
         emit Extracted(v.nonce, v.to, id, v.name, v.district);
+        _safeMint(v.to, id); // reverts if the name (tokenId) already exists — one live deed per name
     }
 
     /// @notice Burn the deed back toward the game — the on-chain half of re-import. The burn IS the
@@ -205,13 +216,13 @@ contract StreetDeed is ERC721, EIP712, Ownable2Step, Pausable, ReentrancyGuard {
     ///         no longer exists, so the same street can be re-extracted later with a fresh voucher.
     /// @notice Lock or unlock a deed for transfer. Owner-only — deliberately NOT approved
     ///         operators (see transferLocked). Unlocking is the public "listing" act.
-    function setTransferLock(uint256 tokenId, bool locked) external {
+    function setTransferLock(uint256 tokenId, bool locked) external nonReentrant {
         require(ownerOf(tokenId) == msg.sender, "SD: not owner");
         transferLocked[tokenId] = locked;
         emit TransferLockSet(tokenId, locked, msg.sender);
     }
 
-    function redeem(uint256 tokenId) external {
+    function redeem(uint256 tokenId) external nonReentrant {
         require(ownerOf(tokenId) == msg.sender, "SD: not owner"); // reverts if nonexistent — clean
         _burn(tokenId);
         // Keep the immutable name/district for a possible re-extraction of the same identity.
@@ -265,19 +276,24 @@ contract StreetDeed is ERC721, EIP712, Ownable2Step, Pausable, ReentrancyGuard {
         return string.concat("data:application/json;base64,", Base64.encode(bytes(json)));
     }
 
-    // Minimal JSON string sanitizer: a deed name is player-chosen, and the backend already strips
-    // < > " at claim (cleanText), but a marketplace parses this document, so we escape the two bytes
-    // that could break the JSON regardless — a backslash and a double-quote. Control bytes are not
-    // reachable (the name filter drops them), so this is belt-and-braces on the two structural chars.
+    // JSON string sanitizer: escapes `"`, `\`, and all ASCII control characters (`0x00..0x1F`) as `\u00XX`.
     function _json(string memory s) internal pure returns (string memory) {
         bytes memory b = bytes(s);
-        bytes memory out = new bytes(b.length * 2);
+        bytes memory out = new bytes(b.length * 6);
+        bytes16 hexDigits = "0123456789abcdef";
         uint256 n = 0;
         for (uint256 i = 0; i < b.length; i++) {
             bytes1 c = b[i];
             if (c == '"' || c == "\\") {
                 out[n++] = "\\";
                 out[n++] = c;
+            } else if (uint8(c) < 0x20) {
+                out[n++] = "\\";
+                out[n++] = "u";
+                out[n++] = "0";
+                out[n++] = "0";
+                out[n++] = hexDigits[uint8(c) >> 4];
+                out[n++] = hexDigits[uint8(c) & 0x0f];
             } else {
                 out[n++] = c;
             }

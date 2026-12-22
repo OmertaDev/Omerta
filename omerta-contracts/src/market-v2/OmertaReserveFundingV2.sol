@@ -53,7 +53,10 @@ contract OmertaReserveFundingV2 is ReentrancyGuard {
         if (address(controller) != address(0)) revert AlreadyBound();
         if (
             address(controller_) == address(this) || address(controller_).code.length == 0 || controller_.safe() != safe
-                || address(controller_.omr()) != address(omr)
+                || address(controller_.omr()) != address(omr) || address(controller_.manager()).code.length == 0
+                || address(controller_.marketState()).code.length == 0
+                || PoolId.unwrap(controller_.poolKey().toId()) == bytes32(0)
+                || controller_.feeRecipients(uint256(tranche)) == address(0)
         ) revert InvalidConfiguration();
         // When the token is sealed restricted OMR, require ProtocolCustody role upfront so binding
         // a non-custody controller can never deadlock future flushes or controller rotations.
@@ -165,6 +168,14 @@ contract OmertaReserveFundingV2 is ReentrancyGuard {
         uint256 nativeAmount = address(this).balance;
         uint256 omrAmount = omr.balanceOf(address(this));
         if (nativeAmount == 0 && omrAmount == 0) return;
+        // When backed by sealed restricted OMR, refuse to flush ETH/OMR into a frozen/revoked controller.
+        try IOmertaRestrictedOMRV2(address(omr)).policySealed() returns (bool isSealed) {
+            if (isSealed) {
+                try IOmertaRestrictedOMRV2(address(omr)).isOperator(address(controller)) returns (bool active) {
+                    if (!active) revert InvalidConfiguration();
+                } catch {}
+            }
+        } catch {}
         totalNativeFunded += nativeAmount;
         totalOmrFunded += omrAmount;
         if (omrAmount != 0) omr.forceApprove(address(controller), omrAmount);

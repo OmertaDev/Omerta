@@ -16,6 +16,13 @@ interface IERC6551RegistryViewV2 {
         returns (address);
 }
 
+interface ISettlementPermit2ViewV2 {
+    function allowance(address user, address token, address spender)
+        external
+        view
+        returns (uint160 amount, uint48 expiration, uint48 nonce);
+}
+
 /// @title OmertaStreetDeedSettlementV2 — Atomic balance- & state-pinned settlement for Street Deeds.
 /// @notice Closes StreetDeed's residual drain-before-sale window without modifying StreetDeed.sol.
 ///         Transfers ownership via canonical `safeTransferFrom` and advances TBA `ownerGeneration`
@@ -27,6 +34,7 @@ contract OmertaStreetDeedSettlementV2 is EIP712, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     uint256 public constant MAX_BALANCE_FLOORS = 16;
+    address private constant CANONICAL_PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
 
     bytes32 public constant DEED_ASK_TYPEHASH = keccak256(
         "DeedAskOrder(address seller,address buyer,uint256 tokenId,address paymentToken,uint256 price,uint256 expectedTbaState,bytes32 balanceCommitment,bool requireCleanApprovals,bool requireUndeployed,uint256 nonce,uint64 deadline)"
@@ -113,7 +121,13 @@ contract OmertaStreetDeedSettlementV2 is EIP712, ReentrancyGuard {
     }
 
     function tbaOf(uint256 tokenId) public view returns (address) {
-        return ERC6551_REGISTRY.account(ACCOUNT_IMPL, ACCOUNT_SALT, block.chainid, address(STREET_DEED), tokenId);
+        bytes32 salt = ACCOUNT_SALT;
+        (bool ok, bytes memory data) =
+            address(STREET_DEED).staticcall(abi.encodeWithSignature("tbaSalt(uint256,bytes32)", tokenId, ACCOUNT_SALT));
+        if (ok && data.length == 32) {
+            salt = abi.decode(data, (bytes32));
+        }
+        return ERC6551_REGISTRY.account(ACCOUNT_IMPL, salt, block.chainid, address(STREET_DEED), tokenId);
     }
 
     function hashBalanceCommitment(uint256 minEthBalance, BalanceFloor[] calldata balanceFloors)
@@ -183,6 +197,7 @@ contract OmertaStreetDeedSettlementV2 is EIP712, ReentrancyGuard {
         // Pre-transfer snapshot check.
         _verifyTbaInvariants(
             tba,
+            order.seller,
             order.expectedTbaState,
             order.requireCleanApprovals,
             order.requireUndeployed,
@@ -217,6 +232,7 @@ contract OmertaStreetDeedSettlementV2 is EIP712, ReentrancyGuard {
         // Post-payment re-check: blocks any callback-driven drain, deployment, or approval during payment receipt.
         _verifyTbaInvariants(
             tba,
+            order.seller,
             order.expectedTbaState,
             order.requireCleanApprovals,
             order.requireUndeployed,
@@ -258,6 +274,7 @@ contract OmertaStreetDeedSettlementV2 is EIP712, ReentrancyGuard {
 
     function _verifyTbaInvariants(
         address tba,
+        address seller,
         uint256 expectedTbaState,
         bool requireCleanApprovals,
         bool requireUndeployed,
@@ -276,10 +293,24 @@ contract OmertaStreetDeedSettlementV2 is EIP712, ReentrancyGuard {
             }
         }
         if (tba.balance < minEthBalance) revert EthBalanceBelowFloor();
+        bool checkPermit2 = requireCleanApprovals && CANONICAL_PERMIT2.code.length != 0;
         uint256 len = balanceFloors.length;
         for (uint256 i; i < len; ++i) {
-            if (IERC20(balanceFloors[i].token).balanceOf(tba) < balanceFloors[i].minAmount) {
+            address tok = balanceFloors[i].token;
+            if (IERC20(tok).balanceOf(tba) < balanceFloors[i].minAmount) {
                 revert TokenBalanceBelowFloor();
+            }
+            if (requireCleanApprovals) {
+                if (IERC20(tok).allowance(tba, seller) != 0) revert ActiveApprovalsPresent();
+                if (checkPermit2) {
+                    try ISettlementPermit2ViewV2(CANONICAL_PERMIT2).allowance(tba, tok, seller) returns (
+                        uint160 amount, uint48 expiration, uint48
+                    ) {
+                        if (amount != 0 && expiration >= block.timestamp) {
+                            revert ActiveApprovalsPresent();
+                        }
+                    } catch {}
+                }
             }
         }
     }

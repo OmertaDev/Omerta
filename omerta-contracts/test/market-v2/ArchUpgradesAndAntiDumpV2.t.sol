@@ -491,16 +491,19 @@ contract ArchUpgradesAndAntiDumpV2Test is Test {
         settlement.registerMultiSlabLane(seasonId, slab1);
         assertEq(settlement.activeMultiSlabLanes().length, 2);
 
-        // Fund single controller and deploy both slabs.
+        // Fund single controller; pre-season deploySlab reverts, then active-season deploySlab succeeds.
         omr.approve(address(controller), type(uint256).max);
         controller.fund{value: 100 ether}(100 ether);
+        vm.prank(KEEPER);
+        vm.expectRevert(OmertaTurfLiquidityControllerV2.InvalidConfiguration.selector);
+        controller.deploySlab(seasonId, slab0, 50e18, 50 ether, 50 ether);
+
+        // Enter active season, deploy both slabs, and execute trades across both slabs so LP fees accrue.
+        vm.warp(start + 10);
         vm.prank(KEEPER);
         controller.deploySlab(seasonId, slab0, 50e18, 50 ether, 50 ether);
         vm.prank(KEEPER);
         controller.deploySlab(seasonId, slab1, 50e18, 50 ether, 50 ether);
-
-        // Enter active season and execute trades across both slabs so LP fees accrue on both.
-        vm.warp(start + 10);
         vm.prank(ALICE, ALICE);
         router.swap{value: 40 ether}(key, SwapParams(true, -40 ether, Q96 / 2), 1, 40 ether, uint64(block.timestamp));
         vm.prank(ALICE, ALICE);

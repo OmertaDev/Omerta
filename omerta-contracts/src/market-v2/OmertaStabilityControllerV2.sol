@@ -131,6 +131,7 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
     event RecoveryObserved(Tranche indexed tranche, uint64 indexed epoch, bool recovered);
     event Regenerated(Tranche indexed tranche, uint256 nativeAmount, uint256 omrAmount);
     event Retired(Tranche indexed tranche, uint256 nativeAmount, uint256 omrAmount);
+    event SurplusRecovered(address indexed recipient, uint256 nativeAmount, uint256 omrAmount);
     event PauseSet(bool paused);
     event KeeperSet(address indexed keeper);
     event StressLatched(bool stressed, uint64 indexed epoch);
@@ -332,14 +333,12 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
         uint256 budget1 = _min(_min(a.idleOmr, l.omrPerAction), cap1);
         uint160 lowerSqrt = TickMath.getSqrtPriceAtTick(p.lower);
         uint160 upperSqrt = TickMath.getSqrtPriceAtTick(p.upper);
-        // Prevent 1,000-wei dust fund()+deploy() griefing from locking active position slots.
+        // Prevent dust fund()+deploy() griefing (or tiny residual rounding capacity) from locking active position slots.
         if (sqrtPrice < upperSqrt && l.nativePerAction >= 100) {
-            uint256 min0 = _min(l.nativePerAction / 100, cap0);
-            if (budget0 < min0) revert BudgetExhausted();
+            if (budget0 < l.nativePerAction / 100) revert BudgetExhausted();
         }
         if (sqrtPrice > lowerSqrt && l.omrPerAction >= 100) {
-            uint256 min1 = _min(l.omrPerAction / 100, cap1);
-            if (budget1 < min1) revert BudgetExhausted();
+            if (budget1 < l.omrPerAction / 100) revert BudgetExhausted();
         }
         uint128 liquidity = LiquidityAmounts.getLiquidityForAmounts(sqrtPrice, lowerSqrt, upperSqrt, budget0, budget1);
         if (liquidity == 0 || liquidity > uint128(type(int128).max)) revert BudgetExhausted();
@@ -513,6 +512,18 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
         emit Retired(t, nativeAmount, omrAmount);
     }
 
+    /// @notice Recover strictly unaccounted surplus (e.g. force-sent ETH or unsolicited OMR) strictly to Safe without touching liabilities.
+    function recoverSurplus() external nonReentrant {
+        if (msg.sender != safe) revert Unauthorized();
+        uint256 accountedNative = totalIdleNative + totalNativeFees;
+        uint256 accountedOmr = totalIdleOmr + totalOmrFees;
+        uint256 excessNative = address(this).balance > accountedNative ? address(this).balance - accountedNative : 0;
+        uint256 excessOmr = omr.balanceOf(address(this)) > accountedOmr ? omr.balanceOf(address(this)) - accountedOmr : 0;
+        if (excessNative == 0 && excessOmr == 0) revert BudgetExhausted();
+        _send(safe, excessNative, excessOmr);
+        emit SurplusRecovered(safe, excessNative, excessOmr);
+    }
+
     /// @notice Mark-to-inventory token amounts at the actual pool price, excluding uncollected fees.
     function positionInventory(Tranche t) external view returns (uint256 nativeAmount, uint256 omrAmount) {
         Position memory p = _positions[uint256(t)];
@@ -540,6 +551,18 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
                 || block.timestamp - s.observedAt > maxObservationAge || s.omrPerEth == 0 || s.stressBps > 10000
                 || s.sellImbalanceBps > 10000
         ) revert InvalidObservation();
+        // Reject stale unrefreshed epochs whenever a newer complete epoch is already available on the source hook.
+        (bool okSrc, bytes memory srcData) = address(marketState).staticcall(abi.encodeWithSignature("source()"));
+        if (okSrc && srcData.length == 32) {
+            address src = abi.decode(srcData, (address));
+            if (src.code.length != 0) {
+                (bool okDur, bytes memory durData) = src.staticcall(abi.encodeWithSignature("epochDuration()"));
+                if (okDur && durData.length == 32) {
+                    uint256 dur = abi.decode(durData, (uint256));
+                    if (dur != 0 && block.timestamp / dur > uint256(s.epoch) + 1) revert InvalidObservation();
+                }
+            }
+        }
         if (s.minLiquidity < minLiquidity || manager.getLiquidity(poolId) < minLiquidity) revert InsufficientDepth();
         (uint160 spot, int24 tick,,) = manager.getSlot0(poolId);
         if (spot == 0) revert InvalidObservation();

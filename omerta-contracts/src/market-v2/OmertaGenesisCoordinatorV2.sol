@@ -230,7 +230,9 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
         uint160 smallestSqrt = _sqrtPrice(maximum);
         if (smallestSqrt <= lower || largestSqrt >= upper / 2) revert BadConfiguration();
         uint256 share = _mulDivUp(supply, INITIAL_LP_BPS, 10_000);
-        uint256 required = _mulDivUp(share, upper, upper - largestSqrt) + 2;
+        // Paired-sale mode adds per-wallet ceiling rounding headroom so multi-participant floor fills never brick migrate().
+        uint256 roundingPad = publicOnly ? 2 : 10_000;
+        uint256 required = _mulDivUp(share, upper, upper - largestSqrt) + roundingPad;
         uint256 roundingBudget = 100 * ((((uint256(1) << 96) + smallestSqrt - 1) / smallestSqrt) + 2);
         uint256 minimumRaise = auction.requiredCurrencyRaised();
         if (

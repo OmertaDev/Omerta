@@ -7,6 +7,10 @@ import {OmrTwapOracle} from "../src/OmrTwapOracle.sol";
 /// @notice Closes the first fixed-price TWAP window in the Robinhood Chain Testnet rehearsal.
 contract UpdateTestnetTwap is Script {
     function run() external returns (uint256 price, uint256 updatedAt) {
+        require(
+            vm.envOr("RETIRED_V1_ALLOW_LEGACY", false),
+            "UpdateTestnetTwap: RETIRED V1 LEGACY (set RETIRED_V1_ALLOW_LEGACY=true only for forensic/archival use)"
+        );
         uint256 expectedChainId = vm.envUint("EXPECTED_CHAIN_ID");
         address oracleAddress = vm.envAddress("TWAP_ORACLE");
         uint256 expectedPrice = vm.envUint("EXPECTED_TWAP_PRICE_OMR_PER_ETH_WEI");

@@ -118,7 +118,26 @@ async function resolveTbaOnchain(tokenId: DomainValue) {
         { name: 'chainId', type: 'uint256' }, { name: 'tokenContract', type: 'address' },
         { name: 'tokenId', type: 'uint256' }],
       outputs: [{ name: '', type: 'address' }] }];
-    const salt = process.env.ERC6551_SALT || ZERO_SALT;
+    const baseSalt = process.env.ERC6551_SALT || ZERO_SALT;
+    let salt = baseSalt;
+    try {
+      const saltAbi = [{ type: 'function', name: 'tbaSalt', stateMutability: 'view',
+        inputs: [{ name: 'tokenId', type: 'uint256' }, { name: 'baseSalt', type: 'bytes32' }],
+        outputs: [{ name: '', type: 'bytes32' }] }];
+      salt = await client.readContract({
+        address: getAddress(deedAddr), abi: saltAbi, functionName: 'tbaSalt',
+        args: [BigInt(tokenId), baseSalt as `0x${string}`],
+      }) as string;
+    } catch (err: unknown) {
+      // Only fall back to baseSalt on explicit EVM revert / missing selector (legacy StreetDeed);
+      // fail closed (return null) on any RPC/transport/timeout error so gen >= 2 never routes to gen 1.
+      const errObj = err as { name?: string; cause?: { name?: string }; shortMessage?: string } | null;
+      const isContractRevert = errObj?.name === 'ContractFunctionZeroDataError'
+        || errObj?.cause?.name === 'ContractFunctionZeroDataError'
+        || errObj?.cause?.name === 'ContractFunctionRevertedError'
+        || /reverted|returned no data/i.test(String(errObj?.shortMessage || ''));
+      if (!isContractRevert) return null;
+    }
     const addr = await client.readContract({
       address: getAddress(registry), abi, functionName: 'account',
       args: [getAddress(impl), salt, BigInt(chainId), getAddress(deedAddr), BigInt(tokenId)] });

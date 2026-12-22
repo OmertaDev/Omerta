@@ -25,7 +25,18 @@ interface IFamilyTokenV2 is IERC20 {
     function isRecipient(address) external view returns (bool);
     function isOperator(address) external view returns (bool);
 }
-interface IFamilyBridgeV2 { function checkpointFees() external; }
+interface IFamilyBridgeV2 {
+    function checkpointFees() external;
+    function seasonId() external view returns (uint64);
+    function turfId() external view returns (uint32);
+}
+interface IFamilyMultiSlabControllerV2 {
+    function checkpointSlab(uint64 seasonId, uint32 turfId) external;
+}
+struct FamilyMultiSlabLaneV2 {
+    uint64 seasonId;
+    uint32 turfId;
+}
 
 /// @notice One family's earned territory fees, split under its leader's signed policy.
 /// @dev Game authority attests membership and leadership; it cannot change a split
@@ -196,10 +207,15 @@ contract OmertaFamilyDistributorV2 is EIP712, ReentrancyGuard {
     }
 
     /// @dev The committed game succession determines leadership; existing member credits do not move.
+    ///      Settles accrued fees under the outgoing leader's split before rotating leadership.
     function setLeader(address next, uint64 expectedRevision, bytes32 receipt) external onlyGame nonReentrant {
         if (dissolved) revert InvalidConfiguration();
         if (next == address(0) || revision != expectedRevision || receipt == bytes32(0) || leaderReceiptUsed[receipt])
             revert InvalidConsent();
+        if (_members.length != 0) {
+            _checkpoint();
+            _collect();
+        }
         leaderReceiptUsed[receipt] = true;
         leader = next; ++revision;
         emit LeaderSet(next, revision, receipt);
@@ -241,7 +257,112 @@ contract OmertaFamilyDistributorV2 is EIP712, ReentrancyGuard {
     function _checkpoint() private {
         address[] memory lanes = game.activeLanes();
         if (lanes.length > MAX_LANES) revert InvalidConfiguration();
-        for (uint256 i; i < lanes.length; ++i) IFamilyBridgeV2(lanes[i]).checkpointFees();
+        for (uint256 i; i < lanes.length; ++i) {
+            IFamilyBridgeV2 bridge = IFamilyBridgeV2(lanes[i]);
+            bool shouldCheckpoint = true;
+            uint64 sId;
+            uint32 tId;
+            bool hasIds;
+            try bridge.seasonId() returns (uint64 s_) {
+                try bridge.turfId() returns (uint32 t_) {
+                    sId = s_;
+                    tId = t_;
+                    hasIds = true;
+                    shouldCheckpoint = _laneInvolvesFamily(sId, tId);
+                } catch {}
+            } catch {}
+            if (shouldCheckpoint) {
+                bridge.checkpointFees();
+                if (hasIds) _expireSiegeIfDue(sId, tId);
+            }
+        }
+        // Also checkpoint consolidated multi-slab Turf lanes so multi-slab fee attribution matches single-bridge lanes.
+        (bool okMulti, bytes memory multiData) =
+            address(game).staticcall(abi.encodeWithSignature("activeMultiSlabLanes()"));
+        if (okMulti && multiData.length >= 64) {
+            FamilyMultiSlabLaneV2[] memory multiLanes = abi.decode(multiData, (FamilyMultiSlabLaneV2[]));
+            if (multiLanes.length > MAX_LANES) revert InvalidConfiguration();
+            if (multiLanes.length != 0) {
+                (bool okCtrl, bytes memory ctrlData) =
+                    address(registry).staticcall(abi.encodeWithSignature("multiSlabController()"));
+                if (okCtrl && ctrlData.length == 32) {
+                    address ctrl = abi.decode(ctrlData, (address));
+                    if (ctrl != address(0)) {
+                        for (uint256 i; i < multiLanes.length; ++i) {
+                            uint64 sId = multiLanes[i].seasonId;
+                            uint32 tId = multiLanes[i].turfId;
+                            if (_laneInvolvesFamily(sId, tId)) {
+                                IFamilyMultiSlabControllerV2(ctrl).checkpointSlab(sId, tId);
+                                _expireSiegeIfDue(sId, tId);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    function _expireSiegeIfDue(uint64 seasonId, uint32 turfId) private {
+        (bool okSiege, bytes memory siegeData) =
+            address(registry).staticcall(abi.encodeWithSignature("siege(uint64,uint32)", seasonId, turfId));
+        if (okSiege && siegeData.length != 0) {
+            (uint64 expiresAt,,) = _decodeSiegeAttacker(siegeData);
+            if (expiresAt != 0 && block.timestamp >= expiresAt) {
+                (bool okExpire,) =
+                    address(game).call(abi.encodeWithSignature("expireSiege(uint64,uint32)", seasonId, turfId));
+                if (!okExpire) revert InvalidConfiguration();
+            }
+        }
+    }
+
+    function _laneInvolvesFamily(uint64 seasonId, uint32 turfId) private view returns (bool) {
+        (bool okTurf, bytes memory turfData) =
+            address(registry).staticcall(abi.encodeWithSignature("turf(uint64,uint32)", seasonId, turfId));
+        if (!okTurf || turfData.length == 0) return true;
+        // OmertaTurfV2.Turf: (int24, int24, uint64, uint64, uint64, uint16, uint8, Split(uint64[4], uint16[4], uint8))
+        (,,,,,,, uint64[4] memory ownerFams, , uint8 ownerCount) = _decodeTurfOwners(turfData);
+        for (uint256 i; i < ownerCount && i < 4; ++i) {
+            if (ownerFams[i] == family) return true;
+        }
+        (bool okSiege, bytes memory siegeData) =
+            address(registry).staticcall(abi.encodeWithSignature("siege(uint64,uint32)", seasonId, turfId));
+        if (okSiege && siegeData.length != 0) {
+            (uint64 expiresAt, uint64[4] memory atkFams, uint8 atkCount) = _decodeSiegeAttacker(siegeData);
+            if (expiresAt != 0) {
+                for (uint256 i; i < atkCount && i < 4; ++i) {
+                    if (atkFams[i] == family) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    struct _SplitRaw { uint64[4] families; uint16[4] shares; uint8 count; }
+    struct _RecipientsRaw { address[4] wallets; uint16[4] shares; uint8 count; }
+    struct _TurfRaw {
+        int24 lowerTick; int24 upperTick; uint64 revision; uint64 lastEpoch;
+        uint64 corridors; uint16 loyaltyBps; uint8 fortification; _SplitRaw owners;
+    }
+    struct _SiegeRaw {
+        uint64 expiresAt; uint16 attackerVictoryBps; uint256 nativeEscrow; uint256 omrEscrow;
+        _SplitRaw attacker; _RecipientsRaw defenderRecipients; _RecipientsRaw attackerRecipients;
+    }
+
+    function _decodeTurfOwners(bytes memory data)
+        private
+        pure
+        returns (int24, int24, uint64, uint64, uint64, uint16, uint8, uint64[4] memory, uint16[4] memory, uint8)
+    {
+        _TurfRaw memory t = abi.decode(data, (_TurfRaw));
+        return (
+            t.lowerTick, t.upperTick, t.revision, t.lastEpoch, t.corridors, t.loyaltyBps, t.fortification,
+            t.owners.families, t.owners.shares, t.owners.count
+        );
+    }
+
+    function _decodeSiegeAttacker(bytes memory data) private pure returns (uint64, uint64[4] memory, uint8) {
+        _SiegeRaw memory s = abi.decode(data, (_SiegeRaw));
+        return (s.expiresAt, s.attacker.families, s.attacker.count);
     }
 
     function _collect() private {

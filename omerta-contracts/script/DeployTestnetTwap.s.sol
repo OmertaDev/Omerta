@@ -15,6 +15,10 @@ contract DeployTestnetTwap is Script {
     }
 
     function run() external returns (Deployment memory d) {
+        require(
+            vm.envOr("RETIRED_V1_ALLOW_LEGACY", false),
+            "DeployTestnetTwap: RETIRED V1 LEGACY (set RETIRED_V1_ALLOW_LEGACY=true only for forensic/archival use)"
+        );
         uint256 expectedChainId = vm.envUint("EXPECTED_CHAIN_ID");
         address safe = _requiredAddress("SAFE");
         address omr = _requiredContract("OMR_ADDRESS");

@@ -223,16 +223,13 @@ contract ComprehensiveCoreAuditTest is Test {
         VoucherClaim vc = _newGearBridge(gear);
         CoreAuditBurnGearReceiver receiver = new CoreAuditBurnGearReceiver(gear);
         (VoucherClaim.Voucher memory v, bytes memory sig) = _gearVoucher(vc, address(receiver), 1, 11);
-        vm.recordLogs();
+        // Hardened (D-3): reentrant redeem() during mint() callback reverts cleanly, eliminating inverted log order.
+        vm.expectRevert(bytes4(keccak256("ReentrancyGuardReentrantCall()")));
         vc.claim(v, sig);
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-        assertEq(gear.minted(100032), 1);
-        assertEq(gear.redeemed(100032), 1);
+        assertEq(gear.minted(100032), 0);
+        assertEq(gear.redeemed(100032), 0);
         assertEq(gear.balanceOf(address(receiver), 100032), 0);
-        assertEq(logs[2].topics[0], keccak256("Redeemed(address,uint256,uint256)"));
-        assertEq(logs[3].topics[0], keccak256("Claimed(uint256,address,uint8,uint256,uint256)"));
-        vm.expectRevert("VC: replay");
-        vc.claim(v, sig);
+        assertFalse(vc.usedNonce(11));
     }
 
     function test_realBridgeReplacementCannotReuseAnotherBridgesLiveSupply() public {
@@ -264,19 +261,16 @@ contract ComprehensiveCoreAuditTest is Test {
             keccak256("DeedVoucher(address to,string name,string district,uint256 nonce,uint256 deadline)"),
             v.to, keccak256(bytes(v.name)), keccak256(bytes(v.district)), v.nonce, v.deadline
         ))));
-        vm.recordLogs();
+        // Hardened (D-3): reentrant redeem() during claim() safeMint callback reverts cleanly, preventing inverted log order.
+        vm.expectRevert(bytes4(keccak256("ReentrancyGuardReentrantCall()")));
         deed.claim(v, sig);
-        Vm.Log[] memory logs = vm.getRecordedLogs();
         uint256 id = deed.tokenIdFor(v.name);
         assertEq(deed.balanceOf(address(receiver)), 0);
-        assertFalse(deed.transferLocked(id));
-        assertEq(deed.mintedOnDay(block.timestamp / 1 days), 1);
-        assertEq(logs[2].topics[0], keccak256("Redeemed(address,uint256)"));
-        assertEq(logs[3].topics[0], keccak256("Extracted(uint256,address,uint256,string,string)"));
+        assertEq(deed.deedGeneration(id), 0);
+        assertEq(deed.mintedOnDay(block.timestamp / 1 days), 0);
+        assertFalse(deed.usedNonce(31));
         vm.expectRevert();
         deed.ownerOf(id);
-        vm.expectRevert("SD: replay");
-        deed.claim(v, sig);
     }
 
     function test_stockAuthorizationBindsDeploymentChainAndDestination() public {

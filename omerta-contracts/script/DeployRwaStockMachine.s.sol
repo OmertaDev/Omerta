@@ -10,6 +10,10 @@ import {RwaStockBuyer} from "../src/RwaStockBuyer.sol";
 ///         batch. This avoids coupling the RWA venue to the core-contract deployment ceremony.
 contract DeployRwaStockMachine is Script {
     function run() external returns (address registryAddress, address buyerAddress) {
+        require(
+            vm.envOr("RETIRED_V1_ALLOW_LEGACY", false),
+            "DeployRwaStockMachine: RETIRED V1 LEGACY (set RETIRED_V1_ALLOW_LEGACY=true only for forensic/archival use)"
+        );
         uint256 expectedChainId = vm.envUint("EXPECTED_CHAIN_ID");
         address safe = _requiredContract("SAFE");
         address stockVault = _requiredContract("STOCK_VAULT_ADDRESS");

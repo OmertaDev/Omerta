@@ -44,6 +44,15 @@ interface IPermit2AllowanceViewV2 {
         returns (uint160 amount, uint48 expiration, uint48 nonce);
 }
 
+interface IERC6909AllowanceViewV2 {
+    function allowance(address owner, address spender, uint256 id) external view returns (uint256);
+    function isOperator(address owner, address spender) external view returns (bool);
+}
+
+interface IERC777OperatorViewV2 {
+    function isOperatorFor(address operator, address tokenHolder) external view returns (bool);
+}
+
 /// @title OmertaStreetDeedAccountV2 — Scoped-delegation ERC-6551 TBA for OMERTÀ Street Deeds.
 /// @notice Turns a Street Deed's token-bound account from a passive Stock Token mailbox into a bounded
 ///         onchain economic actor without breaking Market V2's restricted OMR fee moat or exposing
@@ -90,8 +99,18 @@ contract OmertaStreetDeedAccountV2 is
     bytes4 private constant SEL_ERC20_DECREASE_APPROVAL = 0x66188463; // Paxos USDG / legacy ERC20 decreaseApproval(address,uint256)
     bytes4 private constant SEL_SET_APPROVAL_FOR_ALL = 0xa22cb465; // setApprovalForAll(address,bool)
     bytes4 private constant SEL_PERMIT2_APPROVE = 0x87517c45; // approve(address,address,uint160,uint48)
+    bytes4 private constant SEL_ERC1363_APPROVE_AND_CALL_2 = 0x3177029f; // approveAndCall(address,uint256)
+    bytes4 private constant SEL_ERC1363_APPROVE_AND_CALL_3 = 0xcae9ca51; // approveAndCall(address,uint256,bytes)
+    bytes4 private constant SEL_ERC6909_APPROVE = 0x426a8493; // approve(address,uint256,uint256)
+    bytes4 private constant SEL_ERC6909_SET_OPERATOR = 0x558a7297; // setOperator(address,bool)
+    bytes4 private constant SEL_ERC777_AUTHORIZE_OPERATOR = 0x959b8c3f; // authorizeOperator(address)
+    bytes4 private constant SEL_ERC777_REVOKE_OPERATOR = 0xfad8b32a; // revokeOperator(address)
+    bytes4 private constant SEL_MULTICALL_1 = 0xac9650d8; // multicall(bytes[])
+    bytes4 private constant SEL_MULTICALL_DEADLINE = 0x5ae401dc; // multicall(uint256,bytes[])
+    bytes4 private constant SEL_MULTICALL_PREV_HASH = 0x1f0464d1; // multicall(bytes32,bytes[])
     bytes4 private constant SEL_REGISTER_SMART_WALLET = bytes4(keccak256("registerSmartWallet(address)"));
     bytes4 private constant SEL_REGISTER_WALLET = bytes4(keccak256("registerWallet(address)"));
+    uint8 private constant MAX_MULTICALL_DEPTH = 3;
 
     address private immutable _SELF;
     address public immutable STREET_DEED;
@@ -135,6 +154,7 @@ contract OmertaStreetDeedAccountV2 is
     error InsufficientBalance();
     error InexactTransfer();
     error ApprovalStillActive();
+    error InvalidApprovalCalldata();
 
     event OwnerGenerationSynced(uint64 indexed generation, address indexed previousOwner, address indexed currentOwner);
     event Erc1271EnabledSet(bool enabled, bool everEnabled);
@@ -261,12 +281,15 @@ contract OmertaStreetDeedAccountV2 is
         return bytes4(0);
     }
 
-    /// @notice ERC-1271 signature check. Disabled by default (opt-in via `setErc1271Enabled`) and strictly
-    ///         owner-only; AI operators can never sign Permit2/USDC.permit/marketplace orders.
+    /// @notice ERC-1271 signature check. Disabled by default (opt-in via `setErc1271Enabled`), strictly
+    ///         owner-only, and requires `owner() == lastOwner` so un-synced post-transfer signatures fail closed.
     function isValidSignature(bytes32 hash, bytes memory signature) external view override returns (bytes4) {
         if (!erc1271Enabled) return bytes4(0);
         address deedOwner = owner();
-        if (deedOwner != address(0) && SignatureChecker.isValidSignatureNow(deedOwner, hash, signature)) {
+        if (
+            deedOwner != address(0) && deedOwner == lastOwner
+                && SignatureChecker.isValidSignatureNow(deedOwner, hash, signature)
+        ) {
             return IERC1271.isValidSignature.selector;
         }
         return bytes4(0);
@@ -370,13 +393,46 @@ contract OmertaStreetDeedAccountV2 is
     function reconcileErc721Approval(address token_, uint256 tokenId) external nonReentrant {
         address deedOwner = _requireOwner();
         _syncOwnerGeneration(deedOwner);
-        try IERC721(token_).ownerOf(tokenId) returns (address holder) {
-            if (holder == address(this) && IERC721(token_).getApproved(tokenId) != address(0)) {
-                revert ApprovalStillActive();
+        (bool okOwner, address holder) = _tryOwnerOf(token_, tokenId);
+        if (okOwner) {
+            if (holder == address(this)) {
+                (bool okApp, address approved) = _tryGetApproved(token_, tokenId);
+                if (!okApp || approved != address(0)) revert ApprovalStillActive();
             }
-        } catch {}
+        } else {
+            // Do not blindly clear when ownerOf reverts on a hybrid/non-standard token with an active approval.
+            (bool okApp, address approved) = _tryGetApproved(token_, tokenId);
+            if (okApp && approved != address(0)) revert ApprovalStillActive();
+        }
         ++state;
         _setTrackedApproval(keccak256(abi.encode(uint8(4), token_, tokenId)), false);
+    }
+
+    /// @notice Clear a tracked ERC-6909 token-id allowance once live `allowance(this, spender, id) == 0`.
+    function reconcileErc6909Approval(address token_, address spender, uint256 id) external nonReentrant {
+        address deedOwner = _requireOwner();
+        _syncOwnerGeneration(deedOwner);
+        if (IERC6909AllowanceViewV2(token_).allowance(address(this), spender, id) != 0) revert ApprovalStillActive();
+        ++state;
+        _setTrackedApproval(keccak256(abi.encode(uint8(5), token_, spender, id)), false);
+    }
+
+    /// @notice Clear a tracked ERC-6909 operator approval once `isOperator(this, operator) == false`.
+    function reconcileErc6909Operator(address token_, address operator) external nonReentrant {
+        address deedOwner = _requireOwner();
+        _syncOwnerGeneration(deedOwner);
+        if (IERC6909AllowanceViewV2(token_).isOperator(address(this), operator)) revert ApprovalStillActive();
+        ++state;
+        _setTrackedApproval(keccak256(abi.encode(uint8(6), token_, operator)), false);
+    }
+
+    /// @notice Clear a tracked ERC-777 operator authorization once `isOperatorFor(operator, this) == false`.
+    function reconcileErc777Operator(address token_, address operator) external nonReentrant {
+        address deedOwner = _requireOwner();
+        _syncOwnerGeneration(deedOwner);
+        if (IERC777OperatorViewV2(token_).isOperatorFor(operator, address(this))) revert ApprovalStillActive();
+        ++state;
+        _setTrackedApproval(keccak256(abi.encode(uint8(7), token_, operator)), false);
     }
 
     // ── Owner operator-policy management ─────────────────────────────────────────────────────────
@@ -479,10 +535,13 @@ contract OmertaStreetDeedAccountV2 is
     }
 
     function isOperatorPayeeAllowed(address operator, address payee) external view override returns (bool) {
+        if (payee == address(0) || payee == address(this)) return false;
         address deedOwner = owner();
         if (deedOwner == address(0) || deedOwner != lastOwner) return false;
         OperatorPolicy memory p = _policies[ownerGeneration][operator];
-        if (p.grantedBy != deedOwner || p.permissions == 0) return false;
+        if (p.grantedBy != deedOwner || (p.permissions & PERM_FUND) == 0 || block.timestamp > p.validUntil) {
+            return false;
+        }
         uint64 version = _policyVersion[ownerGeneration][operator];
         return !p.restrictPayees || _allowedPayees[ownerGeneration][operator][version][payee];
     }
@@ -565,10 +624,13 @@ contract OmertaStreetDeedAccountV2 is
         emit WorkEscrowSettled(msg.sender, id);
     }
 
-    /// @notice Recovers expired escrow strictly back into `address(this)` (never `recoverTo`).
+    /// @notice Recovers ONLY expired escrows created by `msg.sender` under its current (ownerGeneration, policyVersion)
+    ///         strictly back into `address(this)` (never `recoverTo`).
     function recoverWorkEscrow(bytes32 id) external nonReentrant {
         if (WORK_ESCROW == address(0)) revert WorkEscrowDisabled();
-        _authorizeOperator(PERM_RECOVER);
+        (uint64 gen,) = _authorizeOperator(PERM_RECOVER);
+        uint64 version = _policyVersion[gen][msg.sender];
+        if (_escrowCreator[gen][version][id] != msg.sender) revert UnauthorizedOperator();
         ++state;
         IOmertaWorkEscrowV2(WORK_ESCROW).recover(id);
         emit WorkEscrowRecovered(msg.sender, id);
@@ -614,49 +676,174 @@ contract OmertaStreetDeedAccountV2 is
 
     function _isErc721(address target) private view returns (bool) {
         if (target.code.length == 0) return false;
-        try IERC165(target).supportsInterface(type(IERC721).interfaceId) returns (bool ok) {
-            return ok;
-        } catch {
-            return false;
-        }
+        (bool ok, bytes memory ret) = target.staticcall(
+            abi.encodeWithSelector(IERC165.supportsInterface.selector, type(IERC721).interfaceId)
+        );
+        return ok && ret.length >= 32 && abi.decode(ret, (uint256)) == 1;
+    }
+
+    function _tryAllowance(address target, address spender) private view returns (bool ok, uint256 value) {
+        if (target.code.length == 0) return (false, 0);
+        bytes memory ret;
+        (ok, ret) = target.staticcall(abi.encodeCall(IERC20.allowance, (address(this), spender)));
+        if (!ok || ret.length < 32) return (false, 0);
+        return (true, abi.decode(ret, (uint256)));
+    }
+
+    function _tryOwnerOf(address target, uint256 tokenId) private view returns (bool ok, address holder) {
+        if (target.code.length == 0) return (false, address(0));
+        bytes memory ret;
+        (ok, ret) = target.staticcall(abi.encodeCall(IERC721.ownerOf, (tokenId)));
+        if (!ok || ret.length < 32) return (false, address(0));
+        uint256 raw = abi.decode(ret, (uint256));
+        if (raw > type(uint160).max) return (false, address(0));
+        return (true, address(uint160(raw)));
+    }
+
+    function _tryGetApproved(address target, uint256 tokenId) private view returns (bool ok, address approved) {
+        if (target.code.length == 0) return (false, address(0));
+        bytes memory ret;
+        (ok, ret) = target.staticcall(abi.encodeCall(IERC721.getApproved, (tokenId)));
+        if (!ok || ret.length < 32) return (false, address(0));
+        uint256 raw = abi.decode(ret, (uint256));
+        if (raw > type(uint160).max) return (false, address(0));
+        return (true, address(uint160(raw)));
     }
 
     function _recordApprovalSideEffects(address target, bytes calldata data) private {
         if (data.length < 4) return;
-        bytes4 sel = bytes4(data[:4]);
+        _recordApprovalSideEffectsMem(target, data, 0);
+    }
 
-        if (sel == SEL_APPROVE && data.length >= 68) {
-            (address spender, uint256 valueOrTokenId) = abi.decode(data[4:68], (address, uint256));
-            if (_isErc721(target)) {
-                _setTrackedApproval(keccak256(abi.encode(uint8(4), target, valueOrTokenId)), spender != address(0));
-            } else if (spender != address(0)) {
-                _setTrackedApproval(keccak256(abi.encode(uint8(1), target, spender)), valueOrTokenId != 0);
+    function _slice(bytes memory data, uint256 offset, uint256 len) private pure returns (bytes memory out) {
+        out = new bytes(len);
+        for (uint256 i; i < len; ++i) {
+            out[i] = data[offset + i];
+        }
+    }
+
+    function _recordApprovalSideEffectsMem(address target, bytes memory data, uint8 depth) private {
+        if (data.length < 4) return;
+        bytes4 sel;
+        assembly ("memory-safe") {
+            sel := mload(add(data, 32))
+        }
+
+        if (sel == SEL_MULTICALL_1 || sel == SEL_MULTICALL_DEADLINE || sel == SEL_MULTICALL_PREV_HASH) {
+            if (depth >= MAX_MULTICALL_DEPTH || data.length < 36) revert InvalidApprovalCalldata();
+            bytes memory tail = _slice(data, 4, data.length - 4);
+            bytes[] memory calls;
+            if (sel == SEL_MULTICALL_1) {
+                calls = abi.decode(tail, (bytes[]));
+            } else if (sel == SEL_MULTICALL_DEADLINE) {
+                (, calls) = abi.decode(tail, (uint256, bytes[]));
+            } else {
+                (, calls) = abi.decode(tail, (bytes32, bytes[]));
             }
-        } else if ((sel == SEL_ERC20_INCREASE_ALLOWANCE || sel == SEL_ERC20_INCREASE_APPROVAL) && data.length >= 68) {
-            (address spender, uint256 addedValue) = abi.decode(data[4:68], (address, uint256));
+            for (uint256 i; i < calls.length; ++i) {
+                _recordApprovalSideEffectsMem(target, calls[i], depth + 1);
+            }
+            return;
+        }
+
+        if (sel == SEL_APPROVE) {
+            if (data.length < 68) revert InvalidApprovalCalldata();
+            (address spender, uint256 valueOrTokenId) = abi.decode(_slice(data, 4, 64), (address, uint256));
+            if (_isErc721(target)) {
+                (bool okOwner, address holder) = _tryOwnerOf(target, valueOrTokenId);
+                (bool okApp, address approved) = _tryGetApproved(target, valueOrTokenId);
+                if (okOwner && holder == address(this)) {
+                    bool erc721Active = spender != address(0) && (!okApp || approved != address(0));
+                    _setTrackedApproval(keccak256(abi.encode(uint8(4), target, valueOrTokenId)), erc721Active);
+                } else if (spender == address(0) || (okApp && approved == address(0))) {
+                    _setTrackedApproval(keccak256(abi.encode(uint8(4), target, valueOrTokenId)), false);
+                } else if (okApp && approved != address(0)) {
+                    _setTrackedApproval(keccak256(abi.encode(uint8(4), target, valueOrTokenId)), true);
+                }
+                if (spender != address(0)) {
+                    // Hybrid ERC-404 tokens implement ERC-721 ERC165 AND ERC-20 allowance; probe live allowance too.
+                    (bool okAllow, uint256 erc20Allow) = _tryAllowance(target, spender);
+                    if (okAllow) {
+                        _setTrackedApproval(keccak256(abi.encode(uint8(1), target, spender)), erc20Allow != 0);
+                    }
+                }
+            } else {
+                // Probe ownership before ERC-20 fallback so non-ERC165 ERC-721 approvals never create un-clearable ERC-20 keys.
+                (bool okOwner, address holder) = _tryOwnerOf(target, valueOrTokenId);
+                (bool okAllow, uint256 erc20Allow) = spender != address(0) ? _tryAllowance(target, spender) : (false, 0);
+                if (okOwner && holder == address(this)) {
+                    _setTrackedApproval(
+                        keccak256(abi.encode(uint8(4), target, valueOrTokenId)), spender != address(0)
+                    );
+                    if (spender != address(0) && okAllow) {
+                        _setTrackedApproval(keccak256(abi.encode(uint8(1), target, spender)), erc20Allow != 0);
+                    }
+                } else if (spender != address(0)) {
+                    bool erc20Active = okAllow ? (erc20Allow != 0) : (valueOrTokenId != 0);
+                    _setTrackedApproval(keccak256(abi.encode(uint8(1), target, spender)), erc20Active);
+                }
+            }
+        } else if (sel == SEL_ERC20_INCREASE_ALLOWANCE || sel == SEL_ERC20_INCREASE_APPROVAL) {
+            if (data.length < 68) revert InvalidApprovalCalldata();
+            (address spender, uint256 addedValue) = abi.decode(_slice(data, 4, 64), (address, uint256));
             if (spender != address(0) && addedValue != 0) {
                 _setTrackedApproval(keccak256(abi.encode(uint8(1), target, spender)), true);
             }
-        } else if ((sel == SEL_ERC20_DECREASE_ALLOWANCE || sel == SEL_ERC20_DECREASE_APPROVAL) && data.length >= 68) {
-            (address spender,) = abi.decode(data[4:68], (address, uint256));
+        } else if (sel == SEL_ERC20_DECREASE_ALLOWANCE || sel == SEL_ERC20_DECREASE_APPROVAL) {
+            if (data.length < 68) revert InvalidApprovalCalldata();
+            (address spender,) = abi.decode(_slice(data, 4, 64), (address, uint256));
             if (spender != address(0)) {
-                try IERC20(target).allowance(address(this), spender) returns (uint256 remaining) {
-                    if (remaining == 0) {
-                        _setTrackedApproval(keccak256(abi.encode(uint8(1), target, spender)), false);
-                    }
-                } catch {}
+                (bool okAllow, uint256 remaining) = _tryAllowance(target, spender);
+                if (okAllow && remaining == 0) {
+                    _setTrackedApproval(keccak256(abi.encode(uint8(1), target, spender)), false);
+                }
             }
-        } else if (sel == SEL_SET_APPROVAL_FOR_ALL && data.length >= 68) {
-            (address op, bool approved) = abi.decode(data[4:68], (address, bool));
+        } else if (sel == SEL_ERC1363_APPROVE_AND_CALL_2 || sel == SEL_ERC1363_APPROVE_AND_CALL_3) {
+            if (data.length < 68) revert InvalidApprovalCalldata();
+            (address spender, uint256 value) = abi.decode(_slice(data, 4, 64), (address, uint256));
+            if (spender != address(0)) {
+                bool active = value != 0;
+                (bool okAllow, uint256 remaining) = _tryAllowance(target, spender);
+                if (okAllow) active = remaining != 0;
+                _setTrackedApproval(keccak256(abi.encode(uint8(1), target, spender)), active);
+            }
+        } else if (sel == SEL_SET_APPROVAL_FOR_ALL) {
+            if (data.length < 68) revert InvalidApprovalCalldata();
+            (address op, bool approved) = abi.decode(_slice(data, 4, 64), (address, bool));
             if (op != address(0)) {
                 _setTrackedApproval(keccak256(abi.encode(uint8(2), target, op)), approved);
             }
-        } else if (sel == SEL_PERMIT2_APPROVE && data.length >= 132) {
+        } else if (sel == SEL_PERMIT2_APPROVE) {
+            if (data.length < 132) revert InvalidApprovalCalldata();
             (address token_, address spender, uint160 amount, uint48 expiration) =
-                abi.decode(data[4:132], (address, address, uint160, uint48));
+                abi.decode(_slice(data, 4, 128), (address, address, uint160, uint48));
             if (spender != address(0)) {
                 bool active = amount != 0 && (expiration == 0 || expiration >= block.timestamp);
                 _setTrackedApproval(keccak256(abi.encode(uint8(3), target, token_, spender)), active);
+            }
+        } else if (sel == SEL_ERC6909_APPROVE) {
+            if (data.length < 100) revert InvalidApprovalCalldata();
+            (address spender, uint256 id, uint256 amount) = abi.decode(_slice(data, 4, 96), (address, uint256, uint256));
+            if (spender != address(0)) {
+                _setTrackedApproval(keccak256(abi.encode(uint8(5), target, spender, id)), amount != 0);
+            }
+        } else if (sel == SEL_ERC6909_SET_OPERATOR) {
+            if (data.length < 68) revert InvalidApprovalCalldata();
+            (address op, bool approved) = abi.decode(_slice(data, 4, 64), (address, bool));
+            if (op != address(0)) {
+                _setTrackedApproval(keccak256(abi.encode(uint8(6), target, op)), approved);
+            }
+        } else if (sel == SEL_ERC777_AUTHORIZE_OPERATOR) {
+            if (data.length < 36) revert InvalidApprovalCalldata();
+            address op = abi.decode(_slice(data, 4, 32), (address));
+            if (op != address(0)) {
+                _setTrackedApproval(keccak256(abi.encode(uint8(7), target, op)), true);
+            }
+        } else if (sel == SEL_ERC777_REVOKE_OPERATOR) {
+            if (data.length < 36) revert InvalidApprovalCalldata();
+            address op = abi.decode(_slice(data, 4, 32), (address));
+            if (op != address(0)) {
+                _setTrackedApproval(keccak256(abi.encode(uint8(7), target, op)), false);
             }
         }
     }

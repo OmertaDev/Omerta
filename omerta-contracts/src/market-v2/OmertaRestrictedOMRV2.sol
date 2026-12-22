@@ -48,9 +48,12 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
     event ContractHolderProposed(address indexed holder, bytes32 runtimeHash, uint64 executableAt);
     event ContractHolderProposalCancelled(address indexed holder);
     event GuardianSet(address indexed guardian);
+    event OperatorGuardianProtectionSet(address indexed operator, bool protected);
     event OperatorFrozen(address indexed operator, address indexed caller);
     event OperatorUnfrozen(address indexed operator);
     event SmartWalletCodehashSet(bytes32 indexed codehash, bool allowed);
+    event SmartWalletCodehashFrozen(bytes32 indexed codehash, address indexed actor);
+    event SmartWalletCodehashUnfrozen(bytes32 indexed codehash);
     event SmartWalletCodehashProposed(bytes32 indexed codehash, uint64 executableAt);
     event SmartWalletCodehashProposalCancelled(bytes32 indexed codehash);
     event SmartWalletRegistered(address indexed wallet, bytes32 indexed codehash);
@@ -86,7 +89,9 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
     uint256 public override pendingPolicyUpdates;
     address public guardian;
     mapping(address => bool) public operatorFrozen;
+    mapping(address => bool) public guardianProtected;
     mapping(bytes32 => bool) public approvedSmartWalletCodehash;
+    mapping(bytes32 => bool) public smartWalletCodehashFrozen;
     mapping(bytes32 => uint64) public smartWalletCodehashProposal;
     mapping(address => bool) public registeredSmartWallet;
     uint16 public currentTradeFeeBps = MAX_TRADE_FEE_BPS;
@@ -136,20 +141,41 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
         }
     }
 
-    /// @notice Set or rotate the emergency Guardian authorized to freeze non-manager peripheral operators.
+    /// @notice Set, rotate, or revoke (address(0)) the emergency Guardian authorized to freeze peripheral operators.
     function setGuardian(address next) external onlyOwner {
-        if (next == address(0) || next == genesisTreasury) revert InvalidOperator();
+        if (next == genesisTreasury) revert InvalidOperator();
         guardian = next;
         emit GuardianSet(next);
     }
 
+    /// @notice Pre-seal configuration shielding immutable core liveness rails (e.g., hook, ethStaking,
+    ///         positionManager, permit2) from Guardian freeze while keeping Governance Safe break-glass authority.
+    function setGuardianProtected(address operator, bool protected) external onlyOwner onlyUnsealed {
+        if (operator == address(0) || operator == settlementManager || operatorRole[operator] == OperatorRole.None) {
+            revert InvalidOperator();
+        }
+        guardianProtected[operator] = protected;
+        emit OperatorGuardianProtectionSet(operator, protected);
+    }
+
+    /// @notice Post-seal monotone tightening: shield an already-admitted operator from Guardian freeze.
+    function protectOperatorFromGuardian(address operator) external onlyOwner {
+        if (
+            !policySealed || operator == address(0) || operator == settlementManager
+                || operatorRole[operator] == OperatorRole.None || guardianProtected[operator]
+        ) revert InvalidOperator();
+        guardianProtected[operator] = true;
+        emit OperatorGuardianProtectionSet(operator, true);
+    }
+
     /// @notice Emergency circuit-breaker: Guardian or Safe may freeze a peripheral operator post-seal.
-    /// @dev Cannot freeze the bound settlementManager so canonical swaps and market liveness remain open.
+    /// @dev Cannot freeze the bound settlementManager; Guardian also cannot freeze guardianProtected core rails.
     function freezeOperator(address operator) external {
-        if (msg.sender != guardian && msg.sender != owner()) revert UnauthorizedTransfer();
+        bool isOwner = msg.sender == owner();
+        if (!isOwner && (guardian == address(0) || msg.sender != guardian)) revert UnauthorizedTransfer();
         if (!policySealed) revert PolicyNotSealed();
         if (
-            operator == address(0) || operator == settlementManager
+            operator == address(0) || operator == settlementManager || (!isOwner && guardianProtected[operator])
                 || operatorRole[operator] == OperatorRole.None || operatorFrozen[operator]
         ) revert InvalidOperator();
         operatorFrozen[operator] = true;
@@ -163,11 +189,41 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
         emit OperatorUnfrozen(operator);
     }
 
-    /// @notice Pre-seal configuration of reviewed smart-wallet proxy runtime codehashes (e.g., ERC-4337 / Safe proxies).
+    /// @notice Pre-seal configuration of reviewed non-delegating smart-wallet runtime codehashes.
+    /// @dev SECURITY WARNING: NEVER approve generic storage-delegating proxy codehashes (e.g., SafeProxy,
+    ///      ERC1967Proxy, TransparentUpgradeableProxy) whose implementation slot can point to arbitrary wrapper code.
     function setSmartWalletCodehash(bytes32 codehash, bool allowed) external onlyOwner onlyUnsealed {
         if (codehash == bytes32(0) || codehash == keccak256("")) revert InvalidRuntimeHash();
         approvedSmartWalletCodehash[codehash] = allowed;
         emit SmartWalletCodehashSet(codehash, allowed);
+    }
+
+    /// @notice Emergency reversible freeze of an approved smart-wallet codehash post-seal (Safe or Guardian).
+    /// @dev Immediately halts new registrations and inbound OMR receipts; Safe can unfreeze with zero delay,
+    ///      preventing a compromised Guardian from causing a 7-day DoS of smart-wallet OMR withdrawals.
+    function freezeSmartWalletCodehash(bytes32 codehash) external {
+        if (msg.sender != owner() && (guardian == address(0) || msg.sender != guardian)) revert UnauthorizedTransfer();
+        if (!policySealed || !approvedSmartWalletCodehash[codehash] || smartWalletCodehashFrozen[codehash]) {
+            revert InvalidPolicyUpdate();
+        }
+        smartWalletCodehashFrozen[codehash] = true;
+        emit SmartWalletCodehashFrozen(codehash, msg.sender);
+    }
+
+    /// @notice Only the Governance Safe may immediately unfreeze a frozen smart-wallet codehash.
+    function unfreezeSmartWalletCodehash(bytes32 codehash) external onlyOwner {
+        if (!smartWalletCodehashFrozen[codehash]) revert InvalidPolicyUpdate();
+        smartWalletCodehashFrozen[codehash] = false;
+        emit SmartWalletCodehashUnfrozen(codehash);
+    }
+
+    /// @notice Permanent Governance Safe revocation of an approved smart-wallet codehash post-seal.
+    /// @dev Re-admission requires the full 7-day timelock. Existing holders can still sell out (!zeroForOne).
+    function revokeSmartWalletCodehash(bytes32 codehash) external onlyOwner {
+        if (!policySealed || !approvedSmartWalletCodehash[codehash]) revert InvalidPolicyUpdate();
+        approvedSmartWalletCodehash[codehash] = false;
+        smartWalletCodehashFrozen[codehash] = false;
+        emit SmartWalletCodehashSet(codehash, false);
     }
 
     /// @notice Post-seal 7-day timelocked admission of a reviewed smart-wallet proxy runtime codehash.
@@ -205,6 +261,7 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
         if (
             wallet == address(0) || wallet == genesisTreasury || wallet.code.length == 0
                 || _isEip7702Delegation(wallet) || !approvedSmartWalletCodehash[wallet.codehash]
+                || smartWalletCodehashFrozen[wallet.codehash]
                 || (msg.sender != wallet
                     && (operatorRole[msg.sender] != OperatorRole.SettlementInput || !isOperator(msg.sender)))
         ) revert UnauthorizedWalletRegistration();
@@ -436,7 +493,10 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
         if (recipient == genesisTreasury) return _validGenesisTreasury();
         if (isOperator(recipient)) return true;
         if (_isEoaOrEip7702(recipient)) return registeredWallet[recipient];
-        if (registeredSmartWallet[recipient] && recipient.code.length != 0 && approvedSmartWalletCodehash[recipient.codehash]) {
+        if (
+            registeredSmartWallet[recipient] && recipient.code.length != 0
+                && approvedSmartWalletCodehash[recipient.codehash] && !smartWalletCodehashFrozen[recipient.codehash]
+        ) {
             return true;
         }
         bytes32 runtimeHash = contractHolderRuntimeHash[recipient];
@@ -474,7 +534,14 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
         }
     }
 
-    /// @notice Ownership cannot be renounced; post-seal 7-day module admissions require the pinned genesis Safe.
+    /// @notice Preserve Ownable2Step Safe rotation while rejecting zero, self, and Guardian collisions.
+    function transferOwnership(address newOwner) public override onlyOwner {
+        if (newOwner == address(0) || newOwner == address(this) || (guardian != address(0) && newOwner == guardian)) {
+            revert InvalidPolicyUpdate();
+        }
+        super.transferOwnership(newOwner);
+    }
+
     function renounceOwnership() public view override onlyOwner {
         revert InvalidPolicyUpdate();
     }

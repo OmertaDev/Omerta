@@ -12,6 +12,10 @@ import {Alchemist} from "../src/Alchemist.sol";
 /// @dev All authority is born at SAFE and every mint/redeem role remains unset after this script.
 contract DeployBank is Script {
     function run() external returns (address denariAddress, address transmuterAddress, address alchemistAddress) {
+        require(
+            vm.envOr("RETIRED_V1_ALLOW_LEGACY", false),
+            "DeployBank: RETIRED V1 LEGACY (set RETIRED_V1_ALLOW_LEGACY=true only for forensic/archival use)"
+        );
         uint256 expectedChainId = vm.envUint("EXPECTED_CHAIN_ID");
         address safe = _requiredAddress("SAFE");
         address assetAddress = _requiredContract("BANK_ASSET");

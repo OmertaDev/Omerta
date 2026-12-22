@@ -3,6 +3,7 @@ pragma solidity 0.8.38;
 
 import {ERC1155} from "@openzeppelin/contracts/token/ERC1155/ERC1155.sol";
 import {Ownable2Step, Ownable} from "@openzeppelin/contracts/access/Ownable2Step.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
 import {Base64} from "@openzeppelin/contracts/utils/Base64.sol";
 
@@ -21,7 +22,7 @@ import {Base64} from "@openzeppelin/contracts/utils/Base64.sol";
 ///         game server signed for it. Transfers are open — an extracted item is real property, it
 ///         survives the character, and (per the v3-step-7 rule) it is INERT in-game, so a liquid
 ///         secondary market is safe: buying one gets you a trophy, never game power.
-contract GearVault is ERC1155, Ownable2Step {
+contract GearVault is ERC1155, Ownable2Step, ReentrancyGuard {
     using Strings for uint256;
 
     // ── tokenId encoding (MIRRORS RARITY.TOKEN in rules.tail.js) ─────────────────────────────────
@@ -110,8 +111,9 @@ contract GearVault is ERC1155, Ownable2Step {
         }
     }
 
-    function mint(address to, uint256 tokenId, uint256 amount) external {
+    function mint(address to, uint256 tokenId, uint256 amount) external nonReentrant {
         require(msg.sender == minter, "GearVault: not minter");
+        require(tokenId != 0 && amount != 0, "GearVault: zero");
         // asset-layer cap on LIVE on-chain supply — fail-closed (cap 0 blocks) and survives a minter
         // swap (G-MED-1). A redeem frees exactly one slot (`redeemed`), so the bound is
         // `minted - redeemed <= cap`, i.e. the number of tokens ACTUALLY on-chain never exceeds the
@@ -139,14 +141,14 @@ contract GearVault is ERC1155, Ownable2Step {
     ///
     ///         `minted` is NOT decremented; `redeemed` is incremented, so the token vacates one
     ///         live-supply slot without ever letting live supply exceed the cap (see `mint`).
-    function redeem(uint256 tokenId, uint256 amount) external {
+    function redeem(uint256 tokenId, uint256 amount) external nonReentrant {
         require(amount != 0, "GearVault: zero");
         require(tokenId != 0, "GearVault: not redeemable"); // gearId 0 is reserved (never mintable)
         if (!_isCar(tokenId) && !_isBoat(tokenId)) {
             require(amount == 1, "GearVault: gear one at a time");
         }
-        _burn(msg.sender, tokenId, amount); // reverts if the caller doesn't hold `amount` — the proof
         redeemed[tokenId] += amount;
+        _burn(msg.sender, tokenId, amount); // reverts if the caller doesn't hold `amount` — the proof
         emit Redeemed(msg.sender, tokenId, amount);
     }
 

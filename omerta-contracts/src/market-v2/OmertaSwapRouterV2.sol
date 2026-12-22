@@ -20,6 +20,7 @@ interface IRestrictedOmrRouterPolicyV2 {
 }
 
 interface IStakingHoldingsV2 {
+    function omr() external view returns (address);
     function stakedBalance(address account) external view returns (uint256);
 }
 
@@ -34,6 +35,7 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
     uint16 public constant MAX_SELL_LIMIT_BPS = 10_000;
     uint64 public constant SELL_WINDOW = 24 hours;
     uint64 public constant SELL_POLICY_DELAY = 7 days;
+    uint64 public constant PROPOSAL_GRACE_PERIOD = 14 days;
     uint256 public constant FULL_EXIT_DUST_THRESHOLD = 100 ether;
 
     struct SwapRequest {
@@ -65,6 +67,7 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
     error Unauthorized();
     error SellLimitExceeded(uint256 attempted, uint256 remaining, uint64 resetsAt);
     error SellPolicyNotReady();
+    error SellPolicyExpired();
 
     event StakingVaultBound(address indexed stakingVault);
     event SellLimitProposed(uint16 nextSellLimitBps, uint64 executableAt);
@@ -98,7 +101,18 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
     /// @notice One-time Safe binding of OmertaEthStakingV2 so staked OMR counts toward total holdings.
     function bindStakingVault(address vault) external {
         if (governanceSafe == address(0) || msg.sender != governanceSafe) revert Unauthorized();
-        if (stakingVault != address(0) || vault.code.length == 0) revert InvalidConfiguration();
+        if (stakingVault != address(0) || vault == address(this) || vault.code.length == 0) {
+            revert InvalidConfiguration();
+        }
+        try IStakingHoldingsV2(vault).omr() returns (address vaultOmr) {
+            if (vaultOmr != address(omr)) revert InvalidConfiguration();
+        } catch {
+            revert InvalidConfiguration();
+        }
+        try IStakingHoldingsV2(vault).stakedBalance(address(this)) returns (uint256) {}
+        catch {
+            revert InvalidConfiguration();
+        }
         stakingVault = vault;
         emit StakingVaultBound(vault);
     }
@@ -129,6 +143,7 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
         if (governanceSafe == address(0) || msg.sender != governanceSafe) revert Unauthorized();
         uint64 executableAt = sellLimitExecutableAt;
         if (executableAt == 0 || block.timestamp < executableAt) revert SellPolicyNotReady();
+        if (block.timestamp > uint256(executableAt) + PROPOSAL_GRACE_PERIOD) revert SellPolicyExpired();
         uint16 prev = sellLimitBps;
         uint16 next = pendingSellLimitBps;
         sellLimitBps = next;
@@ -180,9 +195,7 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
         windowBase = activeWindow ? w.windowBase : holdingsNow;
         soldInWindow = activeWindow ? w.sold : 0;
         windowResetsAt = activeWindow ? uint64(uint256(w.windowStart) + SELL_WINDOW) : 0;
-        maxSellable = windowBase <= FULL_EXIT_DUST_THRESHOLD
-            ? windowBase
-            : (windowBase * limitBps / MAX_SELL_LIMIT_BPS);
+        maxSellable = _maxSellable(windowBase, limitBps);
         uint256 quotaRem = maxSellable > soldInWindow ? maxSellable - soldInWindow : 0;
         uint256 liquid = omr.balanceOf(account);
         remainingSellable = quotaRem < liquid ? quotaRem : liquid;
@@ -254,7 +267,7 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
             w.sold = 0;
         }
         uint256 base = w.windowBase;
-        uint256 maxAllowed = base <= FULL_EXIT_DUST_THRESHOLD ? base : (base * limitBps / MAX_SELL_LIMIT_BPS);
+        uint256 maxAllowed = _maxSellable(base, limitBps);
         uint256 nextSold = w.sold + omrSold;
         uint64 resetsAt = uint64(uint256(w.windowStart) + SELL_WINDOW);
         if (nextSold > maxAllowed) {
@@ -299,6 +312,12 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
         if (nativeDelta > 0) manager.take(request.key.currency0, request.payer, uint256(int256(nativeDelta)));
         if (omrDelta > 0) manager.take(request.key.currency1, request.payer, uint256(int256(omrDelta)));
         return abi.encode(delta);
+    }
+
+    function _maxSellable(uint256 base, uint16 limitBps) private pure returns (uint256) {
+        uint256 pct = base * limitBps / MAX_SELL_LIMIT_BPS;
+        uint256 floorCap = base < FULL_EXIT_DUST_THRESHOLD ? base : FULL_EXIT_DUST_THRESHOLD;
+        return pct > floorCap ? pct : floorCap;
     }
 
     function _isEip7702Delegation(address account) private view returns (bool) {

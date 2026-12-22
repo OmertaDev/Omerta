@@ -116,6 +116,7 @@ contract StockVault is Ownable2Step, Pausable, ReentrancyGuard, EIP712 {
 
     // ── admin (the Safe) ──
     function setKeeper(address k) external onlyOwner {
+        require(k == address(0) || k != allocationSigner, "SV: role collision");
         keeper = k;
         emit KeeperSet(k);
     }
@@ -123,6 +124,7 @@ contract StockVault is Ownable2Step, Pausable, ReentrancyGuard, EIP712 {
     /// @notice Enable/rotate the activity-allocation attestor. Setting zero is an explicit Safe
     ///         rollback to the legacy keeper-only rail; production should arm this before the keeper.
     function setAllocationSigner(address signer_) external onlyOwner {
+        require(signer_ == address(0) || (signer_ != keeper && signer_ != owner()), "SV: role collision");
         allocationSigner = signer_;
         emit AllocationSignerSet(signer_);
     }
@@ -157,8 +159,10 @@ contract StockVault is Ownable2Step, Pausable, ReentrancyGuard, EIP712 {
 
     /// @notice Tranche management: the Safe pulls unspent stock back (the VoucherClaim.sweep precedent).
     ///         Routes to a Safe-chosen `to`, never a fixed recipient, so a misconfig can't trap the pull.
-    function sweep(address token, address to, uint256 amount) external onlyOwner {
+    function sweep(address token, address to, uint256 amount) external onlyOwner nonReentrant {
+        require(token != address(0), "SV: zero token");
         require(to != address(0), "SV: zero recipient");
+        require(to != address(this), "SV: self recipient");
         IERC20(token).safeTransfer(to, amount);
         emit Swept(token, to, amount);
     }
@@ -231,6 +235,7 @@ contract StockVault is Ownable2Step, Pausable, ReentrancyGuard, EIP712 {
 
     function _deliver(uint256 deliveryId, address token, address to, uint256 units) private {
         require(to != address(0), "SV: zero recipient");
+        require(to != address(this), "SV: self recipient");
         require(token != address(0), "SV: zero token");
         require(units != 0, "SV: zero units");
         require(!usedDeliveryId[deliveryId], "SV: replay");
@@ -242,7 +247,14 @@ contract StockVault is Ownable2Step, Pausable, ReentrancyGuard, EIP712 {
         if (cap != 0) require(newTotal <= cap, "SV: daily cap");
         deliveredOnDay[token][day] = newTotal;
 
+        uint256 vaultBefore = IERC20(token).balanceOf(address(this));
+        uint256 recipientBefore = IERC20(token).balanceOf(to);
         IERC20(token).safeTransfer(to, units); // transfers a pre-held balance; reverts if > held; NEVER mints
+        require(
+            vaultBefore - IERC20(token).balanceOf(address(this)) == units
+                && IERC20(token).balanceOf(to) - recipientBefore == units,
+            "SV: inexact transfer"
+        );
         emit Delivered(deliveryId, token, to, units);
     }
 }

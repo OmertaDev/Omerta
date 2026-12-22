@@ -29,6 +29,7 @@ interface IWave1RestrictedOmrSetup {
     function bindSettlementManager(address manager, bytes32 expectedRuntimeHash) external;
     function setOperator(address operator, IOmertaRestrictedOMRV2.OperatorRole role, bytes32 expectedRuntimeHash)
         external;
+    function setGuardianProtected(address operator, bool protected) external;
     function setContractHolder(address holder, bytes32 expectedRuntimeHash) external;
     function setGuardian(address next) external;
     function sealPolicy() external;
@@ -63,6 +64,7 @@ interface IWave1GuardedAuctionSetup {
 }
 
 interface IWave1GameCustodySetup {
+    function setGuardian(address next) external;
     function setRequiredReserve(uint256 amount) external;
     function fundReserve(uint256 amount) external;
     function activate() external;
@@ -246,7 +248,8 @@ contract DeployWave1Mainnet is Script {
         if (
             cfg.guardian == cfg.keeper || cfg.guardian == cfg.governanceSafe || cfg.keeper == cfg.governanceSafe
                 || deployer == cfg.governanceSafe || cfg.voucherSigner == cfg.governanceSafe
-                || cfg.nftSigner == cfg.governanceSafe
+                || cfg.nftSigner == cfg.governanceSafe || cfg.guardian == cfg.voucherSigner
+                || cfg.guardian == cfg.nftSigner
         ) revert RoleSeparationViolation();
         if (_isEip7702Delegation(deployer)) revert DelegatedEoaDisallowed();
         if (cfg.requireSafeContract && (cfg.governanceSafe.code.length == 0 || _isEip7702Delegation(cfg.governanceSafe))) {
@@ -257,10 +260,10 @@ contract DeployWave1Mainnet is Script {
                 && (cfg.communityRecipient.code.length == 0 || _isEip7702Delegation(cfg.communityRecipient))
         ) revert InvalidSafeContract();
         if (
-            cfg.permit2.code.length == 0 || cfg.create2Factory.code.length == 0
+            cfg.permit2 != CANONICAL_PERMIT2 || cfg.permit2.code.length == 0 || cfg.create2Factory.code.length == 0
                 || cfg.weth9 != ROBINHOOD_MAINNET_WETH9 || cfg.weth9.code.length == 0
                 || cfg.stablecoin != ROBINHOOD_MAINNET_USDG || cfg.stablecoin.code.length == 0
-                || cfg.erc6551Registry.code.length == 0
+                || cfg.erc6551Registry != CANONICAL_ERC6551_REGISTRY || cfg.erc6551Registry.code.length == 0
         ) revert InvalidAddress();
         address[5] memory recipients = [
             cfg.developerRecipient,
@@ -282,7 +285,8 @@ contract DeployWave1Mainnet is Script {
         if (
             cfg.auctionSupply != ROUTE_B_PUBLIC_SUPPLY || cfg.requiredCurrencyRaised != ROUTE_B_MIN_RAISE_WEI
                 || cfg.genesisTokenReserve == 0
-                || uint256(cfg.auctionSupply) + uint256(cfg.genesisTokenReserve) > FIXED_OMR_SUPPLY
+                || uint256(cfg.auctionSupply) + uint256(cfg.genesisTokenReserve) + cfg.gameCustodyRequiredReserve
+                    > FIXED_OMR_SUPPLY
         ) revert InvalidGenesisInventory();
         if (
             cfg.auctionStartBlock <= currentAuctionClock() || cfg.auctionDurationBlocks == 0
@@ -294,7 +298,10 @@ contract DeployWave1Mainnet is Script {
             cfg.gameCustodyDailyCapOmr == 0 || cfg.gameCustodyDailyCapOmr % 1e12 != 0
                 || (cfg.gameCustodyRequiredReserve != 0 && cfg.gameCustodyRequiredReserve % 1e12 != 0)
         ) revert InvalidGenesisInventory();
-        if (cfg.mintFeeWei == 0 || cfg.respawnFeeWei == 0) revert FeePolicyDrift();
+        if (
+            cfg.mintFeeWei == 0 || cfg.respawnFeeWei == 0 || cfg.dynastyRoyaltyBps > 10_000
+                || cfg.dynastyDailyMintCap == 0 || cfg.deedDailyMintCap == 0
+        ) revert FeePolicyDrift();
     }
 
     /// @notice Computes minimally UP-aligned Q96 floor price and 1% price tick spacing for Route B.
@@ -467,8 +474,10 @@ contract DeployWave1Mainnet is Script {
         );
         if (out.genesisCoordinator != predictedCoordinator) revert CounterfactualAddressMismatch();
 
-        (bool okHook,) = cfg.create2Factory.call(abi.encodePacked(hookSalt, hookInit));
-        if (!okHook || predictedHook.code.length == 0) revert HookMiningFailed();
+        if (predictedHook.code.length == 0) {
+            (bool okHook,) = cfg.create2Factory.call(abi.encodePacked(hookSalt, hookInit));
+            if (!okHook || predictedHook.code.length == 0) revert HookMiningFailed();
+        }
         out.hook = predictedHook;
         out.hookSalt = hookSalt;
 
@@ -635,7 +644,7 @@ contract DeployWave1Mainnet is Script {
             if (!seen) extraHolders[extraCount++] = c;
         }
 
-        uint256 totalCalls = 18 + extraCount;
+        uint256 totalCalls = 23 + extraCount;
         targets = new address[](totalCalls);
         calldatas = new bytes[](totalCalls);
         uint256 idx;
@@ -726,7 +735,18 @@ contract DeployWave1Mainnet is Script {
         calldatas[idx++] = abi.encodeCall(
             IWave1FeesSetup.setNonMintRouter, (IFeeRevenueRouter(dep.feeRevenueRouter))
         );
-        // 18: Irrevocably seal restricted transfer policy (must execute while 100% OMR is still at Safe)
+        // 18-22: Shield immutable core liveness rails from Guardian freeze & arm GameCustody Guardian pause
+        targets[idx] = dep.omr;
+        calldatas[idx++] = abi.encodeCall(IWave1RestrictedOmrSetup.setGuardianProtected, (dep.ethStaking, true));
+        targets[idx] = dep.omr;
+        calldatas[idx++] = abi.encodeCall(IWave1RestrictedOmrSetup.setGuardianProtected, (dep.hook, true));
+        targets[idx] = dep.omr;
+        calldatas[idx++] = abi.encodeCall(IWave1RestrictedOmrSetup.setGuardianProtected, (dep.positionManager, true));
+        targets[idx] = dep.omr;
+        calldatas[idx++] = abi.encodeCall(IWave1RestrictedOmrSetup.setGuardianProtected, (cfg.permit2, true));
+        targets[idx] = dep.gameCustody;
+        calldatas[idx++] = abi.encodeCall(IWave1GameCustodySetup.setGuardian, (cfg.guardian));
+        // 23: Irrevocably seal restricted transfer policy (must execute while 100% OMR is still at Safe)
         targets[idx] = dep.omr;
         calldatas[idx++] = abi.encodeCall(IWave1RestrictedOmrSetup.sealPolicy, ());
     }
@@ -761,6 +781,29 @@ contract DeployWave1Mainnet is Script {
         calldatas[4] = abi.encodeCall(IWave1GuardedAuctionSetup.fundInventory, ());
         targets[5] = dep.omr;
         calldatas[5] = abi.encodeCall(IWave1RestrictedOmrSetup.approve, (dep.guardedAuction, 0));
+    }
+
+    /// @notice Recommended atomic launch batch: combines pre-seal setup, sealPolicy(), and Route B genesis funding
+    ///         in ONE Safe MultiSend so sealPolicy() can never commit if auctionStartBlock has already passed.
+    function encodeWave1AtomicSetupAndFundingBatch(Wave1Deployment memory dep, Wave1Config memory cfg)
+        public
+        view
+        returns (address[] memory targets, bytes[] memory calldatas)
+    {
+        (address[] memory sTargets, bytes[] memory sCalls) = encodeWave1SafeSetupBatch(dep, cfg);
+        (address[] memory fTargets, bytes[] memory fCalls) = encodeWave1GenesisFundingBatch(dep, cfg);
+        uint256 sLen = sTargets.length;
+        uint256 fLen = fTargets.length;
+        targets = new address[](sLen + fLen);
+        calldatas = new bytes[](sLen + fLen);
+        for (uint256 i; i < sLen; ++i) {
+            targets[i] = sTargets[i];
+            calldatas[i] = sCalls[i];
+        }
+        for (uint256 i; i < fLen; ++i) {
+            targets[sLen + i] = fTargets[i];
+            calldatas[sLen + i] = fCalls[i];
+        }
     }
 
     /// @notice Builds the post-auction Safe batch activating ETH staking and (optionally) OMR game custody.

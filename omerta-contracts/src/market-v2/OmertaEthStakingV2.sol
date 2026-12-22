@@ -183,9 +183,15 @@ contract OmertaEthStakingV2 is Ownable2Step, ReentrancyGuard {
         _checkStaker(msg.sender);
         LockPosition storage position = _position(msg.sender, lockId);
         _checkMatureAmount(position, amount);
+        if (amount < MIN_STAKE && amount != position.amount) revert InvalidAmount();
         position.amount -= amount;
         newLockId = _createLock(msg.sender, amount);
         emit Relocked(msg.sender, lockId, newLockId, amount);
+    }
+
+    /// @notice Ownership cannot be renounced so emergency pause controls remain with the Governance Safe.
+    function renounceOwnership() public view override onlyOwner {
+        revert InvalidConfiguration();
     }
 
     function lockCount(address account) external view returns (uint256) { return _locks[account].length; }

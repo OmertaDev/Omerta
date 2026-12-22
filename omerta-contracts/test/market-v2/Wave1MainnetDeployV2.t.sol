@@ -337,9 +337,9 @@ contract Wave1MainnetDeployV2Test is Test, DeployPermit2 {
         assertGt(dep.streetDeedSettlement.code.length, 0);
         assertEq(uint160(dep.hook) & 0x3FFF, 0x35C4, "hook permission bits");
 
-        // 2. Execute atomic pre-seal Safe setup batch (18 base + 1 CommunitySafe ContractHolder = 19 calls).
+        // 2. Execute atomic pre-seal Safe setup batch (23 base + 1 CommunitySafe ContractHolder = 24 calls).
         (address[] memory setupTargets, bytes[] memory setupCalls) = script.encodeWave1SafeSetupBatch(dep, cfg);
-        assertEq(setupTargets.length, 19, "18 canonical calls + CommunitySafe contractHolder");
+        assertEq(setupTargets.length, 24, "23 canonical calls + CommunitySafe contractHolder");
         for (uint256 i; i < setupTargets.length; ++i) {
             safe.execute(setupTargets[i], setupCalls[i]);
         }

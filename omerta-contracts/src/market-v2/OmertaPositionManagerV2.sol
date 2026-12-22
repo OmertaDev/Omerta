@@ -6,6 +6,7 @@ import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol";
 import {PositionManager} from "../../lib/v4-periphery/src/PositionManager.sol";
 import {IPositionDescriptor} from "../../lib/v4-periphery/src/interfaces/IPositionDescriptor.sol";
@@ -29,9 +30,14 @@ contract OmertaPositionManagerV2 is PositionManager {
     using PoolIdLibrary for PoolKey;
     using CalldataDecoder for bytes;
 
+    uint24 public constant MIN_SIDE_TICKS = 240;
+    uint24 public constant MAX_ASYMMETRY_RATIO = 3;
+    uint64 public constant MIN_LP_HOLD_SECONDS = 60;
+
     IOmertaRestrictedOMRV2 public immutable omr;
     address public immutable genesisTreasury;
     mapping(uint256 tokenId => uint64 blockNumber) public mintedAtBlock;
+    mapping(uint256 tokenId => uint64 timestamp) public mintedAtTime;
 
     error InvalidRestrictedConfiguration();
     error RestrictedRecipient();
@@ -85,6 +91,7 @@ contract OmertaPositionManagerV2 is PositionManager {
                 _requireTwoSidedIfOmr(poolKey, tickLower, tickUpper);
             }
             mintedAtBlock[nextTokenId] = _blockNumber();
+            mintedAtTime[nextTokenId] = uint64(block.timestamp);
         } else if (action == Actions.MINT_POSITION_FROM_DELTAS) {
             (PoolKey calldata poolKey, int24 tickLower, int24 tickUpper,,, address owner,) =
                 params.decodeMintFromDeltasParams();
@@ -95,33 +102,50 @@ contract OmertaPositionManagerV2 is PositionManager {
                 _requireTwoSidedIfOmr(poolKey, tickLower, tickUpper);
             }
             mintedAtBlock[nextTokenId] = _blockNumber();
+            mintedAtTime[nextTokenId] = uint64(block.timestamp);
         } else if (action == Actions.INCREASE_LIQUIDITY) {
             (uint256 tokenId,,,,) = params.decodeModifyLiquidityParams();
             if (!privileged) {
                 if (ownerOf(tokenId) != caller) revert RestrictedPositionOwner();
+                if (_isEip7702Delegation(caller) || !omr.isRecipient(caller)) revert RestrictedRecipient();
                 (PoolKey memory poolKey, PositionInfo info) = getPoolAndPositionInfo(tokenId);
+                if (info.hasSubscriber()) revert RestrictedTransfer();
                 _requireTwoSidedIfOmr(poolKey, info.tickLower(), info.tickUpper());
             }
             mintedAtBlock[tokenId] = _blockNumber();
+            mintedAtTime[tokenId] = uint64(block.timestamp);
         } else if (action == Actions.INCREASE_LIQUIDITY_FROM_DELTAS) {
             (uint256 tokenId,,,) = params.decodeIncreaseLiquidityFromDeltasParams();
             if (!privileged) {
                 if (ownerOf(tokenId) != caller) revert RestrictedPositionOwner();
+                if (_isEip7702Delegation(caller) || !omr.isRecipient(caller)) revert RestrictedRecipient();
                 (PoolKey memory poolKey, PositionInfo info) = getPoolAndPositionInfo(tokenId);
+                if (info.hasSubscriber()) revert RestrictedTransfer();
                 _requireTwoSidedIfOmr(poolKey, info.tickLower(), info.tickUpper());
             }
             mintedAtBlock[tokenId] = _blockNumber();
+            mintedAtTime[tokenId] = uint64(block.timestamp);
         } else if (action == Actions.DECREASE_LIQUIDITY) {
             (uint256 tokenId,,,,) = params.decodeModifyLiquidityParams();
             if (!privileged) {
                 if (ownerOf(tokenId) != caller) revert RestrictedPositionOwner();
-                if (_blockNumber() <= mintedAtBlock[tokenId]) revert SameBlockLiquidityExit();
+                (, PositionInfo info) = getPoolAndPositionInfo(tokenId);
+                if (info.hasSubscriber()) revert RestrictedTransfer();
+                if (
+                    _blockNumber() <= mintedAtBlock[tokenId]
+                        || block.timestamp < uint256(mintedAtTime[tokenId]) + MIN_LP_HOLD_SECONDS
+                ) revert SameBlockLiquidityExit();
             }
         } else if (action == Actions.BURN_POSITION) {
             (uint256 tokenId,,,) = params.decodeBurnParams();
             if (!privileged) {
                 if (ownerOf(tokenId) != caller) revert RestrictedPositionOwner();
-                if (_blockNumber() <= mintedAtBlock[tokenId]) revert SameBlockLiquidityExit();
+                (, PositionInfo info) = getPoolAndPositionInfo(tokenId);
+                if (info.hasSubscriber()) revert RestrictedTransfer();
+                if (
+                    _blockNumber() <= mintedAtBlock[tokenId]
+                        || block.timestamp < uint256(mintedAtTime[tokenId]) + MIN_LP_HOLD_SECONDS
+                ) revert SameBlockLiquidityExit();
             }
         } else if (action == Actions.TAKE) {
             (Currency currency, address recipient,) = params.decodeCurrencyAddressAndUint256();
@@ -158,6 +182,21 @@ contract OmertaPositionManagerV2 is PositionManager {
         }
         (uint160 sqrtPriceX96, int24 currentTick,,) = poolManager.getSlot0(poolKey.toId());
         if (sqrtPriceX96 == 0 || tickLower >= currentTick || tickUpper <= currentTick) {
+            revert SingleSidedPositionDisallowed();
+        }
+        // Full-range positions are always balanced across the full curve.
+        if (
+            tickLower == TickMath.minUsableTick(poolKey.tickSpacing)
+                && tickUpper == TickMath.maxUsableTick(poolKey.tickSpacing)
+        ) {
+            return;
+        }
+        uint256 lowerSpan = uint256(int256(currentTick) - int256(tickLower));
+        uint256 upperSpan = uint256(int256(tickUpper) - int256(currentTick));
+        if (
+            lowerSpan < MIN_SIDE_TICKS || upperSpan < MIN_SIDE_TICKS
+                || lowerSpan > upperSpan * MAX_ASYMMETRY_RATIO || upperSpan > lowerSpan * MAX_ASYMMETRY_RATIO
+        ) {
             revert SingleSidedPositionDisallowed();
         }
     }
