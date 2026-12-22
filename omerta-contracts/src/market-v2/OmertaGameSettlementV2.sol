@@ -115,7 +115,13 @@ contract OmertaGameSettlementV2 is ReentrancyGuard {
         if (index >= _activeMulti.length) revert InvalidBinding();
         MultiSlabLane memory lane = _activeMulti[index];
         IMultiSlabTurfControllerV2(registry.multiSlabController()).closeSlab(lane.seasonId, lane.turfId);
-        multiSlabLanes[lane.seasonId][lane.turfId] = false;
+        // Finalize any expired siege atomically so escrowed ETH/OMR can never strand when pending fees == 0.
+        OmertaTurfV2.Siege memory s = registry.siege(lane.seasonId, lane.turfId);
+        if (s.expiresAt != 0 && block.timestamp >= s.expiresAt) {
+            registry.expireSiege(lane.seasonId, lane.turfId);
+        }
+        // Keep multiSlabLanes[season][turf] == true (mirroring archiveLane's bridges mapping) so late
+        // checkpoint/expireSiege calls never revert InvalidBinding and archived lanes cannot re-register.
         _activeMulti[index] = _activeMulti[_activeMulti.length - 1];
         _activeMulti.pop();
         emit MultiSlabLaneArchived(lane.seasonId, lane.turfId);

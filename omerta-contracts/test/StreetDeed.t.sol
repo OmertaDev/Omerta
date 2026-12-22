@@ -159,14 +159,25 @@ contract StreetDeedTest is Test {
     }
 
     function test_burn_during_mint_callback_does_not_free_lifetime_supply() public {
+        // Reentering redeem() inside claim()'s _safeMint callback is blocked by nonReentrant and rolls back cleanly.
         DeedSupplyBurnReceiver receiver = new DeedSupplyBurnReceiver(deed);
-        uint256 id = _mintTo(address(receiver), "Callback Street", 1);
+        StreetDeed.DeedVoucher memory v = _voucher(address(receiver), "Callback Street", "The Docks", 1);
+        bytes memory sig = _sign(v);
         vm.expectRevert();
-        deed.ownerOf(id);
-        assertEq(deed.totalDeedIdentities(), 1, "callback burn retains the issued identity");
-        _mintTo(alice, "Callback Street", 2);
-        assertEq(deed.ownerOf(id), alice);
+        deed.claim(v, sig);
+        assertEq(deed.totalDeedIdentities(), 0, "reentrant callback burn rolls back cleanly");
+        assertEq(deed.deedGeneration(deed.tokenIdFor("Callback Street")), 0, "generation untouched on rollback");
+
+        // Normal extraction + redeem + re-extraction preserves lifetime identity cap while rotating deedGeneration.
+        uint256 id = _mintTo(alice, "Callback Street", 2);
+        assertEq(deed.totalDeedIdentities(), 1);
+        assertEq(deed.deedGeneration(id), 1);
+        vm.prank(alice);
+        deed.redeem(id);
+        _mintTo(bob, "Callback Street", 3);
+        assertEq(deed.ownerOf(id), bob);
         assertEq(deed.totalDeedIdentities(), 1, "same identity is recoverable without creating supply");
+        assertEq(deed.deedGeneration(id), 2, "re-extraction advances generation to isolate TBA salt");
     }
 
     function testFuzz_reextraction_never_adds_an_identity(uint8 repetitions) public {

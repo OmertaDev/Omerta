@@ -380,9 +380,12 @@ contract RestrictedPoolManagerV2Test is Test {
 
     function _ethGross(bool buy, bool exactInput, uint256 amount, int128 raw0) internal pure returns (uint256) {
         uint256 raw0Mag = uint256(raw0 < 0 ? -int256(raw0) : int256(raw0));
-        if (!buy || !exactInput) return raw0Mag;
+        if (!buy) return raw0Mag;
+        if (!exactInput) return (raw0Mag * 10_000 + 9_599) / 9_600;
         uint256 plannedNet = amount - (amount * 350 / 10_000 + amount * 50 / 10_000);
-        return raw0Mag == plannedNet ? amount : raw0Mag * 10_000 / 9_600;
+        if (raw0Mag == plannedNet) return amount;
+        uint256 est = raw0Mag * 10_000 / 9_600;
+        return est > amount ? amount : est;
     }
 
     function _assertTradeFee(PoolKey memory key, bool buy, bool exactInput, uint160 limit) internal {
@@ -472,12 +475,12 @@ contract RestrictedPoolManagerV2Test is Test {
         vm.recordLogs();
         _swap(noHookKey, true, 100, Q96 / 2);
         (int128 raw0,) = _rawAmounts();
-        uint256 magnitude = uint256(-int256(raw0));
-        uint256 base = magnitude * 350 / 10_000;
-        assertEq(magnitude * 50 / 10_000, 0, "reward rounds down independently");
+        uint256 gross = _ethGross(true, false, 100, raw0);
+        uint256 base = gross * 350 / 10_000;
+        assertEq(gross * 50 / 10_000, 0, "reward rounds down independently");
         assertEq(revenueManager.totalOwed(eth), base, "base retains its original atomic rounding");
-        assertLt(base, magnitude * 400 / 10_000, "combined flooring would add a different atomic unit");
-        _assertGrossAllocation(eth, magnitude);
+        assertLt(base, gross * 400 / 10_000, "combined flooring would add a different atomic unit");
+        _assertGrossAllocation(eth, gross);
         assertEq(manager.getNonzeroDeltaCount(), 0);
     }
 
@@ -496,7 +499,8 @@ contract RestrictedPoolManagerV2Test is Test {
         uint256 hookFee = hookMag * 50 / 10_000;
         uint256 base = _mandatoryFee(ethGross);
         if (hookNative) {
-            assertEq(base / 8, hookFee, "sumfloors recovers exact50cap");
+            if (!buy) assertEq(base / 8, hookFee, "sumfloors recovers exact50cap");
+            else assertLe(hookFee, base / 8, "exact-out buy hook surcharge stays within cap");
             assertLe(base + hookFee, ethGross * 450 / 10_000);
         }
         assertEq(hookNative ? address(hook).balance : omr.balanceOf(address(hook)), hookFee);

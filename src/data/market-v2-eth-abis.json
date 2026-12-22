@@ -974,7 +974,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "780bbd2ccba75c3438a513770d2600ff7ab5d62571b36d8cf2d7c8cca7599f40",
+      "artifactSha256": "c23d97e1e1cbf500673a26f9760a9d8a8ab6d01191b59f44d18e13865bb40be8",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -982,8 +982,8 @@
         "version": "0.8.38+commit.1835d247",
         "viaIr": true
       },
-      "creationBytecodeHash": "0xad082cf8fbef4c18fd3498b6beee613371489fb292236e4d806abf125568ceeb",
-      "runtimeTemplateHash": "0x82c27ee6367176e9964a79a86d6f2e16ac53220b763cfa3e8c2e8e54b8999644",
+      "creationBytecodeHash": "0x3fca2d6094489722ac5e256a96b8d34aa0ae4f35c5ced1d131af66a3d08ab973",
+      "runtimeTemplateHash": "0x44d3458480f78377eef3d40bcc7aea8be174b5d0ceba14008738d26aac756783",
       "source": "src/market-v2/OmertaEthRewardsV2.sol",
       "sourcePins": {
         "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol": "0xd5ea07362ab630a6a3dee4285a74cf2377044ca2e4be472755ad64d7c5d4b69d",
@@ -1024,8 +1024,8 @@
         "lib/v4-core/src/types/PoolOperation.sol": "0x7a1a107fc1f2208abb2c9364c8c54e56e98dca27673e9441bed2b949b6382162",
         "src/market-v2/IOmertaMarketStateV2.sol": "0x6b8deba1c3a95d5b617dab08696d8b2603b4cda3b755d4976b6eb6ac28b34ab4",
         "src/market-v2/IOmertaRestrictedOMRV2.sol": "0xcea3bdf1451b2c4d60903366c75516105762384f00525c44698d84d002443a51",
-        "src/market-v2/OmertaEthRewardsV2.sol": "0xedb3d45c6679d875fb01cdbca0e90db23227550f4509e95e79812fc7e897c243",
-        "src/market-v2/OmertaSwapRouterV2.sol": "0x3b9176bb435e2c71ae1b672788774aba0c1b5114314923d17cf175f5b8d98495"
+        "src/market-v2/OmertaEthRewardsV2.sol": "0xe45c581ab61eec1cfdf6457d9770d95a9f56304b479a4cec5c8767edb35cb845",
+        "src/market-v2/OmertaSwapRouterV2.sol": "0x7047ed771393bc4ac2a71d44262796294de56ed44bc175dd7443f16f41783b3a"
       }
     },
     "OmertaEthStakingV2": {
@@ -1484,7 +1484,7 @@
           "inputs": [],
           "name": "renounceOwnership",
           "outputs": [],
-          "stateMutability": "nonpayable",
+          "stateMutability": "view",
           "type": "function"
         },
         {
@@ -2122,7 +2122,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "f36e62eb71d5c2260b32c238e286932b8e890e09bb39558cc938f5d3c76946f6",
+      "artifactSha256": "10ee9860b0e6ded1cd024d1f376be397dc2b4093f6f663924563ae70cfd7411b",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -2130,8 +2130,8 @@
         "version": "0.8.38+commit.1835d247",
         "viaIr": true
       },
-      "creationBytecodeHash": "0xaefc5b1a2345c61223fde431ced9b4d29e9e409cec293dcbfa60c56d8e8b7642",
-      "runtimeTemplateHash": "0x6d32fd13633ef398bb21dcbb76e46d64c7e3af13d55ade10ea13d1ba14c20725",
+      "creationBytecodeHash": "0x3eff8ec6d6b6baa091c22235984e6551240bce5edff0bb44abeaf2f7c53ec1f6",
+      "runtimeTemplateHash": "0xde0049dab966ec5938232a0e41815459904ca132891a0d5336bb056f5146e382",
       "source": "src/market-v2/OmertaEthStakingV2.sol",
       "sourcePins": {
         "lib/openzeppelin-contracts/contracts/access/Ownable.sol": "0xff6d0bb2e285473e5311d9d3caacb525ae3538a80758c10649a4d61029b017bb",
@@ -2149,7 +2149,7 @@
         "lib/openzeppelin-contracts/contracts/utils/math/Math.sol": "0x59973a93b1f983f94e10529f46ca46544a9fec2b5f56fb1390bbe9e0dc79f857",
         "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol": "0xc8cae21c9ae4a46e5162ff9bf5b351d6fa6a6eba72d515f3bc1bdfeda7fdf083",
         "src/market-v2/IOmertaRestrictedOMRV2.sol": "0xcea3bdf1451b2c4d60903366c75516105762384f00525c44698d84d002443a51",
-        "src/market-v2/OmertaEthStakingV2.sol": "0x3ac106f68394100f822713c13de3d34c8e8afc1679fb4b797aef09c789e5de7e"
+        "src/market-v2/OmertaEthStakingV2.sol": "0xfa3569325cf50ac0dcbcde78c3a954d27cb489cd59dd40845117005dc20f41e0"
       }
     },
     "OmertaHookV2": {
@@ -4168,7 +4168,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "478443a99345e4d383e616816092bfbeffc45012b42a2950df8e2fbb16ce7ee1",
+      "artifactSha256": "1caed42eaafe0f26c344caa2780cbd5b79521903f939fa7a6703e0157a88ad5b",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -4456,7 +4456,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "f6fe5f4b83e5c7f00d594200ce56b34e3ced76e65f57bc1a59ab85ea990751bc",
+      "artifactSha256": "440b0bb37ae4211fb06409966faedef6ea873147badc42f8b1fae266d1acd58b",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -6225,7 +6225,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "c753106647bfb48b7f5355755a927635aa20d519d39cc6ea6dd4a81841a6e921",
+      "artifactSha256": "d495c1ed0840e5e208f754622d4c920aea08e370fecbbdacb68ca92222d5e417",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -6233,8 +6233,8 @@
         "version": "0.8.38+commit.1835d247",
         "viaIr": false
       },
-      "creationBytecodeHash": "0x21fd5dd55fb98522e016d950600875b22bd3b7b9d227908a963ebaec2ca0c755",
-      "runtimeTemplateHash": "0xa2e2675a92f23d0160800c5ff9c15d8e7d73b19ae438250d6e265f325e98b8fe",
+      "creationBytecodeHash": "0x0e84e352f4dda4e2c14c197b1e7656061f0333e1c84294550386044ba45559cc",
+      "runtimeTemplateHash": "0x75e427f81747e6c81cd6bacf77f25ce3ec6c3d0136614574f4b8e0981f2d3a66",
       "source": "src/market-v2/core/OmertaPoolManagerV2.sol",
       "sourcePins": {
         "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol": "0x74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2",
@@ -6282,7 +6282,7 @@
         "lib/v4-core/src/types/PoolOperation.sol": "0x7a1a107fc1f2208abb2c9364c8c54e56e98dca27673e9441bed2b949b6382162",
         "lib/v4-core/src/types/Slot0.sol": "0x8b4912fac7e25ea680056748121113f902d56f8b2640f421d5c38d438db11c1b",
         "src/market-v2/IOmertaRestrictedOMRV2.sol": "0xcea3bdf1451b2c4d60903366c75516105762384f00525c44698d84d002443a51",
-        "src/market-v2/core/OmertaPoolManagerV2.sol": "0x50701b0262b975f934a4028869c2208bb0050c16880d4fae0d3693abc6c92511"
+        "src/market-v2/core/OmertaPoolManagerV2.sol": "0xd61ddb19615c4adbdf729e46f895d3562871862be92dae58a2d8c2d7be283595"
       }
     }
   },
@@ -6482,10 +6482,10 @@
       "sha256Lf": "d6af03909291e3d5d3d33a59da87b51952492bf5feef9f55538b7272616f6654"
     },
     "src/market-v2/OmertaEthRewardsV2.sol": {
-      "sha256Lf": "0feb8c0f610b04b40dcc6b8178e752061c5401668bb17b201665b32f6a69698a"
+      "sha256Lf": "467f7d0ab7a0a824febe30615795d02281d28d51966d95d99d7582eaa3a62651"
     },
     "src/market-v2/OmertaEthStakingV2.sol": {
-      "sha256Lf": "df0758b6969bef460ec36e45e93c847c220917ba7536c04f38f37fb0343cc1f8"
+      "sha256Lf": "c3820e66b6f741a33606b4a24ae8298fa7a2441c0863d942546273fdb5dfc382"
     },
     "src/market-v2/OmertaHookV2.sol": {
       "sha256Lf": "4d4adbdf6c2d2d1d69be7c5d96d1a495dc64fc7e2776bd5fc5c1b8e4cdb10e8c"
@@ -6494,10 +6494,10 @@
       "sha256Lf": "ce29ec75f615068713c66cb54de5d97e62bf494b60a0cc1c93f7dbcaa2e538c3"
     },
     "src/market-v2/OmertaSwapRouterV2.sol": {
-      "sha256Lf": "6a7091ff93b492733c420249c48552b927f09b02023f24a4cbb06ea41f7c286e"
+      "sha256Lf": "8094784d974ce2a180cb65f1e984a3433b27fa25d6e87e87bf636125a22ae959"
     },
     "src/market-v2/core/OmertaPoolManagerV2.sol": {
-      "sha256Lf": "d4ebe3de1089782f0a4cfb33a6c0c812dec4201012aeafec3cd5d89848d99f9c"
+      "sha256Lf": "0eb85293061b40718df2ebf0ed5cc017a5387c27b2bf91d33b378d3d82a2a623"
     }
   }
 }

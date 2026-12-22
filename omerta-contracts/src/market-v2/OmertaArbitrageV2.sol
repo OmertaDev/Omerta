@@ -21,6 +21,8 @@ import {TickMath} from "v4-core/libraries/TickMath.sol";
 contract OmertaArbitrageV2 is IUnlockCallback, ReentrancyGuard {
     using PoolIdLibrary for PoolKey;
 
+    uint64 public constant COMMITMENT_TTL = 5 minutes;
+
     struct Commitment {
         bytes32 planHash;
         uint64 blockNumber;
@@ -42,6 +44,7 @@ contract OmertaArbitrageV2 is IUnlockCallback, ReentrancyGuard {
     uint128 public immutable maxInput;
     PoolKey private _canonical;
     mapping(address => Commitment) public commitments;
+    mapping(address => uint64) public commitmentTimestamp;
     mapping(address => uint256) public claimable;
     uint256 public totalClaimable;
     bytes32 private _activePlan;
@@ -110,6 +113,7 @@ contract OmertaArbitrageV2 is IUnlockCallback, ReentrancyGuard {
         if (planHash == bytes32(0)) revert InvalidPlan();
         uint64 blk = _blockNumber();
         commitments[msg.sender] = Commitment(planHash, blk);
+        commitmentTimestamp[msg.sender] = uint64(block.timestamp);
         emit Committed(msg.sender, planHash, blk);
     }
 
@@ -124,11 +128,15 @@ contract OmertaArbitrageV2 is IUnlockCallback, ReentrancyGuard {
         ) revert InvalidPlan();
         bytes32 h = hashPlan(msg.sender, plan);
         Commitment memory c = commitments[msg.sender];
+        uint64 committedAt = commitmentTimestamp[msg.sender];
         uint256 nowBlock = _blockNumber();
-        if (c.planHash != h || nowBlock <= c.blockNumber || nowBlock > uint256(c.blockNumber) + 256) {
+        if (
+            c.planHash != h || nowBlock <= c.blockNumber || block.timestamp > uint256(committedAt) + COMMITMENT_TTL
+        ) {
             revert InvalidCommitment();
         }
         delete commitments[msg.sender];
+        delete commitmentTimestamp[msg.sender];
         bytes memory payload = abi.encode(plan);
         _activePlan = keccak256(payload);
         profit = abi.decode(manager.unlock(payload), (uint256));

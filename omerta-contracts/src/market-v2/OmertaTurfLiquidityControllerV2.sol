@@ -46,6 +46,8 @@ contract OmertaTurfLiquidityControllerV2 is ReentrancyGuard, IUnlockCallback {
         uint256 maxOmr;
     }
 
+    uint128 public constant MIN_SLAB_LIQUIDITY = 1e12;
+
     address public immutable safe;
     IPoolManager public immutable manager;
     IERC20 public immutable omr;
@@ -79,6 +81,7 @@ contract OmertaTurfLiquidityControllerV2 is ReentrancyGuard, IUnlockCallback {
     event SlabDeployed(uint64 indexed seasonId, uint32 indexed turfId, int24 lowerTick, int24 upperTick, uint128 liquidity);
     event SlabFeesForwarded(uint64 indexed seasonId, uint32 indexed turfId, uint256 nativeFees, uint256 omrFees);
     event SlabExpired(uint64 indexed seasonId, uint32 indexed turfId, uint256 nativePrincipal, uint256 omrPrincipal);
+    event SlabEmergencyExited(uint64 indexed seasonId, uint32 indexed turfId, uint256 nativePrincipal, uint256 omrPrincipal);
 
     constructor(address safe_, address keeper_, IPoolManager manager_, PoolKey memory key_, OmertaTurfV2 registry_) {
         if (
@@ -146,17 +149,19 @@ contract OmertaTurfLiquidityControllerV2 is ReentrancyGuard, IUnlockCallback {
         emit Retired(nativeAmount, omrAmount);
     }
 
-    /// @notice Deploy protocol LP onto one registered seasonal Turf slab.
+    /// @notice Deploy protocol LP onto one registered seasonal Turf slab during the active season window.
     function deploySlab(uint64 seasonId, uint32 turfId, uint128 liquidity, uint256 maxNative, uint256 maxOmr)
         external
         onlyExecutor
         nonReentrant
     {
         if (paused) revert Paused();
-        if (liquidity == 0 || maxNative > idleNative || maxOmr > idleOmr) revert BudgetExceeded();
+        if (liquidity < MIN_SLAB_LIQUIDITY || maxNative > idleNative || maxOmr > idleOmr) revert BudgetExceeded();
         if (registry.laneSource(seasonId, turfId) != address(this)) revert InvalidConfiguration();
         (uint64 startsAt, uint64 endsAt, uint32 turfCount) = registry.seasons(seasonId);
-        if (startsAt == 0 || turfId >= turfCount || block.timestamp >= endsAt) revert InvalidConfiguration();
+        if (startsAt == 0 || turfId >= turfCount || block.timestamp < startsAt || block.timestamp >= endsAt) {
+            revert InvalidConfiguration();
+        }
 
         Slab storage s = slabs[seasonId][turfId];
         if (s.liquidity != 0 || s.closed) revert SlabActive();
@@ -186,6 +191,34 @@ contract OmertaTurfLiquidityControllerV2 is ReentrancyGuard, IUnlockCallback {
     /// @notice Permissionlessly collect earned LP fees (or expire an ended slab) and forward fees to OmertaTurfV2.
     function checkpointSlab(uint64 seasonId, uint32 turfId) external nonReentrant {
         _checkpointSlab(seasonId, turfId);
+    }
+
+    /// @notice Safe-only emergency exit of an active slab (e.g., compromised keeper griefing) back to idle custody.
+    ///         Forwards any accrued LP fees to OmertaTurfV2 and leaves the slab eligible for clean Safe redeployment.
+    function emergencyExitSlab(uint64 seasonId, uint32 turfId) external onlySafe nonReentrant {
+        Slab storage s = slabs[seasonId][turfId];
+        if (s.closed || s.liquidity == 0) revert NoSlab();
+        bytes32 salt = _salt(seasonId, turfId, s.nonce);
+        uint128 liq = s.liquidity;
+        s.liquidity = 0;
+        (BalanceDelta callerDelta, BalanceDelta feesAccrued) =
+            _modify(CallbackPayload(Op.Exit, s.lowerTick, s.upperTick, liq, salt, 0, 0));
+        if (feesAccrued.amount0() < 0 || feesAccrued.amount1() < 0) revert InvalidAccounting();
+        uint256 nativeFees = uint256(int256(feesAccrued.amount0()));
+        uint256 omrFees = uint256(int256(feesAccrued.amount1()));
+        BalanceDelta principalDelta = callerDelta - feesAccrued;
+        if (principalDelta.amount0() < 0 || principalDelta.amount1() < 0) revert InvalidAccounting();
+        uint256 returnedNative = uint256(int256(principalDelta.amount0()));
+        uint256 returnedOmr = uint256(int256(principalDelta.amount1()));
+        idleNative += returnedNative;
+        idleOmr += returnedOmr;
+        emit SlabEmergencyExited(seasonId, turfId, returnedNative, returnedOmr);
+        if (nativeFees != 0 || omrFees != 0) {
+            if (omrFees != 0) omr.forceApprove(address(registry), omrFees);
+            registry.depositFees{value: nativeFees}(seasonId, turfId, omrFees);
+            if (omrFees != 0) omr.forceApprove(address(registry), 0);
+            emit SlabFeesForwarded(seasonId, turfId, nativeFees, omrFees);
+        }
     }
 
     /// @notice Expire and close a slab after its season ends, returning LP principal to idle accounting.

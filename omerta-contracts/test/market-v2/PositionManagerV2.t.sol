@@ -365,10 +365,22 @@ contract PositionManagerV2Test is Test, DeployPermit2 {
         vm.expectRevert(OmertaPositionManagerV2.RestrictedTransfer.selector);
         positions.transferFrom(alice, bob, tokenId);
 
-        // 3. Even on a later block, approving Bob does NOT let Bob burn Alice's LP NFT.
+        // 3. Next Orbit block BEFORE 60s wall-clock hold still reverts; approving Bob also never lets Bob burn.
         vm.roll(block.number + 1);
         vm.prank(alice, alice);
         positions.approve(bob, tokenId);
+        {
+            bytes[] memory burnParams = new bytes[](2);
+            burnParams[0] = abi.encode(tokenId, uint128(0), uint128(0), bytes(""));
+            burnParams[1] = abi.encode(key.currency0, key.currency1, alice);
+            vm.prank(alice, alice);
+            vm.expectRevert(OmertaPositionManagerV2.SameBlockLiquidityExit.selector);
+            positions.modifyLiquidities(
+                abi.encode(abi.encodePacked(uint8(Actions.BURN_POSITION), uint8(Actions.TAKE_PAIR)), burnParams),
+                block.timestamp
+            );
+        }
+        vm.warp(block.timestamp + positions.MIN_LP_HOLD_SECONDS());
         {
             bytes[] memory burnParams = new bytes[](2);
             burnParams[0] = abi.encode(tokenId, uint128(0), uint128(0), bytes(""));

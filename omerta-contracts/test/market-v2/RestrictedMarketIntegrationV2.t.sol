@@ -182,8 +182,9 @@ contract RestrictedMarketIntegrationV2Test is Test {
 
     function test_realRouterExactOutputBuyAddsBaseToActualInput() public {
         (BalanceDelta delta, int128 raw0,) = _swap(true, 1 ether, Q96 / 2, 1 ether, 2 ether);
-        uint256 fee = _fees(uint256(-int256(raw0)));
-        _assertSplit(eth, uint256(-int256(raw0)));
+        uint256 gross = (uint256(-int256(raw0)) * 10_000 + 9_599) / 9_600;
+        uint256 fee = _fees(gross);
+        _assertSplit(eth, gross);
         assertEq(int256(delta.amount0()), int256(raw0) - int256(fee));
         assertEq(delta.amount1(), 1 ether);
     }
@@ -233,7 +234,7 @@ contract RestrictedMarketIntegrationV2Test is Test {
             uint256 surgeBefore = hook.owed(hookCurrency, 4);
             (BalanceDelta delta, int128 raw0, int128 raw1) =
                 _swap(true, mode == 0 ? -int256(1 ether) : int256(1 ether), Q96 / 2, 1, 2 ether);
-            uint256 ethGross = mode == 0 ? 1 ether : uint256(-int256(raw0));
+            uint256 ethGross = mode == 0 ? 1 ether : (uint256(-int256(raw0)) * 10_000 + 9_599) / 9_600;
             uint256 hookGross = mode == 0 ? uint256(int256(raw1)) : uint256(-int256(raw0));
             uint256 base = revenue.totalOwed(eth) - ethBaseBefore;
             uint256 surge = hook.owed(hookCurrency, 4) - surgeBefore;
@@ -310,8 +311,9 @@ contract RestrictedMarketIntegrationV2Test is Test {
         router.swap{value: 20 ether}(key, SwapParams(true, 9.5 ether, Q96 / 2), 0, 20 ether, uint64(block.timestamp));
         assertEq(revenue.totalOwed(eth), 0);
         (BalanceDelta delta, int128 raw0,) = _swap(true, 8 ether, Q96 / 2, 8 ether, 10 ether);
-        uint256 base = _fees(uint256(-int256(raw0)));
-        _assertSplit(eth, uint256(-int256(raw0)));
+        uint256 ethGross = (uint256(-int256(raw0)) * 10_000 + 9_599) / 9_600;
+        uint256 base = _fees(ethGross);
+        _assertSplit(eth, ethGross);
         assertGt(hook.owed(eth, 4), 0);
         assertEq(int256(delta.amount0()), int256(raw0) - int256(base + hook.owed(eth, 4)));
     }

@@ -25,6 +25,7 @@ interface IRestrictedOmrSetup {
     function bindSettlementManager(address manager, bytes32 expectedRuntimeHash) external;
     function setOperator(address operator, IOmertaRestrictedOMRV2.OperatorRole role, bytes32 expectedRuntimeHash)
         external;
+    function setGuardianProtected(address operator, bool protected) external;
     function setContractHolder(address holder, bytes32 expectedRuntimeHash) external;
     function setGuardian(address next) external;
     function sealPolicy() external;
@@ -73,6 +74,7 @@ contract DeployMarketV2 is Script {
     error InvalidSafeContract();
     error ChainIdMismatch();
     error FeePolicyDrift();
+    error DelegatedEoaDisallowed();
     error HookMiningFailed();
     error CounterfactualAddressMismatch();
 
@@ -171,7 +173,13 @@ contract DeployMarketV2 is Script {
             cfg.guardian == cfg.keeper || cfg.guardian == cfg.governanceSafe || cfg.keeper == cfg.governanceSafe
                 || cfg.poolInitializer == cfg.governanceSafe
         ) revert RoleSeparationViolation();
-        if (cfg.requireSafeContract && cfg.governanceSafe.code.length == 0) revert InvalidSafeContract();
+        if (cfg.requireSafeContract && (cfg.governanceSafe.code.length == 0 || _isEip7702Delegation(cfg.governanceSafe))) {
+            revert InvalidSafeContract();
+        }
+        if (
+            _isEip7702Delegation(cfg.developerRecipient) || _isEip7702Delegation(cfg.rwaRecipient)
+                || _isEip7702Delegation(cfg.communityRecipient)
+        ) revert DelegatedEoaDisallowed();
         if (cfg.permit2.code.length == 0 || cfg.create2Factory.code.length == 0) revert InvalidAddress();
         if (cfg.weth9 != address(0) && cfg.weth9.code.length == 0) revert InvalidAddress();
         if (cfg.poolFee != 3000 || cfg.tickSpacing != 60) revert FeePolicyDrift();
@@ -317,8 +325,10 @@ contract DeployMarketV2 is Script {
             )
         );
         (address predictedHook, bytes32 salt) = _mineHookSalt(cfg.create2Factory, keccak256(hookInit));
-        (bool okHook,) = cfg.create2Factory.call(abi.encodePacked(salt, hookInit));
-        if (!okHook || predictedHook.code.length == 0) revert HookMiningFailed();
+        if (predictedHook.code.length == 0) {
+            (bool okHook,) = cfg.create2Factory.call(abi.encodePacked(salt, hookInit));
+            if (!okHook || predictedHook.code.length == 0) revert HookMiningFailed();
+        }
         out.hook = predictedHook;
         out.hookSalt = salt;
 
@@ -353,14 +363,46 @@ contract DeployMarketV2 is Script {
         if (out.ethRewards != predictedEthRewards) revert CounterfactualAddressMismatch();
     }
 
-    /// @notice Builds the complete atomic 14-call Safe setup batch for a FullDeployment.
+    /// @notice Builds the complete atomic 18-call Safe setup batch for a FullDeployment (including core rail Guardian protection).
     function encodeFullSafeSetupBatch(FullDeployment memory dep, address permit2, address guardian)
         public
         view
         returns (address[] memory targets, bytes[] memory calldatas)
     {
-        targets = new address[](14);
-        calldatas = new bytes[](14);
+        return _encodeFullSafeSetupBatch(dep, permit2, guardian, new address[](0));
+    }
+
+    /// @notice Builds the complete atomic Safe setup batch including any deployed-contract revenue recipients as ContractHolders.
+    function encodeFullSafeSetupBatch(FullDeployment memory dep, FullDeploymentConfig memory cfg)
+        public
+        view
+        returns (address[] memory targets, bytes[] memory calldatas)
+    {
+        address[3] memory candidates = [cfg.developerRecipient, cfg.rwaRecipient, cfg.communityRecipient];
+        address[] memory extra = new address[](3);
+        uint256 count;
+        for (uint256 i; i < candidates.length; ++i) {
+            address c = candidates[i];
+            if (c == cfg.governanceSafe || c.code.length == 0 || _isEip7702Delegation(c)) continue;
+            bool seen;
+            for (uint256 j; j < count; ++j) {
+                if (extra[j] == c) { seen = true; break; }
+            }
+            if (!seen) extra[count++] = c;
+        }
+        address[] memory trimmed = new address[](count);
+        for (uint256 i; i < count; ++i) trimmed[i] = extra[i];
+        return _encodeFullSafeSetupBatch(dep, cfg.permit2, cfg.guardian, trimmed);
+    }
+
+    function _encodeFullSafeSetupBatch(
+        FullDeployment memory dep,
+        address permit2,
+        address guardian,
+        address[] memory extraHolders
+    ) private view returns (address[] memory targets, bytes[] memory calldatas) {
+        targets = new address[](18 + extraHolders.length);
+        calldatas = new bytes[](18 + extraHolders.length);
         uint256 idx;
 
         targets[idx] = dep.omr;
@@ -404,8 +446,22 @@ contract DeployMarketV2 is Script {
         calldatas[idx++] = abi.encodeCall(
             IRestrictedOmrSetup.setContractHolder, (dep.ethRewards, dep.ethRewards.codehash)
         );
+        for (uint256 i; i < extraHolders.length; ++i) {
+            targets[idx] = dep.omr;
+            calldatas[idx++] = abi.encodeCall(
+                IRestrictedOmrSetup.setContractHolder, (extraHolders[i], extraHolders[i].codehash)
+            );
+        }
         targets[idx] = dep.omr;
         calldatas[idx++] = abi.encodeCall(IRestrictedOmrSetup.setGuardian, (guardian));
+        targets[idx] = dep.omr;
+        calldatas[idx++] = abi.encodeCall(IRestrictedOmrSetup.setGuardianProtected, (dep.ethStaking, true));
+        targets[idx] = dep.omr;
+        calldatas[idx++] = abi.encodeCall(IRestrictedOmrSetup.setGuardianProtected, (dep.hook, true));
+        targets[idx] = dep.omr;
+        calldatas[idx++] = abi.encodeCall(IRestrictedOmrSetup.setGuardianProtected, (dep.positionManager, true));
+        targets[idx] = dep.omr;
+        calldatas[idx++] = abi.encodeCall(IRestrictedOmrSetup.setGuardianProtected, (permit2, true));
         targets[idx] = dep.swapRouter;
         calldatas[idx++] = abi.encodeCall(ISwapRouterSetup.bindStakingVault, (dep.ethStaking));
         targets[idx] = dep.ethRewards;
@@ -416,6 +472,16 @@ contract DeployMarketV2 is Script {
         );
         targets[idx] = dep.omr;
         calldatas[idx++] = abi.encodeCall(IRestrictedOmrSetup.sealPolicy, ());
+    }
+
+    function _isEip7702Delegation(address account) private view returns (bool) {
+        if (account.code.length != 23) return false;
+        bytes3 prefix;
+        assembly ("memory-safe") {
+            extcodecopy(account, 0, 0, 3)
+            prefix := mload(0)
+        }
+        return prefix == 0xef0100;
     }
 
     function _mineHookSalt(address factory, bytes32 initCodeHash)
@@ -485,8 +551,7 @@ contract DeployMarketV2 is Script {
         dep = deployFull(cfg, broadcaster);
         vm.stopBroadcast();
 
-        (address[] memory targets, bytes[] memory calldatas) =
-            encodeFullSafeSetupBatch(dep, cfg.permit2, cfg.guardian);
+        (address[] memory targets, bytes[] memory calldatas) = encodeFullSafeSetupBatch(dep, cfg);
         console2.log("OmertaRestrictedOMRV2:   ", dep.omr);
         console2.log("OmertaReserveFunding(0): ", dep.polFunding);
         console2.log("OmertaReserveFunding(5): ", dep.reserveFunding);

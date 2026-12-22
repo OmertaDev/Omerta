@@ -56,7 +56,7 @@ const trusted = { schemaVersion: 1, contract: 'OmertaHookV2', constructorSchema:
   creationBytecodeSha256: sha(Buffer.from(artifact.bytecode.slice(2), 'hex')),
   creationBytecodeBytes: (artifact.bytecode.length - 2) / 2 };
 const creationDefinitions = {}, reviewed = {
-  OmertaReserveFundingV2: { source: 'src/market-v2/OmertaReserveFundingV2.sol', sha256: '37278c312ef02750eb037c7da55f1244faa036bc0e58a90e0f4562b244074559',
+  OmertaReserveFundingV2: { source: 'src/market-v2/OmertaReserveFundingV2.sol', sha256: 'e61f69f56b9241d7a0566d6b588d24d4c200fa070dd8d69a415bac03b6dbd16d',
     schema: ['address', 'address', 'uint8'] },
   OmertaAuctionCoordinatorV2: { source: 'src/market-v2/OmertaAuctionCoordinatorV2.sol', sha256: '176dd1f0131d7ca7c047aa8c3a15697c93371e95094c0b6c59861c35f324b3b9',
     schema: ['address', 'address', 'address', 'address', 'address', 'uint24', 'int24', 'uint128', 'address', 'address'] },

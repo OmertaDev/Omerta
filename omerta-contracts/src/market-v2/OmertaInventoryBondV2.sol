@@ -115,14 +115,26 @@ contract OmertaInventoryBondV2 is ReentrancyGuard {
             c.safe == address(0) || c.proceedsRecipient == address(0) || c.proceedsRecipient == address(this)
                 || address(c.manager).code.length == 0 || address(c.marketState).code.length == 0
                 || Currency.unwrap(c.key.currency0) != address(0) || Currency.unwrap(c.key.currency1).code.length == 0
-                || address(c.key.hooks).code.length == 0 || c.maxObservationAge == 0 || c.maxObservationAge > 1 days
-                || c.vestingSeconds < 30 days || c.vestingSeconds > 365 days || c.minLiquidity == 0
-                || c.maxSpotDeviationTicks == 0 || c.maxSpotDeviationTicks > 2000 || c.discountBps > 50
-                || c.minNativePurchase == 0 || c.minNativePurchase > c.maxNativePurchase
+                || address(c.key.hooks).code.length == 0 || c.key.tickSpacing <= 0 || c.maxObservationAge == 0
+                || c.maxObservationAge > 1 days || c.vestingSeconds < 30 days || c.vestingSeconds > 365 days
+                || c.minLiquidity == 0 || c.maxSpotDeviationTicks == 0 || c.maxSpotDeviationTicks > 2000
+                || c.discountBps > 50 || c.minNativePurchase == 0 || c.minNativePurchase > c.maxNativePurchase
                 || c.maxNativePurchase > c.maxNativePerEpoch || c.maxNativePerEpoch > c.maxNativeLifetime
                 || c.maxOmrPerPurchase == 0 || c.maxOmrPerPurchase > c.maxOmrPerEpoch
                 || c.maxOmrPerEpoch > c.maxOmrLifetime || c.maxOmrPerEth == 0
         ) revert BadConfiguration();
+        // Verify marketState's underlying hook source binds the exact same poolKey when exposed.
+        (bool okSrc, bytes memory srcData) = address(c.marketState).staticcall(abi.encodeWithSignature("source()"));
+        if (okSrc && srcData.length == 32) {
+            address src = abi.decode(srcData, (address));
+            if (src.code.length != 0) {
+                (bool okKey, bytes memory keyData) = src.staticcall(abi.encodeWithSignature("poolKey()"));
+                if (okKey && keyData.length == 160) {
+                    PoolKey memory srcKey = abi.decode(keyData, (PoolKey));
+                    if (PoolId.unwrap(srcKey.toId()) != PoolId.unwrap(c.key.toId())) revert BadConfiguration();
+                }
+            }
+        }
         safe = c.safe;
         proceedsRecipient = c.proceedsRecipient;
         manager = c.manager;

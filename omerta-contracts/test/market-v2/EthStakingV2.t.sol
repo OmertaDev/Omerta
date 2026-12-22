@@ -467,7 +467,8 @@ contract EthStakingV2Handler is Test {
         address actor = actors[who % 3]; uint256 count = vault.lockCount(actor); if (count == 0) return;
         uint256 id = uint256(raw) % count; OmertaEthStakingV2.LockPosition memory position = vault.lockPosition(actor, id);
         if (position.amount == 0 || block.timestamp < position.unlocksAt) return;
-        uint256 amount = bound(raw, 1, position.amount);
+        uint256 minAmt = position.amount < vault.MIN_STAKE() ? position.amount : vault.MIN_STAKE();
+        uint256 amount = bound(raw, minAmt, position.amount);
         vm.prank(actor); vault.relock(id, amount);
     }
     function fund(uint96 raw) external { uint256 amount = bound(raw, 1, 1 ether); vm.deal(address(distributor), amount); distributor.fund(amount); }

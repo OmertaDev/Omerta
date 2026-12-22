@@ -48,6 +48,7 @@ contract OmertaGameCustodyV2 is EIP712, Ownable2Step, Pausable, ReentrancyGuard 
     IGameCustodyGenesisV2 public immutable genesis;
     bytes32 public immutable genesisRuntimeHash;
     address public signer;
+    address public guardian;
     uint256 public dailyCapOMR;
     bool public activated;
     uint256 public cumulativeFunded;
@@ -64,6 +65,7 @@ contract OmertaGameCustodyV2 is EIP712, Ownable2Step, Pausable, ReentrancyGuard 
     error DailyCapExceeded();
     event Activated();
     event SignerSet(address indexed signer);
+    event GuardianSet(address indexed guardian);
     event DailyCapSet(uint256 cap);
     event RequiredReserveSet(uint256 amount);
     event Deposited(address indexed payer, uint256 amount);
@@ -96,9 +98,20 @@ contract OmertaGameCustodyV2 is EIP712, Ownable2Step, Pausable, ReentrancyGuard 
     }
 
     function setSigner(address next) external onlyOwner {
-        if (next == address(0) || next == owner()) revert InvalidConfiguration();
+        if (next == address(0) || next == owner() || next == pendingOwner() || next == guardian) {
+            revert InvalidConfiguration();
+        }
         signer = next;
         emit SignerSet(next);
+    }
+
+    /// @notice Assign or revoke (address(0)) an emergency pause-only Guardian distinct from owner and signer.
+    function setGuardian(address next) external onlyOwner {
+        if (next == owner() || (next != address(0) && next == pendingOwner()) || next == signer) {
+            revert InvalidConfiguration();
+        }
+        guardian = next;
+        emit GuardianSet(next);
     }
 
     function setDailyCap(uint256 cap) external onlyOwner {
@@ -115,8 +128,27 @@ contract OmertaGameCustodyV2 is EIP712, Ownable2Step, Pausable, ReentrancyGuard 
         emit RequiredReserveSet(amount);
     }
 
-    function pause() external onlyOwner { _pause(); }
+    function pause() external {
+        if (msg.sender != owner() && (guardian == address(0) || msg.sender != guardian)) {
+            revert OwnableUnauthorizedAccount(msg.sender);
+        }
+        _pause();
+    }
     function unpause() external onlyOwner { _unpause(); }
+
+    function transferOwnership(address newOwner) public override onlyOwner {
+        if (newOwner == address(0) || newOwner == signer || newOwner == guardian) revert InvalidConfiguration();
+        super.transferOwnership(newOwner);
+    }
+
+    function _transferOwnership(address newOwner) internal override {
+        if (newOwner != address(0) && (newOwner == signer || newOwner == guardian)) revert InvalidConfiguration();
+        super._transferOwnership(newOwner);
+    }
+
+    function renounceOwnership() public view override onlyOwner {
+        revert InvalidConfiguration();
+    }
 
     /// @dev Credit the depositing wallet only after the confirmed event is indexed.
     function deposit(uint256 amount) external nonReentrant whenNotPaused {

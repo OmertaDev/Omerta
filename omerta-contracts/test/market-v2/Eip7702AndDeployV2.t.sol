@@ -327,7 +327,7 @@ contract Eip7702AndDeployV2Test is Test, DeployPermit2 {
 
         (address[] memory targets, bytes[] memory calldatas) =
             script.encodeFullSafeSetupBatch(full, permit2, cfg.guardian);
-        assertEq(targets.length, 14);
+        assertEq(targets.length, 18);
         for (uint256 i; i < targets.length; ++i) {
             safe.execute(targets[i], calldatas[i]);
         }

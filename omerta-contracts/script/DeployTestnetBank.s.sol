@@ -24,6 +24,10 @@ contract DeployTestnetBank is Script {
     }
 
     function run() external returns (Deployment memory d) {
+        require(
+            vm.envOr("RETIRED_V1_ALLOW_LEGACY", false),
+            "DeployTestnetBank: RETIRED V1 LEGACY (set RETIRED_V1_ALLOW_LEGACY=true only for forensic/archival use)"
+        );
         uint256 expectedChainId = vm.envUint("EXPECTED_CHAIN_ID");
         address safe = _requiredAddress("SAFE");
         require(expectedChainId == ROBINHOOD_TESTNET_CHAIN_ID, "DeployTestnetBank: testnet only");
