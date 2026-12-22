@@ -52,7 +52,7 @@ try {
   });
   const openStreets = async () => {
     const classic = process.env.OMERTA_UI_VARIANT === 'classic';
-    const variant = classic ? '/?ui=classic' : '/';
+    const variant = classic ? '/' : '/?ui=retro';
     await page.goto(`http://127.0.0.1:${app.server.address().port}${variant}`, { waitUntil: 'domcontentloaded' });
     if (!classic) {
       await page.locator('html[data-omerta-skin="retro"]').waitFor({ state: 'attached' });

@@ -394,6 +394,11 @@ html[data-omerta-skin="retro"] #tab-streets .noir-job-content .verbrow .prime:no
   .retro-street-live dd {font-size:13px;line-height:1.15;margin:0;padding:1px 6px}
   .retro-street-wire nav {margin-block-start:5px}
   .retro-street-wire button {min-height:36px;padding:4px 8px}
+  html[data-omerta-skin="retro"] #screen-main #tabart {height:56px;margin:0 0 10px}
+  html[data-omerta-skin="retro"] #screen-main #operation-desk #coach {padding:12px 16px}
+  html[data-omerta-skin="retro"] #screen-main #coachwrap {margin-bottom:10px}
+  html[data-omerta-skin="retro"] #tab-streets .noir-job-card > img.ico.wide {height:112px}
+  html[data-omerta-skin="retro"] #tab-streets .noir-job-content {padding:14px 18px 16px}
 }
 @media(max-width:760px) {
   html[data-omerta-skin="retro"] #tab-streets .retro-street-wire {padding:8px 10px;margin-block-end:8px}

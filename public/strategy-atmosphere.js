@@ -3,6 +3,16 @@
   'use strict';
   const districtIds = ['foundry', 'cathedral', 'neon', 'brick', 'canal', 'docks'];
   const scenes = [...districtIds.map(id => ({ id, file: `district-${id}` })), { id: 'city-atlas', file: 'city-atlas', name: 'The city atlas' }, { id: 'council-chamber', file: 'council-chamber', name: 'The council chamber' }];
+  const noirPlateFor = {
+    foundry: '/art/district-v2-foundry-960.webp',
+    docks: '/art/district-v2-docks-960.webp',
+    neon: '/art/district-v2-neon-interior-960.webp',
+    brick: '/art/district-brick-960.webp',
+    canal: '/art/district-canal-960.webp',
+    cathedral: '/art/district-cathedral-960.webp',
+    'city-atlas': '/art/citymap.jpg',
+    'council-chamber': '/art/interior-family.jpg',
+  };
   const base = '/art/grand-strategy/';
 
   window.createOmertaStrategyAtmosphere = function ({ getState }) {
@@ -91,8 +101,8 @@
       const scene = currentScene(), title = nameFor(scene), image = dialog.querySelector('.strategy-art-image');
       dialog.querySelector('h2').textContent = title;
       dialog.querySelector('.strategy-art-caption').textContent = districtIds.includes(id) ? 'District illustration · Explore the character of the city.' : 'City illustration · Original Omerta environment artwork.';
-      image.alt = `${title} — an illustrated view of Omerta`;
-      image.src = library?.get(scene.id)?.image || `${base}${scene.file}.webp`;
+      image.alt = `${title} — an illustrated view of OMERTÀ`;
+      image.src = noirPlateFor[scene.id] || library?.get(scene.id)?.image || `${base}${scene.file}.webp`;
       dialog.querySelector('[data-strategy-art-status]').textContent = '';
       paintAtmospheres();
       for (const button of dialog.querySelectorAll('[data-strategy-scene]')) button.setAttribute('aria-pressed', String(button.dataset.strategyScene === id));
@@ -101,7 +111,7 @@
     function createDialog() {
       const root = document.createElement('dialog'); root.className = 'strategy-art-dialog';
       root.setAttribute('aria-labelledby', 'strategy-art-title');
-      root.innerHTML = '<header class="strategy-art-heading"><div><p class="strategy-art-eyebrow">OMERTA · THE CITY</p><h2 id="strategy-art-title"></h2></div><button type="button" class="strategy-art-close" aria-label="Close district view">×</button></header><div class="strategy-art-stage"><img class="strategy-art-image" alt=""><video muted loop playsinline preload="none" hidden aria-label="District ambience"></video></div><footer class="strategy-art-footer"><p class="strategy-art-caption"></p><label class="strategy-art-atmosphere">Atmosphere<select data-strategy-atmosphere></select></label><button type="button" data-strategy-ambient aria-pressed="false">Play ambience</button><p data-strategy-art-status role="status" aria-live="polite"></p></footer><nav class="strategy-art-scenes" aria-label="City illustrations"></nav>';
+      root.innerHTML = '<header class="strategy-art-heading"><div><p class="strategy-art-eyebrow">OMERTÀ · THE CITY</p><h2 id="strategy-art-title"></h2></div><button type="button" class="strategy-art-close" aria-label="Close district view">×</button></header><div class="strategy-art-stage"><img class="strategy-art-image" alt=""><video muted loop playsinline preload="none" hidden aria-label="District ambience"></video></div><footer class="strategy-art-footer"><p class="strategy-art-caption"></p><label class="strategy-art-atmosphere">Atmosphere<select data-strategy-atmosphere></select></label><button type="button" data-strategy-ambient aria-pressed="false">Play ambience</button><p data-strategy-art-status role="status" aria-live="polite"></p></footer><nav class="strategy-art-scenes" aria-label="City illustrations"></nav>';
       const video = root.querySelector('video'); video.muted = true;
       video.addEventListener('error', () => {
         if (!playing) return;

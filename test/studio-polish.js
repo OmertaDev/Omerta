@@ -79,7 +79,7 @@ try {
         querySelectorAll: () => [],
       },
       URLSearchParams,
-      location: { search: '' },
+      location: { search: '?ui=retro' },
       localStorage: { getItem: (k) => (k === 'omerta_feedback' ? JSON.stringify({ volume: 80 }) : null), setItem: () => {} },
     });
     const inst = w.createOmertaRetroConsole({ getState: () => ({}), navigate: () => {} });

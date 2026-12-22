@@ -5,8 +5,12 @@
   window.createOmertaRetroConsole = function ({ getState, navigate }) {
     const uiParam = new URLSearchParams(location.search).get('ui');
     const savedUiMode = (() => { try { return typeof localStorage !== 'undefined' ? localStorage.getItem('omerta_ui_mode') : null; } catch { return null; } })();
-    if (uiParam === 'classic' || (savedUiMode === 'classic' && uiParam !== 'retro')) {
-      try { delete document.documentElement.dataset.omertaSkin; } catch { /* noop */ }
+    const retroActive = uiParam === 'retro' || (savedUiMode === 'retro' && uiParam !== 'classic');
+    if (!retroActive) {
+      try {
+        delete document.documentElement.dataset.omertaSkin;
+        delete document.documentElement.dataset.retroTheme;
+      } catch { /* noop */ }
       return { render() {} };
     }
     const root = document.documentElement;
@@ -1686,7 +1690,8 @@
             btn.append(kbd);
           }
           const lbl = document.createElement('span');
-          lbl.textContent = tabs[tabId] || tabId;
+          const rawLabel = tabs[tabId] || (tabId ? tabId.charAt(0).toUpperCase() + tabId.slice(1) : '');
+          lbl.textContent = rawLabel;
           btn.append(lbl);
           btn.addEventListener('click', () => openScreen(tabId));
           pinGroup.append(btn);

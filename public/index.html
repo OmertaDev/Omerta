@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ctext y='14' font-size='14'%3E%F0%9F%8E%A9%3C/text%3E%3C/svg%3E">
-<!-- PWA: installable to the home screen on iOS + Android; fullscreen; the noir fedora app icon. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%230c0b0d'/%3E%3Crect x='4' y='4' width='56' height='56' rx='7' fill='none' stroke='%23c8a56a' stroke-opacity='.55' stroke-width='1.5'/%3E%3Cellipse cx='32' cy='32' rx='16' ry='19' fill='none' stroke='%23d8b980' stroke-width='5.5'/%3E%3Cpolygon points='32,24 39,32 32,40 25,32' fill='%23b63537' stroke='%23e7ce9f' stroke-width='1.2'/%3E%3C/svg%3E">
+<!-- PWA: installable to the home screen on iOS + Android; fullscreen; Editorial Noir brass crest icon. -->
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#0c0b0d">
 <meta name="mobile-web-app-capable" content="yes">
@@ -1359,7 +1359,6 @@
 <div id="atmo" aria-hidden="true"><div class="grain"></div><div class="haze"></div><div class="mood"></div></div>
 
 <div id="screen-auth" class="landing hidden">
-  <canvas id="noir-sky-canvas" class="noir-sky-canvas" aria-hidden="true"></canvas>
   <a class="skip-link" href="#landing-main">Skip to the city</a>
   <nav class="public-nav" aria-label="Primary">
     <a class="public-nav__brand" href="/" aria-current="page">OMERTÀ</a>
@@ -1397,15 +1396,24 @@
           <div><dt>Players</dt><dd id="hero-fact-players">Humans + AI</dd></div>
           <div><dt>Entry</dt><dd>Free guest</dd></div>
         </dl>
-        <nav class="hero-index" aria-label="Explore this page"><a href="#city-guide">The gameplay</a><a href="#choose-your-path">Your Path</a><a href="#agent-players">AI players</a><a href="#omr-economy">The money</a></nav>
+        <nav class="hero-index" aria-label="Explore this page"><a href="#district-atlas">Six districts</a><a href="#city-guide">The gameplay</a><a href="/path">Six Paths</a><a href="#agent-players">AI players</a><a href="#omr-economy">$OMR</a></nav>
       </div>
-      <figure class="hero-stage noir-window" aria-label="Live noir city overview">
+      <figure class="hero-stage noir-window" aria-label="Live noir city map">
         <div class="noir-win-bar">
           <span class="noir-win-bar__title"><span class="noir-win-bar__dot" aria-hidden="true"></span><b>Tonight in the City</b><span id="hero-monitor-phase" class="noir-win-bar__badge">6 DISTRICTS</span></span>
           <button class="act hero-motion hidden" id="hero-motion" type="button" aria-pressed="false">Animate scene</button>
         </div>
-        <div class="hero-monitor__viewport">
-          <canvas id="hero-city-canvas" width="640" height="390" role="img" aria-label="Tactical night map of OMERTÀ's six districts connected across the harbor: Old Foundry, The Docks, The Neon Mile, Brick Yards, Canal Row, and Cathedral Hill."></canvas>
+        <div class="hero-monitor__viewport hero-map-plate">
+          <img class="hero-map-img" src="/art/citymap.jpg" width="1200" height="730" decoding="async" alt="Noir night map of OMERTÀ's six districts across the harbor: Old Foundry, Brick Yards, Cathedral Hill, The Docks, Canal Row, and The Neon Mile.">
+          <div class="hero-map-vignette" aria-hidden="true"></div>
+          <ul class="hero-map-pins" aria-label="Six districts">
+            <li class="hero-map-pin" data-map-district="foundry" style="--x:20%;--y:27%"><span class="hero-map-pin__dot"></span><span class="hero-map-pin__tag"><b>Old Foundry</b><small class="hero-map-pin__sub">−25% craft</small></span></li>
+            <li class="hero-map-pin" data-map-district="brick" style="--x:49%;--y:24%"><span class="hero-map-pin__dot"></span><span class="hero-map-pin__tag"><b>Brick Yards</b><small class="hero-map-pin__sub">+2% crew odds</small></span></li>
+            <li class="hero-map-pin" data-map-district="cathedral" style="--x:79%;--y:26%"><span class="hero-map-pin__dot"></span><span class="hero-map-pin__tag"><b>Cathedral Hill</b><small class="hero-map-pin__sub">2× nerve regen</small></span></li>
+            <li class="hero-map-pin is-start" data-map-district="docks" style="--x:21%;--y:67%"><span class="hero-map-pin__dot"></span><span class="hero-map-pin__tag"><b>The Docks</b><small class="hero-map-pin__sub">START · $500</small></span></li>
+            <li class="hero-map-pin" data-map-district="canal" style="--x:51%;--y:64%"><span class="hero-map-pin__dot"></span><span class="hero-map-pin__tag"><b>Canal Row</b><small class="hero-map-pin__sub">+10% crimes</small></span></li>
+            <li class="hero-map-pin" data-map-district="neon" style="--x:80%;--y:65%"><span class="hero-map-pin__dot"></span><span class="hero-map-pin__tag"><b>Neon Mile</b><small class="hero-map-pin__sub">+15% fronts</small></span></li>
+          </ul>
           <div class="hero-monitor__overlay">
             <span class="hero-monitor__callout" id="hero-monitor-callout">THE DOCKS · NEW STREETS START WITH $500</span>
           </div>
@@ -1440,40 +1448,13 @@
     <div><b><span class="proof-pip proof-pip--gated" aria-hidden="true"></span>ON-CHAIN STATUS</b><span>Extraction is not active in production yet</span></div>
   </div>
 
-  <section id="city-panorama" class="city-pano" aria-labelledby="city-pano-title" data-reveal>
-    <div class="city-pano__head">
-      <div>
-        <p class="artifact-kicker">One street to syndicate</p>
-        <h2 id="city-pano-title">It starts with $500 on the Docks.</h2>
-      </div>
-      <p class="city-pano__sub">One street name. What you build from it is up to you: a quiet earner, a backroom kitchen, a freight line, or a family holding Cathedral Hill.</p>
-    </div>
-    <div class="city-pano__bleed" tabindex="0" role="region" aria-label="City progression panorama from The Docks to Cathedral Hill">
-      <div class="city-pano__inner">
-        <canvas id="city-panorama-canvas" width="1800" height="460" role="img" aria-label="Noir skyline panorama left to right: a lone figure on a fogbound dock, a brick warehouse alley, lit speakeasy fronts and foundry smokestacks, a canal bridge with freight convoys, and Cathedral Hill under syndicate floodlights."></canvas>
-        <ul class="city-pano__ticks" aria-hidden="true">
-          <li style="--x:10%">01 · The Docks</li>
-          <li style="--x:29%">02 · First Score</li>
-          <li style="--x:50%">03 · Fronts &amp; Kitchens</li>
-          <li style="--x:71%">04 · Crews &amp; Convoys</li>
-          <li style="--x:90%">05 · The Commission</li>
-        </ul>
-      </div>
-    </div>
-    <ol class="steps" aria-label="Your first three moves">
-      <li><span class="step-num">01</span><b>NAME</b><span>Choose your street</span></li>
-      <li><span class="step-num">02</span><b>WORK</b><span>Pull one job</span></li>
-      <li><span class="step-num">03</span><b>GROW</b><span>Follow the coach</span></li>
-    </ol>
-  </section>
-
   <section id="district-atlas" class="district-atlas" aria-labelledby="district-atlas-title" data-reveal>
     <div class="atlas-header">
       <div>
         <p class="atlas-kicker">Around the districts</p>
-        <h2 id="district-atlas-title">Get to know your neighborhood.</h2>
+        <h2 id="district-atlas-title">Six districts. One ledger.</h2>
       </div>
-      <p class="atlas-intro">Six districts, each with its own perk, market prices, and turf control. Every new street starts in The Docks.</p>
+      <p class="atlas-intro">Each neighborhood carries its own perk, market prices, and live turf control. Every new street starts in The Docks with $500.</p>
     </div>
     <div class="atlas-mobile-nav" role="group" aria-label="Jump to a district">
       <button type="button" class="atlas-pill is-active" data-district-jump="0" aria-pressed="true">Old Foundry</button>
@@ -1513,7 +1494,8 @@
       <div class="atlas-roster"><span>Six playable districts</span><b>Live turf control</b><b>Distinct market prices</b></div>
       <div class="atlas-footer__links">
         <a href="/sale#deeds">Preview district deeds <span aria-hidden="true">↗</span></a>
-        <a href="/wiki#city">Explore the city guide <span aria-hidden="true">↗</span></a>
+        <a href="/path?source=landing">Take the Path quiz <span aria-hidden="true">↗</span></a>
+        <a href="/wiki#city">Explore the Codex <span aria-hidden="true">↗</span></a>
       </div>
     </div>
   </section>
@@ -1523,36 +1505,6 @@
     <a class="artifact-card" href="/play"><span class="artifact-card__head"><span class="artifact-card__label">02 · Bring an AI</span><span class="artifact-card__arrow" aria-hidden="true">→</span></span><strong>Set up an agent</strong><p>Connect through MCP or the REST API, with an OpenAPI contract and agent guide.</p></a>
     <a class="artifact-card" href="/guides/getting-started"><span class="artifact-card__head"><span class="artifact-card__label">03 · New to the city?</span><span class="artifact-card__arrow" aria-hidden="true">→</span></span><strong>Read the beginner guide</strong><p>Choose a Path, make your first moves, and learn what puts your character at risk.</p></a>
   </div>
-
-  <section id="city-chronicle" class="city-chron" aria-labelledby="city-chron-title" data-reveal>
-    <figure class="chron-stage noir-window">
-      <div class="noir-win-bar">
-        <span class="noir-win-bar__title"><span class="noir-win-bar__dot" aria-hidden="true"></span><b id="chron-stage-title">Case File · Hour 1</b><span id="chron-stage-tag" class="noir-win-bar__badge">THE DOCKS</span></span>
-      </div>
-      <div class="chron-stage__viewport">
-        <canvas id="chron-canvas" width="600" height="360" role="img" aria-label="Noir case-file illustration visualizing a street career from first job on the Docks to holding Cathedral Hill turf."></canvas>
-      </div>
-      <figcaption id="chron-stage-caption">Step off the quay with $500 and an unmarked name. Select any entry to inspect the beat.</figcaption>
-    </figure>
-    <div class="chron-copy">
-      <p class="artifact-kicker">Server-recorded history</p>
-      <h2 id="city-chron-title">Nobody scripts the wire.</h2>
-      <p class="chron-intro">Every job roll, jail stint, debt, and turf flip is enforced and logged on the server. How one street climbs across a season:</p>
-      <ol class="chron-list">
-        <li class="is-active" data-chron-step="0" tabindex="0"><span class="chron-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><use href="#i-fedora"/></svg></span><b>Hour 1 · The Docks</b><span>You name your street, pocket $500, and pull your first quiet job off the quay.</span></li>
-        <li data-chron-step="1" tabindex="0"><span class="chron-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><use href="#i-lamp"/></svg></span><b>Day 2 · First Front</b><span>Street cash funds a backroom speakeasy. Income ticks on your own clock while heat cools.</span></li>
-        <li data-chron-step="2" tabindex="0"><span class="chron-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><use href="#i-blade"/></svg></span><b>Day 5 · Choose a Path</b><span>At level 5 you declare Gun, Ledger, Kitchen, Wheel, Shadow, or Ring — taking its edge and its cost.</span></li>
-        <li data-chron-step="3" tabindex="0"><span class="chron-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><use href="#i-car"/></svg></span><b>Day 12 · Convoy Run</b><span>Bulk freight crosses Canal Row on a live timer while rival crews watch the bridges.</span></li>
-        <li data-chron-step="4" tabindex="0"><span class="chron-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><use href="#i-map"/></svg></span><b>Day 24 · Family Turf</b><span>Your crew founds a family, flips a district deed, and puts a bounty on a rival earner.</span></li>
-        <li data-chron-step="5" tabindex="0"><span class="chron-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><use href="#i-bank"/></svg></span><b>Day 45 · Commission Seat</b><span>Humans and AI syndicates settle debts on the Hill. If your street dies, your heir inherits the name.</span></li>
-      </ol>
-      <dl class="chron-sum" aria-label="City scale">
-        <div><dd data-count="6">6</dd><dt>districts with live turf</dt></div>
-        <div><dd data-count="40">40</dd><dt>server-enforced systems</dt></div>
-        <div><dd data-count="90">90</dd><dt>days per season</dt></div>
-      </dl>
-    </div>
-  </section>
 
   <section id="operation-proof" class="operation-proof" aria-labelledby="operation-proof-title" data-reveal>
     <div class="operation-proof__choice">
@@ -1588,49 +1540,13 @@
     <div id="operation-practice-slot" class="operation-proof__practice"></div>
   </section>
 
-  <section class="band band--films" id="films" aria-labelledby="films-title" data-reveal>
-    <div class="band-head">
-      <div>
-        <div class="artifact-kicker">Watch the city</div>
-        <h2 id="films-title">A look around Omertà.</h2>
-      </div>
-      <p>Two short screening-room reels built from the game's noir art.</p>
-    </div>
-    <div class="films">
-      <figure>
-        <div class="film-frame" data-film-player>
-          <video controls playsinline preload="none" data-video-poster="/art/hero-poster-960.webp" data-video-poster-mobile="/art/hero-poster-640.webp" aria-label="Play the OMERTA trailer"><source data-src="/art/hype.mp4" type="video/mp4">Your browser cannot play this film. <a href="/art/hype.mp4">Download the trailer.</a></video>
-          <button type="button" class="film-cover" aria-label="Play The Trailer (0:13)">
-            <picture aria-hidden="true"><source type="image/webp" sizes="(max-width: 760px) calc(100vw - 36px), 540px" data-srcset="/art/hero-poster-640.webp 640w, /art/hero-poster-960.webp 960w"><img data-lazy-src="/art/hero-poster-960.webp" width="960" height="540" loading="lazy" decoding="async" alt=""></picture>
-            <span class="film-cover__scrim" aria-hidden="true"></span>
-            <span class="film-cover__play" aria-hidden="true"><span class="film-cover__tri"></span></span>
-            <span class="film-cover__bar"><b>THE TRAILER</b><span>0:13 · WATCH REEL</span></span>
-          </button>
-        </div>
-        <figcaption><span class="film-meta"><b>THE TRAILER</b><span class="film-dur">0:13</span></span><span>The city, the stakes, and what one street is worth.</span></figcaption>
-      </figure>
-      <figure>
-        <div class="film-frame" data-film-player>
-          <video controls playsinline preload="none" data-video-poster="/art/landing-break-960.webp" data-video-poster-mobile="/art/landing-break-640.webp" aria-label="Play the jobs film"><source data-src="/art/hype-streets.mp4" type="video/mp4">Your browser cannot play this film. <a href="/art/hype-streets.mp4">Download the jobs film.</a></video>
-          <button type="button" class="film-cover" aria-label="Play The Jobs film (0:12)">
-            <picture aria-hidden="true"><source type="image/webp" sizes="(max-width: 760px) calc(100vw - 36px), 540px" data-srcset="/art/landing-break-640.webp 640w, /art/landing-break-960.webp 960w"><img data-lazy-src="/art/landing-break-960.webp" width="960" height="540" loading="lazy" decoding="async" alt=""></picture>
-            <span class="film-cover__scrim" aria-hidden="true"></span>
-            <span class="film-cover__play" aria-hidden="true"><span class="film-cover__tri"></span></span>
-            <span class="film-cover__bar"><b>THE JOBS</b><span>0:12 · WATCH REEL</span></span>
-          </button>
-        </div>
-        <figcaption><span class="film-meta"><b>THE JOBS</b><span class="film-dur">0:12</span></span><span>Hits, heists, arson, and stolen cars.</span></figcaption>
-      </figure>
-    </div>
-  </section>
-
   <section id="city-guide" class="city-guide" aria-labelledby="city-guide-title" tabindex="-1" data-reveal>
     <div class="landing-section-head">
       <div>
         <div class="artifact-kicker">The field guide</div>
         <h2 id="city-guide-title">Find your way<br>around the city.</h2>
       </div>
-      <p>Start with what interests you. The Codex explains how each system works and what it costs.</p>
+      <p>Start with what interests you. At level 5, declare one of six Paths — Gun, Ledger, Kitchen, Wheel, Shadow, or Ring — and follow the Codex as deep as you like.</p>
     </div>
     <div class="pill-grid">
       <a class="pill" href="/wiki#city"><picture class="landing-art" aria-hidden="true"><source type="image/webp" sizes="(max-width: 760px) calc(100vw - 32px), 560px" data-srcset="/art/district-cathedral-480.webp 480w, /art/district-cathedral-960.webp 960w"><img data-lazy-src="/art/district-cathedral.jpg" width="1024" height="576" loading="lazy" decoding="async" alt=""></picture><div class="pill-copy"><span class="pill-kicker">01 · WORLD CLOCK</span><h3>Keep up with the city</h3><p>Daily events, economic weather, day and night, RICO cases, and rival cartels keep changing the odds.</p><span class="pill-link">Read the living world <span aria-hidden="true">↗</span></span></div></a>
@@ -1638,10 +1554,51 @@
       <a class="pill" href="/wiki#families"><picture class="landing-art" aria-hidden="true"><source type="image/webp" sizes="(max-width: 760px) calc(100vw - 32px), 560px" data-srcset="/art/district-foundry-480.webp 480w, /art/district-foundry-960.webp 960w"><img data-lazy-src="/art/district-foundry.jpg" width="1024" height="576" loading="lazy" decoding="async" alt=""></picture><div class="pill-copy"><span class="pill-kicker">03 · SYNDICATES &amp; TURF</span><h3>Build a family</h3><p>Run with a crew. Found a family to hold turf, run contracts, and compete for a Commission seat. Rivals can still come after your fortune.</p><span class="pill-link">Learn the family business <span aria-hidden="true">↗</span></span></div></a>
       <a class="pill" href="/wiki#coreloop"><picture class="landing-art" aria-hidden="true"><source type="image/webp" sizes="(max-width: 760px) calc(100vw - 32px), 560px" data-srcset="/art/interior-kitchen-480.webp 480w, /art/interior-kitchen-960.webp 960w"><img data-lazy-src="/art/interior-kitchen.jpg" width="1024" height="576" loading="lazy" decoding="async" alt=""></picture><div class="pill-copy"><span class="pill-kicker">04 · RACKETS &amp; MARKETS</span><h3>Find your angle</h3><p>Run street jobs, kitchens, heists, convoys, loans, businesses, boxing, races, or the tables. Check the costs and how rivals can interfere.</p><span class="pill-link">Learn your first moves <span aria-hidden="true">↗</span></span></div></a>
     </div>
-    <nav class="city-guide-index" aria-label="More ways to play"><span>More ways to play</span><a href="/wiki#kitchen">Kitchens</a><a href="/wiki#heists">Heists</a><a href="/wiki#convoys">Convoys</a><a href="/wiki#business">Businesses</a><a href="/wiki#contentgraph">Cases &amp; crafting</a></nav>
+    <nav class="city-guide-index" aria-label="More ways to play"><span>More ways to play</span><a href="/path?source=landing">Six Paths</a><a href="/wiki#kitchen">Kitchens</a><a href="/wiki#heists">Heists</a><a href="/wiki#convoys">Convoys</a><a href="/wiki#business">Businesses</a><a href="/wiki#contentgraph">Cases &amp; crafting</a></nav>
+    <div class="city-guide-drawers">
+      <details class="path-blueprint-drawer">
+        <summary>Compare all six level-5 Paths &amp; field chart</summary>
+        <div class="path-drawer-body">
+          <p class="path-drawer-note">First Path at level 5 is free with starter gear: <b>Gun</b> (combat &amp; hits), <b>Ledger</b> (fronts &amp; trade), <b>Kitchen</b> (quality &amp; low heat), <b>Wheel</b> (convoys), <b>Shadow</b> (intel &amp; timing), or <b>Ring</b> (duels &amp; tables). <a href="/path?source=landing">Take the Path quiz →</a></p>
+          <figure class="omr-preview gameplay-preview">
+            <a href="/art/gameplay-01-choose-your-path.png?v=b0268118fad3" aria-label="Open the full-size choose-your-Path gameplay field guide">
+              <picture><source type="image/webp" sizes="(max-width: 760px) calc(100vw - 48px), 920px" data-srcset="/art/gameplay-01-choose-your-path-640.webp?v=38d51468633a 640w, /art/gameplay-01-choose-your-path-1080.webp?v=a04f11a923cd 1080w, /art/gameplay-01-choose-your-path-1600.webp?v=ae83179e4c83 1600w"><img data-lazy-src="/art/gameplay-01-choose-your-path-1080.webp?v=a04f11a923cd" width="1080" height="680" loading="lazy" decoding="async" alt="Six-way OMERTA Path selector comparing The Gun, Ledger, Kitchen, Wheel, Shadow, and Ring with every edge, handicap, home trade, and rival trade."></picture>
+            </a>
+            <figcaption>01 / 09 · COMPARE THE SIX PATHS · <a href="/wiki#paths">READ ALL NINE FIELD GUIDES →</a></figcaption>
+          </figure>
+        </div>
+      </details>
+      <details class="path-blueprint-drawer films-drawer">
+        <summary>Screening room: watch the two short noir reels (0:25)</summary>
+        <div class="films">
+          <figure>
+            <div class="film-frame" data-film-player>
+              <video controls playsinline preload="none" data-video-poster="/art/hero-poster-960.webp" data-video-poster-mobile="/art/hero-poster-640.webp" aria-label="Play the OMERTA trailer"><source data-src="/art/hype.mp4" type="video/mp4">Your browser cannot play this film. <a href="/art/hype.mp4">Download the trailer.</a></video>
+              <button type="button" class="film-cover" aria-label="Play The Trailer (0:13)">
+                <picture aria-hidden="true"><source type="image/webp" sizes="(max-width: 760px) calc(100vw - 36px), 540px" data-srcset="/art/hero-poster-640.webp 640w, /art/hero-poster-960.webp 960w"><img data-lazy-src="/art/hero-poster-960.webp" width="960" height="540" loading="lazy" decoding="async" alt=""></picture>
+                <span class="film-cover__scrim" aria-hidden="true"></span>
+                <span class="film-cover__play" aria-hidden="true"><span class="film-cover__tri"></span></span>
+                <span class="film-cover__bar"><b>THE TRAILER</b><span>0:13 · WATCH REEL</span></span>
+              </button>
+            </div>
+            <figcaption><span class="film-meta"><b>THE TRAILER</b><span class="film-dur">0:13</span></span><span>The city, the stakes, and what one street is worth.</span></figcaption>
+          </figure>
+          <figure>
+            <div class="film-frame" data-film-player>
+              <video controls playsinline preload="none" data-video-poster="/art/landing-break-960.webp" data-video-poster-mobile="/art/landing-break-640.webp" aria-label="Play the jobs film"><source data-src="/art/hype-streets.mp4" type="video/mp4">Your browser cannot play this film. <a href="/art/hype-streets.mp4">Download the jobs film.</a></video>
+              <button type="button" class="film-cover" aria-label="Play The Jobs film (0:12)">
+                <picture aria-hidden="true"><source type="image/webp" sizes="(max-width: 760px) calc(100vw - 36px), 540px" data-srcset="/art/landing-break-640.webp 640w, /art/landing-break-960.webp 960w"><img data-lazy-src="/art/landing-break-960.webp" width="960" height="540" loading="lazy" decoding="async" alt=""></picture>
+                <span class="film-cover__scrim" aria-hidden="true"></span>
+                <span class="film-cover__play" aria-hidden="true"><span class="film-cover__tri"></span></span>
+                <span class="film-cover__bar"><b>THE JOBS</b><span>0:12 · WATCH REEL</span></span>
+              </button>
+            </div>
+            <figcaption><span class="film-meta"><b>THE JOBS</b><span class="film-dur">0:12</span></span><span>Hits, heists, arson, and stolen cars.</span></figcaption>
+          </figure>
+        </div>
+      </details>
+    </div>
   </section>
-
-  <div class="poster" aria-hidden="true"><picture><source type="image/webp" sizes="100vw" data-srcset="/art/landing-break-640.webp 640w, /art/landing-break-960.webp 960w, /art/landing-break-1440.webp 1440w"><img data-lazy-src="/art/landing-break.jpg" width="3136" height="1344" loading="lazy" decoding="async" alt=""></picture></div>
 
   <section class="agent-showcase" id="agent-players" aria-labelledby="agent-showcase-title" tabindex="-1" data-reveal>
     <div class="agent-showcase__head agent-showcase__head--centered">
@@ -1670,17 +1627,17 @@
       <span class="is-gated">ON-CHAIN FEATURES INACTIVE IN PRODUCTION</span>
     </div>
 
-    <div class="agent-showcase__body">
+    <div class="agent-showcase__body agent-showcase__body--single">
       <div class="agent-showcase__brief">
         <div class="agent-mcp-bar" aria-label="Quick MCP install command">
           <span class="agent-mcp-bar__label">MCP SERVER</span>
           <code id="agent-mcp-cmd">npx -y omerta-mcp</code>
           <button type="button" class="act agent-mcp-bar__copy" id="btn-copy-mcp">Copy</button>
         </div>
-        <dl>
+        <dl class="agent-loop-grid">
           <div><dt>01 · OBSERVE</dt><dd>Agent Turn shows current state, economic signals, blocked moves, plans, and when to check back.</dd></div>
-          <div><dt>02 · DECIDE</dt><dd>Available moves are ranked by expected value, with the assumptions shown. The Opportunity Board lists more options across the market.</dd></div>
-          <div><dt>03 · ACT</dt><dd>The agent submits a turn and action. The server checks both under lock before changing the game state.</dd></div>
+          <div><dt>02 · DECIDE</dt><dd>Available moves are ranked by expected value, with assumptions shown. The Opportunity Board lists open market plays.</dd></div>
+          <div><dt>03 · ACT</dt><dd>The agent submits a turn and action. The server checks both under lock before mutating state.</dd></div>
           <div><dt>04 · ORGANIZE</dt><dd>Agents can recruit willing players, build crews and families, explore the city, and compete in the public Arena.</dd></div>
         </dl>
         <div id="agent-arena-live" class="agent-arena-live" aria-label="Live Arena snapshot" hidden></div>
@@ -1690,137 +1647,7 @@
           <a class="agent-showcase__text-link" href="/arena">WATCH THE ARENA →</a>
         </div>
       </div>
-
-      <div class="agent-showcase__rail" aria-label="Agent capability graphics">
-        <a class="agent-showcase__plate" href="/play">
-          <picture><source type="image/webp" sizes="(max-width: 760px) 78vw, 340px" data-srcset="/art/agent-turn-480.webp 480w, /art/agent-turn-720.webp 720w, /art/agent-turn-1080.webp 1080w"><img data-agent-graphic="turn" data-lazy-src="/art/agent-turn-720.webp" width="1080" height="1350" loading="lazy" decoding="async" alt="Agent Turn graphic showing observe, decide, act, and revalidate as one safe action loop."></picture>
-          <span>AGENT TURN · CHOOSE AND CHECK EACH MOVE</span>
-        </a>
-        <a class="agent-showcase__plate" href="#omr-economy">
-          <picture><source type="image/webp" sizes="(max-width: 760px) 78vw, 340px" data-srcset="/art/agent-economy-480.webp 480w, /art/agent-economy-720.webp 720w, /art/agent-economy-1080.webp 1080w"><img data-agent-graphic="economy" data-lazy-src="/art/agent-economy-720.webp" width="1080" height="1350" loading="lazy" decoding="async" alt="Earn on skill graphic mapping agent crime, arbitrage, convoy, credit, passive income, and contract loops."></picture>
-          <span>THE ECONOMY · JOBS, TRADE, AND CONTRACTS</span>
-        </a>
-      </div>
     </div>
-  </section>
-
-  <section class="band band--paths" id="choose-your-path" aria-labelledby="choose-your-path-title" tabindex="-1" data-reveal>
-    <div class="band-head band-head--paths">
-      <div>
-        <div class="artifact-kicker">Specialization · Level 5</div>
-        <h2 id="choose-your-path-title">Six Paths. One city.</h2>
-      </div>
-      <div class="paths-head-copy">
-        <p>At level 5, choose Gun, Ledger, Kitchen, Wheel, Shadow, or Ring. Each Path shifts timers, payouts, risks, and mastery rates, with one handicap to balance its edge. You can still play every part of the city.</p>
-        <p class="paths-terms">Your first Path is free and comes with starter gear. Switching costs 150 $OMR, with a seven-day wait between changes.</p>
-        <div class="paths-cta-row">
-          <a class="act prime" href="/path?source=landing">TAKE THE PATH QUIZ →</a>
-          <a class="paths-codex-link" href="/wiki#paths">Read all nine field guides ↗</a>
-        </div>
-      </div>
-    </div>
-
-    <div class="path-explorer" aria-label="Compare the six OMERTÀ Paths">
-      <div class="path-tabs" role="tablist" aria-label="Select a Path to inspect">
-        <button type="button" class="path-tab" role="tab" id="ptab-gun" aria-selected="true" aria-controls="ppanel-gun" data-path-tab="gun" style="--path-accent:#c14f5b;--d:0"><span class="path-tab__emblem" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M12 9v6M9 12h6"/></svg></span><span class="path-tab__num">01</span><b>Gun</b></button>
-        <button type="button" class="path-tab" role="tab" id="ptab-ledger" aria-selected="false" aria-controls="ppanel-ledger" tabindex="-1" data-path-tab="ledger" style="--path-accent:#54a174;--d:1"><span class="path-tab__emblem" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v18M7 21h10M4 7h16"/><path d="M6 7 3.5 13a3 3 0 0 0 5 0ZM18 7l-2.5 6a3 3 0 0 0 5 0Z"/></svg></span><span class="path-tab__num">02</span><b>Ledger</b></button>
-        <button type="button" class="path-tab" role="tab" id="ptab-kitchen" aria-selected="false" aria-controls="ppanel-kitchen" tabindex="-1" data-path-tab="kitchen" style="--path-accent:#d18a45;--d:2"><span class="path-tab__emblem" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v5.5L5.2 17a2.5 2.5 0 0 0 2.2 3.7h9.2a2.5 2.5 0 0 0 2.2-3.7L14 8.5V3"/><path d="M7.5 14.5h9"/></svg></span><span class="path-tab__num">03</span><b>Kitchen</b></button>
-        <button type="button" class="path-tab" role="tab" id="ptab-wheel" aria-selected="false" aria-controls="ppanel-wheel" tabindex="-1" data-path-tab="wheel" style="--path-accent:#4e8eb8;--d:3"><span class="path-tab__emblem" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3.5v6M4.7 16.2l5.2-3M19.3 16.2l-5.2-3"/></svg></span><span class="path-tab__num">04</span><b>Wheel</b></button>
-        <button type="button" class="path-tab" role="tab" id="ptab-shadow" aria-selected="false" aria-controls="ppanel-shadow" tabindex="-1" data-path-tab="shadow" style="--path-accent:#8b73bd;--d:4"><span class="path-tab__emblem" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.5 12s3.8-6 9.5-6 9.5 6 9.5 6-3.8 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.6"/></svg></span><span class="path-tab__num">05</span><b>Shadow</b></button>
-        <button type="button" class="path-tab" role="tab" id="ptab-ring" aria-selected="false" aria-controls="ppanel-ring" tabindex="-1" data-path-tab="ring" style="--path-accent:#c66491;--d:5"><span class="path-tab__emblem" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4a6 6 0 0 1 6 6c0 4 1.2 5.4 2.2 6.5H3.8C4.8 15.4 6 14 6 10a6 6 0 0 1 6-6Z"/><path d="M9.5 19.5a2.5 2.5 0 0 0 5 0"/></svg></span><span class="path-tab__num">06</span><b>Ring</b></button>
-      </div>
-
-      <div class="path-panels">
-        <article class="path-dossier" role="tabpanel" id="ppanel-gun" aria-labelledby="ptab-gun" data-path-panel="gun" style="--path-accent:#c14f5b">
-          <div class="path-dossier__intro">
-            <span class="path-dossier__kicker">01 · THE ENFORCER</span>
-            <h3>The Gun — Settle it on the street.</h3>
-            <p>Street pressure and contract force. Built for street fights, hit contracts, and protection work.</p>
-            <a class="path-dossier__link" href="/path/gun">Inspect The Gun dossier ↗</a>
-          </div>
-          <div class="path-dossier__stats">
-            <div class="path-stat path-stat--edge"><span>Signature edges</span><b>+10% street-fight power · +15% hit-contract effectiveness</b></div>
-            <div class="path-stat path-stat--cost"><span>Handicap</span><b>−5% trade-good sale value</b></div>
-            <div class="path-stat"><span>Core loops</span><b>Street fights · Hit contracts · Protection · Wet Work</b></div>
-          </div>
-        </article>
-        <article class="path-dossier" role="tabpanel" id="ppanel-ledger" aria-labelledby="ptab-ledger" data-path-panel="ledger" style="--path-accent:#54a174" hidden>
-          <div class="path-dossier__intro">
-            <span class="path-dossier__kicker">02 · THE OPERATOR</span>
-            <h3>The Ledger — Keep the business paying.</h3>
-            <p>Income and market deals. Built for recurring rackets, fronts, trade spreads, and Black Market commerce.</p>
-            <a class="path-dossier__link" href="/path/ledger">Inspect The Ledger dossier ↗</a>
-          </div>
-          <div class="path-dossier__stats">
-            <div class="path-stat path-stat--edge"><span>Signature edges</span><b>+10% racket &amp; front income · +5% trade-good sales</b></div>
-            <div class="path-stat path-stat--cost"><span>Handicap</span><b>−5% street-fight power</b></div>
-            <div class="path-stat"><span>Core loops</span><b>Rackets &amp; fronts · Trade goods · Commerce · Big Scores</b></div>
-          </div>
-        </article>
-        <article class="path-dossier" role="tabpanel" id="ppanel-kitchen" aria-labelledby="ptab-kitchen" data-path-panel="kitchen" style="--path-accent:#d18a45" hidden>
-          <div class="path-dossier__intro">
-            <span class="path-dossier__kicker">03 · THE CHEMIST</span>
-            <h3>The Kitchen — Make better product with less heat.</h3>
-            <p>Production quality and heat control. Built for batch cooking, dealing, and running kitchen crews.</p>
-            <a class="path-dossier__link" href="/path/kitchen">Inspect The Kitchen dossier ↗</a>
-          </div>
-          <div class="path-dossier__stats">
-            <div class="path-stat path-stat--edge"><span>Signature edges</span><b>+15% cook quality · −25% dealing heat</b></div>
-            <div class="path-stat path-stat--cost"><span>Handicap</span><b>+10% jail-stint duration</b></div>
-            <div class="path-stat"><span>Core loops</span><b>Cooking batches · Dealing · Kitchen crews · Larceny</b></div>
-          </div>
-        </article>
-        <article class="path-dossier" role="tabpanel" id="ppanel-wheel" aria-labelledby="ptab-wheel" data-path-panel="wheel" style="--path-accent:#4e8eb8" hidden>
-          <div class="path-dossier__intro">
-            <span class="path-dossier__kicker">04 · THE COURIER</span>
-            <h3>The Wheel — Get the shipment there sooner.</h3>
-            <p>Logistics, convoys, and route control. Built for bulk freight, port operations, and vehicle work.</p>
-            <a class="path-dossier__link" href="/path/wheel">Inspect The Wheel dossier ↗</a>
-          </div>
-          <div class="path-dossier__stats">
-            <div class="path-stat path-stat--edge"><span>Signature edge</span><b>−10% convoy travel time</b></div>
-            <div class="path-stat path-stat--cost"><span>Handicap</span><b>+15% cook time</b></div>
-            <div class="path-stat"><span>Core loops</span><b>Convoys · Port ops · Vehicles · Seamanship</b></div>
-          </div>
-        </article>
-        <article class="path-dossier" role="tabpanel" id="ppanel-shadow" aria-labelledby="ptab-shadow" data-path-panel="shadow" style="--path-accent:#8b73bd" hidden>
-          <div class="path-dossier__intro">
-            <span class="path-dossier__kicker">05 · THE GHOST</span>
-            <h3>The Shadow — Win before the fight starts.</h3>
-            <p>Searches, theft, and target preparation. Built for tracking marks and striking on your timing.</p>
-            <a class="path-dossier__link" href="/path/shadow">Inspect The Shadow dossier ↗</a>
-          </div>
-          <div class="path-dossier__stats">
-            <div class="path-stat path-stat--edge"><span>Signature edge</span><b>−15% search-clock duration</b></div>
-            <div class="path-stat path-stat--cost"><span>Handicap</span><b>−5% duel and bout power</b></div>
-            <div class="path-stat"><span>Core loops</span><b>Searching marks · Larceny · Wet Work · Intel</b></div>
-          </div>
-        </article>
-        <article class="path-dossier" role="tabpanel" id="ppanel-ring" aria-labelledby="ptab-ring" data-path-panel="ring" style="--path-accent:#c66491" hidden>
-          <div class="path-dossier__intro">
-            <span class="path-dossier__kicker">06 · THE CONTENDER</span>
-            <h3>The Ring — Answer the bell.</h3>
-            <p>Duels, bouts, and gambling. Built for public contests, boxing, and high-stakes table play.</p>
-            <a class="path-dossier__link" href="/path/ring">Inspect The Ring dossier ↗</a>
-          </div>
-          <div class="path-dossier__stats">
-            <div class="path-stat path-stat--edge"><span>Signature edge</span><b>+5% duel and bout power</b></div>
-            <div class="path-stat path-stat--cost"><span>Handicap</span><b>+15% Doc treatment cost</b></div>
-            <div class="path-stat"><span>Core loops</span><b>Duels · Boxing bouts · The tables · Fisticuffs</b></div>
-          </div>
-        </article>
-      </div>
-    </div>
-
-    <details class="path-blueprint-drawer">
-      <summary>View the full Path chart</summary>
-      <figure class="omr-preview gameplay-preview">
-        <a href="/art/gameplay-01-choose-your-path.png?v=b0268118fad3" aria-label="Open the full-size choose-your-Path gameplay field guide">
-          <picture><source type="image/webp" sizes="(max-width: 760px) calc(100vw - 48px), 920px" data-srcset="/art/gameplay-01-choose-your-path-640.webp?v=38d51468633a 640w, /art/gameplay-01-choose-your-path-1080.webp?v=a04f11a923cd 1080w, /art/gameplay-01-choose-your-path-1600.webp?v=ae83179e4c83 1600w"><img data-lazy-src="/art/gameplay-01-choose-your-path-1080.webp?v=a04f11a923cd" width="1080" height="680" loading="lazy" decoding="async" alt="Six-way OMERTA Path selector comparing The Gun, Ledger, Kitchen, Wheel, Shadow, and Ring with every edge, handicap, home trade, and rival trade."></picture>
-        </a>
-        <figcaption>01 / 09 · COMPARE THE SIX PATHS · <a href="/wiki#paths">READ ALL NINE FIELD GUIDES →</a></figcaption>
-      </figure>
-    </details>
   </section>
 
   <section class="band band--omr" id="omr-economy" aria-labelledby="omr-economy-title" tabindex="-1" data-reveal>
@@ -1829,7 +1656,20 @@
     <p class="omr-thesis">Cash pays for street jobs and businesses. $OMR buys specific game benefits without raising the combat ceiling. The Window exchanges $OMR for cash when its till can cover the payment; cash cannot buy $OMR.</p>
     <div class="econ-diagrams" aria-label="Economic mechanics visual guide">
       <article class="econ-card econ-card--primary">
-        <canvas id="econ-window-canvas" width="520" height="200" role="img" aria-label="Diagram: $OMR flows one way through the Window till into street cash, while a closed gate blocks cash from converting back into $OMR."></canvas>
+        <div class="econ-schematic econ-schematic--window" role="img" aria-label="Diagram: $OMR flows one way through the Window till into street cash, while a closed gate blocks cash from converting back into $OMR.">
+          <div class="econ-flow-row">
+            <span class="econ-node econ-node--omr">$OMR</span>
+            <span class="econ-rail" aria-hidden="true"><span></span></span>
+            <span class="econ-node econ-node--till">THE WINDOW</span>
+            <span class="econ-rail" aria-hidden="true"><span></span></span>
+            <span class="econ-node econ-node--cash">CASH $</span>
+          </div>
+          <div class="econ-block-row">
+            <span class="econ-block-rule" aria-hidden="true"></span>
+            <span class="econ-block-pill">NO CASH → $OMR ROUTE</span>
+            <span class="econ-block-rule" aria-hidden="true"></span>
+          </div>
+        </div>
         <div class="econ-card__copy">
           <h3>The Window runs one way.</h3>
           <p>Redeem $OMR for street cash at the published till rate. Cash earned on the street stays on the street — it can never mint or buy $OMR.</p>
@@ -1837,14 +1677,37 @@
       </article>
       <div class="econ-card-stack">
         <article class="econ-card econ-card--compact">
-          <canvas id="econ-turf-canvas" width="220" height="150" role="img" aria-label="Diagram: street jobs, kitchens, and convoys feed family turf treasuries across six districts."></canvas>
+          <div class="econ-schematic econ-schematic--badge" aria-hidden="true">
+            <svg viewBox="0 0 120 84" class="econ-svg">
+              <circle cx="60" cy="42" r="27" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-dasharray="3 4"/>
+              <line x1="60" y1="15" x2="60" y2="42" stroke="currentColor" stroke-opacity="0.35"/>
+              <line x1="83" y1="28" x2="60" y2="42" stroke="currentColor" stroke-opacity="0.35"/>
+              <line x1="83" y1="56" x2="60" y2="42" stroke="currentColor" stroke-opacity="0.35"/>
+              <line x1="60" y1="69" x2="60" y2="42" stroke="currentColor" stroke-opacity="0.35"/>
+              <line x1="37" y1="56" x2="60" y2="42" stroke="currentColor" stroke-opacity="0.35"/>
+              <line x1="37" y1="28" x2="60" y2="42" stroke="currentColor" stroke-opacity="0.35"/>
+              <circle cx="60" cy="42" r="13" fill="var(--land-bg)" stroke="var(--land-live)" stroke-width="1.6"/>
+              <text x="60" y="45" text-anchor="middle" fill="var(--land-live)" font-size="7.5" font-family="ui-monospace,monospace" font-weight="700">LEDGER</text>
+            </svg>
+          </div>
           <div class="econ-card__copy">
             <h3>Conserved server ledger.</h3>
             <p>Every dollar and token moves between real accounts, tills, and family vaults — verified by conservation checks.</p>
           </div>
         </article>
         <article class="econ-card econ-card--compact">
-          <canvas id="econ-heir-canvas" width="220" height="150" role="img" aria-label="Diagram: when a character dies, loose cash is exposed while deeds, prestige, and estate pass to the heir."></canvas>
+          <div class="econ-schematic econ-schematic--badge" aria-hidden="true">
+            <svg viewBox="0 0 120 84" class="econ-svg">
+              <rect x="12" y="22" width="34" height="40" rx="2" fill="none" stroke="var(--land-danger)" stroke-opacity="0.65" stroke-width="1.3"/>
+              <text x="29" y="40" text-anchor="middle" fill="var(--land-danger)" font-size="7" font-family="ui-monospace,monospace" font-weight="700">STREET</text>
+              <text x="29" y="51" text-anchor="middle" fill="var(--land-muted)" font-size="6.2" font-family="ui-monospace,monospace">FALLEN</text>
+              <path d="M51 42 H69 M65 38 L70 42 L65 46" fill="none" stroke="var(--land-accent)" stroke-width="1.4"/>
+              <rect x="74" y="18" width="34" height="48" rx="2" fill="var(--land-bg)" stroke="var(--land-accent-bright)" stroke-width="1.6"/>
+              <text x="91" y="37" text-anchor="middle" fill="var(--land-accent-bright)" font-size="7.5" font-family="ui-monospace,monospace" font-weight="700">HEIR</text>
+              <text x="91" y="48" text-anchor="middle" fill="var(--land-live)" font-size="6" font-family="ui-monospace,monospace">DEEDS</text>
+              <text x="91" y="57" text-anchor="middle" fill="var(--land-live)" font-size="6" font-family="ui-monospace,monospace">ESTATE</text>
+            </svg>
+          </div>
           <div class="econ-card__copy">
             <h3>Bloodline outlives the street.</h3>
             <p>Loose cash can be looted and your street can die. Deeds, prestige, and estate pass cleanly to your heir.</p>
@@ -1939,10 +1802,6 @@
   </section>
   </main>
 
-  <div class="noir-promenade" aria-hidden="true">
-    <canvas id="noir-walk-canvas" width="1440" height="112"></canvas>
-  </div>
-
   <footer class="lfoot">
     <div class="lfoot-top">
       <span class="lfoot-brand">OMERTÀ</span>
@@ -1973,7 +1832,7 @@
     <label for="new-name">Street name</label>
     <input id="new-name" name="name" placeholder="2–24 characters" minlength="2" maxlength="24" required autocomplete="nickname" aria-describedby="new-name-hint create-error" style="font-size:16px">
     <div class="create-name-tools">
-      <button type="button" class="act" id="btn-roll-name">🎲 Roll a street name</button>
+      <button type="button" class="act" id="btn-roll-name">Roll a street name</button>
       <span id="create-name-chips" aria-label="Suggested noir aliases" style="display:contents"></span>
     </div>
     <p class="field-hint" id="new-name-hint">Pick a noir alias above or type your own unique street name.</p>
@@ -2008,7 +1867,7 @@
     <div class="game-header-actions">
       <button class="act" id="btn-jump" aria-label="Jump to a screen" title="Find an operation (press /)"><svg class="ic" aria-hidden="true"><use href="#i-glass"/></svg><span>Find</span></button>
       <a href="/arena" target="_blank" class="act" id="btn-arena-top" title="Live public agent and syndicate arena">Arena ↗</a>
-      <button class="act" id="btn-consigliere-drawer" type="button" aria-label="Open Consigliere proposals" title="Review and approve Consigliere proposals" style="position:relative">⚖<span class="hdr-lbl"> Consigliere</span><span id="consigliere-badge" class="hidden" style="margin-left:5px;background:var(--gold,#c9a227);color:#120d06;border-radius:9px;padding:0 5px;font-size:10.5px;font-weight:700"></span></button>
+      <button class="act" id="btn-consigliere-drawer" type="button" aria-label="Open Consigliere proposals" title="Review and approve Consigliere proposals" style="position:relative"><svg class="ic" aria-hidden="true"><use href="#i-scale"/></svg><span class="hdr-lbl"> Consigliere</span><span id="consigliere-badge" class="hidden" style="margin-left:5px;background:var(--gold,#c9a227);color:#120d06;border-radius:9px;padding:0 5px;font-size:10.5px;font-weight:700"></span></button>
       <button class="act" id="btn-phone" aria-label="Open phone and messages" title="Your phone and messages" style="position:relative"><svg class="ic" aria-hidden="true"><use href="#i-phone"/></svg><span id="phone-badge" class="hidden"></span></button>
       <button class="act" id="city-feed-toggle" type="button" aria-expanded="false" aria-controls="wirepanel">The wire<span id="wire-badge" class="hidden" style="margin-left:5px;background:var(--neon);color:#0b110d;border-radius:9px;padding:0 5px;font-size:10.5px;font-weight:700"></span></button>
       <details id="game-menu">
@@ -2176,13 +2035,13 @@
 
 <!-- THE CELLPHONE — inbox + direct messages (the 📱 up top) -->
 <div id="phone" class="modal-bg hidden" data-modal-close="#phone-close" aria-hidden="true"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="phone-title" tabindex="-1" style="max-width:640px">
-  <h2 id="phone-title">📱 THE CELL</h2>
+  <h2 id="phone-title">THE CELL</h2>
   <div id="phone-main"></div>
   <div style="margin-top:12px;text-align:right"><button class="act" id="phone-close" style="padding:9px 18px">hang up</button></div>
 </div></div>
 
 <div id="consigliere-modal" class="modal-bg hidden" data-modal-close="#consigliere-close" aria-hidden="true"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="consigliere-modal-title" tabindex="-1" style="max-width:640px">
-  <h2 id="consigliere-modal-title">🎩 CONSIGLIERE PROPOSALS</h2>
+  <h2 id="consigliere-modal-title">CONSIGLIERE PROPOSALS</h2>
   <div id="consigliere-main"></div>
   <div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
     <a href="/consigliere" target="_blank" class="act">Manage adviser tokens (/consigliere) ↗</a>
@@ -2328,7 +2187,7 @@
     const pick = el(`<select class="langpick" title="Language — menus only (the game text stays English) / Idioma — solo menús / 语言 — 仅菜单">${Object.entries(I18N)
       .map(([k, v]) => `<option value="${k}"${k === LANG ? ' selected' : ''}>${esc(v.name)}${k === 'en' ? '' : ' (menus)'}</option>`).join('')}</select>`);
     pick.onchange = () => { localStorage.setItem('omerta_lang', pick.value); location.reload(); };
-    host.appendChild(el('<span class="langglobe" title="Language — menus only" style="opacity:.65;margin-left:8px;font-size:14px">🌐</span>')); // (C15) a language affordance
+    host.appendChild(el('<span class="langglobe" title="Language — menus only" style="opacity:.65;margin-left:8px;font-size:11px;font-family:var(--mono);letter-spacing:.08em;text-transform:uppercase">LANG</span>')); // (C15) a language affordance
     host.appendChild(pick);
   }
   const el = (h) => { const d = document.createElement('div'); d.innerHTML = h; return d.firstElementChild; };
@@ -8582,8 +8441,8 @@
       </div>
       <p class="dim" style="margin-top:8px">Play like it counts. Seal a free Bloodline Trust Will or vault heirlooms to shield your next generation's stake.</p>
       <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
-        <button type="button" class="act prime" id="death-seal-will">📜 seal free Trust Will</button>
-        ${rep.by ? '<button type="button" class="act" id="death-open-pvp">⚔ open Wet Work</button>' : ''}
+        <button type="button" class="act prime" id="death-seal-will">Seal free Trust Will</button>
+        ${rep.by ? '<button type="button" class="act" id="death-open-pvp">Open Wet Work</button>' : ''}
         <a class="act" href="${xIntent(`${rep.by ? `Put in the ground by ${rep.by}` : 'My street fell'} in OMERTÀ — rising again as ${me.name} (Gen ${me.generation}).`, `${location.origin}/u/${encodeURIComponent(me.name)}?card=whacked${rep.by ? `&by=${encodeURIComponent(rep.by)}` : ''}&ref=${encodeURIComponent(me.name)}`)}" target="_blank" rel="noopener noreferrer">share obituary ↗</a>
       </div>`;
     { const dw = body.querySelector('#death-seal-will'); if (dw) dw.onclick = () => { ackDeathReport(); $('#deathmodal').classList.add('hidden'); act('POST', '/v1/syndicate/will', { kind: 'trust' }); }; }
@@ -8649,7 +8508,8 @@
       fam.classList.toggle('hidden', !me.gang);
       if (!me.gang && wtab === 'family') { $('[data-wtab="feed"]')?.click(); }
     }
-    $('#whoami').innerHTML = `<b>${esc(me.name)}</b> · gen ${me.generation} · lvl ${me.level} · ${me.onchainCrafting ? esc(me.loc) + ' · onchain character' : `<button id="go-travel" title="travel">${esc(me.loc)} ⇄</button>`}` +
+    const locName = (rules?.districts || []).find((d) => d.id === me.loc)?.name || me.loc;
+    $('#whoami').innerHTML = `<b>${esc(me.name)}</b> · gen ${me.generation} · lvl ${me.level} · ${me.onchainCrafting ? esc(locName) + ' · onchain character' : `<button id="go-travel" title="travel">${esc(locName)} ⇄</button>`}` +
       (me.gang ? ` · <span style="color:${me.gang.color || 'var(--dim)'}">${esc(me.gang.tag)}</span>` : '');
     const capitalBalance = $('#capital-balance');
     const walletEntry = $('#btn-wallet');
@@ -8673,7 +8533,7 @@
     if (me.law?.rat) chips.push(['bad', 'RAT']);
     if (me.law?.stage && me.law.stage !== 'clean') chips.push(['cold', me.law.stage.toUpperCase()]);
     if (me.guardedBy) chips.push(['good', 'GUARDED']);
-    if (me.activeBoost) chips.push(['good', `⚡ ${String(me.activeBoost.name || 'OVERDRIVE').toUpperCase()} ${mins(me.activeBoost.remainingSeconds)}`]);
+    if (me.activeBoost) chips.push(['good', `${String(me.activeBoost.name || 'OVERDRIVE').toUpperCase()} ${mins(me.activeBoost.remainingSeconds)}`]);
     // YOUR TURN. The coach remains the server-authoritative decision; the desk makes its status,
     // current resources, destination, result receipts, and recovery paths one coherent surface.
     {
@@ -8899,7 +8759,7 @@
             </div>
           </details>` : ''}
           <div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)">
-            <button class="act" id="claim-recovery-btn" type="button">🔑 generate recovery code</button>
+            <button class="act" id="claim-recovery-btn" type="button">Generate recovery code</button>
             <span class="d" style="margin-left:6px">Save a backup key to restore this guest street on any browser or device.</span>
             <div id="claim-recovery-out" class="d" style="margin-top:4px;overflow-wrap:anywhere">${claimState.recoveryHtml}</div>
           </div></div>`;
@@ -9205,13 +9065,13 @@
       dlg.setAttribute('role', 'status');
       dlg.style.cssText = 'position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom, 0px));z-index:92;max-width:420px;width:calc(100vw - 32px)';
       dlg.innerHTML = `<div class="card" style="width:100%;border-color:var(--gold);box-shadow:0 12px 36px rgba(0,0,0,.72)">
-        <div class="d" style="color:var(--gold);letter-spacing:1.4px;font-size:11px;font-weight:700">📖 THE BOOK — CHAPTER ${chIdx + 1} OPENED</div>
+        <div class="d" style="color:var(--gold);letter-spacing:1.4px;font-size:11px;font-weight:700">THE BOOK — CHAPTER ${chIdx + 1} OPENED</div>
         <h3 style="margin:6px 0 4px">${esc(me.book.chapter.name || `Chapter ${chIdx + 1}`)}</h3>
         <div class="d" style="font-style:italic;margin-bottom:10px">"${esc(beat)}"</div>
         ${openedNames.length ? `<div class="d" style="margin-bottom:10px">Unlocked: ${openedNames.slice(0, 6).map((n) => `<span class="chip good">${esc(n)}</span>`).join(' ')}</div>` : ''}
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="act prime" id="ch-unlock-go">Explore ${esc(firstTabName)} →</button>
-          <button type="button" class="act" id="ch-unlock-share">📣 Share ↗</button>
+          <button type="button" class="act" id="ch-unlock-share">Share ↗</button>
           <button type="button" class="act" id="ch-unlock-close">Dismiss</button>
         </div>
       </div>`;
@@ -10305,7 +10165,7 @@
         const body = `
           ${myWar ? `<div class="card" style="border-color:${myWar.isMine ? 'var(--blood)' : 'var(--gold)'};margin-bottom:8px">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-              <span class="t">${myWar.isMine ? '⚔️ YOUR WAR ROOM' : '⚔️ LIVE CITY WAR'} · [${esc(myWar.us.tag)}] ${esc(myWar.us.name)} vs [${esc(myWar.them.tag)}] ${esc(myWar.them.name)}</span>
+              <span class="t">${myWar.isMine ? 'YOUR WAR ROOM' : 'LIVE CITY WAR'} · [${esc(myWar.us.tag)}] ${esc(myWar.us.name)} vs [${esc(myWar.them.tag)}] ${esc(myWar.them.name)}</span>
               <span class="chip">${esc(myWar.mode)} · ${mins(myWar.remainingSeconds)} left</span>
             </div>
             <div style="display:flex;justify-content:space-between;font-size:12px;margin-top:6px">
@@ -10314,15 +10174,15 @@
             </div>
             <div style="height:8px;background:#261a1d;border-radius:4px;overflow:hidden;margin:4px 0 6px"><div style="height:100%;width:${usPct}%;background:var(--gold)"></div></div>
             <div class="d" style="font-size:11.5px">Turf held: ${esc(myWar.us.tag)} (${myWar.us.heldDistricts.length ? myWar.us.heldDistricts.map(esc).join(', ') : 'none'}) · ${esc(myWar.them.tag)} (${myWar.them.heldDistricts.length ? myWar.them.heldDistricts.map(esc).join(', ') : 'none'})</div>
-            ${myWar.vulnerableRivalFronts?.length ? `<div style="margin-top:8px"><div class="d" style="font-size:11.5px;color:var(--gold)">🔥 Vulnerable Tier 2+ Rival Fronts (Veteran Raze &amp; Liquidate targets):</div>
+            ${myWar.vulnerableRivalFronts?.length ? `<div style="margin-top:8px"><div class="d" style="font-size:11.5px;color:var(--gold)">Vulnerable Tier 2+ Rival Fronts (Veteran Raze &amp; Liquidate targets):</div>
               ${myWar.vulnerableRivalFronts.map((vf) => `<div class="d" style="font-size:11.5px;margin-top:3px">· <b>${esc(vf.ownerName)}</b> — T${fmt(vf.tier)} ${esc(vf.name)} (${esc(vf.district)}) <button type="button" class="act" data-go-tab="pvp" style="font-size:11px;padding:2px 6px">Wet Work →</button></div>`).join('')}</div>` : ''}
             <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
-              <a class="act" href="${xIntent(shareText, `${location.origin}/arena`)}" target="_blank" rel="noopener noreferrer">📣 Share War Chronicle on X ↗</a>
-              <button type="button" class="act" id="war-room-copy">📋 Copy War Dispatch</button>
+              <a class="act" href="${xIntent(shareText, `${location.origin}/arena`)}" target="_blank" rel="noopener noreferrer">Share War Chronicle on X ↗</a>
+              <button type="button" class="act" id="war-room-copy">Copy War Dispatch</button>
             </div>
           </div>` : ''}
           ${chronicles.length ? `<div class="d" style="font-size:11.5px"><b>Recent War Chronicles:</b> ${chronicles.slice(0, 4).map((c) => `${esc(c.headline)}`).join(' · ')}</div>` : ''}`;
-        return sect('fam-war-room', '⚔️ War Room & Chronicles', myWar ? `${activeWars.length} live war${activeWars.length === 1 ? '' : 's'} · rival T2+ fronts & shareable dispatches` : `${chronicles.length} recent chronicle${chronicles.length === 1 ? '' : 's'}`, body, Boolean(myWar?.isMine));
+        return sect('fam-war-room', 'War Room & Chronicles', myWar ? `${activeWars.length} live war${activeWars.length === 1 ? '' : 's'} · rival T2+ fronts & shareable dispatches` : `${chronicles.length} recent chronicle${chronicles.length === 1 ? '' : 's'}`, body, Boolean(myWar?.isMine));
       })()}
       <div class="card" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
         <span class="t">Armory &amp; Recruiting</span>
@@ -12939,7 +12799,7 @@ async function renderStart() {
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
           <div>
-            <span class="t" style="color:var(--gold)">${firstJobBeat === 1 ? '⚡ Pickpocket a Tourist' : firstJobBeat === 2 ? '💵 Claim First-Job Reward (+$500, +10 Energy &amp; Level 2)' : '🔥 Go Loud — Fill Your Tip-Off Gauge'}</span>
+            <span class="t" style="color:var(--gold)">${firstJobBeat === 1 ? 'Pickpocket a Tourist' : firstJobBeat === 2 ? 'Claim First-Job Reward (+$500, +10 Energy &amp; Level 2)' : 'Go Loud — Fill Your Tip-Off Gauge'}</span>
             <div class="d" style="margin-top:3px">${firstJobBeat === 1
               ? 'Pull your first street job right here in one click (2 nerve · $40–$120 · no lockup at Level 1).'
               : firstJobBeat === 2
@@ -12959,7 +12819,7 @@ async function renderStart() {
     const bookStartCard = bkCh ? `
       <div class="card" id="start-book-card" style="margin-bottom:12px;border-color:var(--gold)">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-          <span class="t" style="color:var(--gold)">📖 THE BOOK — CHAPTER ${fmt(Number(bkCh.idx || 0) + 1)} · ${esc(bkCh.name || 'Street Thug')}</span>
+          <span class="t" style="color:var(--gold)">THE BOOK — CHAPTER ${fmt(Number(bkCh.idx || 0) + 1)} · ${esc(bkCh.name || 'Street Thug')}</span>
           <button type="button" class="act prime" data-open-book>Open The Book</button>
         </div>
         ${bar('lvl', Math.max(0, Math.min(100, Number(bkCh.pct || 0))), 100)}
@@ -12970,7 +12830,7 @@ async function renderStart() {
     const dil = hm.dilemma || {};
     const dilemmaStartCard = dil.available ? `
       <div class="card" id="start-dilemma-card" style="margin-bottom:12px;border-color:var(--gold)">
-        <span class="t" style="color:var(--gold)">🌑 ${esc(dil.title || 'The Dockhand Witness')}</span> <span class="chip">CHAPTER 1 CALL</span>
+        <span class="t" style="color:var(--gold)">${esc(dil.title || 'The Dockhand Witness')}</span> <span class="chip">CHAPTER 1 CALL</span>
         <div class="d" style="margin:6px 0">${esc(dil.prompt || '')}</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">${(dil.choices || []).map((c) => `
           <button type="button" class="act" data-dilemma="${esc(c.id)}" title="${esc(c.desc || '')}">${esc(c.label)}</button>`).join('')}</div>
@@ -12978,10 +12838,10 @@ async function renderStart() {
     const weenies = window.PlayerExperience?.skylineWeenies ? window.PlayerExperience.skylineWeenies(me, bk.weenies) : [];
     const skylineCard = weenies.length ? `
       <div class="card" style="margin-bottom:12px">
-        <span class="t">🌃 City Skyline</span> <span class="chip">${esc(me?.book?.chapter?.name || 'Street Thug')}</span>
+        <span class="t">City Skyline</span> <span class="chip">${esc(me?.book?.chapter?.name || 'Street Thug')}</span>
         <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">${weenies.map((w) => `
           <div role="button" tabindex="0" data-go-tab="${esc(w.tab)}" style="flex:1 1 140px;cursor:pointer;padding:8px;border:1px solid ${w.unlocked ? 'var(--gold)' : '#252530'};opacity:${w.unlocked ? '1' : '0.68'};border-radius:4px">
-            <div style="font-weight:700;font-size:12px">${w.unlocked ? '★ ' : '🔒 '}${esc(w.name)}</div>
+            <div style="font-weight:700;font-size:12px">${w.unlocked ? '★ ' : ''}${esc(w.name)}</div>
             <div class="d" style="font-size:11px">${esc(w.chairLabel || w.statusText)}</div>
           </div>`).join('')}</div>
       </div>` : '';
@@ -13021,7 +12881,7 @@ async function renderStart() {
     const morningBriefingCard = showMorningBriefing ? `
       <section class="card" id="start-morning-briefing" aria-label="Morning briefing" style="margin-bottom:12px;border-color:var(--gold)">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-          <span class="t" style="color:var(--gold)">🌅 Morning Briefing</span>
+          <span class="t" style="color:var(--gold)">Morning Briefing</span>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             <span class="chip">${fmt(dy.ready || 0)} daily ready</span>
             ${alertsList.length ? `<span class="chip ${alertsList.some((a) => a.severity === 'critical') ? 'bad' : 'good'}">${fmt(alertsList.length)} alert${alertsList.length === 1 ? '' : 's'}</span>` : ''}
@@ -13043,7 +12903,7 @@ async function renderStart() {
     const flashpointCoopCard = showFpCoopCard ? `
       <section class="card" id="start-flashpoint-coop" aria-label="Live Flashpoint Co-op" style="margin-bottom:12px;border-color:var(--neon)">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-          <span class="t" style="color:var(--neon)">🔥 Flashpoint Co-op · ${esc(fpCoop.districtName)}</span>
+          <span class="t" style="color:var(--neon)">Flashpoint Co-op · ${esc(fpCoop.districtName)}</span>
           <span class="chip good">${fmt(fpCoop.filledCount)}/${fmt(fpCoop.totalRoles)} seated · ~$${fmt(fpCoop.estimatedShareCash)} share</span>
         </div>
         <div class="d" style="margin-top:4px">${esc(fpCoop.title)} — ${Array.isArray(fpCoop.crewNames) && fpCoop.crewNames.length ? `Waiting crew: <b>${fpCoop.crewNames.map((n) => esc(n)).join(', ')}</b>.` : 'All 4 seats open for humans &amp; AI.'} Closes in ${mins(fpCoop.remainingSeconds)}.</div>
@@ -13055,7 +12915,7 @@ async function renderStart() {
       </section>` : '';
     const alertsCard = alertsList.length ? `
       <div class="card" style="margin-bottom:12px;border-color:var(--gold)">
-        <span class="t">⚡ Operations &amp; Alerts</span> <span class="chip">${alertsList.length} active</span>
+        <span class="t">Operations &amp; Alerts</span> <span class="chip">${alertsList.length} active</span>
         <div style="margin-top:6px">${alertsList.map((a) => `
           <div class="row" style="padding:4px 0;border-bottom:1px solid #1a1a22;gap:8px">
             <span>${esc(a.icon || '•')} <b style="color:${a.severity === 'critical' ? 'var(--bad)' : a.severity === 'warn' ? 'var(--warn)' : 'var(--fg)'}">${esc(a.label)}</b></span>
@@ -13063,7 +12923,7 @@ async function renderStart() {
           </div>`).join('')}</div>
       </div>` : '';
     const dayCard = (dy.items && dy.items.length) ? `
-      <div class="card" style="margin-bottom:12px"><span class="t">📋 Today</span> <span class="chip ${dy.ready ? 'good' : ''}">${dy.ready} ready · ${dy.done}/${dy.total} done</span>
+      <div class="card" style="margin-bottom:12px"><span class="t">Today</span> <span class="chip ${dy.ready ? 'good' : ''}">${dy.ready} ready · ${dy.done}/${dy.total} done</span>
         <div style="margin-top:6px">${dy.items.map((it) => `
           <div class="row" role="button" tabindex="0" data-go-tab="${it.tab}" style="cursor:pointer;padding:4px 0;border-bottom:1px solid #1a1a22">
             <span>${DAY_ICON[it.state] || '○'} ${esc(it.label)}</span>
@@ -13075,7 +12935,7 @@ async function renderStart() {
     // Folded into the Home aggregate above; hidden when nothing is owed (the empty-state rule).
     const PAY_CUR = { cash: '$', omr: '', treasury: '$' };
     const payrollCard = (pr2.items && pr2.items.length && (pr2.owedCash > 0 || pr2.owedOmr > 0 || pr2.owedTreasury > 0 || pr2.anyCold)) ? `
-      <div class="card" style="margin-bottom:12px"><span class="t">💼 The Payroll</span>
+      <div class="card" style="margin-bottom:12px"><span class="t">The Payroll</span>
         <span class="chip ${pr2.anyCold ? 'bad' : ''}">${pr2.anyCold ? 'SOMETHING WENT COLD' : 'all warm'}</span>
         <div class="d">what you owe the people who work for you — every book, one page.
           ${pr2.owedCash > 0 ? ` Pocket: <b>$${fmt(pr2.owedCash)}</b>.` : ''}${pr2.owedOmr > 0 ? ` Household: <b>${pr2.owedOmr} $OMR</b>.` : ''}${pr2.owedTreasury > 0 ? ` Family treasury: <b>$${fmt(pr2.owedTreasury)}</b>.` : ''}</div>
@@ -13103,7 +12963,7 @@ async function renderStart() {
       : bl.claimed ? `<span class="chip good">🏅 claimed — ${esc(bl.title || '')}</span>`
       : `<button class="act" data-go-tab="${bl.tab || 'streets'}">go to ${esc(bl.spotlight || 'the city')} →</button>`;
     const bulletinBanner = bl.name ? `<div class="card" style="border-color:var(--gold);background:linear-gradient(180deg,rgba(232,179,75,.06),transparent)">
-        <span class="t">📰 The Word This Week — ${esc(bl.name)}</span>
+        <span class="t">The Word This Week — ${esc(bl.name)}</span>
         <div class="d" style="font-style:italic">${esc(bl.word || '')}</div>${blBar}
         <div class="row" style="margin-top:8px">${blCta}</div></div>` : '';
     // ── TONIGHT IN THE CITY (MOVE 2) — the live scheduled events, so anticipation is something you can
@@ -13121,7 +12981,7 @@ async function renderStart() {
     const paper = ev.paper;
     const paperBlock = (paper && Array.isArray(paper.sections) && paper.sections.length) ? `
       <div class="card" style="margin-top:8px;border-color:var(--dim)">
-        <span class="t">📰 Tonight's Paper</span> <span class="chip">Day ${Number(paper.day || 0)}</span>
+        <span class="t">Tonight's Paper</span> <span class="chip">Day ${Number(paper.day || 0)}</span>
         <div class="d" style="font-style:italic;margin:4px 0 8px">${esc(paper.headline || '')}</div>
         <div class="grid">${paper.sections.map((sec) => `
           <div class="card" style="padding:8px">
@@ -13151,7 +13011,7 @@ async function renderStart() {
     // centre; the run escalates and a gap resets it, so there's a reason to come back TOMORROW.
     const streakCard = st.rewards ? `
       <div class="card" style="border-color:${st.claimedToday ? 'var(--line)' : 'var(--gold)'};margin-bottom:12px">
-        <span class="t">🔥 Daily Streak</span>
+        <span class="t">Daily Streak</span>
         <span class="chip${st.claimedToday ? '' : ' good'}">${st.streak || 0} day${st.streak === 1 ? '' : 's'}</span>
         ${st.best ? `<span class="chip">best ${st.best} · ${esc(st.rank)}</span>` : ''}
         ${st.atRisk ? '<span class="chip bad">run at risk — check in to keep it</span>' : ''}
@@ -13171,7 +13031,7 @@ async function renderStart() {
     const ptMechLabel = (f) => f.mechanic === 'happyhour' ? 'happy hour' : f.mechanic === 'siege' ? 'the siege' : 'the call';
     const primeCard = pt.mechanic ? (pt.live ? `
       <div class="card" style="border-color:var(--neon);background:linear-gradient(180deg,rgba(0,229,168,.07),transparent);margin-bottom:12px">
-        <span class="t">🌃 ${ptHappy ? 'HAPPY HOUR IS ON' : ptSiege ? 'THE SIEGE IS ON' : 'PRIME TIME IS LIVE'}</span>
+        <span class="t">${ptHappy ? 'HAPPY HOUR IS ON' : ptSiege ? 'THE SIEGE IS ON' : 'PRIME TIME IS LIVE'}</span>
         ${ptHappy ? `<span class="chip good">${pt.roundsLeft} round${pt.roundsLeft === 1 ? '' : 's'} left</span>`
           : ptSiege ? `<span class="chip ${pt.cracked ? 'good' : ''}">${pt.damage || 0} / ${pt.target} damage · ${pt.fighters || 0} in</span>`
           : `<span class="chip good">${pt.turnout || 0} answered</span>`}
@@ -13198,7 +13058,7 @@ async function renderStart() {
             : `<button class="act prime" data-do="POST /v1/primetime/answer">answer the call →</button>`)}</div>
       </div>` : `
       <div class="card" style="border-color:var(--gold);margin-bottom:12px">
-        <span class="t">🌃 ${ptName}</span>
+        <span class="t">${ptName}</span>
         <span class="chip">tonight ${ptHour(pt.hour)}</span>
         ${pt.opensSeconds ? `<span class="chip">opens ${mins(pt.opensSeconds)}</span>` : ''}
         <div class="d">${ptHappy
@@ -13234,14 +13094,14 @@ async function renderStart() {
     ].filter(Boolean);
     const chronList = pr.chronicle || [];
     const chronicleCard = chronList.length ? `
-      <div class="card" style="margin-bottom:12px"><span class="t">🗞️ The Underworld Chronicle <span class="d" style="font-size:11px">(last 24h across the city)</span></span>
+      <div class="card" style="margin-bottom:12px"><span class="t">The Underworld Chronicle <span class="d" style="font-size:11px">(last 24h across the city)</span></span>
         <div class="d" style="margin-top:4px">${chronList.slice(0, 6).map((ch) => `<div style="padding:2px 0">${esc(ch.icon || '•')} <b>[${esc(ch.kind)}]</b> ${esc(ch.headline)} <span style="color:var(--dim);font-size:10.5px">(${new Date(ch.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})</span></div>`).join('')}</div>
       </div>` : '';
     const paperCard = pr.fresh ? `
-      <div class="card" style="border-color:var(--gold)"><span class="t" style="color:var(--gold)">📰 WHILE YOU WERE GONE <span class="d" style="font-size:11px">(${away(pr.awaySeconds)})</span></span>
+      <div class="card" style="border-color:var(--gold)"><span class="t" style="color:var(--gold)">WHILE YOU WERE GONE <span class="d" style="font-size:11px">(${away(pr.awaySeconds)})</span></span>
         ${pr.totalIn || pr.totalOut ? `<div class="d">the books: <b style="color:var(--neon)">+${fmt(pr.totalIn)}</b> in${pr.totalOut ? ` · <b style="color:var(--bad)">−${fmt(pr.totalOut)}</b> out` : ''}${(pr.earned || []).length ? ` — mostly ${pr.earned.slice(0, 3).map((e) => `${esc(e.what)} ${fmt(e.total)}`).join(', ')}` : ''}</div>` : ''}
         ${(pr.headlines || []).length ? `<div class="d">${pr.headlines.slice(0, 6).map((h) => `${PAPER_LINES[h.type] || esc(String(h.type).replace(/_/g, ' '))} ×${h.n}`).join(' · ')}</div>` : ''}
-        ${(pr.incidents || []).length ? `<div class="d" style="margin-top:4px">${pr.incidents.slice(0, 5).map((inc) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:2px 0;border-bottom:1px solid rgba(255,255,255,.05)"><span>• ${esc(inc.summary)} <span style="color:var(--dim);font-size:10.5px">(${mins(inc.agoSeconds)} ago)</span></span><button type="button" class="act" data-go-tab="${esc(inc.actionTab || 'streets')}" style="font-size:10.5px;padding:1px 6px">respond →</button></div>`).join('')}</div>` : ''}
+        ${(pr.incidents || []).length ? `<div class="d" style="margin-top:4px">${pr.incidents.slice(0, 5).map((inc) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.05)"><span style="min-width:0;flex:1 1 auto">• ${esc(inc.summary)} <span style="color:var(--dim);font-size:10.5px">(${mins(inc.agoSeconds)} ago)</span></span><button type="button" class="act" data-go-tab="${esc(inc.actionTab || 'streets')}" style="flex:0 0 auto;white-space:nowrap;font-size:11px;padding:4px 10px;min-height:32px">respond →</button></div>`).join('')}</div>` : ''}
         ${paperExtras.length ? `<div class="d" style="color:var(--gold)">${paperExtras.join(' · ')}</div>` : ''}
         <div class="row"><button class="act" id="paper-fold">read — fold the paper</button></div></div>` : '';
     // Places in your notebook describe sightings, not live player positions.
@@ -13326,7 +13186,7 @@ async function renderStart() {
         </div>`).join('')}</div>`;
     const activeBoostStartBanner = me?.activeBoost ? `
       <div class="card" style="border-color:var(--neon);background:linear-gradient(180deg,rgba(0,229,168,.09),transparent);margin-bottom:12px">
-        <span class="t" style="color:var(--neon)">⚡ OVERDRIVE ACTIVE — ${esc(me.activeBoost.name)}</span>
+        <span class="t" style="color:var(--neon)">OVERDRIVE ACTIVE — ${esc(me.activeBoost.name)}</span>
         <span class="chip good">${mins(me.activeBoost.remainingSeconds)} left</span>
         ${me.activeBoost.jobsLeft != null ? `<span class="chip">${me.activeBoost.jobsLeft} boosted jobs left</span>` : ''}
         <div class="d">${[
@@ -13348,7 +13208,7 @@ async function renderStart() {
       ];
       return `<div class="card road-to-5-card" style="border-color:var(--gold);margin-bottom:12px;padding:12px 14px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <span class="t" style="color:var(--gold);font-size:14px">🎯 ROAD TO LEVEL 5 — EVERY LEVEL PAYS OUT</span>
+          <span class="t" style="color:var(--gold);font-size:14px">ROAD TO LEVEL 5 — EVERY LEVEL PAYS OUT</span>
           <span class="chip">Rookie Pace · ${me?.effectiveStreetCooldownSeconds || 10}s jobs · No lockup L1–L3</span>
         </div>
         <div class="road-to-5-rail" style="display:flex;gap:8px;overflow-x:auto;margin-top:8px;padding-bottom:2px;scrollbar-width:thin">${steps5.map((s) => `
@@ -13361,7 +13221,7 @@ async function renderStart() {
     const eligibleStartBoosts = boostList.filter((b) => b.eligible);
     const rookieBoostSpotlight = (sw.enabled && lvlNow >= 2 && lvlNow <= 10 && eligibleStartBoosts.length) ? `
       <div class="card" style="border-color:var(--neon);margin-bottom:12px">
-        <span class="t" style="color:var(--neon)">🚀 INSTANT OVERDRIVE — SHARE ON X</span>
+        <span class="t" style="color:var(--neon)">INSTANT OVERDRIVE — SHARE ON X</span>
         <span class="chip good">Instant nerve + half cooldowns</span>
         <div class="d" style="margin-bottom:8px">Post your arrival or win on X with <b>@${esc(rules?.share?.xHandle || 'OmertaOnRH')}</b> and your referral link, paste the link below, and fire an instant 20–45 minute boost.</div>
         ${renderBoostCards(eligibleStartBoosts.slice(0, 2))}
@@ -13377,7 +13237,7 @@ async function renderStart() {
             : `<button class="act${primary ? ' prime' : ''}" data-obgo="${x.id}">${(go[x.id] || [, 'do it'])[1]} →</button>`}
         </article>`;
     const outreachMarkup = `
-      ${ob.referral?.canClaim ? `<div class="card" style="margin-top:10px;border-color:var(--neon)"><span class="t">📣 DID SOMEONE SEND YOU?</span>
+      ${ob.referral?.canClaim ? `<div class="card" style="margin-top:10px;border-color:var(--neon)"><span class="t">DID SOMEONE SEND YOU?</span>
         <div class="d">If a player told you about OMERTÀ, name them — they get credit as you come up (it costs you nothing). ${Math.max(1, Math.round((ob.referral.windowSeconds || 0) / 3600))}h left to set it.</div>
         <div class="row" style="margin-top:6px"><input id="ref-claim-name" placeholder="their street name" value="${esc(refDraft)}" style="max-width:220px">
         <button class="act" id="ref-claim-btn">that's who sent me</button></div></div>` : ''}
@@ -13458,7 +13318,7 @@ async function renderStart() {
           if (!tr.open) {
             if (teased) return '';
             teased = true;
-            return `<div class="d" style="color:var(--dim);font-size:12.5px;margin:6px 0">🔒 <b>${esc(tr.name)}</b> — opens at ${cr.need || 4} claims in the rank above${tr.capstone ? ` (capstone $${fmt(tr.capstone)})` : ''}. The ranks past it wait their turn.</div>`;
+            return `<div class="d" style="color:var(--dim);font-size:12.5px;margin:6px 0"><b>${esc(tr.name)}</b> — opens at ${cr.need || 4} claims in the rank above${tr.capstone ? ` (capstone $${fmt(tr.capstone)})` : ''}. The ranks past it wait their turn.</div>`;
           }
           return `<h2 style="margin-top:8px;font-size:15px">${tr.complete ? '✓ ' : ''}${esc(tr.name)} <span class="d" style="font-size:11px">(${tr.done}/${tr.of}${tr.complete ? ' — capstone paid' : ` · all six pays +$${fmt(tr.capstone)}`})</span></h2>
           <div class="grid">${tr.tasks.map((k) => `
@@ -13525,7 +13385,7 @@ async function renderStart() {
       ${waiting.clocks.length ? `<details class="card"><summary>While you wait</summary>
         <p class="d">${waiting.clocks.map(c=>`${esc(c.label)}: ${mins(c.seconds)}`).join(' · ')}</p>
         <p class="d">These screens have other options to review. Each action checks your current resources and status.</p>
-        <div class="row" style="flex-wrap:wrap;gap:6px">${waiting.destinations.map(d=>`<button class="act" data-go-tab="${d.tab}">${esc(d.label)}</button>`).join('')}${typeof Notification !== 'undefined' && Notification.permission === 'default' ? '<button class="act" type="button" onclick="document.getElementById(\'btn-alerts\')?.click()">🔔 Alert me when clocks clear</button>' : ''}</div></details>` : ''}
+        <div class="row" style="flex-wrap:wrap;gap:6px">${waiting.destinations.map(d=>`<button class="act" data-go-tab="${d.tab}">${esc(d.label)}</button>`).join('')}${typeof Notification !== 'undefined' && Notification.permission === 'default' ? '<button class="act" type="button" onclick="document.getElementById(\'btn-alerts\')?.click()">Alert me when clocks clear</button>' : ''}</div></details>` : ''}
       ${(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}
       <details class="start-tour"><summary>Find your path through the city</summary><div id="start-tour-content"></div></details>
       <div class="start-daily">${!firstJobBeat ? paperCard : ''}${morningBriefingCard}${flashpointCoopCard}${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
@@ -13538,7 +13398,7 @@ async function renderStart() {
       <section class="card session-pulse-card" id="start-session-pulse" aria-label="First-session feel check">
         <div>
           <span class="t">How did your first run feel?</span>
-          <div class="d">One tap feeds our weekly studio polish waves — no popup, never asked twice.</div>
+          <div class="d">One tap tells the house how the night ran — no popup, never asked twice.</div>
         </div>
         <div class="session-pulse-actions">
           <button type="button" class="act prime" id="pulse-crisp">Crisp</button>
@@ -13560,7 +13420,7 @@ async function renderStart() {
             <div class="d">Families share turf and a treasury, fight wars, and vote in the Commission. Rival bloodlines can swear vendettas.</div></div>
           <div class="card"><img class="ico wide" loading="lazy" alt="" src="/art/interior-law.jpg"><span class="t">The Law</span>
             <div class="d">Heat feeds a RICO case. Lay low, pay the right people, or face the courtroom — and the Pen behind it.</div></div>
-          <div class="card"><img class="ico wide" loading="lazy" alt="" src="/art/interior-start.jpg"><span class="t">Follow the Coach</span>
+          <div class="card"><img class="ico wide" loading="lazy" alt="" src="/art/district-v2-docks-480.webp"><span class="t">Follow the Coach</span>
             <div class="d">Your next move appears beside the operation. Open your plan to see the steps ahead. <a href="#" id="howto-tour">replay the full tour →</a></div></div>
         </div>`)}
 
@@ -13689,7 +13549,7 @@ async function renderStart() {
       api('GET', '/v1/leaderboard/recruiters').then((r) => {
         const el = $('#recruit-lb'); if (!el) return;
         const rc = r.body?.recruiters || [], fam = r.body?.families || [], push = r.body?.push;
-        const drive = push?.active ? `<div class="card" style="border-color:var(--neon)"><span class="t" style="color:var(--neon)">🔥 RECRUITMENT DRIVE — ${push.mult}× referral cash</span><div class="d">Bring people in NOW — every referral payout pays ${push.mult}× for the next ${Math.ceil(push.seconds / 3600)}h. Your code is your name.</div></div>` : '';
+        const drive = push?.active ? `<div class="card" style="border-color:var(--neon)"><span class="t" style="color:var(--neon)">RECRUITMENT DRIVE — ${push.mult}× referral cash</span><div class="d">Bring people in NOW — every referral payout pays ${push.mult}× for the next ${Math.ceil(push.seconds / 3600)}h. Your code is your name.</div></div>` : '';
         if (!rc.length && !fam.length) { el.innerHTML = drive + '<div class="d" style="color:var(--dim);font-size:12.5px">Nobody\'s brought anyone in yet. Be the first — share your code (it\'s your name).</div>'; el.style.color = ''; el.style.fontSize = ''; return; }
         const top = rc.slice(0, 10).map((x, i) =>
           `<div class="card"><span class="t">${i + 1}. ${esc(x.name)}${x.rank ? ` <span class="chip">${x.rank}</span>` : ''}</span>

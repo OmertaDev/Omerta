@@ -90,9 +90,18 @@
     function loadingPaint() {
       document.querySelectorAll('[data-feel-loading]').forEach(node => node.remove());
       const active = panel(), reads = [...loading.values()].filter(read => read.accountId === owner && read.tab === state().currentTab); if (!owner || !active || !reads.length) return;
-      const host = document.createElement('aside'); host.dataset.feelLoading = ''; host.className = 'ux-feel-loading'; host.setAttribute('role', 'status');
-      const map = ['map', 'city'].includes(state().currentTab), inventory = ['garage', 'fieldwork', 'life'].includes(state().currentTab);
-      host.innerHTML = `<span>Reading ${esc(state().tabs?.[state().currentTab] || words(state().currentTab))} records…</span><div aria-hidden="true" class="ux-feel-silhouette ${map ? 'ux-feel-silhouette-map' : inventory ? 'ux-feel-silhouette-cards' : 'ux-feel-silhouette-rows'}">${Array.from({ length: map ? 6 : 3 }, () => '<i></i>').join('')}</div>`; active.prepend(host);
+      const host = document.createElement('aside'); host.dataset.feelLoading = ''; host.setAttribute('role', 'status');
+      const hasContent = active.children.length > 0 && active.textContent.trim().length > 24;
+      const label = esc(state().tabs?.[state().currentTab] || words(state().currentTab));
+      if (hasContent) {
+        host.className = 'ux-feel-loading ux-feel-loading--inline';
+        host.innerHTML = `<span class="ux-feel-loading__dot" aria-hidden="true"></span><span>Refreshing ${label}…</span>`;
+      } else {
+        host.className = 'ux-feel-loading';
+        const map = ['map', 'city'].includes(state().currentTab), inventory = ['garage', 'fieldwork', 'life'].includes(state().currentTab);
+        host.innerHTML = `<span>Reading ${label} records…</span><div aria-hidden="true" class="ux-feel-silhouette ${map ? 'ux-feel-silhouette-map' : inventory ? 'ux-feel-silhouette-cards' : 'ux-feel-silhouette-rows'}">${Array.from({ length: map ? 6 : 3 }, () => '<i></i>').join('')}</div>`;
+      }
+      active.prepend(host);
     }
     function connected(targetNode) {
       if (!source || Date.now() - sourceAt > 6000 || !preferences.connections || reduce() || quiet()) return;
@@ -129,9 +138,7 @@
     function render() {
       if (!scope()) { document.querySelector('[data-feel-open]')?.remove(); document.querySelectorAll('[data-feel-loading],[data-feel-desk]').forEach(node => node.remove()); return; }
       if (!preview) preferences = normalize(workspace?.get?.('feel', {}) || {});
-      const host = document.querySelector('#ux-workspace-toolbar .ux-workspace-controls') || document.getElementById('game-menu-content') || document.getElementById('top');
-      let button = document.querySelector('[data-feel-open]'); if (host && !button) { button = document.createElement('button'); button.type = 'button'; button.className = 'act'; button.dataset.feelOpen = ''; button.textContent = 'Room'; button.title = 'Optional room atmosphere and soundscape'; button.onclick = openSettings; }
-      if (host && button && button.parentElement !== host) host.append(button);
+      document.querySelector('[data-feel-open]')?.remove();
       desk(); apply(); loadingPaint();
       panel()?.querySelectorAll('.ux-npc-memory').forEach(card => { if (card.querySelector('[data-feel-quick]')) return; const text = card.textContent.trim(), button = document.createElement('button'); button.type = 'button'; button.dataset.feelQuick = ''; button.textContent = 'Inspect recorded dealing'; button.onclick = () => inspectText(card.querySelector('h4')?.textContent || 'Recorded dealing', text); card.append(button); });
     }

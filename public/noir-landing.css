@@ -3897,6 +3897,226 @@ html[data-omerta-skin="retro"] #screen-auth .closing-crest__word {
   }
 }
 
+/* ── Editorial Noir Hero Map Plate, Compact Drawers & Vector Economy Schematics ── */
+#screen-auth .hero-map-plate {
+  position: relative;
+  background: #0a0c0e;
+}
+#screen-auth .hero-map-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: contrast(1.06) brightness(0.68) saturate(0.84);
+}
+#screen-auth .hero-map-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 44%, rgba(12, 14, 16, 0.14) 0%, rgba(9, 11, 13, 0.78) 100%),
+    linear-gradient(180deg, rgba(9, 11, 13, 0.34) 0%, transparent 26%, transparent 62%, rgba(9, 11, 13, 0.88) 100%);
+}
+#screen-auth .hero-map-pins {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+#screen-auth .hero-map-pin {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+#screen-auth .hero-map-pin__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--land-accent-bright);
+  border: 2px solid #0b0d0f;
+  box-shadow: 0 0 0 2px rgba(212, 180, 124, 0.45), 0 0 14px rgba(212, 180, 124, 0.55);
+}
+#screen-auth .hero-map-pin.is-start .hero-map-pin__dot,
+#screen-auth .hero-map-pin.is-family .hero-map-pin__dot {
+  background: var(--land-live);
+  box-shadow: 0 0 0 2px rgba(126, 200, 138, 0.45), 0 0 14px rgba(126, 200, 138, 0.6);
+}
+#screen-auth .hero-map-pin.is-npc .hero-map-pin__dot {
+  background: var(--land-warn);
+  box-shadow: 0 0 0 2px rgba(224, 156, 90, 0.45);
+}
+#screen-auth .hero-map-pin__tag {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 8px;
+  border: 1px solid rgba(212, 180, 124, 0.28);
+  border-radius: 3px;
+  background: rgba(11, 13, 15, 0.88);
+  backdrop-filter: blur(6px);
+  text-align: center;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+}
+#screen-auth .hero-map-pin__tag b {
+  color: var(--land-ink);
+  font: 700 10px/1.2 var(--land-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+#screen-auth .hero-map-pin__sub {
+  margin-top: 2px;
+  color: var(--land-muted);
+  font: 600 9.5px/1.2 var(--land-mono);
+}
+#screen-auth .hero-map-pin.is-start .hero-map-pin__sub,
+#screen-auth .hero-map-pin.is-family .hero-map-pin__sub { color: var(--land-live); }
+#screen-auth .hero-map-pin.is-npc .hero-map-pin__sub { color: var(--land-warn); }
+
+#screen-auth .city-guide-drawers {
+  display: grid;
+  gap: 12px;
+  margin-top: 22px;
+}
+#screen-auth .city-guide-drawers .path-blueprint-drawer {
+  margin-top: 0;
+}
+#screen-auth .path-drawer-body {
+  padding: 0 18px 18px;
+}
+#screen-auth .path-drawer-note {
+  margin: 0 0 16px;
+  color: var(--land-body);
+  font: 400 14.5px/1.6 var(--land-sans);
+}
+#screen-auth .films-drawer .films {
+  padding: 4px 18px 18px;
+}
+
+#screen-auth .agent-showcase__body--single {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 1040px;
+  margin: 26px auto 0;
+}
+#screen-auth .agent-showcase__body--single .agent-loop-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 36px;
+}
+#screen-auth .agent-showcase__body--single .agent-showcase__actions {
+  justify-content: flex-start;
+}
+
+#screen-auth .econ-schematic {
+  background: linear-gradient(180deg, rgba(19, 23, 27, 0.96), rgba(11, 14, 16, 0.98));
+  border-bottom: 1px solid var(--land-line);
+  color: var(--land-accent);
+}
+#screen-auth .econ-schematic--window {
+  padding: 26px 22px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+#screen-auth .econ-flow-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+#screen-auth .econ-node {
+  flex: 0 0 auto;
+  padding: 10px 14px;
+  border-radius: 4px;
+  border: 1px solid var(--land-line-strong);
+  background: rgba(11, 13, 15, 0.9);
+  font: 700 11.5px/1 var(--land-mono);
+  letter-spacing: 0.1em;
+  color: var(--land-ink);
+}
+#screen-auth .econ-node--omr {
+  border-color: var(--land-accent);
+  color: var(--land-accent-bright);
+}
+#screen-auth .econ-node--till {
+  border-color: var(--land-line-strong);
+  background: rgba(212, 180, 124, 0.08);
+}
+#screen-auth .econ-node--cash {
+  border-color: rgba(126, 200, 138, 0.55);
+  color: var(--land-live);
+}
+#screen-auth .econ-rail {
+  flex: 1 1 auto;
+  height: 1px;
+  background: linear-gradient(90deg, var(--land-accent), var(--land-live));
+  position: relative;
+}
+#screen-auth .econ-rail::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  top: -3.5px;
+  border-left: 6px solid var(--land-live);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+}
+#screen-auth .econ-block-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#screen-auth .econ-block-rule {
+  flex: 1 1 auto;
+  border-top: 1px dashed rgba(226, 130, 116, 0.42);
+}
+#screen-auth .econ-block-pill {
+  padding: 6px 12px;
+  border: 1px solid rgba(226, 130, 116, 0.5);
+  border-radius: 3px;
+  background: rgba(226, 130, 116, 0.08);
+  color: var(--land-danger);
+  font: 700 10.5px/1.2 var(--land-mono);
+  letter-spacing: 0.09em;
+  white-space: nowrap;
+}
+#screen-auth .econ-card--compact .econ-schematic--badge {
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  border-bottom: 0;
+  border-right: 1px solid var(--land-line);
+}
+#screen-auth .econ-svg {
+  display: block;
+  width: 100%;
+  max-width: 156px;
+  height: auto;
+}
+@media (max-width: 760px) {
+  #screen-auth .agent-showcase__body--single .agent-loop-grid {
+    grid-template-columns: 1fr;
+  }
+  #screen-auth .econ-card--compact .econ-schematic--badge {
+    border-right: 0;
+    border-bottom: 1px solid var(--land-line);
+  }
+  #screen-auth .econ-flow-row {
+    gap: 6px;
+  }
+  #screen-auth .econ-node {
+    padding: 8px 9px;
+    font-size: 10.5px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   #screen-auth [data-reveal] { opacity: 1 !important; transform: none !important; transition: none !important; }
   #screen-auth *,

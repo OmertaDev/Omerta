@@ -65,7 +65,7 @@ try {
 
   const results = [];
 
-  for (const [mode, qs] of [['retro', '/'], ['classic', '/?ui=classic']]) {
+  for (const [mode, qs] of [['classic', '/'], ['retro', '/?ui=retro']]) {
     for (const [size, vp] of [['375', { width: 375, height: 667 }], ['1440', { width: 1440, height: 900 }]]) {
       const ctx = await browser.newContext({ viewport: vp, serviceWorkers: 'block' });
       await ctx.route('**/*', (r) => (r.request().url().startsWith(`${origin}/`) ? r.continue() : r.abort()));

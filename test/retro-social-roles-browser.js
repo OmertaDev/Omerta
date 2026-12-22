@@ -103,13 +103,13 @@ try {
     assert.deepEqual(sSess.errors, []);
 
     // Verify public share pages (/u/:name and /beef/:a/:b) render with retro steel skin and zero overflow
-    await sSess.page.goto(origin + '/u/' + encodeURIComponent(boss.name));
+    await sSess.page.goto(origin + '/u/' + encodeURIComponent(boss.name) + '?ui=retro');
     await sSess.page.locator('html[data-omerta-skin="retro"] body.share-page--profile').waitFor();
     await sSess.page.locator('.share-cta').waitFor();
     assert.equal(await sSess.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
     if (cap && width === 1440) await sSess.page.screenshot({ path: cap + '-profile-' + width + '.png', animations: 'disabled' });
 
-    await sSess.page.goto(origin + '/beef/' + encodeURIComponent(boss.name) + '/' + encodeURIComponent(soldier.name));
+    await sSess.page.goto(origin + '/beef/' + encodeURIComponent(boss.name) + '/' + encodeURIComponent(soldier.name) + '?ui=retro');
     await sSess.page.locator('html[data-omerta-skin="retro"] body.share-page--beef').waitFor();
     await sSess.page.locator('.share-cta').waitFor();
     assert.equal(await sSess.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
