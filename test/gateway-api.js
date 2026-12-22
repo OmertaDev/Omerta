@@ -33,7 +33,7 @@ try {
   assert.equal((await inject('HEAD', '/v1/gateway/capabilities')).statusCode, 401);
   const page = await inject('GET', '/consigliere');
   assert.equal(page.statusCode, 200);
-  assert.match(page.body, /OMERTA CONSIGLIERE/);
+  assert.match(page.body, /OMERTÀ CONSIGLIERE/);
   assert.equal(page.headers['referrer-policy'], 'no-referrer');
   assert.equal(page.headers['x-frame-options'], 'DENY');
   const manifest = (await inject('GET', '/integrations/muse')).json();

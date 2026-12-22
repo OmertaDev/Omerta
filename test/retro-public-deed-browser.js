@@ -33,7 +33,7 @@ try {
       await page.screenshot({path:process.env.OMERTA_SALE_CAPTURE+'-'+width+'.png',animations:'disabled'});
     }
     await Promise.all([page.waitForURL(origin+'/#district-atlas'),guide.getByRole('link',{name:'Preview the city districts'}).click()]);
-    await page.getByRole('heading',{name:'Get to know your neighborhood.'}).waitFor();
+    await page.getByRole('heading',{name:'Six districts. One ledger.'}).waitFor();
     assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
     await context.close();
     console.log(width+'px JS='+javaScriptEnabled+': public guide and district preview reached without login or writes');

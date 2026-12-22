@@ -305,7 +305,7 @@ delete process.env.DEEDS_SHAKE_P;
   assert.equal(buyA.code, 200, 'the controller buys goods on their corner');
   assert.equal(buyA.body.unit, Math.round(base * 0.95),
     'the corner controller buys at the held-district 0.95 — the signed turf price edge follows control');
-  await pool.query("UPDATE goods_market_liquidity SET bought=0 WHERE good_id=$1 AND district='neon'", [gid]);
+  await pool.query("UPDATE goods_market_liquidity SET bought=0, human_bought=0 WHERE good_id=$1 AND district='neon'", [gid]);
   const buyD = await call('POST', '/v1/goods/buy', { token: dd.token, body: { goodId: gid, qty: 1 } });
   assert.equal(buyD.body.unit, Math.round(base), 'a deedless player in the same district pays full freight');
   // …and the SELL side of the same edge — mirroring the till's own composition exactly, INCLUDING the
@@ -319,7 +319,7 @@ delete process.env.DEEDS_SHAKE_P;
   await pool.query("INSERT INTO gangs (id, name, tag) VALUES ('g2c','The 2C Family','2CF')");
   await pool.query("INSERT INTO gang_members (gang_id, character_id, role) VALUES ('g2c',$1,'boss')", [a.id]);
   await pool.query("UPDATE districts SET holder_gang='g2c' WHERE id='neon'");
-  await pool.query("UPDATE goods_market_liquidity SET bought=0 WHERE good_id=$1 AND district='neon'", [gid]);
+  await pool.query("UPDATE goods_market_liquidity SET bought=0, human_bought=0 WHERE good_id=$1 AND district='neon'", [gid]);
   const buyBoth = await call('POST', '/v1/goods/buy', { token: a.token, body: { goodId: gid, qty: 1 } });
   assert.equal(buyBoth.body.unit, Math.round(base * 0.95),
     'MUTATION never-stack: family turf + a controlled corner in the SAME district apply the perk ONCE (set-union OR, never 0.95²)');
@@ -370,14 +370,14 @@ delete process.env.DEEDS_SHAKE_P;
   await pool.query("UPDATE street_deeds SET shakedown_at = now() - interval '7 hours' WHERE account_id=$1", [a.acct]);
   assert.equal((await call('POST', `/v1/deeds/shakedown/${a.id}`, { token: b.token })).body.won, true, 'b re-seizes the corner');
   delete process.env.DEEDS_SHAKE_P;
-  await pool.query("UPDATE goods_market_liquidity SET bought=0 WHERE good_id=$1 AND district='neon'", [gid]);
+  await pool.query("UPDATE goods_market_liquidity SET bought=0, human_bought=0 WHERE good_id=$1 AND district='neon'", [gid]);
   const buySeized = await call('POST', '/v1/goods/buy', { token: a.token, body: { goodId: gid, qty: 1 } });
   assert.equal(buySeized.body.unit, Math.round(base),
     'MUTATION control: the dispossessed OWNER pays full freight — the turf perk follows CONTROL, not the paper');
   const meSeized = (await call('GET', '/v1/me', { token: a.token })).body.character;
   assert.equal(meSeized.ops.slots, opSlotsOf(lvlA),
     'the seized owner loses the op seat too (over-seated operations keep running; buying more refuses)');
-  await pool.query("UPDATE goods_market_liquidity SET bought=0 WHERE good_id=$1 AND district='neon'", [gid]);
+  await pool.query("UPDATE goods_market_liquidity SET bought=0, human_bought=0 WHERE good_id=$1 AND district='neon'", [gid]);
   const buyUsurper = await call('POST', '/v1/goods/buy', { token: b.token, body: { goodId: gid, qty: 1 } });
   assert.equal(buyUsurper.body.unit, Math.round(base * 0.95),
     'the USURPER enjoys the neon edge through the corner they muscled — control carries the perk');
