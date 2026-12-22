@@ -12,16 +12,6 @@
 // Install:  nothing — an MCP client runs it via `npx -y omerta-mcp`. (For local dev: npm install.)
 // Run:      OMERTA_BASE_URL=https://www.omerta.fun node index.js   (or via an MCP client config)
 
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import {
-  ListToolsRequestSchema,
-  CallToolRequestSchema,
-  ListResourcesRequestSchema,
-  ReadResourceRequestSchema,
-  ListPromptsRequestSchema,
-  GetPromptRequestSchema,
-} from '@modelcontextprotocol/sdk/types.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
@@ -422,47 +412,79 @@ async function forwardConsigliereRpc(method, params = {}) {
   return payload?.result;
 }
 
-const server = new Server({ name: 'omerta', version: '1.6.0' }, { capabilities: { tools: {}, resources: {}, prompts: {} } });
-server.setRequestHandler(ListToolsRequestSchema, async () => {
-  if (typeof token === 'string' && token.startsWith('ogw_')) {
-    const remote = await forwardConsigliereRpc('tools/list', {});
-    return { tools: Array.isArray(remote?.tools) ? remote.tools : [] };
-  }
-  return { tools: TOOLS };
-});
-server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: RESOURCES }));
-server.setRequestHandler(ReadResourceRequestSchema, async (req) => {
-  const uri = req.params?.uri || '';
-  const map = {
-    'omerta://rules': { path: '/v1/rules', mimeType: 'application/json' },
-    'omerta://guide': { path: '/agents', mimeType: 'text/markdown' },
-    'omerta://arena': { path: '/v1/arena', mimeType: 'application/json' },
-    'omerta://openapi/core': { path: '/openapi/core.json', mimeType: 'application/json' },
-  };
-  const hit = map[uri];
-  if (!hit) throw new Error(`Unknown resource URI: ${uri}`);
-  const res = await api('GET', hit.path);
-  return { contents: [{ uri, mimeType: hit.mimeType, text: typeof res.body === 'string' ? res.body : JSON.stringify(res.body, null, 2) }] };
-});
-server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts: PROMPTS }));
-server.setRequestHandler(GetPromptRequestSchema, async (req) => {
-  const name = req.params?.name || '';
-  const args = req.params?.arguments || {};
-  if (name === 'first_turn') {
-    const alias = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : 'Machine Malone';
-    return { description: 'Onboard and run the first turn.', messages: [{ role: 'user', content: { type: 'text', text: `Call omerta_start with name "${alias}", then omerta_turn with compact: true, then omerta_act.` } }] };
-  }
-  if (name === 'arbitrage_hunt') {
-    return { description: 'Evaluate six-district arbitrage spreads.', messages: [{ role: 'user', content: { type: 'text', text: 'Call omerta_opportunities and omerta_turn, inspect six-district spreads and remaining shop liquidity, and execute the top step via omerta_act.' } }] };
-  }
-  if (name === 'empire_growth') {
-    return { description: 'Optimize fronts and Capo Directives.', messages: [{ role: 'user', content: { type: 'text', text: 'Call omerta_automation with op "directives" and omerta_ops with op "rounds", then act on the highest-EV investment via omerta_act.' } }] };
-  }
-  if (name === 'rico_defense') {
-    return { description: 'Audit RICO exposure and manhunt counterplay.', messages: [{ role: 'user', content: { type: 'text', text: 'Call omerta_defense with op "rico" and op "manhunt", and clear exposure or evade active tails.' } }] };
-  }
-  throw new Error(`Unknown prompt: ${name}`);
-});
+async function startStdioServer() {
+  const { Server } = await import('@modelcontextprotocol/sdk/server/index.js');
+  const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
+  const {
+    ListToolsRequestSchema,
+    CallToolRequestSchema,
+    ListResourcesRequestSchema,
+    ReadResourceRequestSchema,
+    ListPromptsRequestSchema,
+    GetPromptRequestSchema,
+  } = await import('@modelcontextprotocol/sdk/types.js');
+
+  const server = new Server({ name: 'omerta', version: '1.6.0' }, { capabilities: { tools: {}, resources: {}, prompts: {} } });
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    if (typeof token === 'string' && token.startsWith('ogw_')) {
+      const remote = await forwardConsigliereRpc('tools/list', {});
+      return { tools: Array.isArray(remote?.tools) ? remote.tools : [] };
+    }
+    return { tools: TOOLS };
+  });
+  server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: RESOURCES }));
+  server.setRequestHandler(ReadResourceRequestSchema, async (req) => {
+    const uri = req.params?.uri || '';
+    const map = {
+      'omerta://rules': { path: '/v1/rules', mimeType: 'application/json' },
+      'omerta://guide': { path: '/agents', mimeType: 'text/markdown' },
+      'omerta://arena': { path: '/v1/arena', mimeType: 'application/json' },
+      'omerta://openapi/core': { path: '/openapi/core.json', mimeType: 'application/json' },
+    };
+    const hit = map[uri];
+    if (!hit) throw new Error(`Unknown resource URI: ${uri}`);
+    const res = await api('GET', hit.path);
+    return { contents: [{ uri, mimeType: hit.mimeType, text: typeof res.body === 'string' ? res.body : JSON.stringify(res.body, null, 2) }] };
+  });
+  server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts: PROMPTS }));
+  server.setRequestHandler(GetPromptRequestSchema, async (req) => {
+    const name = req.params?.name || '';
+    const args = req.params?.arguments || {};
+    if (name === 'first_turn') {
+      const alias = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : 'Machine Malone';
+      return { description: 'Onboard and run the first turn.', messages: [{ role: 'user', content: { type: 'text', text: `Call omerta_start with name "${alias}", then omerta_turn with compact: true, then omerta_act.` } }] };
+    }
+    if (name === 'arbitrage_hunt') {
+      return { description: 'Evaluate six-district arbitrage spreads.', messages: [{ role: 'user', content: { type: 'text', text: 'Call omerta_opportunities and omerta_turn, inspect six-district spreads and remaining shop liquidity, and execute the top step via omerta_act.' } }] };
+    }
+    if (name === 'empire_growth') {
+      return { description: 'Optimize fronts and Capo Directives.', messages: [{ role: 'user', content: { type: 'text', text: 'Call omerta_automation with op "directives" and omerta_ops with op "rounds", then act on the highest-EV investment via omerta_act.' } }] };
+    }
+    if (name === 'rico_defense') {
+      return { description: 'Audit RICO exposure and manhunt counterplay.', messages: [{ role: 'user', content: { type: 'text', text: 'Call omerta_defense with op "rico" and op "manhunt", and clear exposure or evade active tails.' } }] };
+    }
+    throw new Error(`Unknown prompt: ${name}`);
+  });
+  server.setRequestHandler(CallToolRequestSchema, async (req) => {
+    if (typeof token === 'string' && token.startsWith('ogw_')) {
+      try {
+        const remote = await forwardConsigliereRpc('tools/call', {
+          name: req.params.name,
+          arguments: req.params.arguments || {},
+        });
+        return remote && Array.isArray(remote.content)
+          ? remote
+          : ok(remote ?? { error: 'empty_gateway_response' });
+      } catch (e) {
+        return { content: [{ type: 'text', text: JSON.stringify({ error: 'network', message: String(e?.message || e) }, null, 2) }], isError: true };
+      }
+    }
+    return handleToolCall(req.params.name, req.params.arguments || {});
+  });
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  console.error(`[omerta-mcp] connected — base ${BASE}${token ? ' (token preset)' : ''}`);
+}
 
 async function handleToolCall(name, args = {}) {
   switch (name) {
@@ -769,22 +791,7 @@ async function handleToolCall(name, args = {}) {
   }
 }
 
-server.setRequestHandler(CallToolRequestSchema, async (req) => {
-  if (typeof token === 'string' && token.startsWith('ogw_')) {
-    try {
-      const remote = await forwardConsigliereRpc('tools/call', {
-        name: req.params.name,
-        arguments: req.params.arguments || {},
-      });
-      return remote && Array.isArray(remote.content)
-        ? remote
-        : ok(remote ?? { error: 'empty_gateway_response' });
-    } catch (e) {
-      return { content: [{ type: 'text', text: JSON.stringify({ error: 'network', message: String(e?.message || e) }, null, 2) }], isError: true };
-    }
-  }
-  return handleToolCall(req.params.name, req.params.arguments || {});
-});
+
 
 function readCliFlag(argv, flag) {
   const idx = argv.indexOf(flag);
@@ -1101,7 +1108,5 @@ if (cliArgs.includes('--help') || cliArgs.includes('-h')) {
 } else if (cliArgs.includes('--autopilot')) {
   await runAutopilotCli(cliArgs);
 } else {
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-  console.error(`[omerta-mcp] connected — base ${BASE}${token ? ' (token preset)' : ''}`);
+  await startStdioServer();
 }

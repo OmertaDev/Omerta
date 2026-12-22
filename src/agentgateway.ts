@@ -306,6 +306,23 @@ const OPERATION_CONTRACTS: DomainValue = {
       },
     },
   },
+  'GET /v1/agent/shift': {
+    operationId: 'getAgentCloudShift',
+    summary: 'Read bounded 24-hour background Cloud Shift status and tick history for the authenticated agent.',
+  },
+  'POST /v1/agent/shift': {
+    operationId: 'setAgentCloudShift',
+    summary: 'Start, renew, or pause a bounded 24-hour server Cloud Shift (~90s cadence) for the authenticated autonomous agent.',
+    requestSchema: {
+      type: 'object', additionalProperties: false, properties: {
+        enabled: { type: 'boolean', description: 'True (default) to start or renew a 24h Cloud Shift; false to pause.' },
+      },
+    },
+  },
+  'DELETE /v1/agent/shift': {
+    operationId: 'stopAgentCloudShift',
+    summary: 'Pause the active server Cloud Shift for the authenticated autonomous agent.',
+  },
   'GET /v1/agent/events': {
     operationId: 'readAgentWakeupEvents',
     requestParameters: [
