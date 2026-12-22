@@ -167,8 +167,8 @@ export function buildPlayerGenesisDeploymentPlan(input, { contractsRoot = ROOT, 
   keys('manifest', m, ['schemaVersion', 'route', 'chainId', 'localRehearsal', 'sourceRevision', 'startingNonce', 'snapshot', 'roles',
     'external', 'positionManager', 'create2', 'artifactHashes', 'runtimeHashes', 'restrictedMarket', 'policies', 'season',
     'auction', 'coordinator', 'governance', 'ethRewards']);
-  if (m.schemaVersion !== 2 || m.route !== 'guarded-public-auction' || ![1, 4663, 31337].includes(m.chainId) || typeof m.localRehearsal !== 'boolean'
-    || (m.chainId === 31337 && !m.localRehearsal)) throw Error('Explicit public-only guarded route schema v2, canonical mainnet chain 1 (or legacy 4663 / local rehearsal 31337) required');
+  if (m.schemaVersion !== 2 || m.route !== 'guarded-public-auction' || ![4663, 1, 31337].includes(m.chainId) || typeof m.localRehearsal !== 'boolean'
+    || (m.chainId === 31337 && !m.localRehearsal)) throw Error('Explicit public-only guarded route schema v2, canonical Robinhood Chain 4663 (or Ethereum 1 / local rehearsal 31337) required');
   if (!/^[\da-f]{40}$/i.test(m.sourceRevision || '')) throw Error('sourceRevision: full commit required');
   keys('roles', m.roles, ['safe', 'deployer', 'safeExecutor', 'adjudicator', 'dev', 'rwa', 'community']);
   const roles = Object.fromEntries(Object.entries(m.roles).map(([k, v]) => [k, addr(`roles.${k}`, v)]));
@@ -433,7 +433,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (args.length === 2 && args[0] === '--predict-addresses') {
       const input = JSON.parse(fs.readFileSync(args[1], 'utf8')); publicOnly(input);
       keys('prediction', input, ['chainId', 'deployer', 'startingNonce']);
-      if (![1, 4663, 31337].includes(input.chainId)) throw Error('Prediction chain must be 1 (Ethereum), 4663, or local rehearsal 31337');
+      if (![4663, 1, 31337].includes(input.chainId)) throw Error('Prediction chain must be 4663 (Robinhood Chain), 1 (Ethereum), or local rehearsal 31337');
       process.stdout.write(`${stringify({ mode: 'prediction-only', chainId: input.chainId,
         addresses: predictPlayerGenesisAddresses(input.deployer, input.startingNonce),
         conditions: `CREATE prediction only; no artifact, runtime, hook or release verification. Reserve the exact ${PLAYER_GENESIS_ROLES.length}-transaction nonce sequence.` })}\n`);

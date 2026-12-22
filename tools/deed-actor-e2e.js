@@ -1,6 +1,6 @@
 // ── PROVE THE STREET DEED ECONOMIC ACTOR TBA & ATOMIC SETTLEMENT ON A REAL CHAIN ───────────────────
 //
-// Stands up the real compiled contracts on Anvil (chain 1) and proves end-to-end:
+// Stands up the real compiled contracts on Anvil (Robinhood Chain 4663) and proves end-to-end:
 //   1. `src/stockdeliver.ts:resolveTba` computes the exact canonical ERC-6551 TBA address for
 //      `OmertaStreetDeedAccountV2` with ZERO backend changes.
 //   2. `StockVault.deliver` lands Stock Tokens counterfactually into the `OmertaStreetDeedAccountV2`
@@ -8,8 +8,8 @@
 //   3. `OmertaRestrictedOMRV2` cannot transfer OMR into the TBA, `registerSmartWallet` is blocked
 //      by the TBA itself, and two deed clones carry distinct runtime codehashes.
 //   4. Boss Deed TBA delegates a capped AI operator and Worker Deed TBA delegates a zero-spend
-//      worker operator; both execute a full ETH + USDC labor cycle through unmodified
-//      `OmertaWorkEscrowV2`, with 0 residual USDC allowance and Stock Token principal untouched.
+//      worker operator; both execute a full ETH + USDG labor cycle through unmodified
+//      `OmertaWorkEscrowV2`, with 0 residual USDG allowance and Stock Token principal untouched.
 //   5. `OmertaStreetDeedSettlementV2.fillAsk` rejects a seller drain-before-sale attempt, settles
 //      a clean balance- & state-pinned trade atomically, re-locks `StreetDeed`, leaves 0 custody,
 //      and instantly revokes prior operator authority.
@@ -26,8 +26,8 @@ const ROOT = path.join(here, '..');
 const DEPS = process.env.V4_DEPS || '/tmp/v4deps/node_modules';
 const PORT = Number(process.env.ANVIL_PORT || 8551);
 const RPC = `http://127.0.0.1:${PORT}`;
-const CHAIN_ID = 1;
-const CANONICAL_USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
+const CHAIN_ID = 4663;
+const CANONICAL_USDC = '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168'; // Robinhood Chain canonical USDG (6 decimals)
 const ZERO_SALT = '0x' + '00'.repeat(32);
 const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
 
@@ -66,7 +66,7 @@ const {
 const { privateKeyToAccount, generatePrivateKey } = await import('viem/accounts');
 
 const chain = {
-  id: CHAIN_ID, name: 'anvil-mainnet', nativeCurrency: { name: 'ETH', symbol: 'ETH', decimals: 18 },
+  id: CHAIN_ID, name: 'anvil-robinhood-4663', nativeCurrency: { name: 'ETH', symbol: 'ETH', decimals: 18 },
   rpcUrls: { default: { http: [RPC] } },
 };
 const pub = createPublicClient({ chain, transport: http(RPC) });
@@ -126,7 +126,7 @@ async function expectRevert(fn, label) {
 
 // ── 1. Deploy canonical stack on Anvil ───────────────────────────────────────────────────────────
 const tokenArt = ours('ActorFixtureToken', 'StreetDeedActorV2.t');
-const usdcTemplate = await deploy(tokenArt, ['Fixture USDC', 'USDC', 6]);
+const usdcTemplate = await deploy(tokenArt, ['Global Dollar', 'USDG', 6]);
 const usdcCode = await pub.getCode({ address: usdcTemplate });
 await rpcCall('anvil_setCode', [CANONICAL_USDC, usdcCode]);
 const stockToken = await deploy(tokenArt, ['Stock Token TSLA', 'TSLA', 18]);
@@ -218,7 +218,7 @@ await expectRevert(async () => {
 }, 'TBA self-enrollment into OmertaRestrictedOMRV2');
 step('Market V2 restricted OMR isolation verified on chain', 'distinct clone codehashes + registerSmartWallet blocked');
 
-// ── 4. Delegate AI operators and execute full ETH + USDC OmertaWorkEscrowV2 cycle ───────────────
+// ── 4. Delegate AI operators and execute full ETH + USDG OmertaWorkEscrowV2 cycle ───────────────
 await rpcCall('anvil_setBalance', [backendBossTba, '0x' + parseEther('5').toString(16)]);
 await send(deployer, CANONICAL_USDC, tokenArt.abi, 'mint', [backendBossTba, parseUnits('1000', 6)]);
 
@@ -260,16 +260,16 @@ await send(BOSS_AGENT.client, backendBossTba, acctArt.abi, 'fundWorkEscrow', [
 const residualAllowance = await pub.readContract({
   address: CANONICAL_USDC, abi: tokenArt.abi, functionName: 'allowance', args: [backendBossTba, workEscrow],
 });
-assert.equal(residualAllowance, 0n, 'ephemeral USDC allowance must reset to zero');
+assert.equal(residualAllowance, 0n, 'ephemeral USDG allowance must reset to zero');
 
 await send(WORKER_AGENT.client, workerTba, acctArt.abi, 'acceptWorkEscrow', [jobId]);
 await send(BOSS_AGENT.client, backendBossTba, acctArt.abi, 'allocateWorkEscrow', [jobId, usdcOutcomeHash]);
 await send(WORKER_AGENT.client, workerTba, acctArt.abi, 'settleWorkEscrow', [jobId]);
 
 const workerUsdc = await pub.readContract({ address: CANONICAL_USDC, abi: tokenArt.abi, functionName: 'balanceOf', args: [workerTba] });
-assert.equal(workerUsdc, parseUnits('200', 6), 'worker TBA did not receive exact USDC work payout');
+assert.equal(workerUsdc, parseUnits('200', 6), 'worker TBA did not receive exact USDG work payout');
 assert.equal(await pub.readContract({ address: stockToken, abi: tokenArt.abi, functionName: 'balanceOf', args: [backendBossTba] }), parseUnits('40', 18));
-step('NFT-to-NFT autonomous OmertaWorkEscrowV2 USDC cycle settled', `${formatUnits(workerUsdc, 6)} USDC → workerTba, 0 residual allowance`);
+step('NFT-to-NFT autonomous OmertaWorkEscrowV2 USDG cycle settled', `${formatUnits(workerUsdc, 6)} USDG → workerTba, 0 residual allowance`);
 
 // ── 5. Atomic balance- & state-pinned settlement + drain-before-sale proof ───────────────────────
 const tbaState = await pub.readContract({ address: backendBossTba, abi: acctArt.abi, functionName: 'state' });

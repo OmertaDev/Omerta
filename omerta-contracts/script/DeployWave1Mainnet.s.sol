@@ -72,7 +72,7 @@ interface IWave1FeesSetup {
     function setNonMintRouter(IFeeRevenueRouter router_) external;
 }
 
-/// @notice Canonical Ethereum Mainnet (chainId = 1) Wave 1 + Route B Public Genesis deployment script.
+/// @notice Canonical Robinhood Chain (chainId = 4663) Wave 1 + Route B Public Genesis deployment script.
 /// @dev Deploys all 22 Wave 1 Tier 1 contract instances (21 unique artifacts) in exact dependency order:
 ///      - Market V2 Core (12): OmertaRestrictedOMRV2, 2x OmertaReserveFundingV2, OmertaEthStakingV2,
 ///        OmertaCreate1AnchorV2 (isolates OmertaEthRewardsV2 from EOA nonce drift), OmertaPoolManagerV2,
@@ -80,27 +80,32 @@ interface IWave1FeesSetup {
 ///        OmertaMarketStateV2, OmertaEthRewardsV2 (nonce-1 anchor)
 ///      - Route B Ungated Public Genesis (2): OmertaGenesisCoordinatorV2 (deployed directly from a clean,
 ///        undelegated deployer EOA at contiguous nonce #10 so configurator == deployer, referencing
-///        CREATE2-predicted hook), OmertaGuardedAuction (60M OMR, 20 ETH)
+///        CREATE2-predicted hook), OmertaGuardedAuction (60M OMR, 20 ETH, Arbitrum Orbit ArbSys L2 clock)
 ///      - Game OMR Custody (1): OmertaGameCustodyV2 (bound to OmertaGenesisCoordinatorV2)
 ///      - Non-OMR Tier 1 Economic & Identity Rails (7): OmertaFees, FeeRevenueRouter, DynastyNFT, StreetDeed,
-///        OmertaWorkEscrowV2 (chainId == 1 + Mainnet USDC), OmertaStreetDeedAccountV2, OmertaStreetDeedSettlementV2
+///        OmertaWorkEscrowV2 (chainId == 4663 + canonical USDG), OmertaStreetDeedAccountV2, OmertaStreetDeedSettlementV2
 ///      Explicitly defers GearVault, StockVault, StabilityController, InventoryBond, Turf*, CommitmentVault,
-///      and ArbitrageV2 to Wave 2/3. Dry-run by default; requires explicit `--broadcast` to send transactions.
+///      and ArbitrageV2 to Wave 2/3. Dry-run by default; for live Robinhood Chain 4663 broadcast pass
+///      `--broadcast --slow --skip-simulation` (so Arbitrum's ArbSys precompile runs natively on the RPC node
+///      without local revm `0xfe` gas-burn), then refresh Safe Setup call #7 via
+///      `encodeLiveGuardedAuctionOperatorCall(guardedAuction)` against live RPC.
 contract DeployWave1Mainnet is Script {
     using stdJson for string;
 
-    uint256 internal constant ETHEREUM_MAINNET_CHAIN_ID = 1;
+    uint256 internal constant ROBINHOOD_MAINNET_CHAIN_ID = 4663;
+    address internal constant ARBSYS = 0x0000000000000000000000000000000000000064;
     address internal constant CANONICAL_CREATE2_FACTORY = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
     address internal constant CANONICAL_PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
-    address internal constant ETHEREUM_MAINNET_WETH9 = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
-    address internal constant ETHEREUM_MAINNET_USDC = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;
+    address internal constant ROBINHOOD_MAINNET_WETH9 = 0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73;
+    address internal constant ROBINHOOD_MAINNET_USDG = 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168;
     address internal constant CANONICAL_ERC6551_REGISTRY = 0x000000006551c19487814612e58FE06813775758;
 
     uint128 internal constant ROUTE_B_PUBLIC_SUPPLY = 60_000_000 ether;
     uint128 internal constant ROUTE_B_MIN_RAISE_WEI = 20 ether;
     uint128 internal constant DEFAULT_GENESIS_TOKEN_RESERVE = 30_001_000 ether;
     uint256 internal constant FIXED_OMR_SUPPLY = 100_000_000 ether;
-    uint64 internal constant DEFAULT_L1_5D_BLOCKS = 36_000; // 5 days @ 12s Ethereum mainnet slot time
+    uint64 internal constant DEFAULT_ROBINHOOD_3D_BLOCKS = 2_340_000; // ~3 days @ ~111ms Robinhood Chain L2 block
+    uint64 internal constant DEFAULT_ROBINHOOD_5D_BLOCKS = 3_900_000; // ~5 days @ ~111ms Robinhood Chain L2 block
     uint256 internal constant MPS_TOTAL = 10_000_000;
 
     uint160 internal constant HOOK_FLAGS = uint160(
@@ -138,11 +143,11 @@ contract DeployWave1Mainnet is Script {
         address communityRecipient;
         address vigRecipient;
         address liquidityOwner;
-        // Canonical Ethereum Mainnet external infrastructure
+        // Canonical Robinhood Chain (chainId = 4663) external infrastructure
         address permit2;
         address create2Factory;
         address weth9;
-        address usdc;
+        address stablecoin;
         address erc6551Registry;
         bytes32 erc6551Salt;
         // Pool & MarketState calibration
@@ -215,9 +220,19 @@ contract DeployWave1Mainnet is Script {
         ) revert FeePolicyDrift();
     }
 
+    /// @notice Returns the active auction block clock matching `BlockNumberish`:
+    ///         `ArbSys.arbBlockNumber()` on Arbitrum Orbit (Robinhood Chain 4663), `block.number` fallback in local EVM.
+    function currentAuctionClock() public view returns (uint256) {
+        if (ARBSYS.code.length != 0) {
+            (bool ok, bytes memory data) = ARBSYS.staticcall{gas: 50_000}(abi.encodeWithSignature("arbBlockNumber()"));
+            if (ok && data.length == 32) return abi.decode(data, (uint256));
+        }
+        return block.number;
+    }
+
     function validateWave1Config(Wave1Config memory cfg, address deployer) public view {
         verifyCanonicalParams();
-        if (block.chainid != cfg.expectedChainId || cfg.expectedChainId != ETHEREUM_MAINNET_CHAIN_ID) {
+        if (block.chainid != cfg.expectedChainId || cfg.expectedChainId != ROBINHOOD_MAINNET_CHAIN_ID) {
             revert ChainIdMismatch();
         }
         if (
@@ -226,7 +241,7 @@ contract DeployWave1Mainnet is Script {
                 || cfg.developerRecipient == address(0) || cfg.rwaRecipient == address(0)
                 || cfg.communityRecipient == address(0) || cfg.vigRecipient == address(0)
                 || cfg.liquidityOwner == address(0) || cfg.permit2 == address(0) || cfg.create2Factory == address(0)
-                || cfg.weth9 == address(0) || cfg.usdc == address(0) || cfg.erc6551Registry == address(0)
+                || cfg.weth9 == address(0) || cfg.stablecoin == address(0) || cfg.erc6551Registry == address(0)
         ) revert InvalidAddress();
         if (
             cfg.guardian == cfg.keeper || cfg.guardian == cfg.governanceSafe || cfg.keeper == cfg.governanceSafe
@@ -242,8 +257,9 @@ contract DeployWave1Mainnet is Script {
                 && (cfg.communityRecipient.code.length == 0 || _isEip7702Delegation(cfg.communityRecipient))
         ) revert InvalidSafeContract();
         if (
-            cfg.permit2.code.length == 0 || cfg.create2Factory.code.length == 0 || cfg.weth9.code.length == 0
-                || cfg.usdc != ETHEREUM_MAINNET_USDC || cfg.usdc.code.length == 0
+            cfg.permit2.code.length == 0 || cfg.create2Factory.code.length == 0
+                || cfg.weth9 != ROBINHOOD_MAINNET_WETH9 || cfg.weth9.code.length == 0
+                || cfg.stablecoin != ROBINHOOD_MAINNET_USDG || cfg.stablecoin.code.length == 0
                 || cfg.erc6551Registry.code.length == 0
         ) revert InvalidAddress();
         address[5] memory recipients = [
@@ -257,7 +273,7 @@ contract DeployWave1Mainnet is Script {
             address r = recipients[i];
             if (_isEip7702Delegation(r)) revert DelegatedEoaDisallowed();
             if (
-                r == cfg.permit2 || r == cfg.create2Factory || r == cfg.weth9 || r == cfg.usdc
+                r == cfg.permit2 || r == cfg.create2Factory || r == cfg.weth9 || r == cfg.stablecoin
                     || r == cfg.erc6551Registry || r == cfg.guardian || r == cfg.keeper
                     || r == cfg.voucherSigner || r == cfg.nftSigner
             ) revert RoleSeparationViolation();
@@ -268,7 +284,10 @@ contract DeployWave1Mainnet is Script {
                 || cfg.genesisTokenReserve == 0
                 || uint256(cfg.auctionSupply) + uint256(cfg.genesisTokenReserve) > FIXED_OMR_SUPPLY
         ) revert InvalidGenesisInventory();
-        if (cfg.auctionStartBlock <= block.number || cfg.auctionDurationBlocks == 0) {
+        if (
+            cfg.auctionStartBlock <= currentAuctionClock() || cfg.auctionDurationBlocks == 0
+                || cfg.auctionDurationBlocks > MPS_TOTAL
+        ) {
             revert InvalidAuctionSchedule();
         }
         if (
@@ -339,8 +358,8 @@ contract DeployWave1Mainnet is Script {
         if (hasLast) stepsData = abi.encodePacked(stepsData, lastRate, lastDelta);
     }
 
-    /// @notice Deploys the complete 21-contract Wave 1 + Route B stack on Ethereum Mainnet (chainId = 1).
-    /// @param deployer The address whose CREATE nonce owns the deployments (`msg.sender` in broadcast, `address(this)` in tests).
+    /// @notice Deploys the complete 22-instance (21-artifact) Wave 1 + Route B stack on Robinhood Chain (chainId = 4663).
+    /// @param deployer The address whose CREATE nonce owns the deployments (`vm.readCallers()` in broadcast, `address(this)` in tests).
     function deployWave1(Wave1Config memory cfg, address deployer) public returns (Wave1Deployment memory out) {
         validateWave1Config(cfg, deployer);
         _deployMarketCoreAndGenesis(cfg, deployer, out);
@@ -569,11 +588,11 @@ contract DeployWave1Mainnet is Script {
             )
         );
 
-        // 20-22: OmertaWorkEscrowV2 (chainId == 1 + USDC), OmertaStreetDeedAccountV2, OmertaStreetDeedSettlementV2.
+        // 20-22: OmertaWorkEscrowV2 (chainId == 4663 + USDG), OmertaStreetDeedAccountV2, OmertaStreetDeedSettlementV2.
         out.workEscrow = deployCode("OmertaWorkEscrowV2.sol:OmertaWorkEscrowV2");
         out.streetDeedAccountImpl = deployCode(
             "OmertaStreetDeedAccountV2.sol:OmertaStreetDeedAccountV2",
-            abi.encode(out.streetDeed, out.omr, out.workEscrow, cfg.usdc)
+            abi.encode(out.streetDeed, out.omr, out.workEscrow, cfg.stablecoin)
         );
         out.streetDeedSettlement = deployCode(
             "OmertaStreetDeedSettlementV2.sol:OmertaStreetDeedSettlementV2",
@@ -712,6 +731,16 @@ contract DeployWave1Mainnet is Script {
         calldatas[idx++] = abi.encodeCall(IWave1RestrictedOmrSetup.sealPolicy, ());
     }
 
+    /// @notice Re-encodes Safe Setup call #7 (`setOperator(guardedAuction, ProtocolCustody, liveCodehash)`)
+    ///         from live on-chain Robinhood Chain (4663) bytecode where `BlockNumberish._USE_ARB_SYS == true`.
+    function encodeLiveGuardedAuctionOperatorCall(address guardedAuction) external view returns (bytes memory) {
+        if (guardedAuction == address(0) || guardedAuction.code.length == 0) revert InvalidAddress();
+        return abi.encodeCall(
+            IWave1RestrictedOmrSetup.setOperator,
+            (guardedAuction, IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody, guardedAuction.codehash)
+        );
+    }
+
     /// @notice Builds the post-seal Safe batch funding Route B Coordinator LP reserve and 60M OMR public auction.
     function encodeWave1GenesisFundingBatch(Wave1Deployment memory dep, Wave1Config memory cfg)
         public
@@ -796,10 +825,12 @@ contract DeployWave1Mainnet is Script {
 
     function run() external returns (Wave1Deployment memory dep) {
         address safe = vm.envAddress("MARKET_V2_SAFE");
-        // Default 21,600 L1 blocks (~3 days @ 12s) gives 2-of-3 hardware-wallet Safe signers ample margin before fundInventory().
-        uint64 defaultStart = uint64(block.number + vm.envOr("WAVE1_AUCTION_START_DELAY_BLOCKS", uint256(21_600)));
+        // Default 2,340,000 Robinhood Chain L2 blocks (~3 days @ ~111ms) gives 2-of-3 Safe signers ample margin before fundInventory().
+        uint64 defaultStart = uint64(
+            currentAuctionClock() + vm.envOr("WAVE1_AUCTION_START_DELAY_BLOCKS", uint256(DEFAULT_ROBINHOOD_3D_BLOCKS))
+        );
         Wave1Config memory cfg = Wave1Config({
-            expectedChainId: vm.envOr("EXPECTED_CHAIN_ID", ETHEREUM_MAINNET_CHAIN_ID),
+            expectedChainId: vm.envOr("EXPECTED_CHAIN_ID", ROBINHOOD_MAINNET_CHAIN_ID),
             requireSafeContract: vm.envOr("MARKET_V2_REQUIRE_SAFE_CONTRACT", true),
             requireCommunitySafeContract: vm.envOr("WAVE1_REQUIRE_COMMUNITY_SAFE_CONTRACT", true),
             governanceSafe: safe,
@@ -814,8 +845,8 @@ contract DeployWave1Mainnet is Script {
             liquidityOwner: vm.envOr("WAVE1_LIQUIDITY_OWNER", safe),
             permit2: vm.envOr("MARKET_V2_PERMIT2", CANONICAL_PERMIT2),
             create2Factory: vm.envOr("MARKET_V2_CREATE2_FACTORY", CANONICAL_CREATE2_FACTORY),
-            weth9: vm.envOr("MARKET_V2_WETH9", ETHEREUM_MAINNET_WETH9),
-            usdc: vm.envOr("WAVE1_USDC", ETHEREUM_MAINNET_USDC),
+            weth9: vm.envOr("MARKET_V2_WETH9", ROBINHOOD_MAINNET_WETH9),
+            stablecoin: vm.envOr("WAVE1_STABLECOIN", ROBINHOOD_MAINNET_USDG),
             erc6551Registry: vm.envOr("WAVE1_ERC6551_REGISTRY", CANONICAL_ERC6551_REGISTRY),
             erc6551Salt: vm.envOr("WAVE1_ERC6551_SALT", bytes32(0)),
             poolFee: 3000,
@@ -829,7 +860,9 @@ contract DeployWave1Mainnet is Script {
             genesisTokenReserve: uint128(vm.envOr("WAVE1_GENESIS_TOKEN_RESERVE", uint256(DEFAULT_GENESIS_TOKEN_RESERVE))),
             requiredCurrencyRaised: ROUTE_B_MIN_RAISE_WEI,
             auctionStartBlock: uint64(vm.envOr("WAVE1_AUCTION_START_BLOCK", uint256(defaultStart))),
-            auctionDurationBlocks: uint64(vm.envOr("WAVE1_AUCTION_DURATION_BLOCKS", uint256(DEFAULT_L1_5D_BLOCKS))),
+            auctionDurationBlocks: uint64(
+                vm.envOr("WAVE1_AUCTION_DURATION_BLOCKS", uint256(DEFAULT_ROBINHOOD_5D_BLOCKS))
+            ),
             rewardsPolicy: OmertaEthRewardsV2.Policy({
                 maxOmrPerCall: vm.envOr("MARKET_V2_MAX_OMR_PER_CALL", uint256(50_000 ether)),
                 maxOmrPerDay: vm.envOr("MARKET_V2_MAX_OMR_PER_DAY", uint256(250_000 ether)),
@@ -862,7 +895,7 @@ contract DeployWave1Mainnet is Script {
         (address[] memory setupTargets, bytes[] memory setupCalls) = encodeWave1SafeSetupBatch(dep, cfg);
         (address[] memory fundTargets, bytes[] memory fundCalls) = encodeWave1GenesisFundingBatch(dep, cfg);
 
-        console2.log("=== Wave 1 + Route B Ethereum Mainnet Deployment (chainId = 1) ===");
+        console2.log("=== Wave 1 + Route B Robinhood Chain Deployment (chainId = 4663) ===");
         console2.log("OmertaRestrictedOMRV2:         ", dep.omr);
         console2.log("OmertaReserveFundingV2 (POL):  ", dep.polFunding);
         console2.log("OmertaReserveFundingV2 (Res):  ", dep.reserveFunding);
@@ -886,10 +919,27 @@ contract DeployWave1Mainnet is Script {
         console2.log("OmertaWorkEscrowV2:            ", dep.workEscrow);
         console2.log("OmertaStreetDeedAccountV2:     ", dep.streetDeedAccountImpl);
         console2.log("OmertaStreetDeedSettlementV2:  ", dep.streetDeedSettlement);
+        bool unemulatedArbSys = false;
+        if (ARBSYS.code.length == 1) {
+            (bool okArb, bytes memory arbData) = ARBSYS.staticcall{gas: 50_000}(
+                abi.encodeWithSignature("arbBlockNumber()")
+            );
+            unemulatedArbSys = !(okArb && arbData.length == 32);
+        }
         console2.log("Safe Setup Batch calls:        ", setupTargets.length);
+        if (unemulatedArbSys) {
+            console2.log("NOTE (Robinhood 4663 Nitro): Setup 7 calldata OMITTED during local revm simulation because");
+            console2.log("  OmertaGuardedAuction embeds BlockNumberish._USE_ARB_SYS=true on live 4663.");
+            console2.log("  After `--broadcast --slow --skip-simulation`, generate Setup 7 from live RPC via:");
+            console2.log("  encodeLiveGuardedAuctionOperatorCall(guardedAuction).");
+        }
         for (uint256 i; i < setupTargets.length; ++i) {
             console2.log("  Setup", i, "target:", setupTargets[i]);
-            console2.logBytes(setupCalls[i]);
+            if (unemulatedArbSys && i == 7) {
+                console2.log("  [OMITTED: refresh Setup 7 via encodeLiveGuardedAuctionOperatorCall(guardedAuction) after broadcast]");
+            } else {
+                console2.logBytes(setupCalls[i]);
+            }
         }
         console2.log("Safe Genesis Funding calls:    ", fundTargets.length);
         for (uint256 i; i < fundTargets.length; ++i) {

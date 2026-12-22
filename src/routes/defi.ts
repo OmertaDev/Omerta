@@ -70,9 +70,9 @@ export function loadMarketV2Params(): MarketV2Params {
 
 const PARAMS = loadMarketV2Params();
 const pct = (bps: number) => `${(bps / 100).toFixed(2)}%`;
-const CANONICAL_CHAIN_ID = 1;
 const ROBINHOOD_CHAIN_ID = 4663;
-const SUPPORTED_DEFI_CHAIN_IDS = new Set([CANONICAL_CHAIN_ID, ROBINHOOD_CHAIN_ID]);
+const ETHEREUM_CHAIN_ID = 1;
+const SUPPORTED_DEFI_CHAIN_IDS = new Set([ROBINHOOD_CHAIN_ID, ETHEREUM_CHAIN_ID]);
 const ROBINHOOD_EXPLORER_URL = 'https://robinhoodchain.blockscout.com';
 const CANONICAL_CHAIN_META: Readonly<Record<number, { name: string; explorerBaseUrl: string }>> = {
   1: { name: 'Ethereum', explorerBaseUrl: 'https://etherscan.io' },
@@ -903,7 +903,7 @@ function assembleDefiSnapshot(params: {
   const chainMeta = effectiveChainId != null ? CANONICAL_CHAIN_META[effectiveChainId] ?? null : null;
   const explorerBaseUrl = configured ? (chainMeta?.explorerBaseUrl ?? null) : null;
   const networkName = configured
-    ? (chainMeta?.name ?? (effectiveChainId != null ? `Chain ${effectiveChainId}` : 'Ethereum'))
+    ? (chainMeta?.name ?? (effectiveChainId != null ? `Chain ${effectiveChainId}` : 'Robinhood Chain'))
     : null;
   const oracleState = typeof oracle?.state === 'string' ? oracle.state : null;
   const oracleAlert = typeof oracle?.alert === 'boolean' ? oracle.alert : null;

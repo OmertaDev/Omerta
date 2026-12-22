@@ -108,7 +108,7 @@
         const provider=await pickProvider();if(!provider){message('Connect your linked wallet to continue.');return;}
         const accounts=await provider.request({method:'eth_requestAccounts'}),from=accounts?.[0];
         if(lower(from)!==lower(board.wallet))fail('Select the wallet linked to this account.');
-        const expectedChainId=Number(board.chainId||1),expectedChainBig=BigInt(expectedChainId),expectedChainHex='0x'+expectedChainId.toString(16);
+        const expectedChainId=Number(board.chainId||4663),expectedChainBig=BigInt(expectedChainId),expectedChainHex='0x'+expectedChainId.toString(16);
         const chainLabel=expectedChainId===1?'Ethereum':'Robinhood Chain';
         try{
           await provider.request({method:'wallet_switchEthereumChain',params:[{chainId:expectedChainHex}]});

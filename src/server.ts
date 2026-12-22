@@ -2589,7 +2589,7 @@ export async function buildServer() {
       windowHours: SECRETS.EXTORT_WINDOW_MS / 3600e3,
       kinds: Object.entries(SECRETS.KINDS).map(([id, k]: DomainValue) => ({ id, name: k.name, hushCap: k.hushCap, exposeHeat: k.exposeHeat })) },
     walletConnect: process.env.WALLETCONNECT_PROJECT_ID
-      ? { projectId: process.env.WALLETCONNECT_PROJECT_ID, chainId: Number(process.env.CHAIN_ID) || 1 }
+      ? { projectId: process.env.WALLETCONNECT_PROJECT_ID, chainId: Number(process.env.CHAIN_ID) || 4663 }
       : null,
     auth: { xOAuth: A.xOAuthConfigured(), emailAuth: A.emailAuthConfigured() },
 
