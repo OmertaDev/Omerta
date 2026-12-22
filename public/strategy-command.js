@@ -102,7 +102,7 @@
       }
       const map = document.createElement('section'); map.className = 'strategy-map'; map.setAttribute('aria-label', 'Strategic city view');
       map.innerHTML = '<header class="strategy-map-toolbar"><div class="strategy-map-title"><span class="strategy-map-kicker">CITY COMMAND</span><h2>The city</h2></div><div class="strategy-map-modes" role="group" aria-label="Map view"></div></header><div class="strategy-canvas" aria-hidden="true"></div><div class="strategy-map-controls" role="group" aria-label="Map camera"></div><div class="strategy-compass" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1"><path d="m16 3 8 13-8 13-8-13Z"/><path d="M16 3v26M3 16h26"/><circle cx="16" cy="16" r="3"/></svg></div><div class="strategy-district-labels" role="group" aria-label="Inspect a district"></div><footer class="strategy-map-footer"><span class="strategy-map-status" role="status" aria-live="polite"></span><span class="strategy-map-context"></span></footer>';
-      map.querySelector('.strategy-canvas').style.backgroundImage = 'url("/art/grand-strategy/city-atlas.webp")';
+      map.querySelector('.strategy-canvas').style.backgroundImage = 'url("/art/citymap.jpg")';
       const guide = document.createElement('div'); guide.className = 'strategy-map-guide';
       guide.innerHTML = '<p class="strategy-mode-description"></p><div class="strategy-map-legend" aria-label="Territory control legend"></div>';
       for (const [id, label] of [['mine', 'Your family'], ['held', 'Other family'], ['occupied', 'Occupied'], ['open', 'Open'], ['contested', 'Contested']]) {
@@ -277,13 +277,13 @@
         }
         current.delete(district.id);
         const namePrefix = district.isHere ? '● ' : '';
-        const nameSuffix = district.flashpoint ? ' ⚡' : '';
+        const nameSuffix = district.flashpoint ? ' ◆' : '';
         text(button.querySelector('.strategy-district-name'), `${namePrefix}${district.name || district.id}${nameSuffix}`);
         const detail = mode === 'trade'
           ? (shockText(district.tradeShock) || district.racket?.typeName || (board ? `${count(district.deeds)} deeds` : 'Trade'))
           : mode === 'influence'
             ? (district.holder?.tag || (district.occupier ? `${district.occupier.strengthPct}% cartel` : (board ? 'Open ground' : 'Control unknown')))
-            : (district.flashpoint ? '⚡ Flashpoint' : district.occupier ? `Occupied · ${district.occupier.strengthPct}%` : titles[district.state] || 'Control unknown');
+            : (district.flashpoint ? 'Flashpoint' : district.occupier ? `Occupied · ${district.occupier.strengthPct}%` : titles[district.state] || 'Control unknown');
         text(button.querySelector('.strategy-district-state'), detail);
         const isSelected = selected === district.id; button.classList.toggle('is-selected', isSelected); button.setAttribute('aria-pressed', String(isSelected));
         button.dataset.state = district.state || 'unknown';
@@ -299,12 +299,20 @@
       const inspector = stage.querySelector('.strategy-inspector'); inspector.hidden = !district;
       if (!district) return;
       const me = state().me || {};
-      const image = inspector.querySelector('img'), source = points[district.id] ? `/art/grand-strategy/district-${district.id}.webp` : '/art/grand-strategy/city-atlas.webp';
+      const noirDistrictArt = {
+        foundry: '/art/district-v2-foundry-960.webp',
+        docks: '/art/district-v2-docks-960.webp',
+        neon: '/art/district-v2-neon-interior-960.webp',
+        brick: '/art/district-brick-960.webp',
+        canal: '/art/district-canal-960.webp',
+        cathedral: '/art/district-cathedral-960.webp',
+      };
+      const image = inspector.querySelector('img'), source = noirDistrictArt[district.id] || '/art/citymap.jpg';
       if (image.getAttribute('src') !== source) image.src = source;
       const kickerParts = [];
       if (district.id === me.loc) kickerParts.push('● YOUR CURRENT DISTRICT');
       else kickerParts.push('DISTRICT INTELLIGENCE');
-      if (district.flashpoint) kickerParts.push('⚡ FLASHPOINT');
+      if (district.flashpoint) kickerParts.push('FLASHPOINT');
       text(inspector.querySelector('.strategy-inspector-kicker'), kickerParts.join(' · '));
       text(inspector.querySelector('h3'), district.name || district.id);
       const control = board

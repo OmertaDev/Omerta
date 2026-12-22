@@ -732,11 +732,11 @@
       const cap = boards.caper;
       const root = el('div', 'ux-fl-caper');
       const seed = cap?.seedCode || boards.caperPreview?.seedCode || initialCaperSeed || '';
-      root.append(heading(seed ? `The Daily Caper · CAPER-${seed}` : 'The Daily Caper', '5 seeded stops · same board for humans & AI'));
+      root.append(heading(seed ? `The Daily Caper · CAPER-${seed}` : 'The Daily Caper', 'Five stops · same board for people & AI'));
       if (!cap) {
-        root.append(el('p', 'ux-progress-note', 'Run today’s deterministic 3-minute roguelike heist with 1-of-3 perk drafts and ghost leaderboards.'));
+        root.append(el('p', 'ux-progress-note', 'Run tonight’s five-stop syndicate heist: pick an angle between blocks and beat the ghost board.'));
         const row = el('div', 'ux-progress-actions');
-        const openBtn = button(seed ? `Open Seed ${seed}` : 'Open Today’s Caper', async () => {
+        const openBtn = button(seed ? `Take Case ${seed}` : 'Open Tonight’s Caper', async () => {
           loaded.caper = 0;
           await load('caper');
           await render();
@@ -756,7 +756,7 @@
       if (run) {
         root.append(el('p', 'ux-fl-meta', `Stop ${run.stopIndex + 1}/${run.totalStops} · Score ${count(run.score)} · Heat ${run.heat}/${run.maxHeat} · Nerve ${run.nerveLeft}`));
         if (list(run.pendingDraft).length) {
-          root.append(el('p', 'ux-progress-note', 'Pick 1 of 3 rule-bending perks before the next stop:'));
+          root.append(el('p', 'ux-progress-note', 'Pick an edge before the next block:'));
           const draftRow = el('div', 'ux-fl-draft');
           for (const perk of run.pendingDraft) {
             const b = button(`${perk.name} [${perk.tag}] — ${perk.desc}`, () =>
@@ -782,7 +782,7 @@
           root.append(el('p', 'ux-fl-meta', `Today’s best: ${count(best.score)} pts (${best.status}) · Personal best ${count(cap?.profile?.bestScore)} · Streak ${count(cap?.profile?.streak)}d`));
         }
         const row = el('div', 'ux-progress-actions');
-        const startBtn = button(best ? `Run Seed ${seed} Again` : `Start Seeded Caper (${seed})`, () =>
+        const startBtn = button(best ? `Run Case ${seed} Again` : `Start Case (${seed})`, () =>
           runPost('/v1/caper/start', { seedCode: seed, ...(cap?.ghost?.name ? { ghost: cap.ghost.name } : {}) }, 'Start Daily Caper', ['caper', 'horizons']));
         startBtn.classList.add('prime');
         row.append(startBtn);

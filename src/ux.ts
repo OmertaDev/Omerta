@@ -534,7 +534,7 @@ export async function horizonsBoard(db: Queryable, ch: CharacterRecord, h: Actio
     seasonBar = {
       id: `horizon:season:duel:${nextDiv.name}`,
       horizon: 'season',
-      eyebrow: 'SEASON · META',
+      eyebrow: 'SEASON · LEGACY',
       title: `Dueling Division · ${nextDiv.name}`,
       current: curElo,
       target: nextDiv.min,
@@ -550,7 +550,7 @@ export async function horizonsBoard(db: Queryable, ch: CharacterRecord, h: Actio
     seasonBar = {
       id: `horizon:season:endgame:${targetLvl}`,
       horizon: 'season',
-      eyebrow: 'SEASON · META',
+      eyebrow: 'SEASON · LEGACY',
       title: `L${targetLvl} ${nextEndgame.prestigeTitle}`,
       current: lvl,
       target: targetLvl,
@@ -558,7 +558,7 @@ export async function horizonsBoard(db: Queryable, ch: CharacterRecord, h: Actio
       nearMiss: pct >= 75,
       detail: `${Math.max(0, targetLvl - lvl)} levels to unlock ${nextEndgame.title}`,
       tab: 'life',
-      cta: 'View Spine',
+      cta: 'Career Ladder',
     };
   }
 

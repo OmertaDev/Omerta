@@ -1886,7 +1886,7 @@ body[data-group="start"] #screen-main #operation-desk #coach:not(:has(.operation
 #screen-main .start-next-card { padding: 22px; border-color: #4d4435; margin-bottom: 14px; }
 #screen-main .start-next-card h3.t { font: 22px var(--serif); margin: 0 0 8px; color: var(--ink); }
 #screen-main .start-next-card .act { margin-top: 16px; min-height: 44px; }
-#screen-main .start-daily { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 14px; margin: 22px 0; }
+#screen-main .start-daily { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 14px; margin: 22px 0; align-items: start; }
 #screen-main .start-daily > .card { margin: 0 !important; padding: 18px; }
 #screen-main .start-daily .row { gap: 10px; flex-wrap: wrap; }
 #screen-main .start-daily .row > span:last-child { text-align: left; }

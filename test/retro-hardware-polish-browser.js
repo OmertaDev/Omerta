@@ -50,7 +50,7 @@ try {
     page.setDefaultTimeout(12000);
     page.on('pageerror', e => errors.push(e.message));
 
-    await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
+    await page.goto(origin + '/?ui=retro', { waitUntil: 'domcontentloaded' });
     await page.locator('#screen-main:not(.hidden)').waitFor();
     await page.locator('#vitals .retro-led-bar').first().waitFor({ state: 'attached' });
     await page.locator('#tabbodies .tab.on').waitFor({ state: 'visible' });
@@ -183,7 +183,7 @@ try {
     page.setDefaultTimeout(12000);
     page.on('pageerror', e => errors.push(e.message));
 
-    await page.goto(origin + '/#tab=streets', { waitUntil: 'domcontentloaded' });
+    await page.goto(origin + '/?ui=retro#tab=streets', { waitUntil: 'domcontentloaded' });
     await page.locator('#tab-streets.on .retro-street-wire .retro-rack-bar').waitFor({ state: 'visible' });
     assert.equal(await page.locator('#retro-command-dock').isVisible(), false, 'Desktop command dock stays hidden on 390px phone');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, 'Zero 390px horizontal overflow');

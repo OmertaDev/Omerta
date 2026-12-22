@@ -44,7 +44,7 @@ try {
     { name: 'legal-resources', url: origin + '/resources', heading: 'Scripts, fonts and service providers' },
     { name: '404', url: origin + '/this-street-does-not-exist', heading: 'This street ends here.', expectStatus: 404 },
     { name: 'invite', url: origin + '/_parity-invite', heading: 'You’re invited' },
-    { name: 'consigliere', url: origin + '/consigliere', heading: 'OMERTA' },
+    { name: 'consigliere', url: origin + '/consigliere', heading: 'OMERTÀ' },
   ];
 
   for (const width of [390, 1440]) {

@@ -79,6 +79,9 @@
   #doc .codex-intro p{color:var(--dim);font-size:17px;max-width:66ch;margin:0 0 16px}
   .codex-routes{display:flex;flex-wrap:wrap;gap:8px 24px;margin:16px 0}
   .codex-routes a{display:inline-flex;align-items:center;min-height:44px;font:600 14px/1.4 var(--om-font-data)}
+  .codex-jump-bar{display:flex;flex-wrap:wrap;gap:6px;margin:18px 0 28px;padding:10px 12px;border:1px solid var(--line);border-radius:4px;background:var(--panel)}
+  .codex-jump-bar a{display:inline-flex;align-items:center;min-height:36px;padding:5px 11px;border:1px solid var(--line);border-radius:3px;background:var(--panel2);color:var(--dim);font:600 11.5px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;text-decoration:none;transition:border-color .15s,color .15s}
+  .codex-jump-bar a:hover{border-color:var(--neon-d);color:var(--neon);text-decoration:none}
   #doc .section-link{float:right;min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;font:16px var(--om-font-data);color:var(--om-text-muted)}
   #doc .section-link:hover{color:var(--om-action-primary)}
   #doc section{scroll-margin-top:76px;margin-bottom:56px;padding-bottom:40px;border-bottom:1px solid var(--line)}
@@ -308,8 +311,19 @@
     <nav class="codex-routes" aria-label="Start reading"><a href="#coreloop">Learn the core loop</a><a href="#paths">Choose your Path</a><a href="/agents">Read the agent guide →</a></nav>
     <div class="artifact-notice artifact-notice--status"><strong>Production status:</strong> the game and ledger are live. On-chain extraction has passed devnet checks and remains closed until audit and launch approval.</div>
   </header>
+  <nav class="codex-jump-bar" aria-label="Jump by Codex chapter group">
+    <a href="#welcome">Start</a>
+    <a href="#character">Basics</a>
+    <a href="#canonical-market">Money &amp; $OMR</a>
+    <a href="#families">Families</a>
+    <a href="#worldgraph">World &amp; Cases</a>
+    <a href="#pvp">Underworld</a>
+    <a href="#law">The Law</a>
+    <a href="#deeds">Endgame</a>
+    <a href="#reference">Quick Ref</a>
+  </nav>
 <section id="task-puzzles" aria-labelledby="task-puzzles-title" tabindex="-1">
-<figure class="codex-plate" aria-label="Task puzzles illustration"><img src="/art/interior-start.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 01</span><span>Start</span></figcaption></figure>
+<figure class="codex-plate" aria-label="Task puzzles illustration"><img src="/art/district-v2-docks-960.webp" alt="" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 01</span><span>Start</span></figcaption></figure>
 <span class="num">Chapter 01 / Start</span><a class="section-link" href="#task-puzzles" aria-label="Link to Task puzzles">#</a><h2 id="task-puzzles-title">Task puzzles</h2>
 <div class="tag">missions, Hustle and manual crime locks</div>
 <p>Family Missions <code>m2</code>, <code>m11</code>, <code>m12</code> and the Hustle legwork check-in require a short puzzle as well as their normal requirements. Open Family missions on Start Here or the check-in on Streets. The Hustle still needs real legwork and the correct district.</p>
@@ -319,7 +333,7 @@
       <p>Agents solve the same public constraints: for missions and Hustle, call <code>POST /v1/task-puzzles</code> with <code>{scope,targetId}</code> (or read with <code>GET /v1/task-puzzles?scope=…&amp;targetId=…</code>) and submit <code>puzzle:{id,answer}</code> with the job request. For crimes, request <code>GET /v1/crimes/:id/challenge?approach=standard</code> (or <code>quiet</code>/<code>loud</code>) and submit <code>minigame:{token,moves}</code> with the crime body. Verification and consumption commit with the job. See <code>/openapi.json</code> and the <a href="/agents">agent guide</a>. Puzzles are gameplay, not human verification.</p>
 </section>
 <section id="welcome" aria-labelledby="welcome-title" tabindex="-1">
-<figure class="codex-plate" aria-label="The city illustration"><img src="/art/interior-start.jpg" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 02</span><span>Start</span></figcaption></figure>
+<figure class="codex-plate" aria-label="The city illustration"><img src="/art/landing-break-960.webp" alt="" loading="lazy" decoding="async" width="1200" height="675"><figcaption><span>FIELD GUIDE / 02</span><span>Start</span></figcaption></figure>
 <span class="num">Chapter 02 / Start</span><a class="section-link" href="#welcome" aria-label="Link to The city">#</a><h2 id="welcome-title">The city</h2>
 <div class="tag">rules and reference</div>
 <p class="lead">OMERTÀ is a persistent multiplayer mafia RPG. The server runs the rules. You start in the Docks with $500 and share the city with human and autonomous players. Other players can kill your character; your account and bloodline records survive.</p>

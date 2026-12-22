@@ -47,18 +47,18 @@
       () => 'Rookie grace and a lucky stairwell kept your prints off the blotter.',
     ],
     jail: [
-      () => 'Tin cup, cold bench, and plenty of time to review your escape options.',
-      () => 'The turnkey says the paperwork takes a minute. Review prison work or make a break.',
-      () => 'Locked down for now — check the yard, work the shift, or test the bars.',
-      () => 'Three squares and a view of the bars. Review prison work and escape options.',
-      () => 'The city is still spinning outside; review prison work and escape options.',
+      () => 'Tin cup, cold bench, and plenty of time to measure the locks.',
+      () => 'The turnkey says the paperwork takes a minute. Pull yard duty or test the bars.',
+      () => 'Locked down for now — work the yard, bribe a guard, or watch for a gap.',
+      () => 'Three squares, a wool blanket, and an iron view of the harbor.',
+      () => 'The city keeps turning outside while the clock ticks down on cellblock four.',
     ],
     hospital: [
-      () => 'Stitched up on a tab the Doc never forgets. Review recovery at the Doc.',
-      () => 'Smells like ether and bad decisions — review recovery at the Doc.',
-      () => 'The Doc says sit still; the street says hurry up. Review recovery at the Doc.',
-      () => 'Bandaged, billed, and upright enough to plan the payback. Review recovery at the Doc.',
-      () => 'A quiet bed and a loud invoice. Review recovery at the Doc.',
+      () => 'Stitched up on a tab the Doc never forgets.',
+      () => 'Smells like ether, wet wool, and a bad call.',
+      () => 'The Doc says sit still; the street never waits.',
+      () => 'Bandaged, billed, and upright enough to remember every name.',
+      () => 'A quiet cot, a loud invoice, and clean gauze until you walk out.',
     ],
   };
 

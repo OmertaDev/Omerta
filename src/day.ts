@@ -521,7 +521,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     ? {
         id: `horizon:season:duel:${nextDiv.name}`,
         horizon: 'season',
-        eyebrow: 'SEASON · META',
+        eyebrow: 'SEASON · LEGACY',
         title: `Dueling Division · ${nextDiv.name}`,
         current: curElo,
         target: nextDiv.min,
@@ -534,7 +534,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     : {
         id: `horizon:season:endgame:${nextEndgame.level}`,
         horizon: 'season',
-        eyebrow: 'SEASON · META',
+        eyebrow: 'SEASON · LEGACY',
         title: `L${nextEndgame.level} ${nextEndgame.prestigeTitle}`,
         current: lvl,
         target: nextEndgame.level,
@@ -542,7 +542,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
         nearMiss: lvl >= nextEndgame.level - 5,
         detail: `${Math.max(0, nextEndgame.level - lvl)} levels to unlock ${nextEndgame.title}`,
         tab: 'life',
-        cta: 'View Spine',
+        cta: 'Career Ladder',
       };
   const cleanStreak = Number(h?.acct?.clean_streak || 0);
   const cleanBest = Number(h?.acct?.clean_streak_best || 0);

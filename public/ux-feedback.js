@@ -63,6 +63,12 @@
     const barWidths = new Map();
     const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches || preferences().celebration === 'quiet';
     let settings, settingsReturn;
+    function currentSkinChoice() {
+      const root = document.documentElement;
+      if (root.dataset.omertaSkin !== 'retro') return 'classic';
+      const theme = root.dataset.retroTheme || 'xbox';
+      return ['xbox', 'winamp', 'amber'].includes(theme) ? theme : 'xbox';
+    }
     function openSettings() {
       if (settings?.open) return;
       settingsReturn = document.activeElement;
@@ -73,18 +79,40 @@
         settings.addEventListener('close', () => settingsReturn?.isConnected && settingsReturn.focus());
       }
       const prefs = preferences();
-      settings.innerHTML = `<form method="dialog"><div class="ux-settings-head"><h2 id="ux-feedback-title">Make yourself comfortable</h2><button class="act" aria-label="Close feedback preferences">Close</button></div>
-        <p class="d">Presentation preferences for this browser. Your game rules stay the same.</p>
+      const skinChoice = currentSkinChoice();
+      settings.innerHTML = `<form method="dialog"><div class="ux-settings-head"><h2 id="ux-feedback-title">Preferences</h2><button class="act" aria-label="Close preferences">Close</button></div>
+        <p class="d">Browser presentation, sound, and interface finish. Your game rules stay the same.</p>
+        <label>Interface finish <select id="ux-skin-choice"><option value="classic">Editorial Noir (Default)</option><option value="amber">Retro · CRT Amber</option><option value="winamp">Retro · Winamp Steel</option><option value="xbox">Retro · Phosphor Green</option></select></label>
         <label>Effects volume <output id="ux-volume-output">${prefs.volume}%</output><input id="ux-effects-volume" type="range" min="0" max="100" value="${prefs.volume}"></label>
         <label><input id="ux-ambience" type="checkbox" ${prefs.ambience ? 'checked' : ''}> Ambient soundtrack</label>
         <label><input id="ux-haptics" type="checkbox" ${prefs.haptics ? 'checked' : ''}> Touch feedback on supported devices</label>
         <label>Celebrations <select id="ux-celebration"><option value="full">Full · cinematic milestones</option><option value="brief">Brief · inline milestones</option><option value="quiet">Quiet · static feedback</option></select></label>
         <p class="d">Your device’s reduced-motion preference always takes priority. The top-bar sound switch mutes all audio.</p></form>`;
       settings.querySelector('#ux-celebration').value = prefs.celebration;
+      settings.querySelector('#ux-skin-choice').value = skinChoice;
       settings.oninput = saveSettings;
       settings.showModal();
     }
-    function saveSettings() {
+    function saveSettings(event) {
+      const skinSel = settings.querySelector('#ux-skin-choice');
+      if (event?.target === skinSel && skinSel) {
+        const val = skinSel.value;
+        const wasRetro = document.documentElement.dataset.omertaSkin === 'retro';
+        const wantRetro = val !== 'classic';
+        try {
+          localStorage.setItem('omerta_ui_mode', wantRetro ? 'retro' : 'classic');
+          if (wantRetro) localStorage.setItem('omerta_retro_theme', val);
+        } catch { /* optional */ }
+        if (wasRetro !== wantRetro) {
+          const url = new URL(location.href);
+          url.searchParams.delete('ui');
+          location.href = url.toString();
+          return;
+        }
+        if (wantRetro) {
+          document.documentElement.dataset.retroTheme = val;
+        }
+      }
       const next = { volume: number(settings.querySelector('#ux-effects-volume').value), ambience: settings.querySelector('#ux-ambience').checked,
         haptics: settings.querySelector('#ux-haptics').checked, celebration: settings.querySelector('#ux-celebration').value };
       try { localStorage.setItem('omerta_feedback', JSON.stringify(next)); } catch { notify('Browser preferences could not be saved.', true); }
@@ -97,7 +125,7 @@
       const top = document.querySelector('#top');
       if (top && !top.querySelector('[data-feedback-settings]')) {
         const button = document.createElement('button'); button.type = 'button'; button.className = 'act ux-feedback-button';
-        button.dataset.feedbackSettings = ''; button.textContent = 'Feel'; button.title = 'Sound, touch, and celebration preferences';
+        button.dataset.feedbackSettings = ''; button.textContent = 'Preferences'; button.title = 'Interface finish, sound, touch, and celebration preferences';
         button.setAttribute('aria-label', button.title); button.onclick = openSettings; (document.getElementById('game-menu-content') || top).append(button);
       }
       const me = getState().me;
