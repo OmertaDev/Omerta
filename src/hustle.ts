@@ -5,6 +5,7 @@ import { GameError, dailyCounterAdvanced, bumpMastery } from './game.ts';
 import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 import { hustlePuzzle, taskPuzzleContext } from './task-puzzle-jobs.ts';
 import { consumeTaskPuzzle } from './task-puzzles.ts';
+import { addHotLootPity } from './hotloot.ts';
 
 async function countersOf(client: PoolClientLike, chId: DomainValue, day: DomainValue) {
   const row = (await client.query('SELECT counters FROM daily_progress WHERE character_id=$1 AND day=$2', [chId, day])).rows[0];
@@ -88,17 +89,37 @@ export async function advanceHustle(ch: CharacterRecord, client: PoolClientLike,
   ch.energy = Math.max(energyBefore, Math.min(maxE, energyBefore + 3));
   const energyRestored = Math.max(0, Math.round(Number(ch.energy) - energyBefore));
   let pay = 0;
+  let respectGain = 0;
+  let heatExposureShaved = 0;
+  let hotLootPity: DomainValue = null;
   if (next === 3) {
     if (!await takeAccountDailyClaim(client, ch.account_id, day, 'hustle', 'payoff'))
       throw new GameError('done', 'Today\'s hustle is done — fresh work tomorrow.');
-    pay = hustlePay(lvl);
+    respectGain = 15 + lvl * 2;
+    ch.respect = Number(ch.respect || 0) + respectGain;
+    pay = hustlePay(levelOf(Number(ch.respect)));
     ch.cash = Number(ch.cash) + pay;
+    if (!ch.indicted_at && Number(ch.heat_exposure || 0) > 0) {
+      heatExposureShaved = Math.min(100, Math.floor(Number(ch.heat_exposure || 0)));
+      ch.heat_exposure = Math.max(0, Number(ch.heat_exposure || 0) - heatExposureShaved);
+      await client.query('UPDATE characters SET heat_exposure=$2 WHERE id=$1', [ch.id, ch.heat_exposure]);
+    }
+    await client.query('SAVEPOINT hustle_pity');
+    try {
+      hotLootPity = await addHotLootPity(client, ch.id, 1, h2?.owned);
+      await client.query('RELEASE SAVEPOINT hustle_pity');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT hustle_pity').catch(() => {});
+    }
     await h2.ledger(client, { characterId: ch.id, currency: 'cash', amount: pay, reason: 'hustle:payoff' });
     await bumpMastery(client, h2, ch, 'scores', 'hustle');
-    await h2.notify(client, ch.id, 'hustle_paid', { pay });
+    await h2.notify(client, ch.id, 'hustle_paid', { pay, respectGain });
   }
   const after = stepOf(h, { step: next });
   return { ok: true, step: next, of: 3, pay: pay || undefined, energyRestored,
+    ...(respectGain > 0 ? { respectGain } : {}),
+    ...(heatExposureShaved > 0 ? { heatExposureShaved } : {}),
+    ...(hotLootPity ? { hotLootPity } : {}),
     ...(puzzleFeedback ? { puzzle: puzzleFeedback } : {}),
     what: after.what, district: after.district, contact: h.contact };
 }

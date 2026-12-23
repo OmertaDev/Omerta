@@ -1,6 +1,8 @@
 import type { ActionContext, CharacterRecord, DbPool, PoolClientLike } from './types.ts';
 import { GameError, bus, ledger } from './game.ts';
-import { flashpointOf, hospitalized, jailed, safeHoused, usd, witproActive } from './rules.ts';
+import { flashpointOf, hospitalized, jailed, levelOf, safeHoused, usd, witproActive } from './rules.ts';
+import { activeReferendumEffects } from './referendum.ts';
+import { recordInfrastructureWarPoints, warActive } from './social/shared.ts';
 
 export interface FlashpointRoleDef {
   readonly id: 'lookout' | 'wheelman' | 'muscle' | 'fixer';
@@ -49,6 +51,7 @@ export interface FlashpointCoopBoard {
   minCrew: number;
   here: boolean;
   settled: boolean;
+  weekendSurgeActive: boolean;
   joinedRole: string | null;
   filledCount: number;
   totalRoles: number;
@@ -82,14 +85,27 @@ function powerOf(ch: CharacterRecord, role: FlashpointRoleDef): number {
   return Math.max(5, Math.min(500, Math.floor(raw)));
 }
 
-function computePool(rows: readonly ContribRow[]): { perHeadCash: number; perHeadRespect: number } {
+function isWeekendUtc(nowMs = Date.now()): boolean {
+  const dow = new Date(nowMs).getUTCDay();
+  return dow === 0 || dow === 5 || dow === 6;
+}
+
+function computePool(
+  rows: readonly ContribRow[],
+  weekendSurge = false,
+): { perHeadCash: number; perHeadRespect: number; pityBonus: number; steelBonus: number } {
   const count = Math.max(1, rows.length);
   const totalPower = rows.reduce((sum, r) => sum + Math.max(5, Number(r.power || 10)), 0);
-  const fullBonus = count >= FLASHPOINT_ROLES.length ? 1.25 : 1.0;
+  const fullCrew = count >= FLASHPOINT_ROLES.length;
+  const fullBonus = fullCrew ? 1.25 : 1.0;
   const totalCash = Math.floor((36_000 + Math.min(120_000, totalPower * 120)) * fullBonus);
   const perHeadCash = Math.floor(totalCash / count);
-  const perHeadRespect = count >= FLASHPOINT_ROLES.length ? 28 : 16;
-  return { perHeadCash, perHeadRespect };
+  const powerRepBonus = Math.min(40, Math.floor(Math.max(0, totalPower - 120) / 10));
+  const baseRep = (fullCrew ? 28 : 16) + powerRepBonus;
+  const perHeadRespect = Math.round(baseRep * (weekendSurge ? 1.5 : 1));
+  const pityBonus = (fullCrew ? 2 : 1) + (weekendSurge ? 1 : 0);
+  const steelBonus = fullCrew ? 1 : 0;
+  return { perHeadCash, perHeadRespect, pityBonus, steelBonus };
 }
 
 async function settleSlotInClient(
@@ -107,16 +123,37 @@ async function settleSlotInClient(
     return { settled: false, payoutCash: 0, payoutRespect: 0, paidCount: 0 };
   }
 
-  const { perHeadCash, perHeadRespect } = computePool(rows);
+  const refEffects = await activeReferendumEffects(client);
+  const weekendSurge = Boolean(refEffects.weekendFlashpointSurge && isWeekendUtc());
+  const { perHeadCash, perHeadRespect, pityBonus, steelBonus } = computePool(rows, weekendSurge);
   const charIds = [...new Set(rows.map((r) => String(r.character_id)))].sort();
   const livingIds = new Set<string>();
+  const charLvlById = new Map<string, number>();
+  const gangCounts = new Map<string, number>();
   for (const cid of charIds) {
     if (activeCh && String(activeCh.id) === cid) {
-      if (activeCh.alive !== false) livingIds.add(cid);
+      if (activeCh.alive !== false) {
+        livingIds.add(cid);
+        charLvlById.set(cid, levelOf(Number(activeCh.respect || 0)));
+      }
       continue;
     }
-    const cRes = await client.query('SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid]);
-    if (cRes.rows.length > 0) livingIds.add(cid);
+    const cRes = await client.query('SELECT id, respect FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid]);
+    if (cRes.rows.length > 0) {
+      livingIds.add(cid);
+      charLvlById.set(cid, levelOf(Number(cRes.rows[0].respect || 0)));
+    }
+  }
+  if (livingIds.size >= 2) {
+    try {
+      const gmRows = (await client.query(
+        'SELECT character_id, gang_id FROM gang_members WHERE character_id = ANY($1::text[])',
+        [[...livingIds]],
+      )).rows as Array<{ character_id: string; gang_id: string }>;
+      for (const gm of gmRows) {
+        gangCounts.set(gm.gang_id, (gangCounts.get(gm.gang_id) || 0) + 1);
+      }
+    } catch { /* non-blocking */ }
   }
 
   let paidCount = 0;
@@ -125,15 +162,17 @@ async function settleSlotInClient(
     const isLiving = livingIds.has(cid);
     const cashAward = isLiving ? perHeadCash : 0;
     const repAward = isLiving ? perHeadRespect : 0;
+    const steelAward = isLiving && steelBonus > 0 && (charLvlById.get(cid) || 1) >= 30 ? steelBonus : 0;
     if (isLiving) {
       paidCount++;
       if (activeCh && String(activeCh.id) === cid) {
         activeCh.cash = Number(activeCh.cash || 0) + cashAward;
         activeCh.respect = Number(activeCh.respect || 0) + repAward;
+        if (steelAward > 0) activeCh.shipment = Number(activeCh.shipment || 0) + steelAward;
       } else {
         await client.query(
-          'UPDATE characters SET cash = cash + $2, respect = respect + $3 WHERE id=$1 AND alive',
-          [cid, cashAward, repAward],
+          'UPDATE characters SET cash = cash + $2, respect = respect + $3, shipment = COALESCE(shipment, 0) + $4 WHERE id=$1 AND alive',
+          [cid, cashAward, repAward, steelAward],
         );
       }
       await ledger(client, {
@@ -145,9 +184,9 @@ async function settleSlotInClient(
       });
       await client.query(
         `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
-         VALUES ($1, 1)
-         ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity = character_tactical_state.hot_loot_pity + 1`,
-        [cid],
+         VALUES ($1, $2)
+         ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity = character_tactical_state.hot_loot_pity + $2`,
+        [cid, pityBonus],
       ).catch(() => { /* tactical table optional in minimal fixtures */ });
       if (notifyFn) {
         await notifyFn(client, cid, 'flashpoint_coop', {
@@ -155,6 +194,8 @@ async function settleSlotInClient(
           district: row.district,
           cash: cashAward,
           respect: repAward,
+          pityBonus,
+          ...(steelAward > 0 ? { steel: steelAward } : {}),
           crewCount: rows.length,
         });
       }
@@ -170,6 +211,14 @@ async function settleSlotInClient(
       'UPDATE flashpoint_contributions SET settled=true, payout_cash=$3, payout_respect=$4 WHERE slot=$1 AND role_id=$2',
       [slot, row.role_id, cashAward, repAward],
     );
+  }
+  for (const [gid, n] of gangCounts.entries()) {
+    if (n >= 2) {
+      const gRow = (await client.query('SELECT id, war_with, war_until FROM gangs WHERE id=$1', [gid])).rows[0];
+      if (gRow && warActive(gRow) && gRow.war_with) {
+        await recordInfrastructureWarPoints(client, String(gRow.id), String(gRow.war_with), 2).catch(() => {});
+      }
+    }
   }
 
   bus.emit('streets', {
@@ -254,7 +303,9 @@ export async function flashpointCoopBoard(
       payout_cash: 0,
       payout_respect: 0,
     }];
-  const { perHeadCash } = computePool(previewRows);
+  const refEffects = await activeReferendumEffects(client);
+  const weekendSurgeActive = Boolean(refEffects.weekendFlashpointSurge && isWeekendUtc());
+  const { perHeadCash } = computePool(previewRows, weekendSurgeActive);
 
   return {
     slot: fp.slot,
@@ -268,6 +319,7 @@ export async function flashpointCoopBoard(
     minCrew: FLASHPOINT_COOP_MIN_CREW,
     here: String(ch.loc || '') === fp.districtId,
     settled,
+    weekendSurgeActive,
     joinedRole,
     filledCount: rows.length,
     totalRoles: FLASHPOINT_ROLES.length,

@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import { GameError, bus, cleanText, ledger, notify, npcTier, bumpStanding } from '../game.ts';
 import { checkpointCasinoOwnerRemoval } from '../casinorakeback.ts';
 import { rememberedSkills } from '../skills.ts';
-import { BLOODLINE, CONSTANTS, M3, LOAN, levelOf, dayOf, seasonIdxOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf, hospitalized, jailed, safeHoused, witproActive, usd } from '../rules.ts';
+import { BLOODLINE, CONSTANTS, M3, LOAN, levelOf, dayOf, seasonIdxOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, endgameMilestonesOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf, hospitalized, jailed, safeHoused, witproActive, usd } from '../rules.ts';
 import { abandonRaidsAtDeath } from '../world.ts';
 import { voidListingsAtDeath, burnBidsAtDeath } from '../market.ts';
 import { voidLoansAtDeath, settleCollateralLoanRequestsAtDeath } from '../loans.ts';
@@ -19,7 +19,7 @@ import { fire, huntWanted, npcHit } from './combat.ts';
 import { claimBounty, postBounty, refundPot, refundTargetedSabotage } from './contracts.ts';
 import { bodyguardAbsorbs } from './defense.ts';
 import { removeMember } from './gangs.ts';
-import { now, uid, warActive } from './shared.ts';
+import { now, uid, warActive, recordInfrastructureWarPoints } from './shared.ts';
 import { takeAccountDailyClaim, takeBoundedAccountDailyClaim } from '../accountdaily.ts';
 import { transferItem } from '../items.ts';
 
@@ -246,16 +246,19 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     }
   }
   const exactCash = Number(victim.cash) + Number(victim.bank);
-  const retireCarry = isVoluntaryRetire ? Math.floor(Math.max(0, Math.floor(exactCash)) * 0.65) : 0;
+  const retireCarryRate = Math.min(0.80, 0.65 + (endgameMilestonesOf(lvl).retireCarryBonusBps || 0) / 10000);
+  const retireCarry = isVoluntaryRetire ? Math.floor(Math.max(0, Math.floor(exactCash)) * retireCarryRate) : 0;
   const estateBurnExact = isVoluntaryRetire ? Math.max(0, exactCash - retireCarry) : exactCash;
   const lostCash = Math.floor(estateBurnExact);
   let heirloomCarId: DomainValue = null;
   let heirloomGun: DomainValue = null;
+  let estateTierNum = 0;
   if (!victim.is_npc) {
     const hl = (await client.query('SELECT * FROM dynasty_heirlooms WHERE account_id=$1', [victim.account_id])).rows[0];
-    const est = (await client.query('SELECT features FROM estates WHERE account_id=$1', [victim.account_id])).rows[0];
+    const est = (await client.query('SELECT tier, features FROM estates WHERE account_id=$1', [victim.account_id])).rows[0];
+    estateTierNum = Math.max(0, Number(est?.tier || 0));
     const feats = String(est?.features || '').split(',').map((s: string) => s.trim());
-    const ef = feats.includes('vault') || feats.includes('trophy_room');
+    const ef = feats.includes('vault') || feats.includes('trophy_room') || estateTierNum >= 4;
     if (hl && (hl.cash_vault_annex || ef)) {
       if (hl.heirloom_car_id) {
         const matchCar = (h.victimOwned.cars || []).find((c: DomainValue) => String(c.id) === String(hl.heirloom_car_id) && !c.minted_onchain && !c.pledged && !c.listed);
@@ -273,7 +276,8 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   const victimPeakStats = !victim.is_npc
     ? Math.floor(Number(victim.muscle || 0) + Number(victim.cunning || 0) + Number(victim.speed || 0))
     : 0;
-  const disciplineEchoMult = Number(opts.disciplineEchoMult) > 0 ? Number(opts.disciplineEchoMult) : 0.25;
+  const estateEchoMult = estateTierNum >= 6 ? 0.40 : estateTierNum >= 5 ? 0.35 : estateTierNum >= 3 ? 0.30 : 0.25;
+  const disciplineEchoMult = Math.max(estateEchoMult, Number(opts.disciplineEchoMult) > 0 ? Number(opts.disciplineEchoMult) : 0.25);
   const echoedDisciplines = (!victim.is_npc && Number(acct.prestige) > 0)
     ? (await client.query('SELECT discipline, xp FROM character_disciplines WHERE character_id=$1', [victim.id])).rows
         .map((r: DomainValue) => ({ id: r.discipline, xp: Math.floor(Number(r.xp) * disciplineEchoMult) }))
@@ -810,6 +814,14 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   }
 
   let warKillScored = false;
+  let warOfficerImpact: {
+    victimRole: string;
+    garrisonStripped: number;
+    districtId: string | null;
+    fortifyHalved: number;
+    ammoLooted: number;
+    bonusWarOps: number;
+  } | null = null;
   if (wkAtk && wkVic && wkAtk !== wkVic) {
     const lockedAtk = (await client.query('SELECT id, war_with, war_until FROM gangs WHERE id=$1', [wkAtk])).rows[0];
     if (warActive(lockedAtk) && String(lockedAtk.war_with) === wkVic) {
@@ -820,6 +832,74 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
         [wkAtk, wkVic, M3.WAR_KILL_POINTS],
       );
       warKillScored = true;
+      // Institutional War Stakes: killing a Level 30+ rival Officer (Boss/Underboss/Capo) degrades
+      // their turf garrison, halves Stronghold fortify timers, loots enemy armory ammo, and scores War Ops.
+      if (lvl >= 30 && !victim.is_npc) {
+        const vicRoleRow = (await client.query(
+          'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2',
+          [wkVic, victim.id],
+        )).rows[0];
+        const vRole = String(vicRoleRow?.role || '');
+        if (vRole === 'boss' || vRole === 'underboss' || vRole === 'capo') {
+          let garrisonStripped = 0;
+          let hitDistrictId: string | null = null;
+          const heldRows = (await client.query(
+            'SELECT id, garrison FROM districts WHERE holder_gang=$1 ORDER BY garrison DESC, id ASC',
+            [wkVic],
+          )).rows as Array<{ id: string; garrison: string | number }>;
+          const topHeld = heldRows.find((d) => lockedDistSet.has(String(d.id)));
+          if (topHeld) {
+            const curG = Math.max(0, Math.floor(Number(topHeld.garrison || 0)));
+            const floorG = Number(M3.SEIZE_BASE || 350_000);
+            if (curG > floorG) {
+              const nextG = Math.max(floorG, Math.floor(curG * 0.88));
+              garrisonStripped = curG - nextG;
+              if (garrisonStripped > 0) {
+                hitDistrictId = String(topHeld.id);
+                await client.query('UPDATE districts SET garrison=$2 WHERE id=$1', [hitDistrictId, nextG]);
+              }
+            }
+          }
+          let fortifyHalved = 0;
+          const nowMs = Date.now();
+          const fortRows = (await client.query(
+            'SELECT district_id, siege_cd_until FROM sov_structures WHERE gang_id=$1 AND siege_cd_until IS NOT NULL AND siege_cd_until > now()',
+            [wkVic],
+          )).rows as Array<{ district_id: string; siege_cd_until: string | Date }>;
+          for (const fr of fortRows) {
+            const remMs = new Date(fr.siege_cd_until).getTime() - nowMs;
+            if (remMs > 60_000) {
+              await client.query(
+                'UPDATE sov_structures SET siege_cd_until=$2 WHERE district_id=$1',
+                [fr.district_id, new Date(nowMs + Math.floor(remMs / 2))],
+              );
+              fortifyHalved++;
+            }
+          }
+          let ammoLooted = 0;
+          const firedWant = Math.min(150, Math.floor(Math.max(0, Number(opts.warKillFired || 0)) * 0.35));
+          if (firedWant > 0 && opts.killerCh) {
+            const vicGangRow = (await client.query('SELECT ammo_bank FROM gangs WHERE id=$1', [wkVic])).rows[0];
+            const availBank = Math.max(0, Math.floor(Number(vicGangRow?.ammo_bank || 0)));
+            ammoLooted = Math.min(firedWant, availBank);
+            if (ammoLooted > 0) {
+              await client.query('UPDATE gangs SET ammo_bank = ammo_bank - $2 WHERE id=$1', [wkVic, ammoLooted]);
+              opts.killerCh.ammo = Number(opts.killerCh.ammo || 0) + ammoLooted;
+              await h.ledger(client, { currency: 'ammo', amount: -ammoLooted, reason: 'family:war_loot', counterparty: wkVic });
+              await h.ledger(client, { characterId: opts.killerCh.id, currency: 'ammo', amount: ammoLooted, reason: 'family:war_loot', counterparty: wkVic });
+            }
+          }
+          await recordInfrastructureWarPoints(client, wkAtk, wkVic, 3);
+          warOfficerImpact = {
+            victimRole: vRole,
+            garrisonStripped,
+            districtId: hitDistrictId,
+            fortifyHalved,
+            ammoLooted,
+            bonusWarOps: 3,
+          };
+        }
+      }
     }
   }
 
@@ -1157,7 +1237,7 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   }
   await client.query('INSERT INTO telemetry (id, account_id, event, props) VALUES ($1,$2,$3,$4)',
     [uid(), victim.account_id, 'death', JSON.stringify({ by: killerName, cars: report.lost.cars, lvl })]);
-  return { heirId, report, orderLoot: mkt.looted, retireCarry, estateTax: lostCash, willedTaxPaid, omrDutyPaid, warKill: warKillScored };
+  return { heirId, report, orderLoot: mkt.looted, retireCarry, estateTax: lostCash, willedTaxPaid, omrDutyPaid, warKill: warKillScored, warOfficerImpact };
 }
 
 function defaultHeirName(currentName: string, nextGen: number): string {
@@ -1238,7 +1318,8 @@ export async function retireElder(ch: CharacterRecord, body: DomainValue, client
 
   const retiredName = String(ch.name);
   const preWillEstate = Math.max(0, Math.floor(Number(ch.cash || 0) + Number(ch.bank || 0)));
-  const carry = Math.floor(preWillEstate * 0.65);
+  const carryRate = Math.min(0.80, 0.65 + (endgameMilestonesOf(lvl).retireCarryBonusBps || 0) / 10000);
+  const carry = Math.floor(preWillEstate * carryRate);
   const estateTax = preWillEstate - carry;
 
   const acct = h.acct || {};

@@ -3,6 +3,7 @@ import type { ActionContext, CharacterRecord, PoolClientLike, Queryable } from '
 import { GameError, gainRespect } from './game.ts';
 import { DISTRICTS, MARKET_SEED, dayOf, hash01 } from './rules.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
+import { activeReferendumEffects } from './referendum.ts';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TOTAL_STOPS = 5;
@@ -294,6 +295,9 @@ export async function publicCaperSeedBoard(db: Queryable, rawCode?: unknown, gho
     }
   }
   const nextResetMs = (today + 1) * 86400_000;
+  const refEffects = await activeReferendumEffects(db, today);
+  const isSundayUtc = new Date((matchedDay ?? today) * 86400_000).getUTCDay() === 0;
+  const doubleDraftActive = Boolean(refEffects.caperDoubleDraft && isSundayUtc);
   return {
     day: matchedDay ?? today,
     isToday: seedCode === dailyCaperSeedOf(today),
@@ -301,6 +305,7 @@ export async function publicCaperSeedBoard(db: Queryable, rawCode?: unknown, gho
     sharePath: `/caper/${seedCode}`,
     resetsAt: new Date(nextResetMs).toISOString(),
     totalStops: TOTAL_STOPS,
+    doubleDraftActive,
     stops,
     leaderboard,
     ghost,
@@ -543,9 +548,15 @@ export async function playCaperStop(
   const curNerve = Number(row.nerve_left);
 
   // Calculate odds & multipliers
+  const refEffects = await activeReferendumEffects(client, Number(row.day || dayOf()));
+  const isSundayFinale = stopIdx === TOTAL_STOPS - 1
+    && refEffects.caperDoubleDraft
+    && new Date(Number(row.day || dayOf()) * 86400_000).getUTCDay() === 0
+    && play === 'loud';
   let risk = stop.baseRisk;
   if (play === 'quiet') risk -= 14;
   if (play === 'loud') risk += 12;
+  if (isSundayFinale) risk += 10;
   if (curHeat >= 60) risk += Math.floor((curHeat - 50) / 5);
   if (play === 'loud' && perkSet.has('loaded_dice')) risk -= 18;
   if (play === 'standard' && perkSet.has('press_pass')) risk -= 15;
@@ -559,6 +570,7 @@ export async function playCaperStop(
 
   const succeeded = roll < successProb;
   let scoreMult = play === 'quiet' ? 0.85 : play === 'loud' ? 1.55 : 1.05;
+  if (isSundayFinale) scoreMult *= 1.35;
   if (play === 'loud' && perkSet.has('loaded_dice')) scoreMult *= 1.22;
   if (play === 'quiet' && perkSet.has('ghost_key')) scoreMult *= 1.35;
   if (perkSet.has('arson_bonus')) scoreMult *= 1 + Math.floor(curHeat / 10) * 0.08;

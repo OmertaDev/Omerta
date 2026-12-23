@@ -2,9 +2,25 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from
 // ═══ THE SHIPMENT (omerta-scarcity-design.md §3) — the contested material ═══
 import { GameError, assertStreetActor, notify, bus } from './game.ts';
 import { accountDailyClaimRows, takeBoundedAccountDailyClaim } from './accountdaily.ts';
-import { SHIPMENT, DISTRICTS, commissionOf, shipmentDistrictOf, shipmentForecast, shipmentCityCap,
+import { SHIPMENT, SOV, DISTRICTS, commissionOf, shipmentDistrictOf, shipmentForecast, shipmentCityCap,
   dayOf, jailed, usd, districtName } from './rules.ts';
 import { logCollect } from './collection.ts';
+
+async function strongholdShipmentBonus(client: PoolClientLike, h: ActionContext): Promise<number> {
+  const gangId = h?.owned?.gangId;
+  if (!gangId) return 0;
+  try {
+    const row = (await client.query(
+      'SELECT upkeep_at FROM sov_structures WHERE gang_id=$1 ORDER BY tier DESC LIMIT 1',
+      [gangId],
+    )).rows[0];
+    if (!row) return 0;
+    const crumbling = Date.now() - new Date(row.upkeep_at).getTime() > SOV.CRUMBLE_MS;
+    return crumbling ? 0 : 1;
+  } catch {
+    return 0;
+  }
+}
 
 async function livingPlayers(client: PoolClientLike) {
   return Number((await client.query('SELECT COUNT(*) n FROM characters WHERE alive AND NOT is_npc')).rows[0].n);
@@ -36,6 +52,8 @@ export async function shipmentBoard(ch: CharacterRecord, client: PoolClientLike,
     'SELECT n FROM shipment_takes WHERE day=$1 AND character_id=$2', [day, ch.id])).rows[0]?.n || 0);
   const acctTaken = (await accountDailyClaimRows(client, ch.account_id, day, 'shipment')).length;
   const mine = Math.max(charTaken, acctTaken);
+  const strongholdBonus = await strongholdShipmentBonus(client, h);
+  const effectivePerPlayer = SHIPMENT.PER_PLAYER + strongholdBonus;
   const cap = capOf(row);
   const left = Math.max(0, cap - Number(row.taken || 0));
   const population = Number(row.pop || 0);   // stamped with the cap — no count on this path
@@ -52,9 +70,10 @@ export async function shipmentBoard(ch: CharacterRecord, client: PoolClientLike,
     capPerStep: SHIPMENT.CITY_PER_STEP,
     capMax: SHIPMENT.CITY_MAX,
     nextCapAt: cap >= SHIPMENT.CITY_MAX || !population ? null : (population - (population % step)) + step,
-    perPlayer: SHIPMENT.PER_PLAYER,
+    perPlayer: effectivePerPlayer,
+    strongholdBonus,
     yourTakeToday: mine,
-    yourTakeLeft: Math.max(0, SHIPMENT.PER_PLAYER - mine),
+    yourTakeLeft: Math.max(0, effectivePerPlayer - mine),
     held: Number(ch.shipment || 0),
     routUnits: SHIPMENT.ROUT_UNITS,
     lootRate: SHIPMENT.LOOT_RATE,
@@ -83,7 +102,9 @@ export async function takeShipment(ch: CharacterRecord, client: PoolClientLike, 
     'SELECT n FROM shipment_takes WHERE day=$1 AND character_id=$2', [day, ch.id])).rows[0]?.n || 0);
   const acctTaken = (await accountDailyClaimRows(client, ch.account_id, day, 'shipment')).length;
   const mine = Math.max(charTaken, acctTaken);
-  const room = SHIPMENT.PER_PLAYER - mine;
+  const strongholdBonus = await strongholdShipmentBonus(client, h);
+  const effectivePerPlayer = SHIPMENT.PER_PLAYER + strongholdBonus;
+  const room = effectivePerPlayer - mine;
   if (room <= 0) throw new GameError('taken', "You've had your share of today's shipment. Somebody else gets the rest.");
   const cap = capOf(row);
   const want = room;
@@ -96,7 +117,7 @@ export async function takeShipment(ch: CharacterRecord, client: PoolClientLike, 
   }
   if (!got) throw new GameError('gone', `Today's ${SHIPMENT.MATERIAL} is gone — the whole city's worth. Try the next one.`);
   for (let i = 1; i <= got; i++) {
-    const claimed = await takeBoundedAccountDailyClaim(client, ch.account_id, day, 'shipment', `unit:${mine + i}`, SHIPMENT.PER_PLAYER);
+    const claimed = await takeBoundedAccountDailyClaim(client, ch.account_id, day, 'shipment', `unit:${mine + i}`, effectivePerPlayer);
     if (!claimed) throw new GameError('taken', "You've had your share of today's shipment. Somebody else gets the rest.");
   }
   const upd = await client.query(

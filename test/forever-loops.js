@@ -315,6 +315,34 @@ try {
   assert.equal(propAfter.yesPct, 60);
   assert.equal(propAfter.passing, false, '60% YES does not meet 70% binding threshold');
 
+  // Binding prior-cycle referendum enforcement: seed a completed prior cycle with 5/5 YES on blackout + workshop_frontpage + caper_double_draft
+  const prevCycle = Math.max(0, Number(refFail.body.cycle || 1) - 1);
+  if (Number(refFail.body.cycle || 0) > 0) {
+    for (const v of voters) {
+      for (const pid of ['next_twist_blackout', 'workshop_front_page', 'caper_double_draft', 'weekend_flashpoint_surge']) {
+        await pool.query(
+          `INSERT INTO city_referendum_votes (cycle, proposal_id, account_id, character_name, choice)
+           VALUES ($1, $2, $3, $4, 'yes') ON CONFLICT DO NOTHING`,
+          [prevCycle, pid, v.accountId, v.name || 'Voter'],
+        );
+      }
+    }
+    const refLive = await call('GET', '/v1/referendum', { token: human.token });
+    assert.equal(refLive.code, 200);
+    assert.equal(refLive.body.activeEffects.blackoutSpotlight, true, 'passed blackout referendum activates live spotlight effect');
+    assert.equal(refLive.body.activeEffects.workshopFrontPage, true, 'passed workshop referendum activates front-page case pinning');
+    assert.equal(refLive.body.activeEffects.caperDoubleDraft, true, 'passed caper referendum activates Sunday double-draft rule');
+    assert.equal(refLive.body.activeEffects.weekendFlashpointSurge, true, 'passed flashpoint referendum activates weekend surge');
+
+    const seasonsRef = await call('GET', '/v1/seasons');
+    assert.equal(seasonsRef.code, 200);
+    assert.equal(seasonsRef.body.referendumSpotlight, 'prohibition_blackout', '/v1/seasons surfaces active blackout referendum spotlight');
+
+    const paperRef = await call('GET', '/v1/paper', { token: human.token });
+    assert.equal(paperRef.code, 200);
+    assert.equal(paperRef.body.featuredWorkshopCase?.shareCode, pubCase.body.shareCode, 'front-page referendum pins Case of the Week in the paper');
+  }
+
   // Opening Night Sprint & Active Season Twists (live draws never land on dead_quiet)
   const seasons = await call('GET', '/v1/seasons');
   assert.equal(seasons.code, 200);

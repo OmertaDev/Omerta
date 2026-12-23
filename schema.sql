@@ -5999,4 +5999,13 @@ CREATE INDEX IF NOT EXISTS idx_agent_cloud_shifts_ip_active
   ON agent_cloud_shifts (started_ip, expires_at)
   WHERE enabled;
 
+-- Mid/Late Game Overhaul: family specialist backup seat distinct from solo hired hand cap.
+ALTER TABLE crew_heist_members ADD COLUMN IF NOT EXISTS family_backup BOOLEAN NOT NULL DEFAULT false;
+
+-- Late-Game Active War Actions: family war-room tactical timers.
+ALTER TABLE gangs ADD COLUMN IF NOT EXISTS war_tipoff_until TIMESTAMPTZ;
+ALTER TABLE gangs ADD COLUMN IF NOT EXISTS war_action_cd_until TIMESTAMPTZ;
+
+
+
 

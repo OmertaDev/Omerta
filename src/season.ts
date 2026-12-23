@@ -1,9 +1,10 @@
 import type { DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE SEASON HAS AN ENDING — the arc over the 90-day (3-month) season.
-import { SEASON_LEN, SEASON_PHASES, OPENING_SPRINT_DAYS, seasonPhaseOf, seasonPhaseLeft, seasonDayOf, seasonDaysLeft,
+import { SEASON_LEN, SEASON_PHASES, SEASON_ACTS, HALFTIME_CUP_DAY, OPENING_SPRINT_DAYS, seasonPhaseOf, seasonPhaseLeft, seasonActOf, seasonActLeft, seasonDayOf, seasonDaysLeft,
          seasonIdxOf, seasonModOf, DISTRICTS, M3, LANDMARKS } from './rules.ts';
 import { seasonStanding, captureSeasonSnapshots } from './standing.ts';
 import { clearArenaCache, computeSeasonCupWinners, type SeasonCupWinner } from './arena.ts';
+import { activeReferendumEffects } from './referendum.ts';
 import crypto from 'node:crypto';
 
 // ── THE CLOCK, published ──────────────────────────────────────────────────────────────────────
@@ -49,12 +50,68 @@ export async function seasonBoard(pool: DbPool, limit = 12) {
   } catch {
     sprintLeaders = [];
   }
+  const refEffects = await activeReferendumEffects(pool);
+  const act = seasonActOf();
+  let halftimeLeaders: Array<{ name: string; isAgent: boolean; score: number; kills: number; heists: number; cartelDamage: number }> = [];
+  try {
+    const hRows = (await pool.query(
+      `SELECT c.name, COALESCE(ap.agent_flag, false) AS is_agent,
+              COALESCE(c.season_kills, 0) AS season_kills,
+              COALESCE(ap.heists_pulled, 0) AS heists_pulled,
+              COALESCE(ap.cartel_damage, 0) AS cartel_damage
+         FROM characters c
+         JOIN account_persistent ap ON ap.account_id = c.account_id
+        WHERE c.alive AND NOT COALESCE(c.is_npc, false) AND NOT COALESCE(ap.npc_flag, false)
+        ORDER BY (COALESCE(c.season_kills, 0) * 200 + COALESCE(ap.heists_pulled, 0) * 120 + FLOOR(SQRT(GREATEST(0, COALESCE(ap.cartel_damage, 0)))) * 2) DESC,
+                 c.name ASC
+        LIMIT 10`,
+    )).rows as Array<{
+      name: string;
+      is_agent: boolean;
+      season_kills: number;
+      heists_pulled: number;
+      cartel_damage: number;
+    }>;
+    halftimeLeaders = hRows
+      .map((r) => {
+        const kills = Number(r.season_kills || 0);
+        const heists = Number(r.heists_pulled || 0);
+        const cartelDamage = Number(r.cartel_damage || 0);
+        const score = kills * 200 + heists * 120 + Math.floor(Math.sqrt(Math.max(0, cartelDamage))) * 2;
+        return { name: r.name, isAgent: Boolean(r.is_agent), score, kills, heists, cartelDamage };
+      })
+      .filter((r) => r.score > 0);
+  } catch {
+    halftimeLeaders = [];
+  }
   return {
     season,
     day: curDay, of: SEASON_LEN,
     daysLeft: seasonDaysLeft(),
     twist: { id: mod.id, name: mod.name, blurb: mod.blurb },
+    referendumSpotlight: refEffects.blackoutSpotlight ? 'prohibition_blackout' : null,
+    activeReferendums: refEffects.activeProposalIds,
     phase: { id: phase.id, name: phase.name, blurb: phase.blurb, daysLeft: seasonPhaseLeft() },
+    act: {
+      id: act.id,
+      name: act.name,
+      blurb: act.blurb,
+      daysLeft: seasonActLeft(),
+      cartelRoutPityBonus: act.cartelRoutPityBonus,
+      cartelRoutDropBonus: act.cartelRoutDropBonus,
+      uprisingDefBonus: act.uprisingDefBonus,
+      highTierExposureMult: act.highTierExposureMult,
+      sovPointsMult: act.sovPointsMult,
+    },
+    acts: SEASON_ACTS.map((a) => ({ id: a.id, name: a.name, from: a.from + 1, to: a.to + 1, blurb: a.blurb })),
+    halftimeCup: {
+      day: HALFTIME_CUP_DAY,
+      active: curDay > OPENING_SPRINT_DAYS && curDay <= HALFTIME_CUP_DAY,
+      settled: curDay > HALFTIME_CUP_DAY,
+      daysUntil: Math.max(0, HALFTIME_CUP_DAY - curDay),
+      blurb: 'Day-45 mid-season showdown scored on seasonal kills, crew heists, and cartel routs.',
+      leaders: halftimeLeaders,
+    },
     openingSprint: {
       active: sprintActive,
       sprintDays: OPENING_SPRINT_DAYS,

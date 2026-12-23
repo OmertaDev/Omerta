@@ -11,7 +11,7 @@ import {
   SEASON_LEN, SEASON_RICO_WINDOW_START, seasonIdxOf, seasonDayOf,
   activeGearOf, bloodlineDoctrineOf, effStat, pathFx, isMade, wireActive, businessOf, businessTierOf, jailed, hospitalized, safeHoused, witproActive, inHole,
   usd, art, districtName, activeGetawayCar, hasActiveInsideTip, SOCIAL_X_HANDLE,
-  CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, coolLeft, coolWait, loanOwed, syndicateOf,
+  CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, coolLeft, coolWait, loanOwed, syndicateOf, endgameMilestonesOf,
 } from './rules.ts';
 import { esc } from './cards.ts';
 import { businessesOf, sweepSafeBusinesses, decayedScrutiny, upkeepOwed, rowPadCount, BUSINESS_UPKEEP_DISCOUNT_FLOOR, BUSINESS_HOUSE_TAX_BPS } from './business.ts';
@@ -21,6 +21,8 @@ import { repayHouseLoan, repayLoan } from './loans.ts';
 import { marriedPartnerAccount, activeDynastyConsigliereOf } from './dynasty.ts';
 import { districtFavorsOf } from './worldgraph.ts';
 import { isValidIsoDateTime } from './gateway/security.ts';
+import { activeReferendumEffects } from './referendum.ts';
+import { addHotLootPity } from './hotloot.ts';
 
 export const AGENT_POLICIES = Object.freeze([
   'conservative_earner',
@@ -465,6 +467,7 @@ export async function crimeLockForgiveCount(db: Queryable, accountId: DomainValu
   const hasTool = await hasActivePrecisionLockTool(db, accountId, characterId);
   let hasRig = false;
   let ironDiscipline = false;
+  let hasHairtrigger = false;
   if (characterId) {
     const tact = (await db.query('SELECT wire_rig_until FROM character_tactical_state WHERE actor_id=$1', [String(characterId)])).rows[0];
     hasRig = Boolean(tact?.wire_rig_until && new Date(tact.wire_rig_until).getTime() > Date.now());
@@ -476,8 +479,13 @@ export async function crimeLockForgiveCount(db: Queryable, accountId: DomainValu
       const acctRow = (await db.query('SELECT clean_streak FROM account_persistent WHERE account_id=$1', [accountId])).rows[0];
       ironDiscipline = Number(acctRow?.clean_streak || 0) >= 3;
     }
+    const modRow = (await db.query(
+      "SELECT qty FROM character_items WHERE character_id=$1 AND item_id='mod_hairtrigger' AND qty > 0 LIMIT 1",
+      [String(characterId)],
+    )).rows[0];
+    hasHairtrigger = Boolean(modRow);
   }
-  return (hasTool ? 1 : 0) + (hasRig ? 1 : 0) + (ironDiscipline ? 1 : 0);
+  return (hasTool ? 1 : 0) + (hasRig ? 1 : 0) + (ironDiscipline ? 1 : 0) + (hasHairtrigger ? 1 : 0);
 }
 
 export async function districtKeepsakesOf(db: Queryable, accountId: DomainValue, characterId = '') {
@@ -1468,6 +1476,10 @@ export async function flashpointBoard(pool: DbPool, accountId: DomainValue) {
     : null;
   const lvl = ch ? levelOf(Number(ch.respect || 0)) : 1;
   const surgePay = Math.min(FLASHPOINT.SURGE_CAP, FLASHPOINT.SURGE_BASE + lvl * FLASHPOINT.SURGE_PER_LVL);
+  const refEffects = await activeReferendumEffects(pool);
+  const weekendSurgeActive = Boolean(refEffects.weekendFlashpointSurge && [0, 5, 6].includes(new Date().getUTCDay()));
+  const respectBonus = Math.round((25 + lvl * 2) * (weekendSurgeActive ? 1.5 : 1));
+  const pityBonus = weekendSurgeActive ? 2 : 1;
   const inDistrict = Boolean(ch && ch.loc === fp.districtId);
   const workedStreet = Boolean(
     ch && ch.street_action_at
@@ -1479,6 +1491,9 @@ export async function flashpointBoard(pool: DbPool, accountId: DomainValue) {
   return {
     ...fp,
     surgePay,
+    respectBonus,
+    pityBonus,
+    weekendSurgeActive,
     inDistrict,
     workedStreet,
     alreadyClaimed,
@@ -1510,8 +1525,21 @@ export async function takeFlashpointSurge(ch: CharacterRecord, client: PoolClien
   }
   const lvl = levelOf(Number(ch.respect || 0));
   const pay = Math.min(FLASHPOINT.SURGE_CAP, FLASHPOINT.SURGE_BASE + lvl * FLASHPOINT.SURGE_PER_LVL);
+  const refEffects = await activeReferendumEffects(client);
+  const weekendSurgeActive = Boolean(refEffects.weekendFlashpointSurge && [0, 5, 6].includes(new Date().getUTCDay()));
+  const respectGain = Math.round((25 + lvl * 2) * (weekendSurgeActive ? 1.5 : 1));
+  const pityDelta = weekendSurgeActive ? 2 : 1;
   ch.cash = Number(ch.cash) + pay;
+  ch.respect = Number(ch.respect || 0) + respectGain;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: pay, reason: 'crime:flashpoint' });
+  let hotLootPity: DomainValue = null;
+  await client.query('SAVEPOINT fp_surge_pity');
+  try {
+    hotLootPity = await addHotLootPity(client, ch.id, pityDelta, h?.owned);
+    await client.query('RELEASE SAVEPOINT fp_surge_pity');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT fp_surge_pity').catch(() => {});
+  }
   let insideTip: DomainValue = null;
   if (!hasActiveInsideTip(ch)) {
     const others = DISTRICTS.filter((d: DomainValue) => d.id !== ch.loc);
@@ -1537,6 +1565,9 @@ export async function takeFlashpointSurge(ch: CharacterRecord, client: PoolClien
     districtName: fp.districtName,
     title: fp.title,
     surgePay: pay,
+    respectGain,
+    weekendSurgeActive,
+    ...(hotLootPity ? { hotLootPity } : {}),
     ...(insideTip ? { insideTip } : {}),
   };
 }
@@ -2670,11 +2701,33 @@ export const CAPO_PRIORITY_LOOPS = Object.freeze([
   'hotloot',
 ]);
 
+async function maxCapoDirectiveSpendCap(db: Queryable, accountId: string): Promise<number> {
+  const baseCap = 5_000_000;
+  if (!accountId) return baseCap;
+  let bonus = 0;
+  try {
+    const chRow = (await db.query('SELECT respect FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+    if (chRow) {
+      bonus += endgameMilestonesOf(levelOf(Number(chRow.respect || 0))).capoDirectiveCapBonus || 0;
+    }
+    const deedLvlRow = (await db.query(
+      `SELECT COALESCE(MAX(du.level), 0) AS lvl
+         FROM street_deeds sd
+         JOIN deed_upgrades du ON du.deed_name = sd.name
+        WHERE sd.account_id = $1`,
+      [accountId],
+    )).rows[0];
+    if (Number(deedLvlRow?.lvl || 0) >= 2) bonus += 2_500_000;
+  } catch { /* fallback to base cap */ }
+  return baseCap + bonus;
+}
+
 export async function capoDirectivesBoard(db: Queryable, accountId: string) {
   const row = accountId
     ? (await db.query('SELECT * FROM capo_directives WHERE account_id=$1', [accountId])).rows[0]
     : null;
   const curDay = dayOf();
+  const maxDailySpendCap = await maxCapoDirectiveSpendCap(db, accountId);
   const dailySpendCap = Number(row?.daily_spend_cap || 100000);
   const spentToday = Number(row?.spent_day || 0) === curDay ? Number(row?.spent_today || 0) : 0;
   return {
@@ -2688,6 +2741,7 @@ export async function capoDirectivesBoard(db: Queryable, accountId: string) {
     preferredDistrict: row?.preferred_district || null,
     priorityLoop: row?.priority_loop || 'balanced',
     dailySpendCap,
+    maxDailySpendCap,
     spentToday,
     remainingSpendToday: Math.max(0, dailySpendCap - spentToday),
     lastRunAt: row?.last_run_at ? new Date(row.last_run_at).toISOString() : null,
@@ -2745,8 +2799,9 @@ export async function setCapoDirectives(ch: CharacterRecord, body: DomainValue, 
   let dailySpendCap = Number(cur?.daily_spend_cap || 100000);
   if (input.dailySpendCap !== undefined) {
     const cap = Math.floor(Number(input.dailySpendCap));
-    if (!Number.isSafeInteger(cap) || cap < 10000 || cap > 5000000) {
-      throw new GameError('amount', 'Daily spend cap must be between $10,000 and $5,000,000.');
+    const maxCap = await maxCapoDirectiveSpendCap(client, accountId);
+    if (!Number.isSafeInteger(cap) || cap < 10000 || cap > maxCap) {
+      throw new GameError('amount', `Daily spend cap must be between $10,000 and ${usd(maxCap)}.`);
     }
     dailySpendCap = cap;
   }

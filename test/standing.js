@@ -151,5 +151,19 @@ const recFresh = await call('GET', '/v1/leaderboard/recruiters', { token: spanTo
 assert.equal(recFresh.body.recruiters.find((x) => x.name === 'Sal Spanner')?.recruits, 7,
   '…on both boards, which is what proves they share one window rather than two copies of the default');
 
-console.log('ok - city standing: spine board, breadth>depth, pillar breakdown, agent+banned exclusion, personal rank, no-legend zero, the cache (single-flight, TTL, no per-player leak)');
+// ── Mixed-unit pillar parity regression (Milestone 1): huge dollar counters (cartel_damage / tycoon_earned / monument_built)
+// must NOT drown out count-based columns (duel_wins, heists_pulled, prestige_sunk) in the same pillar.
+const killerOnly = await mk('Vito Trigger');
+const cartelOnly = await mk('Rico Dollar');
+await seed(killerOnly.aid, 'duel_wins=25, heists_pulled=40, prestige_sunk=5000');
+await seed(cartelOnly.aid, 'cartel_damage=50000000, tycoon_earned=50000000, monument_built=50000000');
+const parityBoard = (await call('GET', '/v1/leaderboard/city', { token: spanToken })).body.board;
+const kRow = parityBoard.find((b) => b.name === 'Vito Trigger');
+const cRow = parityBoard.find((b) => b.name === 'Rico Dollar');
+assert.ok(kRow && cRow, 'both single-axis specialists appear on city standing');
+assert.ok(kRow.pillars.blood >= 25, `duel specialist retains real blood score despite $50M cartel_damage (got ${kRow.pillars.blood})`);
+assert.ok(kRow.pillars.empire >= 40, `heists specialist retains real empire score despite $50M tycoon_earned (got ${kRow.pillars.empire})`);
+assert.ok(kRow.pillars.legit >= 40, `prestige specialist retains real legit score despite $50M monument_built (got ${kRow.pillars.legit})`);
+
+console.log('ok - city standing: spine board, breadth>depth, pillar breakdown, mixed-unit column parity, agent+banned exclusion, personal rank, no-legend zero, the cache (single-flight, TTL, no per-player leak)');
 await app.close();

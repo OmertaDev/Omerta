@@ -199,14 +199,22 @@ export async function answerCall(ch: CharacterRecord, client: PoolClientLike, h:
   }
   await client.query('INSERT INTO primetime_rally (day, character_id, settled) VALUES ($1,$2,$3)',
     [day, ch.id, s.pt.mode === 'honor']);  // honor rows are born settled (they pay no cash — the worker skips them)
+  const lvl = levelOf(Number(ch.respect || 0));
+  const respectGain = 20 + lvl;
+  const heatShaved = Math.min(8, Math.max(0, Math.floor(Number(ch.heat || 0))));
+  ch.respect = Number(ch.respect || 0) + respectGain;
+  if (heatShaved > 0) ch.heat = Math.max(0, Number(ch.heat || 0) - heatShaved);
+  let hotLootPity: DomainValue = null;
+  try { hotLootPity = await addHotLootPity(client, ch.id, 1, h?.owned); } catch { /* non-blocking */ }
   const turnout = await turnoutOf(client, day);
   if (s.pt.mode === 'honor') {
     ch.title = s.pt.title;              // status — persisted by withCharacter ($30 title slot)
     await notify(client, ch.id, 'primetime_answered', { mode: 'honor', title: s.pt.title, turnout });
-    return { answered: true, mode: 'honor', title: s.pt.title, turnout };
+    return { answered: true, mode: 'honor', title: s.pt.title, turnout, respectGain, heatShaved, ...(hotLootPity ? { hotLootPity } : {}) };
   }
   await notify(client, ch.id, 'primetime_answered', { mode: 'value', turnout });
-  return { answered: true, mode: 'value', turnout, pending: true,
+  return { answered: true, mode: 'value', turnout, pending: true, respectGain, heatShaved,
+    ...(hotLootPity ? { hotLootPity } : {}),
     reward: rallyReward(turnout), perHead: PRIME_TIME.RALLY_PER, turnoutCap: PRIME_TIME.RALLY_TURNOUT_CAP };
 }
 
@@ -228,6 +236,11 @@ export async function buyRound(ch: CharacterRecord, client: PoolClientLike, h: A
   const upd = await client.query('UPDATE primetime_happy SET rounds=$3 WHERE day=$1 AND character_id=$2', [day, ch.id, next]);
   if (!upd.rowCount) await client.query('INSERT INTO primetime_happy (day, character_id, rounds) VALUES ($1,$2,$3)', [day, ch.id, next]);
   const left = PRIME_TIME.HAPPY_ROUNDS - next;
+  const lvl = levelOf(Number(ch.respect || 0));
+  const respectGain = 8 + Math.floor(lvl / 2);
+  const heatShaved = Math.min(3, Math.max(0, Math.floor(Number(ch.heat || 0))));
+  ch.respect = Number(ch.respect || 0) + respectGain;
+  if (heatShaved > 0) ch.heat = Math.max(0, Number(ch.heat || 0) - heatShaved);
   let hotLootPity: DomainValue = null;
   try { hotLootPity = await addHotLootPity(client, ch.id, 1, h?.owned); } catch { /* non-blocking */ }
   if (s.pt.mode === 'value') {
@@ -235,11 +248,11 @@ export async function buyRound(ch: CharacterRecord, client: PoolClientLike, h: A
     ch.cash = Number(ch.cash) + cash;      // paid immediately (persistCharacter commits); the faucet is character_id'd
     await ledger(client, { characterId: ch.id, currency: 'cash', amount: cash, reason: 'primetime:happy', counterparty: `d${day}` });
     await notify(client, ch.id, 'primetime_round', { mode: 'value', cash, left });
-    return { round: next, of: PRIME_TIME.HAPPY_ROUNDS, left, mode: 'value', cash, ...(hotLootPity ? { hotLootPity } : {}) };
+    return { round: next, of: PRIME_TIME.HAPPY_ROUNDS, left, mode: 'value', cash, respectGain, heatShaved, ...(hotLootPity ? { hotLootPity } : {}) };
   }
   await bumpMastery(client, h, ch, 'gambling', 'primetime');
   await notify(client, ch.id, 'primetime_round', { mode: 'honor', left });
-  return { round: next, of: PRIME_TIME.HAPPY_ROUNDS, left, mode: 'honor', ...(hotLootPity ? { hotLootPity } : {}) };
+  return { round: next, of: PRIME_TIME.HAPPY_ROUNDS, left, mode: 'honor', respectGain, heatShaved, ...(hotLootPity ? { hotLootPity } : {}) };
 }
 
 export async function joinSiege(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
@@ -258,10 +271,15 @@ export async function joinSiege(ch: CharacterRecord, client: PoolClientLike, h: 
   await client.query('INSERT INTO primetime_rally (day, character_id, settled) VALUES ($1,$2,false)', [day, ch.id]);  // settled at close (win or lose)
   const fighters = await turnoutOf(client, day);
   const dmg = siegeDamage(fighters), target = await persistedSiegeTarget(client, day, true);
+  const lvl = levelOf(Number(ch.respect || 0));
+  const respectGain = 25 + lvl;
+  const heatShaved = Math.min(8, Math.max(0, Math.floor(Number(ch.heat || 0))));
+  ch.respect = Number(ch.respect || 0) + respectGain;
+  if (heatShaved > 0) ch.heat = Math.max(0, Number(ch.heat || 0) - heatShaved);
   let hotLootPity: DomainValue = null;
   try { hotLootPity = await addHotLootPity(client, ch.id, 2, h?.owned); } catch { /* non-blocking */ }
   await notify(client, ch.id, 'primetime_siege', { fighters, damage: dmg, target });
-  return { joined: true, fighters, damage: dmg, target, cracked: dmg >= target, pending: true,
+  return { joined: true, fighters, damage: dmg, target, cracked: dmg >= target, pending: true, respectGain, heatShaved,
     mode: s.pt.mode, reward: s.pt.mode === 'value' ? PRIME_TIME.SIEGE_CASH : PRIME_TIME.SIEGE_TITLE,
     ...(hotLootPity ? { hotLootPity } : {}) };
 }

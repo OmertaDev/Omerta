@@ -43,6 +43,19 @@ export const CHECKS: DomainValue = {
   cb_warchest:  (ch: CharacterRecord, h: ActionContext) => n(ch.cash) + n(ch.bank) >= 250000 || n(h.owned.gang?.treasury) >= 250000,
   cb_compound:  (ch: CharacterRecord, h: ActionContext) => !!h.owned.estate && !!h.acct?.minted && n(h.acct?.staked) >= 5,
   cb_overlord:  (ch: CharacterRecord, h: ActionContext) => levelOf(n(ch.respect)) >= 40 && n(h.acct?.kills) >= 1 && n(h.acct?.heists_pulled) >= 1 && n(h.acct?.intel_ops) >= 1,
+  sk_level:     (ch: CharacterRecord) => levelOf(n(ch.respect)) >= 65,
+  sk_mod:       (ch: CharacterRecord, h: ActionContext) => n(h.owned.items?.mod_tungsten) >= 1 || n(h.owned.items?.mod_kevlar) >= 1 || n(h.owned.items?.mod_hairtrigger) >= 1,
+  sk_heists:    (ch: CharacterRecord, h: ActionContext) => n(h.acct?.heists_pulled) >= 10,
+  sk_ledger:    (ch: CharacterRecord, h: ActionContext) => n(h.acct?.smuggled) + n(h.acct?.product_moved) + n(h.acct?.tycoon_earned) >= 1_500_000,
+  sk_trades:    (ch: CharacterRecord, h: ActionContext) => Object.values(h.owned.mastery || {}).some((xp: DomainValue) => masteryLvlOf(n(xp)) >= 45),
+  sk_estate:    (ch: CharacterRecord, h: ActionContext) => n(h.owned.estate?.tier) >= 3,
+  id_level:     (ch: CharacterRecord) => levelOf(n(ch.respect)) >= 90,
+  id_blood:     (ch: CharacterRecord, h: ActionContext) => n(h.acct?.kills) >= 5 || n(h.acct?.cartel_damage) >= 2_500_000,
+  id_heists:    (ch: CharacterRecord, h: ActionContext) => n(h.acct?.heists_pulled) >= 25,
+  id_warchest:  (ch: CharacterRecord, h: ActionContext) => n(ch.cash) + n(ch.bank) >= 1_000_000 || n(h.owned.gang?.treasury) >= 1_000_000,
+  id_prestige:  (ch: CharacterRecord, h: ActionContext) => n(h.acct?.prestige) >= 25 || n(h.acct?.retired_elders) >= 1,
+  id_empire:    (ch: CharacterRecord, h: ActionContext) => Object.values(h.owned.mastery || {}).filter((xp: DomainValue) => n(xp) > 0).length >= 6
+    && Object.values(h.owned.mastery || {}).some((xp: DomainValue) => masteryLvlOf(n(xp)) >= 50),
 };
 
 export async function extraSignals(client: Queryable, ch: CharacterRecord) {

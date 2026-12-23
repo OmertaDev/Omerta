@@ -99,6 +99,14 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       }
       return res;
     });
+    app.post('/v1/heists/:id/family-backup', { preHandler: auth }, async (req: DomainValue) => {
+      const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        Heists.familyBackupHeist(ch, req.params.id, { role: req.body?.role }, client, h));
+      if (res?.ok) {
+        return withAutoExecution(pool, req.user.sub, req.params.id, res);
+      }
+      return res;
+    });
     app.post('/v1/heists/:id/case', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Heists.caseJob(ch, req.params.id, client, h)));
     app.post('/v1/heists/:id/commit', { preHandler: auth }, async (req: DomainValue) => {

@@ -33,6 +33,7 @@ import { keepsakeBonusesFromTemplateIds, worldGraphKeepsakeBonusesOf, type World
 import { aggregateHotLootFx, rollLoudHotLoot, serializeHotLootRow } from './hotloot.ts';
 import { primeTimeActiveBuffs } from './primetime.ts';
 import { activeMonumentEraBonus } from './megaproject.ts';
+import { activeReferendumEffects } from './referendum.ts';
 import { recordTurfMomentum } from './social/gangs.ts';
 import { accrue } from './accrual.ts';
 import { captureAccrualEconomy, accrualEconomyIssues } from './economy-monitor.ts';
@@ -291,6 +292,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     -- non-aggression gate + the board, both reading h.owned.crewId; a scalar, so it fits the shape.
     UNION ALL SELECT 'crew', crew_id, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM crew_members WHERE account_id=$2
     UNION ALL SELECT 'col100', category, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM account_collection_claims WHERE account_id=$2 AND tier=100
+    UNION ALL SELECT 'empcol', category, item_id, NULL::numeric, NULL::numeric, NULL::timestamptz FROM collection_log WHERE account_id=$2 AND category IN ('empire_rackets', 'empire_assets')
     UNION ALL SELECT 'clue', NULL::text, NULL::text, step::numeric, steps::numeric, NULL::timestamptz FROM clue_scrolls WHERE character_id=$1
     UNION ALL SELECT 'mdone', mission_id, NULL::text, NULL::numeric, NULL::numeric, NULL::timestamptz FROM missions_done WHERE character_id=$1
     UNION ALL SELECT 'dstory', graph_id, NULL::text, NULL::numeric, NULL::numeric, completed_at
@@ -597,6 +599,8 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     })(),
     refBonus: referralXpBonus(refx.rows.map((r: DomainValue) => levelOf(r.respect))),
     curator100: new Set((grp.get('col100') || []).map((r: DomainValue) => String(r.k))),
+    collectedRackets: (grp.get('empcol') || []).filter((r: DomainValue) => r.k === 'empire_rackets').map((r: DomainValue) => String(r.k2)),
+    collectedAssets: (grp.get('empcol') || []).filter((r: DomainValue) => r.k === 'empire_assets').map((r: DomainValue) => String(r.k2)),
     missionsDone: new Set(mdone.rows.map((r: DomainValue) => r.mission_id)),
     tactical,
   };
@@ -2042,7 +2046,7 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
     racketIncomePerHr: Object.fromEntries((owned.rackets || []).map((id: DomainValue) =>
       [id, Math.floor(racketIncomeLeveled(id, owned.racketLevels?.[id]) * 60)])),
     tycoon: { earned: Number(acct?.tycoon_earned || 0), rank: tycoonRankOf(acct?.tycoon_earned).name },
-    empireTitles: empireTitles(owned.rackets || [], assets),
+    empireTitles: empireTitles(owned.rackets || [], assets, owned.collectedRackets || [], owned.collectedAssets || []),
     ops: (() => {
       const incomeAssets = assets.filter((id: DomainValue) => ASSETS.find((a: DomainValue) => a.id === id)?.cat === OPERATIONS.INCOME_ASSET_CAT);
       const slots = opSlotsOf(lvl, !!owned.deedSeat);
@@ -2486,14 +2490,18 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       const ptBuff = primeTimeActiveBuffs(nowMs);
       const eraBonus = await activeMonumentEraBonus(client, ch.loc, h.owned?.gangId || null);
       const crimeEstateBonuses = estateBonusesFromOwned(h.owned);
+      const refEffects = await activeReferendumEffects(client);
       const seasonCrimeRepMult = Number((seasonModOf() as { crimeRepMult?: number }).crimeRepMult || 1);
+      const refCrimeRepMult = refEffects.blackoutSpotlight && seasonCrimeRepMult <= 1 ? 1.10 : 1;
       const synergyRepMult = (synergyIds.has('arsonists_alibi') ? 1.12 : 1)
         * (synergyIds.has('dockside_fence') ? 1.06 : 1)
-        * (synergyIds.has('shadow_broker') ? 1.15 : 1);
+        * (synergyIds.has('shadow_broker') ? 1.15 : 1)
+        * (synergyIds.has('night_sovereign') ? 1.12 : 1);
+      const hairTriggerRepMult = c.lvl >= 35 && Number(h.owned?.items?.mod_hairtrigger || 0) > 0 ? 1.08 : 1;
       const rep = Math.round(
         c.respect * (ev.crimeRep || 1) * ap.repMult * boostRepMult * Number(hotLootFx.repMult || 1)
         * ptBuff.crimeRepMult * eraBonus.crimeRepMult * crimeEstateBonuses.crimeAndTradePrestigeMult
-        * seasonCrimeRepMult * synergyRepMult * (lockPerfectBonus ? 1.10 : 1),
+        * seasonCrimeRepMult * refCrimeRepMult * synergyRepMult * hairTriggerRepMult * (lockPerfectBonus ? 1.15 : 1),
       ) + streakRepBonus;
       let cleanHandsOut: { nailed: boolean; streak: number; best: number; rank: string } | null = null;
       if (sparkNailed || (minigameResult?.completed && Number(minigameResult.mistakes) === 0)) {
@@ -2591,6 +2599,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       await h.bumpDaily(client, ch.id, 'crime');
       await bumpFamilyTask(client, h, 'crime', 1);
       await bumpMastery(client, h, ch, 'larceny', 'crime'); // THE TRADES — a pulled job is the larceny grind
+      if (lockPerfectBonus) await bumpMastery(client, h, ch, 'larceny', 'crime'); // Clean L35+ Signal Lock doubles Larceny progression
       await bumpCrewObjective(client, h, ch, { crimes: 1, earn: take }); // THE CREW OBJECTIVE — a job feeds the crimes/earn goals
       await logCollect(client, ch.account_id, 'crimes', c.id); // THE COLLECTION — first pull of each job
       let crackedUntilIso: string | null = null;
@@ -2666,6 +2675,18 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         const keepsakePity = Math.max(0, Math.floor(Number(h.owned?.keepsakeBonuses?.extraHotLootPity || 0)));
         const postCrimeLvl = levelOf(Number(ch.respect || 0));
         const endgameFx = endgameMilestonesOf(postCrimeLvl);
+        let sovDropBonus = 0;
+        if (h.owned?.gangId && held.includes(ch.loc)) {
+          try {
+            const sovRow = (await client.query(
+              'SELECT tier, upkeep_at FROM sov_structures WHERE district_id=$1 AND gang_id=$2 LIMIT 1',
+              [ch.loc, h.owned.gangId],
+            )).rows[0];
+            if (sovRow && (nowMs - new Date(sovRow.upkeep_at).getTime() <= 3 * 86400_000)) {
+              sovDropBonus = Number(sovRow.tier || 1) >= 4 ? 0.15 : 0.10;
+            }
+          } catch { /* stronghold aura non-blocking */ }
+        }
         try {
           hotLootResult = await rollLoudHotLoot(client, h, ch, {
             level: postCrimeLvl,
@@ -2673,8 +2694,8 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
             crimeStreak: nextStreak,
             isHuman,
             won: true,
-            dropBonus: ptBuff.hotLootDropBonus + eraBonus.districtHotLootBonus + Math.max(0, crimeEstateBonuses.hotLootLuckMult - 1) + endgameFx.hotLootDropBonus + (synergyIds.has('arsonists_alibi') ? 0.25 : 0),
-            extraPity: ptBuff.hotLootPityBonus + keepsakePity + endgameFx.hotLootPityBonus + (sparkNailed ? 1 : 0),
+            dropBonus: ptBuff.hotLootDropBonus + eraBonus.districtHotLootBonus + sovDropBonus + Math.max(0, crimeEstateBonuses.hotLootLuckMult - 1) + endgameFx.hotLootDropBonus + (synergyIds.has('arsonists_alibi') ? 0.25 : 0),
+            extraPity: ptBuff.hotLootPityBonus + keepsakePity + endgameFx.hotLootPityBonus + (sparkNailed ? 1 : 0) + (lockPerfectBonus ? 1 : 0),
             nowMs,
           });
         } catch { /* hot loot is non-blocking */ }

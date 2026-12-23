@@ -696,6 +696,32 @@ async function businessActions(db: Queryable, ch: CharacterRecord, policy: Domai
           }, { cash: boostGain, inventory: -cargoCost, respect: 1, confidence: 0.9,
             basis: 'Stocks an operating front with trunk trade goods for +20% 24h revenue when projected lift exceeds cargo cost.' }));
         }
+      } else if (ownedState?.gangId) {
+        const allyRow = (await db.query(
+          `SELECT b.id, b.kind, b.tier, c.name AS owner_name
+             FROM businesses b
+             JOIN characters c ON c.id = b.character_id AND c.alive
+             JOIN gang_members gm ON gm.character_id = c.id
+            WHERE gm.gang_id = $1 AND b.character_id <> $2
+              AND (b.launder_at IS NULL OR b.launder_at <= now())
+              AND (b.torched_until IS NULL OR b.torched_until <= now())
+              AND b.upkeep_at > now() - interval '70 hours'
+            ORDER BY b.tier DESC, b.id ASC
+            LIMIT 1`,
+          [ownedState.gangId, ch.id],
+        ).catch(() => ({ rows: [] }))).rows[0] as { id?: string; kind?: string; tier?: number | string; owner_name?: string } | undefined;
+        if (allyRow?.id) {
+          const cargoCost = STOCK_LOT_UNITS * goodPriceOf(stockCandidate, ch.loc);
+          actions.push(valued({
+            id: `business:stock-ally:${allyRow.id}`, kind: 'business_stock_ally',
+            label: `Stock family ally ${allyRow.owner_name || 'member'}'s ${allyRow.kind} with ${STOCK_LOT_UNITS} ${stockCandidate}`,
+            method: 'POST', path: `/v1/business/${allyRow.id}/stock-ally`, body: { goodId: stockCandidate }, executable: true,
+            cost: { cargo: { [stockCandidate]: STOCK_LOT_UNITS } },
+            reward: { incomeBoostPct: 20, allyFront: allyRow.id },
+            risk: { level: 'low' },
+          }, { cash: 0, inventory: -cargoCost, respect: 8, confidence: 0.85,
+            basis: 'Supplies an allied Family front with surplus trunk goods for +20% family-side revenue.' }));
+        }
       }
     }
     const workshopSpec = FRONT_WORKSHOP_PRODUCTS.materials;
@@ -1687,17 +1713,21 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
           }, { respect: 6, confidence: 0.9, basis: 'Locks in your assigned Crew Heist seat so the leader can execute the score.' }));
         }
       } else if (!activeHeist && levelOf(Number(ch.respect)) >= 4) {
+        const myGangId = roundsSummary?.owned?.gangId ? String(roundsSummary.owned.gangId) : null;
         const openHeists = (await db.query(
           `SELECT h.id, h.job, h.created_at, h.async_window, h.target_business,
+                  lgm.gang_id AS leader_gang_id,
                   COALESCE(array_agg(m.role) FILTER (WHERE m.role IS NOT NULL), ARRAY[]::text[]) AS taken_roles
              FROM crew_heists h
              LEFT JOIN crew_heist_members m ON m.heist_id = h.id
+             LEFT JOIN gang_members lgm ON lgm.character_id = h.leader_character
             WHERE h.status = 'planning' AND h.open_to_agents = true AND h.leader_character <> $1
               AND h.created_at >= $2
-            GROUP BY h.id, h.job, h.created_at, h.async_window, h.target_business
-            ORDER BY h.created_at DESC
+            GROUP BY h.id, h.job, h.created_at, h.async_window, h.target_business, lgm.gang_id
+            ORDER BY CASE WHEN $3::text IS NOT NULL AND lgm.gang_id = $3::text THEN 0 ELSE 1 END ASC,
+                     h.created_at DESC
             LIMIT 30`,
-          [ch.id, new Date(Date.now() - Math.max(HEIST_PLAN_TTL_MS, HEIST_ASYNC_TTL_MS))],
+          [ch.id, new Date(Date.now() - Math.max(HEIST_PLAN_TTL_MS, HEIST_ASYNC_TTL_MS)), myGangId],
         )).rows;
         const lvl = levelOf(Number(ch.respect));
         const pulled = Number(acct?.heists_pulled || 0);
@@ -1711,16 +1741,38 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
           if (taken.length >= job.crew) continue;
           const openRole = job.roles.find((r: DomainValue) => !taken.includes(r));
           if (!openRole) continue;
+          const isFamilyHeist = Boolean(myGangId && hRow.leader_gang_id && String(hRow.leader_gang_id) === myGangId);
           const avgTakePerLvl = ((job.takePerLvl?.[0] || 0) + (job.takePerLvl?.[1] || 0)) / 2;
           const estShare = Math.max(500, Math.round((avgTakePerLvl * Math.max(job.lvl, lvl) * (job.base || 0.5)) / Math.max(2, job.crew)));
           out.push(valued({
             id: `heist:join:${hRow.id}:${openRole}`, kind: 'heist_join',
-            label: `Join open Crew Heist (${job.name}) as ${openRole}`,
+            label: isFamilyHeist
+              ? `Join Family Crew Heist (${job.name}) as ${openRole}`
+              : `Join open Crew Heist (${job.name}) as ${openRole}`,
             method: 'POST', path: `/v1/heists/${hRow.id}/join`, body: { role: openRole }, executable: true,
-            cost: {}, reward: { role: openRole, estimatedShare: estShare }, risk: { level: 'medium' },
-          }, { cash: estShare, respect: 4, confidence: 0.65,
-            basis: 'Fills an explicitly agent-invited Crew Heist seat at zero upfront stake.' }));
+            cost: {}, reward: { role: openRole, estimatedShare: estShare, ...(isFamilyHeist ? { familyCrew: true } : {}) }, risk: { level: 'medium' },
+          }, { cash: estShare, respect: isFamilyHeist ? 10 : 4, confidence: isFamilyHeist ? 0.85 : 0.65,
+            basis: isFamilyHeist
+              ? 'Prioritizes filling an allied Family async Crew Heist seat at zero upfront stake.'
+              : 'Fills an explicitly agent-invited Crew Heist seat at zero upfront stake.' }));
           break;
+        }
+      }
+      const megaReserve = Number(policy?.cashReserve || 1000);
+      if (Number(ch.cash || 0) >= megaReserve + 150_000 && levelOf(Number(ch.respect)) >= 20) {
+        const buildingMega = (await db.query(
+          "SELECT id, target, progress FROM megaprojects WHERE status='building' LIMIT 1",
+        ).catch(() => ({ rows: [] }))).rows[0] as { id?: string; target?: string | number; progress?: string | number } | undefined;
+        const need = buildingMega ? Math.max(0, Number(buildingMega.target || 0) - Number(buildingMega.progress || 0)) : 0;
+        const brick = Math.min(10_000, Math.floor(need));
+        if (brick >= 1000) {
+          out.push(valued({
+            id: `megaproject:cash:${brick}`, kind: 'megaproject_cash',
+            label: `Contribute $${brick.toLocaleString()} brick to the City Megaproject`,
+            method: 'POST', path: '/v1/megaproject/cash', body: { amount: brick }, executable: true,
+            cost: { cash: brick }, reward: { monumentBrick: brick }, risk: { level: 'none' },
+          }, { cash: -brick, respect: 15, confidence: 0.9,
+            basis: 'Directs bounded surplus pocket cash above reserve into the active City Megaproject for permanent plaque standing.' }));
         }
       }
     }

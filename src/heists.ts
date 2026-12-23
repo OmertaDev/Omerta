@@ -4,8 +4,9 @@ import crypto from 'node:crypto';
 import { GameError, bus, bumpMastery, gainRespect, withCharacter } from './game.ts';
 import { HEIST_JOBS, HEIST_ROLES, heistJobOf, HEIST_PLAN_TTL_MS, HEIST_ASYNC_TTL_MS, HEIST_RAT_BPS, HEIST_LEADER_WEIGHT,
          HEIST_INSIDE_CD_MS, HEIST_CASE_ENERGY, HEIST_CASE_STEP, HEIST_CASE_MAX, heistFenceMultOf,
-         HEIST_FENCE_HEAT, HEIST_RANKS, heistRankOf, HEIST_FILL_MAX, HEIST_FILL_FEE, HEIST_STANDIN,
+         HEIST_FENCE_HEAT, HEIST_RANKS, heistRankOf, HEIST_FILL_MAX, HEIST_FILL_FEE, HEIST_STANDIN, SHIPMENT,
          CONSTANTS, M4, levelOf, jailed, hospitalized, safeHoused, witproActive, usd, businessOf, coolLeft, coolWait, crewRankOf } from './rules.ts';
+import { recordInfrastructureWarPoints, warActive } from './social/shared.ts';
 import { accrued, decayedScrutiny, npcPendingScale } from './business.ts';
 import { hasActivePrecisionLockTool } from './syndicate.ts';
 import { wearItemDurability } from './items.ts';
@@ -306,9 +307,9 @@ export async function fillHeist(ch: CharacterRecord, heistId: DomainValue, wantR
   if (witproActive(ch)) throw new GameError('witpro', 'No hiring while under marshal protection.');
   if (stale(row)) throw new GameError('stale', 'That plan went cold.');
   const job = heistJobOf(row.job);
-  const members = (await client.query('SELECT role, hired FROM crew_heist_members WHERE heist_id=$1', [heistId])).rows;
+  const members = (await client.query('SELECT role, hired, COALESCE(family_backup, false) AS family_backup FROM crew_heist_members WHERE heist_id=$1', [heistId])).rows;
   if (members.length >= job.crew) throw new GameError('full', 'The crew is set.');
-  const hiredCount = members.filter((m: DomainValue) => m.hired).length;
+  const hiredCount = members.filter((m: DomainValue) => m.hired && !m.family_backup).length;
   if (hiredCount >= HEIST_FILL_MAX)
     throw new GameError('fill_capped', `${job.name} takes at most ${HEIST_FILL_MAX} hired hand${HEIST_FILL_MAX === 1 ? '' : 's'} — the rest are real bodies.`);
   if (Number(ch.cash) < HEIST_FILL_FEE) throw new GameError('cash', `A hand wants ${usd(HEIST_FILL_FEE)} up front — tools and their cut.`);
@@ -370,9 +371,9 @@ export async function standInHeist(ch: CharacterRecord, heistId: DomainValue, bo
   }
   if (jailed(ch)) throw new GameError('jailed', 'Nobody hires a stand-in from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "Not in your condition. See the Doc first.");
-  const members = (await client.query('SELECT role, hired FROM crew_heist_members WHERE heist_id=$1', [heistId])).rows;
+  const members = (await client.query('SELECT role, hired, COALESCE(family_backup, false) AS family_backup FROM crew_heist_members WHERE heist_id=$1', [heistId])).rows;
   if (members.length >= job.crew) throw new GameError('full', 'The crew is already set.');
-  const hiredCount = members.filter((m: DomainValue) => m.hired).length;
+  const hiredCount = members.filter((m: DomainValue) => m.hired && !m.family_backup).length;
   if (hiredCount >= HEIST_FILL_MAX)
     throw new GameError('fill_capped', `${job.name} takes at most ${HEIST_FILL_MAX} hired hand or stand-in — recruit real crew for the remaining seats.`);
   const fee = Math.max(HEIST_STANDIN.MIN_FEE, Math.round(job.stake * HEIST_STANDIN.STAKE_MULT));
@@ -400,6 +401,73 @@ export async function standInHeist(ch: CharacterRecord, heistId: DomainValue, bo
     ...settingsResult,
     role,
     standinHired: true,
+    fee,
+    crew: members.length + 1,
+    crewMax: job.crew,
+    crewNeeded: job.crew - members.length - 1,
+    ...(sync.allReady && sync.autoGo ? { autoGoPending: true } : {}),
+  };
+}
+
+// FAMILY SPECIALIST BACKUP — unlocks 1 additional contractor seat on 4- and 5-man Big Scores for
+// established Families (holding >=1 district OR 3+ living members), distinct from solo HEIST_FILL_MAX.
+export async function familyBackupHeist(ch: CharacterRecord, heistId: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'Nobody dispatches family specialists from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "Not in your condition. See the Doc first.");
+  if (safeHoused(ch)) throw new GameError('safe', "No jobs from a safehouse — a shield, not a bunker.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No jobs while under marshal protection.');
+  const row = (await client.query("SELECT * FROM crew_heists WHERE id=$1 AND status='planning' FOR UPDATE", [heistId])).rows[0];
+  if (!row) throw new GameError('no_heist', 'That job is gone.');
+  if (row.leader_character !== ch.id) throw new GameError('not_leader', 'Only the leader calls in family specialist backup.');
+  if (stale(row)) throw new GameError('stale', 'That plan went cold.');
+  const job = heistJobOf(row.job);
+  if (job.crew < 4) {
+    throw new GameError('crew_size', 'Family specialist backup is reserved for 4- and 5-man Big Scores.');
+  }
+  const gangId = h.owned?.gangId;
+  if (!gangId) {
+    throw new GameError('no_gang', 'Join or found a Family to draw on specialist backup.');
+  }
+  const heldCount = Number((await client.query('SELECT COUNT(*) c FROM districts WHERE holder_gang=$1', [gangId])).rows[0]?.c || 0);
+  const memberCount = Number((await client.query(
+    'SELECT COUNT(*) c FROM gang_members gm JOIN characters c ON c.id=gm.character_id AND c.alive WHERE gm.gang_id=$1',
+    [gangId],
+  )).rows[0]?.c || 0);
+  if (heldCount < 1 && memberCount < 3) {
+    throw new GameError('family_standing', 'Your Family needs at least 1 held district or 3 living members to dispatch specialist backup.');
+  }
+  const members = (await client.query('SELECT role, hired, COALESCE(family_backup, false) AS family_backup FROM crew_heist_members WHERE heist_id=$1', [heistId])).rows;
+  if (members.length >= job.crew) throw new GameError('full', 'The crew is already set.');
+  if (members.some((m: DomainValue) => m.family_backup)) {
+    throw new GameError('backup_capped', `${job.name} already has a Family specialist assigned.`);
+  }
+  const fee = Math.max(HEIST_STANDIN.MIN_FEE, Math.round(job.stake * HEIST_STANDIN.STAKE_MULT * 0.90));
+  if (Number(ch.cash) < fee) {
+    throw new GameError('cash', `Family specialist backup demands ${usd(fee)} up front.`);
+  }
+  const wantRole = body?.role !== undefined && body?.role !== null && String(body.role).trim() !== ''
+    ? String(body.role).trim()
+    : undefined;
+  const role = pickRole(job, wantRole, members.map((m: DomainValue) => m.role));
+  const free = await freeHeistHand(client, ch.loc);
+  if (!free) throw new GameError('no_hand', 'No family specialist is free to roll right now.');
+  const committedUntil = new Date(Date.now() + ttlOf(row));
+  ch.cash = Number(ch.cash) - fee;
+  await client.query(
+    'INSERT INTO crew_heist_members (heist_id, character_id, role, hired, family_backup, committed_until) VALUES ($1,$2,$3,true,true,$4)',
+    [heistId, free.id, role, committedUntil],
+  );
+  const sync = await syncHeistReadyClock(client, heistId, job);
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'heist:standin', counterparty: heistId });
+  await h.track(client, ch.account_id, 'heist_family_backup', { job: job.id, role, fee, gangId });
+  return {
+    ok: true,
+    op: 'heist_family_backup',
+    id: heistId,
+    job: job.id,
+    name: job.name,
+    role,
+    familyBackup: true,
     fee,
     crew: members.length + 1,
     crewMax: job.crew,
@@ -752,7 +820,19 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
       break;
     }
   }
-  const totalSynergyBonus = crewPactBonus + crewRankBonus + vouchBonus + homePrepBonus + humanCrewBonus;
+  let deedBonus = 0;
+  try {
+    const deedLvlRow = (await client.query(
+      `SELECT COALESCE(MAX(du.level), 0) AS lvl
+         FROM street_deeds sd
+         JOIN deed_upgrades du ON du.deed_name = sd.name
+        WHERE sd.account_id = $1`,
+      [leaderAcct],
+    )).rows[0];
+    const deedLvl = Math.max(0, Math.min(5, Number(deedLvlRow?.lvl || 0)));
+    deedBonus = deedLvl * 0.02;
+  } catch { /* pre-schema fallback */ }
+  const totalSynergyBonus = crewPactBonus + crewRankBonus + vouchBonus + homePrepBonus + humanCrewBonus + deedBonus;
   const p = process.env.HEIST_P != null ? Number(process.env.HEIST_P)
     : Math.min(0.92, Math.max(0.15, job.base + (avgRoleStat * 3 - 30) / 1000 + caseBonus + lockToolBonus + totalSynergyBonus));
   const breakdown = {
@@ -760,6 +840,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     avgRoleStat: Math.round(avgRoleStat),
     caseBonusPct: Math.round(caseBonus * 100),
     lockToolPct: Math.round(lockToolBonus * 100),
+    deedBonusPct: Math.round(deedBonus * 100),
     crewSynergyPct: Math.round(((crewPactSynergy ? 0.04 : 0) + crewRankBonus + vouchBonus + homePrepBonus + humanCrewBonus) * 100),
   };
   const roll = Math.random();
@@ -788,6 +869,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     const reason = biz ? 'heist:inside' : 'heist:crew';
     const rep = biz && pot === 0 ? 0 : job.rep;
     const hot = row.fenced && !biz;
+    const steelPerHead = !biz ? (job.lvl >= 80 ? 3 : job.lvl >= 56 ? 2 : job.lvl >= 40 ? 1 : 0) : 0;
     let crewLootAward: DomainValue = null;
     for (const m of crewRows) {
       if (hiredIds.has(m.id)) continue;
@@ -814,6 +896,13 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
         }
         await h.ledger(client, { characterId: m.id, currency: 'cash', amount: shares[m.id], reason });
       }
+      if (steelPerHead > 0) {
+        if (m.id === ch.id) {
+          ch.shipment = Number(ch.shipment || 0) + steelPerHead;
+        } else {
+          await client.query('UPDATE characters SET shipment = COALESCE(shipment, 0) + $2 WHERE id=$1', [m.id, steelPerHead]);
+        }
+      }
       await ensureWeeklyBulletinSnapshot(client, m.account_id, 'heists_pulled');
       await client.query('UPDATE account_persistent SET heists_pulled = heists_pulled + 1 WHERE account_id=$1', [m.account_id]);
       await bumpMastery(client, m.id === ch.id ? h : null, m, 'scores', 'heist');
@@ -823,8 +912,9 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
         const mAcct = (await client.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [m.account_id])).rows[0];
         const actDrop = await rollActivityHotLoot(client, m.id === ch.id ? h : null, m, {
           source: 'crew_heist',
-          dropChance: 0.35,
-          pityDelta: 1,
+          dropChance: job.lvl >= 68 ? 1.0 : job.lvl >= 40 ? 0.75 : 0.35,
+          pityDelta: job.lvl >= 40 ? 2 : 1,
+          minTier: job.lvl >= 56 ? 'epic' : job.lvl >= 40 ? 'rare' : null,
           isHuman: !mAcct?.agent_flag,
         });
         const mergedAward = { ...hlAward, drop: actDrop.drop, pity: actDrop.pity };
@@ -855,9 +945,33 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
         await h.ledger(client, { characterId: row.leader_character, currency: 'cash', amount: stakeRebate, reason: 'heist:crew:stake' });
       }
     }
+    let familyWarOpsBonus = 0;
+    if (!biz && job.lvl >= 40 && realCrew.length >= 2) {
+      try {
+        const realIds = realCrew.map((m: DomainValue) => String(m.id));
+        const inReal = realIds.map((_: string, i: number) => `$${i + 1}`).join(',');
+        const gmRows = (await client.query(
+          `SELECT gang_id, COUNT(*) AS n FROM gang_members WHERE character_id IN (${inReal}) GROUP BY gang_id`,
+          realIds,
+        )).rows as Array<{ gang_id: string; n: string | number }>;
+        for (const gr of gmRows) {
+          if (Number(gr.n || 0) < 2) continue;
+          const gRow = (await client.query('SELECT id, war_with, war_until FROM gangs WHERE id=$1', [gr.gang_id])).rows[0];
+          if (gRow && warActive(gRow) && gRow.war_with) {
+            await recordInfrastructureWarPoints(client, String(gRow.id), String(gRow.war_with), 3);
+            familyWarOpsBonus += 3;
+          }
+        }
+      } catch { /* non-blocking */ }
+    }
     await h.track(client, ch.account_id, 'heist_score', { job: job.id, pot, crew: crewRows.length, hot, deputyTrigger });
     bus.emit('streets', { type: 'heist_score', job: job.name, pot, crew: crewRows.length });
-    return { ok: true, score: true, job: job.id, name: job.name, pot, share: hot ? 0 : shares[ch.id], hot: hot ? shares[ch.id] : 0, rep, breakdown, ...(deputyTrigger ? { deputyTriggered: true } : {}), ...(crewPactSynergy ? { crewPactSynergy: true, stakeRebate } : {}), ...(crewLootAward ? { hotLootBonus: crewLootAward } : {}) };
+    return { ok: true, score: true, job: job.id, name: job.name, pot, share: hot ? 0 : shares[ch.id], hot: hot ? shares[ch.id] : 0, rep, breakdown,
+      ...(steelPerHead > 0 ? { steelBonus: steelPerHead, material: SHIPMENT.MATERIAL } : {}),
+      ...(familyWarOpsBonus > 0 ? { familyWarOpsBonus } : {}),
+      ...(deputyTrigger ? { deputyTriggered: true } : {}),
+      ...(crewPactSynergy ? { crewPactSynergy: true, stakeRebate } : {}),
+      ...(crewLootAward ? { hotLootBonus: crewLootAward } : {}) };
   }
 
   const baseBustJailMs = Date.now() + job.jailS * 1000;
@@ -905,14 +1019,16 @@ export async function heistBoard(pool: DomainValue, characterId: DomainValue) {
       `SELECT c.id AS character_id, c.name, c.alive, c.jail_until, c.hosp_until, c.safe_until, c.witpro_until,
               c.heist_at, c.crew_heist_at, c.solo_heist_at,
               EXISTS (SELECT 1 FROM bleed_outs bo WHERE bo.victim_id = c.id AND bo.status = 'bleeding') AS bleeding,
-              m.role, m.cased, m.hired, m.committed_until
+              m.role, m.cased, m.hired, COALESCE(m.family_backup, false) AS family_backup, m.committed_until
          FROM crew_heist_members m JOIN characters c ON c.id = m.character_id WHERE m.heist_id=$1`, [mine.id])).rows;
     const j = heistJobOf(mine.job);
     const row = (await pool.query('SELECT fenced, open_to_agents FROM crew_heists WHERE id=$1', [mine.id])).rows[0];
     const autoRow = (await pool.query('SELECT auto_go, ready_since FROM heist_automation WHERE heist_id=$1', [mine.id])).rows[0];
     const isLeader = mine.leader_character === characterId;
-    const hiredNow = crew.filter((c: DomainValue) => c.hired).length;
+    const hiredNow = crew.filter((c: DomainValue) => c.hired && !c.family_backup).length;
+    const familyBackupNow = crew.filter((c: DomainValue) => c.family_backup).length;
     const standinFee = Math.max(HEIST_STANDIN.MIN_FEE, Math.round(j.stake * HEIST_STANDIN.STAKE_MULT));
+    const familyBackupFee = Math.max(HEIST_STANDIN.MIN_FEE, Math.round(j.stake * HEIST_STANDIN.STAKE_MULT * 0.90));
     const crewReady = !stale(mine) && crew.length === j.crew && crew.every((c: DomainValue) => heistMemberReadiness(c).ready);
     const myMember = crew.find((c: DomainValue) => c.character_id === characterId);
     const myCommitted = Boolean(myMember?.committed_until && new Date(myMember.committed_until).getTime() > Date.now());
@@ -926,7 +1042,8 @@ export async function heistBoard(pool: DomainValue, characterId: DomainValue) {
       deputyTriggerReady: !isLeader && crewReady && myCommitted && deputyReadySeconds === 0,
       deputyReadySeconds,
       standinFee, standinReady: isLeader && crew.length < j.crew && hiredNow < HEIST_FILL_MAX,
-      crew: crew.map((c: DomainValue) => ({ characterId: c.character_id, name: c.name, role: c.role, cased: !!c.cased, hired: !!c.hired, ...heistMemberReadiness(c) })), crewNeeded: j.crew - crew.length,
+      familyBackupFee, familyBackupReady: isLeader && j.crew >= 4 && crew.length < j.crew && familyBackupNow < 1,
+      crew: crew.map((c: DomainValue) => ({ characterId: c.character_id, name: c.name, role: c.role, cased: !!c.cased, hired: !!c.hired, familyBackup: !!c.family_backup, ...heistMemberReadiness(c) })), crewNeeded: j.crew - crew.length,
       expired: stale(mine),
       crewReady,
       canHire: isLeader && crew.length < j.crew && hiredNow < HEIST_FILL_MAX, fillFee: HEIST_FILL_FEE, fillMax: HEIST_FILL_MAX,

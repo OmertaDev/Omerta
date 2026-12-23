@@ -14,7 +14,6 @@ export const STANDING_PILLARS = [
 
 const ALL_COLS = [...new Set(STANDING_PILLARS.flatMap((p: DomainValue) => p.cols))];
 const num = (v: DomainValue) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
-const logShare = (v: DomainValue, max: DomainValue) => (max <= 0 || v <= 0) ? 0 : Math.round(100 * Math.log1p(v) / Math.log1p(max));
 
 async function population(pool: DbPool) {
   const sel = ALL_COLS.map((c: DomainValue) => `COALESCE(a.${c},0) AS ${c}`).join(', ');
@@ -40,9 +39,17 @@ function scoreAll(rows: DomainValue) {
     const pillars: DomainRow = {};
     let total = 0;
     for (const p of STANDING_PILLARS) {
-      const raw = p.cols.reduce((s: DomainValue, c: DomainValue) => s + num(r[c]), 0);
-      const pmax = p.cols.reduce((s: DomainValue, c: DomainValue) => s + colMax[c], 0);
-      const score = logShare(raw, pmax);
+      let colSum = 0;
+      let activeCols = 0;
+      for (const c of p.cols) {
+        const max = colMax[c];
+        if (max > 0) {
+          activeCols++;
+          const v = num(r[c]);
+          if (v > 0) colSum += (100 * Math.log1p(v)) / Math.log1p(max);
+        }
+      }
+      const score = activeCols > 0 ? Math.round(colSum / activeCols) : 0;
       pillars[p.key] = score;
       total += score;
     }
@@ -61,22 +68,21 @@ export const leaderboardCacheMs = () => {
   return (process.env.NODE_ENV === 'production' || Boolean(process.env.DATABASE_URL)) ? 30000 : 0;
 };
 
-// Wave 35 (#46): Compute pillar scores and standings inside PostgreSQL using window functions
-// instead of transferring raw 20+ column rows into Node heap and sorting in JavaScript.
-const PILLAR_RAW_SQL = STANDING_PILLARS.map((p) => {
-  const sumExpr = p.cols.map((c) => `GREATEST(0::double precision, COALESCE(a.${c}, 0)::double precision)`).join(' + ');
-  return `(${sumExpr}) AS raw_${p.key}`;
-}).join(',\n         ');
+// Normalize each axis individually with log1p(v)/log1p(max) and average across active axes in each pillar
+// so high-magnitude columns (e.g., cartel_damage, tycoon_earned, monument_built) never drown out count axes
+// (kills, duel_wins, heists_pulled, prestige_sunk).
+const COL_VAL_SQL = ALL_COLS.map((c) =>
+  `GREATEST(0::double precision, COALESCE(a.${c}, 0)::double precision) AS v_${c}`).join(',\n         ');
 
-const PILLAR_MAX_SQL = STANDING_PILLARS.map((p) => {
-  const maxSumExpr = p.cols.map((c) => `MAX(GREATEST(0::double precision, COALESCE(a.${c}, 0)::double precision)) OVER ()`).join(' + ');
-  return `(${maxSumExpr}) AS max_${p.key}`;
-}).join(',\n         ');
+const COL_MAX_SQL = ALL_COLS.map((c) =>
+  `MAX(GREATEST(0::double precision, COALESCE(a.${c}, 0)::double precision)) OVER () AS m_${c}`).join(',\n         ');
 
-const PILLAR_SCORE_SQL = STANDING_PILLARS.map((p) => (
-  `CASE WHEN max_${p.key} <= 0 OR raw_${p.key} <= 0 THEN 0 `
-  + `ELSE ROUND((100.0 * LN(1.0 + raw_${p.key}) / LN(1.0 + max_${p.key}))::numeric)::int END AS s_${p.key}`
-)).join(',\n         ');
+const PILLAR_SCORE_SQL = STANDING_PILLARS.map((p) => {
+  const sumNorm = p.cols.map((c) =>
+    `(CASE WHEN m_${c} <= 0 OR v_${c} <= 0 THEN 0::double precision ELSE 100.0 * LN(1.0 + v_${c}) / LN(1.0 + m_${c}) END)`).join(' + ');
+  const activeCount = p.cols.map((c) => `(CASE WHEN m_${c} > 0 THEN 1 ELSE 0 END)`).join(' + ');
+  return `CASE WHEN (${activeCount}) <= 0 THEN 0 ELSE ROUND(((${sumNorm}) / GREATEST(1, (${activeCount})))::numeric)::int END AS s_${p.key}`;
+}).join(',\n         ');
 
 const TOTAL_STANDING_SQL = STANDING_PILLARS.map((p) => `s_${p.key}`).join(' + ');
 
@@ -85,8 +91,8 @@ WITH base AS (
   SELECT a.account_id,
          c.name,
          c.respect,
-         ${PILLAR_RAW_SQL},
-         ${PILLAR_MAX_SQL}
+         ${COL_VAL_SQL},
+         ${COL_MAX_SQL}
     FROM account_persistent a
     JOIN characters c ON c.account_id = a.account_id AND c.alive
     JOIN accounts ac ON ac.id = a.account_id

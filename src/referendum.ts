@@ -16,6 +16,72 @@ interface TallyRow {
   n: string | number;
 }
 
+export interface ActiveReferendumEffects {
+  effectiveCycle: number | null;
+  activeProposalIds: string[];
+  blackoutSpotlight: boolean;
+  weekendFlashpointSurge: boolean;
+  workshopFrontPage: boolean;
+  caperDoubleDraft: boolean;
+}
+
+const NEUTRAL_REFERENDUM_EFFECTS: ActiveReferendumEffects = Object.freeze({
+  effectiveCycle: null,
+  activeProposalIds: [],
+  blackoutSpotlight: false,
+  weekendFlashpointSurge: false,
+  workshopFrontPage: false,
+  caperDoubleDraft: false,
+});
+
+export async function activeReferendumEffects(
+  db: Queryable,
+  day = dayOf(),
+): Promise<ActiveReferendumEffects> {
+  const cycle = referendumCycleOf(day);
+  const effectiveCycle = cycle > 0 ? cycle - 1 : null;
+  if (effectiveCycle === null) return { ...NEUTRAL_REFERENDUM_EFFECTS, activeProposalIds: [] };
+  let rows: TallyRow[] = [];
+  try {
+    rows = (await db.query(
+      `SELECT proposal_id, choice, COUNT(*) AS n
+         FROM city_referendum_votes
+        WHERE cycle = $1
+        GROUP BY proposal_id, choice`,
+      [effectiveCycle],
+    )).rows as TallyRow[];
+  } catch {
+    return { ...NEUTRAL_REFERENDUM_EFFECTS, activeProposalIds: [] };
+  }
+  if (!rows.length) {
+    return { ...NEUTRAL_REFERENDUM_EFFECTS, effectiveCycle, activeProposalIds: [] };
+  }
+  const map = new Map<string, { yes: number; no: number }>();
+  for (const r of rows) {
+    const cur = map.get(r.proposal_id) || { yes: 0, no: 0 };
+    if (r.choice === 'yes') cur.yes += Number(r.n || 0);
+    else if (r.choice === 'no') cur.no += Number(r.n || 0);
+    map.set(r.proposal_id, cur);
+  }
+  const activeProposalIds: string[] = [];
+  for (const p of REFERENDUM.PROPOSALS) {
+    const c = map.get(p.id);
+    if (!c) continue;
+    const total = c.yes + c.no;
+    if (total >= REFERENDUM.MIN_QUORUM && (c.yes / total) >= REFERENDUM.PASS_THRESHOLD) {
+      activeProposalIds.push(p.id);
+    }
+  }
+  return {
+    effectiveCycle,
+    activeProposalIds,
+    blackoutSpotlight: activeProposalIds.includes('next_twist_blackout'),
+    weekendFlashpointSurge: activeProposalIds.includes('weekend_flashpoint_surge'),
+    workshopFrontPage: activeProposalIds.includes('workshop_front_page'),
+    caperDoubleDraft: activeProposalIds.includes('caper_double_draft'),
+  };
+}
+
 export async function referendumBoard(db: Queryable, accountId?: string | null, day = dayOf()) {
   const cycle = referendumCycleOf(day);
   const prevCycle = cycle > 0 ? cycle - 1 : null;
@@ -95,6 +161,16 @@ export async function referendumBoard(db: Queryable, accountId?: string | null, 
     }).filter((r) => r.yes + r.no > 0);
   }
 
+  const activeProposalIds = previousResults.filter((r) => r.passed).map((r) => r.proposalId);
+  const activeEffects: ActiveReferendumEffects = {
+    effectiveCycle: prevCycle,
+    activeProposalIds,
+    blackoutSpotlight: activeProposalIds.includes('next_twist_blackout'),
+    weekendFlashpointSurge: activeProposalIds.includes('weekend_flashpoint_surge'),
+    workshopFrontPage: activeProposalIds.includes('workshop_front_page'),
+    caperDoubleDraft: activeProposalIds.includes('caper_double_draft'),
+  };
+
   return {
     cycle,
     daysLeft,
@@ -103,6 +179,7 @@ export async function referendumBoard(db: Queryable, accountId?: string | null, 
     minQuorum: REFERENDUM.MIN_QUORUM,
     proposals,
     previousResults,
+    activeEffects,
   };
 }
 
