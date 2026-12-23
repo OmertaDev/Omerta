@@ -7,6 +7,8 @@ import { RACES, POPULATION, REGIMEN, raceTierOf, raceRankOf, carOf, carPower, ca
 import { logCarCollect } from './collection.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
+import { estateBonusesOf } from './estate.ts';
+import { wearItemDurability } from './items.ts';
 
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
 const raceCdMs = () => (process.env.RACE_CD_MS != null ? Number(process.env.RACE_CD_MS) : RACES.CD_MS); // TEST-ONLY knob (SEARCH_MS precedent)
@@ -99,11 +101,18 @@ export async function raceNpc(ch: CharacterRecord, carId: DomainValue, tierId: D
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -tier.fee, reason: 'race:fee' });
   await client.query('UPDATE characters SET race_at=$2 WHERE id=$1', [ch.id, new Date(now.getTime() + raceCdMs())]);
   const nos = await spendNos(client, car, useNos); // step 2 — one-race nitrous bump (consumed win/lose)
-  const power = carPower(car.model_id, car.trim_id, car.tune, ch.speed, car.dmg, car.rarity);
+  const estate = ch.account_id ? await estateBonusesOf(client, String(ch.account_id)) : null;
+  const showGarageMult = estate ? Math.max(1, Number(estate.racePowerMult || 1)) : 1;
+  const tunerUsed = ch.account_id
+    ? (await wearItemDurability(client, { scope: 'account', id: String(ch.account_id) }, 'item:tuner_rig', 20)).worn
+      || (await wearItemDurability(client, { scope: 'character', id: String(ch.id) }, 'item:tuner_rig', 20)).worn
+    : false;
+  const tunerBonus = tunerUsed ? 8 : 0;
+  const power = Math.round(carPower(car.model_id, car.trim_id, car.tune, ch.speed, car.dmg, car.rarity) * showGarageMult);
   const { bonus: extraScore, isHeirloom } = await driverAndPatinaBonus(client, ch.account_id, ch.id, car.id);
-  const mine = power + nos + handlingAdd(h.owned) + extraScore + rand(0, RACES.VARIANCE), field = tier.fieldPower + rand(0, RACES.VARIANCE);
+  const mine = power + nos + handlingAdd(h.owned) + extraScore + tunerBonus + rand(0, RACES.VARIANCE), field = tier.fieldPower + rand(0, RACES.VARIANCE);
   const win = mine > field;
-  await h.rngLog(client, ch.id, `race:npc:${tier.id}`, mine, `${win ? 'win' : 'loss'}${nos ? ' +nos' : ''} (${mine} vs ${field})`);
+  await h.rngLog(client, ch.id, `race:npc:${tier.id}`, mine, `${win ? 'win' : 'loss'}${nos ? ' +nos' : ''}${tunerUsed ? ' +tuner' : ''} (${mine} vs ${field})`);
   await bumpMastery(client, h, ch, 'wheels', 'race'); // THE TRADES — seat time, win or lose (the cooldown is the throttle)
   if (win) {
     ch.cash = Number(ch.cash) + tier.purse; // the PURSE — a bounded faucet, only on a win
@@ -114,15 +123,25 @@ export async function raceNpc(ch: CharacterRecord, carId: DomainValue, tierId: D
     const raceRep = Math.min(85, 10 + tierIdx * 10 + Math.floor(lvl / 2));
     gainRespect(h, ch, raceRep);
     if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'race', 1);
-    await h.track(client, ch.account_id, 'race', { mode: 'npc', tier: tier.id, win: true });
+    await h.track(client, ch.account_id, 'race', { mode: 'npc', tier: tier.id, win: true, tunerUsed });
     bus.emit('streets', { type: 'race_win', by: ch.name, race: tier.name, purse: tier.purse });
-    return { ok: true, win: true, tier: tier.id, name: tier.name, purse: tier.purse, fee: tier.fee, net: tier.purse - tier.fee, power: mine, field, nos: nos > 0, cooldownSeconds: Math.ceil(raceCdMs() / 1000) };
+    return {
+      ok: true, win: true, tier: tier.id, name: tier.name, purse: tier.purse, fee: tier.fee, net: tier.purse - tier.fee,
+      power: mine, field, nos: nos > 0, cooldownSeconds: Math.ceil(raceCdMs() / 1000),
+      ...(showGarageMult > 1 ? { showGarageMult } : {}),
+      ...(tunerUsed ? { tunerRigUsed: true } : {}),
+    };
   }
   const nd = Math.min(100, Number(car.dmg) + RACES.LOSS_DMG);
   await client.query('UPDATE cars SET dmg=$2 WHERE id=$1', [car.id, nd]);
   car.dmg = nd;
-  await h.track(client, ch.account_id, 'race', { mode: 'npc', tier: tier.id, win: false });
-  return { ok: true, win: false, tier: tier.id, name: tier.name, fee: tier.fee, net: -tier.fee, dmg: nd, power: mine, field, nos: nos > 0, cooldownSeconds: Math.ceil(raceCdMs() / 1000) };
+  await h.track(client, ch.account_id, 'race', { mode: 'npc', tier: tier.id, win: false, tunerUsed });
+  return {
+    ok: true, win: false, tier: tier.id, name: tier.name, fee: tier.fee, net: -tier.fee, dmg: nd,
+    power: mine, field, nos: nos > 0, cooldownSeconds: Math.ceil(raceCdMs() / 1000),
+    ...(showGarageMult > 1 ? { showGarageMult } : {}),
+    ...(tunerUsed ? { tunerRigUsed: true } : {}),
+  };
 }
 
 export async function buyNos(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -245,8 +264,10 @@ export async function raceChallenge(ch: CharacterRecord, opponent: DomainValue, 
   const nos = await spendNos(client, my, body?.nos); // step 2 — the challenger may burn one nitrous charge (their own car only; the passive owner's isn't touched without consent)
   const myExtra = await driverAndPatinaBonus(client, ch.account_id, ch.id, my.id);
   const theirExtra = await driverAndPatinaBonus(client, opponent.account_id, opponent.id, their.id);
-  const mp = carPower(my.model_id, my.trim_id, my.tune, ch.speed, my.dmg, my.rarity) + nos + handlingAdd(h.owned) + myExtra.bonus;
-  const tp = carPower(their.model_id, their.trim_id, their.tune, opponent.speed, their.dmg, their.rarity) + handlingAdd(h.victimOwned) + theirExtra.bonus;
+  const myEstate = ch.account_id ? await estateBonusesOf(client, String(ch.account_id)) : null;
+  const theirEstate = opponent.account_id ? await estateBonusesOf(client, String(opponent.account_id)) : null;
+  const mp = Math.round(carPower(my.model_id, my.trim_id, my.tune, ch.speed, my.dmg, my.rarity) * (myEstate?.racePowerMult || 1)) + nos + handlingAdd(h.owned) + myExtra.bonus;
+  const tp = Math.round(carPower(their.model_id, their.trim_id, their.tune, opponent.speed, their.dmg, their.rarity) * (theirEstate?.racePowerMult || 1)) + handlingAdd(h.victimOwned) + theirExtra.bonus;
   do { mine = mp + rand(0, RACES.VARIANCE); theirs = tp + rand(0, RACES.VARIANCE); } while (mine === theirs);
   const win = mine > theirs;
   const pot = amt * 2;
@@ -344,8 +365,10 @@ export async function pinkSlipRace(ch: CharacterRecord, opponent: DomainValue, b
   const nos = await spendNos(client, my, body?.nos); // the challenger may burn one nitrous charge on their own car
   const myExtra = await driverAndPatinaBonus(client, ch.account_id, ch.id, my.id);
   const theirExtra = await driverAndPatinaBonus(client, opponent.account_id, opponent.id, their.id);
-  const mp = carPower(my.model_id, my.trim_id, my.tune, ch.speed, my.dmg, my.rarity) + nos + handlingAdd(h.owned) + myExtra.bonus;
-  const tp = carPower(their.model_id, their.trim_id, their.tune, opponent.speed, their.dmg, their.rarity) + handlingAdd(h.victimOwned) + theirExtra.bonus;
+  const myEstate = ch.account_id ? await estateBonusesOf(client, String(ch.account_id)) : null;
+  const theirEstate = opponent.account_id ? await estateBonusesOf(client, String(opponent.account_id)) : null;
+  const mp = Math.round(carPower(my.model_id, my.trim_id, my.tune, ch.speed, my.dmg, my.rarity) * (myEstate?.racePowerMult || 1)) + nos + handlingAdd(h.owned) + myExtra.bonus;
+  const tp = Math.round(carPower(their.model_id, their.trim_id, their.tune, opponent.speed, their.dmg, their.rarity) * (theirEstate?.racePowerMult || 1)) + handlingAdd(h.victimOwned) + theirExtra.bonus;
   do { mine = mp + rand(0, RACES.VARIANCE); theirs = tp + rand(0, RACES.VARIANCE); } while (mine === theirs);
   const win = mine > theirs;
   const winner = win ? ch : opponent, loser = win ? opponent : ch;
@@ -460,7 +483,8 @@ export async function enterGrandPrix(ch: CharacterRecord, carId: unknown, client
     throw new GameError('car_entered', 'That car is already on the grid for this Grand Prix.');
   const nos = await spendNos(client, car, useNos !== false && Number(car.nos || 0) > 0);
   const handling = handlingAdd(h.owned);
-  const power = Math.round(carPower(car.model_id, car.trim_id, car.tune, ch.speed, car.dmg, car.rarity) + nos + handling); // SNAPSHOT the form at entry
+  const gpEstate = ch.account_id ? await estateBonusesOf(client, String(ch.account_id)) : null;
+  const power = Math.round(carPower(car.model_id, car.trim_id, car.tune, ch.speed, car.dmg, car.rarity) * (gpEstate?.racePowerMult || 1) + nos + handling); // SNAPSHOT the form at entry
   ch.cash = Number(ch.cash) - buyin;
   await client.query('INSERT INTO grand_prix_entries (gp_id, character_id, buyin, power) VALUES ($1,$2,$3,$4)', [g.id, ch.id, buyin, power]);
   await client.query('UPDATE grand_prix SET pool = pool + $2 WHERE id=$1', [g.id, buyin]);

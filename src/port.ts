@@ -9,6 +9,7 @@ import { activeDecree } from './commission.ts';
 import { laneHeat, heatLane } from './notoriety.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { pactActive } from './diplomacy.ts';
+import { activeDistrictRacketAura } from './territory.ts';
 
 async function smugglerRep(client: PoolClientLike, accountId: DomainValue) {
   const smuggled = Number((await client.query('SELECT smuggled FROM account_persistent WHERE account_id=$1', [accountId])).rows[0]?.smuggled || 0);
@@ -270,6 +271,10 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
       [ch.account_id, curWeek, curWeek - 1],
     )).rows[0];
     if (hmConc) p *= 0.85;
+  }
+  if (process.env.PORT_INTERDICT_P == null && h.owned?.gangId) {
+    const portAura = await activeDistrictRacketAura(client, h.owned.gangId, PORT.DISTRICT);
+    if (portAura.portInterdictMult < 1) p *= portAura.portInterdictMult;
   }
   const rep = await smugglerRep(client, ch.account_id);
   if (process.env.PORT_INTERDICT_P == null) {

@@ -13,6 +13,7 @@ import { activeDecree, activeOrdinance } from './commission.ts';
 import { logCollect } from './collection.ts';
 import { consumeStreetActionCooldown } from './actioncooldown.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
+import { estateBonusesOf } from './estate.ts';
 
 const uid = () => crypto.randomUUID();
 
@@ -46,14 +47,19 @@ export async function buyMakings(ch: CharacterRecord, drugId: DomainValue, qty: 
   }
   if (tradeRankIdx(Number(ch.trade_rep || 0)) < d.unlock)
     throw new GameError('rank', `The Supplier doesn't show ${d.name} to ${art(TRADE_RANKS[tradeRankIdx(Number(ch.trade_rep || 0))].name, 'a')}. Move more product first.`);
-  const unit = Math.round(makingsPriceOf(drugId) * (cityEventOf(dayOf()).mkMult || 1));
+  const pulseRow = (await client.query(
+    'SELECT contraband_landed FROM district_pulse WHERE district=$1 AND price_block=$2',
+    ['docks', priceBlock()],
+  )).rows[0];
+  const contrabandSurge = Number(pulseRow?.contraband_landed || 0) >= 2;
+  const unit = Math.max(1, Math.round(makingsPriceOf(drugId) * (cityEventOf(dayOf()).mkMult || 1) * (contrabandSurge ? 0.9 : 1)));
   const cost = unit * n;
   if (!Number.isSafeInteger(cost)) throw new GameError('amount', 'Quantity is too large.');
   if (Number(ch.cash) < cost) throw new GameError('cash', `${n} units of makings run ${usd(cost)} right now.`);
   ch.cash = Number(ch.cash) - cost;
   h.owned.makings[drugId] = curHave + n;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: `makings:${drugId}` });
-  return { ok: true, op: 'makings', drug: drugId, name: d.name, unit, qty: n, cost };
+  return { ok: true, op: 'makings', drug: drugId, name: d.name, unit, qty: n, cost, ...(contrabandSurge ? { contrabandSurgeDiscount: true } : {}) };
 }
 
 // ── LAB LADDER (§5.3): sequential tiers; the top two burn $OMR ──
@@ -120,13 +126,20 @@ export async function cook(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   const tierCookScale = ({ bathtub: 4 / 12, cellar: 6 / 12, basement: 8 / 12, facility: 10 / 12, cathedral: 1 } as Record<string, number>)[k.id] ?? 1;
   const doneAt = new Date(Date.now() + Math.max(60000, Math.round(k.mins * CONSTANTS.COOK_MULT * tierCookScale * masteryFx(h, 'chemistry') * pathFx(ch, 'cookTime')) * 60 * 1000));
   const smuggledBonus = await consumeSmuggledPrecursor(client, ch.account_id);
-  const batchQty = smuggledBonus ? Math.max(n, Math.floor(n * 1.15)) : n;
+  const estate = ch.account_id ? await estateBonusesOf(client, String(ch.account_id)) : null;
+  const wineCellarMult = estate ? Math.max(1, Number(estate.kitchenAndSpeakeasyMult || 1)) : 1;
+  const smuggledQty = smuggledBonus ? Math.max(n, Math.floor(n * 1.15)) : n;
+  const batchQty = wineCellarMult > 1 ? Math.max(smuggledQty, Math.round(smuggledQty * wineCellarMult)) : smuggledQty;
   const id = uid();
   await client.query('INSERT INTO batches (id, character_id, drug_id, qty, done_at, smuggled) VALUES ($1,$2,$3,$4,$5,$6)',
     [id, ch.id, drugId, batchQty, doneAt, smuggledBonus]);
   h.owned.batch = { id, character_id: ch.id, drug_id: drugId, qty: batchQty, done_at: doneAt, smuggled: smuggledBonus };
   await logCollect(client, ch.account_id, 'drugs', drugId); // THE COLLECTION — first cook of each line
-  return { ok: true, op: 'cook', drug: drugId, name: d.name, qty: batchQty, crates, readyAt: doneAt, ...(smuggledBonus ? { smuggledPrecursorBonus: true } : {}) };
+  return {
+    ok: true, op: 'cook', drug: drugId, name: d.name, qty: batchQty, crates, readyAt: doneAt,
+    ...(smuggledBonus ? { smuggledPrecursorBonus: true } : {}),
+    ...(wineCellarMult > 1 ? { wineCellarBonus: true, wineCellarMult } : {}),
+  };
 }
 
 // ── COLLECT (§7.10): fire roll first, then quality; stash merges weighted-average ──

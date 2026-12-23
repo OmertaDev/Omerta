@@ -751,6 +751,32 @@ async function businessActions(db: Queryable, ch: CharacterRecord, policy: Domai
         }
       }
     }
+    for (const front of owned) {
+      const sig = front?.signatureProduct;
+      if (!front?.workshopUnlocked || front.cold || front.torched || !sig || cash - Number(sig.cashCost || 0) < reserve) continue;
+      const prefGoods: string[] = Array.isArray(sig.prefGoods) ? sig.prefGoods : [];
+      const prefUnits = Number(sig.prefCargoUnits || 2);
+      const prefEntry = Object.entries(cargoMap)
+        .filter(([g, qty]) => prefGoods.includes(g) && Number(qty || 0) >= prefUnits)
+        .sort(([a], [b]) => goodPriceOf(a, ch.loc) - goodPriceOf(b, ch.loc))[0];
+      if (!prefEntry) continue;
+      const [sigGood] = prefEntry;
+      const sigCargoCost = prefUnits * goodPriceOf(sigGood, ch.loc);
+      const sigValue = sig.id === 'high_roller_kit' ? 3500 : sig.id === 'forged_clearance' ? 2200 : 1600;
+      if (sigValue - Number(sig.cashCost) - sigCargoCost > 0) {
+        actions.push(valued({
+          id: `business:signature:${front.id}:${sig.id}`, kind: 'business_produce',
+          label: `Run ${front.name} signature: ${sig.name}`,
+          method: 'POST', path: `/v1/business/${front.id}/produce`,
+          body: { recipe: sig.id, goodId: sigGood }, executable: true,
+          cost: { cash: Number(sig.cashCost), cargo: { [sigGood]: prefUnits } },
+          reward: { signature: sig.id },
+          risk: { level: 'none' },
+        }, { cash: -Number(sig.cashCost), inventory: sigValue - sigCargoCost, respect: 2, confidence: 0.9,
+          basis: sig.summary || 'Runs this front kind’s specialized workshop operation with matching street cargo.' }));
+        break;
+      }
+    }
   }
   const fronts = owned.filter((front: DomainValue) => !front.cold && !front.torched && Number(front.pending) > 0);
   const pending = fronts.reduce((sum: DomainValue, front: DomainValue) => sum + Number(front.pending), 0);

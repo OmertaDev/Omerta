@@ -417,7 +417,22 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/business/:id/produce': {
     operationId: 'produceAtBusinessWorkshop',
     requestSchema: { type: 'object', additionalProperties: false, properties: {
-      recipe: { type: 'string', enum: ['crates', 'precursor', 'special', 'materials', 'lock_tool', 'pier_manifest', 'parts', 'steel', 'wire'] },
+      recipe: {
+        type: 'string',
+        enum: [
+          'crates', 'precursor', 'special', 'materials', 'lock_tool', 'pier_manifest', 'parts', 'steel', 'wire',
+          'wire_tap_kit', 'scrub_papers', 'crew_provisions', 'cellar_reserve', 'forged_clearance', 'high_roller_kit',
+        ],
+      },
+      goodId: { type: 'string', maxLength: 32 },
+    } },
+  },
+  'POST /v1/workshop/catalyst': {
+    operationId: 'craftKitchenCatalyst',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      mode: { type: 'string', enum: ['nitrous', 'tonic'] },
+      drugId: { type: 'string', maxLength: 24 },
+      carId: { type: 'string', maxLength: 64 },
     } },
   },
   'GET /v1/business/b2b': {

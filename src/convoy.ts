@@ -11,6 +11,8 @@ import { activeDecree, activeOrdinance } from './commission.ts';
 import { laneHeat, heatLane } from './notoriety.ts';
 import { activeDistrictRacketAura } from './territory.ts';
 import { pactActive } from './diplomacy.ts';
+import { estateBonusesOf } from './estate.ts';
+import { wearItemDurability } from './items.ts';
 
 async function haulerRep(client: PoolClientLike, accountId: DomainValue) {
   const delivered = Number((await client.query('SELECT freight_delivered FROM account_persistent WHERE account_id=$1', [accountId])).rows[0]?.freight_delivered || 0);
@@ -418,6 +420,8 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
     ch.inside_tip_until = null;
   }
   let defenderDef = 0;
+  let ownerObservatoryEvasion = 0;
+  let jammerUsed = false;
   const defenderId = preContract?.escort_id || c.owner_character || null;
   if (defenderId) {
     const defCh = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive', [defenderId])).rows[0] as CharacterRecord | undefined;
@@ -428,13 +432,22 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
       defenderDef = Math.floor(defPower * (preContract?.escort_id ? 0.25 : 0.15));
     }
   }
+  if (c.owner_character) {
+    const ownerRow = (await client.query('SELECT id, account_id FROM characters WHERE id=$1', [c.owner_character])).rows[0];
+    if (ownerRow?.account_id) {
+      const ownerEstate = await estateBonusesOf(client, String(ownerRow.account_id));
+      ownerObservatoryEvasion = Math.max(0, Math.min(0.25, Number(ownerEstate.ambushEvasionBonus || 0)));
+      const wornAcct = await wearItemDurability(client, { scope: 'account', id: String(ownerRow.account_id) }, 'item:signal_jammer', 25);
+      jammerUsed = wornAcct.worn || (await wearItemDurability(client, { scope: 'character', id: String(ownerRow.id) }, 'item:signal_jammer', 25)).worn;
+    }
+  }
   const atkPower = effectiveStat(ch, 'muscle', h.owned, { pvpScale: 0.5 })
     + effectiveStat(ch, 'speed', h.owned, { pvpScale: 0.5 }) * 0.5;
-  const atk = (atkPower + rand(30)) * (usedTip ? CRIME_SYNERGY.INSIDE_TIP_AMBUSH_ATK_MULT : 1);
-  const def = guardDef + defenderDef + turfDef + lockdown + qm + rand(30);
+  const atk = (atkPower + rand(30)) * (usedTip ? CRIME_SYNERGY.INSIDE_TIP_AMBUSH_ATK_MULT : 1) * (1 - ownerObservatoryEvasion);
+  const def = guardDef + defenderDef + turfDef + lockdown + qm + (jammerUsed ? 18 : 0) + rand(30);
   await h.rngLog(client, ch.id, `convoy:ambush:${convoyId}`,
     Math.round(atk * 100) / 100,
-    `${atk > def ? 'hijacked' : 'repelled'} (def ${Math.round(def * 100) / 100}${lockdown ? ', lockdown' : ''}${qm ? `, quartermaster +${qm}` : ''}${prior ? `, guards worn ${prior}` : ''})`);
+    `${atk > def ? 'hijacked' : 'repelled'} (def ${Math.round(def * 100) / 100}${lockdown ? ', lockdown' : ''}${qm ? `, quartermaster +${qm}` : ''}${ownerObservatoryEvasion > 0 ? ', observatory' : ''}${jammerUsed ? ', jammer +18' : ''}${prior ? `, guards worn ${prior}` : ''})`);
 
   if (atk > def) {
     await client.query('UPDATE convoys SET ambushes=$2 WHERE id=$1', [convoyId, prior + 1]);

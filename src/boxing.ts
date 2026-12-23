@@ -5,6 +5,7 @@ import { GameError, bus, ledger, notify, rngLog, bumpStanding, bumpMastery, bump
 import { recordEventResult } from './events.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { estateBonusesOf } from './estate.ts';
+import { wearItemDurability } from './items.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { BOXING, UNDERWORLD, boxerRankOf, boxerLegendOf, npcBoxerOf, levelOf, pathFx, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
 
@@ -453,10 +454,15 @@ export async function trainFighter(ch: CharacterRecord, fighterId: DomainValue, 
   if (Number(f[s]) >= BOXING.STAT_CAP) throw new GameError('maxed', `Their ${s} is already maxed (${BOXING.STAT_CAP}).`);
   if (Number(ch.energy) < BOXING.TRAIN_ENERGY) throw new GameError('energy', `Need ${BOXING.TRAIN_ENERGY} energy to run a session.`);
   const estate = await estateBonusesOf(client, ch.account_id);
+  const kitUsed = ch.account_id
+    ? (await wearItemDurability(client, { scope: 'account', id: String(ch.account_id) }, 'item:cornerman_kit', 20)).worn
+      || (await wearItemDurability(client, { scope: 'character', id: String(ch.id) }, 'item:cornerman_kit', 20)).worn
+    : false;
+  const kitMult = kitUsed ? 1.2 : 1;
   const baseCost = Math.round(BOXING.TRAIN_COST * npcMult(h, 'cornerman', 1, UNDERWORLD.FX.CORNER_TRAIN_MULT));
   const cost = Math.round(baseCost / estate.boxingTrainMult);
   const baseGain = BOXING.TRAIN_GAIN + (npcTier(h, 'cornerman') >= 3 ? UNDERWORLD.FX.CORNER_GAIN : 0);
-  const scaledGain = baseGain * estate.boxingTrainMult;
+  const scaledGain = baseGain * estate.boxingTrainMult * kitMult;
   const bonusGain = (scaledGain - Math.floor(scaledGain)) > 0 && Math.random() < (scaledGain - Math.floor(scaledGain)) ? 1 : 0;
   const gain = Math.floor(scaledGain) + bonusGain;
   if (Number(ch.cash) < cost) throw new GameError('cash', `A training session runs ${usd(cost)}.`);
@@ -466,8 +472,8 @@ export async function trainFighter(ch: CharacterRecord, fighterId: DomainValue, 
   await client.query(`UPDATE fighters SET ${s}=$2 WHERE id=$1`, [f.id, nv]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'boxing:train' });
   await bumpStanding(client, h, ch, 'cornerman', 1, { action: 'train' }); // gym work is the corner's business (the daily-lead task)
-  await h.track(client, ch.account_id, 'boxing_train', { stat: s, estateMult: estate.boxingTrainMult });
-  return { ok: true, fighter: f.name, stat: s, value: nv, spent: cost, cap: BOXING.STAT_CAP, estateMult: estate.boxingTrainMult, bonusGain };
+  await h.track(client, ch.account_id, 'boxing_train', { stat: s, estateMult: estate.boxingTrainMult, kitUsed });
+  return { ok: true, fighter: f.name, stat: s, value: nv, spent: cost, cap: BOXING.STAT_CAP, estateMult: estate.boxingTrainMult, bonusGain, ...(kitUsed ? { cornermanKitUsed: true } : {}) };
 }
 
 export async function listBout(ch: CharacterRecord, fighterId: DomainValue, stake: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -509,8 +515,13 @@ export async function exhibitionBout(
   ch.cash = Number(ch.cash) - tier.fee;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -tier.fee, reason: 'boxing:fee' });
   const npcProf = npcBoxerProfile(tier);
+  const boutKitUsed = ch.account_id
+    ? (await wearItemDurability(client, { scope: 'account', id: String(ch.account_id) }, 'item:cornerman_kit', 20)).worn
+      || (await wearItemDurability(client, { scope: 'character', id: String(ch.id) }, 'item:cornerman_kit', 20)).worn
+    : false;
+  const kitBoost = boutKitUsed ? 6 : 0;
   const sim = simulateBoxingBout(
-    { name: String(f.name), power: Number(f.power), chin: Number(f.chin), speed: Number(f.speed), style: myStyle },
+    { name: String(f.name), power: Number(f.power) + kitBoost, chin: Number(f.chin) + kitBoost, speed: Number(f.speed) + kitBoost, style: myStyle },
     { name: String(tier.name), power: npcProf.power, chin: npcProf.chin, speed: npcProf.speed, style: npcProf.style },
   );
   const mine = sim.scoreA;
@@ -539,6 +550,7 @@ export async function exhibitionBout(
   await h.track(client, ch.account_id, 'boxing_exhibition', { tier: tier.id, win, style: myStyle });
   return { ok: true, win, opponent: tier.name, fee: tier.fee, purse: win ? tier.purse : 0, net: win ? tier.purse - tier.fee : -tier.fee,
     style: myStyle, opponentStyle: npcProf.style, rounds: sim.rounds,
+    ...(boutKitUsed ? { cornermanKitUsed: true } : {}),
     you: { name: f.name, score: mine, style: myStyle }, them: { name: tier.name, score: theirs, style: npcProf.style },
     injuredSeconds: win ? 0 : Math.ceil(injuredMs / 1000),
     restSeconds: Math.ceil(cd / 1000),

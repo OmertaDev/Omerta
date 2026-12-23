@@ -233,6 +233,7 @@
     "node test/studio-polish.js",
     "node test/wave5-coop-warroom.js",
     "node test/hot-read-hardening.js",
-    "node test/mid-late-game.js"
+    "node test/mid-late-game.js",
+    "node test/interconnected-economy.js"
   ]
 }

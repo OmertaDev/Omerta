@@ -159,6 +159,51 @@ export async function consumeMaterial(
   );
 }
 
+const STEEL_MATERIAL_TEMPLATES = Object.freeze(['mat:scrap_steel', 'material:salvaged_steel'] as const);
+
+export function isSteelMaterialTemplate(templateId: string): boolean {
+  return templateId === 'mat:scrap_steel' || templateId === 'material:salvaged_steel';
+}
+
+export async function consumeSteelMaterial(
+  client: Queryable,
+  owner: OwnerRef,
+  preferredTemplateId: string,
+  qty: number,
+  quality = 'standard',
+): Promise<void> {
+  if (!isSteelMaterialTemplate(preferredTemplateId)) {
+    return consumeMaterial(client, owner, preferredTemplateId, qty, quality);
+  }
+  const o = checkOwner(owner);
+  const n = Math.floor(Number(qty));
+  if (!Number.isSafeInteger(n) || n <= 0 || n > 2147483647) {
+    throw new GameError('material_quantity', 'Insufficient crafting materials.');
+  }
+  const altTemplateId = preferredTemplateId === 'mat:scrap_steel'
+    ? 'material:salvaged_steel'
+    : 'mat:scrap_steel';
+  const rows = (await client.query(
+    `SELECT template_id, quantity
+       FROM item_stacks
+      WHERE owner_scope=$1 AND owner_id=$2 AND quality=$3 AND template_id IN ($4, $5) AND quantity > 0
+      ORDER BY template_id ASC
+      FOR UPDATE`,
+    [o.scope, o.id, quality, STEEL_MATERIAL_TEMPLATES[0], STEEL_MATERIAL_TEMPLATES[1]],
+  )).rows;
+  const held = new Map<string, number>();
+  for (const r of rows) held.set(String(r.template_id), Number(r.quantity || 0));
+  const primaryHeld = held.get(preferredTemplateId) || 0;
+  const altHeld = held.get(altTemplateId) || 0;
+  if (primaryHeld + altHeld < n) {
+    throw new GameError('material_quantity', 'Insufficient steel crafting materials.');
+  }
+  const fromPrimary = Math.min(primaryHeld, n);
+  const fromAlt = n - fromPrimary;
+  if (fromPrimary > 0) await consumeMaterial(client, o, preferredTemplateId, fromPrimary, quality);
+  if (fromAlt > 0) await consumeMaterial(client, o, altTemplateId, fromAlt, quality);
+}
+
 export async function mintItem(
   client: Queryable,
   owner: OwnerRef,
