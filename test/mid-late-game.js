@@ -364,8 +364,18 @@ try {
   await recordPlayerIntel(pool, midKiller.accountId, mvRow, { source: 'gossip', location: false });
   assert.equal((await call('POST', `/v1/streets/${midVictim.id}/search`, { token: midKiller.token })).code, 200);
   await new Promise((r) => setTimeout(r, 25));
-  const midKill = await call('POST', `/v1/streets/${midVictim.id}/fire`, { token: midKiller.token, body: { rounds: 2500 } });
-  assert.equal(midKill.code, 200, `midKill: ${JSON.stringify(midKill.body)}`);
+  let midKill;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    if (attempt > 0) {
+      await pool.query('UPDATE characters SET shoot_cd_until=NULL, energy=100 WHERE id=$1', [midKiller.id]);
+      for (let i = 0; i < 30; i++) {
+        assert.equal((await call('POST', '/v1/armory/ammo', { token: midKiller.token })).code, 200);
+      }
+    }
+    midKill = await call('POST', `/v1/streets/${midVictim.id}/fire`, { token: midKiller.token, body: { rounds: 2500 } });
+    assert.equal(midKill.code, 200, `midKill: ${JSON.stringify(midKill.body)}`);
+    if (midKill.body.kill || !midKill.body.jammed) break;
+  }
   assert.equal(midKill.body.kill, true);
   const midHeir = (await call('GET', '/v1/me', { token: midVictim.token })).body.character;
   assert.equal(Number(midHeir.bank), 1_200_000, 'L35 + Estate T2 violent death carries scaled $1.2M trust from cleared bank (up from $250k cap)');
