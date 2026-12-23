@@ -1217,40 +1217,45 @@ export async function wgMaterialMarketBoard(
     ? Math.floor(Number(opts.offset))
     : 0;
   const filterTpl = typeof opts.templateId === 'string' && opts.templateId.trim() ? opts.templateId.trim() : null;
-  const rows = filterTpl
-    ? (await pool.query<WgMarketRow>(
-        `SELECT id, seller_account_id, seller_character_id, seller_name, template_id, qty, price, status, created_at
-           FROM wg_market_listings
-          WHERE status='open' AND template_id=$1
-          ORDER BY price ASC, created_at DESC
-          LIMIT $2 OFFSET $3`,
+  const batched = filterTpl
+    ? (await pool.query<{ listings: WgMarketRow[]; orders: WgOrderRow[] }>(
+        `SELECT
+           COALESCE((SELECT json_agg(t) FROM (
+             SELECT id, seller_account_id, seller_character_id, seller_name, template_id, qty, price, status, created_at
+               FROM wg_market_listings
+              WHERE status='open' AND template_id=$1
+              ORDER BY price ASC, created_at DESC
+              LIMIT $2 OFFSET $3
+           ) t), '[]'::json) AS listings,
+           COALESCE((SELECT json_agg(t) FROM (
+             SELECT id, buyer_account_id, buyer_character_id, buyer_name, template_id, qty, filled_qty, unit_price, escrow_remaining, status, created_at
+               FROM wg_material_orders
+              WHERE status='open' AND template_id=$1
+              ORDER BY unit_price DESC, created_at ASC
+              LIMIT $2 OFFSET $3
+           ) t), '[]'::json) AS orders`,
         [filterTpl, limit, offset],
-      )).rows
-    : (await pool.query<WgMarketRow>(
-        `SELECT id, seller_account_id, seller_character_id, seller_name, template_id, qty, price, status, created_at
-           FROM wg_market_listings
-          WHERE status='open'
-          ORDER BY created_at DESC
-          LIMIT $1 OFFSET $2`,
+      )).rows[0]
+    : (await pool.query<{ listings: WgMarketRow[]; orders: WgOrderRow[] }>(
+        `SELECT
+           COALESCE((SELECT json_agg(t) FROM (
+             SELECT id, seller_account_id, seller_character_id, seller_name, template_id, qty, price, status, created_at
+               FROM wg_market_listings
+              WHERE status='open'
+              ORDER BY created_at DESC
+              LIMIT $1 OFFSET $2
+           ) t), '[]'::json) AS listings,
+           COALESCE((SELECT json_agg(t) FROM (
+             SELECT id, buyer_account_id, buyer_character_id, buyer_name, template_id, qty, filled_qty, unit_price, escrow_remaining, status, created_at
+               FROM wg_material_orders
+              WHERE status='open'
+              ORDER BY unit_price DESC, created_at ASC
+              LIMIT $1 OFFSET $2
+           ) t), '[]'::json) AS orders`,
         [limit, offset],
-      )).rows;
-  const orderRows = filterTpl
-    ? (await pool.query<WgOrderRow>(
-        `SELECT id, buyer_account_id, buyer_character_id, buyer_name, template_id, qty, filled_qty, unit_price, escrow_remaining, status, created_at
-           FROM wg_material_orders
-          WHERE status='open' AND template_id=$1
-          ORDER BY unit_price DESC, created_at ASC
-          LIMIT $2 OFFSET $3`,
-        [filterTpl, limit, offset],
-      )).rows
-    : (await pool.query<WgOrderRow>(
-        `SELECT id, buyer_account_id, buyer_character_id, buyer_name, template_id, qty, filled_qty, unit_price, escrow_remaining, status, created_at
-           FROM wg_material_orders
-          WHERE status='open'
-          ORDER BY unit_price DESC, created_at ASC
-          LIMIT $1 OFFSET $2`,
-        [limit, offset],
-      )).rows;
+      )).rows[0];
+  const rows: WgMarketRow[] = Array.isArray(batched?.listings) ? batched.listings : [];
+  const orderRows: WgOrderRow[] = Array.isArray(batched?.orders) ? batched.orders : [];
   return {
     feeBps: WG_MARKET_FEE_BPS,
     tradeableMaterials: Object.values(WG_TRADEABLE_MATERIALS),
