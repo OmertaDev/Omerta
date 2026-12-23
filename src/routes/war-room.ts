@@ -393,7 +393,8 @@ export function register(
         return null;
       },
     };
+    const useLocker = req.body?.useLocker === true;
     return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      executeWarAction(ch, actionId, client, h), cartelMvpLocks);
+      executeWarAction(ch, actionId, client, h, { useLocker }), cartelMvpLocks);
   });
 }

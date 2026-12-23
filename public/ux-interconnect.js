@@ -99,6 +99,32 @@
         });
       }
     }
+    const sp = me.statPerks;
+    if (sp && typeof sp === 'object') {
+      const mParts = [];
+      if (Number(sp.convoyGuardBonus || 0) > 0 && (scope === 'streets' || scope === 'market' || scope === 'all')) mParts.push(`+${sp.convoyGuardBonus} convoy def`);
+      if (Number(sp.meltAmmoMult || 1) > 1 && (scope === 'garage' || scope === 'all')) mParts.push(`+${Math.round((Number(sp.meltAmmoMult) - 1) * 100)}% melt ammo`);
+      if (Number(sp.frontDefenseBonus || 0) > 0 && (scope === 'empire' || scope === 'all')) mParts.push(`+${sp.frontDefenseBonus} front def`);
+      if (Number(sp.brawlBtkBonus || 0) > 0 && (scope === 'streets' || scope === 'all')) mParts.push(`+${Math.round(Number(sp.brawlBtkBonus) * 100)}% combat BTK`);
+      if (Number(sp.boxingCoachMult || 1) > 1 && (scope === 'streets' || scope === 'all')) mParts.push(`+${Math.round((Number(sp.boxingCoachMult) - 1) * 100)}% boxing`);
+      if (mParts.length) items.push({ tone: 'good', tag: `Muscle ${sp.muscle}`, detail: mParts.join(' · ') });
+
+      const cParts = [];
+      if (Number(sp.scrutinyCutMult || 1) < 1 && (scope === 'empire' || scope === 'all')) cParts.push(`-${Math.round((1 - Number(sp.scrutinyCutMult)) * 100)}% scrutiny`);
+      if (Number(sp.marketFeeCutMult || 1) < 1 && (scope === 'market' || scope === 'all')) cParts.push(`-${Math.round((1 - Number(sp.marketFeeCutMult)) * 100)}% market fee`);
+      if (Number(sp.workshopDiscountMult || 1) < 1 && (scope === 'garage' || scope === 'streets' || scope === 'all')) cParts.push(`-${Math.round((1 - Number(sp.workshopDiscountMult)) * 100)}% craft cost`);
+      if (Number(sp.portStealthBonus || 0) > 0 && (scope === 'port' || scope === 'all')) cParts.push(`-${Math.round(Number(sp.portStealthBonus) * 100)}% coast guard`);
+      if (Number(sp.stableCraftMult || 1) > 1 && (scope === 'streets' || scope === 'all')) cParts.push(`+${Math.round((Number(sp.stableCraftMult) - 1) * 100)}% stable`);
+      if (cParts.length) items.push({ tone: 'good', tag: `Cunning ${sp.cunning}`, detail: cParts.join(' · ') });
+
+      const sParts = [];
+      if (Number(sp.convoyTimeMult || 1) < 1 && (scope === 'market' || scope === 'streets' || scope === 'all')) sParts.push(`-${Math.round((1 - Number(sp.convoyTimeMult)) * 100)}% convoy time`);
+      if (Number(sp.portTimeMult || 1) < 1 && (scope === 'port' || scope === 'all')) sParts.push(`-${Math.round((1 - Number(sp.portTimeMult)) * 100)}% boat time`);
+      if (Number(sp.streetRaceMult || 1) > 1 && (scope === 'garage' || scope === 'streets' || scope === 'all')) sParts.push(`+${Math.round((Number(sp.streetRaceMult) - 1) * 100)}% race power`);
+      if (Number(sp.heatDecayBonus || 0) > 0 && (scope === 'streets' || scope === 'all')) sParts.push(`+${Math.round(Number(sp.heatDecayBonus) * 100)}% heat cool`);
+      if (Number(sp.dealHeatCutMult || 1) < 1 && (scope === 'kitchen' || scope === 'all')) sParts.push(`-${Math.round((1 - Number(sp.dealHeatCutMult)) * 100)}% deal heat`);
+      if (sParts.length) items.push({ tone: 'good', tag: `Speed ${sp.speed}`, detail: sParts.join(' · ') });
+    }
     return items;
   }
 
@@ -167,12 +193,27 @@
       + `</div>`;
   }
 
+  function renderLiveDemandStrip(opp) {
+    const demand = Array.isArray(opp?.p2pDemand) ? opp.p2pDemand.slice(0, 6) : [];
+    if (!demand.length) return '';
+    const chips = demand.map((d) => {
+      const kindLabel = d.kind === 'wg_material_order' ? 'MAT BID'
+        : d.kind === 'b2b_order' ? 'B2B'
+          : d.kind === 'public_favor' ? 'FAVOR'
+            : d.kind === 'convoy_escort' ? 'ESCORT'
+              : 'BUY ORDER';
+      return `<span class="chip good" title="${escHtml(d.note || '')}">${escHtml(kindLabel)} · $${Number(d.payout || 0).toLocaleString()}${d.district ? ` (${escHtml(d.district)})` : ''}</span>`;
+    }).join(' ');
+    return `<div class="card live-p2p-demand-strip" style="margin:6px 0 10px;padding:8px 12px;border-color:var(--neon)"><div class="d" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><b style="color:var(--neon);font-size:11px;letter-spacing:.04em;text-transform:uppercase">Live City Demand</b> ${chips}</div></div>`;
+  }
+
   window.OmertaInterconnect = Object.freeze({
     buildSignalItems,
     buildSignalSummary,
     buildPoliticsSummary,
     renderSignalBanner,
     renderPoliticsStrip,
+    renderLiveDemandStrip,
     renderLineageLine,
   });
 }());

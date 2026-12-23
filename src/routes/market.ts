@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from '../types.ts';
 import * as G from '../game.ts';
 import * as Market from '../market.ts';
-import { wgMarketEmptyBodySchema, wgMarketListBodySchema } from '../schemas.ts';
+import { wgMarketEmptyBodySchema, wgMarketListBodySchema, wgMaterialFillBodySchema, wgMaterialOrderBodySchema } from '../schemas.ts';
 
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
   const lockListingParticipants = (listingId: DomainValue, accountId: DomainValue) => {
@@ -101,6 +101,15 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   app.post('/v1/market/wg/:id/cancel', { preHandler: auth, schema: { body: wgMarketEmptyBodySchema } }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
       Market.cancelWgMaterial(ch, String(req.params.id), client)));
+  app.post('/v1/market/wg/order', { preHandler: auth, schema: { body: wgMaterialOrderBodySchema } }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Market.postWgMaterialOrder(ch, { templateId: req.body?.templateId, qty: req.body?.qty, unitPrice: req.body?.unitPrice }, client, h)));
+  app.post('/v1/market/wg/orders/:id/fill', { preHandler: auth, schema: { body: wgMaterialFillBodySchema } }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Market.fillWgMaterialOrder(ch, String(req.params.id), req.body?.qty, client, h)));
+  app.post('/v1/market/wg/orders/:id/cancel', { preHandler: auth, schema: { body: wgMarketEmptyBodySchema } }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Market.cancelWgMaterialOrder(ch, String(req.params.id), client, h)));
   app.post('/v1/market/:id/bid', { preHandler: auth }, async (req: DomainValue) => {
     const lock = lockListingParticipants(req.params.id, req.user.sub);
     return G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {

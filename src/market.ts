@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { GameError, bus, ledger, notify, skillMult, trunkCap, npcTier, bumpStanding, bumpMastery, masteryFx } from './game.ts';
 import { BLACK_MARKET as MARKET, GOODS, PORT, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, goodMinLevelOf, gunObjOf, drugOf, hospitalized, jailed, safeHoused, witproActive, levelOf, usd, carOf, districtName, dynastyCrownPerksOf } from './rules.ts';
 import { logCarCollect, logCollect } from './collection.ts';
-import { consumeMaterial, grantMaterial } from './items.ts';
+import { consumeMaterial, consumeSteelMaterial, grantMaterial, isSteelMaterialTemplate } from './items.ts';
 import { activeDistrictRacketAura } from './territory.ts';
 
 const uid = () => crypto.randomUUID();
@@ -44,6 +44,8 @@ function doctrineListFeeMult(h: DomainValue) {
   }
   const galleryMult = Math.max(1, Number(h?.owned?.estateBonuses?.marketPrestigeMult || 1));
   if (galleryMult > 1) mult /= galleryMult;
+  const cunningFeeMult = Number(h?.owned?.statPerks?.marketFeeCutMult || 1);
+  if (cunningFeeMult > 0 && cunningFeeMult < 1) mult *= cunningFeeMult;
   return mult;
 }
 export function orderCashQuote(qty: DomainValue, price: DomainValue, h: ActionContext) {
@@ -1135,6 +1137,20 @@ export async function voidListingsAtDeath(client: PoolClientLike, victimId: Doma
     }
   }
   await client.query('DELETE FROM market_listings WHERE seller_character=$1', [victimId]);
+  const wgOrders = (await client.query(
+    "SELECT id, escrow_remaining FROM wg_material_orders WHERE buyer_character_id=$1 AND status='open' FOR UPDATE",
+    [victimId],
+  )).rows;
+  for (const o of wgOrders) {
+    const rem = Number(o.escrow_remaining || 0);
+    if (rem > 0) {
+      await ledger(client, { currency: 'cash', amount: -rem, reason: 'market:wg:death', counterparty: victimId });
+    }
+    await client.query(
+      "UPDATE wg_material_orders SET status='cancelled', escrow_remaining=0, cancelled_at=now() WHERE id=$1",
+      [o.id],
+    );
+  }
   return { selfRefund, looted };
 }
 export async function burnBidsAtDeath(client: PoolClientLike, victimId: DomainValue) {
@@ -1176,6 +1192,20 @@ interface WgMarketRow {
   created_at: Date | string;
 }
 
+interface WgOrderRow {
+  id: string;
+  buyer_account_id: string;
+  buyer_character_id: string;
+  buyer_name: string;
+  template_id: string;
+  qty: number | string;
+  filled_qty: number | string;
+  unit_price: number | string;
+  escrow_remaining: number | string;
+  status: string;
+  created_at: Date | string;
+}
+
 export async function wgMaterialMarketBoard(
   pool: Queryable,
   opts: { templateId?: string | null; limit?: number; offset?: number } = {},
@@ -1187,23 +1217,45 @@ export async function wgMaterialMarketBoard(
     ? Math.floor(Number(opts.offset))
     : 0;
   const filterTpl = typeof opts.templateId === 'string' && opts.templateId.trim() ? opts.templateId.trim() : null;
-  const rows = filterTpl
-    ? (await pool.query<WgMarketRow>(
-        `SELECT id, seller_account_id, seller_character_id, seller_name, template_id, qty, price, status, created_at
-           FROM wg_market_listings
-          WHERE status='open' AND template_id=$1
-          ORDER BY price ASC, created_at DESC
-          LIMIT $2 OFFSET $3`,
+  const batched = filterTpl
+    ? (await pool.query<{ listings: WgMarketRow[]; orders: WgOrderRow[] }>(
+        `SELECT
+           COALESCE((SELECT json_agg(t) FROM (
+             SELECT id, seller_account_id, seller_character_id, seller_name, template_id, qty, price, status, created_at
+               FROM wg_market_listings
+              WHERE status='open' AND template_id=$1
+              ORDER BY price ASC, created_at DESC
+              LIMIT $2 OFFSET $3
+           ) t), '[]'::json) AS listings,
+           COALESCE((SELECT json_agg(t) FROM (
+             SELECT id, buyer_account_id, buyer_character_id, buyer_name, template_id, qty, filled_qty, unit_price, escrow_remaining, status, created_at
+               FROM wg_material_orders
+              WHERE status='open' AND template_id=$1
+              ORDER BY unit_price DESC, created_at ASC
+              LIMIT $2 OFFSET $3
+           ) t), '[]'::json) AS orders`,
         [filterTpl, limit, offset],
-      )).rows
-    : (await pool.query<WgMarketRow>(
-        `SELECT id, seller_account_id, seller_character_id, seller_name, template_id, qty, price, status, created_at
-           FROM wg_market_listings
-          WHERE status='open'
-          ORDER BY created_at DESC
-          LIMIT $1 OFFSET $2`,
+      )).rows[0]
+    : (await pool.query<{ listings: WgMarketRow[]; orders: WgOrderRow[] }>(
+        `SELECT
+           COALESCE((SELECT json_agg(t) FROM (
+             SELECT id, seller_account_id, seller_character_id, seller_name, template_id, qty, price, status, created_at
+               FROM wg_market_listings
+              WHERE status='open'
+              ORDER BY created_at DESC
+              LIMIT $1 OFFSET $2
+           ) t), '[]'::json) AS listings,
+           COALESCE((SELECT json_agg(t) FROM (
+             SELECT id, buyer_account_id, buyer_character_id, buyer_name, template_id, qty, filled_qty, unit_price, escrow_remaining, status, created_at
+               FROM wg_material_orders
+              WHERE status='open'
+              ORDER BY unit_price DESC, created_at ASC
+              LIMIT $1 OFFSET $2
+           ) t), '[]'::json) AS orders`,
         [limit, offset],
-      )).rows;
+      )).rows[0];
+  const rows: WgMarketRow[] = Array.isArray(batched?.listings) ? batched.listings : [];
+  const orderRows: WgOrderRow[] = Array.isArray(batched?.orders) ? batched.orders : [];
   return {
     feeBps: WG_MARKET_FEE_BPS,
     tradeableMaterials: Object.values(WG_TRADEABLE_MATERIALS),
@@ -1223,6 +1275,28 @@ export async function wgMaterialMarketBoard(
         sellerAccountId: String(r.seller_account_id),
         status: String(r.status),
         createdAt: new Date(String(r.created_at)).toISOString(),
+      };
+    }),
+    orders: orderRows.map((o) => {
+      const qty = Number(o.qty);
+      const filledQty = Number(o.filled_qty || 0);
+      const remainingQty = Math.max(0, qty - filledQty);
+      const unitPrice = Number(o.unit_price);
+      const meta = Object.hasOwn(WG_TRADEABLE_MATERIALS, o.template_id) ? WG_TRADEABLE_MATERIALS[o.template_id] : null;
+      return {
+        id: String(o.id),
+        templateId: String(o.template_id),
+        title: meta?.title || String(o.template_id),
+        qty,
+        filledQty,
+        remainingQty,
+        unitPrice,
+        escrowRemaining: Number(o.escrow_remaining || 0),
+        buyer: String(o.buyer_name),
+        buyerId: String(o.buyer_character_id),
+        buyerAccountId: String(o.buyer_account_id),
+        status: String(o.status),
+        createdAt: new Date(String(o.created_at)).toISOString(),
       };
     }),
   };
@@ -1377,6 +1451,183 @@ export async function cancelWgMaterial(
     templateId: String(row.template_id),
     title: meta?.title || String(row.template_id),
     qty: Number(row.qty),
+    status: 'cancelled',
+  };
+}
+
+export async function postWgMaterialOrder(
+  ch: CharacterRecord,
+  body: Record<string, unknown>,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'No posting buy orders from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', 'Finish recovering before posting material bids.');
+  const templateId = typeof body?.templateId === 'string' ? body.templateId.trim() : '';
+  if (!templateId || !Object.hasOwn(WG_TRADEABLE_MATERIALS, templateId)) {
+    throw new GameError('bad_material', 'Choose a tradeable WorldGraph material to bid on.');
+  }
+  const qty = parseStrictInt(body?.qty);
+  if (qty === null || qty < 1 || qty > 999) {
+    throw new GameError('qty', 'Quantity must be a whole number between 1 and 999.');
+  }
+  const unitPrice = parseStrictInt(body?.unitPrice);
+  if (unitPrice === null || unitPrice < 50 || unitPrice > 5_000_000) {
+    throw new GameError('price', 'Unit bid must be between $50 and $5,000,000.');
+  }
+  const escrow = qty * unitPrice;
+  if (escrow > 50_000_000) {
+    throw new GameError('price', 'Maximum single material buy order escrow is $50,000,000.');
+  }
+  const openCount = Number((await client.query<{ n: string }>(
+    `SELECT COUNT(*)::int AS n FROM wg_material_orders WHERE buyer_account_id=$1 AND status='open'`,
+    [ch.account_id],
+  )).rows[0]?.n || 0);
+  if (openCount >= WG_MARKET_MAX_OPEN_PER_ACCOUNT) {
+    throw new GameError('max_listings', `You can hold at most ${WG_MARKET_MAX_OPEN_PER_ACCOUNT} open material buy orders.`);
+  }
+  if (Number(ch.cash) < escrow) {
+    throw new GameError('cash', `Escrowing that bid takes ${usd(escrow)} in pocket cash.`);
+  }
+  ch.cash = Number(ch.cash) - escrow;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -escrow, reason: 'market:wg:order' });
+  const id = uid();
+  await client.query(
+    `INSERT INTO wg_material_orders
+       (id, buyer_account_id, buyer_character_id, buyer_name, template_id, qty, filled_qty, unit_price, escrow_remaining, status)
+     VALUES ($1,$2,$3,$4,$5,$6,0,$7,$8,'open')`,
+    [id, String(ch.account_id), String(ch.id), String(ch.name), templateId, qty, unitPrice, escrow],
+  );
+  const meta = WG_TRADEABLE_MATERIALS[templateId];
+  return {
+    ok: true,
+    op: 'market_wg_order',
+    id,
+    templateId,
+    title: meta.title,
+    qty,
+    unitPrice,
+    escrow,
+    feeBps: WG_MARKET_FEE_BPS,
+    status: 'open',
+  };
+}
+
+export async function fillWgMaterialOrder(
+  ch: CharacterRecord,
+  orderId: string,
+  qtyRaw: unknown,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'No filling material orders from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', 'Finish recovering before delivering materials.');
+  const id = typeof orderId === 'string' ? orderId.trim() : '';
+  const row = (await client.query<WgOrderRow>(
+    `SELECT * FROM wg_material_orders WHERE id=$1 AND status='open' FOR UPDATE`,
+    [id],
+  )).rows[0];
+  if (!row) throw new GameError('no_order', 'That material buy order is no longer open.');
+  if (String(row.buyer_account_id) === String(ch.account_id)) {
+    throw new GameError('own', 'Cannot fill your own material buy order.');
+  }
+  const remaining = Math.max(0, Number(row.qty) - Number(row.filled_qty || 0));
+  if (remaining <= 0) throw new GameError('no_order', 'That material buy order is already filled.');
+  const reqQty = qtyRaw == null ? remaining : parseStrictInt(qtyRaw);
+  if (reqQty === null || reqQty < 1) {
+    throw new GameError('qty', 'Delivery quantity must be at least 1.');
+  }
+  const fillQty = Math.min(remaining, reqQty);
+  const tpl = String(row.template_id);
+  const sellerOwner = { scope: 'account' as const, id: String(ch.account_id) };
+  if (isSteelMaterialTemplate(tpl)) {
+    await consumeSteelMaterial(client, sellerOwner, tpl, fillQty);
+  } else {
+    await consumeMaterial(client, sellerOwner, tpl, fillQty);
+  }
+  await grantMaterial(client, { scope: 'account', id: String(row.buyer_account_id) }, tpl, fillQty);
+
+  const unitPrice = Number(row.unit_price);
+  const gross = fillQty * unitPrice;
+  const fee = Math.ceil((gross * WG_MARKET_FEE_BPS) / 10000);
+  const net = gross - fee;
+  const nextFilled = Number(row.filled_qty || 0) + fillQty;
+  const nextEscrow = Math.max(0, Number(row.escrow_remaining) - gross);
+  const done = nextFilled >= Number(row.qty);
+
+  await client.query(
+    `UPDATE wg_material_orders
+        SET filled_qty=$2, escrow_remaining=$3,
+            status=CASE WHEN $4 THEN 'filled' ELSE 'open' END,
+            filled_at=CASE WHEN $4 THEN now() ELSE filled_at END
+      WHERE id=$1`,
+    [row.id, nextFilled, nextEscrow, done],
+  );
+  ch.cash = Number(ch.cash) + net;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: net, reason: 'market:wg:fill', counterparty: row.buyer_character_id });
+  await h.ledger(client, { currency: 'cash', amount: -fee, reason: 'market:wg:take' });
+  await takeHouse(client, fee);
+
+  const meta = Object.hasOwn(WG_TRADEABLE_MATERIALS, tpl) ? WG_TRADEABLE_MATERIALS[tpl] : null;
+  await h.notify(client, row.buyer_character_id, 'market_wg_order_filled', {
+    orderId: row.id,
+    templateId: tpl,
+    title: meta?.title || tpl,
+    qty: fillQty,
+    remaining: Number(row.qty) - nextFilled,
+    gross,
+    seller: ch.name,
+  });
+  bus.emit('streets', { type: 'market_sale', kind: 'wg_material_order' });
+  return {
+    ok: true,
+    op: 'market_wg_fill',
+    id: String(row.id),
+    templateId: tpl,
+    title: meta?.title || tpl,
+    qty: fillQty,
+    remaining: Number(row.qty) - nextFilled,
+    status: done ? 'filled' : 'open',
+    gross,
+    fee,
+    net,
+    buyer: String(row.buyer_name),
+  };
+}
+
+export async function cancelWgMaterialOrder(
+  ch: CharacterRecord,
+  orderId: string,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'No cancelling orders from lockup.');
+  const id = typeof orderId === 'string' ? orderId.trim() : '';
+  const row = (await client.query<WgOrderRow>(
+    `SELECT * FROM wg_material_orders WHERE id=$1 AND status='open' FOR UPDATE`,
+    [id],
+  )).rows[0];
+  if (!row) throw new GameError('no_order', 'That material buy order is no longer open.');
+  if (String(row.buyer_account_id) !== String(ch.account_id)) {
+    throw new GameError('forbidden', 'Only the buyer can cancel this material buy order.');
+  }
+  const refund = Number(row.escrow_remaining || 0);
+  await client.query(
+    `UPDATE wg_material_orders SET status='cancelled', escrow_remaining=0, cancelled_at=now() WHERE id=$1`,
+    [row.id],
+  );
+  if (refund > 0) {
+    ch.cash = Number(ch.cash) + refund;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: refund, reason: 'market:wg:refund' });
+  }
+  const meta = Object.hasOwn(WG_TRADEABLE_MATERIALS, row.template_id) ? WG_TRADEABLE_MATERIALS[row.template_id] : null;
+  return {
+    ok: true,
+    op: 'market_wg_order_cancel',
+    id: String(row.id),
+    templateId: String(row.template_id),
+    title: meta?.title || String(row.template_id),
+    refund,
     status: 'cancelled',
   };
 }

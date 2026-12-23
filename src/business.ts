@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnerRef, PoolClientLike, Queryable } from './types.ts';
 // Business Empire — the PREMIUM, acquired-later personal front layer. Distinct from the flat
 import crypto from 'node:crypto';
-import { GameError, assertStreetActor, bus, effectiveStat, skillMult, trunkCap, bumpMastery, masteryFx, withCharacter } from './game.ts';
+import { GameError, assertStreetActor, bus, characterStatPerks, effectiveStat, skillMult, trunkCap, bumpMastery, masteryFx, withCharacter } from './game.ts';
 import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, seasonActFx, activeSyndicateSynergies, dynastyCrownPerksOf } from './rules.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { activeOrdinance } from './commission.ts';
@@ -253,6 +253,10 @@ async function addIncomeScrutiny(row: DomainValue, banked: DomainValue, client: 
       const aura = await activeDistrictRacketAura(client, gm.gang_id, frontDist);
       favorMult *= aura.scrutinyMult;
     }
+  }
+  if (ch) {
+    const cunningScrutinyMult = characterStatPerks(ch, owned || {}).scrutinyCutMult;
+    if (cunningScrutinyMult > 0 && cunningScrutinyMult < 1) favorMult *= cunningScrutinyMult;
   }
   const ordMult = (await activeOrdinance(client))?.scrutinyMult || 1;
   const add = CONSTANTS.BUSINESS_SCRUTINY_PER_INCOME_DAY * (banked / (t.incomePerHr * 24)) * specMult * favorMult * ordMult;
@@ -553,7 +557,7 @@ async function padUpkeepDiscountMult(client: PoolClientLike, ch: CharacterRecord
   return Math.max(BUSINESS_UPKEEP_DISCOUNT_FLOOR, mult);
 }
 
-async function frontDefenseDelta(client: PoolClientLike, ownerCh: DomainValue, ownerGangId: DomainValue, district: DomainValue = null) {
+async function frontDefenseDelta(client: PoolClientLike, ownerCh: DomainValue, ownerGangId: DomainValue, district: DomainValue = null, ownerOwned: DomainValue = null) {
   let delta = 0;
   if (!ownerCh?.id) return 0;
   const frontDist = district || ownerCh.loc || null;
@@ -575,6 +579,7 @@ async function frontDefenseDelta(client: PoolClientLike, ownerCh: DomainValue, o
     const aura = await activeDistrictRacketAura(client, ownerGangId, frontDist);
     delta += aura.frontDefBonus;
   }
+  delta += characterStatPerks(ownerCh, ownerOwned || {}).frontDefenseBonus;
   return delta;
 }
 
@@ -764,7 +769,7 @@ async function extortFront(ch: CharacterRecord, victim: CharacterRecord, busines
     ? eff('cunning') + eff('speed') * 0.5 + Math.random() * 25
     : (eff('muscle') + eff('cunning') * 0.5) * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT) * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT)
       * masteryFx(h, 'muscle') + Math.random() * 25) * revM * tipM; // TRADES perk (the shakedown half of the muscle axis)
-  const vDefDelta = await frontDefenseDelta(client, victim, h.victimOwned?.gangId, frontDist);
+  const vDefDelta = await frontDefenseDelta(client, victim, h.victimOwned?.gangId, frontDist, h.victimOwned);
   const fortressExtortBonus = (r.spec && Number(BUSINESS_EMPIRE.SPECS[r.spec]?.extortDefBonus || 0)) || 0;
   const def = (rob
     ? vEff('cunning') + vEff('speed') * 0.5 + Math.random() * 25
@@ -877,7 +882,7 @@ export async function torchBusiness(ch: CharacterRecord, victim: CharacterRecord
   const eff = (s: 'muscle' | 'cunning' | 'speed') => effectiveStat(ch, s, h.owned, { pvpScale: 0.5 });
   const vEff = (s: 'muscle' | 'cunning' | 'speed') => effectiveStat(victim, s, h.victimOwned, { pvpScale: 0.5 });
   const victimCtx = { owned: h.victimOwned };
-  const vDefDelta = await frontDefenseDelta(client, victim, h.victimOwned?.gangId, frontDist);
+  const vDefDelta = await frontDefenseDelta(client, victim, h.victimOwned?.gangId, frontDist, h.victimOwned);
   const atk = (eff('cunning') * 0.8 + eff('muscle') * 0.6)
     * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT)
     * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT)
@@ -1182,7 +1187,7 @@ export async function takeoverBusiness(ch: CharacterRecord, owner: DomainValue, 
     * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT)
     * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT)
     * masteryFx(h, 'muscle');
-  const defBonus = ((r.spec && BUSINESS_EMPIRE.SPECS[r.spec]?.defBonus) || 0) + (await frontDefenseDelta(client, owner, h.victimOwned?.gangId, r.district || owner.loc || 'docks')); // THE FORTRESS + Wave 7 guards/turf
+  const defBonus = ((r.spec && BUSINESS_EMPIRE.SPECS[r.spec]?.defBonus) || 0) + (await frontDefenseDelta(client, owner, h.victimOwned?.gangId, r.district || owner.loc || 'docks', h.victimOwned)); // THE FORTRESS + Wave 7 guards/turf
   const def = (vEff('muscle') + vEff('cunning') * 0.5)
     * skillMult(ownerCtx, 'bruiser', SKILLS.FX.BRUISER_MULT)
     * skillMult(ownerCtx, 'made_man', SKILLS.FX.MADE_MAN_MULT)

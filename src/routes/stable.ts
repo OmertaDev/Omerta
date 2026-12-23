@@ -15,7 +15,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.post('/v1/stable/list/:racerId', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.listRacer(ch, req.params.racerId, req.body?.limit, client, h)));
     app.post('/v1/stable/circuit/:racerId', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.raceCircuit(ch, req.params.racerId, req.body?.meet, client, h, req.body?.tactic)));
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.raceCircuit(ch, req.params.racerId, req.body?.meet, client, h, req.body?.tactic, req.body?.useTonic === true)));
     app.post('/v1/stable/match/:opponentId', { preHandler: auth }, async (req: DomainValue) =>
       G.withTwoCharacters(pool, req.user.sub, req.params.opponentId, (ch: CharacterRecord, opponent: DomainValue, client: PoolClientLike, h: ActionContext) =>
         Stable.matchRace(ch, opponent, req.body, client, h)));

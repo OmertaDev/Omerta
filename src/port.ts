@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE PORT — maritime smuggling (omerta-the-port-design.md). Boats are an ownable vessel class (bought
 import crypto from 'node:crypto';
-import { GameError, assertStreetActor, bus, effectiveStat, loadOwned, bumpMastery, masteryFx, gainRespect } from './game.ts';
+import { GameError, assertStreetActor, bus, characterStatPerks, effectiveStat, loadOwned, bumpMastery, masteryFx, gainRespect } from './game.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { PORT, COMMISSION, DRUGS, NOTORIETY, boatOf, portRouteOf, boatResale, interdictChance, effHold, effSpeed, boatUpgradeCost, portRankOf, fenceMultOf, levelOf, weekOf, priceBlock, tradeRankIdx, cityHourOf, smugglerTierOf, smuggleRepPerks, notorietyNow, rollRarity, rarityUtilityBps, jailed, hospitalized, safeHoused, witproActive, usd, art, districtName, coolLeft, coolWait } from './rules.ts';
 import { logCollect } from './collection.ts';
@@ -190,7 +190,10 @@ export async function launchRun(ch: CharacterRecord, boatId: DomainValue, routeI
   if (escortCost) await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -escortCost, reason: 'port:escort' });
   ch.heat = Math.min(100, Number(ch.heat || 0) + PORT.RUN_HEAT);
   const now = Date.now();
-  const until = new Date(now + runMsOf(route));
+  const baseRunMs = runMsOf(route);
+  const speedPortMult = characterStatPerks(ch, h.owned).portTimeMult;
+  const runMs = baseRunMs > 0 ? Math.max(1, Math.floor(baseRunMs * speedPortMult)) : 0;
+  const until = new Date(now + runMs);
   await client.query('UPDATE boats SET run_until=$2, run_route=$3, run_hold=$4, run_cost=$5, run_escort=$6 WHERE id=$1',
     [boat.id, until, route.id, hold, cost, !!escort]);
   await clearIntercepts(client, boat.id);   // a fresh run — a new gauntlet for pirates
@@ -198,7 +201,7 @@ export async function launchRun(ch: CharacterRecord, boatId: DomainValue, routeI
   const rep = await smugglerRep(client, ch.account_id);
   const heat = await heatLane(client, ch.id, portLaneKey(route.id), rep.decayMult, rep.gainMult);
   await h.track(client, ch.account_id, 'port', { act: 'launch', route: route.id, hold });
-  return { ok: true, boat: boat.id, route: route.id, routeName: route.name, hold, cost, escort: !!escort, escortCost, notoriety: Math.round(heat), arrivesSeconds: Math.ceil(runMsOf(route) / 1000) };
+  return { ok: true, boat: boat.id, route: route.id, routeName: route.name, hold, cost, escort: !!escort, escortCost, notoriety: Math.round(heat), arrivesSeconds: Math.ceil(runMs / 1000) };
 }
 
 async function findQuietPierManifest(client: PoolClientLike, accountId: DomainValue, characterId: DomainValue) {
@@ -278,6 +281,10 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
   if (process.env.PORT_INTERDICT_P == null && h.owned?.gangId) {
     const portAura = await activeDistrictRacketAura(client, h.owned.gangId, PORT.DISTRICT);
     if (portAura.portInterdictMult < 1) p *= portAura.portInterdictMult;
+  }
+  if (process.env.PORT_INTERDICT_P == null) {
+    const cunningStealth = characterStatPerks(ch, h.owned).portStealthBonus;
+    if (cunningStealth > 0) p = Math.max(0.01, p * (1 - cunningStealth));
   }
   const rep = await smugglerRep(client, ch.account_id);
   if (process.env.PORT_INTERDICT_P == null) {

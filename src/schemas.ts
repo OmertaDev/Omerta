@@ -157,3 +157,26 @@ export const wgMarketListBodySchema = {
 export const wgMarketEmptyBodySchema = {
   anyOf: [{ type: 'object', additionalProperties: false, properties: {} }, { type: 'null' }],
 } as const;
+
+export const wgMaterialOrderBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    templateId: { type: 'string', maxLength: 64 },
+    qty: { type: 'integer', minimum: 1, maximum: 999 },
+    unitPrice: { type: 'integer', minimum: 50, maximum: 5_000_000 },
+  },
+} as const;
+
+export const wgMaterialFillBodySchema = {
+  anyOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        qty: { type: 'integer', minimum: 1, maximum: 999 },
+      },
+    },
+    { type: 'null' },
+  ],
+} as const;

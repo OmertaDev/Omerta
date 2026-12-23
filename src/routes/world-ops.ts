@@ -44,6 +44,9 @@ export function register(rawApp: FastifyInstance, { pool, auth }: WorldOpsRouteD
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mega.giveOmr(ch, req.body?.amount, client, h)));
   app.post('/v1/megaproject/treasury', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mega.giveTreasury(ch, req.body?.amount, client, h)));
+  app.post('/v1/megaproject/materials', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Mega.giveMaterials(ch, { templateId: req.body?.templateId, qty: req.body?.qty }, client, h)));
 
   // ── THE DUELING LADDER ──
   app.get('/v1/duels', { preHandler: auth }, async (req) =>

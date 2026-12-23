@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // M4 — THE KITCHEN (§7.10, §5.3). Fictional period product lines; an economy of
 import crypto from 'node:crypto';
-import { GameError, bumpFamilyTask, effectiveStat, skillMult, trunkCap, bumpMastery, masteryFx } from './game.ts';
+import { GameError, bumpFamilyTask, characterStatPerks, effectiveStat, skillMult, trunkCap, bumpMastery, masteryFx } from './game.ts';
 import {
   DRUGS, KITCHENS, TRADE_RANKS, CONSTANTS, M4, COMMISSION, SKILLS, KITCHEN,
   drugOf, kitchenOf, tradeRankIdx, cityEventOf, dayOf, priceBlock,
@@ -232,7 +232,8 @@ export async function deal(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   );
   const fee = Math.ceil(gross * 0.01), tax = Math.ceil(gross * 0.01);
   const net = gross - fee - tax;
-  const heatGain = d.heat * n * 0.1 * (ev.drugHeat || 1) * pathFx(ch, 'dealHeat') * pl.heatMult; // PATHS v2 (kitchen keeps its exact 0.75)
+  const speedHeatMult = characterStatPerks(ch, h.owned).dealHeatCutMult;
+  const heatGain = d.heat * n * 0.1 * (ev.drugHeat || 1) * pathFx(ch, 'dealHeat') * pl.heatMult * speedHeatMult; // PATHS v2 + Speed Wheelman perk
   ch.nerve = Number(ch.nerve) - nerveCost;
   ch.energy = Number(ch.energy) - M4.DEAL_ENERGY;
   ch.cash = Number(ch.cash) + net;

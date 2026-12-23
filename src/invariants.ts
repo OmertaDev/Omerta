@@ -365,6 +365,14 @@ async function collectLedgerChecks(pool: DomainValue) {
   const mLoot = -(await sum(pool, "currency='cash' AND reason='market:loot'"));
   push('market escrow', bidEscrow + orderEscrow, mPosted - mRefunded - mSales - mTakes - mDead - mLoot);
 
+  const wgOrderEscrow = await one(pool, "SELECT COALESCE(SUM(escrow_remaining),0) s FROM wg_material_orders WHERE status='open'");
+  const wgPosted = -(await sum(pool, "currency='cash' AND reason='market:wg:order'"));
+  const wgFilled = await sum(pool, "currency='cash' AND reason='market:wg:fill'");
+  const wgTakes = -(await sum(pool, "currency='cash' AND reason='market:wg:take'"));
+  const wgRefunded = await sum(pool, "currency='cash' AND reason='market:wg:refund'");
+  const wgDead = -(await sum(pool, "currency='cash' AND reason='market:wg:death'"));
+  push('wg material order escrow', wgOrderEscrow, wgPosted - wgFilled - wgTakes - wgRefunded - wgDead);
+
   const loanEscrow = await one(pool, "SELECT COALESCE(SUM(principal),0) s FROM loans WHERE status='open'");
   const loanOffered = -(await sum(pool, "currency='cash' AND reason='loan:offer'"));
   const loanTaken = await sum(pool, "currency='cash' AND reason='loan:take'");

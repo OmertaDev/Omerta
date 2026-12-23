@@ -129,3 +129,103 @@ export async function recordInfrastructureWarPoints(
   await client.query('UPDATE family_war_ops SET pts_b=$2, updated_at=now() WHERE war_id=$1', [wid, nextB]);
   return nextB;
 }
+
+// ── FAMILY MATERIAL LOCKER & WAR FOUNDRY ─────────────────────────────────────────────────────────
+export const GANG_LOCKER_MATERIALS: Readonly<Record<string, string>> = Object.freeze({
+  'mat:scrap_steel': 'Scrap Steel',
+  'material:salvaged_steel': 'Salvaged Steel',
+  'material:hardened_steel': 'Hardened Steel',
+  'mat:wire': 'Copper Wire',
+  'mat:salvage_parts': 'Salvage Parts',
+});
+
+export const GANG_FOUNDRY_AMMO_PER_STEEL = 40;
+
+const STEEL_LOCKER_KEYS = ['mat:scrap_steel', 'material:salvaged_steel'] as const;
+
+export async function gangMaterialLockerBoard(db: PoolClientLike | { query: PoolClientLike['query'] }, gangId: DomainValue) {
+  if (!gangId) return { stocks: {}, totalUnits: 0, topDonors: [], ammoPerSteel: GANG_FOUNDRY_AMMO_PER_STEEL };
+  const rows = (await db.query(
+    'SELECT template_id, qty FROM gang_material_locker WHERE gang_id=$1 AND qty > 0 ORDER BY template_id ASC',
+    [String(gangId)],
+  )).rows as Array<{ template_id: string; qty: number | string }>;
+  const stocks: Record<string, number> = {};
+  let totalUnits = 0;
+  for (const r of rows) {
+    const q = Math.max(0, Number(r.qty || 0));
+    if (q > 0) {
+      stocks[String(r.template_id)] = q;
+      totalUnits += q;
+    }
+  }
+  const donorRows = (await db.query(
+    `SELECT d.account_id, d.total_units,
+            COALESCE((SELECT c.name FROM characters c WHERE c.account_id = d.account_id AND c.alive LIMIT 1), 'Legacy Member') AS name
+       FROM gang_material_donations d
+      WHERE d.gang_id=$1 AND d.total_units > 0
+      ORDER BY d.total_units DESC, d.account_id ASC
+      LIMIT 8`,
+    [String(gangId)],
+  )).rows as Array<{ account_id: string; total_units: number | string; name: string }>;
+  return {
+    stocks,
+    totalUnits,
+    ammoPerSteel: GANG_FOUNDRY_AMMO_PER_STEEL,
+    topDonors: donorRows.map((d) => ({
+      accountId: String(d.account_id),
+      name: String(d.name),
+      totalUnits: Number(d.total_units || 0),
+    })),
+  };
+}
+
+export async function consumeGangLockerMaterial(
+  client: PoolClientLike,
+  gangId: string,
+  templateId: string,
+  qty: number,
+): Promise<void> {
+  const need = Math.floor(Number(qty));
+  if (!Number.isFinite(need) || need < 1) throw new GameError('qty', 'Material quantity must be at least 1.');
+  if (templateId === 'mat:scrap_steel' || templateId === 'material:salvaged_steel') {
+    const order = templateId === 'mat:scrap_steel'
+      ? STEEL_LOCKER_KEYS
+      : (['material:salvaged_steel', 'mat:scrap_steel'] as const);
+    const rows = (await client.query(
+      'SELECT template_id, qty FROM gang_material_locker WHERE gang_id=$1 AND template_id = ANY($2::text[]) ORDER BY template_id ASC FOR UPDATE',
+      [gangId, [...STEEL_LOCKER_KEYS]],
+    )).rows as Array<{ template_id: string; qty: number | string }>;
+    const byTpl = new Map(rows.map((r) => [String(r.template_id), Math.max(0, Number(r.qty || 0))]));
+    const total = (byTpl.get('mat:scrap_steel') || 0) + (byTpl.get('material:salvaged_steel') || 0);
+    if (total < need) {
+      throw new GameError('locker_materials', `Family Material Locker needs ${need}× Scrap/Salvaged Steel (holds ${total}).`);
+    }
+    let rem = need;
+    for (const k of order) {
+      const avail = byTpl.get(k) || 0;
+      const take = Math.min(avail, rem);
+      if (take > 0) {
+        await client.query(
+          'UPDATE gang_material_locker SET qty = qty - $3, updated_at=now() WHERE gang_id=$1 AND template_id=$2',
+          [gangId, k, take],
+        );
+        rem -= take;
+      }
+      if (rem <= 0) break;
+    }
+    return;
+  }
+  const row = (await client.query(
+    'SELECT qty FROM gang_material_locker WHERE gang_id=$1 AND template_id=$2 FOR UPDATE',
+    [gangId, templateId],
+  )).rows[0] as { qty?: number | string } | undefined;
+  const avail = Math.max(0, Number(row?.qty || 0));
+  if (avail < need) {
+    const label = GANG_LOCKER_MATERIALS[templateId] || templateId;
+    throw new GameError('locker_materials', `Family Material Locker needs ${need}× ${label} (holds ${avail}).`);
+  }
+  await client.query(
+    'UPDATE gang_material_locker SET qty = qty - $3, updated_at=now() WHERE gang_id=$1 AND template_id=$2',
+    [gangId, templateId, need],
+  );
+}

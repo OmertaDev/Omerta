@@ -58,6 +58,12 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.setGangRecruiting(ch, req.body?.openJoin, client, h, { probationJoin: req.body?.probationJoin })));
   app.post('/v1/gangs/armory/draw', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.drawArmory(ch, req.body?.rounds, client, h)));
+  app.post('/v1/gangs/locker/donate', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      S.donateGangMaterial(ch, { templateId: req.body?.templateId, qty: req.body?.qty }, client, h)));
+  app.post('/v1/gangs/locker/forge-ammo', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      S.forgeGangAmmo(ch, { steelQty: req.body?.steelQty, qty: req.body?.qty }, client, h)));
   app.post('/v1/gangs/invite', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.inviteGangMember(ch, req.body, client, h)));
   app.post('/v1/gangs/leave', { preHandler: auth }, async (req) => {
@@ -214,6 +220,7 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
       const held = (await client.query('SELECT id FROM districts WHERE holder_gang=$1', [req.params.id])).rows.map((d) => d.id);
       const territory = await Territory.territoryOf(client, req.params.id); // Phase 3 productive operations
       const roster = await S.rosterOf(client, req.params.id);
+      const materialLocker = await S.gangMaterialLockerBoard(client, req.params.id);
       const policyRow = (await client.query('SELECT probation_join FROM family_policies WHERE gang_id=$1', [req.params.id])).rows[0];
       let warOps: Record<string, unknown> | null = null;
       if (g.war_with) {
@@ -247,6 +254,7 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
           nextFoundation: foundationOf(Number(g.foundation || 0) + 1) || null,
           treasury: Math.floor(Number(g.treasury)),
           ammoBank: Number(g.ammo_bank), omrReserve: Number(g.omr_reserve), warsWon: Number(g.wars_won),
+          materialLocker,
           overextension,
           war: g.war_with ? { with: g.war_with, until: g.war_until, us: g.war_score_us, them: g.war_score_them, ...(warOps ? { ops: warOps } : {}) } : null,
           weekly: { week: g.weekly_week, progress: Number(g.weekly_progress), done: g.weekly_done },

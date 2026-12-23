@@ -3327,6 +3327,18 @@
       return `Bought ${fmt(body.qty || 1)}× ${txt(body.title || body.templateId || 'material')} on the Materials Exchange ($${fmt(body.paid ?? body.price ?? body.totalPrice ?? 0)}).`;
     if (!body?.error && (body?.op === 'wg:market:cancel' || body?.op === 'market_wg_cancel' || body?.kind === 'wg:market:cancel'))
       return `Cancelled Materials Exchange listing — ${fmt(body.qty || 1)}× ${txt(body.title || body.templateId || 'material')} returned to inventory.`;
+    if (!body?.error && body?.op === 'market_wg_order')
+      return `Posted escrowed buy order for ${fmt(body.qty || 1)}× ${txt(body.title || body.templateId || 'material')} @ $${fmt(body.unitPrice || 0)}/u (escrowed $${fmt(body.escrow || 0)}).`;
+    if (!body?.error && body?.op === 'market_wg_fill')
+      return `Filled ${fmt(body.qty || 1)}× ${txt(body.title || body.templateId || 'material')} buy order — earned $${fmt(body.net ?? 0)} net.`;
+    if (!body?.error && body?.op === 'market_wg_order_cancel')
+      return `Cancelled material buy order — refunded $${fmt(body.refund || 0)} from escrow.`;
+    if (!body?.error && body?.op === 'gang_locker_donate')
+      return `Donated ${fmt(body.qty || 1)}× ${txt(body.materialName || body.templateId || 'material')} into ${txt(body.gangName || 'the family')} Material Locker.`;
+    if (!body?.error && body?.op === 'gang_foundry_ammo')
+      return `Forged ${fmt(body.roundsForged || 0)} rounds from ${fmt(body.steelConsumed || 0)}× pooled steel into the Family Ammo Bank (${fmt(body.ammoBank || 0)} total).`;
+    if (!body?.error && body?.op === 'megaproject_materials')
+      return `Laid ${fmt(body.qty || 1)}× ${txt(body.materialName || body.templateId || 'material')} into ${txt(body.monument || 'the monument')} ($${fmt(body.credited || 0)} brick credit).`;
     if (!body?.error && body?.op === 'worldgraph_mystery_choice')
       return `Committed branch choice (${txt(body.choiceId || 'choice')})${body.heatAdded ? ` (+${fmt(body.heatAdded)} street heat)` : ''}.`;
     if (!body?.error && body?.op === 'worldgraph_craft')
@@ -10370,13 +10382,26 @@
         : '<span class="d" style="color:var(--dim)">diplomacy is the boss’s to conduct</span>'}`,
         !!dip.oathbreaker || (dip.relations || []).some((r) => r.pending && !r.mine) || (dip.coalitions || []).some((c) => c.targetsMe))}
 
+      ${sect('fam-locker', `Material Locker &amp; War Foundry · ${fmt(g.materialLocker?.totalUnits || 0)} pooled`, 'members pool salvaged steel, copper wire, and parts — boss/underboss forges Family Ammo Bank rounds or reinforces Sovereignty &amp; War Ops at −35% treasury cost', `
+      <div class="d" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+        ${Object.entries(g.materialLocker?.stocks || {}).map(([k, q]) => `<span class="chip good">${esc(k.replace(/^(mat:|material:)/, '').replace(/_/g, ' '))} ×${fmt(q)}</span>`).join(' ') || '<span class="d" style="color:var(--dim)">Locker is empty — donate conserved salvage materials below.</span>'}
+      </div>
+      ${(g.materialLocker?.topDonors || []).length ? `<div class="d" style="margin-top:4px;font-size:11.5px;color:var(--dim)">Top suppliers: ${g.materialLocker.topDonors.slice(0, 5).map((d) => `${esc(d.name)} (${fmt(d.totalUnits)})`).join(' · ')}</div>` : ''}
+      <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+        <select id="fam-lock-tpl"><option value="mat:scrap_steel">Scrap Steel</option><option value="mat:wire">Copper Wire</option><option value="mat:salvage_parts">Salvage Parts</option><option value="material:hardened_steel">Hardened Steel</option></select>
+        <input id="fam-lock-qty" type="number" min="1" max="200" value="1" style="width:68px">
+        <button class="act" id="fam-lock-donate">donate to locker</button>
+        ${canCommand ? `<span style="opacity:.4">|</span><input id="fam-forge-qty" type="number" min="1" max="50" value="1" style="width:62px"><button class="act prime" id="fam-forge-go">forge ammo (${g.materialLocker?.ammoPerSteel || 40} rds/steel)</button>` : ''}
+      </div>`,
+        (g.materialLocker?.totalUnits || 0) > 0)}
+
       ${sect('fam-sov', 'Sovereignty', 'fortify held turf with a stronghold — a daily vulnerability window when rivals can lay SIEGE; sov points = the family\'s iron reputation', `
       ${sov.family ? `<div class="d" style="color:var(--dim);font-size:12px">your family holds <b>${fmt(sov.family.points || 0)} sov points</b> (${sov.family.rank || ''})${sov.championUpkeepDiscountPct ? ` · <span class="chip good">SEASON CHAMPION −${sov.championUpkeepDiscountPct}% UPKEEP</span>` : ''}</div>` : ''}
       <div class="grid" style="margin-top:4px">${(sov.structures || []).filter((s) => s.mine).map((s) => `
         <div class="card"><span class="t">${s.district} — ${esc(s.tierName || 'Outpost')} (t${s.tier})</span> <span class="chip ${s.vulnerable ? 'bad' : 'good'}">${s.breached ? `WAR BREACH (${mins(s.breachSeconds || 0)})` : s.vulnerable ? 'VULNERABLE NOW' : `safe — window ${String(s.windowHour).padStart(2, '0')}:00 UTC`}</span>${s.fortified ? ` <span class="chip good">FORTIFIED +${s.resistPct || 25}% (${mins(s.fortifiedSeconds || 0)})</span>` : ''}
           <div class="d">garrison bonus +${s.garrisonBonus ?? 0} · income $${fmt(s.incomePerDay || 0)}/day${s.incomeOwed ? ` · tribute due $${fmt(s.incomeOwed)}` : ''}${s.upkeepOwed ? ` · upkeep owed $${fmt(s.upkeepOwed)}` : ''}</div>
           ${canCommand ? `${s.nextTier ? `<button class="act" data-sovup="${s.district}">upgrade to ${esc(s.nextTier.name)} ($${fmt(s.nextTier.cost)})</button>` : '<span class="chip good">The Iron Capital — the strongest hold</span>'}
-            ${!s.fortified && !s.crumbling ? `<button class="act prime" data-sovfort="${s.district}">fortify (+25% def · $${fmt(s.fortifyCost || 0)})</button>` : ''}
+            ${!s.fortified && !s.crumbling ? `<button class="act prime" data-sovfort="${s.district}">fortify (+25% def · $${fmt(s.fortifyCost || 0)})</button> <button class="act" data-sovfortlocker="${s.district}">fortify w/ locker (−35% · 8h)</button>` : ''}
             ${s.upkeepOwed ? `<button class="act" data-sovkeep="${s.district}">pay upkeep ($${fmt(s.upkeepOwed)})</button>` : ''}` : ''}</div>`).join('')
         || '<span class="d" style="color:var(--dim)">no strongholds. Build one on turf you hold to make it costly to take — and to draw tribute.</span>'}</div>
       ${(sov.structures || []).some((s) => s.mine && s.incomeOwed) ? `<button class="act" data-do="POST /v1/sov/collect" style="margin-top:4px"${groundOff('The stronghold tribute')}>collect tribute → treasury</button>` : ''}
@@ -10497,9 +10522,14 @@
     { const b = $('#pact-go'); if (b) b.onclick = () => { const gid = $('#pact-gang').value.trim(); if (gid) act('POST', `/v1/diplomacy/pact/${gid}`, {}).then(() => renderFamily()); }; }
     { const b = $('#ally-go'); if (b) b.onclick = () => { const gid = $('#pact-gang').value.trim(); if (gid) act('POST', `/v1/diplomacy/alliance/${gid}`, {}).then(() => renderFamily()); }; }
     { const b = $('#coal-go'); if (b) b.onclick = () => { const gid = $('#coal-gang').value.trim(); if (gid) act('POST', `/v1/diplomacy/coalition/${gid}`, {}).then(() => renderFamily()); }; }
-    // sovereignty
+    // family locker & sovereignty
+    { const b = t.querySelector('#fam-lock-donate'); if (b) b.onclick = () =>
+      act('POST', '/v1/gangs/locker/donate', { templateId: t.querySelector('#fam-lock-tpl')?.value, qty: Number(t.querySelector('#fam-lock-qty')?.value) || 1 }).then(() => renderFamily()); }
+    { const b = t.querySelector('#fam-forge-go'); if (b) b.onclick = () =>
+      act('POST', '/v1/gangs/locker/forge-ammo', { steelQty: Number(t.querySelector('#fam-forge-qty')?.value) || 1 }).then(() => renderFamily()); }
     t.querySelectorAll('[data-sovup]').forEach((b) => b.onclick = () => act('POST', `/v1/sov/${b.dataset.sovup}/upgrade`, {}).then(() => renderFamily()));
     t.querySelectorAll('[data-sovfort]').forEach((b) => b.onclick = () => act('POST', `/v1/sov/${b.dataset.sovfort}/fortify`, {}).then(() => renderFamily()));
+    t.querySelectorAll('[data-sovfortlocker]').forEach((b) => b.onclick = () => act('POST', `/v1/sov/${b.dataset.sovfortlocker}/fortify`, { useLocker: true }).then(() => renderFamily()));
     t.querySelectorAll('[data-sovkeep]').forEach((b) => b.onclick = () => act('POST', '/v1/sov/upkeep', {}).then(() => renderFamily()));
     t.querySelectorAll('[data-sovsiege]').forEach((b) => b.onclick = () => act('POST', `/v1/sov/${b.dataset.sovsiege}/siege`, {}).then(() => renderFamily()));
     { const b = $('#sov-build'); if (b) b.onclick = () => { const d = $('#sov-dist')?.value; if (d) act('POST', `/v1/sov/${d}/build`, { windowHour: Number($('#sov-hour').value) }).then(() => renderFamily()); }; }
@@ -12605,9 +12635,18 @@
     await refresh();
     const actor = `${me?.id}:${me?.generation}`;
     const current = () => !!me && actor === `${me.id}:${me.generation}` && revision === renderMarket.revision;
-    const board = (await api('GET', '/v1/market')).body || {};
-    const prices = (await api('GET', '/v1/market/prices')).body || {};
-    const pt = (await api('GET', '/v1/port')).body || {};
+    const [boardRes, pricesRes, ptRes, wgRes, oppRes] = await Promise.all([
+      api('GET', '/v1/market'),
+      api('GET', '/v1/market/prices'),
+      api('GET', '/v1/port'),
+      api('GET', '/v1/market/wg'),
+      api('GET', '/v1/opportunities'),
+    ]);
+    const board = boardRes.body || {};
+    const prices = pricesRes.body || {};
+    const pt = ptRes.body || {};
+    const wgBoard = wgRes.body || {};
+    const opp = oppRes.body || {};
     if (!current()) return;
     const hereAsk = (prices.goodsBuy || prices.goods)?.[me.loc] || {};
     const hereBid = (prices.goodsSell || prices.goods)?.[me.loc] || {};
@@ -12663,7 +12702,10 @@
     const myBoats = (pt.fleet || []).filter((f) => f.status === 'docked' && !f.listed);
     const myGuns = (me.guns || []).filter((gid) => gid !== me.gun);
     const myCargo = Object.entries(me.cargo || {}).filter(([, q]) => q > 0);
+    const wgOrders = Array.isArray(wgBoard.orders) ? wgBoard.orders : [];
     t.innerHTML = `
+      ${window.OmertaInterconnect?.renderSignalBanner?.(me, 'market') || ''}
+      ${window.OmertaInterconnect?.renderLiveDemandStrip?.(opp) || ''}
       ${!allListings.length ? coachCard('Trade with other players', 'Auction cars or buy and sell goods at a fixed price. Pick up goods at the seller\'s dock. There are no listings right now; post one below or check back.') : ''}
       <div class="card" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px;border-color:var(--gold)">
         <div><span class="t">🔥 Hot Loot Marketplace</span> <span class="d">Trade expirable &amp; Immortal Hot Gear directly with other players (5% house cut).</span></div>
@@ -12719,6 +12761,23 @@
         ${myGuns.length ? `<select id="mk-gun">${myGuns.map((gid) => `<option value="${esc(gid)}">${esc((rules?.guns || []).find((g) => g.id === gid)?.name || gid)}</option>`).join('')}</select>
           <input id="mk-gun-price" type="number" min="1000" placeholder="ask $" style="width:100px">
           <button class="act" id="mk-listgun">list firearm</button>` : '<span class="d" style="color:var(--dim)">no spare unequipped firearms</span>'}
+      </div>
+
+      <h2 style="margin-top:14px">Conserved Material Buy Orders <span class="d" style="font-size:11px">(escrowed P2P bids for Scrap Steel, Copper Wire, Salvage Parts &amp; Hardened Steel — fill from account inventory for instant cash)</span></h2>
+      ${wgOrders.length ? `<div class="grid">${wgOrders.map((o) => {
+        const isMine = o.buyerId === me.id || o.buyer === me.name;
+        return `<div class="card"><span class="t">WTB ${esc(o.title || o.templateId)} × ${fmt(o.remainingQty)}</span>
+          ${isMine ? '<span class="chip">yours</span>' : ''}
+          <div class="d">$${fmt(o.unitPrice)}/unit (escrow $${fmt(o.escrowRemaining)}) · buyer ${esc(o.buyer || 'Buyer')}</div>
+          ${isMine ? `<button class="act" data-wgocancel="${esc(o.id)}">cancel bid</button>`
+            : `<input data-wgoqty="${esc(o.id)}" type="number" min="1" max="${o.remainingQty}" value="${o.remainingQty}" style="width:64px"> <button class="act prime" data-wgofill="${esc(o.id)}">fill order</button>`}</div>`;
+      }).join('')}</div>`
+        : '<div class="d" style="color:var(--dim)">No open material buy orders right now — post the first bid below.</div>'}
+      <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <select id="mk-wg-tpl"><option value="mat:scrap_steel">Scrap Steel</option><option value="mat:wire">Copper Wire</option><option value="mat:salvage_parts">Salvage Parts</option><option value="material:hardened_steel">Hardened Steel</option></select>
+        <input id="mk-wg-qty" type="number" min="1" max="200" value="5" style="width:68px" placeholder="qty">
+        <input id="mk-wg-price" type="number" min="500" max="500000" value="2500" style="width:96px" placeholder="$/unit">
+        <button class="act" id="mk-wg-order-go">post material bid</button>
       </div>`;
     if (currentTab === 'market') retroUX?.market?.(t, board, listings, me);
     const rerender = () => { if(current()) return renderMarket(filters); };
@@ -12791,6 +12850,15 @@
     const listGun = t.querySelector('#mk-listgun');
     if (listGun) listGun.onclick = () =>
       act('POST', '/v1/market', { kind: 'gun', gunId: t.querySelector('#mk-gun').value, price: Number(t.querySelector('#mk-gun-price').value) || 0 }).then(rerender);
+    const wgPost = t.querySelector('#mk-wg-order-go');
+    if (wgPost) wgPost.onclick = () =>
+      act('POST', '/v1/market/wg/order', { templateId: t.querySelector('#mk-wg-tpl').value, qty: Number(t.querySelector('#mk-wg-qty').value) || 1, unitPrice: Number(t.querySelector('#mk-wg-price').value) || 0 }).then(rerender);
+    t.querySelectorAll('[data-wgofill]').forEach((b) => b.onclick = () => {
+      const qty = Math.max(1, Number(t.querySelector(`[data-wgoqty="${b.dataset.wgofill}"]`)?.value) || 1);
+      act('POST', `/v1/market/wg/orders/${b.dataset.wgofill}/fill`, { qty }).then(rerender);
+    });
+    t.querySelectorAll('[data-wgocancel]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/market/wg/orders/${b.dataset.wgocancel}/cancel`, {}).then(rerender));
   }
 
   function deepCityMarkup(explore) {
@@ -15049,6 +15117,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             <input id="mg-omr" type="number" placeholder="$OMR" style="width:90px"><button class="act" id="mg-give-omr">give $OMR</button>
             ${cityBoss ? '<input id="mg-treasury" type="number" placeholder="$ treasury" style="width:110px"><button class="act" id="mg-give-treasury">commit family treasury</button>' : ''}
           </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center">
+            <select id="mg-mat-tpl"><option value="mat:scrap_steel">Scrap Steel ($1.5k/u)</option><option value="mat:wire">Copper Wire ($2k/u)</option><option value="mat:salvage_parts">Salvage Parts ($2.5k/u)</option><option value="material:hardened_steel">Hardened Steel ($5k/u)</option></select>
+            <input id="mg-mat-qty" type="number" min="1" max="200" value="1" style="width:68px" placeholder="qty">
+            <button class="act" id="mg-give-mat">lay material bricks</button>
+          </div>
           <div class="d" style="font-size:11px;margin-top:4px">Contributions are spent permanently: cash at 1:1, goods at base value, and $OMR at $${fmt(M.omrRate)} each. They count toward the plaque and grant no gameplay power.</div>
           ${(M.plaque || []).length ? `<div class="d" style="margin-top:6px"><b>THE PLAQUE</b> — ${M.plaque.slice(0, 8).map((pl, i) => `${i + 1}. ${esc(pl.name)} $${fmt(pl.contributed)} <span style="color:var(--gold,#c9a227)">${pl.tier}</span>`).join(' · ')}</div>` : '<div class="d" style="margin-top:6px">no bricks laid yet — be the first name on the plaque</div>'}
           ${mega.builder ? `<div class="d" style="margin-top:6px;color:var(--gold,#c9a227)">THE BUILDER — <b>${mega.builder.rank}</b> · $${fmt(mega.builder.built || 0)} laid across the city${mega.builder.architected ? ` · ${mega.builder.architected}× Architect` : ''} <span style="color:var(--dim)">(survives death)</span> · <a href="#" id="builder-board">the great builders →</a> · <a href="#" id="fambuild-board">the families →</a></div><div id="builder-lb"></div>` : ''}
@@ -15132,6 +15205,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       if (go) go.onclick = () => act('POST', '/v1/megaproject/omr', { amount: Number(t.querySelector('#mg-omr').value) }).then(() => renderCity());
       const gt = t.querySelector('#mg-give-treasury');
       if (gt) gt.onclick = () => act('POST', '/v1/megaproject/treasury', { amount: Number(t.querySelector('#mg-treasury').value) }).then(() => renderCity());
+      const gm = t.querySelector('#mg-give-mat');
+      if (gm) gm.onclick = () => act('POST', '/v1/megaproject/materials', { templateId: t.querySelector('#mg-mat-tpl').value, qty: Number(t.querySelector('#mg-mat-qty').value) || 1 }).then(() => renderCity());
       const bb = t.querySelector('#builder-board');
       if (bb) bb.onclick = async (e) => { e.preventDefault();
         const r = (await api('GET', '/v1/leaderboard/builders')).body?.builders || [];

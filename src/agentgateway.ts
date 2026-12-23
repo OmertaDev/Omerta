@@ -473,6 +473,27 @@ const OPERATION_CONTRACTS: DomainValue = {
       rounds: { type: 'integer', minimum: 1, maximum: 500 },
     } },
   },
+  'POST /v1/gangs/locker/donate': {
+    operationId: 'donateFamilyLockerMaterial',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['templateId', 'qty'], properties: {
+      templateId: { type: 'string', enum: ['mat:scrap_steel', 'material:salvaged_steel', 'mat:wire', 'mat:salvage_parts', 'material:hardened_steel'] },
+      qty: { type: 'integer', minimum: 1, maximum: 200 },
+    } },
+  },
+  'POST /v1/gangs/locker/forge-ammo': {
+    operationId: 'forgeFamilyLockerAmmo',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      steelQty: { type: 'integer', minimum: 1, maximum: 50 },
+      qty: { type: 'integer', minimum: 1, maximum: 50 },
+    } },
+  },
+  'POST /v1/megaproject/materials': {
+    operationId: 'donateMegaprojectMaterials',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['templateId', 'qty'], properties: {
+      templateId: { type: 'string', enum: ['mat:scrap_steel', 'material:salvaged_steel', 'mat:wire', 'mat:salvage_parts', 'material:hardened_steel'] },
+      qty: { type: 'integer', minimum: 1, maximum: 200 },
+    } },
+  },
   'POST /v1/gangs/war/truce': {
     operationId: 'proposeOrAcceptFamilyWarTruce',
     requestSchema: { type: 'object', additionalProperties: false, properties: {

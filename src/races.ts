@@ -2,13 +2,14 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, P
 // STREET RACES (omerta-street-races-design) — the deep 60-car catalog becomes a competitive loop.
 import crypto from 'node:crypto';
 import { recordEventResult } from './events.ts';
-import { GameError, bus, ledger, notify, rngLog, bumpDaily, bumpMastery, masteryFx, gainRespect } from './game.ts';
-import { RACES, POPULATION, REGIMEN, raceTierOf, raceRankOf, carOf, carPower, carVal, levelOf, disciplineLvlOf, jailed, hospitalized, safeHoused, witproActive, usd, coolLeft, coolWait, bloodlineDoctrineOf } from './rules.ts';
+import { GameError, bus, effectiveStat, ledger, notify, rngLog, bumpDaily, bumpMastery, masteryFx, gainRespect } from './game.ts';
+import { RACES, POPULATION, REGIMEN, raceTierOf, raceRankOf, carOf, carPower, carVal, levelOf, disciplineLvlOf, statPerksOf, jailed, hospitalized, safeHoused, witproActive, usd, coolLeft, coolWait, bloodlineDoctrineOf } from './rules.ts';
 import { logCarCollect } from './collection.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { estateBonusesOf } from './estate.ts';
 import { wearItemDurability } from './items.ts';
+import { districtSpeakeasySportBonus } from './speakeasy.ts';
 
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
 const raceCdMs = () => (process.env.RACE_CD_MS != null ? Number(process.env.RACE_CD_MS) : RACES.CD_MS); // TEST-ONLY knob (SEARCH_MS precedent)
@@ -108,7 +109,9 @@ export async function raceNpc(ch: CharacterRecord, carId: DomainValue, tierId: D
       || (await wearItemDurability(client, { scope: 'character', id: String(ch.id) }, 'item:tuner_rig', 20)).worn
     : false;
   const tunerBonus = tunerUsed ? 8 : 0;
-  const power = Math.round(carPower(car.model_id, car.trim_id, car.tune, ch.speed, car.dmg, car.rarity) * showGarageMult);
+  const houseCorner = await districtSpeakeasySportBonus(client, ch.loc, h.owned?.gangId, ch.id);
+  const perks = statPerksOf(effectiveStat(ch, 'muscle', h.owned), effectiveStat(ch, 'cunning', h.owned), effectiveStat(ch, 'speed', h.owned));
+  const power = Math.round(carPower(car.model_id, car.trim_id, car.tune, ch.speed, car.dmg, car.rarity) * showGarageMult * houseCorner.powerMult * perks.streetRaceMult);
   const { bonus: extraScore, isHeirloom } = await driverAndPatinaBonus(client, ch.account_id, ch.id, car.id);
   const mine = power + nos + handlingAdd(h.owned) + extraScore + tunerBonus + rand(0, RACES.VARIANCE), field = tier.fieldPower + rand(0, RACES.VARIANCE);
   const win = mine > field;
@@ -123,24 +126,28 @@ export async function raceNpc(ch: CharacterRecord, carId: DomainValue, tierId: D
     const raceRep = Math.min(85, 10 + tierIdx * 10 + Math.floor(lvl / 2));
     gainRespect(h, ch, raceRep);
     if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'race', 1);
-    await h.track(client, ch.account_id, 'race', { mode: 'npc', tier: tier.id, win: true, tunerUsed });
+    await h.track(client, ch.account_id, 'race', { mode: 'npc', tier: tier.id, win: true, tunerUsed, houseCorner: houseCorner.active });
     bus.emit('streets', { type: 'race_win', by: ch.name, race: tier.name, purse: tier.purse });
     return {
       ok: true, win: true, tier: tier.id, name: tier.name, purse: tier.purse, fee: tier.fee, net: tier.purse - tier.fee,
       power: mine, field, nos: nos > 0, cooldownSeconds: Math.ceil(raceCdMs() / 1000),
       ...(showGarageMult > 1 ? { showGarageMult } : {}),
       ...(tunerUsed ? { tunerRigUsed: true } : {}),
+      ...(houseCorner.active ? { houseCorner } : {}),
+      ...(perks.streetRaceMult > 1 ? { wheelmanMult: perks.streetRaceMult } : {}),
     };
   }
   const nd = Math.min(100, Number(car.dmg) + RACES.LOSS_DMG);
   await client.query('UPDATE cars SET dmg=$2 WHERE id=$1', [car.id, nd]);
   car.dmg = nd;
-  await h.track(client, ch.account_id, 'race', { mode: 'npc', tier: tier.id, win: false, tunerUsed });
+  await h.track(client, ch.account_id, 'race', { mode: 'npc', tier: tier.id, win: false, tunerUsed, houseCorner: houseCorner.active });
   return {
     ok: true, win: false, tier: tier.id, name: tier.name, fee: tier.fee, net: -tier.fee, dmg: nd,
     power: mine, field, nos: nos > 0, cooldownSeconds: Math.ceil(raceCdMs() / 1000),
     ...(showGarageMult > 1 ? { showGarageMult } : {}),
     ...(tunerUsed ? { tunerRigUsed: true } : {}),
+    ...(houseCorner.active ? { houseCorner } : {}),
+    ...(perks.streetRaceMult > 1 ? { wheelmanMult: perks.streetRaceMult } : {}),
   };
 }
 
@@ -266,8 +273,10 @@ export async function raceChallenge(ch: CharacterRecord, opponent: DomainValue, 
   const theirExtra = await driverAndPatinaBonus(client, opponent.account_id, opponent.id, their.id);
   const myEstate = ch.account_id ? await estateBonusesOf(client, String(ch.account_id)) : null;
   const theirEstate = opponent.account_id ? await estateBonusesOf(client, String(opponent.account_id)) : null;
-  const mp = Math.round(carPower(my.model_id, my.trim_id, my.tune, ch.speed, my.dmg, my.rarity) * (myEstate?.racePowerMult || 1)) + nos + handlingAdd(h.owned) + myExtra.bonus;
-  const tp = Math.round(carPower(their.model_id, their.trim_id, their.tune, opponent.speed, their.dmg, their.rarity) * (theirEstate?.racePowerMult || 1)) + handlingAdd(h.victimOwned) + theirExtra.bonus;
+  const myWheel = statPerksOf(0, 0, effectiveStat(ch, 'speed', h.owned)).streetRaceMult;
+  const theirWheel = statPerksOf(0, 0, effectiveStat(opponent, 'speed', h.victimOwned)).streetRaceMult;
+  const mp = Math.round(carPower(my.model_id, my.trim_id, my.tune, ch.speed, my.dmg, my.rarity) * (myEstate?.racePowerMult || 1) * myWheel) + nos + handlingAdd(h.owned) + myExtra.bonus;
+  const tp = Math.round(carPower(their.model_id, their.trim_id, their.tune, opponent.speed, their.dmg, their.rarity) * (theirEstate?.racePowerMult || 1) * theirWheel) + handlingAdd(h.victimOwned) + theirExtra.bonus;
   do { mine = mp + rand(0, RACES.VARIANCE); theirs = tp + rand(0, RACES.VARIANCE); } while (mine === theirs);
   const win = mine > theirs;
   const pot = amt * 2;
@@ -367,8 +376,10 @@ export async function pinkSlipRace(ch: CharacterRecord, opponent: DomainValue, b
   const theirExtra = await driverAndPatinaBonus(client, opponent.account_id, opponent.id, their.id);
   const myEstate = ch.account_id ? await estateBonusesOf(client, String(ch.account_id)) : null;
   const theirEstate = opponent.account_id ? await estateBonusesOf(client, String(opponent.account_id)) : null;
-  const mp = Math.round(carPower(my.model_id, my.trim_id, my.tune, ch.speed, my.dmg, my.rarity) * (myEstate?.racePowerMult || 1)) + nos + handlingAdd(h.owned) + myExtra.bonus;
-  const tp = Math.round(carPower(their.model_id, their.trim_id, their.tune, opponent.speed, their.dmg, their.rarity) * (theirEstate?.racePowerMult || 1)) + handlingAdd(h.victimOwned) + theirExtra.bonus;
+  const myWheel = statPerksOf(0, 0, effectiveStat(ch, 'speed', h.owned)).streetRaceMult;
+  const theirWheel = statPerksOf(0, 0, effectiveStat(opponent, 'speed', h.victimOwned)).streetRaceMult;
+  const mp = Math.round(carPower(my.model_id, my.trim_id, my.tune, ch.speed, my.dmg, my.rarity) * (myEstate?.racePowerMult || 1) * myWheel) + nos + handlingAdd(h.owned) + myExtra.bonus;
+  const tp = Math.round(carPower(their.model_id, their.trim_id, their.tune, opponent.speed, their.dmg, their.rarity) * (theirEstate?.racePowerMult || 1) * theirWheel) + handlingAdd(h.victimOwned) + theirExtra.bonus;
   do { mine = mp + rand(0, RACES.VARIANCE); theirs = tp + rand(0, RACES.VARIANCE); } while (mine === theirs);
   const win = mine > theirs;
   const winner = win ? ch : opponent, loser = win ? opponent : ch;

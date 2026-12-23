@@ -27,7 +27,7 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait,
          CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS, effectiveStreetCooldownMs, activeGetawayCar, hasActiveInsideTip,
          HOT_LOOT_CONFIG, ROAD_TO_30_MILESTONES, endgameMilestonesOf, hotDropDistrictOf, hotLootSlotsOf,
-         COMEBACK, CLEAN_HANDS, cleanHandsRankOf, activeSyndicateSynergies } from './rules.ts';
+         COMEBACK, CLEAN_HANDS, cleanHandsRankOf, activeSyndicateSynergies, statPerksOf, type StatPerks } from './rules.ts';
 import { comebackBuffActive, computeAwayDays } from './comeback.ts';
 import { keepsakeBonusesFromTemplateIds, worldGraphKeepsakeBonusesOf, type WorldGraphKeepsakeBonuses } from './worldgraph.ts';
 import { aggregateHotLootFx, rollLoudHotLoot, serializeHotLootRow } from './hotloot.ts';
@@ -669,6 +669,11 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     collectedAssets: (grp.get('empcol') || []).filter((r: DomainValue) => r.k === 'empire_assets').map((r: DomainValue) => String(r.k2)),
     missionsDone: new Set(mdone.rows.map((r: DomainValue) => r.mission_id)),
     tactical,
+    statPerks: statPerksOf(
+      effStat(ch.muscle, 'muscle', idList(as.rows, 'asset_id'), activeGearOf(idList(gear.rows, 'gear_id'), ch.gear_loadout, 3)) + Math.round(Number(hotLootFx.muscle || 0)),
+      effStat(ch.cunning, 'cunning', idList(as.rows, 'asset_id'), activeGearOf(idList(gear.rows, 'gear_id'), ch.gear_loadout, 3)) + Math.round(Number(hotLootFx.cunning || 0)),
+      effStat(ch.speed, 'speed', idList(as.rows, 'asset_id'), activeGearOf(idList(gear.rows, 'gear_id'), ch.gear_loadout, 3)) + Math.round(Number(hotLootFx.speed || 0)),
+    ),
   };
   kitchenSnapshots.set(ownedResult, kitchenSnapshotOf(ownedResult.stash, ownedResult.makings));
   return ownedResult;
@@ -1082,9 +1087,11 @@ export function accrueInMemory(ch: DomainValue, acct: AccountPersistentRecord, o
       const regen = (PACING.ENERGY_REGEN_PER_MIN + (rIdx >= 2 ? PACING.ENERGY_REGEN_RANK_BONUS : 0)) * dtMin;
       ch.energy = Math.max(Number(ch.energy || 0), Math.min(maxE, energyBefore + regen));
     }
-    if (eb.heatDecayMult > 1 && heatBefore > 0) {
+    const speedHeatBonus = characterStatPerks(ch, owned).heatDecayBonus;
+    const totalHeatMult = eb.heatDecayMult + speedHeatBonus;
+    if (totalHeatMult > 1 && heatBefore > 0) {
       const ev = cityEventOf(dayOf());
-      const extraHeatDecay = dtMin * (ev.heatDecay || 1) * (eb.heatDecayMult - 1);
+      const extraHeatDecay = dtMin * (ev.heatDecay || 1) * (totalHeatMult - 1);
       if (extraHeatDecay > 0) ch.heat = Math.max(0, Number(ch.heat || 0) - extraHeatDecay);
     }
     if (eb.hospRecoveryMult > 1) {
@@ -1271,6 +1278,14 @@ export function effectiveStat(
   const base = effStat(ch?.[stat], stat, assets, equippedGear);
   const hl = Number(owned?.hotLootFx?.[stat] || 0);
   return base + Math.round(hl * pvpScale);
+}
+
+export function characterStatPerks(ch: DomainValue, owned: DomainValue = {}): StatPerks {
+  return statPerksOf(
+    effectiveStat(ch, 'muscle', owned),
+    effectiveStat(ch, 'cunning', owned),
+    effectiveStat(ch, 'speed', owned),
+  );
 }
 
 // ── THE CREW BONUS applied (M4.REF_XP, founder-directed 2026-07-31) ──────────────────────────────
@@ -2097,6 +2112,7 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
       + (owned.skills?.has('pack_mule') ? SKILLS.FX.TRUNK_BONUS : 0)
       + (owned.skills?.has('road_boss') ? SKILLS.FX.ROAD_BOSS_TRUNK : 0)
       + ladderFx(acct, 'trunk'),   // mirror trunkCap() exactly — the R5 lesson
+    statPerks: characterStatPerks(ch, owned),
     skills: [...(owned.skills || [])],
     honor: { value: Number(ch.honor || 0), tier: honorTierOf(ch.honor || 0).name,
       peak: Number(acct?.honor_peak || 0), peakTier: honorTierOf(acct?.honor_peak || 0).name,

@@ -43,7 +43,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     });
     app.post('/v1/boxing/exhibition', { preHandler: auth }, async (req: DomainValue) => {
       const fighter = requireFighterId(req.body?.fighter);
-      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Boxing.exhibitionBout(ch, fighter, req.body?.tier, client, h, req.body?.style));
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Boxing.exhibitionBout(ch, fighter, req.body?.tier, client, h, req.body?.style, req.body?.useTonic === true));
     });
     app.post('/v1/boxing/fight/:opponentId', { preHandler: auth }, async (req: DomainValue) => {
       const myFighter = requireFighterId(req.body?.myFighter);

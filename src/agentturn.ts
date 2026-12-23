@@ -2681,6 +2681,31 @@ async function hotLootAndActivityActions(
                 basis: 'Acquires missing conserved materials from the shared Material Exchange for tempering or tool repair.' }));
             }
           }
+          const wgOrders = Array.isArray(wgBoard.orders) ? wgBoard.orders : [];
+          const fillableOrder = wgOrders
+            .filter((o: DomainValue) => String(o.buyerAccountId || '') !== String(ch.account_id) && Number(o.remainingQty || 0) > 0)
+            .map((o: DomainValue) => {
+              const tpl = String(o.templateId || '');
+              const have = isSteelMaterialTemplate(tpl)
+                ? (matCounts.get('mat:scrap_steel') || 0) + (matCounts.get('material:salvaged_steel') || 0)
+                : (matCounts.get(tpl) || 0);
+              const spare = neededMaterials.has(tpl) ? Math.max(0, have - 4) : have;
+              const fillQty = Math.min(spare, Number(o.remainingQty || 0));
+              const unit = Number(o.unitPrice || 0);
+              return { o, fillQty, net: Math.floor(fillQty * unit * 0.95), unit };
+            })
+            .filter((x: DomainValue) => x.fillQty >= 1 && x.unit >= Math.floor((BENCH_PRICE[String(x.o.templateId)] || 200) * 0.7))
+            .sort((a: DomainValue, b: DomainValue) => b.net - a.net)[0];
+          if (fillableOrder) {
+            out.push(valued({
+              id: `wg:market:fill:${fillableOrder.o.id}`, kind: 'wg_market_fill',
+              label: `Fill ${fillableOrder.fillQty}× ${fillableOrder.o.title || fillableOrder.o.templateId} buy order (+$${fillableOrder.net.toLocaleString()} net)`,
+              method: 'POST', path: `/v1/market/wg/orders/${fillableOrder.o.id}/fill`, body: { qty: fillableOrder.fillQty }, executable: true,
+              cost: { materials: [{ templateId: fillableOrder.o.templateId, qty: fillableOrder.fillQty }] },
+              reward: { cash: fillableOrder.net }, risk: { level: 'none' },
+            }, { cash: fillableOrder.net, respect: 2, confidence: 1,
+              basis: 'Fills an escrowed player/agent buy order on the Material Exchange for instant cash.' }));
+          }
           const myOpenWg = wgListings.filter((l: DomainValue) => String(l.sellerAccountId || '') === String(ch.account_id)).length;
           if (myOpenWg < 3) {
             const surplusEntry = Object.keys(WG_TRADEABLE_MATERIALS)

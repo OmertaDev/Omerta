@@ -327,7 +327,7 @@ delete process.env.DEEDS_SHAKE_P;
   await pool.query("DELETE FROM gang_members WHERE gang_id='g2c'");
   await pool.query("DELETE FROM gangs WHERE id='g2c'");
   // (3) THE FOUNDRY BILL — a separate discovered foundry property gets its district discount.
-  await pool.query('UPDATE characters SET cash=10000000, cb=20, respect=5760 WHERE id=$1', [b.id]);
+  await pool.query('UPDATE characters SET cash=10000000, cb=20, respect=5760, cunning=10 WHERE id=$1', [b.id]);
   const c0 = CONSUMABLES[0];
   const cashPre = await cashOf(b.id);
   await call('POST', `/v1/workshop/craft/${c0.id}`, { token: b.token });
