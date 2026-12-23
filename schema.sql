@@ -6059,6 +6059,27 @@ CREATE TABLE IF NOT EXISTS family_war_history (
 CREATE INDEX IF NOT EXISTS idx_family_war_history_pair_truce
   ON family_war_history (pair_id, truce_until DESC);
 
+-- Wave 3: Audited invariant checkpoints, async Family Heist standby roster, and Cartel Proxy Wars
+CREATE TABLE IF NOT EXISTS invariant_checkpoints (
+  name TEXT PRIMARY KEY,
+  baseline_drift DOUBLE PRECISION NOT NULL DEFAULT 0,
+  reason TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS heist_standby BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE gangs ADD COLUMN IF NOT EXISTS cartel_war_id TEXT;
+ALTER TABLE gangs ADD COLUMN IF NOT EXISTS cartel_war_name TEXT;
+ALTER TABLE gangs ADD COLUMN IF NOT EXISTS cartel_war_ops INT NOT NULL DEFAULT 0;
+ALTER TABLE gangs ADD COLUMN IF NOT EXISTS cartel_war_target_ops INT NOT NULL DEFAULT 0;
+ALTER TABLE gangs ADD COLUMN IF NOT EXISTS cartel_war_started_at TIMESTAMPTZ;
+ALTER TABLE gangs ADD COLUMN IF NOT EXISTS cartel_war_ends_at TIMESTAMPTZ;
+ALTER TABLE gangs ADD COLUMN IF NOT EXISTS cartel_war_cooldown_until TIMESTAMPTZ;
+
+ALTER TABLE family_war_history ADD COLUMN IF NOT EXISTS war_kind TEXT NOT NULL DEFAULT 'pvp';
+
+
 
 
 

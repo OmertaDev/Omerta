@@ -1,7 +1,7 @@
 import type { CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE SEASON HAS AN ENDING — the arc over the 90-day (3-month) season.
 import { SEASON_LEN, SEASON_PHASES, SEASON_ACTS, HALFTIME_CUP_DAY, OPENING_SPRINT_DAYS, seasonPhaseOf, seasonPhaseLeft, seasonActOf, seasonActLeft, seasonDayOf, seasonDaysLeft,
-         seasonIdxOf, seasonModOf, DISTRICTS, M3, LANDMARKS, HOT_LOOT_CATALOG } from './rules.ts';
+         seasonIdxOf, seasonModOf, DISTRICTS, M3, LANDMARKS, HOT_LOOT_CATALOG, houseAgentSqlCondition, nonHouseAgentSqlFilter } from './rules.ts';
 import { seasonStanding, captureSeasonSnapshots } from './standing.ts';
 import { clearArenaCache, computeSeasonCupWinners, type SeasonCupWinner } from './arena.ts';
 import { activeReferendumEffects } from './referendum.ts';
@@ -49,7 +49,9 @@ export async function seasonBoard(pool: DbPool, limit = 12) {
               COALESCE(ap.clean_streak_best, 0) AS clean_streak_best
          FROM characters c
          JOIN account_persistent ap ON ap.account_id = c.account_id
+         JOIN accounts a ON a.id = c.account_id
         WHERE c.alive AND NOT COALESCE(c.is_npc, false) AND NOT COALESCE(ap.npc_flag, false)
+          AND COALESCE(a.status, 'active') <> 'banned' AND ${nonHouseAgentSqlFilter('a')}
         ORDER BY (COALESCE(ap.caper_best_score, 0) + COALESCE(c.season_kills, 0) * 180 + COALESCE(ap.clean_streak_best, 0) * 45 + COALESCE(ap.caper_streak, 0) * 60) DESC,
                  c.name ASC
         LIMIT 10`,
@@ -83,7 +85,9 @@ export async function seasonBoard(pool: DbPool, limit = 12) {
               COALESCE(ap.cartel_damage, 0) AS cartel_damage
          FROM characters c
          JOIN account_persistent ap ON ap.account_id = c.account_id
+         JOIN accounts a ON a.id = c.account_id
         WHERE c.alive AND NOT COALESCE(c.is_npc, false) AND NOT COALESCE(ap.npc_flag, false)
+          AND COALESCE(a.status, 'active') <> 'banned' AND ${nonHouseAgentSqlFilter('a')}
         ORDER BY (COALESCE(c.season_kills, 0) * 200 + COALESCE(ap.heists_pulled, 0) * 120 + FLOOR(SQRT(GREATEST(0, COALESCE(ap.cartel_damage, 0)))) * 2) DESC,
                  c.name ASC
         LIMIT 10`,
@@ -532,13 +536,64 @@ export async function settleSeasonMilestones(
       return awarded;
     };
 
+    const repairHouseAgentMilestone = async (
+      milestone: 'opening_sprint' | 'halftime_cup',
+      latchCol: 'sprint_settled' | 'halftime_settled',
+    ) => {
+      const hasHouse = (await client.query(
+        `SELECT 1
+           FROM season_milestone_awards m
+           JOIN accounts a ON a.id = m.account_id
+          WHERE m.season=$1 AND m.milestone=$2 AND ${houseAgentSqlCondition('a')}
+          LIMIT 1`,
+        [season, milestone],
+      )).rows.length > 0;
+      if (!hasHouse) return 0;
+      const allExisting = (await client.query(
+        `SELECT account_id, character_id, prestige_awarded, steel_awarded
+           FROM season_milestone_awards
+          WHERE season=$1 AND milestone=$2
+          ORDER BY rank ASC
+          FOR UPDATE`,
+        [season, milestone],
+      )).rows as Array<{ account_id: string; character_id: string; prestige_awarded: number; steel_awarded: number }>;
+      for (const row of allExisting) {
+        const p = Number(row.prestige_awarded || 0);
+        const s = Number(row.steel_awarded || 0);
+        if (p > 0) {
+          await client.query(
+            'UPDATE account_persistent SET prestige = GREATEST(0, COALESCE(prestige, 0) - $2) WHERE account_id=$1',
+            [row.account_id, p],
+          );
+        }
+        if (s > 0) {
+          await client.query(
+            'UPDATE characters SET shipment = GREATEST(0, COALESCE(shipment, 0) - $2) WHERE id=$1 AND alive',
+            [row.character_id, s],
+          );
+        }
+      }
+      await client.query(
+        'DELETE FROM season_milestone_awards WHERE season=$1 AND milestone=$2',
+        [season, milestone],
+      );
+      await client.query(
+        `UPDATE season_records SET ${latchCol}=false WHERE season=$1`,
+        [season],
+      );
+      return allExisting.length;
+    };
+
     if (dueSprint) {
+      await repairHouseAgentMilestone('opening_sprint', 'sprint_settled');
       const sRows = (await client.query(
         `SELECT c.id, c.account_id, c.name, COALESCE(ap.agent_flag, false) AS is_agent,
                 (COALESCE(ap.caper_best_score, 0) + COALESCE(c.season_kills, 0) * 180 + COALESCE(ap.clean_streak_best, 0) * 45 + COALESCE(ap.caper_streak, 0) * 60) AS score
            FROM characters c
            JOIN account_persistent ap ON ap.account_id = c.account_id
+           JOIN accounts a ON a.id = c.account_id
           WHERE c.alive AND NOT COALESCE(c.is_npc, false) AND NOT COALESCE(ap.npc_flag, false)
+            AND COALESCE(a.status, 'active') <> 'banned' AND ${nonHouseAgentSqlFilter('a')}
           ORDER BY score DESC, c.name ASC
           LIMIT 3`,
       )).rows as Array<{ id: string; account_id: string; name: string; is_agent: boolean; score: number | string }>;
@@ -550,12 +605,15 @@ export async function settleSeasonMilestones(
     }
 
     if (dueHalftime) {
+      await repairHouseAgentMilestone('halftime_cup', 'halftime_settled');
       const hRows = (await client.query(
         `SELECT c.id, c.account_id, c.name, COALESCE(ap.agent_flag, false) AS is_agent,
                 (COALESCE(c.season_kills, 0) * 200 + COALESCE(ap.heists_pulled, 0) * 120 + FLOOR(SQRT(GREATEST(0, COALESCE(ap.cartel_damage, 0)))) * 2) AS score
            FROM characters c
            JOIN account_persistent ap ON ap.account_id = c.account_id
+           JOIN accounts a ON a.id = c.account_id
           WHERE c.alive AND NOT COALESCE(c.is_npc, false) AND NOT COALESCE(ap.npc_flag, false)
+            AND COALESCE(a.status, 'active') <> 'banned' AND ${nonHouseAgentSqlFilter('a')}
           ORDER BY score DESC, c.name ASC
           LIMIT 3`,
       )).rows as Array<{ id: string; account_id: string; name: string; is_agent: boolean; score: number | string }>;

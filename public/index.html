@@ -3361,6 +3361,18 @@
       return body.standinHired
         ? `Specialist stand-in hired for the ${txt(body.role)} seat ($${fmt(body.fee)}).`
         : (body.openToAgents ? 'Crew Heist opened to autonomous agents.' : 'Crew Heist closed to autonomous agents.');
+    if (!body?.error && body?.op === 'collect_all')
+      return body.anythingCollected
+        ? `Collected $${fmt(body.totalCash || 0)}${body.kitchenBatches ? ` + ${fmt(body.kitchenBatches)} cooked batch${body.kitchenBatches === 1 ? '' : 'es'}` : ''} across your empire.`
+        : 'Nothing ready to collect right now.';
+    if (!body?.error && body?.op === 'heist_standby')
+      return body.standby
+        ? 'Family Heist Standby ON — your boss can pull your crew loadout into Family scores while you are away.'
+        : 'Family Heist Standby OFF.';
+    if (!body?.error && body?.op === 'heist_recruit_standby')
+      return `Recruited ${body.recruitedName || 'teammate'} from Family Standby as ${body.role || 'crew'} (${body.crew}/${body.crewMax} seated).`;
+    if (!body?.error && body?.op === 'cartel_war_declared')
+      return `Cartel Proxy War declared against ${body.cartelName || 'Cartel Syndicate'} — score ${fmt(body.targetOps || 25)} War Ops in 48h ($${fmt(body.cost || 0)} treasury).`;
     if (!body?.error && body?.collect === 'rounds')
       return `Rounds complete — netted $${fmt(body.netPersonal)} personal${body.territoryCollected ? ` + $${fmt(body.territoryCollected)} to family treasury` : ''}${body.runnerFee ? ` ($${fmt(body.runnerFee)} runner fee)` : ''}${body.skippedHot ? ` · skipped ${body.skippedHot} raid-hot front${body.skippedHot === 1 ? '' : 's'}` : ''}.`;
     if (!body?.error && body?.skippedHot !== undefined && body?.collected !== undefined && !body?.collect)
@@ -10163,14 +10175,19 @@
       ${(() => {
         const activeWars = Array.isArray(wr.activeWars) ? wr.activeWars : [];
         const myWar = activeWars.find((w) => w.isMine) || activeWars[0] || null;
+        const cWar = wr.cartelWar || null;
+        const cFactions = Array.isArray(wr.cartelFactions) ? wr.cartelFactions : [];
         const chronicles = Array.isArray(wr.recentChronicles) ? wr.recentChronicles : [];
         const recentWars = Array.isArray(wr.recentWars) ? wr.recentWars : [];
-        if (!myWar && !chronicles.length && !recentWars.length) return '';
+        if (!myWar && !cWar && !chronicles.length && !recentWars.length && !canCommand) return '';
         const tot = myWar ? Math.max(1, Number(myWar.us.score || 0) + Number(myWar.them.score || 0)) : 1;
         const usPct = myWar ? Math.round((Number(myWar.us.score || 0) / tot) * 100) : 50;
+        const cPct = cWar ? Math.min(100, Math.round((Number(cWar.ops || 0) / Math.max(1, Number(cWar.targetOps || 25))) * 100)) : 0;
         const shareText = myWar
           ? `[${myWar.us.tag}] ${myWar.us.name} (${myWar.us.score}) vs [${myWar.them.tag}] ${myWar.them.name} (${myWar.them.score}) — live Family War in OMERTÀ!`
-          : chronicles[0]?.headline || 'Family War Chronicle in OMERTÀ';
+          : cWar
+            ? `[${g.tag}] ${g.name} vs ${cWar.cartelName} (${cWar.ops}/${cWar.targetOps} ops) — Cartel Proxy War in OMERTÀ!`
+            : chronicles[0]?.headline || 'Family War Chronicle in OMERTÀ';
         const body = `
           ${myWar ? `<div class="card" style="border-color:${myWar.isMine ? 'var(--blood)' : 'var(--gold)'};margin-bottom:8px">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
@@ -10194,10 +10211,30 @@
               <button type="button" class="act" id="war-room-copy">Copy War Dispatch</button>
             </div>
           </div>` : ''}
+          ${!myWar && cWar ? `<div class="card" style="border-color:var(--gold);margin-bottom:8px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="t">CARTEL PROXY WAR · vs ${esc(cWar.cartelName)}</span>
+              <span class="chip good">${fmt(cWar.ops)}/${fmt(cWar.targetOps)} ops · ${mins(cWar.remainingSeconds)} left</span>
+            </div>
+            <div style="height:8px;background:#261a1d;border-radius:4px;overflow:hidden;margin:6px 0"><div style="height:100%;width:${cPct}%;background:var(--gold)"></div></div>
+            <div class="d" style="font-size:11.5px">Score ${fmt(cWar.targetOps)} War Ops via Command Operations, convoy ambushes (+3), or port piracy (+3). MVP earns +1 Cut Swiss Steel &amp; +6 prestige.</div>
+            ${canCommand && (wr.warActions || []).length ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line2)">
+              <div class="d" style="font-size:11.5px;color:var(--gold)"><b>Active War Operations</b>${wr.warActionCdSeconds > 0 ? ` · <span class="chip cold">cd ${mins(wr.warActionCdSeconds)}</span>` : ''}</div>
+              <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap">${wr.warActions.map((wa) => `<button type="button" class="act" data-waraction="${esc(wa.id)}" title="${esc(wa.desc)}"${wr.warActionCdSeconds > 0 ? ' disabled' : ''}>${esc(wa.name)} ($${fmt(wa.cost)} · +${wa.warOpsPoints} ops)</button>`).join('')}</div>
+            </div>` : ''}
+          </div>` : ''}
+          ${!myWar && !cWar && canCommand && cFactions.length ? `<div class="card" style="margin-bottom:8px;border-color:var(--line2)">
+            <span class="t">Cartel Proxy War</span> <span class="chip">$${fmt(wr.cartelWarCost || 100000)} treasury · 48h · ${fmt(wr.cartelWarTargetOps || 25)} ops</span>
+            <div class="d" style="font-size:11.5px;margin-top:4px">No rival family open? Strike an NPC syndicate to keep your War Room active. Real PvP wars always override proxy wars.</div>
+            <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap;align-items:center">
+              <select id="cartel-war-faction">${cFactions.map((cf) => `<option value="${esc(cf.id)}">${esc(cf.name)} (${esc(cf.turf)})</option>`).join('')}</select>
+              <button type="button" class="act prime" id="cartel-war-go"${wr.cartelWarCdSeconds > 0 ? ' disabled' : ''}>${wr.cartelWarCdSeconds > 0 ? `Regrouping (${mins(wr.cartelWarCdSeconds)})` : 'Declare Cartel Proxy War'}</button>
+            </div>
+          </div>` : ''}
           ${recentWars.length ? `<div style="margin-top:6px"><div class="d" style="font-size:11.5px;color:var(--gold)"><b>Settled War Receipts</b></div>
             ${recentWars.slice(0, 4).map((rw) => `<div class="d" style="font-size:11.5px;margin-top:3px">· <b>${esc(rw.winnerName)}</b> def. ${esc(rw.loserName)} (${fmt(rw.winnerScore)}–${fmt(rw.loserScore)} · ops ${fmt(rw.winnerOps)}–${fmt(rw.loserOps)})${rw.spoils > 0 ? ` · spoils $${fmt(rw.spoils)}` : ''}${rw.garrisonStripped > 0 ? ` · -${fmt(rw.garrisonStripped)} garrison (${esc(rw.districtPressured || '')})` : ''}${rw.mvpName ? ` · MVP <b>${esc(rw.mvpName)}</b>` : ''}${rw.truceSeconds > 0 ? ` · <span class="chip">72h truce ${mins(rw.truceSeconds)}</span>` : ''}</div>`).join('')}</div>` : ''}
           ${chronicles.length ? `<div class="d" style="font-size:11.5px;margin-top:6px"><b>Recent War Chronicles:</b> ${chronicles.slice(0, 4).map((c) => `${esc(c.headline)}`).join(' · ')}</div>` : ''}`;
-        return sect('fam-war-room', 'War Room & Chronicles', myWar ? `${activeWars.length} live war${activeWars.length === 1 ? '' : 's'} · rival T2+ fronts & shareable dispatches` : `${recentWars.length || chronicles.length} recent record${(recentWars.length || chronicles.length) === 1 ? '' : 's'}`, body, Boolean(myWar?.isMine));
+        return sect('fam-war-room', 'War Room & Chronicles', myWar ? `${activeWars.length} live war${activeWars.length === 1 ? '' : 's'} · rival T2+ fronts & shareable dispatches` : cWar ? `Cartel Proxy War live (${fmt(cWar.ops)}/${fmt(cWar.targetOps)} ops)` : `${recentWars.length || chronicles.length} recent record${(recentWars.length || chronicles.length) === 1 ? '' : 's'}`, body, Boolean(myWar?.isMine || cWar));
       })()}
       <div class="card" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
         <span class="t">Armory &amp; Recruiting</span>
@@ -10431,6 +10468,8 @@
     }; }
     t.querySelectorAll('[data-waraction]').forEach((b) => b.onclick = () =>
       act('POST', '/v1/gangs/war/action', { actionId: b.dataset.waraction }).then(() => renderFamily()));
+    { const cwg = t.querySelector('#cartel-war-go'); if (cwg) cwg.onclick = () =>
+      act('POST', '/v1/gangs/war/cartel', { factionId: t.querySelector('#cartel-war-faction')?.value || 'los_muertos' }).then(() => renderFamily()); }
     t.querySelectorAll('[data-spec]').forEach((b) => b.onclick = () => {
       const sel = $(`#spec-${b.dataset.spec}`); act('POST', `/v1/territory/${b.dataset.spec}/specialist`, { memberId: sel && sel.value }).then(() => renderFamily()); });
     t.querySelectorAll('[data-terrop]').forEach((b) => b.onclick = () => act('POST', `/v1/territory/${b.dataset.terrop}/op`, {}).then(() => renderFamily()));
@@ -12915,6 +12954,42 @@ async function renderStart() {
           ${phoneUnread > 0 ? '<button type="button" class="act" id="start-briefing-phone">Open Phone</button>' : ''}
         </div>` : ''}
       </section>` : '';
+    const rd = dy.returnDigest || null;
+    const showDigestCard = !firstJobBeat && rd && (
+      Number(rd.pending?.totalCash || 0) >= 100
+      || Number(rd.pending?.kitchenBatches || 0) > 0
+      || Number(rd.unread?.total || 0) > 0
+      || Number(rd.cloudShift?.ticksExecuted || 0) > 0
+    );
+    const returnDigestCard = showDigestCard ? `
+      <section class="card" id="start-return-digest" aria-label="While You Were Out" style="margin-bottom:12px;border-color:var(--gold)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="t" style="color:var(--gold)">While You Were Out · S${fmt(rd.seasonPulse?.season || 0)} Day ${fmt(rd.seasonPulse?.day || 1)}</span>
+          <span class="chip">${esc(rd.seasonPulse?.actName || 'Season Active')} · ${esc(rd.seasonPulse?.nextMilestoneLabel || 'Season Crown')} in ${fmt(rd.seasonPulse?.nextMilestoneDays || 0)}d</span>
+        </div>
+        <div class="d" style="margin-top:6px">
+          ${Number(rd.pending?.totalCash || 0) > 0 || Number(rd.pending?.kitchenBatches || 0) > 0
+            ? `Ready to collect: <b>$${fmt(rd.pending.totalCash || 0)}</b>${rd.pending.fronts ? ` (fronts $${fmt(rd.pending.fronts)})` : ''}${rd.pending.territory ? ` (turf $${fmt(rd.pending.territory)})` : ''}${rd.pending.tribute ? ` (tribute $${fmt(rd.pending.tribute)})` : ''}${rd.pending.kitchenBatches ? ` · <b>${fmt(rd.pending.kitchenBatches)} cooked batch${rd.pending.kitchenBatches === 1 ? '' : 'es'}</b>` : ''}.`
+            : 'Passive clocks are clear.'}
+          ${rd.unread?.total > 0 ? ` Unread dispatches: <b>${fmt(rd.unread.total)}</b>${rd.unread.war ? ` (${fmt(rd.unread.war)} war)` : ''}${rd.unread.vendetta ? ` (${fmt(rd.unread.vendetta)} vendetta)` : ''}${rd.unread.milestones ? ` (${fmt(rd.unread.milestones)} awards)` : ''}.` : ''}
+          ${rd.cloudShift?.ticksExecuted > 0 ? ` Cloud Shift: <b>${fmt(rd.cloudShift.ticksExecuted)}</b> turns${rd.cloudShift.lastSummary ? ` (${esc(rd.cloudShift.lastSummary)})` : ''}.` : ''}
+        </div>
+        ${rd.collectAll?.ready ? `<div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
+          <button type="button" class="act prime" id="start-collect-all">Collect All${rd.collectAll.totalCash > 0 ? ` ($${fmt(rd.collectAll.totalCash)})` : ''} →</button>
+        </div>` : ''}
+      </section>` : '';
+    const activationCard = (!firstJobBeat && rd?.activation?.active && Array.isArray(rd.activation.steps) && rd.activation.steps.length) ? `
+      <section class="card" id="start-activation-card" aria-label="First 5 Levels Guide" style="margin-bottom:12px;border-color:var(--neon)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="t" style="color:var(--neon)">First 5 Levels — Hit the Ground Running</span>
+          <span class="chip good">${fmt(rd.activation.completedCount)}/${fmt(rd.activation.totalSteps)} done</span>
+        </div>
+        <div style="margin-top:6px">${rd.activation.steps.map((actStep) => `
+          <div class="row" style="padding:4px 0;border-bottom:1px solid #1a1a22;gap:8px">
+            <span>${actStep.done ? '✓' : '○'} <b style="${actStep.done ? 'color:var(--dim);text-decoration:line-through' : ''}">${esc(actStep.label)}</b>${!actStep.done && actStep.target > 1 ? ` <span class="d">(${fmt(actStep.progress)}/${fmt(actStep.target)})</span>` : ''}</span>
+            ${actStep.done ? '<span class="chip good">done</span>' : `<button type="button" class="act prime" data-go-tab="${esc(actStep.tab)}">Go →</button>`}
+          </div>`).join('')}</div>
+      </section>` : '';
     const fpCoop = dy.flashpointCoop || null;
     const showFpCoopCard = !firstJobBeat && Number(me?.level || 1) >= 2 && fpCoop && !fpCoop.settled && !fpCoop.joinedRole && Number(fpCoop.filledCount || 0) < Number(fpCoop.totalRoles || 4);
     const flashpointCoopCard = showFpCoopCard ? `
@@ -13405,7 +13480,7 @@ async function renderStart() {
         <div class="row" style="flex-wrap:wrap;gap:6px">${waiting.destinations.map(d=>`<button class="act" data-go-tab="${d.tab}">${esc(d.label)}</button>`).join('')}${typeof Notification !== 'undefined' && Notification.permission === 'default' ? '<button class="act" type="button" onclick="document.getElementById(\'btn-alerts\')?.click()">Alert me when clocks clear</button>' : ''}</div></details>` : ''}
       ${(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}
       <details class="start-tour"><summary>Find your path through the city</summary><div id="start-tour-content"></div></details>
-      <div class="start-daily">${!firstJobBeat ? paperCard : ''}${morningBriefingCard}${flashpointCoopCard}${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
+      <div class="start-daily">${!firstJobBeat ? paperCard : ''}${activationCard}${returnDigestCard}${morningBriefingCard}${flashpointCoopCard}${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
       ${sect('start-missions', 'Family missions', 'Story jobs, requirements, and rewards', missionsMarkup, Boolean(ob.allDone || Number(me?.level || 1) >= 2))}
       ${sect('start-outreach', 'Your crew starts with a name', `Overdrives, referral links, sharing, and the recruiters${ob.referral?.canClaim ? ' · name who sent you' : ''}`, outreachMarkup)}
       ${sect('start-city', 'Around the city', 'Events, the weekly bulletin, and your people', `${primeCard}${bulletinBanner}${chronicleCard}${eventStrip}${resultsStrip}${!(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}`)}
@@ -13452,6 +13527,21 @@ async function renderStart() {
     if (fjl) fjl.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'loud' }).then(() => renderStart());
     t.querySelectorAll('[data-open-book]').forEach((b) => { b.onclick = () => openBookDrawer(); });
     t.querySelectorAll('[data-dilemma]').forEach((b) => { b.onclick = () => act('POST', '/v1/callbacks/dilemma', { choice: b.dataset.dilemma }).then(() => renderStart()); });
+    const collectAllBtn = t.querySelector('#start-collect-all');
+    if (collectAllBtn) {
+      collectAllBtn.onclick = async () => {
+        collectAllBtn.disabled = true;
+        try {
+          const res = await act('POST', '/v1/day/collect-all', {});
+          if (res?.totalCash > 0 || res?.kitchenBatches > 0) {
+            toast(`Collected $${fmt(res.totalCash || 0)}${res.kitchenBatches ? ` + ${fmt(res.kitchenBatches)} batch${res.kitchenBatches === 1 ? '' : 'es'}` : ''}.`);
+          }
+          await renderStart();
+        } finally {
+          if (collectAllBtn.isConnected) collectAllBtn.disabled = false;
+        }
+      };
+    }
     const briefSweep = t.querySelector('#start-briefing-sweep');
     if (briefSweep && briefingOps.length) {
       briefSweep.onclick = async () => {
@@ -17287,6 +17377,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${homePrep?.active ? `<div class="card" style="border-color:var(--gold);margin-bottom:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between"><span><span class="chip good">🧩 DEED HOME PREP ACTIVE</span> <span class="d">+${Math.round(Number(homePrep.heistOddsBonus || homePrep.crimeOddsBonus || 0.05) * 100)}% heist &amp; crime odds${homePrep.remainingSeconds ? ` · ${mins(homePrep.remainingSeconds)} left` : ''}</span></span><button type="button" class="act" data-go-tab="deeds">Deed Home →</button></div>` : ''}
       ${hb.you ? `<div class="card"><span class="t">YOUR JACKET</span>
         <span class="chip">${esc(hb.you.rank)}</span> <span class="d">${hb.you.pulled} score${hb.you.pulled === 1 ? '' : 's'} pulled</span>
+        <button type="button" class="act" id="heist-standby-toggle" data-nextstandby="${hb.you.standby ? '0' : '1'}" style="margin-left:6px">${hb.you.standby ? '✅ Family Standby ON' : '📞 Family Standby OFF'}</button>
         ${hb.you.hotLoot > 0 ? `<div style="margin-top:6px">🔥 <b>hot loot: $${fmt(hb.you.hotLoot)}</b> <span class="d">— fence it at today's rate (draws heat; a killer loots half if you're marked)</span>
           <button class="act" data-do="POST /v1/heists/fence"${groundOff('The fence')}>fence it</button></div>` : ''}</div>` : ''}
       ${my ? `
@@ -17299,6 +17390,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             <select data-standinrole="${my.id}" aria-label="Specialist stand-in role">${(my.rolesOpen || []).map((ro) => `<option value="${esc(ro)}">${esc(ro)}</option>`).join('')}</select>
             <button class="act" data-standinheist="${my.id}">🕶 specialist stand-in ($${fmt(my.standinFee || 15000)})</button>
             ${my.job !== 'inside' ? `<button class="act" data-agentopenheist="${my.id}" data-nextopen="${my.openToAgents ? '0' : '1'}">${my.openToAgents ? '🤖 close AI seats' : '🤖 open seats to AI agents'}</button>` : ''}
+          </div>` : ''}
+          ${my.leader && my.familyStandbyReady ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <select data-standbyrole="${my.id}" aria-label="Family standby role">${(my.rolesOpen || []).map((ro) => `<option value="${esc(ro)}">${esc(ro)}</option>`).join('')}</select>
+            <button class="act prime" data-recruitstandby="${my.id}">📞 call Family Standby (${fmt(my.familyStandbyCount || 0)} ready)</button>
           </div>` : ''}
           ${my.leader && my.familyBackupReady ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
             <select data-fambackuprole="${my.id}" aria-label="Family specialist backup role">${(my.rolesOpen || []).map((ro) => `<option value="${esc(ro)}">${esc(ro)}</option>`).join('')}</select>
@@ -17448,6 +17543,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', `/v1/heists/${b.dataset.standinheist}/standin`, { role: t.querySelector(`[data-standinrole="${b.dataset.standinheist}"]`).value }).then(() => renderScores()));
     t.querySelectorAll('[data-fambackupheist]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/heists/${b.dataset.fambackupheist}/family-backup`, { role: t.querySelector(`[data-fambackuprole="${b.dataset.fambackupheist}"]`).value }).then(() => renderScores()));
+    t.querySelectorAll('[data-recruitstandby]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/heists/${b.dataset.recruitstandby}/recruit-standby`, { role: t.querySelector(`[data-standbyrole="${b.dataset.recruitstandby}"]`).value }).then(() => renderScores()));
+    { const sbt = t.querySelector('#heist-standby-toggle'); if (sbt) sbt.onclick = () =>
+      act('POST', '/v1/heists/standby', { ready: sbt.dataset.nextstandby === '1' }).then(() => renderScores()); }
     t.querySelectorAll('[data-agentopenheist]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/heists/${b.dataset.agentopenheist}/standin`, { openToAgents: b.dataset.nextopen === '1' }).then(() => renderScores()));
     const cvOpen = t.querySelector('#cv-open');
@@ -18959,7 +19058,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       tribute: () => `${d.who || 'someone'} kicked tribute up to the family`,
       war_declared: () => `WAR: ${d.attacker || d.by || 'a family'} declared on ${d.defender || d.on || 'a rival'}`,
       war_over: () => `the war is over — ${d.winner || 'a family'} took it`,
-      war_mvp: () => `🏆 War MVP vs ${d.against || 'rivals'} (${d.winnerScore ?? 0}–${d.loserScore ?? 0}) — +${d.steelAwarded || 2} Cut Swiss Steel, +${d.prestigeAwarded || 10} prestige`,
+      war_mvp: () => `🏆 War MVP vs ${d.against || d.rival || 'rivals'}${d.winnerScore != null ? ` (${d.winnerScore}–${d.loserScore ?? 0})` : ''} — +${d.steelAwarded ?? d.steel ?? 2} Cut Swiss Steel, +${d.prestigeAwarded ?? d.prestige ?? 10} prestige`,
+      heist_standby_joined: () => `📞 ${d.leader || 'Your boss'} pulled you from Family Standby into ${d.name || 'a Crew Heist'} (${d.role || 'crew'})`,
       season_milestone_won: () => `🏅 ${d.label || 'Season Milestone'} (#${d.rank || 1}) — +${d.prestige || 0} prestige, +${d.steel || 0} Cut Swiss Steel${d.gearName ? ` + ${d.gearName}` : ''}`,
       npc_aggression: () => `${d.family || 'an outfit'} have opened hostilities${d.target ? ` on the ${d.target}` : ' on your family'} — their guns are coming`,
       npc_pact_signed: () => `${d.npc || d.family || 'an outfit'} came to the table — a peace pact is sworn`,

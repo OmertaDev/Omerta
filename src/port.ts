@@ -10,6 +10,7 @@ import { laneHeat, heatLane } from './notoriety.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { pactActive } from './diplomacy.ts';
 import { recordInfrastructureWarPoints } from './social/shared.ts';
+import { recordCartelWarOps } from './social/gangs.ts';
 import { activeDistrictRacketAura } from './territory.ts';
 import { grantMaterial } from './items.ts';
 
@@ -556,6 +557,10 @@ export async function interceptRun(ch: CharacterRecord, targetBoatId: DomainValu
         const warNext = await recordInfrastructureWarPoints(client, h.owned.gangId, runnerGangId, 3, ch.id);
         if (warNext > 0) warOpsPoints = 3;
       }
+    }
+    if (warOpsPoints === 0 && h.owned.gangId) {
+      const cWar = await recordCartelWarOps(client, h.owned.gangId, 3, ch.id, ch);
+      if (cWar.added > 0) warOpsPoints = cWar.added;
     }
     const steelBonus = (warOpsPoints > 0 || Number(route?.minLvl || 1) >= 20) ? 1 : 0;
     if (steelBonus > 0) ch.shipment = Number(ch.shipment || 0) + steelBonus;

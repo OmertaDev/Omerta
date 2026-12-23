@@ -3,6 +3,7 @@ import type { DbPool, DomainValue, Queryable } from './types.ts';
 // Lets non-technical players launch an agent in one click on /play, close their phone/browser tab,
 // and return to live progress — while preserving a 30x cadence edge for external MCP / custom AI bots.
 import { GameError } from './game.ts';
+import { isHouseAgentAccount } from './rules.ts';
 import { normalizeClientIp } from './client-ip.ts';
 import { executeAutonomousTurnForAccount } from './house-agents.ts';
 
@@ -87,7 +88,7 @@ export async function startCloudShift(
     if (!acct || acct.status === 'banned') {
       throw new GameError('banned', 'This account cannot run a Cloud Shift.');
     }
-    if (!acct.agent_flag || acct.npc_flag || (acct.auth_provider === 'agent' && String(acct.auth_subject || '').startsWith('house_agent:'))) {
+    if (!acct.agent_flag || acct.npc_flag || isHouseAgentAccount(acct)) {
       throw new GameError('agent_only', 'Cloud Shift is available for autonomous agent accounts only.');
     }
     const living = (await client.query(

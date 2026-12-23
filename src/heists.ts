@@ -409,6 +409,110 @@ export async function standInHeist(ch: CharacterRecord, heistId: DomainValue, bo
   };
 }
 
+export async function setHeistStandby(ch: CharacterRecord, ready: boolean, client: PoolClientLike) {
+  const next = Boolean(ready);
+  await client.query('UPDATE characters SET heist_standby=$2 WHERE id=$1', [ch.id, next]);
+  ch.heist_standby = next;
+  return { ok: true, op: 'heist_standby', standby: next };
+}
+
+export async function recruitFamilyStandbyHeist(
+  ch: CharacterRecord,
+  heistId: DomainValue,
+  body: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'Nobody calls in family crew from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "Not in your condition. See the Doc first.");
+  if (safeHoused(ch)) throw new GameError('safe', "No jobs from a safehouse — a shield, not a bunker.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No jobs while under marshal protection.');
+  const gangId = h.owned?.gangId;
+  if (!gangId) throw new GameError('no_gang', 'Join or found a Family to call standby crew.');
+  const row = (await client.query("SELECT * FROM crew_heists WHERE id=$1 AND status='planning' FOR UPDATE", [heistId])).rows[0];
+  if (!row) throw new GameError('no_heist', 'That job is gone.');
+  if (row.leader_character !== ch.id) throw new GameError('not_leader', 'Only the leader calls in standby teammates.');
+  if (stale(row)) throw new GameError('stale', 'That plan went cold.');
+  const job = heistJobOf(row.job);
+  const members = (await client.query(
+    'SELECT character_id, role FROM crew_heist_members WHERE heist_id=$1',
+    [heistId],
+  )).rows as Array<{ character_id: string; role: string }>;
+  if (members.length >= job.crew) throw new GameError('full', 'The crew is already set.');
+  const wantRole = body?.role !== undefined && body?.role !== null && String(body.role).trim() !== ''
+    ? String(body.role).trim()
+    : undefined;
+  const role = pickRole(job, wantRole, members.map((m) => m.role));
+  let targetOwnerId: string | null = null;
+  if (row.target_business) {
+    const tb = (await client.query('SELECT character_id FROM businesses WHERE id=$1', [row.target_business])).rows[0] as { character_id?: string } | undefined;
+    targetOwnerId = tb?.character_id ? String(tb.character_id) : null;
+  }
+  const candRows = (await client.query(
+    `SELECT c.id, c.name, c.respect, c.muscle, c.cunning, c.speed,
+            c.jail_until, c.hosp_until, c.safe_until, c.witpro_until,
+            c.heist_at, c.crew_heist_at, c.solo_heist_at,
+            COALESCE(ap.heists_pulled, 0) AS heists_pulled,
+            COALESCE(ap.agent_flag, false) AS agent_flag
+       FROM gang_members gm
+       JOIN characters c ON c.id = gm.character_id AND c.alive
+       JOIN account_persistent ap ON ap.account_id = c.account_id
+      WHERE gm.gang_id = $1
+        AND c.id <> $2
+        AND COALESCE(c.heist_standby, false) = true
+        AND NOT COALESCE(c.is_npc, false)
+        AND c.id NOT IN (SELECT victim_id FROM bleed_outs WHERE status='bleeding')
+        AND c.id NOT IN (
+          SELECT m2.character_id FROM crew_heist_members m2
+            JOIN crew_heists ch2 ON ch2.id = m2.heist_id
+           WHERE ch2.status = 'planning'
+        )
+      ORDER BY (COALESCE(c.muscle, 0) + COALESCE(c.cunning, 0) + COALESCE(c.speed, 0)) DESC, c.id ASC`,
+    [gangId, ch.id],
+  )).rows as Array<Record<string, unknown>>;
+
+  const eligible = candRows.find((c) => {
+    if (targetOwnerId && String(c.id) === targetOwnerId) return false;
+    if (jailed(c) || hospitalized(c) || safeHoused(c) || witproActive(c) || cooling(c)) return false;
+    if (levelOf(Number(c.respect || 0)) < Number(job.lvl || 1)) return false;
+    if (job.minPulled && Number(c.heists_pulled || 0) < Number(job.minPulled)) return false;
+    if (Boolean(c.agent_flag) && (job.rateBps || row.target_business || !row.open_to_agents)) return false;
+    return true;
+  });
+  if (!eligible) {
+    throw new GameError('no_standby', 'No eligible Family teammates have Standby enabled right now.');
+  }
+  const candId = String(eligible.id);
+  const candName = String(eligible.name || 'Teammate');
+  const committedUntil = new Date(Date.now() + ttlOf(row));
+  await client.query(
+    'INSERT INTO crew_heist_members (heist_id, character_id, role, hired, family_backup, committed_until) VALUES ($1,$2,$3,false,false,$4)',
+    [heistId, candId, role, committedUntil],
+  );
+  const sync = await syncHeistReadyClock(client, heistId, job);
+  await h.notify(client, candId, 'heist_standby_joined', {
+    heistId,
+    job: job.id,
+    name: job.name,
+    leader: ch.name,
+    role,
+  });
+  return {
+    ok: true,
+    op: 'heist_recruit_standby',
+    id: heistId,
+    job: job.id,
+    name: job.name,
+    role,
+    recruitedId: candId,
+    recruitedName: candName,
+    crew: members.length + 1,
+    crewMax: job.crew,
+    crewNeeded: job.crew - members.length - 1,
+    ...(sync.allReady && sync.autoGo ? { autoGoPending: true } : {}),
+  };
+}
+
 // FAMILY SPECIALIST BACKUP — unlocks 1 additional contractor seat on 4- and 5-man Big Scores for
 // established Families (holding >=1 district OR 3+ living members), distinct from solo HEIST_FILL_MAX.
 export async function familyBackupHeist(ch: CharacterRecord, heistId: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -1051,8 +1155,37 @@ export async function heistBoard(pool: DomainValue, characterId: DomainValue) {
   }
   const meRow = (await pool.query(
     `SELECT c.heist_loot, c.respect, c.muscle, c.cunning, c.speed, c.jail_until, c.hosp_until, c.safe_until, c.witpro_until, c.heist_at, c.crew_heist_at, c.solo_heist_at,
+            COALESCE(c.heist_standby, false) AS heist_standby,
+            gm.gang_id,
             ap.heists_pulled, ap.agent_flag
-       FROM characters c JOIN account_persistent ap ON ap.account_id=c.account_id WHERE c.id=$1`, [characterId])).rows[0] || {};
+       FROM characters c
+       JOIN account_persistent ap ON ap.account_id=c.account_id
+       LEFT JOIN gang_members gm ON gm.character_id=c.id
+      WHERE c.id=$1`, [characterId])).rows[0] || {};
+  let familyStandbyCount = 0;
+  if (meRow.gang_id) {
+    familyStandbyCount = Number((await pool.query(
+      `SELECT COUNT(*)::int AS n
+         FROM gang_members gm
+         JOIN characters c ON c.id = gm.character_id AND c.alive
+        WHERE gm.gang_id = $1 AND c.id <> $2 AND COALESCE(c.heist_standby, false) = true
+          AND NOT COALESCE(c.is_npc, false)
+          AND (c.jail_until IS NULL OR c.jail_until < now())
+          AND (c.hosp_until IS NULL OR c.hosp_until < now())
+          AND (c.safe_until IS NULL OR c.safe_until < now())
+          AND (c.witpro_until IS NULL OR c.witpro_until < now())
+          AND c.id NOT IN (
+            SELECT m2.character_id FROM crew_heist_members m2
+              JOIN crew_heists ch2 ON ch2.id = m2.heist_id
+             WHERE ch2.status = 'planning'
+          )`,
+      [meRow.gang_id, characterId],
+    )).rows[0]?.n || 0);
+  }
+  if (my) {
+    my.familyStandbyCount = familyStandbyCount;
+    my.familyStandbyReady = Boolean(my.leader && my.crewNeeded > 0 && familyStandbyCount > 0);
+  }
   const pulled = Number(meRow.heists_pulled || 0);
   const actorOpen = !mine && !jailed(meRow) && !hospitalized(meRow) && !safeHoused(meRow) && !witproActive(meRow) && !cooling(meRow);
   const actorLevel = levelOf(Number(meRow.respect || 0));
@@ -1074,7 +1207,7 @@ export async function heistBoard(pool: DomainValue, characterId: DomainValue) {
     base: j.base, takePerLvl: j.takePerLvl || null, rateBps: j.rateBps || null, roles: j.roles, jailS: j.jailS, minPulled: j.minPulled || 0,
     locked: !!(j.minPulled && pulled < j.minPulled) })),
     roleStats: HEIST_ROLES, open, mine: my,
-    you: { hotLoot: Math.floor(Number(meRow.heist_loot || 0)), pulled, rank: heistRankOf(pulled).name },
+    you: { hotLoot: Math.floor(Number(meRow.heist_loot || 0)), pulled, rank: heistRankOf(pulled).name, standby: Boolean(meRow.heist_standby), familyStandbyCount },
     caseEnergy: HEIST_CASE_ENERGY, ranks: HEIST_RANKS };
 }
 

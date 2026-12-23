@@ -13,7 +13,7 @@ import { getDaily } from './growth.ts';
 import { hustleBoard } from './hustle.ts';
 import { cornerBoard } from './corner.ts';
 import { regimenBoard } from './regimen.ts';
-import { CONSTANTS, DUELS, ENDGAME_MILESTONES, HOT_LOOT_CONFIG, PACING, ROAD_TO_30_MILESTONES, cleanHandsRankOf, dailyLiveFor, duelDivisionOf, flashpointOf, hospitalized, hotLootItemOf, jailed, levelOf, pathFx, safeHoused, usd, witproActive } from './rules.ts';
+import { CONSTANTS, DUELS, ENDGAME_MILESTONES, HALFTIME_CUP_DAY, HOT_LOOT_CONFIG, OPENING_SPRINT_DAYS, PACING, ROAD_TO_30_MILESTONES, cleanHandsRankOf, dailyLiveFor, duelDivisionOf, flashpointOf, hospitalized, hotLootItemOf, jailed, levelOf, pathFx, safeHoused, seasonActOf, seasonDayOf, seasonDaysLeft, seasonIdxOf, usd, witproActive } from './rules.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
 import { accrued, decayedScrutiny, isCold, isTorched } from './business.ts';
 import { dailyCaperSeedOf } from './caper.ts';
@@ -35,9 +35,25 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   let unclaimedIntel = 0;
   let terrRows: DomainValue[] = [];
   let fpCoop: Awaited<ReturnType<typeof flashpointCoopBoard>> | null = null;
+  let pendingTribute = 0;
+  let notifRows: Array<{ type: string; n: number | string }> = [];
+  let cloudShiftRow: Record<string, unknown> | null = null;
+  let starterJobsDone = 0;
   const acctId = String(h?.accountId || ch.account_id || '');
+  const curLvlEarly = levelOf(Number(ch.respect || 0));
   const qTerritory = () => (h?.owned?.gangId ? territoryOf(client, h.owned.gangId).catch(() => []) : Promise.resolve([]));
   const qFlashpointCoop = () => flashpointCoopBoard(client, ch, acctId).catch(() => null);
+  const qTribute = () => client.query('SELECT pending_cash FROM syndicate_tribute WHERE recruiter_account=$1', [acctId]).catch(() => ({ rows: [] }));
+  const qNotifs = () => client.query(
+    "SELECT type, COUNT(*)::int AS n FROM notifications WHERE character_id=$1 AND (NOT delivered OR created_at > now() - interval '24 hours') GROUP BY type",
+    [ch.id],
+  ).catch(() => ({ rows: [] }));
+  const qCloudShift = () => (h?.acct?.agent_flag
+    ? client.query('SELECT enabled, expires_at, ticks_executed, last_tick_at, last_summary FROM agent_cloud_shifts WHERE account_id=$1', [acctId]).catch(() => ({ rows: [] }))
+    : Promise.resolve({ rows: [] }));
+  const qStarterJobs = () => (curLvlEarly <= 5
+    ? client.query("SELECT COUNT(*)::int AS n FROM transactions WHERE character_id=$1 AND reason LIKE 'crime:%'", [ch.id]).catch(() => ({ rows: [{ n: 0 }] }))
+    : Promise.resolve({ rows: [{ n: 3 }] }));
 
   const qSearches = () => client.query('SELECT COUNT(*) n FROM searches WHERE target=$1', [ch.id]);
   const qDebt = () => client.query(
@@ -58,7 +74,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   );
 
   if (h?.readOnly) {
-    const [sRes, dRes, hRes, cRes, rRes, srRes, dbRes, bzRes, btRes, cvRes, uiRes, trRes, fpRes] = await Promise.all([
+    const [sRes, dRes, hRes, cRes, rRes, srRes, dbRes, bzRes, btRes, cvRes, uiRes, trRes, fpRes, tbRes, nfRes, csRes, sjRes] = await Promise.all([
       streakBoard(ch, client),
       getDaily(client, ch.id),
       hustleBoard(ch, client),
@@ -72,6 +88,10 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       unclaimedCityIntelCountOf(client, ch.account_id, ch),
       qTerritory(),
       qFlashpointCoop(),
+      qTribute(),
+      qNotifs(),
+      qCloudShift(),
+      qStarterJobs(),
     ]);
     streak = sRes;
     daily = dRes;
@@ -86,6 +106,10 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     unclaimedIntel = uiRes;
     terrRows = trRes;
     fpCoop = fpRes;
+    pendingTribute = Math.max(0, Math.floor(Number((tbRes.rows[0] as { pending_cash?: unknown } | undefined)?.pending_cash || 0)));
+    notifRows = (nfRes.rows || []) as Array<{ type: string; n: number | string }>;
+    cloudShiftRow = (csRes.rows[0] as Record<string, unknown> | undefined) || null;
+    starterJobsDone = Number((sjRes.rows[0] as { n?: unknown } | undefined)?.n || 0);
   } else {
     streak = await streakBoard(ch, client);
     daily = await getDaily(client, ch.id);
@@ -100,6 +124,10 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     unclaimedIntel = await unclaimedCityIntelCountOf(client, ch.account_id, ch);
     terrRows = await qTerritory();
     fpCoop = await qFlashpointCoop();
+    pendingTribute = Math.max(0, Math.floor(Number(((await qTribute()).rows[0] as { pending_cash?: unknown } | undefined)?.pending_cash || 0)));
+    notifRows = ((await qNotifs()).rows || []) as Array<{ type: string; n: number | string }>;
+    cloudShiftRow = ((await qCloudShift()).rows[0] as Record<string, unknown> | undefined) || null;
+    starterJobsDone = Number(((await qStarterJobs()).rows[0] as { n?: unknown } | undefined)?.n || 0);
   }
   const items: DomainValue[] = [];
 
@@ -547,6 +575,67 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   const cleanStreak = Number(h?.acct?.clean_streak || 0);
   const cleanBest = Number(h?.acct?.clean_streak_best || 0);
 
+  const safeFrontPending = bizRows.length > 0
+    ? Math.floor(
+      bizRows
+        .filter((b: DomainValue) =>
+          !isCold(b, nowMs)
+          && !isTorched(b, nowMs)
+          && Number(b.scrutiny || 0) < CONSTANTS.BUSINESS_RAID_THRESHOLD
+          && decayedScrutiny(b, nowMs) < CONSTANTS.BUSINESS_RAID_THRESHOLD)
+        .reduce((sum: number, b: DomainValue) => sum + accrued(b, levelOf(Number(ch.respect))), 0) * pathFx(ch, 'frontIncome'),
+    )
+    : 0;
+  const safeTerrPending = (terrRows.length > 0 && canActOnStreet && !ch.indicted_at)
+    ? terrRows
+      .filter((r: DomainValue) => !r.cold && !r.raidRisk && Number(r.pending || 0) > 0)
+      .reduce((sum: number, r: DomainValue) => sum + Math.floor(Number(r.pending || 0)), 0)
+    : 0;
+  const totalPendingCash = safeFrontPending + safeTerrPending + pendingTribute;
+  const unreadCounts = { total: 0, war: 0, vendetta: 0, milestones: 0, market: 0, combat: 0 };
+  for (const nr of notifRows) {
+    const cnt = Number(nr.n || 0);
+    if (cnt <= 0) continue;
+    unreadCounts.total += cnt;
+    const t = String(nr.type || '');
+    if (t.startsWith('war_') || t === 'family_war_declared') unreadCounts.war += cnt;
+    else if (t.includes('vendetta') || t === 'revenge') unreadCounts.vendetta += cnt;
+    else if (t === 'season_milestone_won' || t === 'heist_standby_joined') unreadCounts.milestones += cnt;
+    else if (t.includes('market') || t.includes('auction') || t.includes('loan') || t.includes('order')) unreadCounts.market += cnt;
+    else if (t.includes('kill') || t.includes('jump') || t.includes('bounty') || t.includes('bleed') || t.includes('attack')) unreadCounts.combat += cnt;
+  }
+  const shiftExpiresMs = cloudShiftRow?.expires_at ? new Date(String(cloudShiftRow.expires_at)).getTime() : 0;
+  const cloudShiftDigest = cloudShiftRow
+    ? {
+        active: Boolean(cloudShiftRow.enabled && shiftExpiresMs > nowMs),
+        ticksExecuted: Number(cloudShiftRow.ticks_executed || 0),
+        lastSummary: cloudShiftRow.last_summary ? String(cloudShiftRow.last_summary) : null,
+        lastTickAt: cloudShiftRow.last_tick_at ? new Date(String(cloudShiftRow.last_tick_at)).toISOString() : null,
+      }
+    : null;
+  const curSeasonDay = seasonDayOf() + 1;
+  const actNow = seasonActOf();
+  const nextMilestoneLabel = curSeasonDay <= OPENING_SPRINT_DAYS
+    ? 'Opening Sprint'
+    : curSeasonDay <= HALFTIME_CUP_DAY
+      ? 'Halftime Cup'
+      : 'Season Crown';
+  const nextMilestoneDays = curSeasonDay <= OPENING_SPRINT_DAYS
+    ? Math.max(0, OPENING_SPRINT_DAYS - curSeasonDay + 1)
+    : curSeasonDay <= HALFTIME_CUP_DAY
+      ? Math.max(0, HALFTIME_CUP_DAY - curSeasonDay)
+      : seasonDaysLeft();
+  const hasCarOrGetaway = Boolean(ch.getaway_car_id || (Array.isArray(h?.owned?.cars) && h.owned.cars.length > 0));
+  const hasRacketOrGang = Boolean((Array.isArray(h?.owned?.rackets) && h.owned.rackets.length > 0) || h?.owned?.gangId || bizRows.length > 0);
+  const activationSteps = lvl <= 5
+    ? [
+        { id: 'jobs', label: 'Pull 3 street jobs', done: starterJobsDone >= 3, progress: Math.min(3, starterJobsDone), target: 3, tab: 'streets' },
+        { id: 'garage', label: 'Boost & stage a getaway ride', done: hasCarOrGetaway, progress: hasCarOrGetaway ? 1 : 0, target: 1, tab: 'garage' },
+        { id: 'racket', label: 'Open a racket or join a Family', done: hasRacketOrGang, progress: hasRacketOrGang ? 1 : 0, target: 1, tab: 'empire' },
+      ]
+    : [];
+  const collectAllReady = canActOnStreet && !ch.indicted_at && (totalPendingCash >= 1 || readyBatches > 0);
+
   return {
     items,
     alerts,
@@ -559,6 +648,38 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       checkinDone: checkinQ.done,
       streakDone: !!streak.claimedToday,
       actionPath: '/v1/daily/checkin',
+    },
+    returnDigest: {
+      pending: {
+        fronts: safeFrontPending,
+        territory: safeTerrPending,
+        tribute: pendingTribute,
+        kitchenBatches: readyBatches,
+        totalCash: totalPendingCash,
+      },
+      unread: unreadCounts,
+      cloudShift: cloudShiftDigest,
+      seasonPulse: {
+        season: seasonIdxOf(),
+        day: curSeasonDay,
+        daysLeft: seasonDaysLeft(),
+        actName: actNow.name,
+        nextMilestoneLabel,
+        nextMilestoneDays,
+      },
+      collectAll: {
+        ready: collectAllReady,
+        totalCash: totalPendingCash,
+        kitchenBatches: readyBatches,
+        actionPath: '/v1/day/collect-all',
+      },
+      activation: {
+        active: lvl <= 5 && activationSteps.some((s) => !s.done),
+        level: lvl,
+        completedCount: activationSteps.filter((s) => s.done).length,
+        totalSteps: activationSteps.length,
+        steps: activationSteps,
+      },
     },
     tonight: {
       moves: tonightMoves.slice(0, 3),

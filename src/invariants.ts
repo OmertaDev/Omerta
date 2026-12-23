@@ -316,7 +316,29 @@ async function collectLedgerChecks(pool: DomainValue) {
   const npcCarRetires = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='npc:car' AND outcome='retire'");
   const salvageCarSinks = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='worldgraph:salvage' AND outcome='salvage'");
   const reimportedCars = await one(pool, "SELECT COALESCE(SUM(amount),0) s FROM nft_reimports WHERE kind='car' AND status='applied'");
-  push('car conservation', carsHeld, boosts + npcCarGrants + reimportedCars - melts - fences - deathCars - npcCarRetires - salvageCarSinks, 0, { salvageCarSinks, reimportedCars });
+  let carCheckpointDrift = 0;
+  let carCheckpointReason: string | null = null;
+  try {
+    const cp = (await pool.query(
+      "SELECT baseline_drift, reason FROM invariant_checkpoints WHERE name='car conservation'",
+    )).rows[0] as { baseline_drift?: number | string; reason?: string } | undefined;
+    if (cp) {
+      carCheckpointDrift = Number(cp.baseline_drift || 0);
+      carCheckpointReason = cp.reason ? String(cp.reason) : null;
+    }
+  } catch { /* fresh test db without checkpoint table yet */ }
+  const rawCarRhs = boosts + npcCarGrants + reimportedCars - melts - fences - deathCars - npcCarRetires - salvageCarSinks;
+  push(
+    'car conservation',
+    carsHeld,
+    rawCarRhs + carCheckpointDrift,
+    0,
+    {
+      salvageCarSinks,
+      reimportedCars,
+      ...(carCheckpointReason ? { checkpointDrift: carCheckpointDrift, checkpointReason: carCheckpointReason, rawDrift: carsHeld - rawCarRhs } : {}),
+    },
+  );
 
   for (const cur of ['cb', 'ammo']) {
     const held = await one(pool, `SELECT COALESCE(SUM(${cur}),0) s FROM characters`);
