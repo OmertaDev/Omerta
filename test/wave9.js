@@ -635,7 +635,7 @@ try {
     assert.ok(duelRes.json.breakdown, 'Duel response carries tactical breakdown');
   }
 
-  // ── PILLAR 10: 60s Marquee Auto-Promoter, Valid AgentTurn Goods, Seasonal Landmark Decay & All 47 §10.4 Invariants ──
+  // ── PILLAR 10: 60s Marquee Auto-Promoter, Valid AgentTurn Goods, Seasonal Landmark Decay & All 48 §10.4 Invariants ──
   {
     const turnRes = await req('GET', '/v1/agent/turn', agent.token);
     assert.equal(turnRes.status, 200);
@@ -664,11 +664,11 @@ try {
     if (!inv.ok) {
       console.error('§10.4 DRIFT:', JSON.stringify(inv.checks.filter((c) => !c.ok), null, 2));
     }
-    assert.equal(inv.ok, true, 'All 47 §10.4 ledger & escrow conservation checks hold at drift 0.');
-    assert.equal(inv.checks.length, 47, `Expected 47 §10.4 checks, saw ${inv.checks.length}.`);
+    assert.equal(inv.ok, true, 'All 48 §10.4 ledger & escrow conservation checks hold at drift 0.');
+    assert.equal(inv.checks.length, 48, `Expected 48 §10.4 checks, saw ${inv.checks.length}.`);
   }
 
-  console.log('✅ Wave 9 end-to-end integration suite passed — all 10 pillars + 8 exploit fixes + 47 §10.4 checks verified at drift 0.');
+  console.log('✅ Wave 9 end-to-end integration suite passed — all 10 pillars + 8 exploit fixes + 48 §10.4 checks verified at drift 0.');
 } finally {
   await app.close();
 }

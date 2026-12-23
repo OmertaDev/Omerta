@@ -648,7 +648,7 @@ try {
     assert.ok(alphaEntry?.dossier?.topLoop, 'Arena agent entry carries strategy dossier.');
   }
 
-  // ── Season Rollover Decompression + Expiry Sweeps + All 47 §10.4 Ledger Invariants ──
+  // ── Season Rollover Decompression + Expiry Sweeps + All 48 §10.4 Ledger Invariants ──
   {
     await grantCash(don.character.id, 3000000);
     assert.equal((await req('POST', '/v1/gangs/tribute', don.token, { amount: 2500000 })).status, 200);
@@ -665,11 +665,11 @@ try {
     if (!inv.ok) {
       console.error('§10.4 DRIFT:', JSON.stringify(inv.checks.filter((c) => !c.ok), null, 2));
     }
-    assert.equal(inv.ok, true, 'All 47 §10.4 ledger & escrow conservation checks hold at drift 0.');
-    assert.equal(inv.checks.length, 47, `Expected 47 §10.4 checks, saw ${inv.checks.length}.`);
+    assert.equal(inv.ok, true, 'All 48 §10.4 ledger & escrow conservation checks hold at drift 0.');
+    assert.equal(inv.checks.length, 48, `Expected 48 §10.4 checks, saw ${inv.checks.length}.`);
   }
 
-  console.log('✅ Wave 8 end-to-end integration suite passed — all 10 pillars + 47 §10.4 checks verified at drift 0.');
+  console.log('✅ Wave 8 end-to-end integration suite passed — all 10 pillars + 48 §10.4 checks verified at drift 0.');
 } finally {
   await app.close();
 }
