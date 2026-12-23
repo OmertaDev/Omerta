@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts';
 // THE ESTATE ("the compound") — the deep PERSONAL $OMR sink + a "home" surface that displays your
 import { GameError, cleanText, bus, gainRespect } from './game.ts';
-import { ESTATE, AUCTION, MADE, isMade, estateTierOf, estateFeatureOf, estateStaffOf, carVal, hitmanRankOf, sealOf, collectorRankOf, collectionSetsOf, jailed, hospitalized, safeHoused, witproActive, art, levelOf, energyCapOf, nerveCapOf, assetEnergyCap, ladderFx } from './rules.ts';
+import { ESTATE, AUCTION, MADE, isMade, estateTierOf, estateFeatureOf, estateStaffOf, carVal, hitmanRankOf, sealOf, collectorRankOf, collectionSetsOf, jailed, hospitalized, safeHoused, witproActive, art, levelOf, energyCapOf, nerveCapOf, assetEnergyCap, ladderFx, usd } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 
@@ -108,6 +108,29 @@ export async function estateBonusesOf(db: DbPool | PoolClientLike, accountId: st
 const featureSet = (features: DomainValue) => new Set(String(features || '').split(',').filter(Boolean));
 const round2 = (n: DomainValue) => Math.round(Number(n) * 100) / 100;
 
+function parseEstateCurrency(raw: unknown): 'omr' | 'cash' {
+  if (raw === undefined || raw === null || raw === '') return 'omr';
+  const c = String(raw).trim().toLowerCase();
+  if (c === 'omr' || c === 'cash') return c;
+  throw new GameError('bad_currency', "Currency must be 'omr' or 'cash'.");
+}
+
+async function spendEstateCash(
+  client: PoolClientLike,
+  ch: CharacterRecord,
+  h: ActionContext,
+  amount: number,
+  reason: string,
+  label: string,
+): Promise<void> {
+  const cost = Math.max(1, Math.floor(amount));
+  if (Number(ch.cash || 0) < cost) {
+    throw new GameError('cash', `${label} costs ${usd(cost)} in pocket cash.`);
+  }
+  ch.cash = Number(ch.cash) - cost;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason });
+}
+
 export const bumpPrestige = (client: PoolClientLike, accountId: DomainValue, omr: DomainValue) =>
   client.query('UPDATE account_persistent SET prestige_sunk = prestige_sunk + $2, season_sunk = season_sunk + $2 WHERE account_id=$1',
     [accountId, Number(omr)]);
@@ -183,13 +206,16 @@ export async function estateBoard(ch: CharacterRecord, client: PoolClientLike, h
     .map((g: DomainValue) => g.guest_name) : [];
   const activeBonuses = await estateBonusesOf(client, ch.account_id);
   const staffDelinquent = staff.length > 0 && (w.walked || w.elapsedMs >= STAFF_DELINQUENT_MS);
+  const canPayWagesCash = staff.every((r: DomainValue) => Number(estateStaffOf(r.staff_id)?.minTier || 99) <= ESTATE.CASH_MAX_TIER);
+  const owedCash = canPayWagesCash && w.owed > 0 ? Math.max(1, Math.round(w.owed * ESTATE.WAGE_CASH_PER_OMR)) : 0;
   const household = {
     staff: staff.map((r: DomainValue) => { const s = estateStaffOf(r.staff_id); return { id: r.staff_id, name: s?.name || r.staff_id,
-      wageOmrDay: s?.wageOmrDay || 0, effect: ESTATE_STAFF_EFFECTS[String(r.staff_id)] || s?.blurb || '' }; }),
+      wageOmrDay: s?.wageOmrDay || 0, wageCashDay: s?.wageCashDay ?? null, effect: ESTATE_STAFF_EFFECTS[String(r.staff_id)] || s?.blurb || '' }; }),
     catalog: ESTATE.STAFF.map((s: DomainValue) => ({ id: s.id, name: s.name, wageOmrDay: s.wageOmrDay, hireOmr: s.hireOmr,
+      hireCash: s.hireCash ?? null, wageCashDay: s.wageCashDay ?? null, cashAllowed: s.hireCash != null,
       minTier: s.minTier, blurb: s.blurb, effect: ESTATE_STAFF_EFFECTS[String(s.id)] || s.blurb,
       hired: staff.some((r: DomainValue) => r.staff_id === s.id), locked: tier < s.minTier })),
-    wagePerDay: w.perDay, owed: w.owed, walked: w.walked, delinquent: staffDelinquent,
+    wagePerDay: w.perDay, owed: w.owed, owedCash, canPayWagesCash, walked: w.walked, delinquent: staffDelinquent,
     walkInSeconds: staff.length && e.staff_paid_at
       ? Math.max(0, Math.ceil((new Date(e.staff_paid_at).getTime() + ESTATE.STAFF_WALK_MS - Date.now()) / 1000)) : null,
   };
@@ -208,17 +234,20 @@ export async function estateBoard(ch: CharacterRecord, client: PoolClientLike, h
   return {
     household, gala, activeBonuses,
     name: e.name || null,
+    nameCash: ESTATE.NAME_CASH,
+    cashMaxTier: ESTATE.CASH_MAX_TIER,
     tier, tierName: estateTierOf(tier)?.name || null,
-    nextTier: next ? { tier: next.tier, name: next.name, omr: next.omr, blurb: next.blurb } : null,
+    nextTier: next ? { tier: next.tier, name: next.name, omr: next.omr, cashCost: next.cashCost ?? null, cashAllowed: next.cashCost != null, blurb: next.blurb } : null,
     spent: Math.floor(Number(e.spent_omr || 0)),
     tiers: ESTATE.TIERS,
-    features: ESTATE.FEATURES.map((f: DomainValue) => ({ id: f.id, name: f.name, omr: f.omr, minTier: f.minTier, blurb: f.blurb,
+    features: ESTATE.FEATURES.map((f: DomainValue) => ({ id: f.id, name: f.name, omr: f.omr, cashCost: f.cashCost ?? null, cashAllowed: f.cashCost != null, minTier: f.minTier, blurb: f.blurb,
       effect: ESTATE_FEATURE_EFFECTS[String(f.id)] || f.blurb, owned: owned.has(f.id), locked: tier < f.minTier })),
     trophies: trophies(h),
     collector: { sunk: Math.floor(sunk), rank: collectorRankOf(sunk).name, seasonSunk: Math.floor(Number(h.acct?.season_sunk || 0)),
       ranks: AUCTION.COLLECTOR_RANKS },
     sets: collectionSetsOf(winArch),
     omr: Number(h.acct.omr || 0),
+    cash: Number(ch.cash || 0),
   };
 }
 
@@ -242,60 +271,100 @@ export async function patronOfSeason(pool: DomainValue) {
   return r ? { name: r.steward, sunk: Math.floor(Number(r.season_sunk)) } : null;
 }
 
-export async function upgradeEstate(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+export async function upgradeEstate(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, rawCurrency?: unknown) {
   if (jailed(ch)) throw new GameError('jailed', 'No upgrading the estate from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No upgrading the estate from a hospital bed.');
   if (witproActive(ch)) throw new GameError('witpro', 'No upgrading the estate under witness protection.');
+  const currency = parseEstateCurrency(rawCurrency);
   const cur = await loadEstate(client, ch.account_id);
   const next = estateTierOf(Number(cur.tier || 0) + 1);
   if (!next) throw new GameError('maxed', "The Compound is the top of the world — there's nowhere higher.");
   if (next.tier >= MADE.ESTATE_TIER && !isMade(h.acct))
     throw new GameError('made', `${art(next.name, 'The')} is for made men. Pay your dues first.`);
-  await spendOmr(client, h, next.omr, 'estate:tier');
-  await bumpPrestige(client, ch.account_id, next.omr); // THE COLLECTOR legend
-  const spent = Number(cur.spent_omr || 0) + next.omr;
+  let spent = Number(cur.spent_omr || 0);
+  let cashSpent = 0;
+  let omrSpent = 0;
+  if (currency === 'cash') {
+    if (next.cashCost == null || Number(next.tier) > ESTATE.CASH_MAX_TIER) {
+      throw new GameError('omr_only', `${art(next.name, 'The')} is a Tier 4+ trophy compound and requires $OMR.`);
+    }
+    cashSpent = Number(next.cashCost);
+    await spendEstateCash(client, ch, h, cashSpent, 'estate:tier', next.name);
+  } else {
+    omrSpent = Number(next.omr);
+    await spendOmr(client, h, omrSpent, 'estate:tier');
+    await bumpPrestige(client, ch.account_id, omrSpent); // THE COLLECTOR legend
+    spent += omrSpent;
+  }
   await upsertEstate(client, ch.account_id, { tier: next.tier, spent_omr: spent });
   if (h.owned) h.owned.estate = { name: cur.name || null, tier: next.tier, spent_omr: spent };
-  await h.track(client, ch.account_id, 'estate_tier', { tier: next.tier, omr: next.omr });
-  return { ok: true, tier: next.tier, name: next.name, spent, omr: next.omr,
-    nextTier: estateTierOf(next.tier + 1) ? { name: estateTierOf(next.tier + 1).name, omr: estateTierOf(next.tier + 1).omr } : null };
+  await h.track(client, ch.account_id, 'estate_tier', { tier: next.tier, currency, omr: omrSpent, cash: cashSpent });
+  const afterNext = estateTierOf(next.tier + 1);
+  return {
+    ok: true, tier: next.tier, name: next.name, spent, currency, omr: omrSpent,
+    ...(cashSpent > 0 ? { cash: cashSpent } : {}),
+    nextTier: afterNext ? { name: afterNext.name, omr: afterNext.omr, cashCost: afterNext.cashCost ?? null } : null,
+  };
 }
 
-export async function unlockFeature(ch: CharacterRecord, featureId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function unlockFeature(ch: CharacterRecord, featureId: DomainValue, client: PoolClientLike, h: ActionContext, rawCurrency?: unknown) {
   if (jailed(ch)) throw new GameError('jailed', 'No building estate wings from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No building estate wings from a hospital bed.');
   if (witproActive(ch)) throw new GameError('witpro', 'No building estate wings under witness protection.');
+  const currency = parseEstateCurrency(rawCurrency);
   const f = estateFeatureOf(featureId);
   if (!f) throw new GameError('feature', 'No such addition to the estate.');
   const cur = await loadEstate(client, ch.account_id);
   const set = featureSet(cur.features);
   if (set.has(f.id)) throw new GameError('owned', 'That wing is already built.');
   if (Number(cur.tier || 0) < f.minTier) throw new GameError('tier', `${art(f.name, 'The')} needs ${art(estateTierOf(f.minTier).name, 'a')} first.`);
-  await spendOmr(client, h, f.omr, 'estate:feature');
-  await bumpPrestige(client, ch.account_id, f.omr);
+  let spent = Number(cur.spent_omr || 0);
+  let cashSpent = 0;
+  let omrSpent = 0;
+  if (currency === 'cash') {
+    if (f.cashCost == null || Number(f.minTier) > ESTATE.CASH_MAX_TIER) {
+      throw new GameError('omr_only', `${art(f.name, 'The')} is a Tier 4+ estate wing and requires $OMR.`);
+    }
+    cashSpent = Number(f.cashCost);
+    await spendEstateCash(client, ch, h, cashSpent, 'estate:feature', f.name);
+  } else {
+    omrSpent = Number(f.omr);
+    await spendOmr(client, h, omrSpent, 'estate:feature');
+    await bumpPrestige(client, ch.account_id, omrSpent);
+    spent += omrSpent;
+  }
   set.add(f.id);
-  const spent = Number(cur.spent_omr || 0) + f.omr;
   await upsertEstate(client, ch.account_id, { features: [...set].join(','), spent_omr: spent });
   if (h.owned) h.owned.estate = { name: cur.name || null, tier: Number(cur.tier || 0), spent_omr: spent };
-  await h.track(client, ch.account_id, 'estate_feature', { feature: f.id, omr: f.omr });
-  return { ok: true, feature: f.id, name: f.name, omr: f.omr, spent };
+  await h.track(client, ch.account_id, 'estate_feature', { feature: f.id, currency, omr: omrSpent, cash: cashSpent });
+  return { ok: true, feature: f.id, name: f.name, currency, omr: omrSpent, ...(cashSpent > 0 ? { cash: cashSpent } : {}), spent };
 }
 
-export async function nameEstate(ch: CharacterRecord, name: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function nameEstate(ch: CharacterRecord, name: DomainValue, client: PoolClientLike, h: ActionContext, rawCurrency?: unknown) {
   if (jailed(ch)) throw new GameError('jailed', 'No naming the estate from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No naming the estate from a hospital bed.');
   if (witproActive(ch)) throw new GameError('witpro', 'No naming the estate under witness protection.');
+  const currency = parseEstateCurrency(rawCurrency);
   const cur = await loadEstate(client, ch.account_id);
   if (Number(cur.tier || 0) < 1) throw new GameError('no_estate', "Buy a place before you name it.");
   const n = cleanText(name).replace(/\s+/g, ' ').trim().slice(0, 32); // strip HTML-injection chars (stored-XSS fix, R6)
   if (n.length < 2) throw new GameError('name', 'Give the place a name (2–32 characters, no < > " markup).');
   if (n === (cur.name || null)) throw new GameError('same', 'The estate already carries that name.');
-  await spendOmr(client, h, ESTATE.NAME_OMR, 'estate:name');
-  await bumpPrestige(client, ch.account_id, ESTATE.NAME_OMR);
-  const spent = Number(cur.spent_omr || 0) + ESTATE.NAME_OMR;
+  let spent = Number(cur.spent_omr || 0);
+  let cashSpent = 0;
+  let omrSpent = 0;
+  if (currency === 'cash') {
+    cashSpent = Number(ESTATE.NAME_CASH);
+    await spendEstateCash(client, ch, h, cashSpent, 'estate:name', 'Naming the estate');
+  } else {
+    omrSpent = Number(ESTATE.NAME_OMR);
+    await spendOmr(client, h, omrSpent, 'estate:name');
+    await bumpPrestige(client, ch.account_id, omrSpent);
+    spent += omrSpent;
+  }
   await upsertEstate(client, ch.account_id, { name: n, spent_omr: spent });
   if (h.owned) h.owned.estate = { name: n, tier: Number(cur.tier || 0), spent_omr: spent };
-  return { ok: true, estate: 'named', name: n, omr: ESTATE.NAME_OMR, spent };
+  return { ok: true, estate: 'named', name: n, currency, omr: omrSpent, ...(cashSpent > 0 ? { cash: cashSpent } : {}), spent };
 }
 
 // ── STEP TWO: THE STAFF (the recurring $OMR payroll) + THE GALA (design §A) ──
@@ -318,10 +387,11 @@ async function resolveWalk(client: PoolClientLike, accountId: DomainValue, estat
   return { estate: { ...estate, staff_paid_at: null }, staff: [], walked: true };
 }
 
-export async function hireStaff(ch: CharacterRecord, staffId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function hireStaff(ch: CharacterRecord, staffId: DomainValue, client: PoolClientLike, h: ActionContext, rawCurrency?: unknown) {
   if (jailed(ch)) throw new GameError('jailed', 'No hiring household staff from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No hiring household staff from a hospital bed.');
   if (witproActive(ch)) throw new GameError('witpro', 'No hiring household staff under witness protection.');
+  const currency = parseEstateCurrency(rawCurrency);
   const s = estateStaffOf(staffId);
   if (!s) throw new GameError('staff', 'Nobody by that trade is looking for work.');
   const cur = await loadEstate(client, ch.account_id);
@@ -331,14 +401,31 @@ export async function hireStaff(ch: CharacterRecord, staffId: DomainValue, clien
   if (r.staff.some((x: DomainValue) => x.staff_id === s.id)) throw new GameError('hired', 'They already run your house.');
   const w = wageState(r.estate, r.staff);
   if (w.owed > 0) throw new GameError('wages', 'Settle the household wages before hiring anyone new.');
-  await spendOmr(client, h, s.hireOmr, 'estate:staff:hire');
-  await bumpPrestige(client, ch.account_id, s.hireOmr);
+  let spent = Number(r.estate.spent_omr || 0);
+  let cashSpent = 0;
+  let omrSpent = 0;
+  if (currency === 'cash') {
+    if (s.hireCash == null || Number(s.minTier) > ESTATE.CASH_MAX_TIER) {
+      throw new GameError('omr_only', `${s.name} is a Tier 4+ household retainer and requires $OMR.`);
+    }
+    cashSpent = Number(s.hireCash);
+    await spendEstateCash(client, ch, h, cashSpent, 'estate:staff:hire', `Hiring ${s.name}`);
+  } else {
+    omrSpent = Number(s.hireOmr);
+    await spendOmr(client, h, omrSpent, 'estate:staff:hire');
+    await bumpPrestige(client, ch.account_id, omrSpent);
+    spent += omrSpent;
+  }
   await client.query('INSERT INTO estate_staff (account_id, staff_id) VALUES ($1,$2)', [ch.account_id, s.id]);
   await upsertEstate(client, ch.account_id, {
     staff_paid_at: r.staff.length ? r.estate.staff_paid_at : new Date(),
-    spent_omr: Number(r.estate.spent_omr || 0) + s.hireOmr });
-  await h.track(client, ch.account_id, 'estate_staff_hire', { staff: s.id, omr: s.hireOmr });
-  return { ok: true, staff: s.id, name: s.name, wageOmrDay: s.wageOmrDay, hireOmr: s.hireOmr, walked: r.walked };
+    spent_omr: spent });
+  await h.track(client, ch.account_id, 'estate_staff_hire', { staff: s.id, currency, omr: omrSpent, cash: cashSpent });
+  return {
+    ok: true, staff: s.id, name: s.name, wageOmrDay: s.wageOmrDay, hireOmr: omrSpent, currency,
+    ...(cashSpent > 0 ? { cash: cashSpent } : {}),
+    walked: r.walked,
+  };
 }
 
 export async function dismissStaff(ch: CharacterRecord, staffId: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -357,22 +444,40 @@ export async function dismissStaff(ch: CharacterRecord, staffId: DomainValue, cl
   return { ok: true, staffGone: estateStaffOf(staffId)?.name || staffId };
 }
 
-export async function payStaffWages(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+export async function payStaffWages(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, rawCurrency?: unknown) {
   if (jailed(ch)) throw new GameError('jailed', 'No settling household wages from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No settling household wages from a hospital bed.');
   if (witproActive(ch)) throw new GameError('witpro', 'No settling household wages under witness protection.');
+  const currency = parseEstateCurrency(rawCurrency);
   const cur = await loadEstate(client, ch.account_id);
   const r = await resolveWalk(client, ch.account_id, cur, await staffRows(client, ch.account_id));
   if (r.walked && !r.staff.length) return { ok: true, walked: true, paid: 0 };
   if (!r.staff.length) throw new GameError('no_staff', 'Nobody on the payroll.');
   const w = wageState(r.estate, r.staff);
   if (!(w.owed > 0)) return { ok: true, paid: 0, perDay: w.perDay };
-  await spendOmr(client, h, w.owed, 'estate:staff');
-  await bumpPrestige(client, ch.account_id, w.owed);
-  await upsertEstate(client, ch.account_id, { staff_paid_at: new Date(),
-    spent_omr: Number(r.estate.spent_omr || 0) + w.owed });
-  await h.track(client, ch.account_id, 'estate_wages', { omr: w.owed, staff: r.staff.length });
-  return { ok: true, paid: w.owed, perDay: w.perDay, staff: r.staff.length };
+  let spent = Number(r.estate.spent_omr || 0);
+  let cashPaid = 0;
+  let omrPaid = 0;
+  if (currency === 'cash') {
+    const hasHighTierStaff = r.staff.some((x: DomainValue) => Number(estateStaffOf(x.staff_id)?.minTier || 99) > ESTATE.CASH_MAX_TIER);
+    if (hasHighTierStaff) {
+      throw new GameError('omr_only', 'Households with Tier 4+ staff (Capo of the House / Archivist) settle wages in $OMR.');
+    }
+    cashPaid = Math.max(1, Math.round(w.owed * ESTATE.WAGE_CASH_PER_OMR));
+    await spendEstateCash(client, ch, h, cashPaid, 'estate:staff', 'Household wages');
+  } else {
+    omrPaid = w.owed;
+    await spendOmr(client, h, omrPaid, 'estate:staff');
+    await bumpPrestige(client, ch.account_id, omrPaid);
+    spent += omrPaid;
+  }
+  await upsertEstate(client, ch.account_id, { staff_paid_at: new Date(), spent_omr: spent });
+  await h.track(client, ch.account_id, 'estate_wages', { currency, omr: omrPaid, cash: cashPaid, staff: r.staff.length });
+  return {
+    ok: true, paid: currency === 'cash' ? cashPaid : omrPaid, currency,
+    ...(cashPaid > 0 ? { cash: cashPaid } : {}),
+    perDay: w.perDay, staff: r.staff.length,
+  };
 }
 
 export async function throwGala(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {

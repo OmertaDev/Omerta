@@ -974,6 +974,12 @@
       panel.querySelector('[data-retro-estate-spent]').textContent = known ? amount(ledger.spent) : 'Unavailable';
       panel.querySelector('[data-retro-estate-next]').textContent = !known ? 'Unavailable'
         : ledger.nextTier ? amount(ledger.nextTier.omr) : 'Top tier';
+      if (known && ledger.nextTier?.cashAllowed && Number.isFinite(ledger.nextTier.cashCost)) {
+        const cashItem = document.createElement('div');
+        cashItem.innerHTML = '<dt>Cash dual-rail</dt><dd data-retro-estate-next-cash></dd>';
+        cashItem.querySelector('[data-retro-estate-next-cash]').textContent = '$' + Math.floor(ledger.nextTier.cashCost).toLocaleString('en-US');
+        panel.querySelector('dl')?.append(cashItem);
+      }
       panel.querySelector('[data-retro-estate-wages]').textContent = known && !tier ? 'No household' : amount(ledger?.household?.owed);
       for (const [id,label] of [['property','View property'],['household','View household'],['wings','View wings'],['auction','View auction']]) {
         const target = tab.querySelector('[data-retro-estate-target="'+id+'"]');

@@ -83,6 +83,22 @@
         detail: `-${Math.round((1 - 1 / Number(eb.marketPrestigeMult)) * 100)}% Market listing fee & +${Math.round((Number(eb.marketPrestigeMult) - 1) * 100)}% Auction prestige`,
       });
     }
+    const crown = me.dynastyCrown;
+    if (crown && Number(crown.tier || 0) > 0 && crown.perks) {
+      const p = crown.perks;
+      const parts = [];
+      if (Number(p.extraMarketSlots || 0) > 0 && (scope === 'market' || scope === 'all')) parts.push(`+${p.extraMarketSlots} Market slots`);
+      if (Number(p.upkeepDiscountMult || 1) < 1 && (scope === 'empire' || scope === 'all')) parts.push(`-${Math.round((1 - Number(p.upkeepDiscountMult)) * 100)}% Front upkeep`);
+      if (Number(p.commissionVoteBonus || 0) > 0 && scope === 'all') parts.push(`+${p.commissionVoteBonus} Commission vote`);
+      if (Number(p.heirloomPatinaBonus || 0) > 0 && (scope === 'streets' || scope === 'all')) parts.push(`+${Math.round(Number(p.heirloomPatinaBonus) * 1000) / 10}% Heirloom gun`);
+      if (parts.length) {
+        items.push({
+          tone: 'good',
+          tag: `Dynasty Crown T${crown.tier}`,
+          detail: parts.join(' · '),
+        });
+      }
+    }
     return items;
   }
 
@@ -110,10 +126,53 @@
     return buildSignalItems(me, scope || 'all').map((it) => `${it.tag}: ${it.detail}`);
   }
 
+  function buildPoliticsSummary(com, ord, refb) {
+    const out = [];
+    const dec = com && com.decree ? (com.decree.name || com.decree.id) : null;
+    out.push(`Decree: ${dec || 'None in force'}`);
+    const activeOrd = ord && ord.active ? (ord.active.name || ord.active.id) : null;
+    out.push(`Ordinance: ${activeOrd || 'None in force'}`);
+    const activeRefs = Array.isArray(refb?.activeEffects?.activeProposalIds) ? refb.activeEffects.activeProposalIds : [];
+    const openCount = Array.isArray(refb?.proposals) ? refb.proposals.length : 0;
+    out.push(`Referendum: ${activeRefs.length ? `${activeRefs.length} active` : (openCount ? `${openCount} on ballot (${refb?.daysLeft ?? '—'}d left)` : 'Quiet')}`);
+    return out;
+  }
+
+  function renderPoliticsStrip(com, ord, refb, sov) {
+    const dec = com && com.decree ? (com.decree.name || com.decree.id) : 'None';
+    const activeOrd = ord && ord.active ? (ord.active.name || ord.active.id) : 'None';
+    const breached = Array.isArray(sov?.structures) ? sov.structures.filter((s) => s.breached) : [];
+    const proposals = Array.isArray(refb?.proposals) ? refb.proposals : [];
+    const chips = [
+      `<span class="chip ${com?.decree ? 'good' : ''}">Decree: ${escHtml(dec)}</span>`,
+      `<span class="chip ${ord?.active ? 'good' : ''}">Ordinance: ${escHtml(activeOrd)}</span>`,
+      `<span class="chip ${proposals.length ? 'warn' : ''}">Referendum Cycle ${escHtml(refb?.cycle ?? '—')} · ${escHtml(refb?.daysLeft ?? '—')}d left</span>`,
+    ];
+    for (const s of breached) {
+      chips.push(`<span class="chip bad">WAR BREACH: ${escHtml(s.district)} (${Math.ceil(Number(s.breachSeconds || 0) / 60)}m)</span>`);
+    }
+    const refRows = proposals.map((p) => {
+      const voted = p.myVote ? `<span class="chip good">voted ${escHtml(String(p.myVote).toUpperCase())}</span>` : '';
+      return `<div class="d" style="margin-top:5px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">`
+        + `<b>${escHtml(p.title || p.id)}</b>`
+        + `<span style="opacity:.8">(${Number(p.yes || 0)} YES / ${Number(p.no || 0)} NO · ${Number(p.yesPct || 0)}%)</span>`
+        + `${voted}`
+        + `<button class="act" data-refvote="${escHtml(p.id)}" data-refchoice="yes">vote YES</button>`
+        + `<button class="act" data-refvote="${escHtml(p.id)}" data-refchoice="no">vote NO</button>`
+        + `</div>`;
+    }).join('');
+    return `<div class="card city-politics-desk" style="margin:0 0 8px;border-color:var(--gold)">`
+      + `<div class="d" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><b style="color:var(--gold);font-size:11px;letter-spacing:.04em;text-transform:uppercase">City Politics Desk</b> ${chips.join(' ')}</div>`
+      + `${refRows ? `<div style="margin-top:6px;border-top:1px solid rgba(255,255,255,.08);padding-top:4px"><div class="d" style="font-size:11px;opacity:.8">Open City Referendum Ballots (all living accounts · quorum ${Number(refb?.minQuorum || 3)}):</div>${refRows}</div>` : ''}`
+      + `</div>`;
+  }
+
   window.OmertaInterconnect = Object.freeze({
     buildSignalItems,
     buildSignalSummary,
+    buildPoliticsSummary,
     renderSignalBanner,
+    renderPoliticsStrip,
     renderLineageLine,
   });
 }());

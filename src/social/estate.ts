@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import { GameError, bus, cleanText, ledger, notify, npcTier, bumpStanding } from '../game.ts';
 import { checkpointCasinoOwnerRemoval } from '../casinorakeback.ts';
 import { rememberedSkills } from '../skills.ts';
-import { BLOODLINE, CONSTANTS, M3, LOAN, levelOf, dayOf, seasonIdxOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, endgameMilestonesOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf, hospitalized, jailed, safeHoused, witproActive, usd } from '../rules.ts';
+import { BLOODLINE, CONSTANTS, M3, LOAN, levelOf, dayOf, seasonIdxOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, endgameMilestonesOf, dynastyCrownPerksOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf, hospitalized, jailed, safeHoused, witproActive, usd } from '../rules.ts';
 import { abandonRaidsAtDeath } from '../world.ts';
 import { voidListingsAtDeath, burnBidsAtDeath } from '../market.ts';
 import { voidLoansAtDeath, settleCollateralLoanRequestsAtDeath } from '../loans.ts';
@@ -256,7 +256,8 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     }
   }
   const exactCash = Number(victim.cash) + Number(victim.bank);
-  const retireCarryRate = Math.min(0.80, 0.65 + (endgameMilestonesOf(lvl).retireCarryBonusBps || 0) / 10000);
+  const crownRetireBonusBps = dynastyCrownPerksOf(h?.victimAcct?.dynasty_crown).retireCarryBonusBps;
+  const retireCarryRate = Math.min(0.85, 0.65 + ((endgameMilestonesOf(lvl).retireCarryBonusBps || 0) + crownRetireBonusBps) / 10000);
   const retireCarry = isVoluntaryRetire ? Math.floor(Math.max(0, Math.floor(exactCash)) * retireCarryRate) : 0;
   const estateBurnExact = isVoluntaryRetire ? Math.max(0, exactCash - retireCarry) : exactCash;
   const lostCash = Math.floor(estateBurnExact);
@@ -1344,7 +1345,8 @@ export async function retireElder(ch: CharacterRecord, body: DomainValue, client
 
   const retiredName = String(ch.name);
   const preWillEstate = Math.max(0, Math.floor(Number(ch.cash || 0) + Number(ch.bank || 0)));
-  const carryRate = Math.min(0.80, 0.65 + (endgameMilestonesOf(lvl).retireCarryBonusBps || 0) / 10000);
+  const crownRetireBonusBps = dynastyCrownPerksOf(h?.acct?.dynasty_crown).retireCarryBonusBps;
+  const carryRate = Math.min(0.85, 0.65 + ((endgameMilestonesOf(lvl).retireCarryBonusBps || 0) + crownRetireBonusBps) / 10000);
   const carry = Math.floor(preWillEstate * carryRate);
   const estateTax = preWillEstate - carry;
 

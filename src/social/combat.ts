@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // Violence — jumps, the search, the shot, NPC hits, the hunter, and busting.
 import { GameError, assertStreetActor, bumpFamilyTask, bus, effectiveStat, ledger, notify, track, loadOwned, skillMult, npcMult, npcTier, bumpStanding, bumpMastery, masteryFx, trunkCap, gainRespect, bumpCrewObjective, hunterSearchMs, persistAccountFields, ESTATE_ACCOUNT_FIELDS, persistCharacter, persistKitchen, persistAccount, accrueAndLedger, rngLog, bumpDaily, withTwoCharacters } from '../game.ts';
 import { rollActivityHotLoot } from '../hotloot.ts';
-import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW, crewRankOf, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds, endgameMilestonesOf } from '../rules.ts';
+import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW, crewRankOf, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds, endgameMilestonesOf, dynastyCrownPerksOf } from '../rules.ts';
 import { activeDecree, activeOrdinance } from '../commission.ts';
 import { pactActive } from '../diplomacy.ts';
 import { refundOpenAuctionBidsAtDeath } from '../auction.ts';
@@ -599,7 +599,8 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
     : null;
   const isHeirloomGun = Boolean(hlRow?.heirloom_gun && ch.gun === hlRow.heirloom_gun);
   const patinaSteps = isHeirloomGun ? Math.min(5, Math.max(0, Number(hlRow?.generations_held || 1) - 1)) : 0;
-  const patinaMult = 1 + 0.01 * patinaSteps;
+  const crownPatinaBonus = isHeirloomGun ? dynastyCrownPerksOf(h?.acct?.dynasty_crown).heirloomPatinaBonus : 0;
+  const patinaMult = 1 + 0.01 * patinaSteps + crownPatinaBonus;
   const spouseAcct = ch.account_id ? await marriedPartnerAccount(client, ch.account_id) : null;
   const swornVendRow = (ch.account_id && victim.account_id)
     ? (await client.query(
@@ -627,6 +628,7 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
   if (shooterTac.rattled) fireModifiers.push('rattled');
   if (doctrineFireMult !== 1) fireModifiers.push(`doctrine:${shooterDoc.id}`);
   if (patinaSteps > 0) fireModifiers.push(`heirloom_patina:${patinaSteps}`);
+  if (crownPatinaBonus > 0) fireModifiers.push(`dynasty_crown_patina:${Math.round(crownPatinaBonus * 1000)}`);
   if (swornVendRow) fireModifiers.push(swornVendRow.avenger_account === ch.account_id ? 'vendetta' : 'vendetta_inlaw');
   if (revWindow) fireModifiers.push('revenge_window');
   if (tungstenFireMult !== 1) fireModifiers.push('mod:tungsten');

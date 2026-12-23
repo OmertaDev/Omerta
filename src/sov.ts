@@ -3,16 +3,20 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import { GameError, bus, effectiveStat, notify } from './game.ts';
 import { SOV, sovRankOf, cityHourOf, DISTRICTS, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, seasonActFx } from './rules.ts';
 import { assertNoPendingTruceOffer, recordInfrastructureWarPoints } from './social/shared.ts';
-import { ALLIANCE_DEFENSE_BONUS, alliesOf, pactActive } from './diplomacy.ts';
+import { ALLIANCE_DEFENSE_BONUS, alliesOf, coalitionDiscountActive, pactActive, sharedActiveCoalition } from './diplomacy.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 
 export const SOV_SIEGE_ENERGY = 10;
 export const SOV_SIEGE_HEAT = 8;
 export const SOV_FORTIFY_MS = 6 * 3600 * 1000;
 export const SOV_FORTIFY_RESIST_PCT = 25;
+export const SOV_COALITION_SIEGE_BONUS = 0.10;
+export const SOV_SEASON_CHAMPION_UPKEEP_MULT = 0.90;
 
 const isFortified = (s: { siege_cd_until?: unknown } | null | undefined, now = Date.now()): boolean =>
   Boolean(s?.siege_cd_until && new Date(String(s.siege_cd_until)).getTime() > now);
+const isBreached = (s: { breach_until?: unknown } | null | undefined, now = Date.now()): boolean =>
+  Boolean(s?.breach_until && new Date(String(s.breach_until)).getTime() > now);
 
 const canCommand = (h: ActionContext) => h.owned.gangRole === 'boss' || h.owned.gangRole === 'underboss';
 const isCommandRole = (role: string | null) => role === 'boss' || role === 'underboss';
@@ -25,16 +29,24 @@ async function liveGangRole(client: PoolClientLike, gangId: DomainValue, charact
 }
 const tierOf = (s: DomainValue) => SOV.TIERS[Number(s.tier) - 1];
 const crumbling = (s: DomainValue, now = Date.now()) => now - new Date(s.upkeep_at).getTime() > SOV.CRUMBLE_MS;
-export const windowOpen = (s: DomainValue, now = Date.now()) => {
+const scheduledWindowOpen = (s: DomainValue, now = Date.now()) => {
   if (process.env.SOV_WINDOW_OPEN === 'on') return true;   // TEST-ONLY (the SEARCH_MS knob precedent)
   const hr = cityHourOf(now).hour;
   const start = Number(s.window_hour);
   return ((hr - start + 24) % 24) < SOV.WINDOW_H;
 };
+export const windowOpen = (s: DomainValue, now = Date.now()) =>
+  scheduledWindowOpen(s, now) || isBreached(s, now);
 
 async function overextMult(client: PoolClientLike, gangId: DomainValue) {
   const held = Number((await client.query('SELECT COUNT(*) c FROM districts WHERE holder_gang=$1', [gangId])).rows[0].c);
   return 1 + (SOV.OVEREXT_BPS / 10000) * Math.max(0, held - 1);
+}
+
+async function championUpkeepMult(client: PoolClientLike, gangId: DomainValue): Promise<number> {
+  if (!gangId) return 1;
+  const row = (await client.query('SELECT COALESCE(season_crowns, 0) AS season_crowns FROM gangs WHERE id=$1', [gangId])).rows[0];
+  return Number(row?.season_crowns || 0) > 0 ? SOV_SEASON_CHAMPION_UPKEEP_MULT : 1;
 }
 
 function upkeepOwed(s: DomainValue, mult: DomainValue, now = Date.now()) {
@@ -115,7 +127,7 @@ export async function upgradeSov(ch: CharacterRecord, districtId: DomainValue, c
   const tier = Number(s.tier);
   if (tier >= SOV.TIERS.length) throw new GameError('maxed', 'The citadel is as tall as walls go.');
   const cost = SOV.TIERS[tier].cost;
-  const mult = await overextMult(client, g.id);
+  const mult = (await overextMult(client, g.id)) * (await championUpkeepMult(client, g.id));
   const oldUpkeep = upkeepOwed(s, mult);
   const oldIncome = incomeOwed(s);
   const treasuryAfterSettle = Number(g.treasury) + oldIncome - oldUpkeep;
@@ -195,7 +207,9 @@ export async function paySovUpkeep(ch: CharacterRecord, client: PoolClientLike, 
   await assertNoPendingTruceOffer(client, h.owned.gangId);
   const rows = (await client.query('SELECT * FROM sov_structures WHERE gang_id=$1 ORDER BY district_id FOR UPDATE', [g.id])).rows;
   if (!rows.length) throw new GameError('nothing', 'No walls to keep.');
-  const mult = await overextMult(client, g.id);
+  const rawOverext = await overextMult(client, g.id);
+  const champMult = await championUpkeepMult(client, g.id);
+  const mult = rawOverext * champMult;
   let treasury = Number(g.treasury), paid = 0; const settled: DomainValue[] = [];
   for (const s of rows) {
     const owed = upkeepOwed(s, mult);
@@ -204,11 +218,12 @@ export async function paySovUpkeep(ch: CharacterRecord, client: PoolClientLike, 
     await client.query('UPDATE sov_structures SET upkeep_at=now() WHERE district_id=$1', [s.district_id]);
     settled.push({ district: s.district_id, paid: owed });
   }
-  if (!paid) return { ok: true, paid: 0, overextension: Math.round((mult - 1) * 100), settled: [] };
+  const championDiscountPct = champMult < 1 ? Math.round((1 - champMult) * 100) : 0;
+  if (!paid) return { ok: true, paid: 0, overextension: Math.round((rawOverext - 1) * 100), championDiscountPct, settled: [] };
   await client.query('UPDATE gangs SET treasury=$2 WHERE id=$1', [g.id, treasury]);
   await h.ledger(client, { currency: 'cash', amount: -paid, reason: 'sov:upkeep', counterparty: g.id });
   if (h.owned.gang) h.owned.gang.treasury = treasury;
-  return { ok: true, paid, overextension: Math.round((mult - 1) * 100), settled };
+  return { ok: true, paid, overextension: Math.round((rawOverext - 1) * 100), championDiscountPct, settled };
 }
 
 export async function collectSov(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
@@ -259,7 +274,25 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
     && await pactActive(client, h.owned.gangId, s.gang_id)) {
     throw new GameError('pact', 'A sworn family treaty bars besieging their stronghold — break the pact first.');
   }
-  if (!windowOpen(s)) throw new GameError('window', 'The walls only crack in their vulnerability window.');
+  const nowPre = Date.now();
+  const defenderGangPre = s.gang_id ? String(s.gang_id) : null;
+  const breachedNow = isBreached(s, nowPre);
+  const normalWin = scheduledWindowOpen(s, nowPre);
+  const sharedBreachCoalition = Boolean(
+    breachedNow && defenderGangPre && s.breach_gang && (
+      String(s.breach_gang) === String(g.id)
+      || Boolean(await sharedActiveCoalition(client, g.id, s.breach_gang, defenderGangPre))
+    ),
+  );
+  const warBreachEntry = !normalWin && (sharedBreachCoalition || (breachedNow && !s.breach_gang));
+  if (!normalWin && !warBreachEntry) {
+    throw new GameError(
+      'window',
+      breachedNow
+        ? 'That war breach belongs to the victorious family and its coalition allies.'
+        : 'The walls only crack in their vulnerability window.',
+    );
+  }
   const cd = (await client.query(
     'SELECT cd_until FROM sov_siege_cooldowns WHERE district_id=$1 AND gang_id=$2 FOR UPDATE', [districtId, g.id])).rows[0];
   const wallCool = cd ? coolLeft(cd.cd_until) : 0;
@@ -280,12 +313,19 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
   const fortified = isFortified(s, nowMs);
   const defenderGang = s.gang_id ? String(s.gang_id) : null;
   const defenderAllies = defenderGang ? await alliesOf(client, defenderGang) : [];
+  const coalitionAssist = Boolean(
+    defenderGang && (
+      await coalitionDiscountActive(client, g.id, defenderGang)
+      || (sharedBreachCoalition && s.breach_gang && String(s.breach_gang) !== String(g.id))
+    ),
+  );
   const defenderRow = defenderGang
     ? (await client.query('SELECT name FROM gangs WHERE id=$1', [defenderGang])).rows[0]
     : null;
   const defenderName = String(defenderRow?.name || 'your ally');
   const atk = effectiveStat(ch, 'muscle', h.owned) + effectiveStat(ch, 'cunning', h.owned) * 0.5;
-  const rawP = SOV.SIEGE_BASE_P + atk / SOV.SIEGE_STAT_SCALE - (tier - 1) * SOV.SIEGE_TIER_P;
+  const rawP = (SOV.SIEGE_BASE_P + atk / SOV.SIEGE_STAT_SCALE - (tier - 1) * SOV.SIEGE_TIER_P)
+    * (coalitionAssist ? (1 + SOV_COALITION_SIEGE_BONUS) : 1);
   let defMult = 1;
   if (fortified) defMult *= (1 - SOV_FORTIFY_RESIST_PCT / 100);
   if (defenderAllies.length > 0) defMult *= (1 - ALLIANCE_DEFENSE_BONUS);
@@ -293,7 +333,13 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
   const pEff = process.env.SOV_SIEGE_P != null ? Number(process.env.SOV_SIEGE_P) : p; // TEST-ONLY roll knob
   const roll = Math.random();
   const win = roll < pEff;
-  await h.rngLog(client, ch.id, `sov:siege:${districtId}`, roll, `${win ? 'breached' : 'repelled'} (P ${pEff.toFixed(3)}, tier ${tier})`);
+  await h.rngLog(
+    client,
+    ch.id,
+    `sov:siege:${districtId}`,
+    roll,
+    `${win ? 'breached' : 'repelled'} (P ${pEff.toFixed(3)}, tier ${tier}${coalitionAssist ? ', coalition' : ''}${warBreachEntry ? ', war_breach' : ''})`,
+  );
   const cdUntil = new Date(nowMs + SOV.SIEGE_CD_MS);
   await client.query(
     `INSERT INTO sov_siege_cooldowns (district_id, gang_id, cd_until) VALUES ($1,$2,$3)
@@ -351,7 +397,7 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
       await client.query('DELETE FROM sov_structures WHERE district_id=$1', [districtId]);
       await client.query('DELETE FROM sov_siege_cooldowns WHERE district_id=$1', [districtId]);
     } else {
-      await client.query('UPDATE sov_structures SET tier=$2, income_at=now(), siege_cd_until=NULL WHERE district_id=$1', [districtId, tier - 1]);
+      await client.query('UPDATE sov_structures SET tier=$2, income_at=now(), siege_cd_until=NULL, breach_until=NULL, breach_gang=NULL WHERE district_id=$1', [districtId, tier - 1]);
     }
     if (defenderGang) await recordInfrastructureWarPoints(client, g.id, defenderGang, 5);
     let hotLootDrop: Record<string, unknown> | null = null;
@@ -379,7 +425,7 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
     });
     bus.emit('streets', { type: 'sov_breached', gang: g.name, district: districtId, razed: tier <= 1 });
     return { ok: true, win: true, district: districtId, razed: tier <= 1, newTier: tier - 1,
-      sovPoints: points, cost: siegeCost, ...(hotLootDrop ? { hotLootDrop } : {}) };
+      sovPoints: points, cost: siegeCost, coalitionAssist, warBreach: warBreachEntry, ...(hotLootDrop ? { hotLootDrop } : {}) };
   }
   ch.health = Math.max(1, Number(ch.health) - SOV.SIEGE_FAIL_DMG);
   await h.track(client, ch.account_id, 'sov_siege', {
@@ -389,18 +435,22 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
     cost: siegeCost,
     fortified,
     alliedDefense: defenderAllies.length > 0,
+    coalitionAssist,
+    warBreach: warBreachEntry,
   });
   return { ok: true, win: false, district: districtId, dmg: SOV.SIEGE_FAIL_DMG, cost: siegeCost,
-    fortified, alliedDefense: defenderAllies.length > 0 };
+    fortified, alliedDefense: defenderAllies.length > 0, coalitionAssist, warBreach: warBreachEntry };
 }
 
 export async function sovBoard(client: PoolClientLike, h: ActionContext) {
   const rows = (await client.query(
     `SELECT s.*, g.name AS gang_name, g.tag AS gang_tag FROM sov_structures s
        LEFT JOIN gangs g ON g.id = s.gang_id ORDER BY s.district_id`)).rows;
-  const mult = h.owned.gangId ? await overextMult(client, h.owned.gangId) : 1;
+  const rawOverext = h.owned.gangId ? await overextMult(client, h.owned.gangId) : 1;
+  const champMult = h.owned.gangId ? await championUpkeepMult(client, h.owned.gangId) : 1;
+  const mult = rawOverext * champMult;
   const myGang = h.owned.gangId
-    ? (await client.query('SELECT sov_points FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0] : null;
+    ? (await client.query('SELECT sov_points, COALESCE(season_crowns, 0) AS season_crowns FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0] : null;
   const myCd = h.owned.gangId ? Object.fromEntries((await client.query(
     'SELECT district_id, cd_until FROM sov_siege_cooldowns WHERE gang_id=$1', [h.owned.gangId])).rows
     .map((r: DomainValue) => [r.district_id, r.cd_until])) : {};
@@ -410,6 +460,7 @@ export async function sovBoard(client: PoolClientLike, h: ActionContext) {
       const t = tierOf(s);
       const cd = myCd[s.district_id];
       const fort = isFortified(s);
+      const breached = isBreached(s);
       const effGarrison = fort ? Math.round(Number(t.garrison) * (1 + SOV_FORTIFY_RESIST_PCT / 100)) : t.garrison;
       return {
         district: s.district_id, gang: s.gang_name, tag: s.gang_tag, holderTag: s.gang_tag,
@@ -419,6 +470,9 @@ export async function sovBoard(client: PoolClientLike, h: ActionContext) {
         fortifiedSeconds: fort ? Math.max(0, Math.floor((new Date(String(s.siege_cd_until)).getTime() - Date.now()) / 1000)) : 0,
         fortifyCost: Math.max(1, Math.round(Number(t.upkeepPerDay) * 0.5)),
         resistPct: fort ? SOV_FORTIFY_RESIST_PCT : 0,
+        breached,
+        breachSeconds: breached ? Math.max(0, Math.floor((new Date(String(s.breach_until)).getTime() - Date.now()) / 1000)) : 0,
+        breachGang: breached ? (s.breach_gang || null) : null,
         windowHour: Number(s.window_hour), windowH: SOV.WINDOW_H,
         windowOpen: windowOpen(s), vulnerable: windowOpen(s), crumbling: crumbling(s),
         nextTier: tier < SOV.TIERS.length ? { name: SOV.TIERS[tier].name, cost: SOV.TIERS[tier].cost } : null,
@@ -429,9 +483,10 @@ export async function sovBoard(client: PoolClientLike, h: ActionContext) {
         siegeCdSeconds: cd && new Date(cd) > new Date() ? Math.floor((new Date(cd).getTime() - Date.now()) / 1000) : 0,
       };
     }),
-    family: myGang ? { points: Number(myGang.sov_points || 0), rank: sovRankOf(myGang.sov_points || 0).name } : null,
+    family: myGang ? { points: Number(myGang.sov_points || 0), rank: sovRankOf(myGang.sov_points || 0).name, seasonCrowns: Number(myGang.season_crowns || 0) } : null,
     tiers: SOV.TIERS, siegeCost: SOV.SIEGE_COST, buildCost: SOV.TIERS[0].cost,
-    overextensionPct: Math.round((mult - 1) * 100),
+    overextensionPct: Math.round((rawOverext - 1) * 100),
+    championUpkeepDiscountPct: champMult < 1 ? Math.round((1 - champMult) * 100) : 0,
   };
 }
 

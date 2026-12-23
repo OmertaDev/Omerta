@@ -23,7 +23,7 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          MADE_LADDER, madeRungIdx, madeRungOf, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake,
          ASSETS, OPERATIONS, opSlotsOf, nextOpSlotLevel, MISSIONS, dailyJobsFor, resolveDailyBoard, dailyGuidanceFor, dailyLiveFor, jailed, safeHoused, hospitalized, inHole,
          CRIME_FAVOR, RANK_LAP, HOT_CRIME, hotCrimeOf, REST, restedCapOf, restedPreviewOf,
-         SLEEP_WINDOW, CATCHUP, catchupMultOf, DYNASTY_CROWN, dynastyCrownCost, seasonDayOf,
+         SLEEP_WINDOW, CATCHUP, catchupMultOf, DYNASTY_CROWN, dynastyCrownCost, dynastyCrownPerksOf, parseLoadoutPresets, seasonDayOf,
          STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait,
          CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS, effectiveStreetCooldownMs, activeGetawayCar, hasActiveInsideTip,
          HOT_LOOT_CONFIG, ROAD_TO_30_MILESTONES, endgameMilestonesOf, hotDropDistrictOf, hotLootSlotsOf,
@@ -2107,7 +2107,7 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
       const total = fromLevel + prestigeBonus;
       const spent = [...(owned.skills || [])].reduce((a: DomainValue, id: DomainValue) => a + (skillOf(id)?.cost || 0), 0);
       return { total, spent, available: Math.max(0, total - spent) }; })(),
-    rackets: owned.rackets || [], assets, businesses: owned.businesses || [], speakeasy: owned.speakeasy || null, fighters: owned.fighters || [], cargo: owned.cargo || {}, items: owned.items || {}, gear, gearLoadout: equippedGear, gearSlots: 3,
+    rackets: owned.rackets || [], assets, businesses: owned.businesses || [], speakeasy: owned.speakeasy || null, fighters: owned.fighters || [], cargo: owned.cargo || {}, items: owned.items || {}, gear, gearLoadout: equippedGear, gearSlots: 3, loadoutPresets: parseLoadoutPresets(ch.loadout_presets),
     racketLevels: owned.racketLevels || {},
     racketIncomePerHr: Object.fromEntries((owned.rackets || []).map((id: DomainValue) =>
       [id, Math.floor(racketIncomeLeveled(id, owned.racketLevels?.[id]) * 60)])),
@@ -2198,6 +2198,7 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
         title: crownTier > 0 ? (DYNASTY_CROWN.TITLES[crownTier - 1] || null) : null,
         nextCost: crownTier < DYNASTY_CROWN.MAX_TIER ? dynastyCrownCost(crownTier) : null,
         minLvl: DYNASTY_CROWN.MIN_LVL,
+        perks: dynastyCrownPerksOf(crownTier),
       };
       return {
         activeBoost: boost,

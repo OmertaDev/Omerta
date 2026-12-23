@@ -2514,6 +2514,7 @@ const REVIEWED_NOT_ENFORCED = new Map([
   ['canMentor', 'action gate — mentor "offer to guide" control (renderDiscovery), with eligibility copy.'],
   ['canSeek', 'action gate — "seek a mentor" control (renderDiscovery).'],
   ['canThrow', 'action gate — estate gala control; discloses the tier/Butler/square-book requirement when false.'],
+  ['canPayWagesCash', 'singleton estate cash-wage gate — renderEstate shows the cash wage button (#est-wages-cash) only when all hired staff are Tier 1-3 (Tier 4+ staff remain $OMR-only, disclosed in the household subheading).'],
   ['canClaim', 'action gate — Street Deeds claim control (renderDeeds), shown only when true (one deed per account).'],
   ['canUpgrade', 'singleton deed upgrade gate — renderDeeds disables the control and explains unmet ownership, renown, gameplay or balance requirements; tools/public-ui.js drives both disabled and eligible states.'],
   ['canExtract', 'action gate — the Street Deed on-chain extract button (renderDeeds chainCard), shown only when true (made + wallet-linked + unlisted + chain configured); the reason is disclosed when false.'],

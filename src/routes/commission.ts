@@ -87,7 +87,7 @@ export function register(rawApp: FastifyInstance, { pool, auth, verifyJwtOnce }:
   });
   app.post('/v1/referendum/vote', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      castReferendumVote(ch, (req.body || {}) as Record<string, unknown>, client, h)));
+      castReferendumVote(ch, { proposalId: req.body?.proposalId, choice: req.body?.choice }, client, h)));
 
   app.get('/v1/landmarks', async () => Landmarks.landmarkBoard(pool));
   app.post('/v1/landmarks/:districtId', { preHandler: auth }, async (req) =>

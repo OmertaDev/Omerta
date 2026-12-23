@@ -2,7 +2,7 @@
 // THE COMMISSION (design: omerta-commission-design.md). The top-SEATS families by standing vote
 import crypto from 'node:crypto';
 import { GameError, bus, ledger } from './game.ts';
-import { COMMISSION, COMMISSION_ORDINANCES, ordinanceOf, decreeOf, weekOf, dayOf, statesmanRankOf, TICKER_BALLOT, jailed, safeHoused, witproActive, usd, coolLeft, coolWait } from './rules.ts';
+import { COMMISSION, COMMISSION_ORDINANCES, ordinanceOf, decreeOf, weekOf, dayOf, statesmanRankOf, TICKER_BALLOT, jailed, safeHoused, witproActive, usd, coolLeft, coolWait, dynastyCrownPerksOf } from './rules.ts';
 import { approvedStockTokenCatalog } from './stockcatalog.ts';
 
 const ORDINANCE_PROVISIONAL_CHANGE_CD_MS = 12 * 3600 * 1000;
@@ -20,6 +20,30 @@ async function lockGangForRole(client: PoolClientLike, ch: CharacterRecord, gang
 const bumpStatecraft = (client: PoolClientLike, accountId: DomainValue, n: DomainValue) =>
   client.query('UPDATE account_persistent SET statecraft = statecraft + $2 WHERE account_id=$1', [accountId, n]);
 
+async function familyCrownVoteBonusMap(db: Queryable, gangIds: readonly string[]): Promise<Record<string, number>> {
+  const clean = [...new Set(gangIds.map((g) => String(g || '')).filter(Boolean))];
+  if (!clean.length) return {};
+  try {
+    const rows = (await db.query(
+      `SELECT gm.gang_id, COALESCE(MAX(ap.dynasty_crown), 0) AS boss_crown
+         FROM gang_members gm
+         JOIN characters c ON c.id = gm.character_id AND c.alive
+         JOIN account_persistent ap ON ap.account_id = c.account_id
+        WHERE gm.gang_id = ANY($1::text[]) AND gm.role = 'boss'
+        GROUP BY gm.gang_id`,
+      [clean],
+    )).rows;
+    const out: Record<string, number> = {};
+    for (const r of rows) {
+      const bonus = dynastyCrownPerksOf(r.boss_crown).commissionVoteBonus;
+      if (bonus > 0) out[String(r.gang_id)] = bonus;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 async function overrideWeightOf(db: Queryable, week: DomainValue) {
   const seats = await seatedGangs(db);
   const vetoGangId = (await db.query('SELECT gang_id FROM commission_vetoes WHERE week=$1', [week])).rows[0]?.gang_id || null;
@@ -29,7 +53,7 @@ async function overrideWeightOf(db: Queryable, week: DomainValue) {
   if (seats.length > 0) {
     for (let i = 0; i < seats.length; i++) {
       if (vetoGangId && String(seats[i].id) === String(vetoGangId)) continue; // exclude the family that cast the veto
-      if (ov.has(String(seats[i].id))) w += (COMMISSION.SEATS - i);
+      if (ov.has(String(seats[i].id))) w += (COMMISSION.SEATS - i) + Number(seats[i].crownVoteBonus || 0);
     }
     return w;
   }
@@ -42,37 +66,42 @@ async function overrideWeightOf(db: Queryable, week: DomainValue) {
   return w;
 }
 
+export const SEASON_CHAMPION_STANDING_MULT = 1.15;
+
 export const commissionStandingOf = (
   tribute: DomainValue = 0,
   wars: DomainValue = 0,
   districts: DomainValue = 0,
   strongholds: DomainValue = 0,
+  seasonCrowns: DomainValue = 0,
 ) => {
   const t = Math.max(0, Number(tribute) || 0);
   const w = Math.max(0, Number(wars) || 0);
   const d = Math.max(0, Number(districts) || 0);
   const s = Math.max(0, Number(strongholds) || 0);
   const taperedTribute = t <= 250000 ? t : 250000 + Math.floor(Math.sqrt(t - 250000) * 500);
-  return taperedTribute + 10000 * w + 40000 * d + 20000 * s;
+  const base = taperedTribute + 10000 * w + 40000 * d + 20000 * s;
+  return Number(seasonCrowns || 0) > 0 ? Math.round(base * SEASON_CHAMPION_STANDING_MULT) : base;
 };
 
 export async function seatedGangs(db: Queryable) {
   const rows = (await db.query(
-    `SELECT g.id, g.name, g.tag, g.season_tribute, g.season_wars,
+    `SELECT g.id, g.name, g.tag, g.season_tribute, g.season_wars, COALESCE(g.season_crowns, 0) AS season_crowns,
             (g.season_tribute + 10000 * g.season_wars)::text AS raw_standing,
             (SELECT COUNT(*) FROM districts d WHERE d.holder_gang = g.id) AS districts_held,
             (SELECT COUNT(*) FROM sov_structures s WHERE s.gang_id = g.id) AS strongholds_held
        FROM gangs g
       WHERE NOT g.npc_flag`,
   )).rows;
-  return rows
+  const ranked = rows
     .map((r: DomainValue) => {
       const districts = Number(r.districts_held || 0);
       const strongholds = Number(r.strongholds_held || 0);
+      const seasonCrowns = Math.max(0, Math.floor(Number(r.season_crowns || 0)));
       const rawStanding = String(r.raw_standing ?? r.standing ?? '0').replace(/\..*$/, '');
       const standing = r.season_tribute === undefined && r.standing !== undefined
         ? Number(r.standing)
-        : commissionStandingOf(r.season_tribute, r.season_wars, districts, strongholds);
+        : commissionStandingOf(r.season_tribute, r.season_wars, districts, strongholds, seasonCrowns);
       return {
         id: r.id,
         name: r.name,
@@ -81,6 +110,9 @@ export async function seatedGangs(db: Queryable) {
         rawStanding,
         districts,
         strongholds,
+        seasonCrowns,
+        championStandingBonus: seasonCrowns > 0,
+        crownVoteBonus: 0,
       };
     })
     .filter((r: DomainValue) => r.standing > 0 || BigInt(r.rawStanding || '0') > 0n)
@@ -92,15 +124,22 @@ export async function seatedGangs(db: Queryable) {
       return String(a.id) < String(b.id) ? -1 : (String(a.id) > String(b.id) ? 1 : 0);
     })
     .slice(0, COMMISSION.SEATS);
+  const bonusMap = await familyCrownVoteBonusMap(db, ranked.map((s) => String(s.id)));
+  return ranked.map((s) => ({ ...s, crownVoteBonus: bonusMap[String(s.id)] || 0 }));
 }
 
 async function rankedBallots(db: Queryable, week: DomainValue) {
   const rows = (await db.query('SELECT gang_id, decree, standing FROM commission_votes WHERE week=$1', [week])).rows;
-  return rows
+  const top = rows
     .map((r: DomainValue) => ({ gang_id: r.gang_id, decree: r.decree, standing: Number(r.standing) }))
     .sort((a: DomainValue, b: DomainValue) => b.standing - a.standing || (a.gang_id < b.gang_id ? -1 : 1))
-    .slice(0, COMMISSION.SEATS)
-    .map((r: DomainValue, i: DomainValue) => ({ ...r, weight: COMMISSION.SEATS - i }));
+    .slice(0, COMMISSION.SEATS);
+  const bonusMap = await familyCrownVoteBonusMap(db, top.map((r) => String(r.gang_id)));
+  return top.map((r: DomainValue, i: DomainValue) => ({
+    ...r,
+    crownVoteBonus: bonusMap[String(r.gang_id)] || 0,
+    weight: (COMMISSION.SEATS - i) + (bonusMap[String(r.gang_id)] || 0),
+  }));
 }
 
 export async function tallyWinner(db: Queryable, week: DomainValue) {
@@ -134,12 +173,16 @@ async function ordinanceVotesTableExists(db: Queryable) {
   return !!row;
 }
 
-function rankOrdinanceBallotRows(rows: DomainValue[]) {
+function rankOrdinanceBallotRows(rows: DomainValue[], bonusMap: Record<string, number> = {}) {
   return rows
     .map((r: DomainValue) => ({ gang_id: r.gang_id, ordinance: r.ordinance, standing: Number(r.standing) }))
     .sort((a: DomainValue, b: DomainValue) => b.standing - a.standing || String(a.gang_id).localeCompare(String(b.gang_id)))
     .slice(0, COMMISSION.SEATS)
-    .map((r: DomainValue, i: DomainValue) => ({ ...r, weight: COMMISSION.SEATS - i }));
+    .map((r: DomainValue, i: DomainValue) => ({
+      ...r,
+      crownVoteBonus: bonusMap[String(r.gang_id)] || 0,
+      weight: (COMMISSION.SEATS - i) + (bonusMap[String(r.gang_id)] || 0),
+    }));
 }
 
 function resolveOrdinanceFromBallots(ballots: DomainValue[], { minTotalWeight = 1 }: DomainValue = {}) {
@@ -156,7 +199,8 @@ async function rankedOrdinanceBallots(db: Queryable, week: DomainValue) {
   if (!(await ordinanceVotesTableExists(db))) return [];
   const rows = (await db.query(
     'SELECT gang_id, ordinance, standing FROM commission_ordinance_votes WHERE week=$1', [week])).rows;
-  return rankOrdinanceBallotRows(rows);
+  const bonusMap = await familyCrownVoteBonusMap(db, rows.map((r: DomainValue) => String(r.gang_id)));
+  return rankOrdinanceBallotRows(rows, bonusMap);
 }
 
 async function tallyOrdinance(db: Queryable, week: DomainValue, { minTotalWeight = 1 }: DomainValue = {}) {
@@ -169,14 +213,15 @@ export async function activeOrdinance(db: Queryable, week = weekOf()) {
     'SELECT week, gang_id, ordinance, standing FROM commission_ordinance_votes WHERE week IN ($1, $2)',
     [week - 1, week],
   )).rows;
+  const bonusMap = await familyCrownVoteBonusMap(db, rows.map((r: DomainValue) => String(r.gang_id)));
   const priorRows = rows.filter((r: DomainValue) => Number(r.week) === Number(week) - 1);
-  const prior = resolveOrdinanceFromBallots(rankOrdinanceBallotRows(priorRows));
+  const prior = resolveOrdinanceFromBallots(rankOrdinanceBallotRows(priorRows, bonusMap));
   if (prior) return prior;
   const curRows = rows.filter((r: DomainValue) => Number(r.week) === Number(week));
   if (!curRows.length) return null;
   const seats = await seatedGangs(db);
   const minTotalWeight = seats.length === 1 ? COMMISSION.SEATS : 6;
-  return resolveOrdinanceFromBallots(rankOrdinanceBallotRows(curRows), { minTotalWeight });
+  return resolveOrdinanceFromBallots(rankOrdinanceBallotRows(curRows, bonusMap), { minTotalWeight });
 }
 
 export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -223,12 +268,14 @@ export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: Domain
   const provisionalActive = !priorActive && !!(await tallyOrdinance(client, week, { minTotalWeight }));
   bus.emit(`gang:${h.owned.gangId}`, { type: 'ordinance_vote', ordinance: ord.id });
   await h.track(client, ch.account_id, 'ordinance_vote', { ordinance: ord.id, week, standing });
+  const crownVoteBonus = Number(seats[seatIdx].crownVoteBonus || 0);
   return {
     ok: true,
     week,
     ordinanceId: ord.id,
     name: ord.name,
-    weight: COMMISSION.SEATS - seatIdx,
+    weight: (COMMISSION.SEATS - seatIdx) + crownVoteBonus,
+    ...(crownVoteBonus > 0 ? { crownVoteBonus } : {}),
     takesEffectWeek: provisionalActive ? week : week + 1,
   };
 }
@@ -285,7 +332,15 @@ export async function castVote(ch: CharacterRecord, decreeId: DomainValue, clien
   }
   bus.emit(`gang:${h.owned.gangId}`, { type: 'commission_vote', decree: decreeId });
   await h.track(client, ch.account_id, 'commission_vote', { decree: decreeId, week, standing });
-  return { ok: true, week, decree: decreeId, weight: COMMISSION.SEATS - seatIdx, takesEffectWeek: week + 1 };
+  const crownVoteBonus = Number(seats[seatIdx].crownVoteBonus || 0);
+  return {
+    ok: true,
+    week,
+    decree: decreeId,
+    weight: (COMMISSION.SEATS - seatIdx) + crownVoteBonus,
+    ...(crownVoteBonus > 0 ? { crownVoteBonus } : {}),
+    takesEffectWeek: week + 1,
+  };
 }
 
 export async function proposeDecree(ch: CharacterRecord, decreeId: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -703,7 +758,15 @@ export async function commissionBoard(pool: DbPool) {
   const lapsesMs = (week + 1) * 7 * 86400000 - dayOf() * 86400000 - (Date.now() % 86400000);
   return {
     chair,
-    seats: seats.map((s: DomainValue, i: DomainValue) => ({ name: s.name, tag: s.tag, standing: Number(s.standing), weight: COMMISSION.SEATS - i })),
+    seats: seats.map((s: DomainValue, i: DomainValue) => ({
+      name: s.name,
+      tag: s.tag,
+      standing: Number(s.standing),
+      weight: (COMMISSION.SEATS - i) + Number(s.crownVoteBonus || 0),
+      crownVoteBonus: Number(s.crownVoteBonus || 0),
+      seasonCrowns: Number(s.seasonCrowns || 0),
+      championStandingBonus: Boolean(s.championStandingBonus),
+    })),
     votes: votes.map((v: DomainValue) => ({ family: v.name, tag: v.tag, decree: v.decree, standing: Number(v.standing),
       weight: provisional[v.gang_id] || 0 })), // public — politics is the content
     decree: decree ? { ...decree, lapsesSeconds: Math.max(0, Math.ceil(lapsesMs / 1000)) } : null,

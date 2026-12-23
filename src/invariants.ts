@@ -17,7 +17,7 @@ export const KNOWN_REASONS = {
     'career:', 'shipment:', 'mentor:', 'streak:', 'primetime:', 'corner:', 'deed:', 'contact:', 'favor:', 'commission:',
     'feud:', 'concession:', 'b2b:', 'vault:', 'hotloot:',
     'respec:', 'protection:', 'sabotage:', 'lobby:', 'war_book:', 'directive:', 'season:',
-    'bond:', 'diner:', 'collection:',
+    'bond:', 'diner:', 'collection:', 'estate:',
   ],
   omr: [
     'swap:', 'stake:reward', 'gear:mint:', 'vest:', 'lab:', 'cleanpapers', 'path:', 'mission:',

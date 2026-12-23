@@ -3217,6 +3217,12 @@
       return `Signed on as armed escort for ${txt(body.ownerName || 'convoy')} (+${body.defBoost} defense, $${fmt(body.reward ?? body.escortReward ?? 0)} escrowed on arrival).`;
     if (!body?.error && body?.op === 'gear_loadout')
       return `Gear loadout updated (${(body.loadout || []).length}/${body.gearSlots || 3} active slots).`;
+    if (!body?.error && body?.op === 'loadout_preset')
+      return body.action === 'saved'
+        ? `Saved ${txt(body.slot)} loadout preset (${body.preset?.gun ? `gun ${txt(body.preset.gun)}` : 'unarmed'} · ${(body.preset?.gearIds || []).length} gear · ${(body.preset?.hotLootIds || []).length} Hot Loot).`
+        : `Equipped ${txt(body.slot)} loadout preset (${body.gun ? `gun ${txt(body.gun)}` : 'unarmed'} · ${(body.gearIds || []).length} gear · ${(body.hotLootIds || []).length} Hot Loot).`;
+    if (!body?.error && body?.proposalId && body?.choice && body?.cycle !== undefined)
+      return `Cast City Referendum ballot (${txt(String(body.choice).toUpperCase())} on ${txt(body.proposalId)} · cycle ${body.cycle}).`;
     if (!body?.error && body?.op === 'gear_craft_salvage')
       return `Forged ${txt(body.name || body.gear || body.gearId)} from workshop salvage ($${fmt(body.cost ?? body.cashSpent ?? 15000)}).`;
     if (!body?.error && body?.op === 'garage_armor_kit')
@@ -4360,7 +4366,7 @@
     // and deed-rename replies — so a figure would have handed this line to one of them. Re-keyed on
     // the server's own `estate` marker, which is a decidable property rather than a key count.
     if (body && body.ok && body.estate === 'named')
-      return `the place has a name now — ${txt(body.name)}${body.omr ? ` · ${fmt(body.omr)} $OMR${body.spent ? `, ${fmt(body.spent)} sunk into it all told` : ''}` : ''}`;
+      return `the place has a name now — ${txt(body.name)}${body.cash ? ` · $${fmt(body.cash)} cash` : body.omr ? ` · ${fmt(body.omr)} $OMR${body.spent ? `, ${fmt(body.spent)} sunk into it all told` : ''}` : ''}`;
     if (!body || typeof body !== 'object') return code < 400 ? 'done.' : 'no dice.';
     if (code >= 400 || (code == null && body.error)) { const e = body.error; return body.message || (e && ERRMAP[e]) || (e ? String(e).replace(/_/g, ' ') : `the city said no (${code})`); }
     if (body.chat === 'sent' && body.message && typeof body.message === 'object' && ['text', 'emote'].includes(body.message.kind))
@@ -4824,7 +4830,7 @@
     else if (body.upkeep === 'business' && body.paid > 0) bits.push(`paid $${fmt(body.paid)} of the pad across ${body.fronts?.length || 0} front${body.fronts?.length === 1 ? '' : 's'} — square, and they keep earning`);
     else if (body.paid > 0 && body.toLender !== undefined) bits.push(`squared the marker — $${fmt(body.paid)} out, $${fmt(body.toLender)} to the shark and $${fmt(body.vig)} vig to the house${body.pledgeReturned > 0 ? `, and your ${fmt(body.pledgeReturned)} $OMR pledge came home` : ''}. Your name's clean.`);
     else if (body.paid > 0 && body.interest !== undefined) bits.push(`paid the window back — $${fmt(body.paid)}, $${fmt(body.interest)} of it interest`);
-    else if (body.paid > 0 && body.perDay !== undefined) bits.push(`staff wages settled — ${fmt(body.paid)} $OMR${body.staff ? ` for ${body.staff} on the household` : ''} (${fmt(body.perDay)} $OMR a day)`);
+    else if (body.paid > 0 && body.perDay !== undefined) bits.push(`staff wages settled — ${body.currency === 'cash' ? `$${fmt(body.paid)} cash` : `${fmt(body.paid)} $OMR`}${body.staff ? ` for ${body.staff} on the household` : ''} (${fmt(body.perDay)} $OMR a day)`);
     // THE NUT, the last of the six obligations and the only one still falling to the bare catch-all
     // below — a six-figure charge that read "paid $115,200" and named nothing it bought. What it buys
     // is the crew WORKING: the wage runs on the wall clock whether the stash moves or not, and a nut
@@ -4880,7 +4886,7 @@
       bits.push(`\u{1F6AA} the household walked — you were too far behind on the wages, and they've gone. The back pay went with them (nothing charged), but the house is empty: hire again from scratch.`);
     else if (body.paid === 0 && body.perDay !== undefined)
       bits.push(`the book was already square — nothing owed. The household runs ${fmt(body.perDay)} $OMR a day.`);
-    if (body.wageOmrDay !== undefined && body.staff) bits.push(`${txt(body.name)} is on the household${body.hireOmr ? ` — ${fmt(body.hireOmr)} $OMR to bring them on,` : ' —'} ${fmt(body.wageOmrDay)} $OMR a day, and they down tools if the wages go unpaid`);
+    if (body.wageOmrDay !== undefined && body.staff) bits.push(`${txt(body.name)} is on the household${body.currency === 'cash' && body.cash ? ` — $${fmt(body.cash)} cash to bring them on,` : body.hireOmr ? ` — ${fmt(body.hireOmr)} $OMR to bring them on,` : ' —'} ${fmt(body.wageOmrDay)} $OMR a day, and they down tools if the wages go unpaid`);
     else if (body.walked !== undefined && body.crew !== undefined) bits.push(body.walked
       ? `they'd already downed tools — one hand walks, ${body.crew} left on the corner`
       : `settled $${fmt(body.settled)} and let one go — ${body.crew} left on the corner`);
@@ -5020,7 +5026,7 @@
     // which is why the rung's own `omr` is a separate field. `nextTier` is the discriminator (no
     // other action REPLY carries the key) and it survives the top rung, where it is null.
     if ('nextTier' in body && body.tier && body.name && !body.district)
-      bits.push(`\u{1F3DB} the place is ${art(body.name, 'a')} now — ${fmt(body.omr)} $OMR${body.spent ? `, ${fmt(body.spent)} sunk into it all told` : ''}${body.nextTier ? `. Next up: ${art(body.nextTier.name)}, ${fmt(body.nextTier.omr)} $OMR` : '. Nothing above it — that is the top of the ladder'}`);
+      bits.push(`\u{1F3DB} the place is ${art(body.name, 'a')} now — ${body.currency === 'cash' && body.cash ? `$${fmt(body.cash)} cash` : `${fmt(body.omr)} $OMR`}${body.spent ? `, ${fmt(body.spent)} $OMR sunk into it all told` : ''}${body.nextTier ? `. Next up: ${art(body.nextTier.name)}, ${fmt(body.nextTier.omr)} $OMR` : '. Nothing above it — that is the top of the ladder'}`);
     else if (body.spent !== undefined && body.tier && body.name) bits.push(`moved up to ${art(body.name)}`);
     // THE GALA — a $OMR burn that fell to the bare catch-all and read "paid $360", which names a
     // price, leaves the purchase off, and gets the CURRENCY wrong on top (the catch-all assumes cash;
@@ -5031,7 +5037,7 @@
     if (body.hoursOpen !== undefined && body.cost !== undefined)
       bits.push(`\u{1F942} the doors are open — ${fmt(body.cost)} $OMR, and the city has ${body.hoursOpen}h to come be seen. Every guest signs the book.`);
     if (body.plate && body.carId) bits.push(`\u{1F516} the plate reads ${txt(body.plate)}${body.car ? ` on ${art(body.car)}` : ''}${body.omr ? ` — ${fmt(body.omr)} $OMR` : ''}`);
-    if (body.feature && body.name) bits.push(`built ${art(body.name)}` + (body.omr ? ` — ${fmt(body.omr)} $OMR, ${fmt(body.spent)} sunk into the place all told` : ''));
+    if (body.feature && body.name) bits.push(`built ${art(body.name)}` + (body.currency === 'cash' && body.cash ? ` — $${fmt(body.cash)} cash` : body.omr ? ` — ${fmt(body.omr)} $OMR, ${fmt(body.spent)} sunk into the place all told` : ''));
     // THE BID IS AN ESCROW, not a promise to pay: auction.js debits the account on the spot and
     // refunds only on an outbid (a win never returns it). Saying "bid" alone reads like the money is
     // still yours — the pledge-read-like-a-deposit class. `minNext` is what actually beats you and the
@@ -10137,7 +10143,7 @@
     }
     prefetchGets([
       `/v1/gangs/${me.gang.id}`, '/v1/roster', '/v1/commission', '/v1/commission/ticker',
-      '/v1/commission/ordinances', '/v1/districts', '/v1/diplomacy', '/v1/sov', '/v1/gangs/bonds', '/v1/gangs', '/v1/gangs/war-room',
+      '/v1/commission/ordinances', '/v1/referendum', '/v1/districts', '/v1/diplomacy', '/v1/sov', '/v1/gangs/bonds', '/v1/gangs', '/v1/gangs/war-room',
     ]);
     const g = (await api('GET', `/v1/gangs/${me.gang.id}`)).body?.gang;
     const rost = (await api('GET', '/v1/roster')).body || {};
@@ -10146,6 +10152,7 @@
     const com = (await api('GET', '/v1/commission')).body || {};
     const tkb = (await api('GET', '/v1/commission/ticker')).body || {};
     const ord = (await api('GET', '/v1/commission/ordinances')).body || {};
+    const refb = (await api('GET', '/v1/referendum')).body || {};
     const mySeat = (com.seats || []).find((s) => s.name === g.name);
     const boss = me.gang.role === 'boss';
     const canCommand = boss || me.gang.role === 'underboss';
@@ -10364,9 +10371,9 @@
         !!dip.oathbreaker || (dip.relations || []).some((r) => r.pending && !r.mine) || (dip.coalitions || []).some((c) => c.targetsMe))}
 
       ${sect('fam-sov', 'Sovereignty', 'fortify held turf with a stronghold — a daily vulnerability window when rivals can lay SIEGE; sov points = the family\'s iron reputation', `
-      ${sov.family ? `<div class="d" style="color:var(--dim);font-size:12px">your family holds <b>${fmt(sov.family.points || 0)} sov points</b> (${sov.family.rank || ''})</div>` : ''}
+      ${sov.family ? `<div class="d" style="color:var(--dim);font-size:12px">your family holds <b>${fmt(sov.family.points || 0)} sov points</b> (${sov.family.rank || ''})${sov.championUpkeepDiscountPct ? ` · <span class="chip good">SEASON CHAMPION −${sov.championUpkeepDiscountPct}% UPKEEP</span>` : ''}</div>` : ''}
       <div class="grid" style="margin-top:4px">${(sov.structures || []).filter((s) => s.mine).map((s) => `
-        <div class="card"><span class="t">${s.district} — ${esc(s.tierName || 'Outpost')} (t${s.tier})</span> <span class="chip ${s.vulnerable ? 'bad' : 'good'}">${s.vulnerable ? 'VULNERABLE NOW' : `safe — window ${String(s.windowHour).padStart(2, '0')}:00 UTC`}</span>${s.fortified ? ` <span class="chip good">FORTIFIED +${s.resistPct || 25}% (${mins(s.fortifiedSeconds || 0)})</span>` : ''}
+        <div class="card"><span class="t">${s.district} — ${esc(s.tierName || 'Outpost')} (t${s.tier})</span> <span class="chip ${s.vulnerable ? 'bad' : 'good'}">${s.breached ? `WAR BREACH (${mins(s.breachSeconds || 0)})` : s.vulnerable ? 'VULNERABLE NOW' : `safe — window ${String(s.windowHour).padStart(2, '0')}:00 UTC`}</span>${s.fortified ? ` <span class="chip good">FORTIFIED +${s.resistPct || 25}% (${mins(s.fortifiedSeconds || 0)})</span>` : ''}
           <div class="d">garrison bonus +${s.garrisonBonus ?? 0} · income $${fmt(s.incomePerDay || 0)}/day${s.incomeOwed ? ` · tribute due $${fmt(s.incomeOwed)}` : ''}${s.upkeepOwed ? ` · upkeep owed $${fmt(s.upkeepOwed)}` : ''}</div>
           ${canCommand ? `${s.nextTier ? `<button class="act" data-sovup="${s.district}">upgrade to ${esc(s.nextTier.name)} ($${fmt(s.nextTier.cost)})</button>` : '<span class="chip good">The Iron Capital — the strongest hold</span>'}
             ${!s.fortified && !s.crumbling ? `<button class="act prime" data-sovfort="${s.district}">fortify (+25% def · $${fmt(s.fortifyCost || 0)})</button>` : ''}
@@ -10374,8 +10381,8 @@
         || '<span class="d" style="color:var(--dim)">no strongholds. Build one on turf you hold to make it costly to take — and to draw tribute.</span>'}</div>
       ${(sov.structures || []).some((s) => s.mine && s.incomeOwed) ? `<button class="act" data-do="POST /v1/sov/collect" style="margin-top:4px"${groundOff('The stronghold tribute')}>collect tribute → treasury</button>` : ''}
       ${(sov.structures || []).some((s) => !s.mine && s.vulnerable) ? `<div class="grid" style="margin-top:4px">${(sov.structures || []).filter((s) => !s.mine && s.vulnerable).map((s) => `
-        <div class="card" style="border-color:var(--blood)"><span class="t">${esc(s.district)} — ${s.holderTag ? `[${esc(s.holderTag)}]` : 'a rival'}'s ${esc(s.tierName)} <span class="chip bad">VULNERABLE</span>${s.fortified ? ` <span class="chip">FORTIFIED +${s.resistPct || 25}%</span>` : ''}</span>
-          <div class="d">stand at ${s.district} and lay siege ($${fmt(s.siegeCost || sov.siegeCost || 50000)}) — a win knocks a tier off</div>
+        <div class="card" style="border-color:var(--blood)"><span class="t">${esc(s.district)} — ${s.holderTag ? `[${esc(s.holderTag)}]` : 'a rival'}'s ${esc(s.tierName)} <span class="chip bad">${s.breached ? `WAR BREACH · ${mins(s.breachSeconds || 0)}` : 'VULNERABLE'}</span>${s.fortified ? ` <span class="chip">FORTIFIED +${s.resistPct || 25}%</span>` : ''}</span>
+          <div class="d">stand at ${s.district} and lay siege ($${fmt(s.siegeCost || sov.siegeCost || 50000)}) — a win knocks a tier off (Coalition allies add +10% siege odds)</div>
           ${canCommand ? `<button class="act" data-sovsiege="${s.district}" style="border-color:var(--blood)">lay siege</button>` : ''}</div>`).join('')}</div>` : ''}
       ${canCommand && (g.held || []).length ? `<div style="margin-top:6px">
         <select id="sov-dist">${(g.held || []).filter((d) => !(sov.structures || []).some((s) => s.district === d && s.mine)).map((d) => `<option value="${d}">${d}</option>`).join('')}</select>
@@ -10385,11 +10392,12 @@
       <div id="sov-lb"></div>`,
         (sov.structures || []).some((s) => s.vulnerable))}
 
-      ${sect('fam-commission', `The Commission ${mySeat ? '· seated #' + ((com.seats || []).indexOf(mySeat) + 1) : '· no seat'}`, 'the five biggest families set a weekly decree over the whole city', `
+      ${sect('fam-commission', `The Commission &amp; City Politics ${mySeat ? '· seated #' + ((com.seats || []).indexOf(mySeat) + 1) : '· no seat'}`, 'weekly Commission decrees, city ordinances, and 14-day citywide referendums — unified governance desk', `
+      ${window.OmertaInterconnect?.renderPoliticsStrip?.(com, ord, refb, sov) || ''}
       <div class="d" style="color:var(--dim);font-size:12.5px">decree in force: <b>${esc(com.decree?.name || com.decree?.id || 'none')}</b>${com.veto ? ` · <span style="color:var(--bad)">VETOED</span>: ${esc(com.veto.decree)} by ${esc(com.veto.family)}` : ''}</div>
       ${com.override ? `<div class="d" style="color:var(--dim);font-size:12px;margin-top:2px">floor override: ${com.override.weight}/${com.override.need} weight ${com.override.restored ? '— <b style="color:var(--ok)">RESTORED</b> (the floor overruled the head)' : `— the head veto stands unless the floor musters ${com.override.need}`}</div>` : ''}
       <div class="grid" style="margin-top:4px">${(com.seats || []).map((s, i) => `
-        <div class="card"><span class="t">#${i + 1} [${esc(s.tag)}] ${esc(s.name)}</span><div class="d">standing ${fmt(s.standing)} · weight ${s.weight}</div></div>`).join('')}</div>
+        <div class="card"><span class="t">#${i + 1} [${esc(s.tag)}] ${esc(s.name)}</span>${s.championStandingBonus ? ' <span class="chip good">CHAMPION +15%</span>' : ''}${s.crownVoteBonus ? ` <span class="chip good">CROWN +${s.crownVoteBonus}w</span>` : ''}<div class="d">standing ${fmt(s.standing)} · weight ${s.weight}</div></div>`).join('')}</div>
       ${(com.proposals || []).length ? `<div class="d" style="margin-top:4px">motions on the table (ONLY these are votable this week): ${com.proposals.map((p) => `<span class="chip">${esc(p.decree)} — ${p.tag ? '[' + esc(p.tag) + '] ' : ''}${esc(p.family)}</span>`).join(' ')}</div>` : ''}
       ${canCommand && mySeat ? `<div style="margin-top:6px">
         <select id="com-decree">${(com.book || []).map((d) => `<option value="${d.id}">${d.id} — ${esc(d.name || d.desc || '')}</option>`).join('')}</select>
@@ -10571,6 +10579,8 @@
       act('POST', '/v1/commission/ticker', { ticker: t.querySelector('#com-ticker').value }).then(() => renderFamily());
     if (t.querySelector('#com-ord-cast')) t.querySelector('#com-ord-cast').onclick = () =>
       act('POST', '/v1/commission/ordinances/vote', { ordinance: t.querySelector('#com-ord').value }).then(() => renderFamily());
+    t.querySelectorAll('[data-refvote]').forEach((b) => b.onclick = () =>
+      act('POST', '/v1/referendum/vote', { proposalId: b.dataset.refvote, choice: b.dataset.refchoice }).then(() => renderFamily()));
     if (t.querySelector('#com-lobby-go')) t.querySelector('#com-lobby-go').onclick = () => {
       const mk = t.querySelector('#com-lobby-kind').value;
       const mid = mk === 'ordinance' ? t.querySelector('#com-ord')?.value : t.querySelector('#com-decree')?.value;
@@ -16559,6 +16569,15 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
           ${['hshoe', 'loupe', 'blade'].filter((gid) => !(me.gear || []).includes(gid)).map((gid) => `<button class="act" data-gearcraft="${gid}">forge ${esc(gearName(gid))} ($15k + salvage)</button>`).join('')}
         </div>
+        <div style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(255,255,255,.08);display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+          <span class="d" style="color:var(--gold);font-size:11px;text-transform:uppercase"><b>Saved Kits (Gun + Gear + Hot Loot):</b></span>
+          ${(['grind', 'war']).map((slot) => {
+            const p = me.loadoutPresets?.[slot];
+            const label = slot === 'grind' ? 'Grind Kit' : 'War Kit';
+            const sum = p ? `${p.gun || 'unarmed'} · ${(p.gearIds || []).length}g · ${(p.hotLootIds || []).length}hl` : 'empty';
+            return `<span class="chip">${label}: ${esc(sum)}</span><button class="act" data-presetsave="${slot}">save ${label}</button>${p ? `<button class="act prime" data-presetapply="${slot}">equip ${label}</button>` : ''}`;
+          }).join(' ')}
+        </div>
       </div>`;
     t.querySelectorAll('[data-craft]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/workshop/craft/${b.dataset.craft}`, {}).then(() => renderGarage()));
@@ -16580,6 +16599,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     }; }
     t.querySelectorAll('[data-gearcraft]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/gear/${b.dataset.gearcraft}/craft`, {}).then(() => renderGarage()));
+    t.querySelectorAll('[data-presetsave]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/gear/presets/${b.dataset.presetsave}/save`, {}).then(() => renderGarage()));
+    t.querySelectorAll('[data-presetapply]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/gear/presets/${b.dataset.presetapply}/apply`, {}).then(() => renderGarage()));
     t.querySelectorAll('[data-cardo]').forEach((b) => b.onclick = () => {
       const [what, id] = b.dataset.cardo.split(':');
       const car = (me.cars || []).find(c=>c.id===id);
@@ -18400,25 +18423,25 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <span class="d" style="font-size:12.5px">${e.tierName ? `· ${esc(e.tierName)} · ${fmt(e.spent)} $OMR sunk` : ''}</span>
         ${auc.collector ? `<span class="chip">${auc.collector.rank} · ${fmt(auc.collector.sunk)} $OMR sunk into prestige</span>` : ''}</h2>
       <div class="card">${e.tier > 0 ? aart('estate', e.tier) : ''}<span class="t">The Deed</span>
-        <div class="d">${e.tierName ? `You hold ${esc(art(e.tierName, 'a'))}.` : 'You don\'t own a thing worth showing.'} · ${fmt(Math.floor(e.omr || 0))} $OMR on hand</div>
+        <div class="d">${e.tierName ? `You hold ${esc(art(e.tierName, 'a'))}.` : 'You don\'t own a thing worth showing.'} · ${fmt(Math.floor(e.omr || 0))} $OMR · $${fmt(Math.floor(e.cash || 0))} cash on hand</div>
         ${activeEstatePerks.length ? `<div class="d" style="margin-top:4px;color:var(--good)"><b>Active Compound Perks:</b> ${activeEstatePerks.map((p) => `<span class="chip good">${esc(p)}</span>`).join(' ')}</div>` : ''}
-        ${e.nextTier ? `<button class="act" id="est-up">move up → ${esc(e.nextTier.name)} (${fmt(e.nextTier.omr)} $OMR)</button> <span class="d">${esc(e.nextTier.blurb)}</span>` : '<span class="chip good">THE COMPOUND — top of the world</span>'}
-        ${e.tier > 0 ? `<div style="margin-top:6px"><input id="est-name" placeholder="name the place" size="18"> <button class="act" id="est-name-go">name it (${fmt(rules?.estate?.nameOmr ?? 18)} $OMR)</button></div>` : ''}</div>
+        ${e.nextTier ? `<button class="act" id="est-up">move up → ${esc(e.nextTier.name)} (${fmt(e.nextTier.omr)} $OMR)</button>${e.nextTier.cashAllowed && e.nextTier.cashCost ? ` <button class="act prime" id="est-up-cash">move up ($${fmt(e.nextTier.cashCost)} cash)</button>` : ''} <span class="d">${esc(e.nextTier.blurb)}</span>` : '<span class="chip good">THE COMPOUND — top of the world</span>'}
+        ${e.tier > 0 ? `<div style="margin-top:6px"><input id="est-name" placeholder="name the place" size="18"> <button class="act" id="est-name-go">name it (${fmt(rules?.estate?.nameOmr ?? 18)} $OMR)</button> <button class="act" id="est-name-cash">name it ($${fmt(e.nameCash || 150000)} cash)</button></div>` : ''}</div>
 
       ${(() => { const hh = e.household, ga = e.gala; if (!hh) return ''; return `
-      <h2 data-retro-estate-target="household" style="margin-top:12px">The Household <span class="d" style="font-size:11px">(staff draw $OMR wages — stiff them a week and they walk)</span></h2>
+      <h2 data-retro-estate-target="household" style="margin-top:12px">The Household <span class="d" style="font-size:11px">(Tier 1–3 retainers accept cash or $OMR; Tier 4+ take $OMR only — stiff them a week and they walk)</span></h2>
       <div class="card">
         ${hh.walked ? '<span class="chip bad">THE STAFF WALKED — back wages went unpaid. Rehire from scratch.</span>' : ''}
         ${hh.delinquent && !hh.walked ? '<span class="chip bad">WAGES OVERDUE — staff mechanical perks are paused until wages are paid</span>' : ''}
         ${hh.staff.length ? `<div class="d">on the payroll: ${hh.staff.map((s) => `${esc(s.name)} (${s.wageOmrDay}/day${s.effect ? ` · ${esc(s.effect)}` : ''})`).join(' · ')}</div>
-          <div class="d">wages: ${hh.wagePerDay} $OMR/day · owed <b>${hh.owed}</b> $OMR${hh.walkInSeconds != null ? ` · they walk in ${Math.ceil(hh.walkInSeconds / 3600)}h if unpaid` : ''}</div>
-          ${hh.owed > 0 ? `<button class="act" data-do="POST /v1/estate/wages">pay the household (${hh.owed} $OMR)</button>` : '<span class="chip good">the book is square</span>'}`
+          <div class="d">wages: ${hh.wagePerDay} $OMR/day · owed <b>${hh.owed}</b> $OMR${hh.canPayWagesCash && hh.owedCash ? ` (or $${fmt(hh.owedCash)} cash)` : ''}${hh.walkInSeconds != null ? ` · they walk in ${Math.ceil(hh.walkInSeconds / 3600)}h if unpaid` : ''}</div>
+          ${hh.owed > 0 ? `<button class="act" data-do="POST /v1/estate/wages">pay the household (${hh.owed} $OMR)</button>${hh.canPayWagesCash && hh.owedCash ? ` <button class="act prime" id="est-wages-cash">pay in cash ($${fmt(hh.owedCash)})</button>` : ''}` : '<span class="chip good">the book is square</span>'}`
           : '<div class="d" style="color:var(--dim)">nobody on the payroll — a great house needs help.</div>'}
         <div class="grid" style="margin-top:6px">${hh.catalog.filter((s) => !s.hired).map((s) => `
-          <div class="card"><span class="t">${esc(s.name)} — ${s.hireOmr} $OMR</span>
+          <div class="card"><span class="t">${esc(s.name)} — ${s.hireOmr} $OMR${s.cashAllowed && s.hireCash ? ` / $${fmt(s.hireCash)}` : ''}</span>
             <div class="d">${esc(s.blurb)} · ${s.wageOmrDay} $OMR/day${s.locked ? ` · needs tier ${s.minTier}` : ''}</div>
             ${s.effect ? `<div class="d" style="color:var(--gold)">Perk: ${esc(s.effect)}</div>` : ''}
-            ${!s.locked ? `<button class="act" data-esthire="${s.id}">hire</button>` : ''}</div>`).join('')}</div>
+            ${!s.locked ? `<button class="act" data-esthire="${s.id}">hire (${s.hireOmr} $OMR)</button>${s.cashAllowed && s.hireCash ? ` <button class="act prime" data-esthire-cash="${s.id}">hire ($${fmt(s.hireCash)} cash)</button>` : ''}` : ''}</div>`).join('')}</div>
       </div>
       <h2 style="margin-top:12px">The Gala <span class="d" style="font-size:11px">(open the doors — guests earn +respect, +energy, +nerve &amp; a 2h +5% prestige buff)</span></h2>
       <div class="card">
@@ -18438,13 +18461,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">bodies: ${tr.kills || 0} · ${esc(tr.hitmanTitle || 'Associate')}${tr.crest ? ` · ${esc(tr.crest)}` : ''}</div>
       </div>
 
-      <h2 data-retro-estate-target="wings" style="margin-top:12px">The Wings <span class="d" style="font-size:11px">(one-time $OMR, tier-gated — permanent account perks)</span></h2>
+      <h2 data-retro-estate-target="wings" style="margin-top:12px">The Wings <span class="d" style="font-size:11px">(Tier 1–3 wings accept cash or $OMR; Tier 4–6 take $OMR only — permanent account perks)</span></h2>
       <div class="grid">${(e.features || []).map((f) => `
         <div class="card"><span class="t">${esc(f.name)}</span>
           ${f.owned ? '<span class="chip good">built</span>' : f.locked ? `<span class="chip cold">needs tier ${f.minTier}</span>` : ''}
           <div class="d">${esc(f.blurb)}</div>
           ${f.effect ? `<div class="d" style="color:var(--gold)">Perk: ${esc(f.effect)}</div>` : ''}
-          ${f.owned ? '' : f.locked ? '' : `<button class="act" data-estfeat="${f.id}">build (${fmt(f.omr)} $OMR)</button>`}</div>`).join('')}</div>
+          ${f.owned ? '' : f.locked ? '' : `<button class="act" data-estfeat="${f.id}">build (${fmt(f.omr)} $OMR)</button>${f.cashAllowed && f.cashCost ? ` <button class="act prime" data-estfeat-cash="${f.id}">build ($${fmt(f.cashCost)} cash)</button>` : ''}`}</div>`).join('')}</div>
 
       <h2 style="margin-top:12px">🏦 Compound Heirloom Vault <span class="d" style="font-size:11px">(pass 1 non-NFT gun &amp; 1 unencumbered car across character death)</span></h2>
       <div class="card" style="border-color:var(--gold)">
@@ -18516,10 +18539,18 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     if (currentTab === 'estate') retroUX?.estate?.(t, e);
     const up = $('#est-up');
     if (up) up.onclick = () => act('POST', '/v1/estate/upgrade', {}).then(() => renderEstate());
+    const upCash = $('#est-up-cash');
+    if (upCash) upCash.onclick = () => act('POST', '/v1/estate/upgrade', { currency: 'cash' }).then(() => renderEstate());
     const nb = $('#est-name-go');
     if (nb) nb.onclick = () => act('POST', '/v1/estate/name', { name: $('#est-name').value }).then(() => renderEstate());
+    const nbCash = $('#est-name-cash');
+    if (nbCash) nbCash.onclick = () => act('POST', '/v1/estate/name', { name: $('#est-name').value, currency: 'cash' }).then(() => renderEstate());
+    const wCash = $('#est-wages-cash');
+    if (wCash) wCash.onclick = () => act('POST', '/v1/estate/wages', { currency: 'cash' }).then(() => renderEstate());
     t.querySelectorAll('[data-estfeat]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/estate/feature/${b.dataset.estfeat}`, {}).then(() => renderEstate()));
+    t.querySelectorAll('[data-estfeat-cash]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/estate/feature/${b.dataset.estfeatCash}`, { currency: 'cash' }).then(() => renderEstate()));
     { const hba = $('#hv-buy-annex'); if (hba) hba.onclick = () => act('POST', '/v1/dynasty/vault-annex', {}).then(() => renderEstate()); }
     { const hvs = $('#hv-save'); if (hvs) hvs.onclick = () => act('POST', '/v1/dynasty/heirlooms', { gun: $('#hv-gun')?.value || null, carId: $('#hv-car')?.value || null }).then(() => renderEstate()); }
     { const hvi = $('#hv-inscribe-go'); if (hvi) hvi.onclick = () => act('POST', '/v1/dynasty/heirlooms/inscribe', { inscription: ($('#hv-inscribe-txt')?.value || '').trim() }).then(() => renderEstate()); }
@@ -18528,6 +18559,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', `/v1/collection/${b.dataset.colcat}/claim`, { tier: Number(b.dataset.coltier) }).then(() => renderEstate()));
     t.querySelectorAll('[data-esthire]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/estate/staff/${b.dataset.esthire}`, {}).then(() => renderEstate()));
+    t.querySelectorAll('[data-esthire-cash]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/estate/staff/${b.dataset.esthireCash}`, { currency: 'cash' }).then(() => renderEstate()));
     t.querySelectorAll('[data-galago]').forEach((b) => b.onclick = () =>
       act('POST', '/v1/estate/gala/attend', { hostId: b.dataset.galago }).then(() => renderEstate()));
     { const el = $('#estate-lb-link'); if (el) el.onclick = async (ev) => { ev.preventDefault();

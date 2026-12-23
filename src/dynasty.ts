@@ -2,7 +2,7 @@ import type { AccountPersistentRecord, ActionContext, CharacterRecord, DomainVal
 // ═══ DYNASTIC MARRIAGES & THE CONSIGLIERE (CK3 — omerta-marriage-soldiers-design.md, Drop A) ═══
 import crypto from 'node:crypto';
 import { GameError, bus, cleanText, notify } from './game.ts';
-import { BLOODLINE, MARRIAGE, DYNASTY_CROWN, dynastyCrownCost, levelOf, bloodlineDoctrineOf, bloodlineDoctrinesList, usd, gunObjOf, jailed, safeHoused, witproActive } from './rules.ts';
+import { BLOODLINE, MARRIAGE, DYNASTY_CROWN, dynastyCrownCost, dynastyCrownPerksOf, levelOf, bloodlineDoctrineOf, bloodlineDoctrinesList, usd, gunObjOf, jailed, safeHoused, witproActive } from './rules.ts';
 import { bumpHonor, isMadDog } from './honor.ts';
 
 const pair = (a: DomainValue, b: DomainValue) => [a, b].sort();
@@ -644,6 +644,7 @@ export async function crownDynasty(ch: CharacterRecord, client: PoolClientLike, 
     title,
     cost,
     prestigeGained: DYNASTY_CROWN.PRESTIGE_GAIN,
+    perks: dynastyCrownPerksOf(nextTier),
     nextCost: nextTier < DYNASTY_CROWN.MAX_TIER ? dynastyCrownCost(nextTier) : null,
   };
 }

@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE BLACK MARKET (design: omerta-market-design.md). P2P trade: cars by AUCTION (one standing
 import crypto from 'node:crypto';
 import { GameError, bus, ledger, notify, skillMult, trunkCap, npcTier, bumpStanding, bumpMastery, masteryFx } from './game.ts';
-import { BLACK_MARKET as MARKET, GOODS, PORT, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, goodMinLevelOf, gunObjOf, drugOf, hospitalized, jailed, safeHoused, witproActive, levelOf, usd, carOf, districtName } from './rules.ts';
+import { BLACK_MARKET as MARKET, GOODS, PORT, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, goodMinLevelOf, gunObjOf, drugOf, hospitalized, jailed, safeHoused, witproActive, levelOf, usd, carOf, districtName, dynastyCrownPerksOf } from './rules.ts';
 import { logCarCollect, logCollect } from './collection.ts';
 import { consumeMaterial, grantMaterial } from './items.ts';
 import { activeDistrictRacketAura } from './territory.ts';
@@ -52,7 +52,10 @@ export function orderCashQuote(qty: DomainValue, price: DomainValue, h: ActionCo
   return { escrow, fee, total: escrow + fee };
 }
 const maxTtlH = (h: ActionContext) => (npcTier(h, 'harbor') >= 2 ? UNDERWORLD.FX.TTL_H : MARKET.MAX_TTL_H);
-export const maxListings = (h: ActionContext) => MARKET.MAX_LISTINGS + (npcTier(h, 'harbor') >= 3 ? UNDERWORLD.FX.EXTRA_LISTING : 0);
+export const maxListings = (h: ActionContext) =>
+  MARKET.MAX_LISTINGS
+  + (npcTier(h, 'harbor') >= 3 ? UNDERWORLD.FX.EXTRA_LISTING : 0)
+  + dynastyCrownPerksOf(h?.acct?.dynasty_crown).extraMarketSlots;
 
 async function paySeller(client: PoolClientLike, h: DomainValue, sellerId: DomainValue, hammer: DomainValue, { reason = 'market:sale', inMemoryCh = null, takeOverride = null, taxOverride = null }: DomainValue = {}) {
   const take = takeOverride ?? Math.ceil(hammer * MARKET.TAKE_BPS / 10000);
