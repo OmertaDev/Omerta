@@ -92,7 +92,12 @@ export type ExtendedAgentDispatchCommand = AgentDispatchCommand
   | { kind: 'commission_vote'; decree: string }
   | { kind: 'commission_ordinance'; ordinance: string }
   | { kind: 'world_raid_join'; raidId: string }
-  | { kind: 'heist_standby'; ready: boolean };
+  | { kind: 'heist_standby'; ready: boolean }
+  | { kind: 'gang_charter'; charter: string }
+  | { kind: 'gang_tribute'; amount: number }
+  | { kind: 'territory_establish'; district: string; racketKind: string }
+  | { kind: 'territory_upgrade'; district: string }
+  | { kind: 'megaproject_treasury'; amount: number };
 
 export const welsherDebtsLockHooks = {
   beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
@@ -289,7 +294,7 @@ export function buildAgentActionLockHooks(actionId: string) {
     return businessCollectLockHooks;
   }
   if (actionId === 'syndicate:rounds') return syndicateRoundsLockHooks;
-  if (actionId === 'territory:collect') return territoryBondLockHooks;
+  if (actionId === 'territory:collect' || actionId.startsWith('territory:upgrade:')) return territoryBondLockHooks;
   return null;
 }
 
@@ -630,6 +635,23 @@ export function parseAgentDispatchCommand(
       return ok({ kind: 'world_raid_join', raidId: tail('/v1/world/raids/').replace(/\/join$/, '') });
     case 'heist_standby':
       return ok({ kind: 'heist_standby', ready: action.body?.ready !== false });
+    case 'gang_charter':
+      return ok({ kind: 'gang_charter', charter: String(action.body?.charter || '') });
+    case 'gang_tribute':
+      return ok({ kind: 'gang_tribute', amount: Number(action.body?.amount || 0) });
+    case 'territory_establish':
+      return ok({
+        kind: 'territory_establish',
+        district: tail('/v1/territory/').replace(/\/establish$/, ''),
+        racketKind: String(action.body?.kind || 'protection'),
+      });
+    case 'territory_upgrade':
+      return ok({
+        kind: 'territory_upgrade',
+        district: tail('/v1/territory/').replace(/\/upgrade$/, ''),
+      });
+    case 'megaproject_treasury':
+      return ok({ kind: 'megaproject_treasury', amount: Number(action.body?.amount || 0) });
     case 'hustle_advance':
       return ok({ kind: 'hustle_advance' });
     case 'primetime_siege_join':
@@ -856,6 +878,16 @@ export async function performAgentAction(
       return World.joinRaid(ch, cmd.raidId, client, h);
     case 'heist_standby':
       return Heists.setHeistStandby(ch, cmd.ready, client);
+    case 'gang_charter':
+      return S.chooseCharter(ch, cmd.charter, client, h);
+    case 'gang_tribute':
+      return S.tribute(ch, cmd.amount, client, h);
+    case 'territory_establish':
+      return Territory.establishRacket(ch, cmd.district, cmd.racketKind, client, h);
+    case 'territory_upgrade':
+      return Territory.upgradeRacket(ch, cmd.district, client, h);
+    case 'megaproject_treasury':
+      return Mega.giveTreasury(ch, cmd.amount, client, h);
     case 'hustle_advance':
       return Hustle.advanceHustle(ch, client, h, undefined);
     case 'primetime_siege_join':

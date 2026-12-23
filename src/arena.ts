@@ -16,6 +16,7 @@ import {
   carVal,
   dayOf,
   flashpointOf,
+  houseAgentSqlCondition,
   levelOf,
   racketUpgradeCost,
   SEASON_LEN,
@@ -1013,10 +1014,13 @@ export async function buildCityBlotterItems(pool: Queryable, perSource = 10): Pr
           ORDER BY h.created_at DESC LIMIT $1
        ) t), '[]'::json) AS heists,
        COALESCE((SELECT json_agg(t) FROM (
-         SELECT id, agent_name, duty, employer_name, completed_at
-           FROM agent_retainers
-          WHERE status = 'completed' AND agent_name IS NOT NULL AND completed_at IS NOT NULL
-          ORDER BY completed_at DESC LIMIT $1
+         SELECT r.id, r.agent_name, r.duty, r.employer_name, r.completed_at
+           FROM agent_retainers r
+           LEFT JOIN accounts ea ON ea.id = r.employer_account
+           LEFT JOIN accounts aa ON aa.id = r.agent_account
+          WHERE r.status = 'completed' AND r.agent_name IS NOT NULL AND r.completed_at IS NOT NULL
+            AND NOT COALESCE((ea.id IS NOT NULL AND aa.id IS NOT NULL AND ${houseAgentSqlCondition('ea')} AND ${houseAgentSqlCondition('aa')}), false)
+          ORDER BY r.completed_at DESC LIMIT $1
        ) t), '[]'::json) AS retainers,
        COALESCE((SELECT json_agg(t) FROM (
          SELECT b.id, b.kind, b.tier, b.acquired_at, c.name, COALESCE(p.agent_flag, false) AS is_agent

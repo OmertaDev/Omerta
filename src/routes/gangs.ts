@@ -229,6 +229,7 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
           };
         }
       }
+      const overextension = await Territory.empireOverextensionOf(client, g.id);
       await client.query('COMMIT');
       return {
         roster,
@@ -246,6 +247,7 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
           nextFoundation: foundationOf(Number(g.foundation || 0) + 1) || null,
           treasury: Math.floor(Number(g.treasury)),
           ammoBank: Number(g.ammo_bank), omrReserve: Number(g.omr_reserve), warsWon: Number(g.wars_won),
+          overextension,
           war: g.war_with ? { with: g.war_with, until: g.war_until, us: g.war_score_us, them: g.war_score_them, ...(warOps ? { ops: warOps } : {}) } : null,
           weekly: { week: g.weekly_week, progress: Number(g.weekly_progress), done: g.weekly_done },
           members: members.map((m) => ({ id: m.character_id, name: m.name, role: m.role })), held, territory,

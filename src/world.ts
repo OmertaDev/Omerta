@@ -271,9 +271,15 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
   let after = strength - loot;
   ch.cash = Number(ch.cash) + loot;
   if (loot > 0) await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: loot, reason: 'world:raid', counterparty: fixture.id });
+  const escCheck = await import('./season.ts').then((m) => m.activeCrownEscalation(client)).catch(() => null);
+  const crownCartelMatch = Boolean(escCheck?.active && escCheck.cartelTarget?.npcId === fixture.id);
   if (loot > 0) {
     await ensureWeeklyBulletinSnapshot(client, ch.account_id, 'cartel_damage');
     await client.query('UPDATE account_persistent SET cartel_damage = cartel_damage + $2 WHERE account_id=$1', [ch.account_id, loot]);
+    if (crownCartelMatch) {
+      await client.query('UPDATE account_persistent SET prestige = COALESCE(prestige, 0) + 1 WHERE account_id=$1', [ch.account_id]);
+      if (h.acct) h.acct.prestige = Number(h.acct.prestige || 0) + 1;
+    }
   }
 
   const floorVal = fixture.max * WORLD.ROUT_FLOOR_BPS / 10000;
@@ -284,6 +290,10 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: routBonus, reason: 'world:raid', counterparty: fixture.id });
     await ensureWeeklyBulletinSnapshot(client, ch.account_id, 'cartel_damage');
     await client.query('UPDATE account_persistent SET cartel_damage = cartel_damage + $2 WHERE account_id=$1', [ch.account_id, routBonus]);
+    if (crownCartelMatch) {
+      await client.query('UPDATE account_persistent SET prestige = COALESCE(prestige, 0) + 2 WHERE account_id=$1', [ch.account_id]);
+      if (h.acct) h.acct.prestige = Number(h.acct.prestige || 0) + 2;
+    }
     if (SHIPMENT.ROUT_UNITS > 0) {
       const synSteel = hasCartelBreaker(h) ? 1 : 0;
       routUnits = Math.max(1, Math.floor((SHIPMENT.ROUT_UNITS || 2) / 2)) + synSteel;
@@ -610,12 +620,18 @@ export async function executeRaid(
       await h.ledger(client, { characterId: m.id, currency: 'cash', amount: share, reason: 'world:raid', counterparty: fixture.id });
     }
   }
+  const escCoop = await import('./season.ts').then((m) => m.activeCrownEscalation(client)).catch(() => null);
+  const crownCoopMatch = Boolean(escCoop?.active && escCoop.cartelTarget?.npcId === fixture.id);
   const dmgUpdates = [...realCrew]
     .filter((m: DomainValue) => shares[m.id] > 0 && m.account_id)
     .sort((a: DomainValue, b: DomainValue) => String(a.account_id).localeCompare(String(b.account_id)));
   for (const m of dmgUpdates) {
     await ensureWeeklyBulletinSnapshot(client, m.account_id, 'cartel_damage');
     await client.query('UPDATE account_persistent SET cartel_damage = cartel_damage + $2 WHERE account_id=$1', [m.account_id, shares[m.id]]);
+    if (crownCoopMatch) {
+      const prestigeGain = routed ? 3 : 1;
+      await client.query('UPDATE account_persistent SET prestige = COALESCE(prestige, 0) + $2 WHERE account_id=$1', [m.account_id, prestigeGain]);
+    }
   }
   const routUnits: DomainRow = {};
   if (routed && SHIPMENT.ROUT_UNITS > 0) {

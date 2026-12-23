@@ -9,6 +9,7 @@ import { convoyBoard } from './convoy.ts';
 import { marketBoard } from './market.ts';
 import { exchangeBoard } from './exchange.ts';
 import { windowOpen } from './sov.ts';
+import { activeCrownEscalation } from './season.ts';
 
 function arbitrage(blk: DomainValue, liquidity: DomainValue, ch: DomainValue = {}, owned: DomainValue = {}, limit = 8, isAgent = false) {
   const reserve = isAgent ? GOODS_MARKET.HUMAN_RESERVE_UNITS : 0;
@@ -259,9 +260,10 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   let market: DomainValue;
   let bgBoard: DomainValue;
   let batch: Record<string, unknown>;
+  let crownEscalation: DomainValue;
 
   if (isPool) {
-    [goodsLiquidity, window, contracts, cb, loans, market, bgBoard, batch] = await Promise.all([
+    [goodsLiquidity, window, contracts, cb, loans, market, bgBoard, batch, crownEscalation] = await Promise.all([
       goodsLiquidityBoard(pool, blk),
       exchangeBoard(pool, null),
       listContracts(pool),
@@ -270,6 +272,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
       preloaded.marketBoard ? Promise.resolve(preloaded.marketBoard) : marketBoard(pool),
       bodyguardBoard(pool, ch?.id || null),
       loadBatchedCityBoards(),
+      activeCrownEscalation(pool),
     ]);
   } else {
     goodsLiquidity = await goodsLiquidityBoard(pool, blk);
@@ -280,6 +283,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     market = preloaded.marketBoard ? await preloaded.marketBoard : await marketBoard(pool);
     bgBoard = await bodyguardBoard(pool, ch?.id || null);
     batch = await loadBatchedCityBoards();
+    crownEscalation = await activeCrownEscalation(pool);
   }
 
   const rowsOf = (key: string): Array<Record<string, unknown>> =>
@@ -360,9 +364,18 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     }
   }
 
-  // 4a. BODYGUARDS — listed player/NPC protection contracts open for hire (`GET /v1/bodyguards`).
-  for (const g of (bgBoard.guards || [])) {
-    if (g.mine) continue;
+  // 4a. BODYGUARDS — cap to top 5 best value-per-hit contracts so stale listings cannot flood the opportunity board (full roster at GET /v1/bodyguards).
+  const OPPORTUNITIES_BODYGUARD_CAP = 5;
+  const openGuards = (bgBoard.guards || [])
+    .filter((g: DomainValue) => !g.mine)
+    .sort((a: DomainValue, b: DomainValue) => {
+      const aCostPerHit = Number(a.price || 0) / Math.max(1, Number(a.hitsAbsorbed || 1));
+      const bCostPerHit = Number(b.price || 0) / Math.max(1, Number(b.hitsAbsorbed || 1));
+      if (aCostPerHit !== bCostPerHit) return aCostPerHit - bCostPerHit;
+      if (Number(a.price || 0) !== Number(b.price || 0)) return Number(a.price || 0) - Number(b.price || 0);
+      return Number(b.level || 0) - Number(a.level || 0);
+    });
+  for (const g of openGuards.slice(0, OPPORTUNITIES_BODYGUARD_CAP)) {
     opportunities.push({
       type: 'bodyguard', reward: null, risk: 'none',
       action: 'hire', guardId: publicView ? null : g.id,
@@ -785,6 +798,39 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     });
   }
 
+  // 4t. ACT II-IV CROWN ESCALATION — rotating seasonal Cartel bounty (+25% Halftime cartel damage) & exposed hegemon turf.
+  if (crownEscalation?.active) {
+    if (crownEscalation.cartelTarget) {
+      const ct = crownEscalation.cartelTarget;
+      opportunities.push({
+        type: 'crown_escalation', reward: null, risk: 'high',
+        action: 'raid',
+        targetKind: 'cartel',
+        npcId: ct.npcId,
+        district: ct.district,
+        hitPrestigeBonus: ct.hitPrestigeBonus,
+        routPrestigeBonus: ct.routPrestigeBonus,
+        endpoint: ct.endpoint,
+        note: `Crown Escalation (${crownEscalation.actName}): Raid ${ct.name} in ${ct.district} for +${ct.hitPrestigeBonus} prestige/hit & +${ct.routPrestigeBonus} rout prestige`,
+      });
+    }
+    if (crownEscalation.hegemonTarget && crownEscalation.hegemonTarget.exposedDistrict) {
+      const ht = crownEscalation.hegemonTarget;
+      opportunities.push({
+        type: 'crown_escalation', reward: null, risk: 'high',
+        action: 'claim',
+        targetKind: 'hegemon',
+        gangName: ht.name,
+        gangTag: ht.tag,
+        district: ht.exposedDistrict,
+        overextended: ht.overextended,
+        claimDiscountPct: ht.claimDiscountPct,
+        endpoint: ht.endpoint,
+        note: `Crown Escalation (${crownEscalation.actName}): Challenge ${ht.name}'s ${ht.overextended ? 'unfortified ' : ''}turf in ${ht.exposedDistrict}${ht.claimDiscountPct > 0 ? ` (${ht.claimDiscountPct}% overextension discount)` : ''}`,
+      });
+    }
+  }
+
   // Rank the discrete opportunities: known reward first (desc), then everything else.
   opportunities.sort((a: DomainValue, b: DomainValue) => (b.reward || 0) - (a.reward || 0));
 
@@ -838,6 +884,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
       carAuctions: opportunities.filter((o: Record<string, unknown>) => o.type === 'car_auction').length,
       goodLots: opportunities.filter((o: Record<string, unknown>) => o.type === 'good_lot').length,
       bodyguards: opportunities.filter((o: Record<string, unknown>) => o.type === 'bodyguard').length,
+      bodyguardsTotal: openGuards.length,
       retainers: opportunities.filter((o: Record<string, unknown>) => o.type === 'retainer').length,
       boxingMainEvents: opportunities.filter((o: Record<string, unknown>) => o.type === 'boxing_main_event').length,
       grandPrix: opportunities.filter((o: Record<string, unknown>) => o.type === 'grand_prix').length,
@@ -853,7 +900,9 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
       ringPokerTables: opportunities.filter((o: Record<string, unknown>) => o.type === 'ring_poker').length,
       pokerTournaments: opportunities.filter((o: Record<string, unknown>) => o.type === 'poker_tournament').length,
       hotLootListings: opportunities.filter((o: Record<string, unknown>) => o.type === 'hot_loot_listing').length,
-      wgMaterialListings: opportunities.filter((o: Record<string, unknown>) => o.type === 'wg_material_listing').length },
+      wgMaterialListings: opportunities.filter((o: Record<string, unknown>) => o.type === 'wg_material_listing').length,
+      crownEscalations: opportunities.filter((o: Record<string, unknown>) => o.type === 'crown_escalation').length },
+    crownEscalation,
     opportunities,
     niches,
     note: 'Aggregated open economic actions + standing skill-loops with EV/risk signals. `best` is the single recommended move. Read-only. See GET /agents and GET /arena.',

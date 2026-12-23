@@ -1,6 +1,27 @@
 import type { ActionContext, CharacterRecord, PoolClientLike, Queryable } from './types.ts';
-import { GameError } from './game.ts';
-import { REFERENDUM, dayOf } from './rules.ts';
+import { GameError, gainRespect } from './game.ts';
+import { REFERENDUM, dayOf, nonHouseAgentSqlFilter } from './rules.ts';
+
+const REFERENDUM_CIVIC_RESPECT = 15;
+
+async function effectiveReferendumQuorum(db: Queryable): Promise<number> {
+  const baseQuorum = Math.max(1, Number(REFERENDUM.MIN_QUORUM || 5));
+  try {
+    const row = (await db.query(
+      `SELECT COUNT(*)::int AS n
+         FROM characters c
+         JOIN account_persistent ap ON ap.account_id = c.account_id
+         JOIN accounts a ON a.id = c.account_id
+        WHERE c.alive AND NOT COALESCE(c.is_npc, false) AND NOT COALESCE(ap.npc_flag, false)
+          AND COALESCE(a.status, 'active') <> 'banned' AND ${nonHouseAgentSqlFilter('a')}`,
+    )).rows[0] as { n?: number } | undefined;
+    const activePlayers = Math.max(0, Number(row?.n || 0));
+    if (activePlayers <= 0) return baseQuorum;
+    return Math.max(2, Math.min(baseQuorum, Math.ceil(activePlayers * 0.25)));
+  } catch {
+    return baseQuorum;
+  }
+}
 
 export function referendumCycleOf(day = dayOf()): number {
   return Math.floor(Math.max(0, Number(day) || 0) / REFERENDUM.CYCLE_DAYS);
@@ -63,12 +84,13 @@ export async function activeReferendumEffects(
     else if (r.choice === 'no') cur.no += Number(r.n || 0);
     map.set(r.proposal_id, cur);
   }
+  const minQuorum = await effectiveReferendumQuorum(db);
   const activeProposalIds: string[] = [];
   for (const p of REFERENDUM.PROPOSALS) {
     const c = map.get(p.id);
     if (!c) continue;
     const total = c.yes + c.no;
-    if (total >= REFERENDUM.MIN_QUORUM && (c.yes / total) >= REFERENDUM.PASS_THRESHOLD) {
+    if (total >= minQuorum && (c.yes / total) >= REFERENDUM.PASS_THRESHOLD) {
       activeProposalIds.push(p.id);
     }
   }
@@ -113,18 +135,19 @@ export async function referendumBoard(db: Queryable, accountId?: string | null, 
     for (const m of mine) myVotes.set(m.proposal_id, m.choice);
   }
 
+  const minQuorum = await effectiveReferendumQuorum(db);
   const proposals = REFERENDUM.PROPOSALS.map((p) => {
     const counts = tallyMap.get(p.id) || { yes: 0, no: 0 };
     const total = counts.yes + counts.no;
     const yesPct = total > 0 ? Math.round((counts.yes / total) * 1000) / 10 : 0;
-    const passing = total >= REFERENDUM.MIN_QUORUM && (counts.yes / total) >= REFERENDUM.PASS_THRESHOLD;
+    const passing = total >= minQuorum && (counts.yes / total) >= REFERENDUM.PASS_THRESHOLD;
     return {
       ...p,
       yes: counts.yes,
       no: counts.no,
       total,
       yesPct,
-      quorumMet: total >= REFERENDUM.MIN_QUORUM,
+      quorumMet: total >= minQuorum,
       passing,
       myVote: myVotes.get(p.id) || null,
     };
@@ -156,7 +179,7 @@ export async function referendumBoard(db: Queryable, accountId?: string | null, 
         yes: c.yes,
         no: c.no,
         yesPct,
-        passed: total >= REFERENDUM.MIN_QUORUM && (c.yes / total) >= REFERENDUM.PASS_THRESHOLD,
+        passed: total >= minQuorum && (c.yes / total) >= REFERENDUM.PASS_THRESHOLD,
       };
     }).filter((r) => r.yes + r.no > 0);
   }
@@ -176,7 +199,8 @@ export async function referendumBoard(db: Queryable, accountId?: string | null, 
     daysLeft,
     closesAt,
     thresholdPct: Math.round(REFERENDUM.PASS_THRESHOLD * 100),
-    minQuorum: REFERENDUM.MIN_QUORUM,
+    minQuorum,
+    baseMinQuorum: REFERENDUM.MIN_QUORUM,
     proposals,
     previousResults,
     activeEffects,
@@ -199,6 +223,10 @@ export async function castReferendumVote(
   }
 
   const cycle = referendumCycleOf();
+  const alreadyVotedInCycle = Boolean((await client.query(
+    'SELECT 1 FROM city_referendum_votes WHERE cycle=$1 AND account_id=$2 LIMIT 1',
+    [cycle, ch.account_id],
+  )).rows[0]);
   await client.query(
     `INSERT INTO city_referendum_votes (cycle, proposal_id, account_id, character_name, choice, voted_at)
      VALUES ($1, $2, $3, $4, $5, now())
@@ -206,7 +234,9 @@ export async function castReferendumVote(
      DO UPDATE SET choice = EXCLUDED.choice, character_name = EXCLUDED.character_name, voted_at = now()`,
     [cycle, proposal.id, ch.account_id, ch.name, choice],
   );
-  await h.track(client, ch.account_id, 'referendum_vote', { cycle, proposalId: proposal.id, choice });
+  const civicRespectGained = alreadyVotedInCycle ? 0 : REFERENDUM_CIVIC_RESPECT;
+  if (civicRespectGained > 0) gainRespect(h, ch, civicRespectGained);
+  await h.track(client, ch.account_id, 'referendum_vote', { cycle, proposalId: proposal.id, choice, civicRespectGained });
 
   const board = await referendumBoard(client, String(ch.account_id));
   return {
@@ -214,6 +244,7 @@ export async function castReferendumVote(
     cycle,
     proposalId: proposal.id,
     choice,
+    civicRespectGained,
     board,
   };
 }

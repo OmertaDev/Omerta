@@ -1988,9 +1988,13 @@ export async function buildServer() {
 
   // ── M1 actions (crimes/gym/doc/checkin/bank/travel) ──
   app.get('/v1/crimes/:id/challenge', { preHandler: auth }, async (req: DomainValue) =>
-    G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => {
+    G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
       const forgiveMistake = await Syndicate.crimeLockForgiveCount(client, ch.account_id, ch.id);
-      return crimeChallenge(ch, req.params.id, req.query?.approach, { forgiveMistake });
+      const autoCrack = await G.crimeAutoCrackStatus(client, ch.account_id, ch.id, req.params.id, Boolean(h.acct?.agent_flag));
+      return {
+        ...crimeChallenge(ch, req.params.id, req.query?.approach, { forgiveMistake }),
+        autoCrack,
+      };
     }));
   app.get('/v1/crimes/:id/spark', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord) =>
@@ -1998,10 +2002,18 @@ export async function buildServer() {
   app.post('/v1/crimes/push-luck', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.pushYourLuck(ch, client, h)));
   app.post('/v1/crimes/:id', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.crimeLockForgiveCount(client, ch.account_id, ch.id)
-      .then((forgiveMistake: DomainValue) => G.doCrime(ch, req.params.id, client, h, req.body?.approach, req.body?.puzzle,
+    G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      const wantAutoCrack = Boolean(req.body?.autoCrack === true || req.body?.minigame?.autoCrack === true);
+      if (wantAutoCrack) {
+        return G.doCrime(ch, req.params.id, client, h, req.body?.approach, req.body?.puzzle,
+          { autoCrack: true },
+          verifyCrimeSpark(ch, String(req.params.id || ''), req.body?.approach, req.body?.spark));
+      }
+      const forgiveMistake = await Syndicate.crimeLockForgiveCount(client, ch.account_id, ch.id);
+      return G.doCrime(ch, req.params.id, client, h, req.body?.approach, req.body?.puzzle,
         verifyCrimeMinigame(ch, req.params.id, req.body?.approach, req.body?.minigame, { forgiveMistake, isAgent: !!h.acct?.agent_flag }),
-        verifyCrimeSpark(ch, String(req.params.id || ''), req.body?.approach, req.body?.spark)))));
+        verifyCrimeSpark(ch, String(req.params.id || ''), req.body?.approach, req.body?.spark));
+    }));
   app.post('/v1/task-puzzles', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => jobTaskPuzzle(ch, req.body, client, true)));
   app.get('/v1/task-puzzles', { preHandler: auth }, async (req: DomainValue) => {

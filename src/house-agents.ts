@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import * as G from './game.ts';
 import * as Boxing from './boxing.ts';
 import * as Business from './business.ts';
+import * as Caper from './caper.ts';
 import * as Casino from './casino.ts';
 import * as Heists from './heists.ts';
 import * as Loans from './loans.ts';
@@ -18,7 +19,7 @@ import * as Syndicate from './syndicate.ts';
 import { buildAgentActionLockHooks, performAgentAction } from './agent-dispatch.ts';
 import { agentTurn } from './agentturn.ts';
 import { residentBetMainEvent, seededToday, spawnResident } from './population.ts';
-import { BOXING, CASINO, DISTRICTS, EXCHANGE, LOAN, POPULATION, RACES, SPEAKEASY, STABLE, carCollateralValue, carVal, dayOf, goodPriceOf, seasonIdxOf, hospitalized, jailed, levelOf, loanOwed, safeHoused, witproActive } from './rules.ts';
+import { BLACK_MARKET, BOXING, CASINO, DISTRICTS, EXCHANGE, LOAN, POPULATION, RACES, SPEAKEASY, STABLE, carCollateralValue, carVal, dayOf, goodPriceOf, houseAgentSqlCondition, seasonIdxOf, hospitalized, jailed, levelOf, loanOwed, safeHoused, witproActive } from './rules.ts';
 
 export const HOUSE_ROSTER = Object.freeze([
   { subject: 'house_agent:conti', name: 'Calculator Conti', policy: 'syndicate_banker', loc: 'neon' },
@@ -627,6 +628,67 @@ async function ensureHouseAgentBoardFloors(pool: DbPool, accountIds: DomainValue
     }
   }
 
+  // 5. Player-fillable Market WTB buy-order floor — keep up to 2 live escrowed buy orders so traders have instant cash exits.
+  const openMarketOrders = Number((await pool.query(
+    "SELECT COUNT(*) n FROM market_listings WHERE kind = 'order' AND status = 'live' AND expires_at > now()",
+  )).rows[0]?.n || 0);
+  if (openMarketOrders < 2) {
+    const orderGoods = ['gin', 'cigars', 'silk'];
+    let needed = 2 - openMarketOrders;
+    for (let i = 0; i < accountIds.length && needed > 0; i++) {
+      const accountId = accountIds[(dayOf() + i) % accountIds.length];
+      const goodId = orderGoods[(dayOf() + i) % orderGoods.length];
+      const postedOrder = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        if (Number(ch.cash) < 35000 || jailed(ch) || safeHoused(ch) || witproActive(ch)) return false;
+        const unitPrice = Math.max(120, Math.floor(goodPriceOf(goodId, ch.loc) * 1.15));
+        const qty = Math.max(5, Math.ceil(Number(BLACK_MARKET.MIN_PRICE || 500) / unitPrice));
+        if (qty * unitPrice > 12000) return false;
+        await Market.postOrder(ch, { goodId, qty, price: unitPrice, hours: 12 }, client, h);
+        return true;
+      }).catch(() => false);
+      if (postedOrder) {
+        seededCount++;
+        needed--;
+      }
+    }
+  }
+
+  // 6. Daily Caper House Ghost pace-setter — one rotating house agent sets a live, beatable daily Ghost benchmark.
+  const todaySeed = Caper.dailyCaperSeedOf();
+  const hasHouseGhost = Number((await pool.query(
+    `SELECT COUNT(*) n
+       FROM daily_caper_runs r
+       JOIN accounts a ON a.id = r.account_id
+      WHERE r.seed_code = $1 AND r.status IN ('completed', 'busted') AND ${houseAgentSqlCondition('a')}`,
+    [todaySeed],
+  )).rows[0]?.n || 0);
+  if (hasHouseGhost === 0 && accountIds.length > 0) {
+    const ghostAcct = accountIds[dayOf() % accountIds.length];
+    const ghostRan = await G.withCharacter(pool, ghostAcct, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      const started = await Caper.startCaperRun(ch, { seedCode: todaySeed }, client, h);
+      let run = started?.run;
+      let steps = 0;
+      while (run && run.status === 'active' && steps < 12) {
+        steps++;
+        if (Array.isArray(run.pendingDraft) && run.pendingDraft.length > 0) {
+          const picked = await Caper.pickCaperPerk(ch, { runId: run.id, perkId: run.pendingDraft[0].id }, client);
+          run = picked?.run;
+          continue;
+        }
+        if (run.canCashOut && Number(run.heat || 0) >= 68) {
+          const outRes = await Caper.cashOutCaper(ch, { runId: run.id }, client, h);
+          run = outRes?.run;
+          break;
+        }
+        const play = Number(run.heat || 0) >= 45 ? 'quiet' : 'standard';
+        const played = await Caper.playCaperStop(ch, { runId: run.id, play }, client, h);
+        run = played?.run;
+      }
+      return Boolean(run && (run.status === 'completed' || run.status === 'busted'));
+    }).catch(() => false);
+    if (ghostRan) seededCount++;
+  }
+
   return seededCount;
 }
 
@@ -979,19 +1041,6 @@ export async function runHouseAgents(pool: DbPool, { maxTurns = 2, force = false
   if (marketFilled > 0) {
     out.acted += marketFilled;
     out.actions.market_demand = (out.actions.market_demand || 0) + marketFilled;
-  }
-  const openRetainers = Number((await pool.query(
-    "SELECT COUNT(*) n FROM agent_retainers WHERE status='open'",
-  )).rows[0]?.n || 0);
-  if (openRetainers === 0) {
-    for (const accountId of accountIds) {
-      const seeded = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
-        if (Number(ch.cash) < 15000 || jailed(ch) || safeHoused(ch)) return false;
-        await Syndicate.postAgentRetainer(ch, { duty: 'scout_market', reward: 5000, district: ch.loc }, client, h);
-        return true;
-      }).catch(() => false);
-      if (seeded) break;
-    }
   }
   const floorSeeded = await ensureHouseAgentBoardFloors(pool, accountIds);
   if (floorSeeded > 0) {
