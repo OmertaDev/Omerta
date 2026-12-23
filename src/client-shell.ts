@@ -5,6 +5,17 @@ import { landingLoader } from '../public/landing-loader.js';
 const version = (value: DomainValue) => createHash('sha256').update(value).digest('hex').slice(0, 16);
 const tagged = (url: DomainValue, revision: DomainValue) => `${url}${url.includes('?') ? '&' : '?'}client=${revision}`;
 
+export const AUX_SCRIPT_PATHS = new Set([
+  '/eth-staking.js', '/ux-tools.js', '/ux-identity.js', '/ux-story.js', '/ux-quests.js',
+  '/ux-clues.js', '/ux-task-puzzles.js', '/ux-crime-minigame.js', '/ux-community.js',
+  '/ux-investigation.js', '/ux-coordination.js',
+]);
+export const AUX_STYLE_PATHS = new Set([
+  '/ux-tools.css', '/ux-identity.css', '/ux-story.css', '/ux-quests.css', '/ux-clues.css',
+  '/ux-task-puzzles.css', '/ux-crime-minigame.css', '/ux-community.css',
+  '/ux-investigation.css', '/ux-coordination.css',
+]);
+
 const LANDING_CRITICAL_CSS = [
   "@font-face { font-family: 'Oswald'; font-style: normal; font-weight: 600; font-display: swap; src: url(/art/display.woff2) format('woff2'); }",
   ":root { --bg: #0a0a0e; --panel: #121218; --line: #26262f; --line2: #34343f; --sat: env(safe-area-inset-top, 0px); --ink: #dbd7c8; --dim: #9e9a87; --faint: #969386; --neon: #e8b34b; --gold: #e8b34b; --fg: #dbd7c8; --mono: ui-monospace, 'Cascadia Code', Menlo, Consolas, 'Courier New', monospace; --serif: Georgia, 'Palatino Linotype', 'Times New Roman', serif; --display: 'Oswald', 'Arial Narrow', 'Helvetica Neue', 'Segoe UI', sans-serif; font-size: 16px; }",
@@ -64,6 +75,8 @@ export function prepareClientShell(
   let configScripts: string[] = scripts.map(dependency);
   let preStyles: string[] = [`/game-styles.css?v=${revision}`, ...preLinks.map(dependency)];
   let postStyles: string[] = postLinks.map(dependency);
+  let auxScripts: string[] = [];
+  let auxStyles: string[] = [];
   let runtimeUrl = `/game-runtime.js?v=${revision}`;
   let distBundlesReady = false;
 
@@ -90,11 +103,25 @@ export function prepareClientShell(
       return `/dist/${file}`;
     };
 
+    const isAuxScript = (url: string) => AUX_SCRIPT_PATHS.has(url.split('?')[0]);
+    const isAuxStyle = (url: string) => AUX_STYLE_PATHS.has(url.split('?')[0]);
+    const coreScripts = scripts.filter((u: string) => !isAuxScript(u));
+    const deferredScripts = scripts.filter((u: string) => isAuxScript(u));
+    const corePreLinks = preLinks.filter((u: string) => !isAuxStyle(u));
+    const deferredStyles = preLinks.filter((u: string) => isAuxStyle(u));
+
     const hasDistCoreJs = Boolean(distManifest?.bundles?.coreJs?.url && readAsset(distManifest.bundles.coreJs.url));
     const distCoreJs = hasDistCoreJs
       ? String(distManifest.bundles.coreJs.url)
-      : buildVirtual('omerta-core', '.js', scripts, 'application/javascript; charset=utf-8', true);
+      : buildVirtual('omerta-core', '.js', coreScripts, 'application/javascript; charset=utf-8', true);
     if (distCoreJs) configScripts = [distCoreJs];
+
+    const hasDistAuxJs = Boolean(distManifest?.bundles?.auxJs?.url && readAsset(distManifest.bundles.auxJs.url));
+    const distAuxJs = hasDistAuxJs
+      ? String(distManifest.bundles.auxJs.url)
+      : buildVirtual('omerta-aux', '.js', deferredScripts, 'application/javascript; charset=utf-8', true);
+    if (distAuxJs) auxScripts = [distAuxJs];
+    else if (deferredScripts.length) auxScripts = deferredScripts.map(dependency);
 
     const hasDistGameStyles = Boolean(
       distManifest?.bundles?.gameStyles?.url
@@ -108,9 +135,16 @@ export function prepareClientShell(
     const hasDistPreCss = Boolean(distManifest?.bundles?.corePreCss?.url && readAsset(distManifest.bundles.corePreCss.url));
     const distPreCss = hasDistPreCss
       ? String(distManifest.bundles.corePreCss.url)
-      : buildVirtual('omerta-core-pre', '.css', preLinks, 'text/css; charset=utf-8', false);
+      : buildVirtual('omerta-core-pre', '.css', corePreLinks, 'text/css; charset=utf-8', false);
     if (distPreCss) preStyles = [distGameStyles, distPreCss];
-    else preStyles = [distGameStyles, ...preLinks.map(dependency)];
+    else preStyles = [distGameStyles, ...corePreLinks.map(dependency)];
+
+    const hasDistAuxCss = Boolean(distManifest?.bundles?.auxCss?.url && readAsset(distManifest.bundles.auxCss.url));
+    const distAuxCss = hasDistAuxCss
+      ? String(distManifest.bundles.auxCss.url)
+      : buildVirtual('omerta-aux', '.css', deferredStyles, 'text/css; charset=utf-8', false);
+    if (distAuxCss) auxStyles = [distAuxCss];
+    else if (deferredStyles.length) auxStyles = deferredStyles.map(dependency);
 
     const hasDistPostCss = Boolean(distManifest?.bundles?.corePostCss?.url && readAsset(distManifest.bundles.corePostCss.url));
     const distPostCss = hasDistPostCss
@@ -125,7 +159,7 @@ export function prepareClientShell(
     );
     if (hasDistGameRuntime) runtimeUrl = String(distManifest.bundles.gameRuntime.url);
 
-    distBundlesReady = hasDistCoreJs && hasDistGameStyles && hasDistGameRuntime && hasDistPreCss && hasDistPostCss;
+    distBundlesReady = hasDistCoreJs && hasDistAuxJs && hasDistGameStyles && hasDistGameRuntime && hasDistPreCss && hasDistAuxCss && hasDistPostCss;
   }
 
   const config = {
@@ -133,6 +167,8 @@ export function prepareClientShell(
     scripts: configScripts,
     styles: [...preStyles, ...postStyles],
     preStyleCount: preStyles.length,
+    auxScripts,
+    auxStyles,
   };
   const loader = `(${landingLoader.toString().replaceAll('\r\n', '\n')})();`
     .replace('/* OMERTA_LANDING_CONFIG */', () => `const CONFIG = ${JSON.stringify(config)};`)

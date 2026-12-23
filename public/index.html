@@ -3000,8 +3000,13 @@
   let streetActionReadyAt = 0;
   let feedbackUX = null, retroUX = null;
   const uxModules = [];
+  const uxObservedCache = new Map();
   // Optional presentation modules never grant actions or replace server decisions.
   function uxCall(method, ...args) {
+    if (method === 'observe' && typeof args[0] === 'string') {
+      uxObservedCache.set(args[0], args[1]);
+      if (uxObservedCache.size > 24) uxObservedCache.delete(uxObservedCache.keys().next().value);
+    }
     for (const module of uxModules) {
       try { Promise.resolve(module[method]?.(...args)).catch(error => console.warn(`UI ${method} unavailable`, error)); }
       catch (error) { console.warn(`UI ${method} unavailable`, error); }
@@ -6552,6 +6557,7 @@
     if (crimeNeedsLock && !body?.minigame && crimeMinigameAttempts.has(crimeAttemptKey))
       body = { ...body, minigame: crimeMinigameAttempts.get(crimeAttemptKey) };
     if (crimeNeedsLock && !body?.minigame) {
+      if (typeof window.playOmertaCrimeMinigame !== 'function' && window.OmertaAuxReady) await window.OmertaAuxReady;
       if (typeof window.playOmertaCrimeMinigame !== 'function') {
         toast('The crime minigame could not load. Refresh and try again.', true);
         return { code: 503, body: { error: 'crime_minigame_unavailable' } };
@@ -14879,6 +14885,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           : (c.legend?.caskets > 0 ? `<div class="card" style="margin-top:8px"><span class="t">🗺 ${c.legend.caskets} casket${c.legend.caskets > 1 ? 's' : ''} dug</span> <span class="d">${esc(c.legend.rank)}${c.legend.relics ? ` · ${c.legend.relics}/${c.legend.relicsMax} relics` : ''} — the next scroll turns up on a job${c.cooldownSeconds > 0 ? ' (the streets are quiet a while yet)' : ''}</span></div>` : '');
         const dg = slot.querySelector('#clue-dig');
         if (dg) dg.onclick = () => act('POST', '/v1/clues/dig', {}).then(() => renderStreets());
+        if (!window.renderOmertaCluePuzzle && window.OmertaAuxReady) {
+          void window.OmertaAuxReady.then(() => {
+            if (slot.isConnected && window.renderOmertaCluePuzzle) window.renderOmertaCluePuzzle(slot, c, { action: act, refresh: renderStreets, characterId: me?.id });
+          });
+        }
       } }
     // THE HUSTLE — check in at the current stop
     { const hg = t.querySelector('#hu-go'); if (hg) hg.onclick = () => hu.puzzle?.required
@@ -18218,7 +18229,12 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.setAttribute('aria-busy', 'false');
     if (currentTab === 'portfolio') retroUX?.capital?.(t,me);
     { const panel = t.querySelector('#capital-eth-staking');
-      if (panel && window.OmertaEthStaking) void window.OmertaEthStaking.mount(panel, { api, pickProvider, toast, linkWallet }); }
+      if (panel) {
+        if (window.OmertaEthStaking) void window.OmertaEthStaking.mount(panel, { api, pickProvider, toast, linkWallet });
+        else if (window.OmertaAuxReady) void window.OmertaAuxReady.then(() => {
+          if (panel.isConnected && window.OmertaEthStaking) void window.OmertaEthStaking.mount(panel, { api, pickProvider, toast, linkWallet });
+        });
+      } }
     { const retry = $('#capital-retry'); if (retry) retry.onclick = async () => {
         await renderPortfolio();
         const target = $('#capital-overview'), offset = ($('#top')?.getBoundingClientRect().height || 58) + 8;
@@ -18956,6 +18972,17 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
   let taskPuzzleUI = null;
   function openTaskPuzzle(options) {
+    if (typeof window.createOmertaTaskPuzzles !== 'function') {
+      if (window.OmertaAuxReady) {
+        void window.OmertaAuxReady.then(() => {
+          if (typeof window.createOmertaTaskPuzzles === 'function') openTaskPuzzle(options);
+          else toast('The task puzzle could not load. Refresh and try again.', true);
+        });
+        return;
+      }
+      toast('The task puzzle could not load. Refresh and try again.', true);
+      return;
+    }
     taskPuzzleUI ||= window.createOmertaTaskPuzzles({ read: api, issue: api, action: act,
       getActor: () => `${me?.id}:${me?.generation}`, refresh: async () => { await refresh(); renderActive({ afterAction: true }); },
       focusFallback: () => { const panel = document.getElementById(`tab-${currentTab}`); const control = [...(panel?.querySelectorAll('button:not(:disabled), summary') || [])].find(node => node.getClientRects().length); (control || panel)?.focus(); } });
@@ -19845,17 +19872,46 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     getOrigin: () => lastPressRect, syncAudio: () => AMBIENT.sync(), celebrate: playCine,
     getSoundscapes: () => [...MOTION.beds], setSoundscape: settings => AMBIENT.soundscape(settings),
   };
+  let workspaceHydrated = false;
   const workspaceUX = window.createOmertaWorkspace?.({ ...uxContext, write: api.bind(null, 'PUT'),
-    onHydrate: () => { uxCall('reloadWorkspace'); document.dispatchEvent(new CustomEvent('omerta:workspace-hydrated')); uxCall('render'); } });
+    onHydrate: () => { workspaceHydrated = true; uxCall('reloadWorkspace'); document.dispatchEvent(new CustomEvent('omerta:workspace-hydrated')); uxCall('render'); } });
   uxContext.workspace = workspaceUX;
   if (workspaceUX) uxModules.push(workspaceUX);
-  for (const factory of [window.createOmertaFeedback, window.createOmertaProgression, window.createOmertaSocial, window.createOmertaNavigation,
+  const mountedUxFactories = new Set();
+  const uxFactoryList = () => [window.createOmertaFeedback, window.createOmertaProgression, window.createOmertaSocial, window.createOmertaNavigation,
     window.createOmertaInvestigation, window.createOmertaCoordination,
-    window.createOmertaFeel, window.createOmertaSession, window.createOmertaTools, window.createOmertaIdentity, window.createOmertaStory, window.createOmertaQuests, window.createOmertaCommunity, window.createOmertaWorld, window.createOmertaNoirShell, window.createOmertaStrategyCommand, window.createOmertaStrategyAtmosphere, window.createOmertaRetroConsole]) {
-    if (!factory) continue;
-    try { const module = factory(uxContext); uxModules.push(module); if (factory === window.createOmertaFeedback) feedbackUX = module; if (factory === window.createOmertaRetroConsole) retroUX = module; }
-    catch (error) { console.warn('UI enhancement unavailable', error); }
+    window.createOmertaFeel, window.createOmertaSession, window.createOmertaTools, window.createOmertaIdentity, window.createOmertaStory, window.createOmertaQuests, window.createOmertaCommunity, window.createOmertaWorld, window.createOmertaNoirShell, window.createOmertaStrategyCommand, window.createOmertaStrategyAtmosphere, window.createOmertaRetroConsole];
+  function mountUxFactories(late = false) {
+    const added = [];
+    for (const factory of uxFactoryList()) {
+      if (typeof factory !== 'function' || mountedUxFactories.has(factory)) continue;
+      mountedUxFactories.add(factory);
+      try {
+        const module = factory(uxContext);
+        if (!module) continue;
+        uxModules.push(module);
+        added.push(module);
+        if (factory === window.createOmertaFeedback) feedbackUX = module;
+        if (factory === window.createOmertaRetroConsole) retroUX = module;
+      } catch (error) { console.warn('UI enhancement unavailable', error); }
+    }
+    if (late && added.length) {
+      const activePanel = currentTab ? document.getElementById(`tab-${currentTab}`) : null;
+      for (const module of added) {
+        for (const [obsPath, obsData] of uxObservedCache) {
+          try { Promise.resolve(module.observe?.(obsPath, obsData)).catch(() => {}); } catch { /* optional */ }
+        }
+        if (workspaceHydrated) { try { Promise.resolve(module.reloadWorkspace?.()).catch(() => {}); } catch { /* optional */ } }
+        if (activePanel && !activePanel.classList.contains('hidden')) {
+          try { Promise.resolve(module.afterRender?.(activePanel)).catch(() => {}); } catch { /* optional */ }
+        }
+        try { Promise.resolve(module.render?.()).catch(() => {}); } catch { /* optional */ }
+      }
+    }
   }
+  mountUxFactories(false);
+  window.OmertaMountAux = () => mountUxFactories(true);
+  document.addEventListener('omerta:aux-loaded', () => window.OmertaMountAux?.());
   // The shell reveals optional controls without replacing their original action handlers.
   const gameMenu = $('#game-menu'), cityDirectory = $('#city-directory');
   const wideNavigation = matchMedia('(min-width: 1001px)');

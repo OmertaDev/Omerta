@@ -110,21 +110,36 @@ export async function buildClientAssets({ write = true } = {}) {
     }
   }
 
-  // Emit combined content-hashed bundles for single-shot immutable console delivery (#18).
+  // Emit combined content-hashed bundles for single-shot immutable console delivery (#18),
+  // splitting heavy non-boot auxiliary modules into deferred omerta-aux.{js,css} (~337 KB raw).
+  const AUX_JS_FILES = [
+    'eth-staking.js', 'ux-tools.js', 'ux-identity.js', 'ux-story.js', 'ux-quests.js',
+    'ux-clues.js', 'ux-task-puzzles.js', 'ux-crime-minigame.js', 'ux-community.js',
+    'ux-investigation.js', 'ux-coordination.js',
+  ];
+  const AUX_CSS_FILES = [
+    'ux-tools.css', 'ux-identity.css', 'ux-story.css', 'ux-quests.css', 'ux-clues.css',
+    'ux-task-puzzles.css', 'ux-crime-minigame.css', 'ux-community.css',
+    'ux-investigation.css', 'ux-coordination.css',
+  ];
   const bundleSpecs = {
     coreJs: {
       name: 'omerta-core',
       ext: '.js',
       loader: 'js',
       files: [
-        'eth-staking.js', 'player-experience.js',
+        'player-experience.js',
         'ux-feedback.js', 'ux-progression.js', 'ux-social.js', 'ux-navigation.js',
-        'ux-workspace.js', 'ux-world.js', 'ux-feel.js', 'ux-session.js', 'ux-tools.js',
-        'ux-identity.js', 'ux-story.js', 'ux-quests.js', 'ux-clues.js', 'ux-task-puzzles.js',
-        'ux-crime-minigame.js', 'ux-flavor.js', 'ux-interconnect.js', 'ux-community.js', 'ux-investigation.js',
-        'ux-coordination.js', 'noir-shell.js', 'retro-console.js',
+        'ux-workspace.js', 'ux-world.js', 'ux-feel.js', 'ux-session.js',
+        'ux-flavor.js', 'ux-interconnect.js', 'noir-shell.js', 'retro-console.js',
         'strategy-command.js', 'strategy-atmosphere.js',
       ],
+    },
+    auxJs: {
+      name: 'omerta-aux',
+      ext: '.js',
+      loader: 'js',
+      files: AUX_JS_FILES,
     },
     corePreCss: {
       name: 'omerta-core-pre',
@@ -133,10 +148,14 @@ export async function buildClientAssets({ write = true } = {}) {
       files: [
         'omerta-ui.css', 'world-fieldwork.css',
         'ux-feedback.css', 'ux-progression.css', 'ux-social.css', 'ux-navigation.css',
-        'ux-world.css', 'ux-feel.css', 'ux-tools.css', 'ux-identity.css', 'ux-story.css',
-        'ux-quests.css', 'ux-clues.css', 'ux-task-puzzles.css', 'ux-crime-minigame.css',
-        'ux-community.css', 'ux-investigation.css', 'ux-coordination.css', 'noir-ui.css',
+        'ux-world.css', 'ux-feel.css', 'noir-ui.css',
       ],
+    },
+    auxCss: {
+      name: 'omerta-aux',
+      ext: '.css',
+      loader: 'css',
+      files: AUX_CSS_FILES,
     },
     corePostCss: {
       name: 'omerta-core-post',
