@@ -787,8 +787,11 @@ const read = (rel) => stripTs(rel, readFileSync(new URL(`../${rel}`, import.meta
 // unresolved is leaving the exact place this bug class hides. So follow the call: the alias map
 // comes off server.js's own imports, the function is located in that module, the argument POSITION
 // says which parameter the body lands in, and that parameter's reads are what the route accepts.
-const aliases = new Map([...read('src/server.ts').matchAll(/import \* as (\w+) from '\.\/([\w.-]+)'/g)]
-  .map((m) => [m[1], `src/${m[2]}`]));
+const aliases = new Map(
+  srcFiles.flatMap((rel) =>
+    [...read(rel).matchAll(/import \* as (\w+) from '(?:\.\/|\.\.\/)([\w.-]+)'/g)].map((m) => [m[1], `src/${m[2]}`]),
+  ),
+);
 const cache = new Map();
 const modSrc = (f) => { if (!cache.has(f)) { try { cache.set(f, read(f)); } catch { cache.set(f, null); } } return cache.get(f); };
 const splitArgs = (s) => {                    // top-level commas only — `f(a, g(b, c), {d: 1})`

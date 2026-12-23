@@ -546,6 +546,27 @@ export function landingLoader() {
     retry.onclick = () => partial ? location.reload() : openCity(lastTarget);
     console.warn('City client unavailable', error.message);
   }
+  let auxPromise = null;
+  function loadAux(landingLink) {
+    if (auxPromise) return auxPromise;
+    const auxStyles = Array.isArray(CONFIG.auxStyles) ? CONFIG.auxStyles : [];
+    const auxScripts = Array.isArray(CONFIG.auxScripts) ? CONFIG.auxScripts : [];
+    if (!auxStyles.length && !auxScripts.length) {
+      auxPromise = Promise.resolve();
+      window.OmertaAuxReady = auxPromise;
+      return auxPromise;
+    }
+    auxPromise = Promise.allSettled([
+      ...auxStyles.map(url => asset(url, true, landingLink, 1)),
+      ...auxScripts.map(url => asset(url, false, null, 1)),
+    ]).then(() => {
+      window.OmertaAuxLoaded = true;
+      try { window.OmertaMountAux?.(); } catch { /* optional enhancement mount */ }
+      document.dispatchEvent(new CustomEvent('omerta:aux-loaded'));
+    });
+    window.OmertaAuxReady = auxPromise;
+    return auxPromise;
+  }
   async function openCity(target) {
     if (loading) return loading;
     if (ready) { target?.click(); return; }
@@ -570,6 +591,7 @@ export function landingLoader() {
       partial = true;
       const script = document.createElement('script'); script.textContent = program; document.body.append(script);
       if (window.OmertaGameReady !== true) { partial = true; throw new Error('The game did not complete initialization.'); }
+      void loadAux(landingLink);
       await window.OmertaGameBoot;
       document.documentElement.classList.remove('omerta-returning-boot');
       ready = true; document.removeEventListener('click', enter, true); setBusy(false); announce('');

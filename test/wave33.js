@@ -20,9 +20,13 @@ const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
   const built = await buildClientAssets({ write: false });
   assert.ok(built.bundles && typeof built.bundles === 'object', 'buildClientAssets returns combined bundles');
   const jsBundleName = built.bundles.coreJs?.file;
+  const auxJsBundleName = built.bundles.auxJs?.file;
   const preCssName = built.bundles.corePreCss?.file;
+  const auxCssName = built.bundles.auxCss?.file;
   const postCssName = built.bundles.corePostCss?.file;
-  assert.ok(jsBundleName && preCssName && postCssName, `combined JS + pre/post CSS bundles built (${JSON.stringify(Object.keys(built.bundles))})`);
+  assert.ok(jsBundleName && auxJsBundleName && preCssName && auxCssName && postCssName, `combined core + deferred aux JS/CSS bundles built (${JSON.stringify(Object.keys(built.bundles))})`);
+  assert.ok(built.bundles.auxJs.rawBytes > 250_000, `deferred omerta-aux.js removes >250 KB raw from critical boot (${built.bundles.auxJs.rawBytes} B)`);
+  assert.ok(built.bundles.auxCss.rawBytes > 40_000, `deferred omerta-aux.css removes >40 KB raw from critical boot (${built.bundles.auxCss.rawBytes} B)`);
 
   const indexSrc = read('public/index.html');
   const parseLoaderConfig = (shell) => {
@@ -37,26 +41,38 @@ const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
   const unbundled = prepareClientShell(indexSrc, readPublic);
   const unbundledCfg = parseLoaderConfig(unbundled);
   assert.ok(unbundledCfg.scripts.length > 5, '2-arg prepareClientShell preserves per-asset scripts');
-  // Bundled mode collapses core styles/scripts into immutable /dist/* bundles
+  // Bundled mode collapses core styles/scripts into immutable /dist/* bundles and defers aux bundles
   const bundled = prepareClientShell(indexSrc, readPublic, { bundle: true });
   const bundledCfg = parseLoaderConfig(bundled);
   assert.ok(bundledCfg.scripts.every((s) => s.startsWith('/dist/')), `bundled scripts route via /dist/ (${JSON.stringify(bundledCfg.scripts)})`);
   assert.ok(bundledCfg.scripts.length <= 2, 'bundled scripts collapse to <= 2 requests');
+  assert.ok(Array.isArray(bundledCfg.auxScripts) && bundledCfg.auxScripts.length === 1 && bundledCfg.auxScripts[0].startsWith('/dist/omerta-aux.'),
+    `deferred auxScripts routes via /dist/omerta-aux.*.js (${JSON.stringify(bundledCfg.auxScripts)})`);
+  assert.ok(Array.isArray(bundledCfg.auxStyles) && bundledCfg.auxStyles.length === 1 && bundledCfg.auxStyles[0].startsWith('/dist/omerta-aux.'),
+    `deferred auxStyles routes via /dist/omerta-aux.*.css (${JSON.stringify(bundledCfg.auxStyles)})`);
   assert.ok(
     bundled.virtualBundles instanceof Map
-      && (bundled.virtualBundles.size >= 3 || fs.existsSync(new URL('../public/dist/manifest.json', import.meta.url))),
+      && (bundled.virtualBundles.size >= 5 || fs.existsSync(new URL('../public/dist/manifest.json', import.meta.url))),
     'bundled mode uses disk dist/manifest.json or exposes in-memory /dist/* virtualBundles',
   );
 
   const loaderSrc = read('public/landing-loader.js');
   assert.match(loaderSrc, /for \(let attempt = 0; attempt <= retries; attempt\+\+\)/, 'landing-loader retries failed asset load once with backoff');
+  assert.match(loaderSrc, /window\.OmertaAuxReady = auxPromise;/, 'landing-loader exposes OmertaAuxReady promise for deferred aux modules');
+  assert.match(indexSrc, /window\.OmertaMountAux = \(\) => mountUxFactories\(true\);/, 'runtime exposes OmertaMountAux for post-boot auxiliary UX mounting');
 
   const app = await buildServer();
   const pool = app.pool;
   try {
     const distRes = await app.inject({ method: 'GET', url: bundledCfg.scripts[0] });
-    assert.equal(distRes.statusCode, 200, 'GET /dist/<bundle>.js serves 200');
+    assert.equal(distRes.statusCode, 200, 'GET /dist/<core-bundle>.js serves 200');
     assert.match(String(distRes.headers['cache-control'] || ''), /immutable/, '/dist/* serves immutable cache header');
+    const auxJsRes = await app.inject({ method: 'GET', url: bundledCfg.auxScripts[0] });
+    assert.equal(auxJsRes.statusCode, 200, 'GET /dist/omerta-aux.*.js serves 200');
+    assert.match(String(auxJsRes.headers['cache-control'] || ''), /immutable/, 'deferred aux JS serves immutable cache header');
+    const auxCssRes = await app.inject({ method: 'GET', url: bundledCfg.auxStyles[0] });
+    assert.equal(auxCssRes.statusCode, 200, 'GET /dist/omerta-aux.*.css serves 200');
+    assert.match(String(auxCssRes.headers['cache-control'] || ''), /immutable/, 'deferred aux CSS serves immutable cache header');
 
     const protoRes = await app.inject({ method: 'GET', url: '/wiki/protocol' });
     assert.equal(protoRes.statusCode, 200, 'GET /wiki/protocol serves 200');
