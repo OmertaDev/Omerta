@@ -909,12 +909,9 @@ async function territoryActions(db: Queryable, ch: CharacterRecord, owned: Owned
     }
     // Wave 4: Family Capital Deployment — free first Charter, empty-district Territory Rackets, Racket Upgrades & Megaproject Bricks.
     if (!hospitalized(ch)) {
-      const gCap = (await db.query(
-        'SELECT treasury, charter FROM gangs WHERE id=$1',
-        [owned.gangId],
-      )).rows[0] as { treasury?: number | string; charter?: string | null } | undefined;
-      const gangTreasury = Number(gCap?.treasury || 0);
-      if (owned.gangRole === 'boss' && !gCap?.charter && Array.isArray(CHARTERS) && CHARTERS.length > 0) {
+      const gangTreasury = Number(owned.gang?.treasury || 0);
+      const gangCharter = owned.gang?.charter || null;
+      if (owned.gangRole === 'boss' && !gangCharter && Array.isArray(CHARTERS) && CHARTERS.length > 0) {
         const pickCharter = CHARTERS.find((c: DomainValue) => c.id === 'syndicate') || CHARTERS[0];
         actions.push(valued({
           id: `gang:charter:${pickCharter.id}`, kind: 'gang_charter',
@@ -924,15 +921,12 @@ async function territoryActions(db: Queryable, ch: CharacterRecord, owned: Owned
         }, { respect: 18, inventory: 350, confidence: 1,
           basis: 'First family charter declaration is completely free and immediately unlocks family-wide empire buffs.' }));
       }
-      const heldRows = (await db.query(
-        'SELECT id FROM districts WHERE holder_gang=$1 ORDER BY id ASC',
-        [owned.gangId],
-      )).rows as Array<{ id?: string }>;
+      const heldIds = Array.isArray(owned.held) ? owned.held.map((id: DomainValue) => String(id || '')).filter(Boolean).sort() : [];
       const builtSet = new Set(allOps.map((op: DomainValue) => String(op.district || '')));
-      const emptyDistrict = heldRows.map((r) => String(r.id || '')).find((id) => id && !builtSet.has(id));
+      const emptyDistrict = heldIds.find((id) => !builtSet.has(id));
       const baseTier = TERRITORY_RACKETS[0];
-      const overextState = heldRows.length >= 3 ? await empireOverextensionOf(db, owned.gangId) : null;
       if (emptyDistrict && baseTier && gangTreasury >= Number(baseTier.cost) + 250_000) {
+        const overextState = heldIds.length >= 3 ? await empireOverextensionOf(db, owned.gangId) : null;
         const kindPick = emptyDistrict === 'docks' || emptyDistrict === 'canal'
           ? 'smuggling'
           : (emptyDistrict === 'neon' ? 'numbers' : (TERRITORY_TYPES[0]?.id || 'protection'));

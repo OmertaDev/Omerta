@@ -110,14 +110,42 @@ export async function referendumBoard(db: Queryable, accountId?: string | null, 
   const daysLeft = referendumDaysLeftOf(day);
   const closesAt = new Date(((cycle + 1) * REFERENDUM.CYCLE_DAYS) * 86_400_000).toISOString();
 
-  const tallyRows = (await db.query(
-    `SELECT proposal_id, choice, COUNT(*) AS n
-       FROM city_referendum_votes
-      WHERE cycle = $1
-      GROUP BY proposal_id, choice`,
-    [cycle],
-  )).rows as TallyRow[];
+  // Single-query batched read: current tallies, caller votes, previous-cycle tallies & active population for adaptive quorum.
+  const batchRow = (await db.query(
+    `SELECT
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT proposal_id, choice, COUNT(*)::int AS n
+           FROM city_referendum_votes
+          WHERE cycle = $1
+          GROUP BY proposal_id, choice
+       ) t), '[]'::json) AS cur_tallies,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT proposal_id, choice
+           FROM city_referendum_votes
+          WHERE cycle = $1 AND $2 <> '' AND account_id = $2
+       ) t), '[]'::json) AS my_votes,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT proposal_id, choice, COUNT(*)::int AS n
+           FROM city_referendum_votes
+          WHERE $3::int IS NOT NULL AND cycle = $3
+          GROUP BY proposal_id, choice
+       ) t), '[]'::json) AS prev_tallies,
+       (SELECT COUNT(*)::int
+          FROM characters c
+          JOIN account_persistent ap ON ap.account_id = c.account_id
+          JOIN accounts a ON a.id = c.account_id
+         WHERE c.alive AND NOT COALESCE(c.is_npc, false) AND NOT COALESCE(ap.npc_flag, false)
+           AND COALESCE(a.status, 'active') <> 'banned' AND ${nonHouseAgentSqlFilter('a')}
+       ) AS active_players`,
+    [cycle, accountId ? String(accountId) : '', prevCycle],
+  )).rows[0] as {
+    cur_tallies?: TallyRow[];
+    my_votes?: Array<{ proposal_id: string; choice: 'yes' | 'no' }>;
+    prev_tallies?: TallyRow[];
+    active_players?: number;
+  } | undefined;
 
+  const tallyRows = Array.isArray(batchRow?.cur_tallies) ? batchRow.cur_tallies : [];
   const tallyMap = new Map<string, { yes: number; no: number }>();
   for (const r of tallyRows) {
     const cur = tallyMap.get(r.proposal_id) || { yes: 0, no: 0 };
@@ -127,15 +155,13 @@ export async function referendumBoard(db: Queryable, accountId?: string | null, 
   }
 
   const myVotes = new Map<string, 'yes' | 'no'>();
-  if (accountId) {
-    const mine = (await db.query(
-      'SELECT proposal_id, choice FROM city_referendum_votes WHERE cycle=$1 AND account_id=$2',
-      [cycle, accountId],
-    )).rows as Array<{ proposal_id: string; choice: 'yes' | 'no' }>;
-    for (const m of mine) myVotes.set(m.proposal_id, m.choice);
+  for (const m of (Array.isArray(batchRow?.my_votes) ? batchRow.my_votes : [])) {
+    myVotes.set(m.proposal_id, m.choice);
   }
 
-  const minQuorum = await effectiveReferendumQuorum(db);
+  const baseQuorum = Math.max(1, Number(REFERENDUM.MIN_QUORUM || 5));
+  const activePlayers = Math.max(0, Number(batchRow?.active_players || 0));
+  const minQuorum = activePlayers <= 0 ? baseQuorum : Math.max(2, Math.min(baseQuorum, Math.ceil(activePlayers * 0.25)));
   const proposals = REFERENDUM.PROPOSALS.map((p) => {
     const counts = tallyMap.get(p.id) || { yes: 0, no: 0 };
     const total = counts.yes + counts.no;
@@ -155,13 +181,7 @@ export async function referendumBoard(db: Queryable, accountId?: string | null, 
 
   let previousResults: Array<{ proposalId: string; title: string; yes: number; no: number; yesPct: number; passed: boolean }> = [];
   if (prevCycle !== null) {
-    const prevRows = (await db.query(
-      `SELECT proposal_id, choice, COUNT(*) AS n
-         FROM city_referendum_votes
-        WHERE cycle = $1
-        GROUP BY proposal_id, choice`,
-      [prevCycle],
-    )).rows as TallyRow[];
+    const prevRows = Array.isArray(batchRow?.prev_tallies) ? batchRow.prev_tallies : [];
     const prevMap = new Map<string, { yes: number; no: number }>();
     for (const r of prevRows) {
       const cur = prevMap.get(r.proposal_id) || { yes: 0, no: 0 };
