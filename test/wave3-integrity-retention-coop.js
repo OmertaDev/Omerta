@@ -14,6 +14,7 @@ import { runLedgerInvariants } from '../src/invariants.ts';
 import { settleWars } from '../src/social/gangs.ts';
 
 process.env.MOD_KEY = 'wave3-mod-key';
+process.env.HEIST_P = '1';
 
 const app = await buildServer();
 const pool = app.pool;

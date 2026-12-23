@@ -3516,6 +3516,7 @@ export async function buildServer() {
           'That action was not issued by this turn. Refresh and choose a current executable action.');
       }
     }
+    const agentActionLocks = buildAgentActionLockHooks(actionId);
 
     let result: DomainValue;
     try {
