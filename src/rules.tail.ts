@@ -1554,17 +1554,15 @@ export const bondPayout = (principalEth: DomainValue, price: DomainValue, discou
 // ── THE DEX SELL TAX (tokenomics v2 §5) — the OTHER float source ────────────────────────────────
 // ── D1 (SIGNED 2026-08-05, founder: "Max fee for D1") — THE TRADE FEE, folded into OmertaHook ──
 
-const sellTaxEnv = (key: string, fallback: number) => {
-  const raw = process.env[key];
-  return raw !== undefined && raw.trim() !== '' ? Number(raw) : fallback;
-};
+const sellTaxNum = (raw: string | undefined, fallback: number) =>
+  (raw !== undefined && raw.trim() !== '' ? Number(raw) : fallback);
 
 export const SELL_TAX = {
-  BPS: sellTaxEnv('SELL_TAX_BPS', 900),                // 9% on a sell (contract cap: 1000); '0' explicitly disables V1 sell tax
-  DEV_BPS: sellTaxEnv('SELL_TAX_DEV_BPS', 200),        // 2% of the trade → founder revenue
-  RWA_BPS: sellTaxEnv('SELL_TAX_RWA_BPS', 400),        // 4% → the treasury (was the stock float)
-  LP_BPS: sellTaxEnv('SELL_TAX_LP_BPS', 300),          // 3% → LP depth / buybacks. the three sum to BPS
-  MAX_BPS: 1000,                                       // OMR.sol's MAX_SELL_TAX_BPS — kept in lockstep
+  BPS: sellTaxNum(process.env.SELL_TAX_BPS, 900),                // 9% on a sell (contract cap: 1000); '0' explicitly disables V1 sell tax
+  DEV_BPS: sellTaxNum(process.env.SELL_TAX_DEV_BPS, 200),        // 2% of the trade → founder revenue
+  RWA_BPS: sellTaxNum(process.env.SELL_TAX_RWA_BPS, 400),        // 4% → the treasury (was the stock float)
+  LP_BPS: sellTaxNum(process.env.SELL_TAX_LP_BPS, 300),          // 3% → LP depth / buybacks. the three sum to BPS
+  MAX_BPS: 1000,                                                 // OMR.sol's MAX_SELL_TAX_BPS — kept in lockstep
 };
 
 export const HOUSE_AGENT_SUBJECT_PREFIX = 'house_agent:';
