@@ -61,8 +61,14 @@ export async function postBounty(ch: CharacterRecord, targetCharacterId: DomainV
     if (tcrew === h.owned.crewId && !targetRat && !isWanted(t)) throw new GameError('crew', "They run with your crew — no contracts on your own.");
   }
   const amt = Math.floor(Number(amount) || 0);
-  if (amt < M3.BOUNTY_MIN) throw new GameError('min', `Minimum contract is ${usd(M3.BOUNTY_MIN)}.`);
-  const fee = npcTier(h, 'fixer') >= 2 ? 0 : Math.ceil(amt * 0.01), tax = Math.ceil(amt * 0.01);
+  const activeVendetta = Boolean((await client.query(
+    'SELECT 1 FROM vendettas WHERE avenger_account=$1 AND target_account=$2 AND NOT COALESCE(concealed, false) AND expires_at > now()',
+    [ch.account_id, t.account_id],
+  )).rows[0]);
+  const minBounty = activeVendetta ? Math.max(250, Math.floor(M3.BOUNTY_MIN / 2)) : M3.BOUNTY_MIN;
+  if (amt < minBounty) throw new GameError('min', `Minimum contract is ${usd(minBounty)}.`);
+  const fee = (activeVendetta || npcTier(h, 'fixer') >= 2) ? 0 : Math.ceil(amt * 0.01);
+  const tax = activeVendetta ? 0 : Math.ceil(amt * 0.01);
   if (Number(ch.cash) < amt + fee + tax) throw new GameError('cash', `That contract costs ${usd(amt + fee + tax)} with the take.`);
   const ttlH = Math.min(M3.BOUNTY_MAX_TTL_H, Math.max(1, Math.floor(Number(opts.hours) || M3.BOUNTY_DEFAULT_TTL_H)));
   let hitmanId: DomainValue = null, opensAt: DomainValue = null;
@@ -71,9 +77,7 @@ export async function postBounty(ch: CharacterRecord, targetCharacterId: DomainV
     if (opts.hitman === ch.id) throw new GameError('bad_hitman', "Name someone else — you can't collect your own contract anyway.");
     const hm = (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [opts.hitman])).rows[0];
     if (!hm) throw new GameError('no_hitman', 'No such hitman on the streets.');
-    const vendetta = kind === 'kill' ? (await client.query(
-      'SELECT 1 FROM vendettas WHERE avenger_account=$1 AND target_account=$2 AND NOT COALESCE(concealed, false) AND expires_at > now()',
-      [ch.account_id, t.account_id])).rows[0] : null;
+    const vendetta = kind === 'kill' && activeVendetta;
     const ratWaiver = kind === 'kill' && targetRat;
     const welsherWaiver = kind === 'kill' && !!t.welsher;
     if (!vendetta && !ratWaiver && !welsherWaiver && amt < M3.DIRECTED_MIN) throw new GameError('directed_min', `Naming a hitman takes a serious stake — ${usd(M3.DIRECTED_MIN)} minimum.`);
@@ -136,14 +140,16 @@ export async function postBounty(ch: CharacterRecord, targetCharacterId: DomainV
   else await client.query('INSERT INTO bounty_contributors (target_character, kind, contributor, amount) VALUES ($1,$2,$3,$4)', [targetCharacterId, kind, ch.id, amt]);
 
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'bounty:post', counterparty: targetCharacterId });
-  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -(fee + tax), reason: 'bounty:take', counterparty: targetCharacterId });
+  if (fee + tax > 0) {
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -(fee + tax), reason: 'bounty:take', counterparty: targetCharacterId });
+  }
   await takeHouse(client, tax);
   await bumpStanding(client, h, ch, 'fixer', 3, { action: 'post' }); // posting work is doing business with the Match
   bus.emit('streets', { type: 'bounty', on: t.name, amount: amt, kind });
   await h.notify(client, targetCharacterId, 'bounty_on_you', { kind, amount: amt }); // the mark can react (lay low, etc.)
   if (hitmanId && !live) await h.notify(client, hitmanId, 'contract_offer', { target: t.name, kind, amount: amt }); // the named hitman is tapped
   await h.track(client, ch.account_id, 'contract_post', { kind, amount: amt, directed: !!hitmanId });
-  return { ok: true, kind, total: (live ? Number(existing.amount) : 0) + amt, take: fee + tax, expiresHours: ttlH, hitman: hitmanId || undefined };
+  return { ok: true, kind, total: (live ? Number(existing.amount) : 0) + amt, take: fee + tax, expiresHours: ttlH, hitman: hitmanId || undefined, ...(activeVendetta ? { vendettaDiscount: true } : {}) };
 }
 
 export async function claimBounty(client: PoolClientLike, h: ActionContext, ch: CharacterRecord, victimId: DomainValue, kinds: DomainValue) {

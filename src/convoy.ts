@@ -11,6 +11,7 @@ import { activeDecree, activeOrdinance } from './commission.ts';
 import { laneHeat, heatLane } from './notoriety.ts';
 import { activeDistrictRacketAura } from './territory.ts';
 import { pactActive } from './diplomacy.ts';
+import { recordInfrastructureWarPoints } from './social/shared.ts';
 import { estateBonusesOf } from './estate.ts';
 import { wearItemDurability } from './items.ts';
 
@@ -493,10 +494,17 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
           await client.query('ROLLBACK TO SAVEPOINT ambush_stash_hl').catch(() => {});
         }
       }
+      let warOpsPoints = 0;
+      if (targetGang && h.owned.gangId && targetGang !== h.owned.gangId) {
+        const warNext = await recordInfrastructureWarPoints(client, h.owned.gangId, targetGang, 3, ch.id);
+        if (warNext > 0) warOpsPoints = 3;
+      }
+      const steelBonus = (warOpsPoints > 0 || lossValue >= 40_000) ? 1 : 0;
+      if (steelBonus > 0) ch.shipment = Number(ch.shipment || 0) + steelBonus;
       if (c.owner_character) await h.notify(client, c.owner_character, 'convoy_hit', { from: c.origin, to: c.destination, taken: grab, cargoKind: 'stash', bonded: !!c.insured });
       bus.emit('streets', { type: 'convoy_hijacked', by: ch.name, from: c.origin, to: c.destination });
       await h.track(client, ch.account_id, 'convoy_ambush', { win: true, taken: raiderGrab, cargoKind: 'stash', bonded: !!c.insured });
-      return { ok: true, win: true, cargoKind: 'stash', drug: contract.drug_id, taken: raiderGrab, lostByShipper: grab, bonded: !!c.insured, trunkFull: false, ...(hotLootDrop ? { hotLootDrop } : {}) };
+      return { ok: true, win: true, cargoKind: 'stash', drug: contract.drug_id, taken: raiderGrab, lostByShipper: grab, bonded: !!c.insured, trunkFull: false, ...(warOpsPoints ? { warOpsPoints } : {}), ...(steelBonus ? { steelBonus } : {}), ...(hotLootDrop ? { hotLootDrop } : {}) };
     }
     // take what the trunk holds — insured freight is bonded (50% seized/destroyed in transit so shipper+raider collusion stays -EV)
     const manifest = await manifestOf(client, convoyId);
@@ -538,10 +546,17 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
         await client.query('ROLLBACK TO SAVEPOINT ambush_hl').catch(() => {});
       }
     }
+    let warOpsPoints = 0;
+    if (targetGang && h.owned.gangId && targetGang !== h.owned.gangId) {
+      const warNext = await recordInfrastructureWarPoints(client, h.owned.gangId, targetGang, 3, ch.id);
+      if (warNext > 0) warOpsPoints = 3;
+    }
+    const steelBonus = (warOpsPoints > 0 || lossValue >= 40_000) ? 1 : 0;
+    if (steelBonus > 0) ch.shipment = Number(ch.shipment || 0) + steelBonus;
     if (c.owner_character) await h.notify(client, c.owner_character, 'convoy_hit', { from: c.origin, to: c.destination, taken: lostUnits, bonded: !!c.insured }); // NPC convoys have no owner to notify (step three)
     bus.emit('streets', { type: 'convoy_hijacked', by: ch.name, from: c.origin, to: c.destination });
     await h.track(client, ch.account_id, 'convoy_ambush', { win: true, taken, bonded: !!c.insured });
-    return { ok: true, win: true, taken, lostByShipper: lostUnits, bonded: !!c.insured, trunkFull: space <= 0, ...(hotLootDrop ? { hotLootDrop } : {}) };
+    return { ok: true, win: true, taken, lostByShipper: lostUnits, bonded: !!c.insured, trunkFull: space <= 0, ...(warOpsPoints ? { warOpsPoints } : {}), ...(steelBonus ? { steelBonus } : {}), ...(hotLootDrop ? { hotLootDrop } : {}) };
   }
   ch.health = Math.max(1, Number(ch.health) - (20 + Math.floor(rand(20))));
   ch.hosp_until = new Date(Date.now() + CONVOY.FAIL_HOSP_MS);

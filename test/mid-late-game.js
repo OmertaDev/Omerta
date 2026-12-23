@@ -19,6 +19,10 @@ import {
 } from '../src/rules.ts';
 import { crimeLockForgiveCount } from '../src/syndicate.ts';
 import { recordPlayerIntel } from '../src/playerintel.ts';
+import { settleSeasonMilestones } from '../src/season.ts';
+import { settleWars } from '../src/social/gangs.ts';
+import { grantHotLootItem } from '../src/hotloot.ts';
+import { HOT_LOOT_CATALOG, seasonIdxOf } from '../src/rules.ts';
 
 process.env.HEIST_P = '1';
 process.env.SEARCH_MS = '1';
@@ -175,7 +179,9 @@ try {
   const gAId = (await call('GET', '/v1/me', { token: bossA.token })).body.character.gang.id;
   assert.equal((await call('POST', '/v1/gangs', { token: bossB.token, body: { name: 'Beta Outfit', tag: 'BETX' } })).code, 200);
   const gBId = (await call('GET', '/v1/me', { token: bossB.token })).body.character.gang.id;
+  const solB = await mk('Soldier Beta');
   await pool.query("INSERT INTO gang_members (gang_id, character_id, role) VALUES ($1, $2, 'capo')", [gAId, mateA.id]);
+  await pool.query("INSERT INTO gang_members (gang_id, character_id, role) VALUES ($1, $2, 'soldier')", [gBId, solB.id]);
   // Fund both treasuries cleanly via tribute route so §10.4 stays exact
   assert.equal((await call('POST', '/v1/gangs/tribute', { token: bossA.token, body: { amount: 1_500_000 } })).code, 200);
   assert.equal((await call('POST', '/v1/gangs/tribute', { token: bossB.token, body: { amount: 1_500_000 } })).code, 200);
@@ -304,17 +310,114 @@ try {
   assert.ok(carryPct >= 0.76 && carryPct <= 0.78, `L100 Elder carries ~77% estate cash (got ${(carryPct * 100).toFixed(1)}%)`);
   assert.equal(retRes.body.report.kept.heirloomGun, 'orchestra', 'Tier-4+ Estate preserves heirloom gun without Vault annex');
 
-  // ── 8. §10.4 Ledger Conservation Check (zero added drift on cash/omr/cb/ammo/treasuries) ──
+  // ── 8. Opening Sprint (Day 7) & Halftime Cup (Day 45) Atomic Settlement ──
+  const curSeason = seasonIdxOf();
+  await pool.query('UPDATE account_persistent SET caper_best_score=900, heists_pulled=4, cartel_damage=250000 WHERE account_id=$1', [bossA.accountId]);
+  await pool.query('UPDATE characters SET season_kills=3 WHERE id=$1', [bossA.id]);
+  const prePrestigeA = Number((await pool.query('SELECT prestige FROM account_persistent WHERE account_id=$1', [bossA.accountId])).rows[0].prestige || 0);
+  const preSteelA = Number((await pool.query('SELECT shipment FROM characters WHERE id=$1', [bossA.id])).rows[0].shipment || 0);
+  const settledMs = await settleSeasonMilestones(pool, { season: curSeason, day: 50 });
+  assert.ok(settledMs.sprintAwarded >= 1 && settledMs.halftimeAwarded >= 1, `Settled both sprint & halftime milestones: ${JSON.stringify(settledMs)}`);
+  const settledAgain = await settleSeasonMilestones(pool, { season: curSeason, day: 50 });
+  assert.equal(settledAgain.sprintAwarded, 0, 'Opening Sprint settlement is strictly idempotent');
+  assert.equal(settledAgain.halftimeAwarded, 0, 'Halftime Cup settlement is strictly idempotent');
+  const postPrestigeA = Number((await pool.query('SELECT prestige FROM account_persistent WHERE account_id=$1', [bossA.accountId])).rows[0].prestige || 0);
+  const postSteelA = Number((await pool.query('SELECT shipment FROM characters WHERE id=$1', [bossA.id])).rows[0].shipment || 0);
+  assert.ok(postPrestigeA > prePrestigeA, 'Milestone winner earned prestige');
+  assert.ok(postSteelA > preSteelA, 'Milestone winner earned Cut Swiss Steel');
+  const seasonView = (await call('GET', '/v1/seasons')).body;
+  assert.ok(Array.isArray(seasonView.openingSprint?.podium) && seasonView.openingSprint.podium.length >= 1, 'Locked Opening Sprint podium surfaced on /v1/seasons');
+  assert.ok(Array.isArray(seasonView.halftimeCup?.podium) && seasonView.halftimeCup.podium.length >= 1, 'Locked Halftime Cup podium surfaced on /v1/seasons');
+
+  // ── 9. War Settlement Stakes (25% Garrison Strip, War MVP, Chronicle Receipt, 72h Post-War Truce) ──
+  await pool.query("UPDATE districts SET holder_gang=$1, garrison=2000000 WHERE id='brick'", [gBId]);
+  await pool.query("UPDATE gangs SET war_until = now() - interval '1 minute' WHERE id IN ($1, $2)", [gAId, gBId]);
+  const steelBeforeMvp = Number((await pool.query('SELECT shipment FROM characters WHERE id=$1', [bossA.id])).rows[0].shipment || 0);
+  const settledWars = await settleWars(pool);
+  assert.ok(settledWars.settled >= 1, 'settleWars resolved the expired war');
+  const brickAfter = Number((await pool.query("SELECT garrison FROM districts WHERE id='brick'")).rows[0].garrison);
+  assert.equal(brickAfter, 1_500_000, 'Decisive war victory stripped 25% garrison off loser top district (2M -> 1.5M)');
+  const steelAfterMvp = Number((await pool.query('SELECT shipment FROM characters WHERE id=$1', [bossA.id])).rows[0].shipment || 0);
+  assert.equal(steelAfterMvp, steelBeforeMvp + 2, 'War MVP awarded +2 Cut Swiss Steel');
+  const wrHist = (await call('GET', '/v1/gangs/war-room', { token: bossA.token })).body;
+  assert.ok(Array.isArray(wrHist.recentWars) && wrHist.recentWars.length >= 1, 'War Room surfaces settled recentWars receipt');
+  assert.equal(wrHist.recentWars[0].garrisonStripped, 500_000);
+  assert.equal(wrHist.recentWars[0].mvpName, 'Don Alpha');
+  assert.ok(wrHist.recentWars[0].truceSeconds > 70 * 3600, '72h post-war truce active on settled war receipt');
+  const reDeclare = await call('POST', `/v1/gangs/war/${gBId}`, { token: bossA.token, body: {} });
+  assert.equal(reDeclare.code, 400);
+  assert.equal(reDeclare.body.error, 'war_truce', '72h post-war truce blocks immediate war re-declaration');
+
+  // ── 10. L15-L45 Violent Death Cliff Softener + Guaranteed Revenge Intel + 0%-Vig Vendetta Bounty ──
+  const midVictim = await mk('Mid Climb');
+  const midKiller = await mk('Mid Assassin');
+  await pool.query("UPDATE characters SET respect=$2, cash=10000, bank=4000000, bank_intransit=0, loc='docks', muscle=10 WHERE id=$1", [midVictim.id, 10 * 34 * 34]); // L35
+  await pool.query("INSERT INTO estates (account_id, tier, features) VALUES ($1, 2, '')", [midVictim.accountId]); // Tier 2 -> cap = 250k + 16*50k + 2*150k = 1.35M; 30% of 4M = 1.2M
+  await pool.query("UPDATE characters SET respect=$2, cash=50000000, cb=cb+20, loc='docks', muscle=200, energy=100, nerve=50 WHERE id=$1", [midKiller.id, 10 * 50 * 50]);
+  const buyMidGun = await call('POST', '/v1/armory/gun/orchestra/buy', { token: midKiller.token });
+  assert.equal(buyMidGun.code, 200, `buy orchestra: ${JSON.stringify(buyMidGun.body)}`);
+  assert.equal((await call('POST', '/v1/armory/gun/orchestra/equip', { token: midKiller.token })).code, 200);
+  for (let i = 0; i < 60; i++) {
+    assert.equal((await call('POST', '/v1/armory/ammo', { token: midKiller.token })).code, 200);
+  }
+  const mvRow = (await pool.query('SELECT * FROM characters WHERE id=$1', [midVictim.id])).rows[0];
+  await recordPlayerIntel(pool, midKiller.accountId, mvRow, { source: 'gossip', location: false });
+  assert.equal((await call('POST', `/v1/streets/${midVictim.id}/search`, { token: midKiller.token })).code, 200);
+  await new Promise((r) => setTimeout(r, 25));
+  const midKill = await call('POST', `/v1/streets/${midVictim.id}/fire`, { token: midKiller.token, body: { rounds: 2500 } });
+  assert.equal(midKill.code, 200, `midKill: ${JSON.stringify(midKill.body)}`);
+  assert.equal(midKill.body.kill, true);
+  const midHeir = (await call('GET', '/v1/me', { token: midVictim.token })).body.character;
+  assert.equal(Number(midHeir.bank), 1_200_000, 'L35 + Estate T2 violent death carries scaled $1.2M trust from cleared bank (up from $250k cap)');
+  const heirIntel = (await pool.query(
+    'SELECT * FROM player_intel WHERE owner_account=$1 AND target_character=$2',
+    [midVictim.accountId, midKiller.id],
+  )).rows[0];
+  assert.ok(heirIntel, 'Murdered heir automatically receives seeded killer intel for immediate revenge arc');
+  await pool.query('UPDATE characters SET cash=cash+2000 WHERE id=$1', [midHeir.id]);
+  const revBounty = await call('POST', `/v1/streets/${midKiller.id}/bounty`, { token: midVictim.token, body: { amount: 250, kind: 'kill' } });
+  assert.equal(revBounty.code, 200, `vendetta bounty: ${JSON.stringify(revBounty.body)}`);
+  assert.equal(revBounty.body.take, 0, 'Sworn vendetta waives 100% of bounty house fee & tax');
+  assert.equal(revBounty.body.vendettaDiscount, true);
+
+  // ── 11. Endgame Agent Parity (Hot Gear Upgrade, Workshop Steel Mod, Referendum Vote, War Action) ──
+  const agentEnd = await mk('Apex Agent');
+  await pool.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [agentEnd.accountId]);
+  await pool.query("UPDATE characters SET respect=$2, cash=500000, shipment=10, cb=cb+40, loc='docks' WHERE id=$1", [agentEnd.id, 10 * 39 * 39]); // L40
+  const sampleGear = HOT_LOOT_CATALOG.find((x) => x.kind === 'gear' && x.tier === 'common');
+  const g1 = await grantHotLootItem(pool, { id: agentEnd.id, account_id: agentEnd.accountId }, sampleGear, { source: 'test' });
+  await pool.query('UPDATE character_hot_loot SET equipped=true WHERE id=$1', [g1.id]);
+  const turn1 = (await call('GET', '/v1/agent/turn', { token: agentEnd.token })).body;
+  const upAct = (turn1.actions || []).find((a) => a.kind === 'hotloot_upgrade');
+  const modAct = (turn1.actions || []).find((a) => a.kind === 'workshop_craft_mod');
+  const refAct = (turn1.actions || []).find((a) => a.kind === 'referendum_vote');
+  assert.ok(upAct, 'Agent Turn emits hotloot_upgrade for equipped gear');
+  assert.ok(modAct, 'Agent Turn emits workshop_craft_mod for L35+ Steel Combat Mods');
+  assert.ok(refAct, 'Agent Turn emits referendum_vote for open City Referendum');
+  const actMod = await call('POST', '/v1/agent/act', { token: agentEnd.token, body: { turnId: turn1.turnId, actionId: modAct.id } });
+  assert.equal(actMod.code, 200, `agent craft mod: ${JSON.stringify(actMod.body)}`);
+  const turn2 = actMod.body.turn;
+  const refAct2 = (turn2.actions || []).find((a) => a.kind === 'referendum_vote');
+  assert.ok(refAct2, 'Referendum vote available on post-action turn');
+  const actRef = await call('POST', '/v1/agent/act', { token: agentEnd.token, body: { turnId: turn2.turnId, actionId: refAct2.id } });
+  assert.equal(actRef.code, 200, `agent referendum vote: ${JSON.stringify(actRef.body)}`);
+  const turn3 = actRef.body.turn;
+  const upAct3 = (turn3.actions || []).find((a) => a.kind === 'hotloot_upgrade');
+  assert.ok(upAct3, 'Hot Gear upgrade available on post-action turn');
+  const actUp = await call('POST', '/v1/agent/act', { token: agentEnd.token, body: { turnId: turn3.turnId, actionId: upAct3.id } });
+  assert.equal(actUp.code, 200, `agent hotloot upgrade: ${JSON.stringify(actUp.body)}`);
+
+  // ── 12. §10.4 Ledger Conservation Check (zero added drift on cash/omr/cb/ammo/treasuries) ──
   const invEnd = await runLedgerInvariants(pool, { alert: false });
   const endDrifts = driftOf(invEnd);
   const vocab = invEnd.checks.find((c) => c.name === 'reason vocabulary');
   assert.equal(vocab.ok, true, `reason vocabulary closed: ${JSON.stringify(vocab.unknown || [])}`);
   assert.equal(endDrifts['gang treasuries'], invStart['gang treasuries'], 'gang treasuries drift-0 across war actions & officer kills');
   assert.equal(endDrifts['ammo conservation'], invStart['ammo conservation'], 'ammo conservation drift-0 across war supply drop & war ammo loot');
-  // Two SQL cb seeds (+40 each on bossA and bossB) account for +80; actual crafting ledger drift is 0.
-  assert.equal(endDrifts['cb conservation'], invStart['cb conservation'] + 80, 'cb conservation drift-0 across combat mod crafting');
+  // Four SQL cb seeds (+40 on bossA, bossB, agentEnd +20 on midKiller) account for +140; actual crafting ledger drift is 0.
+  assert.equal(endDrifts['cb conservation'], invStart['cb conservation'] + 140, 'cb conservation drift-0 across combat mod crafting');
 
-  console.log('✅ test/mid-late-game.js passed — Empire titles, 3rd Hot Gear slot @ L45, 4 new synergies, Steel Combat Mods, Hustle non-cash rewards, Family Specialist Backup + L40+ heist rewards + StreetDeed bonus, Active Treasury War Actions, Institutional War Officer Kills, Stronghold Steel Quota, L100 Capo Cap + Tier-4 Estate Heirloom + 77% Elder Carry, and §10.4 zero-drift invariants');
+  console.log('✅ test/mid-late-game.js passed — Empire titles, 3rd Hot Gear slot @ L45, 4 new synergies, Steel Combat Mods, Hustle non-cash rewards, Family Specialist Backup + L40+ heist rewards + StreetDeed bonus, Active Treasury War Actions, Institutional War Officer Kills, Stronghold Steel Quota, L100 Capo Cap + Tier-4 Estate Heirloom + 77% Elder Carry, Opening Sprint & Halftime Cup Settlement, Decisive War Garrison Strip + War MVP + 72h Truce, Mid-Game Death Cliff Softener + Revenge Intel + 0%-Vig Vendetta Bounty, Endgame Agent Parity Actions, and §10.4 zero-drift invariants');
 } finally {
   await app.close();
 }

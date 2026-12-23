@@ -14,7 +14,7 @@ import { closeRateLimiter } from './ratelimit.ts';
 import { pingDb, archiverHealth } from './dbhealth.ts';
 import { levelOf, dayOf, seasonIdxOf, seasonModOf, CONSTANTS, DUELS, COMMISSION, POPULATION, FAMILY_YIELD, M4, recapTitleOf, flashpointOf } from './rules.ts';
 import { ledger } from './game.ts';
-import { recordReckoning, applySeasonDecompression } from './season.ts';
+import { recordReckoning, applySeasonDecompression, settleSeasonMilestones } from './season.ts';
 import { runLedgerInvariants, alertDrift } from './invariants.ts';
 import { runEconomyMonitor } from './economy-monitor.ts';
 import { runVigInvariants, chainParity, fundEventPoolFromPrizes } from './vig.ts';
@@ -969,6 +969,10 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       if (s?.reckoning) console.log(`🏆 season ${s.reckoning.season} closed — ${s.reckoning.champion || 'nobody'} took the city` +
         (s.reckoning.family ? `, ${s.reckoning.family} held ${s.reckoning.districts} district(s)` : '') +
         (Array.isArray(s.reckoning.arenaCups) && s.reckoning.arenaCups.length ? ` · ${s.reckoning.arenaCups.length} Arena cups archived` : ''));
+      const ms = await safe('season milestones', () => settleSeasonMilestones(pool));
+      if (ms && (ms.sprintAwarded > 0 || ms.halftimeAwarded > 0)) {
+        console.log(`🏅 season ${ms.season} milestones settled — sprint=${ms.sprintAwarded}, halftime=${ms.halftimeAwarded}`);
+      }
     } finally {
       seasonTicking = false;
     }

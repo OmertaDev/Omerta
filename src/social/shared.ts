@@ -73,11 +73,36 @@ export async function gangsAtWar(q: Queryable, gangA: DomainValue, gangB: Domain
 
 export const warPairId = (a: DomainValue, b: DomainValue) => [String(a || ''), String(b || '')].sort().join(':');
 
+export async function recordWarContribution(
+  client: PoolClientLike,
+  gangId: DomainValue,
+  enemyGangId: DomainValue,
+  characterId: DomainValue,
+  pts: DomainValue,
+) {
+  const add = Math.floor(Number(pts) || 0);
+  if (!gangId || !enemyGangId || gangId === enemyGangId || !characterId || add <= 0) return;
+  const wid = warPairId(gangId, enemyGangId);
+  await client.query(
+    `INSERT INTO family_war_contributions (war_id, gang_id, character_id, points, updated_at)
+     VALUES ($1, $2, $3, $4, now())
+     ON CONFLICT (war_id, gang_id, character_id)
+     DO UPDATE SET points = family_war_contributions.points + EXCLUDED.points, updated_at = now()`,
+    [wid, String(gangId), String(characterId), add],
+  );
+}
+
 // Wave 7 — Infrastructure War Operations: racket raids (+2), front arson (+2),
 // wartime front takeovers (+4), stronghold sieges (+5), and district seizures (+8)
 // contribute points to an active war between the two families. `family_war_ops`
 // always locks last and stores absolute JS integers.
-export async function recordInfrastructureWarPoints(client: PoolClientLike, attackerGangId: DomainValue, defenderGangId: DomainValue, pts: DomainValue) {
+export async function recordInfrastructureWarPoints(
+  client: PoolClientLike,
+  attackerGangId: DomainValue,
+  defenderGangId: DomainValue,
+  pts: DomainValue,
+  actorCharId?: DomainValue,
+) {
   const add = Math.floor(Number(pts) || 0);
   if (!attackerGangId || !defenderGangId || attackerGangId === defenderGangId || add <= 0) return 0;
   const g = (await client.query('SELECT war_with, war_until FROM gangs WHERE id=$1', [attackerGangId])).rows[0];
@@ -92,6 +117,9 @@ export async function recordInfrastructureWarPoints(client: PoolClientLike, atta
   );
   const row = (await client.query('SELECT * FROM family_war_ops WHERE war_id=$1 FOR UPDATE', [wid])).rows[0];
   if (!row) return 0;
+  if (actorCharId) {
+    await recordWarContribution(client, attackerGangId, defenderGangId, actorCharId, add);
+  }
   if (String(attackerGangId) === id1) {
     const nextA = Math.floor(Number(row.pts_a || 0)) + add;
     await client.query('UPDATE family_war_ops SET pts_a=$2, updated_at=now() WHERE war_id=$1', [wid, nextA]);

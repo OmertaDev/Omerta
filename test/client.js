@@ -2215,6 +2215,17 @@ async function seedLists() {
     await q('UPDATE account_persistent SET family_wars_won=GREATEST(family_wars_won, 1), family_war=GREATEST(family_war, 250000) WHERE account_id=$1', [acct]);
     await q(`UPDATE gangs SET held_by_gang=(SELECT id FROM gangs WHERE NOT npc_flag LIMIT 1)
               WHERE id=(SELECT id FROM gangs WHERE npc_flag LIMIT 1) AND held_by_gang IS NULL`);
+    // 8) Settled family war history row so /v1/gangs/war-room.recentWars[] is non-empty for mirror field checks
+    await q(
+      `INSERT INTO family_war_history
+         (id, war_id, pair_id, winner_gang, loser_gang, winner_name, loser_name,
+          winner_score, loser_score, winner_ops, loser_ops, spoils,
+          garrison_stripped, district_pressured, mvp_character_id, mvp_name, mvp_points, truce_until, settled_at)
+       VALUES ('mirror-war-hist-1', 'g-a:g-b', 'g-a:g-b', 'g-a', 'g-b', 'Mirror Winners', 'Mirror Rivals',
+               9, 3, 5, 1, 250000, 120000, 'docks', $1, 'Mirror MVP', 6, now() + interval '48 hours', now())
+       ON CONFLICT (id) DO NOTHING`,
+      [charId],
+    );
   });
   // Warm the LAZY single-use param fixtures before the jail below — they memoize at first use,
   // which is now after seedLists, and a jailed fixture can't open a ring table or place a call.

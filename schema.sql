@@ -6006,6 +6006,60 @@ ALTER TABLE crew_heist_members ADD COLUMN IF NOT EXISTS family_backup BOOLEAN NO
 ALTER TABLE gangs ADD COLUMN IF NOT EXISTS war_tipoff_until TIMESTAMPTZ;
 ALTER TABLE gangs ADD COLUMN IF NOT EXISTS war_action_cd_until TIMESTAMPTZ;
 
+-- Season Milestone Settlement (Opening Sprint Day-7 + Halftime Cup Day-45)
+ALTER TABLE season_records ADD COLUMN IF NOT EXISTS sprint_settled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE season_records ADD COLUMN IF NOT EXISTS halftime_settled BOOLEAN NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS season_milestone_awards (
+  season INT NOT NULL,
+  milestone TEXT NOT NULL,
+  rank INT NOT NULL,
+  account_id TEXT NOT NULL,
+  character_id TEXT NOT NULL,
+  character_name TEXT NOT NULL,
+  is_agent BOOLEAN NOT NULL DEFAULT false,
+  score INT NOT NULL DEFAULT 0,
+  prestige_awarded INT NOT NULL DEFAULT 0,
+  steel_awarded INT NOT NULL DEFAULT 0,
+  settled_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (season, milestone, rank)
+);
+
+-- War Settlement History, MVP Contributions & 72h Post-War Truce
+CREATE TABLE IF NOT EXISTS family_war_contributions (
+  war_id TEXT NOT NULL,
+  gang_id TEXT NOT NULL,
+  character_id TEXT NOT NULL,
+  points INT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (war_id, gang_id, character_id)
+);
+
+CREATE TABLE IF NOT EXISTS family_war_history (
+  id TEXT PRIMARY KEY,
+  war_id TEXT NOT NULL,
+  pair_id TEXT NOT NULL,
+  winner_gang TEXT,
+  loser_gang TEXT,
+  winner_name TEXT,
+  loser_name TEXT,
+  winner_score INT NOT NULL DEFAULT 0,
+  loser_score INT NOT NULL DEFAULT 0,
+  winner_ops INT NOT NULL DEFAULT 0,
+  loser_ops INT NOT NULL DEFAULT 0,
+  spoils BIGINT NOT NULL DEFAULT 0,
+  garrison_stripped INT NOT NULL DEFAULT 0,
+  district_pressured TEXT,
+  mvp_character_id TEXT,
+  mvp_name TEXT,
+  mvp_points INT NOT NULL DEFAULT 0,
+  truce_until TIMESTAMPTZ,
+  settled_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_family_war_history_pair_truce
+  ON family_war_history (pair_id, truce_until DESC);
+
+
 
 
 

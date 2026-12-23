@@ -19,9 +19,10 @@ import { fire, huntWanted, npcHit } from './combat.ts';
 import { claimBounty, postBounty, refundPot, refundTargetedSabotage } from './contracts.ts';
 import { bodyguardAbsorbs } from './defense.ts';
 import { removeMember } from './gangs.ts';
-import { now, uid, warActive, recordInfrastructureWarPoints } from './shared.ts';
+import { now, uid, warActive, recordInfrastructureWarPoints, recordWarContribution } from './shared.ts';
 import { takeAccountDailyClaim, takeBoundedAccountDailyClaim } from '../accountdaily.ts';
 import { transferItem } from '../items.ts';
+import { recordPlayerIntel } from '../playerintel.ts';
 
 export async function bearGrudges(client: PoolClientLike, h: ActionContext, killerCh: DomainValue, victimNpc: DomainValue) {
   const grudges: DomainValue[] = [];
@@ -190,6 +191,12 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     }
   }
 
+  let estateTierNum = 0;
+  let estateRow: { tier?: number | string; features?: string } | undefined;
+  if (!victim.is_npc) {
+    estateRow = (await client.query('SELECT tier, features FROM estates WHERE account_id=$1', [victim.account_id])).rows[0];
+    estateTierNum = Math.max(0, Number(estateRow?.tier || 0));
+  }
   const initialVictimCars = (h.victimOwned.cars || []).length;
   const heirId = uid();
   let willedBusiness: DomainValue = null;
@@ -232,17 +239,20 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
         willedDowngraded = true;
       }
     }
-    if (!isVoluntaryRetire) {
-      const stillInTransit = (Number(victim.bank_intransit || 0) > 0 && victim.bank_intransit_at
-        && Date.now() - new Date(victim.bank_intransit_at).getTime() < CONSTANTS.BANK_CLEAR_MS)
-        ? Math.min(Math.floor(Number(victim.bank_intransit)), Math.floor(Number(victim.bank)))
-        : 0;
-      const clearedBank = Math.max(0, Math.floor(Number(victim.bank)) - stillInTransit);
-      trustCarry = Math.min(250000, Math.floor(clearedBank * 0.30));
-      if (trustCarry > 0) {
-        victim.bank = Number(victim.bank) - trustCarry;
-        await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -trustCarry, reason: 'death:trust', counterparty: heirId });
-      }
+  }
+  if (!victim.is_npc && !isVoluntaryRetire && (victim.will_business_kind || estateTierNum >= 1)) {
+    const stillInTransit = (Number(victim.bank_intransit || 0) > 0 && victim.bank_intransit_at
+      && Date.now() - new Date(victim.bank_intransit_at).getTime() < CONSTANTS.BANK_CLEAR_MS)
+      ? Math.min(Math.floor(Number(victim.bank_intransit)), Math.floor(Number(victim.bank)))
+      : 0;
+    const clearedBank = Math.max(0, Math.floor(Number(victim.bank)) - stillInTransit);
+    // Mid/late death-cliff softener: bank trust cap scales smoothly with level & Estate tier ($250k -> $1.5M),
+    // strictly zero-mint (drawn only from victim's own cleared bank balance).
+    const trustCap = Math.min(1_500_000, 250_000 + Math.max(0, lvl - 19) * 50_000 + estateTierNum * 150_000);
+    trustCarry = Math.min(trustCap, Math.floor(clearedBank * 0.30));
+    if (trustCarry > 0) {
+      victim.bank = Number(victim.bank) - trustCarry;
+      await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -trustCarry, reason: 'death:trust', counterparty: heirId });
     }
   }
   const exactCash = Number(victim.cash) + Number(victim.bank);
@@ -252,12 +262,9 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   const lostCash = Math.floor(estateBurnExact);
   let heirloomCarId: DomainValue = null;
   let heirloomGun: DomainValue = null;
-  let estateTierNum = 0;
   if (!victim.is_npc) {
     const hl = (await client.query('SELECT * FROM dynasty_heirlooms WHERE account_id=$1', [victim.account_id])).rows[0];
-    const est = (await client.query('SELECT tier, features FROM estates WHERE account_id=$1', [victim.account_id])).rows[0];
-    estateTierNum = Math.max(0, Number(est?.tier || 0));
-    const feats = String(est?.features || '').split(',').map((s: string) => s.trim());
+    const feats = String(estateRow?.features || '').split(',').map((s: string) => s.trim());
     const ef = feats.includes('vault') || feats.includes('trophy_room') || estateTierNum >= 4;
     if (hl && (hl.cash_vault_annex || ef)) {
       if (hl.heirloom_car_id) {
@@ -831,6 +838,9 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
           WHERE id IN ($1,$2)`,
         [wkAtk, wkVic, M3.WAR_KILL_POINTS],
       );
+      if (opts.killerCh?.id) {
+        await recordWarContribution(client, wkAtk, wkVic, opts.killerCh.id, M3.WAR_KILL_POINTS);
+      }
       warKillScored = true;
       // Institutional War Stakes: killing a Level 30+ rival Officer (Boss/Underboss/Capo) degrades
       // their turf garrison, halves Stronghold fortify timers, loots enemy armory ammo, and scores War Ops.
@@ -889,7 +899,7 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
               await h.ledger(client, { characterId: opts.killerCh.id, currency: 'ammo', amount: ammoLooted, reason: 'family:war_loot', counterparty: wkVic });
             }
           }
-          await recordInfrastructureWarPoints(client, wkAtk, wkVic, 3);
+          await recordInfrastructureWarPoints(client, wkAtk, wkVic, 3, opts.killerCh?.id);
           warOfficerImpact = {
             victimRole: vRole,
             garrisonStripped,
@@ -1232,8 +1242,18 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
       [victim.account_id, opts.killerCh.account_id]);
     await client.query('DELETE FROM feud_peace_offers WHERE (from_account=$1 AND target_account=$2) OR (from_account=$2 AND target_account=$1)',
       [victim.account_id, opts.killerCh.account_id]);
+    // Guarantee the heir starts with fresh killer intel so death launches an immediate revenge arc.
+    let intelSeeded = false;
+    await client.query('SAVEPOINT vendetta_intel');
+    try {
+      await recordPlayerIntel(client, victim.account_id, opts.killerCh, { source: 'vendetta', sourceName: killerName, location: true });
+      intelSeeded = true;
+      await client.query('RELEASE SAVEPOINT vendetta_intel');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT vendetta_intel').catch(() => {});
+    }
     await h.notify(client, heirId, 'vendetta', { against: killerName, for: victim.name, tier: tier.name,
-      days: Math.round(VENDETTA.TTL_MS * tier.ttlMult / 86400000) });
+      days: Math.round(VENDETTA.TTL_MS * tier.ttlMult / 86400000), ...(intelSeeded ? { intelSeeded: true } : {}) });
   }
   await client.query('INSERT INTO telemetry (id, account_id, event, props) VALUES ($1,$2,$3,$4)',
     [uid(), victim.account_id, 'death', JSON.stringify({ by: killerName, cars: report.lost.cars, lvl })]);

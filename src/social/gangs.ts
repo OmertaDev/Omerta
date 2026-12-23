@@ -788,6 +788,7 @@ export async function drawArmory(ch: CharacterRecord, rounds: DomainValue, clien
 }
 
 // ═══════════════════ WARS (§5.5) ═══════════════════
+export const POST_WAR_TRUCE_MS = 72 * 3600 * 1000;
 
 async function resolveLockedWarPair(
   client: PoolClientLike,
@@ -795,6 +796,7 @@ async function resolveLockedWarPair(
   them: Record<string, unknown> | null,
   inMemoryActor: CharacterRecord | CharacterRecord[] | null,
   lockedCharIds: ReadonlySet<string>,
+  prelockedDistrictIds: ReadonlySet<string> = new Set(),
 ) {
   if (!us || !us.war_with || new Date(String(us.war_until)) > new Date()) return null;
   const [id1, id2] = [String(us.id), String(us.war_with)].sort();
@@ -805,20 +807,148 @@ async function resolveLockedWarPair(
   const opsThem = String(us.id) === id1 ? Number(ops?.pts_b || 0) : Number(ops?.pts_a || 0);
   const ourScore = Number(us.war_score_us) + opsUs, theirScore = Number(us.war_score_them) + opsThem;
   let spoils = 0, winner: unknown = null;
+  let winnerGang: Record<string, unknown> | null = null;
+  let loserGang: Record<string, unknown> | null = null;
+  let winnerScore = ourScore, loserScore = theirScore, winnerOps = opsUs, loserOps = opsThem;
+  let garrisonStripped = 0;
+  let districtPressured: string | null = null;
+  let mvpCharId: string | null = null;
+  let mvpName: string | null = null;
+  let mvpPoints = 0;
   if (ourScore !== theirScore && them) {
     const w = ourScore > theirScore ? us : them;
     const l = w === us ? them : us;
+    winnerGang = w;
+    loserGang = l;
+    winnerScore = w === us ? ourScore : theirScore;
+    loserScore = w === us ? theirScore : ourScore;
+    winnerOps = w === us ? opsUs : opsThem;
+    loserOps = w === us ? opsThem : opsUs;
     spoils = Math.floor(Number(l.treasury) * M3.WAR_SPOILS);
     winner = w.id;
     await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [l.id, spoils]);
     await client.query('UPDATE gangs SET treasury = treasury + $2, wars_won = wars_won + 1, season_wars = season_wars + 1 WHERE id=$1', [w.id, spoils]);
+
+    // Decisive victory map stakes: strip 25% garrison (above SEIZE_BASE) off loser's top district,
+    // or halve active stronghold fortify cooldown if already at base floor.
+    const margin = winnerScore - loserScore;
+    if (margin >= 3 || winnerOps >= 3 || winnerScore >= 4) {
+      const loserDistricts = (await client.query(
+        'SELECT id, garrison FROM districts WHERE holder_gang=$1 ORDER BY garrison DESC, id ASC',
+        [l.id],
+      )).rows as Array<{ id: string; garrison: string | number }>;
+      const topDist = loserDistricts.find((d) => prelockedDistrictIds.size === 0 || prelockedDistrictIds.has(String(d.id)));
+      if (topDist) {
+        const curG = Math.max(0, Math.floor(Number(topDist.garrison || 0)));
+        const floorG = Number(M3.SEIZE_BASE || 350_000);
+        if (curG > floorG) {
+          const nextG = Math.max(floorG, Math.floor(curG * 0.75));
+          garrisonStripped = curG - nextG;
+          if (garrisonStripped > 0) {
+            districtPressured = String(topDist.id);
+            await client.query('UPDATE districts SET garrison=$2 WHERE id=$1', [districtPressured, nextG]);
+          }
+        } else {
+          const fort = (await client.query(
+            'SELECT district_id, siege_cd_until FROM sov_structures WHERE district_id=$1 AND gang_id=$2 AND siege_cd_until > now()',
+            [topDist.id, l.id],
+          )).rows[0] as { district_id?: string; siege_cd_until?: string | Date } | undefined;
+          if (fort?.siege_cd_until) {
+            const remMs = new Date(fort.siege_cd_until).getTime() - Date.now();
+            if (remMs > 60_000) {
+              districtPressured = String(topDist.id);
+              await client.query(
+                'UPDATE sov_structures SET siege_cd_until=$2 WHERE district_id=$1',
+                [districtPressured, new Date(Date.now() + Math.floor(remMs / 2))],
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // War MVP reward (+2 Cut Swiss Steel, +10 prestige, notification) — zero cash faucet.
+    const contribRow = (await client.query(
+      `SELECT fwc.character_id, fwc.points, c.account_id, c.name
+         FROM family_war_contributions fwc
+         JOIN characters c ON c.id = fwc.character_id AND c.alive
+        WHERE fwc.war_id=$1 AND fwc.gang_id=$2 AND fwc.points > 0
+        ORDER BY fwc.points DESC, fwc.character_id ASC
+        LIMIT 1`,
+      [wid, w.id],
+    )).rows[0] as { character_id?: string; points?: number | string; account_id?: string; name?: string } | undefined;
+    const fallbackRow = !contribRow
+      ? (await client.query(
+        `SELECT c.id AS character_id, 0 AS points, c.account_id, c.name
+           FROM gang_members gm
+           JOIN characters c ON c.id = gm.character_id AND c.alive
+          WHERE gm.gang_id=$1
+          ORDER BY (CASE gm.role WHEN 'boss' THEN 0 WHEN 'underboss' THEN 1 ELSE 2 END), c.respect DESC, c.id ASC
+          LIMIT 1`,
+        [w.id],
+      )).rows[0] as { character_id?: string; points?: number | string; account_id?: string; name?: string } | undefined
+      : undefined;
+    const mvp = contribRow || fallbackRow;
+    if (mvp?.character_id) {
+      mvpCharId = String(mvp.character_id);
+      mvpName = String(mvp.name || '');
+      mvpPoints = Math.max(0, Math.floor(Number(mvp.points || 0)));
+      const actors = Array.isArray(inMemoryActor) ? inMemoryActor : (inMemoryActor ? [inMemoryActor] : []);
+      const memMvp = actors.find((a) => a && String(a.id) === mvpCharId);
+      if (memMvp) {
+        memMvp.shipment = Number(memMvp.shipment || 0) + 2;
+      } else {
+        await client.query('UPDATE characters SET shipment = COALESCE(shipment, 0) + 2 WHERE id=$1 AND alive', [mvpCharId]);
+      }
+      if (mvp.account_id) {
+        await client.query('UPDATE account_persistent SET prestige = COALESCE(prestige, 0) + 10 WHERE account_id=$1', [mvp.account_id]);
+      }
+      await notify(client, mvpCharId, 'war_mvp', {
+        against: l.name,
+        winnerScore,
+        loserScore,
+        spoils,
+        steelAwarded: 2,
+        prestigeAwarded: 10,
+        ...(districtPressured ? { districtPressured, garrisonStripped } : {}),
+      });
+    }
   }
+  const truceUntil = new Date(Date.now() + POST_WAR_TRUCE_MS);
+  await client.query(
+    `INSERT INTO family_war_history
+       (id, war_id, pair_id, winner_gang, loser_gang, winner_name, loser_name,
+        winner_score, loser_score, winner_ops, loser_ops, spoils,
+        garrison_stripped, district_pressured, mvp_character_id, mvp_name, mvp_points, truce_until, settled_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,now())`,
+    [
+      uid(),
+      wid,
+      wid,
+      winnerGang ? String(winnerGang.id) : null,
+      loserGang ? String(loserGang.id) : null,
+      winnerGang ? String(winnerGang.name || '') : String(us.name || ''),
+      loserGang ? String(loserGang.name || '') : String(them?.name || ''),
+      winnerScore,
+      loserScore,
+      winnerOps,
+      loserOps,
+      spoils,
+      garrisonStripped,
+      districtPressured,
+      mvpCharId,
+      mvpName,
+      mvpPoints,
+      truceUntil,
+    ],
+  );
   await client.query('UPDATE gangs SET war_with=NULL, war_until=NULL, war_score_us=0, war_score_them=0 WHERE id=$1 OR id=$2', [us.id, them?.id || us.id]);
   await client.query('DELETE FROM family_war_ops WHERE war_id=$1', [wid]);
+  await client.query('DELETE FROM family_war_contributions WHERE war_id=$1', [wid]);
   await settleWarBookPool(client, wid, winner, inMemoryActor);
-  bus.emit(`gang:${us.id}`, { type: 'war_over', winner, spoils });
-  if (them) bus.emit(`gang:${them.id}`, { type: 'war_over', winner, spoils });
-  return { winner, spoils };
+  bus.emit(`gang:${us.id}`, { type: 'war_over', winner, spoils, districtPressured, garrisonStripped, mvpName, truceUntil });
+  if (them) bus.emit(`gang:${them.id}`, { type: 'war_over', winner, spoils, districtPressured, garrisonStripped, mvpName, truceUntil });
+  return { winner, spoils, districtPressured, garrisonStripped, mvpName, truceUntil };
 }
 
 export async function resolveWarIfDue(
@@ -832,6 +962,12 @@ export async function resolveWarIfDue(
   const [id1, id2] = [String(g.id), String(g.war_with)].sort();
   const wid = warPairId(id1, id2);
   const lockedChars = await preLockWarBookBettors(client, wid, inMemoryActor, prelockedCharIds);
+  // Canonical lock order: districts BEFORE gangs.
+  const lockedDistrictRows = (await client.query(
+    'SELECT id FROM districts WHERE holder_gang = ANY($1::text[]) ORDER BY id ASC FOR UPDATE',
+    [[id1, id2]],
+  )).rows as Array<{ id: string }>;
+  const prelockedDistrictIds = new Set(lockedDistrictRows.map((d) => String(d.id)));
   const g1 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
   const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
   const us = g1?.id === gangId ? g1 : g2, them = g1?.id === gangId ? g2 : g1;
@@ -840,7 +976,7 @@ export async function resolveWarIfDue(
   if (String(us.war_with) !== expectedPartner) {
     throw new GameError('contention', 'Family war state shifted — retry.');
   }
-  return resolveLockedWarPair(client, us, them || null, inMemoryActor, lockedChars);
+  return resolveLockedWarPair(client, us, them || null, inMemoryActor, lockedChars, prelockedDistrictIds);
 }
 
 export async function settleWars(pool: DbPool) {
@@ -924,6 +1060,15 @@ export async function declareWar(
     : new Set<string>([String(ch.id), ...(prelockedCharIds ? [...prelockedCharIds] : [])]);
   const allGangIds = [...new Set([...primaryIds, ...[...dueWars.values()].flat()])].sort();
   const allGangIdSet = new Set(allGangIds);
+  // Canonical lock order: districts BEFORE gangs when settling due wars.
+  const prelockedDistrictIds = new Set<string>();
+  if (dueWids.length > 0) {
+    const dRows = (await client.query(
+      'SELECT id FROM districts WHERE holder_gang = ANY($1::text[]) ORDER BY id ASC FOR UPDATE',
+      [allGangIds],
+    )).rows as Array<{ id: string }>;
+    for (const d of dRows) prelockedDistrictIds.add(String(d.id));
+  }
   const lockedGangs = new Map<string, Record<string, unknown>>();
   for (const gid of allGangIds) {
     const row = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [gid])).rows[0];
@@ -945,9 +1090,9 @@ export async function declareWar(
     const rowA = (await client.query('SELECT * FROM gangs WHERE id=$1', [ga])).rows[0];
     const rowB = (await client.query('SELECT * FROM gangs WHERE id=$1', [gb])).rows[0];
     if (rowA && rowA.war_with && new Date(rowA.war_until) <= new Date()) {
-      await resolveLockedWarPair(client, rowA, rowB || null, ch, lockedChars);
+      await resolveLockedWarPair(client, rowA, rowB || null, ch, lockedChars, prelockedDistrictIds);
     } else if (rowB && rowB.war_with && new Date(rowB.war_until) <= new Date()) {
-      await resolveLockedWarPair(client, rowB, rowA || null, ch, lockedChars);
+      await resolveLockedWarPair(client, rowB, rowA || null, ch, lockedChars, prelockedDistrictIds);
     }
   }
   const [id1, id2] = primaryIds;
@@ -964,6 +1109,15 @@ export async function declareWar(
   );
   if (await pactActive(client, h.owned.gangId, targetGangId))
     throw new GameError('pact', 'A sworn treaty stands between the families — break it first (and wear the mark).');
+  const pairWid = warPairId(id1, id2);
+  const recentTruce = (await client.query(
+    'SELECT truce_until FROM family_war_history WHERE pair_id=$1 AND truce_until > now() ORDER BY truce_until DESC LIMIT 1',
+    [pairWid],
+  )).rows[0] as { truce_until?: string | Date } | undefined;
+  if (recentTruce?.truce_until) {
+    const retryAfter = Math.max(1, Math.ceil((new Date(recentTruce.truce_until).getTime() - Date.now()) / 1000));
+    throw new GameError('war_truce', `A 72-hour post-war truce holds between these families (${Math.ceil(retryAfter / 3600)}h left).`, { retryAfter });
+  }
   if (us?.npc_flag || them.npc_flag) throw new GameError('npc', "They're nobody's rivals — that outfit won't put up a fight worth having.");
   if (warActive(us) || warActive(them)) throw new GameError('at_war', 'One of you is already at war.');
   const coalition = await coalitionDiscountActive(client, us.id, them.id);
@@ -1139,7 +1293,7 @@ export async function executeWarAction(
 
   await h.ledger(client, { currency: 'cash', amount: -def.cost, reason: 'gang:war', counterparty: us.id });
   if (h.owned.gang) h.owned.gang.treasury = nextTreasury;
-  await recordInfrastructureWarPoints(client, String(us.id), String(them.id), def.warOpsPoints);
+  await recordInfrastructureWarPoints(client, String(us.id), String(them.id), def.warOpsPoints, ch.id);
   const sinkShare = Math.floor(def.cost * 0.35);
   if (sinkShare > 0) {
     await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [sinkShare]);
