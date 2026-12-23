@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { GameError, ledger, notify } from './game.ts';
 import { AUCTION, activeGearOf, auctionLotsOf, gearOf, weekOf, collectionSetsOf, collectorRankOf, jailed } from './rules.ts';
 import { spendOmr } from './vanity.ts';
-import { bumpPrestige, patronOfSeason } from './estate.ts';
+import { bumpPrestige, estateBonusesOf, patronOfSeason } from './estate.ts';
 
 function mapAuctionLot(l: DomainValue, byLot: Record<string, DomainValue>, accountId: DomainValue) {
   const r = byLot[l.id];
@@ -161,7 +161,9 @@ export async function sweepAuctions(pool: DbPool) {
       if (row.bidder && bid > 0) {
         const lot = auctionLotsOf(row.week).find((l: DomainValue) => l.id === lot_id) || { name: row.archetype, serial: '' };
         await ledger(client, { accountId: row.bidder, currency: 'omr', amount: -bid, reason: 'auction:win' });
-        await bumpPrestige(client, row.bidder, bid); // THE COLLECTOR legend — the winner sank the bid
+        const winEstate = await estateBonusesOf(client, String(row.bidder));
+        const prestigeCredit = Math.round(bid * Math.max(1, Number(winEstate.marketPrestigeMult || 1)));
+        await bumpPrestige(client, row.bidder, prestigeCredit); // THE COLLECTOR legend — the winner sank the bid (+Gallery prestige bonus)
         await client.query('INSERT INTO auction_wins (account_id, lot_id, archetype, name, serial, price) VALUES ($1,$2,$3,$4,$5,$6)',
           [row.bidder, lot_id, row.archetype, lot.name, lot.serial, bid]);
         const wc = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.bidder])).rows[0];
@@ -190,7 +192,8 @@ export async function consignTrophy(ch: CharacterRecord, lotId: DomainValue, res
   const live = Number((await client.query("SELECT COUNT(*) n FROM auction_consignments WHERE seller_account=$1 AND status='live'", [ch.account_id])).rows[0].n);
   if (live >= AUCTION.CONSIGN.MAX_LIVE) throw new GameError('max_live', `You can only run ${AUCTION.CONSIGN.MAX_LIVE} lots at once.`);
   await spendOmr(client, h, AUCTION.CONSIGN.FEE_OMR, 'auction:consign:fee'); // the listing fee BURNS
-  await bumpPrestige(client, ch.account_id, AUCTION.CONSIGN.FEE_OMR);        // the fee counts toward the Collector legend
+  const cEstate = await estateBonusesOf(client, String(ch.account_id));
+  await bumpPrestige(client, ch.account_id, Math.round(AUCTION.CONSIGN.FEE_OMR * Math.max(1, Number(cEstate.marketPrestigeMult || 1)))); // the fee counts toward the Collector legend (+Gallery bonus)
   await client.query('UPDATE auction_wins SET listed=true WHERE account_id=$1 AND lot_id=$2', [ch.account_id, lotId]);
   const id = crypto.randomUUID();
   const closesAt = new Date(Date.now() + AUCTION.CONSIGN.MS); // JS-computed (pg-mem interval arithmetic is dicey)
@@ -223,7 +226,8 @@ export async function consignGear(ch: CharacterRecord, body: DomainValue, client
   if (live >= AUCTION.CONSIGN.MAX_LIVE) throw new GameError('max_live', `You can only run ${AUCTION.CONSIGN.MAX_LIVE} lots at once.`);
 
   await spendOmr(client, h, AUCTION.CONSIGN.FEE_OMR, 'auction:consign:fee');
-  await bumpPrestige(client, ch.account_id, AUCTION.CONSIGN.FEE_OMR);
+  const gEstate = await estateBonusesOf(client, String(ch.account_id));
+  await bumpPrestige(client, ch.account_id, Math.round(AUCTION.CONSIGN.FEE_OMR * Math.max(1, Number(gEstate.marketPrestigeMult || 1))));
   await client.query('UPDATE account_gear SET listed=true WHERE account_id=$1 AND gear_id=$2', [ch.account_id, gearId]);
   if (Array.isArray(h.owned?.gear)) {
     h.owned.gear = h.owned.gear.filter((g: DomainValue) => g !== gearId);

@@ -5,6 +5,7 @@ import { GameError, bus, ledger, notify, skillMult, trunkCap, npcTier, bumpStand
 import { BLACK_MARKET as MARKET, GOODS, PORT, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, goodMinLevelOf, gunObjOf, drugOf, hospitalized, jailed, safeHoused, witproActive, levelOf, usd, carOf, districtName } from './rules.ts';
 import { logCarCollect, logCollect } from './collection.ts';
 import { consumeMaterial, grantMaterial } from './items.ts';
+import { activeDistrictRacketAura } from './territory.ts';
 
 const uid = () => crypto.randomUUID();
 const expired = (l: DomainValue) => new Date(l.expires_at) <= new Date();
@@ -37,9 +38,13 @@ function parseOptionalQty(qty: DomainValue, fallback: number) {
 }
 function doctrineListFeeMult(h: DomainValue) {
   const doc: DomainValue = bloodlineDoctrineOf(h?.acct?.bloodline_doctrine);
-  if (!doc) return 1;
-  if (typeof doc.listFeeMult === 'number') return doc.listFeeMult;
-  return doc.id === 'shark' ? 0.75 : 1;
+  let mult = 1;
+  if (doc) {
+    mult = typeof doc.listFeeMult === 'number' ? doc.listFeeMult : (doc.id === 'shark' ? 0.75 : 1);
+  }
+  const galleryMult = Math.max(1, Number(h?.owned?.estateBonuses?.marketPrestigeMult || 1));
+  if (galleryMult > 1) mult /= galleryMult;
+  return mult;
 }
 export function orderCashQuote(qty: DomainValue, price: DomainValue, h: ActionContext) {
   const escrow = qty * price;
@@ -114,6 +119,12 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
   }
   const expiresAt = new Date(Date.now() + hours * 3600 * 1000);
   const id = uid();
+  const turfAura = h?.owned?.gangId && ch.loc ? await activeDistrictRacketAura(client, h.owned.gangId, ch.loc) : null;
+  const turfFeeMult = turfAura?.active && turfAura.marketFeeMult ? Number(turfAura.marketFeeMult) : 1;
+  const calcListingFee = (askValue: number) => Math.max(
+    MARKET.LIST_FEE_MIN,
+    Math.floor(listFee(askValue) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h) * turfFeeMult),
+  );
 
   if (explicitKind === 'car' || (!explicitKind && opts.carId)) { // ── a car goes to AUCTION ──
     const hlRow = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
@@ -139,7 +150,7 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
         throw new GameError('bad_reserve', 'A reserve sits between the minimum bid and buy-now.');
       reserve = parsedReserve;
     }
-    const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(buyNow ?? reserve ?? minBid) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h))); // BROKER (skills) + TRADES + SHARK doctrine stack; the floor re-asserts
+    const fee = calcListingFee(buyNow ?? reserve ?? minBid); // BROKER (skills) + TRADES + SHARK doctrine + Gallery + Loansharking aura stack; the floor re-asserts
     if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
     ch.cash = Number(ch.cash) - fee;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'market:list' });
@@ -168,7 +179,7 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
     }
     const price = parseStrictInt(opts.price ?? opts.buyNow ?? opts.ask);
     if (price === null || price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
-    const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h)));
+    const fee = calcListingFee(price);
     if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
     ch.cash = Number(ch.cash) - fee;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'market:list' });
@@ -207,7 +218,7 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
     }
     const price = parseStrictInt(opts.price ?? opts.buyNow ?? opts.ask);
     if (price === null || price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)}.`);
-    const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h)));
+    const fee = calcListingFee(price);
     if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
     ch.cash = Number(ch.cash) - fee;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'market:list' });
@@ -248,7 +259,7 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
     const price = parseStrictInt(opts.price);
     if (price === null || price < 1) throw new GameError('min_price', 'Unit price must be at least $1.');
     if (!Number.isSafeInteger(qty * price) || qty * price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
-    const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(qty * price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h)));
+    const fee = calcListingFee(qty * price);
     if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
     ch.cash = Number(ch.cash) - fee;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'market:list' });
@@ -272,7 +283,7 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
     const price = parseStrictInt(opts.price);
     if (price === null || price < 1) throw new GameError('min_price', 'Lot price must be at least $1.');
     if (!Number.isSafeInteger(qty * price) || qty * price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
-    const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(qty * price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h)));
+    const fee = calcListingFee(qty * price);
     if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
     ch.cash = Number(ch.cash) - fee;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'market:list' });
@@ -296,7 +307,7 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
   const price = parseStrictInt(opts.price);
   if (price === null || price < 1) throw new GameError('min_price', 'Unit price must be at least $1.');
   if (!Number.isSafeInteger(qty * price) || qty * price < MARKET.MIN_PRICE) throw new GameError('min_price', `The Market floor is ${usd(MARKET.MIN_PRICE)} an ask.`);
-  const fee = Math.max(MARKET.LIST_FEE_MIN, Math.floor(listFee(qty * price) * skillMult(h, 'broker', SKILLS.FX.BROKER_FEE_MULT) * masteryFx(h, 'commerce') * doctrineListFeeMult(h)));
+  const fee = calcListingFee(qty * price);
   if (Number(ch.cash) < fee) throw new GameError('cash', `Listing runs ${usd(fee)} (1% of the ask).`);
   ch.cash = Number(ch.cash) - fee;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fee, reason: 'market:list' });

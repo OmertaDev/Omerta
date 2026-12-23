@@ -4,6 +4,7 @@ import { GameError, notify } from './game.ts';
 import { postCityWire } from './citywire.ts';
 import { logCollect } from './collection.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
+import { consumeMaterial, consumeSteelMaterial, grantMaterial, isSteelMaterialTemplate } from './items.ts';
 import {
   CODEX_MILESTONES,
   HOT_LOOT_CATALOG,
@@ -46,6 +47,91 @@ function parseFx(raw: DomainValue): Record<string, number> {
   }
 }
 
+export interface HotLootMaterialUnit {
+  readonly templateId: string;
+  readonly qty: number;
+}
+
+export function hotLootSalvageMaterialsOf(
+  def: DomainValue,
+  tierId: unknown,
+  source: unknown = 'loud',
+): HotLootMaterialUnit[] {
+  const tier = String(tierId || def?.tier || 'common');
+  if (tier === 'immortal' || String(source || '') === 'crew_gift') return [];
+  const cat = String(def?.category || 'heirloom');
+  const primaryTemplate = (cat === 'weapon' || cat === 'vehicle')
+    ? 'mat:scrap_steel'
+    : (cat === 'tech' || cat === 'watch')
+      ? 'mat:wire'
+      : 'mat:salvage_parts';
+  if (tier === 'epic') {
+    return [
+      { templateId: primaryTemplate, qty: 2 },
+      { templateId: 'material:hardened_steel', qty: 1 },
+    ];
+  }
+  if (tier === 'rare') {
+    return [{ templateId: primaryTemplate, qty: 2 }];
+  }
+  return [{ templateId: primaryTemplate, qty: 1 }];
+}
+
+export function hotLootMaterialUpgradeCostOf(
+  tierId: unknown,
+  currentLevel: DomainValue = 0,
+): { cash: number; materials: HotLootMaterialUnit[] } {
+  const tier = String(tierId || 'common');
+  const baseCash = hotLootUpgradeCostOf(tier, currentLevel);
+  const cash = Math.max(500, Math.floor(baseCash * 0.5));
+  if (tier === 'immortal') {
+    return {
+      cash,
+      materials: [
+        { templateId: 'material:hardened_steel', qty: 3 },
+        { templateId: 'mat:wire', qty: 2 },
+        { templateId: 'mat:salvage_parts', qty: 2 },
+      ],
+    };
+  }
+  if (tier === 'epic') {
+    return {
+      cash,
+      materials: [
+        { templateId: 'material:hardened_steel', qty: 2 },
+        { templateId: 'mat:wire', qty: 2 },
+        { templateId: 'mat:salvage_parts', qty: 1 },
+      ],
+    };
+  }
+  if (tier === 'rare') {
+    return {
+      cash,
+      materials: [
+        { templateId: 'material:hardened_steel', qty: 1 },
+        { templateId: 'mat:wire', qty: 1 },
+        { templateId: 'mat:salvage_parts', qty: 1 },
+      ],
+    };
+  }
+  if (tier === 'uncommon') {
+    return {
+      cash,
+      materials: [
+        { templateId: 'mat:scrap_steel', qty: 2 },
+        { templateId: 'mat:salvage_parts', qty: 1 },
+      ],
+    };
+  }
+  return {
+    cash,
+    materials: [
+      { templateId: 'mat:scrap_steel', qty: 1 },
+      { templateId: 'mat:salvage_parts', qty: 1 },
+    ],
+  };
+}
+
 export function serializeHotLootRow(row: DomainValue, nowMs = Date.now()) {
   const def = hotLootItemOf(row.item_id);
   const tier = hotLootTierOf(row.tier || def?.tier || 'common');
@@ -74,6 +160,10 @@ export function serializeHotLootRow(row: DomainValue, nowMs = Date.now()) {
     upgradeCost: kind === 'gear' && upgradeLevel < HOT_LOOT_UPGRADE.MAX_LEVEL
       ? hotLootUpgradeCostOf(tier.id, upgradeLevel)
       : null,
+    materialUpgradeCost: kind === 'gear' && upgradeLevel < HOT_LOOT_UPGRADE.MAX_LEVEL
+      ? hotLootMaterialUpgradeCostOf(tier.id, upgradeLevel)
+      : null,
+    salvageMaterials: hotLootSalvageMaterialsOf(def, tier.id, row.source),
     equipped: Boolean(row.equipped),
     listed: Boolean(row.listed),
     permanent: expMs == null && kind === 'gear',
@@ -861,8 +951,16 @@ export async function salvageHotLoot(ch: CharacterRecord, lootId: DomainValue, c
   if (row.tier === 'immortal') throw new GameError('immortal_permanent', 'Immortal pieces cannot be salvaged.');
 
   const tier = hotLootTierOf(row.tier);
+  const def = hotLootItemOf(row.item_id);
   const pityGain = String(row.source || '') === 'crew_gift' ? 0 : Math.max(1, Number(tier.salvagePity || 1));
+  const salvageMaterials = hotLootSalvageMaterialsOf(def, tier.id, row.source);
   await client.query('UPDATE character_hot_loot SET consumed=true, equipped=false WHERE id=$1', [row.id]);
+  if (salvageMaterials.length > 0 && ch.account_id) {
+    const owner = { scope: 'account' as const, id: String(ch.account_id) };
+    for (const mat of salvageMaterials) {
+      await grantMaterial(client, owner, mat.templateId, mat.qty);
+    }
+  }
   let pity = 0;
   if (pityGain > 0) {
     const tacRes = await client.query(
@@ -887,6 +985,7 @@ export async function salvageHotLoot(ch: CharacterRecord, lootId: DomainValue, c
     pityGain,
     pity,
     pityMax: HOT_LOOT_CONFIG.PITY_MAX,
+    materialsGained: salvageMaterials,
     board: await getHotLootBoard(ch, client, h),
   };
 }
@@ -1092,7 +1191,7 @@ const TIER_RANK: Record<string, number> = { common: 1, uncommon: 2, rare: 3, epi
 export async function upgradeHotLoot(
   ch: CharacterRecord,
   lootId: DomainValue,
-  { catalystLootId = null }: DomainValue = {},
+  { catalystLootId = null, useMaterials = false }: DomainValue = {},
   client: PoolClientLike,
   h: ActionContext,
 ) {
@@ -1115,9 +1214,10 @@ export async function upgradeHotLoot(
     throw new GameError('max_upgrade', `This piece is already maxed at +${HOT_LOOT_UPGRADE.MAX_LEVEL}.`);
   }
 
-  let method: 'cash' | 'catalyst' = 'cash';
+  let method: 'cash' | 'catalyst' | 'materials' = 'cash';
   let cashSpent = 0;
   let catalystUsedId: string | null = null;
+  let materialsSpent: HotLootMaterialUnit[] = [];
 
   const catId = catalystLootId ? String(catalystLootId).trim() : '';
   if (catId) {
@@ -1140,6 +1240,29 @@ export async function upgradeHotLoot(
     await client.query('UPDATE character_hot_loot SET consumed=true, equipped=false WHERE id=$1', [catRow.id]);
     method = 'catalyst';
     catalystUsedId = catRow.id;
+  } else if (useMaterials === true) {
+    const matSpec = hotLootMaterialUpgradeCostOf(row.tier, curLevel);
+    if (Number(ch.cash || 0) < matSpec.cash) {
+      throw new GameError('no_cash', `Material tempering to +${curLevel + 1} needs $${matSpec.cash.toLocaleString()} cash plus materials.`);
+    }
+    const owner = { scope: 'account' as const, id: String(ch.account_id) };
+    for (const mat of matSpec.materials) {
+      if (isSteelMaterialTemplate(mat.templateId)) {
+        await consumeSteelMaterial(client, owner, mat.templateId, mat.qty);
+      } else {
+        await consumeMaterial(client, owner, mat.templateId, mat.qty);
+      }
+    }
+    ch.cash = Number(ch.cash) - matSpec.cash;
+    cashSpent = matSpec.cash;
+    materialsSpent = matSpec.materials;
+    method = 'materials';
+    await h.ledger(client, {
+      characterId: ch.id,
+      currency: 'cash',
+      amount: -matSpec.cash,
+      reason: 'hotloot:upgrade',
+    });
   } else {
     const cost = hotLootUpgradeCostOf(row.tier, curLevel);
     if (Number(ch.cash || 0) < cost) {
@@ -1187,6 +1310,7 @@ export async function upgradeHotLoot(
     method,
     cashSpent,
     catalystUsedId,
+    ...(materialsSpent.length > 0 ? { materialsSpent } : {}),
     item: serializeHotLootRow(upd, nowMs),
     board: await getHotLootBoard(ch, client, h),
   };

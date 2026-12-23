@@ -58,7 +58,10 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
 
   app.post('/v1/hot-loot/:id/upgrade', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      HL.upgradeHotLoot(ch, req.params.id, { catalystLootId: req.body?.catalystLootId || null }, client, h)));
+      HL.upgradeHotLoot(ch, req.params.id, {
+        catalystLootId: req.body?.catalystLootId || null,
+        useMaterials: req.body?.useMaterials === true,
+      }, client, h)));
 
   app.get('/v1/hot-loot/market', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>

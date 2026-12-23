@@ -10,7 +10,7 @@ import { claimQualifiedAgentReferral } from './agentreferrals.ts';
 import { activeOrdinance } from './commission.ts';
 import { EventEmitter } from 'node:events';
 import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, RANKS,
-         levelOf, rankIdxOf, cityEventOf, dayOf, referralXpBonus,
+         levelOf, rankIdxOf, cityEventOf, dayOf, priceBlock, referralXpBonus,
          assetEnergyCap, effStat, activeGearOf, gunConcealOf, assetsValue, cargoCapacity, tradeRankIdx,
          gangLevelOf, roleMultOf, weekOf, familyTaskOf, M3, M4,
          gunsValue, fleetValue, racketsValue, hitmanRankOf, sealOf, SKILLS, skillOf, UNDERWORLD, leadTaskOf, ONBOARD_TASKS,
@@ -2671,11 +2671,13 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       } catch { /* inside tip is non-blocking */ }
       let hotLootResult: DomainValue = null;
       let turfMomentum = 0;
+      let drugPulseSurge = false;
       if (ap.id === 'loud') {
         const keepsakePity = Math.max(0, Math.floor(Number(h.owned?.keepsakeBonuses?.extraHotLootPity || 0)));
         const postCrimeLvl = levelOf(Number(ch.respect || 0));
         const endgameFx = endgameMilestonesOf(postCrimeLvl);
         let sovDropBonus = 0;
+        let numbersAuraBonus = 0;
         if (h.owned?.gangId && held.includes(ch.loc)) {
           try {
             const sovRow = (await client.query(
@@ -2687,6 +2689,28 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
             }
           } catch { /* stronghold aura non-blocking */ }
         }
+        if (h.owned?.gangId) {
+          try {
+            const trRow = (await client.query(
+              'SELECT kind, upkeep_at FROM territory_rackets WHERE district_id=$1 AND owner_gang=$2 LIMIT 1',
+              [ch.loc, h.owned.gangId],
+            )).rows[0];
+            if (trRow?.kind === 'numbers' && (nowMs - new Date(trRow.upkeep_at).getTime() < CONSTANTS.TERRITORY_UPKEEP_COLD_MS)) {
+              numbersAuraBonus = 0.05;
+            }
+          } catch { /* numbers aura non-blocking */ }
+        }
+        let pulseDropBonus = 0;
+        try {
+          const pulseRow = (await client.query(
+            'SELECT drug_dealt FROM district_pulse WHERE district=$1 AND price_block=$2',
+            [ch.loc, priceBlock(nowMs)],
+          )).rows[0];
+          if (Number(pulseRow?.drug_dealt || 0) >= 40) {
+            pulseDropBonus = 0.10;
+            drugPulseSurge = true;
+          }
+        } catch { /* district pulse non-blocking */ }
         try {
           hotLootResult = await rollLoudHotLoot(client, h, ch, {
             level: postCrimeLvl,
@@ -2694,7 +2718,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
             crimeStreak: nextStreak,
             isHuman,
             won: true,
-            dropBonus: ptBuff.hotLootDropBonus + eraBonus.districtHotLootBonus + sovDropBonus + Math.max(0, crimeEstateBonuses.hotLootLuckMult - 1) + endgameFx.hotLootDropBonus + (synergyIds.has('arsonists_alibi') ? 0.25 : 0),
+            dropBonus: ptBuff.hotLootDropBonus + eraBonus.districtHotLootBonus + sovDropBonus + numbersAuraBonus + pulseDropBonus + Math.max(0, crimeEstateBonuses.hotLootLuckMult - 1) + endgameFx.hotLootDropBonus + (synergyIds.has('arsonists_alibi') ? 0.25 : 0),
             extraPity: ptBuff.hotLootPityBonus + keepsakePity + endgameFx.hotLootPityBonus + (sparkNailed ? 1 : 0) + (lockPerfectBonus ? 1 : 0),
             nowMs,
           });
@@ -2707,6 +2731,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       return { ok: true, success: true, approach: ap.id, take, rep, crates, makingsDrop, clue,
         ...(hotLootResult?.drop ? { hotLootDrop: hotLootResult.drop } : {}),
         ...(hotLootResult ? { hotLootPity: { pity: hotLootResult.pity, max: hotLootResult.pityMax, triggered: hotLootResult.pityTriggered } } : {}),
+        ...(drugPulseSurge ? { drugPulseSurge: true } : {}),
         ...(turfMomentum > 0 ? { turfMomentum } : {}),
         ...(insideTip ? { insideTip } : {}),
         ...(crackedUntilIso ? { crackedUntil: crackedUntilIso } : {}),

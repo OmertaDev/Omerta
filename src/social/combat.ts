@@ -17,6 +17,7 @@ import { logCarCollect } from '../collection.ts';
 import { awardHitmanRep, claimBounty, postBounty, postFamilyContract, refundPot } from './contracts.ts';
 import { bodyguardAbsorbs } from './defense.ts';
 import { bearGrudges, collectVictimDeathExternalCharIds, preLockVictimDeathCharacters, runEstate } from './estate.ts';
+import { estateBonusesOf } from '../estate.ts';
 import { recordTurfMomentum } from './gangs.ts';
 import { gangsAtWar, hospitalized, isBleedingOut, isWanted, jailed, now, rand, rookieShielded, safeHoused, sleepWindowActive, warActive } from './shared.ts';
 import { activeGuardSoldier } from '../soldiers.ts';
@@ -565,7 +566,9 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
 
   const vicLvl = levelOf(Number(victim.respect));
   const vicKevlarMult = Number(h.victimOwned?.items?.mod_kevlar || 0) > 0 ? 1.18 : 1;
-  const btk = btkOf(vicLvl, victim.muscle, vestMultOf(victim.vest) * vicKevlarMult);
+  const vicEstate = victim.account_id ? await estateBonusesOf(client, String(victim.account_id)) : null;
+  const vicHouseCapoMult = vicEstate ? Math.max(1, Number(vicEstate.defenseCombatMult || 1)) : 1;
+  const btk = btkOf(vicLvl, victim.muscle, vestMultOf(victim.vest) * vicKevlarMult * vicHouseCapoMult);
   const jamRoll = Math.random();
   const jammed = jamRoll > (gun.rel || 0.9);
   const decoyArmed = Boolean(s.decoy_armed);

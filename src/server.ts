@@ -2282,7 +2282,14 @@ export async function buildServer() {
 
   // ── M2: workshop + consumables (§5.4) ──
   app.post('/v1/workshop/craft/:id', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => E.craft(ch, req.params.id, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      E.craft(ch, req.params.id, client, h, {
+        useCargo: req.body?.useCargo === true,
+        goodId: req.body?.goodId || null,
+      })));
+  app.post('/v1/workshop/catalyst', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      E.craftKitchenCatalyst(ch, req.body || {}, client, h)));
   app.post('/v1/workshop/ammo', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => E.craftAmmo(ch, client, h)));
   app.post('/v1/items/:id/use', { preHandler: auth }, async (req: DomainValue) =>
@@ -3929,92 +3936,8 @@ export async function buildServer() {
         return Business.stockAlliedBusiness(ch, allyRef, cmd.businessId, { goodId: cmd.goodId, drugId: cmd.drugId }, client, allyCtx);
       }
       case 'megaproject_cash': return Mega.giveCash(ch, cmd.amount, client, h);
-      case 'business_produce': {
-        const rulesMod = await import('./rules.ts');
-        const itemsMod = await import('./items.ts');
-        if (rulesMod.jailed(ch)) throw new G.GameError('jailed', "Can't run a front workshop from lockup.");
-        if (rulesMod.safeHoused(ch)) throw new G.GameError('safe', 'Surface from the safehouse before running a front workshop.');
-        if (rulesMod.witproActive(ch)) throw new G.GameError('witpro', 'Surface from witness protection before running a front workshop.');
-        const products = Business.FRONT_WORKSHOP_PRODUCTS as Record<string, {
-          id: string; name: string; cargoUnits: number; cashCost: number; cratesOut?: number; precursorQty?: number; templateId?: string;
-        }>;
-        const spec = Object.hasOwn(products, cmd.recipe) ? products[cmd.recipe] : null;
-        if (!spec) throw new G.GameError('bad_product', `Supported workshop runs: ${Object.keys(products).join(', ')}.`);
-        const bizRow = (await client.query(
-          'SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE',
-          [cmd.businessId, ch.id],
-        )).rows[0];
-        if (!bizRow) throw new G.GameError('not_yours', "That's not your business.");
-        if (Number(bizRow.tier) < 2) throw new G.GameError('tier', 'Upgrade this front to Tier 2 or higher to unlock its back-room workshop.');
-        if (Date.now() - new Date(bizRow.upkeep_at).getTime() >= rulesMod.CONSTANTS.BUSINESS_UPKEEP_COLD_MS) {
-          throw new G.GameError('cold', 'Pay the pad before running production at a cold front.');
-        }
-        if (bizRow.torched_until && new Date(bizRow.torched_until).getTime() > Date.now()) {
-          throw new G.GameError('torched', 'Repair scorched damage before running the back-room workshop.');
-        }
-        const prevCash = Math.floor(Number(ch.cash || 0));
-        const prevCb = Math.floor(Number(ch.cb || 0));
-        if (prevCash < spec.cashCost) {
-          throw new G.GameError('cash', `${spec.name} production requires ${rulesMod.usd(spec.cashCost)} operating cash.`);
-        }
-        const cargoRows = (await client.query(
-          'SELECT good_id, qty FROM character_cargo WHERE character_id=$1 AND qty > 0 ORDER BY qty DESC, good_id ASC FOR UPDATE',
-          [ch.id],
-        )).rows as Array<{ good_id: string; qty: unknown }>;
-        const pickCargo = cmd.goodId
-          ? cargoRows.find((c) => c.good_id === cmd.goodId && Number(c.qty) >= spec.cargoUnits)
-          : cargoRows.find((c) => Number(c.qty) >= spec.cargoUnits);
-        if (!pickCargo) {
-          throw new G.GameError('no_cargo', `Workshop production requires ${spec.cargoUnits} units of street trade cargo in your trunk.`);
-        }
-        const nextQty = Math.floor(Number(pickCargo.qty)) - spec.cargoUnits;
-        const cratesGained = Math.max(0, Number(spec.cratesOut || 0));
-        ch.cash = prevCash - spec.cashCost;
-        ch.cb = prevCb + cratesGained;
-        h.owned.cargo[pickCargo.good_id] = nextQty;
-        await client.query('DELETE FROM character_cargo WHERE character_id=$1 AND good_id=$2', [ch.id, pickCargo.good_id]);
-        if (nextQty > 0) {
-          await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)', [ch.id, pickCargo.good_id, nextQty]);
-        }
-        await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -spec.cashCost, reason: 'business:produce' });
-        if (cratesGained > 0) {
-          await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: cratesGained, reason: 'business:produce:cb' });
-        }
-        const owner = { scope: 'account' as const, id: String(ch.account_id) };
-        let outputs: Array<Record<string, unknown>>;
-        if (spec.precursorQty) {
-          h.owned.makings.vim = Number(h.owned.makings?.vim || 0) + Number(spec.precursorQty);
-          await itemsMod.grantMaterial(client, owner, 'mat:salvage_parts', 1);
-          outputs = [
-            { drugId: 'vim', precursorQty: spec.precursorQty },
-            { templateId: 'mat:salvage_parts', quantity: 1, quality: 'standard' },
-          ];
-        } else if (!spec.templateId) {
-          const primaryTpl = spec.id === 'steel' ? 'mat:scrap_steel' : 'mat:salvage_parts';
-          await itemsMod.grantMaterial(client, owner, primaryTpl, 2);
-          await itemsMod.grantMaterial(client, owner, 'mat:wire', 2);
-          outputs = [
-            { templateId: primaryTpl, quantity: 2, quality: 'standard' },
-            { templateId: 'mat:wire', quantity: 2, quality: 'standard' },
-          ];
-        } else {
-          const created = await itemsMod.mintItem(client, owner, spec.templateId);
-          outputs = [{ id: created.id, templateId: spec.templateId, quantity: 1 }];
-        }
-        return {
-          ok: true,
-          op: 'business_produce',
-          businessId: cmd.businessId,
-          kindName: rulesMod.businessOf(bizRow.kind)?.name || bizRow.kind,
-          product: spec.id,
-          productName: spec.name,
-          cargoConsumed: { goodId: pickCargo.good_id, qty: spec.cargoUnits },
-          cashCost: spec.cashCost,
-          ...(cratesGained > 0 ? { cratesGained } : {}),
-          ...(spec.precursorQty ? { precursorGained: spec.precursorQty } : {}),
-          outputs,
-        };
-      }
+      case 'business_produce':
+        return Business.produceAtFrontInTx(ch, cmd.businessId, { recipe: cmd.recipe, goodId: cmd.goodId }, client, h);
       case 'business_collect': return Business.collectBusiness(ch, client, h);
       case 'market_fill': return Market.fillOrder(ch, cmd.listingId, cmd.qty, client, h);
       case 'goods_buy': return E.buyGood(ch, cmd.goodId, cmd.qty, client, h);

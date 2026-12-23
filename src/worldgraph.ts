@@ -18,12 +18,15 @@ import {
 } from './rules.ts';
 import {
   consumeMaterial,
+  consumeSteelMaterial,
   grantMaterial,
   inventoryBoard,
+  isSteelMaterialTemplate,
   mintItem,
   retrieveStoredAccountItem,
   storeAccountItem,
 } from './items.ts';
+import { activeDistrictRacketAura } from './territory.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
 import { addHotLootPity, rollActivityHotLoot } from './hotloot.ts';
@@ -123,25 +126,77 @@ function parseOptionalHomeKey(raw: unknown): string | null {
 }
 
 export const ITEM_TEMPLATES: DomainValue = Object.freeze({
-  'material:salvaged_steel': { title: 'Salvaged Steel', description: 'Recovered chassis steel from stripped iron.' },
-  'material:hardened_steel': { title: 'Hardened Steel', description: 'Heat-treated steel stock from the Foundry.' },
-  'mat:scrap_steel': { title: 'Scrap Steel', description: 'Salvaged structural steel plates from waterfront and foundry yards.' },
-  'mat:wire': { title: 'Copper Wire', description: 'Insulated copper wiring stripped from switchboards and cargo rigs.' },
-  'mat:salvage_parts': { title: 'Salvage Parts', description: 'Machined gears, linkages, and fittings recovered from industrial scrap.' },
+  'material:salvaged_steel': {
+    title: 'Salvaged Steel',
+    description: 'Recovered chassis steel from stripped iron. Interchangeable with Scrap Steel on any workbench.',
+    sources: ['Foundry Car Salvage', 'Material Black Market'],
+    uses: ['Refine Hardened Steel', 'Precision Lock Tool', 'Hot Gear Tempering', 'Tuner Rig'],
+  },
+  'material:hardened_steel': {
+    title: 'Hardened Steel',
+    description: 'Heat-treated steel stock from the Foundry furnace or salvaged Epic Hot Loot.',
+    sources: ['Foundry Refining', 'Epic Hot Loot Salvage', 'Casino Front Workshop', 'Material Black Market'],
+    uses: ['Reinforced Lock Tool', 'Signal Jammer', 'Rare/Epic/Immortal Hot Gear Tempering'],
+  },
+  'mat:scrap_steel': {
+    title: 'Scrap Steel',
+    description: 'Salvaged structural steel plates from waterfront yards, stripped cars, and weapon/vehicle Hot Loot. Interchangeable with Salvaged Steel.',
+    sources: ['Garage Car Salvage', 'District Drills', 'Front Workshop', 'Weapon/Vehicle Hot Loot Salvage'],
+    uses: ['Refine Hardened Steel', 'Lock Tools', 'Chassis Armor Kit', 'Tuner Rig', 'Salvage Gear', 'Hot Gear Tempering'],
+  },
+  'mat:wire': {
+    title: 'Copper Wire',
+    description: 'Insulated copper wiring stripped from switchboards, cargo rigs, and tech/watch Hot Loot.',
+    sources: ['Garage Car Salvage', 'District Drills', 'Newsstand / Front Workshop', 'Tech/Watch Hot Loot Salvage'],
+    uses: ['Wire Bypass Rig', 'Lock Tools', 'Quiet Pier Manifest', 'Signal Jammer', 'Cornerman Kit', 'Hot Gear Tempering'],
+  },
+  'mat:salvage_parts': {
+    title: 'Salvage Parts',
+    description: 'Machined gears, linkages, and fittings recovered from industrial scrap and Hot Loot.',
+    sources: ['Garage Car Salvage', 'District Drills', 'Timed Cases', 'Front Workshop', 'Hot Loot Salvage'],
+    uses: ['Chassis Armor Kit', 'Quiet Pier Manifest', 'Tuner Rig', 'Cornerman Kit', 'Kitchen Catalyst', 'Hot Gear Tempering'],
+  },
   'item:precision_lock_tool': {
     title: 'Precision Lock Tool',
-    description: 'Balanced tension wrench and feeler picks for sealed lockboxes.',
+    description: 'Balanced tension wrench and feeler picks for sealed lockboxes, high-tier crimes, and Heists.',
     characterAssignable: true,
+    sources: ['Foundry Workbench', 'Front Workshop'],
+    uses: ['High-Tier Crimes (-20 dur)', 'Crew Heists (-25 dur)', 'Belladonna Mystery'],
   },
   'item:quiet_pier_manifest': {
     title: 'Quiet Pier Manifest',
-    description: 'Forged dockmaster clearance sheet for quiet pier operations.',
+    description: 'Forged dockmaster clearance sheet that cuts Port smuggling interdiction by 15%.',
     characterAssignable: true,
+    sources: ['Docks Workbench', 'Hotel / Front Workshop', 'Quiet Pier Crew Op'],
+    uses: ['The Port Runs (-15% interdiction, -20 dur)'],
   },
   'item:chassis_armor_kit': {
     title: 'Chassis Armor Kit',
-    description: 'Reinforced steel plating kit to restore a damaged garage car.',
+    description: 'Reinforced steel plating kit to restore a damaged garage car to 0% damage.',
     characterAssignable: false,
+    sources: ['Foundry Workbench'],
+    uses: ['Garage Armor Repair (instant 0% dmg)'],
+  },
+  'item:signal_jammer': {
+    title: 'Signal Jammer',
+    description: 'Wired interference rig that adds +18 Convoy ambush defense and halves Business Bureau raid odds.',
+    characterAssignable: true,
+    sources: ['Foundry Workbench', 'Casino Front Workshop'],
+    uses: ['Convoy Ambush Defense (+18 def, -25 dur)', 'Business Raid Suppression (0.5x raid roll, -25 dur)'],
+  },
+  'item:tuner_rig': {
+    title: 'Street Tuner Rig',
+    description: 'Precision timing gauge and manifolds for +8 Street Race power and guaranteed half-price Garage repairs.',
+    characterAssignable: true,
+    sources: ['Foundry Workbench'],
+    uses: ['Street Races (+8 power, -20 dur)', 'Garage Repairs (100% fix / -50% cash, -20 dur)'],
+  },
+  'item:cornerman_kit': {
+    title: "Cornerman's Kit",
+    description: 'Taped wraps, salts, and stopwatch boosting Boxing training (+20%), bouts (+6 score), and Stable training (+15%).',
+    characterAssignable: true,
+    sources: ['Docks Workbench'],
+    uses: ['Boxing Training & Bouts (-20 dur)', 'Stable Racer Training (-20 dur)'],
   },
   'item:belladonna_artifact': {
     title: 'Belladonna Keepsake',
@@ -267,6 +322,45 @@ export const RECIPES: readonly RecipeDef[] = Object.freeze([
       { templateId: 'mat:salvage_parts', title: 'Salvage Parts', quantity: 1 },
     ],
     outputs: [{ templateId: 'item:quiet_pier_manifest', title: 'Quiet Pier Manifest', quantity: 1 }],
+  },
+  {
+    id: 'recipe:signal_jammer',
+    title: 'Build Signal Jammer',
+    description: 'Wire hardened steel shielding and copper coils into a portable interference rig for Convoys and Business fronts.',
+    kind: 'craft',
+    district: 'foundry',
+    cashCost: 600,
+    inputs: [
+      { templateId: 'mat:wire', title: 'Copper Wire', quantity: 2 },
+      { templateId: 'material:hardened_steel', title: 'Hardened Steel', quantity: 1 },
+    ],
+    outputs: [{ templateId: 'item:signal_jammer', title: 'Signal Jammer', quantity: 1 }],
+  },
+  {
+    id: 'recipe:tuner_rig',
+    title: 'Assemble Street Tuner Rig',
+    description: 'Machine scrap steel manifolds and salvage fittings into a reusable Street Race & Garage tuning rig.',
+    kind: 'craft',
+    district: 'foundry',
+    cashCost: 550,
+    inputs: [
+      { templateId: 'mat:scrap_steel', title: 'Scrap Steel', quantity: 2 },
+      { templateId: 'mat:salvage_parts', title: 'Salvage Parts', quantity: 2 },
+    ],
+    outputs: [{ templateId: 'item:tuner_rig', title: 'Street Tuner Rig', quantity: 1 }],
+  },
+  {
+    id: 'recipe:cornerman_kit',
+    title: "Pack Cornerman's Kit",
+    description: 'Assemble salvage fittings and timer wire into a reusable Boxing & Stable training kit.',
+    kind: 'craft',
+    district: 'docks',
+    cashCost: 500,
+    inputs: [
+      { templateId: 'mat:salvage_parts', title: 'Salvage Parts', quantity: 2 },
+      { templateId: 'mat:wire', title: 'Copper Wire', quantity: 1 },
+    ],
+    outputs: [{ templateId: 'item:cornerman_kit', title: "Cornerman's Kit", quantity: 1 }],
   },
 ]);
 
@@ -1117,16 +1211,23 @@ export function issuedAction(id: DomainValue, label: DomainValue, path: DomainVa
 
 export function decorateInventory(board: DomainValue, { assignable = false }: DomainValue = {}) {
   return {
-    stacks: board.stacks.map((s: DomainValue) => ({
-      ...s,
-      title: (Object.hasOwn(ITEM_TEMPLATES, s.templateId) ? ITEM_TEMPLATES[s.templateId]?.title : null) || s.templateId,
-    })),
+    stacks: board.stacks.map((s: DomainValue) => {
+      const tpl = Object.hasOwn(ITEM_TEMPLATES, s.templateId) ? ITEM_TEMPLATES[s.templateId] : null;
+      return {
+        ...s,
+        title: tpl?.title || s.templateId,
+        ...(tpl?.sources ? { sources: tpl.sources } : {}),
+        ...(tpl?.uses ? { uses: tpl.uses } : {}),
+      };
+    }),
     items: board.items.map((item: DomainValue) => {
       const tpl = Object.hasOwn(ITEM_TEMPLATES, item.templateId) ? ITEM_TEMPLATES[item.templateId] : null;
       return {
         ...item,
         title: tpl?.title || item.templateId,
         description: tpl?.description || '',
+        ...(tpl?.sources ? { sources: tpl.sources } : {}),
+        ...(tpl?.uses ? { uses: tpl.uses } : {}),
         actions: assignable && tpl?.characterAssignable && item.state === 'active' && !item.escrowed
           ? [issuedAction(
               `assign:${item.id}`,
@@ -1160,7 +1261,9 @@ export function recipeCatalogView(
     if (r.district && ch.loc !== r.district && !atHomeWorkbench) blockedBy.push({ code: 'location', required: r.district });
     if (r.cashCost > 0 && Number(ch.cash) < r.cashCost) blockedBy.push({ code: 'cash', required: r.cashCost, current: Number(ch.cash) });
     for (const inp of r.inputs) {
-      const cur = stackMap.get(inp.templateId) || 0;
+      const cur = isSteelMaterialTemplate(inp.templateId)
+        ? (stackMap.get('material:salvaged_steel') || 0) + (stackMap.get('mat:scrap_steel') || 0)
+        : (stackMap.get(inp.templateId) || 0);
       if (cur < inp.quantity) blockedBy.push({ code: 'material_quantity', templateId: inp.templateId, required: inp.quantity, current: cur });
     }
     if (r.kind === 'salvage' && eligibleCars.length === 0) blockedBy.push({ code: 'owns_car' });
@@ -1882,7 +1985,11 @@ export async function executeCraftRecipe(client: PoolClientLike, accountId: unkn
   const recipe = RECIPES.find((r) => r.id === recipeId && r.kind === 'craft');
   if (!recipe) throw new GameError('bad_recipe', 'No such crafting recipe.');
   let craftedAtHomeWorkbench = false;
-  if (recipe.district && ch.loc !== recipe.district) {
+  const aura = h?.owned?.gangId && ch.loc
+    ? await activeDistrictRacketAura(client, h.owned.gangId, ch.loc)
+    : null;
+  const chopShopRefine = Boolean(recipe.id === 'recipe:refine_hardened_steel' && aura?.active && aura.kind === 'chop_shop');
+  if (recipe.district && ch.loc !== recipe.district && !chopShopRefine) {
     const homeBonuses = await homeFurnishingBonusesOf(client, String(accountId));
     if (homeBonuses.homeWorkbenchUnlocked && homeBonuses.homeDistrict === ch.loc) {
       craftedAtHomeWorkbench = true;
@@ -1890,14 +1997,20 @@ export async function executeCraftRecipe(client: PoolClientLike, accountId: unkn
       throw new GameError('location', `Visit ${recipe.district} first.`);
     }
   }
-  if (recipe.cashCost > 0) {
-    if (Number(ch.cash) < recipe.cashCost) throw new GameError('cash', `Crafting requires $${recipe.cashCost}.`);
-    ch.cash = Number(ch.cash) - recipe.cashCost;
-    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -recipe.cashCost, reason: `craft:${recipe.id}` });
+  const discountMult = aura?.active && aura.workshopDiscountMult ? Number(aura.workshopDiscountMult) : 1;
+  const effectiveCashCost = recipe.cashCost > 0 ? Math.max(1, Math.floor(recipe.cashCost * discountMult)) : 0;
+  if (effectiveCashCost > 0) {
+    if (Number(ch.cash) < effectiveCashCost) throw new GameError('cash', `Crafting requires $${effectiveCashCost}.`);
+    ch.cash = Number(ch.cash) - effectiveCashCost;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -effectiveCashCost, reason: `craft:${recipe.id}` });
   }
   const owner = { scope: 'account' as const, id: String(accountId) };
   for (const inp of recipe.inputs) {
-    await consumeMaterial(client, owner, inp.templateId, inp.quantity);
+    if (isSteelMaterialTemplate(inp.templateId)) {
+      await consumeSteelMaterial(client, owner, inp.templateId, inp.quantity);
+    } else {
+      await consumeMaterial(client, owner, inp.templateId, inp.quantity);
+    }
   }
   const created: Array<Record<string, unknown>> = [];
   for (const out of recipe.outputs) {

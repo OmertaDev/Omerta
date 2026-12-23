@@ -689,8 +689,8 @@ const CATALOGS = {
   currency: new Set(['cash', 'omr']),          // local cash street intrigue / Fixer T3 jury vs $OMR
   stat: new Set(['muscle', 'cunning', 'speed']), // gym heavy sets
   duty: new Set(['patrol', 'rounds', 'recon', 'guard', 'job', 'scout_market', 'patrol_turf', 'supply_makings', 'stock_front', 'deal_stash']),
-  mode: new Set(['skirmish', 'campaign', 'counsel_retainer', 'shred_clue']),
-  recipe: new Set(['crates', 'precursor', 'special']),
+  mode: new Set(['skirmish', 'campaign', 'counsel_retainer', 'shred_clue', 'tonic', 'nitrous']),
+  recipe: new Set(['crates', 'precursor', 'special', 'wire_tap_kit', 'scrub_papers', 'crew_provisions', 'cellar_reserve', 'forged_clearance', 'high_roller_kit']),
   category: new Set(['friction', 'bug', 'audio_visual', 'balance', 'idea']), // POST /v1/feedback categories
   cargoKind: new Set(['goods', 'stash']),
   // `kind` is POLYMORPHIC: contracts take kill|hospitalize, the exchange cb|ammo|item, territory a

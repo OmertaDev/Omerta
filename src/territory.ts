@@ -692,7 +692,22 @@ export async function territorySyndicate(pool: DbPool, gangId: DomainValue) {
 // Wave 7 — District Racket Turf Aura: an active (non-cold) family racket on a district
 // buffs personal fronts and convoys operated in that district by family members.
 export async function activeDistrictRacketAura(client: Queryable, gangId: DomainValue, districtId: DomainValue) {
-  const none = { active: false, kind: null, tier: 0, frontDefBonus: 0, scrutinyMult: 1, upkeepMult: 1, convoyFeeMult: 1, incomeMult: 1 };
+  const none = {
+    active: false,
+    kind: null as string | null,
+    tier: 0,
+    frontDefBonus: 0,
+    scrutinyMult: 1,
+    upkeepMult: 1,
+    convoyFeeMult: 1,
+    incomeMult: 1,
+    workshopDiscountMult: 1,
+    salvageBonusQty: 0,
+    portInterdictMult: 1,
+    hotLootBonus: 0,
+    marketFeeMult: 1,
+    meltTitheBonusRounds: 0,
+  };
   if (!gangId || !districtId) return none;
   const r = (await client.query(
     'SELECT * FROM territory_rackets WHERE district_id=$1 AND owner_gang=$2',
@@ -701,13 +716,22 @@ export async function activeDistrictRacketAura(client: Queryable, gangId: Domain
   if (!r || isCold(r)) return none;
   const tier = Math.max(1, Number(r.tier) || 1);
   if (r.kind === 'protection') {
-    return { ...none, active: true, kind: 'protection', tier, frontDefBonus: 10 + 3 * tier };
+    return { ...none, active: true, kind: 'protection', tier, frontDefBonus: 10 + 3 * tier, meltTitheBonusRounds: 5 * tier };
   }
   if (r.kind === 'numbers') {
-    return { ...none, active: true, kind: 'numbers', tier, scrutinyMult: 0.85, upkeepMult: 0.92 };
+    return { ...none, active: true, kind: 'numbers', tier, scrutinyMult: 0.85, upkeepMult: 0.92, hotLootBonus: 0.05 };
   }
   if (r.kind === 'smuggling') {
-    return { ...none, active: true, kind: 'smuggling', tier, convoyFeeMult: 0.75, incomeMult: 1.05 };
+    return { ...none, active: true, kind: 'smuggling', tier, convoyFeeMult: 0.75, incomeMult: 1.05, portInterdictMult: 0.90 };
+  }
+  if (r.kind === 'chop_shop') {
+    return { ...none, active: true, kind: 'chop_shop', name: territoryTypeOf(r.kind).name, tier, salvageBonusQty: 1, workshopDiscountMult: 0.80 };
+  }
+  if (r.kind === 'counterfeiting') {
+    return { ...none, active: true, kind: 'counterfeiting', name: territoryTypeOf(r.kind).name, tier, workshopDiscountMult: 0.80, upkeepMult: 0.90, scrutinyMult: 0.92 };
+  }
+  if (r.kind === 'loansharking') {
+    return { ...none, active: true, kind: 'loansharking', name: territoryTypeOf(r.kind).name, tier, marketFeeMult: 0.80, incomeMult: 1.05 };
   }
   return { ...none, active: true, kind: r.kind, name: territoryTypeOf(r.kind).name, tier };
 }

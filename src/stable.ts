@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { recordEventResult } from './events.ts';
 import { GameError, bus, ledger, notify, rngLog, bumpStanding, bumpMastery, bumpDaily, npcMult, npcTier, gainRespect } from './game.ts';
 import { estateBonusesOf } from './estate.ts';
+import { wearItemDurability } from './items.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { STABLE, UNDERWORLD, POPULATION, HOT_LOOT_CONFIG, dayOf, stableKindOf, stableMeetOf, racerRankOf, racerLegendOf, levelOf, jailed, hospitalized, safeHoused, witproActive, usd, art, coolLeft, coolWait } from './rules.ts';
 
@@ -172,10 +173,15 @@ export async function trainRacer(ch: CharacterRecord, racerId: DomainValue, stat
   if (Number(r[s]) >= cap) throw new GameError('maxed', `Their ${s} is already maxed (${cap}).`);
   if (Number(ch.energy) < STABLE.TRAIN_ENERGY) throw new GameError('energy', `Need ${STABLE.TRAIN_ENERGY} energy to work them.`);
   const estate = await estateBonusesOf(client, ch.account_id);
+  const kitUsed = ch.account_id
+    ? (await wearItemDurability(client, { scope: 'account', id: String(ch.account_id) }, 'item:cornerman_kit', 20)).worn
+      || (await wearItemDurability(client, { scope: 'character', id: String(ch.id) }, 'item:cornerman_kit', 20)).worn
+    : false;
+  const kitMult = kitUsed ? 1.15 : 1;
   const baseCost = Math.round(STABLE.TRAIN_COST * npcMult(h, 'cornerman', 1, UNDERWORLD.FX.CORNER_TRAIN_MULT));
   const cost = Math.round(baseCost / estate.stableFormMult);
   const baseGain = STABLE.TRAIN_GAIN + (npcTier(h, 'cornerman') >= 3 ? UNDERWORLD.FX.CORNER_GAIN : 0);
-  const scaledGain = baseGain * estate.stableFormMult;
+  const scaledGain = baseGain * estate.stableFormMult * kitMult;
   const bonusGain = (scaledGain - Math.floor(scaledGain)) > 0 && Math.random() < (scaledGain - Math.floor(scaledGain)) ? 1 : 0;
   const gain = Math.floor(scaledGain) + bonusGain;
   if (Number(ch.cash) < cost) throw new GameError('cash', `A session runs ${usd(cost)}.`);
@@ -185,8 +191,8 @@ export async function trainRacer(ch: CharacterRecord, racerId: DomainValue, stat
   await client.query(`UPDATE racers SET ${s}=$2 WHERE id=$1`, [r.id, nv]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'stable:train' });
   await bumpStanding(client, h, ch, 'cornerman', 1, { action: 'train' }); // working the animals is the corner's business (his daily lead)
-  await h.track(client, ch.account_id, 'stable_train', { stat: s, estateMult: estate.stableFormMult });
-  return { ok: true, id: r.id, name: r.name, stat: s, value: nv, spent: cost, cap, estateMult: estate.stableFormMult, bonusGain };
+  await h.track(client, ch.account_id, 'stable_train', { stat: s, estateMult: estate.stableFormMult, kitUsed });
+  return { ok: true, id: r.id, name: r.name, stat: s, value: nv, spent: cost, cap, estateMult: estate.stableFormMult, bonusGain, ...(kitUsed ? { cornermanKitUsed: true } : {}) };
 }
 
 export async function listRacer(ch: CharacterRecord, racerId: DomainValue, limit: DomainValue, client: PoolClientLike, _h: ActionContext) {

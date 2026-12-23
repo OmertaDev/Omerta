@@ -3918,6 +3918,11 @@
       return body.pinkSlip
         ? `\u{1F380} ${art(txt(body.name || body.car || 'car'))} is up for PINKS — a challenger can race you for the title, and if you lose it's THEIRS`
         : `${art(txt(body.name || body.car || 'car'))} is off pinks — no more racing for the title`;
+    if (body && body.ok && body.op === 'kitchen_catalyst') {
+      if (body.mode === 'nitrous') return `\u{1F4A8} Catalyst bench charged +${body.nosAdded} bootleg nitrous (${body.nos} total) from ${txt(body.drugName || body.drugId)}${body.highQuality ? ' (high-quality bonus)' : ''}.`;
+      const made = (body.grants || []).map(g => `${g.qty}\u00D7 ${txt(g.itemId)}`).join(', ');
+      return `\u2697\uFE0F Catalyst bench refined ${txt(body.drugName || body.drugId)}${body.highQuality ? ' (high-quality)' : ''} into ${made || 'consumables'}.`;
+    }
     if (body && body.ok && body.nos !== undefined && body.carId)
       return `\u{1F4A8} nitrous loaded in ${art(txt(body.name || body.car || 'car'))} — ${body.nos}/${body.max} charges, $${fmt(body.spent)}. One burns per race, win or lose.`;
     if (body && body.ok && body.carId && body.limit !== undefined)
@@ -14578,6 +14583,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             const canUpg = !it.listed && it.kind === 'gear' && upg < maxUpg;
             const catalysts = canUpg ? allItems.filter((c) => c.id !== it.id && !c.equipped && !c.listed && (tierRank[c.tier] || 0) >= (tierRank[it.tier] || 0)) : [];
             const fxLine = fmtFx(it.fx);
+            const matUpg = it.materialUpgradeCost || null;
+            const matShort = (tid) => tid === 'mat:scrap_steel' ? 'Scrap Steel' : tid === 'material:hardened_steel' ? 'Hardened Steel' : tid === 'mat:wire' ? 'Copper Wire' : tid === 'mat:salvage_parts' ? 'Salvage Parts' : tid;
+            const salvageMatTxt = Array.isArray(it.salvageMaterials) && it.salvageMaterials.length
+              ? ` + ${it.salvageMaterials.map((m) => `${m.qty}× ${matShort(m.templateId)}`).join(', ')}`
+              : '';
+            const matUpgTxt = matUpg && Array.isArray(matUpg.materials)
+              ? `$${fmt(matUpg.cash)} + ${matUpg.materials.map((m) => `${m.qty}× ${matShort(m.templateId)}`).join(', ')}`
+              : '';
             return `<div class="card" style="padding:8px;border-color:${esc(it.color || 'var(--line)')}">
               <div style="display:flex;justify-content:space-between;gap:6px;align-items:center">
                 <b style="color:${esc(it.color || 'var(--ink)')}">${catBadgeSvg(it.category, it.color)}${esc(it.tierName)} · ${esc(it.name)}${upg > 0 ? ` <span class="chip" style="border-color:var(--gold);color:var(--gold)">+${upg}</span>` : ''}${it.archetype ? ` <span class="d">[${esc(it.archetype)}]</span>` : ''}</b>
@@ -14593,9 +14606,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
                         : `<button type="button" class="act prime" data-hl-equip="${esc(it.id)}">Equip</button>`)
                       : `<button type="button" class="act prime" data-hl-activate="${esc(it.id)}">Activate${it.crew ? ' (Crew)' : ''}</button>`}
                     ${canUpg && it.upgradeCost ? `<button type="button" class="act" data-hl-upgrade-cash="${esc(it.id)}">Upgrade +${upg + 1} ($${fmt(it.upgradeCost)})</button>` : ''}
+                    ${canUpg && matUpgTxt ? `<button type="button" class="act" data-hl-upgrade-mat="${esc(it.id)}" title="Temper using conserved workshop materials at 50% cash">Temper +${upg + 1} (${esc(matUpgTxt)})</button>` : ''}
                     ${canUpg && catalysts.length ? `<select data-hl-cat-sel="${esc(it.id)}" style="font-size:12px;padding:3px 6px">${catalysts.slice(0, 12).map((c) => `<option value="${esc(c.id)}">Fuse: ${esc(c.name)} (${esc(c.tierName)})</option>`).join('')}</select><button type="button" class="act" data-hl-upgrade-cat="${esc(it.id)}" data-hl-name="${esc(it.name)}">Fuse +${upg + 1}</button>` : ''}
                     ${!it.equipped && it.tier !== 'immortal' ? `<input type="number" min="500" max="50000000" step="500" placeholder="$ price" data-hl-list-price="${esc(it.id)}" style="width:96px;font-size:12px;padding:3px 6px"><button type="button" class="act" data-hl-list="${esc(it.id)}">List</button>` : ''}
-                    ${it.tier !== 'immortal' ? `<button type="button" class="act" data-hl-salvage="${esc(it.id)}" data-hl-name="${esc(it.name)}">Salvage (+${Number(it.salvagePity || 1)} tip-off)</button>` : ''}
+                    ${it.tier !== 'immortal' ? `<button type="button" class="act" data-hl-salvage="${esc(it.id)}" data-hl-name="${esc(it.name)}" data-hl-salvage-mats="${esc(salvageMatTxt)}">Salvage (+${Number(it.salvagePity || 1)} tip-off${esc(salvageMatTxt)})</button>` : ''}
                     ${canGift && !it.equipped && it.tier !== 'immortal' ? `<select data-hl-gift-target="${esc(it.id)}" style="font-size:12px;padding:3px 6px">${mates.map((m) => `<option value="${esc(m.id)}">${esc(m.name)} (L${m.level})</option>`).join('')}</select><button type="button" class="act" data-hl-gift="${esc(it.id)}" data-hl-name="${esc(it.name)}">Pass (${Number(b.giftsLeftToday || 0)} left)</button>` : ''}`}
               </div>
             </div>`;
@@ -14708,6 +14722,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         });
         hlDrawer.querySelectorAll('[data-hl-upgrade-cash]').forEach((el) => el.onclick = () =>
           act('POST', `/v1/hot-loot/${el.dataset.hlUpgradeCash}/upgrade`, {}).then(() => renderStreets()));
+        hlDrawer.querySelectorAll('[data-hl-upgrade-mat]').forEach((el) => el.onclick = () =>
+          act('POST', `/v1/hot-loot/${el.dataset.hlUpgradeMat}/upgrade`, { useMaterials: true }).then(() => renderStreets()));
         hlDrawer.querySelectorAll('[data-hl-upgrade-cat]').forEach((el) => el.onclick = () => {
           const sel = hlDrawer.querySelector(`[data-hl-cat-sel="${el.dataset.hlUpgradeCat}"]`);
           const catalystLootId = sel?.value;
@@ -14731,7 +14747,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         hlDrawer.querySelectorAll('[data-hl-unequip]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/${el.dataset.hlUnequip}/unequip`, {}).then(() => renderStreets()));
         hlDrawer.querySelectorAll('[data-hl-activate]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/${el.dataset.hlActivate}/activate`, {}).then(() => renderStreets()));
         hlDrawer.querySelectorAll('[data-hl-salvage]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/${el.dataset.hlSalvage}/salvage`, {}, {
-          confirm: { title: `Salvage ${el.dataset.hlName || 'Hot Loot'}?`, body: 'This permanently breaks down the piece for Tip-Off Gauge pity progress.', yes: 'Salvage piece', no: 'Keep it', danger: true },
+          confirm: { title: `Salvage ${el.dataset.hlName || 'Hot Loot'}?`, body: `This permanently breaks down the piece for Tip-Off Gauge pity${el.dataset.hlSalvageMats || ''} crafting materials.`, yes: 'Salvage piece', no: 'Keep it', danger: true },
         }).then(() => renderStreets()));
         hlDrawer.querySelectorAll('[data-hl-ms]').forEach((el) => el.onclick = () => act('POST', `/v1/hot-loot/milestones/${el.dataset.hlMs}/claim`, {}).then(() => renderStreets()));
       };
@@ -16398,13 +16414,25 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${me.vest === v.id ? '' : `<button class="act" data-vestdo="${v.id}"${vestLvlOk ? '' : ' disabled'}>${vestLvlOk ? 'buy &amp; wear' : `lvl ${v.lvl}`}</button>`}</div>`;
       }).join('')}</div>
 
-      <h2 style="margin-top:12px">The Workshop <span class="d" style="font-size:11px">(roll your own — crates of contraband + cash · crates on hand: ${fmt(me.cb || 0)})</span></h2>
-      <div class="grid">${(rules?.consumables || []).map((c) => `
+      <h2 style="margin-top:12px">The Workshop <span class="d" style="font-size:11px">(crates + cash, or use matching trunk Trade Goods for -50% cash &amp; -1 crate · crates on hand: ${fmt(me.cb || 0)})</span></h2>
+      <div class="grid">${(rules?.consumables || []).map((c) => {
+        const cargoHints = { cornerkit: ['penicillin'], medkit: ['penicillin'], fieldbag: ['penicillin'], confession: ['penicillin', 'gin', 'shine'], espresso: ['coffee'], shot: ['coffee'], benz: ['coffee'], blueplate: ['coffee'], flaskitem: ['gin', 'shine'], courage: ['gin', 'shine'], ration: ['gin', 'shine', 'coffee'], burnershoes: ['gin', 'shine', 'nylons'], priestalibi: ['gin', 'shine', 'silk'] }[c.id] || [];
+        const hasMatchCargo = cargoHints.find((g) => Number(me.cargo?.[g] || 0) >= 1);
+        return `
         <div class="card"><span class="t">${esc(c.name)}</span>${(me.items && me.items[c.id]) ? ` <span class="chip good">×${me.items[c.id]}</span>` : ''}
-          <div class="d">${esc(c.effect)} · $${fmt(c.cost)} + ${c.cb} crate${c.cb > 1 ? 's' : ''}</div>
+          <div class="d">${esc(c.effect)} · $${fmt(c.cost)} + ${c.cb} crate${c.cb > 1 ? 's' : ''}${cargoHints.length ? ` · or 1 ${cargoHints.join('/')} (-50%)` : ''}</div>
           ${c.desc ? `<div class="d" style="color:var(--dim);font-size:11px">${esc(c.desc)}</div>` : ''}
-          <button class="act" data-craft="${c.id}">craft</button>${(me.items && me.items[c.id]) ? ` <button class="act" data-useitem="${c.id}">use it</button>` : ''}</div>`).join('')}</div>
+          <button class="act" data-craft="${c.id}">craft</button>${hasMatchCargo ? ` <button class="act" data-craft-cargo="${c.id}" data-craft-good="${esc(hasMatchCargo)}">use ${esc(hasMatchCargo)} (-50%)</button>` : ''}${(me.items && me.items[c.id]) ? ` <button class="act" data-useitem="${c.id}">use it</button>` : ''}</div>`;
+      }).join('')}</div>
       <div style="margin-top:8px"><button class="act" id="craft-ammo">roll 30 rounds (1 crate + $400)</button></div>
+      <h3 style="margin-top:12px">Kitchen Quality Catalyst Bench <span class="d" style="font-size:11px">(2 Kitchen stash + 1 Salvage Parts → quality-scaled tonics or Bootleg Nitrous)</span></h3>
+      <div class="card">
+        <div class="d">Turn cooked Kitchen product (quality ≥1.20 doubles output) and Salvage Parts into field tonics or Street Race nitrous charges.</div>
+        <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+          <button class="act" id="cat-tonic-go">refine tonic (2 stash + 1 Salvage Parts)</button>
+          ${(me.cars || []).filter((c) => !c.listed && !c.pledged && !c.mintedOnchain).length ? `<select id="cat-nos-car" style="font-size:12px;padding:3px 6px">${(me.cars || []).filter((c) => !c.listed && !c.pledged && !c.mintedOnchain).map((c) => `<option value="${esc(c.id)}">${esc(carName(c.model))} (NOS ${Number(c.nos || 0)})</option>`).join('')}</select><button class="act" id="cat-nos-go">brew bootleg nitrous</button>` : ''}
+        </div>
+      </div>
       ${(rules?.combatMods || []).length ? `<h3 style="margin-top:12px">Apex Steel Combat Mods <span class="d" style="font-size:11px">(passive per-life upgrades · Cut Swiss Steel on hand: ${fmt(me.shipment || 0)})</span></h3>
       <div class="grid">${rules.combatMods.map((m) => {
         const installed = Boolean(me.items && me.items[m.id]);
@@ -16425,6 +16453,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       </div>`;
     t.querySelectorAll('[data-craft]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/workshop/craft/${b.dataset.craft}`, {}).then(() => renderGarage()));
+    t.querySelectorAll('[data-craft-cargo]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/workshop/craft/${b.dataset.craftCargo}`, { useCargo: true, goodId: b.dataset.craftGood }).then(() => renderGarage()));
+    { const ct = t.querySelector('#cat-tonic-go'); if (ct) ct.onclick = () =>
+      act('POST', '/v1/workshop/catalyst', { mode: 'tonic' }).then(() => renderGarage()); }
+    { const cn = t.querySelector('#cat-nos-go'); if (cn) cn.onclick = () => {
+      const carId = t.querySelector('#cat-nos-car')?.value || '';
+      if (carId) act('POST', '/v1/workshop/catalyst', { mode: 'nitrous', carId }).then(() => renderGarage());
+    }; }
     t.querySelectorAll('[data-useitem]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/items/${b.dataset.useitem}/use`, {}).then(() => renderGarage()));
     { const ca = t.querySelector('#craft-ammo'); if (ca) ca.onclick = () =>
@@ -16550,7 +16586,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           </div>
           ${b.torched ? `<div style="margin:4px 0"><button class="act" data-bizrepair="${b.id}">repair scorched front ($${fmt(b.repairCost || 5000)})</button></div>` : ''}
           ${!b.cold ? `<div style="margin:4px 0"><button class="act" data-bizstock="${b.id}">${b.stocked ? 'restock venue (+20% · 5 goods)' : 'stock venue (+20% take · 5 goods)'}</button></div>` : ''}
-          ${!b.cold && b.tier >= 2 ? `<div style="margin:4px 0;display:flex;flex-wrap:wrap;gap:4px"><button class="act" data-bizid="${b.id}" data-bizprod="crates">workshop: crates (3 goods + 10 en)</button><button class="act" data-bizid="${b.id}" data-bizprod="precursor">workshop: precursor (4 goods + 10 en)</button><button class="act" data-bizid="${b.id}" data-bizprod="special">workshop: specialty (10 en)</button></div>` : ''}
+          ${!b.cold && b.tier >= 2 ? `<div style="margin:4px 0;display:flex;flex-wrap:wrap;gap:4px">${b.signatureProduct ? `<button class="act prime" data-bizid="${b.id}" data-bizprod="${esc(b.signatureProduct.id)}" title="${esc(b.signatureProduct.summary || '')}">signature: ${esc(b.signatureProduct.name)} (${b.signatureProduct.prefCargoUnits || 2} ${(b.signatureProduct.prefGoods || []).join('/')} or 3 any)</button>` : ''}<button class="act" data-bizid="${b.id}" data-bizprod="crates">workshop: crates (3 goods)</button><button class="act" data-bizid="${b.id}" data-bizprod="precursor">workshop: precursor (4 goods)</button><button class="act" data-bizid="${b.id}" data-bizprod="special">workshop: lock tool</button></div>` : ''}
           ${!b.cold && b.coldSeconds ? `<div class="d" style="color:${b.padOutran ? 'var(--warn)' : 'var(--dim)'}">the boys come for the envelope in ${mins(b.coldSeconds)} — miss it and the place goes cold</div>` : ''}
           ${b.padOutran ? `<div class="d" style="color:var(--warn)">Upkeep exceeds the till by $${fmt(b.upkeepOwed - b.pending)}.
             The till holds one day's income, while unpaid upkeep keeps accruing until its cap.

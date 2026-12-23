@@ -19,7 +19,8 @@ import { hasDistrictLandmark } from './landmarks.ts';
 import { claimMatchingSabotage } from './social/contracts.ts';
 import { serviceGangWarBonds } from './social/gangs.ts';
 import { garnishWelsherDebt } from './loans.ts';
-import { grantMaterial, mintItem } from './items.ts';
+import { grantMaterial, mintItem, wearItemDurability } from './items.ts';
+import { estateBonusesOf } from './estate.ts';
 import { pactActive } from './diplomacy.ts';
 import { hasDistrictInnerCircle } from './worldgraph.ts';
 
@@ -169,7 +170,14 @@ async function resolveScrutiny(ch: CharacterRecord, row: DomainValue, client: Po
     const hrsAbove = Math.min(elapsedHrs, (scr0 - CONSTANTS.BUSINESS_RAID_THRESHOLD) / Math.max(1e-6, decayRate));
     const minAbove = Math.min(1440, hrsAbove * 60);
     const p = Number(process.env.BUSINESS_RAID_P ?? CONSTANTS.BUSINESS_RAID_P_PER_MIN);
-    const pWindow = 1 - Math.pow(1 - p, minAbove);
+    let pWindow = 1 - Math.pow(1 - p, minAbove);
+    let jammerSuppressed = false;
+    if (process.env.BUSINESS_RAID_P == null && pWindow > 0 && ch.account_id) {
+      const wornAcct = await wearItemDurability(client, { scope: 'account', id: String(ch.account_id) }, 'item:signal_jammer', 25);
+      jammerSuppressed = wornAcct.worn
+        || (await wearItemDurability(client, { scope: 'character', id: String(ch.id) }, 'item:signal_jammer', 25)).worn;
+      if (jammerSuppressed) pWindow *= 0.5;
+    }
     const roll = Math.random();
     if (roll < pWindow) {
       const seized = accrued(row, levelOf(Number(ch.respect)));
@@ -220,6 +228,8 @@ async function addIncomeScrutiny(row: DomainValue, banked: DomainValue, client: 
     if (arcDone) favorMult *= 0.90;
   }
   if (ch?.account_id) {
+    const estate = await estateBonusesOf(client, String(ch.account_id));
+    if (estate.scrutinyCutMult < 1) favorMult *= estate.scrutinyCutMult;
     const consigliere = await activeDynastyConsigliereOf(client, ch.account_id);
     if (consigliere) favorMult *= 0.90;
     const curWeek = weekOf();
@@ -1341,6 +1351,7 @@ export function businessesFromRows(rows: DomainValue[]) {
       stocked: isStocked(r),
       stockedSeconds: stockedSeconds(r),
       workshopUnlocked: Number(r.tier) >= 2 && !isCold(r) && !isTorched(r),
+      signatureProduct: frontSignatureProductOf(r.kind),
     };
   });
 }
@@ -1372,10 +1383,80 @@ export const FRONT_WORKSHOP_PRODUCTS = Object.freeze({
   special: Object.freeze({ id: 'special', name: 'Precision Lock Tool', cargoUnits: 3, cashCost: 250, templateId: 'item:precision_lock_tool' }),
   lock_tool: Object.freeze({ id: 'lock_tool', name: 'Precision Lock Tool', cargoUnits: 3, cashCost: 250, templateId: 'item:precision_lock_tool' }),
   pier_manifest: Object.freeze({ id: 'pier_manifest', name: 'Quiet Pier Manifest', cargoUnits: 3, cashCost: 250, templateId: 'item:quiet_pier_manifest' }),
+  // Front-Kind Signature Runs (Tier 2+, 2 preferred goods or 3 any cargo)
+  wire_tap_kit: Object.freeze({
+    id: 'wire_tap_kit', name: 'Newsstand Wire & Tip Sheet', reqKind: 'newsstand',
+    cargoUnits: 3, prefCargoUnits: 2, prefGoods: Object.freeze(['coffee', 'cigars']), cashCost: 150,
+    summary: 'Produces 3x Copper Wire and plants a local Inside Tip.',
+  }),
+  scrub_papers: Object.freeze({
+    id: 'scrub_papers', name: 'Laundromat Book Scrub', reqKind: 'laundromat',
+    cargoUnits: 3, prefCargoUnits: 2, prefGoods: Object.freeze(['nylons', 'silk']), cashCost: 200,
+    summary: 'Crafts Burner Shoes and cuts this front’s Bureau scrutiny by 12.',
+  }),
+  crew_provisions: Object.freeze({
+    id: 'crew_provisions', name: 'Back-Room Crew Provisions', reqKind: 'restaurant',
+    cargoUnits: 3, prefCargoUnits: 2, prefGoods: Object.freeze(['coffee', 'cigars']), cashCost: 200,
+    summary: 'Crafts Blue Plate at Rosa’s + War Ration for field ops.',
+  }),
+  cellar_reserve: Object.freeze({
+    id: 'cellar_reserve', name: 'Nightclub Cellar Reserve', reqKind: 'nightclub',
+    cargoUnits: 3, prefCargoUnits: 2, prefGoods: Object.freeze(['gin', 'shine']), cashCost: 220,
+    cratesOut: 1,
+    summary: 'Crafts Liquid Courage, 1 crate, and tops up the local Speakeasy cellar (+2 units) or Salvage Parts.',
+  }),
+  forged_clearance: Object.freeze({
+    id: 'forged_clearance', name: 'Hotel Forged Clearance', reqKind: 'hotel',
+    cargoUnits: 3, prefCargoUnits: 2, prefGoods: Object.freeze(['silk', 'watches']), cashCost: 260,
+    templateId: 'item:quiet_pier_manifest',
+    summary: 'Forges a Quiet Pier Manifest and cools character heat by 6.',
+  }),
+  high_roller_kit: Object.freeze({
+    id: 'high_roller_kit', name: 'Casino High-Roller Countermeasure', reqKind: 'casino',
+    cargoUnits: 3, prefCargoUnits: 2, prefGoods: Object.freeze(['bearer', 'ice']), cashCost: 400,
+    templateId: 'item:signal_jammer',
+    summary: 'Assembles a Signal Jammer plus 1 Hardened Steel stock.',
+  }),
 });
 
-export async function produceAtFront(pool: DbPool, accountId: DomainValue, businessId: DomainValue, body: DomainValue = {}, _idempotencyKey: DomainValue = null) {
-  const acct = String(accountId || '').trim();
+const FRONT_SIGNATURE_BY_KIND: Readonly<Record<string, string>> = Object.freeze({
+  newsstand: 'wire_tap_kit',
+  laundromat: 'scrub_papers',
+  restaurant: 'crew_provisions',
+  nightclub: 'cellar_reserve',
+  hotel: 'forged_clearance',
+  casino: 'high_roller_kit',
+});
+
+export function frontSignatureProductOf(kind: DomainValue) {
+  const key = FRONT_SIGNATURE_BY_KIND[String(kind || '')];
+  if (!key || !Object.hasOwn(FRONT_WORKSHOP_PRODUCTS, key)) return null;
+  const spec = (FRONT_WORKSHOP_PRODUCTS as Record<string, DomainValue>)[key];
+  return {
+    id: spec.id,
+    name: spec.name,
+    cashCost: spec.cashCost,
+    cargoUnits: spec.cargoUnits,
+    prefCargoUnits: spec.prefCargoUnits ?? spec.cargoUnits,
+    prefGoods: spec.prefGoods || [],
+    summary: spec.summary || '',
+  };
+}
+
+async function grantFrontConsumable(client: PoolClientLike, ch: CharacterRecord, h: ActionContext, itemId: string, qty = 1) {
+  const cur = Number(h.owned?.items?.[itemId] || 0) + qty;
+  if (h.owned?.items) h.owned.items[itemId] = cur;
+  await client.query('DELETE FROM character_items WHERE character_id=$1 AND item_id=$2', [ch.id, itemId]);
+  await client.query('INSERT INTO character_items (character_id, item_id, qty) VALUES ($1,$2,$3)', [ch.id, itemId, cur]);
+}
+
+export async function produceAtFrontInTx(
+  ch: CharacterRecord,
+  businessId: DomainValue,
+  body: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
   const bizId = String(businessId || '').trim();
   const productKey = String(body?.recipe || body?.product || 'materials').trim();
   const products: Record<string, DomainValue> = FRONT_WORKSHOP_PRODUCTS;
@@ -1384,83 +1465,183 @@ export async function produceAtFront(pool: DbPool, accountId: DomainValue, busin
     throw new GameError('bad_product', `Supported workshop runs: ${Object.keys(FRONT_WORKSHOP_PRODUCTS).join(', ')}.`);
   }
   const reqGood = body?.goodId ? String(body.goodId).trim() : null;
-  const owner: OwnerRef = { scope: 'account', id: acct };
-  return withCharacter(pool, acct, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
-    if (jailed(ch)) throw new GameError('jailed', "Can't run a front workshop from lockup.");
-    if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before running a front workshop.');
-    if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before running a front workshop.');
-    const r = (await client.query('SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE', [bizId, ch.id])).rows[0];
-    if (!r) throw new GameError('not_yours', "That's not your business.");
-    if (Number(r.tier) < 2) throw new GameError('tier', 'Upgrade this front to Tier 2 or higher to unlock its back-room workshop.');
-    if (isCold(r)) throw new GameError('cold', 'Pay the pad before running production at a cold front.');
-    if (isTorched(r)) throw new GameError('torched', 'Repair scorched damage before running the back-room workshop.');
-    const prevCash = Math.floor(Number(ch.cash || 0));
-    const prevCb = Math.floor(Number(ch.cb || 0));
-    if (prevCash < spec.cashCost) {
-      throw new GameError('cash', `${spec.name} production requires ${usd(spec.cashCost)} operating cash.`);
-    }
-    const cargoRows = (await client.query(
-      'SELECT good_id, qty FROM character_cargo WHERE character_id=$1 AND qty > 0 ORDER BY qty DESC, good_id ASC FOR UPDATE',
-      [ch.id],
-    )).rows;
-    const pickCargo = reqGood
-      ? cargoRows.find((c: DomainValue) => c.good_id === reqGood && Number(c.qty) >= spec.cargoUnits)
-      : cargoRows.find((c: DomainValue) => Number(c.qty) >= spec.cargoUnits);
-    if (!pickCargo) {
-      throw new GameError('no_cargo', `Workshop production requires ${spec.cargoUnits} units of street trade cargo in your trunk.`);
-    }
-    const prevQty = Math.floor(Number(pickCargo.qty));
-    const nextQty = prevQty - spec.cargoUnits;
-    const cratesGained = Math.max(0, Number(spec.cratesOut || 0));
-    ch.cash = prevCash - spec.cashCost;
-    ch.cb = prevCb + cratesGained;
-    h.owned.cargo[pickCargo.good_id] = nextQty;
-    await setCargo(client, ch.id, pickCargo.good_id, nextQty);
-    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -spec.cashCost, reason: 'business:produce' });
-    if (cratesGained > 0) {
-      await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: cratesGained, reason: 'business:produce:cb' });
-    }
-    const bonusMatQty = (r.spec && Number(BUSINESS_EMPIRE.SPECS[r.spec]?.produceBonusQty || 0)) || 0;
-    let outputs: DomainValue[];
-    if (spec.precursorQty) {
-      const partQty = 1 + bonusMatQty;
-      h.owned.makings.vim = Number(h.owned.makings?.vim || 0) + Number(spec.precursorQty);
-      await grantMaterial(client, owner, 'mat:salvage_parts', partQty);
-      outputs = [
-        { drugId: 'vim', precursorQty: spec.precursorQty },
-        { templateId: 'mat:salvage_parts', quantity: partQty, quality: 'standard' },
-      ];
-    } else if (!spec.templateId) {
-      const primaryTpl = spec.id === 'steel' ? 'mat:scrap_steel' : 'mat:salvage_parts';
-      const primaryQty = 2 + bonusMatQty;
-      await grantMaterial(client, owner, primaryTpl, primaryQty);
-      await grantMaterial(client, owner, 'mat:wire', 2);
-      outputs = [
-        { templateId: primaryTpl, quantity: primaryQty, quality: 'standard' },
-        { templateId: 'mat:wire', quantity: 2, quality: 'standard' },
-      ];
+  const owner: OwnerRef = { scope: 'account', id: String(h.accountId || ch.account_id) };
+
+  if (jailed(ch)) throw new GameError('jailed', "Can't run a front workshop from lockup.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before running a front workshop.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before running a front workshop.');
+  const r = (await client.query('SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE', [bizId, ch.id])).rows[0];
+  if (!r) throw new GameError('not_yours', "That's not your business.");
+  if (Number(r.tier) < 2) throw new GameError('tier', 'Upgrade this front to Tier 2 or higher to unlock its back-room workshop.');
+  if (spec.reqKind && String(r.kind) !== String(spec.reqKind)) {
+    throw new GameError('front_kind', `${spec.name} can only run at a ${businessOf(spec.reqKind)?.name || spec.reqKind} front.`);
+  }
+  if (isCold(r)) throw new GameError('cold', 'Pay the pad before running production at a cold front.');
+  if (isTorched(r)) throw new GameError('torched', 'Repair scorched damage before running the back-room workshop.');
+
+  const frontDist = String(r.district || ch.loc || 'docks');
+  const pulseRow = (await client.query(
+    'SELECT freight_landed FROM district_pulse WHERE district=$1 AND price_block=$2',
+    [frontDist, priceBlock()],
+  )).rows[0];
+  const freightSurge = Number(pulseRow?.freight_landed || 0) >= 1;
+  const aura = h?.owned?.gangId ? await activeDistrictRacketAura(client, h.owned.gangId, frontDist) : null;
+  const turfDiscountMult = aura?.active && aura.workshopDiscountMult ? Number(aura.workshopDiscountMult) : 1;
+  const effectiveCashCost = Math.max(1, Math.floor(Number(spec.cashCost) * (freightSurge ? 0.8 : 1) * turfDiscountMult));
+
+  const prevCash = Math.floor(Number(ch.cash || 0));
+  const prevCb = Math.floor(Number(ch.cb || 0));
+  if (prevCash < effectiveCashCost) {
+    throw new GameError('cash', `${spec.name} production requires ${usd(effectiveCashCost)} operating cash.`);
+  }
+  const cargoRows = (await client.query(
+    'SELECT good_id, qty FROM character_cargo WHERE character_id=$1 AND qty > 0 ORDER BY qty DESC, good_id ASC FOR UPDATE',
+    [ch.id],
+  )).rows;
+  const prefGoods: readonly string[] = Array.isArray(spec.prefGoods) ? spec.prefGoods : [];
+  const prefUnits = Number(spec.prefCargoUnits || spec.cargoUnits);
+  const stdUnits = Number(spec.cargoUnits);
+  let pickCargo: DomainValue = null;
+  let unitsToConsume = stdUnits;
+  if (reqGood) {
+    const need = prefGoods.includes(reqGood) ? prefUnits : stdUnits;
+    pickCargo = cargoRows.find((c: DomainValue) => c.good_id === reqGood && Number(c.qty) >= need) || null;
+    unitsToConsume = need;
+  } else {
+    pickCargo = cargoRows.find((c: DomainValue) => prefGoods.includes(String(c.good_id)) && Number(c.qty) >= prefUnits) || null;
+    if (pickCargo) {
+      unitsToConsume = prefUnits;
     } else {
-      const created = await mintItem(client, owner, spec.templateId);
-      outputs = [{ id: created.id, templateId: spec.templateId, quantity: 1 }];
-      if (bonusMatQty > 0) {
-        await grantMaterial(client, owner, 'mat:salvage_parts', bonusMatQty);
-        outputs.push({ templateId: 'mat:salvage_parts', quantity: bonusMatQty, quality: 'standard' });
-      }
+      pickCargo = cargoRows.find((c: DomainValue) => Number(c.qty) >= stdUnits) || null;
+      unitsToConsume = stdUnits;
     }
-    return {
-      ok: true,
-      op: 'business_produce',
-      businessId: bizId,
-      kindName: businessOf(r.kind)?.name || r.kind,
-      product: spec.id,
-      productName: spec.name,
-      cargoConsumed: { goodId: pickCargo.good_id, qty: spec.cargoUnits },
-      cashCost: spec.cashCost,
-      ...(cratesGained > 0 ? { cratesGained } : {}),
-      ...(spec.precursorQty ? { precursorGained: spec.precursorQty } : {}),
-      outputs,
-    };
-  });
+  }
+  if (!pickCargo) {
+    throw new GameError('no_cargo', `Workshop production requires ${prefGoods.length ? `${prefUnits} ${prefGoods.join('/')} or ${stdUnits}` : stdUnits} units of street trade cargo in your trunk.`);
+  }
+  const prevQty = Math.floor(Number(pickCargo.qty));
+  const nextQty = prevQty - unitsToConsume;
+  const cratesGained = Math.max(0, Number(spec.cratesOut || 0));
+  ch.cash = prevCash - effectiveCashCost;
+  ch.cb = prevCb + cratesGained;
+  h.owned.cargo[pickCargo.good_id] = nextQty;
+  await setCargo(client, ch.id, pickCargo.good_id, nextQty);
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -effectiveCashCost, reason: 'business:produce' });
+  if (cratesGained > 0) {
+    await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: cratesGained, reason: 'business:produce:cb' });
+  }
+  const bonusMatQty = (r.spec && Number(BUSINESS_EMPIRE.SPECS[r.spec]?.produceBonusQty || 0)) || 0;
+  let outputs: DomainValue[] = [];
+  const extras: Record<string, unknown> = {};
+
+  if (spec.id === 'wire_tap_kit') {
+    const wireQty = 3 + bonusMatQty;
+    await grantMaterial(client, owner, 'mat:wire', wireQty);
+    outputs.push({ templateId: 'mat:wire', quantity: wireQty, quality: 'standard' });
+    if (!hasActiveInsideTip(ch)) {
+      const tipUntil = new Date(Date.now() + CRIME_SYNERGY.INSIDE_TIP_MS);
+      await client.query('UPDATE characters SET inside_tip_district=$2, inside_tip_until=$3 WHERE id=$1', [ch.id, frontDist, tipUntil]);
+      ch.inside_tip_district = frontDist;
+      ch.inside_tip_until = tipUntil;
+      extras.insideTip = { districtId: frontDist, expiresAt: tipUntil.toISOString() };
+    }
+  } else if (spec.id === 'scrub_papers') {
+    await grantFrontConsumable(client, ch, h, 'burnershoes', 1);
+    const nextScr = Math.max(0, decayedScrutiny(r) - 12);
+    await client.query('UPDATE businesses SET scrutiny=$2, scrutiny_at=now() WHERE id=$1', [r.id, nextScr]);
+    outputs.push({ itemId: 'burnershoes', quantity: 1 });
+    extras.scrutinyReduced = 12;
+    extras.scrutinyNow = Math.round(nextScr);
+    if (bonusMatQty > 0) {
+      await grantMaterial(client, owner, 'mat:salvage_parts', bonusMatQty);
+      outputs.push({ templateId: 'mat:salvage_parts', quantity: bonusMatQty, quality: 'standard' });
+    }
+  } else if (spec.id === 'crew_provisions') {
+    await grantFrontConsumable(client, ch, h, 'blueplate', 1);
+    await grantFrontConsumable(client, ch, h, 'ration', 1);
+    outputs.push({ itemId: 'blueplate', quantity: 1 }, { itemId: 'ration', quantity: 1 });
+    if (bonusMatQty > 0) {
+      await grantMaterial(client, owner, 'mat:salvage_parts', bonusMatQty);
+      outputs.push({ templateId: 'mat:salvage_parts', quantity: bonusMatQty, quality: 'standard' });
+    }
+  } else if (spec.id === 'cellar_reserve') {
+    await grantFrontConsumable(client, ch, h, 'courage', 1);
+    outputs.push({ itemId: 'courage', quantity: 1 });
+    const spUpd = await client.query(
+      'UPDATE speakeasies SET cellar_units = LEAST(50, COALESCE(cellar_units, 0) + 2) WHERE district_id=$1 RETURNING cellar_units',
+      [frontDist],
+    );
+    if (spUpd.rowCount) {
+      extras.speakeasyCellarStocked = { district: frontDist, added: 2, cellarUnits: Number(spUpd.rows[0]?.cellar_units || 0) };
+    } else {
+      const partQty = 1 + bonusMatQty;
+      await grantMaterial(client, owner, 'mat:salvage_parts', partQty);
+      outputs.push({ templateId: 'mat:salvage_parts', quantity: partQty, quality: 'standard' });
+    }
+  } else if (spec.id === 'forged_clearance') {
+    const created = await mintItem(client, owner, 'item:quiet_pier_manifest');
+    outputs.push({ id: created.id, templateId: 'item:quiet_pier_manifest', quantity: 1 });
+    const prevHeat = Number(ch.heat || 0);
+    ch.heat = Math.max(0, prevHeat - 6);
+    extras.heatReduced = Math.round((prevHeat - ch.heat) * 10) / 10;
+    if (bonusMatQty > 0) {
+      await grantMaterial(client, owner, 'mat:wire', bonusMatQty);
+      outputs.push({ templateId: 'mat:wire', quantity: bonusMatQty, quality: 'standard' });
+    }
+  } else if (spec.id === 'high_roller_kit') {
+    const created = await mintItem(client, owner, 'item:signal_jammer');
+    const steelQty = 1 + bonusMatQty;
+    await grantMaterial(client, owner, 'material:hardened_steel', steelQty);
+    outputs.push(
+      { id: created.id, templateId: 'item:signal_jammer', quantity: 1 },
+      { templateId: 'material:hardened_steel', quantity: steelQty, quality: 'standard' },
+    );
+  } else if (spec.precursorQty) {
+    const partQty = 1 + bonusMatQty;
+    h.owned.makings.vim = Number(h.owned.makings?.vim || 0) + Number(spec.precursorQty);
+    await grantMaterial(client, owner, 'mat:salvage_parts', partQty);
+    outputs = [
+      { drugId: 'vim', precursorQty: spec.precursorQty },
+      { templateId: 'mat:salvage_parts', quantity: partQty, quality: 'standard' },
+    ];
+  } else if (!spec.templateId) {
+    const primaryTpl = spec.id === 'steel' ? 'mat:scrap_steel' : 'mat:salvage_parts';
+    const primaryQty = 2 + bonusMatQty;
+    await grantMaterial(client, owner, primaryTpl, primaryQty);
+    await grantMaterial(client, owner, 'mat:wire', 2);
+    outputs = [
+      { templateId: primaryTpl, quantity: primaryQty, quality: 'standard' },
+      { templateId: 'mat:wire', quantity: 2, quality: 'standard' },
+    ];
+  } else {
+    const created = await mintItem(client, owner, spec.templateId);
+    outputs = [{ id: created.id, templateId: spec.templateId, quantity: 1 }];
+    if (bonusMatQty > 0) {
+      await grantMaterial(client, owner, 'mat:salvage_parts', bonusMatQty);
+      outputs.push({ templateId: 'mat:salvage_parts', quantity: bonusMatQty, quality: 'standard' });
+    }
+  }
+  return {
+    ok: true,
+    op: 'business_produce',
+    businessId: bizId,
+    kindName: businessOf(r.kind)?.name || r.kind,
+    product: spec.id,
+    productName: spec.name,
+    cargoConsumed: { goodId: pickCargo.good_id, qty: unitsToConsume },
+    cashCost: effectiveCashCost,
+    ...(freightSurge ? { freightSurgeDiscount: true } : {}),
+    ...(cratesGained > 0 ? { cratesGained } : {}),
+    ...(spec.precursorQty ? { precursorGained: spec.precursorQty } : {}),
+    ...extras,
+    outputs,
+  };
+}
+
+export async function produceAtFront(pool: DbPool, accountId: DomainValue, businessId: DomainValue, body: DomainValue = {}, _idempotencyKey: DomainValue = null) {
+  const acct = String(accountId || '').trim();
+  return withCharacter(pool, acct, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+    produceAtFrontInTx(ch, businessId, body, client, h));
 }
 
 // Wave 7 — Handle-Based B2B Supply Order Book (`GET/POST /v1/business/b2b`, `/fill`, `/cancel`):
