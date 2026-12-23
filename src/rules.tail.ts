@@ -5121,7 +5121,7 @@ export function statPerksOf(rawMuscle: DomainValue, rawCunning: DomainValue, raw
 
   const convoyGuardBonus = Math.round(statSat(muscle, 45, 12));
   const meltAmmoMult = round4(1 + statSat(muscle, 45, 0.20));
-  const frontDefenseBonus = Math.round(statSat(muscle, 45, 15));
+  const frontDefenseBonus = Math.round(statSat(muscle, 45, 12));
   const boxingCoachMult = round4(1 + statSat(muscle, 45, 0.12));
   const brawlBtkBonus = round4(statSat(muscle, 45, 0.10));
 
