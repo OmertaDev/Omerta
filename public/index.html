@@ -8988,18 +8988,18 @@
     world: ['world objects', 'knowledge', 'evidence', 'provenance', 'cooperative operation', 'foundry archive'],
     deck: ['raw json', 'api response', 'console', 'developer'],
   };
-  // grouped + journey-ordered so the 22 screens read as clusters, not a flat wall
+  // grouped + journey-ordered into 7 focused top-level hubs (overlapping sub-screens stay deep-linkable via hub switchers)
   const TAB_GROUPS = [
     ['', ['start']],
-    ['Streets', ['streets', 'garage', 'life', 'city']],
+    ['Streets', ['streets', 'garage', 'life', 'city', 'fieldwork', 'desk']],
     ['Earners', ['kitchen', 'empire', 'business', 'scores', 'market', 'port']],
     ['Vice', ['den', 'speakeasy', 'boxing', 'races', 'stable']],
     ['Blood', ['pvp', 'loans', 'law', 'pen', 'wire']],
     ['Family', ['family', 'world', 'map', 'deeds', 'crew', 'discover', 'profile']],
-    ['Legit', ['portfolio', 'estate', 'store']],
-    ['Desk', ['desk', 'fieldwork']],
-    ['', ['deck']],
+    ['Legit', ['portfolio', 'estate', 'store', 'deck']],
   ];
+  const hubBar = (activeId, items) => `<div class="row" style="gap:6px;flex-wrap:wrap;margin:0 0 10px">${items.map(([id, label]) =>
+    `<button type="button" class="act${id === activeId ? ' prime' : ''}" data-go-tab="${esc(id)}" style="font-size:11.5px;padding:4px 10px">${esc(label)}</button>`).join('')}</div>`;
   // THE SCREEN PLATES — one image per screen (public/art, served by GET /art/:file). A screen that
   // isn't in here simply gets no plate; the raw deck deliberately has none, because it is a tool
   // rather than a place. `city` borrows the wide skyline the landing uses — it IS the city.
@@ -10143,6 +10143,7 @@
       : '';
     const production = PX.production(g.territory || []);
     t.innerHTML = `
+      ${hubBar('family', [['family', 'Family HQ'], ['map', 'Territory Map'], ['world', 'Command Center'], ['deeds', 'Street Deeds']])}
       <h2>[${esc(g.tag)}] ${esc(g.name)}${g.seal ? ` <span class="chip">${g.seal}</span>` : ''}${g.foundation ? ` <span class="chip good">${g.foundation}</span>` : ''} — you are ${me.gang.role}</h2>
       ${heroBand([
         { v: '$' + fmt(g.treasury), label: 'treasury', cls: 'neon' },
@@ -10161,7 +10162,8 @@
         const activeWars = Array.isArray(wr.activeWars) ? wr.activeWars : [];
         const myWar = activeWars.find((w) => w.isMine) || activeWars[0] || null;
         const chronicles = Array.isArray(wr.recentChronicles) ? wr.recentChronicles : [];
-        if (!myWar && !chronicles.length) return '';
+        const recentWars = Array.isArray(wr.recentWars) ? wr.recentWars : [];
+        if (!myWar && !chronicles.length && !recentWars.length) return '';
         const tot = myWar ? Math.max(1, Number(myWar.us.score || 0) + Number(myWar.them.score || 0)) : 1;
         const usPct = myWar ? Math.round((Number(myWar.us.score || 0) / tot) * 100) : 50;
         const shareText = myWar
@@ -10190,8 +10192,10 @@
               <button type="button" class="act" id="war-room-copy">Copy War Dispatch</button>
             </div>
           </div>` : ''}
-          ${chronicles.length ? `<div class="d" style="font-size:11.5px"><b>Recent War Chronicles:</b> ${chronicles.slice(0, 4).map((c) => `${esc(c.headline)}`).join(' · ')}</div>` : ''}`;
-        return sect('fam-war-room', 'War Room & Chronicles', myWar ? `${activeWars.length} live war${activeWars.length === 1 ? '' : 's'} · rival T2+ fronts & shareable dispatches` : `${chronicles.length} recent chronicle${chronicles.length === 1 ? '' : 's'}`, body, Boolean(myWar?.isMine));
+          ${recentWars.length ? `<div style="margin-top:6px"><div class="d" style="font-size:11.5px;color:var(--gold)"><b>Settled War Receipts</b></div>
+            ${recentWars.slice(0, 4).map((rw) => `<div class="d" style="font-size:11.5px;margin-top:3px">· <b>${esc(rw.winnerName)}</b> def. ${esc(rw.loserName)} (${fmt(rw.winnerScore)}–${fmt(rw.loserScore)} · ops ${fmt(rw.winnerOps)}–${fmt(rw.loserOps)})${rw.spoils > 0 ? ` · spoils $${fmt(rw.spoils)}` : ''}${rw.garrisonStripped > 0 ? ` · -${fmt(rw.garrisonStripped)} garrison (${esc(rw.districtPressured || '')})` : ''}${rw.mvpName ? ` · MVP <b>${esc(rw.mvpName)}</b>` : ''}${rw.truceSeconds > 0 ? ` · <span class="chip">72h truce ${mins(rw.truceSeconds)}</span>` : ''}</div>`).join('')}</div>` : ''}
+          ${chronicles.length ? `<div class="d" style="font-size:11.5px;margin-top:6px"><b>Recent War Chronicles:</b> ${chronicles.slice(0, 4).map((c) => `${esc(c.headline)}`).join(' · ')}</div>` : ''}`;
+        return sect('fam-war-room', 'War Room & Chronicles', myWar ? `${activeWars.length} live war${activeWars.length === 1 ? '' : 's'} · rival T2+ fronts & shareable dispatches` : `${recentWars.length || chronicles.length} recent record${(recentWars.length || chronicles.length) === 1 ? '' : 's'}`, body, Boolean(myWar?.isMine));
       })()}
       <div class="card" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
         <span class="t">Armory &amp; Recruiting</span>
@@ -14854,6 +14858,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const spreadPct = cheap && rich ? Math.round((rich[1] / cheap[1] - 1) * 100) : 0;
     const tkb = c.tickerBallot;
     t.innerHTML = `
+      ${hubBar('city', [['city', 'City Events & Seasons'], ['fieldwork', 'Quest Journal'], ['desk', 'Content Desk']])}
       ${shp.material ? `<div class="card"><span class="t" style="color:var(--neon)">📦 THE SHIPMENT — ${esc(shp.material)}</span>
         <div class="d">It lands at <b>${esc(shp.districtName || shp.district || '')}</b> today. First come — the whole city shares
           ${shp.cityCap} crates a day and nobody takes more than ${shp.perPlayer}. It's the one thing money can't just buy:
@@ -16565,6 +16570,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">lifetime cash washed through your own fronts, back when the wash years ran — $${fmt(me.launderer.washed || 0)} <span style="color:var(--dim)">(a closed book: laundering is history, the title survives death)</span>
         ${(me.frontTitles || []).map((x) => `<span class="chip good">${x}</span>`).join(' ')}
         · <a href="#" id="launderer-board">the biggest money-men →</a></div><div id="launderer-lb"></div></div>` : ''}
+      ${hubBar('empire', [['empire', 'Contested Fronts & Rackets'], ['business', 'Business Desk (Production & B2B)']])}
       <h2 data-retro-empire-target="fronts">Your Contested Fronts (${owned.length})
         <button class="act" data-do="POST /v1/business/collect" style="margin-left:8px"${groundOff('The take')}>collect all</button>
         <button class="act" data-do="POST /v1/business/upkeep">pay the pad${(() => { const o = owned.reduce((a, b) => a + (Number(b.upkeepOwed) || 0), 0); return o > 0 ? ` — $${fmt(o)} owed` : ''; })()}</button></h2>
@@ -18949,6 +18955,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       tribute: () => `${d.who || 'someone'} kicked tribute up to the family`,
       war_declared: () => `WAR: ${d.attacker || d.by || 'a family'} declared on ${d.defender || d.on || 'a rival'}`,
       war_over: () => `the war is over — ${d.winner || 'a family'} took it`,
+      war_mvp: () => `🏆 War MVP vs ${d.against || 'rivals'} (${d.winnerScore ?? 0}–${d.loserScore ?? 0}) — +${d.steelAwarded || 2} Cut Swiss Steel, +${d.prestigeAwarded || 10} prestige`,
+      season_milestone_won: () => `🏅 ${d.label || 'Season Milestone'} (#${d.rank || 1}) — +${d.prestige || 0} prestige, +${d.steel || 0} Cut Swiss Steel${d.gearName ? ` + ${d.gearName}` : ''}`,
       npc_aggression: () => `${d.family || 'an outfit'} have opened hostilities${d.target ? ` on the ${d.target}` : ' on your family'} — their guns are coming`,
       npc_pact_signed: () => `${d.npc || d.family || 'an outfit'} came to the table — a peace pact is sworn`,
       npc_alliance: () => `${d.a || 'an outfit'} and ${d.b || 'another'} have sworn an alliance`,

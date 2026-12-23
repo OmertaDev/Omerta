@@ -3623,7 +3623,12 @@ export async function buildServer() {
     | { kind: 'loan_fund_request'; requestId: string }
     | { kind: 'loan_buy_paper'; loanId: string }
     | { kind: 'book_claim'; chapterId: string }
-    | { kind: 'pass_claim' };
+    | { kind: 'pass_claim' }
+    | { kind: 'hotloot_upgrade'; lootId: string; catalystLootId?: string; useMaterials?: boolean }
+    | { kind: 'hotloot_market_buy'; listingId: string }
+    | { kind: 'workshop_craft_mod'; modId: string }
+    | { kind: 'referendum_vote'; proposalId: string; choice: string }
+    | { kind: 'gang_war_action'; actionId: string };
 
   const parseAgentDispatchCommand = (
     action: DomainRow,
@@ -3891,6 +3896,33 @@ export async function buildServer() {
         return ok({ kind: 'hotloot_activate', lootId: tail('/v1/hot-loot/').replace(/\/activate$/, '') });
       case 'hotloot_salvage':
         return ok({ kind: 'hotloot_salvage', lootId: tail('/v1/hot-loot/').replace(/\/salvage$/, '') });
+      case 'hotloot_upgrade':
+        return ok({
+          kind: 'hotloot_upgrade',
+          lootId: tail('/v1/hot-loot/').replace(/\/upgrade$/, ''),
+          ...(action.body?.catalystLootId ? { catalystLootId: String(action.body.catalystLootId) } : {}),
+        });
+      case 'hotloot_market_buy':
+        return ok({
+          kind: 'hotloot_market_buy',
+          listingId: tail('/v1/hot-loot/market/').replace(/\/buy$/, ''),
+        });
+      case 'workshop_craft_mod':
+        return ok({
+          kind: 'workshop_craft_mod',
+          modId: tail('/v1/workshop/craft/'),
+        });
+      case 'referendum_vote':
+        return ok({
+          kind: 'referendum_vote',
+          proposalId: String(action.body?.proposalId || ''),
+          choice: String(action.body?.choice || 'yes'),
+        });
+      case 'gang_war_action':
+        return ok({
+          kind: 'gang_war_action',
+          actionId: String(action.body?.actionId || ''),
+        });
       case 'hustle_advance':
         return ok({ kind: 'hustle_advance' });
       case 'primetime_siege_join':
@@ -4059,6 +4091,16 @@ export async function buildServer() {
         return HotLoot.activateHotBurner(ch, cmd.lootId, client, h);
       case 'hotloot_salvage':
         return HotLoot.salvageHotLoot(ch, cmd.lootId, client, h);
+      case 'hotloot_upgrade':
+        return HotLoot.upgradeHotLoot(ch, cmd.lootId, { catalystLootId: cmd.catalystLootId || null }, client, h);
+      case 'hotloot_market_buy':
+        return HotLoot.buyHotLootListing(ch, cmd.listingId, client, h);
+      case 'workshop_craft_mod':
+        return E.craft(ch, cmd.modId, client, h, {});
+      case 'referendum_vote':
+        return castReferendumVote(ch, { proposalId: cmd.proposalId, choice: cmd.choice }, client, h);
+      case 'gang_war_action':
+        return S.executeWarAction(ch, cmd.actionId, client, h);
       case 'hustle_advance':
         return Hustle.advanceHustle(ch, client, h, undefined);
       case 'primetime_siege_join':
@@ -4214,13 +4256,14 @@ export async function buildServer() {
     const loanBuyPaperMatch = /^loan:buy_paper:([^:]+)$/.exec(actionId);
     const rescueMatch = /^rescue:([^:]+)$/.exec(actionId);
     const duelMatch = /^duel:challenge:([^:]+)$/.exec(actionId);
+    const hotLootMarketBuyMatch = /^hotloot:market:buy:([^:]+)$/.exec(actionId);
     const clueAnswer = typeof req.body?.clueAnswer === 'string'
       ? req.body.clueAnswer
       : (typeof req.body?.answerId === 'string' ? req.body.answerId : undefined);
     const needsCrossAccountCheck = Boolean(
       rescueMatch || duelMatch || (loanMatch && loanMatch[1] !== 'house')
       || loanCollectMatch || loanFundMatch || loanBuyPaperMatch
-      || b2bFillMatch || retainerFillMatch || flashpointCoopMatch || favorRunMatch,
+      || b2bFillMatch || retainerFillMatch || flashpointCoopMatch || favorRunMatch || hotLootMarketBuyMatch,
     );
     if (needsCrossAccountCheck) {
       const preTurn = await readAgentTurn(req.user.sub, { compact });
@@ -4276,6 +4319,13 @@ export async function buildServer() {
         const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
         const fRow = (await client.query("SELECT poster_character FROM favors WHERE id=$1 AND status='open'", [favorRunMatch[1]])).rows[0];
         const ids = [...new Set([meRow?.id, fRow?.poster_character].filter(Boolean))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    } : hotLootMarketBuyMatch ? {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const lRow = (await client.query('SELECT seller_character_id FROM hot_loot_listings WHERE id=$1', [hotLootMarketBuyMatch[1]])).rows[0];
+        const ids = [...new Set([meRow?.id, lRow?.seller_character_id].filter(Boolean).map(String))].sort();
         for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
       },
     } : actionId === 'bank:deposit'

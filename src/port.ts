@@ -9,6 +9,7 @@ import { activeDecree } from './commission.ts';
 import { laneHeat, heatLane } from './notoriety.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { pactActive } from './diplomacy.ts';
+import { recordInfrastructureWarPoints } from './social/shared.ts';
 import { activeDistrictRacketAura } from './territory.ts';
 
 async function smugglerRep(client: PoolClientLike, accountId: DomainValue) {
@@ -299,10 +300,10 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
     gainRespect(h, ch, 10 + Math.min(25, Math.floor(sale / 10000)));
     await bumpMastery(client, h, ch, 'seamanship', 'port'); // THE TRADES — the clean LANDING is the seamanship, warehouse or fence
     if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'port', 1);
+    const routeLvl = Number(route.minLvl || 1);
     let hotLootDrop: Record<string, unknown> | null = null;
     await client.query('SAVEPOINT port_run_hl');
     try {
-      const routeLvl = Number(route.minLvl || 1);
       const hl = await rollActivityHotLoot(client, h, ch, {
         source: 'port_run',
         dropChance: Math.min(0.45, 0.20 + (routeLvl >= 20 ? 0.12 : routeLvl >= 12 ? 0.06 : 0)),
@@ -315,6 +316,8 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
     } catch {
       await client.query('ROLLBACK TO SAVEPOINT port_run_hl').catch(() => {});
     }
+    const steelBonus = routeLvl >= 25 ? 1 : 0;
+    if (steelBonus > 0) ch.shipment = Number(ch.shipment || 0) + steelBonus;
     if (precursors) {
       const rankIdx = tradeRankIdx(Number(ch.trade_rep || 0));
       const unlocked = DRUGS.filter((d) => d.unlock <= rankIdx);
@@ -343,6 +346,7 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
         ok: true, interdicted: false,
         precursors: { drug: drug.id, drugName: drug.name, qty: makingsQty, crates },
         cost: Number(boat.run_cost), toll, route: route.id, routeName: route.name,
+        ...(steelBonus ? { steelBonus } : {}),
         ...(hotLootDrop ? { hotLootDrop } : {}),
       };
     }
@@ -352,6 +356,7 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
       await h.track(client, ch.account_id, 'port', { act: 'warehouse', route: route.id, value: sale });
       return {
         ok: true, interdicted: false, warehoused: sale, cost: Number(boat.run_cost), route: route.id, routeName: route.name,
+        ...(steelBonus ? { steelBonus } : {}),
         ...(hotLootDrop ? { hotLootDrop } : {}),
       };
     }
@@ -366,6 +371,7 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
     return {
       ok: true, interdicted: false, landed: sale, cost: Number(boat.run_cost), escortCost: escortSpent,
       net: sale - Number(boat.run_cost) - escortSpent - toll, toll, route: route.id, routeName: route.name,
+      ...(steelBonus ? { steelBonus } : {}),
       ...(hotLootDrop ? { hotLootDrop } : {}),
     };
   }
@@ -525,8 +531,18 @@ export async function interceptRun(ch: CharacterRecord, targetBoatId: DomainValu
     } catch {
       await client.query('ROLLBACK TO SAVEPOINT piracy_hl').catch(() => {});
     }
+    let warOpsPoints = 0;
+    if (boat.character_id && h.owned.gangId) {
+      const runnerGangId = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [boat.character_id])).rows[0]?.gang_id || null;
+      if (runnerGangId && runnerGangId !== h.owned.gangId) {
+        const warNext = await recordInfrastructureWarPoints(client, h.owned.gangId, runnerGangId, 3, ch.id);
+        if (warNext > 0) warOpsPoints = 3;
+      }
+    }
+    const steelBonus = (warOpsPoints > 0 || Number(route?.minLvl || 1) >= 20) ? 1 : 0;
+    if (steelBonus > 0) ch.shipment = Number(ch.shipment || 0) + steelBonus;
     await h.track(client, ch.account_id, 'port', { act: 'piracy', win: true, take });
-    return { ok: true, op: 'piracy', win: true, take, route: boat.run_route, routeName: route?.name, ...(hotLootDrop ? { hotLootDrop } : {}) };
+    return { ok: true, op: 'piracy', win: true, take, route: boat.run_route, routeName: route?.name, ...(warOpsPoints ? { warOpsPoints } : {}), ...(steelBonus ? { steelBonus } : {}), ...(hotLootDrop ? { hotLootDrop } : {}) };
   }
   ch.health = Math.max(1, Number(ch.health) - (20 + rand(20)));
   ch.hosp_until = new Date(Date.now() + S.FAIL_HOSP_MS);

@@ -68,6 +68,24 @@ export interface WarRoomSnapshot {
     type: string;
     headline: string;
   }>;
+  recentWars: Array<{
+    id: string;
+    winnerGang: string | null;
+    loserGang: string | null;
+    winnerName: string;
+    loserName: string;
+    winnerScore: number;
+    loserScore: number;
+    winnerOps: number;
+    loserOps: number;
+    spoils: number;
+    garrisonStripped: number;
+    districtPressured: string | null;
+    mvpName: string | null;
+    mvpPoints: number;
+    truceSeconds: number;
+    settledAt: string;
+  }>;
 }
 
 function warPairId(a: string, b: string): string {
@@ -246,6 +264,37 @@ export async function buildWarRoom(
       warTipoffSeconds = Math.max(0, Math.ceil((new Date(myTimers.war_tipoff_until).getTime() - nowMs) / 1000));
     }
   }
+  let recentWars: WarRoomSnapshot['recentWars'] = [];
+  try {
+    const histRows = (await client.query(
+      `SELECT id, winner_gang, loser_gang, winner_name, loser_name,
+              winner_score, loser_score, winner_ops, loser_ops, spoils,
+              garrison_stripped, district_pressured, mvp_name, mvp_points, truce_until, settled_at
+         FROM family_war_history
+        ORDER BY settled_at DESC
+        LIMIT 8`,
+    )).rows as Array<Record<string, unknown>>;
+    recentWars = histRows.map((r) => ({
+      id: String(r.id),
+      winnerGang: r.winner_gang ? String(r.winner_gang) : null,
+      loserGang: r.loser_gang ? String(r.loser_gang) : null,
+      winnerName: String(r.winner_name || ''),
+      loserName: String(r.loser_name || ''),
+      winnerScore: Number(r.winner_score || 0),
+      loserScore: Number(r.loser_score || 0),
+      winnerOps: Number(r.winner_ops || 0),
+      loserOps: Number(r.loser_ops || 0),
+      spoils: Number(r.spoils || 0),
+      garrisonStripped: Number(r.garrison_stripped || 0),
+      districtPressured: r.district_pressured ? String(r.district_pressured) : null,
+      mvpName: r.mvp_name ? String(r.mvp_name) : null,
+      mvpPoints: Number(r.mvp_points || 0),
+      truceSeconds: r.truce_until ? Math.max(0, Math.ceil((new Date(String(r.truce_until)).getTime() - nowMs) / 1000)) : 0,
+      settledAt: new Date(String(r.settled_at)).toISOString(),
+    }));
+  } catch {
+    recentWars = [];
+  }
   return {
     myGangId,
     warActionCdSeconds,
@@ -253,6 +302,7 @@ export async function buildWarRoom(
     warActions: WAR_ACTIONS,
     activeWars,
     recentChronicles,
+    recentWars,
   };
 }
 

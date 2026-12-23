@@ -1,7 +1,7 @@
 import type { AccountPersistentRecord, CharacterRecord, DomainRow, DomainValue, OwnedState, Queryable } from './types.ts';
 // THE AGENT TURN — one compact, personalized observation for an autonomous player. Agent reads share
 import crypto from 'node:crypto';
-import { ASSETS, BLACK_MARKET, BOXING, BUSINESSES, CLUES, CONSTANTS, CONVOY, CORNER, CRIMES, DISTRICTS, DRUGS, DUELS, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, UNDERWORLD, VESTS, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, kitchenOf, ladderFx, levelOf, loanOwed, makingsPriceOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, tradeRankIdx, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
+import { ASSETS, BLACK_MARKET, BOXING, BUSINESSES, CLUES, COMBAT_MODS, CONSTANTS, CONVOY, CORNER, CRIMES, DISTRICTS, DRUGS, DUELS, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, HOT_LOOT_UPGRADE, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, UNDERWORLD, VESTS, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, hotLootUpgradeCostOf, kitchenOf, ladderFx, levelOf, loanOwed, makingsPriceOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, tradeRankIdx, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
 import { activeOrdinance } from './commission.ts';
 import { carChoiceQuote } from './car-choices.ts';
 import { healCostOf, npcMult, npcTier, view } from './game.ts';
@@ -23,7 +23,9 @@ import { exploreBoard } from './explore.ts';
 import { crimeRequiresMinigame } from './crime-minigame.ts';
 import { REQUIRED_PUZZLE_MISSIONS } from './task-puzzle-jobs.ts';
 import { CONCESSION_MIN_RAISE, MUNICIPAL_CONCESSIONS, capoDirectivesBoard, manhuntBoard, ricoBoard, tacticalBridgesOf } from './syndicate.ts';
-import { getHotLootBoard } from './hotloot.ts';
+import { getHotLootBoard, getHotLootMarket } from './hotloot.ts';
+import { referendumBoard } from './referendum.ts';
+import { WAR_ACTIONS } from './social/gangs.ts';
 import { hustleBoard } from './hustle.ts';
 import { statusNow as primeTimeStatusNow } from './primetime.ts';
 import { duelBoard } from './duels.ts';
@@ -2345,6 +2347,128 @@ async function hotLootAndActivityActions(
           cost: {}, reward: { pity: Number(target.salvagePity || 1) }, risk: { level: 'none' },
         }, { inventory: 180, confidence: 0.9,
           basis: 'Salvages surplus common Hot Loot into Tip-Off Gauge pity progress.' }));
+      }
+
+      // Endgame Agent Parity #1: Upgrade equipped Hot Gear (+1..+MAX) via duplicate catalyst or surplus cash.
+      const tierRank: Record<string, number> = { common: 1, uncommon: 2, rare: 3, epic: 4, immortal: 5 };
+      const upgradeTarget = items
+        .filter((i: DomainValue) => i.kind === 'gear' && i.equipped && !i.listed && Number(i.upgradeLevel || 0) < HOT_LOOT_UPGRADE.MAX_LEVEL)
+        .sort((a: DomainValue, b: DomainValue) => (tierRank[b.tier] || 0) - (tierRank[a.tier] || 0) || Number(a.upgradeLevel || 0) - Number(b.upgradeLevel || 0))[0];
+      if (upgradeTarget) {
+        const curUp = Math.max(0, Number(upgradeTarget.upgradeLevel || 0));
+        const catalyst = items.find((c: DomainValue) =>
+          c.id !== upgradeTarget.id && !c.equipped && !c.listed
+          && (tierRank[c.tier] || 0) >= (tierRank[upgradeTarget.tier] || 0)
+          && c.tier !== 'immortal');
+        if (catalyst) {
+          out.push(valued({
+            id: `hotloot:upgrade:${upgradeTarget.id}`, kind: 'hotloot_upgrade',
+            label: `Upgrade ${upgradeTarget.name} to +${curUp + 1} (using ${catalyst.name} catalyst)`,
+            method: 'POST', path: `/v1/hot-loot/${upgradeTarget.id}/upgrade`, body: { catalystLootId: catalyst.id }, executable: true,
+            cost: {}, reward: { upgradeLevel: curUp + 1, itemId: upgradeTarget.itemId }, risk: { level: 'none' },
+          }, { inventory: 650 + (tierRank[upgradeTarget.tier] || 1) * 180, confidence: 0.95,
+            basis: 'Upgrades equipped Hot Gear using a duplicate/spare catalyst with zero cash outlay.' }));
+        } else {
+          const upCost = hotLootUpgradeCostOf(upgradeTarget.tier, curUp);
+          if (upCost > 0 && cash - upCost >= reserve + 25_000) {
+            out.push(valued({
+              id: `hotloot:upgrade:${upgradeTarget.id}`, kind: 'hotloot_upgrade',
+              label: `Upgrade ${upgradeTarget.name} to +${curUp + 1} ($${upCost.toLocaleString()})`,
+              method: 'POST', path: `/v1/hot-loot/${upgradeTarget.id}/upgrade`, body: {}, executable: true,
+              cost: { cash: upCost }, reward: { upgradeLevel: curUp + 1, itemId: upgradeTarget.itemId }, risk: { level: 'none' },
+            }, { cash: -Math.round(upCost * 0.25), inventory: upCost + 550, confidence: 0.85,
+              basis: 'Invests surplus cash into upgrading equipped Hot Gear.' }));
+          }
+        }
+      }
+
+      // Endgame Agent Parity #2: Buy rare/epic Hot Gear off the player marketplace when upgrading loadout.
+      const bestEquippedTier = Math.max(0, ...items.filter((i: DomainValue) => i.kind === 'gear' && i.equipped).map((i: DomainValue) => tierRank[i.tier] || 0));
+      const needsBetterGear = equippedCount < hotLootSlotsOf(lvl) || bestEquippedTier < 3;
+      if (lvl >= 5 && needsBetterGear && cash >= reserve + 75_000 && !witproActive(ch)) {
+        try {
+          const mkt = await getHotLootMarket(ch, {}, db);
+          const budget = Math.min(250_000, cash - reserve - 50_000);
+          const bestBuy = (mkt.listings || [])
+            .filter((l: DomainValue) => !l.isMine && l.kind === 'gear' && (l.tier === 'rare' || l.tier === 'epic')
+              && lvl >= Math.max(Number(l.minLvl || 1), Number(hotLootTierOf(l.tier).minLvl || 1))
+              && Number(l.priceCash) > 0 && Number(l.priceCash) <= budget)
+            .sort((a: DomainValue, b: DomainValue) => (tierRank[b.tier] || 0) - (tierRank[a.tier] || 0) || Number(a.priceCash) - Number(b.priceCash))[0];
+          if (bestBuy) {
+            out.push(valued({
+              id: `hotloot:market:buy:${bestBuy.id}`, kind: 'hotloot_market_buy',
+              label: `Buy ${bestBuy.name} (${bestBuy.tier}) on Hot Loot Market for $${Number(bestBuy.priceCash).toLocaleString()}`,
+              method: 'POST', path: `/v1/hot-loot/market/${bestBuy.id}/buy`, body: {}, executable: true,
+              cost: { cash: Number(bestBuy.priceCash) }, reward: { itemId: bestBuy.itemId, tier: bestBuy.tier }, risk: { level: 'none' },
+            }, { cash: -Math.round(Number(bestBuy.priceCash) * 0.2), inventory: Number(bestBuy.priceCash) + (bestBuy.tier === 'epic' ? 1400 : 800), confidence: 0.85,
+              basis: 'Acquires high-tier Hot Gear from the shared marketplace within surplus budget.' }));
+          }
+        } catch { /* optional Hot Loot market scan */ }
+      }
+
+      // Endgame Agent Parity #3: Craft Apex Steel Combat Mods (L35+ / L45+ / L60+) when Steel & cash are ready.
+      const steel = Math.max(0, Math.floor(Number(ch.shipment || 0)));
+      if (lvl >= 35 && steel >= 3 && !witproActive(ch)) {
+        const ownedItems = (owned?.items || {}) as Record<string, number>;
+        const craftableMod = COMBAT_MODS.find((m) =>
+          lvl >= m.minLvl && Number(ownedItems[m.id] || 0) <= 0
+          && steel >= m.steel && cash - m.cash >= reserve + 50_000);
+        if (craftableMod) {
+          out.push(valued({
+            id: `workshop:craft:${craftableMod.id}`, kind: 'workshop_craft_mod',
+            label: `Craft Steel Combat Mod: ${craftableMod.name} (${craftableMod.steel} steel + $${craftableMod.cash.toLocaleString()})`,
+            method: 'POST', path: `/v1/workshop/craft/${craftableMod.id}`, body: {}, executable: true,
+            cost: { cash: craftableMod.cash, steel: craftableMod.steel }, reward: { modId: craftableMod.id }, risk: { level: 'none' },
+          }, { inventory: craftableMod.cash + 1200, respect: 8, confidence: 0.95,
+            basis: 'Crafts permanent per-life Apex Steel Combat Mod for gunfire, armor, or L35+ signal-lock edge.' }));
+        }
+      }
+
+      // Endgame Agent Parity #4: Participate in active City Referendum votes (L5+, zero cost).
+      if (lvl >= 5) {
+        try {
+          const refBoard = await referendumBoard(db, ch.account_id);
+          const openProp = (refBoard.proposals || []).find((p: DomainValue) => !p.myChoice);
+          if (openProp) {
+            out.push(valued({
+              id: `referendum:vote:${openProp.id}`, kind: 'referendum_vote',
+              label: `Vote YES on City Referendum: ${openProp.title}`,
+              method: 'POST', path: '/v1/referendum/vote', body: { proposalId: openProp.id, choice: 'yes' }, executable: true,
+              cost: {}, reward: { proposalId: openProp.id }, risk: { level: 'none' },
+            }, { respect: 1, inventory: 10, confidence: 1,
+              basis: 'Zero-cost city governance ballot in the current 14-day referendum cycle.' }));
+          }
+        } catch { /* optional referendum check */ }
+      }
+
+      // Endgame Agent Parity #5: Boss / Underboss Family War-Room Tactical Operations during active Family Wars.
+      if (owned?.gangId && (owned.gangRole === 'boss' || owned.gangRole === 'underboss') && !witproActive(ch)) {
+        try {
+          const gRow = (await db.query(
+            'SELECT id, treasury, ammo_bank, war_with, war_until, war_action_cd_until, war_tipoff_until FROM gangs WHERE id=$1',
+            [owned.gangId],
+          )).rows[0] as Record<string, unknown> | undefined;
+          const nowMs = Date.now();
+          const atWar = Boolean(gRow?.war_with && gRow?.war_until && new Date(String(gRow.war_until)).getTime() > nowMs);
+          const cdFree = !gRow?.war_action_cd_until || new Date(String(gRow.war_action_cd_until)).getTime() <= nowMs;
+          if (atWar && cdFree) {
+            const treas = Number(gRow?.treasury || 0);
+            const ammoBank = Number(gRow?.ammo_bank || 0);
+            const tipoffFree = !gRow?.war_tipoff_until || new Date(String(gRow.war_tipoff_until)).getTime() <= nowMs;
+            const preferredId = ammoBank < 300 ? 'war_supply_drop' : (tipoffFree ? 'precinct_tipoff' : 'siege_artillery');
+            const def = WAR_ACTIONS.find((a) => a.id === preferredId && treas >= a.cost + 500_000)
+              || WAR_ACTIONS.find((a) => treas >= a.cost + 500_000);
+            if (def) {
+              out.push(valued({
+                id: `gang:war:action:${def.id}`, kind: 'gang_war_action',
+                label: `Authorize Family War Op: ${def.name} ($${def.cost.toLocaleString()} treasury)`,
+                method: 'POST', path: '/v1/gangs/war/action', body: { actionId: def.id }, executable: true,
+                cost: { treasury: def.cost }, reward: { warOpsPoints: def.warOpsPoints }, risk: { level: 'low' },
+              }, { treasury: -Math.round(def.cost * 0.1), respect: def.warOpsPoints * 25, inventory: 900, confidence: 0.9,
+                basis: 'Executes a family treasury war-room operation during an active war while preserving a $500k treasury buffer.' }));
+            }
+          }
+        } catch { /* optional war action read */ }
       }
     } catch { /* optional Hot Loot read */ }
     return out;

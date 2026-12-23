@@ -1,11 +1,33 @@
-import type { DbPool, DomainValue, PoolClientLike } from './types.ts';
+import type { CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE SEASON HAS AN ENDING — the arc over the 90-day (3-month) season.
 import { SEASON_LEN, SEASON_PHASES, SEASON_ACTS, HALFTIME_CUP_DAY, OPENING_SPRINT_DAYS, seasonPhaseOf, seasonPhaseLeft, seasonActOf, seasonActLeft, seasonDayOf, seasonDaysLeft,
-         seasonIdxOf, seasonModOf, DISTRICTS, M3, LANDMARKS } from './rules.ts';
+         seasonIdxOf, seasonModOf, DISTRICTS, M3, LANDMARKS, HOT_LOOT_CATALOG } from './rules.ts';
 import { seasonStanding, captureSeasonSnapshots } from './standing.ts';
 import { clearArenaCache, computeSeasonCupWinners, type SeasonCupWinner } from './arena.ts';
 import { activeReferendumEffects } from './referendum.ts';
+import { grantHotLootItem } from './hotloot.ts';
 import crypto from 'node:crypto';
+
+interface MilestoneAwardRow {
+  milestone: string;
+  rank: number | string;
+  account_id: string;
+  character_id: string;
+  character_name: string;
+  is_agent: boolean;
+  score: number | string;
+  prestige_awarded: number | string;
+  steel_awarded: number | string;
+  settled_at: string | Date;
+}
+
+function pickMilestoneGear(tierId: string) {
+  const catalog = Array.isArray(HOT_LOOT_CATALOG) ? HOT_LOOT_CATALOG : [];
+  const matches = catalog.filter((it: DomainValue) => it && it.kind === 'gear' && String(it.tier) === tierId);
+  const pool = matches.length ? matches : catalog.filter((it: DomainValue) => it && it.kind === 'gear');
+  if (!pool.length) return null;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
 
 // ── THE CLOCK, published ──────────────────────────────────────────────────────────────────────
 export async function seasonBoard(pool: DbPool, limit = 12) {
@@ -84,6 +106,41 @@ export async function seasonBoard(pool: DbPool, limit = 12) {
   } catch {
     halftimeLeaders = [];
   }
+  let sprintPodium: Array<{ rank: number; name: string; isAgent: boolean; score: number; prestigeAwarded: number; steelAwarded: number; settledAt: string | Date }> = [];
+  let halftimePodium: Array<{ rank: number; name: string; isAgent: boolean; score: number; prestigeAwarded: number; steelAwarded: number; settledAt: string | Date }> = [];
+  let sprintSettledFlag = false;
+  let halftimeSettledFlag = false;
+  try {
+    const sr = (await pool.query(
+      'SELECT sprint_settled, halftime_settled FROM season_records WHERE season=$1',
+      [season],
+    )).rows[0] as { sprint_settled?: boolean; halftime_settled?: boolean } | undefined;
+    sprintSettledFlag = Boolean(sr?.sprint_settled);
+    halftimeSettledFlag = Boolean(sr?.halftime_settled);
+    const awRows = (await pool.query(
+      `SELECT milestone, rank, account_id, character_id, character_name, is_agent, score, prestige_awarded, steel_awarded, settled_at
+         FROM season_milestone_awards
+        WHERE season=$1
+        ORDER BY milestone ASC, rank ASC`,
+      [season],
+    )).rows as MilestoneAwardRow[];
+    for (const r of awRows) {
+      const entry = {
+        rank: Number(r.rank),
+        name: String(r.character_name),
+        isAgent: Boolean(r.is_agent),
+        score: Number(r.score || 0),
+        prestigeAwarded: Number(r.prestige_awarded || 0),
+        steelAwarded: Number(r.steel_awarded || 0),
+        settledAt: r.settled_at,
+      };
+      if (r.milestone === 'opening_sprint') sprintPodium.push(entry);
+      else if (r.milestone === 'halftime_cup') halftimePodium.push(entry);
+    }
+  } catch {
+    sprintPodium = [];
+    halftimePodium = [];
+  }
   return {
     season,
     day: curDay, of: SEASON_LEN,
@@ -107,17 +164,20 @@ export async function seasonBoard(pool: DbPool, limit = 12) {
     halftimeCup: {
       day: HALFTIME_CUP_DAY,
       active: curDay > OPENING_SPRINT_DAYS && curDay <= HALFTIME_CUP_DAY,
-      settled: curDay > HALFTIME_CUP_DAY,
+      settled: halftimeSettledFlag || halftimePodium.length > 0 || curDay > HALFTIME_CUP_DAY,
       daysUntil: Math.max(0, HALFTIME_CUP_DAY - curDay),
-      blurb: 'Day-45 mid-season showdown scored on seasonal kills, crew heists, and cartel routs.',
+      blurb: 'Day-45 mid-season showdown scored on seasonal kills, crew heists, and cartel routs. Top 3 earn prestige, Cut Swiss Steel & Hot Gear.',
       leaders: halftimeLeaders,
+      podium: halftimePodium,
     },
     openingSprint: {
       active: sprintActive,
+      settled: sprintSettledFlag || sprintPodium.length > 0 || !sprintActive,
       sprintDays: OPENING_SPRINT_DAYS,
       daysLeft: sprintDaysLeft,
       blurb: 'Fair Day-1 seasonal sprint scored on Daily Caper bests, Clean-Hands streaks, and seasonal kills — zero legacy treasury advantage.',
       leaders: sprintLeaders,
+      podium: sprintPodium,
     },
     reckoning: phase.id === 'reckoning' ? {
       contestMsMult: phase.contestMsMult, floorMult: phase.floorMult, watchWindowMult: phase.watchWindowMult,
@@ -360,4 +420,159 @@ export async function applySeasonDecompression(client: PoolClientLike, season: n
     landmarksDecayed,
     snapshotsCaptured: snapshots.captured,
   };
+}
+
+// ── OPENING SPRINT (DAY 7) & HALFTIME CUP (DAY 45) ATOMIC SETTLEMENT ──────────────────────────
+const MILESTONE_REWARD_TIERS = {
+  opening_sprint: [
+    { rank: 1, prestige: 15, steel: 2, gearTier: 'rare' as string | null, label: 'Opening Sprint Champion' },
+    { rank: 2, prestige: 8, steel: 1, gearTier: null, label: 'Opening Sprint Runner-Up' },
+    { rank: 3, prestige: 5, steel: 1, gearTier: null, label: 'Opening Sprint Podium' },
+  ],
+  halftime_cup: [
+    { rank: 1, prestige: 30, steel: 3, gearTier: 'epic' as string | null, label: 'Halftime Cup Champion' },
+    { rank: 2, prestige: 18, steel: 2, gearTier: 'rare' as string | null, label: 'Halftime Cup Runner-Up' },
+    { rank: 3, prestige: 10, steel: 1, gearTier: null, label: 'Halftime Cup Podium' },
+  ],
+};
+
+export async function settleSeasonMilestones(
+  pool: DbPool,
+  opts: { season?: number; day?: number } = {},
+) {
+  const season = opts.season !== undefined ? Math.floor(Number(opts.season)) : seasonIdxOf();
+  const curDay = opts.day !== undefined ? Math.floor(Number(opts.day)) : (seasonDayOf() + 1);
+  const dueSprint = curDay > OPENING_SPRINT_DAYS;
+  const dueHalftime = curDay > HALFTIME_CUP_DAY;
+  if (!dueSprint && !dueHalftime) {
+    return { season, day: curDay, sprintAwarded: 0, halftimeAwarded: 0 };
+  }
+
+  let sprintAwarded = 0;
+  let halftimeAwarded = 0;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      'INSERT INTO season_records (season, mod_id, crowned, decompressed, duel_champion_awarded) VALUES ($1, $2, false, false, false) ON CONFLICT (season) DO NOTHING',
+      [season, seasonModOf(season).id],
+    );
+
+    const settleOne = async (
+      milestone: 'opening_sprint' | 'halftime_cup',
+      latchCol: 'sprint_settled' | 'halftime_settled',
+      candidates: Array<{ id: string; account_id: string; name: string; is_agent: boolean; score: number }>,
+    ) => {
+      const latch = await client.query(
+        `UPDATE season_records SET ${latchCol}=true WHERE season=$1 AND NOT ${latchCol} RETURNING season`,
+        [season],
+      );
+      if (!latch.rowCount) return 0;
+      const tiers = MILESTONE_REWARD_TIERS[milestone];
+      let awarded = 0;
+      for (let i = 0; i < Math.min(tiers.length, candidates.length); i++) {
+        const w = candidates[i];
+        const tier = tiers[i];
+        if (!w || w.score <= 0) continue;
+        const ins = await client.query(
+          `INSERT INTO season_milestone_awards
+             (season, milestone, rank, account_id, character_id, character_name, is_agent, score, prestige_awarded, steel_awarded, settled_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())
+           ON CONFLICT (season, milestone, rank) DO NOTHING
+           RETURNING rank`,
+          [season, milestone, tier.rank, w.account_id, w.id, w.name, Boolean(w.is_agent), w.score, tier.prestige, tier.steel],
+        );
+        if (!ins.rowCount) continue;
+        if (tier.prestige > 0) {
+          await client.query(
+            'UPDATE account_persistent SET prestige = COALESCE(prestige, 0) + $2 WHERE account_id=$1',
+            [w.account_id, tier.prestige],
+          );
+        }
+        if (tier.steel > 0) {
+          await client.query(
+            'UPDATE characters SET shipment = COALESCE(shipment, 0) + $2 WHERE id=$1 AND alive',
+            [w.id, tier.steel],
+          );
+        }
+        let gearName: string | null = null;
+        if (tier.gearTier) {
+          const itemDef = pickMilestoneGear(tier.gearTier);
+          if (itemDef) {
+            await client.query('SAVEPOINT milestone_gear');
+            try {
+              await grantHotLootItem(client, { id: w.id, account_id: w.account_id } as CharacterRecord, itemDef, { source: milestone });
+              gearName = String(itemDef.name || itemDef.id);
+              await client.query('RELEASE SAVEPOINT milestone_gear');
+            } catch {
+              await client.query('ROLLBACK TO SAVEPOINT milestone_gear').catch(() => {});
+            }
+          }
+        }
+        await client.query(
+          'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1,$2,$3,$4)',
+          [
+            crypto.randomUUID(),
+            w.id,
+            'season_milestone_won',
+            JSON.stringify({
+              season,
+              milestone,
+              rank: tier.rank,
+              label: tier.label,
+              score: w.score,
+              prestige: tier.prestige,
+              steel: tier.steel,
+              ...(gearName ? { gearName } : {}),
+            }),
+          ],
+        );
+        awarded++;
+      }
+      return awarded;
+    };
+
+    if (dueSprint) {
+      const sRows = (await client.query(
+        `SELECT c.id, c.account_id, c.name, COALESCE(ap.agent_flag, false) AS is_agent,
+                (COALESCE(ap.caper_best_score, 0) + COALESCE(c.season_kills, 0) * 180 + COALESCE(ap.clean_streak_best, 0) * 45 + COALESCE(ap.caper_streak, 0) * 60) AS score
+           FROM characters c
+           JOIN account_persistent ap ON ap.account_id = c.account_id
+          WHERE c.alive AND NOT COALESCE(c.is_npc, false) AND NOT COALESCE(ap.npc_flag, false)
+          ORDER BY score DESC, c.name ASC
+          LIMIT 3`,
+      )).rows as Array<{ id: string; account_id: string; name: string; is_agent: boolean; score: number | string }>;
+      sprintAwarded = await settleOne(
+        'opening_sprint',
+        'sprint_settled',
+        sRows.map((r) => ({ ...r, score: Math.floor(Number(r.score || 0)) })).filter((r) => r.score > 0),
+      );
+    }
+
+    if (dueHalftime) {
+      const hRows = (await client.query(
+        `SELECT c.id, c.account_id, c.name, COALESCE(ap.agent_flag, false) AS is_agent,
+                (COALESCE(c.season_kills, 0) * 200 + COALESCE(ap.heists_pulled, 0) * 120 + FLOOR(SQRT(GREATEST(0, COALESCE(ap.cartel_damage, 0)))) * 2) AS score
+           FROM characters c
+           JOIN account_persistent ap ON ap.account_id = c.account_id
+          WHERE c.alive AND NOT COALESCE(c.is_npc, false) AND NOT COALESCE(ap.npc_flag, false)
+          ORDER BY score DESC, c.name ASC
+          LIMIT 3`,
+      )).rows as Array<{ id: string; account_id: string; name: string; is_agent: boolean; score: number | string }>;
+      halftimeAwarded = await settleOne(
+        'halftime_cup',
+        'halftime_settled',
+        hRows.map((r) => ({ ...r, score: Math.floor(Number(r.score || 0)) })).filter((r) => r.score > 0),
+      );
+    }
+
+    await client.query('COMMIT');
+    if (sprintAwarded > 0 || halftimeAwarded > 0) clearArenaCache(pool);
+    return { season, day: curDay, sprintAwarded, halftimeAwarded };
+  } catch (error: DomainValue) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }
