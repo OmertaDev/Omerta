@@ -43,9 +43,26 @@ async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValu
   else await client.query('INSERT INTO megaproject_contributions (project_id, account_id, contributed) VALUES ($1,$2,$3)',
     [p.id, ch.account_id, total]);
   const mon = megaMonumentAt(p.seq) || { name: p.monument };
+  const target = Number(p.target);
+  const phasesCrossed: Array<{ index: number; name: string; pct: number; perk: string }> = [];
+  let phasePrestigeAwarded = 0;
+  const phaseDefs = Array.isArray(MEGAPROJECT.PHASES) ? MEGAPROJECT.PHASES : [];
   for (const m of MEGAPROJECT.MILESTONES) {
-    if (before < Number(p.target) * m && after >= Number(p.target) * m && after < Number(p.target))
+    if (before < target * m && after >= target * m && after < target) {
       bus.emit('streets', { type: 'megaproject_milestone', monument: mon.name, pct: Math.round(m * 100) });
+      const phase = phaseDefs.find((ph: DomainValue) => Math.abs(Number(ph.frac) - m) < 1e-6);
+      if (phase) {
+        phasesCrossed.push({ index: Number(phase.index), name: String(phase.name), pct: Number(phase.pct), perk: String(phase.perk) });
+        const bonus = Math.max(0, Number(phase.prestigeBonus || 0));
+        if (bonus > 0) {
+          await client.query(
+            'UPDATE account_persistent SET prestige = COALESCE(prestige, 0) + $2 WHERE account_id=$1',
+            [ch.account_id, bonus],
+          );
+          phasePrestigeAwarded += bonus;
+        }
+      }
+    }
   }
   let completed = false;
   let eraUntil: Date | null = null;
@@ -82,7 +99,9 @@ async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValu
     bus.emit('streets', { type: 'megaproject_complete', monument: mon.name, architect: archName, leadGang });
   }
   return { credited: value, progress: after, target: Number(p.target), completed,
-    yourTotal: total, monument: mon.name, ...(completed ? { eraUntil, leadGang } : {}) };
+    yourTotal: total, monument: mon.name,
+    ...(phasesCrossed.length ? { phasesCrossed, phasePrestigeAwarded } : {}),
+    ...(completed ? { eraUntil, leadGang } : {}) };
 }
 
 // ── the three contribution rails ──
@@ -224,20 +243,74 @@ export async function activeMonumentEras(db: Queryable) {
   });
 }
 
+export async function activeMonumentPhaseBonus(db: Queryable, districtId: DomainValue) {
+  const none = {
+    phaseIndex: 0,
+    phaseName: null as string | null,
+    monument: null as string | null,
+    district: null as string | null,
+    cityCrimeRepMult: 1,
+    districtScrutinyMult: 1,
+    districtHotLootBonus: 0,
+  };
+  try {
+    const cur = (await db.query(
+      "SELECT monument, seq, progress, target FROM megaprojects WHERE status='building' ORDER BY seq ASC LIMIT 1",
+    )).rows[0];
+    if (!cur) return none;
+    const target = Math.max(1, Number(cur.target || 0));
+    const progress = Math.max(0, Number(cur.progress || 0));
+    const mon = megaMonumentAt(Number(cur.seq)) || { id: cur.monument, name: cur.monument, district: null };
+    const phaseDefs = Array.isArray(MEGAPROJECT.PHASES) ? MEGAPROJECT.PHASES : [];
+    let unlocked: DomainValue = null;
+    for (const ph of phaseDefs) {
+      if (progress >= target * Number(ph.frac)) unlocked = ph;
+    }
+    if (!unlocked) return none;
+    const sameDistrict = Boolean(districtId && mon.district && String(mon.district) === String(districtId));
+    return {
+      phaseIndex: Number(unlocked.index || 0),
+      phaseName: String(unlocked.name || ''),
+      monument: String(mon.id || cur.monument),
+      district: mon.district ? String(mon.district) : null,
+      cityCrimeRepMult: Number(unlocked.cityCrimeRepMult || 1),
+      districtScrutinyMult: sameDistrict ? Number(unlocked.districtScrutinyMult || 1) : 1,
+      districtHotLootBonus: sameDistrict ? Number(unlocked.districtHotLootBonus || 0) : 0,
+    };
+  } catch {
+    return none;
+  }
+}
+
 export async function activeMonumentEraBonus(db: Queryable, districtId: DomainValue, gangId: DomainValue = null) {
   try {
     const eras = await activeMonumentEras(db);
+    const phase = await activeMonumentPhaseBonus(db, districtId);
     if (!eras.length) {
-      return { activeCount: 0, crimeRepMult: 1, districtHotLootBonus: 0, isArchitectFamily: false };
+      return {
+        activeCount: 0,
+        crimeRepMult: phase.cityCrimeRepMult,
+        districtHotLootBonus: phase.districtHotLootBonus,
+        isArchitectFamily: false,
+        activePhaseIndex: phase.phaseIndex,
+        activePhaseName: phase.phaseName,
+      };
     }
     const isArchitectFamily = Boolean(gangId && eras.some((e: DomainValue) => e.leadGang === gangId));
     const districtEra = eras.find((e: DomainValue) => e.district === districtId) || null;
     const isDistrictArchitect = Boolean(gangId && districtEra?.leadGang === gangId);
-    const crimeRepMult = isArchitectFamily ? 1.15 : 1.10;
-    const districtHotLootBonus = districtEra ? (isDistrictArchitect ? 0.225 : 0.15) : 0;
-    return { activeCount: eras.length, crimeRepMult, districtHotLootBonus, isArchitectFamily };
+    const eraCrimeRepMult = isArchitectFamily ? 1.15 : 1.10;
+    const eraHotLootBonus = districtEra ? (isDistrictArchitect ? 0.225 : 0.15) : 0;
+    return {
+      activeCount: eras.length,
+      crimeRepMult: Math.max(eraCrimeRepMult, phase.cityCrimeRepMult),
+      districtHotLootBonus: Math.max(eraHotLootBonus, phase.districtHotLootBonus),
+      isArchitectFamily,
+      activePhaseIndex: phase.phaseIndex,
+      activePhaseName: phase.phaseName,
+    };
   } catch {
-    return { activeCount: 0, crimeRepMult: 1, districtHotLootBonus: 0, isArchitectFamily: false };
+    return { activeCount: 0, crimeRepMult: 1, districtHotLootBonus: 0, isArchitectFamily: false, activePhaseIndex: 0, activePhaseName: null };
   }
 }
 
@@ -271,10 +344,23 @@ export async function megaBoard(pool: DomainValue, accountId: DomainValue) {
           tier: megaTierOf(above + 1), share: Number(mine.contributed) / Math.max(1, progress) };
       }
     }
+    const phaseDefs = Array.isArray(MEGAPROJECT.PHASES) ? MEGAPROJECT.PHASES : [];
+    const phases = phaseDefs.map((ph: DomainValue) => {
+      const threshold = Math.round(target * Number(ph.frac));
+      return {
+        index: Number(ph.index),
+        name: String(ph.name),
+        pct: Number(ph.pct),
+        threshold,
+        unlocked: progress >= threshold,
+        perk: String(ph.perk),
+      };
+    });
+    const activePhase = [...phases].reverse().find((ph) => ph.unlocked) || null;
     current = { monument: mon.id, name: mon.name, district: mon.district, blurb: mon.blurb,
       target, progress, remaining: Math.max(0, target - progress),
       pct: Math.min(100, Math.round((progress / target) * 100)),
-      started: !!cur, plaque, you,
+      started: !!cur, phases, activePhase, plaque, you,
       omrRate: MEGAPROJECT.OMR_RATE, minCash: MEGAPROJECT.MIN_CASH, minOmr: MEGAPROJECT.MIN_OMR };
   }
   const built = Number((await pool.query('SELECT monument_built FROM account_persistent WHERE account_id=$1', [accountId])).rows[0]?.monument_built || 0);

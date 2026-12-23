@@ -265,34 +265,41 @@ export async function publicCaperSeedBoard(db: Queryable, rawCode?: unknown, gho
     history: CaperStopHistoryEntry[];
   } | null = null;
   const targetGhost = typeof ghostName === 'string' ? ghostName.trim() : '';
-  if (targetGhost) {
-    const gRow = (await db.query(
+  const gRow = (targetGhost
+    ? await db.query(
       `SELECT character_name, is_agent, score, stop_index, status, perks_json, history_json
          FROM daily_caper_runs
         WHERE seed_code = $1 AND lower(character_name) = lower($2) AND status IN ('completed', 'busted')
         ORDER BY score DESC, finished_at ASC
         LIMIT 1`,
       [seedCode, targetGhost],
+    )
+    : await db.query(
+      `SELECT character_name, is_agent, score, stop_index, status, perks_json, history_json
+         FROM daily_caper_runs
+        WHERE seed_code = $1 AND status IN ('completed', 'busted') AND score > 0
+        ORDER BY score DESC, finished_at ASC
+        LIMIT 1`,
+      [seedCode],
     )).rows[0] as {
-      character_name: string;
-      is_agent: boolean;
-      score: number;
-      stop_index: number;
-      status: string;
-      perks_json: string;
-      history_json: string;
-    } | undefined;
-    if (gRow) {
-      ghost = {
-        name: gRow.character_name,
-        isAgent: Boolean(gRow.is_agent),
-        score: Number(gRow.score),
-        stopsCleared: Number(gRow.stop_index),
-        status: gRow.status,
-        perks: safeParseArray<string>(gRow.perks_json),
-        history: safeParseArray<CaperStopHistoryEntry>(gRow.history_json),
-      };
-    }
+    character_name: string;
+    is_agent: boolean;
+    score: number;
+    stop_index: number;
+    status: string;
+    perks_json: string;
+    history_json: string;
+  } | undefined;
+  if (gRow) {
+    ghost = {
+      name: gRow.character_name,
+      isAgent: Boolean(gRow.is_agent),
+      score: Number(gRow.score),
+      stopsCleared: Number(gRow.stop_index),
+      status: gRow.status,
+      perks: safeParseArray<string>(gRow.perks_json),
+      history: safeParseArray<CaperStopHistoryEntry>(gRow.history_json),
+    };
   }
   const nextResetMs = (today + 1) * 86400_000;
   const refEffects = await activeReferendumEffects(db, today);
@@ -471,13 +478,35 @@ async function finalizeRun(
     [ch.account_id, newBest, nextStreak, today],
   );
 
-  // Bounded once-per-day respect reward (zero cash, zero $OMR — §10.4 neutral).
+  // Bounded once-per-day respect reward + Ghost-Buster prestige bonus (zero cash, zero $OMR — §10.4 neutral).
   let respectGained = 0;
+  let ghostBusterPrestige = 0;
+  let beatGhostName: string | null = null;
   if (finalScore > 0) {
     const claimed = await takeAccountDailyClaim(client, String(ch.account_id), today, 'daily_caper', 'finish');
     if (claimed) {
       const baseRep = Math.min(45, Math.max(15, 15 + Number(row.stop_index) * 6));
       respectGained = gainRespect(h, ch, baseRep);
+    }
+    const rivalGhost = (await client.query(
+      `SELECT character_name, score
+         FROM daily_caper_runs
+        WHERE seed_code=$1 AND account_id<>$2 AND status IN ('completed', 'busted') AND score > 0
+        ORDER BY score DESC, finished_at ASC
+        LIMIT 1`,
+      [row.seed_code, ch.account_id],
+    )).rows[0] as { character_name?: string; score?: number } | undefined;
+    if (rivalGhost && finalScore > Number(rivalGhost.score || 0)) {
+      const ghostClaim = await takeAccountDailyClaim(client, String(ch.account_id), today, 'daily_caper_ghost', 'beat');
+      if (ghostClaim) {
+        ghostBusterPrestige = 5;
+        beatGhostName = String(rivalGhost.character_name || 'Ghost');
+        await client.query(
+          'UPDATE account_persistent SET prestige = COALESCE(prestige, 0) + $2 WHERE account_id=$1',
+          [ch.account_id, ghostBusterPrestige],
+        );
+        if (h.acct) h.acct.prestige = Number(h.acct.prestige || 0) + ghostBusterPrestige;
+      }
     }
   }
   await h.track(client, ch.account_id, 'caper_finish', {
@@ -485,9 +514,12 @@ async function finalizeRun(
     status: finalStatus,
     score: finalScore,
     stops: Number(row.stop_index),
+    ...(ghostBusterPrestige > 0 ? { ghostBusterPrestige, beatGhostName } : {}),
   });
   return {
     respectGained,
+    ghostBusterPrestige,
+    beatGhostName,
     personalBest: newBest,
     isNewBest: finalScore > prevBest,
     caperStreak: nextStreak,

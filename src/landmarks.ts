@@ -16,6 +16,17 @@ export async function dedicateLandmark(ch: CharacterRecord, districtId: DomainVa
   const cur = (await client.query('SELECT amount, holder_name, holder_account FROM landmarks WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (cur && amt <= Number(cur.amount))
     throw new GameError('outbid', `The current flex is ${Math.floor(Number(cur.amount))} $OMR — beat it to take the plaque.`);
+  const maxPerAcct = Math.max(1, Number(LANDMARKS.MAX_PER_ACCOUNT || 2));
+  const alreadyHoldsThis = Boolean(cur && String(cur.holder_account) === String(ch.account_id));
+  if (!alreadyHoldsThis) {
+    const heldCount = Number((await client.query(
+      'SELECT COUNT(*) n FROM landmarks WHERE holder_account=$1 AND district_id<>$2',
+      [ch.account_id, districtId],
+    )).rows[0]?.n || 0);
+    if (heldCount >= maxPerAcct) {
+      throw new GameError('landmark_cap', `A single house can patronize at most ${maxPerAcct} city landmarks at once — reinforce an existing plaque or let rivals contest another district.`);
+    }
+  }
   await spendOmr(client, h, amt, 'vanity:landmark'); // gates h.acct.omr, debits in-memory, ledgers the burn (vanity:% term)
   const acct = (await client.query('SELECT dynasty_name FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0];
   const name = (acct?.dynasty_name || ch.name || 'A nameless outfit').slice(0, 40);
@@ -31,13 +42,19 @@ export async function landmarkBoard(pool: Queryable) {
     .map((r: DomainValue) => [r.district_id, { name: r.holder_name, amount: Math.floor(Number(r.amount)) }]));
   return {
     minDedicate: LANDMARKS.MIN_DEDICATE,
-    landmarks: Object.entries(LANDMARKS.PLACES).map(([district, place]: DomainValue) => ({
-      district, place,
-      holder: held[district]?.name || null,
-      amount: held[district]?.amount || 0,
-      nextMin: held[district] ? held[district].amount + 1 : LANDMARKS.MIN_DEDICATE,
-      patronPerk: '-10% local front scrutiny & +15 seasonal standing',
-    })),
+    maxPerAccount: Math.max(1, Number(LANDMARKS.MAX_PER_ACCOUNT || 2)),
+    landmarks: Object.entries(LANDMARKS.PLACES).map(([district, place]: DomainValue) => {
+      const entry = held[district];
+      const nextMin = entry ? Math.max(LANDMARKS.MIN_DEDICATE, entry.amount + 1) : LANDMARKS.MIN_DEDICATE;
+      return {
+        district, place,
+        holder: entry?.name || null,
+        amount: entry?.amount || 0,
+        nextMin,
+        legacySubFloor: Boolean(entry && entry.amount < LANDMARKS.MIN_DEDICATE),
+        patronPerk: '-10% local front scrutiny & +15 seasonal standing',
+      };
+    }),
   };
 }
 

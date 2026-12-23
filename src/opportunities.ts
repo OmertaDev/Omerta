@@ -1,6 +1,6 @@
 import type { DomainValue } from './types.ts';
 // THE OPPORTUNITY BOARD — the agent-liquidity feature. One authenticated read that aggregates every open
-import { GOODS, DISTRICTS, priceBlock, goodMinLevelOf, AUCTION, CASINO, RACES, STABLE, WORLD, auctionLotsOf, weekOf, megaMonumentAt, worldNpcOf } from './rules.ts';
+import { GOODS, DISTRICTS, priceBlock, goodMinLevelOf, AUCTION, CASINO, RACES, STABLE, WORLD, auctionLotsOf, weekOf, megaMonumentAt, worldNpcOf, seasonActOf } from './rules.ts';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.ts';
 import { goodsLiquidityBoard, GOODS_MARKET } from './goodsmarket.ts';
 import { listContracts, bodyguardBoard } from './social.ts';
@@ -247,7 +247,36 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
           WHERE status = 'open'
           ORDER BY price ASC, created_at DESC
           LIMIT 15
-       ) t), '[]'::json) AS wg_listings`,
+       ) t), '[]'::json) AS wg_listings,
+       (SELECT row_to_json(t) FROM (
+         SELECT d.id AS district_id, d.npc_holder, COALESCE(w.strength, 0) AS strength
+           FROM districts d
+           LEFT JOIN world_npcs w ON w.npc_id = d.npc_holder
+          WHERE d.npc_holder IS NOT NULL
+          ORDER BY COALESCE(w.strength, 0) DESC, d.id ASC
+          LIMIT 1
+       ) t) AS crown_cartel,
+       (SELECT row_to_json(t) FROM (
+         SELECT d.holder_gang AS gang_id, g.name, g.tag, COUNT(*)::int AS cnt,
+                (SELECT d2.id FROM districts d2
+                  WHERE d2.holder_gang = d.holder_gang
+                  ORDER BY (CASE WHEN EXISTS (SELECT 1 FROM territory_rackets tr WHERE tr.district_id = d2.id AND tr.owner_gang = d.holder_gang) THEN 1 ELSE 0 END) ASC,
+                           d2.garrison ASC, d2.id ASC
+                  LIMIT 1) AS exposed_district,
+                (SELECT COUNT(*)::int FROM districts d3
+                  WHERE d3.holder_gang = d.holder_gang
+                    AND d3.seized_at IS NOT NULL AND d3.seized_at <= now() - interval '24 hours'
+                    AND NOT EXISTS (SELECT 1 FROM territory_rackets tr WHERE tr.district_id = d3.id AND tr.owner_gang = d.holder_gang)
+                    AND NOT EXISTS (SELECT 1 FROM sov_structures s WHERE s.district_id = d3.id AND s.gang_id = d.holder_gang AND s.upkeep_at > now() - interval '72 hours')
+                ) AS unfortified_cnt
+           FROM districts d
+           JOIN gangs g ON g.id = d.holder_gang AND NOT COALESCE(g.npc_flag, false)
+          WHERE d.holder_gang IS NOT NULL
+          GROUP BY d.holder_gang, g.name, g.tag, g.treasury
+         HAVING COUNT(*) >= 2
+          ORDER BY COUNT(*) DESC, g.treasury DESC, d.holder_gang ASC
+          LIMIT 1
+       ) t) AS crown_hegemon`,
     [ch?.account_id || '', retainerStaleCutoff, curWeek, raidCutoff],
   ).then((r: DomainValue) => r.rows[0] || {});
 
@@ -281,6 +310,44 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     bgBoard = await bodyguardBoard(pool, ch?.id || null);
     batch = await loadBatchedCityBoards();
   }
+
+  const curAct = seasonActOf();
+  const crownActive = curAct.id !== 'act1';
+  const rawCartel = crownActive && batch?.crown_cartel && typeof batch.crown_cartel === 'object'
+    ? (batch.crown_cartel as { district_id?: string; npc_holder?: string; strength?: number | string })
+    : null;
+  const cartelFix = rawCartel?.npc_holder ? worldNpcOf(rawCartel.npc_holder) : null;
+  const rawHeg = crownActive && batch?.crown_hegemon && typeof batch.crown_hegemon === 'object'
+    ? (batch.crown_hegemon as { gang_id?: string; name?: string; tag?: string | null; cnt?: number; exposed_district?: string | null; unfortified_cnt?: number })
+    : null;
+  const hegHeld = Number(rawHeg?.cnt || 0);
+  const hegUnfort = Number(rawHeg?.unfortified_cnt || 0);
+  const hegOverext = hegHeld >= 3 && hegUnfort >= 2;
+  const crownEscalation = {
+    active: crownActive,
+    actId: curAct.id,
+    actName: curAct.name,
+    cartelTarget: cartelFix && rawCartel?.district_id ? {
+      npcId: String(cartelFix.id),
+      name: String(cartelFix.name),
+      district: String(rawCartel.district_id),
+      strength: Math.max(0, Math.floor(Number(rawCartel.strength || cartelFix.max || 0))),
+      maxStrength: Math.max(1, Math.floor(Number(cartelFix.max || 1))),
+      hitPrestigeBonus: 1,
+      routPrestigeBonus: 2,
+      endpoint: `POST /v1/world/${cartelFix.id}/raid`,
+    } : null,
+    hegemonTarget: rawHeg?.gang_id ? {
+      gangId: String(rawHeg.gang_id),
+      name: String(rawHeg.name || 'Hegemon'),
+      tag: rawHeg.tag ? String(rawHeg.tag) : null,
+      districtsHeld: hegHeld,
+      exposedDistrict: rawHeg.exposed_district ? String(rawHeg.exposed_district) : null,
+      overextended: hegOverext,
+      claimDiscountPct: hegOverext ? 15 : 0,
+      endpoint: rawHeg.exposed_district ? `POST /v1/districts/${rawHeg.exposed_district}/claim` : 'GET /v1/districts',
+    } : null,
+  };
 
   const rowsOf = (key: string): Array<Record<string, unknown>> =>
     Array.isArray(batch?.[key]) ? (batch[key] as Array<Record<string, unknown>>) : [];
@@ -360,9 +427,18 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     }
   }
 
-  // 4a. BODYGUARDS — listed player/NPC protection contracts open for hire (`GET /v1/bodyguards`).
-  for (const g of (bgBoard.guards || [])) {
-    if (g.mine) continue;
+  // 4a. BODYGUARDS — cap to top 5 best value-per-hit contracts so stale listings cannot flood the opportunity board (full roster at GET /v1/bodyguards).
+  const OPPORTUNITIES_BODYGUARD_CAP = 5;
+  const openGuards = (bgBoard.guards || [])
+    .filter((g: DomainValue) => !g.mine)
+    .sort((a: DomainValue, b: DomainValue) => {
+      const aCostPerHit = Number(a.price || 0) / Math.max(1, Number(a.hitsAbsorbed || 1));
+      const bCostPerHit = Number(b.price || 0) / Math.max(1, Number(b.hitsAbsorbed || 1));
+      if (aCostPerHit !== bCostPerHit) return aCostPerHit - bCostPerHit;
+      if (Number(a.price || 0) !== Number(b.price || 0)) return Number(a.price || 0) - Number(b.price || 0);
+      return Number(b.level || 0) - Number(a.level || 0);
+    });
+  for (const g of openGuards.slice(0, OPPORTUNITIES_BODYGUARD_CAP)) {
     opportunities.push({
       type: 'bodyguard', reward: null, risk: 'none',
       action: 'hire', guardId: publicView ? null : g.id,
@@ -785,6 +861,39 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     });
   }
 
+  // 4t. ACT II-IV CROWN ESCALATION — rotating seasonal Cartel bounty (+25% Halftime cartel damage) & exposed hegemon turf.
+  if (crownEscalation?.active) {
+    if (crownEscalation.cartelTarget) {
+      const ct = crownEscalation.cartelTarget;
+      opportunities.push({
+        type: 'crown_escalation', reward: null, risk: 'high',
+        action: 'raid',
+        targetKind: 'cartel',
+        npcId: ct.npcId,
+        district: ct.district,
+        hitPrestigeBonus: ct.hitPrestigeBonus,
+        routPrestigeBonus: ct.routPrestigeBonus,
+        endpoint: ct.endpoint,
+        note: `Crown Escalation (${crownEscalation.actName}): Raid ${ct.name} in ${ct.district} for +${ct.hitPrestigeBonus} prestige/hit & +${ct.routPrestigeBonus} rout prestige`,
+      });
+    }
+    if (crownEscalation.hegemonTarget && crownEscalation.hegemonTarget.exposedDistrict) {
+      const ht = crownEscalation.hegemonTarget;
+      opportunities.push({
+        type: 'crown_escalation', reward: null, risk: 'high',
+        action: 'claim',
+        targetKind: 'hegemon',
+        gangName: ht.name,
+        gangTag: ht.tag,
+        district: ht.exposedDistrict,
+        overextended: ht.overextended,
+        claimDiscountPct: ht.claimDiscountPct,
+        endpoint: ht.endpoint,
+        note: `Crown Escalation (${crownEscalation.actName}): Challenge ${ht.name}'s ${ht.overextended ? 'unfortified ' : ''}turf in ${ht.exposedDistrict}${ht.claimDiscountPct > 0 ? ` (${ht.claimDiscountPct}% overextension discount)` : ''}`,
+      });
+    }
+  }
+
   // Rank the discrete opportunities: known reward first (desc), then everything else.
   opportunities.sort((a: DomainValue, b: DomainValue) => (b.reward || 0) - (a.reward || 0));
 
@@ -838,6 +947,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
       carAuctions: opportunities.filter((o: Record<string, unknown>) => o.type === 'car_auction').length,
       goodLots: opportunities.filter((o: Record<string, unknown>) => o.type === 'good_lot').length,
       bodyguards: opportunities.filter((o: Record<string, unknown>) => o.type === 'bodyguard').length,
+      bodyguardsTotal: openGuards.length,
       retainers: opportunities.filter((o: Record<string, unknown>) => o.type === 'retainer').length,
       boxingMainEvents: opportunities.filter((o: Record<string, unknown>) => o.type === 'boxing_main_event').length,
       grandPrix: opportunities.filter((o: Record<string, unknown>) => o.type === 'grand_prix').length,
@@ -853,7 +963,9 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
       ringPokerTables: opportunities.filter((o: Record<string, unknown>) => o.type === 'ring_poker').length,
       pokerTournaments: opportunities.filter((o: Record<string, unknown>) => o.type === 'poker_tournament').length,
       hotLootListings: opportunities.filter((o: Record<string, unknown>) => o.type === 'hot_loot_listing').length,
-      wgMaterialListings: opportunities.filter((o: Record<string, unknown>) => o.type === 'wg_material_listing').length },
+      wgMaterialListings: opportunities.filter((o: Record<string, unknown>) => o.type === 'wg_material_listing').length,
+      crownEscalations: opportunities.filter((o: Record<string, unknown>) => o.type === 'crown_escalation').length },
+    crownEscalation,
     opportunities,
     niches,
     note: 'Aggregated open economic actions + standing skill-loops with EV/risk signals. `best` is the single recommended move. Read-only. See GET /agents and GET /arena.',
