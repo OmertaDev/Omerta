@@ -173,28 +173,31 @@ try {
   assert.equal(cv2.body.statesmanRespectGained, 0, 'changing decree vote does not double-grant respect');
 
   // Agent Turn surfaces free gang_charter, territory_establish, megaproject_treasury for Don, and seat-claim gang_tribute for unseated Rival
+  const execTurnAction = async (token, kind) => {
+    let turn = (await call('GET', '/v1/agent/turn', token)).body;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const act = (turn.actions || []).find((a) => a.kind === kind && a.executable);
+      assert(act, `Agent Turn emits executable ${kind}`);
+      const res = await call('POST', '/v1/agent/act', token, { turnId: turn.turnId, actionId: act.id });
+      if (res.status === 409 && res.body?.error === 'stale_turn' && res.body?.turn) {
+        turn = res.body.turn;
+        continue;
+      }
+      assert.equal(res.status, 200, `${kind} via agent/act: ${JSON.stringify(res.body)}`);
+      return res;
+    }
+    assert.fail(`${kind} via agent/act stayed stale across retries`);
+  };
+
   const donTurn = await call('GET', '/v1/agent/turn', don.token);
   assert.equal(donTurn.status, 200);
-  const charterAct = donTurn.body.actions.find((a) => a.kind === 'gang_charter' && a.executable);
-  const estAct = donTurn.body.actions.find((a) => a.kind === 'territory_establish' && a.executable);
-  const megaAct = donTurn.body.actions.find((a) => a.kind === 'megaproject_treasury' && a.executable);
-  assert(charterAct, 'Agent Turn emits free gang_charter for unchartered Boss');
-  assert(estAct, 'Agent Turn emits territory_establish for empty held district with surplus treasury');
-  assert(megaAct, 'Agent Turn emits megaproject_treasury for $1M+ family treasury');
+  assert(donTurn.body.actions.find((a) => a.kind === 'gang_charter' && a.executable), 'Agent Turn emits free gang_charter for unchartered Boss');
+  assert(donTurn.body.actions.find((a) => a.kind === 'territory_establish' && a.executable), 'Agent Turn emits territory_establish for empty held district with surplus treasury');
+  assert(donTurn.body.actions.find((a) => a.kind === 'megaproject_treasury' && a.executable), 'Agent Turn emits megaproject_treasury for $1M+ family treasury');
 
-  const actCharter = await call('POST', '/v1/agent/act', don.token, { turnId: donTurn.body.turnId, actionId: charterAct.id });
-  assert.equal(actCharter.status, 200, `gang_charter via agent/act: ${JSON.stringify(actCharter.body)}`);
-
-  const donTurn2 = await call('GET', '/v1/agent/turn', don.token);
-  const estAct2 = donTurn2.body.actions.find((a) => a.kind === 'territory_establish' && a.executable);
-  const actEst = await call('POST', '/v1/agent/act', don.token, { turnId: donTurn2.body.turnId, actionId: estAct2.id });
-  assert.equal(actEst.status, 200, `territory_establish via agent/act: ${JSON.stringify(actEst.body)}`);
-
-  const rivalTurn = await call('GET', '/v1/agent/turn', rival.token);
-  const seatTrib = rivalTurn.body.actions.find((a) => a.kind === 'gang_tribute' && a.executable);
-  assert(seatTrib, 'Unseated family boss sees gang_tribute to claim an open Commission seat');
-  const actTrib = await call('POST', '/v1/agent/act', rival.token, { turnId: rivalTurn.body.turnId, actionId: seatTrib.id });
-  assert.equal(actTrib.status, 200, `gang_tribute via agent/act: ${JSON.stringify(actTrib.body)}`);
+  await execTurnAction(don.token, 'gang_charter');
+  await execTurnAction(don.token, 'territory_establish');
+  await execTurnAction(rival.token, 'gang_tribute');
 
   // ── PILLAR 3: Feed Cleanup & Redirected House-Agent Liquidity ─────────────────────────────────
   // Seed 8 bodyguards -> GET /v1/opportunities caps emitted bodyguards to 5
