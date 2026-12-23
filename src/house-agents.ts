@@ -2,42 +2,21 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE HOUSE AGENT SYNDICATE — four durable, labeled autonomous agents (`agent_flag = true`)
 import crypto from 'node:crypto';
 import * as G from './game.ts';
-import * as E from './economy.ts';
-import * as K from './kitchen.ts';
-import * as W from './growth.ts';
-import * as Book from './book.ts';
 import * as Boxing from './boxing.ts';
 import * as Business from './business.ts';
-import * as Career from './career.ts';
 import * as Casino from './casino.ts';
-import * as Clues from './clues.ts';
-import * as Convoy from './convoy.ts';
-import * as Corner from './corner.ts';
-import * as Crew from './crew.ts';
 import * as Heists from './heists.ts';
-import * as HotLoot from './hotloot.ts';
-import * as Hustle from './hustle.ts';
-import * as Law from './law.ts';
 import * as Loans from './loans.ts';
 import * as Market from './market.ts';
-import * as Pass from './pass.ts';
-import * as Pen from './pen.ts';
-import * as Port from './port.ts';
-import * as PrimeTime from './primetime.ts';
 import * as Races from './races.ts';
 import * as Ring from './ring.ts';
 import * as S from './social/defense.ts';
 import { rescue } from './social/combat.ts';
-import * as Skills from './skills.ts';
-import * as Sov from './sov.ts';
 import * as Speakeasy from './speakeasy.ts';
 import * as Stable from './stable.ts';
 import * as Syndicate from './syndicate.ts';
-import { currentFlashpointSlot, joinFlashpointCoop } from './flashpoints.ts';
-import * as Territory from './territory.ts';
-import * as Underworld from './underworld.ts';
+import { buildAgentActionLockHooks, performAgentAction } from './agent-dispatch.ts';
 import { agentTurn } from './agentturn.ts';
-import { crimeChallenge, crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.ts';
 import { residentBetMainEvent, seededToday, spawnResident } from './population.ts';
 import { BOXING, CASINO, DISTRICTS, EXCHANGE, LOAN, POPULATION, RACES, SPEAKEASY, STABLE, carCollateralValue, carVal, dayOf, goodPriceOf, seasonIdxOf, hospitalized, jailed, levelOf, loanOwed, safeHoused, witproActive } from './rules.ts';
 
@@ -57,293 +36,19 @@ const SKIP_KINDS = new Set([
   'business_produce',
 ]);
 
-function houseActionLockHooks(actionId: string) {
-  const crewHooks = Crew.agentActionLockHooks(actionId);
-  if (crewHooks) return crewHooks;
-  const b2bFillMatch = /^b2b:fill:([^:]+)$/.exec(actionId);
-  if (b2bFillMatch) {
-    return {
-      beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
-        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
-        const ordRow = (await client.query('SELECT buyer_account FROM business_b2b_orders WHERE id=$1', [b2bFillMatch[1]])).rows[0];
-        const buyerRow = ordRow?.buyer_account
-          ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [ordRow.buyer_account])).rows[0]
-          : null;
-        const ids = [...new Set([meRow?.id, buyerRow?.id].filter(Boolean))].sort();
-        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
-      },
-    };
-  }
-  const retainerFillMatch = /^retainer:fulfill:([^:]+)$/.exec(actionId);
-  if (retainerFillMatch) {
-    return {
-      beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
-        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
-        const retRow = (await client.query('SELECT employer_account FROM agent_retainers WHERE id=$1', [retainerFillMatch[1]])).rows[0];
-        const empRow = retRow?.employer_account
-          ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [retRow.employer_account])).rows[0]
-          : null;
-        const ids = [...new Set([meRow?.id, empRow?.id].filter(Boolean))].sort();
-        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
-      },
-    };
-  }
-  if (/^flashpoint:coop:([a-z]+)$/.test(actionId)) {
-    return {
-      beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
-        const slot = currentFlashpointSlot();
-        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
-        const peerRows = (await client.query(
-          'SELECT character_id FROM flashpoint_contributions WHERE slot=$1 AND NOT settled',
-          [slot],
-        )).rows as Array<{ character_id?: string }>;
-        const ids = [...new Set([meRow?.id, ...peerRows.map((r) => r.character_id)].filter((x): x is string => Boolean(x)))].sort();
-        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
-      },
-    };
-  }
-  if (actionId === 'bank:deposit') {
-    return {
-      beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
-        const me = (await client.query('SELECT id, welsher_debt, welsher_lender FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
-        if (!me || !(Number(me.welsher_debt || 0) > 0) || !me.welsher_lender || me.welsher_lender === me.id) return null;
-        for (const cid of [String(me.id), String(me.welsher_lender)].sort()) {
-          await client.query('SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid]);
-        }
-        return null;
-      },
-    };
-  }
-  return null;
-}
-
 function requiresCounterpartyLock(action: DomainValue) {
   const id = String(action?.id || '');
   if (id.startsWith('organization:crew:')) return true;
   if (/^b2b:fill:([^:]+)$/.test(id)) return true;
   if (/^retainer:fulfill:([^:]+)$/.test(id)) return true;
   if (/^flashpoint:coop:([a-z]+)$/.test(id)) return true;
+  if (/^hotloot:market:buy:([^:]+)$/.test(id)) return true;
+  if (/^wg:market:buy:([^:]+)$/.test(id)) return true;
   if (id === 'bank:deposit') return true;
   if (action?.kind === 'ally_rescue' || /^rescue:([^:]+)$/.test(id)) return true;
   if (action?.kind === 'loan_repay' && action?.path !== '/v1/loans/house/repay') return true;
   if (action?.kind === 'favor_run' || action?.kind === 'loan_collect' || action?.kind === 'loan_fund_request' || action?.kind === 'loan_buy_paper') return true;
   return false;
-}
-
-async function executeHouseAction(action: DomainValue, ch: CharacterRecord, client: PoolClientLike, h: ActionContext, policy: DomainValue) {
-  const tail = (prefix: DomainValue) => action.path.startsWith(prefix) ? action.path.slice(prefix.length) : '';
-  switch (action.kind) {
-    case 'crime': {
-      const crimeId = tail('/v1/crimes/');
-      const approach = action.body?.approach || 'standard';
-      let minigameResult = null;
-      if (crimeRequiresMinigame(crimeId)) {
-        const { minigame } = crimeChallenge(ch, crimeId, approach);
-        const forgiveMistake = await Syndicate.crimeLockForgiveCount(client, ch.account_id, ch.id);
-        minigameResult = verifyCrimeMinigame(ch, crimeId, approach, {
-          token: minigame.token,
-          moves: minigame.rounds.flat(),
-        }, { forgiveMistake, isAgent: !!h.acct?.agent_flag });
-      }
-      return G.doCrime(ch, crimeId, client, h, approach, undefined, minigameResult);
-    }
-    case 'onboard_claim':
-      return W.claimOnboard(ch, tail('/v1/onboard/').replace(/\/claim$/, ''), client, h);
-    case 'daily_claim':
-      return W.claimDaily(ch, tail('/v1/daily/').replace(/\/claim$/, ''), client, h);
-    case 'career_claim':
-      return Career.claimCareer(ch, tail('/v1/career/'), client, h);
-    case 'gym_train':
-      return G.train(ch, tail('/v1/train/'), client, h);
-    case 'hospital_heal':
-      return G.heal(ch, client, h);
-    case 'arbitrage_travel':
-    case 'restock_travel':
-    case 'retainer_travel':
-    case 'flashpoint_travel':
-    case 'convoy_travel':
-    case 'hustle_travel':
-      return G.travel(ch, tail('/v1/travel/'), client, h);
-    case 'arbitrage_buy':
-    case 'restock_buy':
-      return E.buyGood(ch, action.body?.goodId, action.body?.qty, client, h);
-    case 'arbitrage_sell':
-      return E.sellGood(ch, action.body?.goodId, action.body?.qty, client, h);
-    case 'market_fill':
-      return Market.fillOrder(ch, tail('/v1/market/').replace(/\/fill$/, ''), action.body?.qty, client, h);
-    case 'shop_buy_asset':
-      return E.buyAsset(ch, tail('/v1/assets/').replace(/\/buy$/, ''), client, h);
-    case 'shop_buy_gun':
-      return E.buyGun(ch, tail('/v1/armory/gun/').replace(/\/buy$/, ''), client, h);
-    case 'shop_buy_ammo':
-      return E.buyAmmo(ch, client, h);
-    case 'garage_getaway':
-      return E.stageGetawayCar(ch, tail('/v1/garage/').replace(/\/getaway$/, ''), client, h);
-    case 'garage_manage': {
-      if (action.path === '/v1/garage/boost') return E.boostCar(ch, client, h);
-      if (action.path.endsWith('/melt')) return E.meltCar(ch, tail('/v1/garage/').replace(/\/melt$/, ''), client, h);
-      if (action.path.endsWith('/fence')) return E.fenceCar(ch, tail('/v1/garage/').replace(/\/fence$/, ''), client, h);
-      if (action.path.endsWith('/repair')) return E.repairCar(ch, tail('/v1/garage/').replace(/\/repair$/, ''), client, h);
-      return null;
-    }
-    case 'empire_growth': {
-      if (action.path === '/v1/kitchen/lab/upgrade') return K.upgradeLab(ch, client, h);
-      if (action.path.startsWith('/v1/kitchen/makings/')) return K.buyMakings(ch, tail('/v1/kitchen/makings/'), action.body?.qty, client, h);
-      if (action.path.startsWith('/v1/rackets/') && action.path.endsWith('/buy'))
-        return E.buyRacket(ch, tail('/v1/rackets/').replace(/\/buy$/, ''), client, h);
-      if (action.path.startsWith('/v1/rackets/') && action.path.endsWith('/upgrade'))
-        return E.upgradeRacket(ch, tail('/v1/rackets/').replace(/\/upgrade$/, ''), client, h);
-      if (action.path === '/v1/convoy')
-        return Convoy.openConvoy(ch, action.body?.to, action.body?.goodId, action.body?.qty, client, h);
-      if (action.path === '/v1/convoy/load')
-        return Convoy.loadConvoy(ch, action.body?.goodId, action.body?.qty, client, h);
-      if (action.path === '/v1/path') return W.choosePath(ch, action.body?.path, client, h);
-      if (action.path.startsWith('/v1/skills/')) return Skills.learnSkill(ch, tail('/v1/skills/'), client, h);
-      if (action.path.startsWith('/v1/missions/')) return W.doMission(ch, tail('/v1/missions/'), client, h);
-      if (action.path === '/v1/streets/manhunt/evade') return Syndicate.evadeManhunt(ch, client, h);
-      if (action.path === '/v1/streets/manhunt/decoy') return Syndicate.armManhuntDecoy(ch, client, h);
-      if (action.path === '/v1/syndicate/rico/clear') return Syndicate.clearRicoExposure(ch, action.body?.mode, client, h);
-      if (action.path === '/v1/safehouse') return S.enterSafehouse(ch, client, h);
-      if (action.path === '/v1/heist') return W.heist(ch, client, h);
-      if (action.path === '/v1/territory/upkeep') return Territory.payTerritoryUpkeep(ch, client, h);
-      if (action.path.startsWith('/v1/armory/gun/') && action.path.endsWith('/equip'))
-        return E.equipGun(ch, tail('/v1/armory/gun/').replace(/\/equip$/, ''), client, h);
-      if (action.path.startsWith('/v1/armory/vest/'))
-        return E.buyVest(ch, tail('/v1/armory/vest/'), client, h);
-      if (action.path === '/v1/law/bribe') return Law.bribe(ch, client, h);
-      if (action.path === '/v1/law/retainer') return Law.retainer(ch, client, h);
-      if (action.path === '/v1/law/plea') return Law.plea(ch, client, h);
-      if (action.path.startsWith('/v1/port/boat/'))
-        return Port.buyBoat(ch, tail('/v1/port/boat/'), client, h);
-      if (action.path.startsWith('/v1/port/run/'))
-        return Port.launchRun(ch, tail('/v1/port/run/'), action.body?.route, !!action.body?.escort, client, h);
-      if (action.path.startsWith('/v1/port/collect/'))
-        return Port.collectRun(ch, tail('/v1/port/collect/'), action.body?.precursors ? { precursors: true } : !!action.body?.warehouse, client, h);
-      if (action.path === '/v1/port/fence') return Port.fenceContraband(ch, client, h);
-      if (action.path === '/v1/syndicate/will') return Syndicate.setUnderworldWill(ch, action.body?.kind, client, h);
-      if (action.path === '/v1/syndicate/city-intel') return Syndicate.claimCityIntelAdvantage(ch, {}, client, h);
-      if (action.path.startsWith('/v1/business/b2b/') && action.path.endsWith('/fill'))
-        return Business.fillB2bOrder(ch, tail('/v1/business/b2b/').replace(/\/fill$/, ''), client, h);
-      if (action.path.startsWith('/v1/convoy/') && action.path.endsWith('/escort'))
-        return Convoy.claimConvoyEscort(ch, tail('/v1/convoy/').replace(/\/escort$/, ''), client, h);
-      if (action.path === '/v1/concessions/claim-refund')
-        return Syndicate.claimConcessionRefund(ch, client, h);
-      if (action.path.startsWith('/v1/concessions/') && action.path.endsWith('/bid'))
-        return Syndicate.bidConcession(ch, tail('/v1/concessions/').replace(/\/bid$/, ''), action.body?.amount, client, h);
-      if (action.path === '/v1/races/npc')
-        return Races.raceNpc(ch, action.body?.car, action.body?.tier, !!action.body?.nos, client, h);
-      return null;
-    }
-    case 'kitchen_collect':
-      return K.collect(ch, client, h);
-    case 'kitchen_cook':
-      return K.cook(ch, action.body?.drugId, action.body?.qty, client, h);
-    case 'kitchen_deal':
-      return K.deal(ch, action.body?.drugId, action.body?.qty, client, h);
-    case 'convoy_depart':
-      return Convoy.departConvoy(ch, action.body?.guards, !!action.body?.insure, client, h);
-    case 'convoy_collect':
-      return Convoy.collectConvoy(ch, tail('/v1/convoy/').replace(/\/collect$/, ''), client, h);
-    case 'heist_join':
-      return Heists.joinHeist(ch, tail('/v1/heists/').replace(/\/join$/, ''), action.body?.role, client, h);
-    case 'heist_commit':
-      return Heists.commitHeistRole(ch, tail('/v1/heists/').replace(/\/commit$/, ''), client, h);
-    case 'loan_offer':
-      return Loans.offerLoan(ch, action.body || {}, client, h);
-    case 'loan_repay':
-      if (action.path === '/v1/loans/house/repay') return Loans.repayHouseLoan(ch, client, h);
-      return null;
-    case 'business_buy':
-      return Business.buyBusiness(ch, tail('/v1/business/').replace(/\/buy$/, ''), client, h);
-    case 'business_upkeep':
-      return Business.payBusinessUpkeep(ch, client, h, { maxCash: action.cost?.cash || 0, minimumReserve: policy?.cashReserve || 1000 });
-    case 'business_upgrade':
-      return Business.upgradeBusiness(ch, tail('/v1/business/').replace(/\/upgrade$/, ''), client, h);
-    case 'business_collect':
-      return Business.collectBusiness(ch, client, h);
-    case 'territory_collect':
-      return Territory.collectTerritory(ch, client, h);
-    case 'syndicate_claim':
-      return Syndicate.claimSyndicateTribute(ch, client, h);
-    case 'syndicate_rounds':
-      return Syndicate.runSyndicateRounds(ch, client, h, action.body || { safeOnly: true });
-    case 'retainer_fulfill':
-      return Syndicate.fulfillAgentRetainer(ch, tail('/v1/syndicate/retainers/').replace(/\/fulfill$/, ''), client, h);
-    case 'flashpoint_claim':
-      return Syndicate.takeFlashpointSurge(ch, client, h);
-    case 'flashpoint_coop_join':
-      return joinFlashpointCoop(ch, String(action.body?.roleId || ''), client, h);
-    case 'cellblock_work':
-      return Syndicate.workCellblockAngle(ch, client, h);
-    case 'bank_deposit':
-      return G.bank(ch, 'deposit', action.body?.amount, client, h);
-    case 'crew_create':
-      return Crew.createCrew(ch, action.body?.name, client, h);
-    case 'crew_recruiting':
-      return Crew.setRecruiting(ch, action.body?.on, client, h);
-    case 'crew_accept':
-      return Crew.acceptRequest(ch, tail('/v1/crew/request/').replace(/\/accept$/, ''), client, h);
-    case 'hotloot_milestone':
-      return HotLoot.claimRoadMilestone(ch, Number(tail('/v1/hot-loot/milestones/').replace(/\/claim$/, '')), client, h);
-    case 'hotloot_equip':
-      return HotLoot.equipHotGear(ch, tail('/v1/hot-loot/').replace(/\/equip$/, ''), client, h);
-    case 'hotloot_activate':
-      return HotLoot.activateHotBurner(ch, tail('/v1/hot-loot/').replace(/\/activate$/, ''), client, h);
-    case 'hotloot_salvage':
-      return HotLoot.salvageHotLoot(ch, tail('/v1/hot-loot/').replace(/\/salvage$/, ''), client, h);
-    case 'hustle_advance':
-      return Hustle.advanceHustle(ch, client, h, undefined);
-    case 'primetime_siege_join':
-      return PrimeTime.joinSiege(ch, client, h);
-    case 'corner_claim':
-      return Corner.claimCorner(ch, Number(tail('/v1/corner/').replace(/\/claim$/, '')), client, h);
-    case 'boxing_exhibition':
-      return Boxing.exhibitionBout(ch, action.body?.fighter, action.body?.tier, client, h, action.body?.style);
-    case 'boxing_train':
-      return Boxing.trainFighter(ch, action.body?.fighter, action.body?.stat, client, h);
-    case 'stable_circuit':
-      return Stable.raceCircuit(ch, tail('/v1/stable/circuit/'), action.body?.meet, client, h, action.body?.tactic);
-    case 'stable_train':
-      return Stable.trainRacer(ch, tail('/v1/stable/train/'), action.body?.stat, client, h);
-    case 'speakeasy_collect':
-      return Speakeasy.collectSpeakeasy(ch, client, h);
-    case 'speakeasy_stock':
-      return Speakeasy.stockSpeakeasyCellar(ch, tail('/v1/speakeasy/').replace(/\/stock$/, ''), action.body?.goodId, client, h);
-    case 'clue_solve':
-      return action.path === '/v1/clues/dig' ? Clues.dig(ch, client, h) : null;
-    case 'pen_work':
-      return Pen.workYard(ch, client, h);
-    case 'pen_cards':
-      return Pen.yardCards(ch, client, h, { risk: 'safe' });
-    case 'underworld_errand':
-      return Underworld.startErrand(ch, tail('/v1/underworld/').replace(/\/errand$/, ''), client, h);
-    case 'business_stock':
-      return Business.stockBusiness(ch, tail('/v1/business/').replace(/\/stock$/, ''), action.body || {}, client, h);
-    case 'territory_op':
-      return Territory.runTerritoryOp(ch, tail('/v1/territory/').replace(/\/op$/, ''), client, h);
-    case 'sov_collect':
-      return Sov.collectSov(ch, client, h);
-    case 'book_claim':
-      return Book.claimBookChapter(ch, tail('/v1/book/chapters/').replace(/\/claim$/, ''), client, h);
-    case 'pass_claim':
-      return Pass.claimPass(ch, client, h);
-    case 'city_encounter_start': {
-      const wg = await import('./worldgraph.ts');
-      return wg.startCityEncounter(client, ch, { drillId: action.body?.drillId }, h);
-    }
-    case 'city_encounter_act': {
-      const wg = await import('./worldgraph.ts');
-      return wg.actCityEncounter(client, ch, tail('/v1/city/encounters/').replace(/\/act$/, ''), { move: action.body?.move }, h);
-    }
-    case 'worldgraph_mystery_step': {
-      const m = /^\/v1\/worldgraph\/mysteries\/([^/]+)\/nodes\/([^/]+)\/complete$/.exec(String(action.path || ''));
-      if (!m) return null;
-      const wg = await import('./worldgraph.ts');
-      return wg.completeMysteryNode(client, ch.account_id, ch, decodeURIComponent(m[1]), decodeURIComponent(m[2]), action.body?.interactionId);
-    }
-    default:
-      return null;
-  }
 }
 
 async function seedUnderworldContractIfEmpty(pool: DbPool) {
@@ -1197,7 +902,7 @@ export async function executeAutonomousTurnForAccount(
     }
     return { acted: false };
   }
-  const locks = houseActionLockHooks(String(candidate.id || ''));
+  const locks = buildAgentActionLockHooks(String(candidate.id || ''));
   const ran = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
     const fresh = await agentTurn(client, ch, h.acct, h.owned);
     const action = (fresh.actions || []).find((a: DomainValue) =>
@@ -1207,7 +912,19 @@ export async function executeAutonomousTurnForAccount(
       && !requiresCounterpartyLock(a),
     );
     if (!action) return null;
-    const res: DomainValue = await executeHouseAction(action, ch, client, h, fresh.policy);
+    if (action.kind === 'clue_solve' && action.path === '/v1/clues/answer') return null;
+    if (action.kind === 'loan_repay' && action.path !== '/v1/loans/house/repay') return null;
+    const res: DomainValue = await performAgentAction(
+      action,
+      ch,
+      client,
+      h,
+      null,
+      fresh.policy || null,
+      undefined,
+      undefined,
+      { autoSolveMinigame: true },
+    );
     if (!res) return null;
     const blockerCodes = [...new Set(fresh.blockedActions.flatMap((c: DomainValue) =>
       (c.blockedBy || []).map((b: DomainValue) => b.code)).filter(Boolean))].sort();

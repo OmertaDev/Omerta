@@ -2635,11 +2635,14 @@ async function hotLootAndActivityActions(
       if (owned?.gangId && (owned.gangRole === 'boss' || owned.gangRole === 'underboss') && !witproActive(ch)) {
         try {
           const gRow = (await db.query(
-            'SELECT id, treasury, ammo_bank, war_with, war_until, war_action_cd_until, war_tipoff_until FROM gangs WHERE id=$1',
+            'SELECT id, treasury, ammo_bank, war_with, war_until, war_action_cd_until, war_tipoff_until, cartel_war_id, cartel_war_ends_at FROM gangs WHERE id=$1',
             [owned.gangId],
           )).rows[0] as Record<string, unknown> | undefined;
           const nowMs = Date.now();
-          const atWar = Boolean(gRow?.war_with && gRow?.war_until && new Date(String(gRow.war_until)).getTime() > nowMs);
+          const atWar = Boolean(
+            (gRow?.war_with && gRow?.war_until && new Date(String(gRow.war_until)).getTime() > nowMs)
+            || (gRow?.cartel_war_id && gRow?.cartel_war_ends_at && new Date(String(gRow.cartel_war_ends_at)).getTime() > nowMs),
+          );
           const cdFree = !gRow?.war_action_cd_until || new Date(String(gRow.war_action_cd_until)).getTime() <= nowMs;
           if (atWar && cdFree) {
             const treas = Number(gRow?.treasury || 0);

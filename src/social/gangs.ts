@@ -1025,6 +1025,33 @@ export async function settleWars(pool: DbPool) {
       }
     }
   }
+  const cartelDue = (await pool.query(
+    'SELECT id, cartel_war_id FROM gangs WHERE cartel_war_id IS NOT NULL AND cartel_war_ends_at IS NOT NULL AND cartel_war_ends_at <= now()',
+  )).rows as Array<{ id: string; cartel_war_id: string }>;
+  for (const cr of cartelDue) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const mvpRows = (await client.query(
+        'SELECT character_id FROM family_war_contributions WHERE war_id=$1 AND gang_id=$2 ORDER BY character_id ASC',
+        [cr.cartel_war_id, cr.id],
+      )).rows as Array<{ character_id: string }>;
+      for (const mr of mvpRows) {
+        await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [mr.character_id]);
+      }
+      const gRow = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [cr.id])).rows[0];
+      if (gRow && gRow.cartel_war_id && gRow.cartel_war_ends_at && new Date(gRow.cartel_war_ends_at) <= new Date()) {
+        await settleCartelWarLocked(client, gRow, null, { remoteMvpPrelocked: true });
+        settled++;
+      }
+      await client.query('COMMIT');
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[settleWars:cartel]', cr.id, e?.message || e);
+    } finally {
+      client.release();
+    }
+  }
   return { settled };
 }
 
@@ -1129,10 +1156,21 @@ export async function declareWar(
   const warDurMs = mode === 'campaign' ? M3.WAR_CAMPAIGN_MS : M3.WAR_MS;
   const until = new Date(Date.now() + warDurMs);
   const wid = warPairId(id1, id2);
-  await client.query('UPDATE gangs SET treasury = treasury - $2, war_with=$3, war_until=$4, war_score_us=0, war_score_them=0 WHERE id=$1',
-    [us.id, warCost, them.id, until]);
+  await client.query(
+    `UPDATE gangs
+        SET treasury = treasury - $2, war_with=$3, war_until=$4, war_score_us=0, war_score_them=0,
+            cartel_war_id=NULL, cartel_war_name=NULL, cartel_war_ops=0, cartel_war_target_ops=0, cartel_war_started_at=NULL, cartel_war_ends_at=NULL
+      WHERE id=$1`,
+    [us.id, warCost, them.id, until],
+  );
   if (h.owned.gang) h.owned.gang.treasury = Number(us.treasury) - warCost;
-  await client.query('UPDATE gangs SET war_with=$2, war_until=$3, war_score_us=0, war_score_them=0 WHERE id=$1', [them.id, us.id, until]);
+  await client.query(
+    `UPDATE gangs
+        SET war_with=$2, war_until=$3, war_score_us=0, war_score_them=0,
+            cartel_war_id=NULL, cartel_war_name=NULL, cartel_war_ops=0, cartel_war_target_ops=0, cartel_war_started_at=NULL, cartel_war_ends_at=NULL
+      WHERE id=$1`,
+    [them.id, us.id, until],
+  );
   await client.query(
     `INSERT INTO family_war_ops (war_id, mode, pts_a, pts_b, truce_by, truce_bps, updated_at)
      VALUES ($1, $2, 0, 0, NULL, 0, now())
@@ -1189,6 +1227,293 @@ export const WAR_ACTIONS: readonly WarActionDef[] = Object.freeze([
   }),
 ]);
 
+export interface CartelFactionDef {
+  readonly id: 'los_muertos' | 'vory_bratva' | 'triad_harbour';
+  readonly name: string;
+  readonly turf: string;
+  readonly blurb: string;
+}
+
+export const CARTEL_PROXY_FACTIONS: readonly CartelFactionDef[] = Object.freeze([
+  Object.freeze({ id: 'los_muertos', name: 'Los Muertos Cartel', turf: 'docks', blurb: 'Narco shipping syndicate running armored barges out of Dockside.' }),
+  Object.freeze({ id: 'vory_bratva', name: 'Vory Bratva', turf: 'foundry', blurb: 'Iron-ring extortionists muscling Foundry mills and contraband routes.' }),
+  Object.freeze({ id: 'triad_harbour', name: 'Triad Harbour Syndicate', turf: 'neon', blurb: 'High-roller gambling & bullion smugglers operating across Neon Mile.' }),
+]);
+
+export const CARTEL_WAR_COST = 100_000;
+export const CARTEL_WAR_TARGET_OPS = 25;
+export const CARTEL_WAR_MS = 48 * 3600 * 1000;
+export const CARTEL_WAR_CD_MS = 24 * 3600 * 1000;
+
+export const cartelWarActive = (g: DomainValue): boolean =>
+  Boolean(g && g.cartel_war_id && g.cartel_war_ends_at && new Date(g.cartel_war_ends_at).getTime() > Date.now());
+
+async function settleCartelWarLocked(
+  client: PoolClientLike,
+  g: DomainValue,
+  inMemoryActor: CharacterRecord | null = null,
+  { remoteMvpPrelocked = false }: { remoteMvpPrelocked?: boolean } = {},
+) {
+  const warId = String(g.cartel_war_id || '');
+  const cartelName = String(g.cartel_war_name || 'Cartel Syndicate');
+  const ops = Math.max(0, Math.floor(Number(g.cartel_war_ops || 0)));
+  const targetOps = Math.max(1, Math.floor(Number(g.cartel_war_target_ops || CARTEL_WAR_TARGET_OPS)));
+  const won = ops >= targetOps;
+  let mvpCharId: string | null = null;
+  let mvpName: string | null = null;
+  let mvpPoints = 0;
+
+  if (won && warId) {
+    const mvpRow = (await client.query(
+      `SELECT fwc.character_id, fwc.points, c.name, c.account_id
+         FROM family_war_contributions fwc
+         JOIN characters c ON c.id = fwc.character_id AND c.alive
+        WHERE fwc.war_id=$1 AND fwc.gang_id=$2
+        ORDER BY fwc.points DESC, fwc.updated_at ASC
+        LIMIT 1`,
+      [warId, g.id],
+    )).rows[0] as { character_id?: string; points?: number | string; name?: string; account_id?: string } | undefined;
+    if (mvpRow?.character_id) {
+      mvpCharId = String(mvpRow.character_id);
+      const isSelf = Boolean(inMemoryActor && String(inMemoryActor.id) === mvpCharId);
+      if (!isSelf && !remoteMvpPrelocked) {
+        await client.query('UPDATE gangs SET cartel_war_ends_at = now() WHERE id=$1', [g.id]);
+        return { settled: false, won: true, cartelName, ops, targetOps, mvpName: null, mvpPoints: 0 };
+      }
+      mvpName = String(mvpRow.name || 'Soldier');
+      mvpPoints = Number(mvpRow.points || 0);
+      if (isSelf && inMemoryActor) {
+        inMemoryActor.shipment = Number(inMemoryActor.shipment || 0) + 1;
+      } else {
+        await client.query('UPDATE characters SET shipment = COALESCE(shipment, 0) + 1 WHERE id=$1 AND alive', [mvpCharId]);
+      }
+      if (mvpRow.account_id) {
+        await client.query('UPDATE account_persistent SET prestige = COALESCE(prestige, 0) + 6 WHERE account_id=$1', [mvpRow.account_id]);
+      }
+      await notify(client, mvpCharId, 'war_mvp', {
+        gang: g.name,
+        rival: cartelName,
+        points: mvpPoints,
+        steel: 1,
+        prestige: 6,
+      });
+    }
+  }
+
+  await client.query(
+    `INSERT INTO family_war_history
+       (id, war_id, pair_id, war_kind, winner_gang, loser_gang, winner_name, loser_name,
+        winner_score, loser_score, winner_ops, loser_ops, spoils, garrison_stripped, district_pressured,
+        mvp_character_id, mvp_name, mvp_points, truce_until, settled_at)
+     VALUES ($1,$2,$3,'cartel',$4,$5,$6,$7,$8,$9,$10,0,0,0,NULL,$11,$12,$13,NULL,now())`,
+    [
+      uid(),
+      warId || `cartel:${g.id}`,
+      `cartel:${g.id}`,
+      won ? g.id : null,
+      won ? null : g.id,
+      won ? g.name : cartelName,
+      won ? cartelName : g.name,
+      won ? ops : targetOps,
+      won ? targetOps : ops,
+      ops,
+      mvpCharId,
+      mvpName,
+      mvpPoints,
+    ],
+  );
+  const cdUntil = new Date(Date.now() + CARTEL_WAR_CD_MS);
+  await client.query(
+    `UPDATE gangs
+        SET cartel_war_id=NULL, cartel_war_name=NULL, cartel_war_ops=0, cartel_war_target_ops=0,
+            cartel_war_started_at=NULL, cartel_war_ends_at=NULL, cartel_war_cooldown_until=$2
+      WHERE id=$1`,
+    [g.id, cdUntil],
+  );
+  if (warId) {
+    await client.query('DELETE FROM family_war_contributions WHERE war_id=$1', [warId]);
+  }
+  bus.emit(`gang:${g.id}`, { type: 'cartel_war_over', won, cartelName, ops, targetOps, mvpName });
+  return { settled: true, won, cartelName, ops, targetOps, mvpName, mvpPoints };
+}
+
+export async function recordCartelWarOps(
+  client: PoolClientLike,
+  gangId: DomainValue,
+  points: number,
+  actorCharacterId: DomainValue,
+  inMemoryActor: CharacterRecord | null = null,
+): Promise<{ added: number; totalOps: number; targetOps: number; settled: boolean; won: boolean }> {
+  const pts = Math.max(0, Math.floor(Number(points || 0)));
+  if (!gangId || pts <= 0) return { added: 0, totalOps: 0, targetOps: 0, settled: false, won: false };
+  const g = (await client.query(
+    'SELECT id, name, cartel_war_id, cartel_war_name, cartel_war_ops, cartel_war_target_ops, cartel_war_ends_at FROM gangs WHERE id=$1 FOR UPDATE',
+    [gangId],
+  )).rows[0];
+  if (!g || !cartelWarActive(g)) return { added: 0, totalOps: 0, targetOps: 0, settled: false, won: false };
+  const nextOps = Math.floor(Number(g.cartel_war_ops || 0)) + pts;
+  const targetOps = Math.max(1, Math.floor(Number(g.cartel_war_target_ops || CARTEL_WAR_TARGET_OPS)));
+  await client.query('UPDATE gangs SET cartel_war_ops=$2 WHERE id=$1', [g.id, nextOps]);
+  if (actorCharacterId) {
+    await client.query(
+      `INSERT INTO family_war_contributions (war_id, gang_id, character_id, points, updated_at)
+       VALUES ($1,$2,$3,$4,now())
+       ON CONFLICT (war_id, gang_id, character_id)
+       DO UPDATE SET points = family_war_contributions.points + EXCLUDED.points, updated_at = now()`,
+      [String(g.cartel_war_id), String(g.id), String(actorCharacterId), pts],
+    );
+  }
+  if (nextOps >= targetOps) {
+    const res = await settleCartelWarLocked(client, { ...g, cartel_war_ops: nextOps }, inMemoryActor, { remoteMvpPrelocked: false });
+    return { added: pts, totalOps: nextOps, targetOps, settled: Boolean(res.settled), won: Boolean(res.won) };
+  }
+  return { added: pts, totalOps: nextOps, targetOps, settled: false, won: false };
+}
+
+export async function declareCartelWar(
+  ch: CharacterRecord,
+  body: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
+  if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss declares a Cartel Proxy War.');
+  assertGangCommandActor(ch, 'declare a cartel war');
+  if ((await activeDecree(client))?.id === 'pax') {
+    throw new GameError('pax', 'The Commission has declared the Pax — no new wars this week.');
+  }
+  const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (callerRole !== 'boss' && callerRole !== 'underboss') {
+    throw new GameError('rank', 'Only the boss or underboss declares a Cartel Proxy War.');
+  }
+  if (warActive(g)) throw new GameError('at_war', 'Finish your active Family War before opening a cartel front.');
+  if (cartelWarActive(g)) throw new GameError('at_war', `Your family is already fighting ${g.cartel_war_name}.`);
+  const nowMs = Date.now();
+  const cdLeft = g.cartel_war_cooldown_until ? coolLeft(g.cartel_war_cooldown_until, nowMs) : 0;
+  if (cdLeft > 0) {
+    throw new GameError('cooldown', `Cartel syndicates are regrouping — ${coolWait(cdLeft)} until your next contract war.`, { cooldownSeconds: cdLeft });
+  }
+  if (Number(g.treasury || 0) < CARTEL_WAR_COST) {
+    throw new GameError('treasury', `Launching a Cartel Proxy War takes ${usd(CARTEL_WAR_COST)} in the family treasury.`);
+  }
+  const rawFaction = String(body?.factionId || body?.faction || '').trim().toLowerCase();
+  const faction = CARTEL_PROXY_FACTIONS.find((f) => f.id === rawFaction)
+    || CARTEL_PROXY_FACTIONS[Math.floor(nowMs / (24 * 3600 * 1000)) % CARTEL_PROXY_FACTIONS.length];
+  const warId = `cartel:${g.id}:${uid().slice(0, 8)}`;
+  const endsAt = new Date(nowMs + CARTEL_WAR_MS);
+  await client.query(
+    `UPDATE gangs
+        SET treasury = treasury - $2,
+            cartel_war_id=$3, cartel_war_name=$4, cartel_war_ops=0,
+            cartel_war_target_ops=$5, cartel_war_started_at=now(), cartel_war_ends_at=$6
+      WHERE id=$1`,
+    [g.id, CARTEL_WAR_COST, warId, faction.name, CARTEL_WAR_TARGET_OPS, endsAt],
+  );
+  if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - CARTEL_WAR_COST;
+  await h.ledger(client, { currency: 'cash', amount: -CARTEL_WAR_COST, reason: 'gang:war', counterparty: g.id });
+  const sinkShare = Math.floor(CARTEL_WAR_COST * 0.35);
+  if (sinkShare > 0) {
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [sinkShare]);
+  }
+  bus.emit(`gang:${g.id}`, { type: 'cartel_war_declared', cartelName: faction.name, targetOps: CARTEL_WAR_TARGET_OPS });
+  return {
+    ok: true,
+    op: 'cartel_war_declared',
+    warId,
+    factionId: faction.id,
+    cartelName: faction.name,
+    cost: CARTEL_WAR_COST,
+    targetOps: CARTEL_WAR_TARGET_OPS,
+    endsAt: endsAt.toISOString(),
+  };
+}
+
+async function executeCartelWarAction(
+  ch: CharacterRecord,
+  def: WarActionDef,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  const us = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  if (!us || !cartelWarActive(us)) throw new GameError('no_war', 'Your family is not in an active war.');
+  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (callerRole !== 'boss' && callerRole !== 'underboss') {
+    throw new GameError('rank', 'Only the boss or underboss authorizes war-room operations.');
+  }
+  const nowMs = Date.now();
+  const cdLeft = us.war_action_cd_until ? coolLeft(us.war_action_cd_until, nowMs) : 0;
+  if (cdLeft > 0) {
+    throw new GameError('cooldown', `War-room command is regrouping — ${coolWait(cdLeft)} until the next operation.`, { cooldownSeconds: cdLeft });
+  }
+  if (Number(us.treasury || 0) < def.cost) {
+    throw new GameError('treasury', `${def.name} requires ${usd(def.cost)} in the family treasury.`);
+  }
+  const nextCd = new Date(nowMs + def.cdHours * 3600 * 1000);
+  const nextTreasury = Number(us.treasury) - def.cost;
+  const nextOps = Math.floor(Number(us.cartel_war_ops || 0)) + def.warOpsPoints;
+  const targetOps = Math.max(1, Math.floor(Number(us.cartel_war_target_ops || CARTEL_WAR_TARGET_OPS)));
+  let tipoffUntil: Date | null = null;
+  let ammoAdded = 0;
+  if (def.id === 'precinct_tipoff') {
+    tipoffUntil = new Date(nowMs + 2 * 3600 * 1000);
+    await client.query(
+      'UPDATE gangs SET treasury=$2, war_action_cd_until=$3, war_tipoff_until=$4, cartel_war_ops=$5 WHERE id=$1',
+      [us.id, nextTreasury, nextCd, tipoffUntil, nextOps],
+    );
+  } else if (def.id === 'war_supply_drop') {
+    ammoAdded = 150;
+    await client.query(
+      'UPDATE gangs SET treasury=$2, war_action_cd_until=$3, ammo_bank=COALESCE(ammo_bank,0)+$4, cartel_war_ops=$5 WHERE id=$1',
+      [us.id, nextTreasury, nextCd, ammoAdded, nextOps],
+    );
+    await h.ledger(client, { currency: 'ammo', amount: ammoAdded, reason: 'family:war_supply', counterparty: us.id });
+    if (h.owned.gang) h.owned.gang.ammo_bank = Number(us.ammo_bank || 0) + ammoAdded;
+  } else {
+    await client.query(
+      'UPDATE gangs SET treasury=$2, war_action_cd_until=$3, cartel_war_ops=$4 WHERE id=$1',
+      [us.id, nextTreasury, nextCd, nextOps],
+    );
+  }
+  await h.ledger(client, { currency: 'cash', amount: -def.cost, reason: 'gang:war', counterparty: us.id });
+  if (h.owned.gang) h.owned.gang.treasury = nextTreasury;
+  await client.query(
+    `INSERT INTO family_war_contributions (war_id, gang_id, character_id, points, updated_at)
+     VALUES ($1,$2,$3,$4,now())
+     ON CONFLICT (war_id, gang_id, character_id)
+     DO UPDATE SET points = family_war_contributions.points + EXCLUDED.points, updated_at = now()`,
+    [String(us.cartel_war_id), String(us.id), String(ch.id), def.warOpsPoints],
+  );
+  const sinkShare = Math.floor(def.cost * 0.35);
+  if (sinkShare > 0) {
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [sinkShare]);
+  }
+  let cartelSettled: DomainValue = null;
+  if (nextOps >= targetOps) {
+    cartelSettled = await settleCartelWarLocked(client, { ...us, cartel_war_ops: nextOps }, ch, { remoteMvpPrelocked: true });
+  }
+  await h.track(client, ch.account_id, 'gang_war_action', { action: def.id, cost: def.cost, cartelWar: String(us.cartel_war_id) });
+  return {
+    ok: true,
+    op: 'war_action',
+    action: def.id,
+    name: def.name,
+    cost: def.cost,
+    warOpsPoints: def.warOpsPoints,
+    cooldownSeconds: def.cdHours * 3600,
+    cartelWar: {
+      cartelName: String(us.cartel_war_name || 'Cartel Syndicate'),
+      ops: nextOps,
+      targetOps,
+      settled: Boolean(cartelSettled),
+      won: Boolean(cartelSettled?.won),
+    },
+    ...(tipoffUntil ? { tipoffUntil: tipoffUntil.toISOString() } : {}),
+    ...(ammoAdded > 0 ? { ammoAdded } : {}),
+  };
+}
+
 export async function executeWarAction(
   ch: CharacterRecord,
   rawActionId: DomainValue,
@@ -1203,9 +1528,17 @@ export async function executeWarAction(
   if (!def) {
     throw new GameError('bad_action', `Unknown war action. Choose one of: ${WAR_ACTIONS.map((a) => a.id).join(', ')}.`);
   }
-  const peek = (await client.query('SELECT id, war_with, war_until FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
-  if (!peek || !warActive(peek) || !peek.war_with) {
+  const peek = (await client.query(
+    'SELECT id, war_with, war_until, cartel_war_id, cartel_war_name, cartel_war_ops, cartel_war_target_ops, cartel_war_ends_at FROM gangs WHERE id=$1',
+    [h.owned.gangId],
+  )).rows[0];
+  const isPvpWar = Boolean(peek && warActive(peek) && peek.war_with);
+  const isCartelWar = !isPvpWar && Boolean(peek && cartelWarActive(peek));
+  if (!isPvpWar && !isCartelWar) {
     throw new GameError('no_war', 'Your family is not in an active war.');
+  }
+  if (isCartelWar) {
+    return executeCartelWarAction(ch, def, client, h);
   }
   const rivalId = String(peek.war_with);
   // Canonical lock order: districts (sorted) -> gangs (sorted) -> street_tax LAST.

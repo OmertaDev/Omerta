@@ -733,6 +733,91 @@ async function collectSafeTerritory(ch: CharacterRecord, client: PoolClientLike,
   return { collected: total, kickback, skippedHot };
 }
 
+export async function collectAllPassive(
+  ch: CharacterRecord,
+  client: PoolClientLike,
+  h: ActionContext,
+  helpers: {
+    collectKitchen: (c: CharacterRecord, cl: PoolClientLike, ctx: ActionContext) => Promise<DomainValue>;
+    collectSov: (c: CharacterRecord, cl: PoolClientLike, ctx: ActionContext) => Promise<{ income?: number }>;
+  },
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot collect empire income from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'Recover at the hospital before collecting.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before collecting.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot collect while under marshal protection.');
+  let fronts = 0;
+  let territory = 0;
+  let tribute = 0;
+  let kitchenBatches = 0;
+  let sov = 0;
+  if (!ch.indicted_at) {
+    await client.query('SAVEPOINT collect_all_fronts');
+    try {
+      const fr = await sweepSafeBusinesses(ch, client, h, { safeOnly: true });
+      fronts = Number(fr?.collected || 0);
+      await client.query('RELEASE SAVEPOINT collect_all_fronts');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT collect_all_fronts').catch(() => {});
+    }
+    if (h.owned?.gangId) {
+      await client.query('SAVEPOINT collect_all_territory');
+      try {
+        const tr = await collectSafeTerritory(ch, client, h);
+        territory = Number(tr?.collected || 0);
+        await client.query('RELEASE SAVEPOINT collect_all_territory');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT collect_all_territory').catch(() => {});
+      }
+      await client.query('SAVEPOINT collect_all_sov');
+      try {
+        const sr = await helpers.collectSov(ch, client, h);
+        sov = Number(sr?.income || 0);
+        await client.query('RELEASE SAVEPOINT collect_all_sov');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT collect_all_sov').catch(() => {});
+      }
+    }
+  }
+  await client.query('SAVEPOINT collect_all_tribute');
+  try {
+    const tribRes = await claimSyndicateTribute(ch, client, h);
+    tribute = Number(tribRes?.claimed || 0);
+    await client.query('RELEASE SAVEPOINT collect_all_tribute');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT collect_all_tribute').catch(() => {});
+  }
+  for (let i = 0; i < 10; i++) {
+    const hasReadyBatch = (await client.query(
+      'SELECT 1 FROM batches WHERE character_id=$1 AND done_at <= now() LIMIT 1',
+      [ch.id],
+    )).rows.length > 0;
+    if (!hasReadyBatch) break;
+    await client.query('SAVEPOINT collect_all_kitchen');
+    try {
+      await helpers.collectKitchen(ch, client, h);
+      kitchenBatches++;
+      await client.query('RELEASE SAVEPOINT collect_all_kitchen');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT collect_all_kitchen').catch(() => {});
+      break;
+    }
+  }
+  const totalCash = fronts + territory + tribute + sov;
+  const anythingCollected = totalCash > 0 || kitchenBatches > 0;
+  return {
+    ok: true,
+    op: 'collect_all',
+    fronts,
+    territory,
+    tribute,
+    sov,
+    kitchenBatches,
+    totalCash,
+    anythingCollected,
+  };
+}
+
 export async function runSyndicateRounds(
   ch: CharacterRecord,
   client: PoolClientLike,

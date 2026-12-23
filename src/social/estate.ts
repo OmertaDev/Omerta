@@ -572,11 +572,20 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     ...(heirloomCarId ? [String(heirloomCarId)] : []),
     ...repoLoanCars,
   ])];
+  let actualDeletedCars = 0;
   if (keepCarIds.length) {
     const slots = keepCarIds.map((_: string, idx: number) => `$${idx + 2}`).join(',');
-    await client.query(`DELETE FROM cars WHERE character_id=$1 AND NOT minted_onchain AND id NOT IN (${slots})`, [victim.id, ...keepCarIds]);
+    const delRes = await client.query(
+      `DELETE FROM cars WHERE character_id=$1 AND NOT minted_onchain AND id NOT IN (${slots}) RETURNING id`,
+      [victim.id, ...keepCarIds],
+    );
+    actualDeletedCars = Number(delRes.rowCount || 0);
   } else {
-    await client.query('DELETE FROM cars WHERE character_id=$1 AND NOT minted_onchain', [victim.id]);
+    const delRes = await client.query(
+      'DELETE FROM cars WHERE character_id=$1 AND NOT minted_onchain RETURNING id',
+      [victim.id],
+    );
+    actualDeletedCars = Number(delRes.rowCount || 0);
   }
   await client.query('DELETE FROM boats WHERE character_id=$1 AND NOT minted_onchain', [victim.id]);
   await client.query(
@@ -664,8 +673,7 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   if (opts.killerCh && mkt.selfRefund) opts.killerCh.cash = Number(opts.killerCh.cash) + mkt.selfRefund;
   await burnBidsAtDeath(client, victim.id);
   const ln = await voidLoansAtDeath(client, victim.id, h, opts.killerCh, estateLootRate, heirId);
-  const repossessedCars = Number(ln?.repossessedCars || 0);
-  report.lost.cars = Math.max(0, initialVictimCars - preservedHeirloomCars - repossessedCars);
+  report.lost.cars = actualDeletedCars;
   if (opts.killerCh && ln.looted) report.loanLoot = ln.looted;
   const fv = await voidFavorsAtDeath(client, victim.id, opts.killerCh, estateLootRate);
   if (opts.killerCh && fv.looted) report.favorLoot = fv.looted;
@@ -1154,18 +1162,16 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     );
     report.kept.ancestorPeakStats = victimPeakStats;
   }
-  let actualPreservedHeirloomCars = 0;
   if (heirloomCarId) {
     const moved = await client.query(
       'UPDATE cars SET character_id=$2, listed=false, pledged=false, race_limit=NULL, pink_slip=false WHERE id=$1 AND character_id=$3',
       [heirloomCarId, heirId, victim.id],
     );
     if (moved.rowCount) {
-      actualPreservedHeirloomCars = 1;
       report.kept.heirloomCar = true;
     }
   }
-  report.lost.cars = Math.max(0, initialVictimCars - actualPreservedHeirloomCars - repossessedCars);
+  report.lost.cars = actualDeletedCars;
   const charItems = (await client.query(
     "SELECT id FROM item_instances WHERE owner_scope='character' AND owner_id=$1 AND state='active' ORDER BY id FOR UPDATE",
     [String(victim.id)],

@@ -107,6 +107,20 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       }
       return res;
     });
+    app.post('/v1/heists/standby', { preHandler: auth }, async (req: DomainValue) => {
+      const ready = parseOptionalBoolean(req.body?.ready, 'ready');
+      if (ready === undefined) throw new G.GameError('invalid_input', 'ready must be a boolean.');
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+        Heists.setHeistStandby(ch, ready, client));
+    });
+    app.post('/v1/heists/:id/recruit-standby', { preHandler: auth }, async (req: DomainValue) => {
+      const res = await G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        Heists.recruitFamilyStandbyHeist(ch, req.params.id, { role: req.body?.role }, client, h));
+      if (res?.ok) {
+        return withAutoExecution(pool, req.user.sub, req.params.id, res);
+      }
+      return res;
+    });
     app.post('/v1/heists/:id/case', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Heists.caseJob(ch, req.params.id, client, h)));
     app.post('/v1/heists/:id/commit', { preHandler: auth }, async (req: DomainValue) => {

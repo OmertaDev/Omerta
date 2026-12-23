@@ -986,7 +986,21 @@ const OPERATION_CONTRACTS: DomainValue = {
   },
   'POST /v1/gangs/bonds/:id/buy': { operationId: 'buyFamilyBond', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/gangs/bonds/:id/repay': { operationId: 'repayFamilyBond', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/day/collect-all': {
+    operationId: 'collectAllPassiveIncome',
+    requestSchema: WORLDGRAPH_EMPTY_BODY,
+  },
   'POST /v1/gangs/war/:targetGangId': { operationId: 'declareFamilyWar', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/gangs/war/cartel': {
+    operationId: 'declareCartelProxyWar',
+    requestSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        factionId: { type: 'string', enum: ['los_muertos', 'vory_bratva', 'triad_harbour'] },
+      },
+    },
+  },
   'POST /v1/gangs/war/action': {
     operationId: 'executeFamilyWarAction',
     requestSchema: {
@@ -1065,6 +1079,14 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/heists/:id/family-backup': {
     operationId: 'fillHeistRoleWithFamilyBackup',
     requestSchema: { type: 'object', additionalProperties: false, required: ['role'], properties: { role: { type: 'string', enum: ['brains', 'muscle', 'wheelman', 'gun', 'lookout', 'hacker'] } } },
+  },
+  'POST /v1/heists/standby': {
+    operationId: 'setHeistStandby',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['ready'], properties: { ready: { type: 'boolean' } } },
+  },
+  'POST /v1/heists/:id/recruit-standby': {
+    operationId: 'recruitFamilyStandbyHeistMember',
+    requestSchema: { type: 'object', additionalProperties: false, properties: { role: { type: 'string', enum: ['brains', 'muscle', 'wheelman', 'gun', 'lookout', 'hacker'] } } },
   },
   'POST /v1/heists/:id/case': { operationId: 'caseCrewHeist', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/heists/:id/rat': { operationId: 'ratOutCrewHeist', requestSchema: WORLDGRAPH_EMPTY_BODY },

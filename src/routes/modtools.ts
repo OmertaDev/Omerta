@@ -387,4 +387,27 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
         return { ok: true, funded: amt, fromEventFund: true };
       } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw G.deadlockToRetry(e); } finally { client.release(); }
     });
+    app.post('/v1/mod/invariants/checkpoint', { preHandler: modAuth }, async (req: DomainValue) => {
+      const name = String(req.body?.name || '').trim();
+      const reason = String(req.body?.reason || '').trim().slice(0, 240);
+      const baselineDrift = Number(req.body?.baselineDrift);
+      if (name !== 'car conservation') {
+        throw new G.GameError('bad_checkpoint', 'Only audited car conservation checkpoints are supported.');
+      }
+      if (!Number.isFinite(baselineDrift)) {
+        throw new G.GameError('args', 'baselineDrift must be a finite number.');
+      }
+      if (reason.length < 8) {
+        throw new G.GameError('args', 'Provide an explicit audit reason (at least 8 characters).');
+      }
+      await pool.query(
+        `INSERT INTO invariant_checkpoints (name, baseline_drift, reason, created_at)
+         VALUES ($1, $2, $3, now())
+         ON CONFLICT (name) DO UPDATE SET baseline_drift=$2, reason=$3, created_at=now()`,
+        [name, baselineDrift, reason],
+      );
+      const inv = await runLedgerInvariants(pool, { alert: false });
+      const check = inv.checks.find((c: DomainValue) => c.name === name) || null;
+      return { ok: true, name, baselineDrift, reason, check, allOk: inv.ok };
+    });
 }

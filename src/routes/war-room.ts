@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from '../types.ts';
 import * as G from '../game.ts';
 import { businessOf } from '../rules.ts';
-import { WAR_ACTIONS, executeWarAction } from '../social/gangs.ts';
+import { CARTEL_PROXY_FACTIONS, CARTEL_WAR_COST, CARTEL_WAR_TARGET_OPS, WAR_ACTIONS, declareCartelWar, executeWarAction } from '../social/gangs.ts';
 
 interface AuthRequest extends FastifyRequest {
   user: { sub: string };
@@ -45,6 +45,23 @@ export interface WarRoomSnapshot {
   myGangId: string | null;
   warActionCdSeconds: number;
   warTipoffSeconds: number;
+  cartelWarCdSeconds: number;
+  cartelWarCost: number;
+  cartelWarTargetOps: number;
+  cartelFactions: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly turf: string;
+    readonly blurb: string;
+  }[];
+  cartelWar: {
+    warId: string;
+    cartelName: string;
+    ops: number;
+    targetOps: number;
+    endsAt: string;
+    remainingSeconds: number;
+  } | null;
   warActions: readonly {
     readonly id: string;
     readonly name: string;
@@ -252,16 +269,46 @@ export async function buildWarRoom(
 
   let warActionCdSeconds = 0;
   let warTipoffSeconds = 0;
+  let cartelWarCdSeconds = 0;
+  let cartelWar: WarRoomSnapshot['cartelWar'] = null;
   if (myGangId) {
     const myTimers = (await client.query(
-      'SELECT war_action_cd_until, war_tipoff_until FROM gangs WHERE id=$1',
+      `SELECT war_action_cd_until, war_tipoff_until,
+              cartel_war_id, cartel_war_name, cartel_war_ops, cartel_war_target_ops,
+              cartel_war_ends_at, cartel_war_cooldown_until
+         FROM gangs WHERE id=$1`,
       [myGangId],
-    ).catch(() => ({ rows: [] }))).rows[0] as { war_action_cd_until?: string | Date | null; war_tipoff_until?: string | Date | null } | undefined;
+    ).catch(() => ({ rows: [] }))).rows[0] as {
+      war_action_cd_until?: string | Date | null;
+      war_tipoff_until?: string | Date | null;
+      cartel_war_id?: string | null;
+      cartel_war_name?: string | null;
+      cartel_war_ops?: number | string;
+      cartel_war_target_ops?: number | string;
+      cartel_war_ends_at?: string | Date | null;
+      cartel_war_cooldown_until?: string | Date | null;
+    } | undefined;
     if (myTimers?.war_action_cd_until) {
       warActionCdSeconds = Math.max(0, Math.ceil((new Date(myTimers.war_action_cd_until).getTime() - nowMs) / 1000));
     }
     if (myTimers?.war_tipoff_until) {
       warTipoffSeconds = Math.max(0, Math.ceil((new Date(myTimers.war_tipoff_until).getTime() - nowMs) / 1000));
+    }
+    if (myTimers?.cartel_war_cooldown_until) {
+      cartelWarCdSeconds = Math.max(0, Math.ceil((new Date(myTimers.cartel_war_cooldown_until).getTime() - nowMs) / 1000));
+    }
+    if (myTimers?.cartel_war_id && myTimers.cartel_war_ends_at) {
+      const cEnd = new Date(myTimers.cartel_war_ends_at).getTime();
+      if (cEnd > nowMs) {
+        cartelWar = {
+          warId: String(myTimers.cartel_war_id),
+          cartelName: String(myTimers.cartel_war_name || 'Cartel Syndicate'),
+          ops: Math.max(0, Math.floor(Number(myTimers.cartel_war_ops || 0))),
+          targetOps: Math.max(1, Math.floor(Number(myTimers.cartel_war_target_ops || CARTEL_WAR_TARGET_OPS))),
+          endsAt: new Date(cEnd).toISOString(),
+          remainingSeconds: Math.max(0, Math.ceil((cEnd - nowMs) / 1000)),
+        };
+      }
     }
   }
   let recentWars: WarRoomSnapshot['recentWars'] = [];
@@ -299,6 +346,11 @@ export async function buildWarRoom(
     myGangId,
     warActionCdSeconds,
     warTipoffSeconds,
+    cartelWarCdSeconds,
+    cartelWarCost: CARTEL_WAR_COST,
+    cartelWarTargetOps: CARTEL_WAR_TARGET_OPS,
+    cartelFactions: CARTEL_PROXY_FACTIONS,
+    cartelWar,
     warActions: WAR_ACTIONS,
     activeWars,
     recentChronicles,
@@ -315,10 +367,33 @@ export function register(
     return G.readCharacter(pool, accountId, (_ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       buildWarRoom(client, h.owned?.gangId ? String(h.owned.gangId) : null));
   });
+  app.post('/v1/gangs/war/cartel', { preHandler: auth }, async (req: DomainValue) => {
+    const accountId = (req as AuthRequest).user.sub;
+    const factionId = req.body?.factionId ?? req.body?.faction;
+    return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      declareCartelWar(ch, { factionId }, client, h));
+  });
   app.post('/v1/gangs/war/action', { preHandler: auth }, async (req: DomainValue) => {
     const accountId = (req as AuthRequest).user.sub;
     const actionId = req.body?.actionId ?? req.body?.action;
+    const cartelMvpLocks = {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        const me = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
+        if (!me?.id) return null;
+        const gm = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [me.id])).rows[0] as { gang_id?: string } | undefined;
+        if (!gm?.gang_id) return null;
+        const gRow = (await client.query('SELECT cartel_war_id FROM gangs WHERE id=$1', [gm.gang_id])).rows[0] as { cartel_war_id?: string | null } | undefined;
+        if (!gRow?.cartel_war_id) return null;
+        const mvpRows = (await client.query(
+          'SELECT character_id FROM family_war_contributions WHERE war_id=$1 AND gang_id=$2',
+          [gRow.cartel_war_id, gm.gang_id],
+        )).rows as Array<{ character_id?: string }>;
+        const ids = [...new Set([String(me.id), ...mvpRows.map((r) => String(r.character_id || '')).filter(Boolean)])].sort();
+        for (const cid of ids) await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        return null;
+      },
+    };
     return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      executeWarAction(ch, actionId, client, h));
+      executeWarAction(ch, actionId, client, h), cartelMvpLocks);
   });
 }

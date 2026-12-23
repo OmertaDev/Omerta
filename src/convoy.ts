@@ -12,6 +12,7 @@ import { laneHeat, heatLane } from './notoriety.ts';
 import { activeDistrictRacketAura } from './territory.ts';
 import { pactActive } from './diplomacy.ts';
 import { recordInfrastructureWarPoints } from './social/shared.ts';
+import { recordCartelWarOps } from './social/gangs.ts';
 import { estateBonusesOf } from './estate.ts';
 import { wearItemDurability } from './items.ts';
 
@@ -499,6 +500,10 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
         const warNext = await recordInfrastructureWarPoints(client, h.owned.gangId, targetGang, 3, ch.id);
         if (warNext > 0) warOpsPoints = 3;
       }
+      if (warOpsPoints === 0 && h.owned.gangId) {
+        const cWar = await recordCartelWarOps(client, h.owned.gangId, 3, ch.id, ch);
+        if (cWar.added > 0) warOpsPoints = cWar.added;
+      }
       const steelBonus = (warOpsPoints > 0 || lossValue >= 40_000) ? 1 : 0;
       if (steelBonus > 0) ch.shipment = Number(ch.shipment || 0) + steelBonus;
       if (c.owner_character) await h.notify(client, c.owner_character, 'convoy_hit', { from: c.origin, to: c.destination, taken: grab, cargoKind: 'stash', bonded: !!c.insured });
@@ -550,6 +555,10 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
     if (targetGang && h.owned.gangId && targetGang !== h.owned.gangId) {
       const warNext = await recordInfrastructureWarPoints(client, h.owned.gangId, targetGang, 3, ch.id);
       if (warNext > 0) warOpsPoints = 3;
+    }
+    if (warOpsPoints === 0 && h.owned.gangId) {
+      const cWar = await recordCartelWarOps(client, h.owned.gangId, 3, ch.id);
+      if (cWar.added > 0) warOpsPoints = cWar.added;
     }
     const steelBonus = (warOpsPoints > 0 || lossValue >= 40_000) ? 1 : 0;
     if (steelBonus > 0) ch.shipment = Number(ch.shipment || 0) + steelBonus;
