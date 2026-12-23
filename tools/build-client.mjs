@@ -65,6 +65,7 @@ export const CLIENT_ASSETS = [
   'ux-crime-minigame.js',
   'ux-crime-minigame.css',
   'ux-flavor.js',
+  'ux-interconnect.js',
 ];
 
 export async function buildClientAssets({ write = true } = {}) {
@@ -120,7 +121,7 @@ export async function buildClientAssets({ write = true } = {}) {
         'ux-feedback.js', 'ux-progression.js', 'ux-social.js', 'ux-navigation.js',
         'ux-workspace.js', 'ux-world.js', 'ux-feel.js', 'ux-session.js', 'ux-tools.js',
         'ux-identity.js', 'ux-story.js', 'ux-quests.js', 'ux-clues.js', 'ux-task-puzzles.js',
-        'ux-crime-minigame.js', 'ux-flavor.js', 'ux-community.js', 'ux-investigation.js',
+        'ux-crime-minigame.js', 'ux-flavor.js', 'ux-interconnect.js', 'ux-community.js', 'ux-investigation.js',
         'ux-coordination.js', 'noir-shell.js', 'retro-console.js',
         'strategy-command.js', 'strategy-atmosphere.js',
       ],

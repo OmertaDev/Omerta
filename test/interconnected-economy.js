@@ -327,11 +327,150 @@ try {
   assert.equal(smithBonuses.marketPrestigeMult, 1.05, 'Estate gallery yields 1.05x market prestige / fee bonus');
   assert.equal(smithBonuses.ambushEvasionBonus, 0.08, 'Estate observatory yields +8% ambush evasion');
 
-  // ── 8. §10.4 Full Ledger + Item Stack Conservation Gate ──
+  // ── 8. Real Durable Tool Durability, Content Desk Projection & Repair Endpoint ──
+  await grantMaterial(pool, { scope: 'account', id: smith.accountId }, 'mat:salvage_parts', 4);
+  const contentBefore = await call('GET', '/v1/content', { token: smith.token });
+  assert.equal(contentBefore.code, 200, `GET /v1/content: ${JSON.stringify(contentBefore.body)}`);
+  const deskWs = (contentBefore.body.crafting || [])[0];
+  const tunerTool = (deskWs?.tools || []).find((t) => t.templateId === 'item:tuner_rig');
+  assert.ok(tunerTool && tunerTool.owned, 'Content Desk surfaces item:tuner_rig');
+  assert.equal(tunerTool.durabilityRemaining, 60, `Tuner Rig wore 100 -> 80 -> 60 (got ${tunerTool.durabilityRemaining})`);
+  assert.equal(tunerTool.repairable, true, 'Worn Tuner Rig is repairable');
+  assert.ok(tunerTool.action?.path?.endsWith('/repair'), 'Content Desk wires real repair action');
+  const deskMatRow = (deskWs?.inventory || []).find((m) => m.itemId === 'mat:salvage_parts');
+  assert.ok(Array.isArray(deskMatRow?.sources) && deskMatRow.sources.length > 0, 'Content Desk inventory carries sources lineage');
+  assert.ok(Array.isArray(deskMatRow?.uses) && deskMatRow.uses.length > 0, 'Content Desk inventory carries uses lineage');
+
+  const repairRes = await call('POST', tunerTool.action.path, { token: smith.token, body: {} });
+  assert.equal(repairRes.code, 200, `repair tool: ${JSON.stringify(repairRes.body)}`);
+  assert.equal(repairRes.body.receipt?.tool?.durabilityBefore, 60);
+  assert.equal(repairRes.body.receipt?.tool?.durabilityAfter, 100);
+  const repairAgain = await call('POST', tunerTool.action.path, { token: smith.token, body: {} });
+  assert.equal(repairAgain.code, 400);
+  assert.equal(repairAgain.body.error, 'tool_full');
+
+  // ── 9. /v1/me districtSignals (Territory Racket Aura + District Pulses) ──
+  const bossMe = await call('GET', '/v1/me', { token: boss.token });
+  assert.equal(bossMe.code, 200);
+  assert.equal(bossMe.body.character?.districtSignals?.racketAura?.kind, 'loansharking', '/v1/me surfaces active district racketAura');
+  const smithMe = await call('GET', '/v1/me', { token: smith.token });
+  assert.equal(smithMe.code, 200);
+  const smithPulses = smithMe.body.character?.districtSignals?.pulses || [];
+  assert.ok(smithPulses.some((p) => p.id === 'contraband_surge'), '/v1/me surfaces Docks contraband_surge');
+  assert.ok(smithPulses.some((p) => p.id === 'freight_surge'), '/v1/me surfaces local freight_surge');
+  assert.ok(smithPulses.some((p) => p.id === 'drug_surge'), '/v1/me surfaces local drug_surge');
+
+  // ── 10. Port Runs & World Cartel Raids -> Conserved Materials ──
+  process.env.PORT_INTERDICT_P = '0';
+  process.env.WORLD_RAID_P = '1';
+  const smuggler = await mk('PortCartel');
+  await giveCash(smuggler.id, 1_000_000);
+  await giveAmmo(smuggler.id, 200);
+  await pool.query("UPDATE characters SET respect=100000, loc='docks', energy=100, muscle=50 WHERE id=$1", [smuggler.id]);
+  const buyBoat = await call('POST', '/v1/port/boat/skiff', { token: smuggler.token, body: {} });
+  assert.equal(buyBoat.code, 200, `buy boat: ${JSON.stringify(buyBoat.body)}`);
+  const boatId = buyBoat.body.id || buyBoat.body.boat?.id;
+  const launchBoat = await call('POST', `/v1/port/run/${boatId}`, { token: smuggler.token, body: { route: 'coastal' } });
+  assert.equal(launchBoat.code, 200, `launch boat: ${JSON.stringify(launchBoat.body)}`);
+  await pool.query("UPDATE boats SET run_until = now() - interval '1 second' WHERE id=$1", [boatId]);
+  const landBoat = await call('POST', `/v1/port/collect/${boatId}`, { token: smuggler.token, body: {} });
+  assert.equal(landBoat.code, 200, `collect boat: ${JSON.stringify(landBoat.body)}`);
+  assert.ok((landBoat.body.materialsGained || []).some((m) => m.templateId === 'mat:salvage_parts'), 'Port landing grants conserved mat:salvage_parts');
+
+  const raidRes = await call('POST', '/v1/world/dockrats/raid', { token: smuggler.token, body: {} });
+  assert.equal(raidRes.code, 200, `solo cartel raid: ${JSON.stringify(raidRes.body)}`);
+  assert.ok((raidRes.body.materialsGained || []).some((m) => m.templateId === 'mat:salvage_parts'), 'Cartel raid grants conserved mat:salvage_parts');
+
+  // ── 11. Agent Turn + /v1/agent/act: Material Tempering, Tool Craft/Repair, Catalyst & WG Market-Making ──
+  const bot = await mk('CraftBot');
+  await giveCash(bot.id, 100_000);
+  await pool.query("UPDATE characters SET respect=40000, loc='foundry', energy=100 WHERE id=$1", [bot.id]);
+  const botRow = (await pool.query('SELECT * FROM characters WHERE id=$1', [bot.id])).rows[0];
+  const botGear = await grantHotLootItem(pool, botRow, hotLootItemOf('hl_cufflinks'), { source: 'loud' });
+  await call('POST', `/v1/hot-loot/${botGear.id}/equip`, { token: bot.token, body: {} });
+  await grantMaterial(pool, { scope: 'account', id: bot.accountId }, 'mat:scrap_steel', 10);
+  await grantMaterial(pool, { scope: 'account', id: bot.accountId }, 'mat:salvage_parts', 10);
+  await grantMaterial(pool, { scope: 'account', id: bot.accountId }, 'mat:wire', 10);
+  await pool.query("INSERT INTO stash (character_id, drug_id, qty, quality) VALUES ($1, 'vim', 4, 1.30) ON CONFLICT (character_id, drug_id) DO UPDATE SET qty=4, quality=1.30", [bot.id]);
+
+  // 11a. Agent Turn proposes material-assisted Hot Loot tempering, tool craft, catalyst bench, and WG surplus listing
+  let botTurn = await call('GET', '/v1/agent/turn', { token: bot.token });
+  assert.equal(botTurn.code, 200, `bot turn 1: ${JSON.stringify(botTurn.body)}`);
+  const temperAct = (botTurn.body.actions || []).find((a) => a.kind === 'hotloot_upgrade' && a.body?.useMaterials === true);
+  assert.ok(temperAct, 'Agent Turn proposes material-assisted Hot Loot tempering');
+  const craftToolAct = (botTurn.body.actions || []).find((a) => a.kind === 'worldgraph_craft');
+  assert.ok(craftToolAct, 'Agent Turn proposes durable tool crafting');
+  const catalystAct = (botTurn.body.actions || []).find((a) => a.kind === 'workshop_catalyst');
+  assert.ok(catalystAct, 'Agent Turn proposes Kitchen Catalyst Bench');
+  const wgListAct = (botTurn.body.actions || []).find((a) => a.kind === 'wg_market_list');
+  assert.ok(wgListAct, 'Agent Turn proposes surplus conserved material listing on /v1/market/wg');
+
+  // Execute material tempering via POST /v1/agent/act
+  const actTemper = await call('POST', '/v1/agent/act', {
+    token: bot.token,
+    body: { turnId: botTurn.body.turnId, turnToken: botTurn.body.turnToken, actionId: temperAct.id },
+  });
+  assert.equal(actTemper.code, 200, `agent act temper: ${JSON.stringify(actTemper.body)}`);
+  assert.equal(actTemper.body.result?.method, 'materials', 'Agent Act executed 50%-cash material tempering');
+
+  // Execute surplus WG material listing via POST /v1/agent/act
+  botTurn = await call('GET', '/v1/agent/turn', { token: bot.token });
+  const wgListAct2 = (botTurn.body.actions || []).find((a) => a.kind === 'wg_market_list');
+  assert.ok(wgListAct2, 'WG list action ready after temper');
+  const actWgList = await call('POST', '/v1/agent/act', {
+    token: bot.token,
+    body: { turnId: botTurn.body.turnId, turnToken: botTurn.body.turnToken, actionId: wgListAct2.id },
+  });
+  assert.equal(actWgList.code, 200, `agent act wg list: ${JSON.stringify(actWgList.body)}`);
+  assert.ok(actWgList.body.result?.id, 'Agent Act posted conserved material listing to /v1/market/wg');
+
+  // Execute durable tool craft via POST /v1/agent/act
+  botTurn = await call('GET', '/v1/agent/turn', { token: bot.token });
+  const craftAct2 = (botTurn.body.actions || []).find((a) => a.kind === 'worldgraph_craft');
+  assert.ok(craftAct2, 'Tool craft action ready');
+  const actCraft = await call('POST', '/v1/agent/act', {
+    token: bot.token,
+    body: { turnId: botTurn.body.turnId, turnToken: botTurn.body.turnToken, actionId: craftAct2.id },
+  });
+  assert.equal(actCraft.code, 200, `agent act craft tool: ${JSON.stringify(actCraft.body)}`);
+
+  // Execute Kitchen Catalyst Bench via POST /v1/agent/act
+  botTurn = await call('GET', '/v1/agent/turn', { token: bot.token });
+  const catAct2 = (botTurn.body.actions || []).find((a) => a.kind === 'workshop_catalyst');
+  assert.ok(catAct2, 'Catalyst action ready');
+  const actCat = await call('POST', '/v1/agent/act', {
+    token: bot.token,
+    body: { turnId: botTurn.body.turnId, turnToken: botTurn.body.turnToken, actionId: catAct2.id },
+  });
+  assert.equal(actCat.code, 200, `agent act catalyst: ${JSON.stringify(actCat.body)}`);
+
+  // 11b. Second agent missing materials buys the first agent's /v1/market/wg listing via POST /v1/agent/act!
+  const buyerBot = await mk('BuyerBot');
+  await giveCash(buyerBot.id, 100_000);
+  await pool.query("UPDATE characters SET respect=40000, loc='foundry' WHERE id=$1", [buyerBot.id]);
+  const buyerRow = (await pool.query('SELECT * FROM characters WHERE id=$1', [buyerBot.id])).rows[0];
+  const buyerGear = await grantHotLootItem(pool, buyerRow, hotLootItemOf('hl_cufflinks'), { source: 'loud' });
+  await call('POST', `/v1/hot-loot/${buyerGear.id}/equip`, { token: buyerBot.token, body: {} });
+  // Ensure bot has a reasonably priced listing of mat:salvage_parts (needed for hl_cufflinks tempering)
+  await grantMaterial(pool, { scope: 'account', id: bot.accountId }, 'mat:salvage_parts', 4);
+  const directList = await call('POST', '/v1/market/wg/list', { token: bot.token, body: { templateId: 'mat:salvage_parts', qty: 2, price: 480 } });
+  assert.equal(directList.code, 200, `direct wg list: ${JSON.stringify(directList.body)}`);
+  const buyerTurn = await call('GET', '/v1/agent/turn', { token: buyerBot.token });
+  assert.equal(buyerTurn.code, 200);
+  const wgBuyAct = (buyerTurn.body.actions || []).find((a) => a.kind === 'wg_market_buy');
+  assert.ok(wgBuyAct, 'Buyer Agent Turn proposes buying missing conserved material from /v1/market/wg');
+  const actWgBuy = await call('POST', '/v1/agent/act', {
+    token: buyerBot.token,
+    body: { turnId: buyerTurn.body.turnId, turnToken: buyerTurn.body.turnToken, actionId: wgBuyAct.id },
+  });
+  assert.equal(actWgBuy.code, 200, `agent act wg buy: ${JSON.stringify(actWgBuy.body)}`);
+  assert.equal(actWgBuy.body.result?.ok, true, 'Buyer Agent Act bought conserved material on /v1/market/wg');
+
+  // ── 12. §10.4 Full Ledger + Item Stack Conservation Gate ──
   const inv = await runLedgerInvariants(pool, { alert: false });
   assert.equal(inv.ok, true, `§10.4 invariant drift: ${JSON.stringify(driftOf(inv))}`);
 
-  console.log('✅ test/interconnected-economy.js passed (Estate bridges, steel equivalence, Hot Loot <-> materials, durable tools, cargo discounts, Kitchen catalysts, front signatures, 6 territory auras, district pulse, §10.4 drift=0)');
+  console.log('✅ test/interconnected-economy.js passed (Estate bridges, steel equivalence, Hot Loot <-> materials, durable tools + repair, districtSignals, Port & Cartel materials, Agent craft/temper/catalyst/WG exchange, §10.4 drift=0)');
 } finally {
   await app.close();
 }

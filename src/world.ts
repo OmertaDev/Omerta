@@ -6,6 +6,7 @@ import { primeTimeActiveBuffs } from './primetime.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { pactActive } from './diplomacy.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
+import { grantMaterial } from './items.ts';
 import { WORLD_NPCS, worldNpcOf, worldRankOf, WORLD, LIVING, PACING, M3, SKILLS, levelOf, cityHourOf, frontierTributePerHr, cartelUprisingOf, dayOf, soldierFxOf, seasonActFx, combatModOf, activeSyndicateSynergies , jailed, hospitalized, safeHoused, witproActive , SHIPMENT, usd , coolLeft, coolWait } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
@@ -322,11 +323,23 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
       await client.query('ROLLBACK TO SAVEPOINT world_solo_hl').catch(() => {});
     }
   }
+  const materialsGained: Array<{ templateId: string; qty: number }> = [];
+  if (ch.account_id) {
+    const matOwner = { scope: 'account' as const, id: String(ch.account_id) };
+    await grantMaterial(client, matOwner, 'mat:salvage_parts', 1);
+    materialsGained.push({ templateId: 'mat:salvage_parts', qty: 1 });
+    if (routed) {
+      await grantMaterial(client, matOwner, 'mat:wire', 1);
+      await grantMaterial(client, matOwner, 'material:hardened_steel', 1);
+      materialsGained.push({ templateId: 'mat:wire', qty: 1 }, { templateId: 'material:hardened_steel', qty: 1 });
+    }
+  }
   const soldier = second ? await soldierResult(client, h, ch, second, { success: true }) : null;
   return {
     ok: true, success: true, npc: fixture.id, outfit: fixture.name, loot, routed, routBonus, routUnits,
     material: routUnits ? SHIPMENT.MATERIAL : null, enraged, frontier: routed && !!liveGang,
     strengthPct: Math.round(Math.max(0, after) / fixture.max * 100), soldier,
+    ...(materialsGained.length ? { materialsGained } : {}),
     ...(hotLootDrop ? { hotLootDrop } : {}),
   };
 }
@@ -637,9 +650,24 @@ export async function executeRaid(
     await client.query('UPDATE world_npcs SET strength=$2, strength_at=$3, enraged_until=$4 WHERE npc_id=$1', [fixture.id, after, now, newEnraged]);
   }
   let leaderHotLoot: Record<string, unknown> | null = null;
+  const leaderMaterialsGained: Array<{ templateId: string; qty: number }> = [];
   const sortedRealCrew = [...realCrew].sort((a: CharacterRecord, b: CharacterRecord) => String(a.id).localeCompare(String(b.id)));
   for (const m of sortedRealCrew) {
     if (h.bumpDaily) await h.bumpDaily(client, m.id, 'worldraid', 1);
+    if (m.account_id) {
+      const mOwner = { scope: 'account' as const, id: String(m.account_id) };
+      await grantMaterial(client, mOwner, 'mat:salvage_parts', 1);
+      if (routed) {
+        await grantMaterial(client, mOwner, 'mat:wire', 1);
+        await grantMaterial(client, mOwner, 'material:hardened_steel', 1);
+      }
+      if (m.id === ch.id) {
+        leaderMaterialsGained.push({ templateId: 'mat:salvage_parts', qty: 1 });
+        if (routed) {
+          leaderMaterialsGained.push({ templateId: 'mat:wire', qty: 1 }, { templateId: 'material:hardened_steel', qty: 1 });
+        }
+      }
+    }
     await client.query('SAVEPOINT world_coop_hl');
     try {
       const mIsHuman = m.id === ch.id
@@ -666,6 +694,7 @@ export async function executeRaid(
   return { ok: true, success: true, npc: fixture.id, outfit: fixture.name, crew: crewRows.length, pot, share: shares[ch.id], routed,
     routUnits: routUnits[ch.id] || 0, material: routUnits[ch.id] ? SHIPMENT.MATERIAL : null,
     frontier: routed && !!heldGang, strengthPct: Math.round(Math.max(0, after) / fixture.max * 100),
+    ...(leaderMaterialsGained.length ? { materialsGained: leaderMaterialsGained } : {}),
     ...(leaderHotLoot ? { hotLootDrop: leaderHotLoot } : {}) };
 }
 

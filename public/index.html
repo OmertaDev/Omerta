@@ -2070,6 +2070,7 @@
 <script src="/ux-task-puzzles.js?v=20261110-1"></script>
 <script src="/ux-crime-minigame.js?v=20261115-1"></script>
 <script src="/ux-flavor.js?v=20261212-1"></script>
+<script src="/ux-interconnect.js?v=20261223-1"></script>
 <script src="/ux-community.js?v=20261025-1"></script>
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
@@ -9605,7 +9606,7 @@
   }
   function deskInventory(workshop) {
     const held = deskList(workshop.inventory).filter((item) => item.quantity || item.escrowed);
-    return held.length ? `<div class="desk-ledger">${held.map((item) => `<div class="desk-ledger-row"><div><b>${esc(item.title)}</b><span>${esc(deskWords(item.category))}${item.tradeable ? ' · exchange-approved' : ''}</span></div><div class="desk-ledger-row__value"><b>${fmt(item.quantity)}</b>${item.escrowed ? `<span>${fmt(item.escrowed)} in escrow</span>` : `<span>cap ${fmt(item.maxOwned)}</span>`}</div></div>`).join('')}</div>`
+    return held.length ? `<div class="desk-ledger">${held.map((item) => `<div class="desk-ledger-row"><div><b>${esc(item.title)}</b><span>${esc(deskWords(item.category))}${item.tradeable ? ' · exchange-approved' : ''}</span>${window.OmertaInterconnect ? window.OmertaInterconnect.renderLineageLine(item) : ''}</div><div class="desk-ledger-row__value"><b>${fmt(item.quantity)}</b>${item.escrowed ? `<span>${fmt(item.escrowed)} in escrow</span>` : `<span>cap ${fmt(item.maxOwned)}</span>`}</div></div>`).join('')}</div>`
       : `<div class="desk-empty desk-empty--compact"><b>No exact-hash materials held.</b><span>Check the salvage sources below for a first lot.</span></div>`;
   }
   function deskOperation(kind, item, executable, button) {
@@ -9977,6 +9978,7 @@
     ]);
     t.innerHTML = `
       ${!me.lab ? coachCard('Run a kitchen', 'Buy a lab to cook product, then keep your crew stocked and paid while they sell. The Kitchen Path adds its own bonuses. Watch your heat and crew wages, known as the nut.') : kHero}
+      ${window.OmertaInterconnect ? window.OmertaInterconnect.renderSignalBanner(me, 'kitchen') : ''}
       <h2>The Trade</h2>
       <div class="card"><span class="t">${esc(rank.name)}</span>
         <div class="d">gross moved $${fmt(me.tradeRep || 0)} · rank bonus +${Math.round(rank.bonus * 100)}%${nextRank ? ` · next: ${esc(nextRank.name)} at $${fmt(nextRank.at)}` : ' · the top of the trade'}</div>
@@ -14366,7 +14368,7 @@ async function renderStart() {
     const hlEquipped = Array.isArray(hlSummary?.equipped) ? hlSummary.equipped : [];
     const hlSet = hlSummary?.activeSet || null;
     const hlHotDrop = hlSummary?.hotDropDistrict || null;
-    const hotLootStrip = hlSummary ? `<div class="card" id="hot-loot-strip" style="margin-bottom:8px;padding:8px 12px;border-color:${hlClaimable.length || hlSet ? 'var(--gold)' : 'var(--line)'}">
+    const hotLootStrip = (window.OmertaInterconnect ? window.OmertaInterconnect.renderSignalBanner(me, 'streets') : '') + (hlSummary ? `<div class="card" id="hot-loot-strip" style="margin-bottom:8px;padding:8px 12px;border-color:${hlClaimable.length || hlSet ? 'var(--gold)' : 'var(--line)'}">
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
         <div>
           <span class="t">🔥 HOT LOOT &amp; TIP-OFF GAUGE</span>
@@ -14383,7 +14385,7 @@ async function renderStart() {
       </div>
       ${hlEquipped.length ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">${hlEquipped.map((g) => `<span class="chip" style="border-color:${esc(g.color || 'var(--gold)')};color:${esc(g.color || 'var(--gold)')}">${esc(g.tierName)}: ${esc(g.name)}${g.archetype ? ` [${esc(g.archetype)}]` : ''}${g.permanent ? ' · IMMORTAL' : g.remainingSeconds != null ? ` · ${cd(g.remainingSeconds, 'cooled')}` : ''}</span>`).join('')}</div>` : '<div class="d" style="margin-top:4px">Go Loud on crimes to roll expirable Hot Gear (Common → Immortal) and timed/crew Burners. Match 2 Hot Gear archetypes for a 2/2 Set Bonus.</div>'}
       <div id="st-hotloot-drawer" style="display:none;margin-top:8px;border-top:1px solid var(--line);padding-top:8px"></div>
-    </div>` : '';
+    </div>` : '');
     const keepHotLootOpen = hotLootUiState.open || t.querySelector('#st-hotloot-drawer')?.style.display === 'block';
     const priorityAlerts = [
       pushLuckBanner,
@@ -16339,6 +16341,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       (!c.rarity || c.rarity === 'common') && !c.run && !(c.tune > 0) && !c.listed && !c.pledged && !c.pinkSlip && !c.raceLimit && c.id !== me.getawayCarId);
     t.innerHTML = `
       ${!(me.cars || []).length && !(me.guns || []).length ? coachCard('Your garage &amp; armory', 'Boost cars to fence for cash or melt into ammo. Buy a gun and a vest below before fighting or taking a contract.') : ''}
+      ${window.OmertaInterconnect ? window.OmertaInterconnect.renderSignalBanner(me, 'garage') : ''}
       <h2>The Fleet (${(me.cars || []).length}) <button class="act" data-do="POST /v1/garage/boost" style="margin-left:8px">boost a car (GTA)</button>
         <button class="act" id="cars-batch-fence"${batchableCars.length && !(me.jailSeconds > 0) ? '' : ' disabled'}>fence common (${batchableCars.length})</button>
         <button class="act" id="cars-batch-melt"${batchableCars.length && !(me.jailSeconds > 0) ? '' : ' disabled'}>melt common (${batchableCars.length})</button></h2>
@@ -16559,6 +16562,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     ]) : '';
     t.innerHTML = `
       ${empHero}
+      ${window.OmertaInterconnect ? window.OmertaInterconnect.renderSignalBanner(me, 'empire') : ''}
       ${!owned.length ? coachCard('Earn from a business', 'Buy a front from the catalog once you reach its required level. It earns cash while you are away and charges upkeep. Rivals can shake it down or seize it, and the Bureau can raid. Collect often to leave less cash exposed.') : ''}
       ${owned.length ? `<div class="card" style="border-color:var(--blood)"><span class="t" style="color:var(--bad)">⚠ YOUR EMPIRE IS RISK CAPITAL</span>
         <div class="d">If a rival <b>fire-kills your street</b>, they can <b>take over</b> your most valuable front that they are eligible to hold. A safehouse or bodyguard can help defend you.</div></div>` : ''}

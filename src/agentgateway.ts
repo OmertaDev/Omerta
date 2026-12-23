@@ -723,6 +723,7 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/city/home/activities/:activityId/solve': { operationId: 'solveCityHomeActivity', requestSchema: { type: 'object', properties: { answer: { type: 'string' } } } },
   'GET /v1/content': { operationId: 'getAuthoredContent', responseSchema: { $ref: '#/components/schemas/ContentBoard' } },
   'POST /v1/worldgraph/items/:itemId/assign-current-character': worldGraphMutation('assignWorldGraphItemToCurrentCharacter'),
+  'POST /v1/worldgraph/items/:itemId/repair': worldGraphMutation('repairWorldGraphTool'),
   'GET /v1/worldgraph/inventory': worldGraphRead('getWorldGraphInventory', '#/components/schemas/WorldGraphInventory'),
   'GET /v1/worldgraph/recipes': worldGraphRead('getWorldGraphRecipes', '#/components/schemas/WorldGraphRecipeCatalog'),
   'POST /v1/worldgraph/recipes/:recipeId/craft': worldGraphMutation('craftWorldGraphRecipe'),

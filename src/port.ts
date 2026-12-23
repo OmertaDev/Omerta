@@ -11,6 +11,7 @@ import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { pactActive } from './diplomacy.ts';
 import { recordInfrastructureWarPoints } from './social/shared.ts';
 import { activeDistrictRacketAura } from './territory.ts';
+import { grantMaterial } from './items.ts';
 
 async function smugglerRep(client: PoolClientLike, accountId: DomainValue) {
   const smuggled = Number((await client.query('SELECT smuggled FROM account_persistent WHERE account_id=$1', [accountId])).rows[0]?.smuggled || 0);
@@ -318,6 +319,20 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
     }
     const steelBonus = routeLvl >= 25 ? 1 : 0;
     if (steelBonus > 0) ch.shipment = Number(ch.shipment || 0) + steelBonus;
+    const materialsGained: Array<{ templateId: string; qty: number }> = [];
+    if (ch.account_id) {
+      const matOwner = { scope: 'account' as const, id: String(ch.account_id) };
+      await grantMaterial(client, matOwner, 'mat:salvage_parts', 1);
+      materialsGained.push({ templateId: 'mat:salvage_parts', qty: 1 });
+      if (routeLvl >= 15) {
+        await grantMaterial(client, matOwner, 'mat:wire', 1);
+        materialsGained.push({ templateId: 'mat:wire', qty: 1 });
+      }
+      if (routeLvl >= 25) {
+        await grantMaterial(client, matOwner, 'material:salvaged_steel', 1);
+        materialsGained.push({ templateId: 'material:salvaged_steel', qty: 1 });
+      }
+    }
     if (precursors) {
       const rankIdx = tradeRankIdx(Number(ch.trade_rep || 0));
       const unlocked = DRUGS.filter((d) => d.unlock <= rankIdx);
@@ -347,6 +362,7 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
         precursors: { drug: drug.id, drugName: drug.name, qty: makingsQty, crates },
         cost: Number(boat.run_cost), toll, route: route.id, routeName: route.name,
         ...(steelBonus ? { steelBonus } : {}),
+        ...(materialsGained.length ? { materialsGained } : {}),
         ...(hotLootDrop ? { hotLootDrop } : {}),
       };
     }
@@ -357,6 +373,7 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
       return {
         ok: true, interdicted: false, warehoused: sale, cost: Number(boat.run_cost), route: route.id, routeName: route.name,
         ...(steelBonus ? { steelBonus } : {}),
+        ...(materialsGained.length ? { materialsGained } : {}),
         ...(hotLootDrop ? { hotLootDrop } : {}),
       };
     }
@@ -372,6 +389,7 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
       ok: true, interdicted: false, landed: sale, cost: Number(boat.run_cost), escortCost: escortSpent,
       net: sale - Number(boat.run_cost) - escortSpent - toll, toll, route: route.id, routeName: route.name,
       ...(steelBonus ? { steelBonus } : {}),
+      ...(materialsGained.length ? { materialsGained } : {}),
       ...(hotLootDrop ? { hotLootDrop } : {}),
     };
   }

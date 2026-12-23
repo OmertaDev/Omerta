@@ -1,0 +1,109 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { ActionContext, CharacterRecord, DbPool, PoolClientLike } from '../types.ts';
+// Business Empire routes — personal fronts, back-room production, B2B orders, shakedowns & takeovers.
+import * as G from '../game.ts';
+import * as Business from '../business.ts';
+
+interface BusinessRouteDeps {
+  pool: DbPool;
+  auth: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+  businessCollectLockHooks: Record<string, unknown>;
+}
+
+type RouteGeneric = { Params: Record<string, string>; Body?: Record<string, unknown> };
+
+const subOf = (req: FastifyRequest): string => String((req.user as { sub?: string } | undefined)?.sub || '');
+
+export function register(app: FastifyInstance, { pool, auth, businessCollectLockHooks }: BusinessRouteDeps) {
+  app.post<RouteGeneric>('/v1/business/:kind/buy', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.buyBusiness(ch, req.params.kind, client, h)));
+  app.post<RouteGeneric>('/v1/business/collect', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.collectBusiness(ch, client, h), businessCollectLockHooks));
+  app.post<RouteGeneric>('/v1/business/sweep', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.sweepSafeBusinesses(ch, client, h, {}), businessCollectLockHooks));
+  app.post<RouteGeneric>('/v1/business/upkeep', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.payBusinessUpkeep(ch, client, h)));
+  app.post<RouteGeneric>('/v1/business/:id/upgrade', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.upgradeBusiness(ch, req.params.id, client, h), businessCollectLockHooks));
+  app.delete<RouteGeneric>('/v1/business/:id', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.shutterBusiness(ch, req.params.id, client, h)));
+  app.post<RouteGeneric>('/v1/business/:id/launder', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.launderAtBusiness(ch, req.params.id, req.body?.amount, client, h)));
+  app.post<RouteGeneric>('/v1/business/:id/shakedown', { preHandler: auth }, async (req) => {
+    const owner = (await pool.query('SELECT character_id FROM businesses WHERE id=$1', [req.params.id])).rows[0];
+    if (!owner) throw new G.GameError('bad_business', 'No such front.');
+    return G.withTwoCharacters(pool, subOf(req), owner.character_id, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Business.shakedownBusiness(ch, victim, req.params.id, client, h), { requireKnown: true });
+  });
+  app.post<RouteGeneric>('/v1/business/:id/rob', { preHandler: auth }, async (req) => {
+    const owner = (await pool.query('SELECT character_id FROM businesses WHERE id=$1', [req.params.id])).rows[0];
+    if (!owner) throw new G.GameError('bad_business', 'No such front.');
+    return G.withTwoCharacters(pool, subOf(req), owner.character_id, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Business.robBusiness(ch, victim, req.params.id, client, h), { requireKnown: true });
+  });
+  app.post<RouteGeneric>('/v1/business/:id/torch', { preHandler: auth }, async (req) => {
+    const owner = (await pool.query('SELECT character_id, district FROM businesses WHERE id=$1', [req.params.id])).rows[0];
+    if (!owner) throw new G.GameError('bad_business', 'No such front.');
+    const meRow = (await pool.query('SELECT loc FROM characters WHERE account_id=$1 AND alive LIMIT 1', [subOf(req)])).rows[0];
+    const openSab = (await pool.query(
+      "SELECT 1 FROM sabotage_contracts WHERE target_kind='front' AND target_id=$1 AND status='open' AND expires_at > now() LIMIT 1",
+      [req.params.id],
+    )).rows.length > 0;
+    const requireKnown = !(openSab || (meRow && owner.district && meRow.loc === owner.district));
+    return G.withTwoCharacters(pool, subOf(req), owner.character_id, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Business.torchBusiness(ch, victim, req.params.id, client, h), { requireKnown });
+  });
+  app.post<RouteGeneric>('/v1/business/:id/repair', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.repairTorchedBusiness(ch, req.params.id, client, h)));
+  app.post<RouteGeneric>('/v1/business/:id/stock', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.stockBusiness(ch, req.params.id, { goodId: req.body?.goodId, drugId: req.body?.drugId }, client, h), businessCollectLockHooks));
+  app.post<RouteGeneric>('/v1/business/:id/stock-ally', { preHandler: auth }, async (req) => {
+    const owner = (await pool.query('SELECT character_id FROM businesses WHERE id=$1', [req.params.id])).rows[0];
+    if (!owner) throw new G.GameError('bad_business', 'No such front.');
+    return G.withTwoCharacters(pool, subOf(req), owner.character_id, (ch: CharacterRecord, ally: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Business.stockAlliedBusiness(ch, ally, req.params.id, { goodId: req.body?.goodId, drugId: req.body?.drugId }, client, h), { meet: false });
+  });
+  app.post<RouteGeneric>('/v1/business/:id/produce', { preHandler: auth }, async (req) =>
+    Business.produceAtFront(pool, subOf(req), req.params.id, { recipe: req.body?.recipe, product: req.body?.product, goodId: req.body?.goodId }, req.headers['idempotency-key']));
+  app.get<RouteGeneric>('/v1/business/b2b', { preHandler: auth }, async (req) =>
+    Business.b2bBoard(pool, subOf(req)));
+  app.post<RouteGeneric>('/v1/business/b2b', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Business.postB2bOrder(ch, { district: req.body?.district, itemKind: req.body?.itemKind, qty: req.body?.qty, price: req.body?.price }, client, h)));
+  app.post<RouteGeneric>('/v1/business/b2b/:id/fill', { preHandler: auth }, async (req) => {
+    const sub = subOf(req);
+    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.fillB2bOrder(ch, req.params.id, client, h), {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [sub])).rows[0];
+        const ordRow = (await client.query('SELECT buyer_account FROM business_b2b_orders WHERE id=$1', [req.params.id])).rows[0];
+        const buyerRow = ordRow?.buyer_account
+          ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [ordRow.buyer_account])).rows[0]
+          : null;
+        const ids = [...new Set([meRow?.id, buyerRow?.id].filter(Boolean))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    });
+  });
+  app.post<RouteGeneric>('/v1/business/b2b/:id/cancel', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.cancelB2bOrder(ch, req.params.id, client, h)));
+  app.post<RouteGeneric>('/v1/business/:id/specialize', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.specializeBusiness(ch, req.params.id, req.body?.spec, client, h)));
+  app.post<RouteGeneric>('/v1/business/:id/relocate', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.relocateBusiness(ch, req.params.id, req.body?.district, client, h)));
+  app.post<RouteGeneric>('/v1/business/:id/defiance', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.setBusinessDefiance(ch, req.params.id, req.body?.refuse, client, h)));
+  app.post<RouteGeneric>('/v1/business/:id/takeover', { preHandler: auth }, async (req) => {
+    const owner = (await pool.query('SELECT character_id FROM businesses WHERE id=$1', [req.params.id])).rows[0];
+    if (!owner) throw new G.GameError('bad_business', 'No such front.');
+    return G.withTwoCharacters(pool, subOf(req), owner.character_id, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Business.takeoverBusiness(ch, victim, req.params.id, client, h), { requireKnown: true });
+  });
+  app.get<RouteGeneric>('/v1/business/directory', { preHandler: auth }, async (req) => {
+    const cid = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [subOf(req)])).rows[0]?.id || null;
+    return Business.businessDirectory(pool, cid);
+  });
+  app.get<RouteGeneric>('/v1/business', { preHandler: auth }, async (req) => {
+    const cid = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [subOf(req)])).rows[0]?.id;
+    return { businesses: cid ? await Business.businessesOf(pool, cid) : [] };
+  });
+}

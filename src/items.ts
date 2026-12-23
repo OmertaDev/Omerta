@@ -66,8 +66,10 @@ export async function inventoryBoard(q: Queryable, owner: OwnerRef): Promise<Inv
 
   const items: ItemInstanceView[] = (await q.query(
     `SELECT i.id, i.template_id, i.state, i.created_at, i.updated_at,
+            s.remaining AS durability_remaining,
             EXISTS(SELECT 1 FROM operation_escrow e WHERE e.item_id = i.id) AS escrowed
        FROM item_instances i
+       LEFT JOIN item_durability_states s ON s.item_id = i.id
       WHERE i.owner_scope=$1 AND i.owner_id=$2 AND i.state IN ('active', 'escrowed')
       ORDER BY i.created_at ASC, i.id ASC`,
     [o.scope, o.id],
@@ -76,6 +78,7 @@ export async function inventoryBoard(q: Queryable, owner: OwnerRef): Promise<Inv
     templateId: String(r.template_id),
     state: r.state as ItemInstanceState,
     escrowed: Boolean(r.escrowed || r.state === 'escrowed'),
+    durabilityRemaining: r.durability_remaining == null ? null : Number(r.durability_remaining),
     createdAt: new Date(r.created_at).toISOString(),
     updatedAt: new Date(r.updated_at).toISOString(),
   }));
@@ -303,6 +306,61 @@ export async function wearItemDurability(
     [row.id, w],
   );
   return { worn: true, remaining: Number(upd.rows[0]?.remaining ?? nextRem) };
+}
+
+export async function repairItemDurability(
+  client: Queryable,
+  owners: readonly OwnerRef[],
+  itemOrTemplateId: string,
+  maxDurability = 100,
+): Promise<{ itemId: string; templateId: string; durabilityBefore: number; durabilityAfter: number } | null> {
+  const checked = owners.map((o) => checkOwner(o));
+  const key = String(itemOrTemplateId || '').trim();
+  if (!key || checked.length === 0) return null;
+  const maxDur = Math.max(1, Math.min(150, Math.floor(Number(maxDurability) || 100)));
+  const ownerClauses = checked.map((_, idx) => `(i.owner_scope = $${idx * 2 + 1} AND i.owner_id = $${idx * 2 + 2})`).join(' OR ');
+  const params: unknown[] = [];
+  for (const o of checked) params.push(o.scope, o.id);
+  params.push(key, maxDur);
+  const keyIdx = params.length - 1;
+  const maxIdx = params.length;
+  const row = (await client.query(
+    `SELECT i.id, i.template_id, s.remaining, s.revision
+       FROM item_instances i
+       LEFT JOIN item_durability_states s ON s.item_id = i.id
+      WHERE (${ownerClauses})
+        AND (i.id = $${keyIdx} OR i.template_id = $${keyIdx})
+        AND i.state = 'active'
+        AND NOT EXISTS (SELECT 1 FROM operation_escrow e WHERE e.item_id = i.id)
+      ORDER BY COALESCE(s.remaining, $${maxIdx}) ASC, i.created_at ASC, i.id ASC
+      LIMIT 1
+      FOR UPDATE OF i`,
+    params,
+  )).rows[0];
+  if (!row) return null;
+  const before = row.remaining == null ? maxDur : Number(row.remaining);
+  if (before >= maxDur) {
+    return { itemId: String(row.id), templateId: String(row.template_id), durabilityBefore: before, durabilityAfter: before };
+  }
+  if (row.revision != null) {
+    await client.query(
+      'UPDATE item_durability_states SET remaining = $2, revision = revision + 1 WHERE item_id = $1',
+      [row.id, maxDur],
+    );
+  } else {
+    const ev = (await client.query(
+      `SELECT id FROM item_events WHERE item_id = $1 AND event_kind = 'created' ORDER BY sequence ASC LIMIT 1`,
+      [row.id],
+    )).rows[0];
+    if (!ev) return null;
+    await client.query(
+      `INSERT INTO item_durability_states (item_id, creation_event, remaining, revision)
+       VALUES ($1, $2, $3, 1)
+       ON CONFLICT (item_id) DO UPDATE SET remaining = $3, revision = item_durability_states.revision + 1`,
+      [row.id, ev.id, maxDur],
+    );
+  }
+  return { itemId: String(row.id), templateId: String(row.template_id), durabilityBefore: before, durabilityAfter: maxDur };
 }
 
 export async function transferItem(

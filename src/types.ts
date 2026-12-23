@@ -149,6 +149,7 @@ export interface ItemInstanceView {
   readonly templateId: string;
   readonly state: ItemInstanceState;
   readonly escrowed: boolean;
+  readonly durabilityRemaining?: number | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }

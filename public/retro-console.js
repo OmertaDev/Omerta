@@ -738,7 +738,7 @@
         if (tab.querySelector('#st-hotloot-toggle')) {
           const hlBtn = document.createElement('button');
           hlBtn.type = 'button';
-          hlBtn.textContent = 'Hot Loot';
+          hlBtn.textContent = 'Hot Loot & Temper';
           hlBtn.addEventListener('click', () => {
             const btn = tab.querySelector('#st-hotloot-toggle');
             if (!btn) return;
@@ -748,6 +748,16 @@
           });
           controls.append(hlBtn);
         }
+        const catJump = document.createElement('button');
+        catJump.type = 'button';
+        catJump.textContent = 'Workshop & Catalyst';
+        catJump.addEventListener('click', () => navigate('garage'));
+        controls.append(catJump);
+        const toolJump = document.createElement('button');
+        toolJump.type = 'button';
+        toolJump.textContent = 'Tools & Repair';
+        toolJump.addEventListener('click', () => navigate('content'));
+        controls.append(toolJump);
         if (tab.querySelector('#bank-amt')) {
           const bank = document.createElement('button');
           bank.type = 'button';
@@ -772,6 +782,20 @@
         pityEl.textContent = hl ? `${value(hl.pity)}/${value(hl.pityMax)} · ${value(hl.slotsUsed)}/${value(hl.slotsMax)} hot` : '—';
       }
       panel.querySelector('[data-retro-street-heat]').textContent = value(me.heat);
+      const sigSummary = window.OmertaInterconnect?.buildSignalSummary?.(me, 'streets') || [];
+      let sigLine = panel.querySelector('[data-retro-street-bridges]');
+      if (sigSummary.length) {
+        if (!sigLine) {
+          sigLine = document.createElement('p');
+          sigLine.className = 'retro-street-bridges';
+          sigLine.dataset.retroStreetBridges = '1';
+          sigLine.style.cssText = 'margin:6px 0 0;font-size:11px;opacity:.9';
+          panel.append(sigLine);
+        }
+        sigLine.textContent = 'ACTIVE BRIDGES: ' + sigSummary.join(' · ');
+      } else if (sigLine) {
+        sigLine.remove();
+      }
     }
 
 
@@ -998,10 +1022,14 @@
         panel.querySelector('[data-retro-empire-'+label+']').textContent=Number.isFinite(amount)
           ? '$'+Math.floor(amount).toLocaleString('en-US'):'Unavailable';
       }
-      panel.querySelector('.retro-empire-note').textContent=!rows?'Front records could not be read.'
+      const empBridges = window.OmertaInterconnect?.buildSignalSummary?.(getState()?.me, 'empire') || [];
+      const baseEmpNote = !rows?'Front records could not be read.'
         : !rows.length?'No fronts owned. Browse the catalog for level and upkeep requirements.'
         : grounded?'Collection is locked while you’re in a safehouse. Cash in tills is not pocket cash.'
         : 'Cash in tills is not pocket cash. Upkeep can reduce what you collect.';
+      panel.querySelector('.retro-empire-note').textContent = empBridges.length
+        ? `${baseEmpNote} Active bridges: ${empBridges.join(' · ')}.`
+        : baseEmpNote;
       for(const [key,label] of [['fronts','View fronts'],['catalog','Browse catalog'],['assets','View assets']]){
         const target=tab.querySelector('[data-retro-empire-target="'+key+'"]');
         if(!target)continue;
