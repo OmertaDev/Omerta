@@ -1,7 +1,7 @@
 import type { AccountPersistentRecord, CharacterRecord, DomainRow, DomainValue, OwnedState, Queryable } from './types.ts';
 // THE AGENT TURN — one compact, personalized observation for an autonomous player. Agent reads share
 import crypto from 'node:crypto';
-import { ASSETS, BLACK_MARKET, BOXING, BUSINESSES, CLUES, COMBAT_MODS, COMMISSION, COMMISSION_ORDINANCES, CONSTANTS, CONSUMABLES, CONVOY, CORNER, CRIMES, DISTRICTS, DRUGS, DUELS, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, HOT_LOOT_UPGRADE, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, RACES, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, UNDERWORLD, VESTS, WORLD, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, hotLootUpgradeCostOf, kitchenOf, ladderFx, levelOf, loanOwed, makingsPriceOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, tradeRankIdx, weekOf, worldNpcOf, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
+import { ASSETS, BLACK_MARKET, BOXING, BUSINESSES, CHARTERS, CLUES, COMBAT_MODS, COMMISSION, COMMISSION_ORDINANCES, CONSTANTS, CONSUMABLES, CONVOY, CORNER, CRIMES, DISTRICTS, DRUGS, DUELS, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, HOT_LOOT_UPGRADE, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, RACES, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, TERRITORY_RACKETS, TERRITORY_TYPES, UNDERWORLD, VESTS, WORLD, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, hotLootUpgradeCostOf, kitchenOf, ladderFx, levelOf, loanOwed, makingsPriceOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, territoryTierOf, tradeRankIdx, weekOf, worldNpcOf, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
 import { activeOrdinance, seatedGangs } from './commission.ts';
 import { carChoiceQuote } from './car-choices.ts';
 import { healCostOf, npcMult, npcTier, view } from './game.ts';
@@ -10,7 +10,7 @@ import { GOODS_MARKET } from './goodsmarket.ts';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.ts';
 import { chainConfig } from './chain.ts';
 import { FRONT_WORKSHOP_PRODUCTS, STOCKABLE_GOODS, STOCK_LOT_UNITS, businessesOf, upkeepPerHr } from './business.ts';
-import { territoryOf } from './territory.ts';
+import { empireOverextensionOf, territoryOf } from './territory.ts';
 import { convoyBoard } from './convoy.ts';
 import { loanBoard } from './loans.ts';
 import { WG_TRADEABLE_MATERIALS, marketBoard, wgMaterialMarketBoard } from './market.ts';
@@ -904,6 +904,85 @@ async function territoryActions(db: Queryable, ch: CharacterRecord, owned: Owned
                 basis: 'Fortifies an exposed family stronghold (+25% siege resistance) during an active war while preserving a $250k treasury reserve.' }));
             }
           }
+        }
+      }
+    }
+    // Wave 4: Family Capital Deployment — free first Charter, empty-district Territory Rackets, Racket Upgrades & Megaproject Bricks.
+    if (!hospitalized(ch)) {
+      const gangTreasury = Number(owned.gang?.treasury || 0);
+      const gangCharter = owned.gang?.charter || null;
+      if (owned.gangRole === 'boss' && !gangCharter && Array.isArray(CHARTERS) && CHARTERS.length > 0) {
+        const pickCharter = CHARTERS.find((c: DomainValue) => c.id === 'syndicate') || CHARTERS[0];
+        actions.push(valued({
+          id: `gang:charter:${pickCharter.id}`, kind: 'gang_charter',
+          label: `Declare free first Family Charter: ${pickCharter.name}`,
+          method: 'POST', path: '/v1/gangs/charter', body: { charter: pickCharter.id }, executable: true,
+          cost: {}, reward: { charter: pickCharter.id }, risk: { level: 'none' },
+        }, { respect: 18, inventory: 350, confidence: 1,
+          basis: 'First family charter declaration is completely free and immediately unlocks family-wide empire buffs.' }));
+      }
+      const heldIds = Array.isArray(owned.held) ? owned.held.map((id: DomainValue) => String(id || '')).filter(Boolean).sort() : [];
+      const builtSet = new Set(allOps.map((op: DomainValue) => String(op.district || '')));
+      const emptyDistrict = heldIds.find((id) => !builtSet.has(id));
+      const baseTier = TERRITORY_RACKETS[0];
+      if (emptyDistrict && baseTier && gangTreasury >= Number(baseTier.cost) + 250_000) {
+        const overextState = heldIds.length >= 3 ? await empireOverextensionOf(db, owned.gangId) : null;
+        const kindPick = emptyDistrict === 'docks' || emptyDistrict === 'canal'
+          ? 'smuggling'
+          : (emptyDistrict === 'neon' ? 'numbers' : (TERRITORY_TYPES[0]?.id || 'protection'));
+        const estCost = Number(baseTier.cost);
+        const dailyIncome = Math.floor(Number(baseTier.incomePerHr || 0) * 24);
+        actions.push(valued({
+          id: `territory:establish:${emptyDistrict}`, kind: 'territory_establish',
+          label: `Establish ${kindPick} territory racket in ${emptyDistrict} ($${estCost.toLocaleString()} treasury)`,
+          method: 'POST', path: `/v1/territory/${emptyDistrict}/establish`, body: { kind: kindPick }, executable: true,
+          cost: { treasury: estCost },
+          reward: { district: emptyDistrict, kind: kindPick, dailyTreasuryIncome: dailyIncome },
+          risk: { level: 'none' },
+        }, {
+          treasury: Math.round(dailyIncome * 1.5),
+          liability: overextState?.overextended ? Math.round(estCost * 0.8) : 0,
+          respect: 15,
+          confidence: 0.95,
+          basis: overextState?.overextended
+            ? 'Deploys idle family treasury to fortify an overextended district (clearing the 15% claim discount vulnerability) and generate passive treasury income.'
+            : 'Deploys idle family treasury into a productive territory racket on an empty held district while keeping a $250k war-chest floor.',
+        }));
+      } else {
+        const upgradeCand = allOps.find((op: DomainValue) => {
+          if (op.cold) return false;
+          const next = territoryTierOf(Number(op.tier || 0) + 1);
+          return Boolean(next && gangTreasury >= Number(next.cost) + Number(op.upkeepOwed || 0) + 350_000);
+        });
+        if (upgradeCand) {
+          const next = territoryTierOf(Number(upgradeCand.tier || 0) + 1);
+          if (next) {
+            const upCost = Number(next.cost) + Number(upgradeCand.upkeepOwed || 0);
+            const incGain = Math.max(500, (Number(next.incomePerHr || 0) - Number(upgradeCand.incomePerHr || 0)) * 24);
+            actions.push(valued({
+              id: `territory:upgrade:${upgradeCand.district}`, kind: 'territory_upgrade',
+              label: `Upgrade ${upgradeCand.district} territory racket to ${next.name} ($${upCost.toLocaleString()} treasury)`,
+              method: 'POST', path: `/v1/territory/${upgradeCand.district}/upgrade`, body: {}, executable: true,
+              cost: { treasury: upCost }, reward: { district: upgradeCand.district, nextTier: Number(next.tier) }, risk: { level: 'low' },
+            }, { treasury: incGain, respect: 10, confidence: 0.85,
+              basis: 'Reinvests surplus family treasury into a higher-tier territory racket while maintaining a $350k cash reserve.' }));
+          }
+        }
+      }
+      if (gangTreasury >= 1_000_000) {
+        const mpRow = (await db.query(
+          "SELECT id, monument, target, progress FROM megaprojects WHERE status='building' ORDER BY seq ASC LIMIT 1",
+        )).rows[0] as { id?: string; monument?: string; target?: number | string; progress?: number | string } | undefined;
+        const need = mpRow ? Math.max(0, Number(mpRow.target || 0) - Number(mpRow.progress || 0)) : 100_000;
+        const brick = Math.min(100_000, Math.ceil(need));
+        if (brick >= 1000) {
+          actions.push(valued({
+            id: `megaproject:treasury:${brick}`, kind: 'megaproject_treasury',
+            label: `Commit $${brick.toLocaleString()} family treasury brick to City Monument`,
+            method: 'POST', path: '/v1/megaproject/treasury', body: { amount: brick }, executable: true,
+            cost: { treasury: brick }, reward: { monumentBrick: brick }, risk: { level: 'none' },
+          }, { respect: 25, inventory: 450, treasury: -Math.round(brick * 0.05), confidence: 0.9,
+            basis: 'Deploys surplus $1M+ family treasury into the active Megaproject to unlock phased district perks and Architect prestige.' }));
         }
       }
     }
@@ -2771,9 +2850,17 @@ async function hotLootAndActivityActions(
                 label: `Cast Commission Ordinance ballot: ${pickOrd.name}`,
                 method: 'POST', path: '/v1/commission/ordinances/vote', body: { ordinance: pickOrd.id }, executable: true,
                 cost: {}, reward: { ordinance: pickOrd.id }, risk: { level: 'none' },
-              }, { respect: 10, inventory: 150, confidence: 1,
-                basis: 'Exercises a seated family\'s weekly Commission Ordinance ballot at zero cost.' }));
+              }, { respect: 25, inventory: 150, confidence: 1,
+                basis: 'Exercises a seated family\'s weekly Commission Ordinance ballot and earns Statesman respect at zero cost.' }));
             }
+          } else if (seats.length < COMMISSION.SEATS && Number(ch.cash || 0) >= 15_000 && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch)) {
+            out.push(valued({
+              id: 'gang:tribute:seat', kind: 'gang_tribute',
+              label: 'Contribute $1,000 family tribute to claim an open Commission seat',
+              method: 'POST', path: '/v1/gangs/tribute', body: { amount: 1000 }, executable: true,
+              cost: { cash: 1000 }, reward: { commissionSeatEligible: true }, risk: { level: 'none' },
+            }, { cash: -1000, treasury: 1000, respect: 30, inventory: 300, confidence: 1,
+              basis: 'Opens a vacant Commission seat for your family so you can vote on weekly decrees and ordinances.' }));
           }
         } catch { /* optional commission ballot read */ }
       }
@@ -3337,7 +3424,7 @@ function applyCapoDirectives(actions: DomainValue[], directives: DomainRow | nul
   const loopMatches = (a: DomainValue): boolean => {
     const k = String(a.kind || '');
     if (loop === 'trade') return k.startsWith('arbitrage_') || k === 'market_fill' || k.startsWith('convoy_') || k.startsWith('kitchen_') || k === 'favor_run';
-    if (loop === 'empire') return k.startsWith('business_') || k === 'empire_growth' || k.startsWith('territory_') || k.startsWith('sov_') || k.startsWith('commission_') || k.startsWith('speakeasy_') || k === 'syndicate_rounds';
+    if (loop === 'empire') return k.startsWith('business_') || k === 'empire_growth' || k.startsWith('territory_') || k.startsWith('sov_') || k.startsWith('commission_') || k.startsWith('speakeasy_') || k === 'syndicate_rounds' || k === 'gang_charter' || k === 'gang_tribute' || k === 'megaproject_treasury';
     if (loop === 'retainers') return k.startsWith('retainer_') || k === 'syndicate_claim' || k === 'favor_run';
     if (loop === 'scores') return k === 'crime' || k === 'heist_join' || k === 'heist_commit' || k === 'heist_standby' || k === 'world_raid_join' || k === 'hustle_advance' || k === 'duel_challenge' || k === 'clue_solve' || k.startsWith('boxing_') || k.startsWith('stable_') || k.startsWith('city_encounter_') || k === 'worldgraph_mystery_step';
     if (loop === 'hotloot') return k.startsWith('hotloot_') || k === 'clue_solve' || (k === 'crime' && a.body?.approach === 'loud');

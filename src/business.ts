@@ -16,6 +16,7 @@ import { activeDistrictRacketAura } from './territory.ts';
 import { activeDynastyConsigliereOf, marriedPartnerAccount } from './dynasty.ts';
 import { recordInfrastructureWarPoints, warActive } from './social/shared.ts';
 import { hasDistrictLandmark } from './landmarks.ts';
+import { activeMonumentPhaseBonus } from './megaproject.ts';
 import { claimMatchingSabotage } from './social/contracts.ts';
 import { serviceGangWarBonds } from './social/gangs.ts';
 import { garnishWelsherDebt } from './loans.ts';
@@ -241,6 +242,10 @@ async function addIncomeScrutiny(row: DomainValue, banked: DomainValue, client: 
     )).rows[0];
     if (policeConc) favorMult *= 0.80;
     if (frontDist && await hasDistrictLandmark(client, ch.account_id, frontDist)) favorMult *= 0.90;
+    if (frontDist) {
+      const mpPhase = await activeMonumentPhaseBonus(client, frontDist);
+      if (mpPhase.districtScrutinyMult < 1) favorMult *= mpPhase.districtScrutinyMult;
+    }
   }
   if (ch?.id && frontDist) {
     const gm = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [ch.id])).rows[0];

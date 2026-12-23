@@ -697,8 +697,8 @@ export const M8 = {
   TRIBUTE_OMR_MIN: 6,  // minimum $OMR tribute into the family reserve
 };
 export const GANG_SEALS = [
-  { tier: 1, id: 'wax',      name: 'Wax Seal',      omr: 150 },
-  { tier: 2, id: 'brass',    name: 'Brass Seal',    omr: 450 },
+  { tier: 1, id: 'wax',      name: 'Wax Seal',      omr: 50 },
+  { tier: 2, id: 'brass',    name: 'Brass Seal',    omr: 250 },
   { tier: 3, id: 'silver',   name: 'Silver Seal',   omr: 1200 },
   { tier: 4, id: 'gold',     name: 'Gold Seal',     omr: 3000 },
   { tier: 5, id: 'obsidian', name: 'Obsidian Seal', omr: 9000 },
@@ -1637,6 +1637,7 @@ export const passPrestigeOf = (seasons: DomainValue) => {
 
 export const LANDMARKS: DomainValue = {
   MIN_DEDICATE: 120, // the first-dedication floor; a takeover must strictly exceed the current flex
+  MAX_PER_ACCOUNT: 2, // prevents a single legacy house from freezing all six district buffs indefinitely
   PLACES: {
     docks: 'The Harbor Gate', neon: 'The Neon Arch', foundry: 'The Ironworks Obelisk',
     brick: 'The Brickyard Monument', canal: 'The Canal Bridge', cathedral: 'The Cathedral Steps',
@@ -2573,27 +2574,35 @@ export const shipmentForecast = (days = 5, day = dayOf()) =>
 export const MEGAPROJECT = {
   MONUMENTS: [
     { id: 'cathedral_restoration', name: 'The Cathedral Restoration', district: 'cathedral',
-      target: 25_000_000, blurb: 'The old church kept every secret this city ever whispered. Put her spire back against the sky.' },
+      target: 6_000_000, blurb: 'The old church kept every secret this city ever whispered. Put her spire back against the sky.' },
     { id: 'grand_casino', name: 'The Grand Casino', district: 'neon',
-      target: 60_000_000, blurb: 'A palace of vice with your name in the lobby marble. The Mile deserves a crown.' },
+      target: 18_000_000, blurb: 'A palace of vice with your name in the lobby marble. The Mile deserves a crown.' },
     { id: 'founders_bridge', name: "The Founder's Bridge", district: 'docks',
-      target: 150_000_000, blurb: 'Steel across the bay — every crate in the city will roll over it, forever.' },
+      target: 50_000_000, blurb: 'Steel across the bay — every crate in the city will roll over it, forever.' },
     { id: 'colossus', name: 'The Colossus of the Docks', district: 'docks',
-      target: 400_000_000, blurb: 'A statue taller than the cranes, facing the sea. Let the next boat in know whose town this is.' },
+      target: 150_000_000, blurb: 'A statue taller than the cranes, facing the sea. Let the next boat in know whose town this is.' },
     // ── Tier-4 catalog expansion (on-curve; the city keeps growing) ──
     { id: 'opera_house', name: 'The Grand Opera House', district: 'cathedral',
-      target: 900_000_000, blurb: 'A thousand seats under a painted heaven. The city will finally have somewhere to be seen.' },
+      target: 400_000_000, blurb: 'A thousand seats under a painted heaven. The city will finally have somewhere to be seen.' },
     { id: 'skyway', name: 'The Elevated Skyway', district: 'canal',
-      target: 2_000_000_000, blurb: 'A rail line above the flood — the whole town rides over the water your grandfather drowned in.' },
+      target: 900_000_000, blurb: 'A rail line above the flood — the whole town rides over the water your grandfather drowned in.' },
     { id: 'central_tower', name: 'Central Tower', district: 'neon',
-      target: 5_000_000_000, blurb: 'A hundred floors of glass and money. From the top you can see every corner you own.' },
+      target: 2_000_000_000, blurb: 'A hundred floors of glass and money. From the top you can see every corner you own.' },
     { id: 'eternal_flame', name: 'The Eternal Flame', district: 'cathedral',
-      target: 12_000_000_000, blurb: "A fire that never goes out, for the ones who built this city and never got their names in stone. Now they will." },
+      target: 5_000_000_000, blurb: "A fire that never goes out, for the ones who built this city and never got their names in stone. Now they will." },
   ],
   MIN_CASH: 100,          // smallest cash brick
   MIN_OMR: 6,             // smallest $OMR brick
   OMR_RATE: 83,          // $-value credited per donated $OMR (fixed lever, genesis AMM rate)
-  MILESTONES: [0.25, 0.5, 0.75],  // streets-feed scaffolding announcements
+  MILESTONES: [0.25, 0.5, 0.75],  // phased construction unlocks + streets-feed scaffolding announcements
+  PHASES: [
+    { index: 1, pct: 25, frac: 0.25, name: 'Foundation', prestigeBonus: 10, districtScrutinyMult: 0.95, cityCrimeRepMult: 1, districtHotLootBonus: 0,
+      perk: '-5% local front scrutiny in monument district' },
+    { index: 2, pct: 50, frac: 0.50, name: 'Structure', prestigeBonus: 10, districtScrutinyMult: 0.95, cityCrimeRepMult: 1.05, districtHotLootBonus: 0,
+      perk: '+5% city-wide crime respect & -5% local front scrutiny' },
+    { index: 3, pct: 75, frac: 0.75, name: 'Facade', prestigeBonus: 10, districtScrutinyMult: 0.90, cityCrimeRepMult: 1.05, districtHotLootBonus: 0.08,
+      perk: '-10% local front scrutiny, +5% city crime respect & +8% local Hot Loot' },
+  ],
   TIERS: [                // plaque tiers by contribution RANK (computed at read, pure status)
     { rank: 1,  title: 'The Architect' },
     { rank: 3,  title: 'Foreman' },

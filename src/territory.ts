@@ -8,8 +8,8 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // the character-cash check is untouched and the treasury check reconciles them. The on-chain
 // tradeable-NFT layer (minted_onchain) is dormant/deferred, the M6 pattern.
 import { postPower } from './roster.ts';
-import { GameError, assertStreetActor, bus, effectiveStat, loadOwned } from './game.ts';
-import { DISTRICTS, TERRITORY_RACKETS, TERRITORY_TYPES, territoryTierOf, territoryTypeOf, territoryBuildCost, territoryFortCost, territoryRankOf, syndicateOf, TERRITORY_SYNDICATE_MIN, levelOf, CONSTANTS, rosterMult, charterFx, M3, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
+import { GameError, assertStreetActor, bus, effectiveStat, loadOwned, notify } from './game.ts';
+import { DISTRICTS, TERRITORY_RACKETS, TERRITORY_TYPES, territoryTierOf, territoryTypeOf, territoryBuildCost, territoryFortCost, territoryRankOf, syndicateOf, TERRITORY_SYNDICATE_MIN, levelOf, CONSTANTS, rosterMult, charterFx, M3, SOV, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
 import { assertNoPendingTruceOffer, canFieldCommand, recordInfrastructureWarPoints } from './social/shared.ts';
 import { claimMatchingSabotage } from './social/contracts.ts';
 import { serviceGangWarBonds, recordTurfMomentum } from './social/gangs.ts';
@@ -66,6 +66,153 @@ function accrued(racket: DomainValue, now = Date.now()) {
 
 export const territoryUpkeepScale = (heldCount = 1) =>
   heldCount >= 3 ? 1 + 0.30 * Math.max(0, heldCount - 2) : 1;
+
+export interface EmpireOverextensionStatus {
+  heldCount: number;
+  builtCount: number;
+  requiredBuilt: number;
+  unfortifiedDistricts: string[];
+  graceDistricts: string[];
+  overextended: boolean;
+  claimDiscountMult: number;
+}
+
+export const OVEREXTENSION_CLAIM_DISCOUNT_MULT = 0.85;
+export const OVEREXTENSION_GRACE_MS = 24 * 3600 * 1000;
+
+// Wave 4: Multi-district unfortified overextension — holding 3+ core districts past a 24h consolidation
+// grace window without building infrastructure (territory rackets or standing sovereignty strongholds)
+// on at least (held - 1) districts exposes unfortified turf to a 15% claim discount and hourly garrison erosion.
+export async function empireOverextensionOf(db: Queryable, gangId: DomainValue, nowMs = Date.now()): Promise<EmpireOverextensionStatus> {
+  if (!gangId) {
+    return { heldCount: 0, builtCount: 0, requiredBuilt: 0, unfortifiedDistricts: [], graceDistricts: [], overextended: false, claimDiscountMult: 1 };
+  }
+  const coreIds = new Set(DISTRICTS.map((d: DomainValue) => String(d.id)));
+  const heldRows = (await db.query(
+    'SELECT id, seized_at FROM districts WHERE holder_gang=$1 ORDER BY id ASC',
+    [gangId],
+  )).rows as Array<{ id?: string; seized_at?: string | Date | null }>;
+  const heldDistricts = heldRows.filter((r) => r.id && coreIds.has(String(r.id)));
+  const heldCount = heldDistricts.length;
+  if (heldCount < 3) {
+    return { heldCount, builtCount: 0, requiredBuilt: 0, unfortifiedDistricts: [], graceDistricts: [], overextended: false, claimDiscountMult: 1 };
+  }
+  const racketRes = await db.query('SELECT district_id FROM territory_rackets WHERE owner_gang=$1', [gangId]);
+  const sovRes = await db.query('SELECT district_id, upkeep_at FROM sov_structures WHERE gang_id=$1', [gangId]);
+  const fortified = new Set<string>();
+  for (const r of racketRes.rows as Array<{ district_id?: string }>) {
+    if (r.district_id) fortified.add(String(r.district_id));
+  }
+  for (const s of sovRes.rows as Array<{ district_id?: string; upkeep_at?: string | Date | null }>) {
+    if (!s.district_id || !s.upkeep_at) continue;
+    if (nowMs - new Date(s.upkeep_at).getTime() <= SOV.CRUMBLE_MS) {
+      fortified.add(String(s.district_id));
+    }
+  }
+  const unfortifiedDistricts: string[] = [];
+  const graceDistricts: string[] = [];
+  for (const d of heldDistricts) {
+    const id = String(d.id);
+    if (fortified.has(id)) continue;
+    const seizedMs = d.seized_at ? new Date(d.seized_at).getTime() : NaN;
+    if (Number.isFinite(seizedMs) && nowMs - seizedMs >= OVEREXTENSION_GRACE_MS) {
+      unfortifiedDistricts.push(id);
+    } else {
+      graceDistricts.push(id);
+    }
+  }
+  const builtCount = heldCount - unfortifiedDistricts.length - graceDistricts.length;
+  const requiredBuilt = heldCount - 1;
+  const overextended = builtCount < requiredBuilt && unfortifiedDistricts.length > 0;
+  return {
+    heldCount,
+    builtCount,
+    requiredBuilt,
+    unfortifiedDistricts,
+    graceDistricts,
+    overextended,
+    claimDiscountMult: overextended ? OVEREXTENSION_CLAIM_DISCOUNT_MULT : 1,
+  };
+}
+
+export async function sweepOverextendedTurf(pool: DbPool) {
+  const coreIds = DISTRICTS.map((d: DomainValue) => String(d.id));
+  const base = Number(M3.SEIZE_BASE || 350_000);
+  const gangs = (await pool.query(
+    `SELECT holder_gang AS gang_id, COUNT(*)::int AS cnt
+       FROM districts
+      WHERE holder_gang IS NOT NULL AND id = ANY($1::text[])
+      GROUP BY holder_gang
+     HAVING COUNT(*) >= 3`,
+    [coreIds],
+  )).rows as Array<{ gang_id: string; cnt: number }>;
+  let chipped = 0;
+  let notified = 0;
+  for (const row of gangs) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const status = await empireOverextensionOf(client, row.gang_id);
+      if (!status.overextended) {
+        await client.query('COMMIT');
+        continue;
+      }
+      const affected: string[] = [];
+      let gangChipped = 0;
+      let gangNotified = 0;
+      for (const distId of [...status.unfortifiedDistricts].sort()) {
+        const d = (await client.query(
+          'SELECT id, holder_gang, garrison FROM districts WHERE id=$1 FOR UPDATE',
+          [distId],
+        )).rows[0] as { id?: string; holder_gang?: string | null; garrison?: number | string } | undefined;
+        if (!d || String(d.holder_gang || '') !== String(row.gang_id)) continue;
+        const curGarrison = Number(d.garrison || 0);
+        if (curGarrison > base) {
+          const nextGarrison = Math.max(base, Math.floor(base + (curGarrison - base) * 0.95));
+          if (nextGarrison < curGarrison) {
+            await client.query('UPDATE districts SET garrison=$2 WHERE id=$1', [distId, nextGarrison]);
+            gangChipped++;
+            affected.push(distId);
+          }
+        }
+      }
+      if (affected.length > 0) {
+        const boss = (await client.query(
+          `SELECT c.id
+             FROM gang_members gm
+             JOIN characters c ON c.id = gm.character_id AND c.alive
+            WHERE gm.gang_id=$1 AND gm.role='boss'
+            LIMIT 1`,
+          [row.gang_id],
+        )).rows[0] as { id?: string } | undefined;
+        if (boss?.id) {
+          const recent = (await client.query(
+            `SELECT 1 FROM notifications
+              WHERE character_id=$1 AND type='turf_overextended' AND created_at > now() - interval '24 hours'
+              LIMIT 1`,
+            [boss.id],
+          )).rows[0];
+          if (!recent) {
+            await notify(client, boss.id, 'turf_overextended', {
+              districts: affected,
+              builtCount: status.builtCount,
+              requiredBuilt: status.requiredBuilt,
+            });
+            gangNotified++;
+          }
+        }
+      }
+      await client.query('COMMIT');
+      chipped += gangChipped;
+      notified += gangNotified;
+    } catch {
+      await client.query('ROLLBACK').catch(() => {});
+    } finally {
+      client.release();
+    }
+  }
+  return { chipped, notified };
+}
 
 function upkeepOwed(racket: DomainValue, now = Date.now(), padMult = 1, heldCount = 1) {
   if (!territoryTierOf(racket.tier)) return 0;

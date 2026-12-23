@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // Families — founding, membership, tribute, wars and turf.
 import { GameError, bumpFamilyTask, bus, ledger, cleanText, notify } from '../game.ts';
 import { DISTRICTS, M3, M8, MAP, SOV, districtNeighbours, ROSTER_POSTS, rosterPostOf, rosterMult, levelOf, dayOf, seasonIdxOf, territoryBuildCost, worldNpcOf, liberationCost, DIPLOMACY, cityHourOf, seasonFx, CHARTERS, familyCharterOf, charterFx, FAMILY_CHARTER, witproActive, usd , coolLeft, coolWait } from '../rules.ts';
-import { seizeTerritoryRackets, releaseTerritoryRackets } from '../territory.ts';
+import { seizeTerritoryRackets, releaseTerritoryRackets, empireOverextensionOf } from '../territory.ts';
 import { releaseFrontierHolds, outfitStrengthFrac } from '../world.ts';
 import { releaseFamilyHolds } from '../npcwar.ts';
 import { activeDecree } from '../commission.ts';
@@ -1902,11 +1902,18 @@ export async function turfQuote(client: Queryable, ch: DomainValue, d: DomainVal
       expansionMult = 1 + 0.20 * (attackerHeld - 2);
     }
   }
+  let overextDiscountMult = 1;
+  if (!occupied && !defending && d.holder_gang) {
+    const overext = await empireOverextensionOf(client, d.holder_gang);
+    if (overext.overextended && overext.unfortifiedDistricts.includes(String(d.id))) {
+      overextDiscountMult = overext.claimDiscountMult;
+    }
+  }
   const cost = defending
     ? Math.max(M3.SEIZE_BASE, Math.floor(base * DIPLOMACY.COALITION_SEIZE_MULT * MAP.ADJACENT_MULT * charterFx('outfit', 'turfMult') * reckoning))
     : Math.floor((base + sovBonus + premium + enforcer)
-      * (coalition ? DIPLOMACY.COALITION_SEIZE_MULT : 1) * surprise * contiguity * foothold * reckoning * charterMult * expansionMult);
-  return { occupied, defending, base, premium, sovBonus, enforcer, enforcerDivisor, coalition, surprise, contiguity, foothold, reckoning, charterMult, expansionMult, cost };
+      * (coalition ? DIPLOMACY.COALITION_SEIZE_MULT : 1) * surprise * contiguity * foothold * reckoning * charterMult * expansionMult * overextDiscountMult);
+  return { occupied, defending, base, premium, sovBonus, enforcer, enforcerDivisor, coalition, surprise, contiguity, foothold, reckoning, charterMult, expansionMult, overextDiscountMult, cost };
 }
 
 const contestLive = (d: DomainValue, at = Date.now()) => !!d.contest_until && new Date(d.contest_until).getTime() > at;

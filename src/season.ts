@@ -1,12 +1,117 @@
-import type { CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
+import type { CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE SEASON HAS AN ENDING — the arc over the 90-day (3-month) season.
 import { SEASON_LEN, SEASON_PHASES, SEASON_ACTS, HALFTIME_CUP_DAY, OPENING_SPRINT_DAYS, seasonPhaseOf, seasonPhaseLeft, seasonActOf, seasonActLeft, seasonDayOf, seasonDaysLeft,
-         seasonIdxOf, seasonModOf, DISTRICTS, M3, LANDMARKS, HOT_LOOT_CATALOG, houseAgentSqlCondition, nonHouseAgentSqlFilter } from './rules.ts';
+         seasonIdxOf, seasonModOf, DISTRICTS, M3, LANDMARKS, HOT_LOOT_CATALOG, houseAgentSqlCondition, nonHouseAgentSqlFilter, worldNpcOf } from './rules.ts';
 import { seasonStanding, captureSeasonSnapshots } from './standing.ts';
 import { clearArenaCache, computeSeasonCupWinners, type SeasonCupWinner } from './arena.ts';
 import { activeReferendumEffects } from './referendum.ts';
 import { grantHotLootItem } from './hotloot.ts';
+import { empireOverextensionOf } from './territory.ts';
 import crypto from 'node:crypto';
+
+export interface CrownEscalationView {
+  active: boolean;
+  actId: string;
+  actName: string;
+  cartelTarget: {
+    npcId: string;
+    name: string;
+    district: string;
+    strength: number;
+    maxStrength: number;
+    hitPrestigeBonus: number;
+    routPrestigeBonus: number;
+    endpoint: string;
+  } | null;
+  hegemonTarget: {
+    gangId: string;
+    name: string;
+    tag: string | null;
+    districtsHeld: number;
+    exposedDistrict: string | null;
+    overextended: boolean;
+    claimDiscountPct: number;
+    endpoint: string;
+  } | null;
+}
+
+// Wave 4: Act II-IV "Target the Crown" escalation — highlights the strongest untouched NPC Cartel
+// (+25% Halftime cartel damage & +1 rout prestige) and the #1 hegemon family's most exposed district.
+export async function activeCrownEscalation(
+  db: Queryable,
+  opts: { forceActive?: boolean } = {},
+): Promise<CrownEscalationView> {
+  const act = seasonActOf();
+  const active = Boolean(opts.forceActive || act.id !== 'act1');
+  if (!active) {
+    return { active: false, actId: act.id, actName: act.name, cartelTarget: null, hegemonTarget: null };
+  }
+  let cartelTarget: CrownEscalationView['cartelTarget'] = null;
+  try {
+    const cRows = (await db.query(
+      `SELECT d.id AS district_id, d.npc_holder, COALESCE(w.strength, 0) AS strength
+         FROM districts d
+         LEFT JOIN world_npcs w ON w.npc_id = d.npc_holder
+        WHERE d.npc_holder IS NOT NULL
+        ORDER BY COALESCE(w.strength, 0) DESC, d.id ASC
+        LIMIT 3`,
+    )).rows as Array<{ district_id?: string; npc_holder?: string; strength?: number | string }>;
+    for (const r of cRows) {
+      const fixture = worldNpcOf(r.npc_holder);
+      if (!fixture) continue;
+      cartelTarget = {
+        npcId: String(fixture.id),
+        name: String(fixture.name),
+        district: String(r.district_id),
+        strength: Math.max(0, Math.floor(Number(r.strength || fixture.max || 0))),
+        maxStrength: Math.max(1, Math.floor(Number(fixture.max || 1))),
+        hitPrestigeBonus: 1,
+        routPrestigeBonus: 2,
+        endpoint: `POST /v1/world/${fixture.id}/raid`,
+      };
+      break;
+    }
+  } catch { /* optional escalation read */ }
+
+  let hegemonTarget: CrownEscalationView['hegemonTarget'] = null;
+  try {
+    const coreIds = DISTRICTS.map((d: DomainValue) => String(d.id));
+    const hRow = (await db.query(
+      `SELECT d.holder_gang AS gang_id, g.name, g.tag, COUNT(*)::int AS cnt
+         FROM districts d
+         JOIN gangs g ON g.id = d.holder_gang AND NOT COALESCE(g.npc_flag, false)
+        WHERE d.holder_gang IS NOT NULL AND d.id = ANY($1::text[])
+        GROUP BY d.holder_gang, g.name, g.tag, g.treasury
+       HAVING COUNT(*) >= 2
+        ORDER BY COUNT(*) DESC, g.treasury DESC, d.holder_gang ASC
+        LIMIT 1`,
+      [coreIds],
+    )).rows[0] as { gang_id?: string; name?: string; tag?: string | null; cnt?: number } | undefined;
+    if (hRow?.gang_id) {
+      const overext = await empireOverextensionOf(db, hRow.gang_id);
+      const heldFirst = (await db.query(
+        'SELECT id FROM districts WHERE holder_gang=$1 ORDER BY garrison ASC, id ASC LIMIT 1',
+        [hRow.gang_id],
+      )).rows[0] as { id?: string } | undefined;
+      const exposedDistrict = overext.unfortifiedDistricts[0] || (heldFirst?.id ? String(heldFirst.id) : null);
+      const claimDiscountPct = overext.overextended && exposedDistrict && overext.unfortifiedDistricts.includes(exposedDistrict)
+        ? Math.round((1 - overext.claimDiscountMult) * 100)
+        : 0;
+      hegemonTarget = {
+        gangId: String(hRow.gang_id),
+        name: String(hRow.name || 'Hegemon'),
+        tag: hRow.tag ? String(hRow.tag) : null,
+        districtsHeld: Number(hRow.cnt || 0),
+        exposedDistrict,
+        overextended: overext.overextended,
+        claimDiscountPct,
+        endpoint: exposedDistrict ? `POST /v1/districts/${exposedDistrict}/claim` : 'GET /v1/districts',
+      };
+    }
+  } catch { /* optional hegemon read */ }
+
+  return { active: true, actId: act.id, actName: act.name, cartelTarget, hegemonTarget };
+}
 
 interface MilestoneAwardRow {
   milestone: string;
@@ -76,19 +181,44 @@ export async function seasonBoard(pool: DbPool, limit = 12) {
   }
   const refEffects = await activeReferendumEffects(pool);
   const act = seasonActOf();
-  let halftimeLeaders: Array<{ name: string; isAgent: boolean; score: number; kills: number; heists: number; cartelDamage: number }> = [];
+  const crownEscalation = await activeCrownEscalation(pool);
+  let halftimeLeaders: Array<{
+    name: string;
+    isAgent: boolean;
+    score: number;
+    kills: number;
+    heists: number;
+    cartelDamage: number;
+    caperBest: number;
+    retiredElders: number;
+    monumentBuilt: number;
+  }> = [];
   try {
     const hRows = (await pool.query(
       `SELECT c.name, COALESCE(ap.agent_flag, false) AS is_agent,
               COALESCE(c.season_kills, 0) AS season_kills,
               COALESCE(ap.heists_pulled, 0) AS heists_pulled,
-              COALESCE(ap.cartel_damage, 0) AS cartel_damage
+              COALESCE(ap.cartel_damage, 0) AS cartel_damage,
+              COALESCE(ap.caper_best_score, 0) AS caper_best_score,
+              COALESCE(ap.caper_streak, 0) AS caper_streak,
+              COALESCE(ap.retired_elders, 0) AS retired_elders,
+              (ap.bloodline_doctrine IS NOT NULL) AS has_doctrine,
+              COALESCE(ap.monument_built, 0) AS monument_built
          FROM characters c
          JOIN account_persistent ap ON ap.account_id = c.account_id
          JOIN accounts a ON a.id = c.account_id
         WHERE c.alive AND NOT COALESCE(c.is_npc, false) AND NOT COALESCE(ap.npc_flag, false)
           AND COALESCE(a.status, 'active') <> 'banned' AND ${nonHouseAgentSqlFilter('a')}
-        ORDER BY (COALESCE(c.season_kills, 0) * 200 + COALESCE(ap.heists_pulled, 0) * 120 + FLOOR(SQRT(GREATEST(0, COALESCE(ap.cartel_damage, 0)))) * 2) DESC,
+        ORDER BY (
+          COALESCE(c.season_kills, 0) * 200
+          + COALESCE(ap.heists_pulled, 0) * 120
+          + FLOOR(SQRT(GREATEST(0, COALESCE(ap.cartel_damage, 0)))) * 2
+          + FLOOR(GREATEST(0, COALESCE(ap.caper_best_score, 0)) / 10.0)
+          + COALESCE(ap.caper_streak, 0) * 25
+          + COALESCE(ap.retired_elders, 0) * 150
+          + (CASE WHEN ap.bloodline_doctrine IS NOT NULL THEN 100 ELSE 0 END)
+          + FLOOR(SQRT(GREATEST(0, COALESCE(ap.monument_built, 0)) / 1000.0)) * 5
+        ) DESC,
                  c.name ASC
         LIMIT 10`,
     )).rows as Array<{
@@ -97,14 +227,30 @@ export async function seasonBoard(pool: DbPool, limit = 12) {
       season_kills: number;
       heists_pulled: number;
       cartel_damage: number;
+      caper_best_score: number;
+      caper_streak: number;
+      retired_elders: number;
+      has_doctrine: boolean;
+      monument_built: number;
     }>;
     halftimeLeaders = hRows
       .map((r) => {
         const kills = Number(r.season_kills || 0);
         const heists = Number(r.heists_pulled || 0);
         const cartelDamage = Number(r.cartel_damage || 0);
-        const score = kills * 200 + heists * 120 + Math.floor(Math.sqrt(Math.max(0, cartelDamage))) * 2;
-        return { name: r.name, isAgent: Boolean(r.is_agent), score, kills, heists, cartelDamage };
+        const caperBest = Number(r.caper_best_score || 0);
+        const caperStreak = Number(r.caper_streak || 0);
+        const retiredElders = Number(r.retired_elders || 0);
+        const monumentBuilt = Number(r.monument_built || 0);
+        const score = kills * 200
+          + heists * 120
+          + Math.floor(Math.sqrt(Math.max(0, cartelDamage))) * 2
+          + Math.floor(Math.max(0, caperBest) / 10)
+          + caperStreak * 25
+          + retiredElders * 150
+          + (r.has_doctrine ? 100 : 0)
+          + Math.floor(Math.sqrt(Math.max(0, monumentBuilt) / 1000)) * 5;
+        return { name: r.name, isAgent: Boolean(r.is_agent), score, kills, heists, cartelDamage, caperBest, retiredElders, monumentBuilt };
       })
       .filter((r) => r.score > 0);
   } catch {
@@ -170,10 +316,11 @@ export async function seasonBoard(pool: DbPool, limit = 12) {
       active: curDay > OPENING_SPRINT_DAYS && curDay <= HALFTIME_CUP_DAY,
       settled: halftimeSettledFlag || halftimePodium.length > 0 || curDay > HALFTIME_CUP_DAY,
       daysUntil: Math.max(0, HALFTIME_CUP_DAY - curDay),
-      blurb: 'Day-45 mid-season showdown scored on seasonal kills, crew heists, and cartel routs. Top 3 earn prestige, Cut Swiss Steel & Hot Gear.',
+      blurb: 'Day-45 mid-season showdown scored on kills, crew heists, cartel routs, Daily Caper runs, Elder retirements, Bloodline Doctrines, and City Monument builds. Top 3 earn prestige, Cut Swiss Steel & Hot Gear.',
       leaders: halftimeLeaders,
       podium: halftimePodium,
     },
+    crownEscalation,
     openingSprint: {
       active: sprintActive,
       settled: sprintSettledFlag || sprintPodium.length > 0 || !sprintActive,
@@ -405,14 +552,21 @@ export async function applySeasonDecompression(client: PoolClientLike, season: n
   }
 
   const landmarkRows = (await client.query(
-    'SELECT district_id, amount FROM landmarks WHERE amount > $1 ORDER BY district_id FOR UPDATE',
-    [LANDMARKS.MIN_DEDICATE],
+    'SELECT district_id, amount FROM landmarks ORDER BY district_id FOR UPDATE',
   )).rows;
   let landmarksDecayed = 0;
+  let landmarksExpired = 0;
   for (const lm of landmarkRows) {
-    const nextAmt = Math.max(Number(LANDMARKS.MIN_DEDICATE), Math.floor(Number(lm.amount || 0) * 0.5));
-    await client.query('UPDATE landmarks SET amount=$2 WHERE district_id=$1', [lm.district_id, nextAmt]);
-    landmarksDecayed++;
+    const curAmt = Number(lm.amount || 0);
+    if (curAmt < Number(LANDMARKS.MIN_DEDICATE)) {
+      // Expire legacy sub-floor plaques on season rollover so legacy monopolies release cleanly.
+      await client.query('DELETE FROM landmarks WHERE district_id=$1', [lm.district_id]);
+      landmarksExpired++;
+    } else if (curAmt > Number(LANDMARKS.MIN_DEDICATE)) {
+      const nextAmt = Math.max(Number(LANDMARKS.MIN_DEDICATE), Math.floor(curAmt * 0.5));
+      await client.query('UPDATE landmarks SET amount=$2 WHERE district_id=$1', [lm.district_id, nextAmt]);
+      landmarksDecayed++;
+    }
   }
 
   const snapshots = await captureSeasonSnapshots(client, nextSeason);
@@ -422,6 +576,7 @@ export async function applySeasonDecompression(client: PoolClientLike, season: n
     gangsTaxed,
     totalCharterTax,
     landmarksDecayed,
+    landmarksExpired,
     snapshotsCaptured: snapshots.captured,
   };
 }
@@ -608,7 +763,16 @@ export async function settleSeasonMilestones(
       await repairHouseAgentMilestone('halftime_cup', 'halftime_settled');
       const hRows = (await client.query(
         `SELECT c.id, c.account_id, c.name, COALESCE(ap.agent_flag, false) AS is_agent,
-                (COALESCE(c.season_kills, 0) * 200 + COALESCE(ap.heists_pulled, 0) * 120 + FLOOR(SQRT(GREATEST(0, COALESCE(ap.cartel_damage, 0)))) * 2) AS score
+                (
+                  COALESCE(c.season_kills, 0) * 200
+                  + COALESCE(ap.heists_pulled, 0) * 120
+                  + FLOOR(SQRT(GREATEST(0, COALESCE(ap.cartel_damage, 0)))) * 2
+                  + FLOOR(GREATEST(0, COALESCE(ap.caper_best_score, 0)) / 10.0)
+                  + COALESCE(ap.caper_streak, 0) * 25
+                  + COALESCE(ap.retired_elders, 0) * 150
+                  + (CASE WHEN ap.bloodline_doctrine IS NOT NULL THEN 100 ELSE 0 END)
+                  + FLOOR(SQRT(GREATEST(0, COALESCE(ap.monument_built, 0)) / 1000.0)) * 5
+                ) AS score
            FROM characters c
            JOIN account_persistent ap ON ap.account_id = c.account_id
            JOIN accounts a ON a.id = c.account_id

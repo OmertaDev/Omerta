@@ -2304,6 +2304,66 @@ async function takeFromMark(client: PoolClientLike, h: ActionContext, ch: Charac
 }
 
 // ── §7.2 CRIME ──
+export const PRECISION_AUTO_CRACK_DAILY_LIMIT = 3;
+
+export async function crimeAutoCrackStatus(
+  client: Queryable,
+  accountId: DomainValue,
+  characterId: DomainValue,
+  crimeId: DomainValue,
+  isAgent = false,
+) {
+  const needsLock = crimeRequiresMinigame(crimeId);
+  if (!needsLock || isAgent) {
+    return {
+      available: false,
+      chargesLeft: 0,
+      dailyLimit: PRECISION_AUTO_CRACK_DAILY_LIMIT,
+      hasPrecisionLockTool: false,
+      alreadyCracked: false,
+      cleanWins: 0,
+    };
+  }
+  const today = dayOf();
+  const toolRes = await client.query(
+    `SELECT 1
+       FROM item_instances i
+       LEFT JOIN item_durability_states s ON s.item_id = i.id
+      WHERE i.template_id = 'item:precision_lock_tool'
+        AND i.state = 'active'
+        AND i.definition_hash IS NULL
+        AND COALESCE(s.remaining, 100) >= 20
+        AND ((i.owner_scope = 'account' AND i.owner_id = $1)
+          OR (i.owner_scope = 'character' AND i.owner_id = $2))
+      LIMIT 1`,
+    [accountId, characterId],
+  );
+  const cpRes = await client.query(
+    'SELECT clean_wins, cracked_until FROM crime_cracked_patterns WHERE account_id=$1 AND crime_id=$2',
+    [accountId, crimeId],
+  );
+  const usedRes = await client.query(
+    `SELECT COUNT(*)::int AS n
+       FROM account_daily_claims
+      WHERE account_id=$1 AND day=$2 AND scope='precision_auto_crack'`,
+    [accountId, today],
+  );
+  const hasPrecisionLockTool = toolRes.rows.length > 0;
+  const cpRow = cpRes.rows[0] as { clean_wins?: number; cracked_until?: string | Date | null } | undefined;
+  const cleanWins = Number(cpRow?.clean_wins || 0);
+  const alreadyCracked = cleanWins >= 3 || Boolean(cpRow?.cracked_until && new Date(cpRow.cracked_until).getTime() > Date.now());
+  const usedToday = Math.max(0, Number((usedRes.rows[0] as { n?: number } | undefined)?.n || 0));
+  const chargesLeft = Math.max(0, PRECISION_AUTO_CRACK_DAILY_LIMIT - usedToday);
+  return {
+    available: hasPrecisionLockTool && chargesLeft > 0,
+    chargesLeft,
+    dailyLimit: PRECISION_AUTO_CRACK_DAILY_LIMIT,
+    hasPrecisionLockTool,
+    alreadyCracked,
+    cleanWins,
+  };
+}
+
 export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client: PoolClientLike, h: ActionContext, approach: DomainValue, puzzle?: DomainValue, minigame: DomainValue = null, spark: CrimeSparkResult | null = null) {
   const c = CRIMES.find((x: DomainValue) => x.id === crimeId);
   if (!c) throw new GameError('bad_crime', 'No such job.');
@@ -2317,7 +2377,8 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   const streetCool = coolLeft(ch.street_action_at);
   if (streetCool) throw new GameError('cooldown', `Let the street settle. Next job or deal in ${coolWait(streetCool)}.`, { cooldownSeconds: streetCool });
   const nowMs = Date.now();
-  let minigameResult: DomainValue = (minigame && typeof minigame === 'object' && !('token' in minigame)) ? minigame : null;
+  const requestedAutoCrack = Boolean(minigame && typeof minigame === 'object' && (minigame as { autoCrack?: unknown }).autoCrack === true);
+  let minigameResult: DomainValue = (minigame && typeof minigame === 'object' && !('token' in minigame) && !requestedAutoCrack) ? minigame : null;
   let crackedPattern = false;
   let masteredPattern = false;
   if (crimeRequiresMinigame(c)) {
@@ -2337,7 +2398,38 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     )).rows;
     const hasLockTool = lockToolRows.some((r: DomainValue) => Number(r.remaining) >= 10);
     let hasRig: boolean | null = null;
-    if (minigame && typeof minigame === 'object' && 'token' in minigame) {
+    if (requestedAutoCrack) {
+      if (h.acct?.agent_flag) {
+        throw new GameError('bad_crime_minigame', 'Precision Auto-Crack is reserved for human operators carrying a precision lock tool.');
+      }
+      const hasAutoCrackTool = lockToolRows.some((r: DomainValue) => Number(r.remaining) >= 20);
+      if (!hasAutoCrackTool) {
+        throw new GameError('no_precision_tool', 'Precision Auto-Crack requires an active Precision Lock Tool (at least 20 durability).');
+      }
+      const today = dayOf();
+      let slotClaimed = 0;
+      for (let slot = 1; slot <= PRECISION_AUTO_CRACK_DAILY_LIMIT; slot++) {
+        if (await takeAccountDailyClaim(client, ch.account_id, today, 'precision_auto_crack', `slot_${slot}`)) {
+          slotClaimed = slot;
+          break;
+        }
+      }
+      if (!slotClaimed) {
+        throw new GameError('auto_crack_limit', `All ${PRECISION_AUTO_CRACK_DAILY_LIMIT} daily Precision Auto-Crack charges used today — crack the signal lock manually or wait for midnight UTC.`);
+      }
+      const wornAcct = await wearItemDurability(client, { scope: 'account', id: String(ch.account_id) }, 'item:precision_lock_tool', 20);
+      if (!wornAcct.worn) {
+        await wearItemDurability(client, { scope: 'character', id: String(ch.id) }, 'item:precision_lock_tool', 20);
+      }
+      minigameResult = {
+        kind: 'precision-auto-crack',
+        completed: true,
+        mistakes: 0,
+        autoCracked: true,
+        multiplier: 1,
+        chargesLeft: Math.max(0, PRECISION_AUTO_CRACK_DAILY_LIMIT - slotClaimed),
+      };
+    } else if (minigame && typeof minigame === 'object' && 'token' in minigame) {
       const tactPre = (await client.query('SELECT wire_rig_until FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
       hasRig = Boolean(tactPre?.wire_rig_until && new Date(tactPre.wire_rig_until).getTime() > nowMs);
       minigameResult = verifyCrimeMinigame(ch, crimeId, approach, minigame, {
@@ -2358,7 +2450,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       } else {
         throw new GameError('crime_minigame_required', 'Play the required job minigame before committing this crime.');
       }
-    } else if (hasLockTool && Number(minigameResult.mistakes) >= 1) {
+    } else if (hasLockTool && !minigameResult.autoCracked && Number(minigameResult.mistakes) >= 1) {
       if (hasRig === null) {
         const tactPre = (await client.query('SELECT wire_rig_until FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
         hasRig = Boolean(tactPre?.wire_rig_until && new Date(tactPre.wire_rig_until).getTime() > nowMs);
@@ -2446,7 +2538,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     [ch.account_id, ch.id, `item:district_${ch.loc}_keepsake`],
   )).rows[0];
   const cc = ch.gun != null ? gunConcealOf(ch.gun) : null;
-  const lockPerfectBonus = Boolean(crimeRequiresMinigame(c) && minigameResult?.completed && !minigameResult?.bypassed && Number(minigameResult.mistakes) === 0);
+  const lockPerfectBonus = Boolean(crimeRequiresMinigame(c) && minigameResult?.completed && !minigameResult?.bypassed && !minigameResult?.autoCracked && Number(minigameResult.mistakes) === 0);
   const synergyHeatMult = (synergyIds.has('iron_discipline') ? 0.80 : 1)
     * (synergyIds.has('shadow_broker') ? 0.85 : 1)
     * (sparkNailed ? CLEAN_HANDS.HEAT_MULT_ON_NAIL : 1);
@@ -2588,7 +2680,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         * seasonCrimeRepMult * refCrimeRepMult * synergyRepMult * hairTriggerRepMult * (lockPerfectBonus ? 1.15 : 1),
       ) + streakRepBonus;
       let cleanHandsOut: { nailed: boolean; streak: number; best: number; rank: string } | null = null;
-      if (sparkNailed || (minigameResult?.completed && Number(minigameResult.mistakes) === 0)) {
+      if (sparkNailed || (minigameResult?.completed && !minigameResult?.autoCracked && Number(minigameResult.mistakes) === 0)) {
         const nextCleanStreak = curCleanStreak + 1;
         const nextCleanBest = Math.max(Number(h.acct?.clean_streak_best || 0), nextCleanStreak);
         await client.query(
@@ -2687,7 +2779,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       await bumpCrewObjective(client, h, ch, { crimes: 1, earn: take }); // THE CREW OBJECTIVE — a job feeds the crimes/earn goals
       await logCollect(client, ch.account_id, 'crimes', c.id); // THE COLLECTION — first pull of each job
       let crackedUntilIso: string | null = null;
-      if (crimeRequiresMinigame(c) && minigameResult && minigameResult.completed && Number(minigameResult.mistakes) === 0) {
+      if (crimeRequiresMinigame(c) && minigameResult && minigameResult.completed && !minigameResult.autoCracked && Number(minigameResult.mistakes) === 0) {
         const cpCur = (await client.query(
           'SELECT clean_wins, cracked_until FROM crime_cracked_patterns WHERE account_id=$1 AND crime_id=$2 FOR UPDATE',
           [ch.account_id, c.id],

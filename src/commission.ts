@@ -1,9 +1,13 @@
 ﻿import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE COMMISSION (design: omerta-commission-design.md). The top-SEATS families by standing vote
 import crypto from 'node:crypto';
-import { GameError, bus, ledger } from './game.ts';
-import { COMMISSION, COMMISSION_ORDINANCES, ordinanceOf, decreeOf, weekOf, dayOf, statesmanRankOf, TICKER_BALLOT, jailed, safeHoused, witproActive, usd, coolLeft, coolWait, dynastyCrownPerksOf } from './rules.ts';
+import { GameError, bus, gainRespect, ledger } from './game.ts';
+import { COMMISSION, COMMISSION_ORDINANCES, ordinanceOf, decreeOf, weekOf, dayOf, seasonIdxOf, statesmanRankOf, TICKER_BALLOT, jailed, safeHoused, witproActive, usd, coolLeft, coolWait, dynastyCrownPerksOf } from './rules.ts';
 import { approvedStockTokenCatalog } from './stockcatalog.ts';
+import { referendumBoard } from './referendum.ts';
+
+const COMMISSION_VOTE_RESPECT = 35;
+const COMMISSION_ORDINANCE_RESPECT = 25;
 
 const ORDINANCE_PROVISIONAL_CHANGE_CD_MS = 12 * 3600 * 1000;
 
@@ -74,34 +78,49 @@ export const commissionStandingOf = (
   districts: DomainValue = 0,
   strongholds: DomainValue = 0,
   seasonCrowns: DomainValue = 0,
+  rackets: DomainValue = 0,
+  seasonActivity: DomainValue = 0,
 ) => {
   const t = Math.max(0, Number(tribute) || 0);
   const w = Math.max(0, Number(wars) || 0);
   const d = Math.max(0, Number(districts) || 0);
   const s = Math.max(0, Number(strongholds) || 0);
+  const rk = Math.max(0, Number(rackets) || 0);
+  const act = Math.max(0, Number(seasonActivity) || 0);
   const taperedTribute = t <= 250000 ? t : 250000 + Math.floor(Math.sqrt(t - 250000) * 500);
-  const base = taperedTribute + 10000 * w + 40000 * d + 20000 * s;
+  const base = taperedTribute + 10000 * w + 40000 * d + 20000 * s + 15000 * rk + act;
   return Number(seasonCrowns || 0) > 0 ? Math.round(base * SEASON_CHAMPION_STANDING_MULT) : base;
 };
 
 export async function seatedGangs(db: Queryable) {
+  const curSeason = seasonIdxOf();
   const rows = (await db.query(
     `SELECT g.id, g.name, g.tag, g.season_tribute, g.season_wars, COALESCE(g.season_crowns, 0) AS season_crowns,
             (g.season_tribute + 10000 * g.season_wars)::text AS raw_standing,
             (SELECT COUNT(*) FROM districts d WHERE d.holder_gang = g.id) AS districts_held,
-            (SELECT COUNT(*) FROM sov_structures s WHERE s.gang_id = g.id) AS strongholds_held
+            (SELECT COUNT(*) FROM sov_structures s WHERE s.gang_id = g.id) AS strongholds_held,
+            (SELECT COUNT(*) FROM territory_rackets tr WHERE tr.owner_gang = g.id) AS rackets_held,
+            COALESCE((
+              SELECT SUM(COALESCE(c.season_kills, 0) * 500)
+                FROM gang_members gm
+                JOIN characters c ON c.id = gm.character_id AND c.alive AND c.season = $1
+               WHERE gm.gang_id = g.id
+            ), 0) AS season_member_activity
        FROM gangs g
       WHERE NOT g.npc_flag`,
+    [curSeason],
   )).rows;
   const ranked = rows
     .map((r: DomainValue) => {
       const districts = Number(r.districts_held || 0);
       const strongholds = Number(r.strongholds_held || 0);
+      const rackets = Number(r.rackets_held || 0);
+      const seasonActivity = Number(r.season_member_activity || 0);
       const seasonCrowns = Math.max(0, Math.floor(Number(r.season_crowns || 0)));
       const rawStanding = String(r.raw_standing ?? r.standing ?? '0').replace(/\..*$/, '');
       const standing = r.season_tribute === undefined && r.standing !== undefined
         ? Number(r.standing)
-        : commissionStandingOf(r.season_tribute, r.season_wars, districts, strongholds, seasonCrowns);
+        : commissionStandingOf(r.season_tribute, r.season_wars, districts, strongholds, seasonCrowns, rackets, seasonActivity);
       return {
         id: r.id,
         name: r.name,
@@ -110,6 +129,7 @@ export async function seatedGangs(db: Queryable) {
         rawStanding,
         districts,
         strongholds,
+        rackets,
         seasonCrowns,
         championStandingBonus: seasonCrowns > 0,
         crownVoteBonus: 0,
@@ -242,20 +262,18 @@ export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: Domain
   const standing = Number(seats[seatIdx].standing);
   const week = weekOf();
   const priorActive = await tallyOrdinance(client, week - 1);
-  if (!priorActive) {
-    const existingVote = (await client.query(
-      'SELECT ordinance, updated_at FROM commission_ordinance_votes WHERE week=$1 AND gang_id=$2 FOR UPDATE',
-      [week, h.owned.gangId],
-    )).rows[0];
-    if (existingVote && existingVote.ordinance !== ord.id && existingVote.updated_at) {
-      const cd = coolLeft(new Date(existingVote.updated_at).getTime() + ORDINANCE_PROVISIONAL_CHANGE_CD_MS);
-      if (cd > 0) {
-        throw new GameError(
-          'cooldown',
-          `While the provisional city ordinance is active, your family can switch its vote again in ${coolWait(cd)}.`,
-          { cooldownSeconds: cd },
-        );
-      }
+  const existingOrdVote = (await client.query(
+    'SELECT ordinance, updated_at FROM commission_ordinance_votes WHERE week=$1 AND gang_id=$2 FOR UPDATE',
+    [week, h.owned.gangId],
+  )).rows[0];
+  if (!priorActive && existingOrdVote && existingOrdVote.ordinance !== ord.id && existingOrdVote.updated_at) {
+    const cd = coolLeft(new Date(existingOrdVote.updated_at).getTime() + ORDINANCE_PROVISIONAL_CHANGE_CD_MS);
+    if (cd > 0) {
+      throw new GameError(
+        'cooldown',
+        `While the provisional city ordinance is active, your family can switch its vote again in ${coolWait(cd)}.`,
+        { cooldownSeconds: cd },
+      );
     }
   }
   await client.query(
@@ -264,10 +282,16 @@ export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: Domain
      ON CONFLICT (week, gang_id) DO UPDATE SET ordinance=$3, standing=$4, updated_at=now()`,
     [week, h.owned.gangId, ord.id, standing],
   );
+  const firstOrdinanceVoteThisWeek = !existingOrdVote;
+  const statesmanRespectGained = firstOrdinanceVoteThisWeek ? COMMISSION_ORDINANCE_RESPECT : 0;
+  if (firstOrdinanceVoteThisWeek) {
+    await bumpStatecraft(client, ch.account_id, 1);
+    gainRespect(h, ch, statesmanRespectGained);
+  }
   const minTotalWeight = seats.length === 1 ? COMMISSION.SEATS : 6;
   const provisionalActive = !priorActive && !!(await tallyOrdinance(client, week, { minTotalWeight }));
   bus.emit(`gang:${h.owned.gangId}`, { type: 'ordinance_vote', ordinance: ord.id });
-  await h.track(client, ch.account_id, 'ordinance_vote', { ordinance: ord.id, week, standing });
+  await h.track(client, ch.account_id, 'ordinance_vote', { ordinance: ord.id, week, standing, statesmanRespectGained });
   const crownVoteBonus = Number(seats[seatIdx].crownVoteBonus || 0);
   return {
     ok: true,
@@ -276,6 +300,7 @@ export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: Domain
     name: ord.name,
     weight: (COMMISSION.SEATS - seatIdx) + crownVoteBonus,
     ...(crownVoteBonus > 0 ? { crownVoteBonus } : {}),
+    statesmanRespectGained,
     takesEffectWeek: provisionalActive ? week : week + 1,
   };
 }
@@ -323,15 +348,18 @@ export async function castVote(ch: CharacterRecord, decreeId: DomainValue, clien
   const week = weekOf();
   const upd = await client.query('UPDATE commission_votes SET decree=$3, standing=$4 WHERE week=$1 AND gang_id=$2',
     [week, h.owned.gangId, decreeId, standing]);
+  let statesmanRespectGained = 0;
   if (!upd.rowCount) {
     try {
       await client.query('INSERT INTO commission_votes (week, gang_id, decree, standing) VALUES ($1,$2,$3,$4)',
         [week, h.owned.gangId, decreeId, standing]);
       await bumpStatecraft(client, ch.account_id, COMMISSION.STATECRAFT_VOTE);
+      statesmanRespectGained = COMMISSION_VOTE_RESPECT;
+      gainRespect(h, ch, statesmanRespectGained);
     } catch { throw new GameError('again', 'The family just spoke — cast again to change the vote.'); }
   }
   bus.emit(`gang:${h.owned.gangId}`, { type: 'commission_vote', decree: decreeId });
-  await h.track(client, ch.account_id, 'commission_vote', { decree: decreeId, week, standing });
+  await h.track(client, ch.account_id, 'commission_vote', { decree: decreeId, week, standing, statesmanRespectGained });
   const crownVoteBonus = Number(seats[seatIdx].crownVoteBonus || 0);
   return {
     ok: true,
@@ -339,6 +367,7 @@ export async function castVote(ch: CharacterRecord, decreeId: DomainValue, clien
     decree: decreeId,
     weight: (COMMISSION.SEATS - seatIdx) + crownVoteBonus,
     ...(crownVoteBonus > 0 ? { crownVoteBonus } : {}),
+    statesmanRespectGained,
     takesEffectWeek: week + 1,
   };
 }
@@ -755,6 +784,7 @@ export async function commissionBoard(pool: DbPool) {
   const record = await chamberRecord(pool);
   const statesmenTop = (await statesmenLeaderboard(pool)).statesmen.slice(0, 5);
   const lobby = await lobbyBoard(pool, week);
+  const refSummary = await referendumBoard(pool, null).catch(() => null);
   const lapsesMs = (week + 1) * 7 * 86400000 - dayOf() * 86400000 - (Date.now() % 86400000);
   return {
     chair,
@@ -775,6 +805,13 @@ export async function commissionBoard(pool: DbPool) {
     override: vetoRow ? { weight: ovWeight, need: COMMISSION.OVERRIDE_WEIGHT, restored: ovWeight >= COMMISSION.OVERRIDE_WEIGHT } : null,
     proposals, proposalDeposit: COMMISSION.PROPOSAL_DEPOSIT,
     lobbyPots: lobby.totals,
+    referendum: refSummary ? {
+      cycle: refSummary.cycle,
+      daysLeft: refSummary.daysLeft,
+      minQuorum: refSummary.minQuorum,
+      activeProposalIds: refSummary.activeEffects.activeProposalIds,
+      proposals: refSummary.proposals.map((p) => ({ id: p.id, title: p.title, yes: p.yes, no: p.no, passing: p.passing })),
+    } : null,
     record, statesmenTop, statesmanRanks: COMMISSION.STATESMAN_RANKS,
     book: COMMISSION.DECREES, seatsCount: COMMISSION.SEATS, week,
   };

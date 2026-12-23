@@ -26,6 +26,7 @@ import { runCityLeg, runBankInvariants } from './bank.ts';
 import { runTreasuryInvariants } from './treasury.ts';
 import { openAuction, closeExpired, runDeskInvariants } from './desk.ts';
 import { sweepExpiredBounties, sweepExpiredBodyguardEscrow, sweepExpiredSabotage, sweepBleedOuts, settleWars, huntWanted, sweepContests } from './social.ts';
+import { sweepOverextendedTurf } from './territory.ts';
 import { emitAgentWakeup, sweepCapoDirectives, sweepDueConcessions } from './syndicate.ts';
 import { snapshotWeeklyBulletin } from './bulletin.ts';
 import { sweepExpiredDeedOffers } from './deeds.ts';
@@ -972,6 +973,10 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       const ms = await safe('season milestones', () => settleSeasonMilestones(pool));
       if (ms && (ms.sprintAwarded > 0 || ms.halftimeAwarded > 0)) {
         console.log(`🏅 season ${ms.season} milestones settled — sprint=${ms.sprintAwarded}, halftime=${ms.halftimeAwarded}`);
+      }
+      const oe = await safe('overextended turf', () => sweepOverextendedTurf(pool));
+      if (oe && oe.chipped > 0) {
+        console.log(`🏴 overextended turf: chipped garrison on ${oe.chipped} unfortified district(s), notified ${oe.notified} boss(es)`);
       }
     } finally {
       seasonTicking = false;
