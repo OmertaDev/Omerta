@@ -85,6 +85,7 @@ export type ExtendedAgentDispatchCommand = AgentDispatchCommand
   | { kind: 'worldgraph_repair'; itemId: string }
   | { kind: 'wg_market_list'; templateId: string; qty: number; price: number }
   | { kind: 'wg_market_buy'; listingId: string }
+  | { kind: 'wg_market_fill'; orderId: string; qty: number }
   | { kind: 'referendum_vote'; proposalId: string; choice: string }
   | { kind: 'gang_war_action'; actionId: string }
   | { kind: 'sov_upkeep' }
@@ -607,6 +608,12 @@ export function parseAgentDispatchCommand(
         kind: 'wg_market_buy',
         listingId: tail('/v1/market/wg/').replace(/\/buy$/, ''),
       });
+    case 'wg_market_fill':
+      return ok({
+        kind: 'wg_market_fill',
+        orderId: tail('/v1/market/wg/orders/').replace(/\/fill$/, ''),
+        qty: Math.max(1, Number(action.body?.qty || 1)),
+      });
     case 'referendum_vote':
       return ok({
         kind: 'referendum_vote',
@@ -840,6 +847,8 @@ export async function performAgentAction(
       return Market.listWgMaterial(ch, { templateId: cmd.templateId, qty: cmd.qty, price: cmd.price }, client);
     case 'wg_market_buy':
       return Market.buyWgMaterial(ch, cmd.listingId, client, h);
+    case 'wg_market_fill':
+      return Market.fillWgMaterialOrder(ch, cmd.orderId, cmd.qty, client, h);
     case 'referendum_vote':
       return castReferendumVote(ch, { proposalId: cmd.proposalId, choice: cmd.choice }, client, h);
     case 'gang_war_action':

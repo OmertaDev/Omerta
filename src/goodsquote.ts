@@ -17,7 +17,8 @@ const cashTerms = (subtotal: DomainValue) => {
 export function goodsBuyQuote(good: DomainValue, district: DomainValue, quantity: DomainValue, owned: DomainValue = {}, block = priceBlock(), terms: DomainValue = {}) {
   const controlled = [...(owned.held || []), ...(owned.deedPerk || [])].includes(district);
   const impactMult = terms.depletedUnits > 0 ? 1 + goodsDepthImpactBps(terms.depletedUnits) / 10000 : 1;
-  const unit = Math.round(goodPriceOf(good, district, block) * (controlled ? 0.95 : 1) * impactMult);
+  const pulseBuyMult = terms.pulseBuyMult != null ? Math.max(0.95, Math.min(1.05, Number(terms.pulseBuyMult))) : 1;
+  const unit = Math.round(goodPriceOf(good, district, block) * (controlled ? 0.95 : 1) * impactMult * pulseBuyMult);
   const subtotal = unit * quantity;
   const { fee, tax } = cashTerms(subtotal);
   return { unit, subtotal, fee, tax, total: subtotal + fee + tax };
@@ -36,11 +37,12 @@ export function goodsSellQuote(good: DomainValue, district: DomainValue, quantit
   const pathMult = terms.pathMult ?? pathFx(ch, 'goodsSell');
   const seasonMult = terms.seasonMult ?? (seasonModOf(seasonIdxOf(day)).tradeSellMult || 1);
   const impactMult = terms.depletedUnits > 0 ? Math.max(0.8, 1 - goodsDepthImpactBps(terms.depletedUnits) / 10000) : 1;
+  const blockadeSellMult = terms.blockadeSellMult != null ? Math.max(0.95, Math.min(1.05, Number(terms.blockadeSellMult))) : 1;
   const rawUnit = Math.round(goodPriceOf(good, district, block)
     * GOODS_RESALE_BPS / 10000
     * (controlled ? 1.05 : 1)
-    * eventMult * pathMult * seasonMult * impactMult);
-  const minimumAskUnit = goodsBuyQuote(good, district, quantity, { held: [district] }, block).unit;
+    * eventMult * pathMult * seasonMult * impactMult * blockadeSellMult);
+  const minimumAskUnit = goodsBuyQuote(good, district, quantity, { held: [district] }, block, { pulseBuyMult: 0.97 }).unit;
   const unit = Math.min(rawUnit, Math.max(0, minimumAskUnit - 1));
   return { unit, ...sellNetAt(unit, quantity), basisBps: GOODS_RESALE_BPS, capped: unit < rawUnit };
 }

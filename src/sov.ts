@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // ═══ FIVE PILLARS #3 — SOVEREIGNTY (the EVE layer): turf you fight to KEEP ═══
 import { GameError, bus, effectiveStat, notify } from './game.ts';
 import { SOV, sovRankOf, cityHourOf, DISTRICTS, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, seasonActFx } from './rules.ts';
-import { assertNoPendingTruceOffer, recordInfrastructureWarPoints } from './social/shared.ts';
+import { assertNoPendingTruceOffer, consumeGangLockerMaterial, recordInfrastructureWarPoints } from './social/shared.ts';
 import { ALLIANCE_DEFENSE_BONUS, alliesOf, coalitionDiscountActive, pactActive, sharedActiveCoalition } from './diplomacy.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 
@@ -145,7 +145,13 @@ export async function upgradeSov(ch: CharacterRecord, districtId: DomainValue, c
   return { ok: true, district: districtId, tier: tier + 1, name: SOV.TIERS[tier].name, cost, settledIncome: oldIncome, settledUpkeep: oldUpkeep };
 }
 
-export async function fortifySov(ch: CharacterRecord, districtId: string, client: PoolClientLike, h: ActionContext) {
+export async function fortifySov(
+  ch: CharacterRecord,
+  districtId: string,
+  client: PoolClientLike,
+  h: ActionContext,
+  opts: { useLocker?: boolean } = {},
+) {
   if (!h.owned.gangId) throw new GameError('no_gang', 'Sovereignty is family business.');
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss fortifies the walls.');
   if (jailed(ch)) throw new GameError('jailed', 'Not from lockup.');
@@ -168,11 +174,18 @@ export async function fortifySov(ch: CharacterRecord, districtId: string, client
   }
   const tier = Number(s.tier);
   const tierCfg = tierOf(s);
-  const cost = Math.max(1, Math.round(Number(tierCfg.upkeepPerDay) * 0.5));
+  const useLocker = opts?.useLocker === true;
+  const baseCost = Math.max(1, Math.round(Number(tierCfg.upkeepPerDay) * 0.5));
+  const cost = useLocker ? Math.max(1, Math.round(baseCost * 0.65)) : baseCost;
   if (Number(g.treasury) < cost) {
     throw new GameError('treasury', `Fortifying the ${tierCfg.name} takes ${usd(cost)} from the treasury.`);
   }
-  const until = new Date(nowMs + SOV_FORTIFY_MS);
+  if (useLocker) {
+    await consumeGangLockerMaterial(client, String(g.id), 'material:hardened_steel', 2);
+    await consumeGangLockerMaterial(client, String(g.id), 'mat:wire', 2);
+  }
+  const durationMs = useLocker ? SOV_FORTIFY_MS + 2 * 3600 * 1000 : SOV_FORTIFY_MS;
+  const until = new Date(nowMs + durationMs);
   await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [g.id, cost]);
   await client.query('UPDATE sov_structures SET siege_cd_until=$2 WHERE district_id=$1', [districtId, until]);
   await h.ledger(client, { currency: 'cash', amount: -cost, reason: 'sov:fortify', counterparty: g.id });
@@ -181,6 +194,7 @@ export async function fortifySov(ch: CharacterRecord, districtId: string, client
     district: districtId,
     tier,
     cost,
+    useLocker,
     fortifiedUntil: until.toISOString(),
   });
   bus.emit('streets', { type: 'sov_fortified', gang: g.name, district: districtId, tier });
@@ -191,9 +205,10 @@ export async function fortifySov(ch: CharacterRecord, districtId: string, client
     tier,
     name: tierCfg.name,
     cost,
+    ...(useLocker ? { lockerReinforced: true, costSaved: baseCost - cost } : {}),
     resistPct: SOV_FORTIFY_RESIST_PCT,
     fortifiedUntil: until.toISOString(),
-    fortifiedSeconds: Math.round(SOV_FORTIFY_MS / 1000),
+    fortifiedSeconds: Math.round(durationMs / 1000),
   };
 }
 

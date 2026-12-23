@@ -3,7 +3,16 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import { GameError, bus, notify } from './game.ts';
 import { recordEventResult } from './events.ts';
 import { spendOmr } from './vanity.ts';
+import { consumeMaterial, consumeSteelMaterial, isSteelMaterialTemplate } from './items.ts';
 import { MEGAPROJECT, megaMonumentAt, megaTierOf, builderRankOf, GOODS, jailed, hospitalized, witproActive, usd } from './rules.ts';
+
+export const MEGAPROJECT_MATERIAL_RATES: Readonly<Record<string, { name: string; value: number }>> = Object.freeze({
+  'mat:scrap_steel': { name: 'Scrap Steel', value: 1500 },
+  'material:salvaged_steel': { name: 'Salvaged Steel', value: 1500 },
+  'mat:wire': { name: 'Copper Wire', value: 2000 },
+  'mat:salvage_parts': { name: 'Salvage Parts', value: 2500 },
+  'material:hardened_steel': { name: 'Hardened Steel', value: 5000 },
+});
 
 const round6 = (x: DomainValue) => Math.round(Number(x) * 1e6) / 1e6;
 
@@ -171,6 +180,51 @@ export async function giveGoods(ch: CharacterRecord, goodId: DomainValue, qty: D
   return { ...(await credit(client, ch, p, value, gangId)), qty: n, unit: g.base, good: goodId };
 }
 
+export async function giveMaterials(
+  ch: CharacterRecord,
+  body: { templateId?: unknown; qty?: unknown },
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'No hauling steel from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No hauling steel from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No contributing to monuments under witness protection.');
+  const templateId = String(body?.templateId || '').trim();
+  const rate = Object.hasOwn(MEGAPROJECT_MATERIAL_RATES, templateId) ? MEGAPROJECT_MATERIAL_RATES[templateId] : null;
+  if (!rate) {
+    throw new GameError('bad_material', `Unsupported monument material. Accepted: ${Object.keys(MEGAPROJECT_MATERIAL_RATES).join(', ')}.`);
+  }
+  const n0 = Math.floor(Number(body?.qty));
+  if (!Number.isSafeInteger(n0) || n0 < 1 || n0 > 200) {
+    throw new GameError('amount', 'Donate between 1 and 200 material units at a time.');
+  }
+  const gangId = h.owned.gangId || h.owned.gang?.id || null;
+  if (gangId) await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [gangId]);
+  const p = await lockProject(client);
+  const need = Number(p.target) - Number(p.progress);
+  if (p.status !== 'building' || need <= 0) {
+    throw new GameError('amount', 'This monument already has its bricks.');
+  }
+  const n = Math.min(n0, Math.max(1, Math.ceil(need / rate.value)));
+  const value = Math.min(n * rate.value, Math.ceil(need));
+  const owner = { scope: 'account' as const, id: String(ch.account_id) };
+  if (isSteelMaterialTemplate(templateId)) {
+    await consumeSteelMaterial(client, owner, templateId, n);
+  } else {
+    await consumeMaterial(client, owner, templateId, n);
+  }
+  await h.track(client, ch.account_id, 'megaproject_give', { kind: 'materials', templateId, qty: n, value });
+  return {
+    ok: true,
+    op: 'megaproject_materials',
+    ...(await credit(client, ch, p, value, gangId)),
+    templateId,
+    materialName: rate.name,
+    qty: n,
+    unitValue: rate.value,
+  };
+}
+
 export async function giveOmr(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No moving tokens from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No moving tokens from a hospital bed.');
@@ -275,12 +329,13 @@ export async function megaBoard(pool: DomainValue, accountId: DomainValue) {
       target, progress, remaining: Math.max(0, target - progress),
       pct: Math.min(100, Math.round((progress / target) * 100)),
       started: !!cur, plaque, you,
-      omrRate: MEGAPROJECT.OMR_RATE, minCash: MEGAPROJECT.MIN_CASH, minOmr: MEGAPROJECT.MIN_OMR };
+      omrRate: MEGAPROJECT.OMR_RATE, minCash: MEGAPROJECT.MIN_CASH, minOmr: MEGAPROJECT.MIN_OMR,
+      materialRates: MEGAPROJECT_MATERIAL_RATES };
   }
   const built = Number((await pool.query('SELECT monument_built FROM account_persistent WHERE account_id=$1', [accountId])).rows[0]?.monument_built || 0);
   const architected = (await architectTally(pool)).get(accountId) || 0;
   const activeEras = await activeMonumentEras(pool);
-  return { current, skyline: await skylineOf(pool), activeEras,
+  return { current, skyline: await skylineOf(pool), activeEras, materialRates: MEGAPROJECT_MATERIAL_RATES,
     builder: { built, rank: builderRankOf(built).name, architected } };
 }
 

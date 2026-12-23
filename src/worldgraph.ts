@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, P
 // Compact data-driven World Graph: conserved crafting recipes, branching mystery journals,
 // Crew operations, Deed Home interior/storage, and City 1.5 PvE drills.
 import crypto from 'node:crypto';
-import { GameError, assertStreetActor, effectiveStat, gainRespect, notify } from './game.ts';
+import { GameError, assertStreetActor, characterStatPerks, effectiveStat, gainRespect, notify } from './game.ts';
 import {
   MASTERY,
   assetEnergyCap,
@@ -2137,7 +2137,8 @@ export async function executeCraftRecipe(client: PoolClientLike, accountId: unkn
       throw new GameError('location', `Visit ${recipe.district} first.`);
     }
   }
-  const discountMult = aura?.active && aura.workshopDiscountMult ? Number(aura.workshopDiscountMult) : 1;
+  const cunningDiscountMult = characterStatPerks(ch, h.owned).workshopDiscountMult;
+  const discountMult = (aura?.active && aura.workshopDiscountMult ? Number(aura.workshopDiscountMult) : 1) * cunningDiscountMult;
   const effectiveCashCost = recipe.cashCost > 0 ? Math.max(1, Math.floor(recipe.cashCost * discountMult)) : 0;
   if (effectiveCashCost > 0 && Number(ch.cash) < effectiveCashCost) {
     throw new GameError('cash', `Crafting requires $${effectiveCashCost}.`);

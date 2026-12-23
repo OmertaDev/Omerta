@@ -6084,6 +6084,47 @@ ALTER TABLE sov_structures ADD COLUMN IF NOT EXISTS breach_until TIMESTAMPTZ;
 ALTER TABLE sov_structures ADD COLUMN IF NOT EXISTS breach_gang TEXT;
 ALTER TABLE characters ADD COLUMN IF NOT EXISTS loadout_presets TEXT;
 
+-- Interconnected Economy V3: Two-sided WG Material Buy Orders & Family Material Locker
+CREATE TABLE IF NOT EXISTS wg_material_orders (
+  id TEXT PRIMARY KEY,
+  buyer_account_id TEXT NOT NULL,
+  buyer_character_id TEXT NOT NULL,
+  buyer_name TEXT NOT NULL,
+  template_id TEXT NOT NULL,
+  qty INT NOT NULL,
+  filled_qty INT NOT NULL DEFAULT 0,
+  unit_price BIGINT NOT NULL,
+  escrow_remaining BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  filled_at TIMESTAMPTZ,
+  cancelled_at TIMESTAMPTZ,
+  CONSTRAINT wg_order_qty_ck CHECK (qty >= 1),
+  CONSTRAINT wg_order_filled_ck CHECK (filled_qty >= 0 AND filled_qty <= qty),
+  CONSTRAINT wg_order_price_ck CHECK (unit_price >= 50),
+  CONSTRAINT wg_order_escrow_ck CHECK (escrow_remaining >= 0),
+  CONSTRAINT wg_order_status_ck CHECK (status IN ('open', 'filled', 'cancelled'))
+);
+CREATE INDEX IF NOT EXISTS idx_wg_material_orders_open
+  ON wg_material_orders (status, template_id, unit_price DESC, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS gang_material_locker (
+  gang_id TEXT NOT NULL,
+  template_id TEXT NOT NULL,
+  qty INT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (gang_id, template_id),
+  CONSTRAINT gang_locker_qty_ck CHECK (qty >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS gang_material_donations (
+  gang_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  total_units INT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (gang_id, account_id)
+);
+
 
 
 

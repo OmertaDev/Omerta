@@ -9,7 +9,8 @@ import { activeDecree } from '../commission.ts';
 import { pactActive, coalitionDiscountActive, dissolveDiplomacy, sharedActiveCoalition } from '../diplomacy.ts';
 import { sovGarrisonBonus, razeSov, dissolveSov, windowOpen } from '../sov.ts';
 import { runEstate } from './estate.ts';
-import { assertNoPendingTruceOffer, canCommand, canFieldCommand, hospitalized, isBleedingOut, jailed, now, recordInfrastructureWarPoints, safeHoused, uid, warActive, warPairId } from './shared.ts';
+import { assertNoPendingTruceOffer, canCommand, canFieldCommand, consumeGangLockerMaterial, gangMaterialLockerBoard, GANG_FOUNDRY_AMMO_PER_STEEL, GANG_LOCKER_MATERIALS, hospitalized, isBleedingOut, jailed, now, recordInfrastructureWarPoints, safeHoused, uid, warActive, warPairId } from './shared.ts';
+import { consumeMaterial, consumeSteelMaterial, isSteelMaterialTemplate } from '../items.ts';
 import { postPower, rosterBoard, rosterEffects } from '../roster.ts';
 import { openWarBookPool, settleWarBookPool } from '../casino.ts';
 
@@ -500,6 +501,8 @@ export async function removeMember(client: PoolClientLike, gangId: DomainValue, 
     await client.query('DELETE FROM family_policies WHERE gang_id=$1', [gangId]);
     await client.query('DELETE FROM gang_portfolios WHERE gang_id=$1', [gangId]);
     await client.query('DELETE FROM gang_war_bonds WHERE gang_id=$1', [gangId]);
+    await client.query('DELETE FROM gang_material_locker WHERE gang_id=$1', [gangId]);
+    await client.query('DELETE FROM gang_material_donations WHERE gang_id=$1', [gangId]);
     await client.query('DELETE FROM gangs WHERE id=$1', [gangId]);
     return { dissolved: true };
   }
@@ -1456,6 +1459,7 @@ async function executeCartelWarAction(
   def: WarActionDef,
   client: PoolClientLike,
   h: ActionContext,
+  opts: { useLocker?: boolean } = {},
 ) {
   const us = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!us || !cartelWarActive(us)) throw new GameError('no_war', 'Your family is not in an active war.');
@@ -1468,11 +1472,17 @@ async function executeCartelWarAction(
   if (cdLeft > 0) {
     throw new GameError('cooldown', `War-room command is regrouping — ${coolWait(cdLeft)} until the next operation.`, { cooldownSeconds: cdLeft });
   }
-  if (Number(us.treasury || 0) < def.cost) {
-    throw new GameError('treasury', `${def.name} requires ${usd(def.cost)} in the family treasury.`);
+  const useLocker = opts?.useLocker === true;
+  const effectiveCost = useLocker ? Math.max(1, Math.round(def.cost * 0.65)) : def.cost;
+  if (Number(us.treasury || 0) < effectiveCost) {
+    throw new GameError('treasury', `${def.name} requires ${usd(effectiveCost)} in the family treasury.`);
+  }
+  if (useLocker) {
+    await consumeGangLockerMaterial(client, String(us.id), 'mat:scrap_steel', 3);
+    await consumeGangLockerMaterial(client, String(us.id), 'mat:wire', 2);
   }
   const nextCd = new Date(nowMs + def.cdHours * 3600 * 1000);
-  const nextTreasury = Number(us.treasury) - def.cost;
+  const nextTreasury = Number(us.treasury) - effectiveCost;
   const nextOps = Math.floor(Number(us.cartel_war_ops || 0)) + def.warOpsPoints;
   const targetOps = Math.max(1, Math.floor(Number(us.cartel_war_target_ops || CARTEL_WAR_TARGET_OPS)));
   let tipoffUntil: Date | null = null;
@@ -1497,7 +1507,7 @@ async function executeCartelWarAction(
       [us.id, nextTreasury, nextCd, nextOps],
     );
   }
-  await h.ledger(client, { currency: 'cash', amount: -def.cost, reason: 'gang:war', counterparty: us.id });
+  await h.ledger(client, { currency: 'cash', amount: -effectiveCost, reason: 'gang:war', counterparty: us.id });
   if (h.owned.gang) h.owned.gang.treasury = nextTreasury;
   await client.query(
     `INSERT INTO family_war_contributions (war_id, gang_id, character_id, points, updated_at)
@@ -1506,7 +1516,7 @@ async function executeCartelWarAction(
      DO UPDATE SET points = family_war_contributions.points + EXCLUDED.points, updated_at = now()`,
     [String(us.cartel_war_id), String(us.id), String(ch.id), def.warOpsPoints],
   );
-  const sinkShare = Math.floor(def.cost * 0.35);
+  const sinkShare = Math.floor(effectiveCost * 0.35);
   if (sinkShare > 0) {
     await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [sinkShare]);
   }
@@ -1514,13 +1524,14 @@ async function executeCartelWarAction(
   if (nextOps >= targetOps) {
     cartelSettled = await settleCartelWarLocked(client, { ...us, cartel_war_ops: nextOps }, ch, { remoteMvpPrelocked: true });
   }
-  await h.track(client, ch.account_id, 'gang_war_action', { action: def.id, cost: def.cost, cartelWar: String(us.cartel_war_id) });
+  await h.track(client, ch.account_id, 'gang_war_action', { action: def.id, cost: effectiveCost, useLocker, cartelWar: String(us.cartel_war_id) });
   return {
     ok: true,
     op: 'war_action',
     action: def.id,
     name: def.name,
-    cost: def.cost,
+    cost: effectiveCost,
+    ...(useLocker ? { lockerUsed: true, costSaved: def.cost - effectiveCost } : {}),
     warOpsPoints: def.warOpsPoints,
     cooldownSeconds: def.cdHours * 3600,
     cartelWar: {
@@ -1540,6 +1551,7 @@ export async function executeWarAction(
   rawActionId: DomainValue,
   client: PoolClientLike,
   h: ActionContext,
+  opts: { useLocker?: boolean } = {},
 ) {
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss authorizes war-room operations.');
@@ -1559,7 +1571,7 @@ export async function executeWarAction(
     throw new GameError('no_war', 'Your family is not in an active war.');
   }
   if (isCartelWar) {
-    return executeCartelWarAction(ch, def, client, h);
+    return executeCartelWarAction(ch, def, client, h, opts);
   }
   const rivalId = String(peek.war_with);
   // Canonical lock order: districts (sorted) -> gangs (sorted) -> street_tax LAST.
@@ -1591,11 +1603,17 @@ export async function executeWarAction(
   if (cdLeft > 0) {
     throw new GameError('cooldown', `War-room command is regrouping — ${coolWait(cdLeft)} until the next operation.`, { cooldownSeconds: cdLeft });
   }
-  if (Number(us.treasury || 0) < def.cost) {
-    throw new GameError('treasury', `${def.name} requires ${usd(def.cost)} in the family treasury.`);
+  const useLocker = opts?.useLocker === true;
+  const effectiveCost = useLocker ? Math.max(1, Math.round(def.cost * 0.65)) : def.cost;
+  if (Number(us.treasury || 0) < effectiveCost) {
+    throw new GameError('treasury', `${def.name} requires ${usd(effectiveCost)} in the family treasury.`);
+  }
+  if (useLocker) {
+    await consumeGangLockerMaterial(client, String(us.id), 'mat:scrap_steel', 3);
+    await consumeGangLockerMaterial(client, String(us.id), 'mat:wire', 2);
   }
   const nextCd = new Date(nowMs + def.cdHours * 3600 * 1000);
-  const nextTreasury = Number(us.treasury) - def.cost;
+  const nextTreasury = Number(us.treasury) - effectiveCost;
   let tipoffUntil: Date | null = null;
   let garrisonStripped = 0;
   let hitDistrictId: string | null = null;
@@ -1645,21 +1663,22 @@ export async function executeWarAction(
     strongholdsStripped = Number(stripped.rowCount || 0);
   }
 
-  await h.ledger(client, { currency: 'cash', amount: -def.cost, reason: 'gang:war', counterparty: us.id });
+  await h.ledger(client, { currency: 'cash', amount: -effectiveCost, reason: 'gang:war', counterparty: us.id });
   if (h.owned.gang) h.owned.gang.treasury = nextTreasury;
   await recordInfrastructureWarPoints(client, String(us.id), String(them.id), def.warOpsPoints, ch.id);
-  const sinkShare = Math.floor(def.cost * 0.35);
+  const sinkShare = Math.floor(effectiveCost * 0.35);
   if (sinkShare > 0) {
     await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [sinkShare]);
   }
-  await h.track(client, ch.account_id, 'gang_war_action', { action: def.id, cost: def.cost, rival: them.id });
+  await h.track(client, ch.account_id, 'gang_war_action', { action: def.id, cost: effectiveCost, useLocker, rival: them.id });
   bus.emit(`gang:${them.id}`, { type: 'war_action', by: us.name, action: def.id, name: def.name });
   return {
     ok: true,
     op: 'war_action',
     action: def.id,
     name: def.name,
-    cost: def.cost,
+    cost: effectiveCost,
+    ...(useLocker ? { lockerUsed: true, costSaved: def.cost - effectiveCost } : {}),
     warOpsPoints: def.warOpsPoints,
     cooldownSeconds: def.cdHours * 3600,
     ...(tipoffUntil ? { tipoffUntil: tipoffUntil.toISOString() } : {}),
@@ -2642,6 +2661,105 @@ export async function serviceGangWarBonds(
     await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [gangId, totalDiverted]);
   }
   return totalDiverted;
+}
+
+export { gangMaterialLockerBoard };
+
+// ── FAMILY MATERIAL LOCKER & WAR FOUNDRY ──
+export async function donateGangMaterial(
+  ch: CharacterRecord,
+  body: { templateId?: unknown; qty?: unknown },
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
+  assertGangCommandActor(ch, 'donate materials to the family locker');
+  const templateId = String(body?.templateId || '').trim();
+  if (!Object.hasOwn(GANG_LOCKER_MATERIALS, templateId)) {
+    throw new GameError('bad_material', `Choose a valid locker material: ${Object.keys(GANG_LOCKER_MATERIALS).join(', ')}.`);
+  }
+  const qty = Math.floor(Number(body?.qty));
+  if (!Number.isSafeInteger(qty) || qty < 1 || qty > 200) {
+    throw new GameError('qty', 'Donate between 1 and 200 units at a time.');
+  }
+  const gangId = String(h.owned.gangId);
+  const g = (await client.query('SELECT id, name FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'The family is gone.');
+  const role = await liveGangRole(client, gangId, ch.id);
+  if (!role) throw new GameError('no_gang', "You're not in a family.");
+  const owner = { scope: 'account' as const, id: String(ch.account_id) };
+  if (isSteelMaterialTemplate(templateId)) {
+    await consumeSteelMaterial(client, owner, templateId, qty);
+  } else {
+    await consumeMaterial(client, owner, templateId, qty);
+  }
+  const storedTemplate = templateId === 'material:salvaged_steel' ? 'mat:scrap_steel' : templateId;
+  await client.query(
+    `INSERT INTO gang_material_locker (gang_id, template_id, qty, updated_at)
+     VALUES ($1,$2,$3,now())
+     ON CONFLICT (gang_id, template_id)
+     DO UPDATE SET qty = gang_material_locker.qty + EXCLUDED.qty, updated_at=now()`,
+    [gangId, storedTemplate, qty],
+  );
+  await client.query(
+    `INSERT INTO gang_material_donations (gang_id, account_id, total_units, updated_at)
+     VALUES ($1,$2,$3,now())
+     ON CONFLICT (gang_id, account_id)
+     DO UPDATE SET total_units = gang_material_donations.total_units + EXCLUDED.total_units, updated_at=now()`,
+    [gangId, String(ch.account_id), qty],
+  );
+  const locker = await gangMaterialLockerBoard(client, gangId);
+  await h.track(client, ch.account_id, 'gang_locker_donate', { gangId, templateId: storedTemplate, qty });
+  return {
+    ok: true,
+    op: 'gang_locker_donate',
+    gangId,
+    gangName: String(g.name),
+    templateId: storedTemplate,
+    materialName: GANG_LOCKER_MATERIALS[storedTemplate] || storedTemplate,
+    qty,
+    locker,
+  };
+}
+
+export async function forgeGangAmmo(
+  ch: CharacterRecord,
+  body: { steelQty?: unknown; qty?: unknown },
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
+  if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss runs the family war foundry.');
+  assertGangCommandActor(ch, 'run the family war foundry');
+  const steelQty = Math.floor(Number(body?.steelQty ?? body?.qty));
+  if (!Number.isSafeInteger(steelQty) || steelQty < 1 || steelQty > 50) {
+    throw new GameError('qty', 'Forge between 1 and 50 steel units at a time.');
+  }
+  const gangId = String(h.owned.gangId);
+  const g = (await client.query('SELECT id, name, ammo_bank FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+  if (!g) throw new GameError('no_gang', 'The family is gone.');
+  const role = await liveGangRole(client, gangId, ch.id);
+  if (role !== 'boss' && role !== 'underboss') {
+    throw new GameError('rank', 'Only the boss or underboss runs the family war foundry.');
+  }
+  await consumeGangLockerMaterial(client, gangId, 'mat:scrap_steel', steelQty);
+  const rounds = steelQty * GANG_FOUNDRY_AMMO_PER_STEEL;
+  const nextBank = Math.floor(Number(g.ammo_bank || 0)) + rounds;
+  await client.query('UPDATE gangs SET ammo_bank=$2 WHERE id=$1', [gangId, nextBank]);
+  await h.ledger(client, { currency: 'ammo', amount: rounds, reason: 'family:foundry', counterparty: gangId });
+  if (h.owned.gang) h.owned.gang.ammo_bank = nextBank;
+  const locker = await gangMaterialLockerBoard(client, gangId);
+  await h.track(client, ch.account_id, 'gang_foundry_ammo', { gangId, steelQty, rounds });
+  return {
+    ok: true,
+    op: 'gang_foundry_ammo',
+    gangId,
+    gangName: String(g.name),
+    steelConsumed: steelQty,
+    roundsForged: rounds,
+    ammoBank: nextBank,
+    locker,
+  };
 }
 
 // ═══════════════════ JUMPS (§7.6) ═══════════════════

@@ -2,11 +2,12 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE STABLE — own the dogs & the ponies (the ownership layer under The Track's betting card).
 import crypto from 'node:crypto';
 import { recordEventResult } from './events.ts';
-import { GameError, bus, ledger, notify, rngLog, bumpStanding, bumpMastery, bumpDaily, npcMult, npcTier, gainRespect } from './game.ts';
+import { GameError, bus, effectiveStat, ledger, notify, rngLog, bumpStanding, bumpMastery, bumpDaily, npcMult, npcTier, gainRespect } from './game.ts';
 import { estateBonusesOf } from './estate.ts';
 import { wearItemDurability } from './items.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
-import { STABLE, UNDERWORLD, POPULATION, HOT_LOOT_CONFIG, dayOf, stableKindOf, stableMeetOf, racerRankOf, racerLegendOf, levelOf, jailed, hospitalized, safeHoused, witproActive, usd, art, coolLeft, coolWait } from './rules.ts';
+import { districtSpeakeasySportBonus } from './speakeasy.ts';
+import { STABLE, UNDERWORLD, POPULATION, HOT_LOOT_CONFIG, dayOf, stableKindOf, stableMeetOf, racerRankOf, racerLegendOf, levelOf, statPerksOf, jailed, hospitalized, safeHoused, witproActive, usd, art, coolLeft, coolWait } from './rules.ts';
 
 export type StableTrackCondition = 'sprint_dirt' | 'turf_distance' | 'mud_clutch';
 export type StablePacingTactic = 'balanced' | 'front_run' | 'stalk' | 'closer';
@@ -207,6 +208,19 @@ export async function listRacer(ch: CharacterRecord, racerId: DomainValue, limit
   return { ok: true, id: r.id, name: r.name, raceLimit: v };
 }
 
+async function consumeStableTonic(client: PoolClientLike, ch: CharacterRecord, h: ActionContext): Promise<string> {
+  const candidates = ['courage', 'blueplate', 'ration'] as const;
+  const pick = candidates.find((id) => Number(h.owned?.items?.[id] || 0) >= 1);
+  if (!pick) {
+    throw new GameError('no_tonic', 'Conditioning requires 1× Liquid Courage, Blue Plate, or War Ration from a Front or Workshop.');
+  }
+  const left = Number(h.owned.items[pick] || 0) - 1;
+  h.owned.items[pick] = left;
+  await client.query('DELETE FROM character_items WHERE character_id=$1 AND item_id=$2', [ch.id, pick]);
+  if (left > 0) await client.query('INSERT INTO character_items (character_id, item_id, qty) VALUES ($1,$2,$3)', [ch.id, pick, left]);
+  return pick;
+}
+
 // ── THE CIRCUIT — your racer vs a server-rolled NPC field. The fee is a cash SINK win or lose; the
 export async function raceCircuit(
   ch: CharacterRecord,
@@ -215,6 +229,7 @@ export async function raceCircuit(
   client: PoolClientLike,
   h: ActionContext,
   tacticInput?: unknown,
+  useTonic?: unknown,
 ) {
   if (jailed(ch)) throw new GameError('jailed', 'No race days from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to run them.");
@@ -228,11 +243,19 @@ export async function raceCircuit(
   const rCool = onCooldown(r);
   if (rCool) throw new GameError('cooldown', `${r.name} needs to rest before another race — ${coolWait(rCool)} to go.`, { cooldownSeconds: rCool });
   if (Number(ch.cash) < meet.fee) throw new GameError('cash', `${art(meet.name, 'The')} entry runs ${usd(meet.fee)}.`);
+  const tonicUsed = useTonic === true ? await consumeStableTonic(client, ch, h) : null;
   ch.cash = Number(ch.cash) - meet.fee;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -meet.fee, reason: 'stable:fee' });
   const trackCondition = meetTrackCondition(String(meet.id));
   const estate = await estateBonusesOf(client, ch.account_id);
-  const effectiveForm = weightedRacerForm(r, trackCondition) * tacticSurfaceMult(tactic, trackCondition) * estate.stableFormMult;
+  const houseCorner = await districtSpeakeasySportBonus(client, ch.loc, h.owned?.gangId, ch.id);
+  const perks = statPerksOf(effectiveStat(ch, 'muscle', h.owned), effectiveStat(ch, 'cunning', h.owned), effectiveStat(ch, 'speed', h.owned));
+  const effectiveForm = weightedRacerForm(r, trackCondition)
+    * tacticSurfaceMult(tactic, trackCondition)
+    * estate.stableFormMult
+    * houseCorner.powerMult
+    * (tonicUsed ? 1.08 : 1)
+    * perks.stableCraftMult;
   let mine = 0, theirs = 0;
   do {
     mine = Math.round((effectiveForm + rand(0, STABLE.VARIANCE)) * 10) / 10;
@@ -256,9 +279,12 @@ export async function raceCircuit(
   await bumpStanding(client, h, ch, 'cornerman', 1, { action: 'race' }); // race day is the corner's business
   await h.bumpDaily(client, ch.id, 'stable', 1);
   await h.rngLog(client, ch.id, `stable:circuit:${meet.id}`, mine, `${win ? 'win' : 'loss'} vs ${meet.name} (${mine} vs ${theirs})`);
-  await h.track(client, ch.account_id, 'stable_circuit', { kind: r.kind, meet: meet.id, win, trackCondition, tactic });
+  await h.track(client, ch.account_id, 'stable_circuit', { kind: r.kind, meet: meet.id, win, trackCondition, tactic, tonicUsed, houseCorner: houseCorner.active });
   return { ok: true, game: 'circuit', win, meet: meet.name, trackCondition, trackLabel: TRACK_LABELS[trackCondition],
     tactic, estateMult: estate.stableFormMult, effectiveForm: Math.round(effectiveForm * 10) / 10,
+    ...(tonicUsed ? { tonicUsed } : {}),
+    ...(houseCorner.active ? { houseCorner } : {}),
+    ...(perks.stableCraftMult > 1 ? { stableCraftMult: perks.stableCraftMult } : {}),
     fee: meet.fee, purse: win ? meet.purse : 0,
     net: win ? meet.purse - meet.fee : -meet.fee, you: { name: r.name, score: mine }, them: { name: meet.name, score: theirs },
     injuredSeconds: win ? 0 : Math.ceil(STABLE.INJURY_MS / 1000), circuitCdSeconds: Math.ceil(STABLE.CIRCUIT_CD_MS / 1000),
@@ -306,8 +332,10 @@ export async function matchRace(ch: CharacterRecord, opponent: DomainValue, body
   const trackCondition = trackConditionFromSeed(`match:${dayOf()}`);
   const myEstate = await estateBonusesOf(client, ch.account_id);
   const theirEstate = opponent.account_id ? await estateBonusesOf(client, String(opponent.account_id)) : null;
-  const myBase = weightedRacerForm(r, trackCondition) * tacticSurfaceMult(myTactic, trackCondition) * myEstate.stableFormMult;
-  const theirBase = weightedRacerForm(or, trackCondition) * tacticSurfaceMult(theirTactic, trackCondition) * (theirEstate?.stableFormMult ?? 1);
+  const myCraft = statPerksOf(0, effectiveStat(ch, 'cunning', h.owned), 0).stableCraftMult;
+  const theirCraft = statPerksOf(0, effectiveStat(opponent, 'cunning', h.victimOwned), 0).stableCraftMult;
+  const myBase = weightedRacerForm(r, trackCondition) * tacticSurfaceMult(myTactic, trackCondition) * myEstate.stableFormMult * myCraft;
+  const theirBase = weightedRacerForm(or, trackCondition) * tacticSurfaceMult(theirTactic, trackCondition) * (theirEstate?.stableFormMult ?? 1) * theirCraft;
   let mine = 0, theirs = 0;
   do {
     mine = Math.round((myBase + rand(0, STABLE.VARIANCE)) * 10) / 10;

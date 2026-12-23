@@ -10,7 +10,7 @@ import { takeAccountDailyClaim } from './accountdaily.ts';
 import { recordContact } from './contacts.ts';
 import { grantMaterial, consumeMaterial, consumeSteelMaterial, wearItemDurability } from './items.ts';
 import { activeDistrictRacketAura } from './territory.ts';
-import { GameError, assertStreetActor, bumpFamilyTask, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify, withCharacter } from './game.ts';
+import { GameError, assertStreetActor, bumpFamilyTask, characterStatPerks, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify, withCharacter } from './game.ts';
 import { CONSUMABLES, COMBAT_MODS, combatModOf, SHIPMENT, RACKETS, RACES, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, cityHourOf, matchSecretCombo, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, drugOf, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, LOADOUT_PRESET_SLOTS, parseLoadoutPresets, type LoadoutPreset, type LoadoutPresetSlot } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
@@ -217,10 +217,12 @@ export async function meltCar(ch: CharacterRecord, carId: DomainValue, client: P
   const quote = carChoiceQuote(car, { yieldMultipliers: [skillMult(h, 'fence_network', SKILLS.FX.FENCE_MULT),
     skillMult(h, 'kingpin', SKILLS.FX.KINGPIN_MULT), ladderFenceMult(h.acct)], inFamily: !!h.owned.gangId });
   const yieldRounds = quote.melt.total;
+  const perks = characterStatPerks(ch, h.owned);
+  const muscleBonusRounds = Math.max(0, Math.round(yieldRounds * (perks.meltAmmoMult - 1)));
   const aura = h.owned.gangId && ch.loc ? await activeDistrictRacketAura(client, h.owned.gangId, ch.loc) : null;
   const bonusTitheRounds = h.owned.gangId && aura?.meltTitheBonusRounds ? Number(aura.meltTitheBonusRounds) : 0;
   const tithe = quote.melt.family;
-  const keep = yieldRounds - tithe;
+  const keep = yieldRounds - tithe + muscleBonusRounds;
   const totalTithe = tithe + bonusTitheRounds;
   ch.ammo = Number(ch.ammo || 0) + keep;
   const melted = car.run_id ? runOf(car.run_id) : null;
@@ -238,8 +240,8 @@ export async function meltCar(ch: CharacterRecord, carId: DomainValue, client: P
       serial: car.serial != null ? Number(car.serial) : null, cap: melted.cap });
   }
   await h.bumpDaily(client, ch.id, 'melt');
-  await bumpFamilyTask(client, h, 'melt', yieldRounds);
-  return { ok: true, rounds: keep, tithe: totalTithe, ...(bonusTitheRounds > 0 ? { protectionBonusRounds: bonusTitheRounds } : {}), melted: melted ? { run: car.run_id, name: melted.name, serial: car.serial } : null };
+  await bumpFamilyTask(client, h, 'melt', yieldRounds + muscleBonusRounds);
+  return { ok: true, rounds: keep, tithe: totalTithe, ...(muscleBonusRounds > 0 ? { muscleBonusRounds } : {}), ...(bonusTitheRounds > 0 ? { protectionBonusRounds: bonusTitheRounds } : {}), melted: melted ? { run: car.run_id, name: melted.name, serial: car.serial } : null };
 }
 
 export async function repairCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -417,6 +419,7 @@ const CONSUMABLE_CARGO_INGREDIENTS: Readonly<Record<string, readonly string[]>> 
 export async function craft(ch: CharacterRecord, itemId: DomainValue, client: PoolClientLike, h: ActionContext, opts: { useCargo?: boolean; goodId?: string | null } = {}) {
   const aura = h?.owned?.gangId && ch.loc ? await activeDistrictRacketAura(client, h.owned.gangId, ch.loc) : null;
   const turfDiscountMult = aura?.active && aura.workshopDiscountMult ? Number(aura.workshopDiscountMult) : 1;
+  const cunningCraftMult = characterStatPerks(ch, h.owned).workshopDiscountMult;
   const mod = combatModOf(itemId);
   if (mod) {
     if (levelOf(Number(ch.respect || 0)) < mod.minLvl) {
@@ -428,7 +431,8 @@ export async function craft(ch: CharacterRecord, itemId: DomainValue, client: Po
     const cost = Math.floor(mod.cash
       * ([...(h.owned.held || []), ...(h.owned.deedPerk || [])].includes('foundry') ? 0.75 : 1)
       * npcMult(h, 'armorer', 2, UNDERWORLD.FX.CRAFT_MULT)
-      * turfDiscountMult);
+      * turfDiscountMult
+      * cunningCraftMult);
     if (Number(ch.shipment || 0) < mod.steel) {
       throw new GameError('units', `${mod.name} requires ${mod.steel} ${SHIPMENT.MATERIAL} (you hold ${Number(ch.shipment || 0)}).`);
     }
@@ -467,7 +471,8 @@ export async function craft(ch: CharacterRecord, itemId: DomainValue, client: Po
   const baseCost = Math.floor(c.cost
     * ([...(h.owned.held || []), ...(h.owned.deedPerk || [])].includes('foundry') ? 0.75 : 1)
     * npcMult(h, 'armorer', 2, UNDERWORLD.FX.CRAFT_MULT)
-    * turfDiscountMult);
+    * turfDiscountMult
+    * cunningCraftMult);
   const cost = usedCargoGood ? Math.max(1, Math.floor(baseCost * 0.5)) : baseCost;
   const reqCrates = usedCargoGood ? Math.max(0, Number(c.cb) - 1) : Number(c.cb);
   if (Number(ch.cb || 0) < reqCrates) throw new GameError('cb', `Need ${reqCrates} crates of contraband.`);
@@ -655,11 +660,13 @@ export async function buyGood(ch: CharacterRecord, goodId: DomainValue, qty: Dom
   const cap = trunkCap(h);
   if (cargoCount(h.owned.cargo) + n > cap) throw new GameError('cargo', `The trunk holds ${cap} units. Better Wheels carry more.`);
   const block = priceBlock();
-  const baseQuote = goodsBuyQuote(goodId, ch.loc, n, h.owned, block);
+  const freightSurge = Boolean((h.owned?.districtSignals?.pulses || []).some((p: DomainValue) => p.id === 'freight_surge' && p.district === ch.loc));
+  const pulseBuyMult = freightSurge ? 0.97 : 1;
+  const baseQuote = goodsBuyQuote(goodId, ch.loc, n, h.owned, block, { pulseBuyMult });
   if (Number(ch.cash) < baseQuote.total) throw new GameError('cash', `That runs ${usd(baseQuote.total)} with the 2% house take.`);
   const liquidity = await consumeGoodsLiquidity(client, goodId, ch.loc, 'buy', n, block, { isAgent: !!h.acct?.agent_flag });
   const depletedUnits = (liquidity.slippageDepletedBefore ?? liquidity.depletedBefore) + Math.floor(n / 2);
-  const { unit, subtotal: cost, fee, tax } = goodsBuyQuote(goodId, ch.loc, n, h.owned, block, { depletedUnits });
+  const { unit, subtotal: cost, fee, tax } = goodsBuyQuote(goodId, ch.loc, n, h.owned, block, { depletedUnits, pulseBuyMult });
   if (Number(ch.cash) < cost + fee + tax) throw new GameError('cash', `That runs ${usd(cost + fee + tax)} with depth impact and the 2% house take.`);
   ch.cash = Number(ch.cash) - cost - fee - tax;
   const have = (h.owned.cargo[goodId] || 0) + n;
@@ -670,7 +677,7 @@ export async function buyGood(ch: CharacterRecord, goodId: DomainValue, qty: Dom
   await takeHouse(client, buyTrib.houseTax);
   await logCollect(client, ch.account_id, 'goods', goodId); // THE COLLECTION
   await h.bumpDaily(client, ch.id, 'goods', n / GOODS_MARKET.DAILY_LOT_UNITS);
-  return { ok: true, good: goodId, unit, qty: n, spent: cost + fee + tax, depthImpactBps: goodsDepthImpactBps(depletedUnits), liquidity };
+  return { ok: true, good: goodId, unit, qty: n, spent: cost + fee + tax, depthImpactBps: goodsDepthImpactBps(depletedUnits), liquidity, ...(freightSurge ? { freightSurgeDiscount: true } : {}) };
 }
 
 export async function sellGood(ch: CharacterRecord, goodId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -687,9 +694,16 @@ export async function sellGood(ch: CharacterRecord, goodId: DomainValue, qty: Do
   const n = Math.min(req, have);
   if (n <= 0) throw new GameError('none', 'Nothing of that in the trunk.');
   const block = priceBlock();
+  const distRow = (await client.query('SELECT holder_gang, customs_blockade_until FROM districts WHERE id=$1', [ch.loc])).rows[0];
+  const rivalBlockade = Boolean(
+    distRow?.customs_blockade_until
+    && new Date(distRow.customs_blockade_until).getTime() > Date.now()
+    && (!h.owned?.gangId || String(distRow.holder_gang || '') !== String(h.owned.gangId)),
+  );
+  const blockadeSellMult = rivalBlockade ? 1.03 : 1;
   const liquidity = await consumeGoodsLiquidity(client, goodId, ch.loc, 'sell', n, block, { isAgent: !!h.acct?.agent_flag });
   const depletedUnits = (liquidity.slippageDepletedBefore ?? liquidity.depletedBefore) + Math.floor(n / 2);
-  const { unit, gross, fee, tax, net } = goodsSellQuote(goodId, ch.loc, n, h.owned, ch, block, { depletedUnits });
+  const { unit, gross, fee, tax, net } = goodsSellQuote(goodId, ch.loc, n, h.owned, ch, block, { depletedUnits, blockadeSellMult });
   const doc: DomainValue = bloodlineDoctrineOf(h.acct?.bloodline_doctrine);
   const feeWaiver = doc?.id === 'shark' ? fee : 0;
   const effNet = net + feeWaiver;
@@ -702,7 +716,7 @@ export async function sellGood(ch: CharacterRecord, goodId: DomainValue, qty: Do
   await takeHouse(client, sellTrib.houseTax);
   await h.bumpDaily(client, ch.id, 'goods', n / GOODS_MARKET.DAILY_LOT_UNITS);
   await bumpMastery(client, h, ch, 'commerce', 'sell', { units: n }); // THE TRADES — XP follows freight, not request count
-  return { ok: true, good: goodId, unit, qty: n, earned: effNet, depthImpactBps: goodsDepthImpactBps(depletedUnits), liquidity };
+  return { ok: true, good: goodId, unit, qty: n, earned: effNet, depthImpactBps: goodsDepthImpactBps(depletedUnits), liquidity, ...(rivalBlockade ? { blockadePremium: true } : {}) };
 }
 
 // ═══════════════════ RACKETS & ASSETS (§5.4) ═══════════════════

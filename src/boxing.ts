@@ -1,13 +1,14 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE FIGHT CIRCUIT — mob boxing (omerta-fight-circuit-design.md). STEP ONE: a manager signs a
 import crypto from 'node:crypto';
-import { GameError, bus, ledger, notify, rngLog, bumpStanding, bumpMastery, bumpDaily, masteryFx, npcMult, npcTier, gainRespect } from './game.ts';
+import { GameError, bus, effectiveStat, ledger, notify, rngLog, bumpStanding, bumpMastery, bumpDaily, masteryFx, npcMult, npcTier, gainRespect } from './game.ts';
 import { recordEventResult } from './events.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { estateBonusesOf } from './estate.ts';
 import { wearItemDurability } from './items.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
-import { BOXING, UNDERWORLD, boxerRankOf, boxerLegendOf, npcBoxerOf, levelOf, pathFx, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
+import { districtSpeakeasySportBonus } from './speakeasy.ts';
+import { BOXING, UNDERWORLD, boxerRankOf, boxerLegendOf, npcBoxerOf, levelOf, pathFx, statPerksOf, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
 
 export type BoxingStyle = 'balanced' | 'brawler' | 'counter' | 'outboxer';
 
@@ -485,6 +486,19 @@ export async function listBout(ch: CharacterRecord, fighterId: DomainValue, stak
   return { ok: true, fighter: f.name, boutLimit: v };
 }
 
+async function consumeBoxingTonic(client: PoolClientLike, ch: CharacterRecord, h: ActionContext): Promise<string> {
+  const candidates = ['courage', 'blueplate', 'ration'] as const;
+  const pick = candidates.find((id) => Number(h.owned?.items?.[id] || 0) >= 1);
+  if (!pick) {
+    throw new GameError('no_tonic', 'Conditioning requires 1× Liquid Courage, Blue Plate, or War Ration from a Front or Workshop.');
+  }
+  const left = Number(h.owned.items[pick] || 0) - 1;
+  h.owned.items[pick] = left;
+  await client.query('DELETE FROM character_items WHERE character_id=$1 AND item_id=$2', [ch.id, pick]);
+  if (left > 0) await client.query('INSERT INTO character_items (character_id, item_id, qty) VALUES ($1,$2,$3)', [ch.id, pick, left]);
+  return pick;
+}
+
 export async function exhibitionBout(
   ch: CharacterRecord,
   fighterId: DomainValue,
@@ -492,6 +506,7 @@ export async function exhibitionBout(
   client: PoolClientLike,
   h: ActionContext,
   styleInput?: unknown,
+  useTonic?: unknown,
 ) {
   if (jailed(ch)) throw new GameError('jailed', 'No fight nights from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to work a corner.");
@@ -512,6 +527,7 @@ export async function exhibitionBout(
   const fCool = onCooldown(f);
   if (fCool) throw new GameError('cooldown', `${f.name} needs to rest before another exhibition — ${coolWait(fCool)} to go.`, { cooldownSeconds: fCool });
   if (Number(ch.cash) < tier.fee) throw new GameError('cash', `${art(tier.name, 'The')} card runs a ${usd(tier.fee)} sanction fee.`);
+  const tonicUsed = useTonic === true ? await consumeBoxingTonic(client, ch, h) : null;
   ch.cash = Number(ch.cash) - tier.fee;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -tier.fee, reason: 'boxing:fee' });
   const npcProf = npcBoxerProfile(tier);
@@ -520,8 +536,11 @@ export async function exhibitionBout(
       || (await wearItemDurability(client, { scope: 'character', id: String(ch.id) }, 'item:cornerman_kit', 20)).worn
     : false;
   const kitBoost = boutKitUsed ? 6 : 0;
+  const houseCorner = await districtSpeakeasySportBonus(client, ch.loc, h.owned?.gangId, ch.id);
+  const perks = statPerksOf(effectiveStat(ch, 'muscle', h.owned), effectiveStat(ch, 'cunning', h.owned), effectiveStat(ch, 'speed', h.owned));
+  const boutMult = houseCorner.powerMult * (tonicUsed ? 1.08 : 1) * perks.boxingCoachMult;
   const sim = simulateBoxingBout(
-    { name: String(f.name), power: Number(f.power) + kitBoost, chin: Number(f.chin) + kitBoost, speed: Number(f.speed) + kitBoost, style: myStyle },
+    { name: String(f.name), power: Number(f.power) + kitBoost, chin: Number(f.chin) + kitBoost, speed: Number(f.speed) + kitBoost, style: myStyle, mult: boutMult },
     { name: String(tier.name), power: npcProf.power, chin: npcProf.chin, speed: npcProf.speed, style: npcProf.style },
   );
   const mine = sim.scoreA;
@@ -547,10 +566,13 @@ export async function exhibitionBout(
   await bumpMastery(client, h, ch, 'fists', 'exhibition');
   await h.bumpDaily(client, ch.id, 'boxing', 1);
   await h.rngLog(client, ch.id, `boxing:exhibition:${tier.id}`, mine, `${win ? 'win' : 'loss'} vs ${tier.name} (${mine} vs ${theirs})`);
-  await h.track(client, ch.account_id, 'boxing_exhibition', { tier: tier.id, win, style: myStyle });
+  await h.track(client, ch.account_id, 'boxing_exhibition', { tier: tier.id, win, style: myStyle, tonicUsed, houseCorner: houseCorner.active });
   return { ok: true, win, opponent: tier.name, fee: tier.fee, purse: win ? tier.purse : 0, net: win ? tier.purse - tier.fee : -tier.fee,
     style: myStyle, opponentStyle: npcProf.style, rounds: sim.rounds,
     ...(boutKitUsed ? { cornermanKitUsed: true } : {}),
+    ...(tonicUsed ? { tonicUsed } : {}),
+    ...(houseCorner.active ? { houseCorner } : {}),
+    ...(perks.boxingCoachMult > 1 ? { coachMult: perks.boxingCoachMult } : {}),
     you: { name: f.name, score: mine, style: myStyle }, them: { name: tier.name, score: theirs, style: npcProf.style },
     injuredSeconds: win ? 0 : Math.ceil(injuredMs / 1000),
     restSeconds: Math.ceil(cd / 1000),
@@ -597,9 +619,11 @@ export async function fightBout(ch: CharacterRecord, opponent: DomainValue, body
   if (Number(opponent.cash) < amt) throw new GameError('their_cash', "They can't cover the purse right now.");
   const myStyle = parseBoxingStyle(body?.style);
   const theirStyle = parseBoxingStyle(body?.opponentStyle);
+  const myCoach = statPerksOf(effectiveStat(ch, 'muscle', h.owned), 0, 0).boxingCoachMult;
+  const theirCoach = statPerksOf(effectiveStat(opponent, 'muscle', h.victimOwned), 0, 0).boxingCoachMult;
   const sim = simulateBoxingBout(
-    { name: String(f.name), power: Number(f.power), chin: Number(f.chin), speed: Number(f.speed), style: myStyle, mult: Number(pathFx(ch, 'contest')) },
-    { name: String(of.name), power: Number(of.power), chin: Number(of.chin), speed: Number(of.speed), style: theirStyle, mult: Number(pathFx(opponent, 'contest')) },
+    { name: String(f.name), power: Number(f.power), chin: Number(f.chin), speed: Number(f.speed), style: myStyle, mult: Number(pathFx(ch, 'contest')) * myCoach },
+    { name: String(of.name), power: Number(of.power), chin: Number(of.chin), speed: Number(of.speed), style: theirStyle, mult: Number(pathFx(opponent, 'contest')) * theirCoach },
   );
   const mine = sim.scoreA;
   const theirs = sim.scoreB;

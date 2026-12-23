@@ -325,12 +325,66 @@ export async function visitSpeakeasy(ch: CharacterRecord, owner: DomainValue, di
   };
 }
 
+export async function districtSpeakeasySportBonus(
+  client: PoolClientLike,
+  districtId: DomainValue,
+  actorGangId: DomainValue,
+  actorCharId: DomainValue,
+): Promise<{ active: boolean; powerMult: number; allied: boolean; clubName: string | null; ownerName: string | null; district: string }> {
+  const dist = String(districtId || '');
+  if (!dist) return { active: false, powerMult: 1, allied: false, clubName: null, ownerName: null, district: dist };
+  const row = (await client.query(
+    `SELECT s.district_id, s.owner_character, s.name, s.cellar_units, s.shut_until,
+            c.name AS owner_name, gm.gang_id AS owner_gang
+       FROM speakeasies s
+       JOIN characters c ON c.id = s.owner_character
+       LEFT JOIN gang_members gm ON gm.character_id = s.owner_character
+      WHERE s.district_id=$1`,
+    [dist],
+  )).rows[0] as {
+    district_id?: string;
+    owner_character?: string;
+    name?: string | null;
+    cellar_units?: number | string;
+    shut_until?: string | Date | null;
+    owner_name?: string | null;
+    owner_gang?: string | null;
+  } | undefined;
+  if (!row || isShut(row) || Number(row.cellar_units || 0) <= 0) {
+    return { active: false, powerMult: 1, allied: false, clubName: null, ownerName: null, district: dist };
+  }
+  const ownClub = Boolean(actorCharId && String(row.owner_character) === String(actorCharId));
+  const sameGang = Boolean(actorGangId && row.owner_gang && String(actorGangId) === String(row.owner_gang));
+  const pact = !ownClub && !sameGang && actorGangId && row.owner_gang
+    ? Boolean(await pactActive(client, actorGangId, row.owner_gang))
+    : false;
+  const allied = ownClub || sameGang || pact;
+  const powerMult = allied ? 1.08 : 1.05;
+  const prestigeGain = ownClub ? 2 : 5;
+  await client.query(
+    'UPDATE speakeasies SET prestige = prestige + $2 WHERE district_id=$1',
+    [row.district_id, prestigeGain],
+  );
+  return {
+    active: true,
+    powerMult,
+    allied,
+    clubName: row.name ? String(row.name) : `${dist} Speakeasy`,
+    ownerName: row.owner_name ? String(row.owner_name) : null,
+    district: dist,
+  };
+}
+
 export async function stockSpeakeasyCellar(ch: CharacterRecord, districtId: DomainValue, goodId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No stocking the cellar from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', 'The cellar waits until you surface.');
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const good = String(goodId || '').trim().toLowerCase();
-  if (good !== 'gin' && good !== 'shine') throw new GameError('bad_good', "Stock the speakeasy cellar with 'gin' or 'shine'.");
+  const isFrontReserve = good === 'courage' || good === 'cellar_reserve';
+  const isStash = good === 'stash';
+  if (good !== 'gin' && good !== 'shine' && !isFrontReserve && !isStash) {
+    throw new GameError('bad_good', "Stock the speakeasy cellar with 'gin', 'shine', 'courage' (cellar_reserve), or 'stash'.");
+  }
   const row = districtId
     ? (await client.query('SELECT * FROM speakeasies WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0]
     : (await client.query('SELECT * FROM speakeasies WHERE owner_character=$1 FOR UPDATE', [ch.id])).rows[0];
@@ -338,18 +392,43 @@ export async function stockSpeakeasyCellar(ch: CharacterRecord, districtId: Doma
   if (ch.loc !== row.district_id) throw new GameError('travel', "You're not in that district — bring the crates to the door.");
   const curUnits = Math.max(0, Number(row.cellar_units || 0));
   if (curUnits >= 50) throw new GameError('full', 'The cellar is already stocked to capacity (50 units).');
-  const have = Number(h.owned?.cargo?.[good] || 0);
-  if (have < 5) throw new GameError('cargo', `Stocking the cellar takes 5 units of ${good} (you carry ${have}).`);
-  const left = have - 5;
-  await client.query('DELETE FROM character_cargo WHERE character_id=$1 AND good_id=$2', [ch.id, good]);
-  if (left > 0) await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)', [ch.id, good, left]);
-  if (h.owned?.cargo) h.owned.cargo[good] = left;
-  const nextUnits = Math.min(50, curUnits + 10);
+  let consumed = 5;
+  let unitsAdded = 10;
+  let sourceKind = 'cargo';
+  if (isFrontReserve) {
+    const have = Number(h.owned?.items?.courage || 0);
+    if (have < 1) throw new GameError('no_item', 'Stocking a Double Cellar Reserve takes 1× Liquid Courage (crafted at a Nightclub Front).');
+    const left = have - 1;
+    if (h.owned?.items) h.owned.items.courage = left;
+    await client.query('DELETE FROM character_items WHERE character_id=$1 AND item_id=$2', [ch.id, 'courage']);
+    if (left > 0) await client.query('INSERT INTO character_items (character_id, item_id, qty) VALUES ($1,$2,$3)', [ch.id, 'courage', left]);
+    consumed = 1;
+    unitsAdded = 20;
+    sourceKind = 'front_reserve';
+  } else if (isStash) {
+    const candidates = (h.owned?.stash || [])
+      .filter((s: DomainValue) => Number(s.qty || 0) >= 2)
+      .sort((a: DomainValue, b: DomainValue) => Number(b.quality || 0) - Number(a.quality || 0));
+    const chosen = candidates[0];
+    if (!chosen) throw new GameError('stash', 'Stocking a House Reserve from the Kitchen takes at least 2 units of cooked stash.');
+    chosen.qty = Number(chosen.qty) - 2;
+    consumed = 2;
+    unitsAdded = 20;
+    sourceKind = 'kitchen_stash';
+  } else {
+    const have = Number(h.owned?.cargo?.[good] || 0);
+    if (have < 5) throw new GameError('cargo', `Stocking the cellar takes 5 units of ${good} (you carry ${have}).`);
+    const left = have - 5;
+    await client.query('DELETE FROM character_cargo WHERE character_id=$1 AND good_id=$2', [ch.id, good]);
+    if (left > 0) await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)', [ch.id, good, left]);
+    if (h.owned?.cargo) h.owned.cargo[good] = left;
+  }
+  const nextUnits = Math.min(50, curUnits + unitsAdded);
   await client.query('UPDATE speakeasies SET cellar_units=$2 WHERE district_id=$1', [row.district_id, nextUnits]);
   await h.bumpDaily(client, ch.id, 'speakeasy', 1);
   return {
-    ok: true, op: 'speakeasy_stock', district: row.district_id, good, consumed: 5, cellarUnits: nextUnits, cellarCap: 50,
-    effects: { incomeBonusPct: 15, standoverDefBonusPct: 20, visitorTonic: '+10 energy / +5 nerve' },
+    ok: true, op: 'speakeasy_stock', district: row.district_id, good, sourceKind, consumed, unitsAdded, cellarUnits: nextUnits, cellarCap: 50,
+    effects: { incomeBonusPct: 15, standoverDefBonusPct: 20, sportCornerBonusPct: 5, visitorTonic: '+10 energy / +5 nerve' },
   };
 }
 

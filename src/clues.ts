@@ -6,6 +6,7 @@ import { logCollect } from './collection.ts';
 import { claimFirst } from './firsts.ts';
 import { cluePuzzleOf, publicCluePuzzle } from './clue-puzzles.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
+import { grantMaterial } from './items.ts';
 
 const CLUE_HOT_LOOT_ODDS: Record<string, { chance: number; minTier: string | null }> = {
   easy: { chance: 0.20, minTier: null },
@@ -27,6 +28,12 @@ const CLUE_STEEL_BY_TIER: Record<string, number> = {
   elite: 1,
   master: 2,
 };
+
+const CLUE_MATERIALS_BY_TIER: Readonly<Record<string, ReadonlyArray<{ templateId: string; qty: number }>>> = Object.freeze({
+  hard: [{ templateId: 'mat:wire', qty: 1 }],
+  elite: [{ templateId: 'mat:salvage_parts', qty: 1 }, { templateId: 'mat:wire', qty: 1 }],
+  master: [{ templateId: 'material:hardened_steel', qty: 1 }, { templateId: 'mat:salvage_parts', qty: 1 }],
+});
 
 // ── the board: your scroll + the riddle + the legend ──
 export async function clueBoard(pool: DomainValue, ch: CharacterRecord, acct: AccountPersistentRecord) {
@@ -108,6 +115,15 @@ async function attempt(ch: CharacterRecord, client: PoolClientLike, h: ActionCon
   ch.cash = Number(ch.cash) + take;
   ch.respect = Number(ch.respect || 0) + respectGain;
   if (steelBonus > 0) ch.shipment = Number(ch.shipment || 0) + steelBonus;
+  const matDrops = CLUE_MATERIALS_BY_TIER[String(tier.id)] || [];
+  const materialsGained: Array<{ templateId: string; qty: number }> = [];
+  if (matDrops.length && ch.account_id) {
+    const owner = { scope: 'account' as const, id: String(ch.account_id) };
+    for (const drop of matDrops) {
+      await grantMaterial(client, owner, drop.templateId, drop.qty);
+      materialsGained.push({ templateId: drop.templateId, qty: drop.qty });
+    }
+  }
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: take, reason: 'clue:casket' });
   await h.rngLog(client, ch.id, 'clue:casket', roll, `${tier.id} casket $${take}`);
   let relic: DomainValue = null;
@@ -148,6 +164,7 @@ async function attempt(ch: CharacterRecord, client: PoolClientLike, h: ActionCon
     'SELECT caskets FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0]?.caskets || 0);
   return { ok: true, casket: true, take, respectGain, tier: tier.id, caskets, rank: clueRankOf(caskets).title,
     ...(steelBonus > 0 ? { steelBonus } : {}),
+    ...(materialsGained.length ? { materialsGained } : {}),
     ...(relic ? { relic: { id: relic.id, name: relic.name } } : {}),
     ...(hotLootDrop ? { hotLootDrop } : {}) };
 }

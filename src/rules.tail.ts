@@ -5072,3 +5072,82 @@ export const REFERENDUM = Object.freeze({
   ]),
 });
 
+// ── CHARACTER STAT PERKS (Muscle / Cunning / Speed matter across every system) ──
+export interface StatPerks {
+  muscle: number;
+  cunning: number;
+  speed: number;
+  // Muscle (Enforcer)
+  convoyGuardBonus: number;
+  meltAmmoMult: number;
+  frontDefenseBonus: number;
+  boxingCoachMult: number;
+  brawlBtkBonus: number;
+  // Cunning (Mastermind)
+  scrutinyCutMult: number;
+  marketFeeCutMult: number;
+  portStealthBonus: number;
+  workshopDiscountMult: number;
+  stableCraftMult: number;
+  // Speed (Wheelman)
+  convoyTimeMult: number;
+  portTimeMult: number;
+  streetRaceMult: number;
+  heatDecayBonus: number;
+  dealHeatCutMult: number;
+}
+
+const STAT_PERK_BASE = 10;
+const statSat = (val: number, half: number, cap: number): number => {
+  const over = Math.max(0, Number(val || 0) - STAT_PERK_BASE);
+  if (over <= 0) return 0;
+  return cap * (over / (over + half));
+};
+const round4 = (n: number): number => Math.round(n * 10000) / 10000;
+
+export function statPerksOf(rawMuscle: DomainValue, rawCunning: DomainValue, rawSpeed: DomainValue): StatPerks {
+  const muscle = Math.max(0, Math.floor(Number(rawMuscle || 0)));
+  const cunning = Math.max(0, Math.floor(Number(rawCunning || 0)));
+  const speed = Math.max(0, Math.floor(Number(rawSpeed || 0)));
+
+  const convoyGuardBonus = Math.round(statSat(muscle, 45, 12));
+  const meltAmmoMult = round4(1 + statSat(muscle, 45, 0.20));
+  const frontDefenseBonus = Math.round(statSat(muscle, 45, 15));
+  const boxingCoachMult = round4(1 + statSat(muscle, 45, 0.12));
+  const brawlBtkBonus = round4(statSat(muscle, 45, 0.10));
+
+  const scrutinyCutMult = round4(1 - statSat(cunning, 45, 0.18));
+  const marketFeeCutMult = round4(1 - statSat(cunning, 45, 0.20));
+  const portStealthBonus = round4(statSat(cunning, 45, 0.12));
+  const workshopDiscountMult = round4(1 - statSat(cunning, 45, 0.15));
+  const stableCraftMult = round4(1 + statSat(cunning, 45, 0.12));
+
+  const convoyTimeMult = round4(1 - statSat(speed, 45, 0.25));
+  const portTimeMult = round4(1 - statSat(speed, 45, 0.25));
+  const streetRaceMult = round4(1 + statSat(speed, 45, 0.12));
+  const heatDecayBonus = round4(statSat(speed, 45, 0.20));
+  const dealHeatCutMult = round4(1 - statSat(speed, 45, 0.18));
+
+  return {
+    muscle,
+    cunning,
+    speed,
+    convoyGuardBonus,
+    meltAmmoMult,
+    frontDefenseBonus,
+    boxingCoachMult,
+    brawlBtkBonus,
+    scrutinyCutMult,
+    marketFeeCutMult,
+    portStealthBonus,
+    workshopDiscountMult,
+    stableCraftMult,
+    convoyTimeMult,
+    portTimeMult,
+    streetRaceMult,
+    heatDecayBonus,
+    dealHeatCutMult,
+  };
+}
+
+

@@ -247,7 +247,14 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
           WHERE status = 'open'
           ORDER BY price ASC, created_at DESC
           LIMIT 15
-       ) t), '[]'::json) AS wg_listings`,
+       ) t), '[]'::json) AS wg_listings,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT id, buyer_account_id, buyer_name, template_id, qty, filled_qty, unit_price, escrow_remaining
+           FROM wg_material_orders
+          WHERE status = 'open' AND qty > filled_qty
+          ORDER BY unit_price DESC, created_at ASC
+          LIMIT 15
+       ) t), '[]'::json) AS wg_orders`,
     [ch?.account_id || '', retainerStaleCutoff, curWeek, raidCutoff],
   ).then((r: DomainValue) => r.rows[0] || {});
 
@@ -784,6 +791,26 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
       note: `WorldGraph material listing: ${qty}× ${String(wg.template_id)} for $${price}`,
     });
   }
+  const wgOrderRows = rowsOf('wg_orders');
+  for (const wo of wgOrderRows) {
+    if (ch && wo.buyer_account_id === ch.account_id) continue;
+    const rem = Math.max(0, Math.floor(Number(wo.qty || 0) - Number(wo.filled_qty || 0)));
+    const unitPrice = Math.max(0, Math.floor(Number(wo.unit_price || 0)));
+    if (rem <= 0 || unitPrice <= 0) continue;
+    const gross = rem * unitPrice;
+    const netReward = Math.max(1, gross - Math.ceil(gross * 0.02));
+    opportunities.push({
+      type: 'wg_material_order', reward: netReward, risk: 'none',
+      action: 'fill',
+      orderId: publicView ? null : String(wo.id),
+      buyerName: String(wo.buyer_name || 'Buyer'),
+      templateId: String(wo.template_id),
+      remainingQty: rem,
+      unitPrice,
+      endpoint: publicView ? 'POST /v1/market/wg/orders/:id/fill' : `POST /v1/market/wg/orders/${String(wo.id)}/fill`,
+      note: `Material buy order (${String(wo.buyer_name || 'Buyer')}): wants ${rem}× ${String(wo.template_id)} @ $${unitPrice}/u (net ~$${netReward})`,
+    });
+  }
 
   // Rank the discrete opportunities: known reward first (desc), then everything else.
   opportunities.sort((a: DomainValue, b: DomainValue) => (b.reward || 0) - (a.reward || 0));
@@ -815,6 +842,19 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   }
 
   const rewardOnBoard = opportunities.reduce((a: DomainValue, o: DomainValue) => a + (o.reward || 0), 0);
+
+  const p2pDemandKinds = new Set(['wg_material_order', 'b2b_order', 'public_favor', 'convoy_escort', 'order']);
+  const p2pDemand = opportunities
+    .filter((o: DomainValue) => p2pDemandKinds.has(String(o.type || '')) && Number(o.reward || 0) > 0)
+    .slice(0, 16)
+    .map((o: DomainValue) => ({
+      kind: String(o.type),
+      payout: Number(o.reward || 0),
+      district: o.district || o.origin || null,
+      endpoint: String(o.endpoint || ''),
+      note: String(o.note || ''),
+      id: o.orderId || o.favorId || o.convoyId || o.listingId || o.id || null,
+    }));
 
   return {
     updatedBlock: blk,
@@ -853,7 +893,9 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
       ringPokerTables: opportunities.filter((o: Record<string, unknown>) => o.type === 'ring_poker').length,
       pokerTournaments: opportunities.filter((o: Record<string, unknown>) => o.type === 'poker_tournament').length,
       hotLootListings: opportunities.filter((o: Record<string, unknown>) => o.type === 'hot_loot_listing').length,
-      wgMaterialListings: opportunities.filter((o: Record<string, unknown>) => o.type === 'wg_material_listing').length },
+      wgMaterialListings: opportunities.filter((o: Record<string, unknown>) => o.type === 'wg_material_listing').length,
+      wgMaterialOrders: opportunities.filter((o: Record<string, unknown>) => o.type === 'wg_material_order').length },
+    p2pDemand,
     opportunities,
     niches,
     note: 'Aggregated open economic actions + standing skill-loops with EV/risk signals. `best` is the single recommended move. Read-only. See GET /agents and GET /arena.',
