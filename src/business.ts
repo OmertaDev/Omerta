@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnerRef, Poo
 // Business Empire — the PREMIUM, acquired-later personal front layer. Distinct from the flat
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, effectiveStat, skillMult, trunkCap, bumpMastery, masteryFx, withCharacter } from './game.ts';
-import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, seasonActFx, activeSyndicateSynergies } from './rules.ts';
+import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, seasonActFx, activeSyndicateSynergies, dynastyCrownPerksOf } from './rules.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { activeOrdinance } from './commission.ts';
 import { recordRival, revengeOwed } from './rivals.ts';
@@ -537,6 +537,7 @@ async function padUpkeepDiscountMult(client: PoolClientLike, ch: CharacterRecord
   const doc: DomainValue = bloodlineDoctrineOf(h?.acct?.bloodline_doctrine);
   const docUpkeepMult = typeof doc?.upkeepMult === 'number' ? doc.upkeepMult : (doc?.id === 'kingpin' ? 0.90 : 1);
   mult *= docUpkeepMult;
+  mult *= dynastyCrownPerksOf(h?.acct?.dynasty_crown).upkeepDiscountMult;
   if (h?.owned) {
     const syns = activeSyndicateSynergies({
       activeSetId: h.owned.hotLootFx?.activeSet?.id || null,

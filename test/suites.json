@@ -235,6 +235,7 @@
     "node test/hot-read-hardening.js",
     "node test/mid-late-game.js",
     "node test/interconnected-economy.js",
-    "node test/wave3-integrity-retention-coop.js"
+    "node test/wave3-integrity-retention-coop.js",
+    "node test/endgame-overhaul-v2.js"
   ]
 }

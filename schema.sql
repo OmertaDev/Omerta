@@ -6079,6 +6079,11 @@ ALTER TABLE gangs ADD COLUMN IF NOT EXISTS cartel_war_cooldown_until TIMESTAMPTZ
 
 ALTER TABLE family_war_history ADD COLUMN IF NOT EXISTS war_kind TEXT NOT NULL DEFAULT 'pvp';
 
+-- Mid/Late Game Endgame Overhaul: War -> Citadel Siege Breach + Saved Loadout Presets
+ALTER TABLE sov_structures ADD COLUMN IF NOT EXISTS breach_until TIMESTAMPTZ;
+ALTER TABLE sov_structures ADD COLUMN IF NOT EXISTS breach_gang TEXT;
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS loadout_presets TEXT;
+
 
 
 

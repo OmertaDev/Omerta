@@ -15,6 +15,7 @@ import * as Boxing from './boxing.ts';
 import * as Business from './business.ts';
 import * as Career from './career.ts';
 import * as Clues from './clues.ts';
+import * as Commission from './commission.ts';
 import * as Convoy from './convoy.ts';
 import * as Corner from './corner.ts';
 import * as Crew from './crew.ts';
@@ -44,6 +45,7 @@ import * as Syndicate from './syndicate.ts';
 import * as Territory from './territory.ts';
 import * as Underworld from './underworld.ts';
 import * as W from './growth.ts';
+import * as World from './world.ts';
 import { crimeChallenge, crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.ts';
 import { currentFlashpointSlot, joinFlashpointCoop } from './flashpoints.ts';
 import { castReferendumVote } from './referendum.ts';
@@ -84,7 +86,13 @@ export type ExtendedAgentDispatchCommand = AgentDispatchCommand
   | { kind: 'wg_market_list'; templateId: string; qty: number; price: number }
   | { kind: 'wg_market_buy'; listingId: string }
   | { kind: 'referendum_vote'; proposalId: string; choice: string }
-  | { kind: 'gang_war_action'; actionId: string };
+  | { kind: 'gang_war_action'; actionId: string }
+  | { kind: 'sov_upkeep' }
+  | { kind: 'sov_fortify'; district: string }
+  | { kind: 'commission_vote'; decree: string }
+  | { kind: 'commission_ordinance'; ordinance: string }
+  | { kind: 'world_raid_join'; raidId: string }
+  | { kind: 'heist_standby'; ready: boolean };
 
 export const welsherDebtsLockHooks = {
   beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
@@ -610,6 +618,18 @@ export function parseAgentDispatchCommand(
         kind: 'gang_war_action',
         actionId: String(action.body?.actionId || ''),
       });
+    case 'sov_upkeep':
+      return ok({ kind: 'sov_upkeep' });
+    case 'sov_fortify':
+      return ok({ kind: 'sov_fortify', district: tail('/v1/sov/').replace(/\/fortify$/, '') });
+    case 'commission_vote':
+      return ok({ kind: 'commission_vote', decree: String(action.body?.decree || '') });
+    case 'commission_ordinance':
+      return ok({ kind: 'commission_ordinance', ordinance: String(action.body?.ordinance || '') });
+    case 'world_raid_join':
+      return ok({ kind: 'world_raid_join', raidId: tail('/v1/world/raids/').replace(/\/join$/, '') });
+    case 'heist_standby':
+      return ok({ kind: 'heist_standby', ready: action.body?.ready !== false });
     case 'hustle_advance':
       return ok({ kind: 'hustle_advance' });
     case 'primetime_siege_join':
@@ -824,6 +844,18 @@ export async function performAgentAction(
       return castReferendumVote(ch, { proposalId: cmd.proposalId, choice: cmd.choice }, client, h);
     case 'gang_war_action':
       return S.executeWarAction(ch, cmd.actionId, client, h);
+    case 'sov_upkeep':
+      return Sov.paySovUpkeep(ch, client, h);
+    case 'sov_fortify':
+      return Sov.fortifySov(ch, cmd.district, client, h);
+    case 'commission_vote':
+      return Commission.castVote(ch, cmd.decree, client, h);
+    case 'commission_ordinance':
+      return Commission.castOrdinanceVote(ch, cmd.ordinance, client, h);
+    case 'world_raid_join':
+      return World.joinRaid(ch, cmd.raidId, client, h);
+    case 'heist_standby':
+      return Heists.setHeistStandby(ch, cmd.ready, client);
     case 'hustle_advance':
       return Hustle.advanceHustle(ch, client, h, undefined);
     case 'primetime_siege_join':

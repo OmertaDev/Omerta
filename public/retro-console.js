@@ -973,7 +973,11 @@
         : tier === 0 ? 'No estate yet' : ledger.tierName || 'Tier '+tier;
       panel.querySelector('[data-retro-estate-spent]').textContent = known ? amount(ledger.spent) : 'Unavailable';
       panel.querySelector('[data-retro-estate-next]').textContent = !known ? 'Unavailable'
-        : ledger.nextTier ? amount(ledger.nextTier.omr) : 'Top tier';
+        : ledger.nextTier
+          ? (ledger.nextTier.cashAllowed && ledger.nextTier.cashCost
+            ? `${amount(ledger.nextTier.omr)} / $${Math.floor(ledger.nextTier.cashCost).toLocaleString('en-US')} cash`
+            : amount(ledger.nextTier.omr))
+          : 'Top tier';
       panel.querySelector('[data-retro-estate-wages]').textContent = known && !tier ? 'No household' : amount(ledger?.household?.owed);
       for (const [id,label] of [['property','View property'],['household','View household'],['wings','View wings'],['auction','View auction']]) {
         const target = tab.querySelector('[data-retro-estate-target="'+id+'"]');

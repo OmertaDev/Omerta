@@ -1924,24 +1924,29 @@ export const smuggleRepPerks = (tier: DomainValue) => ({
 });
 
 // ── THE ESTATE ("the compound"): the deep PERSONAL $OMR sink + a new "home" surface ──
+// Tiers 1-3, Tier 1-3 features, and Tier 1-3 household staff also accept a heavy mid-game cash dual-rail
+// (burning cash cleanly with zero $OMR prestige inflation); Tiers 4-6 & Galas remain $OMR-exclusive.
 export const ESTATE: DomainValue = {
   NAME_OMR: 18, // name / rename your compound
+  NAME_CASH: 150_000,
+  CASH_MAX_TIER: 3,
+  WAGE_CASH_PER_OMR: 8_500,
   TIERS: [
-    { tier: 1, name: 'Safe House',        omr: 240,   blurb: 'A room over a social club. It\'s a start.' },
-    { tier: 2, name: 'Row House',         omr: 720,  blurb: 'Your name on the deed. Respectable.' },
-    { tier: 3, name: 'Uptown Brownstone', omr: 2100,  blurb: 'Doormen who forget what they see.' },
+    { tier: 1, name: 'Safe House',        omr: 240,   cashCost: 1_500_000,  blurb: 'A room over a social club. It\'s a start.' },
+    { tier: 2, name: 'Row House',         omr: 720,   cashCost: 5_000_000,  blurb: 'Your name on the deed. Respectable.' },
+    { tier: 3, name: 'Uptown Brownstone', omr: 2100,  cashCost: 15_000_000, blurb: 'Doormen who forget what they see.' },
     { tier: 4, name: 'Country Estate',    omr: 5400,  blurb: 'Gates, dogs, and a long driveway.' },
     { tier: 5, name: 'The Compound',      omr: 15000, blurb: 'The kind of place they make movies about.' },
   ],
-  FEATURES: [ // one-time $OMR unlocks; cosmetic, some display a real trophy. minTier gates each.
-    { id: 'trophy_room', name: 'Trophy Room',    omr: 360,  minTier: 2, blurb: 'Your rarest iron and finest guns, mounted.' },
-    { id: 'wine_cellar', name: 'Wine Cellar',    omr: 240,  minTier: 2, blurb: 'Vintages older than most grudges.' },
-    { id: 'garden',      name: 'Rose Garden',    omr: 180,  minTier: 2, blurb: 'Where quiet conversations happen.' },
-    { id: 'show_garage', name: 'Show Garage',    omr: 480,  minTier: 3, blurb: 'Glass walls for the collection.' },
-    { id: 'study',       name: 'The Study',      omr: 300,  minTier: 3, blurb: 'Leather, brass, and the family books.' },
-    { id: 'chapel',      name: 'Private Chapel', omr: 600, minTier: 4, blurb: 'Absolution, in-house.' },
-    { id: 'vault',       name: 'The Vault',      omr: 900, minTier: 4, blurb: 'What survives you sits behind a foot of steel.' },
-    { id: 'panic_room',  name: 'Panic Room',     omr: 720, minTier: 4, blurb: 'For when the doors come down.' },
+  FEATURES: [ // one-time unlocks; cosmetic + gameplay bridges. Tiers 1-3 dual-rail, Tiers 4-6 $OMR-exclusive.
+    { id: 'trophy_room', name: 'Trophy Room',    omr: 360,  cashCost: 2_500_000, minTier: 2, blurb: 'Your rarest iron and finest guns, mounted.' },
+    { id: 'wine_cellar', name: 'Wine Cellar',    omr: 240,  cashCost: 1_800_000, minTier: 2, blurb: 'Vintages older than most grudges.' },
+    { id: 'garden',      name: 'Rose Garden',    omr: 180,  cashCost: 1_200_000, minTier: 2, blurb: 'Where quiet conversations happen.' },
+    { id: 'show_garage', name: 'Show Garage',    omr: 480,  cashCost: 3_500_000, minTier: 3, blurb: 'Glass walls for the collection.' },
+    { id: 'study',       name: 'The Study',      omr: 300,  cashCost: 2_200_000, minTier: 3, blurb: 'Leather, brass, and the family books.' },
+    { id: 'chapel',      name: 'Private Chapel', omr: 600,  minTier: 4, blurb: 'Absolution, in-house.' },
+    { id: 'vault',       name: 'The Vault',      omr: 900,  minTier: 4, blurb: 'What survives you sits behind a foot of steel.' },
+    { id: 'panic_room',  name: 'Panic Room',     omr: 720,  minTier: 4, blurb: 'For when the doors come down.' },
     { id: 'ballroom',    name: 'Grand Ballroom', omr: 1200, minTier: 5, blurb: 'For weddings, wakes, and sit-downs.' },
     { id: 'menagerie',   name: 'The Menagerie',  omr: 1500, minTier: 5, blurb: 'A tiger. Because you can.' },
   ],
@@ -1950,11 +1955,11 @@ export const estateTierOf: DomainValue = (tier: DomainValue) => ESTATE.TIERS.fin
 export const estateFeatureOf = (id: DomainValue) => ESTATE.FEATURES.find((f: DomainValue) => f.id === id) || null;
 // ── ESTATE STEP TWO — THE STAFF & THE GALA (design omerta-deep-deferred-design.md §A) ──
 ESTATE.STAFF = [
-  { id: 'groundskeeper', name: 'Groundskeeper',     wageOmrDay: 3, hireOmr: 30,  minTier: 1, blurb: 'The roses never say what they saw.' },
-  { id: 'butler',        name: 'The Butler',        wageOmrDay: 6,   hireOmr: 60, minTier: 2, blurb: 'Runs the house. Required to host a gala.' },
-  { id: 'sommelier',     name: 'Sommelier',         wageOmrDay: 9, hireOmr: 90, minTier: 3, blurb: 'Pours vintages older than most grudges.' },
-  { id: 'curator',       name: 'Curator',           wageOmrDay: 12,   hireOmr: 120, minTier: 3, blurb: 'Keeps the trophies gleaming and the books straight.' },
-  { id: 'house_capo',    name: 'Capo of the House', wageOmrDay: 18,   hireOmr: 180, minTier: 4, blurb: 'Security, discretion, and a very short memory.' },
+  { id: 'groundskeeper', name: 'Groundskeeper',     wageOmrDay: 3,  hireOmr: 30,  hireCash: 250_000,   wageCashDay: 25_500,  minTier: 1, blurb: 'The roses never say what they saw.' },
+  { id: 'butler',        name: 'The Butler',        wageOmrDay: 6,  hireOmr: 60,  hireCash: 500_000,   wageCashDay: 51_000,  minTier: 2, blurb: 'Runs the house. Required to host a gala.' },
+  { id: 'sommelier',     name: 'Sommelier',         wageOmrDay: 9,  hireOmr: 90,  hireCash: 750_000,   wageCashDay: 76_500,  minTier: 3, blurb: 'Pours vintages older than most grudges.' },
+  { id: 'curator',       name: 'Curator',           wageOmrDay: 12, hireOmr: 120, hireCash: 1_000_000, wageCashDay: 102_000, minTier: 3, blurb: 'Keeps the trophies gleaming and the books straight.' },
+  { id: 'house_capo',    name: 'Capo of the House', wageOmrDay: 18, hireOmr: 180, minTier: 4, blurb: 'Security, discretion, and a very short memory.' },
 ];
 ESTATE.STAFF_WALK_MS = 7 * 24 * 3600 * 1000;   // arrears older than this → the staff WALK (bounds owed)
 ESTATE.GALA_OMR = 90;                           // × the estate tier — the host's burn
@@ -4530,6 +4535,59 @@ export const DYNASTY_CROWN = {
 };
 export const dynastyCrownCost = (currentTier: DomainValue = 0) =>
   Math.round(DYNASTY_CROWN.BASE_COST * Math.pow(DYNASTY_CROWN.MULT, Math.max(0, Number(currentTier) || 0)));
+
+export interface DynastyCrownPerks {
+  tier: number;
+  extraMarketSlots: number;
+  upkeepDiscountMult: number;
+  commissionVoteBonus: number;
+  retireCarryBonusBps: number;
+  heirloomPatinaBonus: number;
+}
+
+export function dynastyCrownPerksOf(crownTier: unknown = 0): DynastyCrownPerks {
+  const tier = Math.max(0, Math.min(DYNASTY_CROWN.MAX_TIER, Math.floor(Number(crownTier) || 0)));
+  return {
+    tier,
+    extraMarketSlots: tier >= 5 ? 2 : (tier >= 2 ? 1 : 0),
+    upkeepDiscountMult: Math.round(Math.max(0.84, 1 - 0.02 * tier) * 10000) / 10000,
+    commissionVoteBonus: tier >= 3 ? Math.min(3, Math.floor((tier - 1) / 2)) : 0,
+    retireCarryBonusBps: Math.min(500, tier * 50),
+    heirloomPatinaBonus: Math.round(Math.min(0.05, tier * 0.005) * 10000) / 10000,
+  };
+}
+
+export const LOADOUT_PRESET_SLOTS = Object.freeze(['grind', 'war'] as const);
+export type LoadoutPresetSlot = (typeof LOADOUT_PRESET_SLOTS)[number];
+export interface LoadoutPreset {
+  gun: string | null;
+  gearIds: string[];
+  hotLootIds: string[];
+  savedAt: string;
+}
+
+export function parseLoadoutPresets(raw: unknown): Partial<Record<LoadoutPresetSlot, LoadoutPreset>> {
+  if (!raw) return {};
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Partial<Record<LoadoutPresetSlot, LoadoutPreset>> = {};
+    for (const slot of LOADOUT_PRESET_SLOTS) {
+      const entry = (parsed as Record<string, unknown>)[slot];
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const e = entry as Record<string, unknown>;
+      out[slot] = {
+        gun: typeof e.gun === 'string' && e.gun.trim() ? e.gun.trim() : null,
+        gearIds: Array.isArray(e.gearIds) ? e.gearIds.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 3) : [],
+        hotLootIds: Array.isArray(e.hotLootIds) ? e.hotLootIds.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 6) : [],
+        savedAt: typeof e.savedAt === 'string' ? e.savedAt : '',
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
 
 // ── GO LOUD HOT LOOT & LEVELS 1-30 RETENTION ──────────────────────────────────────────────────
 export const HOT_LOOT_TIERS = Object.freeze([

@@ -241,6 +241,8 @@ export const ITEM_TEMPLATES: DomainValue = Object.freeze({
   },
 });
 
+export const SMELT_SWISS_STEEL_DAILY_CAP = 2;
+
 export const RECIPES: readonly RecipeDef[] = Object.freeze([
   {
     id: 'recipe:car_salvage_basic',
@@ -261,6 +263,16 @@ export const RECIPES: readonly RecipeDef[] = Object.freeze([
     cashCost: 250,
     inputs: [{ templateId: 'material:salvaged_steel', title: 'Salvaged Steel', quantity: 2 }],
     outputs: [{ templateId: 'material:hardened_steel', title: 'Hardened Steel', quantity: 1 }],
+  },
+  {
+    id: 'recipe:smelt_swiss_steel',
+    title: 'Smelt Cut Swiss Steel',
+    description: 'Smelt 3 hardened steel ingots and $50,000 in the Foundry crucible into 1 Cut Swiss Steel for Apex Workshop combat mods & bespoke builds (max 2/day).',
+    kind: 'craft',
+    district: 'foundry',
+    cashCost: 50_000,
+    inputs: [{ templateId: 'material:hardened_steel', title: 'Hardened Steel', quantity: 3 }],
+    outputs: [{ templateId: 'character:shipment', title: 'Cut Swiss Steel', quantity: 1 }],
   },
   {
     id: 'recipe:precision_lock_tool',
@@ -2113,7 +2125,10 @@ export async function executeCraftRecipe(client: PoolClientLike, accountId: unkn
   const aura = h?.owned?.gangId && ch.loc
     ? await activeDistrictRacketAura(client, h.owned.gangId, ch.loc)
     : null;
-  const chopShopRefine = Boolean(recipe.id === 'recipe:refine_hardened_steel' && aura?.active && aura.kind === 'chop_shop');
+  const chopShopRefine = Boolean(
+    (recipe.id === 'recipe:refine_hardened_steel' || recipe.id === 'recipe:smelt_swiss_steel')
+    && aura?.active && aura.kind === 'chop_shop',
+  );
   if (recipe.district && ch.loc !== recipe.district && !chopShopRefine) {
     const homeBonuses = await homeFurnishingBonusesOf(client, String(accountId));
     if (homeBonuses.homeWorkbenchUnlocked && homeBonuses.homeDistrict === ch.loc) {
@@ -2124,10 +2139,20 @@ export async function executeCraftRecipe(client: PoolClientLike, accountId: unkn
   }
   const discountMult = aura?.active && aura.workshopDiscountMult ? Number(aura.workshopDiscountMult) : 1;
   const effectiveCashCost = recipe.cashCost > 0 ? Math.max(1, Math.floor(recipe.cashCost * discountMult)) : 0;
-  if (effectiveCashCost > 0) {
-    if (Number(ch.cash) < effectiveCashCost) throw new GameError('cash', `Crafting requires $${effectiveCashCost}.`);
-    ch.cash = Number(ch.cash) - effectiveCashCost;
-    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -effectiveCashCost, reason: `craft:${recipe.id}` });
+  if (effectiveCashCost > 0 && Number(ch.cash) < effectiveCashCost) {
+    throw new GameError('cash', `Crafting requires $${effectiveCashCost}.`);
+  }
+  if (recipe.id === 'recipe:smelt_swiss_steel') {
+    let claimedSmeltSlot = false;
+    for (let s = 1; s <= SMELT_SWISS_STEEL_DAILY_CAP; s++) {
+      if (await takeAccountDailyClaim(client, String(accountId), dayOf(), 'wg_smelt_steel', `slot:${s}`)) {
+        claimedSmeltSlot = true;
+        break;
+      }
+    }
+    if (!claimedSmeltSlot) {
+      throw new GameError('daily_cap', `The Foundry crucible can smelt at most ${SMELT_SWISS_STEEL_DAILY_CAP} Cut Swiss Steel units per day.`);
+    }
   }
   const owner = { scope: 'account' as const, id: String(accountId) };
   for (const inp of recipe.inputs) {
@@ -2137,9 +2162,17 @@ export async function executeCraftRecipe(client: PoolClientLike, accountId: unkn
       await consumeMaterial(client, owner, inp.templateId, inp.quantity);
     }
   }
+  if (effectiveCashCost > 0) {
+    ch.cash = Number(ch.cash) - effectiveCashCost;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -effectiveCashCost, reason: `craft:${recipe.id}` });
+  }
   const created: Array<Record<string, unknown>> = [];
+  let shipmentGained = 0;
   for (const out of recipe.outputs) {
-    if (out.templateId.startsWith('material:') || out.templateId.startsWith('mat:')) {
+    if (out.templateId === 'character:shipment') {
+      ch.shipment = Number(ch.shipment || 0) + out.quantity;
+      shipmentGained += out.quantity;
+    } else if (out.templateId.startsWith('material:') || out.templateId.startsWith('mat:')) {
       await grantMaterial(client, owner, out.templateId, out.quantity);
     } else {
       for (let i = 0; i < out.quantity; i++) {
@@ -2161,6 +2194,7 @@ export async function executeCraftRecipe(client: PoolClientLike, accountId: unkn
     op: 'worldgraph_craft',
     recipeId: recipe.id,
     items: created,
+    ...(shipmentGained > 0 ? { shipmentGained, shipmentTotal: Number(ch.shipment || 0), dailyCap: SMELT_SWISS_STEEL_DAILY_CAP } : {}),
     ...(craftedAtHomeWorkbench ? { craftedAtHomeWorkbench: true } : {}),
   };
 }

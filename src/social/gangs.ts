@@ -789,6 +789,7 @@ export async function drawArmory(ch: CharacterRecord, rounds: DomainValue, clien
 
 // ═══════════════════ WARS (§5.5) ═══════════════════
 export const POST_WAR_TRUCE_MS = 72 * 3600 * 1000;
+export const WAR_CITADEL_BREACH_MS = 8 * 3600 * 1000;
 
 async function resolveLockedWarPair(
   client: PoolClientLike,
@@ -812,6 +813,8 @@ async function resolveLockedWarPair(
   let winnerScore = ourScore, loserScore = theirScore, winnerOps = opsUs, loserOps = opsThem;
   let garrisonStripped = 0;
   let districtPressured: string | null = null;
+  let breachDistrict: string | null = null;
+  let breachUntil: Date | null = null;
   let mvpCharId: string | null = null;
   let mvpName: string | null = null;
   let mvpPoints = 0;
@@ -865,6 +868,23 @@ async function resolveLockedWarPair(
           }
         }
       }
+      // Decisive War -> Sovereignty Citadel Breach: strip active fortification and open an 8h immediate siege breach
+      // on the loser's highest-tier stronghold (prioritizing the pressured district) for the victor & its coalition allies.
+      const loserSov = (await client.query(
+        `SELECT district_id FROM sov_structures
+          WHERE gang_id=$1
+          ORDER BY CASE WHEN $2::text IS NOT NULL AND district_id=$2 THEN 0 ELSE 1 END, tier DESC, district_id ASC
+          LIMIT 1 FOR UPDATE`,
+        [l.id, districtPressured],
+      )).rows[0] as { district_id?: string } | undefined;
+      if (loserSov?.district_id) {
+        breachDistrict = String(loserSov.district_id);
+        breachUntil = new Date(Date.now() + WAR_CITADEL_BREACH_MS);
+        await client.query(
+          'UPDATE sov_structures SET breach_until=$2, breach_gang=$3, siege_cd_until=NULL WHERE district_id=$1',
+          [breachDistrict, breachUntil, String(w.id)],
+        );
+      }
     }
 
     // War MVP reward (+2 Cut Swiss Steel, +10 prestige, notification) — zero cash faucet.
@@ -911,6 +931,7 @@ async function resolveLockedWarPair(
         steelAwarded: 2,
         prestigeAwarded: 10,
         ...(districtPressured ? { districtPressured, garrisonStripped } : {}),
+        ...(breachDistrict ? { breachDistrict, breachUntil: breachUntil?.toISOString() } : {}),
       });
     }
   }
@@ -946,9 +967,9 @@ async function resolveLockedWarPair(
   await client.query('DELETE FROM family_war_ops WHERE war_id=$1', [wid]);
   await client.query('DELETE FROM family_war_contributions WHERE war_id=$1', [wid]);
   await settleWarBookPool(client, wid, winner, inMemoryActor);
-  bus.emit(`gang:${us.id}`, { type: 'war_over', winner, spoils, districtPressured, garrisonStripped, mvpName, truceUntil });
-  if (them) bus.emit(`gang:${them.id}`, { type: 'war_over', winner, spoils, districtPressured, garrisonStripped, mvpName, truceUntil });
-  return { winner, spoils, districtPressured, garrisonStripped, mvpName, truceUntil };
+  bus.emit(`gang:${us.id}`, { type: 'war_over', winner, spoils, districtPressured, garrisonStripped, breachDistrict, breachUntil, mvpName, truceUntil });
+  if (them) bus.emit(`gang:${them.id}`, { type: 'war_over', winner, spoils, districtPressured, garrisonStripped, breachDistrict, breachUntil, mvpName, truceUntil });
+  return { winner, spoils, districtPressured, garrisonStripped, breachDistrict, breachUntil, mvpName, truceUntil };
 }
 
 export async function resolveWarIfDue(

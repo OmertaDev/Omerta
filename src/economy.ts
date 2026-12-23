@@ -11,7 +11,7 @@ import { recordContact } from './contacts.ts';
 import { grantMaterial, consumeMaterial, consumeSteelMaterial, wearItemDurability } from './items.ts';
 import { activeDistrictRacketAura } from './territory.ts';
 import { GameError, assertStreetActor, bumpFamilyTask, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify, withCharacter } from './game.ts';
-import { CONSUMABLES, COMBAT_MODS, combatModOf, SHIPMENT, RACKETS, RACES, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, cityHourOf, matchSecretCombo, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, drugOf, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf } from './rules.ts';
+import { CONSUMABLES, COMBAT_MODS, combatModOf, SHIPMENT, RACKETS, RACES, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, cityHourOf, matchSecretCombo, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, drugOf, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, LOADOUT_PRESET_SLOTS, parseLoadoutPresets, type LoadoutPreset, type LoadoutPresetSlot } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const cargoCount: DomainValue = (cargo: DomainValue) => Object.values(cargo).reduce((a: DomainValue, n: DomainValue) => a + (n || 0), 0);
@@ -982,6 +982,122 @@ export async function setGearLoadout(ch: CharacterRecord, body: DomainValue, cli
   ch.gear_loadout = serialized;
   h.owned.equippedGear = activeGearOf(h.owned.gear, serialized, 3);
   return { ok: true, op: 'gear_loadout', loadout: h.owned.equippedGear, gearSlots: 3 };
+}
+
+function parsePresetSlot(raw: unknown): LoadoutPresetSlot {
+  const s = String(raw || '').trim().toLowerCase();
+  if ((LOADOUT_PRESET_SLOTS as readonly string[]).includes(s)) return s as LoadoutPresetSlot;
+  throw new GameError('bad_slot', "Preset slot must be 'grind' or 'war'.");
+}
+
+export async function saveLoadoutPreset(ch: CharacterRecord, slotRaw: unknown, client: PoolClientLike, h: ActionContext) {
+  const slot = parsePresetSlot(slotRaw);
+  const currentHot = (await client.query(
+    `SELECT id FROM character_hot_loot
+      WHERE character_id=$1 AND equipped AND NOT consumed AND NOT listed
+        AND (expires_at IS NULL OR expires_at > now())
+      ORDER BY obtained_at ASC`,
+    [ch.id],
+  )).rows as Array<{ id: string }>;
+  const gearIds = activeGearOf(h.owned.gear || [], ch.gear_loadout, 3);
+  const preset: LoadoutPreset = {
+    gun: ch.gun ? String(ch.gun) : null,
+    gearIds: [...gearIds],
+    hotLootIds: currentHot.map((r) => String(r.id)),
+    savedAt: new Date().toISOString(),
+  };
+  const presets = parseLoadoutPresets(ch.loadout_presets);
+  presets[slot] = preset;
+  const serialized = JSON.stringify(presets);
+  await client.query('UPDATE characters SET loadout_presets=$2 WHERE id=$1', [ch.id, serialized]);
+  ch.loadout_presets = serialized;
+  return { ok: true, op: 'loadout_preset', action: 'saved', slot, preset, presets };
+}
+
+export async function applyLoadoutPreset(ch: CharacterRecord, slotRaw: unknown, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No swapping kits from lockup.');
+  const slot = parsePresetSlot(slotRaw);
+  const presets = parseLoadoutPresets(ch.loadout_presets);
+  const preset = presets[slot];
+  if (!preset) throw new GameError('no_preset', `No ${slot} kit saved yet — save your current loadout first.`);
+
+  const skipped: { gun?: string; gearIds: string[]; hotLootIds: string[] } = { gearIds: [], hotLootIds: [] };
+
+  // 1. Gun
+  if (preset.gun === null) {
+    ch.gun = null;
+  } else {
+    const ownedGuns = Array.isArray(h.owned.guns) ? h.owned.guns : [];
+    const listedGun = (await client.query(
+      "SELECT 1 FROM market_listings WHERE seller_character=$1 AND status='live' AND kind='gun' AND gun_id=$2 LIMIT 1",
+      [ch.id, preset.gun],
+    )).rows[0];
+    if (ownedGuns.includes(preset.gun) && !listedGun && gunObjOf(preset.gun)) {
+      ch.gun = preset.gun;
+    } else {
+      skipped.gun = preset.gun;
+    }
+  }
+
+  // 2. Permanent Gear (max 3)
+  const listedGearRows = (await client.query('SELECT gear_id FROM account_gear WHERE account_id=$1 AND listed', [h.accountId])).rows;
+  const listedGearSet = new Set(listedGearRows.map((r: DomainValue) => String(r.gear_id)));
+  const appliedGear: string[] = [];
+  for (const gid of preset.gearIds.slice(0, 3)) {
+    if (gearOf(gid) && (h.owned.gear || []).includes(gid) && !listedGearSet.has(gid) && !appliedGear.includes(gid)) {
+      appliedGear.push(gid);
+    } else {
+      skipped.gearIds.push(gid);
+    }
+  }
+  const gearSerialized = JSON.stringify(appliedGear);
+  await client.query('UPDATE characters SET gear_loadout=$2 WHERE id=$1', [ch.id, gearSerialized]);
+  ch.gear_loadout = gearSerialized;
+  h.owned.equippedGear = activeGearOf(h.owned.gear || [], gearSerialized, 3);
+
+  // 3. Hot Loot Gear (up to hotLootSlotsOf(lvl))
+  const lvl = levelOf(Number(ch.respect || 0));
+  const maxHotSlots = hotLootSlotsOf(lvl);
+  await client.query('UPDATE character_hot_loot SET equipped=false WHERE character_id=$1 AND equipped', [ch.id]);
+  const appliedHot: string[] = [];
+  if (preset.hotLootIds.length > 0 && maxHotSlots > 0) {
+    const candRows = (await client.query(
+      `SELECT id, item_id, tier, kind, listed FROM character_hot_loot
+        WHERE character_id=$1 AND id = ANY($2::text[]) AND NOT consumed
+          AND (expires_at IS NULL OR expires_at > now())
+        FOR UPDATE`,
+      [ch.id, preset.hotLootIds],
+    )).rows as Array<{ id: string; item_id: string; tier: string; kind: string; listed: boolean }>;
+    const byId = new Map(candRows.map((r) => [String(r.id), r]));
+    for (const hlId of preset.hotLootIds) {
+      if (appliedHot.length >= maxHotSlots) { skipped.hotLootIds.push(hlId); continue; }
+      const row = byId.get(hlId);
+      if (!row || row.listed || row.kind !== 'gear') { skipped.hotLootIds.push(hlId); continue; }
+      const def = hotLootItemOf(row.item_id);
+      const reqLvl = Math.max(Number(def?.minLvl || 1), Number(hotLootTierOf(row.tier).minLvl || 1));
+      if (lvl < reqLvl) { skipped.hotLootIds.push(hlId); continue; }
+      await client.query('UPDATE character_hot_loot SET equipped=true WHERE id=$1', [row.id]);
+      appliedHot.push(row.id);
+    }
+  }
+  const freshHot = (await client.query(
+    `SELECT * FROM character_hot_loot
+      WHERE character_id=$1 AND equipped AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
+      ORDER BY obtained_at ASC`,
+    [ch.id],
+  )).rows;
+  h.owned.hotLootEquipped = freshHot;
+
+  return {
+    ok: true,
+    op: 'loadout_preset',
+    action: 'applied',
+    slot,
+    gun: ch.gun || null,
+    gearIds: h.owned.equippedGear,
+    hotLootIds: appliedHot,
+    skipped,
+  };
 }
 
 const SALVAGE_GEAR_IDS = Object.freeze(['hshoe', 'loupe', 'blade']);

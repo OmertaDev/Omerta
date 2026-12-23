@@ -1,8 +1,8 @@
 import type { AccountPersistentRecord, CharacterRecord, DomainRow, DomainValue, OwnedState, Queryable } from './types.ts';
 // THE AGENT TURN — one compact, personalized observation for an autonomous player. Agent reads share
 import crypto from 'node:crypto';
-import { ASSETS, BLACK_MARKET, BOXING, BUSINESSES, CLUES, COMBAT_MODS, CONSTANTS, CONSUMABLES, CONVOY, CORNER, CRIMES, DISTRICTS, DRUGS, DUELS, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, HOT_LOOT_UPGRADE, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, RACES, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, UNDERWORLD, VESTS, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, hotLootUpgradeCostOf, kitchenOf, ladderFx, levelOf, loanOwed, makingsPriceOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, tradeRankIdx, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
-import { activeOrdinance } from './commission.ts';
+import { ASSETS, BLACK_MARKET, BOXING, BUSINESSES, CLUES, COMBAT_MODS, COMMISSION, COMMISSION_ORDINANCES, CONSTANTS, CONSUMABLES, CONVOY, CORNER, CRIMES, DISTRICTS, DRUGS, DUELS, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, HOT_LOOT_UPGRADE, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, RACES, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, UNDERWORLD, VESTS, WORLD, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, hotLootUpgradeCostOf, kitchenOf, ladderFx, levelOf, loanOwed, makingsPriceOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, tradeRankIdx, weekOf, worldNpcOf, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
+import { activeOrdinance, seatedGangs } from './commission.ts';
 import { carChoiceQuote } from './car-choices.ts';
 import { healCostOf, npcMult, npcTier, view } from './game.ts';
 import { opportunityBoard } from './opportunities.ts';
@@ -833,16 +833,24 @@ async function territoryActions(db: Queryable, ch: CharacterRecord, owned: Owned
       }
     }
     const sovRows = (await db.query(
-      'SELECT tier, income_at, upkeep_at FROM sov_structures WHERE gang_id=$1',
+      'SELECT district_id, tier, income_at, upkeep_at, siege_cd_until FROM sov_structures WHERE gang_id=$1 ORDER BY tier DESC, district_id ASC',
       [owned.gangId],
-    )).rows as Array<{ tier?: unknown; income_at?: string | Date; upkeep_at?: string | Date }>;
+    )).rows as Array<{ district_id?: string; tier?: unknown; income_at?: string | Date; upkeep_at?: string | Date; siege_cd_until?: string | Date | null }>;
     if (sovRows.length > 0) {
       const nowMs = Date.now();
       let sovPending = 0;
+      let sovUpkeepNeeded = 0;
+      let hasCrumbling = false;
       for (const s of sovRows) {
-        if (!s.upkeep_at || nowMs - new Date(s.upkeep_at).getTime() > SOV.CRUMBLE_MS) continue;
         const tierCfg = SOV.TIERS[Number(s.tier) - 1];
         if (!tierCfg) continue;
+        const upkeepElapsed = s.upkeep_at ? Math.max(0, nowMs - new Date(s.upkeep_at).getTime()) : 0;
+        const isCrumbling = !s.upkeep_at || upkeepElapsed > SOV.CRUMBLE_MS;
+        if (isCrumbling) hasCrumbling = true;
+        if (upkeepElapsed >= 12 * 3600 * 1000 || isCrumbling) {
+          sovUpkeepNeeded += Math.floor(Number(tierCfg.upkeepPerDay) * (Math.min(upkeepElapsed, SOV.UPKEEP_CAP_MS) / 86400000));
+        }
+        if (isCrumbling) continue;
         const elapsed = Math.min(Math.max(0, nowMs - new Date(s.income_at || nowMs).getTime()), SOV.INCOME_CAP_MS);
         sovPending += Math.floor(Number(tierCfg.incomePerDay) * (elapsed / 86400000));
       }
@@ -853,6 +861,50 @@ async function territoryActions(db: Queryable, ch: CharacterRecord, owned: Owned
           cost: {}, reward: { treasury: { pending: sovPending } }, risk: { level: 'none' },
         }, { treasury: sovPending, confidence: 1,
           basis: 'Banks accrued non-crumbling sovereignty stronghold tribute directly into the family treasury.' }));
+      }
+      const isCmd = owned.gangRole === 'boss' || owned.gangRole === 'underboss';
+      if (isCmd && !jailed(ch) && !safeHoused(ch) && !witproActive(ch)) {
+        const gRow = (await db.query(
+          'SELECT treasury, war_with, war_until, cartel_war_id, cartel_war_ends_at, COALESCE(season_crowns, 0) AS season_crowns FROM gangs WHERE id=$1',
+          [owned.gangId],
+        )).rows[0] as Record<string, unknown> | undefined;
+        const treas = Number(gRow?.treasury || 0);
+        const heldDistCount = Number((await db.query('SELECT COUNT(*) c FROM districts WHERE holder_gang=$1', [owned.gangId])).rows[0]?.c || 0);
+        const overext = 1 + (SOV.OVEREXT_BPS / 10000) * Math.max(0, heldDistCount - 1);
+        const champMult = Number(gRow?.season_crowns || 0) > 0 ? 0.90 : 1;
+        const estUpkeep = Math.floor(sovUpkeepNeeded * overext * champMult);
+        if (estUpkeep > 0 && treas >= estUpkeep + (hasCrumbling ? 0 : 250_000)) {
+          actions.push(valued({
+            id: 'sov:upkeep', kind: 'sov_upkeep', label: `Settle family citadel upkeep (~$${estUpkeep.toLocaleString()} treasury)`,
+            method: 'POST', path: '/v1/sov/upkeep', body: {}, executable: true,
+            cost: { treasury: estUpkeep }, reward: { protectedCitadels: sovRows.length }, risk: { level: 'none' },
+          }, { liability: hasCrumbling ? estUpkeep * 2.5 : estUpkeep * 1.4, treasury: -estUpkeep, confidence: 0.95,
+            basis: 'Keeps family sovereignty strongholds from crumbling and losing daily tribute and garrison bonuses.' }));
+        }
+        const atWar = Boolean(
+          (gRow?.war_with && gRow?.war_until && new Date(String(gRow.war_until)).getTime() > nowMs)
+          || (gRow?.cartel_war_id && gRow?.cartel_war_ends_at && new Date(String(gRow.cartel_war_ends_at)).getTime() > nowMs),
+        );
+        if (atWar) {
+          const unfort = sovRows.find((s) => {
+            const crumblingNow = !s.upkeep_at || (nowMs - new Date(s.upkeep_at).getTime()) > SOV.CRUMBLE_MS;
+            const fortifiedNow = Boolean(s.siege_cd_until && new Date(String(s.siege_cd_until)).getTime() > nowMs);
+            return !crumblingNow && !fortifiedNow && Boolean(s.district_id);
+          });
+          if (unfort?.district_id) {
+            const tierCfg = SOV.TIERS[Number(unfort.tier) - 1];
+            const fortCost = tierCfg ? Math.max(1, Math.round(Number(tierCfg.upkeepPerDay) * 0.5)) : 0;
+            if (fortCost > 0 && treas >= fortCost + 250_000) {
+              actions.push(valued({
+                id: `sov:fortify:${unfort.district_id}`, kind: 'sov_fortify',
+                label: `Fortify ${unfort.district_id} ${tierCfg.name} for active war ($${fortCost.toLocaleString()} treasury)`,
+                method: 'POST', path: `/v1/sov/${unfort.district_id}/fortify`, body: {}, executable: true,
+                cost: { treasury: fortCost }, reward: { district: unfort.district_id, resistPct: 25 }, risk: { level: 'none' },
+              }, { liability: fortCost * 2, treasury: -Math.round(fortCost * 0.25), respect: 15, confidence: 0.9,
+                basis: 'Fortifies an exposed family stronghold (+25% siege resistance) during an active war while preserving a $250k treasury reserve.' }));
+            }
+          }
+        }
       }
     }
   }
@@ -2618,7 +2670,7 @@ async function hotLootAndActivityActions(
       if (lvl >= 5) {
         try {
           const refBoard = await referendumBoard(db, ch.account_id);
-          const openProp = (refBoard.proposals || []).find((p: DomainValue) => !p.myChoice);
+          const openProp = (refBoard.proposals || []).find((p: DomainValue) => !p.myVote && !p.myChoice);
           if (openProp) {
             out.push(valued({
               id: `referendum:vote:${openProp.id}`, kind: 'referendum_vote',
@@ -2662,6 +2714,93 @@ async function hotLootAndActivityActions(
             }
           }
         } catch { /* optional war action read */ }
+
+        // Endgame Agent Parity #6: Commission Decree & Ordinance ballots for seated Boss / Underbosses (zero cost).
+        try {
+          const seats = await seatedGangs(db);
+          const mySeat = seats.find((s: DomainValue) => String(s.id) === String(owned.gangId));
+          if (mySeat) {
+            const curWeek = weekOf();
+            const hasDecreeVote = (await db.query(
+              'SELECT 1 FROM commission_votes WHERE week=$1 AND gang_id=$2 LIMIT 1',
+              [curWeek, owned.gangId],
+            )).rows[0];
+            if (!hasDecreeVote && Array.isArray(COMMISSION.DECREES) && COMMISSION.DECREES.length > 0) {
+              const pickDecree = COMMISSION.DECREES.find((d: DomainValue) => d.id === 'open_port' || d.id === 'tax_holiday') || COMMISSION.DECREES[0];
+              out.push(valued({
+                id: `commission:vote:${pickDecree.id}`, kind: 'commission_vote',
+                label: `Cast Commission Decree ballot: ${pickDecree.name}`,
+                method: 'POST', path: '/v1/commission/vote', body: { decree: pickDecree.id }, executable: true,
+                cost: {}, reward: { decree: pickDecree.id }, risk: { level: 'none' },
+              }, { respect: 12, inventory: 200, confidence: 1,
+                basis: 'Exercises a seated family\'s weekly Commission Decree vote and earns Statecraft standing at zero cost.' }));
+            }
+            const hasOrdVote = (await db.query(
+              'SELECT 1 FROM commission_ordinance_votes WHERE week=$1 AND gang_id=$2 LIMIT 1',
+              [curWeek, owned.gangId],
+            ).catch(() => ({ rows: [] }))).rows[0];
+            if (!hasOrdVote && Array.isArray(COMMISSION_ORDINANCES) && COMMISSION_ORDINANCES.length > 0) {
+              const pickOrd = COMMISSION_ORDINANCES[0];
+              out.push(valued({
+                id: `commission:ordinance:${pickOrd.id}`, kind: 'commission_ordinance',
+                label: `Cast Commission Ordinance ballot: ${pickOrd.name}`,
+                method: 'POST', path: '/v1/commission/ordinances/vote', body: { ordinance: pickOrd.id }, executable: true,
+                cost: {}, reward: { ordinance: pickOrd.id }, risk: { level: 'none' },
+              }, { respect: 10, inventory: 150, confidence: 1,
+                basis: 'Exercises a seated family\'s weekly Commission Ordinance ballot at zero cost.' }));
+            }
+          }
+        } catch { /* optional commission ballot read */ }
+      }
+
+      // Endgame Agent Parity #7: Join open co-op Cartel Raids when meeting level, energy, and ammo gates.
+      if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)
+        && coolLeft(ch.world_raid_at) <= 0
+        && Number(ch.energy || 0) >= WORLD.RAID_ENERGY && Number(ch.ammo || 0) >= WORLD.RAID_AMMO) {
+        try {
+          const freshCutoff = new Date(Date.now() - WORLD.COOP_TTL_MS);
+          const alreadyOnRaid = (await db.query(
+            `SELECT 1 FROM world_raid_members m JOIN world_raids r ON r.id = m.raid_id
+              WHERE m.character_id=$1 AND r.status='planning' AND r.created_at > $2 LIMIT 1`,
+            [ch.id, freshCutoff],
+          )).rows[0];
+          if (!alreadyOnRaid) {
+            const openRaids = (await db.query(
+              `SELECT r.id, r.npc_id, COUNT(m.character_id) AS crew_cnt
+                 FROM world_raids r
+                 LEFT JOIN world_raid_members m ON m.raid_id = r.id
+                WHERE r.status='planning' AND r.created_at > $1
+                GROUP BY r.id, r.npc_id
+               HAVING COUNT(m.character_id) < $2
+                ORDER BY r.created_at ASC
+                LIMIT 10`,
+              [freshCutoff, WORLD.COOP_MAX_CREW],
+            )).rows as Array<{ id?: string; npc_id?: string; crew_cnt?: string | number }>;
+            for (const rRow of openRaids) {
+              const fixture = worldNpcOf(rRow.npc_id);
+              if (!fixture || lvl < Number(fixture.minLvl || 1)) continue;
+              out.push(valued({
+                id: `world:raid:join:${rRow.id}`, kind: 'world_raid_join',
+                label: `Join co-op Cartel Raid on ${fixture.name} (${Number(rRow.crew_cnt || 1)}/${WORLD.COOP_MAX_CREW} crew)`,
+                method: 'POST', path: `/v1/world/raids/${rRow.id}/join`, body: {}, executable: true,
+                cost: {}, reward: { outfit: fixture.name }, risk: { level: 'medium' },
+              }, { cash: 4500, respect: 25, inventory: 1200, confidence: 0.8,
+                basis: 'Joins an open co-op Cartel Raid for shared cash spoils, conserved materials, and Hot Loot.' }));
+              break;
+            }
+          }
+        } catch { /* optional world raid read */ }
+      }
+
+      // Endgame Agent Parity #8: Opt into Family Async Heist Standby Roster when eligible.
+      if (owned?.gangId && lvl >= 10 && !ch.heist_standby && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)) {
+        out.push(valued({
+          id: 'heist:standby:on', kind: 'heist_standby',
+          label: 'Mark ready on Family Async Heist Standby Roster',
+          method: 'POST', path: '/v1/heists/standby', body: { ready: true }, executable: true,
+          cost: {}, reward: { standby: true }, risk: { level: 'none' },
+        }, { respect: 5, inventory: 120, confidence: 1,
+          basis: 'Enables family leaders to draft you into async Crew Heists without synchronous waiting.' }));
       }
     } catch { /* optional Hot Loot read */ }
     return out;
@@ -3173,9 +3312,9 @@ function applyCapoDirectives(actions: DomainValue[], directives: DomainRow | nul
   const loopMatches = (a: DomainValue): boolean => {
     const k = String(a.kind || '');
     if (loop === 'trade') return k.startsWith('arbitrage_') || k === 'market_fill' || k.startsWith('convoy_') || k.startsWith('kitchen_') || k === 'favor_run';
-    if (loop === 'empire') return k.startsWith('business_') || k === 'empire_growth' || k.startsWith('territory_') || k === 'sov_collect' || k.startsWith('speakeasy_') || k === 'syndicate_rounds';
+    if (loop === 'empire') return k.startsWith('business_') || k === 'empire_growth' || k.startsWith('territory_') || k.startsWith('sov_') || k.startsWith('commission_') || k.startsWith('speakeasy_') || k === 'syndicate_rounds';
     if (loop === 'retainers') return k.startsWith('retainer_') || k === 'syndicate_claim' || k === 'favor_run';
-    if (loop === 'scores') return k === 'crime' || k === 'heist_join' || k === 'heist_commit' || k === 'hustle_advance' || k === 'duel_challenge' || k === 'clue_solve' || k.startsWith('boxing_') || k.startsWith('stable_') || k.startsWith('city_encounter_') || k === 'worldgraph_mystery_step';
+    if (loop === 'scores') return k === 'crime' || k === 'heist_join' || k === 'heist_commit' || k === 'heist_standby' || k === 'world_raid_join' || k === 'hustle_advance' || k === 'duel_challenge' || k === 'clue_solve' || k.startsWith('boxing_') || k.startsWith('stable_') || k.startsWith('city_encounter_') || k === 'worldgraph_mystery_step';
     if (loop === 'hotloot') return k.startsWith('hotloot_') || k === 'clue_solve' || (k === 'crime' && a.body?.approach === 'loud');
     return false;
   };

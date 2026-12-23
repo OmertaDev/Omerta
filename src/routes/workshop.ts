@@ -90,6 +90,12 @@ export function register(rawApp: FastifyInstance, { pool, auth }: WorkshopRouteD
   app.post('/v1/gear/loadout', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       E.setGearLoadout(ch, { gearIds: req.body?.gearIds, auto: req.body?.auto }, client, h)));
+  app.post('/v1/gear/presets/:slot/save', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      E.saveLoadoutPreset(ch, req.params.slot, client, h)));
+  app.post('/v1/gear/presets/:slot/apply', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      E.applyLoadoutPreset(ch, req.params.slot, client, h)));
   app.post('/v1/gear/:id/craft', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => E.craftSalvageGear(ch, req.params.id, client, h)));
 
