@@ -365,7 +365,7 @@ assert.equal(basePerks.dealHeatCutMult, 1);
 const highPerks = statPerksOf(100, 100, 100);
 assert.ok(highPerks.convoyGuardBonus >= 6 && highPerks.convoyGuardBonus <= 12);
 assert.ok(highPerks.meltAmmoMult > 1.10 && highPerks.meltAmmoMult <= 1.20);
-assert.ok(highPerks.frontDefenseBonus >= 8 && highPerks.frontDefenseBonus <= 15);
+assert.ok(highPerks.frontDefenseBonus >= 8 && highPerks.frontDefenseBonus <= 12);
 assert.ok(highPerks.scrutinyCutMult < 0.90 && highPerks.scrutinyCutMult >= 0.82);
 assert.ok(highPerks.marketFeeCutMult < 0.88 && highPerks.marketFeeCutMult >= 0.80);
 assert.ok(highPerks.workshopDiscountMult < 0.92 && highPerks.workshopDiscountMult >= 0.85);
