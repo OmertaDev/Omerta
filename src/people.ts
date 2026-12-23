@@ -7,6 +7,8 @@ import { allianceActive, pactActive } from './diplomacy.ts';
 import { vouchCounts } from './vouch.ts';
 import { hasContact } from './contacts.ts';
 import { playerIntelMap } from './playerintel.ts';
+import { activeReferendumEffects } from './referendum.ts';
+import { featuredCommunityCase } from './ux.ts';
 
 async function faceOf(client: PoolClientLike, accountId: DomainValue, intel: DomainValue, fallbackName: DomainValue = null) {
   const live = (await client.query(
@@ -443,6 +445,28 @@ export async function paperBoard(client: PoolClientLike, ch: CharacterRecord) {
     });
   }
   chronicle.sort((a: DomainValue, b: DomainValue) => new Date(b.at).getTime() - new Date(a.at).getTime());
+  const refEffects = await activeReferendumEffects(client);
+  let featuredWorkshopCase: { title: string; shareCode: string; authorName: string; district: string; rating: number } | null = null;
+  if (refEffects.workshopFrontPage) {
+    try {
+      const topCase = await featuredCommunityCase(client);
+      if (topCase) {
+        featuredWorkshopCase = {
+          title: String(topCase.title),
+          shareCode: String(topCase.shareCode || ''),
+          authorName: String(topCase.authorName),
+          district: String(topCase.sceneLabel || ''),
+          rating: Number(topCase.avgRating || 0),
+        };
+        chronicle.unshift({
+          kind: 'workshop_spotlight',
+          icon: '🕵️',
+          headline: `Front-Page Case: "${featuredWorkshopCase.title}" by ${featuredWorkshopCase.authorName} (Code ${featuredWorkshopCase.shareCode})`,
+          at: new Date(now).toISOString(),
+        });
+      }
+    } catch { /* workshop spotlight non-blocking */ }
+  }
   return {
     awaySeconds,
     fresh: (now - since.getTime()) >= PAPER_FRESH_MS
@@ -452,6 +476,7 @@ export async function paperBoard(client: PoolClientLike, ch: CharacterRecord) {
     readyBatch,
     retainersDone,
     chronicle: chronicle.slice(0, 10),
+    featuredWorkshopCase,
     flashpoint: fp ? { district: fp.districtId, districtName: fp.districtName, surgePay, tipBonusPct: Math.round(FLASHPOINT.INSIDE_TIP_BONUS_P * 100) } : null,
   };
 }

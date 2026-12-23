@@ -11,8 +11,21 @@ const CLUE_HOT_LOOT_ODDS: Record<string, { chance: number; minTier: string | nul
   easy: { chance: 0.20, minTier: null },
   medium: { chance: 0.30, minTier: null },
   hard: { chance: 0.45, minTier: 'uncommon' },
-  elite: { chance: 0.65, minTier: 'rare' },
-  master: { chance: 0.90, minTier: 'rare' },
+  elite: { chance: 0.75, minTier: 'rare' },
+  master: { chance: 1.0, minTier: 'epic' },
+};
+
+const CLUE_RESPECT_BY_TIER: Record<string, number> = {
+  easy: 8,
+  medium: 15,
+  hard: 35,
+  elite: 80,
+  master: 180,
+};
+
+const CLUE_STEEL_BY_TIER: Record<string, number> = {
+  elite: 1,
+  master: 2,
 };
 
 // ── the board: your scroll + the riddle + the legend ──
@@ -90,7 +103,11 @@ async function attempt(ch: CharacterRecord, client: PoolClientLike, h: ActionCon
   const hasGearCurator = Boolean(h.owned?.curator100?.has?.('gear'));
   const baseTake = Math.floor(tier.casketMin + roll * (tier.casketMax - tier.casketMin));
   const take = hasRelicCurator ? Math.floor(baseTake * 1.05) : baseTake;
+  const respectGain = CLUE_RESPECT_BY_TIER[String(tier.id)] || 8;
+  const steelBonus = CLUE_STEEL_BY_TIER[String(tier.id)] || 0;
   ch.cash = Number(ch.cash) + take;
+  ch.respect = Number(ch.respect || 0) + respectGain;
+  if (steelBonus > 0) ch.shipment = Number(ch.shipment || 0) + steelBonus;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: take, reason: 'clue:casket' });
   await h.rngLog(client, ch.id, 'clue:casket', roll, `${tier.id} casket $${take}`);
   let relic: DomainValue = null;
@@ -129,7 +146,8 @@ async function attempt(ch: CharacterRecord, client: PoolClientLike, h: ActionCon
   await h.track(client, ch.account_id, 'clue_casket', { take, tier: tier.id, steps: Number(s.steps), relic: relic?.id });
   const caskets = Number((await client.query(
     'SELECT caskets FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0]?.caskets || 0);
-  return { ok: true, casket: true, take, tier: tier.id, caskets, rank: clueRankOf(caskets).title,
+  return { ok: true, casket: true, take, respectGain, tier: tier.id, caskets, rank: clueRankOf(caskets).title,
+    ...(steelBonus > 0 ? { steelBonus } : {}),
     ...(relic ? { relic: { id: relic.id, name: relic.name } } : {}),
     ...(hotLootDrop ? { hotLootDrop } : {}) };
 }

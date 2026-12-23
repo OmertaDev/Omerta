@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { ActionContext, CharacterRecord, DbPool, PoolClientLike } from '../types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from '../types.ts';
 import * as G from '../game.ts';
 import { businessOf } from '../rules.ts';
+import { WAR_ACTIONS, executeWarAction } from '../social/gangs.ts';
 
 interface AuthRequest extends FastifyRequest {
   user: { sub: string };
@@ -42,6 +43,16 @@ interface ChronicleRow {
 
 export interface WarRoomSnapshot {
   myGangId: string | null;
+  warActionCdSeconds: number;
+  warTipoffSeconds: number;
+  warActions: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly cost: number;
+    readonly cdHours: number;
+    readonly warOpsPoints: number;
+    readonly desc: string;
+  }[];
   activeWars: Array<{
     warId: string;
     isMine: boolean;
@@ -221,7 +232,28 @@ export async function buildWarRoom(
     if (recentChronicles.length >= 6) break;
   }
 
-  return { myGangId, activeWars, recentChronicles };
+  let warActionCdSeconds = 0;
+  let warTipoffSeconds = 0;
+  if (myGangId) {
+    const myTimers = (await client.query(
+      'SELECT war_action_cd_until, war_tipoff_until FROM gangs WHERE id=$1',
+      [myGangId],
+    ).catch(() => ({ rows: [] }))).rows[0] as { war_action_cd_until?: string | Date | null; war_tipoff_until?: string | Date | null } | undefined;
+    if (myTimers?.war_action_cd_until) {
+      warActionCdSeconds = Math.max(0, Math.ceil((new Date(myTimers.war_action_cd_until).getTime() - nowMs) / 1000));
+    }
+    if (myTimers?.war_tipoff_until) {
+      warTipoffSeconds = Math.max(0, Math.ceil((new Date(myTimers.war_tipoff_until).getTime() - nowMs) / 1000));
+    }
+  }
+  return {
+    myGangId,
+    warActionCdSeconds,
+    warTipoffSeconds,
+    warActions: WAR_ACTIONS,
+    activeWars,
+    recentChronicles,
+  };
 }
 
 export function register(
@@ -232,5 +264,11 @@ export function register(
     const accountId = (req as AuthRequest).user.sub;
     return G.readCharacter(pool, accountId, (_ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       buildWarRoom(client, h.owned?.gangId ? String(h.owned.gangId) : null));
+  });
+  app.post('/v1/gangs/war/action', { preHandler: auth }, async (req: DomainValue) => {
+    const accountId = (req as AuthRequest).user.sub;
+    const actionId = req.body?.actionId ?? req.body?.action;
+    return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      executeWarAction(ch, actionId, client, h));
   });
 }

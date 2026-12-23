@@ -10176,6 +10176,10 @@
             <div class="d" style="font-size:11.5px">Turf held: ${esc(myWar.us.tag)} (${myWar.us.heldDistricts.length ? myWar.us.heldDistricts.map(esc).join(', ') : 'none'}) · ${esc(myWar.them.tag)} (${myWar.them.heldDistricts.length ? myWar.them.heldDistricts.map(esc).join(', ') : 'none'})</div>
             ${myWar.vulnerableRivalFronts?.length ? `<div style="margin-top:8px"><div class="d" style="font-size:11.5px;color:var(--gold)">Vulnerable Tier 2+ Rival Fronts (Veteran Raze &amp; Liquidate targets):</div>
               ${myWar.vulnerableRivalFronts.map((vf) => `<div class="d" style="font-size:11.5px;margin-top:3px">· <b>${esc(vf.ownerName)}</b> — T${fmt(vf.tier)} ${esc(vf.name)} (${esc(vf.district)}) <button type="button" class="act" data-go-tab="pvp" style="font-size:11px;padding:2px 6px">Wet Work →</button></div>`).join('')}</div>` : ''}
+            ${myWar.isMine && canCommand && (wr.warActions || []).length ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line2)">
+              <div class="d" style="font-size:11.5px;color:var(--gold)"><b>Active War Operations</b> (burns treasury cash · 35% street buyback)${wr.warTipoffSeconds > 0 ? ` · <span class="chip good">Precinct Tip-Off ${mins(wr.warTipoffSeconds)}</span>` : ''}${wr.warActionCdSeconds > 0 ? ` · <span class="chip cold">cd ${mins(wr.warActionCdSeconds)}</span>` : ''}</div>
+              <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap">${wr.warActions.map((wa) => `<button type="button" class="act" data-waraction="${esc(wa.id)}" title="${esc(wa.desc)}"${wr.warActionCdSeconds > 0 ? ' disabled' : ''}>${esc(wa.name)} ($${fmt(wa.cost)} · +${wa.warOpsPoints} ops)</button>`).join('')}</div>
+            </div>` : ''}
             <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
               <a class="act" href="${xIntent(shareText, `${location.origin}/arena`)}" target="_blank" rel="noopener noreferrer">Share War Chronicle on X ↗</a>
               <button type="button" class="act" id="war-room-copy">Copy War Dispatch</button>
@@ -10414,6 +10418,8 @@
       const text = mw ? `[${mw.us.tag}] ${mw.us.name} (${mw.us.score}) vs [${mw.them.tag}] ${mw.them.name} (${mw.them.score}) — live Family War in OMERTÀ (${location.origin}/arena)` : `${location.origin}/arena`;
       try { await navigator.clipboard.writeText(text); toast('War Room dispatch copied.'); } catch { toast(text); }
     }; }
+    t.querySelectorAll('[data-waraction]').forEach((b) => b.onclick = () =>
+      act('POST', '/v1/gangs/war/action', { actionId: b.dataset.waraction }).then(() => renderFamily()));
     t.querySelectorAll('[data-spec]').forEach((b) => b.onclick = () => {
       const sel = $(`#spec-${b.dataset.spec}`); act('POST', `/v1/territory/${b.dataset.spec}/specialist`, { memberId: sel && sel.value }).then(() => renderFamily()); });
     t.querySelectorAll('[data-terrop]').forEach((b) => b.onclick = () => act('POST', `/v1/territory/${b.dataset.terrop}/op`, {}).then(() => renderFamily()));
@@ -14882,10 +14888,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="d">${esc(c.season.mod.blurb)} <span style="font-size:11px">(${c.season.daysLeft}d left — the rules snap back at rollover)</span></div></div>` : ''}
       ${c.season && c.season.phase ? `
         <div class="card" ${c.season.reckoning ? 'style="border-color:var(--bad)"' : ''}>
-          <span class="t" ${c.season.reckoning ? 'style="color:var(--bad)"' : ''}>${esc((c.season.phase.name || '').toUpperCase())}
+          <span class="t" ${c.season.reckoning ? 'style="color:var(--bad)"' : ''}>${esc((c.season.act?.name || c.season.phase.name || '').toUpperCase())}
             <span class="chip">day ${c.season.day ?? (c.season.daysLeft ? (c.season.of || 90) + 1 - c.season.daysLeft : '?')} of ${c.season.of || 90}</span></span>
-          <div class="d">${esc(c.season.phase.blurb || '')}</div>
-          <div class="d" style="font-size:12px;margin-top:4px">${c.season.phase.daysLeft}d until this phase ends · ${c.season.daysLeft}d until the books close${
+          <div class="d">${esc(c.season.act?.blurb || c.season.phase.blurb || '')}</div>
+          <div class="d" style="font-size:12px;margin-top:4px">${c.season.act ? `${c.season.act.daysLeft}d left in act · ` : ''}${c.season.phase.daysLeft}d until phase ends · ${c.season.daysLeft}d until the books close${
             c.season.reckoning ? ' — <b style="color:var(--bad)">held turf is cheap to challenge right now, the watch windows are short and contests settle fast.</b>' : ''}</div>
           <div class="d" style="font-size:11.5px;color:var(--dim);margin-top:4px">Whatever you are holding when the season closes goes on the permanent record —
             the top City Standing takes the city, the family holding the most turf goes on the roll.</div></div>` : ''}
@@ -16399,6 +16405,15 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${c.desc ? `<div class="d" style="color:var(--dim);font-size:11px">${esc(c.desc)}</div>` : ''}
           <button class="act" data-craft="${c.id}">craft</button>${(me.items && me.items[c.id]) ? ` <button class="act" data-useitem="${c.id}">use it</button>` : ''}</div>`).join('')}</div>
       <div style="margin-top:8px"><button class="act" id="craft-ammo">roll 30 rounds (1 crate + $400)</button></div>
+      ${(rules?.combatMods || []).length ? `<h3 style="margin-top:12px">Apex Steel Combat Mods <span class="d" style="font-size:11px">(passive per-life upgrades · Cut Swiss Steel on hand: ${fmt(me.shipment || 0)})</span></h3>
+      <div class="grid">${rules.combatMods.map((m) => {
+        const installed = Boolean(me.items && me.items[m.id]);
+        const lvlOk = (me.level || 0) >= (m.minLvl || 1);
+        return `<div class="card"${installed ? ' style="border-color:var(--neon)"' : ''}><span class="t">${esc(m.name)}</span>${installed ? ' <span class="chip good">INSTALLED</span>' : !lvlOk ? ` <span class="chip">🔒 lvl ${m.minLvl}+</span>` : ''}
+          <div class="d">${esc(m.effect)}</div>
+          <div class="d" style="color:var(--dim);font-size:11px">$${fmt(m.cash)} + ${m.cb} crates + ${m.steel} Steel · ${esc(m.desc)}</div>
+          ${installed ? '' : `<button class="act" data-craft="${esc(m.id)}"${lvlOk ? '' : ' disabled'}>${lvlOk ? 'forge &amp; install' : `lvl ${m.minLvl}+`}</button>`}</div>`;
+      }).join('')}</div>` : ''}
       <h2 style="margin-top:12px">Active Gear Loadout (${(me.gearLoadout || []).length}/${me.gearSlots || 3} slots) &amp; Salvage Forge</h2>
       <div class="card">
         <div class="d">Equip up to <b>${me.gearSlots || 3}</b> owned gear pieces at once, or forge starter Common gear from workshop salvage + $15,000 cash.</div>
@@ -16514,7 +16529,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">lifetime cash washed through your own fronts, back when the wash years ran — $${fmt(me.launderer.washed || 0)} <span style="color:var(--dim)">(a closed book: laundering is history, the title survives death)</span>
         ${(me.frontTitles || []).map((x) => `<span class="chip good">${x}</span>`).join(' ')}
         · <a href="#" id="launderer-board">the biggest money-men →</a></div><div id="launderer-lb"></div></div>` : ''}
-      <h2 data-retro-empire-target="fronts">Your Fronts (${owned.length})
+      <h2 data-retro-empire-target="fronts">Your Contested Fronts (${owned.length})
         <button class="act" data-do="POST /v1/business/collect" style="margin-left:8px"${groundOff('The take')}>collect all</button>
         <button class="act" data-do="POST /v1/business/upkeep">pay the pad${(() => { const o = owned.reduce((a, b) => a + (Number(b.upkeepOwed) || 0), 0); return o > 0 ? ` — $${fmt(o)} owed` : ''; })()}</button></h2>
       <div class="card" style="margin-bottom:8px;border-color:var(--neon)">
@@ -16547,7 +16562,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <button class="act" data-bizshut="${b.id}:${esc(b.name)}:${b.shutterValue}"
             style="border-color:var(--bad);color:var(--bad)">close it up${b.shutterValue ? ` (+$${fmt(b.shutterValue)})` : ''}</button>
 
-          ${b.maxed ? `<div class="d" style="margin-top:4px">specialize (${b.specOmr} $OMR): <button class="act" data-bizspec="${b.id}:fortress">${(rules?.empire?.specs?.fortress?.name) || 'The Fortress'}</button> <button class="act" data-bizspec="${b.id}:accountant">${(rules?.empire?.specs?.accountant?.name) || 'The Accountant'}</button> <button class="act" data-bizspec="${b.id}:fixer">${(rules?.empire?.specs?.fixer?.name) || 'The Fixer'}</button> <span style="color:var(--dim);font-size:11px">(takeover defence · half the Bureau heat · half the fine + cools 2×)</span></div>` : '<div class="d" style="font-size:11px;color:var(--dim)">max the tier to specialize</div>'}</div>`).join('')}</div>`
+          ${b.maxed ? `<div class="d" style="margin-top:4px">specialize (${b.specOmr} $OMR): <button class="act" data-bizspec="${b.id}:fortress">${(rules?.empire?.specs?.fortress?.name) || 'The Fortress'}</button> <button class="act" data-bizspec="${b.id}:accountant">${(rules?.empire?.specs?.accountant?.name) || 'The Accountant'}</button> <button class="act" data-bizspec="${b.id}:fixer">${(rules?.empire?.specs?.fixer?.name) || 'The Fixer'}</button> <span style="color:var(--dim);font-size:11px">(takeover &amp; extortion defence · half Bureau heat, −10% upkeep &amp; +1 workshop output · half fine, 2× cooling &amp; −35% scorch repair)</span></div>` : '<div class="d" style="font-size:11px;color:var(--dim)">max the tier to specialize</div>'}</div>`).join('')}</div>`
         : '<span class="d" style="color:var(--dim)">no fronts yet — the catalog is below</span>'}
       <div class="card" style="margin-top:6px"><span class="t">📦 B2B Front Supply Book &amp; Allied Stocking</span> <span class="d">(escrowed orders auto-stock matching fronts for +20% 12h yield · ${((b2b.takeBps ?? 200) / 100).toFixed(0)}% house vig)</span>
         <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
@@ -16577,9 +16592,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <label class="d"><input type="checkbox" id="capo-pad"${capo.autoPadUpkeep ? ' checked' : ''}> auto pad upkeep</label>
           <label class="d"><input type="checkbox" id="capo-marker"${capo.autoRepayMarker ? ' checked' : ''}> auto repay house marker</label>
           <select id="capo-loop">${(capo.priorityLoops || ['balanced']).map((lp) => `<option value="${esc(lp)}"${capo.priorityLoop === lp ? ' selected' : ''}>focus: ${esc(lp)}</option>`).join('')}</select>
-          <input id="capo-cap" type="number" min="10000" max="5000000" value="${capo.dailySpendCap || 100000}" style="width:105px" placeholder="daily cap $">
+          <input id="capo-cap" type="number" min="10000" max="${capo.maxDailySpendCap || 5000000}" value="${capo.dailySpendCap || 100000}" style="width:115px" placeholder="daily cap $">
           <button class="act" id="capo-save">save directives</button>
         </div>
+        <div class="d" style="font-size:11px;color:var(--dim);margin-top:4px">Daily authority ceiling: $${fmt(capo.maxDailySpendCap || 5000000)} (expands with Endgame Milestones &amp; upgraded Street Deeds).</div>
       </div>
 
       <h2 data-retro-empire-target="catalog" style="margin-top:12px">The Catalog <span class="d" style="font-size:11px">(passive income — but a front wants an owner who shows up)</span></h2>
@@ -16602,8 +16618,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${(() => { const o = me.ops; if (!o) return '';
         const full = o.free <= 0;
         return `<div class="card" style="margin-top:14px;border-color:${full ? 'var(--warn)' : 'var(--line)'}">
-          <span class="t"${full ? ' style="color:var(--warn)"' : ''}>YOUR OPERATION SEATS — ${o.used} of ${o.slots} running</span>
-          <div class="d">Rackets and <b>${esc(o.meteredCat)}</b> share your seats: you only have so many pairs of hands.
+          <span class="t"${full ? ' style="color:var(--warn)"' : ''}>OPERATIONS LEDGER — ${o.used} of ${o.slots} passive seats running</span>
+          <div class="d">Rackets and <b>${esc(o.meteredCat)}</b> share your passive operation seats (separate from your Contested Fronts above). Retiring a seat keeps it logged toward lifetime Empire Titles.
             ${full ? '<b>Every seat is full</b> — retire one before you take on another. ' : `You've got <b>${o.free}</b> free. `}
             ${o.nextAt ? `The next seat opens at <b>level ${o.nextAt}</b>` : `That's all ${o.max} seats — the most anyone runs`}.
             Wheels and Property don't take a seat.</div></div>`; })()}
@@ -17238,6 +17254,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             <button class="act" data-standinheist="${my.id}">🕶 specialist stand-in ($${fmt(my.standinFee || 15000)})</button>
             ${my.job !== 'inside' ? `<button class="act" data-agentopenheist="${my.id}" data-nextopen="${my.openToAgents ? '0' : '1'}">${my.openToAgents ? '🤖 close AI seats' : '🤖 open seats to AI agents'}</button>` : ''}
           </div>` : ''}
+          ${my.leader && my.familyBackupReady ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <select data-fambackuprole="${my.id}" aria-label="Family specialist backup role">${(my.rolesOpen || []).map((ro) => `<option value="${esc(ro)}">${esc(ro)}</option>`).join('')}</select>
+            <button class="act" data-fambackupheist="${my.id}">🏛 family specialist backup ($${fmt(my.familyBackupFee || 15000)})</button>
+          </div>` : ''}
           <button class="act" data-heistdo="case:${my.id}">case the joint (${hb.caseEnergy} energy — raises the odds)</button>
           <button class="act" data-heistdo="commit:${my.id}">lock ready commit</button>
           ${my.leader ? `<button class="act" data-heistdo="execute:${my.id}" ${my.crewReady ? '' : 'disabled'}>EXECUTE</button>
@@ -17380,6 +17400,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', `/v1/heists/${b.dataset.hireheist}/fill`, { role: t.querySelector(`[data-hirerole="${b.dataset.hireheist}"]`).value }).then(() => renderScores()));
     t.querySelectorAll('[data-standinheist]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/heists/${b.dataset.standinheist}/standin`, { role: t.querySelector(`[data-standinrole="${b.dataset.standinheist}"]`).value }).then(() => renderScores()));
+    t.querySelectorAll('[data-fambackupheist]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/heists/${b.dataset.fambackupheist}/family-backup`, { role: t.querySelector(`[data-fambackuprole="${b.dataset.fambackupheist}"]`).value }).then(() => renderScores()));
     t.querySelectorAll('[data-agentopenheist]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/heists/${b.dataset.agentopenheist}/standin`, { openToAgents: b.dataset.nextopen === '1' }).then(() => renderScores()));
     const cvOpen = t.querySelector('#cv-open');

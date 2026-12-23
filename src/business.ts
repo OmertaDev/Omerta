@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnerRef, Poo
 // Business Empire — the PREMIUM, acquired-later personal front layer. Distinct from the flat
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, effectiveStat, skillMult, trunkCap, bumpMastery, masteryFx, withCharacter } from './game.ts';
-import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
+import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, seasonActFx, activeSyndicateSynergies } from './rules.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { activeOrdinance } from './commission.ts';
 import { recordRival, revengeOwed } from './rivals.ts';
@@ -111,8 +111,9 @@ export function upkeepOwed(
   const elapsed = Math.min(now - new Date(row.upkeep_at).getTime(), CONSTANTS.BUSINESS_UPKEEP_CAP_MS);
   const eff = seasonalStandingEfficiency(row.kind, ownerLevel);
   const stockedMult = isStocked(row, now) ? STOCK_INCOME_MULT : 1;
+  const specUpkeepMult = (row?.spec && BUSINESS_EMPIRE.SPECS[row.spec]?.upkeepMult) || 1;
   const incomeMult = Math.max(1, Number(effectiveIncomeMult) || 1) * stockedMult;
-  return Math.floor(tier.incomePerHr * eff * incomeMult * (upkeepBps(count) / 10000) * Math.max(0, elapsed) / 3600000);
+  return Math.floor(tier.incomePerHr * eff * incomeMult * specUpkeepMult * (upkeepBps(count) / 10000) * Math.max(0, elapsed) / 3600000);
 }
 export const isCold = (row: DomainValue, now = Date.now()) =>
   now - new Date(row.upkeep_at).getTime() >= CONSTANTS.BUSINESS_UPKEEP_COLD_MS;
@@ -194,12 +195,19 @@ async function resolveScrutiny(ch: CharacterRecord, row: DomainValue, client: Po
   return { raided: false };
 }
 
-async function addIncomeScrutiny(row: DomainValue, banked: DomainValue, client: PoolClientLike, ch: DomainValue = null) {
+async function addIncomeScrutiny(row: DomainValue, banked: DomainValue, client: PoolClientLike, ch: DomainValue = null, owned: DomainValue = null) {
   const t = businessTierOf(row.kind, row.tier);
   if (!t || banked <= 0) return;
   const specMult = (row.spec && BUSINESS_EMPIRE.SPECS[row.spec]?.scrutinyMult) || 1;
   const frontDist = row?.district || ch?.loc || 'docks';
   let favorMult = 1;
+  if (owned) {
+    const syns = activeSyndicateSynergies({
+      activeSetId: owned.hotLootFx?.activeSet?.id || null,
+      skills: owned.skills || null,
+    });
+    if (syns.some((s) => s.id === 'iron_consigliere')) favorMult *= 0.85;
+  }
   if (ch?.id && frontDist) {
     const gen = Math.max(1, Number(ch.generation || 1));
     const inner = await hasDistrictInnerCircle(client, String(ch.id), gen, String(frontDist));
@@ -237,7 +245,8 @@ async function addIncomeScrutiny(row: DomainValue, banked: DomainValue, client: 
   row.scrutiny = ns;
   await client.query('UPDATE businesses SET scrutiny=$2, scrutiny_at=now() WHERE id=$1', [row.id, ns]);
   if (ch && Number(row.tier) >= 3 && banked >= 250000 && Number(ch.heat_exposure || 0) < 240) {
-    ch.heat_exposure = Math.min(240, Number(ch.heat_exposure || 0) + Math.min(8, Math.floor(banked / 250000)));
+    const expGain = Math.round(Math.min(8, Math.floor(banked / 250000)) * seasonActFx('highTierExposureMult'));
+    ch.heat_exposure = Math.min(240, Number(ch.heat_exposure || 0) + expGain);
   }
 }
 
@@ -396,7 +405,7 @@ export async function collectBusiness(ch: CharacterRecord, client: PoolClientLik
       total += inc;
       collectedRows.push({ row: r, rawInc: inc });
       await client.query('UPDATE businesses SET last_collect_at=now() WHERE id=$1', [r.id]);
-      await addIncomeScrutiny(r, inc, client, ch);
+      await addIncomeScrutiny(r, inc, client, ch, h.owned);
     }
     if (r.kind === 'casino') {
       const rake = await checkpointCasinoRakeback(client);
@@ -462,7 +471,7 @@ export async function sweepSafeBusinesses(ch: CharacterRecord, client: PoolClien
       total += inc;
       collectedRows.push({ row: r, rawInc: inc });
       await client.query('UPDATE businesses SET last_collect_at=now() WHERE id=$1', [r.id]);
-      await addIncomeScrutiny(r, inc, client, ch);
+      await addIncomeScrutiny(r, inc, client, ch, h.owned);
     }
   }
   let protectionPaid = 0;
@@ -518,6 +527,13 @@ async function padUpkeepDiscountMult(client: PoolClientLike, ch: CharacterRecord
   const doc: DomainValue = bloodlineDoctrineOf(h?.acct?.bloodline_doctrine);
   const docUpkeepMult = typeof doc?.upkeepMult === 'number' ? doc.upkeepMult : (doc?.id === 'kingpin' ? 0.90 : 1);
   mult *= docUpkeepMult;
+  if (h?.owned) {
+    const syns = activeSyndicateSynergies({
+      activeSetId: h.owned.hotLootFx?.activeSet?.id || null,
+      skills: h.owned.skills || null,
+    });
+    if (syns.some((s) => s.id === 'iron_consigliere')) mult *= 0.90;
+  }
   return Math.max(BUSINESS_UPKEEP_DISCOUNT_FLOOR, mult);
 }
 
@@ -648,7 +664,7 @@ export async function upgradeBusiness(ch: CharacterRecord, businessId: DomainVal
   let garnished = 0;
   if (rawPending > 0) {
     const banked = await creditFrontIncome(ch, rawPending, client, h);
-    await addIncomeScrutiny(r, rawPending, client, ch);
+    await addIncomeScrutiny(r, rawPending, client, ch, h.owned);
     protectionPaid = await settleDistrictProtectionPads(ch, [{ row: r, rawInc: rawPending }], client, h);
     garnished = await garnishWelsherDebt(client, ch, banked, h.ledger);
     if (garnished > 0) ch.cash = Number(ch.cash) - garnished;
@@ -733,10 +749,11 @@ async function extortFront(ch: CharacterRecord, victim: CharacterRecord, busines
     : (eff('muscle') + eff('cunning') * 0.5) * skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT) * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT)
       * masteryFx(h, 'muscle') + Math.random() * 25) * revM * tipM; // TRADES perk (the shakedown half of the muscle axis)
   const vDefDelta = await frontDefenseDelta(client, victim, h.victimOwned?.gangId, frontDist);
+  const fortressExtortBonus = (r.spec && Number(BUSINESS_EMPIRE.SPECS[r.spec]?.extortDefBonus || 0)) || 0;
   const def = (rob
     ? vEff('cunning') + vEff('speed') * 0.5 + Math.random() * 25
     : (vEff('muscle') + vEff('cunning') * 0.5) * skillMult(victimCtx, 'bruiser', SKILLS.FX.BRUISER_MULT) * skillMult(victimCtx, 'made_man', SKILLS.FX.MADE_MAN_MULT)
-      * masteryFx(victimCtx, 'muscle') + Math.random() * 25) + vDefDelta;
+      * masteryFx(victimCtx, 'muscle') + Math.random() * 25) + vDefDelta + fortressExtortBonus;
   const atk = rawAtk + (holderEnforcing ? Math.max(9, def * 0.18) : 0);
   await h.rngLog(client, ch.id, `${verb}:${victim.id}`, Math.round(atk * 100) / 100, atk > def ? 'win' : 'loss');
 
@@ -912,7 +929,8 @@ export async function repairTorchedBusiness(ch: CharacterRecord, businessId: Dom
   if (!r) throw new GameError('not_yours', "That's not your business.");
   const cat = businessOf(r.kind), tier = businessTierOf(r.kind, r.tier);
   if (!isTorched(r)) throw new GameError('clean', `${art(cat?.name || r.kind, 'The')} isn't scorched.`);
-  const cost = Math.max(5000, Math.floor((tier?.cost || 50000) * 0.10));
+  const repairMult = (r.spec && Number(BUSINESS_EMPIRE.SPECS[r.spec]?.repairMult || 1)) || 1;
+  const cost = Math.max(5000, Math.floor((tier?.cost || 50000) * 0.10 * repairMult));
   if (Number(ch.cash) < cost) throw new GameError('cash', `Repairing ${art(cat?.name || r.kind)} costs ${usd(cost)}.`);
   ch.cash = Number(ch.cash) - cost;
   await client.query('UPDATE businesses SET torched_until=NULL WHERE id=$1', [businessId]);
@@ -977,7 +995,7 @@ export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue
   let garnished = 0;
   if (rawPending > 0) {
     banked = await creditFrontIncome(ch, rawPending, client, h);
-    await addIncomeScrutiny(r, rawPending, client, ch);
+    await addIncomeScrutiny(r, rawPending, client, ch, h.owned);
     protectionPaid = await settleDistrictProtectionPads(ch, [{ row: r, rawInc: rawPending }], client, h);
     garnished = await garnishWelsherDebt(client, ch, banked, h.ledger);
     if (garnished > 0) ch.cash = Number(ch.cash) - garnished;
@@ -1402,25 +1420,32 @@ export async function produceAtFront(pool: DbPool, accountId: DomainValue, busin
     if (cratesGained > 0) {
       await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: cratesGained, reason: 'business:produce:cb' });
     }
+    const bonusMatQty = (r.spec && Number(BUSINESS_EMPIRE.SPECS[r.spec]?.produceBonusQty || 0)) || 0;
     let outputs: DomainValue[];
     if (spec.precursorQty) {
+      const partQty = 1 + bonusMatQty;
       h.owned.makings.vim = Number(h.owned.makings?.vim || 0) + Number(spec.precursorQty);
-      await grantMaterial(client, owner, 'mat:salvage_parts', 1);
+      await grantMaterial(client, owner, 'mat:salvage_parts', partQty);
       outputs = [
         { drugId: 'vim', precursorQty: spec.precursorQty },
-        { templateId: 'mat:salvage_parts', quantity: 1, quality: 'standard' },
+        { templateId: 'mat:salvage_parts', quantity: partQty, quality: 'standard' },
       ];
     } else if (!spec.templateId) {
       const primaryTpl = spec.id === 'steel' ? 'mat:scrap_steel' : 'mat:salvage_parts';
-      await grantMaterial(client, owner, primaryTpl, 2);
+      const primaryQty = 2 + bonusMatQty;
+      await grantMaterial(client, owner, primaryTpl, primaryQty);
       await grantMaterial(client, owner, 'mat:wire', 2);
       outputs = [
-        { templateId: primaryTpl, quantity: 2, quality: 'standard' },
+        { templateId: primaryTpl, quantity: primaryQty, quality: 'standard' },
         { templateId: 'mat:wire', quantity: 2, quality: 'standard' },
       ];
     } else {
       const created = await mintItem(client, owner, spec.templateId);
       outputs = [{ id: created.id, templateId: spec.templateId, quantity: 1 }];
+      if (bonusMatQty > 0) {
+        await grantMaterial(client, owner, 'mat:salvage_parts', bonusMatQty);
+        outputs.push({ templateId: 'mat:salvage_parts', quantity: bonusMatQty, quality: 'standard' });
+      }
     }
     return {
       ok: true,

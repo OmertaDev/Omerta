@@ -541,11 +541,17 @@ export const racketIncomeLeveled = (racketId: DomainValue, level = 0) => {
   const r = RACKETS.find((x: DomainValue) => x.id === racketId);
   return r ? (r.income || 0) * (1 + Math.max(0, Number(level) || 0) * RACKET_EMPIRE.UP_STEP) : 0;
 };
-export const empireTitles = (rackets: DomainValue = [], assets: DomainValue = []) => {
-  const owned = new Set(assets);
+export const empireTitles = (
+  rackets: DomainValue = [],
+  assets: DomainValue = [],
+  collectedRackets: DomainValue = [],
+  collectedAssets: DomainValue = [],
+) => {
+  const ownedRackets = new Set([...(Array.isArray(rackets) ? rackets : []), ...(Array.isArray(collectedRackets) ? collectedRackets : [])]);
+  const ownedAssets = new Set([...(Array.isArray(assets) ? assets : []), ...(Array.isArray(collectedAssets) ? collectedAssets : [])]);
   return RACKET_EMPIRE.SETS.filter((set: DomainValue) => {
-    if (set.kind === 'rackets') return RACKETS.every((r: DomainValue) => rackets.includes(r.id));
-    return ASSETS.filter((a: DomainValue) => a.cat === set.cat).every((a: DomainValue) => owned.has(a.id));
+    if (set.kind === 'rackets') return RACKETS.every((r: DomainValue) => ownedRackets.has(r.id));
+    return ASSETS.filter((a: DomainValue) => a.cat === set.cat).every((a: DomainValue) => ownedAssets.has(a.id));
   }).map((set: DomainValue) => set.name);
 };
 export const labModuleCost = (modId: DomainValue, curLevel: DomainValue, labIdx: DomainValue) => {
@@ -1381,9 +1387,12 @@ export const BUSINESS_EMPIRE: DomainValue = {
   ],
   SPEC_OMR: 240, // $OMR burned to specialize / re-specialize a MAX-TIER front (deflationary sink)
   SPECS: {
-    accountant: { name: 'The Accountant', scrutinyMult: 0.5 },  // washing draws half the Bureau's eye
-    fortress: { name: 'The Fortress', defBonus: 40 },           // a hostile takeover defends +40
-    fixer: { name: 'The Fixer', fineMult: 0.5, decayMult: 2 },  // a raid fine halved + scrutiny cools 2×
+    accountant: { name: 'The Accountant', scrutinyMult: 0.5, upkeepMult: 0.90, produceBonusQty: 1,
+      desc: 'Halves front income scrutiny, cuts pad upkeep 10%, and yields +1 bonus workshop material.' },
+    fortress: { name: 'The Fortress', defBonus: 40, extortDefBonus: 15,
+      desc: '+40 hostile takeover defense and +15 shakedown/robbery defense.' },
+    fixer: { name: 'The Fixer', fineMult: 0.5, decayMult: 2, repairMult: 0.65,
+      desc: 'Halves Bureau raid fines, cools scrutiny 2x faster, and cuts arson repair costs 35%.' },
   },
   SET_FRONTMAN: 'The Front Man',   // own all 5 kinds (read-derived completion title)
   SET_MOGUL: 'The Mogul',          // own all 5 at max tier
@@ -2859,6 +2868,151 @@ export const seasonPhaseLeft = (day = dayOf()) => {
   return next - d;
 };
 
+// ── MID-SEASON ACTS & DAY-45 HALFTIME CUP (additive pacing arc across the 90-day season) ──
+export interface SeasonActDef {
+  readonly id: string;
+  readonly name: string;
+  readonly from: number;
+  readonly to: number;
+  readonly blurb: string;
+  readonly cartelRoutPityBonus: number;
+  readonly cartelRoutDropBonus: number;
+  readonly uprisingDefBonus: number;
+  readonly highTierExposureMult: number;
+  readonly sovPointsMult: number;
+}
+export const HALFTIME_CUP_DAY = 45;
+export const SEASON_ACTS: readonly SeasonActDef[] = Object.freeze([
+  Object.freeze({
+    id: 'act1_opening',
+    name: 'Act I — The Opening',
+    from: 0,
+    to: 13,
+    blurb: 'Days 1–14. Fresh streets, cheap ground, and the Opening Night Sprint.',
+    cartelRoutPityBonus: 0,
+    cartelRoutDropBonus: 0,
+    uprisingDefBonus: 0,
+    highTierExposureMult: 1,
+    sovPointsMult: 1,
+  }),
+  Object.freeze({
+    id: 'act2_cartel_surge',
+    name: 'Act II — Cartel Surge',
+    from: 14,
+    to: 44,
+    blurb: 'Days 15–45. Cartels dig in (+15 uprising defense) while routs grant +15% Hot Loot drop odds & +2 Tip-Off pity — culminating in the Day-45 Halftime Cup.',
+    cartelRoutPityBonus: 2,
+    cartelRoutDropBonus: 0.15,
+    uprisingDefBonus: 15,
+    highTierExposureMult: 1,
+    sovPointsMult: 1,
+  }),
+  Object.freeze({
+    id: 'act3_the_squeeze',
+    name: 'Act III — The Squeeze',
+    from: 45,
+    to: 74,
+    blurb: 'Days 46–75. Federal heat exposure climbs 25% faster on Tier 3+ front collections while Stronghold breaches pay 2× Sovereignty points.',
+    cartelRoutPityBonus: 0,
+    cartelRoutDropBonus: 0,
+    uprisingDefBonus: 0,
+    highTierExposureMult: 1.25,
+    sovPointsMult: 2,
+  }),
+  Object.freeze({
+    id: 'act4_reckoning',
+    name: 'Act IV — The Reckoning',
+    from: 75,
+    to: 89,
+    blurb: 'Days 76–90. Fast turf contests, cheaper challenges, and 2× Sovereignty points until the Season Crown locks.',
+    cartelRoutPityBonus: 0,
+    cartelRoutDropBonus: 0,
+    uprisingDefBonus: 0,
+    highTierExposureMult: 1,
+    sovPointsMult: 2,
+  }),
+]);
+export function seasonActOf(day = dayOf()): SeasonActDef {
+  const d = seasonDayOf(day);
+  let act = SEASON_ACTS[0];
+  for (const x of SEASON_ACTS) if (d >= x.from) act = x;
+  return act;
+}
+export function seasonActFx(key: 'cartelRoutPityBonus' | 'cartelRoutDropBonus' | 'uprisingDefBonus' | 'highTierExposureMult' | 'sovPointsMult', day = dayOf()): number {
+  return Number(seasonActOf(day)[key]);
+}
+export function seasonActLeft(day = dayOf()): number {
+  const d = seasonDayOf(day);
+  const act = seasonActOf(day);
+  return Math.max(1, act.to - d + 1);
+}
+
+// ── CRAFTABLE MID/LATE COMBAT MODS (Steel + Cash + Crates, passive per-life upgrades) ──
+export interface CombatModDef {
+  readonly id: 'mod_tungsten' | 'mod_kevlar' | 'mod_hairtrigger';
+  readonly name: string;
+  readonly minLvl: number;
+  readonly cash: number;
+  readonly cb: number;
+  readonly steel: number;
+  readonly effect: string;
+  readonly desc: string;
+  readonly fireMult: number;
+  readonly raidPowerMult: number;
+  readonly vestDefenseMult: number;
+  readonly lockForgive: number;
+  readonly highCrimeRepMult: number;
+}
+export const COMBAT_MODS: readonly CombatModDef[] = Object.freeze([
+  Object.freeze({
+    id: 'mod_tungsten',
+    name: 'Tungsten Jacket Rounds',
+    minLvl: 35,
+    cash: 120_000,
+    cb: 10,
+    steel: 2,
+    effect: '+12% gunfire effectiveness & +12% Cartel raid power',
+    desc: 'Machined from Cut Swiss Steel. Punches through heavier vests and cartel bunkers.',
+    fireMult: 1.12,
+    raidPowerMult: 1.12,
+    vestDefenseMult: 1,
+    lockForgive: 0,
+    highCrimeRepMult: 1,
+  }),
+  Object.freeze({
+    id: 'mod_kevlar',
+    name: 'Kevlar-Weave Lining',
+    minLvl: 45,
+    cash: 220_000,
+    cb: 15,
+    steel: 3,
+    effect: '+18% vest defense multiplier against gunfire',
+    desc: 'Layered ballistic weave tailored over any vest — bridges the mid-game armor gap without $OMR.',
+    fireMult: 1,
+    raidPowerMult: 1,
+    vestDefenseMult: 1.18,
+    lockForgive: 0,
+    highCrimeRepMult: 1,
+  }),
+  Object.freeze({
+    id: 'mod_hairtrigger',
+    name: 'Precision Hair-Trigger Kit',
+    minLvl: 60,
+    cash: 380_000,
+    cb: 20,
+    steel: 5,
+    effect: '+1 Signal Lock forgiveness & +8% respect on Level 35+ crimes',
+    desc: 'Watchmaker-tuned springs and tumbler shims for apex solo scores.',
+    fireMult: 1,
+    raidPowerMult: 1,
+    vestDefenseMult: 1,
+    lockForgive: 1,
+    highCrimeRepMult: 1.08,
+  }),
+]);
+export const combatModOf = (id: DomainValue): CombatModDef | null =>
+  COMBAT_MODS.find((m) => m.id === String(id || '')) || null;
+
 // ── THE POPULATION (NPC residents) ─────────────────────────────────────────────────────────────
 export const POPULATION: DomainValue = {
   TARGET: 48,              // headcount the worker keeps the city topped up to
@@ -3206,6 +3360,22 @@ export const CAREER = {
       { id: 'cb_warchest',  name: 'Build a $250,000 war chest', cash: 35000, how: 'Hold $250,000 in personal cash/bank or your family treasury.', tab: 'streets' },
       { id: 'cb_compound',  name: 'Anchor the bloodline',       cash: 35000, how: 'Hold an Estate deed, a minted bloodline, and at least 5 staked $OMR.', tab: 'estate' },
       { id: 'cb_overlord',  name: 'Full-spectrum syndicate',    cash: 35000, how: 'Reach Level 40+ with a confirmed kill, a crew score, and a wire op on your record.', tab: 'city' },
+    ] },
+    { id: 'syndicate_kingpin', name: 'Syndicate Kingpin', capstone: 175000, tasks: [
+      { id: 'sk_level',     name: 'Reach Level 65',               cash: 55000, how: 'Level 65 — apex operator status across the city.', tab: 'streets' },
+      { id: 'sk_mod',       name: 'Forge a steel combat mod',     cash: 55000, how: 'Craft Tungsten Rounds, Kevlar Lining, or a Hair-Trigger Kit at the Workshop.', tab: 'garage' },
+      { id: 'sk_heists',    name: 'Pull ten Big Scores',          cash: 55000, how: 'Complete 10 Crew Heists — Big Scores.', tab: 'scores' },
+      { id: 'sk_ledger',    name: 'Cross $1.5M syndicate ledger', cash: 55000, how: 'Push combined smuggled, product moved, and tycoon earnings past $1,500,000.', tab: 'empire' },
+      { id: 'sk_trades',    name: 'Push a trade to Level 45',     cash: 55000, how: 'Advance any underworld trade to Level 45+ — The Trades.', tab: 'life' },
+      { id: 'sk_estate',    name: 'Hold a Tier-3+ Estate',        cash: 55000, how: 'Upgrade your Estate to a Townhouse (Tier 3) or higher.', tab: 'estate' },
+    ] },
+    { id: 'immortal_don', name: 'Immortal Don', capstone: 300000, tasks: [
+      { id: 'id_level',     name: 'Reach Level 90',               cash: 85000, how: 'Level 90 — living legend on the city spine.', tab: 'streets' },
+      { id: 'id_blood',     name: 'Proven warlord record',        cash: 85000, how: 'Log 5 confirmed kills or $2,500,000 lifetime cartel raid damage.', tab: 'pvp' },
+      { id: 'id_heists',    name: 'Master twenty-five Big Scores', cash: 85000, how: 'Complete 25 Crew Heists — unlocks The Federal Reserve tier.', tab: 'scores' },
+      { id: 'id_warchest',  name: 'Command a $1M war chest',      cash: 85000, how: 'Hold $1,000,000+ in personal cash/bank or your family treasury.', tab: 'family' },
+      { id: 'id_prestige',  name: 'Forge a generational line',    cash: 85000, how: 'Accumulate 25+ bloodline Prestige or retire an Elder.', tab: 'estate' },
+      { id: 'id_empire',    name: 'Grandmaster of six trades',    cash: 85000, how: 'School 6 underworld trades and push at least one to Level 50+.', tab: 'life' },
     ] },
   ],
 };
@@ -4369,6 +4539,7 @@ export const HOT_LOOT_CONFIG = Object.freeze({
   AGENT_DROP_MULT: 0.25,
   PITY_MAX: 8,
   SLOT2_MIN_LVL: 15,
+  SLOT3_MIN_LVL: 45,
   MAX_INVENTORY: 24,
   QUIET_INTEL_MULT: 1.25,
   REFILL_TAPER_MID_MAX_LVL: 20,
@@ -4507,8 +4678,11 @@ export const hotLootDistrictPoolOf = (districtId: DomainValue) =>
 export const hotLootItemOf = (itemId: DomainValue) =>
   HOT_LOOT_BY_ID.get(String(itemId || '')) || null;
 
-export const hotLootSlotsOf = (lvl: DomainValue) =>
-  Number(lvl || 1) >= HOT_LOOT_CONFIG.SLOT2_MIN_LVL ? 2 : 1;
+export const hotLootSlotsOf = (lvl: DomainValue) => {
+  const n = Number(lvl || 1);
+  if (n >= HOT_LOOT_CONFIG.SLOT3_MIN_LVL) return 3;
+  return n >= HOT_LOOT_CONFIG.SLOT2_MIN_LVL ? 2 : 1;
+};
 
 export function hotLootDropChanceOf({ heat = 0, crimeStreak = 0, isHuman = true, inHotDropDistrict = false }: DomainValue = {}) {
   const heatBonus = Math.min(HOT_LOOT_CONFIG.HEAT_BONUS_CAP, Math.max(0, Number(heat || 0)) * HOT_LOOT_CONFIG.HEAT_BONUS_PER_PT);
@@ -4588,15 +4762,18 @@ export interface EndgameMilestone {
   readonly respectBonusPct: number;
   readonly hotLootDropBonus: number;
   readonly hotLootPityBonus: number;
+  readonly capoDirectiveCapBonus: number;
+  readonly warDamageMult: number;
+  readonly retireCarryBonusBps: number;
 }
 
 export const ENDGAME_MILESTONES: readonly EndgameMilestone[] = Object.freeze([
-  Object.freeze({ level: 40,  title: 'Made Legend',      prestigeTitle: 'The Heavyweight', rewardLabel: 'Prestige title "The Heavyweight" · +2% Go Loud Hot Loot luck',                   respectBonusPct: 2,  hotLootDropBonus: 0.02, hotLootPityBonus: 0 }),
-  Object.freeze({ level: 55,  title: 'City Power',       prestigeTitle: 'The Shadow Boss', rewardLabel: 'Prestige title "The Shadow Boss" · +4% Go Loud Hot Loot luck',                   respectBonusPct: 4,  hotLootDropBonus: 0.04, hotLootPityBonus: 0 }),
-  Object.freeze({ level: 70,  title: 'Syndicate Pillar', prestigeTitle: 'The Architect',   rewardLabel: 'Prestige title "The Architect" · +5% Go Loud luck & +1 Tip-Off pity',            respectBonusPct: 6,  hotLootDropBonus: 0.05, hotLootPityBonus: 1 }),
-  Object.freeze({ level: 85,  title: 'Commission Voice', prestigeTitle: 'The Kingmaker',   rewardLabel: 'Prestige title "The Kingmaker" · +7% Go Loud luck & +1 Tip-Off pity',            respectBonusPct: 8,  hotLootDropBonus: 0.07, hotLootPityBonus: 1 }),
-  Object.freeze({ level: 100, title: 'Centurion Don',    prestigeTitle: 'The Centurion',   rewardLabel: 'Prestige title "The Centurion" · +9% Go Loud luck & +1 Tip-Off pity',            respectBonusPct: 10, hotLootDropBonus: 0.09, hotLootPityBonus: 1 }),
-  Object.freeze({ level: 125, title: 'Immortal Boss',    prestigeTitle: 'Don of the City', rewardLabel: 'Prestige title "Don of the City" · +12% Go Loud luck & +2 Tip-Off pity',         respectBonusPct: 12, hotLootDropBonus: 0.12, hotLootPityBonus: 2 }),
+  Object.freeze({ level: 40,  title: 'Made Legend',      prestigeTitle: 'The Heavyweight', rewardLabel: 'Prestige title "The Heavyweight" · +2% Go Loud luck · +2% war gunfire · 67% Elder carry',    respectBonusPct: 2,  hotLootDropBonus: 0.02, hotLootPityBonus: 0, capoDirectiveCapBonus: 500_000,   warDamageMult: 1.02, retireCarryBonusBps: 200 }),
+  Object.freeze({ level: 55,  title: 'City Power',       prestigeTitle: 'The Shadow Boss', rewardLabel: 'Prestige title "The Shadow Boss" · +4% Go Loud luck · +4% war gunfire · 69% Elder carry',    respectBonusPct: 4,  hotLootDropBonus: 0.04, hotLootPityBonus: 0, capoDirectiveCapBonus: 1_000_000, warDamageMult: 1.04, retireCarryBonusBps: 400 }),
+  Object.freeze({ level: 70,  title: 'Syndicate Pillar', prestigeTitle: 'The Architect',   rewardLabel: 'Prestige title "The Architect" · +5% Go Loud luck · +1 pity · +6% war gunfire · 71% carry',  respectBonusPct: 6,  hotLootDropBonus: 0.05, hotLootPityBonus: 1, capoDirectiveCapBonus: 2_000_000, warDamageMult: 1.06, retireCarryBonusBps: 600 }),
+  Object.freeze({ level: 85,  title: 'Commission Voice', prestigeTitle: 'The Kingmaker',   rewardLabel: 'Prestige title "The Kingmaker" · +7% Go Loud luck · +1 pity · +8% war gunfire · 74% carry',  respectBonusPct: 8,  hotLootDropBonus: 0.07, hotLootPityBonus: 1, capoDirectiveCapBonus: 3_500_000, warDamageMult: 1.08, retireCarryBonusBps: 900 }),
+  Object.freeze({ level: 100, title: 'Centurion Don',    prestigeTitle: 'The Centurion',   rewardLabel: 'Prestige title "The Centurion" · +9% Go Loud luck · +1 pity · +10% war gunfire · 77% carry', respectBonusPct: 10, hotLootDropBonus: 0.09, hotLootPityBonus: 1, capoDirectiveCapBonus: 5_000_000, warDamageMult: 1.10, retireCarryBonusBps: 1200 }),
+  Object.freeze({ level: 125, title: 'Immortal Boss',    prestigeTitle: 'Don of the City', rewardLabel: 'Prestige title "Don of the City" · +12% Go Loud luck · +2 pity · +14% war gunfire · 80% carry', respectBonusPct: 12, hotLootDropBonus: 0.12, hotLootPityBonus: 2, capoDirectiveCapBonus: 7_500_000, warDamageMult: 1.14, retireCarryBonusBps: 1500 }),
 ]);
 
 BOOK.ENDGAME_MILESTONES = ENDGAME_MILESTONES;
@@ -4614,6 +4791,9 @@ export function endgameMilestonesOf(level: number) {
     respectBonusPct: highest?.respectBonusPct || 0,
     hotLootDropBonus: highest?.hotLootDropBonus || 0,
     hotLootPityBonus: highest?.hotLootPityBonus || 0,
+    capoDirectiveCapBonus: highest?.capoDirectiveCapBonus || 0,
+    warDamageMult: highest?.warDamageMult || 1,
+    retireCarryBonusBps: highest?.retireCarryBonusBps || 0,
     next: next ? { level: next.level, title: next.title, prestigeTitle: next.prestigeTitle, rewardLabel: next.rewardLabel } : null,
     milestones: ENDGAME_MILESTONES.map((m) => ({ ...m, unlocked: lvl >= m.level })),
   };
@@ -4717,6 +4897,42 @@ export const SYNDICATE_SYNERGIES: readonly SyndicateSynergyDef[] = Object.freeze
     reqApproach: null,
     summary: 'Pulling jobs inside the live District Flashpoint grants +15% respect and -15% Heat.',
     triggerText: 'Fixer Set (2/2) + Broker + Live Flashpoint',
+  }),
+  Object.freeze({
+    id: 'night_sovereign',
+    name: 'Night Sovereign',
+    reqSet: 'fixer',
+    reqSkill: 'kingpin',
+    reqApproach: null,
+    summary: 'Commands the late-night street economy: +12% crime respect on every clean score.',
+    triggerText: 'Fixer Set (2/2) + Kingpin',
+  }),
+  Object.freeze({
+    id: 'cartel_breaker',
+    name: 'Cartel Breaker',
+    reqSet: 'enforcer',
+    reqSkill: 'made_man',
+    reqApproach: null,
+    summary: '+15% Cartel raid power and +1 bonus Cut Swiss Steel whenever you rout a cartel outfit.',
+    triggerText: 'Enforcer Set (2/2) + Made Man',
+  }),
+  Object.freeze({
+    id: 'iron_consigliere',
+    name: 'Iron Consigliere',
+    reqSet: 'smuggler',
+    reqSkill: 'broker',
+    reqApproach: null,
+    summary: 'Cuts business front scrutiny buildup by 15% and trims front upkeep by 10%.',
+    triggerText: 'Smuggler Set (2/2) + Broker',
+  }),
+  Object.freeze({
+    id: 'war_profiteer',
+    name: 'War Profiteer',
+    reqSet: 'wheelman',
+    reqSkill: 'executioner',
+    reqApproach: null,
+    summary: '+12% gunfire effectiveness when fighting a rival family during an active Family War.',
+    triggerText: 'Wheelman Set (2/2) + Executioner',
   }),
 ]);
 

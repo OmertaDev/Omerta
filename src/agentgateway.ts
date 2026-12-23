@@ -971,6 +971,17 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/gangs/bonds/:id/buy': { operationId: 'buyFamilyBond', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/gangs/bonds/:id/repay': { operationId: 'repayFamilyBond', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/gangs/war/:targetGangId': { operationId: 'declareFamilyWar', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/gangs/war/action': {
+    operationId: 'executeFamilyWarAction',
+    requestSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        actionId: { type: 'string', enum: ['precinct_tipoff', 'siege_artillery', 'war_supply_drop'] },
+        action: { type: 'string', enum: ['precinct_tipoff', 'siege_artillery', 'war_supply_drop'] },
+      },
+    },
+  },
   'POST /v1/gangs/portfolio/invest': {
     operationId: 'investFamilyPortfolio',
     requestSchema: { type: 'object', additionalProperties: false, required: ['ticker', 'omr'], properties: { ticker: { type: 'string', maxLength: 16 }, omr: { type: 'integer', minimum: 1 } } },
@@ -1022,7 +1033,7 @@ const OPERATION_CONTRACTS: DomainValue = {
         autoRepayMarker: { type: 'boolean' },
         preferredDistrict: { type: ['string', 'null'], maxLength: 24 },
         priorityLoop: { type: 'string', enum: ['balanced', 'trade', 'empire', 'retainers', 'scores', 'hotloot'] },
-        dailySpendCap: { type: 'integer', minimum: 10000, maximum: 5000000 },
+        dailySpendCap: { type: 'integer', minimum: 10000, maximum: 15000000 },
       },
     },
   },
@@ -1033,6 +1044,10 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/heists/:id/leave': { operationId: 'leaveCrewHeist', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/heists/:id/fill': {
     operationId: 'fillHeistRoleWithNpc',
+    requestSchema: { type: 'object', additionalProperties: false, required: ['role'], properties: { role: { type: 'string', enum: ['brains', 'muscle', 'wheelman', 'gun', 'lookout', 'hacker'] } } },
+  },
+  'POST /v1/heists/:id/family-backup': {
+    operationId: 'fillHeistRoleWithFamilyBackup',
     requestSchema: { type: 'object', additionalProperties: false, required: ['role'], properties: { role: { type: 'string', enum: ['brains', 'muscle', 'wheelman', 'gun', 'lookout', 'hacker'] } } },
   },
   'POST /v1/heists/:id/case': { operationId: 'caseCrewHeist', requestSchema: WORLDGRAPH_EMPTY_BODY },

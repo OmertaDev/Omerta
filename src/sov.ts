@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // ═══ FIVE PILLARS #3 — SOVEREIGNTY (the EVE layer): turf you fight to KEEP ═══
 import { GameError, bus, effectiveStat, notify } from './game.ts';
-import { SOV, sovRankOf, cityHourOf, DISTRICTS, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
+import { SOV, sovRankOf, cityHourOf, DISTRICTS, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, seasonActFx } from './rules.ts';
 import { assertNoPendingTruceOffer, recordInfrastructureWarPoints } from './social/shared.ts';
 import { ALLIANCE_DEFENSE_BONUS, alliesOf, pactActive } from './diplomacy.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
@@ -345,7 +345,7 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
     }
   }
   if (win) {
-    const points = SOV.SOV_POINTS[tier] || 0;
+    const points = Math.round((SOV.SOV_POINTS[tier] || 0) * seasonActFx('sovPointsMult'));
     await client.query('UPDATE gangs SET sov_points=$2 WHERE id=$1', [g.id, Number(g.sov_points || 0) + points]);
     if (tier <= 1) {
       await client.query('DELETE FROM sov_structures WHERE district_id=$1', [districtId]);

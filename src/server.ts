@@ -207,7 +207,7 @@ import { runLedgerInvariants, alertDrift } from './invariants.ts';
 import { dayOf, cityEventOf, priceBlock, goodPriceOf, demandOf, makingsPriceOf,
          levelOf, GOODS, DRUGS, DISTRICTS, CONSTANTS, sealOf, CRIMES, GUNS, VESTS, CARS, KITCHENS, CONSUMABLES, TRADE_RANKS, M3, M4, M8, PATHS,
          RANKS,
-         cityLawEventOf, cityForecast, regionShockOf, cityHourOf, ESTATE, AUCTION, MEGAPROJECT, CLUES, DUELS, DUEL_TITLE_RANKS, SEASON_LEN, SEASON_MODS, seasonModOf, seasonIdxOf, seasonDayOf, seasonDaysLeft, SEASON_PHASES, seasonPhaseOf, seasonPhaseLeft,
+         cityLawEventOf, cityForecast, regionShockOf, cityHourOf, ESTATE, AUCTION, MEGAPROJECT, CLUES, DUELS, DUEL_TITLE_RANKS, SEASON_LEN, SEASON_MODS, seasonModOf, seasonIdxOf, seasonDayOf, seasonDaysLeft, SEASON_PHASES, seasonPhaseOf, seasonPhaseLeft, SEASON_ACTS, seasonActOf, seasonActLeft, COMBAT_MODS,
          foundationOf, foundationBustMult, foundationBleedMult, CHARTERS, familyCharterOf, FAMILY_CHARTER, FOUNDATION, LAW, WIRE, STORE, PASS, PATRON, BONDS, SPEAKEASY, BOXING, RARITY,
          RACKETS, ASSETS, MARKET, MISSIONS, GANG_SEALS, VANITY, SOCIAL_GAME_URL, SOCIAL_X_HANDLE, territoryRankOf, syndicateOf, TERRITORY_TYPES, TERRITORY_RACKETS,
          worldNpcOf, liberationCost, RACES, PORT, CASINO, rollStats, feudTierOf, STABLE, NOTORIETY, MAP, DISTRICT_ADJ, districtNeighbours,
@@ -2466,6 +2466,14 @@ export async function buildServer() {
     respecStatMin: M8.RESPEC_STAT_MIN,
     respecCdHours: Math.round(M8.RESPEC_CD_MS / 3600000), // ...and the CADENCE, which the card priced nowhere
     consumables: CONSUMABLES.map((c: DomainValue) => ({ id: c.id, name: c.name, cost: c.cost, cb: c.cb, effect: c.effect, desc: c.desc })),
+    combatMods: COMBAT_MODS.map((m) => ({
+      id: m.id, name: m.name, minLvl: m.minLvl, cash: m.cash, cb: m.cb, steel: m.steel, effect: m.effect, desc: m.desc,
+    })),
+    seasonActs: SEASON_ACTS.map((a) => ({
+      id: a.id, name: a.name, from: a.from + 1, to: a.to + 1, blurb: a.blurb,
+      cartelRoutPityBonus: a.cartelRoutPityBonus, cartelRoutDropBonus: a.cartelRoutDropBonus,
+      uprisingDefBonus: a.uprisingDefBonus, highTierExposureMult: a.highTierExposureMult, sovPointsMult: a.sovPointsMult,
+    })),
     pacing: { levelDivisor: PACING.LEVEL_DIVISOR,
       energyRegenPerMin: PACING.ENERGY_REGEN_PER_MIN, energyRegenRankBonus: PACING.ENERGY_REGEN_RANK_BONUS,
       nerveRegenPerMin: PACING.NERVE_REGEN_PER_MIN, nerveRegenRankBonus: PACING.NERVE_REGEN_RANK_BONUS,
@@ -3599,6 +3607,8 @@ export async function buildServer() {
     | { kind: 'city_encounter_start'; drillId: string }
     | { kind: 'city_encounter_act'; encounterId: string; move: string }
     | { kind: 'business_stock'; businessId: string; goodId?: string; drugId?: string }
+    | { kind: 'business_stock_ally'; businessId: string; goodId?: string; drugId?: string }
+    | { kind: 'megaproject_cash'; amount: number }
     | { kind: 'business_produce'; businessId: string; recipe: string; goodId?: string }
     | { kind: 'territory_op'; district: string }
     | { kind: 'sov_collect' }
@@ -3631,6 +3641,18 @@ export async function buildServer() {
           businessId: tail('/v1/business/').replace(/\/stock$/, ''),
           ...(action.body?.goodId ? { goodId: String(action.body.goodId) } : {}),
           ...(action.body?.drugId ? { drugId: String(action.body.drugId) } : {}),
+        });
+      case 'business_stock_ally':
+        return ok({
+          kind: 'business_stock_ally',
+          businessId: tail('/v1/business/').replace(/\/stock-ally$/, ''),
+          ...(action.body?.goodId ? { goodId: String(action.body.goodId) } : {}),
+          ...(action.body?.drugId ? { drugId: String(action.body.drugId) } : {}),
+        });
+      case 'megaproject_cash':
+        return ok({
+          kind: 'megaproject_cash',
+          amount: Number(action.body?.amount || 0),
         });
       case 'business_produce':
         return ok({
@@ -3896,6 +3918,17 @@ export async function buildServer() {
       case 'business_upkeep': return Business.payBusinessUpkeep(ch, client, h, { maxCash: cmd.maxCash, minimumReserve: cmd.minimumReserve });
       case 'business_upgrade': return Business.upgradeBusiness(ch, cmd.businessId, client, h);
       case 'business_stock': return Business.stockBusiness(ch, cmd.businessId, { goodId: cmd.goodId, drugId: cmd.drugId }, client, h);
+      case 'business_stock_ally': {
+        const bRow = (await client.query(
+          'SELECT b.character_id, c.account_id, c.name, gm.gang_id FROM businesses b JOIN characters c ON c.id = b.character_id AND c.alive LEFT JOIN gang_members gm ON gm.character_id = c.id WHERE b.id=$1',
+          [cmd.businessId],
+        )).rows[0] as { character_id?: string; account_id?: string; name?: string; gang_id?: string | null } | undefined;
+        if (!bRow?.character_id) throw new G.GameError('bad_business', 'No such front on your ally.');
+        const allyRef = { id: String(bRow.character_id), account_id: String(bRow.account_id || ''), name: String(bRow.name || 'Ally') } as CharacterRecord;
+        const allyCtx = { ...h, victimOwned: { gangId: bRow.gang_id || null } } as ActionContext;
+        return Business.stockAlliedBusiness(ch, allyRef, cmd.businessId, { goodId: cmd.goodId, drugId: cmd.drugId }, client, allyCtx);
+      }
+      case 'megaproject_cash': return Mega.giveCash(ch, cmd.amount, client, h);
       case 'business_produce': {
         const rulesMod = await import('./rules.ts');
         const itemsMod = await import('./items.ts');
@@ -5434,10 +5467,13 @@ export async function buildServer() {
       clock: hr,
       forecast: cityForecast(day),
       weather: Object.fromEntries(DISTRICTS.map((d: DomainValue) => [d.id, Math.round(regionShockOf(d.id, Math.floor(block / 6)) * 1000) / 1000])),
-      season: (() => { const m = seasonModOf(), p = seasonPhaseOf();
+      season: (() => { const m = seasonModOf(), p = seasonPhaseOf(), a = seasonActOf();
         return { idx: seasonIdxOf(), day: seasonDayOf() + 1, of: SEASON_LEN, daysLeft: seasonDaysLeft(),
           mod: { id: m.id, name: m.name, blurb: m.blurb },
           phase: { id: p.id, name: p.name, blurb: p.blurb, daysLeft: seasonPhaseLeft() },
+          act: { id: a.id, name: a.name, blurb: a.blurb, daysLeft: seasonActLeft(),
+            cartelRoutPityBonus: a.cartelRoutPityBonus, cartelRoutDropBonus: a.cartelRoutDropBonus,
+            highTierExposureMult: a.highTierExposureMult, sovPointsMult: a.sovPointsMult },
           reckoning: p.id === 'reckoning' }; })(),
       skyline: await cachedSkyline(),
       bulletin: bulletinPublic(),

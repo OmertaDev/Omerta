@@ -6,7 +6,7 @@ import { primeTimeActiveBuffs } from './primetime.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { pactActive } from './diplomacy.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
-import { WORLD_NPCS, worldNpcOf, worldRankOf, WORLD, LIVING, PACING, M3, SKILLS, levelOf, cityHourOf, frontierTributePerHr, cartelUprisingOf, dayOf, soldierFxOf , jailed, hospitalized, safeHoused, witproActive , SHIPMENT, usd , coolLeft, coolWait } from './rules.ts';
+import { WORLD_NPCS, worldNpcOf, worldRankOf, WORLD, LIVING, PACING, M3, SKILLS, levelOf, cityHourOf, frontierTributePerHr, cartelUprisingOf, dayOf, soldierFxOf, seasonActFx, combatModOf, activeSyndicateSynergies , jailed, hospitalized, safeHoused, witproActive , SHIPMENT, usd , coolLeft, coolWait } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const enragedNow = (enragedUntil: DomainValue, now = new Date()) => !!(enragedUntil && new Date(enragedUntil) > now);
@@ -194,16 +194,32 @@ export async function worldLeaderboard(pool: DbPool) {
   return { hunters: rows.map((r: DomainValue) => ({ name: r.name, damage: Number(r.cartel_damage), rank: worldRankOf(r.cartel_damage).name })) };
 }
 
+function hasCartelBreaker(h: { owned?: Record<string, unknown> } | null): boolean {
+  const owned = h?.owned as { hotLootFx?: { activeSet?: { id?: string } | null }; skills?: ReadonlySet<string> | readonly string[] } | undefined;
+  if (!owned) return false;
+  const syns = activeSyndicateSynergies({
+    activeSetId: owned.hotLootFx?.activeSet?.id || null,
+    skills: owned.skills || null,
+  });
+  return syns.some((s) => s.id === 'cartel_breaker');
+}
+
 function raiderPower(ch: CharacterRecord, h: { owned?: Record<string, unknown> } | null) {
   const base = effectiveStat(ch, 'muscle', h?.owned, { pvpScale: 1 }) + effectiveStat(ch, 'speed', h?.owned, { pvpScale: 1 }) / 2;
+  const ownedItems = (h?.owned as { items?: Record<string, number> } | undefined)?.items;
+  const tungstenMult = Number(ownedItems?.mod_tungsten || 0) > 0 ? (combatModOf('mod_tungsten')?.raidPowerMult || 1.12) : 1;
+  const synergyMult = hasCartelBreaker(h) ? 1.15 : 1;
   const buildMult = skillMult(h, 'bruiser', SKILLS.FX.BRUISER_MULT)
     * skillMult(h, 'made_man', SKILLS.FX.MADE_MAN_MULT)
-    * masteryFx(h, 'muscle');
+    * masteryFx(h, 'muscle')
+    * tungstenMult
+    * synergyMult;
   const ptMult = primeTimeActiveBuffs().pveRaidPowerMult;
   return base * buildMult * ptMult;
 }
 function raidChance(fixture: DomainValue, power: DomainValue, patrol: DomainValue, enraged = false, rising = false) {
-  const def = fixture.def * (patrol ? 1 : LIVING.NIGHT_RAID_MULT) + (enraged ? WORLD.ENRAGE_DEF : 0) + (rising ? WORLD.UPRISING.DEF : 0);
+  const actDefBonus = rising ? seasonActFx('uprisingDefBonus') : 0;
+  const def = fixture.def * (patrol ? 1 : LIVING.NIGHT_RAID_MULT) + (enraged ? WORLD.ENRAGE_DEF : 0) + (rising ? WORLD.UPRISING.DEF + actDefBonus : 0);
   return Math.max(0.1, Math.min(0.9, fixture.base + (power - def) / 400));
 }
 
@@ -268,7 +284,8 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
     await ensureWeeklyBulletinSnapshot(client, ch.account_id, 'cartel_damage');
     await client.query('UPDATE account_persistent SET cartel_damage = cartel_damage + $2 WHERE account_id=$1', [ch.account_id, routBonus]);
     if (SHIPMENT.ROUT_UNITS > 0) {
-      routUnits = Math.max(1, Math.floor((SHIPMENT.ROUT_UNITS || 2) / 2));
+      const synSteel = hasCartelBreaker(h) ? 1 : 0;
+      routUnits = Math.max(1, Math.floor((SHIPMENT.ROUT_UNITS || 2) / 2)) + synSteel;
       ch.shipment = Number(ch.shipment || 0) + routUnits;
     }
     newEnraged = new Date(now.getTime() + WORLD.ENRAGE_MS); // the cartel goes to high alert — harder to raid for a window
@@ -294,8 +311,8 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
     try {
       const hl = await rollActivityHotLoot(client, h, ch, {
         source: 'world_solo_rout',
-        dropChance: 0.40,
-        pityDelta: 1,
+        dropChance: 0.40 + seasonActFx('cartelRoutDropBonus'),
+        pityDelta: 1 + seasonActFx('cartelRoutPityBonus'),
         minTier: 'uncommon',
         isHuman: !h.acct?.agent_flag,
       });
@@ -544,7 +561,7 @@ export async function executeRaid(
     crewPowerContexts[m.id] = { owned: mOwned as Record<string, unknown> };
   }
   const sumPower = crewRows.reduce((a: number, m: CharacterRecord) => a + raiderPower(m, crewPowerContexts[m.id] || null), 0);
-  const def = fixture.def * (patrol ? 1 : LIVING.NIGHT_RAID_MULT) + (enraged ? WORLD.ENRAGE_DEF : 0) + (risingNow(fixture) ? WORLD.UPRISING.DEF : 0);
+  const def = fixture.def * (patrol ? 1 : LIVING.NIGHT_RAID_MULT) + (enraged ? WORLD.ENRAGE_DEF : 0) + (risingNow(fixture) ? WORLD.UPRISING.DEF + seasonActFx('uprisingDefBonus') : 0);
   const p = process.env.WORLD_RAID_P != null ? Number(process.env.WORLD_RAID_P)
     : Math.max(0.1, Math.min(WORLD.COOP_MAX_P, fixture.base + (sumPower - def) / WORLD.COOP_SCALE));
   const roll = Math.random();
@@ -589,7 +606,9 @@ export async function executeRaid(
   }
   const routUnits: DomainRow = {};
   if (routed && SHIPMENT.ROUT_UNITS > 0) {
-    for (let i = 0; i < SHIPMENT.ROUT_UNITS; i++) {
+    const totalRoutUnits = SHIPMENT.ROUT_UNITS
+      + (realCrew.some((m: CharacterRecord) => hasCartelBreaker(crewPowerContexts[m.id] || null)) ? 1 : 0);
+    for (let i = 0; i < totalRoutUnits; i++) {
       const m = realCrew[i % realCrew.length];
       routUnits[m.id] = (routUnits[m.id] || 0) + 1;
     }
@@ -628,8 +647,8 @@ export async function executeRaid(
         : !(await client.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [m.account_id])).rows[0]?.agent_flag;
       const hl = await rollActivityHotLoot(client, m.id === ch.id ? h : null, m, {
         source: routed ? 'world_coop_rout' : 'world_coop_raid',
-        dropChance: routed ? 0.55 : 0.30,
-        pityDelta: 1,
+        dropChance: (routed ? 0.55 : 0.30) + (routed ? seasonActFx('cartelRoutDropBonus') : 0),
+        pityDelta: 1 + (routed ? seasonActFx('cartelRoutPityBonus') : 0),
         minTier: routed ? 'uncommon' : null,
         isHuman: mIsHuman,
       });

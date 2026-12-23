@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // Violence — jumps, the search, the shot, NPC hits, the hunter, and busting.
 import { GameError, assertStreetActor, bumpFamilyTask, bus, effectiveStat, ledger, notify, track, loadOwned, skillMult, npcMult, npcTier, bumpStanding, bumpMastery, masteryFx, trunkCap, gainRespect, bumpCrewObjective, hunterSearchMs, persistAccountFields, ESTATE_ACCOUNT_FIELDS, persistCharacter, persistKitchen, persistAccount, accrueAndLedger, rngLog, bumpDaily, withTwoCharacters } from '../game.ts';
 import { rollActivityHotLoot } from '../hotloot.ts';
-import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW, crewRankOf, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds } from '../rules.ts';
+import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW, crewRankOf, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds, endgameMilestonesOf } from '../rules.ts';
 import { activeDecree, activeOrdinance } from '../commission.ts';
 import { pactActive } from '../diplomacy.ts';
 import { refundOpenAuctionBidsAtDeath } from '../auction.ts';
@@ -375,7 +375,15 @@ export async function startSearch(ch: CharacterRecord, targetCharacterId: Domain
   if (cur) throw new GameError('searching', 'Your people are already out looking. Call them off first.');
   const ord = await activeOrdinance(client);
   let warSearchMult = 1;
-  if (atWar) warSearchMult = 0.12;
+  if (atWar) {
+    warSearchMult = 0.12;
+    if (h.owned.gangId) {
+      const tipRow = (await client.query('SELECT war_tipoff_until FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
+      if (tipRow?.war_tipoff_until && new Date(tipRow.war_tipoff_until).getTime() > Date.now()) {
+        warSearchMult *= 0.65;
+      }
+    }
+  }
   const rawSearchMs = hunterSearchMs(h, ch);
   let targetShieldMult = 1;
   const targetAccountId = (await client.query('SELECT account_id FROM characters WHERE id=$1', [targetCharacterId])).rows[0]?.account_id;
@@ -556,7 +564,8 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
   const shootCdSeconds = Math.ceil(shootCdMs() / 1000);
 
   const vicLvl = levelOf(Number(victim.respect));
-  const btk = btkOf(vicLvl, victim.muscle, vestMultOf(victim.vest));
+  const vicKevlarMult = Number(h.victimOwned?.items?.mod_kevlar || 0) > 0 ? 1.18 : 1;
+  const btk = btkOf(vicLvl, victim.muscle, vestMultOf(victim.vest) * vicKevlarMult);
   const jamRoll = Math.random();
   const jammed = jamRoll > (gun.rel || 0.9);
   const decoyArmed = Boolean(s.decoy_armed);
@@ -603,6 +612,10 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
     : null;
   const vendettaMult = swornVendRow ? 1.08 : 1;
   const revWindow = await revengeWindowOpen(client, ch.account_id, victim.account_id);
+  const tungstenFireMult = Number(h.owned?.items?.mod_tungsten || 0) > 0 ? 1.12 : 1;
+  const warProfiteerActive = Boolean(atWarFire && h.owned?.hotLootFx?.activeSet?.id === 'wheelman' && h.owned?.skills?.has?.('executioner'));
+  const warProfiteerMult = warProfiteerActive ? 1.12 : 1;
+  const endgameWarMult = atWarFire ? (endgameMilestonesOf(levelOf(Number(ch.respect))).warDamageMult || 1) : 1;
   const fireModifiers: string[] = [];
   if (jammed) fireModifiers.push('jammed');
   if (decoyArmed) fireModifiers.push('decoy_armed');
@@ -613,6 +626,10 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
   if (patinaSteps > 0) fireModifiers.push(`heirloom_patina:${patinaSteps}`);
   if (swornVendRow) fireModifiers.push(swornVendRow.avenger_account === ch.account_id ? 'vendetta' : 'vendetta_inlaw');
   if (revWindow) fireModifiers.push('revenge_window');
+  if (tungstenFireMult !== 1) fireModifiers.push('mod:tungsten');
+  if (warProfiteerActive) fireModifiers.push('synergy:war_profiteer');
+  if (endgameWarMult !== 1) fireModifiers.push('endgame_war_authority');
+  if (vicKevlarMult !== 1) fireModifiers.push('victim_mod:kevlar');
   const gunFp = Number(gun.fp || 0);
   const rawEffective = Math.floor(
     fired
@@ -625,6 +642,9 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
       * doctrineFireMult
       * patinaMult
       * vendettaMult
+      * tungstenFireMult
+      * warProfiteerMult
+      * endgameWarMult
       * (revWindow ? M3.REVENGE_WINDOW_MULT : 1),
   );
   let effective = rawEffective;
@@ -1508,9 +1528,11 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
     bloodOathMult: bloodOath,
     warKillAttackerGangId: (kGangId && vGangId && kGangId !== vGangId) ? kGangId : null,
     warKillVictimGangId: (kGangId && vGangId && kGangId !== vGangId) ? vGangId : null,
+    warKillFired: fired,
     prelockedCharIds: ctx?.prelockedCharIds || null,
   });
   const warKill = Boolean(estate.warKill);
+  const warOfficerImpact = estate.warOfficerImpact || null;
   let hotLootDrop: Record<string, unknown> | null = null;
   if (!bully && vicLvl >= 10) {
     await client.query('SAVEPOINT kill_hl');
@@ -1536,7 +1558,7 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
     heat: fireHeat, heatNow: Number(ch.heat || 0), fired, effective, btk, energy: M3.FIRE_ENERGY, lootable,
     contraLoot, matLoot, matLootName: matLoot > 0 ? SHIPMENT.MATERIAL : null, hotLoot,
     ...(hotLootDrop ? { hotLootDrop } : {}),
-    orderLoot: estate.orderLoot || 0, bounty, jammed, warKill, hitman: hit, shootCdSeconds,
+    orderLoot: estate.orderLoot || 0, bounty, jammed, warKill, ...(warOfficerImpact ? { warOfficerImpact } : {}), hitman: hit, shootCdSeconds,
     levelGap: gap, zeroRep: bully,
     ...(bully ? { revengeWindowSeconds: Math.round(M3.REVENGE_WINDOW_MS / 1000) } : {}),
     ...(revWindow ? { revengeWindow: true } : {}),

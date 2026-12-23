@@ -283,7 +283,7 @@ export async function rollActivityHotLoot(
   const overrideP = process.env.HOT_LOOT_ACTIVITY_DROP_P != null ? Number(process.env.HOT_LOOT_ACTIVITY_DROP_P) : null;
   const dropP = overrideP != null
     ? Math.max(0, Math.min(1, overrideP))
-    : Math.max(0, Math.min(0.95, Number(dropChance || 0)));
+    : (Number(dropChance || 0) >= 1 ? 1 : Math.max(0, Math.min(0.95, Number(dropChance || 0))));
   const roll = Math.random();
   const dropped = pityReady || (dropP > 0 && roll < dropP);
   if (!dropped) {

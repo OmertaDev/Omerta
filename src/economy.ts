@@ -10,7 +10,7 @@ import { takeAccountDailyClaim } from './accountdaily.ts';
 import { recordContact } from './contacts.ts';
 import { grantMaterial, consumeMaterial } from './items.ts';
 import { GameError, assertStreetActor, bumpFamilyTask, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify, withCharacter } from './game.ts';
-import { CONSUMABLES, RACKETS, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, cityHourOf, matchSecretCombo, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf } from './rules.ts';
+import { CONSUMABLES, COMBAT_MODS, combatModOf, SHIPMENT, RACKETS, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, cityHourOf, matchSecretCombo, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const cargoCount: DomainValue = (cargo: DomainValue) => Object.values(cargo).reduce((a: DomainValue, n: DomainValue) => a + (n || 0), 0);
@@ -387,6 +387,33 @@ export async function salvageGarageCar(pool: DbPool, accountId: DomainValue, car
 
 // ═══════════════════ THE WORKSHOP (§5.4) ═══════════════════
 export async function craft(ch: CharacterRecord, itemId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  const mod = combatModOf(itemId);
+  if (mod) {
+    if (levelOf(Number(ch.respect || 0)) < mod.minLvl) {
+      throw new GameError('level', `${mod.name} unlocks at level ${mod.minLvl}.`);
+    }
+    if ((h.owned.items[mod.id] || 0) >= 1) {
+      throw new GameError('owned', `You already installed ${mod.name} on this character.`);
+    }
+    const cost = Math.floor(mod.cash
+      * ([...(h.owned.held || []), ...(h.owned.deedPerk || [])].includes('foundry') ? 0.75 : 1)
+      * npcMult(h, 'armorer', 2, UNDERWORLD.FX.CRAFT_MULT));
+    if (Number(ch.shipment || 0) < mod.steel) {
+      throw new GameError('units', `${mod.name} requires ${mod.steel} ${SHIPMENT.MATERIAL} (you hold ${Number(ch.shipment || 0)}).`);
+    }
+    if (Number(ch.cb || 0) < mod.cb) throw new GameError('cb', `Need ${mod.cb} crates of contraband.`);
+    if (Number(ch.cash) < cost) throw new GameError('cash', `Not enough pocket cash — ${mod.name} takes ${usd(cost)}.`);
+    ch.shipment = Number(ch.shipment || 0) - mod.steel;
+    ch.cb = Number(ch.cb) - mod.cb;
+    ch.cash = Number(ch.cash) - cost;
+    h.owned.items[mod.id] = 1;
+    await setItem(client, ch.id, mod.id, 1);
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: `craft:${mod.id}` });
+    await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: -mod.cb, reason: `craft:${mod.id}` });
+    await bumpStanding(client, h, ch, 'armorer', 2, { action: 'craft' });
+    await h.bumpDaily(client, ch.id, 'craft');
+    return { ok: true, op: 'craft_mod', item: mod.id, name: mod.name, effect: mod.effect, cost, crates: mod.cb, steel: mod.steel, catalogCount: COMBAT_MODS.length };
+  }
   const c = CONSUMABLES.find((x: DomainValue) => x.id === itemId);
   if (!c) throw new GameError('bad_item', 'No such craftable.');
   const cost = Math.floor(c.cost
@@ -438,6 +465,9 @@ export function itemEffectPreview(ch: CharacterRecord, itemId: DomainValue, owne
 }
 
 export async function useItem(ch: CharacterRecord, itemId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (combatModOf(itemId)) {
+    throw new GameError('passive_mod', 'Combat mods are passive upgrades — already active on your kit.');
+  }
   const c = CONSUMABLES.find((x: DomainValue) => x.id === itemId);
   const preview = itemEffectPreview(ch, itemId, h.owned, h.acct);
   const isStim = !!(c?.fx?.en || c?.fx?.nv);
@@ -567,6 +597,8 @@ export async function buyRacket(ch: CharacterRecord, racketId: DomainValue, clie
   await client.query('INSERT INTO character_rackets (character_id, racket_id) VALUES ($1,$2)', [ch.id, r.id]);
   h.owned.rackets.push(r.id);
   if (h.owned.racketLevels) h.owned.racketLevels[r.id] = 0;
+  await logCollect(client, ch.account_id, 'empire_rackets', r.id);
+  if (Array.isArray(h.owned.collectedRackets) && !h.owned.collectedRackets.includes(r.id)) h.owned.collectedRackets.push(r.id);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -r.cost, reason: `racket:buy:${r.id}` });
   return { ok: true, racket: r.id, name: r.name, income: r.income };
 }
@@ -622,6 +654,8 @@ export async function buyAsset(ch: CharacterRecord, assetId: DomainValue, client
   ch.cash = Number(ch.cash) - a.price - fee - tax;
   await client.query('INSERT INTO character_assets (character_id, asset_id) VALUES ($1,$2)', [ch.id, a.id]);
   h.owned.assets.push(a.id);
+  await logCollect(client, ch.account_id, 'empire_assets', a.id);
+  if (Array.isArray(h.owned.collectedAssets) && !h.owned.collectedAssets.includes(a.id)) h.owned.collectedAssets.push(a.id);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -(a.price + fee + tax), reason: `asset:buy:${a.id}` });
   await takeHouse(client, tax);
   return { ok: true, asset: a.id, name: a.name, income: a.income, spent: a.price + fee + tax };

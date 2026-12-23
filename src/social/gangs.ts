@@ -999,6 +999,168 @@ export async function declareWar(
   return { ok: true, rival: them.name, cost: warCost, until, spoilsPct: M3.WAR_SPOILS, mode, warBookPoolId: wbPool.id };
 }
 
+export interface WarActionDef {
+  readonly id: 'precinct_tipoff' | 'siege_artillery' | 'war_supply_drop';
+  readonly name: string;
+  readonly cost: number;
+  readonly cdHours: number;
+  readonly warOpsPoints: number;
+  readonly desc: string;
+}
+
+export const WAR_ACTIONS: readonly WarActionDef[] = Object.freeze([
+  Object.freeze({
+    id: 'precinct_tipoff',
+    name: 'Precinct Tip-Off',
+    cost: 150_000,
+    cdHours: 4,
+    warOpsPoints: 2,
+    desc: 'Bribe precinct dispatch: cuts family hit-search clocks vs your war enemy by 35% for 2h (+2 War Ops).',
+  }),
+  Object.freeze({
+    id: 'siege_artillery',
+    name: 'Siege Artillery Barrage',
+    cost: 350_000,
+    cdHours: 6,
+    warOpsPoints: 4,
+    desc: 'Strips enemy Stronghold fortifications and shaves 15% off their heaviest district garrison (+4 War Ops).',
+  }),
+  Object.freeze({
+    id: 'war_supply_drop',
+    name: 'Armory Supply Drop',
+    cost: 200_000,
+    cdHours: 4,
+    warOpsPoints: 2,
+    desc: 'Emergency crates straight into the family armory: +150 family ammo_bank rounds (+2 War Ops).',
+  }),
+]);
+
+export async function executeWarAction(
+  ch: CharacterRecord,
+  rawActionId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
+  if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss authorizes war-room operations.');
+  assertGangCommandActor(ch, 'authorize a war-room operation');
+  const actionKey = String(rawActionId || '').trim().toLowerCase();
+  const def = WAR_ACTIONS.find((a) => a.id === actionKey);
+  if (!def) {
+    throw new GameError('bad_action', `Unknown war action. Choose one of: ${WAR_ACTIONS.map((a) => a.id).join(', ')}.`);
+  }
+  const peek = (await client.query('SELECT id, war_with, war_until FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0];
+  if (!peek || !warActive(peek) || !peek.war_with) {
+    throw new GameError('no_war', 'Your family is not in an active war.');
+  }
+  const rivalId = String(peek.war_with);
+  // Canonical lock order: districts (sorted) -> gangs (sorted) -> street_tax LAST.
+  const lockedDistIds = new Set<string>();
+  if (def.id === 'siege_artillery') {
+    const rivalDists = (await client.query(
+      'SELECT id FROM districts WHERE holder_gang=$1 ORDER BY id ASC',
+      [rivalId],
+    )).rows as Array<{ id: string }>;
+    for (const d of rivalDists) {
+      await client.query('SELECT id FROM districts WHERE id=$1 FOR UPDATE', [d.id]);
+      lockedDistIds.add(String(d.id));
+    }
+  }
+  const [id1, id2] = [String(h.owned.gangId), rivalId].sort();
+  const g1 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
+  const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
+  const us = g1?.id === h.owned.gangId ? g1 : g2;
+  const them = g1?.id === h.owned.gangId ? g2 : g1;
+  if (!us || !them || !warActive(us) || String(us.war_with) !== String(them.id)) {
+    throw new GameError('no_war', 'Your family is not in an active war.');
+  }
+  const callerRole = await liveGangRole(client, h.owned.gangId, ch.id);
+  if (callerRole !== 'boss' && callerRole !== 'underboss') {
+    throw new GameError('rank', 'Only the boss or underboss authorizes war-room operations.');
+  }
+  const nowMs = Date.now();
+  const cdLeft = us.war_action_cd_until ? coolLeft(us.war_action_cd_until, nowMs) : 0;
+  if (cdLeft > 0) {
+    throw new GameError('cooldown', `War-room command is regrouping — ${coolWait(cdLeft)} until the next operation.`, { cooldownSeconds: cdLeft });
+  }
+  if (Number(us.treasury || 0) < def.cost) {
+    throw new GameError('treasury', `${def.name} requires ${usd(def.cost)} in the family treasury.`);
+  }
+  const nextCd = new Date(nowMs + def.cdHours * 3600 * 1000);
+  const nextTreasury = Number(us.treasury) - def.cost;
+  let tipoffUntil: Date | null = null;
+  let garrisonStripped = 0;
+  let hitDistrictId: string | null = null;
+  let strongholdsStripped = 0;
+  let ammoAdded = 0;
+
+  if (def.id === 'precinct_tipoff') {
+    tipoffUntil = new Date(nowMs + 2 * 3600 * 1000);
+    await client.query(
+      'UPDATE gangs SET treasury=$2, war_action_cd_until=$3, war_tipoff_until=$4 WHERE id=$1',
+      [us.id, nextTreasury, nextCd, tipoffUntil],
+    );
+  } else if (def.id === 'war_supply_drop') {
+    ammoAdded = 150;
+    await client.query(
+      'UPDATE gangs SET treasury=$2, war_action_cd_until=$3, ammo_bank=COALESCE(ammo_bank,0)+$4 WHERE id=$1',
+      [us.id, nextTreasury, nextCd, ammoAdded],
+    );
+    await h.ledger(client, { currency: 'ammo', amount: ammoAdded, reason: 'family:war_supply', counterparty: us.id });
+    if (h.owned.gang) h.owned.gang.ammo_bank = Number(us.ammo_bank || 0) + ammoAdded;
+  } else {
+    await client.query(
+      'UPDATE gangs SET treasury=$2, war_action_cd_until=$3 WHERE id=$1',
+      [us.id, nextTreasury, nextCd],
+    );
+    const heldRows = (await client.query(
+      'SELECT id, garrison FROM districts WHERE holder_gang=$1 ORDER BY garrison DESC, id ASC',
+      [them.id],
+    )).rows as Array<{ id: string; garrison: string | number }>;
+    const targetDist = heldRows.find((d) => lockedDistIds.has(String(d.id)));
+    if (targetDist) {
+      const curG = Math.max(0, Math.floor(Number(targetDist.garrison || 0)));
+      const floorG = Number(M3.SEIZE_BASE || 350_000);
+      if (curG > floorG) {
+        const nextG = Math.max(floorG, Math.floor(curG * 0.85));
+        garrisonStripped = curG - nextG;
+        if (garrisonStripped > 0) {
+          hitDistrictId = String(targetDist.id);
+          await client.query('UPDATE districts SET garrison=$2 WHERE id=$1', [hitDistrictId, nextG]);
+        }
+      }
+    }
+    const stripped = await client.query(
+      'UPDATE sov_structures SET siege_cd_until=NULL WHERE gang_id=$1 AND siege_cd_until IS NOT NULL AND siege_cd_until > now()',
+      [them.id],
+    );
+    strongholdsStripped = Number(stripped.rowCount || 0);
+  }
+
+  await h.ledger(client, { currency: 'cash', amount: -def.cost, reason: 'gang:war', counterparty: us.id });
+  if (h.owned.gang) h.owned.gang.treasury = nextTreasury;
+  await recordInfrastructureWarPoints(client, String(us.id), String(them.id), def.warOpsPoints);
+  const sinkShare = Math.floor(def.cost * 0.35);
+  if (sinkShare > 0) {
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [sinkShare]);
+  }
+  await h.track(client, ch.account_id, 'gang_war_action', { action: def.id, cost: def.cost, rival: them.id });
+  bus.emit(`gang:${them.id}`, { type: 'war_action', by: us.name, action: def.id, name: def.name });
+  return {
+    ok: true,
+    op: 'war_action',
+    action: def.id,
+    name: def.name,
+    cost: def.cost,
+    warOpsPoints: def.warOpsPoints,
+    cooldownSeconds: def.cdHours * 3600,
+    ...(tipoffUntil ? { tipoffUntil: tipoffUntil.toISOString() } : {}),
+    ...(ammoAdded > 0 ? { ammoAdded } : {}),
+    ...(garrisonStripped > 0 ? { garrisonStripped, districtId: hitDistrictId } : {}),
+    ...(strongholdsStripped > 0 ? { strongholdsStripped } : {}),
+  };
+}
+
 // Wave 7 — Negotiated Reparations Truce: an active war can be settled early by two-party
 // consent without granting a farmed `season_wars` point. Proposer offers 0–2000 bps (0–20%)
 // of their own treasury as reparations; when the rival accepts, reparations transfer treasury->treasury
