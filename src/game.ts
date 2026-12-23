@@ -373,17 +373,31 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
          WHERE owner_scope='account' AND owner_id=$2
            AND state IN ('active', 'stored')
            AND template_id IN ('item:belladonna_artifact', 'item:neighborhood_notebook')
-      ) t), '[]'::json) AS keepsakes`;
+      ) t), '[]'::json) AS keepsakes,
+      COALESCE((SELECT json_agg(t) FROM (
+        SELECT district, contraband_landed, freight_landed, drug_dealt
+          FROM district_pulse
+         WHERE price_block=$5::bigint AND district IN ($4::text, 'docks')
+      ) t), '[]'::json) AS district_pulses,
+      (SELECT row_to_json(t) FROM (
+        SELECT tr.district_id, tr.kind, tr.tier, tr.upkeep_at
+          FROM territory_rackets tr
+          JOIN gang_members gm ON gm.gang_id = tr.owner_gang
+         WHERE gm.character_id=$1 AND tr.district_id=$4::text
+         LIMIT 1
+      ) t) AS district_racket`;
   let bulk: DomainValue;
   let tailRes: DomainValue;
+  const curDistrict = String(ch.loc || 'docks');
+  const curBlock = priceBlock();
   if (isPool) {
     [bulk, tailRes] = await Promise.all([
       client.query(bulkSql, [ch.id, ch.account_id, today]),
-      client.query(tailSql, [ch.id, ch.account_id, needDeeds]),
+      client.query(tailSql, [ch.id, ch.account_id, needDeeds, curDistrict, curBlock]),
     ]);
   } else {
     bulk = await client.query(bulkSql, [ch.id, ch.account_id, today]);
-    tailRes = await client.query(tailSql, [ch.id, ch.account_id, needDeeds]);
+    tailRes = await client.query(tailSql, [ch.id, ch.account_id, needDeeds, curDistrict, curBlock]);
   }
   const tail = tailRes.rows[0] || {};
   const grp = new Map<DomainValue, DomainValue>();
@@ -543,10 +557,62 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
       keepsakeBonuses = keepsakeBonusesFromTemplateIds(ids);
     }
   } catch { keepsakeBonuses = NEUTRAL_KEEPSAKE_BONUSES; }
+  const districtSignals = (() => {
+    const nowMs = Date.now();
+    const tr = tail.district_racket || null;
+    let racketAura: Record<string, unknown> | null = null;
+    if (tr && tr.kind && tr.upkeep_at && (nowMs - new Date(tr.upkeep_at).getTime() < CONSTANTS.TERRITORY_UPKEEP_COLD_MS)) {
+      const kind = String(tr.kind);
+      const tier = Math.max(1, Number(tr.tier || 1));
+      const auraCopy: Record<string, { name: string; effect: string }> = {
+        chop_shop: { name: 'Chop Shop', effect: '+1 car salvage parts/steel, local steel refine & -20% workshop' },
+        counterfeiting: { name: 'Counterfeiting', effect: '-20% workshop & front production cash' },
+        protection: { name: 'Protection', effect: `+${5 * tier} bonus family ammo tithe on car melt` },
+        loansharking: { name: 'Loansharking', effect: '-20% Black Market listing fee' },
+        smuggling: { name: 'Smuggling', effect: '-10% Port smuggling interdiction risk' },
+        numbers: { name: 'Numbers', effect: '+5% Loud Hot Loot drop odds' },
+      };
+      const meta = auraCopy[kind] || { name: kind, effect: 'Active family racket aura' };
+      racketAura = { active: true, district: curDistrict, kind, tier, name: meta.name, effect: meta.effect };
+    }
+    const pulseRows: DomainValue[] = Array.isArray(tail.district_pulses) ? tail.district_pulses : [];
+    const herePulse = pulseRows.find((p) => String(p.district) === curDistrict) || null;
+    const docksPulse = pulseRows.find((p) => String(p.district) === 'docks') || null;
+    const pulses: Array<{ id: string; district: string; label: string; effect: string; count: number }> = [];
+    if (Number(docksPulse?.contraband_landed || 0) >= 2) {
+      pulses.push({
+        id: 'contraband_surge',
+        district: 'docks',
+        label: 'Docks Contraband Surge',
+        effect: '-10% Kitchen makings',
+        count: Number(docksPulse.contraband_landed),
+      });
+    }
+    if (Number(herePulse?.freight_landed || 0) >= 1) {
+      pulses.push({
+        id: 'freight_surge',
+        district: curDistrict,
+        label: 'Freight Surge',
+        effect: '-20% Front production cash',
+        count: Number(herePulse.freight_landed),
+      });
+    }
+    if (Number(herePulse?.drug_dealt || 0) >= 40) {
+      pulses.push({
+        id: 'drug_surge',
+        district: curDistrict,
+        label: 'Street Drug Surge',
+        effect: '+10% Loud Hot Loot odds',
+        count: Number(herePulse.drug_dealt),
+      });
+    }
+    return { district: curDistrict, racketAura, pulses };
+  })();
   const ownedResult = {
     catchupMult,
     estateBonuses,
     keepsakeBonuses,
+    districtSignals,
     completedDistrictStories,
     hotLootEquipped,
     hotLootUnequipped,
@@ -2180,6 +2246,7 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
       tierName: estateTierOf(Number(owned.estate.tier || 0))?.name || null } : null,
     estateBonuses,
     keepsakeBonuses: owned.keepsakeBonuses || NEUTRAL_KEEPSAKE_BONUSES,
+    districtSignals: owned.districtSignals || { district: ch.loc, racketAura: null, pulses: [] },
     endgameMilestones: endgameMilestonesOf(lvl),
     wallet: acct.wallet_address || null,
     minted: !!acct.minted, respawnTokens: Number(acct.respawn_tokens || 0),

@@ -99,6 +99,8 @@ interface InventoryItem {
   id: string;
   templateId: string;
   state?: string;
+  escrowed?: boolean;
+  durabilityRemaining?: number | null;
   createdAt?: string;
 }
 
@@ -491,33 +493,68 @@ export function register(app: FastifyInstance, { pool, auth }: RegisterContentDe
         }));
 
       const heldItems = [...(acctInv.items || []), ...(charInv.items || [])];
-      const toolTemplates = ['item:precision_lock_tool', 'item:quiet_pier_manifest', 'item:chassis_armor_kit'];
+      const toolTemplates = Object.keys(WorldGraph.DURABLE_TOOL_SPECS);
       const tools = toolTemplates.map((tplId) => {
-        const ownedItem = heldItems.find((i) => i.templateId === tplId && i.state === 'active');
+        const spec = WorldGraph.DURABLE_TOOL_SPECS[tplId];
+        const matching = heldItems
+          .filter((i) => i.templateId === tplId && i.state === 'active' && !i.escrowed)
+          .sort((a, b) => Number(a.durabilityRemaining ?? spec.maxDurability) - Number(b.durabilityRemaining ?? spec.maxDurability));
+        const ownedItem = matching[0] || null;
+        const durRem = ownedItem ? Number(ownedItem.durabilityRemaining ?? spec.maxDurability) : 0;
+        const maxDur = Math.max(spec.maxDurability, durRem);
+        const broken = Boolean(ownedItem && durRem < spec.wearCost);
+        const needsRepair = Boolean(ownedItem && durRem < spec.maxDurability);
+        const missingRepair = spec.repairInputs.filter((inp) => (stackMap.get(inp.templateId) || 0) < inp.quantity);
+        const hasCash = Number(ch.cash || 0) >= spec.cashCost;
+        const repairable = Boolean(ownedItem && needsRepair && missingRepair.length === 0 && hasCash);
+        const blockers: Array<{ label: string; message: string }> = [];
+        if (!ownedItem) {
+          blockers.push({ label: 'Craft at the Foundry/Docks bench', message: 'Craft at the Foundry/Docks bench' });
+        } else if (!needsRepair) {
+          blockers.push({ label: 'Full durability', message: 'Already at full durability.' });
+        } else {
+          if (!hasCash) blockers.push({ label: `Needs $${spec.cashCost}`, message: `Tool repair requires $${spec.cashCost}.` });
+          for (const m of missingRepair) {
+            blockers.push({ label: `Needs ${m.quantity}× ${m.title}`, message: `Missing ${m.quantity}× ${m.title}.` });
+          }
+        }
         return {
-          id: tplId,
+          id: ownedItem ? ownedItem.id : tplId,
+          templateId: tplId,
           title: templateTitle(tplId),
           owned: Boolean(ownedItem),
-          broken: false,
-          durabilityRemaining: ownedItem ? 100 : 0,
-          maxDurability: 100,
-          durabilityCost: 0,
-          repairInputs: [],
-          repairable: false,
-          blockedBy: ownedItem ? [] : [{ label: 'Craft at the Foundry bench', message: 'Craft at the Foundry bench' }],
-          action: null,
+          broken,
+          durabilityRemaining: durRem,
+          maxDurability: maxDur,
+          durabilityCost: spec.wearCost,
+          repairCashCost: spec.cashCost,
+          repairInputs: spec.repairInputs.map((inp) => ({
+            itemId: inp.templateId,
+            title: inp.title,
+            quantity: inp.quantity,
+          })),
+          repairable,
+          blockedBy: blockers,
+          action: repairable && ownedItem
+            ? { method: 'POST', path: `/v1/worldgraph/items/${encodeURIComponent(ownedItem.id)}/repair`, body: {} }
+            : null,
         };
       });
 
-      const inventory = (acctInv.stacks || []).map((s) => ({
-        itemId: s.templateId,
-        title: templateTitle(String(s.templateId)),
-        category: String(s.templateId).startsWith('mat') ? 'material' : 'item',
-        tradeable: false,
-        quantity: Number(s.qty || 0),
-        escrowed: 0,
-        maxOwned: 999,
-      }));
+      const inventory = (acctInv.stacks || []).map((s) => {
+        const tpl = WorldGraph.ITEM_TEMPLATES[String(s.templateId)] || null;
+        return {
+          itemId: s.templateId,
+          title: templateTitle(String(s.templateId)),
+          category: String(s.templateId).startsWith('mat') ? 'material' : 'item',
+          tradeable: String(s.templateId).startsWith('mat:') || String(s.templateId).startsWith('material:'),
+          quantity: Number(s.qty || 0),
+          escrowed: 0,
+          maxOwned: 999,
+          ...(tpl?.sources ? { sources: tpl.sources } : {}),
+          ...(tpl?.uses ? { uses: tpl.uses } : {}),
+        };
+      });
 
       const rawListings: MarketListingRow[] = Array.isArray(marketData?.listings) ? marketData.listings : [];
       const exchangeListings = rawListings.slice(0, 20).map((l) => {

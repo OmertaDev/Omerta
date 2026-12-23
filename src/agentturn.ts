@@ -1,7 +1,7 @@
 import type { AccountPersistentRecord, CharacterRecord, DomainRow, DomainValue, OwnedState, Queryable } from './types.ts';
 // THE AGENT TURN — one compact, personalized observation for an autonomous player. Agent reads share
 import crypto from 'node:crypto';
-import { ASSETS, BLACK_MARKET, BOXING, BUSINESSES, CLUES, COMBAT_MODS, CONSTANTS, CONVOY, CORNER, CRIMES, DISTRICTS, DRUGS, DUELS, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, HOT_LOOT_UPGRADE, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, UNDERWORLD, VESTS, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, hotLootUpgradeCostOf, kitchenOf, ladderFx, levelOf, loanOwed, makingsPriceOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, tradeRankIdx, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
+import { ASSETS, BLACK_MARKET, BOXING, BUSINESSES, CLUES, COMBAT_MODS, CONSTANTS, CONSUMABLES, CONVOY, CORNER, CRIMES, DISTRICTS, DRUGS, DUELS, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, HOT_LOOT_UPGRADE, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, RACES, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, UNDERWORLD, VESTS, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, hotLootUpgradeCostOf, kitchenOf, ladderFx, levelOf, loanOwed, makingsPriceOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, tradeRankIdx, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
 import { activeOrdinance } from './commission.ts';
 import { carChoiceQuote } from './car-choices.ts';
 import { healCostOf, npcMult, npcTier, view } from './game.ts';
@@ -13,7 +13,7 @@ import { FRONT_WORKSHOP_PRODUCTS, STOCKABLE_GOODS, STOCK_LOT_UNITS, businessesOf
 import { territoryOf } from './territory.ts';
 import { convoyBoard } from './convoy.ts';
 import { loanBoard } from './loans.ts';
-import { marketBoard } from './market.ts';
+import { WG_TRADEABLE_MATERIALS, marketBoard, wgMaterialMarketBoard } from './market.ts';
 import { crewBoard } from './crew.ts';
 import { marriedPartnerAccount } from './dynasty.ts';
 import { getDaily, missionReadiness, onboardBoard } from './growth.ts';
@@ -23,7 +23,8 @@ import { exploreBoard } from './explore.ts';
 import { crimeRequiresMinigame } from './crime-minigame.ts';
 import { REQUIRED_PUZZLE_MISSIONS } from './task-puzzle-jobs.ts';
 import { CONCESSION_MIN_RAISE, MUNICIPAL_CONCESSIONS, capoDirectivesBoard, manhuntBoard, ricoBoard, tacticalBridgesOf } from './syndicate.ts';
-import { getHotLootBoard, getHotLootMarket } from './hotloot.ts';
+import { getHotLootBoard, getHotLootMarket, hotLootMaterialUpgradeCostOf } from './hotloot.ts';
+import { inventoryBoard, isSteelMaterialTemplate } from './items.ts';
 import { referendumBoard } from './referendum.ts';
 import { WAR_ACTIONS } from './social/gangs.ts';
 import { hustleBoard } from './hustle.ts';
@@ -33,7 +34,7 @@ import { favorBoard } from './favors.ts';
 import { cornerBoard } from './corner.ts';
 import { speakeasyOwnedOf } from './speakeasy.ts';
 import { cluePuzzleOf, publicCluePuzzle } from './clue-puzzles.ts';
-import { cityEncountersBoard, loadMysteryProjection } from './worldgraph.ts';
+import { DURABLE_TOOL_SPECS, cityEncountersBoard, loadMysteryProjection, recipeCatalogView } from './worldgraph.ts';
 import { FLASHPOINT_COOP_NERVE, FLASHPOINT_ROLES } from './flashpoints.ts';
 
 const RANKING = Object.freeze({
@@ -2349,7 +2350,21 @@ async function hotLootAndActivityActions(
           basis: 'Salvages surplus common Hot Loot into Tip-Off Gauge pity progress.' }));
       }
 
-      // Endgame Agent Parity #1: Upgrade equipped Hot Gear (+1..+MAX) via duplicate catalyst or surplus cash.
+      // Load conserved materials & durable tools once for tempering, tool craft/repair, catalyst bench, and WG exchange.
+      let wgAcctInv: { stacks: Array<{ templateId: string; qty: number }>; items: Array<{ id: string; templateId: string; state: string; escrowed: boolean; durabilityRemaining?: number | null }> } = { stacks: [], items: [] };
+      let wgCharInv: { stacks: Array<{ templateId: string; qty: number }>; items: Array<{ id: string; templateId: string; state: string; escrowed: boolean; durabilityRemaining?: number | null }> } = { stacks: [], items: [] };
+      try {
+        wgAcctInv = await inventoryBoard(db, { scope: 'account', id: String(ch.account_id) });
+        wgCharInv = await inventoryBoard(db, { scope: 'character', id: String(ch.id) });
+      } catch { /* optional worldgraph inventory */ }
+      const matCounts = new Map<string, number>();
+      for (const s of wgAcctInv.stacks || []) matCounts.set(s.templateId, (matCounts.get(s.templateId) || 0) + Number(s.qty || 0));
+      const heldMatQty = (tpl: string) => (isSteelMaterialTemplate(tpl)
+        ? (matCounts.get('mat:scrap_steel') || 0) + (matCounts.get('material:salvaged_steel') || 0)
+        : (matCounts.get(tpl) || 0));
+      const neededMaterials = new Map<string, number>();
+
+      // Endgame Agent Parity #1: Upgrade equipped Hot Gear (+1..+MAX) via duplicate catalyst, 50%-cash material tempering, or surplus cash.
       const tierRank: Record<string, number> = { common: 1, uncommon: 2, rare: 3, epic: 4, immortal: 5 };
       const upgradeTarget = items
         .filter((i: DomainValue) => i.kind === 'gear' && i.equipped && !i.listed && Number(i.upgradeLevel || 0) < HOT_LOOT_UPGRADE.MAX_LEVEL)
@@ -2360,6 +2375,8 @@ async function hotLootAndActivityActions(
           c.id !== upgradeTarget.id && !c.equipped && !c.listed
           && (tierRank[c.tier] || 0) >= (tierRank[upgradeTarget.tier] || 0)
           && c.tier !== 'immortal');
+        const matPlan = hotLootMaterialUpgradeCostOf(upgradeTarget.tier, curUp);
+        const hasAllTemperMats = Boolean(matPlan && matPlan.materials.every((m) => heldMatQty(m.templateId) >= m.qty));
         if (catalyst) {
           out.push(valued({
             id: `hotloot:upgrade:${upgradeTarget.id}`, kind: 'hotloot_upgrade',
@@ -2368,7 +2385,21 @@ async function hotLootAndActivityActions(
             cost: {}, reward: { upgradeLevel: curUp + 1, itemId: upgradeTarget.itemId }, risk: { level: 'none' },
           }, { inventory: 650 + (tierRank[upgradeTarget.tier] || 1) * 180, confidence: 0.95,
             basis: 'Upgrades equipped Hot Gear using a duplicate/spare catalyst with zero cash outlay.' }));
+        } else if (matPlan && hasAllTemperMats && cash - matPlan.cash >= reserve) {
+          out.push(valued({
+            id: `hotloot:upgrade:${upgradeTarget.id}`, kind: 'hotloot_upgrade',
+            label: `Temper ${upgradeTarget.name} to +${curUp + 1} with materials ($${matPlan.cash.toLocaleString()})`,
+            method: 'POST', path: `/v1/hot-loot/${upgradeTarget.id}/upgrade`, body: { useMaterials: true }, executable: true,
+            cost: { cash: matPlan.cash, materials: matPlan.materials }, reward: { upgradeLevel: curUp + 1, itemId: upgradeTarget.itemId }, risk: { level: 'none' },
+          }, { cash: -Math.round(matPlan.cash * 0.2), inventory: matPlan.cash + 700 + (tierRank[upgradeTarget.tier] || 1) * 140, confidence: 0.92,
+            basis: 'Tempers equipped Hot Gear with conserved materials at 50% cash discount.' }));
         } else {
+          if (matPlan) {
+            for (const m of matPlan.materials) {
+              const deficit = m.qty - heldMatQty(m.templateId);
+              if (deficit > 0) neededMaterials.set(m.templateId, Math.max(neededMaterials.get(m.templateId) || 0, deficit));
+            }
+          }
           const upCost = hotLootUpgradeCostOf(upgradeTarget.tier, curUp);
           if (upCost > 0 && cash - upCost >= reserve + 25_000) {
             out.push(valued({
@@ -2380,6 +2411,165 @@ async function hotLootAndActivityActions(
               basis: 'Invests surplus cash into upgrading equipped Hot Gear.' }));
           }
         }
+      }
+
+      // Durable Tool Repair & WorldGraph Tool Crafting
+      const allWgItems = [...(wgAcctInv.items || []), ...(wgCharInv.items || [])].filter((i) => i.state === 'active' && !i.escrowed);
+      const wornTool = allWgItems
+        .map((i) => {
+          const spec = DURABLE_TOOL_SPECS[i.templateId];
+          if (!spec) return null;
+          const rem = i.durabilityRemaining == null ? spec.maxDurability : Number(i.durabilityRemaining);
+          return rem < Math.max(spec.wearCost, 50) ? { item: i, spec, rem } : null;
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        .sort((a, b) => a.rem - b.rem)[0];
+      if (wornTool) {
+        const canMat = wornTool.spec.repairInputs.every((inp) => heldMatQty(inp.templateId) >= inp.quantity);
+        if (canMat && cash - wornTool.spec.cashCost >= reserve) {
+          out.push(valued({
+            id: `worldgraph:repair:${wornTool.item.id}`, kind: 'worldgraph_repair',
+            label: `Repair worn ${wornTool.item.templateId.replace(/^item:/, '').replace(/_/g, ' ')} (${wornTool.rem}/${wornTool.spec.maxDurability})`,
+            method: 'POST', path: `/v1/worldgraph/items/${wornTool.item.id}/repair`, body: {}, executable: true,
+            cost: { cash: wornTool.spec.cashCost }, reward: { durability: wornTool.spec.maxDurability }, risk: { level: 'none' },
+          }, { cash: -wornTool.spec.cashCost, inventory: wornTool.spec.cashCost + 650, confidence: 0.95,
+            basis: 'Restores worn durable workshop tool to full durability before it breaks.' }));
+        } else {
+          for (const inp of wornTool.spec.repairInputs) {
+            const deficit = inp.quantity - heldMatQty(inp.templateId);
+            if (deficit > 0) neededMaterials.set(inp.templateId, Math.max(neededMaterials.get(inp.templateId) || 0, deficit));
+          }
+        }
+      }
+
+      const ownedToolTemplates = new Set(allWgItems.map((i) => i.templateId));
+      const priorityToolRecipes = ['recipe:tuner_rig', 'recipe:signal_jammer', 'recipe:cornerman_kit', 'recipe:precision_lock_tool'];
+      try {
+        const wgRecipes = recipeCatalogView(ch, owned, wgAcctInv, null);
+        const craftableTool = priorityToolRecipes
+          .map((rid) => wgRecipes.find((r: DomainValue) => r.id === rid))
+          .find((r: DomainValue) => {
+            if (!r?.available) return false;
+            const outTpl = r.outputs?.[0]?.templateId;
+            return outTpl && !ownedToolTemplates.has(outTpl) && cash - Number(r.cashCost || 0) >= reserve;
+          });
+        if (craftableTool) {
+          out.push(valued({
+            id: `worldgraph:craft:${craftableTool.id}`, kind: 'worldgraph_craft',
+            label: `Craft durable tool: ${craftableTool.title} ($${Number(craftableTool.cashCost || 0)})`,
+            method: 'POST', path: `/v1/worldgraph/recipes/${craftableTool.id}/craft`, body: {}, executable: true,
+            cost: { cash: Number(craftableTool.cashCost || 0) }, reward: { recipeId: craftableTool.id }, risk: { level: 'none' },
+          }, { cash: -Number(craftableTool.cashCost || 0), inventory: Number(craftableTool.cashCost || 0) + 950, respect: 3, confidence: 0.92,
+            basis: 'Crafts a reusable durable tool from salvaged materials for passive combat/race/front/training edge.' }));
+        }
+      } catch { /* optional worldgraph recipe scan */ }
+
+      // Kitchen Quality Catalyst Bench (2 stash + 1 salvage_parts -> Bootleg Nitrous or quality-scaled consumables)
+      if (heldMatQty('mat:salvage_parts') >= 1) {
+        const bestStash = (owned?.stash || [])
+          .filter((s: DomainValue) => Number(s.qty || 0) >= 2)
+          .sort((a: DomainValue, b: DomainValue) => Number(b.quality || 1) - Number(a.quality || 1))[0];
+        if (bestStash) {
+          const nosCar = (owned?.cars || []).find((c: DomainValue) => Number(c.nos || 0) < RACES.NOS_MAX);
+          const highQ = Number(bestStash.quality || 1) >= 1.2;
+          const mode = nosCar ? 'nitrous' : 'tonic';
+          out.push(valued({
+            id: `workshop:catalyst:${mode}:${bestStash.drug_id}`, kind: 'workshop_catalyst',
+            label: mode === 'nitrous'
+              ? `Run Kitchen Catalyst: charge Bootleg Nitrous from ${bestStash.drug_id}`
+              : `Run Kitchen Catalyst: refine ${bestStash.drug_id} into street consumables`,
+            method: 'POST', path: '/v1/workshop/catalyst',
+            body: { mode, drugId: String(bestStash.drug_id), ...(nosCar ? { carId: String(nosCar.id) } : {}) }, executable: true,
+            cost: { stash: { [String(bestStash.drug_id)]: 2 }, materials: [{ templateId: 'mat:salvage_parts', qty: 1 }] },
+            reward: { mode, highQuality: highQ }, risk: { level: 'none' },
+          }, { inventory: highQ ? 1200 : 700, respect: 2, confidence: 0.9,
+            basis: 'Converts cooked Kitchen stash + Salvage Parts into Bootleg Nitrous or quality-scaled consumables.' }));
+        }
+      }
+
+      // Trade-Good Discounted Workshop Crafts (-50% cash, -1 crate)
+      const cargoMap = (owned?.cargo || {}) as Record<string, number>;
+      const ownedItemsMap = (owned?.items || {}) as Record<string, number>;
+      const cargoCraftOptions: Array<{ itemId: string; goods: string[]; need: boolean }> = [
+        { itemId: 'medkit', goods: ['penicillin'], need: Number(ch.health || 100) < 90 || Number(ownedItemsMap.medkit || 0) < 1 },
+        { itemId: 'shot', goods: ['coffee'], need: Number(ownedItemsMap.shot || 0) < 1 },
+        { itemId: 'burnershoes', goods: ['gin', 'shine', 'nylons', 'silk'], need: Number(ch.heat || 0) >= 35 && Number(ownedItemsMap.burnershoes || 0) < 1 },
+      ];
+      for (const opt of cargoCraftOptions) {
+        if (!opt.need) continue;
+        const spec = CONSUMABLES.find((it: { id: string }) => it.id === opt.itemId) as { id: string; name: string; cost?: number; cb?: number; minLvl?: number } | undefined;
+        if (!spec || lvl < (spec.minLvl || 1)) continue;
+        const goodId = opt.goods.find((g) => Number(cargoMap[g] || 0) >= 1);
+        if (!goodId) continue;
+        const discCash = Math.floor(Number(spec.cost || 0) * 0.5);
+        const discCb = Math.max(0, Number(spec.cb || 0) - 1);
+        if (Number(ch.cb || 0) >= discCb && cash - discCash >= reserve) {
+          out.push(valued({
+            id: `workshop:craft:${opt.itemId}:cargo:${goodId}`, kind: 'workshop_craft_mod',
+            label: `Craft ${spec.name} using ${goodId} cargo (-50% cash, -1 crate)`,
+            method: 'POST', path: `/v1/workshop/craft/${opt.itemId}`, body: { useCargo: true, goodId }, executable: true,
+            cost: { cash: discCash, cb: discCb, cargo: { [goodId]: 1 } }, reward: { itemId: opt.itemId }, risk: { level: 'none' },
+          }, { cash: -discCash, inventory: Number(spec.cost || 500) + 250, confidence: 0.9,
+            basis: 'Uses matching trade-good cargo in the Workshop to halve cash cost and save 1 crate.' }));
+          break;
+        }
+      }
+
+      // Material Exchange Market-Making (/v1/market/wg): buy missing materials for tempering/repairs, list surplus stacks for human crafters.
+      if (!witproActive(ch)) {
+        const BENCH_PRICE: Record<string, number> = {
+          'mat:scrap_steel': 220,
+          'material:salvaged_steel': 220,
+          'mat:salvage_parts': 240,
+          'mat:wire': 260,
+          'material:hardened_steel': 550,
+        };
+        try {
+          const wgBoard = await wgMaterialMarketBoard(db, { limit: 40 });
+          const wgListings = Array.isArray(wgBoard.listings) ? wgBoard.listings : [];
+          if (neededMaterials.size > 0) {
+            const matchBuy = wgListings
+              .filter((l: DomainValue) => {
+                if (String(l.sellerAccountId || '') === String(ch.account_id)) return false;
+                const tpl = String(l.templateId || '');
+                const wanted = neededMaterials.has(tpl)
+                  || (isSteelMaterialTemplate(tpl) && (neededMaterials.has('mat:scrap_steel') || neededMaterials.has('material:salvaged_steel')));
+                if (!wanted) return false;
+                const unitP = Number(l.price || 0) / Math.max(1, Number(l.qty || 1));
+                const bench = BENCH_PRICE[tpl] || 300;
+                return Number(l.price || 0) > 0 && unitP <= bench * 1.35 && cash - Number(l.price) >= reserve + 500;
+              })
+              .sort((a: DomainValue, b: DomainValue) => (Number(a.price) / Math.max(1, Number(a.qty))) - (Number(b.price) / Math.max(1, Number(b.qty))))[0];
+            if (matchBuy) {
+              out.push(valued({
+                id: `wg:market:buy:${matchBuy.id}`, kind: 'wg_market_buy',
+                label: `Buy ${matchBuy.qty}× ${matchBuy.title || matchBuy.templateId} on Material Exchange ($${Number(matchBuy.price).toLocaleString()})`,
+                method: 'POST', path: `/v1/market/wg/${matchBuy.id}/buy`, body: {}, executable: true,
+                cost: { cash: Number(matchBuy.price) }, reward: { templateId: matchBuy.templateId, qty: Number(matchBuy.qty) }, risk: { level: 'none' },
+              }, { cash: -Math.round(Number(matchBuy.price) * 0.25), inventory: Number(matchBuy.price) + 450, confidence: 0.9,
+                basis: 'Acquires missing conserved materials from the shared Material Exchange for tempering or tool repair.' }));
+            }
+          }
+          const myOpenWg = wgListings.filter((l: DomainValue) => String(l.sellerAccountId || '') === String(ch.account_id)).length;
+          if (myOpenWg < 3) {
+            const surplusEntry = Object.keys(WG_TRADEABLE_MATERIALS)
+              .map((tpl) => ({ tpl, qty: matCounts.get(tpl) || 0 }))
+              .filter((e) => e.qty >= 8 && !neededMaterials.has(e.tpl))
+              .sort((a, b) => b.qty - a.qty)[0];
+            if (surplusEntry) {
+              const sellQty = Math.min(4, surplusEntry.qty - 4);
+              const totalPrice = Math.max(100, sellQty * (BENCH_PRICE[surplusEntry.tpl] || 250));
+              out.push(valued({
+                id: `wg:market:list:${surplusEntry.tpl}`, kind: 'wg_market_list',
+                label: `List ${sellQty}× ${WG_TRADEABLE_MATERIALS[surplusEntry.tpl].title} on Material Exchange ($${totalPrice.toLocaleString()})`,
+                method: 'POST', path: '/v1/market/wg/list',
+                body: { templateId: surplusEntry.tpl, qty: sellQty, price: totalPrice }, executable: true,
+                cost: { materials: [{ templateId: surplusEntry.tpl, qty: sellQty }] }, reward: { expectedCash: Math.floor(totalPrice * 0.95) }, risk: { level: 'none' },
+              }, { cash: Math.floor(totalPrice * 0.5), inventory: Math.floor(totalPrice * 0.3), confidence: 0.85,
+                basis: 'Supplies surplus salvaged crafting materials to human and agent crafters on /v1/market/wg.' }));
+            }
+          }
+        } catch { /* optional wg material exchange scan */ }
       }
 
       // Endgame Agent Parity #2: Buy rare/epic Hot Gear off the player marketplace when upgrading loadout.

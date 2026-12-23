@@ -23,6 +23,7 @@ import {
   inventoryBoard,
   isSteelMaterialTemplate,
   mintItem,
+  repairItemDurability,
   retrieveStoredAccountItem,
   storeAccountItem,
 } from './items.ts';
@@ -146,15 +147,15 @@ export const ITEM_TEMPLATES: DomainValue = Object.freeze({
   },
   'mat:wire': {
     title: 'Copper Wire',
-    description: 'Insulated copper wiring stripped from switchboards, cargo rigs, and tech/watch Hot Loot.',
-    sources: ['Garage Car Salvage', 'District Drills', 'Newsstand / Front Workshop', 'Tech/Watch Hot Loot Salvage'],
-    uses: ['Wire Bypass Rig', 'Lock Tools', 'Quiet Pier Manifest', 'Signal Jammer', 'Cornerman Kit', 'Hot Gear Tempering'],
+    description: 'Insulated copper wiring stripped from switchboards, cargo rigs, Port runs, Cartel routs, and tech/watch Hot Loot.',
+    sources: ['Garage Car Salvage', 'District Drills', 'Port Runs (L15+)', 'Cartel Routs', 'Front Workshop', 'Tech/Watch Hot Loot Salvage'],
+    uses: ['Wire Bypass Rig', 'Lock Tools', 'Quiet Pier Manifest', 'Signal Jammer', 'Cornerman Kit', 'Tool Repairs', 'Hot Gear Tempering'],
   },
   'mat:salvage_parts': {
     title: 'Salvage Parts',
-    description: 'Machined gears, linkages, and fittings recovered from industrial scrap and Hot Loot.',
-    sources: ['Garage Car Salvage', 'District Drills', 'Timed Cases', 'Front Workshop', 'Hot Loot Salvage'],
-    uses: ['Chassis Armor Kit', 'Quiet Pier Manifest', 'Tuner Rig', 'Cornerman Kit', 'Kitchen Catalyst', 'Hot Gear Tempering'],
+    description: 'Machined gears, linkages, and fittings recovered from industrial scrap, Port runs, Cartel raids, and Hot Loot.',
+    sources: ['Garage Car Salvage', 'District Drills', 'Timed Cases', 'Port Runs', 'Cartel Raids', 'Front Workshop', 'Hot Loot Salvage'],
+    uses: ['Chassis Armor Kit', 'Quiet Pier Manifest', 'Tuner Rig', 'Cornerman Kit', 'Kitchen Catalyst', 'Tool Repairs', 'Hot Gear Tempering'],
   },
   'item:precision_lock_tool': {
     title: 'Precision Lock Tool',
@@ -1978,6 +1979,130 @@ export async function salvageGarageCar(client: PoolClientLike, accountId: Domain
     await grantMaterial(client, { scope: 'account', id: accountId }, out.templateId, out.quantity);
   }
   return { ok: true, recipeId, carId };
+}
+
+export interface DurableToolSpec {
+  readonly templateId: string;
+  readonly maxDurability: number;
+  readonly wearCost: number;
+  readonly cashCost: number;
+  readonly repairInputs: readonly { readonly templateId: string; readonly title: string; readonly quantity: number }[];
+}
+
+export const DURABLE_TOOL_SPECS: Readonly<Record<string, DurableToolSpec>> = Object.freeze({
+  'item:precision_lock_tool': {
+    templateId: 'item:precision_lock_tool',
+    maxDurability: 100,
+    wearCost: 25,
+    cashCost: 150,
+    repairInputs: [{ templateId: 'mat:wire', title: 'Copper Wire', quantity: 1 }],
+  },
+  'item:quiet_pier_manifest': {
+    templateId: 'item:quiet_pier_manifest',
+    maxDurability: 100,
+    wearCost: 20,
+    cashCost: 150,
+    repairInputs: [{ templateId: 'mat:salvage_parts', title: 'Salvage Parts', quantity: 1 }],
+  },
+  'item:signal_jammer': {
+    templateId: 'item:signal_jammer',
+    maxDurability: 100,
+    wearCost: 25,
+    cashCost: 250,
+    repairInputs: [{ templateId: 'mat:wire', title: 'Copper Wire', quantity: 1 }],
+  },
+  'item:tuner_rig': {
+    templateId: 'item:tuner_rig',
+    maxDurability: 100,
+    wearCost: 20,
+    cashCost: 225,
+    repairInputs: [{ templateId: 'mat:salvage_parts', title: 'Salvage Parts', quantity: 1 }],
+  },
+  'item:cornerman_kit': {
+    templateId: 'item:cornerman_kit',
+    maxDurability: 100,
+    wearCost: 20,
+    cashCost: 200,
+    repairInputs: [{ templateId: 'mat:salvage_parts', title: 'Salvage Parts', quantity: 1 }],
+  },
+});
+
+export function durableToolSpecOf(templateId: string): DurableToolSpec | null {
+  return Object.hasOwn(DURABLE_TOOL_SPECS, templateId) ? DURABLE_TOOL_SPECS[templateId] : null;
+}
+
+export async function repairDurableTool(
+  client: PoolClientLike,
+  accountId: unknown,
+  ch: CharacterRecord,
+  h: ActionContext,
+  itemOrTemplateId: unknown,
+) {
+  assertStreetActor(ch, { msgs: { jailed: 'Cannot repair workshop tools from lockup.' } });
+  const target = String(itemOrTemplateId || '').trim();
+  if (!target) throw new GameError('item_unavailable', 'Select a durable workshop tool to repair.');
+  const owners = [
+    { scope: 'account' as const, id: String(accountId) },
+    { scope: 'character' as const, id: String(ch.id) },
+  ];
+  const probe = (await client.query(
+    `SELECT i.id, i.template_id, s.remaining
+       FROM item_instances i
+       LEFT JOIN item_durability_states s ON s.item_id = i.id
+      WHERE ((i.owner_scope='account' AND i.owner_id=$1) OR (i.owner_scope='character' AND i.owner_id=$2))
+        AND (i.id=$3 OR i.template_id=$3)
+        AND i.state='active'
+        AND NOT EXISTS (SELECT 1 FROM operation_escrow e WHERE e.item_id = i.id)
+      ORDER BY COALESCE(s.remaining, 100) ASC, i.created_at ASC, i.id ASC
+      LIMIT 1
+      FOR UPDATE OF i`,
+    [String(accountId), String(ch.id), target],
+  )).rows[0];
+  if (!probe) throw new GameError('item_unavailable', 'No active repairable workshop tool found.');
+  const tplId = String(probe.template_id);
+  const spec = durableToolSpecOf(tplId);
+  if (!spec) throw new GameError('not_repairable', 'That item does not use workshop tool durability.');
+  const curDur = probe.remaining == null ? spec.maxDurability : Number(probe.remaining);
+  if (curDur >= spec.maxDurability) {
+    throw new GameError('tool_full', `${ITEM_TEMPLATES[tplId]?.title || tplId} is already at full durability.`);
+  }
+  const aura = h?.owned?.gangId && ch.loc
+    ? await activeDistrictRacketAura(client, h.owned.gangId, ch.loc)
+    : null;
+  const discountMult = aura?.active && aura.workshopDiscountMult ? Number(aura.workshopDiscountMult) : 1;
+  const effectiveCash = Math.max(1, Math.floor(spec.cashCost * discountMult));
+  if (Number(ch.cash) < effectiveCash) {
+    throw new GameError('cash', `Tool repair requires $${effectiveCash}.`);
+  }
+  const matOwner = { scope: 'account' as const, id: String(accountId) };
+  for (const inp of spec.repairInputs) {
+    if (isSteelMaterialTemplate(inp.templateId)) {
+      await consumeSteelMaterial(client, matOwner, inp.templateId, inp.quantity);
+    } else {
+      await consumeMaterial(client, matOwner, inp.templateId, inp.quantity);
+    }
+  }
+  ch.cash = Number(ch.cash) - effectiveCash;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -effectiveCash, reason: 'craft:tool_repair' });
+  const repaired = await repairItemDurability(client, owners, String(probe.id), spec.maxDurability);
+  if (!repaired) throw new GameError('item_unavailable', 'Tool could not be repaired.');
+  const title = ITEM_TEMPLATES[tplId]?.title || tplId;
+  return {
+    ok: true,
+    op: 'tool_repair',
+    cashCost: effectiveCash,
+    inputsConsumed: spec.repairInputs.map((i) => ({ templateId: i.templateId, title: i.title, quantity: i.quantity })),
+    receipt: {
+      tool: {
+        id: repaired.itemId,
+        templateId: tplId,
+        title,
+        durabilityBefore: repaired.durabilityBefore,
+        durabilityAfter: repaired.durabilityAfter,
+        maxDurability: spec.maxDurability,
+      },
+    },
+  };
 }
 
 export async function executeCraftRecipe(client: PoolClientLike, accountId: unknown, ch: CharacterRecord, h: ActionContext, recipeId: unknown) {

@@ -17,6 +17,7 @@ import {
   cancelMysteryInstance,
   salvageGarageCar,
   executeCraftRecipe,
+  repairDurableTool,
   worldGraphOperationsBoard,
   openWorldGraphOperation,
   getWorldGraphOperationBoard,
@@ -114,6 +115,10 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       const item = await transferItem(client, { scope: 'account', id: req.user.sub }, { scope: 'character', id: ch.id }, req.params.itemId);
       return { ok: true, kind: 'assign_current_character', item };
     }));
+
+  app.post('/v1/worldgraph/items/:itemId/repair', mutEmpty, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      repairDurableTool(client, req.user.sub, ch, h, req.params.itemId)));
 
   app.get('/v1/worldgraph/recipes', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
