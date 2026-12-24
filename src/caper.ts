@@ -345,7 +345,7 @@ export async function caperBoard(db: Queryable, ch: CharacterRecord, query: Reco
   } | undefined;
   const ghostClaimRow = (await db.query(
     `SELECT 1 AS claimed FROM account_daily_claims
-      WHERE account_id = $1 AND day = $2 AND scope = 'daily_caper_ghost' AND claim_key = 'beat'
+      WHERE account_id = $1 AND day = $2 AND scope = 'daily_caper_ghost' AND claim_id = 'beat'
       LIMIT 1`,
     [ch.account_id, today],
   ).catch(() => ({ rows: [] }))).rows[0];
