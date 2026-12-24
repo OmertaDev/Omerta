@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, cleanText, skillMult, bumpMastery, effectiveStat, masteryFx } from './game.ts';
 import { publicCaperSeedBoard } from './caper.ts';
 import { featuredCommunityCase } from './ux.ts';
-import { SPEAKEASY, DISTRICTS, speakeasyTierOf, speakeasyRoundOf, speakeasyBottleOf, levelOf, renownRankOf, decorStyleOf, styleUnlockOf, assessedValueOf, SKILLS, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, energyCapOf, assetEnergyCap, nerveCapOf, ladderFx } from './rules.ts';
+import { SPEAKEASY, DISTRICTS, speakeasyTierOf, speakeasyRoundOf, speakeasyBottleOf, levelOf, renownRankOf, decorStyleOf, styleUnlockOf, assessedValueOf, SKILLS, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, energyCapOf, assetEnergyCap, nerveCapOf, ladderFx, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy, masteryLvlOf } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { pactActive } from './diplomacy.ts';
 import { estateBonusesOf } from './estate.ts';
@@ -267,7 +267,9 @@ export async function visitSpeakeasy(ch: CharacterRecord, owner: DomainValue, di
   await h.ledger(client, { characterId: owner.id, currency: 'cash', amount: net, reason: 'speakeasy:round', counterparty: ch.id });
   const cellarBefore = Math.max(0, Number(row.cellar_units || 0));
   const useCellar = cellarBefore > 0;
-  const prestigeGain = useCellar ? Math.round(Number(round.prestige) * 1.5) : Number(round.prestige);
+  const neonDiaryMult = diaryPerksOf(h.owned?.diaries).neonPatronageMult;
+  const hostMasteryMult = masteryFx(h, 'hospitality');
+  const prestigeGain = Math.round((useCellar ? Number(round.prestige) * 1.5 : Number(round.prestige)) * neonDiaryMult * hostMasteryMult);
   if (useCellar) {
     await client.query(
       'UPDATE speakeasies SET prestige = prestige + $2, cellar_units = GREATEST(0, cellar_units - 1) WHERE district_id=$1',
@@ -299,6 +301,7 @@ export async function visitSpeakeasy(ch: CharacterRecord, owner: DomainValue, di
   await chargeNotoriety(client, districtId, row, ch.id, SPEAKEASY.ROUND_NOTORIETY); // a busy bar draws heat — capped per patron (anti-grief)
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]); // singleton LAST (audit LOW-1: keep the canonical characters→leaves→singletons order — no latent deadlock trap)
   await h.bumpDaily(client, ch.id, 'speakeasy', 1);
+  await bumpMastery(client, h, ch, 'hospitality', 'speakeasy_pour');
   let hotLoot: unknown = null;
   await client.query('SAVEPOINT speakeasy_visit_hl');
   try {
@@ -359,7 +362,15 @@ export async function districtSpeakeasySportBonus(
     ? Boolean(await pactActive(client, actorGangId, row.owner_gang))
     : false;
   const allied = ownClub || sameGang || pact;
-  const powerMult = allied ? 1.08 : 1.05;
+  let ownerHospLvl = 1;
+  try {
+    const hRow = (await client.query(
+      "SELECT xp FROM masteries WHERE character_id=$1 AND track_id='hospitality'",
+      [row.owner_character],
+    )).rows[0];
+    ownerHospLvl = masteryLvlOf(Number(hRow?.xp || 0));
+  } catch { ownerHospLvl = 1; }
+  const powerMult = allied ? (ownerHospLvl >= 30 ? 1.10 : 1.08) : 1.05;
   const prestigeGain = ownClub ? 2 : 5;
   await client.query(
     'UPDATE speakeasies SET prestige = prestige + $2 WHERE district_id=$1',
@@ -423,11 +434,20 @@ export async function stockSpeakeasyCellar(ch: CharacterRecord, districtId: Doma
     if (left > 0) await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)', [ch.id, good, left]);
     if (h.owned?.cargo) h.owned.cargo[good] = left;
   }
-  const nextUnits = Math.min(50, curUnits + unitsAdded);
+  const cellarMasterBonus = hasMasteryUnlock(h.owned, 'hospitality', 20) ? 5 : 0;
+  const velvetAlchBonus = hasTriadSynergy(
+    { muscle: effectiveStat(ch, 'muscle', h.owned), cunning: effectiveStat(ch, 'cunning', h.owned), speed: effectiveStat(ch, 'speed', h.owned) },
+    h.owned,
+    'velvet_alchemist',
+  ) ? 5 : 0;
+  const totalAdded = unitsAdded + cellarMasterBonus + velvetAlchBonus;
+  const nextUnits = Math.min(50, curUnits + totalAdded);
   await client.query('UPDATE speakeasies SET cellar_units=$2 WHERE district_id=$1', [row.district_id, nextUnits]);
   await h.bumpDaily(client, ch.id, 'speakeasy', 1);
+  await bumpMastery(client, h, ch, 'hospitality', 'cellar_stock');
   return {
-    ok: true, op: 'speakeasy_stock', district: row.district_id, good, sourceKind, consumed, unitsAdded, cellarUnits: nextUnits, cellarCap: 50,
+    ok: true, op: 'speakeasy_stock', district: row.district_id, good, sourceKind, consumed, unitsAdded: totalAdded, cellarUnits: nextUnits, cellarCap: 50,
+    ...(cellarMasterBonus + velvetAlchBonus > 0 ? { hospitalityBonusUnits: cellarMasterBonus + velvetAlchBonus } : {}),
     effects: { incomeBonusPct: 15, standoverDefBonusPct: 20, sportCornerBonusPct: 5, visitorTonic: '+10 energy / +5 nerve' },
   };
 }

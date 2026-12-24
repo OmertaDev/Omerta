@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnerRef, Poo
 // Business Empire — the PREMIUM, acquired-later personal front layer. Distinct from the flat
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, characterStatPerks, effectiveStat, skillMult, trunkCap, bumpMastery, masteryFx, withCharacter } from './game.ts';
-import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, seasonActFx, activeSyndicateSynergies, dynastyCrownPerksOf } from './rules.ts';
+import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, seasonActFx, activeSyndicateSynergies, dynastyCrownPerksOf, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { activeOrdinance } from './commission.ts';
 import { recordRival, revengeOwed } from './rivals.ts';
@@ -257,6 +257,8 @@ async function addIncomeScrutiny(row: DomainValue, banked: DomainValue, client: 
   if (ch) {
     const cunningScrutinyMult = characterStatPerks(ch, owned || {}).scrutinyCutMult;
     if (cunningScrutinyMult > 0 && cunningScrutinyMult < 1) favorMult *= cunningScrutinyMult;
+    if (hasMasteryUnlock(owned, 'empire', 30)) favorMult *= 0.90;
+    if (hasMasteryUnlock(owned, 'espionage', 40)) favorMult *= 0.88;
   }
   const ordMult = (await activeOrdinance(client))?.scrutinyMult || 1;
   const add = CONSTANTS.BUSINESS_SCRUTINY_PER_INCOME_DAY * (banked / (t.incomePerHr * 24)) * specMult * favorMult * ordMult;
@@ -348,6 +350,7 @@ export async function buyBusiness(ch: CharacterRecord, kind: DomainValue, client
   }
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -tier.cost, reason: 'business:buy' });
   await takeHouse(client, Math.floor(tier.cost * BUSINESS_HOUSE_TAX_BPS / 10000));
+  await bumpMastery(client, h, ch, 'empire', 'buy_front');
   h.owned.businesses = await businessesOf(client, ch.id); // keep the returned view fresh
   return { ok: true, id, kind, name: cat.name, tier: 1, district: dist };
 }
@@ -453,6 +456,7 @@ export async function collectBusiness(ch: CharacterRecord, client: PoolClientLik
   }
   if (total <= 0 && rakeback <= 0 && !raids.length && !cold && !padPaid) return { ok: true, collect: 'business', collected: 0 };
   if ((total > 0 || rakeback > 0) && h.bumpDaily) await h.bumpDaily(client, ch.id, 'business', 1);
+  if (total > 0) await bumpMastery(client, h, ch, 'empire', 'collect_front');
   h.owned.businesses = await businessesOf(client, ch.id);
   if (padHouseTax > 0) await takeHouse(client, padHouseTax); // singleton street_tax strictly LAST (canonical order)
   return { ok: true, collect: 'business', collected: total, businesses: rows.length,
@@ -547,6 +551,8 @@ async function padUpkeepDiscountMult(client: PoolClientLike, ch: CharacterRecord
   const docUpkeepMult = typeof doc?.upkeepMult === 'number' ? doc.upkeepMult : (doc?.id === 'kingpin' ? 0.90 : 1);
   mult *= docUpkeepMult;
   mult *= dynastyCrownPerksOf(h?.acct?.dynasty_crown).upkeepDiscountMult;
+  mult *= masteryFx(h, 'empire');
+  mult *= diaryPerksOf(h?.owned?.diaries).cathedralUpkeepMult;
   if (h?.owned) {
     const syns = activeSyndicateSynergies({
       activeSetId: h.owned.hotLootFx?.activeSet?.id || null,
@@ -580,6 +586,13 @@ async function frontDefenseDelta(client: PoolClientLike, ownerCh: DomainValue, o
     delta += aura.frontDefBonus;
   }
   delta += characterStatPerks(ownerCh, ownerOwned || {}).frontDefenseBonus;
+  if (hasMasteryUnlock(ownerOwned, 'muscle', 20)) delta += 4;
+  delta += diaryPerksOf(ownerOwned?.diaries).brickDefenseAdd;
+  if (hasTriadSynergy(
+    { muscle: effectiveStat(ownerCh, 'muscle', ownerOwned || {}), cunning: effectiveStat(ownerCh, 'cunning', ownerOwned || {}), speed: effectiveStat(ownerCh, 'speed', ownerOwned || {}) },
+    ownerOwned || {},
+    'unbreakable_boss',
+  )) delta += 6;
   return delta;
 }
 
@@ -697,6 +710,7 @@ export async function upgradeBusiness(ch: CharacterRecord, businessId: DomainVal
   ch.cash = Number(ch.cash) - next.cost;
   await client.query('UPDATE businesses SET tier=$2, last_collect_at=now(), upkeep_at=now() WHERE id=$1', [businessId, next.tier]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -next.cost, reason: 'business:upgrade' });
+  await bumpMastery(client, h, ch, 'empire', 'upgrade_front');
   h.owned.businesses = await businessesOf(client, ch.id);
   await takeHouse(client, padRes.houseTax + Math.floor(next.cost * BUSINESS_HOUSE_TAX_BPS / 10000)); // singleton street_tax strictly LAST (canonical order)
   const standingEff = seasonalStandingEfficiency(r.kind, ownerLvl);
@@ -1171,7 +1185,8 @@ export async function takeoverBusiness(ch: CharacterRecord, owner: DomainValue, 
   const ledgerForensic = ch.path === 'ledger' && levelOf(Number(ch.respect)) >= 25 && (isCold(r) || !!owner.indicted_at);
   const buyoutMult = (distressed ? 0.65 : atWar ? 0.80 : 1) * (ledgerForensic ? 0.85 : 1) * (holderEnforcing ? 0.50 : 1);
   const baseFee = discounted ? Math.floor(BUSINESS_EMPIRE.TAKEOVER.FEE * 0.50) : BUSINESS_EMPIRE.TAKEOVER.FEE;
-  const fee = holderEnforcing ? Math.floor(baseFee * 0.50) : baseFee;
+  const espFeeMult = hasMasteryUnlock(h.owned, 'espionage', 40) ? 0.85 : 1;
+  const fee = Math.floor((holderEnforcing ? Math.floor(baseFee * 0.50) : baseFee) * espFeeMult);
   const price = Math.floor(businessAssessedValue(r.kind, r.tier) * buyoutMult);
   if (Number(ch.cash) < fee + price) throw new GameError('cash', `A takeover runs ${usd(fee)} fee + ${usd(price)} to buy it out.`);
   ch.cash = Number(ch.cash) - fee;

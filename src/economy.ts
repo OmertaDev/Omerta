@@ -10,8 +10,8 @@ import { takeAccountDailyClaim } from './accountdaily.ts';
 import { recordContact } from './contacts.ts';
 import { grantMaterial, consumeMaterial, consumeSteelMaterial, wearItemDurability } from './items.ts';
 import { activeDistrictRacketAura } from './territory.ts';
-import { GameError, assertStreetActor, bumpFamilyTask, characterStatPerks, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify, withCharacter } from './game.ts';
-import { CONSUMABLES, COMBAT_MODS, combatModOf, SHIPMENT, RACKETS, RACES, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, cityHourOf, matchSecretCombo, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, drugOf, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, LOADOUT_PRESET_SLOTS, parseLoadoutPresets, type LoadoutPreset, type LoadoutPresetSlot } from './rules.ts';
+import { GameError, assertStreetActor, bumpFamilyTask, characterStatPerks, effectiveStat, masteryFx, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify, withCharacter } from './game.ts';
+import { CONSUMABLES, COMBAT_MODS, combatModOf, SHIPMENT, RACKETS, RACES, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, cityHourOf, matchSecretCombo, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, drugOf, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, LOADOUT_PRESET_SLOTS, parseLoadoutPresets, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy, type LoadoutPreset, type LoadoutPresetSlot } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const cargoCount: DomainValue = (cargo: DomainValue) => Object.values(cargo).reduce((a: DomainValue, n: DomainValue) => a + (n || 0), 0);
@@ -376,18 +376,21 @@ export async function salvageGarageCar(pool: DbPool, accountId: DomainValue, car
     const isRare = Boolean(cat?.rare);
     const aura = h?.owned?.gangId && ch.loc ? await activeDistrictRacketAura(client, h.owned.gangId, ch.loc) : null;
     const chopBonus = aura?.salvageBonusQty ? Number(aura.salvageBonusQty) : 0;
-    const scrapQty = (isRare ? 3 : 2) + chopBonus;
+    const wheelsMasterBonus = hasMasteryUnlock(h.owned, 'wheels', 40) ? 1 : 0;
+    const scrapQty = (isRare ? 3 : 2) + chopBonus + wheelsMasterBonus;
     const wireQty = isRare ? 2 : 1;
-    const partsQty = (isRare ? 2 : 1) + chopBonus;
+    const partsQty = (isRare ? 2 : 1) + chopBonus + wheelsMasterBonus;
     await grantMaterial(client, owner, 'mat:scrap_steel', scrapQty);
     await grantMaterial(client, owner, 'mat:wire', wireQty);
     await grantMaterial(client, owner, 'mat:salvage_parts', partsQty);
+    await bumpMastery(client, h, ch, 'craft', 'salvage');
     return {
       ok: true,
       kind: 'salvage_car',
       car: { id: row.id, modelId: row.model_id },
       carName: cat?.name || row.model_id,
       ...(chopBonus > 0 ? { chopShopBonus: chopBonus } : {}),
+      ...(wheelsMasterBonus > 0 ? { wheelsMasteryBonus: wheelsMasterBonus } : {}),
       inputs: [{ assetType: 'car', quantity: 1, id: row.id }],
       outputs: [
         { templateId: 'mat:scrap_steel', quantity: scrapQty, quality: 'standard' },
@@ -420,6 +423,14 @@ export async function craft(ch: CharacterRecord, itemId: DomainValue, client: Po
   const aura = h?.owned?.gangId && ch.loc ? await activeDistrictRacketAura(client, h.owned.gangId, ch.loc) : null;
   const turfDiscountMult = aura?.active && aura.workshopDiscountMult ? Number(aura.workshopDiscountMult) : 1;
   const cunningCraftMult = characterStatPerks(ch, h.owned).workshopDiscountMult;
+  const craftMasteryMult = masteryFx(h, 'craft');
+  const foundryDiaryMult = diaryPerksOf(h.owned?.diaries).foundryCraftMult;
+  const watchmakerMult = hasTriadSynergy(
+    { muscle: effectiveStat(ch, 'muscle', h.owned), cunning: effectiveStat(ch, 'cunning', h.owned), speed: effectiveStat(ch, 'speed', h.owned) },
+    h.owned,
+    'swiss_watchmaker',
+  ) ? 0.90 : 1;
+  const skillCraftMult = craftMasteryMult * foundryDiaryMult * watchmakerMult;
   const mod = combatModOf(itemId);
   if (mod) {
     if (levelOf(Number(ch.respect || 0)) < mod.minLvl) {
@@ -432,7 +443,8 @@ export async function craft(ch: CharacterRecord, itemId: DomainValue, client: Po
       * ([...(h.owned.held || []), ...(h.owned.deedPerk || [])].includes('foundry') ? 0.75 : 1)
       * npcMult(h, 'armorer', 2, UNDERWORLD.FX.CRAFT_MULT)
       * turfDiscountMult
-      * cunningCraftMult);
+      * cunningCraftMult
+      * skillCraftMult);
     if (Number(ch.shipment || 0) < mod.steel) {
       throw new GameError('units', `${mod.name} requires ${mod.steel} ${SHIPMENT.MATERIAL} (you hold ${Number(ch.shipment || 0)}).`);
     }
@@ -446,8 +458,10 @@ export async function craft(ch: CharacterRecord, itemId: DomainValue, client: Po
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: `craft:${mod.id}` });
     await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: -mod.cb, reason: `craft:${mod.id}` });
     await bumpStanding(client, h, ch, 'armorer', 2, { action: 'craft' });
+    await bumpMastery(client, h, ch, 'craft', 'craft');
     await h.bumpDaily(client, ch.id, 'craft');
-    return { ok: true, op: 'craft_mod', item: mod.id, name: mod.name, effect: mod.effect, cost, crates: mod.cb, steel: mod.steel, catalogCount: COMBAT_MODS.length };
+    const masterwork = hasMasteryUnlock(h.owned, 'craft', 30);
+    return { ok: true, op: 'craft_mod', item: mod.id, name: mod.name, effect: mod.effect, cost, crates: mod.cb, steel: mod.steel, catalogCount: COMBAT_MODS.length, ...(masterwork ? { masterwork: true } : {}) };
   }
   const c = CONSUMABLES.find((x: DomainValue) => x.id === itemId);
   if (!c) throw new GameError('bad_item', 'No such craftable.');
@@ -472,7 +486,8 @@ export async function craft(ch: CharacterRecord, itemId: DomainValue, client: Po
     * ([...(h.owned.held || []), ...(h.owned.deedPerk || [])].includes('foundry') ? 0.75 : 1)
     * npcMult(h, 'armorer', 2, UNDERWORLD.FX.CRAFT_MULT)
     * turfDiscountMult
-    * cunningCraftMult);
+    * cunningCraftMult
+    * skillCraftMult);
   const cost = usedCargoGood ? Math.max(1, Math.floor(baseCost * 0.5)) : baseCost;
   const reqCrates = usedCargoGood ? Math.max(0, Number(c.cb) - 1) : Number(c.cb);
   if (Number(ch.cb || 0) < reqCrates) throw new GameError('cb', `Need ${reqCrates} crates of contraband.`);
@@ -490,8 +505,69 @@ export async function craft(ch: CharacterRecord, itemId: DomainValue, client: Po
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: `craft:${itemId}` });
   if (reqCrates > 0) await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: -reqCrates, reason: `craft:${itemId}` });
   await bumpStanding(client, h, ch, 'armorer', 1, { action: 'craft' }); // workshop business is Bella's business
+  await bumpMastery(client, h, ch, 'craft', 'craft');
   await h.bumpDaily(client, ch.id, 'craft');
   return { ok: true, op: 'craft', item: itemId, cost, crates: reqCrates, ...(usedCargoGood ? { cargoUsed: usedCargoGood } : {}) };
+}
+
+const RESERVE_TONIC_BASE_CASH = 4000;
+
+// Cross-skill recipe (Chemistry Lv 20 unlock; Hospitality Lv 20 doubles yield): brew Reserve Tonics ('courage') from Kitchen stash.
+export async function brewReserveTonic(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No brewing reserve tonics from lockup.',
+    safe: 'Surface from the safehouse before brewing tonics.',
+  } });
+  if (!hasMasteryUnlock(h.owned, 'chemistry', 20)) {
+    throw new GameError('mastery_level', 'Brewing Reserve Tonics requires The Cook (Chemistry) Level 20.');
+  }
+  const reqDrug = body?.drugId ? String(body.drugId).trim() : '';
+  const stashEntry = reqDrug
+    ? (h.owned.stash || []).find((s: DomainValue) => s.drug_id === reqDrug && Number(s.qty || 0) >= 2)
+    : (h.owned.stash || []).find((s: DomainValue) => Number(s.qty || 0) >= 2);
+  if (!stashEntry) {
+    throw new GameError('stash', 'Brewing a Reserve Tonic requires at least 2 units of cooked Kitchen stash.');
+  }
+  const cunningCraftMult = characterStatPerks(ch, h.owned).workshopDiscountMult;
+  const craftMasteryMult = masteryFx(h, 'craft');
+  const foundryDiaryMult = diaryPerksOf(h.owned?.diaries).foundryCraftMult;
+  const watchmakerMult = hasTriadSynergy(
+    { muscle: effectiveStat(ch, 'muscle', h.owned), cunning: effectiveStat(ch, 'cunning', h.owned), speed: effectiveStat(ch, 'speed', h.owned) },
+    h.owned,
+    'swiss_watchmaker',
+  ) ? 0.90 : 1;
+  const cost = Math.max(500, Math.floor(RESERVE_TONIC_BASE_CASH * cunningCraftMult * craftMasteryMult * foundryDiaryMult * watchmakerMult));
+  if (Number(ch.cash) < cost) {
+    throw new GameError('cash', `Brewing a Reserve Tonic costs ${usd(cost)} in glassware & botanicals.`);
+  }
+  stashEntry.qty = Number(stashEntry.qty) - 2;
+  if (stashEntry.qty <= 0) {
+    await client.query('DELETE FROM stash WHERE character_id=$1 AND drug_id=$2', [ch.id, stashEntry.drug_id]);
+  } else {
+    await client.query('UPDATE stash SET qty=$3 WHERE character_id=$1 AND drug_id=$2', [ch.id, stashEntry.drug_id, stashEntry.qty]);
+  }
+  ch.cash = Number(ch.cash) - cost;
+  await takeHouse(client, cost);
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'craft:tonic' });
+  const cellarMasterBonus = hasMasteryUnlock(h.owned, 'hospitality', 20);
+  const qty = cellarMasterBonus ? 2 : 1;
+  const have = (h.owned.items.courage || 0) + qty;
+  h.owned.items.courage = have;
+  await setItem(client, ch.id, 'courage', have);
+  await bumpMastery(client, h, ch, 'chemistry', 'tonic');
+  await bumpMastery(client, h, ch, 'hospitality', 'cellar_stock');
+  await h.bumpDaily(client, ch.id, 'craft');
+  return {
+    ok: true,
+    op: 'brew_reserve_tonic',
+    item: 'courage',
+    qty,
+    totalHeld: have,
+    cost,
+    drugUsed: stashEntry.drug_id,
+    drugName: drugOf(stashEntry.drug_id)?.name || stashEntry.drug_id,
+    ...(cellarMasterBonus ? { hospitalityBonus: true } : {}),
+  };
 }
 
 // Kitchen Quality Catalyst — refines Kitchen stash + conserved Salvage Parts into Bootleg Nitrous or quality-scaled consumables.
@@ -779,6 +855,7 @@ export async function upgradeRacket(ch: CharacterRecord, racketId: DomainValue, 
   await client.query('UPDATE character_rackets SET level=$1 WHERE character_id=$2 AND racket_id=$3', [level + 1, ch.id, r.id]);
   if (h.owned.racketLevels) h.owned.racketLevels[r.id] = level + 1;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'racket:upgrade' });
+  await bumpMastery(client, h, ch, 'empire', 'upgrade_racket');
   return { ok: true, racket: r.id, name: r.name, level: level + 1, cost,
     incomePerHr: Math.floor(racketIncomeLeveled(r.id, level + 1) * 60) };
 }
@@ -1144,6 +1221,17 @@ export async function craftSalvageGear(ch: CharacterRecord, gearId: DomainValue,
   h.owned.gear.push(id);
   h.owned.equippedGear = activeGearOf(h.owned.gear, ch.gear_loadout, 3);
   await logCollect(client, h.accountId, 'gear', id);
+  await bumpMastery(client, h, ch, 'craft', 'craft_gear');
+  let materialSaved: string | null = null;
+  if (hasMasteryUnlock(h.owned, 'craft', 20)) {
+    const saveP = process.env.CRAFT_SAVE_P != null
+      ? Number(process.env.CRAFT_SAVE_P)
+      : (hasTriadSynergy({ muscle: effectiveStat(ch, 'muscle', h.owned), cunning: effectiveStat(ch, 'cunning', h.owned), speed: effectiveStat(ch, 'speed', h.owned) }, h.owned, 'swiss_watchmaker') ? 0.35 : 0.20);
+    if (Math.random() < saveP) {
+      await grantMaterial(client, owner, 'mat:scrap_steel', 1);
+      materialSaved = 'mat:scrap_steel';
+    }
+  }
   await h.bumpDaily(client, ch.id, 'craft');
   return {
     ok: true,
@@ -1153,6 +1241,7 @@ export async function craftSalvageGear(ch: CharacterRecord, gearId: DomainValue,
     stat: g.stat,
     boost: g.boost,
     cost: SALVAGE_GEAR_CASH,
+    ...(materialSaved ? { materialSaved } : {}),
     loadout: h.owned.equippedGear,
   };
 }
@@ -1187,6 +1276,7 @@ export async function applyChassisArmorKit(ch: CharacterRecord, carId: DomainVal
   }
   await client.query('UPDATE cars SET dmg=0 WHERE id=$1', [car.id]);
   car.dmg = 0;
+  await bumpMastery(client, h, ch, 'craft', 'armor_kit');
   return {
     ok: true,
     op: 'garage_armor_kit',

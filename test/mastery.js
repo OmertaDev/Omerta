@@ -36,12 +36,12 @@ const gus = await mk('Grinder Gus');
 // ── the fresh board + the public catalog ──
 let r = await call('GET', '/v1/mastery', { token: gus.token });
 assert.equal(r.code, 200, 'the trades board is readable');
-assert.equal(r.body.tracks.length, 10, 'ten trades');
+assert.equal(r.body.tracks.length, 16, 'sixteen trades');
 assert(r.body.tracks.every((t) => t.xp === 0 && t.lvl === 1 && t.rank === 'Green'), 'a fresh street is Green in every trade');
 assert.equal(r.body.legend.rank, 'Dabbler', 'a fresh bloodline is a Dabbler');
 assert.equal(r.body.heirKeepBps, MASTERY.HEIR_KEEP_BPS, 'the death-rule dial is on the board');
 const rules = (await call('GET', '/v1/rules')).body;
-assert.equal(rules.mastery.tracks.length, 10, 'the catalog is public on /v1/rules');
+assert.equal(rules.mastery.tracks.length, 16, 'the catalog is public on /v1/rules');
 assert.equal(rules.mastery.xp.crime, MASTERY.XP.crime, 'the XP awards are knowable');
 
 // ── the funnel fires on a pulled job (larceny) — and the legend mirrors it exactly ──

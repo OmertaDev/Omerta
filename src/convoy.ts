@@ -6,7 +6,7 @@ import { GameError, assertStreetActor, bus, characterStatPerks, effectiveStat, l
 import { rollActivityHotLoot } from './hotloot.ts';
 import { CONVOY, COMMISSION, SKILLS, UNDERWORLD, NOTORIETY, guardTierOf, DISTRICTS, GOODS, goodPriceOf, priceBlock, drugOf, carOf,
   levelOf, weekOf, rigOf, rigUpgradeCost, haulerRankOf, banditRankOf, haulerTierOf, smuggleRepPerks, pathFx, M3 , jailed, hospitalized, safeHoused, witproActive, usd, art,
-  REGIMEN, disciplineLvlOf , districtName, CRIME_SYNERGY, flashpointOf, hasActiveInsideTip } from './rules.ts';
+  REGIMEN, disciplineLvlOf , districtName, CRIME_SYNERGY, flashpointOf, hasActiveInsideTip, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
 import { activeDecree, activeOrdinance } from './commission.ts';
 import { laneHeat, heatLane } from './notoriety.ts';
 import { activeDistrictRacketAura } from './territory.ts';
@@ -229,15 +229,23 @@ export async function departConvoy(ch: CharacterRecord, guardTier: DomainValue, 
   const openRoads = (await activeDecree(client))?.id === 'open_roads' ? (COMMISSION.OPEN_ROADS_MULT || 1) : 1;
   const wheelSignatureMult = (ch.path === 'wheel' && levelOf(Number(ch.respect)) >= 25) ? (1 / 1.15) : 1;
   const statPerks = characterStatPerks(ch, h.owned);
+  const effStats = {
+    muscle: effectiveStat(ch, 'muscle', h.owned),
+    cunning: effectiveStat(ch, 'cunning', h.owned),
+    speed: effectiveStat(ch, 'speed', h.owned),
+  };
+  const apexWheelmanTimeMult = hasTriadSynergy(effStats, h.owned, 'apex_wheelman') ? 0.90 : 1;
   const rideMs = Math.max(1000, Math.floor(convoyMs() * skillMult(h, 'road_captain', SKILLS.FX.CONVOY_MULT) * (1 - rigSpeedBps / 10000) * openRoads
-    * pathFx(ch, 'convoyTime') * leadCarTimeMult * wheelSignatureMult * statPerks.convoyTimeMult));
+    * pathFx(ch, 'convoyTime') * leadCarTimeMult * wheelSignatureMult * statPerks.convoyTimeMult * apexWheelmanTimeMult));
   const arrivesAt = new Date(Date.now() + rideMs);
   const rep = await haulerRep(client, ch.account_id);
   const laneKey = convoyLaneKey(convoy.origin, convoy.destination);
   const heat = await laneHeat(client, ch.id, laneKey, rep.decayMult);
   const defCut = Math.min(NOTORIETY.CONVOY_DEF_CAP, heat * NOTORIETY.CONVOY_DEF_PER);
   const vigilanceAdd = (disciplineLvlOf(Number(h.owned?.disciplines?.vigilance || 0)) - 1) * REGIMEN.VIGILANCE_DEF;
-  const guards = Math.max(0, Math.round(tier.def + rigArmor + vigilanceAdd + leadCarDefAdd + statPerks.convoyGuardBonus - defCut));
+  const wheelsRiggingAdd = hasMasteryUnlock(h.owned, 'wheels', 20) ? 6 : 0;
+  const ironSmugglerDefAdd = hasTriadSynergy(effStats, h.owned, 'iron_smuggler') ? 4 : 0;
+  const guards = Math.max(0, Math.round(tier.def + rigArmor + vigilanceAdd + leadCarDefAdd + statPerks.convoyGuardBonus + wheelsRiggingAdd + ironSmugglerDefAdd - defCut));
   await client.query("UPDATE convoys SET status='transit', guards=$2, owner_gang=$3, insured=$4, departed_at=now(), arrives_at=$5 WHERE id=$1",
     [convoy.id, guards, h.owned.gangId || null, !!premium, arrivesAt]);
   await heatLane(client, ch.id, laneKey, rep.decayMult, rep.gainMult);

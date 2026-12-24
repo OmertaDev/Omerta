@@ -51,6 +51,9 @@ export function register(rawApp: FastifyInstance, { pool, auth }: WorkshopRouteD
   app.post('/v1/workshop/catalyst', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       E.craftKitchenCatalyst(ch, req.body || {}, client, h)));
+  app.post('/v1/workshop/tonic', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      E.brewReserveTonic(ch, req.body || {}, client, h)));
   app.post('/v1/workshop/ammo', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => E.craftAmmo(ch, client, h)));
   app.post('/v1/items/:id/use', { preHandler: auth }, async (req) =>

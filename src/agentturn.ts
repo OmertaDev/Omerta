@@ -1,10 +1,10 @@
 import type { AccountPersistentRecord, CharacterRecord, DomainRow, DomainValue, OwnedState, Queryable } from './types.ts';
 // THE AGENT TURN — one compact, personalized observation for an autonomous player. Agent reads share
 import crypto from 'node:crypto';
-import { ASSETS, BLACK_MARKET, BOXING, BUSINESSES, CHARTERS, CLUES, COMBAT_MODS, COMMISSION, COMMISSION_ORDINANCES, CONSTANTS, CONSUMABLES, CONVOY, CORNER, CRIMES, DISTRICTS, DRUGS, DUELS, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, HOT_LOOT_UPGRADE, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, RACES, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, TERRITORY_RACKETS, TERRITORY_TYPES, UNDERWORLD, VESTS, WORLD, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, dayOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, hotLootUpgradeCostOf, kitchenOf, ladderFx, levelOf, loanOwed, makingsPriceOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, territoryTierOf, tradeRankIdx, weekOf, worldNpcOf, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
+import { ASSETS, BLACK_MARKET, BOXING, BUSINESSES, CHARTERS, CLUES, COMBAT_MODS, COMMISSION, COMMISSION_ORDINANCES, CONSTANTS, CONSUMABLES, CONVOY, CORNER, CRIMES, DISTRICTS, DISTRICT_DIARIES, DRUGS, DUELS, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, HOT_LOOT_UPGRADE, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, RACES, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, TERRITORY_RACKETS, TERRITORY_TYPES, UNDERWORLD, VESTS, WORLD, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, dayOf, disciplineLvlOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, hotLootUpgradeCostOf, kitchenOf, ladderFx, levelOf, loanOwed, makingsPriceOf, masteryLvlOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, territoryTierOf, tradeRankIdx, weekOf, worldNpcOf, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
 import { activeOrdinance, seatedGangs } from './commission.ts';
 import { carChoiceQuote } from './car-choices.ts';
-import { healCostOf, npcMult, npcTier, view } from './game.ts';
+import { effectiveStat, healCostOf, npcMult, npcTier, view } from './game.ts';
 import { opportunityBoard } from './opportunities.ts';
 import { GOODS_MARKET } from './goodsmarket.ts';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.ts';
@@ -2785,6 +2785,53 @@ async function hotLootAndActivityActions(
               basis: 'Zero-cost city governance ballot in the current 14-day referendum cycle.' }));
           }
         } catch { /* optional referendum check */ }
+      }
+
+      // Unified 27-Skill Grid: Zero-cost District Skill Diary claims (read purely from owned — 0 extra SQL).
+      {
+        const claimedSet = new Set((owned?.diaries || []).map((d: DomainValue) => `${d.district}:${d.tier}`));
+        const effStats = {
+          muscle: effectiveStat(ch, 'muscle', owned),
+          cunning: effectiveStat(ch, 'cunning', owned),
+          speed: effectiveStat(ch, 'speed', owned),
+        };
+        const tierOrder = ['easy', 'medium', 'hard', 'elite'] as const;
+        let emittedDiary = false;
+        for (const diary of DISTRICT_DIARIES) {
+          if (emittedDiary) break;
+          for (let ti = 0; ti < diary.tiers.length; ti++) {
+            const t = diary.tiers[ti];
+            if (claimedSet.has(`${diary.district}:${t.tier}`)) continue;
+            if (ti > 0 && !claimedSet.has(`${diary.district}:${tierOrder[ti - 1]}`)) break;
+            let met = true;
+            if (t.req.stats) {
+              for (const [k, need] of Object.entries(t.req.stats)) {
+                if (need != null && Number(effStats[k as 'muscle' | 'cunning' | 'speed'] || 0) < need) met = false;
+              }
+            }
+            if (met && t.req.trades) {
+              for (const [tid, need] of Object.entries(t.req.trades)) {
+                if (need != null && masteryLvlOf(Number(owned?.mastery?.[tid] || 0)) < need) met = false;
+              }
+            }
+            if (met && t.req.disciplines) {
+              for (const [did, need] of Object.entries(t.req.disciplines)) {
+                if (need != null && disciplineLvlOf(Number(owned?.disciplines?.[did] || 0)) < need) met = false;
+              }
+            }
+            if (met) {
+              out.push(valued({
+                id: `diary:claim:${diary.district}:${t.tier}`, kind: 'skill_diary_claim',
+                label: `Claim ${diary.name} (${t.label}) — +${t.prestige} prestige & ${t.perkSummary}`,
+                method: 'POST', path: `/v1/diaries/${diary.district}/${t.tier}/claim`, body: {}, executable: true,
+                cost: {}, reward: { prestige: t.prestige, district: diary.district, tier: t.tier }, risk: { level: 'none' },
+              }, { respect: t.prestige * 4, inventory: t.prestige * 40, confidence: 1,
+                basis: 'Permanent account-wide District Skill Diary completion reward.' }));
+              emittedDiary = true;
+            }
+            break;
+          }
+        }
       }
 
       // Endgame Agent Parity #5: Boss / Underboss Family War-Room Tactical Operations during active Family Wars.

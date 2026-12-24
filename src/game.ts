@@ -27,7 +27,9 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          STABLE, SPEAKEASY, ESTATE, MADE, CREW, crewObjectiveOf, DEEDS, deedController , runOf, npcOf, usd, WALLET_FORGE, bustAttemptsLeft, bustRefillSeconds, stimLeft, safehouseLeftMs , coolLeft, coolWait,
          CRIME_SYNERGY, FLASHPOINT, flashpointOf, FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS, effectiveStreetCooldownMs, activeGetawayCar, hasActiveInsideTip,
          HOT_LOOT_CONFIG, ROAD_TO_30_MILESTONES, endgameMilestonesOf, hotDropDistrictOf, hotLootSlotsOf,
-         COMEBACK, CLEAN_HANDS, cleanHandsRankOf, activeSyndicateSynergies, statPerksOf, type StatPerks } from './rules.ts';
+         COMEBACK, CLEAN_HANDS, cleanHandsRankOf, activeSyndicateSynergies, statPerksOf, type StatPerks,
+         DISCIPLINE_TRICKLE_OF, DISCIPLINE_TRICKLE_XP, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy,
+         maxCoatOf, skillGridSummary, tradeUnlocksOf } from './rules.ts';
 import { comebackBuffActive, computeAwayDays } from './comeback.ts';
 import { keepsakeBonusesFromTemplateIds, worldGraphKeepsakeBonusesOf, type WorldGraphKeepsakeBonuses } from './worldgraph.ts';
 import { aggregateHotLootFx, rollLoudHotLoot, serializeHotLootRow } from './hotloot.ts';
@@ -307,6 +309,10 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
       GROUP BY kind
     UNION ALL SELECT 'rms', NULL::text, NULL::text, level_req::numeric, NULL::numeric, claimed_at
       FROM character_road_milestones WHERE character_id=$1
+    UNION ALL SELECT 'diary', district, tier, NULL::numeric, NULL::numeric, claimed_at
+      FROM account_skill_diaries WHERE account_id=$2
+    UNION ALL SELECT 'seal', track_id, NULL::text, used_day::numeric, CASE WHEN equipped THEN 1 ELSE 0 END::numeric, unlocked_at
+      FROM account_skill_seals WHERE account_id=$2
     UNION ALL SELECT 'tac', COALESCE(buzz_kind, ''),
       json_build_object(
         'crimeStreak', crime_streak,
@@ -431,6 +437,17 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   const hotLootEquipped = of('hl', (r: DomainValue) => ({ id: r.k, item_id: r.k2, equipped: Number(r.n) === 1, upgrade_level: Number(r.n2 || 0), consumed: false, expires_at: r.ts })).rows;
   const hotLootUnequipped = Object.fromEntries(of('hlinv', (r: DomainValue) => [r.k, Number(r.n || 0)]).rows);
   const roadMilestonesClaimed = new Set(of('rms', (r: DomainValue) => Number(r.n)).rows);
+  const diaries = of('diary', (r: DomainValue) => ({
+    district: String(r.k || ''),
+    tier: String(r.k2 || ''),
+    claimedAt: r.ts ? new Date(r.ts).toISOString() : null,
+  })).rows;
+  const seals: Record<string, { usedDay: number; equipped: boolean }> = Object.fromEntries(
+    of('seal', (r: DomainValue) => [
+      String(r.k || ''),
+      { usedDay: Number(r.n || 0), equipped: Number(r.n2 || 0) === 1 },
+    ]).rows,
+  );
   const tacRow = grp.get('tac')?.[0] || null;
   const tactical: DomainValue = (() => {
     if (!tacRow) return {
@@ -641,6 +658,8 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
     batch: batch.rows[0] || null,
     skills: new Set(sk.rows.map((r: DomainValue) => r.skill_id)), // the build — dies with the street
     disciplines: Object.fromEntries(disc.rows.map((r: DomainValue) => [r.discipline, Number(r.xp)])),
+    diaries,
+    seals,
     hunt: hunt.rows[0] || null,
     mastery: Object.fromEntries(my.rows.map((r: DomainValue) => [r.track_id, Number(r.xp)])),
     traits: Object.fromEntries(trait.rows.map((r: DomainValue) => [r.track_id, r.trait_id])), // the level-50 choices (step two)
@@ -804,6 +823,13 @@ export async function bumpMastery(client: PoolClientLike, h: DomainValue, ch: Ch
   if (estateBonuses.galaBuffActive && (trackId === 'larceny' || trackId === 'commerce') && estateBonuses.crimeAndTradePrestigeMult > 1) {
     xp = roundMasteryXp(xp * estateBonuses.crimeAndTradePrestigeMult);
   }
+  if (h?.owned?.disciplines && h?.owned?.mastery) {
+    let totalSkillLvl = 0;
+    for (const tr of MASTERY.TRACKS as Array<{ id: string }>) totalSkillLvl += masteryLvlOf(Number(h.owned.mastery[tr.id] || 0));
+    for (const ds of REGIMEN.DISCIPLINES as Array<{ id: string }>) totalSkillLvl += disciplineLvlOf(Number(h.owned.disciplines[ds.id] || 0));
+    const coat = maxCoatOf(totalSkillLvl);
+    if (coat.xpMult > 1) xp = roundMasteryXp(xp * coat.xpMult);
+  }
   const cur = h?.owned?.mastery
     ? Number(h.owned.mastery[trackId] || 0)
     : Number((await client.query('SELECT xp FROM masteries WHERE character_id=$1 AND track_id=$2',
@@ -828,6 +854,31 @@ export async function bumpMastery(client: PoolClientLike, h: DomainValue, ch: Ch
     await notify(client, ch.id, 'mastery_up', { track: trackId, name: track.name, lvl: after, rank: masteryRankOf(after) });
     if (after >= MASTERY.MAX_LVL && ch.account_id) {
       await claimFirst(client, ch.account_id, `mastery:${trackId}`, { name: ch.name });
+      if (h?.owned?.disciplines) {
+        await client.query(
+          'INSERT INTO account_skill_seals (account_id, track_id) VALUES ($1,$2) ON CONFLICT (account_id, track_id) DO NOTHING',
+          [ch.account_id, trackId],
+        );
+        if (h.owned.seals && !h.owned.seals[trackId]) {
+          h.owned.seals[trackId] = { usedDay: 0, equipped: false };
+        }
+      }
+    }
+  }
+  // Passive Regimen Discipline trickle XP once schooled to L5+ in the trade (preserves gym Regimen onboarding).
+  if (after >= 5 && h?.owned?.disciplines) {
+    const trickleDisc = DISCIPLINE_TRICKLE_OF[String(trackId)];
+    if (trickleDisc) {
+      const curDiscXp = Number(h.owned.disciplines[trickleDisc] || 0);
+      if (disciplineLvlOf(curDiscXp) < Number(REGIMEN.CAP)) {
+        const nextDiscXp = curDiscXp + DISCIPLINE_TRICKLE_XP;
+        await client.query(
+          `INSERT INTO character_disciplines (character_id, discipline, xp) VALUES ($1,$2,$3)
+           ON CONFLICT (character_id, discipline) DO UPDATE SET xp = GREATEST(character_disciplines.xp, EXCLUDED.xp)`,
+          [ch.id, trickleDisc, nextDiscXp],
+        );
+        h.owned.disciplines[trickleDisc] = nextDiscXp;
+      }
     }
   }
   if (ACTIVITY.TAGS.includes(action) && ch.account_id) {
@@ -2113,6 +2164,14 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
       + (owned.skills?.has('road_boss') ? SKILLS.FX.ROAD_BOSS_TRUNK : 0)
       + ladderFx(acct, 'trunk'),   // mirror trunkCap() exactly — the R5 lesson
     statPerks: characterStatPerks(ch, owned),
+    skillGrid: skillGridSummary(
+      {
+        muscle: effectiveStat(ch, 'muscle', owned),
+        cunning: effectiveStat(ch, 'cunning', owned),
+        speed: effectiveStat(ch, 'speed', owned),
+      },
+      owned,
+    ),
     skills: [...(owned.skills || [])],
     honor: { value: Number(ch.honor || 0), tier: honorTierOf(ch.honor || 0).name,
       peak: Number(acct?.honor_peak || 0), peakTier: honorTierOf(acct?.honor_peak || 0).name,
@@ -2180,7 +2239,8 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
         nextAt: next,
         pct: capped ? 100 : Math.max(0, Math.min(100, Math.round((xp - at) / Math.max(1, next - at) * 100))),
         perkWhat: perk ? perk.what : null,
-        perkNextAt: mi < MASTERY.MILESTONES.length - 1 ? MASTERY.MILESTONES[mi + 1] : null };
+        perkNextAt: mi < MASTERY.MILESTONES.length - 1 ? MASTERY.MILESTONES[mi + 1] : null,
+        unlocks: tradeUnlocksOf(t.id, lvl) };
     }),
     ...(ch._leveled ? { leveled: ch._leveled } : {}),
     heistSeconds: !ch.heist_at ? 0 : ch.solo_heist_at ? coolLeft(ch.solo_heist_at, now) : ch.crew_heist_at ? 0 : coolLeft(ch.heist_at, now),
@@ -2597,8 +2657,9 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     ch.rested_respect = restedPool;
   }
   const hotLootSuccessBonus = Number(hotLootFx.crimeSuccessBonus || 0) + (ap.id === 'loud' ? Number(hotLootFx.loudSuccessBonus || 0) : 0);
+  const larcenyL20Bonus = c.lvl >= 15 && hasMasteryUnlock(h.owned, 'larceny', 20) ? 0.04 : 0;
   const chance = Math.max(0, Math.min(0.97, (c.base + statEdge
-    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus + concealBonus + homePrepBonus + boostSuccessBonus + favorSuccessBonus + hotLootSuccessBonus) * ap.successMult * (rattledActive ? 0.90 : 1))) * (minigameResult?.multiplier ?? 1);
+    + gangLevel * 0.02 + (held.includes('brick') ? 0.02 : 0) + (rIdx >= 9 ? 0.02 : 0) + getawayBonus + concealBonus + homePrepBonus + boostSuccessBonus + favorSuccessBonus + hotLootSuccessBonus + larcenyL20Bonus) * ap.successMult * (rattledActive ? 0.90 : 1))) * (minigameResult?.multiplier ?? 1);
   if (h.owned?.tactical?.hotBurnerJobsLeft != null && Number(h.owned.tactical.hotBurnerJobsLeft) > 0) {
     const nextHotJobs = Math.max(0, Number(h.owned.tactical.hotBurnerJobsLeft) - 1);
     await client.query(
@@ -2803,8 +2864,9 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       const soldier = second ? await soldierResult(client, h, ch, second, { success: true }) : null;
       let clue: DomainValue = null;
       const quietIntelMult = ap.id === 'quiet' ? HOT_LOOT_CONFIG.QUIET_INTEL_MULT : 1;
+      const larcenyClueMult = hasMasteryUnlock(h.owned, 'larceny', 30) ? 1.20 : 1;
       try {
-        const clueP = (process.env.CLUE_DROP_P != null ? Number(process.env.CLUE_DROP_P) : CLUES.DROP_P) * quietIntelMult;
+        const clueP = (process.env.CLUE_DROP_P != null ? Number(process.env.CLUE_DROP_P) : CLUES.DROP_P) * quietIntelMult * larcenyClueMult;
         const clueRoll = Math.random();
         if (!(ch.clue_at && new Date(ch.clue_at) > new Date()) && clueRoll < clueP) {
           if (clueSavepoints === null) {
@@ -3114,10 +3176,20 @@ export function healCostOf(ch: CharacterRecord, owned: DomainValue = {}) {
   const lvl = levelOf(Number(ch.respect));
   const chinLvl = disciplineLvlOf(Number(owned.disciplines?.conditioning || 0));
   const chin = Math.max(REGIMEN.CONDITIONING_FLOOR, 1 - REGIMEN.CONDITIONING_BPS * (chinLvl - 1) / 10000);
+  const brickDiaryMult = diaryPerksOf(owned.diaries).brickHealMult;
+  const muscleL40Mult = hasMasteryUnlock(owned, 'muscle', 40) ? 0.85 : 1;
+  const triadHealMult = hasTriadSynergy(
+    { muscle: effectiveStat(ch, 'muscle', owned), cunning: effectiveStat(ch, 'cunning', owned), speed: effectiveStat(ch, 'speed', owned) },
+    owned,
+    'unbreakable_boss',
+  ) ? 0.90 : 1;
   return Math.floor((100 - Math.floor(Number(ch.health))) * 15 * (rankIdxOf(lvl) >= 4 ? 0.9 : 1)
     * skillMult({ owned }, 'doctors_friend', SKILLS.FX.DOC_MULT)
     * npcMult({ owned }, 'doc', 1, UNDERWORLD.FX.DOC_MULT)
     * chin
+    * brickDiaryMult
+    * muscleL40Mult
+    * triadHealMult
     * pathFx(ch, 'healCost')); // PATHS v2 — the Ring's handicap (a brawler's medical bills)
 }
 export async function heal(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {

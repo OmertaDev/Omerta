@@ -49,6 +49,14 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
     G.readCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mastery.masteryBoard(ch, client, h)));
   app.post('/v1/mastery/trait/:trackId', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mastery.chooseTrait(ch, req.params.trackId, req.body?.trait, client, h)));
+  app.post('/v1/mastery/seal/:trackId/equip', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mastery.equipSkillSeal(ch, req.params.trackId, client, h)));
+  app.post('/v1/mastery/seal/:trackId/activate', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mastery.activateSkillSeal(ch, req.params.trackId, client, h)));
+  app.get('/v1/diaries', { preHandler: auth }, async (req) =>
+    G.readCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mastery.diariesBoard(ch, client, h)));
+  app.post('/v1/diaries/:district/:tier/claim', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mastery.claimSkillDiary(ch, req.params.district, req.params.tier, client, h)));
   app.post('/v1/skills/respec', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Skills.respecSkills(ch, client, h, { currency: req.body?.currency })));
   app.post('/v1/skills/active/:ability', { preHandler: auth }, async (req) =>

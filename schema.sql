@@ -6125,6 +6125,25 @@ CREATE TABLE IF NOT EXISTS gang_material_donations (
   PRIMARY KEY (gang_id, account_id)
 );
 
+-- Unified 27-Skill Grid: Permanent Account Skill Diaries & Lv 50 Skill Seals
+CREATE TABLE IF NOT EXISTS account_skill_diaries (
+  account_id TEXT NOT NULL,
+  district TEXT NOT NULL,
+  tier TEXT NOT NULL,
+  claimed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id, district, tier),
+  CONSTRAINT account_skill_diary_tier_ck CHECK (tier IN ('easy', 'medium', 'hard', 'elite'))
+);
+
+CREATE TABLE IF NOT EXISTS account_skill_seals (
+  account_id TEXT NOT NULL,
+  track_id TEXT NOT NULL,
+  used_day INT NOT NULL DEFAULT 0,
+  equipped BOOLEAN NOT NULL DEFAULT false,
+  unlocked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id, track_id)
+);
+
 
 
 

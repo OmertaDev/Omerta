@@ -1,11 +1,11 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts';
 // CREW HEISTS — THE BIG SCORE (design: omerta-crew-heists-design.md). The game's first co-op
 import crypto from 'node:crypto';
-import { GameError, bus, bumpMastery, gainRespect, withCharacter } from './game.ts';
+import { GameError, bus, bumpMastery, effectiveStat, gainRespect, withCharacter } from './game.ts';
 import { HEIST_JOBS, HEIST_ROLES, heistJobOf, HEIST_PLAN_TTL_MS, HEIST_ASYNC_TTL_MS, HEIST_RAT_BPS, HEIST_LEADER_WEIGHT,
          HEIST_INSIDE_CD_MS, HEIST_CASE_ENERGY, HEIST_CASE_STEP, HEIST_CASE_MAX, heistFenceMultOf,
          HEIST_FENCE_HEAT, HEIST_RANKS, heistRankOf, HEIST_FILL_MAX, HEIST_FILL_FEE, HEIST_STANDIN, SHIPMENT,
-         CONSTANTS, M4, levelOf, jailed, hospitalized, safeHoused, witproActive, usd, businessOf, coolLeft, coolWait, crewRankOf } from './rules.ts';
+         CONSTANTS, M4, levelOf, jailed, hospitalized, safeHoused, witproActive, usd, businessOf, coolLeft, coolWait, crewRankOf, masteryLvlOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
 import { recordInfrastructureWarPoints, warActive } from './social/shared.ts';
 import { accrued, decayedScrutiny, npcPendingScale } from './business.ts';
 import { hasActivePrecisionLockTool } from './syndicate.ts';
@@ -936,16 +936,34 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     const deedLvl = Math.max(0, Math.min(5, Number(deedLvlRow?.lvl || 0)));
     deedBonus = deedLvl * 0.02;
   } catch { /* pre-schema fallback */ }
-  const totalSynergyBonus = crewPactBonus + crewRankBonus + vouchBonus + homePrepBonus + humanCrewBonus + deedBonus;
+  let espionageBonus = 0;
+  try {
+    const crewIds = realCrew.map((m: DomainValue) => String(m.id)).filter(Boolean);
+    if (crewIds.length) {
+      const espRows = (await client.query(
+        `SELECT MAX(xp) AS xp FROM masteries WHERE track_id='espionage' AND character_id = ANY($1::text[])`,
+        [crewIds],
+      )).rows[0];
+      if (masteryLvlOf(Number(espRows?.xp || 0)) >= 20) espionageBonus = 0.05;
+    }
+  } catch { /* defensive */ }
+  const scoresSkillBonus = hasMasteryUnlock(h.owned, 'scores', 40) ? 0.05 : hasMasteryUnlock(h.owned, 'scores', 20) ? 0.03 : 0;
+  const ghostTriadBonus = hasTriadSynergy(
+    { muscle: effectiveStat(ch, 'muscle', h.owned), cunning: effectiveStat(ch, 'cunning', h.owned), speed: effectiveStat(ch, 'speed', h.owned) },
+    h.owned,
+    'ghost_operator',
+  ) ? 0.04 : 0;
+  const totalSynergyBonus = crewPactBonus + crewRankBonus + vouchBonus + homePrepBonus + humanCrewBonus + deedBonus + espionageBonus + scoresSkillBonus + ghostTriadBonus;
   const p = process.env.HEIST_P != null ? Number(process.env.HEIST_P)
-    : Math.min(0.92, Math.max(0.15, job.base + (avgRoleStat * 3 - 30) / 1000 + caseBonus + lockToolBonus + totalSynergyBonus));
+    : Math.min(0.95, Math.max(0.15, job.base + (avgRoleStat * 3 - 30) / 1000 + caseBonus + lockToolBonus + totalSynergyBonus));
   const breakdown = {
     chancePct: Math.round(p * 1000) / 10,
     avgRoleStat: Math.round(avgRoleStat),
     caseBonusPct: Math.round(caseBonus * 100),
     lockToolPct: Math.round(lockToolBonus * 100),
     deedBonusPct: Math.round(deedBonus * 100),
-    crewSynergyPct: Math.round(((crewPactSynergy ? 0.04 : 0) + crewRankBonus + vouchBonus + homePrepBonus + humanCrewBonus) * 100),
+    espionageDossierPct: Math.round(espionageBonus * 100),
+    crewSynergyPct: Math.round(((crewPactSynergy ? 0.04 : 0) + crewRankBonus + vouchBonus + homePrepBonus + humanCrewBonus + scoresSkillBonus + ghostTriadBonus) * 100),
   };
   const roll = Math.random();
   await h.rngLog(client, ch.id, `heist:${job.id}`, roll, `${roll < p ? 'score' : 'bust'} (P ${p.toFixed(3)}, crew ${crewRows.length}${caseBonus ? `, cased +${caseBonus.toFixed(2)}` : ''})`);

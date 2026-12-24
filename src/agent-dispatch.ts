@@ -30,6 +30,7 @@ import * as K from './kitchen.ts';
 import * as Law from './law.ts';
 import * as Loans from './loans.ts';
 import * as Market from './market.ts';
+import * as Mastery from './mastery.ts';
 import * as Mega from './megaproject.ts';
 import * as Pass from './pass.ts';
 import * as Pen from './pen.ts';
@@ -86,6 +87,7 @@ export type ExtendedAgentDispatchCommand = AgentDispatchCommand
   | { kind: 'wg_market_list'; templateId: string; qty: number; price: number }
   | { kind: 'wg_market_buy'; listingId: string }
   | { kind: 'wg_market_fill'; orderId: string; qty: number }
+  | { kind: 'skill_diary_claim'; district: string; tier: string }
   | { kind: 'referendum_vote'; proposalId: string; choice: string }
   | { kind: 'gang_war_action'; actionId: string }
   | { kind: 'sov_upkeep' }
@@ -619,6 +621,14 @@ export function parseAgentDispatchCommand(
         orderId: tail('/v1/market/wg/orders/').replace(/\/fill$/, ''),
         qty: Math.max(1, Number(action.body?.qty || 1)),
       });
+    case 'skill_diary_claim': {
+      const parts = tail('/v1/diaries/').replace(/\/claim$/, '').split('/');
+      return ok({
+        kind: 'skill_diary_claim',
+        district: parts[0] || '',
+        tier: parts[1] || '',
+      });
+    }
     case 'referendum_vote':
       return ok({
         kind: 'referendum_vote',
@@ -871,6 +881,8 @@ export async function performAgentAction(
       return Market.buyWgMaterial(ch, cmd.listingId, client, h);
     case 'wg_market_fill':
       return Market.fillWgMaterialOrder(ch, cmd.orderId, cmd.qty, client, h);
+    case 'skill_diary_claim':
+      return Mastery.claimSkillDiary(ch, cmd.district, cmd.tier, client, h);
     case 'referendum_vote':
       return castReferendumVote(ch, { proposalId: cmd.proposalId, choice: cmd.choice }, client, h);
     case 'gang_war_action':

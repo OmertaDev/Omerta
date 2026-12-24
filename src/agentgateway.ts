@@ -494,6 +494,24 @@ const OPERATION_CONTRACTS: DomainValue = {
       qty: { type: 'integer', minimum: 1, maximum: 200 },
     } },
   },
+  'POST /v1/workshop/tonic': {
+    operationId: 'brewReserveTonic',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {
+      drugId: { type: 'string', minLength: 1, maxLength: 40 },
+    } },
+  },
+  'POST /v1/mastery/seal/:trackId/equip': {
+    operationId: 'equipSkillSeal',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/mastery/seal/:trackId/activate': {
+    operationId: 'activateSkillSeal',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  'POST /v1/diaries/:district/:tier/claim': {
+    operationId: 'claimSkillDiary',
+    requestSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
   'POST /v1/gangs/war/truce': {
     operationId: 'proposeOrAcceptFamilyWarTruce',
     requestSchema: { type: 'object', additionalProperties: false, properties: {

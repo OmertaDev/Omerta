@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, characterStatPerks, effectiveStat, loadOwned, bumpMastery, masteryFx, gainRespect } from './game.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
-import { PORT, COMMISSION, DRUGS, NOTORIETY, boatOf, portRouteOf, boatResale, interdictChance, effHold, effSpeed, boatUpgradeCost, portRankOf, fenceMultOf, levelOf, weekOf, priceBlock, tradeRankIdx, cityHourOf, smugglerTierOf, smuggleRepPerks, notorietyNow, rollRarity, rarityUtilityBps, jailed, hospitalized, safeHoused, witproActive, usd, art, districtName, coolLeft, coolWait } from './rules.ts';
+import { PORT, COMMISSION, DRUGS, NOTORIETY, boatOf, portRouteOf, boatResale, interdictChance, effHold, effSpeed, boatUpgradeCost, portRankOf, fenceMultOf, levelOf, weekOf, priceBlock, tradeRankIdx, cityHourOf, smugglerTierOf, smuggleRepPerks, notorietyNow, rollRarity, rarityUtilityBps, jailed, hospitalized, safeHoused, witproActive, usd, art, districtName, coolLeft, coolWait, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
 import { logCollect } from './collection.ts';
 import { activeDecree } from './commission.ts';
 import { laneHeat, heatLane } from './notoriety.ts';
@@ -178,7 +178,9 @@ export async function launchRun(ch: CharacterRecord, boatId: DomainValue, routeI
   if (!route) throw new GameError('bad_route', 'No such route on the charts.');
   if (levelOf(Number(ch.respect)) < route.minLvl) throw new GameError('route_level', `${route.name} runs at level ${route.minLvl}.`);
   const spec = boatOf(boat.kind);
-  const hold = effHold(boat, spec), speed = effSpeed(boat, spec);
+  const baseHold = effHold(boat, spec), speed = effSpeed(boat, spec);
+  const stormRunnerBonus = hasMasteryUnlock(h.owned, 'seamanship', 20) ? Math.max(1, Math.floor(baseHold * 0.10)) : 0;
+  const hold = baseHold + stormRunnerBonus;
   if (speed < route.minSpeed) throw new GameError('too_slow', `${art(route.name, 'The')} needs a boat that makes ${route.minSpeed}+ knots.`);
   const cost = hold * route.buy;
   const escortCost = escort ? PORT.ESCORT_COST : 0;
@@ -192,7 +194,8 @@ export async function launchRun(ch: CharacterRecord, boatId: DomainValue, routeI
   const now = Date.now();
   const baseRunMs = runMsOf(route);
   const speedPortMult = characterStatPerks(ch, h.owned).portTimeMult;
-  const runMs = baseRunMs > 0 ? Math.max(1, Math.floor(baseRunMs * speedPortMult)) : 0;
+  const docksDiaryMult = diaryPerksOf(h.owned?.diaries).docksPortMult;
+  const runMs = baseRunMs > 0 ? Math.max(1, Math.floor(baseRunMs * speedPortMult * docksDiaryMult)) : 0;
   const until = new Date(now + runMs);
   await client.query('UPDATE boats SET run_until=$2, run_route=$3, run_hold=$4, run_cost=$5, run_escort=$6 WHERE id=$1',
     [boat.id, until, route.id, hold, cost, !!escort]);
@@ -284,7 +287,15 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
   }
   if (process.env.PORT_INTERDICT_P == null) {
     const cunningStealth = characterStatPerks(ch, h.owned).portStealthBonus;
-    if (cunningStealth > 0) p = Math.max(0.01, p * (1 - cunningStealth));
+    const docksDiaryMult = diaryPerksOf(h.owned?.diaries).docksPortMult;
+    const smugglerTriadCut = hasTriadSynergy(
+      { muscle: effectiveStat(ch, 'muscle', h.owned), cunning: effectiveStat(ch, 'cunning', h.owned), speed: effectiveStat(ch, 'speed', h.owned) },
+      h.owned,
+      'iron_smuggler',
+    ) ? 0.06 : 0;
+    const totalStealth = Math.min(0.45, cunningStealth + smugglerTriadCut);
+    if (totalStealth > 0) p = Math.max(0.01, p * (1 - totalStealth));
+    if (docksDiaryMult < 1) p = Math.max(0.01, p * docksDiaryMult);
   }
   const rep = await smugglerRep(client, ch.account_id);
   if (process.env.PORT_INTERDICT_P == null) {
@@ -339,6 +350,14 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
       if (routeLvl >= 25) {
         await grantMaterial(client, matOwner, 'material:salvaged_steel', 1);
         materialsGained.push({ templateId: 'material:salvaged_steel', qty: 1 });
+      }
+      if (hasMasteryUnlock(h.owned, 'seamanship', 30)) {
+        await grantMaterial(client, matOwner, 'mat:wire', 1);
+        materialsGained.push({ templateId: 'mat:wire', qty: 1 });
+        if (routeLvl >= 20) {
+          await grantMaterial(client, matOwner, 'material:hardened_steel', 1);
+          materialsGained.push({ templateId: 'material:hardened_steel', qty: 1 });
+        }
       }
     }
     if (precursors) {

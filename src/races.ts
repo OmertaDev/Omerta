@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, P
 import crypto from 'node:crypto';
 import { recordEventResult } from './events.ts';
 import { GameError, bus, effectiveStat, ledger, notify, rngLog, bumpDaily, bumpMastery, masteryFx, gainRespect } from './game.ts';
-import { RACES, POPULATION, REGIMEN, raceTierOf, raceRankOf, carOf, carPower, carVal, levelOf, disciplineLvlOf, statPerksOf, jailed, hospitalized, safeHoused, witproActive, usd, coolLeft, coolWait, bloodlineDoctrineOf } from './rules.ts';
+import { RACES, POPULATION, REGIMEN, raceTierOf, raceRankOf, carOf, carPower, carVal, levelOf, disciplineLvlOf, statPerksOf, jailed, hospitalized, safeHoused, witproActive, usd, coolLeft, coolWait, bloodlineDoctrineOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
 import { logCarCollect } from './collection.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
@@ -110,8 +110,14 @@ export async function raceNpc(ch: CharacterRecord, carId: DomainValue, tierId: D
     : false;
   const tunerBonus = tunerUsed ? 8 : 0;
   const houseCorner = await districtSpeakeasySportBonus(client, ch.loc, h.owned?.gangId, ch.id);
-  const perks = statPerksOf(effectiveStat(ch, 'muscle', h.owned), effectiveStat(ch, 'cunning', h.owned), effectiveStat(ch, 'speed', h.owned));
-  const power = Math.round(carPower(car.model_id, car.trim_id, car.tune, ch.speed, car.dmg, car.rarity) * showGarageMult * houseCorner.powerMult * perks.streetRaceMult);
+  const effStats = {
+    muscle: effectiveStat(ch, 'muscle', h.owned),
+    cunning: effectiveStat(ch, 'cunning', h.owned),
+    speed: effectiveStat(ch, 'speed', h.owned),
+  };
+  const perks = statPerksOf(effStats.muscle, effStats.cunning, effStats.speed);
+  const apexWheelmanMult = hasTriadSynergy(effStats, h.owned, 'apex_wheelman') ? 1.06 : 1;
+  const power = Math.round(carPower(car.model_id, car.trim_id, car.tune, ch.speed, car.dmg, car.rarity) * showGarageMult * houseCorner.powerMult * perks.streetRaceMult * apexWheelmanMult);
   const { bonus: extraScore, isHeirloom } = await driverAndPatinaBonus(client, ch.account_id, ch.id, car.id);
   const mine = power + nos + handlingAdd(h.owned) + extraScore + tunerBonus + rand(0, RACES.VARIANCE), field = tier.fieldPower + rand(0, RACES.VARIANCE);
   const win = mine > field;
@@ -137,7 +143,8 @@ export async function raceNpc(ch: CharacterRecord, carId: DomainValue, tierId: D
       ...(perks.streetRaceMult > 1 ? { wheelmanMult: perks.streetRaceMult } : {}),
     };
   }
-  const nd = Math.min(100, Number(car.dmg) + RACES.LOSS_DMG);
+  const lossDmg = hasMasteryUnlock(h.owned, 'wheels', 30) ? Math.max(1, Math.round(RACES.LOSS_DMG * 0.75)) : RACES.LOSS_DMG;
+  const nd = Math.min(100, Number(car.dmg) + lossDmg);
   await client.query('UPDATE cars SET dmg=$2 WHERE id=$1', [car.id, nd]);
   car.dmg = nd;
   await h.track(client, ch.account_id, 'race', { mode: 'npc', tier: tier.id, win: false, tunerUsed, houseCorner: houseCorner.active });

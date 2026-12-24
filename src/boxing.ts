@@ -8,7 +8,7 @@ import { estateBonusesOf } from './estate.ts';
 import { wearItemDurability } from './items.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { districtSpeakeasySportBonus } from './speakeasy.ts';
-import { BOXING, UNDERWORLD, boxerRankOf, boxerLegendOf, npcBoxerOf, levelOf, pathFx, statPerksOf, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
+import { BOXING, UNDERWORLD, boxerRankOf, boxerLegendOf, npcBoxerOf, levelOf, pathFx, statPerksOf, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, hasMasteryUnlock } from './rules.ts';
 
 export type BoxingStyle = 'balanced' | 'brawler' | 'counter' | 'outboxer';
 
@@ -538,7 +538,9 @@ export async function exhibitionBout(
   const kitBoost = boutKitUsed ? 6 : 0;
   const houseCorner = await districtSpeakeasySportBonus(client, ch.loc, h.owned?.gangId, ch.id);
   const perks = statPerksOf(effectiveStat(ch, 'muscle', h.owned), effectiveStat(ch, 'cunning', h.owned), effectiveStat(ch, 'speed', h.owned));
-  const boutMult = houseCorner.powerMult * (tonicUsed ? 1.08 : 1) * perks.boxingCoachMult;
+  const fistsL20Mult = hasMasteryUnlock(h.owned, 'fists', 20) ? 1.05 : 1;
+  const tonicMult = tonicUsed ? (hasMasteryUnlock(h.owned, 'fists', 30) ? 1.12 : 1.08) : 1;
+  const boutMult = houseCorner.powerMult * tonicMult * fistsL20Mult * perks.boxingCoachMult;
   const sim = simulateBoxingBout(
     { name: String(f.name), power: Number(f.power) + kitBoost, chin: Number(f.chin) + kitBoost, speed: Number(f.speed) + kitBoost, style: myStyle, mult: boutMult },
     { name: String(tier.name), power: npcProf.power, chin: npcProf.chin, speed: npcProf.speed, style: npcProf.style },

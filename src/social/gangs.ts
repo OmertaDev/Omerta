@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from '../types.ts';
 // Families — founding, membership, tribute, wars and turf.
-import { GameError, bumpFamilyTask, bus, ledger, cleanText, notify } from '../game.ts';
-import { DISTRICTS, M3, M8, MAP, SOV, districtNeighbours, ROSTER_POSTS, rosterPostOf, rosterMult, levelOf, dayOf, seasonIdxOf, territoryBuildCost, worldNpcOf, liberationCost, DIPLOMACY, cityHourOf, seasonFx, CHARTERS, familyCharterOf, charterFx, FAMILY_CHARTER, witproActive, usd , coolLeft, coolWait } from '../rules.ts';
+import { GameError, bumpFamilyTask, bumpMastery, masteryFx, bus, ledger, cleanText, notify } from '../game.ts';
+import { DISTRICTS, M3, M8, MAP, SOV, districtNeighbours, ROSTER_POSTS, rosterPostOf, rosterMult, levelOf, dayOf, seasonIdxOf, territoryBuildCost, worldNpcOf, liberationCost, DIPLOMACY, cityHourOf, seasonFx, CHARTERS, familyCharterOf, charterFx, FAMILY_CHARTER, witproActive, usd , coolLeft, coolWait, hasMasteryUnlock } from '../rules.ts';
 import { seizeTerritoryRackets, releaseTerritoryRackets, empireOverextensionOf } from '../territory.ts';
 import { releaseFrontierHolds, outfitStrengthFrac } from '../world.ts';
 import { releaseFamilyHolds } from '../npcwar.ts';
@@ -1473,7 +1473,8 @@ async function executeCartelWarAction(
     throw new GameError('cooldown', `War-room command is regrouping — ${coolWait(cdLeft)} until the next operation.`, { cooldownSeconds: cdLeft });
   }
   const useLocker = opts?.useLocker === true;
-  const effectiveCost = useLocker ? Math.max(1, Math.round(def.cost * 0.65)) : def.cost;
+  const syndicateCostMult = masteryFx(h, 'syndicate');
+  const effectiveCost = Math.max(1, Math.round((useLocker ? Math.round(def.cost * 0.65) : def.cost) * syndicateCostMult));
   if (Number(us.treasury || 0) < effectiveCost) {
     throw new GameError('treasury', `${def.name} requires ${usd(effectiveCost)} in the family treasury.`);
   }
@@ -1604,7 +1605,8 @@ export async function executeWarAction(
     throw new GameError('cooldown', `War-room command is regrouping — ${coolWait(cdLeft)} until the next operation.`, { cooldownSeconds: cdLeft });
   }
   const useLocker = opts?.useLocker === true;
-  const effectiveCost = useLocker ? Math.max(1, Math.round(def.cost * 0.65)) : def.cost;
+  const syndicateCostMult = masteryFx(h, 'syndicate');
+  const effectiveCost = Math.max(1, Math.round((useLocker ? Math.round(def.cost * 0.65) : def.cost) * syndicateCostMult));
   if (Number(us.treasury || 0) < effectiveCost) {
     throw new GameError('treasury', `${def.name} requires ${usd(effectiveCost)} in the family treasury.`);
   }
@@ -2750,13 +2752,17 @@ export async function forgeGangAmmo(
     throw new GameError('rank', 'Only the boss or underboss runs the family war foundry.');
   }
   await consumeGangLockerMaterial(client, gangId, 'mat:scrap_steel', steelQty);
-  const rounds = steelQty * GANG_FOUNDRY_AMMO_PER_STEEL;
+  const masterForger = hasMasteryUnlock(h.owned, 'craft', 40);
+  const perSteel = masterForger ? Math.round(GANG_FOUNDRY_AMMO_PER_STEEL * 1.25) : GANG_FOUNDRY_AMMO_PER_STEEL;
+  const rounds = steelQty * perSteel;
   const nextBank = Math.floor(Number(g.ammo_bank || 0)) + rounds;
   await client.query('UPDATE gangs SET ammo_bank=$2 WHERE id=$1', [gangId, nextBank]);
   await h.ledger(client, { currency: 'ammo', amount: rounds, reason: 'family:foundry', counterparty: gangId });
+  await bumpMastery(client, h, ch, 'craft', 'forge_ammo');
+  await bumpMastery(client, h, ch, 'syndicate', 'war_op');
   if (h.owned.gang) h.owned.gang.ammo_bank = nextBank;
   const locker = await gangMaterialLockerBoard(client, gangId);
-  await h.track(client, ch.account_id, 'gang_foundry_ammo', { gangId, steelQty, rounds });
+  await h.track(client, ch.account_id, 'gang_foundry_ammo', { gangId, steelQty, rounds, masterForger });
   return {
     ok: true,
     op: 'gang_foundry_ammo',
@@ -2764,6 +2770,7 @@ export async function forgeGangAmmo(
     gangName: String(g.name),
     steelConsumed: steelQty,
     roundsForged: rounds,
+    ...(masterForger ? { masterForger: true, perSteel } : {}),
     ammoBank: nextBank,
     locker,
   };

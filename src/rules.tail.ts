@@ -3151,16 +3151,22 @@ export const FAMILY_YIELD = {
 // ═══════════════ THE TRADES — the mastery expansion (omerta-mastery-design.md) ═══════════════
 export const MASTERY: DomainValue = {
   TRACKS: [
-    { id: 'larceny',    name: 'Larceny',    stat: 'cunning', desc: 'Every job pulled on the streets.' },
-    { id: 'wetwork',    name: 'Wet Work',   stat: 'muscle',  desc: 'Kills, shanks, and duels — the lethal arts.' },
-    { id: 'chemistry',  name: 'The Cook',   stat: 'cunning', desc: 'Batches cooked and product moved.' },
-    { id: 'wheels',     name: 'Wheels',     stat: 'speed',   desc: 'Cars boosted and races run.' },
-    { id: 'seamanship', name: 'Seamanship', stat: 'speed',   desc: 'Contraband landed and prizes taken at sea.' },
-    { id: 'gambling',   name: 'The Gambler', stat: 'cunning', desc: 'Action at the tables and the windows.' },
-    { id: 'muscle',     name: 'Protection', stat: 'muscle',  desc: 'Jumps, shakedowns, and standovers.' },
-    { id: 'commerce',   name: 'Commerce',   stat: 'cunning', desc: 'Goods moved and markets worked.' },
-    { id: 'scores',     name: 'Big Scores', stat: 'speed',   desc: 'Heists cased and pulled.' },
-    { id: 'fists',      name: 'Fisticuffs', stat: 'muscle',  desc: 'The fight game, corner to canvas.' },
+    { id: 'larceny',     name: 'Larceny',      stat: 'cunning', desc: 'Every job pulled on the streets.' },
+    { id: 'wetwork',     name: 'Wet Work',     stat: 'muscle',  desc: 'Kills, shanks, and duels — the lethal arts.' },
+    { id: 'chemistry',   name: 'The Cook',     stat: 'cunning', desc: 'Batches cooked, tonics brewed, and product moved.' },
+    { id: 'wheels',      name: 'Wheels',       stat: 'speed',   desc: 'Cars boosted, stripped, rigged, and raced.' },
+    { id: 'seamanship',  name: 'Seamanship',   stat: 'speed',   desc: 'Contraband landed, dredged, and prizes taken at sea.' },
+    { id: 'gambling',    name: 'The Gambler',  stat: 'cunning', desc: 'Action at the tables and the windows.' },
+    { id: 'muscle',      name: 'Protection',   stat: 'muscle',  desc: 'Jumps, shakedowns, and standovers.' },
+    { id: 'commerce',    name: 'Commerce',     stat: 'cunning', desc: 'Goods moved, order books filled, and markets worked.' },
+    { id: 'scores',      name: 'Big Scores',   stat: 'speed',   desc: 'Heists cased and pulled.' },
+    { id: 'fists',       name: 'Fisticuffs',   stat: 'muscle',  desc: 'The fight game, corner to canvas.' },
+    { id: 'craft',       name: 'Artisan',      stat: 'cunning', desc: 'Workshop forging, salvage, armor kits, steel mods, and foundry ammo.' },
+    { id: 'empire',      name: 'Racketeering', stat: 'cunning', desc: 'Rackets, fronts, real estate deeds, and business expansion.' },
+    { id: 'syndicate',   name: 'Consigliere',  stat: 'cunning', desc: 'War room ops, politics, concessions, retainers, and megaprojects.' },
+    { id: 'espionage',   name: 'Tradecraft',   stat: 'speed',   desc: 'Dossiers, street secrets, wiretaps, and federal evasion.' },
+    { id: 'stables',     name: 'Horsemanship', stat: 'speed',   desc: 'Training, conditioning, and racing thoroughbreds at the track.' },
+    { id: 'hospitality', name: 'Nightlife',    stat: 'cunning', desc: 'Speakeasy cellars, velvet rope, pouring, and estate hospitality.' },
   ],
   XP_DIVISOR: 15,
   MAX_LVL: 50,
@@ -3168,7 +3174,7 @@ export const MASTERY: DomainValue = {
     crime: 3,                  // per SUCCESSFUL §7.2 job (nerve-throttled, the core grind ~180xp/hr)
     jump: 4, shakedown: 6, standover: 10,        // muscle — contest WINS only
     fire: 25, shank: 20, duel: 10,               // wetwork — a kill is rare, gated, expensive
-    cook: 12, deal: 6,                           // chemistry — batches are slow clocks; deals scale by units
+    cook: 12, deal: 6, tonic: 14,                // chemistry — batches, deals, and reserve tonic brewing
     boost: 5, race: 15,                          // wheels — races ride a 2h cooldown
     port: 20, piracy: 25,                        // seamanship — a run is a long clock + supply-capped
     dice: 1, blackjack: 1, numbers: 1, trackbet: 1, // gambling — per resolved play AT A REAL STAKE (below)
@@ -3178,6 +3184,12 @@ export const MASTERY: DomainValue = {
     cards: 4, yardtale: 10,                      // PEN step six — cards with the crew / a yard war story
     primetime: 6,                                // PRIME TIME HAPPY HOUR (honor night) — a round with the crew schools the card sense (gambling)
     casket: 20,                                  // CLUES — multi-step trail casket (2% crime drop + 8h cooldown)
+    craft: 12, salvage: 14, forge_ammo: 18, armor_kit: 15, craft_gear: 22, // craft (Artisan)
+    buy_racket: 12, upgrade_racket: 14, buy_front: 20, upgrade_front: 18, collect_front: 8, // empire (Racketeering)
+    war_op: 22, megaproject: 12, concession: 20, retainer: 15, politics: 14, // syndicate (Consigliere)
+    dig_secret: 16, sell_secret: 14, expose_secret: 20, clear_rico: 12, // espionage (Tradecraft)
+    stable_train: 10, stable_race: 18, stable_breed: 25, stable: 8, // stables (Horsemanship)
+    cellar_stock: 12, speakeasy_pour: 8, gala_host: 24, speakeasy: 4, // hospitality (Nightlife)
   },
   XP_UNITS: { deal: 10, sell: 10, fill: 10 },
   GAMBLER_MIN_STAKE: 1000,
@@ -3193,16 +3205,22 @@ export const MASTERY: DomainValue = {
   // ── STEP TWO: MILESTONE PERKS + THE LEVEL-50 TRAIT ──
   MILESTONES: [10, 25, 40],
   PERKS: {
-    larceny:    { what: 'jail stints on a busted job',        fx: [0.95, 0.90, 0.85, 0.75] }, // getaway-stack (pacing)
-    wetwork:    { what: 'your search clock on a mark',        fx: [0.95, 0.90, 0.85, 0.75] }, // executioner/Vinnie-stack (pacing)
-    chemistry:  { what: 'cook time on a batch',               fx: [0.95, 0.90, 0.85, 0.75] }, // throughput still nerve-bounded at the corner
-    wheels:     { what: 'tuning prices at the garage',        fx: [0.95, 0.90, 0.85, 0.75] }, // sink discount — the discounted number is ledgered
-    seamanship: { what: 'hull & engine work at the boatyard', fx: [0.95, 0.90, 0.85, 0.75] }, // sink discount
-    gambling:   { what: 'your PvE table limit at the den',    fx: [1.10, 1.25, 1.50, 2.00] }, // ACCESS only — odds untouched, liability-capped
-    muscle:     { what: 'jump & shakedown muscle',            fx: [1.02, 1.04, 1.06, 1.10] }, // the bruiser contest-mult precedent
-    commerce:   { what: 'Black Market listing fees',          fx: [0.90, 0.80, 0.70, 0.50] }, // broker-stack; LIST_FEE_MIN re-asserts after
-    scores:     { what: 'the Score lines up sooner',          fx: [0.95, 0.90, 0.85, 0.75] }, // pacing (the safecracker axis, unpaid)
-    fists:      { what: 'your fighters heal faster',          fx: [0.90, 0.80, 0.70, 0.50] }, // pacing (the cornerman-cutman axis)
+    larceny:     { what: 'jail stints on a busted job',              fx: [0.95, 0.90, 0.85, 0.75] }, // getaway-stack (pacing)
+    wetwork:     { what: 'your search clock on a mark',              fx: [0.95, 0.90, 0.85, 0.75] }, // executioner/Vinnie-stack (pacing)
+    chemistry:   { what: 'cook time on a batch',                     fx: [0.95, 0.90, 0.85, 0.75] }, // throughput still nerve-bounded at the corner
+    wheels:      { what: 'tuning prices at the garage',              fx: [0.95, 0.90, 0.85, 0.75] }, // sink discount — the discounted number is ledgered
+    seamanship:  { what: 'hull & engine work at the boatyard',       fx: [0.95, 0.90, 0.85, 0.75] }, // sink discount
+    gambling:    { what: 'your PvE table limit at the den',          fx: [1.10, 1.25, 1.50, 2.00] }, // ACCESS only — odds untouched, liability-capped
+    muscle:      { what: 'jump & shakedown muscle',                  fx: [1.02, 1.04, 1.06, 1.10] }, // the bruiser contest-mult precedent
+    commerce:    { what: 'Black Market listing fees',                fx: [0.90, 0.80, 0.70, 0.50] }, // broker-stack; LIST_FEE_MIN re-asserts after
+    scores:      { what: 'the Score lines up sooner',                fx: [0.95, 0.90, 0.85, 0.75] }, // pacing (the safecracker axis, unpaid)
+    fists:       { what: 'your fighters heal faster',                fx: [0.90, 0.80, 0.70, 0.50] }, // pacing (the cornerman-cutman axis)
+    craft:       { what: 'workshop crafting cash costs',             fx: [0.95, 0.90, 0.85, 0.78] }, // Artisan bench discount
+    empire:      { what: 'front pad upkeep bills',                   fx: [0.96, 0.92, 0.88, 0.82] }, // Racketeering upkeep efficiency
+    syndicate:   { what: 'family war-op & fortify treasury costs',   fx: [0.95, 0.90, 0.85, 0.80] }, // Consigliere war logistics
+    espionage:   { what: 'Info Broker secret payouts',               fx: [1.10, 1.20, 1.30, 1.45] }, // Tradecraft dossier value
+    stables:     { what: 'stable training & conditioning fees',      fx: [0.94, 0.88, 0.82, 0.75] }, // Horsemanship feed & paddock credit
+    hospitality: { what: 'speakeasy patronage & cellar value',       fx: [1.06, 1.12, 1.18, 1.28] }, // Nightlife house draw
   },
   TRAITS: {
     virtuoso: { name: 'Virtuoso', desc: "The trade's perk deepens to its mastered strength." },
@@ -5156,6 +5174,466 @@ export function statPerksOf(rawMuscle: DomainValue, rawCunning: DomainValue, raw
     streetRaceMult,
     heatDecayBonus,
     dealHeatCutMult,
+  };
+}
+
+// ═══════════ UNIFIED 27-SKILL RUNESCAPE GRID: UNLOCKS, CROSS-TRAINING, SEALS, DIARIES & TRIADS ═══════════
+
+export interface MasteryUnlockDef {
+  readonly lvl: number;
+  readonly id: string;
+  readonly name: string;
+  readonly desc: string;
+}
+
+export const MASTERY_UNLOCKS: Readonly<Record<string, readonly MasteryUnlockDef[]>> = Object.freeze({
+  larceny: [
+    { lvl: 10, id: 'larceny_10', name: 'Quick Bail',      desc: '-5% jail stint duration on busted street jobs.' },
+    { lvl: 20, id: 'larceny_20', name: 'Clean Fingers',   desc: '+4% crime success odds on L15+ jobs.' },
+    { lvl: 30, id: 'larceny_30', name: 'Trail Eye',       desc: '-15% jail stint & higher Clue Casket discovery odds.' },
+    { lvl: 40, id: 'larceny_40', name: 'Cold Alley',      desc: '-10% street crime heat buildup.' },
+    { lvl: 50, id: 'larceny_50', name: 'Phantom Seal',    desc: 'Unlocks daily Skill Seal active: instant jail release.' },
+  ],
+  wetwork: [
+    { lvl: 10, id: 'wetwork_10', name: 'Tight Trail',     desc: '-5% hit search clock duration.' },
+    { lvl: 20, id: 'wetwork_20', name: 'Steady Sight',    desc: '+5% duel & hit precision edge.' },
+    { lvl: 30, id: 'wetwork_30', name: 'Cold Blood',      desc: '-15% hit search clock duration.' },
+    { lvl: 40, id: 'wetwork_40', name: 'Brass Discipline', desc: '-10% ammo burn on lethal ops.' },
+    { lvl: 50, id: 'wetwork_50', name: 'Reaper Seal',     desc: 'Unlocks daily Skill Seal active: +30 energy & clear shoot cooldown.' },
+  ],
+  chemistry: [
+    { lvl: 10, id: 'chemistry_10', name: 'Clean Burn',     desc: '-5% kitchen batch cook time.' },
+    { lvl: 20, id: 'chemistry_20', name: 'Tonic Brewer',   desc: 'Unlocks POST /v1/workshop/tonic to brew Reserve Tonics from stash.' },
+    { lvl: 30, id: 'chemistry_30', name: 'Pure Cut',       desc: '+0.08 kitchen batch quality floor on collect.' },
+    { lvl: 40, id: 'chemistry_40', name: 'Cold Corner',    desc: '-15% street deal heat gain.' },
+    { lvl: 50, id: 'chemistry_50', name: 'Alchemist Seal', desc: 'Unlocks daily Skill Seal active: rush active kitchen batch by 30m.' },
+  ],
+  wheels: [
+    { lvl: 10, id: 'wheels_10', name: 'Garage Tab',       desc: '-5% car tuning cost at the garage.' },
+    { lvl: 20, id: 'wheels_20', name: 'Armored Rigging',  desc: '+6 guard defense on convoys you ship.' },
+    { lvl: 30, id: 'wheels_30', name: 'Clean Getaway',    desc: '-25% car wear on street races & chases.' },
+    { lvl: 40, id: 'wheels_40', name: 'Chop-Shop Master', desc: 'Car salvage yields +1 bonus Salvage Parts & +1 Scrap Steel.' },
+    { lvl: 50, id: 'wheels_50', name: 'Wheelman Seal',    desc: 'Unlocks daily Skill Seal active: clear GTA cooldown & repair 25 car dmg.' },
+  ],
+  seamanship: [
+    { lvl: 10, id: 'seamanship_10', name: 'Drydock Credit',  desc: '-5% boat hull & engine refit cost.' },
+    { lvl: 20, id: 'seamanship_20', name: 'Storm-Runner',    desc: '+10% contraband hold capacity on port runs.' },
+    { lvl: 30, id: 'seamanship_30', name: 'Harbor Dredging', desc: 'Clean port landings dredge conserved Copper Wire (+Hardened Steel on L20+ routes).' },
+    { lvl: 40, id: 'seamanship_40', name: 'Boarding Crew',   desc: '+10% sea piracy boarding edge.' },
+    { lvl: 50, id: 'seamanship_50', name: 'Captain Seal',    desc: 'Unlocks daily Skill Seal active: trim active boat run ETA by 20m.' },
+  ],
+  gambling: [
+    { lvl: 10, id: 'gambling_10', name: 'House Marker',     desc: '+10% PvE table limit at the den.' },
+    { lvl: 20, id: 'gambling_20', name: 'Sharp Eye',        desc: '+5% table comp standing & prestige.' },
+    { lvl: 30, id: 'gambling_30', name: 'High Limit',       desc: '+50% PvE table limit at the den.' },
+    { lvl: 40, id: 'gambling_40', name: 'Velvet Marker',    desc: 'Deepest PvE limit tier & rakeback priority.' },
+    { lvl: 50, id: 'gambling_50', name: 'High-Roller Seal', desc: 'Unlocks daily Skill Seal active: +15 nerve & +15 energy house comp.' },
+  ],
+  muscle: [
+    { lvl: 10, id: 'muscle_10', name: 'Heavy Hand',       desc: '+2% jump, shakedown & takeover power.' },
+    { lvl: 20, id: 'muscle_20', name: 'Corner Watch',     desc: '+4 bonus personal front defense.' },
+    { lvl: 30, id: 'muscle_30', name: 'Iron Standover',   desc: '+6% jump, shakedown & takeover power.' },
+    { lvl: 40, id: 'muscle_40', name: 'Hardened Knuckles', desc: '-15% Doc hospital recovery bill.' },
+    { lvl: 50, id: 'muscle_50', name: 'Enforcer Seal',    desc: 'Unlocks daily Skill Seal active: restore +40 health & +20 energy.' },
+  ],
+  commerce: [
+    { lvl: 10, id: 'commerce_10', name: 'Factor Rate',     desc: '-10% Black Market & order book listing fees.' },
+    { lvl: 20, id: 'commerce_20', name: 'Deep Desk',       desc: '+1 extra concurrent Material Buy Order slot.' },
+    { lvl: 30, id: 'commerce_30', name: 'Dockside Margin', desc: '-20% Black Market listing fees & priority board visibility.' },
+    { lvl: 40, id: 'commerce_40', name: 'Syndicate Broker', desc: '-30% Black Market listing fees.' },
+    { lvl: 50, id: 'commerce_50', name: 'Merchant Seal',   desc: 'Unlocks daily Skill Seal active: +15 nerve & clear street cooldown.' },
+  ],
+  scores: [
+    { lvl: 10, id: 'scores_10', name: 'Fast Casing',     desc: '-5% solo Score cooldown.' },
+    { lvl: 20, id: 'scores_20', name: 'Vault Blueprint', desc: '+3% crew heist success odds.' },
+    { lvl: 30, id: 'scores_30', name: 'Clean Exit',      desc: '-15% solo Score cooldown.' },
+    { lvl: 40, id: 'scores_40', name: 'Master Plan',     desc: '+5% crew heist success odds.' },
+    { lvl: 50, id: 'scores_50', name: 'Mastermind Seal', desc: 'Unlocks daily Skill Seal active: reset solo heist cooldown.' },
+  ],
+  fists: [
+    { lvl: 10, id: 'fists_10', name: 'Cutman Hands',     desc: '-10% fighter post-bout injury time.' },
+    { lvl: 20, id: 'fists_20', name: 'Corner Drill',     desc: '+5% boxing exhibition & bout power.' },
+    { lvl: 30, id: 'fists_30', name: 'Tonic Cornerman',  desc: 'Reserve Tonics grant +12% conditioning in Boxing (up from +8%).' },
+    { lvl: 40, id: 'fists_40', name: 'Iron Corner',      desc: '-30% fighter injury duration.' },
+    { lvl: 50, id: 'fists_50', name: 'Champion Seal',    desc: 'Unlocks daily Skill Seal active: clear injury on your top fighter.' },
+  ],
+  craft: [
+    { lvl: 10, id: 'craft_10', name: 'Bench Credit',     desc: '-5% workshop crafting cash costs.' },
+    { lvl: 20, id: 'craft_20', name: 'Zero-Waste Bench', desc: '20% chance on salvage crafts to preserve 1x Scrap Steel.' },
+    { lvl: 30, id: 'craft_30', name: 'Masterwork Steel', desc: 'Steel Combat Mods grant bonus respect & Masterwork craftsman mark.' },
+    { lvl: 40, id: 'craft_40', name: 'Master Forger',    desc: 'Family Foundry steel-to-ammo yields 50 rounds/steel (+25%).' },
+    { lvl: 50, id: 'craft_50', name: 'Artisan Seal',     desc: 'Unlocks daily Skill Seal active: salvage 1x Scrap Steel + 1x Salvage Parts.' },
+  ],
+  empire: [
+    { lvl: 10, id: 'empire_10', name: 'Pad Clerk',        desc: '-4% front pad upkeep bills.' },
+    { lvl: 20, id: 'empire_20', name: 'Synergy Ledger',   desc: '+5% front collection yield when operating 2+ fronts.' },
+    { lvl: 30, id: 'empire_30', name: 'Shell Shield',     desc: '-10% front federal scrutiny growth.' },
+    { lvl: 40, id: 'empire_40', name: 'Zoning Leverage',  desc: '-12% front pad upkeep & cheaper upgrades.' },
+    { lvl: 50, id: 'empire_50', name: 'Tycoon Seal',      desc: 'Unlocks daily Skill Seal active: shave 10 scrutiny off all owned fronts.' },
+  ],
+  syndicate: [
+    { lvl: 10, id: 'syndicate_10', name: 'Quartermaster',   desc: '-5% family war-op & sovereignty fortify treasury costs.' },
+    { lvl: 20, id: 'syndicate_20', name: 'Political Pull',  desc: '+15% megaproject contribution credit.' },
+    { lvl: 30, id: 'syndicate_30', name: 'War Logistics',   desc: '-10% family war-op & fortify treasury costs.' },
+    { lvl: 40, id: 'syndicate_40', name: 'Iron Directorate', desc: '-15% family war-op & fortify treasury costs (stacks with Locker).' },
+    { lvl: 50, id: 'syndicate_50', name: 'Consigliere Seal', desc: 'Unlocks daily Skill Seal active: shave 10 heat & restore +15 energy.' },
+  ],
+  espionage: [
+    { lvl: 10, id: 'espionage_10', name: 'Broker Contact',  desc: '+10% Info Broker secret sale payouts.' },
+    { lvl: 20, id: 'espionage_20', name: 'Inside Dossier',  desc: '+5% crew heist success odds when you participate.' },
+    { lvl: 30, id: 'espionage_30', name: 'Deep Wire',       desc: '+20% Info Broker payouts & sharper RICO intel.' },
+    { lvl: 40, id: 'espionage_40', name: 'Clean Books',     desc: '-12% front scrutiny accrual & -15% hostile takeover fees.' },
+    { lvl: 50, id: 'espionage_50', name: 'Shadow Seal',     desc: 'Unlocks daily Skill Seal active: shave 15 heat & 100 RICO exposure.' },
+  ],
+  stables: [
+    { lvl: 10, id: 'stables_10', name: 'Feed Credit',      desc: '-6% stable training & conditioning fees.' },
+    { lvl: 20, id: 'stables_20', name: 'Paddock Form',     desc: '+5% thoroughbred form score in circuit meets.' },
+    { lvl: 30, id: 'stables_30', name: 'Tonic Conditioning', desc: 'Reserve Tonics grant +12% conditioning in Stable meets (up from +8%).' },
+    { lvl: 40, id: 'stables_40', name: 'Bloodline Care',   desc: '-18% stable fees & faster recovery.' },
+    { lvl: 50, id: 'stables_50', name: 'Turfmaster Seal',  desc: 'Unlocks daily Skill Seal active: clear injury on your top thoroughbred.' },
+  ],
+  hospitality: [
+    { lvl: 10, id: 'hospitality_10', name: 'Velvet Pour',     desc: '+6% speakeasy patronage prestige.' },
+    { lvl: 20, id: 'hospitality_20', name: 'Cellar Master',   desc: '+5 bonus cellar units on stock & 2x Reserve Tonic yield when brewing.' },
+    { lvl: 30, id: 'hospitality_30', name: 'House Corner VIP', desc: 'Your stocked Speakeasy grants +10% House Corner sport bonus (up from +8%).' },
+    { lvl: 40, id: 'hospitality_40', name: 'Grand Host',      desc: '+18% speakeasy patronage prestige.' },
+    { lvl: 50, id: 'hospitality_50', name: 'Host Seal',       desc: 'Unlocks daily Skill Seal active: +15 Speakeasy cellar units & +15 energy.' },
+  ],
+});
+
+export const DISCIPLINE_TRICKLE_OF: Readonly<Record<string, string>> = Object.freeze({
+  larceny: 'composure',
+  craft: 'composure',
+  empire: 'composure',
+  wetwork: 'marksmanship',
+  fists: 'marksmanship',
+  muscle: 'conditioning',
+  wheels: 'handling',
+  stables: 'handling',
+  seamanship: 'vigilance',
+  commerce: 'vigilance',
+  chemistry: 'poise',
+  espionage: 'poise',
+  gambling: 'presence',
+  hospitality: 'presence',
+  syndicate: 'presence',
+  scores: 'stamina',
+});
+
+export const DISCIPLINE_TRICKLE_XP = 2;
+
+export interface SkillSealDef {
+  readonly trackId: string;
+  readonly name: string;
+  readonly activeLabel: string;
+  readonly activeDesc: string;
+}
+
+export const SKILL_SEALS: Readonly<Record<string, SkillSealDef>> = Object.freeze({
+  larceny:     { trackId: 'larceny',     name: 'Phantom Seal',     activeLabel: 'Slip the Cuffs',    activeDesc: 'Instant release from county jail (1/day).' },
+  wetwork:     { trackId: 'wetwork',     name: 'Reaper Seal',      activeLabel: 'Cold Reload',       activeDesc: '+30 energy & clear shoot cooldown (1/day).' },
+  chemistry:   { trackId: 'chemistry',   name: 'Alchemist Seal',   activeLabel: 'Flash Distill',     activeDesc: 'Trim active Kitchen batch timer by 30 minutes (1/day).' },
+  wheels:      { trackId: 'wheels',      name: 'Wheelman Seal',    activeLabel: 'Pit Stop',          activeDesc: 'Clear GTA cooldown & repair 25 dmg on your worst car (1/day).' },
+  seamanship:  { trackId: 'seamanship',  name: 'Captain Seal',     activeLabel: 'Tailwind',          activeDesc: 'Trim active boat run ETA by 20 minutes (1/day).' },
+  gambling:    { trackId: 'gambling',    name: 'High-Roller Seal', activeLabel: 'House Comp',        activeDesc: '+15 nerve & +15 energy house comp (1/day).' },
+  muscle:      { trackId: 'muscle',      name: 'Enforcer Seal',    activeLabel: 'Iron Second Wind',  activeDesc: 'Restore +40 health & +20 energy (1/day).' },
+  commerce:    { trackId: 'commerce',    name: 'Merchant Seal',    activeLabel: 'Express Desk',      activeDesc: '+15 nerve & clear street action cooldown (1/day).' },
+  scores:      { trackId: 'scores',      name: 'Mastermind Seal',  activeLabel: 'Fresh Blueprint',   activeDesc: 'Reset solo heist cooldown immediately (1/day).' },
+  fists:       { trackId: 'fists',       name: 'Champion Seal',    activeLabel: 'Ringside Cutman',   activeDesc: 'Clear injury on your first injured boxer (1/day).' },
+  craft:       { trackId: 'craft',       name: 'Artisan Seal',     activeLabel: 'Master Reclaim',    activeDesc: 'Reclaim 1x Scrap Steel + 1x Salvage Parts from bench stock (1/day).' },
+  empire:      { trackId: 'empire',      name: 'Tycoon Seal',      activeLabel: 'Clean Audit',       activeDesc: 'Shave 10 scrutiny off every owned front (1/day).' },
+  syndicate:   { trackId: 'syndicate',   name: 'Consigliere Seal', activeLabel: 'Back-Channel',      activeDesc: 'Shave 10 heat & restore +15 energy (1/day).' },
+  espionage:   { trackId: 'espionage',   name: 'Shadow Seal',      activeLabel: 'Burn the Wire',     activeDesc: 'Shave 15 heat & 100 RICO exposure (1/day).' },
+  stables:     { trackId: 'stables',     name: 'Turfmaster Seal',  activeLabel: 'Paddock Vet',       activeDesc: 'Clear injury on your first injured racer (1/day).' },
+  hospitality: { trackId: 'hospitality', name: 'Host Seal',        activeLabel: 'Private Reserve',   activeDesc: 'Stock +15 units into your Speakeasy cellar & +15 energy (1/day).' },
+});
+
+export type DiaryTierId = 'easy' | 'medium' | 'hard' | 'elite';
+
+export interface DiaryTierDef {
+  readonly tier: DiaryTierId;
+  readonly label: string;
+  readonly prestige: number;
+  readonly req: {
+    readonly stats?: Readonly<Partial<Record<'muscle' | 'cunning' | 'speed', number>>>;
+    readonly trades?: Readonly<Partial<Record<string, number>>>;
+    readonly disciplines?: Readonly<Partial<Record<string, number>>>;
+  };
+  readonly perkSummary: string;
+}
+
+export interface DistrictDiaryDef {
+  readonly district: string;
+  readonly name: string;
+  readonly perkKey: 'docksPortMult' | 'foundryCraftMult' | 'neonPatronageMult' | 'canalHeatMult' | 'brickDefenseAdd' | 'cathedralUpkeepMult';
+  readonly tiers: readonly DiaryTierDef[];
+}
+
+export const DISTRICT_DIARIES: readonly DistrictDiaryDef[] = Object.freeze([
+  {
+    district: 'docks',
+    name: 'Harbor Diary',
+    perkKey: 'docksPortMult',
+    tiers: [
+      { tier: 'easy',   label: 'Easy',   prestige: 5,  req: { trades: { seamanship: 5, commerce: 5 }, stats: { speed: 15 } }, perkSummary: '-2% port time & -2% coast guard risk' },
+      { tier: 'medium', label: 'Medium', prestige: 12, req: { trades: { seamanship: 15, commerce: 15 }, disciplines: { vigilance: 5 }, stats: { speed: 30 } }, perkSummary: '-4% port time & -4% coast guard risk' },
+      { tier: 'hard',   label: 'Hard',   prestige: 25, req: { trades: { seamanship: 30, commerce: 25 }, disciplines: { vigilance: 12 }, stats: { speed: 55 } }, perkSummary: '-7% port time & -7% coast guard risk' },
+      { tier: 'elite',  label: 'Elite',  prestige: 50, req: { trades: { seamanship: 45, commerce: 40 }, disciplines: { vigilance: 20 }, stats: { speed: 80 } }, perkSummary: '-10% port time & -10% coast guard risk' },
+    ],
+  },
+  {
+    district: 'foundry',
+    name: 'Ironworks Diary',
+    perkKey: 'foundryCraftMult',
+    tiers: [
+      { tier: 'easy',   label: 'Easy',   prestige: 5,  req: { trades: { craft: 5, wheels: 5 }, stats: { cunning: 15 } }, perkSummary: '-3% workshop crafting cash cost' },
+      { tier: 'medium', label: 'Medium', prestige: 12, req: { trades: { craft: 15, wheels: 15 }, disciplines: { composure: 5 }, stats: { cunning: 30 } }, perkSummary: '-6% workshop crafting cash cost' },
+      { tier: 'hard',   label: 'Hard',   prestige: 25, req: { trades: { craft: 30, wheels: 25 }, disciplines: { composure: 12 }, stats: { cunning: 55 } }, perkSummary: '-10% workshop crafting cash cost' },
+      { tier: 'elite',  label: 'Elite',  prestige: 50, req: { trades: { craft: 45, wheels: 40 }, disciplines: { composure: 20 }, stats: { cunning: 80 } }, perkSummary: '-14% workshop crafting cash cost' },
+    ],
+  },
+  {
+    district: 'neon',
+    name: 'Neon Mile Diary',
+    perkKey: 'neonPatronageMult',
+    tiers: [
+      { tier: 'easy',   label: 'Easy',   prestige: 5,  req: { trades: { hospitality: 5, gambling: 5 }, stats: { cunning: 15 } }, perkSummary: '+3% nightlife patronage prestige' },
+      { tier: 'medium', label: 'Medium', prestige: 12, req: { trades: { hospitality: 15, gambling: 15 }, disciplines: { presence: 5 }, stats: { cunning: 30 } }, perkSummary: '+6% nightlife patronage prestige' },
+      { tier: 'hard',   label: 'Hard',   prestige: 25, req: { trades: { hospitality: 30, gambling: 25 }, disciplines: { presence: 12 }, stats: { cunning: 55 } }, perkSummary: '+10% nightlife patronage prestige' },
+      { tier: 'elite',  label: 'Elite',  prestige: 50, req: { trades: { hospitality: 45, gambling: 40 }, disciplines: { presence: 20 }, stats: { cunning: 80 } }, perkSummary: '+15% nightlife patronage prestige' },
+    ],
+  },
+  {
+    district: 'canal',
+    name: 'Canal Strip Diary',
+    perkKey: 'canalHeatMult',
+    tiers: [
+      { tier: 'easy',   label: 'Easy',   prestige: 5,  req: { trades: { chemistry: 5, larceny: 5 }, stats: { speed: 15 } }, perkSummary: '-3% street deal & crime heat gain' },
+      { tier: 'medium', label: 'Medium', prestige: 12, req: { trades: { chemistry: 15, larceny: 15 }, disciplines: { poise: 5 }, stats: { speed: 30 } }, perkSummary: '-6% street deal & crime heat gain' },
+      { tier: 'hard',   label: 'Hard',   prestige: 25, req: { trades: { chemistry: 30, larceny: 25 }, disciplines: { poise: 12 }, stats: { speed: 55 } }, perkSummary: '-10% street deal & crime heat gain' },
+      { tier: 'elite',  label: 'Elite',  prestige: 50, req: { trades: { chemistry: 45, larceny: 40 }, disciplines: { poise: 20 }, stats: { speed: 80 } }, perkSummary: '-14% street deal & crime heat gain' },
+    ],
+  },
+  {
+    district: 'brick',
+    name: 'Brickyard Diary',
+    perkKey: 'brickDefenseAdd',
+    tiers: [
+      { tier: 'easy',   label: 'Easy',   prestige: 5,  req: { trades: { muscle: 5, fists: 5 }, stats: { muscle: 15 } }, perkSummary: '+2 front defense & -4% Doc bill' },
+      { tier: 'medium', label: 'Medium', prestige: 12, req: { trades: { muscle: 15, fists: 15 }, disciplines: { conditioning: 5 }, stats: { muscle: 30 } }, perkSummary: '+4 front defense & -8% Doc bill' },
+      { tier: 'hard',   label: 'Hard',   prestige: 25, req: { trades: { muscle: 30, fists: 25 }, disciplines: { conditioning: 12 }, stats: { muscle: 55 } }, perkSummary: '+7 front defense & -12% Doc bill' },
+      { tier: 'elite',  label: 'Elite',  prestige: 50, req: { trades: { muscle: 45, fists: 40 }, disciplines: { conditioning: 20 }, stats: { muscle: 80 } }, perkSummary: '+10 front defense & -16% Doc bill' },
+    ],
+  },
+  {
+    district: 'cathedral',
+    name: 'Cathedral Hill Diary',
+    perkKey: 'cathedralUpkeepMult',
+    tiers: [
+      { tier: 'easy',   label: 'Easy',   prestige: 5,  req: { trades: { syndicate: 5, empire: 5 }, stats: { cunning: 15 } }, perkSummary: '-3% front pad upkeep bills' },
+      { tier: 'medium', label: 'Medium', prestige: 12, req: { trades: { syndicate: 15, empire: 15, espionage: 10 }, disciplines: { stamina: 5 }, stats: { cunning: 30 } }, perkSummary: '-6% front pad upkeep bills' },
+      { tier: 'hard',   label: 'Hard',   prestige: 25, req: { trades: { syndicate: 30, empire: 25, espionage: 20 }, disciplines: { stamina: 12 }, stats: { cunning: 55 } }, perkSummary: '-10% front pad upkeep bills' },
+      { tier: 'elite',  label: 'Elite',  prestige: 50, req: { trades: { syndicate: 45, empire: 40, espionage: 35 }, disciplines: { stamina: 20 }, stats: { cunning: 80 } }, perkSummary: '-14% front pad upkeep bills' },
+    ],
+  },
+]);
+
+export interface DiaryPerks {
+  docksPortMult: number;
+  foundryCraftMult: number;
+  neonPatronageMult: number;
+  canalHeatMult: number;
+  brickDefenseAdd: number;
+  brickHealMult: number;
+  cathedralUpkeepMult: number;
+  completedCount: number;
+}
+
+const TIER_RANK: Record<string, number> = { easy: 1, medium: 2, hard: 3, elite: 4 };
+
+export function diaryPerksOf(diaries: ReadonlyArray<{ district?: string; tier?: string }> | null | undefined): DiaryPerks {
+  const best: Record<string, number> = {};
+  const list = Array.isArray(diaries) ? diaries : [];
+  for (const d of list) {
+    const dist = String(d?.district || '');
+    const r = TIER_RANK[String(d?.tier || '')] || 0;
+    if (dist && r > (best[dist] || 0)) best[dist] = r;
+  }
+  const docksR = best.docks || 0;
+  const foundryR = best.foundry || 0;
+  const neonR = best.neon || 0;
+  const canalR = best.canal || 0;
+  const brickR = best.brick || 0;
+  const cathR = best.cathedral || 0;
+  return {
+    docksPortMult: [1, 0.98, 0.96, 0.93, 0.90][docksR] ?? 1,
+    foundryCraftMult: [1, 0.97, 0.94, 0.90, 0.86][foundryR] ?? 1,
+    neonPatronageMult: [1, 1.03, 1.06, 1.10, 1.15][neonR] ?? 1,
+    canalHeatMult: [1, 0.97, 0.94, 0.90, 0.86][canalR] ?? 1,
+    brickDefenseAdd: [0, 2, 4, 7, 10][brickR] ?? 0,
+    brickHealMult: [1, 0.96, 0.92, 0.88, 0.84][brickR] ?? 1,
+    cathedralUpkeepMult: [1, 0.97, 0.94, 0.90, 0.86][cathR] ?? 1,
+    completedCount: list.length,
+  };
+}
+
+export interface TriadSynergyDef {
+  readonly id: string;
+  readonly name: string;
+  readonly stat: 'muscle' | 'cunning' | 'speed';
+  readonly statMin: number;
+  readonly trade: string;
+  readonly tradeMin: number;
+  readonly discipline?: string;
+  readonly disciplineMin?: number;
+  readonly secondTrade?: string;
+  readonly secondTradeMin?: number;
+  readonly summary: string;
+}
+
+export const TRIAD_SYNERGIES: readonly TriadSynergyDef[] = Object.freeze([
+  { id: 'swiss_watchmaker', name: 'Swiss Watchmaker', stat: 'cunning', statMin: 50, trade: 'craft', tradeMin: 20, discipline: 'composure', disciplineMin: 10, summary: '+15% craft material-save chance & -10% workshop cash.' },
+  { id: 'unbreakable_boss', name: 'Unbreakable Boss', stat: 'muscle',  statMin: 50, trade: 'muscle', tradeMin: 20, discipline: 'conditioning', disciplineMin: 10, summary: '+6 front defense & -10% hospital recovery cost.' },
+  { id: 'apex_wheelman',    name: 'Apex Wheelman',    stat: 'speed',   statMin: 50, trade: 'wheels', tradeMin: 20, discipline: 'handling', disciplineMin: 10, summary: '+6% street race power & -10% convoy travel time.' },
+  { id: 'iron_smuggler',    name: 'Iron Smuggler',    stat: 'cunning', statMin: 50, trade: 'seamanship', tradeMin: 20, discipline: 'vigilance', disciplineMin: 10, summary: '+6% port stealth & +4 convoy guard defense.' },
+  { id: 'velvet_alchemist', name: 'Velvet Alchemist', stat: 'cunning', statMin: 50, trade: 'chemistry', tradeMin: 20, secondTrade: 'hospitality', secondTradeMin: 15, summary: '+0.06 batch quality & +5 Speakeasy cellar units on stock.' },
+  { id: 'ghost_operator',   name: 'Ghost Operator',   stat: 'speed',   statMin: 50, trade: 'espionage', tradeMin: 20, discipline: 'poise', disciplineMin: 10, summary: '-10% deal heat & +4% crew heist success odds.' },
+]);
+
+export function masteryLevelOf(owned: { mastery?: Record<string, number> } | null | undefined, trackId: string): number {
+  return masteryLvlOf(Number(owned?.mastery?.[trackId] || 0));
+}
+
+export function hasMasteryUnlock(owned: { mastery?: Record<string, number> } | null | undefined, trackId: string, reqLvl: number): boolean {
+  return masteryLevelOf(owned, trackId) >= reqLvl;
+}
+
+export function tradeUnlocksOf(trackId: string, lvl: number) {
+  const list = MASTERY_UNLOCKS[trackId] || [];
+  return list.map((u) => ({ ...u, unlocked: lvl >= u.lvl }));
+}
+
+export function activeTriadSynergiesOf(
+  stats: { muscle?: number; cunning?: number; speed?: number } | null | undefined,
+  owned: { mastery?: Record<string, number>; disciplines?: Record<string, number> } | null | undefined,
+): TriadSynergyDef[] {
+  const m = Number(stats?.muscle || 0);
+  const c = Number(stats?.cunning || 0);
+  const s = Number(stats?.speed || 0);
+  const statVal = (k: 'muscle' | 'cunning' | 'speed') => (k === 'muscle' ? m : k === 'cunning' ? c : s);
+  const out: TriadSynergyDef[] = [];
+  for (const t of TRIAD_SYNERGIES) {
+    if (statVal(t.stat) < t.statMin) continue;
+    if (masteryLevelOf(owned, t.trade) < t.tradeMin) continue;
+    if (t.discipline && disciplineLvlOf(Number(owned?.disciplines?.[t.discipline] || 0)) < Number(t.disciplineMin || 1)) continue;
+    if (t.secondTrade && masteryLevelOf(owned, t.secondTrade) < Number(t.secondTradeMin || 1)) continue;
+    out.push(t);
+  }
+  return out;
+}
+
+export function hasTriadSynergy(
+  stats: { muscle?: number; cunning?: number; speed?: number } | null | undefined,
+  owned: { mastery?: Record<string, number>; disciplines?: Record<string, number> } | null | undefined,
+  id: string,
+): boolean {
+  return activeTriadSynergiesOf(stats, owned).some((t) => t.id === id);
+}
+
+export function maxCoatOf(totalLevel: number): { tier: 'none' | 'iron' | 'silver' | 'gold' | 'don'; name: string | null; xpMult: number; nextAt: number | null } {
+  if (totalLevel >= 950) return { tier: 'don',    name: 'Max Coat (Don)',    xpMult: 1.05, nextAt: null };
+  if (totalLevel >= 750) return { tier: 'gold',   name: 'Gold Skill Coat',   xpMult: 1.03, nextAt: 950 };
+  if (totalLevel >= 500) return { tier: 'silver', name: 'Silver Skill Coat', xpMult: 1.02, nextAt: 750 };
+  if (totalLevel >= 250) return { tier: 'iron',   name: 'Iron Skill Coat',   xpMult: 1.01, nextAt: 500 };
+  return { tier: 'none', name: null, xpMult: 1, nextAt: 250 };
+}
+
+export function skillGridSummary(
+  stats: { muscle?: number; cunning?: number; speed?: number },
+  owned: {
+    mastery?: Record<string, number>;
+    disciplines?: Record<string, number>;
+    diaries?: ReadonlyArray<{ district: string; tier: string; claimedAt?: string | null }>;
+    seals?: Record<string, { usedDay: number; equipped: boolean }>;
+  } | null | undefined,
+) {
+  const trades = (MASTERY.TRACKS as Array<{ id: string; name: string; stat: string; desc: string }>).map((t) => {
+    const xp = Number(owned?.mastery?.[t.id] || 0);
+    const lvl = masteryLvlOf(xp);
+    const capped = lvl >= MASTERY.MAX_LVL;
+    const at = lvl > 1 ? masteryXpFor(lvl) : 0;
+    const next = capped ? null : masteryXpFor(lvl + 1);
+    const pct = capped ? 100 : Math.max(0, Math.min(100, Math.round(((xp - at) / Math.max(1, Number(next) - at)) * 100)));
+    const unlocks = tradeUnlocksOf(t.id, lvl);
+    const nextUnlock = unlocks.find((u) => !u.unlocked) || null;
+    const sealRow = owned?.seals?.[t.id] || null;
+    return {
+      id: t.id,
+      kind: 'trade' as const,
+      name: t.name,
+      stat: t.stat,
+      lvl,
+      max: Number(MASTERY.MAX_LVL),
+      xp,
+      pct,
+      unlocks,
+      nextUnlock,
+      sealUnlocked: lvl >= MASTERY.MAX_LVL || Boolean(sealRow),
+      sealEquipped: Boolean(sealRow?.equipped),
+    };
+  });
+  const disciplines = (REGIMEN.DISCIPLINES as Array<{ id: string; name: string; desc: string }>).map((d) => {
+    const xp = Number(owned?.disciplines?.[d.id] || 0);
+    const lvl = disciplineLvlOf(xp);
+    const cap = Number(REGIMEN.CAP);
+    const prevAt = Number(REGIMEN.XP_DIVISOR) * (lvl - 1) * (lvl - 1);
+    const nextAt = Number(REGIMEN.XP_DIVISOR) * lvl * lvl;
+    const pct = lvl >= cap ? 100 : Math.max(0, Math.min(100, Math.round(((xp - prevAt) / Math.max(1, nextAt - prevAt)) * 100)));
+    return { id: d.id, kind: 'discipline' as const, name: d.name, desc: d.desc, lvl, max: cap, xp, pct };
+  });
+  const totalTradesLvl = trades.reduce((a, b) => a + b.lvl, 0);
+  const totalDiscLvl = disciplines.reduce((a, b) => a + b.lvl, 0);
+  const totalLevel = totalTradesLvl + totalDiscLvl;
+  const maxTotalLevel = MASTERY.TRACKS.length * Number(MASTERY.MAX_LVL) + REGIMEN.DISCIPLINES.length * Number(REGIMEN.CAP);
+  const m = Math.max(0, Math.floor(Number(stats?.muscle || 0)));
+  const c = Math.max(0, Math.floor(Number(stats?.cunning || 0)));
+  const s = Math.max(0, Math.floor(Number(stats?.speed || 0)));
+  const combatRating = Math.round(
+    (m * 0.55 + c * 0.25 + s * 0.20)
+    + masteryLevelOf(owned, 'wetwork') * 0.6
+    + masteryLevelOf(owned, 'muscle') * 0.6
+    + masteryLevelOf(owned, 'fists') * 0.4
+    + disciplineLvlOf(Number(owned?.disciplines?.marksmanship || 0)) * 0.5
+    + disciplineLvlOf(Number(owned?.disciplines?.conditioning || 0)) * 0.4,
+  );
+  const maxCoat = maxCoatOf(totalLevel);
+  const diaryPerks = diaryPerksOf(owned?.diaries);
+  const triadSynergies = activeTriadSynergiesOf({ muscle: m, cunning: c, speed: s }, owned);
+  const sealsMap = owned?.seals || {};
+  const sealsUnlocked = Object.keys(sealsMap).length;
+  const equippedSealId = Object.entries(sealsMap).find(([, v]) => v?.equipped)?.[0] || null;
+  const equippedSeal = equippedSealId && SKILL_SEALS[equippedSealId]
+    ? { ...SKILL_SEALS[equippedSealId], usedDay: Number(sealsMap[equippedSealId]?.usedDay || 0) }
+    : null;
+  return {
+    totalLevel,
+    maxTotalLevel,
+    combatRating,
+    skillRating: totalLevel,
+    maxCoat,
+    equippedSeal,
+    sealsUnlocked,
+    diariesCompleted: diaryPerks.completedCount,
+    diariesTotal: DISTRICT_DIARIES.length * 4,
+    diaryPerks,
+    triadSynergies: triadSynergies.map((t) => ({ id: t.id, name: t.name, summary: t.summary })),
+    core: [
+      { id: 'muscle',  kind: 'core' as const, name: 'Muscle',  lvl: m },
+      { id: 'cunning', kind: 'core' as const, name: 'Cunning', lvl: c },
+      { id: 'speed',   kind: 'core' as const, name: 'Speed',   lvl: s },
+    ],
+    trades,
+    disciplines,
   };
 }
 
