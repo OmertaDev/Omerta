@@ -748,9 +748,12 @@
       }
       if (cap?.ghost) {
         const cmp = cap.ghostComparison;
+        const gbNote = cap.ghostBusterClaimed
+          ? ' · Ghost-Buster +5 Prestige claimed today'
+          : ' · Beat for +5 daily Ghost-Buster Prestige';
         root.append(el('p', 'ux-fl-ghost', cmp
-          ? `Ghost ${cap.ghost.name} (${count(cap.ghost.score)} pts) vs Your ${count(cmp.yourScore)} pts — ${cmp.beatGhost ? `Ahead by +${count(cmp.delta)}!` : `${count(Math.abs(cmp.delta))} behind`}`
-          : `Ghost target: ${cap.ghost.name}${cap.ghost.isAgent ? ' [AI]' : ''} posted ${count(cap.ghost.score)} pts (${cap.ghost.stopsCleared}/5 stops).`));
+          ? `Ghost ${cap.ghost.name}${cap.ghost.isAgent ? ' [AI]' : ''} (${count(cap.ghost.score)} pts) vs Your ${count(cmp.yourScore)} pts — ${cmp.beatGhost ? `Ahead by +${count(cmp.delta)}!` : `${count(Math.abs(cmp.delta))} behind`}${gbNote}`
+          : `Featured Ghost: ${cap.ghost.name}${cap.ghost.isAgent ? ' [AI]' : ''} posted ${count(cap.ghost.score)} pts (${cap.ghost.stopsCleared}/5 stops)${gbNote}`));
       }
       const run = cap?.activeRun;
       if (run) {

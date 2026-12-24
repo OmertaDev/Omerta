@@ -302,6 +302,13 @@ export async function raidNpc(ch: CharacterRecord, npcId: DomainValue, client: P
     newEnraged = new Date(now.getTime() + WORLD.ENRAGE_MS); // the cartel goes to high alert — harder to raid for a window
     bus.emit('streets', { type: 'world_routed', who: ch.name, npc: fixture.name });
   }
+  const soloGangRaidDmg = Math.max(0, Number(loot || 0)) + Math.max(0, Number(routBonus || 0));
+  if (soloGangRaidDmg > 0 && liveGang?.id) {
+    await client.query(
+      'UPDATE gangs SET season_cartel_damage = COALESCE(season_cartel_damage, 0) + $2 WHERE id=$1',
+      [liveGang.id, soloGangRaidDmg],
+    );
+  }
   if (routed) {
     const heldGang = liveGang?.id || null;
     const sameHolder = Boolean(heldGang && prevHeldGang && heldGang === prevHeldGang);
@@ -653,6 +660,13 @@ export async function executeRaid(
   }
 
   const heldGang = routed ? (liveGang?.id || null) : undefined;
+  const crewGangRaidDmg = Math.max(0, Math.floor(Number(pot || 0)));
+  if (crewGangRaidDmg > 0 && liveGang?.id) {
+    await client.query(
+      'UPDATE gangs SET season_cartel_damage = COALESCE(season_cartel_damage, 0) + $2 WHERE id=$1',
+      [liveGang.id, crewGangRaidDmg],
+    );
+  }
   if (routed) {
     const sameHolder = Boolean(heldGang && prevHeldGang && heldGang === prevHeldGang);
     const garrison = heldGang

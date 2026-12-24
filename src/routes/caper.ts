@@ -1,6 +1,8 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ActionContext, CharacterRecord, DbPool, PoolClientLike } from '../types.ts';
 import * as G from '../game.ts';
+import { publicCacheTtlMs, sendCachedJson } from '../public-cache.ts';
+import { dayOf } from '../rules.ts';
 import {
   caperBoard,
   cashOutCaper,
@@ -24,9 +26,16 @@ const stripChar = <T extends Record<string, unknown>>(r: T) => {
 };
 
 export function register(app: FastifyInstance, { pool, auth }: { pool: DbPool; auth: AuthPreHandler }) {
-  app.get('/v1/caper/public', async (req: FastifyRequest) => {
+  app.get('/v1/caper/public', async (req: FastifyRequest, reply: FastifyReply) => {
     const q = (req.query || {}) as Record<string, unknown>;
-    return publicCaperSeedBoard(pool, q.code || q.seedCode, q.ghost);
+    const code = String(q.code || q.seedCode || '').trim().toUpperCase().slice(0, 16);
+    const ghost = String(q.ghost || '').trim().slice(0, 48);
+    return sendCachedJson(req, reply, {
+      key: `v1:caper:public:${dayOf()}:${code}:${ghost}`,
+      ttlMs: publicCacheTtlMs(15_000),
+      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+      compute: () => publicCaperSeedBoard(pool, q.code || q.seedCode, q.ghost),
+    });
   });
 
   app.get('/v1/caper/seed/:code', async (req: FastifyRequest) => {
