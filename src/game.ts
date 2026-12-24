@@ -865,23 +865,18 @@ export async function bumpMastery(client: PoolClientLike, h: DomainValue, ch: Ch
       }
     }
   }
-  // Passive Regimen Discipline trickle XP (RuneScape Hitpoints-style organic cross-training)
-  if (h?.owned?.disciplines) {
+  // Passive Regimen Discipline trickle XP once schooled to L5+ in the trade (preserves gym Regimen onboarding).
+  if (after >= 5 && h?.owned?.disciplines) {
     const trickleDisc = DISCIPLINE_TRICKLE_OF[String(trackId)];
     if (trickleDisc) {
       const curDiscXp = Number(h.owned.disciplines[trickleDisc] || 0);
       if (disciplineLvlOf(curDiscXp) < Number(REGIMEN.CAP)) {
         const nextDiscXp = curDiscXp + DISCIPLINE_TRICKLE_XP;
-        const dUpd = await client.query(
-          'UPDATE character_disciplines SET xp=$3 WHERE character_id=$1 AND discipline=$2',
+        await client.query(
+          `INSERT INTO character_disciplines (character_id, discipline, xp) VALUES ($1,$2,$3)
+           ON CONFLICT (character_id, discipline) DO UPDATE SET xp = GREATEST(character_disciplines.xp, EXCLUDED.xp)`,
           [ch.id, trickleDisc, nextDiscXp],
         );
-        if (!dUpd.rowCount) {
-          await client.query(
-            'INSERT INTO character_disciplines (character_id, discipline, xp) VALUES ($1,$2,$3)',
-            [ch.id, trickleDisc, nextDiscXp],
-          );
-        }
         h.owned.disciplines[trickleDisc] = nextDiscXp;
       }
     }

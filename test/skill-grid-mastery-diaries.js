@@ -101,16 +101,17 @@ assert.equal(tonic1.code, 200, JSON.stringify(tonic1.body));
 assert.equal(tonic1.body.op, 'brew_reserve_tonic');
 assert.equal(tonic1.body.qty, 1);
 
-// Verify passive discipline trickle XP landed on poise (chemistry) & presence (hospitality)!
+// Verify passive discipline trickle XP landed on poise (chemistry L20 >= L5)!
 const poiseXp = Number((await pool.query("SELECT xp FROM character_disciplines WHERE character_id=$1 AND discipline='poise'", [skiller.id])).rows[0]?.xp || 0);
-const presXp = Number((await pool.query("SELECT xp FROM character_disciplines WHERE character_id=$1 AND discipline='presence'", [skiller.id])).rows[0]?.xp || 0);
-assert.ok(poiseXp >= 2 && presXp >= 2, `Passive discipline trickle XP landed (poise=${poiseXp}, presence=${presXp})`);
+assert.ok(poiseXp >= 2, `Passive discipline trickle XP landed on poise (${poiseXp})`);
 
 await setMastery(skiller.id, 'hospitality', 20);
 const tonic2 = await call('POST', '/v1/workshop/tonic', { token: skiller.token, body: {} });
 assert.equal(tonic2.code, 200, JSON.stringify(tonic2.body));
 assert.equal(tonic2.body.qty, 2, 'Hospitality L20 Cellar Master doubles Reserve Tonic brew yield');
 assert.equal(tonic2.body.hospitalityBonus, true);
+const presXp = Number((await pool.query("SELECT xp FROM character_disciplines WHERE character_id=$1 AND discipline='presence'", [skiller.id])).rows[0]?.xp || 0);
+assert.ok(presXp >= 2, `Passive discipline trickle XP landed on presence (${presXp})`);
 
 // ── 3. Wave B: Wheels L40 Chop-Shop Salvage + Artisan L20 Zero-Waste Material Save + Triad Swiss Watchmaker ──
 await setMastery(skiller.id, 'wheels', 40);
