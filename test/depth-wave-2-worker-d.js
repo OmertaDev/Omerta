@@ -395,7 +395,8 @@ try {
       new vm.Script(s[2], { filename: `${rel}#script-${idx}` });
     }
   }
-  const indexHtml = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const indexHtml = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8')
+    + '\n' + fs.readFileSync(new URL('../public/ui-hubs.js', import.meta.url), 'utf8');
   for (const token of [
     'Active Compound Perks',
     'WAGES OVERDUE',

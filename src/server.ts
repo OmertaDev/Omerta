@@ -500,7 +500,7 @@ export async function buildServer() {
       return reply.send(raw);
     };
   };
-  app.get('/vendor/walletconnect.js', serveStaticAsset('vendor/walletconnect.js', 'application/javascript; charset=utf-8', 'public, max-age=3600'));
+  app.get('/vendor/walletconnect.js', serveStaticAsset('vendor/walletconnect.js', 'application/javascript; charset=utf-8', 'public, max-age=86400'));
   app.get('/vendor/walletconnect-manifest.json', serveStaticAsset('vendor/walletconnect-manifest.json', 'application/json; charset=utf-8', 'public, max-age=3600'));
   app.get('/vendor/walletconnect.js.LEGAL.txt', serveStaticAsset('vendor/walletconnect.js.LEGAL.txt', 'text/plain; charset=utf-8', 'public, max-age=3600'));
   app.get('/path', servePage(renderPathQuizPage({ baseUrl }), {}, '/path'));
@@ -525,7 +525,7 @@ export async function buildServer() {
     ['ux-progression.js', 'application/javascript'], ['ux-progression.css', 'text/css'],
     ['ux-social.js', 'application/javascript'], ['ux-social.css', 'text/css'],
     ['ux-navigation.js', 'application/javascript'], ['ux-navigation.css', 'text/css'],
-    ['ux-session.js', 'application/javascript'], ['ux-flavor.js', 'application/javascript'], ['ux-interconnect.js', 'application/javascript'],
+    ['ux-session.js', 'application/javascript'], ['ux-flavor.js', 'application/javascript'], ['ux-interconnect.js', 'application/javascript'], ['ui-hubs.js', 'application/javascript'],
     ...['feel', 'tools', 'identity', 'story', 'community', 'quests', 'clues', 'task-puzzles', 'crime-minigame'].flatMap((name: DomainValue) => [[`ux-${name}.js`, 'application/javascript'], [`ux-${name}.css`, 'text/css']]),
     ['ux-workspace.js', 'application/javascript'], ['ux-world.js', 'application/javascript'], ['ux-world.css', 'text/css'],
     ['ux-investigation.js', 'application/javascript'], ['ux-investigation.css', 'text/css'],
@@ -963,6 +963,46 @@ export async function buildServer() {
     const mystery = await communityMysteryByCode(pool, code);
     reply.type('text/html; charset=utf-8');
     return reply.send(Cards.casePage(mystery, baseUrl, ref || null));
+  });
+  app.get('/card/skills/:name', async (req: DomainValue, reply: DomainValue) => {
+    const raw = String(req.params.name || '');
+    const wantPng = raw.endsWith('.png');
+    const name = clip(wantPng ? raw.slice(0, -4) : raw);
+    const ref = req.query?.ref ? clip(req.query.ref) : name;
+    const d = await Cards.skillsDossier(pool, name);
+    const svg = Cards.skillsCard(d, ref || null);
+    if (wantPng) {
+      const png = await renderPng(svg);
+      if (png) { reply.type('image/png').header('cache-control', 'public, max-age=120'); return reply.send(png); }
+    }
+    reply.type('image/svg+xml; charset=utf-8').header('cache-control', 'public, max-age=120');
+    return reply.send(svg);
+  });
+  app.get('/skills/:name', async (req: DomainValue, reply: DomainValue) => {
+    const name = clip(req.params.name);
+    const ref = req.query?.ref ? clip(req.query.ref) : undefined;
+    const d = await Cards.skillsDossier(pool, name);
+    reply.type('text/html; charset=utf-8');
+    return reply.send(Cards.skillsPage(d, baseUrl, ref || null));
+  });
+  const serveWireCard = async (req: DomainValue, reply: DomainValue, wantPng: boolean) => {
+    const ref = req.query?.ref ? clip(req.query.ref) : null;
+    const d = await Cards.wireDossier(pool);
+    const svg = Cards.wireCard(d, ref);
+    if (wantPng) {
+      const png = await renderPng(svg);
+      if (png) { reply.type('image/png').header('cache-control', 'public, max-age=60'); return reply.send(png); }
+    }
+    reply.type('image/svg+xml; charset=utf-8').header('cache-control', 'public, max-age=60');
+    return reply.send(svg);
+  };
+  app.get('/card/wire', async (req: DomainValue, reply: DomainValue) => serveWireCard(req, reply, false));
+  app.get('/card/wire.png', async (req: DomainValue, reply: DomainValue) => serveWireCard(req, reply, true));
+  app.get('/wire', async (req: DomainValue, reply: DomainValue) => {
+    const ref = req.query?.ref ? clip(req.query.ref) : null;
+    const d = await Cards.wireDossier(pool);
+    reply.type('text/html; charset=utf-8');
+    return reply.send(Cards.wirePage(d, baseUrl, ref));
   });
   app.get('/warrant/:id', async (req: DomainValue, reply: DomainValue) => {
     const id = clip(req.params.id);
@@ -2512,6 +2552,7 @@ export async function buildServer() {
       Home.homeBoard(ch, client, h, {
         online: cluster.onlineIds(),
         onlineAccounts: cluster.onlineAccounts(),
+        cacheRoot: pool,
       })));
   app.get('/v1/block', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Block.streetsBoard(ch, client, h)));

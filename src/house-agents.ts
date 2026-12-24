@@ -6,8 +6,10 @@ import * as Boxing from './boxing.ts';
 import * as Business from './business.ts';
 import * as Caper from './caper.ts';
 import * as Casino from './casino.ts';
+import * as Convoy from './convoy.ts';
 import * as Favors from './favors.ts';
 import * as Heists from './heists.ts';
+import * as HotLoot from './hotloot.ts';
 import * as Loans from './loans.ts';
 import * as Market from './market.ts';
 import * as Races from './races.ts';
@@ -510,6 +512,110 @@ async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]
         if (visited?.ok) { filled++; continue; }
       }
     }
+    // 8. WorldGraph Material Listings — provide cold-start bid-side exit for fairly priced player steel lots
+    if (cash >= 20000 && !jailed(chRow) && !hospitalized(chRow) && !safeHoused(chRow) && !witproActive(chRow)) {
+      const wgLot = (await pool.query(
+        `SELECT l.id, l.seller_account_id, l.template_id, l.qty, l.price,
+                sc.id AS seller_char_id
+           FROM wg_market_listings l
+           JOIN characters sc ON sc.account_id = l.seller_account_id AND sc.alive
+           JOIN accounts sa ON sa.id = l.seller_account_id
+          WHERE l.status = 'open'
+            AND l.seller_account_id <> $1
+            AND NOT (${houseAgentSqlCondition('sa')})
+          ORDER BY l.created_at ASC, l.id ASC LIMIT 8`,
+        [accountId],
+      )).rows.find((r: DomainValue) => {
+        const qty = Math.max(1, Number(r.qty || 1));
+        const price = Math.floor(Number(r.price || 0));
+        const maxUnit = r.template_id === 'material:hardened_steel' ? 3200
+          : r.template_id === 'material:salvaged_steel' ? 1500
+          : 0;
+        return maxUnit > 0 && price > 0 && price <= qty * maxUnit && cash - price >= 15000;
+      });
+      if (wgLot) {
+        const prelocked = new Set<string>();
+        const boughtWg = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+          return Market.buyWgMaterial(ch, wgLot.id, client, h, prelocked);
+        }, {
+          beforeCharacterLock: async (client: PoolClientLike) => {
+            prelocked.clear();
+            const row = (await client.query(
+              `SELECT sc.id AS seller_char_id
+                 FROM wg_market_listings l
+                 JOIN characters sc ON sc.account_id = l.seller_account_id AND sc.alive
+                WHERE l.id = $1 AND l.status = 'open'`,
+              [wgLot.id],
+            )).rows[0];
+            const ids = [...new Set([chRow.id, row?.seller_char_id].filter(Boolean).map(String))].sort();
+            for (const cid of ids) {
+              await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+              prelocked.add(cid);
+            }
+          },
+        }).catch(() => null);
+        if (boughtWg?.ok) { filled++; continue; }
+      }
+    }
+    // 9. Hot Loot Marketplace — conservative house buyer for fairly priced non-immortal player listings
+    if (cash >= 25000 && !jailed(chRow) && !hospitalized(chRow) && !safeHoused(chRow) && !witproActive(chRow)) {
+      const hlLot = (await pool.query(
+        `SELECT l.id, l.seller_character_id, l.tier, l.price_cash
+           FROM hot_loot_listings l
+           JOIN characters sc ON sc.id = l.seller_character_id AND sc.alive
+           JOIN accounts sa ON sa.id = l.seller_account_id
+          WHERE l.status = 'open'
+            AND l.tier <> 'immortal'
+            AND (l.expires_at IS NULL OR l.expires_at > now())
+            AND l.seller_account_id <> $1
+            AND NOT (${houseAgentSqlCondition('sa')})
+          ORDER BY l.price_cash ASC, l.id ASC LIMIT 8`,
+        [accountId],
+      )).rows.find((r: DomainValue) => {
+        const price = Math.floor(Number(r.price_cash || 0));
+        const maxFair = r.tier === 'rare' ? 18000 : r.tier === 'uncommon' ? 8000 : r.tier === 'common' ? 3500 : 0;
+        return maxFair > 0 && price > 0 && price <= maxFair && cash - price >= 20000;
+      });
+      if (hlLot) {
+        const boughtHl = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+          return HotLoot.buyHotLootListing(ch, hlLot.id, client, h);
+        }, {
+          beforeCharacterLock: async (client: PoolClientLike) => {
+            const row = (await client.query(
+              'SELECT seller_character_id FROM hot_loot_listings WHERE id=$1 AND status=$2',
+              [hlLot.id, 'open'],
+            )).rows[0];
+            const ids = [...new Set([chRow.id, row?.seller_character_id].filter(Boolean).map(String))].sort();
+            for (const cid of ids) {
+              await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+            }
+          },
+        }).catch(() => null);
+        if (boughtHl?.ok) { filled++; continue; }
+      }
+    }
+    // 10. Convoy Escort Outrider — claim open escort bounties on player transit convoys touching this district
+    if (!jailed(chRow) && !hospitalized(chRow) && !safeHoused(chRow) && !witproActive(chRow)) {
+      const escortConvoy = (await pool.query(
+        `SELECT c.id
+           FROM convoys c
+           JOIN convoy_contracts cc ON cc.convoy_id = c.id
+           JOIN characters owner ON owner.id = c.owner_character AND owner.alive
+          WHERE c.status = 'transit'
+            AND c.arrives_at > now()
+            AND c.owner_character <> $1
+            AND cc.escort_reward > 0
+            AND cc.escort_id IS NULL
+            AND (c.origin = $2 OR c.destination = $2)
+          ORDER BY cc.escort_reward DESC, c.arrives_at ASC LIMIT 1`,
+        [chRow.id, chRow.loc],
+      )).rows[0];
+      if (escortConvoy) {
+        const escorted = await G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+          Convoy.claimConvoyEscort(ch, escortConvoy.id, client, h)).catch(() => null);
+        if (escorted?.ok) { filled++; continue; }
+      }
+    }
   }
   return filled;
 }
@@ -808,6 +914,8 @@ async function ensureHouseAgentBoardFloors(pool: DbPool, accountIds: DomainValue
     }
   }
 
+  // Circular house-agent-to-house-agent retainer seeding remains retired so Arena and City Blotter
+  // reflect real player-funded retainers instead of synthetic bot churn.
   return seededCount;
 }
 

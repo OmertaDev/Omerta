@@ -10,6 +10,7 @@ const PUBLIC_PATHS = new Set([
   '/', '/wiki', '/admin', '/arena', '/agents', '/AGENTS.md', '/llms.txt', '/openapi.json',
   '/openapi/core.json', '/openapi/syndicate.json', '/openapi/markets.json', '/mcp',
   '/warrant/:id', '/badge/agent/:code', '/rivalry/:a/:b', '/card/rivalry/:a/:b',
+  '/skills/:name', '/card/skills/:name', '/wire', '/card/wire', '/card/wire.png',
   '/v1/rules', '/v1/catalog', '/v1/arena', '/v1/opportunities',
   '/v1/auth/guest', '/v1/auth/agent', '/v1/auth/x', '/v1/auth/privy',
   '/v1/access/redeem', '/v1/access/logout', '/privacy', '/terms', '/dmca', '/resources', '/vendor/walletconnect.js',
@@ -18,7 +19,8 @@ const PUBLIC_PATHS = new Set([
 const DOC_PATHS = new Set([
   '/', '/wiki', '/guides/getting-started', '/admin', '/arena', '/agents', '/AGENTS.md', '/llms.txt',
   '/openapi.json', '/openapi/core.json', '/openapi/syndicate.json', '/openapi/markets.json',
-  '/warrant/:id', '/badge/agent/:code', '/rivalry/:a/:b', '/card/rivalry/:a/:b', '/consigliere', '/consigliere.js',
+  '/warrant/:id', '/badge/agent/:code', '/rivalry/:a/:b', '/card/rivalry/:a/:b',
+  '/skills/:name', '/card/skills/:name', '/wire', '/card/wire', '/card/wire.png', '/consigliere', '/consigliere.js',
   '/privacy', '/terms', '/dmca', '/resources',
   '/vendor/walletconnect.js', '/vendor/walletconnect-manifest.json', '/vendor/walletconnect.js.LEGAL.txt',
 ]);

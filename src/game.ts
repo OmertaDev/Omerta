@@ -1666,8 +1666,10 @@ export async function withCharacterRead(pool: DbPool, accountId: DomainValue, fn
 const WRITE_HEAD = /^\s*(?:insert|update|delete|truncate|drop|alter|create|grant|revoke|merge|copy)\b/i;
 const WRITE_ANY = /\b(?:insert\s+into|update\s+\w+\s+set|delete\s+from|truncate\b|merge\s+into|copy\s+\w+\s+from|\binto\s+\w+\s+from|for\s+update\b|for\s+no\s+key\s+update\b|for\s+(?:key\s+)?share\b|setval\s*\(|nextval\s*\(|pg_advisory_(?:xact_)?lock\s*\()/i;
 function readOnlyClient(client: PoolClientLike) {
+  const isSingleClient = typeof (client as DomainValue)?.release === 'function';
   return {
     isPgQueryable: true,
+    isSingleClient,
     query: (text: DomainValue, params: DomainValue) => {
       const sql = typeof text === 'string' ? text : text?.text || '';
       if (WRITE_HEAD.test(sql) || WRITE_ANY.test(sql)) {
@@ -1681,7 +1683,24 @@ function readOnlyClient(client: PoolClientLike) {
 export async function readCharacter(pool: DbPool, accountId: DomainValue, fn: DomainValue) {
   await settleBleedIfDue(pool, accountId);
   const fast = await withCharacterRead(pool, accountId, fn);
-  return fast !== null ? fast : withCharacter(pool, accountId, fn, { allowBleeding: true, keepSleep: true });
+  if (fast !== null) return fast;
+  // When accrual/checkpointing is due (e.g. returning player on GET /v1/home), commit the
+  // lightweight character settlement FIRST and release the row lock, then run the read-only
+  // callback concurrently on the pool without holding locks or issuing SAVEPOINT round-trips.
+  if (typeof pool.query === 'function') {
+    let snap: { ch: CharacterRecord; acct: DomainValue; owned: DomainValue } | null = null;
+    const settled = await withCharacter(pool, accountId, (ch: CharacterRecord, _client: PoolClientLike, h: ActionContext) => {
+      snap = { ch, acct: h.acct, owned: h.owned };
+      return {};
+    }, { allowBleeding: true, keepSleep: true });
+    if (snap) {
+      const s = snap as { ch: CharacterRecord; acct: DomainValue; owned: DomainValue };
+      const h = { ledger, rngLog, notify, track, bumpDaily, acct: s.acct, owned: s.owned, accountId, readOnly: true };
+      const result = await fn(s.ch, readOnlyClient(pool as unknown as PoolClientLike), h);
+      return { character: settled.character, ...result };
+    }
+  }
+  return withCharacter(pool, accountId, fn, { allowBleeding: true, keepSleep: true });
 }
 
 // ═══ THE PERSIST COLUMN LISTS — named columns, never positions ═══════════════════════════════════
