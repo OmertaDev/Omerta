@@ -291,6 +291,10 @@
         }).join('')}</div></details>`
       : '';
 
+    const shareSkillLink = me && me.name ? `/skills/${encodeURIComponent(me.name)}?ref=${encodeURIComponent(me.refCode || me.name)}` : '';
+    const shareSkillX = me && me.name
+      ? `https://x.com/intent/tweet?text=${encodeURIComponent(`${me.name} · Total Skill L${Number(sg.totalLevel || 24)}/${Number(sg.maxTotalLevel || 1000)} (CR ${Number(sg.combatRating || 0)}, ${Number(sg.sealsUnlocked || 0)} Lv50 Seals) in OMERTÀ`)}&url=${encodeURIComponent(`${typeof location !== 'undefined' ? location.origin : 'https://www.omerta.fun'}/skills/${encodeURIComponent(me.name)}?ref=${encodeURIComponent(me.refCode || me.name)}`)}`
+      : '';
     return `<div class="card skill-grid-panel" style="margin:8px 0 12px;border-color:var(--gold,#c9a227)">`
       + `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between;margin-bottom:8px">`
       + `<div><b style="color:var(--gold,#c9a227);letter-spacing:.04em;text-transform:uppercase;font-size:12px">Underworld Skill Grid (27 Skills)</b> `
@@ -299,7 +303,11 @@
       + (sg.maxCoat?.name ? `<span class="chip good">${escHtml(sg.maxCoat.name)}</span> ` : `<span class="chip">Next Coat @ L${Number(sg.maxCoat?.nextAt || 250)}</span> `)
       + (sg.equippedSeal?.name ? `<span class="chip good">★ ${escHtml(sg.equippedSeal.name)}</span>` : '')
       + `</div>`
+      + `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">`
+      + (shareSkillLink ? `<a href="${escHtml(shareSkillLink)}" target="_blank" rel="noopener noreferrer" style="font-size:11px">Skill Card ↗</a>` : '')
+      + (shareSkillX ? `<a href="${escHtml(shareSkillX)}" target="_blank" rel="noopener noreferrer" style="font-size:11px">Share on X ↗</a>` : '')
       + `<a href="#" id="skills-board" style="font-size:11px">Total Skill Leaderboard →</a>`
+      + `</div>`
       + `</div>`
       + `<div id="skills-lb"></div>`
       + (triads.length ? `<div class="d" style="margin-bottom:8px;display:flex;flex-wrap:wrap;gap:5px;align-items:center"><b style="font-size:11px;color:var(--gold,#c9a227)">Active Triad Synergies:</b> ${triads.map((tr) => `<span class="chip good" title="${escHtml(tr.summary)}">${escHtml(tr.name)}</span>`).join(' ')}</div>` : '')

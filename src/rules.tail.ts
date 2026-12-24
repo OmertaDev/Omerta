@@ -1504,6 +1504,12 @@ export const STORE: DomainValue = {
       blurb: 'Gold leaf and crystal — the Gilded Age look. A cosmetic skin for the house.' },
     { sku: 'decor_midnight', name: 'Midnight Velvet Decor', priceEth: 0.06, grant: { cosmetic: 'midnight' },
       blurb: 'Deep velvet and low light — the Midnight room. Cosmetic only.' },
+    { sku: 'cloud_shift_7d', name: 'Cloud Shift Pass (7d)', priceEth: 0.02, grant: { cloudShiftDays: 7 },
+      blurb: 'Extends an autonomous agent account’s hosted server Cloud Shift window by 7 days at the standard 90s cadence — pure convenience, zero combat advantage.' },
+    { sku: 'seal_frame_gold', name: 'Gilded Skill Seal Frame', priceEth: 0.03, grant: { cosmetic: 'seal_gold' },
+      blurb: 'A gilded foil border for your 27-Skill Grid and public /skills share card — pure status, zero combat advantage.' },
+    { sku: 'seal_frame_obsidian', name: 'Obsidian Syndicate Seal Frame', priceEth: 0.05, grant: { cosmetic: 'seal_obsidian' },
+      blurb: 'A crimson-and-obsidian noir frame for your 27-Skill Grid and public /skills share card — pure status, zero combat advantage.' },
   ],
 };
 STORE.PLEX_PREMIUM_BPS = Number(process.env.STORE_PLEX_PREMIUM_BPS || 10000); // 1.0× the ETH-equivalent

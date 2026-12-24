@@ -239,6 +239,7 @@
     "node test/endgame-overhaul-v2.js",
     "node test/wave4-mid-late-game.js",
     "node test/interconnected-economy-stats.js",
-    "node test/skill-grid-mastery-diaries.js"
+    "node test/skill-grid-mastery-diaries.js",
+    "node test/wave5-liquidity-perf-ux.js"
   ]
 }

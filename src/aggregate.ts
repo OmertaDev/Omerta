@@ -18,7 +18,7 @@ const assertMap = (boards: DomainValue) => {
   validated.add(boards);
 };
 
-const READ_BOARD_CONCURRENCY = 4;
+const READ_BOARD_CONCURRENCY = 6;
 
 export async function runBoards(boards: DomainValue, ch: CharacterRecord, client: PoolClientLike, h: ActionContext, ctx: DomainValue = {}) {
   assertMap(boards);
@@ -28,7 +28,7 @@ export async function runBoards(boards: DomainValue, ch: CharacterRecord, client
     const list = boards as Array<[string, string, (...args: DomainValue[]) => Promise<DomainValue>]>;
     const slots = new Array<{ ok: boolean; value: DomainValue }>(list.length);
     let nextIdx = 0;
-    const isSingleClient = typeof (client as DomainValue)?.release === 'function';
+    const isSingleClient = Boolean((client as DomainValue)?.isSingleClient) || typeof (client as DomainValue)?.release === 'function';
     const workerCount = isSingleClient ? 1 : Math.min(READ_BOARD_CONCURRENCY, list.length);
     await Promise.all(
       Array.from({ length: workerCount }, async () => {

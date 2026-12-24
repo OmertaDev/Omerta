@@ -95,6 +95,15 @@ async function grantPackage(client: PoolClientLike, accountId: DomainValue, sku:
     if (!(await client.query('SELECT 1 FROM store_cosmetics WHERE account_id=$1 AND style=$2', [accountId, g.cosmetic])).rows[0])
       await client.query('INSERT INTO store_cosmetics (account_id, style) VALUES ($1,$2)', [accountId, g.cosmetic]);
   }
+  if (g.cloudShiftDays) {
+    const curShift = (await client.query('SELECT expires_at FROM agent_cloud_shifts WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
+    const until = new Date(laterMs(now, curShift?.expires_at) + g.cloudShiftDays * 86400000);
+    if (curShift) {
+      await client.query('UPDATE agent_cloud_shifts SET enabled=true, expires_at=$2, updated_at=now() WHERE account_id=$1', [accountId, until]);
+    } else {
+      await client.query('INSERT INTO agent_cloud_shifts (account_id, enabled, expires_at, updated_at) VALUES ($1, true, $2, now())', [accountId, until]);
+    }
+  }
   if (g.passDays) {
     const cur = acctCur;
     const wasActive = cur?.pass_until && new Date(cur.pass_until).getTime() > now;
@@ -353,7 +362,9 @@ export async function payPackagePlex(ch: CharacterRecord, sku: DomainValue, clie
     throw new GameError('patron', 'You already wear the ring.');
   // a cosmetic you already own would be a dead re-buy — refuse BEFORE the burn (the mint-credit precedent)
   if (g.cosmetic && (await client.query('SELECT 1 FROM store_cosmetics WHERE account_id=$1 AND style=$2', [ch.account_id, g.cosmetic])).rows[0])
-    throw new GameError('owned', 'You already own that decor style.');
+    throw new GameError('owned', 'You already own that cosmetic style.');
+  if (g.cloudShiftDays && (!h.acct?.agent_flag || h.acct?.npc_flag))
+    throw new GameError('agent_only', 'Cloud Shift passes are for autonomous agent accounts.');
   if (g.wireDays) {
     const targetTier = Number(g.wireTier || 1);
     const active = wireActive(ch, now);
@@ -377,6 +388,15 @@ export async function payPackagePlex(ch: CharacterRecord, sku: DomainValue, clie
   if (g.respawnTokens) h.acct.respawn_tokens = Number(h.acct.respawn_tokens || 0) + g.respawnTokens; // persistAccount commits
   if (g.patron) { await client.query('UPDATE account_persistent SET patron=true WHERE account_id=$1', [ch.account_id]); if (h.acct) h.acct.patron = true; }
   if (g.cosmetic) await client.query('INSERT INTO store_cosmetics (account_id, style) VALUES ($1,$2)', [ch.account_id, g.cosmetic]); // gated above → never a dup
+  if (g.cloudShiftDays) {
+    const curShift = (await client.query('SELECT expires_at FROM agent_cloud_shifts WHERE account_id=$1 FOR UPDATE', [ch.account_id])).rows[0];
+    const until = new Date(laterMs(now, curShift?.expires_at) + g.cloudShiftDays * 86400000);
+    if (curShift) {
+      await client.query('UPDATE agent_cloud_shifts SET enabled=true, expires_at=$2, updated_at=now() WHERE account_id=$1', [ch.account_id, until]);
+    } else {
+      await client.query('INSERT INTO agent_cloud_shifts (account_id, enabled, expires_at, updated_at) VALUES ($1, true, $2, now())', [ch.account_id, until]);
+    }
+  }
   if (g.passDays) {
     const cur = (await client.query('SELECT pass_until, pass_tier FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0];
     const wasActive = cur?.pass_until && new Date(cur.pass_until).getTime() > now;
@@ -419,6 +439,8 @@ export async function storeBoard(pool: DbPool, accountId: DomainValue) {
   const wireMs = ch?.wire_until ? new Date(ch.wire_until).getTime() : 0;
   const passMs = a.pass_until ? new Date(a.pass_until).getTime() : 0;
   const cosmetics = (await pool.query('SELECT style FROM store_cosmetics WHERE account_id=$1', [accountId])).rows.map((r: DomainValue) => r.style);
+  const shiftRow = (await pool.query('SELECT enabled, expires_at FROM agent_cloud_shifts WHERE account_id=$1', [accountId]).catch(() => ({ rows: [] }))).rows[0] || null;
+  const shiftMs = shiftRow?.enabled && shiftRow?.expires_at ? new Date(shiftRow.expires_at).getTime() : 0;
   // THE PATRON PROGRAM (Tier-4): the caller's backer standing + the (ship-at-0) PLEX discount.
   const spentEth = round6(Number(a.patron_spent || 0));
   const tierIdx = patronTierOf(spentEth);
@@ -455,7 +477,8 @@ export async function storeBoard(pool: DbPool, accountId: DomainValue) {
       pass: { active: passActive(a, now), seconds: Math.max(0, Math.ceil((passMs - now) / 1000)),
         seasons, prestigeRank: prIdx, prestigeName: PASS.PRESTIGE_RANKS[prIdx].name },
       wire: { active: wireMs > now, seconds: Math.max(0, Math.ceil((wireMs - now) / 1000)) },
-      cosmetics, // owned decor styles (applied to your club via POST /v1/speakeasy/decor)
+      cloudShift: { active: shiftMs > now, seconds: Math.max(0, Math.ceil((shiftMs - now) / 1000)) },
+      cosmetics, // owned cosmetic unlocks (club decor + 27-Skill Grid seal frames)
     },
     catalogs: { patronTiers: PATRON.TIERS, prestigeRanks: PASS.PRESTIGE_RANKS },
     // real-money payments are on-chain (the OmertaFees paywall) — this endpoint is informational

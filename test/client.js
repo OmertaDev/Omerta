@@ -6877,7 +6877,8 @@ assert.match(String(describeFn(dep.body, 200)), /transit/i,
   // The WIRE half, as a labelled SOURCE tripwire: `port_bust` is a notification, so it cannot be
   // driven through act() — and it printed "the Coast Guard took the deeprun run", a raw lane key on
   // the one line that tells a smuggler what the Coast Guard just cost them.
-  assert(/port_bust:.*routeName/.test(html), 'the port_bust wire line must read the route NAME the '
+  const wireFormatterSrc = `${html}\n${decomment(readFileSync(new URL('../public/ui-hubs.js', import.meta.url), 'utf8'))}`;
+  assert(/port_bust:.*routeName/.test(wireFormatterSrc), 'the port_bust wire line must read the route NAME the '
     + 'reply now carries — with only the id it prints "the deeprun run" at the player');
   // anti-vacuity: with none of these driven the loop above asserts nothing and the block reads as a
   // pass — the declared-but-never-driven shape this file has been bitten by three times.
