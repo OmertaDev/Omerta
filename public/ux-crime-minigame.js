@@ -45,11 +45,13 @@
     const board = node('div', null, 'crime-lock-board'); board.setAttribute('aria-busy', 'true');
     const terms = node('p', 'A clean lock keeps your full crime odds. Nerve and the street cooldown apply when the minigame ends.', 'crime-lock-terms');
     const actions = node('div', null, 'crime-lock-actions');
-    actions.style.cssText = 'display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:nowrap';
+    actions.style.cssText = 'display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap';
     const quickBypass = node('button', 'Quick crack (85%)', 'act crime-lock-bypass');
     quickBypass.type = 'button'; quickBypass.hidden = true; quickBypass.dataset.crimeBypass = '';
+    const autoCrackBtn = node('button', 'Precision Auto-Crack (100%)', 'act prime crime-lock-autocrack');
+    autoCrackBtn.type = 'button'; autoCrackBtn.hidden = true; autoCrackBtn.dataset.crimeAutocrack = '';
     const cancel = node('button', 'Back out', 'act crime-lock-cancel'); cancel.type = 'button';
-    actions.append(cancel, quickBypass);
+    actions.append(cancel, autoCrackBtn, quickBypass);
     frame.append(eyebrow, heading, job, rules, board, status, terms, actions);
     dialog.append(frame); document.body.append(dialog);
     let finish;
@@ -108,6 +110,32 @@
       const origClose = close;
       const closeWithTimer = (val) => { clearInterval(timerHandle); origClose(val); };
       cancel.onclick = () => closeWithTimer(null);
+      const ac = response?.body?.autoCrack;
+      if (ac && typeof ac === 'object') {
+        const rem = Math.max(0, Number(ac.remaining ?? 0));
+        const lim = Math.max(1, Number(ac.limit ?? 3));
+        const durCost = Math.max(1, Number(ac.durabilityCost ?? 20));
+        if (ac.eligible) {
+          autoCrackBtn.hidden = false;
+          autoCrackBtn.disabled = false;
+          autoCrackBtn.textContent = `Auto-Crack (100% · ${rem}/${lim})`;
+          autoCrackBtn.title = `Uses ${durCost} durability on equipped Precision Lock Tool (${Number(ac.toolDurability ?? 0)} left). Preserves full 100% base crime odds; manual clean solve still earns +10% bonus.`;
+          autoCrackBtn.onclick = () => {
+            if (settled || !isCurrent()) return;
+            sound('lock_open');
+            closeWithTimer({ autoCrack: true });
+          };
+        } else if (ac.reason === 'limit' || ac.reason === 'durability') {
+          autoCrackBtn.hidden = false;
+          autoCrackBtn.disabled = true;
+          autoCrackBtn.textContent = ac.reason === 'limit'
+            ? `Auto-Crack (0/${lim} today)`
+            : `Auto-Crack (need ${durCost} tool dur)`;
+          autoCrackBtn.title = ac.reason === 'limit'
+            ? 'All daily Precision Auto-Crack charges used; resets at 00:00 UTC.'
+            : `Repair your Precision Lock Tool (${Number(ac.toolDurability ?? 0)}/${durCost} durability).`;
+        }
+      }
       quickBypass.onclick = () => {
         if (settled || !isCurrent()) return;
         if (Date.now() >= expiresMs) {

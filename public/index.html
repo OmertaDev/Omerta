@@ -9073,8 +9073,8 @@
     ['pvp', ic('blade'), T('g_blood')], ['family', ic('fedora'), T('g_family')], ['portfolio', ic('bank'), T('g_legit')] ];
   // ── PROGRESSIVE DISCLOSURE BY BOOK CHAPTER (new characters only; existing keep all tabs) ──
   const TAB_CHAPTER = {
-    start: 0, streets: 0, garage: 0, life: 0, city: 0, profile: 0, fieldwork: 0, family: 0, empire: 0, pvp: 0, pen: 0, map: 0,
-    kitchen: 1, scores: 1, market: 1, den: 1, boxing: 1, races: 1, port: 1, wire: 1, loans: 1, law: 1, discover: 1, crew: 1, portfolio: 1, store: 1,
+    start: 0, streets: 0, garage: 0, life: 0, city: 0, profile: 0, family: 0,
+    empire: 1, pvp: 1, pen: 1, fieldwork: 1, map: 1, kitchen: 1, scores: 1, market: 1, den: 1, boxing: 1, races: 1, port: 1, wire: 1, loans: 1, law: 1, discover: 1, crew: 1, portfolio: 1, store: 1,
     speakeasy: 2, stable: 2, estate: 2, deeds: 2, business: 2, world: 2, desk: 2,
     deck: 99,
   };
@@ -12719,6 +12719,7 @@
     t.innerHTML = `
       ${window.OmertaInterconnect?.renderSignalBanner?.(me, 'market') || ''}
       ${window.OmertaInterconnect?.renderLiveDemandStrip?.(opp) || ''}
+      ${window.OmertaInterconnect?.renderCrownEscalationCard?.(opp.crownEscalation) || ''}
       ${!allListings.length ? coachCard('Trade with other players', 'Auction cars or buy and sell goods at a fixed price. Pick up goods at the seller\'s dock. There are no listings right now; post one below or check back.') : ''}
       <div class="card" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px;border-color:var(--gold)">
         <div><span class="t">🔥 Hot Loot Marketplace</span> <span class="d">Trade expirable &amp; Immortal Hot Gear directly with other players (5% house cut).</span></div>
@@ -15128,6 +15129,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="d">${esc(M.blurb)}</div>
           ${bar}
           <div class="d"><b>$${fmt(M.progress)}</b> of $${fmt(M.target)} raised (${M.pct}%) — $${fmt(M.remaining)} to go${M.you ? ` · your share: $${fmt(M.you.contributed)} (#${M.you.rank} — ${M.you.tier})` : ''}</div>
+          ${window.OmertaInterconnect?.renderMegaprojectPhases?.(M) || ''}
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
             <input id="mg-cash" type="number" placeholder="$ cash" style="width:110px"><button class="act" id="mg-give-cash">give cash</button>
             <select id="mg-good">${Object.entries(me?.cargo || {}).filter(([, q]) => q > 0).map(([g, q]) => `<option value="${g}">${g} ×${q}</option>`).join('') || '<option value="">trunk empty</option>'}</select>
@@ -15140,7 +15142,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             <input id="mg-mat-qty" type="number" min="1" max="200" value="1" style="width:68px" placeholder="qty">
             <button class="act" id="mg-give-mat">lay material bricks</button>
           </div>
-          <div class="d" style="font-size:11px;margin-top:4px">Contributions are spent permanently: cash at 1:1, goods at base value, and $OMR at $${fmt(M.omrRate)} each. They count toward the plaque and grant no gameplay power.</div>
+          <div class="d" style="font-size:11px;margin-top:4px">Contributions are spent permanently: cash at 1:1, goods at base value, and $OMR at $${fmt(M.omrRate)} each. Phased construction unlocks live city/district bonuses at 25%, 50%, 75% and 100% completion (+10 prestige on milestone crossings).</div>
           ${(M.plaque || []).length ? `<div class="d" style="margin-top:6px"><b>THE PLAQUE</b> — ${M.plaque.slice(0, 8).map((pl, i) => `${i + 1}. ${esc(pl.name)} $${fmt(pl.contributed)} <span style="color:var(--gold,#c9a227)">${pl.tier}</span>`).join(' · ')}</div>` : '<div class="d" style="margin-top:6px">no bricks laid yet — be the first name on the plaque</div>'}
           ${mega.builder ? `<div class="d" style="margin-top:6px;color:var(--gold,#c9a227)">THE BUILDER — <b>${mega.builder.rank}</b> · $${fmt(mega.builder.built || 0)} laid across the city${mega.builder.architected ? ` · ${mega.builder.architected}× Architect` : ''} <span style="color:var(--dim)">(survives death)</span> · <a href="#" id="builder-board">the great builders →</a> · <a href="#" id="fambuild-board">the families →</a></div><div id="builder-lb"></div>` : ''}
         </div>` : '<div class="card"><span class="t">THE SKYLINE IS COMPLETE</span><div class="d">Every monument stands. The city rests — for now.</div></div>'}
@@ -15158,6 +15160,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         const dd = f.day - c.day;
         return `<div class="card"><span class="t">${dd <= 0 ? 'today' : dd === 1 ? 'tomorrow' : `in ${dd} days`}</span><div class="d">${f.city || ''}<br><span style="color:var(--dim)">law: ${f.law || ''}</span></div></div>`;
       }).join('')}</div>
+      ${window.OmertaInterconnect?.renderCrownEscalationCard?.(c.crownEscalation) || ''}
       <h2 style="margin-top:12px">The Cartels <span class="d" style="font-size:11px">— NPC outfits the whole city grinds down together. The loop: RAID them for cash (costs energy + ammo) → ROUT one (drain its strength) → plant your family's flag → the conquered outfit pays your treasury TRIBUTE${w.phase === 'night' ? ' · night: their guard is down' : ''}</span></h2>
       ${w.warEffort ? `<div class="card" style="border-color:var(--neon)"><span class="t">⚔️ War Effort: ${w.warEffort.rank}</span> <span class="d">$${fmt(w.warEffort.damage)} lifetime cartel damage — <a href="#" id="w-lb">the leaderboard →</a> · <a href="#" id="w-flb">the frontier →</a></span></div>` : ''}
       ${w.uprising ? `<div class="card" style="border-color:var(--blood)"><span class="t">🔥 UPRISING — ${esc(w.uprising.name)} is in revolt</span> <span class="d">they've dug in (raiding them is harder today) and pay no tribute. If a family holds their outpost and hasn't reinforced the garrison, they'll break free at the reckoning — <b>reinforce or lose the turf.</b></span></div>` : ''}

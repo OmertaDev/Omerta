@@ -42,7 +42,12 @@ async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValu
   await client.query('UPDATE megaprojects SET progress=$2 WHERE id=$1', [p.id, after]);
   await client.query('UPDATE account_persistent SET monument_built = monument_built + $1 WHERE account_id=$2',
     [value, ch.account_id]);
-  if (gangId) await client.query('UPDATE gangs SET monument_built = monument_built + $1 WHERE id=$2', [value, gangId]);
+  if (gangId) {
+    await client.query(
+      'UPDATE gangs SET monument_built = monument_built + $1, season_monument_built = COALESCE(season_monument_built, 0) + $1 WHERE id=$2',
+      [value, gangId],
+    );
+  }
   const row = (await client.query(
     'SELECT contributed FROM megaproject_contributions WHERE project_id=$1 AND account_id=$2',
     [p.id, ch.account_id])).rows[0];

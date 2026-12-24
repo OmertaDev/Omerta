@@ -2961,6 +2961,8 @@ ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS tycoon_earned NUMERIC NO
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS monument_built NUMERIC NOT NULL DEFAULT 0;
 
 ALTER TABLE gangs ADD COLUMN IF NOT EXISTS monument_built NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE gangs ADD COLUMN IF NOT EXISTS season_monument_built NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE gangs ADD COLUMN IF NOT EXISTS season_cartel_damage NUMERIC NOT NULL DEFAULT 0;
 -- → survives death; honor itself dies with the street + echoes 25% to the heir). Pure STATUS — the honor
 -- legend axis. Bumped in honor.js:bumpHonor (the account is held under the caller's char lock).
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS honor_peak NUMERIC NOT NULL DEFAULT 0;

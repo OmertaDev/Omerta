@@ -316,6 +316,62 @@
       + `</div>`;
   }
 
+  function renderCrownEscalationCard(crown) {
+    if (!crown || !crown.active) return '';
+    const c = crown.cartelTarget;
+    const h = crown.hegemonTarget;
+    if (!c && !h) return '';
+    const rows = [];
+    if (c) {
+      const pct = c.maxStrength > 0 ? Math.max(0, Math.min(100, Math.round((Number(c.strength || 0) / Number(c.maxStrength)) * 100))) : 0;
+      rows.push(
+        `<div class="card" style="margin:0;border-color:var(--blood,#8a2b2b)">`
+        + `<span class="t">⚔️ Crown Cartel Target: ${escHtml(c.name || c.npcId)}</span> `
+        + `<span class="chip good">+${Number(c.hitPrestigeBonus || 1)} prestige/hit · +${Number(c.routPrestigeBonus || 2)} on rout</span>`
+        + `<div class="d">District: <b>${escHtml(c.district || '—')}</b> · Strength ${pct}% (${Number(c.strength || 0).toLocaleString()} / ${Number(c.maxStrength || 0).toLocaleString()})</div>`
+        + `</div>`,
+      );
+    }
+    if (h) {
+      rows.push(
+        `<div class="card" style="margin:0;border-color:var(--gold,#c9a227)">`
+        + `<span class="t">🏴 Exposed #1 Hegemon: [${escHtml(h.tag || '?')}] ${escHtml(h.name || '')}</span> `
+        + `${h.overextended ? `<span class="chip warn">OVEREXTENDED · −${Number(h.claimDiscountPct || 15)}% claim cost</span>` : `<span class="chip">${Number(h.districtsHeld || 0)} districts held</span>`}`
+        + `<div class="d">Exposed turf: <b>${escHtml(h.exposedDistrict || '—')}</b> · Challenge from the Family / Turf desk to break their monopoly.</div>`
+        + `</div>`,
+      );
+    }
+    return `<div class="card crown-escalation-panel" style="margin:8px 0 10px;border-color:var(--gold,#c9a227)">`
+      + `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between;margin-bottom:6px">`
+      + `<b style="color:var(--gold,#c9a227);font-size:11px;letter-spacing:.05em;text-transform:uppercase">👑 Crown Escalation · ${escHtml(crown.actName || 'Active Act')}</b>`
+      + `<span class="d" style="font-size:11px">City-wide seasonal flash targets</span>`
+      + `</div>`
+      + `<div class="grid">${rows.join('')}</div>`
+      + `</div>`;
+  }
+
+  function renderMegaprojectPhases(M) {
+    if (!M || !Array.isArray(M.phases) || !M.phases.length) return '';
+    const chips = M.phases.map((ph) => {
+      const cls = ph.unlocked ? 'chip good' : 'chip';
+      const mark = ph.unlocked ? '✓' : '○';
+      return `<span class="${cls}" title="${escHtml(ph.perk || '')} ($${Number(ph.threshold || 0).toLocaleString()})">`
+        + `${mark} ${Number(ph.pct || 0)}% ${escHtml(ph.name || '')}${ph.perk ? ` · ${escHtml(ph.perk)}` : ''}`
+        + `</span>`;
+    }).join(' ');
+    const nextPhase = M.phases.find((ph) => !ph.unlocked) || null;
+    const activeLine = M.activePhase
+      ? `<span class="chip good">LIVE PHASE: ${escHtml(M.activePhase.name)}</span> ${escHtml(M.activePhase.perk || '')}`
+      : 'First live city bonus unlocks at 25% Foundation (+10 prestige to the builder who crosses a milestone).';
+    const nextLine = nextPhase
+      ? ` · Next milestone (${nextPhase.pct}% ${nextPhase.name}): $${Math.max(0, Number(nextPhase.threshold || 0) - Number(M.progress || 0)).toLocaleString()} to go (+10 prestige)`
+      : ' · Final push to 100% completion!';
+    return `<div class="megaproject-phases" style="margin:6px 0">`
+      + `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:4px">${chips}</div>`
+      + `<div class="d" style="font-size:11px">${activeLine}${escHtml(nextLine)}</div>`
+      + `</div>`;
+  }
+
   window.OmertaInterconnect = Object.freeze({
     buildSignalItems,
     buildSignalSummary,
@@ -325,5 +381,7 @@
     renderLiveDemandStrip,
     renderSkillGrid,
     renderLineageLine,
+    renderCrownEscalationCard,
+    renderMegaprojectPhases,
   });
 }());

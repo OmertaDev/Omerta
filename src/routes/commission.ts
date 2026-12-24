@@ -6,6 +6,7 @@ import * as Commission from '../commission.ts';
 import * as Landmarks from '../landmarks.ts';
 import { cityPaperBoard } from '../arena.ts';
 import { referendumBoard, castReferendumVote } from '../referendum.ts';
+import { publicCacheTtlMs, sendCachedJson } from '../public-cache.ts';
 import { dayOf, cityEventOf, cityLawEventOf } from '../rules.ts';
 
 interface CommissionRouteDeps {
@@ -17,9 +18,9 @@ interface CommissionRouteDeps {
 type RouteReq = FastifyRequest<{ Params: Record<string, string>; Body?: Record<string, unknown> }>;
 
 interface TypedRouteApp {
-  get(path: string, handler: (req: RouteReq) => unknown): unknown;
-  get(path: string, opts: object, handler: (req: RouteReq) => unknown): unknown;
-  post(path: string, opts: object, handler: (req: RouteReq) => unknown): unknown;
+  get(path: string, handler: (req: RouteReq, reply: FastifyReply) => unknown): unknown;
+  get(path: string, opts: object, handler: (req: RouteReq, reply: FastifyReply) => unknown): unknown;
+  post(path: string, opts: object, handler: (req: RouteReq, reply: FastifyReply) => unknown): unknown;
 }
 
 const subOf = (req: FastifyRequest): string => String((req.user as { sub?: string } | undefined)?.sub || '');
@@ -27,7 +28,13 @@ const subOf = (req: FastifyRequest): string => String((req.user as { sub?: strin
 export function register(rawApp: FastifyInstance, { pool, auth, verifyJwtOnce }: CommissionRouteDeps) {
   const app = rawApp as unknown as TypedRouteApp;
 
-  app.get('/v1/commission', async () => Commission.commissionBoard(pool));
+  app.get('/v1/commission', async (req, reply) =>
+    sendCachedJson(req, reply, {
+      key: 'v1:commission',
+      ttlMs: publicCacheTtlMs(15_000),
+      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+      compute: () => Commission.commissionBoard(pool),
+    }));
   app.get('/v1/paper/public', async () => {
     const today = dayOf();
     const [paper, commission, bountyRes] = await Promise.all([
@@ -80,16 +87,30 @@ export function register(rawApp: FastifyInstance, { pool, auth, verifyJwtOnce }:
         fromTreasury: req.body?.fromTreasury,
       }, client, h)));
 
-  app.get('/v1/referendum', async (req) => {
+  app.get('/v1/referendum', async (req, reply) => {
     let accountId: string | null = null;
     try { await verifyJwtOnce(req); accountId = subOf(req) || null; } catch { accountId = null; }
+    if (!accountId) {
+      return sendCachedJson(req, reply, {
+        key: 'v1:referendum:public',
+        ttlMs: publicCacheTtlMs(15_000),
+        cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+        compute: () => referendumBoard(pool, null),
+      });
+    }
     return referendumBoard(pool, accountId);
   });
   app.post('/v1/referendum/vote', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       castReferendumVote(ch, { proposalId: req.body?.proposalId, choice: req.body?.choice }, client, h)));
 
-  app.get('/v1/landmarks', async () => Landmarks.landmarkBoard(pool));
+  app.get('/v1/landmarks', async (req, reply) =>
+    sendCachedJson(req, reply, {
+      key: 'v1:landmarks',
+      ttlMs: publicCacheTtlMs(15_000),
+      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+      compute: () => Landmarks.landmarkBoard(pool),
+    }));
   app.post('/v1/landmarks/:districtId', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Landmarks.dedicateLandmark(ch, req.params.districtId, req.body?.amount, client, h)));
 }

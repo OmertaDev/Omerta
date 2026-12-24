@@ -19,6 +19,7 @@ import { makeDb } from './db.ts';
 import { createClusterCoordinator } from './cluster.ts';
 import { isDbDown, pingDb } from './dbhealth.ts';
 import { finalizeHttpIdempotency, readHttpIdempotency } from './http-idempotency.ts';
+import { publicCacheTtlMs, sendCachedJson } from './public-cache.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
 import { preflight } from './preflight.ts';
 import * as G from './game.ts';
@@ -355,14 +356,6 @@ export async function buildServer() {
         return reply.header('content-encoding', 'gzip').send(gz);
       return reply.send(raw);
     };
-  };
-
-  const jsonEtag = (req: DomainValue, reply: DomainValue, obj: DomainValue) => {
-    const body = JSON.stringify(obj);
-    const etag = '"' + crypto.createHash('sha256').update(body).digest('hex').slice(0, 16) + '"';
-    reply.type('application/json; charset=utf-8').header('etag', etag).header('Vary', 'Accept-Encoding');
-    if (req.headers['if-none-match'] === etag) return reply.code(304).send();
-    return reply.send(body);   // a string payload passes through fastify verbatim; the gzip hook compresses it
   };
 
   // ── the playable console: one static file, no build step, no new deps (public/index.html) ──
@@ -2219,8 +2212,12 @@ export async function buildServer() {
   }));
   // ── the public rulebook (client discoverability — the /v1/catalog precedent, read-only) ──
   app.get('/v1/rules', async (req: DomainValue, reply: DomainValue) => {
-    reply.header('cache-control', 'public, max-age=300, stale-while-revalidate=3600');
-    return jsonEtag(req, reply, {
+    const rulesKey = `v1:rules:${process.env.WALLETCONNECT_PROJECT_ID || ''}:${process.env.CHAIN_ID || ''}:${A.xOAuthConfigured() ? 1 : 0}:${A.emailAuthConfigured() ? 1 : 0}`;
+    return sendCachedJson(req, reply, {
+      key: rulesKey,
+      ttlMs: 300_000,
+      cacheControl: 'public, max-age=300, stale-while-revalidate=3600',
+      compute: () => ({
     crimes: CRIMES.map((c: DomainValue) => ({ id: c.id, name: c.name, lvl: c.lvl, nerve: c.nerve, cash: c.cash, base: c.base, jail: c.jail, minigameRequired: crimeRequiresMinigame(c), puzzle: crimePuzzle(c.id) })),
     crimeMinigameMinLevel: CRIME_MINIGAME_MIN_LEVEL,
     respecOmr: M8.RESPEC_OMR, // stat respec cost — so The Life tab can price the tradeoff before you commit
@@ -2473,6 +2470,7 @@ export async function buildServer() {
         playerSlots: CASINO.TRACK.PLAYER_SLOTS, entryFee: CASINO.TRACK.ENTRY_FEE },
       futurity: { nominateFee: CASINO.FUTURITY.NOMINATE_FEE, fieldMax: CASINO.FUTURITY.FIELD_MAX, minRunners: CASINO.FUTURITY.MIN_RUNNERS,
         minBet: CASINO.FUTURITY.MIN_BET, maxBet: CASINO.FUTURITY.MAX_BET, rakeBps: CASINO.FUTURITY.RAKE_BPS } },
+      }),
     });
   });
   registerBusinesses(app, { pool, auth, businessCollectLockHooks });
@@ -2581,7 +2579,12 @@ export async function buildServer() {
   registerStreets(app, { pool, auth, closeSocketsOnKill, bountyRefundLockHooks });
   app.get('/v1/opportunities', async (req: DomainValue, reply: DomainValue) => {
     if (!req.headers.authorization) {
-      return opportunityBoard(pool, null, {}, { publicView: true });
+      return sendCachedJson(req, reply, {
+        key: 'v1:opportunities:public',
+        ttlMs: publicCacheTtlMs(10_000),
+        cacheControl: 'public, max-age=10, stale-while-revalidate=30',
+        compute: () => opportunityBoard(pool, null, {}, { publicView: true }),
+      });
     }
     await auth(req, reply);
     if (reply.sent) return;
@@ -2896,13 +2899,21 @@ export async function buildServer() {
     catch (e: DomainValue) { console.error('agent post-action turn refresh (non-fatal)', e?.code || e); }
     return { actionId, result: actionResult, turn, refreshRequired: !turn, ...(viralHook ? { viralHook } : {}) };
   });
-  app.get('/v1/arena', async (req: DomainValue, reply: DomainValue) => {
-    reply.header('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
-    return arenaBoard(pool, { baseUrl });
-  });
+  app.get('/v1/arena', async (req: DomainValue, reply: DomainValue) =>
+    sendCachedJson(req, reply, {
+      key: `v1:arena:${baseUrl}`,
+      ttlMs: publicCacheTtlMs(15_000),
+      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+      compute: () => arenaBoard(pool, { baseUrl }),
+    }));
   app.get('/v1/blotter', async (req: DomainValue, reply: DomainValue) => {
-    reply.header('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
-    return cityBlotterBoard(pool, { baseUrl, limit: req.query?.limit });
+    const normLimit = Math.max(1, Math.min(50, Math.floor(Number(req.query?.limit) || 30)));
+    return sendCachedJson(req, reply, {
+      key: `v1:blotter:${baseUrl}:${normLimit}`,
+      ttlMs: publicCacheTtlMs(15_000),
+      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+      compute: () => cityBlotterBoard(pool, { baseUrl, limit: normLimit }),
+    });
   });
   let activeBlotterSse = 0;
   const BLOTTER_SSE_MAX = 150;
@@ -3347,7 +3358,13 @@ export async function buildServer() {
   // ── M2: deterministic market board (§7.11) — public, server-computed ──
   app.get('/v1/market/prices', async () => Block.marketPrices(pool));
 
-  app.get('/v1/seasons', async () => Season.seasonBoard(pool));
+  app.get('/v1/seasons', async (req: DomainValue, reply: DomainValue) =>
+    sendCachedJson(req, reply, {
+      key: 'v1:seasons',
+      ttlMs: publicCacheTtlMs(15_000),
+      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+      compute: () => Season.seasonBoard(pool),
+    }));
   app.get('/v1/season/recap', { preHandler: auth }, async (req: DomainValue) => Season.seasonRecaps(pool, req.user.sub));
 
   app.get('/v1/city', async (_req: DomainValue, reply: DomainValue) => {
@@ -3366,11 +3383,21 @@ export async function buildServer() {
             cartelRoutPityBonus: a.cartelRoutPityBonus, cartelRoutDropBonus: a.cartelRoutDropBonus,
             highTierExposureMult: a.highTierExposureMult, sovPointsMult: a.sovPointsMult },
           reckoning: p.id === 'reckoning' }; })(),
+      crownEscalation: await cachedCrownEscalation(),
       skyline: await cachedSkyline(),
       bulletin: bulletinPublic(),
       tickerBallot: await cachedTickerBallot(),
     };
   });
+  let crownEscCache: DomainRow = { at: 0, v: null };
+  const cachedCrownEscalation = async () => {
+    const ttl = publicCacheTtlMs(30_000);
+    if (ttl === 0 || Date.now() - crownEscCache.at > ttl) {
+      try { crownEscCache = { at: Date.now(), v: await Season.activeCrownEscalation(pool) }; }
+      catch { crownEscCache = { at: Date.now(), v: null }; }
+    }
+    return crownEscCache.v;
+  };
   let tickerBallotCache: DomainRow = { at: 0, v: null };
   const cachedTickerBallot = async () => {
     if (Date.now() - tickerBallotCache.at > 30000) {
