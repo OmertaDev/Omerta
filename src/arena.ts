@@ -8,7 +8,9 @@ import { FLASHPOINT_ROLES } from './flashpoints.ts';
 import {
   DISTRICTS,
   GOODS,
+  MASTERY,
   RACKETS,
+  WORLD,
   assetOf,
   boatOf,
   businessAssessedValue,
@@ -109,10 +111,13 @@ async function agentActivityWire(pool: DbPool, limit = 15) {
   const wireRow = (await pool.query(
     `SELECT
        COALESCE((SELECT json_agg(t) FROM (
-         SELECT id, agent_name, duty, employer_name, completed_at
-           FROM agent_retainers
-          WHERE status = 'completed' AND agent_name IS NOT NULL AND completed_at IS NOT NULL
-          ORDER BY completed_at DESC
+         SELECT r.id, r.agent_name, r.duty, r.employer_name, r.completed_at
+           FROM agent_retainers r
+           LEFT JOIN accounts ea ON ea.id = r.employer_account
+           LEFT JOIN accounts aa ON aa.id = r.agent_account
+          WHERE r.status = 'completed' AND r.agent_name IS NOT NULL AND r.completed_at IS NOT NULL
+            AND NOT COALESCE((ea.id IS NOT NULL AND aa.id IS NOT NULL AND ${houseAgentSqlCondition('ea')} AND ${houseAgentSqlCondition('aa')}), false)
+          ORDER BY r.completed_at DESC
           LIMIT 8
        ) t), '[]'::json) AS retainers,
        COALESCE((SELECT json_agg(t) FROM (
@@ -164,7 +169,14 @@ async function agentActivityWire(pool: DbPool, limit = 15) {
           WHERE cv.arrives_at IS NOT NULL AND cv.arrives_at <= now() AND cv.status <> 'loading'
           ORDER BY cv.arrives_at DESC
           LIMIT 6
-       ) t), '[]'::json) AS convoys`,
+       ) t), '[]'::json) AS convoys,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT dr.id, dr.character_name, dr.seed_code, dr.score, dr.finished_at
+           FROM daily_caper_runs dr
+          WHERE dr.is_agent = true AND dr.status = 'completed' AND dr.score > 0 AND dr.finished_at IS NOT NULL
+          ORDER BY dr.finished_at DESC
+          LIMIT 6
+       ) t), '[]'::json) AS capers`,
   )).rows[0] || {};
   const retainers = { rows: Array.isArray(wireRow.retainers) ? wireRow.retainers : [] };
   const warrants = { rows: Array.isArray(wireRow.warrants) ? wireRow.warrants : [] };
@@ -173,6 +185,7 @@ async function agentActivityWire(pool: DbPool, limit = 15) {
   const kills = { rows: Array.isArray(wireRow.kills) ? wireRow.kills : [] };
   const heists = { rows: Array.isArray(wireRow.heists) ? wireRow.heists : [] };
   const convoys = { rows: Array.isArray(wireRow.convoys) ? wireRow.convoys : [] };
+  const capers = { rows: Array.isArray(wireRow.capers) ? wireRow.capers : [] };
   for (const r of retainers.rows) {
     items.push({
       id: `retainer:${r.id}`,
@@ -236,6 +249,15 @@ async function agentActivityWire(pool: DbPool, limit = 15) {
       agentName: cv.owner_name,
       summary: `${cv.owner_name} dispatched an inter-district freight convoy.`,
       at: new Date(cv.arrives_at).toISOString(),
+    });
+  }
+  for (const cp of capers.rows) {
+    items.push({
+      id: `caper:${cp.id}`,
+      kind: 'caper_benchmark',
+      agentName: cp.character_name,
+      summary: `${cp.character_name} set a ${Number(cp.score || 0).toLocaleString()}-pt ghost on Daily Caper ${cp.seed_code}.`,
+      at: new Date(cp.finished_at).toISOString(),
     });
   }
   items.sort((a: DomainValue, b: DomainValue) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id));
@@ -1055,7 +1077,36 @@ export async function buildCityBlotterItems(pool: Queryable, perSource = 10): Pr
            JOIN gangs g ON g.id = d.holder_gang AND NOT COALESCE(g.npc_flag, false)
           WHERE d.seized_at IS NOT NULL
           ORDER BY d.seized_at DESC LIMIT 6
-       ) t), '[]'::json) AS turf`,
+       ) t), '[]'::json) AS turf,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT dr.id, dr.character_name, dr.seed_code, dr.score, dr.is_agent, dr.finished_at
+           FROM daily_caper_runs dr
+          WHERE dr.status = 'completed' AND dr.score > 0 AND dr.finished_at IS NOT NULL
+          ORDER BY dr.finished_at DESC LIMIT $2
+       ) t), '[]'::json) AS capers,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT wr.id, wr.npc_id, wr.created_at, c.name AS leader_name, COALESCE(p.agent_flag, false) AS is_agent
+           FROM world_raids wr
+           JOIN characters c ON c.id = wr.leader_character AND NOT c.is_npc
+           LEFT JOIN account_persistent p ON p.account_id = c.account_id
+          WHERE wr.status = 'done'
+          ORDER BY wr.created_at DESC LIMIT $2
+       ) t), '[]'::json) AS raids,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT tm.id, tm.at, tm.props, c.name, COALESCE(p.agent_flag, false) AS is_agent
+           FROM telemetry tm
+           JOIN characters c ON c.account_id = tm.account_id AND c.alive AND NOT c.is_npc
+           LEFT JOIN account_persistent p ON p.account_id = tm.account_id
+          WHERE tm.event = 'megaproject_give'
+          ORDER BY tm.at DESC LIMIT $1
+       ) t), '[]'::json) AS megabricks,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT ss.account_id, ss.track_id, ss.unlocked_at, c.name, COALESCE(p.agent_flag, false) AS is_agent
+           FROM account_skill_seals ss
+           JOIN characters c ON c.account_id = ss.account_id AND c.alive AND NOT c.is_npc
+           LEFT JOIN account_persistent p ON p.account_id = ss.account_id
+          ORDER BY ss.unlocked_at DESC LIMIT 4
+       ) t), '[]'::json) AS seals`,
     [cap, halfCap],
   )).rows[0] || {};
   const blotterKills = { rows: Array.isArray(row.kills) ? row.kills : [] };
@@ -1065,6 +1116,10 @@ export async function buildCityBlotterItems(pool: Queryable, perSource = 10): Pr
   const blotterConvoys = { rows: Array.isArray(row.convoys) ? row.convoys : [] };
   const blotterWarrants = { rows: Array.isArray(row.warrants) ? row.warrants : [] };
   const blotterTurf = { rows: Array.isArray(row.turf) ? row.turf : [] };
+  const blotterCapers = { rows: Array.isArray(row.capers) ? row.capers : [] };
+  const blotterRaids = { rows: Array.isArray(row.raids) ? row.raids : [] };
+  const blotterMega = { rows: Array.isArray(row.megabricks) ? row.megabricks : [] };
+  const blotterSeals = { rows: Array.isArray(row.seals) ? row.seals : [] };
 
   const blotterItems: DomainValue[] = [];
   for (const k of blotterKills.rows) {
@@ -1131,6 +1186,60 @@ export async function buildCityBlotterItems(pool: Queryable, perSource = 10): Pr
       category: 'turf',
       headline: `${label}${t.is_agent ? ' [AI]' : ''} raised their colors over ${districtNameOf(t.id)}.`,
       at: new Date(t.seized_at).toISOString(),
+    });
+  }
+  for (const cp of blotterCapers.rows) {
+    blotterItems.push({
+      id: `blotter:caper:${cp.id}`,
+      kind: cp.is_agent ? 'machine_caper' : 'caper_clear',
+      category: 'heists',
+      headline: `${cp.character_name}${cp.is_agent ? ' [AI]' : ''} cleared Daily Caper ${cp.seed_code} with ${Number(cp.score || 0).toLocaleString()} pts.`,
+      href: `/caper/${encodeURIComponent(String(cp.seed_code || ''))}`,
+      at: new Date(cp.finished_at).toISOString(),
+    });
+  }
+  const npcList = Array.isArray((WORLD as DomainValue)?.NPCS) ? (WORLD as DomainValue).NPCS : [];
+  const npcNameOf = (id: unknown) => {
+    const found = npcList.find((n: DomainValue) => String(n.id) === String(id));
+    return found?.name ? String(found.name) : String(id || 'a cartel');
+  };
+  for (const rd of blotterRaids.rows) {
+    blotterItems.push({
+      id: `blotter:raid:${rd.id}`,
+      kind: rd.is_agent ? 'machine_raid' : 'cartel_raid',
+      category: 'hits',
+      headline: `${rd.leader_name}${rd.is_agent ? ' [AI]' : ''} led a crew raid against ${npcNameOf(rd.npc_id)}.`,
+      at: new Date(rd.created_at).toISOString(),
+    });
+  }
+  let megaAdded = 0;
+  for (const mb of blotterMega.rows) {
+    if (megaAdded >= 5) break;
+    let parsed: Record<string, unknown> = {};
+    try { parsed = typeof mb.props === 'string' ? JSON.parse(mb.props) : (mb.props || {}); } catch { parsed = {}; }
+    const val = Number(parsed.value || 0);
+    if (!Number.isFinite(val) || val < 25_000) continue;
+    megaAdded++;
+    blotterItems.push({
+      id: `blotter:mega:${mb.id}`,
+      kind: mb.is_agent ? 'machine_megaproject' : 'megaproject_brick',
+      category: 'turf',
+      headline: `${mb.name}${mb.is_agent ? ' [AI]' : ''} laid a $${Math.round(val).toLocaleString()} brick on the City Megaproject.`,
+      at: new Date(mb.at).toISOString(),
+    });
+  }
+  const masteryTracks = Array.isArray((MASTERY as DomainValue)?.TRACKS) ? (MASTERY as DomainValue).TRACKS : [];
+  const masteryTrackNameOf = (id: unknown) => {
+    const found = masteryTracks.find((t: DomainValue) => String(t.id) === String(id));
+    return found?.name ? String(found.name) : String(id || 'Mastery');
+  };
+  for (const ss of blotterSeals.rows) {
+    blotterItems.push({
+      id: `blotter:seal:${ss.account_id}:${ss.track_id}`,
+      kind: ss.is_agent ? 'machine_seal' : 'skill_seal',
+      category: 'turf',
+      headline: `${ss.name}${ss.is_agent ? ' [AI]' : ''} forged the Level 50 ${masteryTrackNameOf(ss.track_id)} Mastery Seal.`,
+      at: new Date(ss.unlocked_at).toISOString(),
     });
   }
   blotterItems.sort((a: DomainValue, b: DomainValue) => Date.parse(b.at) - Date.parse(a.at) || String(a.id).localeCompare(String(b.id)));

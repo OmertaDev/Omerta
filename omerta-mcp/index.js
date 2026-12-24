@@ -361,6 +361,97 @@ const TOOLS = [
     },
   },
   {
+    name: 'omerta_skills',
+    description: 'Inspect and operate the 27-Skill Grid, 16 Trade Masteries, Lv 50 Mastery Seals, and 24 District Skill Diaries.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: {
+          type: 'string',
+          enum: ['grid', 'mastery', 'diaries', 'equip_seal', 'activate_seal', 'claim_diary', 'pick_trait', 'activate_ability'],
+          description: 'grid (/v1/skills), mastery (/v1/mastery), diaries (/v1/diaries), equip_seal, activate_seal, claim_diary, pick_trait, or activate_ability.',
+        },
+        trackId: { type: 'string', description: 'Trade track id for equip_seal, activate_seal, or pick_trait (e.g. burglary, smuggling, commerce).' },
+        traitId: { type: 'string', description: 'Mastery trait id for pick_trait.' },
+        district: { type: 'string', description: 'District id for claim_diary (docks, neon, foundry, cathedral, canal, brick).' },
+        tier: { type: 'string', description: 'Diary tier for claim_diary (easy, medium, hard, elite).' },
+        ability: { type: 'string', description: 'Active skill ability id for activate_ability.' },
+        operationId: { type: 'string', description: 'Optional logical idempotency key for mutations.' },
+      },
+      required: ['op'],
+    },
+  },
+  {
+    name: 'omerta_politics',
+    description: 'Commission seats, decrees, ordinances, daily stock ticker ballot, Citywide Street Referendum, District Landmarks, and Season Act / Crown Escalation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: {
+          type: 'string',
+          enum: ['commission', 'vote_decree', 'ordinances', 'vote_ordinance', 'ticker', 'vote_ticker', 'referendum', 'vote_referendum', 'landmarks', 'dedicate_landmark', 'seasons'],
+          description: 'Read or vote across Commission, Referendum, Landmarks, and Season Act / Crown Escalation.',
+        },
+        decree: { type: 'string', description: 'Decree id for vote_decree.' },
+        ordinance: { type: 'string', description: 'Ordinance id for vote_ordinance.' },
+        ticker: { type: 'string', description: 'Stock ticker symbol for vote_ticker.' },
+        proposalId: { type: 'string', description: 'Referendum proposal id for vote_referendum.' },
+        choice: { type: 'string', enum: ['yes', 'no'], description: 'Ballot choice for vote_referendum.' },
+        districtId: { type: 'string', description: 'District id for dedicate_landmark.' },
+        amount: { type: 'number', description: '$OMR dedication amount for dedicate_landmark.' },
+        operationId: { type: 'string', description: 'Optional logical idempotency key for mutations.' },
+      },
+      required: ['op'],
+    },
+  },
+  {
+    name: 'omerta_family_ops',
+    description: 'Family command desk: Charter, Tribute, Territory establish/upgrade/fortify, Family Material Locker & War Foundry, and City Megaproject.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: {
+          type: 'string',
+          enum: ['gang', 'charter', 'tribute', 'territory', 'territory_establish', 'territory_upgrade', 'sov_fortify', 'locker_donate', 'locker_forge_ammo', 'megaproject', 'megaproject_cash', 'megaproject_treasury', 'megaproject_materials'],
+          description: 'Inspect or execute Family Command, Territory, Locker/Foundry, or Megaproject operations.',
+        },
+        gangId: { type: 'string', description: 'Optional gang id when inspecting another family.' },
+        charterId: { type: 'string', description: 'Charter id for op "charter" (free first time).' },
+        districtId: { type: 'string', description: 'District id for territory_establish, territory_upgrade, or sov_fortify.' },
+        kind: { type: 'string', description: 'Territory racket kind for territory_establish (e.g. numbers, chop_shop, protection).' },
+        amount: { type: 'number', description: 'Cash amount for tribute, megaproject_cash, or megaproject_treasury.' },
+        templateId: { type: 'string', description: 'Material template id for locker_donate or megaproject_materials.' },
+        qty: { type: 'number', description: 'Quantity for locker_donate, locker_forge_ammo (steelQty), or megaproject_materials.' },
+        useLocker: { type: 'boolean', description: 'Set true on sov_fortify to spend family locker materials for -35% cost / +2h duration.' },
+        operationId: { type: 'string', description: 'Optional logical idempotency key for mutations.' },
+      },
+      required: ['op'],
+    },
+  },
+  {
+    name: 'omerta_orderbook',
+    description: 'WorldGraph Conserved Material Order Book (listings & escrowed WTB buy orders) and Black Market trade board.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: {
+          type: 'string',
+          enum: ['wg_board', 'wg_list', 'wg_buy', 'wg_cancel', 'wg_post_order', 'wg_fill_order', 'wg_cancel_order', 'market_board', 'market_post_order'],
+          description: 'Browse, list, buy, bid, fill, or cancel on the Conserved Material Order Book and Black Market.',
+        },
+        id: { type: 'string', description: 'Listing or order id for wg_buy, wg_cancel, wg_fill_order, or wg_cancel_order.' },
+        templateId: { type: 'string', description: 'Material template id (e.g. material:salvaged_steel, material:hardened_steel, mat:scrap_steel, mat:wire, mat:salvage_parts).' },
+        goodId: { type: 'string', description: 'Trade good id for market_post_order (e.g. gin, cigars, silk).' },
+        qty: { type: 'number', description: 'Quantity to list, bid, or deliver.' },
+        unitPrice: { type: 'number', description: 'Per-unit cash price for wg_post_order or market_post_order.' },
+        price: { type: 'number', description: 'Total listing price for wg_list.' },
+        hours: { type: 'number', description: 'Listing duration in hours for market_post_order (default 12).' },
+        operationId: { type: 'string', description: 'Optional logical idempotency key for mutations.' },
+      },
+      required: ['op'],
+    },
+  },
+  {
     name: 'omerta_request',
     description: 'The universal escape hatch: make ANY request to the OMERTÀ API. '
       + 'Use the compact OpenAPI slices (/openapi/core.json, /openapi/syndicate.json, /openapi/markets.json) or full GET /openapi.json to discover routes. Mutations auto-carry an '
@@ -424,7 +515,7 @@ async function startStdioServer() {
     GetPromptRequestSchema,
   } = await import('@modelcontextprotocol/sdk/types.js');
 
-  const server = new Server({ name: 'omerta', version: '1.6.0' }, { capabilities: { tools: {}, resources: {}, prompts: {} } });
+  const server = new Server({ name: 'omerta', version: '1.7.0' }, { capabilities: { tools: {}, resources: {}, prompts: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     if (typeof token === 'string' && token.startsWith('ogw_')) {
       const remote = await forwardConsigliereRpc('tools/list', {});
@@ -783,6 +874,105 @@ async function handleToolCall(name, args = {}) {
       }
       return ok(await api('GET', '/v1/syndicate'));
     }
+    case 'omerta_skills': {
+      const op = String(args.op || 'grid');
+      if (op === 'grid') return ok(await api('GET', '/v1/skills'));
+      if (op === 'mastery') return ok(await api('GET', '/v1/mastery'));
+      if (op === 'diaries') return ok(await api('GET', '/v1/diaries'));
+      if (op === 'equip_seal') {
+        return ok(await api('POST', `/v1/mastery/seal/${encodeURIComponent(args.trackId || '')}/equip`, {}, { operationId: args.operationId }));
+      }
+      if (op === 'activate_seal') {
+        return ok(await api('POST', `/v1/mastery/seal/${encodeURIComponent(args.trackId || '')}/activate`, {}, { operationId: args.operationId }));
+      }
+      if (op === 'claim_diary') {
+        return ok(await api('POST', `/v1/diaries/${encodeURIComponent(args.district || '')}/${encodeURIComponent(args.tier || '')}/claim`, {}, { operationId: args.operationId }));
+      }
+      if (op === 'pick_trait') {
+        return ok(await api('POST', `/v1/mastery/trait/${encodeURIComponent(args.trackId || '')}`, { traitId: args.traitId }, { operationId: args.operationId }));
+      }
+      if (op === 'activate_ability') {
+        return ok(await api('POST', `/v1/skills/active/${encodeURIComponent(args.ability || '')}`, {}, { operationId: args.operationId }));
+      }
+      return ok({ error: 'bad_op', message: `Unsupported omerta_skills op: ${op}` });
+    }
+    case 'omerta_politics': {
+      const op = String(args.op || 'commission');
+      if (op === 'commission') return ok(await api('GET', '/v1/commission'));
+      if (op === 'vote_decree') return ok(await api('POST', '/v1/commission/vote', { decree: args.decree }, { operationId: args.operationId }));
+      if (op === 'ordinances') return ok(await api('GET', '/v1/commission/ordinances'));
+      if (op === 'vote_ordinance') return ok(await api('POST', '/v1/commission/ordinances/vote', { ordinance: args.ordinance }, { operationId: args.operationId }));
+      if (op === 'ticker') return ok(await api('GET', '/v1/commission/ticker'));
+      if (op === 'vote_ticker') return ok(await api('POST', '/v1/commission/ticker', { ticker: args.ticker }, { operationId: args.operationId }));
+      if (op === 'referendum') return ok(await api('GET', '/v1/referendum'));
+      if (op === 'vote_referendum') {
+        return ok(await api('POST', '/v1/referendum/vote', { proposalId: args.proposalId, choice: args.choice }, { operationId: args.operationId }));
+      }
+      if (op === 'landmarks') return ok(await api('GET', '/v1/landmarks'));
+      if (op === 'dedicate_landmark') {
+        return ok(await api('POST', `/v1/landmarks/${encodeURIComponent(args.districtId || '')}`, { amount: args.amount }, { operationId: args.operationId }));
+      }
+      if (op === 'seasons') return ok(await api('GET', '/v1/seasons'));
+      return ok({ error: 'bad_op', message: `Unsupported omerta_politics op: ${op}` });
+    }
+    case 'omerta_family_ops': {
+      const op = String(args.op || 'gang');
+      if (op === 'gang') return ok(await api('GET', args.gangId ? `/v1/gangs/${encodeURIComponent(args.gangId)}` : '/v1/gangs'));
+      if (op === 'charter') {
+        return ok(await api('POST', `/v1/gangs/charter/${encodeURIComponent(args.charterId || '')}`, {}, { operationId: args.operationId }));
+      }
+      if (op === 'tribute') return ok(await api('POST', '/v1/gangs/tribute', { amount: args.amount }, { operationId: args.operationId }));
+      if (op === 'territory') return ok(await api('GET', '/v1/territory'));
+      if (op === 'territory_establish') {
+        return ok(await api('POST', `/v1/territory/${encodeURIComponent(args.districtId || '')}/establish`, { kind: args.kind }, { operationId: args.operationId }));
+      }
+      if (op === 'territory_upgrade') {
+        return ok(await api('POST', `/v1/territory/${encodeURIComponent(args.districtId || '')}/upgrade`, {}, { operationId: args.operationId }));
+      }
+      if (op === 'sov_fortify') {
+        return ok(await api('POST', `/v1/sov/${encodeURIComponent(args.districtId || '')}/fortify`, { ...(args.useLocker ? { useLocker: true } : {}) }, { operationId: args.operationId }));
+      }
+      if (op === 'locker_donate') {
+        return ok(await api('POST', '/v1/gangs/locker/donate', { templateId: args.templateId, qty: args.qty ?? 1 }, { operationId: args.operationId }));
+      }
+      if (op === 'locker_forge_ammo') {
+        return ok(await api('POST', '/v1/gangs/locker/forge-ammo', { steelQty: args.qty ?? 1 }, { operationId: args.operationId }));
+      }
+      if (op === 'megaproject') return ok(await api('GET', '/v1/megaproject'));
+      if (op === 'megaproject_cash') return ok(await api('POST', '/v1/megaproject/cash', { amount: args.amount }, { operationId: args.operationId }));
+      if (op === 'megaproject_treasury') return ok(await api('POST', '/v1/megaproject/treasury', { amount: args.amount }, { operationId: args.operationId }));
+      if (op === 'megaproject_materials') {
+        return ok(await api('POST', '/v1/megaproject/materials', { templateId: args.templateId, qty: args.qty ?? 1 }, { operationId: args.operationId }));
+      }
+      return ok({ error: 'bad_op', message: `Unsupported omerta_family_ops op: ${op}` });
+    }
+    case 'omerta_orderbook': {
+      const op = String(args.op || 'wg_board');
+      if (op === 'wg_board') return ok(await api('GET', '/v1/market/wg'));
+      if (op === 'wg_list') {
+        return ok(await api('POST', '/v1/market/wg/list', { templateId: args.templateId, qty: args.qty ?? 1, price: args.price }, { operationId: args.operationId }));
+      }
+      if (op === 'wg_buy') {
+        return ok(await api('POST', `/v1/market/wg/${encodeURIComponent(args.id || '')}/buy`, {}, { operationId: args.operationId }));
+      }
+      if (op === 'wg_cancel') {
+        return ok(await api('POST', `/v1/market/wg/${encodeURIComponent(args.id || '')}/cancel`, {}, { operationId: args.operationId }));
+      }
+      if (op === 'wg_post_order') {
+        return ok(await api('POST', '/v1/market/wg/order', { templateId: args.templateId, qty: args.qty ?? 1, unitPrice: args.unitPrice }, { operationId: args.operationId }));
+      }
+      if (op === 'wg_fill_order') {
+        return ok(await api('POST', `/v1/market/wg/orders/${encodeURIComponent(args.id || '')}/fill`, { ...(args.qty != null ? { qty: args.qty } : {}) }, { operationId: args.operationId }));
+      }
+      if (op === 'wg_cancel_order') {
+        return ok(await api('POST', `/v1/market/wg/orders/${encodeURIComponent(args.id || '')}/cancel`, {}, { operationId: args.operationId }));
+      }
+      if (op === 'market_board') return ok(await api('GET', '/v1/market'));
+      if (op === 'market_post_order') {
+        return ok(await api('POST', '/v1/market/order', { goodId: args.goodId, qty: args.qty ?? 1, price: args.unitPrice ?? args.price, hours: args.hours ?? 12 }, { operationId: args.operationId }));
+      }
+      return ok({ error: 'bad_op', message: `Unsupported omerta_orderbook op: ${op}` });
+    }
     case 'omerta_request': {
       if (!args.path || !args.method) return ok({ error: 'need method + path' });
       return ok(await api(args.method, args.path, args.body, { operationId: args.operationId }));
@@ -930,7 +1120,7 @@ function runSetupCli(argv) {
 }
 
 function printCliHelp() {
-  console.log(`omerta-mcp v1.6.0 — Play OMERTÀ natively from any MCP host or terminal.
+  console.log(`omerta-mcp v1.7.0 — Play OMERTÀ natively from any MCP host or terminal.
 
 Usage:
   npx -y omerta-mcp                                      Run STDIO MCP server (for Claude, Cursor, etc.)

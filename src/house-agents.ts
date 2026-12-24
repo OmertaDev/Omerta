@@ -6,6 +6,7 @@ import * as Boxing from './boxing.ts';
 import * as Business from './business.ts';
 import * as Caper from './caper.ts';
 import * as Casino from './casino.ts';
+import * as Favors from './favors.ts';
 import * as Heists from './heists.ts';
 import * as Loans from './loans.ts';
 import * as Market from './market.ts';
@@ -513,6 +514,23 @@ async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]
   return filled;
 }
 
+async function ensurePocketLiquidity(
+  ch: CharacterRecord,
+  needCash: number,
+  minReserve: number,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  const pocket = Number(ch.cash || 0);
+  const banked = Number(ch.bank || 0);
+  if (pocket >= needCash) return true;
+  if (pocket + banked < needCash + minReserve) return false;
+  const draw = Math.ceil(needCash - pocket);
+  if (draw <= 0 || draw > banked) return false;
+  await G.bank(ch, 'withdraw', draw, client, h);
+  return Number(ch.cash || 0) >= needCash;
+}
+
 async function ensureHouseAgentBoardFloors(pool: DbPool, accountIds: DomainValue[]) {
   let seededCount = 0;
   const nowDate = new Date();
@@ -639,10 +657,12 @@ async function ensureHouseAgentBoardFloors(pool: DbPool, accountIds: DomainValue
       const accountId = accountIds[(dayOf() + i) % accountIds.length];
       const goodId = orderGoods[(dayOf() + i) % orderGoods.length];
       const postedOrder = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
-        if (Number(ch.cash) < 35000 || jailed(ch) || safeHoused(ch) || witproActive(ch)) return false;
+        if (jailed(ch) || safeHoused(ch) || witproActive(ch)) return false;
         const unitPrice = Math.max(120, Math.floor(goodPriceOf(goodId, ch.loc) * 1.15));
         const qty = Math.max(5, Math.ceil(Number(BLACK_MARKET.MIN_PRICE || 500) / unitPrice));
-        if (qty * unitPrice > 12000) return false;
+        const escrow = qty * unitPrice;
+        if (escrow > 12000) return false;
+        if (!(await ensurePocketLiquidity(ch, escrow + 1500, 20_000, client, h))) return false;
         await Market.postOrder(ch, { goodId, qty, price: unitPrice, hours: 12 }, client, h);
         return true;
       }).catch(() => false);
@@ -687,6 +707,105 @@ async function ensureHouseAgentBoardFloors(pool: DbPool, accountIds: DomainValue
       return Boolean(run && (run.status === 'completed' || run.status === 'busted'));
     }).catch(() => false);
     if (ghostRan) seededCount++;
+  }
+
+  // 7. WorldGraph Material WTB order book floor — keep up to 2 open steel/salvage buy orders so scavengers & crafters always have instant cash bids.
+  const openWgOrders = Number((await pool.query(
+    "SELECT COUNT(*) n FROM wg_material_orders WHERE status = 'open'",
+  )).rows[0]?.n || 0);
+  if (openWgOrders < 2) {
+    const wgSpecs = [
+      { templateId: 'material:salvaged_steel', qty: 3, unitPrice: 1200 },
+      { templateId: 'material:hardened_steel', qty: 2, unitPrice: 2600 },
+      { templateId: 'mat:scrap_steel', qty: 4, unitPrice: 1200 },
+    ];
+    let needed = 2 - openWgOrders;
+    for (let i = 0; i < wgSpecs.length && needed > 0; i++) {
+      const spec = wgSpecs[(dayOf() + i) % wgSpecs.length];
+      const alreadyTpl = Number((await pool.query(
+        "SELECT COUNT(*) n FROM wg_material_orders WHERE status = 'open' AND template_id = $1",
+        [spec.templateId],
+      )).rows[0]?.n || 0);
+      if (alreadyTpl > 0 && openWgOrders + (2 - needed) >= 1) continue;
+      for (let j = 0; j < accountIds.length; j++) {
+        const accountId = accountIds[(dayOf() + i + j) % accountIds.length];
+        const posted = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+          if (jailed(ch) || hospitalized(ch) || safeHoused(ch) || witproActive(ch)) return false;
+          const escrow = spec.qty * spec.unitPrice;
+          if (!(await ensurePocketLiquidity(ch, escrow + 1500, 20_000, client, h))) return false;
+          await Market.postWgMaterialOrder(ch, spec, client, h);
+          return true;
+        }).catch(() => false);
+        if (posted) {
+          seededCount++;
+          needed--;
+          break;
+        }
+      }
+    }
+  }
+
+  // 8. Starter P2P credit floor — keep 1 live unsecured credit offer open from the House Syndicate so Loans never looks empty.
+  const openLoanOffers = Number((await pool.query(
+    "SELECT COUNT(*) n FROM loans WHERE status = 'open' AND offered_to IS NULL",
+  )).rows[0]?.n || 0);
+  if (openLoanOffers === 0 && accountIds.length > 0) {
+    for (let i = 0; i < accountIds.length; i++) {
+      const accountId = accountIds[(dayOf() + i) % accountIds.length];
+      const offered = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        if (jailed(ch) || safeHoused(ch) || witproActive(ch)) return false;
+        const stillZero = Number((await client.query(
+          "SELECT COUNT(*) n FROM loans WHERE status = 'open' AND offered_to IS NULL",
+        )).rows[0]?.n || 0) === 0;
+        if (!stillZero) return false;
+        if (!(await ensurePocketLiquidity(ch, 9500, 25_000, client, h))) return false;
+        await Loans.offerLoan(ch, { amount: 8000, rate: 0.12, hours: 24, collateral: 0 }, client, h);
+        return true;
+      }).catch(() => false);
+      if (offered) {
+        seededCount++;
+        break;
+      }
+    }
+  }
+
+  // 9. Public Favor floor — keep 1 open public delivery favor so new runners always have live street work.
+  const openPublicFavors = Number((await pool.query(
+    `SELECT COUNT(*) n
+       FROM public_favors pf
+       JOIN favors f ON f.id = pf.favor_id
+      WHERE f.status = 'open' AND f.expires_at > now()`,
+  )).rows[0]?.n || 0);
+  if (openPublicFavors === 0 && accountIds.length > 0) {
+    const favorGoods = ['gin', 'cigars', 'silk'];
+    const goodId = favorGoods[dayOf() % favorGoods.length];
+    for (let i = 0; i < accountIds.length; i++) {
+      const accountId = accountIds[(dayOf() + i) % accountIds.length];
+      const postedFavor = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        if (jailed(ch) || safeHoused(ch) || witproActive(ch)) return false;
+        const stillZero = Number((await client.query(
+          `SELECT COUNT(*) n
+             FROM public_favors pf
+             JOIN favors f ON f.id = pf.favor_id
+            WHERE f.status = 'open' AND f.expires_at > now()`,
+        )).rows[0]?.n || 0) === 0;
+        if (!stillZero) return false;
+        if (!(await ensurePocketLiquidity(ch, 3500, 20_000, client, h))) return false;
+        await Favors.postFavor(ch, {
+          goodId,
+          qty: 2,
+          pay: 2500,
+          district: ch.loc,
+          public: true,
+          note: 'House Syndicate runner drop',
+        }, client, h);
+        return true;
+      }).catch(() => false);
+      if (postedFavor) {
+        seededCount++;
+        break;
+      }
+    }
   }
 
   return seededCount;

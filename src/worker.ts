@@ -370,7 +370,7 @@ export async function runSeasonRollover(pool: DbPool, opts: DomainValue = {}) {
     await sg.query('BEGIN');
     const gs = (await sg.query('SELECT id FROM gangs WHERE season < $1 ORDER BY id FOR UPDATE', [current])).rows;
     for (const { id } of gs)
-      await sg.query('UPDATE gangs SET season_tribute=0, season_wars=0, season=$1 WHERE id=$2 AND season < $1', [current, id]);
+      await sg.query('UPDATE gangs SET season_tribute=0, season_wars=0, season_monument_built=0, season_cartel_damage=0, season=$1 WHERE id=$2 AND season < $1', [current, id]);
     await sg.query('COMMIT');
   } catch (e: DomainValue) {
     await sg.query('ROLLBACK').catch(() => {});

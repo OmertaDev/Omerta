@@ -343,6 +343,12 @@ export async function caperBoard(db: Queryable, ch: CharacterRecord, query: Reco
     caper_streak?: number;
     caper_last_day?: number;
   } | undefined;
+  const ghostClaimRow = (await db.query(
+    `SELECT 1 AS claimed FROM account_daily_claims
+      WHERE account_id = $1 AND day = $2 AND scope = 'daily_caper_ghost' AND claim_key = 'beat'
+      LIMIT 1`,
+    [ch.account_id, today],
+  ).catch(() => ({ rows: [] }))).rows[0];
 
   const myScore = bestToday ? Number(bestToday.score) : (activeRun ? Number(activeRun.score) : null);
   const ghostComparison = pub.ghost && myScore !== null
@@ -360,6 +366,7 @@ export async function caperBoard(db: Queryable, ch: CharacterRecord, query: Reco
     activeRun: serializeRun(activeRun),
     bestRunToday: serializeRun(bestToday),
     ghostComparison,
+    ghostBusterClaimed: Boolean(ghostClaimRow),
     profile: {
       bestScore: Number(acctStats?.caper_best_score || 0),
       runsCompleted: Number(acctStats?.caper_runs_completed || 0),

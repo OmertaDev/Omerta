@@ -80,6 +80,7 @@ export const commissionStandingOf = (
   seasonCrowns: DomainValue = 0,
   rackets: DomainValue = 0,
   seasonActivity: DomainValue = 0,
+  seasonCivic: DomainValue = 0,
 ) => {
   const t = Math.max(0, Number(tribute) || 0);
   const w = Math.max(0, Number(wars) || 0);
@@ -87,8 +88,9 @@ export const commissionStandingOf = (
   const s = Math.max(0, Number(strongholds) || 0);
   const rk = Math.max(0, Number(rackets) || 0);
   const act = Math.max(0, Number(seasonActivity) || 0);
+  const civ = Math.max(0, Number(seasonCivic) || 0);
   const taperedTribute = t <= 250000 ? t : 250000 + Math.floor(Math.sqrt(t - 250000) * 500);
-  const base = taperedTribute + 10000 * w + 40000 * d + 20000 * s + 15000 * rk + act;
+  const base = taperedTribute + 10000 * w + 40000 * d + 20000 * s + 15000 * rk + act + civ;
   return Number(seasonCrowns || 0) > 0 ? Math.round(base * SEASON_CHAMPION_STANDING_MULT) : base;
 };
 
@@ -96,6 +98,8 @@ export async function seatedGangs(db: Queryable) {
   const curSeason = seasonIdxOf();
   const rows = (await db.query(
     `SELECT g.id, g.name, g.tag, g.season_tribute, g.season_wars, COALESCE(g.season_crowns, 0) AS season_crowns,
+            COALESCE(g.season_monument_built, 0) AS season_monument_built,
+            COALESCE(g.season_cartel_damage, 0) AS season_cartel_damage,
             (g.season_tribute + 10000 * g.season_wars)::text AS raw_standing,
             (SELECT COUNT(*) FROM districts d WHERE d.holder_gang = g.id) AS districts_held,
             (SELECT COUNT(*) FROM sov_structures s WHERE s.gang_id = g.id) AS strongholds_held,
@@ -105,7 +109,15 @@ export async function seatedGangs(db: Queryable) {
                 FROM gang_members gm
                 JOIN characters c ON c.id = gm.character_id AND c.alive AND c.season = $1
                WHERE gm.gang_id = g.id
-            ), 0) AS season_member_activity
+            ), 0) AS season_member_activity,
+            CASE WHEN g.season <= $1 THEN COALESCE((
+              SELECT SUM(mc.contributed)
+                FROM megaproject_contributions mc
+                JOIN megaprojects mp ON mp.id = mc.project_id AND mp.status = 'building'
+                JOIN characters c ON c.account_id = mc.account_id AND c.alive
+                JOIN gang_members gm ON gm.character_id = c.id
+               WHERE gm.gang_id = g.id
+            ), 0) ELSE 0 END AS active_monument_contrib
        FROM gangs g
       WHERE NOT g.npc_flag`,
     [curSeason],
@@ -116,11 +128,18 @@ export async function seatedGangs(db: Queryable) {
       const strongholds = Number(r.strongholds_held || 0);
       const rackets = Number(r.rackets_held || 0);
       const seasonActivity = Number(r.season_member_activity || 0);
+      const seasonMonument = Math.max(
+        Number(r.season_monument_built || 0),
+        Number(r.active_monument_contrib || 0),
+      );
+      const seasonCartel = Number(r.season_cartel_damage || 0);
+      const seasonCivic = (seasonMonument > 0 ? Math.floor(Math.sqrt(seasonMonument / 1000) * 1000) : 0)
+        + (seasonCartel > 0 ? Math.floor(Math.sqrt(seasonCartel) * 50) : 0);
       const seasonCrowns = Math.max(0, Math.floor(Number(r.season_crowns || 0)));
       const rawStanding = String(r.raw_standing ?? r.standing ?? '0').replace(/\..*$/, '');
       const standing = r.season_tribute === undefined && r.standing !== undefined
         ? Number(r.standing)
-        : commissionStandingOf(r.season_tribute, r.season_wars, districts, strongholds, seasonCrowns, rackets, seasonActivity);
+        : commissionStandingOf(r.season_tribute, r.season_wars, districts, strongholds, seasonCrowns, rackets, seasonActivity, seasonCivic);
       return {
         id: r.id,
         name: r.name,
@@ -130,6 +149,7 @@ export async function seatedGangs(db: Queryable) {
         districts,
         strongholds,
         rackets,
+        seasonCivic,
         seasonCrowns,
         championStandingBonus: seasonCrowns > 0,
         crownVoteBonus: 0,
