@@ -15,7 +15,7 @@ export const SYSTEMS: DomainValue = {
   'crew heists': ['heist_plan', 'heist_join', 'heist_fill', 'heist_family_backup', 'heist_standin', 'heist_score', 'heist_case', 'heist_fence', 'heist_rat', 'heist_commit', 'heist_kick'],
   'clue scrolls': ['clue_casket'],
   'the family': ['gang_foundation', 'gang_seal', 'gang_charter', 'dynasty_crown',
-    'gang_locker_donate', 'gang_foundry_ammo',
+    'gang_locker_donate', 'gang_foundry_ammo', 'skill_seal_activate', 'skill_diary_claim',
     'diplomacy_pact_propose', 'diplomacy_pact_accept', 'diplomacy_pact_break',
     'diplomacy_alliance_propose', 'diplomacy_alliance_accept', 'diplomacy_alliance_break',
     'diplomacy_coalition_form', 'diplomacy_coalition_join', 'diplomacy_coalition_leave'],

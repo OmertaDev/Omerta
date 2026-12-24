@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // ═══ BLACKMAIL & SECRETS (founder pick #7 — omerta-secrets-collection-design.md, Drop A) ═══
 import crypto from 'node:crypto';
-import { GameError, bus, notify, npcTier } from './game.ts';
+import { GameError, bumpMastery, bus, masteryFx, notify, npcTier } from './game.ts';
 import { LAW, SECRETS, secretKindOf, WIRE, intelCost, spyPerksOf, disinfoActive, jailed, hospitalized, safeHoused, witproActive, usd , coolLeft, coolWait } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { requireKnownPlayer } from './playerintel.ts';
@@ -156,6 +156,7 @@ export async function exposeSecret(ch: CharacterRecord, mark: DomainValue, secre
   await client.query('DELETE FROM secrets WHERE id=$1', [secretId]);
   await notify(client, mark.id, 'exposed', { kind: k.name, by: 'the wire' }); // the holder stays unnamed — the feed tells the story
   bus.emit('streets', { type: 'exposed', on: mark.name, kind: k.name });
+  await bumpMastery(client, h, ch, 'espionage', 'expose_secret');
   await h.track(client, ch.account_id, 'secret_exposed', { kind: s.kind });
   return { ok: true, kind: k.name, exposeHeat: k.exposeHeat, ...(indicted ? { indicted: true } : {}) };
 }
@@ -173,13 +174,15 @@ export async function sellSecretToBroker(ch: CharacterRecord, secretId: DomainVa
   const k = secretKindOf(s.kind);
   if (!k) throw new GameError('bad_secret', 'Unknown secret record.');
   const fixerTier = npcTier(h, 'fixer');
-  const rawPay = Math.floor(Number(k.hushCap || 0) * (0.25 + 0.05 * fixerTier));
+  const espMult = masteryFx(h, 'espionage');
+  const rawPay = Math.floor(Number(k.hushCap || 0) * (0.25 + 0.05 * fixerTier) * espMult);
   const pay = s.dig_currency === 'cash'
     ? Math.min(Math.floor(DIG_CASH_COST * 0.60), rawPay)
     : rawPay;
   await client.query('DELETE FROM secrets WHERE id=$1', [s.id]);
   ch.cash = Number(ch.cash) + pay;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: pay, reason: 'secret:broker' });
+  await bumpMastery(client, h, ch, 'espionage', 'sell_secret');
   return {
     ok: true,
     op: 'secret_broker',
@@ -188,6 +191,7 @@ export async function sellSecretToBroker(ch: CharacterRecord, secretId: DomainVa
     on: s.target_name,
     fixerTier,
     pay,
+    ...(espMult > 1 ? { espionageMult: espMult } : {}),
   };
 }
 

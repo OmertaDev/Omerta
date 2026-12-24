@@ -61,6 +61,7 @@ export function register(app: DomainValue, { pool, auth, modAuth }: DomainValue)
     const feudsBoard = cached(() => S.feudLeaderboard(pool));
     const kingpinsBoard = cached(() => K.kingpinLeaderboard(pool));
     const tradesBoard = cached(() => Mastery.tradesLeaderboard(pool));
+    const skillsBoard = cached(() => Mastery.skillsLeaderboard(pool));
     const sovBoard = cached(() => Sov.sovLeaderboard(pool));
     const bloodlineBoard = cached(() => Bloodline.bloodlineLeaderboard(pool));
     const honorBoard = cached(() => Honor.honorLeaderboard(pool));
@@ -160,6 +161,7 @@ export function register(app: DomainValue, { pool, auth, modAuth }: DomainValue)
     app.get('/v1/leaderboard/feuds', { preHandler: auth }, async () => feudsBoard());
     app.get('/v1/leaderboard/kingpins', { preHandler: auth }, async () => kingpinsBoard());
     app.get('/v1/leaderboard/trades', { preHandler: auth }, async () => tradesBoard()); // THE TRADES lifetime legend
+    app.get('/v1/leaderboard/skills', { preHandler: auth }, async () => skillsBoard()); // THE 27-SKILL TOTAL LEVEL board
     app.get('/v1/leaderboard/sov', { preHandler: auth }, async () => sovBoard());
     app.get('/v1/leaderboard/bloodline', { preHandler: auth }, async () => bloodlineBoard());
     app.get('/v1/leaderboard/honor', { preHandler: auth }, async () => honorBoard());

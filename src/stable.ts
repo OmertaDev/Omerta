@@ -2,12 +2,12 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE STABLE — own the dogs & the ponies (the ownership layer under The Track's betting card).
 import crypto from 'node:crypto';
 import { recordEventResult } from './events.ts';
-import { GameError, bus, effectiveStat, ledger, notify, rngLog, bumpStanding, bumpMastery, bumpDaily, npcMult, npcTier, gainRespect } from './game.ts';
+import { GameError, bus, effectiveStat, ledger, masteryFx, notify, rngLog, bumpStanding, bumpMastery, bumpDaily, npcMult, npcTier, gainRespect } from './game.ts';
 import { estateBonusesOf } from './estate.ts';
 import { wearItemDurability } from './items.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { districtSpeakeasySportBonus } from './speakeasy.ts';
-import { STABLE, UNDERWORLD, POPULATION, HOT_LOOT_CONFIG, dayOf, stableKindOf, stableMeetOf, racerRankOf, racerLegendOf, levelOf, statPerksOf, jailed, hospitalized, safeHoused, witproActive, usd, art, coolLeft, coolWait } from './rules.ts';
+import { STABLE, UNDERWORLD, POPULATION, HOT_LOOT_CONFIG, dayOf, stableKindOf, stableMeetOf, racerRankOf, racerLegendOf, levelOf, statPerksOf, jailed, hospitalized, safeHoused, witproActive, usd, art, coolLeft, coolWait, hasMasteryUnlock } from './rules.ts';
 
 export type StableTrackCondition = 'sprint_dirt' | 'turf_distance' | 'mud_clutch';
 export type StablePacingTactic = 'balanced' | 'front_run' | 'stalk' | 'closer';
@@ -179,7 +179,7 @@ export async function trainRacer(ch: CharacterRecord, racerId: DomainValue, stat
       || (await wearItemDurability(client, { scope: 'character', id: String(ch.id) }, 'item:cornerman_kit', 20)).worn
     : false;
   const kitMult = kitUsed ? 1.15 : 1;
-  const baseCost = Math.round(STABLE.TRAIN_COST * npcMult(h, 'cornerman', 1, UNDERWORLD.FX.CORNER_TRAIN_MULT));
+  const baseCost = Math.round(STABLE.TRAIN_COST * npcMult(h, 'cornerman', 1, UNDERWORLD.FX.CORNER_TRAIN_MULT) * masteryFx(h, 'stables'));
   const cost = Math.round(baseCost / estate.stableFormMult);
   const baseGain = STABLE.TRAIN_GAIN + (npcTier(h, 'cornerman') >= 3 ? UNDERWORLD.FX.CORNER_GAIN : 0);
   const scaledGain = baseGain * estate.stableFormMult * kitMult;
@@ -192,6 +192,7 @@ export async function trainRacer(ch: CharacterRecord, racerId: DomainValue, stat
   await client.query(`UPDATE racers SET ${s}=$2 WHERE id=$1`, [r.id, nv]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'stable:train' });
   await bumpStanding(client, h, ch, 'cornerman', 1, { action: 'train' }); // working the animals is the corner's business (his daily lead)
+  await bumpMastery(client, h, ch, 'stables', 'stable_train');
   await h.track(client, ch.account_id, 'stable_train', { stat: s, estateMult: estate.stableFormMult, kitUsed });
   return { ok: true, id: r.id, name: r.name, stat: s, value: nv, spent: cost, cap, estateMult: estate.stableFormMult, bonusGain, ...(kitUsed ? { cornermanKitUsed: true } : {}) };
 }
@@ -250,11 +251,14 @@ export async function raceCircuit(
   const estate = await estateBonusesOf(client, ch.account_id);
   const houseCorner = await districtSpeakeasySportBonus(client, ch.loc, h.owned?.gangId, ch.id);
   const perks = statPerksOf(effectiveStat(ch, 'muscle', h.owned), effectiveStat(ch, 'cunning', h.owned), effectiveStat(ch, 'speed', h.owned));
+  const stableL20Mult = hasMasteryUnlock(h.owned, 'stables', 20) ? 1.05 : 1;
+  const tonicMult = tonicUsed ? (hasMasteryUnlock(h.owned, 'stables', 30) ? 1.12 : 1.08) : 1;
   const effectiveForm = weightedRacerForm(r, trackCondition)
     * tacticSurfaceMult(tactic, trackCondition)
     * estate.stableFormMult
     * houseCorner.powerMult
-    * (tonicUsed ? 1.08 : 1)
+    * tonicMult
+    * stableL20Mult
     * perks.stableCraftMult;
   let mine = 0, theirs = 0;
   do {
@@ -269,6 +273,7 @@ export async function raceCircuit(
     await client.query('UPDATE racers SET wins=$2 WHERE id=$1', [r.id, Number(r.wins) + 1]);
     await bumpLegend(client, ch.account_id);
     await bumpMastery(client, h, ch, 'gambling', 'stable');
+    await bumpMastery(client, h, ch, 'stables', 'stable_race');
     const meetList = (STABLE.MEETS && STABLE.MEETS[r.kind]) || [];
     const meetIdx = Math.max(0, meetList.findIndex((m: DomainValue) => m.id === meet.id));
     const stableRep = Math.min(85, 10 + meetIdx * 10 + Math.floor(levelOf(Number(ch.respect)) / 2));

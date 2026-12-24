@@ -3243,6 +3243,14 @@
       return `Posted $${fmt(body.reward)} sabotage bounty on ${txt(body.targetKind)} in ${txt(body.districtName || body.district)}.`;
     if (!body?.error && body?.op === 'sabotage_cancel')
       return `Cancelled sabotage bounty ($${fmt(body.refunded || body.reward || 0)} refunded).`;
+    if (!body?.error && body?.op === 'brew_reserve_tonic')
+      return `Brewed ${body.qty || 1}× Reserve Tonic (${txt(body.drugName || body.drugUsed)} stash · $${fmt(body.cost || 0)})${body.hospitalityBonus ? ' · Cellar Master 2× yield!' : ''}.`;
+    if (!body?.error && body?.op === 'skill_seal_equip')
+      return `Equipped ${txt(body.seal?.name || body.track)} Skill Seal.`;
+    if (!body?.error && body?.op === 'skill_seal_activate')
+      return `Activated ${txt(body.seal?.name || body.track)}: ${txt(body.detail || 'daily perk triggered')}`;
+    if (!body?.error && body?.op === 'skill_diary_claim')
+      return `Claimed ${txt(body.diaryName || body.district)} (${txt(body.tier)}): +${body.prestige || 0} prestige · ${txt(body.perkSummary || '')}.`;
     if (!body?.error && body?.op === 'megaproject_treasury')
       return `Committed $${fmt(body.credited ?? body.contributed ?? body.amount ?? 0)} from the family treasury to ${txt(body.monument || body.project || 'the Megaproject')}.`;
     if (!body?.error && body?.op === 'commission_lobby')
@@ -10023,7 +10031,8 @@
       <h2 style="margin-top:12px" data-retro-dossier-target="kitchen-lab">The Lab</h2>
       <div class="card"><span class="t">${lab ? esc(lab.name) : 'no kitchen'}</span>
         <div class="d">${lab ? `batch cap ${lab.cap} · cook ~${lab.mins * 12}min · fire risk ${Math.round(lab.fire * 100)}%` : 'even a bathtub beats the corner'}</div>
-        ${nextLab ? `<button class="act" data-do="POST /v1/kitchen/lab/upgrade">upgrade → ${esc(nextLab.name)} ($${fmt(nextLab.cost)}${nextLab.omr ? ` + ${nextLab.omr} $OMR` : ''})</button>` : ''}</div>
+        ${nextLab ? `<button class="act" data-do="POST /v1/kitchen/lab/upgrade">upgrade → ${esc(nextLab.name)} ($${fmt(nextLab.cost)}${nextLab.omr ? ` + ${nextLab.omr} $OMR` : ''})</button>` : ''}
+        <button class="act" data-do="POST /v1/workshop/tonic" title="Requires The Cook (Chemistry) L20 + 2 units cooked stash — brews Reserve Tonics for Boxing, Stables & Speakeasy Cellar (2× yield at Nightlife L20).">brew reserve tonic (Chem L20)</button></div>
 
       ${me.lab ? sect('kitchen-modules', 'Lab Modules', 'bench upgrades — purity, yield, stealth', `<div class="grid">${(rules?.kitchen?.modules || []).map((mod) => {
         const lvl = me.labModules?.[mod.id] || 0; const maxed = lvl >= (rules?.kitchen?.moduleMax || 5);
@@ -18669,6 +18678,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const current = () => !!me && token === authSnap && actor === `${me.id}:${me.generation}` && revision === renderLife.revision;
     const sk = (await api('GET', '/v1/skills')).body || {};
     const ms = (await api('GET', '/v1/mastery')).body || {};
+    const db = (await api('GET', '/v1/diaries')).body || {};
     const uw = (await api('GET', '/v1/underworld')).body || {};
     const cam = (await api('GET', '/v1/campaigns')).body || {};
     const bl = (await api('GET', '/v1/bloodline')).body || {};
@@ -18689,6 +18699,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${(sr.recaps || []).length ? `<div class="card"><span class="t">YOUR SEASONS <span class="d" style="font-size:11px">(the seasons your bloodline has closed — survives death)</span></span>
         ${sr.recaps.map((s) => `<div class="d" style="margin-top:3px">Season ${s.season}: <b style="color:var(--gold)">${esc(s.title || '')}</b> — level ${s.level}${s.kills ? ` · ${s.kills} kill${s.kills === 1 ? '' : 's'}` : ''}${s.prestigeGained ? ` · +${s.prestigeGained} prestige` : ''}</div>`).join('')}</div>` : ''}
 
+      ${window.OmertaInterconnect?.renderSkillGrid?.(me, ms, db) || ''}
       <h2 data-retro-dossier-target="life-trades">The Trades <span class="d" style="font-size:11px">(learned by DOING — every job, deal, race and bout schools its craft · dies with the street, your heir keeps ${Math.round((ms.heirKeepBps ?? 2500) / 100)}% of the schooling)</span></h2>
       <div class="d" style="font-size:11px;margin:-4px 0 6px;color:var(--dim)">Working a trade also builds its stat — up to <b>${ms.statUse?.capDay ?? 3}/day</b> (${ms.statUse?.left ?? '—'} left today). The gym is still the fast lane.</div>
       <div class="d" style="font-size:11px;margin:-4px 0 6px;color:var(--dim)">The bloodline's lifetime schooling: <b>${(ms.legend?.total ?? 0).toLocaleString()}</b> XP — <b>${ms.legend?.rank || 'Dabbler'}</b> · <a href="#" id="trades-board">the deepest tradesmen →</a></div><div id="trades-lb"></div>
@@ -18857,6 +18868,18 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       if (tb) tb.onclick = async (e) => { e.preventDefault();
         const b = (await api('GET', '/v1/leaderboard/trades')).body || {};
         t.querySelector('#trades-lb').innerHTML = `<div style="margin-top:6px">${(b.trades || []).map((k) => `<div class="d">#${k.pos} ${esc(k.name)} — ${Math.floor(k.xp).toLocaleString()} xp <span class="chip">${k.rank}</span> <span style="color:var(--dim)">deepest: ${esc(k.bestTrade)}</span></div>`).join('') || '<div class="d">nobody has learned a trade yet</div>'}</div>`; }; }
+    { const sb = t.querySelector('#skills-board');
+      if (sb) sb.onclick = async (e) => { e.preventDefault();
+        const b = (await api('GET', '/v1/leaderboard/skills')).body || {};
+        t.querySelector('#skills-lb').innerHTML = `<div style="margin:6px 0">${(b.skills || []).map((k) => `<div class="d">#${k.pos} <b>${esc(k.name)}</b> — Total <b>L${k.totalLevel}/${b.maxTotalLevel || 1000}</b>${k.maxCoat ? ` <span class="chip good">${esc(k.maxCoat)}</span>` : ''}${k.equippedSeal ? ` <span class="chip good">★ ${esc(k.equippedSeal)}</span>` : ''} <span style="color:var(--dim)">diaries ${k.diariesCompleted || 0}/24 · seals ${k.sealsUnlocked || 0}</span></div>`).join('') || '<div class="d">no ranked skillers yet</div>'}</div>`; }; }
+    t.querySelectorAll('[data-seal-equip]').forEach((btn) => btn.onclick = () =>
+      act('POST', `/v1/mastery/seal/${btn.dataset.sealEquip}/equip`, {}).then(() => renderLife()));
+    t.querySelectorAll('[data-seal-use]').forEach((btn) => btn.onclick = () =>
+      act('POST', `/v1/mastery/seal/${btn.dataset.sealUse}/activate`, {}).then(() => renderLife()));
+    t.querySelectorAll('[data-diary-claim]').forEach((btn) => btn.onclick = () => {
+      const [dist, tier] = String(btn.dataset.diaryClaim || '').split(':');
+      if (dist && tier) act('POST', `/v1/diaries/${dist}/${tier}/claim`, {}).then(() => renderLife());
+    });
     { const hb = t.querySelector('#honor-board');
       if (hb) hb.onclick = async (e) => { e.preventDefault();
         const b = (await api('GET', '/v1/leaderboard/honor')).body || {};

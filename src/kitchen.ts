@@ -7,7 +7,7 @@ import {
   drugOf, kitchenOf, tradeRankIdx, cityEventOf, dayOf, priceBlock,
   makingsPriceOf, demandOf, crewWageOwed, crewRehireDebt, crewCold, HONOR,
   labModuleCost, kingpinRankOf, seasonModOf, pathFx, pathAdd , jailed, hospitalized, safeHoused, witproActive, usd, art,
-  REGIMEN, disciplineLvlOf, PACING } from './rules.ts';
+  REGIMEN, disciplineLvlOf, PACING, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { activeDecree, activeOrdinance } from './commission.ts';
 import { logCollect } from './collection.ts';
@@ -163,9 +163,15 @@ export async function collect(ch: CharacterRecord, client: PoolClientLike, h: Ac
   const cunning = effectiveStat(ch, 'cunning', h.owned, { pvpScale: 1 });
   // LAB MODULE (Tier-4) — the Purity Rig lifts the quality floor
   const smuggledBonus = Boolean(b.smuggled);
+  const chemL30QualityAdd = hasMasteryUnlock(h.owned, 'chemistry', 30) ? 0.08 : 0;
+  const velvetAlchQualityAdd = hasTriadSynergy(
+    { muscle: effectiveStat(ch, 'muscle', h.owned), cunning, speed: effectiveStat(ch, 'speed', h.owned) },
+    h.owned,
+    'velvet_alchemist',
+  ) ? 0.06 : 0;
   const rawQ = Math.min(1.6, Math.max(0.6,
     0.7 + cunning * 0.004 + k.q + Number(ch.lab_purity || 0) * KITCHEN.MODULES.purity.step
-    + pathAdd(ch, 'cookQuality') + (Math.random() * 0.2 - 0.1))); // PATHS v2 (kitchen keeps its exact +0.15)
+    + pathAdd(ch, 'cookQuality') + chemL30QualityAdd + velvetAlchQualityAdd + (Math.random() * 0.2 - 0.1))); // PATHS v2 + Chemistry L30 + Triad
   const q = smuggledBonus ? Math.min(1.8, rawQ * 1.15) : rawQ;
   const cur = h.owned.stash.find((s: DomainValue) => s.drug_id === b.drug_id);
   if (cur) {
@@ -233,7 +239,14 @@ export async function deal(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   const fee = Math.ceil(gross * 0.01), tax = Math.ceil(gross * 0.01);
   const net = gross - fee - tax;
   const speedHeatMult = characterStatPerks(ch, h.owned).dealHeatCutMult;
-  const heatGain = d.heat * n * 0.1 * (ev.drugHeat || 1) * pathFx(ch, 'dealHeat') * pl.heatMult * speedHeatMult; // PATHS v2 + Speed Wheelman perk
+  const canalDiaryHeatMult = diaryPerksOf(h.owned?.diaries).canalHeatMult;
+  const chemL40HeatMult = hasMasteryUnlock(h.owned, 'chemistry', 40) ? 0.85 : 1;
+  const ghostTriadHeatMult = hasTriadSynergy(
+    { muscle: effectiveStat(ch, 'muscle', h.owned), cunning: effectiveStat(ch, 'cunning', h.owned), speed: effectiveStat(ch, 'speed', h.owned) },
+    h.owned,
+    'ghost_operator',
+  ) ? 0.90 : 1;
+  const heatGain = d.heat * n * 0.1 * (ev.drugHeat || 1) * pathFx(ch, 'dealHeat') * pl.heatMult * speedHeatMult * canalDiaryHeatMult * chemL40HeatMult * ghostTriadHeatMult;
   ch.nerve = Number(ch.nerve) - nerveCost;
   ch.energy = Number(ch.energy) - M4.DEAL_ENERGY;
   ch.cash = Number(ch.cash) + net;

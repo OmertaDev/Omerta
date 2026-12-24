@@ -125,6 +125,30 @@
       if (Number(sp.dealHeatCutMult || 1) < 1 && (scope === 'kitchen' || scope === 'all')) sParts.push(`-${Math.round((1 - Number(sp.dealHeatCutMult)) * 100)}% deal heat`);
       if (sParts.length) items.push({ tone: 'good', tag: `Speed ${sp.speed}`, detail: sParts.join(' · ') });
     }
+    const sg = me.skillGrid;
+    if (sg && typeof sg === 'object') {
+      if (sg.maxCoat && sg.maxCoat.name && scope === 'all') {
+        items.push({ tone: 'good', tag: sg.maxCoat.name, detail: `Total L${sg.totalLevel}/${sg.maxTotalLevel} · +${Math.round((Number(sg.maxCoat.xpMult || 1) - 1) * 100)}% mastery XP` });
+      }
+      if (sg.equippedSeal && sg.equippedSeal.name && scope === 'all') {
+        items.push({ tone: 'good', tag: sg.equippedSeal.name, detail: sg.equippedSeal.activeDesc || '' });
+      }
+      const triads = Array.isArray(sg.triadSynergies) ? sg.triadSynergies : [];
+      for (const tr of triads) {
+        const triadScopes = {
+          swiss_watchmaker: ['all', 'garage', 'streets'],
+          unbreakable_boss: ['all', 'empire', 'streets'],
+          apex_wheelman: ['all', 'garage', 'market', 'streets'],
+          iron_smuggler: ['all', 'port', 'market'],
+          velvet_alchemist: ['all', 'kitchen'],
+          ghost_operator: ['all', 'kitchen', 'streets'],
+        };
+        const match = triadScopes[tr.id] || ['all'];
+        if (!scope || scope === 'all' || match.includes(scope)) {
+          items.push({ tone: 'good', tag: `Triad: ${tr.name}`, detail: tr.summary || '' });
+        }
+      }
+    }
     return items;
   }
 
@@ -207,6 +231,83 @@
     return `<div class="card live-p2p-demand-strip" style="margin:6px 0 10px;padding:8px 12px;border-color:var(--neon)"><div class="d" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><b style="color:var(--neon);font-size:11px;letter-spacing:.04em;text-transform:uppercase">Live City Demand</b> ${chips}</div></div>`;
   }
 
+  function renderSkillGrid(me, ms, diaryBoard) {
+    const sg = (ms && ms.skillGrid) || (me && me.skillGrid);
+    if (!sg || typeof sg !== 'object') return '';
+    const core = Array.isArray(sg.core) ? sg.core : [];
+    const trades = Array.isArray(sg.trades) ? sg.trades : [];
+    const disciplines = Array.isArray(sg.disciplines) ? sg.disciplines : [];
+    const msTrackById = {};
+    for (const tr of (Array.isArray(ms?.tracks) ? ms.tracks : [])) msTrackById[tr.id] = tr;
+
+    const tile = (name, valText, pct, kindTag, tooltip, goldBorder, actionsHtml) =>
+      `<div class="card skill-grid-tile" title="${escHtml(tooltip)}" style="margin:0;padding:7px 8px;${goldBorder ? 'border-color:var(--gold,#c9a227);' : ''}">`
+      + `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:4px">`
+      + `<span style="font-size:11px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(name)}</span>`
+      + `<span style="font-size:11px;color:${goldBorder ? 'var(--gold,#c9a227)' : 'var(--ok)'};font-weight:700;flex-shrink:0">${escHtml(valText)}</span>`
+      + `</div>`
+      + `<div class="d" style="font-size:10px;opacity:.75;margin-top:2px">${escHtml(kindTag)}</div>`
+      + (pct != null ? `<div class="bar" style="margin-top:4px;height:4px"><div class="fill" style="width:${Math.max(0, Math.min(100, Number(pct) || 0))}%"></div></div>` : '')
+      + (actionsHtml ? `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:3px">${actionsHtml}</div>` : '')
+      + `</div>`;
+
+    const allTiles = [
+      ...core.map((c) => tile(c.name, `${c.lvl}`, null, 'Core Stat', `${c.name} ${c.lvl} — scales city-wide stat perks & Triad Synergies.`, c.lvl >= 50, '')),
+      ...trades.map((tr) => {
+        const unlocks = Array.isArray(tr.unlocks) ? tr.unlocks : [];
+        const tip = [
+          `${tr.name} L${tr.lvl}/${tr.max} (${Math.floor(Number(tr.xp || 0)).toLocaleString()} XP)`,
+          ...unlocks.map((u) => `${u.unlocked ? '✓' : '○'} L${u.lvl} ${u.name}: ${u.desc}`),
+        ].join('\n');
+        const nextLine = tr.nextUnlock ? `Next L${tr.nextUnlock.lvl}: ${tr.nextUnlock.name}` : 'Mastered · L50 Seal';
+        const fullTrack = msTrackById[tr.id];
+        const seal = fullTrack && fullTrack.seal;
+        let acts = '';
+        if (seal && seal.unlocked) {
+          if (!seal.equipped) acts += `<button class="act" data-seal-equip="${escHtml(tr.id)}" style="font-size:10px;padding:1px 5px">equip seal</button>`;
+          else acts += `<span class="chip good" style="font-size:9px">SEAL ON</span>`;
+          if (seal.ready) acts += `<button class="act prime" data-seal-use="${escHtml(tr.id)}" style="font-size:10px;padding:1px 5px" title="${escHtml(seal.activeDesc || '')}">use seal</button>`;
+        }
+        return tile(tr.name, `${tr.lvl}/${tr.max}`, tr.pct, nextLine, tip, tr.lvl >= tr.max, acts);
+      }),
+      ...disciplines.map((d) => tile(d.name, `${d.lvl}/${d.max}`, d.pct, 'Discipline', `${d.name} L${d.lvl}/${d.max}: ${d.desc || ''}`, d.lvl >= d.max, '')),
+    ];
+
+    const triads = Array.isArray(sg.triadSynergies) ? sg.triadSynergies : [];
+    const diaries = Array.isArray(diaryBoard?.diaries) ? diaryBoard.diaries : [];
+    const hasClaimableDiary = diaries.some((d) => (d.tiers || []).some((t) => t.claimable));
+    const diaryHtml = diaries.length
+      ? `<details class="card" style="margin-top:8px;border-color:${hasClaimableDiary ? 'var(--gold,#c9a227)' : 'var(--line,#333)'}" ${hasClaimableDiary ? 'open' : ''}>`
+        + `<summary style="cursor:pointer;font-weight:700">District Skill Diaries (${Number(diaryBoard.completedCount || 0)}/${Number(diaryBoard.totalCount || 24)} tiers complete${hasClaimableDiary ? ' · CLAIM READY' : ''})</summary>`
+        + `<div class="grid" style="margin-top:8px">${diaries.map((d) => {
+          const rows = (d.tiers || []).map((t) => {
+            const unmet = (t.requirements || []).filter((r) => !r.met).map((r) => `${r.name} ${r.have}/${r.need}`).join(' · ');
+            const badge = t.claimed ? '<span class="chip good">CLAIMED</span>'
+              : t.claimable ? `<button class="act prime" data-diary-claim="${escHtml(d.district)}:${escHtml(t.tier)}" style="font-size:10px;padding:2px 6px">claim (+${t.prestige} prestige)</button>`
+                : `<span class="d" style="font-size:10px;opacity:.75">${escHtml(unmet || 'claim prior tier first')}</span>`;
+            return `<div class="d" style="margin-top:4px;font-size:11px"><b>${escHtml(t.label)}:</b> ${escHtml(t.perkSummary)} ${badge}</div>`;
+          }).join('');
+          return `<div class="card" style="margin:0"><span class="t">${escHtml(d.name)} <span class="chip">${d.completedTiers}/4</span></span>${rows}</div>`;
+        }).join('')}</div></details>`
+      : '';
+
+    return `<div class="card skill-grid-panel" style="margin:8px 0 12px;border-color:var(--gold,#c9a227)">`
+      + `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between;margin-bottom:8px">`
+      + `<div><b style="color:var(--gold,#c9a227);letter-spacing:.04em;text-transform:uppercase;font-size:12px">Underworld Skill Grid (27 Skills)</b> `
+      + `<span class="chip good">Total L${Number(sg.totalLevel || 24)}/${Number(sg.maxTotalLevel || 1000)}</span> `
+      + `<span class="chip">Combat ${Number(sg.combatRating || 0)}</span> `
+      + (sg.maxCoat?.name ? `<span class="chip good">${escHtml(sg.maxCoat.name)}</span> ` : `<span class="chip">Next Coat @ L${Number(sg.maxCoat?.nextAt || 250)}</span> `)
+      + (sg.equippedSeal?.name ? `<span class="chip good">★ ${escHtml(sg.equippedSeal.name)}</span>` : '')
+      + `</div>`
+      + `<a href="#" id="skills-board" style="font-size:11px">Total Skill Leaderboard →</a>`
+      + `</div>`
+      + `<div id="skills-lb"></div>`
+      + (triads.length ? `<div class="d" style="margin-bottom:8px;display:flex;flex-wrap:wrap;gap:5px;align-items:center"><b style="font-size:11px;color:var(--gold,#c9a227)">Active Triad Synergies:</b> ${triads.map((tr) => `<span class="chip good" title="${escHtml(tr.summary)}">${escHtml(tr.name)}</span>`).join(' ')}</div>` : '')
+      + `<div class="skill-grid-matrix" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(122px,1fr));gap:6px">${allTiles.join('')}</div>`
+      + diaryHtml
+      + `</div>`;
+  }
+
   window.OmertaInterconnect = Object.freeze({
     buildSignalItems,
     buildSignalSummary,
@@ -214,6 +315,7 @@
     renderSignalBanner,
     renderPoliticsStrip,
     renderLiveDemandStrip,
+    renderSkillGrid,
     renderLineageLine,
   });
 }());

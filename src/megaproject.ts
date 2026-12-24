@@ -1,10 +1,10 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE MEGAPROJECT (founder pick #1 — the WoW Ahn'Qiraj-gate server event, design
-import { GameError, bus, notify } from './game.ts';
+import { GameError, bumpMastery, bus, notify } from './game.ts';
 import { recordEventResult } from './events.ts';
 import { spendOmr } from './vanity.ts';
 import { consumeMaterial, consumeSteelMaterial, isSteelMaterialTemplate } from './items.ts';
-import { MEGAPROJECT, megaMonumentAt, megaTierOf, builderRankOf, GOODS, jailed, hospitalized, witproActive, usd } from './rules.ts';
+import { MEGAPROJECT, megaMonumentAt, megaTierOf, builderRankOf, GOODS, jailed, hospitalized, witproActive, usd, hasMasteryUnlock } from './rules.ts';
 
 export const MEGAPROJECT_MATERIAL_RATES: Readonly<Record<string, { name: string; value: number }>> = Object.freeze({
   'mat:scrap_steel': { name: 'Scrap Steel', value: 1500 },
@@ -131,8 +131,10 @@ export async function giveCash(ch: CharacterRecord, amount: DomainValue, client:
   if (Number(ch.cash) < give) throw new GameError('cash', 'Not enough pocket cash.');
   ch.cash = Number(ch.cash) - give;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -give, reason: 'megaproject:cash' });
+  await bumpMastery(client, h, ch, 'syndicate', 'megaproject');
   await h.track(client, ch.account_id, 'megaproject_give', { kind: 'cash', value: give });
-  return credit(client, ch, p, give, gangId);
+  const creditedValue = hasMasteryUnlock(h.owned, 'syndicate', 20) ? Math.min(Math.ceil(need), Math.floor(give * 1.15)) : give;
+  return credit(client, ch, p, creditedValue, gangId);
 }
 
 export async function giveTreasury(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {

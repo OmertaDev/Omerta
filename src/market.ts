@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE BLACK MARKET (design: omerta-market-design.md). P2P trade: cars by AUCTION (one standing
 import crypto from 'node:crypto';
 import { GameError, bus, ledger, notify, skillMult, trunkCap, npcTier, bumpStanding, bumpMastery, masteryFx } from './game.ts';
-import { BLACK_MARKET as MARKET, GOODS, PORT, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, goodMinLevelOf, gunObjOf, drugOf, hospitalized, jailed, safeHoused, witproActive, levelOf, usd, carOf, districtName, dynastyCrownPerksOf } from './rules.ts';
+import { BLACK_MARKET as MARKET, GOODS, PORT, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, goodMinLevelOf, gunObjOf, drugOf, hospitalized, jailed, safeHoused, witproActive, levelOf, usd, carOf, districtName, dynastyCrownPerksOf, hasMasteryUnlock } from './rules.ts';
 import { logCarCollect, logCollect } from './collection.ts';
 import { consumeMaterial, consumeSteelMaterial, grantMaterial, isSteelMaterialTemplate } from './items.ts';
 import { activeDistrictRacketAura } from './territory.ts';
@@ -1483,8 +1483,9 @@ export async function postWgMaterialOrder(
     `SELECT COUNT(*)::int AS n FROM wg_material_orders WHERE buyer_account_id=$1 AND status='open'`,
     [ch.account_id],
   )).rows[0]?.n || 0);
-  if (openCount >= WG_MARKET_MAX_OPEN_PER_ACCOUNT) {
-    throw new GameError('max_listings', `You can hold at most ${WG_MARKET_MAX_OPEN_PER_ACCOUNT} open material buy orders.`);
+  const maxOpenOrders = WG_MARKET_MAX_OPEN_PER_ACCOUNT + (hasMasteryUnlock(h.owned, 'commerce', 20) ? 1 : 0);
+  if (openCount >= maxOpenOrders) {
+    throw new GameError('max_listings', `You can hold at most ${maxOpenOrders} open material buy orders.`);
   }
   if (Number(ch.cash) < escrow) {
     throw new GameError('cash', `Escrowing that bid takes ${usd(escrow)} in pocket cash.`);

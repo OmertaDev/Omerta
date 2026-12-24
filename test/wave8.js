@@ -453,7 +453,7 @@ try {
     assert.equal(rebounty.status, 400, '24h sit-down immunity blocks immediate re-bounty of the bought-out kind.');
 
     // Infrastructure Sabotage Contract: Don posts $30,000 on Rival's front -> Guard torches Rival's front -> auto-paid!
-    await pool.query('UPDATE characters SET hosp_until=NULL, jail_until=NULL, energy=200, nerve=100 WHERE id=$1', [guard.character.id]);
+    await pool.query('UPDATE characters SET hosp_until=NULL, jail_until=NULL, energy=200, nerve=100, muscle=110, cunning=110 WHERE id=$1', [guard.character.id]);
     const sabPost = await req('POST', '/v1/contracts/sabotage', don.token, {
       targetKind: 'front',
       targetId: rivalFrontId,
