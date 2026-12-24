@@ -18,7 +18,7 @@ const assertMap = (boards: DomainValue) => {
   validated.add(boards);
 };
 
-const READ_BOARD_CONCURRENCY = 6;
+const READ_BOARD_CONCURRENCY = 4;
 
 export async function runBoards(boards: DomainValue, ch: CharacterRecord, client: PoolClientLike, h: ActionContext, ctx: DomainValue = {}) {
   assertMap(boards);
