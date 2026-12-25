@@ -785,32 +785,37 @@ async function ensureHouseAgentBoardFloors(pool: DbPool, accountIds: DomainValue
     `SELECT COUNT(*) n
        FROM daily_caper_runs r
        JOIN accounts a ON a.id = r.account_id
-      WHERE r.seed_code = $1 AND r.status IN ('completed', 'busted') AND ${houseAgentSqlCondition('a')}`,
+      WHERE r.seed_code = $1 AND r.status = 'completed' AND r.score > 0 AND ${houseAgentSqlCondition('a')}`,
     [todaySeed],
   )).rows[0]?.n || 0);
   if (hasHouseGhost === 0 && accountIds.length > 0) {
     const ghostAcct = accountIds[dayOf() % accountIds.length];
     const ghostRan = await G.withCharacter(pool, ghostAcct, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
-      const started = await Caper.startCaperRun(ch, { seedCode: todaySeed }, client, h);
-      let run = started?.run;
-      let steps = 0;
-      while (run && run.status === 'active' && steps < 12) {
-        steps++;
-        if (Array.isArray(run.pendingDraft) && run.pendingDraft.length > 0) {
-          const picked = await Caper.pickCaperPerk(ch, { runId: run.id, perkId: run.pendingDraft[0].id }, client);
-          run = picked?.run;
-          continue;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const started = await Caper.startCaperRun(ch, { seedCode: todaySeed }, client, h);
+        let run = started?.run;
+        let steps = 0;
+        while (run && run.status === 'active' && steps < 12) {
+          steps++;
+          if (Array.isArray(run.pendingDraft) && run.pendingDraft.length > 0) {
+            const picked = await Caper.pickCaperPerk(ch, { runId: run.id, perkId: run.pendingDraft[0].id }, client);
+            run = picked?.run;
+            continue;
+          }
+          const lowNerve = Number(run.nerveLeft || 0) <= 1;
+          const bankNow = attempt >= 2 || Number(run.heat || 0) >= 58 || lowNerve;
+          if (run.canCashOut && Number(run.score || 0) > 0 && bankNow) {
+            const outRes = await Caper.cashOutCaper(ch, { runId: run.id }, client, h);
+            run = outRes?.run;
+            break;
+          }
+          const play = (attempt >= 2 || Number(run.heat || 0) >= 35 || lowNerve) ? 'quiet' : 'standard';
+          const played = await Caper.playCaperStop(ch, { runId: run.id, play }, client, h);
+          run = played?.run;
         }
-        if (run.canCashOut && Number(run.heat || 0) >= 68) {
-          const outRes = await Caper.cashOutCaper(ch, { runId: run.id }, client, h);
-          run = outRes?.run;
-          break;
-        }
-        const play = Number(run.heat || 0) >= 45 ? 'quiet' : 'standard';
-        const played = await Caper.playCaperStop(ch, { runId: run.id, play }, client, h);
-        run = played?.run;
+        if (run && run.status === 'completed' && Number(run.score || 0) > 0) return true;
       }
-      return Boolean(run && (run.status === 'completed' || run.status === 'busted'));
+      return false;
     }).catch(() => false);
     if (ghostRan) seededCount++;
   }
