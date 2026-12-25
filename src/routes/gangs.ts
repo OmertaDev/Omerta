@@ -7,6 +7,7 @@ import * as V from '../vanity.ts';
 import * as Exchange from '../exchange.ts';
 import * as Territory from '../territory.ts';
 import * as World from '../world.ts';
+import { publicCacheTtlMs, sendCachedJson } from '../public-cache.ts';
 import {
   CHARTERS,
   DISTRICTS,
@@ -38,10 +39,10 @@ type RouteReq = FastifyRequest<{
 }>;
 
 interface TypedRouteApp {
-  get(path: string, handler: (req: RouteReq) => unknown): unknown;
-  get(path: string, opts: object, handler: (req: RouteReq) => unknown): unknown;
-  post(path: string, opts: object, handler: (req: RouteReq) => unknown): unknown;
-  delete(path: string, opts: object, handler: (req: RouteReq) => unknown): unknown;
+  get(path: string, handler: (req: RouteReq, reply: FastifyReply) => unknown): unknown;
+  get(path: string, opts: object, handler: (req: RouteReq, reply: FastifyReply) => unknown): unknown;
+  post(path: string, opts: object, handler: (req: RouteReq, reply: FastifyReply) => unknown): unknown;
+  delete(path: string, opts: object, handler: (req: RouteReq, reply: FastifyReply) => unknown): unknown;
 }
 
 const subOf = (req: FastifyRequest): string => String((req.user as { sub?: string } | undefined)?.sub || '');
@@ -183,29 +184,37 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.chooseCharter(ch, req.params.id, client, h)));
 
   // ── Public Family & District Boards ──
-  app.get('/v1/gangs', async (req) => {
+  app.get('/v1/gangs', async (req, reply) => {
     const hasPaging = req.query?.limit !== undefined || req.query?.offset !== undefined;
     const rawLimit = Number(req.query?.limit);
     const rawOffset = Number(req.query?.offset);
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(500, Math.floor(rawLimit)) : 200;
     const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
-    const [r, counts] = await Promise.all([
-      pool.query('SELECT id, name, tag, seal, foundation, charter, treasury, wars_won, lifetime_tribute, npc_flag, open_join FROM gangs ORDER BY (COALESCE(lifetime_tribute,0) + 10000 * COALESCE(wars_won,0)) DESC, id ASC'),
-      pool.query('SELECT gang_id, COUNT(*) n FROM gang_members GROUP BY gang_id'),
-    ]);
-    const members = Object.fromEntries(counts.rows.map((c) => [String(c.gang_id), Number(c.n)]));
-    const all = r.rows.map((g) => ({
-      id: g.id, name: g.name, tag: g.tag,
-      openJoin: g.open_join !== false,
-      seal: sealOf(g.seal)?.name || null, foundation: foundationOf(g.foundation)?.name || null,
-      charter: familyCharterOf(g.charter)?.name || null,
-      members: members[String(g.id)] || 0, warsWon: Number(g.wars_won),
-      npc: !!g.npc_flag,
-      standing: Number(g.lifetime_tribute) + 10000 * Number(g.wars_won),
-    }));
-    if (!hasPaging && all.length <= 200) return { gangs: all };
-    const page = all.slice(offset, offset + limit);
-    return { gangs: page, pagination: { total: all.length, limit, offset, hasMore: offset + page.length < all.length } };
+    const cacheKey = hasPaging ? `v1:gangs:${limit}:${offset}` : 'v1:gangs:all';
+    return sendCachedJson(req, reply, {
+      key: cacheKey,
+      ttlMs: publicCacheTtlMs(15_000),
+      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+      compute: async () => {
+        const [r, counts] = await Promise.all([
+          pool.query('SELECT id, name, tag, seal, foundation, charter, treasury, wars_won, lifetime_tribute, npc_flag, open_join FROM gangs ORDER BY (COALESCE(lifetime_tribute,0) + 10000 * COALESCE(wars_won,0)) DESC, id ASC'),
+          pool.query('SELECT gang_id, COUNT(*) n FROM gang_members GROUP BY gang_id'),
+        ]);
+        const members = Object.fromEntries(counts.rows.map((c) => [String(c.gang_id), Number(c.n)]));
+        const all = r.rows.map((g) => ({
+          id: g.id, name: g.name, tag: g.tag,
+          openJoin: g.open_join !== false,
+          seal: sealOf(g.seal)?.name || null, foundation: foundationOf(g.foundation)?.name || null,
+          charter: familyCharterOf(g.charter)?.name || null,
+          members: members[String(g.id)] || 0, warsWon: Number(g.wars_won),
+          npc: !!g.npc_flag,
+          standing: Number(g.lifetime_tribute) + 10000 * Number(g.wars_won),
+        }));
+        if (!hasPaging && all.length <= 200) return { gangs: all };
+        const page = all.slice(offset, offset + limit);
+        return { gangs: page, pagination: { total: all.length, limit, offset, hasMore: offset + page.length < all.length } };
+      },
+    });
   });
 
   app.get('/v1/gangs/:id', async (req) => {
@@ -267,57 +276,63 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
     finally { client.release(); }
   });
 
-  app.get('/v1/districts', async () => {
-    const r = await pool.query('SELECT d.id, d.holder_gang, d.garrison, d.npc_holder, d.watch_hour, d.contest_until, g.name AS gang_name, g.tag FROM districts d LEFT JOIN gangs g ON g.id = d.holder_gang');
-    const bidCounts = new Map<string, number>();
-    for (const b of (await pool.query('SELECT district_id FROM district_bids')).rows)
-      bidCounts.set(String(b.district_id), (bidCounts.get(String(b.district_id)) || 0) + 1);
-    const momentumByDistrict = new Map<string, Array<{ gangId: string; name: string; tag: string; points: number; bonusPct: number }>>();
-    try {
-      const mRows = (await pool.query(
-        `SELECT m.district_id, m.gang_id, m.points, g.name, g.tag
-           FROM turf_contest_momentum m
-           JOIN gangs g ON g.id = m.gang_id
-          WHERE m.points > 0
-          ORDER BY m.points DESC`,
-      )).rows;
-      for (const m of mRows) {
-        const list = momentumByDistrict.get(String(m.district_id)) || [];
-        const pts = Number(m.points || 0);
-        list.push({ gangId: String(m.gang_id), name: String(m.name), tag: String(m.tag), points: pts, bonusPct: Math.min(30, pts) });
-        momentumByDistrict.set(String(m.district_id), list);
-      }
-    } catch { /* pre-migration safe */ }
-    const out: Array<Record<string, unknown>> = [];
-    for (const d of r.rows) {
-      const base: Record<string, unknown> = {
-        id: d.id, perk: DISTRICTS.find((x: { id: string; perk?: unknown }) => x.id === d.id)?.perk,
-        holder: d.holder_gang ? { gangId: d.holder_gang, name: d.gang_name, tag: d.tag } : null,
-        garrison: Math.floor(Number(d.garrison)),
-        neighbours: districtNeighbours(d.id),
-      };
-      if (d.holder_gang) {
-        base.watch = {
-          hour: d.watch_hour == null ? null : Number(d.watch_hour),
-          windowH: M3.WATCH_WINDOW_H, open: S.onWatch(d), surpriseMult: S.watchMult(d),
-        };
-        base.claimFloor = (await S.turfQuote(pool, { respect: 0 }, d, null)).cost;
-        base.contest = d.contest_until && new Date(String(d.contest_until)).getTime() > Date.now()
-          ? {
-              resolvesSeconds: Math.max(0, Math.round((new Date(String(d.contest_until)).getTime() - Date.now()) / 1000)),
-              families: bidCounts.get(String(d.id)) || 0,
-              momentum: momentumByDistrict.get(String(d.id)) || [],
-            }
-          : null;
-      }
-      if (d.npc_holder) {
-        const fx = worldNpcOf(d.npc_holder);
-        const frac = await World.outfitStrengthFrac(pool, fx);
-        base.occupiedBy = { npc: d.npc_holder, name: fx?.name || d.npc_holder, strengthPct: Math.round(frac * 100) };
-        base.liberationCost = liberationCost(fx, frac);
-      }
-      out.push(base);
-    }
-    return { districts: out };
-  });
+  app.get('/v1/districts', async (req, reply) =>
+    sendCachedJson(req, reply, {
+      key: 'v1:districts',
+      ttlMs: publicCacheTtlMs(15_000),
+      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+      compute: async () => {
+        const r = await pool.query('SELECT d.id, d.holder_gang, d.garrison, d.npc_holder, d.watch_hour, d.contest_until, g.name AS gang_name, g.tag FROM districts d LEFT JOIN gangs g ON g.id = d.holder_gang');
+        const bidCounts = new Map<string, number>();
+        for (const b of (await pool.query('SELECT district_id FROM district_bids')).rows)
+          bidCounts.set(String(b.district_id), (bidCounts.get(String(b.district_id)) || 0) + 1);
+        const momentumByDistrict = new Map<string, Array<{ gangId: string; name: string; tag: string; points: number; bonusPct: number }>>();
+        try {
+          const mRows = (await pool.query(
+            `SELECT m.district_id, m.gang_id, m.points, g.name, g.tag
+               FROM turf_contest_momentum m
+               JOIN gangs g ON g.id = m.gang_id
+              WHERE m.points > 0
+              ORDER BY m.points DESC`,
+          )).rows;
+          for (const m of mRows) {
+            const list = momentumByDistrict.get(String(m.district_id)) || [];
+            const pts = Number(m.points || 0);
+            list.push({ gangId: String(m.gang_id), name: String(m.name), tag: String(m.tag), points: pts, bonusPct: Math.min(30, pts) });
+            momentumByDistrict.set(String(m.district_id), list);
+          }
+        } catch { /* pre-migration safe */ }
+        const out: Array<Record<string, unknown>> = [];
+        for (const d of r.rows) {
+          const base: Record<string, unknown> = {
+            id: d.id, perk: DISTRICTS.find((x: { id: string; perk?: unknown }) => x.id === d.id)?.perk,
+            holder: d.holder_gang ? { gangId: d.holder_gang, name: d.gang_name, tag: d.tag } : null,
+            garrison: Math.floor(Number(d.garrison)),
+            neighbours: districtNeighbours(d.id),
+          };
+          if (d.holder_gang) {
+            base.watch = {
+              hour: d.watch_hour == null ? null : Number(d.watch_hour),
+              windowH: M3.WATCH_WINDOW_H, open: S.onWatch(d), surpriseMult: S.watchMult(d),
+            };
+            base.claimFloor = (await S.turfQuote(pool, { respect: 0 }, d, null)).cost;
+            base.contest = d.contest_until && new Date(String(d.contest_until)).getTime() > Date.now()
+              ? {
+                  resolvesSeconds: Math.max(0, Math.round((new Date(String(d.contest_until)).getTime() - Date.now()) / 1000)),
+                  families: bidCounts.get(String(d.id)) || 0,
+                  momentum: momentumByDistrict.get(String(d.id)) || [],
+                }
+              : null;
+          }
+          if (d.npc_holder) {
+            const fx = worldNpcOf(d.npc_holder);
+            const frac = await World.outfitStrengthFrac(pool, fx);
+            base.occupiedBy = { npc: d.npc_holder, name: fx?.name || d.npc_holder, strengthPct: Math.round(frac * 100) };
+            base.liberationCost = liberationCost(fx, frac);
+          }
+          out.push(base);
+        }
+        return { districts: out };
+      },
+    }));
 }

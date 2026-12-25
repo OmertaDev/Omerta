@@ -476,7 +476,7 @@ export function caperPage(
   const code = board.seedCode;
   const ghostParam = ghost ? `&ghost=${encodeURIComponent(ghost.name)}` : '';
   const refParam = ref || ghost?.name || '';
-  const enter = `${baseUrl}/?tab=start&caper=${encodeURIComponent(code)}${ghostParam}${refParam ? `&ref=${encodeURIComponent(refParam)}` : ''}`;
+  const enter = `${baseUrl}/?tab=start&caper=${encodeURIComponent(code)}${ghostParam}&caperAuto=1${refParam ? `&ref=${encodeURIComponent(refParam)}` : ''}`;
   const cardUrl = `${baseUrl}/card/caper/${encodeURIComponent(code)}.png${ghost ? `?ghost=${encodeURIComponent(ghost.name)}` : ''}`;
   const title = ghost
     ? `Beat ${ghost.name} (${ghost.score} pts) on Daily Caper ${code} · OMERTÀ`
