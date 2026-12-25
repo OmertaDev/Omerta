@@ -74,11 +74,13 @@ export type ExtendedAgentDispatchCommand = AgentDispatchCommand
   | { kind: 'territory_op'; district: string }
   | { kind: 'sov_collect' }
   | { kind: 'loan_collect'; loanId: string }
+  | { kind: 'loan_collection_bounty'; loanId: string; amount?: number; bountyKind: 'kill' | 'hospitalize' }
   | { kind: 'loan_fund_request'; requestId: string }
   | { kind: 'loan_buy_paper'; loanId: string }
   | { kind: 'book_claim'; chapterId: string }
   | { kind: 'pass_claim' }
   | { kind: 'hotloot_upgrade'; lootId: string; catalystLootId?: string; useMaterials?: boolean }
+  | { kind: 'hotloot_salvage_bulk'; maxTier: 'common' | 'uncommon' }
   | { kind: 'hotloot_market_buy'; listingId: string }
   | { kind: 'workshop_craft_mod'; modId: string; useCargo?: boolean; goodId?: string }
   | { kind: 'workshop_catalyst'; mode: string; drugId?: string; carId?: string }
@@ -491,6 +493,16 @@ export function parseAgentDispatchCommand(
       return ok({ kind: 'sov_collect' });
     case 'loan_collect':
       return ok({ kind: 'loan_collect', loanId: tail('/v1/loans/').replace(/\/collect$/, '') });
+    case 'loan_collection_bounty': {
+      const bKind = String(action.body?.kind || 'hospitalize').trim().toLowerCase() === 'kill' ? 'kill' : 'hospitalize';
+      const amt = action.body?.amount != null ? Number(action.body.amount) : undefined;
+      return ok({
+        kind: 'loan_collection_bounty',
+        loanId: tail('/v1/loans/').replace(/\/bounty$/, ''),
+        ...(amt !== undefined && Number.isFinite(amt) ? { amount: amt } : {}),
+        bountyKind: bKind,
+      });
+    }
     case 'loan_fund_request': {
       const reqTail = path.startsWith('/v1/loans/requests/')
         ? tail('/v1/loans/requests/').replace(/\/fund$/, '')
@@ -567,6 +579,11 @@ export function parseAgentDispatchCommand(
       return ok({ kind: 'hotloot_activate', lootId: tail('/v1/hot-loot/').replace(/\/activate$/, '') });
     case 'hotloot_salvage':
       return ok({ kind: 'hotloot_salvage', lootId: tail('/v1/hot-loot/').replace(/\/salvage$/, '') });
+    case 'hotloot_salvage_bulk':
+      return ok({
+        kind: 'hotloot_salvage_bulk',
+        maxTier: String(action.body?.maxTier || 'common').trim().toLowerCase() === 'uncommon' ? 'uncommon' : 'common',
+      });
     case 'hotloot_upgrade':
       return ok({
         kind: 'hotloot_upgrade',
@@ -802,6 +819,11 @@ export async function performAgentAction(
     case 'loan_collect':
       if (!lender) throw new G.GameError('no_loan', 'No such debt to collect.');
       return Loans.collectLoan(ch, lender, cmd.loanId, client, h);
+    case 'loan_collection_bounty':
+      return Loans.postLoanCollectionBounty(ch, cmd.loanId, {
+        ...(cmd.amount != null ? { amount: cmd.amount } : {}),
+        kind: cmd.bountyKind,
+      }, client, h);
     case 'loan_fund_request':
       if (!lender) throw new G.GameError('gone', 'That loan request is no longer open.');
       return Loans.fundLoanRequest(ch, lender, cmd.requestId, client, h);
@@ -849,6 +871,8 @@ export async function performAgentAction(
       return HotLoot.activateHotBurner(ch, cmd.lootId, client, h);
     case 'hotloot_salvage':
       return HotLoot.salvageHotLoot(ch, cmd.lootId, client, h);
+    case 'hotloot_salvage_bulk':
+      return HotLoot.salvageBulkHotLoot(ch, { maxTier: cmd.maxTier }, client, h);
     case 'hotloot_upgrade':
       return HotLoot.upgradeHotLoot(ch, cmd.lootId, {
         catalystLootId: cmd.catalystLootId || null,

@@ -413,6 +413,40 @@ export function landingLoader() {
       } else loadTurf();
     }
 
+    // Lazy live Daily Caper 60-second Ghost Challenge inside hero (#hero-caper-challenge)
+    const caperBox = $('#hero-caper-challenge');
+    const caperCopy = $('#hero-caper-copy');
+    const caperKicker = $('#hero-caper-kicker');
+    const caperBtn = $('#btn-hero-caper');
+    const caperLink = $('#hero-caper-link');
+    if (caperBox && caperCopy && typeof fetch === 'function') {
+      fetch('/v1/caper/public', { credentials: 'omit', referrerPolicy: 'no-referrer', signal: events.signal })
+        .then(r => r.ok ? r.json() : null)
+        .then(data => {
+          if (events.signal.aborted || !data || !data.seedCode) return;
+          const seed = String(data.seedCode);
+          const ghost = data.ghost && data.ghost.name ? data.ghost : null;
+          if (caperKicker) caperKicker.textContent = `60-SECOND DAILY CAPER · SEED ${seed}`;
+          caperCopy.textContent = ghost && Number(ghost.score || 0) > 0
+            ? `Beat ${ghost.name}${ghost.isAgent ? ' [AI]' : ''}'s ${Number(ghost.score).toLocaleString()}-pt ghost across ${Number(data.totalStops || 5)} noir stops — free, no wallet.`
+            : `Run today's ${Number(data.totalStops || 5)}-stop seeded noir caper in 60 seconds — free, no wallet.`;
+          if (caperLink) caperLink.setAttribute('href', `/caper/${encodeURIComponent(seed)}`);
+          if (caperBtn) {
+            listen(caperBtn, 'click', () => {
+              try {
+                sessionStorage.setItem('omerta_post_guest_tab', 'start');
+                const nextUrl = new URL(location.href);
+                nextUrl.searchParams.set('caper', seed);
+                if (ghost?.name) nextUrl.searchParams.set('ghost', ghost.name);
+                history.replaceState(null, '', nextUrl.pathname + nextUrl.search + nextUrl.hash);
+              } catch { /* ignore history/storage errors */ }
+              $('#btn-guest')?.click();
+            });
+          }
+          caperBox.hidden = false;
+        }).catch(() => {});
+    }
+
     // Lazy live Arena snapshot inside #agent-players
     const agentSection = $('#agent-players');
     const arenaLive = $('#agent-arena-live');

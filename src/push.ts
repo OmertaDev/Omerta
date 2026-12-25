@@ -3,6 +3,7 @@ import type { DbPool, DomainRow, DomainValue } from './types.ts';
 import dns from 'node:dns/promises';
 import webpush from 'web-push';
 import { GameError } from './game.ts';
+import { dailyCaperSeedOf } from './caper.ts';
 import { businessOf, heistJobOf, primeTimeOf, weekOf } from './rules.ts';
 import { uid } from './social/shared.ts';
 
@@ -79,6 +80,9 @@ export const PUSH_TITLES: DomainValue = {
   front_cooling: 'A business front is about to go cold',
   crew_idle_wages: 'Your Kitchen crew is draining wages with no stash',
   sunday_wire: 'The Sunday Wire — the city kept moving',
+  outbid: 'You were outbid at auction',
+  market_outbid: 'You were outbid on the Black Market',
+  daily_caper_reset: 'Fresh Daily Caper seed is live',
 };
 
 function bodyFor(type: DomainValue, p: DomainValue) {
@@ -105,6 +109,13 @@ function bodyFor(type: DomainValue, p: DomainValue) {
     case 'front_cooling': return `Your ${p.kind || 'front'} has unpaid upkeep and goes cold in under 24h — pay the pad to keep it running.`;
     case 'crew_idle_wages': return `Your Kitchen crew is burning wages with an empty stash — cook a batch or lay them off.`;
     case 'sunday_wire': return `Your fronts and city standings moved while you were away${p.fronts ? ` (${p.fronts} front${p.fronts === 1 ? '' : 's'} waiting)` : ''} — check The Book and collect.`;
+    case 'outbid': return `Someone beat your bid on ${p.name || 'an auction lot'}${p.by ? ` at ${p.by} $OMR` : ''} — your escrow was refunded.`;
+    case 'market_outbid': return p.buyNow
+      ? 'A Black Market listing you bid on was bought out — your escrow was refunded.'
+      : `Someone topped your Black Market bid${p.bid ? ` at $${Number(p.bid).toLocaleString('en-US')}` : ''} — your cash is back in pocket.`;
+    case 'daily_caper_reset': return p.ghostName && p.ghostScore
+      ? `Seed ${p.seedCode || 'today'} is live — beat ${p.ghostName}'s ${Number(p.ghostScore).toLocaleString('en-US')}-pt ghost in 60 seconds.`
+      : `Today's Daily Caper seed${p.seedCode ? ` (${p.seedCode})` : ''} is open — 5 stops, 60 seconds.`;
     default: return 'Something happened in the city.';
   }
 }
@@ -332,7 +343,7 @@ function digest(claimed: DomainValue) {
 const SUBSCRIBED_ACCOUNTS_SQL = `(SELECT DISTINCT account_id FROM push_subscriptions UNION SELECT DISTINCT account_id FROM alert_channels WHERE enabled)`;
 const ALERT_CHANNEL_ACCOUNTS_SQL = `(SELECT DISTINCT account_id FROM alert_channels WHERE enabled)`;
 
-export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowMs?: number } = {}) {
+export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowMs?: number; forceCaper?: boolean } = {}) {
   const subs = (await pool.query(`SELECT account_id FROM ${SUBSCRIBED_ACCOUNTS_SQL} s LIMIT 1`)).rows;
   if (!subs.length) return 0;
   let inserted = 0;
@@ -614,6 +625,50 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
       await pool.query(
         'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
         [uid(), r.character_id, 'sunday_wire', JSON.stringify({ key: sunKey, fronts: Number(r.fronts || 0) })],
+      );
+      inserted++;
+    }
+  }
+
+  // 11) Daily Caper reset nudge (once per UTC day after 08:00 UTC for subscribed away humans who haven't finished today's seed)
+  if (utcHour >= 8 || opts?.forceCaper) {
+    const todaySeed = dailyCaperSeedOf(today);
+    const caperKey = `caper:${today}`;
+    const forceCaper = Boolean(opts?.forceCaper);
+    const ghostRow = (await pool.query(
+      `SELECT character_name, score FROM daily_caper_runs
+        WHERE seed_code = $1 AND status = 'completed' AND score > 0
+        ORDER BY is_agent DESC, score DESC LIMIT 1`,
+      [todaySeed],
+    )).rows[0] as { character_name?: string; score?: number } | undefined;
+    const caperTargets = (await pool.query(
+      `SELECT c.id AS character_id
+         FROM characters c
+         JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+         JOIN account_persistent ap ON ap.account_id = c.account_id
+        WHERE c.alive AND NOT c.is_npc AND NOT COALESCE(ap.agent_flag, false) AND NOT COALESCE(ap.npc_flag, false)
+          AND ($3::boolean OR c.last_accrued_at < now() - interval '2 hours')
+          AND NOT EXISTS (
+            SELECT 1 FROM daily_caper_runs r
+             WHERE r.account_id = c.account_id AND r.seed_code = $1 AND r.status IN ('completed', 'busted')
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM notifications n
+             WHERE n.character_id = c.id
+               AND n.type = 'daily_caper_reset'
+               AND n.payload LIKE $2
+          )
+        LIMIT 100`,
+      [todaySeed, `%${caperKey}%`, forceCaper],
+    )).rows;
+    for (const r of caperTargets) {
+      await pool.query(
+        'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
+        [uid(), r.character_id, 'daily_caper_reset', JSON.stringify({
+          key: caperKey,
+          seedCode: todaySeed,
+          ...(ghostRow?.character_name ? { ghostName: ghostRow.character_name, ghostScore: Number(ghostRow.score || 0) } : {}),
+        })],
       );
       inserted++;
     }

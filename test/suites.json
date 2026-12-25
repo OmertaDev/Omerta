@@ -242,6 +242,7 @@
     "node test/skill-grid-mastery-diaries.js",
     "node test/wave5-parity-signal-speed.js",
     "node test/wave5-liquidity-perf-ux.js",
-    "node test/wave6-cohesion-unification.js"
+    "node test/wave6-cohesion-unification.js",
+    "node test/wave7-ops-funnel-parity-soak.js"
   ]
 }
