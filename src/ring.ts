@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // RING POKER (casino step five — design omerta-deep-deferred-design.md §D). True multi-way
 import crypto from 'node:crypto';
-import { GameError, ledger, notify } from './game.ts';
+import { GameError, bumpMastery, bus, ledger, notify } from './game.ts';
 import { CASINO, levelOf, jailed, hospitalized, safeHoused, witproActive, usd, districtName } from './rules.ts';
 import { best7, cmpHand, handName } from './casino.ts';
 
@@ -102,6 +102,8 @@ function finishHand(t: DomainValue, seats: DomainValue, winners: DomainValue, sh
   if (winners.length) { winners[0].stack = Number(winners[0].stack) + (net - handed); } // the odd chip to the first winner
   t._rake = winners.length ? rake : 0;        // no winner (all seats died mid-hand) → the whole pot burns
   t._deadPot = winners.length ? 0 : pot;
+  t._settledPot = winners.length ? pot : 0;
+  t._settledWinner = winners.length ? String(winners[0].name || '') : null;
   t.last_result = J({
     hand: Number(t.hand_no), pot, rake: t._rake, showdown: !!showdown,
     winners: winners.map((w: DomainValue) => ({ name: w.name, hand: showdown ? showdown[w.seat] : null })),
@@ -239,6 +241,8 @@ function showdown(t: DomainValue, seats: DomainValue) {
   t._rake = activeSlices.length ? rake : 0;
   t._deadPot = activeSlices.length ? Math.max(0, pot - activeTotal) : pot;
   const allWinners = [...winnerMap.values()];
+  t._settledPot = allWinners.length ? pot : 0;
+  t._settledWinner = allWinners.length ? String(allWinners[0].name || '') : null;
   t.last_result = J({
     hand: Number(t.hand_no), pot, rake: t._rake, showdown: true,
     winners: allWinners.map((w: DomainValue) => ({ name: w.name, hand: names[w.seat] || null })),
@@ -340,13 +344,36 @@ function enforceDeadline(t: DomainValue, seats: DomainValue) {
   return mutated;
 }
 
-async function settleFinish(client: PoolClientLike, t: DomainValue) {
+async function settleFinish(
+  client: PoolClientLike,
+  t: DomainValue,
+  actorCh: CharacterRecord | null = null,
+  h: ActionContext | null = null,
+) {
   if (t._rake > 0) {
     await ledger(client, { currency: 'cash', amount: -t._rake, reason: 'casino:ring:take', counterparty: t.id });
     await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(t._rake / 2)]);
+    const turfCut = Math.floor(t._rake * 0.15);
+    if (turfCut > 0) {
+      const distRow = (await client.query("SELECT holder_gang FROM districts WHERE id='neon'")).rows[0];
+      if (distRow?.holder_gang) {
+        const gUpd = await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1 RETURNING id', [distRow.holder_gang, turfCut]);
+        if (gUpd.rowCount) {
+          await ledger(client, { currency: 'cash', amount: turfCut, reason: 'family:tribute', counterparty: distRow.holder_gang });
+        }
+      }
+    }
   }
   if (t._deadPot > 0) await ledger(client, { currency: 'cash', amount: -t._deadPot, reason: 'casino:ring:death', counterparty: t.id });
-  t._rake = 0; t._deadPot = 0;
+  const settledPot = Math.floor(Number(t._settledPot || 0));
+  const settledWinner = typeof t._settledWinner === 'string' && t._settledWinner ? t._settledWinner : null;
+  if (settledPot > 0 && settledWinner && settledPot >= Math.max(5000, Number(t.bb || 0) * 20)) {
+    bus.emit('streets', { type: 'ring_big_pot', winner: settledWinner, pot: settledPot, bb: Number(t.bb || 0) });
+  }
+  if (actorCh && h && settledPot >= Number(t.bb || 0) * 2) {
+    try { await bumpMastery(client, h, actorCh, 'gambling', 'ring_hand'); } catch { /* non-blocking trade XP */ }
+  }
+  t._rake = 0; t._deadPot = 0; t._settledPot = 0; t._settledWinner = null;
 }
 
 // ── player actions (all under withCharacter → the table lock) ──
@@ -405,7 +432,7 @@ export async function leaveTable(ch: CharacterRecord, tableId: DomainValue, clie
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: out, reason: 'casino:ring:leave', counterparty: tableId });
   }
   await persist(client, t, seats);
-  await settleFinish(client, t);
+  await settleFinish(client, t, ch, h);
   if (!seats.some((s: DomainValue) => !s._gone)) await client.query('DELETE FROM poker_tables WHERE id=$1', [t.id]);
   await h.track(client, ch.account_id, 'ring_leave', { table: tableId, out });
   return { ok: true, cashedOut: out };
@@ -455,7 +482,7 @@ export async function dealHand(ch: CharacterRecord, tableId: DomainValue, client
   const live = inHand(seats);
   if (!openBetting(t, live)) runOut(t, seats);
   await persist(client, t, seats);
-  await settleFinish(client, t);
+  await settleFinish(client, t, ch, h);
   await h.rngLog(client, ch.id, `casino:ring:${tableId}`, Math.random(),
     `hand ${t.hand_no} dealt · ${live.length} players · pot $${pot}`);
   await h.track(client, ch.account_id, 'ring_deal', { table: tableId, players: live.length });
@@ -511,7 +538,7 @@ export async function actAt(ch: CharacterRecord, tableId: DomainValue, body: Dom
   } else throw new GameError('action', 'check, call, raise, or fold.');
   advance(t, seats, mine.seat);
   await persist(client, t, seats);
-  await settleFinish(client, t);
+  await settleFinish(client, t, ch, h);
   await h.track(client, ch.account_id, 'ring_act', { table: tableId, action });
   return { ok: true, action, ...(await viewOf(client, t.id, ch.id)) };
 }

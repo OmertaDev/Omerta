@@ -5,7 +5,7 @@ import { DISTRICTS, MEGAPROJECT, CONSTANTS, districtNeighbours, worldNpcOf, libe
 import * as S from './social/gangs.ts';
 import * as World from './world.ts';
 import { activeOrdinance } from './commission.ts';
-import { DISTRICT_DRILLS, districtFavorsOf, worldGraphKeepsakeBonusesOf } from './worldgraph.ts';
+import { DISTRICT_DRILLS, districtFavorsOf, districtStandingBoard, worldGraphKeepsakeBonusesOf } from './worldgraph.ts';
 
 const DISTRICT_CONTACT_NAMES: Record<string, string> = {
   docks: 'Irene Bell',
@@ -71,6 +71,8 @@ export async function cityMap(client: PoolClientLike, ch: CharacterRecord, myGan
 
   const ownerGen = Math.max(1, Math.floor(Number(ch.generation || 1)));
   const districtFavors = await districtFavorsOf(client, String(ch.id), ownerGen);
+  const districtStanding = await districtStandingBoard(client, ch);
+  const standingByDist = new Map(districtStanding.districts.map((s) => [s.district, s]));
   const completedStories = new Set(
     (await client.query<{ graph_id: string }>(
       "SELECT graph_id FROM mystery_instances WHERE authority_account_id=$1 AND status='completed' AND graph_id LIKE 'district-%-story'",
@@ -125,6 +127,7 @@ export async function cityMap(client: PoolClientLike, ch: CharacterRecord, myGan
       storyCompleted: completedStories.has(`district-${cat.id}-story`),
       contactName: DISTRICT_CONTACT_NAMES[cat.id] || null,
       contactFavor: districtFavors[cat.id] || 0,
+      standing: standingByDist.get(cat.id) || null,
       hasKeepsake: ownedKeepsakes.has(`item:district_${cat.id}_keepsake`),
       drillAvailable: Boolean(drillId && !claimedDrillsToday.has(drillId)),
     };
@@ -195,6 +198,7 @@ export async function cityMap(client: PoolClientLike, ch: CharacterRecord, myGan
     flashpoint: { ...fp, district: fp.districtId },
     districts, powers,
     worldGraphProgress,
+    districtStanding,
     season: { id: phase.id, name: phase.name, reckoning: phase.id === 'reckoning' },
     mine: { gangId: myGangId, districts: myGangId ? (held[myGangId] || 0) : 0 },
     deed: myDeed ? { name: myDeed.name, district: myDeed.district } : null, // your street, for the map header

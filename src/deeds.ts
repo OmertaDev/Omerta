@@ -1,7 +1,8 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 import { upgradeBoard } from './deed-upgrades.ts';
 import crypto from 'node:crypto';
-import { GameError, cleanText, ledger } from './game.ts';
+import { GameError, bumpMastery, cleanText, ledger } from './game.ts';
+import { compoundSynergyOf } from './estate.ts';
 import { isBleedingOut } from './social/shared.ts';
 import { vaultHistoryFor, vaultLiveBalances, deedTargetRows, deliveryKeeperReady } from './stockdeliver.ts';
 import { paintedDeedSvg } from './nft-art.ts';
@@ -238,13 +239,14 @@ export async function deedBoard(ch: CharacterRecord, client: PoolClientLike, h: 
     canExtract: !!(deed && !deed.onchain_token_id && deed.sale_price == null && acct.minted && acct.wallet_address
       && process.env.STREET_DEED_ADDRESS && process.env.CHAIN_ID),
   };
+  const compoundSynergy = await compoundSynergyOf(client, ch.account_id);
   return {
     deed: deed ? { name: deed.name, district: deed.district, districtName: districtName(deed.district),
       issuanceKind: buildingForDeed(deed)?.issuanceKind || null,
       claimedAt: deed.claimed_at, building: buildingForDeed(deed), neighborhood: myHood ? myHood.name : null, frontier: myHood ? myHood.frontier : false,
       onChain: !!deed.onchain_token_id, vault: vaults.get(deed.name) || null } : null,
     renown, rank: deedRankOf(renown).name, ranks: DEEDS.RANKS,
-    history, corner, market, offers, chain,
+    history, corner, compoundSynergy, market, offers, chain,
     rewards: {
       configured: deliveryKeeperReady(),
       targetReady: (await deedTargetRows(client)).some((d: DomainValue) => d.accountId === ch.account_id),
@@ -277,12 +279,15 @@ export async function collectCorner(ch: CharacterRecord, client: PoolClientLike,
   const rows = (await client.query(
     `SELECT * FROM street_deeds WHERE (account_id=$1 OR (controller_account=$1 AND control_until > now()))
        AND onchain_token_id IS NULL ORDER BY account_id FOR UPDATE`, [ch.account_id])).rows;
+  const compoundSynergy = await compoundSynergyOf(client, ch.account_id);
+  const cornerMult = compoundSynergy.active ? compoundSynergy.cornerIncomeMult : 1;
   let total = 0; const collected: DomainValue[] = [];
   for (const d of rows) {
     if (deedController(d, now) !== ch.account_id) continue; // my own deed a rival currently holds → skip
     if (!d.corner_at) continue;
-    const owed = deedCornerOwed({ corner_at: new Date(Math.max(+eligibleAt, new Date(d.corner_at).getTime())) }, now);
-    if (owed <= 0) continue;
+    const baseOwed = deedCornerOwed({ corner_at: new Date(Math.max(+eligibleAt, new Date(d.corner_at).getTime())) }, now);
+    if (baseOwed <= 0) continue;
+    const owed = d.account_id === ch.account_id && cornerMult > 1 ? Math.round(baseOwed * cornerMult) : baseOwed;
     ch.cash = Number(ch.cash) + owed;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: owed, reason: 'deed:corner' });
     await client.query('UPDATE street_deeds SET corner_at=now() WHERE account_id=$1', [d.account_id]);
@@ -300,8 +305,9 @@ export async function collectCorner(ch: CharacterRecord, client: PoolClientLike,
     }
     throw new GameError('nothing', 'No corner take to collect yet.');
   }
-  await h.track(client, ch.account_id, 'deed_corner', { total, deeds: collected.length });
-  return { ok: true, total, collected };
+  try { await bumpMastery(client, h, ch, 'empire', 'deed_corner'); } catch { /* non-blocking trade XP */ }
+  await h.track(client, ch.account_id, 'deed_corner', { total, deeds: collected.length, compoundSynergyMult: cornerMult });
+  return { ok: true, total, collected, compoundSynergyMult: cornerMult };
 }
 
 export async function shakedownCorner(ch: CharacterRecord, targetCharacterId: DomainValue, client: PoolClientLike, h: ActionContext) {

@@ -798,7 +798,20 @@ export function masteryFx(h: DomainValue, trackId: DomainValue) {
 }
 
 const roundMasteryXp = (n: DomainValue) => Math.round(Number(n) * 1e6) / 1e6;
-const EXTRA_MASTERY_XP: Record<string, number> = { stable: 8, speakeasy: 4 };
+const EXTRA_MASTERY_XP: Record<string, number> = {
+  stable: 8,
+  speakeasy: 4,
+  hot_loot_drop: 4,
+  hot_loot_salvage: 6,
+  hot_loot_upgrade: 14,
+  loan_repay: 10,
+  loan_fund: 8,
+  loan_collect: 14,
+  ring_hand: 6,
+  deed_corner: 8,
+  worldgraph_mystery: 8,
+  city_drill: 10,
+};
 
 export function masteryXpAward(ch: CharacterRecord, trackId: DomainValue, action: DomainValue, units = 1) {
   const perAward = Number(MASTERY.XP_UNITS?.[action] || 1);

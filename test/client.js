@@ -693,6 +693,7 @@ const CATALOGS = {
   recipe: new Set(['crates', 'precursor', 'special', 'wire_tap_kit', 'scrub_papers', 'crew_provisions', 'cellar_reserve', 'forged_clearance', 'high_roller_kit']),
   category: new Set(['friction', 'bug', 'audio_visual', 'balance', 'idea']), // POST /v1/feedback categories
   cargoKind: new Set(['goods', 'stash']),
+  maxTier: new Set(['common', 'uncommon']), // POST /v1/hot-loot/salvage-bulk tier cap
   // `kind` is POLYMORPHIC: contracts take kill|hospitalize, the exchange cb|ammo|item, territory a
   // racket type. Check 2 scans literals without route context, so this is the UNION — it catches
   // the real failure (a typo, `hospitalise`) but not a value that belongs to a different route.
@@ -1962,6 +1963,18 @@ async function seedLists() {
     await si('POST', '/v1/loans', token, { amount: 30000, rate: 0.2, hours: 24 }); // one of ours to sell as paper
     const mine = (await si('GET', '/v1/loans', token)).body?.offers?.find((o) => o.mine);
     if (mine) { await si('POST', `/v1/loans/${mine.id}/take`, t2); await si('POST', `/v1/loans/${mine.id}/sell`, token, { price: 25000 }); }
+    // Seed a collected defaulted loan row so renderLoans's collectedDefaulters list is verified end-to-end
+    await q(
+      `INSERT INTO loans (id, lender_character, borrower_character, principal, rate, hours, status, due_at)
+       VALUES ('seed-collected-loan', $1, $2, 5000, 0.2, 12, 'collected', now() - interval '2 hours')
+       ON CONFLICT (id) DO NOTHING`,
+      [charId, two],
+    );
+    await q(
+      `INSERT INTO welsher_debts (borrower_id, lender_id, amount) VALUES ($1, $2, 3500)
+       ON CONFLICT (borrower_id, lender_id) DO NOTHING`,
+      [two, charId],
+    );
   });
   await trySeed('secrets', async () => {
     await q('UPDATE account_persistent SET omr=500 WHERE account_id IN ($1,$2)', [acct, acct2]);
@@ -2526,6 +2539,9 @@ const REVIEWED_NOT_ENFORCED = new Map([
   ['anyCold', 'THE PAYROLL summary chip (SOMETHING WENT COLD vs all warm) — the per-row cold state is the enforced `cold` name.'],
   ['coldCount', 'THE PAYROLL — how many fronts/operations in a summed row are cold; the state itself is the enforced `cold`.'],
   ['coldWord', 'THE PAYROLL — each book\'s own noir word for its cold state (downed tools / gone cold / they walk), display vocabulary only.'],
+  ['canPostBounty', 'action gate — collected loan defaulter Wet Work escalation button (renderLoans), shown only when true.'],
+  ['frontsUpkeepOwed', 'EMPIRE ROLL-UP summary chip (renderEmpireRollupCard in public/ui-hubs.js) — per-front upkeepOwed remains enforced directly on businesses[].'],
+  ['frontsCold', 'EMPIRE ROLL-UP cold-front count badge (renderEmpireRollupCard in public/ui-hubs.js) — per-front cold remains enforced directly on businesses[].'],
 ]);
 const shapeFlags = [];
 for (const f of allFieldsSeen) {

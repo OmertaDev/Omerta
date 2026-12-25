@@ -1,11 +1,11 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // LOAN SHARKING — the Shylock (design omerta-loan-sharking-design.md). The game's first player-to-
 import crypto from 'node:crypto';
-import { GameError, ledger, notify, bus, track } from './game.ts';
+import { GameError, bumpMastery, ledger, notify, bus, track } from './game.ts';
 import { LOAN, loanVig, loanOwed, paperTake, M3, EXCHANGE, carCollateralValue, levelOf, HONOR, jailed, hospitalized, safeHoused, witproActive, usd } from './rules.ts';
 import { logCarCollect } from './collection.ts';
 import { bumpHonor, sqlHonorDelta } from './honor.ts';
-import { refundPot } from './social/contracts.ts';
+import { postBounty, refundPot } from './social/contracts.ts';
 
 const uid = () => crypto.randomUUID();
 const isWanted = (ch: CharacterRecord) => ch.wanted_until && new Date(ch.wanted_until) > new Date();
@@ -121,7 +121,19 @@ export async function loanBoard(pool: DomainValue, ch: DomainValue) {
            LEFT JOIN characters bc ON bc.id = r.borrower_id
           WHERE r.status='open' AND r.expires_at > now()
           ORDER BY r.created_at DESC LIMIT 30
-       ) t), '[]'::json) AS requests`,
+       ) t), '[]'::json) AS requests,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT DISTINCT ON (l.borrower_character)
+                l.id AS loan_id, l.borrower_character, bc.name AS borrower,
+                COALESCE(wd.amount, 0) AS shortfall, bc.welsher
+           FROM loans l
+           JOIN characters bc ON bc.id = l.borrower_character AND bc.alive
+           LEFT JOIN welsher_debts wd ON wd.borrower_id = l.borrower_character AND wd.lender_id = l.lender_character
+          WHERE l.status='collected' AND l.lender_character=$1
+            AND (COALESCE(wd.amount, 0) > 0 OR bc.welsher)
+          ORDER BY l.borrower_character, l.due_at DESC
+          LIMIT 20
+       ) t), '[]'::json) AS collected_defaulters`,
     [ch.id],
   )).rows[0] || {};
   const histRows = Array.isArray(boardRow.hist_rows) ? boardRow.hist_rows : [];
@@ -203,11 +215,22 @@ export async function loanBoard(pool: DomainValue, ch: DomainValue) {
       expiresSeconds: Math.max(0, Math.ceil((new Date(r.expires_at).getTime() - Date.now()) / 1000)),
     };
   });
+  const collectedDefaulters = (Array.isArray(boardRow.collected_defaulters) ? boardRow.collected_defaulters : [])
+    .map((r: DomainValue) => ({
+      loanId: r.loan_id,
+      borrowerId: r.borrower_character,
+      borrower: r.borrower,
+      shortfall: Math.max(0, Math.floor(Number(r.shortfall || 0))),
+      welsher: Boolean(r.welsher),
+      minBounty: M3.BOUNTY_MIN,
+      canPostBounty: true,
+    }));
   return {
     offers,
     active,
     paper,
     requests,
+    collectedDefaulters,
     house,
     welsherDebt: Math.max(0, Math.floor(Number(ch.welsher_debt || 0))),
     welsherLender: ch.welsher_lender || null,
@@ -504,6 +527,7 @@ export async function fundLoanRequest(lender: CharacterRecord, borrower: Charact
   await h.ledger(client, { characterId: lender.id, currency: 'cash', amount: -principal, reason: 'loan:offer', counterparty: borrower.id });
   await h.ledger(client, { characterId: borrower.id, currency: 'cash', amount: principal, reason: 'loan:take', counterparty: lender.id });
   await h.notify(client, borrower.id, 'loan_taken', { by: lender.name, principal, collateral: !!reqRow.collateral_car_id, pledgedOmr: pledgeOmr });
+  try { await bumpMastery(client, h, lender, 'commerce', 'loan_fund'); } catch { /* non-blocking trade XP */ }
   await h.track(client, lender.account_id, 'loan_request_fund', { principal, collateral: !!reqRow.collateral_car_id, pledgedOmr: pledgeOmr });
   return {
     ok: true,
@@ -623,6 +647,7 @@ export async function repayLoan(ch: CharacterRecord, lender: DomainValue, loanId
   await h.ledger(client, { characterId: lender.id, currency: 'cash', amount: toLender, reason: 'loan:repay', counterparty: ch.id });
   await payVig(client, h.ledger, vig); // step 5: the vig splits — half → the buyback pool, half → the house window
   await h.notify(client, lender.id, 'loan_repaid', { by: ch.name, amount: toLender });
+  try { await bumpMastery(client, h, ch, 'commerce', 'loan_repay'); } catch { /* non-blocking trade XP */ }
   await h.track(client, ch.account_id, 'loan_repay', { paid: owed, vig });
   return { ok: true, paid: owed, toLender, vig, pledgeReturned: pledgeBack };
 }
@@ -699,11 +724,73 @@ export async function collectLoan(ch: CharacterRecord, borrower: DomainValue, lo
   }
   await client.query("UPDATE loans SET status='collected', for_sale=NULL WHERE id=$1", [loanId]);
   await h.notify(client, borrower.id, 'loan_collected', { by: ch.name, seized: collected, shortfall, car: !!carSeized, omr: omrSeized, wanted: true });
+  try { await bumpMastery(client, h, ch, 'muscle', 'loan_collect'); } catch { /* non-blocking trade XP */ }
   bus.emit('streets', { type: 'welsher', who: borrower.name, by: ch.name });
   await track(client, ch.account_id, 'loan_collect', { seized: collected, shortfall, car: !!carSeized });
   return { ok: true, seized: collected, toLender, vig, shortfall, carSeized, omrSeized,
     welsherDebt: Number(borrower.welsher_debt || 0),
+    canPostBounty: shortfall > 0 || Boolean(borrower.welsher),
     wanted: true, wantedSeconds: Math.round(LOAN.WANTED_MS / 1000), hospSeconds: Math.round(LOAN.COLLECT_HOSP_MS / 1000) };
+}
+
+export async function postLoanCollectionBounty(
+  ch: CharacterRecord,
+  loanId: DomainValue,
+  body: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  const loan = (await client.query(
+    `SELECT l.id, l.status, l.lender_character, l.borrower_character, bc.name AS borrower_name, bc.alive AS borrower_alive,
+            bc.welsher, COALESCE(wd.amount, 0) AS shortfall
+       FROM loans l
+       LEFT JOIN characters bc ON bc.id = l.borrower_character
+       LEFT JOIN welsher_debts wd ON wd.borrower_id = l.borrower_character AND wd.lender_id = l.lender_character
+      WHERE l.id=$1`,
+    [String(loanId || '')],
+  )).rows[0];
+  if (!loan) throw new GameError('no_loan', 'No such loan record.');
+  if (loan.lender_character !== ch.id) throw new GameError('not_yours', 'Only the lender on that paper can put it on Wet Work.');
+  if (loan.status !== 'collected') throw new GameError('not_collected', 'Collect the overdue loan first before putting paper on Wet Work.');
+  if (!loan.borrower_character || !loan.borrower_alive) throw new GameError('gone', 'That defaulter is already gone.');
+  const shortfall = Math.max(0, Math.floor(Number(loan.shortfall || 0)));
+  if (shortfall <= 0 && !loan.welsher) {
+    throw new GameError('squared', 'That borrower already squared their welsher debt.');
+  }
+  const kind = String(body?.kind || 'kill').trim().toLowerCase();
+  const requestedAmt = body?.amount != null ? Math.floor(Number(body.amount)) : null;
+  const amount = requestedAmt != null && Number.isFinite(requestedAmt)
+    ? requestedAmt
+    : Math.max(M3.BOUNTY_MIN, Math.min(shortfall || M3.BOUNTY_MIN, Math.floor(Number(ch.cash || 0) * 0.9)));
+  const reason = shortfall > 0
+    ? `Loan default — owes ${usd(shortfall)} on Shylock paper`
+    : 'Loan default — welshed on Shylock paper';
+  const posted = await postBounty(ch, loan.borrower_character, amount, client, h, {
+    kind,
+    reason,
+    hours: body?.hours,
+  });
+  bus.emit('streets', {
+    type: 'loan_bounty',
+    by: ch.name,
+    on: loan.borrower_name || 'a defaulter',
+    amount,
+    kind: posted.kind,
+  });
+  await h.track(client, ch.account_id, 'loan_collection_bounty', {
+    loanId: loan.id,
+    borrower: loan.borrower_character,
+    amount,
+    kind: posted.kind,
+  });
+  return {
+    ...posted,
+    loanId: loan.id,
+    borrowerId: loan.borrower_character,
+    borrower: loan.borrower_name,
+    shortfall,
+    onWetWorkBoard: true,
+  };
 }
 
 export async function sellPaper(ch: CharacterRecord, loanId: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {

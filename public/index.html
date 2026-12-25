@@ -1891,7 +1891,7 @@
       </details>
     </div>
   </header>
-  <div id="status-strips"><div id="vitals" aria-label="Current resources"></div><button type="button" id="city-pulse-strip" class="city-pulse-strip hidden" title="Open The Wire"><span class="city-pulse-dot" aria-hidden="true">●</span> <span id="city-pulse-line">Wire standing by…</span></button></div>
+  <div id="status-strips"><div id="vitals" aria-label="Current resources"></div><button type="button" id="city-pulse-strip" class="city-pulse-strip hidden" title="Open The Wire"><span class="city-pulse-dot" aria-hidden="true">●</span> <span id="city-pulse-line">Wire standing by…</span></button><div id="hud-district-strip" class="d hidden" aria-label="Current district" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:11px;padding:3px 10px;border-top:1px solid rgba(255,255,255,.06);width:100%"></div></div>
   <div id="layout">
     <aside id="city-sidebar" aria-label="City navigation and character">
       <details id="city-directory">
@@ -8571,6 +8571,13 @@
     }
     if (capitalBalance) capitalBalance.textContent = me.onchainCrafting ? '—' : fmt(Math.floor(Number(me.omr) || 0));
     const gt = $('#go-travel'); if (gt) gt.onclick = openTravel;   // move from ANY screen
+    const dStrip = $('#hud-district-strip');
+    if (dStrip && window.OmertaUiHubs?.renderDistrictHudStrip) {
+      const stripHtml = window.OmertaUiHubs.renderDistrictHudStrip(me, rules);
+      dStrip.innerHTML = stripHtml;
+      dStrip.classList.toggle('hidden', !stripHtml);
+      dStrip.querySelectorAll('[data-go-tab]').forEach((b) => { b.onclick = () => setTab(b.dataset.goTab); });
+    }
     const chips = [];
     // LIVE countdowns (mins() ticks in place) — a short jail reads "0:08" and drains, not a static, wrong "1m"
     if (me.jailSeconds > 0) chips.push(['bad', `LOCKUP ${mins(me.jailSeconds)}`]);
@@ -8994,9 +9001,9 @@
 
   // ── tabs ──
   // tab labels come from the language packs (T falls back to English if a pack misses a key)
-  const TABS = Object.fromEntries(['start', 'profile', 'streets', 'pvp', 'kitchen', 'family', 'map', 'deeds', 'crew', 'discover', 'market', 'garage', 'empire', 'business',
+  const TABS = Object.fromEntries(['start', 'profile', 'streets', 'pvp', 'kitchen', 'family', 'map', 'deeds', 'crew', 'discover', 'market', 'garage', 'empire',
     'speakeasy', 'boxing', 'races', 'stable', 'scores', 'loans', 'portfolio', 'estate', 'life', 'pen', 'law',
-    'wire', 'store', 'city', 'den', 'port', 'desk', 'world', 'fieldwork', 'deck'].map((id) => [id, id === 'fieldwork' ? 'Quest Journal' : id === 'business' ? 'Business Desk' : T('t_' + id)]));
+    'wire', 'store', 'city', 'den', 'port', 'desk', 'world', 'fieldwork', 'deck'].map((id) => [id, id === 'fieldwork' ? 'Quest Journal' : T('t_' + id)]));
   // Player language, not implementation taxonomy. Quick jump accepts the job somebody has in mind.
   const TAB_SEARCH = {
     start: ['now', 'today', 'next move', 'home', 'missions'],
@@ -9006,8 +9013,7 @@
     life: ['heal', 'health', 'doc', 'train', 'skills', 'path', 'career', 'respec', 'bloodline doctrine', 'elder retire', 'sealed vendetta', 'retainers', 'directives'],
     city: ['city', 'the city', 'events', 'travel', 'district', 'prices', 'arbitrage', 'live players'],
     kitchen: ['cook', 'deal', 'drugs', 'crew wages', 'product'],
-    empire: ['business', 'racket', 'collect income', 'front', 'passive income'],
-    business: ['business desk', 'company', 'production', 'manufacturing', 'orders', 'courier', 'consignment', 'cash flow', 'reinvest', 'fronts', 'b2b supply', 'relocate', 'defiance', 'workshop'],
+    empire: ['business', 'business desk', 'racket', 'collect income', 'front', 'fronts', 'passive income', 'b2b supply', 'production', 'workshop', 'cash flow', 'relocate', 'defiance'],
     scores: ['heist', 'big score', 'crew job', 'contract'],
     market: ['buy order', 'sell order', 'black market', 'trade gear', 'sell boat', 'sell gun', 'precursor', 'contraband'],
     port: ['boat', 'convoy', 'freight', 'smuggle', 'shipment'],
@@ -9038,7 +9044,7 @@
   const TAB_GROUPS = [
     ['', ['start']],
     ['Streets', ['streets', 'garage', 'life', 'city', 'fieldwork', 'desk']],
-    ['Earners', ['kitchen', 'empire', 'business', 'scores', 'market', 'port']],
+    ['Earners', ['kitchen', 'empire', 'scores', 'market', 'port']],
     ['Vice', ['den', 'speakeasy', 'boxing', 'races', 'stable']],
     ['Blood', ['pvp', 'loans', 'law', 'pen', 'wire']],
     ['Family', ['family', 'world', 'map', 'deeds', 'crew', 'discover', 'profile']],
@@ -9074,8 +9080,9 @@
   // ── PROGRESSIVE DISCLOSURE BY BOOK CHAPTER (new characters only; existing keep all tabs) ──
   const TAB_CHAPTER = {
     start: 0, streets: 0, garage: 0, life: 0, city: 0, profile: 0, family: 0,
-    empire: 1, pvp: 1, pen: 1, fieldwork: 1, map: 1, kitchen: 1, scores: 1, market: 1, den: 1, boxing: 1, races: 1, port: 1, wire: 1, loans: 1, law: 1, discover: 1, crew: 1, portfolio: 1, store: 1,
-    speakeasy: 2, stable: 2, estate: 2, deeds: 2, business: 2, world: 2, desk: 2,
+    empire: 1, kitchen: 1, scores: 1, market: 1, pvp: 1, law: 1, pen: 1, wire: 1, crew: 1, discover: 1, portfolio: 1,
+    fieldwork: 2, map: 2, port: 2, loans: 2, den: 2, boxing: 2, races: 2, store: 2, speakeasy: 2, stable: 2,
+    estate: 3, deeds: 3, world: 3, desk: 3, business: 3,
     deck: 99,
   };
   const alltabsPref = () => localStorage.getItem('omerta_alltabs') === '1';
@@ -9327,6 +9334,7 @@
 
   let characterCheckoutOnly = false;
   function setTab(id, { characterOnly = false } = {}) {
+    if (id === 'business') id = 'empire';
     if (!TABS[id]) return;
     if (id !== 'fieldwork') destroyFieldwork();
     characterCheckoutOnly = id === 'portfolio' && characterOnly;
@@ -11673,7 +11681,9 @@
         : '<div class="d" style="color:var(--dim);margin-top:6px">No family holds a core district yet — weaken an NPC cartel in <b>City Events</b> or claim open ground in <b>The Family</b>.</div>'}
     </div>`;
 
-    t.innerHTML = `${atlasShell}<div id="map-territory-board"><div class="grid map-district-grid">${tiles}</div>${powerBoard}</div>`;
+    const mapHubHtml = window.OmertaUiHubs?.renderHubBar ? window.OmertaUiHubs.renderHubBar('map', 'citymap') : '';
+    const standingHtml = window.OmertaUiHubs?.renderDistrictStandingStrip ? window.OmertaUiHubs.renderDistrictStandingStrip(b.districtStanding) : '';
+    t.innerHTML = `${mapHubHtml}${standingHtml}${atlasShell}<div id="map-territory-board"><div class="grid map-district-grid">${tiles}</div>${powerBoard}</div>`;
 
     // Wire dynamic atlas interactivity (lens switcher, pin hover/select, dossier ambience, keyboard roving)
     const atlasEl = t.querySelector('.city-atlas');
@@ -12236,6 +12246,8 @@
         <div class="d" style="font-size:11px;margin-top:2px">Open: ${(n.open || []).map((x) => esc(x)).join(' · ') || '—'}${(n.coming || []).length ? ` <span style="color:var(--dim)">· opening: ${n.coming.map((x) => esc(x)).join(' · ')}</span>` : ''}</div>
         <button class="act" data-deed-district="${esc(d.id)}">explore properties here</button></div>`; }).join('')}</div>`;
     t.innerHTML = `
+      ${window.OmertaUiHubs?.renderHubBar ? window.OmertaUiHubs.renderHubBar('deeds', 'holdings') : ''}
+      ${window.OmertaUiHubs?.renderCompoundSynergyCard ? window.OmertaUiHubs.renderCompoundSynergyCard(b.compoundSynergy, 'deeds') : ''}
       <div class="card"><span class="t">City properties</span>
         <div class="d">1,000 gameplay Deeds · 1,000 paid mint Deeds · 500 partnership Deeds. From Level 25, earn a gameplay building's deed through a qualifying quest or by following its leads across the city. Each account has one lifetime gameplay claim. Existing deeds and secondary trades remain available.</div>
         <div class="d">Operating benefits require level 25 on your current character, however you acquired the property. Paid NFT minting is not available yet.</div>
@@ -12716,14 +12728,20 @@
     const myGuns = (me.guns || []).filter((gid) => gid !== me.gun);
     const myCargo = Object.entries(me.cargo || {}).filter(([, q]) => q > 0);
     const wgOrders = Array.isArray(wgBoard.orders) ? wgBoard.orders : [];
+    const openAuctionLots = Number(opp?.counts?.auctionLots || 0);
     t.innerHTML = `
+      ${window.OmertaUiHubs?.renderHubBar ? window.OmertaUiHubs.renderHubBar('market', 'market') : ''}
       ${window.OmertaInterconnect?.renderSignalBanner?.(me, 'market') || ''}
       ${window.OmertaInterconnect?.renderLiveDemandStrip?.(opp) || ''}
       ${window.OmertaInterconnect?.renderCrownEscalationCard?.(opp.crownEscalation) || ''}
       ${!allListings.length ? coachCard('Trade with other players', 'Auction cars or buy and sell goods at a fixed price. Pick up goods at the seller\'s dock. There are no listings right now; post one below or check back.') : ''}
       <div class="card" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px;border-color:var(--gold)">
-        <div><span class="t">🔥 Hot Loot Marketplace</span> <span class="d">Trade expirable &amp; Immortal Hot Gear directly with other players (5% house cut).</span></div>
-        <button type="button" class="act prime" id="mk-open-hotloot-market">🏪 Open Hot Loot Market →</button>
+        <div><span class="t">🔥 Unified Trading Floor · Hot Loot, Salvage &amp; Auctions</span> <span class="d">Trade Hot Gear (5% vig), bulk-salvage loose Common drops into WorldGraph steel + Artisan XP, or bid on ${openAuctionLots} live Estate auction lot${openAuctionLots === 1 ? '' : 's'}.</span></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="act prime" id="mk-open-hotloot-market">🏪 Hot Loot Market →</button>
+          <button type="button" class="act" id="mk-bulk-salvage-common" title="Salvage all unequipped, unlisted Common Hot Loot into WorldGraph steel/wire/parts + Artisan XP">⚒ Salvage Common → Steel</button>
+          <button type="button" class="act" data-go-tab="estate">🔨 Live Auctions (${openAuctionLots}) →</button>
+        </div>
       </div>
       <div class="row" style="flex-wrap:wrap"><label>Direction <select id="market-direction"><option value="all">All listings</option><option value="buy">Buy</option><option value="sell">Sell to orders</option></select></label>
         <label>Kind <select id="market-kind"><option value="all">All kinds</option><option value="good">Goods</option><option value="order">Buy orders</option><option value="car">Cars</option><option value="boat">Boats</option><option value="gun">Firearms</option><option value="precursor">Lab precursors</option><option value="contraband">Contraband lots</option></select></label>
@@ -12825,6 +12843,9 @@
       hotLootUiState.view = 'market';
       setTab('streets');
     };
+    const bulkSalv = t.querySelector('#mk-bulk-salvage-common');
+    if (bulkSalv) bulkSalv.onclick = () =>
+      act('POST', '/v1/hot-loot/salvage-bulk', { maxTier: 'common' }).then(rerender);
     const listCar = t.querySelector('#mk-listcar');
     if (listCar) listCar.onclick = () => {
       const body = { carId: t.querySelector('#mk-car').value, minBid: Number(t.querySelector('#mk-minbid').value) };
@@ -13112,13 +13133,19 @@ async function renderStart() {
             <button type="button" class="act${a.severity === 'ready' ? ' prime' : ''}" data-alert-id="${esc(a.id)}" data-alert-tab="${esc(a.tab)}"${a.id === 'city_intel' ? groundOff('Extracting city intel') : ''}>${esc(a.cta)}</button>
           </div>`).join('')}</div>
       </div>` : '';
-    const dayCard = (dy.items && dy.items.length) ? `
-      <div class="card" style="margin-bottom:12px"><span class="t">Today</span> <span class="chip ${dy.ready ? 'good' : ''}">${dy.ready} ready · ${dy.done}/${dy.total} done</span>
+    const dayCard = (dy.items && dy.items.length) ? (Number(dy.ready || 0) > 0 ? `
+      <div class="card" style="margin-bottom:12px"><span class="t">Today</span> <span class="chip good">${dy.ready} ready · ${dy.done}/${dy.total} done</span>
         <div style="margin-top:6px">${dy.items.map((it) => `
           <div class="row" role="button" tabindex="0" data-go-tab="${it.tab}" style="cursor:pointer;padding:4px 0;border-bottom:1px solid #1a1a22">
             <span>${DAY_ICON[it.state] || '○'} ${esc(it.label)}</span>
             <span class="d" style="font-size:11.5px;color:${it.state === 'ready' ? 'var(--neon)' : 'var(--dim)'}">${esc(it.detail)} ›</span>
-          </div>`).join('')}</div></div>` : '';
+          </div>`).join('')}</div></div>`
+      : `<details class="card" style="margin-bottom:12px"><summary style="cursor:pointer"><span class="t">Today</span> <span class="chip">${dy.done}/${dy.total} done</span></summary>
+        <div style="margin-top:6px">${dy.items.map((it) => `
+          <div class="row" role="button" tabindex="0" data-go-tab="${it.tab}" style="cursor:pointer;padding:4px 0;border-bottom:1px solid #1a1a22">
+            <span>${DAY_ICON[it.state] || '○'} ${esc(it.label)}</span>
+            <span class="d" style="font-size:11.5px;color:var(--dim)">${esc(it.detail)} ›</span>
+          </div>`).join('')}</div></details>`) : '';
     // THE PAYROLL — every crew you owe (the kitchen nut, the fronts' pad, the household, the family's
     // books) on ONE page in ONE vocabulary, each row saying HOW it pays (tester feedback: "paying the
     // guys in the kitchen is not the same as paying the guys in the empire — it's not consistent").
@@ -13582,7 +13609,7 @@ async function renderStart() {
         <div class="row" style="flex-wrap:wrap;gap:6px">${waiting.destinations.map(d=>`<button class="act" data-go-tab="${d.tab}">${esc(d.label)}</button>`).join('')}${typeof Notification !== 'undefined' && Notification.permission === 'default' ? '<button class="act" type="button" onclick="document.getElementById(\'btn-alerts\')?.click()">Alert me when clocks clear</button>' : ''}</div></details>` : ''}
       ${(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}
       <details class="start-tour"><summary>Find your path through the city</summary><div id="start-tour-content"></div></details>
-      <div class="start-daily">${!firstJobBeat ? paperCard : ''}${activationCard}${returnDigestCard}${morningBriefingCard}${flashpointCoopCard}${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
+      <div class="start-daily">${!firstJobBeat && !showDigestCard ? paperCard : ''}${activationCard}${returnDigestCard}${morningBriefingCard}${flashpointCoopCard}${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
       ${sect('start-missions', 'Family missions', 'Story jobs, requirements, and rewards', missionsMarkup, Boolean(ob.allDone || Number(me?.level || 1) >= 2))}
       ${sect('start-outreach', 'Your crew starts with a name', `Overdrives, referral links, sharing, and the recruiters${ob.referral?.canClaim ? ' · name who sent you' : ''}`, outreachMarkup)}
       ${sect('start-city', 'Around the city', 'Events, the weekly bulletin, and your people', `${primeCard}${bulletinBanner}${chronicleCard}${eventStrip}${resultsStrip}${!(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}`)}
@@ -16782,7 +16809,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       { v: String(owned.length), label: 'fronts' },
     ]) : '';
     t.innerHTML = `
+      ${window.OmertaUiHubs?.renderHubBar ? window.OmertaUiHubs.renderHubBar('empire', 'empire') : ''}
       ${empHero}
+      ${window.OmertaUiHubs?.renderEmpireRollupCard ? window.OmertaUiHubs.renderEmpireRollupCard(frontsReply.body?.empireRollup) : ''}
       ${window.OmertaInterconnect ? window.OmertaInterconnect.renderSignalBanner(me, 'empire') : ''}
       ${!owned.length ? coachCard('Earn from a business', 'Buy a front from the catalog once you reach its required level. It earns cash while you are away and charges upkeep. Rivals can shake it down or seize it, and the Bureau can raid. Collect often to leave less cash exposed.') : ''}
       ${owned.length ? `<div class="card" style="border-color:var(--blood)"><span class="t" style="color:var(--bad)">⚠ YOUR EMPIRE IS RISK CAPITAL</span>
@@ -16795,7 +16824,6 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="d">lifetime cash washed through your own fronts, back when the wash years ran — $${fmt(me.launderer.washed || 0)} <span style="color:var(--dim)">(a closed book: laundering is history, the title survives death)</span>
         ${(me.frontTitles || []).map((x) => `<span class="chip good">${x}</span>`).join(' ')}
         · <a href="#" id="launderer-board">the biggest money-men →</a></div><div id="launderer-lb"></div></div>` : ''}
-      ${hubBar('empire', [['empire', 'Contested Fronts & Rackets'], ['business', 'Business Desk (Production & B2B)']])}
       <h2 data-retro-empire-target="fronts">Your Contested Fronts (${owned.length})
         <button class="act" data-do="POST /v1/business/collect" style="margin-left:8px"${groundOff('The take')}>collect all</button>
         <button class="act" data-do="POST /v1/business/upkeep">pay the pad${(() => { const o = owned.reduce((a, b) => a + (Number(b.upkeepOwed) || 0), 0); return o > 0 ? ` — $${fmt(o)} owed` : ''; })()}</button></h2>
@@ -17746,6 +17774,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const streets = ((await api('GET', '/v1/streets')).body?.streets || []).filter((s) => s.id !== me.id);
     if (!current()) return;
     t.innerHTML = `
+      ${window.OmertaUiHubs?.renderHubBar ? window.OmertaUiHubs.renderHubBar('loans', 'market') : ''}
       <!-- WANTED means NPC bounty hunters are rolling to kill you every worker tick. It surfaced as
            a button on the LAST line of the screen, under the paper market. -->
       ${me.wanted ? `<div class="card threat" style="border-color:var(--blood);margin-bottom:12px">
@@ -17834,6 +17863,17 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
                 : `<input data-loanask="${l.id}" placeholder="ask $" size="8"> <button class="act" data-loansell="${l.id}">sell the paper</button>`}`}</div>`).join('')}</div>`
         : '<span class="d" style="color:var(--dim)">no active debts either way</span>'}
 
+      ${(b.collectedDefaulters || []).length ? `
+      <h2 style="margin-top:12px">Defaulted Paper — Escalate to Wet Work <span class="d" style="font-size:11px">(borrowers who still owe shortfall on your collected book)</span></h2>
+      <div class="grid">${b.collectedDefaulters.map((df) => `
+        <div class="card" style="border-color:var(--blood)"><span class="t">💸 ${esc(df.borrower)}</span> ${df.welsher ? '<span class="chip bad">WELSHER</span>' : ''}
+          <div class="d">Unpaid shortfall: <b>$${fmt(df.shortfall || 0)}</b> · min Wet Work contract $${fmt(df.minBounty || 1000)}</div>
+          ${df.canPostBounty ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <input data-loanbounty-amt="${esc(df.loanId)}" type="number" min="${df.minBounty || 1000}" value="${Math.max(Number(df.minBounty || 1000), Number(df.shortfall || 0))}" style="width:110px">
+            <button class="act prime" data-loanbounty="${esc(df.loanId)}" style="border-color:var(--blood)">🎯 Put Paper on Wet Work</button>
+          </div>` : ''}
+        </div>`).join('')}</div>` : ''}
+
       <h2 data-retro-loan-target="paper" style="margin-top:12px">The Paper Market <span class="d" style="font-size:11px">(buy a claim — the debt + collateral carry over)</span></h2>
       ${(b.paper || []).length ? `<div class="grid">${b.paper.map((p) => `
         <div class="card"><span class="t">$${fmt(p.owed)} claim — ask $${fmt(p.price)}</span>
@@ -17862,6 +17902,12 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       const carInp = t.querySelector(`[data-loancar="${btn.dataset.loantake}"]`);
       const body = carInp && carInp.value.trim() ? { carId: carInp.value.trim() } : {};
       act('POST', `/v1/loans/${btn.dataset.loantake}/take`, body).then(() => renderLoans());
+    });
+    t.querySelectorAll('[data-loanbounty]').forEach((btn) => btn.onclick = () => {
+      const lid = btn.dataset.loanbounty;
+      const amtInp = t.querySelector(`[data-loanbounty-amt="${lid}"]`);
+      const amount = Number(amtInp?.value || 0);
+      act('POST', `/v1/loans/${lid}/bounty`, { kind: 'kill', ...(amount > 0 ? { amount } : {}) }).then(() => renderLoans());
     });
     t.querySelectorAll('[data-loando]').forEach((btn) => btn.onclick = async () => {
       const [what, id] = btn.dataset.loando.split(':');
@@ -18520,6 +18566,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     if (ab.galaBuffActive) activeEstatePerks.push('🥂 Gala buff active (+5% crime/trade prestige)');
     t.innerHTML = `
       ${window.OmertaUiHubs?.renderHubBar ? window.OmertaUiHubs.renderHubBar('estate', 'holdings') : ''}
+      ${window.OmertaUiHubs?.renderCompoundSynergyCard ? window.OmertaUiHubs.renderCompoundSynergyCard(e.compoundSynergy, 'estate') : ''}
       ${e.tier === 0 ? coachCard('Build your estate', 'Spend $OMR to buy and furnish an estate. Display your rare cars, financial record, and kills there. The estate belongs to your account, so your heir inherits it.') : ''}
       <h2 data-retro-estate-target="property">${e.name ? esc(e.name) : esc(e.tierName || 'No Compound Yet')}
         <span class="d" style="font-size:12.5px">${e.tierName ? `· ${esc(e.tierName)} · ${fmt(e.spent)} $OMR sunk` : ''}</span>
@@ -18714,8 +18761,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         Welsh on a debt, rat, break an oath → a <b>Mad Dog</b> (no guard steps in front of you, no family swears a pact with you).</div>
       <div class="card" style="border-color:var(--gold,#c9a227)"><span class="t">THE BLOODLINE'S NAME <span class="d">(the legend — survives death)</span></span>
         <div class="d">high-water: <b style="color:var(--ok)">${hon.peak > 0 ? '+' : ''}${hon.peak ?? 0}</b> (${hon.peakTier || '—'}) · deepest infamy: <b style="color:var(--bad)">${hon.low ?? 0}</b> (${hon.lowTier || '—'}) · <a href="#" id="honor-board">the men of honor & the most feared →</a></div><div id="honor-lb"></div></div>
-      ${(sr.recaps || []).length ? `<div class="card"><span class="t">YOUR SEASONS <span class="d" style="font-size:11px">(the seasons your bloodline has closed — survives death)</span></span>
-        ${sr.recaps.map((s) => `<div class="d" style="margin-top:3px">Season ${s.season}: <b style="color:var(--gold)">${esc(s.title || '')}</b> — level ${s.level}${s.kills ? ` · ${s.kills} kill${s.kills === 1 ? '' : 's'}` : ''}${s.prestigeGained ? ` · +${s.prestigeGained} prestige` : ''}</div>`).join('')}</div>` : ''}
+      ${(sr.recaps || []).length ? `<details class="card" style="margin-bottom:8px"><summary style="cursor:pointer"><span class="t">YOUR SEASONS (${sr.recaps.length}) <span class="d" style="font-size:11px">(archive — survives death)</span></span></summary>
+        ${sr.recaps.map((s) => `<div class="d" style="margin-top:3px">Season ${s.season}: <b style="color:var(--gold)">${esc(s.title || '')}</b> — level ${s.level}${s.kills ? ` · ${s.kills} kill${s.kills === 1 ? '' : 's'}` : ''}${s.prestigeGained ? ` · +${s.prestigeGained} prestige` : ''}</div>`).join('')}</details>` : ''}
 
       ${window.OmertaInterconnect?.renderSkillGrid?.(me, ms, db) || ''}
       <h2 data-retro-dossier-target="life-trades">The Trades <span class="d" style="font-size:11px">(learned by DOING — every job, deal, race and bout schools its craft · dies with the street, your heir keeps ${Math.round((ms.heirKeepBps ?? 2500) / 100)}% of the schooling)</span></h2>
@@ -18733,7 +18780,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             <button class="act" data-trait="${k.id}:dynast" data-confirm="Permanent. The Dynast hands your heir HALF this trade's schooling.">Dynast</button></div>` : ''}
           ${k.nextAt != null ? `<div class="bar" style="margin-top:4px"><div class="fill" style="width:${Math.min(100, Math.round(100 * (k.xp - (k.lvl > 1 ? (ms.xpDivisor ?? 15) * (k.lvl - 1) * (k.lvl - 1) : 0)) / Math.max(1, k.nextAt - (k.lvl > 1 ? (ms.xpDivisor ?? 15) * (k.lvl - 1) * (k.lvl - 1) : 0))))}%"></div></div>` : ''}</div>`).join('')}</div>
 
-      <h2 data-retro-dossier-target="life-skills">The Build <span class="d" style="font-size:11px">(${sk.points?.available ?? 0} of ${sk.points?.total ?? 0} points free · 1 per ${sk.lvlPerPoint || 4} levels · dies with the street)</span>
+      <h2 data-retro-dossier-target="life-skills">Talents &amp; Actives <span class="d" style="font-size:11px">(${sk.points?.available ?? 0} of ${sk.points?.total ?? 0} talent points free · 1 per ${sk.lvlPerPoint || 4} levels · dies with the street)</span>
         <button class="act" data-do="POST /v1/skills/respec" data-confirm="Respec your skill build?|Spends ${sk.respecOmr || 60} $OMR to wipe and refund every allocated skill point.|Respec ($OMR)" style="margin-left:6px">respec (${sk.respecOmr || 60} $OMR)</button>
         <button class="act" id="skills-respec-cash" style="margin-left:4px">respec cash ($${fmt(sk.respecCash || 75000)})</button></h2>
       <div class="d" style="font-size:11px;margin:-4px 0 6px;color:var(--dim)">Bloodline (prestige ${sk.prestige ?? 0}):

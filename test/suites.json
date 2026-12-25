@@ -241,6 +241,7 @@
     "node test/interconnected-economy-stats.js",
     "node test/skill-grid-mastery-diaries.js",
     "node test/wave5-parity-signal-speed.js",
-    "node test/wave5-liquidity-perf-ux.js"
+    "node test/wave5-liquidity-perf-ux.js",
+    "node test/wave6-cohesion-unification.js"
   ]
 }

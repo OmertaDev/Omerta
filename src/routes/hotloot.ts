@@ -30,6 +30,10 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       HL.activateHotBurner(ch, req.params.id, client, h)));
 
+  app.post('/v1/hot-loot/salvage-bulk', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      HL.salvageBulkHotLoot(ch, { maxTier: req.body?.maxTier }, client, h)));
+
   app.post('/v1/hot-loot/:id/salvage', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       HL.salvageHotLoot(ch, req.params.id, client, h)));

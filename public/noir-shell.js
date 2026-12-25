@@ -50,7 +50,7 @@
     streets: ['streets', 'garage', 'life', 'pvp', 'law', 'pen', 'wire', 'den', 'speakeasy', 'boxing', 'races', 'stable'],
     map: ['map', 'city', 'world', 'deeds', 'discover', 'desk', 'fieldwork'],
     family: ['family', 'crew'],
-    empire: ['empire', 'business', 'kitchen', 'scores', 'market', 'port', 'portfolio', 'loans'],
+    empire: ['empire', 'kitchen', 'scores', 'market', 'port', 'portfolio', 'loans'],
   };
   const optional = '.ux-progression[data-ux-progression]:not([data-ux-primary="true"]),.ux-story[data-ux-story],.ux-world-panel,.ux-identity,.ux-community[data-community-host],#ux-coordination,[data-investigation-ux]';
   const nativeOptional = 'details.ux-tactics[data-ux-tactics],details.ux-context-rules,details[data-investigation-ux]';

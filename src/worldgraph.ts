@@ -2,11 +2,14 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, P
 // Compact data-driven World Graph: conserved crafting recipes, branching mystery journals,
 // Crew operations, Deed Home interior/storage, and City 1.5 PvE drills.
 import crypto from 'node:crypto';
-import { GameError, assertStreetActor, characterStatPerks, effectiveStat, gainRespect, notify } from './game.ts';
+import { GameError, assertStreetActor, bumpMastery, characterStatPerks, effectiveStat, gainRespect, notify } from './game.ts';
+import { compoundSynergyOf } from './estate.ts';
 import {
+  DISTRICTS,
   MASTERY,
   assetEnergyCap,
   dayOf,
+  districtName,
   energyCapOf,
   hospitalized,
   jailed,
@@ -39,6 +42,46 @@ export interface MysterySkillCheck {
   readonly alias: 'bruiser' | 'mule' | 'talker';
   readonly label: string;
   readonly effect: string;
+}
+
+export const SKILL_GRID_ALTERNATIVES: Record<'bruiser' | 'pack_mule' | 'fast_talker', {
+  readonly tracks: readonly string[];
+  readonly minLvl: number;
+  readonly label: string;
+}> = Object.freeze({
+  bruiser: Object.freeze({
+    tracks: Object.freeze(['muscle', 'fists', 'wetwork']),
+    minLvl: 5,
+    label: 'Protection, Fisticuffs, or Wet Work L5+',
+  }),
+  pack_mule: Object.freeze({
+    tracks: Object.freeze(['wheels', 'seamanship', 'craft']),
+    minLvl: 5,
+    label: 'Wheels, Seamanship, or Artisan L5+',
+  }),
+  fast_talker: Object.freeze({
+    tracks: Object.freeze(['commerce', 'espionage', 'hospitality']),
+    minLvl: 5,
+    label: 'Commerce, Tradecraft, or Nightlife L5+',
+  }),
+});
+
+export function satisfiesMysterySkill(
+  ownedSkills: ReadonlySet<string>,
+  masteryXpByTrack: Readonly<Record<string, number>>,
+  requiredSkill: 'bruiser' | 'pack_mule' | 'fast_talker',
+): { ok: boolean; via: 'talent' | 'trade' | null; matchedTrack?: string; matchedLevel?: number } {
+  if (ownedSkills.has(requiredSkill)) return { ok: true, via: 'talent' };
+  const alt = SKILL_GRID_ALTERNATIVES[requiredSkill];
+  if (alt) {
+    for (const tr of alt.tracks) {
+      const lvl = masteryLvlOf(Number(masteryXpByTrack[tr] || 0));
+      if (lvl >= alt.minLvl) {
+        return { ok: true, via: 'trade', matchedTrack: tr, matchedLevel: lvl };
+      }
+    }
+  }
+  return { ok: false, via: null };
 }
 
 export interface MysteryChoiceOption {
@@ -1454,6 +1497,12 @@ export async function loadMysteryProjection(q: Queryable, accountId: unknown, ch
     [ch.id],
   )).rows;
   const ownedSkills = new Set(skillRows.map((r) => String(r.skill_id)));
+  const masteryRows = (await q.query<{ track_id: string; xp: string | number }>(
+    'SELECT track_id, xp FROM masteries WHERE character_id=$1',
+    [ch.id],
+  )).rows;
+  const masteryXpByTrack: Record<string, number> = {};
+  for (const mr of masteryRows) masteryXpByTrack[String(mr.track_id)] = Number(mr.xp || 0);
   const charInv = await inventoryBoard(q, { scope: 'character', id: ch.id });
   const heldTemplates = new Set(charInv.items.filter((i) => i.state === 'active').map((i) => i.templateId));
   const curHeat = Number(ch.heat || 0);
@@ -1516,8 +1565,17 @@ export async function loadMysteryProjection(q: Queryable, accountId: unknown, ch
       if (node.type === 'choice' && Array.isArray(node.options) && node.options.length > 0) {
         actions = node.options.map((opt) => {
           const optBlocked: Array<Record<string, unknown>> = [...blockedBy];
-          if (opt.requiredSkill && !ownedSkills.has(opt.requiredSkill)) {
-            optBlocked.push({ code: 'skill', skillId: opt.requiredSkill, required: opt.requiredSkill });
+          if (opt.requiredSkill) {
+            const check = satisfiesMysterySkill(ownedSkills, masteryXpByTrack, opt.requiredSkill);
+            if (!check.ok) {
+              const alt = SKILL_GRID_ALTERNATIVES[opt.requiredSkill as keyof typeof SKILL_GRID_ALTERNATIVES];
+              optBlocked.push({
+                code: 'skill',
+                skillId: opt.requiredSkill,
+                required: opt.requiredSkill,
+                ...(alt ? { skillGridAlternative: alt } : {}),
+              });
+            }
           }
           if (opt.maxHeat != null && curHeat > opt.maxHeat) {
             optBlocked.push({ code: 'heat', maxHeat: opt.maxHeat, current: Math.round(curHeat), message: `Requires street heat ≤ ${opt.maxHeat}.` });
@@ -1563,7 +1621,12 @@ export async function loadMysteryProjection(q: Queryable, accountId: unknown, ch
           ...(o.consequence ? { consequence: o.consequence } : {}),
           ...(o.heatDelta ? { heatDelta: o.heatDelta } : {}),
           ...(o.maxHeat != null ? { maxHeat: o.maxHeat } : {}),
-          ...(o.skillCheck ? { skillCheck: o.skillCheck } : {}),
+          ...(o.skillCheck ? {
+            skillCheck: {
+              ...o.skillCheck,
+              skillGridAlternative: SKILL_GRID_ALTERNATIVES[o.skillCheck.skill as keyof typeof SKILL_GRID_ALTERNATIVES] || null,
+            },
+          } : {}),
           chosen: committedChoice?.choice_id === o.id,
         })),
       } : {}),
@@ -1712,6 +1775,7 @@ export async function completeMysteryNode(
   graphId: unknown,
   nodeId: unknown,
   interactionId: unknown,
+  h?: ActionContext,
 ) {
   assertStreetActor(ch, { msgs: { jailed: 'Cannot work a mystery lead from lockup.' } });
   const graph = resolveMysteryGraph(graphId) as MysteryGraphDef | null;
@@ -1787,6 +1851,9 @@ export async function completeMysteryNode(
   } else {
     await client.query(`UPDATE mystery_instances SET updated_at=now() WHERE id=$1`, [inst.id]);
   }
+  if (h) {
+    try { await bumpMastery(client, h, ch, 'espionage', 'worldgraph_mystery'); } catch { /* non-blocking trade XP */ }
+  }
   return loadMysteryProjection(client, accountId, ch, graphId);
 }
 
@@ -1798,6 +1865,7 @@ export async function chooseMysteryOption(
   nodeId: unknown,
   optionId: unknown,
   interactionId?: unknown,
+  h?: ActionContext,
 ) {
   assertStreetActor(ch, { msgs: { jailed: 'Cannot commit a mystery choice from lockup.' } });
   const graph = resolveMysteryGraph(graphId) as MysteryGraphDef | null;
@@ -1842,11 +1910,27 @@ export async function chooseMysteryOption(
   if (node.district && ch.loc !== node.district) throw new GameError('location', `Visit ${node.district} first.`, { district: node.district });
   if (node.minLevel && levelOf(Number(ch.respect || 0)) < node.minLevel) throw new GameError('level', `Requires level ${node.minLevel}.`);
   if (option.requiredSkill) {
-    const has = (await client.query(
+    const hasSkillRow = (await client.query(
       'SELECT 1 FROM character_skills WHERE character_id=$1 AND skill_id=$2 LIMIT 1',
       [ch.id, option.requiredSkill],
     )).rows[0];
-    if (!has) throw new GameError('skill', `Requires the ${option.skillCheck?.label || option.requiredSkill} skill.`);
+    let satisfied = Boolean(hasSkillRow);
+    if (!satisfied) {
+      const mRows = (await client.query<{ track_id: string; xp: string | number }>(
+        'SELECT track_id, xp FROM masteries WHERE character_id=$1',
+        [ch.id],
+      )).rows;
+      const mMap: Record<string, number> = {};
+      for (const mr of mRows) mMap[String(mr.track_id)] = Number(mr.xp || 0);
+      satisfied = satisfiesMysterySkill(new Set<string>(), mMap, option.requiredSkill).ok;
+    }
+    if (!satisfied) {
+      const alt = SKILL_GRID_ALTERNATIVES[option.requiredSkill];
+      throw new GameError(
+        'skill',
+        `Requires ${option.skillCheck?.label || option.requiredSkill}${alt ? ` (or ${alt.label})` : ''}.`,
+      );
+    }
   }
   const curHeat = Number(ch.heat || 0);
   if (option.maxHeat != null && curHeat > option.maxHeat) {
@@ -1894,6 +1978,9 @@ export async function chooseMysteryOption(
     );
   }
   await client.query(`UPDATE mystery_instances SET updated_at=now() WHERE id=$1`, [inst.id]);
+  if (h) {
+    try { await bumpMastery(client, h, ch, 'espionage', 'worldgraph_mystery'); } catch { /* non-blocking trade XP */ }
+  }
   const proj = await loadMysteryProjection(client, accountId, ch, graphId);
   return { ...proj, op: 'worldgraph_mystery_choice', choiceId: option.id, heatAdded };
 }
@@ -3360,8 +3447,11 @@ export async function getHomeInterior(pool: Queryable, ch: CharacterRecord, rawH
     [ch.id],
   )).rows[0] || null;
   const buffBonuses = buff ? computeHomeRoomBonuses(safeParseFurnishings(buff.activity_layout_json)) : null;
+  const compoundSynergy = await compoundSynergyOf(pool, ch.account_id);
+  const extraStorageSlots = mine && compoundSynergy.active ? compoundSynergy.extraStorageSlots : 0;
   return {
     district: ch.loc,
+    compoundSynergy,
     home: deed ? {
       key: deed.name_lc,
       name: deed.name,
@@ -3376,7 +3466,8 @@ export async function getHomeInterior(pool: Queryable, ch: CharacterRecord, rawH
       district: deed.district,
       furnishings: roomFurnishings,
       bonuses: roomBonuses,
-      storageCapacity: roomBonuses.storageCapacity,
+      storageCapacity: roomBonuses.storageCapacity + extraStorageSlots,
+      compoundStorageBonus: extraStorageSlots,
       ...(mine ? {
         storedCount: storedRows.length,
         storedItems: storedRows.map((r) => ({
@@ -3415,7 +3506,7 @@ export async function getHomeInterior(pool: Queryable, ch: CharacterRecord, rawH
       active: true,
       activityId: buff.activity_id,
       puzzleId: buff.puzzle_id,
-      crimeOddsBonus: 0.05,
+      crimeOddsBonus: Number((0.05 + (compoundSynergy.active ? compoundSynergy.prepCrimeOddsBonus : 0)).toFixed(2)),
       heistOddsBonus: Number((0.05 + (buffBonuses?.heistPrepBonus || 0)).toFixed(2)),
       crimePuzzleClarityBonus: buffBonuses?.crimePuzzleClarityBonus || 0,
       expiresAt: new Date(buff.expires_at).toISOString(),
@@ -3450,15 +3541,17 @@ export async function storeHomeItem(
   )).rows[0];
   if (!room) throw new GameError('home_not_activated', 'Activate your deed home interior first.');
   const bonuses = computeHomeRoomBonuses(safeParseFurnishings(room.layout_json), String(deed.district));
+  const compoundSynergy = await compoundSynergyOf(client, ch.account_id);
+  const effectiveStorageCap = bonuses.storageCapacity + (compoundSynergy.active ? compoundSynergy.extraStorageSlots : 0);
   const storedCount = Number((await client.query<{ n: string }>(
     `SELECT COUNT(*)::int AS n FROM item_instances
       WHERE owner_scope='account' AND owner_id=$1 AND state='stored'`,
     [ch.account_id],
   )).rows[0]?.n || 0);
-  if (storedCount >= bonuses.storageCapacity) {
+  if (storedCount >= effectiveStorageCap) {
     throw new GameError(
       'home_storage_full',
-      `Deed room storage is full (${storedCount}/${bonuses.storageCapacity}). Place a wall_safe for +3 slots or retrieve an item first.`,
+      `Deed room storage is full (${storedCount}/${effectiveStorageCap}). Place a wall_safe, link an Estate Vault/Staff, or retrieve an item first.`,
     );
   }
   const item = await storeAccountItem(client, String(ch.account_id), itemId);
@@ -3468,7 +3561,7 @@ export async function storeHomeItem(
     homeKey: String(room.home_key),
     item,
     storedCount: storedCount + 1,
-    storageCapacity: bonuses.storageCapacity,
+    storageCapacity: effectiveStorageCap,
   };
 }
 
@@ -3733,7 +3826,9 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
     throw new GameError('already_solved', 'You already solved this hosted room puzzle.');
   }
   const nowMs = Date.now();
-  const expiresAt = new Date(nowMs + 6 * 3600 * 1000);
+  const hostSynergy = await compoundSynergyOf(client, String(act.host_account_id || ch.account_id));
+  const durationMult = hostSynergy.active ? hostSynergy.prepBuffDurationMult : 1;
+  const expiresAt = new Date(nowMs + Math.round(6 * 3600 * 1000 * durationMult));
   const existingBuff = (await client.query('SELECT character_id, expires_at FROM city_home_prep_buffs WHERE character_id=$1 FOR UPDATE', [ch.id])).rows[0];
   const buffAlreadyActive = !!existingBuff?.expires_at && new Date(existingBuff.expires_at).getTime() > nowMs;
   if (existingBuff) {
@@ -4674,5 +4769,133 @@ export async function getHomeActivityHistory(db: Queryable, ch: CharacterRecord)
       puzzleId: r.puzzle_id,
       completedAt: new Date(r.completed_at).toISOString(),
     })),
+  };
+}
+
+export interface DistrictStandingEntry {
+  district: string;
+  districtName: string;
+  isHere: boolean;
+  score: number;
+  tier: string;
+  nextTierAt: number | null;
+  residentFavor: number;
+  diariesClaimed: number;
+  storyCompleted: boolean;
+  hasKeepsake: boolean;
+  ownsDeed: boolean;
+  streetFavorsFilled: number;
+  perks: {
+    travelDiscountPct: number;
+    heatCoolBonusPct: number;
+  };
+}
+
+const STANDING_TIERS: ReadonlyArray<{ at: number; name: string; travelDiscountPct: number; heatCoolBonusPct: number }> = Object.freeze([
+  { at: 85, name: 'Made on the Block', travelDiscountPct: 15, heatCoolBonusPct: 10 },
+  { at: 60, name: 'Respected',         travelDiscountPct: 10, heatCoolBonusPct: 7 },
+  { at: 35, name: 'Connected',         travelDiscountPct: 6,  heatCoolBonusPct: 4 },
+  { at: 15, name: 'Known Face',        travelDiscountPct: 3,  heatCoolBonusPct: 2 },
+  { at: 0,  name: 'Stranger',          travelDiscountPct: 0,  heatCoolBonusPct: 0 },
+]);
+
+export function standingTierOf(score: number) {
+  const s = Math.max(0, Math.min(100, Math.floor(Number(score || 0))));
+  for (let i = 0; i < STANDING_TIERS.length; i++) {
+    if (s >= STANDING_TIERS[i].at) {
+      return {
+        tier: STANDING_TIERS[i].name,
+        nextTierAt: i > 0 ? STANDING_TIERS[i - 1].at : null,
+        travelDiscountPct: STANDING_TIERS[i].travelDiscountPct,
+        heatCoolBonusPct: STANDING_TIERS[i].heatCoolBonusPct,
+      };
+    }
+  }
+  return { tier: 'Stranger', nextTierAt: 15, travelDiscountPct: 0, heatCoolBonusPct: 0 };
+}
+
+export async function districtStandingBoard(db: Queryable, ch: CharacterRecord) {
+  const ownerGen = Math.max(1, Math.floor(Number(ch.generation || 1)));
+  const [favorsByDistrict, diaryRes, storyRes, keepsakeRes, deedRes, streetFavorRes] = await Promise.all([
+    districtFavorsOf(db, String(ch.id), ownerGen),
+    db.query<{ district: string; n: string | number }>(
+      'SELECT district, COUNT(*)::int AS n FROM account_skill_diaries WHERE account_id=$1 GROUP BY district',
+      [ch.account_id],
+    ),
+    db.query<{ graph_id: string }>(
+      "SELECT graph_id FROM mystery_instances WHERE authority_account_id=$1 AND status='completed' AND graph_id LIKE 'district-%-story'",
+      [ch.account_id],
+    ),
+    db.query<{ template_id: string }>(
+      `SELECT template_id FROM item_instances
+        WHERE state='active' AND definition_hash IS NULL AND template_id LIKE 'item:district_%_keepsake'
+          AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))`,
+      [ch.account_id, ch.id],
+    ),
+    db.query<{ district: string }>(
+      'SELECT district FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL',
+      [ch.account_id],
+    ),
+    db.query<{ district: string; n: string | number }>(
+      "SELECT district, COUNT(*)::int AS n FROM favors WHERE runner_character=$1 AND status='filled' GROUP BY district",
+      [ch.id],
+    ),
+  ]);
+
+  const diaryCounts = new Map<string, number>(diaryRes.rows.map((r) => [String(r.district), Number(r.n || 0)]));
+  const completedStories = new Set<string>(storyRes.rows.map((r) => String(r.graph_id)));
+  const ownedKeepsakes = new Set<string>(keepsakeRes.rows.map((r) => String(r.template_id)));
+  const ownedDeedDistricts = new Set<string>(deedRes.rows.map((r) => String(r.district)));
+  const streetFavorCounts = new Map<string, number>(streetFavorRes.rows.map((r) => [String(r.district), Number(r.n || 0)]));
+
+  const districts: DistrictStandingEntry[] = (DISTRICTS as Array<{ id: string; name?: string }>).map((d) => {
+    const id = String(d.id);
+    const residentFavor = Math.max(0, Math.min(3, Number(favorsByDistrict[id] || 0)));
+    const diariesClaimed = Math.max(0, Math.min(4, Number(diaryCounts.get(id) || 0)));
+    const storyCompleted = completedStories.has(`district-${id}-story`);
+    const hasKeepsake = ownedKeepsakes.has(`item:district_${id}_keepsake`);
+    const ownsDeed = ownedDeedDistricts.has(id);
+    const streetFavorsFilled = Math.max(0, Number(streetFavorCounts.get(id) || 0));
+
+    // Deterministic 0–100 District Standing unifying resident favor, diaries, story arcs, keepsakes, deeds, & favors.
+    const score = Math.min(
+      100,
+      residentFavor * 10
+        + diariesClaimed * 10
+        + (storyCompleted ? 15 : 0)
+        + (hasKeepsake ? 5 : 0)
+        + (ownsDeed ? 10 : 0)
+        + Math.min(10, streetFavorsFilled * 2),
+    );
+    const tierInfo = standingTierOf(score);
+    return {
+      district: id,
+      districtName: districtName(id),
+      isHere: String(ch.loc || '') === id,
+      score,
+      tier: tierInfo.tier,
+      nextTierAt: tierInfo.nextTierAt,
+      residentFavor,
+      diariesClaimed,
+      storyCompleted,
+      hasKeepsake,
+      ownsDeed,
+      streetFavorsFilled,
+      perks: {
+        travelDiscountPct: tierInfo.travelDiscountPct,
+        heatCoolBonusPct: tierInfo.heatCoolBonusPct,
+      },
+    };
+  });
+
+  const current = districts.find((d) => d.isHere) || districts[0] || null;
+  const totalScore = districts.reduce((sum, d) => sum + d.score, 0);
+  const madeDistricts = districts.filter((d) => d.score >= 85).length;
+  return {
+    currentDistrict: current,
+    districts,
+    totalScore,
+    maxScore: districts.length * 100,
+    madeDistricts,
   };
 }

@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnerRef, Poo
 // Business Empire — the PREMIUM, acquired-later personal front layer. Distinct from the flat
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, characterStatPerks, effectiveStat, skillMult, trunkCap, bumpMastery, masteryFx, withCharacter } from './game.ts';
-import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, seasonActFx, activeSyndicateSynergies, dynastyCrownPerksOf, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
+import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, SPEAKEASY, deedCornerOwed, deedController, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, seasonActFx, activeSyndicateSynergies, dynastyCrownPerksOf, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { activeOrdinance } from './commission.ts';
 import { recordRival, revengeOwed } from './rivals.ts';
@@ -1393,6 +1393,80 @@ export async function businessesOf(pool: DomainValue, characterId: DomainValue) 
     [characterId],
   )).rows;
   return businessesFromRows(rows);
+}
+
+export async function empireRollupOf(
+  pool: DomainValue,
+  characterId: DomainValue,
+  accountId: DomainValue,
+  businessesList: DomainValue[] = [],
+) {
+  const fronts = Array.isArray(businessesList) ? businessesList : [];
+  let frontsPending = 0;
+  let frontsUpkeepOwed = 0;
+  let frontsCold = 0;
+  for (const f of fronts) {
+    frontsPending += Math.max(0, Math.floor(Number(f.pending || 0)));
+    frontsUpkeepOwed += Math.max(0, Math.floor(Number(f.upkeepOwed || 0)));
+    if (f.cold) frontsCold++;
+  }
+  const [racketRes, batchRes, speakRes, deedRes] = await Promise.all([
+    pool.query('SELECT COUNT(*)::int AS n FROM character_rackets WHERE character_id=$1', [characterId]),
+    pool.query('SELECT done_at FROM batches WHERE character_id=$1', [characterId]),
+    pool.query('SELECT district_id, name, tier, income_at, shut_until FROM speakeasies WHERE owner_character=$1', [characterId]),
+    accountId
+      ? pool.query(
+          `SELECT name, district, corner_at, account_id, controller_account, control_until
+             FROM street_deeds
+            WHERE (account_id=$1 OR (controller_account=$1 AND control_until > now()))
+              AND onchain_token_id IS NULL`,
+          [accountId],
+        )
+      : Promise.resolve({ rows: [] }),
+  ]);
+  const nowMs = Date.now();
+  const racketsCount = Number(racketRes.rows[0]?.n || 0);
+  let kitchenReadyBatches = 0;
+  let kitchenActiveBatches = 0;
+  for (const b of batchRes.rows || []) {
+    if (new Date(b.done_at).getTime() <= nowMs) kitchenReadyBatches++;
+    else kitchenActiveBatches++;
+  }
+  let speakeasyOwned = 0;
+  let speakeasyPending = 0;
+  for (const s of speakRes.rows || []) {
+    speakeasyOwned++;
+    const shut = s.shut_until && new Date(s.shut_until).getTime() > nowMs;
+    if (!shut && s.income_at) {
+      const hrs = Math.min(Number(SPEAKEASY?.INCOME_CAP_H || 12), Math.max(0, (nowMs - new Date(s.income_at).getTime()) / 3600000));
+      const basePerHr = Number(SPEAKEASY?.BASE_INCOME_HR || 400) * (1 + Number(s.tier || 0) * 0.35);
+      speakeasyPending += Math.floor(hrs * basePerHr);
+    }
+  }
+  let deedOwned = 0;
+  let deedCornerPending = 0;
+  for (const d of deedRes.rows || []) {
+    if (String(d.account_id) === String(accountId)) deedOwned++;
+    if (deedController(d, nowMs) === accountId && d.corner_at) {
+      deedCornerPending += deedCornerOwed(d, nowMs);
+    }
+  }
+  const totalPendingCash = frontsPending + speakeasyPending + deedCornerPending;
+  return {
+    frontsCount: fronts.length,
+    frontsPending,
+    frontsUpkeepOwed,
+    frontsCold,
+    racketsCount,
+    kitchenReadyBatches,
+    kitchenActiveBatches,
+    speakeasyOwned,
+    speakeasyPending,
+    deedOwned,
+    deedCornerPending,
+    totalPendingCash,
+    hasActionablePassive: totalPendingCash > 0 || kitchenReadyBatches > 0 || frontsUpkeepOwed > 0,
+  };
 }
 
 // Wave 7 — Tier 2+ Owned-Front Back-Room Workshop (`POST /v1/business/:id/produce`):
