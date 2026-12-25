@@ -510,6 +510,7 @@ export async function buildServer() {
     if (!page) return reply.callNotFound();
     return page(req, reply);
   });
+  app.get('/game-core.css', serveStaticAsset('game-core.css', 'text/css; charset=utf-8', 'no-cache'));
   app.get('/omerta-ui.css', serveStaticAsset('omerta-ui.css', 'text/css; charset=utf-8', 'no-cache'));
   for (const [file, type] of [
     ['retro-console.css', 'text/css'], ['retro-console.js', 'application/javascript'], ['noir-ui.css', 'text/css'], ['noir-landing.css', 'text/css'], ['noir-shell.js', 'application/javascript'],
@@ -525,7 +526,7 @@ export async function buildServer() {
     ['ux-progression.js', 'application/javascript'], ['ux-progression.css', 'text/css'],
     ['ux-social.js', 'application/javascript'], ['ux-social.css', 'text/css'],
     ['ux-navigation.js', 'application/javascript'], ['ux-navigation.css', 'text/css'],
-    ['ux-session.js', 'application/javascript'], ['ux-flavor.js', 'application/javascript'], ['ux-interconnect.js', 'application/javascript'], ['ui-hubs.js', 'application/javascript'],
+    ['ux-session.js', 'application/javascript'], ['ux-flavor.js', 'application/javascript'], ['ux-interconnect.js', 'application/javascript'], ['ui-hubs.js', 'application/javascript'], ['screens/start-helpers.js', 'application/javascript'],
     ...['feel', 'tools', 'identity', 'story', 'community', 'quests', 'clues', 'task-puzzles', 'crime-minigame'].flatMap((name: DomainValue) => [[`ux-${name}.js`, 'application/javascript'], [`ux-${name}.css`, 'text/css']]),
     ['ux-workspace.js', 'application/javascript'], ['ux-world.js', 'application/javascript'], ['ux-world.css', 'text/css'],
     ['ux-investigation.js', 'application/javascript'], ['ux-investigation.css', 'text/css'],
@@ -1019,7 +1020,14 @@ export async function buildServer() {
   try { agentsMd = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'AGENT-PLAYER-GUIDE.md'), 'utf8'); } catch {
     try { agentsMd = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'AGENTS.md'), 'utf8'); } catch { /* headless */ }
   }
-  const serveAgents = async (req: DomainValue, reply: DomainValue) => reply.type('text/markdown; charset=utf-8').send(agentsMd);
+  const sendCachedText = (req: DomainValue, reply: DomainValue, contentType: string, body: string, maxAgeSec = 300) => {
+    const etag = `W/"${crypto.createHash('sha256').update(body).digest('hex').slice(0, 16)}"`;
+    reply.header('cache-control', `public, max-age=${maxAgeSec}`).header('etag', etag);
+    if (String(req.headers?.['if-none-match'] || '').trim() === etag) return reply.code(304).send();
+    return reply.type(contentType).send(body);
+  };
+  const serveAgents = async (req: DomainValue, reply: DomainValue) =>
+    sendCachedText(req, reply, 'text/markdown; charset=utf-8', agentsMd, 300);
   app.get('/agents', serveAgents);            // the clean external agent player guide
   app.get('/AGENTS.md', serveAgents);         // the conventional filename agents look for
   app.get('/.well-known/oauth-protected-resource', async (req: DomainValue, reply: DomainValue) => {
@@ -1035,7 +1043,9 @@ export async function buildServer() {
       ],
     };
   });
-  app.get('/llms.txt', async (req: DomainValue, reply: DomainValue) => reply.type('text/markdown; charset=utf-8').send(llmsTxt({ baseUrl })));
+  let llmsCache: string | null = null;
+  app.get('/llms.txt', async (req: DomainValue, reply: DomainValue) =>
+    sendCachedText(req, reply, 'text/markdown; charset=utf-8', (llmsCache ||= llmsTxt({ baseUrl })), 300));
   app.get('/robots.txt', async (req: DomainValue, reply: DomainValue) => reply.type('text/plain; charset=utf-8').send(siteRobots(baseUrl)));
   app.get('/sitemap.xml', async (req: DomainValue, reply: DomainValue) => reply.type('application/xml; charset=utf-8')
     .header('cache-control', 'public, max-age=3600').send(

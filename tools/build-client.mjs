@@ -13,6 +13,7 @@ const distDir = path.join(publicDir, 'dist');
 const checkOnly = process.argv.includes('--check');
 
 export const CLIENT_ASSETS = [
+  'game-core.css',
   'retro-console.js',
   'retro-console.css',
   'omerta-ui.css',
@@ -67,6 +68,7 @@ export const CLIENT_ASSETS = [
   'ux-flavor.js',
   'ux-interconnect.js',
   'ui-hubs.js',
+  'screens/start-helpers.js',
 ];
 
 export async function buildClientAssets({ write = true } = {}) {
@@ -90,7 +92,7 @@ export async function buildClientAssets({ write = true } = {}) {
     const outCode = result.code;
     const hash = crypto.createHash('sha256').update(outCode).digest('hex').slice(0, 12);
     const ext = path.extname(rel);
-    const base = rel.slice(0, -ext.length);
+    const base = rel.slice(0, -ext.length).replaceAll('/', '-');
     const outFile = `${base}.${hash}${ext}`;
 
     const srcLen = Buffer.byteLength(source, 'utf8');
@@ -132,7 +134,7 @@ export async function buildClientAssets({ write = true } = {}) {
         'player-experience.js',
         'ux-feedback.js', 'ux-progression.js', 'ux-social.js', 'ux-navigation.js',
         'ux-workspace.js', 'ux-world.js', 'ux-feel.js', 'ux-session.js',
-        'ux-flavor.js', 'ux-interconnect.js', 'ui-hubs.js', 'noir-shell.js', 'retro-console.js',
+        'ux-flavor.js', 'ux-interconnect.js', 'ui-hubs.js', 'screens/start-helpers.js', 'noir-shell.js', 'retro-console.js',
         'strategy-command.js', 'strategy-atmosphere.js',
       ],
     },
@@ -147,7 +149,7 @@ export async function buildClientAssets({ write = true } = {}) {
       ext: '.css',
       loader: 'css',
       files: [
-        'omerta-ui.css', 'world-fieldwork.css',
+        'game-core.css', 'omerta-ui.css', 'world-fieldwork.css',
         'ux-feedback.css', 'ux-progression.css', 'ux-social.css', 'ux-navigation.css',
         'ux-world.css', 'ux-feel.css', 'noir-ui.css',
       ],

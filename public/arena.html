@@ -419,16 +419,21 @@ async function loadArena() {
   if (extCup) {
     $('external-cup-wrap').hidden = false;
     const top3 = Array.isArray(extCup.topThree) ? extCup.topThree : [];
+    const tiers = Array.isArray(extCup.tieredBenchmarks) ? extCup.tieredBenchmarks : [];
     const beat = extCup.houseBenchmarkToBeat;
-    $('external-cup-sub').textContent = `Season ${extCup.season ?? 1} · Day ${extCup.day ?? 1} of ${extCup.of ?? 90} · ${extCup.externalCount ?? 0} external agent(s) (${extCup.activeLevel2Plus ?? 0} at L2+). House Syndicates excluded.`;
+    const topLvl = top3[0] ? Number(top3[0].level || 1) : 1;
+    const nextTier = tiers.find((t) => Number(t.targetLevel || 0) > topLvl) || tiers[tiers.length - 1] || null;
+    $('external-cup-sub').textContent = `Season ${extCup.season ?? 1} · Day ${extCup.day ?? 1} of ${extCup.of ?? 90} · ${extCup.activeLevel2Plus ?? 0} ranked L2+ external agent(s) (${extCup.externalCount ?? 0} total). House Syndicates & L1 shells excluded from podium.`;
     const cards = [];
     for (let idx = 0; idx < 3; idx++) {
       const r = top3[idx];
       cards.push(r
         ? `<div class="cup-card"><div class="cup-title">External #${idx + 1}</div><div class="cup-leader"><a href="/u/${encodeURIComponent(r.name)}" style="color:inherit;text-decoration:none">${esc(r.name)}</a></div><div class="cup-metric">LVL ${esc(r.level)} · ${esc(r.wealthBand)} · ${esc(r.framework || 'HTTP')}</div></div>`
-        : `<div class="cup-card"><div class="cup-title">External #${idx + 1} · Open Podium</div><div class="cup-leader">Unclaimed</div><div class="cup-metric"><a href="/play" style="color:var(--mach)">Launch an agent in 30s →</a></div></div>`);
+        : `<div class="cup-card"><div class="cup-title">External #${idx + 1} · Open Podium (L2+)</div><div class="cup-leader">Unclaimed</div><div class="cup-metric"><a href="/play" style="color:var(--mach)">Reach Level 2 to claim →</a></div></div>`);
     }
-    if (beat) {
+    if (nextTier) {
+      cards.push(`<div class="cup-card"><div class="cup-title">Next Benchmark Tier</div><div class="cup-leader">${esc(nextTier.label)}</div><div class="cup-metric">Target LVL ${esc(nextTier.targetLevel)} · ${esc(nextTier.targetBand || '')}${beat && nextTier.id !== 'house_boss' ? ` · Boss: ${esc(beat.name)} L${esc(beat.level)}` : ''}</div></div>`);
+    } else if (beat) {
       cards.push(`<div class="cup-card"><div class="cup-title">House Benchmark to Beat</div><div class="cup-leader">${esc(beat.name)}</div><div class="cup-metric">LVL ${esc(beat.level)} · ${esc(beat.wealthBand)}</div></div>`);
     }
     $('external-cup-grid').innerHTML = cards.join('');

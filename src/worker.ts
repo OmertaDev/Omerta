@@ -1046,10 +1046,12 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
             } catch (err: unknown) {
               if (isRpcRateLimitError(err)) {
                 rateLimitedThisTick = true;
-                const backoffMs = Math.min(5 * 60 * 1000, 65_000 * (2 ** Math.min(2, consecutiveRateLimits)));
+                const backoffMs = Math.min(15 * 60 * 1000, 65_000 * (2 ** Math.min(4, consecutiveRateLimits)));
                 consecutiveRateLimits++;
                 rateLimitUntilMs = Date.now() + backoffMs;
-                console.warn(`⏳ chain sync: RPC rate-limited (429) on ${label} — pausing chain sync for ${Math.round(backoffMs / 1000)}s`);
+                if (consecutiveRateLimits === 1 || consecutiveRateLimits % 3 === 0) {
+                  console.warn(`⏳ chain sync: RPC rate-limited (429) on ${label} (#${consecutiveRateLimits}) — pausing chain sync for ${Math.round(backoffMs / 1000)}s`);
+                }
                 return null;
               }
               throw err;
@@ -1140,10 +1142,12 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
           if (!rateLimitedThisTick) consecutiveRateLimits = 0;
         } catch (e: DomainValue) {
           if (isRpcRateLimitError(e)) {
-            const backoffMs = Math.min(5 * 60 * 1000, 65_000 * (2 ** Math.min(2, consecutiveRateLimits)));
+            const backoffMs = Math.min(15 * 60 * 1000, 65_000 * (2 ** Math.min(4, consecutiveRateLimits)));
             consecutiveRateLimits++;
             rateLimitUntilMs = Date.now() + backoffMs;
-            console.warn(`⏳ chain sync: RPC rate-limited (429) — pausing chain sync for ${Math.round(backoffMs / 1000)}s`);
+            if (consecutiveRateLimits === 1 || consecutiveRateLimits % 3 === 0) {
+              console.warn(`⏳ chain sync: RPC rate-limited (429) (#${consecutiveRateLimits}) — pausing chain sync for ${Math.round(backoffMs / 1000)}s`);
+            }
           } else {
             console.error('chain sync error', automatedWatcher ? e.keeperCode || 'chain_rpc_unavailable' : e.message);
           }
@@ -1155,8 +1159,10 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
         syncing = true;
         try { await syncTick(); } finally { syncing = false; }
       };
-      trackInterval(guardedSync, Number(process.env.CHAIN_POLL_MS || 60000));
-      console.log(`⛓  chain sync polling every ${Number(process.env.CHAIN_POLL_MS || 60000) / 1000}s, ${DEFAULT_CONFIRMATIONS} confirmations behind head`);
+      const defaultChainPollMs = process.env.VOUCHER_SIGNER_PK ? 60_000 : 120_000;
+      const chainPollMs = Number(process.env.CHAIN_POLL_MS || defaultChainPollMs);
+      trackInterval(guardedSync, chainPollMs);
+      console.log(`⛓  chain sync polling every ${chainPollMs / 1000}s, ${DEFAULT_CONFIRMATIONS} confirmations behind head`);
       await guardedSync();
     }
   }

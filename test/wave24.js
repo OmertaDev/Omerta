@@ -157,8 +157,9 @@ for (const needle of [
 }
 
 // ── #89: Tablet #bnav (<=1000px), dynamic single aria-current in setTab, retro #status-strips ──
-assert.ok(indexHtml.includes('@media (max-width: 1000px) {\n    #bnav { position: fixed;')
-  || indexHtml.includes('@media (max-width: 1000px) {\r\n    #bnav { position: fixed;'),
+const gameCoreCss = read('public/game-core.css');
+assert.ok(gameCoreCss.includes('@media (max-width: 1000px) {\n    #bnav { position: fixed;')
+  || gameCoreCss.includes('@media (max-width: 1000px) {\r\n    #bnav { position: fixed;'),
   '#89 #bnav fixed rule applies up to 1000px for tablets');
 assert.ok(indexHtml.includes('const activeBtn = groupBtn || bnavBtns.find((b) => b.hasAttribute(\'data-more\')) || null;'),
   '#89 setTab computes a single active #bnav button dynamically');
