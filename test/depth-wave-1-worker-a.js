@@ -16,6 +16,7 @@ import { STANDING_PILLARS } from '../src/standing.ts';
 process.env.CONVOY_MS = '600000';
 process.env.SOV_WINDOW_OPEN = 'on';
 process.env.RACE_CD_MS = '0';
+process.env.PEN_YARD_EVENT = 'quiet';
 
 const app = await buildServer();
 const pool = app.pool;

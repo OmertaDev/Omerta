@@ -926,6 +926,14 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/loans/:id/cancel': { operationId: 'cancelLoanOffer', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/loans/:id/repay': { operationId: 'repayPlayerLoan', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/loans/:id/collect': { operationId: 'collectDefaultedLoan', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/loans/:id/bounty': {
+    operationId: 'postLoanCollectionBounty',
+    requestSchema: { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', enum: ['kill', 'hospitalize'] }, amount: { type: 'integer', minimum: 250 }, hours: { type: 'integer', minimum: 1, maximum: 168 } } },
+  },
+  'POST /v1/hot-loot/salvage-bulk': {
+    operationId: 'salvageBulkHotLoot',
+    requestSchema: { type: 'object', additionalProperties: false, properties: { maxTier: { type: 'string', enum: ['common', 'uncommon'] } } },
+  },
   'POST /v1/loans/:id/sell': {
     operationId: 'listLoanPaperForSale',
     requestSchema: { type: 'object', additionalProperties: false, required: ['ask'], properties: { ask: { type: 'integer', minimum: 100 } } },
