@@ -1159,7 +1159,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
         syncing = true;
         try { await syncTick(); } finally { syncing = false; }
       };
-      const defaultChainPollMs = process.env.WITHDRAW_SIGNER_KEY ? 60_000 : 120_000;
+      const defaultChainPollMs = process.env.VOUCHER_SIGNER_PK ? 60_000 : 120_000;
       const chainPollMs = Number(process.env.CHAIN_POLL_MS || defaultChainPollMs);
       trackInterval(guardedSync, chainPollMs);
       console.log(`⛓  chain sync polling every ${chainPollMs / 1000}s, ${DEFAULT_CONFIRMATIONS} confirmations behind head`);
