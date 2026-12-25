@@ -1,6 +1,6 @@
 import type { DomainValue } from './types.ts';
 // THE OPPORTUNITY BOARD — the agent-liquidity feature. One authenticated read that aggregates every open
-import { GOODS, DISTRICTS, priceBlock, goodMinLevelOf, AUCTION, CASINO, RACES, STABLE, WORLD, auctionLotsOf, weekOf, megaMonumentAt, worldNpcOf, seasonActOf } from './rules.ts';
+import { GOODS, DISTRICTS, priceBlock, goodMinLevelOf, AUCTION, CASINO, RACES, STABLE, WORLD, auctionLotsOf, weekOf, megaMonumentAt, worldNpcOf, seasonActOf, loanOwed } from './rules.ts';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.ts';
 import { goodsLiquidityBoard, GOODS_MARKET } from './goodsmarket.ts';
 import { listContracts, bodyguardBoard } from './social.ts';
@@ -283,7 +283,23 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
          HAVING COUNT(*) >= 2
           ORDER BY COUNT(*) DESC, g.treasury DESC, d.holder_gang ASC
           LIMIT 1
-       ) t) AS crown_hegemon`,
+       ) t) AS crown_hegemon,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT l.id, l.principal, l.rate, l.hours, l.collateral_min, l.collateral_omr
+           FROM loans l
+           JOIN characters lc ON lc.id = l.lender_character AND lc.alive
+          WHERE l.status = 'open' AND l.offered_to IS NULL
+          ORDER BY l.principal DESC, l.offered_at DESC
+          LIMIT 20
+       ) t), '[]'::json) AS public_loans,
+       COALESCE((SELECT json_agg(t) FROM (
+         SELECT r.id, r.principal, r.max_vig_bps, r.due_hours, r.collateral_car_id, r.collateral_omr, r.expires_at
+           FROM collateral_loan_requests r
+           JOIN characters bc ON bc.id = r.borrower_id AND bc.alive
+          WHERE r.status = 'open' AND r.expires_at > now()
+          ORDER BY r.principal DESC, r.created_at DESC
+          LIMIT 20
+       ) t), '[]'::json) AS public_loan_requests`,
     [ch?.account_id || '', retainerStaleCutoff, curWeek, raidCutoff],
   ).then((r: DomainValue) => r.rows[0] || {});
 
@@ -343,6 +359,42 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     market = preloaded.marketBoard ? await preloaded.marketBoard : await marketBoard(pool);
     bgBoard = await bodyguardBoard(pool, ch?.id || null);
     batch = await loadBatchedCityBoards();
+  }
+
+  if (!ch && !preloaded.loanBoard) {
+    const pubOffers = Array.isArray(batch?.public_loans) ? (batch.public_loans as Array<Record<string, unknown>>) : [];
+    const pubReqs = Array.isArray(batch?.public_loan_requests) ? (batch.public_loan_requests as Array<Record<string, unknown>>) : [];
+    loans = {
+      offers: pubOffers.map((o) => {
+        const principal = Number(o.principal || 0);
+        const rate = Number(o.rate || 0);
+        return {
+          id: publicView ? null : String(o.id),
+          principal,
+          rate,
+          owed: loanOwed(principal, rate),
+          hours: Number(o.hours || 24),
+          secured: Number(o.collateral_min || 0) > 0 || Number(o.collateral_omr || 0) > 0,
+          mine: false,
+        };
+      }),
+      requests: pubReqs.map((r) => {
+        const principal = Number(r.principal || 0);
+        const rate = Number(r.max_vig_bps || 0) / 10000;
+        return {
+          id: publicView ? null : String(r.id),
+          principal,
+          rate,
+          owed: loanOwed(principal, rate),
+          hours: Number(r.due_hours || 72),
+          collateralCarId: r.collateral_car_id ? String(r.collateral_car_id) : null,
+          collateralCarVal: 0,
+          collateralOmr: Number(r.collateral_omr || 0),
+          expiresInSeconds: r.expires_at ? Math.max(0, Math.round((new Date(String(r.expires_at)).getTime() - nowMs) / 1000)) : null,
+          mine: false,
+        };
+      }),
+    };
   }
 
   const curAct = seasonActOf();

@@ -244,6 +244,7 @@
     "node test/wave5-liquidity-perf-ux.js",
     "node test/wave6-cohesion-unification.js",
     "node test/wave7-ops-funnel-parity-soak.js",
+    "node test/wave6-launch-ops-growth.js",
     "node test/wave8-novice-discovery-modular.js"
   ]
 }

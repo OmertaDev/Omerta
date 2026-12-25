@@ -1050,25 +1050,34 @@ export async function buildServer() {
   app.get('/sitemap.xml', async (req: DomainValue, reply: DomainValue) => reply.type('application/xml; charset=utf-8')
     .header('cache-control', 'public, max-age=3600').send(
       siteSitemap(baseUrl, { legalReady: { terms: legalPage('terms').ready, dmca: legalPage('dmca').ready } })));
-  let openApiCache: { json: string; etag: string } | null = null;
-  const openApiSliceCache: Record<string, { json: string; etag: string }> = {};
-  const serveCachedOpenApi = (req: DomainValue, reply: DomainValue, entry: { json: string; etag: string }) => {
-    reply.header('cache-control', 'public, max-age=300').header('etag', entry.etag);
-    if (String(req.headers?.['if-none-match'] || '').trim() === entry.etag) return reply.code(304).send();
-    return reply.type('application/json; charset=utf-8').send(entry.json);
-  };
-  const wrapOpenApi = (doc: DomainValue) => {
-    const json = JSON.stringify(doc);
-    return { json, etag: `W/"${crypto.createHash('sha256').update(json).digest('hex').slice(0, 16)}"` };
-  };
   app.get('/openapi.json', async (req: DomainValue, reply: DomainValue) =>
-    serveCachedOpenApi(req, reply, (openApiCache ||= wrapOpenApi(buildOpenApi(routeRegistry, { baseUrl })))));
+    sendCachedJson(req, reply, {
+      key: `openapi:full:${baseUrl}`,
+      ttlMs: 300_000,
+      cacheControl: 'public, max-age=300, stale-while-revalidate=3600',
+      compute: () => buildOpenApi(routeRegistry, { baseUrl }),
+    }));
   app.get('/openapi/core.json', async (req: DomainValue, reply: DomainValue) =>
-    serveCachedOpenApi(req, reply, (openApiSliceCache.core ||= wrapOpenApi(buildOpenApiSlice(routeRegistry, 'core', { baseUrl })))));
+    sendCachedJson(req, reply, {
+      key: `openapi:core:${baseUrl}`,
+      ttlMs: 300_000,
+      cacheControl: 'public, max-age=300, stale-while-revalidate=3600',
+      compute: () => buildOpenApiSlice(routeRegistry, 'core', { baseUrl }),
+    }));
   app.get('/openapi/syndicate.json', async (req: DomainValue, reply: DomainValue) =>
-    serveCachedOpenApi(req, reply, (openApiSliceCache.syndicate ||= wrapOpenApi(buildOpenApiSlice(routeRegistry, 'syndicate', { baseUrl })))));
+    sendCachedJson(req, reply, {
+      key: `openapi:syndicate:${baseUrl}`,
+      ttlMs: 300_000,
+      cacheControl: 'public, max-age=300, stale-while-revalidate=3600',
+      compute: () => buildOpenApiSlice(routeRegistry, 'syndicate', { baseUrl }),
+    }));
   app.get('/openapi/markets.json', async (req: DomainValue, reply: DomainValue) =>
-    serveCachedOpenApi(req, reply, (openApiSliceCache.markets ||= wrapOpenApi(buildOpenApiSlice(routeRegistry, 'markets', { baseUrl })))));
+    sendCachedJson(req, reply, {
+      key: `openapi:markets:${baseUrl}`,
+      ttlMs: 300_000,
+      cacheControl: 'public, max-age=300, stale-while-revalidate=3600',
+      compute: () => buildOpenApiSlice(routeRegistry, 'markets', { baseUrl }),
+    }));
   const pool = await makeDb();
   app.decorate('pool', pool);
   await app.register(jwt, {
@@ -3390,28 +3399,33 @@ export async function buildServer() {
     }));
   app.get('/v1/season/recap', { preHandler: auth }, async (req: DomainValue) => Season.seasonRecaps(pool, req.user.sub));
 
-  app.get('/v1/city', async (_req: DomainValue, reply: DomainValue) => {
-    reply.header('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
-    const day = dayOf(), block = priceBlock(), hr = cityHourOf();
-    return {
-      day, event: cityEventOf(day), lawEvent: cityLawEventOf(day),
-      clock: hr,
-      forecast: cityForecast(day),
-      weather: Object.fromEntries(DISTRICTS.map((d: DomainValue) => [d.id, Math.round(regionShockOf(d.id, Math.floor(block / 6)) * 1000) / 1000])),
-      season: (() => { const m = seasonModOf(), p = seasonPhaseOf(), a = seasonActOf();
-        return { idx: seasonIdxOf(), day: seasonDayOf() + 1, of: SEASON_LEN, daysLeft: seasonDaysLeft(),
-          mod: { id: m.id, name: m.name, blurb: m.blurb },
-          phase: { id: p.id, name: p.name, blurb: p.blurb, daysLeft: seasonPhaseLeft() },
-          act: { id: a.id, name: a.name, blurb: a.blurb, daysLeft: seasonActLeft(),
-            cartelRoutPityBonus: a.cartelRoutPityBonus, cartelRoutDropBonus: a.cartelRoutDropBonus,
-            highTierExposureMult: a.highTierExposureMult, sovPointsMult: a.sovPointsMult },
-          reckoning: p.id === 'reckoning' }; })(),
-      crownEscalation: await cachedCrownEscalation(),
-      skyline: await cachedSkyline(),
-      bulletin: bulletinPublic(),
-      tickerBallot: await cachedTickerBallot(),
-    };
-  });
+  app.get('/v1/city', async (req: DomainValue, reply: DomainValue) =>
+    sendCachedJson(req, reply, {
+      key: 'v1:city',
+      ttlMs: publicCacheTtlMs(15_000),
+      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+      compute: async () => {
+        const day = dayOf(), block = priceBlock(), hr = cityHourOf();
+        return {
+          day, event: cityEventOf(day), lawEvent: cityLawEventOf(day),
+          clock: hr,
+          forecast: cityForecast(day),
+          weather: Object.fromEntries(DISTRICTS.map((d: DomainValue) => [d.id, Math.round(regionShockOf(d.id, Math.floor(block / 6)) * 1000) / 1000])),
+          season: (() => { const m = seasonModOf(), p = seasonPhaseOf(), a = seasonActOf();
+            return { idx: seasonIdxOf(), day: seasonDayOf() + 1, of: SEASON_LEN, daysLeft: seasonDaysLeft(),
+              mod: { id: m.id, name: m.name, blurb: m.blurb },
+              phase: { id: p.id, name: p.name, blurb: p.blurb, daysLeft: seasonPhaseLeft() },
+              act: { id: a.id, name: a.name, blurb: a.blurb, daysLeft: seasonActLeft(),
+                cartelRoutPityBonus: a.cartelRoutPityBonus, cartelRoutDropBonus: a.cartelRoutDropBonus,
+                highTierExposureMult: a.highTierExposureMult, sovPointsMult: a.sovPointsMult },
+              reckoning: p.id === 'reckoning' }; })(),
+          crownEscalation: await cachedCrownEscalation(),
+          skyline: await cachedSkyline(),
+          bulletin: bulletinPublic(),
+          tickerBallot: await cachedTickerBallot(),
+        };
+      },
+    }));
   let crownEscCache: DomainRow = { at: 0, v: null };
   const cachedCrownEscalation = async () => {
     const ttl = publicCacheTtlMs(30_000);
