@@ -85,9 +85,8 @@ contract OmertaPositionManagerV2 is PositionManager {
         if (action == Actions.MINT_POSITION) {
             (PoolKey calldata poolKey, int24 tickLower, int24 tickUpper,,,, address owner,) = params.decodeMintParams();
             if (!privileged) {
-                if (_mapRecipient(owner) != caller || _isEip7702Delegation(caller) || !omr.isRecipient(caller)) {
-                    revert RestrictedRecipient();
-                }
+                if (_mapRecipient(owner) != caller) revert RestrictedRecipient();
+                _requireEligibleLp(caller);
                 _requireTwoSidedIfOmr(poolKey, tickLower, tickUpper);
             }
             mintedAtBlock[nextTokenId] = _blockNumber();
@@ -96,9 +95,8 @@ contract OmertaPositionManagerV2 is PositionManager {
             (PoolKey calldata poolKey, int24 tickLower, int24 tickUpper,,, address owner,) =
                 params.decodeMintFromDeltasParams();
             if (!privileged) {
-                if (_mapRecipient(owner) != caller || _isEip7702Delegation(caller) || !omr.isRecipient(caller)) {
-                    revert RestrictedRecipient();
-                }
+                if (_mapRecipient(owner) != caller) revert RestrictedRecipient();
+                _requireEligibleLp(caller);
                 _requireTwoSidedIfOmr(poolKey, tickLower, tickUpper);
             }
             mintedAtBlock[nextTokenId] = _blockNumber();
@@ -106,47 +104,23 @@ contract OmertaPositionManagerV2 is PositionManager {
         } else if (action == Actions.INCREASE_LIQUIDITY) {
             (uint256 tokenId,,,,) = params.decodeModifyLiquidityParams();
             if (!privileged) {
-                if (ownerOf(tokenId) != caller) revert RestrictedPositionOwner();
-                if (_isEip7702Delegation(caller) || !omr.isRecipient(caller)) revert RestrictedRecipient();
-                (PoolKey memory poolKey, PositionInfo info) = getPoolAndPositionInfo(tokenId);
-                if (info.hasSubscriber()) revert RestrictedTransfer();
-                _requireTwoSidedIfOmr(poolKey, info.tickLower(), info.tickUpper());
+                _requireIncreaseEligible(tokenId, caller);
             }
             mintedAtBlock[tokenId] = _blockNumber();
             mintedAtTime[tokenId] = uint64(block.timestamp);
         } else if (action == Actions.INCREASE_LIQUIDITY_FROM_DELTAS) {
             (uint256 tokenId,,,) = params.decodeIncreaseLiquidityFromDeltasParams();
             if (!privileged) {
-                if (ownerOf(tokenId) != caller) revert RestrictedPositionOwner();
-                if (_isEip7702Delegation(caller) || !omr.isRecipient(caller)) revert RestrictedRecipient();
-                (PoolKey memory poolKey, PositionInfo info) = getPoolAndPositionInfo(tokenId);
-                if (info.hasSubscriber()) revert RestrictedTransfer();
-                _requireTwoSidedIfOmr(poolKey, info.tickLower(), info.tickUpper());
+                _requireIncreaseEligible(tokenId, caller);
             }
             mintedAtBlock[tokenId] = _blockNumber();
             mintedAtTime[tokenId] = uint64(block.timestamp);
         } else if (action == Actions.DECREASE_LIQUIDITY) {
             (uint256 tokenId,,,,) = params.decodeModifyLiquidityParams();
-            if (!privileged) {
-                if (ownerOf(tokenId) != caller) revert RestrictedPositionOwner();
-                (, PositionInfo info) = getPoolAndPositionInfo(tokenId);
-                if (info.hasSubscriber()) revert RestrictedTransfer();
-                if (
-                    _blockNumber() <= mintedAtBlock[tokenId]
-                        || block.timestamp < uint256(mintedAtTime[tokenId]) + MIN_LP_HOLD_SECONDS
-                ) revert SameBlockLiquidityExit();
-            }
+            if (!privileged) _requireExitEligible(tokenId, caller);
         } else if (action == Actions.BURN_POSITION) {
             (uint256 tokenId,,,) = params.decodeBurnParams();
-            if (!privileged) {
-                if (ownerOf(tokenId) != caller) revert RestrictedPositionOwner();
-                (, PositionInfo info) = getPoolAndPositionInfo(tokenId);
-                if (info.hasSubscriber()) revert RestrictedTransfer();
-                if (
-                    _blockNumber() <= mintedAtBlock[tokenId]
-                        || block.timestamp < uint256(mintedAtTime[tokenId]) + MIN_LP_HOLD_SECONDS
-                ) revert SameBlockLiquidityExit();
-            }
+            if (!privileged) _requireExitEligible(tokenId, caller);
         } else if (action == Actions.TAKE) {
             (Currency currency, address recipient,) = params.decodeCurrencyAddressAndUint256();
             if (!privileged && Currency.unwrap(currency) == address(omr) && _mapRecipient(recipient) != caller) {
@@ -174,6 +148,49 @@ contract OmertaPositionManagerV2 is PositionManager {
     function _isPrivileged(address actor) internal view returns (bool) {
         if (actor == genesisTreasury) return true;
         return omr.isOperator(actor) && omr.operatorRole(actor) == IOmertaRestrictedOMRV2.OperatorRole.ProtocolCustody;
+    }
+
+    function _requireEligibleLp(address caller) private view {
+        if (_isEip7702Delegation(caller) || !omr.isRecipient(caller) || _isRevocableSmartWallet(caller)) {
+            revert RestrictedRecipient();
+        }
+    }
+
+    function _requireIncreaseEligible(uint256 tokenId, address caller) private view {
+        if (ownerOf(tokenId) != caller) revert RestrictedPositionOwner();
+        _requireEligibleLp(caller);
+        (PoolKey memory poolKey, PositionInfo info) = getPoolAndPositionInfo(tokenId);
+        if (info.hasSubscriber()) revert RestrictedTransfer();
+        _requireTwoSidedIfOmr(poolKey, info.tickLower(), info.tickUpper());
+    }
+
+    function _requireExitEligible(uint256 tokenId, address caller) private view {
+        if (ownerOf(tokenId) != caller) revert RestrictedPositionOwner();
+        (, PositionInfo info) = getPoolAndPositionInfo(tokenId);
+        if (info.hasSubscriber()) revert RestrictedTransfer();
+        if (
+            _blockNumber() <= mintedAtBlock[tokenId]
+                || block.timestamp < uint256(mintedAtTime[tokenId]) + MIN_LP_HOLD_SECONDS
+        ) revert SameBlockLiquidityExit();
+    }
+
+    function _isRevocableSmartWallet(address account) private view returns (bool isRevocable) {
+        if (account.code.length == 0) return false;
+        address token = address(omr);
+        bytes4 swSel = bytes4(keccak256("registeredSmartWallet(address)"));
+        bytes4 holderSel = bytes4(keccak256("contractHolderRuntimeHash(address)"));
+        assembly ("memory-safe") {
+            let ptr := mload(0x40)
+            mstore(ptr, swSel)
+            mstore(add(ptr, 4), account)
+            if and(staticcall(gas(), token, ptr, 36, 0, 32), eq(returndatasize(), 32)) {
+                if iszero(iszero(mload(0))) {
+                    mstore(ptr, holderSel)
+                    let okH := and(staticcall(gas(), token, ptr, 36, 0, 32), eq(returndatasize(), 32))
+                    isRevocable := or(iszero(okH), iszero(mload(0)))
+                }
+            }
+        }
     }
 
     function _requireTwoSidedIfOmr(PoolKey memory poolKey, int24 tickLower, int24 tickUpper) private view {

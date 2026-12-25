@@ -347,7 +347,8 @@ contract OmertaHookV2 is IHooks, IInitializerHook, IOmrV4ObservationSource, Reen
 
     function _blockNumber() internal view returns (uint64) {
         if (address(100).code.length != 0) {
-            (bool ok, bytes memory data) = address(100).staticcall(abi.encodeWithSignature("arbBlockNumber()"));
+            (bool ok, bytes memory data) =
+                address(100).staticcall{gas: 50_000}(abi.encodeWithSignature("arbBlockNumber()"));
             if (ok && data.length == 32) return uint64(abi.decode(data, (uint256)));
         }
         return uint64(block.number);
@@ -385,10 +386,15 @@ contract OmertaHookV2 is IHooks, IInitializerHook, IOmrV4ObservationSource, Reen
         // Check cumulative actual ETH input across hops in the same tx so split buys obey the cap.
         // Reverting here atomically undoes the entire swap. No sell path enters this function.
         uint256 grossQuote = actualQuote;
-        // Exact-output buys pay their opening fee in ETH; exact-input buys pay it in OMR output.
-        if (exactOutput) grossQuote += actualQuote * openingBuyBps / 10_000;
-        if (exactOutput) grossQuote += actualQuote * REWARDS_BPS / 10_000;
-        if (exactOutput && managerCollectsRevenue) grossQuote += actualQuote * BASE_SELL_BPS / 10_000;
+        // Account for exact manager ETH trade-fee gross-up (both exact-in and exact-out buys)
+        // plus exact-output hook surcharges so total buyer ETH spend respects openingMaxBuyQuote.
+        if (managerCollectsRevenue) {
+            uint256 denom = 10_000 - (BASE_SELL_BPS + REWARDS_BPS);
+            grossQuote = (actualQuote * 10_000 + denom - 1) / denom;
+            if (exactOutput) grossQuote += actualQuote * openingBuyBps / 10_000;
+        } else if (exactOutput) {
+            grossQuote += actualQuote * openingBuyBps / 10_000 + actualQuote * REWARDS_BPS / 10_000;
+        }
         if (openingMaxBuyQuote != 0) {
             bytes32 slot = OPENING_BUY_SLOT;
             uint256 prev;

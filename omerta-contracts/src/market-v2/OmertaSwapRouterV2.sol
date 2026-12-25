@@ -86,6 +86,7 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
     bytes32 private _activePayloadHash;
     bool private _callbackPending;
     uint256 private _nativeSpent;
+    uint256 private _nativeOut;
 
     constructor(IPoolManager manager_, IOmertaRestrictedOMRV2 token_) {
         if (address(manager_).code.length == 0 || address(token_).code.length == 0) revert InvalidConfiguration();
@@ -248,11 +249,12 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
         if (!params.zeroForOne && delta.amount1() < 0) {
             _enforceSellLimit(msg.sender, preSellHoldings, uint256(-int256(delta.amount1())));
         }
-        uint256 refund = msg.value - _nativeSpent;
+        uint256 payout = (msg.value - _nativeSpent) + _nativeOut;
         _nativeSpent = 0;
+        _nativeOut = 0;
         _activePayloadHash = bytes32(0);
-        if (refund != 0) {
-            (bool ok,) = msg.sender.call{value: refund}("");
+        if (payout != 0) {
+            (bool ok,) = msg.sender.call{value: payout}("");
             if (!ok) revert NativeTransferFailed();
         }
     }
@@ -309,7 +311,11 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
                 revert SettlementMismatch();
             }
         }
-        if (nativeDelta > 0) manager.take(request.key.currency0, request.payer, uint256(int256(nativeDelta)));
+        if (nativeDelta > 0) {
+            uint256 nativeAmount = uint256(int256(nativeDelta));
+            _nativeOut = nativeAmount;
+            manager.take(request.key.currency0, address(this), nativeAmount);
+        }
         if (omrDelta > 0) manager.take(request.key.currency1, request.payer, uint256(int256(omrDelta)));
         return abi.encode(delta);
     }

@@ -78,6 +78,7 @@ contract OmertaTurfLiquidityControllerV2 is ReentrancyGuard, IUnlockCallback {
     event PauseChanged(bool paused);
     event Funded(address indexed sender, uint256 nativeAmount, uint256 omrAmount);
     event Retired(uint256 nativeAmount, uint256 omrAmount);
+    event SurplusRecovered(address indexed recipient, uint256 nativeAmount, uint256 omrAmount);
     event SlabDeployed(uint64 indexed seasonId, uint32 indexed turfId, int24 lowerTick, int24 upperTick, uint128 liquidity);
     event SlabFeesForwarded(uint64 indexed seasonId, uint32 indexed turfId, uint256 nativeFees, uint256 omrFees);
     event SlabExpired(uint64 indexed seasonId, uint32 indexed turfId, uint256 nativePrincipal, uint256 omrPrincipal);
@@ -147,6 +148,20 @@ contract OmertaTurfLiquidityControllerV2 is ReentrancyGuard, IUnlockCallback {
             if (!ok) revert NativeTransferFailed();
         }
         emit Retired(nativeAmount, omrAmount);
+    }
+
+    /// @notice Safe-only recovery of unaccounted forced ETH or unsolicited direct OMR transfers.
+    function recoverSurplus() external onlySafe nonReentrant {
+        uint256 excessNative = address(this).balance > idleNative ? address(this).balance - idleNative : 0;
+        uint256 omrBal = omr.balanceOf(address(this));
+        uint256 excessOmr = omrBal > idleOmr ? omrBal - idleOmr : 0;
+        if (excessNative == 0 && excessOmr == 0) revert BudgetExceeded();
+        if (excessOmr != 0) omr.safeTransfer(safe, excessOmr);
+        if (excessNative != 0) {
+            (bool ok,) = payable(safe).call{value: excessNative}("");
+            if (!ok) revert NativeTransferFailed();
+        }
+        emit SurplusRecovered(safe, excessNative, excessOmr);
     }
 
     /// @notice Deploy protocol LP onto one registered seasonal Turf slab during the active season window.

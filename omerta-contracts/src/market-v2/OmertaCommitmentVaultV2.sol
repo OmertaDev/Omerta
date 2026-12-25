@@ -19,6 +19,7 @@ import {IOmertaMarketStateV2} from "./IOmertaMarketStateV2.sol";
 interface ICommitmentPositionManagerV2 is IPositionManager {
     function ownerOf(uint256 tokenId) external view returns (address);
     function safeTransferFrom(address from, address to, uint256 tokenId) external;
+    function transferFrom(address from, address to, uint256 tokenId) external;
 }
 
 interface IOmertaMarketStateRefreshV2 {
@@ -229,8 +230,14 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
         if (recipient != p.depositor) revert InvalidTransfer();
         _tryFinalCheckpoint(tokenId, p);
         p.withdrawn = true;
-        positionManager.safeTransferFrom(address(this), recipient, tokenId);
+        // Depositor explicitly pulls back its own previously held NFT; transferFrom avoids locking
+        // non-IERC721Receiver contract depositors and eliminates exit reentrancy callbacks.
+        positionManager.transferFrom(address(this), recipient, tokenId);
         emit Withdrawn(tokenId, p.depositor, recipient);
+    }
+
+    function renounceOwnership() public view override onlyOwner {
+        revert InvalidTransfer();
     }
 
     function claimReward(address payable recipient) external nonReentrant {
@@ -363,7 +370,10 @@ contract OmertaCommitmentVaultV2 is Ownable2Step, ReentrancyGuard, IERC721Receiv
         if (!s.valid || s.epoch == 0 || s.minLiquidity < minimumMarketLiquidity || s.omrPerEth == 0
             || s.observedAt > block.timestamp || block.timestamp - s.observedAt > maxObservationAge
             || s.observedAt < p.depositedAt) {
-            if (!allowBreakOnInvalid) revert InvalidObservation();
+            bool freshInvalid = s.epoch > p.lastEpoch && s.observedAt > p.lastObservedAt
+                && s.observedAt <= block.timestamp && block.timestamp - s.observedAt <= maxObservationAge
+                && s.observedAt >= p.depositedAt && (!s.valid || s.minLiquidity < minimumMarketLiquidity);
+            if (!allowBreakOnInvalid && !freshInvalid) revert InvalidObservation();
             _breakAnchor(tokenId, p);
             return;
         }

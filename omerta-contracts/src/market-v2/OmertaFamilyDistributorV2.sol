@@ -4,7 +4,7 @@ pragma solidity 0.8.38;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
-import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
@@ -120,7 +120,9 @@ contract OmertaFamilyDistributorV2 is EIP712, ReentrancyGuard {
     {
         if (dissolved) revert InvalidConfiguration();
         if (revision != expectedRevision || deadline < block.timestamp || deadline > block.timestamp + 1 hours
-            || ECDSA.recover(hashSplit(recipients, weights, expectedRevision, deadline), signature) != leader)
+            || !SignatureChecker.isValidSignatureNow(
+                leader, hashSplit(recipients, weights, expectedRevision, deadline), signature
+            ))
             revert InvalidConsent();
         _validateSplit(recipients, weights);
         // Establish the first policy before the game grants any earning rights.
@@ -186,8 +188,11 @@ contract OmertaFamilyDistributorV2 is EIP712, ReentrancyGuard {
     {
         if (dissolved) revert InvalidConfiguration();
         if (revision != expectedRevision || deadline < block.timestamp || deadline > block.timestamp + 1 hours
-            || ECDSA.recover(hashReserveAllocation(recipients, weights, nativeAmount, omrAmount,
-                expectedRevision, deadline), signature) != leader) revert InvalidConsent();
+            || !SignatureChecker.isValidSignatureNow(
+                leader,
+                hashReserveAllocation(recipients, weights, nativeAmount, omrAmount, expectedRevision, deadline),
+                signature
+            )) revert InvalidConsent();
         _validateSplit(recipients, weights);
         if ((nativeAmount == 0 && omrAmount == 0) || nativeAmount > nativeReserve || omrAmount > omrReserve)
             revert InvalidConfiguration();

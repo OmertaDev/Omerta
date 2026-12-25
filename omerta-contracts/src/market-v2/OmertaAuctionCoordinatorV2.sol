@@ -195,10 +195,12 @@ contract OmertaAuctionCoordinatorV2 is ReentrancyGuard {
     }
 
     /// @notice Closure releases graduated purchases independently of liquidity migration.
-    /// @dev The auction itself still enforces graduation and exited-bid token accounting.
+    /// @dev Enforces funded graduation in addition to claim-block readiness so ungraduated auctions report closed.
     function playerClaimsOpen() external view returns (bool) {
         return address(auction) != address(0) && block.chainid == chainId
-            && address(auction).codehash == auctionCodeHash && auction.claimsReady();
+            && address(auction).codehash == auctionCodeHash && auction.claimsReady()
+            && ISingleGenesisAuctionOutcome(address(auction)).tokensReceived()
+            && ISingleGenesisAuctionOutcome(address(auction)).isGraduated();
     }
 
     function migrate() external nonReentrant {

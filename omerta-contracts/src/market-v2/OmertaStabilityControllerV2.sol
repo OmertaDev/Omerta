@@ -378,7 +378,8 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
 
     function _blockNumber() internal view returns (uint64) {
         if (address(100).code.length != 0) {
-            (bool ok, bytes memory data) = address(100).staticcall(abi.encodeWithSignature("arbBlockNumber()"));
+            (bool ok, bytes memory data) =
+                address(100).staticcall{gas: 50_000}(abi.encodeWithSignature("arbBlockNumber()"));
             if (ok && data.length == 32) return uint64(abi.decode(data, (uint256)));
         }
         return uint64(block.number);
@@ -485,9 +486,13 @@ contract OmertaStabilityControllerV2 is ReentrancyGuard, IUnlockCallback {
         uint256 remLife0 = l.nativeLifetime - a.nativeDeployed;
         uint256 capNeed0 = remLife0 > a.nativeCapacity ? _min(l.nativePerEpisode, remLife0) - a.nativeCapacity : 0;
         uint256 amount0 = _min(_min(reserve.idleNative, l.nativeRegeneration), capNeed0);
+        uint256 min0 = _min(capNeed0, l.nativeRegeneration >= 100 ? l.nativeRegeneration / 100 : l.nativeRegeneration);
+        if (amount0 < min0) amount0 = 0;
         uint256 remLife1 = l.omrLifetime - a.omrDeployed;
         uint256 capNeed1 = remLife1 > a.omrCapacity ? _min(l.omrPerEpisode, remLife1) - a.omrCapacity : 0;
         uint256 amount1 = _min(_min(reserve.idleOmr, l.omrRegeneration), capNeed1);
+        uint256 min1 = _min(capNeed1, l.omrRegeneration >= 100 ? l.omrRegeneration / 100 : l.omrRegeneration);
+        if (amount1 < min1) amount1 = 0;
         if (amount0 == 0 && amount1 == 0) revert BudgetExhausted();
         reserve.idleNative -= amount0;
         reserve.idleOmr -= amount1;

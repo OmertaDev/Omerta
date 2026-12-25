@@ -18,7 +18,7 @@ contract OmertaGameSettlementV2 is ReentrancyGuard {
         uint32 turfId;
     }
 
-    uint256 public constant MAX_ACTIVE_LANES = 64;
+    uint256 public constant MAX_ACTIVE_LANES = 128;
     address public immutable safe;
     address public immutable adjudicator;
     OmertaTurfV2 public registry;
@@ -101,11 +101,17 @@ contract OmertaGameSettlementV2 is ReentrancyGuard {
         return _activeMulti;
     }
 
-    /// @dev Free capacity for later seasons only after all source fees have reached their recipients.
+    /// @dev Free capacity for later seasons only after all source fees and expired sieges have settled.
     function archiveLane(uint256 index) external nonReentrant {
         if (index >= _active.length) revert InvalidBinding();
         OmertaTurfFeeBridgeV2 bridge = _active[index];
         bridge.close();
+        uint64 sId = bridge.seasonId();
+        uint32 tId = bridge.turfId();
+        OmertaTurfV2.Siege memory s = registry.siege(sId, tId);
+        if (s.expiresAt != 0 && block.timestamp >= s.expiresAt) {
+            registry.expireSiege(sId, tId);
+        }
         _active[index] = _active[_active.length - 1];
         _active.pop();
         emit LaneArchived(address(bridge));
@@ -137,8 +143,14 @@ contract OmertaGameSettlementV2 is ReentrancyGuard {
         // so unrelated lanes cannot cause gas blowup or cross-family treasury rotation DoS.
         for (uint256 i; i < _active.length; ++i) {
             OmertaTurfFeeBridgeV2 b = _active[i];
-            if (_laneInvolvesFamily(b.seasonId(), b.turfId(), family)) {
+            uint64 sId = b.seasonId();
+            uint32 tId = b.turfId();
+            if (_laneInvolvesFamily(sId, tId, family)) {
                 b.checkpointFees();
+                OmertaTurfV2.Siege memory s = registry.siege(sId, tId);
+                if (s.expiresAt != 0 && block.timestamp >= s.expiresAt) {
+                    registry.expireSiege(sId, tId);
+                }
             }
         }
         address controller = registry.multiSlabController();
@@ -146,6 +158,10 @@ contract OmertaGameSettlementV2 is ReentrancyGuard {
             MultiSlabLane memory lane = _activeMulti[i];
             if (_laneInvolvesFamily(lane.seasonId, lane.turfId, family)) {
                 IMultiSlabTurfControllerV2(controller).checkpointSlab(lane.seasonId, lane.turfId);
+                OmertaTurfV2.Siege memory s = registry.siege(lane.seasonId, lane.turfId);
+                if (s.expiresAt != 0 && block.timestamp >= s.expiresAt) {
+                    registry.expireSiege(lane.seasonId, lane.turfId);
+                }
             }
         }
         registry.setFamilyTreasury(family, treasury, expectedRevision);
