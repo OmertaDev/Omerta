@@ -224,6 +224,8 @@
     const urlParams = (() => { try { return new URLSearchParams(window.location.search); } catch { return new URLSearchParams(); } })();
     const initialCaperSeed = urlParams.get('caper') || '';
     const initialCaperGhost = urlParams.get('ghost') || '';
+    const initialCaperAuto = urlParams.get('caperAuto') === '1';
+    let caperAutoFocused = false;
     let lastSharedBuildCode = '';
     function endpointFor(key) {
       if (key === 'booth') return `/v1/speakeasy/${encodeURIComponent(getState().me?.loc || 'docks')}/booth`;
@@ -796,6 +798,13 @@
           }));
         }
         root.append(row);
+        const me = getState().me;
+        if (best && me && !me.wallet && !me.xHandle && !me.email) {
+          const saveRow = el('p', 'ux-progress-note', 'Running as a guest — link X or a wallet in Profile so your street, Caper streak, and Ghost-Buster prestige stay saved.');
+          const saveBtn = button('Save Your Street →', () => navigate?.('profile'));
+          saveRow.append(' ', saveBtn);
+          root.append(saveRow);
+        }
       }
       const lb = cap?.leaderboard;
       if (lb && (lb.topHuman || lb.topAgent)) {
@@ -921,7 +930,7 @@
       else if (tabTracks[tab]?.length) mount(active, 'context-trades', contextualTracks);
       // Life's renderer already reads its four progression boards. Reuse observe() instead of
       // racing those reads from refresh(). Extra archives load on entry, never on sheet polls.
-      const needs = tab === 'start' && initialCaperSeed ? ['caper']
+      const needs = tab === 'start' && (initialCaperSeed || initialCaperAuto) ? ['caper']
         : tab === 'profile' ? ['skills', 'seasons', 'collection', 'mysteries']
         : tab === 'estate' ? ['collection', 'mysteries']
         : ['map', 'city'].includes(tab) ? ['collection'] : [];
@@ -931,7 +940,20 @@
       if (tab === 'start') {
         if (boards.comeback?.eligible || boards.comeback?.active) mount(active, 'comeback', comebackPanel, { primary: true, position: 'top' });
         else active?.querySelector('[data-ux-progression="comeback"]')?.remove();
-        if (boards.caper || boards.caperPreview || initialCaperSeed) mount(active, 'caper', caperPanel, { primary: true, position: 'top' });
+        if (boards.caper || boards.caperPreview || initialCaperSeed || initialCaperAuto) {
+          mount(active, 'caper', caperPanel, { primary: true, position: 'top' });
+          if (initialCaperAuto && boards.caper && !caperAutoFocused) {
+            caperAutoFocused = true;
+            const host = active?.querySelector('[data-ux-progression="caper"]');
+            if (host) {
+              try {
+                const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+                host.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+              } catch { /* scroll optional */ }
+              host.querySelector('button.prime, button')?.focus?.({ preventScroll: true });
+            }
+          }
+        }
         if (boards.horizons) mount(active, 'horizons', horizonsPanel, { primary: true, position: 'top' });
       }
       if (tab === 'streets' && boards.horizons) mount(active, 'horizons', horizonsPanel, { primary: true });

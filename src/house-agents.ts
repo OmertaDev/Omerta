@@ -623,6 +623,17 @@ async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]
   return filled;
 }
 
+const floorDiagLastAt = new Map<string, number>();
+function logFloorSkip(floor: string, err: unknown) {
+  if (process.env.NODE_ENV !== 'production') return;
+  const code = String((err as { code?: unknown; message?: unknown } | null)?.code || (err as { message?: unknown } | null)?.message || err || 'unknown');
+  const key = `${floor}:${code}`;
+  const now = Date.now();
+  if (now - (floorDiagLastAt.get(key) || 0) < 3_600_000) return;
+  floorDiagLastAt.set(key, now);
+  console.warn(`[house-agents] ${floor} floor skipped (${code})`);
+}
+
 async function ensurePocketLiquidity(
   ch: CharacterRecord,
   needCash: number,
@@ -875,7 +886,7 @@ async function ensureHouseAgentBoardFloors(pool: DbPool, accountIds: DomainValue
         if (!(await ensurePocketLiquidity(ch, 9500, 25_000, client, h))) return false;
         await Loans.offerLoan(ch, { amount: 8000, rate: 0.12, hours: 24, collateral: 0 }, client, h);
         return true;
-      }).catch(() => false);
+      }).catch((err: unknown) => { logFloorSkip('loan_offer', err); return false; });
       if (offered) {
         seededCount++;
         break;
@@ -905,16 +916,23 @@ async function ensureHouseAgentBoardFloors(pool: DbPool, accountIds: DomainValue
         )).rows[0]?.n || 0) === 0;
         if (!stillZero) return false;
         if (!(await ensurePocketLiquidity(ch, 3500, 20_000, client, h))) return false;
+        const usedCargo = Object.values(h.owned?.cargo || {}).reduce((s: number, n: DomainValue) => s + Number(n || 0), 0);
+        const openQty = Number((await client.query(
+          "SELECT COALESCE(SUM(qty),0) q FROM favors WHERE poster_character=$1 AND status='open'",
+          [ch.id],
+        )).rows[0]?.q || 0);
+        const freeSpace = Math.max(0, G.trunkCap(h) - usedCargo - openQty);
+        if (freeSpace < 1) return false;
         await Favors.postFavor(ch, {
           goodId,
-          qty: 2,
+          qty: Math.min(2, freeSpace),
           pay: 2500,
           district: ch.loc,
           public: true,
           note: 'House Syndicate runner drop',
         }, client, h);
         return true;
-      }).catch(() => false);
+      }).catch((err: unknown) => { logFloorSkip('public_favor', err); return false; });
       if (postedFavor) {
         seededCount++;
         break;
