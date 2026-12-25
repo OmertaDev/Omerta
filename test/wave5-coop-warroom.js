@@ -184,14 +184,12 @@ try {
   assert.equal(boardDone.kpi.totalCompleted, 1);
   assert.equal(boardDone.kpi.escrowCompleted, 10000);
 
-  // ── 4) Retro Chapter Now filter, War Room / Flashpoint parity & 6-Hub Workspace Bridges ──
-  const retroSrc = fs.readFileSync('public/retro-console.js', 'utf8');
-  assert.match(retroSrc, /\['chapter',\s*'Chapter Now'\]/, 'Retro directory exposes Chapter Now filter');
-  assert.ok(retroSrc.includes("'fam-war-room'"), 'Retro Family Switchboard includes War Room channel');
-  assert.ok(retroSrc.includes("'View flashpoint'"), 'Retro Score Operations includes Flashpoint jump');
-  assert.ok(retroSrc.includes('bridge.dataset.bridgeSig'), 'Retro workspace bridge memoizes DOM signature');
-  for (const hub of ['streets:', 'casework:', 'enterprise:', 'operations:', 'vice:', 'city:']) {
-    assert.ok(retroSrc.includes(hub), `WORKSPACE_BRIDGES includes ${hub}`);
+  // ── 4) Unified AAA Noir Command shell pillar navigation (legacy Retro Console retired) ──
+  assert.equal(fs.existsSync('public/retro-console.js'), false, 'legacy retro-console.js retired');
+  const noirSrc = fs.readFileSync('public/noir-shell.js', 'utf8');
+  assert.ok(noirSrc.includes('hubQuickLinks') && noirSrc.includes('sectionTabs'), 'AAA Noir shell exposes pillar quick-nav and section routing');
+  for (const pillar of ['start:', 'streets:', 'map:', 'family:', 'empire:']) {
+    assert.ok(noirSrc.includes(pillar), `noir-shell.js covers pillar ${pillar}`);
   }
 
   // ── 5) Wave 6: Autonomous Agent Turn Flashpoint Co-op + Public /v1/arena liveCity Spectator ──

@@ -28,7 +28,10 @@
       const me = state().me;
       return Boolean(me && (Number(me.level || 1) >= 5 || me.gang));
     };
-    const active = () => !destroyed && !!state().me && (state().currentTab === 'territory' || (state().currentTab === 'start' && eligibleOnStart()));
+    const active = () => !destroyed && !!state().me
+      && ((state().currentTab === 'map' && media.matches)
+        || state().currentTab === 'territory'
+        || (state().currentTab === 'start' && eligibleOnStart()));
     const visibleMap = () => active() && (media.matches || stage?.open);
     const districts = () => {
       const here = state().me?.loc || '';
@@ -209,7 +212,8 @@
     }
 
     function mount() {
-      const targetTab = state().currentTab === 'territory' ? 'tab-territory' : 'tab-start';
+      const cur = state().currentTab;
+      const targetTab = cur === 'map' ? 'tab-map' : cur === 'territory' ? 'tab-territory' : 'tab-start';
       const currentPanel = document.getElementById(targetTab);
       if (!currentPanel) return false;
       const desktop = media.matches;

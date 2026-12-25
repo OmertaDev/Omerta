@@ -98,24 +98,25 @@ const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
   assert.match(indexSrc, /id="btn-create-signin"/, 'character creation includes Already have an account? Sign in button');
 }
 
-// ── #20: Strategy Command gated by progression, desk coaster removed ──
+// ── #20: Strategy Command unlocked on desktop Map at L1 and Start L5+/Family, desk coaster removed ──
 {
   const stratJs = read('public/strategy-command.js');
-  assert.match(stratJs, /Number\(me\.level \|\| 1\) >= 5 \|\| me\.gang/, 'Strategy Command gated on Map or Start L5+/Family');
+  assert.match(stratJs, /Number\(me\.level \|\| 1\) >= 5 \|\| me\.gang/, 'Strategy Command gated on Start L5+/Family');
+  assert.match(stratJs, /state\(\)\.currentTab === 'map' && media\.matches/, 'Strategy Command unlocked on desktop City Map at Level 1');
   assert.equal(stratJs.includes("className = 'strategy-resource-ribbon'"), false, 'duplicate strategy-resource-ribbon removed');
   const feelJs = read('public/ux-feel.js');
   assert.equal(feelJs.includes('ux-desk-coaster'), false, 'cosmetic desk coaster removed from ux-feel.js');
 }
 
-// ── #21: Retro Console outside-click dismiss, 6 hubs, focus-safe Quick Deck diffing, Preferences dialog ──
+// ── #21: Unified AAA Noir Command shell replaces legacy Retro Console ──
 {
-  const retroJs = read('public/retro-console.js');
-  const retroCss = read('public/retro-console.css');
-  assert.match(retroJs, /'Start & Streets', 'Crime & Combat', 'Empire & Trade', 'Social & Factions', 'Vice & Sport', 'City & System'/, 'directory organized into 6 primary hubs');
-  assert.match(retroJs, /dirOutsideWired/, 'outside-click dismiss wired on #retro-city-directory');
-  assert.match(retroJs, /pinSig/, 'Quick Deck diffs pins in place instead of wiping DOM');
-  assert.match(retroJs, /id = 'omerta-prefs-dialog'/, 'unified tabbed Preferences dialog present');
-  assert.match(retroCss, /html\[data-omerta-skin="retro"\] #city-directory,[\s\S]*display:\s*none;/, 'duplicate #city-directory hidden in Retro mode');
+  const noirJs = read('public/noir-shell.js');
+  const noirCss = read('public/noir-ui.css');
+  assert.equal(fs.existsSync('public/retro-console.js'), false, 'legacy retro-console.js retired');
+  assert.equal(fs.existsSync('public/retro-console.css'), false, 'legacy retro-console.css retired');
+  assert.match(noirJs, /aaa-district-stage/, 'living district backdrop stage present in noir-shell.js');
+  assert.match(noirJs, /aaa-hub-rail/, 'pillar quick-nav rail present in noir-shell.js');
+  assert.match(noirCss, /\.v-gauges/, 'segmented tactical HUD gauges styled in noir-ui.css');
 }
 
 // ── #22: Hot Loot persistent tabbed state, destructive confirms, Market shortcut, Streets banner cap ──

@@ -139,16 +139,14 @@ try {
   assert(buildSummary.count >= 20, `builds full first-party client asset set (got ${buildSummary.count})`);
   assert(buildSummary.savedBytes > 50000, `achieves substantial minification savings (${buildSummary.savedBytes} bytes)`);
   assert(buildSummary.savedPct > 15, `reduces payload by >15% (${buildSummary.savedPct}%)`);
-  assert(buildSummary.manifest['retro-console.js']?.sha256?.length === 12, 'emits content-hashed manifest entries');
+  assert(buildSummary.manifest['noir-shell.js']?.sha256?.length === 12, 'emits content-hashed manifest entries');
 
-  // 4) UI Cohesion & Progressive Disclosure polish
-  const retroCss = readFileSync('public/retro-console.css', 'utf8');
-  assert(retroCss.includes('content: attr(data-retro-unlock-lvl);'), 'locked tab badge uses dynamic per-tab unlock level attribute');
-  assert(!retroCss.includes('content: "LVL 20+";'), 'removes redundant hardcoded LVL 20+ badge string');
+  // 4) Unified AAA Noir Command shell & pillar quick-nav
+  const noirCss = readFileSync('public/noir-ui.css', 'utf8');
+  assert(noirCss.includes('.aaa-hub-rail') && noirCss.includes('.aaa-district-stage'), 'noir-ui.css styles pillar quick-nav and living district stage');
 
-  const retroJs = readFileSync('public/retro-console.js', 'utf8');
-  assert(retroJs.includes("['starter', 'Starter']"), 'exposes Starter progressive-disclosure filter pill');
-  assert(retroJs.includes("activeTierFilter = 'all'"), 'keeps default filter at all so no tabs are hidden by default');
+  const noirJs = readFileSync('public/noir-shell.js', 'utf8');
+  assert(noirJs.includes('hubQuickLinks') && noirJs.includes('renderAtmosphere'), 'noir-shell.js wires pillar quick-nav and district backdrop sync');
 
   // 5) Canonical Tokenomics & Release Policy Specification
   const spec = readFileSync('docs/CANONICAL-TOKENOMICS-SPEC.md', 'utf8');

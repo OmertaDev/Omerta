@@ -84,27 +84,15 @@ try {
   assert.ok(indexHtml.includes('window.OmertaAudio = api'), 'index.html exposes unified window.OmertaAudio');
   assert.ok(indexHtml.includes("v !== 'off' && v !== '0'"), 'SFX treats both off and 0 as muted');
   assert.ok(!indexHtml.includes('setTimeout(() => { try { ctx.close(); } catch {} }, 800)'), 'inline Hot Loot AudioContext removed');
-  const retroJs = fs.readFileSync('public/retro-console.js', 'utf8');
-  assert.ok(retroJs.includes("'omerta_feedback'"), 'retroSfx reads omerta_feedback volume');
 
-  // ── #3: 4-skin switcher honors localStorage.omerta_ui_mode = 'classic' on entry ──
-  {
-    const root = { dataset: { omertaSkin: 'retro' } };
-    const w = {};
-    vm.runInNewContext(retroJs, {
-      window: w,
-      document: { documentElement: root },
-      URLSearchParams,
-      location: { search: '' },
-      localStorage: { getItem: (k) => (k === 'omerta_ui_mode' ? 'classic' : null), setItem: () => {} },
-    });
-    const inst = w.createOmertaRetroConsole({ getState: () => ({}), navigate: () => {} });
-    inst.render();
-    assert.equal(root.dataset.omertaSkin, undefined, 'saved Classic Noir preference is not overwritten to retro');
-  }
+  // ── #3: Unified AAA Noir Command boot clears legacy retro dataset flags and preserves ?ref= ──
   const enhancedWiki = enhancePage('<html><head><title>Test</title></head><body></body></html>', { baseUrl: 'https://www.omerta.fun', path: '/wiki' });
-  assert.ok(enhancedWiki.includes('id="omerta-skin-ref-boot"') && enhancedWiki.includes('omerta_ref') && enhancedWiki.includes('omerta_ui_mode'),
-    'enhancePage injects shared skin + ?ref= bootstrapper on public pages');
+  assert.ok(
+    enhancedWiki.includes('id="omerta-skin-ref-boot"')
+      && enhancedWiki.includes('omerta_ref')
+      && enhancedWiki.includes('delete document.documentElement.dataset.omertaSkin'),
+    'enhancePage injects shared ?ref= bootstrapper and clears legacy retro dataset flags on public pages',
+  );
 
   // ── #4: /play Python & Node starters persist JWT instead of re-calling /auth/agent ──
   const playHtml = fs.readFileSync('public/play.html', 'utf8');

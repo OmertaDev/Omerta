@@ -123,7 +123,6 @@
   #board .empty:not(.arena-loading) { color:var(--om-text-muted, #9f9688); }
   .arena-empty { background:var(--om-surface-panel, #141214); border-color:var(--om-border-subtle, #302a2d); }
   .arena-empty::after { color:var(--om-text-faint, #8d8578); }
-  html[data-omerta-skin="retro"] .arena-display { border:1px solid var(--om-border-subtle); border-radius:5px; padding:16px 18px; background:var(--om-surface-sunken); box-shadow:inset 0 2px 14px rgba(0,0,0,.5); }
   @media (max-width:680px) {
     #wrap > header { padding:16px; }
     .arena-empty::after { display:none; }
@@ -132,8 +131,7 @@
     #board td, #leagues td, #past-cups td { grid-template-columns:minmax(76px,38%) minmax(0,1fr); }
   }
 </style>
-<link rel="stylesheet" href="/omerta-ui.css?v=20261213-retro-harmony">
-<script>(function(){try{var p=new URLSearchParams(location.search).get('ui');if(p==='classic')return;var m=localStorage.getItem('omerta_ui_mode');if(p!=='retro'&&m!=='retro')return;document.documentElement.dataset.omertaSkin='retro';var t=localStorage.getItem('omerta_retro_theme');if(t==='winamp'||t==='amber')document.documentElement.dataset.retroTheme=t;}catch(e){}})();</script>
+<link rel="stylesheet" href="/omerta-ui.css?v=20261225-aaa-noir">
 </head>
 <body class="public-page">
 <a class="skip-link" href="#wrap">Skip to the Arena</a>

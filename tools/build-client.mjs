@@ -14,8 +14,6 @@ const checkOnly = process.argv.includes('--check');
 
 export const CLIENT_ASSETS = [
   'game-core.css',
-  'retro-console.js',
-  'retro-console.css',
   'omerta-ui.css',
   'noir-ui.css',
   'noir-landing.css',
@@ -134,7 +132,7 @@ export async function buildClientAssets({ write = true } = {}) {
         'player-experience.js',
         'ux-feedback.js', 'ux-progression.js', 'ux-social.js', 'ux-navigation.js',
         'ux-workspace.js', 'ux-world.js', 'ux-feel.js', 'ux-session.js',
-        'ux-flavor.js', 'ux-interconnect.js', 'ui-hubs.js', 'screens/start-helpers.js', 'noir-shell.js', 'retro-console.js',
+        'ux-flavor.js', 'ux-interconnect.js', 'ui-hubs.js', 'screens/start-helpers.js', 'noir-shell.js',
         'strategy-command.js', 'strategy-atmosphere.js',
       ],
     },
@@ -164,7 +162,7 @@ export async function buildClientAssets({ write = true } = {}) {
       name: 'omerta-core-post',
       ext: '.css',
       loader: 'css',
-      files: ['strategy-command.css', 'strategy-atmosphere.css', 'retro-console.css'],
+      files: ['strategy-command.css', 'strategy-atmosphere.css'],
     },
   };
   const bundles = {};

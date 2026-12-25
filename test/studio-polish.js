@@ -46,47 +46,11 @@ try {
 
   // ── 2. Unified Audio Bus, Pooled Noise Buffer, and iOS Safari Ambient Volume/Timer Fix ──
   const indexHtml = fs.readFileSync('public/index.html', 'utf8');
-  const retroJs = fs.readFileSync('public/retro-console.js', 'utf8');
   assert.ok(indexHtml.includes('const getNoiseBuffer = () =>'), 'SFX pools a single reusable noise AudioBuffer');
-  assert.ok(indexHtml.includes("const playRetro = (sound = 'click', volScale = 1) =>"), 'OmertaAudio exposes compressed playRetro');
   assert.ok(indexHtml.includes('const attachBed = (audioEl) =>'), 'OmertaAudio exposes WebAudio GainNode attachBed for iOS Safari');
   assert.ok(indexHtml.includes('if (a.volume > 0.05)'), 'AMBIENT detects read-only iOS HTMLMediaElement.volume and bridges via GainNode');
   assert.ok(indexHtml.includes('const p = Math.min(1, (Date.now() - t0) / dur);'), 'AMBIENT.fadeTo terminates on a strict wall-clock deadline');
-  assert.ok(retroJs.includes('window.OmertaAudio.playRetro(kind, vol)'), 'retroSfx delegates to unified compressed OmertaAudio bus');
-  assert.ok(!retroJs.includes('Math.min(2, Number(feel.volume) / 100)'), 'retroVolumeScale no longer overdrives volume to 2.0');
-
-  // Verify retroSfx delegates without constructing a second AudioContext when OmertaAudio.playRetro exists
-  {
-    const played = [];
-    let constructedAudioCtx = 0;
-    const root = { dataset: {} };
-    const w = {
-      OmertaAudio: {
-        enabled: () => true,
-        recentlyPlayed: () => false,
-        playRetro: (kind, vol) => { played.push({ kind, vol }); return true; },
-      },
-      AudioContext: function FakeAC() { constructedAudioCtx++; },
-    };
-    const listeners = {};
-    vm.runInNewContext(retroJs, {
-      window: w,
-      document: {
-        documentElement: root,
-        addEventListener: (ev, fn) => { listeners[ev] = fn; },
-        getElementById: () => null,
-        querySelector: () => null,
-        querySelectorAll: () => [],
-      },
-      URLSearchParams,
-      location: { search: '?ui=retro' },
-      localStorage: { getItem: (k) => (k === 'omerta_feedback' ? JSON.stringify({ volume: 80 }) : null), setItem: () => {} },
-    });
-    const inst = w.createOmertaRetroConsole({ getState: () => ({}), navigate: () => {} });
-    assert.equal(root.dataset.omertaSkin, 'retro');
-    assert.equal(typeof inst.render, 'function');
-    assert.equal(constructedAudioCtx, 0, 'delegating retroSfx never opens a duplicate AudioContext');
-  }
+  assert.ok(!fs.existsSync('public/retro-console.js'), 'legacy public/retro-console.js is retired in favor of unified AAA Noir Command');
 
   // ── 3. Zero Native Browser alert() Popups in Console ──
   const strippedIndex = indexHtml
@@ -212,16 +176,15 @@ try {
     'noir-ui.css does not absolute-position #ux-screen-tools over #noir-screen-heading',
   );
 
-  // Wave 2: City directory tier pills carry retro theme background/border & 44px mobile targets
-  const retroCss = fs.readFileSync('public/retro-console.css', 'utf8');
+  // Unified AAA Noir Command shell & retired legacy Retro CSS
+  assert.ok(!fs.existsSync('public/retro-console.css'), 'legacy public/retro-console.css is retired');
   assert.ok(
-    retroCss.includes('.retro-dir-tier-pills .retro-tier-pill') && retroCss.includes('background: var(--retro-key);'),
-    'retro-console.css styles .retro-tier-pill with retro theme key surface',
+    noirShellSrc.includes('aaa-district-stage') && noirShellSrc.includes('aaa-hub-rail'),
+    'noir-shell.js provides living district backdrop and pillar quick-nav rail',
   );
   assert.ok(
-    noirShellSrc.includes("const isRetro = document.documentElement?.dataset?.omertaSkin === 'retro';")
-      && noirShellSrc.includes('if (!isRetro) { mountNavigation(); renderPlayer(); }'),
-    'noir-shell.js skips hidden sidebar DOM builds when Retro skin is active',
+    noirUiCss.includes('.aaa-job-hero') && noirUiCss.includes('.aaa-job-telemetry'),
+    'noir-ui.css styles AAA photographic tactical crime cards and live telemetry strips',
   );
   assert.ok(fs.existsSync('tools/studio-polish-audit.js'), 'tools/studio-polish-audit.js harness exists');
 
@@ -256,9 +219,9 @@ try {
     'District Atlas mobile controls meet the 44px phone touch-target floor',
   );
   assert.ok(
-    retroCss.includes('.retro-workspace-pill { flex:0 0 auto; min-height:44px;')
-      && /\.retro-shade-btn\s*\{\s*min-width:\s*44px;\s*min-height:\s*44px;/.test(retroCss),
-    'Retro workspace bridge pills and rack shade controls meet the 44px phone touch-target floor',
+    noirUiCss.includes('#screen-main .act { min-height: 44px; min-width: 44px;')
+      && /#screen-main \.atlas-dossier-actions \.act\s*\{\s*min-height:\s*44px;/.test(stratCss),
+    'AAA Noir Command mobile action controls and District Atlas actions meet the 44px phone touch-target floor',
   );
 
   // First-session pulse prompt + triage separation of [pulse:crisp] positive checks
