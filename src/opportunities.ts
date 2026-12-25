@@ -296,13 +296,40 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   let bgBoard: DomainValue;
   let batch: Record<string, unknown>;
 
+  const loadPublicLoans = async () => {
+    const rows = (await pool.query(
+      `SELECT l.id, l.principal, l.rate, l.hours, l.collateral_min, l.collateral_omr
+         FROM loans l
+         JOIN characters c ON c.id = l.lender_character AND c.alive
+        WHERE l.status = 'open' AND l.offered_to IS NULL
+        ORDER BY l.rate ASC, l.principal DESC
+        LIMIT 20`,
+    )).rows as Array<{ id: string; principal: unknown; rate: unknown; hours: unknown; collateral_min?: unknown; collateral_omr?: unknown }>;
+    return {
+      offers: rows.map((r) => {
+        const principal = Math.floor(Number(r.principal || 0));
+        const rate = Number(r.rate || 0);
+        return {
+          id: String(r.id),
+          mine: false,
+          principal,
+          rate,
+          owed: Math.ceil(principal * (1 + rate)),
+          hours: Math.floor(Number(r.hours || 0)),
+          secured: Number(r.collateral_min || 0) > 0 || Number(r.collateral_omr || 0) > 0,
+        };
+      }),
+      requests: [],
+    };
+  };
+
   if (isPool) {
     [goodsLiquidity, window, contracts, cb, loans, market, bgBoard, batch] = await Promise.all([
       goodsLiquidityBoard(pool, blk),
       exchangeBoard(pool, null),
       listContracts(pool),
       preloaded.convoyBoard ? Promise.resolve(preloaded.convoyBoard) : convoyBoard(pool, ch?.id || ''),
-      preloaded.loanBoard ? Promise.resolve(preloaded.loanBoard) : (ch ? loanBoard(pool, ch) : Promise.resolve({ offers: [], requests: [] })),
+      preloaded.loanBoard ? Promise.resolve(preloaded.loanBoard) : (ch ? loanBoard(pool, ch) : loadPublicLoans()),
       preloaded.marketBoard ? Promise.resolve(preloaded.marketBoard) : marketBoard(pool),
       bodyguardBoard(pool, ch?.id || null),
       loadBatchedCityBoards(),
@@ -312,7 +339,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     window = await exchangeBoard(pool, null);
     contracts = await listContracts(pool);
     cb = preloaded.convoyBoard ? await preloaded.convoyBoard : await convoyBoard(pool, ch?.id || '');
-    loans = preloaded.loanBoard ? await preloaded.loanBoard : (ch ? await loanBoard(pool, ch) : { offers: [], requests: [] });
+    loans = preloaded.loanBoard ? await preloaded.loanBoard : (ch ? await loanBoard(pool, ch) : await loadPublicLoans());
     market = preloaded.marketBoard ? await preloaded.marketBoard : await marketBoard(pool);
     bgBoard = await bodyguardBoard(pool, ch?.id || null);
     batch = await loadBatchedCityBoards();
@@ -393,8 +420,8 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     if (o.mine) continue;
     opportunities.push({
       type: 'loan', reward: null, risk: 'low',
-      action: 'borrow', loanId: o.id, principal: o.principal, rate: o.rate, owed: o.owed, hours: o.hours,
-      endpoint: `POST /v1/loans/${o.id}/take`,
+      action: 'borrow', loanId: publicView ? null : o.id, principal: o.principal, rate: o.rate, owed: o.owed, hours: o.hours,
+      endpoint: publicView ? 'POST /v1/loans/:id/take' : `POST /v1/loans/${o.id}/take`,
       note: `borrow $${o.principal} @ ${Math.round(o.rate * 100)}% for ${o.hours}h (owe $${o.owed})${o.secured ? ' — secured' : ''}`,
     });
   }

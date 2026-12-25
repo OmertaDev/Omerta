@@ -113,7 +113,8 @@ const signup = async (name) => {
   assert.ok(indexHtml.includes("const cityAct = (m, p, b) => act(m, p, b, { refreshBoard: false })"), '#86 cityAct disables board clobber');
   assert.ok(indexHtml.includes('...(invR.body?.items || [])'), '#86 keepsakes read account-scoped items array');
   assert.ok(indexHtml.includes("${l.role === 'lender' ? 'to' : 'from'} ${esc(l.counterparty)}"), '#87 borrower loan says from + escaped');
-  assert.ok(indexHtml.includes('@media (max-width: 1000px) { #installbar'), '#100 installbar media matches 1000px bnav');
+  const gameCoreCss = fs.readFileSync('public/game-core.css', 'utf8');
+  assert.ok(gameCoreCss.includes('@media (max-width: 1000px) { #installbar'), '#100 installbar media matches 1000px bnav');
   assert.ok(indexHtml.includes('refreshConsigliereDrawer(false).catch'), '#100 consigliere badge refreshes on boot');
   assert.ok(indexHtml.includes("data-confirm=\"Clean your papers?|This wipes"), '#100 data-confirm uses | delimiter');
 

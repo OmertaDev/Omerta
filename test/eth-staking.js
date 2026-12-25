@@ -181,7 +181,7 @@ if(process.argv.includes('--browser')){
   async function pageFor(mode='normal',paused=false){
     const page=await browser.newPage({viewport:{width:390,height:1200}});await page.route('**/*',route=>route.abort());
     await page.setContent('<!doctype html><html><head></head><body><section id="staking"></section></body></html>');
-    const html=fs.readFileSync('public/index.html','utf8'),css=html.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1]||'';
+    const html=fs.readFileSync('public/index.html','utf8'),coreCss=fs.readFileSync('public/game-core.css','utf8'),css=coreCss+'\n'+(html.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1]||'');
     await page.addStyleTag({content:css+'\nbody{display:block;padding:16px}#staking{max-width:900px;margin:auto}#staking input{max-width:100%}'});
     await page.addScriptTag({content:fs.readFileSync('public/eth-staking.js','utf8')});
     await page.evaluate(async({initial,mode,paused,player,other})=>{

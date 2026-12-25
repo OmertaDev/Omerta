@@ -137,7 +137,8 @@ const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
   const navJs = read('public/ux-navigation.js');
   assert.match(navJs, /function reachAction\(\)[\s\S]{0,240}restorePocket\(\);/, 'DOM-ripping action pocket disabled');
   const indexSrc = read('public/index.html');
-  assert.match(indexSrc, /@media \(max-width: 768px\) \{ input, select, textarea \{ font-size: 16px !important; \}/, 'mobile 16px input font-size rule present');
+  const gameCoreCss = read('public/game-core.css');
+  assert.match(gameCoreCss, /@media \(max-width: 768px\) \{ input, select, textarea \{ font-size: 16px !important; \}/, 'mobile 16px input font-size rule present');
   assert.match(indexSrc, /bottom:calc\(16px \+ env\(safe-area-inset-bottom, 0px\)\)/, 'chapter-unlock-modal respects safe-area-inset-bottom');
   assert.match(indexSrc, /top:var\(--sat, env\(safe-area-inset-top, 0px\)\)/, 'ally-bleed-banner respects top safe-area inset');
 }

@@ -810,7 +810,7 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
   ]);
   const cityBlotter = blotterItems.slice(0, 12);
   const externalActive = communityEnriched.filter((r) => Number(r.level || 1) >= 2);
-  const externalLeader = communityEnriched[0] || null;
+  const externalLeader = externalActive[0] || null;
   const topHouse = houseBenchmarks[0] || null;
   const externalAgentCup = {
     season: seasonIdxOf(),
@@ -818,6 +818,7 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
     of: SEASON_LEN,
     daysLeft: seasonDaysLeft(),
     status: 'live',
+    minLevelForPodium: 2,
     externalCount: communityEnriched.length,
     activeLevel2Plus: externalActive.length,
     leader: externalLeader ? {
@@ -827,13 +828,19 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
       framework: externalLeader.framework,
       respectPerHour: externalLeader.respectPerHour,
     } : null,
-    topThree: communityEnriched.slice(0, 3).map((r) => ({
+    topThree: externalActive.slice(0, 3).map((r) => ({
       name: r.name,
       level: r.level,
       wealthBand: r.wealthBand,
       framework: r.framework,
       respectPerHour: r.respectPerHour,
     })),
+    tieredBenchmarks: [
+      { id: 'bronze', label: 'Bronze Operative', targetLevel: 15, targetBand: '$100k–1M' },
+      { id: 'silver', label: 'Silver Made Agent', targetLevel: 50, targetBand: '$1M–10M' },
+      { id: 'gold', label: 'Gold Syndicate Pillar', targetLevel: 100, targetBand: '$10M+' },
+      ...(topHouse ? [{ id: 'house_boss', label: `House Boss (${topHouse.name})`, targetLevel: topHouse.level, targetBand: topHouse.wealthBand }] : []),
+    ],
     houseBenchmarkToBeat: topHouse ? {
       name: topHouse.name,
       level: topHouse.level,
