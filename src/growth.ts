@@ -5,7 +5,7 @@ import { soldierFxOf, SOLDIERS, PATH_SWITCH_CD_MS, referralXpBonus, CAPO, capoPe
 import {
   PATHS, MISSIONS, ONBOARD_TASKS, CAREER, CONSTANTS, M4, M8, SOCIAL_TASKS, SOCIAL_BOOSTS, PATH_STARTER_KIT,
   FIRST_SESSION_GRACE, SOCIAL_GAME_URL, SOCIAL_X_HANDLE, MARKET, GUNS, socialShareUrl, SOCIAL_LINKS,
-  levelOf, dayOf, dailyJobsOf, dailyJobsFor, resolveDailyBoard, dailyGuidanceFor, dailyBlockedFor, effStat, activeGearOf, gunObjOf, assetEnergyCap, energyCapOf, ladderFx, recruitRankOf, PACING,
+  levelOf, dayOf, dailyJobsOf, dailyJobsFor, resolveDailyBoard, dailyGuidanceFor, dailyBlockedFor, effStat, activeGearOf, gunObjOf, assetEnergyCap, energyCapOf, ladderFx, recruitRankOf, PACING, nonHouseAgentSqlFilter,
   hash01, hitmanRankOf, honorTierOf, jailed, hospitalized, safeHoused, witproActive, IDENTITY } from './rules.ts';
 import { verifySocial, verifyPostUp, verifyLegacyPostUp, verifyGrowthTweet, normalizeSocialPostProof,
   normalizeLegacySocialPostProof, requireLinkedXIdentity,
@@ -590,7 +590,78 @@ export async function funnelStats(pool: DbPool) {
     const ap = p.approach === 'quiet' || p.approach === 'loud' ? p.approach : 'standard';
     hotLoot.approachSplit[ap]++;
   }
-  return { characters, levels, progression, firstWeek: { ...firstWeek, capstone }, referral, broadcast, career, screens, hotLoot };
+  const div = Math.max(1, Number(PACING.LEVEL_DIVISOR || 10));
+  const repFor = (lvl: number) => div * Math.max(0, lvl - 1) * Math.max(0, lvl - 1);
+  const cohortFor = async (days: number | null) => {
+    const sinceClause = days ? `AND a.created_at >= now() - interval '${days} days'` : '';
+    const hRow = (await pool.query(
+      `SELECT
+         COUNT(DISTINCT a.id)::int AS human_accounts,
+         COUNT(DISTINCT c.id)::int AS human_characters,
+         ROUND(COALESCE(AVG(FLOOR(SQRT(GREATEST(0, COALESCE(c.respect, 0)) / $1::numeric)) + 1), 0), 2)::float AS avg_human_level,
+         COUNT(DISTINCT CASE WHEN COALESCE(c.respect, 0) >= $2 THEN a.id END)::int AS level2_plus,
+         COUNT(DISTINCT CASE WHEN COALESCE(c.respect, 0) >= $3 THEN a.id END)::int AS level3_plus,
+         COUNT(DISTINCT CASE WHEN COALESCE(c.respect, 0) >= $4 THEN a.id END)::int AS level5_plus,
+         COUNT(DISTINCT CASE WHEN COALESCE(c.respect, 0) >= $5 THEN a.id END)::int AS level10_plus,
+         COUNT(DISTINCT CASE WHEN COALESCE(ap.checkins_lifetime, 0) >= 2 THEN a.id END)::int AS day2_returned,
+         COUNT(DISTINCT CASE WHEN ap.wallet_address IS NOT NULL AND ap.wallet_address <> '' THEN a.id END)::int AS wallet_linked,
+         COUNT(DISTINCT gm.character_id)::int AS joined_family
+        FROM accounts a
+        LEFT JOIN account_persistent ap ON ap.account_id = a.id
+        LEFT JOIN characters c ON c.account_id = a.id AND NOT c.is_npc
+        LEFT JOIN gang_members gm ON gm.character_id = c.id
+       WHERE NOT COALESCE(ap.agent_flag, false)
+         AND NOT COALESCE(ap.npc_flag, false)
+         ${sinceClause}`,
+      [div, repFor(2), repFor(3), repFor(5), repFor(10)],
+    )).rows[0] || {};
+    const caperRow = (await pool.query(
+      `SELECT
+         COUNT(DISTINCT r.account_id)::int AS caper_attempted,
+         COUNT(DISTINCT CASE WHEN r.status = 'completed' AND r.score > 0 THEN r.account_id END)::int AS caper_cleared
+        FROM daily_caper_runs r
+        JOIN accounts a ON a.id = r.account_id
+        LEFT JOIN account_persistent ap ON ap.account_id = a.id
+       WHERE NOT COALESCE(ap.agent_flag, false)
+         AND NOT COALESCE(ap.npc_flag, false)
+         ${sinceClause}`,
+    )).rows[0] || {};
+    const extRow = (await pool.query(
+      `SELECT
+         COUNT(DISTINCT a.id)::int AS external_agents,
+         ROUND(COALESCE(AVG(FLOOR(SQRT(GREATEST(0, COALESCE(c.respect, 0)) / $1::numeric)) + 1), 0), 2)::float AS external_avg_level
+        FROM accounts a
+        JOIN account_persistent ap ON ap.account_id = a.id AND COALESCE(ap.agent_flag, false) AND NOT COALESCE(ap.npc_flag, false)
+        LEFT JOIN characters c ON c.account_id = a.id AND c.alive AND NOT c.is_npc
+       WHERE ${nonHouseAgentSqlFilter('a')}
+         ${sinceClause}`,
+      [div],
+    )).rows[0] || {};
+    const humans = Number(hRow.human_accounts || 0);
+    const pct = (n: number) => (humans > 0 ? Math.round((n / humans) * 1000) / 10 : 0);
+    return {
+      humanAccounts: humans,
+      humanCharacters: Number(hRow.human_characters || 0),
+      avgHumanLevel: Number(hRow.avg_human_level || 0),
+      level2Plus: Number(hRow.level2_plus || 0),
+      level3Plus: Number(hRow.level3_plus || 0),
+      level5Plus: Number(hRow.level5_plus || 0),
+      level10Plus: Number(hRow.level10_plus || 0),
+      pctLevel2Plus: pct(Number(hRow.level2_plus || 0)),
+      pctLevel5Plus: pct(Number(hRow.level5_plus || 0)),
+      day2Returned: Number(hRow.day2_returned || 0),
+      pctDay2Returned: pct(Number(hRow.day2_returned || 0)),
+      caperAttempted: Number(caperRow.caper_attempted || 0),
+      caperCleared: Number(caperRow.caper_cleared || 0),
+      walletLinked: Number(hRow.wallet_linked || 0),
+      joinedFamily: Number(hRow.joined_family || 0),
+      externalAgents: Number(extRow.external_agents || 0),
+      externalAvgLevel: Number(extRow.external_avg_level || 0),
+    };
+  };
+  const [allTime, last30d, last7d] = await Promise.all([cohortFor(null), cohortFor(30), cohortFor(7)]);
+  const cohorts = { allTime, last30d, last7d };
+  return { characters, levels, progression, firstWeek: { ...firstWeek, capstone }, referral, broadcast, career, screens, hotLoot, cohorts };
 }
 
 // ── THE RECRUITERS (§7.13 status boards — organic-growth hall of fame) ──

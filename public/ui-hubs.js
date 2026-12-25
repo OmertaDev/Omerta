@@ -50,6 +50,20 @@
       ['loans', 'The Shylock'],
       ['estate', 'Estate & Auctions'],
     ],
+    blood: [
+      ['pvp', 'Wet Work'],
+      ['loans', 'The Shylock'],
+      ['law', 'The Law'],
+      ['pen', 'The Pen'],
+      ['wire', 'The Wire'],
+    ],
+    family: [
+      ['family', 'Family HQ'],
+      ['map', 'Territory Map'],
+      ['world', 'Command Center'],
+      ['deeds', 'Street Deeds'],
+      ['crew', 'The Crew'],
+    ],
   });
 
   function renderHubBar(activeId, hubKey) {

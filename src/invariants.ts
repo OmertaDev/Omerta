@@ -334,6 +334,12 @@ async function collectLedgerChecks(pool: DomainValue) {
     rawCarRhs + carCheckpointDrift,
     0,
     {
+      boosts,
+      npcCarGrants,
+      melts,
+      fences,
+      deathCars,
+      npcCarRetires,
       salvageCarSinks,
       reimportedCars,
       ...(carCheckpointReason ? { checkpointDrift: carCheckpointDrift, checkpointReason: carCheckpointReason, rawDrift: carsHeld - rawCarRhs } : {}),

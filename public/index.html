@@ -1389,6 +1389,14 @@
         <p class="sub2">Start free in The Docks with $500. Choose a street name and pull your first job — your debts and rivalries stay with you.</p>
         <div id="enter-city" class="hero-actions"><button class="act cta" id="btn-guest" data-i18n="e_ghost">PLAY AS A GUEST</button></div>
         <div class="ctahint">No wallet or email needed. Link your street to X later to keep it.</div>
+        <div id="hero-caper-challenge" class="card" hidden style="margin:10px 0 8px;padding:10px 12px;border-color:rgba(232,179,75,.45);background:rgba(16,14,11,.84)">
+          <div class="d" id="hero-caper-kicker" style="color:var(--gold,#e8b34b);font-size:11px;letter-spacing:1.2px;font-weight:700">60-SECOND DAILY CAPER</div>
+          <div id="hero-caper-copy" style="font-size:13px;margin:3px 0 7px"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button type="button" class="act prime" id="btn-hero-caper" style="font-size:12px;padding:5px 11px">Run Today&apos;s Caper →</button>
+            <a id="hero-caper-link" href="/arena" class="d" style="font-size:11.5px;color:var(--gold,#e8b34b)">View live seed ↗</a>
+          </div>
+        </div>
         <p id="guest-status" class="ctahint" role="status" aria-live="polite" hidden></p>
         <p class="d hero-legal">Read our <a href="/privacy">Privacy policy</a> and <a href="/terms">Terms</a> before creating a street.</p>
         <dl class="hero-facts" aria-label="City summary">
@@ -9050,8 +9058,7 @@
     ['Family', ['family', 'world', 'map', 'deeds', 'crew', 'discover', 'profile']],
     ['Legit', ['portfolio', 'estate', 'store', 'deck']],
   ];
-  const hubBar = (activeId, items) => `<div class="row" style="gap:6px;flex-wrap:wrap;margin:0 0 10px">${items.map(([id, label]) =>
-    `<button type="button" class="act${id === activeId ? ' prime' : ''}" data-go-tab="${esc(id)}" style="font-size:11.5px;padding:4px 10px">${esc(label)}</button>`).join('')}</div>`;
+  const hubBarOf = (activeId, hubKey) => (window.OmertaUiHubs?.renderHubBar ? window.OmertaUiHubs.renderHubBar(activeId, hubKey) : '');
   // THE SCREEN PLATES — one image per screen (public/art, served by GET /art/:file). A screen that
   // isn't in here simply gets no plate; the raw deck deliberately has none, because it is a tool
   // rather than a place. `city` borrows the wide skyline the landing uses — it IS the city.
@@ -9156,6 +9163,7 @@
         : !(grpTabs.length > 1 && grpTabs.includes(b.dataset.tab)));
       if (b.classList.contains('tabgrp')) b.classList.add('hidden'); // the old inline labels are retired — the rail replaced them
       if (b.id === 'tabs-more') b.classList.toggle('hidden', !simple);
+      if (b.id === 'tabs-core') b.classList.toggle('hidden', !Boolean(me?.bookGated && alltabsPref()));
     }
     const rail = $('#grouprail');
     if (rail) {
@@ -9225,10 +9233,13 @@
           bodies.appendChild(el(`<div class="tab" id="tab-${id}" role="tabpanel" aria-labelledby="tab-control-${id}" tabindex="-1"></div>`));
         }
       }
-      { // the expander a simple-mode player uses to open the whole city early
-        const more = el(`<button type="button" id="tabs-more" class="hidden" style="color:var(--neon)">${T('b_wholecity')}</button>`);
+      { // the expander a simple-mode player uses to open the whole city early (with return to Core Mode)
+        const more = el(`<button type="button" id="tabs-more" class="hidden" style="color:var(--neon)">Core Mode · ${T('b_wholecity')}</button>`);
         more.onclick = () => unlockAllTabs(true);
         tabs.appendChild(more);
+        const core = el(`<button type="button" id="tabs-core" class="hidden" style="color:var(--dim);font-size:11px" title="Hide late-game tabs until you reach their chapter">← Core Mode</button>`);
+        core.onclick = () => toggleAllTabs(true);
+        tabs.appendChild(core);
       }
       const bnav = $('#bnav');
       if (bnav && !bnav.childElementCount) {
@@ -9261,7 +9272,8 @@
     const wk = searchParams.get('warrantKind') || '';
     const warrantKindTab = wk === 'crew' ? 'crew' : wk === 'heist' ? 'scores' : wk === 'family' ? 'family' : wk === 'rival' ? 'pvp' : '';
     const queryTab = searchParams.get('tab') || warrantKindTab || '';
-    const deepTab = (hashTab && TABS[hashTab]) ? hashTab : (queryTab && TABS[queryTab]) ? queryTab : '';
+    const postGuestTab = (() => { try { const v = sessionStorage.getItem('omerta_post_guest_tab') || ''; if (v) sessionStorage.removeItem('omerta_post_guest_tab'); return v; } catch { return ''; } })();
+    const deepTab = (hashTab && TABS[hashTab]) ? hashTab : (queryTab && TABS[queryTab]) ? queryTab : (postGuestTab && TABS[postGuestTab]) ? postGuestTab : '';
     const rookieFirstWeek = Number(me?.level || 1) < 5 && !me?.gang && !me?.wallet && !me?.minted;
     const landingTab = me?.onchainCrafting ? 'garage' : jailed ? 'pen' : (deepTab || (rookieFirstWeek ? 'start' : 'streets'));
     renderDeck();
@@ -10030,6 +10042,7 @@
       { v: kHeat + '/100', label: 'heat', cls: kHeat >= 60 ? 'warn' : '', sub: kHeat >= 60 ? 'the Bureau is watching — lay low' : 'under the radar' },
     ]);
     t.innerHTML = `
+      ${hubBarOf('kitchen', 'empire')}
       ${!me.lab ? coachCard('Run a kitchen', 'Buy a lab to cook product, then keep your crew stocked and paid while they sell. The Kitchen Path adds its own bonuses. Watch your heat and crew wages, known as the nut.') : kHero}
       ${window.OmertaInterconnect ? window.OmertaInterconnect.renderSignalBanner(me, 'kitchen') : ''}
       <h2>The Trade</h2>
@@ -10200,7 +10213,7 @@
       : '';
     const production = PX.production(g.territory || []);
     t.innerHTML = `
-      ${hubBar('family', [['family', 'Family HQ'], ['map', 'Territory Map'], ['world', 'Command Center'], ['deeds', 'Street Deeds']])}
+      ${hubBarOf('family', 'family')}
       <h2>[${esc(g.tag)}] ${esc(g.name)}${g.seal ? ` <span class="chip">${g.seal}</span>` : ''}${g.foundation ? ` <span class="chip good">${g.foundation}</span>` : ''} — you are ${me.gang.role}</h2>
       ${heroBand([
         { v: '$' + fmt(g.treasury), label: 'treasury', cls: 'neon' },
@@ -13609,6 +13622,7 @@ async function renderStart() {
         <div class="row" style="flex-wrap:wrap;gap:6px">${waiting.destinations.map(d=>`<button class="act" data-go-tab="${d.tab}">${esc(d.label)}</button>`).join('')}${typeof Notification !== 'undefined' && Notification.permission === 'default' ? '<button class="act" type="button" onclick="document.getElementById(\'btn-alerts\')?.click()">Alert me when clocks clear</button>' : ''}</div></details>` : ''}
       ${(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}
       <details class="start-tour"><summary>Find your path through the city</summary><div id="start-tour-content"></div></details>
+      ${(!isPushActive() && pushSupported() && rules?.push?.publicKey && typeof Notification !== 'undefined' && Notification.permission === 'default') ? `<div class="card" id="start-alerts-nudge" style="border-color:rgba(232,179,75,.35);margin-bottom:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between"><span class="d" style="font-size:12px"><b style="color:var(--gold)">Never miss a payout:</b> get notified when Kitchen cooks finish, Convoys dock, auctions outbid you, or a fresh Daily Caper opens.</span><button type="button" class="act prime" style="font-size:11.5px;padding:4px 10px" onclick="document.getElementById('btn-alerts')?.click()">Enable Return Alerts</button></div>` : ''}
       <div class="start-daily">${!firstJobBeat && !showDigestCard ? paperCard : ''}${activationCard}${returnDigestCard}${morningBriefingCard}${flashpointCoopCard}${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
       ${sect('start-missions', 'Family missions', 'Story jobs, requirements, and rewards', missionsMarkup, Boolean(ob.allDone || Number(me?.level || 1) >= 2))}
       ${sect('start-outreach', 'Your crew starts with a name', `Overdrives, referral links, sharing, and the recruiters${ob.referral?.canClaim ? ' · name who sent you' : ''}`, outreachMarkup)}
@@ -15085,7 +15099,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const spreadPct = cheap && rich ? Math.round((rich[1] / cheap[1] - 1) * 100) : 0;
     const tkb = c.tickerBallot;
     t.innerHTML = `
-      ${hubBar('city', [['city', 'City Events & Seasons'], ['fieldwork', 'Quest Journal'], ['desk', 'Content Desk']])}
+      ${hubBarOf('city', 'citymap')}
       ${shp.material ? `<div class="card"><span class="t" style="color:var(--neon)">📦 THE SHIPMENT — ${esc(shp.material)}</span>
         <div class="d">It lands at <b>${esc(shp.districtName || shp.district || '')}</b> today. First come — the whole city shares
           ${shp.cityCap} crates a day and nobody takes more than ${shp.perPlayer}. It's the one thing money can't just buy:
@@ -15389,6 +15403,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ? myRacers.map((y) => `<option value="${y.id}">${esc(y.name)} (${esc(y.kindName)}, form ${y.form})</option>`).join('')
       : '<option value="">no racers owned</option>';
     t.innerHTML = `
+      ${hubBarOf('den', 'vice')}
       <h2 data-retro-dossier-target="den-velvet">🎩 Velvet Rope VIP Room</h2>
       <div class="d">${den.velvetRope?.active ? `<b style="color:var(--gold)">VIP PASS ACTIVE</b> (${mins(den.velvetRope.expiresSeconds)} left) — unlocks $2,000,000 high-stakes craps/blackjack/war-book caps &amp; $50,000 fight book without $OMR staking.` : `Buy a 7-day cash VIP pass ($${fmt(den.velvetRope?.cost || 250000)}) to unlock the $2,000,000 high-stakes room &amp; $50,000 fight book with pure street cash.`}</div>
       <button class="act" id="velvet-buy">${den.velvetRope?.active ? 'extend 7d VIP pass' : 'buy 7d Velvet Rope pass'} ($${fmt(den.velvetRope?.cost || 250000)})</button>
@@ -15764,6 +15779,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const onMe = board.filter((c) => c.target.id === me.id);
     const others = board.filter((c) => c.target.id !== me.id);
     t.innerHTML = `
+      ${hubBarOf('pvp', 'blood')}
       ${decisionCard('Your preparation', [...PlayerExperience.defence(me), `Health: ${me.health ?? 'unknown'}.`, ...PlayerExperience.recovery(me).map(r=>`${r.label}: ${minsTxt(r.seconds)}.`), 'These are your own facts. They do not predict the target or guarantee an outcome.'])}
       ${onMe.length ? `<div class="card threat" style="border-color:var(--blood);margin-bottom:12px">
         <span class="t" style="color:var(--bad)">⚠ THERE IS PAPER OUT ON YOU</span>
@@ -16168,6 +16184,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const mark = (v) => `${Math.min(100, 100 * v / meterMax)}%`;
     const stageColor = { clean: 'var(--ok)', watched: 'var(--neon)', investigation: 'var(--neon)', indicted: 'var(--bad)' }[L.stage] || 'var(--dim)';
     t.innerHTML = `
+      ${hubBarOf('law', 'blood')}
       <h2>The Rap Sheet</h2>
       <div class="card"><span class="t" style="color:${stageColor};text-transform:uppercase">${L.stage}</span>
         ${L.rat ? '<span class="chip bad">RAT — the badge follows the bloodline</span>' : ''}
@@ -16302,6 +16319,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="d"><b>${esc(s.holder)}</b> wants <b style="color:var(--bad)">$${fmt(s.demand)}</b> hush money \u2014 <span class="live">${mins(s.deadlineSeconds)}</span> before it goes to the Bureau</div>
           <button class="act prime" data-secpay="${s.id}">pay the hush ($${fmt(s.demand)})</button></div>`).join('')}</div>` : '';
     t.innerHTML = `
+      ${hubBarOf('wire', 'blood')}
       ${squeeze}
       ${!(W.taps || []).length && !W.subscribed ? coachCard('Check your intelligence', 'Pay $OMR to tap a rival and see their heat, wealth, rackets, and whether they are hunting you. A Street Wire subscription adds forecasts and threat reports. Higher tiers include the war room. Sweep your lines to remove taps.') : ''}
       ${W.spymaster ? `<div class="card"><span class="t">🎧 ${W.spymaster.rank}</span> <span class="d">${W.spymaster.ops} intel op(s) run${W.spymaster.tapBonus ? ` · tradecraft: +${W.spymaster.tapBonus} wire slot${W.spymaster.tapBonus > 1 ? 's' : ''}` : ''}${W.spymaster.discountBps ? `, −${(W.spymaster.discountBps / 100)}% on intel reads` : ''} — <a href="#" id="wire-lb">the Spymaster board →</a></span></div>${W.watchdog ? '<div class="d" style="color:var(--neon);font-size:12.5px">🐕 THE WATCHDOG is live — you\'ll be alerted the moment a tapped mark turns hot (hunts you / goes wanted / gets indicted).</div>' : ''}` : ''}
@@ -17044,6 +17062,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const ownedDecor = store.owned?.cosmetics || [];
     const rn = b.yourRenown || { renown: 0, rank: 'Nobody' };
     t.innerHTML = `
+      ${hubBarOf('speakeasy', 'vice')}
       ${!mine && !(b.clubs || []).length ? coachCard('Open a speakeasy', 'Run the nightclub in your district at level ' + (sp.minLevel || 15) + '+. Each district has one club. It earns cash while you are away, with a cut from rounds and bottle service. Busy clubs climb the nightlife board. Your club is lost when your street dies.') : ''}
       <div class="card" style="border-color:var(--gold)"><span class="t">Your renown: ${rn.rank} <span class="chip">${fmt(rn.renown)}</span></span>
         <div class="d">The nightlife legend — earned by being seen (rounds + bottles) and running a room. <a href="#" id="sp-nl">the leaderboard →</a></div></div>
@@ -17425,6 +17444,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ? `<span class="chip" style="color:var(--gold)">reputation: ${[rep.coolsFaster && 'lanes cool 2× faster', rep.tollBreak && 'docks toll halved', rep.quieter && 'low profile — lanes heat half as fast'].filter(Boolean).join(' · ')}</span>`
       : `<span class="chip">earn the Smuggler ranks to manage your notoriety</span>`;
     t.innerHTML = `
+      ${hubBarOf('port', 'empire')}
       ${!fleet.length ? coachCard('Buy a boat, run the coast', 'Buy a boat at the docks and load a contraband run. Cargo capacity and speed affect the trip. A successful landing lets you fence the haul. Coast Guard interception costs your cargo and a fine, and may cost the boat.') : ''}
       <h2>The Port ${b.atDocks ? '' : '<span class="chip" style="color:var(--bad)">travel to the docks to trade</span>'}</h2>
       ${b.legend ? `<div class="card" style="border-color:var(--gold)"><span class="t">The Smuggler's Legend</span><div class="d"><b style="color:var(--gold)">${b.legend.rank}</b> — $${fmt(b.legend.smuggled)} landed for life <span class="chip">survives death</span> · <a href="#" id="pt-lb">the leaderboard →</a></div></div>` : ''}
@@ -19042,13 +19062,14 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const retroFocus = currentTab === 'pen' && retroUX?.pen && t.contains(document.activeElement)
       ? document.activeElement.dataset.retroDossierTarget : null;
     if (!p.inside) {
-      t.innerHTML = `<h2>The Pen</h2><div class="card"><div class="d">You're on the outside. The yard only opens from a cell —
+      t.innerHTML = `${hubBarOf('pen', 'blood')}<h2>The Pen</h2><div class="card"><div class="d">You're on the outside. The yard only opens from a cell —
         get busted (or don't) and this tab becomes your world: work the yard, buy contraband, pay the yard boss,
         bribe the guard… or shank somebody who thought lockup made them safe.</div></div>`;
       if (currentTab === 'pen') retroUX?.pen?.(t,p,retroFocus);
       return;
     }
     t.innerHTML = `
+      ${hubBarOf('pen', 'blood')}
       <h2>The Yard <span class="chip bad">INSIDE — ${mins(p.sentenceSeconds)} left</span>
         ${p.holeSeconds > 0 ? `<span class="chip bad">THE HOLE ${mins(p.holeSeconds)}</span>` : ''}
         ${p.protectedSeconds > 0 ? `<span class="chip good">protected ${mins(p.protectedSeconds)}</span>` : ''}

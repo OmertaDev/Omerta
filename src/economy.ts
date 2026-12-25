@@ -194,6 +194,10 @@ export async function consumeOwnedCarForItemMutation(
   }
   await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [characterId, row.id]);
   if (h?.owned?.cars) h.owned.cars = h.owned.cars.filter((car: DomainValue) => car.id !== row.id);
+  await client.query(
+    `INSERT INTO rng_audit (id, character_id, action, roll, outcome) VALUES ($1, $2, 'worldgraph:salvage', 0, 'salvage')`,
+    [uid(), characterId],
+  );
   return {
     id: row.id,
     modelId: row.model_id,

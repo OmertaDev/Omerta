@@ -1962,6 +1962,40 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
         }, { cash: estNet, respect: 2, confidence: 0.85,
           basis: 'Syndicate Banker archetype collects defaulted overdue P2P debt and seizes pledged collateral.' }));
       }
+      const minBountyRep = PACING.LEVEL_DIVISOR * Math.max(0, M3.ROOKIE_SHIELD_LVL - 1) * Math.max(0, M3.ROOKIE_SHIELD_LVL - 1);
+      const defaulterRow = (await db.query(
+        `SELECT l.id, l.borrower_character, bc.name AS borrower_name, COALESCE(wd.amount, 0) AS shortfall
+           FROM loans l
+           JOIN characters bc ON bc.id = l.borrower_character AND bc.alive AND NOT bc.is_npc
+           LEFT JOIN welsher_debts wd ON wd.borrower_id = l.borrower_character AND wd.lender_id = l.lender_character
+          WHERE l.lender_character = $1
+            AND l.status = 'collected'
+            AND COALESCE(bc.respect, 0) >= $2
+            AND (COALESCE(wd.amount, 0) > 0 OR bc.welsher)
+            AND NOT EXISTS (
+              SELECT 1 FROM bounties bt
+               WHERE bt.target_character = bc.id
+                 AND bt.kind = 'hospitalize'
+                 AND (bt.expires_at IS NULL OR bt.expires_at > now())
+            )
+          ORDER BY COALESCE(wd.amount, 0) DESC, l.id ASC
+          LIMIT 1`,
+        [ch.id, minBountyRep],
+      )).rows[0] as { id?: string; borrower_character?: string; borrower_name?: string; shortfall?: unknown } | undefined;
+      if (defaulterRow?.id) {
+        const shortfall = Math.max(0, Math.floor(Number(defaulterRow.shortfall || 0)));
+        const bountyAmt = Math.max(M3.BOUNTY_MIN, Math.min(5000, Math.max(M3.BOUNTY_MIN, Math.floor(shortfall * 0.25))));
+        const estFee = Math.ceil(bountyAmt * 0.25);
+        if (bankerCash - (bountyAmt + estFee) >= bankerReserve + 5000) {
+          out.push(valued({
+            id: `loan:bounty:${defaulterRow.id}`, kind: 'loan_collection_bounty',
+            label: `Post $${bountyAmt.toLocaleString()} Wet Work collection contract on welsher ${defaulterRow.borrower_name || 'defaulter'}`,
+            method: 'POST', path: `/v1/loans/${defaulterRow.id}/bounty`, body: { amount: bountyAmt, kind: 'hospitalize' }, executable: true,
+            cost: { cash: bountyAmt + estFee }, reward: { bounty: bountyAmt, kind: 'hospitalize', shortfall }, risk: { level: 'medium' },
+          }, { cash: -Math.round((bountyAmt + estFee) * 0.4), respect: 6, inventory: Math.round(bountyAmt * 0.6), confidence: 0.72,
+            basis: 'Syndicate Banker puts an unpunished loan defaulter onto the Wet Work board to deter future welshing.' }));
+        }
+      }
     }
     const reqRows = (await db.query(
       `SELECT r.id, r.borrower_id, r.borrower_name, r.principal, r.max_vig_bps, r.due_hours, r.collateral_car_id, r.collateral_omr
@@ -2500,12 +2534,14 @@ async function hotLootAndActivityActions(
       const upgradeTarget = items
         .filter((i: DomainValue) => i.kind === 'gear' && i.equipped && !i.listed && Number(i.upgradeLevel || 0) < HOT_LOOT_UPGRADE.MAX_LEVEL)
         .sort((a: DomainValue, b: DomainValue) => (tierRank[b.tier] || 0) - (tierRank[a.tier] || 0) || Number(a.upgradeLevel || 0) - Number(b.upgradeLevel || 0))[0];
+      let upgradeCatalystId: string | null = null;
       if (upgradeTarget) {
         const curUp = Math.max(0, Number(upgradeTarget.upgradeLevel || 0));
         const catalyst = items.find((c: DomainValue) =>
           c.id !== upgradeTarget.id && !c.equipped && !c.listed
           && (tierRank[c.tier] || 0) >= (tierRank[upgradeTarget.tier] || 0)
           && c.tier !== 'immortal');
+        if (catalyst) upgradeCatalystId = String(catalyst.id);
         const matPlan = hotLootMaterialUpgradeCostOf(upgradeTarget.tier, curUp);
         const hasAllTemperMats = Boolean(matPlan && matPlan.materials.every((m) => heldMatQty(m.templateId) >= m.qty));
         if (catalyst) {
@@ -2542,6 +2578,19 @@ async function hotLootAndActivityActions(
               basis: 'Invests surplus cash into upgrading equipped Hot Gear.' }));
           }
         }
+      }
+
+      // Wave 6 Parity: Bulk-salvage excess unequipped Common Hot Loot into conserved materials + Hot Loot pity + Trade XP.
+      const commonJunk = items.filter((i: DomainValue) =>
+        !i.equipped && !i.listed && i.tier === 'common' && String(i.id) !== upgradeCatalystId);
+      if (commonJunk.length >= 3 && !jailed(ch) && !hospitalized(ch) && !witproActive(ch)) {
+        out.push(valued({
+          id: 'hotloot:salvage_bulk:common', kind: 'hotloot_salvage_bulk',
+          label: `Bulk-salvage ${commonJunk.length} Common Hot Loot pieces for materials + pity`,
+          method: 'POST', path: '/v1/hot-loot/salvage-bulk', body: { maxTier: 'common' }, executable: true,
+          cost: {}, reward: { salvagedCount: commonJunk.length, maxTier: 'common' }, risk: { level: 'none' },
+        }, { inventory: commonJunk.length * 320, respect: 2, confidence: 0.95,
+          basis: 'Converts surplus unequipped Common Hot Loot into conserved crafting materials, pity progress, and Trade XP in one action.' }));
       }
 
       // Durable Tool Repair & WorldGraph Tool Crafting

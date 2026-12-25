@@ -809,10 +809,42 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
     buildLiveCitySpectator(pool),
   ]);
   const cityBlotter = blotterItems.slice(0, 12);
+  const externalActive = communityEnriched.filter((r) => Number(r.level || 1) >= 2);
+  const externalLeader = communityEnriched[0] || null;
+  const topHouse = houseBenchmarks[0] || null;
+  const externalAgentCup = {
+    season: seasonIdxOf(),
+    day: seasonDayOf() + 1,
+    of: SEASON_LEN,
+    daysLeft: seasonDaysLeft(),
+    status: 'live',
+    externalCount: communityEnriched.length,
+    activeLevel2Plus: externalActive.length,
+    leader: externalLeader ? {
+      name: externalLeader.name,
+      level: externalLeader.level,
+      wealthBand: externalLeader.wealthBand,
+      framework: externalLeader.framework,
+      respectPerHour: externalLeader.respectPerHour,
+    } : null,
+    topThree: communityEnriched.slice(0, 3).map((r) => ({
+      name: r.name,
+      level: r.level,
+      wealthBand: r.wealthBand,
+      framework: r.framework,
+      respectPerHour: r.respectPerHour,
+    })),
+    houseBenchmarkToBeat: topHouse ? {
+      name: topHouse.name,
+      level: topHouse.level,
+      wealthBand: topHouse.wealthBand,
+    } : null,
+  };
   return {
     economy,
     humansVsMachines,
     seasonCups,
+    externalAgentCup,
     pastCups,
     leaderboard,
     houseBenchmarks,

@@ -437,10 +437,13 @@ async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]
     }
     if (chRow.agent_policy !== 'syndicate_banker' && cash >= 8000 && cash <= 35000) {
       const openOffer = (await pool.query(
-        `SELECT l.id FROM loans l JOIN characters s ON s.id = l.lender_character AND s.alive AND NOT s.is_npc
+        `SELECT l.id FROM loans l
+           JOIN characters s ON s.id = l.lender_character AND s.alive AND NOT s.is_npc
+           JOIN accounts sa ON sa.id = s.account_id
           WHERE l.status = 'open' AND l.collateral_min = 0 AND COALESCE(l.collateral_omr, 0) = 0
             AND l.offered_to IS NULL AND l.principal <= 25000 AND l.rate <= 0.15 AND l.hours >= 12
             AND l.lender_character <> $1
+            AND NOT (${houseAgentSqlCondition('sa')})
             AND (SELECT COUNT(*) FROM loans l2 WHERE l2.lender_character = l.lender_character AND l2.status IN ('active','repaid') AND l2.offered_at > now() - interval '24 hours') < 2
           ORDER BY l.rate ASC LIMIT 1`,
         [chRow.id],
