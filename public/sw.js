@@ -5,12 +5,12 @@
    (you always get the latest client online; cached pages are only offline fallbacks). The shared stylesheet
    also follows the network so installed players receive visual fixes. Icons and art are cache-first.
    The API (/v1/*, the websocket) is NEVER cached. */
-const CACHE = 'omerta-shell-v16';
+const CACHE = 'omerta-shell-v17';
 const ART_CACHE = 'omerta-art-v1';
 const MAX_ART_ENTRIES = 60;
 const MAX_ART_BYTES = 512 * 1024;
 // Never precache the private console: cache.addAll ignores its no-store response header.
-const SHELL = ['/omerta-ui.css', '/noir-ui.css', '/noir-landing.css', '/noir-shell.js', '/retro-console.css', '/retro-console.js', '/manifest.json', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
+const SHELL = ['/omerta-ui.css', '/noir-ui.css', '/noir-landing.css', '/noir-shell.js', '/manifest.json', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 const OFFLINE_ROOT_HTML = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Offline · OMERTÀ</title><body style="margin:0;background:#0c0b0d;color:#e9e3d6;font-family:Georgia,serif;display:grid;place-items:center;min-height:100vh;padding:24px;text-align:center"><main style="max-width:440px"><h1 style="color:#c9a24a;margin:0 0 12px">OMERTÀ is offline</h1><p style="color:#a89e90;line-height:1.5">Your connection dropped before the live city could load. Reconnect and reload to re-enter the streets.</p><button type="button" onclick="location.reload()" style="margin-top:12px;padding:10px 18px;border:1px solid #c9a24a;background:#1a1714;color:#e9e3d6;cursor:pointer">Retry</button></main></body></html>';
 const matchCached = async (cache, req, pathname) => (await cache.match(req))
   || (await cache.match(req, { ignoreSearch: true }))

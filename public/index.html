@@ -76,7 +76,7 @@
 @media(max-width:640px){.district-atlas{margin:40px 0}.district-atlas .atlas-grid{grid-template-columns:1fr}.district-atlas article{min-height:300px}.district-atlas .atlas-footer{display:block}.district-atlas .atlas-footer span{display:block;margin-bottom:12px}}
 @media(prefers-reduced-motion:reduce){.district-atlas img{transition:none}.district-atlas article:hover img{transform:none}}
 </style>
-<link rel="stylesheet" href="/ux-feedback.css?v=20261024">
+<link rel="stylesheet" href="/ux-feedback.css?v=20261225-aaa-noir">
 <link rel="stylesheet" href="/ux-progression.css?v=20261024">
 <link rel="stylesheet" href="/ux-social.css?v=20261024">
 <link rel="stylesheet" href="/ux-navigation.css?v=20261024">
@@ -88,15 +88,14 @@
 <link rel="stylesheet" href="/ux-quests.css?v=20261106-1">
 <link rel="stylesheet" href="/ux-clues.css?v=20261106-1">
 <link rel="stylesheet" href="/ux-task-puzzles.css?v=20261110-1">
-<link rel="stylesheet" href="/ux-crime-minigame.css?v=20261115-1">
+<link rel="stylesheet" href="/ux-crime-minigame.css?v=20261225-aaa-noir">
 <link rel="stylesheet" href="/ux-community.css?v=20261025-1">
 <link rel="stylesheet" href="/ux-investigation.css?v=20261024-2">
 <link rel="stylesheet" href="/ux-coordination.css?v=20261024-2">
-<link rel="stylesheet" href="/noir-ui.css?v=20261112-copy-trim">
-<link rel="stylesheet" href="/noir-landing.css?v=20261218-primordia-craft">
-<link rel="stylesheet" href="/strategy-command.css?v=20261207-1">
+<link rel="stylesheet" href="/noir-ui.css?v=20261225-aaa-noir">
+<link rel="stylesheet" href="/noir-landing.css?v=20261225-aaa-noir">
+<link rel="stylesheet" href="/strategy-command.css?v=20261225-aaa-noir">
 <link rel="stylesheet" href="/strategy-atmosphere.css?v=20261115-1">
-<link rel="stylesheet" href="/retro-console.css?v=20261213-safe-area">
 </head>
 <body>
 <svg style="display:none" aria-hidden="true"><defs>
@@ -823,7 +822,7 @@
 
 <script src="/eth-staking.js?v=20261216-1"></script>
 <script src="/player-experience.js"></script>
-<script src="/ux-feedback.js?v=20261105-noir-release"></script>
+<script src="/ux-feedback.js?v=20261225-aaa-noir"></script>
 <script src="/ux-progression.js?v=20261024"></script>
 <script src="/ux-social.js?v=20261112-ui-trim"></script>
 <script src="/ux-navigation.js?v=20261105-noir-release"></script>
@@ -845,9 +844,8 @@
 <script src="/ux-community.js?v=20261025-1"></script>
 <script src="/ux-investigation.js?v=20261024-2"></script>
 <script src="/ux-coordination.js?v=20261024-2"></script>
-<script src="/noir-shell.js?v=20261112-copy-trim"></script>
-<script src="/retro-console.js?v=20261207-1"></script>
-<script src="/strategy-command.js?v=20261207-1"></script>
+<script src="/noir-shell.js?v=20261225-aaa-noir"></script>
+<script src="/strategy-command.js?v=20261225-aaa-noir"></script>
 <script src="/strategy-atmosphere.js?v=20261115-1"></script>
 <script>
 (() => {
@@ -1147,7 +1145,6 @@
     const BUZZ = { ok: [12], cash: [12, 40, 12], jail: [70, 50, 70], ring: [30, 80, 30], lock_pin: [8], lock_stage: [14, 24, 18], lock_open: [16, 30, 16, 30, 45], score: [15, 28, 22] };
     const recentlyPlayed = (name, ms = 60) => (Date.now() - (lastPlayed.get(name) || 0)) < ms;
     const play = (name, detail) => {
-      if (name === 'click' && document.documentElement.dataset.omertaSkin === 'retro') return;
       if (!enabled() || !SOUNDS[name]) return;
       const minGap = name === 'lock_pin' ? 25 : 60;
       if (recentlyPlayed(name, minGap)) return;
@@ -6570,9 +6567,7 @@
   $('#btn-help').onclick = () => $('#glossary').classList.remove('hidden');
   function openFeedbackDialog(opts = {}) {
     closeGameMenu();
-    const skin = document.documentElement.dataset.omertaSkin === 'retro'
-      ? `retro:${document.documentElement.dataset.retroTheme || 'xbox'}`
-      : 'classic';
+    const skin = 'aaa-noir';
     const viewport = `${window.innerWidth}x${window.innerHeight}`;
     const screen = currentTab || 'unknown';
     const errSnap = lastApiError || '';
@@ -7449,13 +7444,20 @@
         const b = document.querySelector(sel); if (b) b.classList.add('coachhint');
       }
     }
-    // the phone strip: the four numbers you glance at, always in reach, so the full sheet can sit below
-    // the tab content without costing you your vitals. Hidden by CSS on desktop, where the sheet is a column.
-    $('#vitals').innerHTML = `<span class="v-cash">$${fmt(me.cash)}</span>`
-      + `<span class="v-i" data-stathelp="health" title="health — tap for how to heal"><b>${me.health}</b>hp</span>`
-      + `<span class="v-i" data-stathelp="energy" title="energy — gym, garage, crews. Tap for how to refill"><b>${me.energy}</b>nrg</span>`
-      + `<span class="v-i" data-stathelp="nerve" title="nerve — the crime loop runs on this. Tap for how to refill"><b>${me.nerve}</b>nrv</span>`
-      + `<span class="v-i${me.heat >= 60 ? ' hot' : ''}" data-stathelp="heat" title="law heat — the Bureau is watching. Tap for how to cool off"><b>${me.heat}</b>heat</span>`;
+    // Unified AAA Tactical HUD Vitals Bar: cash odometer + 4 live segmented gauges + status badges
+    const hpPct = Math.max(0, Math.min(100, Number(me.health || 0)));
+    const nrgPct = Math.max(0, Math.min(100, me.maxEnergy ? Math.round((Number(me.energy || 0) / Number(me.maxEnergy)) * 100) : 0));
+    const nrvPct = Math.max(0, Math.min(100, me.maxNerve ? Math.round((Number(me.nerve || 0) / Number(me.maxNerve)) * 100) : 0));
+    const heatPct = Math.max(0, Math.min(100, Number(me.heat || 0)));
+    const hudChipsHtml = chips.slice(0, 3).map(([cls, lbl]) => `<span class="chip ${cls}">${lbl}</span>`).join('');
+    $('#vitals').innerHTML = `<span class="v-cash-wrap"><span class="v-cash">$${fmt(me.cash)}</span></span>`
+      + `<div class="v-gauges">`
+      + `<span class="v-i v-g-hp${hpPct <= 30 ? ' is-low' : ''}" data-stathelp="health" title="Health ${me.health}/100 — tap for how to heal"><b>${me.health}</b><small>HP</small><i class="v-bar"><i style="width:${hpPct}%"></i></i></span>`
+      + `<span class="v-i v-g-nrg" data-stathelp="energy" title="Energy ${me.energy}/${me.maxEnergy} — gym, garage, crews. Tap for how to refill"><b>${me.energy}</b><small>NRG</small><i class="v-bar"><i style="width:${nrgPct}%"></i></i></span>`
+      + `<span class="v-i v-g-nrv${Number(me.nerve || 0) < 2 ? ' is-low' : ''}" data-stathelp="nerve" title="Nerve ${me.nerve}/${me.maxNerve} — the crime loop runs on this. Tap for how to refill"><b>${me.nerve}</b><small>NRV</small><i class="v-bar"><i style="width:${nrvPct}%"></i></i></span>`
+      + `<span class="v-i v-g-heat${heatPct >= 60 ? ' hot' : ''}" data-stathelp="heat" title="Law Heat ${me.heat}% — the Bureau is watching. Tap for how to cool off"><b>${me.heat}</b><small>HEAT</small><i class="v-bar"><i style="width:${heatPct}%"></i></i></span>`
+      + `</div>`
+      + (hudChipsHtml ? `<div class="v-status-strip">${hudChipsHtml}</div>` : '');
     $('#sheet-body').innerHTML = `
       <div class="money">$${fmt(me.cash)}</div>
       <div class="row"><span class="k">${T('k_bank')}</span><span>$${fmt(me.bank)}${me.bankInTransit ? ` <span style="color:var(--cold)">($${fmt(me.bankInTransit)} ${T('k_intransit')})</span>` : ''}</span></div>
@@ -7506,11 +7508,14 @@
     }
     // money tick — a brief up/down flash + a smooth count-up when the pocket changes (with the toast haptic)
     { const prev = renderSheet._cash; renderSheet._cash = me.cash;
-      if (prev !== undefined && prev !== me.cash) { const m = $('#sheet .money');
-        if (m) { m.classList.add(me.cash > prev ? 'tick-up' : 'tick-down');
-          if (me.cash > prev) sfx('cash');
+      if (prev !== undefined && prev !== me.cash) {
+        if (me.cash > prev) sfx('cash');
+        for (const m of [$('#sheet .money'), $('#vitals .v-cash')].filter(Boolean)) {
+          m.classList.add(me.cash > prev ? 'tick-up' : 'tick-down');
           countUp(m, prev, me.cash);
-          setTimeout(() => m.classList.remove('tick-up', 'tick-down'), 900); } } }
+          setTimeout(() => m.classList.remove('tick-up', 'tick-down'), 900);
+        }
+      } }
     // LEVELLING UP — the money tick above has fired on every $3 pickpocket since M1, while the one
     // event the whole progression is built around passed in silence. Same pattern, bigger beat.
     { const prev = renderSheet._lvl; renderSheet._lvl = me.level;
@@ -8201,9 +8206,7 @@
       if (ae && (/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName) || ae.isContentEditable)) return;
       // Background updates wait for the reader. A completed action must refresh costs and outcomes,
       // even while its button keeps focus; later background signals cannot cancel that obligation.
-      const retroFocusTarget = document.documentElement.dataset.omertaSkin === 'retro'
-        && ae?.matches?.('[tabindex="-1"]:not(.tab)');
-      if (!_reRenderAfterAction && ae?.closest?.('#tabbodies') && (ae.matches('button, a[href], [role="button"]') || retroFocusTarget)) return;
+      if (!_reRenderAfterAction && ae?.closest?.('#tabbodies') && ae.matches('button, a[href], [role="button"]')) return;
       const restorePanel = _reRenderAfterAction && ae?.closest?.('#tab-' + currentTab);
       _reRenderNeeded = false; _reRenderAfterAction = false;
       try {
@@ -8586,8 +8589,6 @@
     panel.querySelectorAll('[data-desk-view]').forEach((button) => {
       button.onclick = () => {
         deskState.view = button.dataset.deskView; drawContentDesk();
-        if (document.documentElement.dataset.omertaSkin === 'retro' && currentTab === 'desk')
-          panel.querySelector('[data-desk-view="' + deskState.view + '"]')?.focus({preventScroll:true});
       };
     });
     panel.querySelectorAll('[data-desk-case]').forEach((button) => {
@@ -9703,20 +9704,41 @@
       : esc(blocked);
     const approaches = Object.fromEntries((rules?.crimeApproaches || []).map(approach => [approach.id, approach]));
     const quiet = approaches.quiet || {}, loud = approaches.loud || {};
+    const qLow = Math.round(crime.cash[0] * (quiet.payMult || 0.72)), qHigh = Math.round(crime.cash[1] * (quiet.payMult || 0.72));
+    const lLow = Math.round(crime.cash[0] * (loud.payMult || 1.35)), lHigh = Math.round(crime.cash[1] * (loud.payMult || 1.35));
+    const qOdds = quiet.successMult ? `+${Math.round((quiet.successMult - 1) * 100)}% safer` : 'Safer odds';
+    const lOdds = loud.successMult ? `${Math.round((loud.successMult - 1) * 100)}% odds` : 'Riskier odds';
+    const qRisk = `${quiet.heat || 0} heat · ${crime.jail ? 'soft bust' : 'no jail'}`;
+    const sRisk = `${crime.jail ? 'jail on miss' : 'no jail'}`;
+    const lRisk = `+${loud.heat || 0} heat · ${crime.jail ? 'hard bust' : 'hot loot'}`;
+    const telemetry = compact ? '' : `<dl class="aaa-job-telemetry" data-active-approach="standard">
+      <div><dt>COST</dt><dd data-tel="cost">${crime.nerve} NRV</dd></div>
+      <div><dt>TAKE</dt><dd data-tel="take">$${fmt(crime.cash[0])}–$${fmt(crime.cash[1])}</dd></div>
+      <div><dt>ODDS</dt><dd data-tel="odds">Baseline</dd></div>
+      <div><dt>RISK</dt><dd data-tel="risk">${esc(sRisk)}</dd></div>
+    </dl>`;
     const terms = `<div id="${termsId}" class="operation-action-terms">
-      <div class="d operation-terms"><b>Before you act</b> · <b>COST</b> ${crime.nerve} nerve · <b>BASELINE WIN</b> $${fmt(crime.cash[0])}–$${fmt(crime.cash[1])}${compact ? ' (not guaranteed)' : ''} · ${crime.jail ? 'jail on a miss' : 'no jail term'}</div>
-      <${compact ? 'details' : 'div'} class="d operation-choice-terms">${compact ? '<summary>Approaches &amp; outcomes</summary>' : ''}<b>QUIET</b> ${quiet.successMult ? `${Math.round((quiet.successMult - 1) * 100)}% safer, ` : ''}${quiet.heat || 0} added heat${quiet.payMult ? `, ${Math.round((1 - quiet.payMult) * 100)}% smaller win` : ''}${quiet.jailMult ? `, ${Math.round((1 - quiet.jailMult) * 100)}% shorter jail` : ''}
+      ${telemetry}
+      <div class="d operation-terms${compact ? '' : ' visually-hidden'}"><b>Before you act</b> · <b>COST</b> ${crime.nerve} nerve · <b>BASELINE WIN</b> $${fmt(crime.cash[0])}–$${fmt(crime.cash[1])}${compact ? ' (not guaranteed)' : ''} · ${crime.jail ? 'jail on a miss' : 'no jail term'}</div>
+      <${compact ? 'details' : 'div'} class="d operation-choice-terms${compact ? '' : ' visually-hidden'}">${compact ? '<summary>Approaches &amp; outcomes</summary>' : ''}<b>QUIET</b> ${quiet.successMult ? `${Math.round((quiet.successMult - 1) * 100)}% safer, ` : ''}${quiet.heat || 0} added heat${quiet.payMult ? `, ${Math.round((1 - quiet.payMult) * 100)}% smaller win` : ''}${quiet.jailMult ? `, ${Math.round((1 - quiet.jailMult) * 100)}% shorter jail` : ''}
         · <b>STANDARD</b> baseline odds and take
         · <b>LOUD</b> ${loud.payMult ? `${Math.round((loud.payMult - 1) * 100)}% larger win, ` : ''}+${loud.heat || 0} heat${loud.jailMult ? `, ${Math.round((loud.jailMult - 1) * 100)}% longer jail` : ''}
       ${compact ? '<p>Pay is not guaranteed. Your roll, approach, stats and perks determine the outcome.</p>' : ''}</${compact ? 'details' : 'div'}>
       ${(crime.minigameRequired ?? (crime.lvl >= (rules?.crimeMinigameMinLevel || 35)))
-        ? '<div class="d operation-choice-terms">Required lock minigame: mistakes lower your crime odds; three alarms fail the job.</div>'
+        ? `<div class="d operation-choice-terms${compact ? '' : ' aaa-job-lock-note'}">Required lock minigame: mistakes lower your crime odds; three alarms fail the job.</div>`
         : ''}
-      ${blocked ? `<div class="d operation-terms"><b>BLOCKED:</b> ${blockedHtml}</div>` : ''}</div>`;
-    const choices = [['quiet', 'case it', ''], ['standard', 'do it', 'prime'], ['loud', 'go loud', 'risk']].map(([approach, label, style]) =>
-      `<button class="act ${style}" data-operation-label="${esc(crime.name)}: ${approach}" aria-describedby="${termsId}" ${compact
+      ${blocked ? `<div class="d operation-terms aaa-job-blocked"><b>BLOCKED:</b> ${blockedHtml}</div>` : ''}</div>`;
+    const previewMeta = {
+      quiet: { take: `$${fmt(qLow)}–$${fmt(qHigh)}`, odds: qOdds, risk: qRisk },
+      standard: { take: `$${fmt(crime.cash[0])}–$${fmt(crime.cash[1])}`, odds: 'Baseline', risk: sRisk },
+      loud: { take: `$${fmt(lLow)}–$${fmt(lHigh)}`, odds: lOdds, risk: lRisk },
+    };
+    const choices = [['quiet', 'case it', ''], ['standard', 'do it', 'prime'], ['loud', 'go loud', 'risk']].map(([approach, label, style]) => {
+      const pv = previewMeta[approach];
+      return `<button class="act ${style}" data-approach="${approach}" data-preview-take="${esc(pv.take)}" data-preview-odds="${esc(pv.odds)}" data-preview-risk="${esc(pv.risk)}" data-operation-label="${esc(crime.name)}: ${approach}" aria-describedby="${termsId}" ${compact
         ? `data-city-crime="${crime.id}" data-city-approach="${approach}"`
-        : `data-do="POST /v1/crimes/${crime.id}" data-body='{"approach":"${approach}"}'`}${blocked || !approaches[approach] ? ` disabled aria-disabled="true" title="${esc(blocked || 'Refresh to load job terms.')}"` : ''}>${label}${compact ? `<small>${approach === 'quiet' ? 'safer · +25% clues' : approach === 'loud' ? '+' + Number(loud.heat || 0) + ' heat · Hot Loot' : 'baseline'}</small>` : ''}</button>`).join('');
+        : `data-do="POST /v1/crimes/${crime.id}" data-body='{"approach":"${approach}"}'`}${blocked || !approaches[approach] ? ` disabled aria-disabled="true" title="${esc(blocked || 'Refresh to load job terms.')}"` : ''}>${label}${compact ? `<small>${approach === 'quiet' ? 'safer · +25% clues' : approach === 'loud' ? '+' + Number(loud.heat || 0) + ' heat · Hot Loot' : 'baseline'}</small>` : ''}</button>`;
+    }).join('');
     return { terms, choices, blocked };
   }
 
@@ -9973,7 +9995,6 @@
     const districts = b.districts || [], powers = b.powers || [], season = b.season || {}, mine = b.mine || {};
     const travelFee = Number(b.travelFee ?? 250), travelEnergy = Number(b.travelEnergy ?? 3);
     const flashpoint = b.flashpoint || null;
-    const retroMap = document.documentElement.dataset.omertaSkin === 'retro';
     if (reply.code >= 400) {
       t.innerHTML = '<div id="map-territory-board"><div class="card"><p class="d" role="status">The territory board is temporarily unavailable. Try Refresh.</p></div></div>';
       return;
@@ -10431,7 +10452,7 @@
             ${d.isHere
               ? '<button type="button" class="act prime" data-go-tab="streets">Work Block →</button>'
               : `<button type="button" class="act" data-do="POST /v1/travel/${esc(d.id)}"${travelBlocked ? ` disabled title="${esc(travelBlocked)}"` : ''}>Travel ($${fmt(travelFee)} · ${travelEnergy} en)</button>`}
-            <button type="button" class="act${retroMap ? ' retro-map-deeds' : ''}" data-retro-deed-district="${esc(d.id)}" aria-label="Explore properties in ${esc(d.name)}">Explore properties</button>
+            <button type="button" class="act" data-retro-deed-district="${esc(d.id)}" aria-label="Explore properties in ${esc(d.name)}">Explore properties</button>
             <button type="button" class="act" data-go-tab="fieldwork">Fieldwork →</button>
             <button type="button" class="act" data-go-tab="life" data-go-anchor="life-underworld-heading">Underworld →</button>
             ${d.occupier
@@ -10458,7 +10479,7 @@
 
     const mapHubHtml = window.OmertaUiHubs?.renderHubBar ? window.OmertaUiHubs.renderHubBar('map', 'citymap') : '';
     const standingHtml = window.OmertaUiHubs?.renderDistrictStandingStrip ? window.OmertaUiHubs.renderDistrictStandingStrip(b.districtStanding) : '';
-    t.innerHTML = `${mapHubHtml}${standingHtml}${atlasShell}<div id="map-territory-board"><div class="grid map-district-grid">${tiles}</div>${powerBoard}</div>`;
+    t.innerHTML = `${mapHubHtml}${atlasShell}${standingHtml}<div id="map-territory-board"><div class="grid map-district-grid">${tiles}</div>${powerBoard}</div>`;
 
     // Wire dynamic atlas interactivity (lens switcher, pin hover/select, dossier ambience, keyboard roving)
     const atlasEl = t.querySelector('.city-atlas');
@@ -11123,8 +11144,7 @@
         const fareKnown = rules?.travelCost != null && Number.isFinite(Number(rules.travelCost));
         const canTravel = away && fareKnown && districts.some(d => d.id === requiredDistrict);
         const caseTotal = Number(config.stepsRequired), caseDone = Number(entry.steps || 0);
-        const showDocket = document.documentElement.dataset.omertaSkin === 'retro'
-          && Number.isInteger(caseTotal) && caseTotal > 0 && caseTotal <= 12
+        const showDocket = Number.isInteger(caseTotal) && caseTotal > 0 && caseTotal <= 12
           && Number.isInteger(caseDone) && caseDone >= 0 && caseDone <= caseTotal;
         const caseState = p.claimed || entry.claimed ? 'Claimed' : discovery.primaryClaimed ? 'Primary claim used'
           : !discovery.actorEligible ? 'Read only' : entry.qualified ? 'Claim earned'
@@ -11188,7 +11208,7 @@
       host.querySelectorAll('[data-deed-resume]').forEach(button => button.onclick = () =>
         openPropertyDistrict(button.dataset.deedResumeDistrict, button.dataset.deedResume));
       host.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { const el = ev.target.closest('[data-property]'); if (el) { ev.preventDefault(); inspect(el); } } };
-      if (document.documentElement.dataset.omertaSkin === 'retro') {
+      {
         const label = document.createElement('label'); label.htmlFor = 'retro-deed-building'; label.textContent = 'Find a property by name or ID';
         const picker = document.createElement('select'); picker.id = 'retro-deed-building';
         const option = (value, name) => { const el = document.createElement('option'); el.value = value; el.textContent = name; return el; };
@@ -12476,9 +12496,7 @@ async function renderStart() {
       const crispBtn = pulseCard.querySelector('#pulse-crisp');
       if (crispBtn) crispBtn.onclick = async () => {
         crispBtn.disabled = true;
-        const skin = document.documentElement.dataset.omertaSkin === 'retro'
-          ? `retro:${document.documentElement.dataset.retroTheme || 'xbox'}`
-          : 'classic';
+        const skin = 'aaa-noir';
         await api('POST', '/v1/feedback', {
           category: 'idea',
           message: '[pulse:crisp] First session felt crisp',
@@ -13019,16 +13037,23 @@ async function renderStart() {
     const crimeCard = (c) => {
       const { terms, choices } = coreCrimeMarkup(c);
       const lockMinLvl = rules?.crimeMinigameMinLevel || 35;
-      const modeLabel = c.lvl >= lockMinLvl ? 'Required lock minigame' : 'Direct street job';
+      const modeLabel = c.lvl >= lockMinLvl ? 'SIGNAL LOCK' : 'DIRECT JOB';
       const isHot = me?.hotCrime && me.hotCrime.id === c.id;
       const badges = [
         isHot ? `<span class="chip good" style="border-color:var(--gold);white-space:nowrap">🔥 ${me.hotCrime.mult || 2}× HOT TODAY</span>` : '',
-        me?.fixerFavor && (me.fixerFavor.maxLvl == null || c.lvl <= me.fixerFavor.maxLvl) ? `<span class="chip">⚖️ FIXER'S FAVOR +${Math.round((me.fixerFavor.bonus || 0.08) * 100)}% (${me.fixerFavor.jobsLeft} left)</span>` : '',
-        Number(me?.rankLapSeconds || 0) > 0 && c.lvl < (me?.level || 1) ? `<span class="chip good">🏆 RANK LAP · 1.5× · NO JAIL</span>` : '',
+        me?.fixerFavor && (me.fixerFavor.maxLvl == null || c.lvl <= me.fixerFavor.maxLvl) ? `<span class="chip">⚖️ FIXER +${Math.round((me.fixerFavor.bonus || 0.08) * 100)}% (${me.fixerFavor.jobsLeft})</span>` : '',
+        Number(me?.rankLapSeconds || 0) > 0 && c.lvl < (me?.level || 1) ? `<span class="chip good">🏆 1.5× NO JAIL</span>` : '',
       ].filter(Boolean).join(' ');
-      return `<article class="card noir-job-card"${isHot ? ' style="border-color:var(--gold)"' : ''}>${aart('crime', c.id)}<div class="noir-job-content">
-        <div class="noir-job-eyebrow">Street job · Level ${c.lvl} · ${modeLabel}${badges ? ` · ${badges}` : ''}</div><span class="t">${esc(c.name)}</span>
-        ${terms}<div class="verbrow">${choices}</div></div></article>`;
+      return `<article class="card noir-job-card${isHot ? ' is-hot-job' : ''}">
+        <div class="aaa-job-hero">${aart('crime', c.id)}
+          <div class="aaa-job-hero-top">
+            <span class="aaa-job-lvl">LVL ${c.lvl}</span>
+            <span class="aaa-job-mode${c.lvl >= lockMinLvl ? ' is-lock' : ''}">${modeLabel}</span>
+            ${badges ? `<span class="aaa-job-badges">${badges}</span>` : ''}
+          </div>
+          <div class="aaa-job-hero-title"><span class="t">${esc(c.name)}</span></div>
+        </div>
+        <div class="noir-job-content">${terms}<div class="verbrow">${choices}</div></div></article>`;
     };
     const pacingBadges = [
       Number(me?.restedRespect || 0) > 0 ? `<span class="chip good">🌙 RESTED · ${fmt(me.restedRespect)} 2× respect banked</span>` : '',
@@ -14598,8 +14623,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <h2 style="margin-top:12px" data-retro-dossier-target="pvp-hunt">Your Hunt</h2>
       ${hunt ? `
         <div class="card${huntReadyS > 0 ? '' : ' liveshot'}"><span class="t">hunting ${esc(hunt.name)}</span>
-          <div class="d">${huntReadyS > 0 ? `your people place them in ${mins(huntReadyS)}` : 'PLACED — take the shot'}${me.shootCdSeconds > 0 ? ` · trigger cools ${mins(me.shootCdSeconds)}` : ''}</div>
-          <button class="act risk" data-fire="${hunt.targetId}" data-name="${esc(hunt.name)}" ${huntReadyS > 0 ? 'disabled' : ''}
+          <div class="d">${huntReadyS > 0 ? `your people place them in ${mins(huntReadyS)}` : 'PLACED — flip the safety catch to take the shot'}${me.shootCdSeconds > 0 ? ` · trigger cools ${mins(me.shootCdSeconds)}` : ''}</div>
+          ${huntReadyS <= 0 ? `<div class="aaa-armed-bar">
+            <label class="aaa-safety-toggle"><input type="checkbox" id="pvp-arm-toggle"><span>SAFETY OFF · ARM LETHAL FIRE (irreversible permadeath + 7d vendetta)</span></label>
+          </div>` : ''}
+          <button class="act risk" id="pvp-fire-btn" data-fire="${hunt.targetId}" data-name="${esc(hunt.name)}" disabled
             style="${huntReadyS > 0 ? '' : 'width:100%;font-size:16px;letter-spacing:3px;padding:11px'}">FIRE</button>
           <button class="act" id="hunt-off">call it off</button></div>`
         : '<span class="d" style="color:var(--dim)">nobody in the crosshairs — start a search from the roster below (3h to place a mark)</span>'}
@@ -14896,6 +14924,15 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       }
       sheetModal(`Blood feud with ${f.bloodline}`, body + (f.peace?.iOffered ? `<p class="dim">🕊 your peace offer stands${(f.peace?.myTribute || 0) > 0 ? ` ($${fmt(f.peace.myTribute)} escrowed)` : ''} — waiting on them.</p>` : ''));
     });
+    { const arm = t.querySelector('#pvp-arm-toggle'), fireBtn = t.querySelector('#pvp-fire-btn');
+      if (arm && fireBtn) {
+        const syncArm = () => {
+          fireBtn.disabled = !arm.checked;
+          arm.closest('.aaa-armed-bar')?.classList.toggle('is-armed', arm.checked);
+        };
+        arm.onchange = syncArm;
+        syncArm();
+      } }
     t.querySelectorAll('[data-fire]').forEach((b) => b.onclick = async () => {
       // A kill ends someone's street for good and swears their bloodline against yours for a week.
       // Every other irreversible act in the game asks first; this one — the heaviest — did not.
@@ -18489,7 +18526,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   const mountedUxFactories = new Set();
   const uxFactoryList = () => [window.createOmertaFeedback, window.createOmertaProgression, window.createOmertaSocial, window.createOmertaNavigation,
     window.createOmertaInvestigation, window.createOmertaCoordination,
-    window.createOmertaFeel, window.createOmertaSession, window.createOmertaTools, window.createOmertaIdentity, window.createOmertaStory, window.createOmertaQuests, window.createOmertaCommunity, window.createOmertaWorld, window.createOmertaNoirShell, window.createOmertaStrategyCommand, window.createOmertaStrategyAtmosphere, window.createOmertaRetroConsole];
+    window.createOmertaFeel, window.createOmertaSession, window.createOmertaTools, window.createOmertaIdentity, window.createOmertaStory, window.createOmertaQuests, window.createOmertaCommunity, window.createOmertaWorld, window.createOmertaNoirShell, window.createOmertaStrategyCommand, window.createOmertaStrategyAtmosphere];
   function mountUxFactories(late = false) {
     const added = [];
     for (const factory of uxFactoryList()) {
@@ -18501,7 +18538,6 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         uxModules.push(module);
         added.push(module);
         if (factory === window.createOmertaFeedback) feedbackUX = module;
-        if (factory === window.createOmertaRetroConsole) retroUX = module;
       } catch (error) { console.warn('UI enhancement unavailable', error); }
     }
     if (late && added.length) {
@@ -18656,26 +18692,6 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
   uxCall('render');
   applyI18n();
   mountLangPicker('#game-menu-content'); // console preferences live in the account menu
-  const uiModeParam = new URLSearchParams(location.search).get('ui');
-  const isClassicMode = uiModeParam === 'classic' || (localStorage.getItem('omerta_ui_mode') === 'classic' && uiModeParam !== 'retro');
-  if (isClassicMode) {
-    const menuBox = $('#game-menu-content');
-    if (menuBox && !$('#classic-switch-retro')) {
-      const sw = el('<button type="button" class="act" id="classic-switch-retro">Switch to Retro UI</button>');
-      sw.onclick = () => {
-        try { localStorage.setItem('omerta_ui_mode', 'retro'); } catch { /* optional */ }
-        const params = new URLSearchParams(location.search || '');
-        params.delete('ui');
-        params.delete('tab');
-        const q = params.toString();
-        const hash = currentTab ? '#tab=' + encodeURIComponent(currentTab) : '';
-        location.assign((location.pathname || '/') + (q ? '?' + q : '') + hash);
-      };
-      const logoutBtn = $('#btn-logout');
-      if (logoutBtn && logoutBtn.parentElement === menuBox) logoutBtn.before(sw);
-      else menuBox.appendChild(sw);
-    }
-  }
   mountLangPicker('#screen-auth .lfoot'); // the landing picker for first-time visitors
   window.OmertaGameReady = true;
   window.OmertaGameBoot = boot();

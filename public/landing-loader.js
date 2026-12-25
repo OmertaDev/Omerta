@@ -4,35 +4,10 @@ export function landingLoader() {
   /* OMERTA_LANDING_LANGUAGES */
   /* OMERTA_LANDING_SCENES */
   /* OMERTA_PUBLIC_LANDING */
-  const uiParam = new URLSearchParams(location.search).get('ui');
-  const applySkin = mode => {
-    const root = document.documentElement;
-    if (mode === 'classic') {
-      delete root.dataset.omertaSkin;
-      delete root.dataset.retroTheme;
-      return 'classic';
-    }
-    root.dataset.omertaSkin = 'retro';
-    const theme = (mode === 'winamp' || mode === 'amber') ? mode : 'xbox';
-    if (theme === 'xbox') delete root.dataset.retroTheme;
-    else root.dataset.retroTheme = theme;
-    return theme;
-  };
-  let initialSkin = 'classic';
-  let savedMode = null, savedTheme = null;
   try {
-    savedMode = localStorage.getItem('omerta_ui_mode');
-    savedTheme = localStorage.getItem('omerta_retro_theme');
-  } catch { /* Storage is optional in restricted contexts. */ }
-  if (uiParam === 'retro') {
-    initialSkin = applySkin(savedTheme || 'xbox');
-  } else if (uiParam === 'classic') {
-    initialSkin = applySkin('classic');
-  } else if (savedMode === 'retro') {
-    initialSkin = applySkin(savedTheme || 'xbox');
-  } else {
-    initialSkin = applySkin('classic');
-  }
+    delete document.documentElement.dataset.omertaSkin;
+    delete document.documentElement.dataset.retroTheme;
+  } catch { /* ignore */ }
   const $ = selector => document.querySelector(selector);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const entries = '#btn-guest, #btn-guest2, #btn-xoauth, #btn-provider, #btn-wallet-onboard, #btn-recover, #btn-email-start, #btn-email-verify';
@@ -101,24 +76,6 @@ export function landingLoader() {
     document.documentElement.dir = I18N[lang]?.rtl ? 'rtl' : 'ltr';
     for (const node of document.querySelectorAll('#screen-auth [data-i18n]'))
       node.textContent = I18N[lang][node.dataset.i18n] || I18N.en[node.dataset.i18n] || node.textContent;
-    const skinWrap = document.createElement('span'); skinWrap.id = 'landing-skin-controls'; skinWrap.className = 'lfoot-control';
-    const skinLabel = document.createElement('label'); skinLabel.htmlFor = 'landing-skin'; skinLabel.textContent = 'Skin';
-    const skinSelect = document.createElement('select'); skinSelect.id = 'landing-skin'; skinSelect.className = 'langpick';
-    skinSelect.setAttribute('aria-label', 'Visual skin and theme');
-    for (const [val, text] of [['classic', 'Editorial Noir'], ['amber', 'CRT Amber'], ['winamp', 'Winamp Steel'], ['xbox', 'Retro Phosphor']]) {
-      const opt = document.createElement('option'); opt.value = val; opt.textContent = text; opt.selected = val === initialSkin; skinSelect.append(opt);
-    }
-    const skinCallbacks = [];
-    listen(skinSelect, 'change', () => {
-      initialSkin = applySkin(skinSelect.value);
-      try {
-        localStorage.setItem('omerta_ui_mode', initialSkin === 'classic' ? 'classic' : 'retro');
-        if (initialSkin !== 'classic') localStorage.setItem('omerta_retro_theme', initialSkin);
-      } catch { /* preferences cannot persist */ }
-      skinCallbacks.forEach(fn => { try { fn(); } catch { /* ignore */ } });
-    });
-    skinWrap.append(skinLabel, skinSelect);
-
     const picker = document.createElement('span'); picker.id = 'landing-language-controls'; picker.className = 'lfoot-control';
     const label = document.createElement('label'); label.htmlFor = 'landing-language';
     label.textContent = 'Game UI';
@@ -132,8 +89,8 @@ export function landingLoader() {
     listen(select, 'change', () => { try { localStorage.setItem('omerta_lang', select.value); location.reload(); } catch { /* preferences cannot persist */ } });
     picker.append(label, select);
     const utilHost = $('#screen-auth .lfoot-utility') || $('#screen-auth .lfoot');
-    utilHost?.append(skinWrap, picker);
-    cleanup.push(() => { skinWrap.remove(); picker.remove(); });
+    utilHost?.append(picker);
+    cleanup.push(() => { picker.remove(); });
 
     const reveal = node => {
       if (!node || node.dataset.artLoaded) return;

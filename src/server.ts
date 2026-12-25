@@ -513,7 +513,7 @@ export async function buildServer() {
   app.get('/game-core.css', serveStaticAsset('game-core.css', 'text/css; charset=utf-8', 'no-cache'));
   app.get('/omerta-ui.css', serveStaticAsset('omerta-ui.css', 'text/css; charset=utf-8', 'no-cache'));
   for (const [file, type] of [
-    ['retro-console.css', 'text/css'], ['retro-console.js', 'application/javascript'], ['noir-ui.css', 'text/css'], ['noir-landing.css', 'text/css'], ['noir-shell.js', 'application/javascript'],
+    ['noir-ui.css', 'text/css'], ['noir-landing.css', 'text/css'], ['noir-shell.js', 'application/javascript'],
     ['strategy-command.css', 'text/css'], ['strategy-command.js', 'application/javascript'],
     ['strategy-atmosphere.css', 'text/css'], ['strategy-atmosphere.js', 'application/javascript'],
     ['vendor/strategy-city-renderer.js', 'application/javascript'], ['vendor/strategy-city-renderer.js.LEGAL.txt', 'text/plain'],

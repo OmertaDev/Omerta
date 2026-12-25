@@ -87,8 +87,6 @@ const seedCash = async (ids, targetCash) => {
   const idxHtml = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   assert.match(idxHtml, /Step 2 of 3 · Collect your first-job reward/, 'L1 3-beat funnel card renders Beat 2');
   assert.match(idxHtml, /Step 3 of 3 · Go Loud for your first Hot Drop/, 'L1 3-beat funnel card renders Beat 3');
-  const retroJs = readFileSync(new URL('../public/retro-console.js', import.meta.url), 'utf8');
-  assert.match(retroJs, /if \(tab\.querySelector\('#start-first-job-card'\)\) return;/, 'retro-console suppresses duplicate L1 step strip');
 }
 
 // ── #11: The Book Chapter Chests, removed duplicate g_ca_path, & Dilemma divergence ──

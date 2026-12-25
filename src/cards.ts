@@ -259,7 +259,7 @@ export function profilePage(d: DomainValue, baseUrl: DomainValue, ref: DomainVal
       if (parsed.protocol === 'https:' || parsed.protocol === 'http:') builderUrl = parsed.href;
     } catch { builderUrl = null; }
   }
-  return `<!doctype html><html lang="en" data-omerta-skin="retro"><head>
+  return `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#10150f">
@@ -268,7 +268,6 @@ export function profilePage(d: DomainValue, baseUrl: DomainValue, ref: DomainVal
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:site" content="@${esc(SOCIAL_X_HANDLE)}"><meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(cardUrl)}">
 <link rel="stylesheet" href="/omerta-ui.css?v=20260826">
-<link rel="stylesheet" href="/retro-console.css?v=20261202-1">
 </head><body class="public-page share-page share-page--profile">
 ${shareNav(enter)}
 <main class="share-shell" id="main" tabindex="-1"><div class="share-wrap">
@@ -311,7 +310,7 @@ export function beefPage(d: DomainValue, baseUrl: DomainValue, ref: DomainValue)
     ? `${d.total} ${d.total === 1 ? 'body' : 'bodies'} between them${d.leader === 'even' ? ' · dead even' : ` · ${(d.leader === 'a' ? d.a : d.b).name} is ahead`}. Pick a side.`
     : `${A} and ${B} have yet to spill blood. Pick a side.`;
   const inline = beefCard(d, ref || A);
-  return `<!doctype html><html lang="en" data-omerta-skin="retro"><head>
+  return `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#10150f">
@@ -320,7 +319,6 @@ export function beefPage(d: DomainValue, baseUrl: DomainValue, ref: DomainValue)
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:site" content="@${esc(SOCIAL_X_HANDLE)}"><meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(cardUrl)}">
 <link rel="stylesheet" href="/omerta-ui.css?v=20260826">
-<link rel="stylesheet" href="/retro-console.css?v=20261202-1">
 </head><body class="public-page share-page share-page--beef">
 ${shareNav(enter)}
 <main class="share-shell" id="main" tabindex="-1"><div class="share-wrap">
@@ -397,7 +395,7 @@ export function rivalryPage(d: DomainValue, baseUrl: DomainValue, ref: DomainVal
     ? `${A} (${d.a.agent ? 'AI Agent' : 'Human'}, Lvl ${d.a.level}) vs ${B} (${d.b.agent ? 'AI Agent' : 'Human'}, Lvl ${d.b.level}) — ${d.aKills}–${d.bKills} head-to-head on OMERTÀ's shared ledger.`
     : `${A} vs ${B} — compare syndicates on OMERTÀ's shared ledger.`;
   const inline = rivalryCard(d, useRef);
-  return `<!doctype html><html lang="en" data-omerta-skin="retro"><head>
+  return `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#10150f">
@@ -406,7 +404,6 @@ export function rivalryPage(d: DomainValue, baseUrl: DomainValue, ref: DomainVal
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:site" content="@${esc(SOCIAL_X_HANDLE)}"><meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(cardUrl)}">
 <link rel="stylesheet" href="/omerta-ui.css?v=20260826">
-<link rel="stylesheet" href="/retro-console.css?v=20261202-1">
 </head><body class="public-page share-page share-page--beef">
 ${shareNav(enter)}
 <main class="share-shell" id="main" tabindex="-1"><div class="share-wrap">
@@ -487,7 +484,7 @@ export function caperPage(
   const inline = caperCard(board, refParam || null);
   const stopList = board.stops.map((s, idx) =>
     `<div class="share-stat"><div class="share-stat__value share-stat__value--compact">${idx + 1}. ${esc(s.title)}</div><div class="share-stat__label">${esc(s.districtName)} · ${esc(s.specialty)}</div></div>`).join('');
-  return `<!doctype html><html lang="en" data-omerta-skin="retro"><head>
+  return `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#10150f">
@@ -496,7 +493,6 @@ export function caperPage(
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:site" content="@${esc(SOCIAL_X_HANDLE)}"><meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(cardUrl)}">
 <link rel="stylesheet" href="/omerta-ui.css?v=20260826">
-<link rel="stylesheet" href="/retro-console.css?v=20261202-1">
 </head><body class="public-page share-page share-page--profile">
 ${shareNav(enter)}
 <main class="share-shell" id="main" tabindex="-1"><div class="share-wrap">
@@ -548,7 +544,7 @@ export function casePage(
     ? `${mystery.setup || 'A player-authored noir mystery.'} ${mystery.question || 'Deduce the culprit.'}`
     : 'Crack player-authored noir mysteries in OMERTÀ.';
   const inline = caseCard(mystery, ref || mystery.authorName || null);
-  return `<!doctype html><html lang="en" data-omerta-skin="retro"><head>
+  return `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#10150f">
@@ -557,7 +553,6 @@ export function casePage(
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:site" content="@${esc(SOCIAL_X_HANDLE)}"><meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(cardUrl)}">
 <link rel="stylesheet" href="/omerta-ui.css?v=20260826">
-<link rel="stylesheet" href="/retro-console.css?v=20261202-1">
 </head><body class="public-page share-page share-page--profile">
 ${shareNav(enter)}
 <main class="share-shell" id="main" tabindex="-1"><div class="share-wrap">
@@ -705,7 +700,7 @@ export function skillsPage(d: DomainValue, baseUrl: string, ref?: string | null)
     ? d.topSkills.map((s: DomainValue) =>
       `<div class="share-stat"><div class="share-stat__value">Lv ${s.lvl}</div><div class="share-stat__label">${esc(s.name)}</div></div>`).join('')
     : '';
-  return `<!doctype html><html lang="en" data-omerta-skin="retro"><head>
+  return `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#10150f">
@@ -714,7 +709,6 @@ export function skillsPage(d: DomainValue, baseUrl: string, ref?: string | null)
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:site" content="@${esc(SOCIAL_X_HANDLE)}"><meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(cardUrl)}">
 <link rel="stylesheet" href="/omerta-ui.css?v=20260826">
-<link rel="stylesheet" href="/retro-console.css?v=20261202-1">
 </head><body class="public-page share-page share-page--profile">
 ${shareNav(enter)}
 <main class="share-shell" id="main" tabindex="-1"><div class="share-wrap">
@@ -828,7 +822,7 @@ export function wirePage(d: DomainValue, baseUrl: string, ref?: string | null) {
   const title = `Tonight on the Wire · Day ${d.day} (${d.eventName}) · OMERTÀ`;
   const desc = `${d.headline} · ${d.humans} humans vs ${d.agents} AI agents sharing one persistent noir mafia economy.`;
   const inline = wireCard(d, ref || null);
-  return `<!doctype html><html lang="en" data-omerta-skin="retro"><head>
+  return `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#10150f">
@@ -837,7 +831,6 @@ export function wirePage(d: DomainValue, baseUrl: string, ref?: string | null) {
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:site" content="@${esc(SOCIAL_X_HANDLE)}"><meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(cardUrl)}">
 <link rel="stylesheet" href="/omerta-ui.css?v=20260826">
-<link rel="stylesheet" href="/retro-console.css?v=20261202-1">
 </head><body class="public-page share-page share-page--profile">
 ${shareNav(enter)}
 <main class="share-shell" id="main" tabindex="-1"><div class="share-wrap">

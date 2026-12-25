@@ -1,17 +1,20 @@
-/* A quieter presentation of the existing city. All moves keep their issued controls. */
+/* OMERTÀ — AAA Noir Command Shell ("Wet Cobblestone & Brass Command").
+ * Presentation & ergonomics layer: living district backdrop, unified HUD chrome,
+ * pillar quick-nav, tactical objective compaction, and live approach telemetry preview.
+ * All gameplay mutations remain server-authoritative on their original controls. */
 (function () {
   'use strict';
 
   const screens = {
-    start: 'Start Here',
+    start: 'Command Desk',
     business: 'Enterprise Desk',
     world: 'Command Center',
     profile: 'My Profile',
-    streets: 'Streets',
+    streets: 'The Streets',
     pvp: 'Wet Work',
     kitchen: 'The Kitchen',
     family: 'The Family',
-    map: 'The Map',
+    map: 'City Map',
     deeds: 'Street Deeds',
     crew: 'The Crew',
     discover: 'Find People',
@@ -38,13 +41,15 @@
     fieldwork: 'Quest Journal',
     deck: 'The Console',
   };
+
   const primary = [
-    ['start', 'Overview', '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>'],
+    ['start', 'Command', '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>'],
     ['streets', 'Streets', '<path d="m8 3-4 18m12-18 4 18M12 3v4m0 3v4m0 3v4"/>'],
-    ['map', 'City', '<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15"/>'],
-    ['family', 'Family', '<circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m2-16a3 3 0 0 1 0 6m4 10v-3a6 6 0 0 0-3-5"/>'],
+    ['map', 'City Map', '<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15"/>'],
+    ['family', 'Syndicate', '<circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m2-16a3 3 0 0 1 0 6m4 10v-3a6 6 0 0 0-3-5"/>'],
     ['empire', 'Empire', '<path d="M4 21V9h7v12m0-16h9v16M2 21h20M7 12v1m0 3v1m8-9v1m3-1v1m-3 3v1m3-1v1m-3 3v1m3-1v1"/>'],
   ];
+
   const sectionTabs = {
     start: ['start', 'profile', 'estate', 'store', 'deck'],
     streets: ['streets', 'garage', 'life', 'pvp', 'law', 'pen', 'wire', 'den', 'speakeasy', 'boxing', 'races', 'stable'],
@@ -52,6 +57,24 @@
     family: ['family', 'crew'],
     empire: ['empire', 'kitchen', 'scores', 'market', 'port', 'portfolio', 'loans'],
   };
+
+  const hubQuickLinks = {
+    start: [['start', 'Overview'], ['profile', 'Profile'], ['estate', 'Estate'], ['store', 'Store']],
+    streets: [['streets', 'Streets'], ['garage', 'Garage'], ['life', 'The Life'], ['pvp', 'Wet Work'], ['law', 'The Law'], ['pen', 'The Pen']],
+    map: [['map', 'City Map'], ['city', 'City Events'], ['deeds', 'Deeds'], ['fieldwork', 'Quests'], ['world', 'Command']],
+    family: [['family', 'Family'], ['crew', 'Crew'], ['scores', 'Big Scores'], ['discover', 'People']],
+    empire: [['empire', 'Empire'], ['kitchen', 'Kitchen'], ['scores', 'Big Scores'], ['market', 'Market'], ['port', 'Port'], ['loans', 'Loans'], ['portfolio', 'Going Legit']],
+  };
+
+  const DISTRICT_ART = {
+    docks: { desktop: '/art/district-v2-docks-960.webp', mobile: '/art/district-v2-docks-480.webp' },
+    foundry: { desktop: '/art/district-v2-foundry-960.webp', mobile: '/art/district-v2-foundry-480.webp' },
+    neon: { desktop: '/art/district-v2-neon-interior-960.webp', mobile: '/art/district-v2-neon-interior-480.webp' },
+    brick: { desktop: '/art/district-brick-960.webp', mobile: '/art/district-brick-480.webp' },
+    canal: { desktop: '/art/district-canal-960.webp', mobile: '/art/district-canal-480.webp' },
+    cathedral: { desktop: '/art/district-cathedral-960.webp', mobile: '/art/district-cathedral-480.webp' },
+  };
+
   const optional = '.ux-progression[data-ux-progression]:not([data-ux-primary="true"]),.ux-story[data-ux-story],.ux-world-panel,.ux-identity,.ux-community[data-community-host],#ux-coordination,[data-investigation-ux]';
   const nativeOptional = 'details.ux-tactics[data-ux-tactics],details.ux-context-rules,details[data-investigation-ux]';
   const protectedContent = '[data-do],[data-operation-primary],.operation-action-terms,.operation-choice-terms,.operation-receipt,[data-operation-retry],[data-operation-tab]';
@@ -62,6 +85,7 @@
   window.createOmertaNoirShell = function ({ getState, navigate, workspace }) {
     let owner = '', localPanels = {}, localNative = {}, observer = null, watched = null, timer = null, sequence = 0;
     let receipt = null, coachObserver = null, watchedCoach = null, receiptTimer = null;
+    let lastDistrictArt = '', lastCashSeen = null, deltaTimer = null, stageEl = null, approachWired = false;
     const nativePanels = new WeakMap();
     const state = () => getState() || {};
     const account = () => String(state().session?.accountId || state().me?.accountId || state().me?.id || '');
@@ -81,9 +105,9 @@
 
     function syncOwner() {
       const next = account();
-      if (!state().me) receipt = null;
+      if (!state().me) { receipt = null; lastCashSeen = null; }
       if (next === owner) return;
-      owner = next; localPanels = {}; localNative = {}; receipt = null;
+      owner = next; localPanels = {}; localNative = {}; receipt = null; lastCashSeen = null;
       try { localPanels = JSON.parse(localStorage.getItem(localKey()) || '{}') || {}; } catch { /* Browser storage is optional. */ }
       try { localNative = JSON.parse(localStorage.getItem(`omerta_noir_native:${owner}`) || '{}') || {}; } catch { /* Browser storage is optional. */ }
     }
@@ -100,19 +124,107 @@
       workspace?.set('layout', { ...layout(), noirNativePanels: localNative }, { label: open ? 'Open an optional tool' : 'Close an optional tool' });
     }
 
+    /* ── Living District Backdrop Stage + Peripheral Atmospheric Telemetry ── */
+    function renderAtmosphere() {
+      const main = document.getElementById('screen-main');
+      const me = state().me;
+      if (!main || !me) return;
+
+      if (!stageEl || !stageEl.isConnected) {
+        stageEl = document.getElementById('aaa-district-stage');
+        if (!stageEl) {
+          stageEl = document.createElement('div');
+          stageEl.id = 'aaa-district-stage';
+          stageEl.className = 'aaa-district-stage';
+          stageEl.setAttribute('aria-hidden', 'true');
+          stageEl.innerHTML = '<div class="aaa-stage-art"></div><div class="aaa-stage-fog"></div><div class="aaa-stage-lamp"></div><div class="aaa-stage-vignette"></div>';
+          main.prepend(stageEl);
+        }
+      }
+
+      const loc = String(me.loc || 'docks').toLowerCase();
+      const artRec = DISTRICT_ART[loc] || DISTRICT_ART.docks;
+      const isPhone = typeof matchMedia === 'function' && matchMedia('(max-width: 760px)').matches;
+      const src = isPhone ? artRec.mobile : artRec.desktop;
+      if (src !== lastDistrictArt) {
+        lastDistrictArt = src;
+        const artNode = stageEl.querySelector('.aaa-stage-art');
+        if (artNode) artNode.style.backgroundImage = `url("${src}")`;
+      }
+
+      const heat = Number(me.heat || 0);
+      const hp = Number(me.health ?? 100);
+      const heatTier = heat >= 85 ? 'siren' : heat >= 65 ? 'hot' : heat >= 40 ? 'warm' : 'calm';
+      const hpTier = hp < 30 ? 'critical' : hp < 60 ? 'warn' : 'ok';
+      const statusTint = Number(me.jailSeconds || 0) > 0 ? 'lockup'
+        : Number(me.hospSeconds || 0) > 0 ? 'hospital'
+        : Number(me.safeSeconds || 0) > 0 ? 'safehouse'
+        : Number(me.law?.witproSeconds || 0) > 0 ? 'witpro'
+        : 'clean';
+
+      if (main.dataset.district !== loc) main.dataset.district = loc;
+      if (main.dataset.heatTier !== heatTier) main.dataset.heatTier = heatTier;
+      if (main.dataset.hpTier !== hpTier) main.dataset.hpTier = hpTier;
+      if (main.dataset.statusTint !== statusTint) main.dataset.statusTint = statusTint;
+      const tab = String(state().currentTab || 'start');
+      if (main.dataset.activeTab !== tab) main.dataset.activeTab = tab;
+
+      // Live HUD Cash delta feedback (floating +$ / -$ pop near #vitals .v-cash)
+      const cashNow = Number(me.cash);
+      if (Number.isFinite(cashNow)) {
+        if (lastCashSeen !== null && cashNow !== lastCashSeen) {
+          const diff = cashNow - lastCashSeen;
+          const cashEl = document.querySelector('#vitals .v-cash');
+          if (cashEl) {
+            cashEl.classList.remove('tick-up', 'tick-down');
+            void cashEl.offsetWidth;
+            cashEl.classList.add(diff > 0 ? 'tick-up' : 'tick-down');
+            let badge = document.getElementById('aaa-cash-delta');
+            if (!badge) {
+              badge = document.createElement('span');
+              badge.id = 'aaa-cash-delta';
+              badge.className = 'aaa-cash-delta';
+              badge.setAttribute('aria-hidden', 'true');
+              cashEl.after(badge);
+            }
+            badge.textContent = `${diff > 0 ? '+' : '−'}$${Math.abs(diff).toLocaleString()}`;
+            badge.className = `aaa-cash-delta is-live ${diff > 0 ? 'is-gain' : 'is-loss'}`;
+            clearTimeout(deltaTimer);
+            deltaTimer = setTimeout(() => {
+              cashEl.classList.remove('tick-up', 'tick-down');
+              badge?.classList.remove('is-live');
+            }, 1350);
+          }
+        }
+        lastCashSeen = cashNow;
+      }
+    }
+
     function mountNavigation() {
       const sidebar = document.getElementById('city-sidebar');
       if (!sidebar) return;
       let nav = document.getElementById('noir-primary-nav');
       if (!nav) {
-        nav = document.createElement('nav'); nav.id = 'noir-primary-nav'; nav.className = 'noir-primary-nav'; nav.setAttribute('aria-label', 'Main destinations');
-        const label = document.createElement('div'); label.className = 'noir-nav-label'; label.textContent = 'THE CITY'; nav.append(label);
-        for (const [id, label, paths] of primary) {
-          const button = document.createElement('button'); button.type = 'button'; button.className = 'noir-nav-item'; button.dataset.noirTab = id;
-          button.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg><span>${label}</span><span class="noir-nav-arrow" aria-hidden="true">›</span>`;
-          button.onclick = () => navigate(id); nav.append(button);
+        nav = document.createElement('nav');
+        nav.id = 'noir-primary-nav';
+        nav.className = 'noir-primary-nav';
+        nav.setAttribute('aria-label', 'Main destinations');
+        const label = document.createElement('div');
+        label.className = 'noir-nav-label';
+        label.textContent = 'OPERATIONS';
+        nav.append(label);
+        for (const [id, title, paths] of primary) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'noir-nav-item';
+          button.dataset.noirTab = id;
+          button.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg><span>${title}</span><span class="noir-nav-arrow" aria-hidden="true">›</span>`;
+          button.onclick = () => navigate(id);
+          nav.append(button);
         }
-        sidebar.prepend(nav);
+        const playerCard = document.getElementById('noir-player-card');
+        if (playerCard && playerCard.parentElement === sidebar) playerCard.after(nav);
+        else sidebar.prepend(nav);
       }
       const tab = state().currentTab;
       const current = Object.keys(sectionTabs).find(id => sectionTabs[id].includes(tab));
@@ -128,26 +240,64 @@
       if (!sidebar || !me) return;
       let card = document.getElementById('noir-player-card');
       if (!card) {
-        card = document.createElement('section'); card.id = 'noir-player-card'; card.className = 'noir-player-card'; card.setAttribute('aria-label', 'Your character');
-        card.innerHTML = '<div class="noir-player-identity"><span class="noir-avatar" aria-hidden="true"></span><div><div class="noir-player-name"></div><div class="noir-player-meta"></div></div></div><div class="noir-player-location"></div><dl class="noir-player-stats"><div class="noir-player-stat" data-noir-stat="health"><dt>Health</dt><dd></dd></div><div class="noir-player-stat" data-noir-stat="energy"><dt>Energy</dt><dd></dd></div><div class="noir-player-stat" data-noir-stat="nerve"><dt>Nerve</dt><dd></dd></div></dl><div class="noir-player-status"></div>';
-        sidebar.append(card);
+        card = document.createElement('section');
+        card.id = 'noir-player-card';
+        card.className = 'noir-player-card';
+        card.setAttribute('aria-label', 'Your character');
+        card.innerHTML = '<div class="noir-player-identity"><span class="noir-avatar" aria-hidden="true"></span><div class="noir-player-idcopy"><div class="noir-player-name"></div><div class="noir-player-meta"></div></div></div><div class="noir-player-xp" aria-label="Level progress"><div class="noir-player-xp-row"><span class="noir-player-rank"></span><span class="noir-player-xp-val"></span></div><div class="noir-player-xp-track"><i></i></div></div><div class="noir-player-foot"><span class="noir-player-location"></span><span class="noir-player-status"></span></div>';
+        sidebar.prepend(card);
+      } else if (sidebar.firstElementChild !== card) {
+        sidebar.prepend(card);
       }
       const avatar = card.querySelector('.noir-avatar');
       if (me.id) {
         let portrait = avatar.querySelector('img');
-        if (!portrait) { portrait = document.createElement('img'); portrait.alt = ''; portrait.width = 52; portrait.height = 66; avatar.replaceChildren(portrait); }
+        if (!portrait) { portrait = document.createElement('img'); portrait.alt = ''; portrait.width = 48; portrait.height = 56; avatar.replaceChildren(portrait); }
         const source = `/v1/avatar/${encodeURIComponent(me.id)}`;
         if (portrait.getAttribute('src') !== source) portrait.src = source;
       } else text(avatar, Array.from(String(me.name || '')).slice(0, 1).join('').toUpperCase());
+
       text(card.querySelector('.noir-player-name'), me.name || '');
-      text(card.querySelector('.noir-player-meta'), [number(me.level) ? `Level ${number(me.level)}` : '', number(me.generation) ? `Generation ${number(me.generation)}` : ''].filter(Boolean).join(' · '));
-      text(card.querySelector('.noir-player-location'), words(me.loc));
-      for (const [key, max] of [['health', 'maxHealth'], ['energy', 'maxEnergy'], ['nerve', 'maxNerve']]) {
-        const row = card.querySelector(`[data-noir-stat="${key}"]`), current = number(me[key]), limit = number(me[max]);
-        row.hidden = !!me.onchainCrafting || !current;
-        text(row.querySelector('dd'), current + (limit ? ` / ${limit}` : ''));
+      const metaParts = [
+        number(me.level) ? `Lvl ${number(me.level)}` : '',
+        number(me.generation) ? `Gen ${number(me.generation)}` : '',
+        me.path ? words(me.path) : '',
+      ].filter(Boolean);
+      text(card.querySelector('.noir-player-meta'), metaParts.join(' · '));
+
+      const D = Number(state().rules?.pacing?.levelDivisor || 0);
+      const lvl = Math.max(1, Number(me.level || 1));
+      const rep = Number(me.respect || 0);
+      let xpPct = 0, xpLabel = '';
+      if (D > 0) {
+        const floorR = D * (lvl - 1) ** 2, nextR = D * lvl ** 2;
+        xpPct = Math.max(0, Math.min(100, Math.round(((rep - floorR) / Math.max(1, nextR - floorR)) * 100)));
+        xpLabel = `${Math.max(0, nextR - rep).toLocaleString()} to L${lvl + 1}`;
+      } else {
+        xpLabel = `${rep.toLocaleString()} rep`;
       }
-      text(card.querySelector('.noir-player-status'), me.onchainCrafting ? 'Onchain mode · live balances in Garage' : Number(me.heat) > 0 ? `Heat ${number(me.heat)}` : '');
+      text(card.querySelector('.noir-player-rank'), me.gang?.tag ? `[${me.gang.tag}]` : (me.book?.chapter?.name || 'Street Operator'));
+      text(card.querySelector('.noir-player-xp-val'), xpLabel);
+      const barFill = card.querySelector('.noir-player-xp-track > i');
+      if (barFill) barFill.style.width = `${xpPct}%`;
+
+      const locName = (state().rules?.districts || []).find(d => d.id === me.loc)?.name || words(me.loc);
+      text(card.querySelector('.noir-player-location'), `● ${locName}`);
+
+      const statusEl = card.querySelector('.noir-player-status');
+      const statusText = me.onchainCrafting ? 'ONCHAIN'
+        : Number(me.jailSeconds || 0) > 0 ? 'LOCKUP'
+        : Number(me.hospSeconds || 0) > 0 ? 'DOC CARE'
+        : Number(me.safeSeconds || 0) > 0 ? 'SAFEHOUSE'
+        : Number(me.heat || 0) >= 65 ? `HEAT ${number(me.heat)}`
+        : me.bank > 0 ? `BANK $${number(me.bank)}`
+        : '';
+      text(statusEl, statusText);
+      if (statusEl) {
+        statusEl.dataset.tone = Number(me.jailSeconds || 0) > 0 || Number(me.heat || 0) >= 65 ? 'danger'
+          : Number(me.hospSeconds || 0) > 0 || Number(me.safeSeconds || 0) > 0 ? 'cold'
+          : 'neutral';
+      }
     }
 
     function renderHeading() {
@@ -155,14 +305,41 @@
       if (!panel) return;
       let heading = document.getElementById('noir-screen-heading');
       if (!heading) {
-        heading = document.createElement('header'); heading.id = 'noir-screen-heading'; heading.className = 'noir-screen-heading';
-        heading.innerHTML = '<div class="noir-screen-kicker"></div><div class="noir-heading-row"><h2></h2><a class="noir-codex-link" href="/wiki" target="_blank" rel="noopener">The Codex <span aria-hidden="true">↗</span></a></div>';
+        heading = document.createElement('header');
+        heading.id = 'noir-screen-heading';
+        heading.className = 'noir-screen-heading';
+        heading.innerHTML = '<div class="noir-heading-lead"><div class="noir-screen-kicker"></div><div class="noir-heading-row"><h2></h2><a class="noir-codex-link" href="/wiki" target="_blank" rel="noopener">Codex <span aria-hidden="true">↗</span></a></div></div><nav id="aaa-hub-rail" class="aaa-hub-rail" aria-label="Section views"></nav>';
         panel.prepend(heading);
       }
       const { currentTab, me, tabs } = state(), screen = screens[currentTab];
       const section = primary.find(([id]) => sectionTabs[id].includes(currentTab));
-      text(heading.querySelector('.noir-screen-kicker'), [section?.[1], words(me?.loc)].filter(Boolean).join(' / '));
+      const sectionKey = section?.[0] || 'start';
+      const locName = (state().rules?.districts || []).find(d => d.id === me?.loc)?.name || words(me?.loc);
+      text(heading.querySelector('.noir-screen-kicker'), [section?.[1], locName].filter(Boolean).join(' · '));
       text(heading.querySelector('h2'), screen || tabs?.[currentTab] || words(currentTab));
+
+      const hubRail = heading.querySelector('#aaa-hub-rail');
+      if (hubRail) {
+        const links = hubQuickLinks[sectionKey] || [];
+        const sig = `${sectionKey}:${currentTab}:${links.map(([id]) => id).join(',')}`;
+        if (hubRail.dataset.sig !== sig) {
+          hubRail.dataset.sig = sig;
+          hubRail.replaceChildren();
+          for (const [id, label] of links) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'aaa-hub-pill';
+            btn.dataset.hubTab = id;
+            btn.textContent = label;
+            if (id === currentTab) {
+              btn.classList.add('is-active');
+              btn.setAttribute('aria-current', 'page');
+            }
+            btn.onclick = () => navigate(id);
+            hubRail.append(btn);
+          }
+        }
+      }
     }
 
     function renderReceipt() {
@@ -188,16 +365,62 @@
         return;
       }
       if (!disclosure) {
-        disclosure = document.createElement('details'); disclosure.className = 'noir-previous-result';
-        const summary = document.createElement('summary'); summary.textContent = 'Last operation · View result';
-        disclosure.append(summary); disclosure.open = receipt.open;
-        latest.before(disclosure); disclosure.append(latest);
+        disclosure = document.createElement('details');
+        disclosure.className = 'noir-previous-result';
+        const summary = document.createElement('summary');
+        summary.textContent = 'Last operation · View result';
+        disclosure.append(summary);
+        disclosure.open = receipt.open;
+        latest.before(disclosure);
+        disclosure.append(latest);
         disclosure.addEventListener('toggle', () => {
           if (disclosure.isConnected && receipt && receipt.owner === owner && receipt.charKey === characterKey()) receipt.open = disclosure.open;
         });
       } else if (isNewReceipt) {
         disclosure.open = receipt.open;
       }
+    }
+
+    /* ── Interactive 3-Approach Crime Card Telemetry Preview (Mouse + Keyboard) ── */
+    function wireApproachTelemetry() {
+      if (approachWired) return;
+      const bodies = document.getElementById('tabbodies');
+      if (!bodies) return;
+      approachWired = true;
+      const preview = (btn) => {
+        const card = btn?.closest?.('.noir-job-card');
+        if (!card) return;
+        const approach = btn.dataset.approach || 'standard';
+        card.dataset.previewApproach = approach;
+        const payEl = card.querySelector('[data-job-pay]');
+        const heatEl = card.querySelector('[data-job-heat]');
+        const oddsEl = card.querySelector('[data-job-odds]');
+        if (payEl && btn.dataset.previewPay) payEl.textContent = btn.dataset.previewPay;
+        if (heatEl && btn.dataset.previewHeat) heatEl.textContent = btn.dataset.previewHeat;
+        if (oddsEl && btn.dataset.previewOdds) oddsEl.textContent = btn.dataset.previewOdds;
+      };
+      const reset = (card) => {
+        if (!card) return;
+        const defBtn = card.querySelector('.verbrow button[data-approach="standard"]');
+        if (defBtn) preview(defBtn);
+        else delete card.dataset.previewApproach;
+      };
+      bodies.addEventListener('pointerover', (e) => {
+        const btn = e.target?.closest?.('.noir-job-card .verbrow button[data-approach]');
+        if (btn) preview(btn);
+      });
+      bodies.addEventListener('focusin', (e) => {
+        const btn = e.target?.closest?.('.noir-job-card .verbrow button[data-approach]');
+        if (btn) preview(btn);
+      });
+      bodies.addEventListener('pointerout', (e) => {
+        const card = e.target?.closest?.('.noir-job-card');
+        if (card && !card.contains(e.relatedTarget)) reset(card);
+      });
+      bodies.addEventListener('focusout', (e) => {
+        const card = e.target?.closest?.('.noir-job-card');
+        if (card && !card.contains(e.relatedTarget)) reset(card);
+      });
     }
 
     function watchCoach() {
@@ -243,8 +466,6 @@
         if (!firstVisit && !hydratedChoice) continue;
         record.owner = owner; record.key = key; record.saved = saved;
         const open = saved === true;
-        // Initialize a native disclosure once. Later renders and reading-state restoration
-        // keep the player's current choice; a newly hydrated explicit choice can still apply.
         if (root.open !== open && !root.contains(document.activeElement)) {
           record.suppress = open;
           root.open = open;
@@ -261,7 +482,6 @@
     function orderSupplementary(panel) {
       const saved = layout().order?.[state().currentTab];
       const customOrder = Array.isArray(saved) ? saved : saved?.root;
-      // An explicitly arranged workspace keeps its chosen panel order.
       if (Array.isArray(customOrder) && customOrder.length) return;
       const children = [...panel.children];
       const tools = children.filter(root => root.matches(`${optional},${nativeOptional}`)
@@ -269,8 +489,6 @@
       if (!tools.length || tools.some(root => root.contains(document.activeElement))) return;
       const tail = children.slice(-tools.length);
       if (tools.every((root, index) => tail[index] === root)) return;
-      // Keep every helper under its original parent; modules rely on direct-child lookups.
-      // Comparing the complete tail makes observer-driven passes settle without more moves.
       for (const root of tools) panel.append(root);
     }
 
@@ -289,10 +507,7 @@
           root.querySelector(':scope > .noir-panel-toggle')?.remove();
           continue;
         }
-        if (root.tagName === 'DETAILS') {
-          // Native disclosures use their summary and retain their own DOM placement.
-          continue;
-        }
+        if (root.tagName === 'DETAILS') continue;
         const key = foldKey(root);
         let button = root.querySelector(':scope > .noir-panel-toggle');
         const title = root.querySelector('h2,h3,header strong')?.textContent.trim()
@@ -338,9 +553,15 @@
         unwrapReceipt(document.getElementById('operation-latest'));
         return;
       }
-      const isRetro = document.documentElement?.dataset?.omertaSkin === 'retro';
-      if (!isRetro) { mountNavigation(); renderPlayer(); }
-      renderHeading(); renderReceipt(); foldPanels(); watchPanels(); watchCoach();
+      renderAtmosphere();
+      renderPlayer();
+      mountNavigation();
+      renderHeading();
+      renderReceipt();
+      foldPanels();
+      watchPanels();
+      watchCoach();
+      wireApproachTelemetry();
     }
 
     return {
@@ -356,7 +577,7 @@
       destroy() {
         observer?.disconnect(); coachObserver?.disconnect();
         if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(timer);
-        clearTimeout(timer); clearTimeout(receiptTimer);
+        clearTimeout(timer); clearTimeout(receiptTimer); clearTimeout(deltaTimer);
       },
     };
   };

@@ -8,8 +8,8 @@ const indexHtml = read('public/index.html');
 const swJs = read('public/sw.js');
 const inviteHtml = read('public/invite.html');
 const consigliereJs = read('public/consigliere.js');
-const retroJs = read('public/retro-console.js');
-const retroCss = read('public/retro-console.css');
+const noirJs = read('public/noir-shell.js');
+const noirCss = read('public/noir-ui.css');
 const blotterHtml = read('public/blotter.html');
 const feeFlowsHtml = read('public/fee-flows.html');
 const adminHtml = read('public/admin.html');
@@ -130,16 +130,11 @@ assert.ok(indexHtml.includes("confirmRisk(b, 'Boost their car?')")
   && indexHtml.includes("ask('Take item on-chain?', b.dataset.confirm"),
   '#86 irreversible PvP and NFT withdrawal handlers confirm via ask()');
 
-// ── #87: Retro rack channel priority & 5 enterprise class names aligned between JS and CSS ──
-for (const cls of ['retro-score-ops', 'retro-market-exchange', 'retro-estate-register', 'retro-front-office', 'retro-capital-account']) {
-  assert.ok(retroJs.includes(`'${cls}'`), `#87 retro-console.js RACK_CHANNELS includes ${cls}`);
-  assert.ok(retroCss.includes(`.${cls} dd`), `#87 retro-console.css styles .${cls} dd`);
-}
-const rackBlock = retroJs.slice(retroJs.indexOf('const RACK_CHANNELS = ['), retroJs.indexOf('const CHORD_ROUTES = {'));
-for (const specific of ['retro-score-ops', 'retro-case-docket', 'retro-pen-intake', 'retro-dossier']) {
-  assert.ok(rackBlock.indexOf(specific) < rackBlock.indexOf('retro-harbor-control'),
-    `#87 ${specific} must match before shared base class retro-harbor-control`);
-}
+// ── #87: Legacy Retro retired; unified AAA Noir Command styles native Deed Docket & Crime Telemetry ──
+assert.equal(fs.existsSync(new URL('../public/retro-console.js', import.meta.url)), false, '#87 legacy retro-console.js retired');
+assert.equal(fs.existsSync(new URL('../public/retro-console.css', import.meta.url)), false, '#87 legacy retro-console.css retired');
+assert.ok(noirCss.includes('.retro-deed-docket') && noirCss.includes('.aaa-job-telemetry'),
+  '#87 unified noir-ui.css natively styles Deed Case File docket and Crime Telemetry');
 
 // ── #88: Wave 15-18 player features wired in public/index.html ──
 for (const needle of [
@@ -163,8 +158,8 @@ assert.ok(gameCoreCss.includes('@media (max-width: 1000px) {\n    #bnav { positi
   '#89 #bnav fixed rule applies up to 1000px for tablets');
 assert.ok(indexHtml.includes('const activeBtn = groupBtn || bnavBtns.find((b) => b.hasAttribute(\'data-more\')) || null;'),
   '#89 setTab computes a single active #bnav button dynamically');
-assert.ok(retroCss.includes('#status-strips .city-pulse-strip') && retroCss.includes('flex: 1 1 160px;'),
-  '#89 retro-console.css prevents .city-pulse-strip from crushing #retro-command-dock');
+assert.ok(noirCss.includes('#vitals') && noirCss.includes('.v-gauges'),
+  '#89 noir-ui.css styles unified Tactical HUD vitals bar and segmented gauges');
 
 // ── #90: t_world inside I18N.en, #btn-refresh works on every tab, #btn-alerts label + permission check ──
 assert.ok(indexHtml.includes("t_map: 'The Map', t_world: 'Command Center'"), '#90 t_world defined directly inside I18N.en');
@@ -191,8 +186,7 @@ assert.ok(indexHtml.includes("if (navigationRevision === revision) t.setAttribut
 assert.ok(indexHtml.includes("if (!token || !me || $('#screen-main')?.classList.contains('hidden')) return;")
   && indexHtml.includes('#retro-keys-dialog:not(.hidden)'),
   '#92 / shortcut guards logged-out screen and open shortcuts dialog');
-assert.ok(retroJs.includes('let keysReturnFocus = null;') && retroJs.includes("if (event.key === 'Tab')"),
-  '#92 retro-console.js #retro-keys-dialog traps focus and restores previous focus');
+assert.ok(noirJs.includes('createOmertaNoirShell'), '#92 unified noir-shell.js exposes createOmertaNoirShell');
 assert.ok(indexHtml.includes('class="ph-thread" role="button" tabindex="0"'),
   '#92 Phone threads are keyboard-focusable');
 assert.ok(blotterHtml.includes('scheduleReconnect') && blotterHtml.includes("addEventListener('pagehide', closeStream)") && blotterHtml.includes('sameDispatch'),

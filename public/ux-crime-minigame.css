@@ -1,81 +1,166 @@
+/* OMERTÀ — Machined Brass Tumbler & Signal-Lock Minigame (AAA Noir Command) */
 .crime-minigame {
-  position:fixed; inset:12px; margin:auto;
-  width:min(520px,calc(100vw - 24px)); max-width:100%; max-height:calc(100dvh - 24px);
-  box-sizing:border-box; padding:0; overflow:auto; color:var(--fg,#eee3cc);
-  background:#151410; border:1px solid var(--gold,#bda164); border-radius:12px;
-  box-shadow:0 20px 90px #000b; font-family:inherit;
+  position: fixed;
+  inset: 12px;
+  margin: auto;
+  width: min(520px, calc(100vw - 24px));
+  max-width: 100%;
+  max-height: calc(100dvh - 24px);
+  box-sizing: border-box;
+  padding: 0;
+  overflow: auto;
+  color: var(--om-ink-primary, #f0e8d8);
+  background: linear-gradient(170deg, #17212a 0%, #0d1318 65%, #090d11 100%);
+  border: 1px solid var(--om-border-brass, rgba(229, 174, 78, 0.55));
+  border-radius: 10px;
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.88), inset 0 1px 0 rgba(244, 202, 119, 0.18);
+  font-family: var(--om-font-body, Georgia, serif);
 }
-.crime-minigame::backdrop { background:#070807dc; }
-.crime-lock-frame { padding:clamp(18px,5vw,30px); }
-.crime-lock-eyebrow { color:var(--gold,#bda164); letter-spacing:.18em; font-size:10px; font-weight:700; margin:0 0 10px; }
-.crime-minigame h2 { font:normal 32px/1.15 Georgia,serif; margin:0 0 8px; }
-.crime-lock-job { margin:0 0 18px; color:var(--gold,#bda164); overflow-wrap:anywhere; }
-.crime-lock-rules,.crime-lock-terms { font-size:12px; line-height:1.6; color:var(--dim,#b1aa9a); }
-.crime-lock-board { border-block:1px solid #bda16438; margin:18px 0; padding:18px 0; }
-.crime-lock-stages { display:flex; gap:8px; padding:0; margin:0 0 20px; list-style:none; }
-.crime-lock-stages li { flex:1; padding-bottom:8px; border-bottom:2px solid #ffffff18; font-size:10px; color:var(--dim,#b1aa9a); }
-.crime-lock-stages li[aria-current] { color:var(--gold,#bda164); border-color:var(--gold,#bda164); }
-.crime-lock-stages li.complete { color:#b6c7a0; border-color:#66784c; }
-.crime-lock-alarm { display:flex; align-items:center; gap:7px; font-size:12px; letter-spacing:.04em; flex-wrap:wrap; }
-.crime-lock-alarm i { width:8px; height:8px; background:#37342d; border:1px solid #6b6150; border-radius:50%; }
-.crime-lock-alarm i.tripped { background:#d87b70; border-color:#f0a597; }
-.crime-lock-alarm span:last-child { margin-left:auto; color:var(--dim,#b1aa9a); }
-.crime-lock-alarm.is-final-attempt span:last-child { color:#f0a597; font-weight:700; }
-.crime-lock-timer { margin:12px 0 4px; display:grid; gap:5px; }
-.crime-lock-timer-label { font-size:12px; color:var(--dim,#b1aa9a); font-variant-numeric:tabular-nums; }
-.crime-lock-timer-track { height:5px; border-radius:999px; background:#ffffff18; overflow:hidden; }
-.crime-lock-timer-fill { height:100%; width:100%; border-radius:999px; background:var(--gold,#bda164); transition:width .9s linear, background-color .2s; }
-.crime-lock-timer.is-urgent .crime-lock-timer-label { color:#f0a597; font-weight:700; }
-.crime-lock-timer.is-urgent .crime-lock-timer-fill { background:#d87b70; }
-.crime-lock-sequence { display:flex; justify-content:center; gap:8px; margin:22px 0; }
-.crime-lock-sequence span { display:grid; place-items:center; width:42px; height:48px; border:1px solid #bda16450; border-radius:5px; color:var(--gold,#bda164); background:#0e0e0c; font:20px Georgia,serif; }
-.crime-lock-sequence span.matched { color:#b6c7a0; border-color:#66784c; }
-.crime-lock-begin { display:block; width:100%; min-height:44px; margin-bottom:14px; }
-.crime-lock-begin[hidden] { display:none; }
-.crime-lock-pads { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
-.crime-lock-pad { display:grid; place-items:center; gap:6px; min-width:0; min-height:86px; padding:12px 2px; color:var(--gold,#bda164); background:#23221b; border:1px solid #8a7851; border-bottom-width:4px; border-radius:8px; cursor:pointer; touch-action:manipulation; transition:background .12s,transform .12s; }
-.crime-lock-pad span { font:26px Georgia,serif; }
-.crime-lock-pad small { font-size:9px; letter-spacing:.1em; }
-.crime-lock-pad:disabled { opacity:.4; cursor:default; }
-.crime-lock-pad:not(:disabled):hover { background:#373021; }
-.crime-lock-pad:not(:disabled):active { transform:translateY(2px); background:#56462c; }
-.crime-lock-pad.is-hit { border-color:#c3e6a0; background:#2b3a22; color:#e6f7bd; transform:scale(0.97); }
-.crime-lock-pad.is-miss { border-color:#e09777; background:#3d1f18; color:#ffb6a0; }
-.crime-lock-sequence.is-armed { animation:crime-lock-arm 220ms cubic-bezier(0.22,1,0.36,1); }
-.crime-lock-board.is-stage-clear { animation:crime-lock-stage 280ms cubic-bezier(0.22,1,0.36,1); }
-.crime-lock-board.is-alarm { animation:crime-lock-shake 220ms ease-out; }
-@keyframes crime-lock-arm { 0% { opacity:.65; transform:scale(0.98); } 100% { opacity:1; transform:scale(1); } }
-@keyframes crime-lock-stage { 0% { border-color:#c3e6a0; } 100% { border-color:#bda16438; } }
-@keyframes crime-lock-shake { 0%,100% { transform:translateX(0); } 25% { transform:translateX(-6px); } 55% { transform:translateX(6px); } 80% { transform:translateX(-3px); } }
-.crime-minigame button:focus-visible { outline:2px solid #f5dc91; outline-offset:4px; }
-.crime-lock-status { min-height:3em; font-size:12px; line-height:1.5; color:var(--fg,#eee3cc); }
-.crime-lock-terms { font-size:11px; }
-.crime-lock-cancel, .crime-lock-bypass { min-height:44px; margin-top:8px; }
-@media (max-width:360px) { .crime-lock-pads { gap:6px; } .crime-lock-alarm span:last-child { width:100%; margin-left:0; } }
-@media (prefers-reduced-motion:reduce) { .crime-lock-pad { transition:none; } .crime-lock-sequence.is-armed, .crime-lock-board.is-stage-clear, .crime-lock-board.is-alarm { animation:none; } }
-body[data-celebration=quiet] .crime-lock-sequence.is-armed, body[data-celebration=quiet] .crime-lock-board.is-stage-clear, body[data-celebration=quiet] .crime-lock-board.is-alarm { animation:none; }
+.crime-minigame::backdrop {
+  background: rgba(5, 8, 12, 0.84);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.crime-lock-frame { padding: clamp(18px, 4.5vw, 28px); position: relative; }
+.crime-lock-frame::before, .crime-lock-frame::after {
+  content: '';
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border-color: var(--om-accent-brass, #e5ae4e);
+  border-style: solid;
+  pointer-events: none;
+  opacity: 0.65;
+}
+.crime-lock-frame::before { top: 8px; left: 8px; border-width: 2px 0 0 2px; }
+.crime-lock-frame::after { bottom: 8px; right: 8px; border-width: 0 2px 2px 0; }
+.crime-lock-eyebrow {
+  color: var(--om-accent-brass, #e5ae4e);
+  letter-spacing: 0.18em;
+  font: 700 11px/1.3 var(--om-font-data, monospace);
+  text-transform: uppercase;
+  margin: 0 0 8px;
+}
+.crime-minigame h2 { font: 600 28px/1.15 var(--om-font-body, Georgia, serif); margin: 0 0 6px; color: var(--om-ink-primary, #f0e8d8); }
+.crime-lock-job { margin: 0 0 14px; color: var(--om-accent-brass-hi, #f4ca77); font: 600 14px/1.4 var(--om-font-data, monospace); overflow-wrap: anywhere; }
+.crime-lock-rules, .crime-lock-terms { font: 12.5px/1.55 var(--om-font-sans, sans-serif); color: var(--om-ink-secondary, #cbc3b2); }
+.crime-lock-board {
+  border-block: 1px solid rgba(229, 174, 78, 0.25);
+  margin: 16px 0;
+  padding: 16px 0;
+}
+.crime-lock-stages { display: flex; gap: 8px; padding: 0; margin: 0 0 16px; list-style: none; }
+.crime-lock-stages li {
+  flex: 1;
+  padding-bottom: 7px;
+  border-bottom: 2px solid rgba(255, 255, 255, 0.14);
+  font: 700 11px/1.2 var(--om-font-data, monospace);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--om-ink-muted, #9ca5aa);
+}
+.crime-lock-stages li[aria-current] { color: var(--om-accent-brass-hi, #f4ca77); border-color: var(--om-accent-brass, #e5ae4e); }
+.crime-lock-stages li.complete { color: var(--om-state-ok, #5ed494); border-color: var(--om-state-ok, #5ed494); }
+.crime-lock-alarm { display: flex; align-items: center; gap: 7px; font: 600 12px/1.3 var(--om-font-data, monospace); letter-spacing: 0.04em; flex-wrap: wrap; }
+.crime-lock-alarm i { width: 9px; height: 9px; background: #1c242b; border: 1px solid #495763; border-radius: 50%; }
+.crime-lock-alarm i.tripped { background: #e36459; border-color: #ffb3aa; box-shadow: 0 0 10px rgba(227, 100, 89, 0.7); }
+.crime-lock-alarm span:last-child { margin-left: auto; color: var(--om-ink-muted, #9ca5aa); }
+.crime-lock-alarm.is-final-attempt span:last-child { color: #ffb3aa; font-weight: 700; }
+.crime-lock-timer { margin: 12px 0 4px; display: grid; gap: 5px; }
+.crime-lock-timer-label { font: 600 12px/1.3 var(--om-font-data, monospace); color: var(--om-ink-secondary, #cbc3b2); font-variant-numeric: tabular-nums; }
+.crime-lock-timer-track { height: 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.crime-lock-timer-fill { height: 100%; width: 100%; border-radius: inherit; background: linear-gradient(90deg, #b8832f, #f4ca77); transition: width 0.9s linear, background-color 0.2s; }
+.crime-lock-timer.is-urgent .crime-lock-timer-label { color: #ffb3aa; font-weight: 700; }
+.crime-lock-timer.is-urgent .crime-lock-timer-fill { background: #e36459; }
+.crime-lock-sequence {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin: 18px 0;
+  padding: 12px;
+  border-radius: 6px;
+  background: #090e12;
+  border: 1px solid rgba(229, 174, 78, 0.25);
+  box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.7);
+}
+.crime-lock-sequence span {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 52px;
+  border: 1px solid rgba(229, 174, 78, 0.48);
+  border-radius: 5px;
+  color: var(--om-accent-brass-hi, #f4ca77);
+  background: linear-gradient(180deg, #151e26, #0d1318);
+  font: 600 22px/1 var(--om-font-data, monospace);
+}
+.crime-lock-sequence span.matched {
+  color: #9af0c0;
+  border-color: var(--om-state-ok, #5ed494);
+  background: rgba(34, 96, 62, 0.34);
+  box-shadow: 0 0 14px rgba(94, 212, 148, 0.28);
+}
+.crime-lock-begin { display: block; width: 100%; min-height: 46px; margin-bottom: 14px; }
+.crime-lock-begin[hidden] { display: none; }
+.crime-lock-pads { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.crime-lock-pad {
+  display: grid;
+  place-items: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 84px;
+  padding: 12px 4px;
+  color: var(--om-accent-brass-hi, #f4ca77);
+  background: linear-gradient(180deg, #212c36, #131a21 68%, #0e141a);
+  border: 1px solid rgba(229, 174, 78, 0.42);
+  border-bottom-width: 4px;
+  border-radius: 7px;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: inset 0 1px 0 rgba(255, 240, 205, 0.12), 0 6px 14px rgba(0, 0, 0, 0.5);
+  transition: background 120ms, transform 90ms, border-color 120ms;
+}
+.crime-lock-pad span { font: 600 26px/1 var(--om-font-display, Georgia, serif); }
+.crime-lock-pad small { font: 700 10px/1 var(--om-font-data, monospace); letter-spacing: 0.1em; color: var(--om-ink-muted, #9ca5aa); }
+.crime-lock-pad:disabled { opacity: 0.4; cursor: default; }
+.crime-lock-pad:not(:disabled):hover { background: linear-gradient(180deg, #2c3a46, #19222b); border-color: #f4ca77; }
+.crime-lock-pad:not(:disabled):active { transform: translateY(2px); border-bottom-width: 2px; }
+.crime-lock-pad.is-hit { border-color: #5ed494; background: #183628; color: #9af0c0; transform: scale(0.97); }
+.crime-lock-pad.is-miss { border-color: #e36459; background: #3e1916; color: #ffb3aa; }
+.crime-lock-sequence.is-armed { animation: crime-lock-arm 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+.crime-lock-board.is-stage-clear { animation: crime-lock-stage 280ms cubic-bezier(0.22, 1, 0.36, 1); }
+.crime-lock-board.is-alarm { animation: crime-lock-shake 220ms ease-out; }
+@keyframes crime-lock-arm { 0% { opacity: 0.65; transform: scale(0.98); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes crime-lock-stage { 0% { border-color: #5ed494; } 100% { border-color: rgba(229, 174, 78, 0.25); } }
+@keyframes crime-lock-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 55% { transform: translateX(6px); } 80% { transform: translateX(-3px); } }
+.crime-minigame button:focus-visible { outline: 2px solid #f4ca77; outline-offset: 3px; }
+.crime-lock-status { min-height: 2.8em; font: 13px/1.5 var(--om-font-sans, sans-serif); color: var(--om-ink-primary, #f0e8d8); }
+.crime-lock-terms { font-size: 12px; }
+.crime-lock-cancel, .crime-lock-bypass { min-height: 44px; margin-top: 8px; }
+@media (max-width: 360px) { .crime-lock-pads { gap: 6px; } .crime-lock-alarm span:last-child { width: 100%; margin-left: 0; } }
+@media (prefers-reduced-motion: reduce) { .crime-lock-pad { transition: none; } .crime-lock-sequence.is-armed, .crime-lock-board.is-stage-clear, .crime-lock-board.is-alarm { animation: none; } }
+body[data-celebration=quiet] .crime-lock-sequence.is-armed, body[data-celebration=quiet] .crime-lock-board.is-stage-clear, body[data-celebration=quiet] .crime-lock-board.is-alarm { animation: none; }
 
-@media(max-width:760px) {
-  /* Keep required crime terms and all three approaches reachable on phones. */
+@media (max-width: 760px) {
   #screen-main .ux-action-pocket:has([data-do^="POST /v1/crimes/"]) {
-    display:flex; flex-direction:column; max-height:min(50dvh,max(28vh,16rem));
+    display: flex; flex-direction: column; max-height: min(50dvh, max(28vh, 16rem));
   }
-  #screen-main .ux-action-pocket:has([data-do^="POST /v1/crimes/"])>.ux-action-context {
-    margin:0; padding:0; border:0; background:none; box-shadow:none;
-    transform:none; transition:none; min-height:0; display:flex; flex-direction:column;
+  #screen-main .ux-action-pocket:has([data-do^="POST /v1/crimes/"]) > .ux-action-context {
+    margin: 0; padding: 0; border: 0; background: none; box-shadow: none;
+    transform: none; transition: none; min-height: 0; display: flex; flex-direction: column;
   }
   #screen-main .ux-action-pocket:has([data-do^="POST /v1/crimes/"]) .operation-action-terms {
-    min-height:0; overflow:auto; overscroll-behavior:contain;
+    min-height: 0; overflow: auto; overscroll-behavior: contain;
   }
-  #screen-main .ux-action-pocket:has([data-do^="POST /v1/crimes/"]) .verbrow { flex-shrink:0; }
-  #screen-main .ux-action-pocket:has([data-do^="POST /v1/crimes/"]) .act { min-height:44px; }
+  #screen-main .ux-action-pocket:has([data-do^="POST /v1/crimes/"]) .verbrow { flex-shrink: 0; }
+  #screen-main .ux-action-pocket:has([data-do^="POST /v1/crimes/"]) .act { min-height: 44px; }
 }
-@media(min-width:440px) and (max-width:760px) and (max-height:450px) {
-  #screen-main .ux-action-pocket:has([data-do^="POST /v1/crimes/"])>.ux-action-context {
-    display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:12px;
+@media (min-width: 440px) and (max-width: 760px) and (max-height: 450px) {
+  #screen-main .ux-action-pocket:has([data-do^="POST /v1/crimes/"]) > .ux-action-context {
+    display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px;
   }
-  #screen-main .ux-action-pocket:has([data-do^="POST /v1/crimes/"]) .operation-action-terms { margin:0; }
+  #screen-main .ux-action-pocket:has([data-do^="POST /v1/crimes/"]) .operation-action-terms { margin: 0; }
   #screen-main .ux-action-pocket:has([data-do^="POST /v1/crimes/"]) .verbrow {
-    display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-content:start; margin:0;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: start; margin: 0;
   }
 }

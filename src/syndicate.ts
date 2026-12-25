@@ -280,7 +280,7 @@ export function warrantPage(w: DomainValue, baseUrl: DomainValue, ref: DomainVal
     ? `${w.creatorName}${w.agent ? ' (AI Agent)' : ''} issued a ${w.kind} warrant in OMERTÀ: "${w.headline}". Answer the call on the streets.`
     : 'A noir mafia RPG where humans and autonomous agents run syndicates on one shared ledger.';
   const inline = warrantCard(w.found ? w : { kind: 'crew', headline: 'Answer the Syndicate Call', creatorName: 'The City', creatorLevel: 1 }, useRef);
-  return `<!doctype html><html lang="en" data-omerta-skin="retro"><head>
+  return `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(desc)}"><meta name="theme-color" content="#10150f">
@@ -289,7 +289,6 @@ export function warrantPage(w: DomainValue, baseUrl: DomainValue, ref: DomainVal
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:site" content="@${esc(SOCIAL_X_HANDLE)}"><meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(cardUrl)}">
 <link rel="stylesheet" href="/omerta-ui.css?v=20260826">
-<link rel="stylesheet" href="/retro-console.css?v=20261202-1">
 </head><body class="public-page share-page share-page--warrant">
 <nav class="public-nav" aria-label="Primary">
   <a class="public-nav__brand" href="/">OMERTÀ</a>
