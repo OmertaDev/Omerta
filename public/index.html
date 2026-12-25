@@ -13040,7 +13040,7 @@ async function renderStart() {
       const modeLabel = c.lvl >= lockMinLvl ? 'SIGNAL LOCK' : 'DIRECT JOB';
       const isHot = me?.hotCrime && me.hotCrime.id === c.id;
       const badges = [
-        isHot ? `<span class="chip good" style="border-color:var(--gold);white-space:nowrap">🔥 ${me.hotCrime.mult || 2}× HOT</span>` : '',
+        isHot ? `<span class="chip good" style="border-color:var(--gold);white-space:nowrap">🔥 ${me.hotCrime.mult || 2}× HOT TODAY</span>` : '',
         me?.fixerFavor && (me.fixerFavor.maxLvl == null || c.lvl <= me.fixerFavor.maxLvl) ? `<span class="chip">⚖️ FIXER +${Math.round((me.fixerFavor.bonus || 0.08) * 100)}% (${me.fixerFavor.jobsLeft})</span>` : '',
         Number(me?.rankLapSeconds || 0) > 0 && c.lvl < (me?.level || 1) ? `<span class="chip good">🏆 1.5× NO JAIL</span>` : '',
       ].filter(Boolean).join(' ');
