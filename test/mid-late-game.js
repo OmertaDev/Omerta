@@ -368,7 +368,7 @@ try {
   for (let attempt = 0; attempt < 6; attempt++) {
     if (attempt > 0) {
       await pool.query('UPDATE characters SET shoot_cd_until=NULL, energy=100 WHERE id=$1', [midKiller.id]);
-      for (let i = 0; i < 30; i++) {
+      for (let i = 0; i < 50; i++) {
         assert.equal((await call('POST', '/v1/armory/ammo', { token: midKiller.token })).code, 200);
       }
       assert.equal((await call('POST', `/v1/streets/${midVictim.id}/search`, { token: midKiller.token })).code, 200);
