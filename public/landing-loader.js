@@ -437,6 +437,7 @@ export function landingLoader() {
                 sessionStorage.setItem('omerta_post_guest_tab', 'start');
                 const nextUrl = new URL(location.href);
                 nextUrl.searchParams.set('caper', seed);
+                nextUrl.searchParams.set('caperAuto', '1');
                 if (ghost?.name) nextUrl.searchParams.set('ghost', ghost.name);
                 history.replaceState(null, '', nextUrl.pathname + nextUrl.search + nextUrl.hash);
               } catch { /* ignore history/storage errors */ }
