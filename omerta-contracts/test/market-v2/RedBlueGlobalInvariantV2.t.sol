@@ -74,6 +74,7 @@ contract RedBlueGlobalHandler is Test {
     bytes32[] public openEscrows;
     mapping(bytes32 => uint256) public escrowAmt;
     mapping(bytes32 => address) public escrowFunder;
+    mapping(bytes32 => address) public escrowPayee;
     uint256 public ghostEscrowNonce;
 
     constructor(
@@ -266,6 +267,7 @@ contract RedBlueGlobalHandler is Test {
             openEscrows.push(eid);
             escrowAmt[eid] = amt;
             escrowFunder[eid] = actor;
+            escrowPayee[eid] = payee;
             ghostEscrowLockedWei += amt;
         } else if (openEscrows.length > 0) {
             bytes32 eid = openEscrows[openEscrows.length - 1];
@@ -273,6 +275,7 @@ contract RedBlueGlobalHandler is Test {
             uint256 a = escrowAmt[eid];
             vm.prank(escrowFunder[eid]);
             try escrow.allocate(eid, keccak256("done")) {
+                vm.prank(escrowPayee[eid]);
                 escrow.settle(eid);
                 ghostEscrowLockedWei -= a;
             } catch {}

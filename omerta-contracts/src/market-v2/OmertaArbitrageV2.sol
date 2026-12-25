@@ -103,7 +103,8 @@ contract OmertaArbitrageV2 is IUnlockCallback, ReentrancyGuard {
 
     function _blockNumber() internal view returns (uint64) {
         if (address(100).code.length != 0) {
-            (bool ok, bytes memory data) = address(100).staticcall(abi.encodeWithSignature("arbBlockNumber()"));
+            (bool ok, bytes memory data) =
+                address(100).staticcall{gas: 50_000}(abi.encodeWithSignature("arbBlockNumber()"));
             if (ok && data.length == 32) return uint64(abi.decode(data, (uint256)));
         }
         return uint64(block.number);

@@ -143,7 +143,7 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
 
     /// @notice Set, rotate, or revoke (address(0)) the emergency Guardian authorized to freeze peripheral operators.
     function setGuardian(address next) external onlyOwner {
-        if (next == genesisTreasury) revert InvalidOperator();
+        if (next == genesisTreasury || next == owner()) revert InvalidOperator();
         guardian = next;
         emit GuardianSet(next);
     }
@@ -326,6 +326,7 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
         ) revert InvalidOperator();
         if (role == OperatorRole.None) {
             if (expectedRuntimeHash != bytes32(0)) revert InvalidRuntimeHash();
+            guardianProtected[operator] = false;
         } else {
             _checkRuntimeHash(operator, expectedRuntimeHash);
         }

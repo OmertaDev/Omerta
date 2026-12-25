@@ -48,6 +48,7 @@ contract PolicyLifecycleHandlerV2 is Test {
 
     function execute(uint8 seed, bool holder) external {
         address candidate = candidates[seed % candidates.length];
+        vm.prank(safe);
         if (holder) {
             try token.executeContractHolderProposal(candidate) {
                 admittedHash[candidate] = token.contractHolderRuntimeHash(candidate);

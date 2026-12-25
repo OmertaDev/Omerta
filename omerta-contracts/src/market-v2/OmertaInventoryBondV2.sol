@@ -185,9 +185,13 @@ contract OmertaInventoryBondV2 is ReentrancyGuard {
             nonce == bytes32(0) || deadline < block.timestamp || deadline > block.timestamp + 5 minutes
                 || msg.value < minNativePurchase || msg.value > maxNativePurchase || minimumOmr == 0
         ) revert InvalidQuote();
-        // Notes cannot change beneficiary. Reject EIP-7702 delegation wrappers and non-recipients before reserving
-        // inventory; undelegated registered EOAs and Safe-admitted contract holders remain eligible.
-        if (_isEip7702Delegation(msg.sender) || !IOmertaRestrictedOMRV2(address(omr)).isRecipient(msg.sender)) {
+        // Notes cannot change beneficiary. Reject EIP-7702 delegation wrappers, revocable smart wallets,
+        // and non-recipients before reserving inventory; undelegated registered EOAs and Safe-pinned
+        // contract holders remain eligible so codehash revocation can never trap vested claims.
+        if (
+            _isEip7702Delegation(msg.sender) || !IOmertaRestrictedOMRV2(address(omr)).isRecipient(msg.sender)
+                || _isRevocableSmartWallet(msg.sender)
+        ) {
             revert InvalidRecipient();
         }
         (IOmertaMarketStateV2.Snapshot memory s, uint256 effectiveOmrPerEth) = _observation(expectedEpoch);
@@ -267,6 +271,15 @@ contract OmertaInventoryBondV2 is ReentrancyGuard {
             if (!ok) revert TransferFailed();
         }
         emit ProceedsClaimed(recipient, amount);
+    }
+
+    function _isRevocableSmartWallet(address account) private view returns (bool) {
+        if (account.code.length == 0) return false;
+        (bool ok, bytes memory data) =
+            address(omr).staticcall(abi.encodeWithSignature("registeredSmartWallet(address)", account));
+        if (!ok || data.length != 32 || !abi.decode(data, (bool))) return false;
+        (ok, data) = address(omr).staticcall(abi.encodeWithSignature("contractHolderRuntimeHash(address)", account));
+        return !ok || data.length != 32 || abi.decode(data, (bytes32)) == bytes32(0);
     }
 
     function _isEip7702Delegation(address account) private view returns (bool) {

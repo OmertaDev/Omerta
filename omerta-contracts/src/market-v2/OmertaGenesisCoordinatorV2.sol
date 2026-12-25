@@ -230,9 +230,14 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
         uint160 smallestSqrt = _sqrtPrice(maximum);
         if (smallestSqrt <= lower || largestSqrt >= upper / 2) revert BadConfiguration();
         uint256 share = _mulDivUp(supply, INITIAL_LP_BPS, 10_000);
-        // Paired-sale mode adds per-wallet ceiling rounding headroom so multi-participant floor fills never brick migrate().
-        uint256 roundingPad = publicOnly ? 2 : 10_000;
-        uint256 required = _mulDivUp(share, upper, upper - largestSqrt) + roundingPad;
+        // Paired-sale mode scales per-wallet ETH ceiling rounding headroom into OMR base units at floor price
+        // so multi-participant floor fills never fail liq1 < liq0 on migrate().
+        uint256 shareWithPad = share;
+        if (!publicOnly) {
+            uint256 ethRoundPad = _mulDivUp(10_000, INITIAL_LP_BPS, 10_000);
+            shareWithPad += _mulDivUp(ethRoundPad, uint256(1) << 96, floor);
+        }
+        uint256 required = _mulDivUp(shareWithPad, upper, upper - largestSqrt) + 2;
         uint256 roundingBudget = 100 * ((((uint256(1) << 96) + smallestSqrt - 1) / smallestSqrt) + 2);
         uint256 minimumRaise = auction.requiredCurrencyRaised();
         if (
@@ -355,8 +360,9 @@ contract OmertaGenesisCoordinatorV2 is IGenesisPlayerIntegration, ReentrancyGuar
         uint256 liq1 = sqrtPrice > _lowerSqrt
             ? Math.mulDiv(tokenReserve, uint256(1) << 96, sqrtPrice - _lowerSqrt)
             : 0;
-        if (liq0 == 0 || liq0 > type(uint128).max || liq1 < liq0) revert SettlementMismatch();
-        uint128 liquidity = uint128(liq0);
+        uint256 liq = liq0 < liq1 ? liq0 : liq1;
+        if (liq0 == 0 || liq1 == 0 || liq > type(uint128).max) revert SettlementMismatch();
+        uint128 liquidity = uint128(liq);
         uint256 positionId = positionManager.nextTokenId();
         bytes[] memory params = new bytes[](3);
         params[0] = abi.encode(

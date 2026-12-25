@@ -43,6 +43,14 @@ abstract contract OmertaProtocolFeesV2 is IProtocolFees, Owned {
 
     constructor(address initialOwner) Owned(initialOwner) {}
 
+    function transferOwnership(address newOwner) public override {
+        if (msg.sender != owner || newOwner == address(0) || newOwner == address(this)) {
+            InvalidCaller.selector.revertWith();
+        }
+        owner = newOwner;
+        emit OwnershipTransferred(msg.sender, newOwner);
+    }
+
     function setProtocolFeeController(address controller) external onlyOwner {
         protocolFeeController = controller;
         emit ProtocolFeeControllerUpdated(controller);
@@ -455,6 +463,9 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
         unchecked {
             Currency currency = CurrencyLibrary.fromId(id);
             _checkCurrency(currency);
+            if (!currency.isAddressZero() && _omrView1(IOmertaRestrictedOMRV2.isRecipient.selector, to) != 1) {
+                RestrictedSettlementNotAllowed.selector.revertWith();
+            }
             // negation must be safe as amount is not negative
             _accountDelta(currency, -(amount.toInt128()), msg.sender);
             _mint(to, currency.toId(), amount);
@@ -466,6 +477,7 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
         _checkOperatorUnlocked();
         Currency currency = CurrencyLibrary.fromId(id);
         _checkCurrency(currency);
+        if (!currency.isAddressZero() && amount != 0) _tadd(OMR_NET_SLOT, int256(amount));
         _accountDelta(currency, amount.toInt128(), msg.sender);
         _burnFrom(from, currency.toId(), amount);
     }

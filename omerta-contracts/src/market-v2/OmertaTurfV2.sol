@@ -373,6 +373,10 @@ contract OmertaTurfV2 is Ownable2Step, ReentrancyGuard {
         if (turfId + 1 < seasons[seasonId].turfCount) _turfs[seasonId][turfId + 1].corridors &= clearBit;
     }
 
+    function renounceOwnership() public view override onlyOwner {
+        revert InvalidConfiguration();
+    }
+
     function _connected(Turf storage a, Turf storage b, bool right) internal view returns (bool) {
         return (right ? a.upperTick == b.lowerTick : a.lowerTick == b.upperTick)
             && keccak256(abi.encode(a.owners)) == keccak256(abi.encode(b.owners));
