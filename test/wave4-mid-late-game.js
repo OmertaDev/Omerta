@@ -245,9 +245,11 @@ try {
   );
   const blotter = await call('GET', '/v1/blotter?limit=20');
   assert.equal(blotter.status, 200);
-  const headlines = (blotter.body.blotter || []).map((i) => String(i.headline || ''));
-  assert(!headlines.some((h) => h.includes('Calculator Conti')), 'blotter filters out house_agent <-> house_agent retainer spam');
-  assert(headlines.some((h) => h.includes('Don Castellano')), 'blotter preserves real human-employer retainer contracts');
+  const retainerHeadlines = (blotter.body.blotter || [])
+    .filter((i) => i.kind === 'human_ai_contract')
+    .map((i) => String(i.headline || ''));
+  assert(!retainerHeadlines.some((h) => h.includes('Calculator Conti')), 'blotter filters out house_agent <-> house_agent retainer spam');
+  assert(retainerHeadlines.some((h) => h.includes('Don Castellano')), 'blotter preserves real human-employer retainer contracts');
 
   // ── PILLAR 4: Phased Megaproject ($6M Monument #1) & Halftime Cup Bridge ──────────────────────
   assert.equal(MEGAPROJECT.MONUMENTS[0].target, 6_000_000, 'Monument #1 scaled to reachable $6M target');

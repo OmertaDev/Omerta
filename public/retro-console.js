@@ -2242,7 +2242,7 @@
       const WORKSPACE_BRIDGES = {
         streets: { label: 'Street Hub', tabs: ['start', 'streets', 'garage', 'life', 'profile'] },
         casework: { label: 'Casework Workspace', tabs: ['desk', 'fieldwork', 'world', 'deeds'] },
-        enterprise: { label: 'Empire Workspace', tabs: ['empire', 'business', 'kitchen', 'market', 'loans', 'portfolio'] },
+        enterprise: { label: 'Empire Workspace', tabs: ['empire', 'kitchen', 'market', 'loans', 'portfolio'] },
         operations: { label: 'Syndicate Ops', tabs: ['family', 'crew', 'scores', 'discover'] },
         vice: { label: 'Vice & Track', tabs: ['den', 'speakeasy', 'boxing', 'races', 'stable'] },
         city: { label: 'City & Intel', tabs: ['map', 'city', 'wire', 'pvp', 'law', 'pen'] },

@@ -28,6 +28,91 @@ export interface EstateBonuses {
   galaBuffActive: boolean;
 }
 
+export interface CompoundSynergy {
+  active: boolean;
+  hasEstate: boolean;
+  hasDeed: boolean;
+  estateTier: number;
+  extraStorageSlots: number;
+  prepBuffDurationMult: number;
+  prepCrimeOddsBonus: number;
+  cornerIncomeMult: number;
+  summary: string;
+}
+
+export function computeCompoundSynergy(
+  estateBonuses: EstateBonuses,
+  hasDeed: boolean,
+): CompoundSynergy {
+  const hasEstate = Number(estateBonuses?.tier || 0) >= 1;
+  const active = Boolean(hasEstate && hasDeed);
+  if (!active) {
+    return {
+      active: false,
+      hasEstate,
+      hasDeed: Boolean(hasDeed),
+      estateTier: Number(estateBonuses?.tier || 0),
+      extraStorageSlots: 0,
+      prepBuffDurationMult: 1,
+      prepCrimeOddsBonus: 0,
+      cornerIncomeMult: 1,
+      summary: hasDeed
+        ? 'Buy a Tier 1+ Estate to link Estate staff & wings to your Street Deed room (+storage, longer prep buffs, boosted corner take).'
+        : hasEstate
+          ? 'Claim an in-game Street Deed to activate Estate ↔ Deed compound bonuses (+storage, longer prep buffs, boosted corner take).'
+          : 'Own both a Tier 1+ Estate and a Street Deed to activate Compound Synergy.',
+    };
+  }
+  const featSet = new Set(estateBonuses.features || []);
+  const staffSet = new Set(estateBonuses.activeStaff || []);
+  const extraStorageSlots = 2
+    + (featSet.has('vault') ? 2 : 0)
+    + (staffSet.has('archivist') || staffSet.has('butler') ? 2 : 0);
+  const prepBuffDurationMult = round4(Math.min(
+    1.5,
+    1.25 + (featSet.has('study') ? 0.15 : 0) + (staffSet.has('house_capo') ? 0.10 : 0),
+  ));
+  const prepCrimeOddsBonus = round4(Math.min(
+    0.02,
+    (featSet.has('study') ? 0.01 : 0) + (staffSet.has('house_capo') ? 0.01 : 0),
+  ));
+  const cornerIncomeMult = round4(Math.min(
+    1.25,
+    1 + Number(estateBonuses.tier || 0) * 0.03
+      + (staffSet.has('groundskeeper') ? 0.05 : 0)
+      + (staffSet.has('butler') ? 0.05 : 0),
+  ));
+  const parts = [
+    `+${extraStorageSlots} Deed room slots`,
+    `${Math.round((prepBuffDurationMult - 1) * 100)}% longer prep buffs`,
+    `+${Math.round((cornerIncomeMult - 1) * 100)}% corner take`,
+  ];
+  if (prepCrimeOddsBonus > 0) parts.push(`+${Math.round(prepCrimeOddsBonus * 100)}% prepped job odds`);
+  return {
+    active: true,
+    hasEstate: true,
+    hasDeed: true,
+    estateTier: Number(estateBonuses.tier || 0),
+    extraStorageSlots,
+    prepBuffDurationMult,
+    prepCrimeOddsBonus,
+    cornerIncomeMult,
+    summary: `Compound Synergy active: ${parts.join(' · ')}.`,
+  };
+}
+
+export async function compoundSynergyOf(
+  db: DbPool | PoolClientLike | { query: DbPool['query'] },
+  accountId: string,
+): Promise<CompoundSynergy> {
+  if (!accountId) return computeCompoundSynergy(computeEstateBonuses({}, [], false), false);
+  const [bonuses, deedRes] = await Promise.all([
+    estateBonusesOf(db as DbPool, accountId),
+    db.query('SELECT 1 FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL LIMIT 1', [accountId]),
+  ]);
+  return computeCompoundSynergy(bonuses, Boolean(deedRes.rows[0]));
+}
+
 const STAFF_DELINQUENT_MS = 24 * 3600 * 1000;
 const GALA_BUFF_HOURS = 2;
 
@@ -205,6 +290,11 @@ export async function estateBoard(ch: CharacterRecord, client: PoolClientLike, h
     'SELECT guest_name FROM gala_guests WHERE host_account=$1 AND gala_key=$2 ORDER BY at', [ch.account_id, e.gala_until])).rows
     .map((g: DomainValue) => g.guest_name) : [];
   const activeBonuses = await estateBonusesOf(client, ch.account_id);
+  const deedLinkRow = (await client.query(
+    'SELECT name, district FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL LIMIT 1',
+    [ch.account_id],
+  )).rows[0] || null;
+  const compoundSynergy = computeCompoundSynergy(activeBonuses, Boolean(deedLinkRow));
   const staffDelinquent = staff.length > 0 && (w.walked || w.elapsedMs >= STAFF_DELINQUENT_MS);
   const canPayWagesCash = staff.every((r: DomainValue) => Number(estateStaffOf(r.staff_id)?.minTier || 99) <= ESTATE.CASH_MAX_TIER);
   const owedCash = canPayWagesCash && w.owed > 0 ? Math.max(1, Math.round(w.owed * ESTATE.WAGE_CASH_PER_OMR)) : 0;
@@ -232,7 +322,8 @@ export async function estateBoard(ch: CharacterRecord, client: PoolClientLike, h
     canThrow: tier >= ESTATE.GALA_MIN_TIER && staff.some((r: DomainValue) => r.staff_id === 'butler') && !galaLive && !w.owed,
   };
   return {
-    household, gala, activeBonuses,
+    household, gala, activeBonuses, compoundSynergy,
+    linkedDeed: deedLinkRow ? { name: deedLinkRow.name, district: deedLinkRow.district } : null,
     name: e.name || null,
     nameCash: ESTATE.NAME_CASH,
     cashMaxTier: ESTATE.CASH_MAX_TIER,

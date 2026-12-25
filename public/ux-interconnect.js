@@ -251,8 +251,35 @@
       + (actionsHtml ? `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:3px">${actionsHtml}</div>` : '')
       + `</div>`;
 
+    const TRAIN_TAB_OF = {
+      larceny: 'streets',
+      wetwork: 'pvp',
+      chemistry: 'kitchen',
+      wheels: 'races',
+      seamanship: 'port',
+      gambling: 'den',
+      muscle: 'pvp',
+      commerce: 'market',
+      scores: 'scores',
+      fists: 'boxing',
+      craft: 'garage',
+      empire: 'empire',
+      syndicate: 'family',
+      espionage: 'wire',
+      stables: 'stable',
+      hospitality: 'speakeasy',
+    };
+
     const allTiles = [
-      ...core.map((c) => tile(c.name, `${c.lvl}`, null, 'Core Stat', `${c.name} ${c.lvl} — scales city-wide stat perks & Triad Synergies.`, c.lvl >= 50, '')),
+      ...core.map((c) => tile(
+        c.name,
+        `${c.lvl}`,
+        null,
+        'Core Stat',
+        `${c.name} ${c.lvl} — scales city-wide stat perks & Triad Synergies.`,
+        c.lvl >= 50,
+        '<button type="button" class="act" data-go-tab="streets" style="font-size:9.5px;padding:1px 5px">Gym →</button>',
+      )),
       ...trades.map((tr) => {
         const unlocks = Array.isArray(tr.unlocks) ? tr.unlocks : [];
         const tip = [
@@ -262,7 +289,8 @@
         const nextLine = tr.nextUnlock ? `Next L${tr.nextUnlock.lvl}: ${tr.nextUnlock.name}` : 'Mastered · L50 Seal';
         const fullTrack = msTrackById[tr.id];
         const seal = fullTrack && fullTrack.seal;
-        let acts = '';
+        const trainTab = TRAIN_TAB_OF[tr.id] || 'streets';
+        let acts = `<button type="button" class="act" data-go-tab="${escHtml(trainTab)}" style="font-size:9.5px;padding:1px 5px">Train →</button>`;
         if (seal && seal.unlocked) {
           if (!seal.equipped) acts += `<button class="act" data-seal-equip="${escHtml(tr.id)}" style="font-size:10px;padding:1px 5px">equip seal</button>`;
           else acts += `<span class="chip good" style="font-size:9px">SEAL ON</span>`;
@@ -270,7 +298,15 @@
         }
         return tile(tr.name, `${tr.lvl}/${tr.max}`, tr.pct, nextLine, tip, tr.lvl >= tr.max, acts);
       }),
-      ...disciplines.map((d) => tile(d.name, `${d.lvl}/${d.max}`, d.pct, 'Discipline', `${d.name} L${d.lvl}/${d.max}: ${d.desc || ''}`, d.lvl >= d.max, '')),
+      ...disciplines.map((d) => tile(
+        d.name,
+        `${d.lvl}/${d.max}`,
+        d.pct,
+        'Discipline',
+        `${d.name} L${d.lvl}/${d.max}: ${d.desc || ''}`,
+        d.lvl >= d.max,
+        '<button type="button" class="act" data-go-tab="streets" style="font-size:9.5px;padding:1px 5px">Drill →</button>',
+      )),
     ];
 
     const triads = Array.isArray(sg.triadSynergies) ? sg.triadSynergies : [];

@@ -7,7 +7,7 @@ const dayKey = (d: DomainValue) => new Date(d).toISOString().slice(0, 10);
 
 // ── the system catalog ───────────────────────────────────────────────────────────────────────────
 export const SYSTEMS: DomainValue = {
-  'streets / crime': ['crime_attempt', 'flashpoint_claim', 'hot_loot_drop', 'hot_loot_equip', 'hot_loot_activate', 'road_milestone_claim', 'codex_milestone_claim', 'hot_loot_gift', 'hot_loot_upgrade', 'hot_loot_list', 'hot_loot_buy', 'hot_loot_cancel', 'caper_start', 'caper_finish'],
+  'streets / crime': ['crime_attempt', 'flashpoint_claim', 'hot_loot_drop', 'hot_loot_equip', 'hot_loot_activate', 'hot_loot_salvage_bulk', 'road_milestone_claim', 'codex_milestone_claim', 'hot_loot_gift', 'hot_loot_upgrade', 'hot_loot_list', 'hot_loot_buy', 'hot_loot_cancel', 'caper_start', 'caper_finish'],
   'the kitchen': ['deal', 'raid'],
   'wet work': ['kill', 'npchit', 'shank', 'respawn', 'safehouse', 'sleep_window', 'bodyguard_hire', 'bodyguard_absorb', 'vendetta_unmask'],
   'contracts': ['contract_post', 'contract_claim', 'family_contract'],
@@ -28,7 +28,7 @@ export const SYSTEMS: DomainValue = {
   'the port': ['port'],
   'the black market': ['market_list', 'market_fill', 'market_buy'],
   'loan sharking': ['loan_offer', 'loan_take', 'loan_repay', 'loan_paper_list', 'loan_paper_buy',
-    'loan_collect', 'loan_house_take', 'loan_house_repay', 'loan_request', 'loan_request_fund'],
+    'loan_collect', 'loan_collection_bounty', 'loan_house_take', 'loan_house_repay', 'loan_request', 'loan_request_fund'],
   'the casino': ['casino', 'ring_sit', 'ring_deal', 'ring_act', 'ring_leave'],
   'the speakeasy': ['speakeasy_open', 'speakeasy_round', 'speakeasy_table', 'speakeasy_bottle',
     'speakeasy_upgrade', 'speakeasy_name', 'speakeasy_list', 'speakeasy_buyout', 'speakeasy_standover',

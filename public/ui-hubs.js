@@ -28,6 +28,28 @@
       ['discover', 'Find People'],
       ['family', 'Family HQ'],
     ],
+    empire: [
+      ['empire', 'The Empire'],
+      ['kitchen', 'The Kitchen'],
+      ['speakeasy', 'Speakeasy'],
+      ['port', 'The Port'],
+    ],
+    citymap: [
+      ['city', 'City Pulse'],
+      ['map', 'The Map'],
+      ['world', 'Command Center'],
+      ['wire', 'The Wire'],
+    ],
+    fieldwork: [
+      ['fieldwork', 'Fieldwork'],
+      ['desk', 'Content Desk'],
+      ['garage', 'Garage & Workshop'],
+    ],
+    market: [
+      ['market', 'Black Market'],
+      ['loans', 'The Shylock'],
+      ['estate', 'Estate & Auctions'],
+    ],
   });
 
   function renderHubBar(activeId, hubKey) {
@@ -35,6 +57,84 @@
     if (!items) return '';
     return `<div class="row hub-switcher-bar" data-hub="${escHtml(hubKey)}" style="gap:6px;flex-wrap:wrap;margin:0 0 10px">${items.map(([id, label]) =>
       `<button type="button" class="act${id === activeId ? ' prime' : ''}" data-go-tab="${escHtml(id)}" style="font-size:11.5px;padding:4px 10px">${escHtml(label)}</button>`).join('')}</div>`;
+  }
+
+  function renderDistrictHudStrip(me, rules) {
+    if (!me || !me.loc) return '';
+    const dist = (rules && Array.isArray(rules.districts) ? rules.districts : []).find((d) => d.id === me.loc);
+    const name = dist?.name || me.loc;
+    const sig = me.districtSignals || {};
+    const aura = sig.racketAura && sig.racketAura.active ? sig.racketAura : null;
+    const pulses = Array.isArray(sig.pulses) ? sig.pulses : [];
+    const chips = [];
+    chips.push(`<b style="color:var(--gold,#c9a227)">📍 ${escHtml(name)}</b>`);
+    if (dist?.perk) chips.push(`<span class="d" style="font-size:11px">${escHtml(dist.perk)}</span>`);
+    if (aura) chips.push(`<span class="chip good" title="${escHtml(aura.effect || '')}">${escHtml(aura.name)} T${Number(aura.tier || 1)}</span>`);
+    for (const p of pulses.slice(0, 2)) {
+      chips.push(`<span class="chip warn" title="${escHtml(p.effect || '')}">${escHtml(p.label || 'District Pulse')}</span>`);
+    }
+    chips.push('<button type="button" class="act" data-go-tab="map" style="font-size:10.5px;padding:1px 7px;margin-left:auto">Map &amp; Standing →</button>');
+    return chips.join(' ');
+  }
+
+  function renderEmpireRollupCard(rollup) {
+    if (!rollup || typeof rollup !== 'object') return '';
+    const parts = [];
+    parts.push(`<span class="chip${rollup.frontsPending > 0 ? ' good' : ''}">Fronts (${Number(rollup.frontsCount || 0)}): $${Number(rollup.frontsPending || 0).toLocaleString()}</span>`);
+    if (Number(rollup.frontsUpkeepOwed || 0) > 0) {
+      parts.push(`<span class="chip ${rollup.frontsCold > 0 ? 'bad' : 'warn'}">Pad Owed: $${Number(rollup.frontsUpkeepOwed || 0).toLocaleString()}${rollup.frontsCold > 0 ? ` (${rollup.frontsCold} cold)` : ''}</span>`);
+    }
+    if (Number(rollup.racketsCount || 0) > 0) {
+      parts.push(`<span class="chip">Rackets: ${Number(rollup.racketsCount)}</span>`);
+    }
+    if (Number(rollup.kitchenReadyBatches || 0) > 0 || Number(rollup.kitchenActiveBatches || 0) > 0) {
+      parts.push(`<span class="chip${rollup.kitchenReadyBatches > 0 ? ' good' : ''}">Kitchen: ${Number(rollup.kitchenReadyBatches || 0)} ready / ${Number(rollup.kitchenActiveBatches || 0)} cooking</span>`);
+    }
+    if (Number(rollup.speakeasyOwned || 0) > 0) {
+      parts.push(`<span class="chip${rollup.speakeasyPending > 0 ? ' good' : ''}">Speakeasy: ~$${Number(rollup.speakeasyPending || 0).toLocaleString()}</span>`);
+    }
+    if (Number(rollup.deedOwned || 0) > 0 || Number(rollup.deedCornerPending || 0) > 0) {
+      parts.push(`<span class="chip${rollup.deedCornerPending > 0 ? ' good' : ''}">Deed Corner: $${Number(rollup.deedCornerPending || 0).toLocaleString()}</span>`);
+    }
+    return `<div class="card empire-rollup-bar" style="margin:6px 0 10px;border-color:var(--gold,#c9a227)">`
+      + `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between">`
+      + `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><b style="color:var(--gold,#c9a227);font-size:11px;letter-spacing:.04em;text-transform:uppercase">Empire Cashflow Roll-Up</b> ${parts.join(' ')}</div>`
+      + `<div style="display:flex;gap:6px;flex-wrap:wrap">`
+      + `<button type="button" class="act prime" data-do="POST /v1/day/collect-all"${rollup.hasActionablePassive ? '' : ' disabled'}>Collect All Passive →</button>`
+      + `<button type="button" class="act" data-go-tab="kitchen">Kitchen</button>`
+      + `<button type="button" class="act" data-go-tab="deeds">Deed Corner</button>`
+      + `</div></div></div>`;
+  }
+
+  function renderCompoundSynergyCard(synergy, activeTab) {
+    if (!synergy || typeof synergy !== 'object') return '';
+    const linkTab = activeTab === 'estate' ? 'deeds' : 'estate';
+    const linkLabel = activeTab === 'estate' ? 'Open Street Deeds →' : 'Open Country Estate →';
+    return `<div class="card compound-synergy-card" style="margin:8px 0 10px;border-color:${synergy.active ? 'var(--neon)' : 'var(--gold,#c9a227)'}">`
+      + `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between">`
+      + `<div><span class="t" style="color:${synergy.active ? 'var(--neon)' : 'var(--gold,#c9a227)'}">🏛️ Estate ↔ Street Deed Compound Synergy</span> `
+      + `<span class="chip${synergy.active ? ' good' : ''}">${synergy.active ? 'LINKED' : 'UNLINKED'}</span></div>`
+      + `<button type="button" class="act" data-go-tab="${escHtml(linkTab)}">${escHtml(linkLabel)}</button>`
+      + `</div>`
+      + `<div class="d" style="margin-top:4px">${escHtml(synergy.summary || '')}</div>`
+      + `</div>`;
+  }
+
+  function renderDistrictStandingStrip(standingBoard) {
+    if (!standingBoard || !Array.isArray(standingBoard.districts) || !standingBoard.districts.length) return '';
+    const cur = standingBoard.currentDistrict || standingBoard.districts[0];
+    const pills = standingBoard.districts.map((d) =>
+      `<span class="chip${d.isHere ? ' good' : ''}" title="${escHtml(`${d.districtName}: ${d.tier} (${d.score}/100) · Favor ${d.residentFavor}/3 · Diaries ${d.diariesClaimed}/4 · Street favors ${d.streetFavorsFilled}`)}">`
+      + `${d.isHere ? '📍 ' : ''}${escHtml(d.districtName)} · ${escHtml(d.tier)} (${Number(d.score || 0)})`
+      + `</span>`,
+    ).join(' ');
+    return `<div class="card district-standing-strip" style="margin:6px 0 10px;border-color:var(--gold,#c9a227)">`
+      + `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between;margin-bottom:5px">`
+      + `<b style="color:var(--gold,#c9a227);font-size:11px;letter-spacing:.04em;text-transform:uppercase">Unified District Standing</b>`
+      + `<span class="d" style="font-size:11px">Here (${escHtml(cur.districtName)}): <b>${escHtml(cur.tier)}</b> (${Number(cur.score || 0)}/100${cur.nextTierAt ? ` · next tier @ ${cur.nextTierAt}` : ''}) · Total ${Number(standingBoard.totalScore || 0)}/${Number(standingBoard.maxScore || 600)}</span>`
+      + `</div>`
+      + `<div style="display:flex;flex-wrap:wrap;gap:5px">${pills}</div>`
+      + `</div>`;
   }
 
   function renderTonightsSheet(me, hm, opts) {
@@ -423,6 +523,15 @@
       world_raid_hot_loot: () => `🔥 Hot Loot from ${art(d.npc)}'s vault: ${d.item}${d.tier ? ` (${d.tier})` : ''}`,
       home_puzzle_host_reward: () => `🏆 ${d.guest || d.by || 'A guest'} solved your hosted ${d.puzzleId || 'room'} briefing — +${d.respect ?? 40} respect${d.trophyBonus ? ' (Trophy Case)' : ''}, +${d.energy ?? 6} energy & +${d.hotLootPity ?? 1} Hot Loot pity`,
       worldgraph_op_complete: () => `🤝 Crew operation completed: ${d.title || 'shared job'}${d.respect ? ` (+${d.respect} respect)` : ''}`,
+      ring_big_pot: () => `🃏 High-stakes Ring Poker: ${d.winner || 'a player'} dragged a ${$c(d.pot)} pot at Neon Mile`,
+      loan_bounty: () => `🎯 ${d.by || 'A shylock'} put ${d.on || 'a defaulter'}'s loan paper on Wet Work (${$c(d.amount)} ${d.kind || 'kill'})`,
+      welsher: () => `💸 ${d.who || 'A debtor'} welshed on ${d.by || 'a shylock'}'s paper — marked WANTED`,
+      boxing_main_result: () => `🥊 Main event (${d.card || 'title card'}): ${d.winner || 'winner'} took the win${d.belt ? ' and the belt' : ''}`,
+      gp_result: () => `🏁 Grand Prix winner: ${d.winner || 'a racer'} took the ${$c(d.pool)} pool`,
+      stakes_result: () => `🐎 Stakes race winner: ${d.winner || 'a thoroughbred'} took the ${$c(d.pool)} purse`,
+      speakeasy_standover: () => d.won
+        ? `🥃 ${d.by || 'A crew'} shook down ${d.at || 'a speakeasy'}${d.from ? ` (${d.from}'s room)` : ''}`
+        : `🥃 ${d.by || 'A crew'} tried to lean on ${d.at || 'a speakeasy'} and bounced off the door`,
       chat: () => `${d.who}: ${d.text}`,
     };
     if (T[t]) { try { return T[t](); } catch { /* fall through */ } }
@@ -434,6 +543,10 @@
   const api = {
     HUB_BARS,
     renderHubBar,
+    renderDistrictHudStrip,
+    renderEmpireRollupCard,
+    renderCompoundSynergyCard,
+    renderDistrictStandingStrip,
     renderTonightsSheet,
     feedText,
   };

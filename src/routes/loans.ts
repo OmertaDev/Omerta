@@ -51,6 +51,8 @@ export function register(rawApp: FastifyInstance, { pool, auth, modAuth, welsher
     if (!l) throw new G.GameError('no_loan', 'No such debt to collect.');
     return G.withTwoCharacters(pool, subOf(req), String(l.borrower_character), (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.collectLoan(ch, victim, req.params.id, client, h));
   });
+  app.post('/v1/loans/:id/bounty', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.postLoanCollectionBounty(ch, req.params.id, req.body, client, h)));
   app.post('/v1/loans/:id/sell', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.sellPaper(ch, req.params.id, req.body, client, h)));
   app.post('/v1/loans/:id/unsell', { preHandler: auth }, async (req) =>

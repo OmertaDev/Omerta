@@ -109,7 +109,10 @@ export function register(rawApp: FastifyInstance, { pool, auth, businessCollectL
     return Business.businessDirectory(pool, cid);
   });
   app.get('/v1/business', { preHandler: auth }, async (req) => {
-    const cid = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [subOf(req)])).rows[0]?.id;
-    return { businesses: cid ? await Business.businessesOf(pool, cid) : [] };
+    const sub = subOf(req);
+    const cid = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [sub])).rows[0]?.id;
+    const businesses = cid ? await Business.businessesOf(pool, cid) : [];
+    const empireRollup = cid ? await Business.empireRollupOf(pool, cid, sub, businesses) : null;
+    return { businesses, empireRollup };
   });
 }

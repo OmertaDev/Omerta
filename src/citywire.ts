@@ -46,6 +46,20 @@ const WIRE: DomainValue = {
   breakout: (e: DomainValue) => (hasVal(e.crew) && e.crew > 1) ? `🚨 ${e.crew} inmates went over the wall together — a jailbreak.`
     : `🚨 Somebody went over the wall — a prison break.`,
   boxing_title_fight: (e: DomainValue) => hasStr(e.card) ? `🥊 Title fight announced: **${e.card}**.` : null,
+  boxing_main_result: (e: DomainValue) => (hasStr(e.card) && hasStr(e.winner))
+    ? `🥊 Main event (${e.card}): **${e.winner}** took the decision${e.belt ? ' and the belt' : ''}.` : null,
+  gp_result: (e: DomainValue) => (hasStr(e.winner) && hasVal(e.pool))
+    ? `🏁 Grand Prix checkered flag: **${e.winner}** swept the $${Number(e.pool).toLocaleString()} pool.` : null,
+  stakes_result: (e: DomainValue) => (hasStr(e.winner) && hasVal(e.pool))
+    ? `🐎 Stakes winner at the wire: **${e.winner}** took the $${Number(e.pool).toLocaleString()} purse.` : null,
+  ring_big_pot: (e: DomainValue) => (hasStr(e.winner) && hasVal(e.pot))
+    ? `🃏 High-stakes Ring Poker at Neon Mile: **${e.winner}** dragged a $${Number(e.pot).toLocaleString()} pot.` : null,
+  speakeasy_standover: (e: DomainValue) => (e.won && hasStr(e.by) && hasStr(e.at))
+    ? `🥃 **${e.by}** shook down **${e.at}**${hasStr(e.from) ? ` (${e.from}'s room)` : ''}.` : null,
+  welsher: (e: DomainValue) => (hasStr(e.who) && hasStr(e.by))
+    ? `💸 **${e.who}** welshed on **${e.by}**'s paper — marked WANTED across the city.` : null,
+  loan_bounty: (e: DomainValue) => (hasStr(e.by) && hasStr(e.on) && hasVal(e.amount))
+    ? `🎯 **${e.by}** put **${e.on}**'s defaulted loan paper onto Wet Work ($${Number(e.amount).toLocaleString()} ${e.kind || 'kill'} contract).` : null,
   immortal_loot: (e: DomainValue) => (hasStr(e.item) && hasStr(e.who))
     ? `🔥 **${e.who}** went loud and pulled an IMMORTAL drop: *${e.item}* — permanent street legend.` : null,
 };

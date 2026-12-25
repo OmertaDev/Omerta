@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Queryable } from './types.ts';
-import { GameError, notify } from './game.ts';
+import { GameError, bumpMastery, notify } from './game.ts';
 import { postCityWire } from './citywire.ts';
 import { logCollect } from './collection.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
@@ -419,6 +419,9 @@ export async function rollActivityHotLoot(
   if (h?.owned?.tactical) h.owned.tactical.hotLootPity = effectiveResetPity;
   if (h?.rngLog) await h.rngLog(client, ch.id, `${source}:hot_loot`, roll, `${drop.tier}:${drop.itemId}${pityReady ? ' (pity)' : ''}`);
   if (h?.track) await h.track(client, ch.account_id, 'hot_loot_drop', { source, tier: drop.tier, itemId: drop.itemId, kind: drop.kind, pityTriggered: pityReady });
+  if (h) {
+    try { await bumpMastery(client, h, ch, 'larceny', 'hot_loot_drop'); } catch { /* non-blocking trade XP */ }
+  }
   if (drop.tier === 'immortal') {
     await logCollect(client, ch.account_id, 'immortals', drop.itemId);
     await notify(client, ch.id, 'hot_loot_immortal', { itemId: drop.itemId, name: drop.name, tier: drop.tier });
@@ -514,6 +517,7 @@ export async function rollLoudHotLoot(
 
   await h.rngLog(client, ch.id, 'crime:hot_loot', roll, `${drop.tier}:${drop.itemId}${pityReady ? ' (pity)' : ''}`);
   await h.track(client, ch.account_id, 'hot_loot_drop', { tier: drop.tier, itemId: drop.itemId, kind: drop.kind, pityTriggered: pityReady, inHotDropDistrict });
+  try { await bumpMastery(client, h, ch, 'larceny', 'hot_loot_drop'); } catch { /* non-blocking trade XP */ }
   if (drop.tier === 'immortal') {
     await logCollect(client, ch.account_id, 'immortals', drop.itemId);
     await notify(client, ch.id, 'hot_loot_immortal', {
@@ -979,6 +983,7 @@ export async function salvageHotLoot(ch: CharacterRecord, lootId: DomainValue, c
     );
     pity = Number(tacRes.rows[0]?.hot_loot_pity || 0);
   }
+  try { await bumpMastery(client, h, ch, 'craft', 'hot_loot_salvage'); } catch { /* non-blocking trade XP */ }
   return {
     ok: true,
     salvagedId: row.id,
@@ -986,6 +991,96 @@ export async function salvageHotLoot(ch: CharacterRecord, lootId: DomainValue, c
     pity,
     pityMax: HOT_LOOT_CONFIG.PITY_MAX,
     materialsGained: salvageMaterials,
+    board: await getHotLootBoard(ch, client, h),
+  };
+}
+
+export async function salvageBulkHotLoot(
+  ch: CharacterRecord,
+  { maxTier = 'common' }: DomainValue = {},
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'No salvaging Hot Loot from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No salvaging Hot Loot from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No salvaging Hot Loot under witness protection.');
+  const tierLimit = String(maxTier || 'common').trim().toLowerCase();
+  if (tierLimit !== 'common' && tierLimit !== 'uncommon') {
+    throw new GameError('bad_tier', "Bulk salvage supports 'common' or 'uncommon' tiers only.");
+  }
+  const allowedTiers = tierLimit === 'uncommon' ? ['common', 'uncommon'] : ['common'];
+  const rows = (await client.query(
+    `SELECT * FROM character_hot_loot
+      WHERE character_id=$1
+        AND NOT consumed
+        AND NOT equipped
+        AND NOT COALESCE(listed, false)
+        AND tier = ANY($2::text[])
+        AND (expires_at IS NULL OR expires_at > now())
+      ORDER BY obtained_at ASC
+      LIMIT 50
+      FOR UPDATE`,
+    [ch.id, allowedTiers],
+  )).rows;
+  if (!rows.length) {
+    throw new GameError('none', `No unequipped, unlisted ${tierLimit === 'uncommon' ? 'Common/Uncommon' : 'Common'} Hot Loot pieces to salvage.`);
+  }
+  const salvagedIds = rows.map((r: DomainValue) => String(r.id));
+  await client.query(
+    'UPDATE character_hot_loot SET consumed=true, equipped=false WHERE id = ANY($1::text[])',
+    [salvagedIds],
+  );
+  const matTotals = new Map<string, number>();
+  let pityGain = 0;
+  for (const row of rows) {
+    const tier = hotLootTierOf(row.tier);
+    const def = hotLootItemOf(row.item_id);
+    if (String(row.source || '') !== 'crew_gift') {
+      pityGain += Math.max(1, Number(tier.salvagePity || 1));
+    }
+    for (const mat of hotLootSalvageMaterialsOf(def, tier.id, row.source)) {
+      matTotals.set(mat.templateId, (matTotals.get(mat.templateId) || 0) + mat.qty);
+    }
+  }
+  const materialsGained: HotLootMaterialUnit[] = [];
+  if (ch.account_id) {
+    const owner = { scope: 'account' as const, id: String(ch.account_id) };
+    for (const [templateId, qty] of matTotals.entries()) {
+      if (qty > 0) {
+        await grantMaterial(client, owner, templateId, qty);
+        materialsGained.push({ templateId, qty });
+      }
+    }
+  }
+  let pity = 0;
+  if (pityGain > 0) {
+    const tacRes = await client.query(
+      `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
+       VALUES ($1, LEAST($3::int, $2::int))
+       ON CONFLICT (actor_id) DO UPDATE
+         SET hot_loot_pity = LEAST($3::int, COALESCE(character_tactical_state.hot_loot_pity, 0) + $2::int)
+       RETURNING hot_loot_pity`,
+      [String(ch.id), pityGain, HOT_LOOT_CONFIG.PITY_MAX],
+    );
+    pity = Number(tacRes.rows[0]?.hot_loot_pity || 0);
+  } else {
+    const tacRes = await client.query(
+      'SELECT hot_loot_pity FROM character_tactical_state WHERE actor_id=$1',
+      [String(ch.id)],
+    );
+    pity = Number(tacRes.rows[0]?.hot_loot_pity || 0);
+  }
+  try { await bumpMastery(client, h, ch, 'craft', 'hot_loot_salvage'); } catch { /* non-blocking trade XP */ }
+  await h.track(client, ch.account_id, 'hot_loot_salvage_bulk', { maxTier: tierLimit, count: salvagedIds.length, materialsCount: materialsGained.length });
+  return {
+    ok: true,
+    maxTier: tierLimit,
+    count: salvagedIds.length,
+    salvagedIds,
+    pityGain,
+    pity,
+    pityMax: HOT_LOOT_CONFIG.PITY_MAX,
+    materialsGained,
     board: await getHotLootBoard(ch, client, h),
   };
 }
@@ -1305,6 +1400,7 @@ export async function upgradeHotLoot(
     cashSpent,
   });
 
+  try { await bumpMastery(client, h, ch, 'craft', 'hot_loot_upgrade'); } catch { /* non-blocking trade XP */ }
   return {
     ok: true,
     method,

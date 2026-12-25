@@ -44,6 +44,7 @@ import {
   respondHomeInvitation,
   getHomeRecovery,
   getHomeActivityHistory,
+  districtStandingBoard,
 } from '../worldgraph.ts';
 import { cityHomeRetrieveBodySchema, cityHomeStoreBodySchema } from '../schemas.ts';
 
@@ -160,13 +161,13 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
 
   app.post('/v1/worldgraph/mysteries/:graphId/nodes/:nodeId/complete', mutComplete, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
-      completeMysteryNode(client, req.user.sub, ch, req.params.graphId, req.params.nodeId, req.body?.interactionId)
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      completeMysteryNode(client, req.user.sub, ch, req.params.graphId, req.params.nodeId, req.body?.interactionId, h)
     ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
 
   app.post('/v1/worldgraph/mysteries/:graphId/choices/:nodeId', mutChoice, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
-      chooseMysteryOption(client, req.user.sub, ch, req.params.graphId, req.params.nodeId, req.body?.optionId, req.body?.interactionId)
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      chooseMysteryOption(client, req.user.sub, ch, req.params.graphId, req.params.nodeId, req.body?.optionId, req.body?.interactionId, h)
     ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
 
   app.post('/v1/worldgraph/mysteries/:graphId/cancel', mutCancel, async (req: DomainValue) => {
@@ -276,6 +277,11 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   app.get('/v1/city/opportunities/npcs/:npcId/graphs/:graphRef', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
       cityNpcGraphDetail(client, req.user.sub, ch, req.params.npcId, req.params.graphRef)
+    ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
+
+  app.get('/v1/city/standing', { preHandler: auth }, async (req: DomainValue) =>
+    G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      districtStandingBoard(client, ch)
     ).then((r: DomainValue) => { const { character: _c, ...rest } = r; return rest; }));
 
   app.get('/v1/city/encounters', { preHandler: auth }, async (req: DomainValue) =>
