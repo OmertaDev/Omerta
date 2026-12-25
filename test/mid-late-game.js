@@ -357,7 +357,7 @@ try {
   const buyMidGun = await call('POST', '/v1/armory/gun/orchestra/buy', { token: midKiller.token });
   assert.equal(buyMidGun.code, 200, `buy orchestra: ${JSON.stringify(buyMidGun.body)}`);
   assert.equal((await call('POST', '/v1/armory/gun/orchestra/equip', { token: midKiller.token })).code, 200);
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 75; i++) {
     assert.equal((await call('POST', '/v1/armory/ammo', { token: midKiller.token })).code, 200);
   }
   const mvRow = (await pool.query('SELECT * FROM characters WHERE id=$1', [midVictim.id])).rows[0];
@@ -368,14 +368,16 @@ try {
   for (let attempt = 0; attempt < 6; attempt++) {
     if (attempt > 0) {
       await pool.query('UPDATE characters SET shoot_cd_until=NULL, energy=100 WHERE id=$1', [midKiller.id]);
-      for (let i = 0; i < 50; i++) {
+      await pool.query('DELETE FROM character_tactical_state WHERE actor_id=$1', [String(midVictim.id)]);
+      for (let i = 0; i < 70; i++) {
         assert.equal((await call('POST', '/v1/armory/ammo', { token: midKiller.token })).code, 200);
       }
       assert.equal((await call('POST', `/v1/streets/${midVictim.id}/search`, { token: midKiller.token })).code, 200);
       await new Promise((r) => setTimeout(r, 25));
     }
-    await pool.query('UPDATE characters SET bank=4000000, bank_intransit=0, last_accrued_at=now() WHERE id=$1', [midVictim.id]);
-    midKill = await call('POST', `/v1/streets/${midVictim.id}/fire`, { token: midKiller.token, body: { rounds: 2500 } });
+    await pool.query('UPDATE characters SET bank=4000000, bank_intransit=0, hosp_until=NULL, health=100, last_accrued_at=now() WHERE id=$1', [midVictim.id]);
+    // 3500 rounds with Orchestra (fp=45 -> 1.6x, jam 0.75x => 4200 eff) cleanly beats L35 BTK (~3170) even on a jam.
+    midKill = await call('POST', `/v1/streets/${midVictim.id}/fire`, { token: midKiller.token, body: { rounds: 3500 } });
     assert.equal(midKill.code, 200, `midKill: ${JSON.stringify(midKill.body)}`);
     if (midKill.body.kill || !midKill.body.jammed) break;
   }
