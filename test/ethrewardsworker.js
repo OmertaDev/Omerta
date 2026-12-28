@@ -32,6 +32,11 @@ await test('hash schema chain and ETH-only domain mismatches block before creden
   for(const v of variants)await env({...settings(v.data),...(v.digest?{ETH_REWARDS_MANIFEST_SHA256:v.digest}:{})},async()=>{
     const h=harness({config:()=>ethRewardsWorkerConfig({readFile:()=>v.data})});assert.equal((await h.worker.tick()).reason,v.reason);assert.equal(h.counts.credentials,0);assert.equal(h.counts.clients,0);
   });
+  const inkData=bytes({...manifest,chainId:57073});
+  await env(settings(inkData),async()=>{
+    const cfg=ethRewardsWorkerConfig({readFile:()=>inkData});
+    assert.equal(cfg.enabled,true);assert.equal(cfg.manifest.chainId,57073);
+  });
 });
 await test('database URL and real PostgreSQL capability precede credentials',async()=>{
   const data=bytes(manifest);await env({...settings(data),DATABASE_URL:undefined},async()=>{const h=harness({config:()=>ethRewardsWorkerConfig({readFile:()=>data})});assert.equal((await h.worker.tick()).reason,'postgres_required');assert.equal(h.counts.credentials,0);});

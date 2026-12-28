@@ -26,8 +26,12 @@ const ROOT = path.join(here, '..');
 const DEPS = process.env.V4_DEPS || '/tmp/v4deps/node_modules';
 const PORT = Number(process.env.ANVIL_PORT || 8551);
 const RPC = `http://127.0.0.1:${PORT}`;
-const CHAIN_ID = 4663;
-const CANONICAL_USDC = '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168'; // Robinhood Chain canonical USDG (6 decimals)
+const CHAIN_ID = Number(process.env.ANVIL_CHAIN_ID || 57073);
+const CANONICAL_USDC = CHAIN_ID === 57073
+  ? '0x2D270e6886d130D724215A266106e6832161EAEd' // Ink canonical Native Circle USDC (6 decimals)
+  : '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168'; // Robinhood Chain canonical USDG (6 decimals)
+const STABLE_NAME = CHAIN_ID === 57073 ? 'USDC' : 'Global Dollar';
+const STABLE_SYMBOL = CHAIN_ID === 57073 ? 'USDC' : 'USDG';
 const ZERO_SALT = '0x' + '00'.repeat(32);
 const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
 
@@ -66,7 +70,7 @@ const {
 const { privateKeyToAccount, generatePrivateKey } = await import('viem/accounts');
 
 const chain = {
-  id: CHAIN_ID, name: 'anvil-robinhood-4663', nativeCurrency: { name: 'ETH', symbol: 'ETH', decimals: 18 },
+  id: CHAIN_ID, name: CHAIN_ID === 57073 ? 'anvil-ink-57073' : `anvil-chain-${CHAIN_ID}`, nativeCurrency: { name: 'ETH', symbol: 'ETH', decimals: 18 },
   rpcUrls: { default: { http: [RPC] } },
 };
 const pub = createPublicClient({ chain, transport: http(RPC) });
@@ -126,7 +130,7 @@ async function expectRevert(fn, label) {
 
 // ── 1. Deploy canonical stack on Anvil ───────────────────────────────────────────────────────────
 const tokenArt = ours('ActorFixtureToken', 'StreetDeedActorV2.t');
-const usdcTemplate = await deploy(tokenArt, ['Global Dollar', 'USDG', 6]);
+const usdcTemplate = await deploy(tokenArt, [STABLE_NAME, STABLE_SYMBOL, 6]);
 const usdcCode = await pub.getCode({ address: usdcTemplate });
 await rpcCall('anvil_setCode', [CANONICAL_USDC, usdcCode]);
 const stockToken = await deploy(tokenArt, ['Stock Token TSLA', 'TSLA', 18]);
@@ -260,16 +264,16 @@ await send(BOSS_AGENT.client, backendBossTba, acctArt.abi, 'fundWorkEscrow', [
 const residualAllowance = await pub.readContract({
   address: CANONICAL_USDC, abi: tokenArt.abi, functionName: 'allowance', args: [backendBossTba, workEscrow],
 });
-assert.equal(residualAllowance, 0n, 'ephemeral USDG allowance must reset to zero');
+assert.equal(residualAllowance, 0n, `ephemeral ${STABLE_SYMBOL} allowance must reset to zero`);
 
 await send(WORKER_AGENT.client, workerTba, acctArt.abi, 'acceptWorkEscrow', [jobId]);
 await send(BOSS_AGENT.client, backendBossTba, acctArt.abi, 'allocateWorkEscrow', [jobId, usdcOutcomeHash]);
 await send(WORKER_AGENT.client, workerTba, acctArt.abi, 'settleWorkEscrow', [jobId]);
 
 const workerUsdc = await pub.readContract({ address: CANONICAL_USDC, abi: tokenArt.abi, functionName: 'balanceOf', args: [workerTba] });
-assert.equal(workerUsdc, parseUnits('200', 6), 'worker TBA did not receive exact USDG work payout');
+assert.equal(workerUsdc, parseUnits('200', 6), `worker TBA did not receive exact ${STABLE_SYMBOL} work payout`);
 assert.equal(await pub.readContract({ address: stockToken, abi: tokenArt.abi, functionName: 'balanceOf', args: [backendBossTba] }), parseUnits('40', 18));
-step('NFT-to-NFT autonomous OmertaWorkEscrowV2 USDG cycle settled', `${formatUnits(workerUsdc, 6)} USDG → workerTba, 0 residual allowance`);
+step(`NFT-to-NFT autonomous OmertaWorkEscrowV2 ${STABLE_SYMBOL} cycle settled`, `${formatUnits(workerUsdc, 6)} ${STABLE_SYMBOL} → workerTba, 0 residual allowance`);
 
 // ── 5. Atomic balance- & state-pinned settlement + drain-before-sale proof ───────────────────────
 const tbaState = await pub.readContract({ address: backendBossTba, abi: acctArt.abi, functionName: 'state' });

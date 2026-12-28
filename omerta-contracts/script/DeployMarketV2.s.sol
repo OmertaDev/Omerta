@@ -59,6 +59,7 @@ contract DeployMarketV2 is Script {
 
     address internal constant CANONICAL_CREATE2_FACTORY = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
     address internal constant CANONICAL_PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
+    address internal constant INK_MAINNET_WETH9 = 0x4200000000000000000000000000000000000006;
     address internal constant ROBINHOOD_MAINNET_WETH9 = 0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73;
     address internal constant ETHEREUM_MAINNET_WETH9 = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
     uint160 internal constant HOOK_FLAGS = uint160(
@@ -507,10 +508,14 @@ contract DeployMarketV2 is Script {
 
     function run() external returns (FullDeployment memory dep) {
         address safe = vm.envAddress("MARKET_V2_SAFE");
-        uint256 expectedChainId = vm.envOr("EXPECTED_CHAIN_ID", uint256(4663));
-        address defaultWeth9 = expectedChainId == 4663
-            ? ROBINHOOD_MAINNET_WETH9
-            : (expectedChainId == 1 ? ETHEREUM_MAINNET_WETH9 : address(0));
+        uint256 expectedChainId = vm.envOr("EXPECTED_CHAIN_ID", uint256(57073));
+        address defaultWeth9 = expectedChainId == 57073
+            ? INK_MAINNET_WETH9
+            : (
+                expectedChainId == 4663
+                    ? ROBINHOOD_MAINNET_WETH9
+                    : (expectedChainId == 1 ? ETHEREUM_MAINNET_WETH9 : address(0))
+            );
         FullDeploymentConfig memory cfg = FullDeploymentConfig({
             expectedChainId: expectedChainId,
             requireSafeContract: vm.envOr("MARKET_V2_REQUIRE_SAFE_CONTRACT", true),

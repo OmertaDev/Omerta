@@ -74,7 +74,7 @@ interface IWave1FeesSetup {
     function setNonMintRouter(IFeeRevenueRouter router_) external;
 }
 
-/// @notice Canonical Robinhood Chain (chainId = 4663) Wave 1 + Route B Public Genesis deployment script.
+/// @notice Canonical Wave 1 + Route B Public Genesis deployment script for Ink (chainId = 57073) & Robinhood Chain (chainId = 4663).
 /// @dev Deploys all 22 Wave 1 Tier 1 contract instances (21 unique artifacts) in exact dependency order:
 ///      - Market V2 Core (12): OmertaRestrictedOMRV2, 2x OmertaReserveFundingV2, OmertaEthStakingV2,
 ///        OmertaCreate1AnchorV2 (isolates OmertaEthRewardsV2 from EOA nonce drift), OmertaPoolManagerV2,
@@ -82,22 +82,25 @@ interface IWave1FeesSetup {
 ///        OmertaMarketStateV2, OmertaEthRewardsV2 (nonce-1 anchor)
 ///      - Route B Ungated Public Genesis (2): OmertaGenesisCoordinatorV2 (deployed directly from a clean,
 ///        undelegated deployer EOA at contiguous nonce #10 so configurator == deployer, referencing
-///        CREATE2-predicted hook), OmertaGuardedAuction (60M OMR, 20 ETH, Arbitrum Orbit ArbSys L2 clock)
+///        CREATE2-predicted hook), OmertaGuardedAuction (60M OMR, 20 ETH, native OP Stack block.number on Ink
+///        or Arbitrum Orbit ArbSys L2 clock on 4663)
 ///      - Game OMR Custody (1): OmertaGameCustodyV2 (bound to OmertaGenesisCoordinatorV2)
 ///      - Non-OMR Tier 1 Economic & Identity Rails (7): OmertaFees, FeeRevenueRouter, DynastyNFT, StreetDeed,
-///        OmertaWorkEscrowV2 (chainId == 4663 + canonical USDG), OmertaStreetDeedAccountV2, OmertaStreetDeedSettlementV2
+///        OmertaWorkEscrowV2 (Native Circle USDC on Ink 57073; USDG on 4663), OmertaStreetDeedAccountV2, OmertaStreetDeedSettlementV2
 ///      Explicitly defers GearVault, StockVault, StabilityController, InventoryBond, Turf*, CommitmentVault,
-///      and ArbitrageV2 to Wave 2/3. Dry-run by default; for live Robinhood Chain 4663 broadcast pass
-///      `--broadcast --slow --skip-simulation` (so Arbitrum's ArbSys precompile runs natively on the RPC node
-///      without local revm `0xfe` gas-burn), then refresh Safe Setup call #7 via
-///      `encodeLiveGuardedAuctionOperatorCall(guardedAuction)` against live RPC.
+///      and ArbitrageV2 to Wave 2/3. Dry-run by default; on Ink (57073) standard `--broadcast --slow` matches
+///      local simulation 1:1 (no ArbSys precompile). For Robinhood Chain (4663) pass `--broadcast --slow --skip-simulation`
+///      and refresh Safe Setup call #7 via `encodeLiveGuardedAuctionOperatorCall(guardedAuction)`.
 contract DeployWave1Mainnet is Script {
     using stdJson for string;
 
+    uint256 internal constant INK_MAINNET_CHAIN_ID = 57073;
     uint256 internal constant ROBINHOOD_MAINNET_CHAIN_ID = 4663;
     address internal constant ARBSYS = 0x0000000000000000000000000000000000000064;
     address internal constant CANONICAL_CREATE2_FACTORY = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
     address internal constant CANONICAL_PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
+    address internal constant INK_MAINNET_WETH9 = 0x4200000000000000000000000000000000000006;
+    address internal constant INK_MAINNET_USDC = 0x2D270e6886d130D724215A266106e6832161EAEd;
     address internal constant ROBINHOOD_MAINNET_WETH9 = 0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73;
     address internal constant ROBINHOOD_MAINNET_USDG = 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168;
     address internal constant CANONICAL_ERC6551_REGISTRY = 0x000000006551c19487814612e58FE06813775758;
@@ -106,6 +109,8 @@ contract DeployWave1Mainnet is Script {
     uint128 internal constant ROUTE_B_MIN_RAISE_WEI = 20 ether;
     uint128 internal constant DEFAULT_GENESIS_TOKEN_RESERVE = 30_001_000 ether;
     uint256 internal constant FIXED_OMR_SUPPLY = 100_000_000 ether;
+    uint64 internal constant DEFAULT_INK_3D_BLOCKS = 259_200; // 3 days @ 1s Ink OP Stack block
+    uint64 internal constant DEFAULT_INK_5D_BLOCKS = 432_000; // 5 days @ 1s Ink OP Stack block
     uint64 internal constant DEFAULT_ROBINHOOD_3D_BLOCKS = 2_340_000; // ~3 days @ ~111ms Robinhood Chain L2 block
     uint64 internal constant DEFAULT_ROBINHOOD_5D_BLOCKS = 3_900_000; // ~5 days @ ~111ms Robinhood Chain L2 block
     uint256 internal constant MPS_TOTAL = 10_000_000;
@@ -234,7 +239,9 @@ contract DeployWave1Mainnet is Script {
 
     function validateWave1Config(Wave1Config memory cfg, address deployer) public view {
         verifyCanonicalParams();
-        if (block.chainid != cfg.expectedChainId || cfg.expectedChainId != ROBINHOOD_MAINNET_CHAIN_ID) {
+        bool isInk = cfg.expectedChainId == INK_MAINNET_CHAIN_ID;
+        bool isRobinhood = cfg.expectedChainId == ROBINHOOD_MAINNET_CHAIN_ID;
+        if (block.chainid != cfg.expectedChainId || (!isInk && !isRobinhood)) {
             revert ChainIdMismatch();
         }
         if (
@@ -259,10 +266,12 @@ contract DeployWave1Mainnet is Script {
             cfg.requireCommunitySafeContract && cfg.communityRecipient != cfg.governanceSafe
                 && (cfg.communityRecipient.code.length == 0 || _isEip7702Delegation(cfg.communityRecipient))
         ) revert InvalidSafeContract();
+        address expectedWeth9 = isInk ? INK_MAINNET_WETH9 : ROBINHOOD_MAINNET_WETH9;
+        address expectedStablecoin = isInk ? INK_MAINNET_USDC : ROBINHOOD_MAINNET_USDG;
         if (
             cfg.permit2 != CANONICAL_PERMIT2 || cfg.permit2.code.length == 0 || cfg.create2Factory.code.length == 0
-                || cfg.weth9 != ROBINHOOD_MAINNET_WETH9 || cfg.weth9.code.length == 0
-                || cfg.stablecoin != ROBINHOOD_MAINNET_USDG || cfg.stablecoin.code.length == 0
+                || cfg.weth9 != expectedWeth9 || cfg.weth9.code.length == 0
+                || cfg.stablecoin != expectedStablecoin || cfg.stablecoin.code.length == 0
                 || cfg.erc6551Registry != CANONICAL_ERC6551_REGISTRY || cfg.erc6551Registry.code.length == 0
         ) revert InvalidAddress();
         address[5] memory recipients = [
@@ -868,12 +877,17 @@ contract DeployWave1Mainnet is Script {
 
     function run() external returns (Wave1Deployment memory dep) {
         address safe = vm.envAddress("MARKET_V2_SAFE");
-        // Default 2,340,000 Robinhood Chain L2 blocks (~3 days @ ~111ms) gives 2-of-3 Safe signers ample margin before fundInventory().
+        uint256 expectedChainId = vm.envOr("EXPECTED_CHAIN_ID", INK_MAINNET_CHAIN_ID);
+        bool isInk = expectedChainId == INK_MAINNET_CHAIN_ID;
+        uint256 defaultDelayBlocks = isInk ? uint256(DEFAULT_INK_3D_BLOCKS) : uint256(DEFAULT_ROBINHOOD_3D_BLOCKS);
+        uint256 defaultDurationBlocks = isInk ? uint256(DEFAULT_INK_5D_BLOCKS) : uint256(DEFAULT_ROBINHOOD_5D_BLOCKS);
+        address defaultWeth9 = isInk ? INK_MAINNET_WETH9 : ROBINHOOD_MAINNET_WETH9;
+        address defaultStablecoin = isInk ? INK_MAINNET_USDC : ROBINHOOD_MAINNET_USDG;
         uint64 defaultStart = uint64(
-            currentAuctionClock() + vm.envOr("WAVE1_AUCTION_START_DELAY_BLOCKS", uint256(DEFAULT_ROBINHOOD_3D_BLOCKS))
+            currentAuctionClock() + vm.envOr("WAVE1_AUCTION_START_DELAY_BLOCKS", defaultDelayBlocks)
         );
         Wave1Config memory cfg = Wave1Config({
-            expectedChainId: vm.envOr("EXPECTED_CHAIN_ID", ROBINHOOD_MAINNET_CHAIN_ID),
+            expectedChainId: expectedChainId,
             requireSafeContract: vm.envOr("MARKET_V2_REQUIRE_SAFE_CONTRACT", true),
             requireCommunitySafeContract: vm.envOr("WAVE1_REQUIRE_COMMUNITY_SAFE_CONTRACT", true),
             governanceSafe: safe,
@@ -888,8 +902,8 @@ contract DeployWave1Mainnet is Script {
             liquidityOwner: vm.envOr("WAVE1_LIQUIDITY_OWNER", safe),
             permit2: vm.envOr("MARKET_V2_PERMIT2", CANONICAL_PERMIT2),
             create2Factory: vm.envOr("MARKET_V2_CREATE2_FACTORY", CANONICAL_CREATE2_FACTORY),
-            weth9: vm.envOr("MARKET_V2_WETH9", ROBINHOOD_MAINNET_WETH9),
-            stablecoin: vm.envOr("WAVE1_STABLECOIN", ROBINHOOD_MAINNET_USDG),
+            weth9: vm.envOr("MARKET_V2_WETH9", defaultWeth9),
+            stablecoin: vm.envOr("WAVE1_STABLECOIN", defaultStablecoin),
             erc6551Registry: vm.envOr("WAVE1_ERC6551_REGISTRY", CANONICAL_ERC6551_REGISTRY),
             erc6551Salt: vm.envOr("WAVE1_ERC6551_SALT", bytes32(0)),
             poolFee: 3000,
@@ -904,7 +918,7 @@ contract DeployWave1Mainnet is Script {
             requiredCurrencyRaised: ROUTE_B_MIN_RAISE_WEI,
             auctionStartBlock: uint64(vm.envOr("WAVE1_AUCTION_START_BLOCK", uint256(defaultStart))),
             auctionDurationBlocks: uint64(
-                vm.envOr("WAVE1_AUCTION_DURATION_BLOCKS", uint256(DEFAULT_ROBINHOOD_5D_BLOCKS))
+                vm.envOr("WAVE1_AUCTION_DURATION_BLOCKS", defaultDurationBlocks)
             ),
             rewardsPolicy: OmertaEthRewardsV2.Policy({
                 maxOmrPerCall: vm.envOr("MARKET_V2_MAX_OMR_PER_CALL", uint256(50_000 ether)),
@@ -938,7 +952,8 @@ contract DeployWave1Mainnet is Script {
         (address[] memory setupTargets, bytes[] memory setupCalls) = encodeWave1SafeSetupBatch(dep, cfg);
         (address[] memory fundTargets, bytes[] memory fundCalls) = encodeWave1GenesisFundingBatch(dep, cfg);
 
-        console2.log("=== Wave 1 + Route B Robinhood Chain Deployment (chainId = 4663) ===");
+        console2.log("=== Wave 1 + Route B Mainnet Deployment ===");
+        console2.log("Chain ID:                      ", cfg.expectedChainId);
         console2.log("OmertaRestrictedOMRV2:         ", dep.omr);
         console2.log("OmertaReserveFundingV2 (POL):  ", dep.polFunding);
         console2.log("OmertaReserveFundingV2 (Res):  ", dep.reserveFunding);

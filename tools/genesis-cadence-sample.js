@@ -54,7 +54,7 @@ const samples = [];
 
 try {
   const chainId = await client.getChainId();
-  if (chainId !== 4663 && chainId !== 1) throw new Error(`RPC chain ${chainId} does not match canonical Robinhood Chain (4663) or Ethereum (1)`);
+  if (![57073, 4663, 1].includes(chainId)) throw new Error(`RPC chain ${chainId} does not match canonical Ink (57073), Robinhood Chain (4663), or Ethereum (1)`);
   for (let targetMs = 0; targetMs <= options.durationSeconds * 1000; targetMs += options.intervalSeconds * 1000) {
     const remaining = targetMs - (performance.now() - started);
     if (remaining > 0) await sleep(remaining);
@@ -62,9 +62,9 @@ try {
       client.getBlock({ blockTag: 'latest' }),
       client.getBlock({ blockTag: 'finalized' }),
     ]);
-    const blockNumberish = chainId === 1
-      ? latest.number
-      : await client.readContract({ address: ARBSYS, abi: ARBSYS_ABI, functionName: 'arbBlockNumber' });
+    const blockNumberish = chainId === 4663
+      ? await client.readContract({ address: ARBSYS, abi: ARBSYS_ABI, functionName: 'arbBlockNumber' })
+      : latest.number;
     samples.push({
       elapsedMs: samples.length === 0 ? 0 : Math.round(performance.now() - started),
       observedAt: new Date().toISOString(),

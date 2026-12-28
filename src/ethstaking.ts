@@ -6,7 +6,7 @@ import {createPublicClient, encodeFunctionData, getAddress, http, isAddress, kec
 import {GameError} from './game.ts';
 import {validateMarketV2Manifest, marketV2Abi} from './marketv2keeper.ts';
 
-const SUPPORTED_CHAIN_IDS=new Set([1,4663]), DURATION=2592000n, POSITION_PAGE=16n, EPOCH_PAGE=8n;
+const SUPPORTED_CHAIN_IDS=new Set([1,4663,57073]), DURATION=2592000n, POSITION_PAGE=16n, EPOCH_PAGE=8n;
 const HASH=/^0x[0-9a-f]{64}$/i, ZERO_HASH='0x'+'0'.repeat(64);
 const tokenAbi=parseAbi(['function balanceOf(address) view returns(uint256)','function allowance(address,address) view returns(uint256)',
   'function decimals() view returns(uint8)','function isRecipient(address) view returns(bool)',

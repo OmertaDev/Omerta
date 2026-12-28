@@ -108,12 +108,20 @@
         const provider=await pickProvider();if(!provider){message('Connect your linked wallet to continue.');return;}
         const accounts=await provider.request({method:'eth_requestAccounts'}),from=accounts?.[0];
         if(lower(from)!==lower(board.wallet))fail('Select the wallet linked to this account.');
-        const expectedChainId=Number(board.chainId||4663),expectedChainBig=BigInt(expectedChainId),expectedChainHex='0x'+expectedChainId.toString(16);
-        const chainLabel=expectedChainId===1?'Ethereum':'Robinhood Chain';
+        const expectedChainId=Number(board.chainId||57073),expectedChainBig=BigInt(expectedChainId),expectedChainHex='0x'+expectedChainId.toString(16);
+        const chainLabel=expectedChainId===1?'Ethereum':expectedChainId===57073?'Ink':'Robinhood Chain';
         try{
           await provider.request({method:'wallet_switchEthereumChain',params:[{chainId:expectedChainHex}]});
         }catch(switchErr){
-          if(switchErr?.code===4902&&expectedChainId===4663){
+          if(switchErr?.code===4902&&expectedChainId===57073){
+            await provider.request({method:'wallet_addEthereumChain',params:[{
+              chainId:'0xdef1',
+              chainName:'Ink',
+              nativeCurrency:{name:'Ether',symbol:'ETH',decimals:18},
+              rpcUrls:['https://rpc-gel.inkonchain.com'],
+              blockExplorerUrls:['https://explorer.inkonchain.com'],
+            }]});
+          }else if(switchErr?.code===4902&&expectedChainId===4663){
             await provider.request({method:'wallet_addEthereumChain',params:[{
               chainId:'0x1237',
               chainName:'Robinhood Chain',

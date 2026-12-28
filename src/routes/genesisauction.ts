@@ -19,10 +19,13 @@ export function loadGenesisAuctionManifest(env = process.env) {
 
 export function register(app: DomainValue, { auth, env = process.env, client = null, manifest = undefined }: DomainValue = {}) {
   const pinned = manifest === undefined ? loadGenesisAuctionManifest(env) : manifest;
+  const pinnedChainId = pinned?.chainId === 57073 ? 57073 : 4663;
+  const defaultRpc = pinnedChainId === 57073 ? 'https://rpc-gel.inkonchain.com' : 'https://rpc.mainnet.chain.robinhood.com/';
+  const chainName = pinnedChainId === 57073 ? 'Ink' : 'Robinhood Chain';
   const publicClient = client || (pinned && createPublicClient({
-    chain: defineChain({ id: 4663, name: 'Robinhood Chain', nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
-      rpcUrls: { default: { http: [env.CHAIN_RPC_URL || 'https://rpc.mainnet.chain.robinhood.com/'] } } }),
-    transport: genesisSnapshotTransport(http(env.CHAIN_RPC_URL || 'https://rpc.mainnet.chain.robinhood.com/', { timeout: 12_000, retryCount: 0 })),
+    chain: defineChain({ id: pinnedChainId, name: chainName, nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+      rpcUrls: { default: { http: [env.CHAIN_RPC_URL || defaultRpc] } } }),
+    transport: genesisSnapshotTransport(http(env.CHAIN_RPC_URL || defaultRpc, { timeout: 12_000, retryCount: 0 })),
   }));
   const options = auth ? { preHandler: auth } : {};
   const unavailable = (reply: DomainValue) => reply.code(503).send({ error: 'genesis_not_ready',

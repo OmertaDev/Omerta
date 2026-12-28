@@ -17,7 +17,8 @@ function fixture(o={}) {
   const contracts=Object.fromEntries(contractNames.map((n,i)=>[n,{address:a(10+i),runtimeHash:HASH}]));
   const key={currency0:zeroAddress,currency1:contracts.omr.address,fee:3000,tickSpacing:60,hooks:a(60)};
   const poolId=keccak256(encodeAbiParameters(parseAbiParameters('address,address,uint24,int24,address'),Object.values(key)));
-  const m={schemaVersion:1,chainId:4663,governanceSafe:a(1),keeper:a(2),poolId,contracts,indexing:{startL2Block:'1',maxBlocks:2000},
+  const chainId=o.chainId??4663,usesArbSys=o.usesArbSys??(chainId===4663);
+  const m={schemaVersion:1,chainId,governanceSafe:a(1),keeper:a(2),poolId,contracts,indexing:{startL2Block:'1',maxBlocks:2000},
     genesis:{treasuryRecipient:a(3),vigRecipient:a(4),founderRecipient:a(5),genesisStartL2Block:'50',maxLogScanBlocks:1000000,maxCandidatePositions:32},
     gas:{maxGas:'100000',maxFeePerGas:'1000',maxPriorityFeePerGas:'100',dailyBudget:String(ETH),confirmations:2,maxSnapshotAgeSeconds:60},
     jobs:['genesis_checkpoint','genesis_migrate','genesis_accept_foundation','genesis_sweep_unsold','genesis_distribute'].map(kind=>({id:kind,kind,target:'genesisController',intervalSeconds:60}))};
@@ -39,7 +40,7 @@ function fixture(o={}) {
   if(o.externalMigration)decodeEventLog({abi:STRATEGY,...receiptLogs[0],strict:true});
   const receipt={status:'success',transactionHash:TX,blockHash:BLOCK,blockNumber:90n,from:a(2),to:contracts.genesisController.address,logs:receiptLogs};
   const pub={
-    getChainId:async()=>4663,getCode:async()=>CODE,getBalance:async()=>ETH,
+    getChainId:async()=>chainId,getCode:async()=>CODE,getBalance:async()=>ETH,
     getBlock:async({blockNumber}={})=>({number:blockNumber??head,hash:o.receiptReorg&&blockNumber===90n?`0x${'ef'.repeat(32)}`:BLOCK,timestamp:now}),
     getTransactionReceipt:async()=>receipt,
     getLogs:async(q)=>{
@@ -67,9 +68,9 @@ function fixture(o={}) {
       }
       if(target==='genesisController') {
         const values={strategy:contracts.strategy.address,splitter:contracts.splitter.address,foundation:contracts.polVault.address,
-          treasury:a(3),chainId:4663n,auction:phase===0?zeroAddress:contracts.auction.address,phase,stopped:!!o.stopped,failed:phase===3,
+          treasury:a(3),chainId:BigInt(chainId),auction:phase===0?zeroAddress:contracts.auction.address,phase,stopped:!!o.stopped,failed:phase===3,
           currentBlock:phase===1?45000n:50000n,migrationBlock:phase===0?0n:50000n,
-          strategyCodeHash:HASH,splitterCodeHash:HASH,foundationCodeHash:HASH,oracleCodeHash:HASH,auctionCodeHash:HASH,omrCodeHash:HASH,poolManagerCodeHash:HASH,usesArbSys:true};
+          strategyCodeHash:HASH,splitterCodeHash:HASH,foundationCodeHash:HASH,oracleCodeHash:HASH,auctionCodeHash:HASH,omrCodeHash:HASH,poolManagerCodeHash:HASH,usesArbSys};
         if(f in values)return values[f];
       }
       if(target==='auction') {
@@ -140,5 +141,15 @@ function fixture(o={}) {
   const stopped=fixture({stopped:true});assert.equal(planLiquidityActions(stopped.m,await readLiquiditySnapshot(stopped.m,stopped.clients)).actions.length,0);
   const noJobs=fixture({phase:5});noJobs.m.jobs=[];assert.equal((await readLiquiditySnapshot(noJobs.m,noJobs.clients)).genesisPhase,5);
   check('phase progression is permissionless only after owner binding, migration failure exposes fixed recovery, stopped launches stay stopped and phase remains observable without jobs');
+}
+{
+  const ink=fixture({chainId:57073,usesArbSys:false});validateLiquidityManifest(ink.m);
+  const inkSnapshot=await readLiquiditySnapshot(ink.m,ink.clients);
+  assert.equal(inkSnapshot.genesisPhase,4);
+  const inkWrongClock=fixture({chainId:57073,usesArbSys:true});
+  await assert.rejects(()=>readLiquiditySnapshot(inkWrongClock.m,inkWrongClock.clients),{keeperCode:'genesis_block_domain_mismatch'});
+  const rhWrongClock=fixture({chainId:4663,usesArbSys:false});
+  await assert.rejects(()=>readLiquiditySnapshot(rhWrongClock.m,rhWrongClock.clients),{keeperCode:'genesis_block_domain_mismatch'});
+  check('Ink 57073 requires OP Stack native block clock (usesArbSys=false) and rejects mismatched clock domains fail-closed');
 }
 console.log(`PASS genesis keeper: ${passed} cases; no live transactions`);

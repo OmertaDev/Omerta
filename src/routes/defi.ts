@@ -70,15 +70,18 @@ export function loadMarketV2Params(): MarketV2Params {
 
 const PARAMS = loadMarketV2Params();
 const pct = (bps: number) => `${(bps / 100).toFixed(2)}%`;
+const INK_CHAIN_ID = 57073;
 const ROBINHOOD_CHAIN_ID = 4663;
 const ETHEREUM_CHAIN_ID = 1;
-const SUPPORTED_DEFI_CHAIN_IDS = new Set([ROBINHOOD_CHAIN_ID, ETHEREUM_CHAIN_ID]);
+const SUPPORTED_DEFI_CHAIN_IDS = new Set([INK_CHAIN_ID, ROBINHOOD_CHAIN_ID, ETHEREUM_CHAIN_ID]);
+const INK_EXPLORER_URL = 'https://explorer.inkonchain.com';
 const ROBINHOOD_EXPLORER_URL = 'https://robinhoodchain.blockscout.com';
 const CANONICAL_CHAIN_META: Readonly<Record<number, { name: string; explorerBaseUrl: string }>> = {
   1: { name: 'Ethereum', explorerBaseUrl: 'https://etherscan.io' },
   8453: { name: 'Base', explorerBaseUrl: 'https://basescan.org' },
   84532: { name: 'Base Sepolia', explorerBaseUrl: 'https://sepolia.basescan.org' },
   [ROBINHOOD_CHAIN_ID]: { name: 'Robinhood Chain', explorerBaseUrl: ROBINHOOD_EXPLORER_URL },
+  [INK_CHAIN_ID]: { name: 'Ink', explorerBaseUrl: INK_EXPLORER_URL },
 };
 const HASH_RE = /^0x[0-9a-f]{64}$/i;
 const ZERO_HASH = '0x' + '0'.repeat(64);

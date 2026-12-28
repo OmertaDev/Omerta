@@ -7,7 +7,7 @@ import { createPublicClient, encodeAbiParameters, encodeFunctionData, getAddress
 import { genesisSnapshotTransport } from './genesisrpc.ts';
 import { GameError } from './game.ts';
 
-const CHAIN_ID = 4663;
+const SUPPORTED_CHAIN_IDS = new Set([4663, 57073]);
 const HASH = /^0x[0-9a-f]{64}$/i;
 const abi = parseAbi([
   'function safe() view returns (address)', 'function manager() view returns (address)',
@@ -40,13 +40,13 @@ export function loadInventoryBondCheckout(env = process.env) {
   if (createHash('sha256').update(bytes).digest('hex') !== digest.toLowerCase()) throw Error('Inventory bond manifest hash mismatch.');
   const manifest = JSON.parse(bytes);
   checkManifest(manifest);
-  if (env.CHAIN_ID && Number(env.CHAIN_ID) !== CHAIN_ID) throw Error('Inventory bond pin requires Robinhood Chain.');
+  if (env.CHAIN_ID && Number(env.CHAIN_ID) !== manifest.chainId) throw Error('Inventory bond pin chain does not match CHAIN_ID.');
   if (!env.CHAIN_RPC_URL) throw Error('Inventory bond verification requires the approved chain RPC.');
   return { manifest, client: createPublicClient({ transport: genesisSnapshotTransport(http(env.CHAIN_RPC_URL, { retryCount: 0, timeout: 8000 })) }) };
 }
 
 function checkManifest(m: DomainValue) {
-  if (m?.chainId !== CHAIN_ID || m?.approval !== 'inventory-bond-purchases' || m.contract !== 'OmertaInventoryBondV2'
+  if (!SUPPORTED_CHAIN_IDS.has(m?.chainId) || m?.approval !== 'inventory-bond-purchases' || m.contract !== 'OmertaInventoryBondV2'
     || !nonzeroHash(m.poolId) || !address(m.safe) || !address(m.proceedsRecipient)) closed();
   const pins = ['bond', 'marketState', 'omr', 'manager'].map((key: DomainValue) => m.contracts?.[key]);
   if (pins.some((pin: DomainValue) => !address(pin?.address) || !nonzeroHash(pin?.runtimeCodeHash))
@@ -62,14 +62,15 @@ export async function inventoryBondTransaction(checkout: DomainValue, buyer: Dom
   if (!value || value >= (1n << 128n)) invalid();
   const { manifest, client } = checkout;
   checkManifest(manifest);
+  const chainId = manifest.chainId;
   const { bond, manager, marketState, omr } = manifest.contracts;
   const allowed = prepare ? ['principalEth','buyer','to','chainId','epoch','minimumOmr','deadline','nonce'] : ['principalEth'];
   if (Object.keys(body).some((key: DomainValue) => !allowed.includes(key))) invalid();
-  if (prepare && (!same(body.buyer, buyer) || !same(body.to, bond.address) || body.chainId !== CHAIN_ID
+  if (prepare && (!same(body.buyer, buyer) || !same(body.to, bond.address) || body.chainId !== chainId
     || !nonzeroHash(body.nonce) || !/^[1-9]\d{0,19}$/.test(body.epoch || '')
     || !/^[1-9]\d{0,77}$/.test(body.minimumOmr || '') || !Number.isSafeInteger(body.deadline))) invalid();
   try {
-    if (await client.getChainId() !== CHAIN_ID) closed();
+    if (await client.getChainId() !== chainId) closed();
     const block = await client.getBlock({ blockTag: 'latest' });
     const wall = Math.floor(now / 1000);
     if (typeof block.number !== 'bigint' || !nonzeroHash(block.hash) || typeof block.timestamp !== 'bigint'
@@ -100,13 +101,13 @@ export async function inventoryBondTransaction(checkout: DomainValue, buyer: Dom
     const nonce = prepare ? body.nonce : '0x' + randomBytes(32).toString('hex');
     const args = [snapshot.epoch, amount, BigInt(deadline), nonce];
     const noteId = keccak256(encodeAbiParameters([{type:'uint256'},{type:'address'},{type:'address'},{type:'bytes32'}],
-      [BigInt(CHAIN_ID), bond.address, buyer, nonce]));
+      [BigInt(chainId), bond.address, buyer, nonce]));
     // quote() checks the oracle and price. Only purchase() enforces all budgets, inventory and replay.
     const simulation = await client.simulateContract({ address: bond.address, abi, functionName:'purchase', args,
       account: getAddress(buyer), value, blockNumber: block.number });
     if (!same(simulation.result?.[0], noteId) || simulation.result[1] !== amount) closed();
     const intent = { principalEth: body.principalEth, buyer: getAddress(buyer), to: getAddress(bond.address),
-      chainId: CHAIN_ID, epoch: String(snapshot.epoch), minimumOmr: String(amount), deadline, nonce };
+      chainId, epoch: String(snapshot.epoch), minimumOmr: String(amount), deadline, nonce };
     return { intent, noteId, vestingSeconds: Number(vestingSeconds), discountBps: Number(discountBps),
       blockNumber: String(block.number), blockHash: block.hash,
       ...(prepare ? { value: toHex(value), data: encodeFunctionData({ abi, functionName: 'purchase', args: args as DomainValue }) } : {}) };

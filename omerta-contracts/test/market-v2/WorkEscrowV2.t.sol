@@ -157,6 +157,25 @@ contract WorkEscrowV2Test is Test {
         assertEq(WorkFixtureUSDC(usdg).balanceOf(worker), 200e6);
         assertEq(rhEscrow.liability(usdg), 0);
     }
+    function testInkChain57073BindsNativeUsdcAndSettlesExactly() public {
+        address inkUsdc = 0x2D270e6886d130D724215A266106e6832161EAEd;
+        vm.chainId(57073);
+        WorkFixtureUSDC token = new WorkFixtureUSDC();
+        vm.etch(inkUsdc, address(token).code);
+        OmertaWorkEscrowV2 inkEscrow = new OmertaWorkEscrowV2();
+        assertEq(inkEscrow.USDC(), inkUsdc);
+        WorkFixtureUSDC(inkUsdc).mint(funder, 500e6);
+        vm.prank(funder);
+        WorkFixtureUSDC(inkUsdc).approve(address(inkEscrow), 250e6);
+        vm.prank(funder);
+        bytes32 id = inkEscrow.fund(1, worker, inkUsdc, 250e6, keccak256("ink-57073-usdc-work"), uint64(block.timestamp + 120));
+        vm.prank(worker); inkEscrow.accept(id);
+        vm.prank(funder); inkEscrow.allocate(id, outcome);
+        vm.prank(worker); inkEscrow.settle(id);
+        assertEq(WorkFixtureUSDC(inkUsdc).balanceOf(worker), 250e6);
+        assertEq(WorkFixtureUSDC(inkUsdc).balanceOf(funder), 250e6);
+        assertEq(inkEscrow.liability(inkUsdc), 0);
+    }
 }
 
 

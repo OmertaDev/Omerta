@@ -63,7 +63,7 @@ export function validateLiquidityManifest(raw: DomainValue) {
   // Absence retains capped behavior without changing the bytes used for existing manifest hashes.
   if (Object.hasOwn(m, 'bondDailyIssuance') && !['capped', 'unlimited'].includes(m.bondDailyIssuance))
     throw problem('invalid_bond_daily_issuance_policy');
-  if (m.schemaVersion !== 1 || m.chainId !== 4663 || !HASH.test(m.poolId)) throw problem('invalid_deployment_domain');
+  if (m.schemaVersion !== 1 || ![4663, 57073].includes(m.chainId) || !HASH.test(m.poolId)) throw problem('invalid_deployment_domain');
   exactKeys(m.indexing, ['startL2Block', 'maxBlocks']);
   m.indexing.startL2Block = String(nat(m.indexing.startL2Block, true));
   integer(m.indexing.maxBlocks, 10000);
