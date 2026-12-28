@@ -68,7 +68,7 @@ function receiptContext(row: DomainValue, receipt: DomainValue) {
   // event emitter remains the independently pinned row.target; keeper journal
   // rows omit this field and retain their original direct-target requirement.
   const outerTarget = lower(row.receiptTarget || row.target);
-  if (Number(row.chainId || row.chain_id) !== 4663 || !isAddress(target) || !isAddress(outerTarget)
+  if (![4663, 57073].includes(Number(row.chainId || row.chain_id)) || !isAddress(target) || !isAddress(outerTarget)
       || receipt.status !== 'success' || !HASH.test(txHash) || lower(receipt.transactionHash) !== txHash
       || lower(receipt.to) !== outerTarget || !HASH.test(receipt.blockHash || '') || receipt.blockNumber == null)
     fail('Invalid confirmed liquidity receipt');

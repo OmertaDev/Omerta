@@ -70,10 +70,13 @@ contract Wave1MockArbSys {
 }
 
 contract Wave1MainnetDeployV2Test is Test, DeployPermit2 {
+    uint256 private constant INK_CHAIN_ID = 57073;
     uint256 private constant ROBINHOOD_CHAIN_ID = 4663;
     address private constant ARBSYS = 0x0000000000000000000000000000000000000064;
     address private constant CANONICAL_CREATE2 = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
     address private constant CANONICAL_PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
+    address private constant INK_WETH9 = 0x4200000000000000000000000000000000000006;
+    address private constant INK_USDC = 0x2D270e6886d130D724215A266106e6832161EAEd;
     address private constant ROBINHOOD_WETH9 = 0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73;
     address private constant ROBINHOOD_USDG = 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168;
     address private constant CANONICAL_ERC6551 = 0x000000006551c19487814612e58FE06813775758;
@@ -535,6 +538,230 @@ contract Wave1MainnetDeployV2Test is Test, DeployPermit2 {
             0
         );
         assertEq(OmertaStreetDeedAccountV2(payable(deedTba)).activeTrackedApprovals(), 0, "USDG decreaseApproval cleared");
+        vm.stopPrank();
+    }
+
+    function _ensureInkInfraOrEtchLocal() internal {
+        vm.chainId(INK_CHAIN_ID);
+        // Ink is an OP Stack chain with no Arbitrum ArbSys precompile at 0x64.
+        assertEq(ARBSYS.code.length, 0, "Ink OP Stack must have no ArbSys precompile");
+        if (CANONICAL_CREATE2.code.length == 0) {
+            vm.etch(
+                CANONICAL_CREATE2,
+                hex"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3"
+            );
+        }
+        if (CANONICAL_PERMIT2.code.length == 0) {
+            address deployedPermit2 = deployPermit2();
+            vm.etch(CANONICAL_PERMIT2, deployedPermit2.code);
+        }
+        if (INK_WETH9.code.length == 0) {
+            Wave1MockERC20 weth = new Wave1MockERC20("Wrapped Ether", "WETH", 18);
+            vm.etch(INK_WETH9, address(weth).code);
+        }
+        if (INK_USDC.code.length == 0) {
+            Wave1MockERC20 usdc = new Wave1MockERC20("USDC", "USDC", 6);
+            vm.etch(INK_USDC, address(usdc).code);
+        }
+        if (CANONICAL_ERC6551.code.length == 0) {
+            ERC6551Registry reg = new ERC6551Registry();
+            vm.etch(CANONICAL_ERC6551, address(reg).code);
+        }
+    }
+
+    function _defaultInkConfig(DeployWave1Mainnet script, address safe, address communitySafe, address signer)
+        internal
+        view
+        returns (DeployWave1Mainnet.Wave1Config memory cfg)
+    {
+        cfg = _defaultConfig(script, safe, communitySafe, signer);
+        cfg.expectedChainId = INK_CHAIN_ID;
+        cfg.weth9 = INK_WETH9;
+        cfg.stablecoin = INK_USDC;
+        cfg.auctionStartBlock = uint64(script.currentAuctionClock() + 20);
+        cfg.auctionDurationBlocks = 432_000; // 5 days @ 1s Ink OP Stack block
+    }
+
+    function testWave1FullInkChain57073RouteBDeploymentAndLifecycle() public {
+        _ensureInkInfraOrEtchLocal();
+        DeployWave1Mainnet script = new DeployWave1Mainnet();
+        GenesisLaunchTreasuryFixture safe = new GenesisLaunchTreasuryFixture();
+        GenesisLaunchTreasuryFixture communitySafe = new GenesisLaunchTreasuryFixture();
+        address signer = vm.addr(SIGNER_PK);
+
+        DeployWave1Mainnet.Wave1Config memory cfg = _defaultInkConfig(script, address(safe), address(communitySafe), signer);
+
+        // Ink validation must reject Robinhood USDG/WETH addresses on chainId 57073.
+        cfg.stablecoin = ROBINHOOD_USDG;
+        vm.expectRevert(DeployWave1Mainnet.InvalidAddress.selector);
+        script.validateWave1Config(cfg, address(script));
+        cfg.stablecoin = INK_USDC;
+
+        cfg.weth9 = ROBINHOOD_WETH9;
+        vm.expectRevert(DeployWave1Mainnet.InvalidAddress.selector);
+        script.validateWave1Config(cfg, address(script));
+        cfg.weth9 = INK_WETH9;
+
+        // Deploy all 22 Wave 1 instances on Ink 57073.
+        assertEq(script.currentAuctionClock(), block.number, "Ink uses native OP Stack block.number");
+        DeployWave1Mainnet.Wave1Deployment memory dep = script.deployWave1(cfg, address(script));
+        assertEq(uint160(dep.hook) & 0x3FFF, 0x35C4, "hook permission bits");
+        assertEq(OmertaGuardedAuction(dep.guardedAuction).blockNumberish(), block.number, "auction uses native block.number");
+
+        // Execute atomic pre-seal setup + Route B funding batch in one sequence.
+        (address[] memory batchTargets, bytes[] memory batchCalls) =
+            script.encodeWave1AtomicSetupAndFundingBatch(dep, cfg);
+        assertEq(batchTargets.length, 30, "24 setup calls + 6 funding calls");
+        for (uint256 i; i < batchTargets.length; ++i) {
+            safe.execute(batchTargets[i], batchCalls[i]);
+        }
+
+        OmertaRestrictedOMRV2 omr = OmertaRestrictedOMRV2(dep.omr);
+        assertTrue(omr.policySealed(), "OMR policy sealed on Ink");
+        assertEq(omr.balanceOf(dep.genesisCoordinator), cfg.genesisTokenReserve, "coordinator reserve funded");
+        assertEq(omr.balanceOf(dep.guardedAuction), cfg.auctionSupply, "auction supply funded");
+
+        // Exercise Route B public auction with 5-day 432,000-block Ink 1s schedule: bid 25 ETH, graduate & migrate.
+        OmertaGuardedAuction auction = OmertaGuardedAuction(dep.guardedAuction);
+        OmertaGenesisCoordinatorV2 coordinator = OmertaGenesisCoordinatorV2(payable(dep.genesisCoordinator));
+        assertTrue(coordinator.genesisBidsOpen(), "Route B bids open after funding");
+
+        vm.prank(BIDDER, BIDDER);
+        omr.registerWallet(BIDDER);
+
+        vm.roll(cfg.auctionStartBlock);
+        vm.deal(BIDDER, 30 ether);
+        (uint256 floorPrice, uint256 priceTick) =
+            script.computeRouteBAuctionPricing(cfg.auctionSupply, cfg.requiredCurrencyRaised);
+        uint256 bidPrice = floorPrice + priceTick * 50;
+        vm.prank(BIDDER, BIDDER);
+        uint256 bidId = auction.submitBid{value: 25 ether}(bidPrice, 25 ether, BIDDER, "");
+
+        vm.roll(cfg.auctionStartBlock + cfg.auctionDurationBlocks + 1);
+        coordinator.checkpointAuction();
+        coordinator.migrate();
+        assertTrue(coordinator.playerMigrationSucceeded(), "LP migration succeeded on Ink");
+        assertTrue(coordinator.playerClaimsOpen(), "player claims open immediately after migration");
+
+        uint256 lpTokenId = coordinator.liquidityPositionId();
+        assertGt(lpTokenId, 0, "LP NFT minted");
+        string memory uri = OmertaPositionDescriptorV2(dep.positionDescriptor).tokenURI(
+            OmertaPositionManagerV2(payable(dep.positionManager)), lpTokenId
+        );
+        assertGt(bytes(uri).length, 100);
+
+        auction.exitBid(bidId);
+        auction.claimTokens(bidId);
+        assertGt(omr.balanceOf(BIDDER), 0, "bidder received OMR on Ink");
+
+        // Activate ETH staking + GameCustody.
+        (address[] memory actTargets, bytes[] memory actCalls) =
+            script.encodeWave1PostAuctionActivationBatch(dep, cfg.gameCustodyRequiredReserve);
+        for (uint256 i; i < actTargets.length; ++i) {
+            safe.execute(actTargets[i], actCalls[i]);
+        }
+        assertTrue(OmertaEthStakingV2(dep.ethStaking).active(), "ETH staking active on Ink");
+        assertTrue(OmertaGameCustodyV2(dep.gameCustody).activated(), "GameCustody active on Ink");
+
+        // Execute post-auction swap + ETH staking reward sweep.
+        vm.deal(TRADER, 5 ether);
+        PoolKey memory key = PoolKey({
+            currency0: Currency.wrap(address(0)),
+            currency1: Currency.wrap(dep.omr),
+            fee: cfg.poolFee,
+            tickSpacing: cfg.tickSpacing,
+            hooks: IHooks(dep.hook)
+        });
+        vm.prank(TRADER, TRADER);
+        OmertaSwapRouterV2(payable(dep.swapRouter)).swap{value: 2 ether}(
+            key,
+            SwapParams({zeroForOne: true, amountSpecified: -2 ether, sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1}),
+            1,
+            2 ether,
+            uint64(block.timestamp + 300)
+        );
+        uint256 stakeAmt = omr.balanceOf(TRADER) / 2;
+        vm.startPrank(TRADER, TRADER);
+        omr.approve(dep.ethStaking, stakeAmt);
+        OmertaEthStakingV2(dep.ethStaking).stake(stakeAmt);
+        vm.stopPrank();
+        (, uint256 fundedEth) = OmertaEthRewardsV2(payable(dep.ethRewards)).collectAndFund(0);
+        assertGt(fundedEth, 0, "native ETH fees swept to staking on Ink");
+
+        // Verify OmertaWorkEscrowV2 & StreetDeed TBA pinned to Ink Native Circle USDC (0x2D27...EAEd).
+        OmertaWorkEscrowV2 escrow = OmertaWorkEscrowV2(dep.workEscrow);
+        assertEq(escrow.USDC(), INK_USDC, "WorkEscrow bound to Ink Native Circle USDC");
+        assertEq(OmertaStreetDeedAccountV2(payable(dep.streetDeedAccountImpl)).USDC(), INK_USDC);
+
+        deal(INK_USDC, TRADER, 250e6);
+        vm.startPrank(TRADER);
+        IERC20(INK_USDC).approve(dep.workEscrow, 100e6);
+        bytes32 jobId = escrow.fund(1, WORKER, INK_USDC, 100e6, keccak256("ink-57073-usdc-job"), uint64(block.timestamp + 300));
+        vm.stopPrank();
+        vm.prank(WORKER);
+        escrow.accept(jobId);
+        vm.prank(TRADER);
+        escrow.allocate(jobId, keccak256("ink-57073-usdc-outcome"));
+        uint256 workerUsdcBefore = IERC20(INK_USDC).balanceOf(WORKER);
+        vm.prank(WORKER);
+        escrow.settle(jobId);
+        assertEq(IERC20(INK_USDC).balanceOf(WORKER) - workerUsdcBefore, 100e6, "exact Ink Native USDC payout settled");
+        assertEq(escrow.liability(INK_USDC), 0, "Ink Native USDC liability cleared");
+
+        // Verify StreetDeed + ERC-6551 TBA + approval tracking against Ink Native USDC (real Circle proxy on fork).
+        StreetDeed.DeedVoucher memory v = StreetDeed.DeedVoucher({
+            to: TRADER,
+            name: "Ink Harbor",
+            district: "The Docks",
+            nonce: 1,
+            deadline: block.timestamp + 1 hours
+        });
+        bytes32 deedDigest = keccak256(
+            abi.encodePacked(
+                "\x19\x01",
+                keccak256(
+                    abi.encode(
+                        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                        keccak256("OmertaStreetDeed"),
+                        keccak256("1"),
+                        block.chainid,
+                        dep.streetDeed
+                    )
+                ),
+                keccak256(
+                    abi.encode(
+                        keccak256("DeedVoucher(address to,string name,string district,uint256 nonce,uint256 deadline)"),
+                        v.to,
+                        keccak256(bytes(v.name)),
+                        keccak256(bytes(v.district)),
+                        v.nonce,
+                        v.deadline
+                    )
+                )
+            )
+        );
+        (uint8 rv, bytes32 rr, bytes32 rs) = vm.sign(SIGNER_PK, deedDigest);
+        vm.prank(TRADER);
+        StreetDeed(dep.streetDeed).claim(v, abi.encodePacked(rr, rs, rv));
+        uint256 deedId = uint256(keccak256(bytes(v.name)));
+        address deedTba = ERC6551Registry(CANONICAL_ERC6551).createAccount(
+            dep.streetDeedAccountImpl, bytes32(0), block.chainid, dep.streetDeed, deedId
+        );
+        vm.startPrank(TRADER);
+        OmertaStreetDeedAccountV2(payable(deedTba)).execute(
+            INK_USDC,
+            0,
+            abi.encodeWithSelector(IERC20.approve.selector, WORKER, uint256(50e6)),
+            0
+        );
+        assertEq(OmertaStreetDeedAccountV2(payable(deedTba)).activeTrackedApprovals(), 1, "Ink USDC approve tracked");
+        OmertaStreetDeedAccountV2(payable(deedTba)).execute(
+            INK_USDC,
+            0,
+            abi.encodeWithSelector(IERC20.approve.selector, WORKER, uint256(0)),
+            0
+        );
+        assertEq(OmertaStreetDeedAccountV2(payable(deedTba)).activeTrackedApprovals(), 0, "Ink USDC approve cleared");
         vm.stopPrank();
     }
 }

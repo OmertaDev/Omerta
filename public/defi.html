@@ -577,6 +577,13 @@
     { id: 'staking.relock', optional: true, title: 'Relock matured principal', copy: 'Optional public Capital Desk action on OmertaEthStakingV2: relock matured principal into a new 30-day lock (matured stakes already keep earning without relocking).', field: 'lockId', label: 'Lock ID', placeholder: '0', optionalAmount: true, functionName: 'relock', selector: '0xb2fb30cb', contractKind: 'staking' },
     { id: 'staking.finalize', optional: true, title: 'Finalize closed epoch', copy: 'Optional public Capital Desk action on OmertaEthStakingV2: finalize a closed 30-day ETH reward epoch so stakers can claim.', field: 'epochId', label: 'Epoch ID', placeholder: '0', functionName: 'finalizeEpoch', selector: '0x4f6ec99b', contractKind: 'staking' },
   ];
+  const INK_CHAIN_PARAMS = {
+    chainId: '0xdef1',
+    chainName: 'Ink',
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+    rpcUrls: ['https://rpc-gel.inkonchain.com'],
+    blockExplorerUrls: ['https://explorer.inkonchain.com'],
+  };
   const ROBINHOOD_CHAIN_PARAMS = {
     chainId: '0x1237',
     chainName: 'Robinhood Chain',
@@ -1697,7 +1704,9 @@
     if (Number.parseInt(String(current), 16) === Number(chainId)) return;
     try { await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: hex }] }); }
     catch (error) {
-      if (error?.code === 4902 && Number(chainId) === 4663) {
+      if (error?.code === 4902 && Number(chainId) === 57073) {
+        await provider.request({ method: 'wallet_addEthereumChain', params: [INK_CHAIN_PARAMS] });
+      } else if (error?.code === 4902 && Number(chainId) === 4663) {
         await provider.request({ method: 'wallet_addEthereumChain', params: [ROBINHOOD_CHAIN_PARAMS] });
       } else if (error?.code === 4902) {
         throw new Error('Add ' + (projection?.network?.name || 'chain ' + chainId) + ' to your wallet, then try again.');

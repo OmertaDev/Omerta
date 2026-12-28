@@ -5,6 +5,8 @@ foundry-cache/
 broadcast/
 keystores-testnet/
 .env.mainnet
+.env.wave1-mainnet
+.env.wave1-ink
 crytic-export/
 fizz_data/corpus_echidna/
 fizz_data/corpus_medusa/

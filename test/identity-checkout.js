@@ -42,7 +42,11 @@ try {
   headTime = 800n; await assert.rejects(() => characterCheckout(pool, 'actor', client), { code: 'unavailable' }); headTime = 1000n;
   headTime = 1100n; await assert.rejects(() => characterCheckout(pool, 'actor', client), { code: 'unavailable' }); headTime = 1000n;
   chain = 1; await assert.rejects(() => characterCheckout(pool, 'actor', client), { code: 'chain_unconfigured' }); chain = 4663;
-  // Canonical Ethereum Mainnet (chainId = 1) must pass when env and RPC match.
+  // Canonical Ink Mainnet (chainId = 57073) and Ethereum Mainnet (chainId = 1) must pass when env and RPC match.
+  chain = 57073; process.env.CHAIN_ID = '57073';
+  const inkCheckout = await characterCheckout(pool, 'actor', client);
+  assert.equal(inkCheckout.chainId, 57073);
+  assert.equal(inkCheckout.chainIdHex, '0xdef1');
   chain = 1; process.env.CHAIN_ID = '1';
   assert.equal((await characterCheckout(pool, 'actor', client)).chainId, 1);
   // Unsupported testnets/chains (e.g. Sepolia 11155111) must still fail closed.

@@ -81,6 +81,7 @@ export async function preflightPlayerGenesis(input, client, { phase = 'predeploy
   const arbSys = '0x0000000000000000000000000000000000000064';
   const arbCode = await client.getBytecode({ address: arbSys, blockNumber });
   if (plan.chainId === 4663) requireTrue('ArbSys precompile code required on mainnet', Boolean(arbCode && arbCode !== '0x'));
+  if (plan.chainId === 57073) requireTrue('Ink OP Stack must not expose ArbSys precompile', !arbCode || arbCode === '0x');
   const clock = arbCode && arbCode !== '0x'
     ? await read(arbSys, 'function arbBlockNumber() view returns (uint256)', 'arbBlockNumber') : block.number;
   same('native auction clock', clock, input.snapshot.auctionClock);

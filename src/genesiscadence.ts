@@ -74,7 +74,7 @@ export function buildGenesisCadenceEvidence(input: DomainValue = {}, {
     throw new Error('minSamples must be an integer >= 2');
   }
   const chainId = Number(input.chainId);
-  if (![4663, 1].includes(chainId)) throw new Error('cadence evidence must come from canonical Robinhood Chain 4663 (or Ethereum 1)');
+  if (![57073, 4663, 1].includes(chainId)) throw new Error('cadence evidence must come from canonical Ink 57073, Robinhood Chain 4663, or Ethereum 1');
   const generatedAt = isoTimestamp('generatedAt', input.generatedAt);
   const rpcClass = String(input.rpcClass || '');
   if (!['public', 'private', 'archive'].includes(rpcClass)) {

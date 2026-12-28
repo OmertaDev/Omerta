@@ -11,10 +11,12 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 /// Source only: deployment and public financial activation remain unqualified/OFF.
 contract OmertaWorkEscrowV2 is ReentrancyGuard {
     using SafeERC20 for IERC20;
+    uint256 public constant INK_CHAIN_ID = 57073;
+    address public constant INK_USDC = 0x2D270e6886d130D724215A266106e6832161EAEd;
     uint256 public constant ROBINHOOD_CHAIN_ID = 4663;
     address public constant ROBINHOOD_USDG = 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168;
     address public constant ETHEREUM_USDC = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;
-    /// @notice Canonical 6-decimal USD stablecoin pinned immutably per chain (`USDG` on Robinhood Chain 4663, `USDC` on Ethereum 1).
+    /// @notice Canonical 6-decimal USD stablecoin pinned immutably per chain (Native Circle `USDC` on Ink 57073, `USDG` on Robinhood Chain 4663, `USDC` on Ethereum 1).
     address public immutable USDC;
     uint64 public constant MAX_TERM = 15 minutes;
     enum State { Empty, Funded, Accepted, Allocated, Settled, Refunded }
@@ -44,9 +46,13 @@ contract OmertaWorkEscrowV2 is ReentrancyGuard {
     event Refunded(bytes32 indexed id, address indexed funder, address asset, uint256 amount);
 
     constructor() {
-        address stablecoin = block.chainid == ROBINHOOD_CHAIN_ID
-            ? ROBINHOOD_USDG
-            : (block.chainid == 1 ? ETHEREUM_USDC : address(0));
+        address stablecoin = block.chainid == INK_CHAIN_ID
+            ? INK_USDC
+            : (
+                block.chainid == ROBINHOOD_CHAIN_ID
+                    ? ROBINHOOD_USDG
+                    : (block.chainid == 1 ? ETHEREUM_USDC : address(0))
+            );
         if (stablecoin == address(0) || stablecoin.code.length == 0) revert InvalidTerms();
         USDC = stablecoin;
     }

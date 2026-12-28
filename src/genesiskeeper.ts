@@ -31,7 +31,7 @@ export async function readGenesisKeeperState(m: DomainValue,pub: DomainValue,blo
   for(const [getter,target] of [['strategyCodeHash','strategy'],['splitterCodeHash','splitter'],['foundationCodeHash','polVault'],['oracleCodeHash','oracle'],['omrCodeHash','omr'],['poolManagerCodeHash','poolManager']]) {
     same(await r(`${getter}() view returns (bytes32)`),m.contracts[target].runtimeHash);
   }
-  if(await r('usesArbSys() view returns (bool)')!==true)throw fail('genesis_block_domain_mismatch');
+  if(await r('usesArbSys() view returns (bool)')!==(m.chainId===4663))throw fail('genesis_block_domain_mismatch');
   if(lower(auction)!==zeroAddress)same(await r('auctionCodeHash() view returns (bytes32)'),m.contracts.auction.runtimeHash);
   const comparisons=[
     ['auction','token() view returns (address)',m.contracts.omr.address],['auction','currency() view returns (address)',zeroAddress],

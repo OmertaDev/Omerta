@@ -15,7 +15,7 @@ import {
 } from 'viem';
 import { GameError } from './game.ts';
 
-const SUPPORTED_SWAP_CHAIN_IDS = new Set([1, 4663]);
+const SUPPORTED_SWAP_CHAIN_IDS = new Set([1, 4663, 57073]);
 const HASH_RE = /^0x[0-9a-f]{64}$/i;
 const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
 const ZERO_HASH = '0x' + '0'.repeat(64);

@@ -5888,10 +5888,18 @@
     try { await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId }] }); }
     catch (error) {
       if (error?.code !== 4902) throw error;
-      if (BigInt(chainId) !== 4663n) throw Error('Add the configured character network to your wallet manually, then retry.');
-      await provider.request({ method: 'wallet_addEthereumChain', params: [{ chainId: '0x1237', chainName: 'Robinhood Chain',
-        nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
-        rpcUrls: ['https://rpc.mainnet.chain.robinhood.com/'], blockExplorerUrls: ['https://robinhoodchain.blockscout.com/'] }] });
+      const cid = BigInt(chainId);
+      if (cid === 57073n) {
+        await provider.request({ method: 'wallet_addEthereumChain', params: [{ chainId: '0xdef1', chainName: 'Ink',
+          nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+          rpcUrls: ['https://rpc-gel.inkonchain.com'], blockExplorerUrls: ['https://explorer.inkonchain.com/'] }] });
+      } else if (cid === 4663n) {
+        await provider.request({ method: 'wallet_addEthereumChain', params: [{ chainId: '0x1237', chainName: 'Robinhood Chain',
+          nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+          rpcUrls: ['https://rpc.mainnet.chain.robinhood.com/'], blockExplorerUrls: ['https://robinhoodchain.blockscout.com/'] }] });
+      } else {
+        throw Error('Add the configured character network to your wallet manually, then retry.');
+      }
       await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId }] });
     }
     if (BigInt(await provider.request({ method: 'eth_chainId' })) !== BigInt(chainId)) throw Error('Wallet network did not switch; review network settings.');

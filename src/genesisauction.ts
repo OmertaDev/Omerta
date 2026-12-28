@@ -1,7 +1,7 @@
 import type { DomainRow, DomainValue } from './types.ts';
 import { encodeFunctionData, getAddress, isAddress, keccak256, parseAbi } from 'viem';
 
-const CHAIN_ID = 4663;
+const SUPPORTED_CHAIN_IDS = new Set([4663, 57073]);
 const ZERO = '0x0000000000000000000000000000000000000000';
 const U64 = (1n << 64n) - 1n, U128 = (1n << 128n) - 1n, U256 = (1n << 256n) - 1n;
 const HASH = /^0x[0-9a-fA-F]{64}$/;
@@ -99,8 +99,8 @@ function amountWei(value: DomainValue, max = U256) {
   return amount;
 }
 function configuration(manifest: DomainValue, account: DomainValue) {
-  if (manifest?.chainId !== CHAIN_ID || !isAddress(account || '') || same(account, ZERO))
-    fail('invalid_configuration', 'Robinhood Chain and a valid wallet are required.');
+  if (!SUPPORTED_CHAIN_IDS.has(manifest?.chainId) || !isAddress(account || '') || same(account, ZERO))
+    fail('invalid_configuration', 'A supported mainnet chain (Ink or Robinhood Chain) and a valid wallet are required.');
   const contracts: DomainRow = {};
   const required = ['auction', 'coordinator', 'characterNft', 'omr', 'validator', 'ethRewards', 'ethStaking'];
   if (!manifest.contracts || Object.keys(manifest.contracts).length !== required.length
@@ -150,12 +150,12 @@ function configuration(manifest: DomainValue, account: DomainValue) {
   const maxAge = manifest.maxSnapshotAgeSeconds ?? 120;
   if (!Number.isSafeInteger(maxAge) || maxAge < 1 || maxAge > 120)
     fail('invalid_configuration', 'The snapshot freshness limit is invalid.');
-  return { contracts, account: getAddress(account), maxAge };
+  return { chainId: manifest.chainId, contracts, account: getAddress(account), maxAge };
 }
 async function context({ manifest, account, client, bidId, nowMs = Date.now() }: DomainValue, recovery = false) {
-  const config = configuration(manifest, account), { contracts: c } = config;
+  const config = configuration(manifest, account), { contracts: c, chainId } = config;
   if (!client) fail('invalid_configuration', 'A bounded public RPC client is required.');
-  if (Number(await client.getChainId()) !== CHAIN_ID) fail('deployment_mismatch', 'The RPC chain does not match Robinhood Chain.');
+  if (Number(await client.getChainId()) !== chainId) fail('deployment_mismatch', 'The RPC chain does not match the manifest chain.');
   const block = await client.getBlock({ blockTag: 'latest' });
   if (typeof block.number !== 'bigint' || typeof block.timestamp !== 'bigint' || !HASH.test(block.hash || ''))
     fail('state_unavailable', 'The chain snapshot is incomplete.');
@@ -262,7 +262,7 @@ async function context({ manifest, account, client, bidId, nowMs = Date.now() }:
     || BigInt(await read(validator, 'approvedSupply')) !== BigInt(policy.totalSupplyWei))
     fail('deployment_mismatch', 'The auction admission validator does not match the reviewed NFT, OMR and supply snapshot.');
   for (const [name, fn] of [['auction', 'launchChainId'], ['coordinator', 'chainId'], [validator, 'eligibilityChainId']]) {
-    if (BigInt(await read(name, fn)) !== BigInt(CHAIN_ID)) fail('deployment_mismatch', 'A genesis chain binding is incorrect.');
+    if (BigInt(await read(name, fn)) !== BigInt(chainId)) fail('deployment_mismatch', 'A genesis chain binding is incorrect.');
   }
   const requests = [...['blockNumberish', 'startBlock', 'endBlock', 'claimBlock', 'floorPrice', 'MAX_BID_PRICE', 'tickSpacing', 'isGraduated'].map((fn: DomainValue) => ['auction', fn]),
     ...['currencyRaised', 'clearingPrice'].map((fn: DomainValue) => ['auction', fn]),
@@ -298,7 +298,7 @@ async function context({ manifest, account, client, bidId, nowMs = Date.now() }:
 }
 async function unchanged(ctx: DomainValue) {
   const block = await ctx.client.getBlock({ blockNumber: ctx.block.number });
-  if (!same(block.hash, ctx.block.hash) || Number(await ctx.client.getChainId()) !== CHAIN_ID)
+  if (!same(block.hash, ctx.block.hash) || Number(await ctx.client.getChainId()) !== ctx.config.chainId)
     fail('state_unavailable', 'The chain snapshot changed during preparation.');
 }
 async function partialExitHints(ctx: DomainValue, options: DomainValue) {
@@ -334,7 +334,7 @@ async function partialExitHints(ctx: DomainValue, options: DomainValue) {
 }
 function projection(ctx: DomainValue) {
   const { config, state: s, block, bid, phase } = ctx;
-  return { chainId: CHAIN_ID, account: config.account, snapshot: { blockNumber: block.number.toString(),
+  return { chainId: config.chainId, account: config.account, snapshot: { blockNumber: block.number.toString(),
     blockHash: block.hash, timestamp: block.timestamp.toString() }, phase,
   auction: { nativeClock: s.blockNumberish.toString(), start: s.startBlock.toString(), end: s.endBlock.toString(),
     claim: s.claimBlock.toString(), floorPriceX96: s.floorPrice.toString(), maxBidPriceX96: s.MAX_BID_PRICE.toString(), tickSpacingQ96: s.tickSpacing.toString(), graduated: s.isGraduated,
@@ -380,7 +380,7 @@ export async function prepareGenesisAuctionTransaction(options: DomainValue) {
     }
     const to = config.contracts[name].address;
     const simulate = (functionName: DomainValue, callArgs: DomainValue) => ctx.client.simulateContract({ account: config.account, address: to,
-      abi: ABI, functionName, args: callArgs, value, chain: { id: CHAIN_ID }, blockNumber: block.number });
+      abi: ABI, functionName, args: callArgs, value, chain: { id: config.chainId }, blockNumber: block.number });
     if (options.action === 'exitBid') {
       if (BigInt(s.blockNumberish) < BigInt(s.endBlock)) fail('wrong_phase', 'Bid recovery opens after the auction ends.');
       try { await simulate(fn, args); }
@@ -396,7 +396,7 @@ export async function prepareGenesisAuctionTransaction(options: DomainValue) {
     }
     const data = encodeFunctionData({ abi: ABI, functionName: fn, args: args as DomainValue });
     await unchanged(ctx);
-    return { chainId: CHAIN_ID, chainIdHex: '0x1237', from: config.account, to, data, value: `0x${value.toString(16)}`,
+    return { chainId: config.chainId, chainIdHex: `0x${config.chainId.toString(16)}`, from: config.account, to, data, value: `0x${value.toString(16)}`,
       valueWei: value.toString(), action: options.action, snapshot: projection(ctx).snapshot,
       validUntil: new Date((Number(block.timestamp) + config.maxAge) * 1000).toISOString() };
   });
