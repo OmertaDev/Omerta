@@ -227,9 +227,14 @@
         else sidebar.prepend(nav);
       }
       const tab = state().currentTab;
+      const simple = Boolean(state().isSimpleMode);
+      const unlocked = typeof state().isTabUnlocked === 'function' ? state().isTabUnlocked : () => true;
       const current = Object.keys(sectionTabs).find(id => sectionTabs[id].includes(tab));
       for (const button of nav.querySelectorAll('[data-noir-tab]')) {
-        const active = button.dataset.noirTab === current;
+        const key = button.dataset.noirTab;
+        const active = key === current;
+        const hasUnlocked = !simple || active || (sectionTabs[key] || []).some(t => unlocked(t));
+        button.hidden = !hasUnlocked;
         button.classList.toggle('is-active', active);
         if (active) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
       }
@@ -320,8 +325,11 @@
 
       const hubRail = heading.querySelector('#aaa-hub-rail');
       if (hubRail) {
-        const links = hubQuickLinks[sectionKey] || [];
-        const sig = `${sectionKey}:${currentTab}:${links.map(([id]) => id).join(',')}`;
+        const simple = Boolean(state().isSimpleMode);
+        const unlocked = typeof state().isTabUnlocked === 'function' ? state().isTabUnlocked : () => true;
+        const rawLinks = hubQuickLinks[sectionKey] || [];
+        const links = simple ? rawLinks.filter(([id]) => id === currentTab || unlocked(id)) : rawLinks;
+        const sig = `${sectionKey}:${currentTab}:${simple ? 1 : 0}:${links.map(([id]) => id).join(',')}`;
         if (hubRail.dataset.sig !== sig) {
           hubRail.dataset.sig = sig;
           hubRail.replaceChildren();

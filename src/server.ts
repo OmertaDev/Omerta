@@ -1709,6 +1709,7 @@ export async function buildServer() {
       return { token: await signFor(accountId, {}, '30d', tokenVersion) };
     }
     const id = await A.createGuestAccount(pool, req.clientIp, req.body?.inviteCode, req.clientIpAuthority);
+    await G.track(pool, id, 'funnel_guest_created', { invited: Boolean(req.body?.inviteCode) }).catch(() => {});
     return { token: await signFor(id, {}, '30d', 0) };
   };
   app.post('/v1/auth/guest', guestLogin);
@@ -1775,6 +1776,7 @@ export async function buildServer() {
       const r = await A.xOAuthCallback(pool, { code: req.query?.code, state: req.query?.state });
       if (r.purpose === 'upgrade' && r.accountId) {
         const up = await A.upgradeAccount(pool, r.accountId, r.identity, { rotateToken: true });
+        await G.track(pool, r.accountId, 'funnel_guest_claimed', { method: 'x_oauth' }).catch(() => {});
         closeAccountSockets(r.accountId, 4008, 'token_revoked');
         const token = await signFor(r.accountId, {}, '30d', up.tokenVersion);
         const claims: DomainValue = app.jwt.verify(token);
@@ -1800,6 +1802,7 @@ export async function buildServer() {
     if (!verify) throw new G.GameError('bad_provider', 'Providers: x, privy.');
     const identity = await verify(req.body?.token);
     const up = await A.upgradeAccount(pool, req.user.sub, identity, { rotateToken: true });
+    await G.track(pool, req.user.sub, 'funnel_guest_claimed', { method: up.provider }).catch(() => {});
     closeAccountSockets(req.user.sub, 4008, 'token_revoked');
     const token = await signFor(req.user.sub, {}, '30d', up.tokenVersion);
     const claims: DomainValue = app.jwt.verify(token);
@@ -1938,7 +1941,10 @@ export async function buildServer() {
       createdIpAuthority: req.clientIpAuthority,
       callerAccountId,
     });
-    if (res.upgraded) closeAccountSockets(res.accountId, 4008, 'token_revoked');
+    if (res.upgraded) {
+      await G.track(pool, res.accountId, 'funnel_guest_claimed', { method: 'email' }).catch(() => {});
+      closeAccountSockets(res.accountId, 4008, 'token_revoked');
+    }
     const token = await signFor(res.accountId, {}, '30d', res.created ? 0 : undefined);
     const claims: DomainValue = app.jwt.verify(token);
     const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
@@ -2034,6 +2040,7 @@ export async function buildServer() {
       if (e?.code === '23505') throw new G.GameError('name_taken', 'Someone on the streets already goes by that name.'); // name-index race backstop
       throw e;
     } finally { client.release(); }
+    await G.track(pool, req.user.sub, 'funnel_char_created', { referred: referral === 'credited' }).catch(() => {});
     return { ok: true, id, ...(referral ? { referral } : {}) };
   });
 
@@ -3242,7 +3249,7 @@ export async function buildServer() {
   let onlineCache = { at: 0, active15m: 0 };
   app.get('/v1/online', async () => {
     if (Date.now() - onlineCache.at > 15000) {
-      const r = await pool.query('SELECT COUNT(DISTINCT account_id) c FROM telemetry WHERE at > $1',
+      const r = await pool.query("SELECT COUNT(DISTINCT account_id) c FROM telemetry WHERE at > $1 AND event NOT LIKE 'funnel_%' AND event <> 'website_count'",
         [new Date(Date.now() - 15 * 60000)]);
       onlineCache = { at: Date.now(), active15m: Number(r.rows[0].c) };
     }

@@ -217,7 +217,8 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeSocketsOnKi
     return G.withTwoCharacters(pool, subOf(req), req.params.guardId, (ch: CharacterRecord, guard: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.hireBodyguard(ch, guard, client, h, { hazardBonus: req.body?.hazardBonus }), { requireKnown: !offered });
   });
   app.post('/v1/vanity/name', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => V.changeName(ch, req.body?.name, client, h)));
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      V.changeName(ch, req.body?.name, client, h, { rookieFree: Boolean(req.body?.rookieFree) })));
   app.post('/v1/vanity/title', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => V.setTitle(ch, req.body?.title, client, h)));
   app.post('/v1/vanity/plate/:carId', { preHandler: auth }, async (req) =>

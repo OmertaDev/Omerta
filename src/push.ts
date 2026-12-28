@@ -83,6 +83,8 @@ export const PUSH_TITLES: DomainValue = {
   outbid: 'You were outbid at auction',
   market_outbid: 'You were outbid on the Black Market',
   daily_caper_reset: 'Fresh Daily Caper seed is live',
+  nerve_full_rested: 'Full nerve & Rested 2× Respect ready',
+  caper_ghost_beaten: 'Someone topped your Daily Caper score',
 };
 
 function bodyFor(type: DomainValue, p: DomainValue) {
@@ -116,6 +118,10 @@ function bodyFor(type: DomainValue, p: DomainValue) {
     case 'daily_caper_reset': return p.ghostName && p.ghostScore
       ? `Seed ${p.seedCode || 'today'} is live — beat ${p.ghostName}'s ${Number(p.ghostScore).toLocaleString('en-US')}-pt ghost in 60 seconds.`
       : `Today's Daily Caper seed${p.seedCode ? ` (${p.seedCode})` : ''} is open — 5 stops, 60 seconds.`;
+    case 'nerve_full_rested': return 'Your nerve is topped off and Rested 2× Respect is banked — drop in for a quick street run.';
+    case 'caper_ghost_beaten': return p.byName && p.score
+      ? `${p.byName} posted ${Number(p.score).toLocaleString('en-US')} pts on CAPER-${p.seedCode || 'today'} — reclaim the board.`
+      : `Someone topped your score on today's Daily Caper — run it back and reclaim the board.`;
     default: return 'Something happened in the city.';
   }
 }
@@ -487,7 +493,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     inserted++;
   }
 
-  // 6) Expiring multi-day login streaks in the final 4 hours of the UTC day (`streak_at_risk`)
+  // 6) Expiring login streaks (including Day-1 → Day-2 rookies) in the final 4 hours of the UTC day (`streak_at_risk`)
   if (utcHour >= 20) {
     const streakKey = `streak:${today}`;
     const atRisk = (await pool.query(
@@ -498,7 +504,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
         WHERE NOT COALESCE(ap.agent_flag, false)
           AND NOT COALESCE(ap.npc_flag, false)
           AND ap.login_day = $1
-          AND ap.login_streak >= 2
+          AND ap.login_streak >= 1
           AND NOT EXISTS (
             SELECT 1 FROM notifications n
              WHERE n.character_id = c.id
@@ -517,9 +523,10 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     }
   }
 
-  // 7) Live Prime Time opening hour (`prime_time`)
+  // 7) Live Prime Time opening hour (supports all 3 daily global windows, deduped once per UTC day)
   const pt = primeTimeOf(today);
-  if (pt && utcHour === pt.hour) {
+  const ptHours: number[] = pt ? (Array.isArray(pt.hours) && pt.hours.length ? pt.hours : [pt.hour]) : [];
+  if (pt && ptHours.includes(utcHour)) {
     const ptKey = `pt:${today}`;
     const ptLabel = `Prime Time (${String(pt.mechanic || 'the rally').replace(/_/g, ' ')})`;
     const ptSubs = (await pool.query(
@@ -674,6 +681,82 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     }
   }
 
+  // 12) Rookie full nerve & Rested 2× Respect pull (`nerve_full_rested`, L1-L10 idle 3h–48h, once/day)
+  const restedKey = `rested:${today}`;
+  const restedTargets = (await pool.query(
+    `SELECT c.id AS character_id
+       FROM characters c
+       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+       JOIN account_persistent ap ON ap.account_id = c.account_id
+      WHERE c.alive AND NOT c.is_npc AND NOT COALESCE(ap.agent_flag, false) AND NOT COALESCE(ap.npc_flag, false)
+        AND COALESCE(c.respect, 0) < 1000
+        AND c.last_accrued_at < now() - interval '3 hours'
+        AND c.last_accrued_at > now() - interval '48 hours'
+        AND NOT EXISTS (
+          SELECT 1 FROM notifications n
+           WHERE n.character_id = c.id
+             AND n.type = 'nerve_full_rested'
+             AND n.payload LIKE $1
+        )
+      LIMIT 100`,
+    [`%${restedKey}%`],
+  )).rows;
+  for (const r of restedTargets) {
+    await pool.query(
+      'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
+      [uid(), r.character_id, 'nerve_full_rested', JSON.stringify({ key: restedKey, day: today })],
+    );
+    inserted++;
+  }
+
+  // 13) Daily Caper ghost beaten alert (`caper_ghost_beaten`, once/day when a newer run tops a subscribed human's best run today)
+  const seedToday = dailyCaperSeedOf(today);
+  const beatenKey = `caperbeat:${today}`;
+  const beatenRows = (await pool.query(
+    `WITH my_best AS (
+       SELECT r.account_id, MAX(r.score)::int AS best_score, MAX(r.finished_at) AS best_at
+         FROM daily_caper_runs r
+         JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = r.account_id
+         JOIN account_persistent ap ON ap.account_id = r.account_id
+        WHERE r.seed_code = $1 AND r.status IN ('completed', 'busted') AND r.score > 0
+          AND NOT COALESCE(ap.agent_flag, false) AND NOT COALESCE(ap.npc_flag, false)
+        GROUP BY r.account_id
+     ),
+     topper AS (
+       SELECT mb.account_id, r2.character_name AS by_name, r2.score AS top_score,
+              ROW_NUMBER() OVER (PARTITION BY mb.account_id ORDER BY r2.score DESC, r2.finished_at DESC) AS rn
+         FROM my_best mb
+         JOIN daily_caper_runs r2
+           ON r2.seed_code = $1 AND r2.account_id <> mb.account_id
+          AND r2.status IN ('completed', 'busted') AND r2.score > mb.best_score
+          AND r2.finished_at > mb.best_at
+     )
+     SELECT c.id AS character_id, t.by_name, t.top_score
+       FROM topper t
+       JOIN characters c ON c.account_id = t.account_id AND c.alive AND NOT c.is_npc
+      WHERE t.rn = 1
+        AND NOT EXISTS (
+          SELECT 1 FROM notifications n
+           WHERE n.character_id = c.id
+             AND n.type = 'caper_ghost_beaten'
+             AND n.payload LIKE $2
+        )
+      LIMIT 100`,
+    [seedToday, `%${beatenKey}%`],
+  )).rows;
+  for (const r of beatenRows) {
+    await pool.query(
+      'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
+      [uid(), r.character_id, 'caper_ghost_beaten', JSON.stringify({
+        key: beatenKey,
+        seedCode: seedToday,
+        byName: r.by_name,
+        score: Number(r.top_score || 0),
+      })],
+    );
+    inserted++;
+  }
+
   return inserted;
 }
 
@@ -694,7 +777,7 @@ export async function sweepPush(pool: DbPool) {
   let activeFilterSql = '';
   if (activeMin > 0) {
     params.push(new Date(Date.now() - activeMin * 60000));
-    activeFilterSql = `\n        AND NOT EXISTS (SELECT 1 FROM telemetry t WHERE t.account_id = c.account_id AND t.at > $${params.length})`;
+    activeFilterSql = `\n        AND NOT EXISTS (SELECT 1 FROM telemetry t WHERE t.account_id = c.account_id AND t.event NOT LIKE 'funnel_%' AND t.event <> 'website_count' AND t.at > $${params.length})`;
   }
   const rows = (await pool.query(
     `SELECT n.id, n.type, n.payload, c.account_id

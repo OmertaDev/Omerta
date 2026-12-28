@@ -661,7 +661,42 @@ export async function funnelStats(pool: DbPool) {
   };
   const [allTime, last30d, last7d] = await Promise.all([cohortFor(null), cohortFor(30), cohortFor(7)]);
   const cohorts = { allTime, last30d, last7d };
-  return { characters, levels, progression, firstWeek: { ...firstWeek, capstone }, referral, broadcast, career, screens, hotLoot, cohorts };
+  const earlyFunnelFor = async (days: number) => {
+    const fRows = (await pool.query(
+      `SELECT t.event, COUNT(DISTINCT t.account_id)::int AS accounts
+         FROM telemetry t
+         LEFT JOIN account_persistent ap ON ap.account_id = t.account_id
+        WHERE t.at >= now() - interval '${days} days'
+          AND t.event IN ('funnel_guest_created','funnel_char_created','funnel_first_crime','caper_start','funnel_guest_claimed','funnel_push_enabled')
+          AND NOT COALESCE(ap.agent_flag, false)
+          AND NOT COALESCE(ap.npc_flag, false)
+        GROUP BY t.event`,
+    )).rows;
+    const counts: Record<string, number> = {
+      guestCreated: 0, charCreated: 0, firstCrime: 0, caperStarted: 0, guestClaimed: 0, pushEnabled: 0,
+    };
+    for (const r of fRows) {
+      if (r.event === 'funnel_guest_created') counts.guestCreated = Number(r.accounts || 0);
+      else if (r.event === 'funnel_char_created') counts.charCreated = Number(r.accounts || 0);
+      else if (r.event === 'funnel_first_crime') counts.firstCrime = Number(r.accounts || 0);
+      else if (r.event === 'caper_start') counts.caperStarted = Number(r.accounts || 0);
+      else if (r.event === 'funnel_guest_claimed') counts.guestClaimed = Number(r.accounts || 0);
+      else if (r.event === 'funnel_push_enabled') counts.pushEnabled = Number(r.accounts || 0);
+    }
+    const base = Math.max(counts.guestCreated, counts.charCreated);
+    const rate = (n: number, denom: number) => (denom > 0 ? Math.round((n / denom) * 1000) / 10 : 0);
+    return {
+      ...counts,
+      guestToCharPct: rate(counts.charCreated, counts.guestCreated),
+      charToFirstCrimePct: rate(counts.firstCrime, counts.charCreated),
+      charToCaperPct: rate(counts.caperStarted, counts.charCreated),
+      guestToClaimedPct: rate(counts.guestClaimed, base),
+      charToPushPct: rate(counts.pushEnabled, counts.charCreated),
+    };
+  };
+  const [ef7d, ef30d] = await Promise.all([earlyFunnelFor(7), earlyFunnelFor(30)]);
+  const earlyFunnel = { last7d: ef7d, last30d: ef30d };
+  return { characters, levels, progression, firstWeek: { ...firstWeek, capstone }, referral, broadcast, career, screens, hotLoot, cohorts, earlyFunnel };
 }
 
 // ── THE RECRUITERS (§7.13 status boards — organic-growth hall of fame) ──
@@ -803,8 +838,12 @@ export async function myProfile(ch: CharacterRecord, client: PoolClientLike, h: 
       earnedCash: perRecruitCash.get(r.recruit_account) || 0 };
   }).sort((a: DomainValue, b: DomainValue) => (Number(b.qualified) - Number(a.qualified)) || (b.earnedCash - a.earnedCash) || (b.level - a.level));
 
+  const vanityClaims = await accountDailyClaims(client, h.accountId, 0, 'vanity').catch(() => new Set<string>());
+  const freeRookieRenameAvailable = !acct.agent_flag && lvl < 5 && !vanityClaims.has('rookie_free_rename');
+
   return {
     name: ch.name, level: lvl, title: ch.title || null, agent: !!acct.agent_flag, bio: ch.bio || null, bioMax: IDENTITY.BIO_MAX, mood, spinning,
+    freeRookieRenameAvailable,
     memberSince, days: born ? Math.max(0, Math.floor((now - new Date(born.created_at).getTime()) / 86400e3)) : 0,
     generation: Number(acct.deaths || 0) + 1, prestige: Number(acct.prestige || 0),
     dynasty: acct.dynasty_name || null,
@@ -1356,6 +1395,8 @@ async function sweepCapoPage(client: PoolClientLike, pageSize: DomainValue) {
           WHERE ch.account_id=a.account_id AND ch.alive AND ch.respect >= ${Number(thr)})
         AND EXISTS (SELECT 1 FROM telemetry recent
           WHERE recent.account_id=a.account_id
+            AND recent.event NOT LIKE 'funnel_%'
+            AND recent.event <> 'website_count'
             AND recent.at > now() - interval '${Number(CAPO.RETAIN_DAYS)} days')`;
   const prechain = referralPrechainMode();
   const identityClause = prechain

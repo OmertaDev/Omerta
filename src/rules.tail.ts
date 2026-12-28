@@ -2828,8 +2828,9 @@ export const primeTimeOf = (day = dayOf()) => {
   const mode = process.env.PRIME_TIME_MODE || (hash01(`pt:mode:${day}:${MARKET_SEED}`) < 0.5 ? 'value' : 'honor');
   const peakHours = PRIME_TIME.PEAK_HOURS_UTC;
   const hour = peakHours[Math.floor(hash01(`pt:hour:${day}:${MARKET_SEED}`) * peakHours.length)];
+  const hours = [...new Set([hour, (hour + 8) % 24, (hour + 16) % 24])].sort((a, b) => a - b);
   const title = PRIME_TIME.TITLES[Math.floor(hash01(`pt:title:${day}:${MARKET_SEED}`) * PRIME_TIME.TITLES.length)];
-  return { day, mechanic: mech, mode, hour, title };
+  return { day, mechanic: mech, mode, hour, hours, title };
 };
 
 // ═══ FAMILY CHARTERS (the strategy package's ASYMMETRY) ══════════════════════════════════════════
@@ -3480,7 +3481,6 @@ export const BOOK: DomainValue = {
             { id: 'g_ca_hustle', label: 'Complete a daily hustle', kind: 'career', ref: 'ca_hustle' },
             { id: 'g_skill_1', label: 'Learn your first skill', kind: 'owned', check: 'skills', at: 1 },
             { id: 'g_ob_family', label: 'Join a family', kind: 'onboard', ref: 'ob_family' },
-            { id: 'g_ob_wallet', label: 'Link a wallet', kind: 'onboard', ref: 'ob_wallet' },
           ] },
         ] },
       ],
@@ -3839,8 +3839,8 @@ export const FAVOR = {
 export const CREW = {
   MAX_MEMBERS: 4,          // the cap — deliberately tiny vs a family's 20; a crew, not an outfit
   MIN_LEVEL: 3,            // low bar: this IS the early-game social on-ramp
-  STARTER_LVL: 5,          // level at which solo human newcomers receive consent-preserving starter crew offers
-  STARTER_BAND: 3,         // ±level band around player level for matching recruiting crews
+  STARTER_LVL: 3,          // level at which solo human newcomers receive consent-preserving starter crew offers
+  STARTER_BAND: 10,        // ±level band around player level for matching recruiting crews
   NAME_MAX: 24,            // the createGang name bound, so a crew reads like a family
   INVITE_TTL_MS: 72 * 3600 * 1000,   // a pending invite the worker sweeps if never answered
   // ── THE WEEKLY OBJECTIVE — the shared goal the crew cracks together (the synchronous "log in
@@ -4346,7 +4346,7 @@ export const FIRST_SESSION_GRACE = Object.freeze({
   STREET_CD_EARLY_MAX_LVL: 4,
   STREET_CD_EARLY_MS: 10 * 1000,
   STREET_CD_MID_MAX_LVL: 9,
-  STREET_CD_MID_MS: 20 * 1000,
+  STREET_CD_MID_MS: 15 * 1000,
   STREET_CD_FLOOR_MS: 5 * 1000,
   TRAIN_CD_MAX_LVL: 4,
   TRAIN_CD_MS: 60 * 1000,
@@ -4905,6 +4905,8 @@ export function endgameMilestonesOf(level: number) {
 
 // ═══ FOREVER LOOPS WAVE 1 — Comeback, Clean-Hands Spark, Syndicate Synergies, Daily Caper & Referendums ═══
 export const COMEBACK = Object.freeze({
+  QUICK_AWAY_DAYS: 2,
+  QUICK_BUFF_HOURS: 24,
   AWAY_DAYS: 7,
   BUFF_HOURS: 48,
   RESPECT_MULT: 1.25,
@@ -4912,6 +4914,25 @@ export const COMEBACK = Object.freeze({
   STREAK_AMNESTY_MIN: 2,
   RECLAIM_COOLDOWN_DAYS: 7,
 });
+
+export const EARLY_CALLBACKS = Object.freeze([
+  Object.freeze({
+    id: 'early_dilemma_spare_echo',
+    source: 'dilemma_spare',
+    minLvl: 6,
+    maxLvl: 12,
+    beat: 'The dockhand you let walk on Pier 4 still remembers — his cousin on the night desk slipped you a clean ward tip.',
+    reward: 'tip',
+  }),
+  Object.freeze({
+    id: 'early_dilemma_lean_echo',
+    source: 'dilemma_lean',
+    minLvl: 6,
+    maxLvl: 12,
+    beat: 'Word spread down Pier 4 that you do not leave loose tongues — a corner runner dropped a clean district tip to stay on your good side.',
+    reward: 'tip',
+  }),
+]);
 
 export const CLEAN_HANDS = Object.freeze({
   TARGET_MS: 1400,

@@ -1,6 +1,6 @@
 import type { ActionContext, CharacterRecord, PoolClientLike, Queryable } from './types.ts';
 import { GameError } from './game.ts';
-import { COMEBACK, dayOf, seasonModOf } from './rules.ts';
+import { COMEBACK, STREAK, dayOf, seasonModOf } from './rules.ts';
 import { dailyCaperSeedOf } from './caper.ts';
 
 interface ComebackAccountRow {
@@ -11,6 +11,7 @@ interface ComebackAccountRow {
   login_streak: number;
   login_day: number;
   streak_best: number;
+  streak_freezes: number;
   agent_flag: boolean;
 }
 
@@ -41,7 +42,7 @@ export function streakAmnestyTarget(streakBest: number, currentStreak: number): 
 export async function comebackBoard(db: Queryable, ch: CharacterRecord, nowMs = Date.now()) {
   const row = (await db.query(
     `SELECT last_active_at, comeback_until, comeback_claimed_at, comeback_away_days,
-            login_streak, login_day, streak_best, agent_flag
+            login_streak, login_day, streak_best, streak_freezes, agent_flag
        FROM account_persistent WHERE account_id=$1`,
     [ch.account_id],
   )).rows[0] as ComebackAccountRow | undefined;
@@ -63,22 +64,34 @@ export async function comebackBoard(db: Queryable, ch: CharacterRecord, nowMs = 
   const active = !isAgent && Number.isFinite(activeUntilMs) && activeUntilMs > nowMs;
   const lastClaimMs = row?.comeback_claimed_at ? new Date(row.comeback_claimed_at).getTime() : 0;
   const claimCoolClear = !lastClaimMs || (nowMs - lastClaimMs) >= COMEBACK.RECLAIM_COOLDOWN_DAYS * DAY_MS;
-  const eligible = !isAgent && !active && claimCoolClear && awayDays >= COMEBACK.AWAY_DAYS;
+  const quickAwayDays = Number(COMEBACK.QUICK_AWAY_DAYS || 2);
+  const fullEligible = !isAgent && !active && claimCoolClear && awayDays >= COMEBACK.AWAY_DAYS;
+  const quickEligible = !isAgent && !active && claimCoolClear && awayDays >= quickAwayDays && awayDays < COMEBACK.AWAY_DAYS;
+  const eligible = fullEligible || quickEligible;
+  const tier: 'full' | 'quick' | null = fullEligible ? 'full' : quickEligible ? 'quick' : null;
+  const buffHours = tier === 'quick' ? Number(COMEBACK.QUICK_BUFF_HOURS || 24) : COMEBACK.BUFF_HOURS;
 
-  const amnestyPreview = streakAmnestyTarget(Number(row?.streak_best || 0), Number(row?.login_streak || 0));
-  const willRestoreStreak = amnestyPreview > Number(row?.login_streak || 0);
+  const amnestyPreview = tier === 'full'
+    ? streakAmnestyTarget(Number(row?.streak_best || 0), Number(row?.login_streak || 0))
+    : Number(row?.login_streak || 0);
+  const willRestoreStreak = tier === 'full' && amnestyPreview > Number(row?.login_streak || 0);
+  const willGrantFreeze = tier === 'quick' && Number(row?.streak_freezes || 0) < STREAK.FREEZE_MAX;
   const mod = seasonModOf();
   const todayCaperCode = dailyCaperSeedOf();
 
   return {
     eligible,
+    tier,
     active,
     awayDays,
-    requiredAwayDays: COMEBACK.AWAY_DAYS,
+    requiredAwayDays: quickAwayDays,
+    fullAwayDays: COMEBACK.AWAY_DAYS,
+    buffHours,
     activeUntil: active ? new Date(activeUntilMs).toISOString() : null,
     remainingHours: active ? Math.max(1, Math.ceil((activeUntilMs - nowMs) / 3_600_000)) : 0,
     respectMult: COMEBACK.RESPECT_MULT,
     coldFrontsCount: coldFronts,
+    streakFreezeGranted: willGrantFreeze,
     streakAmnesty: {
       currentStreak: Number(row?.login_streak || 0),
       bestStreak: Number(row?.streak_best || 0),
@@ -86,19 +99,23 @@ export async function comebackBoard(db: Queryable, ch: CharacterRecord, nowMs = 
       applies: willRestoreStreak,
     },
     briefing: {
-      headline: eligible
+      headline: tier === 'full'
         ? `Welcome back after ${awayDays} days off the grid.`
-        : active
-          ? 'Back in Town buff active — 48h rested respect ramp live.'
-          : 'You are current on the city ledger.',
+        : tier === 'quick'
+          ? `Back on the block after ${awayDays} days away.`
+          : active
+            ? 'Back in Town buff active — rested respect ramp live.'
+            : 'You are current on the city ledger.',
       seasonTwist: { id: mod.id, name: mod.name, blurb: mod.blurb },
       todayCaperCode,
       notes: [
         `Season twist in force: ${mod.name}.`,
-        `Today’s seeded Daily Caper is CAPER-${todayCaperCode} (zero gear gap, 3-minute run).`,
-        coldFronts > 0
+        `Today’s seeded Daily Caper is CAPER-${todayCaperCode} (60-second run, zero gear gap).`,
+        tier === 'full' && coldFronts > 0
           ? `${coldFronts} cold front${coldFronts === 1 ? '' : 's'} can be thawed for free with your comeback claim.`
-          : 'Your fronts are clear — jump straight into Tonight’s 3 Moves.',
+          : tier === 'quick'
+            ? `Claim a ${buffHours}h +25% Respect ramp${willGrantFreeze ? ' + 1 streak-freeze grace' : ''} and jump straight into today’s Caper.`
+            : 'Your fronts are clear — jump straight into Tonight’s 3 Moves.',
       ],
     },
   };
@@ -112,7 +129,7 @@ export async function claimComeback(
 ) {
   const row = (await client.query(
     `SELECT last_active_at, comeback_until, comeback_claimed_at, comeback_away_days,
-            login_streak, login_day, streak_best, agent_flag
+            login_streak, login_day, streak_best, streak_freezes, agent_flag
        FROM account_persistent WHERE account_id=$1 FOR UPDATE`,
     [ch.account_id],
   )).rows[0] as ComebackAccountRow | undefined;
@@ -131,16 +148,23 @@ export async function claimComeback(
 
   const measuredAway = computeAwayDays(row.last_active_at, null, nowMs);
   const awayDays = Math.max(measuredAway, Math.max(0, Number(row.comeback_away_days || 0)));
-  if (awayDays < COMEBACK.AWAY_DAYS) {
-    throw new GameError('not_eligible', `Comeback amnesty unlocks after ${COMEBACK.AWAY_DAYS}+ days away from the city.`);
+  const quickAwayDays = Number(COMEBACK.QUICK_AWAY_DAYS || 2);
+  if (awayDays < quickAwayDays) {
+    throw new GameError('not_eligible', `Comeback amnesty unlocks after ${quickAwayDays}+ days away from the city.`);
   }
 
-  const until = new Date(nowMs + COMEBACK.BUFF_HOURS * 3_600_000);
+  const isFull = awayDays >= COMEBACK.AWAY_DAYS;
+  const tier: 'full' | 'quick' = isFull ? 'full' : 'quick';
+  const buffHours = isFull ? COMEBACK.BUFF_HOURS : Number(COMEBACK.QUICK_BUFF_HOURS || 24);
+  const until = new Date(nowMs + buffHours * 3_600_000);
   const today = dayOf(nowMs);
-  const targetStreak = streakAmnestyTarget(Number(row.streak_best || 0), Number(row.login_streak || 0));
-  const restoredStreak = targetStreak > Number(row.login_streak || 0);
+  const targetStreak = isFull ? streakAmnestyTarget(Number(row.streak_best || 0), Number(row.login_streak || 0)) : Number(row.login_streak || 0);
+  const restoredStreak = isFull && targetStreak > Number(row.login_streak || 0);
   const nextStreak = restoredStreak ? targetStreak : Number(row.login_streak || 0);
   const nextLoginDay = restoredStreak ? Math.max(0, today - 1) : Number(row.login_day || 0);
+  const curFreezes = Math.max(0, Number(row.streak_freezes || 0));
+  const streakFreezeGranted = !isFull && curFreezes < STREAK.FREEZE_MAX;
+  const nextFreezes = streakFreezeGranted ? Math.min(STREAK.FREEZE_MAX, curFreezes + 1) : curFreezes;
 
   await client.query(
     `UPDATE account_persistent
@@ -149,42 +173,51 @@ export async function claimComeback(
             comeback_away_days=0,
             last_active_at=now(),
             login_streak=$3,
-            login_day=$4
+            login_day=$4,
+            streak_freezes=$5
       WHERE account_id=$1`,
-    [ch.account_id, until, nextStreak, nextLoginDay],
+    [ch.account_id, until, nextStreak, nextLoginDay, nextFreezes],
   );
   if (h.acct) {
     h.acct.comeback_until = until;
     h.acct.last_active_at = new Date(nowMs);
   }
 
-  // Free 1-click safe front thaw (timestamp refresh only — zero cash minted).
-  const thawed = await client.query(
-    `UPDATE businesses
-        SET upkeep_at=now()
-      WHERE character_id=$1
-        AND upkeep_at IS NOT NULL
-        AND upkeep_at < now() - INTERVAL '72 hours'
-        AND (torched_until IS NULL OR torched_until <= now())`,
-    [ch.id],
-  );
-  const frontsThawed = Number(thawed.rowCount || 0);
+  // Free 1-click safe front thaw (7+ day full tier — timestamp refresh only, zero cash minted).
+  let frontsThawed = 0;
+  if (isFull) {
+    const thawed = await client.query(
+      `UPDATE businesses
+          SET upkeep_at=now()
+        WHERE character_id=$1
+          AND upkeep_at IS NOT NULL
+          AND upkeep_at < now() - INTERVAL '72 hours'
+          AND (torched_until IS NULL OR torched_until <= now())`,
+      [ch.id],
+    );
+    frontsThawed = Number(thawed.rowCount || 0);
+  }
 
   await h.track(client, ch.account_id, 'comeback_claim', {
     awayDays,
+    tier,
     frontsThawed,
     restoredStreak,
     nextStreak,
+    streakFreezeGranted,
   });
 
   return {
     ok: true,
+    tier,
     awayDays,
+    buffHours,
     activeUntil: until.toISOString(),
     respectMult: COMEBACK.RESPECT_MULT,
     frontsThawed,
     streakRestored: restoredStreak,
+    streakFreezeGranted,
     loginStreak: nextStreak,
-    message: `Back in Town live for ${COMEBACK.BUFF_HOURS}h (+25% respect${frontsThawed ? `, ${frontsThawed} cold front${frontsThawed === 1 ? '' : 's'} thawed free` : ''}${restoredStreak ? `, streak restored to Day ${nextStreak}` : ''}).`,
+    message: `${isFull ? 'Back in Town' : 'Back on the Block'} live for ${buffHours}h (+25% respect${frontsThawed ? `, ${frontsThawed} cold front${frontsThawed === 1 ? '' : 's'} thawed free` : ''}${restoredStreak ? `, streak restored to Day ${nextStreak}` : ''}${streakFreezeGranted ? ', +1 streak freeze' : ''}).`,
   };
 }

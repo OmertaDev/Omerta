@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 import crypto from 'node:crypto';
 import { GameError, ledger } from './game.ts';
-import { CALLBACKS, CRIME_SYNERGY, DISTRICTS, districtName, levelOf, pickHotLootItem } from './rules.ts';
+import { CALLBACKS, CRIME_SYNERGY, DISTRICTS, EARLY_CALLBACKS, districtName, levelOf, pickHotLootItem } from './rules.ts';
 import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 import { generateContactCalls, recordContact } from './contacts.ts';
 import { bumpHonor } from './honor.ts';
@@ -81,8 +81,9 @@ export async function chooseDilemma(ch: CharacterRecord, choiceRaw: DomainValue,
 }
 
 const uid = () => crypto.randomUUID();
-const MIN_LVL = CALLBACKS.reduce((m: number, c: DomainValue) => Math.min(m, Number(c.minLvl)), 25);
-const MAX_LVL = CALLBACKS.reduce((m: number, c: DomainValue) => Math.max(m, Number(c.maxLvl)), 35);
+const ALL_CALLBACKS = [...EARLY_CALLBACKS, ...CALLBACKS];
+const MIN_LVL = ALL_CALLBACKS.reduce((m: number, c: DomainValue) => Math.min(m, Number(c.minLvl)), 6);
+const MAX_LVL = ALL_CALLBACKS.reduce((m: number, c: DomainValue) => Math.max(m, Number(c.maxLvl)), 35);
 
 interface SignalMatch {
   npc: { id: string; account_id: string; name: string; loc: string } | null;
@@ -199,7 +200,7 @@ export async function maybeCallback(pool: DbPool, accountId: DomainValue) {
   if (lvl < MIN_LVL || lvl > MAX_LVL) return null;
 
   const claimed = await accountDailyClaims(pool, accountId, 0, 'callback');
-  const eligible = CALLBACKS.filter((c: DomainValue) => lvl >= c.minLvl && lvl <= c.maxLvl && !claimed.has(c.id));
+  const eligible = ALL_CALLBACKS.filter((c: DomainValue) => lvl >= c.minLvl && lvl <= c.maxLvl && !claimed.has(c.id));
   if (!eligible.length) return null;
 
   let chosen: DomainValue = null;

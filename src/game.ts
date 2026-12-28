@@ -2842,6 +2842,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       }
       let starterDrop: DomainValue = null;
       if (firstCrimeBonusAllowed) {
+        await h.track(client, ch.account_id, 'funnel_first_crime', { crime: c.id, approach: ap.id });
         await client.query(
           `INSERT INTO character_items (character_id, item_id, qty) VALUES ($1, $2, 1)
            ON CONFLICT (character_id, item_id) DO UPDATE SET qty = character_items.qty + 1`,

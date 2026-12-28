@@ -226,6 +226,7 @@
     const initialCaperGhost = urlParams.get('ghost') || '';
     const initialCaperAuto = urlParams.get('caperAuto') === '1';
     let caperAutoFocused = false;
+    let caperAutoStarted = false;
     let lastSharedBuildCode = '';
     function endpointFor(key) {
       if (key === 'booth') return `/v1/speakeasy/${encodeURIComponent(getState().me?.loc || 'docks')}/booth`;
@@ -724,7 +725,8 @@
         el('h4', '', cb.briefing?.headline || 'Welcome back to the city'));
       for (const note of list(cb.briefing?.notes)) root.append(el('p', 'ux-progress-note', note));
       if (cb.eligible) {
-        root.append(button('Claim 48h Comeback (+25% Respect)', () => runPost('/v1/comeback/claim', {}, 'Claim comeback amnesty', ['comeback', 'horizons'])));
+        const hrs = Number(cb.buffHours || (cb.tier === 'quick' ? 24 : 48));
+        root.append(button(`Claim ${hrs}h Comeback (+25% Respect)`, () => runPost('/v1/comeback/claim', {}, 'Claim comeback amnesty', ['comeback', 'horizons'])));
       } else if (cb.active) {
         root.append(el('small', '', `+25% Respect active · ${count(cb.remainingHours)}h remaining`));
       }
@@ -923,8 +925,7 @@
       if (updatedRecords) save(true);
       mount(document.querySelector('#sheet-body'), 'goal', goalTracker);
       const active = document.getElementById(`tab-${tab}`);
-      if (['start', 'streets', 'empire'].includes(tab) && data.openingHidden !== character
-        && (data.opening?.actor === character || tab === 'start' && number(me.level) <= 5)) mount(active, 'opening', openingPanel);
+      if (['streets', 'empire'].includes(tab) && data.openingHidden !== character && data.opening?.actor === character) mount(active, 'opening', openingPanel);
       else document.querySelectorAll('[data-ux-progression="opening"]').forEach(host => host.remove());
       if (tab === 'garage' && me.onchainCrafting) active?.querySelectorAll('[data-ux-progression="context-trades"]').forEach(node => node.remove());
       else if (tabTracks[tab]?.length) mount(active, 'context-trades', contextualTracks);
@@ -941,6 +942,15 @@
         if (boards.comeback?.eligible || boards.comeback?.active) mount(active, 'comeback', comebackPanel, { primary: true, position: 'top' });
         else active?.querySelector('[data-ux-progression="comeback"]')?.remove();
         if (boards.caper || boards.caperPreview || initialCaperSeed || initialCaperAuto) {
+          if (initialCaperAuto && boards.caper && !boards.caper.activeRun && !boards.caper.bestRunToday && !caperAutoStarted) {
+            caperAutoStarted = true;
+            const autoSeed = boards.caper.seedCode || initialCaperSeed || '';
+            const autoGhost = boards.caper.ghost?.name || initialCaperGhost || '';
+            void runPost('/v1/caper/start', {
+              ...(autoSeed ? { seedCode: autoSeed } : {}),
+              ...(autoGhost ? { ghost: autoGhost } : {}),
+            }, 'Start Daily Caper', ['caper', 'horizons']);
+          }
           mount(active, 'caper', caperPanel, { primary: true, position: 'top' });
           if (initialCaperAuto && boards.caper && !caperAutoFocused) {
             caperAutoFocused = true;

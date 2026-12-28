@@ -632,8 +632,8 @@ const SIGNED = [
   // THE CREW (omerta-crew-design.md) — pure scope/pacing, no faucet
   ['CREW.MAX_MEMBERS', 4],
   ['CREW.MIN_LEVEL', 3],
-  ['CREW.STARTER_LVL', 5],
-  ['CREW.STARTER_BAND', 3],
+  ['CREW.STARTER_LVL', 3],
+  ['CREW.STARTER_BAND', 10],
   ['CREW.NAME_MAX', 24],
   ['CREW.INVITE_TTL_MS', 72 * 3600 * 1000],
   // THE CREW OBJECTIVE — the weekly shared goal (a bounded social cash faucet + the goal targets).
