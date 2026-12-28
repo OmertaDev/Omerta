@@ -1,7 +1,8 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // M8 — the TAILOR & ENGRAVER: the vanity/identity shop. Every purchase here is pure STATUS —
 import { GameError, cleanText } from './game.ts';
-import { VANITY, GANG_SEALS, sealOf, FOUNDATION, foundationOf, carOf, art } from './rules.ts';
+import { VANITY, GANG_SEALS, sealOf, FOUNDATION, foundationOf, carOf, art, levelOf } from './rules.ts';
+import { takeAccountDailyClaim } from './accountdaily.ts';
 
 export async function spendOmr(client: PoolClientLike, h: ActionContext, cost: DomainValue, reason: DomainValue) {
   if (!(Number.isFinite(cost) && cost > 0)) throw new GameError('amount', 'Invalid amount.');
@@ -10,7 +11,13 @@ export async function spendOmr(client: PoolClientLike, h: ActionContext, cost: D
   await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: -cost, reason });
 }
 
-export async function changeName(ch: CharacterRecord, name: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function changeName(
+  ch: CharacterRecord,
+  name: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  opts: { rookieFree?: boolean } = {},
+) {
   name = cleanText(name).trim().slice(0, 24); // strip HTML-injection chars (stored-XSS fix, R6)
   if (name.length < 2) throw new GameError('name', 'Pick a name (2–24 chars).');
   if (!/^[\w .,'&-]+$/.test(name)) throw new GameError('name', 'Letters, numbers and simple punctuation only (no look-alike unicode).'); // R8: no homoglyph impersonation
@@ -21,12 +28,21 @@ export async function changeName(ch: CharacterRecord, name: DomainValue, client:
   if (clash.rows.length) throw new GameError('name_taken', 'Someone on the streets already goes by that name.');
   const refClash = await client.query('SELECT 1 FROM account_persistent WHERE LOWER(ref_code)=LOWER($1)', [name]);
   if (refClash.rows.length) throw new GameError('name_taken', 'That name collides with a reserved referral code.');
-  await spendOmr(client, h, VANITY.NAME_CHANGE_OMR, 'vanity:name');
+  let isFreeRookieRename = false;
+  if (opts?.rookieFree) {
+    if (h.acct?.agent_flag) throw new GameError('agent', 'Autonomous agents use standard name changes.');
+    if (levelOf(Number(ch.respect || 0)) >= 5) throw new GameError('level', 'Free rookie rename is available before level 5.');
+    const claimed = await takeAccountDailyClaim(client, h.accountId, 0, 'vanity', 'rookie_free_rename');
+    if (!claimed) throw new GameError('claimed', 'Your one-time free rookie rename has already been used.');
+    isFreeRookieRename = true;
+  }
+  const omrCost = isFreeRookieRename ? 0 : VANITY.NAME_CHANGE_OMR;
+  if (omrCost > 0) await spendOmr(client, h, omrCost, 'vanity:name');
   await client.query('UPDATE characters SET name=$2 WHERE id=$1', [ch.id, name]);
   const was = ch.name;
   ch.name = name;
-  await h.track(client, ch.account_id, 'vanity_name', { was, now: name });
-  return { ok: true, name, referralCodeChanged: true, omr: VANITY.NAME_CHANGE_OMR };
+  await h.track(client, ch.account_id, 'vanity_name', { was, now: name, ...(isFreeRookieRename ? { freeRookie: true } : {}) });
+  return { ok: true, name, referralCodeChanged: true, omr: omrCost, ...(isFreeRookieRename ? { freeRookieRename: true } : {}) };
 }
 
 export async function setTitle(ch: CharacterRecord, title: DomainValue, client: PoolClientLike, h: ActionContext) {

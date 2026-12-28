@@ -39,8 +39,14 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   let notifRows: Array<{ type: string; n: number | string }> = [];
   let cloudShiftRow: Record<string, unknown> | null = null;
   let starterJobsDone = 0;
+  let caperDoneToday = false;
   const acctId = String(h?.accountId || ch.account_id || '');
   const curLvlEarly = levelOf(Number(ch.respect || 0));
+  const todayCaperCode = dailyCaperSeedOf();
+  const qCaperDone = () => client.query(
+    "SELECT 1 FROM daily_caper_runs WHERE account_id=$1 AND seed_code=$2 AND status <> 'active' LIMIT 1",
+    [acctId, todayCaperCode],
+  ).catch(() => ({ rows: [] }));
   const qTerritory = () => (h?.owned?.gangId ? territoryOf(client, h.owned.gangId).catch(() => []) : Promise.resolve([]));
   const qFlashpointCoop = () => flashpointCoopBoard(client, ch, acctId).catch(() => null);
   const qTribute = () => client.query('SELECT pending_cash FROM syndicate_tribute WHERE recruiter_account=$1', [acctId]).catch(() => ({ rows: [] }));
@@ -74,7 +80,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   );
 
   if (h?.readOnly) {
-    const [sRes, dRes, hRes, cRes, rRes, srRes, dbRes, bzRes, btRes, cvRes, uiRes, trRes, fpRes, tbRes, nfRes, csRes, sjRes] = await Promise.all([
+    const [sRes, dRes, hRes, cRes, rRes, srRes, dbRes, bzRes, btRes, cvRes, uiRes, trRes, fpRes, tbRes, nfRes, csRes, sjRes, cpRes] = await Promise.all([
       streakBoard(ch, client),
       getDaily(client, ch.id),
       hustleBoard(ch, client),
@@ -92,6 +98,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       qNotifs(),
       qCloudShift(),
       qStarterJobs(),
+      qCaperDone(),
     ]);
     streak = sRes;
     daily = dRes;
@@ -110,6 +117,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     notifRows = (nfRes.rows || []) as Array<{ type: string; n: number | string }>;
     cloudShiftRow = (csRes.rows[0] as Record<string, unknown> | undefined) || null;
     starterJobsDone = Number((sjRes.rows[0] as { n?: unknown } | undefined)?.n || 0);
+    caperDoneToday = (cpRes.rows?.length || 0) > 0;
   } else {
     streak = await streakBoard(ch, client);
     daily = await getDaily(client, ch.id);
@@ -128,6 +136,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     notifRows = ((await qNotifs()).rows || []) as Array<{ type: string; n: number | string }>;
     cloudShiftRow = ((await qCloudShift()).rows[0] as Record<string, unknown> | undefined) || null;
     starterJobsDone = Number(((await qStarterJobs()).rows[0] as { n?: unknown } | undefined)?.n || 0);
+    caperDoneToday = ((await qCaperDone()).rows?.length || 0) > 0;
   }
   const items: DomainValue[] = [];
 
@@ -362,7 +371,6 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     });
   }
 
-  const todayCaperCode = dailyCaperSeedOf();
   let comeback: Awaited<ReturnType<typeof comebackBoard>> | null = null;
   try {
     comeback = await comebackBoard(client, ch, nowMs);
@@ -389,7 +397,9 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       id: 'comeback',
       slot: 'quick',
       label: 'Welcome Back Dossier',
-      detail: `${comeback.awayDays} days off the grid — claim +25% respect (48h)${comeback.coldFrontsCount ? `, thaw ${comeback.coldFrontsCount} cold front(s)` : ''}${comeback.streakAmnesty.applies ? ` & restore Day ${comeback.streakAmnesty.restoredTo} streak` : ''}.`,
+      detail: comeback.tier === 'quick'
+        ? `${comeback.awayDays} days off the grid — claim +25% respect (${comeback.buffHours || 24}h)${comeback.streakFreezeGranted ? ' + 1 streak freeze' : ''} and jump into today’s Daily Caper.`
+        : `${comeback.awayDays} days off the grid — claim +25% respect (${comeback.buffHours || 48}h)${comeback.coldFrontsCount ? `, thaw ${comeback.coldFrontsCount} cold front(s)` : ''}${comeback.streakAmnesty.applies ? ` & restore Day ${comeback.streakAmnesty.restoredTo} streak` : ''}.`,
       cta: 'Claim Comeback',
       tab: 'start',
       actionMethod: 'POST',
@@ -686,6 +696,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       criticalAlertCount: criticalAlerts.length,
       quietAlertCount,
       todayCaperCode,
+      caperDoneToday,
       comeback,
     },
     horizons: {

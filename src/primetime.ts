@@ -7,21 +7,33 @@ import { accountDailyClaimRows, accountDailyClaims, takeAccountDailyClaim, takeB
 
 const HOUR = 3600000, DAY = 86400000;
 
+function windowsOf(day: DomainValue) {
+  const pt = primeTimeOf(day);
+  const hrs: number[] = Array.isArray(pt.hours) && pt.hours.length ? pt.hours : [pt.hour];
+  return hrs.map((h: number) => {
+    const start = day * DAY + h * HOUR;
+    return { pt, hour: h, start, end: start + PRIME_TIME.WINDOW_H * HOUR };
+  });
+}
+
 function windowOf(day: DomainValue) {
   const pt = primeTimeOf(day);
   const start = day * DAY + pt.hour * HOUR;
-  return { pt, start, end: start + PRIME_TIME.WINDOW_H * HOUR };
+  return { pt, hour: pt.hour, start, end: start + PRIME_TIME.WINDOW_H * HOUR };
 }
 
 export function statusNow(now = Date.now()) {
   const testOff = process.env.PRIME_TIME_LIVE === 'off';
   const testLive = !testOff && process.env.PRIME_TIME_LIVE === 'on';
   const today = dayOf(now);
-  let w = windowOf(today);
-  if (!testLive && now >= w.end) w = windowOf(today + 1);  // today's is over → the next night
-  const live = !testOff && (testLive || (now >= w.start && now < w.end));
+  const todayWins = windowsOf(today);
+  const activeWin = !testOff ? todayWins.find((w) => now >= w.start && now < w.end) : null;
+  let w = activeWin || todayWins.find((win) => now < win.start) || windowsOf(today + 1)[0];
+  if (testLive && !activeWin) w = windowOf(today);
+  const live = !testOff && (testLive || Boolean(activeWin));
   return {
     pt: w.pt, start: w.start, end: w.end, live,
+    hours: Array.isArray(w.pt.hours) ? w.pt.hours : [w.pt.hour],
     secondsToStart: live ? 0 : Math.max(0, Math.round((w.start - now) / 1000)),
     secondsToEnd: live ? (testLive ? Math.max(60, Math.round((w.end - now) / 1000)) : Math.max(0, Math.round((w.end - now) / 1000))) : 0,
   };
@@ -155,7 +167,7 @@ export async function primeTimeBoard(client: PoolClientLike, ch: CharacterRecord
   const day = s.pt.day;
   const forecast = Array.from({ length: PRIME_TIME.FORECAST_DAYS }, (_: DomainValue, i: DomainValue) => {
     const w = windowOf(day + i);
-    return { day: w.pt.day, mechanic: w.pt.mechanic, mode: w.pt.mode, hour: w.pt.hour, startMs: w.start };
+    return { day: w.pt.day, mechanic: w.pt.mechanic, mode: w.pt.mode, hour: w.pt.hour, hours: w.pt.hours, startMs: w.start };
   });
   const happy = s.pt.mechanic === 'happyhour';
   const siege = s.pt.mechanic === 'siege';
@@ -169,7 +181,7 @@ export async function primeTimeBoard(client: PoolClientLike, ch: CharacterRecord
   const fighters = !happy ? await turnoutOf(client, day) : 0;   // count of rows tonight (turnout / siege fighters)
   const target = siege ? await persistedSiegeTarget(client, day, false) : siegeTarget();
   return {
-    mechanic: s.pt.mechanic, mode: s.pt.mode, hour: s.pt.hour,
+    mechanic: s.pt.mechanic, mode: s.pt.mode, hour: s.pt.hour, hours: s.hours,
     live: s.live, opensSeconds: s.secondsToStart, closesSeconds: s.secondsToEnd,
     minLevel: PRIME_TIME.RALLY_MIN_LVL, windowH: PRIME_TIME.WINDOW_H, forecast,
     agentBarred: !!(h?.acct?.agent_flag && s.pt.mode === 'value'),
@@ -294,8 +306,16 @@ export async function settlePrimeTime(pool: DbPool) {
     const days: Array<{ d: number; pt: DomainValue; isSiege: boolean; rows: DomainValue[] }> = [];
     const charIds = new Set<string>();
     for (let d = today; d >= today - 3; d--) {
-      const { pt, end } = windowOf(d);
-      if (now < end) continue;
+      const wins = windowsOf(d);
+      const pt = wins[0].pt;
+      if (d === today) {
+        const anyOpen = wins.some((w) => now >= w.start && now < w.end);
+        const anyClosed = wins.some((w) => now >= w.end);
+        if (anyOpen || !anyClosed) continue;
+      } else {
+        const lastEnd = wins[wins.length - 1].end;
+        if (now < lastEnd) continue;
+      }
       const isRally = pt.mechanic === 'rally' && pt.mode === 'value';
       const isSiege = pt.mechanic === 'siege';
       if (!isRally && !isSiege) continue;

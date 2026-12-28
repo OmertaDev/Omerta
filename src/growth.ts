@@ -661,7 +661,93 @@ export async function funnelStats(pool: DbPool) {
   };
   const [allTime, last30d, last7d] = await Promise.all([cohortFor(null), cohortFor(30), cohortFor(7)]);
   const cohorts = { allTime, last30d, last7d };
-  return { characters, levels, progression, firstWeek: { ...firstWeek, capstone }, referral, broadcast, career, screens, hotLoot, cohorts };
+  const earlyFunnelFor = async (days: number) => {
+    const cutoff = new Date(Date.now() - days * 86_400_000);
+    const [acctQ, charQ, crimeQ, caperQ, claimedQ, pushQ] = await Promise.all([
+      pool.query(
+        `SELECT COUNT(*)::int AS n
+           FROM accounts a
+           LEFT JOIN account_persistent ap ON ap.account_id = a.id
+          WHERE a.created_at >= $1
+            AND NOT COALESCE(ap.agent_flag, false)
+            AND NOT COALESCE(ap.npc_flag, false)`,
+        [cutoff],
+      ),
+      pool.query(
+        `SELECT COUNT(DISTINCT c.account_id)::int AS n
+           FROM characters c
+           LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
+          WHERE c.created_at >= $1
+            AND NOT c.is_npc
+            AND NOT COALESCE(ap.agent_flag, false)
+            AND NOT COALESCE(ap.npc_flag, false)`,
+        [cutoff],
+      ),
+      pool.query(
+        `SELECT COUNT(DISTINCT t.account_id)::int AS n
+           FROM telemetry t
+           LEFT JOIN account_persistent ap ON ap.account_id = t.account_id
+          WHERE t.event = 'crime_attempt'
+            AND t.at >= $1
+            AND NOT COALESCE(ap.agent_flag, false)
+            AND NOT COALESCE(ap.npc_flag, false)`,
+        [cutoff],
+      ),
+      pool.query(
+        `SELECT COUNT(DISTINCT dr.account_id)::int AS n
+           FROM daily_caper_runs dr
+           LEFT JOIN account_persistent ap ON ap.account_id = dr.account_id
+          WHERE dr.started_at >= $1
+            AND NOT dr.is_agent
+            AND NOT COALESCE(ap.agent_flag, false)
+            AND NOT COALESCE(ap.npc_flag, false)`,
+        [cutoff],
+      ),
+      pool.query(
+        `SELECT COUNT(*)::int AS n
+           FROM accounts a
+           LEFT JOIN account_persistent ap ON ap.account_id = a.id
+          WHERE a.created_at >= $1
+            AND a.auth_provider <> 'guest'
+            AND NOT COALESCE(ap.agent_flag, false)
+            AND NOT COALESCE(ap.npc_flag, false)`,
+        [cutoff],
+      ),
+      pool.query(
+        `SELECT COUNT(DISTINCT s.account_id)::int AS n
+           FROM (
+             SELECT account_id FROM push_subscriptions WHERE created_at >= $1
+             UNION
+             SELECT account_id FROM alert_channels WHERE enabled AND created_at >= $1
+           ) s
+           LEFT JOIN account_persistent ap ON ap.account_id = s.account_id
+          WHERE NOT COALESCE(ap.agent_flag, false)
+            AND NOT COALESCE(ap.npc_flag, false)`,
+        [cutoff],
+      ),
+    ]);
+    const counts = {
+      guestCreated: Number(acctQ.rows[0]?.n || 0),
+      charCreated: Number(charQ.rows[0]?.n || 0),
+      firstCrime: Number(crimeQ.rows[0]?.n || 0),
+      caperStarted: Number(caperQ.rows[0]?.n || 0),
+      guestClaimed: Number(claimedQ.rows[0]?.n || 0),
+      pushEnabled: Number(pushQ.rows[0]?.n || 0),
+    };
+    const base = Math.max(counts.guestCreated, counts.charCreated);
+    const rate = (n: number, denom: number) => (denom > 0 ? Math.round((n / denom) * 1000) / 10 : 0);
+    return {
+      ...counts,
+      guestToCharPct: rate(counts.charCreated, counts.guestCreated),
+      charToFirstCrimePct: rate(counts.firstCrime, counts.charCreated),
+      charToCaperPct: rate(counts.caperStarted, counts.charCreated),
+      guestToClaimedPct: rate(counts.guestClaimed, base),
+      charToPushPct: rate(counts.pushEnabled, counts.charCreated),
+    };
+  };
+  const [ef7d, ef30d] = await Promise.all([earlyFunnelFor(7), earlyFunnelFor(30)]);
+  const earlyFunnel = { last7d: ef7d, last30d: ef30d };
+  return { characters, levels, progression, firstWeek: { ...firstWeek, capstone }, referral, broadcast, career, screens, hotLoot, cohorts, earlyFunnel };
 }
 
 // ── THE RECRUITERS (§7.13 status boards — organic-growth hall of fame) ──
@@ -803,8 +889,12 @@ export async function myProfile(ch: CharacterRecord, client: PoolClientLike, h: 
       earnedCash: perRecruitCash.get(r.recruit_account) || 0 };
   }).sort((a: DomainValue, b: DomainValue) => (Number(b.qualified) - Number(a.qualified)) || (b.earnedCash - a.earnedCash) || (b.level - a.level));
 
+  const vanityClaims = await accountDailyClaims(client, h.accountId, 0, 'vanity').catch(() => new Set<string>());
+  const freeRookieRenameAvailable = !acct.agent_flag && lvl < 5 && !vanityClaims.has('rookie_free_rename');
+
   return {
     name: ch.name, level: lvl, title: ch.title || null, agent: !!acct.agent_flag, bio: ch.bio || null, bioMax: IDENTITY.BIO_MAX, mood, spinning,
+    freeRookieRenameAvailable,
     memberSince, days: born ? Math.max(0, Math.floor((now - new Date(born.created_at).getTime()) / 86400e3)) : 0,
     generation: Number(acct.deaths || 0) + 1, prestige: Number(acct.prestige || 0),
     dynasty: acct.dynasty_name || null,

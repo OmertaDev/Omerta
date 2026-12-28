@@ -6063,6 +6063,21 @@
       if (inp && !inp.value.trim() && typeof window.__omertaSuggestAlias === 'function') {
         inp.value = window.__omertaSuggestAlias();
       }
+      const sp = new URLSearchParams(location.search || '');
+      const caperAuto = sp.get('caperAuto') === '1';
+      const kicker = $('#screen-create .artifact-kicker');
+      const submitBtn = $('#btn-create');
+      const hintEl = $('#new-name-hint');
+      if (caperAuto) {
+        const seed = sp.get('caper') || '';
+        if (kicker) kicker.textContent = seed ? `60-second Daily Caper · Seed ${seed}` : '60-second Daily Caper · instant drop-in';
+        if (submitBtn) submitBtn.textContent = 'DROP INTO CAPER STOP 1 →';
+        if (hintEl) hintEl.textContent = 'Alias pre-rolled for instant play — you get 1 free rename before Level 5.';
+      } else {
+        if (kicker) kicker.textContent = 'Character intake · one minute';
+        if (submitBtn) submitBtn.textContent = 'START IN THE DOCKS →';
+        if (hintEl) hintEl.textContent = 'Pick a noir alias above or type your own unique street name.';
+      }
     }
     if (id === 'screen-auth') { mountHeroMotion(); deferLandingArt(); }
   }
@@ -7319,6 +7334,133 @@
         : `${item.label}: refresh to check your current options.`;
     }
   }
+  // a GHOST account lives in this browser only — mountGuestClaimCard upgrades it in place (same
+  // account row, same street, §4 guest→provider) from sidebar, Profile, or peak-investment Start banners.
+  function mountGuestClaimCard(claim, { headline = 'CLAIM YOUR ACCOUNT', subtitle = "You're playing as a guest in this browser. Link your street to keep access to your progress.", compact = false, dismissKey = '' } = {}) {
+    if (!claim) return;
+    const claimState = (window.__omertaGuestClaim ||= { actor: '', email: '', code: '', codeSent: false, status: '', recoveryHtml: '' });
+    if (session?.provider !== 'guest') {
+      delete claim.dataset.guestClaimBuilt;
+      claim.innerHTML = '';
+      return;
+    }
+    const oneClick = !!rules?.auth?.xOAuth;
+    const emailOn = !!rules?.auth?.emailAuth;
+    const claimActor = String(session?.accountId || me?.id || '');
+    const claimSig = `${claimActor}:${oneClick ? 1 : 0}:${emailOn ? 1 : 0}:${compact ? 1 : 0}:${headline}`;
+    if (claimState.actor !== claimActor) {
+      claimState.actor = claimActor; claimState.email = ''; claimState.code = ''; claimState.codeSent = false; claimState.status = ''; claimState.recoveryHtml = '';
+    }
+    if (claim.dataset.guestClaimBuilt !== claimSig) {
+      claim.dataset.guestClaimBuilt = claimSig;
+      claim.innerHTML = `<div class="card" style="margin:${compact ? '0 0 10px' : '8px 0'};border-color:var(--neon);background:linear-gradient(180deg,rgba(0,229,168,.07),transparent)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="t" style="color:var(--neon)">${esc(headline)}</span>
+          ${dismissKey ? '<button type="button" class="act" data-claim-dismiss style="font-size:11px;padding:2px 8px">Later</button>' : ''}
+        </div>
+        <div class="d" style="margin-top:3px">${esc(subtitle)}</div>
+        <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+          ${oneClick ? '<button class="act cta" data-claim-x type="button">LINK TO 𝕏 →</button>' : ''}
+          <button class="act" data-claim-recovery type="button">Copy recovery code</button>
+        </div>
+        ${!oneClick && !emailOn ? '<div class="d" style="margin-top:4px">Save a backup recovery code so you can restore this street on any browser or device.</div>' : ''}
+        <div data-claim-recovery-out class="d" style="margin-top:4px;overflow-wrap:anywhere">${claimState.recoveryHtml}</div>
+        ${emailOn ? `<div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)">
+          <div class="d" style="margin-bottom:4px"><b>Link by email code</b> — keep this guest street across devices.</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <input data-claim-email-addr type="email" placeholder="you@email.com" size="20" autocomplete="email" value="${esc(claimState.email)}">
+            <button class="act" data-claim-email-start type="button">send code</button>
+            <input data-claim-email-code inputmode="numeric" maxlength="6" placeholder="6-digit code" size="10" value="${esc(claimState.code)}" class="${claimState.codeSent ? '' : 'hidden'}">
+            <button class="act prime ${claimState.codeSent ? '' : 'hidden'}" data-claim-email-verify type="button">verify &amp; link</button>
+          </div>
+          <div data-claim-email-status class="d" role="status" aria-live="polite" style="margin-top:4px">${esc(claimState.status)}</div>
+        </div>` : ''}
+        ${!compact && (oneClick || rules?.auth?.privy) ? `<details style="margin-top:6px"><summary class="d" style="cursor:pointer;color:var(--dim)">developers only: paste a raw provider token</summary>
+          <div style="margin-top:6px">
+            <select data-claim-provider><option value="x">X</option><option value="privy">Privy</option></select>
+            <input data-claim-token placeholder="provider token" size="16">
+            <button class="act" data-claim-go type="button">claim it</button>
+          </div>
+        </details>` : ''}
+      </div>`;
+      const dBtn = claim.querySelector('[data-claim-dismiss]');
+      if (dBtn && dismissKey) dBtn.onclick = () => {
+        try { localStorage.setItem('omerta_guest_save_dismissed_v1', dismissKey); } catch {}
+        claim.innerHTML = '';
+      };
+      const cx = claim.querySelector('[data-claim-x]');
+      if (cx) cx.onclick = async () => {
+        const r = await api('POST', '/v1/auth/x/start', {});
+        if (r.body?.url) location.href = r.body.url;
+        else toast(r.body?.message || 'one-click claim is not configured here yet', true);
+      };
+      const cea = claim.querySelector('[data-claim-email-addr]'), cec = claim.querySelector('[data-claim-email-code]');
+      const ces = claim.querySelector('[data-claim-email-start]'), cev = claim.querySelector('[data-claim-email-verify]');
+      if (cea) cea.oninput = () => { claimState.email = cea.value; };
+      if (cec) cec.oninput = () => { claimState.code = cec.value; };
+      if (ces) ces.onclick = async () => {
+        const email = (claim.querySelector('[data-claim-email-addr]')?.value || '').trim();
+        const st = claim.querySelector('[data-claim-email-status]');
+        if (!email) return toast('Enter an email address first.', true);
+        claimState.email = email;
+        ces.disabled = true;
+        try {
+          const r = await api('POST', '/v1/auth/email/start', { email });
+          if (r.code < 400) {
+            claimState.codeSent = true;
+            claimState.status = 'Check your email for the 6-digit code.';
+            claim.querySelector('[data-claim-email-code]')?.classList.remove('hidden');
+            cev?.classList.remove('hidden');
+            if (st) st.textContent = claimState.status;
+          } else {
+            claimState.status = r.body?.message || 'Could not send verification code.';
+            if (st) st.textContent = claimState.status;
+            toast(claimState.status, true);
+          }
+        } finally { ces.disabled = false; }
+      };
+      if (cev) cev.onclick = async () => {
+        const email = (claim.querySelector('[data-claim-email-addr]')?.value || '').trim();
+        const code = (claim.querySelector('[data-claim-email-code]')?.value || '').trim();
+        if (!email || !code) return toast('Enter both email and 6-digit code.', true);
+        cev.disabled = true;
+        try {
+          const r = await api('POST', '/v1/auth/email/verify', { email, code });
+          if (r.code < 400 && r.body?.token) {
+            claimState.email = ''; claimState.code = ''; claimState.codeSent = false; claimState.status = ''; claimState.recoveryHtml = '';
+            delete claim.dataset.guestClaimBuilt;
+            toast('Your email is linked to this street.');
+            await landToken(r);
+          } else toast(r.body?.message || 'Verification failed.', true);
+        } finally { cev.disabled = false; }
+      };
+      const crb = claim.querySelector('[data-claim-recovery]');
+      if (crb) crb.onclick = async () => {
+        const r = await api('POST', '/v1/auth/recovery-code', {});
+        const out = claim.querySelector('[data-claim-recovery-out]');
+        if (r.code < 400 && r.body?.recoveryCode) {
+          claimState.recoveryHtml = `<b style="color:var(--neon)">${esc(r.body.recoveryCode)}</b> — copy &amp; store safely (issued ${esc(new Date(r.body.issuedAt).toLocaleTimeString())}).`;
+          if (out) out.innerHTML = claimState.recoveryHtml;
+          try { await navigator.clipboard.writeText(r.body.recoveryCode); toast('Recovery code copied to clipboard — store it somewhere safe.'); }
+          catch { toast(`Recovery code issued: ${r.body.recoveryCode}`); }
+        } else toast(r.body?.message || r.body?.error || 'could not issue recovery code', true);
+      };
+      const cg = claim.querySelector('[data-claim-go]');
+      if (cg) cg.onclick = async () => {
+        const r = await api('POST', '/v1/auth/upgrade',
+          { provider: claim.querySelector('[data-claim-provider]').value, token: claim.querySelector('[data-claim-token]').value.trim() });
+        if (r.code < 400) {
+          claimState.email = ''; claimState.code = ''; claimState.codeSent = false; claimState.status = ''; claimState.recoveryHtml = '';
+          delete claim.dataset.guestClaimBuilt;
+          toast('Your account is linked. Your street and progress are saved.');
+          if (r.body?.token) await landToken(r);
+          else { session = (await api('GET', '/v1/session')).body; renderSheet(); }
+        } else toast(r.body?.message || r.body?.error, true);
+      };
+    }
+  }
+  window.__mountOmertaGuestClaim = mountGuestClaimCard;
+
   function renderSheet() {
     if (!me) return;
     if (me.unseenDeathReport) showDeath(me.unseenDeathReport);
@@ -7562,122 +7704,15 @@
       document.body.dataset.tod = hr < 5 ? 'night' : hr < 8 ? 'dawn' : hr < 18 ? 'day' : hr < 21 ? 'dusk' : 'night'; }
     if (!me.onchainCrafting && me.coach) { const cg = $('#coach-go'); if (cg) cg.onclick = () => { setTab(me.coach.tab); spotlight(SPOT[me.coach.tab]); }; }
     { const rr = $('#reroll-go'); if (rr) rr.onclick = () => act('POST', '/v1/character/reroll', {}).then(() => refresh()); }
-    // a GHOST account lives in this browser only — the claim card upgrades it in place (same
-    // account row, same street, §4 guest→provider) so a lost device doesn't mean a lost life
-    const claim = $('#claim-card');
     const claimState = (window.__omertaGuestClaim ||= { actor: '', email: '', code: '', codeSent: false, status: '', recoveryHtml: '' });
-    if (claim && session?.provider === 'guest') {
-      const oneClick = !!rules?.auth?.xOAuth;
-      const emailOn = !!rules?.auth?.emailAuth;
-      const claimActor = String(session?.accountId || me?.id || '');
-      const claimSig = `${claimActor}:${oneClick ? 1 : 0}:${emailOn ? 1 : 0}`;
-      if (claimState.actor !== claimActor) {
-        claimState.actor = claimActor; claimState.email = ''; claimState.code = ''; claimState.codeSent = false; claimState.status = ''; claimState.recoveryHtml = '';
+    const claim = $('#claim-card');
+    if (claim) {
+      if (session?.provider === 'guest') mountGuestClaimCard(claim);
+      else {
+        delete claim.dataset.guestClaimBuilt;
+        claimState.actor = ''; claimState.email = ''; claimState.code = ''; claimState.codeSent = false; claimState.status = ''; claimState.recoveryHtml = '';
+        claim.innerHTML = '';
       }
-      if (claim.dataset.guestClaimBuilt !== claimSig) {
-        claim.dataset.guestClaimBuilt = claimSig;
-        claim.innerHTML = `<div class="card" style="margin-top:8px;border-color:var(--neon)">
-          <span class="t" style="color:var(--neon)">CLAIM YOUR ACCOUNT</span>
-          <div class="d">You're playing as a guest in this browser. Link your street to keep access to your progress.</div>
-          ${oneClick
-            ? '<button class="act cta" id="claim-x">LINK TO 𝕏 →</button><div class="d" style="margin-top:4px">Authorize with X, then return here with your current street linked.</div>'
-            : '<div class="d" style="margin-top:4px">X account linking is unavailable on this server. You can keep playing as a guest.</div>'}
-          ${emailOn ? `<div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)">
-            <div class="d" style="margin-bottom:4px"><b>Link by email code</b> — keep this guest street across devices.</div>
-            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
-              <input id="claim-email-addr" type="email" placeholder="you@email.com" size="20" autocomplete="email" value="${esc(claimState.email)}">
-              <button class="act" id="claim-email-start" type="button">send code</button>
-              <input id="claim-email-code" inputmode="numeric" maxlength="6" placeholder="6-digit code" size="10" value="${esc(claimState.code)}" class="${claimState.codeSent ? '' : 'hidden'}">
-              <button class="act prime ${claimState.codeSent ? '' : 'hidden'}" id="claim-email-verify" type="button">verify &amp; link</button>
-            </div>
-            <div id="claim-email-status" class="d" role="status" aria-live="polite" style="margin-top:4px">${esc(claimState.status)}</div>
-          </div>` : ''}
-          ${oneClick || rules?.auth?.privy ? `<details style="margin-top:6px"><summary class="d" style="cursor:pointer;color:var(--dim)">developers only: paste a raw provider token</summary>
-            <div style="margin-top:6px">
-              <select id="claim-provider"><option value="x">X</option><option value="privy">Privy</option></select>
-              <input id="claim-token" placeholder="provider token" size="16">
-              <button class="act" id="claim-go">claim it</button>
-            </div>
-          </details>` : ''}
-          <div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--line)">
-            <button class="act" id="claim-recovery-btn" type="button">Generate recovery code</button>
-            <span class="d" style="margin-left:6px">Save a backup key to restore this guest street on any browser or device.</span>
-            <div id="claim-recovery-out" class="d" style="margin-top:4px;overflow-wrap:anywhere">${claimState.recoveryHtml}</div>
-          </div></div>`;
-        const cx = claim.querySelector('#claim-x');
-        if (cx) cx.onclick = async () => {
-          const r = await api('POST', '/v1/auth/x/start', {});
-          if (r.body?.url) location.href = r.body.url;
-          else toast(r.body?.message || 'one-click claim is not configured here yet', true);
-        };
-        const cea = claim.querySelector('#claim-email-addr'), cec = claim.querySelector('#claim-email-code');
-        const ces = claim.querySelector('#claim-email-start'), cev = claim.querySelector('#claim-email-verify');
-        if (cea) cea.oninput = () => { claimState.email = cea.value; };
-        if (cec) cec.oninput = () => { claimState.code = cec.value; };
-        if (ces) ces.onclick = async () => {
-          const email = (claim.querySelector('#claim-email-addr')?.value || '').trim();
-          const st = claim.querySelector('#claim-email-status');
-          if (!email) return toast('Enter an email address first.', true);
-          claimState.email = email;
-          ces.disabled = true;
-          try {
-            const r = await api('POST', '/v1/auth/email/start', { email });
-            if (r.code < 400) {
-              claimState.codeSent = true;
-              claimState.status = 'Check your email for the 6-digit code.';
-              claim.querySelector('#claim-email-code')?.classList.remove('hidden');
-              cev?.classList.remove('hidden');
-              if (st) st.textContent = claimState.status;
-            } else {
-              claimState.status = r.body?.message || 'Could not send verification code.';
-              if (st) st.textContent = claimState.status;
-              toast(claimState.status, true);
-            }
-          } finally { ces.disabled = false; }
-        };
-        if (cev) cev.onclick = async () => {
-          const email = (claim.querySelector('#claim-email-addr')?.value || '').trim();
-          const code = (claim.querySelector('#claim-email-code')?.value || '').trim();
-          if (!email || !code) return toast('Enter both email and 6-digit code.', true);
-          cev.disabled = true;
-          try {
-            const r = await api('POST', '/v1/auth/email/verify', { email, code });
-            if (r.code < 400 && r.body?.token) {
-              claimState.email = ''; claimState.code = ''; claimState.codeSent = false; claimState.status = ''; claimState.recoveryHtml = '';
-              delete claim.dataset.guestClaimBuilt;
-              toast('Your email is linked to this street.');
-              await landToken(r);
-            } else toast(r.body?.message || 'Verification failed.', true);
-          } finally { cev.disabled = false; }
-        };
-        const crb = claim.querySelector('#claim-recovery-btn');
-        if (crb) crb.onclick = async () => {
-          const r = await api('POST', '/v1/auth/recovery-code', {});
-          const out = claim.querySelector('#claim-recovery-out');
-          if (r.code < 400 && r.body?.recoveryCode) {
-            claimState.recoveryHtml = `<b style="color:var(--neon)">${esc(r.body.recoveryCode)}</b> — copy &amp; store safely (issued ${esc(new Date(r.body.issuedAt).toLocaleTimeString())}).`;
-            if (out) out.innerHTML = claimState.recoveryHtml;
-            try { await navigator.clipboard.writeText(r.body.recoveryCode); toast('Recovery code copied to clipboard — store it somewhere safe.'); }
-            catch { toast(`Recovery code issued: ${r.body.recoveryCode}`); }
-          } else toast(r.body?.message || r.body?.error || 'could not issue recovery code', true);
-        };
-        const cg = claim.querySelector('#claim-go');
-        if (cg) cg.onclick = async () => {
-          const r = await api('POST', '/v1/auth/upgrade',
-            { provider: claim.querySelector('#claim-provider').value, token: claim.querySelector('#claim-token').value.trim() });
-          if (r.code < 400) {
-            claimState.email = ''; claimState.code = ''; claimState.codeSent = false; claimState.status = ''; claimState.recoveryHtml = '';
-            delete claim.dataset.guestClaimBuilt;
-            toast('Your account is linked. Your street and progress are saved.');
-            if (r.body?.token) await landToken(r);
-            else { session = (await api('GET', '/v1/session')).body; renderSheet(); }
-          } else toast(r.body?.message || r.body?.error, true);
-        };
-      }
-    } else if (claim) {
-      delete claim.dataset.guestClaimBuilt;
-      claimState.actor = ''; claimState.email = ''; claimState.code = ''; claimState.codeSent = false; claimState.status = ''; claimState.recoveryHtml = '';
-      claim.innerHTML = '';
     }
     // THE TWO CHROME BUTTONS STATE THEIR TERMS. They sit in the always-visible row beside the money
     // figure and said only "heal" and "check in": a price with the purchase left off, and a ladder
@@ -7861,8 +7896,8 @@
     ['pvp', ic('blade'), T('g_blood')], ['family', ic('fedora'), T('g_family')], ['portfolio', ic('bank'), T('g_legit')] ];
   // ── PROGRESSIVE DISCLOSURE BY BOOK CHAPTER (new characters only; existing keep all tabs) ──
   const TAB_CHAPTER = {
-    start: 0, streets: 0, garage: 0, life: 0, city: 0, profile: 0, family: 0,
-    empire: 1, kitchen: 1, scores: 1, market: 1, pvp: 1, law: 1, pen: 1, wire: 1, crew: 1, discover: 1, portfolio: 1,
+    start: 0, streets: 0, garage: 0, life: 0, city: 0, profile: 0, family: 0, crew: 0, discover: 0,
+    empire: 1, kitchen: 1, scores: 1, market: 1, pvp: 1, law: 1, pen: 1, wire: 1, portfolio: 1,
     fieldwork: 2, map: 2, port: 2, loans: 2, den: 2, boxing: 2, races: 2, store: 2, speakeasy: 2, stable: 2,
     estate: 3, deeds: 3, world: 3, desk: 3, business: 3,
     deck: 99,
@@ -11900,18 +11935,6 @@ async function renderStart() {
           <button type="button" class="act prime" id="start-collect-all">Collect All${rd.collectAll.totalCash > 0 ? ` ($${fmt(rd.collectAll.totalCash)})` : ''} →</button>
         </div>` : ''}
       </section>` : '';
-    const activationCard = (!firstJobBeat && rd?.activation?.active && Array.isArray(rd.activation.steps) && rd.activation.steps.length) ? `
-      <section class="card" id="start-activation-card" aria-label="First 5 Levels Guide" style="margin-bottom:12px;border-color:var(--neon)">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-          <span class="t" style="color:var(--neon)">First 5 Levels — Hit the Ground Running</span>
-          <span class="chip good">${fmt(rd.activation.completedCount)}/${fmt(rd.activation.totalSteps)} done</span>
-        </div>
-        <div style="margin-top:6px">${rd.activation.steps.map((actStep) => `
-          <div class="row" style="padding:4px 0;border-bottom:1px solid #1a1a22;gap:8px">
-            <span>${actStep.done ? '✓' : '○'} <b style="${actStep.done ? 'color:var(--dim);text-decoration:line-through' : ''}">${esc(actStep.label)}</b>${!actStep.done && actStep.target > 1 ? ` <span class="d">(${fmt(actStep.progress)}/${fmt(actStep.target)})</span>` : ''}</span>
-            ${actStep.done ? '<span class="chip good">done</span>' : `<button type="button" class="act prime" data-go-tab="${esc(actStep.tab)}">Go →</button>`}
-          </div>`).join('')}</div>
-      </section>` : '';
     const fpCoop = dy.flashpointCoop || null;
     const showFpCoopCard = !firstJobBeat && Number(me?.level || 1) >= 2 && fpCoop && !fpCoop.settled && !fpCoop.joinedRole && Number(fpCoop.filledCount || 0) < Number(fpCoop.totalRoles || 4);
     const flashpointCoopCard = showFpCoopCard ? `
@@ -12079,8 +12102,8 @@ async function renderStart() {
       </div>` : `
       <div class="card" style="border-color:var(--gold);margin-bottom:12px">
         <span class="t">${ptName}</span>
-        <span class="chip">tonight ${ptHour(pt.hour)}</span>
-        ${pt.opensSeconds ? `<span class="chip">opens ${mins(pt.opensSeconds)}</span>` : ''}
+        <span class="chip">windows ${Array.isArray(pt.hours) && pt.hours.length > 1 ? pt.hours.map((h) => ptHour(h)).join(' · ') : ptHour(pt.hour)}</span>
+        ${pt.opensSeconds ? `<span class="chip">next in ${mins(pt.opensSeconds)}</span>` : ''}
         <div class="d">${ptHappy
           ? 'Tonight the house buys rounds for one hour — be at the bar.'
           : ptSiege
@@ -12385,10 +12408,28 @@ async function renderStart() {
     const tonightsSheetCard = (!firstJobBeat && window.OmertaUiHubs?.renderTonightsSheet)
       ? window.OmertaUiHubs.renderTonightsSheet(me, hm, { baseUrl: rules?.share?.gameUrl || location.origin, xHandle: rules?.share?.xHandle || '' })
       : '';
-    const noviceStartMode = lvlNow <= 2 && !ob.gameplayDone && !me?.onchainCrafting && Number(me?.jailSeconds || 0) <= 0;
-    const noviceFocusCard = (noviceStartMode && window.OmertaStartHelpers?.renderNoviceFocusCard)
-      ? window.OmertaStartHelpers.renderNoviceFocusCard({ lvlNow, firstJobClaimed, hasPath: Boolean(me?.path) })
+    const tonightsThreeMovesCard = (!firstJobBeat && window.OmertaStartHelpers?.renderTonightsThreeMoves)
+      ? window.OmertaStartHelpers.renderTonightsThreeMoves(dy.tonight, { canAct: canActOnStart })
       : '';
+    const m1ReadyForFb = !me?.gun && lvlNow >= 2 && Number(me?.stats?.muscle || 5) >= 5 && !(Number(me?.missionSeconds || 0) > 0);
+    const firstBloodStartCard = window.OmertaStartHelpers?.renderFirstBloodCard
+      ? window.OmertaStartHelpers.renderFirstBloodCard(me, { m1Ready: m1ReadyForFb, canAct: canActOnStart })
+      : '';
+    const noviceStartMode = lvlNow <= 2 && !ob.gameplayDone && !me?.onchainCrafting && Number(me?.jailSeconds || 0) <= 0;
+    const noviceFocusCard = (noviceStartMode && !firstJobBeat && window.OmertaStartHelpers?.renderNoviceFocusCard)
+      ? window.OmertaStartHelpers.renderNoviceFocusCard({ lvlNow, firstJobClaimed, caperDone: Boolean(dy?.tonight?.caperDoneToday) })
+      : '';
+    const alertsDismissed = (() => { try { return localStorage.getItem('omerta_alerts_nudge_dismissed_v1') === '1'; } catch { return false; } })();
+    const returnAlertsNudgeHtml = (!alertsDismissed && (firstJobClaimed || lvlNow >= 2) && !isPushActive() && pushSupported() && rules?.push?.publicKey && typeof Notification !== 'undefined' && Notification.permission === 'default' && window.OmertaStartHelpers?.renderReturnAlertsNudge)
+      ? window.OmertaStartHelpers.renderReturnAlertsNudge()
+      : '';
+    const guestSaveMilestone = session?.provider === 'guest'
+      ? (me?.path ? 'path' : (lvlNow >= 3 ? 'lvl3' : (firstJobClaimed || lvlNow >= 2 ? 'lvl2' : '')))
+      : '';
+    const guestSaveDismissed = (() => { try { return localStorage.getItem('omerta_guest_save_dismissed_v1') || ''; } catch { return ''; } })();
+    const showGuestSaveBanner = Boolean(guestSaveMilestone && guestSaveDismissed !== guestSaveMilestone);
+    const opsLedgerInner = `${!firstJobBeat && !showDigestCard ? paperCard : ''}${morningBriefingCard}${bookStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}`;
+    const opsLedgerHasCritical = alertsList.some((a) => a.severity === 'critical');
     const secondaryStartBoards = `
       ${rookieBoostSpotlight}
       ${nextCrime ? `<p class="d">Next crime unlock at level ${nextCrime.level}: ${nextCrime.names.map(esc).join(', ')}. <button class="act" data-go-tab="streets">Work toward this unlock</button></p>` : ''}
@@ -12398,20 +12439,25 @@ async function renderStart() {
         <div class="row" style="flex-wrap:wrap;gap:6px">${waiting.destinations.map(d=>`<button class="act" data-go-tab="${d.tab}">${esc(d.label)}</button>`).join('')}${typeof Notification !== 'undefined' && Notification.permission === 'default' ? '<button class="act" type="button" onclick="document.getElementById(\'btn-alerts\')?.click()">Alert me when clocks clear</button>' : ''}</div></details>` : ''}
       ${(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}
       <details class="start-tour"><summary>Find your path through the city</summary><div id="start-tour-content"></div></details>
-      ${(!isPushActive() && pushSupported() && rules?.push?.publicKey && typeof Notification !== 'undefined' && Notification.permission === 'default' && window.OmertaStartHelpers?.renderReturnAlertsNudge) ? window.OmertaStartHelpers.renderReturnAlertsNudge() : ''}
-      <div class="start-daily">${!firstJobBeat && !showDigestCard ? paperCard : ''}${activationCard}${returnDigestCard}${morningBriefingCard}${flashpointCoopCard}${bookStartCard}${dilemmaStartCard}${alertsCard}${skylineCard}${streakCard}${dayCard}${payrollCard}</div>
+      <div class="start-daily">${returnDigestCard}${flashpointCoopCard}${dilemmaStartCard}${tonightsThreeMovesCard && opsLedgerInner.trim()
+        ? `<details id="start-ops-ledger" class="card" style="margin-bottom:12px"${opsLedgerHasCritical ? ' open' : ''}><summary style="cursor:pointer"><b>Full Daily Ledger &amp; Desk</b> <span class="d">(Book, Streak, Payroll, Briefing &amp; ${alertsList.length} alert${alertsList.length === 1 ? '' : 's'})</span></summary><div style="margin-top:10px">${opsLedgerInner}</div></details>`
+        : opsLedgerInner}</div>
       ${sect('start-missions', 'Family missions', 'Story jobs, requirements, and rewards', missionsMarkup, Boolean(ob.allDone || Number(me?.level || 1) >= 2))}
       ${sect('start-outreach', 'Your crew starts with a name', `Overdrives, referral links, sharing, and the recruiters${ob.referral?.canClaim ? ' · name who sent you' : ''}`, outreachMarkup)}
       ${sect('start-city', 'Around the city', 'Events, the weekly bulletin, and your people', `${primeCard}${bulletinBanner}${chronicleCard}${eventStrip}${resultsStrip}${!(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}`)}
       ${lvlNow < 5 ? sect('start-later', 'Later in the City', 'Roadmap, Career, Crypto Mint &amp; Standing (opens up as you climb)', laterSections) : laterSections}`;
     t.innerHTML = `
       ${activeBoostStartBanner}
+      ${firstBloodStartCard}
+      ${noviceStartMode ? '' : tonightsThreeMovesCard}
       ${noviceStartMode ? '' : tonightsSheetCard}
       ${recovery.length ? `<section class="card" aria-label="Recovery options"><span class="t">Return to play</span>
         ${recovery.map(step=>`<div class="row"><span>${esc(step.label)} · ${mins(step.seconds)}</span><button class="act" data-go-tab="${step.tab}">Review options</button></div>`).join('')}</section>` : ''}
       ${noviceFocusCard}
       ${firstJobCard}
       ${roadTo5Ribbon}
+      ${showGuestSaveBanner ? '<div id="start-guest-save-banner"></div>' : ''}
+      ${returnAlertsNudgeHtml}
       ${!ob.allDone && obTasks.length ? `<section class="start-first-week" aria-labelledby="start-week-title">
         <div class="start-week-heading"><div><p class="start-eyebrow">YOUR FIRST WEEK</p><h2 id="start-week-title">Make Your Bones</h2></div>
           <span class="chip">${ob.claimed || 0} / ${ob.total || obTasks.length} complete</span></div>
@@ -12456,6 +12502,42 @@ async function renderStart() {
 
 `;
     wireSects(t);
+    const guestSaveSlot = t.querySelector('#start-guest-save-banner');
+    if (guestSaveSlot && showGuestSaveBanner && typeof window.__mountOmertaGuestClaim === 'function') {
+      window.__mountOmertaGuestClaim(guestSaveSlot, {
+        headline: 'SAVE YOUR STREET BEFORE YOU CLOSE THIS TAB',
+        subtitle: `You're on Level ${lvlNow} as a guest. Link X, verify an email code, or copy a recovery key so you never lose your street across devices.`,
+        compact: true,
+        dismissKey: guestSaveMilestone,
+      });
+    }
+    const alertsDismissBtn = t.querySelector('#start-alerts-dismiss');
+    if (alertsDismissBtn) alertsDismissBtn.onclick = () => {
+      try { localStorage.setItem('omerta_alerts_nudge_dismissed_v1', '1'); } catch {}
+      t.querySelector('#start-alerts-nudge')?.remove();
+    };
+    t.querySelectorAll('[data-t3-caper]').forEach((b) => {
+      b.onclick = () => {
+        const capEl = t.querySelector('[data-ux-progression="caper"], .ux-fl-caper');
+        if (capEl) {
+          capEl.scrollIntoView?.({ behavior: REDUCED ? 'auto' : 'smooth', block: 'center' });
+          capEl.querySelector('button.prime, button')?.focus?.({ preventScroll: true });
+        }
+      };
+    });
+    t.querySelectorAll('[data-t3-path]').forEach((b) => {
+      b.onclick = () => {
+        let payload = {};
+        try { payload = JSON.parse(b.dataset.t3Body || '{}'); } catch {}
+        act(b.dataset.t3Method || 'POST', b.dataset.t3Path, payload).then(() => renderStart());
+      };
+    });
+    t.querySelectorAll('[data-fb-m1]').forEach((b) => {
+      b.onclick = () => act('POST', '/v1/missions/m1', {}).then(() => renderStart());
+    });
+    t.querySelectorAll('[data-fb-jump]').forEach((b) => {
+      b.onclick = () => act('POST', `/v1/streets/${encodeURIComponent(b.dataset.fbJump)}/jump`, { intent: 'standard' }).then(() => renderStart());
+    });
     const fj = t.querySelector('#start-first-job-go');
     if (fj) fj.onclick = () => act('POST', '/v1/crimes/pick', { approach: 'standard' }).then(() => renderStart());
     const fjc = t.querySelector('#start-first-job-claim');
@@ -12803,6 +12885,15 @@ async function renderStart() {
     const blurb = `Generation ${p.generation} of ${art(esc(p.dynasty || p.name))} line. ${p.days < 1 ? 'Stepped off the bus today' : `${p.days} day${p.days === 1 ? '' : 's'} in the city`}, level ${p.level}${p.kills ? `, ${p.kills} ${p.kills === 1 ? 'body' : 'bodies'} on the account` : ''}. ${famLine} ${p.honorTier}.${p.recruitsTotal ? ` Brought ${p.recruitsTotal} soul${p.recruitsTotal === 1 ? '' : 's'} to the city.` : ''}`;
     t.innerHTML = `
       ${window.OmertaUiHubs?.renderHubBar ? window.OmertaUiHubs.renderHubBar('profile', 'syndicate') : ''}
+      <div id="profile-claim-card"></div>
+      ${p.freeRookieRenameAvailable ? `<div class="card" id="prof-rookie-rename" style="margin-bottom:8px;border-color:var(--gold)">
+        <span class="t" style="color:var(--gold)">1× Free Rookie Street Rename (Before Level 5)</span>
+        <div class="d" style="margin:3px 0 6px">Rolled an instant alias to jump into the Daily Caper? Lock in your real street name for $0 before Level 5.</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+          <input id="prof-rename-in" maxlength="24" placeholder="new street name (2–24 chars)" value="${esc(p.name)}" style="flex:1;min-width:160px">
+          <button type="button" class="act prime" id="prof-rename-go">Rename free →</button>
+        </div>
+      </div>` : ''}
       ${decisionCard('Death and inheritance', [
         'Seal a free Bloodline Trust Will below to pass 30% of cleared bank cash (up to $250,000) to your heir, re-seat your heir as a soldier in a surviving Family (or Boss of a solo Family), and carry 25% of your Regimen training + 2× Ancestor Muscle Memory.',
         'Kept at account level: the bloodline, prestige, mastery legend, Street Deeds, Estate wings, and any gun/car locked inside a Compound Family Vault Annex ($5M cash on The Estate).',
@@ -12935,6 +13026,20 @@ async function renderStart() {
       </div>
       </div>`;
     const cp = t.querySelector('#prof-copy');
+    if (typeof window.__mountOmertaGuestClaim === 'function') {
+      window.__mountOmertaGuestClaim(t.querySelector('#profile-claim-card'), {
+        headline: 'SAVE YOUR STREET',
+        subtitle: "You're playing as a guest in this browser. Link X, verify an email code, or copy a backup recovery code so your street, Caper streak, and prestige stay saved.",
+      });
+    }
+    const rrn = t.querySelector('#prof-rename-go');
+    if (rrn) rrn.onclick = () => {
+      const nextName = (t.querySelector('#prof-rename-in')?.value || '').trim();
+      if (nextName.length < 2) return toast('Pick a street name (2–24 characters).', true);
+      act('POST', '/v1/vanity/name', { name: nextName, rookieFree: true }).then((r) => {
+        if (r && r.code < 400) renderProfile();
+      });
+    };
     if (cp) cp.onclick = async () => {
       try { await navigator.clipboard.writeText(link); toast('your link is on the clipboard — put it somewhere loud.'); }
       catch { toast(link); } // no clipboard permission → show it instead
@@ -13297,11 +13402,11 @@ async function renderStart() {
         me.activeBoost.nerveRegenMult > 1 ? `+${Math.round((me.activeBoost.nerveRegenMult - 1) * 100)}% nerve regen` : null,
       ].filter(Boolean).join(' · ')}</span>
     </div>` : '';
-    const firstBloodBanner = (me?.firstBlood?.active && me.firstBlood.rivalId) ? `<div class="card" style="border-color:var(--blood);background:linear-gradient(180deg,rgba(192,57,43,.10),transparent);margin-bottom:8px">
-      <span class="t" style="color:var(--bad)">🩸 FIRST BLOOD — ${esc(me.firstBlood.rivalName)} OWES YOU</span>
-      <div class="d">Your scripted street rival is waiting. Jump them now for a guaranteed payday, respect burst, and a free <b>Hip Flask (+3 nerve)</b>.</div>
-      <div style="margin-top:6px"><button type="button" class="act prime" id="st-firstblood-jump"${groundOff('Jumping your First Blood rival')}>Jump ${esc(me.firstBlood.rivalName)} now →</button></div>
-    </div>` : '';
+    const stCanAct = !(me?.jailSeconds > 0) && !(me?.hospSeconds > 0) && !(me?.safeSeconds > 0) && !(Number(me?.law?.witproSeconds) > 0);
+    const stM1Ready = !me?.gun && lvl >= 2 && Number(me?.stats?.muscle || 5) >= 5 && !(Number(me?.missionSeconds || 0) > 0);
+    const firstBloodBanner = (me?.firstBlood?.active && me.firstBlood.rivalId && window.OmertaStartHelpers?.renderFirstBloodCard)
+      ? window.OmertaStartHelpers.renderFirstBloodCard(me, { m1Ready: stM1Ready, canAct: stCanAct })
+      : '';
     const firstSkillCard = (lvl >= 4 && Number(me?.unspentSkillPoints || 0) >= 1 && Number(me?.skillsCount || 0) === 0) ? `<div class="card" style="border-color:var(--gold);background:linear-gradient(180deg,rgba(232,179,75,.08),transparent);margin-bottom:8px">
       <span class="t" style="color:var(--gold)">⚡ LEVEL 4 UNLOCK — PICK YOUR FIRST STREET EDGE</span>
       <div class="d">You earned your first skill point. Pick a permanent combat, stealth, or hauling edge right here:</div>
@@ -13851,6 +13956,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     t.querySelectorAll('[data-drill]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/regimen/drill/${b.dataset.drill}`, {}).then(() => renderStreets()));
     { const fc = t.querySelector('#fp-claim'); if (fc) fc.onclick = () => act('POST', '/v1/streets/flashpoint/claim', {}).then(() => renderStreets()); }
+    t.querySelectorAll('[data-fb-m1]').forEach((b) => b.onclick = () => act('POST', '/v1/missions/m1', {}).then(() => renderStreets()));
+    t.querySelectorAll('[data-fb-jump]').forEach((b) => b.onclick = () => act('POST', `/v1/streets/${encodeURIComponent(b.dataset.fbJump)}/jump`, { intent: 'standard' }).then(() => renderStreets()));
     { const fbBtn = t.querySelector('#st-firstblood-jump'); if (fbBtn && me?.firstBlood?.rivalId) fbBtn.onclick = () => act('POST', `/v1/streets/${me.firstBlood.rivalId}/jump`, { intent: 'standard' }).then(() => renderStreets()); }
     t.querySelectorAll('[data-quickskill]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/skills/${b.dataset.quickskill}`, {}).then(() => renderStreets()));
@@ -18521,6 +18628,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
   const uxContext = {
     getState: () => ({ me: me ? { ...me, accountId: session?.accountId || me.id } : null, rules, currentTab, session, tabs: TABS,
+      isSimpleMode: simpleMode(), isTabUnlocked: tabUnlockedInChapter,
       venues: Object.entries(TABS).map(([tab, name]) => ({ id: tab, name, tab })) }),
     read: api.bind(null, 'GET'), navigate: setTab, notify: toast, action: act,
     getOrigin: () => lastPressRect, syncAudio: () => AMBIENT.sync(), celebrate: playCine,
