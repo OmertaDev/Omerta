@@ -1,7 +1,7 @@
 import type { DomainValue } from '../types.ts';
 import * as Push from '../push.ts';
 import * as Dispatch from '../dispatch.ts';
-import { GameError, track } from '../game.ts';
+import { GameError } from '../game.ts';
 import { alertChannelBodySchema } from '../schemas.ts';
 
 function validatePushSubscription(raw: DomainValue) {
@@ -26,11 +26,8 @@ function validatePushSubscription(raw: DomainValue) {
 }
 
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
-  app.post('/v1/push/subscribe', { preHandler: auth }, async (req: DomainValue) => {
-    const out = await Push.saveSubscription(pool, req.user.sub, validatePushSubscription(req.body?.subscription ?? req.body));
-    if (out?.ok) await track(pool, req.user.sub, 'funnel_push_enabled', { channel: 'webpush' }).catch(() => {});
-    return out;
-  });
+  app.post('/v1/push/subscribe', { preHandler: auth }, async (req: DomainValue) =>
+    Push.saveSubscription(pool, req.user.sub, validatePushSubscription(req.body?.subscription ?? req.body)));
   app.post('/v1/push/unsubscribe', { preHandler: auth }, async (req: DomainValue) => {
     const endpoint = req.body?.endpoint;
     if (endpoint !== undefined && endpoint !== null && (typeof endpoint !== 'string' || !endpoint.trim() || endpoint.length > 2048)) {
@@ -40,11 +37,8 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   });
   app.get('/v1/alerts/channels', { preHandler: auth }, async (req: DomainValue) =>
     Push.listAlertChannels(pool, req.user.sub));
-  app.post('/v1/alerts/channels', { preHandler: auth, schema: { body: alertChannelBodySchema } }, async (req: DomainValue) => {
-    const out = await Push.saveAlertChannel(pool, req.user.sub, req.body);
-    if (out?.ok) await track(pool, req.user.sub, 'funnel_push_enabled', { channel: out.kind }).catch(() => {});
-    return out;
-  });
+  app.post('/v1/alerts/channels', { preHandler: auth, schema: { body: alertChannelBodySchema } }, async (req: DomainValue) =>
+    Push.saveAlertChannel(pool, req.user.sub, req.body));
   app.delete('/v1/alerts/channels/:kind', { preHandler: auth }, async (req: DomainValue) => {
     const kind = String(req.params.kind || '').trim().toLowerCase();
     if (!['discord', 'telegram'].includes(kind)) {

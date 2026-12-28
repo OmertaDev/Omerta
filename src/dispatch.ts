@@ -263,7 +263,7 @@ export async function sweepDispatch(pool: DbPool) {
     cursor = String(cands[cands.length - 1].account_id);
 
     const candIds = cands.map((c: DomainValue) => c.account_id);
-    const acts = await pool.query("SELECT account_id, MAX(at) last FROM telemetry WHERE account_id = ANY($1::text[]) AND event NOT LIKE 'funnel_%' AND event <> 'website_count' GROUP BY account_id", [candIds]);
+    const acts = await pool.query('SELECT account_id, MAX(at) last FROM telemetry WHERE account_id = ANY($1::text[]) GROUP BY account_id', [candIds]);
     const lastActive = new Map(acts.rows.map((r: DomainValue) => [r.account_id, new Date(r.last).getTime()]));
 
     for (const c of cands) {

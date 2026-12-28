@@ -662,27 +662,78 @@ export async function funnelStats(pool: DbPool) {
   const [allTime, last30d, last7d] = await Promise.all([cohortFor(null), cohortFor(30), cohortFor(7)]);
   const cohorts = { allTime, last30d, last7d };
   const earlyFunnelFor = async (days: number) => {
-    const fRows = (await pool.query(
-      `SELECT t.event, COUNT(DISTINCT t.account_id)::int AS accounts
-         FROM telemetry t
-         LEFT JOIN account_persistent ap ON ap.account_id = t.account_id
-        WHERE t.at >= now() - interval '${days} days'
-          AND t.event IN ('funnel_guest_created','funnel_char_created','funnel_first_crime','caper_start','funnel_guest_claimed','funnel_push_enabled')
-          AND NOT COALESCE(ap.agent_flag, false)
-          AND NOT COALESCE(ap.npc_flag, false)
-        GROUP BY t.event`,
-    )).rows;
-    const counts: Record<string, number> = {
-      guestCreated: 0, charCreated: 0, firstCrime: 0, caperStarted: 0, guestClaimed: 0, pushEnabled: 0,
+    const cutoff = new Date(Date.now() - days * 86_400_000);
+    const [acctQ, charQ, crimeQ, caperQ, claimedQ, pushQ] = await Promise.all([
+      pool.query(
+        `SELECT COUNT(*)::int AS n
+           FROM accounts a
+           LEFT JOIN account_persistent ap ON ap.account_id = a.id
+          WHERE a.created_at >= $1
+            AND NOT COALESCE(ap.agent_flag, false)
+            AND NOT COALESCE(ap.npc_flag, false)`,
+        [cutoff],
+      ),
+      pool.query(
+        `SELECT COUNT(DISTINCT c.account_id)::int AS n
+           FROM characters c
+           LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
+          WHERE c.created_at >= $1
+            AND NOT c.is_npc
+            AND NOT COALESCE(ap.agent_flag, false)
+            AND NOT COALESCE(ap.npc_flag, false)`,
+        [cutoff],
+      ),
+      pool.query(
+        `SELECT COUNT(DISTINCT t.account_id)::int AS n
+           FROM telemetry t
+           LEFT JOIN account_persistent ap ON ap.account_id = t.account_id
+          WHERE t.event = 'crime_attempt'
+            AND t.at >= $1
+            AND NOT COALESCE(ap.agent_flag, false)
+            AND NOT COALESCE(ap.npc_flag, false)`,
+        [cutoff],
+      ),
+      pool.query(
+        `SELECT COUNT(DISTINCT dr.account_id)::int AS n
+           FROM daily_caper_runs dr
+           LEFT JOIN account_persistent ap ON ap.account_id = dr.account_id
+          WHERE dr.started_at >= $1
+            AND NOT dr.is_agent
+            AND NOT COALESCE(ap.agent_flag, false)
+            AND NOT COALESCE(ap.npc_flag, false)`,
+        [cutoff],
+      ),
+      pool.query(
+        `SELECT COUNT(*)::int AS n
+           FROM accounts a
+           LEFT JOIN account_persistent ap ON ap.account_id = a.id
+          WHERE a.created_at >= $1
+            AND a.auth_provider <> 'guest'
+            AND NOT COALESCE(ap.agent_flag, false)
+            AND NOT COALESCE(ap.npc_flag, false)`,
+        [cutoff],
+      ),
+      pool.query(
+        `SELECT COUNT(DISTINCT s.account_id)::int AS n
+           FROM (
+             SELECT account_id FROM push_subscriptions WHERE created_at >= $1
+             UNION
+             SELECT account_id FROM alert_channels WHERE enabled AND created_at >= $1
+           ) s
+           LEFT JOIN account_persistent ap ON ap.account_id = s.account_id
+          WHERE NOT COALESCE(ap.agent_flag, false)
+            AND NOT COALESCE(ap.npc_flag, false)`,
+        [cutoff],
+      ),
+    ]);
+    const counts = {
+      guestCreated: Number(acctQ.rows[0]?.n || 0),
+      charCreated: Number(charQ.rows[0]?.n || 0),
+      firstCrime: Number(crimeQ.rows[0]?.n || 0),
+      caperStarted: Number(caperQ.rows[0]?.n || 0),
+      guestClaimed: Number(claimedQ.rows[0]?.n || 0),
+      pushEnabled: Number(pushQ.rows[0]?.n || 0),
     };
-    for (const r of fRows) {
-      if (r.event === 'funnel_guest_created') counts.guestCreated = Number(r.accounts || 0);
-      else if (r.event === 'funnel_char_created') counts.charCreated = Number(r.accounts || 0);
-      else if (r.event === 'funnel_first_crime') counts.firstCrime = Number(r.accounts || 0);
-      else if (r.event === 'caper_start') counts.caperStarted = Number(r.accounts || 0);
-      else if (r.event === 'funnel_guest_claimed') counts.guestClaimed = Number(r.accounts || 0);
-      else if (r.event === 'funnel_push_enabled') counts.pushEnabled = Number(r.accounts || 0);
-    }
     const base = Math.max(counts.guestCreated, counts.charCreated);
     const rate = (n: number, denom: number) => (denom > 0 ? Math.round((n / denom) * 1000) / 10 : 0);
     return {
@@ -1395,8 +1446,6 @@ async function sweepCapoPage(client: PoolClientLike, pageSize: DomainValue) {
           WHERE ch.account_id=a.account_id AND ch.alive AND ch.respect >= ${Number(thr)})
         AND EXISTS (SELECT 1 FROM telemetry recent
           WHERE recent.account_id=a.account_id
-            AND recent.event NOT LIKE 'funnel_%'
-            AND recent.event <> 'website_count'
             AND recent.at > now() - interval '${Number(CAPO.RETAIN_DAYS)} days')`;
   const prechain = referralPrechainMode();
   const identityClause = prechain

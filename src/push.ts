@@ -777,7 +777,7 @@ export async function sweepPush(pool: DbPool) {
   let activeFilterSql = '';
   if (activeMin > 0) {
     params.push(new Date(Date.now() - activeMin * 60000));
-    activeFilterSql = `\n        AND NOT EXISTS (SELECT 1 FROM telemetry t WHERE t.account_id = c.account_id AND t.event NOT LIKE 'funnel_%' AND t.event <> 'website_count' AND t.at > $${params.length})`;
+    activeFilterSql = `\n        AND NOT EXISTS (SELECT 1 FROM telemetry t WHERE t.account_id = c.account_id AND t.at > $${params.length})`;
   }
   const rows = (await pool.query(
     `SELECT n.id, n.type, n.payload, c.account_id

@@ -115,11 +115,6 @@ export const NON_ENGAGEMENT = [
   'path_result_view',
   'path_cta_click',
   'path_share',
-  'funnel_guest_created',
-  'funnel_char_created',
-  'funnel_first_crime',
-  'funnel_guest_claimed',
-  'funnel_push_enabled',
 ];
 
 // Passive/system telemetry events emitted outside player actions (not exported in NON_ENGAGEMENT
@@ -128,11 +123,6 @@ const PASSIVE_EVENTS = new Set([
   'death',
   'mod_kill_reason',
   'economy_payout_bound',
-  'funnel_guest_created',
-  'funnel_char_created',
-  'funnel_first_crime',
-  'funnel_guest_claimed',
-  'funnel_push_enabled',
 ]);
 
 const EVENT_TO_SYSTEM = (() => {
