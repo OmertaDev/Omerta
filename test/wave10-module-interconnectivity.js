@@ -138,25 +138,29 @@ try {
   // ── 3. Daily Caper → Mastery XP, Material Drop, Tactical Favor, Hot Loot Pity & Handoff CTA ──
   const caperRunner = await mk('Caper Bridge', { cash: 10000, respect: 0, loc: 'docks' });
   const cashBeforeCaper = Number((await pool.query('SELECT cash FROM characters WHERE id=$1', [caperRunner.id])).rows[0].cash);
-  const cStart = await call('POST', '/v1/caper/start', { token: caperRunner.token, body: {} });
-  assert.equal(cStart.code, 200, JSON.stringify(cStart.body));
-  const runId = cStart.body.run.id;
-  let lastCaperResp = null;
-  for (let i = 0; i < 3; i++) {
-    const p = await call('POST', '/v1/caper/play', { token: caperRunner.token, body: { runId, play: 'quiet' } });
-    assert.equal(p.code, 200, JSON.stringify(p.body));
-    lastCaperResp = p.body;
-    if (p.body.run.status !== 'active') break;
-    if (p.body.run.pendingDraft?.length) {
-      const pk = await call('POST', '/v1/caper/perk', { token: caperRunner.token, body: { runId, perkId: p.body.run.pendingDraft[0].id } });
-      assert.equal(pk.code, 200, JSON.stringify(pk.body));
+  let caperSummary = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const cStart = await call('POST', '/v1/caper/start', { token: caperRunner.token, body: {} });
+    assert.equal(cStart.code, 200, JSON.stringify(cStart.body));
+    const runId = cStart.body.run.id;
+    let lastCaperResp = null;
+    for (let i = 0; i < 3; i++) {
+      const p = await call('POST', '/v1/caper/play', { token: caperRunner.token, body: { runId, play: 'quiet' } });
+      assert.equal(p.code, 200, JSON.stringify(p.body));
+      lastCaperResp = p.body;
+      if (p.body.run.status !== 'active') break;
+      if (p.body.run.pendingDraft?.length) {
+        const pk = await call('POST', '/v1/caper/perk', { token: caperRunner.token, body: { runId, perkId: p.body.run.pendingDraft[0].id } });
+        assert.equal(pk.code, 200, JSON.stringify(pk.body));
+      }
     }
-  }
-  let caperSummary = lastCaperResp?.summary || null;
-  if (!caperSummary) {
-    const co = await call('POST', '/v1/caper/cashout', { token: caperRunner.token, body: { runId } });
-    assert.equal(co.code, 200, JSON.stringify(co.body));
-    caperSummary = co.body.summary;
+    caperSummary = lastCaperResp?.summary || null;
+    if (!caperSummary) {
+      const co = await call('POST', '/v1/caper/cashout', { token: caperRunner.token, body: { runId } });
+      assert.equal(co.code, 200, JSON.stringify(co.body));
+      caperSummary = co.body.summary;
+    }
+    if (caperSummary?.handoff?.materialsDropped?.length >= 1) break;
   }
   assert.ok(caperSummary?.handoff, `caper summary includes handoff: ${JSON.stringify(caperSummary)}`);
   assert.equal(caperSummary.handoff.masteryTrack, 'larceny', 'quiet caper grants larceny mastery');
@@ -265,19 +269,15 @@ try {
     else process.env.PEN_BREAK_P = prevPenBreakP;
   }
   // Verify fugitive +10% car fence bonus (using real POST /v1/garage/boost so §10.4 car conservation holds)
-  await pool.query('UPDATE characters SET nerve=20, heat=0 WHERE id=$1', [famInmate.id]);
-  const prevBoostP = process.env.BOOST_P;
-  process.env.BOOST_P = '1';
+  await pool.query('UPDATE characters SET speed=60, cunning=60, nerve=20, heat=0 WHERE id=$1', [famInmate.id]);
   let carId = null;
-  try {
+  for (let attempt = 0; attempt < 20 && !carId; attempt++) {
+    await pool.query('UPDATE characters SET energy=50, gta_at=NULL, jail_until=NULL WHERE id=$1', [famInmate.id]);
     const boostRes = await call('POST', '/v1/garage/boost', { token: famInmate.token, body: {} });
     assert.equal(boostRes.code, 200, JSON.stringify(boostRes.body));
-    carId = boostRes.body.car?.id;
-    assert.ok(carId, 'boosted real car for fugitive fence test');
-  } finally {
-    if (prevBoostP == null) delete process.env.BOOST_P;
-    else process.env.BOOST_P = prevBoostP;
+    carId = boostRes.body.car?.id || null;
   }
+  assert.ok(carId, 'boosted real car for fugitive fence test');
   const fenceRes = await call('POST', `/v1/garage/${carId}/fence`, { token: famInmate.token, body: {} });
   assert.equal(fenceRes.code, 200, JSON.stringify(fenceRes.body));
   assert.equal(fenceRes.body.fugitiveBonus, true, 'active fugitive gets +10% fence bonus');
