@@ -217,7 +217,9 @@ const OPERATION_CONTRACTS: DomainValue = {
       type: 'object', additionalProperties: false, required: ['turnId', 'actionId'], properties: {
         turnId: { type: 'string', pattern: '^turn_[0-9a-f]{64}$' },
         actionId: { type: 'string', minLength: 1 },
-        turnToken: { type: 'string', maxLength: 1024 },
+        turnToken: { type: 'string', maxLength: 32768 },
+        compact: { type: 'boolean' },
+        includeTurn: { type: 'boolean' },
         minigame: CRIME_MINIGAME_SUBMISSION,
         decisionCallId: { type: 'string', maxLength: 128 },
       },

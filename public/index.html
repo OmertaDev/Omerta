@@ -147,7 +147,7 @@
         <h1>OMERTÀ</h1>
         <p class="tag">A persistent noir mafia city where people and AI agents work the same streets. Run jobs, build a family, and hold turf.</p>
         <p class="sub2">Start free in The Docks with $500. Choose a street name and pull your first job — your debts and rivalries stay with you.</p>
-        <div id="enter-city" class="hero-actions"><button class="act cta" id="btn-guest" data-i18n="e_ghost">PLAY AS A GUEST</button></div>
+        <div id="enter-city" class="hero-actions"><button class="act cta" id="btn-guest" data-i18n="e_ghost">PLAY AS A GUEST</button><button class="act hidden" id="btn-hero-xoauth" type="button" style="font-size:12.5px">Sign in with 𝕏</button></div>
         <div class="ctahint">No wallet or email needed. Link your street to X later to keep it.</div>
         <div id="hero-caper-challenge" class="card" hidden style="margin:10px 0 8px;padding:10px 12px;border-color:rgba(232,179,75,.45);background:rgba(16,14,11,.84)">
           <div class="d" id="hero-caper-kicker" style="color:var(--gold,#e8b34b);font-size:11px;letter-spacing:1.2px;font-weight:700">60-SECOND DAILY CAPER</div>
@@ -6214,6 +6214,9 @@
     const r = await projections.player();
     if (r.ignored || !projections.current(r.stamp)) return;
     if (r.code === 404 || r.body?.error === 'no_character') {
+      if (new URLSearchParams(location.search || '').get('caperAuto') === '1') {
+        if (await autoCreateForCaper()) return boot();
+      }
       // a ?ref link stashed a referrer — show it IN the field so link arrivals see it working
       const stashed = localStorage.getItem('omerta_ref');
       if (stashed && $('#new-ref') && !$('#new-ref').value) {
@@ -6283,11 +6286,49 @@
   }
   $('#btn-down-retry').onclick = () => { downStop(); $('#down-tick').textContent = 'trying again…'; boot(); };
 
+  let caperAutoCreatePending = false;
+  const autoCreateForCaper = async () => {
+    if (caperAutoCreatePending) return false;
+    caperAutoCreatePending = true;
+    const status = $('#guest-status');
+    try {
+      if (status) { status.hidden = false; status.textContent = 'Dropping into Daily Caper Stop 1…'; }
+      const ref = (localStorage.getItem('omerta_ref') || '').trim();
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const baseAlias = typeof window.__omertaSuggestAlias === 'function'
+          ? window.__omertaSuggestAlias()
+          : `Rookie ${Math.floor(100 + Math.random() * 899)}`;
+        const name = attempt === 0
+          ? baseAlias
+          : `${baseAlias.slice(0, 19)} ${Math.floor(10 + Math.random() * 89)}`.trim();
+        const cr = await api('POST', '/v1/character', { name, ...(ref ? { referralCode: ref } : {}) });
+        if (cr.code < 400 && cr.body?.ok) {
+          localStorage.removeItem('omerta_ref');
+          try { sessionStorage.setItem('omerta_auto_alias_caper', '1'); } catch {}
+          if (status) { status.textContent = ''; status.hidden = true; }
+          return true;
+        }
+        if (cr.body?.error !== 'name_taken') break;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      caperAutoCreatePending = false;
+    }
+  };
+
   const landToken = async (r, { freshGuest = false } = {}) => {
     if (r.body?.token) {
       token = r.body.token; projections.setSession(token); localStorage.setItem('omerta_token', token);
       await api('POST', '/v1/access/session', {});
       if (freshGuest) {
+        if (new URLSearchParams(location.search || '').get('caperAuto') === '1') {
+          if (await autoCreateForCaper()) {
+            await boot();
+            return true;
+          }
+        }
         const stashed = localStorage.getItem('omerta_ref');
         if (stashed && $('#new-ref') && !$('#new-ref').value) {
           $('#new-ref').value = stashed;
@@ -6327,11 +6368,15 @@
   $('#btn-guest').onclick = enterAsGhost;
   { const g2 = $('#btn-guest2'); if (g2) g2.onclick = enterAsGhost; } // the secondary CTA at the foot of the pitch
   $('#btn-xoauth').onclick = startXOAuth;
+  { const hx = $('#btn-hero-xoauth'); if (hx) hx.onclick = startXOAuth; }
   // show the one-click / email auth controls only when the server advertises them
   fetch('/v1/rules').then((x) => (x.ok ? x.json() : null)).then((ru) => {
     if (!ru || ru.error) return;
     rules = rules || ru;
-    if (ru?.auth?.xOAuth) $('#xoauth-row').classList.remove('hidden');
+    if (ru?.auth?.xOAuth) {
+      $('#xoauth-row')?.classList.remove('hidden');
+      $('#btn-hero-xoauth')?.classList.remove('hidden');
+    }
     if (ru?.auth?.emailAuth) $('#email-signin')?.classList.remove('hidden');
   }).catch(() => {});
   {

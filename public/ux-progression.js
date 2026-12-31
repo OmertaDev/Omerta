@@ -162,7 +162,37 @@
     }
     return next;
   }
-  window.OmertaProgressionModel = { goals, goalStatus, earnedTitles, nextUnlocks, skillBranches, milestoneChanges, openingUpgrades, openingReceipt };
+  function formatCaperShareText(best, cap, origin = '') {
+    if (!best) return '';
+    const seed = String(best.seedCode || cap?.seedCode || '').trim();
+    const total = Math.max(1, number(best.totalStops || cap?.totalStops || 5));
+    const hist = list(best.history);
+    const cells = [];
+    for (let i = 0; i < total; i++) {
+      const h = hist[i];
+      if (!h) cells.push('⬜');
+      else if (h.outcome === 'busted') cells.push('🟥');
+      else if (h.outcome === 'missed') cells.push('🟨');
+      else if (h.play === 'loud') cells.push('🔥');
+      else cells.push('🟩');
+    }
+    const stopsCleared = hist.filter(h => h && h.outcome === 'clean').length;
+    const scoreTxt = count(best.score);
+    const cmp = cap?.ghostComparison;
+    const ghostLine = cmp?.ghostName
+      ? (cmp.beatGhost
+        ? `Beat ${cmp.ghostName} by +${count(cmp.delta)} pts`
+        : `${count(Math.abs(cmp.delta))} pts behind ${cmp.ghostName}`)
+      : (cap?.leaderboard && !cap.leaderboard.topHuman ? 'Claimed #1 Human on today’s seed' : 'Same 5-stop seed for humans & AI');
+    const url = best.sharePath ? `${origin || ''}${best.sharePath}` : '';
+    return [
+      `OMERTÀ Daily Caper #${seed}`,
+      `${cells.join('')} · ${scoreTxt} pts (${stopsCleared}/${total} clean)`,
+      ghostLine,
+      url,
+    ].filter(Boolean).join('\n');
+  }
+  window.OmertaProgressionModel = { goals, goalStatus, earnedTitles, nextUnlocks, skillBranches, milestoneChanges, openingUpgrades, openingReceipt, formatCaperShareText };
 
   window.createOmertaProgression = function ({ getState, read, action, navigate, notify, workspace }) {
     let scope = '', character = '', data = {}, boards = {}, loaded = {}, pending = {}, failed = {}, revision = 0, lastTab = '';
@@ -787,6 +817,20 @@
         const best = cap?.bestRunToday;
         if (best) {
           root.append(el('p', 'ux-fl-meta', `Today’s best: ${count(best.score)} pts (${best.status}) · Personal best ${count(cap?.profile?.bestScore)} · Streak ${count(cap?.profile?.streak)}d`));
+          if (cap?.ghostComparison?.beatGhost) {
+            const winBanner = el('p', 'ux-progress-note', `GHOST BUSTED · Beat ${cap.ghostComparison.ghostName} by +${count(cap.ghostComparison.delta)} pts!`);
+            winBanner.style.color = 'var(--neon, #00e5a8)';
+            winBanner.style.fontWeight = '700';
+            root.append(winBanner);
+          }
+          const shareGrid = formatCaperShareText(best, cap, window.location.origin);
+          if (shareGrid) {
+            const pre = el('pre', 'ux-fl-code', shareGrid.split('\n').slice(0, 2).join(' · '));
+            pre.style.margin = '4px 0 6px';
+            pre.style.whiteSpace = 'pre-wrap';
+            pre.style.fontSize = '12px';
+            root.append(pre);
+          }
         }
         const row = el('div', 'ux-progress-actions');
         const startBtn = button(best ? `Run Case ${seed} Again` : `Start Case (${seed})`, () =>
@@ -794,6 +838,14 @@
         startBtn.classList.add('prime');
         row.append(startBtn);
         if (best?.sharePath) {
+          const shareText = formatCaperShareText(best, cap, window.location.origin);
+          row.append(button('Copy Result Grid', () => {
+            navigator.clipboard?.writeText(shareText).then(() => notify?.(`Copied spoiler-free Caper scorecard (${seed}).`, false)).catch(() => notify?.(shareText, false));
+          }));
+          row.append(button('Challenge on 𝕏 ↗', () => {
+            const intent = `https://x.com/intent/tweet?text=${encodeURIComponent(shareText)}`;
+            window.open(intent, '_blank', 'noopener,noreferrer');
+          }));
           row.append(button('Copy Ghost Challenge Link', () => {
             const url = `${window.location.origin}${best.sharePath}`;
             navigator.clipboard?.writeText(url).then(() => notify?.(`Copied ghost challenge link (${seed}).`, false)).catch(() => notify?.(url, false));
@@ -801,6 +853,12 @@
         }
         root.append(row);
         const me = getState().me;
+        const autoAliased = (() => { try { return sessionStorage.getItem('omerta_auto_alias_caper') === '1'; } catch { return false; } })();
+        if (best && me && autoAliased && number(me.level) < 5) {
+          const renameRow = el('p', 'ux-progress-note', `Dropped in as ${me.name} — you have 1 free street rename before Level 5.`);
+          renameRow.append(' ', button('Rename Free →', () => navigate?.('profile')));
+          root.append(renameRow);
+        }
         if (best && me && !me.wallet && !me.xHandle && !me.email) {
           const saveRow = el('p', 'ux-progress-note', 'Running as a guest — link X or a wallet in Profile so your street, Caper streak, and Ghost-Buster prestige stay saved.');
           const saveBtn = button('Save Your Street →', () => navigate?.('profile'));
@@ -809,6 +867,11 @@
         }
       }
       const lb = cap?.leaderboard;
+      if (lb && !lb.topHuman) {
+        const firstMover = el('p', 'ux-progress-note', `#1 Human Spot Open Today — complete seed ${seed} to claim Top Human.`);
+        firstMover.style.color = 'var(--gold, #e8b34b)';
+        root.append(firstMover);
+      }
       if (lb && (lb.topHuman || lb.topAgent)) {
         const line = [
           lb.topHuman ? `Top Human: ${lb.topHuman.name} (${count(lb.topHuman.score)})` : null,
@@ -964,7 +1027,8 @@
             }
           }
         }
-        if (boards.horizons) mount(active, 'horizons', horizonsPanel, { primary: true, position: 'top' });
+        if (boards.horizons && number(me?.level) >= 5) mount(active, 'horizons', horizonsPanel, { primary: true, position: 'top' });
+        else active?.querySelector('[data-ux-progression="horizons"]')?.remove();
       }
       if (tab === 'streets' && boards.horizons) mount(active, 'horizons', horizonsPanel, { primary: true });
       if (tab === 'speakeasy') mount(active, 'booth', boothPanel, { primary: true });

@@ -2408,6 +2408,10 @@ export function characterStateFingerprint(
       gangId: owned.gangId || null,
       hlEq: (owned.hotLootEquipped || []).map((x: { id?: string; upgrade_level?: number }) => `${x.id}:${Number(x.upgrade_level || 0)}`).sort(),
       hlUn: sortedNumericEntries(owned.hotLootUnequipped),
+      biz: (owned.businesses || [])
+        .map((b: { id?: string; kind?: string; tier?: number; upkeepOwed?: number; cold?: boolean }) =>
+          `${b.id || b.kind || ''}:${Number(b.tier || 1)}:${Math.floor(Number(b.upkeepOwed || 0))}:${b.cold ? 1 : 0}`)
+        .sort(),
       rms: [...(owned.roadMilestonesClaimed || [])].map(Number).sort((a, b) => a - b),
       tac: owned.tactical
         ? `${owned.tactical.hotBurnerId || ''}:${ts(owned.tactical.hotBurnerUntil)}:${owned.tactical.hotBurnerJobsLeft ?? ''}:${Number(owned.tactical.hotLootPity || 0)}`
@@ -2439,6 +2443,39 @@ export function verifyTurnToken(token: unknown): DomainRow | null {
   } catch {
     return null;
   }
+}
+
+// Bounded process-local fast-path lookup for recently issued signed turn tokens so existing
+// clients that send `{ turnId, actionId }` without echoing `turnToken` still skip ~35 serial
+// SQL queries under FOR UPDATE while keeping 100% identical HMAC + DB stateFp + JTI validation.
+const recentTurnTokens = new Map<string, { token: string; exp: number }>();
+const RECENT_TURN_TOKEN_MAX = 256;
+
+export function rememberTurnToken(turnId: string, token: string, ttlMs = TURN_TOKEN_TTL_MS) {
+  if (!turnId || !token) return;
+  const now = Date.now();
+  if (recentTurnTokens.size >= RECENT_TURN_TOKEN_MAX) {
+    for (const [k, v] of recentTurnTokens) {
+      if (v.exp <= now || recentTurnTokens.size >= RECENT_TURN_TOKEN_MAX) recentTurnTokens.delete(k);
+      if (recentTurnTokens.size < RECENT_TURN_TOKEN_MAX) break;
+    }
+  }
+  recentTurnTokens.set(turnId, { token, exp: now + ttlMs });
+}
+
+export function lookupTurnToken(turnId: string): string | null {
+  if (!turnId) return null;
+  const entry = recentTurnTokens.get(turnId);
+  if (!entry) return null;
+  if (entry.exp <= Date.now()) {
+    recentTurnTokens.delete(turnId);
+    return null;
+  }
+  return entry.token;
+}
+
+export function forgetTurnToken(turnId: string) {
+  if (turnId) recentTurnTokens.delete(turnId);
 }
 
 async function hotLootAndActivityActions(
@@ -2519,8 +2556,15 @@ async function hotLootAndActivityActions(
       let wgAcctInv: { stacks: Array<{ templateId: string; qty: number }>; items: Array<{ id: string; templateId: string; state: string; escrowed: boolean; durabilityRemaining?: number | null }> } = { stacks: [], items: [] };
       let wgCharInv: { stacks: Array<{ templateId: string; qty: number }>; items: Array<{ id: string; templateId: string; state: string; escrowed: boolean; durabilityRemaining?: number | null }> } = { stacks: [], items: [] };
       try {
-        wgAcctInv = await inventoryBoard(db, { scope: 'account', id: String(ch.account_id) });
-        wgCharInv = await inventoryBoard(db, { scope: 'character', id: String(ch.id) });
+        if (isPool) {
+          [wgAcctInv, wgCharInv] = await Promise.all([
+            inventoryBoard(db, { scope: 'account', id: String(ch.account_id) }),
+            inventoryBoard(db, { scope: 'character', id: String(ch.id) }),
+          ]);
+        } else {
+          wgAcctInv = await inventoryBoard(db, { scope: 'account', id: String(ch.account_id) });
+          wgCharInv = await inventoryBoard(db, { scope: 'character', id: String(ch.id) });
+        }
       } catch { /* optional worldgraph inventory */ }
       const matCounts = new Map<string, number>();
       for (const s of wgAcctInv.stacks || []) matCounts.set(s.templateId, (matCounts.get(s.templateId) || 0) + Number(s.qty || 0));
@@ -3574,35 +3618,40 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   let actMeta: { count: number; lastId: string | null };
   let marketBoardState: DomainValue;
   const sharedActivityBoards: { favorBoard?: DomainValue; cornerBoard?: DomainValue } = {};
-  const loadBleed = () => db.query(
-    `SELECT expires_at FROM bleed_outs
-      WHERE victim_id=$1 AND status='bleeding' AND expires_at > now()
-      ORDER BY expires_at ASC LIMIT 1`,
-    [ch.id],
-  ).then((r: DomainValue) => r.rows[0] || null);
-  const loadDistrictCurator = () => owned?.curator100?.has?.('districts')
-    ? Promise.resolve(true)
-    : db.query(
-      "SELECT 1 FROM account_collection_claims WHERE account_id=$1 AND category='districts' AND tier=100 LIMIT 1",
-      [ch.account_id],
-    ).then((r: DomainValue) => r.rows.length > 0);
-  const loadActMeta = () => db.query(
+  const hasCuratorInOwned = Boolean(owned?.curator100?.has?.('districts'));
+  const loadTurnScalars = () => db.query(
     `SELECT
-       (SELECT COUNT(*)::int FROM telemetry WHERE account_id=$1 AND event='agent_turn_action') AS act_count,
-       (SELECT id FROM telemetry WHERE account_id=$1 AND event='agent_turn_action' ORDER BY at DESC, id DESC LIMIT 1) AS last_id`,
-    [ch.account_id],
-  ).then((r: { rows?: Array<{ act_count?: number; last_id?: string | null }> }) => ({
-    count: Number(r.rows?.[0]?.act_count || 0),
-    lastId: r.rows?.[0]?.last_id ? String(r.rows[0].last_id) : null,
-  })).catch(() => ({ count: 0, lastId: null }));
+       (SELECT expires_at FROM bleed_outs
+          WHERE victim_id=$1 AND status='bleeding' AND expires_at > now()
+          ORDER BY expires_at ASC LIMIT 1) AS bleed_expires_at,
+       (CASE WHEN $3::boolean THEN true ELSE EXISTS(
+          SELECT 1 FROM account_collection_claims
+           WHERE account_id=$2 AND category='districts' AND tier=100) END) AS has_district_curator,
+       (SELECT COUNT(*)::int FROM telemetry
+          WHERE account_id=$2 AND event='agent_turn_action') AS act_count,
+       (SELECT id FROM telemetry
+          WHERE account_id=$2 AND event='agent_turn_action'
+          ORDER BY at DESC, id DESC LIMIT 1) AS last_id`,
+    [ch.id, ch.account_id, hasCuratorInOwned],
+  ).then((r: DomainValue) => {
+    const row = r.rows?.[0] || {};
+    return {
+      activeBleed: row.bleed_expires_at ? { expires_at: row.bleed_expires_at } : null,
+      hasDistrictCurator: Boolean(row.has_district_curator),
+      actMeta: {
+        count: Number(row.act_count || 0),
+        lastId: row.last_id ? String(row.last_id) : null,
+      },
+    };
+  });
   if (isPool) {
     const convoyPromise = convoyBoard(db, ch.id);
     const loanPromise = loanBoard(db, ch);
     const marketPromise = marketBoard(db);
+    let scalars: { activeBleed: DomainValue; hasDistrictCurator: boolean; actMeta: { count: number; lastId: string | null } };
     [
-      activeBleed,
+      scalars,
       ord,
-      hasDistrictCurator,
       convoyBoardState,
       loanBoardState,
       marketBoardState,
@@ -3615,11 +3664,9 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
       territoryState,
       directives,
       activityExtras,
-      actMeta,
     ] = await Promise.all([
-      loadBleed(),
+      loadTurnScalars(),
       activeOrdinance(db),
-      loadDistrictCurator(),
       convoyPromise,
       loanPromise,
       marketPromise,
@@ -3635,12 +3682,16 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
       territoryActions(db, ch, owned),
       capoDirectivesBoard(db, ch.account_id),
       hotLootAndActivityActions(db, ch, acct, owned, activePolicy, sharedActivityBoards),
-      loadActMeta(),
     ]);
+    activeBleed = scalars.activeBleed;
+    hasDistrictCurator = scalars.hasDistrictCurator;
+    actMeta = scalars.actMeta;
   } else {
-    activeBleed = await loadBleed();
+    const scalars = await loadTurnScalars();
+    activeBleed = scalars.activeBleed;
+    hasDistrictCurator = scalars.hasDistrictCurator;
+    actMeta = scalars.actMeta;
     ord = await activeOrdinance(db);
-    hasDistrictCurator = await loadDistrictCurator();
     convoyBoardState = await convoyBoard(db, ch.id);
     loanBoardState = await loanBoard(db, ch);
     marketBoardState = await marketBoard(db);
@@ -3656,7 +3707,6 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     territoryState = await territoryActions(db, ch, owned);
     directives = await capoDirectivesBoard(db, ch.account_id);
     activityExtras = await hotLootAndActivityActions(db, ch, acct, owned, activePolicy, sharedActivityBoards);
-    actMeta = await loadActMeta();
   }
   const bleedingUntil = activeBleed?.expires_at ? new Date(activeBleed.expires_at).toISOString() : null;
   const travelFare = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1) * (hasDistrictCurator ? 0.90 : 1)));
@@ -3784,6 +3834,7 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   turn.turnToken = signTurnToken({
     jti: crypto.randomUUID(),
     turnId: turn.turnId,
+    compact: Boolean(compact),
     accountId: ch.account_id,
     characterId: ch.id,
     actCount: actMeta.count,
