@@ -180,3 +180,12 @@ export const wgMaterialFillBodySchema = {
     { type: 'null' },
   ],
 } as const;
+
+export const wgToolListBodySchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    itemId: { type: 'string', minLength: 1, maxLength: 128 },
+    price: { type: 'integer', minimum: 100, maximum: 50_000_000 },
+  },
+} as const;

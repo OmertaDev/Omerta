@@ -116,6 +116,16 @@ export async function generateContactCalls(pool: DbPool, opts: DomainValue = {})
       const npc = opts.npcCharacterId ? npcs.find((n: DomainValue) => n.id === opts.npcCharacterId) : npcs[Math.floor(Math.random() * npcs.length)];
       if (!npc) continue;
       const st = contactStandingOf(npc.jobs);
+      const favRow = (await pool.query(
+        `SELECT COALESCE(MAX(f.favor), 0)::int AS favor
+           FROM city_npc_favors f
+           JOIN characters ch_me ON ch_me.id=$1 AND ch_me.generation=f.owner_generation
+           JOIN characters ch_npc ON ch_npc.id=f.npc_character_id AND ch_npc.alive AND ch_npc.generation=f.npc_generation
+          WHERE f.owner_character_id=$1 AND (f.npc_character_id=$2 OR ch_npc.loc=$3)`,
+        [ch.id, npc.id, npc.loc],
+      )).rows[0];
+      const residentFavor = Math.max(0, Math.min(3, Number(favRow?.favor || 0)));
+      const favorPayMult = 1 + residentFavor * 0.05; // up to +15% from district resident favor (strictly capped by NPC cash)
       let kind = opts.kind || (Math.random() < 0.6 ? 'freight' : 'visit');
       let good: DomainValue = null, qty: DomainValue = null, pay = 0;
       if (kind === 'freight') {
@@ -127,12 +137,12 @@ export async function generateContactCalls(pool: DbPool, opts: DomainValue = {})
         if (opts.goodId) { good = GOODS.find((g: DomainValue) => g.id === opts.goodId) || good; }
         if (opts.qty) qty = opts.qty;
         qty = Math.max(1, Math.min(CONTACTS.CALL_FREIGHT_MAX_QTY, Math.round(qty * st.qtyMult)));
-        pay = Math.floor(qty * goodPriceOf(good.id, npc.loc) * CONTACTS.CALL_FREIGHT_PREMIUM_BPS / 10000);
+        pay = Math.floor(qty * goodPriceOf(good.id, npc.loc) * CONTACTS.CALL_FREIGHT_PREMIUM_BPS * favorPayMult / 10000);
         if (Number(npc.cash) < pay) kind = 'visit'; // they can't cover the freight — just ask you around
       }
       if (kind === 'visit') {
         good = null; qty = null;
-        const tip = Math.floor(CONTACTS.VISIT_TIP * st.tipMult);
+        const tip = Math.floor(CONTACTS.VISIT_TIP * st.tipMult * favorPayMult);
         pay = Number(npc.cash) >= tip ? tip : 0;
       }
       if (pay <= 0) continue; // a broke contact asks for nothing
@@ -152,6 +162,7 @@ export async function generateContactCalls(pool: DbPool, opts: DomainValue = {})
       if (!ins.rowCount) continue;
       await notify(pool, ch.id, 'contact_call', {
         from: npc.name, kind, good: good?.id, qty, district: npc.loc, pay,
+        ...(residentFavor > 0 ? { residentFavor } : {}),
       }).catch(() => {});
       out.placed++;
     } catch (e: DomainValue) { console.error('[contacts] call generation failed', ch.id, e.message); }

@@ -179,6 +179,12 @@ export async function cityMap(client: PoolClientLike, ch: CharacterRecord, myGan
   const keepsakeBonuses = await worldGraphKeepsakeBonusesOf(client, String(ch.account_id || '')).catch(() => ({ travelFareMult: 1 }));
   const travelKeepsakeMult = Math.max(0.5, Math.min(1, Number(keepsakeBonuses.travelFareMult || 1)));
   const effectiveTravelFee = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1) * (hasDistrictCurator ? 0.90 : 1) * travelKeepsakeMult));
+  for (const tile of districts) {
+    const discPct = Math.max(0, Math.min(15, Number(tile.standing?.perks?.travelDiscountPct || 0)));
+    const standMult = Math.max(0.85, 1 - discPct / 100);
+    tile.travelFee = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1) * (hasDistrictCurator ? 0.90 : 1) * travelKeepsakeMult * standMult));
+    tile.travelDiscountPct = discPct;
+  }
   const phase = seasonPhaseOf(dayOf());
   const worldGraphProgress = {
     storiesCompleted: DISTRICTS.filter((d: { id: string }) => completedStories.has(`district-${d.id}-story`)).length,

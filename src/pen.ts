@@ -2,8 +2,9 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // THE PEN — the prison meta-game (design omerta-the-pen-design.md). Turns `jail_until` dead time
 import crypto from 'node:crypto';
 import { GameError, bus, bumpMastery, effectiveStat } from './game.ts';
-import { PEN, penContrabandOf, penFactionOf, jailSecondsLeft, penSafe, inHole, levelOf, witproActive,
+import { PEN, CRIME_FAVOR, penContrabandOf, penFactionOf, jailSecondsLeft, penSafe, inHole, levelOf, witproActive, safeHoused, retainerActive,
          yardEventOf, yardEventById, dayOf, yardCharacterOf, MASTERY, disciplineLvlOf, usd , coolLeft, coolWait } from './rules.ts';
+import { consumeMaterial, grantMaterial } from './items.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { trainDiscipline, addXp } from './regimen.ts';
 import { runEstate, claimBounty, npcHit } from './social.ts';
@@ -215,7 +216,80 @@ export async function yardTalk(ch: CharacterRecord, client: PoolClientLike, h: A
     await bumpMastery(client, h, ch, c.track, 'yardtale');
     Object.assign(out, { track: c.track, trackName: MASTERY.TRACKS.find((t: DomainValue) => t.id === c.track)?.name || c.track, xp: MASTERY.XP.yardtale });
   }
-  return out;
+  // Outside-city bridge: daily yard talk slips a street favor lead (or salvage parts if favors are capped).
+  let outsideLead: Record<string, unknown> | null = null;
+  try {
+    const curFavor = Number((await client.query(
+      'SELECT favor_jobs_left FROM character_tactical_state WHERE actor_id=$1',
+      [String(ch.id)],
+    )).rows[0]?.favor_jobs_left || 0);
+    if (curFavor < 3) {
+      await client.query(
+        `INSERT INTO character_tactical_state (actor_id, favor_jobs_left, favor_bonus, favor_max_lvl)
+         VALUES ($1, 1, $2, NULL)
+         ON CONFLICT (actor_id) DO UPDATE
+           SET favor_jobs_left = LEAST(3, COALESCE(character_tactical_state.favor_jobs_left, 0) + 1),
+               favor_bonus = GREATEST(COALESCE(character_tactical_state.favor_bonus, 0), $2)`,
+        [String(ch.id), CRIME_FAVOR.BONUS],
+      );
+      if (h?.owned?.tactical) {
+        h.owned.tactical.favorJobsLeft = Math.min(3, curFavor + 1);
+        h.owned.tactical.favorBonus = Math.max(Number(h.owned.tactical.favorBonus || 0), CRIME_FAVOR.BONUS);
+      }
+      outsideLead = { kind: 'tactical_favor', bonusPct: Math.round(CRIME_FAVOR.BONUS * 100), note: 'Word from the yard sets up an easier job once you hit the streets.' };
+    } else if (ch.account_id) {
+      await grantMaterial(client, { scope: 'account', id: String(ch.account_id) }, 'mat:salvage_parts', 1);
+      outsideLead = { kind: 'material', templateId: 'mat:salvage_parts', title: 'Salvage Parts', qty: 1, note: 'Smuggled workshop scrap stashed for your release.' };
+    }
+  } catch { /* non-blocking outside lead */ }
+  return { ...out, ...(outsideLead ? { outsideLead } : {}) };
+}
+
+export async function smuggleCutkit(ch: CharacterRecord, inmate: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'You have to be on the outside to smuggle tools in.');
+  if (hospitalized(ch)) throw new GameError('hosp', "Finish recovering before running a prison drop.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before dropping contraband at the gate.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No smuggling drops under marshal protection.');
+  if (!jailed(inmate)) throw new GameError('free', `${inmate.name} is already on the outside.`);
+  if (inHole(inmate)) throw new GameError('hole', `${inmate.name} is in the hole — no drops reach solitary.`);
+  if (!h.owned?.gangId || h.victimOwned?.gangId !== h.owned.gangId) {
+    throw new GameError('family', 'Only made members of the same family can smuggle a breakout kit inside.');
+  }
+  const hasLawyer = retainerActive(ch);
+  const cost = hasLawyer ? 750 : 1500;
+  if (Number(ch.cash) < cost) throw new GameError('cash', `Greasing the gate guard costs ${usd(cost)} plus 1× Copper Wire.`);
+  await consumeMaterial(client, { scope: 'account', id: String(ch.account_id) }, 'mat:wire', 1);
+  ch.cash = Number(ch.cash) - cost;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'pen:smuggle', counterparty: inmate.id });
+  const held = await contrabandOf(client, inmate.id);
+  await setContraband(client, inmate.id, 'cutkit', (held.cutkit || 0) + 1);
+  let legalCutSeconds = 0;
+  if (hasLawyer && inmate.jail_until) {
+    const leftMs = Math.max(0, new Date(inmate.jail_until).getTime() - Date.now());
+    const trimMs = Math.min(leftMs, 60 * 1000);
+    if (trimMs > 0) {
+      inmate.jail_until = new Date(Date.now() + Math.max(0, leftMs - trimMs));
+      legalCutSeconds = Math.round(trimMs / 1000);
+    }
+  }
+  await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cost]); // singleton street_tax LAST
+  await h.notify(client, inmate.id, 'pen_smuggle_received', {
+    by: ch.name,
+    item: 'cutkit',
+    ...(legalCutSeconds > 0 ? { legalCutSeconds } : {}),
+  });
+  await h.track(client, ch.account_id, 'pen_smuggle', { to: inmate.id, cost, hasLawyer, legalCutSeconds });
+  return {
+    ok: true,
+    op: 'pen_smuggle',
+    inmate: inmate.name,
+    item: 'cutkit',
+    materialConsumed: 'mat:wire',
+    cost,
+    lawyerDiscount: hasLawyer,
+    legalCutSeconds,
+    inmateSentenceSeconds: jailSecondsLeft(inmate),
+  };
 }
 
 export async function buyContraband(ch: CharacterRecord, itemId: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -306,6 +380,7 @@ export async function attemptBreak(ch: CharacterRecord, client: PoolClientLike, 
   ch.wanted_until = new Date(Math.max(fug, ch.wanted_until ? new Date(ch.wanted_until).getTime() : 0));
   await h.notify(client, ch.id, 'escaped', { wantedHours: Math.max(1, Math.round(wantedMs / 3600000)) });
   bus.emit('streets', { type: 'escape', who: ch.name });
+  try { await bumpMastery(client, h, ch, 'muscle', 'pen_break'); } catch { /* non-blocking */ }
   let hotLootDrop: Record<string, unknown> | null = null;
   await client.query('SAVEPOINT break_hl');
   try {
@@ -321,7 +396,7 @@ export async function attemptBreak(ch: CharacterRecord, client: PoolClientLike, 
     await client.query('ROLLBACK TO SAVEPOINT break_hl').catch(() => {});
   }
   await h.track(client, ch.account_id, 'pen_break', { made: true });
-  return { ok: true, escaped: true, wantedSeconds: Math.ceil(wantedMs / 1000), ...(hotLootDrop ? { hotLootDrop } : {}) };
+  return { ok: true, escaped: true, wantedSeconds: Math.ceil(wantedMs / 1000), fugitiveFenceBonusPct: 10, ...(hotLootDrop ? { hotLootDrop } : {}) };
 }
 
 // ── STEP FOUR — THE CO-OP BREAKOUT (the crew-heist pattern, inside) ──

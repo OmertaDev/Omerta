@@ -6,7 +6,8 @@ import { fairSummary } from './fairness.ts';
 import { GameError, bus, npcTier, bumpStanding, bumpMastery, masteryFx, gainRespect, ledger, notify, rngLog } from './game.ts';
 import { takeBoundedAccountDailyClaim } from './accountdaily.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
-import { CASINO, UNDERWORLD, MASTERY, POPULATION, numbersDrawOf, dayOf, weekOf, levelOf, hash01, MARKET_SEED, ACCESS_STAKE, jailed, hospitalized, safeHoused, witproActive, usd, districtName } from './rules.ts';
+import { neonSpeakeasyCompOf, recordNeonDenPatronage } from './speakeasy.ts';
+import { CASINO, UNDERWORLD, MASTERY, POPULATION, numbersDrawOf, dayOf, weekOf, levelOf, hash01, MARKET_SEED, ACCESS_STAKE, jailed, hospitalized, safeHoused, witproActive, usd, districtName, energyCapOf, assetEnergyCap, ladderFx } from './rules.ts';
 
 const d6 = () => 1 + Math.floor(Math.random() * 6);
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1)); // inclusive (the stable.js form-roll)
@@ -178,6 +179,21 @@ export async function playDice(ch: CharacterRecord, amount: DomainValue, client:
   await bumpVolume(client, amt);
   await bumpStanding(client, h, ch, 'madame', 1, { action: 'dice' }); // action on her floor is business
   if (amt >= MASTERY.GAMBLER_MIN_STAKE) await bumpMastery(client, h, ch, 'gambling', 'dice'); // the den floor — no min-bet XP farm
+  let speakeasyComp: { clubName: string | null; energyGained: number } | null = null;
+  if (amt >= MASTERY.GAMBLER_MIN_STAKE) {
+    const compClaim = await takeBoundedAccountDailyClaim(client, ch.account_id, dayOf(), 'den_speakeasy_comp', `d:${crypto.randomUUID().slice(0, 8)}`, 10);
+    if (compClaim) {
+      const pat = await recordNeonDenPatronage(client).catch(() => ({ active: false, clubName: null, ownerName: null, energyComp: 0 }));
+      if (pat.active && pat.energyComp > 0) {
+        const lvlNow = levelOf(Number(ch.respect || 0));
+        const maxE = energyCapOf(lvlNow, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+        const beforeE = Number(ch.energy || 0);
+        const afterE = Math.max(beforeE, Math.min(maxE, beforeE + pat.energyComp));
+        ch.energy = afterE;
+        speakeasyComp = { clubName: pat.clubName, energyGained: Math.max(0, afterE - beforeE) };
+      }
+    }
+  }
   let repGained = 0;
   if (win && amt >= MASTERY.GAMBLER_MIN_STAKE) {
     const slotOk = await takeBoundedAccountDailyClaim(client, ch.account_id, dayOf(), 'casino_rep', `d:${crypto.randomUUID().slice(0, 8)}`, 10);
@@ -190,7 +206,7 @@ export async function playDice(ch: CharacterRecord, amount: DomainValue, client:
   await h.track(client, ch.account_id, 'casino', { game: 'dice', amt, win, rolls: rolls.length });
   if (amt >= CASINO.HIGH_FEED) bus.emit('streets', { type: 'highroller', who: ch.name, amount: amt, win }); // whale theater
   return { ok: true, game: 'dice', bet: amt, rolls, point: ![7, 11, 2, 3, 12].includes(rolls[0]) ? rolls[0] : null,
-    win, net: win ? amt : -amt, ...(repGained > 0 ? { repGained } : {}) };
+    win, net: win ? amt : -amt, ...(repGained > 0 ? { repGained } : {}), ...(speakeasyComp ? { speakeasyComp } : {}) };
 }
 
 function parseOptionalLimit(limit: DomainValue): number | null {
@@ -1495,8 +1511,23 @@ export async function denInfo(pool: DbPool, characterId: DomainValue) {
   )).rows[0];
   const vpExpMs = vpRow?.expires_at ? new Date(vpRow.expires_at).getTime() : 0;
   const vpActive = vpExpMs > Date.now();
+  const neonSpeakeasyComp = await neonSpeakeasyCompOf(pool).catch(() => ({
+    active: false, district: 'neon' as const, clubName: null, ownerName: null, cellarUnits: 0, energyComp: 0,
+  }));
+  const openLoanRow = await pool.query<{ n: string | number }>(
+    "SELECT COUNT(*)::int AS n FROM loans WHERE status='open' AND borrower_character IS NULL AND offered_to IS NULL",
+  ).then((r) => r.rows[0]).catch(() => ({ n: 0 }));
+  const openLoanOffers = Math.max(0, Number(openLoanRow?.n || 0));
   return {
     district: CASINO.DISTRICT,
+    neonSpeakeasyComp,
+    creditBridge: {
+      openLoanOffers,
+      tab: 'loans',
+      note: openLoanOffers > 0
+        ? `${openLoanOffers} open street loan offer(s) ready on /v1/loans if your roll runs thin.`
+        : 'Need backing for the high-stakes room? Check /v1/loans for street credit.',
+    },
     velvetRope: {
       active: vpActive,
       expiresSeconds: vpActive ? Math.max(0, Math.ceil((vpExpMs - Date.now()) / 1000)) : 0,

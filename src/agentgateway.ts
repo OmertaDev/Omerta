@@ -811,6 +811,21 @@ const OPERATION_CONTRACTS: DomainValue = {
   },
   'POST /v1/market/wg/:id/buy': { operationId: 'buyBlackMarketWorldGraphMaterial', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/market/wg/:id/cancel': { operationId: 'cancelBlackMarketWorldGraphMaterial', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/market/wg/tools/list': {
+    operationId: 'listBlackMarketWorldGraphTool',
+    requestSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['itemId', 'price'],
+      properties: {
+        itemId: { type: 'string', minLength: 1, maxLength: 128 },
+        price: { type: 'integer', minimum: 100, maximum: 50000000 },
+      },
+    },
+  },
+  'POST /v1/market/wg/tools/:id/buy': { operationId: 'buyBlackMarketWorldGraphTool', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/market/wg/tools/:id/cancel': { operationId: 'cancelBlackMarketWorldGraphTool', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/pen/smuggle/:targetId': { operationId: 'smugglePenCutkitToFamilyMember', requestSchema: WORLDGRAPH_EMPTY_BODY },
   // ── Core slice typed contracts (#28) ──
   'POST /v1/auth/guest': {
     operationId: 'createGuestSession',

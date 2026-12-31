@@ -31,7 +31,16 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          DISCIPLINE_TRICKLE_OF, DISCIPLINE_TRICKLE_XP, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy,
          maxCoatOf, skillGridSummary, tradeUnlocksOf } from './rules.ts';
 import { comebackBuffActive, computeAwayDays } from './comeback.ts';
-import { keepsakeBonusesFromTemplateIds, worldGraphKeepsakeBonusesOf, type WorldGraphKeepsakeBonuses } from './worldgraph.ts';
+import {
+  activeHomePrepBuffOf,
+  computeDeedFootprint,
+  computeDistrictStandingEntry,
+  districtStandingOf,
+  keepsakeBonusesFromTemplateIds,
+  UNDERWORLD_NPC_BY_DISTRICT,
+  worldGraphKeepsakeBonusesOf,
+  type WorldGraphKeepsakeBonuses,
+} from './worldgraph.ts';
 import { aggregateHotLootFx, rollLoudHotLoot, serializeHotLootRow } from './hotloot.ts';
 import { primeTimeActiveBuffs } from './primetime.ts';
 import { activeMonumentEraBonus } from './megaproject.ts';
@@ -391,19 +400,47 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
           JOIN gang_members gm ON gm.gang_id = tr.owner_gang
          WHERE gm.character_id=$1 AND tr.district_id=$4::text
          LIMIT 1
-      ) t) AS district_racket`;
+      ) t) AS district_racket,
+      (SELECT row_to_json(t) FROM (
+        SELECT COUNT(sd.name)::int > 0 AS owns,
+               COALESCE(MAX(du.level), 0)::int AS lvl
+          FROM street_deeds sd
+          LEFT JOIN deed_upgrades du ON du.deed_name = sd.name
+         WHERE sd.account_id=$2 AND sd.district=$4::text AND sd.onchain_token_id IS NULL
+      ) t) AS cur_deed_footprint,
+      (SELECT COALESCE(MAX(f.favor), 0)::int
+         FROM city_npc_favors f
+         JOIN characters cn ON cn.id = f.npc_character_id AND cn.alive AND cn.is_npc AND cn.generation = f.npc_generation
+        WHERE f.owner_character_id=$1 AND f.owner_generation=$6::int AND cn.loc=$4::text
+      ) AS cur_resident_favor,
+      (SELECT COUNT(*)::int FROM favors WHERE runner_character=$1 AND status='filled' AND district=$4::text) AS cur_street_favors,
+      EXISTS (
+        SELECT 1 FROM item_instances
+         WHERE state='active' AND definition_hash IS NULL AND template_id=('item:district_' || $4::text || '_keepsake')
+           AND ((owner_scope='account' AND owner_id=$2) OR (owner_scope='character' AND owner_id=$1))
+      ) AS cur_district_keepsake,
+      (SELECT row_to_json(t) FROM (
+        SELECT b.puzzle_id, b.expires_at, a.layout_json, COALESCE(du.level, 0)::int AS deed_level
+          FROM city_home_prep_buffs b
+          LEFT JOIN city_home_activities a ON a.id = b.activity_id
+          LEFT JOIN street_deeds sd ON sd.name_lc = a.home_key AND sd.onchain_token_id IS NULL
+          LEFT JOIN deed_upgrades du ON du.deed_name = sd.name
+         WHERE b.character_id=$1 AND b.expires_at > now()
+         LIMIT 1
+      ) t) AS cur_home_prep`;
   let bulk: DomainValue;
   let tailRes: DomainValue;
   const curDistrict = String(ch.loc || 'docks');
   const curBlock = priceBlock();
+  const curGen = Math.max(1, Math.floor(Number(ch.generation || 1)));
   if (isPool) {
     [bulk, tailRes] = await Promise.all([
       client.query(bulkSql, [ch.id, ch.account_id, today]),
-      client.query(tailSql, [ch.id, ch.account_id, needDeeds, curDistrict, curBlock]),
+      client.query(tailSql, [ch.id, ch.account_id, needDeeds, curDistrict, curBlock, curGen]),
     ]);
   } else {
     bulk = await client.query(bulkSql, [ch.id, ch.account_id, today]);
-    tailRes = await client.query(tailSql, [ch.id, ch.account_id, needDeeds, curDistrict, curBlock]);
+    tailRes = await client.query(tailSql, [ch.id, ch.account_id, needDeeds, curDistrict, curBlock, curGen]);
   }
   const tail = tailRes.rows[0] || {};
   const grp = new Map<DomainValue, DomainValue>();
@@ -623,7 +660,50 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
         count: Number(herePulse.drug_dealt),
       });
     }
-    return { district: curDistrict, racketAura, pulses };
+    const deedFootprint = computeDeedFootprint(
+      Boolean(tail.cur_deed_footprint?.owns),
+      Number(tail.cur_deed_footprint?.lvl || 0),
+    );
+    const uwNpcId = UNDERWORLD_NPC_BY_DISTRICT[curDistrict] || '';
+    const uwStandingPts = uwNpcId
+      ? Number(npc.rows.find((r: DomainValue) => String(r.npc_id) === uwNpcId)?.standing || 0)
+      : 0;
+    const diariesHere = diaries.filter((d: DomainValue) => String(d.district) === curDistrict).length;
+    const standing = computeDistrictStandingEntry({
+      district: curDistrict,
+      isHere: true,
+      residentFavor: Number(tail.cur_resident_favor || 0),
+      diariesClaimed: diariesHere,
+      storyCompleted: completedDistrictStories.includes(`district-${curDistrict}-story`),
+      hasKeepsake: Boolean(tail.cur_district_keepsake),
+      ownsDeed: deedFootprint.ownsDeed,
+      deedBuildingLevel: deedFootprint.buildingLevel,
+      streetFavorsFilled: Number(tail.cur_street_favors || 0),
+      underworldStanding: uwStandingPts,
+    });
+    const rawPrep = tail.cur_home_prep || null;
+    const homePrep = rawPrep ? (() => {
+      let furn: string[] = [];
+      try {
+        const parsed = Array.isArray(rawPrep.layout_json)
+          ? rawPrep.layout_json
+          : JSON.parse(typeof rawPrep.layout_json === 'string' ? rawPrep.layout_json : '[]');
+        furn = Array.isArray(parsed) ? parsed.filter((x: unknown): x is string => typeof x === 'string') : [];
+      } catch { furn = []; }
+      const dlvl = Math.max(0, Math.min(5, Number(rawPrep.deed_level || 0)));
+      const dPrep = computeDeedFootprint(dlvl > 0, dlvl).homePrepBonus;
+      return {
+        active: true,
+        puzzleId: String(rawPrep.puzzle_id || ''),
+        cipherDesk: furn.includes('cipher_desk'),
+        mapTable: furn.includes('map_table'),
+        crimeOddsBonus: Math.round((0.05 + (furn.includes('cipher_desk') ? 0.02 : 0) + dPrep) * 10000) / 10000,
+        heistOddsBonus: Math.round((0.05 + (furn.includes('map_table') ? 0.01 : 0) + dPrep) * 10000) / 10000,
+        deedBuildingLevel: dlvl,
+        expiresAt: new Date(rawPrep.expires_at).toISOString(),
+      };
+    })() : null;
+    return { district: curDistrict, racketAura, pulses, standing, deedFootprint, homePrep };
   })();
   const ownedResult = {
     catchupMult,
@@ -1152,7 +1232,8 @@ export function accrueInMemory(ch: DomainValue, acct: AccountPersistentRecord, o
       ch.energy = Math.max(Number(ch.energy || 0), Math.min(maxE, energyBefore + regen));
     }
     const speedHeatBonus = characterStatPerks(ch, owned).heatDecayBonus;
-    const totalHeatMult = eb.heatDecayMult + speedHeatBonus;
+    const standingHeatBonus = Math.max(0, Math.min(0.15, Number(owned?.districtSignals?.standing?.perks?.heatCoolBonusPct || 0) / 100));
+    const totalHeatMult = eb.heatDecayMult + speedHeatBonus + standingHeatBonus;
     if (totalHeatMult > 1 && heatBefore > 0) {
       const ev = cityEventOf(dayOf());
       const extraHeatDecay = dtMin * (ev.heatDecay || 1) * (totalHeatMult - 1);
@@ -2661,11 +2742,8 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   const concealBonus = (cc != null && (ap.id === 'quiet' || ap.id === 'standard') && cc >= 7) ? (cc - 5) * 0.006 : 0;
   const getawayCar = activeGetawayCar(ch, h.owned, c.lvl);
   const getawayBonus = getawayCar ? CRIME_SYNERGY.GETAWAY_SUCCESS_BONUS + Math.min(0.03, Number(getawayCar.tune || 0) * 0.01) : 0;
-  const homePrepRow = (await client.query(
-    'SELECT 1 FROM city_home_prep_buffs WHERE character_id=$1 AND expires_at > now() LIMIT 1',
-    [ch.id],
-  )).rows[0];
-  const homePrepBonus = homePrepRow ? 0.05 : 0;
+  const homePrep = await activeHomePrepBuffOf(client, String(ch.id), String(ch.account_id || ''));
+  const homePrepBonus = homePrep.active ? (homePrep.crimeOddsBonus + homePrep.crimePuzzleClarityBonus) : 0;
   const boostSuccessBonus = boostState ? Number(boostState.successBonus || 0) : 0;
   const tacFavorJobs = Math.max(0, Number(h.owned?.tactical?.favorJobsLeft || 0));
   const tacFavorBonus = Number(h.owned?.tactical?.favorBonus || CRIME_FAVOR.BONUS);
@@ -3505,13 +3583,21 @@ export async function travel(ch: CharacterRecord, district: DomainValue, client:
   const keepsakeBonuses: WorldGraphKeepsakeBonuses = h.owned?.keepsakeBonuses
     || await worldGraphKeepsakeBonusesOf(client, String(ch.account_id || '')).catch(() => NEUTRAL_KEEPSAKE_BONUSES);
   const travelKeepsakeMult = Math.max(0.5, Math.min(1, Number(keepsakeBonuses.travelFareMult || 1)));
-  const fare = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1) * (hasDistrictCurator ? 0.90 : 1) * travelKeepsakeMult));
+  const destStanding = await districtStandingOf(client, ch, String(district)).catch(() => null);
+  const standingDiscountPct = Math.max(0, Math.min(15, Number(destStanding?.perks?.travelDiscountPct || 0)));
+  const standingTravelMult = Math.max(0.85, 1 - standingDiscountPct / 100);
+  const fare = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1) * (hasDistrictCurator ? 0.90 : 1) * travelKeepsakeMult * standingTravelMult));
   if (Number(ch.cash) < fare) throw new GameError('cash', `A ride costs ${usd(fare)}.`);
   ch.energy = Number(ch.energy) - CONSTANTS.TRAVEL_ENERGY;
   ch.cash = Number(ch.cash) - fare; ch.loc = district;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -fare, reason: 'travel' });
   await logCollect(client, ch.account_id, 'districts', district); // THE COLLECTION — set foot everywhere
-  return { ok: true, loc: district, cost: fare };
+  return {
+    ok: true,
+    loc: district,
+    cost: fare,
+    ...(standingDiscountPct > 0 ? { standingDiscountPct, standingTier: destStanding?.tier || null } : {}),
+  };
 }
 
 const referralOriginIp = (value: DomainValue) => {

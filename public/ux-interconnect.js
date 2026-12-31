@@ -47,6 +47,35 @@
         });
       }
     }
+    const st = sig.standing;
+    if (st && Number(st.score || 0) >= 15 && st.perks && (scope === 'all' || scope === 'streets' || scope === 'empire' || scope === 'market')) {
+      items.push({
+        tone: 'good',
+        tag: `${st.districtName || sig.district || 'District'} · ${st.tier}`,
+        detail: `-${Number(st.perks.travelDiscountPct || 0)}% travel · +${Number(st.perks.heatCoolBonusPct || 0)}% heat cool`,
+      });
+    }
+    const df = sig.deedFootprint;
+    if (df && df.ownsDeed && (scope === 'all' || scope === 'empire' || scope === 'streets' || scope === 'garage')) {
+      const scrPct = Math.round((1 - Number(df.scrutinyMult || 1)) * 100);
+      const upkPct = Math.round((1 - Number(df.upkeepMult || 1)) * 100);
+      items.push({
+        tone: 'good',
+        tag: `Deed Footprint Lv${Number(df.buildingLevel || 0)}`,
+        detail: `-${scrPct}% front scrutiny · -${upkPct}% pad upkeep`,
+      });
+    }
+    const hp = sig.homePrep;
+    if (hp && hp.active && (scope === 'all' || scope === 'streets' || scope === 'scores')) {
+      const parts = [`+${Math.round(Number(hp.crimeOddsBonus || 0.05) * 100)}% crime`, `+${Math.round(Number(hp.heistOddsBonus || 0.05) * 100)}% heist`];
+      if (hp.cipherDesk) parts.push('Cipher Desk');
+      if (hp.mapTable) parts.push('Map Table');
+      items.push({
+        tone: 'good',
+        tag: 'Home Prep Active',
+        detail: parts.join(' · '),
+      });
+    }
     const eb = me.estateBonuses || {};
     if ((scope === 'kitchen' || scope === 'all') && Number(eb.kitchenAndSpeakeasyMult || 1) > 1) {
       items.push({
@@ -408,11 +437,39 @@
       + `</div>`;
   }
 
+  function renderHandoffStrip(receipt) {
+    if (!receipt || typeof receipt !== 'object') return '';
+    const actions = [];
+    const h = receipt.handoff || receipt.summary?.handoff || null;
+    if (h && h.suggestedAction) {
+      actions.push({ label: h.suggestedAction.label, tab: h.suggestedAction.tab, primary: true });
+      if (h.suggestedAction.secondaryLabel && h.suggestedAction.secondaryTab) {
+        actions.push({ label: h.suggestedAction.secondaryLabel, tab: h.suggestedAction.secondaryTab, primary: false });
+      }
+    }
+    if (Array.isArray(receipt.materialsGained) && receipt.materialsGained.length) {
+      actions.push({ label: `Craft with ${receipt.materialsGained.length} material drop →`, tab: 'garage', primary: !actions.length });
+      actions.push({ label: 'Sell on Material Exchange →', tab: 'market', primary: false });
+    }
+    if (Number(receipt.docksRestockedUnits || 0) > 0) {
+      actions.push({ label: `Docks restocked (+${Number(receipt.docksRestockedUnits)} units) · Open Market →`, tab: 'market', primary: false });
+    }
+    if (receipt.outsideLead && receipt.outsideLead.kind === 'material') {
+      actions.push({ label: 'Use smuggled Salvage Parts in Workshop →', tab: 'garage', primary: false });
+    }
+    if (!actions.length) return '';
+    const btns = actions.slice(0, 3).map((a) =>
+      `<button type="button" class="act${a.primary ? ' prime' : ''}" data-go-tab="${escHtml(a.tab)}">${escHtml(a.label)}</button>`,
+    ).join(' ');
+    return `<div class="card interconnect-handoff-strip" style="margin:6px 0;padding:8px 12px;border-color:var(--neon)"><div class="d" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><b style="color:var(--neon);font-size:11px;letter-spacing:.04em;text-transform:uppercase">Next City Handoff</b> ${btns}</div></div>`;
+  }
+
   window.OmertaInterconnect = Object.freeze({
     buildSignalItems,
     buildSignalSummary,
     buildPoliticsSummary,
     renderSignalBanner,
+    renderHandoffStrip,
     renderPoliticsStrip,
     renderLiveDemandStrip,
     renderSkillGrid,

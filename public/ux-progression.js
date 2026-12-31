@@ -927,6 +927,17 @@
           }));
         }
         root.append(row);
+        const handoff = cap?.lastHandoff || null;
+        if (best && handoff?.suggestedAction) {
+          const hRow = el('div', 'ux-progress-actions');
+          hRow.style.marginTop = '6px';
+          const pBtn = button(handoff.suggestedAction.label, () => navigate?.(handoff.suggestedAction.tab || 'streets'));
+          hRow.append(pBtn);
+          if (handoff.suggestedAction.secondaryLabel && handoff.suggestedAction.secondaryTab) {
+            hRow.append(button(handoff.suggestedAction.secondaryLabel, () => navigate?.(handoff.suggestedAction.secondaryTab)));
+          }
+          root.append(hRow);
+        }
         const me = getState().me;
         if (best && me) {
           const handoffRow = el('div', 'ux-progress-actions');

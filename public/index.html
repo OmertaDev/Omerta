@@ -2104,6 +2104,14 @@
       return `Bought ${fmt(body.qty || 1)}× ${txt(body.title || body.templateId || 'material')} on the Materials Exchange ($${fmt(body.paid ?? body.price ?? body.totalPrice ?? 0)}).`;
     if (!body?.error && (body?.op === 'wg:market:cancel' || body?.op === 'market_wg_cancel' || body?.kind === 'wg:market:cancel'))
       return `Cancelled Materials Exchange listing — ${fmt(body.qty || 1)}× ${txt(body.title || body.templateId || 'material')} returned to inventory.`;
+    if (!body?.error && body?.op === 'market_wg_tool_list')
+      return `Listed ${txt(body.title || body.templateId || 'durable tool')} (dur ${fmt(body.durability ?? 100)}/${fmt(body.maxDurability ?? 100)}) on the Tool Exchange for $${fmt(body.price ?? 0)}.`;
+    if (!body?.error && body?.op === 'market_wg_tool_buy')
+      return `Bought ${txt(body.title || body.templateId || 'durable tool')} (dur ${fmt(body.durability ?? 100)}/${fmt(body.maxDurability ?? 100)}) on the Tool Exchange for $${fmt(body.price ?? 0)}.`;
+    if (!body?.error && body?.op === 'market_wg_tool_cancel')
+      return `Cancelled Tool Exchange listing — ${txt(body.title || body.templateId || 'durable tool')} returned to inventory.`;
+    if (!body?.error && body?.op === 'pen_smuggle')
+      return `Smuggled a breakout kit to ${txt(body.inmate || 'your crew')} for $${fmt(body.cost ?? 0)} + 1× Copper Wire${body.legalCutSeconds ? ` (-${fmt(body.legalCutSeconds)}s legal trim)` : ''}.`;
     if (!body?.error && body?.op === 'market_wg_order')
       return `Posted escrowed buy order for ${fmt(body.qty || 1)}× ${txt(body.title || body.templateId || 'material')} @ $${fmt(body.unitPrice || 0)}/u (escrowed $${fmt(body.escrow || 0)}).`;
     if (!body?.error && body?.op === 'market_wg_fill')
@@ -11544,18 +11552,20 @@
     await refresh();
     const actor = `${me?.id}:${me?.generation}`;
     const current = () => !!me && actor === `${me.id}:${me.generation}` && revision === renderMarket.revision;
-    const [boardRes, pricesRes, ptRes, wgRes, oppRes] = await Promise.all([
+    const [boardRes, pricesRes, ptRes, wgRes, oppRes, wgInvRes] = await Promise.all([
       api('GET', '/v1/market'),
       api('GET', '/v1/market/prices'),
       api('GET', '/v1/port'),
       api('GET', '/v1/market/wg'),
       api('GET', '/v1/opportunities'),
+      api('GET', '/v1/worldgraph/inventory').catch(() => ({ body: {} })),
     ]);
     const board = boardRes.body || {};
     const prices = pricesRes.body || {};
     const pt = ptRes.body || {};
     const wgBoard = wgRes.body || {};
     const opp = oppRes.body || {};
+    const wgInv = wgInvRes?.body || {};
     if (!current()) return;
     const hereAsk = (prices.goodsBuy || prices.goods)?.[me.loc] || {};
     const hereBid = (prices.goodsSell || prices.goods)?.[me.loc] || {};
@@ -11612,6 +11622,10 @@
     const myGuns = (me.guns || []).filter((gid) => gid !== me.gun);
     const myCargo = Object.entries(me.cargo || {}).filter(([, q]) => q > 0);
     const wgOrders = Array.isArray(wgBoard.orders) ? wgBoard.orders : [];
+    const wgToolListings = Array.isArray(wgBoard.toolListings) ? wgBoard.toolListings : [];
+    const tradeableToolIds = new Set((wgBoard.tradeableTools || []).map((x) => x.id));
+    const myTradeableTools = [...(wgInv.account?.items || []), ...(wgInv.character?.items || [])]
+      .filter((it) => it && it.state === 'active' && !it.escrowed && tradeableToolIds.has(it.templateId));
     const openAuctionLots = Number(opp?.counts?.auctionLots || 0);
     t.innerHTML = `
       ${window.OmertaUiHubs?.renderHubBar ? window.OmertaUiHubs.renderHubBar('market', 'market') : ''}
@@ -11690,10 +11704,28 @@
       }).join('')}</div>`
         : '<div class="d" style="color:var(--dim)">No open material buy orders right now — post the first bid below.</div>'}
       <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-        <select id="mk-wg-tpl"><option value="mat:scrap_steel">Scrap Steel</option><option value="mat:wire">Copper Wire</option><option value="mat:salvage_parts">Salvage Parts</option><option value="material:hardened_steel">Hardened Steel</option></select>
+        <select id="mk-wg-tpl"><option value="material:salvaged_steel">Salvaged / Scrap Steel (unified)</option><option value="mat:wire">Copper Wire</option><option value="mat:salvage_parts">Salvage Parts</option><option value="material:hardened_steel">Hardened Steel</option></select>
         <input id="mk-wg-qty" type="number" min="1" max="200" value="5" style="width:68px" placeholder="qty">
         <input id="mk-wg-price" type="number" min="500" max="500000" value="2500" style="width:96px" placeholder="$/unit">
         <button class="act" id="mk-wg-order-go">post material bid</button>
+      </div>
+
+      <h2 style="margin-top:14px">Durable Workshop Tools Exchange <span class="d" style="font-size:11px">(conserved player-to-player trading for Precision Lock Tools, Tuner Rigs, Signal Jammers, Cornerman Kits &amp; Pier Manifests — 5% house take)</span></h2>
+      ${wgToolListings.length ? `<div class="grid">${wgToolListings.map((tl) => {
+        const isMine = tl.sellerId === me.id || tl.seller === me.name;
+        return `<div class="card"><span class="t">🛠 ${esc(tl.title || tl.templateId)}</span>
+          <span class="chip good">dur ${fmt(tl.durability)}/${fmt(tl.maxDurability || 100)}</span>
+          ${isMine ? '<span class="chip">yours</span>' : ''}
+          <div class="d">${esc(tl.usedIn || 'Workshop')} · $${fmt(tl.price)} · seller ${esc(tl.seller || 'Crafter')}</div>
+          ${isMine ? `<button class="act" data-wgtoolcancel="${esc(tl.id)}">cancel listing</button>`
+            : `<button class="act prime" data-wgtoolbuy="${esc(tl.id)}">buy tool ($${fmt(tl.price)})</button>`}</div>`;
+      }).join('')}</div>`
+        : '<div class="d" style="color:var(--dim)">No durable tools on the block right now — craft one in the Workshop or list a spare below.</div>'}
+      <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        ${myTradeableTools.length ? `<select id="mk-wg-tool-id">${myTradeableTools.map((it) => `<option value="${esc(it.id)}">${esc((wgBoard.tradeableTools || []).find((m) => m.id === it.templateId)?.title || it.templateId)} (dur ${it.durabilityRemaining ?? 100})</option>`).join('')}</select>
+          <input id="mk-wg-tool-price" type="number" min="100" max="50000000" value="3500" style="width:96px" placeholder="ask $">
+          <button class="act" id="mk-wg-tool-list-go">list durable tool</button>`
+          : '<span class="d" style="color:var(--dim)">no active tradeable durable tools in inventory — craft one in the Workshop</span>'}
       </div>`;
     if (currentTab === 'market') retroUX?.market?.(t, board, listings, me);
     const rerender = () => { if(current()) return renderMarket(filters); };
@@ -11778,6 +11810,13 @@
     });
     t.querySelectorAll('[data-wgocancel]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/market/wg/orders/${b.dataset.wgocancel}/cancel`, {}).then(rerender));
+    const wgToolListBtn = t.querySelector('#mk-wg-tool-list-go');
+    if (wgToolListBtn) wgToolListBtn.onclick = () =>
+      act('POST', '/v1/market/wg/tools/list', { itemId: t.querySelector('#mk-wg-tool-id').value, price: Number(t.querySelector('#mk-wg-tool-price').value) || 0 }).then(rerender);
+    t.querySelectorAll('[data-wgtoolbuy]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/market/wg/tools/${b.dataset.wgtoolbuy}/buy`, {}).then(rerender));
+    t.querySelectorAll('[data-wgtoolcancel]').forEach((b) => b.onclick = () =>
+      act('POST', `/v1/market/wg/tools/${b.dataset.wgtoolcancel}/cancel`, {}).then(rerender));
   }
 
   function deepCityMarkup(explore) {
@@ -14373,6 +14412,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <h2 data-retro-dossier-target="den-velvet">🎩 Velvet Rope VIP Room</h2>
       <div class="d">${den.velvetRope?.active ? `<b style="color:var(--gold)">VIP PASS ACTIVE</b> (${mins(den.velvetRope.expiresSeconds)} left) — unlocks $2,000,000 high-stakes craps/blackjack/war-book caps &amp; $50,000 fight book without $OMR staking.` : `Buy a 7-day cash VIP pass ($${fmt(den.velvetRope?.cost || 250000)}) to unlock the $2,000,000 high-stakes room &amp; $50,000 fight book with pure street cash.`}</div>
       <button class="act" id="velvet-buy">${den.velvetRope?.active ? 'extend 7d VIP pass' : 'buy 7d Velvet Rope pass'} ($${fmt(den.velvetRope?.cost || 250000)})</button>
+      <div class="card" style="margin:8px 0;padding:8px 12px;border-color:var(--neon);display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+        <div class="d">${den.neonSpeakeasyComp?.active ? `<b style="color:var(--neon)">🍸 NEON SPEAKEASY COMP LIVE</b> (${esc(den.neonSpeakeasyComp.clubName)} · ${fmt(den.neonSpeakeasyComp.cellarUnits)} cellar units) — qualifying dice wagers grant +${fmt(den.neonSpeakeasyComp.energyComp)} energy comp &amp; credit club patronage.` : `<b style="color:var(--dim)">🍸 Neon Speakeasy Comp Offline</b> — stock the Neon Mile Speakeasy cellar to activate high-roller energy comps here.`} ${den.creditBridge ? `· ${esc(den.creditBridge.note)}` : ''}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="act" data-go-tab="speakeasy">🍸 Neon Speakeasy →</button>
+          <button type="button" class="act" data-go-tab="loans">💳 Street Loans (${fmt(den.creditBridge?.openLoanOffers || 0)}) →</button>
+        </div>
+      </div>
       <h2 data-retro-dossier-target="den-craps" style="margin-top:14px">Street Craps <span class="d" style="font-size:11px">(neon only — pays 1:1)</span></h2>
       <input id="dice-amt" placeholder="stake" size="10" value="1000">
       <button class="act" id="dice-go">roll</button>

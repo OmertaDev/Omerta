@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { GameError, bus, ledger, notify, skillMult, trunkCap, npcTier, bumpStanding, bumpMastery, masteryFx } from './game.ts';
 import { BLACK_MARKET as MARKET, GOODS, PORT, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, goodMinLevelOf, gunObjOf, drugOf, hospitalized, jailed, safeHoused, witproActive, levelOf, usd, carOf, districtName, dynastyCrownPerksOf, hasMasteryUnlock } from './rules.ts';
 import { logCarCollect, logCollect } from './collection.ts';
-import { consumeMaterial, consumeSteelMaterial, grantMaterial, isSteelMaterialTemplate } from './items.ts';
+import { consumeMaterial, consumeSteelMaterial, escrowItemForMarket, grantMaterial, isSteelMaterialTemplate, releaseMarketEscrowedItem } from './items.ts';
 import { activeDistrictRacketAura } from './territory.ts';
 
 const uid = () => crypto.randomUUID();
@@ -1180,6 +1180,37 @@ export const WG_TRADEABLE_MATERIALS: Readonly<Record<string, WgTradeableMaterial
   'mat:salvage_parts': { id: 'mat:salvage_parts', title: 'Salvage Parts' },
 });
 
+export interface WgTradeableToolMeta {
+  readonly id: string;
+  readonly title: string;
+  readonly maxDurability: number;
+  readonly usedIn: string;
+}
+
+export const WG_TRADEABLE_TOOLS: Readonly<Record<string, WgTradeableToolMeta>> = Object.freeze({
+  'item:precision_lock_tool': { id: 'item:precision_lock_tool', title: 'Precision Lock Tool', maxDurability: 100, usedIn: 'Crimes & Crew Heists' },
+  'item:quiet_pier_manifest': { id: 'item:quiet_pier_manifest', title: 'Quiet Pier Manifest', maxDurability: 100, usedIn: 'Port Smuggling' },
+  'item:signal_jammer': { id: 'item:signal_jammer', title: 'Signal Jammer', maxDurability: 100, usedIn: 'Business Raid Shield' },
+  'item:tuner_rig': { id: 'item:tuner_rig', title: 'Street Tuner Rig', maxDurability: 100, usedIn: 'Street Races & Repairs' },
+  'item:cornerman_kit': { id: 'item:cornerman_kit', title: "Cornerman's Kit", maxDurability: 100, usedIn: 'Boxing, Stables & Duels' },
+});
+
+const WG_TRADEABLE_TOOL_IDS = Object.freeze(Object.keys(WG_TRADEABLE_TOOLS));
+
+interface WgToolListingRow {
+  id: string;
+  item_id: string;
+  template_id: string;
+  durability: number | string;
+  max_durability: number | string;
+  seller_account_id: string;
+  seller_character_id: string;
+  seller_name: string;
+  price: number | string;
+  status: string;
+  created_at: Date | string;
+}
+
 interface WgMarketRow {
   id: string;
   seller_account_id: string;
@@ -1217,26 +1248,36 @@ export async function wgMaterialMarketBoard(
     ? Math.floor(Number(opts.offset))
     : 0;
   const filterTpl = typeof opts.templateId === 'string' && opts.templateId.trim() ? opts.templateId.trim() : null;
-  const batched = filterTpl
-    ? (await pool.query<{ listings: WgMarketRow[]; orders: WgOrderRow[] }>(
+  const filterTemplates = filterTpl
+    ? (isSteelMaterialTemplate(filterTpl) ? ['mat:scrap_steel', 'material:salvaged_steel'] : [filterTpl])
+    : null;
+  const batched = filterTemplates
+    ? (await pool.query<{ listings: WgMarketRow[]; orders: WgOrderRow[]; toolListings: WgToolListingRow[] }>(
         `SELECT
            COALESCE((SELECT json_agg(t) FROM (
              SELECT id, seller_account_id, seller_character_id, seller_name, template_id, qty, price, status, created_at
                FROM wg_market_listings
-              WHERE status='open' AND template_id=$1
+              WHERE status='open' AND template_id = ANY($1::text[])
               ORDER BY price ASC, created_at DESC
               LIMIT $2 OFFSET $3
            ) t), '[]'::json) AS listings,
            COALESCE((SELECT json_agg(t) FROM (
              SELECT id, buyer_account_id, buyer_character_id, buyer_name, template_id, qty, filled_qty, unit_price, escrow_remaining, status, created_at
                FROM wg_material_orders
-              WHERE status='open' AND template_id=$1
+              WHERE status='open' AND template_id = ANY($1::text[])
               ORDER BY unit_price DESC, created_at ASC
               LIMIT $2 OFFSET $3
-           ) t), '[]'::json) AS orders`,
-        [filterTpl, limit, offset],
+           ) t), '[]'::json) AS orders,
+           COALESCE((SELECT json_agg(t) FROM (
+             SELECT id, item_id, template_id, durability, max_durability, seller_account_id, seller_character_id, seller_name, price, status, created_at
+               FROM wg_tool_listings
+              WHERE status='open' AND template_id = ANY($1::text[])
+              ORDER BY price ASC, created_at DESC
+              LIMIT $2 OFFSET $3
+           ) t), '[]'::json) AS "toolListings"`,
+        [filterTemplates, limit, offset],
       )).rows[0]
-    : (await pool.query<{ listings: WgMarketRow[]; orders: WgOrderRow[] }>(
+    : (await pool.query<{ listings: WgMarketRow[]; orders: WgOrderRow[]; toolListings: WgToolListingRow[] }>(
         `SELECT
            COALESCE((SELECT json_agg(t) FROM (
              SELECT id, seller_account_id, seller_character_id, seller_name, template_id, qty, price, status, created_at
@@ -1251,14 +1292,24 @@ export async function wgMaterialMarketBoard(
               WHERE status='open'
               ORDER BY unit_price DESC, created_at ASC
               LIMIT $1 OFFSET $2
-           ) t), '[]'::json) AS orders`,
+           ) t), '[]'::json) AS orders,
+           COALESCE((SELECT json_agg(t) FROM (
+             SELECT id, item_id, template_id, durability, max_durability, seller_account_id, seller_character_id, seller_name, price, status, created_at
+               FROM wg_tool_listings
+              WHERE status='open'
+              ORDER BY price ASC, created_at DESC
+              LIMIT $1 OFFSET $2
+           ) t), '[]'::json) AS "toolListings"`,
         [limit, offset],
       )).rows[0];
   const rows: WgMarketRow[] = Array.isArray(batched?.listings) ? batched.listings : [];
   const orderRows: WgOrderRow[] = Array.isArray(batched?.orders) ? batched.orders : [];
+  const toolRows: WgToolListingRow[] = Array.isArray(batched?.toolListings) ? batched.toolListings : [];
   return {
     feeBps: WG_MARKET_FEE_BPS,
+    steelUnified: true,
     tradeableMaterials: Object.values(WG_TRADEABLE_MATERIALS),
+    tradeableTools: Object.values(WG_TRADEABLE_TOOLS),
     listings: rows.map((r) => {
       const qty = Number(r.qty);
       const price = Number(r.price);
@@ -1266,6 +1317,7 @@ export async function wgMaterialMarketBoard(
       return {
         id: String(r.id),
         templateId: String(r.template_id),
+        steelEquivalent: isSteelMaterialTemplate(String(r.template_id)),
         title: meta?.title || String(r.template_id),
         qty,
         price,
@@ -1286,6 +1338,7 @@ export async function wgMaterialMarketBoard(
       return {
         id: String(o.id),
         templateId: String(o.template_id),
+        steelEquivalent: isSteelMaterialTemplate(String(o.template_id)),
         title: meta?.title || String(o.template_id),
         qty,
         filledQty,
@@ -1297,6 +1350,24 @@ export async function wgMaterialMarketBoard(
         buyerAccountId: String(o.buyer_account_id),
         status: String(o.status),
         createdAt: new Date(String(o.created_at)).toISOString(),
+      };
+    }),
+    toolListings: toolRows.map((tr) => {
+      const meta = Object.hasOwn(WG_TRADEABLE_TOOLS, tr.template_id) ? WG_TRADEABLE_TOOLS[tr.template_id] : null;
+      return {
+        id: String(tr.id),
+        itemId: String(tr.item_id),
+        templateId: String(tr.template_id),
+        title: meta?.title || String(tr.template_id),
+        usedIn: meta?.usedIn || 'Workshop',
+        durability: Number(tr.durability),
+        maxDurability: Number(tr.max_durability || meta?.maxDurability || 100),
+        price: Number(tr.price),
+        seller: String(tr.seller_name),
+        sellerId: String(tr.seller_character_id),
+        sellerAccountId: String(tr.seller_account_id),
+        status: String(tr.status),
+        createdAt: new Date(String(tr.created_at)).toISOString(),
       };
     }),
   };
@@ -1328,7 +1399,12 @@ export async function listWgMaterial(
   if (openCount >= WG_MARKET_MAX_OPEN_PER_ACCOUNT) {
     throw new GameError('max_listings', `You can hold at most ${WG_MARKET_MAX_OPEN_PER_ACCOUNT} open material listings.`);
   }
-  await consumeMaterial(client, { scope: 'account', id: String(ch.account_id) }, templateId, qty);
+  const sellerOwner = { scope: 'account' as const, id: String(ch.account_id) };
+  if (isSteelMaterialTemplate(templateId)) {
+    await consumeSteelMaterial(client, sellerOwner, templateId, qty);
+  } else {
+    await consumeMaterial(client, sellerOwner, templateId, qty);
+  }
   const id = uid();
   await client.query(
     `INSERT INTO wg_market_listings
@@ -1629,6 +1705,179 @@ export async function cancelWgMaterialOrder(
     templateId: String(row.template_id),
     title: meta?.title || String(row.template_id),
     refund,
+    status: 'cancelled',
+  };
+}
+
+// ── DURABLE WORKSHOP TOOL EXCHANGE (conserved item_instances escrow, 5% fee, §10.4 clean) ──
+export async function listWgTool(
+  ch: CharacterRecord,
+  body: Record<string, unknown>,
+  client: PoolClientLike,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'No listing tools from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', 'Finish recovering before listing tools.');
+  const itemId = typeof body?.itemId === 'string' ? body.itemId.trim() : '';
+  if (!itemId) throw new GameError('bad_tool', 'Choose a durable workshop tool instance to list.');
+  const price = parseStrictInt(body?.price);
+  if (price === null || price < 100 || price > 50_000_000) {
+    throw new GameError('price', 'Tool listing price must be between $100 and $50,000,000.');
+  }
+  const openCount = Number((await client.query<{ n: string }>(
+    `SELECT COUNT(*)::int AS n FROM wg_tool_listings WHERE seller_account_id=$1 AND status='open'`,
+    [ch.account_id],
+  )).rows[0]?.n || 0);
+  if (openCount >= WG_MARKET_MAX_OPEN_PER_ACCOUNT) {
+    throw new GameError('max_listings', `You can hold at most ${WG_MARKET_MAX_OPEN_PER_ACCOUNT} open tool listings.`);
+  }
+  const id = uid();
+  const escrowed = await escrowItemForMarket(
+    client,
+    String(ch.account_id),
+    String(ch.id),
+    itemId,
+    id,
+    WG_TRADEABLE_TOOL_IDS,
+    100,
+  );
+  const meta = WG_TRADEABLE_TOOLS[escrowed.templateId];
+  await client.query(
+    `INSERT INTO wg_tool_listings
+       (id, item_id, template_id, durability, max_durability, seller_account_id, seller_character_id, seller_name, price, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'open')`,
+    [
+      id,
+      escrowed.itemId,
+      escrowed.templateId,
+      escrowed.durability,
+      meta?.maxDurability || 100,
+      String(ch.account_id),
+      String(ch.id),
+      String(ch.name),
+      price,
+    ],
+  );
+  return {
+    ok: true,
+    op: 'market_wg_tool_list',
+    id,
+    itemId: escrowed.itemId,
+    templateId: escrowed.templateId,
+    title: meta?.title || escrowed.templateId,
+    durability: escrowed.durability,
+    maxDurability: meta?.maxDurability || 100,
+    price,
+    feeBps: WG_MARKET_FEE_BPS,
+    status: 'open',
+  };
+}
+
+export async function buyWgTool(
+  ch: CharacterRecord,
+  listingId: string,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelocked?: Set<string>,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'No buying tools from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', 'Finish recovering before buying tools.');
+  const id = typeof listingId === 'string' ? listingId.trim() : '';
+  const row = (await client.query<WgToolListingRow>(
+    `SELECT * FROM wg_tool_listings WHERE id=$1 AND status='open' FOR UPDATE`,
+    [id],
+  )).rows[0];
+  if (!row) throw new GameError('no_listing', 'That tool listing is no longer available.');
+  if (String(row.seller_account_id) === String(ch.account_id)) {
+    throw new GameError('own', 'Cannot buy your own tool listing.');
+  }
+  const price = Number(row.price);
+  if (Number(ch.cash) < price) {
+    throw new GameError('cash', `That tool costs ${usd(price)}.`);
+  }
+  const sellerChar = (await client.query<{ id: string; name: string }>(
+    `SELECT id, name FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1 FOR UPDATE`,
+    [row.seller_account_id],
+  )).rows[0];
+  if (!sellerChar) {
+    throw new GameError('again', 'The seller is currently off the streets — try again later.');
+  }
+  if (prelocked && !prelocked.has(String(sellerChar.id))) {
+    throw new GameError('again', 'The board moved — try again.');
+  }
+  const fee = Math.ceil((price * WG_MARKET_FEE_BPS) / 10000);
+  const sellerNet = price - fee;
+  ch.cash = Number(ch.cash) - price;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -price, reason: 'market:buy', counterparty: sellerChar.id });
+  await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive', [sellerChar.id, sellerNet]);
+  await h.ledger(client, { characterId: sellerChar.id, currency: 'cash', amount: sellerNet, reason: 'market:sell', counterparty: ch.id });
+  await h.ledger(client, { currency: 'cash', amount: -fee, reason: 'market:fee' });
+  await releaseMarketEscrowedItem(client, String(row.id), String(ch.account_id), String(row.item_id), 'market_tool_buy');
+  await client.query(
+    `UPDATE wg_tool_listings
+        SET status='sold', buyer_account_id=$2, buyer_character_id=$3, sold_at=now()
+      WHERE id=$1`,
+    [row.id, String(ch.account_id), String(ch.id)],
+  );
+  try { await bumpMastery(client, h, ch, 'commerce', 'fill'); } catch { /* non-blocking */ }
+  await takeHouse(client, fee); // singleton street_tax strictly LAST
+  const meta = Object.hasOwn(WG_TRADEABLE_TOOLS, row.template_id) ? WG_TRADEABLE_TOOLS[row.template_id] : null;
+  await h.notify(client, sellerChar.id, 'market_wg_tool_sold', {
+    listing: row.id,
+    itemId: row.item_id,
+    templateId: row.template_id,
+    title: meta?.title || row.template_id,
+    durability: Number(row.durability),
+    price,
+    fee,
+    net: sellerNet,
+    buyer: ch.name,
+  });
+  bus.emit('streets', { type: 'market_sale', kind: 'wg_tool' });
+  return {
+    ok: true,
+    op: 'market_wg_tool_buy',
+    id: String(row.id),
+    itemId: String(row.item_id),
+    templateId: String(row.template_id),
+    title: meta?.title || String(row.template_id),
+    durability: Number(row.durability),
+    maxDurability: Number(row.max_durability || meta?.maxDurability || 100),
+    price,
+    fee,
+    sellerNet,
+    seller: String(row.seller_name),
+  };
+}
+
+export async function cancelWgTool(
+  ch: CharacterRecord,
+  listingId: string,
+  client: PoolClientLike,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'No cancelling tool listings from lockup.');
+  const id = typeof listingId === 'string' ? listingId.trim() : '';
+  const row = (await client.query<WgToolListingRow>(
+    `SELECT * FROM wg_tool_listings WHERE id=$1 AND status='open' FOR UPDATE`,
+    [id],
+  )).rows[0];
+  if (!row) throw new GameError('no_listing', 'That tool listing is no longer open.');
+  if (String(row.seller_account_id) !== String(ch.account_id)) {
+    throw new GameError('forbidden', 'Only the seller can cancel this tool listing.');
+  }
+  await client.query(
+    `UPDATE wg_tool_listings SET status='cancelled', cancelled_at=now() WHERE id=$1`,
+    [row.id],
+  );
+  await releaseMarketEscrowedItem(client, String(row.id), String(ch.account_id), String(row.item_id), 'market_tool_cancel');
+  const meta = Object.hasOwn(WG_TRADEABLE_TOOLS, row.template_id) ? WG_TRADEABLE_TOOLS[row.template_id] : null;
+  return {
+    ok: true,
+    op: 'market_wg_tool_cancel',
+    id: String(row.id),
+    itemId: String(row.item_id),
+    templateId: String(row.template_id),
+    title: meta?.title || String(row.template_id),
+    durability: Number(row.durability),
     status: 'cancelled',
   };
 }

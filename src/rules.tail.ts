@@ -3187,9 +3187,9 @@ export const MASTERY: DomainValue = {
     port: 20, piracy: 25,                        // seamanship — a run is a long clock + supply-capped
     dice: 1, blackjack: 1, numbers: 1, trackbet: 1, // gambling — per resolved play AT A REAL STAKE (below)
     sell: 2, fill: 3, convoy: 15,                // commerce — per freight lot sold / market lot filled / landed convoy
-    score: 25, heist: 60, hustle: 18,            // scores — 8h/daily cooldown ops + daily 3-stop hustle
+    score: 25, heist: 60, hustle: 18, caper: 18, // scores / caper — 8h/daily cooldown ops + daily 3-stop hustle + Daily Caper
     bout: 25, exhibition: 20,                    // fists — 6h exhibition cd, bouts need a willing rival
-    cards: 4, yardtale: 10,                      // PEN step six — cards with the crew / a yard war story
+    cards: 4, yardtale: 10, pen_break: 15,       // PEN — cards with the crew / yard war story / going over the wall
     primetime: 6,                                // PRIME TIME HAPPY HOUR (honor night) — a round with the crew schools the card sense (gambling)
     casket: 20,                                  // CLUES — multi-step trail casket (2% crime drop + 8h cooldown)
     craft: 12, salvage: 14, forge_ammo: 18, armor_kit: 15, craft_gear: 22, // craft (Artisan)
