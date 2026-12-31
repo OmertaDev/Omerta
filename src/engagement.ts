@@ -7,7 +7,7 @@ const dayKey = (d: DomainValue) => new Date(d).toISOString().slice(0, 10);
 
 // ── the system catalog ───────────────────────────────────────────────────────────────────────────
 export const SYSTEMS: DomainValue = {
-  'streets / crime': ['crime_attempt', 'flashpoint_claim', 'hot_loot_drop', 'hot_loot_equip', 'hot_loot_activate', 'hot_loot_salvage_bulk', 'road_milestone_claim', 'codex_milestone_claim', 'hot_loot_gift', 'hot_loot_upgrade', 'hot_loot_list', 'hot_loot_buy', 'hot_loot_cancel', 'caper_start', 'caper_finish'],
+  'streets / crime': ['crime_attempt', 'flashpoint_claim', 'hot_loot_drop', 'hot_loot_equip', 'hot_loot_activate', 'hot_loot_salvage_bulk', 'road_milestone_claim', 'codex_milestone_claim', 'hot_loot_gift', 'hot_loot_upgrade', 'hot_loot_list', 'hot_loot_buy', 'hot_loot_cancel', 'hotloot_temper', 'hotloot_insure', 'caper_start', 'caper_finish'],
   'the kitchen': ['deal', 'raid'],
   'wet work': ['kill', 'npchit', 'shank', 'respawn', 'safehouse', 'sleep_window', 'bodyguard_hire', 'bodyguard_absorb', 'vendetta_unmask'],
   'contracts': ['contract_post', 'contract_claim', 'family_contract'],
@@ -19,7 +19,7 @@ export const SYSTEMS: DomainValue = {
     'diplomacy_pact_propose', 'diplomacy_pact_accept', 'diplomacy_pact_break',
     'diplomacy_alliance_propose', 'diplomacy_alliance_accept', 'diplomacy_alliance_break',
     'diplomacy_coalition_form', 'diplomacy_coalition_join', 'diplomacy_coalition_leave'],
-  'the commission': ['commission_vote', 'commission_veto', 'commission_proposal', 'commission_override', 'ticker_vote', 'ordinance_vote', 'referendum_vote'],
+  'the commission': ['commission_vote', 'commission_veto', 'commission_proposal', 'commission_override', 'commission_stipend', 'ticker_vote', 'ordinance_vote', 'referendum_vote'],
   'territory': ['territory_raid', 'territory_op', 'territory_specialist', 'sov_income', 'sov_build', 'sov_upgrade', 'sov_siege', 'sov_fortify'],
   'the world': ['world_raid', 'world_raid_plan', 'world_raid_join', 'world_raid_hire'],
   'the blood war': ['family_raid', 'family_war_declare', 'gang_war_action'],
@@ -48,7 +48,7 @@ export const SYSTEMS: DomainValue = {
   'the estate': ['estate_tier', 'estate_feature', 'estate_gala', 'estate_gala_attend', 'estate_staff_hire',
     'estate_staff_dismiss', 'estate_wages', 'heirloom_inscribe'],
   'the made man': ['made_dues'],
-  'the auction house': ['auction_bid', 'auction_consign', 'auction_consign_bid'],
+  'the auction house': ['auction_bid', 'auction_consign', 'auction_consign_bid', 'cash_auction_bid'],
   'the collection': ['rarity_upgrade'],
   'going legit': ['eth_vault_claim'],
   'the megaproject': ['megaproject_give'],
