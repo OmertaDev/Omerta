@@ -1314,7 +1314,8 @@ export async function buildCityBlotterItems(pool: Queryable, perSource = 10): Pr
 }
 
 export async function cityBlotterBoard(pool: DbPool, opts: DomainValue = {}) {
-  const baseUrl = opts?.baseUrl || '';
+  const rawBaseUrl = String(opts?.baseUrl || '').replace(/\/$/, '');
+  const baseUrl = rawBaseUrl === 'https://omerta.fun' ? 'https://www.omerta.fun' : rawBaseUrl;
   const limit = Math.max(1, Math.min(50, Math.floor(Number(opts?.limit) || 30)));
   const [items, pulseRes, feudRes] = await Promise.all([
     buildCityBlotterItems(pool, 12),

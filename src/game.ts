@@ -1581,10 +1581,12 @@ export async function withCharacter(pool: DbPool, accountId: DomainValue, fn: Do
       try { await maybeGrandReferral(pool, accountId); }
       catch (e: DomainValue) { console.error('referral tier-2 (post-commit, non-fatal)', e?.code || e); }
     }
-    try {
-      const fb = await startFirstBlood(pool, accountId);
-      if (fb) bus.emit(`me:${fb.characterId}`, { type: 'first_blood', payload: fb.payload });
-    } catch (e: DomainValue) { console.error('first blood (post-commit, non-fatal)', e?.code || e); }
+    if (Number(ch?.lc_crime || 0) >= 1) {
+      try {
+        const fb = await startFirstBlood(pool, accountId);
+        if (fb) bus.emit(`me:${fb.characterId}`, { type: 'first_blood', payload: fb.payload });
+      } catch (e: DomainValue) { console.error('first blood (post-commit, non-fatal)', e?.code || e); }
+    }
     if (ch?._leveled && Number(ch._leveled.to) >= CREW.STARTER_LVL && Number(ch._leveled.from) < CREW.STARTER_LVL
         && !acct?.agent_flag && !ch?.is_npc && !ch?.crew_autoinvite_opt_out) {
       try { await offerStarterCrew(pool, accountId); }
@@ -1901,10 +1903,12 @@ export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, ta
       try { await maybeQualifyReferral(pool, accountId); } catch (e: DomainValue) { console.error('referral qualification (post-commit, non-fatal)', e?.code || e); }
       try { await maybeGrandReferral(pool, accountId); } catch (e: DomainValue) { console.error('referral tier-2 (post-commit, non-fatal)', e?.code || e); }
     }
-    try {
-      const fb = await startFirstBlood(pool, accountId);
-      if (fb) bus.emit(`me:${fb.characterId}`, { type: 'first_blood', payload: fb.payload });
-    } catch (e: DomainValue) { console.error('first blood (post-commit, non-fatal)', e?.code || e); }
+    if (Number(ch?.lc_crime || 0) >= 1) {
+      try {
+        const fb = await startFirstBlood(pool, accountId);
+        if (fb) bus.emit(`me:${fb.characterId}`, { type: 'first_blood', payload: fb.payload });
+      } catch (e: DomainValue) { console.error('first blood (post-commit, non-fatal)', e?.code || e); }
+    }
     if (ch?._leveled && Number(ch._leveled.to) >= CREW.STARTER_LVL && Number(ch._leveled.from) < CREW.STARTER_LVL
         && !acct?.agent_flag && !ch?.is_npc && !ch?.crew_autoinvite_opt_out) {
       try { await offerStarterCrew(pool, accountId); }
@@ -1943,7 +1947,7 @@ const COACH_RULES = [
   (s: DomainValue) => s.lvl >= 2 && s.lvl < 5 && s.readyEarlyMission && ['Take your family mission', `${s.readyEarlyMission.name} is ready on Start Here — pays $${Number(s.readyEarlyMission.reward?.cash || 0).toLocaleString()} + big respect${s.readyEarlyMission.id === 'm1' ? ' + your starter pistol' : ''}.`, 'start'],
   (s: DomainValue) => s.lvl >= 4 && s.lvl < 5 && !s.treeDone && s.skillPts >= 1 && s.skillCount === 0 && ['Spend your first skill point', 'You unlocked your first skill point at level 4. Pick Bruiser, Fast Talker, or Pack Mule right on Streets or The Life ▸ Skills.', 'life'],
   (s: DomainValue) => s.lvl >= 2 && s.lvl < 5 && !s.ch.gta_at && !s.onboard.ob_boost && Number(s.ch.energy) >= 10 && ['Boost your first car', 'Uses energy, not nerve — steal your first ride in The Garage to unlock your First Week boost reward.', 'garage'],
-  (s: DomainValue) => s.lvl < 5 && Number(s.ch.nerve) < 2 && ['Out of nerve', 'Jobs cost nerve, which refills by a few points each minute. While you wait, collect rewards marked READY on Start Here, train at the gym, or share a growth post for an instant nerve refill.', 'start'],
+  (s: DomainValue) => s.lvl < 5 && Number(s.ch.nerve) < 2 && ['Out of nerve', 'Street jobs cost nerve, which refills every minute. Zero-nerve moves open right now: run today’s Daily Caper on Start Here, pop Rookie Second Wind, boost a car in the Garage (uses Energy), or train at the gym.', 'start'],
   (s: DomainValue) => s.lvl < 5 && ['Get to level 5', `You need ${Math.max(0, PACING.LEVEL_DIVISOR * 16 - Number(s.ch.respect))} more respect to reach level 5 and swear into your Path for free. Chain clean jobs for Hot Hand streaks, grab Corner envelopes (+15 rep), or pull Daily Work.`, 'streets'],
   (s: DomainValue) => s.lvl >= 5 && !s.ch.path && ['You\'ve made rank', 'Choose one of six Paths for free on the Streets — includes starter gear and a 30-minute debut overdrive.', 'streets'],
   (s: DomainValue) => !s.owned.gangId && s.lvl >= 3 && s.lvl <= M3.COACH_FAMILY_BAND_LVL && ['Find a family', 'Join a family or start your own for shared turf, tribute, wars, and backup.', 'family'],

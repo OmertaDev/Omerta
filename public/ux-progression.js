@@ -192,7 +192,48 @@
       url,
     ].filter(Boolean).join('\n');
   }
-  window.OmertaProgressionModel = { goals, goalStatus, earnedTitles, nextUnlocks, skillBranches, milestoneChanges, openingUpgrades, openingReceipt, formatCaperShareText };
+  function caperGhostSplit(run, ghost) {
+    if (!run) return null;
+    const total = Math.max(1, number(run.totalStops || 5));
+    const hist = list(run.history);
+    const cells = [];
+    for (let i = 0; i < total; i++) {
+      const h = hist[i];
+      if (!h) cells.push('⬜');
+      else if (h.outcome === 'busted') cells.push('🟥');
+      else if (h.outcome === 'missed') cells.push('🟨');
+      else if (h.play === 'loud') cells.push('🔥');
+      else cells.push('🟩');
+    }
+    const resolvedCount = hist.length;
+    const lastStep = resolvedCount > 0 ? hist[resolvedCount - 1] : null;
+    let ghostPace = null;
+    const gHist = list(ghost?.history);
+    if (ghost?.name && resolvedCount > 0 && gHist.length > 0) {
+      const ghostAtStop = gHist.slice(0, resolvedCount).reduce((sum, entry) => sum + number(entry?.pointsDelta), 0);
+      const yourScore = number(run.score);
+      const delta = yourScore - ghostAtStop;
+      ghostPace = {
+        ghostName: String(ghost.name),
+        isAgent: Boolean(ghost.isAgent),
+        stopCount: resolvedCount,
+        ghostScoreAtStop: ghostAtStop,
+        yourScore,
+        delta,
+        ahead: delta >= 0,
+      };
+    }
+    return { strip: cells.join(''), resolvedCount, lastStep, ghostPace };
+  }
+  function formatTimeUntil(iso, nowMs = Date.now()) {
+    const target = Date.parse(String(iso || ''));
+    if (!Number.isFinite(target)) return '';
+    const leftMin = Math.max(1, Math.ceil((target - nowMs) / 60000));
+    const hrs = Math.floor(leftMin / 60);
+    const mins = leftMin % 60;
+    return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+  }
+  window.OmertaProgressionModel = { goals, goalStatus, earnedTitles, nextUnlocks, skillBranches, milestoneChanges, openingUpgrades, openingReceipt, formatCaperShareText, caperGhostSplit, formatTimeUntil };
 
   window.createOmertaProgression = function ({ getState, read, action, navigate, notify, workspace }) {
     let scope = '', character = '', data = {}, boards = {}, loaded = {}, pending = {}, failed = {}, revision = 0, lastTab = '';
@@ -800,7 +841,25 @@
       }
       const run = cap?.activeRun;
       if (run) {
-        root.append(el('p', 'ux-fl-meta', `Stop ${run.stopIndex + 1}/${run.totalStops} · Score ${count(run.score)} · Heat ${run.heat}/${run.maxHeat} · Nerve ${run.nerveLeft}`));
+        const split = caperGhostSplit(run, cap?.ghost);
+        root.append(el('p', 'ux-fl-meta', `${split?.strip ? `${split.strip} · ` : ''}Stop ${Math.min(run.totalStops, run.stopIndex + 1)}/${run.totalStops} · Score ${count(run.score)} · Heat ${run.heat}/${run.maxHeat} · Nerve ${run.nerveLeft}`));
+        if (split?.lastStep) {
+          const ls = split.lastStep;
+          const verb = ls.outcome === 'clean' ? 'Clean' : ls.outcome === 'salvaged' ? 'Salvaged' : 'Missed';
+          const heatTxt = ls.heatDelta >= 0 ? `+${count(ls.heatDelta)}` : `${count(ls.heatDelta)}`;
+          const rec = el('p', 'ux-fl-step-result', `Stop ${number(ls.stopIndex) + 1} (${ls.title || 'Block'} · ${String(ls.play || 'standard').toUpperCase()}): ${verb} · +${count(ls.pointsDelta)} pts (${heatTxt} Heat)${ls.note ? ` — ${ls.note}` : ''}`);
+          rec.style.fontSize = '12px';
+          rec.style.fontWeight = '600';
+          rec.style.color = ls.outcome === 'clean' ? 'var(--neon, #00e5a8)' : ls.outcome === 'salvaged' ? 'var(--gold, #e8b34b)' : 'var(--bad, #e05252)';
+          root.append(rec);
+        }
+        if (split?.ghostPace) {
+          const gp = split.ghostPace;
+          const pace = el('p', 'ux-fl-ghost-split', `Pace vs ${gp.ghostName}${gp.isAgent ? ' [AI]' : ''} after Stop ${gp.stopCount}: ${gp.ahead ? `+${count(gp.delta)} ahead` : `${count(Math.abs(gp.delta))} behind`} (${count(gp.yourScore)} vs ${count(gp.ghostScoreAtStop)})`);
+          pace.style.fontSize = '11.5px';
+          pace.style.color = gp.ahead ? 'var(--neon, #00e5a8)' : 'var(--gold, #e8b34b)';
+          root.append(pace);
+        }
         if (list(run.pendingDraft).length) {
           root.append(el('p', 'ux-progress-note', 'Pick an edge before the next block:'));
           const draftRow = el('div', 'ux-fl-draft');
@@ -825,12 +884,19 @@
       } else {
         const best = cap?.bestRunToday;
         if (best) {
-          root.append(el('p', 'ux-fl-meta', `Today’s best: ${count(best.score)} pts (${best.status}) · Personal best ${count(cap?.profile?.bestScore)} · Streak ${count(cap?.profile?.streak)}d`));
+          const nextDrop = formatTimeUntil(cap?.resetsAt);
+          root.append(el('p', 'ux-fl-meta', `Today’s best: ${count(best.score)} pts (${best.status}) · Personal best ${count(cap?.profile?.bestScore)} · Streak ${count(cap?.profile?.streak)}d${nextDrop ? ` · Next seed in ${nextDrop}` : ''}`));
           if (cap?.ghostComparison?.beatGhost) {
             const winBanner = el('p', 'ux-progress-note', `GHOST BUSTED · Beat ${cap.ghostComparison.ghostName} by +${count(cap.ghostComparison.delta)} pts!`);
             winBanner.style.color = 'var(--neon, #00e5a8)';
             winBanner.style.fontWeight = '700';
             root.append(winBanner);
+          }
+          const nextMs = cap?.profile?.nextStreakMilestone;
+          if (nextMs) {
+            const daysLeft = Math.max(1, number(nextMs.days) - number(cap?.profile?.streak));
+            const rewardTxt = `+${count(nextMs.prestige)} Prestige${number(nextMs.streakFreeze) > 0 ? ' + 1 Streak Freeze' : ''}`;
+            root.append(el('p', 'ux-progress-note', `Caper Streak Milestone (${nextMs.days}d · ${nextMs.title}): ${rewardTxt} — ${daysLeft} more day${daysLeft === 1 ? '' : 's'} to unlock.`));
           }
           const shareGrid = formatCaperShareText(best, cap, window.location.origin);
           if (shareGrid) {
@@ -862,6 +928,23 @@
         }
         root.append(row);
         const me = getState().me;
+        if (best && me) {
+          const handoffRow = el('div', 'ux-progress-actions');
+          handoffRow.style.marginTop = '6px';
+          const needsFirstJob = number(me.level) <= 4 && number(me.crimeStreak) < 1 && (me.coach?.label === 'Pull your first job' || !!document.getElementById('start-first-job-go'));
+          if (needsFirstJob) {
+            const jobBtn = button('Pull Job #1 (+$500) →', () =>
+              runPost('/v1/crimes/pick', { approach: 'standard' }, 'Pull first street job', ['caper', 'horizons']));
+            jobBtn.classList.add('prime');
+            handoffRow.append(jobBtn);
+          }
+          const alertsBtn = document.getElementById('btn-alerts');
+          if (alertsBtn && !alertsBtn.classList.contains('hidden') && alertsBtn.getAttribute('aria-pressed') !== 'true'
+            && typeof window.Notification !== 'undefined' && window.Notification.permission === 'default') {
+            handoffRow.append(button('🔔 Buzz me if someone beats my score', () => alertsBtn.click()));
+          }
+          if (handoffRow.children.length) root.append(handoffRow);
+        }
         const autoAliased = (() => { try { return sessionStorage.getItem('omerta_auto_alias_caper') === '1'; } catch { return false; } })();
         if (best && me && autoAliased && number(me.level) < 5) {
           const renameRow = el('p', 'ux-progress-note', `Dropped in as ${me.name} — you have 1 free street rename before Level 5.`);
