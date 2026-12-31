@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import type { ActionContext, CharacterRecord, PoolClientLike, Queryable } from './types.ts';
 import { GameError, bumpMastery, gainRespect } from './game.ts';
-import { CRIME_FAVOR, DISTRICTS, MARKET_SEED, dayOf, districtName, hash01 } from './rules.ts';
-import { takeAccountDailyClaim } from './accountdaily.ts';
+import { CRIME_FAVOR, DISTRICTS, MARKET_SEED, STREAK, dayOf, districtName, hash01 } from './rules.ts';
+import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 import { activeReferendumEffects } from './referendum.ts';
 import { grantMaterial } from './items.ts';
 import { addHotLootPity } from './hotloot.ts';
@@ -11,6 +11,11 @@ const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TOTAL_STOPS = 5;
 const STARTING_NERVE = 3;
 const MAX_HEAT = 100;
+
+export const CAPER_STREAK_MILESTONES = Object.freeze([
+  Object.freeze({ days: 3, title: 'Caper Regular', prestige: 15, streakFreeze: 0 }),
+  Object.freeze({ days: 7, title: 'Syndicate Ace', prestige: 35, streakFreeze: 1 }),
+]);
 
 export type CaperPlay = 'quiet' | 'standard' | 'loud';
 export type CaperSpecialty = 'stealth' | 'muscle' | 'speed' | 'guile';
@@ -388,6 +393,15 @@ export async function caperBoard(db: Queryable, ch: CharacterRecord, query: Reco
           },
     };
   })() : null;
+  const claimedStreakMs = await accountDailyClaims(db, ch.account_id, 0, 'caper_streak_ms').catch(() => new Set<string>());
+  const curCaperStreak = Number(acctStats?.caper_streak || 0);
+  const streakMilestones = CAPER_STREAK_MILESTONES.map((m) => ({
+    days: m.days,
+    title: m.title,
+    prestige: m.prestige,
+    streakFreeze: m.streakFreeze,
+    unlocked: claimedStreakMs.has(`d${m.days}`) || curCaperStreak >= m.days,
+  }));
 
   return {
     ...pub,
@@ -399,8 +413,10 @@ export async function caperBoard(db: Queryable, ch: CharacterRecord, query: Reco
     profile: {
       bestScore: Number(acctStats?.caper_best_score || 0),
       runsCompleted: Number(acctStats?.caper_runs_completed || 0),
-      streak: Number(acctStats?.caper_streak || 0),
+      streak: curCaperStreak,
       playedToday: Number(acctStats?.caper_last_day || 0) === today,
+      streakMilestones,
+      nextStreakMilestone: streakMilestones.find((m) => !m.unlocked) || null,
     },
   };
 }
@@ -514,10 +530,11 @@ async function finalizeRun(
     [ch.account_id, newBest, nextStreak, today],
   );
 
-  // Bounded once-per-day respect + city handoff rewards + Ghost-Buster prestige (zero cash, zero $OMR — §10.4 neutral).
+  // Bounded once-per-day respect + city handoff rewards + Ghost-Buster & Caper Streak prestige bonuses (zero cash, zero $OMR — §10.4 neutral).
   let respectGained = 0;
   let ghostBusterPrestige = 0;
   let beatGhostName: string | null = null;
+  let caperStreakMilestone: { days: number; title: string; prestige: number; streakFreeze: number } | null = null;
   let masteryTrack: 'larceny' | 'scores' | 'muscle' | null = null;
   const materialsDropped: Array<{ templateId: string; title: string; qty: number }> = [];
   let tacticalFavorAdded = 0;
@@ -539,7 +556,6 @@ async function finalizeRun(
   const chosenTrack: 'larceny' | 'scores' | 'muscle' = dominantPlay === 'quiet'
     ? 'larceny'
     : (dominantPlay === 'loud' ? 'muscle' : 'scores');
-
   if (finalScore > 0) {
     const claimed = await takeAccountDailyClaim(client, String(ch.account_id), today, 'daily_caper', 'finish');
     if (claimed) {
@@ -612,6 +628,25 @@ async function finalizeRun(
         if (h.acct) h.acct.prestige = Number(h.acct.prestige || 0) + ghostBusterPrestige;
       }
     }
+    for (const m of CAPER_STREAK_MILESTONES) {
+      if (nextStreak < m.days) continue;
+      const msClaim = await takeAccountDailyClaim(client, String(ch.account_id), 0, 'caper_streak_ms', `d${m.days}`);
+      if (!msClaim) continue;
+      await client.query(
+        `UPDATE account_persistent
+            SET prestige = COALESCE(prestige, 0) + $2,
+                streak_freezes = LEAST($3, COALESCE(streak_freezes, 0) + $4)
+          WHERE account_id=$1`,
+        [ch.account_id, m.prestige, STREAK.FREEZE_MAX, m.streakFreeze],
+      );
+      if (h.acct) {
+        h.acct.prestige = Number(h.acct.prestige || 0) + m.prestige;
+        if (m.streakFreeze > 0) {
+          h.acct.streak_freezes = Math.min(STREAK.FREEZE_MAX, Number(h.acct.streak_freezes || 0) + m.streakFreeze);
+        }
+      }
+      caperStreakMilestone = { days: m.days, title: m.title, prestige: m.prestige, streakFreeze: m.streakFreeze };
+    }
   }
   const handoff = {
     district: handoffDistrict,
@@ -643,11 +678,13 @@ async function finalizeRun(
     ...(masteryTrack ? { masteryTrack } : {}),
     ...(materialsDropped.length ? { materialsDropped: materialsDropped.map((m) => m.templateId) } : {}),
     ...(ghostBusterPrestige > 0 ? { ghostBusterPrestige, beatGhostName } : {}),
+    ...(caperStreakMilestone ? { caperStreakMilestone: caperStreakMilestone.days } : {}),
   });
   return {
     respectGained,
     ghostBusterPrestige,
     beatGhostName,
+    ...(caperStreakMilestone ? { caperStreakMilestone } : {}),
     personalBest: newBest,
     isNewBest: finalScore > prevBest,
     caperStreak: nextStreak,

@@ -528,9 +528,27 @@ const readyOrder = (ctx: DomainValue) => (left: DomainValue, right: DomainValue)
  */
 export async function systemCoverage(db: Queryable, ch: CharacterRecord, acct: DomainValue = {}, owned: DomainValue = {}, options: DomainValue = {}) {
   const { onlineAccounts = [] } = options;
+  // Loose index scan over ix_telemetry_account_event (account_id, event): touches at most
+  // O(distinct events) index entries instead of scanning tens of thousands of rows per turn.
   const rows = (await db.query(
-    'SELECT event, COUNT(*) AS count FROM telemetry WHERE account_id=$1 GROUP BY event', [ch.account_id])).rows;
-  const telemetry = new Set(rows.filter((row: DomainValue) => num(row.count) > 0).map((row: DomainValue) => row.event));
+    `WITH RECURSIVE ev AS (
+       (SELECT event FROM telemetry WHERE account_id = $1 ORDER BY event ASC LIMIT 1)
+       UNION ALL
+       SELECT (
+         SELECT t.event FROM telemetry t
+          WHERE t.account_id = $1 AND t.event > ev.event
+          ORDER BY t.event ASC LIMIT 1
+       )
+       FROM ev WHERE ev.event IS NOT NULL
+     )
+     SELECT event FROM ev WHERE event IS NOT NULL`,
+    [ch.account_id],
+  )).rows;
+  const telemetry = new Set(
+    rows
+      .filter((row: DomainValue) => row?.event && (row.count === undefined || num(row.count) > 0))
+      .map((row: DomainValue) => String(row.event)),
+  );
   const ctx = { ch, acct, owned, onlineAccounts, level: levelOf(num(ch.respect)), live: {} };
   const visited = new Map<DomainValue, DomainValue>();
   for (const entry of SYSTEMS) {

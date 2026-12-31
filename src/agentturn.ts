@@ -3660,7 +3660,7 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   let territoryState: DomainValue;
   let directives: DomainValue;
   let activityExtras: DomainValue;
-  let actMeta: { count: number; lastId: string | null };
+  let actMeta: { lastId: string | null; lastAt: number };
   let marketBoardState: DomainValue;
   const sharedActivityBoards: { favorBoard?: DomainValue; cornerBoard?: DomainValue } = {};
   const hasCuratorInOwned = Boolean(owned?.curator100?.has?.('districts'));
@@ -3672,11 +3672,14 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
        (CASE WHEN $3::boolean THEN true ELSE EXISTS(
           SELECT 1 FROM account_collection_claims
            WHERE account_id=$2 AND category='districts' AND tier=100) END) AS has_district_curator,
-       (SELECT COUNT(*)::int FROM telemetry
-          WHERE account_id=$2 AND event='agent_turn_action') AS act_count,
-       (SELECT id FROM telemetry
-          WHERE account_id=$2 AND event='agent_turn_action'
-          ORDER BY at DESC, id DESC LIMIT 1) AS last_id`,
+       lat.id AS last_id,
+       lat.at AS last_at
+     FROM (SELECT 1) _s
+     LEFT JOIN LATERAL (
+       SELECT id, at FROM telemetry
+        WHERE account_id=$2 AND event='agent_turn_action'
+        ORDER BY at DESC, id DESC LIMIT 1
+     ) lat ON true`,
     [ch.id, ch.account_id, hasCuratorInOwned],
   ).then((r: DomainValue) => {
     const row = r.rows?.[0] || {};
@@ -3684,8 +3687,8 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
       activeBleed: row.bleed_expires_at ? { expires_at: row.bleed_expires_at } : null,
       hasDistrictCurator: Boolean(row.has_district_curator),
       actMeta: {
-        count: Number(row.act_count || 0),
         lastId: row.last_id ? String(row.last_id) : null,
+        lastAt: row.last_at ? new Date(row.last_at).getTime() : 0,
       },
     };
   });
@@ -3693,7 +3696,7 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     const convoyPromise = convoyBoard(db, ch.id);
     const loanPromise = loanBoard(db, ch);
     const marketPromise = marketBoard(db);
-    let scalars: { activeBleed: DomainValue; hasDistrictCurator: boolean; actMeta: { count: number; lastId: string | null } };
+    let scalars: { activeBleed: DomainValue; hasDistrictCurator: boolean; actMeta: { lastId: string | null; lastAt: number } };
     [
       scalars,
       ord,
@@ -3882,8 +3885,8 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     compact: Boolean(compact),
     accountId: ch.account_id,
     characterId: ch.id,
-    actCount: actMeta.count,
     lastActId: actMeta.lastId,
+    lastActAt: actMeta.lastAt,
     stateFp: characterStateFingerprint(ch, acct, directives, owned),
     recommendedActionId: turn.recommendedActionId,
     policy: activePolicy,
