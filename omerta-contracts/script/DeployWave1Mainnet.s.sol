@@ -760,7 +760,7 @@ contract DeployWave1Mainnet is Script {
         calldatas[idx++] = abi.encodeCall(IWave1RestrictedOmrSetup.setGuardianProtected, (cfg.permit2, true));
         targets[idx] = dep.gameCustody;
         calldatas[idx++] = abi.encodeCall(IWave1GameCustodySetup.setGuardian, (cfg.guardian));
-        // 23: Irrevocably seal restricted transfer policy (must execute while 100% OMR is still at Safe)
+        // 24: Irrevocably seal restricted transfer policy (must execute while 100% OMR is still at Safe)
         targets[idx] = dep.omr;
         calldatas[idx++] = abi.encodeCall(IWave1RestrictedOmrSetup.sealPolicy, ());
     }
