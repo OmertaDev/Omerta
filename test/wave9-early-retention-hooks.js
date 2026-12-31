@@ -12,7 +12,9 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { buildServer } from './server-fixture.js';
 import { runLedgerInvariants } from '../src/invariants.ts';
-import { enqueueMaturedPullNotifications } from '../src/push.ts';
+import { enqueueMaturedPullNotifications, urlForPush } from '../src/push.ts';
+import { cityBlotterBoard } from '../src/arena.ts';
+import { spawnResident } from '../src/population.ts';
 import { offerStarterCrew } from '../src/crew.ts';
 import { statusNow } from '../src/primetime.ts';
 import { BOOK, CREW, FIRST_SESSION_GRACE, PACING, PRIME_TIME, VANITY, dayOf, primeTimeOf } from '../src/rules.ts';
@@ -332,7 +334,225 @@ try {
     assert.equal(replay.body.error, 'stale_turn');
   }
 
-  // ── 10. §10.4 Zero-Drift Ledger Invariants ──
+  // ── 10. Wave 11: O(1) Telemetry Scans, Playable Stop 1 Entry, Arena/Blotter Hygiene & Canonical URLs ──
+  {
+    const schemaSql = fs.readFileSync('schema.sql', 'utf8');
+    assert.ok(schemaSql.includes('ix_telemetry_account_event_at_id'),
+      'schema.sql defines composite (account_id, event, at DESC, id DESC) telemetry index');
+    const exploreSrc = fs.readFileSync('src/explore.ts', 'utf8');
+    assert.ok(exploreSrc.includes('WITH RECURSIVE ev AS') && !exploreSrc.includes('GROUP BY event'),
+      'explore.ts uses recursive loose index scan instead of full-history GROUP BY telemetry scan');
+    const agentTurnSrc = fs.readFileSync('src/agentturn.ts', 'utf8');
+    assert.ok(agentTurnSrc.includes('LEFT JOIN LATERAL') && !agentTurnSrc.includes("SELECT COUNT(*)::int FROM telemetry"),
+      'agentturn.ts uses O(1) latest-action seek instead of COUNT(*) scan');
+    const playSrc = fs.readFileSync('public/play.html', 'utf8');
+    assert.ok(playSrc.includes('/v1/agent/turn?compact=1') && playSrc.includes('turnToken'),
+      'play.html starter bots use compact turns and forward turnToken');
+
+    assert.ok(indexSrc.includes('id="hero-caper-stop1"'), 'landing hero exposes Stop 1 direct-play slot');
+    const loaderSrc = fs.readFileSync('public/landing-loader.js', 'utf8');
+    assert.ok(loaderSrc.includes('heroCaperPlay') && loaderSrc.includes("nextUrl.searchParams.set('caperPlay'"),
+      'landing-loader.js mounts Stop 1 approach buttons with caperPlay param');
+    assert.ok(uxProgSrc.includes('initialCaperPlay') && uxProgSrc.includes("runPost('/v1/caper/play'"),
+      'ux-progression.js auto-executes Stop 1 when arriving with caperPlay');
+
+    const todaySeedNow = caperSeedOf();
+    const caperPageRes = await call('GET', `/caper/${todaySeedNow}`);
+    assert.equal(caperPageRes.code, 200);
+    assert.ok(String(caperPageRes.raw).includes('caperPlay=quiet')
+      && String(caperPageRes.raw).includes('caperPlay=standard')
+      && String(caperPageRes.raw).includes('caperPlay=loud'),
+      '/caper/:code renders direct Stop 1 quiet/standard/loud entry links');
+
+    const arenaHtmlSrc = fs.readFileSync('public/arena.html', 'utf8');
+    assert.ok(arenaHtmlSrc.includes('Daily Caper · Zero Gear Gap') && arenaHtmlSrc.includes('c.leader'),
+      'arena.html highlights Daily Caper equal-footing cup and omits empty null-leader cups');
+
+    // Seed two distinct AI Caper runs on different seeds -> blotter must cap AI Capers to <= 1
+    const aiBot2 = await mk('Caper Spam Bot');
+    await pool.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [aiBot2.accountId]);
+    await pool.query(
+      `INSERT INTO daily_caper_runs
+         (id, day, seed_code, account_id, character_id, character_name, is_agent, status, stop_index, score, heat, nerve_left, perks_json, history_json, draft_json, started_at, finished_at)
+       VALUES
+         ($1,$2,$3,$4,$5,$6,true,'completed',5,1111,20,3,'[]','[]','[]', now() - interval '5 minutes', now() - interval '4 minutes'),
+         ($7,$8,'ALTSEED9',$4,$5,$6,true,'completed',5,999,25,2,'[]','[]','[]', now() - interval '3 minutes', now() - interval '2 minutes')`,
+      [crypto.randomUUID(), dayOf(), todaySeedNow, aiBot2.accountId, aiBot2.id, aiBot2.name, crypto.randomUUID(), dayOf() - 1],
+    );
+    const blotterRes = await call('GET', '/v1/blotter');
+    assert.equal(blotterRes.code, 200);
+    const aiCaperItems = (blotterRes.body.blotter || []).filter((item) => item.kind === 'machine_caper');
+    assert.ok(aiCaperItems.length <= 1, `blotter caps AI Daily Caper spam to <=1 (got ${aiCaperItems.length})`);
+
+    const arenaRes = await call('GET', '/v1/arena');
+    assert.equal(arenaRes.code, 200);
+    assert.equal(arenaRes.body.dailyCaper?.seedCode, todaySeedNow, '/v1/arena exposes today dailyCaper summary');
+    assert.ok(arenaRes.body.dailyCaper?.totalRunners >= 1, '/v1/arena dailyCaper reports active runners');
+  }
+
+  // ── 11. Wave 12: Caper Stop/Ghost Split, L1->L3 Bridge, Caper Streak Milestones, Push Deep-Links & Rookie Consolidation ──
+  {
+    // 11a. Client progression model: caperGhostSplit + formatTimeUntil
+    const sandbox12 = { window: {}, document: {}, location: { origin: 'https://www.omerta.fun', search: '' }, navigator: {} };
+    vm.runInNewContext(uxProgSrc, sandbox12);
+    const split = sandbox12.window.OmertaProgressionModel.caperGhostSplit(
+      {
+        totalStops: 5,
+        score: 520,
+        history: [
+          { stopIndex: 0, title: 'Dockside Tally Shed', play: 'loud', outcome: 'clean', pointsDelta: 280, heatDelta: 22, note: 'Clean pull' },
+          { stopIndex: 1, title: 'Numbers Vault', play: 'standard', outcome: 'clean', pointsDelta: 240, heatDelta: 15, note: 'Clean pull' },
+        ],
+      },
+      {
+        name: 'Whisper Moretti',
+        isAgent: true,
+        history: [
+          { pointsDelta: 191 },
+          { pointsDelta: 275 },
+          { pointsDelta: 0 },
+        ],
+      },
+    );
+    assert.equal(split.strip, '🔥🟩⬜⬜⬜', `caperGhostSplit strip matches active history (got ${split.strip})`);
+    assert.equal(split.lastStep.title, 'Numbers Vault', 'caperGhostSplit surfaces latest resolved stop');
+    assert.equal(split.ghostPace.ghostScoreAtStop, 466, 'ghost cumulative split sums first 2 stops');
+    assert.equal(split.ghostPace.delta, 54, 'ghost split delta is +54 ahead');
+    assert.equal(split.ghostPace.ahead, true);
+    assert.equal(
+      sandbox12.window.OmertaProgressionModel.formatTimeUntil('2027-01-01T00:00:00.000Z', Date.parse('2026-12-31T21:15:00.000Z')),
+      '2h 45m',
+      'formatTimeUntil formats remaining hours and minutes cleanly',
+    );
+    assert.ok(uxProgSrc.includes('ux-fl-step-result') && uxProgSrc.includes('ux-fl-ghost-split')
+      && uxProgSrc.includes('Pull Job #1 (+$500) →') && uxProgSrc.includes('Buzz me if someone beats my score'),
+      'ux-progression.js renders live stop outcome, ghost split, and post-Caper Job #1 + alert handoff');
+
+    // 11b. Caper-first L1 -> L3 jump must NOT prematurely trigger First Blood before lc_crime >= 1
+    const resident12 = await spawnResident(pool, { band: { id: 'corner', lvl: [1, 2], seed: [200, 400], stat: [1, 3] } });
+    assert.ok(resident12, 'spawned nearby resident for First Blood check');
+    await pool.query("UPDATE characters SET loc='docks', respect=100 WHERE id=$1", [resident12.id]);
+
+    const caperRook = await mk('Caper First Rook');
+    const todayNow = dayOf();
+    const seedNow = caperSeedOf(todayNow);
+    await pool.query(
+      'UPDATE account_persistent SET caper_streak=2, caper_last_day=$2, prestige=0 WHERE account_id=$1',
+      [caperRook.accountId, todayNow - 1],
+    );
+    const start1 = await call('POST', '/v1/caper/start', { token: caperRook.token, body: { seedCode: seedNow } });
+    assert.equal(start1.code, 200);
+    let run1 = start1.body.run;
+    let lastRes1 = start1;
+    for (let guard = 0; guard < 12 && run1?.status === 'active'; guard++) {
+      if (run1.pendingDraft?.length) {
+        lastRes1 = await call('POST', '/v1/caper/perk', { token: caperRook.token, body: { runId: run1.id, perkId: run1.pendingDraft[0].id } });
+      } else {
+        lastRes1 = await call('POST', '/v1/caper/play', { token: caperRook.token, body: { runId: run1.id, play: 'quiet' } });
+      }
+      assert.equal(lastRes1.code, 200);
+      run1 = lastRes1.body.run;
+    }
+    assert.ok(run1.status === 'completed' || run1.status === 'busted', `caper finished (${run1.status})`);
+    const afterCaperRow = (await pool.query('SELECT respect, lc_crime, aha_stage FROM characters WHERE id=$1', [caperRook.id])).rows[0];
+    assert.ok(Number(afterCaperRow.respect) >= 40, `Caper finish promoted rookie to L3+ (respect=${afterCaperRow.respect})`);
+    assert.equal(Number(afterCaperRow.lc_crime || 0), 0, 'rookie has 0 street crimes after pure Caper entry');
+    assert.equal(Number(afterCaperRow.aha_stage || 0), 0, 'First Blood waits until rookie pulls Job #1 (lc_crime >= 1)');
+
+    // 11c. 3-day & 7-day Caper Streak Milestones (Prestige + Streak Freeze, once-ever, §10.4 neutral)
+    assert.equal(lastRes1.body.summary?.caperStreak, 3, 'consecutive Caper day advances caperStreak to 3');
+    assert.equal(lastRes1.body.summary?.caperStreakMilestone?.title, 'Caper Regular', '3-day Caper milestone triggers Caper Regular');
+    assert.equal(lastRes1.body.summary?.caperStreakMilestone?.prestige, 15, '3-day Caper milestone awards +15 prestige');
+    const ap3 = (await pool.query('SELECT prestige FROM account_persistent WHERE account_id=$1', [caperRook.accountId])).rows[0];
+    assert.ok(Number(ap3.prestige) >= 15, `prestige credited (got ${ap3.prestige})`);
+    const capBoard12 = await call('GET', '/v1/caper', { token: caperRook.token });
+    assert.equal(capBoard12.code, 200);
+    assert.equal(capBoard12.body.profile?.nextStreakMilestone?.days, 7, 'nextStreakMilestone advances to 7d after unlocking 3d');
+
+    // 7-day Caper Streak Milestone (+35 Prestige + 1 Streak Freeze)
+    const caperAce = await mk('Caper Ace Seven');
+    await pool.query(
+      'UPDATE account_persistent SET caper_streak=6, caper_last_day=$2, prestige=0, streak_freezes=0 WHERE account_id=$1',
+      [caperAce.accountId, todayNow - 1],
+    );
+    const start7 = await call('POST', '/v1/caper/start', { token: caperAce.token, body: { seedCode: seedNow } });
+    let run7 = start7.body.run;
+    let lastRes7 = start7;
+    for (let guard = 0; guard < 12 && run7?.status === 'active'; guard++) {
+      if (run7.pendingDraft?.length) {
+        lastRes7 = await call('POST', '/v1/caper/perk', { token: caperAce.token, body: { runId: run7.id, perkId: run7.pendingDraft[0].id } });
+      } else {
+        lastRes7 = await call('POST', '/v1/caper/play', { token: caperAce.token, body: { runId: run7.id, play: 'quiet' } });
+      }
+      assert.equal(lastRes7.code, 200);
+      run7 = lastRes7.body.run;
+    }
+    assert.equal(lastRes7.body.summary?.caperStreak, 7);
+    assert.equal(lastRes7.body.summary?.caperStreakMilestone?.title, 'Syndicate Ace');
+    assert.equal(lastRes7.body.summary?.caperStreakMilestone?.streakFreeze, 1);
+    const ap7 = (await pool.query('SELECT prestige, streak_freezes FROM account_persistent WHERE account_id=$1', [caperAce.accountId])).rows[0];
+    assert.ok(Number(ap7.prestige) >= 50, `3d + 7d milestones award +50 cumulative prestige (got ${ap7.prestige})`);
+    assert.equal(Number(ap7.streak_freezes), 1, '7-day Caper milestone grants 1 streak freeze');
+
+    // Now rookie pulls Job #1 -> First Blood activates right after their first street job
+    const origRand12 = Math.random;
+    Math.random = () => 0.05;
+    try {
+      const job1 = await call('POST', '/v1/crimes/pick', { token: caperRook.token, body: { approach: 'standard' } });
+      assert.equal(job1.code, 200);
+    } finally {
+      Math.random = origRand12;
+    }
+    const afterJob1 = (await pool.query('SELECT lc_crime, aha_stage FROM characters WHERE id=$1', [caperRook.id])).rows[0];
+    assert.ok(Number(afterJob1.lc_crime) >= 1);
+    assert.equal(Number(afterJob1.aha_stage), 1, 'First Blood activates immediately after rookie pulls Job #1');
+
+    // 11d. Push deep-link routing & canonical blotter/digest URLs
+    assert.equal(
+      urlForPush([{ type: 'daily_caper_reset', payload: JSON.stringify({ seedCode: 'D5RHG3' }) }]),
+      '/?tab=start&caper=D5RHG3&caperAuto=1',
+      'daily_caper_reset deep-links directly into today seed with caperAuto=1',
+    );
+    assert.equal(
+      urlForPush([{ type: 'caper_ghost_beaten', payload: JSON.stringify({ seedCode: 'D5RHG3' }) }]),
+      '/?tab=start&caper=D5RHG3&caperAuto=1',
+      'caper_ghost_beaten deep-links directly into challenged seed with caperAuto=1',
+    );
+    assert.equal(urlForPush([{ type: 'nerve_full_rested', payload: '{}' }]), '/?tab=streets');
+    assert.equal(urlForPush([{ type: 'till_capped', payload: '{}' }]), '/?tab=empire');
+    assert.equal(urlForPush([{ type: 'kitchen_ready', payload: '{}' }]), '/?tab=kitchen');
+    assert.equal(urlForPush([{ type: 'bounty_on_you', payload: '{}' }]), '/?tab=pvp');
+    assert.equal(urlForPush([{ type: 'indicted', payload: '{}' }]), '/?tab=law');
+    assert.equal(urlForPush([{ type: 'whacked', payload: '{}' }, { type: 'indicted', payload: '{}' }]), '/?tab=start');
+
+    const blotterNorm = await cityBlotterBoard(pool, { baseUrl: 'https://omerta.fun', limit: 3 });
+    assert.equal(blotterNorm.links.gazette, 'https://www.omerta.fun/blotter', 'blotter links normalize apex to www');
+    const dispatchSrc = fs.readFileSync('src/dispatch.ts', 'utf8');
+    assert.ok(dispatchSrc.includes('/?tab=start') && dispatchSrc.includes("raw === 'https://omerta.fun'"),
+      'dispatch email CTA deep-links to /?tab=start and normalizes apex to www');
+
+    // 11e. Start Here rookie consolidation & Streets zero-nerve pivot
+    assert.ok(indexSrc.includes('!firstJobDone && Number(me?.level || 1) <= 4 ? 1'),
+      'firstJobBeat stays visible through L4 for Caper-first rookies');
+    assert.ok(indexSrc.includes('(lvlNow <= 2 || !firstJobClaimed) && lvlNow <= 4'),
+      'noviceStartMode stays active until Job #1 is claimed');
+    assert.ok(indexSrc.includes('!firstJobBeat && lvlNow >= 6 && window.OmertaUiHubs?.renderTonightsSheet'),
+      'Tonight Sheet (27-Skill Grid / Order Book) is gated to L6+');
+    assert.ok(indexSrc.includes('id="streets-low-nerve-pivot"') && indexSrc.includes('id="st-pivot-caper"')
+      && indexSrc.includes('id="st-pivot-second-wind"') && indexSrc.includes('Boost a Car (uses Energy)'),
+      'Streets low-nerve pivot exposes 0-nerve Daily Caper, Rookie Second Wind, and Energy car boost');
+
+    // Out-of-nerve coach rule points to Daily Caper / Rookie Second Wind / Garage
+    const lowNvRook = await mk('Zero Nerve Rook');
+    await pool.query("UPDATE characters SET nerve=0, lc_crime=1, heist_at=now() + interval '1 hour' WHERE id=$1", [lowNvRook.id]);
+    await pool.query('UPDATE account_persistent SET onboard=$2 WHERE account_id=$1', [lowNvRook.accountId, JSON.stringify({ ob_crime: true })]);
+    const meLowNv = (await call('GET', '/v1/me', { token: lowNvRook.token })).body.character;
+    assert.equal(meLowNv.coach?.label, 'Out of nerve', 'coach preserves Out of nerve label');
+    assert.ok(/Daily Caper/i.test(meLowNv.coach?.hint || '') && /Second Wind/i.test(meLowNv.coach?.hint || ''),
+      `Out of nerve hint points to Daily Caper & Second Wind (got: ${meLowNv.coach?.hint})`);
+  }
+
+  // ── 12. §10.4 Zero-Drift Ledger Invariants ──
   const inv = await runLedgerInvariants(pool, { alert: false });
   assert.deepEqual(inv.checks.filter((c) => !c.ok), [], `zero §10.4 ledger drift (got ${JSON.stringify(inv.checks.filter((c) => !c.ok))})`);
 

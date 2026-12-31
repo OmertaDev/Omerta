@@ -135,7 +135,7 @@ assert.deepEqual(Object.keys(coverage.blocked).sort(), ['level', 'policy', 'reso
 assert.equal(Object.values(coverage.blocked).reduce((sum, count) => sum + count) + coverage.progress.eligible,
   coverage.progress.remaining, 'every unvisited system is classified exactly once as ready or blocked');
 assert.equal(db.queries.length, 1, 'coverage reads account telemetry in one query, not once per system');
-assert.match(db.queries[0].sql, /GROUP BY event/i, 'the sole telemetry read is grouped by event');
+assert.match(db.queries[0].sql, /WITH RECURSIVE[\s\S]*FROM telemetry|GROUP BY event/i, 'the sole telemetry read fetches distinct events per account in one query');
 assert.deepEqual(db.queries[0].params, ['acct-me'], 'telemetry is scoped to the current account');
 
 // Telemetry survives character death and takes precedence as account-level visit evidence. Once the

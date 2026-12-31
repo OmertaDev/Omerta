@@ -508,3 +508,125 @@ export async function retrieveStoredAccountItem(
     updatedAt: new Date(r.updated_at).toISOString(),
   };
 }
+
+export async function escrowItemForMarket(
+  client: Queryable,
+  accountId: string,
+  characterId: string,
+  itemId: string,
+  listingId: string,
+  allowedTemplates: readonly string[],
+  defaultMaxDurability = 100,
+): Promise<{ itemId: string; templateId: string; durability: number }> {
+  const acc = String(accountId || '').trim();
+  const cid = String(characterId || '').trim();
+  const id = String(itemId || '').trim();
+  const lid = String(listingId || '').trim();
+  if (!acc || !id || !lid) throw new GameError('item_unavailable', 'Choose an active durable tool to list.');
+  const row = (await client.query<{
+    id: string;
+    template_id: string;
+    owner_scope: string;
+    owner_id: string;
+    remaining: string | number | null;
+  }>(
+    `SELECT i.id, i.template_id, i.owner_scope, i.owner_id, s.remaining
+       FROM item_instances i
+       LEFT JOIN item_durability_states s ON s.item_id = i.id
+      WHERE i.id=$1
+        AND i.state='active'
+        AND i.definition_hash IS NULL
+        AND ((i.owner_scope='account' AND i.owner_id=$2) OR (i.owner_scope='character' AND i.owner_id=$3))
+        AND NOT EXISTS (SELECT 1 FROM operation_escrow e WHERE e.item_id = i.id)
+      FOR UPDATE OF i`,
+    [id, acc, cid],
+  )).rows[0];
+  if (!row) {
+    throw new GameError('item_unavailable', 'That durable tool is not active in your unescrowed inventory.');
+  }
+  const tpl = String(row.template_id);
+  if (!allowedTemplates.includes(tpl)) {
+    throw new GameError('bad_tool', 'Only workshop durable tools can be listed on the tool exchange.');
+  }
+  const escrowOwnerId = `market_tool:${lid}`;
+  await client.query(
+    `UPDATE item_instances
+        SET state='escrowed', owner_scope='operation', owner_id=$2, updated_at=now()
+      WHERE id=$1`,
+    [row.id, escrowOwnerId],
+  );
+  const eventId = crypto.randomUUID();
+  const guardKey = `mkt_escrow:${row.id}:${lid}`;
+  const reqHash = crypto.createHash('sha256').update(guardKey).digest('hex');
+  await client.query(
+    `INSERT INTO item_mutation_guards
+       (idempotency_key, mutation_kind, owner_scope, owner_id, request_hash, reservation_id, result_json, completed_at)
+     VALUES ($1, 'escrow_item', 'operation', $2, $3, $4, '{}', now())`,
+    [guardKey, escrowOwnerId, reqHash, row.id],
+  );
+  await client.query(
+    `INSERT INTO item_events
+       (id, event_key, event_kind, provenance_kind, item_id, template_id, quality,
+        from_owner_scope, from_owner_id, to_owner_scope, to_owner_id, reason, idempotency_key)
+     VALUES ($1, 'escrowed:0', 'escrowed', 'transferred', $2, $3, 'standard',
+             $4, $5, 'operation', $6, 'market_tool_list', $7)`,
+    [eventId, row.id, tpl, String(row.owner_scope), String(row.owner_id), escrowOwnerId, guardKey],
+  );
+  const durability = row.remaining == null ? defaultMaxDurability : Math.max(0, Number(row.remaining));
+  return { itemId: String(row.id), templateId: tpl, durability };
+}
+
+export async function releaseMarketEscrowedItem(
+  client: Queryable,
+  listingId: string,
+  toAccountId: string,
+  itemId: string,
+  reason: 'market_tool_buy' | 'market_tool_cancel',
+): Promise<ItemInstanceView> {
+  const lid = String(listingId || '').trim();
+  const toAcc = String(toAccountId || '').trim();
+  const id = String(itemId || '').trim();
+  const escrowOwnerId = `market_tool:${lid}`;
+  const res = await client.query<{
+    id: string;
+    template_id: string;
+    state: string;
+    created_at: string | Date;
+    updated_at: string | Date;
+  }>(
+    `UPDATE item_instances
+        SET state='active', owner_scope='account', owner_id=$3, updated_at=now()
+      WHERE id=$1 AND state='escrowed' AND owner_scope='operation' AND owner_id=$2
+      RETURNING id, template_id, state, created_at, updated_at`,
+    [id, escrowOwnerId, toAcc],
+  );
+  if (!res.rowCount) {
+    throw new GameError('item_unavailable', 'That escrowed tool could not be released.');
+  }
+  const r = res.rows[0];
+  const eventId = crypto.randomUUID();
+  const guardKey = `mkt_release:${r.id}:${lid}:${reason}`;
+  const reqHash = crypto.createHash('sha256').update(guardKey).digest('hex');
+  await client.query(
+    `INSERT INTO item_mutation_guards
+       (idempotency_key, mutation_kind, owner_scope, owner_id, request_hash, reservation_id, result_json, completed_at)
+     VALUES ($1, 'release_escrow', 'account', $2, $3, $4, '{}', now())`,
+    [guardKey, toAcc, reqHash, r.id],
+  );
+  await client.query(
+    `INSERT INTO item_events
+       (id, event_key, event_kind, provenance_kind, item_id, template_id, quality,
+        from_owner_scope, from_owner_id, to_owner_scope, to_owner_id, reason, idempotency_key)
+     VALUES ($1, 'released:0', 'released', 'transferred', $2, $3, 'standard',
+             'operation', $4, 'account', $5, $6, $7)`,
+    [eventId, r.id, r.template_id, escrowOwnerId, toAcc, reason, guardKey],
+  );
+  return {
+    id: String(r.id),
+    templateId: String(r.template_id),
+    state: r.state as ItemInstanceState,
+    escrowed: false,
+    createdAt: new Date(r.created_at).toISOString(),
+    updatedAt: new Date(r.updated_at).toISOString(),
+  };
+}

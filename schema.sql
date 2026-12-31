@@ -2259,6 +2259,9 @@ CREATE INDEX IF NOT EXISTS ix_rng_action ON rng_audit (action);
 CREATE INDEX IF NOT EXISTS ix_telemetry_event ON telemetry (event);
 
 CREATE INDEX IF NOT EXISTS ix_telemetry_account_event ON telemetry (account_id, event);
+-- O(1) latest-action fence for GET /v1/agent/turn and POST /v1/agent/act without scanning/sorting
+-- tens of thousands of historical agent_turn_action rows for high-level accounts.
+CREATE INDEX IF NOT EXISTS ix_telemetry_account_event_at_id ON telemetry (account_id, event, at DESC, id DESC);
 
 -- The social-proof receipt repair walks this retained event class by an exact (at,id) keyset. The
 -- composite order lets LIMIT bound physical work instead of sorting the full retained event set.
@@ -6146,6 +6149,34 @@ CREATE TABLE IF NOT EXISTS account_skill_seals (
   PRIMARY KEY (account_id, track_id)
 );
 
+-- Wave 9: Conserved Black Market Trading for Durable Workshop Tools
+CREATE TABLE IF NOT EXISTS wg_tool_listings (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL,
+  template_id TEXT NOT NULL,
+  durability INT NOT NULL,
+  max_durability INT NOT NULL DEFAULT 100,
+  seller_account_id TEXT NOT NULL,
+  seller_character_id TEXT NOT NULL,
+  seller_name TEXT NOT NULL,
+  price BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  buyer_account_id TEXT,
+  buyer_character_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sold_at TIMESTAMPTZ,
+  cancelled_at TIMESTAMPTZ,
+  CONSTRAINT wg_tool_price_ck CHECK (price >= 100),
+  CONSTRAINT wg_tool_dur_ck CHECK (durability >= 0 AND max_durability >= 1),
+  CONSTRAINT wg_tool_status_ck CHECK (status IN ('open', 'sold', 'cancelled'))
+);
+CREATE INDEX IF NOT EXISTS idx_wg_tool_listings_open
+  ON wg_tool_listings (status, template_id, price ASC, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_wg_tool_listings_seller
+  ON wg_tool_listings (seller_account_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wg_tool_listings_open_item
+  ON wg_tool_listings (item_id) WHERE status = 'open';
+
 -- Wave 10: Mid/Late-Game Retention Hooks & Sinks
 ALTER TABLE gangs ADD COLUMN IF NOT EXISTS turf_payroll_at TIMESTAMPTZ;
 ALTER TABLE districts ADD COLUMN IF NOT EXISTS cartel_raid_day INT;
@@ -6205,7 +6236,6 @@ CREATE TABLE IF NOT EXISTS weekly_operations_cups (
   settled_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (week, bucket, rank)
 );
-
 
 
 

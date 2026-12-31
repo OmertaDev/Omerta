@@ -1,8 +1,11 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, PoolClientLike } from './types.ts';
 // THE DUELING LADDER (slate #5 — the ranked ELO circuit; design
 import crypto from 'crypto';
-import { GameError, effectiveStat, notify, bumpMastery } from './game.ts';
+import { GameError, effectiveStat, gainRespect, notify, bumpMastery } from './game.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
+import { recordRival, revengeOwed } from './rivals.ts';
+import { recordInfrastructureWarPoints } from './social/shared.ts';
+import { wearItemDurability } from './items.ts';
 import { DUELS, duelRankOf, duelDivisionOf, duelStyleOf, duelTitleRankOf, levelOf, dayOf, gunObjOf, gunConcealOf, pathFx, REGIMEN, disciplineLvlOf , jailed, hospitalized, safeHoused, witproActive, PG_INT4_MAX, usd , coolLeft, coolWait } from './rules.ts';
 
 const DUEL_STYLE_CD_MS = 15 * 60 * 1000;
@@ -140,10 +143,24 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
   const myEdge = myStyle && theirStyle && myStyle.beats === theirStyle.id ? DUELS.STYLE_EDGE : 1;
   const theirEdge = myStyle && theirStyle && theirStyle.beats === myStyle.id ? DUELS.STYLE_EDGE : 1;
   const marks = (owned: OwnedState) => (disciplineLvlOf(Number(owned?.disciplines?.marksmanship || 0)) - 1) * REGIMEN.DUEL_ADD;
+  let myCornermanKit = false;
+  let theirCornermanKit = false;
+  if (ch.account_id) {
+    myCornermanKit = (await wearItemDurability(client, { scope: 'account', id: String(ch.account_id) }, 'item:cornerman_kit', 10)).worn
+      || (await wearItemDurability(client, { scope: 'character', id: String(ch.id) }, 'item:cornerman_kit', 10)).worn;
+  }
+  if (opponent.account_id) {
+    theirCornermanKit = (await wearItemDurability(client, { scope: 'account', id: String(opponent.account_id) }, 'item:cornerman_kit', 10)).worn
+      || (await wearItemDurability(client, { scope: 'character', id: String(opponent.id) }, 'item:cornerman_kit', 10)).worn;
+  }
+  const myKitMult = myCornermanKit ? 1.03 : 1;
+  const theirKitMult = theirCornermanKit ? 1.03 : 1;
+  const challengerRevenge = await revengeOwed(client, ch.account_id, opponent.account_id);
+  const defenderRevenge = await revengeOwed(client, opponent.account_id, ch.account_id);
   let mine: DomainValue, theirs: DomainValue;
   do {
-    mine = (eff(ch, h.owned) + marks(h.owned) + gunEdge(ch) + rand(0, DUELS.VARIANCE)) * myEdge * pathFx(ch, 'contest');       // PATHS v2 — the Ring's edge /
-    theirs = (eff(opponent, h.victimOwned) + marks(h.victimOwned) + gunEdge(opponent) + rand(0, DUELS.VARIANCE)) * theirEdge * pathFx(opponent, 'contest'); // the Shadow's aversion
+    mine = (eff(ch, h.owned) + marks(h.owned) + gunEdge(ch) + rand(0, DUELS.VARIANCE)) * myEdge * myKitMult * pathFx(ch, 'contest');       // PATHS v2 — the Ring's edge /
+    theirs = (eff(opponent, h.victimOwned) + marks(h.victimOwned) + gunEdge(opponent) + rand(0, DUELS.VARIANCE)) * theirEdge * theirKitMult * pathFx(opponent, 'contest'); // the Shadow's aversion
   } while (mine === theirs);
   const win = mine > theirs;
   const styleClash = myEdge > 1 ? 'you had the style edge' : theirEdge > 1 ? 'they had the style edge' : null;
@@ -165,9 +182,11 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
   const myElo = Number(ch.duel_elo || DUELS.ELO_START), theirElo = Number(opponent.duel_elo || DUELS.ELO_START);
   const winnerElo = win ? myElo : theirElo, loserElo = win ? theirElo : myElo;
   const expected = 1 / (1 + Math.pow(10, (loserElo - winnerElo) / 400));
-  const delta = Math.max(0, Math.round(kEff * (1 - expected)));
+  const vendettaSettled = Boolean((win && challengerRevenge) || (!win && defenderRevenge));
+  const vendettaEloBonus = vendettaSettled && prior === 0 ? 4 : 0;
+  const delta = Math.max(0, Math.round(kEff * (1 - expected))) + vendettaEloBonus;
   const winnerNew = winnerElo + delta;
-  const loserNew = Math.max(DUELS.ELO_FLOOR, loserElo - delta);
+  const loserNew = Math.max(DUELS.ELO_FLOOR, loserElo - Math.max(0, delta - vendettaEloBonus));
   await client.query('UPDATE characters SET duel_elo=$2 WHERE id=$1', [winner.id, winnerNew]);
   await client.query('UPDATE characters SET duel_elo=$2 WHERE id=$1', [loser.id, loserNew]);
   ch.duel_elo = win ? winnerNew : loserNew; opponent.duel_elo = win ? loserNew : winnerNew;
@@ -176,6 +195,29 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
   await client.query('UPDATE characters SET duel_at=$2 WHERE id=$1', [ch.id, new Date(Date.now() + cdMs)]);
   ch.duel_at = new Date(Date.now() + cdMs);
   await bumpMastery(client, win ? h : null, winner, 'wetwork', 'duel');
+  let vendettaRepBonus = 0;
+  if (vendettaSettled && prior === 0) {
+    vendettaRepBonus = win ? gainRespect(h, ch, 15) : 15;
+    if (!win) {
+      opponent.respect = Number(opponent.respect || 0) + vendettaRepBonus;
+      await client.query('UPDATE characters SET respect=$2 WHERE id=$1', [opponent.id, opponent.respect]);
+    }
+  } else if (amt >= 5000 && !loser.is_npc) {
+    await recordRival(client, loser.account_id, winner, 'duel', { stake: amt });
+  }
+  let warOpsPoints = 0;
+  const winnerGangId = win ? h.owned?.gangId : h.victimOwned?.gangId;
+  const loserGangId = win ? h.victimOwned?.gangId : h.owned?.gangId;
+  if (winnerGangId && loserGangId && winnerGangId !== loserGangId && prior === 0) {
+    await client.query('SAVEPOINT duel_war_pts');
+    try {
+      const scored = await recordInfrastructureWarPoints(client, winnerGangId, loserGangId, 8, winner.id);
+      if (scored > 0) warOpsPoints = scored;
+      await client.query('RELEASE SAVEPOINT duel_war_pts');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT duel_war_pts').catch(() => {});
+    }
+  }
   let rattled = false;
   if (winner.path === 'ring' && levelOf(Number(winner.respect)) >= 25 && !loser.is_npc) {
     rattled = true;
@@ -219,6 +261,9 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
   };
   return { ok: true, win, stake: amt, rake, myScore: Math.round(mine), theirScore: Math.round(theirs),
     stanceEdge, breakdown, ...(rattled ? { rattled: true } : {}),
+    ...(myCornermanKit ? { cornermanKitUsed: true } : {}),
+    ...(vendettaSettled ? { vendettaSettled: true, vendettaRepBonus, vendettaEloBonus } : {}),
+    ...(warOpsPoints > 0 ? { warOpsPoints } : {}),
     ...(hotLootDrop ? { hotLootDrop } : {}),
     elo: Number(ch.duel_elo), delta: win ? delta : loserApplied,
     rank: duelRankOf(ch.duel_elo).title, pairDuelsToday: prior + 1 };

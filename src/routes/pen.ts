@@ -70,4 +70,9 @@ export function register(app: DomainValue, { pool, auth, closeSocketsOnKill }: D
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.yardCards(ch, client, h)));
     app.post('/v1/pen/talk', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.yardTalk(ch, client, h)));
+    app.post('/v1/pen/smuggle/:targetId', { preHandler: auth }, async (req: DomainValue) =>
+      G.withTwoCharacters(pool, req.user.sub, req.params.targetId,
+        (ch: CharacterRecord, inmate: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+          Pen.smuggleCutkit(ch, inmate, client, h),
+        { meet: false, requireKnown: false }));
 }

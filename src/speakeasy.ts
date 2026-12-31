@@ -386,6 +386,58 @@ export async function districtSpeakeasySportBonus(
   };
 }
 
+export async function neonSpeakeasyCompOf(
+  db: Queryable,
+): Promise<{
+  active: boolean;
+  district: 'neon';
+  clubName: string | null;
+  ownerName: string | null;
+  cellarUnits: number;
+  energyComp: number;
+}> {
+  const row = (await db.query(
+    `SELECT s.district_id, s.owner_character, s.name, s.cellar_units, s.shut_until,
+            c.name AS owner_name
+       FROM speakeasies s
+       JOIN characters c ON c.id = s.owner_character
+      WHERE s.district_id='neon'`,
+  )).rows[0] as {
+    name?: string | null;
+    cellar_units?: number | string;
+    shut_until?: string | Date | null;
+    owner_name?: string | null;
+  } | undefined;
+  const units = Math.max(0, Number(row?.cellar_units || 0));
+  if (!row || isShut(row) || units <= 0) {
+    return { active: false, district: 'neon', clubName: null, ownerName: null, cellarUnits: 0, energyComp: 0 };
+  }
+  return {
+    active: true,
+    district: 'neon',
+    clubName: row.name ? String(row.name) : 'Neon Mile Speakeasy',
+    ownerName: row.owner_name ? String(row.owner_name) : null,
+    cellarUnits: units,
+    energyComp: 1,
+  };
+}
+
+export async function recordNeonDenPatronage(
+  client: PoolClientLike,
+): Promise<{ active: boolean; clubName: string | null; ownerName: string | null; energyComp: number }> {
+  const info = await neonSpeakeasyCompOf(client);
+  if (!info.active) return { active: false, clubName: null, ownerName: null, energyComp: 0 };
+  await client.query(
+    "UPDATE speakeasies SET prestige = prestige + 1 WHERE district_id='neon' AND cellar_units > 0",
+  );
+  return {
+    active: true,
+    clubName: info.clubName,
+    ownerName: info.ownerName,
+    energyComp: info.energyComp,
+  };
+}
+
 export async function stockSpeakeasyCellar(ch: CharacterRecord, districtId: DomainValue, goodId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No stocking the cellar from lockup.');
   if (safeHoused(ch)) throw new GameError('safe', 'The cellar waits until you surface.');

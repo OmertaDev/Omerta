@@ -1,14 +1,21 @@
 import crypto from 'node:crypto';
 import type { ActionContext, CharacterRecord, PoolClientLike, Queryable } from './types.ts';
-import { GameError, gainRespect } from './game.ts';
-import { DISTRICTS, MARKET_SEED, dayOf, hash01 } from './rules.ts';
-import { takeAccountDailyClaim } from './accountdaily.ts';
+import { GameError, bumpMastery, gainRespect } from './game.ts';
+import { CRIME_FAVOR, DISTRICTS, MARKET_SEED, STREAK, dayOf, districtName, hash01 } from './rules.ts';
+import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 import { activeReferendumEffects } from './referendum.ts';
+import { grantMaterial } from './items.ts';
+import { addHotLootPity } from './hotloot.ts';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TOTAL_STOPS = 5;
 const STARTING_NERVE = 3;
 const MAX_HEAT = 100;
+
+export const CAPER_STREAK_MILESTONES = Object.freeze([
+  Object.freeze({ days: 3, title: 'Caper Regular', prestige: 15, streakFreeze: 0 }),
+  Object.freeze({ days: 7, title: 'Syndicate Ace', prestige: 35, streakFreeze: 1 }),
+]);
 
 export type CaperPlay = 'quiet' | 'standard' | 'loud';
 export type CaperSpecialty = 'stealth' | 'muscle' | 'speed' | 'guile';
@@ -361,17 +368,55 @@ export async function caperBoard(db: Queryable, ch: CharacterRecord, query: Reco
       }
     : null;
 
+  const bestSerialized = serializeRun(bestToday);
+  const lastHandoff = bestSerialized ? (() => {
+    const hSteps = bestSerialized.history || [];
+    const lastStop = hSteps.length ? hSteps[hSteps.length - 1] : null;
+    const dist = String(lastStop?.districtId || ch.loc || 'docks');
+    const distName = districtName(dist);
+    return {
+      district: dist,
+      districtName: distName,
+      stopsCleared: bestSerialized.stopIndex,
+      suggestedAction: bestSerialized.stopIndex >= 3
+        ? {
+            label: 'Craft or trade Caper materials in Workshop →',
+            tab: 'garage',
+            secondaryLabel: `Pull a favored job in ${distName} →`,
+            secondaryTab: 'streets',
+          }
+        : {
+            label: `Hit the Streets in ${distName} →`,
+            tab: 'streets',
+            secondaryLabel: 'Check Black Market →',
+            secondaryTab: 'market',
+          },
+    };
+  })() : null;
+  const claimedStreakMs = await accountDailyClaims(db, ch.account_id, 0, 'caper_streak_ms').catch(() => new Set<string>());
+  const curCaperStreak = Number(acctStats?.caper_streak || 0);
+  const streakMilestones = CAPER_STREAK_MILESTONES.map((m) => ({
+    days: m.days,
+    title: m.title,
+    prestige: m.prestige,
+    streakFreeze: m.streakFreeze,
+    unlocked: claimedStreakMs.has(`d${m.days}`) || curCaperStreak >= m.days,
+  }));
+
   return {
     ...pub,
     activeRun: serializeRun(activeRun),
-    bestRunToday: serializeRun(bestToday),
+    bestRunToday: bestSerialized,
+    lastHandoff,
     ghostComparison,
     ghostBusterClaimed: Boolean(ghostClaimRow),
     profile: {
       bestScore: Number(acctStats?.caper_best_score || 0),
       runsCompleted: Number(acctStats?.caper_runs_completed || 0),
-      streak: Number(acctStats?.caper_streak || 0),
+      streak: curCaperStreak,
       playedToday: Number(acctStats?.caper_last_day || 0) === today,
+      streakMilestones,
+      nextStreakMilestone: streakMilestones.find((m) => !m.unlocked) || null,
     },
   };
 }
@@ -485,15 +530,83 @@ async function finalizeRun(
     [ch.account_id, newBest, nextStreak, today],
   );
 
-  // Bounded once-per-day respect reward + Ghost-Buster prestige bonus (zero cash, zero $OMR — §10.4 neutral).
+  // Bounded once-per-day respect + city handoff rewards + Ghost-Buster & Caper Streak prestige bonuses (zero cash, zero $OMR — §10.4 neutral).
   let respectGained = 0;
   let ghostBusterPrestige = 0;
   let beatGhostName: string | null = null;
+  let caperStreakMilestone: { days: number; title: string; prestige: number; streakFreeze: number } | null = null;
+  let masteryTrack: 'larceny' | 'scores' | 'muscle' | null = null;
+  const materialsDropped: Array<{ templateId: string; title: string; qty: number }> = [];
+  let tacticalFavorAdded = 0;
+  let hotLootPityAdded = 0;
+  const history = safeParseArray<CaperStopHistoryEntry>(row.history_json);
+  const stopsCleared = Math.max(0, Number(row.stop_index || 0));
+  const lastStop = history.length ? history[history.length - 1] : null;
+  const handoffDistrict = String(lastStop?.districtId || ch.loc || 'docks');
+  const handoffDistrictName = districtName(handoffDistrict);
+  const playCounts = { quiet: 0, standard: 0, loud: 0 };
+  for (const hStep of history) {
+    if (hStep.play === 'quiet') playCounts.quiet++;
+    else if (hStep.play === 'loud') playCounts.loud++;
+    else playCounts.standard++;
+  }
+  const dominantPlay: CaperPlay = playCounts.quiet > playCounts.standard && playCounts.quiet >= playCounts.loud
+    ? 'quiet'
+    : (playCounts.loud > playCounts.standard && playCounts.loud > playCounts.quiet ? 'loud' : 'standard');
+  const chosenTrack: 'larceny' | 'scores' | 'muscle' = dominantPlay === 'quiet'
+    ? 'larceny'
+    : (dominantPlay === 'loud' ? 'muscle' : 'scores');
   if (finalScore > 0) {
     const claimed = await takeAccountDailyClaim(client, String(ch.account_id), today, 'daily_caper', 'finish');
     if (claimed) {
-      const baseRep = Math.min(45, Math.max(15, 15 + Number(row.stop_index) * 6));
+      const baseRep = Math.min(45, Math.max(15, 15 + stopsCleared * 6));
       respectGained = gainRespect(h, ch, baseRep);
+      masteryTrack = chosenTrack;
+      try {
+        await bumpMastery(client, h, ch, chosenTrack, 'caper');
+      } catch { /* non-blocking mastery handoff */ }
+
+      // City Handoff (3+ stops cleared): drop 1 conserved crafting material, +1 tactical street favor, & Hot Loot pity bump.
+      if (stopsCleared >= 3 && ch.account_id) {
+        const matSpec = dominantPlay === 'quiet'
+          ? { templateId: 'mat:wire', title: 'Copper Wire' }
+          : (dominantPlay === 'loud'
+            ? { templateId: 'material:salvaged_steel', title: 'Salvaged Steel' }
+            : { templateId: 'mat:salvage_parts', title: 'Salvage Parts' });
+        await grantMaterial(client, { scope: 'account', id: String(ch.account_id) }, matSpec.templateId, 1);
+        materialsDropped.push({ templateId: matSpec.templateId, title: matSpec.title, qty: 1 });
+
+        const cleanSweep = finalStatus === 'completed' && stopsCleared >= TOTAL_STOPS;
+        if (cleanSweep) {
+          const sweepMat = dominantPlay === 'quiet'
+            ? { templateId: 'mat:salvage_parts', title: 'Salvage Parts' }
+            : { templateId: 'mat:wire', title: 'Copper Wire' };
+          await grantMaterial(client, { scope: 'account', id: String(ch.account_id) }, sweepMat.templateId, 1);
+          materialsDropped.push({ templateId: sweepMat.templateId, title: sweepMat.title, qty: 1 });
+        }
+
+        const pityDelta = cleanSweep ? 2 : 1;
+        try {
+          await addHotLootPity(client, ch.id, pityDelta, h.owned);
+          hotLootPityAdded = pityDelta;
+        } catch { /* non-blocking */ }
+
+        try {
+          await client.query(
+            `INSERT INTO character_tactical_state (actor_id, favor_jobs_left, favor_bonus, favor_max_lvl)
+             VALUES ($1, 1, $2, NULL)
+             ON CONFLICT (actor_id) DO UPDATE
+               SET favor_jobs_left = LEAST(3, COALESCE(character_tactical_state.favor_jobs_left, 0) + 1),
+                   favor_bonus = GREATEST(COALESCE(character_tactical_state.favor_bonus, 0), $2)`,
+            [String(ch.id), CRIME_FAVOR.BONUS],
+          );
+          tacticalFavorAdded = 1;
+          if (h.owned?.tactical) {
+            h.owned.tactical.favorJobsLeft = Math.min(3, Math.max(0, Number(h.owned.tactical.favorJobsLeft || 0)) + 1);
+            h.owned.tactical.favorBonus = Math.max(Number(h.owned.tactical.favorBonus || 0), CRIME_FAVOR.BONUS);
+          }
+        } catch { /* non-blocking */ }
+      }
     }
     const rivalGhost = (await client.query(
       `SELECT character_name, score
@@ -515,21 +628,67 @@ async function finalizeRun(
         if (h.acct) h.acct.prestige = Number(h.acct.prestige || 0) + ghostBusterPrestige;
       }
     }
+    for (const m of CAPER_STREAK_MILESTONES) {
+      if (nextStreak < m.days) continue;
+      const msClaim = await takeAccountDailyClaim(client, String(ch.account_id), 0, 'caper_streak_ms', `d${m.days}`);
+      if (!msClaim) continue;
+      await client.query(
+        `UPDATE account_persistent
+            SET prestige = COALESCE(prestige, 0) + $2,
+                streak_freezes = LEAST($3, COALESCE(streak_freezes, 0) + $4)
+          WHERE account_id=$1`,
+        [ch.account_id, m.prestige, STREAK.FREEZE_MAX, m.streakFreeze],
+      );
+      if (h.acct) {
+        h.acct.prestige = Number(h.acct.prestige || 0) + m.prestige;
+        if (m.streakFreeze > 0) {
+          h.acct.streak_freezes = Math.min(STREAK.FREEZE_MAX, Number(h.acct.streak_freezes || 0) + m.streakFreeze);
+        }
+      }
+      caperStreakMilestone = { days: m.days, title: m.title, prestige: m.prestige, streakFreeze: m.streakFreeze };
+    }
   }
+  const handoff = {
+    district: handoffDistrict,
+    districtName: handoffDistrictName,
+    dominantPlay,
+    masteryTrack,
+    materialsDropped,
+    tacticalFavorAdded,
+    hotLootPityAdded,
+    suggestedAction: materialsDropped.length
+      ? {
+          label: `Take ${materialsDropped[0].title} to Workshop →`,
+          tab: 'garage',
+          secondaryLabel: `Pull a favored job in ${handoffDistrictName} →`,
+          secondaryTab: 'streets',
+        }
+      : {
+          label: `Hit the Streets in ${handoffDistrictName} →`,
+          tab: 'streets',
+          secondaryLabel: 'Check Black Market →',
+          secondaryTab: 'market',
+        },
+  };
   await h.track(client, ch.account_id, 'caper_finish', {
     seedCode: row.seed_code,
     status: finalStatus,
     score: finalScore,
-    stops: Number(row.stop_index),
+    stops: stopsCleared,
+    ...(masteryTrack ? { masteryTrack } : {}),
+    ...(materialsDropped.length ? { materialsDropped: materialsDropped.map((m) => m.templateId) } : {}),
     ...(ghostBusterPrestige > 0 ? { ghostBusterPrestige, beatGhostName } : {}),
+    ...(caperStreakMilestone ? { caperStreakMilestone: caperStreakMilestone.days } : {}),
   });
   return {
     respectGained,
     ghostBusterPrestige,
     beatGhostName,
+    ...(caperStreakMilestone ? { caperStreakMilestone } : {}),
     personalBest: newBest,
     isNewBest: finalScore > prevBest,
     caperStreak: nextStreak,
+    handoff,
   };
 }
 

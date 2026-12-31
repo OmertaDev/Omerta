@@ -457,7 +457,7 @@ export function caperPage(
     seedCode: string;
     day: number;
     totalStops: number;
-    stops: ReadonlyArray<{ title: string; districtName: string; specialty: string }>;
+    stops: ReadonlyArray<{ title: string; districtName: string; specialty: string; flavor?: string; heatQuiet?: number; heatStandard?: number; heatLoud?: number }>;
     ghost?: { name: string; score: number; stopsCleared: number; isAgent: boolean; status: string } | null;
     leaderboard: {
       overall: ReadonlyArray<{ name: string; score: number; isAgent: boolean; stopsCleared: number }>;
@@ -484,6 +484,16 @@ export function caperPage(
   const inline = caperCard(board, refParam || null);
   const stopList = board.stops.map((s, idx) =>
     `<div class="share-stat"><div class="share-stat__value share-stat__value--compact">${idx + 1}. ${esc(s.title)}</div><div class="share-stat__label">${esc(s.districtName)} · ${esc(s.specialty)}</div></div>`).join('');
+  const stop1 = board.stops[0] || null;
+  const stop1PlayBar = stop1 ? `<div class="share-card" style="padding:14px 16px;margin:12px 0;text-align:left;border:1px solid rgba(232,179,75,.45);border-radius:6px;background:rgba(16,14,11,.84)">
+  <div style="font-size:11px;letter-spacing:1.4px;text-transform:uppercase;color:#e8b34b;font-weight:700">STOP 1/${board.totalStops} · ${esc(stop1.title)} (${esc(stop1.districtName)})</div>
+  ${stop1.flavor ? `<p style="margin:6px 0 10px;font-size:14px;color:#d6d2c4">${esc(stop1.flavor)}</p>` : ''}
+  <div style="display:flex;flex-wrap:wrap;gap:8px">
+    <a class="share-cta-secondary" style="font-size:13px;padding:9px 13px" href="${esc(`${enter}&caperPlay=quiet`)}">Play Quiet (+${Number(stop1.heatQuiet || 6)} Heat) →</a>
+    <a class="share-cta" style="font-size:13px;padding:9px 15px;margin:0;display:inline-flex" href="${esc(`${enter}&caperPlay=standard`)}">Play Standard (+${Number(stop1.heatStandard || 12)} Heat) →</a>
+    <a class="share-cta-secondary" style="font-size:13px;padding:9px 13px" href="${esc(`${enter}&caperPlay=loud`)}">Go Loud (+${Number(stop1.heatLoud || 22)} Heat) →</a>
+  </div>
+</div>` : '';
   return `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
@@ -498,6 +508,7 @@ ${shareNav(enter)}
 <main class="share-shell" id="main" tabindex="-1"><div class="share-wrap">
 <h1 class="share-heading">Omertà · daily caper ${esc(code)}</h1>
 <div class="share-card" aria-hidden="true">${inline}</div>
+${stop1PlayBar}
 <div class="dossier">${stopList}</div>
 <a class="share-cta" href="${esc(enter)}">${ghost ? `RACE ${esc(ghost.name.toUpperCase())}'S GHOST →` : `RUN SEED ${esc(code)} →`}</a>
 <div class="share-actions" style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin:14px 0">

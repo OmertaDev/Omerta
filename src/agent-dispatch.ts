@@ -97,6 +97,8 @@ export type ExtendedAgentDispatchCommand = AgentDispatchCommand
   | { kind: 'worldgraph_repair'; itemId: string }
   | { kind: 'wg_market_list'; templateId: string; qty: number; price: number }
   | { kind: 'wg_market_buy'; listingId: string }
+  | { kind: 'wg_market_tool_list'; itemId: string; price: number }
+  | { kind: 'wg_market_tool_buy'; listingId: string }
   | { kind: 'wg_market_fill'; orderId: string; qty: number }
   | { kind: 'skill_diary_claim'; district: string; tier: string }
   | { kind: 'referendum_vote'; proposalId: string; choice: string }
@@ -305,6 +307,21 @@ export function buildAgentActionLockHooks(actionId: string) {
       beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
         const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
         const lRow = (await client.query('SELECT seller_account_id FROM wg_market_listings WHERE id=$1', [wgMarketBuyMatch[1]])).rows[0] as { seller_account_id?: string } | undefined;
+        const sellerChar = lRow?.seller_account_id
+          ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1', [lRow.seller_account_id])).rows[0] as { id?: string } | undefined
+          : null;
+        const ids = [...new Set([meRow?.id, sellerChar?.id].filter((x): x is string => Boolean(x)).map(String))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    };
+  }
+
+  const wgMarketToolBuyMatch = /^wg:market:tool:buy:([^:]+)$/.exec(actionId);
+  if (wgMarketToolBuyMatch) {
+    return {
+      beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
+        const lRow = (await client.query('SELECT seller_account_id FROM wg_tool_listings WHERE id=$1', [wgMarketToolBuyMatch[1]])).rows[0] as { seller_account_id?: string } | undefined;
         const sellerChar = lRow?.seller_account_id
           ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1', [lRow.seller_account_id])).rows[0] as { id?: string } | undefined
           : null;
@@ -652,6 +669,17 @@ export function parseAgentDispatchCommand(
         kind: 'wg_market_buy',
         listingId: tail('/v1/market/wg/').replace(/\/buy$/, ''),
       });
+    case 'wg_market_tool_list':
+      return ok({
+        kind: 'wg_market_tool_list',
+        itemId: String(action.body?.itemId || ''),
+        price: Number(action.body?.price || 1000),
+      });
+    case 'wg_market_tool_buy':
+      return ok({
+        kind: 'wg_market_tool_buy',
+        listingId: tail('/v1/market/wg/tools/').replace(/\/buy$/, ''),
+      });
     case 'wg_market_fill':
       return ok({
         kind: 'wg_market_fill',
@@ -939,6 +967,10 @@ export async function performAgentAction(
       return Market.listWgMaterial(ch, { templateId: cmd.templateId, qty: cmd.qty, price: cmd.price }, client);
     case 'wg_market_buy':
       return Market.buyWgMaterial(ch, cmd.listingId, client, h);
+    case 'wg_market_tool_list':
+      return Market.listWgTool(ch, { itemId: cmd.itemId, price: cmd.price }, client);
+    case 'wg_market_tool_buy':
+      return Market.buyWgTool(ch, cmd.listingId, client, h);
     case 'wg_market_fill':
       return Market.fillWgMaterialOrder(ch, cmd.orderId, cmd.qty, client, h);
     case 'skill_diary_claim':

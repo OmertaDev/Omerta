@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from '../types.ts';
 import * as G from '../game.ts';
 import * as Market from '../market.ts';
-import { wgMarketEmptyBodySchema, wgMarketListBodySchema, wgMaterialFillBodySchema, wgMaterialOrderBodySchema } from '../schemas.ts';
+import { wgMarketEmptyBodySchema, wgMarketListBodySchema, wgMaterialFillBodySchema, wgMaterialOrderBodySchema, wgToolListBodySchema } from '../schemas.ts';
 
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
   const lockListingParticipants = (listingId: DomainValue, accountId: DomainValue) => {
@@ -110,6 +110,45 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   app.post('/v1/market/wg/orders/:id/cancel', { preHandler: auth, schema: { body: wgMarketEmptyBodySchema } }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       Market.cancelWgMaterialOrder(ch, String(req.params.id), client, h)));
+  app.post('/v1/market/wg/tools/list', { preHandler: auth, schema: { body: wgToolListBodySchema } }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      Market.listWgTool(ch, (req.body || {}) as Record<string, unknown>, client)));
+  app.post('/v1/market/wg/tools/:id/buy', { preHandler: auth, schema: { body: wgMarketEmptyBodySchema } }, async (req: DomainValue) => {
+    const prelocked = new Set<string>();
+    return G.withCharacter(
+      pool,
+      req.user.sub,
+      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        Market.buyWgTool(ch, String(req.params.id), client, h, prelocked),
+      {
+        beforeCharacterLock: async (client: PoolClientLike) => {
+          prelocked.clear();
+          const callerId = (await client.query<{ id: string }>(
+            'SELECT id FROM characters WHERE account_id=$1 AND alive',
+            [req.user.sub],
+          )).rows[0]?.id;
+          const row = (await client.query<{ seller_account_id: string }>(
+            'SELECT seller_account_id FROM wg_tool_listings WHERE id=$1',
+            [req.params.id],
+          )).rows[0];
+          const sellerCharId = row?.seller_account_id
+            ? (await client.query<{ id: string }>(
+                'SELECT id FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1',
+                [row.seller_account_id],
+              )).rows[0]?.id
+            : null;
+          const ids = [...new Set([callerId, sellerCharId].filter(Boolean).map(String))].sort();
+          for (const id of ids) {
+            await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [id]);
+            prelocked.add(id);
+          }
+        },
+      },
+    );
+  });
+  app.post('/v1/market/wg/tools/:id/cancel', { preHandler: auth, schema: { body: wgMarketEmptyBodySchema } }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
+      Market.cancelWgTool(ch, String(req.params.id), client)));
   app.post('/v1/market/:id/bid', { preHandler: auth }, async (req: DomainValue) => {
     const lock = lockListingParticipants(req.params.id, req.user.sub);
     return G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {

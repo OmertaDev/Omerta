@@ -334,6 +334,57 @@ async function pushToAccount(pool: DbPool, accountId: DomainValue, title: Domain
   return sent;
 }
 
+export function urlForPush(claimed: DomainValue): string {
+  if (!Array.isArray(claimed) || claimed.length !== 1) return '/?tab=start';
+  const n = claimed[0];
+  let p: DomainRow = {};
+  try { p = typeof n?.payload === 'string' ? JSON.parse(n.payload) : (n?.payload || {}); } catch { p = {}; }
+  switch (String(n?.type || '')) {
+    case 'daily_caper_reset':
+    case 'caper_ghost_beaten': {
+      const seed = typeof p.seedCode === 'string' && /^[A-Z0-9]{6}$/i.test(p.seedCode.trim())
+        ? p.seedCode.trim().toUpperCase()
+        : '';
+      return seed ? `/?tab=start&caper=${encodeURIComponent(seed)}&caperAuto=1` : '/?tab=start&caperAuto=1';
+    }
+    case 'nerve_full_rested':
+      return '/?tab=streets';
+    case 'kitchen_ready':
+    case 'crew_idle_wages':
+      return '/?tab=kitchen';
+    case 'till_capped':
+    case 'front_cooling':
+    case 'robbed':
+    case 'sacked':
+      return '/?tab=empire';
+    case 'convoy_arrived':
+    case 'heist_ready':
+      return '/?tab=scores';
+    case 'boat_arrived':
+      return '/?tab=port';
+    case 'whacked':
+    case 'bounty_on_you':
+    case 'extortion':
+    case 'protege_attacked':
+    case 'npc_aggression':
+      return '/?tab=pvp';
+    case 'car_stolen':
+      return '/?tab=garage';
+    case 'indicted':
+      return '/?tab=law';
+    case 'loan_defaulted':
+      return '/?tab=loans';
+    case 'outbid':
+    case 'market_outbid':
+      return '/?tab=market';
+    case 'streak_at_risk':
+    case 'prime_time':
+    case 'sunday_wire':
+    default:
+      return '/?tab=start';
+  }
+}
+
 function digest(claimed: DomainValue) {
   if (claimed.length === 1) {
     const n = claimed[0]; let p: DomainRow = {}; try { p = JSON.parse(n.payload); } catch { /* keep {} */ }
@@ -802,8 +853,9 @@ export async function sweepPush(pool: DbPool) {
       `UPDATE notifications SET pushed=true WHERE id IN (${ph}) AND NOT pushed RETURNING id, type, payload`, ids)).rows;
     if (!claimed.length) continue;   // another worker won them all
     const { title, body } = digest(claimed);
+    const url = urlForPush(claimed);
     try {
-      const sent = await pushToAccount(pool, accountId, title, body, '/');
+      const sent = await pushToAccount(pool, accountId, title, body, url);
       if (sent > 0) pushed++;
     }
     catch { /* a bad account/sub never stalls the sweep (the claims stand — no re-buzz) */ }

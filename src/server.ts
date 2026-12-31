@@ -2719,20 +2719,28 @@ export async function buildServer() {
         const usedCheck = await client.query(
           `SELECT
              EXISTS(SELECT 1 FROM telemetry WHERE id = $1) AS jti_used,
-             (SELECT COUNT(*)::int FROM telemetry WHERE account_id = $2 AND event = 'agent_turn_action') AS act_count,
-             (SELECT id FROM telemetry WHERE account_id = $2 AND event = 'agent_turn_action' ORDER BY at DESC, id DESC LIMIT 1) AS last_id`,
+             lat.id AS last_id,
+             lat.at AS last_at
+           FROM (SELECT 1) _s
+           LEFT JOIN LATERAL (
+             SELECT id, at FROM telemetry
+              WHERE account_id = $2 AND event = 'agent_turn_action'
+              ORDER BY at DESC, id DESC LIMIT 1
+           ) lat ON true`,
           [jtiRowId, ch.account_id],
         );
         const jtiUsed = Boolean(usedCheck.rows[0]?.jti_used);
-        const liveActCount = Number(usedCheck.rows[0]?.act_count || 0);
         const liveLastId = usedCheck.rows[0]?.last_id ? String(usedCheck.rows[0].last_id) : null;
-        if (jtiUsed || liveActCount > Number(verified.actCount)) {
+        const liveLastAt = usedCheck.rows[0]?.last_at ? new Date(usedCheck.rows[0].last_at).getTime() : 0;
+        const expectedLastId = verified.lastActId ? String(verified.lastActId) : null;
+        const expectedLastAt = Number(verified.lastActAt || 0);
+        if (jtiUsed || (liveLastId !== expectedLastId && liveLastAt >= expectedLastAt && liveLastId !== null)) {
           throw new AgentTurnConflict();
         }
         const directives = await Syndicate.capoDirectivesBoard(client, ch.account_id);
         if (
-          liveActCount === Number(verified.actCount)
-          && liveLastId === (verified.lastActId ? String(verified.lastActId) : null)
+          liveLastId === expectedLastId
+          && liveLastAt === expectedLastAt
           && verified.stateFp === characterStateFingerprint(ch, h.acct, directives, h.owned)
         ) {
           const fastAction = Array.isArray(verified.actions)
@@ -2846,6 +2854,7 @@ export async function buildServer() {
     const duelMatch = /^duel:challenge:([^:]+)$/.exec(actionId);
     const hotLootMarketBuyMatch = /^hotloot:market:buy:([^:]+)$/.exec(actionId);
     const wgMarketBuyMatch = /^wg:market:buy:([^:]+)$/.exec(actionId);
+    const wgMarketToolBuyMatch = /^wg:market:tool:buy:([^:]+)$/.exec(actionId);
     const clueAnswer = typeof req.body?.clueAnswer === 'string'
       ? req.body.clueAnswer
       : (typeof req.body?.answerId === 'string' ? req.body.answerId : undefined);
@@ -2853,7 +2862,7 @@ export async function buildServer() {
       rescueMatch || duelMatch || (loanMatch && loanMatch[1] !== 'house')
       || loanCollectMatch || loanFundMatch || loanBuyPaperMatch
       || b2bFillMatch || retainerFillMatch || flashpointCoopMatch || favorRunMatch
-      || hotLootMarketBuyMatch || wgMarketBuyMatch,
+      || hotLootMarketBuyMatch || wgMarketBuyMatch || wgMarketToolBuyMatch,
     );
     if (needsCrossAccountCheck) {
       const preTurn = await readAgentTurn(req.user.sub, { compact });
