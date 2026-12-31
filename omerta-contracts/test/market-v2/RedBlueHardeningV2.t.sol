@@ -1177,13 +1177,14 @@ contract RedBlueHardeningV2Test is Test, DeployPermit2 {
         // Deploy & execute ONE atomic setup+funding batch!
         DeployWave1Mainnet.Wave1Deployment memory dep = script.deployWave1(cfg, address(script));
         (address[] memory targets, bytes[] memory calls) = script.encodeWave1AtomicSetupAndFundingBatch(dep, cfg);
-        assertEq(targets.length, 30, "24 setup calls + 6 genesis funding calls");
+        assertEq(targets.length, 31, "25 setup calls (24 base + 1 commSafe holder) + 6 genesis funding calls");
         for (uint256 i; i < targets.length; ++i) {
             safe.execute(targets[i], calls[i]);
         }
 
         OmertaRestrictedOMRV2 w1Omr = OmertaRestrictedOMRV2(dep.omr);
         assertTrue(w1Omr.policySealed());
+        assertEq(OmertaEthStakingV2(dep.ethStaking).swapRouter(), dep.swapRouter);
         assertTrue(w1Omr.guardianProtected(dep.ethStaking));
         assertTrue(w1Omr.guardianProtected(dep.hook));
         assertTrue(w1Omr.guardianProtected(dep.positionManager));

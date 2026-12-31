@@ -84,65 +84,68 @@ contract OmertaPositionManagerV2 is PositionManager {
 
         if (action == Actions.MINT_POSITION) {
             (PoolKey calldata poolKey, int24 tickLower, int24 tickUpper,,,, address owner,) = params.decodeMintParams();
-            if (!privileged) {
-                if (_mapRecipient(owner) != caller) revert RestrictedRecipient();
-                _requireEligibleLp(caller);
-                _requireTwoSidedIfOmr(poolKey, tickLower, tickUpper);
-            }
-            mintedAtBlock[nextTokenId] = _blockNumber();
-            mintedAtTime[nextTokenId] = uint64(block.timestamp);
+            _onMint(poolKey, tickLower, tickUpper, owner, caller, privileged);
         } else if (action == Actions.MINT_POSITION_FROM_DELTAS) {
             (PoolKey calldata poolKey, int24 tickLower, int24 tickUpper,,, address owner,) =
                 params.decodeMintFromDeltasParams();
-            if (!privileged) {
-                if (_mapRecipient(owner) != caller) revert RestrictedRecipient();
-                _requireEligibleLp(caller);
-                _requireTwoSidedIfOmr(poolKey, tickLower, tickUpper);
-            }
-            mintedAtBlock[nextTokenId] = _blockNumber();
-            mintedAtTime[nextTokenId] = uint64(block.timestamp);
+            _onMint(poolKey, tickLower, tickUpper, owner, caller, privileged);
         } else if (action == Actions.INCREASE_LIQUIDITY) {
             (uint256 tokenId,,,,) = params.decodeModifyLiquidityParams();
-            if (!privileged) {
-                _requireIncreaseEligible(tokenId, caller);
-            }
-            mintedAtBlock[tokenId] = _blockNumber();
-            mintedAtTime[tokenId] = uint64(block.timestamp);
+            _onIncrease(tokenId, caller, privileged);
         } else if (action == Actions.INCREASE_LIQUIDITY_FROM_DELTAS) {
             (uint256 tokenId,,,) = params.decodeIncreaseLiquidityFromDeltasParams();
-            if (!privileged) {
-                _requireIncreaseEligible(tokenId, caller);
-            }
-            mintedAtBlock[tokenId] = _blockNumber();
-            mintedAtTime[tokenId] = uint64(block.timestamp);
+            _onIncrease(tokenId, caller, privileged);
         } else if (action == Actions.DECREASE_LIQUIDITY) {
             (uint256 tokenId,,,,) = params.decodeModifyLiquidityParams();
             if (!privileged) _requireExitEligible(tokenId, caller);
         } else if (action == Actions.BURN_POSITION) {
             (uint256 tokenId,,,) = params.decodeBurnParams();
             if (!privileged) _requireExitEligible(tokenId, caller);
-        } else if (action == Actions.TAKE) {
-            (Currency currency, address recipient,) = params.decodeCurrencyAddressAndUint256();
-            if (!privileged && Currency.unwrap(currency) == address(omr) && _mapRecipient(recipient) != caller) {
-                revert RestrictedRecipient();
-            }
-        } else if (action == Actions.TAKE_PAIR) {
-            (Currency currency0, Currency currency1, address recipient) = params.decodeCurrencyPairAndAddress();
-            if (
-                !privileged
-                    && (Currency.unwrap(currency0) == address(omr) || Currency.unwrap(currency1) == address(omr))
-                    && _mapRecipient(recipient) != caller
-            ) {
-                revert RestrictedRecipient();
-            }
-        } else if (action == Actions.SWEEP) {
-            (Currency currency, address to) = params.decodeCurrencyAndAddress();
-            if (!privileged && Currency.unwrap(currency) == address(omr) && _mapRecipient(to) != caller) {
-                revert RestrictedRecipient();
+        } else if (!privileged) {
+            if (action == Actions.TAKE) {
+                (Currency currency, address recipient,) = params.decodeCurrencyAddressAndUint256();
+                _checkOmrRecipient(currency, recipient, caller);
+            } else if (action == Actions.TAKE_PAIR) {
+                (Currency currency0, Currency currency1, address recipient) = params.decodeCurrencyPairAndAddress();
+                _checkOmrRecipient(currency0, recipient, caller);
+                _checkOmrRecipient(currency1, recipient, caller);
+            } else if (action == Actions.SWEEP) {
+                (Currency currency, address to) = params.decodeCurrencyAndAddress();
+                _checkOmrRecipient(currency, to, caller);
             }
         }
 
         super._handleAction(action, params);
+    }
+
+    function _onMint(
+        PoolKey calldata poolKey,
+        int24 tickLower,
+        int24 tickUpper,
+        address owner,
+        address caller,
+        bool privileged
+    ) private {
+        if (!privileged) {
+            if (_mapRecipient(owner) != caller) revert RestrictedRecipient();
+            _requireEligibleLp(caller);
+            _requireTwoSidedIfOmr(poolKey, tickLower, tickUpper);
+        }
+        uint256 id = nextTokenId;
+        mintedAtBlock[id] = _blockNumber();
+        mintedAtTime[id] = uint64(block.timestamp);
+    }
+
+    function _onIncrease(uint256 tokenId, address caller, bool privileged) private {
+        if (!privileged) _requireIncreaseEligible(tokenId, caller);
+        mintedAtBlock[tokenId] = _blockNumber();
+        mintedAtTime[tokenId] = uint64(block.timestamp);
+    }
+
+    function _checkOmrRecipient(Currency currency, address recipient, address caller) private view {
+        if (Currency.unwrap(currency) == address(omr) && _mapRecipient(recipient) != caller) {
+            revert RestrictedRecipient();
+        }
     }
 
     function _isPrivileged(address actor) internal view returns (bool) {

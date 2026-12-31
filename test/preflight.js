@@ -602,3 +602,20 @@ assert.deepEqual(preflight(resourceConfig).errors, []);
 assert(preflight({ ...resourceConfig, RESOURCE_COMPUTE_ENABLED: 'on' }).errors.some(error => error.includes('live payment mode')));
 assert.deepEqual(preflight({ ...resourceConfig, RESOURCE_PAYMENTS_MODE: 'live', RESOURCE_COMPUTE_ENABLED: 'on',
   RESOURCE_OPENAI_API_KEY: 'fixture-provider-key', RESOURCE_COMPUTE_CATALOG: '[{"id":"configured"}]' }).errors, []);
+
+// Ink (57073) / Market V2 legacy-V1 isolation guard
+assert.deepEqual(preflight({ ...GOOD, CHAIN_ID: '57073', OMR_CUSTODY_ADDRESS: '0x1111111111111111111111111111111111111111', OMR_GAME_TOKEN_ADDRESS: '0x2222222222222222222222222222222222222222' }).errors, []);
+for (const legacyOverride of [
+  { ALCHEMIST_ADDRESS: '0x3333333333333333333333333333333333333333' },
+  { VOUCHER_CLAIM_ADDRESS: '0x3333333333333333333333333333333333333333' },
+  { OMERTA_BOND_ADDRESS: '0x3333333333333333333333333333333333333333' },
+  { OMR_V4_ORACLE_ADDRESS: '0x3333333333333333333333333333333333333333' },
+  { DEX_BOT_ENABLED: 'on' },
+  { LIQUIDITY_AUTOMATION_ENABLED: 'on' },
+]) {
+  const res = preflight({ ...GOOD, CHAIN_ID: '57073', ...legacyOverride });
+  assert(res.errors.some(e => /Retired V1 legacy chain variables/.test(e)),
+    `Ink 57073 must reject legacy V1 env ${Object.keys(legacyOverride).join(',')}`);
+  assert(Preflight.legacyV1EnvConflicts({ NODE_ENV: 'production', ETH_REWARDS_MANIFEST_PATH: 'eth.json', ...legacyOverride }).length > 0,
+    `worker legacyV1EnvConflicts catches ${Object.keys(legacyOverride).join(',')} under ETH_REWARDS_MANIFEST_PATH`);
+}

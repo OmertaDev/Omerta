@@ -14,6 +14,11 @@ interface IEthStakingDistributorV2 {
     function rewardVault() external view returns (address);
 }
 
+interface IEthStakingSwapRouterV2 {
+    function omr() external view returns (address);
+    function stakingVault() external view returns (address);
+}
+
 interface IEthStakingTokenPolicyV2 {
     function genesisTreasury() external view returns (address);
     function contractHolderRuntimeHash(address account) external view returns (bytes32);
@@ -61,6 +66,8 @@ contract OmertaEthStakingV2 is Ownable2Step, ReentrancyGuard {
     address public immutable governanceSafe;
     address public distributor;
     bytes32 public distributorRuntimeHash;
+    address public swapRouter;
+    bytes32 public swapRouterRuntimeHash;
     bool public active;
     bool public paused;
     uint64 public epochOrigin;
@@ -80,6 +87,9 @@ contract OmertaEthStakingV2 is Ownable2Step, ReentrancyGuard {
     error InvalidConfiguration();
     error DistributorAlreadySet();
     error InvalidDistributor();
+    error SwapRouterAlreadySet();
+    error InvalidSwapRouter();
+    error UnauthorizedRouter();
     error Inactive();
     error AlreadyActive();
     error StakingPaused();
@@ -98,6 +108,7 @@ contract OmertaEthStakingV2 is Ownable2Step, ReentrancyGuard {
     error LockNotMature();
 
     event DistributorSet(address indexed distributor, bytes32 runtimeHash);
+    event SwapRouterSet(address indexed router, bytes32 runtimeHash);
     event Activated(uint64 epochOrigin);
     event PauseChanged(bool paused);
     event Staked(address indexed account, uint256 amount, uint256 balance);
@@ -127,6 +138,20 @@ contract OmertaEthStakingV2 is Ownable2Step, ReentrancyGuard {
         emit DistributorSet(distributor_, runtimeHash);
     }
 
+    /// @notice One-time Safe binding of the canonical OmertaSwapRouterV2 for atomic buyAndStake() entry.
+    function setSwapRouter(address router_, bytes32 runtimeHash) external onlyOwner {
+        if (swapRouter != address(0)) revert SwapRouterAlreadySet();
+        if (
+            router_ == address(0) || runtimeHash == bytes32(0) || router_.code.length == 0
+                || router_.codehash != runtimeHash || !omr.isOperator(router_)
+        ) revert InvalidSwapRouter();
+        IEthStakingSwapRouterV2 candidate = IEthStakingSwapRouterV2(router_);
+        if (candidate.omr() != address(omr) || candidate.stakingVault() != address(this)) revert InvalidSwapRouter();
+        swapRouter = router_;
+        swapRouterRuntimeHash = runtimeHash;
+        emit SwapRouterSet(router_, runtimeHash);
+    }
+
     function activate() external onlyOwner {
         if (active) revert AlreadyActive();
         _checkDistributor(distributor, distributorRuntimeHash);
@@ -147,20 +172,36 @@ contract OmertaEthStakingV2 is Ownable2Step, ReentrancyGuard {
     }
 
     function stake(uint256 amount) external nonReentrant returns (uint256 lockId) {
-        _checkStaker(msg.sender);
-        if (amount < MIN_STAKE) revert InvalidAmount();
-        uint256 balance = stakedBalance[msg.sender] + amount;
-        uint256 total = totalStaked + amount;
-        if (balance > type(uint192).max || total > type(uint192).max) revert InvalidAmount();
         uint256 balanceBefore = omr.balanceOf(address(this));
-        stakedBalance[msg.sender] = balance;
-        totalStaked = total;
-        _writeRewardCheckpoint(_accountRewards[msg.sender], uint192(balance));
-        _writeRewardCheckpoint(_totalRewards, uint192(total));
-        lockId = _createLock(msg.sender, amount);
+        lockId = _recordStake(msg.sender, amount);
         IERC20(address(omr)).safeTransferFrom(msg.sender, address(this), amount);
         if (omr.balanceOf(address(this)) - balanceBefore != amount) revert InexactTransfer();
         emit Staked(msg.sender, amount, stakedBalance[msg.sender]);
+    }
+
+    /// @notice Atomic router entry for single-tx ETH -> OMR buyAndStake().
+    /// @dev Enforces the exact same clean-EOA _checkStaker() policy as stake() and verifies vault solvency.
+    function stakeFor(address account, uint256 amount) external nonReentrant returns (uint256 lockId) {
+        address router = swapRouter;
+        if (router == address(0) || msg.sender != router || msg.sender.codehash != swapRouterRuntimeHash) {
+            revert UnauthorizedRouter();
+        }
+        lockId = _recordStake(account, amount);
+        if (omr.balanceOf(address(this)) < totalStaked) revert InexactTransfer();
+        emit Staked(account, amount, stakedBalance[account]);
+    }
+
+    function _recordStake(address account, uint256 amount) private returns (uint256 lockId) {
+        _checkStaker(account);
+        if (amount < MIN_STAKE) revert InvalidAmount();
+        uint256 balance = stakedBalance[account] + amount;
+        uint256 total = totalStaked + amount;
+        if (balance > type(uint192).max || total > type(uint192).max) revert InvalidAmount();
+        stakedBalance[account] = balance;
+        totalStaked = total;
+        _writeRewardCheckpoint(_accountRewards[account], uint192(balance));
+        _writeRewardCheckpoint(_totalRewards, uint192(total));
+        lockId = _createLock(account, amount);
     }
 
     /// @notice Principal returns only to its staker; this operator cannot forward OMR between wallets.

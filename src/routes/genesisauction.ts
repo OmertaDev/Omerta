@@ -19,7 +19,7 @@ export function loadGenesisAuctionManifest(env = process.env) {
 
 export function register(app: DomainValue, { auth, env = process.env, client = null, manifest = undefined }: DomainValue = {}) {
   const pinned = manifest === undefined ? loadGenesisAuctionManifest(env) : manifest;
-  const pinnedChainId = pinned?.chainId === 57073 ? 57073 : 4663;
+  const pinnedChainId = pinned?.chainId === 4663 ? 4663 : 57073;
   const defaultRpc = pinnedChainId === 57073 ? 'https://rpc-gel.inkonchain.com' : 'https://rpc.mainnet.chain.robinhood.com/';
   const chainName = pinnedChainId === 57073 ? 'Ink' : 'Robinhood Chain';
   const publicClient = client || (pinned && createPublicClient({
@@ -63,7 +63,7 @@ export function register(app: DomainValue, { auth, env = process.env, client = n
         action: body.action, amountEth: body.amountEth, maxPriceX96: body.maxPriceX96, bidId: body.bidId,
         lastFullyFilledCheckpointBlock: body.lastFullyFilledCheckpointBlock, outbidBlock: body.outbidBlock });
     } catch (error: DomainValue) {
-      if (error instanceof GenesisAuctionError && ['nft_required', 'ineligible', 'wrong_phase', 'invalid_input',
+      if (error instanceof GenesisAuctionError && ['nft_required', 'wallet_not_registered', 'ineligible', 'wrong_phase', 'invalid_input',
         'bid_owner', 'simulation_failed', 'exit_hints_required'].includes(error.code)) {
         return reply.code(409).send({ error: error.code, message: error.message });
       }

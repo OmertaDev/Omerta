@@ -22,6 +22,7 @@ interface IRestrictedOmrRouterPolicyV2 {
 interface IStakingHoldingsV2 {
     function omr() external view returns (address);
     function stakedBalance(address account) external view returns (uint256);
+    function stakeFor(address account, uint256 amount) external returns (uint256 lockId);
 }
 
 /// @notice Single ETH/OMR swap entry point that settles the manager's fee-adjusted deltas for its caller.
@@ -40,6 +41,7 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
 
     struct SwapRequest {
         address payer;
+        address omrRecipient;
         PoolKey key;
         SwapParams params;
         uint256 minOut;
@@ -74,6 +76,7 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
     event SellLimitProposalCancelled(uint16 cancelledBps);
     event SellLimitUpdated(uint16 previousBps, uint16 currentBps);
     event SellQuotaConsumed(address indexed account, uint256 amount, uint256 totalSold, uint256 maxAllowed, uint64 resetsAt);
+    event BoughtAndStaked(address indexed account, uint256 omrStaked, uint256 indexed lockId);
 
     IPoolManager public immutable manager;
     IOmertaRestrictedOMRV2 public immutable omr;
@@ -240,7 +243,7 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
             if (_isEip7702Delegation(msg.sender) || !omr.isRecipient(msg.sender)) revert PolicyUnavailable();
         }
         uint256 preSellHoldings = !params.zeroForOne ? totalHoldings(msg.sender) : 0;
-        bytes memory payload = abi.encode(SwapRequest(msg.sender, key, params, minOut, maxInput, msg.value));
+        bytes memory payload = abi.encode(SwapRequest(msg.sender, msg.sender, key, params, minOut, maxInput, msg.value));
         _activePayloadHash = keccak256(payload);
         _callbackPending = true;
         bytes memory result = manager.unlock(payload);
@@ -255,6 +258,59 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
         _activePayloadHash = bytes32(0);
         if (payout != 0) {
             (bool ok,) = msg.sender.call{value: payout}("");
+            if (!ok) revert NativeTransferFailed();
+        }
+    }
+
+    /// @notice Single-transaction ETH -> OMR buy + 30-day native-ETH staking entry for clean EOAs.
+    /// @dev Auto-registers the EOA, settles canonical 4.00% ETH fees in PoolManager, delivers OMR directly
+    ///      to the bound OmertaEthStakingV2 vault, and opens a 30-day lock for msg.sender atomically.
+    function buyAndStake(
+        PoolKey calldata key,
+        SwapParams calldata params,
+        uint256 minOut,
+        uint256 maxInput,
+        uint64 deadline
+    ) external payable nonReentrant returns (BalanceDelta delta, uint256 lockId) {
+        if (block.timestamp > deadline) revert DeadlineExpired();
+        if (
+            !params.zeroForOne || Currency.unwrap(key.currency0) != address(0)
+                || Currency.unwrap(key.currency1) != address(omr) || address(key.hooks) == address(0)
+        ) {
+            revert InvalidPool();
+        }
+        address vault = stakingVault;
+        if (
+            vault == address(0) || !omr.policySealed() || omr.settlementManager() != address(manager)
+                || !omr.isOperator(address(this)) || !omr.isOperator(address(manager))
+                || msg.sender != tx.origin || msg.sender.code.length != 0
+        ) {
+            revert PolicyUnavailable();
+        }
+        omr.registerWallet(msg.sender);
+        if (!omr.isRecipient(msg.sender)) revert PolicyUnavailable();
+
+        uint256 vaultBefore = omr.balanceOf(vault);
+        bytes memory payload = abi.encode(SwapRequest(msg.sender, vault, key, params, minOut, maxInput, msg.value));
+        _activePayloadHash = keccak256(payload);
+        _callbackPending = true;
+        bytes memory result = manager.unlock(payload);
+        if (_callbackPending) revert UnauthorizedCallback();
+        delta = abi.decode(result, (BalanceDelta));
+        if (delta.amount1() <= 0) revert InvalidSwapDelta();
+        uint256 omrOut = uint256(int256(delta.amount1()));
+        if (omr.balanceOf(vault) - vaultBefore != omrOut) revert SettlementMismatch();
+
+        uint256 refund = (msg.value - _nativeSpent) + _nativeOut;
+        _nativeSpent = 0;
+        _nativeOut = 0;
+        _activePayloadHash = bytes32(0);
+
+        lockId = IStakingHoldingsV2(vault).stakeFor(msg.sender, omrOut);
+        emit BoughtAndStaked(msg.sender, omrOut, lockId);
+
+        if (refund != 0) {
+            (bool ok,) = msg.sender.call{value: refund}("");
             if (!ok) revert NativeTransferFailed();
         }
     }
@@ -316,7 +372,7 @@ contract OmertaSwapRouterV2 is IUnlockCallback, ReentrancyGuard {
             _nativeOut = nativeAmount;
             manager.take(request.key.currency0, address(this), nativeAmount);
         }
-        if (omrDelta > 0) manager.take(request.key.currency1, request.payer, uint256(int256(omrDelta)));
+        if (omrDelta > 0) manager.take(request.key.currency1, request.omrRecipient, uint256(int256(omrDelta)));
         return abi.encode(delta);
     }
 

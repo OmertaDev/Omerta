@@ -41,6 +41,7 @@ interface ICreate1Anchor {
 
 interface IEthStakingSetup {
     function setDistributor(address distributor_, bytes32 runtimeHash) external;
+    function setSwapRouter(address router_, bytes32 runtimeHash) external;
     function activate() external;
 }
 
@@ -402,8 +403,8 @@ contract DeployMarketV2 is Script {
         address guardian,
         address[] memory extraHolders
     ) private view returns (address[] memory targets, bytes[] memory calldatas) {
-        targets = new address[](18 + extraHolders.length);
-        calldatas = new bytes[](18 + extraHolders.length);
+        targets = new address[](19 + extraHolders.length);
+        calldatas = new bytes[](19 + extraHolders.length);
         uint256 idx;
 
         targets[idx] = dep.omr;
@@ -465,6 +466,10 @@ contract DeployMarketV2 is Script {
         calldatas[idx++] = abi.encodeCall(IRestrictedOmrSetup.setGuardianProtected, (permit2, true));
         targets[idx] = dep.swapRouter;
         calldatas[idx++] = abi.encodeCall(ISwapRouterSetup.bindStakingVault, (dep.ethStaking));
+        targets[idx] = dep.ethStaking;
+        calldatas[idx++] = abi.encodeCall(
+            IEthStakingSetup.setSwapRouter, (dep.swapRouter, dep.swapRouter.codehash)
+        );
         targets[idx] = dep.ethRewards;
         calldatas[idx++] = abi.encodeCall(IEthRewardsSetup.setGuardian, (guardian));
         targets[idx] = dep.ethStaking;

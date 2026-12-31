@@ -340,9 +340,9 @@ contract Wave1MainnetDeployV2Test is Test, DeployPermit2 {
         assertGt(dep.streetDeedSettlement.code.length, 0);
         assertEq(uint160(dep.hook) & 0x3FFF, 0x35C4, "hook permission bits");
 
-        // 2. Execute atomic pre-seal Safe setup batch (23 base + 1 CommunitySafe ContractHolder = 24 calls).
+        // 2. Execute atomic pre-seal Safe setup batch (24 base + 1 CommunitySafe ContractHolder = 25 calls).
         (address[] memory setupTargets, bytes[] memory setupCalls) = script.encodeWave1SafeSetupBatch(dep, cfg);
-        assertEq(setupTargets.length, 24, "23 canonical calls + CommunitySafe contractHolder");
+        assertEq(setupTargets.length, 25, "24 canonical calls + CommunitySafe contractHolder");
         for (uint256 i; i < setupTargets.length; ++i) {
             safe.execute(setupTargets[i], setupCalls[i]);
         }
@@ -611,7 +611,7 @@ contract Wave1MainnetDeployV2Test is Test, DeployPermit2 {
         // Execute atomic pre-seal setup + Route B funding batch in one sequence.
         (address[] memory batchTargets, bytes[] memory batchCalls) =
             script.encodeWave1AtomicSetupAndFundingBatch(dep, cfg);
-        assertEq(batchTargets.length, 30, "24 setup calls + 6 funding calls");
+        assertEq(batchTargets.length, 31, "25 setup calls + 6 funding calls");
         for (uint256 i; i < batchTargets.length; ++i) {
             safe.execute(batchTargets[i], batchCalls[i]);
         }
@@ -685,18 +685,37 @@ contract Wave1MainnetDeployV2Test is Test, DeployPermit2 {
         omr.approve(dep.ethStaking, stakeAmt);
         OmertaEthStakingV2(dep.ethStaking).stake(stakeAmt);
         vm.stopPrank();
+
+        // Exercise single-tx buyAndStake() on Ink for a brand-new unregistered EOA.
+        address freshStaker = address(0x57A4E1);
+        vm.deal(freshStaker, 2 ether);
+        assertFalse(omr.isRecipient(freshStaker), "fresh EOA starts unregistered");
+        vm.prank(freshStaker, freshStaker);
+        (, uint256 autoLockId) = OmertaSwapRouterV2(payable(dep.swapRouter)).buyAndStake{value: 1 ether}(
+            key,
+            SwapParams({zeroForOne: true, amountSpecified: -1 ether, sqrtPriceLimitX96: TickMath.MIN_SQRT_PRICE + 1}),
+            1 ether,
+            1 ether,
+            uint64(block.timestamp + 300)
+        );
+        assertEq(autoLockId, 0, "first lock created atomically");
+        assertTrue(omr.isRecipient(freshStaker), "fresh EOA auto-registered by buyAndStake");
+        assertGt(OmertaEthStakingV2(dep.ethStaking).stakedBalance(freshStaker), 0, "fresh EOA staked atomically");
+        assertEq(omr.balanceOf(freshStaker), 0, "all bought OMR delivered directly to staking vault");
+
         (, uint256 fundedEth) = OmertaEthRewardsV2(payable(dep.ethRewards)).collectAndFund(0);
         assertGt(fundedEth, 0, "native ETH fees swept to staking on Ink");
 
-        // Verify OmertaWorkEscrowV2 & StreetDeed TBA pinned to Ink Native Circle USDC (0x2D27...EAEd).
+        // Verify OmertaWorkEscrowV2 & StreetDeed TBA pinned to Ink Native Circle USDC (0x2D27...EAEd) with 7-day max term.
         OmertaWorkEscrowV2 escrow = OmertaWorkEscrowV2(dep.workEscrow);
         assertEq(escrow.USDC(), INK_USDC, "WorkEscrow bound to Ink Native Circle USDC");
+        assertEq(escrow.MAX_TERM(), 7 days, "WorkEscrow supports multi-day game contracts");
         assertEq(OmertaStreetDeedAccountV2(payable(dep.streetDeedAccountImpl)).USDC(), INK_USDC);
 
         deal(INK_USDC, TRADER, 250e6);
         vm.startPrank(TRADER);
         IERC20(INK_USDC).approve(dep.workEscrow, 100e6);
-        bytes32 jobId = escrow.fund(1, WORKER, INK_USDC, 100e6, keccak256("ink-57073-usdc-job"), uint64(block.timestamp + 300));
+        bytes32 jobId = escrow.fund(1, WORKER, INK_USDC, 100e6, keccak256("ink-57073-usdc-job"), uint64(block.timestamp + 3 days));
         vm.stopPrank();
         vm.prank(WORKER);
         escrow.accept(jobId);

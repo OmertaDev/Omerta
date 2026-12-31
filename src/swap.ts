@@ -58,8 +58,15 @@ const MANAGER_ABI = parseAbi([
   'function TRADE_FEE_BPS() view returns (uint16)',
 ]);
 
+const STAKING_VAULT_BUY_ABI = parseAbi([
+  'function active() view returns (bool)',
+  'function paused() view returns (bool)',
+  'function swapRouter() view returns (address)',
+]);
+
 const ROUTER_QUOTA_ABI = parseAbi([
   'function sellLimitBps() view returns (uint16)',
+  'function stakingVault() view returns (address)',
   'function sellQuota(address) view returns (uint256 holdingsNow, uint256 windowBase, uint256 maxSellable, uint256 soldInWindow, uint256 remainingSellable, uint64 windowResetsAt, uint16 limitBps)',
 ]);
 
@@ -94,6 +101,40 @@ const SWAP_ROUTER_ABI = [
       { name: 'deadline', type: 'uint64' },
     ],
     outputs: [{ name: 'delta', type: 'int256' }],
+  },
+  {
+    type: 'function',
+    name: 'buyAndStake',
+    stateMutability: 'payable',
+    inputs: [
+      {
+        name: 'key',
+        type: 'tuple',
+        components: [
+          { name: 'currency0', type: 'address' },
+          { name: 'currency1', type: 'address' },
+          { name: 'fee', type: 'uint24' },
+          { name: 'tickSpacing', type: 'int24' },
+          { name: 'hooks', type: 'address' },
+        ],
+      },
+      {
+        name: 'params',
+        type: 'tuple',
+        components: [
+          { name: 'zeroForOne', type: 'bool' },
+          { name: 'amountSpecified', type: 'int256' },
+          { name: 'sqrtPriceLimitX96', type: 'uint160' },
+        ],
+      },
+      { name: 'minOut', type: 'uint256' },
+      { name: 'maxInput', type: 'uint256' },
+      { name: 'deadline', type: 'uint64' },
+    ],
+    outputs: [
+      { name: 'delta', type: 'int256' },
+      { name: 'lockId', type: 'uint256' },
+    ],
   },
 ] as const;
 
@@ -687,8 +728,8 @@ export async function prepareSwapTransaction(
     fail('swap_input', 'Invalid swap request body.');
   }
   const action = String(body.action || 'swap');
-  if (!['swap', 'approve', 'register'].includes(action)) {
-    fail('swap_input', 'Supported swap actions are register, approve, and swap.');
+  if (!['swap', 'buy_and_stake', 'approve', 'register'].includes(action)) {
+    fail('swap_input', 'Supported swap actions are register, approve, swap, and buy_and_stake.');
   }
   const rawWallet = String(body.wallet || '').trim();
   if (!isAddress(rawWallet)) fail('swap_wallet', 'Connect a valid EVM wallet address first.');
@@ -731,6 +772,97 @@ export async function prepareSwapTransaction(
       address: to, abi: TOKEN_ABI, functionName: 'approve', args: [cfg.router.address, amountInWei],
       account: walletAddr, blockNumber: snap.block.number,
     });
+  } else if (action === 'buy_and_stake') {
+    if (body.side !== undefined && body.side !== 'buy') {
+      fail('swap_input', 'buy_and_stake only supports side="buy" (ETH -> OMR -> 30-day staking).');
+    }
+    const amountInWei = parseAmountWei(body.amount, 'ETH');
+    const slippageBps = parseSlippageBps(body.slippageBps);
+    if (!w.isCleanEoa) {
+      fail('swap_wallet', 'Only undelegated EOAs can use single-tx buy_and_stake.');
+    }
+    if (amountInWei > w.ethBalanceWei) fail('swap_balance', 'Wallet ETH balance is lower than the buy amount.');
+    let boundVault: `0x${string}` | null = null;
+    try {
+      const rawVault = await snap.pub.readContract({
+        address: cfg.router.address, abi: ROUTER_QUOTA_ABI, functionName: 'stakingVault', blockNumber: snap.block.number,
+      });
+      if (typeof rawVault === 'string' && isAddress(rawVault) && lower(rawVault) !== ZERO_ADDR) boundVault = getAddress(rawVault);
+    } catch { /* revert below */ }
+    if (!boundVault) fail('swap_unavailable', 'Swap router is not bound to OmertaEthStakingV2.');
+
+    let vaultActive = false;
+    let vaultPaused = true;
+    let vaultRouter = '';
+    try {
+      const [activeRaw, pausedRaw, routerRaw] = await Promise.all([
+        snap.pub.readContract({ address: boundVault, abi: STAKING_VAULT_BUY_ABI, functionName: 'active', blockNumber: snap.block.number }),
+        snap.pub.readContract({ address: boundVault, abi: STAKING_VAULT_BUY_ABI, functionName: 'paused', blockNumber: snap.block.number }),
+        snap.pub.readContract({ address: boundVault, abi: STAKING_VAULT_BUY_ABI, functionName: 'swapRouter', blockNumber: snap.block.number }),
+      ]);
+      vaultActive = Boolean(activeRaw);
+      vaultPaused = Boolean(pausedRaw);
+      vaultRouter = String(routerRaw || '');
+    } catch {
+      fail('swap_unavailable', 'Unable to verify OmertaEthStakingV2 readiness for buy_and_stake.');
+    }
+    if (!vaultActive || vaultPaused) fail('swap_unavailable', 'ETH staking is inactive or paused; buy_and_stake is temporarily unavailable.');
+    if (!isAddress(vaultRouter) || lower(vaultRouter) !== lower(cfg.router.address)) {
+      fail('swap_unavailable', 'OmertaEthStakingV2 is not bound to this OmertaSwapRouterV2.');
+    }
+
+    const estimate = estimateExactInputSwap({
+      side: 'buy',
+      amountInWei,
+      sqrtPriceX96: snap.sqrtPriceX96,
+      liquidity: snap.liquidity,
+      lpFeePpm: snap.poolKey.fee,
+      protocolFeeBps: snap.tradeFeeBps,
+      surgeBps: 0n,
+      slippageBps,
+    });
+    if (estimate.minOutWei < 10n ** 18n) {
+      fail('swap_input', 'Minimum output after slippage must be at least 1 OMR to stake.');
+    }
+    const swapParams = {
+      zeroForOne: true,
+      amountSpecified: -amountInWei,
+      sqrtPriceLimitX96: MIN_SQRT_PRICE_LIMIT,
+    };
+    valueWei = amountInWei;
+    functionName = 'buyAndStake';
+    data = encodeFunctionData({
+      abi: SWAP_ROUTER_ABI,
+      functionName: 'buyAndStake',
+      args: [snap.poolKey, swapParams, estimate.minOutWei, amountInWei, deadline],
+    });
+    summary = `Buy & stake OMR with ${body.amount} ETH via OmertaSwapRouterV2 (30-day lock)`;
+
+    try {
+      await snap.pub.simulateContract({
+        address: cfg.router.address,
+        abi: SWAP_ROUTER_ABI,
+        functionName: 'buyAndStake',
+        args: [snap.poolKey, swapParams, estimate.minOutWei, amountInWei, deadline],
+        account: walletAddr,
+        value: valueWei,
+        blockNumber: snap.block.number,
+      });
+    } catch {
+      fail('swap_simulation_failed', 'buy_and_stake simulation reverted at the verified snapshot.');
+    }
+
+    quoteSummary = {
+      side: 'buy',
+      amountInWei: amountInWei.toString(),
+      expectedOutWei: estimate.expectedOutWei.toString(),
+      minOutWei: estimate.minOutWei.toString(),
+      protocolFeeWei: estimate.protocolFeeWei.toString(),
+      slippageBps,
+      priceImpactBps: estimate.priceImpactBps,
+      deadline: deadline.toString(),
+      stakingVault: boundVault,
+    };
   } else {
     const side = body.side === 'sell' ? 'sell' : body.side === 'buy' ? 'buy' : null;
     if (!side) fail('swap_input', 'Specify side="buy" or side="sell".');

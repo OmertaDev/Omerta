@@ -8,7 +8,7 @@ import { runCloudShiftAgents } from './cloud-shift.ts';
 import crypto from 'node:crypto';
 import { withWorkerJobLease } from './workerlease.ts';
 import { makeDb } from './db.ts';
-import { preflight, testOnlyLeaks } from './preflight.ts';
+import { preflight, testOnlyLeaks, legacyV1EnvConflicts } from './preflight.ts';
 import { reportUnhandledError } from './observability.ts';
 import { closeRateLimiter } from './ratelimit.ts';
 import { pingDb, archiverHealth } from './dbhealth.ts';
@@ -453,6 +453,12 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   if (_leaks.length) {
     console.error('Refusing to start worker — test-only roll/timer overrides are set in a real deployment '
       + '(they pin money rolls to always-win and collapse pacing timers): ' + _leaks.join(', '));
+    process.exit(1);
+  }
+  const _legacyConflicts = legacyV1EnvConflicts();
+  if (_legacyConflicts.length) {
+    console.error('Refusing to start worker — retired V1 legacy chain variables are set alongside Market V2 / Ink (57073): '
+      + _legacyConflicts.join(', '));
     process.exit(1);
   }
   const _pf = preflight();

@@ -46,6 +46,7 @@ interface IWave1Create1Anchor {
 
 interface IWave1EthStakingSetup {
     function setDistributor(address distributor_, bytes32 runtimeHash) external;
+    function setSwapRouter(address router_, bytes32 runtimeHash) external;
     function activate() external;
 }
 
@@ -150,7 +151,7 @@ contract DeployWave1Mainnet is Script {
         address communityRecipient;
         address vigRecipient;
         address liquidityOwner;
-        // Canonical Robinhood Chain (chainId = 4663) external infrastructure
+        // Canonical Ink (57073) / Robinhood Chain (4663) external infrastructure
         address permit2;
         address create2Factory;
         address weth9;
@@ -374,7 +375,7 @@ contract DeployWave1Mainnet is Script {
         if (hasLast) stepsData = abi.encodePacked(stepsData, lastRate, lastDelta);
     }
 
-    /// @notice Deploys the complete 22-instance (21-artifact) Wave 1 + Route B stack on Robinhood Chain (chainId = 4663).
+    /// @notice Deploys the complete 22-instance (21-artifact) Wave 1 + Route B stack (Ink 57073 primary; Robinhood 4663 supported).
     /// @param deployer The address whose CREATE nonce owns the deployments (`vm.readCallers()` in broadcast, `address(this)` in tests).
     function deployWave1(Wave1Config memory cfg, address deployer) public returns (Wave1Deployment memory out) {
         validateWave1Config(cfg, deployer);
@@ -606,7 +607,7 @@ contract DeployWave1Mainnet is Script {
             )
         );
 
-        // 20-22: OmertaWorkEscrowV2 (chainId == 4663 + USDG), OmertaStreetDeedAccountV2, OmertaStreetDeedSettlementV2.
+        // 20-22: OmertaWorkEscrowV2 (Ink 57073 Native USDC; 4663 USDG), OmertaStreetDeedAccountV2, OmertaStreetDeedSettlementV2.
         out.workEscrow = deployCode("OmertaWorkEscrowV2.sol:OmertaWorkEscrowV2");
         out.streetDeedAccountImpl = deployCode(
             "OmertaStreetDeedAccountV2.sol:OmertaStreetDeedAccountV2",
@@ -653,7 +654,7 @@ contract DeployWave1Mainnet is Script {
             if (!seen) extraHolders[extraCount++] = c;
         }
 
-        uint256 totalCalls = 23 + extraCount;
+        uint256 totalCalls = 24 + extraCount;
         targets = new address[](totalCalls);
         calldatas = new bytes[](totalCalls);
         uint256 idx;
@@ -729,11 +730,15 @@ contract DeployWave1Mainnet is Script {
                 IWave1RestrictedOmrSetup.setContractHolder, (extraHolders[i], extraHolders[i].codehash)
             );
         }
-        // 13-17: Wire Guardian, Router StakingVault, EthStaking Distributor, and OmertaFees NonMintRouter
+        // 13-18: Wire Guardian, Router<->StakingVault, EthStaking Distributor, and OmertaFees NonMintRouter
         targets[idx] = dep.omr;
         calldatas[idx++] = abi.encodeCall(IWave1RestrictedOmrSetup.setGuardian, (cfg.guardian));
         targets[idx] = dep.swapRouter;
         calldatas[idx++] = abi.encodeCall(IWave1SwapRouterSetup.bindStakingVault, (dep.ethStaking));
+        targets[idx] = dep.ethStaking;
+        calldatas[idx++] = abi.encodeCall(
+            IWave1EthStakingSetup.setSwapRouter, (dep.swapRouter, dep.swapRouter.codehash)
+        );
         targets[idx] = dep.ethRewards;
         calldatas[idx++] = abi.encodeCall(IWave1EthRewardsSetup.setGuardian, (cfg.guardian));
         targets[idx] = dep.ethStaking;
@@ -744,7 +749,7 @@ contract DeployWave1Mainnet is Script {
         calldatas[idx++] = abi.encodeCall(
             IWave1FeesSetup.setNonMintRouter, (IFeeRevenueRouter(dep.feeRevenueRouter))
         );
-        // 18-22: Shield immutable core liveness rails from Guardian freeze & arm GameCustody Guardian pause
+        // 19-23: Shield immutable core liveness rails from Guardian freeze & arm GameCustody Guardian pause
         targets[idx] = dep.omr;
         calldatas[idx++] = abi.encodeCall(IWave1RestrictedOmrSetup.setGuardianProtected, (dep.ethStaking, true));
         targets[idx] = dep.omr;
@@ -755,7 +760,7 @@ contract DeployWave1Mainnet is Script {
         calldatas[idx++] = abi.encodeCall(IWave1RestrictedOmrSetup.setGuardianProtected, (cfg.permit2, true));
         targets[idx] = dep.gameCustody;
         calldatas[idx++] = abi.encodeCall(IWave1GameCustodySetup.setGuardian, (cfg.guardian));
-        // 23: Irrevocably seal restricted transfer policy (must execute while 100% OMR is still at Safe)
+        // 24: Irrevocably seal restricted transfer policy (must execute while 100% OMR is still at Safe)
         targets[idx] = dep.omr;
         calldatas[idx++] = abi.encodeCall(IWave1RestrictedOmrSetup.sealPolicy, ());
     }

@@ -140,6 +140,30 @@ export function testOnlyLeaks(env = process.env) {
   return isHardened(env) ? TEST_ONLY_ENV.filter((k: DomainValue) => env[k] != null) : [];
 }
 
+/**
+ * Market V2 / Ink (57073) legacy-V1 isolation guard enforced on BOTH API (preflight) and worker boot.
+ * Prevents retired V1 watchers or keepers from starting alongside Market V2 / Ink deployments.
+ */
+export function legacyV1EnvConflicts(env: DomainValue = process.env): string[] {
+  if (!isHardened(env)) return [];
+  const marketV2OrInkActive = String(env.CHAIN_ID || '').trim() === '57073'
+    || Boolean(String(env.MARKET_V2_MANIFEST_PATH || '').trim())
+    || Boolean(String(env.ETH_REWARDS_MANIFEST_PATH || '').trim())
+    || Boolean(String(env.GENESIS_AUCTION_MANIFEST_PATH || '').trim())
+    || Boolean(String(env.OMR_CUSTODY_ADDRESS || '').trim());
+  if (!marketV2OrInkActive) return [];
+  const legacySet = [
+    'ALCHEMIST_ADDRESS',
+    'OMERTA_BOND_ADDRESS',
+    'OMR_V4_ORACLE_ADDRESS',
+    'VOUCHER_CLAIM_ADDRESS',
+    'UNIVERSAL_ROUTER_ADDRESS',
+  ].filter((k) => Boolean(String(env[k] || '').trim()));
+  if (env.DEX_BOT_ENABLED === 'on') legacySet.push('DEX_BOT_ENABLED=on');
+  if (env.LIQUIDITY_AUTOMATION_ENABLED === 'on') legacySet.push('LIQUIDITY_AUTOMATION_ENABLED=on');
+  return legacySet;
+}
+
 /** Every variable this file knows about — the set `test/preflight.js` checks src/ against. */
 export const CLASSIFIED = new Set([
   ...TEST_ONLY_ENV, ...Object.keys(REQUIRED_ENV), ...Object.keys(EXPLICIT_ENV), ...OPERATIONAL_ENV,
@@ -402,6 +426,12 @@ export function preflight(env: DomainValue = process.env) {
   }
   if (String(env.OMR_CUSTODY_ADDRESS || '').trim() && !String(env.OMR_GAME_TOKEN_ADDRESS || '').trim()) {
     warnings.push('OMR_CUSTODY_ADDRESS is configured without OMR_GAME_TOKEN_ADDRESS — pre-debit OmertaRestrictedOMRV2.isRecipient checks are skipped.');
+  }
+
+  // Ink / Market V2 legacy-V1 isolation guard: refuse starting retired V1 watchers or keepers alongside Market V2 / Ink (57073).
+  const legacySet = legacyV1EnvConflicts(env);
+  if (legacySet.length) {
+    errors.push(`Retired V1 legacy chain variables must remain unset alongside Market V2 / Ink (57073): ${legacySet.join(', ')}.`);
   }
 
   for (const [k, why] of Object.entries(RETIRED_ENV)) if (env[k]) warnings.push(`${k} is set but ${why}`);

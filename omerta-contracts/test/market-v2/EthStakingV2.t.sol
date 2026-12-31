@@ -58,6 +58,15 @@ contract EthClaimReceiver {
     }
 }
 
+contract EthStakingRouterMock {
+    address public immutable omr;
+    address public immutable stakingVault;
+    constructor(address omr_, address vault_) { omr = omr_; stakingVault = vault_; }
+    function callStakeFor(address account, uint256 amount) external returns (uint256) {
+        return OmertaEthStakingV2(stakingVault).stakeFor(account, amount);
+    }
+}
+
 contract EthStakingV2Test is Test {
     address private constant SAFE = address(0x5AFE);
     address private constant ALICE = address(0xA11CE);
@@ -409,6 +418,52 @@ contract EthStakingV2Test is Test {
         if (elapsed < DURATION) activeA += amountB / 2;
         assertEq(vault.lockedBalance(ALICE), activeA); assertEq(vault.lockedBalance(BOB), activeB);
         assertEq(vault.totalLocked(), activeA + activeB);
+    }
+
+    function testSwapRouterBindingAndAtomicStakeForSecurity() public {
+        EthStakingRouterMock router = new EthStakingRouterMock(address(omr), address(vault));
+        // Unbound router cannot call stakeFor.
+        vm.expectRevert(OmertaEthStakingV2.UnauthorizedRouter.selector);
+        router.callStakeFor(ALICE, 10 ether);
+        // Non-operator router cannot be bound.
+        vm.prank(SAFE);
+        vm.expectRevert(OmertaEthStakingV2.InvalidSwapRouter.selector);
+        vault.setSwapRouter(address(router), address(router).codehash);
+        // Bind once router is admitted as operator with exact runtime hash.
+        omr.setRole(address(router), IOmertaRestrictedOMRV2.OperatorRole.SettlementInput);
+        vm.prank(SAFE);
+        vm.expectRevert(OmertaEthStakingV2.InvalidSwapRouter.selector);
+        vault.setSwapRouter(address(router), bytes32(uint256(1)));
+        vm.prank(SAFE);
+        vault.setSwapRouter(address(router), address(router).codehash);
+        assertEq(vault.swapRouter(), address(router));
+        // One-time binding cannot be overwritten.
+        vm.prank(SAFE);
+        vm.expectRevert(OmertaEthStakingV2.SwapRouterAlreadySet.selector);
+        vault.setSwapRouter(address(router), address(router).codehash);
+        // Arbitrary caller cannot call stakeFor even after binding.
+        vm.prank(ALICE);
+        vm.expectRevert(OmertaEthStakingV2.UnauthorizedRouter.selector);
+        vault.stakeFor(ALICE, 10 ether);
+        // Unbacked stakeFor reverts InexactTransfer when vault balance < totalStaked + amount.
+        vm.expectRevert(OmertaEthStakingV2.InexactTransfer.selector);
+        router.callStakeFor(ALICE, 10 ether);
+        // EIP-7702 / contract recipient reverts ExcludedStaker even when backed.
+        omr.mint(address(vault), 20 ether);
+        vm.etch(BOB, hex"ef01001111111111111111111111111111111111111111");
+        vm.expectRevert(OmertaEthStakingV2.ExcludedStaker.selector);
+        router.callStakeFor(BOB, 10 ether);
+        // Backed clean-EOA stakeFor succeeds atomically and respects 30-day lock + pause.
+        uint256 lockId = router.callStakeFor(ALICE, 20 ether);
+        assertEq(lockId, 0);
+        assertEq(vault.stakedBalance(ALICE), 20 ether);
+        assertEq(vault.totalStaked(), 20 ether);
+        assertEq(vault.lockedBalance(ALICE), 20 ether);
+        vm.prank(SAFE);
+        vault.setPaused(true);
+        omr.mint(address(vault), 10 ether);
+        vm.expectRevert(OmertaEthStakingV2.StakingPaused.selector);
+        router.callStakeFor(ALICE, 10 ether);
     }
 
     function _min(uint256 a, uint256 b) private pure returns (uint256) { return a < b ? a : b; }

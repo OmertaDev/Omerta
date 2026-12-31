@@ -57,6 +57,7 @@
     "stock-e2e": "node tools/stock-e2e.js",
     "deed-actor-e2e": "node tools/deed-actor-e2e.js",
     "test:forge:canonical": "forge test --root omerta-contracts --match-path \"{test/market-v2/*.t.sol,test/StreetDeed.t.sol,test/DynastyNFT.t.sol,test/GearVault.t.sol,test/StockVault.t.sol,test/OmertaGuardedAuction.t.sol,test/GenesisCharacterEligibility.t.sol,test/GenesisPlayerSale.t.sol,test/GenesisPlayerSaleInvariant.t.sol,test/CharacterLaunchAudit.t.sol}\"",
+    "test:forge:ink": "forge test --root omerta-contracts --match-path \"{test/market-v2/Wave1MainnetDeployV2.t.sol,test/market-v2/EthStakingV2.t.sol,test/market-v2/WorkEscrowV2.t.sol,test/market-v2/AntiDumpV2.t.sol,test/market-v2/PositionManagerV2.t.sol,test/market-v2/RestrictedPoolManagerV2.t.sol,test/market-v2/Eip7702AndDeployV2.t.sol,test/market-v2/AuditRemediation2026V2.t.sol}\"",
     "stock-catalog": "node tools/robinhood-stock-catalog.js",
     "genesis:cadence": "node tools/genesis-cadence-sample.js",
     "test:genesis": "node test/genesislaunch.js",

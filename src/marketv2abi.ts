@@ -6,12 +6,12 @@ import {createHash} from 'node:crypto';
 export const MARKET_V2_ETH_ABI_NAMES=Object.freeze([
   'OmertaEthRewardsV2','OmertaEthStakingV2','OmertaMarketStateV2','OmertaHookV2','OmertaPoolManagerV2',
 ]);
-export const MARKET_V2_ETH_ABI_DIGEST='ef3a29126043a8d58a45126e39d5f382db8910e28bedfbe5b1516b93126101c0';
+export const MARKET_V2_ETH_ABI_DIGEST='189424d8180c07e22426c53209d1e3ad7f7deeddbcae8b7ed593aa8eb7adeec9';
 export const MARKET_V2_CORE_ABI_NAMES=Object.freeze([
   'OmertaStabilityControllerV2','OmertaReserveFundingV2','OmertaTurfFeeBridgeV2',
-  'OmertaCommitmentVaultV2','OmertaInventoryBondV2','OmertaArbitrageV2',
+  'OmertaTurfLiquidityControllerV2','OmertaCommitmentVaultV2','OmertaInventoryBondV2','OmertaArbitrageV2',
 ]);
-export const MARKET_V2_CORE_ABI_DIGEST='c4b351b9fa702c7956908ec32c1cc4d67bbadcbdd3dfe4a1e273cf9797d58168';
+export const MARKET_V2_CORE_ABI_DIGEST='5db66ba5f6802fa078d38a681b1434edf89b0aad2a1d65f1c1156cbe948efcfd';
 const canonical: (v: DomainValue) => DomainValue=(value: DomainValue)=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'
   ?Object.fromEntries(Object.keys(value).sort().map((key: DomainValue): DomainValue=>[key,canonical(value[key])])):value;
 export const ethAbiPackDigest=(value: DomainValue)=>createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
