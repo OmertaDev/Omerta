@@ -175,6 +175,20 @@ contract WorkEscrowV2Test is Test {
         assertEq(WorkFixtureUSDC(inkUsdc).balanceOf(worker), 250e6);
         assertEq(WorkFixtureUSDC(inkUsdc).balanceOf(funder), 250e6);
         assertEq(inkEscrow.liability(inkUsdc), 0);
+
+        // Multi-day contracts up to 7 days succeed; > 7 days reverts InvalidTerms.
+        vm.prank(funder);
+        WorkFixtureUSDC(inkUsdc).approve(address(inkEscrow), 200e6);
+        vm.prank(funder);
+        bytes32 longId = inkEscrow.fund(
+            2, worker, inkUsdc, 100e6, keccak256("ink-7d-contract"), uint64(block.timestamp + 7 days)
+        );
+        assertEq(uint256(inkEscrow.work(longId).state), uint256(OmertaWorkEscrowV2.State.Funded));
+        vm.prank(funder);
+        vm.expectRevert(OmertaWorkEscrowV2.InvalidTerms.selector);
+        inkEscrow.fund(
+            3, worker, inkUsdc, 50e6, keccak256("ink-too-long"), uint64(block.timestamp + 7 days + 1)
+        );
     }
 }
 

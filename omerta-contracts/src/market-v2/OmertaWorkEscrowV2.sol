@@ -18,7 +18,7 @@ contract OmertaWorkEscrowV2 is ReentrancyGuard {
     address public constant ETHEREUM_USDC = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48;
     /// @notice Canonical 6-decimal USD stablecoin pinned immutably per chain (Native Circle `USDC` on Ink 57073, `USDG` on Robinhood Chain 4663, `USDC` on Ethereum 1).
     address public immutable USDC;
-    uint64 public constant MAX_TERM = 15 minutes;
+    uint64 public constant MAX_TERM = 7 days;
     enum State { Empty, Funded, Accepted, Allocated, Settled, Refunded }
     struct Work {
         address funder;

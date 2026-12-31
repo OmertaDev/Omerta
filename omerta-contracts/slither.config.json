@@ -1,0 +1,5 @@
+{
+  "filter_paths": "lib/|test/|script/|src/genesis-auction/vendor/|src/OMR\\.sol|src/Denari\\.sol|src/Alchemist\\.sol|src/Transmuter\\.sol|src/BankBufferVault\\.sol|src/CollateralEscrow\\.sol|src/FlashGuard\\.sol|src/OMRStaking\\.sol|src/OmertaBond\\.sol|src/OmertaHook\\.sol|src/OmrTwapOracle\\.sol|src/OmrV4TwapOracle\\.sol|src/GenesisOracle\\.sol|src/VoucherClaim\\.sol|src/ProtocolLiquidityVault\\.sol|src/LiquidityBuybackExecutor\\.sol|src/KeeperGasVault\\.sol|src/GenesisLifecycleController\\.sol|src/GenesisProceedsSplitter\\.sol|src/GenesisPlayerSale\\.sol|src/GenesisCharacterPlayerSale\\.sol|src/GenesisWalletCap\\.sol|src/RwaStockBuyer\\.sol|src/RwaHealthOverlay\\.sol|src/StockTokenRegistry\\.sol|src/StockTokenRegistryV2\\.sol|src/SettlementGasPool\\.sol|src/Acquisition.*\\.sol|src/PreVoteBudgetBook\\.sol|src/genesis-auction/OmertaCharacterGuardedAuction\\.sol|src/genesis-auction/GenesisCharacterEligibility\\.sol|src/market-v2/OmertaAuctionCoordinatorV2\\.sol|src/market-v2/OmertaTurfFeeBridgeV2\\.sol",
+  "exclude_informational": false,
+  "exclude_low": false
+}

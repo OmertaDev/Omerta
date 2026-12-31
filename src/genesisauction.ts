@@ -58,6 +58,7 @@ const ABI = parseAbi([
   'function decimals() view returns (uint8)',
   'function tokensRecipient() view returns (address)',
   'function minimumRaiseWei() view returns (uint256)',
+  'function requiredCurrencyRaised() view returns (uint256)',
   'function currencyRaised() view returns (uint256)',
   'function clearingPrice() view returns (uint256)',
   'function blockNumberish() view returns (uint256)',
@@ -70,6 +71,18 @@ const ABI = parseAbi([
   'function isGraduated() view returns (bool)',
   'function nextBidId() view returns (uint256)',
   'function balanceOf(address) view returns (uint256)',
+  'function isRecipient(address) view returns (bool)',
+  'function isOperator(address) view returns (bool)',
+  'function settlementManager() view returns (address)',
+  'function registerWallet(address)',
+  'function publicOnly() view returns (bool)',
+  'function treasury() view returns (address)',
+  'function vig() view returns (address)',
+  'function founder() view returns (address)',
+  'function genesisBidsOpen() view returns (bool)',
+  'function playerMigrationSucceeded() view returns (bool)',
+  'function playerPriceX96() view returns (uint256)',
+  'function liquidityPriceX96() view returns (uint256)',
   'function bids(uint256) view returns (uint64 startBlock, uint24 startCumulativeMps, uint64 exitedBlock, uint256 maxPrice, address owner, uint256 amountQ96, uint256 tokensFilled)',
   'function submitBid(uint256 maxPrice, uint128 amount, address owner, bytes hookData) payable returns (uint256)',
   'function exitBid(uint256 bidId)',
@@ -98,21 +111,30 @@ function amountWei(value: DomainValue, max = U256) {
   if (amount === 0n || amount > max) fail('invalid_input', 'The ETH amount is outside the contract limit.');
   return amount;
 }
+const ROUTE_B_REQUIRED = ['auction', 'coordinator', 'omr', 'ethRewards', 'ethStaking'];
+const ROUTE_A_REQUIRED = ['auction', 'coordinator', 'characterNft', 'omr', 'validator', 'ethRewards', 'ethStaking'];
+const ROUTE_B_MIN_LP_RESERVE_WEI = 30_001_000n * 10n ** 18n;
 function configuration(manifest: DomainValue, account: DomainValue) {
   if (!SUPPORTED_CHAIN_IDS.has(manifest?.chainId) || !isAddress(account || '') || same(account, ZERO))
     fail('invalid_configuration', 'A supported mainnet chain (Ink or Robinhood Chain) and a valid wallet are required.');
   const contracts: DomainRow = {};
-  const required = ['auction', 'coordinator', 'characterNft', 'omr', 'validator', 'ethRewards', 'ethStaking'];
-  if (!manifest.contracts || Object.keys(manifest.contracts).length !== required.length
-    || Object.keys(manifest.contracts).some((name: DomainValue) => !required.includes(name)))
-    fail('invalid_configuration', 'The public auction requires exactly seven reviewed contract pins.');
-  for (const name of ['auction', 'coordinator', 'characterNft', 'omr', 'validator', 'ethRewards', 'ethStaking']) {
+  const contractKeys = manifest.contracts && typeof manifest.contracts === 'object' ? Object.keys(manifest.contracts) : [];
+  const isRouteB = manifest.route === 'route-b'
+    || (manifest.route === undefined && contractKeys.length === ROUTE_B_REQUIRED.length
+      && ROUTE_B_REQUIRED.every((name) => contractKeys.includes(name)));
+  const required = isRouteB ? ROUTE_B_REQUIRED : ROUTE_A_REQUIRED;
+  if (!manifest.contracts || contractKeys.length !== required.length
+    || contractKeys.some((name: DomainValue) => !required.includes(name)))
+    fail('invalid_configuration', isRouteB
+      ? 'The Route B public auction requires exactly five reviewed contract pins.'
+      : 'The public auction requires exactly seven reviewed contract pins.');
+  for (const name of required) {
     const pin = manifest.contracts?.[name];
     if (!isAddress(pin?.address || '') || same(pin.address, ZERO) || !HASH.test(pin?.runtimeCodeHash || ''))
       fail('invalid_configuration', 'The reviewed deployment manifest is incomplete.');
     contracts[name] = { address: getAddress(pin.address), runtimeCodeHash: pin.runtimeCodeHash.toLowerCase() };
   }
-  if (new Set(Object.values(contracts).map((p: DomainValue) => p.address.toLowerCase())).size !== 7)
+  if (new Set(Object.values(contracts).map((p: DomainValue) => p.address.toLowerCase())).size !== required.length)
     fail('invalid_configuration', 'Deployment addresses must be distinct.');
   const dependencyNames = ['poolManager', 'positionManager', 'permit2', 'hook'];
   if (!manifest.dependencies || Object.keys(manifest.dependencies).length !== 4
@@ -127,17 +149,34 @@ function configuration(manifest: DomainValue, account: DomainValue) {
     addresses.add(pin.address.toLowerCase());
   }
   const policy = manifest.policy;
-  const approved = { totalSupplyWei: '100000000000000000000000000', decimals: 18,
-    saleTokenAmountWei: '40000000000000000000000000', lpTokenAmountWei: '20000000000000000000000000',
-    bondTokenAmountWei: '40000000000000000000000000', minimumRaiseWei: '10000000000000000000',
-    lpProceedsBps: 5000, claimsAtAuctionEnd: true };
-  const custody = ['familySafe', 'liquidityOwner', 'unsoldRecipient', 'bondReserveCustodian'];
-  if (!policy || Object.keys(policy).length !== Object.keys(approved).length + custody.length
-    || Object.entries(approved).some(([key, value]: DomainValue) => policy[key] !== value)
-    || Object.keys(policy).some((key: DomainValue) => !Object.hasOwn(approved, key) && !custody.includes(key))
-    || custody.some((key: DomainValue) => !isAddress(policy[key] || '') || same(policy[key], ZERO)
-      || !same(policy[key], policy.familySafe)))
-    fail('invalid_configuration', 'The reviewed founder allocation and Safe custody policy is incomplete or differs.');
+  if (isRouteB) {
+    const approved = { totalSupplyWei: '100000000000000000000000000', decimals: 18,
+      saleTokenAmountWei: '60000000000000000000000000', minimumRaiseWei: '20000000000000000000',
+      lpProceedsBps: 5000, claimsAtAuctionEnd: true };
+    const allowedExtra = ['lpTokenAmountWei', 'familySafe', 'liquidityOwner', 'unsoldRecipient', 'vigRecipient', 'founderRecipient'];
+    if (!policy || Object.entries(approved).some(([key, value]: DomainValue) => policy[key] !== value)
+      || Object.keys(policy).some((key: DomainValue) => !Object.hasOwn(approved, key) && !allowedExtra.includes(key))
+      || !['familySafe', 'liquidityOwner', 'unsoldRecipient'].every((key) => isAddress(policy[key] || '') && !same(policy[key], ZERO))
+      || !same(policy.unsoldRecipient, policy.familySafe)
+      || (policy.vigRecipient !== undefined && (!isAddress(policy.vigRecipient) || same(policy.vigRecipient, ZERO)))
+      || (policy.founderRecipient !== undefined && (!isAddress(policy.founderRecipient) || same(policy.founderRecipient, ZERO))))
+      fail('invalid_configuration', 'The Route B founder allocation and Safe custody policy is incomplete or differs.');
+    const lpReserve = uint(policy.lpTokenAmountWei);
+    if (lpReserve < ROUTE_B_MIN_LP_RESERVE_WEI || lpReserve + BigInt(approved.saleTokenAmountWei) > BigInt(approved.totalSupplyWei))
+      fail('invalid_configuration', 'The Route B LP token reserve is outside the approved supply bounds.');
+  } else {
+    const approved = { totalSupplyWei: '100000000000000000000000000', decimals: 18,
+      saleTokenAmountWei: '40000000000000000000000000', lpTokenAmountWei: '20000000000000000000000000',
+      bondTokenAmountWei: '40000000000000000000000000', minimumRaiseWei: '10000000000000000000',
+      lpProceedsBps: 5000, claimsAtAuctionEnd: true };
+    const custody = ['familySafe', 'liquidityOwner', 'unsoldRecipient', 'bondReserveCustodian'];
+    if (!policy || Object.keys(policy).length !== Object.keys(approved).length + custody.length
+      || Object.entries(approved).some(([key, value]: DomainValue) => policy[key] !== value)
+      || Object.keys(policy).some((key: DomainValue) => !Object.hasOwn(approved, key) && !custody.includes(key))
+      || custody.some((key: DomainValue) => !isAddress(policy[key] || '') || same(policy[key], ZERO)
+        || !same(policy[key], policy.familySafe)))
+      fail('invalid_configuration', 'The reviewed founder allocation and Safe custody policy is incomplete or differs.');
+  }
   const hookPolicy = manifest.hookPolicy;
   const fixed = { baseTradeBps: 350, rewardsTradeBps: 50, totalTradeBps: 400, maxSurgeBps: 50, developerBps: 127, rwaBps: 51, communityBps: 76, polBps: 96 };
   if (!hookPolicy || Object.keys(hookPolicy).length !== Object.keys(fixed).length + 2
@@ -150,7 +189,7 @@ function configuration(manifest: DomainValue, account: DomainValue) {
   const maxAge = manifest.maxSnapshotAgeSeconds ?? 120;
   if (!Number.isSafeInteger(maxAge) || maxAge < 1 || maxAge > 120)
     fail('invalid_configuration', 'The snapshot freshness limit is invalid.');
-  return { chainId: manifest.chainId, contracts, account: getAddress(account), maxAge };
+  return { chainId: manifest.chainId, route: isRouteB ? 'route-b' : 'route-a', contracts, account: getAddress(account), maxAge };
 }
 async function context({ manifest, account, client, bidId, nowMs = Date.now() }: DomainValue, recovery = false) {
   const config = configuration(manifest, account), { contracts: c, chainId } = config;
@@ -169,28 +208,47 @@ async function context({ manifest, account, client, bidId, nowMs = Date.now() }:
     if (!code || code === '0x' || !same(keccak256(code), pin.runtimeCodeHash))
       fail('deployment_mismatch', 'A deployed contract differs from the reviewed manifest.');
   }));
-  const bindings = [
-    ['auction', 'characterNft', c.characterNft.address], ['auction', 'validationHook', c.validator.address], ['auction', 'token', c.omr.address],
-    ['auction', 'currency', ZERO], ['auction', 'launchGate', c.coordinator.address],
-    ['auction', 'fundsRecipient', c.coordinator.address], ['auction', 'launchGateCodeHash', c.coordinator.runtimeCodeHash],
-    ['coordinator', 'auction', c.auction.address], ['coordinator', 'omr', c.omr.address],
-    ['coordinator', 'auctionCodeHash', c.auction.runtimeCodeHash],
-    ['coordinator', 'characterNft', c.characterNft.address], ['coordinator', 'characterNftCodeHash', c.characterNft.runtimeCodeHash],
-    ['coordinator', 'validatorCodeHash', c.validator.runtimeCodeHash],
-  ];
+  const isRouteB = config.route === 'route-b';
+  const bindings = isRouteB
+    ? [
+        ['auction', 'token', c.omr.address], ['auction', 'currency', ZERO], ['auction', 'validationHook', ZERO],
+        ['auction', 'launchGate', c.coordinator.address], ['auction', 'fundsRecipient', c.coordinator.address],
+        ['auction', 'launchGateCodeHash', c.coordinator.runtimeCodeHash],
+        ['coordinator', 'auction', c.auction.address], ['coordinator', 'omr', c.omr.address],
+        ['coordinator', 'auctionCodeHash', c.auction.runtimeCodeHash],
+      ]
+    : [
+        ['auction', 'characterNft', c.characterNft.address], ['auction', 'validationHook', c.validator.address], ['auction', 'token', c.omr.address],
+        ['auction', 'currency', ZERO], ['auction', 'launchGate', c.coordinator.address],
+        ['auction', 'fundsRecipient', c.coordinator.address], ['auction', 'launchGateCodeHash', c.coordinator.runtimeCodeHash],
+        ['coordinator', 'auction', c.auction.address], ['coordinator', 'omr', c.omr.address],
+        ['coordinator', 'auctionCodeHash', c.auction.runtimeCodeHash],
+        ['coordinator', 'characterNft', c.characterNft.address], ['coordinator', 'characterNftCodeHash', c.characterNft.runtimeCodeHash],
+        ['coordinator', 'validatorCodeHash', c.validator.runtimeCodeHash],
+      ];
   await Promise.all(bindings.map(async ([name, fn, expected]: DomainValue) => {
     if (!same(await read(name, fn), expected)) fail('deployment_mismatch', 'Genesis immutable bindings do not match the manifest.');
   }));
   const policy = manifest.policy;
-  for (const [name, fn, expected] of [
-    ['coordinator', 'safe', policy.familySafe], ['coordinator', 'familyYieldTreasury', policy.familySafe],
-    ['coordinator', 'liquidityOwner', policy.liquidityOwner], ['auction', 'tokensRecipient', policy.unsoldRecipient],
-  ]) if (!same(await read(name, fn), expected))
+  const custodyChecks = isRouteB
+    ? [
+        ['coordinator', 'treasury', policy.familySafe], ['coordinator', 'liquidityOwner', policy.liquidityOwner],
+        ['coordinator', 'vig', policy.vigRecipient ?? policy.familySafe],
+        ['coordinator', 'founder', policy.founderRecipient ?? manifest.hookPolicy.recipients[0]],
+        ['auction', 'tokensRecipient', policy.unsoldRecipient],
+      ]
+    : [
+        ['coordinator', 'safe', policy.familySafe], ['coordinator', 'familyYieldTreasury', policy.familySafe],
+        ['coordinator', 'liquidityOwner', policy.liquidityOwner], ['auction', 'tokensRecipient', policy.unsoldRecipient],
+      ];
+  for (const [name, fn, expected] of custodyChecks) if (!same(await read(name, fn), expected))
     fail('deployment_mismatch', 'The founder-approved Safe custody binding differs.');
+  if (isRouteB && !(await read('coordinator', 'publicOnly')))
+    fail('deployment_mismatch', 'Route B coordinator must be bound in publicOnly mode.');
   for (const [name, fn, expected] of [
     ['omr', 'totalSupply', policy.totalSupplyWei], ['omr', 'decimals', policy.decimals],
     ['auction', 'totalSupply', policy.saleTokenAmountWei], ['coordinator', 'tokenReserve', policy.lpTokenAmountWei],
-    ['auction', 'minimumRaiseWei', policy.minimumRaiseWei],
+    ['auction', isRouteB ? 'requiredCurrencyRaised' : 'minimumRaiseWei', policy.minimumRaiseWei],
   ]) {
     // Mutable supply is a launch/admission prerequisite; earned exits and claims retain their
     // immutable accounting if later issuance changes it. Runtime/decimals/allocation pins remain.
@@ -251,24 +309,50 @@ async function context({ manifest, account, client, bidId, nowMs = Date.now() }:
     || BigInt(rewardsKey[2]) !== 3000n || BigInt(rewardsKey[3]) !== 60n)
     fail('deployment_mismatch', 'The native ETH collector must use the reviewed canonical pool.');
   const hookTax = { ...hookPolicy, managerCollectsRevenue: true, managerRevenuePolicy: revenuePolicy };
-  const validator = await read('auction', 'validationHook');
-  if (!isAddress(validator || '') || same(validator, ZERO)) fail('deployment_mismatch', 'The auction ownership validator is missing.');
-  const validatorCode = await client.getCode({ address: validator, blockNumber: block.number });
-  if (!validatorCode || validatorCode === '0x'
-    || !same(await read(validator, 'characterNft'), c.characterNft.address)
-    || !same(await read(validator, 'characterNftCodeHash'), c.characterNft.runtimeCodeHash)
-    || !same(await read(validator, 'omr'), c.omr.address)
-    || !same(await read(validator, 'omrCodeHash'), c.omr.runtimeCodeHash)
-    || BigInt(await read(validator, 'approvedSupply')) !== BigInt(policy.totalSupplyWei))
-    fail('deployment_mismatch', 'The auction admission validator does not match the reviewed NFT, OMR and supply snapshot.');
-  for (const [name, fn] of [['auction', 'launchChainId'], ['coordinator', 'chainId'], [validator, 'eligibilityChainId']]) {
-    if (BigInt(await read(name, fn)) !== BigInt(chainId)) fail('deployment_mismatch', 'A genesis chain binding is incorrect.');
+  if (isRouteB) {
+    for (const [name, fn] of [['auction', 'launchChainId'], ['coordinator', 'chainId']]) {
+      if (BigInt(await read(name, fn)) !== BigInt(chainId)) fail('deployment_mismatch', 'A genesis chain binding is incorrect.');
+    }
+    if (!recovery) {
+      const [boundMgr, coordOp, auctionOp] = await Promise.all([
+        read('omr', 'settlementManager'),
+        read('omr', 'isOperator', [c.coordinator.address]),
+        read('omr', 'isOperator', [c.auction.address]),
+      ]);
+      if (!same(boundMgr, manager) || !coordOp || !auctionOp) {
+        fail('deployment_mismatch', 'Route B OMR settlementManager binding or active operator status failed verification.');
+      }
+    }
+  } else {
+    const validator = await read('auction', 'validationHook');
+    if (!isAddress(validator || '') || same(validator, ZERO)) fail('deployment_mismatch', 'The auction ownership validator is missing.');
+    const validatorCode = await client.getCode({ address: validator, blockNumber: block.number });
+    if (!validatorCode || validatorCode === '0x'
+      || !same(await read(validator, 'characterNft'), c.characterNft.address)
+      || !same(await read(validator, 'characterNftCodeHash'), c.characterNft.runtimeCodeHash)
+      || !same(await read(validator, 'omr'), c.omr.address)
+      || !same(await read(validator, 'omrCodeHash'), c.omr.runtimeCodeHash)
+      || BigInt(await read(validator, 'approvedSupply')) !== BigInt(policy.totalSupplyWei))
+      fail('deployment_mismatch', 'The auction admission validator does not match the reviewed NFT, OMR and supply snapshot.');
+    for (const [name, fn] of [['auction', 'launchChainId'], ['coordinator', 'chainId'], [validator, 'eligibilityChainId']]) {
+      if (BigInt(await read(name, fn)) !== BigInt(chainId)) fail('deployment_mismatch', 'A genesis chain binding is incorrect.');
+    }
   }
+  const coordinatorFields = isRouteB
+    ? ['playerMigrationSucceeded', 'playerClaimsOpen', 'playerPriceX96', 'liquidityPriceX96', 'genesisBidsOpen']
+    : ['migrationSucceeded', 'playerClaimsOpen', 'auctionPriceX96', 'poolPriceX96', 'lpNativeBudget', 'publicProceeds'];
   const requests = [...['blockNumberish', 'startBlock', 'endBlock', 'claimBlock', 'floorPrice', 'MAX_BID_PRICE', 'tickSpacing', 'isGraduated'].map((fn: DomainValue) => ['auction', fn]),
     ...['currencyRaised', 'clearingPrice'].map((fn: DomainValue) => ['auction', fn]),
-    ...['migrationSucceeded', 'playerClaimsOpen', 'auctionPriceX96', 'poolPriceX96', 'lpNativeBudget', 'publicProceeds'].map((fn: DomainValue) => ['coordinator', fn])];
+    ...coordinatorFields.map((fn: DomainValue) => ['coordinator', fn])];
   const state: DomainRow = {};
   await Promise.all(requests.map(async ([name, fn, args = []]: DomainValue) => { state[fn] = await read(name, fn, args); }));
+  if (isRouteB) {
+    state.migrationSucceeded = Boolean(state.playerMigrationSucceeded);
+    state.auctionPriceX96 = state.playerPriceX96;
+    state.poolPriceX96 = state.liquidityPriceX96;
+    state.publicProceeds = state.currencyRaised;
+    state.lpNativeBudget = BigInt(state.currencyRaised) / 2n;
+  }
   if (BigInt(state.claimBlock) !== BigInt(state.endBlock))
     fail('deployment_mismatch', 'Auction claims must open at auction closure.');
   const tick = BigInt(state.tickSpacing);
@@ -277,12 +361,20 @@ async function context({ manifest, account, client, bidId, nowMs = Date.now() }:
   const expectedTick = (ceilFloor + 99n) / 100n;
   if (tick < 2n || tick !== expectedTick || BigInt(state.floorPrice) !== expectedTick * 100n)
     fail('deployment_mismatch', 'The auction floor differs from the approved full-inventory floor.');
-  if (state.migrationSucceeded && (BigInt(state.lpNativeBudget) !== BigInt(state.publicProceeds) / 2n
+  if (!isRouteB && state.migrationSucceeded && (BigInt(state.lpNativeBudget) !== BigInt(state.publicProceeds) / 2n
     || BigInt(state.poolPriceX96) !== (BigInt(state.lpNativeBudget) << 96n) / BigInt(policy.lpTokenAmountWei)))
     fail('deployment_mismatch', 'The funded LP budget and price differ from the approved funded ratio.');
-  // NFT ownership is admission only. An unrelated balance read must not prevent recovery.
-  if (recovery) state.balanceOf = null;
-  else state.balanceOf = await read('characterNft', 'balanceOf', [config.account]);
+  // Admission checks: Route A requires DynastyNFT balance; Route B is ungated public CCA requiring OMR wallet registration.
+  if (recovery) {
+    state.balanceOf = null;
+    state.walletRegistered = null;
+  } else if (isRouteB) {
+    state.balanceOf = null;
+    state.walletRegistered = Boolean(await read('omr', 'isRecipient', [config.account]));
+  } else {
+    state.balanceOf = await read('characterNft', 'balanceOf', [config.account]);
+    state.walletRegistered = null;
+  }
   let bid: DomainValue = null;
   if (bidId !== undefined) {
     const id = uint(bidId);
@@ -334,12 +426,14 @@ async function partialExitHints(ctx: DomainValue, options: DomainValue) {
 }
 function projection(ctx: DomainValue) {
   const { config, state: s, block, bid, phase } = ctx;
-  return { chainId: config.chainId, account: config.account, snapshot: { blockNumber: block.number.toString(),
+  return { chainId: config.chainId, route: config.route, account: config.account, snapshot: { blockNumber: block.number.toString(),
     blockHash: block.hash, timestamp: block.timestamp.toString() }, phase,
   auction: { nativeClock: s.blockNumberish.toString(), start: s.startBlock.toString(), end: s.endBlock.toString(),
     claim: s.claimBlock.toString(), floorPriceX96: s.floorPrice.toString(), maxBidPriceX96: s.MAX_BID_PRICE.toString(), tickSpacingQ96: s.tickSpacing.toString(), graduated: s.isGraduated,
     clearingPriceX96: s.clearingPrice.toString(), finalClearingPriceX96: s.auctionPriceX96.toString(), acceptedEthWei: s.currencyRaised.toString() },
-  nftOwned: s.balanceOf === null ? null : BigInt(s.balanceOf) > 0n, bid,
+  nftOwned: s.balanceOf === null ? null : BigInt(s.balanceOf) > 0n,
+  ...(config.route === 'route-b' ? { walletRegistered: s.walletRegistered, bidsOpen: Boolean(s.genesisBidsOpen) } : {}),
+  bid,
   policy: { ...ctx.manifest.policy },
   hookTax: ctx.hookTax,
   migration: { succeeded: s.migrationSucceeded, claimsOpen: s.playerClaimsOpen && s.isGraduated,
@@ -356,12 +450,23 @@ export async function readGenesisAuction(options: DomainValue, { recovery = fals
 }
 export async function prepareGenesisAuctionTransaction(options: DomainValue) {
   return safe(async () => {
-    if (!['bid', 'exitBid', 'claimBid'].includes(options?.action))
+    if (!['registerWallet', 'bid', 'exitBid', 'claimBid'].includes(options?.action))
       fail('invalid_input', 'This genesis action is unavailable.');
-    const ctx = await context(options, options.action !== 'bid'), { state: s, config, block } = ctx;
+    const ctx = await context(options, options.action !== 'bid' && options.action !== 'registerWallet'), { state: s, config, block } = ctx;
     let name = 'auction', fn: DomainValue, args: DomainValue[] = [], value = 0n;
-    if (options.action === 'bid') {
-      if (BigInt(s.balanceOf) === 0n) fail('nft_required', 'The receiving wallet must hold a character NFT.');
+    if (options.action === 'registerWallet') {
+      if (config.route !== 'route-b') fail('invalid_input', 'Wallet registration is only prepared for Route B public auctions.');
+      if (s.walletRegistered) fail('invalid_input', 'This wallet is already registered for OMR.');
+      const code = await ctx.client.getCode({ address: config.account, blockNumber: block.number });
+      if (code && code !== '0x') fail('ineligible', 'Only undelegated EOAs can self-register for OMR.');
+      name = 'omr'; fn = 'registerWallet'; args = [config.account];
+    } else if (options.action === 'bid') {
+      if (config.route === 'route-b') {
+        if (!s.walletRegistered) fail('wallet_not_registered', 'Register your wallet with OmertaRestrictedOMRV2 before bidding.');
+        if (!s.genesisBidsOpen) fail('wrong_phase', 'Public bidding is not open yet.');
+      } else if (BigInt(s.balanceOf) === 0n) {
+        fail('nft_required', 'The receiving wallet must hold a character NFT.');
+      }
       if (BigInt(s.blockNumberish) < BigInt(s.startBlock) || BigInt(s.blockNumberish) >= BigInt(s.endBlock))
         fail('wrong_phase', 'Public bidding is closed.');
       value = amountWei(options.amountEth, U128);

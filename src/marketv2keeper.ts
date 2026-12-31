@@ -29,12 +29,34 @@ const kinds: DomainValue = {
   lp_recover: ['OmertaStabilityControllerV2', 'observeRecovery'],
   lp_regenerate: ['OmertaStabilityControllerV2', 'regenerate'],
   turf_checkpoint: ['OmertaTurfFeeBridgeV2', 'checkpointFees'],
+  turf_slab_checkpoint: ['OmertaTurfLiquidityControllerV2', 'checkpointSlab'],
+  turf_slab_close: ['OmertaTurfLiquidityControllerV2', 'closeSlab'],
   commitment_checkpoint: ['OmertaCommitmentVaultV2', 'checkpoint'],
   commitment_finalize: ['OmertaCommitmentVaultV2', 'finalizeCampaign'],
   commitment_settle: ['OmertaCommitmentVaultV2', 'settleReward'],
   bond_proceeds: ['OmertaInventoryBondV2', 'claimProceeds'],
   arb_claim: ['OmertaArbitrageV2', 'claimFor'],
 };
+// Reviewed Market V2 & Wave 1 artifacts permitted inside a unified manifest (including read-only/UI contracts
+// like OmertaSwapRouterV2 and OmertaRestrictedOMRV2 that have no keeper jobs, while rejecting unreviewed artifacts).
+const KEEPER_ARTIFACTS = new Set(Object.values(kinds).map(([a]: DomainValue) => String(a)));
+const ALLOWED_MANIFEST_ARTIFACTS = new Set([
+  ...KEEPER_ARTIFACTS,
+  'OmertaRestrictedOMRV2',
+  'OmertaSwapRouterV2',
+  'OmertaPositionManagerV2',
+  'OmertaPositionDescriptorV2',
+  'OmertaGenesisCoordinatorV2',
+  'OmertaGuardedAuction',
+  'OmertaGameCustodyV2',
+  'OmertaTurfV2',
+  'OmertaGameSettlementV2',
+  'OmertaFamilyDistributorV2',
+  'OmertaCreate1AnchorV2',
+  'OmertaWorkEscrowV2',
+  'OmertaStreetDeedAccountV2',
+  'OmertaStreetDeedSettlementV2',
+]);
 const exact = (o: DomainValue, keys: DomainValue) => {
   if (!o || typeof o !== 'object' || Array.isArray(o) || Object.keys(o).some((k: DomainValue) => !keys.includes(k))) throw fail('invalid_manifest_fields');
 };
@@ -66,7 +88,7 @@ export function validateMarketV2Manifest(input: DomainValue) {
   for (const [name, c] of Object.entries(m.contracts as DomainRow)) {
     exact(c, ['address', 'runtimeHash', 'artifact']);
     if (!/^[a-zA-Z][a-zA-Z0-9]{0,40}$/.test(name) || !/^0x[0-9a-f]{64}$/i.test(c.runtimeHash)
-        || !Object.values(kinds).some(([a]: DomainValue) => a === c.artifact)) throw fail('invalid_pins');
+        || !ALLOWED_MANIFEST_ARTIFACTS.has(String(c.artifact))) throw fail('invalid_pins');
     c.address = addr(c.address); c.runtimeHash = c.runtimeHash.toLowerCase();
     if (seen.has(c.address)) throw fail('duplicate_target'); seen.add(c.address);
   }
@@ -79,7 +101,7 @@ export function validateMarketV2Manifest(input: DomainValue) {
   if (!Array.isArray(m.jobs) || m.jobs.length > 32) throw fail('invalid_jobs');
   const ids = new Set<DomainValue>();
   for (const j of m.jobs) {
-    exact(j, ['id', 'kind', 'target', 'intervalSeconds', 'tranche', 'bucket', 'currency', 'tokenId', 'campaignId', 'beneficiary', 'minimumAmount', 'epochId', 'deadlineSeconds']);
+    exact(j, ['id', 'kind', 'target', 'intervalSeconds', 'tranche', 'bucket', 'currency', 'tokenId', 'campaignId', 'beneficiary', 'minimumAmount', 'epochId', 'deadlineSeconds', 'seasonId', 'turfId']);
     if (typeof j.id !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_-]{0,40}$/.test(j.id) || ids.has(j.id) || !Object.hasOwn(kinds, j.kind)
         || m.contracts[j.target]?.artifact !== kinds[j.kind][0]) throw fail('invalid_job');
     ids.add(j.id); integer(j.intervalSeconds, 60, 86400);
@@ -99,6 +121,15 @@ export function validateMarketV2Manifest(input: DomainValue) {
       if (campaignId >= 1n << 64n) throw fail('invalid_amount');
       j.campaignId = String(campaignId);
     } else if (j.campaignId !== undefined) throw fail('unexpected_campaign');
+    if (j.kind === 'turf_slab_checkpoint' || j.kind === 'turf_slab_close') {
+      const seasonId = uint(j.seasonId);
+      if (seasonId >= 1n << 64n) throw fail('invalid_amount');
+      j.seasonId = String(seasonId);
+      integer(j.turfId, 0, 0xffffffff);
+    } else {
+      if (j.seasonId !== undefined) throw fail('unexpected_season');
+      if (j.turfId !== undefined) throw fail('unexpected_turf');
+    }
     if (j.kind === 'arb_claim') j.beneficiary = addr(j.beneficiary);
     else if (j.beneficiary !== undefined) throw fail('unexpected_recipient');
     if (j.kind === 'eth_finalize') {
@@ -360,6 +391,48 @@ async function jobArgs(j: DomainValue, target: DomainValue, block: DomainValue, 
       const fees = await pendingFees(client, block, source, 6, p);
       return fees.native >= min || fees.omr >= min ? [] : null;
     }
+    case 'turf_slab_checkpoint': {
+      const seasonId = BigInt(j.seasonId), turfId = Number(j.turfId);
+      const rawSlab = await read('slabs', [seasonId, turfId]);
+      const lowerTick = Number(rawSlab.lowerTick ?? rawSlab[0]);
+      const upperTick = Number(rawSlab.upperTick ?? rawSlab[1]);
+      const liquidity = BigInt(rawSlab.liquidity ?? rawSlab[2] ?? 0n);
+      const seasonEnd = BigInt(rawSlab.seasonEnd ?? rawSlab[3] ?? 0n);
+      const nonce = BigInt(rawSlab.nonce ?? rawSlab[4] ?? 0n);
+      const closed = Boolean(rawSlab.closed ?? rawSlab[5]);
+      if (closed || liquidity === 0n) return null;
+      if (block.timestamp >= seasonEnd) return [seasonId, turfId];
+      const [manager, pk] = await Promise.all([read('manager'), read('poolKey')]);
+      const poolId = keccak256(encodeAbiParameters(
+        [{ type: 'address' }, { type: 'address' }, { type: 'uint24' }, { type: 'int24' }, { type: 'address' }],
+        [pk.currency0 ?? pk[0], pk.currency1 ?? pk[1], Number(pk.fee ?? pk[2]), Number(pk.tickSpacing ?? pk[3]), pk.hooks ?? pk[4]],
+      ));
+      const base = hashWords(poolId, word(6));
+      const salt = keccak256(encodeAbiParameters(
+        [{ type: 'string' }, { type: 'uint64' }, { type: 'uint32' }, { type: 'uint64' }],
+        ['OMERTA_TURF_SLAB_V2', seasonId, turfId, nonce],
+      ));
+      const positionKey = keccak256(encodePacked(['address', 'int24', 'int24', 'bytes32'], [target.address, lowerTick, upperTick, salt]));
+      const owned = hashWords(positionKey, slotAdd(base, 6));
+      const lowerSlot = hashWords(word(lowerTick), slotAdd(base, 4));
+      const upperSlot = hashWords(word(upperTick), slotAdd(base, 4));
+      const slots = [base, slotAdd(base, 1), slotAdd(base, 2), owned, slotAdd(owned, 1), slotAdd(owned, 2),
+        slotAdd(lowerSlot, 1), slotAdd(lowerSlot, 2), slotAdd(upperSlot, 1), slotAdd(upperSlot, 2)];
+      const words = await client.readContract({ address: manager, abi: storageAbi, functionName: 'extsload', args: [slots], blockNumber: block.number });
+      const fees = marketV2PendingFees(words, liquidity, lowerTick, upperTick);
+      return fees.native >= min || fees.omr >= min ? [seasonId, turfId] : null;
+    }
+    case 'turf_slab_close': {
+      const seasonId = BigInt(j.seasonId), turfId = Number(j.turfId);
+      const rawSlab = await read('slabs', [seasonId, turfId]);
+      if (rawSlab.closed ?? rawSlab[5]) return null;
+      const registry = await read('registry');
+      const seasonsAbi = [{ type: 'function', name: 'seasons', stateMutability: 'view', inputs: [{ type: 'uint64' }], outputs: [{ type: 'uint64' }, { type: 'uint64' }, { type: 'uint32' }] }];
+      const seasonRow = await read('seasons', [seasonId], registry, seasonsAbi);
+      const endsAt = BigInt(seasonRow[1] ?? seasonRow.endsAt ?? 0n);
+      if (endsAt === 0n || block.timestamp < endsAt) return null;
+      return [seasonId, turfId];
+    }
     case 'commitment_checkpoint': {
       const p = await read('commitment', [BigInt(j.tokenId)]);
       if (p.withdrawn || p.depositor === zeroAddress || await read('paused')) return null;
@@ -458,9 +531,9 @@ export function approvedManifestTargets(input: unknown): Record<string, string> 
   const ethEnabled = Boolean(m.ethAutomation?.enabled && (m.chainId === 31337 || m.ethAutomation?.productionEnabled));
   return Object.fromEntries(
     Object.entries(m.contracts as Record<string, { address: string; runtimeHash: string; artifact: string }>)
-      .filter(([name, c]) => onlyEthJobs
+      .filter(([name, c]) => KEEPER_ARTIFACTS.has(c.artifact) && (onlyEthJobs
         ? ethEnabled && m.jobs.some((j: { target: string }) => j.target === name)
-        : !['OmertaEthRewardsV2', 'OmertaEthStakingV2'].includes(c.artifact) || ethEnabled)
+        : !['OmertaEthRewardsV2', 'OmertaEthStakingV2'].includes(c.artifact) || ethEnabled))
       .map(([, c]) => [c.address, c.runtimeHash]),
   );
 }

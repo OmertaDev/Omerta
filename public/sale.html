@@ -529,14 +529,14 @@
               : liveAuction.phase === 'auction_closed'
                 ? (a.graduated ? 'ended' : 'failed')
                 : mapGenesisPhaseToStatus(genesisPhase, defi);
-        const allocationOmr = weiToNumber(p.saleTokenAmountWei, 18) ?? 40_000_000;
+        const allocationOmr = weiToNumber(p.saleTokenAmountWei, 18) ?? 60_000_000;
         const raisedEth = weiToNumber(a.acceptedEthWei, 18);
         const activePriceX96 = (a.clearingPriceX96 && a.clearingPriceX96 !== '0')
           ? a.clearingPriceX96
           : a.floorPriceX96;
         const clearedOmr = q96ClearedOmr(a.acceptedEthWei, activePriceX96, allocationOmr);
         const clearedOmrPerEth = q96ToOmrPerEth(activePriceX96);
-        const minRaiseEth = weiToNumber(p.minimumRaiseWei, 18) ?? 10;
+        const minRaiseEth = weiToNumber(p.minimumRaiseWei, 18) ?? 20;
         const pricePart = clearedOmrPerEth !== null ? `${number.format(clearedOmrPerEth)} OMR / ETH` : 'Floor pending';
         const reservePart = reserveOmr !== null ? `Reserve ${number.format(reserveOmr)} OMR` : `Min graduation ${number.format(minRaiseEth)} ETH`;
         const auctionSummary = liveStatus === 'live'
@@ -557,7 +557,7 @@
         const fallbackStatus = mapGenesisPhaseToStatus(genesisPhase, defi);
         const pricePart = oracleOmrPerEth !== null
           ? `${number.format(oracleOmrPerEth)} OMR / ETH`
-          : 'Awaiting genesis floor (10 ETH min / 40M OMR)';
+          : 'Awaiting Route B genesis floor on Ink (20 ETH min / 60M OMR)';
         const reservePart = reserveOmr !== null
           ? ` · Reserve ${number.format(reserveOmr)} OMR`
           : '';
@@ -566,7 +566,7 @@
           : (typeof genesis?.note === 'string' && genesis.note ? genesis.note : undefined);
         updateAuction({
           status: fallbackStatus,
-          allocationOmr: fallbackStatus === 'pending' ? null : 40_000_000,
+          allocationOmr: fallbackStatus === 'pending' ? null : 60_000_000,
           feeRoutingText,
           priceReserveText: `${pricePart}${reservePart}`,
           statusMessage: fallbackStatus === 'pending'

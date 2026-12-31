@@ -340,3 +340,142 @@ for (const key of ['baseTradeBps', 'rewardsTradeBps', 'totalTradeBps', 'maxSurge
   await assert.rejects(() => readGenesisAuction({ ...f.options, manifest: changed }), { code: 'invalid_configuration' });
 }
 console.log('Fixed 350 base + 50 rewards bps manager revenue, 50 bps surge cap and all immutable recipient bindings PASS');
+
+// ── Route B Public Genesis Auction on Ink Mainnet (chainId = 57073): 60M OMR / 30.001M LP / 20 ETH min, ungated ──
+{
+  const rbNames = ['auction', 'coordinator', 'omr', 'ethRewards', 'ethStaking'];
+  const rbContracts = Object.fromEntries(rbNames.map((name, i) => [name, {
+    address: address(41 + i), runtimeCodeHash: keccak256(`0x60${(41 + i).toString(16).padStart(2, '0')}`),
+  }]));
+  const rbCodes = Object.fromEntries(rbNames.map((name, i) => [rbContracts[name].address, `0x60${(41 + i).toString(16).padStart(2, '0')}`]));
+  for (const pin of Object.values(dependencies)) rbCodes[pin.address] = codes[pin.address];
+  const rbPolicy = {
+    totalSupplyWei: '100000000000000000000000000',
+    decimals: 18,
+    saleTokenAmountWei: '60000000000000000000000000',
+    lpTokenAmountWei: '30001000000000000000000000',
+    minimumRaiseWei: '20000000000000000000',
+    lpProceedsBps: 5000,
+    claimsAtAuctionEnd: true,
+    familySafe: safe,
+    liquidityOwner: safe,
+    unsoldRecipient: safe,
+  };
+  const rbCeilFloor = ((BigInt(rbPolicy.minimumRaiseWei) << 96n) + BigInt(rbPolicy.saleTokenAmountWei) - 1n) / BigInt(rbPolicy.saleTokenAmountWei);
+  const rbTick = (rbCeilFloor + 99n) / 100n;
+  const rbFloor = rbTick * 100n;
+  const rbBidPrice = rbFloor + rbTick * 50n;
+  const rbHookPolicy = {
+    baseTradeBps: 350, rewardsTradeBps: 50, totalTradeBps: 400, maxSurgeBps: 50,
+    developerBps: 127, rwaBps: 51, communityBps: 76, polBps: 96,
+    rewardsRecipient: rbContracts.ethRewards.address,
+    recipients: ['0xa87b7a7eecb6f4c771445f5cba5bb0d4b29e5ced', safe, address(81), address(82), address(83)],
+  };
+  const rbManifest = { chainId: 57073, route: 'route-b', contracts: rbContracts, dependencies, policy: rbPolicy, hookPolicy: rbHookPolicy };
+  let registered = false, bidsOpen = true, publicOnly = true, blockNum = 200n, graduated = true, rbOperatorActive = true;
+  const rbVals = {
+    poolManager: {
+      revenuePolicyId: keccak256(new TextEncoder().encode('OMERTA_RESTRICTED_LP_REVENUE_V2_350_BASE_50_ETH_STAKERS_BOTH_DIRECTIONS')),
+      TRADE_FEE_BPS: 400n, omr: rbContracts.omr.address,
+      developerRecipient: rbHookPolicy.recipients[0], rwaRecipient: rbHookPolicy.recipients[1],
+      communityRecipient: rbHookPolicy.recipients[2], polRecipient: rbHookPolicy.recipients[3],
+      rewardsRecipient: rbContracts.ethRewards.address,
+    },
+    ethRewards: {
+      safe, omr: rbContracts.omr.address, manager: dependencies.poolManager.address,
+      rewardVault: rbContracts.ethStaking.address, rewardVaultRuntimeHash: rbContracts.ethStaking.runtimeCodeHash,
+      omrRuntimeHash: rbContracts.omr.runtimeCodeHash, managerRuntimeHash: dependencies.poolManager.runtimeCodeHash,
+      canonicalHookRuntimeHash: dependencies.hook.runtimeCodeHash,
+      poolKey: [zero, rbContracts.omr.address, 3000, 60, dependencies.hook.address],
+    },
+    ethStaking: {
+      owner: safe, governanceSafe: safe, omr: rbContracts.omr.address, distributor: rbContracts.ethRewards.address,
+      distributorRuntimeHash: rbContracts.ethRewards.runtimeCodeHash, EPOCH_DURATION: 2592000n, LOCK_DURATION: 2592000n,
+    },
+    hook: {
+      BASE_SELL_BPS: 350n, REWARDS_BPS: 50n, rewardsRecipient: rbContracts.ethRewards.address,
+      MAX_SURGE_BPS: 50n, managerCollectsRevenue: true, recipients: [...rbHookPolicy.recipients],
+    },
+    auction: {
+      token: rbContracts.omr.address, currency: zero, validationHook: zero,
+      launchGate: rbContracts.coordinator.address, fundsRecipient: rbContracts.coordinator.address,
+      launchGateCodeHash: rbContracts.coordinator.runtimeCodeHash, launchChainId: 57073n,
+      tokensRecipient: safe, totalSupply: BigInt(rbPolicy.saleTokenAmountWei),
+      requiredCurrencyRaised: BigInt(rbPolicy.minimumRaiseWei),
+      startBlock: 190n, endBlock: 250n, claimBlock: 250n,
+      floorPrice: rbFloor, MAX_BID_PRICE: 10n ** 30n, tickSpacing: rbTick,
+      currencyRaised: 25n * 10n ** 18n, clearingPrice: rbFloor + rbTick * 10n, nextBidId: 2n,
+      bids: [195n, 1n, 0n, rbBidPrice, account, 1n << 96n, 0n],
+    },
+    coordinator: {
+      auction: rbContracts.auction.address, omr: rbContracts.omr.address,
+      auctionCodeHash: rbContracts.auction.runtimeCodeHash,
+      poolManager: dependencies.poolManager.address, positionManager: dependencies.positionManager.address,
+      permit2: dependencies.permit2.address, hookCodeHash: dependencies.hook.runtimeCodeHash,
+      poolKey: [zero, rbContracts.omr.address, 3000, 60, dependencies.hook.address],
+      chainId: 57073n, treasury: safe, liquidityOwner: safe, vig: safe, founder: rbHookPolicy.recipients[0],
+      tokenReserve: BigInt(rbPolicy.lpTokenAmountWei),
+      playerMigrationSucceeded: false, playerClaimsOpen: false, playerPriceX96: 0n, liquidityPriceX96: 0n,
+    },
+    omr: { totalSupply: BigInt(rbPolicy.totalSupplyWei), decimals: 18, settlementManager: dependencies.poolManager.address },
+  };
+  const rbClient = {
+    getChainId: async () => 57073,
+    getBlock: async () => ({ number: 200n, timestamp: 1000n, hash: blockHash }),
+    getCode: async args => rbCodes[args.address.toLowerCase()] ?? '0x',
+    readContract: async args => {
+      const a = args.address.toLowerCase();
+      if (a === dependencies.hook.address) return args.functionName === 'recipients' ? rbVals.hook.recipients[Number(args.args[0])] : rbVals.hook[args.functionName];
+      if (a === dependencies.poolManager.address) return rbVals.poolManager[args.functionName];
+      if (a === dependencies.positionManager.address && args.functionName === 'poolManager') return dependencies.poolManager.address;
+      if (a === rbContracts.omr.address && args.functionName === 'isRecipient') return registered;
+      if (a === rbContracts.omr.address && args.functionName === 'isOperator') return rbOperatorActive;
+      if (a === rbContracts.auction.address && args.functionName === 'blockNumberish') return blockNum;
+      if (a === rbContracts.auction.address && args.functionName === 'isGraduated') return graduated;
+      if (a === rbContracts.coordinator.address && args.functionName === 'publicOnly') return publicOnly;
+      if (a === rbContracts.coordinator.address && args.functionName === 'genesisBidsOpen') return bidsOpen;
+      const role = rbNames.find(n => rbContracts[n].address === a);
+      assert.ok(role, `unexpected Route B target ${a}`);
+      return rbVals[role][args.functionName];
+    },
+    simulateContract: async () => ({ result: undefined }),
+  };
+  const rbOpts = { manifest: rbManifest, account, client: rbClient, nowMs: 1_000_000 };
+  const rbState = await readGenesisAuction(rbOpts);
+  assert.equal(rbState.chainId, 57073);
+  assert.equal(rbState.route, 'route-b');
+  assert.equal(rbState.nftOwned, null);
+  assert.equal(rbState.walletRegistered, false);
+  assert.equal(rbState.bidsOpen, true);
+  // Bidding before registerWallet rejects cleanly with wallet_not_registered
+  await rejected({ ...rbOpts, action: 'bid', amountEth: '1', maxPriceX96: rbBidPrice.toString() }, 'wallet_not_registered');
+  // registerWallet encodes OmertaRestrictedOMRV2.registerWallet(account)
+  const regTx = await prepareGenesisAuctionTransaction({ ...rbOpts, action: 'registerWallet' });
+  assert.equal(regTx.chainId, 57073);
+  assert.equal(regTx.to.toLowerCase(), rbContracts.omr.address);
+  assert.equal(regTx.value, '0x0');
+  // Once registered, bid succeeds without any DynastyNFT
+  registered = true;
+  const rbBid = await prepareGenesisAuctionTransaction({ ...rbOpts, action: 'bid', amountEth: '1.5', maxPriceX96: rbBidPrice.toString() });
+  assert.equal(rbBid.chainId, 57073);
+  assert.equal(rbBid.to.toLowerCase(), rbContracts.auction.address);
+  assert.equal(rbBid.valueWei, (15n * 10n ** 17n).toString());
+  // After auction end, exitBid & claimBid succeed on Ink 57073
+  blockNum = 250n;
+  for (const action of ['exitBid', 'claimBid']) {
+    const tx = await prepareGenesisAuctionTransaction({ ...rbOpts, action, bidId: '1' });
+    assert.equal(tx.chainId, 57073);
+    assert.equal(tx.value, '0x0');
+  }
+  // Frozen Route B operator or wrong vig/founder recipient rejects admission
+  rbOperatorActive = false;
+  await assert.rejects(() => readGenesisAuction(rbOpts), { code: 'deployment_mismatch' });
+  rbOperatorActive = true;
+  rbVals.coordinator.vig = other;
+  await assert.rejects(() => readGenesisAuction(rbOpts), { code: 'deployment_mismatch' });
+  rbVals.coordinator.vig = safe;
+  // publicOnly == false is rejected
+  publicOnly = false;
+  await assert.rejects(() => readGenesisAuction(rbOpts), { code: 'deployment_mismatch' });
+  console.log('Route B ungated public genesis auction on Ink (57073) registerWallet/bid/exitBid/claimBid PASS');
+}

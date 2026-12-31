@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { decodeFunctionData, keccak256, toHex, zeroAddress } from 'viem';
-import { validateMarketV2Manifest, planMarketV2, runMarketV2, marketV2Abi, marketV2PendingFees } from '../src/marketv2keeper.ts';
+import { validateMarketV2Manifest, planMarketV2, runMarketV2, marketV2Abi, marketV2PendingFees, approvedManifestTargets } from '../src/marketv2keeper.ts';
 
 const address = n => `0x${n.toString(16).padStart(40, '0')}`;
 const hash = keccak256('0x60006000');
@@ -221,6 +221,53 @@ const packedSlot0 = tick => word((BigInt.asUintN(24, BigInt(tick)) << 160n) | 1n
   assert.equal((await planMarketV2(policy, f, { now })).actions.length, 0, 'empty live bridge does not consume upkeep gas');
   unforwarded = 100n;
   assert.equal((await planMarketV2(policy, f, { now })).actions[0].functionName, 'checkpointFees', 'a prior permissionless controller claim is still forwarded');
+}
+{
+  // Unified Ink (57073) manifest containing OmertaSwapRouterV2, OmertaRestrictedOMRV2 & OmertaTurfLiquidityControllerV2
+  const unified = structuredClone(raw);
+  unified.chainId = 57073;
+  unified.contracts.omr = { address: address(21), runtimeHash: hash, artifact: 'OmertaRestrictedOMRV2' };
+  unified.contracts.router = { address: address(22), runtimeHash: hash, artifact: 'OmertaSwapRouterV2' };
+  unified.contracts.turfCtrl = { address: address(23), runtimeHash: hash, artifact: 'OmertaTurfLiquidityControllerV2' };
+  unified.jobs = [
+    { id: 'slab-cp', kind: 'turf_slab_checkpoint', target: 'turfCtrl', seasonId: '1', turfId: 0, minimumAmount: '10', intervalSeconds: 60 },
+    { id: 'slab-close', kind: 'turf_slab_close', target: 'turfCtrl', seasonId: '1', turfId: 0, intervalSeconds: 60 },
+  ];
+  const validated = validateMarketV2Manifest(unified);
+  assert.equal(validated.chainId, 57073);
+  const targets = approvedManifestTargets(unified);
+  assert.equal(targets[address(21)], undefined, 'non-keeper OMR token is excluded from keeper tx target allowlist');
+  assert.equal(targets[address(22)], undefined, 'non-keeper SwapRouter is excluded from keeper tx target allowlist');
+  assert.equal(targets[address(23)], hash, 'OmertaTurfLiquidityControllerV2 is included in keeper tx target allowlist');
+
+  const f = fixture({ chainId: 57073 });
+  const originalRead = f.publicClient.readContract;
+  let accrued = 0n;
+  let seasonEnd = block.timestamp + 3600n;
+  f.publicClient.readContract = async req => {
+    if (req.functionName === 'slabs') return { lowerTick: -60, upperTick: 60, liquidity: 10n, seasonEnd, nonce: 1n, closed: false };
+    if (req.functionName === 'manager') return address(8);
+    if (req.functionName === 'poolKey') return { currency0: zeroAddress, currency1: address(21), fee: 3000, tickSpacing: 60, hooks: address(3) };
+    if (req.functionName === 'registry') return address(24);
+    if (req.functionName === 'seasons') return [block.timestamp - 3600n, seasonEnd, 1];
+    if (req.functionName === 'extsload') {
+      return [packedSlot0(0), word(accrued * q128), word(0), word(10), word(0), word(0), word(0), word(0), word(0), word(0)];
+    }
+    return originalRead(req);
+  };
+  assert.equal((await planMarketV2(unified, f, { now })).actions.length, 0, 'idle multi-slab turf with zero accrued fees skips checkpoint/close');
+  accrued = 5n;
+  let planSlab = await planMarketV2(unified, f, { now });
+  assert.deepEqual(planSlab.actions.map(a => a.functionName), ['checkpointSlab']);
+  assert.deepEqual(decodeFunctionData({ abi: marketV2Abi('OmertaTurfLiquidityControllerV2'), data: planSlab.actions[0].request.data }).args, [1n, 0]);
+  seasonEnd = block.timestamp - 1n;
+  accrued = 0n;
+  planSlab = await planMarketV2(unified, f, { now });
+  assert.deepEqual(planSlab.actions.map(a => a.functionName), ['checkpointSlab', 'closeSlab']);
+  const badSeason = structuredClone(unified); badSeason.jobs[0].seasonId = String(1n << 64n);
+  assert.throws(() => validateMarketV2Manifest(badSeason), /invalid_amount/);
+  const unexpectedSeason = structuredClone(raw); unexpectedSeason.jobs[0].seasonId = '1';
+  assert.throws(() => validateMarketV2Manifest(unexpectedSeason), /unexpected_season/);
 }
 for (const mutate of [
   x => { x.jobs[0].kind = 'retire'; },

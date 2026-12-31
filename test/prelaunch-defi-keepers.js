@@ -30,6 +30,7 @@ import { runKeeperTransaction } from '../src/keepertransactions.ts';
 import { ethStakingBoard, prepareEthStakingTransaction } from '../src/ethstaking.ts';
 import { preflight } from '../src/preflight.ts';
 import { readMarketV2OracleSnapshot } from '../src/oracle.ts';
+import { validateMarketV2Manifest } from '../src/marketv2keeper.ts';
 import { buildGenesisCadenceEvidence, GENESIS_AUCTION_TARGET_SECONDS, GENESIS_CLAIM_TARGET_SECONDS } from '../src/genesiscadence.ts';
 
 const A = (n) => getAddress(`0x${BigInt(n).toString(16).padStart(40, '0')}`);
@@ -158,6 +159,7 @@ function makeMockClient(overrides = {}) {
       }
       if (addr === ROUTER) {
         if (functionName === 'sellLimitBps') return state.sellLimitBps ?? 3300;
+        if (functionName === 'stakingVault') return STAKING;
         if (functionName === 'sellQuota') {
           const who = getAddress(args[0]);
           const bal = state.omrBalance[who] ?? 0n;
@@ -189,6 +191,7 @@ function makeMockClient(overrides = {}) {
         if (functionName === 'totalEthClaimed') return 3n * E;
         if (functionName === 'active') return state.active;
         if (functionName === 'paused') return state.paused;
+        if (functionName === 'swapRouter') return ROUTER;
         if (functionName === 'currentEpoch') return 3n;
         if (functionName === 'stakedBalance') return 1_000n * E;
         if (functionName === 'lockCount') return 2n;
@@ -709,6 +712,56 @@ try {
 
     const prep = await prepareSwapTransaction({ action: 'swap', side: 'buy', amount: '1', slippageBps: 100, wallet: USER }, deps);
     assert.equal(prep.chainId, 57073, 'prepared swap emits chainId = 57073');
+
+    // Unified Ink manifest containing OmertaSwapRouterV2 + OmertaRestrictedOMRV2 passes keeper validation simultaneously!
+    const unifiedKeeperManifest = {
+      schemaVersion: 2,
+      chainId: 57073,
+      keeper: A(0x7001),
+      governanceSafe: SAFE,
+      ethAutomation: { enabled: true, productionEnabled: true },
+      contracts: MANIFEST.contracts,
+      gas: {
+        maxGas: '1000000',
+        maxFeePerGas: '1000000000',
+        maxPriorityFeePerGas: '0',
+        dailyBudget: '10000000000000000',
+        confirmations: 1,
+        maxSnapshotAgeSeconds: 120,
+      },
+      jobs: [
+        { id: 'refresh', kind: 'refresh', target: 'marketState', intervalSeconds: 60 },
+      ],
+    };
+    assert.equal(validateMarketV2Manifest(unifiedKeeperManifest).chainId, 57073,
+      'unified Ink manifest with OmertaSwapRouterV2 + OmertaRestrictedOMRV2 passes validateMarketV2Manifest');
+
+    // Single-tx buy_and_stake works on Ink 57073 for clean EOAs and rejects EIP-7702 / sell side / paused staking.
+    assert.equal(snap.swap.buyAndStakeAvailable, true, '/v1/defi advertises buyAndStakeAvailable when staking active & unpaused');
+    const bas = await prepareSwapTransaction({ action: 'buy_and_stake', side: 'buy', amount: '1', slippageBps: 100, wallet: USER }, deps);
+    assert.equal(bas.chainId, 57073);
+    assert.equal(bas.functionName, 'buyAndStake');
+    assert.equal(bas.quote.stakingVault, STAKING);
+    const pausedMock = makeMockClient({ paused: true });
+    const pausedPub = { ...pausedMock.pub, getChainId: async () => 57073 };
+    const pausedDeps = { env: inkEnv, readFile: () => inkBytes, publicClient: pausedPub, nowSec: pausedMock.nowSec };
+    const pausedSnap = await buildDefiSnapshot(pool, { ...pausedDeps, address: USER, bypassCache: true });
+    assert.equal(pausedSnap.swap.buyAndStakeAvailable, false, '/v1/defi disables buyAndStakeAvailable when staking paused');
+    await assert.rejects(
+      () => prepareSwapTransaction({ action: 'buy_and_stake', side: 'buy', amount: '1', slippageBps: 100, wallet: USER }, pausedDeps),
+      (err) => err.code === 'swap_unavailable',
+      'buy_and_stake rejects cleanly when staking is paused (no 500)',
+    );
+    await assert.rejects(
+      () => prepareSwapTransaction({ action: 'buy_and_stake', side: 'buy', amount: '1', slippageBps: 100, wallet: USER_7702 }, deps),
+      (err) => err.code === 'swap_wallet',
+      'buy_and_stake rejects EIP-7702 delegated wallets',
+    );
+    await assert.rejects(
+      () => prepareSwapTransaction({ action: 'buy_and_stake', side: 'sell', amount: '1', slippageBps: 100, wallet: USER }, deps),
+      (err) => err.code === 'swap_input',
+      'buy_and_stake rejects sell side',
+    );
 
     const cadenceInk = buildGenesisCadenceEvidence({
       chainId: 57073,

@@ -562,6 +562,7 @@ contract OmertaStreetDeedAccountV2 is
         if (asset != address(0) && (USDC == address(0) || asset != USDC)) revert InvalidAsset();
 
         (uint64 gen, OperatorPolicy storage p) = _authorizeOperator(PERM_FUND);
+        if (deadline > p.validUntil) revert InvalidPolicy();
         uint64 version = _policyVersion[gen][msg.sender];
         if (p.restrictPayees && !_allowedPayees[gen][msg.sender][version][payee]) revert PayeeNotAllowed();
 

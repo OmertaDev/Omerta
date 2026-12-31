@@ -44,17 +44,19 @@ export async function prepareGenesisAuctionOperations(options) {
   }
   // The native claim cliff gates user token claims, never pool migration or dust recovery.
   const transactions = [];
+  const chainId = state.chainId;
+  const chainIdHex = `0x${chainId.toString(16)}`;
   for (const functionName of planned) {
     try { await client.simulateContract({ account: getAddress(account), address: c.coordinator.address, abi: ABI,
-      functionName, args: [], value: 0n, chain: { id: 4663 }, blockNumber }); }
+      functionName, args: [], value: 0n, chain: { id: chainId }, blockNumber }); }
     catch { fail('simulation_failed', 'An operation did not simulate; no calls are released.'); }
-    transactions.push({ chainId: 4663, chainIdHex: '0x1237', from: getAddress(account), to: getAddress(c.coordinator.address),
+    transactions.push({ chainId, chainIdHex, from: getAddress(account), to: getAddress(c.coordinator.address),
       value: '0x0', valueWei: '0', functionName, data: encodeFunctionData({ abi: ABI, functionName, args: [] }) });
   }
   let final, chain;
   try { [final, chain] = await Promise.all([client.getBlock({ blockNumber }), client.getChainId()]); }
   catch { fail('state_unavailable', 'The operation snapshot could not be rechecked; no calls are released.'); }
-  if (!same(final?.hash, state.snapshot.blockHash) || Number(chain) !== 4663)
+  if (!same(final?.hash, state.snapshot.blockHash) || Number(chain) !== chainId)
     fail('state_unavailable', 'The operation snapshot changed; no calls are released.');
   const maxAge = manifest.maxSnapshotAgeSeconds ?? 120;
   const nowMs = options.nowMs ?? Date.now();

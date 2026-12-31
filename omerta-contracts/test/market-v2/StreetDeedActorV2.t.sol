@@ -438,6 +438,20 @@ contract StreetDeedActorV2Test is Test {
         bossTba.recoverWorkEscrow(jobId);
         assertEq(IERC20(CANONICAL_USDC).balanceOf(address(bossTba)), 2_000e6);
         assertEq(IERC20(CANONICAL_USDC).balanceOf(bossAgent), 0);
+
+        // Short-lived operator cannot lock TBA liquidity beyond its own grant expiry (validUntil).
+        address shortOp = address(0x540870);
+        uint64 shortExpiry = uint64(block.timestamp + 2 hours);
+        uint8 permFund = bossTba.PERM_FUND();
+        vm.prank(alice);
+        bossTba.setOperatorPolicy(
+            shortOp, permFund, false, shortExpiry, 1 hours, 1 ether, 1 ether, 500e6, 500e6
+        );
+        vm.prank(shortOp);
+        vm.expectRevert(OmertaStreetDeedAccountV2.InvalidPolicy.selector);
+        bossTba.fundWorkEscrow(
+            12, address(workerTba), CANONICAL_USDC, 100e6, keccak256("work:over-expiry"), shortExpiry + 1
+        );
     }
 
     // ── 3. Market V2 OMR isolation proofs ────────────────────────────────────────────────────────

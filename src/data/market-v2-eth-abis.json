@@ -974,7 +974,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "12380af15786a99b9936d66b4bdb085962cfd69707819ce4fc9891115b35ac12",
+      "artifactSha256": "3df0ae8e7e64b9128d826ebaa16748e9cc6d1b64bf5f0d1c095d1ffdbb8db966",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -982,8 +982,8 @@
         "version": "0.8.38+commit.1835d247",
         "viaIr": true
       },
-      "creationBytecodeHash": "0x3335448cbdf1b966ced7b8fde44abfaf9c7506dea2d3fda7468cc6e0044f851b",
-      "runtimeTemplateHash": "0x075626ba90c88f84ecaf86cfd1ce8c0cd6aa32920bd6b9a5e64d400347bb37ed",
+      "creationBytecodeHash": "0x29ef6643689274bc0d86c3481cff91e1144ff3f0791927531059c865c77343c4",
+      "runtimeTemplateHash": "0xb865b009471a247e00977f339f0a941a6bc894d40645fb43f49a1d96b7b2b689",
       "source": "src/market-v2/OmertaEthRewardsV2.sol",
       "sourcePins": {
         "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol": "0xd5ea07362ab630a6a3dee4285a74cf2377044ca2e4be472755ad64d7c5d4b69d",
@@ -1025,7 +1025,7 @@
         "src/market-v2/IOmertaMarketStateV2.sol": "0x6b8deba1c3a95d5b617dab08696d8b2603b4cda3b755d4976b6eb6ac28b34ab4",
         "src/market-v2/IOmertaRestrictedOMRV2.sol": "0xcea3bdf1451b2c4d60903366c75516105762384f00525c44698d84d002443a51",
         "src/market-v2/OmertaEthRewardsV2.sol": "0xe45c581ab61eec1cfdf6457d9770d95a9f56304b479a4cec5c8767edb35cb845",
-        "src/market-v2/OmertaSwapRouterV2.sol": "0x5086301a22c760e4ef1318c9e9d595b0971e526dc540d314169c6726fb34ff63"
+        "src/market-v2/OmertaSwapRouterV2.sol": "0x58155424d8a847ca3d42f1f58b48fae9182aa359080f52972d092d6778cb22f1"
       }
     },
     "OmertaEthStakingV2": {
@@ -1521,12 +1521,54 @@
         {
           "inputs": [
             {
+              "internalType": "address",
+              "name": "router_",
+              "type": "address"
+            },
+            {
+              "internalType": "bytes32",
+              "name": "runtimeHash",
+              "type": "bytes32"
+            }
+          ],
+          "name": "setSwapRouter",
+          "outputs": [],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
               "internalType": "uint256",
               "name": "amount",
               "type": "uint256"
             }
           ],
           "name": "stake",
+          "outputs": [
+            {
+              "internalType": "uint256",
+              "name": "lockId",
+              "type": "uint256"
+            }
+          ],
+          "stateMutability": "nonpayable",
+          "type": "function"
+        },
+        {
+          "inputs": [
+            {
+              "internalType": "address",
+              "name": "account",
+              "type": "address"
+            },
+            {
+              "internalType": "uint256",
+              "name": "amount",
+              "type": "uint256"
+            }
+          ],
+          "name": "stakeFor",
           "outputs": [
             {
               "internalType": "uint256",
@@ -1575,6 +1617,32 @@
               "internalType": "uint256",
               "name": "",
               "type": "uint256"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "swapRouter",
+          "outputs": [
+            {
+              "internalType": "address",
+              "name": "",
+              "type": "address"
+            }
+          ],
+          "stateMutability": "view",
+          "type": "function"
+        },
+        {
+          "inputs": [],
+          "name": "swapRouterRuntimeHash",
+          "outputs": [
+            {
+              "internalType": "bytes32",
+              "name": "",
+              "type": "bytes32"
             }
           ],
           "stateMutability": "view",
@@ -1969,6 +2037,25 @@
             {
               "indexed": true,
               "internalType": "address",
+              "name": "router",
+              "type": "address"
+            },
+            {
+              "indexed": false,
+              "internalType": "bytes32",
+              "name": "runtimeHash",
+              "type": "bytes32"
+            }
+          ],
+          "name": "SwapRouterSet",
+          "type": "event"
+        },
+        {
+          "anonymous": false,
+          "inputs": [
+            {
+              "indexed": true,
+              "internalType": "address",
               "name": "account",
               "type": "address"
             },
@@ -2075,6 +2162,11 @@
         },
         {
           "inputs": [],
+          "name": "InvalidSwapRouter",
+          "type": "error"
+        },
+        {
+          "inputs": [],
           "name": "LockNotMature",
           "type": "error"
         },
@@ -2120,9 +2212,19 @@
           "inputs": [],
           "name": "StakingPaused",
           "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "SwapRouterAlreadySet",
+          "type": "error"
+        },
+        {
+          "inputs": [],
+          "name": "UnauthorizedRouter",
+          "type": "error"
         }
       ],
-      "artifactSha256": "6c05e3d7c924c9bea07bb3398a1c228dd7f3f7266792f732433ebadd55669361",
+      "artifactSha256": "ee79adb83a8b87ec306735de2d0b63fb3a3663526f3b6dae3053edfbfc73aaca",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -2130,8 +2232,8 @@
         "version": "0.8.38+commit.1835d247",
         "viaIr": true
       },
-      "creationBytecodeHash": "0x3eff8ec6d6b6baa091c22235984e6551240bce5edff0bb44abeaf2f7c53ec1f6",
-      "runtimeTemplateHash": "0xde0049dab966ec5938232a0e41815459904ca132891a0d5336bb056f5146e382",
+      "creationBytecodeHash": "0x759761341301c88772400b58426833ad4e715d44c5856c70c5913604df165387",
+      "runtimeTemplateHash": "0x37459815c1a02810a2648d8a6cfbf2a89a8cca6fb47c9622196a22ad9b86583e",
       "source": "src/market-v2/OmertaEthStakingV2.sol",
       "sourcePins": {
         "lib/openzeppelin-contracts/contracts/access/Ownable.sol": "0xff6d0bb2e285473e5311d9d3caacb525ae3538a80758c10649a4d61029b017bb",
@@ -2149,7 +2251,7 @@
         "lib/openzeppelin-contracts/contracts/utils/math/Math.sol": "0x59973a93b1f983f94e10529f46ca46544a9fec2b5f56fb1390bbe9e0dc79f857",
         "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol": "0xc8cae21c9ae4a46e5162ff9bf5b351d6fa6a6eba72d515f3bc1bdfeda7fdf083",
         "src/market-v2/IOmertaRestrictedOMRV2.sol": "0xcea3bdf1451b2c4d60903366c75516105762384f00525c44698d84d002443a51",
-        "src/market-v2/OmertaEthStakingV2.sol": "0xfa3569325cf50ac0dcbcde78c3a954d27cb489cd59dd40845117005dc20f41e0"
+        "src/market-v2/OmertaEthStakingV2.sol": "0x74e5318eb5c5f43749df5765343122a1b65b522e4a1cb9becbd061b1b2d431a8"
       }
     },
     "OmertaHookV2": {
@@ -4168,7 +4270,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "770b8220237ef2ebccf91a282ee1fad1776a0e372493fc7b4908f346ec802205",
+      "artifactSha256": "6d45c9733d29ccf2c8d5cc6d1979f475671f8cca381ab62d4c6583b039acea04",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -4456,7 +4558,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "dc28757ab68ce3d03aa377ef5e27943a8b0c91dac83f8b00472b88e308d7f144",
+      "artifactSha256": "be70f388a53eb8d2004211bdf4c2f70aea44a7b28fa15d1eb41e24177b57a237",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -6225,7 +6327,7 @@
           "type": "error"
         }
       ],
-      "artifactSha256": "719186628472084250af1365c591cbe6abd6cc89fdf06284e07b278e7a6ae916",
+      "artifactSha256": "d0daa12f8324a7110d219a24284086d362283da42c1587b075fc9cbee89082d9",
       "compiler": {
         "evmVersion": "cancun",
         "optimizer": true,
@@ -6233,8 +6335,8 @@
         "version": "0.8.38+commit.1835d247",
         "viaIr": false
       },
-      "creationBytecodeHash": "0x40310737733a98d767bffc02f0c9e9685c739b74e46562fd7f4629ba91de80df",
-      "runtimeTemplateHash": "0x1d26cde0a73b635c25d53659196832d69d05766564b0d5fc33dafa40147a33d4",
+      "creationBytecodeHash": "0x49c625e9c0ec3086d21d598de7892fbe6d29f6650fad6d1a31d7d944ddfe209d",
+      "runtimeTemplateHash": "0x5d2204811111d098e5d217499d413610275534e55f5d481b75093374edd81ae2",
       "source": "src/market-v2/core/OmertaPoolManagerV2.sol",
       "sourcePins": {
         "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol": "0x74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2",
@@ -6282,7 +6384,7 @@
         "lib/v4-core/src/types/PoolOperation.sol": "0x7a1a107fc1f2208abb2c9364c8c54e56e98dca27673e9441bed2b949b6382162",
         "lib/v4-core/src/types/Slot0.sol": "0x8b4912fac7e25ea680056748121113f902d56f8b2640f421d5c38d438db11c1b",
         "src/market-v2/IOmertaRestrictedOMRV2.sol": "0xcea3bdf1451b2c4d60903366c75516105762384f00525c44698d84d002443a51",
-        "src/market-v2/core/OmertaPoolManagerV2.sol": "0x5bcace26b68244808d6d300f00e99fdff02944b51008663b97aa72cd97dc1718"
+        "src/market-v2/core/OmertaPoolManagerV2.sol": "0xb04c8e8caeaf17653d247e02ed5093fd40257614130c2605c65c23d8eeafcfdf"
       }
     }
   },
@@ -6485,7 +6587,7 @@
       "sha256Lf": "467f7d0ab7a0a824febe30615795d02281d28d51966d95d99d7582eaa3a62651"
     },
     "src/market-v2/OmertaEthStakingV2.sol": {
-      "sha256Lf": "c3820e66b6f741a33606b4a24ae8298fa7a2441c0863d942546273fdb5dfc382"
+      "sha256Lf": "b3138087992565880ac2de1cbc120219c5ac40a7b36d02f1b817129649e2604e"
     },
     "src/market-v2/OmertaHookV2.sol": {
       "sha256Lf": "fc64eefe4aa0577b94868583ae6c45c742ae72554f49808fe04062cd0c2d5c2f"
@@ -6494,10 +6596,10 @@
       "sha256Lf": "ce29ec75f615068713c66cb54de5d97e62bf494b60a0cc1c93f7dbcaa2e538c3"
     },
     "src/market-v2/OmertaSwapRouterV2.sol": {
-      "sha256Lf": "c8b587ce835134c3edf758a83b1e2c23922bbc28d182011c0df8fec023c91d7e"
+      "sha256Lf": "2fa095d9bd1a27ec7839a1b26a312e04f98861a00d4364c545b7600e85ce1ae1"
     },
     "src/market-v2/core/OmertaPoolManagerV2.sol": {
-      "sha256Lf": "7b94c727c19ed90a8f9e9bf756ed49bcf9be117aaa0cbf5808c87b55f247c2a2"
+      "sha256Lf": "ac2782e7fb91c4027a2d0e2e989b2976d73ffe6ba7f938a179c230f64b131860"
     }
   }
 }

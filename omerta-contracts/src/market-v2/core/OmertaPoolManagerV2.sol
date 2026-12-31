@@ -151,15 +151,15 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
     );
 
     constructor(address omr_, address owner_, address[4] memory recipients_, address rewardsRecipient_) OmertaProtocolFeesV2(owner_) {
-        if (omr_ == address(0) || omr_.code.length == 0 || owner_ == address(0)) {
-            revert InvalidRestrictedConfiguration();
-        }
-        for (uint256 i; i < recipients_.length; ++i) {
+        if (
+            omr_ == address(0) || omr_.code.length == 0 || owner_ == address(0)
+                || rewardsRecipient_ == address(0) || rewardsRecipient_ == address(this)
+        ) revert InvalidRestrictedConfiguration();
+        for (uint256 i; i < 4; ++i) {
             if (recipients_[i] == address(0) || recipients_[i] == address(this)) {
                 revert InvalidRestrictedConfiguration();
             }
         }
-        if (rewardsRecipient_ == address(0) || rewardsRecipient_ == address(this)) revert InvalidRestrictedConfiguration();
         omr = omr_;
         developerRecipient = recipients_[0];
         rwaRecipient = recipients_[1];
@@ -424,8 +424,7 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
 
     /// @inheritdoc IPoolManager
     function take(Currency currency, address to, uint256 amount) external {
-        _checkOperatorUnlocked();
-        _checkCurrency(currency);
+        _checkOperatorUnlockedCurrency(currency);
         unchecked {
             // negation must be safe as amount is not negative
             _accountDelta(currency, -(amount.toInt128()), msg.sender);
@@ -445,8 +444,7 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
 
     /// @inheritdoc IPoolManager
     function clear(Currency currency, uint256 amount) external {
-        _checkOperatorUnlocked();
-        _checkCurrency(currency);
+        _checkOperatorUnlockedCurrency(currency);
         int256 current = currency.getDelta(msg.sender);
         // Because input is `uint256`, only positive amounts can be cleared.
         int128 amountDelta = amount.toInt128();
@@ -459,10 +457,9 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
 
     /// @inheritdoc IPoolManager
     function mint(address to, uint256 id, uint256 amount) external {
-        _checkOperatorUnlocked();
         unchecked {
             Currency currency = CurrencyLibrary.fromId(id);
-            _checkCurrency(currency);
+            _checkOperatorUnlockedCurrency(currency);
             if (!currency.isAddressZero() && _omrView1(IOmertaRestrictedOMRV2.isRecipient.selector, to) != 1) {
                 RestrictedSettlementNotAllowed.selector.revertWith();
             }
@@ -474,9 +471,8 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
 
     /// @inheritdoc IPoolManager
     function burn(address from, uint256 id, uint256 amount) external {
-        _checkOperatorUnlocked();
         Currency currency = CurrencyLibrary.fromId(id);
-        _checkCurrency(currency);
+        _checkOperatorUnlockedCurrency(currency);
         if (!currency.isAddressZero() && amount != 0) _tadd(OMR_NET_SLOT, int256(amount));
         _accountDelta(currency, amount.toInt128(), msg.sender);
         _burnFrom(from, currency.toId(), amount);
@@ -491,9 +487,8 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
 
     // if settling native, integrators should still call `sync` first to avoid DoS attack vectors
     function _settle(address recipient) internal returns (uint256 paid) {
-        _checkOperatorUnlocked();
         Currency currency = CurrencyReserves.getSyncedCurrency();
-        _checkCurrency(currency);
+        _checkOperatorUnlockedCurrency(currency);
 
         // if not previously synced, or the syncedCurrency slot has been reset, expects native currency to be settled
         if (currency.isAddressZero()) {
@@ -575,14 +570,17 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
         _endWithdrawal();
     }
 
-    function _omrView0(bytes4 sel) private view returns (uint256 v) {
-        address token = omr;
+    function _view0(address target, bytes4 sel) private view returns (uint256 v) {
         assembly ("memory-safe") {
             mstore(0, sel)
-            if staticcall(gas(), token, 0, 4, 0, 32) {
+            if staticcall(gas(), target, 0, 4, 0, 32) {
                 if eq(returndatasize(), 32) { v := mload(0) }
             }
         }
+    }
+
+    function _omrView0(bytes4 sel) private view returns (uint256) {
+        return _view0(omr, sel);
     }
 
     function _omrView1(bytes4 sel, address arg) private view returns (uint256 v) {
@@ -711,18 +709,10 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
         }
         address hook = address(key.hooks);
         if (hook == address(0)) return;
-        if (!_isOperator(hook) || (uint160(hook) & FORBIDDEN_HOOK_FLAGS) != 0) {
-            revert RestrictedHookNotAllowed();
-        }
-        bool ok;
-        uint256 pm;
-        assembly ("memory-safe") {
-            mstore(0, shl(224, 0xdc4c90d3)) // bytes4(keccak256("poolManager()"))
-            ok := staticcall(gas(), hook, 0, 4, 0, 32)
-            pm := mload(0)
-            if iszero(eq(returndatasize(), 32)) { ok := 0 }
-        }
-        if (!ok || pm != uint256(uint160(address(this)))) {
+        if (
+            !_isOperator(hook) || (uint160(hook) & FORBIDDEN_HOOK_FLAGS) != 0
+                || _view0(hook, bytes4(0xdc4c90d3)) != uint256(uint160(address(this)))
+        ) {
             revert RestrictedHookNotAllowed();
         }
     }
@@ -747,6 +737,11 @@ contract OmertaPoolManagerV2 is IPoolManager, OmertaProtocolFeesV2, NoDelegateCa
     function _checkOperatorUnlocked() private view {
         _checkRestrictedOperator();
         if (!Lock.isUnlocked()) ManagerLocked.selector.revertWith();
+    }
+
+    function _checkOperatorUnlockedCurrency(Currency currency) private view {
+        _checkOperatorUnlocked();
+        _checkCurrency(currency);
     }
 
     function _callHook(IHooks self, bytes memory data) private returns (bytes memory) {

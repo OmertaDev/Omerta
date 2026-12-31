@@ -906,7 +906,7 @@ function assembleDefiSnapshot(params: {
   const chainMeta = effectiveChainId != null ? CANONICAL_CHAIN_META[effectiveChainId] ?? null : null;
   const explorerBaseUrl = configured ? (chainMeta?.explorerBaseUrl ?? null) : null;
   const networkName = configured
-    ? (chainMeta?.name ?? (effectiveChainId != null ? `Chain ${effectiveChainId}` : 'Robinhood Chain'))
+    ? (chainMeta?.name ?? (effectiveChainId != null ? `Chain ${effectiveChainId}` : 'Ink'))
     : null;
   const oracleState = typeof oracle?.state === 'string' ? oracle.state : null;
   const oracleAlert = typeof oracle?.alert === 'boolean' ? oracle.alert : null;
@@ -958,6 +958,7 @@ function assembleDefiSnapshot(params: {
     },
     swap: {
       available: Boolean(swapCfg && isLive),
+      buyAndStakeAvailable: Boolean(swapCfg && isLive && liveRpc?.staking?.active === true && liveRpc?.staking?.paused !== true),
       router: swapCfg && isLive ? swapCfg.router.address : null,
       omr: swapCfg && isLive ? swapCfg.omr.address : null,
       quotePath: '/v1/swap/quote',
