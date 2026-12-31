@@ -9,6 +9,7 @@ process.env.CLUE_DROP_P = '0';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import vm from 'node:vm';
 import { buildServer } from './server-fixture.js';
 import { runLedgerInvariants } from '../src/invariants.ts';
 import { enqueueMaturedPullNotifications } from '../src/push.ts';
@@ -253,7 +254,85 @@ try {
   assert.ok(ef7.firstCrime >= 1, `firstCrime tracked (got ${ef7.firstCrime})`);
   assert.ok(ef7.pushEnabled >= 1, `pushEnabled tracked (got ${ef7.pushEnabled})`);
 
-  // ── 9. §10.4 Zero-Drift Ledger Invariants ──
+  // ── 9. Wave 10: Zero-Form Caper Entry, Hero X Sign-In, Wordle Scorecard, Admin Funnel, L5 Horizons & Agent Hot Path ──
+  {
+    assert.ok(indexSrc.includes('id="btn-hero-xoauth"') && indexSrc.includes('autoCreateForCaper'),
+      'index.html includes hero X sign-in CTA and zero-form caperAuto character creation');
+    const loaderSrc = fs.readFileSync('public/landing-loader.js', 'utf8');
+    assert.ok(loaderSrc.includes('#btn-hero-xoauth') && loaderSrc.includes('prefetchCity'),
+      'landing-loader.js wires hero X sign-in and intent prefetching');
+    assert.ok(uxProgSrc.includes('formatCaperShareText') && uxProgSrc.includes('Challenge on 𝕏')
+      && uxProgSrc.includes('#1 Human Spot Open Today') && uxProgSrc.includes('number(me?.level) >= 5'),
+      'ux-progression.js provides Wordle-style Caper scorecard, X share, first-human badge, and L5+ Start horizons gate');
+    const adminSrc = fs.readFileSync('public/admin.html', 'utf8');
+    assert.ok(adminSrc.includes('renderEarlyFunnel(fn.earlyFunnel, fn.cohorts)') && adminSrc.includes('guestToCharPct'),
+      'admin.html renders earlyFunnel and cohorts on #p-funnel');
+
+    // Execute OmertaProgressionModel.formatCaperShareText directly
+    const sandbox = { window: {}, document: {}, location: { origin: 'https://www.omerta.fun', search: '' }, navigator: {} };
+    vm.runInNewContext(uxProgSrc, sandbox);
+    const shareText = sandbox.window.OmertaProgressionModel.formatCaperShareText(
+      {
+        seedCode: 'D5RHG3',
+        totalStops: 5,
+        score: 1920,
+        sharePath: '/caper/D5RHG3?ghost=Lucky%20Sal',
+        history: [
+          { play: 'standard', outcome: 'clean' },
+          { play: 'loud', outcome: 'clean' },
+          { play: 'standard', outcome: 'missed' },
+          { play: 'quiet', outcome: 'clean' },
+          { play: 'loud', outcome: 'busted' },
+        ],
+      },
+      { ghostComparison: { ghostName: 'Whisper Moretti', delta: 68, beatGhost: true } },
+      'https://www.omerta.fun',
+    );
+    assert.ok(shareText.includes('OMERTÀ Daily Caper #D5RHG3'), 'shareText header has seed code');
+    assert.ok(shareText.includes('🟩🔥🟨🟩🟥 · 1,920 pts (3/5 clean)'), `shareText grid matches history (got: ${shareText})`);
+    assert.ok(shareText.includes('Beat Whisper Moretti by +68 pts'), 'shareText includes ghost comparison delta');
+    assert.ok(shareText.includes('https://www.omerta.fun/caper/D5RHG3?ghost=Lucky%20Sal'), 'shareText includes challenge link');
+
+    // Agent Turn + Act fast-path without client echoing turnToken + includeTurn: false + OpenAPI schema
+    const openapiRes = await call('GET', '/openapi.json');
+    assert.equal(openapiRes.code, 200);
+    const actProps = openapiRes.body?.paths?.['/v1/agent/act']?.post?.requestBody?.content?.['application/json']?.schema?.properties || {};
+    assert.equal(actProps.turnToken?.maxLength, 32768, 'OpenAPI turnToken maxLength raised to 32768');
+    assert.equal(actProps.includeTurn?.type, 'boolean', 'OpenAPI declares includeTurn option on /v1/agent/act');
+    assert.equal(actProps.compact?.type, 'boolean', 'OpenAPI declares compact option on /v1/agent/act');
+
+    const fastAgent = await mk('FastPath Bot');
+    await pool.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [fastAgent.accountId]);
+    const t1 = await call('GET', '/v1/agent/turn', { token: fastAgent.token });
+    assert.equal(t1.code, 200);
+    assert.ok(t1.body.turnId && t1.body.turnToken, 'agent/turn returns turnId and signed turnToken');
+    const crimeAct = t1.body.actions.find((a) => a.kind === 'crime');
+    assert.ok(crimeAct, 'fresh agent has executable crime action');
+
+    // Execute WITHOUT sending turnToken and with includeTurn: false
+    const act1 = await call('POST', '/v1/agent/act', {
+      token: fastAgent.token,
+      body: { turnId: t1.body.turnId, actionId: crimeAct.id, includeTurn: false },
+    });
+    assert.equal(act1.code, 200, `agent/act fast-path succeeded: ${JSON.stringify(act1.body)}`);
+    assert.equal(act1.body.turn, null, 'includeTurn: false skips post-action turn computation');
+    assert.equal(act1.body.refreshRequired, true, 'includeTurn: false sets refreshRequired=true');
+    const jtiRows = (await pool.query(
+      "SELECT id FROM telemetry WHERE account_id=$1 AND event='agent_turn_action' AND id LIKE 'turn_jti:%'",
+      [fastAgent.accountId],
+    )).rows;
+    assert.equal(jtiRows.length, 1, 'cached recentTurnTokens fast-path consumed JTI without client passing turnToken');
+
+    // Immediate replay of consumed turnId must still return 409 stale_turn
+    const replay = await call('POST', '/v1/agent/act', {
+      token: fastAgent.token,
+      body: { turnId: t1.body.turnId, actionId: crimeAct.id },
+    });
+    assert.equal(replay.code, 409, 'replayed turnId rejected as 409 stale_turn');
+    assert.equal(replay.body.error, 'stale_turn');
+  }
+
+  // ── 10. §10.4 Zero-Drift Ledger Invariants ──
   const inv = await runLedgerInvariants(pool, { alert: false });
   assert.deepEqual(inv.checks.filter((c) => !c.ok), [], `zero §10.4 ledger drift (got ${JSON.stringify(inv.checks.filter((c) => !c.ok))})`);
 

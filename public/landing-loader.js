@@ -10,7 +10,7 @@ export function landingLoader() {
   } catch { /* ignore */ }
   const $ = selector => document.querySelector(selector);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const entries = '#btn-guest, #btn-guest2, #btn-xoauth, #btn-provider, #btn-wallet-onboard, #btn-recover, #btn-email-start, #btn-email-verify';
+  const entries = '#btn-guest, #btn-guest2, #btn-xoauth, #btn-hero-xoauth, #btn-provider, #btn-wallet-onboard, #btn-recover, #btn-email-start, #btn-email-verify';
   const status = $('#guest-status');
   const pendingAssets = new Map();
   let loading = null, ready = false, partial = false, lastTarget = null, unmount = () => {};
@@ -53,6 +53,29 @@ export function landingLoader() {
     pendingAssets.set(url, promise);
     return promise;
   }
+  let prefetched = false, runtimePromise = null;
+  function fetchRuntime() {
+    if (!runtimePromise) {
+      runtimePromise = fetch(CONFIG.runtime, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000) });
+    }
+    return runtimePromise;
+  }
+  function prefetchCity() {
+    if (prefetched || ready || loading || navigator.connection?.saveData) return;
+    prefetched = true;
+    try {
+      void fetchRuntime().catch(() => { runtimePromise = null; });
+      for (const url of (CONFIG.styles || [])) {
+        if (!url || document.head.querySelector(`link[rel="prefetch"][href="${url}"]`)) continue;
+        const link = document.createElement('link');
+        link.rel = 'prefetch';
+        link.as = 'style';
+        link.href = url;
+        document.head.append(link);
+      }
+    } catch { /* prefetch is strictly optional */ }
+  }
+
   function mountLanding() {
     const events = new AbortController(), cleanup = [];
     const listen = (node, type, handler, opts) => node?.addEventListener(type, handler, { ...(opts || {}), signal: events.signal });
@@ -523,6 +546,13 @@ export function landingLoader() {
       cleanup.push(() => { observer?.disconnect(); video?.pause(); video?.remove(); });
     }
 
+    for (const sel of ['#btn-guest', '#btn-guest2', '#btn-hero-caper', '#btn-hero-xoauth']) {
+      const node = $(sel);
+      if (!node) continue;
+      listen(node, 'pointerenter', prefetchCity, { passive: true, once: true });
+      listen(node, 'focus', prefetchCity, { passive: true, once: true });
+    }
+
     return () => { events.abort(); cleanup.forEach(fn => fn()); };
   }
   function failed(error) {
@@ -567,12 +597,14 @@ export function landingLoader() {
     loading = (async () => {
       const landingLink = document.querySelector('link[rel="stylesheet"][href^="/noir-landing.css"]');
       const preCount = Number(CONFIG.preStyleCount || 0);
+      const runtimeReq = fetchRuntime();
+      runtimePromise = null;
       const [, response] = await Promise.all([
         Promise.allSettled([
           ...CONFIG.styles.map((url, idx) => asset(url, true, idx < preCount ? landingLink : null, 1)),
           ...CONFIG.scripts.map(url => asset(url, false, null, 1)),
         ]),
-        fetch(CONFIG.runtime, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000) }),
+        runtimeReq,
       ]);
       if (!response.ok) {
         if (response.status === 409) partial = true;
@@ -609,7 +641,12 @@ export function landingLoader() {
   else {
     fetch('/site-entry.json', { credentials: 'omit', referrerPolicy: 'no-referrer' })
       .then(response => response.ok ? response.json() : null)
-      .then(config => { if (config?.xOAuth === true) $('#xoauth-row')?.classList.remove('hidden'); })
+      .then(config => {
+        if (config?.xOAuth === true) {
+          $('#xoauth-row')?.classList.remove('hidden');
+          $('#btn-hero-xoauth')?.classList.remove('hidden');
+        }
+      })
       .catch(() => {});
     fetch('/v1/blotter?limit=1', { credentials: 'omit', referrerPolicy: 'no-referrer' })
       .then(response => response.ok ? response.json() : null)

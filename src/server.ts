@@ -149,7 +149,7 @@ import {
   territoryBondLockHooks,
   welsherDebtsLockHooks,
 } from './agent-dispatch.ts';
-import { agentTurn, characterStateFingerprint, verifyTurnToken } from './agentturn.ts';
+import { agentTurn, characterStateFingerprint, forgetTurnToken, lookupTurnToken, rememberTurnToken, verifyTurnToken } from './agentturn.ts';
 import { cityWireLine, postCityWire } from './citywire.ts';
 import { bulletinPublic } from './bulletin.ts';
 import { rateLimitsEnabled, initRateLimiter, closeRateLimiter, checkRateLimit, checkAuthRateLimit, checkReadLimit, checkPublicRateLimit, checkObservationLimit } from './ratelimit.ts';
@@ -2637,7 +2637,9 @@ export async function buildServer() {
       turnContext: { ch, acct: h.acct, owned: h.owned },
     }));
     const { ch, acct, owned } = observed.turnContext;
-    return agentTurn(pool, ch, acct, owned, { onlineAccounts: cluster.onlineAccounts(), compact });
+    const turn = await agentTurn(pool, ch, acct, owned, { onlineAccounts: cluster.onlineAccounts(), compact });
+    if (!compact && turn?.turnId && turn?.turnToken) rememberTurnToken(turn.turnId, turn.turnToken);
+    return turn;
   };
   app.get('/v1/agent/turn', { preHandler: auth }, async (req: DomainValue) => {
     const compact = req.query?.compact === '1' || req.query?.compact === 'true';
@@ -2652,13 +2654,15 @@ export async function buildServer() {
     actionId: DomainValue,
     turnToken?: DomainValue,
   ) => {
-    if (turnToken) {
-      const verified = verifyTurnToken(turnToken);
+    const effectiveTurnToken = turnToken || lookupTurnToken(String(turnId || ''));
+    if (effectiveTurnToken) {
+      const verified = verifyTurnToken(effectiveTurnToken);
       if (
         verified
         && verified.turnId === turnId
         && verified.accountId === ch.account_id
         && verified.characterId === ch.id
+        && (!verified.compact || Boolean(turnToken))
         && typeof verified.jti === 'string'
         && verified.jti.length > 0
       ) {
@@ -2750,11 +2754,13 @@ export async function buildServer() {
       blockerCodes,
     };
     if (consumedJti) {
+      forgetTurnToken(String(turnId || ''));
       await client.query(
         'INSERT INTO telemetry (id, account_id, event, props) VALUES ($1,$2,$3,$4)',
         [`turn_jti:${consumedJti}`, ch.account_id, 'agent_turn_action', JSON.stringify(trackProps)],
       );
     } else {
+      forgetTurnToken(String(turnId || ''));
       await G.track(client, ch.account_id, 'agent_turn_action', trackProps);
     }
     const autoExecuteHeistId = result?.ok && (action.kind === 'heist_commit' || (action.kind === 'heist_join' && action.body?.commit))
@@ -2767,6 +2773,7 @@ export async function buildServer() {
     const turnToken = typeof req.body?.turnToken === 'string' ? req.body.turnToken : undefined;
     const actionId = typeof req.body?.actionId === 'string' ? req.body.actionId : '';
     const compact = req.body?.compact === true || req.query?.compact === '1';
+    const includeTurn = req.body?.includeTurn !== false && req.query?.includeTurn !== '0';
     if (!turnId || !actionId) throw new G.GameError('invalid_turn', 'Send both turnId and actionId from the latest agent turn.');
     if (!/^turn_[0-9a-f]{64}$/.test(turnId)) {
       let turn: DomainValue = null;
@@ -2927,8 +2934,10 @@ export async function buildServer() {
       }
     }
     let turn: DomainValue = null;
-    try { turn = await readAgentTurn(req.user.sub, { compact }); }
-    catch (e: DomainValue) { console.error('agent post-action turn refresh (non-fatal)', e?.code || e); }
+    if (includeTurn) {
+      try { turn = await readAgentTurn(req.user.sub, { compact }); }
+      catch (e: DomainValue) { console.error('agent post-action turn refresh (non-fatal)', e?.code || e); }
+    }
     return { actionId, result: actionResult, turn, refreshRequired: !turn, ...(viralHook ? { viralHook } : {}) };
   });
   app.get('/v1/arena', async (req: DomainValue, reply: DomainValue) =>
