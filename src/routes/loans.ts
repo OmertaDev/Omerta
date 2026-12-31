@@ -139,6 +139,25 @@ export function register(rawApp: FastifyInstance, { pool, auth, modAuth, welsher
   };
   app.get('/v1/auction', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Auction.auctionBoard(ch, client, h)));
+  app.get('/v1/auction/cash', { preHandler: auth }, async (req) =>
+    Auction.cashAuctionBoard(pool, subOf(req)));
+  app.post('/v1/auction/cash/bid', { preHandler: auth }, async (req) => {
+    const sub = subOf(req);
+    const prelocked = new Set<string>();
+    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Auction.bidCashAuction(ch, req.body?.amount, client, h, prelocked), {
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        prelocked.clear();
+        const callerId = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [sub])).rows[0]?.id;
+        const liveLot = (await client.query("SELECT bidder_character FROM cash_auctions WHERE status='live' ORDER BY closes_at DESC LIMIT 1")).rows[0];
+        const ids = [...new Set([callerId, liveLot?.bidder_character].filter(Boolean).map(String))].sort();
+        for (const cid of ids) {
+          await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+          prelocked.add(cid);
+        }
+      },
+    });
+  });
   app.post('/v1/auction/:lotId/bid', { preHandler: auth }, async (req) => {
     const sub = subOf(req);
     const lock = lockAuctionBidder('SELECT bidder FROM auctions WHERE lot_id=$1', req.params.lotId, sub);

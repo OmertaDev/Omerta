@@ -2,7 +2,7 @@
 // THE COMMISSION (design: omerta-commission-design.md). The top-SEATS families by standing vote
 import crypto from 'node:crypto';
 import { GameError, bus, gainRespect, ledger } from './game.ts';
-import { COMMISSION, COMMISSION_ORDINANCES, ordinanceOf, decreeOf, weekOf, dayOf, seasonIdxOf, statesmanRankOf, TICKER_BALLOT, jailed, safeHoused, witproActive, usd, coolLeft, coolWait, dynastyCrownPerksOf } from './rules.ts';
+import { COMMISSION, COMMISSION_ORDINANCES, COMMISSION_STIPEND, ordinanceOf, decreeOf, weekOf, dayOf, seasonIdxOf, statesmanRankOf, TICKER_BALLOT, jailed, safeHoused, witproActive, usd, coolLeft, coolWait, dynastyCrownPerksOf } from './rules.ts';
 import { approvedStockTokenCatalog } from './stockcatalog.ts';
 import { referendumBoard } from './referendum.ts';
 
@@ -70,6 +70,74 @@ async function overrideWeightOf(db: Queryable, week: DomainValue) {
   return w;
 }
 
+async function stipendWeightBonusMap(db: Queryable, week: DomainValue, gangIds: readonly string[]): Promise<Record<string, number>> {
+  const clean = [...new Set(gangIds.map((g) => String(g || '')).filter(Boolean))];
+  if (!clean.length) return {};
+  try {
+    const rows = (await db.query(
+      'SELECT gang_id, weight_bonus FROM commission_stipends WHERE week=$1 AND gang_id = ANY($2::text[]) AND weight_bonus > 0',
+      [week, clean],
+    )).rows;
+    const out: Record<string, number> = {};
+    for (const r of rows) out[String(r.gang_id)] = Math.min(COMMISSION_STIPEND.MAX_WEIGHT_BONUS, Math.max(0, Number(r.weight_bonus || 0)));
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export async function payCommissionStipend(ch: CharacterRecord, rawAmount: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No paying Commission stipends from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before wiring Commission stipends.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No Commission lobbying under witness protection.');
+  if (!h.owned.gangId || (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')) {
+    throw new GameError('rank', 'Only the boss or underboss authorizes Commission lobby stipends.');
+  }
+  const amount = Math.floor(Number(rawAmount));
+  if (!Number.isFinite(amount) || amount < COMMISSION_STIPEND.MIN_CASH || amount > COMMISSION_STIPEND.MAX_CASH) {
+    throw new GameError('amount', `Commission stipends run ${usd(COMMISSION_STIPEND.MIN_CASH)}–${usd(COMMISSION_STIPEND.MAX_CASH)}.`);
+  }
+  const { g, role } = await lockGangForRole(client, ch, h.owned.gangId);
+  if (role !== 'boss' && role !== 'underboss') {
+    throw new GameError('rank', 'Only the boss or underboss authorizes Commission lobby stipends.');
+  }
+  if (Number(g.treasury || 0) < amount) {
+    throw new GameError('treasury', `Treasury short (${usd(Math.floor(Number(g.treasury || 0)))} on hand; need ${usd(amount)}).`);
+  }
+  const week = weekOf();
+  const season = seasonIdxOf();
+  const curRow = (await client.query(
+    'SELECT amount FROM commission_stipends WHERE week=$1 AND gang_id=$2 FOR UPDATE',
+    [week, g.id],
+  )).rows[0];
+  const prevAmt = Math.max(0, Math.floor(Number(curRow?.amount || 0)));
+  if (prevAmt + amount > COMMISSION_STIPEND.MAX_CASH) {
+    throw new GameError('cap', `Weekly stipend cap is ${usd(COMMISSION_STIPEND.MAX_CASH)} (${usd(COMMISSION_STIPEND.MAX_CASH - prevAmt)} remaining this week).`);
+  }
+  const nextAmt = prevAmt + amount;
+  const weightBonus = Math.min(COMMISSION_STIPEND.MAX_WEIGHT_BONUS, Math.floor(nextAmt / COMMISSION_STIPEND.STEP_CASH));
+  await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [g.id, amount]);
+  await ledger(client, { currency: 'cash', amount: -amount, reason: 'commission:stipend', counterparty: g.id });
+  await client.query(
+    `INSERT INTO commission_stipends (week, season, gang_id, amount, weight_bonus, updated_at)
+     VALUES ($1, $2, $3, $4, $5, now())
+     ON CONFLICT (week, gang_id) DO UPDATE
+       SET amount = $4, weight_bonus = $5, season = $2, updated_at = now()`,
+    [week, season, g.id, nextAmt, weightBonus],
+  );
+  await bumpStatecraft(client, ch.account_id, Math.max(5, Math.floor(amount / 100_000) * 5));
+  await h.track(client, ch.account_id, 'commission_stipend', { gangId: g.id, week, amount, total: nextAmt, weightBonus });
+  return {
+    ok: true,
+    op: 'commission_stipend',
+    week,
+    amount,
+    totalWeekAmount: nextAmt,
+    weightBonus,
+    treasury: Math.floor(Number(g.treasury || 0)) - amount,
+  };
+}
+
 export const SEASON_CHAMPION_STANDING_MULT = 1.15;
 
 export const commissionStandingOf = (
@@ -117,7 +185,12 @@ export async function seatedGangs(db: Queryable) {
                 JOIN characters c ON c.account_id = mc.account_id AND c.alive
                 JOIN gang_members gm ON gm.character_id = c.id
                WHERE gm.gang_id = g.id
-            ), 0) ELSE 0 END AS active_monument_contrib
+            ), 0) ELSE 0 END AS active_monument_contrib,
+            COALESCE((
+              SELECT SUM(cs.amount)
+                FROM commission_stipends cs
+               WHERE cs.gang_id = g.id AND cs.season = $1
+            ), 0) AS season_stipend_cash
        FROM gangs g
       WHERE NOT g.npc_flag`,
     [curSeason],
@@ -133,8 +206,10 @@ export async function seatedGangs(db: Queryable) {
         Number(r.active_monument_contrib || 0),
       );
       const seasonCartel = Number(r.season_cartel_damage || 0);
+      const seasonStipend = Math.max(0, Math.floor(Number(r.season_stipend_cash || 0)));
       const seasonCivic = (seasonMonument > 0 ? Math.floor(Math.sqrt(seasonMonument / 1000) * 1000) : 0)
-        + (seasonCartel > 0 ? Math.floor(Math.sqrt(seasonCartel) * 50) : 0);
+        + (seasonCartel > 0 ? Math.floor(Math.sqrt(seasonCartel) * 50) : 0)
+        + Math.floor(seasonStipend / 20);
       const seasonCrowns = Math.max(0, Math.floor(Number(r.season_crowns || 0)));
       const rawStanding = String(r.raw_standing ?? r.standing ?? '0').replace(/\..*$/, '');
       const standing = r.season_tribute === undefined && r.standing !== undefined
@@ -165,7 +240,12 @@ export async function seatedGangs(db: Queryable) {
     })
     .slice(0, COMMISSION.SEATS);
   const bonusMap = await familyCrownVoteBonusMap(db, ranked.map((s) => String(s.id)));
-  return ranked.map((s) => ({ ...s, crownVoteBonus: bonusMap[String(s.id)] || 0 }));
+  const stipendMap = await stipendWeightBonusMap(db, weekOf(), ranked.map((s) => String(s.id)));
+  return ranked.map((s) => ({
+    ...s,
+    crownVoteBonus: bonusMap[String(s.id)] || 0,
+    stipendVoteBonus: stipendMap[String(s.id)] || 0,
+  }));
 }
 
 async function rankedBallots(db: Queryable, week: DomainValue) {
@@ -175,10 +255,12 @@ async function rankedBallots(db: Queryable, week: DomainValue) {
     .sort((a: DomainValue, b: DomainValue) => b.standing - a.standing || (a.gang_id < b.gang_id ? -1 : 1))
     .slice(0, COMMISSION.SEATS);
   const bonusMap = await familyCrownVoteBonusMap(db, top.map((r) => String(r.gang_id)));
+  const stipendMap = await stipendWeightBonusMap(db, week, top.map((r) => String(r.gang_id)));
   return top.map((r: DomainValue, i: DomainValue) => ({
     ...r,
     crownVoteBonus: bonusMap[String(r.gang_id)] || 0,
-    weight: (COMMISSION.SEATS - i) + (bonusMap[String(r.gang_id)] || 0),
+    stipendVoteBonus: stipendMap[String(r.gang_id)] || 0,
+    weight: (COMMISSION.SEATS - i) + (bonusMap[String(r.gang_id)] || 0) + (stipendMap[String(r.gang_id)] || 0),
   }));
 }
 
@@ -812,8 +894,9 @@ export async function commissionBoard(pool: DbPool) {
       name: s.name,
       tag: s.tag,
       standing: Number(s.standing),
-      weight: (COMMISSION.SEATS - i) + Number(s.crownVoteBonus || 0),
+      weight: (COMMISSION.SEATS - i) + Number(s.crownVoteBonus || 0) + Number(s.stipendVoteBonus || 0),
       crownVoteBonus: Number(s.crownVoteBonus || 0),
+      stipendVoteBonus: Number(s.stipendVoteBonus || 0),
       seasonCrowns: Number(s.seasonCrowns || 0),
       championStandingBonus: Boolean(s.championStandingBonus),
     })),

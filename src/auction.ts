@@ -1,10 +1,11 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE AUCTION HOUSE ("the sit-down") — the COMPETITIVE, RECURRING $OMR sink. Weekly server-drawn lots
 import crypto from 'node:crypto';
-import { GameError, ledger, notify } from './game.ts';
-import { AUCTION, activeGearOf, auctionLotsOf, gearOf, weekOf, collectionSetsOf, collectorRankOf, jailed } from './rules.ts';
+import { GameError, bus, ledger, notify } from './game.ts';
+import { AUCTION, CASH_AUCTION, activeGearOf, auctionLotsOf, cashAuctionCycleOf, cashAuctionLotOf, gearOf, weekOf, collectionSetsOf, collectorRankOf, hospitalized, jailed, safeHoused, usd, witproActive } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { bumpPrestige, estateBonusesOf, patronOfSeason } from './estate.ts';
+import { grantHotLootItem, pickHotLootItemFromRoll } from './hotloot.ts';
 
 function mapAuctionLot(l: DomainValue, byLot: Record<string, DomainValue>, accountId: DomainValue) {
   const r = byLot[l.id];
@@ -432,4 +433,202 @@ export async function sweepConsignments(pool: DbPool) {
     finally { client.release(); }
   }
   return { sold, unsold, burned };
+}
+
+// ══════════ WAVE 10 — 72-HOUR HIGH-ROLLER CASH-ONLY BLACK-LEDGER AUCTION ══════════
+
+async function ensureCurrentCashAuction(db: PoolClientLike | DbPool) {
+  const spec = cashAuctionLotOf();
+  await db.query(
+    `INSERT INTO cash_auctions (lot_id, cycle_id, perk_id, title, blurb, min_bid, current_bid, status, closes_at)
+     VALUES ($1, $2, $3, $4, $5, $6, 0, 'live', $7)
+     ON CONFLICT (lot_id) DO NOTHING`,
+    [spec.lotId, spec.cycleId, spec.perkId, spec.title, spec.blurb, spec.minBid, spec.closesAt],
+  );
+  return spec;
+}
+
+export async function cashAuctionBoard(db: PoolClientLike | DbPool, accountId: string | null = null) {
+  const spec = cashAuctionLotOf();
+  const row = (await db.query('SELECT * FROM cash_auctions WHERE lot_id=$1', [spec.lotId])).rows[0];
+  const curBid = Number(row?.current_bid || 0);
+  const minNext = curBid > 0 ? Math.ceil(curBid * (1 + CASH_AUCTION.MIN_RAISE_BPS / 10000)) : Number(row?.min_bid || spec.minBid);
+  const closesAt = row?.closes_at ? new Date(row.closes_at) : spec.closesAt;
+  const recent = (await db.query(
+    `SELECT lot_id, title, perk_id, current_bid, bidder_name, settled_at
+       FROM cash_auctions
+      WHERE status = 'settled' AND current_bid > 0
+      ORDER BY settled_at DESC
+      LIMIT 5`,
+  )).rows;
+  const activePerks = accountId
+    ? (await db.query(
+      'SELECT perk_id, label, expires_at FROM cash_auction_perks WHERE account_id=$1 AND expires_at > now() ORDER BY expires_at DESC',
+      [accountId],
+    )).rows
+    : [];
+  return {
+    lot: {
+      lotId: String(row?.lot_id || spec.lotId),
+      cycleId: Number(row?.cycle_id ?? spec.cycleId),
+      perkId: String(row?.perk_id || spec.perkId),
+      title: String(row?.title || spec.title),
+      blurb: String(row?.blurb || spec.blurb),
+      minBid: Number(row?.min_bid || spec.minBid),
+      currentBid: curBid,
+      minNext,
+      leaderName: row?.bidder_name ? String(row.bidder_name) : null,
+      youLead: Boolean(accountId && row?.bidder_account && String(row.bidder_account) === String(accountId)),
+      status: String(row?.status || 'live'),
+      closesAt: closesAt.toISOString(),
+      closesInSeconds: Math.max(0, Math.ceil((closesAt.getTime() - Date.now()) / 1000)),
+    },
+    activePerks: activePerks.map((p: DomainValue) => ({
+      perkId: String(p.perk_id),
+      label: String(p.label),
+      expiresAt: new Date(p.expires_at).toISOString(),
+    })),
+    recentWinners: recent.map((w: DomainValue) => ({
+      lotId: String(w.lot_id),
+      title: String(w.title),
+      perkId: String(w.perk_id),
+      winningBid: Math.floor(Number(w.current_bid || 0)),
+      winner: w.bidder_name ? String(w.bidder_name) : null,
+      settledAt: w.settled_at ? new Date(w.settled_at).toISOString() : null,
+    })),
+  };
+}
+
+export async function bidCashAuction(
+  ch: CharacterRecord,
+  rawAmount: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelockedChars?: Set<string>,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'No bidding the Black Ledger from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No bidding the Black Ledger from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before bidding the Black Ledger.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No Black Ledger auctions under witness protection.');
+
+  const spec = await ensureCurrentCashAuction(client);
+  const amt = Math.floor(Number(rawAmount));
+  if (!Number.isFinite(amt) || amt <= 0) throw new GameError('amount', 'Enter a positive cash bid.');
+
+  const row = (await client.query('SELECT * FROM cash_auctions WHERE lot_id=$1 FOR UPDATE', [spec.lotId])).rows[0];
+  if (!row || row.status !== 'live' || new Date(row.closes_at).getTime() <= Date.now()) {
+    throw new GameError('closed', 'That Black-Ledger lot has closed.');
+  }
+  const curBid = Math.floor(Number(row.current_bid || 0));
+  const prevCharId = row.bidder_character ? String(row.bidder_character) : null;
+  const prevAcctId = row.bidder_account ? String(row.bidder_account) : null;
+  if (prevCharId && prevCharId !== String(ch.id) && prelockedChars && !prelockedChars.has(prevCharId)) {
+    throw new GameError('contention', 'Another bid just landed on the Black Ledger — retry.');
+  }
+  const minBid = curBid > 0 ? Math.ceil(curBid * (1 + CASH_AUCTION.MIN_RAISE_BPS / 10000)) : Number(row.min_bid || spec.minBid);
+  if (amt < minBid) throw new GameError('low', `The bid to beat is ${usd(minBid)}.`);
+
+  const sameChar = prevCharId === String(ch.id);
+  const netNeeded = sameChar ? Math.max(0, amt - curBid) : amt;
+  if (Number(ch.cash || 0) < netNeeded) {
+    throw new GameError('cash', `Need ${usd(netNeeded)} in pocket cash to take the lead.`);
+  }
+
+  ch.cash = Number(ch.cash) - amt;
+  await ledger(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'cash_auction:bid', counterparty: spec.lotId });
+
+  if (curBid > 0 && prevCharId) {
+    if (sameChar) {
+      ch.cash = Number(ch.cash) + curBid;
+      await ledger(client, { characterId: ch.id, currency: 'cash', amount: curBid, reason: 'cash_auction:refund', counterparty: spec.lotId });
+    } else {
+      const prevRow = (await client.query('SELECT id, alive FROM characters WHERE id=$1', [prevCharId])).rows[0];
+      let refundCharId: string | null = prevRow?.alive ? String(prevRow.id) : null;
+      if (!refundCharId && prevAcctId) {
+        const heir = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [prevAcctId])).rows[0];
+        if (heir?.id) refundCharId = String(heir.id);
+      }
+      if (refundCharId) {
+        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [refundCharId, curBid]);
+        await ledger(client, { characterId: refundCharId, currency: 'cash', amount: curBid, reason: 'cash_auction:refund', counterparty: spec.lotId });
+        const closesInSeconds = Math.max(0, Math.ceil((new Date(row.closes_at).getTime() - Date.now()) / 1000));
+        await notify(client, refundCharId, 'cash_auction_outbid', { title: row.title, by: amt, bidder: ch.name, closesInSeconds });
+      } else {
+        await ledger(client, { currency: 'cash', amount: -curBid, reason: 'cash_auction:win', counterparty: prevAcctId || spec.lotId });
+      }
+    }
+  }
+
+  await client.query(
+    `UPDATE cash_auctions
+        SET current_bid=$2, bidder_account=$3, bidder_character=$4, bidder_name=$5
+      WHERE lot_id=$1`,
+    [spec.lotId, amt, ch.account_id, ch.id, ch.name],
+  );
+  bus.emit('streets', { type: 'cash_auction_bid', lot: row.title, bidder: ch.name, bid: amt });
+  await h.track(client, ch.account_id, 'cash_auction_bid', { lotId: spec.lotId, bid: amt });
+  return {
+    ok: true,
+    op: 'cash_auction_bid',
+    lotId: spec.lotId,
+    title: String(row.title),
+    bid: amt,
+    minNext: Math.ceil(amt * (1 + CASH_AUCTION.MIN_RAISE_BPS / 10000)),
+    youLead: true,
+  };
+}
+
+export async function sweepCashAuctions(pool: DbPool, opts: { forceCycleId?: number } = {}) {
+  const due = opts.forceCycleId != null
+    ? (await pool.query("SELECT lot_id FROM cash_auctions WHERE status='live' AND cycle_id=$1 ORDER BY lot_id", [opts.forceCycleId])).rows
+    : (await pool.query("SELECT lot_id FROM cash_auctions WHERE status='live' AND closes_at <= now() ORDER BY lot_id")).rows;
+  let settled = 0;
+  let burned = 0;
+  for (const { lot_id } of due) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const row = (await client.query("SELECT * FROM cash_auctions WHERE lot_id=$1 AND status='live' FOR UPDATE", [lot_id])).rows[0];
+      if (!row) { await client.query('COMMIT'); continue; }
+      const bid = Math.floor(Number(row.current_bid || 0));
+      if (row.bidder_account && bid > 0) {
+        await ledger(client, { currency: 'cash', amount: -bid, reason: 'cash_auction:win', counterparty: row.bidder_account });
+        const expiresAt = new Date(Date.now() + CASH_AUCTION.PERK_DAYS * 24 * 3600 * 1000);
+        await client.query(
+          `INSERT INTO cash_auction_perks (account_id, perk_id, label, lot_id, expires_at, granted_at)
+           VALUES ($1, $2, $3, $4, $5, now())
+           ON CONFLICT (account_id, perk_id) DO UPDATE
+             SET label = EXCLUDED.label, lot_id = EXCLUDED.lot_id, expires_at = GREATEST(cash_auction_perks.expires_at, EXCLUDED.expires_at), granted_at = now()`,
+          [row.bidder_account, row.perk_id, row.title, row.lot_id, expiresAt],
+        );
+        await client.query(
+          'UPDATE account_persistent SET prestige = COALESCE(prestige, 0) + 50 WHERE account_id=$1',
+          [row.bidder_account],
+        );
+        const winChar = (await client.query('SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1', [row.bidder_account])).rows[0];
+        if (winChar) {
+          if (row.perk_id === 'immortal_relic_crate') {
+            const ap = (await client.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [row.bidder_account])).rows[0];
+            const relicDef = pickHotLootItemFromRoll({ isHuman: !ap?.agent_flag, minTier: 'epic' });
+            if (relicDef) {
+              await grantHotLootItem(client, winChar as CharacterRecord, relicDef, { source: 'cash_auction' });
+            }
+          }
+          await notify(client, winChar.id, 'cash_auction_won', { title: row.title, bid, perkId: row.perk_id });
+        }
+        bus.emit('streets', { type: 'cash_auction_won', title: row.title, winner: row.bidder_name || 'High Roller', bid });
+        burned += bid;
+      }
+      await client.query("UPDATE cash_auctions SET status='settled', settled_at=now() WHERE lot_id=$1", [lot_id]);
+      await client.query('COMMIT');
+      settled++;
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[sweepCashAuctions]', lot_id, e?.message || e);
+    } finally {
+      client.release();
+    }
+  }
+  await ensureCurrentCashAuction(pool).catch(() => {});
+  return { settled, burned, cycleId: cashAuctionCycleOf() };
 }

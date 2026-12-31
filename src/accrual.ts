@@ -2,7 +2,7 @@ import type { CharacterRecord, DomainValue } from './types.ts';
 // §7.1 of the spec — lazy accrual. Runs inside the caller's transaction,
 import { CONSTANTS, LAW, levelOf, rankIdxOf, cityEventOf, cityLawEventOf, dayOf,
          assetIncome, assetEnergyCap, drugOf, crewCold, envelopeActive, foundationBleedMult , seasonModOf, KITCHEN, M4, PACING, pathFx, racketIncomeLeveled,
-         energyCapOf, nerveCapOf, nerveRegenRateOf, ladderFx, witproActive } from './rules.ts';
+         energyCapOf, nerveCapOf, nerveRegenRateOf, ladderFx, witproActive, racketOverheadOf, bankVaultFeeOf, wealthScrutinyRateOf } from './rules.ts';
 
 function bankAfterInterest(principal: DomainValue, eligibleMs: DomainValue) {
   const elapsedPeriods = eligibleMs / CONSTANTS.BANK_PERIOD_MS;
@@ -69,8 +69,12 @@ export function accrue(ch: CharacterRecord, acct: DomainValue = null, ctx: Domai
   bankCredit -= bankEligibleMs;
   ch.bank_credit_ms = Math.round(bankCredit);
   const bankBefore = Number(ch.bank);
-  ch.bank = bankAfterInterest(bankBefore, bankEligibleMs);
-  ch._bankInterest = Number(ch.bank) - bankBefore;
+  const bankWithInterest = bankAfterInterest(bankBefore, bankEligibleMs);
+  const bankInterest = bankWithInterest - bankBefore;
+  const vaultFee = bankVaultFeeOf(bankBefore, capped, bankInterest);
+  ch.bank = Math.max(0, bankWithInterest - vaultFee);
+  ch._bankInterest = bankInterest;
+  ch._bankVaultFee = vaultFee;
 
   const refillPerMs = CONSTANTS.RACKET_DAILY_CAP_MS / 86400000;
   const burst = CONSTANTS.OFFLINE_CAP_MS;
@@ -85,8 +89,10 @@ export function accrue(ch: CharacterRecord, acct: DomainValue = null, ctx: Domai
   const neonBonusMs = held.includes('neon') ? eligibleMs
     : (ctx.deedHeld || []).includes('neon') ? Math.min(eligibleMs, deedActiveMs) : 0;
   const income = Math.floor(incPerMin * ((eligibleMs + neonBonusMs * 0.15) / 60000));
+  const overhead = racketOverheadOf(income, incPerMin * 60, lvl);
   ch._accruedIncome = income;                 // surfaced so the caller ledgers it
-  if (income > 0) ch.cash = Number(ch.cash) + income;
+  ch._racketOverhead = overhead;              // progressive street overhead on >$50k/hr empires (Lv25+)
+  if (income - overhead > 0) ch.cash = Number(ch.cash) + (income - overhead);
 
   ch.heat = Math.max(0, Number(ch.heat || 0) - 1 * dtMin * (ev.heatDecay || 1));
 
@@ -152,7 +158,10 @@ export function accrue(ch: CharacterRecord, acct: DomainValue = null, ctx: Domai
     const hv = Number(ch.heat);
     const evMult = LAW.EXPOSURE_EVENT[lawEv.id] ?? 1;
     const enveloped = envelopeActive(ch, now.getTime());
-    const gain = Math.max(0, hv - LAW.WATCH) * cappedMin * LAW.EXPOSURE_RATE * evMult * (enveloped ? LAW.ENVELOPE_GAIN_MULT : 1)
+    const heatGain = Math.max(0, hv - LAW.WATCH) * cappedMin * LAW.EXPOSURE_RATE;
+    const liquidWealth = Number(ch.cash || 0) + Number(ch.bank || 0);
+    const wealthGain = wealthScrutinyRateOf(lvl, liquidWealth) * cappedMin;
+    const gain = (heatGain + wealthGain) * evMult * (enveloped ? LAW.ENVELOPE_GAIN_MULT : 1)
       * (seasonModOf().lawGainMult || 1);
     const bleedMult = (enveloped ? LAW.ENVELOPE_BLEED_MULT : 1) * foundationBleedMult(ctx.foundationTier || 0);
     const bleed = dtMin * LAW.EXPOSURE_DECAY * bleedMult;

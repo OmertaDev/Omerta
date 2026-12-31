@@ -13,13 +13,16 @@ import { getDaily } from './growth.ts';
 import { hustleBoard } from './hustle.ts';
 import { cornerBoard } from './corner.ts';
 import { regimenBoard } from './regimen.ts';
-import { CONSTANTS, DUELS, ENDGAME_MILESTONES, HALFTIME_CUP_DAY, HOT_LOOT_CONFIG, OPENING_SPRINT_DAYS, PACING, ROAD_TO_30_MILESTONES, cleanHandsRankOf, dailyLiveFor, duelDivisionOf, flashpointOf, hospitalized, hotLootItemOf, jailed, levelOf, pathFx, safeHoused, seasonActOf, seasonDayOf, seasonDaysLeft, seasonIdxOf, usd, witproActive } from './rules.ts';
+import { CONSTANTS, DUELS, ENDGAME_MILESTONES, HALFTIME_CUP_DAY, HOT_LOOT_CONFIG, OPENING_SPRINT_DAYS, PACING, ROAD_TO_30_MILESTONES, cleanHandsRankOf, dailyLiveFor, duelDivisionOf, flashpointOf, hospitalized, hotLootItemOf, jailed, levelOf, marqueeOfDay, pathFx, safeHoused, seasonActOf, seasonDayOf, seasonDaysLeft, seasonIdxOf, usd, witproActive } from './rules.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
 import { accrued, decayedScrutiny, isCold, isTorched } from './business.ts';
 import { dailyCaperSeedOf } from './caper.ts';
 import { comebackBoard } from './comeback.ts';
 import { flashpointCoopBoard } from './flashpoints.ts';
 import { territoryOf } from './territory.ts';
+import { weeklyPeerRivalOf } from './rivals.ts';
+import { weeklyOperationsCupBoard } from './season.ts';
+import { cashAuctionBoard } from './auction.ts';
 
 export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: ActionContext) {
   let streak: DomainValue;
@@ -40,9 +43,15 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   let cloudShiftRow: Record<string, unknown> | null = null;
   let starterJobsDone = 0;
   let caperDoneToday = false;
+  let weeklyRival: DomainValue = null;
+  let weeklyCircuit: DomainValue = null;
+  let cashAuction: DomainValue = null;
   const acctId = String(h?.accountId || ch.account_id || '');
   const curLvlEarly = levelOf(Number(ch.respect || 0));
   const todayCaperCode = dailyCaperSeedOf();
+  const qWeeklyRival = () => weeklyPeerRivalOf(client, ch).catch(() => null);
+  const qWeeklyCircuit = () => weeklyOperationsCupBoard(client).catch(() => null);
+  const qCashAuction = () => cashAuctionBoard(client, acctId).catch(() => null);
   const qCaperDone = () => client.query(
     "SELECT 1 FROM daily_caper_runs WHERE account_id=$1 AND seed_code=$2 AND status <> 'active' LIMIT 1",
     [acctId, todayCaperCode],
@@ -80,7 +89,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
   );
 
   if (h?.readOnly) {
-    const [sRes, dRes, hRes, cRes, rRes, srRes, dbRes, bzRes, btRes, cvRes, uiRes, trRes, fpRes, tbRes, nfRes, csRes, sjRes, cpRes] = await Promise.all([
+    const [sRes, dRes, hRes, cRes, rRes, srRes, dbRes, bzRes, btRes, cvRes, uiRes, trRes, fpRes, tbRes, nfRes, csRes, sjRes, cpRes, wrRes, wcRes, caRes] = await Promise.all([
       streakBoard(ch, client),
       getDaily(client, ch.id),
       hustleBoard(ch, client),
@@ -99,6 +108,9 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       qCloudShift(),
       qStarterJobs(),
       qCaperDone(),
+      qWeeklyRival(),
+      qWeeklyCircuit(),
+      qCashAuction(),
     ]);
     streak = sRes;
     daily = dRes;
@@ -118,6 +130,9 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     cloudShiftRow = (csRes.rows[0] as Record<string, unknown> | undefined) || null;
     starterJobsDone = Number((sjRes.rows[0] as { n?: unknown } | undefined)?.n || 0);
     caperDoneToday = (cpRes.rows?.length || 0) > 0;
+    weeklyRival = wrRes;
+    weeklyCircuit = wcRes;
+    cashAuction = caRes;
   } else {
     streak = await streakBoard(ch, client);
     daily = await getDaily(client, ch.id);
@@ -137,6 +152,9 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     cloudShiftRow = ((await qCloudShift()).rows[0] as Record<string, unknown> | undefined) || null;
     starterJobsDone = Number(((await qStarterJobs()).rows[0] as { n?: unknown } | undefined)?.n || 0);
     caperDoneToday = ((await qCaperDone()).rows?.length || 0) > 0;
+    weeklyRival = await qWeeklyRival();
+    weeklyCircuit = await qWeeklyCircuit();
+    cashAuction = await qCashAuction();
   }
   const items: DomainValue[] = [];
 
@@ -698,6 +716,10 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       todayCaperCode,
       caperDoneToday,
       comeback,
+      marquee: marqueeOfDay(),
+      weeklyCircuit,
+      weeklyRival,
+      cashAuction: cashAuction?.lot || null,
     },
     horizons: {
       horizons: [nowHorizon, tonightHorizon, seasonHorizon],

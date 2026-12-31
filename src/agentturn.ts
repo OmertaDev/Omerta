@@ -1,7 +1,8 @@
 import type { AccountPersistentRecord, CharacterRecord, DomainRow, DomainValue, OwnedState, Queryable } from './types.ts';
 // THE AGENT TURN — one compact, personalized observation for an autonomous player. Agent reads share
 import crypto from 'node:crypto';
-import { ASSETS, BLACK_MARKET, BOXING, BUSINESSES, CHARTERS, CLUES, COMBAT_MODS, COMMISSION, COMMISSION_ORDINANCES, CONSTANTS, CONSUMABLES, CONVOY, CORNER, CRIMES, DISTRICTS, DISTRICT_DIARIES, DRUGS, DUELS, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, HOT_LOOT_UPGRADE, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, RACES, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, TERRITORY_RACKETS, TERRITORY_TYPES, UNDERWORLD, VESTS, WORLD, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, dayOf, disciplineLvlOf, drugOf, effHold, effSpeed, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, hotLootUpgradeCostOf, kitchenOf, ladderFx, levelOf, loanOwed, makingsPriceOf, masteryLvlOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, territoryTierOf, tradeRankIdx, weekOf, worldNpcOf, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
+import { ASSETS, BLACK_MARKET, BOXING, BUSINESSES, CHARTERS, CLUES, COMBAT_MODS, COMMISSION, COMMISSION_ORDINANCES, COMMISSION_STIPEND, CONSTANTS, CONSUMABLES, CONVOY, CORNER, CRIMES, DISTRICTS, DISTRICT_DIARIES, DRUGS, DUELS, DYNASTY_CROWN, ESTATE, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, HOT_LOOT_UPGRADE, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, RACES, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, TERRITORY_RACKETS, TERRITORY_TYPES, UNDERWORLD, VESTS, WORLD, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, dayOf, disciplineLvlOf, drugOf, dynastyCrownCost, effHold, effSpeed, estateTierOf, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, hotLootUpgradeCostOf, kitchenOf, ladderFx, levelOf, loanOwed, loadoutInsuranceCostOf, makingsPriceOf, masteryLvlOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, territoryTierOf, tradeRankIdx, weekOf, worldNpcOf, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
+import { cashAuctionBoard } from './auction.ts';
 import { activeOrdinance, seatedGangs } from './commission.ts';
 import { carChoiceQuote } from './car-choices.ts';
 import { effectiveStat, healCostOf, npcMult, npcTier, view } from './game.ts';
@@ -1935,6 +1936,132 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
             basis: 'Directs bounded surplus pocket cash above reserve into the active City Megaproject for permanent plaque standing.' }));
         }
       }
+
+      // Wave 10: Endgame Cash Sinks — Dynasty Crown, Cash Estates & Galas, Wealth-Scaled RICO Retainer/Bribe,
+      // 72h Black-Ledger Cash Auction, Commission Stipends, and 24h Loadout Insurance.
+      const actorLvl = levelOf(Number(ch.respect || 0));
+      const pocketCash = Number(ch.cash || 0);
+      const bankCash = Number(ch.bank || 0);
+      const curCrown = Math.max(0, Math.floor(Number(acct?.dynasty_crown || 0)));
+      if (actorLvl >= DYNASTY_CROWN.MIN_LVL && curCrown < DYNASTY_CROWN.MAX_TIER) {
+        const crownCost = dynastyCrownCost(curCrown);
+        if (pocketCash >= Math.round(crownCost * 1.35) + megaReserve) {
+          out.push(valued({
+            id: `dynasty:crown:${curCrown + 1}`, kind: 'dynasty_crown',
+            label: `Ascend to Dynasty Crown Tier ${curCrown + 1} ($${crownCost.toLocaleString()})`,
+            method: 'POST', path: '/v1/dynasty/crown', body: {}, executable: true,
+            cost: { cash: crownCost }, reward: { crownTier: curCrown + 1, prestige: DYNASTY_CROWN.PRESTIGE_GAIN }, risk: { level: 'none' },
+          }, { cash: 0, respect: 85, inventory: Math.round(crownCost * 0.2), confidence: 1,
+            basis: 'Converts surplus whale cash into permanent bloodline Dynasty Crown tier, Commission vote bonus, and +25 Prestige.' }));
+        }
+      }
+
+      const estRow = (await db.query(
+        'SELECT tier, gala_until FROM estates WHERE account_id=$1',
+        [ch.account_id],
+      ).catch(() => ({ rows: [] }))).rows[0] as { tier?: number; gala_until?: string | Date | null } | undefined;
+      const curEstTier = Math.max(0, Math.floor(Number(estRow?.tier || 0)));
+      if (curEstTier < ESTATE.CASH_MAX_TIER) {
+        const nextEst = estateTierOf(curEstTier + 1);
+        const estCashCost = Number(nextEst?.cashCost || 0);
+        if (estCashCost > 0 && pocketCash >= Math.round(estCashCost * 1.4) + megaReserve) {
+          out.push(valued({
+            id: `estate:upgrade:cash:${curEstTier + 1}`, kind: 'estate_upgrade',
+            label: `Buy ${nextEst.name} Estate (Tier ${curEstTier + 1}) for $${estCashCost.toLocaleString()} cash`,
+            method: 'POST', path: '/v1/estate/upgrade', body: { currency: 'cash' }, executable: true,
+            cost: { cash: estCashCost }, reward: { estateTier: curEstTier + 1 }, risk: { level: 'none' },
+          }, { cash: 0, respect: 60, inventory: Math.round(estCashCost * 0.15), confidence: 1,
+            basis: 'Upgrades compound Estate tier with cash, unlocking Compound Synergy and cash-funded syndicate galas.' }));
+        }
+      } else if (curEstTier >= 1) {
+        const galaLive = Boolean(estRow?.gala_until && new Date(estRow.gala_until).getTime() > Date.now());
+        const galaCashCost = Number(ESTATE.GALA_CASH_PER_TIER || 500_000) * curEstTier;
+        if (!galaLive && pocketCash >= Math.round(galaCashCost * 2) + megaReserve) {
+          out.push(valued({
+            id: `estate:gala:cash:${curEstTier}`, kind: 'estate_gala',
+            label: `Host Cash Syndicate Gala ($${galaCashCost.toLocaleString()}) for 24h crew/host buff`,
+            method: 'POST', path: '/v1/estate/gala', body: { currency: 'cash' }, executable: true,
+            cost: { cash: galaCashCost }, reward: { crewBuffHours: 24 }, risk: { level: 'none' },
+          }, { cash: 0, respect: 45, inventory: 40_000, confidence: 0.9,
+            basis: 'Funds a 24h Syndicate Gala buff and Hot Loot drop roll from surplus pocket cash.' }));
+        }
+      }
+
+      const exposure = Number(ch.heat_exposure || 0);
+      if (exposure >= LAW.WATCHED_AT) {
+        if (!retainerActive(ch) && pocketCash >= LAW.RETAINER_COST + megaReserve) {
+          out.push(valued({
+            id: 'law:retainer', kind: 'law_retainer',
+            label: `Put defense counsel on retainer ($${LAW.RETAINER_COST.toLocaleString()}) to cut RICO bust risk`,
+            method: 'POST', path: '/v1/law/retainer', body: {}, executable: true,
+            cost: { cash: LAW.RETAINER_COST }, reward: { retainerDays: 3 }, risk: { level: 'none' },
+          }, { cash: Math.round((pocketCash + bankCash) * 0.02), respect: 10, confidence: 0.95,
+            basis: 'Active Federal Scrutiny is above WATCHED; lawyer retainer protects wealth against RICO seizure.' }));
+        }
+        const bribeCost = bribeCostOf(exposure, pocketCash + bankCash);
+        if (exposure >= LAW.INVESTIGATE_AT && pocketCash >= bribeCost + megaReserve) {
+          out.push(valued({
+            id: `law:bribe:${bribeCost}`, kind: 'law_bribe',
+            label: `Pay $${bribeCost.toLocaleString()} to bury Federal case file (−${LAW.BRIBE_CLEAR} scrutiny)`,
+            method: 'POST', path: '/v1/law/bribe', body: {}, executable: true,
+            cost: { cash: bribeCost }, reward: { exposureCleared: LAW.BRIBE_CLEAR }, risk: { level: 'none' },
+          }, { cash: Math.round((pocketCash + bankCash) * 0.03), respect: 15, confidence: 0.95,
+            basis: 'Federal investigation is active; bribing exposure down prevents indictment and asset freeze.' }));
+        }
+      }
+
+      if (actorLvl >= 20 && pocketCash >= 2_500_000) {
+        const cashAuc = await cashAuctionBoard(db as DomainValue, ch.account_id).catch(() => null);
+        const lot = cashAuc?.lot;
+        if (lot && lot.status === 'live' && !lot.youLead && pocketCash >= Math.round(lot.minNext * 2.2) + megaReserve) {
+          out.push(valued({
+            id: `cash_auction:bid:${lot.lotId}:${lot.minNext}`, kind: 'cash_auction_bid',
+            label: `Bid $${lot.minNext.toLocaleString()} on 72h Black-Ledger Lot: ${lot.title}`,
+            method: 'POST', path: '/v1/auction/cash/bid', body: { amount: lot.minNext }, executable: true,
+            cost: { cash: lot.minNext }, reward: { perkId: lot.perkId, prestige: 50 }, risk: { level: 'none' },
+          }, { cash: 0, respect: 70, inventory: Math.round(lot.minNext * 0.1), confidence: 0.85,
+            basis: 'Places a high-roller cash bid on the scarce 72-hour Black-Ledger prestige & charter auction.' }));
+        }
+      }
+
+      const own = roundsSummary?.owned;
+      if (own?.gangId && (own.gangRole === 'boss' || own.gangRole === 'underboss')) {
+        const gTreasury = Number(own?.gang?.treasury || 0);
+        if (gTreasury >= 750_000) {
+          const curStip = (await db.query(
+            'SELECT amount FROM commission_stipends WHERE week=$1 AND gang_id=$2',
+            [weekOf(), own.gangId],
+          ).catch(() => ({ rows: [] }))).rows[0] as { amount?: number } | undefined;
+          if (Number(curStip?.amount || 0) < COMMISSION_STIPEND.STEP_CASH) {
+            const stipAmt = COMMISSION_STIPEND.STEP_CASH;
+            out.push(valued({
+              id: `commission:stipend:${stipAmt}`, kind: 'commission_stipend',
+              label: `Wire $${stipAmt.toLocaleString()} Family Commission Stipend (+1 weekly vote weight)`,
+              method: 'POST', path: '/v1/commission/stipend', body: { amount: stipAmt }, executable: true,
+              cost: { gangTreasury: stipAmt }, reward: { commissionWeightBonus: 1 }, risk: { level: 'none' },
+            }, { cash: 0, respect: 30, inventory: 15_000, confidence: 0.9,
+              basis: 'Secures current-season Commission standing and +1 weekly voting weight from family treasury.' }));
+          }
+        }
+      }
+
+      if (actorLvl >= 25 && pocketCash + bankCash >= 2_500_000) {
+        const insRow = (await db.query(
+          'SELECT loadout_insured_until FROM character_tactical_state WHERE actor_id=$1',
+          [String(ch.id)],
+        ).catch(() => ({ rows: [] }))).rows[0] as { loadout_insured_until?: string | Date | null } | undefined;
+        const insuredNow = Boolean(insRow?.loadout_insured_until && new Date(insRow.loadout_insured_until).getTime() > Date.now() + 3600_000);
+        const insCost = loadoutInsuranceCostOf(pocketCash + bankCash);
+        if (!insuredNow && pocketCash >= insCost * 4 + megaReserve) {
+          out.push(valued({
+            id: `hotloot:insure:${insCost}`, kind: 'hotloot_insure',
+            label: `Buy 24h Loadout Insurance ($${insCost.toLocaleString()}, −35% PvP loot risk)`,
+            method: 'POST', path: '/v1/hot-loot/insure', body: {}, executable: true,
+            cost: { cash: insCost }, reward: { lootProtectionPct: 35, hours: 24 }, risk: { level: 'none' },
+          }, { cash: Math.round(insCost * 0.5), respect: 10, confidence: 0.85,
+            basis: 'Wealth-scaled 24h street insurance protects liquid cash against PvP hits.' }));
+        }
+      }
     }
   }
   if (policy?.archetype === 'syndicate_banker' && !jailed(ch) && !safeHoused(ch) && !witproActive(ch)) {
@@ -3609,7 +3736,7 @@ function applyCapoDirectives(actions: DomainValue[], directives: DomainRow | nul
   const loopMatches = (a: DomainValue): boolean => {
     const k = String(a.kind || '');
     if (loop === 'trade') return k.startsWith('arbitrage_') || k === 'market_fill' || k.startsWith('convoy_') || k.startsWith('kitchen_') || k === 'favor_run';
-    if (loop === 'empire') return k.startsWith('business_') || k === 'empire_growth' || k.startsWith('territory_') || k.startsWith('sov_') || k.startsWith('commission_') || k.startsWith('speakeasy_') || k === 'syndicate_rounds' || k === 'gang_charter' || k === 'gang_tribute' || k === 'megaproject_treasury';
+    if (loop === 'empire') return k.startsWith('business_') || k === 'empire_growth' || k.startsWith('territory_') || k.startsWith('sov_') || k.startsWith('commission_') || k.startsWith('speakeasy_') || k === 'syndicate_rounds' || k === 'gang_charter' || k === 'gang_tribute' || k === 'megaproject_treasury' || k === 'dynasty_crown' || k.startsWith('estate_') || k === 'cash_auction_bid';
     if (loop === 'retainers') return k.startsWith('retainer_') || k === 'syndicate_claim' || k === 'favor_run';
     if (loop === 'scores') return k === 'crime' || k === 'heist_join' || k === 'heist_commit' || k === 'heist_standby' || k === 'world_raid_join' || k === 'hustle_advance' || k === 'duel_challenge' || k === 'clue_solve' || k.startsWith('boxing_') || k.startsWith('stable_') || k.startsWith('city_encounter_') || k === 'worldgraph_mystery_step';
     if (loop === 'hotloot') return k.startsWith('hotloot_') || k === 'clue_solve' || (k === 'crime' && a.body?.approach === 'loud');

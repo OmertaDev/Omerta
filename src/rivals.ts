@@ -1,7 +1,8 @@
 import type { DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE RIVALS LEDGER — who has shown you malice (omerta-street-rivals-design.md §3).
-import { randomUUID as uid } from 'node:crypto';
-import { M3, RIVALS } from './rules.ts';
+import { createHash, randomUUID as uid } from 'node:crypto';
+import { M3, RIVALS, levelOf, weekOf } from './rules.ts';
+import { dailyCaperSeedOf } from './caper.ts';
 import { playerIntelMap } from './playerintel.ts';
 
 let savepointsWork: DomainValue = null; // null = unprobed
@@ -84,4 +85,56 @@ export async function revengeWindowOpen(client: PoolClientLike, meAcct: DomainVa
     [meAcct, themAcct, cutoff],
   )).rows[0];
   return Boolean(r);
+}
+
+// Wave 10: Dynamic Lv15+ Weekly Peer Rival Matchmaking (deterministic per account+week, zero DB writes).
+export async function weeklyPeerRivalOf(db: DbPool | PoolClientLike, ch: DomainValue) {
+  if (!ch || !ch.id || !ch.account_id) return null;
+  const myRespect = Math.max(0, Number(ch.respect || 0));
+  const myLvl = levelOf(myRespect);
+  if (myLvl < 15) return null;
+  const week = weekOf();
+  const candidates = (await db.query(
+    `SELECT c.id, c.account_id, c.name, c.respect, c.loc,
+            COALESCE(ap.agent_flag, false) AS is_agent,
+            g.name AS gang_name, g.tag AS gang_tag
+       FROM characters c
+       JOIN account_persistent ap ON ap.account_id = c.account_id
+       LEFT JOIN gang_members gm ON gm.character_id = c.id
+       LEFT JOIN gangs g ON g.id = gm.gang_id
+      WHERE c.alive AND NOT COALESCE(c.is_npc, false) AND NOT COALESCE(ap.npc_flag, false)
+        AND c.account_id <> $1
+      ORDER BY ABS(c.respect - $2) ASC, c.id ASC
+      LIMIT 12`,
+    [ch.account_id, myRespect],
+  )).rows;
+  if (!candidates.length) return null;
+  const near = candidates.filter((r: DomainValue) => {
+    const rLvl = levelOf(Number(r.respect || 0));
+    return Math.abs(rLvl - myLvl) <= Math.max(5, Math.ceil(myLvl * 0.25));
+  });
+  const poolRows = near.length ? near : candidates.slice(0, 4);
+  const hashHex = createHash('sha256').update(`rival:${String(ch.account_id)}:${week}`).digest('hex').slice(0, 8);
+  const pick = poolRows[parseInt(hashHex, 16) % poolRows.length];
+  if (!pick) return null;
+  const todaySeed = dailyCaperSeedOf();
+  const caperRow = (await db.query(
+    "SELECT MAX(score) AS best FROM daily_caper_runs WHERE account_id=$1 AND seed_code=$2 AND status='completed'",
+    [pick.account_id, todaySeed],
+  ).catch(() => ({ rows: [] }))).rows[0];
+  const rivalRespect = Math.max(0, Number(pick.respect || 0));
+  const rivalLvl = levelOf(rivalRespect);
+  return {
+    week,
+    characterId: String(pick.id),
+    name: String(pick.name),
+    level: rivalLvl,
+    isAgent: Boolean(pick.is_agent),
+    gangName: pick.gang_name ? String(pick.gang_name) : null,
+    gangTag: pick.gang_tag ? String(pick.gang_tag) : null,
+    district: String(pick.loc || 'docks'),
+    aheadOfYou: rivalRespect > myRespect,
+    respectGap: Math.round(rivalRespect - myRespect),
+    caperScoreToday: Math.max(0, Math.floor(Number(caperRow?.best || 0))),
+  };
 }

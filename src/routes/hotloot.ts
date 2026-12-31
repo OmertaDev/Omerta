@@ -67,6 +67,14 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
         useMaterials: req.body?.useMaterials === true,
       }, client, h)));
 
+  app.post('/v1/hot-loot/:id/temper', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      HL.temperHotLoot(ch, req.params.id, client, h)));
+
+  app.post('/v1/hot-loot/insure', { preHandler: auth }, async (req: DomainValue) =>
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      HL.insureLoadout(ch, client, h)));
+
   app.get('/v1/hot-loot/market', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
       HL.getHotLootMarket(ch, { tier: req.query?.tier, category: req.query?.category, q: req.query?.q }, client)));

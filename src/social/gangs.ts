@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from '../types.ts';
 // Families — founding, membership, tribute, wars and turf.
 import { GameError, bumpFamilyTask, bumpMastery, masteryFx, bus, ledger, cleanText, notify } from '../game.ts';
-import { DISTRICTS, M3, M8, MAP, SOV, districtNeighbours, ROSTER_POSTS, rosterPostOf, rosterMult, levelOf, dayOf, seasonIdxOf, territoryBuildCost, worldNpcOf, liberationCost, DIPLOMACY, cityHourOf, seasonFx, CHARTERS, familyCharterOf, charterFx, FAMILY_CHARTER, witproActive, usd , coolLeft, coolWait, hasMasteryUnlock } from '../rules.ts';
+import { DISTRICTS, M3, M8, MAP, SOV, districtNeighbours, ROSTER_POSTS, rosterPostOf, rosterMult, levelOf, dayOf, seasonIdxOf, territoryBuildCost, territoryTierOf, worldNpcOf, liberationCost, DIPLOMACY, cityHourOf, seasonFx, CHARTERS, familyCharterOf, charterFx, FAMILY_CHARTER, FAMILY_CHARTER_CASH_REFOUND, witproActive, usd , coolLeft, coolWait, hasMasteryUnlock } from '../rules.ts';
 import { seizeTerritoryRackets, releaseTerritoryRackets, empireOverextensionOf } from '../territory.ts';
 import { releaseFrontierHolds, outfitStrengthFrac } from '../world.ts';
 import { releaseFamilyHolds } from '../npcwar.ts';
@@ -1809,7 +1809,7 @@ export async function setWatch(ch: CharacterRecord, districtId: DomainValue, hou
 }
 
 // ═══ FAMILY CHARTERS — what the family IS ════════════════════════════════════════════════════════
-export async function chooseCharter(ch: CharacterRecord, charterId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function chooseCharter(ch: CharacterRecord, charterId: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   if (h.owned.gangRole !== 'boss') throw new GameError('rank', 'Only the boss says what the family is.');
   const pick = familyCharterOf(charterId);
   if (!pick) throw new GameError('bad_charter', 'No such charter.');
@@ -1819,24 +1819,42 @@ export async function chooseCharter(ch: CharacterRecord, charterId: DomainValue,
   if (callerRole !== 'boss') throw new GameError('rank', 'Only the boss says what the family is.');
   if (g.charter === pick.id) throw new GameError('already', `The family already runs as ${pick.name}.`);
   const first = !g.charter;
+  const currency = String(opts?.currency || 'omr').trim().toLowerCase() === 'cash' ? 'cash' : 'omr';
   let cost = 0;
+  let cashCost = 0;
   if (!first) {
     const since = g.charter_at ? Date.now() - new Date(g.charter_at).getTime() : Infinity;
     const charterCool = Number.isFinite(since) ? coolLeft(Date.now() + (FAMILY_CHARTER.CHANGE_CD_MS - since)) : 0;
     if (charterCool)
       throw new GameError('cooldown', `The family only re-founds itself so often — ${coolWait(charterCool)} to go.`, { cooldownSeconds: charterCool });
-    cost = FAMILY_CHARTER.CHANGE_OMR;
-    if (Number(g.omr_reserve) < cost)
-      throw new GameError('reserve', `Re-founding the family takes ${cost} $OMR from the reserve (${Math.floor(Number(g.omr_reserve))} on hand).`);
+    if (currency === 'cash') {
+      cashCost = FAMILY_CHARTER_CASH_REFOUND;
+      if (Number(g.treasury || 0) < cashCost) {
+        throw new GameError('treasury', `Re-founding the family in cash takes ${usd(cashCost)} from treasury (${usd(Math.floor(Number(g.treasury || 0)))} on hand).`);
+      }
+    } else {
+      cost = FAMILY_CHARTER.CHANGE_OMR;
+      if (Number(g.omr_reserve) < cost)
+        throw new GameError('reserve', `Re-founding the family takes ${cost} $OMR from the reserve (${Math.floor(Number(g.omr_reserve))} on hand) or ${usd(FAMILY_CHARTER_CASH_REFOUND)} cash treasury.`);
+    }
   }
-  await client.query('UPDATE gangs SET charter=$2, omr_reserve=omr_reserve-$3, charter_at=CASE WHEN $3 > 0 THEN now() ELSE charter_at END WHERE id=$1',
-    [g.id, pick.id, cost]);
+  await client.query(
+    'UPDATE gangs SET charter=$2, omr_reserve=omr_reserve-$3, treasury=treasury-$4, charter_at=CASE WHEN ($3 > 0 OR $4 > 0) THEN now() ELSE charter_at END WHERE id=$1',
+    [g.id, pick.id, cost, cashCost],
+  );
   if (cost > 0) await h.ledger(client, { currency: 'omr', amount: -cost, reason: 'vanity:charter', counterparty: g.id });
-  if (h.owned.gang) { h.owned.gang.charter = pick.id; h.owned.gang.omr_reserve = Number(g.omr_reserve) - cost; }
+  if (cashCost > 0) await h.ledger(client, { currency: 'cash', amount: -cashCost, reason: 'season:charter', counterparty: g.id });
+  if (h.owned.gang) {
+    h.owned.gang.charter = pick.id;
+    h.owned.gang.omr_reserve = Number(g.omr_reserve) - cost;
+    h.owned.gang.treasury = Number(g.treasury || 0) - cashCost;
+  }
   bus.emit('streets', { type: 'charter', gang: g.name, charter: pick.name });
-  await h.track(client, ch.account_id, 'gang_charter', { charter: pick.id, cost });
+  await h.track(client, ch.account_id, 'gang_charter', { charter: pick.id, cost, cashCost, currency: first ? 'free' : currency });
   return { ok: true, charter: { id: pick.id, name: pick.name, good: pick.good, bad: pick.bad },
-    cost, free: first, reserve: Number(g.omr_reserve) - cost, changeOmr: FAMILY_CHARTER.CHANGE_OMR,
+    cost, cashCost, currency: first ? 'free' : currency, free: first,
+    reserve: Number(g.omr_reserve) - cost, treasury: Number(g.treasury || 0) - cashCost,
+    changeOmr: FAMILY_CHARTER.CHANGE_OMR, changeCash: FAMILY_CHARTER_CASH_REFOUND,
     changeAfterH: Math.round(FAMILY_CHARTER.CHANGE_CD_MS / 3600000) };
 }
 
@@ -1856,6 +1874,8 @@ export async function turfQuote(client: Queryable, ch: DomainValue, d: DomainVal
     if (!defending) {
       const op = (await client.query('SELECT tier FROM territory_rackets WHERE district_id=$1', [d.id])).rows[0];
       premium = op ? Math.floor(territoryBuildCost(op.tier) * M3.TERRITORY_SEIZE_BPS / 10000) : 0;
+      const opTakeFloor = op ? Math.floor(Number(territoryTierOf(op.tier)?.incomePerHr || 0) * 12) : 0;
+      if (opTakeFloor > base + premium) premium = opTakeFloor - base;
     }
   }
   const sovBonus = (occupied || defending) ? 0 : await sovGarrisonBonus(client, d.id);

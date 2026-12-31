@@ -8,8 +8,8 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // the character-cash check is untouched and the treasury check reconciles them. The on-chain
 // tradeable-NFT layer (minted_onchain) is dormant/deferred, the M6 pattern.
 import { postPower } from './roster.ts';
-import { GameError, assertStreetActor, bus, effectiveStat, loadOwned, notify } from './game.ts';
-import { DISTRICTS, TERRITORY_RACKETS, TERRITORY_TYPES, territoryTierOf, territoryTypeOf, territoryBuildCost, territoryFortCost, territoryRankOf, syndicateOf, TERRITORY_SYNDICATE_MIN, levelOf, CONSTANTS, rosterMult, charterFx, M3, SOV, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait } from './rules.ts';
+import { GameError, assertStreetActor, bus, effectiveStat, ledger, loadOwned, notify } from './game.ts';
+import { DISTRICTS, TERRITORY_RACKETS, TERRITORY_TYPES, territoryTierOf, territoryTypeOf, territoryBuildCost, territoryFortCost, territoryRankOf, syndicateOf, TERRITORY_SYNDICATE_MIN, levelOf, CONSTANTS, rosterMult, charterFx, M3, SOV, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, dayOf, districtNeighbours, seasonActOf, TURF_PAYROLL, turfPayrollDueOf, worldNpcOf } from './rules.ts';
 import { assertNoPendingTruceOffer, canFieldCommand, recordInfrastructureWarPoints } from './social/shared.ts';
 import { claimMatchingSabotage } from './social/contracts.ts';
 import { serviceGangWarBonds, recordTurfMomentum } from './social/gangs.ts';
@@ -212,6 +212,138 @@ export async function sweepOverextendedTurf(pool: DbPool) {
     }
   }
   return { chipped, notified };
+}
+
+// Wave 10: Daily quadratic Protection Payroll for multi-district hegemony (2+ districts) + Act II/III Cartel counter-raids.
+export async function sweepTurfPayrollAndCartels(pool: DbPool, opts: { force?: boolean } = {}) {
+  const nowMs = Date.now();
+  const today = dayOf();
+  let payrollPaid = 0;
+  let payrollBurned = 0;
+  let delinquentDecayed = 0;
+  let contestsOpened = 0;
+  let cartelChipped = 0;
+
+  // 1) Quadratic Protection Payroll on families holding 2+ districts (once per 24h)
+  const holders = (await pool.query(
+    `SELECT d.holder_gang AS gang_id, COUNT(*)::int AS cnt
+       FROM districts d
+       JOIN gangs g ON g.id = d.holder_gang AND NOT COALESCE(g.npc_flag, false)
+      WHERE d.holder_gang IS NOT NULL
+      GROUP BY d.holder_gang
+     HAVING COUNT(*) >= $1`,
+    [TURF_PAYROLL.MIN_DISTRICTS],
+  )).rows as Array<{ gang_id: string; cnt: number }>;
+
+  for (const hRow of holders) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Canonical lock order: districts BEFORE gangs (prevents deadlocks with turf contests/seizures).
+      const heldRows = (await client.query(
+        'SELECT id, garrison, contest_until FROM districts WHERE holder_gang=$1 ORDER BY id FOR UPDATE',
+        [hRow.gang_id],
+      )).rows;
+      if (heldRows.length < TURF_PAYROLL.MIN_DISTRICTS) {
+        await client.query('COMMIT');
+        continue;
+      }
+      const g = (await client.query(
+        'SELECT id, name, treasury, charter, turf_payroll_at FROM gangs WHERE id=$1 FOR UPDATE',
+        [hRow.gang_id],
+      )).rows[0];
+      if (!g) { await client.query('COMMIT'); continue; }
+      const lastMs = g.turf_payroll_at ? new Date(g.turf_payroll_at).getTime() : 0;
+      if (!opts.force && lastMs > 0 && nowMs - lastMs < 24 * 3600 * 1000) {
+        await client.query('COMMIT');
+        continue;
+      }
+      const due = turfPayrollDueOf(heldRows.length, g.charter);
+      const treasury = Math.floor(Number(g.treasury || 0));
+      if (due > 0 && treasury >= due) {
+        await client.query('UPDATE gangs SET treasury = treasury - $2, turf_payroll_at = now() WHERE id=$1', [g.id, due]);
+        await ledger(client, { currency: 'cash', amount: -due, reason: 'territory:payroll', counterparty: g.id });
+        payrollPaid++;
+        payrollBurned += due;
+      } else if (due > 0) {
+        await client.query('UPDATE gangs SET turf_payroll_at = now() WHERE id=$1', [g.id]);
+        const affected: string[] = [];
+        for (const d of heldRows) {
+          const curG = Math.floor(Number(d.garrison || 0));
+          const nextG = Math.max(TURF_PAYROLL.FLOOR_GARRISON, Math.floor(curG * (1 - TURF_PAYROLL.DECAY_PCT)));
+          let openContest = false;
+          if (nextG <= TURF_PAYROLL.CONTEST_TRIGGER_GARRISON && (!d.contest_until || new Date(d.contest_until).getTime() <= nowMs)) {
+            openContest = true;
+          }
+          if (openContest) {
+            await client.query(
+              'UPDATE districts SET garrison=$2, contest_until=$3 WHERE id=$1',
+              [d.id, nextG, new Date(nowMs + TURF_PAYROLL.CONTEST_MS)],
+            );
+            contestsOpened++;
+          } else if (nextG < curG) {
+            await client.query('UPDATE districts SET garrison=$2 WHERE id=$1', [d.id, nextG]);
+          }
+          delinquentDecayed++;
+          affected.push(String(d.id));
+        }
+        const boss = (await client.query(
+          `SELECT c.id FROM gang_members gm JOIN characters c ON c.id = gm.character_id AND c.alive
+            WHERE gm.gang_id=$1 AND gm.role='boss' LIMIT 1`,
+          [g.id],
+        )).rows[0];
+        if (boss?.id) {
+          await notify(client, boss.id, 'turf_payroll_delinquent', { due, treasury, districts: affected });
+        }
+      }
+      await client.query('COMMIT');
+    } catch {
+      await client.query('ROLLBACK').catch(() => {});
+    } finally {
+      client.release();
+    }
+  }
+
+  // 2) Act II / Act III Cartel Counter-Raids on adjacent unfortified player districts (1x/day)
+  const actId = seasonActOf().id;
+  if (opts.force || actId === 'act2_cartel_surge' || actId === 'act3_blood_reckoning') {
+    const cartelRows = (await pool.query(
+      'SELECT d.id, d.npc_holder, wn.strength FROM districts d LEFT JOIN world_npcs wn ON wn.npc_id = d.npc_holder WHERE d.npc_holder IS NOT NULL',
+    )).rows;
+    const activeCartelDistricts = new Set<string>();
+    for (const cr of cartelRows) {
+      const fix = worldNpcOf(cr.npc_holder);
+      const maxStr = Math.max(1, Number(fix?.max || 1));
+      const str = cr.strength != null ? Number(cr.strength) : maxStr;
+      if (str / maxStr >= 0.5) activeCartelDistricts.add(String(cr.id));
+    }
+    if (activeCartelDistricts.size > 0) {
+      const targets = (await pool.query(
+        `SELECT d.id, d.holder_gang, d.garrison, d.cartel_raid_day
+           FROM districts d
+           JOIN gangs g ON g.id = d.holder_gang AND NOT COALESCE(g.npc_flag, false)
+          WHERE d.holder_gang IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM sov_structures s
+               WHERE s.district_id = d.id AND s.gang_id = d.holder_gang AND s.upkeep_at > now() - interval '72 hours'
+            )`,
+      )).rows;
+      for (const t of targets) {
+        if (!opts.force && Number(t.cartel_raid_day || 0) === today) continue;
+        const nbs = districtNeighbours(t.id);
+        if (!nbs.some((nb: string) => activeCartelDistricts.has(nb))) continue;
+        const curG = Math.floor(Number(t.garrison || 0));
+        const nextG = Math.max(TURF_PAYROLL.FLOOR_GARRISON, Math.floor(curG * (1 - TURF_PAYROLL.CARTEL_CHIP_PCT)));
+        await pool.query(
+          'UPDATE districts SET garrison=$2, cartel_raid_day=$3 WHERE id=$1',
+          [t.id, nextG, today],
+        );
+        if (nextG < curG) cartelChipped++;
+      }
+    }
+  }
+
+  return { payrollPaid, payrollBurned, delinquentDecayed, contestsOpened, cartelChipped };
 }
 
 function upkeepOwed(racket: DomainValue, now = Date.now(), padMult = 1, heldCount = 1) {

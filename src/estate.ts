@@ -183,11 +183,12 @@ export function computeEstateBonuses(
 
 export async function estateBonusesOf(db: DbPool | PoolClientLike, accountId: string): Promise<EstateBonuses> {
   if (!accountId) return computeEstateBonuses({ tier: 0, features: '', staff_paid_at: null }, [], false);
-  const estRes = await db.query('SELECT tier, features, staff_paid_at FROM estates WHERE account_id=$1', [accountId]);
+  const estRes = await db.query('SELECT tier, features, staff_paid_at, gala_until FROM estates WHERE account_id=$1', [accountId]);
   const staffRes = await db.query('SELECT staff_id, hired_at FROM estate_staff WHERE account_id=$1 ORDER BY hired_at', [accountId]);
   const galaRes = await db.query("SELECT 1 FROM gala_guests WHERE guest_account=$1 AND at > now() - interval '2 hours' LIMIT 1", [accountId]);
-  const est = estRes.rows[0] || { tier: 0, features: '', staff_paid_at: null };
-  return computeEstateBonuses(est, staffRes.rows, Boolean(galaRes.rows[0]));
+  const est = estRes.rows[0] || { tier: 0, features: '', staff_paid_at: null, gala_until: null };
+  const hostGalaActive = Boolean(est.gala_until && new Date(est.gala_until).getTime() + 20 * 3600 * 1000 > Date.now());
+  return computeEstateBonuses(est, staffRes.rows, Boolean(galaRes.rows[0]) || hostGalaActive);
 }
 
 const featureSet = (features: DomainValue) => new Set(String(features || '').split(',').filter(Boolean));
@@ -571,29 +572,44 @@ export async function payStaffWages(ch: CharacterRecord, client: PoolClientLike,
   };
 }
 
-export async function throwGala(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+export async function throwGala(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, rawCurrency?: unknown) {
   if (jailed(ch)) throw new GameError('jailed', 'No hosting galas from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No hosting galas from a hospital bed.');
   if (safeHoused(ch)) throw new GameError('safe', "Can't throw a gala while you're to ground.");
   if (witproActive(ch)) throw new GameError('witpro', 'No throwing galas under witness protection.');
+  const currency = parseEstateCurrency(rawCurrency);
   const cur = await loadEstate(client, ch.account_id);
   const r = await resolveWalk(client, ch.account_id, cur, await staffRows(client, ch.account_id));
   const tier = Number(r.estate.tier || 0);
-  if (tier < ESTATE.GALA_MIN_TIER)
-    throw new GameError('tier', `${art(estateTierOf(ESTATE.GALA_MIN_TIER).name, 'A')} before you host the city.`);
-  if (!r.staff.some((x: DomainValue) => x.staff_id === 'butler'))
-    throw new GameError('butler', 'Nobody throws a gala without a Butler running the door.');
-  if (wageState(r.estate, r.staff).owed > 0)
+  if (currency === 'cash') {
+    if (tier < 1) throw new GameError('tier', 'Own at least a Safe House (Tier 1 Estate) to host a cash-funded syndicate gala.');
+  } else {
+    if (tier < ESTATE.GALA_MIN_TIER)
+      throw new GameError('tier', `${art(estateTierOf(ESTATE.GALA_MIN_TIER).name, 'A')} before you host the city.`);
+    if (!r.staff.some((x: DomainValue) => x.staff_id === 'butler'))
+      throw new GameError('butler', 'Nobody throws a gala without a Butler running the door.');
+  }
+  if (r.staff.length > 0 && wageState(r.estate, r.staff).owed > 0)
     throw new GameError('wages', 'Pay the household before you make them work a party.');
   if (r.estate.gala_until && new Date(r.estate.gala_until) > new Date())
     throw new GameError('already', 'The party is already on — the doors are open.');
-  const cost = ESTATE.GALA_OMR * tier;
-  await spendOmr(client, h, cost, 'estate:gala');
-  await bumpPrestige(client, ch.account_id, cost);
+  let cost = 0;
+  let cashCost = 0;
+  let spentOmr = Number(r.estate.spent_omr || 0);
+  if (currency === 'cash') {
+    cashCost = Number(ESTATE.GALA_CASH_PER_TIER || 500_000) * tier;
+    await spendEstateCash(client, ch, h, cashCost, 'estate:gala', 'Estate gala');
+    cost = cashCost;
+  } else {
+    cost = ESTATE.GALA_OMR * tier;
+    await spendOmr(client, h, cost, 'estate:gala');
+    await bumpPrestige(client, ch.account_id, cost);
+    spentOmr += cost;
+  }
   const until = new Date(Date.now() + ESTATE.GALA_MS);
   await upsertEstate(client, ch.account_id, { gala_until: until,
     galas_hosted: Number(r.estate.galas_hosted || 0) + 1,
-    spent_omr: Number(r.estate.spent_omr || 0) + cost });
+    spent_omr: spentOmr });
   const hostBonuses = await estateBonusesOf(client, ch.account_id);
   let hotLoot: unknown = null;
   await client.query('SAVEPOINT estate_gala_host_hl');
@@ -609,9 +625,18 @@ export async function throwGala(ch: CharacterRecord, client: PoolClientLike, h: 
   } catch {
     await client.query('ROLLBACK TO SAVEPOINT estate_gala_host_hl').catch(() => {});
   }
-  bus.emit('streets', { type: 'gala', host: ch.name, estate: r.estate.name || null, tier });
-  await h.track(client, ch.account_id, 'estate_gala', { omr: cost, tier });
-  return { ok: true, cost, until, hoursOpen: Math.round(ESTATE.GALA_MS / 3600000), ...(hotLoot ? { hotLoot } : {}) };
+  bus.emit('streets', { type: 'gala', host: ch.name, estate: r.estate.name || null, tier, currency });
+  await h.track(client, ch.account_id, 'estate_gala', { currency, omr: currency === 'omr' ? cost : 0, cash: cashCost, tier });
+  return {
+    ok: true,
+    cost,
+    currency,
+    ...(cashCost > 0 ? { cash: cashCost } : {}),
+    until,
+    hoursOpen: Math.round(ESTATE.GALA_MS / 3600000),
+    crewBuffHours: Number(ESTATE.GALA_CREW_BUFF_HOURS || 24),
+    ...(hotLoot ? { hotLoot } : {}),
+  };
 }
 
 export async function attendGala(ch: CharacterRecord, hostCharacterId: DomainValue, client: PoolClientLike, h: ActionContext) {

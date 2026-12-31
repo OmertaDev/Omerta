@@ -10,6 +10,7 @@ import {
   type PoolClientLike,
   type Result,
 } from './types.ts';
+import * as Auction from './auction.ts';
 import * as Book from './book.ts';
 import * as Boxing from './boxing.ts';
 import * as Business from './business.ts';
@@ -20,7 +21,9 @@ import * as Convoy from './convoy.ts';
 import * as Corner from './corner.ts';
 import * as Crew from './crew.ts';
 import * as Duels from './duels.ts';
+import * as Dynasty from './dynasty.ts';
 import * as E from './economy.ts';
+import * as Estate from './estate.ts';
 import * as Favors from './favors.ts';
 import * as G from './game.ts';
 import * as Heists from './heists.ts';
@@ -63,6 +66,12 @@ export type ExtendedAgentDispatchCommand = AgentDispatchCommand
   | { kind: 'clue_answer'; step: number; answerId: string }
   | { kind: 'pen_work' }
   | { kind: 'pen_cards'; risk?: string }
+  | { kind: 'dynasty_crown' }
+  | { kind: 'estate_upgrade'; currency: 'cash' | 'omr' }
+  | { kind: 'estate_gala'; currency: 'cash' | 'omr' }
+  | { kind: 'cash_auction_bid'; amount: number }
+  | { kind: 'commission_stipend'; amount: number }
+  | { kind: 'hotloot_insure' }
   | { kind: 'underworld_errand'; npcId: string }
   | { kind: 'worldgraph_mystery_step'; graphId: string; nodeId: string; interactionId?: string }
   | { kind: 'city_encounter_start'; drillId: string }
@@ -204,6 +213,17 @@ export const territoryBondLockHooks = collectWarBondLockHooks({ includeOwnGang: 
 export function buildAgentActionLockHooks(actionId: string) {
   const crewHooks = Crew.agentActionLockHooks(actionId);
   if (crewHooks) return crewHooks;
+
+  if (actionId.startsWith('cash_auction:bid:')) {
+    return {
+      beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
+        const liveLot = (await client.query("SELECT bidder_character FROM cash_auctions WHERE status='live' ORDER BY closes_at DESC LIMIT 1")).rows[0] as { bidder_character?: string } | undefined;
+        const ids = [...new Set([meRow?.id, liveLot?.bidder_character].filter((x): x is string => Boolean(x)))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      },
+    };
+  }
 
   const b2bFillMatch = /^b2b:fill:([^:]+)$/.exec(actionId);
   if (b2bFillMatch) {
@@ -720,6 +740,22 @@ export function parseAgentDispatchCommand(
       return ok({ kind: 'primetime_siege_join' });
     case 'duel_challenge':
       return ok({ kind: 'duel_challenge', targetId: tail('/v1/duels/'), amount: Number(action.body?.amount || 0) });
+    case 'dynasty_crown':
+      return ok({ kind: 'dynasty_crown' });
+    case 'estate_upgrade':
+      return ok({ kind: 'estate_upgrade', currency: String(action.body?.currency || 'cash') === 'omr' ? 'omr' : 'cash' });
+    case 'estate_gala':
+      return ok({ kind: 'estate_gala', currency: String(action.body?.currency || 'cash') === 'omr' ? 'omr' : 'cash' });
+    case 'law_retainer':
+      return ok({ kind: 'law_retainer' });
+    case 'law_bribe':
+      return ok({ kind: 'law_bribe' });
+    case 'cash_auction_bid':
+      return ok({ kind: 'cash_auction_bid', amount: Number(action.body?.amount || 0) });
+    case 'commission_stipend':
+      return ok({ kind: 'commission_stipend', amount: Number(action.body?.amount || 0) });
+    case 'hotloot_insure':
+      return ok({ kind: 'hotloot_insure' });
     default:
       return err('unsupported_agent_action', 'That issued action is not supported by the turn executor. Refresh the turn.');
   }
@@ -972,6 +1008,18 @@ export async function performAgentAction(
     case 'duel_challenge':
       if (!lender) throw new G.GameError('no_target', 'That duelist is no longer listed.');
       return Duels.challenge(ch, lender, cmd.amount, client, h);
+    case 'dynasty_crown':
+      return Dynasty.crownDynasty(ch, client, h);
+    case 'estate_upgrade':
+      return Estate.upgradeEstate(ch, client, h, cmd.currency);
+    case 'estate_gala':
+      return Estate.throwGala(ch, client, h, cmd.currency);
+    case 'cash_auction_bid':
+      return Auction.bidCashAuction(ch, cmd.amount, client, h);
+    case 'commission_stipend':
+      return Commission.payCommissionStipend(ch, cmd.amount, client, h);
+    case 'hotloot_insure':
+      return HotLoot.insureLoadout(ch, client, h);
     default:
       return assertNever(cmd);
   }
