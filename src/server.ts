@@ -2646,6 +2646,54 @@ export async function buildServer() {
     return readAgentTurn(req.user.sub, { compact });
   });
 
+  const CACHED_FAST_PATH_KINDS = new Set([
+    'crime',
+    'gym_train',
+    'hospital_heal',
+    'bank_deposit',
+    'travel',
+    'kitchen_cook',
+    'kitchen_collect',
+    'kitchen_deal',
+    'business_collect',
+    'business_buy',
+    'business_upgrade',
+    'business_upkeep',
+    'business_produce',
+    'business_stock',
+    'convoy_collect',
+    'hotloot_equip',
+    'hotloot_activate',
+    'hotloot_salvage',
+    'hotloot_salvage_bulk',
+    'hotloot_milestone',
+    'hotloot_upgrade',
+    'daily_claim',
+    'onboard_claim',
+    'career_claim',
+    'book_claim',
+    'pass_claim',
+    'flashpoint_claim',
+    'flashpoint_travel',
+    'hustle_travel',
+    'hustle_advance',
+    'corner_claim',
+    'cellblock_work',
+    'pen_work',
+    'pen_cards',
+    'shop_buy_ammo',
+    'shop_buy_gun',
+    'shop_buy_asset',
+    'garage_getaway',
+    'garage_manage',
+    'boxing_train',
+    'stable_train',
+    'skill_diary_claim',
+    'syndicate_claim',
+    'syndicate_rounds',
+    'clue_solve',
+  ]);
+
   const authorizeAgentAction = async (
     client: PoolClientLike,
     ch: CharacterRecord,
@@ -2654,6 +2702,7 @@ export async function buildServer() {
     actionId: DomainValue,
     turnToken?: DomainValue,
   ) => {
+    const usedCachedToken = !turnToken;
     const effectiveTurnToken = turnToken || lookupTurnToken(String(turnId || ''));
     if (effectiveTurnToken) {
       const verified = verifyTurnToken(effectiveTurnToken);
@@ -2689,7 +2738,7 @@ export async function buildServer() {
           const fastAction = Array.isArray(verified.actions)
             ? verified.actions.find((candidate: DomainValue) => candidate.id === actionId)
             : null;
-          if (fastAction) {
+          if (fastAction && (!usedCachedToken || CACHED_FAST_PATH_KINDS.has(String(fastAction.kind || '')))) {
             const costCash = Number(fastAction.cost?.cash || 0);
             const costNerve = Number(fastAction.cost?.nerve || 0);
             const costEnergy = Number(fastAction.cost?.energy || 0);
