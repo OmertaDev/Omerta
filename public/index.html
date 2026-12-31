@@ -2103,6 +2103,14 @@
       return `Bought ${fmt(body.qty || 1)}× ${txt(body.title || body.templateId || 'material')} on the Materials Exchange ($${fmt(body.paid ?? body.price ?? body.totalPrice ?? 0)}).`;
     if (!body?.error && (body?.op === 'wg:market:cancel' || body?.op === 'market_wg_cancel' || body?.kind === 'wg:market:cancel'))
       return `Cancelled Materials Exchange listing — ${fmt(body.qty || 1)}× ${txt(body.title || body.templateId || 'material')} returned to inventory.`;
+    if (!body?.error && body?.op === 'market_wg_tool_list')
+      return `Listed ${txt(body.title || body.templateId || 'durable tool')} (dur ${fmt(body.durability ?? 100)}/${fmt(body.maxDurability ?? 100)}) on the Tool Exchange for $${fmt(body.price ?? 0)}.`;
+    if (!body?.error && body?.op === 'market_wg_tool_buy')
+      return `Bought ${txt(body.title || body.templateId || 'durable tool')} (dur ${fmt(body.durability ?? 100)}/${fmt(body.maxDurability ?? 100)}) on the Tool Exchange for $${fmt(body.price ?? 0)}.`;
+    if (!body?.error && body?.op === 'market_wg_tool_cancel')
+      return `Cancelled Tool Exchange listing — ${txt(body.title || body.templateId || 'durable tool')} returned to inventory.`;
+    if (!body?.error && body?.op === 'pen_smuggle')
+      return `Smuggled a breakout kit to ${txt(body.inmate || 'your crew')} for $${fmt(body.cost ?? 0)} + 1× Copper Wire${body.legalCutSeconds ? ` (-${fmt(body.legalCutSeconds)}s legal trim)` : ''}.`;
     if (!body?.error && body?.op === 'market_wg_order')
       return `Posted escrowed buy order for ${fmt(body.qty || 1)}× ${txt(body.title || body.templateId || 'material')} @ $${fmt(body.unitPrice || 0)}/u (escrowed $${fmt(body.escrow || 0)}).`;
     if (!body?.error && body?.op === 'market_wg_fill')

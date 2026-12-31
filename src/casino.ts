@@ -1511,12 +1511,12 @@ export async function denInfo(pool: DbPool, characterId: DomainValue) {
   )).rows[0];
   const vpExpMs = vpRow?.expires_at ? new Date(vpRow.expires_at).getTime() : 0;
   const vpActive = vpExpMs > Date.now();
-  const [neonSpeakeasyComp, openLoanRow] = await Promise.all([
-    neonSpeakeasyCompOf(pool).catch(() => ({ active: false, district: 'neon' as const, clubName: null, ownerName: null, cellarUnits: 0, energyComp: 0 })),
-    pool.query<{ n: string | number }>(
-      "SELECT COUNT(*)::int AS n FROM loans WHERE status='open' AND borrower_character IS NULL AND offered_to IS NULL",
-    ).then((r) => r.rows[0]).catch(() => ({ n: 0 })),
-  ]);
+  const neonSpeakeasyComp = await neonSpeakeasyCompOf(pool).catch(() => ({
+    active: false, district: 'neon' as const, clubName: null, ownerName: null, cellarUnits: 0, energyComp: 0,
+  }));
+  const openLoanRow = await pool.query<{ n: string | number }>(
+    "SELECT COUNT(*)::int AS n FROM loans WHERE status='open' AND borrower_character IS NULL AND offered_to IS NULL",
+  ).then((r) => r.rows[0]).catch(() => ({ n: 0 }));
   const openLoanOffers = Math.max(0, Number(openLoanRow?.n || 0));
   return {
     district: CASINO.DISTRICT,

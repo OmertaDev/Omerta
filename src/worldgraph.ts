@@ -5037,35 +5037,33 @@ export async function districtStandingOf(
   const id = safeStr(districtId) || String(ch.loc || 'docks');
   const ownerGen = Math.max(1, Math.floor(Number(ch.generation || 1)));
   const npcId = UNDERWORLD_NPC_BY_DISTRICT[id] || '';
-  const [favorsByDistrict, diaryRes, storyRes, keepsakeRes, deedFootprint, streetFavorRes, uwRes] = await Promise.all([
-    districtFavorsOf(db, String(ch.id), ownerGen),
-    db.query<{ n: string | number }>(
-      'SELECT COUNT(*)::int AS n FROM account_skill_diaries WHERE account_id=$1 AND district=$2',
-      [ch.account_id, id],
-    ),
-    db.query<{ graph_id: string }>(
-      "SELECT graph_id FROM mystery_instances WHERE authority_account_id=$1 AND status='completed' AND graph_id=$2 LIMIT 1",
-      [ch.account_id, `district-${id}-story`],
-    ),
-    db.query<{ template_id: string }>(
-      `SELECT template_id FROM item_instances
-        WHERE state='active' AND definition_hash IS NULL AND template_id=$3
-          AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))
-        LIMIT 1`,
-      [ch.account_id, ch.id, `item:district_${id}_keepsake`],
-    ),
-    deedFootprintOf(db, String(ch.account_id || ''), id),
-    db.query<{ n: string | number }>(
-      "SELECT COUNT(*)::int AS n FROM favors WHERE runner_character=$1 AND status='filled' AND district=$2",
-      [ch.id, id],
-    ),
-    npcId
-      ? db.query<{ standing: string | number }>(
-          'SELECT standing FROM npc_standing WHERE character_id=$1 AND npc_id=$2 LIMIT 1',
-          [ch.id, npcId],
-        )
-      : Promise.resolve({ rows: [] as Array<{ standing: string | number }> }),
-  ]);
+  const favorsByDistrict = await districtFavorsOf(db, String(ch.id), ownerGen);
+  const diaryRes = await db.query<{ n: string | number }>(
+    'SELECT COUNT(*)::int AS n FROM account_skill_diaries WHERE account_id=$1 AND district=$2',
+    [ch.account_id, id],
+  );
+  const storyRes = await db.query<{ graph_id: string }>(
+    "SELECT graph_id FROM mystery_instances WHERE authority_account_id=$1 AND status='completed' AND graph_id=$2 LIMIT 1",
+    [ch.account_id, `district-${id}-story`],
+  );
+  const keepsakeRes = await db.query<{ template_id: string }>(
+    `SELECT template_id FROM item_instances
+      WHERE state='active' AND definition_hash IS NULL AND template_id=$3
+        AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))
+      LIMIT 1`,
+    [ch.account_id, ch.id, `item:district_${id}_keepsake`],
+  );
+  const deedFootprint = await deedFootprintOf(db, String(ch.account_id || ''), id);
+  const streetFavorRes = await db.query<{ n: string | number }>(
+    "SELECT COUNT(*)::int AS n FROM favors WHERE runner_character=$1 AND status='filled' AND district=$2",
+    [ch.id, id],
+  );
+  const uwRes = npcId
+    ? await db.query<{ standing: string | number }>(
+        'SELECT standing FROM npc_standing WHERE character_id=$1 AND npc_id=$2 LIMIT 1',
+        [ch.id, npcId],
+      )
+    : { rows: [] as Array<{ standing: string | number }> };
   return computeDistrictStandingEntry({
     district: id,
     isHere: String(ch.loc || '') === id,
@@ -5082,39 +5080,37 @@ export async function districtStandingOf(
 
 export async function districtStandingBoard(db: Queryable, ch: CharacterRecord) {
   const ownerGen = Math.max(1, Math.floor(Number(ch.generation || 1)));
-  const [favorsByDistrict, diaryRes, storyRes, keepsakeRes, deedRes, streetFavorRes, uwRes] = await Promise.all([
-    districtFavorsOf(db, String(ch.id), ownerGen),
-    db.query<{ district: string; n: string | number }>(
-      'SELECT district, COUNT(*)::int AS n FROM account_skill_diaries WHERE account_id=$1 GROUP BY district',
-      [ch.account_id],
-    ),
-    db.query<{ graph_id: string }>(
-      "SELECT graph_id FROM mystery_instances WHERE authority_account_id=$1 AND status='completed' AND graph_id LIKE 'district-%-story'",
-      [ch.account_id],
-    ),
-    db.query<{ template_id: string }>(
-      `SELECT template_id FROM item_instances
-        WHERE state='active' AND definition_hash IS NULL AND template_id LIKE 'item:district_%_keepsake'
-          AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))`,
-      [ch.account_id, ch.id],
-    ),
-    db.query<{ district: string; lvl: string | number }>(
-      `SELECT sd.district, COALESCE(MAX(du.level), 0)::int AS lvl
-         FROM street_deeds sd
-         LEFT JOIN deed_upgrades du ON du.deed_name = sd.name
-        WHERE sd.account_id=$1 AND sd.onchain_token_id IS NULL
-        GROUP BY sd.district`,
-      [ch.account_id],
-    ),
-    db.query<{ district: string; n: string | number }>(
-      "SELECT district, COUNT(*)::int AS n FROM favors WHERE runner_character=$1 AND status='filled' GROUP BY district",
-      [ch.id],
-    ),
-    db.query<{ npc_id: string; standing: string | number }>(
-      'SELECT npc_id, standing FROM npc_standing WHERE character_id=$1',
-      [ch.id],
-    ),
-  ]);
+  const favorsByDistrict = await districtFavorsOf(db, String(ch.id), ownerGen);
+  const diaryRes = await db.query<{ district: string; n: string | number }>(
+    'SELECT district, COUNT(*)::int AS n FROM account_skill_diaries WHERE account_id=$1 GROUP BY district',
+    [ch.account_id],
+  );
+  const storyRes = await db.query<{ graph_id: string }>(
+    "SELECT graph_id FROM mystery_instances WHERE authority_account_id=$1 AND status='completed' AND graph_id LIKE 'district-%-story'",
+    [ch.account_id],
+  );
+  const keepsakeRes = await db.query<{ template_id: string }>(
+    `SELECT template_id FROM item_instances
+      WHERE state='active' AND definition_hash IS NULL AND template_id LIKE 'item:district_%_keepsake'
+        AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))`,
+    [ch.account_id, ch.id],
+  );
+  const deedRes = await db.query<{ district: string; lvl: string | number }>(
+    `SELECT sd.district, COALESCE(MAX(du.level), 0)::int AS lvl
+       FROM street_deeds sd
+       LEFT JOIN deed_upgrades du ON du.deed_name = sd.name
+      WHERE sd.account_id=$1 AND sd.onchain_token_id IS NULL
+      GROUP BY sd.district`,
+    [ch.account_id],
+  );
+  const streetFavorRes = await db.query<{ district: string; n: string | number }>(
+    "SELECT district, COUNT(*)::int AS n FROM favors WHERE runner_character=$1 AND status='filled' GROUP BY district",
+    [ch.id],
+  );
+  const uwRes = await db.query<{ npc_id: string; standing: string | number }>(
+    'SELECT npc_id, standing FROM npc_standing WHERE character_id=$1',
+    [ch.id],
+  );
 
   const diaryCounts = new Map<string, number>(diaryRes.rows.map((r) => [String(r.district), Number(r.n || 0)]));
   const completedStories = new Set<string>(storyRes.rows.map((r) => String(r.graph_id)));
