@@ -2044,7 +2044,8 @@ export const auctionLotsOf = (week = weekOf()) => {
 };
 
 // ── DAILY SOCIAL TASKS ("Spread the Word") ────────────────────────────────────────────────────
-export const SOCIAL_GAME_URL = process.env.SOCIAL_GAME_URL || process.env.PUBLIC_URL || 'https://www.omerta.fun'
+const rawSocialGameUrl = process.env.SOCIAL_GAME_URL || process.env.PUBLIC_URL || 'https://www.omerta.fun'
+export const SOCIAL_GAME_URL = rawSocialGameUrl === 'https://omerta.fun' ? 'https://www.omerta.fun' : rawSocialGameUrl
 export const SOCIAL_X_HANDLE = (process.env.SOCIAL_X_HANDLE || 'OmertaOnRH').replace(/^@/, '')
 export const SOCIAL_TASKS = {
   CASH: 300,       // petty cash per task (+1 contraband crate on 4h standing settle)

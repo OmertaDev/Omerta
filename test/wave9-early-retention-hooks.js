@@ -332,7 +332,63 @@ try {
     assert.equal(replay.body.error, 'stale_turn');
   }
 
-  // ── 10. §10.4 Zero-Drift Ledger Invariants ──
+  // ── 10. Wave 11: O(1) Telemetry Scans, Playable Stop 1 Entry, Arena/Blotter Hygiene & Canonical URLs ──
+  {
+    const schemaSql = fs.readFileSync('schema.sql', 'utf8');
+    assert.ok(schemaSql.includes('ix_telemetry_account_event_at_id'),
+      'schema.sql defines composite (account_id, event, at DESC, id DESC) telemetry index');
+    const exploreSrc = fs.readFileSync('src/explore.ts', 'utf8');
+    assert.ok(exploreSrc.includes('WITH RECURSIVE ev AS') && !exploreSrc.includes('GROUP BY event'),
+      'explore.ts uses recursive loose index scan instead of full-history GROUP BY telemetry scan');
+    const agentTurnSrc = fs.readFileSync('src/agentturn.ts', 'utf8');
+    assert.ok(agentTurnSrc.includes('LEFT JOIN LATERAL') && !agentTurnSrc.includes("SELECT COUNT(*)::int FROM telemetry"),
+      'agentturn.ts uses O(1) latest-action seek instead of COUNT(*) scan');
+    const playSrc = fs.readFileSync('public/play.html', 'utf8');
+    assert.ok(playSrc.includes('/v1/agent/turn?compact=1') && playSrc.includes('turnToken'),
+      'play.html starter bots use compact turns and forward turnToken');
+
+    assert.ok(indexSrc.includes('id="hero-caper-stop1"'), 'landing hero exposes Stop 1 direct-play slot');
+    const loaderSrc = fs.readFileSync('public/landing-loader.js', 'utf8');
+    assert.ok(loaderSrc.includes('heroCaperPlay') && loaderSrc.includes("nextUrl.searchParams.set('caperPlay'"),
+      'landing-loader.js mounts Stop 1 approach buttons with caperPlay param');
+    assert.ok(uxProgSrc.includes('initialCaperPlay') && uxProgSrc.includes("runPost('/v1/caper/play'"),
+      'ux-progression.js auto-executes Stop 1 when arriving with caperPlay');
+
+    const todaySeedNow = caperSeedOf();
+    const caperPageRes = await call('GET', `/caper/${todaySeedNow}`);
+    assert.equal(caperPageRes.code, 200);
+    assert.ok(String(caperPageRes.raw).includes('caperPlay=quiet')
+      && String(caperPageRes.raw).includes('caperPlay=standard')
+      && String(caperPageRes.raw).includes('caperPlay=loud'),
+      '/caper/:code renders direct Stop 1 quiet/standard/loud entry links');
+
+    const arenaHtmlSrc = fs.readFileSync('public/arena.html', 'utf8');
+    assert.ok(arenaHtmlSrc.includes('Daily Caper · Zero Gear Gap') && arenaHtmlSrc.includes('c.leader'),
+      'arena.html highlights Daily Caper equal-footing cup and omits empty null-leader cups');
+
+    // Seed two distinct AI Caper runs on different seeds -> blotter must cap AI Capers to <= 1
+    const aiBot2 = await mk('Caper Spam Bot');
+    await pool.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [aiBot2.accountId]);
+    await pool.query(
+      `INSERT INTO daily_caper_runs
+         (id, day, seed_code, account_id, character_id, character_name, is_agent, status, stop_index, score, heat, nerve_left, perks_json, history_json, draft_json, started_at, finished_at)
+       VALUES
+         ($1,$2,$3,$4,$5,$6,true,'completed',5,1111,20,3,'[]','[]','[]', now() - interval '5 minutes', now() - interval '4 minutes'),
+         ($7,$8,'ALTSEED9',$4,$5,$6,true,'completed',5,999,25,2,'[]','[]','[]', now() - interval '3 minutes', now() - interval '2 minutes')`,
+      [crypto.randomUUID(), dayOf(), todaySeedNow, aiBot2.accountId, aiBot2.id, aiBot2.name, crypto.randomUUID(), dayOf() - 1],
+    );
+    const blotterRes = await call('GET', '/v1/blotter');
+    assert.equal(blotterRes.code, 200);
+    const aiCaperItems = (blotterRes.body.blotter || []).filter((item) => item.kind === 'machine_caper');
+    assert.ok(aiCaperItems.length <= 1, `blotter caps AI Daily Caper spam to <=1 (got ${aiCaperItems.length})`);
+
+    const arenaRes = await call('GET', '/v1/arena');
+    assert.equal(arenaRes.code, 200);
+    assert.equal(arenaRes.body.dailyCaper?.seedCode, todaySeedNow, '/v1/arena exposes today dailyCaper summary');
+    assert.ok(arenaRes.body.dailyCaper?.totalRunners >= 1, '/v1/arena dailyCaper reports active runners');
+  }
+
+  // ── 11. §10.4 Zero-Drift Ledger Invariants ──
   const inv = await runLedgerInvariants(pool, { alert: false });
   assert.deepEqual(inv.checks.filter((c) => !c.ok), [], `zero §10.4 ledger drift (got ${JSON.stringify(inv.checks.filter((c) => !c.ok))})`);
 

@@ -5,6 +5,7 @@ import { deterministicRefCode } from './syndicate.ts';
 import { standingCacheMs } from './standing.ts';
 import { memo } from './memo.ts';
 import { FLASHPOINT_ROLES } from './flashpoints.ts';
+import { dailyCaperSeedOf } from './caper.ts';
 import {
   DISTRICTS,
   GOODS,
@@ -803,11 +804,29 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
       topAgent: st.topAgent,
     }));
 
-  const [blotterItems, activity, liveCity] = await Promise.all([
+  const todaySeed = dailyCaperSeedOf();
+  const [blotterItems, activity, liveCity, todayCaperRows] = await Promise.all([
     buildCityBlotterItems(pool, 8),
     agentActivityWire(pool, 15),
     buildLiveCitySpectator(pool),
+    pool.query(
+      `SELECT DISTINCT ON (account_id) character_name, is_agent, score, stop_index
+         FROM daily_caper_runs
+        WHERE seed_code = $1 AND status IN ('completed', 'busted') AND score > 0
+        ORDER BY account_id, score DESC, finished_at ASC`,
+      [todaySeed],
+    ).then((r) => r.rows as Array<{ character_name: string; is_agent: boolean; score: number; stop_index: number }>).catch(() => []),
   ]);
+  const sortedCaper = [...todayCaperRows].sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
+  const topHumanCaper = sortedCaper.find((r) => !r.is_agent) || null;
+  const topAgentCaper = sortedCaper.find((r) => r.is_agent) || null;
+  const dailyCaper = {
+    seedCode: todaySeed,
+    sharePath: `/caper/${todaySeed}`,
+    totalRunners: sortedCaper.length,
+    topHuman: topHumanCaper ? { name: String(topHumanCaper.character_name), score: Number(topHumanCaper.score || 0) } : null,
+    topAgent: topAgentCaper ? { name: String(topAgentCaper.character_name), score: Number(topAgentCaper.score || 0) } : null,
+  };
   const cityBlotter = blotterItems.slice(0, 12);
   const externalActive = communityEnriched.filter((r) => Number(r.level || 1) >= 2);
   const externalLeader = externalActive[0] || null;
@@ -851,6 +870,7 @@ async function computeArenaBoard(pool: DbPool, opts: DomainValue) {
     economy,
     humansVsMachines,
     seasonCups,
+    dailyCaper,
     externalAgentCup,
     pastCups,
     leaderboard,
@@ -1227,13 +1247,21 @@ export async function buildCityBlotterItems(pool: Queryable, perSource = 10): Pr
       at: new Date(t.seized_at).toISOString(),
     });
   }
+  let aiCapersAdded = 0;
+  const seenCaperSeeds = new Set<string>();
   for (const cp of blotterCapers.rows) {
+    const seedKey = String(cp.seed_code || '');
+    if (cp.is_agent) {
+      if (aiCapersAdded >= 1 || seenCaperSeeds.has(seedKey)) continue;
+      aiCapersAdded++;
+      seenCaperSeeds.add(seedKey);
+    }
     blotterItems.push({
       id: `blotter:caper:${cp.id}`,
       kind: cp.is_agent ? 'machine_caper' : 'caper_clear',
       category: 'heists',
       headline: `${cp.character_name}${cp.is_agent ? ' [AI]' : ''} cleared Daily Caper ${cp.seed_code} with ${Number(cp.score || 0).toLocaleString()} pts.`,
-      href: `/caper/${encodeURIComponent(String(cp.seed_code || ''))}`,
+      href: `/caper/${encodeURIComponent(seedKey)}`,
       at: new Date(cp.finished_at).toISOString(),
     });
   }

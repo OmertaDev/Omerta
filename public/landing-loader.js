@@ -411,18 +411,55 @@ export function landingLoader() {
             ? `Beat ${ghost.name}${ghost.isAgent ? ' [AI]' : ''}'s ${Number(ghost.score).toLocaleString()}-pt ghost across ${Number(data.totalStops || 5)} noir stops — free, no wallet.`
             : `Run today's ${Number(data.totalStops || 5)}-stop seeded noir caper in 60 seconds — free, no wallet.`;
           if (caperLink) caperLink.setAttribute('href', `/caper/${encodeURIComponent(seed)}`);
+          const launchCaper = (chosenPlay = '') => {
+            try {
+              sessionStorage.setItem('omerta_post_guest_tab', 'start');
+              if (chosenPlay) sessionStorage.setItem('omerta_caper_first_play', chosenPlay);
+              else sessionStorage.removeItem('omerta_caper_first_play');
+              const nextUrl = new URL(location.href);
+              nextUrl.searchParams.set('caper', seed);
+              nextUrl.searchParams.set('caperAuto', '1');
+              if (chosenPlay) nextUrl.searchParams.set('caperPlay', chosenPlay);
+              else nextUrl.searchParams.delete('caperPlay');
+              if (ghost?.name) nextUrl.searchParams.set('ghost', ghost.name);
+              history.replaceState(null, '', nextUrl.pathname + nextUrl.search + nextUrl.hash);
+            } catch { /* ignore history/storage errors */ }
+            $('#btn-guest')?.click();
+          };
+          const stop1Host = $('#hero-caper-stop1');
+          const stop1 = Array.isArray(data.stops) ? data.stops[0] : null;
+          if (stop1Host && stop1 && stop1.title) {
+            stop1Host.textContent = '';
+            const titleEl = document.createElement('div');
+            titleEl.className = 'd';
+            titleEl.style.cssText = 'font-size:12px;margin-bottom:5px';
+            const b = document.createElement('b');
+            b.textContent = `Stop 1/${Number(data.totalStops || 5)} · ${stop1.title}`;
+            titleEl.append(b, ` (${stop1.districtName || 'The City'}) — pick your opening move:`);
+            const btnRow = document.createElement('div');
+            btnRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
+            const approaches = [
+              ['quiet', `Quiet (+${Number(stop1.heatQuiet || 6)} Heat)`],
+              ['standard', `Standard (+${Number(stop1.heatStandard || 12)} Heat)`],
+              ['loud', `Go Loud (+${Number(stop1.heatLoud || 22)} Heat)`],
+            ];
+            for (const [playKey, label] of approaches) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = playKey === 'standard' ? 'act prime' : 'act';
+              btn.dataset.heroCaperPlay = playKey;
+              btn.style.cssText = 'font-size:11.5px;padding:4px 9px;min-height:34px';
+              btn.textContent = label;
+              listen(btn, 'pointerenter', prefetchCity, { passive: true, once: true });
+              listen(btn, 'focus', prefetchCity, { passive: true, once: true });
+              listen(btn, 'click', () => launchCaper(playKey));
+              btnRow.append(btn);
+            }
+            stop1Host.append(titleEl, btnRow);
+            stop1Host.hidden = false;
+          }
           if (caperBtn) {
-            listen(caperBtn, 'click', () => {
-              try {
-                sessionStorage.setItem('omerta_post_guest_tab', 'start');
-                const nextUrl = new URL(location.href);
-                nextUrl.searchParams.set('caper', seed);
-                nextUrl.searchParams.set('caperAuto', '1');
-                if (ghost?.name) nextUrl.searchParams.set('ghost', ghost.name);
-                history.replaceState(null, '', nextUrl.pathname + nextUrl.search + nextUrl.hash);
-              } catch { /* ignore history/storage errors */ }
-              $('#btn-guest')?.click();
-            });
+            listen(caperBtn, 'click', () => launchCaper(''));
           }
           caperBox.hidden = false;
         }).catch(() => {});
