@@ -1666,6 +1666,7 @@ export async function withCharacterRead(pool: DbPool, accountId: DomainValue, fn
       || (unbondingBefore > 0 && Number(acct?.unbonding || 0) === 0)
       || Number(ch._accruedIncome || 0) > 0
       || Number(ch._bankInterest || 0) > 0
+      || Number(ch._bankVaultFee || 0) > 0
       || Number(ch._crewSale?.units || 0) > 0
       || (!indictedBefore && Boolean(ch.indicted_at || ch._indicted))
       || Math.abs(Number(ch.heat_exposure || 0) - exposureBefore) >= 1

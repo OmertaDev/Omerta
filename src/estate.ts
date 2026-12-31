@@ -185,7 +185,7 @@ export async function estateBonusesOf(db: DbPool | PoolClientLike, accountId: st
   if (!accountId) return computeEstateBonuses({ tier: 0, features: '', staff_paid_at: null }, [], false);
   const estRes = await db.query('SELECT tier, features, staff_paid_at, gala_until FROM estates WHERE account_id=$1', [accountId]);
   const staffRes = await db.query('SELECT staff_id, hired_at FROM estate_staff WHERE account_id=$1 ORDER BY hired_at', [accountId]);
-  const galaRes = await db.query("SELECT 1 FROM gala_guests WHERE guest_account=$1 AND at > now() - interval '24 hours' LIMIT 1", [accountId]);
+  const galaRes = await db.query("SELECT 1 FROM gala_guests WHERE guest_account=$1 AND at > now() - interval '2 hours' LIMIT 1", [accountId]);
   const est = estRes.rows[0] || { tier: 0, features: '', staff_paid_at: null, gala_until: null };
   const hostGalaActive = Boolean(est.gala_until && new Date(est.gala_until).getTime() + 20 * 3600 * 1000 > Date.now());
   return computeEstateBonuses(est, staffRes.rows, Boolean(galaRes.rows[0]) || hostGalaActive);

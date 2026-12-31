@@ -117,7 +117,8 @@ try {
   assert.equal(racketOverheadOf(600_000, 600_000, 60), 132_500, 'progressive brackets stack through 35% top tier');
 
   assert.equal(bankVaultFeeOf(25_000_000, 86_400_000), 0, 'bank vault fee $0 at $25M');
-  assert.equal(bankVaultFeeOf(45_000_000, 28_800_000), 16_666, '0.25%/day vault fee strictly on excess above $25M (8h cap)');
+  const sampleVaultFee = bankVaultFeeOf(45_000_000, 28_800_000);
+  assert.ok(sampleVaultFee > 16_650 && sampleVaultFee < 16_670, `0.25%/day continuous vault fee strictly on excess above $25M (got ${sampleVaultFee})`);
 
   assert.equal(wealthScrutinyRateOf(49, 50_000_000), 0, 'wealth scrutiny $0 below Lv50');
   assert.equal(wealthScrutinyRateOf(60, 500_000), 0, 'wealth scrutiny $0 below $1M liquid');

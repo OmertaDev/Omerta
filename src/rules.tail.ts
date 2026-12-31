@@ -5701,12 +5701,27 @@ export const BANK_VAULT_FEE = Object.freeze({
   DAILY_BPS: 25, // 0.25%/day on idle bank balance strictly above $25M
 });
 
-export function bankVaultFeeOf(bankBalance: DomainValue, elapsedMs: DomainValue): number {
-  const bal = Number(bankBalance || 0);
+export function bankVaultFeeOf(bankBefore: DomainValue, elapsedMs: DomainValue, bankInterest: DomainValue = 0): number {
+  const b0 = Number(bankBefore || 0);
+  const interest = Math.max(0, Number(bankInterest || 0));
   const dt = Math.max(0, Math.min(Number(elapsedMs || 0), CONSTANTS.OFFLINE_CAP_MS));
-  if (bal <= BANK_VAULT_FEE.ABOVE || dt <= 0) return 0;
-  const excess = bal - BANK_VAULT_FEE.ABOVE;
-  return Math.max(0, Math.min(Math.floor(excess), Math.floor(excess * (BANK_VAULT_FEE.DAILY_BPS / 10000) * (dt / 86400000))));
+  const above = BANK_VAULT_FEE.ABOVE;
+  const k = (BANK_VAULT_FEE.DAILY_BPS / 10000) / 86400000;
+  if (dt <= 0 || k <= 0) return 0;
+  const b1 = b0 + interest;
+  if (b1 <= above) return 0;
+  const alpha = interest / dt;
+  // Exact closed-form continuous solution to dE/dt = alpha - k*E on E = bank - ABOVE (100% partition-invariant).
+  if (b0 >= above) {
+    const e0 = b0 - above;
+    const expKt = Math.exp(-k * dt);
+    const eEnd = e0 * expKt + (alpha / k) * (1 - expKt);
+    return Math.max(0, (e0 + interest) - eEnd);
+  }
+  const tAbove = dt * (b1 - above) / interest;
+  const expKt = Math.exp(-k * tAbove);
+  const eEnd = (alpha / k) * (1 - expKt);
+  return Math.max(0, (b1 - above) - eEnd);
 }
 
 export const LAW_WEALTH_SCRUTINY = Object.freeze({

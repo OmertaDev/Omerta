@@ -665,11 +665,11 @@ try {
     if (!inv.ok) {
       console.error('§10.4 DRIFT:', JSON.stringify(inv.checks.filter((c) => !c.ok), null, 2));
     }
-    assert.equal(inv.ok, true, 'All 48 §10.4 ledger & escrow conservation checks hold at drift 0.');
-    assert.equal(inv.checks.length, 48, `Expected 48 §10.4 checks, saw ${inv.checks.length}.`);
+    assert.equal(inv.ok, true, 'All 49 §10.4 ledger & escrow conservation checks hold at drift 0.');
+    assert.equal(inv.checks.length, 49, `Expected 49 §10.4 checks, saw ${inv.checks.length}.`);
   }
 
-  console.log('✅ Wave 8 end-to-end integration suite passed — all 10 pillars + 48 §10.4 checks verified at drift 0.');
+  console.log('✅ Wave 8 end-to-end integration suite passed — all 10 pillars + 49 §10.4 checks verified at drift 0.');
 } finally {
   await app.close();
 }
