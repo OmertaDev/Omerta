@@ -86,6 +86,9 @@ export function register(rawApp: FastifyInstance, { pool, auth, verifyJwtOnce }:
         amount: req.body?.amount,
         fromTreasury: req.body?.fromTreasury,
       }, client, h)));
+  app.post('/v1/commission/stipend', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Commission.payCommissionStipend(ch, req.body?.amount, client, h)));
 
   app.get('/v1/referendum', async (req, reply) => {
     let accountId: string | null = null;

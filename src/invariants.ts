@@ -5,7 +5,7 @@ import { DESK, DESK_RECYCLE_REASON } from './rules.ts';
 
 export const KNOWN_REASONS = {
   cash: [
-    'crime:', 'racket:income', 'racket:upgrade', 'bank:interest', 'bank:', 'heal', 'checkin', 'travel', 'heist', 'heist:',
+    'crime:', 'racket:income', 'racket:upgrade', 'racket:overhead', 'bank:interest', 'bank:', 'heal', 'checkin', 'travel', 'heist', 'heist:',
     'melt:tithe', 'fence', 'repair', 'craft:', 'goods:', 'racket:buy:', 'racket:retire:', 'asset:', 'swap:', 'gun:buy:',
     'ammo:buy', 'gang:found', 'gang:tribute', 'gang:war', 'gang:dissolved', 'turf:seize:', 'turf:claim', 'turf:claim:', 'jump:',
     'bounty:', 'bust:reward', 'whack:chop', 'whack:loot', 'death:', 'exchange:', 'crew:sales', 'deal:', 'makings:',
@@ -15,7 +15,7 @@ export const KNOWN_REASONS = {
     'underworld:', 'law:', 'world:', 'pen:', 'loan:', 'speakeasy:', 'boxing:', 'race:', 'port:', 'stable:', 'family:',
     'sov:', 'campaign:', 'npc:', 'dynasty:', 'soldier:', 'secret:', 'intel:', 'megaproject:', 'duel:', 'clue:', 'hustle:',
     'career:', 'shipment:', 'mentor:', 'streak:', 'primetime:', 'corner:', 'deed:', 'contact:', 'favor:', 'commission:',
-    'feud:', 'concession:', 'b2b:', 'vault:', 'hotloot:',
+    'feud:', 'concession:', 'b2b:', 'vault:', 'hotloot:', 'cash_auction:',
     'respec:', 'protection:', 'sabotage:', 'lobby:', 'war_book:', 'directive:', 'season:',
     'bond:', 'diner:', 'collection:', 'estate:',
   ],
@@ -206,7 +206,8 @@ async function collectLedgerChecks(pool: DomainValue) {
   const proposalOut = -(await sum(pool, "currency='cash' AND reason='commission:proposal'"));
   const proposalRefund = await sum(pool, "currency='cash' AND reason='commission:refund'");
   const territoryIncome = await sum(pool, "currency='cash' AND reason='territory:income'");
-  const territoryOut = -(await sum(pool, "currency='cash' AND reason IN ('territory:establish','territory:upkeep','territory:raid','territory:fortify')"));
+  const territoryOut = -(await sum(pool, "currency='cash' AND reason IN ('territory:establish','territory:upkeep','territory:raid','territory:fortify','territory:payroll')"));
+  const commissionStipendOut = -(await sum(pool, "currency='cash' AND reason='commission:stipend'"));
   const sovOut = -(await sum(pool, "currency='cash' AND reason LIKE 'sov:%' AND reason <> 'sov:income'"));
   const sovIncomeIn = await sum(pool, "currency='cash' AND reason='sov:income'");
   const territoryMuscleIn = await sum(pool, "currency='cash' AND reason='territory:muscle'");
@@ -233,7 +234,7 @@ async function collectLedgerChecks(pool: DomainValue) {
     tributeIn + titheIn + territoryIncome + territoryMuscleIn + tollIn + portTollIn + worldTributeIn + sovIncomeIn + familyTributeIn
     + protectionIn + lobbyGangWin + warBookPurseIn + bondIn - bondOut
     - warOut - seizeOut - dissolvedCash - contractOut - territoryOut - sovOut - fixOut - worldInvadeOut - worldReinforceOut - familyStipendOut
-    - megaTreasuryOut - sabotageGangOut + sabotageGangRefund - lobbyGangOut + lobbyGangRefund - seasonCharterOut
+    - megaTreasuryOut - sabotageGangOut + sabotageGangRefund - lobbyGangOut + lobbyGangRefund - seasonCharterOut - commissionStipendOut
     + treasuryRefunds - proposalOut + proposalRefund - claimOut + claimRefund);
 
   const commissionEscrow = await one(pool, "SELECT COALESCE(SUM(deposit),0) s FROM commission_proposals WHERE status='open'");
@@ -300,6 +301,15 @@ async function collectLedgerChecks(pool: DomainValue) {
   const aucConsign = await sum(pool, "currency='omr' AND reason='auction:consign'");
   const aucTake = -(await sum(pool, "currency='omr' AND reason='auction:take'"));
   push('auction escrow', auctionEscrow, aucBids - aucRefunds - aucWins - aucConsign - aucTake, 0.001);
+
+  let cashAuctionEscrow = 0;
+  try {
+    cashAuctionEscrow = await one(pool, "SELECT COALESCE(SUM(current_bid),0) s FROM cash_auctions WHERE status='live'");
+  } catch { cashAuctionEscrow = 0; }
+  const cashAucBids = -(await sum(pool, "currency='cash' AND reason='cash_auction:bid'"));
+  const cashAucRefunds = await sum(pool, "currency='cash' AND reason='cash_auction:refund'");
+  const cashAucWins = -(await sum(pool, "currency='cash' AND reason='cash_auction:win'"));
+  push('cash auction escrow', cashAuctionEscrow, cashAucBids - cashAucRefunds - cashAucWins);
 
   const carsHeld = await one(pool, 'SELECT COUNT(*) s FROM cars');
   const boosts = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='gta' AND outcome='success'");

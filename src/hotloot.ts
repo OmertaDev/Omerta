@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Queryable } from './types.ts';
-import { GameError, bumpMastery, notify } from './game.ts';
+import { GameError, bumpMastery, gainRespect, notify } from './game.ts';
 import { postCityWire } from './citywire.ts';
 import { logCollect } from './collection.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
@@ -11,9 +11,11 @@ import {
   HOT_LOOT_CONFIG,
   HOT_LOOT_DISTRICT_POOLS,
   HOT_LOOT_MARKET,
+  HOT_LOOT_OVERCHARGE,
   HOT_LOOT_SETS,
   HOT_LOOT_TIERS,
   HOT_LOOT_UPGRADE,
+  LOADOUT_INSURANCE,
   ROAD_TO_30_MILESTONES,
   dayOf,
   districtName,
@@ -23,16 +25,20 @@ import {
   hotLootDropChanceOf,
   hotLootItemOf,
   hotLootSlotsOf,
+  hotLootTemperCostOf,
   hotLootTierOf,
   hotLootUpgradeCostOf,
   hospitalized,
   jailed,
   ladderFx,
   levelOf,
+  loadoutInsuranceCostOf,
   nerveCapOf,
   pickHotLootItem,
   rollHotLootTier,
+  safeHoused,
   scaleHotLootFx,
+  usd,
   witproActive,
 } from './rules.ts';
 
@@ -549,7 +555,7 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
     ),
     () => client.query(
       `SELECT hot_loot_pity, hot_burner_id, hot_burner_until, hot_burner_jobs_left, hot_burner_fx,
-              crew_burner_until, crew_burner_by, crew_burner_fx
+              crew_burner_until, crew_burner_by, crew_burner_fx, loadout_insured_until
          FROM character_tactical_state WHERE actor_id=$1`,
       [String(ch.id)],
     ),
@@ -631,7 +637,11 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
   const items = itemsRes.rows.map((r: DomainValue) => {
     const ser = serializeHotLootRow(r, nowMs);
     const l = myListingByLootId.get(String(r.id));
-    return l ? { ...ser, listingId: l.id, listedPriceCash: l.priceCash } : { ...ser, listingId: null, listedPriceCash: null };
+    const temperRolls = Math.max(0, Math.floor(Number(r.temper_rolls || 0)));
+    const nextTemperCost = temperRolls < HOT_LOOT_OVERCHARGE.MAX_ROLLS ? hotLootTemperCostOf(r.tier, temperRolls) : null;
+    return l
+      ? { ...ser, temperRolls, nextTemperCost, listingId: l.id, listedPriceCash: l.priceCash }
+      : { ...ser, temperRolls, nextTemperCost, listingId: null, listedPriceCash: null };
   });
   const equipped = items.filter((i: DomainValue) => i.equipped);
   const tacticalView = {
@@ -726,8 +736,18 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
     here: ch.loc === dId,
   }));
 
+  const insuredUntilMs = tacRow.loadout_insured_until ? new Date(tacRow.loadout_insured_until).getTime() : 0;
+  const loadoutInsuredSeconds = insuredUntilMs > nowMs ? Math.ceil((insuredUntilMs - nowMs) / 1000) : 0;
+  const loadoutInsuranceCost = loadoutInsuranceCostOf(Number(ch.cash || 0) + Number(ch.bank || 0));
+
   return {
     level: lvl,
+    loadoutInsurance: {
+      active: loadoutInsuredSeconds > 0,
+      insuredSeconds: loadoutInsuredSeconds,
+      cost: loadoutInsuranceCost,
+      lootProtectionPct: 35,
+    },
     slots: { used: equipped.length, max: maxSlots, nextSlotLevel: maxSlots < 2 ? HOT_LOOT_CONFIG.SLOT2_MIN_LVL : null },
     pity: Math.max(0, Number(tacRow.hot_loot_pity || 0)),
     pityMax: HOT_LOOT_CONFIG.PITY_MAX,
@@ -1855,5 +1875,119 @@ export async function getHotLootCodex(
     totalPages,
     discoveredCount: discoveredSet.size,
     catalogTotal: HOT_LOOT_CATALOG.length,
+  };
+}
+
+export function pickHotLootItemFromRoll({ isHuman = true, minTier = 'epic', level = 25 }: { isHuman?: boolean; minTier?: string; level?: number } = {}) {
+  const tierId = rollHotLootTier(level, Math.random(), { isHuman, minTier });
+  return pickHotLootItem(tierId, Math.random(), { level });
+}
+
+// Wave 10: Escalating cash-only Hot Loot Overcharge (Temper) — extends expiry +48h and upgrades/grants pity.
+export async function temperHotLoot(
+  ch: CharacterRecord,
+  lootId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'No tempering Hot Loot from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No tempering Hot Loot from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before tempering gear.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No tempering Hot Loot under witness protection.');
+  const nowMs = Date.now();
+  const row = (await client.query(
+    `SELECT * FROM character_hot_loot
+      WHERE id=$1 AND character_id=$2 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())
+      FOR UPDATE`,
+    [String(lootId || ''), ch.id],
+  )).rows[0];
+  if (!row) throw new GameError('not_found', 'That Hot Loot piece is missing or has cooled off.');
+  if (row.listed) throw new GameError('listed', 'Cancel the market listing before tempering this piece.');
+  const curRolls = Math.max(0, Math.floor(Number(row.temper_rolls || 0)));
+  if (curRolls >= HOT_LOOT_OVERCHARGE.MAX_ROLLS) {
+    throw new GameError('max_temper', `That piece has reached maximum temper (${HOT_LOOT_OVERCHARGE.MAX_ROLLS} rolls).`);
+  }
+  const cost = hotLootTemperCostOf(row.tier, curRolls);
+  if (Number(ch.cash || 0) < cost) {
+    throw new GameError('cash', `Tempering costs ${usd(cost)} in pocket cash.`);
+  }
+  ch.cash = Number(ch.cash) - cost;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'hotloot:temper' });
+
+  const curUpgrade = Math.max(0, Math.floor(Number(row.upgrade_level || 0)));
+  const nextUpgrade = Math.min(HOT_LOOT_UPGRADE.MAX_LEVEL, curUpgrade + 1);
+  const nextRolls = curRolls + 1;
+  const extendMs = HOT_LOOT_OVERCHARGE.EXTEND_HOURS * 3600 * 1000;
+  const nextExpires = row.expires_at
+    ? new Date(Math.max(nowMs, new Date(row.expires_at).getTime()) + extendMs)
+    : null;
+
+  await client.query(
+    'UPDATE character_hot_loot SET temper_rolls=$2, upgrade_level=$3, expires_at=$4 WHERE id=$1',
+    [row.id, nextRolls, nextUpgrade, nextExpires],
+  );
+  let bonusRespect = 0;
+  if (nextUpgrade === curUpgrade) {
+    bonusRespect = 150;
+    gainRespect(h, ch, bonusRespect);
+    await addHotLootPity(client, ch.id, 1, h.owned);
+  }
+  await h.track(client, ch.account_id, 'hotloot_temper', { lootId: row.id, tier: row.tier, rolls: nextRolls, cost });
+  return {
+    ok: true,
+    op: 'hotloot_temper',
+    lootId: String(row.id),
+    cost,
+    temperRolls: nextRolls,
+    maxTemperRolls: HOT_LOOT_OVERCHARGE.MAX_ROLLS,
+    upgradeLevel: nextUpgrade,
+    extendedHours: row.expires_at ? HOT_LOOT_OVERCHARGE.EXTEND_HOURS : 0,
+    expiresAt: nextExpires ? nextExpires.toISOString() : null,
+    nextCost: nextRolls < HOT_LOOT_OVERCHARGE.MAX_ROLLS ? hotLootTemperCostOf(row.tier, nextRolls) : null,
+    ...(bonusRespect > 0 ? { bonusRespect, pityBonus: 1 } : {}),
+  };
+}
+
+// Wave 10: Wealth-scaled 24h Loadout & Pocket Insurance (1% of liquid wealth, $25k-$2.5M).
+export async function insureLoadout(
+  ch: CharacterRecord,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  if (jailed(ch)) throw new GameError('jailed', 'No writing street insurance from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No writing street insurance from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No street insurance under witness protection.');
+  const liquidWealth = Number(ch.cash || 0) + Number(ch.bank || 0);
+  const cost = loadoutInsuranceCostOf(liquidWealth);
+  if (Number(ch.cash || 0) < cost) {
+    throw new GameError('cash', `24h Loadout Insurance costs ${usd(cost)} in pocket cash.`);
+  }
+  const nowMs = Date.now();
+  const curRow = (await client.query(
+    'SELECT loadout_insured_until FROM character_tactical_state WHERE actor_id=$1',
+    [String(ch.id)],
+  )).rows[0];
+  const baseMs = curRow?.loadout_insured_until ? Math.max(nowMs, new Date(curRow.loadout_insured_until).getTime()) : nowMs;
+  const maxMs = nowMs + 48 * 3600 * 1000;
+  if (baseMs >= maxMs - 3600 * 1000) {
+    throw new GameError('already', 'Your loadout insurance policy is already topped up (48h max).');
+  }
+  const until = new Date(Math.min(maxMs, baseMs + LOADOUT_INSURANCE.HOURS * 3600 * 1000));
+  ch.cash = Number(ch.cash) - cost;
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'hotloot:insure' });
+  await client.query(
+    `INSERT INTO character_tactical_state (actor_id, loadout_insured_until)
+     VALUES ($1, $2)
+     ON CONFLICT (actor_id) DO UPDATE SET loadout_insured_until = $2`,
+    [String(ch.id), until],
+  );
+  await h.track(client, ch.account_id, 'hotloot_insure', { cost, until: until.toISOString() });
+  return {
+    ok: true,
+    op: 'hotloot_insure',
+    cost,
+    insuredUntil: until.toISOString(),
+    insuredSeconds: Math.max(0, Math.ceil((until.getTime() - nowMs) / 1000)),
+    lootProtectionPct: 35,
   };
 }

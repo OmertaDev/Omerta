@@ -1404,7 +1404,12 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
   const inTransit = Math.min(Math.floor(Number(victim.bank_intransit || 0)), Math.floor(Number(victim.bank)));
   const seasonLootMult = seasonModOf().lootMult || 1;
   const bloodOath = (await activeDecree(client))?.id === 'blood_oath' ? (COMMISSION.BLOOD_OATH_LOOT_MULT || 1) : 1;
-  const cashLootRate = Math.min(0.5, M3.CASH_LOOT_RATE * seasonLootMult * bloodOath);
+  const insuredRow = (await client.query(
+    'SELECT loadout_insured_until FROM character_tactical_state WHERE actor_id=$1',
+    [String(victim.id)],
+  ).catch(() => ({ rows: [] }))).rows[0] as { loadout_insured_until?: string | Date | null } | undefined;
+  const insuredMult = insuredRow?.loadout_insured_until && new Date(insuredRow.loadout_insured_until).getTime() > Date.now() ? 0.65 : 1;
+  const cashLootRate = Math.min(0.5, M3.CASH_LOOT_RATE * seasonLootMult * bloodOath * insuredMult);
   const pocketLoot = lootable ? Math.floor(Number(victim.cash) * cashLootRate) : 0;
   const transitLoot = lootable ? Math.floor(inTransit * cashLootRate) : 0;
   const loot = pocketLoot + transitLoot;

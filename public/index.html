@@ -3111,6 +3111,14 @@
         + `Betting closes in ${minsTxt(body.closesSeconds)}; both fighters are booked until it settles.`;
     if (body && body.ok && body.bookChapterClaim)
       return `\u{1F4D6} ${txt(body.chapterName || body.chapterId)} chest claimed — $${fmt(body.reward?.cash || 0)} · +${fmt(body.reward?.respect || 0)} rep${body.earnedTitle ? ` · "${txt(body.earnedTitle)}"` : ''}`;
+    if (body && body.ok && body.op === 'cash_auction_bid')
+      return `\u{1F528} Black-Ledger bid $${fmt(body.bid)} on ${txt(body.title)} — you lead (next $${fmt(body.minNext)})`;
+    if (body && body.ok && body.op === 'commission_stipend')
+      return `\u{1F3DB} Commission stipend wired — $${fmt(body.amount)} (weekly weight +${fmt(body.weightBonus)})`;
+    if (body && body.ok && body.op === 'hotloot_temper')
+      return `\u{1F525} Hot Loot tempered (${body.temperRolls}/${body.maxTemperRolls}) — $${fmt(body.cost)} burned${body.extendedHours ? ` · +${body.extendedHours}h expiry` : ''}`;
+    if (body && body.ok && body.op === 'hotloot_insure')
+      return `\u{1F6E1} 24h Loadout Insurance active — $${fmt(body.cost)} burned (-${body.lootProtectionPct || 35}% PvP cash loss)`;
     if (body && body.ok && 'title' in body && body.tier === undefined)
       return body.title ? `they call you ${txt(body.title)} now${body.omr ? ` \u00B7 ${fmt(body.omr)} $OMR` : ''}` : 'title dropped — just your name from here, and that costs nothing';
     if (body && body.ok && body.lab && body.cap !== undefined) return `\u{1F9EA} the lab is ${art(body.name || body.lab, 'a')} now — ${body.cap} units a batch${body.cost ? ` · $${fmt(body.cost)}` : ''}${body.omr ? ` + ${fmt(body.omr)} $OMR` : ''}`;

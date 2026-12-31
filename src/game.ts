@@ -15,7 +15,7 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          gangLevelOf, roleMultOf, weekOf, familyTaskOf, M3, M4,
          gunsValue, fleetValue, racketsValue, hitmanRankOf, sealOf, SKILLS, skillOf, UNDERWORLD, leadTaskOf, ONBOARD_TASKS,
          crewWageOwed, crewRehireDebt, crewCold, LAW, rapStageOf, bribeCostOf, retainerActive, witproActive,
-         cityHourOf, cityLawEventOf, estateTierOf, foundationOf, campaignOf, honorTierOf,
+         cityHourOf, cityLawEventOf, estateTierOf, foundationOf, foundationBleedMult, campaignOf, honorTierOf,
          SOLDIERS, soldierFxOf, CLUES, clueStepOf, rollClueTier, kingpinRankOf, tycoonRankOf, racketIncomeLeveled, empireTitles, launderRankOf, frontTitles, statesmanRankOf, seasonModOf, MAX_REVIVES_PER_SEASON, PACING,
          ACTIVITY, carCollateralValue, carOf, MASTERY, masteryLvlOf, masteryRankOf, masteryXpFor, pathFx, pathXpMult,
          REGIMEN, disciplineLvlOf, energyCapOf, nerveCapOf, BUSINESSES, WIRE, RIVALS, CORNER, cornerTasksOf,
@@ -1181,8 +1181,13 @@ export async function accrueAndLedger(client: PoolClientLike, ch: DomainValue, a
     await client.query('UPDATE account_persistent SET tycoon_earned = tycoon_earned + $1 WHERE account_id=$2',
       [ch._accruedIncome, ch.account_id]);
   }
+  if (ch._racketOverhead > 0) {
+    await ledger(client, { characterId: ch.id, currency: 'cash', amount: -ch._racketOverhead, reason: 'racket:overhead' });
+  }
   if (ch._bankInterest > 0)
     await ledger(client, { characterId: ch.id, currency: 'cash', amount: ch._bankInterest, reason: 'bank:interest' });
+  if (ch._bankVaultFee > 0)
+    await ledger(client, { characterId: ch.id, currency: 'cash', amount: -ch._bankVaultFee, reason: 'bank:vault_fee' });
   if (ch._crewSale?.proceeds > 0) {
     await ledger(client, { characterId: ch.id, currency: 'cash', amount: ch._crewSale.proceeds, reason: 'crew:sales' });
     await ensureWeeklyBulletinSnapshot(client, ch.account_id, 'product_moved');
@@ -2829,6 +2834,19 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: funded, reason: 'crime:take', counterparty: markRow.id });
       if (take - funded > 0)
         await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: take - funded, reason: `crime:${c.id}` });
+      // Wave 10: High-tier scores (Lv50+) draw direct Federal Scrutiny even at moderate heat,
+      // activating wealth-scaled LAW bribes, lawyer retainers, and Family Foundations.
+      if (Number(c.lvl || 0) >= 50) {
+        const directExp = Math.min(45, 16 + Math.floor((Number(c.lvl) - 50) * 0.45));
+        const fMult = foundationBleedMult(Number(h.owned?.gang?.foundation || 0));
+        const cutMult = Number(h.owned?.estateBonuses?.scrutinyCutMult || 1);
+        const effExp = Math.max(4, Math.round((directExp / Math.max(1, fMult)) * cutMult));
+        ch.heat_exposure = Number(ch.heat_exposure || 0) + effExp;
+        if (ch.heat_exposure >= LAW.INDICT_AT && !ch.indicted_at) {
+          ch.indicted_at = new Date();
+          ch._indicted = true;
+        }
+      }
       const pCrate = Math.min(0.65, (0.18 + c.nerve * 0.012) * (ev.cbMult || 1) * (held.includes('docks') ? 1.5 : 1) * ap.crateMult * Number(hotLootFx.crateMult || 1) * (synergyIds.has('dockside_fence') ? 1.15 : 1));
       let crates = 0;
       const firstCrimeBonusAllowed = isHuman && isFirstCrime

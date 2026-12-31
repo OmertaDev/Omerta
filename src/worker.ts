@@ -14,7 +14,7 @@ import { closeRateLimiter } from './ratelimit.ts';
 import { pingDb, archiverHealth } from './dbhealth.ts';
 import { levelOf, dayOf, seasonIdxOf, seasonModOf, CONSTANTS, DUELS, COMMISSION, POPULATION, FAMILY_YIELD, M4, recapTitleOf, flashpointOf } from './rules.ts';
 import { ledger } from './game.ts';
-import { recordReckoning, applySeasonDecompression, settleSeasonMilestones } from './season.ts';
+import { recordReckoning, applySeasonDecompression, settleSeasonMilestones, settleWeeklyOperationsCup } from './season.ts';
 import { runLedgerInvariants, alertDrift } from './invariants.ts';
 import { runEconomyMonitor } from './economy-monitor.ts';
 import { runVigInvariants, chainParity, fundEventPoolFromPrizes } from './vig.ts';
@@ -26,7 +26,7 @@ import { runCityLeg, runBankInvariants } from './bank.ts';
 import { runTreasuryInvariants } from './treasury.ts';
 import { openAuction, closeExpired, runDeskInvariants } from './desk.ts';
 import { sweepExpiredBounties, sweepExpiredBodyguardEscrow, sweepExpiredSabotage, sweepBleedOuts, settleWars, huntWanted, sweepContests } from './social.ts';
-import { sweepOverextendedTurf } from './territory.ts';
+import { sweepOverextendedTurf, sweepTurfPayrollAndCartels } from './territory.ts';
 import { emitAgentWakeup, sweepCapoDirectives, sweepDueConcessions } from './syndicate.ts';
 import { snapshotWeeklyBulletin } from './bulletin.ts';
 import { sweepExpiredDeedOffers } from './deeds.ts';
@@ -61,7 +61,7 @@ import { spawnNpcConvoys, despawnArrivedNpc, sweepConvoyHauls } from './convoy.t
 import { runPopulation, runResidentBehaviour } from './population.ts';
 import { sweepLaw } from './law.ts';
 import { sweepLoans } from './loans.ts';
-import { sweepAuctions, sweepConsignments } from './auction.ts';
+import { sweepAuctions, sweepConsignments, sweepCashAuctions } from './auction.ts';
 import { sweepMainEvents, enforceBeltDefense } from './boxing.ts';
 import { sweepTournaments, sweepTrackEntries, sweepFuturity } from './casino.ts';
 import { stampFairness } from './fairness.ts';
@@ -687,6 +687,8 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     if (cp && (cp.refunded || cp.forfeited)) console.log(`\u2696\ufe0f commission: settled proposals (${cp.refunded} refunded, ${cp.forfeited} forfeited)`);
     const auc = await safe('auction sweep', () => sweepAuctions(pool));
     if (auc && auc.settled > 0) console.log(`🎩 auction: settled ${auc.settled} lot(s), burned ${auc.burned} $OMR`);
+    const cashAuc = await safe('cash auction sweep', () => sweepCashAuctions(pool));
+    if (cashAuc && cashAuc.settled > 0) console.log(`💎 black-ledger auction: settled ${cashAuc.settled} lot(s), burned $${cashAuc.burned.toLocaleString()}`);
     const con = await safe('consignment sweep', () => sweepConsignments(pool));
     if (con && con.sold > 0) console.log(`🔨 consignments: ${con.sold} sold, ${con.burned} $OMR taken`);
     const me = await safe('main event sweep', () => sweepMainEvents(pool));
@@ -974,9 +976,17 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       if (ms && (ms.sprintAwarded > 0 || ms.halftimeAwarded > 0)) {
         console.log(`🏅 season ${ms.season} milestones settled — sprint=${ms.sprintAwarded}, halftime=${ms.halftimeAwarded}`);
       }
+      const woc = await safe('weekly operations cup', () => settleWeeklyOperationsCup(pool));
+      if (woc && woc.settled) {
+        console.log(`🏆 weekly operations cup week ${woc.week} (${woc.theme}) settled — ${woc.awarded} podium award(s)`);
+      }
       const oe = await safe('overextended turf', () => sweepOverextendedTurf(pool));
       if (oe && oe.chipped > 0) {
         console.log(`🏴 overextended turf: chipped garrison on ${oe.chipped} unfortified district(s), notified ${oe.notified} boss(es)`);
+      }
+      const tp = await safe('turf payroll & cartel raids', () => sweepTurfPayrollAndCartels(pool));
+      if (tp && (tp.payrollPaid > 0 || tp.delinquentDecayed > 0 || tp.cartelChipped > 0)) {
+        console.log(`🛡️ turf payroll: paid=${tp.payrollPaid} ($${tp.payrollBurned.toLocaleString()} burned), delinquent=${tp.delinquentDecayed}, contests=${tp.contestsOpened}, cartelChipped=${tp.cartelChipped}`);
       }
     } finally {
       seasonTicking = false;

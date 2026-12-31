@@ -250,7 +250,8 @@
     }
     const endpoint = { mastery: '/v1/mastery', skills: '/v1/skills', underworld: '/v1/underworld',
       collection: '/v1/collection', seasons: '/v1/season/recap', content: '/v1/content', mysteries: '/v1/worldgraph/mysteries',
-      tactics: '/v1/ux/tactics', horizons: '/v1/ux/horizons', caper: '/v1/caper', comeback: '/v1/comeback', referendum: '/v1/referendum' };
+      tactics: '/v1/ux/tactics', horizons: '/v1/ux/horizons', caper: '/v1/caper', comeback: '/v1/comeback', referendum: '/v1/referendum',
+      cashAuction: '/v1/auction/cash' };
     const urlParams = (() => { try { return new URLSearchParams(window.location.search); } catch { return new URLSearchParams(); } })();
     const initialCaperSeed = urlParams.get('caper') || '';
     const initialCaperGhost = urlParams.get('ghost') || '';
@@ -278,6 +279,10 @@
       if (dayBody && typeof dayBody === 'object') {
         if (dayBody.tonight?.comeback) { boards.comeback = dayBody.tonight.comeback; loaded.comeback = Date.now(); }
         if (dayBody.tonight?.todayCaperCode && !boards.caper) boards.caperPreview = { seedCode: dayBody.tonight.todayCaperCode };
+        if (dayBody.tonight?.marquee) boards.marquee = dayBody.tonight.marquee;
+        if (dayBody.tonight?.weeklyCircuit) boards.weeklyCircuit = dayBody.tonight.weeklyCircuit;
+        if (dayBody.tonight?.weeklyRival !== undefined) boards.weeklyRival = dayBody.tonight.weeklyRival;
+        if (dayBody.tonight?.cashAuction && !boards.cashAuction) boards.cashAuction = dayBody.tonight.cashAuction;
         if (dayBody.horizons && !boards.horizons) { boards.horizons = dayBody.horizons; loaded.horizons = Date.now(); }
         if (basePath === '/v1/day') return;
       }
@@ -341,7 +346,7 @@
       }
       return res;
     }
-    const TOP_SLOT_ORDER = ['comeback', 'caper', 'horizons'];
+    const TOP_SLOT_ORDER = ['comeback', 'caper', 'horizons', 'marquee'];
     function mount(parent, key, factory, opts = {}) {
       if (!parent) return;
       const { primary = false, position = 'append' } = opts;
@@ -747,6 +752,77 @@
       root.append(grid);
       return root;
     }
+    function marqueeCircuitPanel() {
+      const me = getState().me;
+      const root = el('div', 'ux-fl-rail');
+      root.append(heading('Tonight’s circuit & black ledger', 'Rotating marquee · 7-day cup · 72h cash auction'));
+      const grid = el('div', 'ux-fl-grid');
+      if (boards.marquee) {
+        const m = boards.marquee;
+        const card = el('article', 'ux-fl-card is-near');
+        card.append(
+          el('span', 'ux-scope-label', 'TONIGHT’S MARQUEE'),
+          el('strong', '', m.title || 'City Spotlight'),
+          el('small', '', m.blurb || ''),
+        );
+        if (m.tab) card.append(button(`Open ${m.tab}`, () => go(m.tab)));
+        grid.append(card);
+      }
+      if (boards.weeklyCircuit?.theme) {
+        const wc = boards.weeklyCircuit;
+        const topHuman = list(wc.leaders?.humans)[0];
+        const topAgent = list(wc.leaders?.agents)[0];
+        const topFam = list(wc.leaders?.families)[0];
+        const leaderLine = [
+          topHuman ? `Human #1: ${topHuman.name} (${count(topHuman.score)})` : null,
+          topAgent ? `AI #1: ${topAgent.name} (${count(topAgent.score)})` : null,
+          topFam ? `Family #1: ${topFam.name}` : null,
+        ].filter(Boolean).join(' · ') || wc.theme.metric || 'Open standings — post the first score.';
+        const card = el('article', 'ux-fl-card');
+        card.append(
+          el('span', 'ux-scope-label', `WEEKLY OPS CUP · W${count(wc.week)}`),
+          el('strong', '', wc.theme.title || 'Operations Cup'),
+          el('small', '', leaderLine),
+        );
+        if (wc.theme.tab) card.append(button('Climb Standings', () => go(wc.theme.tab)));
+        grid.append(card);
+      }
+      if (boards.weeklyRival) {
+        const r = boards.weeklyRival;
+        const gap = Math.abs(number(r.respectGap));
+        const status = r.aheadOfYou ? `${count(gap)} respect ahead` : `${count(gap)} respect behind`;
+        const card = el('article', 'ux-fl-card');
+        card.append(
+          el('span', 'ux-scope-label', 'WEEKLY PEER RIVAL'),
+          el('strong', '', `${r.name}${r.isAgent ? ' [AI]' : ''} · L${count(r.level)}`),
+          el('small', '', `${status}${r.caperScoreToday > 0 ? ` · Caper ${count(r.caperScoreToday)} pts` : ''}${r.gangTag ? ` · [${r.gangTag}]` : ''}`),
+          button('Scout / Duel', () => go('pvp')),
+        );
+        grid.append(card);
+      }
+      const lot = boards.cashAuction?.lot || boards.cashAuction;
+      if (lot && lot.lotId) {
+        const minNext = number(lot.minNext || lot.minBid);
+        const hrsLeft = Math.max(1, Math.ceil(number(lot.closesInSeconds) / 3600));
+        const card = el('article', 'ux-fl-card');
+        card.append(
+          el('span', 'ux-scope-label', `BLACK-LEDGER AUCTION · ${count(hrsLeft)}H LEFT`),
+          el('strong', '', lot.title || 'Cash Prestige Lot'),
+          el('small', '', lot.currentBid > 0
+            ? `Lead: $${count(lot.currentBid)} by ${lot.youLead ? 'You' : (lot.leaderName || 'Bidder')} · Next $${count(minNext)}`
+            : `Opening floor $${count(minNext)} · 100% cash burn`),
+        );
+        if (!lot.youLead && number(me?.cash) >= minNext && minNext > 0) {
+          card.append(button(`Bid $${count(minNext)}`, () =>
+            runPost('/v1/auction/cash/bid', { amount: minNext }, 'Bid Black-Ledger Auction', ['cashAuction'])));
+        } else {
+          card.append(button('View Market', () => go('market')));
+        }
+        grid.append(card);
+      }
+      root.append(grid);
+      return root;
+    }
     function comebackPanel() {
       const cb = boards.comeback;
       if (!cb || (!cb.eligible && !cb.active)) return el('div');
@@ -1029,6 +1105,11 @@
         }
         if (boards.horizons && number(me?.level) >= 5) mount(active, 'horizons', horizonsPanel, { primary: true, position: 'top' });
         else active?.querySelector('[data-ux-progression="horizons"]')?.remove();
+        if (number(me?.level) >= 5 && (boards.marquee || boards.weeklyCircuit || boards.cashAuction || boards.weeklyRival)) {
+          mount(active, 'marquee', marqueeCircuitPanel, { primary: true, position: 'top' });
+        } else {
+          active?.querySelector('[data-ux-progression="marquee"]')?.remove();
+        }
       }
       if (tab === 'streets' && boards.horizons) mount(active, 'horizons', horizonsPanel, { primary: true });
       if (tab === 'speakeasy') mount(active, 'booth', boothPanel, { primary: true });

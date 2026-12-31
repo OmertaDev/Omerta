@@ -5664,4 +5664,207 @@ export function skillGridSummary(
   };
 }
 
+// ══════════ WAVE 10 — MID & LATE-GAME RETENTION HOOKS & PROGRESSIVE CASH SINKS ══════════
+
+export const RACKET_OVERHEAD = Object.freeze({
+  MIN_LVL: 25,
+  FREE_PER_HR: 50_000,
+  TIER2_PER_HR: 200_000,
+  TIER3_PER_HR: 500_000,
+  RATE_1: 0.15,
+  RATE_2: 0.25,
+  RATE_3: 0.35,
+});
+
+export function racketOverheadOf(grossIncome: DomainValue, hourlyRate: DomainValue, lvl: DomainValue): number {
+  const gross = Math.max(0, Math.floor(Number(grossIncome || 0)));
+  const hr = Math.max(0, Number(hourlyRate || 0));
+  if (gross <= 0 || Number(lvl || 1) < RACKET_OVERHEAD.MIN_LVL || hr <= RACKET_OVERHEAD.FREE_PER_HR) return 0;
+  let skimPerHr = 0;
+  if (hr > RACKET_OVERHEAD.FREE_PER_HR) {
+    const b1 = Math.min(hr, RACKET_OVERHEAD.TIER2_PER_HR) - RACKET_OVERHEAD.FREE_PER_HR;
+    skimPerHr += b1 * RACKET_OVERHEAD.RATE_1;
+  }
+  if (hr > RACKET_OVERHEAD.TIER2_PER_HR) {
+    const b2 = Math.min(hr, RACKET_OVERHEAD.TIER3_PER_HR) - RACKET_OVERHEAD.TIER2_PER_HR;
+    skimPerHr += b2 * RACKET_OVERHEAD.RATE_2;
+  }
+  if (hr > RACKET_OVERHEAD.TIER3_PER_HR) {
+    skimPerHr += (hr - RACKET_OVERHEAD.TIER3_PER_HR) * RACKET_OVERHEAD.RATE_3;
+  }
+  const effRate = Math.min(RACKET_OVERHEAD.RATE_3, skimPerHr / hr);
+  return Math.max(0, Math.min(gross, Math.floor(gross * effRate)));
+}
+
+export const BANK_VAULT_FEE = Object.freeze({
+  ABOVE: 25_000_000,
+  DAILY_BPS: 25, // 0.25%/day on idle bank balance strictly above $25M
+});
+
+export function bankVaultFeeOf(bankBalance: DomainValue, elapsedMs: DomainValue): number {
+  const bal = Number(bankBalance || 0);
+  const dt = Math.max(0, Math.min(Number(elapsedMs || 0), CONSTANTS.OFFLINE_CAP_MS));
+  if (bal <= BANK_VAULT_FEE.ABOVE || dt <= 0) return 0;
+  const excess = bal - BANK_VAULT_FEE.ABOVE;
+  return Math.max(0, Math.min(Math.floor(excess), Math.floor(excess * (BANK_VAULT_FEE.DAILY_BPS / 10000) * (dt / 86400000))));
+}
+
+export const LAW_WEALTH_SCRUTINY = Object.freeze({
+  MIN_LVL: 50,
+  HIGH_CRIME_MIN_LVL: 50,
+  TIERS: Object.freeze([
+    Object.freeze({ minWealth: 50_000_000, perMin: 0.90 }),
+    Object.freeze({ minWealth: 10_000_000, perMin: 0.40 }),
+    Object.freeze({ minWealth: 1_000_000,  perMin: 0.16 }),
+  ]),
+});
+
+export function wealthScrutinyRateOf(lvl: DomainValue, liquidWealth: DomainValue): number {
+  if (Number(lvl || 1) < LAW_WEALTH_SCRUTINY.MIN_LVL) return 0;
+  const w = Math.max(0, Number(liquidWealth || 0));
+  for (const tier of LAW_WEALTH_SCRUTINY.TIERS) {
+    if (w >= tier.minWealth) return tier.perMin;
+  }
+  return 0;
+}
+
+export const TURF_PAYROLL = Object.freeze({
+  MIN_DISTRICTS: 2,
+  BASE_PER_DIST_SQ: 35_000,
+  DECAY_PCT: 0.15,
+  FLOOR_GARRISON: 10_000,
+  CONTEST_TRIGGER_GARRISON: 15_000,
+  CONTEST_MS: 24 * 3600 * 1000,
+  CARTEL_CHIP_PCT: 0.05,
+});
+
+export function turfPayrollDueOf(districtsHeld: DomainValue, charterId: DomainValue = null): number {
+  const n = Math.max(0, Math.floor(Number(districtsHeld || 0)));
+  if (n < TURF_PAYROLL.MIN_DISTRICTS) return 0;
+  const base = TURF_PAYROLL.BASE_PER_DIST_SQ * n * n;
+  const mult = String(charterId || '') === 'syndicate' ? FAMILY_CHARTER_FX.EDGE : 1;
+  return Math.round(base * mult);
+}
+
+export const COMMISSION_STIPEND = Object.freeze({
+  MIN_CASH: 100_000,
+  MAX_CASH: 2_000_000,
+  STEP_CASH: 500_000,
+  MAX_WEIGHT_BONUS: 3,
+});
+
+export const FAMILY_CHARTER_CASH_REFOUND = 500_000;
+
+ESTATE.GALA_CASH_PER_TIER = 500_000;
+ESTATE.GALA_CREW_BUFF_HOURS = 24;
+
+export const HOT_LOOT_OVERCHARGE = Object.freeze({
+  MAX_ROLLS: 6,
+  EXTEND_HOURS: 48,
+  BASE_CASH: Object.freeze({
+    common: 15_000,
+    uncommon: 35_000,
+    rare: 90_000,
+    epic: 220_000,
+    immortal: 500_000,
+  } as Record<string, number>),
+});
+
+export function hotLootTemperCostOf(tierId: DomainValue, currentRolls: DomainValue = 0): number {
+  const base = HOT_LOOT_OVERCHARGE.BASE_CASH[String(tierId || 'common')] || HOT_LOOT_OVERCHARGE.BASE_CASH.common;
+  const rolls = Math.max(0, Math.min(HOT_LOOT_OVERCHARGE.MAX_ROLLS, Math.floor(Number(currentRolls || 0))));
+  return Math.round(base * Math.pow(2, rolls));
+}
+
+export const LOADOUT_INSURANCE = Object.freeze({
+  MIN_CASH: 25_000,
+  MAX_CASH: 2_500_000,
+  WEALTH_BPS: 100, // 1% of liquid wealth
+  HOURS: 24,
+});
+
+export function loadoutInsuranceCostOf(liquidWealth: DomainValue): number {
+  const raw = Math.floor(Math.max(0, Number(liquidWealth || 0)) * (LOADOUT_INSURANCE.WEALTH_BPS / 10000));
+  return Math.max(LOADOUT_INSURANCE.MIN_CASH, Math.min(LOADOUT_INSURANCE.MAX_CASH, raw));
+}
+
+export const DAILY_MARQUEE_SCHEDULE = Object.freeze([
+  Object.freeze({ dow: 0, id: 'megaproject_push', title: 'Monument Sunday',      tab: 'city',      endpoint: '/v1/megaproject',    blurb: 'Citywide monument bricks & family treasury concrete push.' }),
+  Object.freeze({ dow: 1, id: 'grand_prix',       title: 'Midnight Grand Prix',  tab: 'garage',    endpoint: '/v1/races',          blurb: 'High-stakes street racing & garage tune-ups across the avenues.' }),
+  Object.freeze({ dow: 2, id: 'fight_night',      title: 'Palace Fight Night',   tab: 'arena',     endpoint: '/v1/boxing',         blurb: 'Main-event prize bouts, title defenses, and ringside side-books.' }),
+  Object.freeze({ dow: 3, id: 'poker_tourney',    title: 'Neon High-Roller Felt',tab: 'den',       endpoint: '/v1/casino',         blurb: 'Scheduled tournament buy-ins and velvet-rope ring poker tables.' }),
+  Object.freeze({ dow: 4, id: 'cartel_blitz',     title: 'Cartel Bounty Blitz',  tab: 'world',     endpoint: '/v1/world',          blurb: 'Coordinated raids against Zappa, Moreau, and Volkov strongholds.' }),
+  Object.freeze({ dow: 5, id: 'turf_siege',       title: 'Friday Turf Siege',    tab: 'family',    endpoint: '/v1/districts',      blurb: 'Sealed district claims, coalition raids, and citadel fortification.' }),
+  Object.freeze({ dow: 6, id: 'black_ledger',     title: 'Black-Ledger Auction', tab: 'market',    endpoint: '/v1/auction/cash',   blurb: '72-hour cash-only high-roller prestige & charter auction block.' }),
+]);
+
+export function marqueeOfDay(day: DomainValue = dayOf()) {
+  const idx = ((Math.floor(Number(day) || 0) % 7) + 7) % 7;
+  return DAILY_MARQUEE_SCHEDULE[idx] || DAILY_MARQUEE_SCHEDULE[0];
+}
+
+export const WEEKLY_OPS_CIRCUIT = Object.freeze([
+  Object.freeze({ id: 'cartel_bounties',  title: 'Cartel Bounties',         metric: 'Cartel raid damage & bounty hits',    tab: 'world',  blurb: 'Chip cartel garrisons and close underworld bounties for permanent Bloodline trophies.' }),
+  Object.freeze({ id: 'contraband_run',   title: 'Contraband Freight',      metric: 'Goods & convoy freight volume',       tab: 'market', blurb: 'Move district arbitrage spreads, convoys, and B2B supply drops.' }),
+  Object.freeze({ id: 'crew_heists',      title: 'Crew Heist Score',        metric: 'High-tier scores & co-op heists',     tab: 'streets',blurb: 'Pull Lv35+ jobs, co-op heists, and Daily Caper ghosts.' }),
+  Object.freeze({ id: 'civic_concrete',   title: 'Turf & Monument Bricks',  metric: 'Megaproject bricks & family tribute', tab: 'city',   blurb: 'Sink liquid cash into the city monument, turf defense, and Commission standing.' }),
+]);
+
+export function weeklyOpsThemeOf(week: DomainValue = weekOf()) {
+  const idx = ((Math.floor(Number(week) || 0) % WEEKLY_OPS_CIRCUIT.length) + WEEKLY_OPS_CIRCUIT.length) % WEEKLY_OPS_CIRCUIT.length;
+  return WEEKLY_OPS_CIRCUIT[idx] || WEEKLY_OPS_CIRCUIT[0];
+}
+
+export const CASH_AUCTION = Object.freeze({
+  CYCLE_HOURS: 72,
+  MIN_RAISE_BPS: 1000, // +10% raise
+  PERK_DAYS: 7,
+  CATALOG: Object.freeze([
+    Object.freeze({
+      perkId: 'district_tax_charter',
+      title: '7-Day District Tax Charter (+5% Skim)',
+      blurb: 'Grants +5% bonus respect & crime take citywide for 7 days. Winning cash bid burns 100%.',
+      minBid: 1_500_000,
+    }),
+    Object.freeze({
+      perkId: 'armored_convoy_permit',
+      title: '7-Day Armored Convoy Permit',
+      blurb: 'Doubles convoy ambush evasion & trims freight travel clocks for 7 days. Winning cash bid burns 100%.',
+      minBid: 1_250_000,
+    }),
+    Object.freeze({
+      perkId: 'immortal_relic_crate',
+      title: 'Black-Ledger Relic Drop',
+      blurb: 'Awards a guaranteed Epic+ Hot Loot drop (+Immortal roll for humans) and +50 Bloodline prestige on settlement.',
+      minBid: 2_000_000,
+    }),
+    Object.freeze({
+      perkId: 'city_hall_proclamation',
+      title: 'City Hall Proclamation Rights',
+      blurb: 'Etches your name on the City Blotter headline and grants +10% prestige & +15% Hot Loot luck for 7 days.',
+      minBid: 1_000_000,
+    }),
+  ]),
+});
+
+export function cashAuctionCycleOf(nowMs = Date.now()): number {
+  return Math.floor(nowMs / (CASH_AUCTION.CYCLE_HOURS * 3600 * 1000));
+}
+
+export function cashAuctionLotOf(cycleId: DomainValue = cashAuctionCycleOf()) {
+  const c = Math.max(0, Math.floor(Number(cycleId) || 0));
+  const spec = CASH_AUCTION.CATALOG[c % CASH_AUCTION.CATALOG.length];
+  const closesAtMs = (c + 1) * CASH_AUCTION.CYCLE_HOURS * 3600 * 1000;
+  return {
+    lotId: `cash:${c}:${spec.perkId}`,
+    cycleId: c,
+    perkId: spec.perkId,
+    title: spec.title,
+    blurb: spec.blurb,
+    minBid: spec.minBid,
+    closesAt: new Date(closesAtMs),
+  };
+}
+
+
 

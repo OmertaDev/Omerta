@@ -43,6 +43,7 @@ const SKIP_KINDS = new Set([
 function requiresCounterpartyLock(action: DomainValue) {
   const id = String(action?.id || '');
   if (id.startsWith('organization:crew:')) return true;
+  if (id.startsWith('cash_auction:bid:')) return true;
   if (/^b2b:fill:([^:]+)$/.test(id)) return true;
   if (/^retainer:fulfill:([^:]+)$/.test(id)) return true;
   if (/^flashpoint:coop:([a-z]+)$/.test(id)) return true;

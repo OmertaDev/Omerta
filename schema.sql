@@ -6146,6 +6146,67 @@ CREATE TABLE IF NOT EXISTS account_skill_seals (
   PRIMARY KEY (account_id, track_id)
 );
 
+-- Wave 10: Mid/Late-Game Retention Hooks & Sinks
+ALTER TABLE gangs ADD COLUMN IF NOT EXISTS turf_payroll_at TIMESTAMPTZ;
+ALTER TABLE districts ADD COLUMN IF NOT EXISTS cartel_raid_day INT;
+ALTER TABLE character_hot_loot ADD COLUMN IF NOT EXISTS temper_rolls INT NOT NULL DEFAULT 0;
+ALTER TABLE character_tactical_state ADD COLUMN IF NOT EXISTS loadout_insured_until TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS commission_stipends (
+  week INT NOT NULL,
+  season INT NOT NULL,
+  gang_id TEXT NOT NULL,
+  amount BIGINT NOT NULL DEFAULT 0,
+  weight_bonus INT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (week, gang_id),
+  CONSTRAINT commission_stipend_amt_ck CHECK (amount >= 0),
+  CONSTRAINT commission_stipend_wt_ck CHECK (weight_bonus >= 0 AND weight_bonus <= 3)
+);
+CREATE INDEX IF NOT EXISTS idx_commission_stipends_season ON commission_stipends (season, gang_id);
+
+CREATE TABLE IF NOT EXISTS cash_auctions (
+  lot_id TEXT PRIMARY KEY,
+  cycle_id INT NOT NULL,
+  perk_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  blurb TEXT NOT NULL,
+  min_bid BIGINT NOT NULL,
+  current_bid BIGINT NOT NULL DEFAULT 0,
+  bidder_account TEXT,
+  bidder_character TEXT,
+  bidder_name TEXT,
+  status TEXT NOT NULL DEFAULT 'live',
+  closes_at TIMESTAMPTZ NOT NULL,
+  settled_at TIMESTAMPTZ,
+  CONSTRAINT cash_auction_status_ck CHECK (status IN ('live', 'settled')),
+  CONSTRAINT cash_auction_bid_ck CHECK (current_bid >= 0)
+);
+CREATE INDEX IF NOT EXISTS idx_cash_auctions_status ON cash_auctions (status, closes_at);
+
+CREATE TABLE IF NOT EXISTS cash_auction_perks (
+  account_id TEXT NOT NULL,
+  perk_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  lot_id TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id, perk_id)
+);
+
+CREATE TABLE IF NOT EXISTS weekly_operations_cups (
+  week INT NOT NULL,
+  track_id TEXT NOT NULL,
+  bucket TEXT NOT NULL,
+  rank INT NOT NULL,
+  entity_id TEXT NOT NULL,
+  entity_name TEXT NOT NULL,
+  score BIGINT NOT NULL DEFAULT 0,
+  settled_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (week, bucket, rank)
+);
+
+
 
 
 

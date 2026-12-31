@@ -1,7 +1,7 @@
 import type { CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE SEASON HAS AN ENDING — the arc over the 90-day (3-month) season.
 import { SEASON_LEN, SEASON_PHASES, SEASON_ACTS, HALFTIME_CUP_DAY, OPENING_SPRINT_DAYS, seasonPhaseOf, seasonPhaseLeft, seasonActOf, seasonActLeft, seasonDayOf, seasonDaysLeft,
-         seasonIdxOf, seasonModOf, DISTRICTS, M3, LANDMARKS, HOT_LOOT_CATALOG, houseAgentSqlCondition, nonHouseAgentSqlFilter, worldNpcOf } from './rules.ts';
+         seasonIdxOf, seasonModOf, weekOf, weeklyOpsThemeOf, DISTRICTS, M3, LANDMARKS, HOT_LOOT_CATALOG, houseAgentSqlCondition, nonHouseAgentSqlFilter, worldNpcOf } from './rules.ts';
 import { seasonStanding, captureSeasonSnapshots } from './standing.ts';
 import { clearArenaCache, computeSeasonCupWinners, type SeasonCupWinner } from './arena.ts';
 import { activeReferendumEffects } from './referendum.ts';
@@ -794,6 +794,141 @@ export async function settleSeasonMilestones(
   } catch (error: DomainValue) {
     await client.query('ROLLBACK').catch(() => {});
     throw error;
+  } finally {
+    client.release();
+  }
+}
+
+// Wave 10: 7-Day Rotating Syndicate Operations Cup (bridges the 90-day season arc with weekly prestige trophies, zero cash faucet).
+export async function weeklyOperationsCupBoard(db: Queryable, week = weekOf()) {
+  const theme = weeklyOpsThemeOf(week);
+  const weekStartMs = Number(week) * 7 * 86400_000;
+  const weekEndMs = (Number(week) + 1) * 7 * 86400_000;
+  const since = new Date(weekStartMs);
+  const until = new Date(weekEndMs);
+
+  let reasonSql = "t.reason LIKE 'crime:%' OR t.reason LIKE 'heist:%'";
+  if (theme.id === 'cartel_bounties') {
+    reasonSql = "t.reason LIKE 'world:%' OR t.reason LIKE 'bounty:%'";
+  } else if (theme.id === 'contraband_run') {
+    reasonSql = "t.reason LIKE 'goods:%' OR t.reason LIKE 'convoy:%' OR t.reason LIKE 'b2b:%'";
+  } else if (theme.id === 'civic_concrete') {
+    reasonSql = "t.reason LIKE 'megaproject:%' OR t.reason = 'gang:tribute' OR t.reason = 'commission:stipend'";
+  }
+
+  const charScores = (await db.query(
+    `SELECT c.id, c.account_id, c.name, COALESCE(ap.agent_flag, false) AS is_agent,
+            COUNT(t.id)::int AS ops_count,
+            COALESCE(SUM(ABS(t.amount)), 0)::bigint AS vol
+       FROM transactions t
+       JOIN characters c ON c.id = t.character_id AND c.alive AND NOT COALESCE(c.is_npc, false)
+       JOIN account_persistent ap ON ap.account_id = c.account_id AND NOT COALESCE(ap.npc_flag, false)
+       JOIN accounts a ON a.id = c.account_id AND COALESCE(a.status, 'active') <> 'banned'
+      WHERE t.currency = 'cash'
+        AND t.at >= $1 AND t.at < $2
+        AND (${reasonSql})
+        AND ${nonHouseAgentSqlFilter('a')}
+      GROUP BY c.id, c.account_id, c.name, ap.agent_flag
+      ORDER BY vol DESC, ops_count DESC, c.id ASC
+      LIMIT 30`,
+    [since, until],
+  ).catch(() => ({ rows: [] }))).rows as Array<{ id: string; account_id: string; name: string; is_agent: boolean; ops_count: number; vol: number | string }>;
+
+  const toEntry = (r: { id: string; account_id: string; name: string; ops_count: number; vol: number | string }) => ({
+    characterId: String(r.id),
+    accountId: String(r.account_id),
+    name: String(r.name),
+    ops: Number(r.ops_count || 0),
+    score: Math.max(1, Math.floor(Math.sqrt(Math.max(0, Number(r.vol || 0)))) + Number(r.ops_count || 0) * 10),
+  });
+
+  const humans = charScores.filter((r) => !r.is_agent).map(toEntry).sort((a, b) => b.score - a.score).slice(0, 3);
+  const agents = charScores.filter((r) => r.is_agent).map(toEntry).sort((a, b) => b.score - a.score).slice(0, 3);
+
+  const famRows = (await db.query(
+    `SELECT g.id, g.name, g.tag,
+            (COALESCE(g.season_tribute, 0) + COALESCE(g.season_monument_built, 0) + COALESCE(g.season_cartel_damage, 0) * 10)::bigint AS score
+       FROM gangs g
+      WHERE NOT COALESCE(g.npc_flag, false)
+      ORDER BY score DESC, g.id ASC
+      LIMIT 5`,
+  ).catch(() => ({ rows: [] }))).rows as Array<{ id: string; name: string; tag: string; score: number | string }>;
+
+  const families = famRows
+    .map((f) => ({
+      gangId: String(f.id),
+      name: String(f.name),
+      tag: String(f.tag || ''),
+      score: Math.max(0, Math.floor(Number(f.score || 0))),
+    }))
+    .filter((f) => f.score > 0)
+    .slice(0, 2);
+
+  return {
+    week,
+    theme,
+    endsAt: until.toISOString(),
+    endsInSeconds: Math.max(0, Math.ceil((weekEndMs - Date.now()) / 1000)),
+    leaders: { humans, agents, families },
+  };
+}
+
+export async function settleWeeklyOperationsCup(pool: DbPool, targetWeek = weekOf() - 1) {
+  if (targetWeek < 0) return { settled: false, awarded: 0 };
+  const exists = (await pool.query('SELECT 1 FROM weekly_operations_cups WHERE week=$1 LIMIT 1', [targetWeek])).rows[0];
+  if (exists) return { settled: false, awarded: 0 };
+  const board = await weeklyOperationsCupBoard(pool, targetWeek);
+  let awarded = 0;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const stillExists = (await client.query('SELECT 1 FROM weekly_operations_cups WHERE week=$1 LIMIT 1', [targetWeek])).rows[0];
+    if (stillExists) { await client.query('COMMIT'); return { settled: false, awarded: 0 }; }
+
+    const recordAccountWinners = async (bucket: 'humans' | 'agents', list: Array<{ characterId: string; accountId: string; name: string; score: number }>) => {
+      const prestigeAwards = [25, 15, 10];
+      for (let i = 0; i < list.length; i++) {
+        const w = list[i];
+        const ins = await client.query(
+          `INSERT INTO weekly_operations_cups (week, track_id, bucket, rank, entity_id, entity_name, score)
+           VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (week, bucket, rank) DO NOTHING`,
+          [targetWeek, board.theme.id, bucket, i + 1, w.accountId, w.name, w.score],
+        );
+        if (ins.rowCount) {
+          await client.query(
+            'UPDATE account_persistent SET prestige = COALESCE(prestige, 0) + $2 WHERE account_id=$1',
+            [w.accountId, prestigeAwards[i] || 10],
+          );
+          await client.query(
+            `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
+             VALUES ($1, 2)
+             ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity = LEAST(8, COALESCE(character_tactical_state.hot_loot_pity, 0) + 2)`,
+            [w.characterId],
+          );
+          await client.query(
+            'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',
+            [crypto.randomUUID(), w.characterId, 'weekly_ops_cup', JSON.stringify({ week: targetWeek, title: board.theme.title, rank: i + 1, prestige: prestigeAwards[i] || 10 })],
+          );
+          awarded++;
+        }
+      }
+    };
+    await recordAccountWinners('humans', board.leaders.humans);
+    await recordAccountWinners('agents', board.leaders.agents);
+    for (let i = 0; i < board.leaders.families.length; i++) {
+      const f = board.leaders.families[i];
+      const ins = await client.query(
+        `INSERT INTO weekly_operations_cups (week, track_id, bucket, rank, entity_id, entity_name, score)
+         VALUES ($1, $2, 'families', $3, $4, $5, $6) ON CONFLICT (week, bucket, rank) DO NOTHING`,
+        [targetWeek, board.theme.id, i + 1, f.gangId, f.name, f.score],
+      );
+      if (ins.rowCount) awarded++;
+    }
+    await client.query('COMMIT');
+    return { settled: awarded > 0, week: targetWeek, theme: board.theme.id, awarded };
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
   } finally {
     client.release();
   }

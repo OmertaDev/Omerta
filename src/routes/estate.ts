@@ -24,7 +24,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.post('/v1/estate/wages', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Estate.payStaffWages(ch, client, h, req.body?.currency)));
     app.post('/v1/estate/gala', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Estate.throwGala(ch, client, h)));
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Estate.throwGala(ch, client, h, req.body?.currency)));
     app.post('/v1/estate/gala/attend', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Estate.attendGala(ch, req.body?.hostId, client, h)));
 }

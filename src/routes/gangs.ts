@@ -181,7 +181,7 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
   app.post('/v1/gangs/foundation', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => V.buyFoundation(ch, client, h)));
   app.post('/v1/gangs/charter/:id', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.chooseCharter(ch, req.params.id, client, h)));
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.chooseCharter(ch, req.params.id, client, h, { currency: req.body?.currency })));
 
   // ── Public Family & District Boards ──
   app.get('/v1/gangs', async (req, reply) => {

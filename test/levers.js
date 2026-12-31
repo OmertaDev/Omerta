@@ -1081,6 +1081,8 @@ const SIGNED = [
   ['WORLD.UPRISING.REINFORCE_MIN', 10000],
   ['WORLD.UPRISING.THRESHOLD_BPS', 300],
   ['FLASHPOINT.WINDOW_MS', 7200000],
+  ['BANK_VAULT_FEE.ABOVE', 25000000],
+  ['LOADOUT_INSURANCE.HOURS', 24],
 ];
 
 const resolve = (path) => path.split('.').reduce((o, k) => (o === undefined || o === null ? undefined : o[k]), R);
