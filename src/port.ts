@@ -13,6 +13,7 @@ import { recordInfrastructureWarPoints } from './social/shared.ts';
 import { recordCartelWarOps } from './social/gangs.ts';
 import { activeDistrictRacketAura } from './territory.ts';
 import { grantMaterial } from './items.ts';
+import { replenishGoodsLiquidity } from './goodsmarket.ts';
 
 async function smugglerRep(client: PoolClientLike, accountId: DomainValue) {
   const smuggled = Number((await client.query('SELECT smuggled FROM account_persistent WHERE account_id=$1', [accountId])).rows[0]?.smuggled || 0);
@@ -316,8 +317,15 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
        DO UPDATE SET contraband_landed = district_pulse.contraband_landed + 1, updated_at = now()`,
       [PORT.DISTRICT, priceBlock()],
     );
+    const restockUnitsPerGood = Math.min(35, Math.max(8, Math.floor(Number(boat.run_hold || 10) / 2)));
+    const docksRestock = await replenishGoodsLiquidity(client, PORT.DISTRICT, restockUnitsPerGood, priceBlock()).catch(() => ({
+      district: PORT.DISTRICT,
+      goodsRestocked: 0,
+      totalUnitsRestocked: 0,
+    }));
     const sale = Number(boat.run_hold) * route.sell;
-    gainRespect(h, ch, 10 + Math.min(25, Math.floor(sale / 10000)));
+    const scarcityRepBonus = docksRestock.totalUnitsRestocked >= 15 ? 10 : 0;
+    gainRespect(h, ch, 10 + Math.min(25, Math.floor(sale / 10000)) + scarcityRepBonus);
     await bumpMastery(client, h, ch, 'seamanship', 'port'); // THE TRADES — the clean LANDING is the seamanship, warehouse or fence
     if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'port', 1);
     const routeLvl = Number(route.minLvl || 1);
@@ -388,6 +396,7 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
         ok: true, interdicted: false,
         precursors: { drug: drug.id, drugName: drug.name, qty: makingsQty, crates },
         cost: Number(boat.run_cost), toll, route: route.id, routeName: route.name,
+        ...(docksRestock.totalUnitsRestocked > 0 ? { docksRestockedUnits: docksRestock.totalUnitsRestocked, docksGoodsRestocked: docksRestock.goodsRestocked } : {}),
         ...(steelBonus ? { steelBonus } : {}),
         ...(materialsGained.length ? { materialsGained } : {}),
         ...(hotLootDrop ? { hotLootDrop } : {}),
@@ -399,6 +408,7 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
       await h.track(client, ch.account_id, 'port', { act: 'warehouse', route: route.id, value: sale });
       return {
         ok: true, interdicted: false, warehoused: sale, cost: Number(boat.run_cost), route: route.id, routeName: route.name,
+        ...(docksRestock.totalUnitsRestocked > 0 ? { docksRestockedUnits: docksRestock.totalUnitsRestocked, docksGoodsRestocked: docksRestock.goodsRestocked } : {}),
         ...(steelBonus ? { steelBonus } : {}),
         ...(materialsGained.length ? { materialsGained } : {}),
         ...(hotLootDrop ? { hotLootDrop } : {}),
@@ -415,6 +425,7 @@ export async function collectRun(ch: CharacterRecord, boatId: DomainValue, wareh
     return {
       ok: true, interdicted: false, landed: sale, cost: Number(boat.run_cost), escortCost: escortSpent,
       net: sale - Number(boat.run_cost) - escortSpent - toll, toll, route: route.id, routeName: route.name,
+      ...(docksRestock.totalUnitsRestocked > 0 ? { docksRestockedUnits: docksRestock.totalUnitsRestocked, docksGoodsRestocked: docksRestock.goodsRestocked } : {}),
       ...(steelBonus ? { steelBonus } : {}),
       ...(materialsGained.length ? { materialsGained } : {}),
       ...(hotLootDrop ? { hotLootDrop } : {}),

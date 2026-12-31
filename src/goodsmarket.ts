@@ -204,3 +204,39 @@ export async function consumeGoodsLiquidity(client: PoolClientLike, good: Domain
       humanReserveUnits: GOODS_MARKET.HUMAN_RESERVE_UNITS,
     });
 }
+
+export async function replenishGoodsLiquidity(
+  client: PoolClientLike,
+  district: string,
+  unitsPerGood: number,
+  block = priceBlock(),
+): Promise<{ district: string; goodsRestocked: number; totalUnitsRestocked: number }> {
+  const dist = String(district || '').trim();
+  const units = Math.max(0, Math.min(GOODS_MARKET.STOCK_PER_BLOCK, Math.floor(Number(unitsPerGood || 0))));
+  if (!dist || units <= 0) return { district: dist, goodsRestocked: 0, totalUnitsRestocked: 0 };
+  const rows = (await client.query<{ good_id: string; bought: string | number }>(
+    `SELECT good_id, bought
+       FROM goods_market_liquidity
+      WHERE price_block=$1 AND district=$2 AND bought > 0
+      ORDER BY bought DESC, good_id ASC
+      FOR UPDATE`,
+    [block, dist],
+  )).rows;
+  let goodsRestocked = 0;
+  let totalUnitsRestocked = 0;
+  for (const r of rows) {
+    const before = Math.max(0, Number(r.bought || 0));
+    const delta = Math.min(before, units);
+    if (delta <= 0) continue;
+    await client.query(
+      `UPDATE goods_market_liquidity
+          SET bought = GREATEST(0, bought - $4),
+              human_bought = GREATEST(0, LEAST(human_bought, bought - $4))
+        WHERE price_block=$1 AND district=$2 AND good_id=$3`,
+      [block, dist, r.good_id, delta],
+    );
+    goodsRestocked++;
+    totalUnitsRestocked += delta;
+  }
+  return { district: dist, goodsRestocked, totalUnitsRestocked };
+}

@@ -2846,6 +2846,7 @@ export async function buildServer() {
     const duelMatch = /^duel:challenge:([^:]+)$/.exec(actionId);
     const hotLootMarketBuyMatch = /^hotloot:market:buy:([^:]+)$/.exec(actionId);
     const wgMarketBuyMatch = /^wg:market:buy:([^:]+)$/.exec(actionId);
+    const wgMarketToolBuyMatch = /^wg:market:tool:buy:([^:]+)$/.exec(actionId);
     const clueAnswer = typeof req.body?.clueAnswer === 'string'
       ? req.body.clueAnswer
       : (typeof req.body?.answerId === 'string' ? req.body.answerId : undefined);
@@ -2853,7 +2854,7 @@ export async function buildServer() {
       rescueMatch || duelMatch || (loanMatch && loanMatch[1] !== 'house')
       || loanCollectMatch || loanFundMatch || loanBuyPaperMatch
       || b2bFillMatch || retainerFillMatch || flashpointCoopMatch || favorRunMatch
-      || hotLootMarketBuyMatch || wgMarketBuyMatch,
+      || hotLootMarketBuyMatch || wgMarketBuyMatch || wgMarketToolBuyMatch,
     );
     if (needsCrossAccountCheck) {
       const preTurn = await readAgentTurn(req.user.sub, { compact });

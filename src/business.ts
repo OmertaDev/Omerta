@@ -23,7 +23,7 @@ import { garnishWelsherDebt } from './loans.ts';
 import { grantMaterial, mintItem, wearItemDurability } from './items.ts';
 import { estateBonusesOf } from './estate.ts';
 import { pactActive } from './diplomacy.ts';
-import { hasDistrictInnerCircle } from './worldgraph.ts';
+import { deedFootprintOf, hasDistrictInnerCircle } from './worldgraph.ts';
 
 const uid = () => crypto.randomUUID();
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
@@ -245,6 +245,8 @@ async function addIncomeScrutiny(row: DomainValue, banked: DomainValue, client: 
     if (frontDist) {
       const mpPhase = await activeMonumentPhaseBonus(client, frontDist);
       if (mpPhase.districtScrutinyMult < 1) favorMult *= mpPhase.districtScrutinyMult;
+      const deedFootprint = await deedFootprintOf(client, String(ch.account_id), String(frontDist));
+      if (deedFootprint.scrutinyMult < 1) favorMult *= deedFootprint.scrutinyMult;
     }
   }
   if (ch?.id && frontDist) {
@@ -559,6 +561,10 @@ async function padUpkeepDiscountMult(client: PoolClientLike, ch: CharacterRecord
       skills: h.owned.skills || null,
     });
     if (syns.some((s) => s.id === 'iron_consigliere')) mult *= 0.90;
+  }
+  if (ch?.account_id && frontDist) {
+    const deedFootprint = await deedFootprintOf(client, String(ch.account_id), String(frontDist));
+    if (deedFootprint.upkeepMult < 1) mult *= deedFootprint.upkeepMult;
   }
   return Math.max(BUSINESS_UPKEEP_DISCOUNT_FLOOR, mult);
 }

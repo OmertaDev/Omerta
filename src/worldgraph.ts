@@ -3331,6 +3331,136 @@ export async function homeFurnishingBonusesOf(
   return computeHomeRoomBonuses(safeParseFurnishings(row.layout_json), String(row.district));
 }
 
+export interface DeedFootprintBonus {
+  readonly ownsDeed: boolean;
+  readonly buildingLevel: number;
+  readonly scrutinyMult: number;
+  readonly upkeepMult: number;
+  readonly homePrepBonus: number;
+  readonly extraStorageSlots: number;
+}
+
+export function computeDeedFootprint(ownsDeed: boolean, buildingLevelRaw = 0): DeedFootprintBonus {
+  if (!ownsDeed) {
+    return {
+      ownsDeed: false,
+      buildingLevel: 0,
+      scrutinyMult: 1,
+      upkeepMult: 1,
+      homePrepBonus: 0,
+      extraStorageSlots: 0,
+    };
+  }
+  const buildingLevel = Math.max(0, Math.min(5, Math.floor(Number(buildingLevelRaw || 0))));
+  return {
+    ownsDeed: true,
+    buildingLevel,
+    scrutinyMult: Math.round((0.96 - buildingLevel * 0.02) * 10000) / 10000,
+    upkeepMult: Math.round((0.97 - buildingLevel * 0.015) * 10000) / 10000,
+    homePrepBonus: Math.round(buildingLevel * 0.005 * 10000) / 10000,
+    extraStorageSlots: buildingLevel >= 5 ? 2 : (buildingLevel >= 3 ? 1 : 0),
+  };
+}
+
+export async function deedFootprintOf(
+  db: DbPool | PoolClientLike | Queryable,
+  accountId: string,
+  districtId: string,
+): Promise<DeedFootprintBonus> {
+  const acctId = safeStr(accountId);
+  const dist = safeStr(districtId);
+  if (!acctId || !dist) return computeDeedFootprint(false, 0);
+  const row = (await db.query<{ owns: boolean; lvl: string | number }>(
+    `SELECT COUNT(sd.name)::int > 0 AS owns,
+            COALESCE(MAX(du.level), 0)::int AS lvl
+       FROM street_deeds sd
+       LEFT JOIN deed_upgrades du ON du.deed_name = sd.name
+      WHERE sd.account_id=$1 AND sd.district=$2 AND sd.onchain_token_id IS NULL`,
+    [acctId, dist],
+  )).rows[0];
+  return computeDeedFootprint(Boolean(row?.owns), Number(row?.lvl || 0));
+}
+
+export interface ActiveHomePrepBuff {
+  readonly active: boolean;
+  readonly activityId: string | null;
+  readonly puzzleId: string | null;
+  readonly expiresAt: string | null;
+  readonly remainingSeconds: number;
+  readonly crimeOddsBonus: number;
+  readonly heistOddsBonus: number;
+  readonly crimePuzzleClarityBonus: number;
+  readonly deedBuildingLevel: number;
+  readonly deedPrepBonus: number;
+  readonly furnishings: readonly string[];
+}
+
+const NEUTRAL_HOME_PREP_BUFF: ActiveHomePrepBuff = Object.freeze({
+  active: false,
+  activityId: null,
+  puzzleId: null,
+  expiresAt: null,
+  remainingSeconds: 0,
+  crimeOddsBonus: 0,
+  heistOddsBonus: 0,
+  crimePuzzleClarityBonus: 0,
+  deedBuildingLevel: 0,
+  deedPrepBonus: 0,
+  furnishings: [],
+});
+
+export async function activeHomePrepBuffOf(
+  db: DbPool | PoolClientLike | Queryable,
+  characterId: string,
+  accountId?: string | null,
+  nowTs: Date = new Date(),
+): Promise<ActiveHomePrepBuff> {
+  const cid = safeStr(characterId);
+  if (!cid) return NEUTRAL_HOME_PREP_BUFF;
+  const buff = (await db.query<{
+    activity_id: string;
+    puzzle_id: string;
+    expires_at: string | Date;
+    activity_layout_json: unknown;
+    home_district: string | null;
+    deed_level: string | number | null;
+  }>(
+    `SELECT b.activity_id, b.puzzle_id, b.expires_at,
+            a.layout_json AS activity_layout_json,
+            sd.district AS home_district,
+            COALESCE(du.level, 0)::int AS deed_level
+       FROM city_home_prep_buffs b
+       LEFT JOIN city_home_activities a ON a.id = b.activity_id
+       LEFT JOIN street_deeds sd ON sd.name_lc = a.home_key AND sd.onchain_token_id IS NULL
+       LEFT JOIN deed_upgrades du ON du.deed_name = sd.name
+      WHERE b.character_id=$1 AND b.expires_at > $2
+      LIMIT 1`,
+    [cid, nowTs],
+  )).rows[0];
+  if (!buff) return NEUTRAL_HOME_PREP_BUFF;
+  const furnishings = safeParseFurnishings(buff.activity_layout_json);
+  const buffBonuses = computeHomeRoomBonuses(furnishings, buff.home_district ? String(buff.home_district) : null);
+  const compoundSynergy = accountId ? await compoundSynergyOf(db, accountId) : null;
+  const deedLevel = Math.max(0, Math.min(5, Math.floor(Number(buff.deed_level || 0))));
+  const deedPrepBonus = computeDeedFootprint(deedLevel > 0, deedLevel).homePrepBonus;
+  const crimeOddsBonus = Math.round((0.05 + (compoundSynergy?.active ? compoundSynergy.prepCrimeOddsBonus : 0) + deedPrepBonus) * 10000) / 10000;
+  const heistOddsBonus = Math.round((0.05 + buffBonuses.heistPrepBonus + deedPrepBonus) * 10000) / 10000;
+  const expiresMs = new Date(buff.expires_at).getTime();
+  return {
+    active: true,
+    activityId: String(buff.activity_id),
+    puzzleId: String(buff.puzzle_id),
+    expiresAt: new Date(buff.expires_at).toISOString(),
+    remainingSeconds: Math.max(0, Math.ceil((expiresMs - nowTs.getTime()) / 1000)),
+    crimeOddsBonus,
+    heistOddsBonus,
+    crimePuzzleClarityBonus: buffBonuses.crimePuzzleClarityBonus,
+    deedBuildingLevel: deedLevel,
+    deedPrepBonus,
+    furnishings,
+  };
+}
+
 export const HOME_PUZZLE_IDS = Object.freeze([
   'evening-notebook',
   'lights-out',
@@ -3439,35 +3569,35 @@ export async function getHomeInterior(pool: Queryable, ch: CharacterRecord, rawH
       ORDER BY a.created_at DESC`,
     [ch.loc, ch.account_id, ch.id],
   )).rows;
-  const buff = (await pool.query(
-    `SELECT b.activity_id, b.puzzle_id, b.expires_at, a.layout_json AS activity_layout_json
-       FROM city_home_prep_buffs b
-       LEFT JOIN city_home_activities a ON a.id = b.activity_id
-      WHERE b.character_id=$1 AND b.expires_at > now()`,
-    [ch.id],
-  )).rows[0] || null;
-  const buffBonuses = buff ? computeHomeRoomBonuses(safeParseFurnishings(buff.activity_layout_json)) : null;
+  const buff = await activeHomePrepBuffOf(pool, String(ch.id), String(ch.account_id || ''));
   const compoundSynergy = await compoundSynergyOf(pool, ch.account_id);
-  const extraStorageSlots = mine && compoundSynergy.active ? compoundSynergy.extraStorageSlots : 0;
+  const deedFootprint = deed && mine
+    ? await deedFootprintOf(pool, String(ch.account_id), String(deed.district))
+    : computeDeedFootprint(false, 0);
+  const extraStorageSlots = (mine && compoundSynergy.active ? compoundSynergy.extraStorageSlots : 0)
+    + (mine ? deedFootprint.extraStorageSlots : 0);
   return {
     district: ch.loc,
     compoundSynergy,
+    deedFootprint,
     home: deed ? {
       key: deed.name_lc,
       name: deed.name,
       district: deed.district,
       activated: Boolean(room),
       mine,
+      buildingLevel: deedFootprint.buildingLevel,
       ownerName: mine ? ch.name : (deed.owner_name || 'Deed Holder'),
     } : null,
-    deed: deed ? { name: deed.name, homeKey: deed.name_lc, district: deed.district, activated: Boolean(room), mine } : null,
+    deed: deed ? { name: deed.name, homeKey: deed.name_lc, district: deed.district, activated: Boolean(room), mine, buildingLevel: deedFootprint.buildingLevel } : null,
     room: room && roomBonuses ? {
       homeKey: room.home_key,
       district: deed.district,
       furnishings: roomFurnishings,
       bonuses: roomBonuses,
       storageCapacity: roomBonuses.storageCapacity + extraStorageSlots,
-      compoundStorageBonus: extraStorageSlots,
+      compoundStorageBonus: mine && compoundSynergy.active ? compoundSynergy.extraStorageSlots : 0,
+      deedStorageBonus: mine ? deedFootprint.extraStorageSlots : 0,
       ...(mine ? {
         storedCount: storedRows.length,
         storedItems: storedRows.map((r) => ({
@@ -3502,15 +3632,17 @@ export async function getHomeInterior(pool: Queryable, ch: CharacterRecord, rawH
       bonuses: computeHomeRoomBonuses(safeParseFurnishings(a.layout_json), String(a.district)),
       createdAt: new Date(String(a.created_at)).toISOString(),
     })),
-    prepBuff: buff ? {
+    prepBuff: buff.active ? {
       active: true,
-      activityId: buff.activity_id,
-      puzzleId: buff.puzzle_id,
-      crimeOddsBonus: Number((0.05 + (compoundSynergy.active ? compoundSynergy.prepCrimeOddsBonus : 0)).toFixed(2)),
-      heistOddsBonus: Number((0.05 + (buffBonuses?.heistPrepBonus || 0)).toFixed(2)),
-      crimePuzzleClarityBonus: buffBonuses?.crimePuzzleClarityBonus || 0,
-      expiresAt: new Date(buff.expires_at).toISOString(),
-      remainingSeconds: Math.max(0, Math.ceil((new Date(buff.expires_at).getTime() - Date.now()) / 1000)),
+      activityId: buff.activityId,
+      puzzleId: buff.puzzleId,
+      crimeOddsBonus: Number(buff.crimeOddsBonus.toFixed(4)),
+      heistOddsBonus: Number(buff.heistOddsBonus.toFixed(4)),
+      crimePuzzleClarityBonus: buff.crimePuzzleClarityBonus,
+      deedBuildingLevel: buff.deedBuildingLevel,
+      deedPrepBonus: buff.deedPrepBonus,
+      expiresAt: buff.expiresAt,
+      remainingSeconds: buff.remainingSeconds,
     } : null,
   };
 }
@@ -3542,7 +3674,10 @@ export async function storeHomeItem(
   if (!room) throw new GameError('home_not_activated', 'Activate your deed home interior first.');
   const bonuses = computeHomeRoomBonuses(safeParseFurnishings(room.layout_json), String(deed.district));
   const compoundSynergy = await compoundSynergyOf(client, ch.account_id);
-  const effectiveStorageCap = bonuses.storageCapacity + (compoundSynergy.active ? compoundSynergy.extraStorageSlots : 0);
+  const deedFootprint = await deedFootprintOf(client, String(ch.account_id), String(deed.district));
+  const effectiveStorageCap = bonuses.storageCapacity
+    + (compoundSynergy.active ? compoundSynergy.extraStorageSlots : 0)
+    + deedFootprint.extraStorageSlots;
   const storedCount = Number((await client.query<{ n: string }>(
     `SELECT COUNT(*)::int AS n FROM item_instances
       WHERE owner_scope='account' AND owner_id=$1 AND state='stored'`,
@@ -4772,6 +4907,15 @@ export async function getHomeActivityHistory(db: Queryable, ch: CharacterRecord)
   };
 }
 
+export const UNDERWORLD_NPC_BY_DISTRICT: Readonly<Record<string, string>> = Object.freeze({
+  docks: 'harbor',
+  neon: 'madame',
+  foundry: 'armorer',
+  brick: 'cornerman',
+  canal: 'fixer',
+  cathedral: 'doc',
+});
+
 export interface DistrictStandingEntry {
   district: string;
   districtName: string;
@@ -4784,7 +4928,11 @@ export interface DistrictStandingEntry {
   storyCompleted: boolean;
   hasKeepsake: boolean;
   ownsDeed: boolean;
+  deedBuildingLevel: number;
   streetFavorsFilled: number;
+  underworldNpc: string | null;
+  underworldStanding: number;
+  underworldTier: number;
   perks: {
     travelDiscountPct: number;
     heatCoolBonusPct: number;
@@ -4814,9 +4962,127 @@ export function standingTierOf(score: number) {
   return { tier: 'Stranger', nextTierAt: 15, travelDiscountPct: 0, heatCoolBonusPct: 0 };
 }
 
+function underworldTierFromPts(pts: number): number {
+  const n = Math.max(0, Math.floor(Number(pts || 0)));
+  if (n >= 100) return 3;
+  if (n >= 50) return 2;
+  if (n >= 20) return 1;
+  return 0;
+}
+
+export function computeDistrictStandingEntry(args: {
+  district: string;
+  isHere: boolean;
+  residentFavor: number;
+  diariesClaimed: number;
+  storyCompleted: boolean;
+  hasKeepsake: boolean;
+  ownsDeed: boolean;
+  deedBuildingLevel: number;
+  streetFavorsFilled: number;
+  underworldStanding: number;
+}): DistrictStandingEntry {
+  const id = String(args.district);
+  const residentFavor = Math.max(0, Math.min(3, Math.floor(Number(args.residentFavor || 0))));
+  const diariesClaimed = Math.max(0, Math.min(4, Math.floor(Number(args.diariesClaimed || 0))));
+  const deedBuildingLevel = args.ownsDeed ? Math.max(0, Math.min(5, Math.floor(Number(args.deedBuildingLevel || 0)))) : 0;
+  const streetFavorsFilled = Math.max(0, Math.floor(Number(args.streetFavorsFilled || 0)));
+  const underworldNpc = UNDERWORLD_NPC_BY_DISTRICT[id] || null;
+  const underworldStanding = Math.max(0, Math.floor(Number(args.underworldStanding || 0)));
+  const underworldTier = underworldTierFromPts(underworldStanding);
+  const underworldScore = underworldTier >= 3 ? 10 : (underworldTier === 2 ? 6 : (underworldTier === 1 ? 3 : 0));
+
+  // Deterministic 0–100 District Standing unifying resident favor, diaries, story arcs, keepsakes, deeds/upgrades, street favors, & Underworld NPC standing.
+  const score = Math.min(
+    100,
+    residentFavor * 10
+      + diariesClaimed * 10
+      + (args.storyCompleted ? 15 : 0)
+      + (args.hasKeepsake ? 5 : 0)
+      + (args.ownsDeed ? 10 : 0)
+      + deedBuildingLevel * 2
+      + Math.min(10, streetFavorsFilled * 2)
+      + underworldScore,
+  );
+  const tierInfo = standingTierOf(score);
+  return {
+    district: id,
+    districtName: districtName(id),
+    isHere: Boolean(args.isHere),
+    score,
+    tier: tierInfo.tier,
+    nextTierAt: tierInfo.nextTierAt,
+    residentFavor,
+    diariesClaimed,
+    storyCompleted: Boolean(args.storyCompleted),
+    hasKeepsake: Boolean(args.hasKeepsake),
+    ownsDeed: Boolean(args.ownsDeed),
+    deedBuildingLevel,
+    streetFavorsFilled,
+    underworldNpc,
+    underworldStanding,
+    underworldTier,
+    perks: {
+      travelDiscountPct: tierInfo.travelDiscountPct,
+      heatCoolBonusPct: tierInfo.heatCoolBonusPct,
+    },
+  };
+}
+
+export async function districtStandingOf(
+  db: Queryable,
+  ch: CharacterRecord,
+  districtId: string,
+): Promise<DistrictStandingEntry> {
+  const id = safeStr(districtId) || String(ch.loc || 'docks');
+  const ownerGen = Math.max(1, Math.floor(Number(ch.generation || 1)));
+  const npcId = UNDERWORLD_NPC_BY_DISTRICT[id] || '';
+  const [favorsByDistrict, diaryRes, storyRes, keepsakeRes, deedFootprint, streetFavorRes, uwRes] = await Promise.all([
+    districtFavorsOf(db, String(ch.id), ownerGen),
+    db.query<{ n: string | number }>(
+      'SELECT COUNT(*)::int AS n FROM account_skill_diaries WHERE account_id=$1 AND district=$2',
+      [ch.account_id, id],
+    ),
+    db.query<{ graph_id: string }>(
+      "SELECT graph_id FROM mystery_instances WHERE authority_account_id=$1 AND status='completed' AND graph_id=$2 LIMIT 1",
+      [ch.account_id, `district-${id}-story`],
+    ),
+    db.query<{ template_id: string }>(
+      `SELECT template_id FROM item_instances
+        WHERE state='active' AND definition_hash IS NULL AND template_id=$3
+          AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))
+        LIMIT 1`,
+      [ch.account_id, ch.id, `item:district_${id}_keepsake`],
+    ),
+    deedFootprintOf(db, String(ch.account_id || ''), id),
+    db.query<{ n: string | number }>(
+      "SELECT COUNT(*)::int AS n FROM favors WHERE runner_character=$1 AND status='filled' AND district=$2",
+      [ch.id, id],
+    ),
+    npcId
+      ? db.query<{ standing: string | number }>(
+          'SELECT standing FROM npc_standing WHERE character_id=$1 AND npc_id=$2 LIMIT 1',
+          [ch.id, npcId],
+        )
+      : Promise.resolve({ rows: [] as Array<{ standing: string | number }> }),
+  ]);
+  return computeDistrictStandingEntry({
+    district: id,
+    isHere: String(ch.loc || '') === id,
+    residentFavor: Number(favorsByDistrict[id] || 0),
+    diariesClaimed: Number(diaryRes.rows[0]?.n || 0),
+    storyCompleted: storyRes.rows.length > 0,
+    hasKeepsake: keepsakeRes.rows.length > 0,
+    ownsDeed: deedFootprint.ownsDeed,
+    deedBuildingLevel: deedFootprint.buildingLevel,
+    streetFavorsFilled: Number(streetFavorRes.rows[0]?.n || 0),
+    underworldStanding: Number(uwRes.rows[0]?.standing || 0),
+  });
+}
+
 export async function districtStandingBoard(db: Queryable, ch: CharacterRecord) {
   const ownerGen = Math.max(1, Math.floor(Number(ch.generation || 1)));
-  const [favorsByDistrict, diaryRes, storyRes, keepsakeRes, deedRes, streetFavorRes] = await Promise.all([
+  const [favorsByDistrict, diaryRes, storyRes, keepsakeRes, deedRes, streetFavorRes, uwRes] = await Promise.all([
     districtFavorsOf(db, String(ch.id), ownerGen),
     db.query<{ district: string; n: string | number }>(
       'SELECT district, COUNT(*)::int AS n FROM account_skill_diaries WHERE account_id=$1 GROUP BY district',
@@ -4832,12 +5098,20 @@ export async function districtStandingBoard(db: Queryable, ch: CharacterRecord) 
           AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))`,
       [ch.account_id, ch.id],
     ),
-    db.query<{ district: string }>(
-      'SELECT district FROM street_deeds WHERE account_id=$1 AND onchain_token_id IS NULL',
+    db.query<{ district: string; lvl: string | number }>(
+      `SELECT sd.district, COALESCE(MAX(du.level), 0)::int AS lvl
+         FROM street_deeds sd
+         LEFT JOIN deed_upgrades du ON du.deed_name = sd.name
+        WHERE sd.account_id=$1 AND sd.onchain_token_id IS NULL
+        GROUP BY sd.district`,
       [ch.account_id],
     ),
     db.query<{ district: string; n: string | number }>(
       "SELECT district, COUNT(*)::int AS n FROM favors WHERE runner_character=$1 AND status='filled' GROUP BY district",
+      [ch.id],
+    ),
+    db.query<{ npc_id: string; standing: string | number }>(
+      'SELECT npc_id, standing FROM npc_standing WHERE character_id=$1',
       [ch.id],
     ),
   ]);
@@ -4845,47 +5119,25 @@ export async function districtStandingBoard(db: Queryable, ch: CharacterRecord) 
   const diaryCounts = new Map<string, number>(diaryRes.rows.map((r) => [String(r.district), Number(r.n || 0)]));
   const completedStories = new Set<string>(storyRes.rows.map((r) => String(r.graph_id)));
   const ownedKeepsakes = new Set<string>(keepsakeRes.rows.map((r) => String(r.template_id)));
-  const ownedDeedDistricts = new Set<string>(deedRes.rows.map((r) => String(r.district)));
+  const ownedDeedLevels = new Map<string, number>(deedRes.rows.map((r) => [String(r.district), Number(r.lvl || 0)]));
   const streetFavorCounts = new Map<string, number>(streetFavorRes.rows.map((r) => [String(r.district), Number(r.n || 0)]));
+  const uwStandingByNpc = new Map<string, number>(uwRes.rows.map((r) => [String(r.npc_id), Number(r.standing || 0)]));
 
   const districts: DistrictStandingEntry[] = (DISTRICTS as Array<{ id: string; name?: string }>).map((d) => {
     const id = String(d.id);
-    const residentFavor = Math.max(0, Math.min(3, Number(favorsByDistrict[id] || 0)));
-    const diariesClaimed = Math.max(0, Math.min(4, Number(diaryCounts.get(id) || 0)));
-    const storyCompleted = completedStories.has(`district-${id}-story`);
-    const hasKeepsake = ownedKeepsakes.has(`item:district_${id}_keepsake`);
-    const ownsDeed = ownedDeedDistricts.has(id);
-    const streetFavorsFilled = Math.max(0, Number(streetFavorCounts.get(id) || 0));
-
-    // Deterministic 0–100 District Standing unifying resident favor, diaries, story arcs, keepsakes, deeds, & favors.
-    const score = Math.min(
-      100,
-      residentFavor * 10
-        + diariesClaimed * 10
-        + (storyCompleted ? 15 : 0)
-        + (hasKeepsake ? 5 : 0)
-        + (ownsDeed ? 10 : 0)
-        + Math.min(10, streetFavorsFilled * 2),
-    );
-    const tierInfo = standingTierOf(score);
-    return {
+    const uwNpc = UNDERWORLD_NPC_BY_DISTRICT[id] || '';
+    return computeDistrictStandingEntry({
       district: id,
-      districtName: districtName(id),
       isHere: String(ch.loc || '') === id,
-      score,
-      tier: tierInfo.tier,
-      nextTierAt: tierInfo.nextTierAt,
-      residentFavor,
-      diariesClaimed,
-      storyCompleted,
-      hasKeepsake,
-      ownsDeed,
-      streetFavorsFilled,
-      perks: {
-        travelDiscountPct: tierInfo.travelDiscountPct,
-        heatCoolBonusPct: tierInfo.heatCoolBonusPct,
-      },
-    };
+      residentFavor: Number(favorsByDistrict[id] || 0),
+      diariesClaimed: Number(diaryCounts.get(id) || 0),
+      storyCompleted: completedStories.has(`district-${id}-story`),
+      hasKeepsake: ownedKeepsakes.has(`item:district_${id}_keepsake`),
+      ownsDeed: ownedDeedLevels.has(id),
+      deedBuildingLevel: ownedDeedLevels.get(id) || 0,
+      streetFavorsFilled: Number(streetFavorCounts.get(id) || 0),
+      underworldStanding: uwNpc ? Number(uwStandingByNpc.get(uwNpc) || 0) : 0,
+    });
   });
 
   const current = districts.find((d) => d.isHere) || districts[0] || null;

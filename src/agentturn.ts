@@ -2818,6 +2818,51 @@ async function hotLootAndActivityActions(
                 basis: 'Supplies surplus salvaged crafting materials to human and agent crafters on /v1/market/wg.' }));
             }
           }
+          // Durable Tool Exchange (/v1/market/wg/tools/*): buy needed durable tools or supply duplicate full-durability tools.
+          const wgToolListings = Array.isArray(wgBoard.toolListings) ? wgBoard.toolListings : [];
+          const wantToolBuy = wgToolListings
+            .filter((tl: DomainValue) =>
+              String(tl.sellerAccountId || '') !== String(ch.account_id)
+              && !ownedToolTemplates.has(String(tl.templateId || ''))
+              && Number(tl.durability || 0) >= 50
+              && Number(tl.price || 0) > 0
+              && Number(tl.price || 0) <= 15_000
+              && cash - Number(tl.price || 0) >= reserve + 2000)
+            .sort((a: DomainValue, b: DomainValue) => Number(a.price || 0) - Number(b.price || 0))[0];
+          if (wantToolBuy) {
+            out.push(valued({
+              id: `wg:market:tool:buy:${wantToolBuy.id}`, kind: 'wg_market_tool_buy',
+              label: `Buy ${wantToolBuy.title || wantToolBuy.templateId} (${wantToolBuy.durability}/${wantToolBuy.maxDurability} dur) for $${Number(wantToolBuy.price).toLocaleString()}`,
+              method: 'POST', path: `/v1/market/wg/tools/${wantToolBuy.id}/buy`, body: {}, executable: true,
+              cost: { cash: Number(wantToolBuy.price) }, reward: { templateId: wantToolBuy.templateId, durability: Number(wantToolBuy.durability) }, risk: { level: 'none' },
+            }, { cash: -Math.round(Number(wantToolBuy.price) * 0.25), inventory: Number(wantToolBuy.price) + 850, respect: 2, confidence: 0.9,
+              basis: 'Buys a missing reusable workshop durable tool from a player/agent crafter on the Tool Exchange.' }));
+          }
+          const myOpenTools = wgToolListings.filter((tl: DomainValue) => String(tl.sellerAccountId || '') === String(ch.account_id)).length;
+          if (myOpenTools < 2) {
+            const toolsByTpl = new Map<string, DomainValue[]>();
+            for (const it of allWgItems) {
+              if (!DURABLE_TOOL_SPECS[it.templateId]) continue;
+              const arr = toolsByTpl.get(it.templateId) || [];
+              arr.push(it);
+              toolsByTpl.set(it.templateId, arr);
+            }
+            const dupTool = [...toolsByTpl.values()]
+              .filter((arr) => arr.length >= 2)
+              .map((arr) => arr.find((it) => (it.durabilityRemaining == null ? 100 : Number(it.durabilityRemaining)) >= 80))
+              .find(Boolean);
+            if (dupTool) {
+              const askPrice = 3500;
+              out.push(valued({
+                id: `wg:market:tool:list:${dupTool.id}`, kind: 'wg_market_tool_list',
+                label: `List spare ${dupTool.templateId.replace(/^item:/, '').replace(/_/g, ' ')} on Tool Exchange ($${askPrice.toLocaleString()})`,
+                method: 'POST', path: '/v1/market/wg/tools/list',
+                body: { itemId: dupTool.id, price: askPrice }, executable: true,
+                cost: { itemId: dupTool.id }, reward: { expectedCash: Math.floor(askPrice * 0.95) }, risk: { level: 'none' },
+              }, { cash: Math.floor(askPrice * 0.55), inventory: Math.floor(askPrice * 0.25), confidence: 0.85,
+                basis: 'Lists a surplus full-durability workshop tool for human and agent specialists.' }));
+            }
+          }
         } catch { /* optional wg material exchange scan */ }
       }
 

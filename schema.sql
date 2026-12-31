@@ -6146,6 +6146,34 @@ CREATE TABLE IF NOT EXISTS account_skill_seals (
   PRIMARY KEY (account_id, track_id)
 );
 
+-- Wave 9: Conserved Black Market Trading for Durable Workshop Tools
+CREATE TABLE IF NOT EXISTS wg_tool_listings (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL,
+  template_id TEXT NOT NULL,
+  durability INT NOT NULL,
+  max_durability INT NOT NULL DEFAULT 100,
+  seller_account_id TEXT NOT NULL,
+  seller_character_id TEXT NOT NULL,
+  seller_name TEXT NOT NULL,
+  price BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  buyer_account_id TEXT,
+  buyer_character_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sold_at TIMESTAMPTZ,
+  cancelled_at TIMESTAMPTZ,
+  CONSTRAINT wg_tool_price_ck CHECK (price >= 100),
+  CONSTRAINT wg_tool_dur_ck CHECK (durability >= 0 AND max_durability >= 1),
+  CONSTRAINT wg_tool_status_ck CHECK (status IN ('open', 'sold', 'cancelled'))
+);
+CREATE INDEX IF NOT EXISTS idx_wg_tool_listings_open
+  ON wg_tool_listings (status, template_id, price ASC, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_wg_tool_listings_seller
+  ON wg_tool_listings (seller_account_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wg_tool_listings_open_item
+  ON wg_tool_listings (item_id) WHERE status = 'open';
+
 
 
 

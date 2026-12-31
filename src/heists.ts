@@ -13,6 +13,7 @@ import { wearItemDurability } from './items.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { heistMemberReadiness, recommendHeistRole } from './heist-readiness.ts';
 import { aggregateHotLootFx, awardCrewHeistLoot, rollActivityHotLoot } from './hotloot.ts';
+import { activeHomePrepBuffOf } from './worldgraph.ts';
 
 const uid = () => crypto.randomUUID();
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
@@ -913,15 +914,13 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     }
   }
   let homePrepBonus = 0;
+  let homePrepMapTable = false;
   const nowTs = new Date();
   for (const m of realCrew) {
-    const prepRow = (await client.query(
-      'SELECT 1 FROM city_home_prep_buffs WHERE character_id = $1 AND expires_at > $2 LIMIT 1',
-      [m.id, nowTs],
-    )).rows[0];
-    if (prepRow) {
-      homePrepBonus = 0.05;
-      break;
+    const prep = await activeHomePrepBuffOf(client, String(m.id), String(m.account_id || ''), nowTs);
+    if (prep.active && prep.heistOddsBonus > homePrepBonus) {
+      homePrepBonus = prep.heistOddsBonus;
+      homePrepMapTable = prep.furnishings.includes('map_table');
     }
   }
   let deedBonus = 0;
@@ -962,6 +961,8 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     caseBonusPct: Math.round(caseBonus * 100),
     lockToolPct: Math.round(lockToolBonus * 100),
     deedBonusPct: Math.round(deedBonus * 100),
+    homePrepPct: Math.round(homePrepBonus * 1000) / 10,
+    homePrepMapTable,
     espionageDossierPct: Math.round(espionageBonus * 100),
     crewSynergyPct: Math.round(((crewPactSynergy ? 0.04 : 0) + crewRankBonus + vouchBonus + homePrepBonus + humanCrewBonus + scoresSkillBonus + ghostTriadBonus) * 100),
   };

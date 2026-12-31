@@ -278,15 +278,22 @@ export async function fenceCar(ch: CharacterRecord, carId: DomainValue, client: 
   await assertNotHeirloomCar(client, ch.account_id, carId);
   const car = findCar(h, carId);
   const hasCarCurator = Boolean(h.owned?.curator100?.has?.('cars'));
+  const fugitiveActive = Boolean(ch.wanted_until && new Date(ch.wanted_until).getTime() > Date.now());
   const { gross, tax, net } = carChoiceQuote(car, {
-    yieldMultipliers: [skillMult(h, 'fence_network', SKILLS.FX.FENCE_MULT), skillMult(h, 'kingpin', SKILLS.FX.KINGPIN_MULT), ladderFenceMult(h.acct), hasCarCurator ? 1.04 : 1],
+    yieldMultipliers: [
+      skillMult(h, 'fence_network', SKILLS.FX.FENCE_MULT),
+      skillMult(h, 'kingpin', SKILLS.FX.KINGPIN_MULT),
+      ladderFenceMult(h.acct),
+      hasCarCurator ? 1.04 : 1,
+      fugitiveActive ? 1.10 : 1,
+    ],
     fenceMult: cityEventOf(dayOf()).fenceMult || 1,
   }).fence;
   ch.cash = Number(ch.cash) + net;
   await removeCar(client, ch, h, carId);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: net, reason: 'fence' });
   await takeHouse(client, tax);
-  return { ok: true, gross, net };
+  return { ok: true, gross, net, ...(fugitiveActive ? { fugitiveBonus: true } : {}) };
 }
 
 export async function batchCars(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
