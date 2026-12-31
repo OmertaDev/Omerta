@@ -14,7 +14,10 @@ const cfg = {
   maxLapseDays: () => Number(process.env.DIGEST_MAX_LAPSE_DAYS ?? 30),
   from: () => process.env.EMAIL_FROM || 'OMERTA <noreply@omerta.fun>',
   apiUrl: () => process.env.EMAIL_API_URL || 'https://api.resend.com/emails',
-  base: () => (process.env.PUBLIC_URL || process.env.SOCIAL_GAME_URL || 'https://www.omerta.fun').replace(/\/$/, ''),
+  base: () => {
+    const raw = (process.env.SOCIAL_GAME_URL || process.env.PUBLIC_URL || 'https://www.omerta.fun').replace(/\/$/, '');
+    return raw === 'https://omerta.fun' ? 'https://www.omerta.fun' : raw;
+  },
 };
 
 export function unsubToken(accountId: DomainValue) {
@@ -204,7 +207,7 @@ function renderEmail(name: DomainValue, d: DomainValue, accountId: DomainValue) 
       ${takeLine ? `<p style="color:#c9a24a;margin:8px 0 16px">${takeLine}</p>` : ''}
       ${bullets ? `<p style="color:#a89e90;margin:16px 0 6px">Here's what the city got up to:</p><ul style="color:#e9e3d6;padding-left:18px;margin:0">${bullets}</ul>` : `<p style="color:#a89e90">${takeLine ? 'Otherwise quiet' : "It's quiet"} — but it won't stay that way. Come see who's on the wire.</p>`}
       <div style="margin:28px 0">
-        <a href="${base}/" style="display:inline-block;background:#b02a30;color:#fff;text-decoration:none;padding:12px 22px;border-radius:3px;font-family:monospace;letter-spacing:.1em;text-transform:uppercase;font-size:13px">Back to the city →</a>
+        <a href="${base}/?tab=start" style="display:inline-block;background:#b02a30;color:#fff;text-decoration:none;padding:12px 22px;border-radius:3px;font-family:monospace;letter-spacing:.1em;text-transform:uppercase;font-size:13px">Back to the city →</a>
       </div>
       <hr style="border:0;border-top:1px solid rgba(233,227,214,.13);margin:24px 0">
       <p style="font-family:monospace;font-size:11px;color:#6f675d;line-height:1.7">
@@ -213,7 +216,7 @@ function renderEmail(name: DomainValue, d: DomainValue, accountId: DomainValue) 
         ${escapeHtml(process.env.LEGAL_OPERATOR_NAME || 'OMERTÀ')} · ${escapeHtml(process.env.LEGAL_POSTAL_ADDRESS)}
       </p>
     </div></body></html>`;
-  const text = `While you were gone, ${name}.\n\n${takeLine ? takeLine + '\n\n' : ''}${heads.length ? heads.map((h: ActionContext) => '· ' + h).join('\n') : `${takeLine ? 'Otherwise quiet' : "It's quiet"} — but it won't stay that way.`}\n\nBack to the city: ${base}/\n\nFigures are in-game currency only.\n\nUnsubscribe: ${unsub}\n\n${process.env.LEGAL_OPERATOR_NAME || 'OMERTÀ'}\n${process.env.LEGAL_POSTAL_ADDRESS}`;
+  const text = `While you were gone, ${name}.\n\n${takeLine ? takeLine + '\n\n' : ''}${heads.length ? heads.map((h: ActionContext) => '· ' + h).join('\n') : `${takeLine ? 'Otherwise quiet' : "It's quiet"} — but it won't stay that way.`}\n\nBack to the city: ${base}/?tab=start\n\nFigures are in-game currency only.\n\nUnsubscribe: ${unsub}\n\n${process.env.LEGAL_OPERATOR_NAME || 'OMERTÀ'}\n${process.env.LEGAL_POSTAL_ADDRESS}`;
   return { subject, html, text };
 }
 function escapeHtml(s: DomainValue) { return String(s).replace(/[&<>"']/g, (c: DomainValue) => (({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as DomainValue)[c])); }

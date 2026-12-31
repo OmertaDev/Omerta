@@ -11848,7 +11848,7 @@ async function renderStart() {
     const firstJobClaimed = Boolean(obCrime?.claimed);
     const hlTried = Number(me?.hotLoot?.pity || 0) > 0 || Number(me?.hotLoot?.itemsCount || 0) > 0 || Number(me?.hotLoot?.slotsUsed || 0) > 0;
     const canActOnStart = !(me?.jailSeconds > 0) && !(me?.hospSeconds > 0) && !(me?.safeSeconds > 0) && !(Number(me?.law?.witproSeconds) > 0);
-    const firstJobBeat = !firstJobDone && Number(me?.level || 1) <= 2 ? 1
+    const firstJobBeat = !firstJobDone && Number(me?.level || 1) <= 4 ? 1
       : (firstJobDone && !firstJobClaimed && Number(me?.level || 1) <= 4 ? 2
       : (firstJobClaimed && !hlTried && Number(me?.level || 1) <= 3 ? 3 : 0));
     const firstJobCard = firstJobBeat && canActOnStart ? `
@@ -12287,7 +12287,7 @@ async function renderStart() {
         ].filter(Boolean).join(' · ')}</div>
       </div>` : '';
     const lvlNow = Number(me?.level || 1);
-    const roadTo5Ribbon = lvlNow < 5 ? (() => {
+    const roadTo5Ribbon = (lvlNow < 5 && (firstJobDone || lvlNow >= 2)) ? (() => {
       const steps5 = [
         { lvl: 1, done: obTasks.some((x) => x.id === 'ob_crime' && (x.ready || x.claimed)) || Number(me?.crimeStreak || 0) >= 1, label: 'L1 · Job #1', perk: 'Guaranteed Crate + Hip Flask' },
         { lvl: 2, done: lvlNow >= 2, label: 'L2 · Prove Yourself', perk: 'Free .25 Starter Pistol' },
@@ -12451,7 +12451,7 @@ async function renderStart() {
       ${sect('start-mint', 'Your character &amp; deed', 'Wallet, character mint, and deed requirements', mintMarkup)}
       ${sect('start-standing', 'The City Standing', 'Your standing and the city leaderboard', '<div id="city-standing" class="d">loading…</div>')}`;
     const remainingTasks = obTasks.filter((x) => x !== next);
-    const tonightsSheetCard = (!firstJobBeat && window.OmertaUiHubs?.renderTonightsSheet)
+    const tonightsSheetCard = (!firstJobBeat && lvlNow >= 6 && window.OmertaUiHubs?.renderTonightsSheet)
       ? window.OmertaUiHubs.renderTonightsSheet(me, hm, { baseUrl: rules?.share?.gameUrl || location.origin, xHandle: rules?.share?.xHandle || '' })
       : '';
     const tonightsThreeMovesCard = (!firstJobBeat && window.OmertaStartHelpers?.renderTonightsThreeMoves)
@@ -12461,8 +12461,8 @@ async function renderStart() {
     const firstBloodStartCard = window.OmertaStartHelpers?.renderFirstBloodCard
       ? window.OmertaStartHelpers.renderFirstBloodCard(me, { m1Ready: m1ReadyForFb, canAct: canActOnStart })
       : '';
-    const noviceStartMode = lvlNow <= 2 && !ob.gameplayDone && !me?.onchainCrafting && Number(me?.jailSeconds || 0) <= 0;
-    const noviceFocusCard = (noviceStartMode && !firstJobBeat && window.OmertaStartHelpers?.renderNoviceFocusCard)
+    const noviceStartMode = (lvlNow <= 2 || !firstJobClaimed) && lvlNow <= 4 && !ob.gameplayDone && !me?.onchainCrafting && Number(me?.jailSeconds || 0) <= 0;
+    const noviceFocusCard = (noviceStartMode && !firstJobBeat && !dy?.tonight?.todayCaperCode && window.OmertaStartHelpers?.renderNoviceFocusCard)
       ? window.OmertaStartHelpers.renderNoviceFocusCard({ lvlNow, firstJobClaimed, caperDone: Boolean(dy?.tonight?.caperDoneToday) })
       : '';
     const alertsDismissed = (() => { try { return localStorage.getItem('omerta_alerts_nudge_dismissed_v1') === '1'; } catch { return false; } })();
@@ -13502,17 +13502,20 @@ async function renderStart() {
       <button class="act" type="button" id="st-safe-rounds"${(me?.jailSeconds || 0) > 0 ? ' disabled' : ''}>🧭 Safe Syndicate Rounds</button>
     </div>`;
     const flaskQty = Number(me?.items?.flaskitem || 0);
-    const lowNervePivotCard = Number(me?.nerve || 0) < 2 ? `<div class="card" style="border-color:var(--gold);margin-bottom:8px">
-      <span class="t" style="color:var(--gold)">⚡ Out of Nerve — Instant Refills &amp; 0-Nerve Moves</span>
-      <div class="d">Nerve refills on its own clock. Drink a Hip Flask, trigger a Growth-Tweet Overdrive, or spend zero nerve on the Daily Score, gym, kitchen, or market:</div>
+    const lowNervePivotCard = Number(me?.nerve || 0) < 2 ? `<div class="card" id="streets-low-nerve-pivot" style="border-color:var(--gold);margin-bottom:8px">
+      <span class="t" style="color:var(--gold)">⚡ Out of Street Nerve — Instant Refills &amp; 0-Nerve Moves</span>
+      <div class="d">Street nerve refills every minute. Use a free refill or jump into a zero-nerve loop right now:</div>
       <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:6px">
         ${flaskQty > 0 ? `<button class="act prime" type="button" data-do="POST /v1/items/flaskitem/use">🥃 Drink Hip Flask (+3 nerve · ${flaskQty} held)</button>` : ''}
+        ${lvl <= 12 && me?.secondWindReady !== false && !(me?.jailSeconds > 0) ? '<button class="act prime" type="button" id="st-pivot-second-wind">⚡ Rookie Second Wind (free +6 nerve)</button>' : ''}
+        <button class="act prime" type="button" id="st-pivot-caper">🎯 Daily Caper (0 street nerve)</button>
         ${!me?.heistSeconds ? '<button class="act prime" type="button" data-do="POST /v1/heist">💼 Pull Daily Score (0 nerve)</button>' : ''}
+        ${!me?.gtaSeconds && Number(me?.energy || 0) >= 10 ? '<button class="act" type="button" data-dailygo="garage">🚗 Boost a Car (uses Energy)</button>' : ''}
         <button class="act" type="button" id="st-pivot-gym">🏋️ Train Gym / Regimen</button>
-        <button class="act" type="button" data-dailygo="kitchen">🧪 Run Kitchen</button>
+        ${lvl > 5 ? '<button class="act" type="button" data-dailygo="kitchen">🧪 Run Kitchen</button>' : ''}
         <button class="act" type="button" data-dailygo="market">📦 Trade Market</button>
-        <button class="act" type="button" data-dailygo="fieldwork">🗺️ Fieldwork &amp; Drills</button>
-        <button class="act" type="button" id="st-pivot-intel"${groundOff('Extracting city intel')}>🕵️ Extract City Intel (−8 Heat)</button>
+        ${lvl > 5 ? '<button class="act" type="button" data-dailygo="fieldwork">🗺️ Fieldwork &amp; Drills</button>' : ''}
+        ${lvl > 5 ? `<button class="act" type="button" id="st-pivot-intel"${groundOff('Extracting city intel')}>🕵️ Extract City Intel (−8 Heat)</button>` : ''}
       </div></div>` : '';
     const stShareHandle = (rules?.share?.xHandle || 'OmertaOnRH').replace(/^@/, '');
     const stShareBase = me?.name ? shareUrl(me.name) : (rules?.share?.gameUrl || location.origin);
@@ -13998,6 +14001,17 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     { const prc = t.querySelector('#st-post-recon'); if (prc) prc.onclick = () => act('POST', '/v1/syndicate/retainers', { duty: 'recon', district: me?.loc, reward: 5000, batches: 1 }).then(() => renderStreets()); }
     { const sst = t.querySelector('#st-seal-trust'); if (sst) sst.onclick = () => act('POST', '/v1/syndicate/will', { kind: 'trust' }).then(() => renderStreets()); }
     { const spg = t.querySelector('#st-pivot-gym'); if (spg) spg.onclick = () => { const det = t.querySelector('details[data-sect="streets-train"]'); if (det) det.open = true; spotlight('[data-sect="streets-train"]'); }; }
+    { const spsw = t.querySelector('#st-pivot-second-wind'); if (spsw) spsw.onclick = () => act('POST', '/v1/streets/second-wind', {}).then(renderStreets); }
+    { const spc = t.querySelector('#st-pivot-caper'); if (spc) spc.onclick = () => {
+      setTab('start');
+      setTimeout(() => {
+        const capEl = document.querySelector('#tab-start [data-ux-progression="caper"], #tab-start .ux-fl-caper');
+        if (capEl) {
+          capEl.scrollIntoView?.({ behavior: REDUCED ? 'auto' : 'smooth', block: 'center' });
+          capEl.querySelector('button.prime, button')?.focus?.({ preventScroll: true });
+        }
+      }, 150);
+    }; }
     { const spi = t.querySelector('#st-pivot-intel'); if (spi) spi.onclick = () => act('POST', '/v1/syndicate/city-intel', {}).then(() => renderStreets()); }
     t.querySelectorAll('[data-drill]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/regimen/drill/${b.dataset.drill}`, {}).then(() => renderStreets()));
