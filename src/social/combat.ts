@@ -9,12 +9,12 @@ import { pactActive } from '../diplomacy.ts';
 import { refundOpenAuctionBidsAtDeath } from '../auction.ts';
 import { bumpHonor } from '../honor.ts';
 import { recordRival, revengeOwed, revengeWindowOpen } from '../rivals.ts';
-import { requireKnownPlayer } from '../playerintel.ts';
 import { rescueQuote } from '../rescue-quote.ts';
 import { settleFirstBlood } from '../firstblood.ts';   // THE AHA MOMENT — settle the scripted first rival
 import { alertMentor } from '../mentor.ts';
 import { logCarCollect } from '../collection.ts';
-import { awardHitmanRep, claimBounty, postBounty, postFamilyContract, refundPot } from './contracts.ts';
+import { assertKnownExcludingOwnBounty, awardHitmanRep, claimBounty, postBounty, postFamilyContract, refundPot } from './contracts.ts';
+import { detachFreedInmateFromBreaks } from '../pen.ts';
 import { bodyguardAbsorbs } from './defense.ts';
 import { bearGrudges, collectVictimDeathExternalCharIds, preLockVictimDeathCharacters, runEstate } from './estate.ts';
 import { estateBonusesOf } from '../estate.ts';
@@ -151,6 +151,7 @@ async function eligibleRescuersFor(
 
 // ═══════════════════ JUMPS (§7.6) ═══════════════════
 export async function jump(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext, intent: DomainValue) {
+  if (victim.loc !== ch.loc) await assertKnownExcludingOwnBounty(client, ch, victim.id, h.owned?.gangId);
   assertStreetActor(ch, { msgs: {
     safe: "Can't throw hands while you're to ground — a safehouse is a shield, not a bunker.",
     witpro: "You're in protective custody — the marshals didn't relocate you to work rivals. (witpro is a shield, not a free-kill window.)",
@@ -170,6 +171,7 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
   if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
   if (jailed(victim)) throw new GameError('jailed', "They're in lockup — out of your reach.");
   if (safeHoused(victim)) throw new GameError('safe', "They've gone to ground — your people can't find them.");
+  if (sleepWindowActive(victim, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — wait until they surface.");
   if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (penSafe(victim) || inHole(victim)) throw new GameError('protected', "They're locked down where you can't reach.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('family', "They're family. Omertà.");
@@ -183,6 +185,7 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
   if (!atWarGate && rookieShielded(victim, h.victimAcct)) {
     throw new GameError('rookie_shield', `Rookies under level ${M3.ROOKIE_SHIELD_LVL} are off-limits unless wanted or flagged as a rat.`);
   }
+  if (victim.loc !== ch.loc) throw new GameError('district', 'They are not in this district — travel to them first.');
   ch.energy = Number(ch.energy) - energyCost;
   ch.ammo = Number(ch.ammo) - M3.JUMP_AMMO;
   if (jumpCd > 0) {
@@ -353,7 +356,7 @@ export async function startSearch(ch: CharacterRecord, targetCharacterId: Domain
     hosp: "You're laid up under the Doc's care — no hunting from a hospital bed.",
   } });
   if (targetCharacterId === ch.id) throw new GameError('self', 'You know where you are.');
-  await requireKnownPlayer(client, ch, targetCharacterId);
+  await assertKnownExcludingOwnBounty(client, ch, targetCharacterId, h.owned?.gangId);
   const t = (await client.query(
     `SELECT c.id, c.account_id, c.name, c.respect, c.is_npc, c.wanted_until, a.rat, a.npc_flag FROM characters c JOIN account_persistent a ON a.account_id=c.account_id
       WHERE c.id=$1 AND c.alive`, [targetCharacterId])).rows[0];
@@ -507,6 +510,7 @@ async function sackEmpire(client: PoolClientLike, ch: CharacterRecord, victim: C
 type CombatLockOptions = { prelockedCharIds?: ReadonlySet<string> | null; prelockedAcctIds?: ReadonlySet<string> | null };
 
 export async function fire(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext, rounds: DomainValue, opts?: CombatLockOptions) {
+  if (victim.loc !== ch.loc) await assertKnownExcludingOwnBounty(client, ch, victim.id, h.owned?.gangId);
   assertStreetActor(ch, { msgs: {
     jailed: 'No wet work from lockup.',
     safe: "No wet work while you're to ground — hiding, not hunting.",
@@ -524,8 +528,10 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
   if (Number(ch.energy) < M3.FIRE_ENERGY) throw new GameError('energy', `A hit takes ${M3.FIRE_ENERGY} energy.`);
   const fired = Math.max(50, Math.floor(Number(rounds) || 0)); // §7.7 rounds ≥ 50
   if ((Number(ch.ammo) || 0) < fired) throw new GameError('ammo', `Calling for ${fired} rounds with ${ch.ammo} on hand.`);
-  const hospLeftMs = victim.hosp_until ? (new Date(victim.hosp_until).getTime() - Date.now()) : 0;
-  if (hospitalized(victim) && hospLeftMs > M3.JUMP_HOSP_MS)
+  if (await isBleedingOut(client, victim.id)) {
+    throw new GameError('bleeding', "They're already bleeding out in the street.");
+  }
+  if (hospitalized(victim))
     throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
   if (safeHoused(victim)) throw new GameError('safe', "They've gone to ground — your people can't place them.");
   if (sleepWindowActive(victim, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — wait until they surface.");
@@ -877,6 +883,7 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
 
 // ═══════════════════ NPC HITMEN FOR HIRE (M7 Phase 3) ═══════════════════
 export async function npcHit(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext, tierId: DomainValue, opts: DomainValue = {}) {
+  await assertKnownExcludingOwnBounty(client, ch, victim.id, h.owned?.gangId);
   const tier = npcHitmanOf(tierId);
   if (!tier) throw new GameError('bad_tier', 'No such contractor for hire.');
   assertStreetActor(ch, { jailWaived: !!opts.fromBurner, msgs: {
@@ -1092,6 +1099,7 @@ export async function huntWanted(pool: DbPool) {
 
 // ═══════════════════ BUSTING (§7.8) ═══════════════════
 export async function bust(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (victim.loc !== ch.loc) await assertKnownExcludingOwnBounty(client, ch, victim.id, h.owned?.gangId);
   if (jailed(ch)) throw new GameError('jailed', "You're in the same cage.");
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to spring anybody — see the Doc.");
   if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
@@ -1119,6 +1127,7 @@ export async function bust(ch: CharacterRecord, victim: CharacterRecord, client:
     ch.busts = (Number(ch.busts) || 0) + 1;
     victim.jail_until = null;
     victim.hole_until = null;
+    await detachFreedInmateFromBreaks(client, victim.id);
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'bust:reward' });
     await h.bumpDaily(client, ch.id, 'bust');
     await h.notify(client, victim.id, 'busted', { from: ch.name });
@@ -1133,6 +1142,7 @@ export async function bust(ch: CharacterRecord, victim: CharacterRecord, client:
 
 // ══════════ THE STREET WAR — grand theft, PvP (omerta-street-rivals-design.md §2) ══════════
 export async function stealCar(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (victim.loc !== ch.loc) await assertKnownExcludingOwnBounty(client, ch, victim.id, h.owned?.gangId);
   const T = RIVALS.CAR_THEFT;
   assertStreetActor(ch, { energy: T.ENERGY, msgs: {
     witpro: "You're in protective custody — the marshals didn't relocate you to boost cars.",
@@ -1144,6 +1154,7 @@ export async function stealCar(ch: CharacterRecord, victim: CharacterRecord, cli
     throw new GameError('full', `The garage holds ${CONSTANTS.GARAGE_CAP} — theft is opportunism, not a purchase. Make room first.`);
   if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
   if (safeHoused(victim)) throw new GameError('safe', "They've gone to ground — their garage is locked down.");
+  if (sleepWindowActive(victim, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — their garage is quiet until they surface.");
   if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection — the marshals took the cars too.');
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('crew', "They run with your crew. Omertà.");
@@ -1203,9 +1214,11 @@ export async function stealCar(ch: CharacterRecord, victim: CharacterRecord, cli
 // ══════════ THE STREET WAR step two (omerta-street-rivals-design.md §4) ══════════
 
 async function assertStreetCrime(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext, energy: DomainValue) {
+  if (victim.loc !== ch.loc) await assertKnownExcludingOwnBounty(client, ch, victim.id, h.owned?.gangId);
   assertStreetActor(ch, { energy });
   if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
   if (safeHoused(victim)) throw new GameError('safe', "They've gone to ground — nothing of theirs is out in the open.");
+  if (sleepWindowActive(victim, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — wait until they surface.");
   if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct.rat && !isWanted(victim)) throw new GameError('crew', "They run with your crew. Omertà.");
@@ -1757,6 +1770,8 @@ export async function enterSleepWindow(ch: CharacterRecord, client: PoolClientLi
   if (h.acct?.agent_flag) throw new GameError('agent', 'Autonomous agents do not sleep.');
   if (jailed(ch)) throw new GameError('jailed', 'You are already locked down in the Pen.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're already under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're already off the grid in a safehouse — surface before going off the clock.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're already under marshal protection.");
   if (isWanted(ch)) throw new GameError('wanted', 'WANTED defaulters get no quiet home block.');
   if (h.acct?.rat) throw new GameError('rat', 'Rats do not get a quiet home block.');
   const today = dayOf();

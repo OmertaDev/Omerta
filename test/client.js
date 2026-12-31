@@ -1884,7 +1884,7 @@ async function seedLists() {
     assert.ok(typeof row.owner === 'string' && row.owner.length && typeof row.band === 'string' && row.band.length);
   });
   // These later boards require a free player; crime odds are exercised by gameplay suites.
-  await q('UPDATE characters SET jail_until=NULL WHERE id=$1', [two]);
+  await q('UPDATE characters SET jail_until=NULL, hosp_until=NULL, safe_until=NULL WHERE id=$1', [two]);
   // THE GALA — a live party in the city, so the guest-side list has a row to render. The host needs
   // a Row House (tier 2 — two upgrades, the ladder is sequential) AND a Butler on the door, and the
   // household must be square, which is why this is four calls rather than one.
@@ -2257,6 +2257,15 @@ async function seedLists() {
   await si('POST', '/v1/character', tC, { name: 'Neon Neighbor ' + Math.random().toString(36).slice(2, 6) });
   const cNbr = (await si('GET', '/v1/me', tC)).body.character.id;
   await q("UPDATE characters SET respect=500000, loc='neon' WHERE id=$1", [cNbr]);
+  // Keep a free host throwing a live gala after `two` is jailed for the Pen yard below.
+  await trySeed('estate gala (free host)', async () => {
+    const acctNbr = (await q('SELECT account_id FROM characters WHERE id=$1', [cNbr])).rows[0].account_id;
+    await q("UPDATE account_persistent SET omr = omr + 4000 WHERE account_id=$1", [acctNbr]);
+    await si('POST', '/v1/estate/upgrade', tC, {});
+    await si('POST', '/v1/estate/upgrade', tC, {});
+    await si('POST', '/v1/estate/staff/butler', tC, {});
+    await si('POST', '/v1/estate/gala', tC, {});
+  });
   // THE PEN'S YARD — must be LAST: /v1/pen only shows the yard from a cell, so the fixture ends the
   // seed JAILED (with `two` on the roster). Board fetches happen after this; jail gates ACTIONS,
   // never a board's shape, so every other read is unaffected.
@@ -4451,6 +4460,7 @@ if (traceLine) assert(/still listening/i.test(traceLine) && !/swept/i.test(trace
   const matchLine = fold18('POST', mURL, await inject('POST', mURL, a.t, { stake: 10000, myRacer: aRac[0].id, theirRacer: bRac.id }));
   assert(matchLine && /\d+–\d+|got beat|WON/.test(matchLine) && !/took the checkered/.test(matchLine),
     `a stable match read its score line AND a redundant "took the checkered". Got: ${JSON.stringify(matchLine)}`);
+  await app.pool.query('UPDATE racers SET injured_until=NULL WHERE id IN ($1,$2)', [aRac[0].id, aRac[1].id]);
   const breedLine = fold18('POST', '/v1/stable/breed', await inject('POST', '/v1/stable/breed', a.t, { sire: aRac[0].id, dam: aRac[1].id, name: 'Foalie' }));
   assert(breedLine && /is born|out of/.test(breedLine) && !/in the stable/.test(breedLine),
     `a bred foal matched the BUY line and read "undefined in the stable" — it must read the birth. Got: ${JSON.stringify(breedLine)}`);
@@ -7119,8 +7129,8 @@ const ACTFNS = new Map();   // route path → the handler names its registration
     ['upgradeSpeakeasy', 'the raid early-return renders the RAIDED line; driven by the action ledger'],
     ['collectCorner', 'the corner take renders through the collect family — driven live'],
     ['settlePassStipend', 'an internal settle called from the pass claim, whose own reply carries the line'],
-    ['verifyCrimeMinigame', 'an internal grade nested under minigame; the enclosing doCrime outcome supplies the success or bust receipt'],
-    ['verifyCrimeSpark', 'an internal timing grade nested under cleanHands; the enclosing doCrime outcome supplies the success or bust receipt'],
+    ['createSyndicateRoundsLockHooks', 'an internal lock-hook factory passed into G.withCharacter; never returned as an HTTP reply'],
+    ['createWarBookLockHooks', 'an internal lock-hook factory passed into G.withCharacter; never returned as an HTTP reply'],
   ]);
   const muteUsed = new Set();
   const silenceViolations = (entries, used = null) => {
@@ -9912,6 +9922,7 @@ console.log(`✅ client wiring test passed — across the console AND /admin: of
 
   // (g) THE FIGHT. week 0 is guaranteed < weekOf(), so the claim always matures.
   const punt80 = await mk11('Punter');
+  await app11.pool.query("UPDATE characters SET loc='neon' WHERE id=$1", [punt80.id]);
   await app11.pool.query('INSERT INTO fight_bets (character_id, week, side, stake) VALUES ($1,0,$2,$3)', [punt80.id, 'a', 500]);
   const fight80 = await inj11('POST', '/v1/casino/fight/claim', punt80.token, {});
   assert.equal(fight80.code, 200, `WAVE 80 fixture: the ticket must settle (${JSON.stringify(fight80.body)})`);

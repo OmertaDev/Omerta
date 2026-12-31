@@ -5,6 +5,9 @@ import { GameError } from './game.ts';
 import { sendDailyCashReminders } from './dailyreminder.ts';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_MAX_LEN = 254;
+const CONFIRM_TOKEN_TTL_S = 7 * 86400;
+const UNSUB_TOKEN_TTL_S = 30 * 86400;
 const day = 24 * 3600 * 1000;
 
 export function digestConfigured() { return !!process.env.EMAIL_API_KEY && !!process.env.LEGAL_POSTAL_ADDRESS?.trim(); }
@@ -20,25 +23,68 @@ const cfg = {
   },
 };
 
-export function unsubToken(accountId: DomainValue) {
+function signDigestMac(payload: string): string {
   const secret = process.env.JWT_SECRET || 'dev-secret';
-  return crypto.createHmac('sha256', secret).update(`digest:${accountId}`).digest('base64url').slice(0, 24);
+  return crypto.createHmac('sha256', secret).update(payload).digest('base64url').slice(0, 24);
 }
-export function verifyUnsub(accountId: DomainValue, token: DomainValue) {
-  const want = unsubToken(accountId);
-  try { return crypto.timingSafeEqual(Buffer.from(want), Buffer.from(String(token || ''))); }
+
+export function unsubToken(accountId: DomainValue, opts: { tokenVersion?: number; expSec?: number } = {}) {
+  const tv = Number.isInteger(opts.tokenVersion) ? Number(opts.tokenVersion) : 0;
+  const expSec = Number.isFinite(opts.expSec) ? Math.floor(Number(opts.expSec)) : Math.floor(Date.now() / 1000) + UNSUB_TOKEN_TTL_S;
+  const mac = signDigestMac(`digest-unsub-v2:${accountId}:${expSec}:${tv}`);
+  return `${expSec}.${tv}.${mac}`;
+}
+export function verifyUnsub(
+  accountId: DomainValue,
+  token: DomainValue,
+  opts: { tokenVersion?: number | null; nowMs?: number } = {},
+) {
+  const raw = String(token || '');
+  const parts = raw.split('.');
+  if (parts.length !== 3) return false;
+  const expSec = Number(parts[0]);
+  const tv = Number(parts[1]);
+  const sig = parts[2];
+  if (!Number.isSafeInteger(expSec) || !Number.isSafeInteger(tv) || !sig) return false;
+  const nowSec = Math.floor((opts.nowMs ?? Date.now()) / 1000);
+  if (expSec <= nowSec) return false;
+  if (opts.tokenVersion !== undefined && opts.tokenVersion !== null && tv !== Number(opts.tokenVersion)) return false;
+  const want = signDigestMac(`digest-unsub-v2:${accountId}:${expSec}:${tv}`);
+  try { return crypto.timingSafeEqual(Buffer.from(want), Buffer.from(sig)); }
   catch { return false; }
 }
 
-// ── THE CONFIRMATION TOKEN — HMAC over (account, ADDRESS), which is what makes it a proof of that
-export function confirmToken(accountId: DomainValue, email: DomainValue) {
-  const secret = process.env.JWT_SECRET || 'dev-secret';
-  return crypto.createHmac('sha256', secret)
-    .update(`digest-confirm:${accountId}:${String(email).trim().toLowerCase()}`).digest('base64url').slice(0, 24);
+// ── THE CONFIRMATION TOKEN — expiring, token_version-bound HMAC over (account, ADDRESS, exp, tv)
+export function confirmToken(
+  accountId: DomainValue,
+  email: DomainValue,
+  opts: { tokenVersion?: number; expSec?: number } = {},
+) {
+  const addr = String(email).trim().toLowerCase();
+  const tv = Number.isInteger(opts.tokenVersion) ? Number(opts.tokenVersion) : 0;
+  const expSec = Number.isFinite(opts.expSec) ? Math.floor(Number(opts.expSec)) : Math.floor(Date.now() / 1000) + CONFIRM_TOKEN_TTL_S;
+  const mac = signDigestMac(`digest-confirm-v2:${accountId}:${addr}:${expSec}:${tv}`);
+  return `${expSec}.${tv}.${mac}`;
 }
-export function verifyConfirm(accountId: DomainValue, email: DomainValue, token: DomainValue) {
-  const want = confirmToken(accountId, email);
-  try { return crypto.timingSafeEqual(Buffer.from(want), Buffer.from(String(token || ''))); }
+export function verifyConfirm(
+  accountId: DomainValue,
+  email: DomainValue,
+  token: DomainValue,
+  opts: { tokenVersion?: number | null; nowMs?: number } = {},
+) {
+  const addr = String(email || '').trim().toLowerCase();
+  const raw = String(token || '');
+  const parts = raw.split('.');
+  if (parts.length !== 3) return false;
+  const expSec = Number(parts[0]);
+  const tv = Number(parts[1]);
+  const sig = parts[2];
+  if (!Number.isSafeInteger(expSec) || !Number.isSafeInteger(tv) || !sig) return false;
+  const nowSec = Math.floor((opts.nowMs ?? Date.now()) / 1000);
+  if (expSec <= nowSec) return false;
+  if (opts.tokenVersion !== undefined && opts.tokenVersion !== null && tv !== Number(opts.tokenVersion)) return false;
+  const want = signDigestMac(`digest-confirm-v2:${accountId}:${addr}:${expSec}:${tv}`);
+  try { return crypto.timingSafeEqual(Buffer.from(want), Buffer.from(sig)); }
   catch { return false; }
 }
 
@@ -48,7 +94,9 @@ const CONFIRM_COOLDOWN_MS = 24 * 3600 * 1000;
 export async function setDigestPrefs(pool: DbPool, accountId: DomainValue, { email, optin }: DomainValue) {
   const on = !!optin;
   let addr = email == null ? undefined : String(email).trim().toLowerCase();
-  if (addr !== undefined && addr !== '' && !EMAIL_RE.test(addr)) throw new GameError('bad_email', "That doesn't look like an email address.");
+  if (addr !== undefined && addr !== '' && (addr.length > EMAIL_MAX_LEN || !EMAIL_RE.test(addr))) {
+    throw new GameError('bad_email', "That doesn't look like an email address.");
+  }
   const cur = (await pool.query(
     'SELECT email, email_verified FROM account_persistent WHERE account_id=$1', [accountId])).rows[0] || {};
   if (on && (addr === '' || (addr === undefined && !cur.email))) {
@@ -56,7 +104,10 @@ export async function setDigestPrefs(pool: DbPool, accountId: DomainValue, { ema
   }
   if (addr !== undefined && addr !== '' && addr !== cur.email) {
     const taken = (await pool.query(
-      'SELECT 1 FROM account_persistent WHERE email=$1 AND email_verified AND account_id <> $2 LIMIT 1',
+      `SELECT 1 FROM account_persistent WHERE email=$1 AND email_verified AND account_id <> $2
+       UNION ALL
+       SELECT 1 FROM accounts WHERE auth_provider='email' AND auth_subject=$1 AND id <> $2
+       LIMIT 1`,
       [addr, accountId])).rowCount;
     if (taken) throw new GameError('email_taken', 'That address is already confirmed on another account.');
   }
@@ -80,6 +131,9 @@ export async function getDigestPrefs(pool: DbPool, accountId: DomainValue) {
 export async function sendConfirmation(pool: DbPool, accountId: DomainValue, email: DomainValue) {
   if (!digestConfigured()) return false;
   const addr = String(email).trim().toLowerCase();
+  if (!addr || addr.length > EMAIL_MAX_LEN || !EMAIL_RE.test(addr)) return false;
+  const acctRow = (await pool.query('SELECT token_version FROM accounts WHERE id=$1', [accountId])).rows[0];
+  const tokenVersion = Number(acctRow?.token_version ?? 0);
   const cutoff = new Date(Date.now() - CONFIRM_COOLDOWN_MS);
   const upd = await pool.query('UPDATE email_confirm_sent SET at=now() WHERE email=$1 AND at < $2', [addr, cutoff]);
   if (!upd.rowCount) {
@@ -87,7 +141,7 @@ export async function sendConfirmation(pool: DbPool, accountId: DomainValue, ema
     catch { return false; }   // a row exists and is inside the cooldown — already asked, recently
   }
   const base = cfg.base();
-  const link = `${base}/v1/digest/confirm?a=${encodeURIComponent(accountId)}&e=${encodeURIComponent(addr)}&t=${confirmToken(accountId, addr)}`;
+  const link = `${base}/v1/digest/confirm?a=${encodeURIComponent(accountId)}&e=${encodeURIComponent(addr)}&t=${confirmToken(accountId, addr, { tokenVersion })}`;
   const subject = 'Confirm your OMERTÀ digest';
   const html = `<!doctype html><html><body style="margin:0;background:#0c0b0d;color:#e9e3d6;font-family:Georgia,serif">
     <div style="max-width:520px;margin:0 auto;padding:32px 24px">
@@ -113,10 +167,16 @@ const EMAIL_CONFIRM_LOCK_CLASS = 0x4543; // 'EC'
 
 export async function confirmEmail(pool: DbPool, accountId: DomainValue, email: DomainValue, token: DomainValue) {
   const addr = String(email || '').trim().toLowerCase();
-  if (!accountId || !addr || !verifyConfirm(accountId, addr, token)) return { ok: false };
+  if (!accountId || !addr || addr.length > EMAIL_MAX_LEN) return { ok: false };
+  const acctRow = (await pool.query('SELECT token_version, status FROM accounts WHERE id=$1', [accountId])).rows[0];
+  if (!acctRow || acctRow.status === 'banned') return { ok: false };
+  if (!verifyConfirm(accountId, addr, token, { tokenVersion: Number(acctRow.token_version ?? 0) })) return { ok: false };
   if (typeof pool.connect !== 'function') {
     const taken = (await pool.query(
-      'SELECT 1 FROM account_persistent WHERE email=$1 AND email_verified AND account_id <> $2 LIMIT 1',
+      `SELECT 1 FROM account_persistent WHERE email=$1 AND email_verified AND account_id <> $2
+       UNION ALL
+       SELECT 1 FROM accounts WHERE auth_provider='email' AND auth_subject=$1 AND id <> $2
+       LIMIT 1`,
       [addr, accountId])).rowCount;
     if (taken) return { ok: false };
     try {
@@ -136,7 +196,10 @@ export async function confirmEmail(pool: DbPool, accountId: DomainValue, email: 
       await client.query('SELECT pg_advisory_xact_lock($1, $2)', [EMAIL_CONFIRM_LOCK_CLASS, lockKey]);
     }
     const taken = (await client.query(
-      'SELECT 1 FROM account_persistent WHERE email=$1 AND email_verified AND account_id <> $2 LIMIT 1',
+      `SELECT 1 FROM account_persistent WHERE email=$1 AND email_verified AND account_id <> $2
+       UNION ALL
+       SELECT 1 FROM accounts WHERE auth_provider='email' AND auth_subject=$1 AND id <> $2
+       LIMIT 1`,
       [addr, accountId])).rowCount;
     if (taken) {
       await client.query('ROLLBACK');
@@ -157,7 +220,10 @@ export async function confirmEmail(pool: DbPool, accountId: DomainValue, email: 
 
 // ── the unsubscribe landing (public, keyless — the link in every email) ──
 export async function unsubscribe(pool: DbPool, accountId: DomainValue, token: DomainValue) {
-  if (!verifyUnsub(accountId, token)) return { ok: false };
+  if (!accountId) return { ok: false };
+  const acctRow = (await pool.query('SELECT token_version FROM accounts WHERE id=$1', [accountId])).rows[0];
+  if (!acctRow) return { ok: false };
+  if (!verifyUnsub(accountId, token, { tokenVersion: Number(acctRow.token_version ?? 0) })) return { ok: false };
   await pool.query('UPDATE account_persistent SET digest_optin=false WHERE account_id=$1', [accountId]);
   return { ok: true };
 }
@@ -191,9 +257,9 @@ const HEAD: DomainValue = {
 const headLine = (t: DomainValue) => (Object.hasOwn(HEAD, t) ? HEAD[t] : String(t).replace(/_/g, ' '));
 const money = (n: DomainValue) => '$' + Number(n || 0).toLocaleString('en-US');
 
-function renderEmail(name: DomainValue, d: DomainValue, accountId: DomainValue) {
+function renderEmail(name: DomainValue, d: DomainValue, accountId: DomainValue, tokenVersion = 0) {
   const base = cfg.base();
-  const unsub = `${base}/v1/digest/unsubscribe?a=${encodeURIComponent(accountId)}&t=${unsubToken(accountId)}`;
+  const unsub = `${base}/v1/digest/unsubscribe?a=${encodeURIComponent(accountId)}&t=${unsubToken(accountId, { tokenVersion })}`;
   const heads = d.headlines.slice(0, 6).map((h: ActionContext) => `${headLine(h.type)}${h.n > 1 ? ` (×${h.n})` : ''}`);
   const subject = heads.length
     ? `While you were gone: ${heads[0]}${heads.length > 1 ? ` (+${heads.length - 1} more)` : ''}`
@@ -252,7 +318,7 @@ export async function sweepDispatch(pool: DbPool) {
   let cursor = '';
   for (;;) {
     const cands = (await pool.query(
-      `SELECT ap.account_id, ap.email, c.id char_id, c.name
+      `SELECT ap.account_id, ap.email, a.token_version, c.id char_id, c.name
          FROM account_persistent ap
          JOIN characters c ON c.account_id = ap.account_id AND c.alive AND NOT c.is_npc
          JOIN accounts a ON a.id = ap.account_id AND a.status <> 'banned'
@@ -280,7 +346,7 @@ export async function sweepDispatch(pool: DbPool) {
       const since = new Date(Math.max(la, activeSince.getTime()));
       const d = await digestFor(pool, c.char_id, since);
       if (!d.worth) continue;   // nothing happened worth an email (the cooldown stamp stands — no empty nag)
-      const { subject, html, text } = renderEmail(c.name, d, c.account_id);
+      const { subject, html, text } = renderEmail(c.name, d, c.account_id, Number(c.token_version ?? 0));
       try { if (await sender(c.email, subject, html, text)) sent++; }
       catch { /* a bad address never stalls the sweep (the stamp stands — no retry-storm) */ }
     }

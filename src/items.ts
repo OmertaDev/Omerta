@@ -630,3 +630,33 @@ export async function releaseMarketEscrowedItem(
     updatedAt: new Date(r.updated_at).toISOString(),
   };
 }
+
+export async function recordConsumedItemAudit(
+  client: Queryable,
+  item: { id: string; templateId: string; ownerScope: string; ownerId: string },
+  reason: string,
+): Promise<boolean> {
+  const existing = (await client.query(
+    `SELECT 1 FROM item_events WHERE item_id=$1 AND event_kind='consumed' LIMIT 1`,
+    [item.id],
+  )).rows[0];
+  if (existing) return false;
+  const eventId = crypto.randomUUID();
+  const guardKey = `consume:${item.id}:${eventId}`;
+  const reqHash = crypto.createHash('sha256').update(guardKey).digest('hex');
+  await client.query(
+    `INSERT INTO item_mutation_guards
+       (idempotency_key, mutation_kind, owner_scope, owner_id, request_hash, reservation_id, result_json, completed_at)
+     VALUES ($1, 'consume_item', $2, $3, $4, $5, '{}', now())`,
+    [guardKey, item.ownerScope, item.ownerId, reqHash, item.id],
+  );
+  await client.query(
+    `INSERT INTO item_events
+       (id, event_key, event_kind, provenance_kind, item_id, template_id, quality,
+        from_owner_scope, from_owner_id, reason, idempotency_key)
+     VALUES ($1, 'consumed:0', 'consumed', 'consumed', $2, $3, 'standard',
+             $4, $5, $6, $7)`,
+    [eventId, item.id, item.templateId, item.ownerScope, item.ownerId, reason, guardKey],
+  );
+  return true;
+}

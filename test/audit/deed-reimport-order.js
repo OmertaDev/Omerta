@@ -42,7 +42,7 @@ try {
   await pool.query('INSERT INTO street_deed_history (account_id, kind, detail) VALUES ($1,$2,$3)',
     [issuerId, 'claim', 'audit extraction-order fixture']);
   const ledgerBefore = Number((await pool.query('SELECT COUNT(*) n FROM transactions')).rows[0].n);
-  const issued = await requestDeedWithdraw(pool, issuerId, receiverWallet, { attest: true });
+  const issued = await requestDeedWithdraw(pool, issuerId, issuerWallet, { attest: true });
   const recovered = await recoverTypedDataAddress({
     domain: { name: 'OmertaStreetDeed', version: '1', chainId: 46630,
       verifyingContract: process.env.STREET_DEED_ADDRESS },
@@ -51,7 +51,7 @@ try {
     signature: issued.signature,
   });
   assert.equal(recovered.toLowerCase(), privateKeyToAccount(process.env.VOUCHER_SIGNER_PK).address.toLowerCase());
-  assert.equal(issued.voucher.to.toLowerCase(), receiverWallet);
+  assert.equal(issued.voucher.to.toLowerCase(), issuerWallet);
   assert.equal((await pool.query('SELECT account_id FROM street_deeds WHERE onchain_token_id=$1', [issued.tokenId])).rows[0].account_id,
     issuerId, 'the real signing path leaves the deed extraction-pending');
 

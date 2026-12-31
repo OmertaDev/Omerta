@@ -11,7 +11,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 import crypto from 'node:crypto';
 import { getAddress, parseUnits } from 'viem';
 import { GameError } from './game.ts';
-import { BONDS, bondPayout, underwriterScore, backerTierOf, nextBackerTier, charterOf, dayOf } from './rules.ts';
+import { BONDS, bondPayout, underwriterScore, backerTierOf, nextBackerTier, charterOf, dayOf, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { assertGenesisBondsOpen, genesisLaunchStatus } from './genesislaunch.ts';
 
@@ -149,7 +149,7 @@ export async function recordBond(pool: DbPool, { nonce, accountId = null, payer 
     // attribute: an explicit accountId (mod/test) wins; else resolve the payer wallet → account (null = parked
     // for reconcileBonds at link — the Store precedent; recordBond stays valid + tranche-committed either way).
     let acct = accountId;
-    if (!acct && addr) acct = (await client.query('SELECT account_id FROM account_persistent WHERE wallet_address=$1', [addr])).rows[0]?.account_id || null;
+    if (!acct && addr) acct = (await client.query('SELECT account_id FROM account_persistent WHERE lower(wallet_address)=lower($1)', [addr])).rows[0]?.account_id || null;
     // REAL-ETH accounting (POL + the Vig buyback basis) is booked ONLY for a bond driven by a real
     // on-chain Bonded event (one carrying a txHash) — the store.js:121 precedent (audit MED). A mod
     // comp/QA `simulate` has NO txHash: it books the bond + the OMR tranche commitment (bounded by the
@@ -383,6 +383,10 @@ async function standingOf(pool: DomainValue, accountId: DomainValue) {
 // ── THE PLEDGE — burn in-game $OMR "into the treasury's name" (the live-now orthogonal $OMR sink).
 // Uncapped, repeatable, additive-to-score. A §10.4 BURN (bond:pledge) through the vanity spendOmr till. ──
 export async function pledgeTreasury(ch: CharacterRecord, omr: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No treasury pledges from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No treasury pledges from a safehouse — come out first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const amt = num(omr);
   const cost = round6(amt);
   if (!Number.isFinite(amt) || !Number.isFinite(cost) || amt < BONDS.PLEDGE_MIN || cost < BONDS.PLEDGE_MIN) {
@@ -400,6 +404,10 @@ export async function pledgeTreasury(ch: CharacterRecord, omr: DomainValue, clie
 // ── THE CHARTER — commission the next sequential treasury seal (the family-seals / estate-tier precedent).
 // A pure display badge; a §10.4 BURN (bond:charter) from the account bucket. Backer-gated (score > 0). ──
 export async function commissionCharter(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No commissioning charters from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No commissioning charters from a safehouse — come out first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const cur = Number(h.acct?.bond_charter || 0);
   const next = charterOf(cur + 1);
   if (!next) throw new GameError('maxed', 'You already hold The Founding Charter.');

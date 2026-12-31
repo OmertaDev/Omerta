@@ -212,6 +212,13 @@ export async function runCloudShiftAgents(
   for (const row of rows) {
     const accountId = String(row.account_id);
     try {
+      const stillActive = (await pool.query(
+        `SELECT 1 FROM agent_cloud_shifts s
+           JOIN accounts a ON a.id = s.account_id
+          WHERE s.account_id = $1 AND s.enabled AND s.expires_at > now() AND a.status <> 'banned'`,
+        [accountId],
+      )).rows.length > 0;
+      if (!stillActive) continue;
       const ran = await executeAutonomousTurnForAccount(pool, accountId, { allowWarrants: false });
       if (ran.acted && ran.actionKind) {
         acted += 1;
@@ -224,18 +231,18 @@ export async function runCloudShiftAgents(
                   last_summary = $4,
                   ticks_executed = ticks_executed + 1,
                   updated_at = now()
-            WHERE account_id = $1`,
+            WHERE account_id = $1 AND enabled`,
           [accountId, ran.actionId || null, ran.actionKind, ran.summary || null],
         );
       } else {
         await pool.query(
-          'UPDATE agent_cloud_shifts SET last_tick_at = now(), updated_at = now() WHERE account_id = $1',
+          'UPDATE agent_cloud_shifts SET last_tick_at = now(), updated_at = now() WHERE account_id = $1 AND enabled',
           [accountId],
         );
       }
     } catch {
       await pool.query(
-        'UPDATE agent_cloud_shifts SET last_tick_at = now(), updated_at = now() WHERE account_id = $1',
+        'UPDATE agent_cloud_shifts SET last_tick_at = now(), updated_at = now() WHERE account_id = $1 AND enabled',
         [accountId],
       ).catch(() => {});
     }

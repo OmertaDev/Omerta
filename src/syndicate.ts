@@ -7,7 +7,7 @@ import https from 'node:https';
 import net from 'node:net';
 import { GameError, cleanText, ledger, bus as gameBus, withCharacter, withTwoCharacters } from './game.ts';
 import {
-  CAPO, CONSTANTS, DISTRICTS, LAW, UNDERWORLD, capoPerksOf, effectiveCapoRecruits, levelOf, dayOf, weekOf,
+  CAPO, CONSTANTS, DISTRICTS, LAW, UNDERWORLD, bribeCostOf, capoPerksOf, effectiveCapoRecruits, levelOf, dayOf, weekOf,
   SEASON_LEN, SEASON_RICO_WINDOW_START, seasonIdxOf, seasonDayOf,
   activeGearOf, bloodlineDoctrineOf, effStat, pathFx, isMade, wireActive, businessOf, businessTierOf, jailed, hospitalized, safeHoused, witproActive, inHole,
   usd, art, districtName, activeGetawayCar, hasActiveInsideTip, SOCIAL_X_HANDLE,
@@ -33,6 +33,99 @@ export const AGENT_POLICIES = Object.freeze([
 ]);
 
 export const WARRANT_KINDS = Object.freeze(['crew', 'heist', 'family', 'rival']);
+
+function rejectNulId(val: unknown, code: string, msg: string): string {
+  const s = String(val ?? '');
+  if (s.includes('\0')) throw new GameError(code, msg);
+  return s;
+}
+
+async function trimInformantsToExposure(client: PoolClientLike, targetId: string, exposure: number): Promise<void> {
+  const cap = Math.max(0, Math.floor(Number(exposure || 0)));
+  if (cap <= 0) {
+    await client.query('DELETE FROM informants WHERE target_character=$1', [targetId]);
+    return;
+  }
+  const rows = (await client.query(
+    'SELECT id, seed FROM informants WHERE target_character=$1 ORDER BY created_at DESC, id DESC FOR UPDATE',
+    [targetId],
+  )).rows;
+  let budget = cap;
+  for (const row of rows) {
+    const seed = Math.max(0, Math.floor(Number(row.seed || 0)));
+    if (budget <= 0) {
+      await client.query('DELETE FROM informants WHERE id=$1', [row.id]);
+    } else if (seed > budget) {
+      await client.query('UPDATE informants SET seed=$2 WHERE id=$1', [row.id, budget]);
+      budget = 0;
+    } else {
+      budget -= seed;
+    }
+  }
+}
+
+export function createSyndicateRoundsLockHooks() {
+  const prelockedCharIds = new Set<string>();
+  return {
+    prelockedCharIds,
+    beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+      prelockedCharIds.clear();
+      const me = (await client.query(
+        'SELECT id, welsher_lender FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+        [accountId],
+      )).rows[0] as { id?: string; welsher_lender?: string | null } | undefined;
+      if (!me?.id) return null;
+      const charIds: string[] = [String(me.id)];
+      const wdRows = (await client.query(
+        "SELECT DISTINCT lender_id FROM welsher_debts WHERE borrower_id=$1 AND amount > 0 AND lender_id <> 'HOUSE'",
+        [me.id],
+      )).rows as Array<{ lender_id?: string | null }>;
+      for (const r of wdRows) if (r.lender_id) charIds.push(String(r.lender_id));
+      if (me.welsher_lender && me.welsher_lender !== 'HOUSE') charIds.push(String(me.welsher_lender));
+      const gangIds = new Set<string>();
+      const ownGang = (await client.query(
+        'SELECT gang_id FROM gang_members WHERE character_id=$1 LIMIT 1',
+        [me.id],
+      )).rows[0]?.gang_id;
+      if (ownGang) gangIds.add(String(ownGang));
+      const bizRows = (await client.query(
+        'SELECT DISTINCT district FROM businesses WHERE character_id=$1',
+        [me.id],
+      )).rows as Array<{ district?: string | null }>;
+      const dists = bizRows.map((r) => String(r.district || 'docks'));
+      if (dists.length) {
+        const dRows = (await client.query(
+          'SELECT DISTINCT holder_gang FROM districts WHERE id = ANY($1::text[]) AND holder_gang IS NOT NULL',
+          [dists],
+        )).rows as Array<{ holder_gang?: string | null }>;
+        for (const d of dRows) if (d.holder_gang) gangIds.add(String(d.holder_gang));
+      }
+      if (gangIds.size) {
+        const bonds = (await client.query(
+          "SELECT holder_character, holder_account FROM gang_war_bonds WHERE gang_id = ANY($1::text[]) AND status='active'",
+          [[...gangIds]],
+        )).rows as Array<{ holder_character?: string | null; holder_account?: string | null }>;
+        for (const b of bonds) {
+          if (b.holder_character) {
+            charIds.push(String(b.holder_character));
+          } else if (b.holder_account) {
+            const row = (await client.query(
+              'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+              [b.holder_account],
+            )).rows[0] as { id?: string } | undefined;
+            if (row?.id) charIds.push(String(row.id));
+          }
+        }
+      }
+      const uniqueIds = [...new Set(charIds.filter(Boolean))].sort();
+      for (const cid of uniqueIds) {
+        await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        prelockedCharIds.add(cid);
+      }
+      return null;
+    },
+  };
+}
 
 export function deterministicRefCode(accountId: DomainValue) {
   return 'omr_' + crypto.createHash('sha256').update(String(accountId)).digest('hex').slice(0, 10);
@@ -104,6 +197,7 @@ export async function recordSyndicateTributeFromTax(client: PoolClientLike, acct
 
 export async function claimSyndicateTribute(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No collecting syndicate tribute from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before collecting tribute.");
   if (safeHoused(ch)) throw new GameError('safe', 'Nobody hands the tribute to a ghost — surface before collecting.');
   if (witproActive(ch)) throw new GameError('witpro', 'Nobody hands the tribute to a ghost in witness protection.');
   const row = (await client.query(
@@ -119,6 +213,10 @@ export async function claimSyndicateTribute(ch: CharacterRecord, client: PoolCli
 }
 
 export async function setAgentBuilder(pool: DbPool, accountId: DomainValue, rawBody: DomainValue = {}) {
+  const apFlag = (await pool.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [accountId])).rows[0];
+  if (!apFlag?.agent_flag) {
+    throw new GameError('agent_only', 'Only registered autonomous agent accounts can configure agent builder metadata and policy.');
+  }
   const body = rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody) ? rawBody : {};
   let builderName: string | null | undefined;
   if (body.builderName === null) {
@@ -233,7 +331,9 @@ export async function createSyndicateWarrant(pool: DbPool, accountId: DomainValu
 }
 
 export async function warrantDossier(pool: DbPool, id: DomainValue) {
-  const row = (await pool.query('SELECT * FROM syndicate_warrants WHERE id=$1', [String(id || '')])).rows[0];
+  const cleanId = String(id || '');
+  if (cleanId.includes('\0')) return { found: false, id: '' };
+  const row = (await pool.query('SELECT * FROM syndicate_warrants WHERE id=$1', [cleanId])).rows[0];
   if (!row) return { found: false, id: String(id || '') };
   const live = (await pool.query('SELECT name, respect FROM characters WHERE account_id=$1 AND alive LIMIT 1', [row.creator_account])).rows[0];
   const acct = (await pool.query('SELECT agent_flag, builder_name FROM account_persistent WHERE account_id=$1', [row.creator_account])).rows[0] || {};
@@ -666,11 +766,16 @@ export async function syndicateRoundsQuote(pool: DbPool, accountId: DomainValue)
     tributePending,
     familyId: gm?.gang_id || null,
     territoryRackets,
-    canSweep: !jailed(ch) && !safeHoused(ch) && !witproActive(ch) && (safeFrontPending > 0 || tributePending > 0 || territoryRackets > 0),
+    canSweep: !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && !ch.indicted_at && (safeFrontPending > 0 || tributePending > 0 || territoryRackets > 0),
   };
 }
 
-async function collectSafeTerritory(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+async function collectSafeTerritory(
+  ch: CharacterRecord,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelockedCharIds: ReadonlySet<string> | null = null,
+) {
   if (!h.owned?.gangId) return { collected: 0, kickback: 0, skippedHot: 0 };
   const g = (await client.query('SELECT treasury, charter FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) return { collected: 0, kickback: 0, skippedHot: 0 };
@@ -722,8 +827,9 @@ async function collectSafeTerritory(ch: CharacterRecord, client: PoolClientLike,
     [h.owned.gangId, total],
   );
   await h.ledger(client, { currency: 'cash', amount: total, reason: 'territory:income', counterparty: h.owned.gangId });
-  const bondServiced = await serviceGangWarBonds(client, h.owned.gangId, total, h.ledger, ch);
-  const kickback = Math.floor(total * 0.15);
+  const bondServiced = await serviceGangWarBonds(client, h.owned.gangId, total, h.ledger, ch, prelockedCharIds);
+  const kickbackCap = 250_000 * Math.max(1, rackets.length);
+  const kickback = Math.min(Math.floor(total * 0.05), kickbackCap);
   if (kickback > 0) {
     ch.cash = Number(ch.cash) + kickback;
     await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: kickback, reason: 'territory:kickback', counterparty: h.owned.gangId });
@@ -822,11 +928,13 @@ export async function runSyndicateRounds(
   client: PoolClientLike,
   h: ActionContext,
   opts: DomainValue = {},
-  internalOpts: { skipPadUpkeep?: boolean } = {},
+  internalOpts: { skipPadUpkeep?: boolean; prelockedCharIds?: ReadonlySet<string> | null } = {},
 ) {
   if (jailed(ch)) throw new GameError('jailed', 'No runner dispatches from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before sending a runner.");
   if (safeHoused(ch)) throw new GameError('safe', 'Nobody hands the take to a ghost — surface before sending a runner.');
   if (witproActive(ch)) throw new GameError('witpro', 'Nobody hands the take to a ghost in witness protection.');
+  if (ch.indicted_at) throw new GameError('indicted', 'The Bureau froze your fronts under indictment — settle the indictment before running rounds.');
   const safeOnly = opts.safeOnly !== false;
   const frontCtx = internalOpts.skipPadUpkeep && h?.acct
     ? { ...h, acct: { ...h.acct, made_until: null } }
@@ -851,9 +959,10 @@ export async function runSyndicateRounds(
   let territoryKickback = 0;
   let skippedHotTerritory = 0;
   if (h.owned?.gangId) {
+    const prelocked = internalOpts.prelockedCharIds || null;
     const terrRes: DomainValue = safeOnly
-      ? await collectSafeTerritory(ch, client, h)
-      : await collectTerritory(ch, client, h);
+      ? await collectSafeTerritory(ch, client, h, prelocked)
+      : await collectTerritory(ch, client, h, prelocked);
     territoryCollected = Number(terrRes.collected || 0);
     territoryKickback = Number(terrRes.kickback || 0);
     skippedHotTerritory = Number(terrRes.skippedHot || 0);
@@ -964,6 +1073,7 @@ export async function evadeManhunt(ch: CharacterRecord, client: PoolClientLike, 
   if (jailed(ch)) throw new GameError('jailed', "Can't burn a tail from lockup.");
   if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', "You're already off-grid in a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're already off-grid in witness protection.");
   const sources = await tailDetectionSources(client, ch, h.owned);
   if (!sources.length) throw new GameError('blind', 'You have no eyes on a tail — raise cunning to 25, tap The Wire, or build Favor 3 locally.');
   if (Number(ch.energy) < EVADE_ENERGY) throw new GameError('energy', `Burning a tail takes ${EVADE_ENERGY} energy.`);
@@ -1004,6 +1114,7 @@ export async function armManhuntDecoy(ch: CharacterRecord, client: PoolClientLik
   if (jailed(ch)) throw new GameError('jailed', "Can't stage a decoy from lockup.");
   if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', "You're already off-grid in a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're already off-grid in witness protection.");
   const sources = await tailDetectionSources(client, ch, h.owned);
   if (!sources.length) throw new GameError('blind', 'You have no eyes on a tail — raise cunning to 25, tap The Wire, or build Favor 3 locally.');
   if (Number(ch.energy) < DECOY_ENERGY) throw new GameError('energy', `Staging a decoy takes ${DECOY_ENERGY} energy.`);
@@ -1228,6 +1339,7 @@ export async function retainerBoard(pool: DbPool, accountId: DomainValue) {
 
 export async function postAgentRetainer(ch: CharacterRecord, body: DomainValue = {}, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No posting syndicate retainers from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before posting retainers.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before escrowing street retainers.');
   if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before escrowing street retainers.');
   const duty = retainerDutyOf(body.duty);
@@ -1235,12 +1347,25 @@ export async function postAgentRetainer(ch: CharacterRecord, body: DomainValue =
   const dist = DISTRICTS.find((d: DomainValue) => d.id === (body.district || ch.loc));
   if (!dist) throw new GameError('bad_district', 'Choose a valid city district.');
   const target = await resolveTargetAgent(client, body?.targetAgent, h.accountId);
-  const reward = Math.floor(Number(body.reward));
-  if (!Number.isSafeInteger(reward) || reward < 5000 || reward > 500000) {
+  if (typeof body.reward === 'boolean' || body.reward === null || body.reward === undefined || body.reward === '') {
     throw new GameError('amount', `Retainer reward must be between ${usd(5000)} and ${usd(500000)}.`);
   }
+  const reward = typeof body.reward === 'number' ? body.reward : Number(body.reward);
+  if (!Number.isSafeInteger(reward) || reward < 5000 || reward > 500000) {
+    throw new GameError('amount', `Retainer reward must be a whole integer between ${usd(5000)} and ${usd(500000)}.`);
+  }
   const vig = Math.ceil(reward * 0.05);
-  const batches = Math.max(1, Math.min(3, Math.floor(Number(body.batches) || 1)));
+  let batches = 1;
+  if (body.batches !== undefined && body.batches !== null && body.batches !== '') {
+    if (typeof body.batches === 'boolean') {
+      throw new GameError('amount', 'Retainer batches must be a whole integer between 1 and 3.');
+    }
+    const parsedBatches = typeof body.batches === 'number' ? body.batches : Number(body.batches);
+    if (!Number.isSafeInteger(parsedBatches) || parsedBatches < 1 || parsedBatches > 3) {
+      throw new GameError('amount', 'Retainer batches must be a whole integer between 1 and 3.');
+    }
+    batches = parsedBatches;
+  }
   const total = (reward + vig) * batches;
   if (Number(ch.cash) < total) {
     throw new GameError('cash', `Posting ${batches === 1 ? 'that retainer' : `${batches} standing retainers`} requires ${usd(total)} (${usd(reward * batches)} escrow + ${usd(vig * batches)} house vig).`);
@@ -1279,20 +1404,30 @@ export async function postAgentRetainer(ch: CharacterRecord, body: DomainValue =
 }
 
 export async function cancelAgentRetainer(ch: CharacterRecord, retainerId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const row = (await client.query('SELECT * FROM agent_retainers WHERE id=$1 FOR UPDATE', [retainerId])).rows[0];
+  if (jailed(ch)) throw new GameError('jailed', 'No cancelling syndicate retainers from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before managing retainers.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before managing street retainers.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before managing street retainers.');
+  const cleanId = rejectNulId(retainerId, 'not_yours', 'No such retainer under your living character.');
+  const row = (await client.query('SELECT * FROM agent_retainers WHERE id=$1 FOR UPDATE', [cleanId])).rows[0];
   if (!row || row.employer_account !== h.accountId || (row.employer_character && row.employer_character !== ch.id)) {
     throw new GameError('not_yours', 'No such retainer under your living character.');
   }
   if (row.status !== 'open' && row.status !== 'paused') throw new GameError('closed', 'That retainer is no longer open or paused.');
   const reward = Number(row.reward);
-  await client.query("UPDATE agent_retainers SET status='cancelled', completed_at=now() WHERE id=$1", [retainerId]);
+  await client.query("UPDATE agent_retainers SET status='cancelled', completed_at=now() WHERE id=$1", [cleanId]);
   ch.cash = Number(ch.cash) + reward;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'syndicate:retainer:cancel' });
-  return { ok: true, retainerCancelled: true, id: retainerId, refunded: reward };
+  return { ok: true, retainerCancelled: true, id: cleanId, refunded: reward };
 }
 
 export async function togglePauseAgentRetainer(ch: CharacterRecord, retainerId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const row = (await client.query('SELECT * FROM agent_retainers WHERE id=$1 FOR UPDATE', [retainerId])).rows[0];
+  if (jailed(ch)) throw new GameError('jailed', 'No pausing syndicate retainers from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before managing retainers.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before managing street retainers.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before managing street retainers.');
+  const cleanId = rejectNulId(retainerId, 'not_yours', 'No such retainer under your living character.');
+  const row = (await client.query('SELECT * FROM agent_retainers WHERE id=$1 FOR UPDATE', [cleanId])).rows[0];
   if (!row || row.employer_account !== h.accountId || (row.employer_character && row.employer_character !== ch.id)) {
     throw new GameError('not_yours', 'No such retainer under your living character.');
   }
@@ -1300,10 +1435,10 @@ export async function togglePauseAgentRetainer(ch: CharacterRecord, retainerId: 
     throw new GameError('closed', 'Only open or paused retainers can be toggled.');
   }
   const nextStatus = row.status === 'open' ? 'paused' : 'open';
-  await client.query('UPDATE agent_retainers SET status=$2 WHERE id=$1', [retainerId, nextStatus]);
+  await client.query('UPDATE agent_retainers SET status=$2 WHERE id=$1', [cleanId, nextStatus]);
   return {
     ok: true,
-    id: retainerId,
+    id: cleanId,
     status: nextStatus,
     retainerPaused: nextStatus === 'paused',
   };
@@ -1319,7 +1454,8 @@ export async function fulfillAgentRetainer(ch: CharacterRecord, retainerId: Doma
   if (safeHoused(ch)) throw new GameError('safe', "Can't work a street retainer from a safehouse.");
   if (witproActive(ch)) throw new GameError('witpro', "Can't work a street retainer from witness protection.");
   if (Number(ch.energy) < DUTY_ENERGY) throw new GameError('energy', `Fulfilling a retainer takes ${DUTY_ENERGY} energy.`);
-  const row = (await client.query('SELECT * FROM agent_retainers WHERE id=$1 FOR UPDATE', [retainerId])).rows[0];
+  const cleanId = rejectNulId(retainerId, 'closed', 'That retainer has already been claimed or closed.');
+  const row = (await client.query('SELECT * FROM agent_retainers WHERE id=$1 FOR UPDATE', [cleanId])).rows[0];
   if (!row || row.status !== 'open') throw new GameError('closed', 'That retainer has already been claimed or closed.');
   if (row.employer_account === h.accountId) throw new GameError('self', 'You cannot fulfill your own retainer.');
   if (row.target_agent_account && row.target_agent_account !== ch.account_id
@@ -1457,6 +1593,10 @@ export async function ricoBoard(
   const exposure = Math.min(100, Math.max(fedPct, Math.round(heat * 0.6 + maxScrutiny * 0.6 + fedPct * 0.35)));
   const clearedThisSeason = Number(ap.rico_cleared_season ?? -1) >= season;
   const consigliere = preloaded?.skipConsigliere ? null : await activeDynastyConsigliereOf(pool, accountId);
+  const counselFee = Math.max(
+    25000,
+    ch ? bribeCostOf(Number(ch.heat_exposure || 0), Number(ch.cash || 0) + Number(ch.bank || 0)) : 25000,
+  );
   return {
     season,
     seasonDay,
@@ -1470,18 +1610,23 @@ export async function ricoBoard(
     maxFrontScrutiny: Math.round(maxScrutiny),
     clearedThisSeason,
     ricoSeals: Number(ap.rico_seals || 0),
-    counselFee: 25000,
+    counselFee,
     hasClueLead,
     consigliereAlert: Boolean(consigliere && (inWindow || exposure >= 35)),
     consigliereName: consigliere?.name || null,
-    canClear: !!ch && !jailed(ch) && !safeHoused(ch) && (inWindow || exposure >= 40) && (!clearedThisSeason || exposure >= 50),
+    canClear: !!ch && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && (inWindow || exposure >= 40) && !clearedThisSeason,
   };
 }
 
 export async function clearRicoExposure(ch: CharacterRecord, mode: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const COUNSEL_FEE = 25000;
   if (jailed(ch)) throw new GameError('jailed', "You're already in lockup — call your lawyer after release.");
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before meeting federal counsel.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before meeting federal counsel.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No meeting federal counsel from witness protection.');
+  const normalizedMode = mode === undefined || mode === null || mode === '' ? 'counsel_retainer' : mode;
+  if (normalizedMode !== 'counsel_retainer' && normalizedMode !== 'shred_clue') {
+    throw new GameError('bad_mode', "Supported RICO defense modes: 'counsel_retainer' or 'shred_clue'.");
+  }
   const day = dayOf();
   const season = seasonIdxOf(day);
   const seasonDay = seasonDayOf(day);
@@ -1500,20 +1645,24 @@ export async function clearRicoExposure(ch: CharacterRecord, mode: DomainValue, 
   if (!inWindow && exposure < 40) {
     throw new GameError('low_exposure', `Federal RICO taskforce is only actionable during days ${SEASON_RICO_WINDOW_START + 1}–${SEASON_LEN} of the season or above 40% exposure.`);
   }
-  if (alreadyCleared && exposure < 50) {
+  if (alreadyCleared) {
     throw new GameError('already_cleared', 'Your syndicate docket is already clean for this season.');
   }
+  const counselFee = Math.max(
+    25000,
+    bribeCostOf(Number(ch.heat_exposure || 0), Number(ch.cash || 0) + Number(ch.bank || 0)),
+  );
   let cashSpent = 0;
-  if (mode === 'shred_clue') {
+  if (normalizedMode === 'shred_clue') {
     const del = await client.query('DELETE FROM clue_scrolls WHERE character_id=$1', [ch.id]);
     if (!del.rowCount) throw new GameError('no_clue', 'No active ledger clue scroll on hand to burn.');
   } else {
-    if (Number(ch.cash) < COUNSEL_FEE) {
-      throw new GameError('cash', `Retaining federal defense counsel costs ${usd(COUNSEL_FEE)}.`);
+    if (Number(ch.cash) < counselFee) {
+      throw new GameError('cash', `Retaining federal defense counsel costs ${usd(counselFee)}.`);
     }
-    ch.cash = Number(ch.cash) - COUNSEL_FEE;
-    cashSpent = COUNSEL_FEE;
-    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -COUNSEL_FEE, reason: 'law:rico:defense' });
+    ch.cash = Number(ch.cash) - counselFee;
+    cashSpent = counselFee;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -counselFee, reason: 'law:rico:defense' });
   }
   ch.heat = Math.max(0, Number(ch.heat || 0) - 20);
   let heatExposureCleared = 0;
@@ -1523,6 +1672,9 @@ export async function clearRicoExposure(ch: CharacterRecord, mode: DomainValue, 
     heatExposureCleared = Math.round(prevExp - nextExp);
     ch.heat_exposure = nextExp;
     await client.query('UPDATE characters SET heat_exposure = $2 WHERE id = $1', [ch.id, nextExp]);
+    if (nextExp < prevExp) {
+      await trimInformantsToExposure(client, String(ch.id), nextExp);
+    }
   }
   for (const f of fronts) {
     const nextScr = Math.max(0, decayedScrutiny(f) - 30);
@@ -1540,14 +1692,38 @@ export async function clearRicoExposure(ch: CharacterRecord, mode: DomainValue, 
   h.owned.businesses = await businessesOf(client, ch.id);
   return {
     ok: true,
-    modeId: mode === 'shred_clue' ? 'shred_clue' : 'counsel_retainer',
-    name: mode === 'shred_clue' ? 'Shredded Ledger Trail' : 'Federal Defense Retainer',
+    modeId: normalizedMode === 'shred_clue' ? 'shred_clue' : 'counsel_retainer',
+    name: normalizedMode === 'shred_clue' ? 'Shredded Ledger Trail' : 'Federal Defense Retainer',
     cashSpent,
     heatAfter: ch.heat,
     heatExposureCleared,
     sealEarned,
     ricoSeals: Number(ap.rico_seals || 0) + sealEarned,
   };
+}
+
+async function workedStreetInFlashpointDistrict(
+  db: Queryable,
+  charId: string,
+  streetAt: unknown,
+  hasStreetWork: boolean,
+  startsAtIso: string,
+): Promise<boolean> {
+  if (!streetAt || !hasStreetWork || new Date(String(streetAt)).getTime() < Date.parse(startsAtIso)) {
+    return false;
+  }
+  const check = (await db.query(
+    `SELECT
+       (
+         (SELECT MAX(at) FROM transactions WHERE character_id=$1 AND reason='travel' AND at >= $2::timestamptz) IS NULL
+         OR GREATEST(
+           COALESCE((SELECT MAX(at) FROM rng_audit WHERE character_id=$1 AND action LIKE 'crime:%' AND at >= $2::timestamptz), '1970-01-01T00:00:00Z'::timestamptz),
+           COALESCE((SELECT MAX(at) FROM transactions WHERE character_id=$1 AND reason LIKE 'kitchen:deal%' AND at >= $2::timestamptz), '1970-01-01T00:00:00Z'::timestamptz)
+         ) > (SELECT MAX(at) FROM transactions WHERE character_id=$1 AND reason='travel' AND at >= $2::timestamptz)
+       ) AS worked_here`,
+    [charId, startsAtIso],
+  )).rows[0];
+  return Boolean(check?.worked_here);
 }
 
 export async function flashpointBoard(pool: DbPool, accountId: DomainValue) {
@@ -1565,10 +1741,10 @@ export async function flashpointBoard(pool: DbPool, accountId: DomainValue) {
   const respectBonus = Math.round((25 + lvl * 2) * (weekendSurgeActive ? 1.5 : 1));
   const pityBonus = weekendSurgeActive ? 2 : 1;
   const inDistrict = Boolean(ch && ch.loc === fp.districtId);
+  const hasStreetWork = Boolean(ch && (Number(ch.crime_puzzle_revision || 0) > 0 || Number(ch.trade_rep || 0) > 0));
   const workedStreet = Boolean(
-    ch && ch.street_action_at
-    && (Number(ch.crime_puzzle_revision || 0) > 0 || Number(ch.trade_rep || 0) > 0)
-    && new Date(ch.street_action_at).getTime() >= Date.parse(fp.startsAt),
+    ch && inDistrict
+    && await workedStreetInFlashpointDistrict(pool, String(ch.id), ch.street_action_at, hasStreetWork, fp.startsAt),
   );
   const alreadyClaimed = Boolean(ch && Number(ch.flashpoint_claimed_slot || 0) >= fp.slot);
   const claimReady = Boolean(ch && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && inDistrict && workedStreet && !alreadyClaimed);
@@ -1604,7 +1780,7 @@ export async function takeFlashpointSurge(ch: CharacterRecord, client: PoolClien
   const streetAt = row.street_action_at || ch.street_action_at;
   const hasStreetWork = Number(row.crime_puzzle_revision ?? ch.crime_puzzle_revision ?? 0) > 0
     || Number(row.trade_rep ?? ch.trade_rep ?? 0) > 0;
-  if (!streetAt || !hasStreetWork || new Date(streetAt).getTime() < Date.parse(fp.startsAt)) {
+  if (!(await workedStreetInFlashpointDistrict(client, String(ch.id), streetAt, hasStreetWork, fp.startsAt))) {
     throw new GameError('work_required', `Run at least one street job in ${fp.districtName} during this flashpoint first.`);
   }
   const lvl = levelOf(Number(ch.respect || 0));
@@ -2037,7 +2213,7 @@ export async function listAgentWebhooks(pool: DbPool, accountId: string) {
 }
 
 export async function deleteAgentWebhook(pool: DbPool, accountId: string, webhookId: string) {
-  const id = String(webhookId || '').trim();
+  const id = rejectNulId(webhookId, 'bad_webhook', 'Webhook id is required.').trim();
   if (!id) throw new GameError('bad_webhook', 'Webhook id is required.');
   const res = await pool.query(
     'DELETE FROM agent_webhooks WHERE id=$1 AND account_id=$2 RETURNING id',
@@ -2048,7 +2224,7 @@ export async function deleteAgentWebhook(pool: DbPool, accountId: string, webhoo
 }
 
 export async function pingAgentWebhook(pool: DbPool, accountId: string, webhookId: string) {
-  const id = String(webhookId || '').trim();
+  const id = rejectNulId(webhookId, 'bad_webhook', 'Webhook id is required.').trim();
   if (!id) throw new GameError('bad_webhook', 'Webhook id is required.');
   const hk = (await pool.query(
     'SELECT id, account_id, url, signing_secret, active FROM agent_webhooks WHERE id=$1 AND account_id=$2',
@@ -2148,7 +2324,14 @@ export async function emitAgentWakeup(pool: DbPool, { accountId = null, topic, p
     data: payload || {},
     occurredAt: new Date().toISOString(),
   };
-  bus?.emit('agent:wakeup', { id, accountId: accountId || null, topic });
+  let emitBus = true;
+  if (topic === 'manhunt.tail_detected' && accountId) {
+    const mh = await manhuntBoard(pool, accountId).catch(() => null);
+    emitBus = Boolean(mh?.tailDetection && (mh.activeTails?.length ?? 0) > 0);
+  }
+  if (emitBus) {
+    bus?.emit('agent:wakeup', { id, accountId: accountId || null, topic });
+  }
   void (async () => {
     try {
       const BATCH_SIZE = 50;
@@ -2170,7 +2353,7 @@ export async function emitAgentWakeup(pool: DbPool, { accountId = null, topic, p
         if (!Array.isArray(subscribed) || !subscribed.includes(topic)) return;
         if (topic === 'manhunt.tail_detected') {
           const mh = await manhuntBoard(pool, hk.account_id).catch(() => null);
-          if (!mh?.tailDetection) return;
+          if (!mh?.tailDetection || !(mh.activeTails?.length > 0)) return;
         }
         const bodyStr = JSON.stringify(event);
         const sig = crypto.createHmac('sha256', String(hk.signing_secret || '')).update(bodyStr).digest('hex');
@@ -2263,17 +2446,17 @@ export async function readAgentEvents(pool: DbPool, accountId: DomainValue, { af
   const lim = Math.max(1, Math.min(100, Math.floor(Number(limit) || 50)));
   const topics = parseWebhookTopics(rawTopics);
   const cursor = decodeAgentCursor(after);
-  const paddedTopics = Array.from({ length: 5 }, (_: unknown, idx: number) => topics[idx] ?? topics[0]);
+  const topicPlaceholders = topics.map((_: string, idx: number) => `$${idx + 5}`).join(', ');
   const rows = (await pool.query(
     `SELECT id, account_id, topic, payload_json, created_at,
             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso
        FROM agent_wakeup_events
       WHERE (account_id IS NULL OR account_id = $1)
-        AND topic IN ($5, $6, $7, $8, $9)
+        AND topic IN (${topicPlaceholders})
         AND (created_at > $2 OR (created_at = $2 AND id > $3))
       ORDER BY created_at ASC, id ASC
       LIMIT $4`,
-    [accountId, cursor.at, cursor.id, lim, ...paddedTopics],
+    [accountId, cursor.at, cursor.id, lim, ...topics],
   )).rows;
 
   let canSeeTail: boolean | null = null;
@@ -2325,7 +2508,7 @@ export async function readAgentEvents(pool: DbPool, accountId: DomainValue, { af
     if (r.topic === 'manhunt.tail_detected') {
       if (canSeeTail === null) {
         const mh = await manhuntBoard(pool, accountId).catch(() => null);
-        canSeeTail = Boolean(mh?.tailDetection);
+        canSeeTail = Boolean(mh?.tailDetection && (mh.activeTails?.length ?? 0) > 0);
       }
       if (!canSeeTail) continue;
     }
@@ -2450,6 +2633,8 @@ export async function activateShadowCloak(ch: CharacterRecord, client: PoolClien
   if (levelOf(Number(ch.respect)) < 25) throw new GameError('level', 'Reach level 25 on the Shadow path to unlock Shadow Cloak.');
   if (jailed(ch)) throw new GameError('jailed', 'Cannot cloak from inside a cell.');
   if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're already off-grid in a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're already off-grid in witness protection.");
   const CLOAK_NERVE = 15;
   const CLOAK_MS = 45 * 60 * 1000;
   const CLOAK_CD_MS = 4 * 3600 * 1000;
@@ -2674,11 +2859,12 @@ export async function concessionsBoard(pool: DbPool, accountId: DomainValue = nu
 
 export async function bidConcession(ch: CharacterRecord, rawId: DomainValue, rawAmount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No bidding on municipal charters from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before bidding on municipal charters.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before bidding on municipal charters.');
   if (witproActive(ch)) throw new GameError('witpro', 'No municipal charter bidding from witness protection.');
   const week = weekOf();
   await ensureWeeklyConcessions(client, week);
-  if (typeof rawId !== 'string' || !rawId.trim()) throw new GameError('not_found', 'No such municipal concession auction.');
+  if (typeof rawId !== 'string' || !rawId.trim() || rawId.includes('\0')) throw new GameError('not_found', 'No such municipal concession auction.');
   const key = rawId.trim();
   const concId = key.includes(':') ? key : `${week}:${key}`;
   await settleConcessionInTxn(client, concId);
@@ -2730,6 +2916,10 @@ export async function bidConcession(ch: CharacterRecord, rawId: DomainValue, raw
 }
 
 export async function claimConcessionRefund(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No claiming municipal charter refunds from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before claiming refunds.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before claiming municipal charter refunds.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No claiming municipal charter refunds from witness protection.');
   const dueIds = (await client.query(
     'SELECT id FROM municipal_concessions WHERE settled_at IS NULL AND closes_at <= now() ORDER BY id ASC',
   )).rows.map((r: DomainValue) => String(r.id));
@@ -2939,6 +3129,7 @@ export async function sweepCapoDirectives(pool: DbPool) {
   let p2pLoansRepaid = 0;
   const curDay = dayOf();
   for (const r of rows) {
+    const lockHooks = createSyndicateRoundsLockHooks();
     const res = await withCharacter(pool, r.account_id, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
       const dir = (await client.query('SELECT * FROM capo_directives WHERE account_id=$1 FOR UPDATE', [ch.account_id])).rows[0];
       if (!dir || (!dir.auto_safe_rounds && !dir.auto_pad_upkeep && !dir.auto_repay_marker && !dir.auto_territory_upkeep && !dir.auto_repay_p2p_loan)) {
@@ -2962,7 +3153,7 @@ export async function sweepCapoDirectives(pool: DbPool) {
       let totalUpkeepPaid = 0;
       const p2pCandidates: Array<{ loanId: string; lenderId: string }> = [];
 
-      if (dir.auto_safe_rounds) {
+      if (dir.auto_safe_rounds && !ch.indicted_at) {
         const fronts = await businessesOf(client, ch.id);
         const safePending = fronts
           .filter((f: DomainValue) => !f.raidRisk && !f.cold && Number(f.pending || 0) > 0)
@@ -2971,7 +3162,13 @@ export async function sweepCapoDirectives(pool: DbPool) {
           (await client.query('SELECT pending_cash FROM syndicate_tribute WHERE recruiter_account=$1', [ch.account_id])).rows[0]?.pending_cash || 0,
         )));
         if (safePending + tribPending >= Number(dir.min_rounds_take || 5000)) {
-          const rOut = await runSyndicateRounds(ch, client, h, { safeOnly: true }, { skipPadUpkeep: true });
+          const rOut = await runSyndicateRounds(
+            ch,
+            client,
+            h,
+            { safeOnly: true },
+            { skipPadUpkeep: true, prelockedCharIds: lockHooks.prelockedCharIds },
+          );
           if (Number(rOut.businessCollected || 0) > 0 || Number(rOut.tributeClaimed || 0) > 0 || Number(rOut.territoryCollected || 0) > 0) {
             didRounds = true;
           }
@@ -3114,7 +3311,7 @@ export async function sweepCapoDirectives(pool: DbPool) {
         }
       }
       return { skipped: false, didRounds, didUpkeep, didRepay, didTerritoryUpkeep, p2pCandidates };
-    }).catch(() => null);
+    }, lockHooks).catch(() => null);
     if (res && !res.skipped) {
       swept++;
       if (res.didRounds) roundsSwept++;

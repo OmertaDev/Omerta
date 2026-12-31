@@ -42,13 +42,92 @@ const NPC_BOXER_PROFILES: Record<string, { power: number; chin: number; speed: n
   gatekeeper: { power: 20, chin: 20, speed: 22, style: 'outboxer' },
 };
 
-const mainEventStyles = new Map<string, { aStyle: BoxingStyle; bStyle: BoxingStyle }>();
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
 
 function parseBoxingStyle(raw: unknown): BoxingStyle {
   if (raw === undefined || raw === null || raw === '') return 'balanced';
   const s = String(raw).trim().toLowerCase();
   if (s === 'balanced' || s === 'brawler' || s === 'counter' || s === 'outboxer') return s;
   throw new GameError('bad_style', "Pick a boxing style: 'brawler', 'counter', 'outboxer', or 'balanced'.");
+}
+
+function parseStoredBoxingStyle(raw: unknown): BoxingStyle {
+  if (raw === 'balanced' || raw === 'brawler' || raw === 'counter' || raw === 'outboxer') return raw;
+  return 'balanced';
+}
+
+async function saveFighterDefenseStyle(client: PoolClientLike, fighterId: string, style: BoxingStyle | null): Promise<void> {
+  const key = `fighter_style:${fighterId}`;
+  if (!style || style === 'balanced') {
+    await client.query('DELETE FROM telemetry WHERE id=$1', [key]);
+    return;
+  }
+  const props = JSON.stringify({ style });
+  await client.query(
+    `INSERT INTO telemetry (id, account_id, event, props) VALUES ($1, NULL, 'fighter_style', $2)
+     ON CONFLICT (id) DO UPDATE SET props = EXCLUDED.props, at = now()`,
+    [key, props],
+  );
+}
+
+async function loadFighterDefenseStyle(client: PoolClientLike, fighterId: string): Promise<BoxingStyle> {
+  const row = (await client.query('SELECT props FROM telemetry WHERE id=$1', [`fighter_style:${fighterId}`])).rows[0];
+  if (!row?.props) return 'balanced';
+  try {
+    const parsed = JSON.parse(String(row.props)) as { style?: unknown };
+    return parseStoredBoxingStyle(parsed.style);
+  } catch {
+    return 'balanced';
+  }
+}
+
+async function saveMainEventStyles(
+  client: PoolClientLike,
+  boutId: string,
+  aStyle: BoxingStyle,
+  bStyle: BoxingStyle,
+): Promise<void> {
+  const key = `boxing_bout_style:${boutId}`;
+  const props = JSON.stringify({ aStyle, bStyle });
+  await client.query(
+    `INSERT INTO telemetry (id, account_id, event, props) VALUES ($1, NULL, 'boxing_bout_style', $2)
+     ON CONFLICT (id) DO UPDATE SET props = EXCLUDED.props, at = now()`,
+    [key, props],
+  );
+}
+
+async function loadMainEventStyles(
+  client: PoolClientLike,
+  boutId: string,
+): Promise<{ aStyle: BoxingStyle; bStyle: BoxingStyle }> {
+  const row = (await client.query('SELECT props FROM telemetry WHERE id=$1', [`boxing_bout_style:${boutId}`])).rows[0];
+  if (!row?.props) return { aStyle: 'balanced', bStyle: 'balanced' };
+  try {
+    const parsed = JSON.parse(String(row.props)) as { aStyle?: unknown; bStyle?: unknown };
+    return {
+      aStyle: parseStoredBoxingStyle(parsed.aStyle),
+      bStyle: parseStoredBoxingStyle(parsed.bStyle),
+    };
+  } catch {
+    return { aStyle: 'balanced', bStyle: 'balanced' };
+  }
+}
+
+async function clearMainEventStyles(client: PoolClientLike, boutId: string): Promise<void> {
+  await client.query('DELETE FROM telemetry WHERE id=$1', [`boxing_bout_style:${boutId}`]);
 }
 
 function styleMatchupEdge(a: BoxingStyle, b: BoxingStyle): number {
@@ -403,10 +482,13 @@ export async function acceptCallout(ch: CharacterRecord, client: PoolClientLike,
     { cooldownSeconds: challengerRest });
   const id = crypto.randomUUID();
   const resolvesAt = new Date(Date.now() + mainEventMs());
+  const champStyle = await loadFighterDefenseStyle(client, String(champF.id));
+  const chalStyle = await loadFighterDefenseStyle(client, String(chalF.id));
   await client.query(
     `INSERT INTO boxing_bouts (id, a_char, a_fighter, a_name, b_char, b_fighter, b_name, a_form, b_form, resolves_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
     [id, ch.id, champF.id, champF.name, title.callout_char, chalF.id, chalF.name, form(champF), form(chalF), resolvesAt]);
+  await saveMainEventStyles(client, id, champStyle, chalStyle);
   await client.query('UPDATE fighters SET booked_until=$2 WHERE id IN ($1,$3)', [champF.id, resolvesAt, chalF.id]);
   await client.query('UPDATE boxing_title SET callout_fighter=NULL, callout_char=NULL, callout_deadline=NULL WHERE id=1'); // consumed into the booked title card
   await h.notify(client, title.callout_char, 'boxing_callout_accepted', { champion: champF.name, challenger: chalF.name });
@@ -418,6 +500,7 @@ export async function acceptCallout(ch: CharacterRecord, client: PoolClientLike,
 // ── the stable: sign a contender (up to STABLE_MAX). A cash SINK; stats rolled. ──
 export async function recruitFighter(ch: CharacterRecord, name: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', "You can't sign a fighter from a cell.");
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to sign a fighter.");
   if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (levelOf(Number(ch.respect)) < BOXING.MANAGER_MIN_LEVEL)
@@ -448,10 +531,17 @@ export async function trainFighter(ch: CharacterRecord, fighterId: DomainValue, 
   const s = String(stat || '');
   if (!BOXING.STATS.includes(s)) throw new GameError('bad_stat', 'Train power, chin or speed.');
   if (jailed(ch)) throw new GameError('jailed', 'No gym time from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to work the gym.");
   if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const f = await myFighter(client, ch, fighterId);
+  if (injured(f)) throw new GameError('injured', 'That fighter is laid up — let them heal before hitting the gym.');
   if (booked(f)) throw new GameError('booked', "That fighter is on a card — no changing their form before the bell."); // freeze form during the betting window
+  const openBout = (await client.query(
+    "SELECT 1 FROM boxing_bouts WHERE status='booked' AND (a_fighter=$1 OR b_fighter=$1) LIMIT 1",
+    [f.id],
+  )).rows[0];
+  if (openBout) throw new GameError('booked', "That fighter is on an unsettled main event card — no changing their form before the bell.");
   if (Number(f[s]) >= BOXING.STAT_CAP) throw new GameError('maxed', `Their ${s} is already maxed (${BOXING.STAT_CAP}).`);
   if (Number(ch.energy) < BOXING.TRAIN_ENERGY) throw new GameError('energy', `Need ${BOXING.TRAIN_ENERGY} energy to run a session.`);
   const estate = await estateBonusesOf(client, ch.account_id);
@@ -477,13 +567,28 @@ export async function trainFighter(ch: CharacterRecord, fighterId: DomainValue, 
   return { ok: true, fighter: f.name, stat: s, value: nv, spent: cost, cap: BOXING.STAT_CAP, estateMult: estate.boxingTrainMult, bonusGain, ...(kitUsed ? { cornermanKitUsed: true } : {}) };
 }
 
-export async function listBout(ch: CharacterRecord, fighterId: DomainValue, stake: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function listBout(ch: CharacterRecord, fighterId: DomainValue, stake: DomainValue, client: PoolClientLike, _h: ActionContext, styleInput?: unknown) {
+  if (jailed(ch)) throw new GameError('jailed', 'No listing bouts from a cell.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to book bouts.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const f = await myFighter(client, ch, fighterId);
-  const v = stake == null || Number(stake) === 0 ? null : Math.floor(Number(stake));
-  if (v != null && !(Number.isFinite(v) && v >= BOXING.MIN_STAKE && v <= BOXING.MAX_STAKE))
+  let v: number | null = null;
+  if (stake != null) {
+    const parsed = parseStrictInt(stake, 'stake', `Bout stakes run ${usd(BOXING.MIN_STAKE)}–${usd(BOXING.MAX_STAKE)} (0 clears).`);
+    v = parsed === 0 ? null : parsed;
+  }
+  if (v != null && !(v >= BOXING.MIN_STAKE && v <= BOXING.MAX_STAKE))
     throw new GameError('stake', `Bout stakes run ${usd(BOXING.MIN_STAKE)}–${usd(BOXING.MAX_STAKE)} (0 clears).`);
+  const defenseStyle = styleInput !== undefined ? parseBoxingStyle(styleInput) : undefined;
   await client.query('UPDATE fighters SET bout_limit=$2 WHERE id=$1', [f.id, v]);
-  return { ok: true, fighter: f.name, boutLimit: v };
+  if (v == null) {
+    await saveFighterDefenseStyle(client, String(f.id), null);
+  } else if (defenseStyle !== undefined) {
+    await saveFighterDefenseStyle(client, String(f.id), defenseStyle);
+  }
+  const activeStyle = v == null ? 'balanced' : (defenseStyle ?? await loadFighterDefenseStyle(client, String(f.id)));
+  return { ok: true, fighter: f.name, boutLimit: v, style: activeStyle };
 }
 
 async function consumeBoxingTonic(client: PoolClientLike, ch: CharacterRecord, h: ActionContext): Promise<string> {
@@ -588,8 +693,8 @@ export async function fightBout(ch: CharacterRecord, opponent: DomainValue, body
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (opponent.id === ch.id) throw new GameError('self', "You don't fight your own stable.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family — no family matchups.");
-  const amt = Math.floor(Number(body?.stake));
-  if (!(Number.isFinite(amt) && amt >= BOXING.MIN_STAKE)) throw new GameError('min', `The minimum purse is ${usd(BOXING.MIN_STAKE)}.`);
+  const amt = parseStrictInt(body?.stake, 'stake', 'Purse must be a whole-dollar amount.');
+  if (amt < BOXING.MIN_STAKE) throw new GameError('min', `The minimum purse is ${usd(BOXING.MIN_STAKE)}.`);
   if (jailed(opponent) || hospitalized(opponent) || safeHoused(opponent) || witproActive(opponent))
     throw new GameError('unavailable', "Their manager can't make a match right now.");
   const [first, second] = [String(body?.myFighter || ''), String(body?.theirFighter || '')].sort();
@@ -620,7 +725,7 @@ export async function fightBout(ch: CharacterRecord, opponent: DomainValue, body
   if (Number(ch.cash) < amt) throw new GameError('cash', 'Not that much in pocket for the purse.');
   if (Number(opponent.cash) < amt) throw new GameError('their_cash', "They can't cover the purse right now.");
   const myStyle = parseBoxingStyle(body?.style);
-  const theirStyle = parseBoxingStyle(body?.opponentStyle);
+  const theirStyle = await loadFighterDefenseStyle(client, String(of.id));
   const myCoach = statPerksOf(effectiveStat(ch, 'muscle', h.owned), 0, 0).boxingCoachMult;
   const theirCoach = statPerksOf(effectiveStat(opponent, 'muscle', h.victimOwned), 0, 0).boxingCoachMult;
   const sim = simulateBoxingBout(
@@ -708,6 +813,10 @@ export async function announceMainEvent(ch: CharacterRecord, opponent: DomainVal
   if (!f || f.character_id !== ch.id) throw new GameError('no_fighter', 'Pick one of your own fighters.');
   if (!of || of.character_id !== opponent.id) throw new GameError('no_opponent', "That fighter isn't in their stable.");
   await requireNotCalloutReserved(client, f, of);
+  const titleRow = (await client.query('SELECT holder_fighter FROM boxing_title WHERE id=1')).rows[0];
+  if (titleRow?.holder_fighter && String(of.id) === String(titleRow.holder_fighter)) {
+    throw new GameError('champ_callout', 'Title shots against the reigning champion require earning #1 contender for a callout or booking a staked PvP bout.');
+  }
   if (of.bout_limit == null) throw new GameError('not_listed', "Their fighter isn't taking bouts.");
   if (injured(f)) throw new GameError('injured_self', 'Your fighter is laid up — let them heal.');
   if (injured(of)) throw new GameError('injured_them', 'Their fighter is laid up right now.');
@@ -724,14 +833,14 @@ export async function announceMainEvent(ch: CharacterRecord, opponent: DomainVal
   requireRested(f);
   requireRested(of);
   const aStyle = parseBoxingStyle(body?.style);
-  const bStyle = parseBoxingStyle(body?.opponentStyle);
+  const bStyle = await loadFighterDefenseStyle(client, String(of.id));
   const id = crypto.randomUUID();
   const resolvesAt = new Date(Date.now() + mainEventMs());
   await client.query(
     `INSERT INTO boxing_bouts (id, a_char, a_fighter, a_name, b_char, b_fighter, b_name, a_form, b_form, resolves_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
     [id, ch.id, f.id, f.name, opponent.id, of.id, of.name, form(f), form(of), resolvesAt]);
-  mainEventStyles.set(id, { aStyle, bStyle });
+  await saveMainEventStyles(client, id, aStyle, bStyle);
   await client.query('UPDATE fighters SET booked_until=$2 WHERE id IN ($1,$3)', [f.id, resolvesAt, of.id]);
   await bumpStanding(client, h, ch, 'cornerman', 2, { action: 'announce' }); // booking a card is the corner's business
   await h.bumpDaily(client, ch.id, 'boxing', 1);
@@ -753,8 +862,8 @@ export async function placeBoutBet(ch: CharacterRecord, boutId: DomainValue, bod
   if (ch.id === bout.a_char || ch.id === bout.b_char) throw new GameError('own_event', "You can't bet on your own card.");
   const fighter = String(body?.fighter || '');
   if (fighter !== bout.a_fighter && fighter !== bout.b_fighter) throw new GameError('bad_fighter', 'Bet on one of the two fighters.');
-  const amt = Math.floor(Number(body?.amount));
-  if (!(Number.isFinite(amt) && amt >= BOXING.BET_MIN && amt <= BOXING.BET_MAX))
+  const amt = parseStrictInt(body?.amount, 'amount', `Bets must be whole dollars (${usd(BOXING.BET_MIN)}–${usd(BOXING.BET_MAX)}).`);
+  if (!(amt >= BOXING.BET_MIN && amt <= BOXING.BET_MAX))
     throw new GameError('amount', `Bets run ${usd(BOXING.BET_MIN)}–${usd(BOXING.BET_MAX)}.`);
   if ((await client.query('SELECT 1 FROM boxing_bets WHERE bout_id=$1 AND bettor_char=$2', [boutId, ch.id])).rows[0])
     throw new GameError('already_bet', "You've already got action on this card.");
@@ -792,7 +901,7 @@ async function cancelBout(client: PoolClientLike, bout: DomainValue, killerCh?: 
     }
   }
   await client.query('UPDATE fighters SET booked_until=NULL WHERE id IN ($1,$2)', [bout.a_fighter, bout.b_fighter]);
-  mainEventStyles.delete(String(bout.id));
+  await clearMainEventStyles(client, String(bout.id));
   await client.query("UPDATE boxing_bouts SET status='cancelled' WHERE id=$1", [bout.id]);
 }
 
@@ -821,8 +930,8 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
   if (!fa || !fb) { await cancelBout(client, bout); return { bout: boutId, cancelled: true }; } // a fighter went missing (dead manager)
   const baseA = bout.a_form != null ? Number(bout.a_form) : form(fa);
   const baseB = bout.b_form != null ? Number(bout.b_form) : form(fb);
-  const stylePair = mainEventStyles.get(String(boutId)) || { aStyle: 'balanced' as BoxingStyle, bStyle: 'balanced' as BoxingStyle };
-  mainEventStyles.delete(String(boutId));
+  const stylePair = await loadMainEventStyles(client, String(boutId));
+  await clearMainEventStyles(client, String(boutId));
   const statsA = scaledStatsForSnapshot(fa, baseA);
   const statsB = scaledStatsForSnapshot(fb, baseB);
   const sim = simulateBoxingBout(
@@ -1077,6 +1186,10 @@ export async function boxingLeaderboard(pool: DbPool, characterId: DomainValue) 
 }
 
 export async function wipeFighterAtDeath(client: PoolClientLike, characterId: DomainValue) {
+  const fRows = (await client.query('SELECT id FROM fighters WHERE character_id=$1', [characterId])).rows;
+  for (const row of fRows) {
+    await saveFighterDefenseStyle(client, String(row.id), null);
+  }
   await client.query('DELETE FROM fighters WHERE character_id=$1', [characterId]);
   const title = (await client.query('SELECT holder_char, callout_char FROM boxing_title WHERE id=1 FOR UPDATE')).rows[0];
   if (title && title.holder_char === characterId) // the champion is dead — vacate the belt + any callout

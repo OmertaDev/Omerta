@@ -160,10 +160,19 @@
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) {
-    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
-      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c];
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
     });
   };
+  function linkLabel(item) {
+    if (item && item.ctaLabel) return String(item.ctaLabel);
+    var href = String((item && item.href) || '');
+    if (href.indexOf('/caper/') === 0) return 'Open caper ↗';
+    if (href.indexOf('/case/') === 0) return 'Open case ↗';
+    if (href.indexOf('/rivalry/') === 0 || href.indexOf('/beef/') === 0) return 'Open rivalry ↗';
+    if (href.indexOf('/warrant/') === 0) return 'Open warrant ↗';
+    return 'Open dispatch ↗';
+  }
   var items = [];
   var activeCat = 'all';
   var autoOn = true;
@@ -178,7 +187,7 @@
     }
     $('wire').innerHTML = list.map(function (item) {
       var ts = item.at ? new Date(item.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
-      var cta = item.href ? ' <a class="wire-link" href="' + esc(item.href) + '">Open warrant ↗</a>' : '';
+      var cta = item.href ? ' <a class="wire-link" href="' + esc(item.href) + '">' + esc(linkLabel(item)) + '</a>' : '';
       return '<div class="wire-item">'
         + '<span class="wire-tag">' + esc(String(item.kind || 'wire').replace(/_/g, ' ')) + '</span>'
         + '<span class="wire-sum">' + esc(item.headline || '') + cta + '</span>'

@@ -11,17 +11,31 @@ interface FlashpointJoinRequest extends AuthRequest {
   body: { roleId?: unknown } | null | undefined;
 }
 
+function hasNulByte(val: unknown): boolean {
+  if (typeof val === 'string') return val.includes('\0');
+  if (Array.isArray(val)) return val.some(hasNulByte);
+  if (val && typeof val === 'object') return Object.values(val).some(hasNulByte);
+  return false;
+}
+
+async function rejectNulInput(req: FastifyRequest): Promise<void> {
+  if (hasNulByte(req.params) || hasNulByte(req.query) || hasNulByte(req.body)) {
+    throw new G.GameError('bad_request', 'Invalid control character in input.');
+  }
+}
+
 export function register(
   app: FastifyInstance,
   { pool, auth }: { pool: DbPool; auth: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown> },
 ): void {
-  app.get('/v1/flashpoints/coop', { preHandler: auth }, async (req: FastifyRequest) => {
+  const authed = [auth, rejectNulInput];
+  app.get('/v1/flashpoints/coop', { preHandler: authed }, async (req: FastifyRequest) => {
     const accountId = (req as AuthRequest).user.sub;
     return G.readCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike) =>
       flashpointCoopBoard(client, ch, accountId));
   });
 
-  app.post('/v1/flashpoints/coop/join', { preHandler: auth }, async (rawReq: FastifyRequest) => {
+  app.post('/v1/flashpoints/coop/join', { preHandler: authed }, async (rawReq: FastifyRequest) => {
     const req = rawReq as FlashpointJoinRequest;
     const accountId = req.user.sub;
     const roleId = req.body?.roleId;
@@ -32,6 +46,7 @@ export function register(
       (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => joinFlashpointCoop(ch, roleId, client, h),
       {
         beforeCharacterLock: async (client: PoolClientLike) => {
+          await client.query("SELECT pg_advisory_xact_lock(hashtext('flashpoint_coop:' || $1::text))", [String(slot)]);
           const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
           const peerRows = (await client.query(
             'SELECT character_id FROM flashpoint_contributions WHERE slot=$1 AND NOT settled',

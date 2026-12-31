@@ -105,8 +105,10 @@ export function createGatewaySecurity({ pool, now = Date.now }: DomainValue) {
       scopes: JSON.parse(row.scopes_json), tokenVersion: Number(row.token_version), expiresAt: row.expires_at };
   }
   async function authenticate(authorization: DomainValue, provider: DomainValue) {
-    if (typeof authorization !== 'string' || !/^Bearer ogw_[A-Za-z0-9_-]{43}$/.test(authorization)) fail('invalid_token', 401);
-    const digest = hash(authorization.slice(7));
+    if (typeof authorization !== 'string') return fail('invalid_token', 401);
+    const m = /^Bearer\s+(ogw_[A-Za-z0-9_-]{43})$/i.exec(authorization.trim());
+    if (!m) return fail('invalid_token', 401);
+    const digest = hash(m[1]);
     const row = (await pool.query('SELECT id,account_id FROM agent_gateway_connections WHERE token_hash=$1', [digest])).rows[0];
     const principal = await revalidate({ connectionId: row?.id, accountId: row?.account_id });
     if (provider && principal.provider !== provider) fail('provider_mismatch', 403);

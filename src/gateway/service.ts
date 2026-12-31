@@ -131,7 +131,13 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
       throw error;
     }
   }
-  async function confirm(accountId: DomainValue, preparationId: DomainValue, input: DomainValue, playerAuthorization: DomainValue) {
+  async function confirm(
+    accountId: DomainValue,
+    preparationId: DomainValue,
+    input: DomainValue,
+    playerAuthorization: DomainValue,
+    dispatchMeta?: { remoteAddress?: string | null; clientIp?: string | null; cfConnectingIp?: string | null },
+  ) {
     validate(input, object({ nonce: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' },
       digest: { type: 'string', pattern: '^[a-f0-9]{64}$' } }, ['nonce', 'digest']));
     const initialRow = await loadPreparation(accountId, preparationId);
@@ -146,7 +152,7 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
       const row = await loadPreparation(accountId, preparationId);
       if (row.state === 'completed') return previewView(row, true);
       const args = JSON.parse(row.arguments_json), target = actionTarget(row.capability, args);
-      const expectedBodyHash = hash('POST\n' + safeDecodePathname(target.url) + '\n' + JSON.stringify(target.body ?? null));
+      const expectedBodyHash = hash('POST\n' + safeDecodePathname(target.url) + '\n' + canonical(target.body ?? null));
       const dispatchKey = 'gw-dispatch:' + hash(`${row.id}:${row.nonce}:${row.connection_id}`);
       if (resolveReceipt) {
         const receipt = await resolveReceipt({ ...target, accountId, idempotencyKey: dispatchKey, bodyHash: expectedBodyHash });
@@ -186,8 +192,17 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
           fail('in_progress', 409);
         }
       }
-      const response = await dispatch({ ...target, accountId, authorization: playerAuthorization,
-        idempotencyKey: dispatchKey });
+      const response = await dispatch({
+        ...target,
+        accountId,
+        authorization: playerAuthorization,
+        idempotencyKey: dispatchKey,
+        ...(dispatchMeta ? {
+          remoteAddress: dispatchMeta.remoteAddress ?? null,
+          clientIp: dispatchMeta.clientIp ?? null,
+          cfConnectingIp: dispatchMeta.cfConnectingIp ?? null,
+        } : {}),
+      });
       const result = { status: response.statusCode,
         ok: response.statusCode >= 200 && response.statusCode < 300,
         ...(response.error ? { error: response.error } : {}), deepLink: '/' };

@@ -2,12 +2,20 @@ import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, D
 // ═══ NAMED SOLDIERS with PERMADEATH (XCOM — omerta-marriage-soldiers-design.md, Drop B) ═══
 import crypto from 'node:crypto';
 import { GameError } from './game.ts';
-import { SOLDIERS, soldierLevelOf, soldierFxOf, soldierRankOf, commanderRankOf, rollSoldierName, usd } from './rules.ts';
+import { SOLDIERS, soldierLevelOf, soldierFxOf, soldierRankOf, commanderRankOf, rollSoldierName, usd, inHole, jailed, hospitalized, witproActive } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const fit = (s: DomainValue) => s.alive && (!s.injured_until || new Date(s.injured_until) <= new Date());
 
+function assertSoldierActor(ch: CharacterRecord) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no managing soldiers from solitary.");
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot manage street soldiers from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before giving orders.");
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot manage private muscle under marshal protection.');
+}
+
 export async function hireSoldier(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertSoldierActor(ch);
   const living = (await client.query(
     'SELECT COUNT(*) c FROM soldiers WHERE character_id=$1 AND alive', [ch.id])).rows[0];
   if (Number(living.c) >= SOLDIERS.MAX)
@@ -30,9 +38,11 @@ export async function hireSoldier(ch: CharacterRecord, client: PoolClientLike, h
 
 // assign ONE soldier as your second ('job' duty) or as personal/front escort ('guard' duty)
 export async function assignSoldier(ch: CharacterRecord, soldierId: DomainValue, client: PoolClientLike, opts: DomainValue = {}) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no managing soldiers from solitary.");
   const s = (await client.query(
     'SELECT * FROM soldiers WHERE id=$1 AND character_id=$2 AND alive', [soldierId, ch.id])).rows[0];
   if (!s) throw new GameError('no_soldier', 'No such soldier on your payroll.');
+  assertSoldierActor(ch);
   if (!fit(s)) throw new GameError('injured', `${s.name} is laid up — give it time.`);
   const duty = opts?.duty === 'guard' ? 'guard' : 'job';
   if (duty === 'guard') {
@@ -53,6 +63,7 @@ export async function assignSoldier(ch: CharacterRecord, soldierId: DomainValue,
 }
 
 export async function unassignSoldier(ch: CharacterRecord, client: PoolClientLike, opts: DomainValue = {}) {
+  assertSoldierActor(ch);
   if (opts?.duty === 'guard') {
     const g = (await client.query('SELECT soldier_id FROM soldier_guard_duties WHERE actor_id=$1', [String(ch.id)])).rows[0];
     await client.query('DELETE FROM soldier_guard_duties WHERE actor_id=$1', [String(ch.id)]);
@@ -74,6 +85,7 @@ export async function unassignSoldier(ch: CharacterRecord, client: PoolClientLik
 
 // dismiss a LIVING soldier (free — they walk; the memorial keeps only the dead)
 export async function dismissSoldier(ch: CharacterRecord, soldierId: DomainValue, client: PoolClientLike) {
+  assertSoldierActor(ch);
   await client.query('DELETE FROM soldier_guard_duties WHERE actor_id=$1 AND soldier_id=$2', [String(ch.id), String(soldierId)]);
   const r = await client.query(
     'DELETE FROM soldiers WHERE id=$1 AND character_id=$2 AND alive RETURNING name', [soldierId, ch.id]);

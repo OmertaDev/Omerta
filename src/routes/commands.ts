@@ -15,6 +15,7 @@ import * as HotLoot from '../hotloot.ts';
 import * as WorldGraph from '../worldgraph.ts';
 import * as Items from '../items.ts';
 import { agentTurn } from '../agentturn.ts';
+import { businessCollectLockHooks, territoryBondLockHooks } from '../agent-dispatch.ts';
 import { DISTRICTS, dayOf, jailed, hospitalized, safeHoused, levelOf } from '../rules.ts';
 import { isDbDown } from '../dbhealth.ts';
 import { reportUnhandledError } from '../observability.ts';
@@ -40,6 +41,8 @@ interface VerifiedCommand {
   op: string;
   args: Array<string | number>;
   confirm: boolean;
+  nonce: string;
+  tokenHash: string;
 }
 
 interface DistrictDef {
@@ -225,7 +228,8 @@ function signExecutionId(
   confirm = false,
 ): string | null {
   const exp = Math.floor(Date.now() / 1000) + COMMAND_TTL_S;
-  const tuple = [shortHash(accountId), shortHash(characterId), exp, confirm ? 1 : 0, op, ...args];
+  const nonce = crypto.randomBytes(6).toString('base64url');
+  const tuple = [shortHash(accountId), shortHash(characterId), exp, confirm ? 1 : 0, nonce, op, ...args];
   const raw = Buffer.from(JSON.stringify(tuple), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', commandSecret()).update(raw).digest('base64url').slice(0, 22);
   const token = `cmd_${raw}.${sig}`;
@@ -250,12 +254,14 @@ function verifyExecutionId(
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   try {
     const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
-    if (!Array.isArray(parsed) || parsed.length < 5) return null;
-    const [accH, chH, exp, confirmFlag, op, ...args] = parsed as [unknown, unknown, unknown, unknown, unknown, ...Array<string | number>];
+    if (!Array.isArray(parsed) || parsed.length < 6) return null;
+    const [accH, chH, exp, confirmFlag, nonce, op, ...args] = parsed as [unknown, unknown, unknown, unknown, unknown, unknown, ...Array<string | number>];
     if (accH !== shortHash(accountId) || chH !== shortHash(characterId)) return null;
     if (!Number.isFinite(Number(exp)) || Number(exp) <= Math.floor(Date.now() / 1000)) return null;
+    if (typeof nonce !== 'string' || !/^[A-Za-z0-9_-]{6,24}$/.test(nonce)) return null;
     if (typeof op !== 'string' || !op) return null;
-    return { op, args, confirm: Number(confirmFlag) === 1 };
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex').slice(0, 32);
+    return { op, args, confirm: Number(confirmFlag) === 1, nonce, tokenHash };
   } catch {
     return null;
   }
@@ -336,6 +342,7 @@ function mapActionToOpcode(action: AgentActionItem): { op: string; args: Array<s
     case 'checkin':
       return { op: 'ck', args: [] };
     case 'heal':
+    case 'hospital_heal':
       return { op: 'hl', args: [] };
     case 'business_collect':
       return { op: 'bc', args: [] };
@@ -365,7 +372,13 @@ function mapActionToOpcode(action: AgentActionItem): { op: string; args: Array<s
     }
     case 'hustle_advance':
       return { op: 'hs', args: [] };
-    case 'travel': {
+    case 'travel':
+    case 'arbitrage_travel':
+    case 'restock_travel':
+    case 'convoy_travel':
+    case 'hustle_travel':
+    case 'flashpoint_travel':
+    case 'retainer_travel': {
       const dist = tail('/v1/travel/');
       return dist ? { op: 'tv', args: [dist] } : null;
     }
@@ -390,7 +403,18 @@ function mapActionToOpcode(action: AgentActionItem): { op: string; args: Array<s
       const missionId = tail('/v1/missions/');
       return missionId ? { op: 'ms', args: [missionId] } : null;
     }
-    case 'train': {
+    case 'empire_growth': {
+      if (path.startsWith('/v1/missions/')) {
+        const missionId = tail('/v1/missions/');
+        return missionId ? { op: 'ms', args: [missionId] } : null;
+      }
+      if (path === '/v1/territory/upkeep') {
+        return { op: 'tu', args: [] };
+      }
+      return null;
+    }
+    case 'train':
+    case 'gym_train': {
       const stat = tail('/v1/train/') || String(action.body?.stat || '');
       return ['muscle', 'cunning', 'speed'].includes(stat) ? { op: 'tr', args: [stat] } : null;
     }
@@ -629,7 +653,7 @@ async function buildWorldBoard(
   const charStats = (character.stats && typeof character.stats === 'object' ? character.stats : {}) as Record<string, number>;
   // Ensure ready gym training appears if eligible and not already emitted.
   if (!actorBlocked && Number(character.trainSeconds || 0) <= 0 && Number(character.energy || 0) >= 5
-    && !commands.some((c) => c.commandType === 'train')) {
+    && !commands.some((c) => c.commandType === 'train' || c.commandType === 'gym_train')) {
     const stats: Array<[string, number]> = [
       ['muscle', Number(charStats.muscle ?? ch.muscle ?? 0)],
       ['cunning', Number(charStats.cunning ?? ch.cunning ?? 0)],
@@ -1060,13 +1084,13 @@ async function dispatchSignedCommand(
         Hustle.advanceHustle(ch, client, h, undefined));
     case 'bc':
       return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-        Business.collectBusiness(ch, client, h));
+        Business.collectBusiness(ch, client, h), businessCollectLockHooks);
     case 'bu':
       return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
         Business.payBusinessUpkeep(ch, client, h));
     case 'tc':
       return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-        Territory.collectTerritory(ch, client, h));
+        Territory.collectTerritory(ch, client, h), territoryBondLockHooks);
     case 'tu':
       return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
         Territory.payTerritoryUpkeep(ch, client, h));
@@ -1201,9 +1225,30 @@ export function register(app: FastifyInstance, { pool, auth, readPlayer }: Regis
     if (verified.confirm && confirmed !== true) {
       return reply.code(400).send({ error: 'confirmation_required', message: 'Confirm this move before committing.' });
     }
-    const result = await dispatchSignedCommand(pool, accountId, verified);
-    if (!result) {
-      return reply.code(404).send({ error: 'command_not_found', message: 'That move is no longer available.' });
+    const claimId = `cmd_used:${verified.tokenHash}`;
+    const claimed = await pool.query(
+      `INSERT INTO telemetry (id, account_id, event, props)
+         VALUES ($1, $2, 'command_execute', $3)
+       ON CONFLICT (id) DO NOTHING
+       RETURNING id`,
+      [claimId, accountId, JSON.stringify({ op: verified.op })],
+    );
+    if (!claimed.rowCount) {
+      return reply.code(409).send({
+        error: 'command_replayed',
+        message: 'That command token has already been used. Refresh the board for a new command.',
+      });
+    }
+    let result: unknown;
+    try {
+      result = await dispatchSignedCommand(pool, accountId, verified);
+      if (!result) {
+        await pool.query('DELETE FROM telemetry WHERE id=$1 AND account_id=$2', [claimId, accountId]).catch(() => {});
+        return reply.code(404).send({ error: 'command_not_found', message: 'That move is no longer available.' });
+      }
+    } catch (err) {
+      await pool.query('DELETE FROM telemetry WHERE id=$1 AND account_id=$2', [claimId, accountId]).catch(() => {});
+      throw err;
     }
     let projection: unknown = null;
     try {

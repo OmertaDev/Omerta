@@ -109,9 +109,9 @@ try {
   assert.ok(afterStatus.json().lastActionKind, 'lastActionKind recorded');
   assert.ok(afterStatus.json().lastSummary, 'lastSummary recorded');
 
-  // 6. Streamable HTTP /mcp exposes cloud_shift ops inside omerta_automation while keeping 14 tools
+  // 6. Streamable HTTP /mcp exposes cloud_shift ops inside omerta_automation with full 18-tool parity
   const listed = await req('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }, a1.headers);
-  assert.equal(listed.json().result.tools.length, 14);
+  assert.equal(listed.json().result.tools.length, 18);
   const mcpStatus = await req('POST', '/mcp', {
     jsonrpc: '2.0', id: 2, method: 'tools/call',
     params: { name: 'omerta_automation', arguments: { op: 'cloud_shift' } },

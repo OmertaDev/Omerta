@@ -9,7 +9,7 @@ const dayKey = (d: DomainValue) => new Date(d).toISOString().slice(0, 10);
 export const SYSTEMS: DomainValue = {
   'streets / crime': ['crime_attempt', 'flashpoint_claim', 'hot_loot_drop', 'hot_loot_equip', 'hot_loot_activate', 'hot_loot_salvage_bulk', 'road_milestone_claim', 'codex_milestone_claim', 'hot_loot_gift', 'hot_loot_upgrade', 'hot_loot_list', 'hot_loot_buy', 'hot_loot_cancel', 'hotloot_temper', 'hotloot_insure', 'caper_start', 'caper_finish'],
   'the kitchen': ['deal', 'raid'],
-  'wet work': ['kill', 'npchit', 'shank', 'respawn', 'safehouse', 'sleep_window', 'bodyguard_hire', 'bodyguard_absorb', 'vendetta_unmask'],
+  'wet work': ['kill', 'npchit', 'shank', 'respawn', 'safehouse', 'sleep_window', 'bodyguard_hire', 'bodyguard_dismiss', 'bodyguard_absorb', 'vendetta_unmask'],
   'contracts': ['contract_post', 'contract_claim', 'family_contract'],
   'the dueling ladder': ['duel'],
   'crew heists': ['heist_plan', 'heist_join', 'heist_fill', 'heist_family_backup', 'heist_standin', 'heist_score', 'heist_case', 'heist_fence', 'heist_rat', 'heist_commit', 'heist_kick'],

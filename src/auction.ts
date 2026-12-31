@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE AUCTION HOUSE ("the sit-down") — the COMPETITIVE, RECURRING $OMR sink. Weekly server-drawn lots
 import crypto from 'node:crypto';
-import { GameError, bus, ledger, notify } from './game.ts';
+import { GameError, assertStreetActor, bus, ledger, notify } from './game.ts';
 import { AUCTION, CASH_AUCTION, activeGearOf, auctionLotsOf, cashAuctionCycleOf, cashAuctionLotOf, gearOf, weekOf, collectionSetsOf, collectorRankOf, hospitalized, jailed, safeHoused, usd, witproActive } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { bumpPrestige, estateBonusesOf, patronOfSeason } from './estate.ts';
@@ -60,7 +60,12 @@ export async function bidAuction(
   h: ActionContext,
   prelockedAccounts?: Set<string>,
 ) {
-  if (jailed(ch)) throw new GameError('jailed', 'No dealing from a cell.');
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No dealing from a cell.',
+    safe: 'No bidding at the sit-down from a safehouse — come out first.',
+    witpro: "You're in protective custody — keep away from the sit-down.",
+    hosp: 'Finish recovering before bidding at the sit-down.',
+  } });
   const week = weekOf();
   const lot = auctionLotsOf(week).find((l: DomainValue) => l.id === lotId);
   if (!lot) throw new GameError('lot', "That lot isn't on this week's block.");
@@ -183,7 +188,12 @@ export async function sweepAuctions(pool: DbPool) {
 // ══════════ TIER-4 — THE BLOCK (RESALE): PLAYER CONSIGNMENT ══════════
 
 export async function consignTrophy(ch: CharacterRecord, lotId: DomainValue, reserve: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', "No dealing from a cell.");
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No dealing from a cell.',
+    safe: 'No consigning trophies from a safehouse — come out first.',
+    witpro: "You're in protective custody — keep away from the sit-down.",
+    hosp: 'Finish recovering before consigning trophies.',
+  } });
   const res = Math.floor(Number(reserve));
   if (!Number.isFinite(res) || res < AUCTION.CONSIGN.MIN_RESERVE || res > AUCTION.CONSIGN.MAX_RESERVE)
     throw new GameError('reserve', `Set a reserve between ${AUCTION.CONSIGN.MIN_RESERVE} and ${AUCTION.CONSIGN.MAX_RESERVE} $OMR.`);
@@ -208,7 +218,12 @@ export async function consignTrophy(ch: CharacterRecord, lotId: DomainValue, res
 }
 
 export async function consignGear(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No dealing from a cell.');
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No dealing from a cell.',
+    safe: 'No consigning gear from a safehouse — come out first.',
+    witpro: "You're in protective custody — keep away from the sit-down.",
+    hosp: 'Finish recovering before consigning gear.',
+  } });
   const gearId = String(body?.gearId ?? body?.id ?? '').trim();
   const gSpec = gearOf(gearId);
   if (!gearId || !gSpec) throw new GameError('bad_gear', 'No such gear piece.');
@@ -280,7 +295,12 @@ export async function bidConsignment(
   h: ActionContext,
   prelockedAccounts?: Set<string>,
 ) {
-  if (jailed(ch)) throw new GameError('jailed', 'No dealing from a cell.');
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No dealing from a cell.',
+    safe: 'No bidding at the sit-down from a safehouse — come out first.',
+    witpro: "You're in protective custody — keep away from the sit-down.",
+    hosp: 'Finish recovering before bidding at the sit-down.',
+  } });
   const amt = Math.floor(Number(amount));
   if (!Number.isFinite(amt) || amt <= 0) throw new GameError('amount', 'Name a real number.');
   let preBidder: string | null = null;
@@ -326,14 +346,55 @@ export async function bidConsignment(
   return { ok: true, id, name: row.name, bid: amt, minNext: Math.ceil(amt * (1 + AUCTION.CONSIGN.MIN_RAISE_BPS / 10000)), youLead: true };
 }
 
-export async function reclaimConsignment(ch: CharacterRecord, id: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No dealing from a cell.');
+export async function reclaimConsignment(
+  ch: CharacterRecord,
+  id: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelockedAccounts?: Set<string>,
+) {
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No dealing from a cell.',
+    safe: 'No pulling consignments from a safehouse — come out first.',
+    witpro: "You're in protective custody — keep away from the sit-down.",
+    hosp: 'Finish recovering before pulling consignments.',
+  } });
+  let preBidder: string | null = null;
+  if (!prelockedAccounts) {
+    const preRow = (await client.query('SELECT bidder FROM auction_consignments WHERE id=$1', [id])).rows[0];
+    preBidder = preRow?.bidder || null;
+    if (preBidder && preBidder !== ch.account_id) {
+      for (const acctId of [String(ch.account_id), String(preBidder)].sort()) {
+        await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [acctId]);
+      }
+    }
+  }
   const row = (await client.query('SELECT * FROM auction_consignments WHERE id=$1 FOR UPDATE', [id])).rows[0];
   if (!row) throw new GameError('lot', 'No such consignment.');
   if (row.seller_account !== ch.account_id) throw new GameError('not_yours', "That's not your lot.");
   if (row.status !== 'live') throw new GameError('closed', 'That lot already closed.');
-  if (row.bidder && Number(row.current_bid) > 0) throw new GameError('has_bid', "There's a bid on it — you can't pull it now.");
-  await client.query("UPDATE auction_consignments SET status='cancelled' WHERE id=$1", [id]);
+  if (row.bidder && row.bidder !== ch.account_id
+    && (prelockedAccounts ? !prelockedAccounts.has(String(row.bidder)) : row.bidder !== preBidder)) {
+    throw new GameError('contention', 'Another bid just landed on that lot — try again.');
+  }
+  const curBid = Number(row.current_bid || 0);
+  const reserve = Number(row.reserve || 0);
+  if (row.bidder && curBid > 0 && curBid >= reserve) {
+    throw new GameError('has_bid', "There's a bid on it — you can't pull it now.");
+  }
+  let refundedBid = 0;
+  if (row.bidder && curBid > 0 && curBid < reserve) {
+    if (row.bidder === ch.account_id) {
+      h.acct.omr = Number(h.acct.omr) + curBid;
+    } else {
+      await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [row.bidder, curBid]);
+      const ob = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.bidder])).rows[0];
+      if (ob) await notify(client, ob.id, 'consign_lost', { name: row.name, cancelled: true });
+    }
+    await ledger(client, { accountId: row.bidder, currency: 'omr', amount: curBid, reason: 'auction:refund' });
+    refundedBid = curBid;
+  }
+  await client.query("UPDATE auction_consignments SET status='cancelled', current_bid=0, bidder=NULL WHERE id=$1", [id]);
   if (row.gear_id) {
     await client.query('UPDATE account_gear SET listed=false WHERE account_id=$1 AND gear_id=$2', [ch.account_id, row.gear_id]);
     if (Array.isArray(h.owned?.gear) && !h.owned.gear.includes(row.gear_id)) h.owned.gear.push(row.gear_id);
@@ -341,7 +402,14 @@ export async function reclaimConsignment(ch: CharacterRecord, id: DomainValue, c
   } else {
     await client.query('UPDATE auction_wins SET listed=false WHERE account_id=$1 AND lot_id=$2', [ch.account_id, row.trophy_lot_id]);
   }
-  return { ok: true, consign: 'pulled', id, name: row.name, ...(row.gear_id ? { gearId: row.gear_id } : {}) };
+  return {
+    ok: true,
+    consign: 'pulled',
+    id,
+    name: row.name,
+    ...(row.gear_id ? { gearId: row.gear_id } : {}),
+    ...(refundedBid > 0 ? { refundedBid } : {}),
+  };
 }
 
 export async function sweepConsignments(pool: DbPool) {

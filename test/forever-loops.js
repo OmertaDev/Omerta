@@ -289,6 +289,10 @@ try {
 
   // ── 7. 70% CITYWIDE STREET REFERENDUM + OPENING NIGHT SPRINT + REUNION DISPATCH ──
   const voters = [human, returnee, sparkUser, synUser, boothUser];
+  await pool.query(
+    'UPDATE characters SET respect = GREATEST(respect, 250) WHERE id = ANY($1::text[])',
+    [voters.map((u) => u.id)],
+  );
   for (let i = 0; i < voters.length; i++) {
     const v = await call('POST', '/v1/referendum/vote', {
       token: voters[i].token,

@@ -1,6 +1,6 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // THE REGIMEN — the expanded training system (omerta-training-expansion-design.md,
-import { REGIMEN, UNDERWORLD, PACING, FIRST_SESSION_GRACE, levelOf, disciplineLvlOf, drillOf, dayOf, jailed, npcOf , coolLeft, coolWait } from './rules.ts';
+import { REGIMEN, UNDERWORLD, PACING, FIRST_SESSION_GRACE, levelOf, disciplineLvlOf, drillOf, dayOf, jailed, hospitalized, safeHoused, witproActive, npcOf , coolLeft, coolWait } from './rules.ts';
 import { GameError } from './game.ts';
 import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 
@@ -19,6 +19,9 @@ export async function addXp(client: PoolClientLike, characterId: DomainValue, di
 export async function trainDiscipline(ch: CharacterRecord, id: DomainValue, client: PoolClientLike, h: ActionContext, { fromYard = false, reps }: DomainValue = {}) {
   if (!DISC_IDS.includes(id)) throw new GameError('bad_discipline', 'No such discipline.');
   if (!fromYard && jailed(ch)) throw new GameError('jailed', 'No gym in lockup — but there\'s an iron pile in the yard.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before training.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No gym sessions from a safehouse — surface first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep off the gym floor.");
   const setReps = reps === undefined || reps === null ? 1 : Number(reps);
   if (!Number.isInteger(setReps) || setReps < 1 || setReps > 3) {
     throw new GameError('bad_reps', 'Pick 1, 2, or 3 training sets.');
@@ -78,6 +81,10 @@ function trainerDiscipline(npc: DomainValue, disc: DomainValue) {
 
 // ── claim a trainer's daily drill ──
 export async function claimDrill(ch: CharacterRecord, npc: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No claiming trainer drills from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before claiming drills.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No claiming trainer drills from a safehouse — surface first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no meeting trainers.");
   if (typeof npc !== 'string' || !Object.hasOwn(REGIMEN.TRAINERS, npc)) throw new GameError('bad_trainer', 'Nobody by that name runs drills.');
   const day = dayOf();
   const d = drillOf(npc, day);

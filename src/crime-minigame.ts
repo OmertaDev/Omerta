@@ -18,6 +18,22 @@ const secret = () => process.env.JWT_SECRET || 'dev-secret-change-me';
 const sign = (value: DomainValue) => crypto.createHmac('sha256', secret()).update(`crime-minigame:${value}`).digest('base64url');
 const approachOf = (approach: DomainValue) => (typeof approach === 'string' && Object.hasOwn(M3.CRIME_APPROACHES, approach) ? M3.CRIME_APPROACHES[approach].id : 'standard');
 const streetClock = (ch: CharacterRecord) => ch.street_action_at ? new Date(ch.street_action_at).toISOString() : null;
+const crimeRevOf = (ch: CharacterRecord) => Math.max(0, Math.floor(Number(ch.crime_puzzle_revision || 0)));
+
+interface TokenNonceMeta {
+  readonly nonce: string;
+  readonly day: number;
+}
+const minigameTokenMeta = new WeakMap<object, TokenNonceMeta>();
+const sparkTokenMeta = new WeakMap<object, TokenNonceMeta>();
+
+export function crimeMinigameNonceOf(result: unknown): TokenNonceMeta | null {
+  return result && typeof result === 'object' ? (minigameTokenMeta.get(result) ?? null) : null;
+}
+
+export function crimeSparkNonceOf(result: unknown): TokenNonceMeta | null {
+  return result && typeof result === 'object' ? (sparkTokenMeta.get(result) ?? null) : null;
+}
 
 function eligible(ch: CharacterRecord, crimeId: DomainValue) {
   const crime = CRIMES.find((entry: DomainValue) => entry.id === crimeId);
@@ -44,7 +60,7 @@ export function crimeChallenge(ch: CharacterRecord, crimeId: DomainValue, approa
     ? Math.max(0, Math.floor(opts.forgiveMistake))
     : (opts?.forgiveMistake ? 1 : 0);
   const payload = { version: 1, characterId: ch.id, accountId: ch.account_id, crimeId,
-    approach: approachOf(approach), streetClock: streetClock(ch),
+    approach: approachOf(approach), streetClock: streetClock(ch), crimeRev: crimeRevOf(ch),
     nonce: crypto.randomBytes(16).toString('hex'), expires: Date.now() + TTL_MS };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
   return { minigame: { token: `${encoded}.${sign(encoded)}`, kind: KIND,
@@ -85,10 +101,15 @@ export function verifyCrimeMinigame(ch: CharacterRecord, crimeId: DomainValue, a
   catch { throw bad(); }
   if (payload.version !== 1 || payload.characterId !== ch.id || payload.accountId !== ch.account_id
     || payload.crimeId !== crimeId || payload.approach !== approachOf(approach)
-    || payload.streetClock !== streetClock(ch) || !Number.isFinite(payload.expires)
+    || payload.streetClock !== streetClock(ch)
+    || (payload.crimeRev !== undefined && Number(payload.crimeRev) !== crimeRevOf(ch))
+    || !Number.isFinite(payload.expires)
     || payload.expires <= Date.now() || typeof payload.nonce !== 'string') throw stale();
+  const nonceMeta: TokenNonceMeta = { nonce: payload.nonce, day: Math.floor(Number(payload.expires) / 86_400_000) };
   if (submission.bypass === true) {
-    return { kind: KIND, completed: true, mistakes: 1, bypassed: true, multiplier: 0.85 };
+    const out = { kind: KIND, completed: true, mistakes: 1, bypassed: true, multiplier: 0.85 };
+    minigameTokenMeta.set(out, nonceMeta);
+    return out;
   }
   const rounds = roundsOf(payload.nonce);
   const maxMistakes = MAX_MISTAKES + forgiveCount;
@@ -101,7 +122,9 @@ export function verifyCrimeMinigame(ch: CharacterRecord, crimeId: DomainValue, a
   const completed = round === rounds.length;
   if (!completed && mistakes !== maxMistakes) throw bad();
   const effMistakes = forgiveCount > 0 ? Math.max(0, mistakes - forgiveCount) : mistakes;
-  return { kind: KIND, completed, mistakes, multiplier: completed ? Math.max(0, 1 - 0.15 * effMistakes) : 0 };
+  const out = { kind: KIND, completed, mistakes, multiplier: completed ? Math.max(0, 1 - 0.15 * effMistakes) : 0 };
+  minigameTokenMeta.set(out, nonceMeta);
+  return out;
 }
 
 // ── OPTIONAL L1+ "CLEAN-HANDS" SKILL SPARK (upside-only timing beat) ────────────────────────────
@@ -126,6 +149,7 @@ export function crimeSparkChallenge(ch: CharacterRecord, crimeId: string, approa
     crimeId,
     approach: approachOf(approach),
     streetClock: streetClock(ch),
+    crimeRev: crimeRevOf(ch),
     issuedAt: nowMs,
     targetMs: CLEAN_HANDS.TARGET_MS,
     windowMs: CLEAN_HANDS.WINDOW_MS,
@@ -168,10 +192,12 @@ export function verifyCrimeSpark(
     crimeId?: string;
     approach?: string;
     streetClock?: string | null;
+    crimeRev?: number;
     issuedAt?: number;
     targetMs?: number;
     windowMs?: number;
     expires?: number;
+    nonce?: string;
   };
   try {
     payload = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
@@ -185,6 +211,7 @@ export function verifyCrimeSpark(
     || payload.crimeId !== crimeId
     || payload.approach !== approachOf(approach)
     || payload.streetClock !== streetClock(ch)
+    || (payload.crimeRev !== undefined && Number(payload.crimeRev) !== crimeRevOf(ch))
     || typeof payload.issuedAt !== 'number'
     || typeof payload.expires !== 'number'
     || payload.expires <= nowMs
@@ -195,5 +222,9 @@ export function verifyCrimeSpark(
   const windowMs = Number(payload.windowMs || CLEAN_HANDS.WINDOW_MS);
   const elapsedMs = Math.max(0, nowMs - payload.issuedAt);
   const nailed = Math.abs(elapsedMs - targetMs) <= windowMs;
-  return { kind: 'clean-hands', nailed, elapsedMs, targetMs, windowMs };
+  const out: CrimeSparkResult = { kind: 'clean-hands', nailed, elapsedMs, targetMs, windowMs };
+  if (typeof payload.nonce === 'string' && payload.nonce) {
+    sparkTokenMeta.set(out, { nonce: payload.nonce, day: Math.floor(Number(payload.expires) / 86_400_000) });
+  }
+  return out;
 }

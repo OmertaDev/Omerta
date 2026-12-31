@@ -1,18 +1,25 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from '../types.ts';
 // The escrowed Exchange (§5.4) — cb and ammo listed between players.
-import { GameError, ledger } from '../game.ts';
+import { GameError, assertStreetActor } from '../game.ts';
 import { CONSUMABLES, usd } from '../rules.ts';
 import { takeHouse, uid } from './shared.ts';
 
 // ═══════════════════ THE EXCHANGE (§5.4 — escrowed order book) ═══════════════════
 const KIND_OK = ['cb', 'ammo', 'item'];
 const PG_INT4_MAX = 2147483647;
+const MAX_EXCHANGE_LISTINGS = 10;
 
 const lotName = (kind: DomainValue, itemId: DomainValue) => kind === 'ammo' ? 'rounds'
   : kind === 'cb' ? 'crates'
   : (CONSUMABLES.find((c: DomainValue) => c.id === itemId)?.name || itemId);
 
 export async function listItem(ch: CharacterRecord, kind: DomainValue, itemId: DomainValue, qty: DomainValue, unitPrice: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No dealing on the Exchange from lockup.',
+    safe: 'No listing on the Exchange from a safehouse — come out first.',
+    witpro: "You're in protective custody — keep off the Exchange.",
+    hosp: 'Finish recovering before listing on the Exchange.',
+  } });
   if (!KIND_OK.includes(kind)) throw new GameError('bad_kind', 'Sellable: cb, ammo, item. Product moves on the street, not the board.');
   const n = Math.floor(Number(qty));
   if (!Number.isSafeInteger(n) || n < 1) throw new GameError('qty', 'Say how many you are selling.');
@@ -21,6 +28,13 @@ export async function listItem(ch: CharacterRecord, kind: DomainValue, itemId: D
     throw new GameError('price', 'Name a price — at least $1 a unit.');
   }
   if (kind === 'item' && !CONSUMABLES.find((c: DomainValue) => c.id === itemId)) throw new GameError('bad_item', 'No such item.');
+  const openCount = Number((await client.query<{ n: string | number }>(
+    'SELECT COUNT(*)::int AS n FROM listings WHERE seller_character=$1',
+    [ch.id],
+  )).rows[0]?.n || 0);
+  if (openCount >= MAX_EXCHANGE_LISTINGS) {
+    throw new GameError('max_listings', `You can hold at most ${MAX_EXCHANGE_LISTINGS} active listings on the Exchange.`);
+  }
   const have = kind === 'cb' ? Number(ch.cb) : kind === 'ammo' ? Number(ch.ammo) : (h.owned.items[itemId] || 0);
   if (have < n) throw new GameError('short', "You can't sell what you don't have.");
   if (kind === 'cb') { ch.cb = Number(ch.cb) - n; }
@@ -38,6 +52,12 @@ export async function listItem(ch: CharacterRecord, kind: DomainValue, itemId: D
 }
 
 export async function cancelListing(ch: CharacterRecord, listingId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No pulling Exchange listings from lockup.',
+    safe: 'No pulling Exchange listings from a safehouse — come out first.',
+    witpro: "You're in protective custody — keep off the Exchange.",
+    hosp: 'Finish recovering before pulling Exchange listings.',
+  } });
   const l = (await client.query('SELECT * FROM listings WHERE id=$1 FOR UPDATE', [listingId])).rows[0];
   if (!l || l.seller_character !== ch.id) throw new GameError('no_listing', 'Not your listing.');
   await client.query('DELETE FROM listings WHERE id=$1', [listingId]);
@@ -59,6 +79,12 @@ async function returnEscrow(ch: CharacterRecord, l: DomainValue, client: PoolCli
 }
 
 export async function buyListing(ch: CharacterRecord, seller: DomainValue, client: PoolClientLike, h: ActionContext, listingId: DomainValue) {
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No buying on the Exchange from lockup.',
+    safe: 'No buying on the Exchange from a safehouse — come out first.',
+    witpro: "You're in protective custody — keep off the Exchange.",
+    hosp: 'Finish recovering before buying on the Exchange.',
+  } });
   const l = (await client.query('SELECT * FROM listings WHERE id=$1 FOR UPDATE', [listingId])).rows[0];
   if (!l) throw new GameError('gone', 'Too slow — someone else took that lot.');
   if (l.seller_character !== seller.id) throw new GameError('bad_seller', 'Listing/seller mismatch.');

@@ -14,6 +14,9 @@ import { readPrimaryOracle } from './oracle.ts';
 
 const round6 = (n: DomainValue) => Math.round(n * 1e6) / 1e6;
 const round8 = (n: DomainValue) => Math.round(n * 1e8) / 1e8;
+const MAX_SAFE_BOOK_AMOUNT = 1e15;
+const isBoundedPositive6 = (raw: number, rounded: number) =>
+  Number.isFinite(raw) && Number.isFinite(rounded) && raw > 0 && rounded > 0 && rounded <= MAX_SAFE_BOOK_AMOUNT;
 const DESK_SALE_REASON = 'desk:sale';
 const DESK_BUYBACK_REASON = 'desk:buyback';
 
@@ -35,8 +38,19 @@ export async function bandAnchor(db: Queryable, now = Date.now()) {
       ...(oracle.source ? { source: oracle.source } : {}),
     };
   }
+  const anchor = round8(1 / oracle.omrPerEth);
+  if (!(Number.isFinite(anchor) && anchor > 0)) {
+    return {
+      anchor: null,
+      stale: true,
+      reason: 'anchor_underflow',
+      ...(oracle.ageMs != null ? { ageMs: oracle.ageMs } : {}),
+      ...(oracle.omrPerEth != null ? { omrPerEth: oracle.omrPerEth } : {}),
+      ...(oracle.source ? { source: oracle.source } : {}),
+    };
+  }
   return {
-    anchor: round8(1 / oracle.omrPerEth),
+    anchor,
     omrPerEth: oracle.omrPerEth,
     stale: false,
     reason: null as string | null,
@@ -129,6 +143,9 @@ export async function openAuction(pool: DbPool, now = Date.now()) {
   if (lot.qty < DESK_AUCTION.MIN_LOT) return { opened: false, reason: 'no_lot', ...lot };
   const open = round8(band.anchor * DESK_AUCTION.OPEN_BPS / 10000);
   const reserve = round8(band.anchor * BAND.UPPER_BPS / 10000);   // the reserve IS the band's sell edge
+  if (!(Number.isFinite(open) && open > 0 && Number.isFinite(reserve) && reserve > 0)) {
+    return { opened: false, reason: 'anchor_underflow' };
+  }
   const id = crypto.randomUUID();
   try {
     await pool.query(
@@ -155,8 +172,10 @@ export async function recordAuctionBuy(pool: DbPool, { ref, accountId, omr, txHa
   assertExistingDeskFillOpen();
   const key = String(ref || '').trim();
   if (!key) throw new GameError('ref', 'A fill needs a ref (mainnet: txHash:logIndex).');
+  if (typeof omr === 'boolean') throw new GameError('amount', 'omr must be a positive finite number.');
   const want = Number(omr);
-  if (!(Number.isFinite(want) && want > 0)) throw new GameError('amount', 'omr must be > 0');
+  const wantRounded = round6(want);
+  if (!isBoundedPositive6(want, wantRounded)) throw new GameError('amount', 'omr must be a positive finite number within safe bounds.');
   if (!accountId) throw new GameError('account', 'A fill needs a buyer.');
   const real = !!txHash;
   const client = await pool.connect();
@@ -178,7 +197,13 @@ export async function recordAuctionBuy(pool: DbPool, { ref, accountId, omr, txHa
     const take = round6(Math.min(want, left, Number(shelf.balance)));
     if (!(take > 0)) throw new GameError('sold_out', 'That lot is gone. The desk opens a fresh one tomorrow.');
     const price = auctionPriceAt(a, now);
+    if (!(Number.isFinite(price) && price > 0)) {
+      throw new GameError('price', 'Auction price is invalid or underflowed.');
+    }
     const eth = round8(take * price);
+    if (!(Number.isFinite(eth) && eth > 0 && eth <= MAX_SAFE_BOOK_AMOUNT)) {
+      throw new GameError('amount', 'Auction ETH value rounds to zero or exceeds safe numeric bounds.');
+    }
     const polEth = real ? round8(eth * DESK_AUCTION.ETH_POL_BPS / 10000) : 0;
     const founderEth = real ? round8(eth - polEth) : 0;
 
@@ -207,11 +232,18 @@ export async function recordAuctionBuy(pool: DbPool, { ref, accountId, omr, txHa
 export async function recordPolFees(pool: DbPool, { ref, eth, txHash = null }: DomainValue = {}) {
   const key = String(ref || '').trim();
   if (!key) throw new GameError('ref', 'A fee episode needs a ref (mainnet: the collect txHash).');
+  if (typeof eth === 'boolean') throw new GameError('amount', 'eth must be a positive finite number.');
   const amt = Number(eth);
-  if (!(Number.isFinite(amt) && amt > 0)) throw new GameError('amount', 'eth must be > 0');
+  const amtRounded = round6(amt);
+  if (!isBoundedPositive6(amt, amtRounded)) {
+    throw new GameError('amount', 'eth must be a positive finite number within safe bounds.');
+  }
   const real = !!txHash;
-  const vigShare = real ? round6(amt * COMMUNITY.POLFEES_VIG_BPS() / 10000) : 0;
-  const netEth = real ? round6(amt - vigShare) : 0;
+  const vigShare = real ? round6(amtRounded * COMMUNITY.POLFEES_VIG_BPS() / 10000) : 0;
+  const netEth = real ? round6(amtRounded - vigShare) : 0;
+  if (![vigShare, netEth].every((v) => Number.isFinite(v) && v >= 0 && v <= MAX_SAFE_BOOK_AMOUNT)) {
+    throw new GameError('amount', 'POL fee split exceeds safe numeric bounds.');
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -227,7 +259,7 @@ export async function recordPolFees(pool: DbPool, { ref, eth, txHash = null }: D
       "SELECT 1 FROM vig_revenue WHERE source='polfees' AND ref=$1", [key])).rows[0]) {
       await client.query(
         "INSERT INTO vig_revenue (source, ref, kind, gross_eth, vig_eth) VALUES ('polfees',$1,'polfees',$2,$3)",
-        [key, round6(amt), vigShare],
+        [key, amtRounded, vigShare],
       );
     }
     await client.query('COMMIT');
@@ -249,9 +281,17 @@ export async function runDeskBuyback(pool: DbPool, { ref, ethToSpend, priceEthPe
   const key = String(ref || '').trim();
   if (!key) throw new GameError('ref', 'A buyback needs a ref (mainnet: the swap txHash).');
   const real = !!txHash;   // marks a genuine on-chain swap — see the reserve gate below
+  if (typeof ethToSpend === 'boolean' || typeof priceEthPerOmr === 'boolean') {
+    throw new GameError('amount', 'ethToSpend and priceEthPerOmr must be positive finite numbers.');
+  }
   const eth = Number(ethToSpend), price = Number(priceEthPerOmr);
-  if (!(Number.isFinite(eth) && eth >= DESK_BUYBACK.MIN_ETH)) throw new GameError('amount', `Spend at least ${DESK_BUYBACK.MIN_ETH} ETH.`);
-  if (!(Number.isFinite(price) && price > 0)) throw new GameError('price', 'priceEthPerOmr must be > 0 (mainnet: what the bot executed at).');
+  const ethRounded = round6(eth);
+  if (!(Number.isFinite(eth) && Number.isFinite(ethRounded) && eth >= DESK_BUYBACK.MIN_ETH && ethRounded <= MAX_SAFE_BOOK_AMOUNT)) {
+    throw new GameError('amount', `Spend at least ${DESK_BUYBACK.MIN_ETH} ETH within safe bounds.`);
+  }
+  if (!(Number.isFinite(price) && price > 0 && price <= MAX_SAFE_BOOK_AMOUNT)) {
+    throw new GameError('price', 'priceEthPerOmr must be > 0 (mainnet: what the bot executed at).');
+  }
   const band: DomainValue = await bandAnchor(pool, now);
   if (band.stale) throw new GameError(band.reason, 'No usable anchor — the desk does not trade blind, in either direction.');
   const buyBelow = round8(band.anchor * BAND.LOWER_BPS / 10000);
@@ -270,10 +310,12 @@ export async function runDeskBuyback(pool: DbPool, { ref, ethToSpend, priceEthPe
     await client.query('SELECT 1 FROM desk_inventory WHERE id=1 FOR UPDATE');
     const budget = await polBudget(client);
     if (eth > budget.left + 1e-9) throw new GameError('budget', `The buyback has ${budget.left} ETH of POL fees left; it never spends more than the pool earned.`);
-    const omr = round6(eth / price);
-    if (!(omr > 0)) throw new GameError('amount', 'That buys nothing at this price.');
+    const omr = round6(ethRounded / price);
+    if (!(Number.isFinite(omr) && omr > 0 && omr <= MAX_SAFE_BOOK_AMOUNT)) {
+      throw new GameError('amount', 'Buyback output is zero or exceeds safe numeric bounds.');
+    }
 
-    spentBooked = real ? round6(eth) : 0;
+    spentBooked = real ? ethRounded : 0;
     omrBooked = real ? omr : 0;
     await client.query(
       `INSERT INTO desk_buys (ref, eth_spent, omr_bought, price_eth_per_omr, anchor_eth_per_omr, tx_hash, real)

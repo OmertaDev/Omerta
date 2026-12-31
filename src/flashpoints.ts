@@ -96,14 +96,17 @@ function computePool(
 ): { perHeadCash: number; perHeadRespect: number; pityBonus: number; steelBonus: number } {
   const count = Math.max(1, rows.length);
   const totalPower = rows.reduce((sum, r) => sum + Math.max(5, Number(r.power || 10)), 0);
+  const avgPower = totalPower / count;
+  const powerScale = Math.min(1, Math.pow(Math.max(0, avgPower) / 30, 1.5));
   const fullCrew = count >= FLASHPOINT_ROLES.length;
   const fullBonus = fullCrew ? 1.25 : 1.0;
-  const totalCash = Math.floor((36_000 + Math.min(120_000, totalPower * 120)) * fullBonus);
+  const baseCash = Math.floor(36_000 * powerScale);
+  const totalCash = Math.floor((baseCash + Math.min(120_000, totalPower * 120)) * fullBonus);
   const perHeadCash = Math.floor(totalCash / count);
   const powerRepBonus = Math.min(40, Math.floor(Math.max(0, totalPower - 120) / 10));
-  const baseRep = (fullCrew ? 28 : 16) + powerRepBonus;
+  const baseRep = Math.max(4, Math.round((fullCrew ? 28 : 16) * powerScale)) + powerRepBonus;
   const perHeadRespect = Math.round(baseRep * (weekendSurge ? 1.5 : 1));
-  const pityBonus = (fullCrew ? 2 : 1) + (weekendSurge ? 1 : 0);
+  const pityBonus = avgPower >= 15 ? (fullCrew ? 2 : 1) + (weekendSurge ? 1 : 0) : 0;
   const steelBonus = fullCrew ? 1 : 0;
   return { perHeadCash, perHeadRespect, pityBonus, steelBonus };
 }
@@ -114,6 +117,7 @@ async function settleSlotInClient(
   activeCh: CharacterRecord | null,
   notifyFn?: ActionContext['notify'],
 ): Promise<{ settled: boolean; payoutCash: number; payoutRespect: number; paidCount: number }> {
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('flashpoint_coop:' || $1::text))", [String(slot)]);
   const rows = (await client.query(
     'SELECT * FROM flashpoint_contributions WHERE slot=$1 AND NOT settled ORDER BY role_id ASC FOR UPDATE',
     [slot],
@@ -360,6 +364,9 @@ export async function joinFlashpointCoop(
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before joining a Flashpoint Co-op.');
   if (witproActive(ch)) throw new GameError('witpro', 'Cannot work a Flashpoint Co-op from witness protection.');
 
+  if (typeof roleIdInput === 'string' && roleIdInput.includes('\0')) {
+    throw new GameError('bad_request', 'Invalid control character in input.');
+  }
   const role = roleDefOf(roleIdInput);
   if (!role) {
     throw new GameError('bad_role', `Valid Flashpoint roles: ${FLASHPOINT_ROLES.map((r) => r.id).join(', ')}.`);
@@ -373,6 +380,7 @@ export async function joinFlashpointCoop(
     throw new GameError('nerve', `Joining the Flashpoint Co-op takes ${FLASHPOINT_COOP_NERVE} nerve.`);
   }
 
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('flashpoint_coop:' || $1::text))", [String(fp.slot)]);
   const existing = (await client.query(
     'SELECT * FROM flashpoint_contributions WHERE slot=$1 ORDER BY role_id ASC FOR UPDATE',
     [fp.slot],
@@ -389,14 +397,25 @@ export async function joinFlashpointCoop(
   }
 
   const power = powerOf(ch, role);
-  ch.nerve = Number(ch.nerve || 0) - FLASHPOINT_COOP_NERVE;
 
-  await client.query(
-    `INSERT INTO flashpoint_contributions
-       (slot, role_id, character_id, account_id, character_name, district, power)
-     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-    [fp.slot, role.id, String(ch.id), String(h.accountId), String(ch.name), fp.districtId, power],
-  );
+  await client.query('SAVEPOINT fp_coop_ins');
+  try {
+    await client.query(
+      `INSERT INTO flashpoint_contributions
+         (slot, role_id, character_id, account_id, character_name, district, power)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [fp.slot, role.id, String(ch.id), String(h.accountId), String(ch.name), fp.districtId, power],
+    );
+    await client.query('RELEASE SAVEPOINT fp_coop_ins');
+  } catch (err: unknown) {
+    await client.query('ROLLBACK TO SAVEPOINT fp_coop_ins').catch(() => {});
+    const pgCode = (err as { code?: string } | null)?.code;
+    if (pgCode === '23505') {
+      throw new GameError('role_taken', `${role.name} was just claimed — pick another open role.`);
+    }
+    throw err;
+  }
+  ch.nerve = Number(ch.nerve || 0) - FLASHPOINT_COOP_NERVE;
 
   const filled = existing.length + 1;
   let settled = false;

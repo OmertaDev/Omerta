@@ -376,8 +376,12 @@ export function register(
   app.post('/v1/gangs/war/action', { preHandler: auth }, async (req: DomainValue) => {
     const accountId = (req as AuthRequest).user.sub;
     const actionId = req.body?.actionId ?? req.body?.action;
+    const prelockedMvpChars = new Set<string>();
+    const prelockedMvpAccounts = new Set<string>();
     const cartelMvpLocks = {
       beforeCharacterLock: async (client: PoolClientLike) => {
+        prelockedMvpChars.clear();
+        prelockedMvpAccounts.clear();
         const me = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
         if (!me?.id) return null;
         const gm = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [me.id])).rows[0] as { gang_id?: string } | undefined;
@@ -385,16 +389,31 @@ export function register(
         const gRow = (await client.query('SELECT cartel_war_id FROM gangs WHERE id=$1', [gm.gang_id])).rows[0] as { cartel_war_id?: string | null } | undefined;
         if (!gRow?.cartel_war_id) return null;
         const mvpRows = (await client.query(
-          'SELECT character_id FROM family_war_contributions WHERE war_id=$1 AND gang_id=$2',
+          `SELECT fwc.character_id, c.account_id
+             FROM family_war_contributions fwc
+             JOIN characters c ON c.id = fwc.character_id AND c.alive
+            WHERE fwc.war_id=$1 AND fwc.gang_id=$2`,
           [gRow.cartel_war_id, gm.gang_id],
-        )).rows as Array<{ character_id?: string }>;
-        const ids = [...new Set([String(me.id), ...mvpRows.map((r) => String(r.character_id || '')).filter(Boolean)])].sort();
-        for (const cid of ids) await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        )).rows as Array<{ character_id?: string; account_id?: string }>;
+        const charIds = [...new Set([String(me.id), ...mvpRows.map((r) => String(r.character_id || '')).filter(Boolean)])].sort();
+        const acctIds = [...new Set([String(accountId), ...mvpRows.map((r) => String(r.account_id || '')).filter(Boolean)])].sort();
+        for (const cid of charIds) {
+          await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+          prelockedMvpChars.add(cid);
+        }
+        for (const aid of acctIds) {
+          await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
+          prelockedMvpAccounts.add(aid);
+        }
         return null;
       },
     };
     const useLocker = req.body?.useLocker === true;
     return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      executeWarAction(ch, actionId, client, h, { useLocker }), cartelMvpLocks);
+      executeWarAction(ch, actionId, client, h, {
+        useLocker,
+        prelockedCartelMvpChars: prelockedMvpChars,
+        prelockedCartelMvpAccounts: prelockedMvpAccounts,
+      }), cartelMvpLocks);
   });
 }

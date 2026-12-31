@@ -7,6 +7,7 @@ import { GameError, bus, npcTier, bumpStanding, bumpMastery, masteryFx, gainResp
 import { takeBoundedAccountDailyClaim } from './accountdaily.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { neonSpeakeasyCompOf, recordNeonDenPatronage } from './speakeasy.ts';
+import { assertNoPendingTruceOffer } from './social/shared.ts';
 import { CASINO, UNDERWORLD, MASTERY, POPULATION, numbersDrawOf, dayOf, weekOf, levelOf, hash01, MARKET_SEED, ACCESS_STAKE, jailed, hospitalized, safeHoused, witproActive, usd, districtName, energyCapOf, assetEnergyCap, ladderFx } from './rules.ts';
 
 const d6 = () => 1 + Math.floor(Math.random() * 6);
@@ -60,6 +61,37 @@ async function takeHouse(client: PoolClientLike, h: ActionContext, tax: DomainVa
 }
 async function bumpVolume(client: PoolClientLike, amt: DomainValue) {
   await client.query('UPDATE den_volume SET total = total + $1 WHERE id=1', [amt]);
+}
+
+function assertAtDen(ch: CharacterRecord, action = 'play the den') {
+  if (jailed(ch)) throw new GameError('jailed', `No ${action} from lockup.`);
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape for the den — see the Doc.");
+  if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
+  if (ch.loc !== CASINO.DISTRICT) {
+    throw new GameError('district', `The den runs on ${districtName(CASINO.DISTRICT)} — the cage is where the lights are.`, { district: CASINO.DISTRICT });
+  }
+}
+
+async function assertNotSameFamilyOrCrew(
+  client: PoolClientLike,
+  ch: CharacterRecord,
+  counterparty: CharacterRecord,
+  h: ActionContext,
+): Promise<void> {
+  if (h.owned?.gangId && h.victimOwned?.gangId === h.owned.gangId) {
+    throw new GameError('family', "They're family — no family action in the back room.");
+  }
+  const sameCrew = (await client.query(
+    `SELECT 1 FROM crew_members cm1
+       JOIN crew_members cm2 ON cm2.crew_id = cm1.crew_id
+      WHERE cm1.account_id=$1 AND cm2.account_id=$2
+      LIMIT 1`,
+    [ch.account_id, counterparty.account_id],
+  )).rows[0];
+  if (sameCrew) {
+    throw new GameError('crew', "They're in your crew — no crew action in the back room.");
+  }
 }
 
 function gateBet(ch: CharacterRecord, amount: DomainValue, min: DomainValue, max: DomainValue, roomTerms?: DomainValue) {
@@ -245,6 +277,7 @@ export async function pvpDice(ch: CharacterRecord, fader: DomainValue, amount: D
   if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The back room is on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
   const houseStandin = !fader;
   if (!houseStandin && fader.id === ch.id) throw new GameError('self', "You can't fade your own action."); // defense-in-depth: withTwoCharacters already throws self (one alive char/account) — explicit like every sibling
+  if (!houseStandin) await assertNotSameFamilyOrCrew(client, ch, fader as CharacterRecord, h);
   const rawLimit = houseStandin ? HOUSE_FADE_CAP : (fader.fade_limit != null ? Math.floor(Number(fader.fade_limit)) : 0);
   const hostCap = houseStandin
     ? HOUSE_FADE_CAP
@@ -344,6 +377,7 @@ export async function betFight(ch: CharacterRecord, side: DomainValue, amount: D
 }
 
 export async function claimFight(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertAtDen(ch, 'claiming fight tickets');
   const now = weekOf();
   const bets = (await client.query('SELECT * FROM fight_bets WHERE character_id=$1 AND week < $2 FOR UPDATE', [ch.id, now])).rows;
   if (!bets.length) return { ok: true, settled: 0, won: 0 };
@@ -384,6 +418,7 @@ export async function fixFight(ch: CharacterRecord, winner: DomainValue, client:
   const week = weekOf();
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  await assertNoPendingTruceOffer(client, h.owned.gangId);
   const gm = (await client.query('SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2', [h.owned.gangId, ch.id])).rows[0];
   if (!gm || (gm.role !== 'boss' && gm.role !== 'underboss'))
     throw new GameError('rank', 'Only the boss or underboss buys a referee.');
@@ -459,7 +494,7 @@ export async function betTrack(ch: CharacterRecord, race: DomainValue, runner: D
   const idx = Math.floor(Number(runner));
   const day = dayOf();
   const field: DomainValue = trackFieldOf(race, day, await entriesFor(client, race, day)); // the merged field (NPC + player entries)
-  if (!(idx >= 0 && idx < field.length)) throw new GameError('runner', `Pick a post, 1 through ${field.length}.`);
+  if (!(idx >= 0 && idx < field.length)) throw new GameError('runner', `Pick a runner index 0 through ${field.length - 1} (or post 1 through ${field.length}).`);
   const existing = (await client.query('SELECT 1 FROM track_bets WHERE character_id=$1 AND day=$2 AND race=$3', [ch.id, day, race])).rows[0];
   if (existing) throw new GameError('bet', 'One ticket a race — the window knows your face.');
   const pick = field[idx];
@@ -472,6 +507,7 @@ export async function betTrack(ch: CharacterRecord, race: DomainValue, runner: D
 }
 
 export async function claimTrack(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertAtDen(ch, 'claiming track tickets');
   const today = dayOf();
   const bets = (await client.query('SELECT * FROM track_bets WHERE character_id=$1 AND day < $2 FOR UPDATE', [ch.id, today])).rows;
   if (!bets.length) return { ok: true, settled: 0, won: 0, refunded: 0 };
@@ -856,6 +892,7 @@ export async function playNumbers(ch: CharacterRecord, pick: DomainValue, amount
 }
 
 export async function claimNumbers(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertAtDen(ch, 'claiming numbers tickets');
   const today = dayOf();
   const tickets = (await client.query('SELECT * FROM numbers_tickets WHERE character_id=$1 AND day < $2 FOR UPDATE', [ch.id, today])).rows;
   if (!tickets.length) return { ok: true, settled: 0, won: 0 };
@@ -1102,6 +1139,7 @@ export async function playPoker(ch: CharacterRecord, dealer: DomainValue, amount
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (ch.loc !== CASINO.DISTRICT) throw new GameError('district', `The table is on ${districtName(CASINO.DISTRICT)}.`, { district: CASINO.DISTRICT });
   if (dealer.id === ch.id) throw new GameError('self', "You can't play your own table."); // defense-in-depth: withTwoCharacters already throws self — explicit like every sibling
+  await assertNotSameFamilyOrCrew(client, ch, dealer as CharacterRecord, h);
   const rawLimit = dealer.poker_limit != null ? Math.floor(Number(dealer.poker_limit)) : 0;
   const hostCap = (await hasVelvetPass(client, dealer.account_id)) ? CASINO.HIGH_MAX : CASINO.MAX_BET;
   const limit = Math.min(rawLimit, hostCap);
@@ -1113,6 +1151,10 @@ export async function playPoker(ch: CharacterRecord, dealer: DomainValue, amount
   if (amt > limit) throw new GameError('limit', `They'll only play up to ${usd(limit)}.`);
   if (Number(ch.cash) < amt) throw new GameError('cash', 'Not that much in pocket.');
   if (Number(dealer.cash) < amt) throw new GameError('their_cash', "They can't cover it right now.");
+  if (npcTier(h, 'madame') < 1) {
+    if (Number(ch.nerve) < CASINO.DICE_NERVE) throw new GameError('nerve', 'Even cards take nerve.');
+    ch.nerve = Number(ch.nerve) - CASINO.DICE_NERVE;
+  }
 
   const { a, b, board } = dealPoker();
   const chScore = best7([...a, ...board]), dlScore = best7([...b, ...board]);
@@ -1132,7 +1174,9 @@ export async function playPoker(ch: CharacterRecord, dealer: DomainValue, amount
     await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(rake / 2)]);
     result = win ? 'win' : 'loss';
   }
-  await bumpStanding(client, h, ch, 'madame', 3, { action: 'fade' }); // back-room action is her favorite kind
+  if (result !== 'push') {
+    await bumpStanding(client, h, ch, 'madame', 3, { action: 'fade' }); // back-room action is her favorite kind
+  }
   await h.rngLog(client, ch.id, `casino:poker:${dealer.id}`, chScore[0], `${result} you[${handName(chScore)}] them[${handName(dlScore)}]`);
   await h.notify(client, dealer.id, 'poker_hand', { from: ch.name, amount: amt, theyWon: result === 'loss' });
   await h.track(client, ch.account_id, 'casino', { game: 'poker', amt, result });
@@ -1543,7 +1587,7 @@ export async function denInfo(pool: DbPool, characterId: DomainValue) {
     jackpot: { pot: Math.floor(Number((await pool.query('SELECT jackpot FROM den_volume WHERE id=1')).rows[0]?.jackpot || 0)),
       feedBps: CASINO.JACKPOT_BPS, winBps: CASINO.JACKPOT_WIN_BPS },
     tickets,
-    fight: { ...boutOf(week), max: vpActive ? 50000 : CASINO.FIGHT_MAX, myBets: bet },
+    fight: { ...boutOf(week), max: CASINO.FIGHT_MAX, myBets: bet },
     track: { ...(await trackCard(pool, today)), minBet: CASINO.TRACK.MIN_BET, maxBet: CASINO.TRACK.MAX_BET, edgeBps: Math.round(CASINO.TRACK.EDGE * 10000),
       playerSlots: CASINO.TRACK.PLAYER_SLOTS, entryFee: CASINO.TRACK.ENTRY_FEE, myBets: trackBets, myEntries: myTrackEntries },
     backroom: { rakeBps: CASINO.PVP_RAKE_BPS, faders },

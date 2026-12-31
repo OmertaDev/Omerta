@@ -9,6 +9,12 @@ export function landingLoader() {
     delete document.documentElement.dataset.retroTheme;
   } catch { /* ignore */ }
   const $ = selector => document.querySelector(selector);
+  const readNonce = el => (el && (el.nonce || el.getAttribute?.('nonce'))) || '';
+  const detectCspNonce = () => readNonce(document.currentScript)
+    || readNonce(Array.from(document.scripts || []).find(s => readNonce(s)))
+    || readNonce(document.querySelector?.('script[nonce], style[nonce]'))
+    || '';
+  const cspNonce = detectCspNonce();
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const entries = '#btn-guest, #btn-guest2, #btn-xoauth, #btn-hero-xoauth, #btn-provider, #btn-wallet-onboard, #btn-recover, #btn-email-start, #btn-email-verify';
   const status = $('#guest-status');
@@ -35,7 +41,11 @@ export function landingLoader() {
         finish(err);
       }, 10000);
       if (stylesheet) { node.rel = 'stylesheet'; node.href = url; }
-      else { node.async = false; node.src = url; }
+      else {
+        node.async = false; node.src = url;
+        const activeNonce = cspNonce || detectCspNonce();
+        if (activeNonce) node.nonce = activeNonce;
+      }
       node.onload = () => finish();
       node.onerror = () => finish(new Error('An interface asset could not load.'));
       if (stylesheet && beforeNode && beforeNode.parentNode) beforeNode.before(node);
@@ -650,7 +660,11 @@ export function landingLoader() {
       const program = await response.text();
       unmount();
       partial = true;
-      const script = document.createElement('script'); script.textContent = program; document.body.append(script);
+      const script = document.createElement('script');
+      const activeNonce = cspNonce || detectCspNonce();
+      if (activeNonce) script.nonce = activeNonce;
+      script.textContent = program;
+      document.body.append(script);
       if (window.OmertaGameReady !== true) { partial = true; throw new Error('The game did not complete initialization.'); }
       void loadAux(landingLink);
       await window.OmertaGameBoot;
@@ -674,6 +688,7 @@ export function landingLoader() {
   const fragment = new URLSearchParams(location.hash.slice(1));
   restore ||= ['token', 'claimed', 'autherr', 'emailVerify'].some(key => fragment.has(key));
   window.OmertaLandingReady = true;
+  window.OmertaLandingTransport?.loaded?.();
   if (restore) void openCity(null);
   else {
     fetch('/site-entry.json', { credentials: 'omit', referrerPolicy: 'no-referrer' })

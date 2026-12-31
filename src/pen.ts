@@ -19,6 +19,7 @@ const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * 
 const insideOnly = (ch: CharacterRecord) => {
   if (!jailed(ch)) throw new GameError('free', "You're on the outside — the Pen is closed to you.");
   if (inHole(ch)) throw new GameError('hole', "You're in the hole — no yard, no commissary, no calls.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're on the infirmary cot — recover first.");
 };
 const activeYardEvent = (day = dayOf()) => process.env.PEN_YARD_EVENT ? yardEventById(process.env.PEN_YARD_EVENT) : yardEventOf(day);
 
@@ -116,6 +117,7 @@ export async function workYard(ch: CharacterRecord, client: PoolClientLike, h: A
   const cutMs = PEN.WORK_CUT_S * 1000;
   const left = new Date(ch.jail_until).getTime() - Date.now();
   ch.jail_until = new Date(Date.now() + Math.max(0, left - cutMs));
+  if (!jailed(ch)) await detachFreedInmateFromBreaks(client, ch.id);
   const cutSeconds = Math.min(PEN.WORK_CUT_S, Math.max(0, Math.round(left / 1000)));
   return { ok: true, pay, cutSeconds, sentenceSeconds: jailSecondsLeft(ch) };
 }
@@ -210,6 +212,7 @@ export async function yardTalk(ch: CharacterRecord, client: PoolClientLike, h: A
   } else if (c.effect === 'shortcut') {
     const left = new Date(ch.jail_until).getTime() - Date.now();
     ch.jail_until = new Date(Date.now() + Math.max(0, left - PEN.TALK_CUT_S * 1000));
+    if (!jailed(ch)) await detachFreedInmateFromBreaks(client, ch.id);
     Object.assign(out, { cutSeconds: Math.min(PEN.TALK_CUT_S, Math.max(0, Math.round(left / 1000))),
       sentenceSeconds: jailSecondsLeft(ch) });
   } else {
@@ -270,6 +273,7 @@ export async function smuggleCutkit(ch: CharacterRecord, inmate: CharacterRecord
     if (trimMs > 0) {
       inmate.jail_until = new Date(Date.now() + Math.max(0, leftMs - trimMs));
       legalCutSeconds = Math.round(trimMs / 1000);
+      if (!jailed(inmate)) await detachFreedInmateFromBreaks(client, inmate.id);
     }
   }
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cost]); // singleton street_tax LAST
@@ -333,6 +337,7 @@ export async function bribeGuard(ch: CharacterRecord, seconds: DomainValue, clie
   if (Number(ch.cash) < cost) throw new GameError('cash', `Cutting ${cut}s costs ${usd(cost)}.`);
   ch.cash = Number(ch.cash) - cost;
   ch.jail_until = new Date(new Date(ch.jail_until).getTime() - cut * 1000);
+  if (!jailed(ch)) await detachFreedInmateFromBreaks(client, ch.id);
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cost]);
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'pen:bribe' });
   return { ok: true, cost, cutSeconds: cut, sentenceSeconds: jailSecondsLeft(ch) };
@@ -373,6 +378,7 @@ export async function attemptBreak(ch: CharacterRecord, client: PoolClientLike, 
       holeSeconds: Math.max(0, Math.ceil((new Date(ch.hole_until).getTime() - Date.now()) / 1000)), sentenceSeconds: jailSecondsLeft(ch) };
   }
   ch.jail_until = null;
+  await detachFreedInmateFromBreaks(client, ch.id);
   const wantedMs = process.env.PEN_BREAK_P != null
     ? PEN.FUGITIVE_MS
     : Math.min(PEN.FUGITIVE_MS, Math.max(30 * 60 * 1000, remainingJailSec * 12 * 1000));
@@ -405,6 +411,25 @@ async function activeBreak(client: PoolClientLike, chId: DomainValue) {
   return (await client.query(
     `SELECT m.break_id FROM pen_break_members m JOIN pen_breaks b ON b.id = m.break_id
       WHERE m.character_id=$1 AND b.status='planning'`, [chId])).rows[0] || null;
+}
+
+export async function detachFreedInmateFromBreaks(client: PoolClientLike, characterId: unknown): Promise<void> {
+  const plans = (await client.query(
+    `SELECT b.id, b.leader_character FROM pen_break_members m
+       JOIN pen_breaks b ON b.id = m.break_id
+      WHERE m.character_id=$1 AND b.status='planning'`,
+    [characterId],
+  )).rows as Array<{ id: string; leader_character: string }>;
+  for (const p of plans) {
+    if (String(p.leader_character) === String(characterId)) {
+      const held = await contrabandOf(client, characterId);
+      await setContraband(client, characterId, 'cutkit', (held.cutkit || 0) + 1);
+      await client.query("UPDATE pen_breaks SET status='abandoned' WHERE id=$1", [p.id]);
+      await client.query('DELETE FROM pen_break_members WHERE break_id=$1', [p.id]);
+    } else {
+      await client.query('DELETE FROM pen_break_members WHERE break_id=$1 AND character_id=$2', [p.id, characterId]);
+    }
+  }
 }
 
 export async function planBreak(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
@@ -495,9 +520,13 @@ export async function executeBreak(ch: CharacterRecord, breakId: DomainValue, cl
   if (coopStale(pre)) throw new GameError('stale', 'That plan went cold — walk away and start fresh.');
   const preIds = (await client.query('SELECT character_id FROM pen_break_members WHERE break_id=$1', [breakId])).rows.map((r: DomainValue) => r.character_id);
   const others: DomainRow = {};
+  const staleIds: string[] = [];
   for (const id of preIds.filter((id: DomainValue) => id !== ch.id).sort()) {
     const r = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [id])).rows[0];
-    if (!r) throw new GameError('crew_gone', 'One of the crew is in the ground. Recrew.');
+    if (!r || !jailed(r)) {
+      staleIds.push(String(id));
+      continue;
+    }
     others[id] = r;
   }
   const row = (await client.query("SELECT * FROM pen_breaks WHERE id=$1 AND status='planning' FOR UPDATE", [breakId])).rows[0];
@@ -505,8 +534,13 @@ export async function executeBreak(ch: CharacterRecord, breakId: DomainValue, cl
   const members = (await client.query('SELECT character_id FROM pen_break_members WHERE break_id=$1', [breakId])).rows.map((r: DomainValue) => r.character_id);
   if (members.slice().sort().join() !== [...preIds].sort().join())
     throw new GameError('crew_changed', 'The crew shifted under you — call the go again.');
-  if (members.length < PEN.COOP_MIN) throw new GameError('crew_short', `A break needs at least ${PEN.COOP_MIN} — you have ${members.length}.`);
+  if (staleIds.length) {
+    for (const sid of staleIds) {
+      await client.query('DELETE FROM pen_break_members WHERE break_id=$1 AND character_id=$2', [breakId, sid]);
+    }
+  }
   const crewRows = [ch, ...Object.values(others)];
+  if (crewRows.length < PEN.COOP_MIN) throw new GameError('crew_short', `A break needs at least ${PEN.COOP_MIN} — you have ${crewRows.length}.`);
   for (const m of crewRows) {
     if (!jailed(m)) throw new GameError('crew_free', 'One of the crew already walked — recrew.');
     if (inHole(m)) throw new GameError('crew_hole', "One of the crew is in the hole — nobody moves without them.");
@@ -624,6 +658,7 @@ export async function sweepStaleBreaks(pool: DbPool) {
 
 export async function shank(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   insideOnly(ch);
+  if (safeHoused(ch)) throw new GameError('safe', "You're off the grid — no shanking from a safehouse.");
   if (penSafe(ch)) throw new GameError('safe', "You're under the yard boss's protection — take it or hunt, not both.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no shanking under marshal cover.");
   if (hospitalized(ch)) throw new GameError('hosp_self', "You're on the infirmary cot — you're not walking the yard tonight.");

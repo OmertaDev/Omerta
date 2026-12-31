@@ -277,7 +277,7 @@ curl -sX POST https://www.omerta.fun/v1/character -H "authorization: Bearer $AGE
 
 <script>
 const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let snapshotTime = null;
 let arenaLoading = false;
 async function loadArena() {

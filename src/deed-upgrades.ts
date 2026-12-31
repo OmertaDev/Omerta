@@ -1,5 +1,5 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
-import { GameError } from './game.ts';
+import { GameError, assertStreetActor } from './game.ts';
 import { DEED_UPGRADES, BROKERS, ACTIVITY, activityQualifies, deedRenown, dayOf } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 
@@ -46,7 +46,7 @@ export async function upgradeBoard(client: PoolClientLike, accountId: DomainValu
   const gains = Object.fromEntries(activity.map((r: DomainValue) => [r.tag, Number(r.n)]));
   const a = (await client.query('SELECT agent_flag, npc_flag, omr FROM account_persistent WHERE account_id=$1', [accountId])).rows[0] || {};
   const activityQualified = !(ACTIVITY.EXCLUDE_AGENTS && a.agent_flag) && !(ACTIVITY.EXCLUDE_NPC && a.npc_flag) && activityQualifies(gains);
-  const history = d ? (await client.query('SELECT kind FROM street_deed_history WHERE account_id=$1', [d.account_id])).rows : [];
+  const history = d ? (await client.query('SELECT kind FROM street_deed_history WHERE account_id=$1', [accountId])).rows : [];
   const nextTier = DEED_UPGRADES[level] || null;
   const blocked = !d ? 'not_deed_owner' : d.sale_price != null ? 'deed_listed' : !activityQualified ? 'not_enough_play' : nextTier && deedRenown(history) < nextTier.minRenown ? 'not_enough_renown' : nextTier && Number(a.omr || 0) < nextTier.costOmr ? 'insufficient_omr' : null;
   return { deedName: d?.name || null, level, maxLevel: 5, bonusBps: Number(events[0]?.bonus_bps || 0), effectiveBonusBps,
@@ -55,6 +55,7 @@ export async function upgradeBoard(client: PoolClientLike, accountId: DomainValu
     activityQualified, account: { omr: Number(a.omr || 0) }, canUpgrade: !!nextTier && !blocked };
 }
 export async function upgradeDeed(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { msgs: { jailed: 'No upgrading a street deed from lockup.' } });
   if (typeof body?.deedName !== 'string' || !body.deedName) throw new GameError('deed_name', 'Identify the deed before spending.');
   if (!Number.isInteger(body?.expectedLevel) || body.expectedLevel < 0 || body.expectedLevel > 4)
     throw new GameError('expected_level', 'Send the current deed upgrade level before spending.');

@@ -123,7 +123,11 @@ let gA, gB, bossA, bossB;
   let r = await call('POST', `/v1/diplomacy/coalition/${gB}`, { token: cc.token });
   assert.equal(r.code, 200, `form coalition vs dominant: ${JSON.stringify(r.body)}`);
   const coalId = r.body.id;
-  // one member = not yet armed (needs COALITION_MIN). bossA joins (its pact is broken now).
+  // one member = not yet armed (needs COALITION_MIN). While oathbroken, bossA is barred from joining.
+  r = await call('POST', `/v1/diplomacy/coalition/${coalId}/join`, { token: bossA.token });
+  assert.equal(r.body?.error, 'oathbreaker', `an oathbreaker cannot join a coalition: ${JSON.stringify(r.body)}`);
+  // once the oathbreaker mark fades, bossA joins and arms the coalition
+  await pool.query(`UPDATE gangs SET oathbreaker_until=NULL WHERE id='${gA}'`);
   r = await call('POST', `/v1/diplomacy/coalition/${coalId}/join`, { token: bossA.token });
   assert.equal(r.code, 200, `join coalition: ${JSON.stringify(r.body)}`);
   assert.ok(r.body.armed, 'two members arms the coalition');

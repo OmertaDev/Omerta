@@ -56,7 +56,8 @@ export async function spawnResident(client: PoolClientLike, opts: DomainValue = 
   let name: DomainValue = null;
   for (let i = 0; i < 6 && !name; i++) {
     const cand = `${pick(NPC_FIRST)} ${pick(NPC_LAST)}`;
-    const taken = (await client.query('SELECT 1 FROM characters WHERE name=$1 AND alive LIMIT 1', [cand])).rows.length;
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('char_name:' || LOWER($1::text)))", [cand]);
+    const taken = (await client.query('SELECT 1 FROM characters WHERE LOWER(name)=LOWER($1) AND alive LIMIT 1', [cand])).rows.length;
     if (!taken) name = cand;
   }
   if (!name) return null;
@@ -842,7 +843,13 @@ async function foundNpcFamily(client: PoolClientLike) {
   const minLvl = Math.min(...lvls.map((b: DomainValue) => b.lvl[0]));
   const inGang = new Set((await client.query('SELECT character_id FROM gang_members')).rows.map((r: DomainValue) => r.character_id));
   const cand = (await client.query(
-    'SELECT * FROM characters WHERE alive AND is_npc AND respect >= $1 ORDER BY cash DESC LIMIT 32',
+    `SELECT * FROM characters
+      WHERE alive AND is_npc AND respect >= $1
+        AND (jail_until IS NULL OR jail_until <= now())
+        AND (hosp_until IS NULL OR hosp_until <= now())
+        AND (safe_until IS NULL OR safe_until <= now())
+        AND (witpro_until IS NULL OR witpro_until <= now())
+      ORDER BY cash DESC LIMIT 32`,
     [respectFor(minLvl)])).rows
     .filter((c: DomainValue) => !inGang.has(c.id) && spendable(c.cash, c.npc_seed) >= M3.GANG_FOUND_COST);
   if (!cand.length) return false;
@@ -866,7 +873,14 @@ async function recruitIntoFamily(client: PoolClientLike, gangId: DomainValue) {
   const n = Number((await client.query('SELECT COUNT(*) n FROM gang_members WHERE gang_id=$1', [gangId])).rows[0].n);
   if (n >= F.MAX_MEMBERS) return false;   // never near GANG_MAX_MEMBERS, so a player always has room
   const cand = (await client.query(
-    'SELECT id FROM characters WHERE alive AND is_npc AND id NOT IN (SELECT character_id FROM gang_members) ORDER BY id LIMIT 1')).rows[0];
+    `SELECT id FROM characters
+      WHERE alive AND is_npc
+        AND (jail_until IS NULL OR jail_until <= now())
+        AND (hosp_until IS NULL OR hosp_until <= now())
+        AND (safe_until IS NULL OR safe_until <= now())
+        AND (witpro_until IS NULL OR witpro_until <= now())
+        AND id NOT IN (SELECT character_id FROM gang_members)
+      ORDER BY id LIMIT 1`)).rows[0];
   if (!cand) return false;
   const ch = (await client.query(
     'SELECT * FROM characters WHERE id=$1 AND alive AND is_npc FOR UPDATE', [cand.id])).rows[0];

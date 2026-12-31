@@ -11,7 +11,8 @@ import type { DbPool, DomainValue, PoolClientLike } from './types.ts';
 import crypto from 'node:crypto';
 import { hashTypedData, recoverTypedDataAddress, parseUnits, isAddress, getAddress, verifyMessage, encodeFunctionData, keccak256, toBytes } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { GameError, ledger, notify } from './game.ts';
+import { GameError, ledger, notify, settleBleedIfDue } from './game.ts';
+import { isCarInOpenGrandPrix } from './races.ts';
 import { reconcileFees } from './fees.ts';
 import { reconcileStore } from './store.ts';
 import { reconcileBonds, bondQuoteBudgetUsage, bondQuoteBudgetAmount } from './bonds.ts';
@@ -25,8 +26,33 @@ import {
 
 const uid = () => crypto.randomUUID();
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
+const MAX_WITHDRAW_OMR = 1e15;
 const isNonZeroAddress = (a: DomainValue) => Boolean(a && isAddress(a) && getAddress(a) !== ZERO_ADDRESS);
 const round6 = (x: DomainValue) => Math.round(Number(x) * 1e6) / 1e6;
+
+function resolveLinkedWithdrawAddress(acct: DomainValue, toAddress: DomainValue, verb = 'withdrawing'): `0x${string}` {
+  const linked = acct?.wallet_address;
+  if (!isNonZeroAddress(linked)) {
+    throw new GameError('wallet', `Link a wallet (SIWE) before ${verb}.`);
+  }
+  const linkedAddr = getAddress(String(linked));
+  if (toAddress != null && String(toAddress).trim() !== '') {
+    if (!isNonZeroAddress(toAddress) || getAddress(String(toAddress)) !== linkedAddr) {
+      throw new GameError('wallet', 'Withdrawals must go to your SIWE-linked wallet address.');
+    }
+  }
+  return linkedAddr;
+}
+
+async function assertNotBleeding(client: PoolClientLike, accountId: DomainValue) {
+  const bleeding = (await client.query(
+    `SELECT 1 FROM bleed_outs WHERE victim_account=$1 AND status='bleeding' LIMIT 1`,
+    [accountId],
+  )).rows[0];
+  if (bleeding) {
+    throw new GameError('bleeding', "You're bleeding out — wait for a rescue or the end.");
+  }
+}
 const rawRpcTimeout = Number(process.env.CHAIN_RPC_TIMEOUT_MS || 15_000);
 const CHAIN_HTTP_TIMEOUT_MS = Number.isFinite(rawRpcTimeout) && rawRpcTimeout > 0 ? rawRpcTimeout : 15_000;
 
@@ -342,17 +368,34 @@ export async function requestWithdraw(
 ) {
   chainConfig('omr');
   signerAccount();
-  const amt = Math.floor(Number(amount) * 1e6) / 1e6;          // clamp to the ledger's 6-dp precision
-  if (!(amt > 0)) throw new GameError('amount', 'Positive amounts only.');
-  // Check restricted-OMR recipient registration BEFORE taking row locks or non-refundable tolls.
-  let preTo = toAddress;
-  if (!preTo) {
-    const preAcct = (await pool.query('SELECT wallet_address FROM account_persistent WHERE account_id=$1', [accountId])).rows[0];
-    preTo = preAcct?.wallet_address;
+  if (typeof amount === 'boolean' || (typeof amount !== 'number' && (typeof amount !== 'string' || !amount.trim()))) {
+    throw new GameError('amount', 'Positive amounts only.');
   }
-  if (isNonZeroAddress(preTo)) {
-    await verifyRestrictedOmrRecipient(String(preTo), opts);
+  const rawAmt = Number(amount);
+  if (!Number.isFinite(rawAmt) || rawAmt <= 0 || rawAmt > MAX_WITHDRAW_OMR) {
+    throw new GameError('amount', 'Positive amounts only.');
   }
+  const amt = Math.floor(rawAmt * 1e6) / 1e6;          // clamp to the ledger's 6-dp precision
+  if (!(Number.isFinite(amt) && amt > 0)) throw new GameError('amount', 'Positive amounts only.');
+  await settleBleedIfDue(pool, accountId);
+  // Pre-verify eligibility (minted, linked wallet match, balance, not bleeding) BEFORE invoking
+  // outbound RPC recipient checks or taking row locks.
+  const preAcct = (await pool.query(
+    'SELECT minted, omr, wallet_address FROM account_persistent WHERE account_id=$1',
+    [accountId],
+  )).rows[0];
+  if (!preAcct) throw new GameError('no_account', 'No such account.');
+  if (!preAcct.minted) {
+    throw new GameError('not_minted', 'Mint your character with the current ETH fee or an earned mint credit before withdrawing OMR.');
+  }
+  const preTo = resolveLinkedWithdrawAddress(preAcct, toAddress, 'withdrawing $OMR');
+  if (Number(preAcct.omr) < amt) throw new GameError('omr', 'Not that much $OMR.');
+  const preBleed = (await pool.query(
+    `SELECT 1 FROM bleed_outs WHERE victim_account=$1 AND status='bleeding' LIMIT 1`,
+    [accountId],
+  )).rows[0];
+  if (preBleed) throw new GameError('bleeding', "You're bleeding out — wait for a rescue or the end.");
+  await verifyRestrictedOmrRecipient(preTo, opts);
   // THE EXIT TOLL (founder-directed): every withdrawal pays a tax that splits DEV revenue + the
   // community buyback/yield pool (stake_pool — the same pool the 12h buyback funds). The player is
   // debited the GROSS; the voucher signs the NET; the toll is NON-refundable (a cancelled queued
@@ -362,11 +405,12 @@ export async function requestWithdraw(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId]);
+    await assertNotBleeding(client, accountId);
     const acct = (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
     if (!acct) throw new GameError('no_account', 'No such account.');
     if (!acct.minted) throw new GameError('not_minted', 'Mint your character with the current ETH fee or an earned mint credit before withdrawing OMR.');
-    const to = toAddress || acct.wallet_address;
-    if (!isNonZeroAddress(to)) throw new GameError('wallet', 'Link a wallet (SIWE) or pass a valid address first.');
+    const to = resolveLinkedWithdrawAddress(acct, toAddress, 'withdrawing $OMR');
     if (Number(acct.omr) < amt) throw new GameError('omr', 'Not that much $OMR.');
 
     // the flat exit toll + THE EARLY-EXIT SURCHARGE (anti-dump): $OMR younger than the fresh
@@ -437,9 +481,12 @@ export async function requestWithdraw(
 // account → chain_reserve (requestWithdraw's order; serializes with drainQueue on the reserve
 // singleton so a concurrent sign and this cancel can't both resolve the same voucher).
 export async function cancelQueuedWithdraw(pool: DbPool, accountId: DomainValue, voucherId: DomainValue) {
+  await settleBleedIfDue(pool, accountId);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId]);
+    await assertNotBleeding(client, accountId);
     const acct = (await client.query('SELECT omr FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
     if (!acct) throw new GameError('no_account', 'No such account.');
     await client.query('SELECT id FROM chain_reserve WHERE id=1 FOR UPDATE'); // serialize with drainQueue
@@ -462,13 +509,15 @@ export async function cancelQueuedWithdraw(pool: DbPool, accountId: DomainValue,
 // ── Gear withdrawal (mint voucher) — not reserve-bounded; the contract caps supply ──
 export async function requestGearWithdraw(pool: DbPool, accountId: DomainValue, gearId: DomainValue, toAddress: DomainValue) {
   gearNumId(gearId); // validates the class exists
+  await settleBleedIfDue(pool, accountId);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId]);
+    await assertNotBleeding(client, accountId);
     const acct = (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
     if (!acct?.minted) throw new GameError('not_minted', 'Mint your character with the current ETH fee or an earned mint credit before extracting gear.');
-    const to = toAddress || acct?.wallet_address;
-    if (!isNonZeroAddress(to)) throw new GameError('wallet', 'Link a wallet (SIWE) or pass a valid address first.');
+    const to = resolveLinkedWithdrawAddress(acct, toAddress, 'extracting gear');
     const g = (await client.query('SELECT * FROM account_gear WHERE account_id=$1 AND gear_id=$2 FOR UPDATE', [accountId, gearId])).rows[0];
     if (!g) throw new GameError('no_gear', "You don't own that gear.");
     if (g.minted_onchain) throw new GameError('already', 'That gear is already on-chain.');
@@ -504,13 +553,15 @@ export async function requestGearWithdraw(pool: DbPool, accountId: DomainValue, 
 export async function requestItemWithdraw(pool: DbPool, accountId: DomainValue, kind: DomainValue, itemId: DomainValue, toAddress: DomainValue) {
   const k = nftKind(kind);
   if (!k) throw new GameError('bad_kind', 'Nothing of that sort to take on-chain.');
+  await settleBleedIfDue(pool, accountId);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId]);
+    await assertNotBleeding(client, accountId);
     const acct = (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
     if (!acct?.minted) throw new GameError('not_minted', 'Mint your character with the current ETH fee or an earned mint credit before extracting property.');
-    const to = toAddress || acct?.wallet_address;
-    if (!isNonZeroAddress(to)) throw new GameError('wallet', 'Link a wallet (SIWE) or pass a valid address first.');
+    const to = resolveLinkedWithdrawAddress(acct, toAddress, 'extracting property');
     // Two flat queries rather than a locking JOIN: `FOR UPDATE OF` is not parseable by pg-mem (the
     // /v1/gangs precedent), and the lock we need is on the ITEM row anyway. Order is
     // account_persistent (held above) -> the leaf item row, so nothing new enters the lock graph.
@@ -529,6 +580,16 @@ export async function requestItemWithdraw(pool: DbPool, accountId: DomainValue, 
     if (kind === 'car') {
       if (String(holder.getaway_car_id || '') === String(row.id)) {
         throw new GameError('busy', 'Unstage your getaway car before extracting it.');
+      }
+      if (await isCarInOpenGrandPrix(client, row.id)) {
+        throw new GameError('busy', 'That car is entered in the open Grand Prix — wait until the race settles.');
+      }
+      const inConvoy = (await client.query(
+        "SELECT 1 FROM convoy_contracts cc JOIN convoys c ON c.id = cc.convoy_id WHERE cc.lead_car_id=$1 AND c.status IN ('loading','transit') LIMIT 1",
+        [row.id],
+      )).rows[0];
+      if (inConvoy) {
+        throw new GameError('busy', 'That car is running lead escort on an active convoy — collect or cancel it first.');
       }
       const hlRow = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [accountId])).rows[0];
       if (hlRow?.heirloom_car_id && String(hlRow.heirloom_car_id) === String(row.id)) {
@@ -1308,13 +1369,15 @@ export async function requestDynastyMint(pool: DbPool, accountId: DomainValue, t
 export async function requestDeedWithdraw(pool: DbPool, accountId: DomainValue, toAddress: DomainValue, { attest }: DomainValue = {}) {
   const domain = deedChainConfig();  // throws chain_unconfigured if not configured
   const signer = signerAccount();    // throws chain_unconfigured if the signer PK is missing
+  await settleBleedIfDue(pool, accountId);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId]);
+    await assertNotBleeding(client, accountId);
     const acct = (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
     if (!acct?.minted) throw new GameError('not_minted', 'Mint your character with the current ETH fee or an earned mint credit before extracting a Street Deed.');
-    const to = toAddress || acct?.wallet_address;
-    if (!isNonZeroAddress(to)) throw new GameError('wallet', 'Link a wallet (SIWE) or pass a valid address first.');
+    const to = resolveLinkedWithdrawAddress(acct, toAddress, 'extracting a Street Deed');
     const deed = (await client.query('SELECT * FROM street_deeds WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
     if (!deed) throw new GameError('no_deed', "You don't hold a street to take on-chain.");
     if (deed.onchain_token_id) throw new GameError('already', "It's already on-chain (or an extraction is pending).");
@@ -1881,21 +1944,37 @@ export async function walletVerify(pool: DbPool, accountId: DomainValue, address
   catch { ok = false; } // a malformed signature must be a clean rejection, not a 500
   if (!ok) throw new GameError('bad_signature', 'Signature does not match that address.');
   const addr = getAddress(address);
-  const taken = (await pool.query('SELECT account_id FROM account_persistent WHERE wallet_address=$1 AND account_id<>$2', [addr, accountId])).rows[0];
-  if (taken) throw new GameError('wallet_taken', 'That wallet is already linked to another account.');
-  const consumed = await pool.query(
-    'DELETE FROM wallet_challenges WHERE account_id=$1 AND nonce=$2 RETURNING nonce',
-    [accountId, ch.nonce],
-  );
-  if (!consumed.rowCount) throw new GameError('no_challenge', 'Request a challenge first.');
-  // the SELECT above is a TOCTOU — two concurrent verifies of the same wallet both pass it, then
-  // race the UPDATE; the ux_wallet_address unique index rejects the loser. Catch that as a clean
-  // wallet_taken (audit LOW-1) instead of a raw 500. Data integrity was never at risk.
+  const client = await pool.connect();
   try {
-    await pool.query('UPDATE account_persistent SET wallet_address=$2, reward_wallet_since_day=CASE WHEN lower(wallet_address)=lower($2) THEN reward_wallet_since_day ELSE $3 END WHERE account_id=$1', [accountId, addr, dayOf() + 1]);
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('wallet_link:' || LOWER($1::text)))", [addr]);
+    const taken = (await client.query(
+      'SELECT account_id FROM account_persistent WHERE lower(wallet_address)=lower($1) AND account_id<>$2',
+      [addr, accountId],
+    )).rows[0];
+    if (taken) throw new GameError('wallet_taken', 'That wallet is already linked to another account.');
+    const consumed = await client.query(
+      'DELETE FROM wallet_challenges WHERE account_id=$1 AND nonce=$2 RETURNING nonce',
+      [accountId, ch.nonce],
+    );
+    if (!consumed.rowCount) throw new GameError('no_challenge', 'Request a challenge first.');
+    // the SELECT above is serialized by the advisory lock AND backstopped by ux_wallet_address_lower;
+    // catch 23505 as a clean wallet_taken instead of a raw 500.
+    try {
+      await client.query(
+        'UPDATE account_persistent SET wallet_address=$2, reward_wallet_since_day=CASE WHEN lower(wallet_address)=lower($2) THEN reward_wallet_since_day ELSE $3 END WHERE account_id=$1',
+        [accountId, addr, dayOf() + 1],
+      );
+    } catch (e: DomainValue) {
+      if (e?.code === '23505') throw new GameError('wallet_taken', 'That wallet is already linked to another account.');
+      throw e;
+    }
+    await client.query('COMMIT');
   } catch (e: DomainValue) {
-    if (e?.code === '23505') throw new GameError('wallet_taken', 'That wallet is already linked to another account.');
+    await client.query('ROLLBACK').catch(() => {});
     throw e;
+  } finally {
+    client.release();
   }
   // pay-before-link ordering: grant any fees + Store purchases + parked $OMR deposits this wallet made before it was attributable
   const { credited } = await reconcileFees(pool, accountId, addr);

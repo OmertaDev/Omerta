@@ -145,8 +145,17 @@ async function ensureOneHouseAgent(pool: DbPool, spec: DomainValue) {
     )).rows[0];
     if (!living) {
       let chosenName = spec.name;
-      const clash = (await client.query('SELECT 1 FROM characters WHERE name=$1 AND alive LIMIT 1', [chosenName])).rows.length;
-      if (clash) chosenName = `${spec.name.slice(0, 19)} ${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('char_name:' || LOWER($1::text)))", [chosenName]);
+      const clash = (await client.query('SELECT 1 FROM characters WHERE LOWER(name)=LOWER($1) AND alive LIMIT 1', [chosenName])).rows.length;
+      if (clash) {
+        chosenName = `${spec.name.slice(0, 19)} ${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+        await client.query("SELECT pg_advisory_xact_lock(hashtext('char_name:' || LOWER($1::text)))", [chosenName]);
+        const clash2 = (await client.query('SELECT 1 FROM characters WHERE LOWER(name)=LOWER($1) AND alive LIMIT 1', [chosenName])).rows.length;
+        if (clash2) {
+          chosenName = `${spec.name.slice(0, 15)} ${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+          await client.query("SELECT pg_advisory_xact_lock(hashtext('char_name:' || LOWER($1::text)))", [chosenName]);
+        }
+      }
       const loc = DISTRICTS.some((d: DomainValue) => d.id === spec.loc) ? spec.loc : DISTRICTS[0].id;
       await client.query(
         `INSERT INTO characters
@@ -582,7 +591,7 @@ async function runHouseAgentMarketDemand(pool: DbPool, accountIds: DomainValue[]
       });
       if (hlLot) {
         const boughtHl = await G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
-          return HotLoot.buyHotLootListing(ch, hlLot.id, client, h);
+          return HotLoot.buyHotLootListing(ch, hlLot.id, client, h, { allowHouseLiquidity: true });
         }, {
           beforeCharacterLock: async (client: PoolClientLike) => {
             const row = (await client.query(

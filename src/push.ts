@@ -10,8 +10,12 @@ import { uid } from './social/shared.ts';
 export function isPrivateAddr(ip: DomainValue) {
   const s = String(ip).toLowerCase().replace(/^\[|\]$/g, '');
   if (s.includes(':')) {
-    if (s === '::1' || s === '::' || /^fe[89ab][0-9a-f]:/.test(s) || /^f[cd][0-9a-f]{2}:/.test(s)
-      || /^64:ff9b(?::[0-9a-f]{0,4})?:/.test(s) || s.startsWith('fc') || s.startsWith('fd')
+    if (s === '::1' || s === '::' || /^fe[89ab][0-9a-f]:/.test(s) || /^fe[cdef][0-9a-f]:/.test(s)
+      || /^f[cd][0-9a-f]{2}:/.test(s) || /^ff[0-9a-f]{2}:/.test(s)
+      || /^64:ff9b(?::[0-9a-f]{0,4})?:/.test(s) || /^2001:0*db8(?::|$)/.test(s)
+      || /^0*100:(?:0{0,4}:){0,3}:/.test(s) || /^0*100:0{1,4}:0{1,4}:0{1,4}:/.test(s)
+      || /^(?:0{1,4}:){5}(?:0{1,4}|ffff):/.test(s)
+      || s.startsWith('fc') || s.startsWith('fd') || s.startsWith('ff')
       || s.startsWith('::ffff:')) {
       if (s.startsWith('::ffff:')) {
         let m = s.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
@@ -400,8 +404,12 @@ function digest(claimed: DomainValue) {
 const SUBSCRIBED_ACCOUNTS_SQL = `(SELECT DISTINCT account_id FROM push_subscriptions UNION SELECT DISTINCT account_id FROM alert_channels WHERE enabled)`;
 const ALERT_CHANNEL_ACCOUNTS_SQL = `(SELECT DISTINCT account_id FROM alert_channels WHERE enabled)`;
 
-export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowMs?: number; forceCaper?: boolean } = {}) {
-  const subs = (await pool.query(`SELECT account_id FROM ${SUBSCRIBED_ACCOUNTS_SQL} s LIMIT 1`)).rows;
+export async function enqueueMaturedPullNotifications(
+  pool: DbPool,
+  opts: { nowMs?: number; forceCaper?: boolean; includeWebPush?: boolean } = {},
+) {
+  const activeSubsSql = opts?.includeWebPush === false ? ALERT_CHANNEL_ACCOUNTS_SQL : SUBSCRIBED_ACCOUNTS_SQL;
+  const subs = (await pool.query(`SELECT account_id FROM ${activeSubsSql} s LIMIT 1`)).rows;
   if (!subs.length) return 0;
   let inserted = 0;
   const nowMs = Number(opts?.nowMs || Date.now());
@@ -413,7 +421,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     `SELECT b.id AS item_id, b.drug_id, c.id AS character_id
        FROM batches b
        JOIN characters c ON c.id = b.character_id AND c.alive
-       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+       JOIN ${activeSubsSql} ps ON ps.account_id = c.account_id
       WHERE b.done_at <= now()
         AND NOT EXISTS (
           SELECT 1 FROM notifications n
@@ -435,7 +443,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     `SELECT cv.id AS item_id, cv.destination, c.id AS character_id
        FROM convoys cv
        JOIN characters c ON c.id = cv.owner_character AND c.alive
-       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+       JOIN ${activeSubsSql} ps ON ps.account_id = c.account_id
       WHERE cv.status = 'transit' AND cv.arrives_at <= now()
         AND NOT EXISTS (
           SELECT 1 FROM notifications n
@@ -457,7 +465,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     `SELECT bt.id AS item_id, bt.kind, bt.run_route, floor(extract(epoch from bt.run_until))::bigint AS run_epoch, c.id AS character_id
        FROM boats bt
        JOIN characters c ON c.id = bt.character_id AND c.alive
-       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+       JOIN ${activeSubsSql} ps ON ps.account_id = c.account_id
       WHERE bt.run_until IS NOT NULL AND bt.run_until <= now()
         AND NOT EXISTS (
           SELECT 1 FROM notifications n
@@ -481,7 +489,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     `SELECT b.id AS item_id, b.kind, floor(extract(epoch from b.last_collect_at))::bigint AS epoch_s, c.id AS character_id
        FROM businesses b
        JOIN characters c ON c.id = b.character_id AND c.alive
-       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+       JOIN ${activeSubsSql} ps ON ps.account_id = c.account_id
       WHERE b.last_collect_at <= $1::timestamptz - interval '24 hours'
         AND (b.upkeep_at IS NULL OR b.upkeep_at > now() - interval '72 hours')
         AND (b.torched_until IS NULL OR b.torched_until <= now())
@@ -509,7 +517,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     `SELECT h.id AS heist_id, h.job, c.id AS character_id, COUNT(m.character_id)::int AS seat_count
        FROM crew_heists h
        JOIN characters c ON c.id = h.leader_character AND c.alive
-       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+       JOIN ${activeSubsSql} ps ON ps.account_id = c.account_id
        LEFT JOIN crew_heist_members m ON m.heist_id = h.id
       WHERE h.status = 'planning'
         AND NOT EXISTS (
@@ -551,7 +559,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
       `SELECT c.id AS character_id, ap.login_streak
          FROM account_persistent ap
          JOIN characters c ON c.account_id = ap.account_id AND c.alive
-         JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = ap.account_id
+         JOIN ${activeSubsSql} ps ON ps.account_id = ap.account_id
         WHERE NOT COALESCE(ap.agent_flag, false)
           AND NOT COALESCE(ap.npc_flag, false)
           AND ap.login_day = $1
@@ -584,7 +592,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
       `SELECT c.id AS character_id
          FROM account_persistent ap
          JOIN characters c ON c.account_id = ap.account_id AND c.alive
-         JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = ap.account_id
+         JOIN ${activeSubsSql} ps ON ps.account_id = ap.account_id
         WHERE NOT COALESCE(ap.agent_flag, false)
           AND NOT COALESCE(ap.npc_flag, false)
           AND NOT EXISTS (
@@ -610,7 +618,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     `SELECT b.id, b.kind, floor(extract(epoch from b.upkeep_at) / 3600)::bigint AS upkeep_hour, c.id AS character_id
        FROM businesses b
        JOIN characters c ON c.id = b.character_id AND c.alive
-       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+       JOIN ${activeSubsSql} ps ON ps.account_id = c.account_id
       WHERE b.upkeep_at IS NOT NULL
         AND b.upkeep_at < now() - interval '48 hours'
         AND b.upkeep_at >= now() - interval '72 hours'
@@ -636,7 +644,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
   const idleCrews = (await pool.query(
     `SELECT c.id AS character_id, c.crew
        FROM characters c
-       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+       JOIN ${activeSubsSql} ps ON ps.account_id = c.account_id
       WHERE c.alive AND COALESCE(c.crew, 0) > 0
         AND c.crew_paid_at IS NOT NULL
         AND c.crew_paid_at < now() - interval '24 hours'
@@ -659,13 +667,13 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
   }
 
   // 10) Weekly Sunday Wire re-engagement digest (Sundays UTC, subscribed humans inactive >48h, once per week)
-  if (new Date().getUTCDay() === 0) {
-    const sunKey = `sunday:${weekOf()}`;
+  if (nowDate.getUTCDay() === 0) {
+    const sunKey = `sunday:${weekOf(today)}`;
     const lapsed = (await pool.query(
       `SELECT c.id AS character_id,
               (SELECT COUNT(*) FROM businesses b WHERE b.character_id = c.id) AS fronts
          FROM characters c
-         JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+         JOIN ${activeSubsSql} ps ON ps.account_id = c.account_id
          JOIN account_persistent ap ON ap.account_id = c.account_id
         WHERE c.alive AND NOT c.is_npc AND NOT ap.agent_flag
           AND c.last_accrued_at < now() - interval '48 hours'
@@ -702,7 +710,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     const caperTargets = (await pool.query(
       `SELECT c.id AS character_id
          FROM characters c
-         JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+         JOIN ${activeSubsSql} ps ON ps.account_id = c.account_id
          JOIN account_persistent ap ON ap.account_id = c.account_id
         WHERE c.alive AND NOT c.is_npc AND NOT COALESCE(ap.agent_flag, false) AND NOT COALESCE(ap.npc_flag, false)
           AND ($3::boolean OR c.last_accrued_at < now() - interval '2 hours')
@@ -737,7 +745,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
   const restedTargets = (await pool.query(
     `SELECT c.id AS character_id
        FROM characters c
-       JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = c.account_id
+       JOIN ${activeSubsSql} ps ON ps.account_id = c.account_id
        JOIN account_persistent ap ON ap.account_id = c.account_id
       WHERE c.alive AND NOT c.is_npc AND NOT COALESCE(ap.agent_flag, false) AND NOT COALESCE(ap.npc_flag, false)
         AND COALESCE(c.respect, 0) < 1000
@@ -767,7 +775,7 @@ export async function enqueueMaturedPullNotifications(pool: DbPool, opts: { nowM
     `WITH my_best AS (
        SELECT r.account_id, MAX(r.score)::int AS best_score, MAX(r.finished_at) AS best_at
          FROM daily_caper_runs r
-         JOIN ${SUBSCRIBED_ACCOUNTS_SQL} ps ON ps.account_id = r.account_id
+         JOIN ${activeSubsSql} ps ON ps.account_id = r.account_id
          JOIN account_persistent ap ON ap.account_id = r.account_id
         WHERE r.seed_code = $1 AND r.status IN ('completed', 'busted') AND r.score > 0
           AND NOT COALESCE(ap.agent_flag, false) AND NOT COALESCE(ap.npc_flag, false)
@@ -819,7 +827,7 @@ export async function sweepPush(pool: DbPool) {
     const hasChannel = (await pool.query('SELECT 1 FROM alert_channels WHERE enabled LIMIT 1')).rows.length > 0;
     if (!hasChannel) return 0;
   }
-  await enqueueMaturedPullNotifications(pool);
+  await enqueueMaturedPullNotifications(pool, { includeWebPush: configured });
   const types = Object.keys(PUSH_TITLES);
   const inList = types.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',');
   const activeSubsSql = configured ? SUBSCRIBED_ACCOUNTS_SQL : ALERT_CHANNEL_ACCOUNTS_SQL;

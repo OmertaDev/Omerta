@@ -149,7 +149,8 @@
               return `<article><h4>${esc(node.title || node.id || 'Lead')}</h4><p>${esc([place, node.status || 'available'].filter(Boolean).join(' · '))}${kindBadge}</p>${choiceOpts}<button class="act" type="button" data-world-go="fieldwork"${opId ? ` data-world-op="${esc(opId)}"` : graphId ? ` data-world-graph="${esc(graphId)}"` : ''}>${opId ? 'Open Crew operation' : 'Open your investigation'}</button></article>`;
             });
         });
-        const opCards = ops.map(op => {
+        const opCards = ops.map(rawOp => {
+          const op = (rawOp?.operation && typeof rawOp.operation === 'object' && !Array.isArray(rawOp.operation)) ? rawOp.operation : rawOp;
           const opId = op?.operationId || op?.id || '';
           if (!opId) return '';
           const stepCount = list(op.nodes?.length ? op.nodes : op.steps).length;
@@ -245,7 +246,10 @@
       else if (route === '/v1/results') boards.results = body;
       else if (route === '/v1/home') { boards.events = body.cityEvents; boards.results = body.results; }
       else if (/^\/v1\/worldgraph\/mysteries\/[^/]+$/.test(route)) { boards.cases ||= {}; boards.cases[route] = body; }
-      else if (/^\/v1\/worldgraph\/operations\/[^/]+$/.test(route) && !route.endsWith('/role')) { boards.operations ||= {}; boards.operations[route] = body; }
+      else if (/^\/v1\/worldgraph\/operations\/[^/]+$/.test(route) && !route.endsWith('/role')) {
+        boards.operations ||= {};
+        boards.operations[route] = (body.operation && typeof body.operation === 'object' && !Array.isArray(body.operation)) ? body.operation : body;
+      }
       if (route === '/v1/me') {
         const me = body.character || body, current = data(), sample = { id: me.id, at: new Date().toISOString(), level: num(me.level), respect: num(me.respect), trades: Object.fromEntries(list(me.trades).map(track => [track.id, num(track.xp)])) };
         const previous = list(current.samples).at(-1);

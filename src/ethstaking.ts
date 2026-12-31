@@ -48,7 +48,9 @@ function config(env: DomainValue,readFile=fs.readFileSync){
   if(!SUPPORTED_CHAIN_IDS.has(m.chainId)||!vault||!rewards)unavailable();
   const token=address(env.OMR_GAME_TOKEN_ADDRESS),tokenHash=lower(env.OMR_GAME_TOKEN_RUNTIME_HASH);
   if(!HASH.test(tokenHash)||tokenHash===ZERO_HASH)unavailable();
-  const endpoint=new URL(env.CHAIN_RPC_URL);
+  const rpcRaw=env.MARKET_V2_RPC_URL||env.CHAIN_RPC_URL;
+  if(!rpcRaw)unavailable();
+  const endpoint=new URL(rpcRaw);
   if(endpoint.protocol!=='https:'&&!(env.NODE_ENV!=='production'&&endpoint.protocol==='http:'
     &&['127.0.0.1','localhost','[::1]'].includes(endpoint.hostname)))unavailable();
   const rawConf=env.CHAIN_CONFIRMATIONS;

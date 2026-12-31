@@ -256,6 +256,7 @@ await pool.query('DELETE FROM commission_votes');
 await pool.query('DELETE FROM commission_vetoes');
 await pool.query('DELETE FROM commission_overrides');
 await pool.query('DELETE FROM commission_proposals');
+await pool.query("DELETE FROM account_daily_claims WHERE scope LIKE 'commission_%'");
 await pool.query('UPDATE account_persistent SET statecraft=0');
 await pool.query(`UPDATE gangs SET treasury=1000000 WHERE id IN ('${seatGangs.join("','")}')`);
 
@@ -312,6 +313,7 @@ await pool.query('DELETE FROM commission_votes');
 await pool.query('DELETE FROM commission_vetoes');
 await pool.query('DELETE FROM commission_overrides');
 await pool.query('DELETE FROM commission_proposals');
+await pool.query("DELETE FROM account_daily_claims WHERE scope LIKE 'commission_%'");
 await pool.query('UPDATE account_persistent SET statecraft=0');
 await pool.query(`UPDATE gangs SET treasury=500000 WHERE id IN ('${bosses[0].gang}','${bosses[1].gang}')`);
 r = await call('POST', '/v1/commission/propose', { token: bosses[0].token, body: { decree: 'pax' } });

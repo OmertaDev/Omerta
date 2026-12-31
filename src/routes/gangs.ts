@@ -7,6 +7,7 @@ import * as V from '../vanity.ts';
 import * as Exchange from '../exchange.ts';
 import * as Territory from '../territory.ts';
 import * as World from '../world.ts';
+import { createWarBookLockHooks } from '../social/gangs.ts';
 import { publicCacheTtlMs, sendCachedJson } from '../public-cache.ts';
 import {
   CHARTERS,
@@ -18,10 +19,14 @@ import {
   foundationBleedMult,
   foundationBustMult,
   foundationOf,
+  hospitalized,
+  jailed,
   liberationCost,
+  safeHoused,
   sealOf,
   syndicateOf,
   territoryRankOf,
+  witproActive,
   worldNpcOf,
 } from '../rules.ts';
 
@@ -46,6 +51,13 @@ interface TypedRouteApp {
 }
 
 const subOf = (req: FastifyRequest): string => String((req.user as { sub?: string } | undefined)?.sub || '');
+
+function assertGangRouteActor(ch: CharacterRecord, verb: string) {
+  if (jailed(ch)) throw new G.GameError('jailed', `Cannot ${verb} from lockup.`);
+  if (hospitalized(ch)) throw new G.GameError('hosp', `Recover from the hospital before you ${verb}.`);
+  if (safeHoused(ch)) throw new G.GameError('safe', `Surface from the safehouse before you ${verb}.`);
+  if (witproActive(ch)) throw new G.GameError('witpro', `Cannot ${verb} under witness protection.`);
+}
 
 export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSockets, bountyRefundLockHooks }: GangsRouteDeps) {
   const app = rawApp as unknown as TypedRouteApp;
@@ -89,8 +101,12 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
   });
   app.post('/v1/gangs/promote', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.promoteMember(ch, req.body?.characterId, req.body?.role, client, h)));
-  app.post('/v1/gangs/tribute', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.tribute(ch, req.body?.amount, client, h)));
+  app.post('/v1/gangs/tribute', { preHandler: auth }, async (req) => {
+    const sub = subOf(req);
+    const hooks = createWarBookLockHooks(sub);
+    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      S.tribute(ch, req.body?.amount, client, h, hooks.prelocked, hooks.prelockedAccounts), hooks);
+  });
   app.post('/v1/gangs/tribute/omr', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.tributeOmr(ch, req.body?.amount, client, h)));
   app.get('/v1/gangs/bonds', { preHandler: auth }, async (req) =>
@@ -102,10 +118,25 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.buyWarBond(ch, req.params.id, client, h)));
   app.post('/v1/gangs/bonds/:id/repay', { preHandler: auth }, async (req) => {
     const sub = subOf(req);
-    const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [sub])).rows[0];
-    if (!meRow) throw new G.GameError('no_character', 'No living street.');
-    const bond = (await pool.query('SELECT holder_account, holder_character FROM gang_war_bonds WHERE id=$1', [req.params.id])).rows[0];
+    const meRow = (await pool.query(
+      `SELECT c.id, gm.gang_id, gm.role
+         FROM characters c
+         LEFT JOIN gang_members gm ON gm.character_id = c.id
+        WHERE c.account_id=$1 AND c.alive
+        LIMIT 1`,
+      [sub],
+    )).rows[0] as { id?: string; gang_id?: string | null; role?: string | null } | undefined;
+    if (!meRow?.id) throw new G.GameError('no_character', 'No living street.');
+    if (!meRow.gang_id) throw new G.GameError('no_gang', 'You are not in a family.');
+    if (meRow.role !== 'boss' && meRow.role !== 'underboss') {
+      throw new G.GameError('rank', 'Only the boss or underboss repays family war bonds.');
+    }
+    const bond = (await pool.query(
+      'SELECT status, holder_account, holder_character FROM gang_war_bonds WHERE id=$1 AND gang_id=$2',
+      [req.params.id, meRow.gang_id],
+    )).rows[0] as { status?: string; holder_account?: string | null; holder_character?: string | null } | undefined;
     if (!bond) throw new G.GameError('no_bond', 'No such war bond on your family books.');
+    if (bond.status !== 'active') throw new G.GameError('not_active', 'Only an active funded war bond can be repaid.');
     const holder = bond.holder_character
       ? (await pool.query('SELECT id FROM characters WHERE id=$1 AND alive', [bond.holder_character])).rows[0]
       : (bond.holder_account
@@ -122,11 +153,29 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
     const sub = subOf(req);
     const targetId = req.body?.characterId ? String(req.body.characterId) : null;
     const amount = req.body?.amount;
-    const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [sub])).rows[0];
-    if (!meRow) throw new G.GameError('no_character', 'No living street.');
+    const meRow = (await pool.query(
+      `SELECT c.id, gm.gang_id, gm.role
+         FROM characters c
+         LEFT JOIN gang_members gm ON gm.character_id = c.id
+        WHERE c.account_id=$1 AND c.alive
+        LIMIT 1`,
+      [sub],
+    )).rows[0] as { id?: string; gang_id?: string | null; role?: string | null } | undefined;
+    if (!meRow?.id) throw new G.GameError('no_character', 'No living street.');
+    if (!meRow.gang_id) throw new G.GameError('no_gang', 'You are not in a family.');
+    if (meRow.role !== 'boss' && meRow.role !== 'underboss') {
+      throw new G.GameError('rank', 'Only the boss or underboss pays family stipends.');
+    }
     const recipientId = targetId || String(meRow.id);
     if (recipientId === String(meRow.id)) {
       return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.distributeCashStipend(ch, ch, amount, client, h));
+    }
+    const memberRow = (await pool.query(
+      'SELECT 1 FROM gang_members WHERE gang_id=$1 AND character_id=$2',
+      [meRow.gang_id, recipientId],
+    )).rows[0];
+    if (!memberRow) {
+      throw new G.GameError('no_member', 'Stipends only go to made members of your own family.');
     }
     return G.withTwoCharacters(pool, sub, recipientId, (ch: CharacterRecord, recipient: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       S.distributeCashStipend(ch, recipient, amount, client, h), { meet: false });
@@ -134,19 +183,49 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
   app.post('/v1/gangs/stipend', { preHandler: auth }, async (req) => {
     const sub = subOf(req);
     const targetId = req.body?.characterId ? String(req.body.characterId) : null;
-    const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [sub])).rows[0];
-    if (!targetId || (meRow && targetId === String(meRow.id))) {
-      return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-        Exchange.redeemGangStipend(ch, ch, req.body?.amount, client, h));
+    const meRow = (await pool.query(
+      `SELECT c.id, gm.gang_id, gm.role
+         FROM characters c
+         LEFT JOIN gang_members gm ON gm.character_id = c.id
+        WHERE c.account_id=$1 AND c.alive
+        LIMIT 1`,
+      [sub],
+    )).rows[0] as { id?: string; gang_id?: string | null; role?: string | null } | undefined;
+    if (!meRow?.id) throw new G.GameError('no_character', 'Create a character first.');
+    if (!meRow.gang_id) throw new G.GameError('no_gang', 'You are not in a family.');
+    if (meRow.role !== 'boss' && meRow.role !== 'underboss') {
+      throw new G.GameError('rank', 'Only the boss or underboss can issue a family stipend.');
     }
-    return G.withTwoCharacters(pool, sub, targetId, (ch: CharacterRecord, recipient: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      Exchange.redeemGangStipend(ch, recipient, req.body?.amount, client, h), { meet: false, requireKnown: false });
+    if (!targetId || targetId === String(meRow.id)) {
+      return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        assertGangRouteActor(ch, 'issue a family stipend');
+        return Exchange.redeemGangStipend(ch, ch, req.body?.amount, client, h);
+      });
+    }
+    const memberRow = (await pool.query(
+      'SELECT 1 FROM gang_members WHERE gang_id=$1 AND character_id=$2',
+      [meRow.gang_id, targetId],
+    )).rows[0];
+    if (!memberRow) {
+      throw new G.GameError('not_member', 'Recipient is not in your family.');
+    }
+    return G.withTwoCharacters(pool, sub, targetId, (ch: CharacterRecord, recipient: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      assertGangRouteActor(ch, 'issue a family stipend');
+      return Exchange.redeemGangStipend(ch, recipient, req.body?.amount, client, h);
+    }, { meet: false, requireKnown: false });
   });
-  app.post('/v1/gangs/war/truce', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      S.proposeOrAcceptWarTruce(ch, client, h, { action: req.body?.action, reparationsBps: req.body?.reparationsBps })));
-  app.post('/v1/gangs/war/:targetGangId', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.declareWar(ch, req.params.targetGangId, client, h, { mode: req.body?.mode })));
+  app.post('/v1/gangs/war/truce', { preHandler: auth }, async (req) => {
+    const sub = subOf(req);
+    const hooks = createWarBookLockHooks(sub);
+    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      S.proposeOrAcceptWarTruce(ch, client, h, { action: req.body?.action, reparationsBps: req.body?.reparationsBps }, hooks.prelocked, hooks.prelockedAccounts), hooks);
+  });
+  app.post('/v1/gangs/war/:targetGangId', { preHandler: auth }, async (req) => {
+    const sub = subOf(req);
+    const hooks = createWarBookLockHooks(sub, [req.params.targetGangId]);
+    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      S.declareWar(ch, req.params.targetGangId, client, h, { mode: req.body?.mode }, hooks.prelocked, hooks.prelockedAccounts), hooks);
+  });
   app.post('/v1/districts/:id/seize', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.seizeDistrict(ch, req.params.id, client, h)));
   app.post('/v1/districts/:id/watch', { preHandler: auth }, async (req) =>
@@ -171,15 +250,22 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
     bountyRefundLockHooks(req.params.targetId, req.body?.kind, sub));
   });
   app.post('/v1/gangs/contract/:targetId/:kind/cancel', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.cancelFamilyContract(ch, req.params.targetId, req.params.kind, client, h)));
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      assertGangRouteActor(ch, 'cancel a family contract');
+      return S.cancelFamilyContract(ch, req.params.targetId, req.params.kind, client, h);
+    }));
   app.post('/v1/gangs/vanity/color', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => V.recolorGang(ch, req.body?.color, client, h)));
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      V.recolorGang(ch, req.body?.color, client, h)));
   app.post('/v1/gangs/vanity/name', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => V.renameGang(ch, req.body?.name, req.body?.tag, client, h)));
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      V.renameGang(ch, req.body?.name, req.body?.tag, client, h)));
   app.post('/v1/gangs/vanity/seal', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => V.buySeal(ch, client, h)));
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      V.buySeal(ch, client, h)));
   app.post('/v1/gangs/foundation', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => V.buyFoundation(ch, client, h)));
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      V.buyFoundation(ch, client, h)));
   app.post('/v1/gangs/charter/:id', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.chooseCharter(ch, req.params.id, client, h, { currency: req.body?.currency })));
 
@@ -310,19 +396,23 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
             garrison: Math.floor(Number(d.garrison)),
             neighbours: districtNeighbours(d.id),
           };
+          const activeContest = d.contest_until && new Date(String(d.contest_until)).getTime() > Date.now()
+            ? {
+                resolvesSeconds: Math.max(0, Math.round((new Date(String(d.contest_until)).getTime() - Date.now()) / 1000)),
+                families: bidCounts.get(String(d.id)) || 0,
+                momentum: momentumByDistrict.get(String(d.id)) || [],
+              }
+            : null;
           if (d.holder_gang) {
             base.watch = {
               hour: d.watch_hour == null ? null : Number(d.watch_hour),
               windowH: M3.WATCH_WINDOW_H, open: S.onWatch(d), surpriseMult: S.watchMult(d),
             };
             base.claimFloor = (await S.turfQuote(pool, { respect: 0 }, d, null)).cost;
-            base.contest = d.contest_until && new Date(String(d.contest_until)).getTime() > Date.now()
-              ? {
-                  resolvesSeconds: Math.max(0, Math.round((new Date(String(d.contest_until)).getTime() - Date.now()) / 1000)),
-                  families: bidCounts.get(String(d.id)) || 0,
-                  momentum: momentumByDistrict.get(String(d.id)) || [],
-                }
-              : null;
+            base.contest = activeContest;
+          } else if (activeContest) {
+            base.claimFloor = (await S.turfQuote(pool, { respect: 0 }, d, null)).cost;
+            base.contest = activeContest;
           }
           if (d.npc_holder) {
             const fx = worldNpcOf(d.npc_holder);

@@ -8,14 +8,6 @@ export function heistMemberReadiness(member: DomainValue, now = Date.now()) {
   if (member.safe_until && new Date(member.safe_until).getTime() > now) hardBlockers.push('safehouse');
   if (member.witpro_until && new Date(member.witpro_until).getTime() > now) hardBlockers.push('witpro');
   if (member.bleeding) hardBlockers.push('bleeding');
-  if (hardBlockers.length) {
-    return { ready: false, committed, blockers: hardBlockers };
-  }
-  if (committed) return { ready: true, committed: true, blockers: [] };
-  const blockers: DomainValue[] = [];
-  for (const [field, code] of [['jail_until', 'jailed'], ['hosp_until', 'hospitalized'], ['safe_until', 'safehouse']]) {
-    if (member[field] && new Date(member[field]).getTime() > now) blockers.push(code);
-  }
   const cd = !('crew_heist_at' in member)
     ? coolLeft(member.heist_at, now)
     : !member.heist_at
@@ -25,7 +17,15 @@ export function heistMemberReadiness(member: DomainValue, now = Date.now()) {
         : member.solo_heist_at
           ? 0
           : coolLeft(member.heist_at, now);
-  if (cd > 0) blockers.push('cooldown');
+  if (!member.hired && cd > 0) hardBlockers.push('cooldown');
+  if (hardBlockers.length) {
+    return { ready: false, committed, blockers: hardBlockers };
+  }
+  if (committed) return { ready: true, committed: true, blockers: [] };
+  const blockers: DomainValue[] = [];
+  for (const [field, code] of [['jail_until', 'jailed'], ['hosp_until', 'hospitalized'], ['safe_until', 'safehouse']]) {
+    if (member[field] && new Date(member[field]).getTime() > now) blockers.push(code);
+  }
   return { ready: blockers.length === 0, committed: false, blockers };
 }
 

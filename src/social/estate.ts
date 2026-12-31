@@ -84,6 +84,16 @@ export async function collectVictimDeathExternalCharIds(
   for (const r of bountyFunders) {
     if (r.contributor) charIds.add(String(r.contributor));
   }
+  const boxingBettors = (await client.query(
+    `SELECT DISTINCT bb.bettor_char
+       FROM boxing_bets bb
+       JOIN boxing_bouts o ON o.id = bb.bout_id
+      WHERE o.status='booked' AND (o.a_char=$1 OR o.b_char=$1) AND bb.bettor_char IS NOT NULL`,
+    [victimId],
+  )).rows;
+  for (const r of boxingBettors) {
+    if (r.bettor_char) charIds.add(String(r.bettor_char));
+  }
   return [...charIds].sort();
 }
 
@@ -163,11 +173,12 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   acct.prestige = Number(acct.prestige) + legacy;
   if (!isVoluntaryRetire) acct.deaths = Number(acct.deaths) + 1;
   const estateLootRate = opts.loot ? Math.min(0.5, M3.CASH_LOOT_RATE * (seasonModOf().lootMult || 1) * (opts.bloodOathMult || 1)) : 0;
-  // Wave 27 #37 + Wave 28 #48: Refund/settle open collateral_loan_requests and live auction bids BEFORE computing deathDuty.
+  // Wave 27 #37 + Wave 28 #48 + D3-003/D4-001: Refund/settle open collateral_loan_requests and live auction/consignment bids
+  // BEFORE computing violent deathDuty OR voluntary Elder retireDuty so bids cannot shelter $OMR from either sink.
   await settleCollateralLoanRequestsAtDeath(client, victim.id, h, opts.killerCh, estateLootRate);
+  await refundOpenAuctionBidsAtDeath(client, victim.account_id, acct);
   let omrDutyPaid = 0;
   if (!isVoluntaryRetire) {
-    await refundOpenAuctionBidsAtDeath(client, victim.account_id, acct);
     const dutyLiquid = Number(acct.omr), dutyUnbond = Number(acct.unbonding || 0);
     const deathDuty = Math.floor((dutyLiquid + dutyUnbond) * (M3.DEATH_DUTY_RATE || 0));
     if (deathDuty > 0) {
@@ -370,7 +381,6 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   const ceBurn = Number((await client.query('SELECT COALESCE(SUM(escort_reward),0) s FROM convoy_contracts WHERE shipper_id=$1', [String(victim.id)])).rows[0].s);
   if (ceBurn > 0) await h.ledger(client, { currency: 'cash', amount: -ceBurn, reason: 'convoy:escort:death' });
   await client.query('DELETE FROM convoy_contracts WHERE shipper_id=$1', [String(victim.id)]);
-  const escortDefBoost = 18 + Math.floor((Number(victim.muscle || 0) + Number(victim.speed || 0)) / 6);
   const escContracts = (await client.query(
     `SELECT cc.convoy_id
        FROM convoy_contracts cc
@@ -381,10 +391,6 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     [String(victim.id)],
   )).rows;
   for (const ec of escContracts) {
-    await client.query(
-      "UPDATE convoys SET guards = GREATEST(0, guards - $2) WHERE id=$1 AND status='transit' AND arrives_at > now()",
-      [ec.convoy_id, escortDefBoost],
-    );
     await client.query(
       'UPDATE convoy_contracts SET escort_id=NULL WHERE convoy_id=$1 AND escort_id=$2',
       [ec.convoy_id, String(victim.id)],
@@ -520,6 +526,20 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
       WHERE status='active' AND (holder_character=$1 OR (holder_character IS NULL AND holder_account=$2))`,
     [victim.id, victim.account_id],
   );
+
+  // D2-012: Forfeit unclaimed syndicate_tribute.pending_cash on death/retirement so tribute cannot smuggle cash onto fresh Gen-2 L1 heirs.
+  const synTribRow = (await client.query(
+    'SELECT pending_cash FROM syndicate_tribute WHERE recruiter_account=$1 FOR UPDATE',
+    [victim.account_id],
+  )).rows[0];
+  const synTribBurn = Math.max(0, Math.floor(Number(synTribRow?.pending_cash || 0)));
+  if (synTribBurn > 0) {
+    await client.query(
+      'UPDATE syndicate_tribute SET pending_cash=0, updated_at=now() WHERE recruiter_account=$1',
+      [victim.account_id],
+    );
+    await h.ledger(client, { characterId: null, currency: 'cash', amount: -synTribBurn, reason: 'syndicate:death', counterparty: victim.id });
+  }
 
   // Revoke any hosted deed home activities, guest invitations, active encounters, and rotate deed room authority on character death/retirement.
   await client.query(
@@ -1283,6 +1303,8 @@ export async function retireElder(ch: CharacterRecord, body: DomainValue, client
   if (lvl < 40) throw new GameError('level', 'Only a made Elder of Level 40 or higher may step down cleanly.');
   if (jailed(ch)) throw new GameError('jailed', 'Cannot retire from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'Recover from the hospital before retiring.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before retiring.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot retire while under witness protection.');
   if (ch.indicted_at) throw new GameError('indicted', 'Clear your federal indictment before retiring.');
   if (ch.wanted_until && new Date(ch.wanted_until).getTime() > Date.now()) {
     throw new GameError('wanted', 'Clear the price on your head before retiring.');
@@ -1302,6 +1324,13 @@ export async function retireElder(ch: CharacterRecord, body: DomainValue, client
     [ch.id],
   )).rows[0];
   if (activeBounty) throw new GameError('bounty', 'Clear or survive the open contract on your head before retiring.');
+  const openMainEvent = (await client.query(
+    "SELECT 1 FROM boxing_bouts WHERE status='booked' AND (a_char=$1 OR b_char=$1) LIMIT 1",
+    [ch.id],
+  )).rows[0];
+  if (openMainEvent) {
+    throw new GameError('booked', 'Wait until your booked Main Event settles before retiring.');
+  }
 
   const nextGen = Number(ch.generation || 1) + 1;
   const rawName = typeof body === 'string' ? body : (body?.heirName ?? body?.name ?? null);
@@ -1426,6 +1455,7 @@ export async function proposePeace(ch: CharacterRecord, targetId: DomainValue, c
       const staleAmt = Number(staleEsc?.tribute_cash || 0);
       if (staleAmt > 0) {
         if (jailed(ch)) throw new GameError('jailed', 'Cannot settle blood-money escrow from lockup.');
+        if (hospitalized(ch)) throw new GameError('hosp', 'Recover from the hospital before settling blood-money escrow.');
         if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before settling blood-money escrow.');
         if (witproActive(ch)) throw new GameError('witpro', 'Cannot settle blood-money escrow under marshal protection.');
         ch.cash = Number(ch.cash) + staleAmt;
@@ -1447,8 +1477,49 @@ export async function proposePeace(ch: CharacterRecord, targetId: DomainValue, c
   const prevTribute = Number(oldEsc?.tribute_cash || 0);
   if (tributeCash > 0 || prevTribute > 0) {
     if (jailed(ch)) throw new GameError('jailed', 'Cannot escrow or refund blood money from lockup.');
+    if (hospitalized(ch)) throw new GameError('hosp', 'Cannot escrow or refund blood money from a hospital bed.');
     if (safeHoused(ch)) throw new GameError('safe', 'Cannot escrow or refund blood money from a safehouse.');
     if (witproActive(ch)) throw new GameError('witpro', 'Cannot escrow or refund blood money under marshal protection.');
+  }
+  const withdrawKey = `feud_withdraw:${ch.account_id}:${t.account_id}`;
+  // D5-002: Prevent blood-money bait-and-switch:
+  // 1) Withdrawing a standing blood-money offer (tributeCash === 0 when prevTribute > 0) refunds escrow AND deletes feud_peace_offers.
+  // 2) Reducing a standing blood-money offer in place (0 < tributeCash < prevTribute) is blocked.
+  // 3) Re-offering a lower amount within 5 minutes of withdrawing a blood-money offer is blocked so scripts cannot race victim acceptance.
+  if (prevTribute > 0 && tributeCash === 0) {
+    ch.cash = Number(ch.cash) + prevTribute;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: prevTribute, reason: 'feud:refund' });
+    await client.query('DELETE FROM feud_tribute_escrow WHERE from_account=$1 AND target_account=$2', [ch.account_id, t.account_id]);
+    await client.query('DELETE FROM feud_peace_offers WHERE from_account=$1 AND target_account=$2', [ch.account_id, t.account_id]);
+    await client.query(
+      `INSERT INTO telemetry (id, account_id, event, props, at)
+       VALUES ($1, $2, 'feud_peace_withdraw', $3, now())
+       ON CONFLICT (id) DO UPDATE SET props=EXCLUDED.props, at=now()`,
+      [withdrawKey, ch.account_id, JSON.stringify({ prevTribute, until: Date.now() + 300_000 })],
+    );
+    await h.notify(client, t.id, 'feud_peace_withdrawn', { from: ch.name, prevTribute });
+    return { ok: true, proposedTo: t.name, withdrawn: true, refunded: prevTribute };
+  }
+  if (prevTribute > 0 && tributeCash < prevTribute) {
+    throw new GameError('offer_locked', 'Cannot reduce a standing blood-money offer in place — withdraw it with tributeCash: 0 first.');
+  }
+  const withdrawRec = (await client.query('SELECT props FROM telemetry WHERE id=$1', [withdrawKey])).rows[0];
+  if (withdrawRec?.props) {
+    let wPrev = 0;
+    let wUntil = 0;
+    try {
+      const parsed = JSON.parse(String(withdrawRec.props));
+      wPrev = Number(parsed?.prevTribute || 0);
+      wUntil = Number(parsed?.until || 0);
+    } catch { /* ignore */ }
+    if (wUntil > Date.now() && tributeCash < wPrev) {
+      const waitSec = Math.max(1, Math.ceil((wUntil - Date.now()) / 1000));
+      throw new GameError(
+        'cooldown',
+        `You recently withdrew a ${usd(wPrev)} blood-money offer — wait ${waitSec}s before offering a lower amount.`,
+        { cooldownSeconds: waitSec },
+      );
+    }
   }
   if (Number(ch.cash) + prevTribute < tributeCash) {
     throw new GameError('cash', `Need ${usd(tributeCash)} in pocket to put on the sit-down table.`);
@@ -1464,6 +1535,7 @@ export async function proposePeace(ch: CharacterRecord, targetId: DomainValue, c
     await client.query('INSERT INTO feud_tribute_escrow (from_account, target_account, tribute_cash) VALUES ($1,$2,$3)',
       [ch.account_id, t.account_id, tributeCash]);
   }
+  await client.query('DELETE FROM telemetry WHERE id=$1', [withdrawKey]);
   await client.query(
     `INSERT INTO feud_peace_offers (from_account, target_account, at) VALUES ($1,$2,now())
      ON CONFLICT (from_account, target_account) DO UPDATE SET at=now()`,
@@ -1473,8 +1545,15 @@ export async function proposePeace(ch: CharacterRecord, targetId: DomainValue, c
   return { ok: true, proposedTo: t.name, ...(tributeCash > 0 ? { tributeCash } : {}) };
 }
 
-export async function acceptPeace(ch: CharacterRecord, targetId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function acceptPeace(
+  ch: CharacterRecord,
+  targetId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  opts: { expectedTributeCash?: number } = {},
+) {
   if (jailed(ch)) throw new GameError('jailed', 'Cannot sit down for peace from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'Recover from the hospital before sitting down for peace.');
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before sitting down for peace.');
   if (witproActive(ch)) throw new GameError('witpro', 'Cannot sit down for peace under marshal protection.');
   const t = await acctOfTarget(client, targetId);
@@ -1490,6 +1569,15 @@ export async function acceptPeace(ch: CharacterRecord, targetId: DomainValue, cl
       ORDER BY from_account, target_account FOR UPDATE`,
     [ch.account_id, t.account_id],
   )).rows;
+  if (opts?.expectedTributeCash !== undefined && opts.expectedTributeCash !== null) {
+    const theirEscrow = escRows.reduce(
+      (sum: number, row: DomainValue) => sum + (row.from_account === t.account_id && row.target_account === ch.account_id ? Number(row.tribute_cash || 0) : 0),
+      0,
+    );
+    if (theirEscrow !== Math.floor(Number(opts.expectedTributeCash))) {
+      throw new GameError('offer_changed', `The escrowed reparations changed (now ${usd(theirEscrow)}). Refresh before accepting.`);
+    }
+  }
   let tributeReceived = 0;
   for (const row of escRows) {
     const amt = Number(row.tribute_cash || 0);

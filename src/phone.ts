@@ -2,6 +2,7 @@ import type { DbPool, DomainValue } from './types.ts';
 // THE CELLPHONE (founder-directed): a personal inbox + player-to-player DIRECT MESSAGES.
 import crypto from 'crypto';
 import { GameError, cleanText, notify } from './game.ts';
+import { inHole } from './rules.ts';
 import { hasContact, recordContact } from './contacts.ts';
 import { recordPlayerIntel, readPlayerIntel } from './playerintel.ts';
 
@@ -11,7 +12,7 @@ const lastDmAt = new Map<DomainValue, DomainValue>(); // accountId -> ms (in-pro
 const capMap = (m: DomainValue, cap = 20000) => { while (m.size > cap) m.delete(m.keys().next().value); };
 
 const livingChar = async (pool: DbPool, accountId: DomainValue) =>
-  (await pool.query('SELECT id, name, account_id FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
+  (await pool.query('SELECT id, name, account_id, jail_until, hole_until, sleep_until FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
 
 const UNKNOWN_LINE = 'Unknown caller';
 async function knownLineName(pool: DbPool, accountId: DomainValue, target: DomainValue) {
@@ -36,9 +37,11 @@ export async function sendDm(pool: DbPool, fromAccountId: DomainValue, targetCha
   if (!body) throw new GameError('empty', 'Say something.');
   const me = await livingChar(pool, fromAccountId);
   if (!me) throw new GameError('no_character', 'No living street — no phone.');
-  const target = (await pool.query('SELECT id, name, account_id, alive FROM characters WHERE id=$1',
+  if (inHole(me)) throw new GameError('hole', "You're in the hole — no phone calls from solitary.");
+  const target = (await pool.query('SELECT id, name, account_id, alive, is_npc FROM characters WHERE id=$1',
     [targetCharacterId])).rows[0];
   if (!target) throw new GameError('gone', 'Nobody answers that number.');
+  if (target.is_npc) throw new GameError('npc', 'That line belongs to a street regular — they do not take DMs.');
   if (target.account_id === fromAccountId) throw new GameError('self', 'Talking to yourself again.');
   const blocks = (await pool.query(
     `SELECT blocker_account FROM dm_blocks
@@ -57,6 +60,7 @@ export async function sendDm(pool: DbPool, fromAccountId: DomainValue, targetCha
     const heir = await livingChar(pool, target.account_id);
     if (heir) toName = heir.name;
   }
+  const waking = Boolean(me.sleep_until && new Date(me.sleep_until).getTime() > Date.now());
   const id = crypto.randomUUID();
   if (typeof pool?.connect === 'function') {
     const lockKey = crypto.createHash('sha256').update(`omerta:dm-brake:${fromAccountId}`).digest().readInt32BE(0);
@@ -70,12 +74,14 @@ export async function sendDm(pool: DbPool, fromAccountId: DomainValue, targetCha
       if (recent) throw new GameError('slow_down', 'Easy — one message at a time.');
       await client.query('INSERT INTO dm_messages (id, from_account, to_account, from_name, to_name, body) VALUES ($1,$2,$3,$4,$5,$6)',
         [id, fromAccountId, target.account_id, me.name, toName, body]);
+      if (waking) await client.query('UPDATE characters SET sleep_until=NULL WHERE id=$1', [me.id]);
       await client.query('COMMIT');
     } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
     finally { client.release(); }
   } else {
     await pool.query('INSERT INTO dm_messages (id, from_account, to_account, from_name, to_name, body) VALUES ($1,$2,$3,$4,$5,$6)',
       [id, fromAccountId, target.account_id, me.name, toName, body]);
+    if (waking) await pool.query('UPDATE characters SET sleep_until=NULL WHERE id=$1', [me.id]);
   }
   lastDmAt.set(fromAccountId, Date.now()); capMap(lastDmAt);
   await recordContact(pool, target.account_id, fromAccountId, 'called');

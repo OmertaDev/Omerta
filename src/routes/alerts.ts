@@ -53,8 +53,8 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     if (optin !== undefined && typeof optin !== 'boolean') {
       throw new GameError('bad_optin', 'optin must be a boolean.');
     }
-    if (email !== undefined && email !== null && typeof email !== 'string') {
-      throw new GameError('bad_email', 'email must be a string.');
+    if (email !== undefined && email !== null && (typeof email !== 'string' || email.trim().length > 254)) {
+      throw new GameError('bad_email', 'email must be a valid string (max 254 characters).');
     }
     return Dispatch.setDigestPrefs(pool, req.user.sub, { email, optin });
   });

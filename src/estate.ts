@@ -313,7 +313,12 @@ export async function estateBoard(ch: CharacterRecord, client: PoolClientLike, h
   const parties = (await client.query(
     `SELECT e2.name AS estate, e2.gala_until, c.id AS host_id, c.name AS host
        FROM estates e2 JOIN characters c ON c.account_id = e2.account_id AND c.alive
-      WHERE e2.gala_until > now() ORDER BY e2.gala_until`)).rows;
+      WHERE e2.gala_until > now()
+        AND (c.jail_until IS NULL OR c.jail_until <= now())
+        AND (c.hosp_until IS NULL OR c.hosp_until <= now())
+        AND (c.safe_until IS NULL OR c.safe_until <= now())
+        AND (c.witpro_until IS NULL OR c.witpro_until <= now())
+      ORDER BY e2.gala_until`)).rows;
   const gala = {
     parties: parties.map((p: DomainValue) => ({ hostId: p.host_id, host: p.host, estate: p.estate || '(an unnamed place)',
       untilSeconds: Math.max(0, Math.ceil((new Date(p.gala_until).getTime() - Date.now()) / 1000)), mine: p.host_id === ch.id })),
@@ -366,6 +371,7 @@ export async function patronOfSeason(pool: DomainValue) {
 export async function upgradeEstate(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, rawCurrency?: unknown) {
   if (jailed(ch)) throw new GameError('jailed', 'No upgrading the estate from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No upgrading the estate from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse to upgrade the estate.');
   if (witproActive(ch)) throw new GameError('witpro', 'No upgrading the estate under witness protection.');
   const currency = parseEstateCurrency(rawCurrency);
   const cur = await loadEstate(client, ch.account_id);
@@ -402,6 +408,7 @@ export async function upgradeEstate(ch: CharacterRecord, client: PoolClientLike,
 export async function unlockFeature(ch: CharacterRecord, featureId: DomainValue, client: PoolClientLike, h: ActionContext, rawCurrency?: unknown) {
   if (jailed(ch)) throw new GameError('jailed', 'No building estate wings from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No building estate wings from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse to build estate wings.');
   if (witproActive(ch)) throw new GameError('witpro', 'No building estate wings under witness protection.');
   const currency = parseEstateCurrency(rawCurrency);
   const f = estateFeatureOf(featureId);
@@ -435,6 +442,7 @@ export async function unlockFeature(ch: CharacterRecord, featureId: DomainValue,
 export async function nameEstate(ch: CharacterRecord, name: DomainValue, client: PoolClientLike, h: ActionContext, rawCurrency?: unknown) {
   if (jailed(ch)) throw new GameError('jailed', 'No naming the estate from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No naming the estate from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse to name the estate.');
   if (witproActive(ch)) throw new GameError('witpro', 'No naming the estate under witness protection.');
   const currency = parseEstateCurrency(rawCurrency);
   const cur = await loadEstate(client, ch.account_id);
@@ -482,6 +490,7 @@ async function resolveWalk(client: PoolClientLike, accountId: DomainValue, estat
 export async function hireStaff(ch: CharacterRecord, staffId: DomainValue, client: PoolClientLike, h: ActionContext, rawCurrency?: unknown) {
   if (jailed(ch)) throw new GameError('jailed', 'No hiring household staff from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No hiring household staff from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse to hire household staff.');
   if (witproActive(ch)) throw new GameError('witpro', 'No hiring household staff under witness protection.');
   const currency = parseEstateCurrency(rawCurrency);
   const s = estateStaffOf(staffId);
@@ -523,6 +532,7 @@ export async function hireStaff(ch: CharacterRecord, staffId: DomainValue, clien
 export async function dismissStaff(ch: CharacterRecord, staffId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No dismissing household staff from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No dismissing household staff from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse to dismiss household staff.');
   if (witproActive(ch)) throw new GameError('witpro', 'No dismissing household staff under witness protection.');
   const cur = await loadEstate(client, ch.account_id);
   const r = await resolveWalk(client, ch.account_id, cur, await staffRows(client, ch.account_id));
@@ -539,6 +549,7 @@ export async function dismissStaff(ch: CharacterRecord, staffId: DomainValue, cl
 export async function payStaffWages(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, rawCurrency?: unknown) {
   if (jailed(ch)) throw new GameError('jailed', 'No settling household wages from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No settling household wages from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse to settle household wages.');
   if (witproActive(ch)) throw new GameError('witpro', 'No settling household wages under witness protection.');
   const currency = parseEstateCurrency(rawCurrency);
   const cur = await loadEstate(client, ch.account_id);
@@ -646,8 +657,15 @@ export async function attendGala(ch: CharacterRecord, hostCharacterId: DomainVal
   if (hospitalized(ch)) throw new GameError('hosp', 'No parties from a hospital bed.');
   if (safeHoused(ch)) throw new GameError('safe', "Can't attend a gala while you're to ground.");
   if (witproActive(ch)) throw new GameError('witpro', 'No galas under witness protection.');
-  const host = (await client.query('SELECT id, name, account_id, alive FROM characters WHERE id=$1', [hostCharacterId])).rows[0];
+  const host = (await client.query(
+    'SELECT id, name, account_id, alive, jail_until, hosp_until, safe_until, witpro_until FROM characters WHERE id=$1',
+    [hostCharacterId],
+  )).rows[0];
   if (!host || !host.alive) throw new GameError('gone', 'That host is gone.');
+  if (jailed(host)) throw new GameError('host_unavailable', 'The host is in lockup — the gala doors are shut.');
+  if (hospitalized(host)) throw new GameError('host_unavailable', 'The host is in the hospital — the gala is called off.');
+  if (safeHoused(host)) throw new GameError('host_unavailable', 'The host went to ground — the gala doors are shut.');
+  if (witproActive(host)) throw new GameError('host_unavailable', 'The host is under witness protection — the gala doors are shut.');
   const e = await loadEstate(client, host.account_id);
   if (!e.gala_until || new Date(e.gala_until) <= new Date())
     throw new GameError('no_gala', "There's no party at that address tonight.");

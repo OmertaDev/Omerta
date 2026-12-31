@@ -1094,6 +1094,7 @@ await seedCh(gina.id, 'hosp_until=NULL');
 assert.equal((await call('POST', `/v1/bodyguard/hire/${gina.id}`, { token: carla.token })).code, 200, 'carla can hire a live guard immediately');
 
 // ── M8: the Tailor & Engraver — vanity/identity $OMR sinks (display-only, ledgered burns) ──
+await pool.query('UPDATE characters SET jail_until=NULL, hosp_until=NULL, safe_until=NULL WHERE id IN ($1,$2,$3,$4)', [don.id, mook.id, barry.id, frank.id]);
 await pool.query(`UPDATE account_persistent SET omr = 1000 WHERE account_id = (SELECT account_id FROM characters WHERE id='${don.id}')`);
 const donOmr0 = (await meOf(don.token)).omr;
 // street name change: priced by the lever (read, not restated — a re-denomination must not

@@ -550,6 +550,17 @@ async function obeyCoach(m) {
     const list = roster.body?.streets || roster.body?.here || (Array.isArray(roster.body) ? roster.body : []);
     const mark = named ? list.find((x) => x.name === named) : null;
     if (!mark) { coachCantAct.set(label, `the coach names "${named}", who is not on the roster — a rung pointing at somebody gone`); return false; }
+    if (mark.nearby === false) {
+      const distIds = mark.loc ? [mark.loc] : ['docks', 'brick', 'canal', 'neon', 'cathedral', 'foundry'];
+      for (const distId of distIds) {
+        if (distId === m.loc) continue;
+        const tr = await call('POST', `/v1/travel/${distId}`, { token });
+        if (tr.code !== 200) break;
+        const r2 = await call('GET', '/v1/streets', { token });
+        const l2 = r2.body?.streets || r2.body?.here || (Array.isArray(r2.body) ? r2.body : []);
+        if (l2.find((x) => x.id === mark.id)?.nearby) break;
+      }
+    }
     const r = await call('POST', `/v1/streets/${mark.id}/jump`, { token, body: { intent: 'standard' } });
     if (r.code === 200) {
       did('jump'); first('jump');
@@ -572,6 +583,9 @@ async function obeyCoach(m) {
     const live = (board.body?.rivals || []).filter((x) => x.street?.id);
     if (!live.length) { coachCantAct.set(label, 'the coach says somebody moved on you but no rival has a living street'); return false; }
     for (const rv of live) {
+      if (rv.street.loc && rv.street.loc !== m.loc) {
+        await call('POST', `/v1/travel/${rv.street.loc}`, { token });
+      }
       const r = await call('POST', `/v1/streets/${rv.street.id}/jump`, { token, body: { intent: 'standard' } });
       if (r.code === 200) { did('jump'); first('jump'); return obeyed(); }
       hit('jump', r.body?.error || r.code);
@@ -1083,6 +1097,9 @@ async function tick(dayIdx) {
       const mark = roster.filter((s) => !s.jailed && !s.hospitalized && s.id !== charId)
         .sort((a, b) => a.level - b.level)[0];
       if (mark) {
+        if (mark.loc && mark.loc !== m.loc) {
+          await call('POST', `/v1/travel/${mark.loc}`, { token });
+        }
         pvpTries++;
         const r = await call('POST', `/v1/streets/${mark.id}/jump`, { token });
         if (r.code === 200) { did('jump'); first('jump'); didSomething = true; }

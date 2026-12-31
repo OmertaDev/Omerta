@@ -99,8 +99,8 @@
         ? '<form class="fieldwork-card" data-fieldwork-wg-list-form style="margin-top:8px"><header><h3>List a material</h3>' + stamp('exchange') + '</header>'
           + '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px">'
           + '<select name="templateId" aria-label="Material to list" style="max-width:100%">' + heldStacks.map(item => '<option value="' + escape(item.templateId) + '">' + escape(title(item)) + ' (' + count(item.qty ?? item.quantity) + ' held)</option>').join('') + '</select>'
-          + '<input name="qty" type="number" min="1" step="1" value="1" aria-label="Quantity" style="width:72px;max-width:100%">'
-          + '<input name="price" type="number" min="1" step="1" value="500" placeholder="Price $" aria-label="Asking price in cash" style="width:96px;max-width:100%">'
+          + '<input name="qty" type="number" min="1" max="9999" step="1" value="1" aria-label="Quantity" style="width:72px;max-width:100%">'
+          + '<input name="price" type="number" min="100" max="50000000" step="1" value="500" placeholder="Price $" aria-label="Asking price in cash" style="width:96px;max-width:100%">'
           + '<button type="submit"' + (busy || loading || sessionUnavailable ? ' disabled' : '') + '>List on Exchange</button>'
           + '</div></form>'
         : '<p class="fieldwork-empty">Salvage cars or complete fieldwork to gather listable materials.</p>';
@@ -195,10 +195,10 @@
                   method: 'POST',
                   path: typeof option.path === 'string' && ACTION_PATH.test(option.path)
                     ? option.path
-                    : '/v1/worldgraph/mysteries/' + encodeURIComponent(selectedMystery) + '/nodes/' + encodeURIComponent(node.id) + '/complete',
+                    : '/v1/worldgraph/mysteries/' + encodeURIComponent(selectedMystery) + '/choices/' + encodeURIComponent(node.id),
                   body: (option.body && typeof option.body === 'object' && !Array.isArray(option.body))
                     ? option.body
-                    : { ...(node.interactionId ? { interactionId: node.interactionId } : {}), choice: optId },
+                    : { ...(node.interactionId ? { interactionId: node.interactionId } : {}), optionId: optId },
                   available: option.available !== false && node.available !== false && !list(option.blockedBy).length && !list(node.blockedBy).length,
                   blockedBy: list(option.blockedBy),
                   label: option.label || ('Choose: ' + (option.title || words(optId))),
@@ -430,8 +430,8 @@
         const templateId = String(form.elements.templateId?.value || '').trim();
         const qty = Math.floor(Number(form.elements.qty?.value || 0));
         const price = Math.floor(Number(form.elements.price?.value || 0));
-        if (!templateId || !(qty >= 1) || !(price >= 1)) {
-          notice = 'Choose a material, whole quantity (at least 1), and cash price to list.'; noticeBad = true; draw(); return;
+        if (!templateId || !(qty >= 1 && qty <= 9999) || !(price >= 100 && price <= 50_000_000)) {
+          notice = 'Choose a material, whole quantity (1–9,999), and cash price between $100 and $50,000,000 to list.'; noticeBad = true; draw(); return;
         }
         run({
           action: {
@@ -548,8 +548,11 @@
               const activeIds = board.operations.map(item => item && (item.operationId || (['forming', 'active', 'in_progress', 'ready', 'completed', 'canceled'].includes(item.status) ? item.id : null))).filter(Boolean);
               if (!selectedOperation) selectedOperation = activeIds[0] || '';
               if (selectedOperation && activeIds.includes(selectedOperation)) {
-                const detail = await read('/v1/worldgraph/operations/' + encodeURIComponent(selectedOperation), token);
-                if (!detail) return;
+                const rawDetail = await read('/v1/worldgraph/operations/' + encodeURIComponent(selectedOperation), token);
+                if (!rawDetail) return;
+                const detail = (rawDetail.operation && typeof rawDetail.operation === 'object' && !Array.isArray(rawDetail.operation))
+                  ? rawDetail.operation
+                  : rawDetail;
                 if (!Array.isArray(detail.nodes) && Array.isArray(detail.steps)) detail.nodes = detail.steps;
                 if (!Array.isArray(detail.nodes) || !Array.isArray(detail.roles)) throw new Error('The operation is incomplete. Retry to read it again.');
                 operationDetail = detail;
@@ -642,8 +645,11 @@
           notice = (action.label || entry.context) + ' completed.'; noticeBad = false; retry = null;
           const started = action.path.match(/^\/v1\/worldgraph\/mysteries\/([^/]+)\/start$/);
           if (started) { selectedMystery = decodeURIComponent(started[1]); mysteryDetail = null; }
-          if (action.path.endsWith('/open') && (response.body?.operationId || response.body?.id)) {
-            selectedOperation = response.body.operationId || response.body.id; operationDetail = roleDetail = null;
+          const openedOp = (response.body?.operation && typeof response.body.operation === 'object' && !Array.isArray(response.body.operation))
+            ? response.body.operation
+            : response.body;
+          if (action.path.endsWith('/open') && (openedOp?.operationId || openedOp?.id)) {
+            selectedOperation = openedOp.operationId || openedOp.id; operationDetail = roleDetail = null;
           }
           if (options.refresh) {
             const refreshed = await options.refresh();

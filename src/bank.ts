@@ -147,6 +147,9 @@ export async function runCityLeg(pool: DbPool, opts: DomainValue = {}) {
 }
 
 async function runCityLegInner(pool: DbPool, { endDay = dayOf() - 1, days = CITY_EPOCH_DAYS }: DomainValue = {}) {
+  if (!Number.isSafeInteger(endDay) || endDay >= dayOf()) {
+    throw new GameError('unclosed_day', 'Wait until the UTC day closes before settling the City Leg epoch.');
+  }
   const startDay = endDay - (days - 1);
   const client = await pool.connect();
   let funded = 0;

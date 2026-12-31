@@ -5,6 +5,8 @@ import { createPublicClient, defineChain, getAddress, http } from 'viem';
 import { GenesisAuctionError, readGenesisAuction, prepareGenesisAuctionTransaction } from '../genesisauction.ts';
 import { genesisSnapshotTransport } from '../genesisrpc.ts';
 
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
+
 export function loadGenesisAuctionManifest(env = process.env) {
   const file = env === process.env ? process.env.GENESIS_AUCTION_MANIFEST_PATH : env.GENESIS_AUCTION_MANIFEST_PATH;
   const expected = env === process.env ? process.env.GENESIS_AUCTION_MANIFEST_SHA256 : env.GENESIS_AUCTION_MANIFEST_SHA256;
@@ -36,6 +38,9 @@ export function register(app: DomainValue, { auth, env = process.env, client = n
     if (!pinned) return unavailable(reply);
     let account: DomainValue;
     try { account = getAddress(req.query?.account); } catch { return reply.code(400).send({ error: 'invalid_account' }); }
+    if (account === ZERO_ADDRESS) {
+      return reply.code(400).send({ error: 'invalid_account', message: 'Provide a non-zero wallet address.' });
+    }
     try { return await readGenesisAuction({ manifest: pinned, account, client: publicClient, bidId: req.query?.bidId }); }
     catch (error: DomainValue) {
       if (error instanceof GenesisAuctionError && error.code === 'invalid_input') {
@@ -58,6 +63,9 @@ export function register(app: DomainValue, { auth, env = process.env, client = n
     }
     let account: DomainValue;
     try { account = getAddress(body.account); } catch { return reply.code(400).send({ error: 'invalid_account' }); }
+    if (account === ZERO_ADDRESS) {
+      return reply.code(400).send({ error: 'invalid_account', message: 'Provide a non-zero wallet address.' });
+    }
     try {
       return await prepareGenesisAuctionTransaction({ manifest: pinned, client: publicClient, account,
         action: body.action, amountEth: body.amountEth, maxPriceX96: body.maxPriceX96, bidId: body.bidId,

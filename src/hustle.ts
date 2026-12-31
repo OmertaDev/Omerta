@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // THE HUSTLE — the daily three-stop job chain (founder-directed 2026-07-30: the crime loop must
 import { HUSTLE, hustleOf, dayOf, levelOf, DISTRICTS, jailed, hospitalized, safeHoused, witproActive, districtName, assetEnergyCap, energyCapOf, ladderFx } from './rules.ts';
-import { GameError, dailyCounterAdvanced, bumpMastery } from './game.ts';
+import { GameError, dailyCounterAdvanced, bumpMastery, gainRespect } from './game.ts';
 import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 import { hustlePuzzle, taskPuzzleContext } from './task-puzzle-jobs.ts';
 import { consumeTaskPuzzle } from './task-puzzles.ts';
@@ -95,9 +95,9 @@ export async function advanceHustle(ch: CharacterRecord, client: PoolClientLike,
   if (next === 3) {
     if (!await takeAccountDailyClaim(client, ch.account_id, day, 'hustle', 'payoff'))
       throw new GameError('done', 'Today\'s hustle is done — fresh work tomorrow.');
-    respectGain = 15 + lvl * 2;
-    ch.respect = Number(ch.respect || 0) + respectGain;
-    pay = hustlePay(levelOf(Number(ch.respect)));
+    respectGain = gainRespect(h2, ch, 15 + lvl * 2);
+    const hustleMult = Math.max(1, Number(h2?.owned?.keepsakeBonuses?.hustleMult || 1));
+    pay = Math.round(hustlePay(levelOf(Number(ch.respect))) * hustleMult);
     ch.cash = Number(ch.cash) + pay;
     if (!ch.indicted_at && Number(ch.heat_exposure || 0) > 0) {
       heatExposureShaved = Math.min(100, Math.floor(Number(ch.heat_exposure || 0)));

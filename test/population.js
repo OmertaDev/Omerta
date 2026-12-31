@@ -629,7 +629,7 @@ assert.equal(npcBandOf(0.999).id, 'boss', 'the high roll is the boss band');
   // the catalog curve (10h × $22k/hr = $220k catalog pending → ×10% = $22k → ×15% cut ≈ $3,300).
   // Dropping the scale pays ~$33,000 — an order of magnitude, so the band below catches the mutation.
   await pool.query("UPDATE businesses SET last_collect_at = now() - interval '10 hours' WHERE id=$1", [mFront.id]);
-  await pool.query('UPDATE characters SET cunning=2000, speed=2000, energy=200, heat=0, jail_until=NULL, hosp_until=NULL WHERE id=$1', [player.id]);
+  await pool.query('UPDATE characters SET cunning=2000, speed=2000, energy=200, heat=0, jail_until=NULL, hosp_until=NULL, loc=$2 WHERE id=$1', [player.id, mFront.district]);
   await hearAbout(player.id, marked.id);
   let robWin = null;
   for (let i = 0; i < 40 && !robWin; i++) {

@@ -68,34 +68,36 @@ export async function sovGarrisonBonus(client: Queryable, districtId: DomainValu
 
 export async function razeSov(client: PoolClientLike, districtId: DomainValue) {
   const r = await client.query('DELETE FROM sov_structures WHERE district_id=$1', [districtId]);
-  await client.query('DELETE FROM sov_siege_cooldowns WHERE district_id=$1', [districtId]);
+  await client.query('DELETE FROM sov_siege_cooldowns WHERE district_id=$1 AND cd_until <= now()', [districtId]);
   return r.rowCount > 0;
 }
 export async function dissolveSov(client: PoolClientLike, gangId: DomainValue) {
-  await client.query(
-    `WITH razed AS (DELETE FROM sov_structures WHERE gang_id=$1 RETURNING district_id)
-     DELETE FROM sov_siege_cooldowns WHERE gang_id=$1 OR district_id IN (SELECT district_id FROM razed)`,
-    [gangId],
-  );
+  await client.query('DELETE FROM sov_structures WHERE gang_id=$1', [gangId]);
+  await client.query('DELETE FROM sov_siege_cooldowns WHERE gang_id=$1', [gangId]);
 }
 
 export async function buildSov(ch: CharacterRecord, districtId: DomainValue, windowHour: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId) throw new GameError('no_gang', 'Sovereignty is family business.');
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss raises walls.');
   if (jailed(ch)) throw new GameError('jailed', 'Not from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', "You can't raise walls from a safehouse.");
   if (witproActive(ch)) throw new GameError('witpro', "You can't raise walls from witness protection.");
   if (!DISTRICTS.find((d: DomainValue) => d.id === districtId)) throw new GameError('bad_district', 'No such district.');
   const wh = Number(windowHour);
   if (!Number.isInteger(wh) || wh < 0 || wh > 23) throw new GameError('bad_window', 'Pick the vulnerability hour (0–23 UTC).');
-  const d = (await client.query('SELECT holder_gang FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
+  const d = (await client.query('SELECT holder_gang, contest_until FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'The family is gone.');
+  if (g.npc_flag) throw new GameError('npc', 'NPC families do not raise player strongholds.');
   if (!isCommandRole(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss raises walls.');
   }
   await assertNoPendingTruceOffer(client, h.owned.gangId);
   if (d?.holder_gang !== h.owned.gangId) throw new GameError('not_yours', 'You can only build on turf your family holds.');
+  if (d?.contest_until && new Date(d.contest_until).getTime() > Date.now()) {
+    throw new GameError('contested', 'Cannot raise a stronghold while a turf contest is running on that district.');
+  }
   const existing = (await client.query('SELECT 1 FROM sov_structures WHERE district_id=$1', [districtId])).rows[0];
   if (existing) throw new GameError('exists', 'A stronghold already stands there.');
   const cost = SOV.TIERS[0].cost;
@@ -113,16 +115,22 @@ export async function buildSov(ch: CharacterRecord, districtId: DomainValue, win
 export async function upgradeSov(ch: CharacterRecord, districtId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId || !canCommand(h)) throw new GameError('rank', 'Only the boss or underboss raises walls.');
   if (jailed(ch)) throw new GameError('jailed', 'Not from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', "You can't run the family's books from a safehouse.");
   if (witproActive(ch)) throw new GameError('witpro', "You can't run the family's books from witness protection.");
+  const d = (await client.query('SELECT holder_gang, contest_until FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'The family is gone.');
+  if (g.npc_flag) throw new GameError('npc', 'NPC families do not upgrade player strongholds.');
   if (!isCommandRole(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss raises walls.');
   }
   await assertNoPendingTruceOffer(client, h.owned.gangId);
   const s = (await client.query('SELECT * FROM sov_structures WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!s || s.gang_id !== h.owned.gangId) throw new GameError('not_yours', 'No stronghold of yours there.');
+  if (d?.contest_until && new Date(d.contest_until).getTime() > Date.now()) {
+    throw new GameError('contested', 'Cannot upgrade a stronghold while a turf contest is running on that district.');
+  }
   if (crumbling(s)) throw new GameError('crumbling', 'The walls are crumbling — settle the upkeep first.');
   const tier = Number(s.tier);
   if (tier >= SOV.TIERS.length) throw new GameError('maxed', 'The citadel is as tall as walls go.');
@@ -155,11 +163,14 @@ export async function fortifySov(
   if (!h.owned.gangId) throw new GameError('no_gang', 'Sovereignty is family business.');
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss fortifies the walls.');
   if (jailed(ch)) throw new GameError('jailed', 'Not from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', "You can't fortify walls from a safehouse.");
   if (witproActive(ch)) throw new GameError('witpro', "You can't fortify walls from witness protection.");
   if (!DISTRICTS.find((d: { id: string }) => d.id === districtId)) throw new GameError('bad_district', 'No such district.');
+  const d = (await client.query('SELECT holder_gang, contest_until FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'The family is gone.');
+  if (g.npc_flag) throw new GameError('npc', 'NPC families do not fortify player strongholds.');
   if (!isCommandRole(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss fortifies the walls.');
   }
@@ -168,6 +179,12 @@ export async function fortifySov(
   if (!s || s.gang_id !== h.owned.gangId) throw new GameError('not_yours', 'No stronghold of yours there.');
   if (crumbling(s)) throw new GameError('crumbling', 'The walls are crumbling — settle the upkeep first.');
   const nowMs = Date.now();
+  if (d?.contest_until && new Date(d.contest_until).getTime() > nowMs) {
+    throw new GameError('contested', 'Cannot fortify a stronghold while a turf contest is running on that district.');
+  }
+  if (isBreached(s, nowMs)) {
+    throw new GameError('breached', 'The walls are actively breached from war — you cannot fortify until the breach closes.');
+  }
   const fortCool = s.siege_cd_until ? coolLeft(s.siege_cd_until, nowMs) : 0;
   if (fortCool) {
     throw new GameError('cooldown', `Those walls are already fortified — reinforce again in ${coolWait(fortCool)}.`, { cooldownSeconds: fortCool });
@@ -214,8 +231,13 @@ export async function fortifySov(
 
 export async function paySovUpkeep(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId || !canCommand(h)) throw new GameError('rank', 'Only the boss or underboss settles the pad.');
+  if (jailed(ch)) throw new GameError('jailed', 'Not from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', "You can't settle stronghold upkeep from a safehouse.");
+  if (witproActive(ch)) throw new GameError('witpro', "You can't settle stronghold upkeep from witness protection.");
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'The family is gone.');
+  if (g.npc_flag) throw new GameError('npc', 'NPC families manage their own strongholds.');
   if (!isCommandRole(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss settles the pad.');
   }
@@ -243,6 +265,8 @@ export async function paySovUpkeep(ch: CharacterRecord, client: PoolClientLike, 
 
 export async function collectSov(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId) throw new GameError('no_gang', 'Sovereignty is family business.');
+  if (jailed(ch)) throw new GameError('jailed', 'Not from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', "You can't run the family's books from a safehouse."); // D2
   if (witproActive(ch)) throw new GameError('witpro', "You can't run the family's books from witness protection.");
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
@@ -278,6 +302,7 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
   if (ch.loc !== districtId) throw new GameError('district', 'You lead a siege from their block, not from a barstool.', { district: districtId });
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'The family is gone.');
+  if (g.npc_flag) throw new GameError('npc', 'NPC families do not besiege player strongholds.');
   if (!isCommandRole(await liveGangRole(client, h.owned.gangId, ch.id))) {
     throw new GameError('rank', 'Only the boss or underboss orders a siege.');
   }
@@ -410,7 +435,7 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
     await client.query('UPDATE gangs SET sov_points=$2 WHERE id=$1', [g.id, Number(g.sov_points || 0) + points]);
     if (tier <= 1) {
       await client.query('DELETE FROM sov_structures WHERE district_id=$1', [districtId]);
-      await client.query('DELETE FROM sov_siege_cooldowns WHERE district_id=$1', [districtId]);
+      await client.query('DELETE FROM sov_siege_cooldowns WHERE district_id=$1 AND cd_until <= now()', [districtId]);
     } else {
       await client.query('UPDATE sov_structures SET tier=$2, income_at=now(), siege_cd_until=NULL, breach_until=NULL, breach_gang=NULL WHERE district_id=$1', [districtId, tier - 1]);
     }

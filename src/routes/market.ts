@@ -35,7 +35,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     const rawLimit = Number(req.query?.limit);
     const rawOffset = Number(req.query?.offset);
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(500, Math.floor(rawLimit)) : 200;
-    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.min(1_000_000, Math.floor(rawOffset)) : 0;
     const board = await Market.marketBoard(pool, { limit, offset });
     const listings = Array.isArray(board?.listings) ? board.listings : [];
     const total = Number(board?.total ?? listings.length);
@@ -58,7 +58,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     const rawLimit = Number(req.query?.limit);
     const rawOffset = Number(req.query?.offset);
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, Math.floor(rawLimit)) : 100;
-    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.min(1_000_000, Math.floor(rawOffset)) : 0;
     const templateId = typeof req.query?.templateId === 'string' ? req.query.templateId : null;
     return Market.wgMaterialMarketBoard(pool, { templateId, limit, offset });
   });

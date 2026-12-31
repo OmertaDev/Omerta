@@ -21,7 +21,7 @@
       id: `skill:${skill.id}`, kind: 'skill', skill: skill.id, title: `Learn ${skill.name}`, tab: 'life',
     });
     for (const entry of list(boards.content?.instances).filter(c => ['active', 'forming'].includes(c.status))) choices.push({
-      id: `case:${entry.id}`, kind: 'case', caseId: entry.id, title: `Close ${entry.title}`, tab: 'desk',
+      id: `case:${entry.id}`, kind: 'case', caseId: entry.id, title: `Close ${entry.title}`, tab: 'fieldwork',
     });
     return choices;
   }
@@ -43,7 +43,7 @@
     }
     const entry = list(boards.content?.instances).find(c => c.id === goal.caseId);
     const done = entry?.status === 'completed';
-    return { pct: done ? 100 : 0, text: done ? 'Case closed. Your record is filed.' : 'Continue your case at the Content Desk.', done };
+    return { pct: done ? 100 : 0, text: done ? 'Case closed. Your record is filed.' : 'Continue your case in Fieldwork (Quest Journal).', done };
   }
   function earnedTitles(me, boards) {
     const titles = new Map();

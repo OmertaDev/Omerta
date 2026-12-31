@@ -2,17 +2,26 @@
 // THE COMMISSION (design: omerta-commission-design.md). The top-SEATS families by standing vote
 import crypto from 'node:crypto';
 import { GameError, bus, gainRespect, ledger } from './game.ts';
-import { COMMISSION, COMMISSION_ORDINANCES, COMMISSION_STIPEND, ordinanceOf, decreeOf, weekOf, dayOf, seasonIdxOf, statesmanRankOf, TICKER_BALLOT, jailed, safeHoused, witproActive, usd, coolLeft, coolWait, dynastyCrownPerksOf } from './rules.ts';
+import { COMMISSION, COMMISSION_ORDINANCES, COMMISSION_STIPEND, ordinanceOf, decreeOf, weekOf, dayOf, seasonIdxOf, statesmanRankOf, TICKER_BALLOT, jailed, hospitalized, safeHoused, witproActive, usd, coolLeft, coolWait, dynastyCrownPerksOf } from './rules.ts';
 import { approvedStockTokenCatalog } from './stockcatalog.ts';
 import { referendumBoard } from './referendum.ts';
+import { assertNoPendingTruceOffer } from './social/shared.ts';
+import { takeAccountDailyClaim } from './accountdaily.ts';
 
 const COMMISSION_VOTE_RESPECT = 35;
 const COMMISSION_ORDINANCE_RESPECT = 25;
 
 const ORDINANCE_PROVISIONAL_CHANGE_CD_MS = 12 * 3600 * 1000;
 
+function assertCommissionActor(ch: CharacterRecord, verb: string) {
+  if (jailed(ch)) throw new GameError('jailed', `Cannot ${verb} from lockup.`);
+  if (hospitalized(ch)) throw new GameError('hosp', `Recover from the hospital before you ${verb}.`);
+  if (safeHoused(ch)) throw new GameError('safe', `Step out of the safehouse to ${verb}.`);
+  if (witproActive(ch)) throw new GameError('witpro', `Cannot ${verb} under witness protection.`);
+}
+
 async function lockGangForRole(client: PoolClientLike, ch: CharacterRecord, gangId: DomainValue) {
-  const g = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+  const g = (await client.query('SELECT id, treasury, npc_flag FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'The family is gone.');
   const member = (await client.query(
     'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2',
@@ -87,9 +96,7 @@ async function stipendWeightBonusMap(db: Queryable, week: DomainValue, gangIds: 
 }
 
 export async function payCommissionStipend(ch: CharacterRecord, rawAmount: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No paying Commission stipends from lockup.');
-  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before wiring Commission stipends.');
-  if (witproActive(ch)) throw new GameError('witpro', 'No Commission lobbying under witness protection.');
+  assertCommissionActor(ch, 'pay a Commission stipend');
   if (!h.owned.gangId || (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')) {
     throw new GameError('rank', 'Only the boss or underboss authorizes Commission lobby stipends.');
   }
@@ -98,9 +105,11 @@ export async function payCommissionStipend(ch: CharacterRecord, rawAmount: Domai
     throw new GameError('amount', `Commission stipends run ${usd(COMMISSION_STIPEND.MIN_CASH)}–${usd(COMMISSION_STIPEND.MAX_CASH)}.`);
   }
   const { g, role } = await lockGangForRole(client, ch, h.owned.gangId);
+  if (g.npc_flag) throw new GameError('npc', 'NPC families do not lobby the Commission.');
   if (role !== 'boss' && role !== 'underboss') {
     throw new GameError('rank', 'Only the boss or underboss authorizes Commission lobby stipends.');
   }
+  await assertNoPendingTruceOffer(client, g.id);
   if (Number(g.treasury || 0) < amount) {
     throw new GameError('treasury', `Treasury short (${usd(Math.floor(Number(g.treasury || 0)))} on hand; need ${usd(amount)}).`);
   }
@@ -158,7 +167,8 @@ export const commissionStandingOf = (
   const act = Math.max(0, Number(seasonActivity) || 0);
   const civ = Math.max(0, Number(seasonCivic) || 0);
   const taperedTribute = t <= 250000 ? t : 250000 + Math.floor(Math.sqrt(t - 250000) * 500);
-  const base = taperedTribute + 10000 * w + 40000 * d + 20000 * s + 15000 * rk + act + civ;
+  const taperedWars = w <= 5 ? 10000 * w : 50000 + Math.floor(Math.sqrt(w - 5) * 10000);
+  const base = taperedTribute + taperedWars + 40000 * d + 20000 * s + 15000 * rk + act + civ;
   return Number(seasonCrowns || 0) > 0 ? Math.round(base * SEASON_CHAMPION_STANDING_MULT) : base;
 };
 
@@ -248,20 +258,83 @@ export async function seatedGangs(db: Queryable) {
   }));
 }
 
-async function rankedBallots(db: Queryable, week: DomainValue) {
-  const rows = (await db.query('SELECT gang_id, decree, standing FROM commission_votes WHERE week=$1', [week])).rows;
+interface SeatedGangSummary {
+  id: unknown;
+  standing: number;
+  crownVoteBonus: number;
+  stipendVoteBonus?: number;
+}
+
+async function rankSeatIntersectedBallots<T extends { gang_id: unknown; standing: number }>(
+  db: Queryable,
+  rows: readonly T[],
+  { isHistorical, seats: preloadedSeats, includeCrownBonus = true, stipendWeek }: { isHistorical: boolean; seats?: readonly SeatedGangSummary[]; includeCrownBonus?: boolean; stipendWeek?: DomainValue },
+): Promise<Array<T & { crownVoteBonus: number; stipendVoteBonus: number; weight: number }>> {
+  if (!rows.length) return [];
+  const seats = preloadedSeats ?? await seatedGangs(db);
+  if (seats.length > 0) {
+    const stipendMap = stipendWeek !== undefined && Number(stipendWeek) !== weekOf()
+      ? await stipendWeightBonusMap(db, stipendWeek, seats.map((s) => String(s.id)))
+      : null;
+    const seatByGang = new Map<string, { seatIdx: number; standing: number; crownVoteBonus: number; stipendVoteBonus: number; weight: number }>();
+    for (let i = 0; i < seats.length; i++) {
+      const s = seats[i];
+      const crownBonus = includeCrownBonus ? Number(s.crownVoteBonus || 0) : 0;
+      const stipendBonus = stipendWeek !== undefined
+        ? (stipendMap ? (stipendMap[String(s.id)] || 0) : Number(s.stipendVoteBonus || 0))
+        : 0;
+      seatByGang.set(String(s.id), {
+        seatIdx: i,
+        standing: Number(s.standing),
+        crownVoteBonus: crownBonus,
+        stipendVoteBonus: stipendBonus,
+        weight: (COMMISSION.SEATS - i) + crownBonus + stipendBonus,
+      });
+    }
+    return rows
+      .filter((r) => seatByGang.has(String(r.gang_id)))
+      .map((r) => {
+        const seat = seatByGang.get(String(r.gang_id))!;
+        return {
+          ...r,
+          standing: seat.standing,
+          crownVoteBonus: seat.crownVoteBonus,
+          stipendVoteBonus: seat.stipendVoteBonus,
+          weight: seat.weight,
+          _seatIdx: seat.seatIdx,
+        };
+      })
+      .sort((a, b) => a._seatIdx - b._seatIdx)
+      .map(({ _seatIdx: _drop, ...rest }) => rest as unknown as T & { crownVoteBonus: number; stipendVoteBonus: number; weight: number });
+  }
+  if (!isHistorical) return [];
+  // Season-rollover fallback: when live seats are momentarily empty at the start of a new season,
+  // preserve the prior week's enacted ballot order among still-living non-NPC families.
+  const gangIds = [...new Set(rows.map((r) => String(r.gang_id)))];
+  const liveNonNpc = new Set<string>(
+    (await db.query('SELECT id FROM gangs WHERE id = ANY($1::text[]) AND NOT npc_flag', [gangIds])).rows
+      .map((g: { id?: unknown }) => String(g.id)),
+  );
   const top = rows
-    .map((r: DomainValue) => ({ gang_id: r.gang_id, decree: r.decree, standing: Number(r.standing) }))
-    .sort((a: DomainValue, b: DomainValue) => b.standing - a.standing || (a.gang_id < b.gang_id ? -1 : 1))
+    .filter((r) => liveNonNpc.has(String(r.gang_id)))
+    .sort((a, b) => b.standing - a.standing || String(a.gang_id).localeCompare(String(b.gang_id)))
     .slice(0, COMMISSION.SEATS);
-  const bonusMap = await familyCrownVoteBonusMap(db, top.map((r) => String(r.gang_id)));
-  const stipendMap = await stipendWeightBonusMap(db, week, top.map((r) => String(r.gang_id)));
-  return top.map((r: DomainValue, i: DomainValue) => ({
+  const bonusMap = includeCrownBonus ? await familyCrownVoteBonusMap(db, top.map((r) => String(r.gang_id))) : {};
+  const stipendMap = stipendWeek !== undefined
+    ? await stipendWeightBonusMap(db, stipendWeek, top.map((r) => String(r.gang_id)))
+    : {};
+  return top.map((r, i) => ({
     ...r,
     crownVoteBonus: bonusMap[String(r.gang_id)] || 0,
     stipendVoteBonus: stipendMap[String(r.gang_id)] || 0,
     weight: (COMMISSION.SEATS - i) + (bonusMap[String(r.gang_id)] || 0) + (stipendMap[String(r.gang_id)] || 0),
   }));
+}
+
+async function rankedBallots(db: Queryable, week: DomainValue, seats?: readonly SeatedGangSummary[]) {
+  const rows = (await db.query('SELECT gang_id, decree, standing FROM commission_votes WHERE week=$1', [week])).rows
+    .map((r: DomainValue) => ({ gang_id: r.gang_id, decree: r.decree, standing: Number(r.standing) }));
+  return rankSeatIntersectedBallots(db, rows, { isHistorical: Number(week) < weekOf(), seats, stipendWeek: week });
 }
 
 export async function tallyWinner(db: Queryable, week: DomainValue) {
@@ -295,18 +368,6 @@ async function ordinanceVotesTableExists(db: Queryable) {
   return !!row;
 }
 
-function rankOrdinanceBallotRows(rows: DomainValue[], bonusMap: Record<string, number> = {}) {
-  return rows
-    .map((r: DomainValue) => ({ gang_id: r.gang_id, ordinance: r.ordinance, standing: Number(r.standing) }))
-    .sort((a: DomainValue, b: DomainValue) => b.standing - a.standing || String(a.gang_id).localeCompare(String(b.gang_id)))
-    .slice(0, COMMISSION.SEATS)
-    .map((r: DomainValue, i: DomainValue) => ({
-      ...r,
-      crownVoteBonus: bonusMap[String(r.gang_id)] || 0,
-      weight: (COMMISSION.SEATS - i) + (bonusMap[String(r.gang_id)] || 0),
-    }));
-}
-
 function resolveOrdinanceFromBallots(ballots: DomainValue[], { minTotalWeight = 1 }: DomainValue = {}) {
   const totalWeight = ballots.reduce((s: DomainValue, b: DomainValue) => s + b.weight, 0);
   if (!ballots.length || totalWeight < minTotalWeight) return null;
@@ -317,16 +378,16 @@ function resolveOrdinanceFromBallots(ballots: DomainValue[], { minTotalWeight = 
   return ordinanceOf(sorted[0].ordinance);
 }
 
-async function rankedOrdinanceBallots(db: Queryable, week: DomainValue) {
+async function rankedOrdinanceBallots(db: Queryable, week: DomainValue, seats?: readonly SeatedGangSummary[]) {
   if (!(await ordinanceVotesTableExists(db))) return [];
   const rows = (await db.query(
-    'SELECT gang_id, ordinance, standing FROM commission_ordinance_votes WHERE week=$1', [week])).rows;
-  const bonusMap = await familyCrownVoteBonusMap(db, rows.map((r: DomainValue) => String(r.gang_id)));
-  return rankOrdinanceBallotRows(rows, bonusMap);
+    'SELECT gang_id, ordinance, standing FROM commission_ordinance_votes WHERE week=$1', [week])).rows
+    .map((r: DomainValue) => ({ gang_id: r.gang_id, ordinance: r.ordinance, standing: Number(r.standing) }));
+  return rankSeatIntersectedBallots(db, rows, { isHistorical: Number(week) < weekOf(), seats });
 }
 
-async function tallyOrdinance(db: Queryable, week: DomainValue, { minTotalWeight = 1 }: DomainValue = {}) {
-  return resolveOrdinanceFromBallots(await rankedOrdinanceBallots(db, week), { minTotalWeight });
+async function tallyOrdinance(db: Queryable, week: DomainValue, { minTotalWeight = 1, seats }: { minTotalWeight?: number; seats?: readonly SeatedGangSummary[] } = {}) {
+  return resolveOrdinanceFromBallots(await rankedOrdinanceBallots(db, week, seats), { minTotalWeight });
 }
 
 export async function activeOrdinance(db: Queryable, week = weekOf()) {
@@ -335,21 +396,28 @@ export async function activeOrdinance(db: Queryable, week = weekOf()) {
     'SELECT week, gang_id, ordinance, standing FROM commission_ordinance_votes WHERE week IN ($1, $2)',
     [week - 1, week],
   )).rows;
-  const bonusMap = await familyCrownVoteBonusMap(db, rows.map((r: DomainValue) => String(r.gang_id)));
-  const priorRows = rows.filter((r: DomainValue) => Number(r.week) === Number(week) - 1);
-  const prior = resolveOrdinanceFromBallots(rankOrdinanceBallotRows(priorRows, bonusMap));
-  if (prior) return prior;
-  const curRows = rows.filter((r: DomainValue) => Number(r.week) === Number(week));
-  if (!curRows.length) return null;
+  if (!rows.length) return null;
   const seats = await seatedGangs(db);
+  const priorRows = rows
+    .filter((r: DomainValue) => Number(r.week) === Number(week) - 1)
+    .map((r: DomainValue) => ({ gang_id: r.gang_id, ordinance: r.ordinance, standing: Number(r.standing) }));
+  const priorBallots = await rankSeatIntersectedBallots(db, priorRows, { isHistorical: true, seats });
+  const prior = resolveOrdinanceFromBallots(priorBallots);
+  if (prior) return prior;
+  const curRows = rows
+    .filter((r: DomainValue) => Number(r.week) === Number(week))
+    .map((r: DomainValue) => ({ gang_id: r.gang_id, ordinance: r.ordinance, standing: Number(r.standing) }));
+  if (!curRows.length) return null;
+  const curBallots = await rankSeatIntersectedBallots(db, curRows, { isHistorical: Number(week) < weekOf(), seats });
   const minTotalWeight = seats.length === 1 ? COMMISSION.SEATS : 6;
-  return resolveOrdinanceFromBallots(rankOrdinanceBallotRows(curRows, bonusMap), { minTotalWeight });
+  return resolveOrdinanceFromBallots(curBallots, { minTotalWeight });
 }
 
 export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId || (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')) {
     throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
   }
+  assertCommissionActor(ch, 'vote on a city ordinance');
   const { role: liveRole } = await lockGangForRole(client, ch, h.owned.gangId);
   if (liveRole !== 'boss' && liveRole !== 'underboss') {
     throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
@@ -363,11 +431,21 @@ export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: Domain
   }
   const standing = Number(seats[seatIdx].standing);
   const week = weekOf();
-  const priorActive = await tallyOrdinance(client, week - 1);
+  const priorActive = await tallyOrdinance(client, week - 1, { seats });
   const existingOrdVote = (await client.query(
     'SELECT ordinance, updated_at FROM commission_ordinance_votes WHERE week=$1 AND gang_id=$2 FOR UPDATE',
     [week, h.owned.gangId],
   )).rows[0];
+  const lastAcctProv = !priorActive
+    ? (await client.query(
+      `SELECT claim_id, claimed_at
+         FROM account_daily_claims
+        WHERE account_id=$1 AND day=$2 AND scope='commission_ordinance_prov'
+        ORDER BY claimed_at DESC
+        LIMIT 1`,
+      [ch.account_id, week],
+    )).rows[0] as { claim_id?: string; claimed_at?: string | Date } | undefined
+    : undefined;
   if (!priorActive && existingOrdVote && existingOrdVote.ordinance !== ord.id && existingOrdVote.updated_at) {
     const cd = coolLeft(new Date(existingOrdVote.updated_at).getTime() + ORDINANCE_PROVISIONAL_CHANGE_CD_MS);
     if (cd > 0) {
@@ -378,20 +456,39 @@ export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: Domain
       );
     }
   }
+  if (!priorActive && lastAcctProv && lastAcctProv.claim_id !== ord.id && lastAcctProv.claimed_at) {
+    const cd = coolLeft(new Date(lastAcctProv.claimed_at).getTime() + ORDINANCE_PROVISIONAL_CHANGE_CD_MS);
+    if (cd > 0) {
+      throw new GameError(
+        'cooldown',
+        `While the provisional city ordinance is active, you can switch your vote again in ${coolWait(cd)}.`,
+        { cooldownSeconds: cd },
+      );
+    }
+  }
   await client.query(
     `INSERT INTO commission_ordinance_votes (week, gang_id, ordinance, standing, updated_at)
      VALUES ($1,$2,$3,$4,now())
      ON CONFLICT (week, gang_id) DO UPDATE SET ordinance=$3, standing=$4, updated_at=now()`,
     [week, h.owned.gangId, ord.id, standing],
   );
-  const firstOrdinanceVoteThisWeek = !existingOrdVote;
+  if (!priorActive && (!lastAcctProv || lastAcctProv.claim_id !== ord.id)) {
+    await client.query(
+      `INSERT INTO account_daily_claims (account_id, day, scope, claim_id, claimed_at)
+       VALUES ($1,$2,'commission_ordinance_prov',$3,now())
+       ON CONFLICT (account_id, day, scope, claim_id) DO UPDATE SET claimed_at = now()`,
+      [ch.account_id, week, ord.id],
+    );
+  }
+  const firstOrdinanceVoteThisWeek = !existingOrdVote
+    && await takeAccountDailyClaim(client, ch.account_id, week, 'commission_ordinance_week', 'reward');
   const statesmanRespectGained = firstOrdinanceVoteThisWeek ? COMMISSION_ORDINANCE_RESPECT : 0;
   if (firstOrdinanceVoteThisWeek) {
     await bumpStatecraft(client, ch.account_id, 1);
     gainRespect(h, ch, statesmanRespectGained);
   }
   const minTotalWeight = seats.length === 1 ? COMMISSION.SEATS : 6;
-  const provisionalActive = !priorActive && !!(await tallyOrdinance(client, week, { minTotalWeight }));
+  const provisionalActive = !priorActive && !!(await tallyOrdinance(client, week, { minTotalWeight, seats }));
   bus.emit(`gang:${h.owned.gangId}`, { type: 'ordinance_vote', ordinance: ord.id });
   await h.track(client, ch.account_id, 'ordinance_vote', { ordinance: ord.id, week, standing, statesmanRespectGained });
   const crownVoteBonus = Number(seats[seatIdx].crownVoteBonus || 0);
@@ -438,6 +535,7 @@ export async function ordinanceBoard(pool: DbPool) {
 export async function castVote(ch: CharacterRecord, decreeId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId || (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss'))
     throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  assertCommissionActor(ch, 'vote at the Commission');
   const { role: liveRole } = await lockGangForRole(client, ch, h.owned.gangId);
   if (liveRole !== 'boss' && liveRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
@@ -455,9 +553,11 @@ export async function castVote(ch: CharacterRecord, decreeId: DomainValue, clien
     try {
       await client.query('INSERT INTO commission_votes (week, gang_id, decree, standing) VALUES ($1,$2,$3,$4)',
         [week, h.owned.gangId, decreeId, standing]);
-      await bumpStatecraft(client, ch.account_id, COMMISSION.STATECRAFT_VOTE);
-      statesmanRespectGained = COMMISSION_VOTE_RESPECT;
-      gainRespect(h, ch, statesmanRespectGained);
+      if (await takeAccountDailyClaim(client, ch.account_id, week, 'commission_vote_week', 'reward')) {
+        await bumpStatecraft(client, ch.account_id, COMMISSION.STATECRAFT_VOTE);
+        statesmanRespectGained = COMMISSION_VOTE_RESPECT;
+        gainRespect(h, ch, statesmanRespectGained);
+      }
     } catch { throw new GameError('again', 'The family just spoke — cast again to change the vote.'); }
   }
   bus.emit(`gang:${h.owned.gangId}`, { type: 'commission_vote', decree: decreeId });
@@ -477,9 +577,11 @@ export async function castVote(ch: CharacterRecord, decreeId: DomainValue, clien
 export async function proposeDecree(ch: CharacterRecord, decreeId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId || (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss'))
     throw new GameError('rank', 'Only the boss or underboss moves a motion for the family.');
+  assertCommissionActor(ch, 'propose a Commission decree');
   const { g, role: liveRole } = await lockGangForRole(client, ch, h.owned.gangId);
   if (liveRole !== 'boss' && liveRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss moves a motion for the family.');
+  await assertNoPendingTruceOffer(client, h.owned.gangId);
   if (!decreeOf(decreeId)) throw new GameError('bad_decree', 'No such motion before the Commission.');
   const seats = await seatedGangs(client);
   if (!seats.some((s: DomainValue) => s.id === h.owned.gangId))
@@ -492,7 +594,9 @@ export async function proposeDecree(ch: CharacterRecord, decreeId: DomainValue, 
     await client.query('INSERT INTO commission_proposals (week, gang_id, decree, deposit, proposer_account) VALUES ($1,$2,$3,$4,$5)',
       [week, h.owned.gangId, decreeId, deposit, ch.account_id]);
   } catch { throw new GameError('proposed', 'The family already has a motion on the table this week.'); }
-  await bumpStatecraft(client, ch.account_id, COMMISSION.STATECRAFT_PROPOSE);
+  if (await takeAccountDailyClaim(client, ch.account_id, week, 'commission_propose_week', 'reward')) {
+    await bumpStatecraft(client, ch.account_id, COMMISSION.STATECRAFT_PROPOSE);
+  }
   await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [h.owned.gangId, deposit]);
   await h.ledger(client, { currency: 'cash', amount: -deposit, reason: 'commission:proposal', counterparty: h.owned.gangId });
   bus.emit('streets', { type: 'commission_proposal', family: seats.find((s: DomainValue) => s.id === h.owned.gangId)?.name, decree: decreeId, name: decreeOf(decreeId)?.name });
@@ -677,9 +781,7 @@ const LOBBY_MIN = 25_000;
 const LOBBY_MAX = 50_000_000;
 
 export async function postLobbyPot(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No lobbying from lockup.');
-  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse to lobby the chamber.');
-  if (witproActive(ch)) throw new GameError('witpro', 'Witness protection bars political slush funds.');
+  assertCommissionActor(ch, 'lobby the chamber');
   const motionKind = String(body?.motionKind || '').trim();
   if (motionKind !== 'decree' && motionKind !== 'ordinance')
     throw new GameError('bad_kind', "Motion kind must be 'decree' or 'ordinance'.");
@@ -700,8 +802,10 @@ export async function postLobbyPot(ch: CharacterRecord, body: DomainValue, clien
     if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')
       throw new GameError('rank', 'Only the boss or underboss commits the family treasury.');
     const { g, role: liveRole } = await lockGangForRole(client, ch, gangId);
+    if (g.npc_flag) throw new GameError('npc', 'NPC families do not fund Commission lobby pots.');
     if (liveRole !== 'boss' && liveRole !== 'underboss')
       throw new GameError('rank', 'Only the boss or underboss commits the family treasury.');
+    await assertNoPendingTruceOffer(client, gangId);
     if (Number(g.treasury) < amt) throw new GameError('treasury', 'Not enough in the family treasury.');
     await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [gangId, amt]);
     await client.query(
@@ -779,6 +883,7 @@ export async function lobbyBoard(db: Queryable, week = weekOf()) {
 
 export async function vetoDecree(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId || h.owned.gangRole !== 'boss') throw new GameError('rank', 'The veto is the boss chair speaking — nobody speaks for it.');
+  assertCommissionActor(ch, 'veto a Commission decree');
   const { role: liveRole } = await lockGangForRole(client, ch, h.owned.gangId);
   if (liveRole !== 'boss') throw new GameError('rank', 'The veto is the boss chair speaking — nobody speaks for it.');
   const seats = await seatedGangs(client);
@@ -792,7 +897,9 @@ export async function vetoDecree(ch: CharacterRecord, client: PoolClientLike, h:
   try {
     await client.query('INSERT INTO commission_vetoes (week, gang_id, decree) VALUES ($1,$2,$3)', [week, h.owned.gangId, decree.id]);
   } catch { throw new GameError('vetoed', 'The table already heard a veto this week.'); } // race loses cleanly on the week PK
-  await bumpStatecraft(client, ch.account_id, COMMISSION.STATECRAFT_VETO); // wielding the veto is political capital
+  if (await takeAccountDailyClaim(client, ch.account_id, week, 'commission_veto_week', 'reward')) {
+    await bumpStatecraft(client, ch.account_id, COMMISSION.STATECRAFT_VETO); // wielding the veto is political capital
+  }
   bus.emit('streets', { type: 'commission_veto', family: seats[0].name, decree: decree.id });
   await h.track(client, ch.account_id, 'commission_veto', { decree: decree.id, week });
   return { ok: true, vetoed: decree.id, name: decree.name, week };
@@ -801,6 +908,7 @@ export async function vetoDecree(ch: CharacterRecord, client: PoolClientLike, h:
 export async function overrideVeto(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId || (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss'))
     throw new GameError('rank', 'Only the boss or underboss moves the family to override.');
+  assertCommissionActor(ch, 'move to override a Commission veto');
   const { role: liveRole } = await lockGangForRole(client, ch, h.owned.gangId);
   if (liveRole !== 'boss' && liveRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss moves the family to override.');
@@ -817,7 +925,9 @@ export async function overrideVeto(ch: CharacterRecord, client: PoolClientLike, 
   try {
     await client.query('INSERT INTO commission_overrides (week, gang_id) VALUES ($1,$2)', [week, h.owned.gangId]);
   } catch { throw new GameError('again', 'The family has already moved to override this week.'); } // race loses cleanly on the PK
-  await bumpStatecraft(client, ch.account_id, COMMISSION.STATECRAFT_OVERRIDE);
+  if (await takeAccountDailyClaim(client, ch.account_id, week, 'commission_override_week', 'reward')) {
+    await bumpStatecraft(client, ch.account_id, COMMISSION.STATECRAFT_OVERRIDE);
+  }
   const weight = await overrideWeightOf(client, week);
   const restored = weight >= COMMISSION.OVERRIDE_WEIGHT;
   bus.emit('streets', { type: 'commission_override', family: seats[seatIdx].name, restored });
@@ -923,6 +1033,7 @@ export async function commissionBoard(pool: DbPool) {
 export async function castTickerVote(ch: CharacterRecord, ticker: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId || (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss'))
     throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  assertCommissionActor(ch, 'cast a ticker ballot');
   const { role: liveRole } = await lockGangForRole(client, ch, h.owned.gangId);
   if (liveRole !== 'boss' && liveRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
@@ -952,12 +1063,12 @@ export async function castTickerVote(ch: CharacterRecord, ticker: DomainValue, c
 }
 
 export async function tallyTickerDay(db: Queryable, day: DomainValue) {
-  const rows = (await db.query('SELECT gang_id, ticker, standing FROM commission_ticker_votes WHERE day=$1', [day])).rows;
-  const ranked = rows
-    .map((r: DomainValue) => ({ gang_id: r.gang_id, ticker: r.ticker, standing: Number(r.standing) }))
-    .sort((a: DomainValue, b: DomainValue) => b.standing - a.standing || (a.gang_id < b.gang_id ? -1 : 1))
-    .slice(0, COMMISSION.SEATS)
-    .map((r: DomainValue, i: DomainValue) => ({ ...r, weight: COMMISSION.SEATS - i }));
+  const rows = (await db.query('SELECT gang_id, ticker, standing FROM commission_ticker_votes WHERE day=$1', [day])).rows
+    .map((r: DomainValue) => ({ gang_id: r.gang_id, ticker: r.ticker, standing: Number(r.standing) }));
+  const ranked = await rankSeatIntersectedBallots(db, rows, {
+    isHistorical: Number(day) < dayOf(),
+    includeCrownBonus: false,
+  });
   if (!ranked.length) return null;
   const tally: DomainRow = {};
   for (const b of ranked) tally[b.ticker] = (tally[b.ticker] || 0) + b.weight;

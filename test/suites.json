@@ -248,6 +248,16 @@
     "node test/wave8-novice-discovery-modular.js",
     "node test/wave9-early-retention-hooks.js",
     "node test/wave10-module-interconnectivity.js",
-    "node test/wave10-mid-late-sinks-retention.js"
+    "node test/wave10-mid-late-sinks-retention.js",
+    "node test/audit-fix-g1.js",
+    "node test/audit-fix-g2.js",
+    "node test/audit-fix-g3.js",
+    "node test/audit-fix-g4.js",
+    "node test/audit-fix-g5.js",
+    "node test/audit-fix-g6.js",
+    "node test/audit-fix-g7.js",
+    "node test/audit-fix-g8.js",
+    "node test/audit-fix-g9.js",
+    "node test/audit-fix-g10.js"
   ]
 }

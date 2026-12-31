@@ -3,6 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 import { GameError, bus, effectiveStat, gainRespect, notify } from './game.ts';
 import { FAMILY_WAR, M3, familyWarRankOf, familyWarWinRankOf, levelOf, jailed, hospitalized, safeHoused, witproActive, penSafe, inHole, usd , coolLeft, coolWait } from './rules.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
+import { assertNoPendingTruceOffer } from './social/shared.ts';
 
 const BLOOD_WAR_WINNER_RESPECT = 250;
 const BLOOD_WAR_PARTICIPANT_RESPECT = 100;
@@ -344,6 +345,7 @@ export async function declareNpcWar(ch: CharacterRecord, gangId: DomainValue, cl
   if (liveRole !== 'boss' && liveRole !== 'underboss') {
     throw new GameError('rank', 'Only the boss or underboss declares a family war.');
   }
+  await assertNoPendingTruceOffer(client, h.owned.gangId);
   if (!g || !g.npc_flag) throw new GameError('bad_target', 'No outfit by that name to war on.');
   if (g.held_by_gang === h.owned.gangId) throw new GameError('own_vassal', 'You already hold that outfit — no war to declare.');
   if (await pactBetween(client, h.owned.gangId, gangId)) {

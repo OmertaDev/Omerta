@@ -93,11 +93,27 @@ export function register(rawApp: FastifyInstance, { pool, auth }: ChainEconomyRo
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => DeedUpgrades.upgradeDeed(ch, req.body, client, h)));
   app.post('/v1/deeds/extract', { preHandler: auth }, async (req) =>
     Chain.requestDeedWithdraw(pool, subOf(req), req.body?.address, { attest: req.body?.attest === true }));
+  const wrapIdentity = async (reply: FastifyReply, work: () => Promise<unknown>) => {
+    try {
+      return await work();
+    } catch (err) {
+      if (err instanceof G.GameError) {
+        if (err.code === 'unavailable' && (err.data as { rpcError?: boolean } | undefined)?.rpcError) {
+          return reply.code(503).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+      return reply.code(503).send({ error: 'unavailable', message: 'Character chain verification is temporarily unavailable; try again shortly.' });
+    }
+  };
   app.post('/v1/identity/mint', { preHandler: auth }, async (req) =>
     Chain.requestDynastyMint(pool, subOf(req), req.body?.address));
-  app.post('/v1/identity/checkout', { preHandler: auth }, async (req) => characterCheckout(pool, subOf(req), undefined, String(req.body?.purpose ?? 'creation')));
-  app.get('/v1/identity/readiness', { preHandler: auth }, async (req) => characterReadiness(pool, subOf(req)));
-  app.post('/v1/identity/claim/calldata', { preHandler: auth }, async (req) => characterClaim(pool, subOf(req)));
+  app.post('/v1/identity/checkout', { preHandler: auth }, async (req, reply) =>
+    wrapIdentity(reply, () => characterCheckout(pool, subOf(req), undefined, String(req.body?.purpose ?? 'creation'))));
+  app.get('/v1/identity/readiness', { preHandler: auth }, async (req, reply) =>
+    wrapIdentity(reply, () => characterReadiness(pool, subOf(req))));
+  app.post('/v1/identity/claim/calldata', { preHandler: auth }, async (req, reply) =>
+    wrapIdentity(reply, () => characterClaim(pool, subOf(req))));
   app.get('/v1/withdraw/status', { preHandler: auth }, async (req) => {
     const mine = (await pool.query(
       'SELECT id, kind, amount, gear_id, nonce, status, claimed_onchain, signed_payload FROM vouchers WHERE account_id=$1 ORDER BY created_at DESC LIMIT 50',
@@ -139,7 +155,14 @@ export function register(rawApp: FastifyInstance, { pool, auth }: ChainEconomyRo
     const sub = subOf(req);
     const res = await G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pass.claimPass(ch, client, h));
     if (res?.owed > 0) {
-      try { const s = await Pass.settlePassStipend(pool, sub); res.stipendPaid = s.paid; res.owed = s.owed; }
+      try {
+        const s = await Pass.settlePassStipend(pool, sub);
+        res.stipendPaid = s.paid;
+        res.owed = s.owed;
+        if (s.paid > 0 && res.character && typeof res.character === 'object') {
+          res.character.omr = Math.round((Number(res.character.omr || 0) + s.paid) * 1e6) / 1e6;
+        }
+      }
       catch { /* leave it owed — sweepPassStipends will pay it when the pool funds. Never fail the claim. */ }
     }
     return res;

@@ -2,11 +2,18 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // ═══ FIVE PILLARS #2 — DIPLOMACY & COALITIONS (the EU4 layer) ═══
 import crypto from 'node:crypto';
 import { GameError, bus, notify } from './game.ts';
-import { DIPLOMACY, HONOR, DISTRICTS } from './rules.ts';
+import { DIPLOMACY, HONOR, DISTRICTS, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 import { bumpHonor, isMadDog } from './honor.ts';
 import { commissionStandingOf } from './commission.ts';
 
 const canCommand = (h: ActionContext) => h.owned.gangRole === 'boss' || h.owned.gangRole === 'underboss';
+
+function assertDiplomacyActor(ch: CharacterRecord, verb: string) {
+  if (jailed(ch)) throw new GameError('jailed', `Cannot ${verb} from lockup.`);
+  if (hospitalized(ch)) throw new GameError('hosp', `Recover from the hospital before you ${verb}.`);
+  if (safeHoused(ch)) throw new GameError('safe', `Surface from the safehouse before you ${verb}.`);
+  if (witproActive(ch)) throw new GameError('witpro', `Cannot ${verb} under witness protection.`);
+}
 
 async function liveGangRole(client: PoolClientLike, gangId: DomainValue, characterId: DomainValue): Promise<string | null> {
   if (!gangId) return null;
@@ -177,6 +184,7 @@ async function opposingCoalition(client: PoolClientLike, gangA: DomainValue, gan
 export async function proposePact(ch: CharacterRecord, targetGangId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId) throw new GameError('no_gang', 'Treaties are family business.');
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  assertDiplomacyActor(ch, 'propose a pact');
   if (targetGangId === h.owned.gangId) throw new GameError('self', 'A treaty with yourself is called a diary.');
   if (isMadDog(ch)) throw new GameError('mad_dog', 'No family shakes a mad dog\'s hand. Earn some honor first.');
   const [id1, id2] = pair(h.owned.gangId, targetGangId);
@@ -215,6 +223,7 @@ export async function proposePact(ch: CharacterRecord, targetGangId: DomainValue
 export async function acceptPact(ch: CharacterRecord, targetGangId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId) throw new GameError('no_gang', 'Treaties are family business.');
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  assertDiplomacyActor(ch, 'accept a pact');
   if (isMadDog(ch)) throw new GameError('mad_dog', "No family shakes a mad dog's hand — accepting the pact doesn't dodge that.");
   const [id1, id2] = pair(h.owned.gangId, targetGangId);
   const g1 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
@@ -249,6 +258,7 @@ export async function acceptPact(ch: CharacterRecord, targetGangId: DomainValue,
 export async function breakPact(ch: CharacterRecord, targetGangId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId) throw new GameError('no_gang', 'Treaties are family business.');
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  assertDiplomacyActor(ch, 'break a pact');
   const [id1, id2] = pair(h.owned.gangId, targetGangId);
   const g1 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
   const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
@@ -293,6 +303,7 @@ export async function proposeOrAcceptAlliance(
 ) {
   if (!h.owned.gangId) throw new GameError('no_gang', 'Alliances are family business.');
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  assertDiplomacyActor(ch, 'negotiate an alliance');
   if (targetGangId === h.owned.gangId) throw new GameError('self', 'You cannot ally with your own family.');
   if (isMadDog(ch)) throw new GameError('mad_dog', "No family swears mutual defense with a mad dog. Earn some honor first.");
   const [id1, id2] = pair(h.owned.gangId, targetGangId);
@@ -397,6 +408,7 @@ export async function breakAlliance(
 ) {
   if (!h.owned.gangId) throw new GameError('no_gang', 'Alliances are family business.');
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss speaks for the family.');
+  assertDiplomacyActor(ch, 'break an alliance');
   const [id1, id2] = pair(h.owned.gangId, targetGangId);
   const g1 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id1])).rows[0];
   const g2 = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [id2])).rows[0];
@@ -432,6 +444,7 @@ export async function breakAlliance(
 export async function formCoalition(ch: CharacterRecord, targetGangId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId) throw new GameError('no_gang', 'Coalitions are family business.');
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss commits the family.');
+  assertDiplomacyActor(ch, 'form a coalition');
   if (targetGangId === h.owned.gangId) throw new GameError('self', 'You can\'t coalition against yourself.');
   if (isMadDog(ch)) throw new GameError('mad_dog', 'Nobody follows a mad dog into a coalition.');
   const [id1, id2] = pair(h.owned.gangId, targetGangId);
@@ -463,6 +476,7 @@ export async function formCoalition(ch: CharacterRecord, targetGangId: DomainVal
 export async function joinCoalition(ch: CharacterRecord, coalitionId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId) throw new GameError('no_gang', 'Coalitions are family business.');
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss commits the family.');
+  assertDiplomacyActor(ch, 'join a coalition');
   if (isMadDog(ch)) throw new GameError('mad_dog', "Nobody stands beside a mad dog — joining doesn't dodge that.");
   const us = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!us) throw new GameError('no_gang', 'Coalitions are family business.');
@@ -470,6 +484,7 @@ export async function joinCoalition(ch: CharacterRecord, coalitionId: DomainValu
     throw new GameError('rank', 'Only the boss or underboss commits the family.');
   }
   if (us.npc_flag) throw new GameError('npc', 'NPC families handle their own diplomacy.');
+  if (oathbroken(us)) throw new GameError('oathbreaker', 'An oathbreaker family cannot stand in a coalition until the mark fades.');
   const c = (await client.query('SELECT * FROM coalitions WHERE id=$1 AND expires_at > now() FOR UPDATE', [coalitionId])).rows[0];
   if (!c) throw new GameError('no_coalition', 'That coalition has dissolved.');
   if (c.target_gang === h.owned.gangId) throw new GameError('self', 'It\'s aimed at YOU.');
@@ -486,6 +501,7 @@ export async function joinCoalition(ch: CharacterRecord, coalitionId: DomainValu
 
 export async function leaveCoalition(ch: CharacterRecord, coalitionId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId || !canCommand(h)) throw new GameError('rank', 'Only the boss or underboss walks the family out.');
+  assertDiplomacyActor(ch, 'leave a coalition');
   const us = (await client.query('SELECT id, npc_flag FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!us) throw new GameError('no_gang', 'That family no longer exists.');
   if (!isCommandRole(await liveGangRole(client, us.id, ch.id))) {

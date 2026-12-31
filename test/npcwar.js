@@ -351,6 +351,7 @@ await pool.query(`UPDATE gangs SET npc_flag=true, war_pool=${FAMILY_WAR.POOL_MAX
 const dipTxPre = Number((await pool.query('SELECT COUNT(*) n FROM transactions')).rows[0].n);
 
 // capo (boss of The Targets) sues the outfit for peace → a pending offer
+await seedCh(capo.id, 'hosp_until=NULL, jail_until=NULL, safe_until=NULL');
 const prop = await call('POST', `/v1/diplomacy/pact/${peaceNpc}`, { token: capo.token });
 assert.equal(prop.code, 200, `sued for peace (${JSON.stringify(prop.body)})`);
 assert(prop.body.pending, 'the offer is on the table');
