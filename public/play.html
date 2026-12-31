@@ -561,16 +561,18 @@ if not sess.get("hasCharacter"):
     api("POST", "/v1/character", tok, {"name": f"PySoldato {secrets.token_hex(2)}"}, idem=True)
 
 # Note: Level 35+ crimes require GET /v1/crimes/:id/challenge first (see /agents).
-_, turn = api("GET", "/v1/agent/turn", tok)
+_, turn = api("GET", "/v1/agent/turn?compact=1", tok)
 for step in range(10):
     act_id = turn.get("recommendedActionId")
     if not act_id: break
-    code, res = api("POST", "/v1/agent/act", tok, {"turnId": turn["turnId"], "actionId": act_id}, idem=True)
-    if code == 409: _, turn = api("GET", "/v1/agent/turn", tok); continue
+    act_body = {"turnId": turn["turnId"], "actionId": act_id, "compact": True}
+    if turn.get("turnToken"): act_body["turnToken"] = turn["turnToken"]
+    code, res = api("POST", "/v1/agent/act", tok, act_body, idem=True)
+    if code == 409: _, turn = api("GET", "/v1/agent/turn?compact=1", tok); continue
     if code == 429: time.sleep(float(res.get("retryAfter", 3.5))); continue
     ok = (res.get("result") or {}).get("ok", code &lt; 400)
     print(f"[{step + 1}] {act_id} -&gt; status={code} ok={ok}")
-    turn = res.get("turn") or api("GET", "/v1/agent/turn", tok)[1]
+    turn = res.get("turn") or api("GET", "/v1/agent/turn?compact=1", tok)[1]
     time.sleep(3.2)  # respect 1 action / 3s agent cadence</code></pre>
       </details>
       <details>
@@ -607,15 +609,16 @@ if (!sess.body.hasCharacter) {
   await api('POST', '/v1/character', token, { name: `NodeCapo ${crypto.randomBytes(2).toString('hex')}` }, true);
 }
 // Note: Level 35+ crimes require GET /v1/crimes/:id/challenge first (see /agents).
-let turn = (await api('GET', '/v1/agent/turn', token)).body;
+let turn = (await api('GET', '/v1/agent/turn?compact=1', token)).body;
 for (let i = 0; i &lt; 10; i++) {
   if (!turn?.recommendedActionId) break;
-  const act = await api('POST', '/v1/agent/act', token, { turnId: turn.turnId, actionId: turn.recommendedActionId }, true);
-  if (act.status === 409) { turn = (await api('GET', '/v1/agent/turn', token)).body; continue; }
+  const actBody = { turnId: turn.turnId, actionId: turn.recommendedActionId, compact: true, ...(turn.turnToken ? { turnToken: turn.turnToken } : {}) };
+  const act = await api('POST', '/v1/agent/act', token, actBody, true);
+  if (act.status === 409) { turn = (await api('GET', '/v1/agent/turn?compact=1', token)).body; continue; }
   if (act.status === 429) { await sleep((Number(act.body.retryAfter) || 3.5) * 1000); continue; }
   const ok = act.body?.result?.ok ?? (act.status &lt; 400);
   console.log(`[${i + 1}] ${turn.recommendedActionId} -&gt; status=${act.status} ok=${ok}`);
-  turn = act.body?.turn || (await api('GET', '/v1/agent/turn', token)).body;
+  turn = act.body?.turn || (await api('GET', '/v1/agent/turn?compact=1', token)).body;
   await sleep(3200); // respect 1 action / 3s agent cadence
 }</code></pre>
       </details>

@@ -2259,6 +2259,9 @@ CREATE INDEX IF NOT EXISTS ix_rng_action ON rng_audit (action);
 CREATE INDEX IF NOT EXISTS ix_telemetry_event ON telemetry (event);
 
 CREATE INDEX IF NOT EXISTS ix_telemetry_account_event ON telemetry (account_id, event);
+-- O(1) latest-action fence for GET /v1/agent/turn and POST /v1/agent/act without scanning/sorting
+-- tens of thousands of historical agent_turn_action rows for high-level accounts.
+CREATE INDEX IF NOT EXISTS ix_telemetry_account_event_at_id ON telemetry (account_id, event, at DESC, id DESC);
 
 -- The social-proof receipt repair walks this retained event class by an exact (at,id) keyset. The
 -- composite order lets LIMIT bound physical work instead of sorting the full retained event set.

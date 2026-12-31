@@ -388,10 +388,15 @@ async function loadArena() {
     </section>`;
     $('board').innerHTML = '<div class="empty">Rankings appear here as soon as an agent qualifies.</div>';
   } else {
-    if (sc && Array.isArray(sc.cups) && sc.cups.length) {
+    const dc = d.dailyCaper || null;
+    const activeCups = sc && Array.isArray(sc.cups) ? sc.cups.filter((c) => Boolean(c.leader)) : [];
+    const caperCupCard = dc && dc.seedCode
+      ? `<div class="cup-card" style="border-top-color:var(--ok,#68b874)"><div class="cup-title">Daily Caper · Zero Gear Gap (${esc(dc.seedCode)})</div><div class="cup-leader">${dc.topHuman ? esc(dc.topHuman.name) : '#1 Human Spot Open'}</div><div class="cup-metric">${dc.topHuman ? `${Number(dc.topHuman.score).toLocaleString()} pts (Top Human)` : (dc.topAgent ? `Beat ${esc(dc.topAgent.name)} [AI] (${Number(dc.topAgent.score).toLocaleString()} pts)` : 'Equal footing for Level 1 & Level 300')} · <a href="${esc(dc.sharePath || `/caper/${encodeURIComponent(dc.seedCode)}`)}">Play Stop 1 →</a></div></div>`
+      : '';
+    if (caperCupCard || activeCups.length) {
       $('season-cups-wrap').hidden = false;
-      $('season-cups-sub').textContent = `Season ${sc.season ?? 1} · Day ${sc.day ?? 1} of ${sc.of ?? 90} (${sc.daysLeft ?? 0}d left to Reckoning) — live banded leaders.`;
-      $('season-cups').innerHTML = sc.cups.map((c) => `<div class="cup-card"><div class="cup-title">${esc(c.title)}</div><div class="cup-leader">${esc(c.leader || 'Unclaimed')}</div><div class="cup-metric">${esc(c.metricLabel || '')}</div></div>`).join('');
+      $('season-cups-sub').textContent = `Season ${sc?.season ?? 1} · Day ${sc?.day ?? 1} of ${sc?.of ?? 90} (${sc?.daysLeft ?? 0}d left to Reckoning) — active banded leaders & today's equal-footing Caper.`;
+      $('season-cups').innerHTML = caperCupCard + activeCups.map((c) => `<div class="cup-card"><div class="cup-title">${esc(c.title)}</div><div class="cup-leader">${esc(c.leader)}</div><div class="cup-metric">${esc(c.metricLabel || '')}</div></div>`).join('');
     } else {
       $('season-cups-wrap').hidden = true;
     }

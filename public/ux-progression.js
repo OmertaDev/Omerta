@@ -255,6 +255,15 @@
     const initialCaperSeed = urlParams.get('caper') || '';
     const initialCaperGhost = urlParams.get('ghost') || '';
     const initialCaperAuto = urlParams.get('caperAuto') === '1';
+    const initialCaperPlay = (() => {
+      const fromUrl = String(urlParams.get('caperPlay') || '').toLowerCase();
+      if (['quiet', 'standard', 'loud'].includes(fromUrl)) return fromUrl;
+      try {
+        const fromStore = String(window.sessionStorage.getItem('omerta_caper_first_play') || '').toLowerCase();
+        if (['quiet', 'standard', 'loud'].includes(fromStore)) return fromStore;
+      } catch { /* ignore */ }
+      return '';
+    })();
     let caperAutoFocused = false;
     let caperAutoStarted = false;
     let lastSharedBuildCode = '';
@@ -1009,10 +1018,17 @@
             caperAutoStarted = true;
             const autoSeed = boards.caper.seedCode || initialCaperSeed || '';
             const autoGhost = boards.caper.ghost?.name || initialCaperGhost || '';
-            void runPost('/v1/caper/start', {
-              ...(autoSeed ? { seedCode: autoSeed } : {}),
-              ...(autoGhost ? { ghost: autoGhost } : {}),
-            }, 'Start Daily Caper', ['caper', 'horizons']);
+            void (async () => {
+              const started = await runPost('/v1/caper/start', {
+                ...(autoSeed ? { seedCode: autoSeed } : {}),
+                ...(autoGhost ? { ghost: autoGhost } : {}),
+              }, 'Start Daily Caper', ['caper', 'horizons']);
+              const run = started?.body?.run;
+              if (initialCaperPlay && run?.id && Number(run.stopIndex || 0) === 0 && run.status === 'active') {
+                try { window.sessionStorage.removeItem('omerta_caper_first_play'); } catch { /* ignore */ }
+                await runPost('/v1/caper/play', { runId: run.id, play: initialCaperPlay }, `Caper ${initialCaperPlay} play`, ['caper', 'horizons']);
+              }
+            })();
           }
           mount(active, 'caper', caperPanel, { primary: true, position: 'top' });
           if (initialCaperAuto && boards.caper && !caperAutoFocused) {
