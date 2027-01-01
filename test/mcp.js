@@ -126,6 +126,11 @@ async function mcpProcess(base, sessionFile) {
       if (reply.error) throw new Error(JSON.stringify(reply.error));
       return JSON.parse(reply.result.content[0].text);
     },
+    async callRaw(name, args = {}) {
+      const reply = await request('tools/call', { name, arguments: args });
+      if (reply.error) throw new Error(JSON.stringify(reply.error));
+      return reply.result;
+    },
     async stop() {
       child.stdin.end();
       if (child.exitCode == null && child.signalCode == null) child.kill();
@@ -364,6 +369,23 @@ try {
   const autoLines = autoOut.stdout.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
   assert(autoLines.some((l) => l.phase === 'act' && l.ok === true), `autopilot should execute 1 turn action: ${autoOut.stdout}`);
   assert(autoLines.some((l) => l.phase === 'complete' && l.executed === 1), `autopilot should finish cleanly at budget: ${autoOut.stdout}`);
+
+  // R3-H1-011: STDIO omerta-mcp rejects invalid/wrong-tool ops without falling through to GET /v1/syndicate
+  await mcp.stop(); mcp = null;
+  const opSession = join(dir, 'r3-ops-session.json');
+  await writeFile(opSession, JSON.stringify({ version: 1, base: api.base, token: 'agent-token' }));
+  mcp = await mcpProcess(api.base, opSession);
+  const reqsBeforeInvalidOp = api.requests.length;
+  const typoRaw = await mcp.callRaw('omerta_ops', { op: 'nonexistent_typo_op' });
+  assert.equal(typoRaw.isError, true, 'R3-H1-011: STDIO typo op returns isError: true');
+  assert.equal(JSON.parse(typoRaw.content[0].text).error, 'invalid_op');
+  const crossRaw = await mcp.callRaw('omerta_ops', { op: 'set_builder' });
+  assert.equal(crossRaw.isError, true, 'R3-H1-011: STDIO cross-tool op returns isError: true');
+  assert.equal(JSON.parse(crossRaw.content[0].text).error, 'invalid_op');
+  assert.equal(api.requests.length, reqsBeforeInvalidOp, 'R3-H1-011: invalid ops never fall through to GET /v1/syndicate');
+  const statusRaw = await mcp.callRaw('omerta_builder', { op: 'status' });
+  assert.equal(statusRaw.isError, undefined, 'R3-H1-011: valid omerta_builder op:status still succeeds');
+  assert.equal(api.requests.at(-1).path, '/v1/syndicate');
 } finally {
   if (peer) await peer.stop();
   if (mcp) await mcp.stop();

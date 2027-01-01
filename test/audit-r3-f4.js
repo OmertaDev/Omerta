@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -707,65 +708,72 @@ try {
   }
 
   // ── R3-H1-011: STDIO omerta-mcp rejects invalid/wrong-tool ops (no /v1/syndicate fallthrough) & /mcp evicts stale_crime_minigame ──
+  // Live STDIO execution is also covered unconditionally in test/mcp.js (CI shard 1/4 where omerta-mcp deps are installed).
   {
-    const requests = [];
-    const srv = createServer(async (req, res) => {
-      requests.push({ method: req.method, url: req.url });
-      res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ ok: true, hit: req.url }));
-    });
-    await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
-    const port = srv.address().port;
-    const dir = await mkdtemp(join(tmpdir(), 'omerta-r3-f4-mcp-'));
-    const child = spawn(process.execPath, ['index.js'], {
-      cwd: new URL('../omerta-mcp/', import.meta.url),
-      env: { ...process.env, OMERTA_BASE_URL: `http://127.0.0.1:${port}`, OMERTA_SESSION_FILE: join(dir, 's.json'), OMERTA_TOKEN: 'test-tok' },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    let seq = 0, buf = '', stderr = '';
-    const pending = new Map();
-    child.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
-    child.stdout.on('data', (c) => {
-      buf += c.toString('utf8');
-      while (buf.includes('\n')) {
-        const i = buf.indexOf('\n');
-        const line = buf.slice(0, i).trim();
-        buf = buf.slice(i + 1);
-        if (!line) continue;
-        const msg = JSON.parse(line);
-        const w = pending.get(msg.id);
-        if (w) { pending.delete(msg.id); w.resolve(msg); }
+    const mcpSdkInstalled = existsSync(new URL('../omerta-mcp/node_modules/@modelcontextprotocol/sdk/package.json', import.meta.url));
+    if (mcpSdkInstalled) {
+      const requests = [];
+      const srv = createServer(async (req, res) => {
+        requests.push({ method: req.method, url: req.url });
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ ok: true, hit: req.url }));
+      });
+      await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+      const port = srv.address().port;
+      const dir = await mkdtemp(join(tmpdir(), 'omerta-r3-f4-mcp-'));
+      const child = spawn(process.execPath, ['index.js'], {
+        cwd: new URL('../omerta-mcp/', import.meta.url),
+        env: { ...process.env, OMERTA_BASE_URL: `http://127.0.0.1:${port}`, OMERTA_SESSION_FILE: join(dir, 's.json'), OMERTA_TOKEN: 'test-tok' },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let seq = 0, buf = '', stderr = '';
+      const pending = new Map();
+      child.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
+      child.stdout.on('data', (c) => {
+        buf += c.toString('utf8');
+        while (buf.includes('\n')) {
+          const i = buf.indexOf('\n');
+          const line = buf.slice(0, i).trim();
+          buf = buf.slice(i + 1);
+          if (!line) continue;
+          const msg = JSON.parse(line);
+          const w = pending.get(msg.id);
+          if (w) { pending.delete(msg.id); w.resolve(msg); }
+        }
+      });
+      const exited = new Promise((resolve) => child.once('exit', resolve));
+      const rpc = (method, params) => new Promise((resolve, reject) => {
+        const id = ++seq;
+        const t = setTimeout(() => { pending.delete(id); reject(new Error(`MCP timeout ${method}: ${stderr}`)); }, 5000);
+        pending.set(id, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject });
+        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      });
+      try {
+        await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'r3-f4', version: '1.0.0' } });
+        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+
+        const typoRes = await rpc('tools/call', { name: 'omerta_ops', arguments: { op: 'nonexistent_typo_op' } });
+        assert.equal(typoRes.result.isError, true, 'R3-H1-011: STDIO typo op returns isError: true');
+        assert.equal(JSON.parse(typoRes.result.content[0].text).error, 'invalid_op');
+
+        const crossToolRes = await rpc('tools/call', { name: 'omerta_ops', arguments: { op: 'set_builder' } });
+        assert.equal(crossToolRes.result.isError, true, 'R3-H1-011: STDIO cross-tool op returns isError: true');
+        assert.equal(JSON.parse(crossToolRes.result.content[0].text).error, 'invalid_op');
+        assert.equal(requests.length, 0, 'R3-H1-011: invalid ops never fall through to GET /v1/syndicate');
+
+        const statusRes = await rpc('tools/call', { name: 'omerta_builder', arguments: { op: 'status' } });
+        assert.equal(statusRes.result.isError, undefined, 'R3-H1-011: valid omerta_builder op:status still succeeds');
+        assert.equal(requests[0].url, '/v1/syndicate');
+      } finally {
+        child.stdin.end();
+        if (child.exitCode == null && child.signalCode == null) child.kill();
+        await exited;
+        await new Promise((resolve) => srv.close(resolve));
+        await rm(dir, { recursive: true, force: true });
       }
-    });
-    const exited = new Promise((resolve) => child.once('exit', resolve));
-    const rpc = (method, params) => new Promise((resolve, reject) => {
-      const id = ++seq;
-      const t = setTimeout(() => { pending.delete(id); reject(new Error(`MCP timeout ${method}: ${stderr}`)); }, 5000);
-      pending.set(id, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject });
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
-    });
-    try {
-      await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'r3-f4', version: '1.0.0' } });
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
-
-      const typoRes = await rpc('tools/call', { name: 'omerta_ops', arguments: { op: 'nonexistent_typo_op' } });
-      assert.equal(typoRes.result.isError, true, 'R3-H1-011: STDIO typo op returns isError: true');
-      assert.equal(JSON.parse(typoRes.result.content[0].text).error, 'invalid_op');
-
-      const crossToolRes = await rpc('tools/call', { name: 'omerta_ops', arguments: { op: 'set_builder' } });
-      assert.equal(crossToolRes.result.isError, true, 'R3-H1-011: STDIO cross-tool op returns isError: true');
-      assert.equal(JSON.parse(crossToolRes.result.content[0].text).error, 'invalid_op');
-      assert.equal(requests.length, 0, 'R3-H1-011: invalid ops never fall through to GET /v1/syndicate');
-
-      const statusRes = await rpc('tools/call', { name: 'omerta_builder', arguments: { op: 'status' } });
-      assert.equal(statusRes.result.isError, undefined, 'R3-H1-011: valid omerta_builder op:status still succeeds');
-      assert.equal(requests[0].url, '/v1/syndicate');
-    } finally {
-      child.stdin.end();
-      if (child.exitCode == null && child.signalCode == null) child.kill();
-      await exited;
-      await new Promise((resolve) => srv.close(resolve));
-      await rm(dir, { recursive: true, force: true });
+    } else {
+      const mcpSrc = readFileSync(new URL('../omerta-mcp/index.js', import.meta.url), 'utf8');
+      assert.match(mcpSrc, /error:\s*'invalid_op'/, 'R3-H1-011: omerta-mcp/index.js returns invalid_op on unknown/wrong-tool ops');
     }
 
     // Hosted /mcp: evicts cached crime challenge on 400 stale_crime_minigame so same-operationId retry fetches a fresh token
