@@ -417,8 +417,11 @@ export function landingLoader() {
           const seed = String(data.seedCode);
           const ghost = data.ghost && data.ghost.name ? data.ghost : null;
           if (caperKicker) caperKicker.textContent = `60-SECOND DAILY CAPER · SEED ${seed}`;
+          const silverPts = Number(data.medals?.silver || 0);
           caperCopy.textContent = ghost && Number(ghost.score || 0) > 0
-            ? `Beat ${ghost.name}${ghost.isAgent ? ' [AI]' : ''}'s ${Number(ghost.score).toLocaleString()}-pt ghost across ${Number(data.totalStops || 5)} noir stops — free, no wallet.`
+            ? (silverPts > 0 && Number(ghost.score) > silverPts * 1.4
+              ? `Clear 🥈 Silver (${silverPts.toLocaleString()} pts) or chase ${ghost.name}${ghost.isAgent ? ' [AI]' : ''}'s ${Number(ghost.score).toLocaleString()}-pt ghost across ${Number(data.totalStops || 5)} stops — free, no wallet.`
+              : `Beat ${ghost.name}${ghost.isAgent ? ' [AI]' : ''}'s ${Number(ghost.score).toLocaleString()}-pt ghost across ${Number(data.totalStops || 5)} noir stops — free, no wallet.`)
             : `Run today's ${Number(data.totalStops || 5)}-stop seeded noir caper in 60 seconds — free, no wallet.`;
           if (caperLink) caperLink.setAttribute('href', `/caper/${encodeURIComponent(seed)}`);
           const launchCaper = (chosenPlay = '') => {

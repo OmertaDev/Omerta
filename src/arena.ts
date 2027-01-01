@@ -1208,7 +1208,12 @@ export async function buildCityBlotterItems(pool: Queryable, perSource = 10): Pr
       at: new Date(r.completed_at).toISOString(),
     });
   }
+  let aiFrontsAdded = 0;
   for (const f of blotterFronts.rows) {
+    if (f.is_agent) {
+      if (aiFrontsAdded >= 2) continue;
+      aiFrontsAdded++;
+    }
     const bizName = businessOf(f.kind)?.name || f.kind;
     blotterItems.push({
       id: `blotter:front:${f.id}`,
@@ -1218,7 +1223,12 @@ export async function buildCityBlotterItems(pool: Queryable, perSource = 10): Pr
       at: new Date(f.acquired_at).toISOString(),
     });
   }
+  let aiConvoysAdded = 0;
   for (const cv of blotterConvoys.rows) {
+    if (cv.is_agent) {
+      if (aiConvoysAdded >= 2) continue;
+      aiConvoysAdded++;
+    }
     blotterItems.push({
       id: `blotter:convoy:${cv.id}`,
       kind: cv.is_agent ? 'machine_convoy' : 'freight_convoy',
