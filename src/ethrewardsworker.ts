@@ -3,13 +3,14 @@ import type { DbPool, DomainValue } from './types.ts';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {validateMarketV2Manifest,makeMarketV2Clients,runMarketV2,approvedManifestTargets} from './marketv2keeper.ts';
-import {withKeeperAddressMutex} from './keepertransactions.ts';
+import {withKeeperAddressMutex,KEEPER_PUBLIC_STATES,KEEPER_PUBLIC_CODES} from './keepertransactions.ts';
 import {alertDrift} from './invariants.ts';
 import {reportUnhandledError} from './observability.ts';
 import {marketV2WorkerConfig} from './marketv2worker.ts';
 const INTERVAL_MS=60000;
 export const ETH_REWARDS_HEALTH_WARN_SECONDS = 48 * 3600;
 export const ETH_REWARDS_HEALTH_CRIT_SECONDS = 24 * 3600;
+export const HEALTH_LEASE_ALERT_REMINDER_MS = 4 * 3600 * 1000;
 const HEALTH_LEASE_ABI = [
   { name: 'healthValidUntil', type: 'function', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint64' }] },
   {
@@ -105,12 +106,10 @@ export async function checkEthRewardsHealthLease(
 }
 
 const problem=(code: DomainValue)=>Object.assign(Error(code),{keeperCode:code});
-const publicCodes=new Set(['disabled','eth_manifest_disabled','eth_manifest_required','eth_manifest_sha_required','eth_manifest_unavailable',
-  'eth_manifest_sha_mismatch','eth_manifest_invalid','eth_manifest_domain_mismatch','postgres_required','rpc_required','keeper_key_required',
-  'signer_mismatch','wrong_chain','runtime_mismatch','target_code_mismatch','snapshot_reorg','stale_block','pending_target_not_approved',
-  'unknown_pending_nonce','unknown_consumed_nonce','invalid_nonce','budget_exceeded','budget_policy_changed','gas_limit_exceeded',
-  'journal_integrity','action_rebound','rpc_or_storage_unavailable','wallet_has_pending_transaction','receipt_mismatch','broadcast_hash_mismatch']);
-const publicStates=new Set(['disabled','busy','idle','locked','blocked','prepared','broadcast','confirmed','settled','reverted','planned','pending']);
+const publicCodes=new Set([...KEEPER_PUBLIC_CODES,'disabled','eth_manifest_disabled','eth_manifest_required','eth_manifest_sha_required','eth_manifest_unavailable',
+  'eth_manifest_sha_mismatch','eth_manifest_invalid','eth_manifest_domain_mismatch','rpc_required','keeper_key_required',
+  'runtime_mismatch','snapshot_reorg','stale_block']);
+const publicStates=new Set([...KEEPER_PUBLIC_STATES,'disabled','busy','broadcast','planned','pending']);
 const safeCode=(code: DomainValue)=>publicCodes.has(code)?code:'eth_upkeep_unavailable';
 
 export function ethRewardsAutomationEnabled(){return process.env.ETH_REWARDS_AUTOMATION_ENABLED==='on';}
@@ -138,7 +137,7 @@ export function ethRewardsWorkerCredentials(){
 
 export function createEthRewardsWorker(pool: DbPool,{enabled=ethRewardsAutomationEnabled,config=ethRewardsWorkerConfig,
   peerConfig=marketV2WorkerConfig,credentials=ethRewardsWorkerCredentials,makeClients=makeMarketV2Clients,run=runMarketV2,
-  postgres=()=>true,schedule=setInterval,cancel=clearInterval,report}: DomainValue={}){
+  postgres=()=>true,schedule=setInterval,cancel=clearInterval,now=Date.now,report}: DomainValue={}){
   const emitReport=report??((summary: DomainValue)=>{
     console[summary.alert?'error':'log']('native ETH upkeep',summary);
     if(summary?.alert){
@@ -153,6 +152,8 @@ export function createEthRewardsWorker(pool: DbPool,{enabled=ethRewardsAutomatio
     }
   });
   let inFlight=false,activeTick: Promise<unknown> | null=null,timer: DomainValue=null,lastNotice: DomainValue=null,stopped=false;
+  let lastLeaseAlertStatus: string | null = null;
+  let lastLeaseAlertAt = 0;
   const publish=(value: DomainValue)=>{
     const summary={state:publicStates.has(value?.state)?value.state:'blocked',reason:value?.reason?safeCode(value.reason):null,alert:Boolean(value?.alert)};
     const notice=JSON.stringify(summary);
@@ -179,17 +180,25 @@ export function createEthRewardsWorker(pool: DbPool,{enabled=ethRewardsAutomatio
         if(!pool||typeof pool.query!=='function'||typeof pool.connect!=='function'||!postgres())throw problem('postgres_required');
         const access=credentials();
         const clients=makeClients(current.manifest,{rpcUrl:access.rpcUrl,privateKey:access.privateKey,signing:true});
-        const lease = await checkEthRewardsHealthLease(current.manifest, clients);
-        if (lease.checked && lease.alert) {
-          try {
-            emitReport({
-              state: 'health_lease',
-              reason: lease.status,
-              remainingSeconds: lease.remainingSeconds,
-              healthValidUntil: lease.healthValidUntil,
-              alert: true,
-            });
-          } catch { /* Watchdog log failure cannot block upkeep. */ }
+        const nowMs = Number(now());
+        const lease = await checkEthRewardsHealthLease(current.manifest, clients, Math.floor(nowMs / 1000));
+        if (lease.checked) {
+          if (!lease.alert) {
+            lastLeaseAlertStatus = null;
+            lastLeaseAlertAt = 0;
+          } else if (lease.status !== lastLeaseAlertStatus || (nowMs - lastLeaseAlertAt) >= HEALTH_LEASE_ALERT_REMINDER_MS) {
+            lastLeaseAlertStatus = lease.status;
+            lastLeaseAlertAt = nowMs;
+            try {
+              emitReport({
+                state: 'health_lease',
+                reason: lease.status,
+                remainingSeconds: lease.remainingSeconds,
+                healthValidUntil: lease.healthValidUntil,
+                alert: true,
+              });
+            } catch { /* Watchdog log failure cannot block upkeep. */ }
+          }
         }
         const peerTargets=sharedPeerTargets(current.manifest);
         const runOpts=peerTargets?{dryRun:false,extraAllowedTargets:peerTargets}:{dryRun:false};

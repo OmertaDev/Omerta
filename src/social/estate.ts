@@ -94,6 +94,53 @@ export async function collectVictimDeathExternalCharIds(
   for (const r of boxingBettors) {
     if (r.bettor_char) charIds.add(String(r.bettor_char));
   }
+  // R3-H10-006: Include the 4 additional external write targets mutated during runEstate:
+  // (1) active loans third-party lenders (OMR seizure / inherited car fence) & borrowers (OMR return if no heir),
+  const loanParties = (await client.query(
+    `SELECT lender_character, borrower_character
+       FROM loans
+      WHERE status='active' AND (borrower_character=$1 OR lender_character=$1)`,
+    [victimId],
+  )).rows;
+  for (const r of loanParties) {
+    if (r.lender_character && String(r.lender_character) !== 'HOUSE' && String(r.lender_character) !== String(victimId)) {
+      charIds.add(String(r.lender_character));
+    }
+    if (r.borrower_character && String(r.borrower_character) !== String(victimId)) {
+      charIds.add(String(r.borrower_character));
+    }
+  }
+  // (2) informants whose witness is victim (updates target_character heat_exposure/indicted_at),
+  const infTargets = (await client.query(
+    'SELECT DISTINCT target_character FROM informants WHERE witness_character=$1 AND target_character IS NOT NULL',
+    [victimId],
+  )).rows;
+  for (const r of infTargets) {
+    if (r.target_character && String(r.target_character) !== String(victimId)) {
+      charIds.add(String(r.target_character));
+    }
+  }
+  // (3) 0-bonus bodyguard principals (no bodyguard_escrow row) cleared in clearInboundPointers,
+  const guardedPrincipals = (await client.query(
+    'SELECT id FROM characters WHERE guarded_by=$1 AND alive',
+    [victimId],
+  )).rows;
+  for (const r of guardedPrincipals) {
+    if (r.id && String(r.id) !== String(victimId)) {
+      charIds.add(String(r.id));
+    }
+  }
+  // (4) aha_rival targets cleared in clearInboundPointers.
+  const ahaRivals = (await client.query(
+    'SELECT id FROM characters WHERE aha_rival=$1 AND alive',
+    [victimId],
+  )).rows;
+  for (const r of ahaRivals) {
+    if (r.id && String(r.id) !== String(victimId)) {
+      charIds.add(String(r.id));
+    }
+  }
+  charIds.delete(String(victimId));
   return [...charIds].sort();
 }
 
@@ -104,8 +151,14 @@ export async function preLockVictimDeathCharacters(
 ): Promise<Set<string>> {
   const external = await collectVictimDeathExternalCharIds(client, victimId);
   const sorted = [...new Set([String(victimId), ...external, ...extraCharIds.filter(Boolean).map(String)])].sort();
+  const acctIds = new Set<string>();
   for (const cid of sorted) {
-    await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+    const r = (await client.query('SELECT id, account_id FROM characters WHERE id=$1 FOR UPDATE', [cid])).rows[0];
+    if (r?.account_id) acctIds.add(String(r.account_id));
+  }
+  // Canonical characters -> account_persistent sorted lock order for victim, extra guards, and third-party OMR loan counterparties.
+  for (const aid of [...acctIds].sort()) {
+    await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
   }
   return new Set(sorted);
 }
@@ -161,6 +214,15 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   const originalVictim = (await client.query('SELECT account_id,alive,generation FROM characters WHERE id=$1', [victim.id])).rows[0];
   if (!originalVictim?.alive || originalVictim.account_id !== victim.account_id) {
     throw new GameError('estate_scope', 'Only the original living street can enter estate resolution.');
+  }
+  const prelockedDeathChars: ReadonlySet<string> | null = opts?.prelockedCharIds || null;
+  if (prelockedDeathChars) {
+    const liveExternal = await collectVictimDeathExternalCharIds(client, String(victim.id));
+    for (const cid of liveExternal) {
+      if (cid !== String(victim.id) && (!opts.killerCh || cid !== String(opts.killerCh.id)) && !prelockedDeathChars.has(cid)) {
+        throw new GameError('contention', 'Estate counterparties shifted — retry.');
+      }
+    }
   }
   const acct = h.victimAcct;
   const claimDay = dayOf();
@@ -475,7 +537,6 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     await client.query('DELETE FROM bodyguard_escrow WHERE principal_id=$1', [victim.id]);
     if (bAmt > 0) await h.ledger(client, { characterId: null, currency: 'cash', amount: -bAmt, reason: 'bodyguard:escrow:death', counterparty: victim.id });
   }
-  const prelockedDeathChars: ReadonlySet<string> | null = opts?.prelockedCharIds || null;
   const bgGuarding = (await client.query(
     'SELECT principal_id, bonus FROM bodyguard_escrow WHERE guard_id=$1 ORDER BY principal_id FOR UPDATE',
     [victim.id],
@@ -1583,7 +1644,16 @@ export async function proposePeace(ch: CharacterRecord, targetId: DomainValue, c
     throw new GameError('amount', `Blood-money reparations must be between ${usd(0)} and ${usd(100_000_000)}.`);
   }
   const tributeCash = Math.floor(rawTribute);
-  const hasFeud = await activeFeudBetween(client, ch.account_id, t.account_id);
+  const targetLive = (await client.query(
+    `SELECT c.id, COALESCE(a.status, 'active') AS account_status
+       FROM characters c
+       LEFT JOIN accounts a ON a.id = c.account_id
+      WHERE c.account_id=$1 AND c.alive
+      LIMIT 1`,
+    [t.account_id],
+  )).rows[0];
+  const targetActive = Boolean(targetLive && targetLive.account_status !== 'banned');
+  const hasFeud = targetActive && await activeFeudBetween(client, ch.account_id, t.account_id);
   if (!hasFeud) {
     // Allow refunding any stale expired escrow when tributeCash === 0 so funds are never permanently locked.
     if (tributeCash === 0) {
@@ -1697,6 +1767,17 @@ export async function acceptPeace(
   if (witproActive(ch)) throw new GameError('witpro', 'Cannot sit down for peace under marshal protection.');
   const t = await acctOfTarget(client, targetId);
   if (!t) throw new GameError('no_target', 'Nobody by that name.');
+  const targetLive = (await client.query(
+    `SELECT c.id, COALESCE(a.status, 'active') AS account_status
+       FROM characters c
+       LEFT JOIN accounts a ON a.id = c.account_id
+      WHERE c.account_id=$1 AND c.alive
+      LIMIT 1`,
+    [t.account_id],
+  )).rows[0];
+  if (!targetLive || targetLive.account_status === 'banned') {
+    throw new GameError('no_target', 'That bloodline is no longer active on the street.');
+  }
   await assertAccountNotBleeding(client, t.account_id, "They're bleeding out — wait until the street settles.");
   if (!(await activeFeudBetween(client, ch.account_id, t.account_id))) {
     throw new GameError('no_feud', 'No active blood feud between your lines to settle.');
@@ -1710,11 +1791,19 @@ export async function acceptPeace(
     [ch.account_id, t.account_id],
   )).rows;
   if (opts?.expectedTributeCash !== undefined && opts.expectedTributeCash !== null) {
+    if (
+      typeof opts.expectedTributeCash === 'boolean'
+      || typeof opts.expectedTributeCash !== 'number'
+      || !Number.isSafeInteger(opts.expectedTributeCash)
+      || opts.expectedTributeCash < 0
+    ) {
+      throw new GameError('amount', 'Expected blood-money amount must be a non-negative whole dollar amount.');
+    }
     const theirEscrow = escRows.reduce(
       (sum: number, row: DomainValue) => sum + (row.from_account === t.account_id && row.target_account === ch.account_id ? Number(row.tribute_cash || 0) : 0),
       0,
     );
-    if (theirEscrow !== Math.floor(Number(opts.expectedTributeCash))) {
+    if (theirEscrow !== opts.expectedTributeCash) {
       throw new GameError('offer_changed', `The escrowed reparations changed (now ${usd(theirEscrow)}). Refresh before accepting.`);
     }
   }

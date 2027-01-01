@@ -147,6 +147,8 @@ await q(`UPDATE account_persistent SET heists_pulled=25, smuggled=1200000, produ
 // the books, and the gang JOIN needs a real gangs row): buy a safehouse, found a family
 assert.equal((await call('POST', '/v1/gangs', { token: max.token, body: { name: 'The Maxes', tag: 'MAX' } })).code, 200, 'max founds a family');
 assert.equal((await call('POST', '/v1/safehouse', { token: max.token })).code, 200, 'max buys a safehouse');
+// R3-H5-008: career payouts cannot be collected while safehoused; surface before claiming the 30 rungs
+await q('UPDATE characters SET safe_until=NULL WHERE id=$1', [max.id]);
 
 for (let i = 0; i < CAREER.TIERS.length; i++) {
   const board = (await call('GET', '/v1/career', { token: max.token })).body;

@@ -454,29 +454,39 @@ try {
       await seedCh(caperP.id, `${col} = NULL`);
     }
 
-    // D7-011: cashout rejected while pending perk draft exists
-    const s1 = await call('POST', '/v1/caper/start', { token: caperP.token, body: {} });
-    assert.equal(s1.code, 200);
-    let run = s1.body.run;
-    for (let i = 0; i < 2 && run.status === 'active'; i++) {
-      const p = await call('POST', '/v1/caper/play', { token: caperP.token, body: { runId: run.id, play: 'quiet' } });
-      assert.equal(p.code, 200);
-      run = p.body.run;
-      if (i === 0 && run.status === 'active' && run.pendingDraft.length > 0) {
-        const pk = await call('POST', '/v1/caper/perk', { token: caperP.token, body: { runId: run.id, perkId: run.pendingDraft[0].id } });
-        assert.equal(pk.code, 200);
-        run = pk.body.run;
+    // D7-011: cashout rejected while pending perk draft exists, then succeeds once canCashOut is true
+    let testedDraftPending = false;
+    let testedCashout = false;
+    for (let attempt = 0; attempt < 4 && !testedCashout; attempt++) {
+      const s1 = await call('POST', '/v1/caper/start', { token: caperP.token, body: {} });
+      assert.equal(s1.code, 200);
+      let run = s1.body.run;
+      while (run.status === 'active' && !run.canCashOut) {
+        if (run.pendingDraft.length > 0) {
+          if (!testedDraftPending) {
+            const badCo = await call('POST', '/v1/caper/cashout', { token: caperP.token, body: { runId: run.id } });
+            assert.equal(badCo.code, 400);
+            assert.equal(badCo.body.error, 'draft_pending', 'cannot cash out with pending perk draft');
+            testedDraftPending = true;
+          }
+          const pref = run.pendingDraft.find((d) => d.id === 'second_wind' || d.id === 'inside_ledger' || d.id === 'ghost_key') || run.pendingDraft[0];
+          const pk = await call('POST', '/v1/caper/perk', { token: caperP.token, body: { runId: run.id, perkId: pref.id } });
+          assert.equal(pk.code, 200);
+          run = pk.body.run;
+          if (run.canCashOut) break;
+        }
+        const p = await call('POST', '/v1/caper/play', { token: caperP.token, body: { runId: run.id, play: 'quiet' } });
+        assert.equal(p.code, 200);
+        run = p.body.run;
+      }
+      if (run.status === 'active' && run.canCashOut) {
+        const okCo = await call('POST', '/v1/caper/cashout', { token: caperP.token, body: { runId: run.id } });
+        assert.equal(okCo.code, 200, JSON.stringify(okCo.body));
+        testedCashout = true;
       }
     }
-    if (run.status === 'active' && run.pendingDraft.length > 0) {
-      const badCo = await call('POST', '/v1/caper/cashout', { token: caperP.token, body: { runId: run.id } });
-      assert.equal(badCo.code, 400);
-      assert.equal(badCo.body.error, 'draft_pending', 'cannot cash out with pending perk draft');
-      const pk = await call('POST', '/v1/caper/perk', { token: caperP.token, body: { runId: run.id, perkId: run.pendingDraft[0].id } });
-      assert.equal(pk.code, 200);
-      const okCo = await call('POST', '/v1/caper/cashout', { token: caperP.token, body: { runId: run.id } });
-      assert.equal(okCo.code, 200, JSON.stringify(okCo.body));
-    }
+    assert.equal(testedDraftPending, true, 'verified draft_pending blocks cashout');
+    assert.equal(testedCashout, true, 'cashed out cleanly once run.canCashOut became true');
 
     // D7-008: Past 14-day seed codes count against today's 5-run daily limit
     const grinder = await mk('G7 Past Seed Grinder');

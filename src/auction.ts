@@ -7,6 +7,20 @@ import { spendOmr } from './vanity.ts';
 import { bumpPrestige, estateBonusesOf, patronOfSeason } from './estate.ts';
 import { grantHotLootItem, pickHotLootItemFromRoll } from './hotloot.ts';
 
+function parseStrictInt(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isSafeInteger(raw) ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      return Number.isSafeInteger(n) ? n : null;
+    }
+  }
+  return null;
+}
+
 function mapAuctionLot(l: DomainValue, byLot: Record<string, DomainValue>, accountId: DomainValue) {
   const r = byLot[l.id];
   const bid = r ? Number(r.current_bid) : 0;
@@ -69,8 +83,8 @@ export async function bidAuction(
   const week = weekOf();
   const lot = auctionLotsOf(week).find((l: DomainValue) => l.id === lotId);
   if (!lot) throw new GameError('lot', "That lot isn't on this week's block.");
-  const amt = Math.floor(Number(amount));
-  if (!Number.isFinite(amt) || amt <= 0) throw new GameError('amount', 'Name a real number.');
+  const amt = parseStrictInt(amount);
+  if (amt === null || amt <= 0) throw new GameError('amount', 'Name a real number.');
   await client.query(
     `INSERT INTO auctions (lot_id, week, archetype, current_bid, bidder)
      VALUES ($1,$2,$3,0,NULL) ON CONFLICT (lot_id) DO NOTHING`,
@@ -194,8 +208,8 @@ export async function consignTrophy(ch: CharacterRecord, lotId: DomainValue, res
     witpro: "You're in protective custody — keep away from the sit-down.",
     hosp: 'Finish recovering before consigning trophies.',
   } });
-  const res = Math.floor(Number(reserve));
-  if (!Number.isFinite(res) || res < AUCTION.CONSIGN.MIN_RESERVE || res > AUCTION.CONSIGN.MAX_RESERVE)
+  const res = parseStrictInt(reserve);
+  if (res === null || res < AUCTION.CONSIGN.MIN_RESERVE || res > AUCTION.CONSIGN.MAX_RESERVE)
     throw new GameError('reserve', `Set a reserve between ${AUCTION.CONSIGN.MIN_RESERVE} and ${AUCTION.CONSIGN.MAX_RESERVE} $OMR.`);
   const w = (await client.query('SELECT * FROM auction_wins WHERE account_id=$1 AND lot_id=$2 FOR UPDATE', [ch.account_id, lotId])).rows[0];
   if (!w) throw new GameError('not_owned', "That trophy isn't in your collection.");
@@ -227,8 +241,8 @@ export async function consignGear(ch: CharacterRecord, body: DomainValue, client
   const gearId = String(body?.gearId ?? body?.id ?? '').trim();
   const gSpec = gearOf(gearId);
   if (!gearId || !gSpec) throw new GameError('bad_gear', 'No such gear piece.');
-  const res = Math.floor(Number(body?.reserve));
-  if (!Number.isFinite(res) || res < AUCTION.CONSIGN.MIN_RESERVE || res > AUCTION.CONSIGN.MAX_RESERVE) {
+  const res = parseStrictInt(body?.reserve);
+  if (res === null || res < AUCTION.CONSIGN.MIN_RESERVE || res > AUCTION.CONSIGN.MAX_RESERVE) {
     throw new GameError('reserve', `Set a reserve between ${AUCTION.CONSIGN.MIN_RESERVE} and ${AUCTION.CONSIGN.MAX_RESERVE} $OMR.`);
   }
   const ag = (await client.query(
@@ -301,8 +315,8 @@ export async function bidConsignment(
     witpro: "You're in protective custody — keep away from the sit-down.",
     hosp: 'Finish recovering before bidding at the sit-down.',
   } });
-  const amt = Math.floor(Number(amount));
-  if (!Number.isFinite(amt) || amt <= 0) throw new GameError('amount', 'Name a real number.');
+  const amt = parseStrictInt(amount);
+  if (amt === null || amt <= 0) throw new GameError('amount', 'Name a real number.');
   let preBidder: string | null = null;
   if (!prelockedAccounts) {
     const preRow = (await client.query('SELECT bidder FROM auction_consignments WHERE id=$1', [id])).rows[0];
@@ -743,8 +757,8 @@ export async function bidCashAuction(
   if (witproActive(ch)) throw new GameError('witpro', 'No Black Ledger auctions under witness protection.');
 
   const spec = await ensureCurrentCashAuction(client);
-  const amt = Math.floor(Number(rawAmount));
-  if (!Number.isFinite(amt) || amt <= 0) throw new GameError('amount', 'Enter a positive cash bid.');
+  const amt = parseStrictInt(rawAmount);
+  if (amt === null || amt <= 0) throw new GameError('amount', 'Enter a positive cash bid.');
 
   const row = (await client.query('SELECT * FROM cash_auctions WHERE lot_id=$1 FOR UPDATE', [spec.lotId])).rows[0];
   if (!row || row.status !== 'live' || new Date(row.closes_at).getTime() <= Date.now()) {

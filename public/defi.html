@@ -226,6 +226,7 @@
   .swap-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: end; }
   .swap-grid select { width: 100%; min-height: var(--om-target-min); padding: 8px 10px; border: 1px solid var(--om-border-strong); border-radius: var(--om-radius-sm); background: var(--om-surface-sunken); color: var(--om-text-primary); font: 13px/1 var(--om-font-data); }
   .swap-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .control[hidden], .swap-actions [hidden] { display: none; }
   .swap-quote { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--om-border-subtle); background: var(--om-surface-panel); color: var(--om-text-secondary); font: 11px/1.55 var(--om-font-data); }
   .swap-quote:empty { display: none; }
   .field-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
@@ -594,6 +595,8 @@
   };
   let lastSwapQuote = null;
   let swapBusy = false;
+  let swapQuoteSeq = 0;
+  let swapPrepareSeq = 0;
   const INPUT_BLOCKERS = new Set(['amount_required', 'lock_id_required', 'epoch_id_required', 'bond_id_required', 'input_required']);
 
   function requestWalletAnnouncements() {
@@ -839,6 +842,16 @@
         : 'Live via OmertaSwapRouterV2 (' + shortAddress(projection.swap.router) + ') · ETH-only fees · ' + limitPct + '%/24h sell cap' + (buyAndStakeAvailable ? ' · Buy & Stake (30d lock) available' : '');
   }
 
+  function resetSwapQuote({ render = true } = {}) {
+    swapQuoteSeq++;
+    swapPrepareSeq++;
+    lastSwapQuote = null;
+    swapBusy = false;
+    const out = $('swap-quote-output');
+    if (out) out.textContent = '';
+    if (render) renderSwap();
+  }
+
   async function fetchSwapQuote() {
     if (swapBusy || projection?.swap?.available !== true) return;
     const side = $('swap-side').value === 'sell' ? 'sell' : 'buy';
@@ -848,14 +861,18 @@
       $('swap-quote-output').textContent = 'Enter a positive swap amount first.';
       return;
     }
+    const seq = ++swapQuoteSeq;
+    const provider = activeProvider;
+    const address = activeAddress;
     swapBusy = true;
     renderSwap();
     $('swap-quote-output').textContent = 'Quoting against canonical pool snapshot…';
     try {
       const qs = new URLSearchParams({ side, amount, slippageBps });
-      if (activeAddress) qs.set('wallet', activeAddress);
+      if (address) qs.set('wallet', address);
       const res = await fetch('/v1/swap/quote?' + qs.toString(), { headers: { accept: 'application/json' }, credentials: 'same-origin' });
       const body = await res.json().catch(() => null);
+      if (seq !== swapQuoteSeq || provider !== activeProvider || address !== activeAddress) return;
       if (!res.ok || !body?.available) throw new Error(body?.message || body?.reason || body?.error || 'Quote unavailable.');
       lastSwapQuote = body;
       const outFmt = side === 'buy' ? formatOmr(body.expectedOutWei, { wei: true }) : formatEth(body.expectedOutWei, { wei: true });
@@ -876,11 +893,14 @@
       else if (body.wallet?.autoRegistersOnBuy) lines.push('Wallet will auto-register with OmertaRestrictedOMRV2 inside the buy transaction.');
       $('swap-quote-output').innerHTML = lines.map((l) => '<div>' + esc(l) + '</div>').join('');
     } catch (error) {
+      if (seq !== swapQuoteSeq || provider !== activeProvider || address !== activeAddress) return;
       lastSwapQuote = null;
       $('swap-quote-output').textContent = error?.message || 'Swap quote unavailable.';
     } finally {
-      swapBusy = false;
-      renderSwap();
+      if (seq === swapQuoteSeq) {
+        swapBusy = false;
+        renderSwap();
+      }
     }
   }
 
@@ -889,10 +909,19 @@
     const side = $('swap-side').value === 'sell' ? 'sell' : 'buy';
     const amount = String($('swap-amount').value || '').trim();
     const slippageBps = Number($('swap-slippage').value || 100);
-    if (!/^(?:0|[1-9]\d*)(?:\.\d{1,18})?$/.test(amount) || !/[1-9]/.test(amount)) {
-      toast('Enter a positive swap amount first.', true);
-      return;
+    let expectedWei = null;
+    if (action !== 'register') {
+      try {
+        expectedWei = parseOmrWeiStrict(amount);
+      } catch {
+        toast('Enter a positive swap amount first.', true);
+        return;
+      }
     }
+    const seq = ++swapPrepareSeq;
+    const quoteSeq = swapQuoteSeq;
+    const provider = activeProvider;
+    const address = activeAddress;
     swapBusy = true;
     renderSwap();
     try {
@@ -900,26 +929,76 @@
         method: 'POST',
         headers: { accept: 'application/json', 'content-type': 'application/json', 'idempotency-key': uuid() },
         credentials: 'same-origin',
-        body: JSON.stringify({ action, side, amount, slippageBps, wallet: activeAddress }),
+        body: JSON.stringify({ action, side, amount, slippageBps, wallet: address }),
       });
       const body = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(body?.message || body?.error || 'Could not prepare swap transaction.');
+      if (seq !== swapPrepareSeq || quoteSeq !== swapQuoteSeq || provider !== activeProvider || address !== activeAddress) return;
+      if (!res.ok || !body || typeof body !== 'object') throw new Error(body?.message || body?.error || 'Could not prepare swap transaction.');
+      if (body.from && String(body.from).toLowerCase() !== String(address).toLowerCase()) {
+        throw new Error('Prepared swap sender does not match your connected wallet.');
+      }
       const expectedTo = (action === 'swap' || action === 'buy_and_stake') ? projection?.swap?.router : projection?.swap?.omr;
-      if (!expectedTo || String(body.to || '').toLowerCase() !== String(expectedTo).toLowerCase()) {
+      if (!expectedTo || !/^0x[0-9a-f]{40}$/i.test(String(expectedTo)) || String(body.to || '').toLowerCase() !== String(expectedTo).toLowerCase()) {
         throw new Error('Prepared swap target does not match the verified contract directory.');
       }
+      const contracts = array(projection?.contracts);
+      const targetEntry = contracts.find((c) => /^0x[0-9a-f]{40}$/i.test(String(c?.address || ''))
+        && String(c.address).toLowerCase() === String(expectedTo).toLowerCase());
+      if (!targetEntry || targetEntry.runtimeVerified !== true) {
+        throw new Error('The target swap contract is not runtime-verified in the public directory.');
+      }
+      const normalizedData = String(body.data || '').toLowerCase();
+      if (!/^0x(?:[0-9a-f]{2})+$/.test(normalizedData)) {
+        throw new Error('Prepared swap calldata is malformed.');
+      }
       const expectedSel = action === 'swap' ? '0x1293c428' : action === 'buy_and_stake' ? '0xff92f807' : action === 'approve' ? '0x095ea7b3' : '0x779beedf';
-      if (!String(body.data || '').toLowerCase().startsWith(expectedSel)) {
+      if (!normalizedData.startsWith(expectedSel)) {
         throw new Error('Prepared swap calldata selector mismatch.');
       }
-      if (Number(body.chainId) !== Number(projection?.network?.chainId)) {
+      if (action === 'approve') {
+        const routerAddr = projection?.swap?.router;
+        const routerEntry = contracts.find((c) => /^0x[0-9a-f]{40}$/i.test(String(c?.address || ''))
+          && String(c.address).toLowerCase() === String(routerAddr || '').toLowerCase());
+        if (!/^0x[0-9a-f]{40}$/i.test(String(routerAddr || '')) || !routerEntry || routerEntry.runtimeVerified !== true) {
+          throw new Error('The verified swap router spender is missing from the public contract directory.');
+        }
+        const expectedApproveData = '0x095ea7b3' + encodeAddressWord(routerAddr) + encodeUint256Word(expectedWei);
+        if (normalizedData !== expectedApproveData) {
+          throw new Error('Prepared approval calldata does not match the verified swap router spender or entered amount.');
+        }
+      } else if (action === 'register') {
+        if (normalizedData !== '0x779beedf' + encodeAddressWord(address)) {
+          throw new Error('Prepared wallet registration calldata does not match your connected wallet.');
+        }
+      }
+      if (!Number.isSafeInteger(Number(body.chainId)) || Number(body.chainId) !== Number(projection?.network?.chainId)) {
         throw new Error('Prepared swap chain ID mismatch.');
       }
-      const valueHex = /^0x[0-9a-f]+$/i.test(String(body.value || '')) ? String(body.value) : '0x0';
-      if ((action !== 'swap' && action !== 'buy_and_stake') || side !== 'buy') {
-        if (BigInt(valueHex) !== 0n) throw new Error('Unexpected native ETH value on non-buy swap transaction.');
-      } else if (action === 'buy_and_stake' && BigInt(valueHex) <= 0n) {
-        throw new Error('Buy & Stake transaction must send native ETH.');
+      if (typeof body.value !== 'string' || !/^0x[0-9a-f]+$/i.test(body.value)) {
+        throw new Error('Prepared swap transaction has a missing or malformed native ETH value.');
+      }
+      const valueHex = body.value;
+      const valueWei = BigInt(valueHex);
+      const expectsEthValue = (action === 'swap' && side === 'buy') || action === 'buy_and_stake';
+      if (expectsEthValue) {
+        if (valueWei <= 0n || valueWei !== expectedWei) {
+          throw new Error('Prepared swap native ETH value does not match your entered amount.');
+        }
+      } else if (valueWei !== 0n) {
+        throw new Error('Unexpected native ETH value on non-buy swap transaction.');
+      }
+      if (!present(body.snapshotBlockNumber)) {
+        throw new Error('Prepared swap transaction is not pinned to a snapshot block.');
+      }
+      if (typeof body.validUntil !== 'string' || !body.validUntil.trim()) {
+        throw new Error('Prepared swap transaction is missing an authorization expiry.');
+      }
+      const validUntilMs = new Date(body.validUntil).getTime();
+      if (!Number.isFinite(validUntilMs)) {
+        throw new Error('Prepared swap transaction has an invalid authorization expiry.');
+      }
+      if (validUntilMs <= Date.now()) {
+        throw new Error('This prepared swap transaction expired. Prepare it again.');
       }
       const tx = {
         chainId: Number(body.chainId),
@@ -928,8 +1007,9 @@
         value: valueHex,
         summary: String(body.summary || (action === 'buy_and_stake' ? 'Buy & stake OMR (30-day lock)' : 'Self-routed swap')),
         snapshotBlockNumber: String(body.snapshotBlockNumber),
-        validUntil: body.validUntil || null,
+        validUntil: String(body.validUntil),
       };
+      if (seq !== swapPrepareSeq || quoteSeq !== swapQuoteSeq || provider !== activeProvider || address !== activeAddress) return;
       pendingTx = tx;
       pendingActionId = 'swap.' + action;
       showTransactionReview(
@@ -938,10 +1018,13 @@
         tx,
       );
     } catch (error) {
+      if (seq !== swapPrepareSeq || quoteSeq !== swapQuoteSeq || provider !== activeProvider || address !== activeAddress) return;
       toast(error?.message || 'Could not prepare swap transaction.', true);
     } finally {
-      swapBusy = false;
-      renderSwap();
+      if (seq === swapPrepareSeq) {
+        swapBusy = false;
+        renderSwap();
+      }
     }
   }
 
@@ -1295,9 +1378,16 @@
     if (attempt !== walletConnectionAttempt) return null;
     const config = walletConnectConfig;
     if (!config?.projectId) throw new Error('Mobile wallet connection is unavailable.');
+    const optionalChains = [...new Set([
+      1,
+      Number(projection?.network?.chainId) || 0,
+      Number(config.chainId) || 0,
+      57073,
+      4663,
+    ].filter((n) => Number.isSafeInteger(n) && n > 0))];
     const provider = await EthereumProvider.init({
       projectId: config.projectId,
-      optionalChains: [...new Set([1, Number(config.chainId) || 1])],
+      optionalChains,
       showQrModal: true,
       telemetryEnabled: false,
       qrModalOptions: { themeMode: 'dark', themeVariables: { '--wcm-accent-color': '#c9a227', '--wcm-accent-fill-color': '#0b0b0c', '--wcm-background-border-radius': '24px', '--wcm-z-index': '2147483647' } },
@@ -1349,6 +1439,7 @@
       clearPendingTransaction();
       activeProvider = provider;
       activeAddress = String(accounts[0]);
+      resetSwapQuote({ render: false });
       if (provider.__omertaWalletConnect) walletConnectProvider = provider;
       else if (previousProvider?.__omertaWalletConnect) { walletConnectProvider = null; previousProvider.disconnect().catch(() => {}); }
       bindProvider(provider);
@@ -1359,6 +1450,8 @@
       button.textContent = 'Change wallet';
       $('disconnect-wallet').hidden = false;
       closeDialog($('wallet-dialog'));
+      renderAccount();
+      renderSwap();
       renderActions();
       await loadDefi({ quiet: true });
       toast('Wallet connected. No transaction was sent.');
@@ -1393,6 +1486,9 @@
       clearPendingTransaction();
       activeAddress = String(accounts[0]);
       $('wallet-address').textContent = activeAddress;
+      resetSwapQuote({ render: false });
+      renderAccount();
+      renderSwap();
       renderActions();
       loadDefi({ quiet: true });
     });
@@ -1417,8 +1513,7 @@
     $('wallet-address').textContent = '';
     $('connect-wallet').textContent = 'Connect wallet';
     $('disconnect-wallet').hidden = true;
-    lastSwapQuote = null;
-    if ($('swap-quote-output')) $('swap-quote-output').textContent = '';
+    resetSwapQuote({ render: false });
     renderAccount();
     renderSwap();
     renderActions();
@@ -1760,6 +1855,10 @@
       toast('Transaction submitted: ' + shortHash(hash), false, explorer ? { href: explorer, label: 'View on explorer ↗' } : null);
       pendingTx = null;
       pendingActionId = null;
+      if (actionId === 'swap.approve' || actionId === 'swap.swap' || actionId === 'swap.buy_and_stake' || actionId === 'swap.register') {
+        resetSwapQuote();
+        loadDefi({ quiet: true });
+      }
     } catch (error) {
       const message = error?.code === 4001 ? 'Transaction cancelled in wallet.' : (error?.message || 'Wallet transaction failed.');
       toast(message, true);
@@ -1773,8 +1872,10 @@
   $('refresh').addEventListener('click', () => loadDefi());
   $('connect-wallet').addEventListener('click', chooseWallet);
   $('disconnect-wallet').addEventListener('click', () => disconnectWallet(true));
-  $('swap-side').addEventListener('change', () => { lastSwapQuote = null; $('swap-quote-output').textContent = ''; renderSwap(); });
-  $('swap-amount').addEventListener('input', () => { lastSwapQuote = null; renderSwap(); });
+  $('swap-side').addEventListener('change', () => resetSwapQuote());
+  $('swap-amount').addEventListener('input', () => resetSwapQuote());
+  $('swap-slippage').addEventListener('input', () => resetSwapQuote());
+  $('swap-slippage').addEventListener('change', () => resetSwapQuote());
   $('swap-quote-btn').addEventListener('click', fetchSwapQuote);
   $('swap-max-sell-btn')?.addEventListener('click', () => {
     const remWei = lastSwapQuote?.wallet?.sellQuota?.remainingSellableWei;

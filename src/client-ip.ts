@@ -45,7 +45,8 @@ export function clientIpContextForRequest(request: DomainValue, {
 
   const header = request?.headers?.['cf-connecting-ip'];
   const protectedIp = typeof header === 'string' ? normalizeClientIp(header) : null;
-  if (protectedIp) return { ip: protectedIp, authority: CLIENT_IP_AUTHORITY.render };
+  const usableProtectedIp = protectedIp && protectedIp !== '0.0.0.0' && protectedIp !== '::' ? protectedIp : null;
+  if (usableProtectedIp) return { ip: usableProtectedIp, authority: CLIENT_IP_AUTHORITY.render };
 
   return { ip: socketIp || '0.0.0.0', authority: null };
 }

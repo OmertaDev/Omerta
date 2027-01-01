@@ -2,6 +2,7 @@ import type { DomainValue } from '../types.ts';
 import * as Push from '../push.ts';
 import * as Dispatch from '../dispatch.ts';
 import { GameError } from '../game.ts';
+import { checkEmailProbeLimit, rateLimitsEnabled } from '../ratelimit.ts';
 import { alertChannelBodySchema } from '../schemas.ts';
 
 function validatePushSubscription(raw: DomainValue) {
@@ -47,7 +48,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     return Push.removeAlertChannel(pool, req.user.sub, kind);
   });
   app.get('/v1/digest', { preHandler: auth }, async (req: DomainValue) => Dispatch.getDigestPrefs(pool, req.user.sub));
-  app.post('/v1/digest', { preHandler: auth }, async (req: DomainValue) => {
+  app.post('/v1/digest', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {
     const email = req.body?.email;
     const optin = req.body?.optin;
     if (optin !== undefined && typeof optin !== 'boolean') {
@@ -55,6 +56,19 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     }
     if (email !== undefined && email !== null && (typeof email !== 'string' || email.trim().length > 254)) {
       throw new GameError('bad_email', 'email must be a valid string (max 254 characters).');
+    }
+    if (rateLimitsEnabled() && typeof email === 'string' && email.trim() !== '') {
+      const limited = await checkEmailProbeLimit({
+        ip: String(req.clientIp || req.ip || 'unknown'),
+        accountId: String(req.user.sub),
+      });
+      if (limited) {
+        return reply.code(429).header('retry-after', limited.retryAfter).send({
+          error: 'rate_limited',
+          retryAfter: limited.retryAfter,
+          message: 'Too many email updates — wait a few minutes and try again.',
+        });
+      }
     }
     return Dispatch.setDigestPrefs(pool, req.user.sub, { email, optin });
   });

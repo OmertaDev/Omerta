@@ -28,6 +28,21 @@ import { isCarInOpenGrandPrix } from '../races.ts';
 
 const resolvingBleed = new AsyncLocalStorage<Set<string>>();
 
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
+
 async function lockGangPair(client: PoolClientLike, a: DomainValue, b: DomainValue) {
   const ids = [...new Set([a, b].filter(Boolean).map(String))].sort();
   for (const id of ids) {
@@ -542,7 +557,12 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
   const gun = gunObjOf(ch.gun);
   if (!gun) throw new GameError('gun', 'You need iron equipped for this kind of work.');
   if (Number(ch.energy) < M3.FIRE_ENERGY) throw new GameError('energy', `A hit takes ${M3.FIRE_ENERGY} energy.`);
-  const fired = Math.max(50, Math.floor(Number(rounds) || 0)); // §7.7 rounds ≥ 50
+  let parsedRounds = 50;
+  if (rounds !== undefined && rounds !== null && rounds !== '') {
+    parsedRounds = parseStrictInt(rounds, 'rounds', 'Rounds fired must be a whole number.');
+    if (parsedRounds < 0) throw new GameError('rounds', 'Rounds fired must be a non-negative whole number.');
+  }
+  const fired = Math.max(50, parsedRounds); // §7.7 rounds ≥ 50
   if ((Number(ch.ammo) || 0) < fired) throw new GameError('ammo', `Calling for ${fired} rounds with ${ch.ammo} on hand.`);
   if (await isBleedingOut(client, victim.id)) {
     throw new GameError('bleeding', "They're already bleeding out in the street.");

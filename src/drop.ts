@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { GameError } from './game.ts';
 import { PROVENANCE, wardOf } from './rules.ts';
 import { isSolAddress, verifySolSig, normalizeWallet } from './sol.ts';
+import { exactDecimalAdd } from './vanity.ts';
 
 const num = (v: DomainValue) => Number(v || 0);
 function parseStrictFiniteNumber(v: unknown): number {
@@ -92,7 +93,7 @@ export async function claimDrop(ch: CharacterRecord, client: PoolClientLike, h: 
 async function settleEnvelope(client: PoolClientLike, h: ActionContext, row: DomainValue) {
   const omr = num(row.omr);
   if (omr > 0) {
-    h.acct.omr = Number(h.acct.omr) + omr;
+    h.acct.omr = exactDecimalAdd(h.acct.omr, row.omr);
     await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: omr, reason: 'drop:claim' });
   }
   let freeMint = false;
@@ -141,11 +142,53 @@ export async function claimDropSolana(ch: CharacterRecord, client: PoolClientLik
 }
 
 // ── THE PROVENANCE COLORS (dynasty §9) — the portrait carries the colors of the tribe you came
+function assertProvenanceOpened(w: DomainValue, now = Date.now()) {
+  if (w.opens == null) throw new GameError('closed', 'No community drop is open.');
+  if (now < w.opens) {
+    const left = Math.max(1, Math.ceil((w.opens - now) / 1000));
+    throw new GameError('not_yet',
+      `The provenance ledger opens in ${humanWait(left)}. Nothing is lost by waiting.`,
+      { opensSeconds: left });
+  }
+}
+
 export async function claimColors(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, { communities, pick }: DomainValue = {}) {
+  const now = Date.now();
+  const w = windowOf(await state(client), now);
+  assertProvenanceOpened(w, now);
   if (h.acct.provenance_pick != null) {
     throw new GameError('already', 'This bloodline already claimed its provenance colors — a birth certificate is issued once.');
   }
   const wallet = h.acct.wallet_address;
+  let preview: DomainValue = null;
+  if (wallet) preview = (await client.query(
+    'SELECT wallet_address, communities FROM drop_allocations WHERE wallet_address=lower($1) AND NOT stamped',
+    [wallet])).rows[0];
+  if (!preview) {
+    preview = (await client.query(
+      'SELECT wallet_address, communities FROM drop_allocations WHERE claimed_by=$1 AND NOT stamped ORDER BY wallet_address LIMIT 1',
+      [h.accountId])).rows[0];
+  }
+  // Compute scarcity aggregate BEFORE taking the write lock on drop_allocations, aggregating in SQL
+  // rather than streaming every snapshot row into JS memory.
+  let scarcityCounts: Map<number, number> | null = null;
+  if (preview) {
+    const previewQualifying = parseCommunities(preview.communities).filter((c: DomainValue) => wardOf(c));
+    const previewWant = Array.isArray(communities) && communities.length
+      ? [...new Set(communities.map(Number).filter((c: DomainValue) => previewQualifying.includes(c)))] : previewQualifying;
+    if (previewWant.length > 1 && !previewWant.includes(Number(pick))) {
+      const aggRows = (await client.query(
+        `SELECT elem::int AS community, COUNT(*)::int AS n
+           FROM drop_allocations,
+                LATERAL jsonb_array_elements_text(communities::jsonb) AS elem
+          WHERE elem ~ '^-?[0-9]+$' AND elem::int = ANY($1::int[])
+          GROUP BY elem::int`,
+        [previewWant],
+      )).rows;
+      scarcityCounts = new Map(previewWant.map((c: number) => [c, 0]));
+      for (const r of aggRows) scarcityCounts.set(Number(r.community), Number(r.n || 0));
+    }
+  }
   let row: DomainValue = null;
   if (wallet) row = (await client.query(
     `UPDATE drop_allocations SET stamped=true WHERE wallet_address=lower($1) AND NOT stamped RETURNING communities`,
@@ -176,10 +219,14 @@ export async function claimColors(ch: CharacterRecord, client: PoolClientLike, h
   if (!want.length) throw new GameError('no_colors', 'None of those colors ride that wallet.');
   let visible = Number(pick);
   if (!want.includes(visible)) {
-    const rows = (await client.query('SELECT communities FROM drop_allocations')).rows;
-    const counts: DomainValue = new Map(want.map((c: DomainValue) => [c, 0]));
-    for (const r of rows) for (const c of parseCommunities(r.communities)) if (counts.has(c)) counts.set(c, counts.get(c) + 1);
-    visible = [...want].sort((a: DomainValue, b: DomainValue) => counts.get(a) - counts.get(b) || a - b)[0];
+    if (want.length === 1) {
+      visible = want[0];
+    } else {
+      const counts = scarcityCounts && want.every((c: number) => scarcityCounts!.has(c))
+        ? scarcityCounts
+        : new Map(want.map((c: number) => [c, 0]));
+      visible = [...want].sort((a: number, b: number) => (counts.get(a) || 0) - (counts.get(b) || 0) || a - b)[0];
+    }
   }
   await client.query('UPDATE account_persistent SET provenance=$2, provenance_pick=$3 WHERE account_id=$1',
     [h.accountId, JSON.stringify(want), visible]);
@@ -190,6 +237,9 @@ export async function colorsBoard(ch: CharacterRecord, client: PoolClientLike, h
   const base: DomainValue = { wallet: !!h.acct.wallet_address, stamped: false, eligible: false, wards: [], ward: null };
   const mine = h.acct.provenance_pick != null ? wardOf(h.acct.provenance_pick) : null;
   if (mine) { base.stamped = true; base.ward = mine.name; return base; }
+  const now = Date.now();
+  const w = windowOf(await state(client), now);
+  if (w.opens == null || now < w.opens) return base;
   let row: DomainValue = null;
   if (h.acct.wallet_address) row = (await client.query(
     'SELECT communities, stamped FROM drop_allocations WHERE wallet_address=lower($1)', [h.acct.wallet_address])).rows[0];

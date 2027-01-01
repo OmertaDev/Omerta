@@ -11,6 +11,7 @@ const HASH = /^0x[0-9a-f]{64}$/i;
 const fail = (code: DomainValue) => { throw Object.assign(new Error(code), { keeperCode: code }); };
 
 export async function drainLiquidityQueue(pool: DomainValue, { manifest, clients, indexed, keeperResult }: DomainValue = {}) {
+  const custodyConfigured = Boolean(process.env.OMR_CUSTODY_ADDRESS);
   if (!process.env.VOUCHER_SIGNER_PK || !process.env.CHAIN_ID || !(process.env.OMR_CUSTODY_ADDRESS || process.env.VOUCHER_CLAIM_ADDRESS))
     return { enabled: false, signed: 0, reason: 'voucher_signing_dormant' };
   if (indexed?.caughtUp !== true || keeperResult?.alert !== false)
@@ -35,12 +36,14 @@ export async function drainLiquidityQueue(pool: DomainValue, { manifest, clients
   }
   const read = (signature: DomainValue) => pub.readContract({ address: getAddress(claim.address), abi: parseAbi([`function ${signature}`] as DomainValue),
     functionName: signature.split('(')[0], blockNumber: block.number });
-  const [onchainSigner, omr, owner, paused] = await Promise.all([
+  const [onchainSigner, omr, owner, paused, activated] = await Promise.all([
     read('signer() view returns (address)'), read('omr() view returns (address)'),
     read('owner() view returns (address)'), read('paused() view returns (bool)'),
+    custodyConfigured ? read('activated() view returns (bool)') : Promise.resolve(true),
   ]);
   if (lower(onchainSigner) !== lower(signer)) fail('voucher_signer_binding_mismatch');
   if (lower(omr) !== m.contracts.omr.address || lower(owner) !== m.governanceSafe) fail('claim_dependency_binding_mismatch');
+  if (custodyConfigured && activated !== true) return { enabled: true, signed: 0, reason: 'claim_not_activated' };
   if (paused) return { enabled: true, signed: 0, reason: 'claim_paused' };
   const balance = await pub.readContract({ address: m.contracts.omr.address, abi: parseAbi(['function balanceOf(address) view returns (uint256)']),
     functionName: 'balanceOf', args: [claim.address], blockNumber: block.number });

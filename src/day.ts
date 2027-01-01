@@ -13,7 +13,7 @@ import { getDaily } from './growth.ts';
 import { hustleBoard } from './hustle.ts';
 import { cornerBoard } from './corner.ts';
 import { regimenBoard } from './regimen.ts';
-import { CONSTANTS, DUELS, ENDGAME_MILESTONES, HALFTIME_CUP_DAY, HOT_LOOT_CONFIG, OPENING_SPRINT_DAYS, PACING, ROAD_TO_30_MILESTONES, cleanHandsRankOf, dailyLiveFor, duelDivisionOf, flashpointOf, hospitalized, hotLootItemOf, jailed, levelOf, marqueeOfDay, pathFx, safeHoused, seasonActOf, seasonDayOf, seasonDaysLeft, seasonIdxOf, usd, witproActive } from './rules.ts';
+import { CONSTANTS, DUELS, ENDGAME_MILESTONES, HALFTIME_CUP_DAY, HOT_LOOT_CONFIG, OPENING_SPRINT_DAYS, PACING, ROAD_TO_30_MILESTONES, cleanHandsRankOf, dailyLiveFor, duelDivisionOf, flashpointOf, hospitalized, hotLootItemOf, inHole, jailed, levelOf, marqueeOfDay, pathFx, safeHoused, seasonActOf, seasonDayOf, seasonDaysLeft, seasonIdxOf, usd, witproActive } from './rules.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
 import { accrued, decayedScrutiny, isCold, isTorched } from './business.ts';
 import { dailyCaperSeedOf } from './caper.ts';
@@ -157,6 +157,8 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     cashAuction = await qCashAuction();
   }
   const items: DomainValue[] = [];
+  const nowMs = Date.now();
+  const canActOnStreet = !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch);
 
   const checkinQ = checkinQuoteOf(ch, h.acct, undefined, !!h.owned?.checkinClaimed);
   const isAgent = Boolean(h.acct?.agent_flag);
@@ -166,7 +168,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     state: streakItemDone ? 'done' : 'ready',
     unifiedAvailable,
     checkinAvailable: !checkinQ.done,
-    ...(!streakItemDone ? { actionMethod: 'POST', actionPath: '/v1/daily/checkin', actionBody: {} } : {}),
+    ...(unifiedAvailable && canActOnStreet ? { actionMethod: 'POST', actionPath: '/v1/daily/checkin', actionBody: {} } : {}),
     detail: isAgent
       ? (checkinQ.done ? 'daily check-in claimed' : `claim daily check-in — $${checkinQ.pay ?? 0} + 20 energy`)
       : (streak.claimedToday
@@ -207,13 +209,12 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
 
   // Wave 7 — Unified 1-Click Operations & Alerts Triage strip on /v1/home & /v1/day.
   const alerts: DomainValue[] = [];
-  const nowMs = Date.now();
-  const canActOnStreet = !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch);
-  if (activeHunts > 0) {
+  if (activeHunts > 0 && !safeHoused(ch) && !witproActive(ch)) {
     alerts.push({
       id: 'manhunt', severity: 'critical', icon: '🎯',
       label: `${activeHunts} active gunman search${activeHunts === 1 ? '' : 'es'} on your trail`,
-      cta: 'Go to Ground', tab: 'pvp', actionMethod: 'POST', actionPath: '/v1/safehouse', actionBody: {},
+      cta: 'Go to Ground', tab: 'pvp',
+      ...(canActOnStreet ? { actionMethod: 'POST', actionPath: '/v1/safehouse', actionBody: {} } : {}),
     });
   }
   if (ch.indicted_at) {
@@ -234,9 +235,11 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       id: 'debt', severity: 'critical', icon: '💸',
       label: 'Loan marker due within 12h — repay before welsher mark lands',
       cta: 'Repay Shylock', tab: 'loans',
-      ...(dueDebt.lender_character === 'HOUSE'
-        ? { actionMethod: 'POST', actionPath: '/v1/loans/house/repay', actionBody: {} }
-        : { actionMethod: 'POST', actionPath: `/v1/loans/${dueDebt.id}/repay`, actionBody: {} }),
+      ...(!jailed(ch) && !inHole(ch)
+        ? (dueDebt.lender_character === 'HOUSE'
+          ? { actionMethod: 'POST', actionPath: '/v1/loans/house/repay', actionBody: {} }
+          : { actionMethod: 'POST', actionPath: `/v1/loans/${dueDebt.id}/repay`, actionBody: {} })
+        : {}),
     });
   }
   if (bizRows.length > 0) {
@@ -284,7 +287,8 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     alerts.push({
       id: 'kitchen_ready', severity: 'ready', icon: '🧪',
       label: `${readyBatches} cooked batch${readyBatches === 1 ? '' : 'es'} ready to pull`,
-      cta: 'Collect Lab', tab: 'kitchen', actionMethod: 'POST', actionPath: '/v1/kitchen/collect', actionBody: {},
+      cta: 'Collect Lab', tab: 'kitchen',
+      ...(canActOnStreet ? { actionMethod: 'POST', actionPath: '/v1/kitchen/collect', actionBody: {} } : {}),
     });
   }
   const hasStash = Array.isArray(h?.owned?.stash) && h.owned.stash.some((s: DomainValue) => Number(s?.qty || 0) > 0);
@@ -300,7 +304,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       id: 'convoy_arrived', severity: 'ready', icon: '🚚',
       label: `Freight convoy arrived in ${arrivedConvoy.destination}`,
       cta: 'Unload Convoy', tab: 'scores',
-      ...(ch.loc === arrivedConvoy.destination
+      ...(canActOnStreet && ch.loc === arrivedConvoy.destination
         ? { actionMethod: 'POST', actionPath: `/v1/convoy/${arrivedConvoy.id}/collect`, actionBody: {} }
         : {}),
     });
@@ -309,7 +313,8 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     alerts.push({
       id: 'city_intel', severity: 'ready', icon: '🕵️',
       label: `${unclaimedIntel} City 1.5 case dossier${unclaimedIntel === 1 ? '' : 's'} ready (−8 Heat + Inside Tip)`,
-      cta: 'Extract Intel', tab: 'fieldwork', actionMethod: 'POST', actionPath: '/v1/syndicate/city-intel', actionBody: {},
+      cta: 'Extract Intel', tab: 'fieldwork',
+      ...(canActOnStreet ? { actionMethod: 'POST', actionPath: '/v1/syndicate/city-intel', actionBody: {} } : {}),
     });
   }
   const lvl = levelOf(Number(ch.respect || 0));
@@ -317,7 +322,8 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
     alerts.push({
       id: 'will_unsealed', severity: 'warn', icon: '📜',
       label: `Estate unsealed (${usd(Number(ch.cash || 0) + Number(ch.bank || 0))} exposed on death)`,
-      cta: 'Seal Family Trust', tab: 'profile', actionMethod: 'POST', actionPath: '/v1/syndicate/will', actionBody: { kind: 'trust' },
+      cta: 'Seal Family Trust', tab: 'profile',
+      ...(canActOnStreet ? { actionMethod: 'POST', actionPath: '/v1/syndicate/will', actionBody: { kind: 'trust' } } : {}),
     });
   }
   if (terrRows.length > 0 && canActOnStreet && !ch.indicted_at) {
@@ -424,7 +430,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       actionPath: '/v1/comeback/claim',
       actionBody: {},
     });
-  } else if (!streakItemDone) {
+  } else if (unifiedAvailable) {
     tonightMoves.push({
       id: 'checkin',
       slot: 'quick',
@@ -432,9 +438,7 @@ export async function dayBoard(client: PoolClientLike, ch: CharacterRecord, h: A
       detail: String(items[0]?.detail || 'Claim your daily check-in'),
       cta: 'Check In',
       tab: 'start',
-      actionMethod: 'POST',
-      actionPath: '/v1/daily/checkin',
-      actionBody: {},
+      ...(canActOnStreet ? { actionMethod: 'POST', actionPath: '/v1/daily/checkin', actionBody: {} } : {}),
     });
   } else {
     const sweepAlert = alerts.find((a) => a.id === 'fronts_sweep');

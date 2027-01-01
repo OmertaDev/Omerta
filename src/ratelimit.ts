@@ -178,6 +178,23 @@ export async function checkPublicRateLimit({ ip }: { ip?: string }) {
   return r.ok ? null : { retryAfter: r.retryAfter };
 }
 
+export async function checkEmailProbeLimit({ ip, accountId }: { ip?: string; accountId?: string }) {
+  const take = redis ? takeRedis : takeMemory;
+  // Tight budget on email-change / email-ownership probes (default 5 per 15 minutes per IP & per account)
+  // so free guest JWT rotation cannot enumerate registered or verified player emails.
+  const rate = Number(process.env.RATE_EMAIL_PROBE_PER_SEC || (5 / 900));
+  const burst = Number(process.env.RATE_EMAIL_PROBE_BURST || 5);
+  if (ip) {
+    const ipRes = await take(`eprobe:ip:${ip}`, rate, burst);
+    if (!ipRes.ok) return { retryAfter: ipRes.retryAfter };
+  }
+  if (accountId) {
+    const acctRes = await take(`eprobe:acct:${accountId}`, rate, burst);
+    if (!acctRes.ok) return { retryAfter: acctRes.retryAfter };
+  }
+  return null;
+}
+
 export async function checkRateLimit({ accountId, agent, path, capoRecruits = 0, turnObservation = false, crimeChallenge = false, agentRead = false }: DomainValue) {
   const take = redis ? takeRedis : takeMemory;
   const humanRate = Number(process.env.RATE_HUMAN_PER_SEC || 1);

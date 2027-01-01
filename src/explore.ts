@@ -31,6 +31,7 @@ import { underworldBoard } from './underworld.ts';
 import { vouchBoard } from './vouch.ts';
 import { wireBoard } from './wire.ts';
 import { worldBoard } from './world.ts';
+import { sleepWindowActive } from './social/shared.ts';
 
 const num = (value: DomainValue) => Number(value || 0);
 const sqlTextArray = (values: DomainValue) => `{${values.map((value: DomainValue) =>
@@ -170,16 +171,23 @@ const sameProtectedGroup = (ctx: DomainValue, row: DomainValue) => {
   return !waived && ((ctx.owned.gangId && targetGang(row) === ctx.owned.gangId)
     || (ctx.owned.crewId && targetCrew(row) === ctx.owned.crewId));
 };
+const targetSleeping = (row: DomainValue) => sleepWindowActive(
+  { ...row, sleep_until: row?.sleep_until ?? row?.sleepUntil, wanted_until: row?.wanted_until ?? row?.wantedUntil },
+  { rat: row?.rat },
+);
 const reachableJumpTarget = (ctx: DomainValue, row: DomainValue) => !!targetId(row)
   && !activeAt(row, 'jail_until', 'jailUntil', 'hosp_until', 'hospUntil', 'safe_until', 'safeUntil', 'witpro_until', 'witproUntil',
     'pen_safe_until', 'penSafeUntil', 'hole_until', 'holeUntil')
+  && !targetSleeping(row)
   && !sameProtectedGroup(ctx, row);
 const reachableContractTarget = (ctx: DomainValue, row: DomainValue) => !!targetId(row) && !sameProtectedGroup(ctx, row);
 const reachableDuelTarget = (ctx: DomainValue, row: DomainValue) => {
   const level = row.level != null ? num(row.level) : levelOf(num(row.respect));
   const limit = num(row.duelLimit ?? row.duel_limit);
   return !!targetId(row) && !activeAt(row, 'jail_until', 'jailUntil', 'hosp_until', 'hospUntil', 'safe_until', 'safeUntil', 'witpro_until', 'witproUntil')
+    && !targetSleeping(row)
     && !(ctx.owned.gangId && targetGang(row) === ctx.owned.gangId)
+    && !(ctx.owned.crewId && targetCrew(row) === ctx.owned.crewId)
     && level >= DUELS.MIN_LVL && limit >= DUELS.STAKE_MIN
     && num(row.cash) >= DUELS.STAKE_MIN;
 };
@@ -388,6 +396,7 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
     }
     case 'jailed': return jailed(ctx.ch) && !inHole(ctx.ch) ? op('pen:faction') : stop('status');
     case 'wire': {
+      if (inHole(ctx.ch) || jailed(ctx.ch)) return stop('status');
       const board = ctx.live.wireBoard || {};
       if ((board.watches || []).length) return op('wire:cancel-watch');
       const cheapestSub = Math.min(...(board.subTiers || []).map((tier: DomainValue) => num(tier.omr)).filter((price: DomainValue) => price > 0),
@@ -396,7 +405,8 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
       if (omr >= num(board.costs?.disinfo || Infinity)) return op('wire:disinfo');
       if (num(board.bugsOnYou) > 0 && omr >= Math.min(num(board.costs?.sweep || Infinity), num(board.costs?.trace || Infinity)))
         return op('wire:sweep');
-      const targets = socialRows(ctx);
+      if (hospitalized(ctx.ch) || witproActive(ctx.ch)) return stop('status');
+      const targets = socialRows(ctx).filter((row: DomainValue) => !activeAt(row, 'witpro_until', 'witproUntil'));
       const taps = board.taps || [];
       const tapTarget = taps.map((tap: DomainValue) => tap.target || targetId(tap)).find(Boolean);
       if (tapTarget && omr >= num(board.costs?.tap || Infinity)) return op(`wire:tap:${tapTarget}`);
@@ -442,7 +452,7 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
     }
     case 'estate': return gate(omr >= num(ESTATE.TIERS[0]?.omr), 'estate:tier');
     case 'made': return isMade(ctx.acct) ? stop('status')
-      : jailed(ctx.ch) ? stop('status') : gate(omr >= MADE.OMR, 'made:dues');
+      : (inHole(ctx.ch) || actorBlocked(ctx.ch, { safe: true, hospital: true, witpro: true })) ? stop('status') : gate(omr >= MADE.OMR, 'made:dues');
     case 'auction': return ctx.live.auctionMinBid == null ? stop('status')
       : gate(omr >= ctx.live.auctionMinBid, 'auction:bid');
     case 'collection': return gate(ctx.live.collectionItems.some((item: DomainValue) => {
@@ -456,7 +466,7 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
       return num(ctx.acct.mint_credits) > 0 ? op('character:mint-credit') : stop('resource');
     }
     case 'megaproject': {
-      if (jailed(ctx.ch) || !ctx.live.megaBoard?.current) return stop('status');
+      if (actorBlocked(ctx.ch, { safe: true, hospital: true, witpro: true }) || !ctx.live.megaBoard?.current) return stop('status');
       if (cash >= MEGAPROJECT.MIN_CASH) return op('megaproject:cash');
       if (omr >= MEGAPROJECT.MIN_OMR) return op('megaproject:omr');
       const freight = Object.entries(ctx.owned.cargo || {}).find(([id, qty]: DomainValue) => {
@@ -467,7 +477,9 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
       return freight ? op(`megaproject:goods:${freight[0]}`) : stop('resource');
     }
     case 'streetLife': {
-      if ((ctx.live.favorBoard?.mine || []).length) return op('favor:cancel');
+      const streetFree = !actorBlocked(ctx.ch, { safe: true, hospital: true, witpro: true });
+      const canCancelFavor = ctx.live.favorCanCancel !== undefined ? Boolean(ctx.live.favorCanCancel) : true;
+      if (canCancelFavor && (ctx.live.favorBoard?.mine || []).length) return op('favor:cancel');
       if (jailed(ctx.ch)) return stop('status');
       const corner = ctx.live.cornerBoard || {};
       const claim = (corner.tasks || []).find((candidate: DomainValue) => candidate.canClaim === true);
@@ -475,7 +487,7 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
       const task = (corner.tasks || []).find((candidate: DomainValue) => candidate.canAccept === true);
       if (task) return op(`corner:accept:${task.slot}`);
       const call = ctx.live.contactsBoard?.call;
-      if (call && call.district === ctx.ch.loc
+      if (streetFree && call && call.district === ctx.ch.loc
           && (call.kind !== 'freight' || num(ctx.owned.cargo?.[call.good]) >= num(call.qty))) return op('contact:fulfill');
       const favor = (ctx.live.favorBoard?.open || []).find((candidate: DomainValue) => candidate.canRun === true);
       if (favor) return op(`favor:run:${favor.id}`);
@@ -483,7 +495,11 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
       if (ctx.live.favorBoard?.canPost) return op('favor:post');
       return stop('status');
     }
-    case 'landmark': return gate(omr >= ctx.live.landmarkMinDedicate, 'landmark:dedicate');
+    case 'landmark': {
+      if (inHole(ctx.ch) || actorBlocked(ctx.ch, { safe: true, hospital: true, witpro: true })) return stop('status');
+      if (ctx.live.landmarkMinDedicate == null) return stop('status');
+      return gate(omr >= ctx.live.landmarkMinDedicate, 'landmark:dedicate');
+    }
     case 'deed': {
       if (ctx.owned.deed) return stop('status');
       const discovery = ctx.live.deedDiscovery;
@@ -493,8 +509,10 @@ export function systemEligibility(entry: DomainValue, ctx: DomainValue) {
       return stop('status');
     }
     case 'vanity': {
+      if (inHole(ctx.ch) || actorBlocked(ctx.ch, { safe: true, hospital: true, witpro: true })) return stop('status');
       const paidIdentity = omr >= Math.min(VANITY.NAME_CHANGE_OMR, VANITY.TITLE_OMR);
-      const paidPlate = has(ctx.owned.cars) && omr >= VANITY.PLATE_OMR;
+      const plateCars = (ctx.owned.cars || []).filter((car: DomainValue) => !car.listed && !car.pledged && !car.minted_onchain);
+      const paidPlate = plateCars.length > 0 && omr >= VANITY.PLATE_OMR;
       return gate(paidIdentity || paidPlate || !!ctx.ch.title, paidIdentity ? 'vanity:name' : paidPlate ? 'vanity:plate' : 'vanity:clear-title');
     }
     default: return stop('status');
@@ -602,6 +620,7 @@ export async function systemCoverage(db: Queryable, ch: CharacterRecord, acct: D
     contactsBoard: live.contactsBoard || { call: null },
     favorBoard: live.favorBoard || { open: [], mine: [] },
     favorExact: live.favorExact || null,
+    favorCanCancel: live.favorCanCancel,
     vouchBoard: live.vouchBoard || { slotsLeft: VOUCH.MAX_OUT, given: [] },
     clueBoard: live.clueBoard || { scroll: null },
     deedDiscovery: live.deedDiscovery || null,
@@ -650,7 +669,7 @@ async function scopedSocialContext(db: Queryable, ch: CharacterRecord, onlineAcc
 
   const characters = (await db.query(
     `SELECT c.id, c.account_id, c.respect, c.cash, c.jail_until, c.hosp_until, c.safe_until, c.witpro_until,
-            c.pen_safe_until, c.hole_until, c.duel_limit, c.wanted_until, ap.rat
+            c.pen_safe_until, c.hole_until, c.duel_limit, c.wanted_until, c.sleep_until, ap.rat
        FROM characters c JOIN account_persistent ap ON ap.account_id=c.account_id
       WHERE c.alive AND NOT c.is_npc AND NOT ap.agent_flag
         AND (c.id = ANY($1::text[]) OR c.account_id = ANY($2::text[]))`,
@@ -711,7 +730,7 @@ async function coverageLiveContext(db: Queryable, ch: CharacterRecord, acct: Acc
       UNION ALL
       SELECT 'boat' AS kind, id, rarity, minted_onchain, listed, false AS pledged,
             kind AS kind_id, run_until FROM boats WHERE character_id=$1`, [ch.id]);
-  if (wants('landmark')) tasks.landmarks = () => db.query('SELECT district_id, amount FROM landmarks');
+  if (wants('landmark')) tasks.landmarks = () => db.query('SELECT district_id, amount, holder_account FROM landmarks');
   if (wants('crew')) {
     tasks.heists = () => heistBoard(db, ch.id);
     tasks.heistExact = () => heistExactAvailability(db, ch,
@@ -779,13 +798,27 @@ async function coverageLiveContext(db: Queryable, ch: CharacterRecord, acct: Acc
     auctionMins.push(row?.bidder ? Math.ceil(current * (1 + AUCTION.MIN_RAISE_BPS / 10000)) : num(lot.min));
   }
   const landmarkByDistrict: DomainValue = new Map(landmarkRows.rows.map((row: DomainValue) => [row.district_id, num(row.amount)]));
+  const myHeldLandmarks = new Set<string>(
+    landmarkRows.rows
+      .filter((row: DomainValue) => row.holder_account && String(row.holder_account) === String(ch.account_id))
+      .map((row: DomainValue) => String(row.district_id)),
+  );
+  const maxLandmarksPerAcct = Math.max(1, Number(LANDMARKS.MAX_PER_ACCOUNT || 2));
+  const eligibleLandmarkDistricts = myHeldLandmarks.size >= maxLandmarksPerAcct
+    ? [...myHeldLandmarks].filter((district) => Object.hasOwn(LANDMARKS.PLACES, district))
+    : Object.keys(LANDMARKS.PLACES);
+  const landmarkMinDedicate = eligibleLandmarkDistricts.length
+    ? Math.min(...eligibleLandmarkDistricts.map((district: DomainValue) =>
+        landmarkByDistrict.has(district)
+          ? Math.max(LANDMARKS.MIN_DEDICATE, landmarkByDistrict.get(district) + 1)
+          : LANDMARKS.MIN_DEDICATE))
+    : null;
   return {
     commissionSeatGangIds: seats.map((seat: DomainValue) => seat.id),
     freeSpeakeasyDistricts: DISTRICTS.map((district: DomainValue) => district.id).filter((id: DomainValue) => !occupied.has(id)),
     auctionMinBid: auctionMins.length ? Math.min(...auctionMins) : null,
     collectionItems: collectionRows.rows,
-    landmarkMinDedicate: Math.min(...Object.keys(LANDMARKS.PLACES).map((district: DomainValue) =>
-      landmarkByDistrict.has(district) ? landmarkByDistrict.get(district) + 1 : LANDMARKS.MIN_DEDICATE)),
+    landmarkMinDedicate,
     heistBoard: loaded.heists,
     heistExact: loaded.heistExact,
     loanBoard: loaded.loans,
@@ -805,6 +838,7 @@ async function coverageLiveContext(db: Queryable, ch: CharacterRecord, acct: Acc
     contactsBoard: loaded.contacts,
     favorBoard: loaded.favors,
     favorExact: loaded.favorExact,
+    favorCanCancel: !actorBlocked(ch, { safe: true, hospital: true, witpro: true }),
     vouchBoard: loaded.vouches,
     clueBoard: loaded.clue,
     deedDiscovery: loaded.deedDiscovery,

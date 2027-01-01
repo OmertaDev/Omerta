@@ -7,6 +7,7 @@ import { LAW, M3, rapStageOf, bribeCostOf, retainerActive, witproActive, envelop
          cityLawEventOf, dayOf, cityHourOf, HONOR, jailed, inHole, hospitalized, safeHoused, usd } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { decayedScrutiny } from './business.ts';
+import { activeEscrowedCashOf } from './hotloot.ts';
 import { rookieShielded, sleepWindowActive } from './social/shared.ts';
 import { assertKnownExcludingOwnBounty } from './social/contracts.ts';
 
@@ -26,9 +27,10 @@ function appliedFoundationTier(ch: CharacterRecord, h: ActionContext) {
 }
 
 // ── GET /v1/law — the public rap sheet + docket ──
-export function lawBoard(ch: CharacterRecord, h: DomainValue) {
+export function lawBoard(ch: CharacterRecord, h: DomainValue, escrowedCash = 0) {
   const acct = h.acct || {};
   const exposure = Number(ch.heat_exposure || 0);
+  const escrowed = Math.max(0, Math.floor(Number(escrowedCash || h?.escrowedCash || 0)));
   const ev = cityLawEventOf(dayOf());
   const indicted = !!ch.indicted_at;
   const foundationTier = appliedFoundationTier(ch, h); // THE FOUNDATION: the family charity softens the trial (freeload-gated)
@@ -47,7 +49,7 @@ export function lawBoard(ch: CharacterRecord, h: DomainValue) {
     maxFrontScrutiny,
     thresholds: { watched: LAW.WATCHED_AT, investigation: LAW.INVESTIGATE_AT, indict: LAW.INDICT_AT },
     watch: LAW.WATCH,                                   // heat above this feeds the case
-    bribeCost: indicted ? null : bribeCostOf(exposure, Number(ch.cash || 0) + Number(ch.bank || 0)), // the beat cop can't drop a filed case
+    bribeCost: indicted ? null : bribeCostOf(exposure, Number(ch.cash || 0) + Number(ch.bank || 0) + escrowed), // the beat cop can't drop a filed case
     bribeClears: LAW.BRIBE_CLEAR,
     retainer: { cost: LAW.RETAINER_COST,
       active: retainerActive(ch),
@@ -104,7 +106,8 @@ export async function bribe(ch: CharacterRecord, client: PoolClientLike, h: Acti
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no meeting beat cops under marshal cover.");
   const exposure = Number(ch.heat_exposure || 0);
   if (exposure < LAW.WATCH) throw new GameError('clean', "Nothing to bribe away — you're not on anyone's radar.");
-  const cost = bribeCostOf(exposure, Number(ch.cash || 0) + Number(ch.bank || 0));
+  const escrowed = await activeEscrowedCashOf(client, ch);
+  const cost = bribeCostOf(exposure, Number(ch.cash || 0) + Number(ch.bank || 0) + escrowed);
   if (Number(ch.cash) < cost) throw new GameError('cash', `The envelope needs ${usd(cost)}.`);
   ch.cash = Number(ch.cash) - cost;
   ch.heat_exposure = Math.max(0, exposure - LAW.BRIBE_CLEAR);
@@ -142,7 +145,270 @@ export async function payEnvelope(ch: CharacterRecord, client: PoolClientLike, h
     envelopeSeconds: Math.ceil((new Date(ch.envelope_until).getTime() - Date.now()) / 1000) };
 }
 
-// ── the §10.4 heart: a conviction seizes pocket+bank into the confiscation buffer ──
+// Cancel/refund open refundable cash escrows owned by `ch` until the RICO forfeiture shortfall is covered.
+// Each cancelled escrow posts its exact §10.4 refund ledger row into `ch.cash`, then the caller immediately
+// seizes from `ch.cash` via a single `law:forfeit`/`law:plea` sink into `street_tax`, keeping 0 drift.
+async function collectLawForfeiture(
+  client: PoolClientLike,
+  ch: DomainValue,
+  rate: number,
+  reason: 'law:forfeit' | 'law:plea',
+): Promise<number> {
+  const escrowed = await activeEscrowedCashOf(client, ch);
+  const want = Math.floor((Number(ch.cash || 0) + Number(ch.bank || 0) + escrowed) * rate);
+  if (want <= 0) return 0;
+
+  let seized = 0;
+  const pullLiquid = () => {
+    const need = want - seized;
+    if (need <= 0) return;
+    const fromPocket = Math.min(need, Math.max(0, Math.floor(Number(ch.cash || 0))));
+    if (fromPocket > 0) {
+      ch.cash = Number(ch.cash) - fromPocket;
+      seized += fromPocket;
+    }
+    const remNeed = want - seized;
+    if (remNeed > 0) {
+      const fromBank = Math.min(remNeed, Math.max(0, Math.floor(Number(ch.bank || 0))));
+      if (fromBank > 0) {
+        ch.bank = Number(ch.bank) - fromBank;
+        ch.bank_intransit = Math.min(Number(ch.bank_intransit || 0), Number(ch.bank));
+        seized += fromBank;
+      }
+    }
+  };
+
+  pullLiquid();
+
+  if (seized < want) {
+    const charId = String(ch.id);
+    const acctId = String(ch.account_id || '');
+    const releaseToPocket = async (amt: number, refundReason: string, counterparty?: string) => {
+      const cleanAmt = Math.max(0, Math.floor(amt));
+      if (cleanAmt <= 0) return;
+      ch.cash = Number(ch.cash) + cleanAmt;
+      await ledger(client, {
+        characterId: charId,
+        currency: 'cash',
+        amount: cleanAmt,
+        reason: refundReason,
+        ...(counterparty ? { counterparty } : {}),
+      });
+      pullLiquid();
+    };
+
+    // 1. WG Material Buy Orders
+    if (seized < want) {
+      const wgRows = (await client.query(
+        `SELECT id, escrow_remaining FROM wg_material_orders
+          WHERE status='open' AND (buyer_character_id=$1 OR buyer_account_id=$2)
+          ORDER BY escrow_remaining DESC, id ASC FOR UPDATE`,
+        [charId, acctId],
+      )).rows;
+      for (const r of wgRows) {
+        if (seized >= want) break;
+        const amt = Math.max(0, Math.floor(Number(r.escrow_remaining || 0)));
+        await client.query(
+          "UPDATE wg_material_orders SET status='cancelled', escrow_remaining=0, cancelled_at=now() WHERE id=$1",
+          [r.id],
+        );
+        await releaseToPocket(amt, 'market:wg:refund');
+      }
+    }
+
+    // 2. Open Sabotage Contracts (personal cash only — never gang treasury)
+    if (seized < want) {
+      const sabRows = (await client.query(
+        `SELECT id, reward FROM sabotage_contracts
+          WHERE status='open' AND poster_character=$1
+          ORDER BY reward DESC, id ASC FOR UPDATE`,
+        [charId],
+      )).rows;
+      for (const r of sabRows) {
+        if (seized >= want) break;
+        const amt = Math.max(0, Math.floor(Number(r.reward || 0)));
+        await client.query("UPDATE sabotage_contracts SET status='cancelled' WHERE id=$1", [r.id]);
+        await client.query("DELETE FROM bounty_gang_roster WHERE target_character=$1 AND kind='sabotage'", [r.id]);
+        await releaseToPocket(amt, 'sabotage:refund', String(r.id));
+      }
+    }
+
+    // 3. Bodyguard Hazard Escrow
+    if (seized < want) {
+      const bgRow = (await client.query(
+        'SELECT bonus FROM bodyguard_escrow WHERE principal_id=$1 FOR UPDATE',
+        [charId],
+      )).rows[0];
+      if (bgRow) {
+        const amt = Math.max(0, Math.floor(Number(bgRow.bonus || 0)));
+        await client.query('DELETE FROM bodyguard_escrow WHERE principal_id=$1', [charId]);
+        await releaseToPocket(amt, 'bodyguard:escrow:refund');
+      }
+    }
+
+    // 4. Open Loan Offers
+    if (seized < want) {
+      const loanRows = (await client.query(
+        `SELECT id, principal FROM loans
+          WHERE status='open' AND lender_character=$1
+          ORDER BY principal DESC, id ASC FOR UPDATE`,
+        [charId],
+      )).rows;
+      for (const r of loanRows) {
+        if (seized >= want) break;
+        const amt = Math.max(0, Math.floor(Number(r.principal || 0)));
+        await client.query("UPDATE loans SET status='cancelled' WHERE id=$1", [r.id]);
+        await releaseToPocket(amt, 'loan:refund');
+      }
+    }
+
+    // 5. Open Front B2B Supply Orders
+    if (seized < want) {
+      const b2bRows = (await client.query(
+        `SELECT id, price FROM business_b2b_orders
+          WHERE status='open' AND (buyer_character=$1 OR buyer_account=$2)
+          ORDER BY price DESC, id ASC FOR UPDATE`,
+        [charId, acctId],
+      )).rows;
+      for (const r of b2bRows) {
+        if (seized >= want) break;
+        const amt = Math.max(0, Math.floor(Number(r.price || 0)));
+        await client.query("UPDATE business_b2b_orders SET status='cancelled' WHERE id=$1", [r.id]);
+        await releaseToPocket(amt, 'b2b:refund', String(r.id));
+      }
+    }
+
+    // 6. Open Market Buy Orders (kind='order' — cash-only buyer escrows)
+    if (seized < want) {
+      const mktRows = (await client.query(
+        `SELECT id, qty, price FROM market_listings
+          WHERE status='live' AND kind='order' AND seller_character=$1
+          ORDER BY (qty * price) DESC, id ASC FOR UPDATE`,
+        [charId],
+      )).rows;
+      for (const r of mktRows) {
+        if (seized >= want) break;
+        const amt = Math.max(0, Math.floor(Number(r.qty || 0) * Number(r.price || 0)));
+        await client.query("UPDATE market_listings SET qty=0, status='cancelled' WHERE id=$1", [r.id]);
+        await releaseToPocket(amt, 'market:refund');
+      }
+    }
+
+    // 7. Open Favors
+    if (seized < want) {
+      const favRows = (await client.query(
+        `SELECT id, pay FROM favors
+          WHERE status='open' AND poster_character=$1
+          ORDER BY pay DESC, id ASC FOR UPDATE`,
+        [charId],
+      )).rows;
+      for (const r of favRows) {
+        if (seized >= want) break;
+        const amt = Math.max(0, Math.floor(Number(r.pay || 0)));
+        await client.query("UPDATE favors SET status='cancelled' WHERE id=$1", [r.id]);
+        await client.query('DELETE FROM public_favors WHERE favor_id=$1', [r.id]);
+        await client.query('DELETE FROM family_favors WHERE favor_id=$1', [r.id]);
+        await releaseToPocket(amt, 'favor:refund');
+      }
+    }
+
+    // 8. Open/Paused Agent Retainers
+    if (seized < want) {
+      const retRows = (await client.query(
+        `SELECT id, reward FROM agent_retainers
+          WHERE status IN ('open', 'paused') AND (employer_character=$1 OR employer_account=$2)
+          ORDER BY reward DESC, id ASC FOR UPDATE`,
+        [charId, acctId],
+      )).rows;
+      for (const r of retRows) {
+        if (seized >= want) break;
+        const amt = Math.max(0, Math.floor(Number(r.reward || 0)));
+        await client.query("UPDATE agent_retainers SET status='cancelled', completed_at=now() WHERE id=$1", [r.id]);
+        await releaseToPocket(amt, 'syndicate:retainer:cancel');
+      }
+    }
+
+    // 9. Feud Peace Tribute Escrows (also clears peace offer to avoid leaving a $0 bait offer)
+    if (seized < want && acctId) {
+      const feudRows = (await client.query(
+        `SELECT target_account, tribute_cash FROM feud_tribute_escrow
+          WHERE from_account=$1
+          ORDER BY tribute_cash DESC, target_account ASC FOR UPDATE`,
+        [acctId],
+      )).rows;
+      for (const r of feudRows) {
+        if (seized >= want) break;
+        const amt = Math.max(0, Math.floor(Number(r.tribute_cash || 0)));
+        await client.query('DELETE FROM feud_tribute_escrow WHERE from_account=$1 AND target_account=$2', [acctId, r.target_account]);
+        await client.query('DELETE FROM feud_peace_offers WHERE from_account=$1 AND target_account=$2', [acctId, r.target_account]);
+        await releaseToPocket(amt, 'feud:refund');
+      }
+    }
+
+    // 10. Open Street Deed Buy Offers
+    if (seized < want) {
+      const deedRows = (await client.query(
+        `SELECT id, amount FROM street_deed_offers
+          WHERE status='open' AND (buyer_character=$1 OR buyer_account=$2)
+          ORDER BY amount DESC, id ASC FOR UPDATE`,
+        [charId, acctId],
+      )).rows;
+      for (const r of deedRows) {
+        if (seized >= want) break;
+        const amt = Math.max(0, Math.floor(Number(r.amount || 0)));
+        await client.query("UPDATE street_deed_offers SET status='cancelled' WHERE id=$1", [r.id]);
+        await releaseToPocket(amt, 'deed:offer:refund', String(r.id));
+      }
+    }
+
+    // 11. Open Commission Lobby Pots (personal cash only)
+    if (seized < want) {
+      const lobRows = (await client.query(
+        `SELECT id, amount FROM commission_lobby_pots
+          WHERE status='open' AND funder_character=$1
+          ORDER BY amount DESC, id ASC FOR UPDATE`,
+        [charId],
+      )).rows;
+      for (const r of lobRows) {
+        if (seized >= want) break;
+        const amt = Math.max(0, Math.floor(Number(r.amount || 0)));
+        await client.query("UPDATE commission_lobby_pots SET status='cancelled' WHERE id=$1", [r.id]);
+        await releaseToPocket(amt, 'lobby:refund', String(r.id));
+      }
+    }
+
+    // 12. Idle Ring Poker Table Stacks (street IS NULL only — never breaks a live hand)
+    if (seized < want) {
+      const seatRows = (await client.query(
+        'SELECT table_id, seat FROM poker_ring_seats WHERE character_id=$1 ORDER BY table_id ASC',
+        [charId],
+      )).rows;
+      for (const sr of seatRows) {
+        if (seized >= want) break;
+        const tbl = (await client.query('SELECT id, street FROM poker_tables WHERE id=$1 FOR UPDATE', [sr.table_id])).rows[0];
+        if (!tbl || tbl.street) continue;
+        const liveSeat = (await client.query(
+          'SELECT seat, stack FROM poker_ring_seats WHERE table_id=$1 AND seat=$2 AND character_id=$3',
+          [tbl.id, sr.seat, charId],
+        )).rows[0];
+        if (!liveSeat) continue;
+        const amt = Math.max(0, Math.floor(Number(liveSeat.stack || 0)));
+        await client.query('DELETE FROM poker_ring_seats WHERE table_id=$1 AND seat=$2', [tbl.id, liveSeat.seat]);
+        const rem = (await client.query('SELECT 1 FROM poker_ring_seats WHERE table_id=$1 LIMIT 1', [tbl.id])).rows[0];
+        if (!rem) await client.query('DELETE FROM poker_tables WHERE id=$1', [tbl.id]);
+        await releaseToPocket(amt, 'casino:ring:leave', String(tbl.id));
+      }
+    }
+  }
+
+  if (seized > 0) {
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [seized]);
+    await ledger(client, { characterId: ch.id, currency: 'cash', amount: -seized, reason });
+  }
+  return seized;
+}
+
+// ── the §10.4 heart: a conviction seizes pocket+bank (and parked escrows if short) into the confiscation buffer ──
 async function resolveBust(client: PoolClientLike, h: DomainValue, ch: DomainValue, { forced = false }: DomainValue = {}) {
   const foundationTier = await familyFoundationTier(client, ch.id, ch.indicted_at); // the family charity softens the trial (freeload-gated; covers the offline whale)
   const ricoSeals = h?.acct && 'rico_seals' in h.acct
@@ -164,17 +430,7 @@ async function resolveBust(client: PoolClientLike, h: DomainValue, ch: DomainVal
     return { convicted: false, forfeited: 0, roll, p, jailSeconds: 0 };
   }
   const rate = LAW.FORFEIT_RATE * (retainerActive(ch) ? LAW.RETAINER_FORFEIT_MULT : 1);
-  const want = Math.floor((Number(ch.cash) + Number(ch.bank)) * rate);
-  const fromPocket = Math.min(want, Math.floor(Number(ch.cash)));
-  const fromBank = Math.min(want - fromPocket, Math.floor(Number(ch.bank)));
-  const total = fromPocket + fromBank;
-  if (total > 0) {
-    ch.cash = Number(ch.cash) - fromPocket;
-    ch.bank = Number(ch.bank) - fromBank;
-    ch.bank_intransit = Math.min(Number(ch.bank_intransit || 0), Number(ch.bank)); // marker can't exceed the balance
-    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [total]);
-    await ledger(client, { characterId: ch.id, currency: 'cash', amount: -total, reason: 'law:forfeit' });
-  }
+  const total = await collectLawForfeiture(client, ch, rate, 'law:forfeit');
   ch.heat_exposure = 0;             // the sheet is spent (they can be built up and busted again)
   const bustBase = Math.max(Date.now(), ch.jail_until ? new Date(ch.jail_until).getTime() : 0);
   ch.jail_until = new Date(bustBase + LAW.BUST_JAIL_S * 1000);
@@ -190,17 +446,7 @@ async function resolveBust(client: PoolClientLike, h: DomainValue, ch: DomainVal
 export async function plea(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (inHole(ch)) throw new GameError('hole', "You're in the hole — no courtroom deals from solitary.");
   if (!ch.indicted_at) throw new GameError('not_indicted', 'No case to settle.');
-  const want = Math.floor((Number(ch.cash) + Number(ch.bank)) * LAW.PLEA_FORFEIT_RATE);
-  const fromPocket = Math.min(want, Math.floor(Number(ch.cash)));
-  const fromBank = Math.min(want - fromPocket, Math.floor(Number(ch.bank))); // clamp so a fractional bank can't go negative
-  const total = fromPocket + fromBank;
-  if (total > 0) {
-    ch.cash = Number(ch.cash) - fromPocket;
-    ch.bank = Number(ch.bank) - fromBank;
-    ch.bank_intransit = Math.min(Number(ch.bank_intransit || 0), Number(ch.bank));
-    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [total]);
-    await ledger(client, { characterId: ch.id, currency: 'cash', amount: -total, reason: 'law:plea' });
-  }
+  const total = await collectLawForfeiture(client, ch, LAW.PLEA_FORFEIT_RATE, 'law:plea');
   ch.indicted_at = null; ch.heat_exposure = 0; ch.jury_bought = false;
   await client.query('DELETE FROM informants WHERE target_character=$1', [ch.id]);
   const pleaBase = Math.max(Date.now(), ch.jail_until ? new Date(ch.jail_until).getTime() : 0);

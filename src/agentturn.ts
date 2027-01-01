@@ -2637,11 +2637,12 @@ async function rewardActions(db: Queryable, ch: CharacterRecord, acct: AccountPe
         basis: 'Guaranteed Season Pass Ledger tier claim off cooldown.' }));
     }
   }
+  const streetFree = !inHole(ch) && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch);
   return [
     ...onboardingRewardActions(onboard),
     ...dailyRewardActions(daily, levelOf(Number(ch.respect))),
-    ...careerRewardActions(career),
-    ...bookClaims,
+    ...(streetFree ? careerRewardActions(career) : []),
+    ...(streetFree ? bookClaims : []),
     ...passClaims,
   ];
 }
@@ -3426,7 +3427,7 @@ async function hotLootAndActivityActions(
       }
 
       // Unified 27-Skill Grid: Zero-cost District Skill Diary claims (read purely from owned — 0 extra SQL).
-      {
+      if (!inHole(ch) && !witproActive(ch)) {
         const claimedSet = new Set((owned?.diaries || []).map((d: DomainValue) => `${d.district}:${d.tier}`));
         const effStats = {
           muscle: effectiveStat(ch, 'muscle', owned),
@@ -4101,9 +4102,46 @@ async function hotLootAndActivityActions(
   return out;
 }
 
-export const CAPO_DISCRETIONARY_KINDS = new Set([
+export const CAPO_SPEND_EXEMPT_KINDS = new Set([
+  'business_upkeep',
+  'territory_upkeep',
+  'sov_upkeep',
+  'loan_repay',
+  'house_loan_repay',
+  'player_loan_repay',
+  'heal',
+  'hospital_heal',
+  'law_bribe',
+  'law_retainer',
+  'safehouse',
+  'safehouse_enter',
+  'travel',
+  'arbitrage_travel',
+  'hustle_travel',
+  'convoy_travel',
+  'flashpoint_travel',
+  'retainer_travel',
+  'restock_travel',
+  'arbitrage_buy',
+  'goods_buy',
+  'bank_deposit',
+]);
+
+export function isCapoSpendCappedKind(kind: unknown): boolean {
+  const k = String(kind || '');
+  return Boolean(k) && !CAPO_SPEND_EXEMPT_KINDS.has(k);
+}
+
+class CapoDiscretionaryKindSet extends Set<string> {
+  override has(kind: string): boolean {
+    return isCapoSpendCappedKind(kind);
+  }
+}
+
+export const CAPO_DISCRETIONARY_KINDS: ReadonlySet<string> = new CapoDiscretionaryKindSet([
   'business_buy',
   'business_upgrade',
+  'business_produce',
   'empire_growth',
   'shop_buy_asset',
   'shop_buy_gun',
@@ -4122,6 +4160,17 @@ export const CAPO_DISCRETIONARY_KINDS = new Set([
   'loan_fund_request',
   'loan_buy_paper',
   'loan_collection_bounty',
+  'duel_challenge',
+  'workshop_craft_mod',
+  'boxing_exhibition',
+  'boxing_train',
+  'stable_circuit',
+  'stable_train',
+  'gang_tribute',
+  'restock_buy',
+  'worldgraph_craft',
+  'worldgraph_repair',
+  'commission_stipend',
 ]);
 
 function applyCapoDirectives(actions: DomainValue[], directives: DomainRow | null, currentLoc: string) {
@@ -4141,7 +4190,7 @@ function applyCapoDirectives(actions: DomainValue[], directives: DomainRow | nul
   const out: DomainValue[] = [];
   for (const a of actions) {
     const cashCost = Number(a.cost?.cash || 0);
-    if (cashCost > 0 && CAPO_DISCRETIONARY_KINDS.has(String(a.kind || '')) && cashCost > remainingCap) {
+    if (cashCost > 0 && isCapoSpendCappedKind(a.kind) && cashCost > remainingCap) {
       continue;
     }
     let mult = 1;

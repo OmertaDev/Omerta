@@ -235,6 +235,7 @@ const PAUSABLE_ARTIFACTS = new Set([
   'OmertaInventoryBondV2',
   'OmertaStabilityControllerV2',
   'OmertaTurfLiquidityControllerV2',
+  'OmertaGameCustodyV2',
 ]);
 
 interface ManifestContractEntry {

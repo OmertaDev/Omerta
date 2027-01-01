@@ -50,10 +50,6 @@ export const screensBodySchema = {
   },
 } as const;
 
-export const optionalEmptyBodySchema = {
-  anyOf: [{ type: 'object', additionalProperties: true }, { type: 'null' }],
-} as const;
-
 export const createCharacterBodySchema = {
   type: 'object',
   additionalProperties: false,
@@ -113,18 +109,6 @@ export const modConfiscateBodySchema = {
     characterId: { type: 'string', maxLength: 128 },
     amount: {},
   },
-} as const;
-
-export const convoyRigSellBodySchema = {
-  anyOf: [{ type: 'object', additionalProperties: false, properties: {} }, { type: 'null' }],
-} as const;
-
-export const sovFortifyBodySchema = {
-  anyOf: [{ type: 'object', additionalProperties: false, properties: {} }, { type: 'null' }],
-} as const;
-
-export const diplomacyAllianceBodySchema = {
-  anyOf: [{ type: 'object', additionalProperties: false, properties: {} }, { type: 'null' }],
 } as const;
 
 export const cityHomeStoreBodySchema = {

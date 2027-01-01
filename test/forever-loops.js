@@ -102,7 +102,7 @@ try {
   });
   assert.equal(agentStart.code, 200);
   let aRun = agentStart.body.run;
-  for (let i = 0; i < 2 && aRun.status === 'active'; i++) {
+  while (aRun.status === 'active' && !aRun.canCashOut) {
     const p = await call('POST', '/v1/caper/play', { token: agent.token, body: { runId: aRun.id, play: 'quiet' } });
     assert.equal(p.code, 200);
     aRun = p.body.run;
@@ -112,7 +112,7 @@ try {
       aRun = pk.body.run;
     }
   }
-  if (aRun.status === 'active') {
+  if (aRun.status === 'active' && aRun.canCashOut) {
     const co = await call('POST', '/v1/caper/cashout', { token: agent.token, body: { runId: aRun.id } });
     assert.equal(co.code, 200);
     assert.equal(co.body.caperCashedOut, true);

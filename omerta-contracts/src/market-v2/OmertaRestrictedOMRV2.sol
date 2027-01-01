@@ -143,7 +143,9 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
 
     /// @notice Set, rotate, or revoke (address(0)) the emergency Guardian authorized to freeze peripheral operators.
     function setGuardian(address next) external onlyOwner {
-        if (next == genesisTreasury || next == owner()) revert InvalidOperator();
+        if (next == genesisTreasury || next == owner() || (next != address(0) && next == pendingOwner())) {
+            revert InvalidOperator();
+        }
         guardian = next;
         emit GuardianSet(next);
     }
@@ -492,7 +494,7 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
 
     function isRecipient(address recipient) public view override returns (bool) {
         if (recipient == genesisTreasury) return _validGenesisTreasury();
-        if (isOperator(recipient)) return true;
+        if (isOperator(recipient) && operatorRole[recipient] != OperatorRole.SettlementInput) return true;
         if (_isEoaOrEip7702(recipient)) return registeredWallet[recipient];
         if (
             registeredSmartWallet[recipient] && recipient.code.length != 0
@@ -541,6 +543,11 @@ contract OmertaRestrictedOMRV2 is ERC20Permit, Ownable2Step, IOmertaRestrictedOM
             revert InvalidPolicyUpdate();
         }
         super.transferOwnership(newOwner);
+    }
+
+    function _transferOwnership(address newOwner) internal override {
+        if (newOwner != address(0) && newOwner == guardian) revert InvalidPolicyUpdate();
+        super._transferOwnership(newOwner);
     }
 
     function renounceOwnership() public view override onlyOwner {

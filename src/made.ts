@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // THE MADE MAN — the recurring $OMR subscription that buys STANDING (economy v3 step 5, design §5 i
 import { GameError, bus } from './game.ts';
-import { MADE, MADE_LADDER, ACCESS_STAKE, isMade, madeSeconds , jailed } from './rules.ts';
+import { MADE, MADE_LADDER, ACCESS_STAKE, isMade, madeSeconds, inHole, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { queuePaymentReceipt } from './payment-receipts.ts';
 
@@ -11,7 +11,11 @@ async function setMadeUntil(client: PoolClientLike, h: ActionContext, until: Dom
 }
 
 export async function payDues(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You can't be made from solitary.");
   if (jailed(ch)) throw new GameError('jailed', "You can't be made from a cell.");
+  if (hospitalized(ch)) throw new GameError('hosp', "You can't be made from a hospital bed.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before paying Made Man dues.');
+  if (witproActive(ch)) throw new GameError('witpro', "You can't be made under witness protection.");
   const now = Date.now();
   const from = isMade(h.acct, now) ? new Date(h.acct.made_until).getTime() : now;
   await spendOmr(client, h, MADE.OMR, 'made:dues');

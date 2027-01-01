@@ -845,6 +845,8 @@ export function registerMcpHttp(app: DomainValue, { pool, security, muse, cacheO
               },
             };
           }
+        } else if (res.status === 400 && res.body?.error === 'stale_crime_minigame') {
+          mcpChallenges.delete(challengeCacheKey);
         }
         if (res.body?.turn) cacheTurnForBearer(bearer, res.body.turn);
         return apiTextResult(res);

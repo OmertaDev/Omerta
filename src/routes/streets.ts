@@ -161,8 +161,55 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeSocketsOnKi
   });
   app.post('/v1/feud/:targetId/peace', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.proposePeace(ch, req.params.targetId, client, h, { tributeCash: req.body?.tributeCash })));
-  app.post('/v1/feud/:targetId/peace/accept', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.acceptPeace(ch, req.params.targetId, client, h)));
+  app.post('/v1/feud/:targetId/peace/accept', { preHandler: auth }, async (req) => {
+    const rawExpected = req.body?.expectedTributeCash;
+    let expectedTributeCash: number | undefined;
+    if (rawExpected !== undefined && rawExpected !== null) {
+      if (typeof rawExpected === 'number') {
+        if (!Number.isSafeInteger(rawExpected) || rawExpected < 0) {
+          throw new G.GameError('invalid_input', 'expectedTributeCash must be a non-negative whole dollar figure.');
+        }
+        expectedTributeCash = rawExpected;
+      } else if (typeof rawExpected === 'string' && /^\d+$/.test(rawExpected.trim())) {
+        const parsed = Number(rawExpected.trim());
+        if (!Number.isSafeInteger(parsed) || parsed < 0) {
+          throw new G.GameError('invalid_input', 'expectedTributeCash must be a non-negative whole dollar figure.');
+        }
+        expectedTributeCash = parsed;
+      } else {
+        throw new G.GameError('invalid_input', 'expectedTributeCash must be a non-negative whole dollar figure.');
+      }
+    }
+    return G.withCharacter(pool, subOf(req), async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      const targetRow = (await client.query(
+        `SELECT c.id, c.account_id, c.alive, a.status AS account_status
+           FROM characters c
+           LEFT JOIN accounts a ON a.id = c.account_id
+          WHERE c.id = $1`,
+        [req.params.targetId],
+      )).rows[0] as { id?: string; account_id?: string; alive?: boolean; account_status?: string } | undefined;
+      if (!targetRow) throw new G.GameError('no_target', 'Nobody by that name.');
+      if (targetRow.account_status === 'banned') {
+        throw new G.GameError('banned', 'That bloodline has been barred from the city — their offers are void.');
+      }
+      const livingProposer = targetRow.alive
+        ? targetRow
+        : (await client.query(
+          'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+          [targetRow.account_id],
+        )).rows[0];
+      if (!livingProposer) {
+        throw new G.GameError('no_target', 'No living bloodline member stands behind that peace offer.');
+      }
+      return S.acceptPeace(
+        ch,
+        req.params.targetId,
+        client,
+        h,
+        expectedTributeCash !== undefined ? { expectedTributeCash } : {},
+      );
+    });
+  });
 
   const combatKillLockHooks = (targetId: string) => {
     let hookRan = false;

@@ -360,10 +360,22 @@ export async function grantHotLootItem(
       upgradeLevel: Number(r.upgrade_level || 0),
     }));
     if (trimmed.length > 0) {
-      trimmedPity = delRes.rows.reduce(
-        (sum: number, r: DomainValue) => sum + (String(r.source || '') === 'crew_gift' ? 0 : Math.max(1, Number(hotLootTierOf(r.tier).salvagePity || 1))),
-        0,
-      );
+      let actorRespect = ch.respect;
+      if (actorRespect == null && delRes.rows.some((r: DomainValue) => String(r.source || '') === 'market')) {
+        actorRespect = (await client.query('SELECT respect FROM characters WHERE id=$1', [ch.id])).rows[0]?.respect ?? 0;
+      }
+      const actorLvl = levelOf(Number(actorRespect || 0));
+      trimmedPity = delRes.rows.reduce((sum: number, r: DomainValue) => {
+        const src = String(r.source || '');
+        if (src === 'crew_gift') return sum;
+        const tier = hotLootTierOf(r.tier);
+        if (src === 'market') {
+          const def = hotLootItemOf(r.item_id);
+          const reqLvl = Math.max(Number(def?.minLvl || 1), Number(tier.minLvl || 1));
+          if (actorLvl < reqLvl) return sum;
+        }
+        return sum + Math.max(1, Number(tier.salvagePity || 1));
+      }, 0);
       if (trimmedPity > 0) {
         await client.query(
           `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
@@ -801,7 +813,11 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
       cost: loadoutInsuranceCost,
       lootProtectionPct: 35,
     },
-    slots: { used: equipped.length, max: maxSlots, nextSlotLevel: maxSlots < 2 ? HOT_LOOT_CONFIG.SLOT2_MIN_LVL : null },
+    slots: {
+      used: equipped.length,
+      max: maxSlots,
+      nextSlotLevel: maxSlots < 2 ? HOT_LOOT_CONFIG.SLOT2_MIN_LVL : (maxSlots < 3 ? HOT_LOOT_CONFIG.SLOT3_MIN_LVL : null),
+    },
     pity: Math.max(0, Number(tacRow.hot_loot_pity || 0)),
     pityMax: HOT_LOOT_CONFIG.PITY_MAX,
     dropChancePreview: Math.round(hotLootDropChanceOf({
@@ -1276,7 +1292,10 @@ export async function claimCodexMilestone(ch: CharacterRecord, countReq: DomainV
   const grantTier = milestone.tier === 'immortal' && !isHuman ? 'epic' : milestone.tier;
   const granted: DomainValue[] = [];
   if (milestone.count !== 10) {
-    const mainDef = pickHotLootItem(grantTier, Math.random(), { kind: milestone.kind, level: Math.max(curLvl, 20) });
+    const mainDef = pickHotLootItem(grantTier, Math.random(), {
+      kind: milestone.kind,
+      level: grantTier === 'immortal' ? Math.max(curLvl, 20) : curLvl,
+    });
     granted.push(await grantHotLootItem(client, ch, mainDef, { source: `codex_${milestone.count}` }));
     if (grantTier === 'immortal') await logCollect(client, ch.account_id, 'immortals', mainDef.id);
   }
@@ -1768,6 +1787,18 @@ export async function buyHotLootListing(
   }
   if (lootRow.tier === 'immortal') {
     throw new GameError('immortal_bound', 'Immortal Relics are permanently bound to their finder.');
+  }
+
+  const invCount = Number((await client.query(
+    `SELECT COUNT(*)::int AS n FROM character_hot_loot
+      WHERE character_id=$1 AND NOT consumed AND (expires_at IS NULL OR expires_at > now())`,
+    [ch.id],
+  )).rows[0]?.n || 0);
+  if (invCount >= HOT_LOOT_CONFIG.MAX_INVENTORY) {
+    throw new GameError(
+      'inventory_full',
+      `Your Hot Loot stash is full (${HOT_LOOT_CONFIG.MAX_INVENTORY} items max) — salvage, activate, or list a piece before buying more.`,
+    );
   }
 
   const priceCash = Number(listing.price_cash);

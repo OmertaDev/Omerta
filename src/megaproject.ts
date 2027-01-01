@@ -115,8 +115,10 @@ async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValu
   let phasePrestigeAwarded = 0;
   const phaseDefs = Array.isArray(MEGAPROJECT.PHASES) ? MEGAPROJECT.PHASES : [];
   for (const m of MEGAPROJECT.MILESTONES) {
-    if (before < target * m && after >= target * m && after < target) {
-      bus.emit('streets', { type: 'megaproject_milestone', monument: mon.name, pct: Math.round(m * 100) });
+    if (before < target * m && after >= target * m) {
+      if (after < target) {
+        bus.emit('streets', { type: 'megaproject_milestone', monument: mon.name, pct: Math.round(m * 100) });
+      }
       const phase = phaseDefs.find((ph: DomainValue) => Math.abs(Number(ph.frac) - m) < 1e-6);
       if (phase) {
         phasesCrossed.push({ index: Number(phase.index), name: String(phase.name), pct: Number(phase.pct), perk: String(phase.perk) });
@@ -537,9 +539,13 @@ async function architectTally(pool: DbPool) {
 
 export async function builderLeaderboard(pool: DbPool) {
   const rows = (await pool.query(
-    `SELECT account_id, monument_built, dynasty_name FROM account_persistent
-      WHERE NOT agent_flag AND monument_built > 0
-      ORDER BY monument_built DESC, account_id LIMIT 20`)).rows;
+    `SELECT ap.account_id, ap.monument_built, ap.dynasty_name
+       FROM account_persistent ap
+       LEFT JOIN accounts a ON a.id = ap.account_id
+      WHERE NOT ap.agent_flag AND NOT ap.npc_flag
+        AND COALESCE(a.status, 'active') <> 'banned'
+        AND ap.monument_built > 0
+      ORDER BY ap.monument_built DESC, ap.account_id LIMIT 20`)).rows;
   const named = await nameAccounts(pool, rows.map((r: DomainValue) => r.account_id)); // living street / House / late-name
   const crowns = await architectTally(pool);
   return { builders: rows.map((r: DomainValue, i: DomainValue) => ({ pos: i + 1,

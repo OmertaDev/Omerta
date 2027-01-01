@@ -1,6 +1,6 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE CAREER — the post-First-Week progression ladder (task #308; the CAREER block in rules.tail).
-import { CAREER, levelOf, masteryLvlOf } from './rules.ts';
+import { CAREER, hospitalized, inHole, jailed, levelOf, masteryLvlOf, safeHoused, witproActive } from './rules.ts';
 import { GameError } from './game.ts';
 
 // ── the task checks — keyed by id, reading the loadOwned cache + h.acct (two targeted queries).
@@ -107,6 +107,11 @@ export async function careerBoard(ch: CharacterRecord, client: Queryable, h: Dom
 
 // ── POST /v1/career/:taskId — claim a done task (cash faucet, once ever per account) ──
 export async function claimCareer(ch: CharacterRecord, taskId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no collecting career payouts from solitary.");
+  if (jailed(ch)) throw new GameError('jailed', 'No collecting career payouts from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before collecting career payouts.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No collecting career payouts under witness protection.');
   const tierIdx = CAREER.TIERS.findIndex((t: DomainValue) => t.tasks.some((k: DomainValue) => k.id === taskId));
   if (tierIdx < 0) throw new GameError('bad_task', 'No such rung on the ladder.');
   const tier = CAREER.TIERS[tierIdx];

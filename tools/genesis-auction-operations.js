@@ -30,6 +30,17 @@ export async function prepareGenesisAuctionOperations(options) {
     }
   };
   let phase = state.phase;
+  const isRouteB = state.route === 'route-b';
+  const isSafeCaller = same(getAddress(account), state.policy.familySafe);
+  const planNonGraduatedDust = async () => {
+    const dust = await readCoordinatorDust();
+    if (dust > 0n) {
+      // Route A (OmertaAuctionCoordinatorV2.recoverTokenDust) requires msg.sender == safe when
+      // !migrationSucceeded; Route B (OmertaGenesisCoordinatorV2.recoverTokenDust) is permissionless.
+      if (isRouteB || isSafeCaller) planned.push('recoverTokenDust');
+      else gates.push('safe_required');
+    }
+  };
   if (state.migration.succeeded) {
     phase = 'migration_complete';
     const dust = await readCoordinatorDust();
@@ -55,8 +66,7 @@ export async function prepareGenesisAuctionOperations(options) {
       } else {
         phase = 'auction_not_graduated';
         gates.push('auction_graduation');
-        const dust = await readCoordinatorDust();
-        if (dust > 0n) planned.push('recoverTokenDust');
+        await planNonGraduatedDust();
       }
     } else {
       phase = 'auction_checkpoint_ready';
@@ -65,8 +75,7 @@ export async function prepareGenesisAuctionOperations(options) {
   } else if (!state.auction.graduated) {
     phase = 'auction_not_graduated';
     gates.push('auction_graduation');
-    const dust = await readCoordinatorDust();
-    if (dust > 0n) planned.push('recoverTokenDust');
+    await planNonGraduatedDust();
   } else { phase = 'migration_ready'; planned.push('migrate'); }
   let ethSurplus = null;
   if (options.recoverEthSurplus === true) {

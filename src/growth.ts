@@ -1102,7 +1102,53 @@ export async function claimReferral(ch: CharacterRecord, code: DomainValue, clie
   return { ok: true, referrer: rec.name };
 }
 
-export async function claimOnboard(ch: CharacterRecord, taskId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export interface PreverifiedOnboardClaim {
+  verified: true;
+  accountId: string;
+  taskId: string;
+  authProvider: string | null;
+  authSubject: string | null;
+}
+
+// Phase 1 (unlocked, zero DB row locks held): perform cheap pre-checks + outbound X follow
+// verification outside withCharacter so slow api.x.com pagination never holds PG pool clients.
+export async function prepareOnboardClaim(
+  pool: DbPool,
+  accountId: DomainValue,
+  taskId: DomainValue,
+): Promise<PreverifiedOnboardClaim | null> {
+  const t = ONBOARD_TASKS.find((x: DomainValue) => x.id === taskId);
+  if (!t || !t.social) return null;
+  const ch = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
+  if (!ch) throw new GameError('no_character', 'Create a character first.');
+  const ap = (await pool.query('SELECT onboard, agent_flag FROM account_persistent WHERE account_id=$1', [accountId])).rows[0] || {};
+  const onboard = typeof ap.onboard === 'string' ? JSON.parse(ap.onboard || '{}') : (ap.onboard || {});
+  if (onboard[taskId]) throw new GameError('claimed', 'Already claimed.');
+  if (ap.agent_flag) throw new GameError('agent', "Agent accounts don't earn social task rewards.");
+  const ident = await signInIdentity(pool, accountId);
+  if (!socialTaskAvailable(taskId, ident)) {
+    throw new GameError('task_unavailable', "That one isn't part of the checklist on this server.");
+  }
+  if ((process.env.SOCIAL_VERIFY_MODE || 'off') === 'live') {
+    await throttleXCheck(pool, accountId, 'follow');
+  }
+  await verifySocial(taskId, ident);
+  return {
+    verified: true,
+    accountId: String(accountId),
+    taskId: String(taskId),
+    authProvider: ident?.auth_provider ? String(ident.auth_provider) : null,
+    authSubject: ident?.auth_subject ? String(ident.auth_subject) : null,
+  };
+}
+
+export async function claimOnboard(
+  ch: CharacterRecord,
+  taskId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  preverified: PreverifiedOnboardClaim | null = null,
+) {
   const t = ONBOARD_TASKS.find((x: DomainValue) => x.id === taskId);
   if (!t) throw new GameError('bad_task', 'Not on the checklist.');
   const onboard = typeof h.acct.onboard === 'string' ? JSON.parse(h.acct.onboard || '{}') : (h.acct.onboard || {});
@@ -1112,10 +1158,22 @@ export async function claimOnboard(ch: CharacterRecord, taskId: DomainValue, cli
   const ident = await signInIdentity(client, h.accountId);
   if (!socialTaskAvailable(taskId, ident))
     throw new GameError('task_unavailable', "That one isn't part of the checklist on this server.");
-  if (t.social && (process.env.SOCIAL_VERIFY_MODE || 'off') === 'live')
-    await throttleXCheck(client, h.accountId, 'follow', h.pool);
-  if (t.social) await verifySocial(taskId, ident);          // §4: verifies once
-  else if (!Object.hasOwn(CHECKS, taskId) || !CHECKS[taskId](ch, h)) throw new GameError('unfinished', 'Complete this task before claiming its reward.');
+  if (t.social) {
+    const curProvider = ident?.auth_provider ? String(ident.auth_provider) : null;
+    const curSubject = ident?.auth_subject ? String(ident.auth_subject) : null;
+    if (preverified?.verified) {
+      if (preverified.accountId !== String(h.accountId) || preverified.taskId !== String(taskId)
+          || preverified.authProvider !== curProvider || preverified.authSubject !== curSubject) {
+        throw new GameError('contention', 'Linked identity changed during verification — retry.');
+      }
+    } else {
+      if ((process.env.SOCIAL_VERIFY_MODE || 'off') === 'live')
+        await throttleXCheck(client, h.accountId, 'follow', h.pool);
+      await verifySocial(taskId, ident);          // §4: verifies once
+    }
+  } else if (!Object.hasOwn(CHECKS, taskId) || !CHECKS[taskId](ch, h)) {
+    throw new GameError('unfinished', 'Complete this task before claiming its reward.');
+  }
   onboard[taskId] = true;
   const coreDone = CORE_ONBOARD_TASKS(onboard, ident, isAgent).every((x: DomainValue) => onboard[x.id]);
   const capstoneNow = coreDone && !onboard.__capstone;
@@ -1155,7 +1213,7 @@ const SOCIAL_PROOF_CLAIM = 'used';
 const SOCIAL_PROOF_EPOCH = 0;
 
 const socialProofReceiptAccount = ({ provider, id }: DomainValue) => `social-proof:${provider}:${id}`;
-async function socialProofWasUsed(client: PoolClientLike, normalized: DomainValue) {
+async function socialProofWasUsed(client: Queryable, normalized: DomainValue) {
   if (!normalized) return false;
   return (await client.query(
     `SELECT 1 FROM account_daily_claims
@@ -1163,7 +1221,7 @@ async function socialProofWasUsed(client: PoolClientLike, normalized: DomainValu
     [socialProofReceiptAccount(normalized), SOCIAL_PROOF_EPOCH, SOCIAL_PROOF_SCOPE, SOCIAL_PROOF_CLAIM])).rowCount > 0;
 }
 
-async function socialLegacyProofBridgeOpen(client: PoolClientLike) {
+async function socialLegacyProofBridgeOpen(client: Queryable) {
   const marker = (await client.query(
     'SELECT applied_at FROM economy_migrations WHERE id=$1', [SOCIAL_LEGACY_BRIDGE_MIGRATION])).rows[0];
   return !!marker && Date.now() < new Date(marker.applied_at).getTime() + SOCIAL_PENDING_TTL;
@@ -1242,7 +1300,92 @@ export async function socialBoard(pool: DomainValue, accountId: DomainValue, ch:
     tasks, boosts, activeBoost, allDone: tasks.length > 0 && tasks.every((t: DomainValue) => t.claimed) };
 }
 
-export async function claimSocialBoost(ch: CharacterRecord, kind: DomainValue, proof: DomainValue, client: PoolClientLike, h: ActionContext) {
+export interface PreverifiedSocialBoost {
+  verified: true;
+  accountId: string;
+  boostId: string;
+  normalizedProvider: string;
+  normalizedId: string;
+  authSubject: string;
+}
+
+export async function prepareSocialBoostClaim(
+  pool: DbPool,
+  accountId: DomainValue,
+  kind: DomainValue,
+  proof: DomainValue,
+): Promise<PreverifiedSocialBoost | null> {
+  if (!socialRewardsLive()) {
+    throw new GameError('social_off', 'Word-of-mouth boosts are not active on this server yet. You can still share the game.');
+  }
+  const live = (process.env.SOCIAL_VERIFY_MODE || 'off') === 'live';
+  if (!live) return null;
+
+  const ch = (await pool.query(
+    'SELECT id, name, respect, jail_until, hosp_until, safe_until, witpro_until FROM characters WHERE account_id=$1 AND alive',
+    [accountId],
+  )).rows[0];
+  if (!ch) throw new GameError('no_character', 'Create a character first.');
+  if (jailed(ch)) throw new GameError('jailed', 'No claiming social boosts from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before claiming social boosts.");
+  if (safeHoused(ch)) throw new GameError('safe', "No claiming social boosts while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No claiming social boosts under witness protection.');
+  const ap = (await pool.query('SELECT agent_flag, ref_code FROM account_persistent WHERE account_id=$1', [accountId])).rows[0] || {};
+  if (ap.agent_flag) throw new GameError('agent', "Agent accounts don't earn word-of-mouth boosts.");
+  const boostId = String(kind || '');
+  if (!CLAIMABLE_SOCIAL_BOOSTS.includes(boostId)) throw new GameError('bad_boost', 'Unknown social boost.');
+
+  const spec = SOCIAL_BOOSTS[boostId];
+  const lvl = levelOf(Number(ch.respect || 0));
+  if (spec.maxLevel && lvl > spec.maxLevel) {
+    throw new GameError('level', `${spec.name} is for newcomers up to level ${spec.maxLevel}.`);
+  }
+  const claimDay = spec.oncePerAccount ? 0 : dayOf();
+  const existing = (await pool.query(
+    `SELECT 1 FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope='social-boost' AND claim_id=$3`,
+    [accountId, claimDay, boostId],
+  )).rowCount > 0;
+  if (existing) {
+    throw new GameError('claimed', spec.oncePerAccount
+      ? `You already claimed ${spec.name}.`
+      : `You already claimed ${spec.name} today. Try again tomorrow.`);
+  }
+
+  const cleanProof = cleanText(proof).slice(0, 300);
+  const normalized = normalizeSocialPostProof(cleanProof);
+  if (!normalized) throw new GameError('need_proof', 'Paste the link to your X post so we can verify it.');
+  if (await socialProofWasUsed(pool, normalized)) {
+    throw new GameError('proof_used', 'That X post has already earned a social reward.');
+  }
+  const authSubject = await requireLinkedXIdentity({ client: pool, accountId });
+  await throttleXCheck(pool, accountId, 'post');
+  const refCode = ap.ref_code || deterministicRefCode(accountId);
+  await verifyGrowthTweet(cleanProof, {
+    client: pool,
+    accountId,
+    characterName: ch.name,
+    refCode,
+    xHandle: SOCIAL_X_HANDLE,
+    gameUrl: SOCIAL_GAME_URL,
+  });
+  return {
+    verified: true,
+    accountId: String(accountId),
+    boostId,
+    normalizedProvider: String(normalized.provider),
+    normalizedId: String(normalized.id),
+    authSubject,
+  };
+}
+
+export async function claimSocialBoost(
+  ch: CharacterRecord,
+  kind: DomainValue,
+  proof: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  preverified: PreverifiedSocialBoost | null = null,
+) {
   if (jailed(ch)) throw new GameError('jailed', 'No claiming social boosts from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before claiming social boosts.");
   if (safeHoused(ch)) throw new GameError('safe', "No claiming social boosts while you're to ground — surface first.");
@@ -1274,17 +1417,30 @@ export async function claimSocialBoost(ch: CharacterRecord, kind: DomainValue, p
     if (await socialProofWasUsed(client, normalized)) {
       throw new GameError('proof_used', 'That X post has already earned a social reward.');
     }
-    await requireLinkedXIdentity({ client, accountId: h.accountId });
-    await throttleXCheck(client, h.accountId, 'post', h.pool);
-    const refCode = h.acct?.ref_code || deterministicRefCode(h.accountId);
-    await verifyGrowthTweet(cleanProof, {
-      client,
-      accountId: h.accountId,
-      characterName: ch.name,
-      refCode,
-      xHandle: SOCIAL_X_HANDLE,
-      gameUrl: SOCIAL_GAME_URL,
-    });
+    const curAuthSubject = await requireLinkedXIdentity({ client, accountId: h.accountId });
+    const preMatches = Boolean(
+      preverified?.verified
+      && preverified.accountId === String(h.accountId)
+      && preverified.boostId === boostId
+      && preverified.normalizedProvider === String(normalized.provider)
+      && preverified.normalizedId === String(normalized.id),
+    );
+    if (preMatches) {
+      if (preverified!.authSubject !== curAuthSubject) {
+        throw new GameError('contention', 'Linked X identity changed during verification — retry.');
+      }
+    } else {
+      await throttleXCheck(client, h.accountId, 'post', h.pool);
+      const refCode = h.acct?.ref_code || deterministicRefCode(h.accountId);
+      await verifyGrowthTweet(cleanProof, {
+        client,
+        accountId: h.accountId,
+        characterName: ch.name,
+        refCode,
+        xHandle: SOCIAL_X_HANDLE,
+        gameUrl: SOCIAL_GAME_URL,
+      });
+    }
     const receiptAccount = socialProofReceiptAccount(normalized);
     if (!await takeAccountDailyClaim(client, receiptAccount, SOCIAL_PROOF_EPOCH, SOCIAL_PROOF_SCOPE, SOCIAL_PROOF_CLAIM)) {
       throw new GameError('proof_used', 'That X post has already earned a social reward.');
@@ -1300,7 +1456,105 @@ export async function claimSocialBoost(ch: CharacterRecord, kind: DomainValue, p
   return { ok: true, kind: 'social_boost', boostKind: boostId, ...res };
 }
 
-export async function claimSocial(ch: CharacterRecord, taskId: DomainValue, proof: DomainValue, client: PoolClientLike, h: ActionContext) {
+export interface PreverifiedSocialClaim {
+  verified: true;
+  accountId: string;
+  taskId: string;
+  pendDay: number;
+  legacyBridge: boolean;
+  normalizedProvider: string;
+  normalizedId: string;
+  authSubject: string;
+}
+
+export async function prepareSocialClaim(
+  pool: DbPool,
+  accountId: DomainValue,
+  taskId: DomainValue,
+  proof: DomainValue,
+): Promise<PreverifiedSocialClaim | null> {
+  if (!socialRewardsLive()) {
+    throw new GameError('social_off', 'Word-of-mouth rewards are not active on this server yet. You can still share the game.');
+  }
+  const live = (process.env.SOCIAL_VERIFY_MODE || 'off') === 'live';
+  if (!live) return null;
+
+  const ch = (await pool.query(
+    'SELECT id, jail_until, hosp_until, safe_until, witpro_until FROM characters WHERE account_id=$1 AND alive',
+    [accountId],
+  )).rows[0];
+  if (!ch) throw new GameError('no_character', 'Create a character first.');
+  if (jailed(ch)) throw new GameError('jailed', 'No claiming social rewards from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before claiming social rewards.");
+  if (safeHoused(ch)) throw new GameError('safe', "No claiming social rewards while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No claiming social rewards under witness protection.');
+  const ap = (await pool.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [accountId])).rows[0] || {};
+  if (ap.agent_flag) throw new GameError('agent', "Agent accounts don't earn word-of-mouth rewards.");
+  const t = SOCIAL_TASKS.TASKS.find((x: DomainValue) => x.id === taskId);
+  if (!t) throw new GameError('bad_task', 'Not a word-of-mouth task.');
+
+  const pend = (await pool.query(
+    'SELECT day, posted_at, proof, proof_contract, legacy_proof_bridge FROM social_claims WHERE account_id=$1 AND task_id=$2 AND NOT paid AND posted_at > $3 ORDER BY posted_at DESC LIMIT 1',
+    [accountId, taskId, new Date(Date.now() - SOCIAL_PENDING_TTL)],
+  )).rows[0];
+  if (!pend) return null; // fresh registration performs no outbound X API calls
+  const age = Date.now() - new Date(pend.posted_at).getTime();
+  if (age < socialMatureMs()) return null;
+
+  const settlementProof = pend.proof ?? cleanText(proof).slice(0, 300);
+  const legacyBridge = pend.legacy_proof_bridge === true
+    && await socialLegacyProofBridgeOpen(pool);
+  const normalized = legacyBridge
+    ? normalizeLegacySocialPostProof(settlementProof)
+    : normalizeSocialPostProof(settlementProof);
+  if (!normalized) {
+    throw new GameError('need_proof', 'Register the share with a link to your post so it can be verified.');
+  }
+  if (await socialProofWasUsed(pool, normalized)) {
+    throw new GameError('proof_used', 'That X post has already earned a social reward.');
+  }
+  let storedContract: DomainValue = null;
+  if (pend.proof_contract) {
+    try { storedContract = JSON.parse(pend.proof_contract); }
+    catch { throw new GameError('proof_mismatch', 'That share registration has an invalid proof contract. Register it again.'); }
+    if (storedContract?.version !== 1 || typeof storedContract.text !== 'string'
+        || typeof storedContract.url !== 'string') {
+      throw new GameError('proof_mismatch', 'That share registration has an invalid proof contract. Register it again.');
+    }
+  }
+  const authSubject = await requireLinkedXIdentity({ client: pool, accountId });
+  await throttleXCheck(pool, accountId, 'post');
+  const legacyIntent: DomainValue = storedContract ? null : new URL(socialShareUrl(t.kind, ''));
+  await (legacyBridge ? verifyLegacyPostUp : verifyPostUp)(settlementProof, {
+    client: pool,
+    accountId,
+    proofContract: {
+      registeredAt: pend.posted_at,
+      expectedText: storedContract?.text ?? legacyIntent.searchParams.get('text'),
+      expectedUrl: storedContract?.url,
+      expectedBaseUrl: storedContract ? null : legacyIntent.searchParams.get('url'),
+    },
+  });
+  return {
+    verified: true,
+    accountId: String(accountId),
+    taskId: String(taskId),
+    pendDay: Number(pend.day),
+    legacyBridge,
+    normalizedProvider: String(normalized.provider),
+    normalizedId: String(normalized.id),
+    authSubject,
+  };
+}
+
+export async function claimSocial(
+  ch: CharacterRecord,
+  taskId: DomainValue,
+  proof: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  preverified: PreverifiedSocialClaim | null = null,
+) {
   if (jailed(ch)) throw new GameError('jailed', 'No claiming social rewards from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before claiming social rewards.");
   if (safeHoused(ch)) throw new GameError('safe', "No claiming social rewards while you're to ground — surface first.");
@@ -1315,6 +1569,9 @@ export async function claimSocial(ch: CharacterRecord, taskId: DomainValue, proo
   const pend = (await client.query(
     'SELECT day, posted_at, proof, proof_contract, legacy_proof_bridge FROM social_claims WHERE account_id=$1 AND task_id=$2 AND NOT paid AND posted_at > $3 ORDER BY posted_at DESC LIMIT 1',
     [h.accountId, taskId, new Date(Date.now() - SOCIAL_PENDING_TTL)])).rows[0];
+  if (preverified?.verified && (!pend || Number(pend.day) !== preverified.pendDay)) {
+    throw new GameError('claim_lapsed', 'That share registration expired while it was being checked. Register it again.');
+  }
   if (pend) {
     const age = Date.now() - new Date(pend.posted_at).getTime();
     if (age < mature) {
@@ -1339,16 +1596,35 @@ export async function claimSocial(ch: CharacterRecord, taskId: DomainValue, proo
           || typeof storedContract.url !== 'string')
         throw new GameError('proof_mismatch', 'That share registration has an invalid proof contract. Register it again.');
     }
-    if (live)
-      await throttleXCheck(client, h.accountId, 'post', h.pool);    // the retry loop, not the happy path
-    const legacyIntent: DomainValue = storedContract ? null : new URL(socialShareUrl(t.kind, ''));
-    await (legacyBridge ? verifyLegacyPostUp : verifyPostUp)(settlementProof,
-      { client, accountId: h.accountId, proofContract: {
-        registeredAt: pend.posted_at,
-        expectedText: storedContract?.text ?? legacyIntent.searchParams.get('text'),
-        expectedUrl: storedContract?.url,
-        expectedBaseUrl: storedContract ? null : legacyIntent.searchParams.get('url'),
-      } });
+    const preMatches = Boolean(
+      live && preverified?.verified
+      && preverified.accountId === String(h.accountId)
+      && preverified.taskId === String(taskId)
+      && preverified.pendDay === Number(pend.day)
+      && preverified.legacyBridge === legacyBridge
+      && normalized
+      && preverified.normalizedProvider === String(normalized.provider)
+      && preverified.normalizedId === String(normalized.id),
+    );
+    if (preMatches) {
+      const curAuthSubject = await requireLinkedXIdentity({ client, accountId: h.accountId });
+      if (curAuthSubject !== preverified!.authSubject) {
+        throw new GameError('contention', 'Linked X identity changed during verification — retry.');
+      }
+    } else {
+      if (live) {
+        await requireLinkedXIdentity({ client, accountId: h.accountId });
+        await throttleXCheck(client, h.accountId, 'post', h.pool);    // the retry loop, not the happy path
+      }
+      const legacyIntent: DomainValue = storedContract ? null : new URL(socialShareUrl(t.kind, ''));
+      await (legacyBridge ? verifyLegacyPostUp : verifyPostUp)(settlementProof,
+        { client, accountId: h.accountId, proofContract: {
+          registeredAt: pend.posted_at,
+          expectedText: storedContract?.text ?? legacyIntent.searchParams.get('text'),
+          expectedUrl: storedContract?.url,
+          expectedBaseUrl: storedContract ? null : legacyIntent.searchParams.get('url'),
+        } });
+    }
     if (live) {
       const receiptAccount = socialProofReceiptAccount(normalized);
       if (!await takeAccountDailyClaim(client, receiptAccount, SOCIAL_PROOF_EPOCH,

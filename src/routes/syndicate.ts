@@ -9,7 +9,6 @@ interface SyndicateRouteDeps {
   pool: DbPool;
   auth: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
   baseUrl: string;
-  syndicateRoundsLockHooks: Record<string, unknown>;
   agentSseStreams: Map<string, Set<() => void>>;
   agentSseMaxPerAccount: number;
 }
@@ -43,7 +42,7 @@ async function rejectNulInput(req: FastifyRequest): Promise<void> {
 
 export function register(
   rawApp: FastifyInstance,
-  { pool, auth, baseUrl, syndicateRoundsLockHooks, agentSseStreams, agentSseMaxPerAccount }: SyndicateRouteDeps,
+  { pool, auth, baseUrl, agentSseStreams, agentSseMaxPerAccount }: SyndicateRouteDeps,
 ) {
   const app = rawApp as unknown as TypedRouteApp;
   const authed = [auth, rejectNulInput];
@@ -74,12 +73,12 @@ export function register(
   app.get('/v1/syndicate/rounds', { preHandler: authed }, async (req) =>
     Syndicate.syndicateRoundsQuote(pool, subOf(req)));
   app.post('/v1/syndicate/rounds', { preHandler: authed }, async (req) => {
-    const hooks = syndicateRoundsLockHooks ? Syndicate.createSyndicateRoundsLockHooks() : null;
+    const hooks = Syndicate.createSyndicateRoundsLockHooks();
     return G.withCharacter(
       pool,
       subOf(req),
       (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-        Syndicate.runSyndicateRounds(ch, client, h, req.body || {}, { prelockedCharIds: hooks?.prelockedCharIds || null }),
+        Syndicate.runSyndicateRounds(ch, client, h, req.body || {}, { prelockedCharIds: hooks.prelockedCharIds }),
       hooks,
     );
   });
@@ -122,17 +121,27 @@ export function register(
     const sub = subOf(req);
     const retainerId = String(req.params.id || '');
     if (retainerId.includes('\0')) throw new G.GameError('bad_request', 'Invalid control character in input.');
-    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.fulfillAgentRetainer(ch, retainerId, client, h), {
-      beforeCharacterLock: async (client: PoolClientLike) => {
-        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [sub])).rows[0];
-        const retRow = (await client.query('SELECT employer_account FROM agent_retainers WHERE id=$1', [retainerId])).rows[0];
-        const empRow = retRow?.employer_account
-          ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [retRow.employer_account])).rows[0]
-          : null;
-        const ids = [...new Set([meRow?.id, empRow?.id].filter(Boolean))].sort();
-        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+    const prelocked = new Set<string>();
+    return G.withCharacter(
+      pool,
+      sub,
+      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.fulfillAgentRetainer(ch, retainerId, client, h, prelocked),
+      {
+        beforeCharacterLock: async (client: PoolClientLike) => {
+          prelocked.clear();
+          const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [sub])).rows[0];
+          const retRow = (await client.query('SELECT employer_account FROM agent_retainers WHERE id=$1', [retainerId])).rows[0];
+          const empRow = retRow?.employer_account
+            ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1', [retRow.employer_account])).rows[0]
+            : null;
+          const ids = [...new Set([meRow?.id, empRow?.id].filter(Boolean).map(String))].sort();
+          for (const cid of ids) {
+            await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+            prelocked.add(cid);
+          }
+        },
       },
-    });
+    );
   });
   app.get('/v1/syndicate/directives', { preHandler: authed }, async (req) =>
     Syndicate.capoDirectivesBoard(pool, subOf(req)));

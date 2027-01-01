@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { GameError, bumpMastery, bus, ledger, notify } from './game.ts';
 import { CASINO, levelOf, jailed, hospitalized, safeHoused, witproActive, usd, districtName } from './rules.ts';
 import { best7, cmpHand, handName } from './casino.ts';
+import { marriedPartnerAccount } from './dynasty.ts';
 
 const uid = () => crypto.randomUUID();
 const turnMs = () => (process.env.RING_TURN_MS != null ? Number(process.env.RING_TURN_MS) : CASINO.RING.TURN_MS); // TEST-ONLY env
@@ -55,6 +56,58 @@ function assertRingActorEligible(ch: CharacterRecord) {
   }
 }
 
+async function assertNoRingCollusion(
+  client: PoolClientLike,
+  participants: ReadonlyArray<{ characterId: string; accountId: string }>,
+): Promise<void> {
+  if (participants.length < 2) return;
+  const charIds = [...new Set(participants.map((p) => String(p.characterId || '')).filter(Boolean))];
+  const acctIds = participants.map((p) => String(p.accountId || '')).filter(Boolean);
+  const uniqAccts = [...new Set(acctIds)];
+  if (uniqAccts.length < acctIds.length) {
+    throw new GameError('collusion', 'Multiple characters from the same house cannot play at the same poker table.');
+  }
+  if (charIds.length >= 2) {
+    const cPh = charIds.map((_, i) => `$${i + 1}`).join(',');
+    const gangRows = (await client.query(
+      `SELECT character_id, gang_id FROM gang_members WHERE character_id IN (${cPh})`,
+      charIds,
+    )).rows;
+    const seenGangs = new Set<string>();
+    for (const r of gangRows) {
+      const gid = String(r.gang_id || '');
+      if (!gid) continue;
+      if (seenGangs.has(gid)) {
+        throw new GameError('family', "They're family — no family action at the same poker table.");
+      }
+      seenGangs.add(gid);
+    }
+  }
+  if (uniqAccts.length >= 2) {
+    const aPh = uniqAccts.map((_, i) => `$${i + 1}`).join(',');
+    const crewRows = (await client.query(
+      `SELECT account_id, crew_id FROM crew_members WHERE account_id IN (${aPh})`,
+      uniqAccts,
+    )).rows;
+    const seenCrews = new Set<string>();
+    for (const r of crewRows) {
+      const cid = String(r.crew_id || '');
+      if (!cid) continue;
+      if (seenCrews.has(cid)) {
+        throw new GameError('crew', "They're in your crew — no crew action at the same poker table.");
+      }
+      seenCrews.add(cid);
+    }
+    const acctSet = new Set(uniqAccts);
+    for (const aid of uniqAccts) {
+      const spouse = await marriedPartnerAccount(client, aid);
+      if (spouse && acctSet.has(String(spouse))) {
+        throw new GameError('spouse', 'Married spouses cannot play at the same poker table.');
+      }
+    }
+  }
+}
+
 function isSeatCharAvailable(c: DomainValue): boolean {
   return Boolean(
     c
@@ -93,19 +146,40 @@ async function persist(client: PoolClientLike, t: DomainValue, seats: DomainValu
 const inHand = (seats: DomainValue) => seats.filter((s: DomainValue) => s.in_hand && !s._gone);
 
 function finishHand(t: DomainValue, seats: DomainValue, winners: DomainValue, showdown: DomainValue) {
-  const pot = Number(t.pot);
-  const rake = Math.min(Math.floor(pot * CASINO.RING.RAKE_BPS / 10000), CASINO.RING.RAKE_CAP_BB * Number(t.bb));
-  const net = pot - rake;
+  const pot = Math.floor(Number(t.pot));
+  let uncalled = 0;
+  if (!showdown && winners.length === 1) {
+    const winner = winners[0];
+    const { deadContribs } = parseDeckState(t.deck);
+    const otherContribs = [
+      ...seats
+        .filter((s: DomainValue) => s !== winner && !s._gone)
+        .map((s: DomainValue) => Math.max(0, Math.floor(Number(s.contributed || 0)))),
+      ...deadContribs,
+    ];
+    const maxOther = otherContribs.length ? Math.max(...otherContribs) : 0;
+    const winnerContrib = Math.max(0, Math.floor(Number(winner.contributed || 0)));
+    uncalled = Math.min(pot, Math.max(0, winnerContrib - maxOther));
+  }
+  const contestedPot = Math.max(0, pot - uncalled);
+  const rake = winners.length
+    ? Math.min(contestedPot, Math.floor(contestedPot * CASINO.RING.RAKE_BPS / 10000), CASINO.RING.RAKE_CAP_BB * Number(t.bb))
+    : 0;
+  const net = contestedPot - rake;
+  if (uncalled > 0 && winners.length === 1) {
+    winners[0].stack = Number(winners[0].stack) + uncalled;
+  }
   const share = winners.length ? Math.floor(net / winners.length) : 0;
   let handed = 0;
   for (const w of winners) { w.stack = Number(w.stack) + share; handed += share; }
   if (winners.length) { winners[0].stack = Number(winners[0].stack) + (net - handed); } // the odd chip to the first winner
   t._rake = winners.length ? rake : 0;        // no winner (all seats died mid-hand) → the whole pot burns
   t._deadPot = winners.length ? 0 : pot;
-  t._settledPot = winners.length ? pot : 0;
+  t._settledPot = winners.length ? contestedPot : 0;
   t._settledWinner = winners.length ? String(winners[0].name || '') : null;
   t.last_result = J({
-    hand: Number(t.hand_no), pot, rake: t._rake, showdown: !!showdown,
+    hand: Number(t.hand_no), pot: contestedPot, rake: t._rake, showdown: !!showdown,
+    ...(uncalled > 0 ? { uncalledRefunded: uncalled } : {}),
     winners: winners.map((w: DomainValue) => ({ name: w.name, hand: showdown ? showdown[w.seat] : null })),
   });
   for (const s of seats) { if (!s._gone) { s.in_hand = false; s.hole = null; s.bet_street = 0; s.acted = false; s.contributed = 0; } }
@@ -398,6 +472,9 @@ export async function openTable(ch: CharacterRecord, body: DomainValue, client: 
 
 export async function sitAt(ch: CharacterRecord, tableId: DomainValue, buyin: DomainValue, client: PoolClientLike, h: ActionContext) {
   assertRingActorEligible(ch);
+  if (ch.indicted_at) {
+    throw new GameError('indicted', 'Cannot buy into a ring poker table while under federal RICO indictment — settle your case first.');
+  }
   if (levelOf(Number(ch.respect)) < CASINO.RING.MIN_LVL) throw new GameError('level', 'Earn a name before you sit down.');
   const t = await lockTable(client, tableId);
   const seats = await seatsOf(client, tableId);
@@ -406,31 +483,15 @@ export async function sitAt(ch: CharacterRecord, tableId: DomainValue, buyin: Do
   if (seats.length >= CASINO.RING.SEATS) throw new GameError('full', 'The table is full.');
   const seatedCharIds = seats.map((s: DomainValue) => String(s.character_id)).filter(Boolean);
   if (seatedCharIds.length > 0) {
-    const myGangId = h.owned?.gangId
-      || (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1 LIMIT 1', [ch.id])).rows[0]?.gang_id
-      || null;
-    const ph = seatedCharIds.map((_: string, i: number) => `$${i + 2}`).join(',');
-    if (myGangId) {
-      const sameFamily = (await client.query(
-        `SELECT 1 FROM gang_members WHERE gang_id=$1 AND character_id IN (${ph}) LIMIT 1`,
-        [myGangId, ...seatedCharIds],
-      )).rows[0];
-      if (sameFamily) {
-        throw new GameError('family', "They're family — no family action at the same poker table.");
-      }
-    }
-    const sameCrew = (await client.query(
-      `SELECT 1
-         FROM crew_members cm1
-         JOIN crew_members cm2 ON cm2.crew_id = cm1.crew_id
-         JOIN characters c2 ON c2.account_id = cm2.account_id
-        WHERE cm1.account_id=$1 AND c2.id IN (${ph})
-        LIMIT 1`,
-      [ch.account_id, ...seatedCharIds],
-    )).rows[0];
-    if (sameCrew) {
-      throw new GameError('crew', "They're in your crew — no crew action at the same poker table.");
-    }
+    const ph = seatedCharIds.map((_: string, i: number) => `$${i + 1}`).join(',');
+    const seatedRows = (await client.query(
+      `SELECT id, account_id FROM characters WHERE id IN (${ph})`,
+      seatedCharIds,
+    )).rows;
+    await assertNoRingCollusion(client, [
+      { characterId: String(ch.id), accountId: String(ch.account_id) },
+      ...seatedRows.map((r: DomainValue) => ({ characterId: String(r.id), accountId: String(r.account_id || '') })),
+    ]);
   }
   const amt = Math.floor(Number(buyin) || 0);
   const lo = t.bb * CASINO.RING.BUYIN_MIN_BB, hi = t.bb * CASINO.RING.BUYIN_MAX_BB;
@@ -500,7 +561,7 @@ export async function dealHand(ch: CharacterRecord, tableId: DomainValue, client
   const ph = seatCharIds.map((_: DomainValue, i: number) => `$${i + 1}`).join(',');
   const seatCharRows = seatCharIds.length
     ? (await client.query(
-      `SELECT id, alive, loc, jail_until, hosp_until, safe_until, witpro_until FROM characters WHERE id IN (${ph})`,
+      `SELECT id, account_id, alive, loc, jail_until, hosp_until, safe_until, witpro_until FROM characters WHERE id IN (${ph})`,
       seatCharIds,
     )).rows
     : [];
@@ -508,6 +569,13 @@ export async function dealHand(ch: CharacterRecord, tableId: DomainValue, client
   const eligibleSeat = (s: DomainValue) => Number(s.stack) >= Number(t.bb) && isSeatCharAvailable(charById.get(String(s.character_id)));
   const players = seats.filter(eligibleSeat);
   if (players.length < 2) throw new GameError('short', 'It takes two with the ante to deal.');
+  await assertNoRingCollusion(
+    client,
+    players.map((s: DomainValue) => {
+      const c = charById.get(String(s.character_id));
+      return { characterId: String(s.character_id), accountId: String(c?.account_id || '') };
+    }),
+  );
   const deck = shuffle52();
   let pot = 0;
   for (const s of seats) {

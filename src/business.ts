@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnerRef, Poo
 // Business Empire — the PREMIUM, acquired-later personal front layer. Distinct from the flat
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, characterStatPerks, effectiveStat, skillMult, trunkCap, bumpMastery, masteryFx, withCharacter } from './game.ts';
-import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, SPEAKEASY, KITCHEN, deedCornerOwed, deedController, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, dayOf, weekOf, priceBlock, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, seasonActFx, activeSyndicateSynergies, dynastyCrownPerksOf, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
+import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, SPEAKEASY, KITCHEN, deedCornerOwed, deedController, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, goodMinLevelOf, launderRankOf, levelOf, dayOf, weekOf, priceBlock, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, seasonActFx, activeSyndicateSynergies, dynastyCrownPerksOf, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { activeOrdinance } from './commission.ts';
@@ -688,6 +688,9 @@ export async function payBusinessUpkeep(ch: CharacterRecord, client: PoolClientL
   if (!rows.length) throw new GameError('none', 'You run no fronts — no pad to pay.');
   const { paid, settled, stillOwed, houseTax } = await settlePad(ch, rows, client, h, limits);
   if (paid <= 0 && stillOwed <= 0) return { ok: true, upkeep: 'business', paid: 0, message: 'The pad is square.' };
+  if (paid <= 0 && stillOwed > 0) {
+    throw new GameError('cash', `Need at least ${usd(stillOwed)} in pocket cash to cover overdue front upkeep.`);
+  }
   h.owned.businesses = await businessesOf(client, ch.id);
   if (houseTax > 0) await takeHouse(client, houseTax); // singleton street_tax strictly LAST (canonical order)
   return { ok: true, upkeep: 'business', paid, fronts: settled, ...(stillOwed > 0 ? { stillOwed } : {}) };
@@ -930,7 +933,7 @@ export async function torchBusiness(ch: CharacterRecord, victim: CharacterRecord
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 FOR UPDATE', [businessId])).rows[0];
   if (!r || r.character_id !== victim.id) throw new GameError('bad_business', 'No such front on them.');
   const frontDist = r.district || victim.loc;
-  if (ch.loc !== frontDist && ch.loc !== victim.loc) throw new GameError('district', 'Be in their district to torch a front.', { district: frontDist });
+  if (ch.loc !== frontDist) throw new GameError('district', `Be in ${districtName(frontDist)} to torch that front.`, { district: frontDist });
   const holderEnforcing = await holderEnforcementActive(client, r, h.owned.gangId);
   const torchAmmo = holderEnforcing ? Math.floor(TORCH_AMMO * 0.5) : TORCH_AMMO;
   const torchCash = holderEnforcing ? Math.floor(TORCH_CASH * 0.5) : TORCH_CASH;
@@ -1915,6 +1918,12 @@ export async function postB2bOrder(ch: CharacterRecord, body: DomainValue = {}, 
   if (itemKind !== 'stock_any' && !STOCKABLE_GOODS.includes(itemKind)) {
     throw new GameError('bad_good', `Supported B2B goods: ${STOCKABLE_GOODS.join(', ')}, stock_any.`);
   }
+  if (itemKind !== 'stock_any') {
+    const minGoodLvl = goodMinLevelOf(itemKind);
+    if (levelOf(Number(ch.respect)) < minGoodLvl) {
+      throw new GameError('level', `Need level ${minGoodLvl} to contract ${itemKind}.`);
+    }
+  }
   const qty = body?.qty === undefined
     ? STOCK_LOT_UNITS
     : parseStrictInt(body.qty, 'bad_qty', `B2B supply lot quantity must be a whole number from ${STOCK_LOT_UNITS} to 50 units.`);
@@ -1956,7 +1965,13 @@ export async function postB2bOrder(ch: CharacterRecord, body: DomainValue = {}, 
   };
 }
 
-export async function fillB2bOrder(ch: CharacterRecord, orderId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function fillB2bOrder(
+  ch: CharacterRecord,
+  orderId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelocked?: ReadonlySet<string> | null,
+) {
   if (jailed(ch)) throw new GameError('jailed', 'Cannot deliver B2B supply orders from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before delivering street cargo.');
@@ -1967,8 +1982,49 @@ export async function fillB2bOrder(ch: CharacterRecord, orderId: DomainValue, cl
   if (ch.loc !== order.district) {
     throw new GameError('district', `Deliver this order in ${districtName(order.district)}.`, { district: order.district });
   }
+  const buyerPeek = (await client.query(
+    `SELECT c.id, c.account_id, c.respect, COALESCE(a.status, 'active') AS account_status
+       FROM characters c
+       LEFT JOIN accounts a ON a.id = c.account_id
+      WHERE c.account_id=$1 AND c.alive
+      ORDER BY c.id
+      LIMIT 1`,
+    [order.buyer_account],
+  )).rows[0];
+  if (!buyerPeek || buyerPeek.account_status === 'banned') {
+    throw new GameError('gone', 'The buyer is no longer on the street to receive this delivery.');
+  }
+  if (prelocked && !prelocked.has(String(buyerPeek.id))) {
+    throw new GameError('again', 'The board moved — try again.');
+  }
+  const buyerCh = prelocked
+    ? buyerPeek
+    : (await client.query(
+        `SELECT c.id, c.account_id, c.respect, COALESCE(a.status, 'active') AS account_status
+           FROM characters c
+           LEFT JOIN accounts a ON a.id = c.account_id
+          WHERE c.id=$1 AND c.alive
+          FOR UPDATE OF c`,
+        [buyerPeek.id],
+      )).rows[0];
+  if (!buyerCh || buyerCh.account_status === 'banned') {
+    throw new GameError('gone', 'The buyer is no longer on the street to receive this delivery.');
+  }
+  const sellerLvl = levelOf(Number(ch.respect));
+  const buyerLvl = levelOf(Number(buyerCh.respect));
+  const effLvl = Math.min(sellerLvl, buyerLvl);
+  if (order.item_kind !== 'stock_any') {
+    const minGoodLvl = goodMinLevelOf(order.item_kind);
+    if (sellerLvl < minGoodLvl) {
+      throw new GameError('level', `Need level ${minGoodLvl} to deal ${order.item_kind}.`);
+    }
+    if (buyerLvl < minGoodLvl) {
+      throw new GameError('level', `Buyer must be level ${minGoodLvl} to receive ${order.item_kind}.`);
+    }
+  }
   const qty = Number(order.qty);
-  const candidates = order.item_kind === 'stock_any' ? STOCKABLE_GOODS : [order.item_kind];
+  const candidates = (order.item_kind === 'stock_any' ? STOCKABLE_GOODS : [order.item_kind])
+    .filter((gid) => goodMinLevelOf(gid) <= effLvl);
   let goodUsed: string | null = null;
   for (const gid of candidates) {
     if ((h.owned.cargo?.[gid] || 0) >= qty) {
@@ -1978,13 +2034,6 @@ export async function fillB2bOrder(ch: CharacterRecord, orderId: DomainValue, cl
   }
   if (!goodUsed) {
     throw new GameError('no_cargo', `You need ${qty} units of ${order.item_kind === 'stock_any' ? 'hospitality cargo' : order.item_kind} in your trunk to fill this order.`);
-  }
-  const buyerCh = (await client.query(
-    'SELECT id, account_id FROM characters WHERE account_id=$1 AND alive LIMIT 1 FOR UPDATE',
-    [order.buyer_account],
-  )).rows[0];
-  if (!buyerCh) {
-    throw new GameError('gone', 'The buyer is no longer on the street to receive this delivery.');
   }
   const buyerFronts = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY tier DESC FOR UPDATE', [buyerCh.id])).rows;
   const unstocked = buyerFronts.find((f: DomainValue) => !isCold(f) && !isStocked(f));

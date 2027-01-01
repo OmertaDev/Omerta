@@ -2,10 +2,10 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // ═══ BLACKMAIL & SECRETS (founder pick #7 — omerta-secrets-collection-design.md, Drop A) ═══
 import crypto from 'node:crypto';
 import { GameError, bumpMastery, bus, masteryFx, notify, npcTier } from './game.ts';
-import { LAW, SECRETS, secretKindOf, WIRE, intelCost, spyPerksOf, disinfoActive, jailed, inHole, hospitalized, safeHoused, witproActive, usd , coolLeft, coolWait } from './rules.ts';
+import { LAW, M3, SECRETS, secretKindOf, WIRE, intelCost, spyPerksOf, disinfoActive, jailed, inHole, hospitalized, safeHoused, witproActive, usd , coolLeft, coolWait } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { assertKnownExcludingOwnBounty } from './social/contracts.ts';
-import { sleepWindowActive } from './social/shared.ts';
+import { rookieShielded, sleepWindowActive } from './social/shared.ts';
 
 const uid = () => crypto.randomUUID();
 const spyOps = async (client: PoolClientLike, accountId: DomainValue) => Number((await client.query(
@@ -37,6 +37,7 @@ function assertSecretActor(ch: CharacterRecord) {
   if (inHole(ch)) throw new GameError('hole', "You're in the hole — no running blackmail from solitary.");
   if (jailed(ch)) throw new GameError('jailed', 'No running blackmail operations from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Come out of hiding before running blackmail operations.');
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
 }
 
@@ -49,8 +50,14 @@ export async function digSecret(ch: CharacterRecord, targetId: DomainValue, clie
   if (!target) throw new GameError('gone', 'No such mark on the street.');
   if (target.is_npc) throw new GameError('npc', 'Street secrets only come from real players.');
   if (target.account_id === ch.account_id) throw new GameError('self', 'Same house, same secrets.');
+  const targetAcct = (await client.query(
+    'SELECT rat, npc_flag FROM account_persistent WHERE account_id=$1',
+    [target.account_id],
+  )).rows[0];
+  if (rookieShielded(target, targetAcct)) {
+    throw new GameError('rookie_shield', `Rookies under level ${M3.ROOKIE_SHIELD_LVL} are off-limits unless wanted or flagged as a rat.`);
+  }
   if (useCash) {
-    if (safeHoused(ch)) throw new GameError('safe', 'Come out of hiding before working the alleys in person.');
     if (Number(ch.nerve) < DIG_CASH_NERVE)
       throw new GameError('nerve', `Rifling a mark's alleys in person takes ${DIG_CASH_NERVE} nerve.`);
     if (Number(ch.cash) < DIG_CASH_COST)
@@ -112,6 +119,18 @@ export async function extortSecret(ch: CharacterRecord, secretId: DomainValue, d
     'SELECT * FROM secrets WHERE id=$1 AND holder_character=$2 AND expires_at > now() FOR UPDATE', [secretId, ch.id])).rows[0];
   if (!s) throw new GameError('no_secret', 'No such dirt in your pocket.');
   if (s.extort_deadline) throw new GameError('pending', 'The demand is already on their table.');
+  const mark = (await client.query(
+    'SELECT * FROM characters WHERE account_id=$1 AND alive', [s.target_account])).rows[0];
+  if (!mark) throw new GameError('gone', 'No such mark on the street.');
+  const markAcct = (await client.query(
+    'SELECT rat, npc_flag FROM account_persistent WHERE account_id=$1', [s.target_account])).rows[0];
+  if (witproActive(mark)) throw new GameError('witpro', 'They are under federal protective custody — you cannot extort them.');
+  if (sleepWindowActive(mark, markAcct)) {
+    throw new GameError('sleeping', "They're off the clock in their home block — wait until they surface before making your demand.");
+  }
+  if (rookieShielded(mark, markAcct)) {
+    throw new GameError('rookie_shield', `Rookies under level ${M3.ROOKIE_SHIELD_LVL} are off-limits unless wanted or flagged as a rat.`);
+  }
   const cap = secretKindOf(s.kind).hushCap;
   const amt = Math.floor(Number(demand));
   if (!(Number.isFinite(amt) && amt >= SECRETS.DEMAND_MIN && amt <= cap))
@@ -119,9 +138,7 @@ export async function extortSecret(ch: CharacterRecord, secretId: DomainValue, d
   const deadline = new Date(Date.now() + SECRETS.EXTORT_WINDOW_MS);
   const nextExpires = new Date(Math.max(new Date(s.expires_at).getTime(), deadline.getTime()));
   await client.query('UPDATE secrets SET demand=$2, extort_deadline=$3, expires_at=$4 WHERE id=$1', [secretId, amt, deadline, nextExpires]);
-  const mark = (await client.query(
-    'SELECT id FROM characters WHERE account_id=$1 AND alive', [s.target_account])).rows[0];
-  if (mark) await notify(client, mark.id, 'extortion', {
+  await notify(client, mark.id, 'extortion', {
     kind: secretKindOf(s.kind).name, demand: amt, hours: Math.round(SECRETS.EXTORT_WINDOW_MS / 3600e3), secretId });
   return { ok: true, demand: amt, deadlineSeconds: Math.round(SECRETS.EXTORT_WINDOW_MS / 1000) };
 }
@@ -156,6 +173,9 @@ export async function exposeSecret(ch: CharacterRecord, mark: DomainValue, secre
   if (s.target_account !== mark.account_id) throw new GameError('wrong_mark', "That dirt isn't on them.");
   if (witproActive(mark)) throw new GameError('witpro', 'They are under federal protective custody — the Bureau is not taking tips on them.');
   if (sleepWindowActive(mark, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — wait until they surface before going to the Bureau.");
+  if (rookieShielded(mark, h.victimAcct)) {
+    throw new GameError('rookie_shield', `Rookies under level ${M3.ROOKIE_SHIELD_LVL} are off-limits unless wanted or flagged as a rat.`);
+  }
   const k = secretKindOf(s.kind);
   if (!k) throw new GameError('bad_secret', 'Unknown secret record.');
   mark.heat_exposure = Number(mark.heat_exposure || 0) + k.exposeHeat;
@@ -253,8 +273,21 @@ export async function sweepSecrets(pool: DbPool) {
         'SELECT * FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [s.target_account])).rows[0];
       const row = (await client.query('SELECT * FROM secrets WHERE id=$1 FOR UPDATE', [s.id])).rows[0];
       if (!row || !row.extort_deadline || new Date(row.extort_deadline) > new Date()) { await client.query('ROLLBACK'); continue; }
+      const markAcct = mark
+        ? (await client.query('SELECT rat, npc_flag FROM account_persistent WHERE account_id=$1', [mark.account_id])).rows[0]
+        : null;
+      if (mark && sleepWindowActive(mark, markAcct)) {
+        const deferUntil = new Date(new Date(mark.sleep_until).getTime() + 5 * 60 * 1000);
+        const nextExpires = new Date(Math.max(new Date(row.expires_at).getTime(), deferUntil.getTime() + 60 * 1000));
+        await client.query(
+          'UPDATE secrets SET extort_deadline=$2, expires_at=$3 WHERE id=$1',
+          [row.id, deferUntil, nextExpires],
+        );
+        await client.query('COMMIT');
+        continue;
+      }
       const k = secretKindOf(row.kind);
-      if (mark && k && !witproActive(mark)) {
+      if (mark && k && !witproActive(mark) && !rookieShielded(mark, markAcct)) {
         const nextExposure = Number(mark.heat_exposure || 0) + k.exposeHeat;
         const nextHeat = Math.min(100, Number(mark.heat || 0) + 20);
         const newlyIndicted = nextExposure >= LAW.INDICT_AT && !mark.indicted_at;

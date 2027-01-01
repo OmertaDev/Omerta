@@ -279,31 +279,49 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Shipment.takeShipment(ch, client, h)));
   app.post('/v1/shipment/commission/:id', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Shipment.commissionPiece(ch, req.params.id, client, h)));
-  app.post('/v1/onboard/:taskId/claim', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => W.claimOnboard(ch, req.params.taskId, client, h)));
+  app.post('/v1/onboard/:taskId/claim', { preHandler: auth }, async (req) => {
+    const sub = subOf(req);
+    const preverified = await W.prepareOnboardClaim(pool, sub, req.params.taskId);
+    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      W.claimOnboard(ch, req.params.taskId, client, h, preverified));
+  });
   app.get('/v1/social', { preHandler: auth }, async (req) => {
     const sub = subOf(req);
     const me = (await pool.query('SELECT id, name, respect, path FROM characters WHERE account_id=$1 AND alive', [sub])).rows[0];
     return W.socialBoard(pool, sub, me);
   });
-  app.post('/v1/social/:taskId/claim', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
-      const mode = (process.env.SOCIAL_VERIFY_MODE || 'off').toLowerCase();
-      if (mode !== 'trust' && mode !== 'live') {
+  app.post('/v1/social/:taskId/claim', { preHandler: auth }, async (req) => {
+    const sub = subOf(req);
+    const mode = (process.env.SOCIAL_VERIFY_MODE || 'off').toLowerCase();
+    if (mode !== 'trust' && mode !== 'live') {
+      throw new G.GameError('social_off', 'Word-of-mouth rewards are not active on this server yet. You can still share the game.');
+    }
+    const preverified = await W.prepareSocialClaim(pool, sub, req.params.taskId, req.body?.proof);
+    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      const m = (process.env.SOCIAL_VERIFY_MODE || 'off').toLowerCase();
+      if (m !== 'trust' && m !== 'live') {
         throw new G.GameError('social_off', 'Word-of-mouth rewards are not active on this server yet. You can still share the game.');
       }
       if (h.acct?.agent_flag) throw new G.GameError('agent', "Agent accounts don't earn word-of-mouth rewards.");
       assertRouteActorFree(ch, 'claim social rewards');
-      return W.claimSocial(ch, req.params.taskId, req.body?.proof, client, h);
-    }));
-  app.post('/v1/social/boost/:kind', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
-      const mode = (process.env.SOCIAL_VERIFY_MODE || 'off').toLowerCase();
-      if (mode !== 'trust' && mode !== 'live') {
+      return W.claimSocial(ch, req.params.taskId, req.body?.proof, client, h, preverified);
+    });
+  });
+  app.post('/v1/social/boost/:kind', { preHandler: auth }, async (req) => {
+    const sub = subOf(req);
+    const mode = (process.env.SOCIAL_VERIFY_MODE || 'off').toLowerCase();
+    if (mode !== 'trust' && mode !== 'live') {
+      throw new G.GameError('social_off', 'Word-of-mouth boosts are not active on this server yet. You can still share the game.');
+    }
+    const preverified = await W.prepareSocialBoostClaim(pool, sub, req.params.kind, req.body?.proof);
+    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      const m = (process.env.SOCIAL_VERIFY_MODE || 'off').toLowerCase();
+      if (m !== 'trust' && m !== 'live') {
         throw new G.GameError('social_off', 'Word-of-mouth boosts are not active on this server yet. You can still share the game.');
       }
       if (h.acct?.agent_flag) throw new G.GameError('agent', "Agent accounts don't earn word-of-mouth boosts.");
       assertRouteActorFree(ch, 'claim social boosts');
-      return W.claimSocialBoost(ch, req.params.kind, req.body?.proof, client, h);
-    }));
+      return W.claimSocialBoost(ch, req.params.kind, req.body?.proof, client, h, preverified);
+    });
+  });
 }

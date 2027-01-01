@@ -42,13 +42,31 @@ import { addXp } from './regimen.ts';
 let customReader: DomainValue = null;
 export function __setReader(fn: DomainValue) { customReader = fn; }
 
-// Production reader: lifetime tx count = the account nonce (one eth_getTransactionCount), wallet
-// age = the timestamp of the first block where the nonce was already > 0, found by binary search
-// over historic nonce reads (~log2(head) RPC calls). Both are the cheapest reads that carry the
-// cost-to-fake property; neither touches a balance.
-async function viemReader(wallet: DomainValue) {
-  const { createPublicClient, http } = await import('viem');
-  const client = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL) });
+const WALLET_FORGE_RPC_TIMEOUT_MS = () => {
+  const raw = Number(process.env.WALLET_FORGE_RPC_TIMEOUT_MS || 5000);
+  return Number.isFinite(raw) && raw >= 500 ? Math.min(30_000, Math.floor(raw)) : 5000;
+};
+
+const TRANSIENT_RPC_RE = /\b(timeout|timed out|aborted|429|too many requests|rate[- ]?limit|quota|econnreset|etimedout|enotfound|econnrefused|fetch failed|socket hang up|500|502|503|504|bad gateway|service unavailable|gateway timeout)\b/i;
+const PRUNED_HISTORY_RPC_RE = /(missing trie node|pruned|historical state|old data not available|state (?:for block [^ ]+ )?(?:is )?(?:not available|unavailable|not found|missing)|header not found|block not found|unknown block|distance to target block exceeds|ancient block|archive node)/i;
+
+export function isPrunedHistoryRpcError(err: DomainValue): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const status = Number(err.status ?? err.cause?.status ?? 0);
+  if (status === 408 || status === 429 || status >= 500) return false;
+  const text = [
+    err.message,
+    err.shortMessage,
+    err.details,
+    err.cause?.message,
+    err.cause?.shortMessage,
+    err.cause?.details,
+  ].filter((v) => typeof v === 'string' && v.length > 0).join(' ');
+  if (!text || TRANSIENT_RPC_RE.test(text)) return false;
+  return PRUNED_HISTORY_RPC_RE.test(text);
+}
+
+export async function readWalletFeaturesFromClient(client: DomainValue, wallet: DomainValue) {
   // wrong-chain guard (the makeChainReader posture): a same-address wallet on another chain would
   // answer confidently and wrongly, and this figure forges a permanent build.
   if (process.env.CHAIN_ID) {
@@ -62,13 +80,34 @@ async function viemReader(wallet: DomainValue) {
   let lo = 1n, hi = head; // first block where nonce > 0
   while (lo < hi) {
     const mid = (lo + hi) / 2n;
-    const n = await client.getTransactionCount({ address: wallet, blockNumber: mid }).catch(() => null);
+    let n: number | null;
+    try {
+      n = await client.getTransactionCount({ address: wallet, blockNumber: mid });
+    } catch (err: DomainValue) {
+      if (isPrunedHistoryRpcError(err)) {
+        n = null;
+      } else {
+        throw err;
+      }
+    }
     if (n === null) { lo = mid + 1n; continue; } // pruned history — age reads conservatively young
     if (n > 0) hi = mid; else lo = mid + 1n;
   }
   const blk = await client.getBlock({ blockNumber: lo });
   const ageDays = Math.max(0, (Date.now() / 1000 - Number(blk.timestamp)) / 86400);
   return { ageDays, txCount };
+}
+
+// Production reader: lifetime tx count = the account nonce (one eth_getTransactionCount), wallet
+// age = the timestamp of the first block where the nonce was already > 0, found by binary search
+// over historic nonce reads (~log2(head) RPC calls). Both are the cheapest reads that carry the
+// cost-to-fake property; neither touches a balance.
+async function viemReader(wallet: DomainValue) {
+  const { createPublicClient, http } = await import('viem');
+  const client = createPublicClient({
+    transport: http(process.env.CHAIN_RPC_URL, { timeout: WALLET_FORGE_RPC_TIMEOUT_MS() }),
+  });
+  return readWalletFeaturesFromClient(client, wallet);
 }
 
 async function readFeatures(wallet: DomainValue) {
@@ -107,9 +146,16 @@ export async function forgeCharacter(pool: DbPool, accountId: DomainValue) {
   // 1) resolve the wallet + cheap pre-checks UNLOCKED (the maybeQualifyReferral discipline: no
   //    lock is held while we talk to a chain). Everything is re-verified under the locks.
   const pre = (await pool.query(
-    'SELECT wallet_address FROM account_persistent WHERE account_id=$1', [accountId])).rows[0];
+    'SELECT wallet_address, reroll_credits FROM account_persistent WHERE account_id=$1', [accountId])).rows[0];
   if (!pre?.wallet_address)
     throw new GameError('wallet', 'Link a wallet first — the forge reads its history, and only a proven wallet counts.');
+  const preCh = (await pool.query(
+    'SELECT respect FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
+  if (!preCh)
+    throw new GameError('no_character', 'Create a character first — the forge shapes a living street.');
+  if (levelOf(Number(preCh.respect)) > WALLET_FORGE.FREE_LVL && Number(pre.reroll_credits || 0) < 1)
+    throw new GameError('no_reroll_credit',
+      `Past level ${WALLET_FORGE.FREE_LVL} a forge is a re-roll with a pedigree — it takes one paid re-roll credit.`);
   const wallet = String(pre.wallet_address).toLowerCase();
   if ((await pool.query('SELECT 1 FROM wallet_rolls WHERE wallet=$1', [wallet])).rowCount > 0)
     throw new GameError('wallet_spent', 'That wallet already forged a build — one forge per wallet, ever.');

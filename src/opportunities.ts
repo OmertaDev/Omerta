@@ -1,6 +1,6 @@
 import type { DomainValue } from './types.ts';
 // THE OPPORTUNITY BOARD — the agent-liquidity feature. One authenticated read that aggregates every open
-import { GOODS, DISTRICTS, priceBlock, goodMinLevelOf, AUCTION, CASINO, RACES, STABLE, WORLD, auctionLotsOf, weekOf, megaMonumentAt, worldNpcOf, seasonActOf, loanOwed } from './rules.ts';
+import { GOODS, DISTRICTS, priceBlock, goodMinLevelOf, levelOf, AUCTION, CASINO, RACES, STABLE, WORLD, auctionLotsOf, weekOf, megaMonumentAt, worldNpcOf, seasonActOf, loanOwed } from './rules.ts';
 import { goodsBuyQuote, goodsSellQuote } from './goodsquote.ts';
 import { goodsLiquidityBoard, GOODS_MARKET } from './goodsmarket.ts';
 import { listContracts, bodyguardBoard } from './social.ts';
@@ -312,40 +312,13 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
   let bgBoard: DomainValue;
   let batch: Record<string, unknown>;
 
-  const loadPublicLoans = async () => {
-    const rows = (await pool.query(
-      `SELECT l.id, l.principal, l.rate, l.hours, l.collateral_min, l.collateral_omr
-         FROM loans l
-         JOIN characters c ON c.id = l.lender_character AND c.alive
-        WHERE l.status = 'open' AND l.offered_to IS NULL
-        ORDER BY l.rate ASC, l.principal DESC
-        LIMIT 20`,
-    )).rows as Array<{ id: string; principal: unknown; rate: unknown; hours: unknown; collateral_min?: unknown; collateral_omr?: unknown }>;
-    return {
-      offers: rows.map((r) => {
-        const principal = Math.floor(Number(r.principal || 0));
-        const rate = Number(r.rate || 0);
-        return {
-          id: String(r.id),
-          mine: false,
-          principal,
-          rate,
-          owed: Math.ceil(principal * (1 + rate)),
-          hours: Math.floor(Number(r.hours || 0)),
-          secured: Number(r.collateral_min || 0) > 0 || Number(r.collateral_omr || 0) > 0,
-        };
-      }),
-      requests: [],
-    };
-  };
-
   if (isPool) {
     [goodsLiquidity, window, contracts, cb, loans, market, bgBoard, batch] = await Promise.all([
       goodsLiquidityBoard(pool, blk),
       exchangeBoard(pool, null),
       listContracts(pool),
       preloaded.convoyBoard ? Promise.resolve(preloaded.convoyBoard) : convoyBoard(pool, ch?.id || ''),
-      preloaded.loanBoard ? Promise.resolve(preloaded.loanBoard) : (ch ? loanBoard(pool, ch) : loadPublicLoans()),
+      preloaded.loanBoard ? Promise.resolve(preloaded.loanBoard) : (ch ? loanBoard(pool, ch) : Promise.resolve(null)),
       preloaded.marketBoard ? Promise.resolve(preloaded.marketBoard) : marketBoard(pool),
       bodyguardBoard(pool, ch?.id || null),
       loadBatchedCityBoards(),
@@ -355,7 +328,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     window = await exchangeBoard(pool, null);
     contracts = await listContracts(pool);
     cb = preloaded.convoyBoard ? await preloaded.convoyBoard : await convoyBoard(pool, ch?.id || '');
-    loans = preloaded.loanBoard ? await preloaded.loanBoard : (ch ? await loanBoard(pool, ch) : await loadPublicLoans());
+    loans = preloaded.loanBoard ? await preloaded.loanBoard : (ch ? await loanBoard(pool, ch) : null);
     market = preloaded.marketBoard ? await preloaded.marketBoard : await marketBoard(pool);
     bgBoard = await bodyguardBoard(pool, ch?.id || null);
     batch = await loadBatchedCityBoards();
@@ -484,9 +457,9 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
       if (ch && l.sellerId === ch.id) continue;
       opportunities.push({
         type: 'order', reward: l.wanted * l.unitPrice, risk: 'none',
-        action: 'fill', listingId: l.id, posterId: publicView ? null : l.sellerId, good: l.good,
+        action: 'fill', listingId: publicView ? null : l.id, posterId: publicView ? null : l.sellerId, good: l.good,
         wanted: l.wanted, unitPrice: l.unitPrice, district: l.district, expiresAt: l.expiresAt, depotId: l.depotId,
-        endpoint: `POST /v1/market/${l.id}/fill`,
+        endpoint: publicView ? 'POST /v1/market/:id/fill' : `POST /v1/market/${l.id}/fill`,
         note: `WTB ${l.wanted}× ${l.good} @ $${l.unitPrice} at ${l.district} (fill from trunk)`,
       });
     } else if (l.kind === 'car') {
@@ -758,7 +731,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     const currentBid = Math.floor(Number(cs.current_bid || 0));
     const minNext = currentBid > 0
       ? Math.ceil(currentBid * (1 + Number(AUCTION.CONSIGN.MIN_RAISE_BPS) / 10000))
-      : Number(AUCTION.CONSIGN.MIN_RESERVE);
+      : Math.max(Number(AUCTION.CONSIGN.MIN_RESERVE), Math.floor(Number(cs.reserve || 0)));
     const closesInSeconds = Math.max(1, Math.ceil((new Date(String(cs.closes_at)).getTime() - nowMs) / 1000));
     opportunities.push({
       type: 'auction_lot', reward: null, risk: 'none',
@@ -958,12 +931,12 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
       type: 'wg_material_order', reward: netReward, risk: 'none',
       action: 'fill',
       orderId: publicView ? null : String(wo.id),
-      buyerName: String(wo.buyer_name || 'Buyer'),
+      buyerName: publicView ? null : String(wo.buyer_name || 'Buyer'),
       templateId: String(wo.template_id),
       remainingQty: rem,
       unitPrice,
       endpoint: publicView ? 'POST /v1/market/wg/orders/:id/fill' : `POST /v1/market/wg/orders/${String(wo.id)}/fill`,
-      note: `Material buy order (${String(wo.buyer_name || 'Buyer')}): wants ${rem}× ${String(wo.template_id)} @ $${unitPrice}/u (net ~$${netReward})`,
+      note: `Material buy order${publicView ? '' : ` (${String(wo.buyer_name || 'Buyer')})`}: wants ${rem}× ${String(wo.template_id)} @ $${unitPrice}/u (net ~$${netReward})`,
     });
   }
 
@@ -1017,7 +990,11 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     passiveIncome: { note: 'Buy-once drip: rackets, businesses (/v1/business), territory (gang). Collect on your own clock — never leave income on the table.' },
   };
 
-  const topArb = niches.arbitrage.find((edge: DomainValue) => edge.stock > arbReserve && edge.buying > arbReserve);
+  const callerLvl = ch ? levelOf(Number(ch.respect || 0)) : null;
+  const topArb = niches.arbitrage.find((edge: DomainValue) =>
+    edge.stock > arbReserve
+    && edge.buying > arbReserve
+    && (callerLvl == null || callerLvl >= Number(edge.minLevel || 1)));
   const topDiscrete = opportunities.find((o: DomainValue) => (o.reward || 0) > 0) || null;
   let best: DomainValue = null;
   if (topDiscrete) {
@@ -1038,7 +1015,7 @@ export async function opportunityBoard(pool: DomainValue, ch: DomainValue, owned
     .map((o: DomainValue) => ({
       kind: String(o.type),
       payout: Number(o.reward || 0),
-      district: o.district || o.origin || null,
+      district: o.district || o.origin || o.from || null,
       endpoint: String(o.endpoint || ''),
       note: String(o.note || ''),
       id: o.orderId || o.favorId || o.convoyId || o.listingId || o.id || null,

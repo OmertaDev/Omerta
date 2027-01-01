@@ -326,12 +326,16 @@ export async function wearItemDurability(
   templateId: string,
   wear: number,
   initial = 100,
+  minRequired?: number,
 ): Promise<{ worn: boolean; remaining: number | null }> {
   const o = checkOwner(owner);
   const w = Math.max(0, Math.floor(Number(wear) || 0));
   const initRaw = Number(initial);
   const init = Math.max(0, Math.min(150, Math.floor(Number.isFinite(initRaw) ? initRaw : 100)));
-  const minUsable = Math.min(10, Math.max(1, w));
+  const minReqRaw = minRequired == null ? null : Number(minRequired);
+  const minUsable = minReqRaw != null && Number.isFinite(minReqRaw) && minReqRaw > 0
+    ? Math.floor(minReqRaw)
+    : Math.min(10, Math.max(1, w));
   const row = (await client.query(
     `SELECT i.id, s.remaining
        FROM item_instances i
@@ -341,7 +345,7 @@ export async function wearItemDurability(
       ORDER BY CASE WHEN COALESCE(s.remaining, $5) >= $6 THEN 0 ELSE 1 END, i.created_at ASC, i.id ASC
       LIMIT 1
       FOR UPDATE OF i`,
-    [o.scope, o.id, templateId, minUsable, init, Math.max(1, w)],
+    [o.scope, o.id, templateId, minUsable, init, Math.max(1, w, minUsable)],
   )).rows[0];
   if (!row) return { worn: false, remaining: null };
   if (row.remaining == null) {

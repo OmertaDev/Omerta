@@ -122,7 +122,11 @@ function parseGatewayPreparedAction(name: string, args: Record<string, unknown>)
   }
 }
 
-export function actionTarget(name: string, args: Record<string, unknown>): { url: string; body: Record<string, unknown> } {
+export function actionTarget(
+  name: string,
+  args: Record<string, unknown>,
+  opts?: { maxCash?: number | null },
+): { url: string; body: Record<string, unknown> } {
   const action = parseGatewayPreparedAction(name, args);
   switch (action.kind) {
     case 'craft':
@@ -142,7 +146,12 @@ export function actionTarget(name: string, args: Record<string, unknown>): { url
     case 'business_collect':
       return { url: '/v1/business/collect', body: {} };
     case 'business_upkeep':
-      return { url: '/v1/business/upkeep', body: {} };
+      return {
+        url: '/v1/business/upkeep',
+        body: opts?.maxCash != null && Number.isSafeInteger(opts.maxCash) && opts.maxCash >= 0
+          ? { maxCash: opts.maxCash }
+          : {},
+      };
     case 'syndicate_rounds':
       return { url: '/v1/syndicate/rounds', body: {} };
     case 'heal':

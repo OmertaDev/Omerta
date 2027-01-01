@@ -5,9 +5,10 @@ import { GameError, bus, bumpMastery, effectiveStat, gainRespect, withCharacter 
 import { HEIST_JOBS, HEIST_ROLES, heistJobOf, HEIST_PLAN_TTL_MS, HEIST_ASYNC_TTL_MS, HEIST_RAT_BPS, HEIST_LEADER_WEIGHT,
          HEIST_INSIDE_CD_MS, HEIST_CASE_ENERGY, HEIST_CASE_STEP, HEIST_CASE_MAX, heistFenceMultOf,
          HEIST_FENCE_HEAT, HEIST_RANKS, heistRankOf, HEIST_FILL_MAX, HEIST_FILL_FEE, HEIST_STANDIN, SHIPMENT,
-         CONSTANTS, M4, levelOf, jailed, inHole, hospitalized, safeHoused, witproActive, usd, businessOf, coolLeft, coolWait, crewRankOf, masteryLvlOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
-import { recordInfrastructureWarPoints, warActive } from './social/shared.ts';
-import { accrued, decayedScrutiny, npcPendingScale } from './business.ts';
+         CONSTANTS, M3, M4, levelOf, jailed, inHole, hospitalized, safeHoused, witproActive, usd, businessOf, districtName, coolLeft, coolWait, crewRankOf, masteryLvlOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
+import { recordInfrastructureWarPoints, rookieShielded, sleepWindowActive, warActive } from './social/shared.ts';
+import { accrued, decayedScrutiny, npcPendingScale, rowPadCount, upkeepOwed } from './business.ts';
+import { pactActive } from './diplomacy.ts';
 import { hasActivePrecisionLockTool } from './syndicate.ts';
 import { wearItemDurability } from './items.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
@@ -191,6 +192,85 @@ export async function maybeAutoExecuteHeist(pool: DbPool, heistId: DomainValue) 
   return null;
 }
 
+async function assertInsideJobTargetEligible(
+  client: PoolClientLike,
+  biz: DomainValue,
+  crewRows: ReadonlyArray<DomainValue>,
+  phase: 'plan' | 'execute',
+): Promise<{ owner: DomainValue; ownerAcct: DomainValue }> {
+  const owner = (await client.query(
+    'SELECT id, account_id, loc, respect, is_npc, wanted_until, jail_until, hosp_until, safe_until, witpro_until, sleep_until FROM characters WHERE id=$1 AND alive',
+    [biz.character_id],
+  )).rows[0];
+  if (!owner) {
+    throw new GameError(phase === 'plan' ? 'no_mark' : 'mark_gone', 'No active owner stands behind that front.');
+  }
+  const ownerAcct = (await client.query(
+    'SELECT rat, npc_flag FROM account_persistent WHERE account_id=$1',
+    [owner.account_id],
+  )).rows[0] || {};
+  if (hospitalized(owner)) throw new GameError('hosp', "They're under the Doc's care — even we have rules.");
+  if (safeHoused(owner)) throw new GameError('safe_target', "They've gone to ground and shuttered the street.");
+  if (sleepWindowActive(owner, ownerAcct)) {
+    throw new GameError('sleeping', "They're off the clock in their home block — wait until they surface.");
+  }
+  if (witproActive(owner)) throw new GameError('witpro', 'They vanished into witness protection.');
+  if (rookieShielded(owner, ownerAcct)) {
+    throw new GameError('rookie_shield', `Rookies under level ${M3.ROOKIE_SHIELD_LVL} are off-limits unless wanted or flagged as a rat.`);
+  }
+  const crewIds = [...new Set(crewRows.map((m) => String(m.id)).filter(Boolean))];
+  const crewAcctIds = [...new Set(crewRows.map((m) => String(m.account_id || '')).filter(Boolean))];
+  if (crewIds.includes(String(biz.character_id)) || crewAcctIds.includes(String(owner.account_id))) {
+    throw new GameError('own_mark', phase === 'plan' ? "Robbing your own till isn't a job, it's an accounting problem." : 'The mark is standing IN your crew.');
+  }
+  const ownerGang = (await client.query(
+    'SELECT gang_id FROM gang_members WHERE character_id=$1',
+    [biz.character_id],
+  )).rows[0]?.gang_id || null;
+  if (ownerGang && crewIds.length > 0) {
+    const inList = crewIds.map((_, i) => `$${i + 1}`).join(',');
+    const crewGangs = (await client.query(
+      `SELECT DISTINCT gang_id FROM gang_members WHERE character_id IN (${inList})`,
+      crewIds,
+    )).rows.map((r: DomainValue) => String(r.gang_id)).filter(Boolean);
+    if (crewGangs.includes(String(ownerGang))) {
+      throw new GameError('family', "That front flies the crew's own flag. Omertà.");
+    }
+    for (const cg of crewGangs) {
+      if (await pactActive(client, cg, ownerGang)) {
+        throw new GameError('pact', 'A sworn family treaty bars hitting their fronts — break the pact first.');
+      }
+    }
+  }
+  if (!ownerAcct.rat && crewAcctIds.length > 0) {
+    const ownerCrews = (await client.query(
+      'SELECT crew_id FROM crew_members WHERE account_id=$1',
+      [owner.account_id],
+    )).rows.map((r: DomainValue) => String(r.crew_id)).filter(Boolean);
+    if (ownerCrews.length > 0) {
+      const aPh = crewAcctIds.map((_, i) => `$${i + 1}`).join(',');
+      const memberCrews = (await client.query(
+        `SELECT DISTINCT crew_id FROM crew_members WHERE account_id IN (${aPh})`,
+        crewAcctIds,
+      )).rows.map((r: DomainValue) => String(r.crew_id)).filter(Boolean);
+      if (memberCrews.some((cid) => ownerCrews.includes(cid))) {
+        throw new GameError('crew', "They're in your crew — no inside jobs on your own.");
+      }
+    }
+  }
+  const frontDist = biz.district || owner.loc || crewRows[0]?.loc;
+  if (frontDist && crewRows.some((m) => m.loc !== frontDist)) {
+    throw new GameError(
+      'district',
+      phase === 'plan'
+        ? `Be in ${districtName(frontDist)} to case that front.`
+        : `The whole crew must be in ${districtName(frontDist)} to pull an inside job on that front.`,
+      { district: frontDist },
+    );
+  }
+  return { owner, ownerAcct };
+}
+
 // PLAN — the leader picks the job and fronts the stake (tools & bribes; sunk once you go).
 // Step two: `role` claims the leader's seat; the INSIDE JOB takes a `businessId` mark.
 export async function planHeist(
@@ -215,15 +295,16 @@ export async function planHeist(
   if (await activeMembership(client, ch.id)) throw new GameError('busy', "You're already on a job.");
   if (Number(ch.cash) < job.stake) throw new GameError('cash', `${job.name} takes ${usd(job.stake)} up front — tools and bribes.`);
   let target: DomainValue = null;
-  if (job.rateBps) { // the inside job wants a mark — a PLAYER's front (light checks now, the real gates at execute)
+  if (job.rateBps) { // the inside job wants a mark — a PLAYER's front
     if (h.acct?.agent_flag) {
       throw new GameError('inside_human_only', 'Inside jobs target a player front and stay restricted to human crews.');
     }
     if (!businessId) throw new GameError('no_mark', 'An inside job needs a mark — name the front.');
     const cleanBizId = rejectNulId(businessId, 'no_mark', 'No such front in town.');
-    const biz = (await client.query('SELECT character_id FROM businesses WHERE id=$1', [cleanBizId])).rows[0];
+    const biz = (await client.query('SELECT * FROM businesses WHERE id=$1', [cleanBizId])).rows[0];
     if (!biz) throw new GameError('no_mark', 'No such front in town.');
     if (biz.character_id === ch.id) throw new GameError('own_mark', "Robbing your own till isn't a job, it's an accounting problem.");
+    await assertInsideJobTargetEligible(client, biz, [ch], 'plan');
     target = cleanBizId;
   }
   const role = pickRole(job, wantRole, []);
@@ -871,6 +952,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
   if (goCool) throw new GameError('cooldown', `Your next job lines up in ${coolWait(goCool)}.`, { cooldownSeconds: goCool });
 
   let biz: DomainValue = null;
+  let insideOwner: DomainValue = null;
   if (row.target_business) {
     biz = (await client.query('SELECT * FROM businesses WHERE id=$1 FOR UPDATE', [row.target_business])).rows[0];
     if (!biz) throw new GameError('mark_gone', 'The mark folded — that front is no more. Walk away.');
@@ -882,13 +964,8 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
       throw new GameError('cold', 'That front is cold — unpaid upkeep shut the register down.');
     if (decayedScrutiny(biz) >= CONSTANTS.BUSINESS_RAID_THRESHOLD)
       throw new GameError('feds_watching', 'The Bureau is parked outside that front. No crew goes near it.');
-    const ownerGang = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [biz.character_id])).rows[0]?.gang_id;
-    if (ownerGang) {
-      const ids = members.map((m: DomainValue) => m.character_id);
-      const inList = ids.map((_: DomainValue, i: DomainValue) => `$${i + 2}`).join(','); // explicit placeholders — pg-mem can't bind ANY(array)
-      if ((await client.query(`SELECT 1 FROM gang_members WHERE gang_id=$1 AND character_id IN (${inList})`, [ownerGang, ...ids])).rows[0])
-        throw new GameError('family', "That front flies the crew's own flag. Omertà.");
-    }
+    const checked = await assertInsideJobTargetEligible(client, biz, crewRows, 'execute');
+    insideOwner = checked.owner;
   }
 
   const doneAt = new Date(Date.now() + M4.HEIST_CD_MS);
@@ -1076,13 +1153,19 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
   if (roll < p) {
     let pot: DomainValue;
     if (biz) {
-      const markRow = (await client.query('SELECT is_npc, respect FROM characters WHERE id=$1', [biz.character_id])).rows[0];
+      const markRow = insideOwner || (await client.query('SELECT is_npc, respect FROM characters WHERE id=$1', [biz.character_id])).rows[0];
+      const ownerFronts = (await client.query('SELECT * FROM businesses WHERE character_id=$1', [biz.character_id])).rows;
       const ownerLvl = levelOf(Number(markRow?.respect || 0));
-      const pending = npcPendingScale(!!markRow?.is_npc, accrued(biz, ownerLvl));
+      const grossPending = npcPendingScale(!!markRow?.is_npc, accrued(biz, ownerLvl));
+      const unpaidUpkeep = npcPendingScale(!!markRow?.is_npc, upkeepOwed(biz, rowPadCount(biz, ownerFronts), Date.now(), ownerLvl));
+      const pending = Math.max(0, grossPending - unpaidUpkeep);
       pot = Math.floor(pending * job.rateBps / 10000);
-      const elapsed = Math.min(Date.now() - new Date(biz.last_collect_at).getTime(), CONSTANTS.BUSINESS_CAP_MS);
-      await client.query('UPDATE businesses SET last_collect_at=$2 WHERE id=$1',
-        [biz.id, new Date(Date.now() - Math.floor(Math.max(0, elapsed) * (1 - job.rateBps / 10000)))]);
+      if (grossPending > 0 && pot > 0) {
+        const stolenFrac = Math.min(1, pot / grossPending);
+        const elapsed = Math.min(Date.now() - new Date(biz.last_collect_at).getTime(), CONSTANTS.BUSINESS_CAP_MS);
+        await client.query('UPDATE businesses SET last_collect_at=$2 WHERE id=$1',
+          [biz.id, new Date(Date.now() - Math.floor(Math.max(0, elapsed) * (1 - stolenFrac)))]);
+      }
       await h.notify(client, biz.character_id, 'inside_job', { kind: biz.kind, kindName: businessOf(biz.kind)?.name || biz.kind, pot });
     } else {
       const avgLvl = realCrew.reduce((a: DomainValue, m: DomainValue) => a + levelOf(Number(m.respect)), 0) / realCrew.length; // hired hands don't set the pot's caliber (roll-neutral)

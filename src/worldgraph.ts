@@ -1859,14 +1859,14 @@ export async function completeMysteryNode(
   await client.query(
     `INSERT INTO mystery_node_state (instance_id, node_id, state, discovered_at, completed_at)
      VALUES ($1, $2, 'completed', now(), now())
-     ON CONFLICT (instance_id, node_id) DO UPDATE SET state='completed', completed_at=now(), failed_at=NULL`,
+     ON CONFLICT (instance_id, node_id) DO UPDATE SET state='completed', completed_at=now(), failed_at=NULL, updated_at=now()`,
     [inst.id, node.id],
   );
   for (const evId of node.grantsEvidence || []) {
     await client.query(
       `INSERT INTO mystery_node_state (instance_id, node_id, state, discovered_at, completed_at)
        VALUES ($1, $2, 'completed', now(), now())
-       ON CONFLICT (instance_id, node_id) DO UPDATE SET state='completed', completed_at=COALESCE(mystery_node_state.completed_at, now()), failed_at=NULL`,
+       ON CONFLICT (instance_id, node_id) DO UPDATE SET state='completed', completed_at=COALESCE(mystery_node_state.completed_at, now()), failed_at=NULL, updated_at=now()`,
       [inst.id, evId],
     );
   }
@@ -2006,14 +2006,14 @@ export async function chooseMysteryOption(
   await client.query(
     `INSERT INTO mystery_node_state (instance_id, node_id, state, discovered_at, completed_at)
      VALUES ($1, $2, 'completed', now(), now())
-     ON CONFLICT (instance_id, node_id) DO UPDATE SET state='completed', completed_at=now(), failed_at=NULL`,
+     ON CONFLICT (instance_id, node_id) DO UPDATE SET state='completed', completed_at=now(), failed_at=NULL, updated_at=now()`,
     [inst.id, node.id],
   );
   for (const exclId of option.excludes || []) {
     await client.query(
       `INSERT INTO mystery_node_state (instance_id, node_id, state, failed_at)
        VALUES ($1, $2, 'excluded', now())
-       ON CONFLICT (instance_id, node_id) DO UPDATE SET state='excluded', completed_at=NULL, failed_at=now()`,
+       ON CONFLICT (instance_id, node_id) DO UPDATE SET state='excluded', completed_at=NULL, failed_at=now(), updated_at=now()`,
       [inst.id, exclId],
     );
   }
@@ -2021,7 +2021,7 @@ export async function chooseMysteryOption(
     await client.query(
       `INSERT INTO mystery_node_state (instance_id, node_id, state, discovered_at, completed_at)
        VALUES ($1, $2, 'completed', now(), now())
-       ON CONFLICT (instance_id, node_id) DO UPDATE SET state='completed', completed_at=COALESCE(mystery_node_state.completed_at, now()), failed_at=NULL`,
+       ON CONFLICT (instance_id, node_id) DO UPDATE SET state='completed', completed_at=COALESCE(mystery_node_state.completed_at, now()), failed_at=NULL, updated_at=now()`,
       [inst.id, evId],
     );
   }
@@ -2219,7 +2219,7 @@ export async function repairDurableTool(
     { scope: 'account' as const, id: String(accountId) },
     { scope: 'character' as const, id: String(ch.id) },
   ];
-  const probe = (await client.query(
+  const candidates = (await client.query<{ id: string; template_id: string; remaining: string | number | null }>(
     `SELECT i.id, i.template_id, s.remaining
        FROM item_instances i
        LEFT JOIN item_durability_states s ON s.item_id = i.id
@@ -2227,32 +2227,71 @@ export async function repairDurableTool(
         AND (i.id=$3 OR i.template_id=$3)
         AND i.state='active'
         AND NOT EXISTS (SELECT 1 FROM operation_escrow e WHERE e.item_id = i.id)
-      ORDER BY COALESCE(s.remaining, 100) ASC, i.created_at ASC, i.id ASC
-      LIMIT 1
+      ORDER BY i.created_at ASC, i.id ASC
+      LIMIT 50
       FOR UPDATE OF i`,
     [String(accountId), String(ch.id), target],
-  )).rows[0];
-  if (!probe) throw new GameError('item_unavailable', 'No active repairable workshop tool found.');
-  const tplId = String(probe.template_id);
-  const spec = durableToolSpecOf(tplId);
-  if (!spec) throw new GameError('not_repairable', 'That item does not use workshop tool durability.');
-  let effectiveMaxDur = spec.maxDurability;
-  const maxDurMeta = (await client.query('SELECT props FROM telemetry WHERE id=$1', [`item_max_dur:${probe.id}`])).rows[0];
-  if (maxDurMeta?.props) {
+  )).rows;
+  if (!candidates.length) throw new GameError('item_unavailable', 'No active repairable workshop tool found.');
+  const metaIds = candidates.map((c) => `item_max_dur:${c.id}`);
+  const metaRows = (await client.query<{ id: string; props: unknown }>(
+    'SELECT id, props FROM telemetry WHERE id = ANY($1::text[])',
+    [metaIds],
+  )).rows;
+  const maxDurByItem = new Map<string, number>();
+  for (const mr of metaRows) {
     try {
-      const parsed = Number(JSON.parse(String(maxDurMeta.props))?.maxDurability || 0);
-      if (Number.isFinite(parsed) && parsed > effectiveMaxDur) {
-        effectiveMaxDur = Math.min(150, Math.floor(parsed));
+      const parsed = Number(JSON.parse(String(mr.props || '{}'))?.maxDurability || 0);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        maxDurByItem.set(String(mr.id), Math.min(150, Math.floor(parsed)));
       }
     } catch { /* ignore */ }
   }
-  if (probe.remaining != null && Number(probe.remaining) > effectiveMaxDur) {
-    effectiveMaxDur = Math.min(150, Math.max(125, Math.floor(Number(probe.remaining))));
+  const specMatches: Array<{
+    row: { id: string; template_id: string; remaining: string | number | null };
+    tplId: string;
+    spec: NonNullable<ReturnType<typeof durableToolSpecOf>>;
+    effectiveMaxDur: number;
+    curDur: number;
+    missing: number;
+    ratio: number;
+  }> = [];
+  for (const c of candidates) {
+    const tplId = String(c.template_id);
+    const spec = durableToolSpecOf(tplId);
+    if (!spec) continue;
+    let effectiveMaxDur = spec.maxDurability;
+    const metaMax = maxDurByItem.get(`item_max_dur:${c.id}`);
+    if (metaMax != null && metaMax > effectiveMaxDur) {
+      effectiveMaxDur = metaMax;
+    }
+    if (c.remaining != null && Number(c.remaining) > effectiveMaxDur) {
+      effectiveMaxDur = Math.min(150, Math.max(125, Math.floor(Number(c.remaining))));
+    }
+    const curDur = c.remaining == null ? effectiveMaxDur : Number(c.remaining);
+    const missing = Math.max(0, effectiveMaxDur - curDur);
+    specMatches.push({
+      row: c,
+      tplId,
+      spec,
+      effectiveMaxDur,
+      curDur,
+      missing,
+      ratio: effectiveMaxDur > 0 ? curDur / effectiveMaxDur : 1,
+    });
   }
-  const curDur = probe.remaining == null ? effectiveMaxDur : Number(probe.remaining);
-  if (curDur >= effectiveMaxDur) {
-    throw new GameError('tool_full', `${ITEM_TEMPLATES[tplId]?.title || tplId} is already at full durability.`);
+  if (!specMatches.length) throw new GameError('not_repairable', 'That item does not use workshop tool durability.');
+  const wornMatches = specMatches.filter((m) => m.curDur < m.effectiveMaxDur);
+  if (!wornMatches.length) {
+    const first = specMatches[0];
+    throw new GameError('tool_full', `${ITEM_TEMPLATES[first.tplId]?.title || first.tplId} is already at full durability.`);
   }
+  wornMatches.sort((a, b) => a.ratio - b.ratio || b.missing - a.missing);
+  const chosen = wornMatches[0];
+  const probe = chosen.row;
+  const tplId = chosen.tplId;
+  const spec = chosen.spec;
+  const effectiveMaxDur = chosen.effectiveMaxDur;
   const aura = h?.owned?.gangId && ch.loc
     ? await activeDistrictRacketAura(client, h.owned.gangId, ch.loc)
     : null;
@@ -2924,6 +2963,18 @@ export async function openWorldGraphOperation(
     throw new GameError('location', `Travel to ${districtName(def.district)} to open ${def.title}.`, { district: def.district });
   }
 
+  // R3-H4-004: Serialize concurrent operation opens per group/graph to prevent 23505 HTTP 500s
+  // on world_operation_identity when no live world_operations row exists yet.
+  if (group.scope === 'crew') {
+    await client.query('SELECT id FROM crews WHERE id=$1 FOR UPDATE', [group.crewId]);
+  } else if (group.scope === 'family' && group.crewId.startsWith('family:')) {
+    await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [group.crewId.slice('family:'.length)]);
+  }
+  await client.query(
+    "SELECT pg_advisory_xact_lock(hashtext('wg_op:' || $1::text || ':' || $2::text))",
+    [group.crewId, def.graphId],
+  );
+
   const existingLive = (await client.query<WorldOpRow>(
     `SELECT * FROM world_operations
       WHERE crew_id=$1 AND graph_id=$2 AND graph_version=$3 AND status IN ('forming','active')
@@ -2942,20 +2993,44 @@ export async function openWorldGraphOperation(
   )).rows[0]?.n || 0);
   const opNodeId = prevCount === 0 ? def.operationNodeId : `${def.operationNodeId}:${prevCount + 1}`;
   const id = crypto.randomUUID();
-  await client.query(
-    `INSERT INTO world_operations
-       (id, graph_id, graph_version, operation_node_id, crew_id, opened_by_account_id, status)
-     VALUES ($1, $2, $3, $4, $5, $6, 'forming')`,
-    [id, def.graphId, def.version, opNodeId, group.crewId, accountId],
-  );
+  let insertedId: string | null = null;
+  try {
+    const ins = await client.query<{ id: string }>(
+      `INSERT INTO world_operations
+         (id, graph_id, graph_version, operation_node_id, crew_id, opened_by_account_id, status)
+       VALUES ($1, $2, $3, $4, $5, $6, 'forming')
+       ON CONFLICT (crew_id, graph_id, graph_version, operation_node_id) DO NOTHING
+       RETURNING id`,
+      [id, def.graphId, def.version, opNodeId, group.crewId, accountId],
+    );
+    insertedId = ins.rows[0]?.id ? String(ins.rows[0].id) : null;
+  } catch (err: unknown) {
+    if (String((err as { code?: unknown })?.code || '') === '23505') {
+      throw new GameError('operation_already_open', 'Another member just opened this crew operation — refresh and try again.');
+    }
+    throw err;
+  }
+  if (!insertedId) {
+    const winner = (await client.query<WorldOpRow>(
+      `SELECT * FROM world_operations
+        WHERE crew_id=$1 AND graph_id=$2 AND graph_version=$3 AND status IN ('forming','active')
+        ORDER BY created_at DESC LIMIT 1`,
+      [group.crewId, def.graphId, def.version],
+    )).rows[0];
+    if (winner) {
+      const board = await buildOperationSharedBoard(client, winner, accountId, true);
+      return { ok: true, op: 'worldgraph_op_open', operation: board, operationId: board.operationId };
+    }
+    throw new GameError('operation_already_open', 'Another member just opened this crew operation — refresh and try again.');
+  }
   if (requestedRoleId) {
     await client.query(
       `INSERT INTO world_operation_roles (operation_id, role_id, account_id, character_id)
        VALUES ($1, $2, $3, $4)`,
-      [id, requestedRoleId, accountId, ch.id],
+      [insertedId, requestedRoleId, accountId, ch.id],
     );
   }
-  const created = (await client.query<WorldOpRow>('SELECT * FROM world_operations WHERE id=$1', [id])).rows[0];
+  const created = (await client.query<WorldOpRow>('SELECT * FROM world_operations WHERE id=$1', [insertedId])).rows[0];
   const board = await buildOperationSharedBoard(client, created, accountId, true);
   return { ok: true, op: 'worldgraph_op_open', operation: board, operationId: board.operationId };
 }
@@ -3527,7 +3602,7 @@ export async function cancelWorldGraphOperation(
   accountId: string,
   operationId: unknown,
   ch: CharacterRecord | null = null,
-  opts: { prelockedCharIds?: ReadonlySet<string> | null; systemSweep?: boolean; closeReason?: string } = {},
+  opts: { prelockedCharIds?: ReadonlySet<string> | null; systemSweep?: boolean; closeReason?: string; hasDeadEscrow?: boolean } = {},
 ) {
   const opId = safeStr(operationId);
   const op = (await client.query<WorldOpRow>(
@@ -3543,10 +3618,7 @@ export async function cancelWorldGraphOperation(
   const isOpener = String(op.opened_by_account_id) === accountId;
   let authorized = Boolean(opts?.systemSweep);
   if (!authorized) {
-    if (!ch) {
-      // Dead-character historical escrow recovery: opener only (validated by route).
-      authorized = isOpener;
-    } else {
+    if (ch) {
       const memberIds = await memberCrewIdsOf(client, ch);
       const inGroup = memberIds.has(opCrewId);
       if (inGroup) {
@@ -3572,6 +3644,19 @@ export async function cancelWorldGraphOperation(
         }
         const stale = Date.now() - new Date(op.updated_at).getTime() >= WORLDGRAPH_OP_STALE_MS;
         if (!groupHasMembers || stale || (op.status === 'forming' && otherActiveRoles === 0)) {
+          authorized = true;
+        }
+      }
+    }
+    if (!authorized && (!ch || opts?.hasDeadEscrow)) {
+      // Dead-character historical escrow recovery fallback: opener can always recover their dead
+      // character's escrow; a non-opener dead-escrow depositor can recover once stale or opener departed.
+      if (isOpener) {
+        authorized = true;
+      } else if (opts?.hasDeadEscrow) {
+        const stale = Date.now() - new Date(op.updated_at).getTime() >= WORLDGRAPH_OP_STALE_MS;
+        const openerActive = await isOpenerActiveInOperationGroup(client, opCrewId, String(op.opened_by_account_id));
+        if (stale || !openerActive) {
           authorized = true;
         }
       }
@@ -3902,17 +3987,21 @@ export function computeHomePrepBuffFromRow(
   if (!buff) return NEUTRAL_HOME_PREP_BUFF;
   const expiresMs = new Date(buff.expires_at).getTime();
   if (!Number.isFinite(expiresMs) || expiresMs <= nowTs.getTime()) return NEUTRAL_HOME_PREP_BUFF;
-  const furnishings = safeParseFurnishings(buff.activity_layout_json ?? buff.layout_json);
-  const buffBonuses = computeHomeRoomBonuses(furnishings, buff.home_district ? String(buff.home_district) : null);
   let resolvedLevel: number | null = null;
+  let snappedFurnishings: string[] | null = null;
   if (buff.snapshot_props) {
     try {
-      const parsed = JSON.parse(String(buff.snapshot_props)) as { deedLevel?: unknown };
+      const parsed = JSON.parse(String(buff.snapshot_props)) as { deedLevel?: unknown; furnishings?: unknown };
       if (typeof parsed?.deedLevel === 'number' && Number.isFinite(parsed.deedLevel)) {
         resolvedLevel = parsed.deedLevel;
       }
-    } catch { /* fallback to joined MAX(du.level) */ }
+      if (Array.isArray(parsed?.furnishings)) {
+        snappedFurnishings = safeParseFurnishings(parsed.furnishings);
+      }
+    } catch { /* fallback to joined columns */ }
   }
+  const furnishings = snappedFurnishings ?? safeParseFurnishings(buff.activity_layout_json ?? buff.layout_json);
+  const buffBonuses = computeHomeRoomBonuses(furnishings, buff.home_district ? String(buff.home_district) : null);
   const deedLevel = Math.max(0, Math.min(5, Math.floor(Number(resolvedLevel ?? buff.deed_level ?? 0))));
   const deedPrepBonus = computeDeedFootprint(deedLevel > 0, deedLevel).homePrepBonus;
   const crimeOddsBonus = Math.round((0.05 + (compoundSynergy?.active ? Number(compoundSynergy.prepCrimeOddsBonus || 0) : 0) + deedPrepBonus) * 10000) / 10000;
@@ -4521,6 +4610,7 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
     [act.home_key, act.authority_token],
   )).rows[0];
   const snapDeedLevel = Math.max(0, Math.min(5, Math.floor(Number(snapLvlRow?.deed_level || 0))));
+  const actFurnishings = safeParseFurnishings(act.layout_json);
   await client.query(
     `INSERT INTO telemetry (id, account_id, event, props, at)
      VALUES ($1, $2, 'home_prep_snap', $3, now())
@@ -4528,10 +4618,9 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
     [
       `home_prep_snap:${ch.id}:${act.id}`,
       ch.account_id,
-      JSON.stringify({ deedLevel: snapDeedLevel, authorityToken: act.authority_token }),
+      JSON.stringify({ deedLevel: snapDeedLevel, authorityToken: act.authority_token, furnishings: actFurnishings }),
     ],
   );
-  const actFurnishings = safeParseFurnishings(act.layout_json);
   const actBonuses = computeHomeRoomBonuses(actFurnishings, String(act.district));
   const today = dayOf();
   // D3-002: Gate guest progression rewards (nerve, energy, trophy_case respect, Hot Loot pity) behind

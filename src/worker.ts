@@ -143,7 +143,7 @@ export async function refillEventFund(pool: DbPool) {
   return total > 0 ? { moved: total, fromDev, fromPrizes: Number(prize?.moved || 0) } : null;
 }
 
-export const TELEMETRY_KEEP_EVENTS = ['death', 'first_week_step', 'broadcast_share', 'screen_open', 'referral_claim_late', 'cash_auction_pending_relic', 'welsher_inherited'];
+export const TELEMETRY_KEEP_EVENTS = ['death', 'first_week_step', 'broadcast_share', 'screen_open', 'referral_claim_late', 'cash_auction_pending_relic', 'welsher_inherited', 'megaproject_gang_contrib', 'referendum_quorum_snapshot'];
 export async function sweepTelemetry(pool: DbPool) {
   const inList = TELEMETRY_KEEP_EVENTS.map((_: DomainValue, i: DomainValue) => `$${i + 2}`).join(',');
   return chunkedDelete(
@@ -156,7 +156,7 @@ export async function sweepTelemetry(pool: DbPool) {
 
 // §10.4 car conservation sums all-time gta/npc:car/worldgraph:salvage rows from rng_audit against
 // unpruned transactions & death telemetry, so rolling 90-day retention must keep those action types.
-export const RNG_AUDIT_KEEP_ACTIONS = ['gta', 'npc:car', 'worldgraph:salvage'];
+export const RNG_AUDIT_KEEP_ACTIONS = ['gta', 'npc:car', 'worldgraph:salvage', 'wallet_forge'];
 export async function sweepRngAudit(pool: DbPool, nowMs = Date.now()) {
   const inList = RNG_AUDIT_KEEP_ACTIONS.map((_: DomainValue, i: DomainValue) => `$${i + 2}`).join(',');
   return chunkedDelete(

@@ -21,8 +21,11 @@ export async function honorLeaderboard(pool: DbPool) {
   const board = async (col: DomainValue, dir: DomainValue, cond: DomainValue) => (await pool.query(
     `SELECT ap.account_id, ap.${col} AS v, ap.dynasty_name, c.name
        FROM account_persistent ap
+       LEFT JOIN accounts a ON a.id = ap.account_id
        LEFT JOIN characters c ON c.account_id = ap.account_id AND c.alive
-      WHERE NOT ap.agent_flag AND NOT ap.npc_flag AND ${cond} ORDER BY ap.${col} ${dir}, ap.account_id LIMIT 15`)).rows;
+      WHERE NOT ap.agent_flag AND NOT ap.npc_flag
+        AND COALESCE(a.status, 'active') <> 'banned'
+        AND ${cond} ORDER BY ap.${col} ${dir}, ap.account_id LIMIT 15`)).rows;
   const nm = (r: DomainValue) => r.name || (r.dynasty_name ? `House ${r.dynasty_name}` : 'a fallen name');
   const menRows = await board('honor_peak', 'DESC', 'ap.honor_peak > 0');
   const fearedRows = await board('honor_low', 'ASC', 'ap.honor_low < 0');

@@ -8,7 +8,10 @@ import { vouchCounts } from './vouch.ts';
 import { hasContact } from './contacts.ts';
 import { playerIntelMap } from './playerintel.ts';
 import { activeReferendumEffects } from './referendum.ts';
+import { sleepWindowActive } from './social/shared.ts';
 import { featuredCommunityCase } from './ux.ts';
+
+const LIVE_INTEL_FRESH_MS = 15 * 60 * 1000;
 
 async function faceOf(client: PoolClientLike, accountId: DomainValue, intel: DomainValue, fallbackName: DomainValue = null) {
   const live = (await client.query(
@@ -103,7 +106,7 @@ export async function peopleBoard(client: PoolClientLike, ch: CharacterRecord) {
 export async function pairHistory(client: PoolClientLike, ch: CharacterRecord, targetCharacterId: DomainValue) {
   const t = (await client.query(
     `SELECT c.id, c.account_id, c.name, c.alive, c.respect, c.is_npc,
-            c.jail_until, c.hosp_until, c.safe_until, c.witpro_until, c.wanted_until,
+            c.jail_until, c.hosp_until, c.safe_until, c.witpro_until, c.wanted_until, c.sleep_until,
             COALESCE(ap.rat, false) AS rat, COALESCE(ap.npc_flag, false) AS npc_flag
        FROM characters c
        LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
@@ -175,7 +178,22 @@ export async function pairHistory(client: PoolClientLike, ch: CharacterRecord, t
   const myAlive = ch.alive !== false;
   const targetAlive = Boolean(t.alive);
   const myFree = myAlive && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch);
-  const targetFree = targetAlive && !jailed(t) && !hospitalized(t) && !safeHoused(t) && !witproActive(t);
+  const seen = intel.get(t.id);
+  const freshIntel = Boolean(seen?.observedAt && (nowMs - new Date(seen.observedAt).getTime()) <= LIVE_INTEL_FRESH_MS);
+  const activeWire = Boolean(
+    (await client.query(
+      `SELECT 1 FROM wiretaps WHERE watcher_character=$1 AND target_character=$2 AND expires_at > now()
+       UNION ALL
+       SELECT 1 FROM wire_informants WHERE watcher_character=$1 AND target_character=$2 AND paid_until > now()
+       LIMIT 1`,
+      [ch.id, t.id],
+    )).rows[0],
+  );
+  const canSeeLiveStatus = freshIntel || activeWire;
+  const targetSleeping = sleepWindowActive(t, { rat: t.rat });
+  const targetFree = canSeeLiveStatus
+    ? (targetAlive && !jailed(t) && !hospitalized(t) && !safeHoused(t) && !witproActive(t) && !targetSleeping)
+    : targetAlive;
   const atWar = Boolean(
     myGm?.gang_id && targetGm?.gang_id && !sameGang
     && myGm.war_with === targetGm.gang_id
@@ -183,10 +201,15 @@ export async function pairHistory(client: PoolClientLike, ch: CharacterRecord, t
   );
   const hasPact = Boolean(myGm?.gang_id && targetGm?.gang_id && !sameGang && await pactActive(client, myGm.gang_id, targetGm.gang_id));
   const hasAlliance = Boolean(myGm?.gang_id && targetGm?.gang_id && !sameGang && await allianceActive(client, myGm.gang_id, targetGm.gang_id));
-  const targetWantedOrRat = Boolean(t.rat || (t.wanted_until && new Date(String(t.wanted_until)).getTime() > nowMs));
+  const targetWantedOrRat = canSeeLiveStatus
+    ? Boolean(t.rat || (t.wanted_until && new Date(String(t.wanted_until)).getTime() > nowMs))
+    : false;
   const myLvl = levelOf(Number(ch.respect || 0));
   const targetLvl = levelOf(Number(t.respect || 0));
-  const targetRookieShield = !t.is_npc && !t.npc_flag && !targetWantedOrRat && targetLvl < M3.ROOKIE_SHIELD_LVL;
+  const targetRookieShield = canSeeLiveStatus
+    ? (!t.is_npc && !t.npc_flag && !targetWantedOrRat && targetLvl < M3.ROOKIE_SHIELD_LVL)
+    : false;
+  const targetDuelEligible = canSeeLiveStatus ? (targetLvl >= DUELS.MIN_LVL) : true;
   const isCommand = myGm?.role === 'boss' || myGm?.role === 'underboss';
 
   const actions = {
@@ -197,10 +220,10 @@ export async function pairHistory(client: PoolClientLike, ch: CharacterRecord, t
       && (!hasPact || targetWantedOrRat)
       && (atWar || !targetRookieShield),
     ),
-    canWire: Boolean(myAlive && targetAlive),
+    canWire: Boolean(myAlive && targetAlive && (!canSeeLiveStatus || !witproActive(t))),
     canDuel: Boolean(
       myFree && targetFree
-      && myLvl >= DUELS.MIN_LVL && targetLvl >= DUELS.MIN_LVL
+      && myLvl >= DUELS.MIN_LVL && targetDuelEligible
       && !sameGang && !sameCrew,
     ),
     canPact: Boolean(myGm?.gang_id && isCommand && targetGm?.gang_id && !sameGang && !atWar && !hasPact),

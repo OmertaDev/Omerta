@@ -853,6 +853,7 @@ export async function collectAllPassive(
   helpers: {
     collectKitchen: (c: CharacterRecord, cl: PoolClientLike, ctx: ActionContext) => Promise<DomainValue>;
     collectSov: (c: CharacterRecord, cl: PoolClientLike, ctx: ActionContext) => Promise<{ income?: number }>;
+    prelockedCharIds?: ReadonlySet<string> | null;
   },
 ) {
   if (jailed(ch)) throw new GameError('jailed', 'Cannot collect empire income from lockup.');
@@ -864,23 +865,26 @@ export async function collectAllPassive(
   let tribute = 0;
   let kitchenBatches = 0;
   let sov = 0;
+  const prelocked = helpers.prelockedCharIds || null;
   if (!ch.indicted_at) {
     await client.query('SAVEPOINT collect_all_fronts');
     try {
-      const fr = await sweepSafeBusinesses(ch, client, h, { safeOnly: true });
+      const fr = await sweepSafeBusinesses(ch, client, h, { safeOnly: true, prelockedCharIds: prelocked });
       fronts = Number(fr?.collected || 0);
       await client.query('RELEASE SAVEPOINT collect_all_fronts');
-    } catch {
+    } catch (e: DomainValue) {
       await client.query('ROLLBACK TO SAVEPOINT collect_all_fronts').catch(() => {});
+      if (e instanceof GameError && (e.code === 'contention' || e.code === 'again')) throw e;
     }
     if (h.owned?.gangId) {
       await client.query('SAVEPOINT collect_all_territory');
       try {
-        const tr = await collectSafeTerritory(ch, client, h);
+        const tr = await collectSafeTerritory(ch, client, h, prelocked);
         territory = Number(tr?.collected || 0);
         await client.query('RELEASE SAVEPOINT collect_all_territory');
-      } catch {
+      } catch (e: DomainValue) {
         await client.query('ROLLBACK TO SAVEPOINT collect_all_territory').catch(() => {});
+        if (e instanceof GameError && (e.code === 'contention' || e.code === 'again')) throw e;
       }
       await client.query('SAVEPOINT collect_all_sov');
       try {
@@ -944,10 +948,11 @@ export async function runSyndicateRounds(
   if (witproActive(ch)) throw new GameError('witpro', 'Nobody hands the take to a ghost in witness protection.');
   if (ch.indicted_at) throw new GameError('indicted', 'The Bureau froze your fronts under indictment — settle the indictment before running rounds.');
   const safeOnly = opts.safeOnly !== false;
+  const prelocked = internalOpts.prelockedCharIds || null;
   const frontCtx = internalOpts.skipPadUpkeep && h?.acct
     ? { ...h, acct: { ...h.acct, made_until: null } }
     : h;
-  const frontRes = await sweepSafeBusinesses(ch, client, frontCtx, { safeOnly });
+  const frontRes = await sweepSafeBusinesses(ch, client, frontCtx, { safeOnly, prelockedCharIds: prelocked });
   const businessCollected = Number(frontRes.collected || 0);
 
   let tributeClaimed = 0;
@@ -967,7 +972,6 @@ export async function runSyndicateRounds(
   let territoryKickback = 0;
   let skippedHotTerritory = 0;
   if (h.owned?.gangId) {
-    const prelocked = internalOpts.prelockedCharIds || null;
     const terrRes: DomainValue = safeOnly
       ? await collectSafeTerritory(ch, client, h, prelocked)
       : await collectTerritory(ch, client, h, prelocked);
@@ -1461,7 +1465,13 @@ export async function togglePauseAgentRetainer(ch: CharacterRecord, retainerId: 
   };
 }
 
-export async function fulfillAgentRetainer(ch: CharacterRecord, retainerId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function fulfillAgentRetainer(
+  ch: CharacterRecord,
+  retainerId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelocked?: ReadonlySet<string> | null,
+) {
   const DUTY_ENERGY = 10;
   if (!h.acct?.agent_flag) {
     throw new GameError('agent_only', 'Only registered autonomous agent accounts can fulfill agent retainers.');
@@ -1486,6 +1496,35 @@ export async function fulfillAgentRetainer(ch: CharacterRecord, retainerId: Doma
   const reward = Number(row.reward);
   const duty = retainerDutyOf(row.duty);
   const dutyId = duty?.id || row.duty;
+  const updatesEmployerChar = dutyId !== 'patrol_turf' && dutyId !== 'run_rounds';
+  const empPeek = (await client.query(
+    `SELECT c.id, c.inside_tip_district, c.inside_tip_until, COALESCE(a.status, 'active') AS account_status
+       FROM characters c
+       LEFT JOIN accounts a ON a.id = c.account_id
+      WHERE c.account_id=$1 AND c.alive
+      ORDER BY c.id
+      LIMIT 1`,
+    [row.employer_account],
+  )).rows[0];
+  if (!empPeek || empPeek.account_status === 'banned') {
+    throw new GameError('closed', 'That retainer is no longer active.');
+  }
+  if (prelocked && !prelocked.has(String(empPeek.id))) {
+    throw new GameError('again', 'The board moved — try again.');
+  }
+  const empCh = (updatesEmployerChar && !prelocked)
+    ? (await client.query(
+        `SELECT c.id, c.inside_tip_district, c.inside_tip_until, COALESCE(a.status, 'active') AS account_status
+           FROM characters c
+           LEFT JOIN accounts a ON a.id = c.account_id
+          WHERE c.id=$1 AND c.alive
+          FOR UPDATE OF c`,
+        [empPeek.id],
+      )).rows[0]
+    : empPeek;
+  if (!empCh || empCh.account_status === 'banned') {
+    throw new GameError('closed', 'That retainer is no longer active.');
+  }
   ch.energy = Number(ch.energy) - DUTY_ENERGY;
   ch.cash = Number(ch.cash) + reward;
   await client.query(
@@ -1494,13 +1533,6 @@ export async function fulfillAgentRetainer(ch: CharacterRecord, retainerId: Doma
   );
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: reward, reason: 'syndicate:retainer:pay' });
   let employerEffect: string | null = null;
-  const updatesEmployerChar = dutyId !== 'patrol_turf' && dutyId !== 'run_rounds';
-  const empCh = (await client.query(
-    updatesEmployerChar
-      ? 'SELECT id, inside_tip_district, inside_tip_until FROM characters WHERE account_id=$1 AND alive LIMIT 1 FOR UPDATE'
-      : 'SELECT id, inside_tip_district, inside_tip_until FROM characters WHERE account_id=$1 AND alive LIMIT 1',
-    [row.employer_account],
-  )).rows[0];
   if (empCh) {
     const distLabel = districtName(row.district);
     const nowMs = Date.now();

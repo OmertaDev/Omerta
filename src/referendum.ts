@@ -1,6 +1,6 @@
 import type { ActionContext, CharacterRecord, PoolClientLike, Queryable } from './types.ts';
 import { GameError, gainRespect } from './game.ts';
-import { REFERENDUM, dayOf, hospitalized, jailed, levelOf, nonHouseAgentSqlFilter, safeHoused, witproActive } from './rules.ts';
+import { REFERENDUM, dayOf, hospitalized, isHouseAgentAccount, jailed, levelOf, nonHouseAgentSqlFilter, safeHoused, witproActive } from './rules.ts';
 
 const REFERENDUM_CIVIC_RESPECT = 15;
 const REFERENDUM_MIN_LEVEL = 5;
@@ -56,6 +56,58 @@ const NEUTRAL_REFERENDUM_EFFECTS: ActiveReferendumEffects = Object.freeze({
   caperDoubleDraft: false,
 });
 
+async function closedCycleQuorum(
+  db: Queryable,
+  closedCycle: number,
+  liveFallback?: number,
+): Promise<number> {
+  const key = `referendum_quorum:${closedCycle}`;
+  const readSnap = async (): Promise<number | null> => {
+    try {
+      const row = (await db.query('SELECT props FROM telemetry WHERE id=$1', [key])).rows[0] as { props?: unknown } | undefined;
+      if (!row?.props) return null;
+      const parsed = JSON.parse(String(row.props)) as { minQuorum?: unknown };
+      const q = Math.floor(Number(parsed?.minQuorum));
+      return Number.isFinite(q) && q >= 1 ? q : null;
+    } catch {
+      return null;
+    }
+  };
+  const existing = await readSnap();
+  if (existing !== null) return existing;
+
+  const computed = liveFallback != null ? liveFallback : await effectiveReferendumQuorum(db);
+  const payload = JSON.stringify({
+    cycle: closedCycle,
+    minQuorum: computed,
+    snapshottedAt: new Date().toISOString(),
+  });
+  const persist = () => db.query(
+    "INSERT INTO telemetry (id, account_id, event, props) VALUES ($1, NULL, 'referendum_quorum_snapshot', $2) ON CONFLICT (id) DO NOTHING",
+    [key, payload],
+  );
+  try {
+    let useSavepoint = false;
+    try {
+      await db.query('SAVEPOINT ref_quorum_snap');
+      useSavepoint = true;
+    } catch { useSavepoint = false; }
+    if (!useSavepoint) {
+      await persist();
+    } else {
+      try {
+        await persist();
+        await db.query('RELEASE SAVEPOINT ref_quorum_snap');
+      } catch {
+        await db.query('ROLLBACK TO SAVEPOINT ref_quorum_snap').catch(() => {});
+        await db.query('RELEASE SAVEPOINT ref_quorum_snap').catch(() => {});
+      }
+    }
+  } catch { /* ignore read-only persistence failures */ }
+
+  return (await readSnap()) ?? computed;
+}
+
 export async function activeReferendumEffects(
   db: Queryable,
   day = dayOf(),
@@ -69,8 +121,11 @@ export async function activeReferendumEffects(
       `SELECT v.proposal_id, v.choice, COUNT(*) AS n
          FROM city_referendum_votes v
          JOIN accounts a ON a.id = v.account_id
+         LEFT JOIN account_persistent ap ON ap.account_id = v.account_id
         WHERE v.cycle = $1
           AND COALESCE(a.status, 'active') <> 'banned'
+          AND NOT COALESCE(ap.npc_flag, false)
+          AND ${nonHouseAgentSqlFilter('a')}
         GROUP BY v.proposal_id, v.choice`,
       [effectiveCycle],
     )).rows as TallyRow[];
@@ -87,7 +142,7 @@ export async function activeReferendumEffects(
     else if (r.choice === 'no') cur.no += Number(r.n || 0);
     map.set(r.proposal_id, cur);
   }
-  const minQuorum = await effectiveReferendumQuorum(db);
+  const minQuorum = await closedCycleQuorum(db, effectiveCycle);
   const activeProposalIds: string[] = [];
   for (const p of REFERENDUM.PROPOSALS) {
     const c = map.get(p.id);
@@ -120,8 +175,11 @@ export async function referendumBoard(db: Queryable, accountId?: string | null, 
          SELECT v.proposal_id, v.choice, COUNT(*)::int AS n
            FROM city_referendum_votes v
            JOIN accounts a ON a.id = v.account_id
+           LEFT JOIN account_persistent ap ON ap.account_id = v.account_id
           WHERE v.cycle = $1
             AND COALESCE(a.status, 'active') <> 'banned'
+            AND NOT COALESCE(ap.npc_flag, false)
+            AND ${nonHouseAgentSqlFilter('a')}
           GROUP BY v.proposal_id, v.choice
        ) t), '[]'::json) AS cur_tallies,
        COALESCE((SELECT json_agg(t) FROM (
@@ -133,8 +191,11 @@ export async function referendumBoard(db: Queryable, accountId?: string | null, 
          SELECT v.proposal_id, v.choice, COUNT(*)::int AS n
            FROM city_referendum_votes v
            JOIN accounts a ON a.id = v.account_id
+           LEFT JOIN account_persistent ap ON ap.account_id = v.account_id
           WHERE $3::int IS NOT NULL AND v.cycle = $3
             AND COALESCE(a.status, 'active') <> 'banned'
+            AND NOT COALESCE(ap.npc_flag, false)
+            AND ${nonHouseAgentSqlFilter('a')}
           GROUP BY v.proposal_id, v.choice
        ) t), '[]'::json) AS prev_tallies,
        (SELECT COUNT(*)::int
@@ -189,6 +250,7 @@ export async function referendumBoard(db: Queryable, accountId?: string | null, 
   let previousResults: Array<{ proposalId: string; title: string; yes: number; no: number; yesPct: number; passed: boolean }> = [];
   if (prevCycle !== null) {
     const prevRows = Array.isArray(batchRow?.prev_tallies) ? batchRow.prev_tallies : [];
+    const prevMinQuorum = prevRows.length > 0 ? await closedCycleQuorum(db, prevCycle, minQuorum) : minQuorum;
     const prevMap = new Map<string, { yes: number; no: number }>();
     for (const r of prevRows) {
       const cur = prevMap.get(r.proposal_id) || { yes: 0, no: 0 };
@@ -206,7 +268,7 @@ export async function referendumBoard(db: Queryable, accountId?: string | null, 
         yes: c.yes,
         no: c.no,
         yesPct,
-        passed: total >= minQuorum && (c.yes / total) >= REFERENDUM.PASS_THRESHOLD,
+        passed: total >= prevMinQuorum && (c.yes / total) >= REFERENDUM.PASS_THRESHOLD,
       };
     }).filter((r) => r.yes + r.no > 0);
   }
@@ -241,6 +303,13 @@ export async function castReferendumVote(
   h: ActionContext,
 ) {
   if (h.acct?.npc_flag) throw new GameError('npc', 'NPCs do not vote in the Street Referendum.');
+  const acctRow = (await client.query(
+    'SELECT auth_provider, auth_subject FROM accounts WHERE id=$1',
+    [ch.account_id],
+  )).rows[0] as { auth_provider?: string; auth_subject?: string } | undefined;
+  if (isHouseAgentAccount(acctRow)) {
+    throw new GameError('house_agent', 'House agents do not vote in the Street Referendum.');
+  }
   if (jailed(ch)) throw new GameError('jailed', 'Cannot vote in the Street Referendum from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'Recover from the hospital before voting in the Street Referendum.');
   if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse to vote in the Street Referendum.');

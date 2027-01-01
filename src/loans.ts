@@ -12,6 +12,40 @@ const isWanted = (ch: CharacterRecord) => ch.wanted_until && new Date(ch.wanted_
 const SECURED_LOAN_MAX = Number((LOAN as DomainValue).SECURED_MAX || 25_000_000);
 const MAX_OMR_COLLATERAL_LTV_MULT = 10;
 
+function parseStrictInt(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isSafeInteger(raw) ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      return Number.isSafeInteger(n) ? n : null;
+    }
+  }
+  return null;
+}
+
+function parseStrictNumber(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function parseOptionalNonNegInt(raw: unknown, fallback: number, errCode: string, errMsg: string): number {
+  if (raw === undefined || raw === null) return fallback;
+  const n = parseStrictInt(raw);
+  if (n === null || n < 0) throw new GameError(errCode, errMsg);
+  return n;
+}
+
 const welsherInheritedKey = (borrowerId: DomainValue, lenderId: DomainValue) =>
   `welsher_inherited:${String(borrowerId)}:${String(lenderId)}`;
 
@@ -367,9 +401,9 @@ export async function takeHouseLoan(ch: CharacterRecord, amount: DomainValue, cl
   if (ch.welsher || Number(ch.welsher_debt || 0) > 0) throw new GameError('welsher', 'The house knows your name. Nobody lends to a welsher — square up first.');
   const lvl = levelOf(Number(ch.respect));
   if (lvl < LOAN.HOUSE_MIN_LVL) throw new GameError('level', `The window opens at level ${LOAN.HOUSE_MIN_LVL}.`);
-  const amt = Math.floor(Number(amount) || 0);
+  const amt = parseStrictInt(amount);
   const cap = Math.min(LOAN.HOUSE_MAX, LOAN.HOUSE_MAX_PER_LVL * lvl);
-  if (!(amt >= LOAN.HOUSE_MIN && amt <= cap))
+  if (amt === null || !(amt >= LOAN.HOUSE_MIN && amt <= cap))
     throw new GameError('amount', `The window writes markers from ${usd(LOAN.HOUSE_MIN)} to ${usd(cap)} at your level.`);
   if ((await client.query("SELECT 1 FROM loans WHERE borrower_character=$1 AND status='active'", [ch.id])).rows[0])
     throw new GameError('maxed', 'One debt at a time — square what you owe first.');
@@ -423,8 +457,8 @@ export async function repayHouseLoan(ch: CharacterRecord, client: PoolClientLike
 }
 
 export async function fundLoanHouse(db: DomainValue, amount: DomainValue) {
-  const amt = Math.floor(Number(amount) || 0);
-  if (!(amt > 0)) throw new GameError('amount', 'A real figure.');
+  const amt = parseStrictInt(amount);
+  if (amt === null || !(amt > 0)) throw new GameError('amount', 'A real figure.');
   const client = await db.connect();
   try {
     await client.query('BEGIN');
@@ -440,25 +474,25 @@ export async function fundLoanHouse(db: DomainValue, amount: DomainValue) {
 }
 
 export async function offerLoan(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const amount = Math.floor(Number(body?.amount) || 0);
-  const rawRate = Number(body?.rate);
-  const vigBps = Number.isFinite(rawRate) ? Math.round(rawRate * 10000) : 0;
-  const rate = vigBps / 10000;
-  const hours = Math.floor(Number(body?.hours) || 0);
-  const collateralMin = Math.max(0, Math.floor(Number(body?.collateral) || 0));
-  const collateralOmr = Math.max(0, Math.floor(Number(body?.collateralOmr) || 0));
-  const hasSecuredCar = collateralMin > 0;
-  const isSecured = hasSecuredCar || collateralOmr > 0;
-  const maxLoan = isSecured ? SECURED_LOAN_MAX : LOAN.MAX;
-  const maxCollateral = Math.max(LOAN.COLLATERAL_MAX, isSecured && amount > LOAN.MAX ? SECURED_LOAN_MAX : LOAN.COLLATERAL_MAX);
   if (jailed(ch)) throw new GameError('jailed', 'No running your book from a cell.');
   if (safeHoused(ch)) throw new GameError('safe', 'No fronting money from a safehouse — come out first.');
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no running your book under marshal cover.");
-  if (amount < LOAN.MIN || amount > maxLoan) throw new GameError('amount', `A loan is ${usd(LOAN.MIN)}–${usd(maxLoan)}.`);
-  if (!Number.isFinite(rawRate) || vigBps < 1 || rate > LOAN.RATE_MAX || loanOwed(amount, rate) <= amount) {
+  const amount = parseStrictInt(body?.amount);
+  const rawRate = parseStrictNumber(body?.rate);
+  const vigBps = rawRate !== null ? Math.round(rawRate * 10000) : 0;
+  const rate = vigBps / 10000;
+  const hours = parseStrictInt(body?.hours);
+  const collateralMin = parseOptionalNonNegInt(body?.collateral, 0, 'collateral', 'Collateral must be a non-negative whole dollar figure.');
+  const collateralOmr = parseOptionalNonNegInt(body?.collateralOmr, 0, 'collateral_omr', 'A $OMR pledge must be a non-negative whole number.');
+  const hasSecuredCar = collateralMin > 0;
+  const isSecured = hasSecuredCar || collateralOmr > 0;
+  const maxLoan = isSecured ? SECURED_LOAN_MAX : LOAN.MAX;
+  const maxCollateral = Math.max(LOAN.COLLATERAL_MAX, isSecured && (amount ?? 0) > LOAN.MAX ? SECURED_LOAN_MAX : LOAN.COLLATERAL_MAX);
+  if (amount === null || amount < LOAN.MIN || amount > maxLoan) throw new GameError('amount', `A loan is ${usd(LOAN.MIN)}–${usd(maxLoan)}.`);
+  if (rawRate === null || vigBps < 1 || rate > LOAN.RATE_MAX || loanOwed(amount, rate) <= amount) {
     throw new GameError('rate', `The vig runs 0.01%–${Math.round(LOAN.RATE_MAX * 100)}% (and must accrue at least $1 interest).`);
   }
-  if (hours < LOAN.TERM_MIN_H || hours > LOAN.TERM_MAX_H) throw new GameError('hours', `Terms run ${LOAN.TERM_MIN_H}–${LOAN.TERM_MAX_H} hours.`);
+  if (hours === null || hours < LOAN.TERM_MIN_H || hours > LOAN.TERM_MAX_H) throw new GameError('hours', `Terms run ${LOAN.TERM_MIN_H}–${LOAN.TERM_MAX_H} hours.`);
   if (collateralMin > maxCollateral) throw new GameError('collateral', `Collateral tops out at ${usd(maxCollateral)}.`);
   if (collateralOmr > LOAN.COLLATERAL_OMR_MAX) throw new GameError('collateral_omr', `A $OMR pledge demand tops out at ${LOAN.COLLATERAL_OMR_MAX} $OMR.`);
   if (collateralOmr > 0 && collateralOmr * EXCHANGE.RATE > amount * MAX_OMR_COLLATERAL_LTV_MULT) {
@@ -503,21 +537,28 @@ export async function requestCollateralLoan(ch: CharacterRecord, body: DomainVal
   if (safeHoused(ch)) throw new GameError('safe', 'No pledging collateral from a safehouse — come out first.');
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no pledging collateral under marshal cover.");
   if (ch.welsher || Number(ch.welsher_debt || 0) > 0) throw new GameError('welsher', 'Nobody funds a welsher — square your name first.');
-  const principal = Math.floor(Number(body?.principal ?? body?.amount) || 0);
-  const rawRate = body?.rate != null ? Number(body.rate) : (Number(body?.maxVigBps) || 0) / 10000;
-  const maxVigBps = Math.round(rawRate * 10000);
+  const rawPrincipal = body?.principal !== undefined ? body.principal : body?.amount;
+  const principal = parseStrictInt(rawPrincipal);
+  const rawRate = body?.rate != null
+    ? parseStrictNumber(body.rate)
+    : (() => {
+        const bps = parseStrictInt(body?.maxVigBps);
+        return bps !== null ? bps / 10000 : null;
+      })();
+  const maxVigBps = rawRate !== null ? Math.round(rawRate * 10000) : 0;
   const rate = maxVigBps / 10000;
-  const hours = Math.floor(Number(body?.hours ?? body?.dueHours ?? 48) || 0);
-  const collateralOmr = Math.max(0, Math.floor(Number(body?.collateralOmr) || 0));
+  const rawHours = body?.hours !== undefined ? body.hours : body?.dueHours;
+  const hours = rawHours === undefined || rawHours === null ? 48 : parseStrictInt(rawHours);
+  const collateralOmr = parseOptionalNonNegInt(body?.collateralOmr, 0, 'collateral_omr', 'A $OMR pledge must be a non-negative whole number.');
   const rawCarId = body?.carId ?? body?.collateralCarId;
   const carId = rawCarId ? String(rawCarId) : null;
   const isSecured = Boolean(carId) || collateralOmr > 0;
   const maxLoan = isSecured ? SECURED_LOAN_MAX : LOAN.MAX;
-  if (principal < LOAN.MIN || principal > maxLoan) throw new GameError('amount', `A loan request runs ${usd(LOAN.MIN)}–${usd(maxLoan)}.`);
-  if (!Number.isFinite(rawRate) || maxVigBps < 1 || rate > LOAN.RATE_MAX || loanOwed(principal, rate) <= principal) {
+  if (principal === null || principal < LOAN.MIN || principal > maxLoan) throw new GameError('amount', `A loan request runs ${usd(LOAN.MIN)}–${usd(maxLoan)}.`);
+  if (rawRate === null || maxVigBps < 1 || rate > LOAN.RATE_MAX || loanOwed(principal, rate) <= principal) {
     throw new GameError('rate', `The vig runs 0.01%–${Math.round(LOAN.RATE_MAX * 100)}% (and must accrue at least $1 interest).`);
   }
-  if (hours < LOAN.TERM_MIN_H || hours > LOAN.TERM_MAX_H) throw new GameError('hours', `Terms run ${LOAN.TERM_MIN_H}–${LOAN.TERM_MAX_H} hours.`);
+  if (hours === null || hours < LOAN.TERM_MIN_H || hours > LOAN.TERM_MAX_H) throw new GameError('hours', `Terms run ${LOAN.TERM_MIN_H}–${LOAN.TERM_MAX_H} hours.`);
   if (collateralOmr > LOAN.COLLATERAL_OMR_MAX) throw new GameError('collateral_omr', `A $OMR pledge tops out at ${LOAN.COLLATERAL_OMR_MAX} $OMR.`);
   if (collateralOmr > 0 && collateralOmr * EXCHANGE.RATE > principal * MAX_OMR_COLLATERAL_LTV_MULT) {
     const maxOmrForPrincipal = Math.floor((principal * MAX_OMR_COLLATERAL_LTV_MULT) / EXCHANGE.RATE);
@@ -695,7 +736,18 @@ export async function takeLoan(ch: CharacterRecord, loanId: DomainValue, carId: 
   const loan = (await client.query('SELECT * FROM loans WHERE id=$1 FOR UPDATE', [loanId])).rows[0];
   if (!loan || loan.status !== 'open') throw new GameError('gone', 'That offer is off the table.');
   if (loan.lender_character === ch.id) throw new GameError('own', "You can't take your own money.");
-  if (loan.lender_character) await assertNotBleeding(client, loan.lender_character, "They're bleeding out — wait until the street settles.");
+  if (loan.lender_character && loan.lender_character !== 'HOUSE') {
+    const lenderLive = (await client.query(
+      `SELECT c.id
+         FROM characters c
+         LEFT JOIN accounts a ON a.id = c.account_id
+        WHERE c.id=$1 AND c.alive AND COALESCE(a.status, 'active') <> 'banned'
+        LIMIT 1`,
+      [loan.lender_character],
+    )).rows[0];
+    if (!lenderLive) throw new GameError('gone', 'That offer is off the table.');
+    await assertNotBleeding(client, loan.lender_character, "They're bleeding out — wait until the street settles.");
+  }
   if (loan.offered_to && loan.offered_to !== ch.id) throw new GameError('directed', 'That offer is spoken for — it names another borrower.');
   if (ch.welsher || Number(ch.welsher_debt || 0) > 0) throw new GameError('welsher', 'Nobody lends to a welsher. Square your name first.');
   const active = Number((await client.query("SELECT COUNT(*) n FROM loans WHERE borrower_character=$1 AND status='active'", [ch.id])).rows[0].n);
@@ -984,11 +1036,12 @@ export async function sellPaper(ch: CharacterRecord, loanId: DomainValue, body: 
   if (jailed(ch)) throw new GameError('jailed', 'No trading paper from a cell.');
   if (safeHoused(ch)) throw new GameError('safe', 'No trading paper from a safehouse — surface first.');
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no trading paper under marshal cover.");
-  const price = Math.floor(Number(body?.price) || 0);
-  if (price < LOAN.PAPER_MIN || price > LOAN.PAPER_MAX) throw new GameError('price', `A paper sells for ${usd(LOAN.PAPER_MIN)}–${usd(LOAN.PAPER_MAX)}.`);
+  const price = parseStrictInt(body?.price);
+  if (price === null || price < LOAN.PAPER_MIN || price > LOAN.PAPER_MAX) throw new GameError('price', `A paper sells for ${usd(LOAN.PAPER_MIN)}–${usd(LOAN.PAPER_MAX)}.`);
   const loan = (await client.query('SELECT * FROM loans WHERE id=$1 FOR UPDATE', [loanId])).rows[0];
   if (!loan || loan.status !== 'active') throw new GameError('no_loan', 'No such debt to sell.');
   if (loan.lender_character !== ch.id) throw new GameError('not_yours', 'That’s not your book to sell.');
+  if (loan.inherited) throw new GameError('inherited', 'Inherited loans cannot be traded on the paper market.');
   const owed = loanOwed(loan.principal, loan.rate);
   const maxPaperPrice = Math.min(LOAN.PAPER_MAX, Math.ceil(owed * 1.25));
   if (price > maxPaperPrice) {
@@ -1023,6 +1076,7 @@ export async function buyPaper(ch: CharacterRecord, seller: DomainValue, loanId:
   const loan = (await client.query('SELECT * FROM loans WHERE id=$1 FOR UPDATE', [loanId])).rows[0];
   if (!loan || loan.status !== 'active' || loan.for_sale == null) throw new GameError('gone', 'That paper is off the market.');
   if (loan.lender_character !== seller.id) throw new GameError('mismatch', 'The book doesn’t match.');
+  if (loan.inherited) throw new GameError('inherited', 'Inherited loans cannot be traded on the paper market.');
   if (loan.lender_character === ch.id) throw new GameError('own', 'You already hold that paper.');
   if (loan.borrower_character === ch.id) throw new GameError('own_debt', 'You can’t buy the paper on your own debt.');
   if (Number(loan.collateral_omr || 0) > 0 && loan.borrower_character) {
@@ -1224,8 +1278,8 @@ export async function settleWelsherDebt(ch: CharacterRecord, rawAmount: DomainVa
     : rawAmount;
   let pay = debt;
   if (parsed !== undefined && parsed !== null && parsed !== '' && parsed !== 'all') {
-    const reqAmt = Math.floor(Number(parsed));
-    if (!Number.isSafeInteger(reqAmt) || reqAmt <= 0) throw new GameError('amount', 'Enter a positive payment amount.');
+    const reqAmt = parseStrictInt(parsed);
+    if (reqAmt === null || reqAmt <= 0) throw new GameError('amount', 'Enter a positive payment amount.');
     const minPay = Math.min(debt, 100);
     if (reqAmt < minPay) throw new GameError('amount', `Minimum welsher debt payment is ${usd(minPay)}.`);
     pay = Math.min(debt, reqAmt);
@@ -1296,17 +1350,37 @@ export async function voidLoansAtDeath(client: PoolClientLike, victimId: DomainV
       if (l.collateral_car && l.lender_character && l.lender_character !== 'HOUSE') {
         const lenderAlive = (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [l.lender_character])).rows[0];
         if (lenderAlive) {
-          const moved = await client.query(
-            'UPDATE cars SET character_id=$2, pledged=false, listed=false, race_limit=NULL, pink_slip=false, nos=0 WHERE id=$1 AND character_id=$3 AND NOT minted_onchain RETURNING *',
-            [l.collateral_car, l.lender_character, victimId],
-          );
-          if (moved.rowCount) {
-            carRepossessed = true;
-            repossessedCars++;
-            await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [victimId, l.collateral_car]);
-            await logCarCollect(client, l.lender_character, l.collateral_car);
-            if (killerCh && killerCh.id === l.lender_character && h.owned?.cars && !h.owned.cars.some((x: DomainValue) => x.id === l.collateral_car)) {
-              h.owned.cars.push(moved.rows[0]);
+          if (l.inherited) {
+            // R3-H10-003 (R2-H6-001 parity): Inherited collateral cars cannot transfer tax-free on borrower death — impound and credit 25% estate-taxed proceeds via fence.
+            const carRow = (await client.query(
+              'SELECT id, model_id, trim_id, dmg FROM cars WHERE id=$1 AND character_id=$2 AND NOT minted_onchain FOR UPDATE',
+              [l.collateral_car, victimId],
+            )).rows[0];
+            if (carRow) {
+              const carEstateNet = Math.floor(carCollateralValue(carRow.model_id, carRow.trim_id, carRow.dmg) * 0.25);
+              await client.query('DELETE FROM cars WHERE id=$1', [carRow.id]);
+              await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [victimId, carRow.id]);
+              if (killerCh && killerCh.id === l.lender_character) {
+                killerCh.cash = Number(killerCh.cash) + carEstateNet;
+              } else {
+                await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive', [l.lender_character, carEstateNet]);
+              }
+              await h.ledger(client, { characterId: l.lender_character, currency: 'cash', amount: carEstateNet, reason: 'fence', counterparty: victimId });
+              carRepossessed = true;
+            }
+          } else {
+            const moved = await client.query(
+              'UPDATE cars SET character_id=$2, pledged=false, listed=false, race_limit=NULL, pink_slip=false, nos=0 WHERE id=$1 AND character_id=$3 AND NOT minted_onchain RETURNING *',
+              [l.collateral_car, l.lender_character, victimId],
+            );
+            if (moved.rowCount) {
+              carRepossessed = true;
+              repossessedCars++;
+              await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [victimId, l.collateral_car]);
+              await logCarCollect(client, l.lender_character, l.collateral_car);
+              if (killerCh && killerCh.id === l.lender_character && h.owned?.cars && !h.owned.cars.some((x: DomainValue) => x.id === l.collateral_car)) {
+                h.owned.cars.push(moved.rows[0]);
+              }
             }
           }
         }

@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnerRef, Poo
 // THE WIRE — the intelligence terminal (design omerta-the-wire-and-revenue-design.md). Information as
 import { GameError, notify, ledger, npcTier, withCharacter } from './game.ts';
 import { DISTRICTS, WIRE, wireActive, wireTierOf, wireSubTier, disinfoActive, spyRankOf, spyPerksOf, intelCost, rapStageOf, cityForecast, levelOf, dayOf, hash01, RIVALS, capoPerksOf, effectiveCapoRecruits, jailed, inHole, hospitalized, safeHoused, witproActive, usd } from './rules.ts';
-import { spendOmr } from './vanity.ts';
+import { exactDecimalGte, spendOmr } from './vanity.ts';
 import { recordContact } from './contacts.ts';
 import { recordPlayerIntel } from './playerintel.ts';
 import { assertKnownExcludingOwnBounty } from './social/contracts.ts';
@@ -31,8 +31,11 @@ const LAW_STAGES = ['clean', 'watched', 'investigation'];
 const DUEL_STYLES_FAKE = ['brawler', 'gunslinger', 'fencer'];
 function scrambleTap(intel: DomainValue, t: DomainValue) {
   const s = hash01('disinfo:' + t.id + ':' + dayOf());   // stable within a day, wrong on purpose
+  const altDistricts = DISTRICTS.map((d: { id: string }) => d.id).filter((id: string) => id !== t.loc);
+  const fakeLoc = altDistricts.length ? altDistricts[Math.floor(s * 100) % altDistricts.length] : intel.loc;
   return {
     ...intel,
+    loc: fakeLoc,
     law: { stage: LAW_STAGES[Math.floor(s * 300) % 3], indicted: false, heat: HEAT_BANDS[Math.floor(s * 400) % 4] },
     wealth: WEALTH_BANDS[Math.floor(s * 500) % 5],
     ops: { ...intel.ops, businesses: Math.floor(s * 7) % 5, rackets: Math.floor(s * 70) % 4, territory: 0 }, // family (public record) stays true
@@ -92,6 +95,9 @@ export async function placeTap(ch: CharacterRecord, targetId: DomainValue, clien
     [targetId],
   )).rows[0];
   if (!t) throw new GameError('gone', 'No such mark on the street.');
+  if (witproActive(t)) {
+    throw new GameError('witpro', 'They are under federal protective custody — the marshals sealed their line.');
+  }
   if (useCash) {
     if (safeHoused(ch)) throw new GameError('safe', 'Surface before planting a street bug in person.');
   }
@@ -137,7 +143,12 @@ export async function placeTap(ch: CharacterRecord, targetId: DomainValue, clien
   if (!upd.rowCount) await client.query('INSERT INTO wiretaps (watcher_character, target_character, expires_at) VALUES ($1,$2,$3)', [ch.id, targetId, exp]);
   await bumpIntelOps(client, ch.account_id);
   const observation = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive', [targetId])).rows[0];
-  await recordPlayerIntel(client, ch.account_id, observation, { source: 'wiretap', sourceName: ch.name });
+  const scrambled = Boolean(observation && disinfoActive(observation));
+  await recordPlayerIntel(client, ch.account_id, observation, {
+    source: 'wiretap',
+    sourceName: ch.name,
+    ...(scrambled ? { location: false } : {}),
+  });
   await recordContact(client, ch.account_id, t.account_id, 'intel');
   await h.track(client, ch.account_id, 'wiretap', { target: targetId });
   return { ok: true, target: targetId, spent: cost, ...(useCash ? { cashSpent: cashCost } : {}),
@@ -186,8 +197,11 @@ export async function recruitInformant(ch: CharacterRecord, targetId: DomainValu
   assertWireActor(ch, 'offensive');
   if (targetId === ch.id) throw new GameError('self', "You don't need an informant on yourself.");
   await assertKnownExcludingOwnBounty(client, ch, targetId, h.owned?.gangId);
-  const t = (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [targetId])).rows[0];
+  const t = (await client.query('SELECT id, witpro_until FROM characters WHERE id=$1 AND alive', [targetId])).rows[0];
   if (!t) throw new GameError('gone', 'No such mark on the street.');
+  if (witproActive(t)) {
+    throw new GameError('witpro', 'They are under federal protective custody — nobody on the street can reach them.');
+  }
   const active = (await client.query(
     'SELECT target_character FROM wire_informants WHERE watcher_character=$1 AND paid_until > now()', [ch.id])).rows.map((r: DomainValue) => r.target_character);
   if (!active.includes(targetId) && active.length >= WIRE.INFORMANT_MAX)
@@ -322,8 +336,11 @@ export async function enrollWatch(ch: CharacterRecord, targetId: DomainValue, cl
   if (!tierN) throw new GameError('no_sub', 'A standing watch needs an active Street Wire subscription.');
   const slots = wireSubTier(tierN).watchSlots;
   if (slots <= 0) throw new GameError('tier', 'Upgrade the Wire (tier 2+) to run standing watches.');
-  const t = (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [targetId])).rows[0];
+  const t = (await client.query('SELECT id, witpro_until FROM characters WHERE id=$1 AND alive', [targetId])).rows[0];
   if (!t) throw new GameError('gone', 'No such mark on the street.');
+  if (witproActive(t)) {
+    throw new GameError('witpro', 'They are under federal protective custody — no standing watch can hold their line.');
+  }
   const already = !!(await client.query('SELECT 1 FROM wire_watches WHERE watcher_character=$1 AND target_character=$2', [ch.id, targetId])).rows[0];
   if (!already) {
     const n = Number((await client.query('SELECT COUNT(*) n FROM wire_watches WHERE watcher_character=$1', [ch.id])).rows[0].n);
@@ -350,7 +367,9 @@ export async function wireBoard(ch: CharacterRecord, client: Queryable, h: Domai
   const taps = (await client.query(
     `SELECT t.*, w.expires_at AS tap_expires FROM wiretaps w
        JOIN characters t ON t.id = w.target_character AND t.alive
-      WHERE w.watcher_character=$1 AND w.expires_at > now() ORDER BY w.created_at DESC`, [ch.id])).rows;
+      WHERE w.watcher_character=$1 AND w.expires_at > now()
+        AND (t.witpro_until IS NULL OR t.witpro_until <= now())
+      ORDER BY w.created_at DESC`, [ch.id])).rows;
   const intel: DomainValue[] = [];
   for (const t of taps) {
     let i: DomainValue = await tapIntel(client, ch.id, t);
@@ -361,7 +380,9 @@ export async function wireBoard(ch: CharacterRecord, client: Queryable, h: Domai
   const infoRows = (await client.query(
     `SELECT t.*, wi.paid_until FROM wire_informants wi
        JOIN characters t ON t.id = wi.target_character AND t.alive
-      WHERE wi.watcher_character=$1 AND wi.paid_until > now() ORDER BY wi.created_at DESC`, [ch.id])).rows;
+      WHERE wi.watcher_character=$1 AND wi.paid_until > now()
+        AND (t.witpro_until IS NULL OR t.witpro_until <= now())
+      ORDER BY wi.created_at DESC`, [ch.id])).rows;
   const informants: DomainValue[] = [];
   for (const t of infoRows) {
     const i: DomainValue = await informantIntel(client, ch.id, t);
@@ -455,7 +476,8 @@ export async function sweepStandingWatches(pool: DbPool, renewWithinMs = 30 * 60
         await client.query('BEGIN');
         const acct = (await client.query('SELECT omr, intel_ops, capo_recruits, capo_recruits_at FROM account_persistent WHERE account_id=$1 FOR UPDATE', [w.account_id])).rows[0];
         const watch = (await client.query(
-          `SELECT wa.watcher_character
+          `SELECT wa.watcher_character, wc.jail_until, wc.hole_until, wc.witpro_until,
+                  t.witpro_until AS target_witpro_until
              FROM wire_watches wa
              JOIN characters wc ON wc.id = wa.watcher_character AND wc.alive AND wc.wire_until > now()
              JOIN characters t  ON t.id  = wa.target_character  AND t.alive
@@ -464,6 +486,11 @@ export async function sweepStandingWatches(pool: DbPool, renewWithinMs = 30 * 60
           [w.id, r.target],
         )).rows[0];
         if (!watch) { await client.query('ROLLBACK'); continue; }
+        if (inHole(watch) || witproActive(watch) || witproActive({ witpro_until: watch.target_witpro_until })) {
+          await client.query('ROLLBACK');
+          paused++;
+          continue;
+        }
         const ops = Number(acct?.intel_ops || 0);
         const capo = effectiveCapoRecruits(acct?.capo_recruits, acct?.capo_recruits_at);
         const cap = WIRE.TAP_MAX + spyPerksOf(ops).tapBonus + capoPerksOf(capo).tapBonus;
@@ -474,7 +501,7 @@ export async function sweepStandingWatches(pool: DbPool, renewWithinMs = 30 * 60
         const cost = intelCost(WIRE.TAP_OMR, ops);
         const tap = (await client.query('SELECT expires_at FROM wiretaps WHERE watcher_character=$1 AND target_character=$2', [w.id, r.target])).rows[0];
         if (tap && new Date(tap.expires_at).getTime() - Date.now() > renewWithinMs) { await client.query('ROLLBACK'); continue; }
-        if (!acct || Number(acct.omr) < cost) { await client.query('ROLLBACK'); paused++; continue; } // broke → the watch pauses
+        if (!acct || !exactDecimalGte(acct.omr, cost)) { await client.query('ROLLBACK'); paused++; continue; } // broke → the watch pauses
         await client.query('UPDATE account_persistent SET omr = omr - $2 WHERE account_id=$1', [w.account_id, cost]);
         await ledger(client, { accountId: w.account_id, currency: 'omr', amount: -cost, reason: 'intel:watch' });
         const exp = new Date(Date.now() + WIRE.TAP_MS);
@@ -496,7 +523,8 @@ export async function sweepWireAlerts(pool: DbPool) {
        FROM wiretaps w
        JOIN characters t  ON t.id  = w.target_character  AND t.alive
        JOIN characters wc ON wc.id = w.watcher_character AND wc.alive
-      WHERE w.expires_at > now() AND wc.wire_until > now()`)).rows;
+      WHERE w.expires_at > now() AND wc.wire_until > now()
+        AND (t.witpro_until IS NULL OR t.witpro_until <= now())`)).rows;
   let fired = 0;
   const claim = async (w: DomainValue, col: DomainValue) =>
     (await pool.query(`UPDATE wiretaps SET ${col}=true WHERE watcher_character=$1 AND target_character=$2 AND ${col}=false`,

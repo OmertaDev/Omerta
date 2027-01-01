@@ -46,7 +46,51 @@ export async function upgradeBoard(client: PoolClientLike, accountId: DomainValu
   const gains = Object.fromEntries(activity.map((r: DomainValue) => [r.tag, Number(r.n)]));
   const a = (await client.query('SELECT agent_flag, npc_flag, omr FROM account_persistent WHERE account_id=$1', [accountId])).rows[0] || {};
   const activityQualified = !(ACTIVITY.EXCLUDE_AGENTS && a.agent_flag) && !(ACTIVITY.EXCLUDE_NPC && a.npc_flag) && activityQualifies(gains);
-  const history = d ? (await client.query('SELECT kind FROM street_deed_history WHERE account_id=$1', [accountId])).rows : [];
+  let history: DomainValue[] = [];
+  if (d) {
+    const isOnChainCustody = String(d.account_id || '').startsWith('onchain:');
+    if (isOnChainCustody) {
+      const lastSoldRow = (await client.query(
+        "SELECT MAX(id) AS max_id FROM street_deed_history WHERE account_id=$1 AND kind='sold'",
+        [d.account_id],
+      )).rows[0];
+      const lastSoldId = lastSoldRow?.max_id != null ? Number(lastSoldRow.max_id) : null;
+      const isOriginalExtractor = d.extracted_by_account
+        ? String(d.extracted_by_account) === String(accountId) && lastSoldId == null
+        : lastSoldId == null;
+      if (isOriginalExtractor) {
+        history = (await client.query(
+          'SELECT kind FROM street_deed_history WHERE account_id=$1',
+          [d.account_id],
+        )).rows;
+      } else {
+        const postSale = lastSoldId != null
+          ? (await client.query(
+              'SELECT kind FROM street_deed_history WHERE account_id=$1 AND id > $2',
+              [d.account_id, lastSoldId],
+            )).rows
+          : [];
+        const hasOtherOffchainDeed = Boolean((await client.query(
+          'SELECT 1 FROM street_deeds WHERE account_id=$1 AND name <> $2 AND onchain_token_id IS NULL LIMIT 1',
+          [accountId, d.name],
+        )).rows[0]);
+        const buyerOwn = hasOtherOffchainDeed
+          ? []
+          : (await client.query('SELECT kind FROM street_deed_history WHERE account_id=$1', [accountId])).rows;
+        history = [...postSale, ...buyerOwn];
+      }
+    } else if (String(d.account_id) === String(accountId)) {
+      history = (await client.query('SELECT kind FROM street_deed_history WHERE account_id=$1', [d.account_id])).rows;
+    } else {
+      const hasOtherOffchainDeed = Boolean((await client.query(
+        'SELECT 1 FROM street_deeds WHERE account_id=$1 AND name <> $2 AND onchain_token_id IS NULL LIMIT 1',
+        [accountId, d.name],
+      )).rows[0]);
+      history = hasOtherOffchainDeed
+        ? []
+        : (await client.query('SELECT kind FROM street_deed_history WHERE account_id=$1', [accountId])).rows;
+    }
+  }
   const nextTier = DEED_UPGRADES[level] || null;
   const blocked = !d ? 'not_deed_owner' : d.sale_price != null ? 'deed_listed' : !activityQualified ? 'not_enough_play' : nextTier && deedRenown(history) < nextTier.minRenown ? 'not_enough_renown' : nextTier && Number(a.omr || 0) < nextTier.costOmr ? 'insufficient_omr' : null;
   return { deedName: d?.name || null, level, maxLevel: 5, bonusBps: Number(events[0]?.bonus_bps || 0), effectiveBonusBps,

@@ -50,7 +50,20 @@ const UNSUPPORTED = Object.freeze([
 ]);
 
 const SOURCES = ['notifications', 'world', 'family_ops', 'territory', 'mysteries', 'missions', 'season'] as const;
+const SUB_CURSORS = ['season_pass', 'season_phase', 'season_standing'] as const;
+const POSITION_KEYS = [...SOURCES, ...SUB_CURSORS] as const;
+const POSITION_KEY_SET = new Set<string>(POSITION_KEYS);
 const STANDING_THRESHOLDS = [40, 120, 240, 360, 480] as const;
+
+const padNum = (n: unknown, width = 4): string => {
+  const v = Math.max(0, Math.floor(Number(n) || 0));
+  return String(v).padStart(width, '0');
+};
+
+const missionNumericOrder = (missionId: string): number => {
+  const m = /^m(\d+)$/.exec(missionId);
+  return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+};
 
 const topicScopes = (topicName: string): readonly string[] => {
   const def = TOPICS[topicName];
@@ -77,33 +90,92 @@ const afterPosition = (cursorAt: string, id: string, pos: { at: string; id: stri
 };
 const MAX_SCAN = 100;
 const MAX_SUBSCRIPTIONS = 20;
-const fail = (code: DomainValue, statusCode = 400) => { throw Object.assign(new Error(code), { code, statusCode }); };
+const fail = (code: DomainValue, statusCode = 400): never => { throw Object.assign(new Error(code), { code, statusCode }); };
 const iso = (value: DomainValue) => new Date(value).toISOString();
 const isObj = (value: DomainValue) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const parseObject = (value: DomainValue) => { try { const parsed = JSON.parse(value); return isObj(parsed) ? parsed : {}; } catch { return {}; } };
-const textId = (value: DomainValue) => typeof value === 'string' && value.length > 0 && value.length <= 160 && /^[\w:.-]+$/.test(value);
+const textId = (value: DomainValue): value is string => typeof value === 'string' && value.length > 0 && value.length <= 160 && /^[\w:.-]+$/.test(value);
 const emptyPosition = () => ({ at: '1970-01-01T00:00:00.000Z', id: '' });
+const emptyState = (): { rackets: Record<string, string>; missions: string[] } => ({ rackets: {}, missions: [] });
 const cursorColumn = (column: DomainValue) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
+function isValidCursorTimestamp(at: unknown): at is string {
+  return typeof at === 'string' && at.length <= 40
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(at)
+    && isValidIsoDateTime(at);
+}
+
+function isValidPosition(position: DomainValue): boolean {
+  return isObj(position) && isValidCursorTimestamp(position.at)
+    && typeof position.id === 'string' && (position.id === '' || textId(position.id));
+}
+
 function decodeCursor(after: DomainValue, identity: DomainValue) {
-  if (!after) return Object.fromEntries(SOURCES.map((key: DomainValue) => [key, emptyPosition()]));
+  if (!after) {
+    return {
+      positions: Object.fromEntries(POSITION_KEYS.map((key: DomainValue) => [key, emptyPosition()])),
+      state: emptyState(),
+    };
+  }
   if (typeof after !== 'string' || after.length > 3000 || !/^[\w-]+$/.test(after)) fail('invalid_event_cursor');
   let value: DomainValue;
   try { value = JSON.parse(Buffer.from(after, 'base64url').toString('utf8')); } catch { fail('invalid_event_cursor'); }
   if (!isObj(value) || value.version !== 1 || value.connection !== identity.connectionId
       || value.subscription !== identity.subscriptionId || !isObj(value.positions)) fail('invalid_event_cursor');
-  for (const source of SOURCES) {
-    const position = value.positions[source];
-    if (!isObj(position) || typeof position.at !== 'string' || position.at.length > 40
-        || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(position.at) || !isValidIsoDateTime(position.at)
-        || typeof position.id !== 'string' || (position.id !== '' && !textId(position.id))) fail('invalid_event_cursor');
+  if (Object.keys(value).some((k) => !['version', 'connection', 'subscription', 'positions', 'state'].includes(k))) {
+    fail('invalid_event_cursor');
   }
-  return Object.fromEntries(SOURCES.map((key: DomainValue) => [key, value.positions[key]]));
+  if (Object.keys(value.positions).some((k) => !POSITION_KEY_SET.has(k))) fail('invalid_event_cursor');
+  for (const source of SOURCES) {
+    if (!isValidPosition(value.positions[source])) fail('invalid_event_cursor');
+  }
+  for (const sub of SUB_CURSORS) {
+    if (value.positions[sub] !== undefined && !isValidPosition(value.positions[sub])) fail('invalid_event_cursor');
+  }
+  const state = emptyState();
+  if (value.state !== undefined) {
+    if (!isObj(value.state)) fail('invalid_event_cursor');
+    if (Object.keys(value.state).some((k) => !['rackets', 'missions'].includes(k))) fail('invalid_event_cursor');
+    if (value.state.rackets !== undefined) {
+      if (!isObj(value.state.rackets)) fail('invalid_event_cursor');
+      const entries = Object.entries(value.state.rackets);
+      if (entries.length > 20) fail('invalid_event_cursor');
+      for (const [dist, ts] of entries) {
+        if (!textId(dist) || !isValidCursorTimestamp(ts)) fail('invalid_event_cursor');
+        state.rackets[dist] = String(ts);
+      }
+    }
+    if (value.state.missions !== undefined) {
+      if (!Array.isArray(value.state.missions) || value.state.missions.length > 100) fail('invalid_event_cursor');
+      const seen = new Set<string>();
+      for (const mid of value.state.missions) {
+        if (!textId(mid) || seen.has(mid)) fail('invalid_event_cursor');
+        seen.add(mid);
+        state.missions.push(String(mid));
+      }
+    }
+  }
+  const positions = Object.fromEntries(POSITION_KEYS.map((key: DomainValue) => [
+    key,
+    value.positions[key] ? { at: value.positions[key].at, id: value.positions[key].id } : emptyPosition(),
+  ]));
+  return { positions, state };
 }
 
-function encodeCursor(positions: DomainValue, identity: DomainValue) {
-  return Buffer.from(JSON.stringify({ version: 1, connection: identity.connectionId,
-    subscription: identity.subscriptionId, positions })).toString('base64url');
+function encodeCursor(positions: DomainValue, identity: DomainValue, state?: { rackets: Record<string, string>; missions: string[] }) {
+  const cleanState = state && (Object.keys(state.rackets).length > 0 || state.missions.length > 0)
+    ? {
+      ...(Object.keys(state.rackets).length > 0 ? { rackets: state.rackets } : {}),
+      ...(state.missions.length > 0 ? { missions: state.missions } : {}),
+    }
+    : undefined;
+  return Buffer.from(JSON.stringify({
+    version: 1,
+    connection: identity.connectionId,
+    subscription: identity.subscriptionId,
+    positions,
+    ...(cleanState ? { state: cleanState } : {}),
+  })).toString('base64url');
 }
 
 function topicList(value: unknown): string[] {
@@ -276,7 +348,10 @@ export function createEventGateway({ pool, authorize, bus, heartbeatMs = 30_000 
     const fresh = await check(principal);
     const { topics } = await ownedSubscription(fresh, subscriptionId);
     const identity = { connectionId: fresh.connectionId, subscriptionId };
-    const positions = decodeCursor(after, identity);
+    const decoded = decodeCursor(after, identity);
+    const positions = decoded.positions;
+    const cursorState = decoded.state;
+    const emittedMissions = new Set<string>(cursorState.missions);
     const characterId = await currentCharacter(fresh);
     const queries: Array<Promise<Array<Record<string, unknown>>>> = [];
     if (characterId && topics.some((topic: string) => TOPICS[topic]?.source === 'notifications')) {
@@ -327,8 +402,7 @@ export function createEventGateway({ pool, authorize, bus, heartbeatMs = 30_000 
         if (gangId) {
           const nowMs = Date.now();
           const rackets = (await pool.query(
-            `SELECT district_id, owner_gang, kind, specialist, upkeep_at, op_at, last_income_at,
-                    ${cursorColumn('COALESCE(op_at, last_income_at)')} AS cursor_at
+            `SELECT district_id, owner_gang, kind, specialist, upkeep_at, op_at, last_income_at
                FROM territory_rackets
               WHERE owner_gang = $1 AND specialist IS NOT NULL
               ORDER BY district_id ASC
@@ -339,18 +413,25 @@ export function createEventGateway({ pool, authorize, bus, heartbeatMs = 30_000 
             const cold = r.upkeep_at ? nowMs - new Date(String(r.upkeep_at)).getTime() >= CONSTANTS.TERRITORY_UPKEEP_COLD_MS : false;
             const onCd = r.op_at ? nowMs - new Date(String(r.op_at)).getTime() < CONSTANTS.TERRITORY_OP_CD_MS : false;
             if (cold || onCd) continue;
-            const id = `racket:${String(r.district_id)}`.slice(0, 160);
-            const cursorAt = typeof r.cursor_at === 'string' ? r.cursor_at : normalizeMicros(String(r.op_at || r.last_income_at || new Date(nowMs).toISOString()));
-            if (!afterPosition(cursorAt, id, p)) continue;
+            const distId = String(r.district_id);
+            const id = `racket:${distId}`.slice(0, 160);
+            const readyDate = r.op_at
+              ? new Date(new Date(String(r.op_at)).getTime() + CONSTANTS.TERRITORY_OP_CD_MS)
+              : new Date(String(r.last_income_at || new Date(nowMs).toISOString()));
+            const readyIso = normalizeMicros(readyDate);
+            const prevReady = cursorState.rackets[distId];
+            if (prevReady && readyIso <= normalizeMicros(prevReady)) continue;
             out.push({
               id,
               source: 'family_ops',
+              cursor_kind: 'racket',
+              racket_district: distId,
               op_kind: 'territory_operation',
               owner_gang: r.owner_gang,
               district_id: r.district_id,
               op_id: r.kind === 'protection' ? 'show_of_force' : r.kind === 'smuggling' ? 'ghost_route' : 'cook_books',
-              at: r.op_at || r.last_income_at || new Date(nowMs).toISOString(),
-              cursor_at: cursorAt,
+              at: readyDate.toISOString(),
+              cursor_at: readyIso,
             });
           }
         }
@@ -421,13 +502,17 @@ export function createEventGateway({ pool, authorize, bus, heartbeatMs = 30_000 
             [characterId, fresh.accountId, p.at, p.id, MAX_SCAN],
           ),
           pool.query(
-            `SELECT s.instance_id, s.node_id, s.state, s.updated_at, i.graph_id, i.owner_id, i.authority_account_id,
-                    ${cursorColumn('s.updated_at')} AS cursor_at
+            `SELECT s.instance_id, s.node_id, s.state,
+                    GREATEST(s.updated_at, COALESCE(s.completed_at, s.updated_at), COALESCE(s.failed_at, s.updated_at)) AS effective_at,
+                    i.graph_id, i.owner_id, i.authority_account_id,
+                    ${cursorColumn('GREATEST(s.updated_at, COALESCE(s.completed_at, s.updated_at), COALESCE(s.failed_at, s.updated_at))')} AS cursor_at
                FROM mystery_node_state s
                JOIN mystery_instances i ON i.id = s.instance_id
               WHERE i.owner_scope = 'character' AND i.owner_id = $1 AND i.authority_account_id = $2
-                AND (s.updated_at > $3 OR (s.updated_at = $3 AND ('node:' || s.instance_id || ':' || s.node_id) > $4))
-              ORDER BY s.updated_at ASC, s.instance_id ASC, s.node_id ASC
+                AND (GREATEST(s.updated_at, COALESCE(s.completed_at, s.updated_at), COALESCE(s.failed_at, s.updated_at)) > $3
+                     OR (GREATEST(s.updated_at, COALESCE(s.completed_at, s.updated_at), COALESCE(s.failed_at, s.updated_at)) = $3
+                         AND ('node:' || s.instance_id || ':' || s.node_id) > $4))
+              ORDER BY effective_at ASC, s.instance_id ASC, s.node_id ASC
               LIMIT $5`,
             [characterId, fresh.accountId, p.at, p.id, MAX_SCAN],
           ),
@@ -456,7 +541,7 @@ export function createEventGateway({ pool, authorize, bus, heartbeatMs = 30_000 
             id: `node:${String(row.instance_id)}:${String(row.node_id)}`.slice(0, 160),
             source: 'mysteries',
             change_kind: 'mystery_node',
-            at: row.updated_at,
+            at: row.effective_at,
           })),
           ...(choiceRes.rows as Array<Record<string, unknown>>).map((row) => ({
             ...row,
@@ -472,7 +557,6 @@ export function createEventGateway({ pool, authorize, bus, heartbeatMs = 30_000 
       })());
     }
     if (characterId && topics.includes('mission.available')) {
-      const p = positions.missions;
       queries.push((async () => {
         const ch = (await pool.query('SELECT * FROM characters WHERE id=$1 AND alive=true', [characterId])).rows[0];
         if (!ch) return [];
@@ -488,13 +572,14 @@ export function createEventGateway({ pool, authorize, bus, heartbeatMs = 30_000 
         const out: Array<Record<string, unknown>> = [];
         for (const m of MISSIONS) {
           if (done.has(m.id)) continue;
+          if (emittedMissions.has(m.id)) continue;
           const readiness = missionReadiness(ch, m, owned);
           if (!readiness.available) continue;
           const id = `mission:${String(ch.id)}:${m.id}`.slice(0, 160);
-          if (!afterPosition(readyIso, id, p)) continue;
           out.push({
             id,
             source: 'missions',
+            cursor_kind: 'mission',
             character_id: ch.id,
             mission_id: m.id,
             title: m.name,
@@ -504,12 +589,15 @@ export function createEventGateway({ pool, authorize, bus, heartbeatMs = 30_000 
           });
         }
         out.sort((a, b) => normalizeMicros(String(a.cursor_at)).localeCompare(normalizeMicros(String(b.cursor_at)))
+          || (missionNumericOrder(String(a.mission_id)) - missionNumericOrder(String(b.mission_id)))
           || String(a.id).localeCompare(String(b.id)));
         return out.slice(0, MAX_SCAN);
       })());
     }
     if (characterId && topics.includes('season.milestone.near')) {
-      const p = positions.season;
+      const pPass = positions.season_pass;
+      const pPhase = positions.season_phase;
+      const pStanding = positions.season_standing;
       queries.push((async () => {
         const [chRow, pass, sb, standing] = await Promise.all([
           pool.query('SELECT created_at FROM characters WHERE id=$1 AND alive=true', [characterId]),
@@ -524,12 +612,13 @@ export function createEventGateway({ pool, authorize, bus, heartbeatMs = 30_000 
         const dayIso = normalizeMicros(dayStart);
 
         if (pass.active && !pass.complete && (pass.claimable || Number(pass.cooldownSeconds || 0) <= 3600)) {
-          const id = `pass:${sb.season}:${pass.tier + 1}`.slice(0, 160);
+          const id = `pass:${padNum(sb.season)}:${padNum(pass.tier + 1)}`.slice(0, 160);
           const cursorAt = normalizeMicros(charCreated);
-          if (afterPosition(cursorAt, id, p)) {
+          if (afterPosition(cursorAt, id, pPass)) {
             out.push({
               id,
               source: 'season',
+              cursor_key: 'season_pass',
               at: charCreated,
               cursor_at: cursorAt,
               milestone_data: {
@@ -544,11 +633,12 @@ export function createEventGateway({ pool, authorize, bus, heartbeatMs = 30_000 
           }
         }
         if (Number(sb.daysLeft) <= 14 || Number(sb.phase?.daysLeft) <= 7) {
-          const id = `phase:${sb.season}:${String(sb.phase?.id || 'phase')}`.slice(0, 160);
-          if (afterPosition(dayIso, id, p)) {
+          const id = `phase:${padNum(sb.season)}:${String(sb.phase?.id || 'phase')}`.slice(0, 160);
+          if (afterPosition(dayIso, id, pPhase)) {
             out.push({
               id,
               source: 'season',
+              cursor_key: 'season_phase',
               at: dayStart.toISOString(),
               cursor_at: dayIso,
               milestone_data: {
@@ -564,12 +654,13 @@ export function createEventGateway({ pool, authorize, bus, heartbeatMs = 30_000 
         const curStanding = Number(standing.standing || 0);
         const nextThreshold = STANDING_THRESHOLDS.find((t) => t > curStanding) || null;
         if (curStanding > 0 && nextThreshold !== null && nextThreshold - curStanding <= 30) {
-          const id = `standing:${sb.season}:${nextThreshold}`.slice(0, 160);
+          const id = `standing:${padNum(sb.season)}:${padNum(nextThreshold)}`.slice(0, 160);
           const cursorAt = normalizeMicros(charCreated);
-          if (afterPosition(cursorAt, id, p)) {
+          if (afterPosition(cursorAt, id, pStanding)) {
             out.push({
               id,
               source: 'season',
+              cursor_key: 'season_standing',
               at: charCreated,
               cursor_at: cursorAt,
               milestone_data: {
@@ -596,6 +687,10 @@ export function createEventGateway({ pool, authorize, bus, heartbeatMs = 30_000 
       if (atA !== atB) return atA < atB ? -1 : 1;
       const srcDiff = SOURCES.indexOf(a.source as typeof SOURCES[number]) - SOURCES.indexOf(b.source as typeof SOURCES[number]);
       if (srcDiff !== 0) return srcDiff;
+      if (a.source === 'missions' && b.source === 'missions') {
+        const mDiff = missionNumericOrder(String(a.mission_id || '')) - missionNumericOrder(String(b.mission_id || ''));
+        if (mDiff !== 0) return mDiff;
+      }
       const idA = String(a.id);
       const idB = String(b.id);
       return idA < idB ? -1 : idA > idB ? 1 : 0;
@@ -605,17 +700,28 @@ export function createEventGateway({ pool, authorize, bus, heartbeatMs = 30_000 
     for (const row of rows) {
       if (events.length >= limit || scanned >= MAX_SCAN) break;
       scanned++;
-      positions[String(row.source)] = { at: typeof row.cursor_at === 'string' ? row.cursor_at : iso(row.cursor_at), id: String(row.id) };
+      const rowCursorAt = typeof row.cursor_at === 'string' ? row.cursor_at : iso(row.cursor_at);
+      if (row.cursor_kind === 'racket' && typeof row.racket_district === 'string') {
+        cursorState.rackets[row.racket_district] = rowCursorAt;
+      } else if (row.cursor_kind === 'mission' && typeof row.mission_id === 'string') {
+        if (!emittedMissions.has(row.mission_id)) {
+          emittedMissions.add(row.mission_id);
+          cursorState.missions.push(row.mission_id);
+        }
+      } else {
+        const posKey = typeof row.cursor_key === 'string' ? row.cursor_key : String(row.source);
+        positions[posKey] = { at: rowCursorAt, id: String(row.id) };
+      }
       const projected = await project(row, fresh, topics, characterId);
       if (!projected) continue;
       events.push({ id: `${row.source}:${row.id}`, ...projected, occurredAt: iso(row.at),
-        source: row.source, cursor: encodeCursor(positions, identity) });
+        source: row.source, cursor: encodeCursor(positions, identity, cursorState) });
     }
     const latest = await check(principal);
     requireTopics(latest, topics);
     await ownedSubscription(latest, subscriptionId);
     if (await currentCharacter(latest) !== characterId) fail('event_character_changed', 409);
-    return { events, nextCursor: encodeCursor(positions, identity),
+    return { events, nextCursor: encodeCursor(positions, identity, cursorState),
       hasMore: scanned < rows.length || batches.some((batch: DomainValue) => batch.length === MAX_SCAN),
       delivery: 'timestamp_cursor_replay' };
   }

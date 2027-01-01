@@ -1107,9 +1107,12 @@ async function dispatchSignedCommand(
     case 'dl':
       return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
         Growth.claimDaily(ch, strArg(0), client, h));
-    case 'ob':
+    case 'ob': {
+      const taskId = strArg(0);
+      const preverified = await Growth.prepareOnboardClaim(pool, accountId, taskId);
       return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-        Growth.claimOnboard(ch, strArg(0), client, h));
+        Growth.claimOnboard(ch, taskId, client, h, preverified));
+    }
     case 'ca':
       return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
         Career.claimCareer(ch, strArg(0), client, h));

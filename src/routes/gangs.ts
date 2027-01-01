@@ -8,7 +8,7 @@ import * as Exchange from '../exchange.ts';
 import * as Territory from '../territory.ts';
 import * as World from '../world.ts';
 import { createWarBookLockHooks } from '../social/gangs.ts';
-import { publicCacheTtlMs, sendCachedJson } from '../public-cache.ts';
+import { getCachedValue, publicCacheTtlMs, sendCachedJson } from '../public-cache.ts';
 import {
   CHARTERS,
   DISTRICTS,
@@ -278,18 +278,17 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
     const rawOffset = Number(req.query?.offset);
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(500, Math.floor(rawLimit)) : 200;
     const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
-    const cacheKey = hasPaging ? `v1:gangs:${limit}:${offset}` : 'v1:gangs:all';
-    return sendCachedJson(req, reply, {
-      key: cacheKey,
-      ttlMs: publicCacheTtlMs(15_000),
-      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+    const ttlMs = publicCacheTtlMs(15_000);
+    const loadAllGangs = () => getCachedValue({
+      key: 'v1:gangs:dataset',
+      ttlMs,
       compute: async () => {
         const [r, counts] = await Promise.all([
           pool.query('SELECT id, name, tag, seal, foundation, charter, treasury, wars_won, lifetime_tribute, npc_flag, open_join FROM gangs ORDER BY (COALESCE(lifetime_tribute,0) + 10000 * COALESCE(wars_won,0)) DESC, id ASC'),
           pool.query('SELECT gang_id, COUNT(*) n FROM gang_members GROUP BY gang_id'),
         ]);
         const members = Object.fromEntries(counts.rows.map((c) => [String(c.gang_id), Number(c.n)]));
-        const all = r.rows.map((g) => ({
+        return r.rows.map((g) => ({
           id: g.id, name: g.name, tag: g.tag,
           openJoin: g.open_join !== false,
           seal: sealOf(g.seal)?.name || null, foundation: foundationOf(g.foundation)?.name || null,
@@ -298,6 +297,16 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
           npc: !!g.npc_flag,
           standing: Number(g.lifetime_tribute) + 10000 * Number(g.wars_won),
         }));
+      },
+    });
+    // Cache only the single canonical 'v1:gangs:all' JSON response in the shared 256-entry
+    // response cache; parameterized limit/offset queries slice the single cached dataset in memory.
+    return sendCachedJson(req, reply, {
+      key: 'v1:gangs:all',
+      ttlMs: hasPaging ? 0 : ttlMs,
+      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+      compute: async () => {
+        const all = await loadAllGangs();
         if (!hasPaging && all.length <= 200) return { gangs: all };
         const page = all.slice(offset, offset + limit);
         return { gangs: page, pagination: { total: all.length, limit, offset, hasMore: offset + page.length < all.length } };

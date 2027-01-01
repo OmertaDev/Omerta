@@ -83,6 +83,8 @@ export function register(rawApp: FastifyInstance, { pool, auth, verifyJwtOnce }:
       Commission.postLobbyPot(ch, {
         motionKind: req.body?.motionKind,
         motionId: req.body?.motionId,
+        decree: req.body?.decree,
+        ordinance: req.body?.ordinance,
         amount: req.body?.amount,
         fromTreasury: req.body?.fromTreasury,
       }, client, h)));

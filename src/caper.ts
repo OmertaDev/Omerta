@@ -11,6 +11,29 @@ const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TOTAL_STOPS = 5;
 const STARTING_NERVE = 3;
 const MAX_HEAT = 100;
+const CAPER_PROCESS_SECRET = crypto.randomBytes(32).toString('hex');
+
+function caperHmacSecret(): string {
+  const envKey = String(process.env.CAPER_RNG_SECRET || process.env.JWT_SECRET || '');
+  return envKey ? `${envKey}:${CAPER_PROCESS_SECRET}` : CAPER_PROCESS_SECRET;
+}
+
+function caperHmacUnit(material: string): number {
+  const digest = crypto.createHmac('sha256', caperHmacSecret()).update(material).digest();
+  return digest.readUInt32BE(0) / 0x100000000;
+}
+
+function caperSecureRoll(): number {
+  return crypto.randomBytes(4).readUInt32BE(0) / 0x100000000;
+}
+
+function countStopsCleared(history: readonly CaperStopHistoryEntry[]): number {
+  let cleared = 0;
+  for (const e of history) {
+    if (e.outcome === 'clean' || e.outcome === 'salvaged') cleared++;
+  }
+  return cleared;
+}
 
 export const CAPER_STREAK_MILESTONES = Object.freeze([
   Object.freeze({ days: 3, title: 'Caper Regular', prestige: 15, streakFreeze: 0 }),
@@ -170,13 +193,18 @@ export function caperStopsForSeed(seedCode: string): CaperStopDef[] {
   return stops;
 }
 
-export function perkDraftForStop(seedCode: string, stopIndex: number, ownedPerks: readonly string[]): CaperPerkDef[] {
+export function perkDraftForStop(
+  seedCode: string,
+  stopIndex: number,
+  ownedPerks: readonly string[],
+  runId = '',
+): CaperPerkDef[] {
   const owned = new Set(ownedPerks);
   const pool = CAPER_PERKS.filter((p) => !owned.has(p.id));
   if (pool.length <= 3) return [...pool];
   const scored = pool.map((p) => ({
     perk: p,
-    key: hash01(`caper-draft:${seedCode}:${stopIndex}:${p.id}`),
+    key: caperHmacUnit(`caper-draft:${seedCode}:${runId}:${stopIndex}:${p.id}`),
   }));
   scored.sort((a, b) => a.key - b.key);
   return scored.slice(0, 3).map((x) => x.perk);
@@ -188,6 +216,7 @@ function serializeRun(row: CaperRunRow | null) {
   const history = safeParseArray<CaperStopHistoryEntry>(row.history_json);
   const draftIds = safeParseArray<string>(row.draft_json);
   const stops = caperStopsForSeed(row.seed_code);
+  const stopsCleared = countStopsCleared(history);
   return {
     id: row.id,
     day: Number(row.day),
@@ -197,6 +226,7 @@ function serializeRun(row: CaperRunRow | null) {
     isAgent: Boolean(row.is_agent),
     status: row.status,
     stopIndex: Number(row.stop_index),
+    stopsCleared,
     totalStops: TOTAL_STOPS,
     score: Number(row.score),
     heat: Number(row.heat),
@@ -205,7 +235,7 @@ function serializeRun(row: CaperRunRow | null) {
     perks: perks.map((id) => PERK_BY_ID.get(id) || { id, name: id, tag: 'PERK', desc: '' }),
     pendingDraft: draftIds.map((id) => PERK_BY_ID.get(id)).filter((p): p is CaperPerkDef => Boolean(p)),
     currentStop: row.status === 'active' && Number(row.stop_index) < stops.length ? stops[Number(row.stop_index)] : null,
-    canCashOut: row.status === 'active' && Number(row.stop_index) >= 2 && draftIds.length === 0,
+    canCashOut: row.status === 'active' && stopsCleared >= 2 && draftIds.length === 0,
     history,
     ghostTarget: row.ghost_target || null,
     startedAt: new Date(row.started_at).toISOString(),
@@ -216,7 +246,7 @@ function serializeRun(row: CaperRunRow | null) {
 async function fetchLeaderboard(db: Queryable, seedCode: string, limit = 12) {
   const rows = (await db.query(
     `SELECT DISTINCT ON (account_id)
-            id, character_name, is_agent, status, score, stop_index, heat, perks_json, finished_at
+            id, character_name, is_agent, status, score, stop_index, heat, perks_json, history_json, finished_at
        FROM daily_caper_runs
       WHERE seed_code = $1 AND status IN ('completed', 'busted')
       ORDER BY account_id, score DESC, finished_at ASC`,
@@ -230,6 +260,7 @@ async function fetchLeaderboard(db: Queryable, seedCode: string, limit = 12) {
     stop_index: number;
     heat: number;
     perks_json: string;
+    history_json: string;
     finished_at: string | Date | null;
   }>;
 
@@ -240,7 +271,7 @@ async function fetchLeaderboard(db: Queryable, seedCode: string, limit = 12) {
       isAgent: Boolean(r.is_agent),
       status: r.status,
       score: Number(r.score),
-      stopsCleared: Number(r.stop_index),
+      stopsCleared: countStopsCleared(safeParseArray<CaperStopHistoryEntry>(r.history_json)),
       heat: Number(r.heat),
       perks: safeParseArray<string>(r.perks_json),
       finishedAt: r.finished_at ? new Date(r.finished_at).toISOString() : null,
@@ -339,14 +370,15 @@ export async function publicCaperSeedBoard(db: Queryable, rawCode?: unknown, gho
     history_json: string;
   } | undefined;
   if (gRow) {
+    const ghostHistory = safeParseArray<CaperStopHistoryEntry>(gRow.history_json);
     ghost = {
       name: gRow.character_name,
       isAgent: Boolean(gRow.is_agent),
       score: Number(gRow.score),
-      stopsCleared: Number(gRow.stop_index),
+      stopsCleared: countStopsCleared(ghostHistory),
       status: gRow.status,
       perks: safeParseArray<string>(gRow.perks_json),
-      history: safeParseArray<CaperStopHistoryEntry>(gRow.history_json),
+      history: ghostHistory,
     };
   }
   const nextResetMs = (today + 1) * 86400_000;
@@ -416,11 +448,12 @@ export async function caperBoard(db: Queryable, ch: CharacterRecord, query: Reco
     const lastStop = hSteps.length ? hSteps[hSteps.length - 1] : null;
     const dist = String(lastStop?.districtId || ch.loc || 'docks');
     const distName = districtName(dist);
+    const bestCleared = Number(bestSerialized.stopsCleared || 0);
     return {
       district: dist,
       districtName: distName,
-      stopsCleared: bestSerialized.stopIndex,
-      suggestedAction: bestSerialized.stopIndex >= 3
+      stopsCleared: bestCleared,
+      suggestedAction: bestSerialized.status === 'completed' && bestCleared >= 3
         ? {
             label: 'Craft or trade Caper materials in Workshop →',
             tab: 'garage',
@@ -574,11 +607,13 @@ async function finalizeRun(
     caper_last_day?: number;
   } | undefined;
 
+  const history = safeParseArray<CaperStopHistoryEntry>(row.history_json);
+  const stopsCleared = countStopsCleared(history);
   const prevBest = Number(acctRow?.caper_best_score || 0);
   const newBest = isTodaySeed ? Math.max(prevBest, finalScore) : prevBest;
   const lastDay = Number(acctRow?.caper_last_day || 0);
   const prevStreak = Number(acctRow?.caper_streak || 0);
-  const qualifiesForDaily = isTodaySeed && finalScore > 0;
+  const qualifiesForDaily = isTodaySeed && finalScore > 0 && stopsCleared > 0;
   const nextStreak = qualifiesForDaily
     ? (lastDay === today
         ? Math.max(1, prevStreak)
@@ -609,8 +644,6 @@ async function finalizeRun(
   const materialsDropped: Array<{ templateId: string; title: string; qty: number }> = [];
   let tacticalFavorAdded = 0;
   let hotLootPityAdded = 0;
-  const history = safeParseArray<CaperStopHistoryEntry>(row.history_json);
-  const stopsCleared = Math.max(0, Number(row.stop_index || 0));
   const lastStop = history.length ? history[history.length - 1] : null;
   const handoffDistrict = String(lastStop?.districtId || ch.loc || 'docks');
   const handoffDistrictName = districtName(handoffDistrict);
@@ -629,15 +662,16 @@ async function finalizeRun(
   if (qualifiesForDaily) {
     const claimed = await takeAccountDailyClaim(client, String(ch.account_id), today, 'daily_caper', 'finish');
     if (claimed) {
-      const baseRep = Math.min(45, Math.max(15, 15 + stopsCleared * 6));
+      const fullRouteBonus = finalStatus === 'completed' && Number(row.stop_index || 0) >= TOTAL_STOPS ? 7 : 0;
+      const baseRep = Math.min(45, Math.max(15, 15 + stopsCleared * 6 + fullRouteBonus));
       respectGained = gainRespect(h, ch, baseRep);
       masteryTrack = chosenTrack;
       try {
         await bumpMastery(client, h, ch, chosenTrack, 'caper');
       } catch { /* non-blocking mastery handoff */ }
 
-      // City Handoff (3+ stops cleared): drop 1 conserved crafting material, +1 tactical street favor, & Hot Loot pity bump.
-      if (stopsCleared >= 3 && ch.account_id) {
+      // City Handoff (completed run with 3+ actual stops cleared): drop 1 conserved crafting material, +1 tactical street favor, & Hot Loot pity bump.
+      if (finalStatus === 'completed' && stopsCleared >= 3 && ch.account_id) {
         const matSpec = dominantPlay === 'quiet'
           ? { templateId: 'mat:wire', title: 'Copper Wire' }
           : (dominantPlay === 'loud'
@@ -646,7 +680,7 @@ async function finalizeRun(
         await grantMaterial(client, { scope: 'account', id: String(ch.account_id) }, matSpec.templateId, 1);
         materialsDropped.push({ templateId: matSpec.templateId, title: matSpec.title, qty: 1 });
 
-        const cleanSweep = finalStatus === 'completed' && stopsCleared >= TOTAL_STOPS;
+        const cleanSweep = stopsCleared >= TOTAL_STOPS && history.length >= TOTAL_STOPS && history.every((e) => e.outcome === 'clean');
         if (cleanSweep) {
           const sweepMat = dominantPlay === 'quiet'
             ? { templateId: 'mat:salvage_parts', title: 'Salvage Parts' }
@@ -854,7 +888,7 @@ export async function playCaperStop(
   if (hasDoubleDown) risk += 14;
   const successProb = hasSecondWindSafe ? 1 : Math.max(0.20, Math.min(0.95, 1 - risk / 100));
 
-  const roll = hash01(`caper-roll:${row.id}:${stopIdx}:${play}:${curHeat}:${perks.join(',')}`);
+  const roll = caperSecureRoll();
   await h.rngLog(client, ch.id, `caper:${row.seed_code}:stop${stopIdx + 1}`, Math.round(roll * 1e4) / 1e4,
     `${play} p=${successProb.toFixed(2)}`);
 
@@ -935,8 +969,8 @@ export async function playCaperStop(
   } else if (finishedAll) {
     const cleanRun = history.every((e) => e.outcome === 'clean');
     if (cleanRun) nextScore += 180;
-  } else {
-    nextDraftIds = perkDraftForStop(row.seed_code, nextStopIdx, perks).map((p) => p.id);
+  } else if (outcome !== 'missed') {
+    nextDraftIds = perkDraftForStop(row.seed_code, nextStopIdx, perks, row.id).map((p) => p.id);
   }
 
   await client.query(
@@ -1051,7 +1085,8 @@ export async function cashOutCaper(
   if (pendingDraft.length > 0) {
     throw new GameError('draft_pending', 'Pick one of your 3 drafted perks before cashing out.');
   }
-  if (Number(row.stop_index) < 2) {
+  const history = safeParseArray<CaperStopHistoryEntry>(row.history_json);
+  if (countStopsCleared(history) < 2) {
     throw new GameError('too_early', 'Clear at least 2 stops before walking away with the score.');
   }
   const summary = await finalizeRun(ch, row, 'completed', Number(row.score), client, h);

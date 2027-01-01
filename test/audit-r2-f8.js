@@ -576,6 +576,24 @@ if (!executablePath) {
         data.configured = true;
         data.network = { ...(data.network || {}), chainId: 57073, name: 'Ink' };
         data.snapshot = { ...(data.snapshot || {}), stale: false };
+        data.contracts = [
+          {
+            key: 'swap_router',
+            name: 'OmertaSwapRouterV2',
+            address: routerAddr,
+            runtimeVerified: true,
+            ownerVerified: true,
+            paused: false,
+          },
+          {
+            key: 'omr',
+            name: 'OmertaRestrictedOMRV2',
+            address: '0x8888888888888888888888888888888888888888',
+            runtimeVerified: true,
+            ownerVerified: true,
+            paused: false,
+          },
+        ];
         data.swap = {
           ...(data.swap || {}),
           available: true,
@@ -601,12 +619,14 @@ if (!executablePath) {
             ok: true,
             action: 'buy_and_stake',
             chainId: 57073,
+            from: walletAddr,
             to: routerAddr,
             data: '0xff92f807' + '00'.repeat(64),
             value: '0x2386f26fc10000',
             summary: 'Buy & Stake 0.01 ETH -> 30-day lock',
             functionName: 'buyAndStake',
             snapshotBlockNumber: '123456',
+            validUntil: new Date(Date.now() + 300_000).toISOString(),
           }),
         });
       });

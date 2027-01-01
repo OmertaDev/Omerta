@@ -11,6 +11,29 @@ const LOCAL_WALLETS = new Set<DomainValue>();
 const KEEPER_ADDRESS_MUTEX = new Map<string, Promise<unknown>>();
 const TERMINAL = new Set(['settled', 'reverted']);
 
+export const KEEPER_PUBLIC_STATES: ReadonlySet<string> = new Set([
+  'idle', 'locked', 'blocked', 'prepared', 'submitted', 'ambiguous',
+  'mined', 'confirmed', 'settled', 'reverted', 'nonce_conflict', 'reorged',
+]);
+
+export const KEEPER_PUBLIC_CODES: ReadonlySet<string> = new Set([
+  'invalid_policy', 'postgres_required', 'signer_mismatch', 'wrong_chain',
+  'target_code_mismatch', 'journal_integrity', 'receipt_mismatch',
+  'receipt_timestamp_unavailable', 'accounting_handler_required', 'accounting_failed',
+  'receipt_not_canonical', 'settled_receipt_changed', 'finalized_head_lagging',
+  'settled_reorg_requires_review', 'transaction_reverted',
+  'pre_settlement_verifier_required', 'pre_settlement_verification_failed',
+  'receipt_changed_during_verification', 'settled_receipt_missing',
+  'reorg_requires_review', 'nonce_consumed_without_receipt',
+  'nonce_conflict_requires_review', 'broadcast_hash_mismatch',
+  'broadcast_result_unknown', 'finalized_receipt_unavailable',
+  'finalized_receipt_missing', 'finalized_chain_changed',
+  'budget_exceeded', 'budget_policy_changed', 'action_rebound',
+  'wallet_has_pending_transaction', 'unknown_pending_nonce',
+  'invalid_nonce', 'unknown_consumed_nonce', 'gas_limit_exceeded',
+  'pending_target_not_approved', 'rpc_or_storage_unavailable',
+]);
+
 /**
  * In-process per-wallet mutex shared by peer keeper schedulers (e.g. Market V2 core + ETH rewards)
  * when both run against the same keeper address, preventing avoidable contention on the shared nonce domain.
@@ -95,12 +118,15 @@ async function withWalletLock(pool: DbPool, chainId: DomainValue, wallet: Domain
   const key = `${chainId}:${wallet}`;
   if (LOCAL_WALLETS.has(key)) return { state: 'locked', alert: false, wallet, chainId };
   LOCAL_WALLETS.add(key);
-  let connection: DomainValue, locked = false;
+  let connection: DomainValue = null;
+  let acquisitionKnown = !process.env.DATABASE_URL;
+  let locked = false;
   const lockId = createHash('sha256').update(`omerta:liquidity-keeper:${key}`).digest().readInt32BE(0);
   try {
     connection = await pool.connect();
     if (process.env.DATABASE_URL) {
       const row = (await connection.query('SELECT pg_try_advisory_lock($1,$2) AS acquired', [0x4b545831, lockId])).rows[0];
+      acquisitionKnown = true;
       if (!row?.acquired) return { state: 'locked', alert: false, wallet, chainId };
       locked = true;
     } else if (process.env.NODE_ENV === 'production') {
@@ -108,8 +134,18 @@ async function withWalletLock(pool: DbPool, chainId: DomainValue, wallet: Domain
     }
     return await run(connection);
   } finally {
-    if (locked) await connection.query('SELECT pg_advisory_unlock($1,$2)', [0x4b545831, lockId]).catch(() => {});
-    connection?.release();
+    if (connection) {
+      let discard = !acquisitionKnown;
+      if (locked) {
+        try {
+          const unlocked = await connection.query('SELECT pg_advisory_unlock($1,$2) AS unlocked', [0x4b545831, lockId]);
+          if (unlocked?.rows?.[0]?.unlocked === false) discard = true;
+        } catch {
+          discard = true;
+        }
+      }
+      connection.release(discard || undefined);
+    }
     LOCAL_WALLETS.delete(key);
   }
 }
@@ -206,9 +242,12 @@ async function acceptReceipt(q: Queryable, row: DomainValue, receipt: DomainValu
     return result(row, 'receipt_not_canonical');
   }
   if (row.status === 'settled' || row.status === 'reverted') {
-    if (lower(row.block_hash) !== lower(receipt.blockHash) || !check.final) {
+    if (lower(row.block_hash) !== lower(receipt.blockHash)) {
       await update(q, row, { status: 'reorged', last_error: 'settled_receipt_changed' });
       return result(row, 'settled_receipt_changed');
+    }
+    if (!check.final) {
+      return { ...result(row, 'finalized_head_lagging'), state: 'blocked' };
     }
     return result(row);
   }
@@ -239,9 +278,12 @@ async function acceptReceipt(q: Queryable, row: DomainValue, receipt: DomainValu
       return result(row, reason);
     }
     const verified = await canonicalReceipt(pub, row, receipt);
-    if (!verified.canonical || !verified.final) {
+    if (!verified.canonical || lower(row.block_hash) !== lower(receipt.blockHash)) {
       await update(q, row, { status: 'reorged', last_error: 'receipt_changed_during_verification' });
       return result(row, 'receipt_changed_during_verification');
+    }
+    if (!verified.final) {
+      return { ...result(row, 'finalized_head_lagging'), state: 'blocked' };
     }
   }
   return settle(q, row, receipt, opts.onConfirmed);
@@ -305,9 +347,12 @@ async function checkLastFinalized(q: Queryable, domain: DomainValue) {
     return result(row, 'finalized_receipt_missing');
   }
   const check = await canonicalReceipt(domain.clients.publicClient, row, receipt);
-  if (!check.canonical || !check.final || lower(row.block_hash) !== lower(receipt.blockHash)) {
+  if (!check.canonical || lower(row.block_hash) !== lower(receipt.blockHash)) {
     await update(q, row, { status: 'reorged', last_error: 'finalized_chain_changed' });
     return result(row, 'finalized_chain_changed');
+  }
+  if (!check.final) {
+    return { ...result(row, 'finalized_head_lagging'), state: 'blocked' };
   }
   return null;
 }

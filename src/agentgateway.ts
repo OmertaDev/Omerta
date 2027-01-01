@@ -222,6 +222,8 @@ const OPERATION_CONTRACTS: DomainValue = {
         includeTurn: { type: 'boolean' },
         minigame: CRIME_MINIGAME_SUBMISSION,
         decisionCallId: { type: 'string', maxLength: 128 },
+        clueAnswer: { type: 'string', maxLength: 128 },
+        answerId: { type: 'string', maxLength: 128 },
       },
     },
     responseSchema: { $ref: '#/components/schemas/AgentActReceipt' },
@@ -895,7 +897,16 @@ const OPERATION_CONTRACTS: DomainValue = {
     operationId: 'redeemOmrAtWindow',
     requestSchema: { type: 'object', additionalProperties: false, required: ['amount'], properties: { amount: { type: 'integer', minimum: 1 } } },
   },
-  'POST /v1/territory/:districtId/establish': { operationId: 'establishTerritoryRacket', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/territory/:districtId/establish': {
+    operationId: 'establishTerritoryRacket',
+    requestSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        kind: { type: 'string', enum: ['numbers', 'protection', 'loansharking', 'chop_shop', 'smuggling', 'counterfeiting'] },
+      },
+    },
+  },
   'POST /v1/territory/:districtId/upgrade': { operationId: 'upgradeTerritoryRacket', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/territory/collect': { operationId: 'collectTerritoryIncome', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/territory/upkeep': { operationId: 'payTerritoryUpkeep', requestSchema: WORLDGRAPH_EMPTY_BODY },
@@ -906,8 +917,8 @@ const OPERATION_CONTRACTS: DomainValue = {
     requestSchema: { type: 'object', additionalProperties: false, required: ['memberId'], properties: { memberId: { type: 'string', minLength: 1 } } },
   },
   'POST /v1/territory/:districtId/op': {
-    operationId: 'setTerritoryProtectionRate',
-    requestSchema: { type: 'object', additionalProperties: false, properties: { protectionBps: { type: 'integer', minimum: 0, maximum: 2500 } } },
+    operationId: 'runTerritoryOp',
+    requestSchema: WORLDGRAPH_EMPTY_BODY,
   },
   'POST /v1/territory/:districtId/policy': {
     operationId: 'setTerritoryDistrictPolicy',
@@ -915,7 +926,10 @@ const OPERATION_CONTRACTS: DomainValue = {
   },
   'POST /v1/business/:kind/buy': { operationId: 'buyPersonalBusiness', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/business/collect': { operationId: 'collectPersonalBusinesses', requestSchema: WORLDGRAPH_EMPTY_BODY },
-  'POST /v1/business/upkeep': { operationId: 'payPersonalBusinessUpkeep', requestSchema: WORLDGRAPH_EMPTY_BODY },
+  'POST /v1/business/upkeep': {
+    operationId: 'payPersonalBusinessUpkeep',
+    requestSchema: { type: 'object', additionalProperties: false, properties: { maxCash: { type: 'integer', minimum: 0 } } },
+  },
   'POST /v1/business/:id/upgrade': { operationId: 'upgradePersonalBusiness', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/business/:id/shakedown': { operationId: 'shakedownRivalBusiness', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/business/:id/rob': { operationId: 'robRivalBusiness', requestSchema: WORLDGRAPH_EMPTY_BODY },
@@ -934,7 +948,19 @@ const OPERATION_CONTRACTS: DomainValue = {
   'POST /v1/business/:id/takeover': { operationId: 'attemptBusinessTakeover', requestSchema: WORLDGRAPH_EMPTY_BODY },
   'POST /v1/loans': {
     operationId: 'offerPlayerLoan',
-    requestSchema: { type: 'object', additionalProperties: false, required: ['principal', 'rate'], properties: { principal: { type: 'integer', minimum: 1000 }, rate: { type: 'number', minimum: 0.01, maximum: 0.5 }, hours: { type: 'integer', minimum: 1, maximum: 168 }, toName: { type: 'string', maxLength: 24 }, collateralCar: { type: 'boolean' } } },
+    requestSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['amount', 'rate', 'hours'],
+      properties: {
+        amount: { type: 'integer', minimum: 5000 },
+        rate: { type: 'number', minimum: 0.0001, maximum: 0.5 },
+        hours: { type: 'integer', minimum: 1, maximum: 72 },
+        to: { type: 'string', minLength: 1 },
+        collateral: { type: 'integer', minimum: 0 },
+        collateralOmr: { type: 'integer', minimum: 0, maximum: 2000 },
+      },
+    },
   },
   'POST /v1/loans/:id/take': {
     operationId: 'takePlayerLoan',
@@ -1109,7 +1135,13 @@ const OPERATION_CONTRACTS: DomainValue = {
   },
   'POST /v1/sov/:district/fortify': {
     operationId: 'fortifySovStronghold',
-    requestSchema: WORLDGRAPH_EMPTY_BODY,
+    requestSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        useLocker: { type: 'boolean' },
+      },
+    },
   },
   'POST /v1/diplomacy/alliance/:gangId': {
     operationId: 'proposeOrAcceptFamilyAlliance',
@@ -1127,6 +1159,8 @@ const OPERATION_CONTRACTS: DomainValue = {
         minRoundsTake: { type: 'integer', minimum: 1000, maximum: 1000000 },
         autoPadUpkeep: { type: 'boolean' },
         autoRepayMarker: { type: 'boolean' },
+        autoTerritoryUpkeep: { type: 'boolean' },
+        autoRepayP2pLoan: { type: 'boolean' },
         preferredDistrict: { type: ['string', 'null'], maxLength: 24 },
         priorityLoop: { type: 'string', enum: ['balanced', 'trade', 'empire', 'retainers', 'scores', 'hotloot'] },
         dailySpendCap: { type: 'integer', minimum: 10000, maximum: 15000000 },

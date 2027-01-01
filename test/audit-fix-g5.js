@@ -328,7 +328,7 @@ try {
     await grantOmr(spy.accountId, 5000);
     await grantCash(mark.id, 100_000);
     await know(spy, mark);
-    await pool.query("UPDATE characters SET season_kills=2, loc='docks', duel_style='fencer' WHERE id=$1", [mark.id]);
+    await pool.query("UPDATE characters SET respect=400, season_kills=2, loc='docks', duel_style='fencer' WHERE id=$1", [mark.id]);
 
     // D5-025: invalid currency rejected without spending OMR
     const omr0 = (await call('GET', '/v1/me', spy.token)).body.character.omr;
