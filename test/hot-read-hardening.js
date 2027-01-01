@@ -148,7 +148,7 @@ try {
   assert.equal(arenaMeas.res.status, 200);
   assert.equal(
     arenaMeas.res.headers['cache-control'],
-    'public, max-age=15, stale-while-revalidate=60',
+    'public, max-age=30, stale-while-revalidate=60',
     'GET /v1/arena sets public SWR Cache-Control header',
   );
   const bossEntry = (arenaMeas.res.body.leaderboard || []).find((a) => a.name === 'Read Guard Boss');

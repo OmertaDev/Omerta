@@ -121,7 +121,7 @@ const cityBoardCacheByPool = new WeakMap<object, Map<string, { exp: number; val:
 async function cachedCityRead<T>(db: Queryable, key: string, loader: () => Promise<T>): Promise<T> {
   const isPool = typeof (db as DomainValue)?.connect === 'function'
     && typeof (db as DomainValue)?.release !== 'function';
-  if (!isPool || process.env.NODE_ENV === 'test') return loader();
+  if (!isPool || process.env.NODE_ENV !== 'production') return loader();
   let map = cityBoardCacheByPool.get(db as object);
   if (!map) {
     map = new Map();
@@ -843,21 +843,20 @@ async function territoryActions(db: Queryable, ch: CharacterRecord, owned: Owned
     && Number(ch.ammo || 0) >= TURF_SKIRMISH.AMMO) {
     const skirmCd = ch.skirmish_at ? coolLeft(new Date(ch.skirmish_at).getTime() + TURF_SKIRMISH.CD_MS) : 0;
     if (skirmCd <= 0) {
-      const heldRows = await cachedCityRead(db, 'turf:skirmish_targets', async () =>
-        (await db.query(
-          `SELECT d.id, d.holder_gang, d.garrison, d.contest_until, g.name AS gang_name, g.treasury, g.npc_flag
-             FROM districts d
-             JOIN gangs g ON g.id = d.holder_gang
-            WHERE d.holder_gang IS NOT NULL`,
-        )).rows as Array<{
-          id: string;
-          holder_gang: string;
-          garrison: number | string;
-          contest_until?: string | Date | null;
-          gang_name?: string;
-          treasury?: number | string;
-          npc_flag?: boolean;
-        }>);
+      const heldRows = (await db.query(
+        `SELECT d.id, d.holder_gang, d.garrison, d.contest_until, g.name AS gang_name, g.treasury, g.npc_flag
+           FROM districts d
+           JOIN gangs g ON g.id = d.holder_gang
+          WHERE d.holder_gang IS NOT NULL`,
+      )).rows as Array<{
+        id: string;
+        holder_gang: string;
+        garrison: number | string;
+        contest_until?: string | Date | null;
+        gang_name?: string;
+        treasury?: number | string;
+        npc_flag?: boolean;
+      }>;
       const countByGang = new Map<string, number>();
       for (const r of heldRows) {
         const gid = String(r.holder_gang || '');
@@ -2114,9 +2113,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
     }
 
     if (actorLvl >= 20 && pocketCash >= 2_500_000) {
-      const cashAuc = await cachedCityRead(db, 'cash_auction:board', () =>
-        cashAuctionBoard(db as DomainValue, null).catch(() => null),
-      );
+      const cashAuc = await cashAuctionBoard(db as DomainValue, null).catch(() => null);
       const lot = cashAuc?.lot;
       const alreadyLeading = Boolean(lot?.leaderName && String(lot.leaderName) === String(ch.name));
       if (lot && lot.status === 'live' && Number(lot.closesInSeconds || 0) > 0 && !alreadyLeading && pocketCash >= Math.round(lot.minNext * 2.2) + megaReserve) {
@@ -2143,7 +2140,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
     }
     if (own?.gangId && (own.gangRole === 'boss' || own.gangRole === 'underboss')) {
       const gTreasury = Number(own?.gang?.treasury || 0);
-      if (gTreasury >= 150_000) {
+      if (gTreasury >= 600_000) {
         const [curStipRes, trucePendingRes, seatsNow] = await Promise.all([
           db.query(
             'SELECT amount FROM commission_stipends WHERE week=$1 AND gang_id=$2',
