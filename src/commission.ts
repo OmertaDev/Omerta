@@ -13,6 +13,20 @@ const COMMISSION_ORDINANCE_RESPECT = 25;
 
 const ORDINANCE_PROVISIONAL_CHANGE_CD_MS = 12 * 3600 * 1000;
 
+function parseStrictInt(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isSafeInteger(raw) ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      return Number.isSafeInteger(n) ? n : null;
+    }
+  }
+  return null;
+}
+
 function assertCommissionActor(ch: CharacterRecord, verb: string) {
   if (jailed(ch)) throw new GameError('jailed', `Cannot ${verb} from lockup.`);
   if (hospitalized(ch)) throw new GameError('hosp', `Recover from the hospital before you ${verb}.`);
@@ -104,8 +118,8 @@ export async function payCommissionStipend(ch: CharacterRecord, rawAmount: Domai
   if (!h.owned.gangId || (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')) {
     throw new GameError('rank', 'Only the boss or underboss authorizes Commission lobby stipends.');
   }
-  const amount = Math.floor(Number(rawAmount));
-  if (!Number.isFinite(amount) || amount < COMMISSION_STIPEND.MIN_CASH || amount > COMMISSION_STIPEND.MAX_CASH) {
+  const amount = parseStrictInt(rawAmount);
+  if (amount === null || amount < COMMISSION_STIPEND.MIN_CASH || amount > COMMISSION_STIPEND.MAX_CASH) {
     throw new GameError('amount', `Commission stipends run ${usd(COMMISSION_STIPEND.MIN_CASH)}–${usd(COMMISSION_STIPEND.MAX_CASH)}.`);
   }
   const { g, role } = await lockGangForRole(client, ch, h.owned.gangId);
@@ -824,8 +838,8 @@ export async function postLobbyPot(ch: CharacterRecord, body: DomainValue, clien
   const motion = motionKind === 'decree' ? decreeOf(rawMotionId) : ordinanceOf(rawMotionId);
   if (!motion)
     throw new GameError(motionKind === 'decree' ? 'bad_decree' : 'bad_ordinance', 'No such motion before the Commission.');
-  const amt = Math.floor(Number(body?.amount));
-  if (!Number.isFinite(amt) || amt < LOBBY_MIN || amt > LOBBY_MAX)
+  const amt = parseStrictInt(body?.amount);
+  if (amt === null || amt < LOBBY_MIN || amt > LOBBY_MAX)
     throw new GameError('amount', `Lobby pots run ${usd(LOBBY_MIN)} to ${usd(LOBBY_MAX)}.`);
   const fromTreasury = !!body?.fromTreasury;
   const week = weekOf();

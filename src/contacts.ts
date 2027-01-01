@@ -193,9 +193,20 @@ export async function fulfillCall(ch: CharacterRecord, npc: DomainValue, client:
           : "They moved on since they called — the job's off.";
     return { ok: true, call: true, voided: true, from: npc.name, message };
   }
-  const live = call.kind === 'freight'
-    ? Math.floor(Number(call.qty) * goodPriceOf(call.good_id, call.district) * CONTACTS.CALL_FREIGHT_PREMIUM_BPS / 10000)
-    : Infinity;
+  let live = Infinity;
+  if (call.kind === 'freight') {
+    const favRow = (await client.query(
+      `SELECT COALESCE(MAX(f.favor), 0)::int AS favor
+         FROM city_npc_favors f
+         JOIN characters ch_me ON ch_me.id=$1 AND ch_me.generation=f.owner_generation
+         JOIN characters ch_npc ON ch_npc.id=f.npc_character_id AND ch_npc.alive AND ch_npc.generation=f.npc_generation
+        WHERE f.owner_character_id=$1 AND (f.npc_character_id=$2 OR ch_npc.loc=$3)`,
+      [ch.id, npc.id, call.district],
+    )).rows[0];
+    const residentFavor = Math.max(0, Math.min(3, Number(favRow?.favor || 0)));
+    const favorPayMult = 1 + residentFavor * 0.05;
+    live = Math.floor(Number(call.qty) * goodPriceOf(call.good_id, call.district) * CONTACTS.CALL_FREIGHT_PREMIUM_BPS * favorPayMult / 10000);
+  }
   const npcCash = Math.floor(Number(npc.cash));
   let pay: number;
   if (call.kind === 'freight') {

@@ -48,6 +48,7 @@ const setCash = (id, n) => pool.query(`UPDATE characters SET cash=${n} WHERE id=
 let spy, mark, secretId;
 {
   spy = await mk('Spy'); mark = await mk('Mrk');
+  await pool.query(`UPDATE characters SET respect=400 WHERE id='${mark.id}'`); // lvl 7 — clear of rookie shield
   await know(spy, mark);
   await grantOmr(spy.id, 600);
   // self refused
@@ -79,7 +80,7 @@ let spy, mark, secretId;
   // DISINFORMATION cooks the books: a launder-dirty mark under disinfo digs clean
   const shadow = await mk('Shd');
   await know(spy, shadow);
-  await pool.query(`UPDATE characters SET wash_used=50000, disinfo_until=now()+interval '1 hour' WHERE id='${shadow.id}'`);
+  await pool.query(`UPDATE characters SET respect=400, wash_used=50000, disinfo_until=now()+interval '1 hour' WHERE id='${shadow.id}'`);
   r = await call('POST', `/v1/wire/dig/${shadow.id}`, { token: spy.token });
   assert.equal(r.body.found, false, 'cooked books beat the shovel');
   console.log('✓ the dig: gates + burn + real dirt + disinfo defense');
@@ -188,7 +189,7 @@ let spy, mark, secretId;
   const spy2 = await mk('DeadSpy');
   const mark2 = await mk('Mark2');
   await know(spy2, mark2);
-  await pool.query(`UPDATE characters SET season_kills=2 WHERE id='${mark2.id}'`);
+  await pool.query(`UPDATE characters SET respect=400, season_kills=2 WHERE id='${mark2.id}'`);
   await grantOmr(spy2.id, 600);
   const r = await call('POST', `/v1/wire/dig/${mark2.id}`, { token: spy2.token });
   assert.ok(r.body.found, 'dead-holder setup dig lands');

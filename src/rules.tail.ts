@@ -4685,7 +4685,7 @@ export function hotLootArchetypeOf(itemDef: DomainValue): string | null {
   if (!itemDef || itemDef.kind !== 'gear') return null;
   const fx = itemDef.fx || {};
   if (fx.crateMult && Number(fx.crateMult) > 1) return 'smuggler';
-  if (itemDef.id === 'hl_smugglercoat') return 'smuggler';
+  if (String(itemDef.id || '').split('__')[0] === 'hl_smugglercoat') return 'smuggler';
   if (Number(fx.muscle || 0) >= Number(fx.cunning || 0) && Number(fx.muscle || 0) >= Number(fx.speed || 0) && Number(fx.muscle || 0) > 0) return 'enforcer';
   if (Number(fx.cunning || 0) >= Number(fx.speed || 0) && Number(fx.cunning || 0) > 0) return 'fixer';
   if (Number(fx.speed || 0) > 0) return 'wheelman';

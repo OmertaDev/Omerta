@@ -5,10 +5,16 @@ import type { DbPool } from './types.ts';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { validateMarketV2Manifest, makeMarketV2Clients, runMarketV2, approvedManifestTargets } from './marketv2keeper.ts';
-import { withKeeperAddressMutex } from './keepertransactions.ts';
+import { withKeeperAddressMutex, KEEPER_PUBLIC_STATES, KEEPER_PUBLIC_CODES } from './keepertransactions.ts';
 import { alertDrift } from './invariants.ts';
 import { reportUnhandledError } from './observability.ts';
-import { checkEthRewardsHealthLease, ethRewardsWorkerConfig, stopEthRewardsWorkers } from './ethrewardsworker.ts';
+import {
+  checkEthRewardsHealthLease,
+  ethRewardsAutomationEnabled,
+  ethRewardsWorkerConfig,
+  HEALTH_LEASE_ALERT_REMINDER_MS,
+  stopEthRewardsWorkers,
+} from './ethrewardsworker.ts';
 
 const INTERVAL_MS = 60_000;
 
@@ -19,19 +25,16 @@ interface KeeperError extends Error {
 const problem = (code: string): KeeperError => Object.assign(new Error(code), { keeperCode: code });
 
 const PUBLIC_CODES = new Set([
+  ...KEEPER_PUBLIC_CODES,
   'disabled', 'market_v2_manifest_required', 'market_v2_manifest_sha_required',
   'market_v2_manifest_unavailable', 'market_v2_manifest_sha_mismatch', 'market_v2_manifest_invalid',
-  'market_v2_manifest_no_core_jobs', 'postgres_required', 'rpc_required', 'keeper_key_required',
-  'signer_mismatch', 'wrong_chain', 'runtime_mismatch', 'target_code_mismatch', 'snapshot_reorg',
-  'stale_block', 'pending_target_not_approved', 'unknown_pending_nonce', 'unknown_consumed_nonce',
-  'invalid_nonce', 'budget_exceeded', 'budget_policy_changed', 'gas_limit_exceeded',
-  'journal_integrity', 'action_rebound', 'rpc_or_storage_unavailable',
-  'wallet_has_pending_transaction', 'receipt_mismatch', 'broadcast_hash_mismatch',
+  'market_v2_manifest_no_core_jobs', 'rpc_required', 'keeper_key_required',
+  'runtime_mismatch', 'snapshot_reorg', 'stale_block',
 ]);
 
 const PUBLIC_STATES = new Set([
-  'disabled', 'busy', 'idle', 'locked', 'blocked', 'prepared', 'broadcast',
-  'confirmed', 'settled', 'reverted', 'planned', 'pending',
+  ...KEEPER_PUBLIC_STATES,
+  'disabled', 'busy', 'broadcast', 'planned', 'pending',
 ]);
 
 const safeCode = (code: unknown) => (typeof code === 'string' && PUBLIC_CODES.has(code) ? code : 'market_v2_upkeep_unavailable');
@@ -72,6 +75,7 @@ export function marketV2WorkerCredentials() {
 
 interface WorkerDeps {
   enabled?: () => boolean;
+  ethAutomationEnabled?: () => boolean;
   config?: () => ReturnType<typeof marketV2WorkerConfig>;
   peerConfig?: () => ReturnType<typeof ethRewardsWorkerConfig>;
   credentials?: () => { rpcUrl?: string; privateKey?: string };
@@ -80,11 +84,13 @@ interface WorkerDeps {
   postgres?: () => boolean;
   schedule?: typeof setInterval;
   cancel?: typeof clearInterval;
+  now?: () => number;
   report?: (summary: Record<string, unknown>) => void;
 }
 
 export function createMarketV2KeeperWorker(pool: DbPool, deps: WorkerDeps = {}) {
   const enabled = deps.enabled ?? marketV2AutomationEnabled;
+  const ethEnabled = deps.ethAutomationEnabled ?? ethRewardsAutomationEnabled;
   const config = deps.config ?? marketV2WorkerConfig;
   const peerConfig = deps.peerConfig ?? ethRewardsWorkerConfig;
   const credentials = deps.credentials ?? marketV2WorkerCredentials;
@@ -93,6 +99,7 @@ export function createMarketV2KeeperWorker(pool: DbPool, deps: WorkerDeps = {}) 
   const postgres = deps.postgres ?? (() => true);
   const schedule = deps.schedule ?? setInterval;
   const cancel = deps.cancel ?? clearInterval;
+  const now = deps.now ?? Date.now;
   const report = deps.report ?? ((summary) => {
     console[summary.alert ? 'error' : 'log']('market v2 upkeep', summary);
     if (summary?.alert) {
@@ -113,6 +120,8 @@ export function createMarketV2KeeperWorker(pool: DbPool, deps: WorkerDeps = {}) 
   let activeTick: Promise<unknown> | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   let lastNotice: string | null = null;
+  let lastLeaseAlertStatus: string | null = null;
+  let lastLeaseAlertAt = 0;
   let stopped = false;
 
   const publish = (value: { state?: string; reason?: string | null; alert?: boolean } | null | undefined) => {
@@ -158,17 +167,27 @@ export function createMarketV2KeeperWorker(pool: DbPool, deps: WorkerDeps = {}) 
           privateKey: access.privateKey,
           signing: true,
         });
-        const lease = await checkEthRewardsHealthLease(current.manifest, clients);
-        if (lease.checked && lease.alert) {
-          try {
-            report({
-              state: 'health_lease',
-              reason: lease.status,
-              remainingSeconds: lease.remainingSeconds,
-              healthValidUntil: lease.healthValidUntil,
-              alert: true,
-            });
-          } catch { /* non-fatal */ }
+        if (!ethEnabled()) {
+          const nowMs = now();
+          const lease = await checkEthRewardsHealthLease(current.manifest, clients, Math.floor(nowMs / 1000));
+          if (lease.checked) {
+            if (!lease.alert) {
+              lastLeaseAlertStatus = null;
+              lastLeaseAlertAt = 0;
+            } else if (lease.status !== lastLeaseAlertStatus || (nowMs - lastLeaseAlertAt) >= HEALTH_LEASE_ALERT_REMINDER_MS) {
+              lastLeaseAlertStatus = lease.status;
+              lastLeaseAlertAt = nowMs;
+              try {
+                report({
+                  state: 'health_lease',
+                  reason: lease.status,
+                  remainingSeconds: lease.remainingSeconds,
+                  healthValidUntil: lease.healthValidUntil,
+                  alert: true,
+                });
+              } catch { /* non-fatal */ }
+            }
+          }
         }
         const peerTargets = sharedPeerTargets(current.manifest);
         const runOpts = peerTargets ? { dryRun: false, extraAllowedTargets: peerTargets } : { dryRun: false };

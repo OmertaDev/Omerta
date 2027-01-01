@@ -693,7 +693,13 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
   return { ok: true, win: false, hospSeconds: Math.ceil(CONVOY.FAIL_HOSP_MS / 1000) };
 }
 
-export async function collectConvoy(ch: CharacterRecord, convoyId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function collectConvoy(
+  ch: CharacterRecord,
+  convoyId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelocked?: ReadonlySet<string> | null,
+) {
   if (jailed(ch)) throw new GameError('jailed', 'No collecting from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'Not in your condition — sign for freight once you leave the ward.');
   if (safeHoused(ch)) throw new GameError('safe', "Nobody signs for freight from a safehouse — come out first.");
@@ -704,6 +710,9 @@ export async function collectConvoy(ch: CharacterRecord, convoyId: DomainValue, 
   if (!arrived(c)) throw new GameError('en_route', 'Still on the road.');
   if (ch.loc !== c.destination) throw new GameError('district', `The freight lands at ${districtName(c.destination)} — be there.`, { district: c.destination });
   const contract = (await client.query('SELECT * FROM convoy_contracts WHERE convoy_id=$1 FOR UPDATE', [convoyId])).rows[0];
+  if (prelocked && contract?.escort_id && !prelocked.has(String(contract.escort_id))) {
+    throw new GameError('contention', 'Convoy escort shifted — retry.');
+  }
   const isStash = contract?.cargo_kind === 'stash';
   const manifest = isStash ? [] : await manifestOf(client, convoyId);
   let plannedCollectedValue = 0;

@@ -1978,11 +1978,11 @@ async function seedLists() {
   });
   await trySeed('secrets', async () => {
     await q('UPDATE account_persistent SET omr=500 WHERE account_id IN ($1,$2)', [acct, acct2]);
-    await q('UPDATE characters SET bank=900000, season_kills=3 WHERE id=$1', [two]);
+    await q('UPDATE characters SET respect=GREATEST(respect, 400), bank=900000, season_kills=3 WHERE id=$1', [two]);
     await si('POST', `/v1/wire/dig/${two}`, token, {});
     const s = (await si('GET', '/v1/secrets', token)).body?.held?.[0];
     if (s) await si('POST', `/v1/secrets/${s.id}/extort`, token, { demand: 5000 });
-    await q('UPDATE characters SET bank=900000, season_kills=3 WHERE id=$1', [charId]);
+    await q('UPDATE characters SET respect=GREATEST(respect, 400), bank=900000, season_kills=3 WHERE id=$1', [charId]);
     await si('POST', `/v1/wire/dig/${charId}`, t2, {});
     const s2 = (await si('GET', '/v1/secrets', t2)).body?.held?.[0];
     if (s2) await si('POST', `/v1/secrets/${s2.id}/extort`, t2, { demand: 5000 });   // one ON us
@@ -3358,7 +3358,7 @@ if (mark) {
     'SELECT id, name FROM characters WHERE alive AND NOT is_npc AND id <> $1 ORDER BY created_at DESC', [charId]))
     .rows.find((c) => !held.has(c.name)) || mark;
   await seedKnownPlayer(app.pool, charId, digMark.id);
-  await app.pool.query("UPDATE characters SET wash_used=500000, wash_at=now() WHERE id=$1", [digMark.id]);
+  await app.pool.query("UPDATE characters SET respect=GREATEST(respect, 400), wash_used=500000, wash_at=now() WHERE id=$1", [digMark.id]);
   // ONE CALL, and that matters: addAction SPLICES AT A FIXED INDEX, so a later call lands BEFORE an
   // earlier one rather than after it. Split across two calls, the sweep below ran first and cleared
   // the line, and the trace — the entry that exists to prove the paid shape — then found nobody and
@@ -6442,7 +6442,7 @@ assert.deepEqual(mute, [], `${mute.length} action(s) a player PRESSES say nothin
     const id = (await inject('GET', '/v1/me', t)).body.character.id; return { t, id }; };
   const spy = await mk('Hush Spy '), tgt = await mk('Hush Mark ');
   await seedKnownPlayer(app.pool, spy.id, tgt.id);
-  await app.pool.query("UPDATE characters SET cash=2000000, wash_used=500000, wash_at=now() WHERE id IN ($1,$2)", [spy.id, tgt.id]);
+  await app.pool.query("UPDATE characters SET respect=GREATEST(respect, 400), cash=2000000, wash_used=500000, wash_at=now() WHERE id IN ($1,$2)", [spy.id, tgt.id]);
   await app.pool.query('UPDATE account_persistent SET omr=500 WHERE account_id=(SELECT account_id FROM characters WHERE id=$1)', [spy.id]);
   const dig = await inject('POST', `/v1/wire/dig/${tgt.id}`, spy.t, {});
   assert.equal(dig.code, 200, `the hush-line check could not dig (${JSON.stringify(dig.body)}) — fix the fixture rather than letting this skip`);
@@ -7134,6 +7134,7 @@ const ACTFNS = new Map();   // route path → the handler names its registration
     ['createWarBookLockHooks', 'an internal lock-hook factory passed into G.withCharacter; never returned as an HTTP reply'],
     ['cashAuctionLotOf', 'internal lot-spec helper called inside beforeCharacterLock on /v1/auction/cash/bid; never returned as an HTTP reply'],
     ['createFlashpointCoopLockHooks', 'an internal lock-hook factory passed into G.withCharacter; never returned as an HTTP reply'],
+    ['prepareOnboardClaim', 'an internal pre-transaction social verification helper called before G.withCharacter on /v1/onboard/:id/claim; never returned as an HTTP reply'],
   ]);
   const muteUsed = new Set();
   const silenceViolations = (entries, used = null) => {

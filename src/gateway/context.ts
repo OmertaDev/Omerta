@@ -10,6 +10,7 @@ import {
   RECIPES,
   MYSTERY_GRAPHS,
   activeTimedWorldGraphs,
+  deedFootprintOf,
   recipeCatalogView,
   mysteryCatalogForCharacter,
   loadMysteryProjection,
@@ -19,17 +20,18 @@ import { crewBoard } from '../crew.ts';
 import { seasonBoard, seasonRecaps } from '../season.ts';
 import { passBoard } from '../pass.ts';
 import { clueBoard } from '../clues.ts';
-import { territoryOf } from '../territory.ts';
+import { activeDistrictRacketAura, territoryOf } from '../territory.ts';
 import { myStanding, cityStanding } from '../standing.ts';
 import { missionReadiness } from '../growth.ts';
 import { missionPuzzle } from '../task-puzzle-jobs.ts';
 import { dynastyBoard } from '../dynasty.ts';
 import { diplomacyBoard } from '../diplomacy.ts';
-import { accrued, decayedScrutiny, isCold, isTorched, rowPadCount, upkeepOwed } from '../business.ts';
+import { BUSINESS_UPKEEP_DISCOUNT_FLOOR, accrued, decayedScrutiny, isCold, isTorched, rowPadCount, upkeepOwed } from '../business.ts';
+import { isCarInOpenGrandPrix } from '../races.ts';
 import { CONCESSION_MIN_RAISE, MUNICIPAL_CONCESSIONS, capoDirectivesBoard, unclaimedCityIntelCountOf } from '../syndicate.ts';
 import { goodsBuyQuote } from '../goodsquote.ts';
 import { GOODS_MARKET, decayedGoodsCount } from '../goodsmarket.ts';
-import { MISSIONS, GOODS, DISTRICTS, BONDS, CONSTANTS, COMMISSION, LAW, M3, FAMILY_WAR, goodPriceOf, goodMinLevelOf, priceBlock, businessOf, businessTierOf, bribeCostOf, seasonModOf, loanOwed, weekOf, jailed, inHole, hospitalized, safeHoused, safehouseSpentToday, witproActive, levelOf, heistJobOf, coolLeft, HEIST_PLAN_TTL_MS, HEIST_ASYNC_TTL_MS } from '../rules.ts';
+import { MISSIONS, GOODS, DISTRICTS, BONDS, CONSTANTS, COMMISSION, LAW, M3, FAMILY_WAR, BUSINESS_EMPIRE, activeSyndicateSynergies, bloodlineDoctrineOf, diaryPerksOf, dynastyCrownPerksOf, pathFx, goodPriceOf, goodMinLevelOf, priceBlock, businessOf, businessTierOf, bribeCostOf, seasonModOf, loanOwed, weekOf, jailed, inHole, hospitalized, safeHoused, safehouseSpentToday, witproActive, levelOf, heistJobOf, coolLeft, HEIST_PLAN_TTL_MS, HEIST_ASYNC_TTL_MS } from '../rules.ts';
 import { chainConfig } from '../chain.ts';
 import { loadMarketV2Params, FIXED_FEE_ROUTES, readConfiguredManifests } from '../routes/defi.ts';
 import { loadInventoryBondCheckout } from '../inventorybond.ts';
@@ -644,8 +646,10 @@ export function createContextGateway({ pool }: DomainValue = {}) {
            FROM crew_heists h
            JOIN characters lc ON lc.id = h.leader_character AND lc.alive
            LEFT JOIN crew_heist_members hm ON hm.heist_id = h.id
+           LEFT JOIN businesses b ON b.id = h.target_business
           WHERE h.status = 'planning'
             AND (hm.character_id = $1 OR h.leader_character = ANY($2::text[]))
+            AND (h.target_business IS NULL OR b.character_id IS NULL OR b.character_id <> $1)
           ORDER BY h.created_at DESC
           LIMIT 5`,
         [ch.id, memberCharIds],
@@ -1554,6 +1558,76 @@ export function createContextGateway({ pool }: DomainValue = {}) {
       }
     }
 
+    async function padUpkeepDiscountMult(ch: DomainValue, acct: DomainValue, owned: DomainValue, district: DomainValue = null): Promise<number> {
+      let mult = 1;
+      const frontDist = district || ch?.loc || null;
+      if (ch?.account_id) {
+        const curWeek = weekOf();
+        const wardConc = (await pool.query(
+          `SELECT 1 FROM municipal_concessions
+            WHERE holder_account=$1 AND kind='ward_boss' AND settled_at IS NOT NULL AND (week=$2 OR week=$3)
+            LIMIT 1`,
+          [ch.account_id, curWeek, curWeek - 1],
+        )).rows[0];
+        if (wardConc) mult *= 0.85;
+        if (frontDist) {
+          const ks = (await pool.query(
+            `SELECT 1 FROM item_instances
+              WHERE state='active' AND definition_hash IS NULL AND template_id=$3
+                AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))
+              LIMIT 1`,
+            [ch.account_id, ch.id, `item:district_${frontDist}_keepsake`],
+          )).rows[0];
+          if (ks) mult *= 0.90;
+        }
+      }
+      const gangId = owned?.gangId;
+      if (gangId && frontDist) {
+        const aura = await activeDistrictRacketAura(pool, gangId, frontDist);
+        mult *= aura.upkeepMult;
+      }
+      const doc: DomainValue = bloodlineDoctrineOf(acct?.bloodline_doctrine);
+      const docUpkeepMult = typeof doc?.upkeepMult === 'number' ? doc.upkeepMult : (doc?.id === 'kingpin' ? 0.90 : 1);
+      mult *= docUpkeepMult;
+      mult *= dynastyCrownPerksOf(acct?.dynasty_crown).upkeepDiscountMult;
+      mult *= G.masteryFx({ acct, owned }, 'empire');
+      mult *= diaryPerksOf(owned?.diaries).cathedralUpkeepMult;
+      if (owned) {
+        const syns = activeSyndicateSynergies({
+          activeSetId: owned.hotLootFx?.activeSet?.id || null,
+          skills: owned.skills || null,
+        });
+        if (syns.some((s) => s.id === 'iron_consigliere')) mult *= 0.90;
+      }
+      if (ch?.account_id && frontDist) {
+        const deedFootprint = await deedFootprintOf(pool, String(ch.account_id), String(frontDist));
+        if (deedFootprint.upkeepMult < 1) mult *= deedFootprint.upkeepMult;
+      }
+      return Math.max(BUSINESS_UPKEEP_DISCOUNT_FLOOR, mult);
+    }
+
+    async function quoteBusinessRowUpkeep(
+      ch: DomainValue,
+      acct: DomainValue,
+      owned: DomainValue,
+      row: DomainValue,
+      allRows: DomainValue[],
+      nowMs: number,
+      discountCache: Map<string, number>,
+    ): Promise<number> {
+      const ownerLevel = ch?.respect != null && Number.isFinite(Number(ch.respect)) ? levelOf(Number(ch.respect)) : null;
+      const frontIncomeMult = Math.max(1, pathFx(ch, 'frontIncome'));
+      const rawOwed = Math.max(0, Math.floor(Number(upkeepOwed(row, rowPadCount(row, allRows), nowMs, ownerLevel, frontIncomeMult) || 0)));
+      if (rawOwed <= 0) return 0;
+      const dist = String(row?.district || ch?.loc || 'docks');
+      let discountMult = discountCache.get(dist);
+      if (discountMult === undefined) {
+        discountMult = await padUpkeepDiscountMult(ch, acct, owned, dist);
+        discountCache.set(dist, discountMult);
+      }
+      return discountMult !== 1 ? Math.max(1, Math.floor(rawOwed * discountMult)) : rawOwed;
+    }
+
     async function prepare(name: DomainValue, args: DomainValue) {
       if (name === 'prepare_trade') {
         if (!args.side) return unavailable('Specify side ("buy", "sell", or "fill") and trade parameters.');
@@ -1590,9 +1664,23 @@ export function createContextGateway({ pool }: DomainValue = {}) {
               && Number(ch.cash) >= quote.total;
             return { available, action: name, characterId: ch.id, side: args.side, district: ch.loc, goodId: good.id, goodName: good.name, qty: args.qty, referenceUnitPrice: quote.unit, totalCost: quote.total, priceBlock: block };
           }
+          const sellLiqRow = (await pool.query(
+            'SELECT price_block, sold, updated_at FROM goods_market_liquidity WHERE good_id=$1 AND district=$2',
+            [good.id, ch.loc],
+          )).rows[0];
+          const sold = sellLiqRow && Number(sellLiqRow.price_block) === block
+            ? decayedGoodsCount(sellLiqRow.sold, sellLiqRow.updated_at)
+            : 0;
+          const demandLimit = acct?.agent_flag
+            ? Math.max(0, GOODS_MARKET.DEMAND_PER_BLOCK - GOODS_MARKET.HUMAN_RESERVE_UNITS)
+            : GOODS_MARKET.DEMAND_PER_BLOCK;
+          const demandAvailable = Math.max(0, demandLimit - sold);
           const unitPrice = goodPriceOf(good.id, ch.loc, block);
           const have = Number(owned.cargo?.[good.id] || 0);
-          const available = !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && have >= args.qty;
+          const available = !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)
+            && levelOf(Number(ch.respect)) >= goodMinLevelOf(good.id)
+            && have >= args.qty
+            && demandAvailable >= args.qty;
           return { available, action: name, characterId: ch.id, side: args.side, district: ch.loc, goodId: good.id, goodName: good.name, qty: args.qty, referenceUnitPrice: unitPrice, totalCost: unitPrice * args.qty, priceBlock: block };
         }
         if (args.side === 'fill') {
@@ -1605,7 +1693,9 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const good = GOODS.find((row: DomainValue) => row.id === order.good_id);
           const have = Number(owned.cargo?.[order.good_id] || 0);
           const notExpired = !order.expires_at || new Date(order.expires_at).getTime() > Date.now();
-          const available = !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && notExpired && ch.loc === order.district && have >= args.qty && Number(order.qty) >= args.qty;
+          const available = !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)
+            && levelOf(Number(ch.respect)) >= goodMinLevelOf(order.good_id)
+            && notExpired && ch.loc === order.district && have >= args.qty && Number(order.qty) >= args.qty;
           return { available, action: name, characterId: ch.id, side: 'fill', orderId: order.id, district: order.district, goodId: order.good_id, goodName: good?.name || order.good_id, qty: args.qty, unitPrice: Number(order.price) };
         }
         fail();
@@ -1625,7 +1715,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
               [ch.id],
             )).rows[0];
             if (!marker) return { available: false, action: name, characterId: ch.id, kind: 'loan_repay', loanId: 'house', owed: 0 };
-            const owed = Math.ceil(Number(marker.principal) * (1 + Number(marker.rate)));
+            const owed = loanOwed(marker.principal, marker.rate);
             return { available: Number(ch.cash) >= owed, action: name, characterId: ch.id, kind: 'loan_repay', loanId: 'house', owed };
           }
           const loan = (await pool.query(
@@ -1633,7 +1723,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
             [args.loanId, ch.id],
           )).rows[0];
           if (!loan) fail();
-          const owed = Math.ceil(Number(loan.principal) * (1 + Number(loan.rate)));
+          const owed = loanOwed(loan.principal, loan.rate);
           return { available: Number(ch.cash) >= owed, action: name, characterId: ch.id, kind: 'loan_repay', loanId: loan.id, owed };
         }
         if (args.action === 'business_collect') {
@@ -1643,10 +1733,13 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         }
         if (args.action === 'business_upkeep') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'business_upkeep takes no extra parameters.');
-          const bizRows = (await pool.query('SELECT * FROM businesses WHERE character_id=$1', [ch.id])).rows;
-          const ownerLevel = levelOf(Number(ch.respect));
+          const bizRows = (await pool.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY id', [ch.id])).rows;
           const nowMs = Date.now();
-          const totalUpkeep = bizRows.reduce((sum: number, row: DomainValue) => sum + Math.max(0, Math.floor(Number(upkeepOwed(row, rowPadCount(row, bizRows), nowMs, ownerLevel) || 0))), 0);
+          const discountCache = new Map<string, number>();
+          let totalUpkeep = 0;
+          for (const row of bizRows) {
+            totalUpkeep += await quoteBusinessRowUpkeep(ch, acct, owned, row, bizRows, nowMs, discountCache);
+          }
           return {
             available: !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && bizRows.length > 0 && Number(ch.cash) >= totalUpkeep,
             action: name,
@@ -1659,7 +1752,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         if (args.action === 'syndicate_rounds') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'syndicate_rounds takes no extra parameters.');
           return {
-            available: !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch),
+            available: !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && !ch.indicted_at,
             action: name,
             characterId: ch.id,
             kind: 'syndicate_rounds',
@@ -1752,13 +1845,35 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         }
         if (args.action === 'business_upgrade') {
           if (!args.businessId || args.amount || args.loanId) fail('gateway_bad_input', 'Provide businessId for business_upgrade.');
-          const biz = (await pool.query('SELECT id, kind, tier, upkeep_at FROM businesses WHERE id=$1 AND character_id=$2', [args.businessId, ch.id])).rows[0];
+          const allBiz = (await pool.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY id', [ch.id])).rows;
+          const biz = allBiz.find((b: DomainValue) => b.id === args.businessId);
           if (!biz) fail();
           const nextTier = Number(biz.tier) + 1;
           const cost = Number(businessTierOf(biz.kind, nextTier)?.cost || 0);
-          const available = !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && !isCold(biz)
-            && Number(biz.tier) < 5 && cost > 0 && Number(ch.cash) >= cost;
-          return { available, action: name, characterId: ch.id, kind: 'business_upgrade', businessId: biz.id, businessKind: biz.kind, businessKindName: businessOf(biz.kind)?.name || biz.kind, currentTier: Number(biz.tier), cost };
+          const nowMs = Date.now();
+          const padDue = await quoteBusinessRowUpkeep(ch, acct, owned, biz, allBiz, nowMs, new Map());
+          const curTier: DomainValue = businessTierOf(biz.kind, biz.tier);
+          const fineMult = (biz.spec && BUSINESS_EMPIRE.SPECS[biz.spec]?.fineMult) || 1;
+          const worstRaidFine = Number(biz.scrutiny) >= CONSTANTS.BUSINESS_RAID_THRESHOLD
+            ? Math.floor((curTier?.cost || 0) * CONSTANTS.BUSINESS_RAID_FINE_RATE * fineMult)
+            : 0;
+          const totalCost = cost + padDue;
+          const available = !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && !isCold(biz, nowMs)
+            && Number(biz.tier) < 5 && cost > 0 && Number(ch.cash) >= totalCost + worstRaidFine;
+          return {
+            available,
+            action: name,
+            characterId: ch.id,
+            kind: 'business_upgrade',
+            businessId: biz.id,
+            businessKind: biz.kind,
+            businessKindName: businessOf(biz.kind)?.name || biz.kind,
+            currentTier: Number(biz.tier),
+            cost,
+            padDue,
+            worstRaidFine,
+            totalCost,
+          };
         }
         if (args.action === 'heist_plan') {
           if (!args.jobId || args.amount || args.loanId) fail('gateway_bad_input', 'Provide jobId for heist_plan.');
@@ -1782,7 +1897,14 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         }
         if (args.action === 'heist_join') {
           if (!args.heistId || !args.role || args.amount || args.loanId) fail('gateway_bad_input', 'Provide heistId and role for heist_join.');
-          const plan = (await pool.query("SELECT id, job, created_at, async_window, target_business, open_to_agents FROM crew_heists WHERE id=$1 AND status='planning'", [args.heistId])).rows[0];
+          const plan = (await pool.query(
+            `SELECT h.id, h.job, h.created_at, h.async_window, h.target_business, h.open_to_agents,
+                    b.character_id AS target_character
+               FROM crew_heists h
+               LEFT JOIN businesses b ON b.id = h.target_business
+              WHERE h.id=$1 AND h.status='planning'`,
+            [args.heistId],
+          )).rows[0];
           if (!plan) fail();
           const job: DomainValue = heistJobOf(plan.job);
           const ttlMs = plan.async_window ? HEIST_ASYNC_TTL_MS : HEIST_PLAN_TTL_MS;
@@ -1795,7 +1917,8 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const active = (await pool.query("SELECT 1 FROM crew_heist_members m JOIN crew_heists h ON h.id=m.heist_id WHERE m.character_id=$1 AND h.status='planning'", [ch.id])).rows[0];
           const taken = (await pool.query('SELECT role FROM crew_heist_members WHERE heist_id=$1', [plan.id])).rows.map((r: DomainValue) => r.role);
           const agentOk = !acct?.agent_flag || (!plan.target_business && !job?.rateBps && Boolean(plan.open_to_agents));
-          const available = Boolean(job) && !isStale && agentOk
+          const notOwnMark = !plan.target_business || plan.target_character !== ch.id;
+          const available = Boolean(job) && !isStale && agentOk && notOwnMark
             && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)
             && heistCool <= 0
             && levelOf(Number(ch.respect)) >= job.lvl
@@ -1888,7 +2011,7 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'city_intel takes optional sourceId only.');
           const unclaimed = await unclaimedCityIntelCountOf(pool, accountId, ch);
           return {
-            available: !jailed(ch) && !hospitalized(ch) && unclaimed > 0,
+            available: !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && unclaimed > 0,
             action: name,
             characterId: ch.id,
             kind: 'city_intel',
@@ -1911,17 +2034,42 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           if (!car) fail();
           const rawCar = (owned.cars || []).find((row: DomainValue) => row.id === args.carId);
           carEligible = Boolean(rawCar && !rawCar.listed && !rawCar.pledged && !rawCar.minted_onchain && rawCar.race_limit == null && !rawCar.pink_slip);
+          if (carEligible) {
+            const hl = (await pool.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [accountId])).rows[0];
+            const inConvoy = (await pool.query(
+              "SELECT 1 FROM convoy_contracts cc JOIN convoys c ON c.id = cc.convoy_id WHERE cc.lead_car_id=$1 AND c.status IN ('loading','transit') LIMIT 1",
+              [args.carId],
+            )).rows[0];
+            const inGp = await isCarInOpenGrandPrix(pool, args.carId);
+            if ((hl?.heirloom_car_id && String(hl.heirloom_car_id) === String(args.carId)) || inConvoy || inGp) {
+              carEligible = false;
+            }
+          }
         }
-        return { available: Boolean(recipe.available) && !jailed(ch) && carEligible, action: name, characterId: ch.id, recipe, ...(car ? { car } : {}), consumesResources: true };
+        const streetReady = !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch);
+        return { available: Boolean(recipe.available) && streetReady && carEligible, action: name, characterId: ch.id, recipe, ...(car ? { car } : {}), consumesResources: true };
       }
       if (name === 'submit_mystery_action') {
         const { ch } = await snapshot();
+        const streetReady = !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch);
         const catalog = (await mysteryCatalog()).mysteries;
         const entry = catalog.find((row: DomainValue) => row.graphId === args.graphId);
         if (!entry) fail();
+        const graphDef = (Object.hasOwn(MYSTERY_GRAPHS, args.graphId) ? MYSTERY_GRAPHS[args.graphId] : null)
+          || activeTimedWorldGraphs().find((g: { id: string }) => g.id === args.graphId);
         if (args.action === 'start') {
           if (args.nodeId || args.instanceId || args.interactionId) fail();
-          return { available: !entry.started, action: name, characterId: ch.id, mystery: entry, kind: 'start' };
+          const isDistrictOrTimed = Boolean(
+            graphDef && (
+              (typeof graphDef.id === 'string' && graphDef.id.startsWith('district-') && graphDef.id.endsWith('-story'))
+              || graphDef.season === 'timed'
+            ),
+          );
+          const entryNode = (graphDef?.nodes || []).find((n: DomainValue) => n.visibility === 'public') || graphDef?.nodes?.[0] || null;
+          const entryDistrict = graphDef?.district || entryNode?.district || null;
+          const districtOk = !isDistrictOrTimed || !entryDistrict || ch.loc === entryDistrict;
+          const levelOk = !isDistrictOrTimed || !entryNode?.minLevel || levelOf(Number(ch.respect || 0)) >= entryNode.minLevel;
+          return { available: !entry.started && streetReady && districtOk && levelOk, action: name, characterId: ch.id, mystery: entry, kind: 'start' };
         }
         if (args.action === 'cancel') {
           if (!entry.started || args.instanceId !== entry.instanceId || args.nodeId || args.interactionId) fail();
@@ -1931,7 +2079,10 @@ export function createContextGateway({ pool }: DomainValue = {}) {
         const board = await mystery(args.graphId);
         const node = board.nodes.find((row: DomainValue) => row.id === args.nodeId);
         if (!node) fail();
-        return { available: !!node.available, action: name, mystery: entry, node, kind: args.action };
+        const defNode = graphDef?.nodes?.find((row: DomainValue) => row.id === args.nodeId);
+        const isStep = node.type === 'mystery_step';
+        const interactionOk = !defNode?.interactionId || args.interactionId === defNode.interactionId;
+        return { available: Boolean(node.available) && streetReady && isStep && interactionOk, action: name, mystery: entry, node, kind: args.action };
       }
       fail();
     }

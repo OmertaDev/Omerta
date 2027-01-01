@@ -480,6 +480,15 @@ export async function fillOrder(ch: CharacterRecord, listingId: DomainValue, qty
     "SELECT * FROM market_listings WHERE id=$1 AND kind='order' AND status='live' FOR UPDATE", [listingId])).rows[0];
   if (!l || expired(l)) throw new GameError('no_order', 'No such order on the board.');
   if (l.seller_character === ch.id) throw new GameError('own', 'Filling your own order is just feeding the house 2%.');
+  const posterLive = (await client.query(
+    `SELECT c.id
+       FROM characters c
+       LEFT JOIN accounts a ON a.id = c.account_id
+      WHERE c.id=$1 AND c.alive AND COALESCE(a.status, 'active') <> 'banned'
+      LIMIT 1`,
+    [l.seller_character],
+  )).rows[0];
+  if (!posterLive) throw new GameError('no_order', 'No such order on the board.');
   await assertNotBleeding(client, l.seller_character, "They're bleeding out — wait until the street settles.");
   const minGoodLvl = goodMinLevelOf(l.good_id);
   if (levelOf(Number(ch.respect)) < minGoodLvl) {
@@ -1210,17 +1219,19 @@ export async function burnBidsAtDeath(client: PoolClientLike, victimId: DomainVa
 export interface WgTradeableMaterialMeta {
   readonly id: string;
   readonly title: string;
+  readonly maxUnitPrice: number;
 }
 
 export const WG_MARKET_FEE_BPS = 500;
 const WG_MARKET_MAX_OPEN_PER_ACCOUNT = 10;
+const WG_MARKET_MAX_TOTAL = 1_000_000;
 
 export const WG_TRADEABLE_MATERIALS: Readonly<Record<string, WgTradeableMaterialMeta>> = Object.freeze({
-  'material:salvaged_steel': { id: 'material:salvaged_steel', title: 'Salvaged Steel' },
-  'material:hardened_steel': { id: 'material:hardened_steel', title: 'Hardened Steel' },
-  'mat:scrap_steel': { id: 'mat:scrap_steel', title: 'Scrap Steel' },
-  'mat:wire': { id: 'mat:wire', title: 'Copper Wire' },
-  'mat:salvage_parts': { id: 'mat:salvage_parts', title: 'Salvage Parts' },
+  'material:salvaged_steel': { id: 'material:salvaged_steel', title: 'Salvaged Steel', maxUnitPrice: 25_000 },
+  'material:hardened_steel': { id: 'material:hardened_steel', title: 'Hardened Steel', maxUnitPrice: 100_000 },
+  'mat:scrap_steel': { id: 'mat:scrap_steel', title: 'Scrap Steel', maxUnitPrice: 25_000 },
+  'mat:wire': { id: 'mat:wire', title: 'Copper Wire', maxUnitPrice: 25_000 },
+  'mat:salvage_parts': { id: 'mat:salvage_parts', title: 'Salvage Parts', maxUnitPrice: 25_000 },
 });
 
 export interface WgTradeableToolMeta {
@@ -1228,17 +1239,19 @@ export interface WgTradeableToolMeta {
   readonly title: string;
   readonly maxDurability: number;
   readonly usedIn: string;
+  readonly maxPrice: number;
 }
 
 export const WG_TRADEABLE_TOOLS: Readonly<Record<string, WgTradeableToolMeta>> = Object.freeze({
-  'item:precision_lock_tool': { id: 'item:precision_lock_tool', title: 'Precision Lock Tool', maxDurability: 100, usedIn: 'Crimes & Crew Heists' },
-  'item:quiet_pier_manifest': { id: 'item:quiet_pier_manifest', title: 'Quiet Pier Manifest', maxDurability: 100, usedIn: 'Port Smuggling' },
-  'item:signal_jammer': { id: 'item:signal_jammer', title: 'Signal Jammer', maxDurability: 100, usedIn: 'Business Raid Shield' },
-  'item:tuner_rig': { id: 'item:tuner_rig', title: 'Street Tuner Rig', maxDurability: 100, usedIn: 'Street Races & Repairs' },
-  'item:cornerman_kit': { id: 'item:cornerman_kit', title: "Cornerman's Kit", maxDurability: 100, usedIn: 'Boxing, Stables & Duels' },
+  'item:precision_lock_tool': { id: 'item:precision_lock_tool', title: 'Precision Lock Tool', maxDurability: 100, usedIn: 'Crimes & Crew Heists', maxPrice: 250_000 },
+  'item:quiet_pier_manifest': { id: 'item:quiet_pier_manifest', title: 'Quiet Pier Manifest', maxDurability: 100, usedIn: 'Port Smuggling', maxPrice: 250_000 },
+  'item:signal_jammer': { id: 'item:signal_jammer', title: 'Signal Jammer', maxDurability: 100, usedIn: 'Business Raid Shield', maxPrice: 250_000 },
+  'item:tuner_rig': { id: 'item:tuner_rig', title: 'Street Tuner Rig', maxDurability: 100, usedIn: 'Street Races & Repairs', maxPrice: 250_000 },
+  'item:cornerman_kit': { id: 'item:cornerman_kit', title: "Cornerman's Kit", maxDurability: 100, usedIn: 'Boxing, Stables & Duels', maxPrice: 250_000 },
 });
 
 const WG_TRADEABLE_TOOL_IDS = Object.freeze(Object.keys(WG_TRADEABLE_TOOLS));
+const WG_TOOL_MAX_PRICE_CEILING = Math.max(...Object.values(WG_TRADEABLE_TOOLS).map((t) => t.maxPrice));
 
 interface WgToolListingRow {
   id: string;
@@ -1430,9 +1443,14 @@ export async function listWgMaterial(
   if (qty === null || qty < 1 || qty > 9999) {
     throw new GameError('qty', 'Quantity must be a whole number between 1 and 9999.');
   }
+  const meta = WG_TRADEABLE_MATERIALS[templateId];
+  const maxTotal = Math.min(WG_MARKET_MAX_TOTAL, qty * meta.maxUnitPrice);
   const price = parseStrictInt(body?.price);
-  if (price === null || price < 100 || price > 50_000_000) {
-    throw new GameError('price', 'Total listing price must be between $100 and $50,000,000.');
+  if (price === null || price < 100 || price > maxTotal) {
+    throw new GameError(
+      'price',
+      `Listing price for ${qty}× ${meta.title} must be between $100 and ${usd(maxTotal)} (max ${usd(meta.maxUnitPrice)}/unit, ${usd(WG_MARKET_MAX_TOTAL)} cap).`,
+    );
   }
   const openCount = Number((await client.query<{ n: string }>(
     `SELECT COUNT(*)::int AS n FROM wg_market_listings WHERE seller_account_id=$1 AND status='open'`,
@@ -1454,7 +1472,6 @@ export async function listWgMaterial(
      VALUES ($1,$2,$3,$4,$5,$6,$7,'open')`,
     [id, String(ch.account_id), String(ch.id), String(ch.name), templateId, qty, price],
   );
-  const meta = WG_TRADEABLE_MATERIALS[templateId];
   return {
     ok: true,
     op: 'market_wg_list',
@@ -1489,17 +1506,35 @@ export async function buyWgMaterial(
   if (Number(ch.cash) < price) {
     throw new GameError('cash', `That lot costs ${usd(price)}.`);
   }
-  const sellerChar = (await client.query<{ id: string; name: string }>(
-    `SELECT id, name FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1 FOR UPDATE`,
+  const sellerPeek = (await client.query<{ id: string; name: string; account_status: string }>(
+    `SELECT c.id, c.name, COALESCE(a.status, 'active') AS account_status
+       FROM characters c
+       LEFT JOIN accounts a ON a.id = c.account_id
+      WHERE c.account_id=$1 AND c.alive
+      ORDER BY c.id
+      LIMIT 1`,
     [row.seller_account_id],
   )).rows[0];
-  if (!sellerChar) {
+  if (!sellerPeek || sellerPeek.account_status === 'banned') {
+    throw new GameError('again', 'The seller is currently off the streets — try again later.');
+  }
+  if (prelocked && !prelocked.has(String(sellerPeek.id))) {
+    throw new GameError('again', 'The board moved — try again.');
+  }
+  const sellerChar = prelocked
+    ? sellerPeek
+    : (await client.query<{ id: string; name: string; account_status: string }>(
+        `SELECT c.id, c.name, COALESCE(a.status, 'active') AS account_status
+           FROM characters c
+           LEFT JOIN accounts a ON a.id = c.account_id
+          WHERE c.id=$1 AND c.alive
+          FOR UPDATE OF c`,
+        [sellerPeek.id],
+      )).rows[0];
+  if (!sellerChar || sellerChar.account_status === 'banned') {
     throw new GameError('again', 'The seller is currently off the streets — try again later.');
   }
   await assertNotBleeding(client, sellerChar.id, "They're bleeding out — wait until the street settles.");
-  if (prelocked && !prelocked.has(String(sellerChar.id))) {
-    throw new GameError('again', 'The board moved — try again.');
-  }
   const fee = Math.ceil((price * WG_MARKET_FEE_BPS) / 10000);
   const sellerNet = price - fee;
   ch.cash = Number(ch.cash) - price;
@@ -1588,13 +1623,14 @@ export async function postWgMaterialOrder(
   if (qty === null || qty < 1 || qty > 999) {
     throw new GameError('qty', 'Quantity must be a whole number between 1 and 999.');
   }
+  const meta = WG_TRADEABLE_MATERIALS[templateId];
   const unitPrice = parseStrictInt(body?.unitPrice);
-  if (unitPrice === null || unitPrice < 50 || unitPrice > 5_000_000) {
-    throw new GameError('price', 'Unit bid must be between $50 and $5,000,000.');
+  if (unitPrice === null || unitPrice < 50 || unitPrice > meta.maxUnitPrice) {
+    throw new GameError('price', `Unit bid for ${meta.title} must be between $50 and ${usd(meta.maxUnitPrice)}.`);
   }
   const escrow = qty * unitPrice;
-  if (escrow > 50_000_000) {
-    throw new GameError('price', 'Maximum single material buy order escrow is $50,000,000.');
+  if (!Number.isSafeInteger(escrow) || escrow > WG_MARKET_MAX_TOTAL) {
+    throw new GameError('price', `Maximum single material buy order escrow is ${usd(WG_MARKET_MAX_TOTAL)}.`);
   }
   const openCount = Number((await client.query<{ n: string }>(
     `SELECT COUNT(*)::int AS n FROM wg_material_orders WHERE buyer_account_id=$1 AND status='open'`,
@@ -1616,7 +1652,6 @@ export async function postWgMaterialOrder(
      VALUES ($1,$2,$3,$4,$5,$6,0,$7,$8,'open')`,
     [id, String(ch.account_id), String(ch.id), String(ch.name), templateId, qty, unitPrice, escrow],
   );
-  const meta = WG_TRADEABLE_MATERIALS[templateId];
   return {
     ok: true,
     op: 'market_wg_order',
@@ -1647,6 +1682,17 @@ export async function fillWgMaterialOrder(
   if (!row) throw new GameError('no_order', 'That material buy order is no longer open.');
   if (String(row.buyer_account_id) === String(ch.account_id)) {
     throw new GameError('own', 'Cannot fill your own material buy order.');
+  }
+  const buyerLive = (await client.query(
+    `SELECT c.id
+       FROM characters c
+       LEFT JOIN accounts a ON a.id = c.account_id
+      WHERE c.account_id=$1 AND c.alive AND COALESCE(a.status, 'active') <> 'banned'
+      LIMIT 1`,
+    [row.buyer_account_id],
+  )).rows[0];
+  if (!buyerLive) {
+    throw new GameError('no_order', 'That material buy order is no longer open.');
   }
   await assertAccountNotBleeding(client, row.buyer_account_id, "They're bleeding out — wait until the street settles.");
   const remaining = Math.max(0, Number(row.qty) - Number(row.filled_qty || 0));
@@ -1756,8 +1802,8 @@ export async function listWgTool(
   const itemId = typeof body?.itemId === 'string' ? body.itemId.trim() : '';
   if (!itemId) throw new GameError('bad_tool', 'Choose a durable workshop tool instance to list.');
   const price = parseStrictInt(body?.price);
-  if (price === null || price < 100 || price > 50_000_000) {
-    throw new GameError('price', 'Tool listing price must be between $100 and $50,000,000.');
+  if (price === null || price < 100 || price > WG_TOOL_MAX_PRICE_CEILING) {
+    throw new GameError('price', `Tool listing price must be between $100 and ${usd(WG_TOOL_MAX_PRICE_CEILING)}.`);
   }
   const openCount = Number((await client.query<{ n: string }>(
     `SELECT COUNT(*)::int AS n FROM wg_tool_listings WHERE seller_account_id=$1 AND status='open'`,
@@ -1777,6 +1823,10 @@ export async function listWgTool(
     100,
   );
   const meta = WG_TRADEABLE_TOOLS[escrowed.templateId];
+  const maxToolPrice = meta?.maxPrice ?? WG_TOOL_MAX_PRICE_CEILING;
+  if (price > maxToolPrice) {
+    throw new GameError('price', `Tool listing price for ${meta?.title || escrowed.templateId} cannot exceed ${usd(maxToolPrice)}.`);
+  }
   await client.query(
     `INSERT INTO wg_tool_listings
        (id, item_id, template_id, durability, max_durability, seller_account_id, seller_character_id, seller_name, price, status)
@@ -1829,17 +1879,35 @@ export async function buyWgTool(
   if (Number(ch.cash) < price) {
     throw new GameError('cash', `That tool costs ${usd(price)}.`);
   }
-  const sellerChar = (await client.query<{ id: string; name: string }>(
-    `SELECT id, name FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1 FOR UPDATE`,
+  const sellerPeek = (await client.query<{ id: string; name: string; account_status: string }>(
+    `SELECT c.id, c.name, COALESCE(a.status, 'active') AS account_status
+       FROM characters c
+       LEFT JOIN accounts a ON a.id = c.account_id
+      WHERE c.account_id=$1 AND c.alive
+      ORDER BY c.id
+      LIMIT 1`,
     [row.seller_account_id],
   )).rows[0];
-  if (!sellerChar) {
+  if (!sellerPeek || sellerPeek.account_status === 'banned') {
+    throw new GameError('again', 'The seller is currently off the streets — try again later.');
+  }
+  if (prelocked && !prelocked.has(String(sellerPeek.id))) {
+    throw new GameError('again', 'The board moved — try again.');
+  }
+  const sellerChar = prelocked
+    ? sellerPeek
+    : (await client.query<{ id: string; name: string; account_status: string }>(
+        `SELECT c.id, c.name, COALESCE(a.status, 'active') AS account_status
+           FROM characters c
+           LEFT JOIN accounts a ON a.id = c.account_id
+          WHERE c.id=$1 AND c.alive
+          FOR UPDATE OF c`,
+        [sellerPeek.id],
+      )).rows[0];
+  if (!sellerChar || sellerChar.account_status === 'banned') {
     throw new GameError('again', 'The seller is currently off the streets — try again later.');
   }
   await assertNotBleeding(client, sellerChar.id, "They're bleeding out — wait until the street settles.");
-  if (prelocked && !prelocked.has(String(sellerChar.id))) {
-    throw new GameError('again', 'The board moved — try again.');
-  }
   const fee = Math.ceil((price * WG_MARKET_FEE_BPS) / 10000);
   const sellerNet = price - fee;
   ch.cash = Number(ch.cash) - price;

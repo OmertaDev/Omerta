@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // M8 — the TAILOR & ENGRAVER: the vanity/identity shop. Every purchase here is pure STATUS —
 import { GameError, cleanText } from './game.ts';
-import { VANITY, GANG_SEALS, sealOf, FOUNDATION, foundationOf, carOf, art, levelOf, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
+import { VANITY, GANG_SEALS, sealOf, FOUNDATION, foundationOf, carOf, art, levelOf, inHole, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
 
 function parseDecimal(value: unknown): { coeff: bigint; scale: number } {
@@ -65,9 +65,18 @@ export function floorDecimalMicros(value: unknown): bigint {
 }
 
 function assertGangVanityActor(ch: CharacterRecord) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no family business from solitary.");
   if (jailed(ch)) throw new GameError('jailed', 'No family business from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
   if (safeHoused(ch)) throw new GameError('safe', 'No family business from a safehouse — come out first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
+}
+
+function assertPersonalVanityActor(ch: CharacterRecord, label: string) {
+  if (inHole(ch)) throw new GameError('hole', `You're in the hole — no ${label} from solitary.`);
+  if (jailed(ch)) throw new GameError('jailed', `No ${label} from lockup.`);
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', `No ${label} from a safehouse — come out first.`);
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
 }
 
@@ -85,6 +94,7 @@ export async function changeName(
   h: ActionContext,
   opts: { rookieFree?: boolean } = {},
 ) {
+  assertPersonalVanityActor(ch, 'changing your name');
   name = cleanText(name).trim().slice(0, 24); // strip HTML-injection chars (stored-XSS fix, R6)
   if (name.length < 2) throw new GameError('name', 'Pick a name (2–24 chars).');
   if (!/^[\w .,'&-]+$/.test(name)) throw new GameError('name', 'Letters, numbers and simple punctuation only (no look-alike unicode).'); // R8: no homoglyph impersonation
@@ -113,6 +123,7 @@ export async function changeName(
 }
 
 export async function setTitle(ch: CharacterRecord, title: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertPersonalVanityActor(ch, 'changing your title');
   const t = cleanText(title).replace(/\s+/g, ' ').trim().slice(0, VANITY.TITLE_MAX); // stored-XSS fix (R6)
   if (!t) { ch.title = null; return { ok: true, title: null }; }
   if (t === ch.title) throw new GameError('same', 'You already carry that title.');
@@ -122,15 +133,24 @@ export async function setTitle(ch: CharacterRecord, title: DomainValue, client: 
 }
 
 export async function setPlate(ch: CharacterRecord, carId: DomainValue, plate: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const car = (h.owned.cars || []).find((c: DomainValue) => c.id === carId);
-  if (!car) throw new GameError('no_car', 'No such car in your garage.');
+  assertPersonalVanityActor(ch, 're-plating a car');
   const p = String(plate || '').toUpperCase().replace(/\s+/g, ' ').trim();
   if (!/^[A-Z0-9 -]{2,8}$/.test(p) || p.length > VANITY.PLATE_MAX)
     throw new GameError('plate', `A plate is 2–${VANITY.PLATE_MAX} characters: letters, digits, space, dash.`);
+  const car = (await client.query(
+    'SELECT id, character_id, model_id, plate, listed, pledged, minted_onchain FROM cars WHERE id=$1 FOR UPDATE',
+    [carId],
+  )).rows[0];
+  if (!car || String(car.character_id) !== String(ch.id)) throw new GameError('no_car', 'No such car in your garage.');
+  if (car.listed) throw new GameError('listed', 'Pull that car off the market before changing its plate.');
+  if (car.pledged) throw new GameError('pledged', 'A pledged collateral car cannot be re-plated.');
+  if (car.minted_onchain) throw new GameError('minted', 'An extracted on-chain car cannot be re-plated.');
   if (String(car.plate || '').toUpperCase() === p) throw new GameError('same', 'That iron already wears that plate.');
   await spendOmr(client, h, VANITY.PLATE_OMR, 'vanity:plate');
-  await client.query('UPDATE cars SET plate=$2 WHERE id=$1', [carId, p]);
-  car.plate = p; // keep this transaction's view fresh
+  const upd = await client.query('UPDATE cars SET plate=$2 WHERE id=$1 AND character_id=$3', [carId, p, ch.id]);
+  if (upd.rowCount !== 1) throw new GameError('contention', 'Car ownership changed — retry.');
+  const cached = (h.owned.cars || []).find((c: DomainValue) => c.id === carId);
+  if (cached) cached.plate = p; // keep this transaction's view fresh
   return { ok: true, carId, plate: p, car: carOf(car.model_id)?.name || null, omr: VANITY.PLATE_OMR };
 }
 

@@ -741,6 +741,9 @@ export async function standoverSpeakeasy(ch: CharacterRecord, owner: DomainValue
   if (ch.loc !== districtId) throw new GameError('travel', "You're not in that district — go there to lean on the place.");
   if (owner.id === ch.id) throw new GameError('own_club', "You don't stand over your own joint.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
+  if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct?.rat) {
+    throw new GameError('crew', "They're in your crew.");
+  }
   if (h.owned.gangId && h.victimOwned.gangId && h.owned.gangId !== h.victimOwned.gangId
     && await pactActive(client, h.owned.gangId, h.victimOwned.gangId)) {
     throw new GameError('pact', 'A sworn family treaty bars standing over their club — break the pact first.');

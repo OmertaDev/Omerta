@@ -148,7 +148,11 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
       });
       let result: DomainValue;
       try { result = response.json(); } catch { /* ignore non-JSON */ }
-      return { statusCode: response.statusCode, ...(typeof result?.error === 'string' ? { error: result.error } : {}) };
+      return {
+        statusCode: response.statusCode,
+        ...(typeof result?.error === 'string' ? { error: result.error } : {}),
+        ...(result && typeof result === 'object' ? { body: result } : {}),
+      };
     }),
     onPreparation: async (evt: DomainValue) => {
       const accountId = evt?.accountId;

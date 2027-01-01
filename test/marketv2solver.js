@@ -29,12 +29,12 @@ assert.equal(marketV2PlanHash(31337, address(0x1000), address(0x2000), {
   alternative: { currency0: zeroAddress, currency1: address(0x3000), fee: 500, tickSpacing: 10, hooks: zeroAddress },
   canonicalFirst: false, amount: '1000000000000000000', minimumProfit: '123', deadline: '1800000300', salt: `0x${'7'.padStart(64, '0')}`,
 }), '0x77be99e7a5d7b1c5887002bbd3e5356e45e0bd821db2b10250497e7003470d59', 'reverse route Solidity golden vector');
-function fixture({ profitable = true, wrongChain = false, wrongCode = false, wrongManager = false, wrongToken = false, reorg = false, rejectExecute = false } = {}) {
+function fixture({ profitable = true, wrongChain = false, wrongCode = false, wrongManager = false, wrongToken = false, reorg = false, rejectExecute = false, commitmentTtl = 300n } = {}) {
   const calls = []; let head = { number: 100n, timestamp: BigInt(now), hash: `0x${'ab'.repeat(32)}` };
-  const blocks = new Map([[100n, head]]); let commitment = [`0x${'00'.repeat(32)}`, 0n];
+  const blocks = new Map([[100n, head]]); let commitment = [`0x${'00'.repeat(32)}`, 0n]; let committedAt = 0n;
   return { calls,
     setHead: (number, timestamp) => { head = { number: BigInt(number), timestamp: BigInt(timestamp), hash: `0x${number.toString(16).padStart(64, '0')}` }; blocks.set(head.number, head); },
-    commit: (hash, number) => { commitment = [hash, BigInt(number)]; },
+    commit: (hash, number, timestamp = head.timestamp) => { commitment = [hash, BigInt(number)]; committedAt = BigInt(timestamp); },
     publicClient: {
       getChainId: async () => wrongChain ? 1 : 31337,
       getBlock: async options => options.blockNumber !== undefined
@@ -43,7 +43,8 @@ function fixture({ profitable = true, wrongChain = false, wrongCode = false, wro
       readContract: async request => {
         assert.equal(request.blockNumber, head.number);
         const values = { manager: address(6), omr: wrongToken ? address(9) : address(7), poolKey: canonical,
-          reserveProfitBps: 2000, maxInput: 1_000_000n, poolManager: wrongManager ? address(9) : address(6), commitments: commitment };
+          reserveProfitBps: 2000, maxInput: 1_000_000n, poolManager: wrongManager ? address(9) : address(6),
+          commitments: commitment, commitmentTimestamp: committedAt, COMMITMENT_TTL: commitmentTtl };
         assert.ok(request.functionName in values, `unknown read ${request.functionName}`); return values[request.functionName];
       },
       simulateContract: async request => {
@@ -82,18 +83,26 @@ assert.deepEqual(validateMarketV2SolverPlan(m, quoted.record), quoted.record);
   const decoded = decodeFunctionData({ abi: marketV2Abi('OmertaArbitrageV2'), data: action.request.data });
   assert.equal(decoded.functionName, 'commit'); assert.equal(decoded.args[0], quoted.record.planHash);
   assert.equal(action.request.value, '0'); assert.equal(action.budgets.length, 0);
-  assert.equal(action.gasBudget.key, 'market-v2-gas');
-  f.commit(quoted.record.planHash, 100);
+  assert.equal(action.gasBudget.key, 'market-v2-solver-gas');
+  assert.equal(action.gasBudget.period, `day:${BigInt(now) / 86400n}`);
+  f.commit(quoted.record.planHash, 100, BigInt(now));
   await assert.rejects(() => prepareMarketV2SolverAction(m, quoted.record, f, 'execute', { now }), /commitment_not_executable/);
   f.setHead(101, now + 2);
   const execute = await prepareMarketV2SolverAction(m, quoted.record, f, 'execute', { now: now + 2 });
   const reveal = decodeFunctionData({ abi: marketV2Abi('OmertaArbitrageV2'), data: execute.request.data });
   assert.equal(reveal.functionName, 'execute'); assert.equal(reveal.args[0].salt, quoted.record.plan.salt);
   assert.equal(reveal.args[0].amount, 200000n); assert.equal(execute.request.value, '200000');
-  assert.deepEqual(execute.budgets, [{ key: 'market-v2-solver-collateral', period: String(BigInt(now) / 86400n), limit: '1000000', amount: '200000' }]);
+  assert.deepEqual(execute.budgets, [{ key: 'market-v2-solver-collateral', period: `day:${BigInt(now) / 86400n}`, limit: '1000000', amount: '200000' }]);
   assert.ok(f.calls.some(c => c.functionName === 'execute' && c.value === 200000n), 'exact reveal simulated before any transport');
+  // >64 blocks elapsed within COMMITMENT_TTL (300s) remains executable (fast L2 block times)
   f.setHead(165, now + 100);
-  await assert.rejects(() => prepareMarketV2SolverAction(m, quoted.record, f, 'execute', { now: now + 100 }), /commitment_not_executable/);
+  const fastL2Exec = await prepareMarketV2SolverAction(m, quoted.record, f, 'execute', { now: now + 100 });
+  assert.equal(fastL2Exec.request.value, '200000');
+  // Commitment expired by COMMITMENT_TTL (>300s) rejects even with only 1 block elapsed
+  const ttlExpired = fixture({ commitmentTtl: 60n });
+  ttlExpired.commit(quoted.record.planHash, 100, BigInt(now));
+  ttlExpired.setHead(101, now + 61);
+  await assert.rejects(() => prepareMarketV2SolverAction(m, quoted.record, ttlExpired, 'execute', { now: now + 61 }), /commitment_not_executable/);
 }
 
 for (const [options, reason] of [[{ wrongChain: true }, 'wrong_chain'], [{ wrongCode: true }, 'runtime_mismatch'],

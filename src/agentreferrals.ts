@@ -165,29 +165,62 @@ export async function provisionAgentAcquisitionBudget(pool: DbPool, {
     }
   }
   const budgetId = String(id || `${campaignId}:${epochKey}`).slice(0, 80);
+  const normCampaign = String(campaignId);
+  const normEpoch = String(epochKey);
   const client = await pool.connect();
   let effectiveReserved = reserve;
   let effectiveMaxRecruits = maxR;
   try {
     await client.query('BEGIN');
-    if (active) {
-      await client.query(
-        'UPDATE agent_acquisition_budgets SET active=false WHERE campaign_id=$1 AND active=true AND id <> $2',
-        [String(campaignId), budgetId],
-      );
-    }
     const existing = (await client.query(
-      'SELECT paid, qualified_claims_paid, retained_claims_paid FROM agent_acquisition_budgets WHERE id=$1 FOR UPDATE',
+      'SELECT campaign_id, epoch_key, paid, qualified_claims_paid, retained_claims_paid FROM agent_acquisition_budgets WHERE id=$1 FOR UPDATE',
       [budgetId],
     )).rows[0];
+    if (existing && String(existing.campaign_id) !== normCampaign) {
+      throw new GameError(
+        'budget_campaign_mismatch',
+        `Budget "${budgetId}" belongs to campaign "${existing.campaign_id}", not "${normCampaign}".`,
+      );
+    }
+    if (existing && String(existing.epoch_key) !== normEpoch) {
+      throw new GameError(
+        'budget_epoch_mismatch',
+        `Budget "${budgetId}" is bound to epoch "${existing.epoch_key}", not "${normEpoch}".`,
+      );
+    }
+    const epochConflict = (await client.query(
+      'SELECT id FROM agent_acquisition_budgets WHERE campaign_id=$1 AND epoch_key=$2 AND id <> $3 FOR UPDATE',
+      [normCampaign, normEpoch, budgetId],
+    )).rows[0];
+    if (epochConflict) {
+      throw new GameError(
+        'budget_epoch_exists',
+        `Campaign "${normCampaign}" epoch "${normEpoch}" already exists under budget "${epochConflict.id}".`,
+      );
+    }
     const paid = Number(existing?.paid || 0);
     const qPaid = Number(existing?.qualified_claims_paid || 0);
     const rPaid = Number(existing?.retained_claims_paid || 0);
     effectiveMaxRecruits = Math.max(maxR, qPaid, rPaid);
+    const remainingQ = Math.max(0, effectiveMaxRecruits - qPaid);
+    const remainingR = Math.max(0, effectiveMaxRecruits - rPaid);
+    const remainingHeadroom = paid + (qCash + rCash) * remainingQ;
+    const remainingSplitHeadroom = paid + qCash * remainingQ + rCash * remainingR;
     const worstCase = (qCash + rCash) * effectiveMaxRecruits;
-    effectiveReserved = Math.max(paid, worstCase);
-    if (effectiveMaxRecruits > MAX_INT4 || !Number.isSafeInteger(worstCase) || !Number.isSafeInteger(effectiveReserved) || effectiveReserved <= 0) {
+    effectiveReserved = Math.max(paid, remainingHeadroom, remainingSplitHeadroom, worstCase);
+    if (effectiveMaxRecruits > MAX_INT4
+        || !Number.isSafeInteger(worstCase)
+        || !Number.isSafeInteger(remainingHeadroom)
+        || !Number.isSafeInteger(remainingSplitHeadroom)
+        || !Number.isSafeInteger(effectiveReserved)
+        || effectiveReserved <= 0) {
       throw new GameError('bad_budget', 'Budget reserve exceeds safe integer bounds.');
+    }
+    if (active) {
+      await client.query(
+        'UPDATE agent_acquisition_budgets SET active=false WHERE campaign_id=$1 AND active=true AND id <> $2',
+        [normCampaign, budgetId],
+      );
     }
     await client.query(
       `INSERT INTO agent_acquisition_budgets
@@ -202,12 +235,15 @@ export async function provisionAgentAcquisitionBudget(pool: DbPool, {
          max_recruits = $8,
          active = $9,
          expires_at = $10`,
-      [budgetId, String(campaignId), String(epochKey), effectiveReserved, effectiveReserved,
+      [budgetId, normCampaign, normEpoch, effectiveReserved, effectiveReserved,
         qCash, rCash, effectiveMaxRecruits, !!active, parsedExpiresAt],
     );
     await client.query('COMMIT');
   } catch (e: DomainValue) {
     await client.query('ROLLBACK').catch(() => {});
+    if (e?.code === '23505') {
+      throw new GameError('budget_conflict', `Campaign "${normCampaign}" epoch "${normEpoch}" conflicts with an existing budget.`);
+    }
     throw e;
   } finally {
     client.release();
@@ -243,7 +279,6 @@ export async function sweepHeldAgentReferrals(pool: DbPool, { campaignId = 'orga
         'SELECT id, cash FROM characters WHERE account_id=$1 AND alive FOR UPDATE',
         [row.recruiter_account],
       )).rows[0];
-      if (!recruiterCh) { await client.query('ROLLBACK'); continue; }
       const recruitCh = (await client.query(
         'SELECT id FROM characters WHERE account_id=$1 ORDER BY alive DESC, created_at DESC LIMIT 1',
         [row.recruit_account],
@@ -256,6 +291,27 @@ export async function sweepHeldAgentReferrals(pool: DbPool, { campaignId = 'orga
           [aid],
         )).rows[0];
       }
+      const acctStatuses = new Map<string, string>(
+        (await client.query(
+          'SELECT id, status FROM accounts WHERE id IN ($1, $2)',
+          [row.recruit_account, row.recruiter_account],
+        )).rows.map((a: DomainValue) => [String(a.id), String(a.status || '')]),
+      );
+      const recruitStatus = acctStatuses.get(String(row.recruit_account));
+      const recruiterStatus = acctStatuses.get(String(row.recruiter_account));
+      if (!recruitStatus || recruitStatus === 'banned' || !recruiterStatus || recruiterStatus === 'banned') {
+        const terminalReason = !recruitStatus || recruitStatus === 'banned' ? 'banned_recruit' : 'banned_recruiter';
+        await client.query(
+          `UPDATE agent_referral_claims
+              SET hold_reason=$3
+            WHERE recruit_account=$1 AND milestone=$2
+              AND state='held' AND hold_reason IN ('budget_unavailable','budget_exhausted')`,
+          [row.recruit_account, AGENT_QUALIFIED_MILESTONE, terminalReason],
+        );
+        await client.query('COMMIT');
+        continue;
+      }
+      if (!recruiterCh) { await client.query('ROLLBACK'); continue; }
       const recruitAcct = lockedAccts[row.recruit_account];
       const recruiterAcct = lockedAccts[row.recruiter_account];
       if (!recruitAcct || !recruiterAcct || !recruiterAcct.agent_flag || recruiterAcct.npc_flag

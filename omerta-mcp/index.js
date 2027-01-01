@@ -132,6 +132,18 @@ const STREAM_PATHS = new Set([
 
 const SAFE_PATH_SEGMENT_RE = /^[A-Za-z0-9:_-]{1,120}$/;
 
+const DOMAIN_TOOL_OP_LISTS = {
+  omerta_builder: ['status', 'set_builder', 'create_warrant', 'claim_tribute', 'set_will', 'vault_annex'],
+  omerta_ops: ['rounds', 'sweep_rounds', 'flashpoint', 'claim_flashpoint', 'flashpoint_coop', 'join_flashpoint_coop', 'war_room', 'standin_heist', 'city_opportunities', 'city_intel', 'b2b_board', 'b2b_post', 'b2b_fill', 'b2b_cancel', 'concessions', 'concession_bid', 'concession_refund', 'convoy_escort'],
+  omerta_retainers: ['retainers', 'post_retainer', 'fulfill_retainer', 'cancel_retainer', 'toggle_pause_retainer'],
+  omerta_defense: ['manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'cellblock'],
+  omerta_automation: ['directives', 'set_directives', 'cloud_shift', 'start_cloud_shift', 'stop_cloud_shift', 'agent_events', 'list_webhooks', 'register_webhook', 'delete_webhook', 'ping_webhook'],
+};
+const DOMAIN_TOOL_OPS = new Map([
+  ...Object.entries(DOMAIN_TOOL_OP_LISTS).map(([k, list]) => [k, new Set(list)]),
+  ['omerta_syndicate', new Set(Object.values(DOMAIN_TOOL_OP_LISTS).flat())],
+]);
+
 function safePathSegment(raw) {
   if (typeof raw !== 'string' && typeof raw !== 'number' && typeof raw !== 'boolean') return null;
   const s = String(raw).trim();
@@ -774,7 +786,14 @@ async function handleToolCall(name, args = {}) {
         : name === 'omerta_defense' ? 'rico'
         : name === 'omerta_ops' ? 'rounds'
         : 'status';
-      const op = args.op || defaultOp;
+      const op = args.op === undefined ? defaultOp : args.op;
+      const allowedOps = DOMAIN_TOOL_OPS.get(name);
+      if (typeof op !== 'string' || !allowedOps || !allowedOps.has(op)) {
+        return ok({
+          error: 'invalid_op',
+          message: `Unsupported op for ${name}. Allowed: ${allowedOps ? [...allowedOps].join(', ') : ''}.`,
+        });
+      }
       if (op === 'set_builder') {
         return ok(await api('POST', '/v1/agent/builder', {
           ...(args.builderName !== undefined ? { builderName: args.builderName } : {}),
@@ -932,7 +951,8 @@ async function handleToolCall(name, args = {}) {
           ...(typeof args.secret === 'string' && args.secret ? { secret: args.secret } : {}),
         }, { operationId: args.operationId }));
       }
-      return ok(await api('GET', '/v1/syndicate'));
+      if (op === 'status') return ok(await api('GET', '/v1/syndicate'));
+      return ok({ error: 'invalid_op', message: `Unsupported op for ${name}.` });
     }
     case 'omerta_skills': {
       const op = String(args.op || 'grid');

@@ -711,6 +711,7 @@ async function collectLedgerChecks(pool: DomainValue) {
   let negativeDurability = 0;
   let escrowOrphans = 0;
   let unlinkedEscrowedItems = 0;
+  let marketToolEscrowOrphans = 0;
   let itemInstanceBadOwner = 0;
   try {
     negativeDurability = await one(pool, 'SELECT COUNT(*) s FROM item_durability_states WHERE remaining < 0');
@@ -726,8 +727,25 @@ async function collectLedgerChecks(pool: DomainValue) {
       `SELECT COUNT(*) s
          FROM item_instances ii
         WHERE ii.state = 'escrowed'
-          AND NOT EXISTS (SELECT 1 FROM operation_escrow oe WHERE oe.item_id = ii.id)`,
+          AND NOT EXISTS (SELECT 1 FROM operation_escrow oe WHERE oe.item_id = ii.id)
+          AND NOT EXISTS (
+            SELECT 1 FROM wg_tool_listings tl
+             WHERE tl.item_id = ii.id
+               AND tl.status = 'open'
+               AND ii.owner_scope = 'operation'
+               AND ii.owner_id = ('market_tool:' || tl.id)
+          )`,
     );
+    try {
+      marketToolEscrowOrphans = await one(
+        pool,
+        `SELECT COUNT(*) s
+           FROM wg_tool_listings tl
+           LEFT JOIN item_instances ii ON ii.id = tl.item_id
+          WHERE tl.status = 'open'
+            AND (ii.id IS NULL OR ii.state <> 'escrowed' OR ii.owner_scope <> 'operation' OR ii.owner_id <> ('market_tool:' || tl.id))`,
+      );
+    } catch { /* test db without wg_tool_listings table */ }
     itemInstanceBadOwner = await one(
       pool,
       `SELECT COUNT(*) s
@@ -738,7 +756,7 @@ async function collectLedgerChecks(pool: DomainValue) {
   } catch { /* test db without item_instances tables */ }
   const wgTotalIssues = negativeStacks + stackEventMismatches
     + negativeLocker + lockerOrphans + lockerOverDonation
-    + negativeDurability + escrowOrphans + unlinkedEscrowedItems + itemInstanceBadOwner;
+    + negativeDurability + escrowOrphans + unlinkedEscrowedItems + marketToolEscrowOrphans + itemInstanceBadOwner;
   push('world graph stack conservation', wgTotalIssues, 0, 0, {
     negativeStacks,
     stackEventMismatches,
@@ -748,6 +766,7 @@ async function collectLedgerChecks(pool: DomainValue) {
     negativeDurability,
     escrowOrphans,
     unlinkedEscrowedItems,
+    marketToolEscrowOrphans,
     itemInstanceBadOwner,
   });
 

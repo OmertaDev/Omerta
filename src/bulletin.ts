@@ -1,6 +1,6 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE WEEKLY BULLETIN — "the word this week". The weekly-cadence sibling of the daily city event and
-import { BULLETIN, bulletinOf, weekOf } from './rules.ts';
+import { BULLETIN, bulletinOf, hospitalized, inHole, jailed, safeHoused, weekOf, witproActive } from './rules.ts';
 import { GameError } from './game.ts';
 
 async function legendRow(client: Queryable, accountId: DomainValue) {
@@ -93,6 +93,11 @@ export async function bulletinBoard(client: Queryable, accountId: DomainValue) {
 }
 
 export async function claimBulletin(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no claiming weekly titles from solitary.");
+  if (jailed(ch)) throw new GameError('jailed', 'No claiming weekly titles from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before claiming weekly titles.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No claiming weekly titles under witness protection.');
   const wk = weekOf();
   const t = bulletinOf(wk);
   const legend = await legendRow(client, ch.account_id);

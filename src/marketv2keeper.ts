@@ -258,7 +258,11 @@ async function jobArgs(j: DomainValue, target: DomainValue, block: DomainValue, 
       const policy = await read('policy', [], distributor.address, distributorAbi), maxAge = BigInt(policy.maxMarketAge);
       if (duration <= 0n || maxAge <= 0n) throw fail('invalid_eth_market_policy');
       const observed = BigInt(snapshot.observedAt), margin = BigInt(j.intervalSeconds);
-      const threshold = maxAge > margin ? maxAge - margin : 0n;
+      // OmertaEthRewardsV2._checkHealthAndMarket() reverts MarketUnavailable() as soon as a newer
+      // finalized hook epoch exists (`block.timestamp / duration > snapshot.epoch + 1`), so a live
+      // snapshot's usable lifetime never exceeds `duration` even when `policy.maxMarketAge` is larger.
+      const effectiveMaxAge = maxAge < duration ? maxAge : duration;
+      const threshold = effectiveMaxAge > margin ? effectiveMaxAge - margin : 0n;
       const needed = !snapshot.valid || observed === 0n || observed > block.timestamp || block.timestamp - observed >= threshold;
       return needed && block.timestamp / duration > BigInt(snapshot.epoch) + 1n ? [] : null;
     }
@@ -492,9 +496,10 @@ export async function planMarketV2(input: DomainValue, clients: DomainValue, { c
       if (args === null) { blocked.push({ jobId: j.id, reason: 'not_ready' }); continue; }
       const functionName = kinds[j.kind][1];
       await pub.simulateContract({ address: target.address, abi, functionName, args, account: m.keeper, blockNumber: block.number });
+      const gasBudgetKey = j.kind.startsWith('eth_') ? 'market-v2-eth-gas' : 'market-v2-core-gas';
       actions.push({ jobKey, target: target.address, targetCodeHash: target.runtimeHash, functionName, args,
         request: { data: encodeFunctionData({ abi, functionName, args }), value: '0' },
-        gasBudget: { key: 'market-v2-gas', period: String(block.timestamp / 86400n), limit: m.gas.dailyBudget },
+        gasBudget: { key: gasBudgetKey, period: `day:${block.timestamp / 86400n}`, limit: m.gas.dailyBudget },
         accountingRequired: false, metadata: { jobId: j.id, kind: j.kind, sourceBlock: String(block.number), sourceHash: block.hash } });
     } catch { blocked.push({ jobId: j.id, reason: 'read_or_simulation_rejected' }); }
   }

@@ -48,18 +48,26 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Convoy.ambushConvoy(ch, req.params.id, client, h)));
     app.post('/v1/convoy/:id/collect', { preHandler: auth }, async (req: DomainValue) => {
       const convoyId = String(req.params.id || '');
-      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Convoy.collectConvoy(ch, convoyId, client, h), {
-        beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
-          const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
-          const ctRow = convoyId
-            ? (await client.query('SELECT escort_id FROM convoy_contracts WHERE convoy_id=$1', [convoyId])).rows[0]
-            : null;
-          const ids = [...new Set([meRow?.id, ctRow?.escort_id].filter(Boolean).map(String))].sort();
-          for (const cid of ids) {
-            await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
-          }
+      const prelocked = new Set<string>();
+      return G.withCharacter(
+        pool,
+        req.user.sub,
+        (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Convoy.collectConvoy(ch, convoyId, client, h, prelocked),
+        {
+          beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
+            prelocked.clear();
+            const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+            const ctRow = convoyId
+              ? (await client.query('SELECT escort_id FROM convoy_contracts WHERE convoy_id=$1', [convoyId])).rows[0]
+              : null;
+            const ids = [...new Set([meRow?.id, ctRow?.escort_id].filter(Boolean).map(String))].sort();
+            for (const cid of ids) {
+              await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+              prelocked.add(cid);
+            }
+          },
         },
-      });
+      );
     });
     // ── CONVOYS → Tier 4 ──
     app.post('/v1/convoy/rig/sell', { preHandler: auth }, async (req: { user: { sub: string } }) =>

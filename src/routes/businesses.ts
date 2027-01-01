@@ -7,7 +7,6 @@ import * as Business from '../business.ts';
 interface BusinessRouteDeps {
   pool: DbPool;
   auth: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
-  businessCollectLockHooks?: object;
 }
 
 type RouteReq = FastifyRequest<{ Params: Record<string, string>; Body?: Record<string, unknown> }>;
@@ -79,7 +78,7 @@ function createBusinessCollectLockHooks() {
   };
 }
 
-export function register(rawApp: FastifyInstance, { pool, auth, businessCollectLockHooks: _legacyLockHooks }: BusinessRouteDeps) {
+export function register(rawApp: FastifyInstance, { pool, auth }: BusinessRouteDeps) {
   const app = rawApp as unknown as TypedRouteApp;
   app.post('/v1/business/:kind/buy', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.buyBusiness(ch, req.params.kind, client, h)));
@@ -102,8 +101,21 @@ export function register(rawApp: FastifyInstance, { pool, auth, businessCollectL
       { beforeCharacterLock: lockHooks.beforeCharacterLock },
     );
   });
-  app.post('/v1/business/upkeep', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.payBusinessUpkeep(ch, client, h)));
+  app.post('/v1/business/upkeep', { preHandler: auth }, async (req) => {
+    let limits: { maxCash: number; minimumReserve: number } | null = null;
+    if (req.body?.maxCash !== undefined && req.body?.maxCash !== null) {
+      const raw = req.body.maxCash;
+      const parsed = typeof raw === 'number'
+        ? (Number.isSafeInteger(raw) ? raw : NaN)
+        : (typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : NaN);
+      if (!Number.isSafeInteger(parsed) || parsed < 0) {
+        throw new G.GameError('business_budget', 'maxCash must be a non-negative integer.');
+      }
+      limits = { maxCash: parsed, minimumReserve: 0 };
+    }
+    return G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Business.payBusinessUpkeep(ch, client, h, limits));
+  });
   app.post('/v1/business/:id/upgrade', { preHandler: auth }, async (req) => {
     const lockHooks = createBusinessCollectLockHooks();
     return G.withCharacter(
@@ -165,20 +177,36 @@ export function register(rawApp: FastifyInstance, { pool, auth, businessCollectL
     Business.b2bBoard(pool, subOf(req)));
   app.post('/v1/business/b2b', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      Business.postB2bOrder(ch, { district: req.body?.district, itemKind: req.body?.itemKind, qty: req.body?.qty, price: req.body?.price }, client, h)));
+      Business.postB2bOrder(ch, {
+        district: req.body?.district,
+        itemKind: req.body?.itemKind,
+        goodId: req.body?.goodId,
+        qty: req.body?.qty,
+        price: req.body?.price,
+      }, client, h)));
   app.post('/v1/business/b2b/:id/fill', { preHandler: auth }, async (req) => {
     const sub = subOf(req);
-    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.fillB2bOrder(ch, req.params.id, client, h), {
-      beforeCharacterLock: async (client: PoolClientLike) => {
-        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [sub])).rows[0];
-        const ordRow = (await client.query('SELECT buyer_account FROM business_b2b_orders WHERE id=$1', [req.params.id])).rows[0];
-        const buyerRow = ordRow?.buyer_account
-          ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [ordRow.buyer_account])).rows[0]
-          : null;
-        const ids = [...new Set([meRow?.id, buyerRow?.id].filter(Boolean))].sort();
-        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+    const prelocked = new Set<string>();
+    return G.withCharacter(
+      pool,
+      sub,
+      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.fillB2bOrder(ch, req.params.id, client, h, prelocked),
+      {
+        beforeCharacterLock: async (client: PoolClientLike) => {
+          prelocked.clear();
+          const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [sub])).rows[0];
+          const ordRow = (await client.query('SELECT buyer_account FROM business_b2b_orders WHERE id=$1', [req.params.id])).rows[0];
+          const buyerRow = ordRow?.buyer_account
+            ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1', [ordRow.buyer_account])).rows[0]
+            : null;
+          const ids = [...new Set([meRow?.id, buyerRow?.id].filter(Boolean).map(String))].sort();
+          for (const cid of ids) {
+            await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+            prelocked.add(cid);
+          }
+        },
       },
-    });
+    );
   });
   app.post('/v1/business/b2b/:id/cancel', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.cancelB2bOrder(ch, req.params.id, client, h)));

@@ -471,6 +471,57 @@ export async function v4OracleHealth(pool: DbPool, opts: DomainValue = {}) {
   }
 }
 
+async function checkSubmittedUnblock(
+  open: { tx_hash?: string | null; nonce?: string | number | null; claimed_at?: string | Date | null; sent_at?: string | Date | null },
+  config: { leaseMs: number },
+  clients: {
+    account?: { address?: string } | null;
+    walletClient?: { account?: { address?: string } | null } | null;
+    publicClient?: {
+      getTransactionCount?: (args: { address: string; blockTag: 'latest' }) => Promise<number | bigint>;
+      getTransactionReceipt?: (args: { hash: string }) => Promise<unknown>;
+      getTransaction?: (args: { hash: string }) => Promise<unknown>;
+    } | null;
+  },
+  nowMs: number,
+): Promise<{ state: 'replaced' | 'failed'; reason: string } | null> {
+  const addr = clients.account?.address || clients.walletClient?.account?.address;
+  if (addr && open.nonce != null && typeof clients.publicClient?.getTransactionCount === 'function') {
+    try {
+      const minedNonce = Number(await clients.publicClient.getTransactionCount({ address: addr, blockTag: 'latest' }));
+      if (minedNonce > Number(open.nonce)) {
+        let existingRcpt: unknown = null;
+        if (open.tx_hash && typeof clients.publicClient?.getTransactionReceipt === 'function') {
+          try { existingRcpt = await clients.publicClient.getTransactionReceipt({ hash: open.tx_hash }); } catch { existingRcpt = null; }
+        }
+        if (!existingRcpt) {
+          return {
+            state: 'replaced',
+            reason: `nonce ${open.nonce} was consumed by another transaction (latest nonce ${minedNonce})`,
+          };
+        }
+      }
+    } catch { /* RPC lookup optional */ }
+  }
+  const openAgeMs = open.claimed_at ? nowMs - new Date(open.claimed_at).getTime() : NaN;
+  const sentAgeMs = open.sent_at ? nowMs - new Date(open.sent_at).getTime() : openAgeMs;
+  if (open.tx_hash && Number.isFinite(sentAgeMs) && sentAgeMs >= config.leaseMs
+    && typeof clients.publicClient?.getTransaction === 'function') {
+    try {
+      const mempoolTx = await clients.publicClient.getTransaction({ hash: open.tx_hash });
+      if (!mempoolTx) {
+        return { state: 'failed', reason: 'submitted update transaction was evicted from the mempool before confirmation' };
+      }
+    } catch (err: unknown) {
+      if ((err as { name?: string } | null)?.name === 'TransactionNotFoundError') {
+        return { state: 'failed', reason: 'submitted update transaction was evicted from the mempool before confirmation' };
+      }
+      /* otherwise keep pending if RPC failed */
+    }
+  }
+  return null;
+}
+
 export async function runV4OracleKeeper(pool: DbPool, opts: DomainValue = {}) {
   let config: DomainValue;
   try { config = opts.config || v4OracleConfig(opts.env || process.env, { write: !opts.clients }); }
@@ -502,6 +553,24 @@ export async function runV4OracleKeeper(pool: DbPool, opts: DomainValue = {}) {
               journal: await journalForBaseline(pool, snapshot.oracleAddress, journalBaseline(snapshot)),
             }) };
           }
+          if (receipt.state === 'reverted' || receipt.state === 'replaced') {
+            return { action: receipt.state, txHash: receipt.txHash, health: classifyV4OracleHealth({
+              ...snapshot, keeperConfigured: true,
+              journal: await journalForBaseline(pool, snapshot.oracleAddress, journalBaseline(snapshot)),
+            }) };
+          }
+          const unblocked = await checkSubmittedUnblock(open, config, clients, opts.nowMs ?? Date.now());
+          if (unblocked) {
+            await markJournal(pool, open, { status: unblocked.state, last_error: unblocked.reason });
+            return { action: unblocked.state, txHash: open.tx_hash, health: classifyV4OracleHealth({
+              ...snapshot, keeperConfigured: true,
+              journal: await journalForBaseline(pool, snapshot.oracleAddress, journalBaseline(snapshot)),
+            }) };
+          }
+          return { action: 'pending', txHash: receipt.txHash || open.tx_hash, health: classifyV4OracleHealth({
+            ...snapshot, keeperConfigured: true,
+            journal: await journalForBaseline(pool, snapshot.oracleAddress, journalBaseline(snapshot)),
+          }) };
         }
         await markJournal(pool, open, { status: 'superseded', last_error: null });
       } else {
@@ -523,45 +592,11 @@ export async function runV4OracleKeeper(pool: DbPool, opts: DomainValue = {}) {
           if (receipt.state === 'pending' && open.status === 'submitted') {
             // Reconcile dropped or externally replaced 'submitted' transactions so they cannot
             // permanently wedge the baseline after nonce advancement or mempool eviction.
-            let unblockedState: string | null = null;
-            let unblockedReason: string | null = null;
-            const addr = clients.account?.address || clients.walletClient?.account?.address;
-            if (addr && open.nonce != null && typeof clients.publicClient?.getTransactionCount === 'function') {
-              try {
-                const minedNonce = Number(await clients.publicClient.getTransactionCount({ address: addr, blockTag: 'latest' }));
-                if (minedNonce > Number(open.nonce)) {
-                  let existingRcpt: DomainValue = null;
-                  if (typeof clients.publicClient?.getTransactionReceipt === 'function') {
-                    try { existingRcpt = await clients.publicClient.getTransactionReceipt({ hash: open.tx_hash }); } catch { existingRcpt = null; }
-                  }
-                  if (!existingRcpt) {
-                    unblockedState = 'replaced';
-                    unblockedReason = `nonce ${open.nonce} was consumed by another transaction (latest nonce ${minedNonce})`;
-                  }
-                }
-              } catch { /* RPC lookup optional */ }
-            }
-            const sentAgeMs = open.sent_at ? (opts.nowMs ?? Date.now()) - new Date(open.sent_at).getTime() : openAgeMs;
-            if (!unblockedState && Number.isFinite(sentAgeMs) && sentAgeMs >= config.leaseMs
-              && typeof clients.publicClient?.getTransaction === 'function') {
-              try {
-                const mempoolTx = await clients.publicClient.getTransaction({ hash: open.tx_hash });
-                if (!mempoolTx) {
-                  unblockedState = 'failed';
-                  unblockedReason = 'submitted update transaction was evicted from the mempool before confirmation';
-                }
-              } catch (err: DomainValue) {
-                if (err?.name === 'TransactionNotFoundError') {
-                  unblockedState = 'failed';
-                  unblockedReason = 'submitted update transaction was evicted from the mempool before confirmation';
-                }
-                /* otherwise keep pending if RPC failed */
-              }
-            }
-            if (unblockedState) {
-              await markJournal(pool, open, { status: unblockedState, last_error: unblockedReason });
+            const unblocked = await checkSubmittedUnblock(open, config, clients, opts.nowMs ?? Date.now());
+            if (unblocked) {
+              await markJournal(pool, open, { status: unblocked.state, last_error: unblocked.reason });
               const journal = await journalForBaseline(pool, snapshot.oracleAddress, journalBaseline(snapshot));
-              return { action: unblockedState, txHash: open.tx_hash, health: classifyV4OracleHealth({
+              return { action: unblocked.state, txHash: open.tx_hash, health: classifyV4OracleHealth({
                 ...snapshot, keeperConfigured: true, journal,
               }) };
             }

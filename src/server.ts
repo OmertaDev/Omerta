@@ -145,13 +145,10 @@ import { arenaBoard, cityBlotterBoard, cityPaperBoard } from './arena.ts';
 import {
   type AgentActionLockHooks,
   buildAgentActionLockHooks,
-  businessCollectLockHooks,
   performAgentAction,
-  syndicateRoundsLockHooks,
-  territoryBondLockHooks,
   welsherDebtsLockHooks,
 } from './agent-dispatch.ts';
-import { agentTurn, CAPO_DISCRETIONARY_KINDS, characterStateFingerprint, forgetTurnToken, lookupTurnToken, rememberTurnToken, verifyTurnToken } from './agentturn.ts';
+import { agentTurn, characterStateFingerprint, forgetTurnToken, isCapoSpendCappedKind, lookupTurnToken, rememberTurnToken, verifyTurnToken } from './agentturn.ts';
 import { cityWireLine, postCityWire } from './citywire.ts';
 import { bulletinPublic } from './bulletin.ts';
 import { rateLimitsEnabled, initRateLimiter, closeRateLimiter, checkRateLimit, checkAuthRateLimit, checkReadLimit, checkPublicRateLimit, checkObservationLimit } from './ratelimit.ts';
@@ -1324,6 +1321,7 @@ export async function buildServer() {
     return { body, code };
   };
   app.get('/health', { logLevel: 'silent' }, async (req: DomainValue, reply: DomainValue) => {
+    reply.header('cache-control', 'no-store');
     if (Date.now() - healthAt >= healthTtl()) {
       healthInFlight ||= checkHealth()
         .then((r: DomainValue) => { healthAt = Date.now(); healthBody = r.body; healthCode = r.code; })
@@ -1598,9 +1596,18 @@ export async function buildServer() {
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
     }
-    // BLUE-TEAM H4: a KEYLESS /v1 GET (no valid token) used to `catch { return }` here — UNTHROTTLED.
+    // BLUE-TEAM H4: a KEYLESS /v1 GET (no valid token) — and R3-H3-003: keyless public /v1/* GET
+    // routes (!route?.hasAuth) ALWAYS enforce per-IP checkPublicRateLimit so rotating free guest JWTs
+    // cannot amplify public route budgets.
     if (rateLimitsEnabled() && (req.method === 'GET' || req.method === 'HEAD')
       && p.startsWith('/v1') && !p.startsWith('/v1/mod') && !isGatewayAuthRoute(req, p)) {
+      const route = routeRegistryMap.get(`GET ${p}`);
+      if (!route?.hasAuth) {
+        const pubLimited = await checkPublicRateLimit({ ip: req.clientIp });
+        if (pubLimited) return reply.code(429).header('retry-after', pubLimited.retryAfter)
+          .send({ error: 'rate_limited', retryAfter: pubLimited.retryAfter });
+        return;
+      }
       let authed = true;
       try { await verifyJwtOnce(req); } catch { authed = false; }
       if (authed) {
@@ -1725,6 +1732,18 @@ export async function buildServer() {
       } catch (e: DomainValue) {
         console.error('idempotency: response decode failed — key left in-progress, value may have committed', e?.message);
         return payload;
+      }
+      // R3-H3-012: never persist one-time webhook signingSecret in the 24h idempotency replay table.
+      if (req.method === 'POST' && canonicalUrlPath(req) === '/v1/agent/webhooks' && storedPayload) {
+        try {
+          const parsed = JSON.parse(storedPayload);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'signingSecret' in parsed) {
+            const { signingSecret: _redacted, ...safeBody } = parsed;
+            storedPayload = JSON.stringify({ ...safeBody, replayed: true });
+          }
+        } catch {
+          // non-JSON payload left unchanged
+        }
       }
       await finalizeHttpIdempotency(pool, reservation, { status: reply.statusCode, response: storedPayload })
         .catch((e: DomainValue) => console.error('idempotency: store UPDATE failed — key left in-progress, value may have committed', e?.message));
@@ -1877,9 +1896,9 @@ export async function buildServer() {
     try { await req.jwtVerify(); accountId = req.user.sub; } catch { /* unauthed start = a fresh sign-in */ }
     if (accountId) {
       const a = (await pool.query(
-        'SELECT status, token_version FROM accounts WHERE id=$1', [accountId])).rows[0];
+        'SELECT auth_provider, status, token_version FROM accounts WHERE id=$1', [accountId])).rows[0];
       const revoked = req.user.tv !== undefined && Number(req.user.tv) !== Number(a?.token_version);
-      if (!a || a.status === 'banned' || revoked) accountId = null;
+      if (!a || a.status === 'banned' || revoked || a.auth_provider !== 'guest') accountId = null;
       else tokenVersion = Number(a.token_version ?? 0);
     }
     const { url, state } = await A.xOAuthStart(pool, { accountId, invite: req.body?.inviteCode, tokenVersion });
@@ -2234,7 +2253,7 @@ export async function buildServer() {
   app.post('/v1/train', { preHandler: auth }, async (req: DomainValue) =>
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.train(ch, req.body?.stat, client, h, { reps: req.body?.reps })));
   app.post('/v1/train/:stat', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.train(ch, req.params.stat, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => G.train(ch, req.params.stat, client, h, { reps: req.body?.reps })));
   // THE REGIMEN — the expanded gym: five disciplines on the SAME train_at clock + NPC trainer drills
   app.get('/v1/regimen', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => RG.regimenBoard(ch, client, h)));
@@ -2535,7 +2554,7 @@ export async function buildServer() {
       windowHours: SECRETS.EXTORT_WINDOW_MS / 3600e3,
       kinds: Object.entries(SECRETS.KINDS).map(([id, k]: DomainValue) => ({ id, name: k.name, hushCap: k.hushCap, exposeHeat: k.exposeHeat })) },
     walletConnect: process.env.WALLETCONNECT_PROJECT_ID
-      ? { projectId: process.env.WALLETCONNECT_PROJECT_ID, chainId: Number(process.env.CHAIN_ID) || 4663 }
+      ? { projectId: process.env.WALLETCONNECT_PROJECT_ID, chainId: Number(process.env.CHAIN_ID) || 57073 }
       : null,
     auth: { xOAuth: A.xOAuthConfigured(), emailAuth: A.emailAuthConfigured() },
 
@@ -2651,7 +2670,7 @@ export async function buildServer() {
       }),
     });
   });
-  registerBusinesses(app, { pool, auth, businessCollectLockHooks });
+  registerBusinesses(app, { pool, auth });
 
   registerSpeakeasy(app, { pool, auth });
 
@@ -2687,7 +2706,6 @@ export async function buildServer() {
     pool,
     auth,
     baseUrl,
-    syndicateRoundsLockHooks,
     agentSseStreams,
     agentSseMaxPerAccount: AGENT_SSE_MAX_PER_ACCOUNT,
   });
@@ -2713,12 +2731,15 @@ export async function buildServer() {
   app.get('/v1/day', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Day.dayBoard(client, ch, h)));
 
-  app.post('/v1/day/collect-all', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+  app.post('/v1/day/collect-all', { preHandler: auth }, async (req: DomainValue) => {
+    const hooks = Syndicate.createSyndicateRoundsLockHooks();
+    return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       Syndicate.collectAllPassive(ch, client, h, {
         collectKitchen: K.collect,
         collectSov: Sov.collectSov,
-      }), syndicateRoundsLockHooks));
+        prelockedCharIds: hooks.prelockedCharIds,
+      }), hooks);
+  });
 
   app.get('/v1/payroll', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Payroll.payrollBoard(ch, client, h)));
@@ -2807,7 +2828,6 @@ export async function buildServer() {
     'business_upkeep',
     'business_produce',
     'business_stock',
-    'convoy_collect',
     'hotloot_equip',
     'hotloot_activate',
     'hotloot_salvage',
@@ -2959,7 +2979,7 @@ export async function buildServer() {
       throw err;
     }
     const spentCash = Math.max(0, Math.floor(Number(action.cost?.cash || 0)));
-    if (spentCash > 0 && CAPO_DISCRETIONARY_KINDS.has(String(action.kind || ''))) {
+    if (spentCash > 0 && isCapoSpendCappedKind(action.kind)) {
       await client.query(
         `UPDATE capo_directives
             SET spent_today = CASE WHEN spent_day = $2 THEN spent_today + $3 ELSE $3 END,
@@ -3041,7 +3061,10 @@ export async function buildServer() {
       || actionId.startsWith('concession:bid:')
       || actionId.startsWith('loan:bounty:')
       || actionId.startsWith('wg:market:fill:')
-      || actionId.startsWith('convoy:collect:'),
+      || /^convoy:[^:]+:collect$/.test(actionId)
+      || actionId.startsWith('convoy:collect:')
+      || actionId.startsWith('gang:tribute:')
+      || actionId.startsWith('gang:war:action:'),
     );
     if (needsCrossAccountCheck) {
       const preTurn = await readAgentTurn(req.user.sub, { compact });
@@ -3217,25 +3240,52 @@ export async function buildServer() {
           : 'contracts'
   );
   app.get('/v1/blotter/stream', async (req: DomainValue, reply: DomainValue) => {
-    let abortedEarly = false;
-    const onEarlyClose = () => { abortedEarly = true; };
-    req.raw.on('close', onEarlyClose);
-    const snapshot = await cityBlotterBoard(pool, { baseUrl, limit: req.query?.limit || 30 });
-    req.raw.off('close', onEarlyClose);
+    const normLimit = Math.max(1, Math.min(50, Math.floor(Number(req.query?.limit) || 30)));
     const wantSse = String(req.headers?.accept || '').includes('text/event-stream')
       || String(req.query?.stream || '') === '1'
       || String(req.query?.once || '') === '1';
     if (!wantSse) {
-      return { ...snapshot, streamAvailable: true, sseHeader: 'Accept: text/event-stream' };
+      return sendCachedJson(req, reply, {
+        key: `v1:blotter:stream:${baseUrl}:${normLimit}`,
+        ttlMs: publicCacheTtlMs(15_000),
+        cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+        compute: async () => ({
+          ...(await cityBlotterBoard(pool, { baseUrl, limit: normLimit })),
+          streamAvailable: true,
+          sseHeader: 'Accept: text/event-stream',
+        }),
+      });
     }
-    if (abortedEarly || req.raw.destroyed || reply.raw.destroyed) return;
     const ipKey = String(req.clientIp || req.ip || 'unknown');
     const ipCount = blotterSseByIp.get(ipKey) || 0;
     if (activeBlotterSse >= BLOTTER_SSE_MAX || ipCount >= BLOTTER_SSE_MAX_PER_IP) {
       return reply.code(503).send({ error: 'busy', message: 'Public blotter stream is at capacity — poll /v1/blotter instead.' });
     }
+    // Reserve SSE capacity BEFORE running multi-query cityBlotterBoard so concurrent opens cannot bypass caps.
     activeBlotterSse++;
     blotterSseByIp.set(ipKey, ipCount + 1);
+    const releaseSlot = () => {
+      activeBlotterSse = Math.max(0, activeBlotterSse - 1);
+      const cur = (blotterSseByIp.get(ipKey) || 1) - 1;
+      if (cur <= 0) blotterSseByIp.delete(ipKey);
+      else blotterSseByIp.set(ipKey, cur);
+    };
+    let abortedEarly = false;
+    const onEarlyClose = () => { abortedEarly = true; };
+    req.raw.on('close', onEarlyClose);
+    let snapshot: DomainValue;
+    try {
+      snapshot = await cityBlotterBoard(pool, { baseUrl, limit: normLimit });
+    } catch (err) {
+      req.raw.off('close', onEarlyClose);
+      releaseSlot();
+      throw err;
+    }
+    req.raw.off('close', onEarlyClose);
+    if (abortedEarly || req.raw.destroyed || reply.raw.destroyed) {
+      releaseSlot();
+      return;
+    }
     let closed = false;
     let hb: DomainValue = null;
     let onStreet: DomainValue = null;

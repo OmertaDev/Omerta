@@ -134,21 +134,29 @@ export async function recordStockBuy(pool: DbPool, { ref, ticker, units, ethSpen
 const KEEPER_LOCK_CLASS = 0x53544b01;  // 'STK'+1 — the SPEND side; allocateStock's 0x53544b00 is the OWED side
 export async function runStockBuyback(pool: DbPool, opts: DomainValue = {}) {
   let lockConn: DomainValue = null;
+  let acquisitionKnown = !process.env.DATABASE_URL;
   let locked = false;
   try {
     if (process.env.DATABASE_URL) {
       lockConn = await pool.connect();
-      const got = (await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [KEEPER_LOCK_CLASS, 0])).rows[0].ok;
+      const got = (await lockConn.query('SELECT pg_try_advisory_lock($1,$2) AS ok', [KEEPER_LOCK_CLASS, 0])).rows[0]?.ok;
+      acquisitionKnown = true;
       if (!got) return { bought: false, reason: 'locked' };
       locked = true;
     }
     return await runStockBuybackInner(pool, opts);
   } finally {
     if (lockConn) {
+      let discard = !acquisitionKnown;
       if (locked) {
-        await lockConn.query('SELECT pg_advisory_unlock($1,$2)', [KEEPER_LOCK_CLASS, 0]).catch(() => {});
+        try {
+          const unlocked = await lockConn.query('SELECT pg_advisory_unlock($1,$2) AS unlocked', [KEEPER_LOCK_CLASS, 0]);
+          if (unlocked?.rows?.[0]?.unlocked === false) discard = true;
+        } catch {
+          discard = true;
+        }
       }
-      lockConn.release();
+      lockConn.release(discard || undefined);
     }
   }
 }

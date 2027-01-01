@@ -10,7 +10,14 @@ const ZERO_SALT = '0x00000000000000000000000000000000000000000000000000000000000
 const num = (n: DomainValue) => Number(n || 0);
 const round6 = (n: DomainValue) => Math.round(n * 1e6) / 1e6;
 const STOCK_RPC_TIMEOUT_MS = Number(process.env.STOCK_RPC_TIMEOUT_MS || 15_000);
-const STOCK_KEEPER_LOCK_CLASS = 0x53544b01; // 'STK'+1 — cross-replica serialization
+const STOCK_KEEPER_LOCK_CLASS = 0x53544b02; // 'STK'+2 — distinct from allocateStock (0x53544b00) and runStockBuyback (0x53544b01)
+
+function strictChainId(raw: string | undefined = process.env.CHAIN_ID): number | null {
+  const s = String(raw ?? '').trim();
+  if (!/^[1-9]\d*$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
 
 // Floor decimal string strictly DOWN to at most `decimals` fractional digits so viem's parseUnits
 // never rounds half-up and over-delivers tokens with < 6 decimals.
@@ -103,15 +110,15 @@ async function resolveTbaOnchain(tokenId: DomainValue) {
   const rpc = process.env.CHAIN_RPC_URL;
   const deedAddr = process.env.STREET_DEED_ADDRESS;
   const impl = process.env.ERC6551_ACCOUNT_IMPL;
-  const chainId = process.env.CHAIN_ID;
-  if (!rpc || !deedAddr || !impl || !chainId) return null;
+  const chainId = strictChainId();
+  if (!rpc || !deedAddr || !impl || chainId === null) return null;
   const { createPublicClient, http, isAddress, getAddress } = await import('viem');
   if (!isAddress(deedAddr) || !isAddress(impl)) return null;
   const registry = process.env.ERC6551_REGISTRY || CANONICAL_6551_REGISTRY;
   if (!isAddress(registry)) return null;
   const client = createPublicClient({ transport: http(rpc, { timeout: STOCK_RPC_TIMEOUT_MS }) });
   try {
-    if (Number(chainId) !== Number(await client.getChainId())) return null;   // wrong-chain guard
+    if (chainId !== Number(await client.getChainId())) return null;   // wrong-chain guard
     const abi = [{ type: 'function', name: 'account', stateMutability: 'view',
       inputs: [
         { name: 'implementation', type: 'address' }, { name: 'salt', type: 'bytes32' },
@@ -156,7 +163,7 @@ export async function vaultHistoryFor(client: PoolClientLike, names: DomainValue
   const ids = [...byToken.keys()];
   const rows = (await client.query(
     `SELECT deed_token_id, ticker, units, tba FROM stock_deliveries
-       WHERE tx_hash IS NOT NULL AND deed_token_id IN (${ids.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',')})`,
+       WHERE status='delivered' AND tx_hash IS NOT NULL AND deed_token_id IN (${ids.map((_: DomainValue, i: DomainValue) => `$${i + 1}`).join(',')})`,
     ids)).rows;
   for (const r of rows) {
     const name = byToken.get(String(r.deed_token_id));
@@ -258,20 +265,21 @@ export async function stageStockDelivery(pool: DbPool, { epochId, accountId, tic
   try {
     await client.query('BEGIN');
     const existing = (await client.query(
-      'SELECT status, tba, deed_token_id, sent_at FROM stock_deliveries WHERE delivery_id=$1 FOR UPDATE', [deliveryId])).rows[0];
+      'SELECT status, tba, deed_token_id, sent_at, tx_hash FROM stock_deliveries WHERE delivery_id=$1 FOR UPDATE', [deliveryId])).rows[0];
     if (existing) {
-      // Never rewrite tba/deed_token_id once a pending delivery has already been claimed/sent on-chain.
-      if (existing.status === 'pending' && !existing.sent_at
+      // Never rewrite tba/deed_token_id once a pending delivery has already been claimed, signed, or sent on-chain.
+      const locked = Boolean(existing.sent_at || existing.tx_hash);
+      if (existing.status === 'pending' && !locked
         && (String(existing.tba || '') !== String(tgt.tba) || String(existing.deed_token_id || '') !== String(tgt.deedTokenId))) {
         await client.query(
-          "UPDATE stock_deliveries SET tba=$2, deed_token_id=$3 WHERE delivery_id=$1 AND status='pending' AND sent_at IS NULL",
+          "UPDATE stock_deliveries SET tba=$2, deed_token_id=$3 WHERE delivery_id=$1 AND status='pending' AND sent_at IS NULL AND tx_hash IS NULL",
           [deliveryId, tgt.tba, tgt.deedTokenId]);
       }
       await client.query('COMMIT');
       return {
         staged: false, duplicate: true, deliveryId, status: existing.status,
-        tba: existing.sent_at ? existing.tba : tgt.tba,
-        deedTokenId: existing.sent_at ? existing.deed_token_id : tgt.deedTokenId,
+        tba: locked ? existing.tba : tgt.tba,
+        deedTokenId: locked ? existing.deed_token_id : tgt.deedTokenId,
       };
     }
     const lockedAlloc = (await client.query(
@@ -297,10 +305,43 @@ export async function stageStockDelivery(pool: DbPool, { epochId, accountId, tic
   } finally { client.release(); }
 }
 
-export async function confirmStockDelivered(pool: DbPool, { deliveryId, txHash }: DomainValue = {}) {
+export async function confirmStockDelivered(pool: DbPool, { deliveryId, txHash, units, to }: DomainValue = {}) {
   const id = String(deliveryId || '').trim();
   if (!id) throw new GameError('delivery_id', 'confirm needs a deliveryId.');
   if (!txHash) throw new GameError('tx', 'confirm needs the on-chain txHash.');
+  let parsedUnits: number | null = null;
+  if (units !== undefined && units !== null) {
+    const u = round6(num(units));
+    if (!(Number.isFinite(u) && u > 0)) {
+      throw new GameError('units', 'confirm requires positive delivered units.');
+    }
+    parsedUnits = u;
+  }
+  const resolvedTo = to !== undefined && to !== null && String(to).trim() !== '' ? String(to).trim() : null;
+  let resolvedDeedTokenId: string | null = null;
+  if (resolvedTo) {
+    const preRow = (await pool.query('SELECT tba, deed_token_id FROM stock_deliveries WHERE delivery_id=$1', [id])).rows[0];
+    if (preRow && String(preRow.tba || '').toLowerCase() !== resolvedTo.toLowerCase()) {
+      const prior = (await pool.query(
+        'SELECT deed_token_id FROM stock_deliveries WHERE lower(tba)=lower($1) LIMIT 1',
+        [resolvedTo],
+      )).rows[0];
+      if (prior?.deed_token_id) {
+        resolvedDeedTokenId = String(prior.deed_token_id);
+      } else {
+        const deeds = (await pool.query(
+          'SELECT onchain_token_id FROM street_deeds WHERE onchain_token_id IS NOT NULL',
+        )).rows;
+        for (const d of deeds) {
+          const candidate = await resolveTba(String(d.onchain_token_id));
+          if (candidate && String(candidate).toLowerCase() === resolvedTo.toLowerCase()) {
+            resolvedDeedTokenId = String(d.onchain_token_id);
+            break;
+          }
+        }
+      }
+    }
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -308,19 +349,25 @@ export async function confirmStockDelivered(pool: DbPool, { deliveryId, txHash }
     if (!row) { await client.query('COMMIT'); return { confirmed: false, unknown: true }; }
     if (row.status === 'delivered') { await client.query('COMMIT'); return { confirmed: false, duplicate: true }; }
     if (row.status !== 'pending') { await client.query('COMMIT'); return { confirmed: false, notPending: true, status: row.status }; }
-    await client.query("UPDATE stock_deliveries SET status='delivered', tx_hash=$2 WHERE delivery_id=$1", [id, txHash]);
+    const deliveredUnits = parsedUnits ?? round6(num(row.units));
+    const finalTba = resolvedTo ?? row.tba;
+    const finalDeedTokenId = resolvedDeedTokenId ?? row.deed_token_id;
+    await client.query(
+      "UPDATE stock_deliveries SET status='delivered', tx_hash=$2, units=$3, tba=$4, deed_token_id=$5 WHERE delivery_id=$1",
+      [id, txHash, deliveredUnits, finalTba, finalDeedTokenId]);
+    _signedDeliveryById.delete(id);
     const tkU = String(row.ticker).toUpperCase();
     const a = (await client.query(
       'SELECT units, delivered_units FROM stock_allocations WHERE epoch_id=$1 AND account_id=$2 AND ticker=$3 FOR UPDATE',
       [row.epoch_id, row.account_id, tkU])).rows[0];
     if (a) {
-      const done = round6(num(a.delivered_units) + num(row.units));
+      const done = round6(num(a.delivered_units) + deliveredUnits);
       await client.query(
         'UPDATE stock_allocations SET delivered_units=$4, delivered=$5 WHERE epoch_id=$1 AND account_id=$2 AND ticker=$3',
         [row.epoch_id, row.account_id, tkU, done, done >= num(a.units)]);
     }
     await client.query('COMMIT');
-    return { confirmed: true, ticker: String(row.ticker).toUpperCase(), units: round6(num(row.units)) };
+    return { confirmed: true, ticker: String(row.ticker).toUpperCase(), units: deliveredUnits, tba: finalTba, deedTokenId: finalDeedTokenId };
   } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
 }
@@ -373,7 +420,7 @@ export function stockTokenAddresses() {
   } catch { return {}; }                                 // a malformed env reads as "no addresses" — every ticker skips by name
 }
 export const deliveryKeeperReady = () =>
-  !!(process.env.CHAIN_RPC_URL && process.env.STOCK_VAULT_ADDRESS && process.env.STOCK_KEEPER_PK);
+  !!(process.env.CHAIN_RPC_URL && process.env.STOCK_VAULT_ADDRESS && process.env.STOCK_KEEPER_PK && strictChainId() !== null);
 
 export async function runStockDeliveryKeeper(pool: DbPool, opts: DomainValue = {}) {
   const seamed = _sendDeliver !== sendDeliverOnchain;
@@ -389,11 +436,42 @@ export async function runStockDeliveryKeeper(pool: DbPool, opts: DomainValue = {
     const tokens = opts.tokens || await approvedStockTokenAddressMap(pool);
     const plan = await planStockDeliveries(pool);
     const out: DomainRow = { dormant: false, sent: [], skipped: [] };
+    let decimalsClient: unknown = opts.publicClient || null;
+    if (!decimalsClient && !seamed && process.env.CHAIN_RPC_URL) {
+      const { createPublicClient, http } = await import('viem');
+      decimalsClient = createPublicClient({ transport: http(process.env.CHAIN_RPC_URL, { timeout: STOCK_RPC_TIMEOUT_MS }) });
+    }
+    const resolveDecimalsFor = async (ticker: string, tokenAddr: string): Promise<number | null> => {
+      if (opts.decimals && typeof opts.decimals === 'object' && ticker in opts.decimals) {
+        const d = Number(opts.decimals[ticker]);
+        return Number.isInteger(d) && d >= 0 && d <= 18 ? d : null;
+      }
+      if (decimalsClient) {
+        return await tokenDecimals(decimalsClient, getAddress(tokenAddr));
+      }
+      return null;
+    };
     for (const p of plan) {
       const token = tokens[p.ticker];
       if (!token) { out.skipped.push({ ticker: p.ticker, accountId: p.accountId, why: 'no_token_address' }); continue; }
+      let deliverableUnits = p.units;
+      try {
+        const dec = await resolveDecimalsFor(p.ticker, token);
+        if (dec !== null) {
+          const flooredStr = floorDecimalForToken(p.units, dec);
+          const flooredNum = round6(Number(flooredStr));
+          if (!(flooredNum > 0)) {
+            out.skipped.push({ ticker: p.ticker, accountId: p.accountId, units: p.units, why: 'below_token_unit' });
+            continue;
+          }
+          deliverableUnits = flooredNum;
+        }
+      } catch (e: unknown) {
+        out.skipped.push({ ticker: p.ticker, accountId: p.accountId, why: 'send_failed', error: (e as Error)?.message });
+        continue;
+      }
       let staged: DomainValue;
-      try { staged = await stageStockDelivery(pool, p); }
+      try { staged = await stageStockDelivery(pool, { ...p, units: deliverableUnits }); }
       catch (e: DomainValue) {
         if (e?.code === 'no_target') { out.skipped.push({ ticker: p.ticker, accountId: p.accountId, why: 'no_target' }); continue; }
         throw e;
@@ -403,21 +481,54 @@ export async function runStockDeliveryKeeper(pool: DbPool, opts: DomainValue = {
       const claimed = await pool.query(
         `UPDATE stock_deliveries SET sent_at=now()
           WHERE delivery_id=$1 AND status='pending' AND (sent_at IS NULL OR sent_at < $2)
-          RETURNING tba, units, ticker`, [deliveryId, cutoff]);
+          RETURNING tba, units, ticker, deed_token_id, tx_hash`, [deliveryId, cutoff]);
       if (!claimed.rowCount) {
         out.skipped.push({ deliveryId, ticker: p.ticker, why: staged.status === 'simulated' ? 'simulated' : 'in_flight_or_done' });
         continue;
       }
+      let signedHash: string | null = claimed.rows[0].tx_hash ? String(claimed.rows[0].tx_hash) : null;
+      const onSigned = async ({ txHash: h }: { txHash: string }) => {
+        signedHash = h;
+        await pool.query(
+          "UPDATE stock_deliveries SET tx_hash=$2 WHERE delivery_id=$1 AND status='pending'",
+          [deliveryId, h]);
+      };
+      const onCleared = async () => {
+        signedHash = null;
+        await pool.query(
+          "UPDATE stock_deliveries SET tx_hash=NULL WHERE delivery_id=$1 AND status='pending'",
+          [deliveryId]);
+      };
       try {
         const txHash = await _sendDeliver({
           deliveryId, token, to: claimed.rows[0].tba,
           units: round6(num(claimed.rows[0].units)), ticker: p.ticker,
           epochId: p.epochId, accountId: p.accountId,
+          deedTokenId: claimed.rows[0].deed_token_id,
+          existingTxHash: signedHash,
+          onSigned,
+          onCleared,
         });
-        out.sent.push({ deliveryId, ticker: p.ticker, accountId: p.accountId, units: p.units, txHash: txHash || null });
+        if (txHash && txHash !== signedHash) {
+          await pool.query(
+            "UPDATE stock_deliveries SET tx_hash=COALESCE(tx_hash, $2) WHERE delivery_id=$1 AND status='pending'",
+            [deliveryId, txHash]);
+        }
+        out.sent.push({ deliveryId, ticker: p.ticker, accountId: p.accountId, units: round6(num(claimed.rows[0].units)), txHash: txHash || null });
       } catch (e: DomainValue) {
-        await pool.query("UPDATE stock_deliveries SET sent_at=NULL WHERE delivery_id=$1 AND status='pending'", [deliveryId]);
-        out.skipped.push({ deliveryId, ticker: p.ticker, why: 'send_failed', error: e?.message });
+        const ambiguous = Boolean(e?.broadcastAmbiguous || signedHash);
+        if (ambiguous) {
+          const persistedHash = signedHash || (typeof e?.txHash === 'string' ? e.txHash : null);
+          if (persistedHash && !signedHash) {
+            await pool.query(
+              "UPDATE stock_deliveries SET tx_hash=COALESCE(tx_hash, $2) WHERE delivery_id=$1 AND status='pending'",
+              [deliveryId, persistedHash]);
+          }
+          out.skipped.push({ deliveryId, ticker: p.ticker, why: 'broadcast_ambiguous', txHash: persistedHash, error: e?.message });
+        } else {
+          await pool.query("UPDATE stock_deliveries SET sent_at=NULL WHERE delivery_id=$1 AND status='pending' AND tx_hash IS NULL", [deliveryId]);
+          out.skipped.push({ deliveryId, ticker: p.ticker, why: e?.code === 'below_token_unit' ? 'below_token_unit' : 'send_failed', error: e?.message });
+        }
       }
     }
     return out;
@@ -436,32 +547,110 @@ export async function runStockDeliveryKeeper(pool: DbPool, opts: DomainValue = {
 const NONCE_CACHE_TTL_MS = 15_000;
 let _deliverQueue: Promise<unknown> = Promise.resolve();
 const _nextNonceBySigner = new Map<string, { nonce: number; basePending: number; since: number }>();
+interface SignedDeliveryEntry {
+  rawTx: `0x${string}`;
+  txHash: `0x${string}`;
+  nonce: number;
+  signer: string;
+  to: string;
+  units: string;
+}
+const _signedDeliveryById = new Map<string, SignedDeliveryEntry>();
 function serializeDelivery<T>(fn: () => Promise<T>): Promise<T> {
   const run = _deliverQueue.then(fn, fn);
   _deliverQueue = run.then(() => {}, () => {});
   return run;
 }
 
-async function sendDeliverOnchain({ deliveryId, token, to, units, epochId, accountId }: DomainValue) {
+const DETERMINISTIC_BROADCAST_REJECT_RE = /insufficient funds|intrinsic gas too low|execution reverted|oversized data|invalid sender|max fee per gas less than block base fee|fee cap less than block base fee/i;
+const ALREADY_KNOWN_RE = /already known|known transaction/i;
+
+async function receiptOrNull(pub: { getTransactionReceipt: (args: { hash: `0x${string}` }) => Promise<{ status?: string } | null> }, hash: `0x${string}`) {
+  try {
+    return await pub.getTransactionReceipt({ hash });
+  } catch (err: unknown) {
+    if ((err as { name?: string } | null)?.name === 'TransactionReceiptNotFoundError') return null;
+    if (/not found|could not be found/i.test(String((err as Error | null)?.message || ''))) return null;
+    throw err;
+  }
+}
+
+async function sendDeliverOnchain({ deliveryId, token, to, units, epochId, accountId, existingTxHash = null, onSigned, onCleared }: DomainValue) {
   return serializeDelivery(async () => {
     const rpc = process.env.CHAIN_RPC_URL;
     const vault = process.env.STOCK_VAULT_ADDRESS;
     const pk: DomainValue = process.env.STOCK_KEEPER_PK;
+    const chainId = strictChainId();
     if (!rpc || !vault || !pk) throw new Error('delivery keeper unconfigured');
-    const { createWalletClient, createPublicClient, http, parseUnits } = await import('viem');
+    if (chainId === null) {
+      throw new Error('delivery keeper: CHAIN_ID must be a positive integer — refusing to send');
+    }
+    const { createWalletClient, createPublicClient, encodeFunctionData, http, parseUnits } = await import('viem');
     const { privateKeyToAccount } = await import('viem/accounts');
     const pub = createPublicClient({ transport: http(rpc, { timeout: STOCK_RPC_TIMEOUT_MS }) });
-    const chainId = Number(process.env.CHAIN_ID || 0);
     const liveChainId = Number(await pub.getChainId());
-    if (chainId && chainId !== liveChainId)
+    if (chainId !== liveChainId)
       throw new Error('delivery keeper: RPC chain does not match CHAIN_ID — refusing to send');
-    const decimals = await tokenDecimals(pub, getAddress(token));
-    const chain = { id: chainId || liveChainId, name: 'omerta-chain',
+    const chain = { id: chainId, name: 'omerta-chain',
       nativeCurrency: { name: 'ETH', symbol: 'ETH', decimals: 18 },
       rpcUrls: { default: { http: [rpc] } } };
     const account = privateKeyToAccount((pk.startsWith('0x') ? pk : `0x${pk}`) as `0x${string}`);
     const wallet = createWalletClient({ account, chain, transport: http(rpc, { timeout: STOCK_RPC_TIMEOUT_MS }) });
     const signerKey = account.address.toLowerCase();
+    const idKey = String(deliveryId);
+
+    // If a signed transaction hash was already persisted for this delivery, reconcile or rebroadcast
+    // those exact signed bytes rather than allocating a fresh nonce or targeting a rewritten TBA.
+    if (existingTxHash && /^0x[0-9a-f]{64}$/i.test(String(existingTxHash))) {
+      const priorHash = String(existingTxHash) as `0x${string}`;
+      const existingReceipt = await receiptOrNull(pub, priorHash);
+      if (existingReceipt) {
+        _signedDeliveryById.delete(idKey);
+        if (existingReceipt.status === 'success') return priorHash;
+        await onCleared?.();
+        throw new Error(`delivery keeper: prior transaction ${priorHash} reverted on-chain`);
+      }
+      const cachedSigned = _signedDeliveryById.get(idKey);
+      if (cachedSigned && cachedSigned.txHash.toLowerCase() === priorHash.toLowerCase()) {
+        const minedNonce = Number(await pub.getTransactionCount({ address: account.address, blockTag: 'latest' }));
+        if (minedNonce > cachedSigned.nonce) {
+          const recheck = await receiptOrNull(pub, priorHash);
+          if (recheck?.status === 'success') {
+            _signedDeliveryById.delete(idKey);
+            return priorHash;
+          }
+          _signedDeliveryById.delete(idKey);
+          await onCleared?.();
+          throw new Error(`delivery keeper: nonce ${cachedSigned.nonce} consumed without receipt for ${priorHash}`);
+        }
+        try {
+          await pub.sendRawTransaction({ serializedTransaction: cachedSigned.rawTx });
+          return cachedSigned.txHash;
+        } catch (err: unknown) {
+          const msg = String((err as Error | null)?.message || '');
+          if (ALREADY_KNOWN_RE.test(msg)) return cachedSigned.txHash;
+          throw Object.assign(err instanceof Error ? err : new Error(msg), {
+            broadcastAmbiguous: true,
+            txHash: cachedSigned.txHash,
+          });
+        }
+      }
+      throw Object.assign(
+        new Error(`delivery keeper: persisted transaction ${priorHash} is awaiting confirmation`),
+        { broadcastAmbiguous: true, txHash: priorHash },
+      );
+    }
+
+    const decimals = await tokenDecimals(pub, getAddress(token));
+    const flooredStr = floorDecimalForToken(units, decimals);
+    const rawUnits = parseUnits(flooredStr, decimals);
+    if (rawUnits <= 0n) {
+      throw Object.assign(
+        new Error(`delivery keeper: floored units ${flooredStr} rounds to zero for ${decimals}-decimal token`),
+        { code: 'below_token_unit' },
+      );
+    }
+
     const pendingNonce = Number(await pub.getTransactionCount({ address: account.address, blockTag: 'pending' }));
     const now = Date.now();
     const cached = _nextNonceBySigner.get(signerKey);
@@ -481,50 +670,82 @@ async function sendDeliverOnchain({ deliveryId, token, to, units, epochId, accou
         _nextNonceBySigner.delete(signerKey);
       }
     }
-    const flooredStr = floorDecimalForToken(units, decimals);
-    const rawUnits = parseUnits(flooredStr, decimals);
-    if (rawUnits <= 0n) throw new Error(`delivery keeper: floored units ${flooredStr} rounds to zero for ${decimals}-decimal token`);
+
     const allocationPk = process.env.STOCK_ALLOCATION_SIGNER_PK;
-    let txHash: DomainValue;
-    try {
-      if (allocationPk) {
-        const rawTtl = Number(process.env.STOCK_AUTH_TTL_SEC ?? 900);
-        // Cap at 3540s (60s skew headroom below StockVault.MAX_AUTH_TTL = 3600s) and reject NaN.
-        const ttl = Math.min(3540, Math.max(60, Number.isFinite(rawTtl) ? Math.floor(rawTtl) : 900));
-        const message = deliveryAuthorizationMessage({
-          deliveryId, epochId, accountId, token, to, units: rawUnits,
-          deadline: BigInt(Math.floor(Date.now() / 1000) + ttl),
+    let data: `0x${string}`;
+    if (allocationPk) {
+      const rawTtl = Number(process.env.STOCK_AUTH_TTL_SEC ?? 900);
+      // Cap at 3540s (60s skew headroom below StockVault.MAX_AUTH_TTL = 3600s) and reject NaN.
+      const ttl = Math.min(3540, Math.max(60, Number.isFinite(rawTtl) ? Math.floor(rawTtl) : 900));
+      const message = deliveryAuthorizationMessage({
+        deliveryId, epochId, accountId, token, to, units: rawUnits,
+        deadline: BigInt(Math.floor(Date.now() / 1000) + ttl),
+      });
+      const signature = await privateKeyToAccount((allocationPk.startsWith('0x') ? allocationPk : `0x${allocationPk}`) as `0x${string}`)
+        .signTypedData({
+          domain: { name: 'OMERTA StockVault', version: '1', chainId: chain.id,
+            verifyingContract: getAddress(vault) },
+          types: DELIVERY_AUTHORIZATION_TYPES,
+          primaryType: 'DeliveryAuthorization',
+          message,
         });
-        const signature = await privateKeyToAccount((allocationPk.startsWith('0x') ? allocationPk : `0x${allocationPk}`) as `0x${string}`)
-          .signTypedData({
-            domain: { name: 'OMERTA StockVault', version: '1', chainId: chain.id,
-              verifyingContract: getAddress(vault) },
-            types: DELIVERY_AUTHORIZATION_TYPES,
-            primaryType: 'DeliveryAuthorization',
-            message,
-          });
-        const abi = [{ type: 'function', name: 'deliverAuthorized', stateMutability: 'nonpayable',
-          inputs: [
-            { name: 'auth', type: 'tuple', components: [
-              { name: 'deliveryId', type: 'uint256' }, { name: 'epochHash', type: 'bytes32' },
-              { name: 'accountHash', type: 'bytes32' }, { name: 'token', type: 'address' },
-              { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' },
-              { name: 'deadline', type: 'uint256' },
-            ] },
-            { name: 'signature', type: 'bytes' },
-          ], outputs: [] }];
-        txHash = await wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliverAuthorized',
-          args: [message, signature], nonce });
-      } else {
-        const abi = [{ type: 'function', name: 'deliver', stateMutability: 'nonpayable',
-          inputs: [{ name: 'deliveryId', type: 'uint256' }, { name: 'token', type: 'address' },
-            { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' }], outputs: [] }];
-        txHash = await wallet.writeContract({ address: getAddress(vault), abi, functionName: 'deliver',
-          args: [BigInt(deliveryId), getAddress(token), getAddress(to), rawUnits], nonce });
+      const abi = [{ type: 'function', name: 'deliverAuthorized', stateMutability: 'nonpayable',
+        inputs: [
+          { name: 'auth', type: 'tuple', components: [
+            { name: 'deliveryId', type: 'uint256' }, { name: 'epochHash', type: 'bytes32' },
+            { name: 'accountHash', type: 'bytes32' }, { name: 'token', type: 'address' },
+            { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' },
+            { name: 'deadline', type: 'uint256' },
+          ] },
+          { name: 'signature', type: 'bytes' },
+        ], outputs: [] }] as const;
+      data = encodeFunctionData({ abi, functionName: 'deliverAuthorized', args: [message, signature] });
+    } else {
+      const abi = [{ type: 'function', name: 'deliver', stateMutability: 'nonpayable',
+        inputs: [{ name: 'deliveryId', type: 'uint256' }, { name: 'token', type: 'address' },
+          { name: 'to', type: 'address' }, { name: 'units', type: 'uint256' }], outputs: [] }] as const;
+      data = encodeFunctionData({ abi, functionName: 'deliver', args: [BigInt(deliveryId), getAddress(token), getAddress(to), rawUnits] });
+    }
+
+    const prepared = await wallet.prepareTransactionRequest({
+      account,
+      to: getAddress(vault),
+      data,
+      value: 0n,
+      nonce,
+    });
+    const rawTx = await wallet.signTransaction({ ...prepared, account });
+    const txHash = keccak256(rawTx);
+    _signedDeliveryById.set(idKey, { rawTx, txHash, nonce, signer: signerKey, to: getAddress(to), units: flooredStr });
+    await onSigned?.({ txHash, rawTx, nonce });
+
+    try {
+      const sentHash = await pub.sendRawTransaction({ serializedTransaction: rawTx });
+      if (sentHash && sentHash.toLowerCase() !== txHash.toLowerCase()) {
+        throw Object.assign(new Error(`delivery keeper: RPC returned ${sentHash} for signed ${txHash}`), {
+          broadcastAmbiguous: true,
+          txHash,
+        });
       }
-    } catch (e: DomainValue) {
+    } catch (e: unknown) {
+      const msg = String((e as Error | null)?.message || '');
+      if (ALREADY_KNOWN_RE.test(msg)) {
+        _nextNonceBySigner.set(signerKey, { nonce: nonce + 1, basePending, since });
+        return txHash;
+      }
       _nextNonceBySigner.delete(signerKey);
-      throw e;
+      if (DETERMINISTIC_BROADCAST_REJECT_RE.test(msg)) {
+        const rcpt = await receiptOrNull(pub, txHash).catch(() => null);
+        if (!rcpt) {
+          _signedDeliveryById.delete(idKey);
+          await onCleared?.();
+          throw e;
+        }
+      }
+      throw Object.assign(e instanceof Error ? e : new Error(msg), {
+        broadcastAmbiguous: true,
+        txHash,
+      });
     }
     _nextNonceBySigner.set(signerKey, { nonce: nonce + 1, basePending, since });
     return txHash;

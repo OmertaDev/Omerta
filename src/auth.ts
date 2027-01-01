@@ -4,7 +4,13 @@ import crypto from 'node:crypto';
 import { inviteModeEnabled, normalizeInviteCode } from './invites.ts';
 import { GameError } from './game.ts';
 import { normalizeClientIpAuthority } from './client-ip.ts';
-import { sendTransactionalEmail } from './dispatch.ts';
+import {
+  EMAIL_CONFIRM_LOCK_CLASS,
+  emailConfirmLockKey,
+  sendTransactionalEmail,
+  withEmailOwnershipLock,
+} from './dispatch.ts';
+import { checkEmailProbeLimit, rateLimitsEnabled } from './ratelimit.ts';
 
 const AUTH_TIMEOUT_MS = 10000;
 async function xApiFetch(url: DomainValue, opts: DomainValue = {}) {
@@ -293,10 +299,35 @@ export async function invalidatePendingAuthFlows(
   { preserveRecoveryCode = false }: { preserveRecoveryCode?: boolean } = {},
 ) {
   if (!accountId) return;
-  await db.query(
-    'UPDATE email_auth_codes SET consumed_at=now() WHERE account_id=$1 AND consumed_at IS NULL',
+  const acctRow = (await db.query(
+    'SELECT auth_provider, auth_subject FROM accounts WHERE id=$1',
     [accountId],
-  );
+  )).rows[0];
+  const persistRow = (await db.query(
+    'SELECT email FROM account_persistent WHERE account_id=$1 AND email_verified AND email IS NOT NULL',
+    [accountId],
+  )).rows[0];
+  const emailSet = new Set<string>();
+  if (acctRow?.auth_provider === 'email' && typeof acctRow.auth_subject === 'string') {
+    const addr = acctRow.auth_subject.trim().toLowerCase();
+    if (addr) emailSet.add(addr);
+  }
+  if (typeof persistRow?.email === 'string') {
+    const addr = persistRow.email.trim().toLowerCase();
+    if (addr) emailSet.add(addr);
+  }
+  const emails = [...emailSet];
+  if (emails.length > 0) {
+    await db.query(
+      'UPDATE email_auth_codes SET consumed_at=now() WHERE consumed_at IS NULL AND (account_id=$1 OR lower(email) = ANY($2::text[]))',
+      [accountId, emails],
+    );
+  } else {
+    await db.query(
+      'UPDATE email_auth_codes SET consumed_at=now() WHERE account_id=$1 AND consumed_at IS NULL',
+      [accountId],
+    );
+  }
   await db.query('DELETE FROM oauth_states WHERE account_id=$1', [accountId]);
   await db.query(
     'UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL',
@@ -304,6 +335,10 @@ export async function invalidatePendingAuthFlows(
   );
   await db.query(
     'UPDATE agent_cloud_shifts SET enabled=false, updated_at=now() WHERE account_id=$1 AND enabled',
+    [accountId],
+  );
+  await db.query(
+    'UPDATE agent_webhooks SET active=false WHERE account_id=$1 AND active',
     [accountId],
   );
   if (!preserveRecoveryCode) {
@@ -376,13 +411,26 @@ export async function xOAuthStart(pool: DbPool, { accountId = null, invite = nul
   if (invite != null && typeof invite !== 'string') {
     throw new GameError('invite', 'Invalid invite code.');
   }
+  let resolvedAccountId: DomainValue = accountId;
+  let resolvedTokenVersion: DomainValue = tokenVersion;
+  if (resolvedAccountId) {
+    const cur = (await pool.query(
+      'SELECT auth_provider, status, token_version FROM accounts WHERE id=$1',
+      [resolvedAccountId],
+    )).rows[0];
+    if (!cur || cur.status === 'banned' || cur.auth_provider !== 'guest'
+        || (resolvedTokenVersion != null && Number(cur.token_version) !== Number(resolvedTokenVersion))) {
+      resolvedAccountId = null;
+      resolvedTokenVersion = null;
+    }
+  }
   const safeInvite = typeof invite === 'string' && invite ? invite.slice(0, 64) : null;
   const state = b64url(crypto.randomBytes(24));
   const verifier = b64url(crypto.randomBytes(48));
   const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
   await pool.query(
     'INSERT INTO oauth_states (state, verifier, purpose, account_id, invite, token_version) VALUES ($1,$2,$3,$4,$5,$6)',
-    [state, verifier, accountId ? 'upgrade' : 'login', accountId, safeInvite, tokenVersion == null ? null : Number(tokenVersion)]);
+    [state, verifier, resolvedAccountId ? 'upgrade' : 'login', resolvedAccountId, safeInvite, resolvedTokenVersion == null ? null : Number(resolvedTokenVersion)]);
   const u = new URL('https://x.com/i/oauth2/authorize');
   u.searchParams.set('response_type', 'code');
   u.searchParams.set('client_id', String(process.env.X_CLIENT_ID || ''));
@@ -619,7 +667,23 @@ export async function startEmailAuth(
       if (!acct) throw new GameError('no_account', 'No such account.');
       if (acct.status === 'banned') throw new GameError('banned', 'This account is banned.');
       if (acct.auth_provider !== 'guest') throw new GameError('not_guest', 'Only guest accounts can upgrade to email sign-in.');
-      const taken = (await pool.query("SELECT id FROM accounts WHERE auth_provider='email' AND auth_subject=$1", [addr])).rows[0];
+      if (rateLimitsEnabled()) {
+        const limited = await checkEmailProbeLimit({ accountId: String(accountId) });
+        if (limited) {
+          throw new GameError(
+            'cooldown',
+            'Too many email link checks — wait a few minutes and try again.',
+            { cooldownSeconds: limited.retryAfter },
+          );
+        }
+      }
+      const taken = (await pool.query(
+        `SELECT 1 FROM accounts WHERE auth_provider='email' AND lower(auth_subject)=$1 AND id <> $2
+         UNION ALL
+         SELECT 1 FROM account_persistent WHERE lower(email)=$1 AND email_verified AND account_id <> $2
+         LIMIT 1`,
+        [addr, accountId],
+      )).rows[0];
       if (taken) throw new GameError('linked_elsewhere', 'That email address is already linked to another account.');
     }
     const code = String(crypto.randomInt(100000, 1000000));
@@ -708,107 +772,140 @@ export async function verifyEmailAuth(
     throw new GameError('bad_code', 'Enter the email address and 6-digit code from your inbox.');
   }
   const wantHash = hashEmailCode(addr, cleanCode);
-  const client = await pool.connect();
-  let upgradedAccountId: DomainValue = null;
-  let loginResult: { accountId: DomainValue; created: boolean } | null = null;
-  try {
-    await client.query('BEGIN');
-    const row = (await client.query(
-      `SELECT * FROM email_auth_codes
-        WHERE email=$1 AND consumed_at IS NULL AND expires_at > now()
-        ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
-      [addr],
-    )).rows[0];
-    if (!row) {
-      await client.query('ROLLBACK');
-      throw new GameError('bad_code', 'That code is expired or invalid — request a fresh one.');
-    }
-    if (Number(row.attempts || 0) >= EMAIL_CODE_MAX_ATTEMPTS) {
-      await client.query('UPDATE email_auth_codes SET consumed_at=now() WHERE id=$1', [row.id]);
-      await client.query('COMMIT');
-      throw new GameError('bad_code', 'Too many failed attempts — request a new sign-in code.');
-    }
-    const equal = row.code_hash.length === wantHash.length
-      && crypto.timingSafeEqual(Buffer.from(row.code_hash), Buffer.from(wantHash));
-    if (!equal) {
-      const nextAttempts = Number(row.attempts || 0) + 1;
-      await client.query(
-        'UPDATE email_auth_codes SET attempts=$2, consumed_at=CASE WHEN $3 THEN now() ELSE NULL END WHERE id=$1',
-        [row.id, nextAttempts, nextAttempts >= EMAIL_CODE_MAX_ATTEMPTS],
-      );
-      await client.query('COMMIT');
-      throw new GameError('bad_code', 'That 6-digit code did not match.');
-    }
-    if (row.purpose === 'upgrade' && row.account_id && callerAccountId !== row.account_id) {
-      await client.query('ROLLBACK');
-      throw new GameError('upgrade_auth_required', 'Open this upgrade code in the same signed-in guest session that requested it.');
-    }
-    if (row.purpose === 'upgrade' && row.account_id) {
-      // Perform code consumption + account upgrade + token_version rotation atomically in one transaction.
-      await upgradeAccount(client, row.account_id, { provider: 'email', subject: addr }, { rotateToken: true });
-      await client.query(
-        'UPDATE account_persistent SET email=$2, email_verified=true WHERE account_id=$1',
-        [row.account_id, addr],
-      );
-      upgradedAccountId = row.account_id;
-    } else {
-      // Validate invite and create/resolve the email account atomically before consuming the one-time code.
-      const existing = (await client.query(
-        'SELECT id, status FROM accounts WHERE auth_provider=$1 AND auth_subject=$2',
-        ['email', addr],
+  return withEmailOwnershipLock(addr, async () => {
+    const client = await pool.connect();
+    let upgradedAccountId: DomainValue = null;
+    let loginResult: { accountId: DomainValue; created: boolean } | null = null;
+    try {
+      await client.query('BEGIN');
+      if (process.env.DATABASE_URL) {
+        await client.query('SELECT pg_advisory_xact_lock($1, $2)', [EMAIL_CONFIRM_LOCK_CLASS, emailConfirmLockKey(addr)]);
+      }
+      const row = (await client.query(
+        `SELECT * FROM email_auth_codes
+          WHERE email=$1 AND consumed_at IS NULL AND expires_at > now()
+          ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+        [addr],
       )).rows[0];
-      if (existing) {
-        if (existing.status === 'banned') throw new GameError('banned', 'This account is banned.');
-        await client.query('UPDATE accounts SET last_ip=$2 WHERE id=$1', [existing.id, ip]);
-        loginResult = { accountId: existing.id, created: false };
-      } else {
-        await client.query('SAVEPOINT email_account_create');
+      if (!row) {
+        await client.query('ROLLBACK');
+        throw new GameError('bad_code', 'That code is expired or invalid — request a fresh one.');
+      }
+      if (Number(row.attempts || 0) >= EMAIL_CODE_MAX_ATTEMPTS) {
+        await client.query('UPDATE email_auth_codes SET consumed_at=now() WHERE id=$1', [row.id]);
+        await client.query('COMMIT');
+        throw new GameError('bad_code', 'Too many failed attempts — request a new sign-in code.');
+      }
+      const equal = row.code_hash.length === wantHash.length
+        && crypto.timingSafeEqual(Buffer.from(row.code_hash), Buffer.from(wantHash));
+      if (!equal) {
+        const nextAttempts = Number(row.attempts || 0) + 1;
+        await client.query(
+          'UPDATE email_auth_codes SET attempts=$2, consumed_at=CASE WHEN $3 THEN now() ELSE NULL END WHERE id=$1',
+          [row.id, nextAttempts, nextAttempts >= EMAIL_CODE_MAX_ATTEMPTS],
+        );
+        await client.query('COMMIT');
+        throw new GameError('bad_code', 'That 6-digit code did not match.');
+      }
+      if (row.purpose === 'upgrade' && row.account_id && callerAccountId !== row.account_id) {
+        await client.query('ROLLBACK');
+        throw new GameError('upgrade_auth_required', 'Open this upgrade code in the same signed-in guest session that requested it.');
+      }
+      if (row.purpose === 'upgrade' && row.account_id) {
+        const verifiedElsewhere = (await client.query(
+          'SELECT 1 FROM account_persistent WHERE lower(email)=$1 AND email_verified AND account_id <> $2 LIMIT 1',
+          [addr, row.account_id],
+        )).rowCount > 0;
+        if (verifiedElsewhere) {
+          throw new GameError('linked_elsewhere', 'That email address is already linked to another account.');
+        }
+        // Perform code consumption + account upgrade + token_version rotation atomically in one transaction.
+        await upgradeAccount(client, row.account_id, { provider: 'email', subject: addr }, { rotateToken: true });
         try {
-          await consumeInvite(client, row.invite_code);
-          const newId = crypto.randomUUID();
           await client.query(
-            `INSERT INTO accounts
-               (id, auth_provider, auth_subject, created_ip, last_ip, created_ip_authority)
-             VALUES ($1,$2,$3,$4,$4,$5)`,
-            [newId, 'email', addr, ip, normalizeClientIpAuthority(createdIpAuthority)],
+            'UPDATE account_persistent SET email=$2, email_verified=true WHERE account_id=$1',
+            [row.account_id, addr],
           );
-          await client.query('INSERT INTO account_persistent (account_id) VALUES ($1)', [newId]);
-          await client.query('RELEASE SAVEPOINT email_account_create');
-          loginResult = { accountId: newId, created: true };
         } catch (err: DomainValue) {
-          if (err?.code !== '23505') throw err;
-          await client.query('ROLLBACK TO SAVEPOINT email_account_create');
-          await client.query('RELEASE SAVEPOINT email_account_create');
-          const winner = (await client.query(
-            'SELECT id, status FROM accounts WHERE auth_provider=$1 AND auth_subject=$2',
-            ['email', addr],
-          )).rows[0];
-          if (!winner) throw err;
-          if (winner.status === 'banned') throw new GameError('banned', 'This account is banned.');
-          await client.query('UPDATE accounts SET last_ip=$2 WHERE id=$1', [winner.id, ip]);
-          loginResult = { accountId: winner.id, created: false };
+          if (err?.code === '23505') {
+            throw new GameError('linked_elsewhere', 'That email address is already linked to another account.');
+          }
+          throw err;
+        }
+        upgradedAccountId = row.account_id;
+      } else {
+        // Validate invite and create/resolve the email account atomically before consuming the one-time code.
+        const existing = (await client.query(
+          'SELECT id, status FROM accounts WHERE auth_provider=$1 AND auth_subject=$2',
+          ['email', addr],
+        )).rows[0];
+        if (existing) {
+          if (existing.status === 'banned') throw new GameError('banned', 'This account is banned.');
+          await client.query('UPDATE accounts SET last_ip=$2 WHERE id=$1', [existing.id, ip]);
+          loginResult = { accountId: existing.id, created: false };
+        } else {
+          await client.query('SAVEPOINT email_account_create');
+          try {
+            await consumeInvite(client, row.invite_code);
+            const newId = crypto.randomUUID();
+            await client.query(
+              `INSERT INTO accounts
+                 (id, auth_provider, auth_subject, created_ip, last_ip, created_ip_authority)
+               VALUES ($1,$2,$3,$4,$4,$5)`,
+              [newId, 'email', addr, ip, normalizeClientIpAuthority(createdIpAuthority)],
+            );
+            await client.query('INSERT INTO account_persistent (account_id) VALUES ($1)', [newId]);
+            await client.query('RELEASE SAVEPOINT email_account_create');
+            loginResult = { accountId: newId, created: true };
+          } catch (err: DomainValue) {
+            if (err?.code !== '23505') throw err;
+            await client.query('ROLLBACK TO SAVEPOINT email_account_create');
+            await client.query('RELEASE SAVEPOINT email_account_create');
+            const winner = (await client.query(
+              'SELECT id, status FROM accounts WHERE auth_provider=$1 AND auth_subject=$2',
+              ['email', addr],
+            )).rows[0];
+            if (!winner) throw err;
+            if (winner.status === 'banned') throw new GameError('banned', 'This account is banned.');
+            await client.query('UPDATE accounts SET last_ip=$2 WHERE id=$1', [winner.id, ip]);
+            loginResult = { accountId: winner.id, created: false };
+          }
+        }
+        // Only mark email_verified=true when no other account owns this verified email address.
+        const verifiedElsewhere = (await client.query(
+          'SELECT 1 FROM account_persistent WHERE lower(email)=$1 AND email_verified AND account_id <> $2 LIMIT 1',
+          [addr, loginResult.accountId],
+        )).rowCount > 0;
+        if (!verifiedElsewhere) {
+          await client.query('SAVEPOINT email_verify_mark');
+          try {
+            await client.query(
+              `UPDATE account_persistent
+                  SET email = COALESCE(email, $2),
+                      email_verified = CASE WHEN email IS NULL OR lower(email) = $2 THEN true ELSE email_verified END
+                WHERE account_id = $1`,
+              [loginResult.accountId, addr],
+            );
+            await client.query('RELEASE SAVEPOINT email_verify_mark');
+          } catch (err: DomainValue) {
+            if (err?.code !== '23505') throw err;
+            await client.query('ROLLBACK TO SAVEPOINT email_verify_mark');
+            await client.query('RELEASE SAVEPOINT email_verify_mark');
+          }
         }
       }
-      // Only mark email_verified=true when the stored address is empty or matches the verified login address.
-      await client.query(
-        `UPDATE account_persistent
-            SET email = COALESCE(email, $2),
-                email_verified = CASE WHEN email IS NULL OR email = $2 THEN true ELSE email_verified END
-          WHERE account_id = $1`,
-        [loginResult.accountId, addr],
-      );
+      await client.query('UPDATE email_auth_codes SET consumed_at=now() WHERE id=$1', [row.id]);
+      await client.query('COMMIT');
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
     }
-    await client.query('UPDATE email_auth_codes SET consumed_at=now() WHERE id=$1', [row.id]);
-    await client.query('COMMIT');
-  } catch (e: DomainValue) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw e;
-  } finally {
-    client.release();
-  }
 
-  if (upgradedAccountId) {
-    return { ok: true, accountId: upgradedAccountId, created: false, upgraded: true, email: addr };
-  }
-  return { ok: true, accountId: loginResult!.accountId, created: loginResult!.created, upgraded: false, email: addr };
+    if (upgradedAccountId) {
+      return { ok: true, accountId: upgradedAccountId, created: false, upgraded: true, email: addr };
+    }
+    return { ok: true, accountId: loginResult!.accountId, created: loginResult!.created, upgraded: false, email: addr };
+  });
 }

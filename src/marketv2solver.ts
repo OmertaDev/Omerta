@@ -169,7 +169,11 @@ export async function prepareMarketV2SolverAction(input: DomainValue, saved: Dom
   if (BigInt(p.deadline) !== quotedBlock.timestamp + BigInt(m.deadlineSeconds)) throw fail('plan_deadline_mismatch');
   if (BigInt(p.minimumProfit) < c.minimumProfit || BigInt(p.deadline) <= c.block.timestamp
       || BigInt(p.deadline) > c.block.timestamp + 300n) throw fail('expired_or_underfunded_plan');
-  const commitment = await c.pub.readContract({ address: c.target.address, abi: c.abi, functionName: 'commitments', args: [m.upkeep.keeper], blockNumber: c.block.number });
+  const [commitment, committedAt, commitmentTtl] = await Promise.all([
+    c.pub.readContract({ address: c.target.address, abi: c.abi, functionName: 'commitments', args: [m.upkeep.keeper], blockNumber: c.block.number }),
+    c.pub.readContract({ address: c.target.address, abi: c.abi, functionName: 'commitmentTimestamp', args: [m.upkeep.keeper], blockNumber: c.block.number }),
+    c.pub.readContract({ address: c.target.address, abi: c.abi, functionName: 'COMMITMENT_TTL', blockNumber: c.block.number }),
+  ]);
   const [committedHash, committedBlock] = commitment;
   // Compare against the contract's own block clock when exposed (handles Arbitrum Orbit L1 vs L2
   // block.number divergence while staying identical on standard EVM chains).
@@ -185,11 +189,14 @@ export async function prepareMarketV2SolverAction(input: DomainValue, saved: Dom
   } catch {
     // Keep L2 block.number — ArbSys.arbBlockNumber() tracks L2 blocks, never L1 block numbers.
   }
+  const committedAtTs = BigInt(committedAt);
+  const ttl = BigInt(commitmentTtl);
+  const commitmentExpired = committedAtTs === 0n || c.block.timestamp > committedAtTs + ttl;
   if (phase === 'execute' && (committedHash !== record.planHash || nowBlock <= BigInt(committedBlock)
-      || nowBlock > BigInt(committedBlock) + 64n)) throw fail('commitment_not_executable');
+      || commitmentExpired)) throw fail('commitment_not_executable');
   if (phase === 'commit') {
     if (committedHash !== `0x${'00'.repeat(32)}` && committedHash !== record.planHash
-        && nowBlock <= BigInt(committedBlock) + 64n) throw fail('another_live_commitment');
+        && !commitmentExpired) throw fail('another_live_commitment');
     const quote = await quoteCycle(m, c, p.alternative, p.canonicalFirst, p.amount);
     if (quote.grossProfit < BigInt(p.minimumProfit)) throw fail('profit_disappeared');
   }
@@ -197,10 +204,10 @@ export async function prepareMarketV2SolverAction(input: DomainValue, saved: Dom
   await c.pub.simulateContract({ address: c.target.address, abi: c.abi, functionName: phase, args,
     value: BigInt(value), account: m.upkeep.keeper, blockNumber: c.block.number });
   await canonicalBlock(c);
-  const day = String(c.block.timestamp / 86400n);
+  const day = `day:${c.block.timestamp / 86400n}`;
   return { chainId: m.upkeep.chainId, wallet: m.upkeep.keeper, target: c.target.address, targetCodeHash: c.target.runtimeHash,
     jobKey: `marketv2:solver:${phase}:${record.planHash}`, request: { data: encodeFunctionData({ abi: c.abi, functionName: phase, args }), value },
-    gasBudget: { key: 'market-v2-gas', period: day, limit: m.upkeep.gas.dailyBudget },
+    gasBudget: { key: 'market-v2-solver-gas', period: day, limit: m.upkeep.gas.dailyBudget },
     budgets: phase === 'execute' ? [{ key: 'market-v2-solver-collateral', period: day, limit: m.dailyCollateralBudget, amount: p.amount }] : [],
     maxGas: m.upkeep.gas.maxGas, maxFeePerGas: m.upkeep.gas.maxFeePerGas, maxPriorityFeePerGas: m.upkeep.gas.maxPriorityFeePerGas,
     confirmations: m.upkeep.gas.confirmations, accountingRequired: false,

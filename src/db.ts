@@ -419,7 +419,11 @@ function quotePgIdent(ident: string) {
 
 export async function runSqlMigrations(
   q: Queryable,
-  { migrationsDir = path.join(here, '..', 'migrations'), concurrent = false }: { migrationsDir?: string; concurrent?: boolean } = {},
+  {
+    migrationsDir = path.join(here, '..', 'migrations'),
+    concurrent = false,
+    onDiscard,
+  }: { migrationsDir?: string; concurrent?: boolean; onDiscard?: () => void } = {},
 ) {
   await q.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
     id TEXT PRIMARY KEY,
@@ -469,6 +473,8 @@ export async function runSqlMigrations(
   let statementTimeoutChanged = false;
   let lockTimeoutChanged = false;
   let discardClient = false;
+  let primaryError: unknown = null;
+  let restoreError: unknown = null;
   try {
     if (concurrent) {
       const cur = await execClient.query<{ st?: unknown; lt?: unknown }>(
@@ -537,18 +543,30 @@ export async function runSqlMigrations(
       );
       applied.push(id);
     }
+  } catch (err) {
+    primaryError = err;
+    throw err;
   } finally {
     if (statementTimeoutChanged && prevStatementTimeout !== null) {
-      await execClient.query("SELECT set_config('statement_timeout', $1, false)", [prevStatementTimeout]).catch(() => {
+      await execClient.query("SELECT set_config('statement_timeout', $1, false)", [prevStatementTimeout]).catch((err) => {
         discardClient = true;
+        if (!restoreError) restoreError = err;
       });
     }
     if (lockTimeoutChanged && prevLockTimeout !== null) {
-      await execClient.query("SELECT set_config('lock_timeout', $1, false)", [prevLockTimeout]).catch(() => {
+      await execClient.query("SELECT set_config('lock_timeout', $1, false)", [prevLockTimeout]).catch((err) => {
         discardClient = true;
+        if (!restoreError) restoreError = err;
       });
     }
-    if (checkedOut) checkedOut.release(discardClient || undefined);
+    if (checkedOut) {
+      checkedOut.release(discardClient || undefined);
+    } else if (discardClient) {
+      onDiscard?.();
+    }
+  }
+  if (!checkedOut && discardClient && !onDiscard && !primaryError && restoreError) {
+    throw restoreError;
   }
   return { applied, skipped };
 }
@@ -562,18 +580,26 @@ async function runConcurrentSqlMigrationsWithTryLock(pool: DbPool): Promise<{ ap
   for (;;) {
     const client = await pool.connect();
     let locked = false;
+    let lockAcquireInFlight = false;
     let discard = false;
     try {
+      lockAcquireInFlight = true;
       const res = await client.query<{ ok?: unknown }>('SELECT pg_try_advisory_lock($1) AS ok', [SQL_MIGRATIONS_LOCK_KEY]);
+      lockAcquireInFlight = false;
       locked = Boolean(res.rows?.[0]?.ok);
       if (locked) {
-        return await runSqlMigrations(client, { concurrent: true });
+        return await runSqlMigrations(client, {
+          concurrent: true,
+          onDiscard: () => { discard = true; },
+        });
       }
     } finally {
+      if (lockAcquireInFlight) discard = true;
       if (locked) {
-        await client.query('SELECT pg_advisory_unlock($1)', [SQL_MIGRATIONS_LOCK_KEY]).catch(() => {
-          discard = true;
-        });
+        const unlocked = await client.query<{ ok?: unknown }>('SELECT pg_advisory_unlock($1) AS ok', [SQL_MIGRATIONS_LOCK_KEY])
+          .then((r) => Boolean(r.rows?.[0]?.ok ?? true))
+          .catch(() => false);
+        if (!unlocked) discard = true;
       }
       client.release(discard || undefined);
     }
@@ -681,7 +707,13 @@ export async function resetStartingLevels(q: Queryable) {
 
 export async function migrateSchemaUnderLock(
   boot: DomainValue,
-  { schemaText = SCHEMA, compatibility = 'postgres', concurrentSqlMigrations = false, deferConcurrentSqlMigrations = false }: DomainValue = {},
+  {
+    schemaText = SCHEMA,
+    compatibility = 'postgres',
+    concurrentSqlMigrations = false,
+    deferConcurrentSqlMigrations = false,
+    onDiscard,
+  }: DomainValue = {},
 ) {
   // Fast-path: when schema_meta already matches the exact app_version + schema_sha AND the legacy receipt
   // trigger + database-wide RLS catalog checks pass via pure read-only SELECTs, skip re-running 2,246
@@ -704,7 +736,7 @@ export async function migrateSchemaUnderLock(
       const deferNow = Boolean(deferConcurrentSqlMigrations && concurrentSqlMigrations);
       const sqlMigrations = deferNow
         ? { applied: [], skipped: 0 }
-        : await runSqlMigrations(boot, { concurrent: concurrentSqlMigrations });
+        : await runSqlMigrations(boot, { concurrent: concurrentSqlMigrations, onDiscard });
       const guardOk = await verifyLegacySocialReceiptGuard(boot).then(() => true, () => false);
       const rls = guardOk ? await verifyDatabaseRls(boot, { compatibility }).catch(() => null) : null;
       if (guardOk && rls?.verified) {
@@ -737,7 +769,7 @@ export async function migrateSchemaUnderLock(
   const deferNow = Boolean(deferConcurrentSqlMigrations && concurrentSqlMigrations && hadSchemaMeta);
   const sqlMigrations = deferNow
     ? { applied: [], skipped: 0 }
-    : await runSqlMigrations(boot, { concurrent: hadSchemaMeta ? concurrentSqlMigrations : false });
+    : await runSqlMigrations(boot, { concurrent: hadSchemaMeta ? concurrentSqlMigrations : false, onDiscard });
   await migrateEconomyDailyClaims(boot);
   const socialReceiptMigration = await migrateSocialProofReceipts(boot, { timestampText: true });
   if (!socialReceiptMigration.complete) {
@@ -950,25 +982,92 @@ async function openDatabaseEngine(): Promise<DatabaseEngine> {
   return { kind: 'pglite', pool: await createPglitePool() };
 }
 
+export async function withPostgresBootSchemaLock<T>(
+  pool: DbPool,
+  {
+    statementTimeoutMs,
+    lockTimeoutMs,
+    restoreTimeoutsBeforeWork = true,
+  }: { statementTimeoutMs?: number; lockTimeoutMs?: number; restoreTimeoutsBeforeWork?: boolean },
+  fn: (boot: Queryable, markDiscard: () => void) => Promise<T>,
+): Promise<T> {
+  const boot = await pool.connect();
+  let schemaLocked = false;
+  let lockAcquireInFlight = false;
+  let timeoutsModified = false;
+  let timeoutsRestored = false;
+  let discardBoot = false;
+  const markDiscard = () => { discardBoot = true; };
+  try {
+    await boot.query("SELECT set_config('statement_timeout','0',false),set_config('lock_timeout','0',false)");
+    timeoutsModified = true;
+    lockAcquireInFlight = true;
+    await boot.query('SELECT pg_advisory_lock($1)', [SCHEMA_LOCK_KEY]);
+    lockAcquireInFlight = false;
+    schemaLocked = true;
+    if (restoreTimeoutsBeforeWork && statementTimeoutMs !== undefined && lockTimeoutMs !== undefined) {
+      await boot.query(
+        "SELECT set_config('statement_timeout',$1,false),set_config('lock_timeout',$2,false)",
+        [`${statementTimeoutMs}ms`, `${lockTimeoutMs}ms`],
+      );
+      timeoutsRestored = true;
+    }
+    return await fn(boot, markDiscard);
+  } finally {
+    if (lockAcquireInFlight) discardBoot = true;
+    if (timeoutsModified && !timeoutsRestored) {
+      if (statementTimeoutMs !== undefined && lockTimeoutMs !== undefined) {
+        await boot.query(
+          "SELECT set_config('statement_timeout',$1,false),set_config('lock_timeout',$2,false)",
+          [`${statementTimeoutMs}ms`, `${lockTimeoutMs}ms`],
+        ).then(() => {
+          timeoutsRestored = true;
+        }).catch(() => {
+          discardBoot = true;
+        });
+      } else {
+        discardBoot = true;
+      }
+    }
+    if (schemaLocked) {
+      const unlocked = await boot.query<{ ok?: unknown }>('SELECT pg_advisory_unlock($1) AS ok', [SCHEMA_LOCK_KEY])
+        .then((r) => Boolean(r.rows?.[0]?.ok ?? true))
+        .catch(() => false);
+      if (!unlocked) discardBoot = true;
+    }
+    if (timeoutsModified && !timeoutsRestored) discardBoot = true;
+    boot.release(discardBoot || undefined);
+  }
+}
+
 export async function runPreDeployMigrations() {
   const engine = await openDatabaseEngine();
   try {
     let res: Awaited<ReturnType<typeof migrateSchemaUnderLock>>;
-    const boot = await engine.pool.connect();
-    let schemaLocked = false;
-    try {
-      if (engine.kind === 'postgres') {
-        await boot.query("SELECT set_config('statement_timeout','0',false),set_config('lock_timeout','0',false)");
-        await boot.query('SELECT pg_advisory_lock($1)', [SCHEMA_LOCK_KEY]);
-        schemaLocked = true;
+    if (engine.kind === 'postgres') {
+      res = await withPostgresBootSchemaLock(
+        engine.pool,
+        {
+          statementTimeoutMs: engine.statementTimeoutMs,
+          lockTimeoutMs: engine.lockTimeoutMs,
+          restoreTimeoutsBeforeWork: false,
+        },
+        (boot, onDiscard) => migrateSchemaUnderLock(boot, {
+          concurrentSqlMigrations: true,
+          deferConcurrentSqlMigrations: true,
+          onDiscard,
+        }),
+      );
+    } else {
+      const boot = await engine.pool.connect();
+      try {
+        res = await migrateSchemaUnderLock(boot, {
+          concurrentSqlMigrations: false,
+          deferConcurrentSqlMigrations: false,
+        });
+      } finally {
+        boot.release();
       }
-      res = await migrateSchemaUnderLock(boot, {
-        concurrentSqlMigrations: engine.kind === 'postgres',
-        deferConcurrentSqlMigrations: engine.kind === 'postgres',
-      });
-    } finally {
-      if (schemaLocked) await boot.query('SELECT pg_advisory_unlock($1)', [SCHEMA_LOCK_KEY]).catch(() => {});
-      boot.release();
     }
     const sqlMigrations = res.deferredSqlMigrations
       ? await runConcurrentSqlMigrationsWithTryLock(engine.pool)
@@ -994,23 +1093,19 @@ export async function makeDb(): Promise<DbPool> {
         console.log('[db] Postgres ready (SKIP_BOOT_DDL=on — verified RLS read-only; schema managed via preDeploy db:migrate).');
         return engine.pool;
       }
-      let res: Awaited<ReturnType<typeof migrateSchemaUnderLock>>;
-      const boot = await engine.pool.connect();
-      let schemaLocked = false;
-      try {
-        await boot.query("SELECT set_config('statement_timeout','0',false),set_config('lock_timeout','0',false)");
-        await boot.query('SELECT pg_advisory_lock($1)', [SCHEMA_LOCK_KEY]);
-        schemaLocked = true;
-        await boot.query("SELECT set_config('statement_timeout',$1,false),set_config('lock_timeout',$2,false)",
-          [`${engine.statementTimeoutMs}ms`, `${engine.lockTimeoutMs}ms`]);
-        res = await migrateSchemaUnderLock(boot, {
+      const res = await withPostgresBootSchemaLock(
+        engine.pool,
+        {
+          statementTimeoutMs: engine.statementTimeoutMs,
+          lockTimeoutMs: engine.lockTimeoutMs,
+          restoreTimeoutsBeforeWork: true,
+        },
+        (boot, onDiscard) => migrateSchemaUnderLock(boot, {
           concurrentSqlMigrations: true,
           deferConcurrentSqlMigrations: true,
-        });
-      } finally {
-        if (schemaLocked) await boot.query('SELECT pg_advisory_unlock($1)', [SCHEMA_LOCK_KEY]).catch(() => {});
-        boot.release();
-      }
+          onDiscard,
+        }),
+      );
       if (res.deferredSqlMigrations) {
         await runConcurrentSqlMigrationsWithTryLock(engine.pool);
       }

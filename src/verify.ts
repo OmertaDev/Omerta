@@ -1,4 +1,4 @@
-import type { AccountPersistentRecord, DomainValue, PoolClientLike } from './types.ts';
+import type { AccountPersistentRecord, DomainValue, Queryable } from './types.ts';
 // §4 social-task verification for the First Week. Three modes via SOCIAL_VERIFY_MODE:
 import { GameError } from './game.ts';
 import { normalizeSocialPostProof, normalizeLegacySocialPostProof } from './socialproof.ts';
@@ -6,12 +6,17 @@ export { normalizeSocialPostProof, normalizeLegacySocialPostProof } from './soci
 
 // ── X-API bulletproofing (the X-integrations hardening pass) ──
 const X_TIMEOUT_MS = 8000;
+const X_FOLLOW_TOTAL_TIMEOUT_MS = 20_000;
 const SOCIAL_POST_REGISTRATION_LOOKBACK_MS = 30 * 60 * 1000;
 const SOCIAL_POST_CLOCK_SKEW_MS = 5 * 60 * 1000;
 export async function xfetch(url: DomainValue, opts: DomainValue = {}) {
+  const { timeoutMs, ...fetchOpts } = opts && typeof opts === 'object' ? opts : {};
+  const effectiveTimeout = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
+    ? Math.min(X_TIMEOUT_MS, Math.floor(Number(timeoutMs)))
+    : X_TIMEOUT_MS;
   let res: DomainValue;
   try {
-    res = await fetch(url, { ...opts, signal: AbortSignal.timeout(X_TIMEOUT_MS) });
+    res = await fetch(url, { ...fetchOpts, signal: AbortSignal.timeout(effectiveTimeout) });
   } catch {
     throw new GameError('verify_busy', 'X is not answering right now — try again in a minute. Nothing is lost.');
   }
@@ -55,7 +60,7 @@ export const xFollowPages = () => {
   return raw != null && raw !== '' ? Number(raw) : 5;
 };
 
-export async function throttleXCheck(client: PoolClientLike, accountId: DomainValue, kind: DomainValue, oob: DomainValue = null) {
+export async function throttleXCheck(client: Queryable, accountId: DomainValue, kind: DomainValue, oob: DomainValue = null) {
   const cd = xCheckCdMs();
   if (!(cd > 0) || !client || !accountId) return;
   const cutoff = new Date(Date.now() - cd);
@@ -99,11 +104,19 @@ export async function verifySocial(taskId: DomainValue, acct: AccountPersistentR
     if (!process.env.X_BEARER_TOKEN || !process.env.X_TARGET_USER_ID) throw new GameError('verify_unavailable', 'X verification not configured.');
     if (!acct || acct.auth_provider !== 'x' || !acct.auth_subject) throw new GameError('verify_provider', 'Sign in with X to verify the follow.');
     let next: DomainValue = null;
+    const deadline = Date.now() + X_FOLLOW_TOTAL_TIMEOUT_MS;
     for (let page = 0; page < xFollowPages(); page++) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        throw new GameError('verify_busy', 'X is not answering right now — try again in a minute. Nothing is lost.');
+      }
       const u = new URL(`https://api.x.com/2/users/${encodeURIComponent(String(acct.auth_subject))}/following`);
       u.searchParams.set('max_results', '1000');
       if (next) u.searchParams.set('pagination_token', next);
-      const res = await xfetch(u, { headers: { authorization: `Bearer ${process.env.X_BEARER_TOKEN}` } });
+      const res = await xfetch(u, {
+        headers: { authorization: `Bearer ${process.env.X_BEARER_TOKEN}` },
+        timeoutMs: Math.min(X_TIMEOUT_MS, remainingMs),
+      });
       if (!res.ok) throw new GameError('verify_failed', 'X could not confirm the follow right now.');
       const data = await res.json().catch(() => ({}));
       if ((data.data || []).some((x: DomainValue) => x.id === process.env.X_TARGET_USER_ID)) return true;

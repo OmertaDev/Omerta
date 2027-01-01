@@ -80,13 +80,18 @@ export async function vouchBoard(client: Queryable, ch: CharacterRecord) {
     `SELECT v.voucher_account, c.id, c.name FROM vouches v
        JOIN characters c ON c.account_id=v.voucher_account AND c.alive AND NOT c.is_npc
        LEFT JOIN account_persistent va ON va.account_id=v.voucher_account
-      WHERE v.target_account=$1 AND NOT COALESCE(va.agent_flag, false) AND NOT COALESCE(va.npc_flag, false) ORDER BY v.at DESC`, [ch.account_id])).rows;
+       LEFT JOIN accounts va_acc ON va_acc.id=v.voucher_account
+      WHERE v.target_account=$1
+        AND NOT COALESCE(va.agent_flag, false) AND NOT COALESCE(va.npc_flag, false)
+        AND COALESCE(va_acc.status, 'active') <> 'banned'
+      ORDER BY v.at DESC`, [ch.account_id])).rows;
   const outSet = new Set(out.map((r: DomainValue) => r.target_account));
   const inSet = new Set(inn.map((r: DomainValue) => r.voucher_account));
   const mutuals = out.filter((r: DomainValue) => r.alive && inSet.has(r.target_account)).map((r: DomainValue) => ({ id: r.id, name: r.name }));
   const vouchedBy = await client.query(
     `SELECT COUNT(*) n FROM vouches WHERE target_account=$1
-       AND NOT EXISTS (SELECT 1 FROM account_persistent va WHERE va.account_id=vouches.voucher_account AND (va.agent_flag OR va.npc_flag))`, [ch.account_id]);
+       AND NOT EXISTS (SELECT 1 FROM account_persistent va WHERE va.account_id=vouches.voucher_account AND (va.agent_flag OR va.npc_flag))
+       AND NOT EXISTS (SELECT 1 FROM accounts va_acc WHERE va_acc.id=vouches.voucher_account AND va_acc.status='banned')`, [ch.account_id]);
   const vouched = await client.query('SELECT COUNT(*) n FROM vouches WHERE voucher_account=$1', [ch.account_id]);
   const inboundCount = Number(vouchedBy.rows[0]?.n || 0);
   const outboundCount = Number(vouched.rows[0]?.n || 0);
@@ -105,10 +110,16 @@ export async function vouchCounts(client: PoolClientLike, charIds: DomainValue) 
   for (const batch of sqlBatches([...new Set(charIds)])) {
     const rows = (await client.query(
       `SELECT c.id,
-              SUM(CASE WHEN v.voucher_account IS NOT NULL AND NOT COALESCE(va.agent_flag, false) AND NOT COALESCE(va.npc_flag, false) THEN 1 ELSE 0 END) n
+              SUM(CASE
+                WHEN v.voucher_account IS NOT NULL
+                  AND NOT COALESCE(va.agent_flag, false)
+                  AND NOT COALESCE(va.npc_flag, false)
+                  AND COALESCE(va_acc.status, 'active') <> 'banned'
+                THEN 1 ELSE 0 END) n
          FROM characters c
          LEFT JOIN vouches v ON v.target_account=c.account_id
          LEFT JOIN account_persistent va ON va.account_id=v.voucher_account
+         LEFT JOIN accounts va_acc ON va_acc.id=v.voucher_account
         WHERE c.id IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50)
         GROUP BY c.id`, batch)).rows;
     for (const row of rows) counts.set(row.id, Number(row.n));
@@ -119,10 +130,17 @@ export async function vouchCounts(client: PoolClientLike, charIds: DomainValue) 
 export async function vouchLeaderboard(pool: DbPool, limit = 20) {
   const rows = (await pool.query(
     `SELECT c.id, c.name, c.account_id, COUNT(v.voucher_account) n
-       FROM vouches v JOIN characters c ON c.account_id=v.target_account
+       FROM vouches v
+       JOIN characters c ON c.account_id=v.target_account
        JOIN account_persistent a ON a.account_id=c.account_id
+       LEFT JOIN accounts ta_acc ON ta_acc.id=c.account_id
        JOIN account_persistent va ON va.account_id=v.voucher_account
-      WHERE c.alive AND NOT c.is_npc AND NOT a.agent_flag AND NOT va.agent_flag AND NOT va.npc_flag
+       LEFT JOIN accounts va_acc ON va_acc.id=v.voucher_account
+      WHERE c.alive AND NOT c.is_npc
+        AND NOT a.agent_flag AND NOT a.npc_flag
+        AND COALESCE(ta_acc.status, 'active') <> 'banned'
+        AND NOT va.agent_flag AND NOT va.npc_flag
+        AND COALESCE(va_acc.status, 'active') <> 'banned'
       GROUP BY c.id, c.name, c.account_id`)).rows;
   return rows
     .map((r: DomainValue) => ({ id: r.id, name: r.name, vouches: Number(r.n) }))

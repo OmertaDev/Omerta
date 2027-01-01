@@ -102,7 +102,10 @@ contract OmertaPositionManagerV2 is PositionManager {
             (uint256 tokenId,,,) = params.decodeBurnParams();
             if (!privileged) _requireExitEligible(tokenId, caller);
         } else if (!privileged) {
-            if (action == Actions.TAKE) {
+            if (action == Actions.SETTLE) {
+                (Currency currency,, bool payerIsUser) = params.decodeCurrencyUint256AndBool();
+                if (Currency.unwrap(currency) == address(omr) && !payerIsUser) revert RestrictedRecipient();
+            } else if (action == Actions.TAKE) {
                 (Currency currency, address recipient,) = params.decodeCurrencyAddressAndUint256();
                 _checkOmrRecipient(currency, recipient, caller);
             } else if (action == Actions.TAKE_PAIR) {

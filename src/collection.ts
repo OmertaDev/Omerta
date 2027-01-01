@@ -1,6 +1,6 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // ═══ THE COLLECTION (founder pick #8 — omerta-secrets-collection-design.md, Drop B) ═══
-import { collectionCatalog, curatorPerkOf } from './rules.ts';
+import { collectionCatalog, curatorPerkOf, hospitalized, inHole, jailed, safeHoused, witproActive } from './rules.ts';
 import { claimFirst, firstTaken } from './firsts.ts';
 import { GameError } from './game.ts';
 
@@ -95,6 +95,11 @@ export async function collectionBoard(client: Queryable, accountId: DomainValue)
 }
 
 export async function claimCollectionMilestone(ch: CharacterRecord, category: DomainValue, tier: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no claiming curator milestones from solitary.");
+  if (jailed(ch)) throw new GameError('jailed', 'No claiming curator milestones from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before claiming curator milestones.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No claiming curator milestones under witness protection.');
   const catId = String(category || '').trim();
   const catalog = collectionCatalog();
   const cat = Object.hasOwn(catalog, catId) ? catalog[catId] : null;
@@ -140,7 +145,12 @@ export async function collectionLeaderboard(pool: DbPool) {
   const total: DomainValue = Object.values(cat).reduce((a: DomainValue, c: DomainValue) => a + c.items.length, 0);
   const inCatalog = new Set(Object.entries(cat).flatMap(([id, c]: DomainValue) => c.items.map((it: DomainValue) => `${id}:${it.id}`)));
   const excluded = new Set((await pool.query(
-    'SELECT account_id FROM account_persistent WHERE agent_flag OR npc_flag')).rows.map((a: DomainValue) => a.account_id));
+    `SELECT ap.account_id FROM account_persistent ap
+       LEFT JOIN accounts a ON a.id = ap.account_id
+      WHERE ap.agent_flag OR ap.npc_flag OR COALESCE(a.status, 'active') = 'banned'
+     UNION
+     SELECT id AS account_id FROM accounts WHERE status = 'banned'`,
+  )).rows.map((a: DomainValue) => a.account_id));
   const names = Object.fromEntries((await pool.query(
     'SELECT account_id, dynasty_name FROM account_persistent')).rows.map((a: DomainValue) => [a.account_id, a.dynasty_name]));
   const tally: DomainRow = {};

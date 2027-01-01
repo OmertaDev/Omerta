@@ -17,7 +17,10 @@ import * as DexBot from '../dexbot.ts';
 import * as Drop from '../drop.ts';
 import * as Fees from '../fees.ts';
 import * as G from '../game.ts';
+import { voidFavorsAtDeath } from '../favors.ts';
+import { grantMaterial, releaseMarketEscrowedItem, transferItem } from '../items.ts';
 import * as Loans from '../loans.ts';
+import { burnBidsAtDeath } from '../market.ts';
 import * as Ops from '../ops.ts';
 import { opsEngagement } from '../engagement.ts';
 import * as Treasury from '../treasury.ts';
@@ -82,9 +85,10 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
         await client.query('INSERT INTO bans (account_id, kind, reason, by_mod) VALUES ($1,$2,$3,$4)',
           [accountId, 'ban', reason || null, req.modOperator || 'mod']);
 
-        // Annul active dynasty marriages & consigliere ties without penalizing the innocent partner.
+        // Annul active dynasty marriages, consigliere ties & outbound vouches without penalizing innocent partners.
         await client.query('DELETE FROM dynasty_marriages WHERE account_a=$1 OR account_b=$1', [accountId]);
         await client.query('DELETE FROM consiglieri WHERE dynasty_account=$1 OR adviser_account=$1', [accountId]);
+        await client.query('DELETE FROM vouches WHERE voucher_account=$1', [accountId]);
 
         // Vacate crew seat & promote successor (or dissolve empty crew).
         const crewMem = (await client.query('SELECT crew_id FROM crew_members WHERE account_id=$1', [accountId])).rows[0] as { crew_id?: string } | undefined;
@@ -127,6 +131,81 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
         await client.query('DELETE FROM crew_invites WHERE account_id=$1', [accountId]);
         await client.query('DELETE FROM crew_requests WHERE account_id=$1', [accountId]);
 
+        // R3-H10-001: Forfeit/cancel open account-scoped cash escrows & WorldGraph market listings so banned assets cannot be laundered post-ban (0-drift §10.4).
+        const feudRows = (await client.query(
+          'SELECT tribute_cash FROM feud_tribute_escrow WHERE from_account=$1 FOR UPDATE',
+          [accountId],
+        )).rows;
+        const feudBurn = feudRows.reduce((s: number, r: DomainValue) => s + Math.max(0, Math.floor(Number(r.tribute_cash || 0))), 0);
+        if (feudBurn > 0) {
+          await G.ledger(client, { currency: 'cash', amount: -feudBurn, reason: 'feud:forfeit', counterparty: livingChar?.id || accountId });
+        }
+        await client.query('DELETE FROM feud_tribute_escrow WHERE from_account=$1', [accountId]);
+        await client.query('DELETE FROM feud_peace_offers WHERE from_account=$1', [accountId]);
+
+        const wgOrderRows = (await client.query(
+          "SELECT id, escrow_remaining FROM wg_material_orders WHERE buyer_account_id=$1 AND status='open' ORDER BY id FOR UPDATE",
+          [accountId],
+        )).rows;
+        for (const o of wgOrderRows) {
+          const rem = Math.max(0, Math.floor(Number(o.escrow_remaining || 0)));
+          if (rem > 0) {
+            await G.ledger(client, { currency: 'cash', amount: -rem, reason: 'market:wg:death', counterparty: livingChar?.id || accountId });
+          }
+          await client.query(
+            "UPDATE wg_material_orders SET status='cancelled', escrow_remaining=0, cancelled_at=now() WHERE id=$1",
+            [o.id],
+          );
+        }
+
+        const wgMatListings = (await client.query(
+          "SELECT id, template_id, qty FROM wg_market_listings WHERE seller_account_id=$1 AND status='open' ORDER BY id FOR UPDATE",
+          [accountId],
+        )).rows;
+        for (const ml of wgMatListings) {
+          await client.query(
+            "UPDATE wg_market_listings SET status='cancelled', cancelled_at=now() WHERE id=$1",
+            [ml.id],
+          );
+          await grantMaterial(client, { scope: 'account', id: String(accountId) }, String(ml.template_id), Number(ml.qty));
+        }
+
+        const wgToolListings = (await client.query(
+          "SELECT id, item_id FROM wg_tool_listings WHERE seller_account_id=$1 AND status='open' ORDER BY id FOR UPDATE",
+          [accountId],
+        )).rows;
+        for (const tl of wgToolListings) {
+          await releaseMarketEscrowedItem(client, String(tl.id), String(accountId), String(tl.item_id), 'market_tool_cancel');
+          await client.query(
+            "UPDATE wg_tool_listings SET status='cancelled', cancelled_at=now() WHERE id=$1",
+            [tl.id],
+          );
+        }
+
+        const retRows = (await client.query(
+          "SELECT id, reward FROM agent_retainers WHERE employer_account=$1 AND status IN ('open','paused','accepted') ORDER BY id FOR UPDATE",
+          [accountId],
+        )).rows;
+        const retBurn = retRows.reduce((s: number, r: DomainValue) => s + Math.max(0, Math.floor(Number(r.reward || 0))), 0);
+        if (retBurn > 0) {
+          await G.ledger(client, { currency: 'cash', amount: -retBurn, reason: 'syndicate:retainer:death', counterparty: livingChar?.id || accountId });
+        }
+        for (const r of retRows) {
+          await client.query("UPDATE agent_retainers SET status='forfeited', completed_at=now() WHERE id=$1", [r.id]);
+        }
+
+        const b2bRows = (await client.query(
+          "SELECT id, price FROM business_b2b_orders WHERE buyer_account=$1 AND status='open' ORDER BY id FOR UPDATE",
+          [accountId],
+        )).rows;
+        const b2bBurn = b2bRows.reduce((s: number, r: DomainValue) => s + Math.max(0, Math.floor(Number(r.price || 0))), 0);
+        if (b2bBurn > 0) {
+          await G.ledger(client, { currency: 'cash', amount: -b2bBurn, reason: 'b2b:death', counterparty: livingChar?.id || accountId });
+        }
+        for (const r of b2bRows) {
+          await client.query("UPDATE business_b2b_orders SET status='voided' WHERE id=$1", [r.id]);
+        }
+
         if (livingChar?.id) {
           // Vacate family seat & trigger boss succession (or dissolve solo family).
           const gm = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [livingChar.id])).rows[0] as { gang_id?: string } | undefined;
@@ -136,6 +215,135 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
           // Release exclusive 1-per-district speakeasy slot.
           await wipeSpeakeasyAtDeath(client, livingChar.id);
           await client.query("UPDATE bleed_outs SET status='dead', resolved_at=now() WHERE victim_id=$1 AND status='bleeding'", [livingChar.id]);
+
+          // R3-H10-001: Forfeit open character-scoped cash & item escrows (0-drift §10.4).
+          const openMktOrders = (await client.query(
+            "SELECT id, qty, price FROM market_listings WHERE seller_character=$1 AND kind='order' AND status='live' ORDER BY id FOR UPDATE",
+            [livingChar.id],
+          )).rows;
+          const mktOrderBurn = openMktOrders.reduce((s: number, r: DomainValue) => s + Math.max(0, Number(r.qty) * Number(r.price)), 0);
+          if (mktOrderBurn > 0) {
+            await G.ledger(client, { currency: 'cash', amount: -mktOrderBurn, reason: 'market:death', counterparty: livingChar.id });
+          }
+          for (const mo of openMktOrders) {
+            await client.query("UPDATE market_listings SET status='expired', qty=0 WHERE id=$1", [mo.id]);
+          }
+          await burnBidsAtDeath(client, livingChar.id);
+
+          const openLoans = (await client.query(
+            "SELECT id, principal FROM loans WHERE lender_character=$1 AND status='open' ORDER BY id FOR UPDATE",
+            [livingChar.id],
+          )).rows;
+          const loanBurn = openLoans.reduce((s: number, r: DomainValue) => s + Math.max(0, Math.floor(Number(r.principal || 0))), 0);
+          if (loanBurn > 0) {
+            await G.ledger(client, { currency: 'cash', amount: -loanBurn, reason: 'loan:death', counterparty: livingChar.id });
+          }
+          if (openLoans.length) {
+            await client.query("DELETE FROM loans WHERE lender_character=$1 AND status='open'", [livingChar.id]);
+          }
+
+          const openSabs = (await client.query(
+            "SELECT id, reward FROM sabotage_contracts WHERE poster_character=$1 AND status='open' ORDER BY id FOR UPDATE",
+            [livingChar.id],
+          )).rows;
+          const sabBurn = openSabs.reduce((s: number, r: DomainValue) => s + Math.max(0, Math.floor(Number(r.reward || 0))), 0);
+          if (sabBurn > 0) {
+            await G.ledger(client, { currency: 'cash', amount: -sabBurn, reason: 'sabotage:death', counterparty: livingChar.id });
+          }
+          for (const sr of openSabs) {
+            await client.query("UPDATE sabotage_contracts SET status='dead' WHERE id=$1", [sr.id]);
+            await client.query("DELETE FROM bounty_gang_roster WHERE target_character=$1 AND kind='sabotage'", [sr.id]);
+          }
+
+          const openLobbies = (await client.query(
+            "SELECT id, amount FROM commission_lobby_pots WHERE funder_character=$1 AND status='open' ORDER BY id FOR UPDATE",
+            [livingChar.id],
+          )).rows;
+          const lobBurn = openLobbies.reduce((s: number, r: DomainValue) => s + Math.max(0, Math.floor(Number(r.amount || 0))), 0);
+          if (lobBurn > 0) {
+            await G.ledger(client, { currency: 'cash', amount: -lobBurn, reason: 'lobby:death', counterparty: livingChar.id });
+          }
+          if (openLobbies.length) {
+            await client.query("UPDATE commission_lobby_pots SET status='dead' WHERE funder_character=$1 AND status='open'", [livingChar.id]);
+          }
+
+          const openDeedOffers = (await client.query(
+            "SELECT id, amount FROM street_deed_offers WHERE buyer_character=$1 AND status='open' ORDER BY id FOR UPDATE",
+            [livingChar.id],
+          )).rows;
+          const doBurn = openDeedOffers.reduce((s: number, r: DomainValue) => s + Math.max(0, Math.floor(Number(r.amount || 0))), 0);
+          if (doBurn > 0) {
+            await G.ledger(client, { currency: 'cash', amount: -doBurn, reason: 'deed:offer:death', counterparty: livingChar.id });
+          }
+          if (openDeedOffers.length) {
+            await client.query("UPDATE street_deed_offers SET status='dead' WHERE buyer_character=$1 AND status='open'", [livingChar.id]);
+          }
+
+          await client.query('SELECT 1 FROM port_rendezvous_offers WHERE owner_id=$1 FOR UPDATE', [String(livingChar.id)]);
+          const prBurn = Number((await client.query('SELECT COALESCE(SUM(fee),0) s FROM port_rendezvous_offers WHERE owner_id=$1', [String(livingChar.id)])).rows[0].s);
+          if (prBurn > 0) {
+            await G.ledger(client, { currency: 'cash', amount: -prBurn, reason: 'port:rendezvous:death', counterparty: livingChar.id });
+          }
+          await client.query('DELETE FROM port_rendezvous_offers WHERE owner_id=$1', [String(livingChar.id)]);
+
+          await voidFavorsAtDeath(client, livingChar.id, null, 0);
+
+          await client.query("SELECT 1 FROM listings WHERE seller_character=$1 AND item_kind IN ('cb','ammo') FOR UPDATE", [livingChar.id]);
+          const exEsc = (await client.query("SELECT item_kind, SUM(qty) q FROM listings WHERE seller_character=$1 AND item_kind IN ('cb','ammo') GROUP BY item_kind", [livingChar.id])).rows;
+          for (const e of exEsc) {
+            await G.ledger(client, { currency: e.item_kind, amount: -Number(e.q), reason: 'death:escrow', counterparty: livingChar.id });
+          }
+          await client.query('DELETE FROM listings WHERE seller_character=$1', [livingChar.id]);
+
+          // R3-H10-002: Release character-deposited operation_escrow & transfer active character-scoped item_instances back to account scope before alive=false.
+          const opEscrows = (await client.query(
+            `SELECT e.item_id, e.operation_id, i.template_id
+               FROM operation_escrow e
+               JOIN item_instances i ON i.id = e.item_id
+              WHERE e.depositor_scope='character' AND e.depositor_id=$1
+              ORDER BY e.item_id ASC
+              FOR UPDATE`,
+            [String(livingChar.id)],
+          )).rows;
+          for (const esc of opEscrows) {
+            await client.query('DELETE FROM operation_escrow WHERE item_id=$1 AND operation_id=$2', [esc.item_id, esc.operation_id]);
+            await client.query(
+              `UPDATE item_instances
+                  SET owner_scope='account', owner_id=$2, state='active', updated_at=now()
+                WHERE id=$1 AND owner_scope='operation' AND owner_id=$3 AND state='escrowed'`,
+              [esc.item_id, String(accountId), esc.operation_id],
+            );
+            const eventId = crypto.randomUUID();
+            const guardKey = `ban_release:${esc.item_id}:${eventId}`;
+            const reqHash = crypto.createHash('sha256').update(guardKey).digest('hex');
+            await client.query(
+              `INSERT INTO item_mutation_guards
+                 (idempotency_key, mutation_kind, owner_scope, owner_id, request_hash, reservation_id, result_json, completed_at)
+               VALUES ($1, 'release_escrow', 'account', $2, $3, $4, '{}', now())`,
+              [guardKey, String(accountId), reqHash, esc.item_id],
+            );
+            await client.query(
+              `INSERT INTO item_events
+                 (id, event_key, event_kind, provenance_kind, item_id, template_id, quality,
+                  from_owner_scope, from_owner_id, to_owner_scope, to_owner_id, reason, idempotency_key)
+               VALUES ($1, 'released:0', 'released', 'used_in_operation', $2, $3, 'standard',
+                       'operation', $4, 'account', $5, 'ban_operation_escrow', $6)`,
+              [eventId, esc.item_id, esc.template_id, esc.operation_id, String(accountId), guardKey],
+            );
+          }
+          const charItems = (await client.query(
+            "SELECT id FROM item_instances WHERE owner_scope='character' AND owner_id=$1 AND state='active' ORDER BY id FOR UPDATE",
+            [String(livingChar.id)],
+          )).rows;
+          for (const itemRow of charItems) {
+            await transferItem(
+              client,
+              { scope: 'character', id: String(livingChar.id) },
+              { scope: 'account', id: String(accountId) },
+              String(itemRow.id),
+            );
+          }
+
           // Mark character inactive/dead while preserving cash/bank/ammo/cb columns for §10.4 zero-drift ledger conservation.
           await client.query('UPDATE characters SET alive=false WHERE id=$1', [livingChar.id]);
         }

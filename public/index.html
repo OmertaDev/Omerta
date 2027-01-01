@@ -5567,7 +5567,7 @@
     // of the OMERTÀ chain rejects the whole session proposal — and linking a wallet only ever needs a
     // SIGNATURE, no chain at all. Requesting it as optional connects Trust / Crypto.com / Phantom / Coinbase
     // regardless, and `submitBondOnChain` still asks the wallet to switch when there is a real tx to send.
-    const optionalChains = [...new Set([1, Number(cfg.chainId) || 1])];
+    const optionalChains = [...new Set([1, Number(cfg.chainId) || 57073, 57073, 4663].filter((n) => Number.isSafeInteger(n) && n > 0))];
     const p = await EthereumProvider.init({
       projectId: cfg.projectId,
       optionalChains,
@@ -12140,7 +12140,7 @@ async function renderStart() {
     const blPct = bl.target ? Math.min(100, Math.round((bl.progress || 0) / bl.target * 100)) : 0;
     const blBar = bl.metric ? `<div class="d" style="margin-top:6px">This week: <b>${bl.progress || 0}${bl.target > 999 ? '' : '/' + bl.target}</b> toward — ${esc(bl.title || '')}
         <div style="height:6px;background:#1a1a22;border-radius:3px;margin-top:5px;overflow:hidden"><div style="height:100%;width:${blPct}%;background:var(--gold)"></div></div></div>` : '';
-    const blCta = bl.claimable ? `<button class="act" data-do="POST /v1/bulletin/claim">claim "${esc(bl.title || '')}" →</button>`
+    const blCta = bl.claimable ? `<button class="act" data-do="POST /v1/bulletin/claim"${groundOff('Claiming the weekly bulletin')}>claim "${esc(bl.title || '')}" →</button>`
       : bl.claimed ? `<span class="chip good">🏅 claimed — ${esc(bl.title || '')}</span>`
       : `<button class="act" data-go-tab="${bl.tab || 'streets'}">go to ${esc(bl.spotlight || 'the city')} →</button>`;
     const bulletinBanner = bl.name ? `<div class="card" style="border-color:var(--gold);background:linear-gradient(180deg,rgba(232,179,75,.06),transparent)">
@@ -12508,7 +12508,7 @@ async function renderStart() {
               ${k.claimed ? '<span class="chip good">claimed</span>' : k.ready ? '<span class="chip good">reward ready</span>' : ''}
               <div class="d">${esc(k.how)} · pays $${fmt(k.cash)}</div>
               ${k.claimed ? '' : k.ready
-                ? `<button class="act prime" data-crclaim="${k.id}">claim $${fmt(k.cash)}</button>`
+                ? `<button class="act prime" data-crclaim="${k.id}"${groundOff('Claiming a career reward')}>claim $${fmt(k.cash)}</button>`
                 : `<button class="act" data-crgo="${k.tab || 'streets'}">show me →</button>`}
             </div>`).join('')}</div>`;
         }).join('')}</div>`; })()}
@@ -17811,7 +17811,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <div class="card"><span class="t">${esc(c.name)}</span> <span class="chip ${c.have === c.total ? 'good' : ''}">${c.have}/${c.total}${c.have === c.total ? ' ✦ COMPLETE' : ''}</span>
           ${bar('', c.have, c.total)}
           ${c.curatorPerk ? `<div class="d" style="font-size:11px;color:var(--gold)">100% Curator Perk: ${esc(c.curatorPerk)}</div>` : ''}
-          ${(c.milestones || []).some((m) => m.claimable || m.claimed) ? `<div style="margin:4px 0;display:flex;gap:4px;flex-wrap:wrap">${(c.milestones || []).map((m) => m.claimed ? `<span class="chip good">${m.tier}% claimed</span>` : m.claimable ? `<button class="act prime" data-colcat="${esc(c.id)}" data-coltier="${m.tier}">claim ${m.tier}% ($${fmt(m.cash)})</button>` : '').join('')}</div>` : ''}
+          ${(c.milestones || []).some((m) => m.claimable || m.claimed) ? `<div style="margin:4px 0;display:flex;gap:4px;flex-wrap:wrap">${(c.milestones || []).map((m) => m.claimed ? `<span class="chip good">${m.tier}% claimed</span>` : m.claimable ? `<button class="act prime" data-colcat="${esc(c.id)}" data-coltier="${m.tier}"${groundOff('Claiming a collection milestone')}>claim ${m.tier}% ($${fmt(m.cash)})</button>` : '').join('')}</div>` : ''}
           <div class="d colgrid">${c.items.map((it) => `<span class="col-i${it.got ? ' got' : ''}" title="${esc(it.name)}">${it.got ? '◆' : '◇'}</span>`).join('​')}</div>
           ${c.have < c.total ? `<div class="d" style="font-size:10.5px;color:var(--dim)">missing: ${c.items.filter((it) => !it.got).slice(0, 4).map((it) => esc(it.name)).join(', ')}${c.total - c.have > 4 ? ` +${c.total - c.have - 4} more` : ''}</div>` : ''}</div>`).join('')}</div>
       <div class="d" style="margin-top:4px"><a href="#" id="col-lb-link">the completionist board →</a></div>
@@ -18082,9 +18082,18 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', `/v1/mastery/seal/${btn.dataset.sealEquip}/equip`, {}).then(() => renderLife()));
     t.querySelectorAll('[data-seal-use]').forEach((btn) => btn.onclick = () =>
       act('POST', `/v1/mastery/seal/${btn.dataset.sealUse}/activate`, {}).then(() => renderLife()));
-    t.querySelectorAll('[data-diary-claim]').forEach((btn) => btn.onclick = () => {
-      const [dist, tier] = String(btn.dataset.diaryClaim || '').split(':');
-      if (dist && tier) act('POST', `/v1/diaries/${dist}/${tier}/claim`, {}).then(() => renderLife());
+    t.querySelectorAll('[data-diary-claim]').forEach((btn) => {
+      if (toGround()) {
+        btn.disabled = true;
+        btn.title = Number(me?.safeSeconds) > 0
+          ? `Claiming a skill diary waits until you surface — you're to ground for ${minsTxt(me.safeSeconds)}`
+          : 'Claiming a skill diary waits until witness protection clears';
+      }
+      btn.onclick = () => {
+        if (toGround()) return;
+        const [dist, tier] = String(btn.dataset.diaryClaim || '').split(':');
+        if (dist && tier) act('POST', `/v1/diaries/${dist}/${tier}/claim`, {}).then(() => renderLife());
+      };
     });
     { const hb = t.querySelector('#honor-board');
       if (hb) hb.onclick = async (e) => { e.preventDefault();
@@ -18469,7 +18478,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         <summary style="cursor:pointer;font-weight:700">Chapter ${idx + 1}: ${esc(ch.name)} <span class="chip">${fmt(ch.done)}/${fmt(ch.of)} · L${fmt(ch.lvl)}+</span>${ch.claimed ? ' <span class="chip" style="border-color:var(--ok);color:var(--ok)">CHEST CLAIMED</span>' : ch.claimable ? ' <span class="chip" style="border-color:var(--gold);color:var(--gold)">CHEST READY</span>' : ''}</summary>
         ${ch.reward ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0;padding:8px;border:1px solid var(--line2);border-radius:4px">
           <div class="d" style="font-size:12px"><b>Chapter Chest:</b> $${fmt(ch.reward.cash)} · +${fmt(ch.reward.respect)} rep · ${esc(String(ch.reward.hotTier || '').toUpperCase())} Hot Loot · Title "${esc(ch.reward.title)}"</div>
-          ${ch.claimable ? `<button type="button" class="act prime" data-claim-chapter="${esc(ch.id)}">Claim Chapter Chest</button>` : ch.claimed ? '<span class="d" style="color:var(--ok)">✓ Claimed</span>' : `<span class="d">${fmt(ch.done)}/${fmt(ch.of)}</span>`}
+          ${ch.claimable ? `<button type="button" class="act prime" data-claim-chapter="${esc(ch.id)}"${groundOff('Claiming a chapter chest')}>Claim Chapter Chest</button>` : ch.claimed ? '<span class="d" style="color:var(--ok)">✓ Claimed</span>' : `<span class="d">${fmt(ch.done)}/${fmt(ch.of)}</span>`}
         </div>` : ''}
         <div style="margin-top:8px">${(ch.milestones || []).map((ms) => `
           <div style="margin-bottom:8px;padding-left:8px;border-left:2px solid var(--line2)">

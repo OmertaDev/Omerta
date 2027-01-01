@@ -13,12 +13,13 @@ function safeDecodePathname(rawUrl: string): string {
   }
 }
 
-const TICKING_TX_KINDS = new Set(['business_upkeep', 'heal', 'law_bribe', 'safehouse']);
+const TICKING_TX_KINDS = new Set(['business_upkeep', 'business_upgrade', 'heal', 'law_bribe', 'safehouse']);
+const TICKING_COST_TX_KINDS = new Set(['heal', 'law_bribe', 'safehouse']);
 const VOLATILE_PREVIEW_KEYS = new Set(['currentHealth', 'exposure', 'totalUpkeep', 'pending', 'upkeepOwed', 'generatedAt', 'observedAt']);
 
 function spendAmountOf(preview: DomainValue): number | null {
   if (!preview || typeof preview !== 'object') return null;
-  for (const k of ['totalUpkeep', 'cost', 'totalOutlay', 'totalCost', 'owed']) {
+  for (const k of ['totalUpkeep', 'totalCost', 'cost', 'totalOutlay', 'owed']) {
     const v = Number(preview[k]);
     if (Number.isFinite(v) && v >= 0) return v;
   }
@@ -27,11 +28,14 @@ function spendAmountOf(preview: DomainValue): number | null {
 
 function stablePreviewForDigest(capability: DomainValue, preview: DomainValue) {
   if (!preview || typeof preview !== 'object' || Array.isArray(preview)) return preview;
-  const isTickingTx = capability === 'prepare_transaction' && TICKING_TX_KINDS.has(String(preview.kind || ''));
+  const txKind = capability === 'prepare_transaction' ? String(preview.kind || '') : '';
+  const isTickingCostTx = TICKING_COST_TX_KINDS.has(txKind);
+  const isUpgradeTx = txKind === 'business_upgrade';
   const out: DomainRow = {};
   for (const [k, v] of Object.entries(preview)) {
     if (VOLATILE_PREVIEW_KEYS.has(k)) continue;
-    if (isTickingTx && k === 'cost') continue;
+    if (isTickingCostTx && k === 'cost') continue;
+    if (isUpgradeTx && (k === 'padDue' || k === 'totalCost')) continue;
     out[k] = v;
   }
   return out;
@@ -84,13 +88,17 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
     const origSpend = name === 'prepare_transaction' && TICKING_TX_KINDS.has(String(preview?.kind || ''))
       ? spendAmountOf(preview)
       : null;
-    const storedPreview = origSpend !== null ? { ...preview, maxSpend: maxSpendCeiling(origSpend) } : preview;
+    const maxSpend = maxSpendCeiling(origSpend);
+    const storedPreview = maxSpend !== null ? { ...preview, maxSpend } : preview;
+    const storedTarget = name === 'prepare_transaction' && preview?.kind === 'business_upkeep' && maxSpend !== null
+      ? actionTarget(name, args, { maxCash: maxSpend })
+      : target;
     const digest = computedDigest;
     const expiresAt = new Date(now() + 10 * 60000).toISOString();
     await pool.query(`INSERT INTO agent_gateway_preparations
       (id,connection_id,account_id,request_id,capability,arguments_json,preview_json,target_json,digest,nonce,expires_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (connection_id,request_id) DO NOTHING`,
-    [id, principal.connectionId, principal.accountId, requestId, name, canonical(args), canonical(storedPreview), canonical(target), digest, nonce, expiresAt]);
+    [id, principal.connectionId, principal.accountId, requestId, name, canonical(args), canonical(storedPreview), canonical(storedTarget), digest, nonce, expiresAt]);
     const row = (await pool.query(`SELECT * FROM agent_gateway_preparations
       WHERE connection_id=$1 AND request_id=$2`, [principal.connectionId, requestId])).rows[0];
     const view = previewView(row);
@@ -152,10 +160,17 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
       const row = await loadPreparation(accountId, preparationId);
       if (row.state === 'completed') return previewView(row, true);
       const args = JSON.parse(row.arguments_json), target = actionTarget(row.capability, args);
-      const expectedBodyHash = hash('POST\n' + safeDecodePathname(target.url) + '\n' + canonical(target.body ?? null));
+      const storedPrev = JSON.parse(row.preview_json || '{}');
+      const storedCap = row.capability === 'prepare_transaction' && TICKING_TX_KINDS.has(String(storedPrev?.kind || args?.action || ''))
+        ? (Number.isFinite(Number(storedPrev?.maxSpend)) ? Number(storedPrev.maxSpend) : maxSpendCeiling(spendAmountOf(storedPrev)))
+        : null;
+      const dispatchTarget = row.capability === 'prepare_transaction' && args?.action === 'business_upkeep' && storedCap !== null
+        ? actionTarget(row.capability, args, { maxCash: storedCap })
+        : target;
+      const expectedBodyHash = hash('POST\n' + safeDecodePathname(dispatchTarget.url) + '\n' + canonical(dispatchTarget.body ?? null));
       const dispatchKey = 'gw-dispatch:' + hash(`${row.id}:${row.nonce}:${row.connection_id}`);
       if (resolveReceipt) {
-        const receipt = await resolveReceipt({ ...target, accountId, idempotencyKey: dispatchKey, bodyHash: expectedBodyHash });
+        const receipt = await resolveReceipt({ ...dispatchTarget, accountId, idempotencyKey: dispatchKey, bodyHash: expectedBodyHash });
         if (receipt?.statusCode >= 200 && receipt.statusCode < 300) {
           await pool.query(`UPDATE agent_gateway_preparations SET state='completed',result_json=$1
             WHERE id=$2 AND state<>'completed'`, [canonical({ status: receipt.statusCode, ok: true, deepLink: '/' }), row.id]);
@@ -172,12 +187,8 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
       const liveStable = stablePreviewForDigest(row.capability, preview);
       if (preview.available === false || hash(canonical({ name: row.capability, args, preview: liveStable, target })) !== row.digest) fail('stale_preparation', 409);
       if (row.capability === 'prepare_transaction' && TICKING_TX_KINDS.has(String(preview?.kind || ''))) {
-        const storedPrev = JSON.parse(row.preview_json || '{}');
-        const cap = Number.isFinite(Number(storedPrev?.maxSpend))
-          ? Number(storedPrev.maxSpend)
-          : maxSpendCeiling(spendAmountOf(storedPrev));
         const liveSpend = spendAmountOf(preview);
-        if (cap !== null && liveSpend !== null && liveSpend > cap) fail('stale_preparation', 409);
+        if (storedCap !== null && liveSpend !== null && liveSpend > storedCap) fail('stale_preparation', 409);
       }
       if (row.state === 'pending') {
         const claimed = await pool.query(
@@ -193,7 +204,7 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
         }
       }
       const response = await dispatch({
-        ...target,
+        ...dispatchTarget,
         accountId,
         authorization: playerAuthorization,
         idempotencyKey: dispatchKey,
@@ -203,11 +214,22 @@ export function createAgentGateway({ pool, security, context, capabilities, disp
           cfConnectingIp: dispatchMeta.cfConnectingIp ?? null,
         } : {}),
       });
-      const result = { status: response.statusCode,
-        ok: response.statusCode >= 200 && response.statusCode < 300,
-        ...(response.error ? { error: response.error } : {}), deepLink: '/' };
-      const state = result.ok ? 'completed' : response.statusCode === 429 || response.error === 'contention' ? 'pending'
-        : response.statusCode >= 500 || response.error === 'in_progress' ? 'executing' : 'refused';
+      const upkeepZeroPaid = row.capability === 'prepare_transaction'
+        && args?.action === 'business_upkeep'
+        && response.statusCode >= 200 && response.statusCode < 300
+        && response.body && typeof response.body === 'object'
+        && Number(response.body.paid ?? NaN) <= 0
+        && Number(response.body.stillOwed ?? 0) > 0;
+      const result = upkeepZeroPaid
+        ? { status: 400, ok: false, error: 'cash', deepLink: '/' }
+        : {
+          status: response.statusCode,
+          ok: response.statusCode >= 200 && response.statusCode < 300,
+          ...(response.error ? { error: response.error } : {}),
+          deepLink: '/',
+        };
+      const state = result.ok ? 'completed' : (!upkeepZeroPaid && (response.statusCode === 429 || response.error === 'contention')) ? 'pending'
+        : (!upkeepZeroPaid && (response.statusCode >= 500 || response.error === 'in_progress')) ? 'executing' : 'refused';
       if (result.ok) {
         await pool.query(`UPDATE agent_gateway_preparations SET state='completed',result_json=$1 WHERE id=$2 AND state<>'completed'`,
           [canonical(result), row.id]);

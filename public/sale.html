@@ -310,7 +310,7 @@
     const end = typeof data.endsAt === 'string' ? new Date(data.endsAt) : null;
     byId('auction-ends').textContent = end && Number.isFinite(end.getTime())
       ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(end)
-      : 'To be announced';
+      : (typeof data.endsLabel === 'string' && data.endsLabel.trim() ? data.endsLabel.trim() : 'To be announced');
     const feesEl = byId('auction-fees');
     if (feesEl && typeof data.feeRoutingText === 'string' && data.feeRoutingText.trim()) {
       feesEl.textContent = data.feeRoutingText.trim();
@@ -483,6 +483,46 @@
       const genesisPhase = typeof genesis?.phase === 'string' ? genesis.phase : 'legacy';
       const feeRoutingText = formatFeeRouting(defi, genesisPhase);
 
+      const canonicalHttpsOrigin = () => {
+        try {
+          if (typeof location !== 'undefined' && location.protocol === 'https:' && location.origin && location.origin !== 'null') {
+            return location.origin;
+          }
+        } catch { /* ignore */ }
+        return 'https://www.omerta.fun';
+      };
+      const estimateEndsAt = (auctionBody, fallbackDesk) => {
+        if (typeof auctionBody?.endsAt === 'string' && Number.isFinite(Date.parse(auctionBody.endsAt))) {
+          return auctionBody.endsAt;
+        }
+        const ts = auctionBody?.snapshot?.timestamp;
+        const clock = auctionBody?.auction?.nativeClock;
+        const endBlk = auctionBody?.auction?.end;
+        if (/^\d+$/.test(String(ts || '')) && /^\d+$/.test(String(clock || '')) && /^\d+$/.test(String(endBlk || ''))) {
+          try {
+            const estSec = BigInt(ts) + (BigInt(endBlk) - BigInt(clock));
+            if (estSec > 0n && estSec < 4_102_444_800n) {
+              return new Date(Number(estSec) * 1000).toISOString();
+            }
+          } catch { /* ignore */ }
+        }
+        if (typeof fallbackDesk?.genesis?.endsAt === 'string' && Number.isFinite(Date.parse(fallbackDesk.genesis.endsAt))) {
+          return fallbackDesk.genesis.endsAt;
+        }
+        return null;
+      };
+      const estimateEndsLabel = (auctionBody) => {
+        const endBlk = auctionBody?.auction?.end;
+        if (/^\d+$/.test(String(endBlk || '')) && BigInt(endBlk) > 0n) {
+          return `Block #${number.format(Number(endBlk))}`;
+        }
+        return null;
+      };
+      const auctionActive = Boolean(
+        defi?.configured === true
+        || (genesisPhase && genesisPhase !== 'legacy'),
+      );
+
       let token = '';
       try { token = localStorage.getItem('omerta_token') || ''; } catch { token = ''; }
       let account = '';
@@ -490,31 +530,36 @@
         const qp = new URLSearchParams(location.search).get('account') || '';
         if (/^0x[0-9a-f]{40}$/i.test(qp)) account = qp;
       } catch { /* ignore */ }
-      if (!account && token) {
+      if (auctionActive && !account && token) {
         const meRes = await fetchJson('/v1/me', { authorization: `Bearer ${token}` });
         const wallet = meRes.ok ? String(meRes.body?.character?.wallet || '') : '';
         if (/^0x[0-9a-f]{40}$/i.test(wallet)) account = wallet;
       }
 
-      const shouldProbeAuction = Boolean(
-        token
-        || account
-        || defi?.configured === true
-        || (genesisPhase && genesisPhase !== 'legacy'),
-      );
       let liveAuction = null;
-      if (shouldProbeAuction) {
-        const auctionUrl = account
-          ? `/v1/genesis-auction?account=${encodeURIComponent(account)}`
-          : '/v1/genesis-auction';
-        const auctionRes = await fetchJson(auctionUrl, token ? { authorization: `Bearer ${token}` } : {});
-        if (auctionRes.ok && auctionRes.body && typeof auctionRes.body === 'object' && auctionRes.body.auction) {
-          liveAuction = auctionRes.body;
+      if (auctionActive) {
+        if (token && account) {
+          const authedRes = await fetchJson(
+            `/v1/genesis-auction?account=${encodeURIComponent(account)}`,
+            { authorization: `Bearer ${token}` },
+          );
+          if (authedRes.ok && authedRes.body && typeof authedRes.body === 'object' && authedRes.body.auction) {
+            liveAuction = authedRes.body;
+          }
+        }
+        if (!liveAuction) {
+          const publicRes = await fetchJson('/v1/genesis-auction/public');
+          if (publicRes.ok && publicRes.body && typeof publicRes.body === 'object' && publicRes.body.auction) {
+            liveAuction = publicRes.body;
+          }
         }
       }
 
       const reserveOmr = amount(defi?.reserve?.availableOmr);
       const oracleOmrPerEth = weiToNumber(defi?.market?.oracle?.omrPerEthWei, 18);
+      const resolvedAuctionUrl = (typeof liveAuction?.auctionUrl === 'string' && liveAuction.auctionUrl)
+        || (typeof defi?.links?.auction === 'string' && defi.links.auction)
+        || `${canonicalHttpsOrigin()}/?tab=portfolio#player-genesis-card`;
 
       if (liveAuction) {
         const a = liveAuction.auction || {};
@@ -544,11 +589,16 @@
           : liveStatus === 'settled'
             ? 'Genesis auction migrated to canonical Market V2 liquidity; claims follow the published contract.'
             : undefined;
+        const endsAt = estimateEndsAt(liveAuction, desk);
+        const endsLabel = endsAt ? null : estimateEndsLabel(liveAuction);
         updateAuction({
           status: liveStatus,
           clearedOmr,
           allocationOmr,
           raisedEth,
+          endsAt,
+          endsLabel,
+          auctionUrl: resolvedAuctionUrl,
           feeRoutingText,
           priceReserveText: `${pricePart} · ${reservePart}`,
           statusMessage: auctionSummary,
@@ -564,9 +614,14 @@
         const warningText = Array.isArray(defi?.evidence?.warnings) && defi.evidence.warnings[0]
           ? String(defi.evidence.warnings[0])
           : (typeof genesis?.note === 'string' && genesis.note ? genesis.note : undefined);
+        const fallbackEndsAt = typeof genesis?.endsAt === 'string' && Number.isFinite(Date.parse(genesis.endsAt))
+          ? genesis.endsAt
+          : null;
         updateAuction({
           status: fallbackStatus,
           allocationOmr: fallbackStatus === 'pending' ? null : 60_000_000,
+          endsAt: fallbackEndsAt,
+          auctionUrl: fallbackStatus === 'pending' ? null : resolvedAuctionUrl,
           feeRoutingText,
           priceReserveText: `${pricePart}${reservePart}`,
           statusMessage: fallbackStatus === 'pending'
@@ -581,13 +636,22 @@
         return label.includes('deed') && c?.runtimeVerified === true && c?.ownerVerified === true;
       });
       if (defi?.status?.ready === true && verifiedDeed) {
+        const deedMinted = defi?.deeds?.mintedIdentities ?? defi?.streetDeeds?.mintedIdentities ?? verifiedDeed?.mintedIdentities ?? null;
+        const deedOpensAt = defi?.deeds?.opensAt ?? defi?.streetDeeds?.opensAt ?? null;
+        const deedMintUrl = (typeof defi?.deeds?.mintUrl === 'string' && defi.deeds.mintUrl)
+          || (typeof defi?.links?.deedMint === 'string' && defi.links.deedMint)
+          || `${canonicalHttpsOrigin()}/?tab=empire#deeds`;
         updateDeeds({
           status: 'live',
+          mintedIdentities: deedMinted,
+          opensAt: deedOpensAt,
+          mintUrl: deedMintUrl,
           statusMessage: `Street Deed contract verified on ${defi.network?.name || 'chain'}. Review mint terms before connecting a wallet.`,
         });
       } else if (defi?.configured === true) {
         updateDeeds({
           status: 'scheduled',
+          opensAt: defi?.deeds?.opensAt ?? defi?.streetDeeds?.opensAt ?? null,
           statusMessage: 'Deployment configured; Street Deed minting remains locked until runtime verification and launch approval clear.',
         });
       } else {

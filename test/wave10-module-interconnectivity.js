@@ -139,23 +139,27 @@ try {
   const caperRunner = await mk('Caper Bridge', { cash: 10000, respect: 0, loc: 'docks' });
   const cashBeforeCaper = Number((await pool.query('SELECT cash FROM characters WHERE id=$1', [caperRunner.id])).rows[0].cash);
   let caperSummary = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
     const cStart = await call('POST', '/v1/caper/start', { token: caperRunner.token, body: {} });
     assert.equal(cStart.code, 200, JSON.stringify(cStart.body));
-    const runId = cStart.body.run.id;
+    let run = cStart.body.run;
+    const runId = run.id;
     let lastCaperResp = null;
-    for (let i = 0; i < 3; i++) {
+    while (run.status === 'active' && Number(run.stopsCleared || 0) < 3) {
       const p = await call('POST', '/v1/caper/play', { token: caperRunner.token, body: { runId, play: 'quiet' } });
       assert.equal(p.code, 200, JSON.stringify(p.body));
       lastCaperResp = p.body;
-      if (p.body.run.status !== 'active') break;
-      if (p.body.run.pendingDraft?.length) {
-        const pk = await call('POST', '/v1/caper/perk', { token: caperRunner.token, body: { runId, perkId: p.body.run.pendingDraft[0].id } });
+      run = p.body.run;
+      if (run.status !== 'active') break;
+      if (run.pendingDraft?.length) {
+        const pref = run.pendingDraft.find((d) => d.id === 'second_wind' || d.id === 'inside_ledger' || d.id === 'ghost_key') || run.pendingDraft[0];
+        const pk = await call('POST', '/v1/caper/perk', { token: caperRunner.token, body: { runId, perkId: pref.id } });
         assert.equal(pk.code, 200, JSON.stringify(pk.body));
+        run = pk.body.run;
       }
     }
     caperSummary = lastCaperResp?.summary || null;
-    if (!caperSummary) {
+    if (!caperSummary && run.status === 'active' && run.canCashOut) {
       const co = await call('POST', '/v1/caper/cashout', { token: caperRunner.token, body: { runId } });
       assert.equal(co.code, 200, JSON.stringify(co.body));
       caperSummary = co.body.summary;

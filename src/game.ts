@@ -2665,7 +2665,23 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       [ch.account_id, ch.id],
     )).rows;
     const hasLockTool = lockToolRows.some((r: DomainValue) => Number(r.remaining) >= 10);
-    let hasRig: boolean | null = null;
+    let nonToolForgive: number | null = null;
+    const loadNonToolForgive = async (): Promise<number> => {
+      if (nonToolForgive !== null) return nonToolForgive;
+      const tactPre = (await client.query('SELECT wire_rig_until FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
+      const hasRig = Boolean(tactPre?.wire_rig_until && new Date(tactPre.wire_rig_until).getTime() > nowMs);
+      const hasDoctorsFriend = Boolean((await client.query(
+        "SELECT 1 FROM character_skills WHERE character_id=$1 AND skill_id='doctors_friend' LIMIT 1",
+        [String(ch.id)],
+      )).rows[0]);
+      const ironDiscipline = hasDoctorsFriend && Number(h.acct?.clean_streak || 0) >= 3;
+      const hasHairtrigger = Boolean((await client.query(
+        "SELECT 1 FROM character_items WHERE character_id=$1 AND item_id='mod_hairtrigger' AND qty > 0 LIMIT 1",
+        [String(ch.id)],
+      )).rows[0]);
+      nonToolForgive = (hasRig ? 1 : 0) + (ironDiscipline ? 1 : 0) + (hasHairtrigger ? 1 : 0);
+      return nonToolForgive;
+    };
     if (requestedAutoCrack) {
       if (h.acct?.agent_flag) {
         throw new GameError('bad_crime_minigame', 'Precision Auto-Crack is reserved for human operators carrying a precision lock tool.');
@@ -2685,9 +2701,9 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       if (!slotClaimed) {
         throw new GameError('auto_crack_limit', `All ${PRECISION_AUTO_CRACK_DAILY_LIMIT} daily Precision Auto-Crack charges used today — crack the signal lock manually or wait for midnight UTC.`);
       }
-      const wornAcct = await wearItemDurability(client, { scope: 'account', id: String(ch.account_id) }, 'item:precision_lock_tool', 20);
+      const wornAcct = await wearItemDurability(client, { scope: 'account', id: String(ch.account_id) }, 'item:precision_lock_tool', 20, 100, 20);
       if (!wornAcct.worn) {
-        await wearItemDurability(client, { scope: 'character', id: String(ch.id) }, 'item:precision_lock_tool', 20);
+        await wearItemDurability(client, { scope: 'character', id: String(ch.id) }, 'item:precision_lock_tool', 20, 100, 20);
       }
       minigameResult = {
         kind: 'precision-auto-crack',
@@ -2698,10 +2714,9 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         chargesLeft: Math.max(0, PRECISION_AUTO_CRACK_DAILY_LIMIT - slotClaimed),
       };
     } else if (minigame && typeof minigame === 'object' && 'token' in minigame) {
-      const tactPre = (await client.query('SELECT wire_rig_until FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
-      hasRig = Boolean(tactPre?.wire_rig_until && new Date(tactPre.wire_rig_until).getTime() > nowMs);
+      const baseForgive = await loadNonToolForgive();
       minigameResult = verifyCrimeMinigame(ch, crimeId, approach, minigame, {
-        forgiveMistake: (hasLockTool ? 1 : 0) + (hasRig ? 1 : 0),
+        forgiveMistake: (hasLockTool ? 1 : 0) + baseForgive,
         isAgent: !!h.acct?.agent_flag,
       });
     }
@@ -2719,12 +2734,8 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         throw new GameError('crime_minigame_required', 'Play the required job minigame before committing this crime.');
       }
     } else if (hasLockTool && !minigameResult.autoCracked && Number(minigameResult.mistakes) >= 1) {
-      if (hasRig === null) {
-        const tactPre = (await client.query('SELECT wire_rig_until FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])).rows[0];
-        hasRig = Boolean(tactPre?.wire_rig_until && new Date(tactPre.wire_rig_until).getTime() > nowMs);
-      }
+      const baseForgive = await loadNonToolForgive();
       const mistakes = Number(minigameResult.mistakes);
-      const baseForgive = hasRig ? 1 : 0;
       const withoutToolMult = mistakes >= 3 + baseForgive ? 0 : Math.max(0, 1 - 0.15 * Math.max(0, mistakes - baseForgive));
       if (Number(minigameResult.multiplier) > withoutToolMult + 1e-6) {
         const wornAcct = await wearItemDurability(client, { scope: 'account', id: String(ch.account_id) }, 'item:precision_lock_tool', 20);
@@ -3675,6 +3686,7 @@ export async function bank(ch: CharacterRecord, dir: DomainValue, amount: Domain
   }
   amount = rawAmount;
   let garnished = 0;
+  let actualNetBanked = 0;
   if (dir === 'deposit') {
     if (safeHoused(ch))
       throw new GameError('safe', "The courier won't come to a safehouse — banking waits until you surface.");
@@ -3682,6 +3694,7 @@ export async function bank(ch: CharacterRecord, dir: DomainValue, amount: Domain
     const debt = Math.max(0, Math.floor(Number(ch.welsher_debt || 0)));
     if (debt > 0) garnished = Math.min(debt, Math.min(amount, Math.ceil(amount * 0.5)));
     const netDeposit = amount - garnished;
+    actualNetBanked = netDeposit;
     ch.cash = Number(ch.cash) - amount;
     ch.bank = Number(ch.bank) + netDeposit;
     ch.bank_intransit = Number(ch.bank_intransit || 0) + netDeposit;
@@ -3703,7 +3716,7 @@ export async function bank(ch: CharacterRecord, dir: DomainValue, amount: Domain
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: 0, reason: `bank:${dir}:${amount}` });
   const shown = Math.floor(Number(ch.bank));
   return dir === 'deposit'
-    ? { ok: true, banked: amount - garnished, bank: shown, intransit: Number(ch.bank_intransit || 0), clearSeconds: Math.ceil(CONSTANTS.BANK_CLEAR_MS / 1000), ...(garnished > 0 ? { garnished, welsherDebtRemaining: Number(ch.welsher_debt || 0) } : {}) }
+    ? { ok: true, banked: actualNetBanked, bank: shown, intransit: Number(ch.bank_intransit || 0), clearSeconds: Math.ceil(CONSTANTS.BANK_CLEAR_MS / 1000), ...(garnished > 0 ? { garnished, welsherDebtRemaining: Number(ch.welsher_debt || 0) } : {}) }
     : { ok: true, withdrew: amount, bank: shown };
 }
 export async function travel(ch: CharacterRecord, district: DomainValue, client: PoolClientLike, h: ActionContext) {

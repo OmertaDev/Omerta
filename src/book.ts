@@ -1,6 +1,6 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE BOOK — server-defined nine-chapter progression ledger over existing city facts (Track C).
-import { BOOK, CRIMES, RACKETS, isMade, levelOf, madeRungIdx, masteryLvlOf, pickHotLootItem } from './rules.ts';
+import { BOOK, CRIMES, RACKETS, hospitalized, inHole, isMade, jailed, levelOf, madeRungIdx, masteryLvlOf, pickHotLootItem, safeHoused, witproActive } from './rules.ts';
 import { GameError, gainRespect } from './game.ts';
 import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 import { grantHotLootItem } from './hotloot.ts';
@@ -361,6 +361,11 @@ export async function claimBookChapter(
   client: PoolClientLike,
   h: ActionContext,
 ) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no collecting chapter chests from solitary.");
+  if (jailed(ch)) throw new GameError('jailed', 'No collecting chapter chests from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before claiming chapter chests.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No collecting chapter chests under witness protection.');
   const id = String(chapterId || '').trim();
   const chaptersDef = BOOK.CHAPTERS || [];
   const idx = chaptersDef.findIndex((c: DomainValue) => c.id === id);

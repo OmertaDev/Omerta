@@ -125,18 +125,22 @@ try {
   {
     const whale = await mk('F6B Whale');
     await setLevel(whale.id, 30);
-    await giveCash(whale.id, 50_024_500); // +500 starter = 50,025,000 exact
-    const expectedFairCost = loadoutInsuranceCostOf(50_025_000);
-    assert.equal(expectedFairCost, 500_250);
+    await giveCash(whale.id, 3_024_500); // +500 starter = 3,025,000 exact
+    const expectedFairCost = loadoutInsuranceCostOf(3_025_000);
+    assert.equal(expectedFairCost, 30_250);
 
-    // Park $50,000,000 in zero-fee cancellable WG material order
-    const park = await call('POST', '/v1/market/wg/order', {
-      token: whale.token,
-      body: { templateId: 'mat:wire', qty: 100, unitPrice: 500_000 },
-    });
-    assert.equal(park.code, 200, JSON.stringify(park.body));
+    // Park $3,000,000 across 3 bounded ($1M max, $25k/unit max) cancellable WG material orders
+    const parkedIds = [];
+    for (let i = 0; i < 3; i++) {
+      const park = await call('POST', '/v1/market/wg/order', {
+        token: whale.token,
+        body: { templateId: 'mat:wire', qty: 40, unitPrice: 25_000 },
+      });
+      assert.equal(park.code, 200, JSON.stringify(park.body));
+      parkedIds.push(park.body.orderId || park.body.id || park.body.order?.id);
+    }
 
-    // Hot Loot board must still quote the full $500,250 wealth-scaled fee, not $25k floor
+    // Hot Loot board must still quote the full $30,250 wealth-scaled fee, not $25k floor
     const board = await call('GET', '/v1/hot-loot', { token: whale.token });
     assert.equal(board.code, 200);
     assert.equal(board.body.loadoutInsurance.cost, expectedFairCost, 'board quotes full wealth including WG escrow');
@@ -156,15 +160,16 @@ try {
       await setState(whale.id, col, false);
     }
 
-    // Insure while $50M is parked -> pays full 1% of ($50,025,000 + $600,000) = $506,250
+    // Insure while $3M is parked -> pays full 1% of ($3,025,000 + $600,000) = $36,250
     const ins = await call('POST', '/v1/hot-loot/insure', { token: whale.token, body: {} });
     assert.equal(ins.code, 200, JSON.stringify(ins.body));
-    assert.equal(ins.body.cost, loadoutInsuranceCostOf(50_625_000));
+    assert.equal(ins.body.cost, loadoutInsuranceCostOf(3_625_000));
 
-    // Cancel parked order cleanly (preserves ledger conservation)
-    const ordId = park.body.orderId || park.body.id || park.body.order?.id;
-    const cancelOrd = await call('POST', `/v1/market/wg/orders/${ordId}/cancel`, { token: whale.token, body: {} });
-    assert.equal(cancelOrd.code, 200, JSON.stringify(cancelOrd.body));
+    // Cancel parked orders cleanly (preserves ledger conservation)
+    for (const ordId of parkedIds) {
+      const cancelOrd = await call('POST', `/v1/market/wg/orders/${ordId}/cancel`, { token: whale.token, body: {} });
+      assert.equal(cancelOrd.code, 200, JSON.stringify(cancelOrd.body));
+    }
     console.log('✓ R2-H1-014 OK');
   }
 

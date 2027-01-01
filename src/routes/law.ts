@@ -2,10 +2,14 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from
 // The Law — the rap sheet, the bribe, the courtroom and the informant's door
 import * as G from '../game.ts';
 import * as Law from '../law.ts';
+import { activeEscrowedCashOf } from '../hotloot.ts';
 
 export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.get('/v1/law', { preHandler: auth }, async (req: DomainValue) =>
-      G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Law.lawBoard(ch, h)));
+      G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        const escrowed = await activeEscrowedCashOf(client, ch);
+        return Law.lawBoard(ch, h, escrowed);
+      }));
     app.post('/v1/law/bribe', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Law.bribe(ch, client, h)));
     app.post('/v1/law/retainer', { preHandler: auth }, async (req: DomainValue) =>

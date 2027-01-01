@@ -533,10 +533,24 @@ export function createClusterCoordinator({
       sendEnvelope({ kind: 'presence', seq, idx: 0, total: 1, accounts: [] });
       return;
     }
-    const total = Math.ceil(all.length / PRESENCE_CHUNK_SIZE);
+    const chunks: DomainValue[][] = [];
+    let current: DomainValue[] = [];
+    for (const entry of all) {
+      const candidate = [...current, entry];
+      const probe = { v: 1, src: nodeId, kind: 'presence', seq, idx: chunks.length, total: all.length, accounts: candidate };
+      let byteLen = MAX_NOTIFY_BYTES + 1;
+      try { byteLen = Buffer.byteLength(JSON.stringify(probe), 'utf8'); } catch { byteLen = MAX_NOTIFY_BYTES + 1; }
+      if (current.length > 0 && (candidate.length > PRESENCE_CHUNK_SIZE || byteLen > MAX_NOTIFY_BYTES)) {
+        chunks.push(current);
+        current = [entry];
+      } else {
+        current = candidate;
+      }
+    }
+    if (current.length > 0) chunks.push(current);
+    const total = chunks.length;
     for (let i = 0; i < total; i++) {
-      const slice = all.slice(i * PRESENCE_CHUNK_SIZE, (i + 1) * PRESENCE_CHUNK_SIZE);
-      sendEnvelope({ kind: 'presence', seq, idx: i, total, accounts: slice });
+      sendEnvelope({ kind: 'presence', seq, idx: i, total, accounts: chunks[i] });
     }
   }
 
@@ -565,8 +579,25 @@ export function createClusterCoordinator({
       broadcastPresenceNow();
       return;
     }
+    const nextSeq = presenceSeq + 1;
+    const envelope = { v: 1, src: nodeId, kind: 'presence_delta', seq: nextSeq, added, removed };
+    let payloadBytes = MAX_NOTIFY_BYTES + 1;
+    try {
+      payloadBytes = Buffer.byteLength(JSON.stringify(envelope), 'utf8');
+    } catch {
+      payloadBytes = MAX_NOTIFY_BYTES + 1;
+    }
+    if (payloadBytes > MAX_NOTIFY_BYTES) {
+      broadcastPresenceNow();
+      return;
+    }
+    presenceSeq = nextSeq;
     lastBroadcastSnapshot = nextSnap;
-    sendEnvelope({ kind: 'presence_delta', seq: ++presenceSeq, added, removed });
+    void Promise.resolve(transport.publish(envelope)).then((published) => {
+      if (published === false && !closed) {
+        broadcastPresenceNow();
+      }
+    }).catch(() => {});
   }
 
   function schedulePresenceBroadcast() {
@@ -630,6 +661,8 @@ export function createClusterCoordinator({
     if (msg.kind === 'presence_delta' && Number.isInteger(msg.seq)) {
       if (msg.seq < peer.seq) return;
       peer.seq = msg.seq;
+      peer.chunks.clear();
+      peer.totalChunks = 0;
       if (Array.isArray(msg.added)) {
         for (const entry of msg.added) {
           if (entry && typeof entry.accountId === 'string') peer.accounts.set(entry.accountId, entry);

@@ -69,6 +69,41 @@
     if (className) node.className = className;
     return node;
   }
+  const AGENT_ACCOUNT_NOTICE = 'Consigliere delegation is only available to human player accounts. Autonomous agent accounts connect directly via the HTTP API (/v1/agent/turn) or MCP (/mcp).';
+  const WS_TERMINAL_CLOSE_CODES = new Set([1000, 4001, 4003, 4004, 4008]);
+  const WS_AUTH_REVOKED_CODES = new Set([4001, 4003, 4004, 4008]);
+  const WS_RECONNECT_BASE_MS = 2000;
+  const WS_RECONNECT_MAX_MS = 30000;
+  function showAgentAccountNotice() {
+    $('workspace').hidden = true;
+    $('signed-out').hidden = true;
+    let notice = $('agent-account-notice');
+    if (!notice) {
+      notice = element('div', undefined, 'notice');
+      notice.id = 'agent-account-notice';
+      notice.setAttribute('role', 'note');
+      notice.append(element('p', AGENT_ACCOUNT_NOTICE));
+      const links = element('p', undefined, 'hint');
+      const playLink = element('a', 'Open Agent setup');
+      playLink.href = '/play';
+      const sep = document.createTextNode(' · ');
+      const guideLink = element('a', 'Read the Agent guide');
+      guideLink.href = '/agents';
+      links.append(playLink, sep, guideLink);
+      notice.append(links);
+      $('signed-out').insertAdjacentElement('afterend', notice);
+    }
+    notice.hidden = false;
+  }
+  function hideAgentAccountNotice() {
+    const notice = $('agent-account-notice');
+    if (notice) notice.hidden = true;
+  }
+  function stopConsigliereWs() {
+    wsStopped = true;
+    clearWsReconnect();
+    try { liveWs?.close(1000, 'stopped'); } catch { /* noop */ }
+  }
   function status(message, error = false) {
     $('status').textContent = message;
     $('status').dataset.error = String(error);
@@ -87,7 +122,17 @@
     }
     if (!response.ok) {
       const isPrepConfirm = method === 'POST' && /^\/preparations\/[^/]+\/confirm$/.test(path);
-      if ((response.status === 401 && !isPrepConfirm) || (response.status === 403 && (data?.error === 'player_confirmation_required' || $('workspace').hidden))) {
+      if (response.status === 403 && data?.error === 'player_confirmation_required') {
+        stopConsigliereWs();
+        showAgentAccountNotice();
+        const error = new Error(AGENT_ACCOUNT_NOTICE);
+        error.status = response.status;
+        error.code = data.error;
+        throw error;
+      }
+      if ((response.status === 401 && !isPrepConfirm) || (response.status === 403 && $('workspace').hidden)) {
+        stopConsigliereWs();
+        hideAgentAccountNotice();
         $('workspace').hidden = true;
         $('signed-out').hidden = false;
       }
@@ -487,13 +532,36 @@
     });
   }
   let liveWs = null;
+  let wsReconnectTimer = null;
+  let wsReconnectAttempt = 0;
+  let wsStopped = false;
+  function clearWsReconnect() {
+    if (wsReconnectTimer !== null) {
+      clearTimeout(wsReconnectTimer);
+      wsReconnectTimer = null;
+    }
+  }
+  function scheduleWsReconnect() {
+    if (wsStopped || !token || wsReconnectTimer !== null || liveWs || document.hidden) return;
+    const delay = Math.min(WS_RECONNECT_MAX_MS, WS_RECONNECT_BASE_MS * (2 ** Math.min(wsReconnectAttempt, 4)));
+    wsReconnectAttempt++;
+    wsReconnectTimer = setTimeout(() => {
+      wsReconnectTimer = null;
+      if (!wsStopped && !document.hidden) connectConsigliereWs();
+    }, delay);
+  }
   function connectConsigliereWs() {
-    if (!token || typeof WebSocket !== 'function' || liveWs) return;
+    if (wsStopped || !token || typeof WebSocket !== 'function' || liveWs) return;
+    clearWsReconnect();
     try {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
       const sock = new WebSocket(`${proto}://${location.host}/v1/ws`, ['bearer', token]);
       liveWs = sock;
+      sock.onopen = () => {
+        if (liveWs === sock) wsReconnectAttempt = 0;
+      };
       sock.onmessage = (evt) => {
+        if (liveWs === sock) wsReconnectAttempt = 0;
         try {
           const msg = JSON.parse(evt.data);
           if (msg?.type === 'consigliere_proposal' || msg?.payload?.type === 'consigliere_proposal') {
@@ -501,18 +569,40 @@
           }
         } catch { /* ignore non-JSON frames */ }
       };
-      sock.onclose = () => { if (liveWs === sock) liveWs = null; };
+      sock.onclose = (evt) => {
+        if (liveWs !== sock) return;
+        liveWs = null;
+        const code = Number(evt?.code || 0);
+        if (wsStopped || WS_TERMINAL_CLOSE_CODES.has(code)) {
+          if (WS_AUTH_REVOKED_CODES.has(code)) wsStopped = true;
+          clearWsReconnect();
+          return;
+        }
+        scheduleWsReconnect();
+      };
       sock.onerror = () => { try { sock.close(); } catch { /* noop */ } };
-    } catch { /* fallback to manual refresh */ }
+    } catch {
+      scheduleWsReconnect();
+    }
   }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !wsStopped && !liveWs && !$('workspace').hidden) {
+      clearWsReconnect();
+      connectConsigliereWs();
+    }
+  });
   addEventListener('pagehide', () => {
+    wsStopped = true;
+    clearWsReconnect();
     clearToken();
-    try { liveWs?.close(); } catch { /* noop */ }
+    try { liveWs?.close(1000, 'pagehide'); } catch { /* noop */ }
   });
   if (!token) { $('signed-out').hidden = false; status(''); return; }
   let retryButton = null;
   async function startWorkspace() {
     if (retryButton) retryButton.hidden = true;
+    hideAgentAccountNotice();
+    wsStopped = false;
     status('Loading your connections…');
     try {
       showScopes(await api('/scopes'));
@@ -524,7 +614,8 @@
       if (id) await loadPreparation(id);
     } catch (error) {
       status(error.message, true);
-      if ($('signed-out').hidden && $('workspace').hidden) {
+      const agentBlocked = error?.code === 'player_confirmation_required';
+      if (!agentBlocked && $('signed-out').hidden && $('workspace').hidden) {
         if (!retryButton) {
           retryButton = element('button', 'Retry', 'secondary');
           retryButton.type = 'button';

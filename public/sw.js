@@ -5,10 +5,11 @@
    (you always get the latest client online; cached pages are only offline fallbacks). The shared stylesheet
    also follows the network so installed players receive visual fixes. Icons and art are cache-first.
    The API (/v1/*, the websocket) is NEVER cached. */
-const CACHE = 'omerta-shell-v17';
+const CACHE = 'omerta-shell-v18';
 const ART_CACHE = 'omerta-art-v1';
 const MAX_ART_ENTRIES = 60;
 const MAX_ART_BYTES = 512 * 1024;
+const STATIC_SHELL_ASSET_RE = /^\/(?:manifest\.(?:json|webmanifest)|favicon\.ico|apple-touch-icon\.png|icon-[a-z0-9-]+\.png|site-share\.png)$/i;
 // Never precache the private console: cache.addAll ignores its no-store response header.
 const SHELL = ['/omerta-ui.css', '/noir-ui.css', '/noir-landing.css', '/noir-shell.js', '/manifest.json', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 const OFFLINE_ROOT_HTML = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Offline · OMERTÀ</title><body style="margin:0;background:#0c0b0d;color:#e9e3d6;font-family:Georgia,serif;display:grid;place-items:center;min-height:100vh;padding:24px;text-align:center"><main style="max-width:440px"><h1 style="color:#c9a24a;margin:0 0 12px">OMERTÀ is offline</h1><p style="color:#a89e90;line-height:1.5">Your connection dropped before the live city could load. Reconnect and reload to re-enter the streets.</p><a href="/" style="display:inline-block;margin-top:12px;padding:10px 18px;border:1px solid #c9a24a;background:#1a1714;color:#e9e3d6;text-decoration:none;cursor:pointer">Retry</a></main></body></html>';
@@ -52,8 +53,20 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET' || req.headers.has('range') || req.headers.has('authorization')) return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;        // third-party → passthrough
-  // NEVER cache the live game surface — the API, the websocket, the SW itself.
-  if (url.pathname.startsWith('/v1/') || url.pathname === '/openapi.json' || url.pathname === '/sw.js'
+  // NEVER cache the live game surface — API, websocket, health, OpenAPI slices, docs, dynamic cards/badges, or SW itself.
+  if (url.pathname.startsWith('/v1/')
+    || url.pathname === '/health'
+    || url.pathname === '/metrics'
+    || url.pathname === '/openapi.json'
+    || url.pathname.startsWith('/openapi/')
+    || url.pathname === '/agents'
+    || url.pathname === '/AGENTS.md'
+    || url.pathname === '/llms.txt'
+    || url.pathname === '/robots.txt'
+    || url.pathname === '/sitemap.xml'
+    || url.pathname.startsWith('/card/')
+    || url.pathname.startsWith('/badge/')
+    || url.pathname === '/sw.js'
     || url.pathname === '/genesis-snapshot-rpc.js') return;
 
   // Content-hashed immutable bundles under /dist/ → CACHE-FIRST
@@ -110,7 +123,8 @@ self.addEventListener('fetch', (event) => {
     );
     return;
   }
-  // icons, manifest → CACHE-FIRST
+  // Explicitly allowlisted static shell icons & manifest → CACHE-FIRST; all other dynamic paths pass straight through to the network.
+  if (!STATIC_SHELL_ASSET_RE.test(url.pathname)) return;
   event.respondWith(
     caches.open(CACHE).then((cache) => cache.match(req).then((hit) => hit || fetch(req).then((res) => {
       if (cacheable(res)) {

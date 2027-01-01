@@ -14,6 +14,21 @@ import { consumeMaterial, consumeSteelMaterial, isSteelMaterialTemplate } from '
 import { postPower, rosterBoard, rosterEffects } from '../roster.ts';
 import { openWarBookPool, settleWarBookPool } from '../casino.ts';
 
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
+
 // ═══════════════════ GANGS (§5.5) ═══════════════════
 async function liveGangRole(client: PoolClientLike, gangId: DomainValue, characterId: DomainValue): Promise<string | null> {
   if (!gangId) return null;
@@ -850,7 +865,7 @@ export async function tribute(
 ) {
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
   assertGangCommandActor(ch, 'pay family tribute');
-  const amt = Math.floor(Number(amount) || 0);
+  const amt = parseStrictInt(amount, 'amount', 'Tribute amount must be a whole dollar figure.');
   if (amt < M3.TRIBUTE_MIN) throw new GameError('min', `Minimum tribute is ${usd(M3.TRIBUTE_MIN)}.`);
   if (Number(ch.cash) < amt) throw new GameError('cash', 'Not that much in pocket.');
   await resolveWarIfDue(client, h.owned.gangId, ch, prelockedCharIds, prelockedAccountIds);
@@ -898,7 +913,7 @@ export async function tribute(
 export async function tributeOmr(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
   assertGangCommandActor(ch, 'tribute $OMR to the family');
-  const amt = Math.floor(Number(amount) || 0);
+  const amt = parseStrictInt(amount, 'amount', '$OMR tribute must be a whole token figure.');
   if (amt < M8.TRIBUTE_OMR_MIN) throw new GameError('min', `Minimum $OMR tribute is ${M8.TRIBUTE_OMR_MIN}.`);
   if (Number(h.acct.omr) < amt) throw new GameError('omr', 'Not that many tokens in the vault.');
   const g = (await client.query('SELECT id, omr_reserve FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
@@ -926,7 +941,7 @@ export async function distributeCashStipend(ch: CharacterRecord, recipient: Char
   if (!h.owned.gangId) throw new GameError('no_gang', "You're not in a family.");
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss pays family stipends.');
   assertGangCommandActor(ch, 'pay family stipends');
-  const gross = Math.floor(Number(amount) || 0);
+  const gross = parseStrictInt(amount, 'amount', `A family cash stipend must be a whole dollar figure (${usd(1000)} to ${usd(500000)}).`);
   if (gross < 1000 || gross > 500000)
     throw new GameError('amount', `A family cash stipend runs ${usd(1000)} to ${usd(500000)}.`);
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
@@ -1035,7 +1050,7 @@ export async function drawArmory(ch: CharacterRecord, rounds: DomainValue, clien
   if (h.owned.gangRole === 'associate') {
     throw new GameError('probation', 'Probationary associates cannot draw from the family armory until made soldier (pay $25,000 tribute or earn promotion).');
   }
-  const qty = Math.floor(Number(rounds) || 0);
+  const qty = parseStrictInt(rounds, 'amount', 'Draw a whole number of rounds between 5 and 500 from the family armory.');
   if (qty < 5 || qty > 500) throw new GameError('amount', 'Draw between 5 and 500 rounds from the family armory.');
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
@@ -2418,11 +2433,8 @@ export async function stakeClaim(ch: CharacterRecord, districtId: DomainValue, a
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss stakes a claim.');
   assertGangCommandActor(ch, 'stake a claim');
   if (!DISTRICTS.find((x: DomainValue) => x.id === districtId)) throw new GameError('bad_district', 'No such district.');
-  if ((typeof amount !== 'number' && typeof amount !== 'string') || (typeof amount === 'string' && !amount.trim())) {
-    throw new GameError('amount', 'Name what you are putting up.');
-  }
-  const total = Math.floor(Number(amount));
-  if (!Number.isFinite(total) || total <= 0) throw new GameError('amount', 'Name what you are putting up.');
+  const total = parseStrictInt(amount, 'amount', 'Name a whole dollar stake.');
+  if (total <= 0) throw new GameError('amount', 'Name what you are putting up.');
   let d = (await client.query('SELECT * FROM districts WHERE id=$1 FOR UPDATE', [districtId])).rows[0];
   let settledEmit: DomainValue = null;
   if (d && d.contest_until && !contestLive(d)) {
@@ -2460,17 +2472,6 @@ export async function stakeClaim(ch: CharacterRecord, districtId: DomainValue, a
   const delta = total - prior;
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
-  const bleedingMember = (await client.query(
-    `SELECT 1
-       FROM gang_members gm
-       JOIN bleed_outs bo ON bo.victim_id = gm.character_id AND bo.status = 'bleeding'
-      WHERE gm.gang_id = $1
-      LIMIT 1`,
-    [gangId],
-  )).rows[0];
-  if (bleedingMember) {
-    throw new GameError('bleeding', 'Cannot join a family while one of its members is actively bleeding out.');
-  }
   if (g.npc_flag) throw new GameError('npc', 'NPC families do not contest player districts.');
   const callerRole = await liveGangRole(client, gangId, ch.id);
   if (callerRole !== 'boss' && callerRole !== 'underboss')

@@ -41,6 +41,7 @@ import * as Port from './port.ts';
 import * as PrimeTime from './primetime.ts';
 import * as Races from './races.ts';
 import * as S from './social.ts';
+import { preLockWarBookBettorsForGangs } from './social/gangs.ts';
 import * as Skills from './skills.ts';
 import * as Sov from './sov.ts';
 import * as Speakeasy from './speakeasy.ts';
@@ -144,6 +145,7 @@ export interface AgentActionLockHooks {
   beforeCharacterLock?: (client: PoolClientLike, accountId: string) => Promise<DomainValue>;
   afterAccountLock?: (client: PoolClientLike, accountId: string, character: DomainValue, prelockState: DomainValue) => Promise<DomainValue>;
   prelocked?: Set<string>;
+  prelockedAccounts?: Set<string>;
   flashpointSlot?: number;
 }
 
@@ -276,10 +278,6 @@ export function createLoanBountyLockHooks(loanId: string): AgentActionLockHooks 
   };
 }
 
-export const businessCollectLockHooks = collectWarBondLockHooks({ includeBusinesses: true, includeWelsher: true });
-export const syndicateRoundsLockHooks = collectWarBondLockHooks({ includeBusinesses: true, includeOwnGang: true, includeWelsher: true });
-export const territoryBondLockHooks = collectWarBondLockHooks({ includeOwnGang: true, includeWelsher: false });
-
 export function buildAgentActionLockHooks(actionId: string): AgentActionLockHooks | null {
   const crewHooks = Crew.agentActionLockHooks(actionId);
   if (crewHooks) return crewHooks as AgentActionLockHooks;
@@ -306,7 +304,7 @@ export function buildAgentActionLockHooks(actionId: string): AgentActionLockHook
     };
   }
 
-  const convoyCollectMatch = /^convoy:collect:([^:]+)$/.exec(actionId);
+  const convoyCollectMatch = /^convoy:([^:]+):collect$/.exec(actionId) || /^convoy:collect:([^:]+)$/.exec(actionId);
   if (convoyCollectMatch) {
     return createConvoyCollectLockHooks(convoyCollectMatch[1]);
   }
@@ -476,12 +474,69 @@ export function buildAgentActionLockHooks(actionId: string): AgentActionLockHook
     };
   }
 
+  if (actionId === 'gang:tribute:seat' || actionId.startsWith('gang:tribute:')) {
+    const prelocked = new Set<string>();
+    const prelockedAccounts = new Set<string>();
+    return {
+      prelocked,
+      prelockedAccounts,
+      beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        prelocked.clear();
+        prelockedAccounts.clear();
+        const locked = await preLockWarBookBettorsForGangs(client, [], accountId, [], prelockedAccounts);
+        for (const cid of locked) prelocked.add(cid);
+        return { lockedIds: [...locked] };
+      },
+    };
+  }
+
+  if (actionId.startsWith('gang:war:action:')) {
+    const prelocked = new Set<string>();
+    const prelockedAccounts = new Set<string>();
+    return {
+      prelocked,
+      prelockedAccounts,
+      beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        prelocked.clear();
+        prelockedAccounts.clear();
+        const me = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
+        if (!me?.id) return null;
+        const gm = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [me.id])).rows[0] as { gang_id?: string } | undefined;
+        if (!gm?.gang_id) return null;
+        const gRow = (await client.query('SELECT cartel_war_id FROM gangs WHERE id=$1', [gm.gang_id])).rows[0] as { cartel_war_id?: string | null } | undefined;
+        if (!gRow?.cartel_war_id) return null;
+        const mvpRows = (await client.query(
+          `SELECT fwc.character_id, c.account_id
+             FROM family_war_contributions fwc
+             JOIN characters c ON c.id = fwc.character_id AND c.alive
+            WHERE fwc.war_id=$1 AND fwc.gang_id=$2`,
+          [gRow.cartel_war_id, gm.gang_id],
+        )).rows as Array<{ character_id?: string; account_id?: string }>;
+        const charIds = [...new Set([String(me.id), ...mvpRows.map((r) => String(r.character_id || '')).filter(Boolean)])].sort();
+        const acctIds = [...new Set([String(accountId), ...mvpRows.map((r) => String(r.account_id || '')).filter(Boolean)])].sort();
+        for (const cid of charIds) {
+          await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+          prelocked.add(cid);
+        }
+        for (const aid of acctIds) {
+          await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
+          prelockedAccounts.add(aid);
+        }
+        return { lockedIds: charIds };
+      },
+    };
+  }
+
   if (actionId === 'bank:deposit') return welsherDebtsLockHooks;
   if (actionId === 'business:collect' || actionId.startsWith('business:upgrade:') || actionId.startsWith('business:stock:')) {
     return collectWarBondLockHooks({ includeBusinesses: true, includeWelsher: true });
   }
   if (actionId === 'syndicate:rounds') {
-    return collectWarBondLockHooks({ includeBusinesses: true, includeOwnGang: true, includeWelsher: true });
+    const hooks = Syndicate.createSyndicateRoundsLockHooks();
+    return {
+      prelocked: hooks.prelockedCharIds,
+      beforeCharacterLock: hooks.beforeCharacterLock,
+    };
   }
   if (actionId === 'territory:collect' || actionId.startsWith('territory:upgrade:')) {
     return collectWarBondLockHooks({ includeOwnGang: true, includeWelsher: false });
@@ -945,7 +1000,7 @@ export async function performAgentAction(
     case 'business_buy': return Business.buyBusiness(ch, cmd.businessKind, client, h);
     case 'business_upkeep': return Business.payBusinessUpkeep(ch, client, h, { maxCash: cmd.maxCash, minimumReserve: cmd.minimumReserve });
     case 'business_upgrade': return Business.upgradeBusiness(ch, cmd.businessId, client, h, lockCtx?.prelocked || null);
-    case 'business_stock': return Business.stockBusiness(ch, cmd.businessId, { goodId: cmd.goodId, drugId: cmd.drugId }, client, h);
+    case 'business_stock': return Business.stockBusiness(ch, cmd.businessId, { goodId: cmd.goodId, drugId: cmd.drugId }, client, h, lockCtx?.prelocked || null);
     case 'business_stock_ally': {
       const bRow = (await client.query(
         'SELECT character_id FROM businesses WHERE id=$1 FOR UPDATE',
@@ -1092,7 +1147,7 @@ export async function performAgentAction(
     case 'underworld_errand': return Underworld.startErrand(ch, cmd.npcId, client, h);
     case 'worldgraph_mystery_step': {
       const wg = await import('./worldgraph.ts');
-      return wg.completeMysteryNode(client, ch.account_id, ch, cmd.graphId, cmd.nodeId, cmd.interactionId);
+      return wg.completeMysteryNode(client, ch.account_id, ch, cmd.graphId, cmd.nodeId, cmd.interactionId, h);
     }
     case 'city_encounter_start': {
       const wg = await import('./worldgraph.ts');
@@ -1163,7 +1218,10 @@ export async function performAgentAction(
     case 'referendum_vote':
       return castReferendumVote(ch, { proposalId: cmd.proposalId, choice: cmd.choice }, client, h);
     case 'gang_war_action':
-      return S.executeWarAction(ch, cmd.actionId, client, h);
+      return S.executeWarAction(ch, cmd.actionId, client, h, {
+        prelockedCartelMvpChars: lockCtx?.prelocked || null,
+        prelockedCartelMvpAccounts: lockCtx?.prelockedAccounts || null,
+      });
     case 'sov_upkeep':
       return Sov.paySovUpkeep(ch, client, h);
     case 'sov_fortify':
@@ -1179,7 +1237,7 @@ export async function performAgentAction(
     case 'gang_charter':
       return S.chooseCharter(ch, cmd.charter, client, h);
     case 'gang_tribute':
-      return S.tribute(ch, cmd.amount, client, h);
+      return S.tribute(ch, cmd.amount, client, h, lockCtx?.prelocked || null, lockCtx?.prelockedAccounts || null);
     case 'territory_establish':
       return Territory.establishRacket(ch, cmd.district, cmd.racketKind, client, h);
     case 'territory_upgrade':

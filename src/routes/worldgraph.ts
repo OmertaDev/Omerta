@@ -324,7 +324,10 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
         if (!deadEscrow) {
           G.assertStreetActor(ch, { msgs: { jailed: 'Cannot cancel a crew operation from lockup.' } });
         }
-        return cancelWorldGraphOperation(client, String(req.user.sub), req.params.operationId, deadEscrow ? null : ch, { prelockedCharIds });
+        return cancelWorldGraphOperation(client, String(req.user.sub), req.params.operationId, ch, {
+          prelockedCharIds,
+          hasDeadEscrow: Boolean(deadEscrow),
+        });
       }, {
         beforeCharacterLock: async (client: PoolClientLike) => {
           const callerId = (await client.query<{ id: string }>(
@@ -380,7 +383,10 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       if (!deadEscrow) {
         throw new G.GameError('no_character', 'Create a character first.');
       }
-      const res = await cancelWorldGraphOperation(client, String(req.user.sub), req.params.operationId, null, { prelockedCharIds });
+      const res = await cancelWorldGraphOperation(client, String(req.user.sub), req.params.operationId, null, {
+        prelockedCharIds,
+        hasDeadEscrow: true,
+      });
       await client.query('COMMIT');
       return res;
     } catch (e: unknown) {

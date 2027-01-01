@@ -30,9 +30,12 @@ export function register(app: FastifyInstance, { pool, auth }: { pool: DbPool; a
     const q = (req.query || {}) as Record<string, unknown>;
     const code = String(q.code || q.seedCode || '').trim().toUpperCase().slice(0, 16);
     const ghost = String(q.ghost || '').trim().slice(0, 48);
+    // Only cache the canonical daily board in the shared 256-entry public cache so
+    // arbitrary user-controlled ?code= / ?ghost= permutations cannot evict hot global routes.
+    const isCanonical = !code && !ghost;
     return sendCachedJson(req, reply, {
-      key: `v1:caper:public:${dayOf()}:${code}:${ghost}`,
-      ttlMs: publicCacheTtlMs(15_000),
+      key: `v1:caper:public:${dayOf()}`,
+      ttlMs: isCanonical ? publicCacheTtlMs(15_000) : 0,
       cacheControl: 'public, max-age=15, stale-while-revalidate=60',
       compute: () => publicCaperSeedBoard(pool, q.code || q.seedCode, q.ghost),
     });

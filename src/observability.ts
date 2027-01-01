@@ -335,15 +335,21 @@ export function formatPrometheusMetrics(snapshot: {
     );
   }
   if (Array.isArray(snapshot.routes) && snapshot.routes.length) {
+    const routes = snapshot.routes.slice(0, 250);
     lines.push(
       '# HELP omerta_http_route_requests_total Cumulative requests per API route',
       '# TYPE omerta_http_route_requests_total counter',
+    );
+    for (const r of routes) {
+      const label = promEscape(r.route);
+      lines.push(`omerta_http_route_requests_total{route="${label}"} ${Number(r.count || 0)}`);
+    }
+    lines.push(
       '# HELP omerta_http_route_latency_p95_ms Rolling p95 latency in ms per API route',
       '# TYPE omerta_http_route_latency_p95_ms gauge',
     );
-    for (const r of snapshot.routes.slice(0, 250)) {
+    for (const r of routes) {
       const label = promEscape(r.route);
-      lines.push(`omerta_http_route_requests_total{route="${label}"} ${Number(r.count || 0)}`);
       lines.push(`omerta_http_route_latency_p95_ms{route="${label}"} ${Number(r.p95Ms || 0)}`);
     }
   }

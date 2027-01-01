@@ -248,13 +248,13 @@ const seedGang = async (boss, name, tag) => {
   assert.equal(startOld.code, 200, JSON.stringify(startOld.body));
   let run = startOld.body.run;
   let oldSummary = null;
-  for (let i = 0; i < 3 && run.status === 'active'; i++) {
+  for (let i = 0; i < 6 && run.status === 'active'; i++) {
     if (run.pendingDraft?.length) {
       const pk = await call('POST', '/v1/caper/perk', runner.token, { runId: run.id, perkId: run.pendingDraft[0].id });
       assert.equal(pk.code, 200, JSON.stringify(pk.body));
       run = pk.body.run;
     }
-    if (run.stopIndex >= 2) {
+    if (run.canCashOut) {
       const co = await call('POST', '/v1/caper/cashout', runner.token, { runId: run.id });
       assert.equal(co.code, 200, JSON.stringify(co.body));
       oldSummary = co.body.summary;

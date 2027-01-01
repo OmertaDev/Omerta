@@ -15,8 +15,10 @@ import { recordFeePayment } from './fees.ts';
 import { recordStorePurchase, skuFromChainId } from './store.ts';
 import { recordBond } from './bonds.ts';
 import { recordHarvestFee } from './treasury.ts';
-import { confirmStockDelivered } from './stockdeliver.ts';
+import { confirmStockDelivered, tokenDecimals } from './stockdeliver.ts';
 import { markClaimed, reimportItem, markDeedExtracted, reimportDeed, recordDeedTransfer, recordDynastyMint, recordDynastyTransfer, recordOmrDeposit } from './chain.ts';
+import { alertDrift } from './invariants.ts';
+import { reportUnhandledError } from './observability.ts';
 
 const rawDefaultConfirmations = process.env.CHAIN_CONFIRMATIONS;
 const parsedDefaultConfirmations = rawDefaultConfirmations == null || String(rawDefaultConfirmations).trim() === ''
@@ -68,19 +70,32 @@ export function createTickSource<T extends { head: () => Promise<bigint | number
 // 0, the GOOD fee behind it was never booked, and the Bank's revenue (which is the city leg's
 // budget) stopped permanently with nothing but a repeating log line. Every code below is a fault in
 // the LOG's own data: it cannot succeed on any retry, so re-scanning forever only blocks the good
-// events queued behind it. `test/gates.js` now fails if a watcher recorder gains a GameError code
-// that is neither classified poison nor waived, so this cannot fall behind a third time.
-const POISON = new Set([
-  'bad_fee_kind', 'bad_payer', 'bad_nonce',   // recordFeePayment
-  'min', 'discount', 'payout',                // recordBond
-  'ref', 'asset', 'amount',                   // recordHarvestFee
-  'delivery_id', 'tx',                        // confirmStockDelivered
+// events queued behind it. `test/audit-r3-f2.js` enforces that every pre-tx GameError code thrown
+// by a watcher recorder is explicitly classified below as poison, quarantined, or fail-closed waiver.
+export const WATCHER_POISON_CODES: ReadonlySet<string> = new Set([
+  'bad_fee_kind', 'bad_payer', 'bad_nonce', 'bad_amount',   // recordFeePayment / recordStorePurchase
+  'min', 'discount', 'payout', 'tx_hash',                   // recordBond
+  'ref', 'asset', 'amount',                                 // recordHarvestFee
+  'delivery_id', 'tx', 'units',                             // confirmStockDelivered
   'bad_deposit_ref', 'bad_depositor', 'bad_deposit_amount', // recordOmrDeposit (unlinked deposits park for reconcile)
 ]);
+
+// Deterministic routing anomalies on real-ETH payments are quarantined durably via alertDrift +
+// Sentry before advancing the cursor so neither paid routing errors nor subsequent legit fees are lost.
+export const WATCHER_QUARANTINE_CODES: ReadonlySet<string> = new Set([
+  'bad_routing', // recordFeePayment
+]);
+
+// Codes that intentionally hold the cursor fail-closed for human review or are mod/simulate-only.
+export const WATCHER_FAIL_CLOSED_WAIVERS: ReadonlySet<string> = new Set([
+  'retired', 'bad_sku', 'unknown_sku', // syncStorePaidEvents / recordStorePurchase
+  'price', 'over_capacity',            // recordBond (mod/simulate-only; bypassed on watcher onchainPayout path)
+]);
+
 async function isolate(label: DomainValue, apply: DomainValue) {
   try { await apply(); return true; }
   catch (e: DomainValue) {
-    if (POISON.has(e?.code)) { console.error(`watcher: skipping poison ${label} log (${e.code})`, e.message); return false; }
+    if (WATCHER_POISON_CODES.has(e?.code)) { console.error(`watcher: skipping poison ${label} log (${e.code})`, e.message); return false; }
     throw e; // transient — stop the tick, do NOT advance the cursor
   }
 }
@@ -165,11 +180,44 @@ export async function syncFeeEvents(pool: DbPool, source: DomainValue, opts: Dom
   if (!w) return { processed: 0 };
   const logs = await source.feeLogs(w.from, w.to);
   let processed = 0;
+  let quarantined = 0;
   for (const l of logs) {
-    if (await isolate('fee', () => recordFeePayment(pool, { nonce: l.nonce, kind: l.kind, payer: l.payer, amountWei: l.amount, txHash: l.txHash, routing: l.routing ?? null }))) processed++;
+    let ok = false;
+    try {
+      ok = await isolate('fee', () => recordFeePayment(pool, {
+        nonce: l.nonce, kind: l.kind, payer: l.payer, amountWei: l.amount, txHash: l.txHash, routing: l.routing ?? null,
+      }));
+    } catch (e: unknown) {
+      const code = (e as { code?: unknown } | null)?.code;
+      if (typeof code === 'string' && WATCHER_QUARANTINE_CODES.has(code)) {
+        const safeRouting = l.routing != null
+          ? JSON.parse(JSON.stringify(l.routing, (_k: string, v: unknown) => (typeof v === 'bigint' ? v.toString() : v)))
+          : null;
+        await alertDrift(pool, [{
+          name: 'fee_routing_anomaly',
+          reason: code,
+          nonce: l.nonce,
+          kind: l.kind,
+          payer: l.payer,
+          amountWei: l.amount != null ? String(l.amount) : null,
+          txHash: l.txHash ?? null,
+          routing: safeRouting,
+          error: e instanceof Error ? e.message : String(e),
+        }], 'fees');
+        reportUnhandledError(e instanceof Error ? e : new Error(String(e)), {
+          service: 'omerta-worker',
+          surface: 'watcher-fees',
+          job: 'syncFeeEvents',
+        });
+        quarantined++;
+        continue;
+      }
+      throw e;
+    }
+    if (ok) processed++;
   }
   await setCursor(pool, 'fees', w.to);
-  return { processed, from: w.from, to: w.to };
+  return quarantined ? { processed, quarantined, from: w.from, to: w.to } : { processed, from: w.from, to: w.to };
 }
 
 // Sync Claimed(nonce,…) → markClaimed (idempotent), staying `confirmations` behind head so a
@@ -390,7 +438,13 @@ export async function syncStockDeliveredEvents(pool: DbPool, source: DomainValue
   const logs = await source.stockDeliveredLogs(w.from, w.to);
   let processed = 0;
   for (const l of logs) {
-    if (await isolate('stock_delivered', () => confirmStockDelivered(pool, { deliveryId: l.deliveryId, txHash: l.txHash }))) processed++;
+    if (await isolate('stock_delivered', () => confirmStockDelivered(pool, {
+      deliveryId: l.deliveryId,
+      txHash: l.txHash,
+      ...(l.units !== undefined ? { units: l.units } : {}),
+      ...(l.to !== undefined ? { to: l.to } : {}),
+      ...(l.token !== undefined ? { token: l.token } : {}),
+    }))) processed++;
   }
   await setCursor(pool, 'stock_delivered', w.to);
   return { processed, from: w.from, to: w.to };
@@ -610,7 +664,24 @@ export async function makeViemSource({ publicClient }: DomainValue = {}) {
       const logs = await client.getLogs({ address: stockVaultAddr, event: deliveredEv, ...range(from, to) });
       // deliveryId can exceed 2^53 (it is a keccak) — keep it a decimal string, exactly as it was
       // stored at stage time (`deliveryIdFor`), so the reverse-map lookup matches.
-      return logs.map((l: DomainValue) => ({ deliveryId: l.args.deliveryId?.toString(), txHash: l.transactionHash }));
+      // Convert raw on-chain units using the token's actual decimals() so <6dp tokens never over-credit
+      // off-chain allocations, and forward `token` + `to` so custody reconciles to the real recipient.
+      const out: Array<{ deliveryId: string | undefined; txHash: string; token?: string; to?: string; units?: number }> = [];
+      for (const l of logs) {
+        let units: number | undefined;
+        if (l.args.token && l.args.units != null) {
+          const dec = await tokenDecimals(client, l.args.token);
+          units = Number(formatUnits(BigInt(l.args.units), dec));
+        }
+        out.push({
+          deliveryId: l.args.deliveryId?.toString(),
+          txHash: l.transactionHash,
+          ...(l.args.token ? { token: String(l.args.token) } : {}),
+          ...(l.args.to ? { to: String(l.args.to) } : {}),
+          ...(units !== undefined ? { units } : {}),
+        });
+      }
+      return out;
     },
     redeemedLogs: async (from: DomainValue, to: DomainValue) => {
       if (!gearVaultAddr) return [];

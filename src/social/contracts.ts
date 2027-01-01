@@ -372,10 +372,15 @@ export async function postFamilyContract(ch: CharacterRecord, targetCharacterId:
       cooldownSeconds: coolLeft(imm.until),
     });
   }
-  const amt = Math.floor(Number(amount) || 0);
+  const amt = parseStrictInt(amount, 'amount', 'Family contract amount must be a whole dollar figure.');
   if (amt < M3.BOUNTY_MIN) throw new GameError('min', `Minimum contract is ${usd(M3.BOUNTY_MIN)}.`);
   const fee = Math.ceil(amt * 0.01), tax = Math.ceil(amt * 0.01);
-  const ttlH = Math.min(M3.BOUNTY_MAX_TTL_H, Math.max(1, Math.floor(Number(opts.hours) || M3.BOUNTY_DEFAULT_TTL_H)));
+  let ttlH = M3.BOUNTY_DEFAULT_TTL_H;
+  if (opts.hours !== undefined && opts.hours !== null && opts.hours !== '') {
+    const parsedH = parseStrictInt(opts.hours, 'hours', `Contract duration must be a whole number of hours (1–${M3.BOUNTY_MAX_TTL_H}).`);
+    if (parsedH < 1) throw new GameError('hours', 'Contract duration must be at least 1 hour.');
+    ttlH = Math.min(M3.BOUNTY_MAX_TTL_H, parsedH);
+  }
   const prePot = (await client.query('SELECT expires_at FROM bounties WHERE target_character=$1 AND kind=$2', [targetCharacterId, kind])).rows[0];
   const lockedCharFunders = new Set<string>([String(ch.id)]);
   let preGangFunders: DomainValue[] = [];
@@ -952,6 +957,9 @@ export async function postSabotageContract(ch: CharacterRecord, body: DomainValu
     );
     await h.ledger(client, { characterId: null, currency: 'cash', amount: -reward, reason: 'sabotage:gang:post', counterparty: id });
   } else {
+    if (ch.indicted_at) {
+      throw new GameError('indicted', 'Cannot escrow personal cash into sabotage contracts while under federal RICO indictment.');
+    }
     if (Number(ch.cash) < reward) {
       throw new GameError('cash', `Posting that sabotage contract requires ${usd(reward)} escrow.`);
     }
@@ -988,6 +996,10 @@ export async function postSabotageContract(ch: CharacterRecord, body: DomainValu
 
 export async function cancelSabotageContract(ch: CharacterRecord, id: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (inHole(ch)) throw new GameError('hole', "You're in the hole — no calls to pull sabotage contracts from solitary.");
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot cancel sabotage contracts from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before pulling sabotage contracts.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before pulling sabotage contracts.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot cancel sabotage contracts under witness protection.');
   const ownGang = h.owned?.gangId
     ? (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0]
     : null;

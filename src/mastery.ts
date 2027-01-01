@@ -5,7 +5,7 @@ import {
   masteryLvlOf, masteryXpFor, masteryRankOf, masteryLegendRankOf, disciplineLvlOf,
   tradeUnlocksOf, skillGridSummary, diaryPerksOf, maxCoatOf, dayOf,
   levelOf, energyCapOf, nerveCapOf, assetEnergyCap, ladderFx,
-  inHole, hospitalized, safeHoused, witproActive,
+  inHole, jailed, hospitalized, safeHoused, witproActive,
   type DiaryTierId,
 } from './rules.ts';
 import { GameError, assertStreetActor, effectiveStat, masteryFx } from './game.ts';
@@ -169,6 +169,7 @@ export async function activateSkillSeal(ch: CharacterRecord, rawTrackId: DomainV
     if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
     if (safeHoused(ch)) throw new GameError('safe', "No activating Skill Seals while you're to ground — surface first.");
     if (witproActive(ch)) throw new GameError('witpro', 'No activating Skill Seals under witness protection.');
+    if (!jailed(ch)) throw new GameError('not_jailed', "You're not in county lockup — save the Master Thief's Seal for when you get pinched.");
   } else {
     assertStreetActor(ch, {
       msgs: {
@@ -202,6 +203,7 @@ export async function activateSkillSeal(ch: CharacterRecord, rawTrackId: DomainV
     case 'larceny':
       ch.jail_until = null;
       await client.query('UPDATE characters SET jail_until=NULL WHERE id=$1', [ch.id]);
+      await client.query('DELETE FROM pen_break_members WHERE character_id=$1', [ch.id]);
       detail = 'Slipped the cuffs — cleared county jail sentence.';
       break;
     case 'wetwork': {
@@ -474,6 +476,11 @@ export async function claimSkillDiary(
   client: PoolClientLike,
   h: ActionContext,
 ) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no claiming skill diaries from solitary.");
+  if (jailed(ch)) throw new GameError('jailed', 'No claiming skill diaries from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before claiming skill diaries.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No claiming skill diaries under witness protection.');
   const district = String(rawDistrict || '').trim().toLowerCase();
   const tier = String(rawTier || '').trim().toLowerCase() as DiaryTierId;
   const diary = DISTRICT_DIARIES.find((d) => d.district === district);

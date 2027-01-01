@@ -137,6 +137,9 @@ export async function hireBodyguard(ch: CharacterRecord, guard: DomainValue, cli
       throw new GameError('amount', `Hazard escrow bonus must run ${usd(0)} to ${usd(maxHazard)}.`);
     }
   }
+  if (hazardBonus > 0 && ch.indicted_at) {
+    throw new GameError('indicted', 'Cannot park cash in bodyguard hazard escrow while under federal RICO indictment.');
+  }
   const priorEsc = (await client.query('SELECT bonus FROM bodyguard_escrow WHERE principal_id=$1 FOR UPDATE', [ch.id])).rows[0];
   const priorBonus = Math.max(0, Math.floor(Number(priorEsc?.bonus || 0)));
   if (Number(ch.cash) + priorBonus < price + hazardBonus) {
@@ -184,6 +187,10 @@ export async function hireBodyguard(ch: CharacterRecord, guard: DomainValue, cli
 
 export async function dismissBodyguard(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (inHole(ch)) throw new GameError('hole', "You're in the hole — no calls out from solitary.");
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot dismiss a street bodyguard from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before dismissing your bodyguard.");
+  if (safeHoused(ch)) throw new GameError('safe', "Cannot dismiss a bodyguard while you're to ground.");
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot dismiss a bodyguard under marshal protection.');
   if (!ch.guarded_by || !ch.guarded_until || new Date(ch.guarded_until) <= new Date()) {
     throw new GameError('no_guard', 'You have no active bodyguard to dismiss.');
   }
