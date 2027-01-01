@@ -130,6 +130,15 @@ const STREAM_PATHS = new Set([
   '/v1/ws',
 ]);
 
+const SAFE_PATH_SEGMENT_RE = /^[A-Za-z0-9:_-]{1,120}$/;
+
+function safePathSegment(raw) {
+  if (typeof raw !== 'string' && typeof raw !== 'number' && typeof raw !== 'boolean') return null;
+  const s = String(raw).trim();
+  if (!s || !SAFE_PATH_SEGMENT_RE.test(s) || s === '.' || s === '..') return null;
+  return encodeURIComponent(s);
+}
+
 // One HTTP call to the game. Sends the bearer token if we have one + a fresh idempotency key on
 // mutations (the server replays a repeated key instead of double-spending). Never throws — returns
 // { status, body } so the agent can branch on the game's stable string error codes.
@@ -148,23 +157,45 @@ async function api(method, path, body, { operationId } = {}) {
   if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) {
     return { status: 0, body: { error: 'bad_path', message: 'path must start with / on the OMERTA origin' } };
   }
+  if (path.includes('#') || path.includes('\\') || /[\x00-\x1f\x7f]/.test(path)) {
+    return { status: 0, body: { error: 'bad_path', message: 'path contains disallowed characters' } };
+  }
+  const qIdx = path.indexOf('?');
+  const rawPathname = qIdx >= 0 ? path.slice(0, qIdx) : path;
+  if (!rawPathname || rawPathname.includes('//') || /%(?:2f|2e|23|3f|5c|00|25)/i.test(rawPathname)) {
+    return { status: 0, body: { error: 'bad_path', message: 'path contains disallowed encoding or traversal' } };
+  }
+  const decodedSegments = [];
+  for (const seg of rawPathname.split('/')) {
+    if (seg === '.' || seg === '..') {
+      return { status: 0, body: { error: 'bad_path', message: 'path traversal is disallowed' } };
+    }
+    let decodedSeg;
+    try { decodedSeg = decodeURIComponent(seg); } catch { return { status: 0, body: { error: 'bad_path', message: 'unparseable path' } }; }
+    if (
+      decodedSeg === '.' || decodedSeg === '..'
+      || decodedSeg.includes('/') || decodedSeg.includes('\\')
+      || decodedSeg.includes('#') || decodedSeg.includes('?')
+      || decodedSeg.includes('%') || /[\x00-\x1f\x7f]/.test(decodedSeg)
+    ) {
+      return { status: 0, body: { error: 'bad_path', message: 'path contains disallowed encoding or characters' } };
+    }
+    decodedSegments.push(decodedSeg);
+  }
+  const decodedPathname = decodedSegments.join('/');
   let url;
   try { url = new URL(path, BASE + '/'); } catch { return { status: 0, body: { error: 'bad_path', message: 'unparseable path' } }; }
   const baseOrigin = new URL(BASE).origin;
-  if (url.origin !== baseOrigin) return { status: 0, body: { error: 'bad_path', message: 'path must stay on the OMERTA origin' } };
-  let decodedPath;
-  try { decodedPath = decodeURIComponent(url.pathname); } catch { return { status: 0, body: { error: 'bad_path', message: 'unparseable path' } }; }
-  if (decodedPath.includes('%') || decodedPath.includes('\\') || decodedPath.includes('\0')) {
-    return { status: 0, body: { error: 'bad_path', message: 'path contains disallowed encoding or characters' } };
+  if (url.origin !== baseOrigin || url.hash !== '' || url.pathname !== rawPathname) {
+    return { status: 0, body: { error: 'bad_path', message: 'path must stay on the OMERTA origin without traversal' } };
   }
-  let canonical;
-  try { canonical = new URL(decodedPath + url.search, BASE + '/'); } catch { return { status: 0, body: { error: 'bad_path', message: 'unparseable path' } }; }
-  if (canonical.origin !== baseOrigin) return { status: 0, body: { error: 'bad_path', message: 'path must stay on the OMERTA origin' } };
-  const p = canonical.pathname;
-  if (p.startsWith('/v1/mod') || p === '/mcp' || STREAM_PATHS.has(p) || p.endsWith('/stream')) {
-    return { status: 0, body: { error: 'bad_path', message: 'path must target a non-streaming player route' } };
+  for (const candidate of [url.pathname, decodedPathname]) {
+    const lower = candidate.toLowerCase();
+    if (lower.startsWith('/v1/mod') || lower === '/mcp' || lower.startsWith('/mcp/') || STREAM_PATHS.has(lower) || lower.endsWith('/stream')) {
+      return { status: 0, body: { error: 'bad_path', message: 'path must target a non-streaming player route' } };
+    }
   }
-  const allowedPath = p.startsWith('/v1/')
+  const isAllowedPath = (p) => p.startsWith('/v1/')
     || p === '/openapi.json'
     || p === '/openapi/core.json'
     || p === '/openapi/syndicate.json'
@@ -172,11 +203,10 @@ async function api(method, path, body, { operationId } = {}) {
     || p === '/agents'
     || p === '/AGENTS.md'
     || p === '/llms.txt';
-  if (!allowedPath) {
+  if (!isAllowedPath(url.pathname) || !isAllowedPath(decodedPathname)) {
     return { status: 0, body: { error: 'bad_path', message: 'path must target a public doc or non-streaming /v1 route' } };
   }
-  if (canonical.searchParams.has('stream')) canonical.searchParams.delete('stream');
-  url = canonical;
+  if (url.searchParams.has('stream')) url.searchParams.delete('stream');
   const headers = {};
   if (token) headers.authorization = `Bearer ${token}`;
   // (red-team R20) redirect:'manual' — the origin hard-assert above validates only the initial URL; an
@@ -258,6 +288,7 @@ const TOOLS = [
         token: { type: 'string', maxLength: 2048 },
         moves: { type: 'array', maxItems: 64, items: { type: 'integer', minimum: 0, maximum: 3 } },
       }, description: 'Required for crime actions. Submit the issued token and your complete move sequence; preserve both unchanged for a retry.' },
+      clueAnswer: { type: 'string', description: 'Optional answerId for v2 Clue Scroll puzzle actions.' },
     } } },
   { name: 'omerta_rules', description: 'The machine rulebook: crimes, districts, guns, drugs, goods, catalogs, thresholds, paths.', inputSchema: { type: 'object', properties: {} } },
   { name: 'omerta_opportunities', description: 'THE OPPORTUNITY BOARD — every open economic action (contracts, convoys, loans, buy-orders) ranked by reward + the standing skill-loops (trade-goods arbitrage spreads, the $OMR→cash redemption window, loan sharking) with live signals. Carries a `best` recommended move. Poll this to decide what to do.', inputSchema: { type: 'object', properties: {} } },
@@ -347,6 +378,8 @@ const TOOLS = [
         minRoundsTake: { type: 'integer' },
         autoPadUpkeep: { type: 'boolean' },
         autoRepayMarker: { type: 'boolean' },
+        autoTerritoryUpkeep: { type: 'boolean' },
+        autoRepayP2pLoan: { type: 'boolean' },
         preferredDistrict: { type: 'string' },
         priorityLoop: { type: 'string', enum: ['balanced', 'trade', 'empire', 'retainers', 'scores', 'hotloot'] },
         dailySpendCap: { type: 'integer' },
@@ -709,6 +742,7 @@ async function handleToolCall(name, args = {}) {
         actionId,
         ...(turnToken ? { turnToken } : {}),
         ...(minigame === undefined ? {} : { minigame }),
+        ...(typeof args.clueAnswer === 'string' && args.clueAnswer ? { clueAnswer: args.clueAnswer } : {}),
       }, { operationId: opId });
       if (challengeKey && (
         (result.status === 409 && result.body?.error === 'stale_turn')
@@ -724,7 +758,11 @@ async function handleToolCall(name, args = {}) {
     case 'omerta_rules': return ok(await api('GET', '/v1/rules'));
     case 'omerta_opportunities': return ok(await api('GET', '/v1/opportunities'));
     case 'omerta_arena': return ok(await api('GET', '/v1/arena'));
-    case 'omerta_leaderboard': return ok(await api('GET', `/v1/leaderboard/${encodeURIComponent(args.board || 'agents')}`));
+    case 'omerta_leaderboard': {
+      const boardSeg = safePathSegment(args.board === undefined || args.board === null || args.board === '' ? 'agents' : args.board);
+      if (!boardSeg) return ok({ error: 'invalid_arguments', message: 'board must be a valid single path segment.' });
+      return ok(await api('GET', `/v1/leaderboard/${boardSeg}`));
+    }
     case 'omerta_builder':
     case 'omerta_ops':
     case 'omerta_retainers':
@@ -768,13 +806,19 @@ async function handleToolCall(name, args = {}) {
         }, { operationId: args.operationId }));
       }
       if (op === 'cancel_retainer') {
-        return ok(await api('POST', `/v1/syndicate/retainers/${encodeURIComponent(args.retainerId || '')}/cancel`, {}, { operationId: args.operationId }));
+        const seg = safePathSegment(args.retainerId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'retainerId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/syndicate/retainers/${seg}/cancel`, {}, { operationId: args.operationId }));
       }
       if (op === 'toggle_pause_retainer') {
-        return ok(await api('POST', `/v1/syndicate/retainers/${encodeURIComponent(args.retainerId || '')}/toggle-pause`, {}, { operationId: args.operationId }));
+        const seg = safePathSegment(args.retainerId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'retainerId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/syndicate/retainers/${seg}/toggle-pause`, {}, { operationId: args.operationId }));
       }
       if (op === 'fulfill_retainer') {
-        return ok(await api('POST', `/v1/syndicate/retainers/${encodeURIComponent(args.retainerId || '')}/fulfill`, {}, { operationId: args.operationId }));
+        const seg = safePathSegment(args.retainerId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'retainerId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/syndicate/retainers/${seg}/fulfill`, {}, { operationId: args.operationId }));
       }
       if (op === 'manhunt') return ok(await api('GET', '/v1/streets/manhunt'));
       if (op === 'evade_tail') return ok(await api('POST', '/v1/streets/manhunt/evade', {}, { operationId: args.operationId }));
@@ -788,7 +832,9 @@ async function handleToolCall(name, args = {}) {
       if (op === 'war_room') return ok(await api('GET', '/v1/gangs/war-room'));
       if (op === 'cellblock') return ok(await api('POST', '/v1/syndicate/cellblock', {}, { operationId: args.operationId }));
       if (op === 'standin_heist') {
-        return ok(await api('POST', `/v1/heists/${encodeURIComponent(args.heistId || '')}/standin`, {
+        const seg = safePathSegment(args.heistId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'heistId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/heists/${seg}/standin`, {
           ...(args.role !== undefined ? { role: args.role } : {}),
           ...(args.openToAgents !== undefined ? { openToAgents: args.openToAgents } : {}),
         }, { operationId: args.operationId }));
@@ -809,14 +855,20 @@ async function handleToolCall(name, args = {}) {
         }, { operationId: args.operationId }));
       }
       if (op === 'b2b_fill') {
-        return ok(await api('POST', `/v1/business/b2b/${encodeURIComponent(args.orderId || '')}/fill`, {}, { operationId: args.operationId }));
+        const seg = safePathSegment(args.orderId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'orderId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/business/b2b/${seg}/fill`, {}, { operationId: args.operationId }));
       }
       if (op === 'b2b_cancel') {
-        return ok(await api('POST', `/v1/business/b2b/${encodeURIComponent(args.orderId || '')}/cancel`, {}, { operationId: args.operationId }));
+        const seg = safePathSegment(args.orderId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'orderId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/business/b2b/${seg}/cancel`, {}, { operationId: args.operationId }));
       }
       if (op === 'concessions') return ok(await api('GET', '/v1/concessions'));
       if (op === 'concession_bid') {
-        return ok(await api('POST', `/v1/concessions/${encodeURIComponent(args.concessionId || '')}/bid`, {
+        const seg = safePathSegment(args.concessionId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'concessionId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/concessions/${seg}/bid`, {
           amount: args.price,
         }, { operationId: args.operationId }));
       }
@@ -831,7 +883,9 @@ async function handleToolCall(name, args = {}) {
         return ok(await api('POST', '/v1/syndicate/will', { kind: targetKind }, { operationId: args.operationId }));
       }
       if (op === 'convoy_escort') {
-        return ok(await api('POST', `/v1/convoy/${encodeURIComponent(args.convoyId || '')}/escort`, {}, { operationId: args.operationId }));
+        const seg = safePathSegment(args.convoyId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'convoyId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/convoy/${seg}/escort`, {}, { operationId: args.operationId }));
       }
       if (op === 'directives') return ok(await api('GET', '/v1/syndicate/directives'));
       if (op === 'set_directives') {
@@ -840,6 +894,8 @@ async function handleToolCall(name, args = {}) {
           ...(args.minRoundsTake !== undefined ? { minRoundsTake: args.minRoundsTake } : {}),
           ...(args.autoPadUpkeep !== undefined ? { autoPadUpkeep: args.autoPadUpkeep } : {}),
           ...(args.autoRepayMarker !== undefined ? { autoRepayMarker: args.autoRepayMarker } : {}),
+          ...(args.autoTerritoryUpkeep !== undefined ? { autoTerritoryUpkeep: args.autoTerritoryUpkeep } : {}),
+          ...(args.autoRepayP2pLoan !== undefined ? { autoRepayP2pLoan: args.autoRepayP2pLoan } : {}),
           ...(args.preferredDistrict !== undefined ? { preferredDistrict: args.preferredDistrict } : {}),
           ...(args.priorityLoop !== undefined ? { priorityLoop: args.priorityLoop } : {}),
           ...(args.dailySpendCap !== undefined ? { dailySpendCap: args.dailySpendCap } : {}),
@@ -860,10 +916,14 @@ async function handleToolCall(name, args = {}) {
       }
       if (op === 'list_webhooks') return ok(await api('GET', '/v1/agent/webhooks'));
       if (op === 'delete_webhook') {
-        return ok(await api('DELETE', `/v1/agent/webhooks/${encodeURIComponent(args.webhookId || '')}`, undefined, { operationId: args.operationId }));
+        const seg = safePathSegment(args.webhookId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'webhookId must be a valid identifier.' });
+        return ok(await api('DELETE', `/v1/agent/webhooks/${seg}`, undefined, { operationId: args.operationId }));
       }
       if (op === 'ping_webhook') {
-        return ok(await api('POST', `/v1/agent/webhooks/${encodeURIComponent(args.webhookId || '')}/ping`, {}, { operationId: args.operationId }));
+        const seg = safePathSegment(args.webhookId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'webhookId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/agent/webhooks/${seg}/ping`, {}, { operationId: args.operationId }));
       }
       if (op === 'register_webhook') {
         return ok(await api('POST', '/v1/agent/webhooks', {
@@ -880,19 +940,30 @@ async function handleToolCall(name, args = {}) {
       if (op === 'mastery') return ok(await api('GET', '/v1/mastery'));
       if (op === 'diaries') return ok(await api('GET', '/v1/diaries'));
       if (op === 'equip_seal') {
-        return ok(await api('POST', `/v1/mastery/seal/${encodeURIComponent(args.trackId || '')}/equip`, {}, { operationId: args.operationId }));
+        const seg = safePathSegment(args.trackId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'trackId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/mastery/seal/${seg}/equip`, {}, { operationId: args.operationId }));
       }
       if (op === 'activate_seal') {
-        return ok(await api('POST', `/v1/mastery/seal/${encodeURIComponent(args.trackId || '')}/activate`, {}, { operationId: args.operationId }));
+        const seg = safePathSegment(args.trackId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'trackId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/mastery/seal/${seg}/activate`, {}, { operationId: args.operationId }));
       }
       if (op === 'claim_diary') {
-        return ok(await api('POST', `/v1/diaries/${encodeURIComponent(args.district || '')}/${encodeURIComponent(args.tier || '')}/claim`, {}, { operationId: args.operationId }));
+        const distSeg = safePathSegment(args.district);
+        const tierSeg = safePathSegment(args.tier);
+        if (!distSeg || !tierSeg) return ok({ error: 'invalid_arguments', message: 'district and tier must be valid identifiers.' });
+        return ok(await api('POST', `/v1/diaries/${distSeg}/${tierSeg}/claim`, {}, { operationId: args.operationId }));
       }
       if (op === 'pick_trait') {
-        return ok(await api('POST', `/v1/mastery/trait/${encodeURIComponent(args.trackId || '')}`, { traitId: args.traitId }, { operationId: args.operationId }));
+        const seg = safePathSegment(args.trackId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'trackId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/mastery/trait/${seg}`, { traitId: args.traitId }, { operationId: args.operationId }));
       }
       if (op === 'activate_ability') {
-        return ok(await api('POST', `/v1/skills/active/${encodeURIComponent(args.ability || '')}`, {}, { operationId: args.operationId }));
+        const seg = safePathSegment(args.ability);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'ability must be a valid identifier.' });
+        return ok(await api('POST', `/v1/skills/active/${seg}`, {}, { operationId: args.operationId }));
       }
       return ok({ error: 'bad_op', message: `Unsupported omerta_skills op: ${op}` });
     }
@@ -910,27 +981,44 @@ async function handleToolCall(name, args = {}) {
       }
       if (op === 'landmarks') return ok(await api('GET', '/v1/landmarks'));
       if (op === 'dedicate_landmark') {
-        return ok(await api('POST', `/v1/landmarks/${encodeURIComponent(args.districtId || '')}`, { amount: args.amount }, { operationId: args.operationId }));
+        const seg = safePathSegment(args.districtId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'districtId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/landmarks/${seg}`, { amount: args.amount }, { operationId: args.operationId }));
       }
       if (op === 'seasons') return ok(await api('GET', '/v1/seasons'));
       return ok({ error: 'bad_op', message: `Unsupported omerta_politics op: ${op}` });
     }
     case 'omerta_family_ops': {
       const op = String(args.op || 'gang');
-      if (op === 'gang') return ok(await api('GET', args.gangId ? `/v1/gangs/${encodeURIComponent(args.gangId)}` : '/v1/gangs'));
+      if (op === 'gang') {
+        if (args.gangId !== undefined && args.gangId !== null && args.gangId !== '') {
+          const seg = safePathSegment(args.gangId);
+          if (!seg) return ok({ error: 'invalid_arguments', message: 'gangId must be a valid identifier.' });
+          return ok(await api('GET', `/v1/gangs/${seg}`));
+        }
+        return ok(await api('GET', '/v1/gangs'));
+      }
       if (op === 'charter') {
-        return ok(await api('POST', `/v1/gangs/charter/${encodeURIComponent(args.charterId || '')}`, {}, { operationId: args.operationId }));
+        const seg = safePathSegment(args.charterId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'charterId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/gangs/charter/${seg}`, {}, { operationId: args.operationId }));
       }
       if (op === 'tribute') return ok(await api('POST', '/v1/gangs/tribute', { amount: args.amount }, { operationId: args.operationId }));
       if (op === 'territory') return ok(await api('GET', '/v1/territory'));
       if (op === 'territory_establish') {
-        return ok(await api('POST', `/v1/territory/${encodeURIComponent(args.districtId || '')}/establish`, { kind: args.kind }, { operationId: args.operationId }));
+        const seg = safePathSegment(args.districtId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'districtId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/territory/${seg}/establish`, { kind: args.kind }, { operationId: args.operationId }));
       }
       if (op === 'territory_upgrade') {
-        return ok(await api('POST', `/v1/territory/${encodeURIComponent(args.districtId || '')}/upgrade`, {}, { operationId: args.operationId }));
+        const seg = safePathSegment(args.districtId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'districtId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/territory/${seg}/upgrade`, {}, { operationId: args.operationId }));
       }
       if (op === 'sov_fortify') {
-        return ok(await api('POST', `/v1/sov/${encodeURIComponent(args.districtId || '')}/fortify`, { ...(args.useLocker ? { useLocker: true } : {}) }, { operationId: args.operationId }));
+        const seg = safePathSegment(args.districtId);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'districtId must be a valid identifier.' });
+        return ok(await api('POST', `/v1/sov/${seg}/fortify`, { ...(args.useLocker ? { useLocker: true } : {}) }, { operationId: args.operationId }));
       }
       if (op === 'locker_donate') {
         return ok(await api('POST', '/v1/gangs/locker/donate', { templateId: args.templateId, qty: args.qty ?? 1 }, { operationId: args.operationId }));
@@ -953,19 +1041,27 @@ async function handleToolCall(name, args = {}) {
         return ok(await api('POST', '/v1/market/wg/list', { templateId: args.templateId, qty: args.qty ?? 1, price: args.price }, { operationId: args.operationId }));
       }
       if (op === 'wg_buy') {
-        return ok(await api('POST', `/v1/market/wg/${encodeURIComponent(args.id || '')}/buy`, {}, { operationId: args.operationId }));
+        const seg = safePathSegment(args.id);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'id must be a valid identifier.' });
+        return ok(await api('POST', `/v1/market/wg/${seg}/buy`, {}, { operationId: args.operationId }));
       }
       if (op === 'wg_cancel') {
-        return ok(await api('POST', `/v1/market/wg/${encodeURIComponent(args.id || '')}/cancel`, {}, { operationId: args.operationId }));
+        const seg = safePathSegment(args.id);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'id must be a valid identifier.' });
+        return ok(await api('POST', `/v1/market/wg/${seg}/cancel`, {}, { operationId: args.operationId }));
       }
       if (op === 'wg_post_order') {
         return ok(await api('POST', '/v1/market/wg/order', { templateId: args.templateId, qty: args.qty ?? 1, unitPrice: args.unitPrice }, { operationId: args.operationId }));
       }
       if (op === 'wg_fill_order') {
-        return ok(await api('POST', `/v1/market/wg/orders/${encodeURIComponent(args.id || '')}/fill`, { ...(args.qty != null ? { qty: args.qty } : {}) }, { operationId: args.operationId }));
+        const seg = safePathSegment(args.id);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'id must be a valid identifier.' });
+        return ok(await api('POST', `/v1/market/wg/orders/${seg}/fill`, { ...(args.qty != null ? { qty: args.qty } : {}) }, { operationId: args.operationId }));
       }
       if (op === 'wg_cancel_order') {
-        return ok(await api('POST', `/v1/market/wg/orders/${encodeURIComponent(args.id || '')}/cancel`, {}, { operationId: args.operationId }));
+        const seg = safePathSegment(args.id);
+        if (!seg) return ok({ error: 'invalid_arguments', message: 'id must be a valid identifier.' });
+        return ok(await api('POST', `/v1/market/wg/orders/${seg}/cancel`, {}, { operationId: args.operationId }));
       }
       if (op === 'market_board') return ok(await api('GET', '/v1/market'));
       if (op === 'market_post_order') {

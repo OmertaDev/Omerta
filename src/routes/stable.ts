@@ -13,12 +13,12 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.post('/v1/stable/train/:racerId', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.trainRacer(ch, req.params.racerId, req.body?.stat, client, h)));
     app.post('/v1/stable/list/:racerId', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.listRacer(ch, req.params.racerId, req.body?.limit, client, h)));
+      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.listRacer(ch, req.params.racerId, req.body?.limit, client, h, req.body?.tactic)));
     app.post('/v1/stable/circuit/:racerId', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.raceCircuit(ch, req.params.racerId, req.body?.meet, client, h, req.body?.tactic, req.body?.useTonic === true)));
     app.post('/v1/stable/match/:opponentId', { preHandler: auth }, async (req: DomainValue) =>
       G.withTwoCharacters(pool, req.user.sub, req.params.opponentId, (ch: CharacterRecord, opponent: DomainValue, client: PoolClientLike, h: ActionContext) =>
-        Stable.matchRace(ch, opponent, req.body, client, h)));
+        Stable.matchRace(ch, opponent, { myRacer: req.body?.myRacer, theirRacer: req.body?.theirRacer, stake: req.body?.stake, tactic: req.body?.tactic }, client, h)));
     app.post('/v1/stable/breed', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Stable.breedRacers(ch, req.body?.sire, req.body?.dam, req.body?.name, client, h)));
     app.post('/v1/stable/stud/:racerId', { preHandler: auth }, async (req: DomainValue) =>

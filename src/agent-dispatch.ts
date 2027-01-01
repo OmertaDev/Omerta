@@ -331,6 +331,19 @@ export function buildAgentActionLockHooks(actionId: string) {
     };
   }
 
+  const stockAllyMatch = /^business:stock-ally:([^:]+)$/.exec(actionId);
+  if (stockAllyMatch) {
+    return {
+      beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
+        const bRow = (await client.query('SELECT character_id FROM businesses WHERE id=$1', [stockAllyMatch[1]])).rows[0] as { character_id?: string } | undefined;
+        const ids = [...new Set([meRow?.id, bRow?.character_id].filter((x): x is string => Boolean(x)).map(String))].sort();
+        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        return { lockedIds: ids };
+      },
+    };
+  }
+
   if (actionId === 'bank:deposit') return welsherDebtsLockHooks;
   if (actionId === 'business:collect' || actionId.startsWith('business:upgrade:') || actionId.startsWith('business:stock:')) {
     return businessCollectLockHooks;
@@ -718,7 +731,7 @@ export function parseAgentDispatchCommand(
     case 'heist_standby':
       return ok({ kind: 'heist_standby', ready: action.body?.ready !== false });
     case 'gang_charter':
-      return ok({ kind: 'gang_charter', charter: String(action.body?.charter || '') });
+      return ok({ kind: 'gang_charter', charter: decodeURIComponent(tail('/v1/gangs/charter/')) || String(action.body?.charter || '') });
     case 'gang_tribute':
       return ok({ kind: 'gang_tribute', amount: Number(action.body?.amount || 0) });
     case 'territory_establish':
@@ -798,12 +811,27 @@ export async function performAgentAction(
     case 'business_stock': return Business.stockBusiness(ch, cmd.businessId, { goodId: cmd.goodId, drugId: cmd.drugId }, client, h);
     case 'business_stock_ally': {
       const bRow = (await client.query(
-        'SELECT b.character_id, c.account_id, c.name, gm.gang_id FROM businesses b JOIN characters c ON c.id = b.character_id AND c.alive LEFT JOIN gang_members gm ON gm.character_id = c.id WHERE b.id=$1',
+        'SELECT character_id FROM businesses WHERE id=$1 FOR UPDATE',
         [cmd.businessId],
-      )).rows[0] as { character_id?: string; account_id?: string; name?: string; gang_id?: string | null } | undefined;
+      )).rows[0] as { character_id?: string } | undefined;
       if (!bRow?.character_id) throw new G.GameError('bad_business', 'No such front on your ally.');
-      const allyRef = { id: String(bRow.character_id), account_id: String(bRow.account_id || ''), name: String(bRow.name || 'Ally') } as CharacterRecord;
-      const allyCtx = { ...h, victimOwned: { gangId: bRow.gang_id || null } } as ActionContext;
+      if (lender && String(lender.id) !== String(bRow.character_id)) {
+        throw new G.GameError('contention', 'Allied front ownership changed; refresh and retry.');
+      }
+      const cRow = (await client.query(
+        'SELECT id, account_id, name FROM characters WHERE id=$1 AND alive FOR UPDATE',
+        [bRow.character_id],
+      )).rows[0] as { id?: string; account_id?: string; name?: string } | undefined;
+      if (!cRow?.id) throw new G.GameError('bad_business', 'No such front on your ally.');
+      const allyRef = lender || ({ id: String(cRow.id), account_id: String(cRow.account_id || ''), name: String(cRow.name || 'Ally') } as CharacterRecord);
+      let allyCtx = h;
+      if (!(lender && h.victimOwned)) {
+        const gmRow = (await client.query(
+          'SELECT gang_id FROM gang_members WHERE character_id=$1 LIMIT 1',
+          [cRow.id],
+        )).rows[0] as { gang_id?: string | null } | undefined;
+        allyCtx = { ...h, victimOwned: { gangId: gmRow?.gang_id || null } } as ActionContext;
+      }
       return Business.stockAlliedBusiness(ch, allyRef, cmd.businessId, { goodId: cmd.goodId, drugId: cmd.drugId }, client, allyCtx);
     }
     case 'megaproject_cash': return Mega.giveCash(ch, cmd.amount, client, h);

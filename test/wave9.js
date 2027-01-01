@@ -182,7 +182,7 @@ try {
     await grantOmr(deadBorrower.accountId, deadBorrower.character.id, 1500);
 
     const bigOffer = await req('POST', '/v1/loans', shylock.token, {
-      amount: 1500000, rate: 0.1, hours: 24, collateral: 200000, collateralOmr: 1000, to: deadBorrower.character.id,
+      amount: 1500000, rate: 0.1, hours: 24, collateral: 200000, collateralOmr: 1100, to: deadBorrower.character.id,
     });
     assert.equal(bigOffer.status, 200, `Secured loan >$1M should succeed up to $25M cap: ${JSON.stringify(bigOffer.json)}`);
     const bigTake = await req('POST', `/v1/loans/${bigOffer.json.id}/take`, deadBorrower.token, { carId: pledgedCarId });
@@ -622,6 +622,7 @@ try {
     assert.ok(jumpRes.json.breakdown && typeof jumpRes.json.breakdown.atkScore === 'number', 'PvP jump includes tactical breakdown');
 
     await pool.query("UPDATE characters SET loc='neon', energy=50, health=100, hosp_until=NULL WHERE id IN ($1,$2)", [shylock.character.id, debtor.character.id]);
+    await pool.query('DELETE FROM crew_members WHERE account_id=$1', [debtor.accountId]);
     await grantCash(shylock.character.id, 100000);
     await grantCash(debtor.character.id, 100000);
     await grantAmmo(shylock.character.id, 30);

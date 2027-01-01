@@ -1,8 +1,9 @@
 import type { ActionContext, CharacterRecord, PoolClientLike, Queryable } from './types.ts';
 import { GameError, gainRespect } from './game.ts';
-import { REFERENDUM, dayOf, nonHouseAgentSqlFilter } from './rules.ts';
+import { REFERENDUM, dayOf, hospitalized, jailed, levelOf, nonHouseAgentSqlFilter, safeHoused, witproActive } from './rules.ts';
 
 const REFERENDUM_CIVIC_RESPECT = 15;
+const REFERENDUM_MIN_LEVEL = 5;
 
 async function effectiveReferendumQuorum(db: Queryable): Promise<number> {
   const baseQuorum = Math.max(1, Number(REFERENDUM.MIN_QUORUM || 5));
@@ -65,10 +66,12 @@ export async function activeReferendumEffects(
   let rows: TallyRow[] = [];
   try {
     rows = (await db.query(
-      `SELECT proposal_id, choice, COUNT(*) AS n
-         FROM city_referendum_votes
-        WHERE cycle = $1
-        GROUP BY proposal_id, choice`,
+      `SELECT v.proposal_id, v.choice, COUNT(*) AS n
+         FROM city_referendum_votes v
+         JOIN accounts a ON a.id = v.account_id
+        WHERE v.cycle = $1
+          AND COALESCE(a.status, 'active') <> 'banned'
+        GROUP BY v.proposal_id, v.choice`,
       [effectiveCycle],
     )).rows as TallyRow[];
   } catch {
@@ -114,10 +117,12 @@ export async function referendumBoard(db: Queryable, accountId?: string | null, 
   const batchRow = (await db.query(
     `SELECT
        COALESCE((SELECT json_agg(t) FROM (
-         SELECT proposal_id, choice, COUNT(*)::int AS n
-           FROM city_referendum_votes
-          WHERE cycle = $1
-          GROUP BY proposal_id, choice
+         SELECT v.proposal_id, v.choice, COUNT(*)::int AS n
+           FROM city_referendum_votes v
+           JOIN accounts a ON a.id = v.account_id
+          WHERE v.cycle = $1
+            AND COALESCE(a.status, 'active') <> 'banned'
+          GROUP BY v.proposal_id, v.choice
        ) t), '[]'::json) AS cur_tallies,
        COALESCE((SELECT json_agg(t) FROM (
          SELECT proposal_id, choice
@@ -125,10 +130,12 @@ export async function referendumBoard(db: Queryable, accountId?: string | null, 
           WHERE cycle = $1 AND $2 <> '' AND account_id = $2
        ) t), '[]'::json) AS my_votes,
        COALESCE((SELECT json_agg(t) FROM (
-         SELECT proposal_id, choice, COUNT(*)::int AS n
-           FROM city_referendum_votes
-          WHERE $3::int IS NOT NULL AND cycle = $3
-          GROUP BY proposal_id, choice
+         SELECT v.proposal_id, v.choice, COUNT(*)::int AS n
+           FROM city_referendum_votes v
+           JOIN accounts a ON a.id = v.account_id
+          WHERE $3::int IS NOT NULL AND v.cycle = $3
+            AND COALESCE(a.status, 'active') <> 'banned'
+          GROUP BY v.proposal_id, v.choice
        ) t), '[]'::json) AS prev_tallies,
        (SELECT COUNT(*)::int
           FROM characters c
@@ -234,6 +241,13 @@ export async function castReferendumVote(
   h: ActionContext,
 ) {
   if (h.acct?.npc_flag) throw new GameError('npc', 'NPCs do not vote in the Street Referendum.');
+  if (jailed(ch)) throw new GameError('jailed', 'Cannot vote in the Street Referendum from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'Recover from the hospital before voting in the Street Referendum.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse to vote in the Street Referendum.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Cannot vote in the Street Referendum under witness protection.');
+  if (levelOf(Number(ch.respect)) < REFERENDUM_MIN_LEVEL && !h.acct?.minted) {
+    throw new GameError('level', `Reach level ${REFERENDUM_MIN_LEVEL} (or mint your character) to vote in the Street Referendum.`);
+  }
   const proposalId = String(body.proposalId || '').trim();
   const choice = String(body.choice || '').trim().toLowerCase();
   const proposal = REFERENDUM.PROPOSALS.find((p) => p.id === proposalId);

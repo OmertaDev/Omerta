@@ -2,8 +2,17 @@ import type { AccountPersistentRecord, ActionContext, CharacterRecord, DomainVal
 // ═══ DYNASTIC MARRIAGES & THE CONSIGLIERE (CK3 — omerta-marriage-soldiers-design.md, Drop A) ═══
 import crypto from 'node:crypto';
 import { GameError, bus, cleanText, notify } from './game.ts';
-import { BLOODLINE, MARRIAGE, DYNASTY_CROWN, dynastyCrownCost, dynastyCrownPerksOf, levelOf, bloodlineDoctrineOf, bloodlineDoctrinesList, usd, gunObjOf, jailed, safeHoused, witproActive } from './rules.ts';
+import { BLOODLINE, MARRIAGE, DYNASTY_CROWN, dynastyCrownCost, dynastyCrownPerksOf, levelOf, bloodlineDoctrineOf, bloodlineDoctrinesList, usd, gunObjOf, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 import { bumpHonor, isMadDog } from './honor.ts';
+import { takeAccountDailyClaim } from './accountdaily.ts';
+import { isCarInOpenGrandPrix } from './races.ts';
+
+function assertDynastyActor(ch: CharacterRecord, label: string) {
+  if (jailed(ch)) throw new GameError('jailed', `Cannot ${label} from lockup.`);
+  if (hospitalized(ch)) throw new GameError('hosp', `Recover from the hospital before you ${label}.`);
+  if (safeHoused(ch)) throw new GameError('safe', `Surface from the safehouse before you ${label}.`);
+  if (witproActive(ch)) throw new GameError('witpro', `Cannot ${label} under witness protection.`);
+}
 
 const pair = (a: DomainValue, b: DomainValue) => [a, b].sort();
 const UNMASK_VENDETTA_CASH = 15_000;
@@ -32,14 +41,13 @@ export function isDoctrineEarned(doc: DomainValue, acct: DomainValue, ancestors:
   if (Number(acct?.retired_elders || 0) > 0) return true;
   const reqKills = Number(doc.reqKills || 0);
   const reqLevel = Number(doc.reqLevel || 0);
-  const reqPrestige = Number(doc.reqPrestige || 5);
+  const reqPrestige = Number(doc.reqPrestige || 0);
   if (reqKills > 0 && ancestors.some((g: DomainValue) => Number(g.kills || 0) >= reqKills)) return true;
   if (reqLevel > 0 && ancestors.some((g: DomainValue) => Number(g.level || 0) >= reqLevel)) return true;
   if (reqLevel > 0 && levelOf(Number(ch?.respect || 0)) >= reqLevel) return true;
   const acctKills = Math.max(Number(acct?.kills || 0), Number(ch?.season_kills || 0));
   if (reqKills > 0 && acctKills >= reqKills) return true;
-  if (acctKills >= 3) return true;
-  if (Number(acct?.prestige || 0) >= Math.max(5, reqPrestige)) return true;
+  if (reqPrestige > 0 && Number(acct?.prestige || 0) >= reqPrestige) return true;
   return false;
 }
 
@@ -131,6 +139,7 @@ async function accountOfCharacter(client: PoolClientLike, characterId: DomainVal
 }
 
 export async function proposeMarriage(ch: CharacterRecord, targetCharacterId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertDynastyActor(ch, 'propose marriage');
   if (isMadDog(ch)) throw new GameError('mad_dog', 'No house weds a mad dog. Earn some honor first.');
   const target = await accountOfCharacter(client, targetCharacterId);
   if (target.account_id === ch.account_id) throw new GameError('self', 'You can\'t marry your own house.');
@@ -158,7 +167,14 @@ export async function proposeMarriage(ch: CharacterRecord, targetCharacterId: Do
   return { ok: true, to: target.name, cost: MARRIAGE.PROPOSE_COST, dynasty: 'proposed' };
 }
 
-export async function acceptMarriage(ch: CharacterRecord, fromAccountId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function acceptMarriage(
+  ch: CharacterRecord,
+  fromAccountId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  proposerCh: CharacterRecord | null = null,
+) {
+  assertDynastyActor(ch, 'accept a marriage proposal');
   if (isMadDog(ch)) throw new GameError('mad_dog', 'No house weds a mad dog — accepting doesn\'t dodge that.');
   const rows = await lockMarriageRows(client, ch.account_id, fromAccountId);
   const [a, b] = pair(ch.account_id, fromAccountId);
@@ -170,6 +186,18 @@ export async function acceptMarriage(ch: CharacterRecord, fromAccountId: DomainV
   if (wedOf(fromAccountId)) throw new GameError('taken', 'That house wed another while you waited.');
   if (await recentSplit(client, ch.account_id, fromAccountId))
     throw new GameError('cooling', 'The ink on that annulment is still wet — the houses need time.');
+  const spouse = (proposerCh && proposerCh.account_id === fromAccountId)
+    ? proposerCh
+    : ((await client.query(
+      'SELECT id, account_id, name, honor, alive FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+      [fromAccountId],
+    )).rows[0] || null);
+  if (!spouse || !spouse.alive) {
+    throw new GameError('gone', 'That house has no living steward to seal the marriage.');
+  }
+  if (isMadDog(spouse as CharacterRecord)) {
+    throw new GameError('mad_dog', 'That house has fallen into mad-dog infamy — no wedding can proceed.');
+  }
   if (Number(ch.cash) < MARRIAGE.ACCEPT_COST)
     throw new GameError('cash', `Your half of the ceremony is ${usd(MARRIAGE.ACCEPT_COST)}.`);
   ch.cash = Number(ch.cash) - MARRIAGE.ACCEPT_COST;
@@ -177,6 +205,12 @@ export async function acceptMarriage(ch: CharacterRecord, fromAccountId: DomainV
   const upd = await client.query(
     'UPDATE dynasty_marriages SET accepted=true WHERE account_a=$1 AND account_b=$2 AND NOT accepted', [a, b]);
   if (!upd.rowCount) throw new GameError('no_offer', 'The proposal was pulled while you reached for the pen.');
+  await client.query(
+    `DELETE FROM dynasty_marriages
+      WHERE NOT accepted
+        AND (account_a IN ($1,$2) OR account_b IN ($1,$2))`,
+    [ch.account_id, fromAccountId],
+  );
   await client.query(
     'DELETE FROM vendettas WHERE (avenger_account=$1 AND target_account=$2) OR (avenger_account=$2 AND target_account=$1)',
     [ch.account_id, fromAccountId]);
@@ -192,8 +226,19 @@ export async function acceptMarriage(ch: CharacterRecord, fromAccountId: DomainV
     if (row.from_account === ch.account_id) {
       ch.cash = Number(ch.cash) + amt;
       await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: amt, reason: 'feud:refund' });
+    } else if (proposerCh && proposerCh.id === spouse.id) {
+      proposerCh.cash = Number(proposerCh.cash) + amt;
+      await h.ledger(client, { characterId: proposerCh.id, currency: 'cash', amount: amt, reason: 'feud:refund' });
     } else {
-      await h.ledger(client, { currency: 'cash', amount: -amt, reason: 'feud:forfeit' });
+      const refunded = await client.query(
+        'UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id',
+        [spouse.id, amt],
+      );
+      if (refunded.rowCount) {
+        await h.ledger(client, { characterId: spouse.id, currency: 'cash', amount: amt, reason: 'feud:refund' });
+      } else {
+        await h.ledger(client, { currency: 'cash', amount: -amt, reason: 'feud:forfeit' });
+      }
     }
   }
   await client.query(
@@ -203,25 +248,39 @@ export async function acceptMarriage(ch: CharacterRecord, fromAccountId: DomainV
   await client.query(
     'DELETE FROM feud_peace_offers WHERE (from_account=$1 AND target_account=$2) OR (from_account=$2 AND target_account=$1)',
     [ch.account_id, fromAccountId]);
-  const spouse = (await client.query(
-    'SELECT id, name FROM characters WHERE account_id=$1 AND alive', [fromAccountId])).rows[0];
-  if (spouse) {
-    await client.query(
-      'DELETE FROM searches WHERE (hunter=$1 AND target=$2) OR (hunter=$2 AND target=$1)',
-      [ch.id, spouse.id],
-    );
-    await notify(client, spouse.id, 'marriage_sealed', { with: ch.name });
-  }
-  bus.emit('streets', { type: 'wedding', a: ch.name, b: spouse?.name || 'a quiet house' });
-  return { ok: true, with: spouse?.name || null, cost: MARRIAGE.ACCEPT_COST, dynasty: 'wed' };
+  await client.query(
+    'DELETE FROM searches WHERE (hunter=$1 AND target=$2) OR (hunter=$2 AND target=$1)',
+    [ch.id, spouse.id],
+  );
+  await notify(client, spouse.id, 'marriage_sealed', { with: ch.name });
+  bus.emit('streets', { type: 'wedding', a: ch.name, b: spouse.name });
+  return { ok: true, with: spouse.name, cost: MARRIAGE.ACCEPT_COST, dynasty: 'wed' };
 }
 
-export async function divorceMarriage(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+export async function divorceMarriage(
+  ch: CharacterRecord,
+  client: PoolClientLike,
+  h: ActionContext,
+  targetAccountId: string | null = null,
+) {
+  assertDynastyActor(ch, 'end a dynastic tie');
   const rows = (await client.query(
     `SELECT * FROM dynasty_marriages WHERE account_a=$1 OR account_b=$1
       ORDER BY account_a, account_b FOR UPDATE`, [ch.account_id])).rows;
-  const m = rows.find((r: DomainValue) => r.accepted) || rows[0];
-  if (!m) throw new GameError('single', 'Your house has no ties to cut.');
+  const accepted = rows.find((r: DomainValue) => r.accepted);
+  let m = accepted;
+  if (!m) {
+    if (!rows.length) throw new GameError('single', 'Your house has no ties to cut.');
+    const target = typeof targetAccountId === 'string' && targetAccountId.trim() ? targetAccountId.trim() : null;
+    if (target) {
+      m = rows.find((r: DomainValue) => r.account_a === target || r.account_b === target);
+      if (!m) throw new GameError('no_offer', 'No pending proposal with that house.');
+    } else if (rows.length > 1) {
+      throw new GameError('ambiguous', 'Multiple pending proposals exist — specify targetAccountId to withdraw one.');
+    } else {
+      m = rows[0];
+    }
+  }
   await client.query('DELETE FROM dynasty_marriages WHERE account_a=$1 AND account_b=$2', [m.account_a, m.account_b]);
   const other = m.account_a === ch.account_id ? m.account_b : m.account_a;
   if (m.accepted) {
@@ -234,7 +293,7 @@ export async function divorceMarriage(ch: CharacterRecord, client: PoolClientLik
   }
   const counterpart = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [other])).rows[0];
   if (counterpart) await notify(client, counterpart.id, 'marriage_withdrawn', { by: ch.name });
-  return { ok: true, withdrawn: true, dynasty: 'withdrawn' };
+  return { ok: true, withdrawn: true, targetAccountId: other, dynasty: 'withdrawn' };
 }
 
 export async function checkScandal(client: PoolClientLike, killerCh: DomainValue, victim: CharacterRecord) {
@@ -255,6 +314,7 @@ export async function checkScandal(client: PoolClientLike, killerCh: DomainValue
 
 // ── THE CONSIGLIERE — each dynasty names ONE adviser (pure status both ways) ──
 export async function nameConsigliere(ch: CharacterRecord, targetCharacterId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertDynastyActor(ch, 'name a consigliere');
   const target = await accountOfCharacter(client, targetCharacterId);
   if (target.account_id === ch.account_id) throw new GameError('self', 'You can\'t counsel yourself.');
   const existing = (await client.query(
@@ -271,22 +331,33 @@ export async function nameConsigliere(ch: CharacterRecord, targetCharacterId: Do
   return { ok: true, consigliere: true, to: target.name, cost: MARRIAGE.CONSIGLIERE_COST };
 }
 
-export async function acceptConsigliere(ch: CharacterRecord, dynastyAccountId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const r = await client.query(
-    'UPDATE consiglieri SET accepted=true WHERE dynasty_account=$1 AND adviser_account=$2 AND NOT accepted',
-    [dynastyAccountId, ch.account_id]);
-  if (!r.rowCount) throw new GameError('no_offer', 'No house asked for your counsel.');
+export async function acceptConsigliere(ch: CharacterRecord, dynastyAccountId: DomainValue, client: PoolClientLike, _h: ActionContext) {
+  assertDynastyActor(ch, 'accept a consigliere chair');
+  const offer = (await client.query(
+    'SELECT 1 FROM consiglieri WHERE dynasty_account=$1 AND adviser_account=$2 AND NOT accepted FOR UPDATE',
+    [dynastyAccountId, ch.account_id],
+  )).rows[0];
+  if (!offer) throw new GameError('no_offer', 'No house asked for your counsel.');
   const head = (await client.query(
     'SELECT id, name FROM characters WHERE account_id=$1 AND alive', [dynastyAccountId])).rows[0];
-  if (head) await notify(client, head.id, 'consigliere_sworn', { adviser: ch.name });
-  return { ok: true, advising: head?.name || null, dynasty: 'consigliere_sworn' };
+  if (!head) throw new GameError('gone', 'That house has no living steward left to advise.');
+  await client.query(
+    'UPDATE consiglieri SET accepted=true WHERE dynasty_account=$1 AND adviser_account=$2 AND NOT accepted',
+    [dynastyAccountId, ch.account_id]);
+  await notify(client, head.id, 'consigliere_sworn', { adviser: ch.name });
+  return { ok: true, advising: head.name, dynasty: 'consigliere_sworn' };
 }
 
 export async function endConsigliere(ch: CharacterRecord, client: PoolClientLike, role: DomainValue = null) {
-  if (role !== 'adviser') {
+  assertDynastyActor(ch, 'change consigliere arrangements');
+  const normRole = role == null || role === '' ? null : String(role).trim().toLowerCase();
+  if (normRole !== null && normRole !== 'house' && normRole !== 'adviser') {
+    throw new GameError('bad_role', "Role must be 'house' or 'adviser' (or omitted).");
+  }
+  if (normRole !== 'adviser') {
     const own = await client.query('DELETE FROM consiglieri WHERE dynasty_account=$1', [ch.account_id]);
     if (own.rowCount) return { ok: true, consigliere: 'dismissed' };
-    if (role === 'house') throw new GameError('nothing', 'Your house keeps no adviser.');
+    if (normRole === 'house') throw new GameError('nothing', 'Your house keeps no adviser.');
   }
   const posts = await client.query('DELETE FROM consiglieri WHERE adviser_account=$1', [ch.account_id]);
   if (!posts.rowCount) throw new GameError('nothing', 'No arrangement to end.');
@@ -403,9 +474,7 @@ export async function heirloomVaultStatus(client: PoolClientLike, accountId: Dom
 }
 
 export async function buyVaultAnnex(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'Cannot commission a family vault from lockup.');
-  if (safeHoused(ch)) throw new GameError('safe', 'Cannot commission a family vault from a safehouse.');
-  if (witproActive(ch)) throw new GameError('witpro', 'Cannot commission a family vault under marshal protection.');
+  assertDynastyActor(ch, 'commission a family vault');
   const cur = (await client.query('SELECT cash_vault_annex FROM dynasty_heirlooms WHERE account_id=$1 FOR UPDATE', [ch.account_id])).rows[0];
   if (cur?.cash_vault_annex) throw new GameError('done', 'Your house already built the Family Vault Annex.');
   if (Number(ch.cash) < VAULT_ANNEX_CASH_COST) {
@@ -422,9 +491,8 @@ export async function buyVaultAnnex(ch: CharacterRecord, client: PoolClientLike,
 }
 
 export async function setHeirlooms(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'Cannot manage family heirlooms from lockup.');
-  if (safeHoused(ch)) throw new GameError('safe', 'Cannot manage family heirlooms from a safehouse.');
-  if (witproActive(ch)) throw new GameError('witpro', 'Cannot manage family heirlooms under marshal protection.');
+  assertDynastyActor(ch, 'manage family heirlooms');
+  await client.query('SELECT 1 FROM dynasty_heirlooms WHERE account_id=$1 FOR UPDATE', [ch.account_id]);
   const status = await heirloomVaultStatus(client, ch.account_id);
   if (!status.unlocked) {
     throw new GameError('locked', `Unlock the Estate Vault, Trophy Room, or the ${usd(VAULT_ANNEX_CASH_COST)} Family Vault Annex first.`);
@@ -456,16 +524,40 @@ export async function setHeirlooms(ch: CharacterRecord, body: DomainValue, clien
       if (car.listed || car.pledged || car.race_limit != null || car.pink_slip) {
         throw new GameError('encumbered', 'Clear market, loan, and strip commitments before vaulting a car.');
       }
+      if (await isCarInOpenGrandPrix(client, car.id)) {
+        throw new GameError('encumbered', 'That car is entered in the open Grand Prix — wait until the race settles.');
+      }
       nextCar = String(car.id);
     }
   }
+  const gunChanged = (nextGun ?? null) !== (status.heirloomGun ?? null);
+  const carChanged = (nextCar ?? null) !== (status.heirloomCarId ?? null);
+  const nextGenerations = (gunChanged || carChanged) ? 0 : status.generationsHeld;
+  const nextKills = gunChanged ? 0 : status.killsLogged;
+  const nextWins = carChanged ? 0 : status.winsLogged;
+  const nextInscription = (gunChanged || carChanged) ? null : status.inscription;
   await client.query(
-    `INSERT INTO dynasty_heirlooms (account_id, cash_vault_annex, heirloom_gun, heirloom_car_id)
-     VALUES ($1, $2, $3, $4)
-     ON CONFLICT (account_id) DO UPDATE SET heirloom_gun = EXCLUDED.heirloom_gun, heirloom_car_id = EXCLUDED.heirloom_car_id`,
-    [ch.account_id, status.cashVaultAnnex, nextGun, nextCar],
+    `INSERT INTO dynasty_heirlooms (account_id, cash_vault_annex, heirloom_gun, heirloom_car_id, generations_held, kills_logged, wins_logged, inscription)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (account_id) DO UPDATE SET
+       heirloom_gun = EXCLUDED.heirloom_gun,
+       heirloom_car_id = EXCLUDED.heirloom_car_id,
+       generations_held = EXCLUDED.generations_held,
+       kills_logged = EXCLUDED.kills_logged,
+       wins_logged = EXCLUDED.wins_logged,
+       inscription = EXCLUDED.inscription`,
+    [ch.account_id, status.cashVaultAnnex, nextGun, nextCar, nextGenerations, nextKills, nextWins, nextInscription],
   );
-  return { ok: true, op: 'heirlooms_set', heirloomGun: nextGun, heirloomCarId: nextCar };
+  return {
+    ok: true,
+    op: 'heirlooms_set',
+    heirloomGun: nextGun,
+    heirloomCarId: nextCar,
+    generationsHeld: nextGenerations,
+    killsLogged: nextKills,
+    winsLogged: nextWins,
+    inscription: nextInscription,
+  };
 }
 
 export async function chooseBloodlineDoctrine(
@@ -474,6 +566,7 @@ export async function chooseBloodlineDoctrine(
   client: PoolClientLike,
   h: ActionContext,
 ) {
+  assertDynastyActor(ch, 'adopt a bloodline doctrine');
   const rawId = String(
     typeof doctrineId === 'object' && doctrineId !== null
       ? (doctrineId.doctrineId ?? doctrineId.doctrine ?? doctrineId.id ?? '')
@@ -488,12 +581,20 @@ export async function chooseBloodlineDoctrine(
     [ch.account_id],
   )).rows[0] || {};
   const mergedAcct = { ...(h.acct || {}), ...dbAcct };
+  if (mergedAcct.bloodline_doctrine === doc.id) {
+    throw new GameError('already', 'Your bloodline already follows that doctrine.');
+  }
   const ancestors = (await client.query(
     'SELECT generation, level, kills, honor FROM bloodline WHERE account_id=$1',
     [ch.account_id],
   )).rows;
   if (!isDoctrineEarned(doc, mergedAcct, ancestors, ch)) {
     throw new GameError('not_earned', 'Your bloodline has not yet earned that doctrine.');
+  }
+  const gen = Math.max(1, Math.floor(Number(ch.generation || 1)));
+  const lockedGen = await takeAccountDailyClaim(client, String(ch.account_id), gen, 'bloodline_doctrine_lock', 'chosen');
+  if (!lockedGen) {
+    throw new GameError('doctrine_locked', 'Your bloodline doctrine is sworn for this generation — only a successor can chart a new line.');
   }
   await client.query(
     'UPDATE account_persistent SET bloodline_doctrine=$2 WHERE account_id=$1',
@@ -505,6 +606,7 @@ export async function chooseBloodlineDoctrine(
     op: 'bloodline_doctrine',
     bloodlineDoctrine: doc.id,
     name: doc.name || doc.id,
+    generationLocked: gen,
   };
 }
 
@@ -514,7 +616,7 @@ export async function inscribeHeirloom(
   client: PoolClientLike,
   h: ActionContext,
 ) {
-  if (jailed(ch)) throw new GameError('jailed', 'Cannot engrave heirlooms from lockup.');
+  assertDynastyActor(ch, 'engrave family heirlooms');
   const rawText = typeof body === 'string' ? body : (body?.inscription ?? body?.text ?? '');
   const inscription = cleanText(String(rawText)).trim();
   if (inscription.length < 2 || inscription.length > 48) {
@@ -547,9 +649,7 @@ export async function unmaskVendetta(
   client: PoolClientLike,
   h: ActionContext,
 ) {
-  if (jailed(ch)) throw new GameError('jailed', 'Cannot work street informants from lockup.');
-  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before probing a sealed contract.');
-  if (witproActive(ch)) throw new GameError('witpro', 'Cannot run street counter-intelligence from witness protection.');
+  assertDynastyActor(ch, 'probe a sealed vendetta');
   if (Number(ch.energy || 0) < UNMASK_VENDETTA_ENERGY) {
     throw new GameError('energy', `Unmasking a sealed vendetta takes ${UNMASK_VENDETTA_ENERGY} energy.`);
   }
@@ -610,8 +710,7 @@ export async function unmaskVendetta(
 
 // ── VOLUNTARY ENDGAME PRESTIGE CASH SINK (burns scaling cash for permanent bloodline prestige & title) ──
 export async function crownDynasty(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'You cannot crown a dynasty from lockup.');
-  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before moving dynasty cash.');
+  assertDynastyActor(ch, 'crown a dynasty');
   const lvl = levelOf(Number(ch.respect || 0));
   if (lvl < DYNASTY_CROWN.MIN_LVL) {
     throw new GameError('level', `Crowning a dynasty requires level ${DYNASTY_CROWN.MIN_LVL}.`);

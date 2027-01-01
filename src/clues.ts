@@ -1,6 +1,6 @@
 import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // CLUE SCROLLS (slate #4 — the RuneScape treasure trail; design
-import { GameError, notify, bumpMastery } from './game.ts';
+import { GameError, notify, bumpMastery, gainRespect } from './game.ts';
 import { CLUES, clueRankOf, clueTierOf, cityHourOf , jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 import { logCollect } from './collection.ts';
 import { claimFirst } from './firsts.ts';
@@ -110,10 +110,10 @@ async function attempt(ch: CharacterRecord, client: PoolClientLike, h: ActionCon
   const hasGearCurator = Boolean(h.owned?.curator100?.has?.('gear'));
   const baseTake = Math.floor(tier.casketMin + roll * (tier.casketMax - tier.casketMin));
   const take = hasRelicCurator ? Math.floor(baseTake * 1.05) : baseTake;
-  const respectGain = CLUE_RESPECT_BY_TIER[String(tier.id)] || 8;
+  const baseRespect = CLUE_RESPECT_BY_TIER[String(tier.id)] || 8;
   const steelBonus = CLUE_STEEL_BY_TIER[String(tier.id)] || 0;
   ch.cash = Number(ch.cash) + take;
-  ch.respect = Number(ch.respect || 0) + respectGain;
+  const respectGain = gainRespect(h, ch, baseRespect);
   if (steelBonus > 0) ch.shipment = Number(ch.shipment || 0) + steelBonus;
   const matDrops = CLUE_MATERIALS_BY_TIER[String(tier.id)] || [];
   const materialsGained: Array<{ templateId: string; qty: number }> = [];

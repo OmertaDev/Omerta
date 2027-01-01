@@ -387,7 +387,7 @@
         : '<div class="note" style="color:var(--warn)"><b>Chain dormant:</b> ' + esc(cp.why) + '</div>')
       + alerts.map((r) => '<div style="margin:8px 0;padding:8px;border:1px solid var(--bad);border-radius:5px;color:var(--bad)"><b>PARAMETER MISMATCH: ' + esc(r.label) + '</b><div class="note" style="color:var(--bad)">' + esc(r.alert) + '</div></div>').join('')
       + rows.map((r) => {
-        const fields = r.args.map((a) => '<input id="cp-' + r.key + '-' + a + '" placeholder="' + a + '" style="width:130px;margin:2px 3px 2px 0">').join('');
+        const fields = r.args.map((a) => '<input id="cp-' + esc(r.key) + '-' + esc(a) + '" placeholder="' + esc(a) + '" style="width:130px;margin:2px 3px 2px 0">').join('');
         return '<div style="margin:10px 0;padding:9px;border:1px solid var(--line);border-radius:5px">'
           + '<div class="row"><span class="k"><b>' + esc(r.label) + '</b> <span style="opacity:.55;font-size:11px">' + esc(r.contract) + '.' + esc(r.setter) + '</span></span>'
           + '<span class="v">' + (r.live !== null && r.live !== undefined ? esc(r.live) + ' <span style="opacity:.55;font-size:11px">' + esc(r.unit || '') + '</span>'
@@ -397,10 +397,13 @@
           + '<div class="note" style="margin-top:3px;color:var(--warn)"><b>Limit:</b> ' + esc(r.wall) + '</div>'
           + (r.hint ? '<div class="note" style="margin-top:3px">' + esc(r.hint) + '</div>' : '')
           + '<div style="margin-top:6px">' + fields
-          + '<button onclick="buildTx(\'' + r.key + '\')">prepare for the Safe</button></div>'
-          + '<div id="cp-out-' + r.key + '" class="note" style="margin-top:5px"></div>'
+          + '<button type="button" data-build-tx="' + esc(r.key) + '">prepare for the Safe</button></div>'
+          + '<div id="cp-out-' + esc(r.key) + '" class="note" style="margin-top:5px"></div>'
           + '</div>';
       }).join('');
+    el.querySelectorAll('[data-build-tx]').forEach((btn) => {
+      btn.addEventListener('click', () => buildTx(btn.dataset.buildTx));
+    });
     for (const [id, val] of Object.entries(savedInputs)) {
       const inp = document.getElementById(id);
       if (inp) inp.value = val;
@@ -444,12 +447,12 @@
     const liveN = list.filter((x) => x.live).length;
     el.innerHTML = `<div class="big" style="color:var(--${liveN === list.length ? 'ok' : liveN ? 'ink' : 'bad'})">${liveN} / ${list.length} live</div>`
       + list.map((x) => `<div style="margin:8px 0;padding:8px;border:1px solid var(--line);border-radius:5px">
-          <div class="row"><span class="k"><b>${x.name}</b> <span style="opacity:.6;font-size:11px">${x.kind}</span></span>
+          <div class="row"><span class="k"><b>${esc(x.name)}</b> <span style="opacity:.6;font-size:11px">${esc(x.kind)}</span></span>
             <span class="v" style="color:var(--${x.live ? 'ok' : 'bad'})">${x.live ? 'LIVE' : 'OFF'}</span></div>
-          <div class="note" style="margin-top:4px">${x.why}</div>
-          ${x.live ? '' : `<div class="note" style="margin-top:4px"><b>Needs:</b> <code>${(x.needs || []).join('</code> <code>')}</code></div>
-            <div class="note" style="margin-top:3px"><b>To switch on:</b> ${x.steps}</div>`}
-          ${x.caveat ? `<div class="note" style="margin-top:3px;color:var(--bad)"><b>⚠</b> ${x.caveat}</div>` : ''}
+          <div class="note" style="margin-top:4px">${esc(x.why)}</div>
+          ${x.live ? '' : `<div class="note" style="margin-top:4px"><b>Needs:</b> ${(x.needs || []).map((n) => `<code>${esc(n)}</code>`).join(' ')}</div>
+            <div class="note" style="margin-top:3px"><b>To switch on:</b> ${esc(x.steps)}</div>`}
+          ${x.caveat ? `<div class="note" style="margin-top:3px;color:var(--bad)"><b>⚠</b> ${esc(x.caveat)}</div>` : ''}
         </div>`).join('')
       + '<div class="note" style="margin-top:6px">Set these switches in the shared environment group and redeploy both services. Web push and email digests run in the worker, so an API-only change can show LIVE here without enabling them. No code change is needed. This panel checks whether secrets are set and never displays their values.</div>'
       + capacityLine(ig && ig.capacity)
@@ -477,8 +480,8 @@
     const ok = c.aboveCliff && c.declared;
     return `<div style="margin-top:10px;padding:8px;border:1px solid var(--line);border-radius:5px">
       <div class="row"><span class="k"><b>DB connection pool</b> <span style="opacity:.6;font-size:11px">capacity</span></span>
-        <span class="v" style="color:var(--${ok ? 'ok' : 'bad'})">${c.poolMax}${c.declared ? '' : ' (default)'}</span></div>
-      <div class="note" style="margin-top:4px">${c.note || 'In the same load test, a pool of 20 served 30 req/s with nine 503s. A larger pool served 284 req/s with none.'}</div>
+        <span class="v" style="color:var(--${ok ? 'ok' : 'bad'})">${esc(c.poolMax)}${c.declared ? '' : ' (default)'}</span></div>
+      <div class="note" style="margin-top:4px">${esc(c.note || 'In the same load test, a pool of 20 served 30 req/s with nine 503s. A larger pool served 284 req/s with none.')}</div>
     </div>`;
   }
 
@@ -490,7 +493,7 @@
     const live = !!s.rewardsLive;
     el.innerHTML =
       `<div class="big" style="color:var(--${live ? 'ok' : 'bad'})">${live ? 'PAYING' : 'NOT PAYING'}</div>`
-      + rowHtml('verify mode', s.mode || 'off')
+      + rowHtml('verify mode', esc(s.mode || 'off'))
       + rowHtml('post checks (Spread the Word)', yes(s.posts))
       + rowHtml('follow check (First Week · X)', yes(s.x))
       + (live
@@ -539,9 +542,9 @@
     el.innerHTML =
       `<div class="big" style="color:var(--${good ? 'ok' : 'bad'})">${
         good ? 'HEALTHY' : b.state === 'stale' ? 'QUIET' : b.state === 'off' ? 'NOT RUNNING' : 'FAILING'}</div>`
-      + rowHtml('last shipped', `${b.lastArchivedWal || 'never'} <span class="note">(${ago(b.secondsSinceArchived)})</span>`)
+      + rowHtml('last shipped', `${esc(b.lastArchivedWal || 'never')} <span class="note">(${esc(ago(b.secondsSinceArchived))})</span>`)
       + rowHtml('shipped total', fmt(b.archivedCount))
-      + rowHtml('last failure', b.lastFailedWal ? `${b.lastFailedWal} <span class="note">(${ago(b.secondsSinceFailed)})</span>` : 'none')
+      + rowHtml('last failure', b.lastFailedWal ? `${esc(b.lastFailedWal)} <span class="note">(${esc(ago(b.secondsSinceFailed))})</span>` : 'none')
       + rowHtml('failures total', fmt(b.failedCount))
       + `<div class="note">${good
         ? 'Write-ahead logs are shipping. Point-in-time recovery is being maintained.'
@@ -735,11 +738,11 @@
     const tiers = Object.keys(cr.reached || {});
     if (!tiers.length) return '';
     const rows = tiers.map((t) =>
-      `<div class="row"><span class="k">${t}</span><span class="v">${fmt(cr.reached[t])} reached · ${fmt(cr.completed[t])} finished</span></div>`).join('');
+      `<div class="row"><span class="k">${esc(t)}</span><span class="v">${fmt(cr.reached[t])} reached · ${fmt(cr.completed[t])} finished</span></div>`).join('');
     const cold = Object.entries(cr.tasks || {}).filter(([, n]) => !n).map(([k]) => k);
     return `<div class="note" style="margin-top:8px;color:var(--neon)">Career: ${fmt(cr.started)} account(s) on the ladder · $${fmt(cr.cashPaid)} paid out</div>`
       + rows
-      + (cold.length ? `<div class="note" style="color:var(--dim)">never claimed by anyone (${cold.length}): ${cold.join(' · ')}</div>` : '');
+      + (cold.length ? `<div class="note" style="color:var(--dim)">never claimed by anyone (${cold.length}): ${cold.map(esc).join(' · ')}</div>` : '');
   }
 
   // SCREEN REACH — the share of reporting players who ever OPENED each screen, worst first, because
@@ -770,17 +773,17 @@
     const pct = (c) => (c.rate === null ? `<span style="color:var(--dim)">pending (${fmt(c.pending)} too new)</span>` : `${c.rate}%`);
     const live = e.systems.filter((s) => s.accounts > 0);
     const top = live.slice(0, 12).map((s) =>
-      `<div class="row"><span class="k">${s.system}</span><span class="v">${fmt(s.accounts)} player(s) · ${fmt(s.events)} events</span></div>`).join('');
+      `<div class="row"><span class="k">${esc(s.system)}</span><span class="v">${fmt(s.accounts)} player(s) · ${fmt(s.events)} events</span></div>`).join('');
     const deadList = e.dead.length
-      ? `<div class="note" style="margin-top:10px;color:var(--bad)">Unused systems (${e.dead.length}/${e.systems.length}): ${e.dead.join(' · ')}</div>`
+      ? `<div class="note" style="margin-top:10px;color:var(--bad)">Unused systems (${e.dead.length}/${e.systems.length}): ${e.dead.map(esc).join(' · ')}</div>`
       : '<div class="note" style="margin-top:10px;color:var(--ok)">every tracked system has been used by at least one player</div>';
     const untracked = e.untracked.length
-      ? `<div class="note" style="color:var(--dim)">Untracked systems (no telemetry declared): ${e.untracked.join(' · ')}</div>` : '';
+      ? `<div class="note" style="color:var(--dim)">Untracked systems (no telemetry declared): ${e.untracked.map(esc).join(' · ')}</div>` : '';
     const uncat = e.uncatalogued.length
       ? `<div class="note" style="color:var(--bad)">${e.uncatalogued.length} event type(s) have no assigned system. Update the catalog in src/engagement.js.</div>` : '';
     $('#p-engage').querySelector('.body').innerHTML =
       `<div class="row"><span class="k">humans / agents</span><span class="v">${fmt(p.humans)} / ${fmt(p.agents)}</span></div>`
-      + `<div class="row"><span class="k">active in ${e.window}d</span><span class="v">${fmt(p.activeInWindow)} <span style="color:var(--dim)">(${fmt(p.neverActive)} never played)</span></span></div>`
+      + `<div class="row"><span class="k">active in ${esc(e.window)}d</span><span class="v">${fmt(p.activeInWindow)} <span style="color:var(--dim)">(${fmt(p.neverActive)} never played)</span></span></div>`
       + `<div class="row"><span class="k">D1 return</span><span class="v">${pct(r.d1)}</span></div>`
       + `<div class="row"><span class="k">D7 return</span><span class="v">${pct(r.d7)}</span></div>`
       + `<div class="row"><span class="k">median active days</span><span class="v">${fmt(r.medianActiveDays)}</span></div>`
@@ -792,16 +795,16 @@
     const kinds = Object.entries(bc.byKind || {}).map(([k, n]) => `${esc(k)} ${fmt(n)}`).join(' · ') || '—';
     return `<div class="note" style="margin-top:8px;color:var(--neon)">Shares: ${fmt(bc.shares)} share intents from ${fmt(bc.sharers)} players</div>`
       + `<div class="row"><span class="k">by kind</span><span class="v">${kinds}</span></div>`
-      + `<div class="row"><span class="k">referred / share</span><span class="v">${bc.referredPerShare} <span style="color:var(--dim)">signups per share</span></span></div>`;
+      + `<div class="row"><span class="k">referred / share</span><span class="v">${esc(bc.referredPerShare)} <span style="color:var(--dim)">signups per share</span></span></div>`;
   }
   function renderReferral(rf) {
     if (!rf) return '';
     const acc = Math.max(1, rf.accounts || 1);
     const pct = (n) => Math.round(100 * n / acc);
-    return `<div class="note" style="margin-top:8px;color:var(--neon)">Referrals: K-factor ${rf.kFactor} <span style="color:var(--dim)">(qualified recruits per account; &gt;1 indicates growth)</span></div>`
+    return `<div class="note" style="margin-top:8px;color:var(--neon)">Referrals: K-factor ${esc(rf.kFactor)} <span style="color:var(--dim)">(qualified recruits per account; &gt;1 indicates growth)</span></div>`
       + `<div class="row"><span class="k">came in on a code</span><span class="v">${fmt(rf.referred)} (${pct(rf.referred)}%)</span></div>`
       + `<div class="row"><span class="k">sparked (early payout)</span><span class="v">${fmt(rf.sparked)}</span></div>`
-      + `<div class="row"><span class="k">qualified (full)</span><span class="v">${fmt(rf.qualified)} · spark→qual ${rf.sparkToQualified}</span></div>`
+      + `<div class="row"><span class="k">qualified (full)</span><span class="v">${fmt(rf.qualified)} · spark→qual ${esc(rf.sparkToQualified)}</span></div>`
       + `<div class="row"><span class="k">recruiters</span><span class="v">${fmt(rf.recruiters)} · ${fmt(rf.totalRecruits)} recruits</span></div>`
       + `<div class="row"><span class="k">re-referred (viral depth)</span><span class="v">${fmt(rf.reReferred)}</span></div>`;
   }

@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 import { upgradeBoard } from './deed-upgrades.ts';
 import crypto from 'node:crypto';
-import { GameError, bumpMastery, cleanText, ledger } from './game.ts';
+import { GameError, assertStreetActor, bumpMastery, cleanText, ledger } from './game.ts';
 import { compoundSynergyOf } from './estate.ts';
 import { isBleedingOut } from './social/shared.ts';
 import { vaultHistoryFor, vaultLiveBalances, deedTargetRows, deliveryKeeperReady } from './stockdeliver.ts';
@@ -266,8 +266,14 @@ export async function deedBoard(ch: CharacterRecord, client: PoolClientLike, h: 
 }
 
 export async function collectCorner(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
-  if (safeHoused(ch)) throw new GameError('safe', "Can't work the corner from a safehouse — it's a shield, not a bunker.");
-  if (witproActive(ch)) throw new GameError('witpro', "Can't work the corner from witness protection — surface first.");
+  assertStreetActor(ch, {
+    msgs: {
+      jailed: 'No working the corner from lockup.',
+      safe: "Can't work the corner from a safehouse — it's a shield, not a bunker.",
+      witpro: "Can't work the corner from witness protection — surface first.",
+      hosp: 'No working the corner from a hospital bed.',
+    },
+  });
   const holds = Number((await client.query(
     `SELECT COUNT(*) c FROM street_deeds WHERE account_id=$1 OR (controller_account=$1 AND control_until > now())`,
     [ch.account_id])).rows[0].c);
@@ -334,6 +340,15 @@ export async function shakedownCorner(ch: CharacterRecord, targetCharacterId: Do
   const cornerCool = coolLeft(new Date(deed.shakedown_at).getTime() + DEEDS.SHAKEDOWN_CD_MS, now);
   if (cornerCool)
     throw new GameError('cooldown', `That corner just changed hands — let the dust settle for ${coolWait(cornerCool)}.`, { cooldownSeconds: cornerCool });
+  const failKey = `deed_shake_fail:${ch.account_id}:${deed.account_id}`;
+  const failRow = (await client.query('SELECT props FROM telemetry WHERE id=$1', [failKey])).rows[0];
+  if (failRow?.props) {
+    let failUntil = 0;
+    try { failUntil = Number(JSON.parse(String(failRow.props))?.until || 0); } catch { failUntil = 0; }
+    const selfCool = coolLeft(failUntil, now);
+    if (selfCool)
+      throw new GameError('cooldown', `You already bounced off that corner — regroup for ${coolWait(selfCool)}.`, { cooldownSeconds: selfCool });
+  }
   const defenderRow = (await client.query(
     'SELECT id, muscle, cunning FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1', [controller])).rows[0];
   const defender = defenderRow || { muscle: 10, cunning: 10 };
@@ -349,15 +364,21 @@ export async function shakedownCorner(ch: CharacterRecord, targetCharacterId: Do
   ch.energy = Number(ch.energy) - DEEDS.SHAKEDOWN_ENERGY;
   ch.heat = Math.min(100, Number(ch.heat || 0) + DEEDS.SHAKEDOWN_HEAT);
   await h.rngLog(client, ch.id, `deed_shakedown:${deed.account_id}`, Math.round(atk * 100) / 100, win ? 'win' : 'loss');
-  await client.query('UPDATE street_deeds SET shakedown_at=now() WHERE account_id=$1', [deed.account_id]);
   if (!win) {
+    await client.query(
+      `INSERT INTO telemetry (id, account_id, event, props, at)
+       VALUES ($1, $2, 'deed_shakedown_fail', $3, now())
+       ON CONFLICT (id) DO UPDATE SET props=EXCLUDED.props, at=now()`,
+      [failKey, ch.account_id, JSON.stringify({ deedAccount: deed.account_id, until: now + DEEDS.SHAKEDOWN_CD_MS })],
+    );
     if (notifyTargetId) await h.notify(client, notifyTargetId, 'corner_defended', { from: ch.name, street: deed.name });
     return { ok: true, won: false, street: deed.name };
   }
   const reclaim = deed.account_id === ch.account_id;
   await client.query(
-    'UPDATE street_deeds SET controller_account=$2, control_until=$3, corner_at=now() WHERE account_id=$1',
+    'UPDATE street_deeds SET shakedown_at=now(), controller_account=$2, control_until=$3, corner_at=now() WHERE account_id=$1',
     [deed.account_id, reclaim ? null : ch.account_id, reclaim ? null : new Date(now + DEEDS.CONTROL_MS)]);
+  await client.query('DELETE FROM telemetry WHERE id=$1', [failKey]);
   if (notifyTargetId) await h.notify(client, notifyTargetId, 'corner_seized', { from: ch.name, street: deed.name });
   await h.track(client, ch.account_id, 'deed_shakedown', { street: deed.name, reclaim });
   return { ok: true, won: true, street: deed.name, reclaim,
@@ -366,9 +387,14 @@ export async function shakedownCorner(ch: CharacterRecord, targetCharacterId: Do
 
 // ══════════ Phase 3 — THE SECONDARY MARKET (off-chain core) ══════════
 export async function listDeed(ch: CharacterRecord, price: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
-  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse to list a street.');
-  if (witproActive(ch)) throw new GameError('witpro', 'Witness protection bars deed listings.');
+  assertStreetActor(ch, {
+    msgs: {
+      jailed: 'No dealing from lockup.',
+      safe: 'Step out of the safehouse to list a street.',
+      witpro: 'Witness protection bars deed listings.',
+      hosp: 'Recover from the hospital before listing a street.',
+    },
+  });
   const deed = (await client.query('SELECT * FROM street_deeds WHERE account_id=$1 FOR UPDATE', [ch.account_id])).rows[0];
   if (!deed) throw new GameError('no_deed', "You don't hold a street to sell.");
   if (deed.onchain_token_id) throw new GameError('onchain', "That street is on-chain — trade the NFT on a marketplace, or re-import it first.");
@@ -380,7 +406,14 @@ export async function listDeed(ch: CharacterRecord, price: DomainValue, client: 
   return { ok: true, name: deed.name, price: p };
 }
 export async function unlistDeed(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
+  assertStreetActor(ch, {
+    msgs: {
+      jailed: 'No dealing from lockup.',
+      safe: 'Step out of the safehouse to unlist a street.',
+      witpro: 'Witness protection bars deed changes.',
+      hosp: 'Recover from the hospital before unlisting a street.',
+    },
+  });
   const deed = await loadDeed(client, ch.account_id);
   if (!deed) throw new GameError('no_deed', "You don't hold a street.");
   if (deed.sale_price == null) throw new GameError('not_listed', "It's not for sale.");
@@ -401,9 +434,14 @@ export async function deedVaultLive(street: DomainValue) {
 }
 
 export async function buyDeed(buyer: DomainValue, seller: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(buyer)) throw new GameError('jailed', 'No dealing from lockup.');
-  if (safeHoused(buyer)) throw new GameError('safe', 'Step out of the safehouse to buy a street.');
-  if (witproActive(buyer)) throw new GameError('witpro', 'Witness protection bars deed purchases.');
+  assertStreetActor(buyer, {
+    msgs: {
+      jailed: 'No dealing from lockup.',
+      safe: 'Step out of the safehouse to buy a street.',
+      witpro: 'Witness protection bars deed purchases.',
+      hosp: 'Recover from the hospital before buying a street.',
+    },
+  });
   if (buyer.account_id === seller.account_id) throw new GameError('own', "That's your own street.");
   if (await loadDeed(client, buyer.account_id)) throw new GameError('have_deed', 'You already hold a street — sell it before buying another.');
   const deed = (await client.query('SELECT * FROM street_deeds WHERE account_id=$1 FOR UPDATE', [seller.account_id])).rows[0];
@@ -445,9 +483,14 @@ export async function buyDeed(buyer: DomainValue, seller: DomainValue, client: P
 const DEED_OFFER_TTL_MS = 7 * 86400 * 1000;
 
 export async function postDeedOffer(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
-  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse to make a property bid.');
-  if (witproActive(ch)) throw new GameError('witpro', 'Witness protection bars property bids.');
+  assertStreetActor(ch, {
+    msgs: {
+      jailed: 'No dealing from lockup.',
+      safe: 'Step out of the safehouse to make a property bid.',
+      witpro: 'Witness protection bars property bids.',
+      hosp: 'Recover from the hospital before making a property bid.',
+    },
+  });
   if (await loadDeed(client, ch.account_id))
     throw new GameError('have_deed', 'You already hold a street — sell it before bidding on another.');
   const rawName = String(body?.streetName ?? body?.street ?? body?.name ?? '').replace(/\s+/g, ' ').trim();
@@ -495,6 +538,14 @@ export async function postDeedOffer(ch: CharacterRecord, body: DomainValue, clie
 }
 
 export async function cancelDeedOffer(ch: CharacterRecord, offerId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, {
+    msgs: {
+      jailed: 'No pulling property bids from lockup.',
+      safe: 'Step out of the safehouse to pull a property bid.',
+      witpro: 'Witness protection bars pulling property bids.',
+      hosp: 'Recover from the hospital before pulling a property bid.',
+    },
+  });
   const offer = (await client.query(
     "SELECT * FROM street_deed_offers WHERE id=$1 AND status='open' FOR UPDATE",
     [String(offerId || '')],
@@ -529,9 +580,14 @@ export async function acceptDeedOffer(
   h: ActionContext,
   lockedBuyer: CharacterRecord | null = null,
 ) {
-  if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
-  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse to close a deed sale.');
-  if (witproActive(ch)) throw new GameError('witpro', 'Witness protection bars deed sales.');
+  assertStreetActor(ch, {
+    msgs: {
+      jailed: 'No dealing from lockup.',
+      safe: 'Step out of the safehouse to close a deed sale.',
+      witpro: 'Witness protection bars deed sales.',
+      hosp: 'Recover from the hospital before closing a deed sale.',
+    },
+  });
   const preOffer = (await client.query(
     "SELECT id, buyer_character, buyer_account, street_name_lc FROM street_deed_offers WHERE id=$1 AND status='open'",
     [String(offerId || '')],

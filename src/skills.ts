@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DomainRow, DomainValue, OwnedState, PoolClientLike } from './types.ts';
 // SKILLS & SPECIALIZATIONS (design: omerta-skills-design.md). The character BUILD layer: three
-import { GameError } from './game.ts';
-import { SKILLS, skillOf, activeOf, ultimateOf, grandmasteriesFor, activeCdFor, tier2ActivesList, tier2ActiveOf, energyCapOf, nerveCapOf, ladderFx, levelOf, assetEnergyCap, M8, jailed, hospitalized, usd, coolLeft, coolWait } from './rules.ts';
+import { GameError, trunkCap } from './game.ts';
+import { SKILLS, skillOf, activeOf, ultimateOf, grandmasteriesFor, activeCdFor, tier2ActivesList, tier2ActiveOf, energyCapOf, nerveCapOf, ladderFx, levelOf, assetEnergyCap, M8, jailed, hospitalized, safeHoused, witproActive, usd, coolLeft, coolWait } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { claimFirst } from './firsts.ts';
 
@@ -18,7 +18,26 @@ const pointsOf = (ch: CharacterRecord, owned: OwnedState, prestige = 0) => {
   return { total, spent, available: Math.max(0, total - spent), fromLevel, prestigeBonus: bonus };
 };
 
+function cargoCountOf(cargo: Record<string, unknown> | null | undefined): number {
+  let total = 0;
+  for (const qty of Object.values(cargo || {})) total += Number(qty || 0);
+  return total;
+}
+
+function assertTrunkFitsAfterSkillRemoval(h: ActionContext, nextSkills: Set<string>) {
+  const held = cargoCountOf(h.owned?.cargo);
+  if (held <= 0) return;
+  const nextCap = trunkCap({ acct: h.acct, owned: { ...h.owned, skills: nextSkills } });
+  if (held > nextCap) {
+    throw new GameError('cargo', `Unload your trunk before unlearning that skill (carrying ${held}/${nextCap} after respec).`);
+  }
+}
+
 export async function learnSkill(ch: CharacterRecord, skillId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No training skills from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before learning skills.");
+  if (safeHoused(ch)) throw new GameError('safe', "No training skills while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No training skills under witness protection.');
   const s = skillOf(skillId);
   if (!s) throw new GameError('bad_skill', 'Nobody teaches that around here.');
   if (h.owned.skills.has(s.id)) throw new GameError('owned', 'You already know it.');
@@ -50,6 +69,9 @@ export async function useActive(ch: CharacterRecord, abilityId: DomainValue, cli
   if (ult && !ult.reqs.every((r: DomainValue) => h.owned.skills.has(r)))
     throw new GameError('locked', `${ult.active.name} needs ${ult.reqs.map((r: DomainValue) => skillOf(r)?.name).join(' + ')}.`);
   if (jailed(ch)) throw new GameError('jailed', "You can't pull that off from a cell.");
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before firing tactical abilities.");
+  if (safeHoused(ch)) throw new GameError('safe', "No firing active abilities while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No firing active abilities under witness protection.');
   const lvl = levelOf(Number(ch.respect));
   const energyMax = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
   const nerveMax = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
@@ -112,6 +134,10 @@ export async function useActive(ch: CharacterRecord, abilityId: DomainValue, cli
 }
 
 export async function respecOne(ch: CharacterRecord, skillId: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
+  if (jailed(ch)) throw new GameError('jailed', 'No respeccing skills from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before respeccing.");
+  if (safeHoused(ch)) throw new GameError('safe', "No respeccing skills while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No respeccing skills under witness protection.');
   const rawCurrency = opts?.currency;
   if (rawCurrency !== undefined && rawCurrency !== null && rawCurrency !== 'cash' && rawCurrency !== 'omr') {
     throw new GameError('bad_currency', "Currency must be 'cash' or 'omr'.");
@@ -126,6 +152,9 @@ export async function respecOne(ch: CharacterRecord, skillId: DomainValue, clien
   const respecCool = coolLeft(new Date(ch.respec_at).getTime() + M8.RESPEC_CD_MS);
   if (respecCool)
     throw new GameError('cooldown', `The trainer sees you once a day — ${coolWait(respecCool)} to go.`, { cooldownSeconds: respecCool });
+  const remaining = new Set<string>([...h.owned.skills].map((id: DomainValue) => String(id)));
+  remaining.delete(String(s.id));
+  assertTrunkFitsAfterSkillRemoval(h, remaining);
   if (useCash) {
     if (Number(ch.cash) < RESPEC_ONE_CASH_COST)
       throw new GameError('cash', `The trainer wants ${usd(RESPEC_ONE_CASH_COST)} in pocket cash.`);
@@ -146,6 +175,10 @@ export async function respecOne(ch: CharacterRecord, skillId: DomainValue, clien
 }
 
 export async function respecSkills(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
+  if (jailed(ch)) throw new GameError('jailed', 'No respeccing skills from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before respeccing.");
+  if (safeHoused(ch)) throw new GameError('safe', "No respeccing skills while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No respeccing skills under witness protection.');
   const rawCurrency = opts?.currency;
   if (rawCurrency !== undefined && rawCurrency !== null && rawCurrency !== 'cash' && rawCurrency !== 'omr') {
     throw new GameError('bad_currency', "Currency must be 'cash' or 'omr'.");
@@ -155,6 +188,7 @@ export async function respecSkills(ch: CharacterRecord, client: PoolClientLike, 
   const respecCool = coolLeft(new Date(ch.respec_at).getTime() + M8.RESPEC_CD_MS);
   if (respecCool)
     throw new GameError('cooldown', `The trainer sees you once a day — ${coolWait(respecCool)} to go.`, { cooldownSeconds: respecCool });
+  assertTrunkFitsAfterSkillRemoval(h, new Set<string>());
   if (useCash) {
     if (Number(ch.cash) < RESPEC_CASH_COST)
       throw new GameError('cash', `Wiping the slate runs ${usd(RESPEC_CASH_COST)} in pocket cash.`);

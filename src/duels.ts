@@ -4,9 +4,9 @@ import crypto from 'crypto';
 import { GameError, effectiveStat, gainRespect, notify, bumpMastery } from './game.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { recordRival, revengeOwed } from './rivals.ts';
-import { recordInfrastructureWarPoints } from './social/shared.ts';
+import { recordInfrastructureWarPoints, sleepWindowActive } from './social/shared.ts';
 import { wearItemDurability } from './items.ts';
-import { DUELS, duelRankOf, duelDivisionOf, duelStyleOf, duelTitleRankOf, levelOf, dayOf, gunObjOf, gunConcealOf, pathFx, REGIMEN, disciplineLvlOf , jailed, hospitalized, safeHoused, witproActive, PG_INT4_MAX, usd , coolLeft, coolWait } from './rules.ts';
+import { DUELS, duelRankOf, duelDivisionOf, duelStyleOf, duelTitleRankOf, levelOf, dayOf, gunObjOf, gunConcealOf, pathFx, REGIMEN, disciplineLvlOf , jailed, inHole, hospitalized, safeHoused, witproActive, PG_INT4_MAX, usd , coolLeft, coolWait } from './rules.ts';
 
 const DUEL_STYLE_CD_MS = 15 * 60 * 1000;
 const styleCdMs = () => {
@@ -18,6 +18,9 @@ const styleCdMs = () => {
 const rand = (lo: DomainValue, hi: DomainValue) => lo + Math.random() * (hi - lo);
 
 export async function pickStyle(ch: CharacterRecord, styleId: DomainValue, client: PoolClientLike) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no stance drills in solitary.");
+  if (jailed(ch)) throw new GameError('jailed', 'No changing dueling stance from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
   const s = duelStyleOf(styleId);
   if (!s) throw new GameError('style', 'No such fighting style.');
   const cdMs = styleCdMs();
@@ -40,11 +43,14 @@ export async function pickStyle(ch: CharacterRecord, styleId: DomainValue, clien
 
 // ── list / unlist yourself on the circuit (consent-by-listing) ──
 export async function listDuel(ch: CharacterRecord, limit: DomainValue, client: PoolClientLike) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no calls to the dueling circuit from solitary.");
   if (limit == null || limit === false) {
     await client.query('UPDATE characters SET duel_limit=NULL WHERE id=$1', [ch.id]);
     ch.duel_limit = null; // (red-team) mirror the direct-SQL write — the same response renders the view
     return { ok: true, listed: false };
   }
+  if (jailed(ch)) throw new GameError('jailed', 'No listing on the dueling circuit from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to list on the dueling circuit.");
   if (safeHoused(ch)) throw new GameError('safe', 'No listing on the dueling circuit from a safehouse — surface first.');
   if (witproActive(ch)) throw new GameError('witpro', 'No listing on the dueling circuit under marshal protection.');
   const cap = Math.floor(Number(limit));
@@ -58,23 +64,40 @@ export async function listDuel(ch: CharacterRecord, limit: DomainValue, client: 
   return { ok: true, listed: true, limit: cap };
 }
 
-// ── the board: open duelists, nearest rival first (|elo diff|) ──
+// ── the board: open duelists, available first then nearest rival (|elo diff|) ──
 export async function duelBoard(pool: DomainValue, ch: CharacterRecord) {
   const rows = (await pool.query(
-    `SELECT c.id, c.name, c.respect, c.duel_elo, c.duel_limit, c.duel_style, g.tag
+    `SELECT c.id, c.name, c.respect, c.duel_elo, c.duel_limit, c.duel_style,
+            c.jail_until, c.hosp_until, c.safe_until, c.witpro_until, c.sleep_until, c.wanted_until, ap.rat, g.tag
        FROM characters c
+       LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
        LEFT JOIN gang_members gm ON gm.character_id = c.id
        LEFT JOIN gangs g ON g.id = gm.gang_id
       WHERE c.alive AND c.duel_limit IS NOT NULL`)).rows;
   const mine = Number(ch.duel_elo || DUELS.ELO_START);
   const div = (e: DomainValue) => { const d = duelDivisionOf(e); return { name: d.name, tag: d.tag }; };
+  const unavailableReasonOf = (r: Record<string, unknown>): string | null => {
+    if (jailed(r)) return 'jailed';
+    if (hospitalized(r)) return 'hosp';
+    if (safeHoused(r)) return 'safe';
+    if (witproActive(r)) return 'witpro';
+    if (sleepWindowActive(r, { rat: r.rat })) return 'sleeping';
+    return null;
+  };
   const duelists = rows
-    .map((r: DomainValue) => ({ id: r.id, name: r.name, level: levelOf(Number(r.respect)),
-      elo: Number(r.duel_elo), rank: duelRankOf(r.duel_elo).title, division: div(Number(r.duel_elo)),
-      style: r.id === ch.id ? (r.duel_style || null) : null,
-      styleHidden: r.id !== ch.id && Boolean(r.duel_style),
-      limit: Number(r.duel_limit), tag: r.tag || null, me: r.id === ch.id }))
-    .sort((a: DomainValue, b: DomainValue) => Math.abs(a.elo - mine) - Math.abs(b.elo - mine));
+    .map((r: DomainValue) => {
+      const unavailableReason = unavailableReasonOf(r);
+      return {
+        id: r.id, name: r.name, level: levelOf(Number(r.respect)),
+        elo: Number(r.duel_elo), rank: duelRankOf(r.duel_elo).title, division: div(Number(r.duel_elo)),
+        style: r.id === ch.id ? (r.duel_style || null) : null,
+        styleHidden: r.id !== ch.id && Boolean(r.duel_style),
+        limit: Number(r.duel_limit), tag: r.tag || null, me: r.id === ch.id,
+        available: unavailableReason === null,
+        unavailableReason,
+      };
+    })
+    .sort((a: DomainValue, b: DomainValue) => (Number(b.available) - Number(a.available)) || (Math.abs(a.elo - mine) - Math.abs(b.elo - mine)));
   const champ = (await pool.query(
     `SELECT c.id, c.name, c.duel_elo FROM characters c WHERE c.alive AND c.duel_limit IS NOT NULL
       ORDER BY c.duel_elo DESC, c.id ASC LIMIT 1`)).rows[0];
@@ -96,8 +119,10 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
   if (witproActive(ch)) throw new GameError('witpro', 'No dueling under marshal protection — break witpro first.');
   if (jailed(opponent) || hospitalized(opponent)) throw new GameError('unavailable', "They can't answer a challenge right now.");
   if (safeHoused(opponent)) throw new GameError('safe', "They've gone to ground — off the circuit for now.");
+  if (sleepWindowActive(opponent, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — off the circuit until they surface.");
   if (witproActive(opponent)) throw new GameError('witpro', "The marshals have them — they're off the circuit.");
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', 'No family matchups — spar off the books.');
+  if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId) throw new GameError('crew', 'No crew matchups — spar off the books.');
   if (levelOf(Number(ch.respect)) < DUELS.MIN_LVL || levelOf(Number(opponent.respect)) < DUELS.MIN_LVL)
     throw new GameError('level', `The circuit takes duelists at level ${DUELS.MIN_LVL}.`);
   let cdMs = process.env.DUEL_CD_MS != null ? Number(process.env.DUEL_CD_MS) : DUELS.CHALLENGE_CD_MS;

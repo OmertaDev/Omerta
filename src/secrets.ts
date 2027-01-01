@@ -2,9 +2,9 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // ═══ BLACKMAIL & SECRETS (founder pick #7 — omerta-secrets-collection-design.md, Drop A) ═══
 import crypto from 'node:crypto';
 import { GameError, bumpMastery, bus, masteryFx, notify, npcTier } from './game.ts';
-import { LAW, SECRETS, secretKindOf, WIRE, intelCost, spyPerksOf, disinfoActive, jailed, hospitalized, safeHoused, witproActive, usd , coolLeft, coolWait } from './rules.ts';
+import { LAW, SECRETS, secretKindOf, WIRE, intelCost, spyPerksOf, disinfoActive, jailed, inHole, hospitalized, safeHoused, witproActive, usd , coolLeft, coolWait } from './rules.ts';
 import { spendOmr } from './vanity.ts';
-import { requireKnownPlayer } from './playerintel.ts';
+import { assertKnownExcludingOwnBounty } from './social/contracts.ts';
 
 const uid = () => crypto.randomUUID();
 const spyOps = async (client: PoolClientLike, accountId: DomainValue) => Number((await client.query(
@@ -26,19 +26,30 @@ const DIG_CASH_COST = 25000;
 const DIG_CASH_NERVE = 5;
 const DIG_CASH_HEAT = 4;
 
+function parseSecretCurrency(raw: unknown): 'cash' | 'omr' {
+  if (raw === undefined || raw === null) return 'omr';
+  if (raw === 'cash' || raw === 'omr') return raw;
+  throw new GameError('bad_currency', 'Choose cash or omr.');
+}
+
+function assertSecretActor(ch: CharacterRecord) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no running blackmail from solitary.");
+  if (jailed(ch)) throw new GameError('jailed', 'No running blackmail operations from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
+}
+
 export async function digSecret(ch: CharacterRecord, targetId: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
-  const useCash = opts?.currency === 'cash';
+  const useCash = parseSecretCurrency(opts?.currency) === 'cash';
+  assertSecretActor(ch);
   if (targetId === ch.id) throw new GameError('self', 'You know where your own bodies are buried.');
-  await requireKnownPlayer(client, ch, targetId);
+  await assertKnownExcludingOwnBounty(client, ch, targetId, h.owned?.gangId);
   const target = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive', [targetId])).rows[0];
   if (!target) throw new GameError('gone', 'No such mark on the street.');
   if (target.is_npc) throw new GameError('npc', 'Street secrets only come from real players.');
   if (target.account_id === ch.account_id) throw new GameError('self', 'Same house, same secrets.');
   if (useCash) {
-    if (jailed(ch)) throw new GameError('jailed', 'No working a gumshoe trash-run from lockup.');
-    if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
     if (safeHoused(ch)) throw new GameError('safe', 'Come out of hiding before working the alleys in person.');
-    if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
     if (Number(ch.nerve) < DIG_CASH_NERVE)
       throw new GameError('nerve', `Rifling a mark's alleys in person takes ${DIG_CASH_NERVE} nerve.`);
     if (Number(ch.cash) < DIG_CASH_COST)
@@ -95,6 +106,7 @@ export async function digSecret(ch: CharacterRecord, targetId: DomainValue, clie
 }
 
 export async function extortSecret(ch: CharacterRecord, secretId: DomainValue, demand: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertSecretActor(ch);
   const s = (await client.query(
     'SELECT * FROM secrets WHERE id=$1 AND holder_character=$2 AND expires_at > now() FOR UPDATE', [secretId, ch.id])).rows[0];
   if (!s) throw new GameError('no_secret', 'No such dirt in your pocket.');
@@ -114,10 +126,12 @@ export async function extortSecret(ch: CharacterRecord, secretId: DomainValue, d
 }
 
 export async function payHush(ch: CharacterRecord, holder: DomainValue, secretId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no calls to pay hush from solitary.");
   const s = (await client.query('SELECT * FROM secrets WHERE id=$1 AND expires_at > now() FOR UPDATE', [secretId])).rows[0];
   if (!s || s.holder_character !== holder.id) throw new GameError('no_secret', 'That page has already turned.');
   if (s.target_account !== ch.account_id) throw new GameError('not_you', "That's not your dirt to buy.");
   if (!s.extort_deadline) throw new GameError('no_demand', 'Nobody has named a price.');
+  if (new Date(s.extort_deadline) <= new Date()) throw new GameError('expired', 'The hush deadline has passed.');
   const demand = Number(s.demand);
   if (Number(ch.cash) < demand) throw new GameError('cash', `The hush money is ${usd(demand)} — in cash.`);
   const fee = Math.ceil(demand * 0.01), tax = Math.ceil(demand * 0.01);
@@ -134,6 +148,7 @@ export async function payHush(ch: CharacterRecord, holder: DomainValue, secretId
 }
 
 export async function exposeSecret(ch: CharacterRecord, mark: DomainValue, secretId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertSecretActor(ch);
   const s = (await client.query(
     'SELECT * FROM secrets WHERE id=$1 AND holder_character=$2 AND expires_at > now() FOR UPDATE', [secretId, ch.id])).rows[0];
   if (!s) throw new GameError('no_secret', 'No such dirt in your pocket.');
@@ -162,6 +177,7 @@ export async function exposeSecret(ch: CharacterRecord, mark: DomainValue, secre
 }
 
 export async function sellSecretToBroker(ch: CharacterRecord, secretId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertSecretActor(ch);
   const id = String(typeof secretId === 'object' && secretId !== null ? (secretId.secretId ?? secretId.id ?? '') : (secretId ?? '')).trim();
   const s = (await client.query(
     'SELECT * FROM secrets WHERE id=$1 AND holder_character=$2 AND expires_at > now() FOR UPDATE',
@@ -203,7 +219,7 @@ export async function secretsBoard(ch: CharacterRecord, client: Queryable) {
   const onMe = (await client.query(
     `SELECT s.*, c.name AS holder_name FROM secrets s
        JOIN characters c ON c.id = s.holder_character AND c.alive
-      WHERE s.target_account=$1 AND s.extort_deadline IS NOT NULL AND s.expires_at > now()`, [ch.account_id])).rows;
+      WHERE s.target_account=$1 AND s.extort_deadline IS NOT NULL AND s.extort_deadline > now() AND s.expires_at > now()`, [ch.account_id])).rows;
   const secondsTo = (t: DomainValue) => Math.max(0, Math.floor((new Date(t).getTime() - Date.now()) / 1000));
   return {
     digOmr: SECRETS.DIG_OMR, digCash: DIG_CASH_COST, maxHeld: SECRETS.MAX_HELD, windowHours: SECRETS.EXTORT_WINDOW_MS / 3600e3,

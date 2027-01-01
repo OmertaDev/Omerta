@@ -4,7 +4,36 @@ import { GameError, bumpMastery, bus, notify } from './game.ts';
 import { recordEventResult } from './events.ts';
 import { spendOmr } from './vanity.ts';
 import { consumeMaterial, consumeSteelMaterial, isSteelMaterialTemplate } from './items.ts';
-import { MEGAPROJECT, megaMonumentAt, megaTierOf, builderRankOf, GOODS, jailed, hospitalized, witproActive, usd, hasMasteryUnlock } from './rules.ts';
+import { assertNoPendingTruceOffer } from './social/shared.ts';
+import { MEGAPROJECT, megaMonumentAt, megaTierOf, builderRankOf, GOODS, dayOf, jailed, hospitalized, safeHoused, witproActive, usd, hasMasteryUnlock } from './rules.ts';
+
+const MEGAPROJECT_MASTERY_MIN_VALUE = 25_000;
+const MEGAPROJECT_MASTERY_DAILY_CAP = 10;
+
+function parseStrictIntAmount(raw: unknown): number {
+  if (typeof raw === 'boolean' || raw === null || raw === undefined || raw === '') return NaN;
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isSafeInteger(n) ? n : NaN;
+}
+
+async function maybeBumpMegaprojectMastery(client: PoolClientLike, h: ActionContext, ch: CharacterRecord, value: number) {
+  if (!(value >= MEGAPROJECT_MASTERY_MIN_VALUE)) return;
+  const day = dayOf();
+  const used = Number((await client.query(
+    "SELECT COUNT(*)::int AS n FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope='megaproject_mastery'",
+    [ch.account_id, day],
+  )).rows[0]?.n || 0);
+  if (used >= MEGAPROJECT_MASTERY_DAILY_CAP) return;
+  const ins = await client.query(
+    `INSERT INTO account_daily_claims (account_id, day, scope, claim_id)
+     VALUES ($1, $2, 'megaproject_mastery', $3)
+     ON CONFLICT (account_id, day, scope, claim_id) DO NOTHING
+     RETURNING claim_id`,
+    [ch.account_id, day, String(used)],
+  );
+  if (!ins.rowCount) return;
+  await bumpMastery(client, h, ch, 'syndicate', 'megaproject');
+}
 
 export const MEGAPROJECT_MATERIAL_RATES: Readonly<Record<string, { name: string; value: number }>> = Object.freeze({
   'mat:scrap_steel': { name: 'Scrap Steel', value: 1500 },
@@ -36,7 +65,7 @@ async function lockProject(client: PoolClientLike) {
   }
 }
 
-async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValue, value: DomainValue, gangId: DomainValue) {
+async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValue, value: DomainValue, gangId: DomainValue, h?: ActionContext) {
   const before = Number(p.progress);
   const after = Math.min(Number(p.target), before + value);
   await client.query('UPDATE megaprojects SET progress=$2 WHERE id=$1', [p.id, after]);
@@ -47,6 +76,30 @@ async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValu
       'UPDATE gangs SET monument_built = monument_built + $1, season_monument_built = COALESCE(season_monument_built, 0) + $1 WHERE id=$2',
       [value, gangId],
     );
+    const gangContribKey = `megaproject_gang_contrib:${p.id}:${gangId}`;
+    const existingGangRow = (await client.query(
+      'SELECT props FROM telemetry WHERE id=$1 FOR UPDATE',
+      [gangContribKey],
+    )).rows[0];
+    let prevGangVal = 0;
+    if (existingGangRow?.props) {
+      try {
+        prevGangVal = Number(JSON.parse(String(existingGangRow.props)).contributed || 0);
+      } catch { prevGangVal = 0; }
+    }
+    const nextProps = JSON.stringify({
+      projectId: String(p.id),
+      gangId: String(gangId),
+      contributed: prevGangVal + Number(value),
+    });
+    if (existingGangRow) {
+      await client.query('UPDATE telemetry SET props=$2, at=now() WHERE id=$1', [gangContribKey, nextProps]);
+    } else {
+      await client.query(
+        "INSERT INTO telemetry (id, account_id, event, props) VALUES ($1, $2, 'megaproject_gang_contrib', $3)",
+        [gangContribKey, null, nextProps],
+      );
+    }
   }
   const row = (await client.query(
     'SELECT contributed FROM megaproject_contributions WHERE project_id=$1 AND account_id=$2',
@@ -73,6 +126,7 @@ async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValu
             'UPDATE account_persistent SET prestige = COALESCE(prestige, 0) + $2 WHERE account_id=$1',
             [ch.account_id, bonus],
           );
+          if (h?.acct) h.acct.prestige = Number(h.acct.prestige || 0) + bonus;
           phasePrestigeAwarded += bonus;
         }
       }
@@ -84,18 +138,43 @@ async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValu
   if (after >= Number(p.target)) {
     completed = true;
     eraUntil = new Date(Date.now() + 14 * 86400 * 1000);
-    const topGangRow = (await client.query(
-      `SELECT gm.gang_id
-         FROM megaproject_contributions mc
-         JOIN characters c ON c.account_id = mc.account_id AND c.alive
-         JOIN gang_members gm ON gm.character_id = c.id
-        WHERE mc.project_id = $1
-        GROUP BY gm.gang_id
-        ORDER BY SUM(mc.contributed) DESC, gm.gang_id ASC
-        LIMIT 1`,
-      [p.id],
-    )).rows[0];
-    leadGang = topGangRow?.gang_id || gangId || null;
+    const gangContribRows = (await client.query(
+      "SELECT props FROM telemetry WHERE event='megaproject_gang_contrib' AND id LIKE $1",
+      [`megaproject_gang_contrib:${p.id}:%`],
+    )).rows;
+    const scoredGangs: Array<{ gangId: string; contributed: number }> = [];
+    for (const r of gangContribRows) {
+      try {
+        const parsed = JSON.parse(String(r.props || '{}')) as { projectId?: unknown; gangId?: unknown; contributed?: unknown };
+        if (String(parsed.projectId) === String(p.id) && parsed.gangId && Number(parsed.contributed) > 0) {
+          scoredGangs.push({ gangId: String(parsed.gangId), contributed: Number(parsed.contributed) });
+        }
+      } catch { /* ignore malformed */ }
+    }
+    if (scoredGangs.length) {
+      const gIds = scoredGangs.map((g) => g.gangId);
+      const ph = gIds.map((_, i) => `$${i + 1}`).join(',');
+      const liveSet = new Set(
+        (await client.query(`SELECT id FROM gangs WHERE id IN (${ph})`, gIds)).rows.map((r) => String(r.id)),
+      );
+      const liveScored = scoredGangs
+        .filter((g) => liveSet.has(g.gangId))
+        .sort((a, b) => b.contributed - a.contributed || a.gangId.localeCompare(b.gangId));
+      leadGang = liveScored[0]?.gangId || gangId || null;
+    } else {
+      const topGangRow = (await client.query(
+        `SELECT gm.gang_id
+           FROM megaproject_contributions mc
+           JOIN characters c ON c.account_id = mc.account_id AND c.alive
+           JOIN gang_members gm ON gm.character_id = c.id
+          WHERE mc.project_id = $1
+          GROUP BY gm.gang_id
+          ORDER BY SUM(mc.contributed) DESC, gm.gang_id ASC
+          LIMIT 1`,
+        [p.id],
+      )).rows[0];
+      leadGang = topGangRow?.gang_id || gangId || null;
+    }
     await client.query(
       `UPDATE megaprojects SET status='complete', completed_at=now(), era_until=$2, lead_gang=$3 WHERE id=$1`,
       [p.id, eraUntil, leadGang],
@@ -122,10 +201,11 @@ async function credit(client: PoolClientLike, ch: CharacterRecord, p: DomainValu
 export async function giveCash(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No writing checks from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No writing checks from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before contributing to monuments.');
   if (witproActive(ch)) throw new GameError('witpro', 'No contributing to monuments under witness protection.');
-  const amt = Math.floor(Number(amount));
+  const amt = parseStrictIntAmount(amount);
   if (!Number.isFinite(amt) || amt < MEGAPROJECT.MIN_CASH)
-    throw new GameError('amount', `The smallest brick is ${usd(MEGAPROJECT.MIN_CASH)}.`);
+    throw new GameError('amount', `The smallest brick is ${usd(MEGAPROJECT.MIN_CASH)} (whole dollars).`);
   const gangId = h.owned.gangId || h.owned.gang?.id || null;
   if (gangId) await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [gangId]);
   const p = await lockProject(client);
@@ -136,23 +216,24 @@ export async function giveCash(ch: CharacterRecord, amount: DomainValue, client:
   if (Number(ch.cash) < give) throw new GameError('cash', 'Not enough pocket cash.');
   ch.cash = Number(ch.cash) - give;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -give, reason: 'megaproject:cash' });
-  await bumpMastery(client, h, ch, 'syndicate', 'megaproject');
+  await maybeBumpMegaprojectMastery(client, h, ch, give);
   await h.track(client, ch.account_id, 'megaproject_give', { kind: 'cash', value: give });
   const creditedValue = hasMasteryUnlock(h.owned, 'syndicate', 20) ? Math.min(Math.ceil(need), Math.floor(give * 1.15)) : give;
-  return credit(client, ch, p, creditedValue, gangId);
+  return credit(client, ch, p, creditedValue, gangId, h);
 }
 
 export async function giveTreasury(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No writing checks from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No committing the family treasury from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before contributing to monuments.');
   if (witproActive(ch)) throw new GameError('witpro', 'No committing the family treasury under witness protection.');
   const gangId = h.owned.gangId || h.owned.gang?.id || null;
   if (!gangId) throw new GameError('no_gang', 'Join or found a family first.');
   if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss commits the family treasury.');
-  const amt = Math.floor(Number(amount));
+  const amt = parseStrictIntAmount(amount);
   if (!Number.isFinite(amt) || amt < MEGAPROJECT.MIN_CASH)
-    throw new GameError('amount', `The smallest brick is ${usd(MEGAPROJECT.MIN_CASH)}.`);
+    throw new GameError('amount', `The smallest brick is ${usd(MEGAPROJECT.MIN_CASH)} (whole dollars).`);
   const g = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'The family is gone.');
   const liveRole = (await client.query(
@@ -162,6 +243,7 @@ export async function giveTreasury(ch: CharacterRecord, amount: DomainValue, cli
   if (liveRole !== 'boss' && liveRole !== 'underboss') {
     throw new GameError('rank', 'Only the boss or underboss commits the family treasury.');
   }
+  await assertNoPendingTruceOffer(client, gangId);
   const p = await lockProject(client);
   const need = Number(p.target) - Number(p.progress);
   if (p.status !== 'building' || need <= 0) throw new GameError('amount', 'This monument already has its bricks.');
@@ -174,16 +256,17 @@ export async function giveTreasury(ch: CharacterRecord, amount: DomainValue, cli
   if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) - give;
   await h.ledger(client, { characterId: null, currency: 'cash', amount: -give, reason: 'megaproject:treasury', counterparty: gangId });
   await h.track(client, ch.account_id, 'megaproject_give', { kind: 'treasury', value: give, gangId });
-  return { ok: true, op: 'megaproject_treasury', ...(await credit(client, ch, p, give, gangId)), gangId };
+  return { ok: true, op: 'megaproject_treasury', ...(await credit(client, ch, p, give, gangId, h)), gangId };
 }
 
 export async function giveGoods(ch: CharacterRecord, goodId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No hauling freight from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No hauling freight from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before contributing to monuments.');
   if (witproActive(ch)) throw new GameError('witpro', 'No hauling freight under witness protection.');
   const g = GOODS.find((x: DomainValue) => x.id === goodId);
   if (!g) throw new GameError('bad_good', 'No such good.');
-  const n0 = Math.floor(Number(qty));
+  const n0 = parseStrictIntAmount(qty);
   if (!Number.isFinite(n0) || n0 < 1) throw new GameError('amount', 'How many units?'); // (red-team A2) reject, never coerce
   const have = h.owned.cargo[goodId] || 0;
   let n = Math.min(n0, have);
@@ -202,8 +285,9 @@ export async function giveGoods(ch: CharacterRecord, goodId: DomainValue, qty: D
   h.owned.cargo[goodId] = left;
   await client.query('DELETE FROM character_cargo WHERE character_id=$1 AND good_id=$2', [ch.id, goodId]);
   if (left > 0) await client.query('INSERT INTO character_cargo (character_id, good_id, qty) VALUES ($1,$2,$3)', [ch.id, goodId, left]);
+  await maybeBumpMegaprojectMastery(client, h, ch, value);
   await h.track(client, ch.account_id, 'megaproject_give', { kind: 'goods', good: goodId, qty: n, value });
-  return { ...(await credit(client, ch, p, value, gangId)), qty: n, unit: g.base, good: goodId };
+  return { ...(await credit(client, ch, p, value, gangId, h)), qty: n, unit: g.base, good: goodId };
 }
 
 export async function giveMaterials(
@@ -214,13 +298,14 @@ export async function giveMaterials(
 ) {
   if (jailed(ch)) throw new GameError('jailed', 'No hauling steel from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No hauling steel from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before contributing to monuments.');
   if (witproActive(ch)) throw new GameError('witpro', 'No contributing to monuments under witness protection.');
   const templateId = String(body?.templateId || '').trim();
   const rate = Object.hasOwn(MEGAPROJECT_MATERIAL_RATES, templateId) ? MEGAPROJECT_MATERIAL_RATES[templateId] : null;
   if (!rate) {
     throw new GameError('bad_material', `Unsupported monument material. Accepted: ${Object.keys(MEGAPROJECT_MATERIAL_RATES).join(', ')}.`);
   }
-  const n0 = Math.floor(Number(body?.qty));
+  const n0 = parseStrictIntAmount(body?.qty);
   if (!Number.isSafeInteger(n0) || n0 < 1 || n0 > 200) {
     throw new GameError('amount', 'Donate between 1 and 200 material units at a time.');
   }
@@ -239,11 +324,12 @@ export async function giveMaterials(
   } else {
     await consumeMaterial(client, owner, templateId, n);
   }
+  await maybeBumpMegaprojectMastery(client, h, ch, value);
   await h.track(client, ch.account_id, 'megaproject_give', { kind: 'materials', templateId, qty: n, value });
   return {
     ok: true,
     op: 'megaproject_materials',
-    ...(await credit(client, ch, p, value, gangId)),
+    ...(await credit(client, ch, p, value, gangId, h)),
     templateId,
     materialName: rate.name,
     qty: n,
@@ -254,7 +340,11 @@ export async function giveMaterials(
 export async function giveOmr(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No moving tokens from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No moving tokens from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before contributing to monuments.');
   if (witproActive(ch)) throw new GameError('witpro', 'No contributing to monuments under witness protection.');
+  if (typeof amount === 'boolean' || amount === null || amount === undefined || amount === '') {
+    throw new GameError('amount', `The smallest $OMR brick is ${MEGAPROJECT.MIN_OMR}.`);
+  }
   const amt = round6(Number(amount));
   if (!Number.isFinite(amt) || amt < MEGAPROJECT.MIN_OMR)
     throw new GameError('amount', `The smallest $OMR brick is ${MEGAPROJECT.MIN_OMR}.`);
@@ -268,8 +358,9 @@ export async function giveOmr(ch: CharacterRecord, amount: DomainValue, client: 
   if (give <= 0) throw new GameError('amount', 'This monument already has its bricks.');
   await spendOmr(client, h, give, 'megaproject:omr'); // the audited burn primitive (balance-gated)
   const value = Math.min(round6(give * MEGAPROJECT.OMR_RATE), need);
+  await maybeBumpMegaprojectMastery(client, h, ch, value);
   await h.track(client, ch.account_id, 'megaproject_give', { kind: 'omr', omr: give, value });
-  return { ...(await credit(client, ch, p, value, gangId)), omr: give };
+  return { ...(await credit(client, ch, p, value, gangId, h)), omr: give };
 }
 
 export async function activeMonumentEras(db: Queryable) {

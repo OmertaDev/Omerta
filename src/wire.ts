@@ -1,10 +1,11 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnerRef, PoolClientLike, Queryable } from './types.ts';
 // THE WIRE — the intelligence terminal (design omerta-the-wire-and-revenue-design.md). Information as
 import { GameError, notify, ledger, npcTier, withCharacter } from './game.ts';
-import { WIRE, wireActive, wireTierOf, wireSubTier, disinfoActive, spyRankOf, spyPerksOf, intelCost, rapStageOf, cityForecast, levelOf, dayOf, hash01, RIVALS, capoPerksOf, effectiveCapoRecruits, jailed, hospitalized, safeHoused, witproActive, usd } from './rules.ts';
+import { DISTRICTS, WIRE, wireActive, wireTierOf, wireSubTier, disinfoActive, spyRankOf, spyPerksOf, intelCost, rapStageOf, cityForecast, levelOf, dayOf, hash01, RIVALS, capoPerksOf, effectiveCapoRecruits, jailed, inHole, hospitalized, safeHoused, witproActive, usd } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { recordContact } from './contacts.ts';
-import { recordPlayerIntel, requireKnownPlayer } from './playerintel.ts';
+import { recordPlayerIntel } from './playerintel.ts';
+import { assertKnownExcludingOwnBounty } from './social/contracts.ts';
 import { queuePaymentReceipt } from './payment-receipts.ts';
 import { consumeMaterial } from './items.ts';
 
@@ -66,20 +67,33 @@ const STREET_TAP_CASH = 20000;
 const STREET_TAP_MS = 12 * 3600 * 1000;
 const STREET_SWEEP_CASH = 15000;
 
+function parseWireCurrency(raw: unknown): 'cash' | 'omr' {
+  if (raw === undefined || raw === null) return 'omr';
+  if (raw === 'cash' || raw === 'omr') return raw;
+  throw new GameError('bad_currency', 'Choose cash or omr.');
+}
+
+function assertWireActor(ch: CharacterRecord, mode: 'offensive' | 'defensive') {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no wires, no calls.");
+  if (jailed(ch)) throw new GameError('jailed', 'No running intelligence operations from lockup.');
+  if (mode === 'offensive') {
+    if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+    if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
+  }
+}
+
 export async function placeTap(ch: CharacterRecord, targetId: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
-  const useCash = opts?.currency === 'cash';
+  const useCash = parseWireCurrency(opts?.currency) === 'cash';
+  assertWireActor(ch, 'offensive');
   if (targetId === ch.id) throw new GameError('self', "You don't need a wire to know your own business.");
-  await requireKnownPlayer(client, ch, targetId);
+  await assertKnownExcludingOwnBounty(client, ch, targetId, h.owned?.gangId);
   const t = (await client.query(
     'SELECT id, account_id, loc, jail_until, hosp_until, safe_until, witpro_until FROM characters WHERE id=$1 AND alive',
     [targetId],
   )).rows[0];
   if (!t) throw new GameError('gone', 'No such mark on the street.');
   if (useCash) {
-    if (jailed(ch)) throw new GameError('jailed', 'No planting a street bug from lockup.');
-    if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
     if (safeHoused(ch)) throw new GameError('safe', 'Surface before planting a street bug in person.');
-    if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   }
   const ops = await spyOps(client, ch.account_id);            // step four: your spymaster tradecraft
   const capoRow = (await client.query(
@@ -110,7 +124,15 @@ export async function placeTap(ch: CharacterRecord, targetId: DomainValue, clien
     if (rival) cost = Math.max(1, Math.floor(cost * RIVALS.WIRE_RIVAL_MULT));
     await spendOmr(client, h, cost, 'intel:wiretap');
   }
-  const exp = new Date(Date.now() + tapMs);
+  const nowMs = Date.now();
+  const curTap = (await client.query(
+    'SELECT expires_at FROM wiretaps WHERE watcher_character=$1 AND target_character=$2',
+    [ch.id, targetId],
+  )).rows[0] as { expires_at?: Date | string | null } | undefined;
+  const baseMs = curTap?.expires_at && new Date(curTap.expires_at).getTime() > nowMs
+    ? new Date(curTap.expires_at).getTime()
+    : nowMs;
+  const exp = new Date(baseMs + tapMs);
   const upd = await client.query('UPDATE wiretaps SET expires_at=$3, created_at=now(), alerted_hunt=false, alerted_wanted=false, alerted_indicted=false WHERE watcher_character=$1 AND target_character=$2', [ch.id, targetId, exp]);
   if (!upd.rowCount) await client.query('INSERT INTO wiretaps (watcher_character, target_character, expires_at) VALUES ($1,$2,$3)', [ch.id, targetId, exp]);
   await bumpIntelOps(client, ch.account_id);
@@ -119,11 +141,12 @@ export async function placeTap(ch: CharacterRecord, targetId: DomainValue, clien
   await recordContact(client, ch.account_id, t.account_id, 'intel');
   await h.track(client, ch.account_id, 'wiretap', { target: targetId });
   return { ok: true, target: targetId, spent: cost, ...(useCash ? { cashSpent: cashCost } : {}),
-    rivalDiscount: rival, expiresSeconds: Math.ceil(tapMs / 1000) };
+    rivalDiscount: rival, expiresSeconds: Math.ceil((exp.getTime() - nowMs) / 1000) };
 }
 
 export async function sweepBugs(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
-  const useCash = opts?.currency === 'cash';
+  const useCash = parseWireCurrency(opts?.currency) === 'cash';
+  assertWireActor(ch, 'defensive');
   const bugs = Number((await client.query(
     `SELECT COUNT(*) n FROM wiretaps w JOIN characters c ON c.id = w.watcher_character AND c.alive
        WHERE w.target_character=$1 AND w.expires_at > now()`, [ch.id])).rows[0].n);
@@ -149,6 +172,7 @@ export async function sweepBugs(ch: CharacterRecord, client: PoolClientLike, h: 
 }
 
 export async function plantDisinfo(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertWireActor(ch, 'defensive');
   await spendOmr(client, h, WIRE.DISINFO_OMR, 'intel:disinfo');
   const until = new Date(Date.now() + WIRE.DISINFO_MS);
   await client.query('UPDATE characters SET disinfo_until=$2 WHERE id=$1', [ch.id, until]);
@@ -159,8 +183,9 @@ export async function plantDisinfo(ch: CharacterRecord, client: PoolClientLike, 
 }
 
 export async function recruitInformant(ch: CharacterRecord, targetId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertWireActor(ch, 'offensive');
   if (targetId === ch.id) throw new GameError('self', "You don't need an informant on yourself.");
-  await requireKnownPlayer(client, ch, targetId);
+  await assertKnownExcludingOwnBounty(client, ch, targetId, h.owned?.gangId);
   const t = (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [targetId])).rows[0];
   if (!t) throw new GameError('gone', 'No such mark on the street.');
   const active = (await client.query(
@@ -188,6 +213,7 @@ async function informantIntel(client: Queryable, watcherId: DomainValue, t: Doma
 }
 
 export async function traceBugs(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertWireActor(ch, 'defensive');
   const watchers = (await client.query(
     `SELECT c.id, c.name, c.account_id, c.is_npc, w.expires_at FROM wiretaps w JOIN characters c ON c.id = w.watcher_character AND c.alive
        WHERE w.target_character=$1 AND w.expires_at > now() ORDER BY w.created_at`, [ch.id])).rows;
@@ -202,10 +228,12 @@ export async function traceBugs(ch: CharacterRecord, client: PoolClientLike, h: 
 }
 
 export async function pullDossier(ch: CharacterRecord, targetId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertWireActor(ch, 'offensive');
   if (targetId === ch.id) throw new GameError('self', "You don't compile a dossier on yourself.");
-  await requireKnownPlayer(client, ch, targetId);
+  await assertKnownExcludingOwnBounty(client, ch, targetId, h.owned?.gangId);
   const t = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive', [targetId])).rows[0];
   if (!t) throw new GameError('gone', 'No such mark on the street.');
+  if (witproActive(t)) throw new GameError('witpro', 'They are under federal protective custody — the marshals sealed their file.');
   const dosCost = intelCost(WIRE.DOSSIER_OMR, await spyOps(client, ch.account_id)); // step four: rank discount
   await spendOmr(client, h, dosCost, 'intel:dossier');
   await bumpIntelOps(client, ch.account_id);
@@ -219,21 +247,38 @@ export async function pullDossier(ch: CharacterRecord, targetId: DomainValue, cl
     `SELECT c.name FROM wiretaps w JOIN characters c ON c.id = w.target_character AND c.alive
        WHERE w.watcher_character=$1 AND w.expires_at > now()`, [t.id])).rows.map((r: DomainValue) => r.name);
   await h.track(client, ch.account_id, 'wire_dossier', { target: targetId });
-  await recordPlayerIntel(client, ch.account_id, t, { source: 'dossier', sourceName: ch.name });
+  const scrambled = disinfoActive(t);
+  await recordPlayerIntel(client, ch.account_id, t, { source: 'dossier', sourceName: ch.name, ...(scrambled ? { location: false } : {}) });
+  let dossierLoc = t.loc;
+  let dossierLaw = { stage: rapStageOf(t.heat_exposure, t.indicted_at), indicted: !!t.indicted_at, heat: heatBand(t.heat) };
+  let dossierWealth = wealthBand(Number(t.cash) + Number(t.bank));
+  let dossierStyle = t.duel_style || null;
+  let dossierIndicted = !!t.indicted_at;
+  if (scrambled) {
+    const s = hash01('disinfo:' + t.id + ':' + dayOf());
+    const altDistricts = DISTRICTS.map((d: { id: string }) => d.id).filter((id: string) => id !== t.loc);
+    if (altDistricts.length) dossierLoc = altDistricts[Math.floor(s * 100) % altDistricts.length];
+    const altStyles = DUEL_STYLES_FAKE.filter((st) => st !== t.duel_style);
+    if (t.duel_style && altStyles.length) dossierStyle = altStyles[Math.floor(s * 900) % altStyles.length];
+    dossierLaw = { stage: LAW_STAGES[Math.floor(s * 300) % 3], indicted: false, heat: HEAT_BANDS[Math.floor(s * 400) % 4] };
+    dossierWealth = WEALTH_BANDS[Math.floor(s * 500) % 5];
+    dossierIndicted = false;
+  }
   return { ok: true, spent: dosCost,
     dossier: {
-      name: t.name, level: levelOf(Number(t.respect)), loc: t.loc,
-      law: { stage: rapStageOf(t.heat_exposure, t.indicted_at), indicted: !!t.indicted_at, heat: heatBand(t.heat) },
-      wealth: wealthBand(Number(t.cash) + Number(t.bank)), // banded, never exact (the audit rule)
+      name: t.name, level: levelOf(Number(t.respect)), loc: dossierLoc,
+      law: dossierLaw,
+      wealth: dossierWealth, // banded, never exact (the audit rule)
       record: { kills, deaths },
-      flags: { wanted: !!(t.wanted_until && new Date(t.wanted_until) > new Date()), welsher: !!t.welsher, rat, indicted: !!t.indicted_at },
+      flags: { wanted: !!(t.wanted_until && new Date(t.wanted_until) > new Date()), welsher: !!t.welsher, rat, indicted: dossierIndicted },
       family: gm ? { name: gm.name, role: gm.role } : null,
-      duelStyle: t.duel_style || null,
+      duelStyle: dossierStyle,
       watching, // who this mark has wires on — counter-intel
     } };
 }
 
 export async function subscribeWire(ch: CharacterRecord, tier: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertWireActor(ch, 'defensive');
   let t: DomainValue;
   if (tier == null) {
     t = wireSubTier(1);
@@ -270,8 +315,9 @@ export async function subscribeWire(ch: CharacterRecord, tier: DomainValue, clie
 }
 
 export async function enrollWatch(ch: CharacterRecord, targetId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertWireActor(ch, 'offensive');
   if (targetId === ch.id) throw new GameError('self', "You don't stand a watch on your own line.");
-  await requireKnownPlayer(client, ch, targetId);
+  await assertKnownExcludingOwnBounty(client, ch, targetId, h.owned?.gangId);
   const tierN = wireTierOf(ch);
   if (!tierN) throw new GameError('no_sub', 'A standing watch needs an active Street Wire subscription.');
   const slots = wireSubTier(tierN).watchSlots;
@@ -292,6 +338,7 @@ export async function enrollWatch(ch: CharacterRecord, targetId: DomainValue, cl
 }
 
 export async function cancelWatch(ch: CharacterRecord, targetId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertWireActor(ch, 'defensive');
   const r = await client.query('DELETE FROM wire_watches WHERE watcher_character=$1 AND target_character=$2', [ch.id, targetId]);
   if (!r.rowCount) throw new GameError('no_watch', "You've no standing watch on that mark.");
   await h.track(client, ch.account_id, 'wire_watch_cancel', { target: targetId });
@@ -473,7 +520,11 @@ export async function craftWireBypassRig(pool: DbPool, accountId: DomainValue, _
   if (!acct) throw new GameError('bad_request', 'Authenticated account required.');
   const owner: OwnerRef = { scope: 'account', id: acct };
   return withCharacter(pool, acct, async (ch: CharacterRecord, client: PoolClientLike) => {
+    if (inHole(ch)) throw new GameError('hole', "You're in the hole — no rigging hardware from solitary.");
     if (jailed(ch)) throw new GameError('jailed', 'Cannot rig a signal bypass from lockup.');
+    if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before rigging a bypass.");
+    if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before rigging a street bypass.');
+    if (witproActive(ch)) throw new GameError('witpro', 'Cannot rig a street bypass under marshal protection.');
     await consumeMaterial(client, owner, 'mat:wire', 2);
     const rigUntil = new Date(Date.now() + 6 * 3600 * 1000);
     await client.query(

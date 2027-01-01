@@ -145,8 +145,8 @@ await q(`UPDATE account_persistent SET heists_pulled=25, smuggled=1200000, produ
   intel_ops=1, kills=5, boxing_wins=10, staked=5, minted=true, prestige=30 WHERE account_id=$1`, [maxAcct]);
 // the two signals that must come from the REAL routes (a hand-seeded ledger row would be a lie in
 // the books, and the gang JOIN needs a real gangs row): buy a safehouse, found a family
-assert.equal((await call('POST', '/v1/safehouse', { token: max.token })).code, 200, 'max buys a safehouse');
 assert.equal((await call('POST', '/v1/gangs', { token: max.token, body: { name: 'The Maxes', tag: 'MAX' } })).code, 200, 'max founds a family');
+assert.equal((await call('POST', '/v1/safehouse', { token: max.token })).code, 200, 'max buys a safehouse');
 
 for (let i = 0; i < CAREER.TIERS.length; i++) {
   const board = (await call('GET', '/v1/career', { token: max.token })).body;

@@ -10,6 +10,8 @@ import * as People from '../people.ts';
 import * as Syndicate from '../syndicate.ts';
 import { rescueQuote } from '../rescue-quote.ts';
 import { feudTierOf } from '../rules.ts';
+import { assertKnownExcludingOwnBounty } from '../social/contracts.ts';
+import { dismissBodyguard } from '../social/defense.ts';
 
 interface StreetsRouteDeps {
   pool: DbPool;
@@ -40,8 +42,8 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeSocketsOnKi
   app.get('/v1/streets', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike) => PlayerIntel.playerIntelBoard(client, ch)));
   app.get('/v1/streets/:targetId/rescue-quote', { preHandler: auth }, async (req) =>
-    G.readCharacter(pool, subOf(req), async (ch: CharacterRecord, client: PoolClientLike) => {
-      await PlayerIntel.requireKnownPlayer(client, ch, req.params.targetId);
+    G.readCharacter(pool, subOf(req), async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      await assertKnownExcludingOwnBounty(client, ch, req.params.targetId, h.owned?.gangId);
       const target = (await client.query('SELECT alive, jail_until FROM characters WHERE id=$1', [req.params.targetId])).rows[0];
       if (!target) throw new G.GameError('no_target', 'That player is gone.');
       return rescueQuote(ch, target);
@@ -123,7 +125,7 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeSocketsOnKi
   app.get('/v1/feud/:characterId', { preHandler: auth }, async (req) => {
     const myAcct = subOf(req);
     const theirs = (await pool.query('SELECT account_id, name FROM characters WHERE id=$1', [req.params.characterId])).rows[0];
-    if (!theirs) throw new G.GameError('no_target', 'Nobody by that name, living or dead.');
+    if (!theirs) throw new G.GameError('unknown_player', 'Meet them or hear about them before investigating.');
     const count = async (killer: unknown, victim: unknown) => Number((await pool.query(
       'SELECT COUNT(*) n FROM kill_log WHERE killer_account=$1 AND victim_account=$2', [killer, victim])).rows[0].n);
     const oursDown = await count(theirs.account_id, myAcct);
@@ -132,6 +134,12 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeSocketsOnKi
       'SELECT sworn, expires_at, kills FROM vendettas WHERE avenger_account=$1 AND target_account=$2 AND expires_at > now() AND NOT COALESCE(concealed, false)', [a, b])).rows[0] || null;
     const mineV = await vend(myAcct, theirs.account_id);
     const theirsV = await vend(theirs.account_id, myAcct);
+    if (String(theirs.account_id) !== String(myAcct) && oursDown === 0 && theirsDown === 0 && !mineV && !theirsV) {
+      const me = (await pool.query('SELECT id, account_id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [myAcct])).rows[0] as CharacterRecord | undefined;
+      if (!me) throw new G.GameError('unknown_player', 'Meet them or hear about them before investigating.');
+      const myGangId = (await pool.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [me.id])).rows[0]?.gang_id || null;
+      await assertKnownExcludingOwnBounty(pool, me, req.params.characterId, myGangId);
+    }
     const offer = async (from: unknown, to: unknown) => !!(await pool.query('SELECT 1 FROM feud_peace_offers WHERE from_account=$1 AND target_account=$2', [from, to])).rows[0];
     const trib = async (from: unknown, to: unknown) => Number((await pool.query('SELECT tribute_cash FROM feud_tribute_escrow WHERE from_account=$1 AND target_account=$2', [from, to])).rows[0]?.tribute_cash || 0);
     return {
@@ -216,6 +224,8 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeSocketsOnKi
     )).rows.length > 0;
     return G.withTwoCharacters(pool, subOf(req), req.params.guardId, (ch: CharacterRecord, guard: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.hireBodyguard(ch, guard, client, h, { hazardBonus: req.body?.hazardBonus }), { requireKnown: !offered });
   });
+  app.delete('/v1/bodyguard', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => dismissBodyguard(ch, client, h)));
   app.post('/v1/vanity/name', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       V.changeName(ch, req.body?.name, client, h, { rookieFree: Boolean(req.body?.rookieFree) })));
@@ -261,15 +271,18 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeSocketsOnKi
     const rawLimit = Number(req.query?.limit);
     const rawOffset = Number(req.query?.offset);
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(500, Math.floor(rawLimit)) : 200;
-    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
-    const r = await pool.query('SELECT l.*, c.name AS seller_name FROM listings l JOIN characters c ON c.id = l.seller_character ORDER BY l.created_at');
-    const all = r.rows.map((l) => ({
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.min(1_000_000, Math.floor(rawOffset)) : 0;
+    const total = Number((await pool.query('SELECT COUNT(*)::int AS n FROM listings')).rows[0]?.n || 0);
+    const r = await pool.query(
+      'SELECT l.*, c.name AS seller_name FROM listings l JOIN characters c ON c.id = l.seller_character ORDER BY l.created_at LIMIT $1 OFFSET $2',
+      [limit, offset],
+    );
+    const page = r.rows.map((l) => ({
       id: l.id, seller: l.seller_name, kind: l.item_kind,
       itemId: l.item_id, qty: Number(l.qty), unitPrice: Number(l.unit_price),
     }));
-    if (!hasPaging && all.length <= 200) return { listings: all };
-    const page = all.slice(offset, offset + limit);
-    return { listings: page, pagination: { total: all.length, limit, offset, hasMore: offset + page.length < all.length } };
+    if (!hasPaging && total <= 200) return { listings: page };
+    return { listings: page, pagination: { total, limit, offset, hasMore: offset + page.length < total } };
   });
   app.post('/v1/exchange/list', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.listItem(ch, req.body?.kind, req.body?.itemId, req.body?.qty, req.body?.unitPrice, client, h)));

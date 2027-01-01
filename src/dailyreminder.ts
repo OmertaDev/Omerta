@@ -45,9 +45,13 @@ export async function sendDailyCashReminders(pool: DbPool, now = Date.now()) {
   const result = await pool.query(`
     INSERT INTO notifications (id, character_id, type, payload)
     SELECT 'daily-cash:' || c.account_id || ':' || $1, c.id, 'daily_cash_reminder', $2
-    FROM characters c JOIN accounts a ON a.id=c.account_id
+    FROM characters c
+    JOIN accounts a ON a.id=c.account_id
+    LEFT JOIN account_persistent ap ON ap.account_id=c.account_id
     LEFT JOIN notifications n ON n.id='daily-cash:' || c.account_id || ':' || $1
-    WHERE c.alive=true AND c.is_npc=false AND a.status <> 'banned' AND n.id IS NULL
+    WHERE c.alive=true AND c.is_npc=false AND a.status <> 'banned'
+      AND NOT COALESCE(ap.agent_flag, false) AND NOT COALESCE(ap.npc_flag, false)
+      AND n.id IS NULL
     ON CONFLICT (id) DO NOTHING
     RETURNING character_id`, [String(payload.day), JSON.stringify(payload)]);
   for (const row of result.rows) {

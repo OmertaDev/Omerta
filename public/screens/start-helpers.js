@@ -5,7 +5,8 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function renderNoviceFocusCard({ lvlNow, firstJobClaimed, caperDone }) {
@@ -17,7 +18,7 @@
         <div class="d" style="margin-bottom:8px">Pull a street job for instant cash &amp; respect, or try today&apos;s 60-second Daily Caper against the AI ghost. Late-game chapters stay tucked away as you climb.</div>
         <div class="row" style="gap:8px;flex-wrap:wrap;justify-content:flex-start">
           <button type="button" class="act prime" data-go-tab="streets">1. Pull a Street Job →</button>
-          <button type="button" class="act" id="btn-novice-caper" onclick="var c=document.querySelector('#tab-start [data-ux-progression=&quot;caper&quot;], #tab-start .ux-fl-caper');if(c){c.scrollIntoView({behavior:'smooth',block:'center'});var b=c.querySelector('button.prime,button');if(b)b.focus({preventScroll:true});}">2. Run 60s Daily Caper →</button>
+          <button type="button" class="act" id="btn-novice-caper" data-t3-caper="1" data-caper-target="#tab-start [data-ux-progression=&quot;caper&quot;], #tab-start .ux-fl-caper">2. Run 60s Daily Caper →</button>
         </div>
         <div class="d" style="margin-top:8px;font-size:11.5px;color:var(--dim)">${firstJobClaimed ? '✓' : '○'} Job #1 &nbsp;·&nbsp; ${caperDone ? '✓' : '○'} Daily Caper &nbsp;·&nbsp; ${lvl >= 3 ? '✓' : '○'} Reach Level 3</div>
       </section>`;
@@ -91,7 +92,7 @@
   }
 
   function renderReturnAlertsNudge() {
-    return `<div class="card" id="start-alerts-nudge" style="border-color:rgba(232,179,75,.35);margin-bottom:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between"><span class="d" style="font-size:12px"><b style="color:var(--gold)">Never miss a payout or Caper reset:</b> get notified when nerve refills with Rested 2× Respect, someone beats your Caper ghost, or clocks mature.</span><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="act prime" style="font-size:11.5px;padding:4px 10px" onclick="document.getElementById('btn-alerts')?.click()">Enable Return Alerts</button><button type="button" class="act" id="start-alerts-dismiss" style="font-size:11.5px;padding:4px 8px">Later</button></div></div>`;
+    return `<div class="card" id="start-alerts-nudge" style="border-color:rgba(232,179,75,.35);margin-bottom:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between"><span class="d" style="font-size:12px"><b style="color:var(--gold)">Never miss a payout or Caper reset:</b> get notified when nerve refills with Rested 2× Respect, someone beats your Caper ghost, or clocks mature.</span><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="act prime" data-open-alerts="1" style="font-size:11.5px;padding:4px 10px">Enable Return Alerts</button><button type="button" class="act" id="start-alerts-dismiss" style="font-size:11.5px;padding:4px 8px">Later</button></div></div>`;
   }
 
   globalThis.OmertaStartHelpers = Object.freeze({

@@ -1213,15 +1213,30 @@ export async function preparePublicDefiAction(
     cacheTime: 0,
   }) as unknown as DefiPublicClient);
 
-  const rpcChainId = Number(await client.getChainId());
+  const isRpcTransportError = (err: unknown) => {
+    const e = err as { name?: string; message?: string; shortMessage?: string; cause?: { name?: string; message?: string } } | null;
+    const text = `${e?.name || ''} ${e?.message || ''} ${e?.shortMessage || ''} ${e?.cause?.name || ''} ${e?.cause?.message || ''}`;
+    return /HttpRequestError|TimeoutError|WebSocketRequestError|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|fetch failed|network|socket hang up|rpc/i.test(text);
+  };
+  const defiRpc = async <T>(work: () => Promise<T>): Promise<T> => {
+    try {
+      return await work();
+    } catch (err) {
+      if (err instanceof GameError) throw err;
+      throw new GameError('defi_unavailable', 'Live Market V2 RPC is temporarily unavailable; try again shortly.');
+    }
+  };
+
+  const rpcChainId = Number(await defiRpc(() => client.getChainId()));
   if (rpcChainId !== merged.chainId) {
     throw new GameError('defi_unavailable', `RPC chain ID (${rpcChainId}) does not match configured chain (${merged.chainId}).`);
   }
 
-  const block = await client.getBlock({ blockTag: 'latest' });
+  const block = await defiRpc(() => client.getBlock({ blockTag: 'latest' }));
   if (block.number == null || !block.hash || !HASH_RE.test(block.hash)) {
     throw new GameError('defi_unavailable', 'Unable to pin a chain snapshot block.');
   }
+  const bn: bigint = block.number;
   const nowSec = BigInt(deps.nowSec ? deps.nowSec() : Math.floor(Date.now() / 1000));
   if (block.timestamp > nowSec + 15n || nowSec - block.timestamp > BigInt(merged.maxSnapshotAgeSeconds)) {
     throw new GameError('defi_stale', 'Chain snapshot is stale; refresh and try again.');
@@ -1229,27 +1244,29 @@ export async function preparePublicDefiAction(
 
   // Verify runtime hashes & Safe ownership at the pinned block before encoding calldata
   for (const pin of [omrEntry, stakingEntry]) {
-    const code = await client.getCode({ address: pin.address, blockNumber: block.number });
+    const code = await defiRpc(() => client.getCode({ address: pin.address, blockNumber: bn }));
     if (!code || code === '0x' || lower(keccak256(code as `0x${string}`)) !== pin.runtimeHash) {
       throw new GameError('defi_unavailable', `Runtime verification failed for ${pin.artifact}.`);
     }
-    const owner = String(await client.readContract({
-      address: pin.address, abi: GOVERNANCE_PROBE_ABI, functionName: 'owner', blockNumber: block.number,
-    }));
+    const owner = String(await defiRpc(() => client.readContract({
+      address: pin.address, abi: GOVERNANCE_PROBE_ABI, functionName: 'owner', blockNumber: bn,
+    })));
     if (!isAddress(owner) || lower(owner) !== lower(merged.governanceSafe)) {
       throw new GameError('defi_unavailable', `Governance ownership verification failed for ${pin.artifact}.`);
     }
   }
 
-  const [active, paused, currentEpochRaw, balanceRaw, allowanceRaw, isRecipRaw, userCode] = await Promise.all([
-    client.readContract({ address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'active', blockNumber: block.number }),
-    client.readContract({ address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'paused', blockNumber: block.number }),
-    client.readContract({ address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'currentEpoch', blockNumber: block.number }),
-    client.readContract({ address: omrEntry.address, abi: TOKEN_ABI, functionName: 'balanceOf', args: [walletAddr], blockNumber: block.number }),
-    client.readContract({ address: omrEntry.address, abi: TOKEN_ABI, functionName: 'allowance', args: [walletAddr, stakingEntry.address], blockNumber: block.number }),
-    client.readContract({ address: omrEntry.address, abi: TOKEN_ABI, functionName: 'isRecipient', args: [walletAddr], blockNumber: block.number }),
-    client.getCode({ address: walletAddr, blockNumber: block.number }),
-  ]);
+  const [active, paused, currentEpochRaw, balanceRaw, allowanceRaw, isRecipRaw, operatorRoleRaw, holderHashRaw, userCode] = await defiRpc(() => Promise.all([
+    client.readContract({ address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'active', blockNumber: bn }),
+    client.readContract({ address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'paused', blockNumber: bn }),
+    client.readContract({ address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'currentEpoch', blockNumber: bn }),
+    client.readContract({ address: omrEntry.address, abi: TOKEN_ABI, functionName: 'balanceOf', args: [walletAddr], blockNumber: bn }),
+    client.readContract({ address: omrEntry.address, abi: TOKEN_ABI, functionName: 'allowance', args: [walletAddr, stakingEntry.address], blockNumber: bn }),
+    client.readContract({ address: omrEntry.address, abi: TOKEN_ABI, functionName: 'isRecipient', args: [walletAddr], blockNumber: bn }),
+    client.readContract({ address: omrEntry.address, abi: TOKEN_ABI, functionName: 'operatorRole', args: [walletAddr], blockNumber: bn }),
+    client.readContract({ address: omrEntry.address, abi: TOKEN_ABI, functionName: 'contractHolderRuntimeHash', args: [walletAddr], blockNumber: bn }),
+    client.getCode({ address: walletAddr, blockNumber: bn }),
+  ]));
 
   const isActive = Boolean(active);
   const isPaused = Boolean(paused);
@@ -1258,6 +1275,11 @@ export async function preparePublicDefiAction(
   const allowance = BigInt(String(allowanceRaw || 0n));
   const isRecipient = Boolean(isRecipRaw);
   const isCleanEoa = isCleanEoaCode(userCode);
+  const rewardsEntry = merged.entries.find((e) => e.artifact === 'OmertaEthRewardsV2');
+  const eligible = Number(operatorRoleRaw) === 0
+    && lower(holderHashRaw) === ZERO_HASH
+    && (!merged.governanceSafe || lower(walletAddr) !== lower(merged.governanceSafe))
+    && (!rewardsEntry || lower(walletAddr) !== lower(rewardsEntry.address));
 
   let to: `0x${string}` = stakingEntry.address;
   let abi: readonly unknown[] = ETH_STAKING_ABI;
@@ -1268,6 +1290,7 @@ export async function preparePublicDefiAction(
 
   if (actionId === 'staking.register') {
     if (!isActive || isPaused) throw new GameError('defi_paused', 'Staking registration is currently paused.');
+    if (!eligible) throw new GameError('defi_wallet', 'This wallet is not eligible for ETH staking.');
     if (isRecipient) throw new GameError('defi_wallet', 'This wallet is already registered for OMR.');
     if (!isCleanEoa) throw new GameError('defi_wallet', 'Only undelegated EOAs can self-register for OMR.');
     to = omrEntry.address;
@@ -1278,6 +1301,7 @@ export async function preparePublicDefiAction(
     summary = 'Register connected EOA with OmertaRestrictedOMRV2';
   } else if (actionId === 'staking.approve') {
     if (!isActive || isPaused) throw new GameError('defi_paused', 'New stakes are currently paused.');
+    if (!eligible) throw new GameError('defi_wallet', 'This wallet is not eligible for ETH staking.');
     if (!isRecipient) throw new GameError('defi_wallet', 'Register your wallet for OMR first.');
     if (!isCleanEoa) throw new GameError('defi_wallet', 'EIP-7702 delegated or contract wallets cannot open new stakes.');
     const amountWei = parseOmrAmountStrict(body.amountOmr);
@@ -1291,6 +1315,7 @@ export async function preparePublicDefiAction(
     summary = `Approve ${body.amountOmr} OMR for OmertaEthStakingV2`;
   } else if (actionId === 'staking.stake') {
     if (!isActive || isPaused) throw new GameError('defi_paused', 'New stakes are currently paused.');
+    if (!eligible) throw new GameError('defi_wallet', 'This wallet is not eligible for ETH staking.');
     if (!isRecipient) throw new GameError('defi_wallet', 'Register your wallet for OMR first.');
     if (!isCleanEoa) throw new GameError('defi_wallet', 'EIP-7702 delegated or contract wallets cannot open new stakes.');
     const amountWei = parseOmrAmountStrict(body.amountOmr);
@@ -1303,13 +1328,13 @@ export async function preparePublicDefiAction(
     summary = `Stake ${body.amountOmr} OMR in OmertaEthStakingV2`;
   } else if (actionId === 'staking.withdraw') {
     const lockId = parseUintStrict(body.lockId, 'lockId');
-    const lockCount = BigInt(String(await client.readContract({
-      address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'lockCount', args: [walletAddr], blockNumber: block.number,
-    })));
+    const lockCount = BigInt(String(await defiRpc(() => client.readContract({
+      address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'lockCount', args: [walletAddr], blockNumber: bn,
+    }))));
     if (lockId >= lockCount) throw new GameError('defi_position', 'That lock ID does not belong to this wallet.');
-    const pos = await client.readContract({
-      address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'lockPosition', args: [walletAddr, lockId], blockNumber: block.number,
-    }) as Record<string, unknown>;
+    const pos = await defiRpc(() => client.readContract({
+      address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'lockPosition', args: [walletAddr, lockId], blockNumber: bn,
+    })) as Record<string, unknown>;
     const principal = BigInt(String(pos.amount ?? (pos as unknown as unknown[])[0] ?? 0n));
     const unlocksAt = BigInt(String(pos.unlocksAt ?? (pos as unknown as unknown[])[2] ?? 0n));
     if (principal <= 0n) throw new GameError('defi_balance', 'That lock position has no remaining principal.');
@@ -1324,15 +1349,17 @@ export async function preparePublicDefiAction(
     summary = `Withdraw matured principal from lock #${lockId}`;
   } else if (actionId === 'staking.relock') {
     if (!isActive || isPaused) throw new GameError('defi_paused', 'Relocking is paused while new deposits are paused.');
+    if (!eligible) throw new GameError('defi_wallet', 'This wallet is not eligible for ETH staking.');
+    if (!isRecipient) throw new GameError('defi_wallet', 'Register your wallet for OMR first.');
     if (!isCleanEoa) throw new GameError('defi_wallet', 'EIP-7702 delegated or contract wallets cannot open new lock positions.');
     const lockId = parseUintStrict(body.lockId, 'lockId');
-    const lockCount = BigInt(String(await client.readContract({
-      address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'lockCount', args: [walletAddr], blockNumber: block.number,
-    })));
+    const lockCount = BigInt(String(await defiRpc(() => client.readContract({
+      address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'lockCount', args: [walletAddr], blockNumber: bn,
+    }))));
     if (lockId >= lockCount) throw new GameError('defi_position', 'That lock ID does not belong to this wallet.');
-    const pos = await client.readContract({
-      address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'lockPosition', args: [walletAddr, lockId], blockNumber: block.number,
-    }) as Record<string, unknown>;
+    const pos = await defiRpc(() => client.readContract({
+      address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'lockPosition', args: [walletAddr, lockId], blockNumber: bn,
+    })) as Record<string, unknown>;
     const principal = BigInt(String(pos.amount ?? (pos as unknown as unknown[])[0] ?? 0n));
     const unlocksAt = BigInt(String(pos.unlocksAt ?? (pos as unknown as unknown[])[2] ?? 0n));
     if (principal <= 0n) throw new GameError('defi_balance', 'That lock position has no remaining principal.');
@@ -1340,6 +1367,7 @@ export async function preparePublicDefiAction(
     const amountWei = body.amountOmr != null && String(body.amountOmr).trim() !== ''
       ? parseOmrAmountStrict(body.amountOmr)
       : principal;
+    if (amountWei < MIN_STAKE_WEI) throw new GameError('defi_input', 'Minimum stake is 1 OMR.');
     if (amountWei > principal) throw new GameError('defi_balance', 'Requested relock exceeds lock principal.');
     functionName = 'relock';
     args = [lockId, amountWei];
@@ -1350,17 +1378,17 @@ export async function preparePublicDefiAction(
     let totalClaimable = 0n;
     for (const epId of epochIds) {
       if (epId >= currentEpoch) throw new GameError('defi_epochs', 'Reward epoch has not closed yet.');
-      const ep = await client.readContract({
-        address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'epoch', args: [epId], blockNumber: block.number,
-      }) as Record<string, unknown>;
+      const ep = await defiRpc(() => client.readContract({
+        address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'epoch', args: [epId], blockNumber: bn,
+      })) as Record<string, unknown>;
       const finalized = Boolean(ep.finalized ?? (ep as unknown as unknown[])[2]);
-      const alreadyClaimed = Boolean(await client.readContract({
-        address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'claimed', args: [epId, walletAddr], blockNumber: block.number,
-      }));
-      if (!finalized || alreadyClaimed) throw new GameError('defi_epochs', 'A selected epoch is not finalized or was already claimed.');
-      const amt = BigInt(String(await client.readContract({
-        address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'claimable', args: [walletAddr, epId], blockNumber: block.number,
+      const alreadyClaimed = Boolean(await defiRpc(() => client.readContract({
+        address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'claimed', args: [epId, walletAddr], blockNumber: bn,
       })));
+      if (!finalized || alreadyClaimed) throw new GameError('defi_epochs', 'A selected epoch is not finalized or was already claimed.');
+      const amt = BigInt(String(await defiRpc(() => client.readContract({
+        address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'claimable', args: [walletAddr, epId], blockNumber: bn,
+      }))));
       totalClaimable += amt;
     }
     if (totalClaimable <= 0n) throw new GameError('defi_epochs', 'No claimable ETH rewards in the selected epochs.');
@@ -1372,9 +1400,9 @@ export async function preparePublicDefiAction(
     if (!isActive) throw new GameError('defi_paused', 'Staking contract is not active yet.');
     const epochId = parseUintStrict(body.epochId, 'epochId', (1n << 64n) - 1n);
     if (epochId >= currentEpoch) throw new GameError('defi_epochs', 'Epoch has not closed yet.');
-    const ep = await client.readContract({
-      address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'epoch', args: [epochId], blockNumber: block.number,
-    }) as Record<string, unknown>;
+    const ep = await defiRpc(() => client.readContract({
+      address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'epoch', args: [epochId], blockNumber: bn,
+    })) as Record<string, unknown>;
     if (ep.finalized ?? (ep as unknown as unknown[])[2]) {
       throw new GameError('defi_epochs', 'That epoch is already finalized.');
     }
@@ -1384,17 +1412,25 @@ export async function preparePublicDefiAction(
     summary = `Finalize closed ETH reward epoch #${epochId}`;
   }
 
-  await client.simulateContract({
-    address: to,
-    abi,
-    functionName,
-    args,
-    account: walletAddr,
-    blockNumber: block.number,
-  });
+  try {
+    await client.simulateContract({
+      address: to,
+      abi,
+      functionName,
+      args,
+      account: walletAddr,
+      blockNumber: bn,
+    });
+  } catch (err) {
+    if (err instanceof GameError) throw err;
+    if (isRpcTransportError(err)) {
+      throw new GameError('defi_unavailable', 'Live Market V2 RPC is temporarily unavailable; try again shortly.');
+    }
+    throw new GameError('defi_simulation_failed', 'Transaction simulation reverted at the verified snapshot.');
+  }
 
   // Re-verify canonical block hash after simulation to prevent preparing across a reorg
-  const recheck = await client.getBlock({ blockNumber: block.number });
+  const recheck = await defiRpc(() => client.getBlock({ blockNumber: bn }));
   if (lower(recheck.hash) !== lower(block.hash)) {
     throw new GameError('defi_reorg', 'Chain reorganized during transaction simulation; prepare again.');
   }
@@ -1445,6 +1481,26 @@ export function register(app: FastifyInstance, deps: { pool: DbPool; checkPublic
     return buildDefiSnapshot(pool, { address: addr });
   });
 
+  const wrapDefiHttp = async (
+    reply: FastifyReply,
+    unavailableCodes: readonly string[],
+    fallbackCode: string,
+    fallbackMsg: string,
+    work: () => Promise<unknown>,
+  ) => {
+    try {
+      return await work();
+    } catch (err) {
+      if (err instanceof GameError) {
+        if (unavailableCodes.includes(err.code)) {
+          return reply.code(503).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+      return reply.code(503).send({ error: fallbackCode, message: fallbackMsg });
+    }
+  };
+
   app.post('/v1/defi/actions/:id/prepare', async (req, reply) => {
     reply.header('cache-control', 'no-store');
     const limited = await enforcePublicPostLimit(req, reply);
@@ -1452,18 +1508,30 @@ export function register(app: FastifyInstance, deps: { pool: DbPool; checkPublic
     const params = (req.params || {}) as Record<string, string | undefined>;
     const body = (req.body || {}) as Record<string, unknown>;
     const id = String(params.id || '').trim();
-    return preparePublicDefiAction(id, body);
+    return wrapDefiHttp(
+      reply,
+      ['defi_unavailable', 'defi_stale', 'defi_reorg'],
+      'defi_unavailable',
+      'Capital Desk verification is temporarily unavailable; try again shortly.',
+      () => preparePublicDefiAction(id, body),
+    );
   });
 
   app.get('/v1/swap/quote', async (req, reply) => {
     reply.header('cache-control', 'no-store');
     const query = (req.query || {}) as Record<string, string | undefined>;
-    return quoteSwap({
-      side: query.side,
-      amount: query.amount,
-      slippageBps: query.slippageBps,
-      wallet: query.wallet,
-    });
+    return wrapDefiHttp(
+      reply,
+      ['swap_unavailable', 'swap_stale', 'swap_reorg'],
+      'swap_unavailable',
+      'Market V2 swap service is temporarily unavailable; try again shortly.',
+      () => quoteSwap({
+        side: query.side,
+        amount: query.amount,
+        slippageBps: query.slippageBps,
+        wallet: query.wallet,
+      }),
+    );
   });
 
   app.post('/v1/swap/prepare', async (req, reply) => {
@@ -1471,13 +1539,19 @@ export function register(app: FastifyInstance, deps: { pool: DbPool; checkPublic
     const limited = await enforcePublicPostLimit(req, reply);
     if (limited) return limited;
     const body = (req.body || {}) as Record<string, unknown>;
-    return prepareSwapTransaction({
-      action: typeof body.action === 'string' ? body.action : undefined,
-      side: typeof body.side === 'string' ? body.side : undefined,
-      amount: typeof body.amount === 'string' ? body.amount : undefined,
-      slippageBps: typeof body.slippageBps === 'number' || typeof body.slippageBps === 'string' ? body.slippageBps : undefined,
-      wallet: typeof body.wallet === 'string' ? body.wallet : undefined,
-      deadlineSeconds: typeof body.deadlineSeconds === 'number' ? body.deadlineSeconds : undefined,
-    });
+    return wrapDefiHttp(
+      reply,
+      ['swap_unavailable', 'swap_stale', 'swap_reorg'],
+      'swap_unavailable',
+      'Market V2 swap service is temporarily unavailable; try again shortly.',
+      () => prepareSwapTransaction({
+        action: typeof body.action === 'string' ? body.action : undefined,
+        side: typeof body.side === 'string' ? body.side : undefined,
+        amount: typeof body.amount === 'string' ? body.amount : undefined,
+        slippageBps: typeof body.slippageBps === 'number' || typeof body.slippageBps === 'string' ? body.slippageBps : undefined,
+        wallet: typeof body.wallet === 'string' ? body.wallet : undefined,
+        deadlineSeconds: typeof body.deadlineSeconds === 'number' ? body.deadlineSeconds : undefined,
+      }),
+    );
   });
 }

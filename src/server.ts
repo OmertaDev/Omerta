@@ -138,6 +138,7 @@ import { renderPng } from './cardpng.ts';
 import { renderPathQuizPage, renderPathResultPage } from './path-pages.ts';
 import { PATH_IDS, PATH_QUIZ_QUESTIONS, scorePathQuiz } from './path-funnel.ts';
 import { buildOpenApi, buildOpenApiSlice, llmsTxt } from './agentgateway.ts';
+import { canonical as canonicalJson } from './gateway/security.ts';
 import * as Syndicate from './syndicate.ts';
 import { opportunityBoard } from './opportunities.ts';
 import { arenaBoard, cityBlotterBoard, cityPaperBoard } from './arena.ts';
@@ -166,7 +167,7 @@ import { dayOf, cityEventOf, priceBlock, goodPriceOf, demandOf, makingsPriceOf,
          PATH_FX, PATH_XP_HOME, PATH_XP_RIVAL, PATH_SWITCH_CD_MS, PATH_STARTER_KIT, REGIMEN, HUSTLE, CAREER, BOOK, RIVALS,
          SLEEP_WINDOW, CATCHUP, DYNASTY_CROWN,
          FIRST_SESSION_GRACE, CRIME_STREAK, SOCIAL_BOOSTS,
-         CORNER, CONTACTS, FAVOR, DISCOVERY, MENTOR, STREAK, MADE, MADE_LADDER, ACCESS_STAKE, ROSTER_POSTS, effectiveCapoRecruits, jailed, hospitalized, GOODS_MIN_LVL } from './rules.ts';
+         CORNER, CONTACTS, FAVOR, DISCOVERY, MENTOR, STREAK, MADE, MADE_LADDER, ACCESS_STAKE, ROSTER_POSTS, effectiveCapoRecruits, inHole, jailed, hospitalized, GOODS_MIN_LVL } from './rules.ts';
 import { readFileSync, readdirSync, createReadStream, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -247,8 +248,11 @@ export async function buildServer() {
   });
   Push.initPush();   // WEB PUSH — arm VAPID signing if VAPID_* is configured; dormant otherwise.
 
-  app.addHook('onSend', async (req: DomainValue, reply: DomainValue) => {
-    if (reply.raw.headersSent) return;
+  const injectCspNonce = (sourceHtml: string, nonce: string) =>
+    sourceHtml.replace(/<(script|style)(?=\s|>)(?![^>]*\bnonce=)/gi, `<$1 nonce="${nonce}"`);
+
+  app.addHook('onSend', async (req: DomainValue, reply: DomainValue, payload: DomainValue) => {
+    if (reply.raw.headersSent) return payload;
     if (req.launchPrivate) {
       reply.header('Cache-Control', 'private, no-store');
       reply.header('Vary', 'Cookie, Authorization, Accept-Encoding');
@@ -267,21 +271,35 @@ export async function buildServer() {
           ? 'Content-Security-Policy'
           : 'Content-Security-Policy-Report-Only';
         const nonceClause = req.cspNonce ? ` 'nonce-${req.cspNonce}'` : '';
+        const styleAttrClause = req.cspNonce ? "; style-src-attr 'unsafe-inline'" : '';
         const imgSrc = mediaOrigin ? `img-src 'self' ${mediaOrigin} data: blob:;` : "img-src 'self' data: blob:;";
         const mediaSrc = mediaOrigin ? `media-src 'self' ${mediaOrigin};` : "media-src 'self';";
         const fontSrc = mediaOrigin ? `font-src 'self' ${mediaOrigin};` : "font-src 'self';";
         const connectOrigin = mediaOrigin ? ` ${mediaOrigin}` : '';
         reply.header(cspHeader,
           "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; "
-          + `script-src 'self'${nonceClause} 'unsafe-inline'; style-src 'self'${nonceClause} 'unsafe-inline'; `
+          + `script-src 'self'${nonceClause} 'unsafe-inline'; style-src 'self'${nonceClause} 'unsafe-inline'${styleAttrClause}; `
           + `${imgSrc} ${mediaSrc} ${fontSrc} connect-src 'self'${connectOrigin} https://api.web3modal.org https://rpc.walletconnect.org https://verify.walletconnect.org https://relay.walletconnect.com https://relay.walletconnect.org wss://relay.walletconnect.com wss://relay.walletconnect.org; `
           + "manifest-src 'self'; worker-src 'self' blob:; report-uri /v1/csp-report");
       }
+      if (req.cspNonce && !reply.getHeader('content-encoding')) {
+        reply.header('Cache-Control', 'private, no-store');
+        if (typeof payload === 'string') {
+          reply.removeHeader('content-length');
+          return injectCspNonce(payload, String(req.cspNonce));
+        }
+        if (Buffer.isBuffer(payload)) {
+          reply.removeHeader('content-length');
+          return Buffer.from(injectCspNonce(payload.toString('utf8'), String(req.cspNonce)), 'utf8');
+        }
+      }
     } else if (ct.startsWith('image/svg')) {
-      reply.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:");
+      if (!reply.getHeader('x-frame-options')) reply.header('X-Frame-Options', 'DENY');
+      reply.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; img-src data:");
     } else if (ct.startsWith('application/json') && !reply.getHeader('content-security-policy')) {
       reply.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
     }
+    return payload;
   });
 
   const routeRegistry: DomainValue[] = [];
@@ -328,8 +346,6 @@ export async function buildServer() {
     enhancePage(html, { baseUrl, path })
       .replace('</head>', `<script src="/site-analytics.js?v=${analyticsRevision}" defer></script></head>`),
   );
-  const injectCspNonce = (sourceHtml: string, nonce: string) =>
-    sourceHtml.replace(/<(script|style)(?=\s|>)(?![^>]*\bnonce=)/gi, `<$1 nonce="${nonce}"`);
   const servePage = (html: DomainValue, extra: DomainValue = {}, path: DomainValue = null) => {
     if (path) html = publicPageHtml(html, path);
     const htmlStr = String(html);
@@ -473,7 +489,7 @@ export async function buildServer() {
   app.get('/sale', servePage(saleHtml, {}, '/sale'));
   for (const [url, kind] of Object.entries({ '/privacy': 'privacy', '/terms': 'terms', '/dmca': 'dmca', '/resources': 'resources' })) {
     app.get(url, async (req: DomainValue, reply: DomainValue) => {
-      const page = legalPage(kind);
+      const page = legalPage(kind, { nonce: req.cspNonce ? String(req.cspNonce) : '' });
       const html = page.ready ? publicPageHtml(page.html, url)
         : enhancePage(page.html, { baseUrl, path: url, indexable: false });
       if (!page.ready) reply.header('X-Robots-Tag', 'noindex');
@@ -503,11 +519,25 @@ export async function buildServer() {
   app.get('/vendor/walletconnect.js', serveStaticAsset('vendor/walletconnect.js', 'application/javascript; charset=utf-8', 'public, max-age=86400'));
   app.get('/vendor/walletconnect-manifest.json', serveStaticAsset('vendor/walletconnect-manifest.json', 'application/json; charset=utf-8', 'public, max-age=3600'));
   app.get('/vendor/walletconnect.js.LEGAL.txt', serveStaticAsset('vendor/walletconnect.js.LEGAL.txt', 'text/plain; charset=utf-8', 'public, max-age=3600'));
-  app.get('/path', servePage(renderPathQuizPage({ baseUrl }), {}, '/path'));
+  const pathQuizPage = servePage(renderPathQuizPage({ baseUrl }), {}, '/path');
+  app.get('/path', async (req: DomainValue, reply: DomainValue) => {
+    if (req.cspNonce) {
+      const html = publicPageHtml(renderPathQuizPage({ baseUrl, nonce: String(req.cspNonce) }), '/path');
+      return reply.type('text/html; charset=utf-8').header('Cache-Control', 'private, no-store').send(html);
+    }
+    return pathQuizPage(req, reply);
+  });
   const pathPages = new Map(PATH_IDS.map((id: DomainValue) => [id, servePage(renderPathResultPage(id, { baseUrl }), {}, `/path/${id}`)]));
   app.get('/path/:id', async (req: DomainValue, reply: DomainValue) => {
-    const page = pathPages.get(String(req.params.id || '').toLowerCase());
+    const id = String(req.params.id || '').toLowerCase();
+    const page = pathPages.get(id);
     if (!page) return reply.callNotFound();
+    if (req.cspNonce) {
+      const rendered = renderPathResultPage(id, { baseUrl, nonce: String(req.cspNonce) });
+      if (!rendered) return reply.callNotFound();
+      const html = publicPageHtml(rendered, `/path/${id}`);
+      return reply.type('text/html; charset=utf-8').header('Cache-Control', 'private, no-store').send(html);
+    }
     return page(req, reply);
   });
   app.get('/game-core.css', serveStaticAsset('game-core.css', 'text/css; charset=utf-8', 'no-cache'));
@@ -1479,7 +1509,8 @@ export async function buildServer() {
     if (rateLimitsEnabled() && (req.method === 'GET' || req.method === 'HEAD')
       && (p.startsWith('/card/') || p.startsWith('/u/') || p.startsWith('/beef/')
         || p.startsWith('/rivalry/') || p.startsWith('/warrant/') || p.startsWith('/badge/') || p.startsWith('/deed/')
-        || p.startsWith('/caper/') || p.startsWith('/case/'))) {
+        || p.startsWith('/caper/') || p.startsWith('/case/')
+        || p.startsWith('/skills/') || p === '/wire')) {
       const limited = await checkPublicRateLimit({ ip: req.clientIp });
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
@@ -1489,12 +1520,19 @@ export async function buildServer() {
       && p.startsWith('/v1') && !p.startsWith('/v1/mod') && !isGatewayAuthRoute(req, p)) {
       let authed = true;
       try { await verifyJwtOnce(req); } catch { authed = false; }
+      if (authed) {
+        const acct = await loadAuthAccountOnce(req);
+        if (!acct || acct.status === 'banned'
+          || (req.user.tv !== undefined && Number(req.user.tv) !== Number(acct.token_version))) {
+          authed = false;
+        }
+      }
       const limited = authed
         ? await checkReadLimit({ accountId: req.user.sub })
         : await checkPublicRateLimit({ ip: req.clientIp });
       if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
         .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
-      if (!authed) return; // keyless GET: throttled, but no account context for anything below
+      if (!authed) return; // keyless or banned/revoked GET: throttled on shared IP bucket
     }
     if (!guarded(req)) return;
     try {
@@ -1532,10 +1570,21 @@ export async function buildServer() {
       if (idemKey.length > 200) {
         return reply.code(400).send({ error: 'bad_idempotency_key', message: 'Idempotency-Key must be at most 200 characters.' });
       }
+    }
+    if (rateLimitsEnabled()) {
+      const limited = ['/v1/commands/observations', '/v1/screens'].includes(p)
+        ? await checkObservationLimit({ accountId: req.user.sub })
+        : await checkRateLimit({ accountId: req.user.sub, agent: !!acct.agent_flag,
+          path: p,
+          capoRecruits: effectiveCapoRecruits(acct.capo_recruits, acct.capo_recruits_at) });
+      if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
+        .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
+    }
+    if (idemKey) {
       const qIdx = String(req.url || '').indexOf('?');
       const canonicalRawUrl = safeDecodePathname(req.url) + (qIdx >= 0 ? String(req.url).slice(qIdx) : '');
       idemBodyHash = crypto.createHash('sha256')
-        .update(req.method + '\n' + canonicalRawUrl + '\n' + JSON.stringify(req.body ?? null)).digest('hex');
+        .update(req.method + '\n' + canonicalRawUrl + '\n' + String(canonicalJson(req.body ?? null))).digest('hex');
       const existing = (await readHttpIdempotency(pool, req.user.sub, idemKey)).rows[0];
       if (existing) {
         if (existing.body_hash !== idemBodyHash)
@@ -1546,15 +1595,6 @@ export async function buildServer() {
           return reply.code(204).header('x-idempotent-replay', 'true').send();
         return reply.code(existing.status).header('x-idempotent-replay', 'true').type('application/json').send(existing.response);
       }
-    }
-    if (rateLimitsEnabled()) {
-      const limited = ['/v1/commands/observations', '/v1/screens'].includes(p)
-        ? await checkObservationLimit({ accountId: req.user.sub })
-        : await checkRateLimit({ accountId: req.user.sub, agent: !!acct.agent_flag,
-          path: p,
-          capoRecruits: effectiveCapoRecruits(acct.capo_recruits, acct.capo_recruits_at) });
-      if (limited) return reply.code(429).header('retry-after', limited.retryAfter)
-        .send({ error: 'rate_limited', retryAfter: limited.retryAfter });
     }
     if (idemKey && idemBodyHash) {
       const key = idemKey;
@@ -1808,15 +1848,24 @@ export async function buildServer() {
   });
   app.post('/v1/auth/agent-key', { preHandler: auth }, async (req: DomainValue) => {
     await A.acknowledgeGuestBootstrap(pool, req.user.sub);
+    let nextTv: number | undefined;
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      await client.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [req.user.sub]);
-      await client.query('DELETE FROM vouches WHERE target_account=$1', [req.user.sub]);
-      await client.query(
-        'UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL',
+      const tvRes = await client.query(
+        `UPDATE accounts
+            SET token_version = token_version + 1,
+                guest_bootstrap_retired_at = COALESCE(guest_bootstrap_retired_at, now())
+          WHERE id = $1
+          RETURNING token_version`,
         [req.user.sub],
       );
+      if (tvRes.rows[0]?.token_version !== undefined) {
+        nextTv = Number(tvRes.rows[0].token_version);
+      }
+      await client.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [req.user.sub]);
+      await client.query('DELETE FROM vouches WHERE target_account=$1', [req.user.sub]);
+      await A.invalidatePendingAuthFlows(client, req.user.sub);
       await client.query('COMMIT');
     } catch (e: DomainValue) {
       await client.query('ROLLBACK').catch(() => {});
@@ -1826,19 +1875,29 @@ export async function buildServer() {
     }
     closeAccountSockets(req.user.sub, 4009, 'agent_converted');
     cluster.markAgentPresence(req.user.sub);
-    return { token: await signFor(req.user.sub, { agent: true }, '90d'), agent: true };
+    return { token: await signFor(req.user.sub, { agent: true }, '90d', nextTv), agent: true };
   });
   app.post('/v1/auth/logout-all', { preHandler: auth }, async (req: DomainValue) => {
-    await pool.query(
-      `UPDATE accounts SET token_version=token_version+1,
-         guest_bootstrap_retired_at=COALESCE(guest_bootstrap_retired_at, now()) WHERE id=$1`,
-      [req.user.sub],
-    );
-    await A.invalidatePendingAuthFlows(pool, req.user.sub);
-    await pool.query(
-      'UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL',
-      [req.user.sub],
-    );
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `UPDATE accounts
+            SET token_version = token_version + 1,
+                recovery_code_hash = NULL,
+                recovery_code_issued_at = NULL,
+                guest_bootstrap_retired_at = COALESCE(guest_bootstrap_retired_at, now())
+          WHERE id = $1`,
+        [req.user.sub],
+      );
+      await A.invalidatePendingAuthFlows(client, req.user.sub);
+      await client.query('COMMIT');
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
     closeAccountSockets(req.user.sub, 4008, 'token_revoked');
     return { ok: true };
   });
@@ -2796,7 +2855,21 @@ export async function buildServer() {
     clueAnswer?: string,
   ) => {
     const { action, consumedJti, current } = await authorizeAgentAction(client, ch, h, turnId, actionId, turnToken);
-    const result = await performAgentAction(action, ch, client, h, lender, current.policy, minigame, clueAnswer);
+    let result: DomainValue;
+    try {
+      result = await performAgentAction(action, ch, client, h, lender, current.policy, minigame, clueAnswer);
+    } catch (err: DomainValue) {
+      if (consumedJti && err instanceof G.GameError) {
+        let freshTurn: DomainValue = null;
+        try {
+          freshTurn = await agentTurn(client, ch, h.acct, h.owned, { onlineAccounts: cluster.onlineAccounts() });
+        } catch { /* fall through and rethrow original error */ }
+        if (freshTurn && freshTurn.turnId !== turnId) {
+          throw new AgentTurnConflict();
+        }
+      }
+      throw err;
+    }
     const viralHook = Syndicate.buildViralHook(action, result, { ch, acct: h.acct, baseUrl });
     const blockerCodes = Array.isArray(current.blockerCodes)
       ? current.blockerCodes
@@ -2855,6 +2928,7 @@ export async function buildServer() {
     const hotLootMarketBuyMatch = /^hotloot:market:buy:([^:]+)$/.exec(actionId);
     const wgMarketBuyMatch = /^wg:market:buy:([^:]+)$/.exec(actionId);
     const wgMarketToolBuyMatch = /^wg:market:tool:buy:([^:]+)$/.exec(actionId);
+    const stockAllyMatch = /^business:stock-ally:([^:]+)$/.exec(actionId);
     const clueAnswer = typeof req.body?.clueAnswer === 'string'
       ? req.body.clueAnswer
       : (typeof req.body?.answerId === 'string' ? req.body.answerId : undefined);
@@ -2862,7 +2936,7 @@ export async function buildServer() {
       rescueMatch || duelMatch || (loanMatch && loanMatch[1] !== 'house')
       || loanCollectMatch || loanFundMatch || loanBuyPaperMatch
       || b2bFillMatch || retainerFillMatch || flashpointCoopMatch || favorRunMatch
-      || hotLootMarketBuyMatch || wgMarketBuyMatch || wgMarketToolBuyMatch,
+      || hotLootMarketBuyMatch || wgMarketBuyMatch || wgMarketToolBuyMatch || stockAllyMatch,
     );
     if (needsCrossAccountCheck) {
       const preTurn = await readAgentTurn(req.user.sub, { compact });
@@ -2945,6 +3019,19 @@ export async function buildServer() {
         if (lenderId) {
           result = await G.withTwoCharacters(pool, req.user.sub, lenderId, async (ch: CharacterRecord, lender: DomainValue, client: PoolClientLike, h: ActionContext) =>
             executeAgentAction(client, ch, h, turnId, actionId, lender, req.body?.minigame, turnToken, clueAnswer));
+        } else {
+          result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer), agentActionLocks);
+        }
+      } else if (stockAllyMatch) {
+        const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
+        const allyOwnerId = meRow ? (await pool.query(
+          'SELECT character_id FROM businesses WHERE id=$1 AND character_id <> $2',
+          [stockAllyMatch[1], meRow.id],
+        )).rows[0]?.character_id : null;
+        if (allyOwnerId) {
+          result = await G.withTwoCharacters(pool, req.user.sub, allyOwnerId, async (ch: CharacterRecord, ally: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+            executeAgentAction(client, ch, h, turnId, actionId, ally, req.body?.minigame, turnToken, clueAnswer), { meet: false });
         } else {
           result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
             executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer), agentActionLocks);
@@ -3373,7 +3460,7 @@ export async function buildServer() {
   // ── THE TROLL BOX — public city chat + a family-only room (founder request). Pure talk:
   const lastChatAt = new Map<DomainValue, DomainValue>(); // accountId -> ms (in-process flood brake)
   const chatChar = async (accountId: DomainValue) => (await pool.query(
-    `SELECT c.id, c.name, c.loc, gm.gang_id, gm.joined_at, cm.crew_id, cm.joined_at AS crew_joined FROM characters c
+    `SELECT c.id, c.name, c.loc, c.jail_until, c.hole_until, c.sleep_until, gm.gang_id, gm.joined_at, cm.crew_id, cm.joined_at AS crew_joined FROM characters c
        LEFT JOIN gang_members gm ON gm.character_id = c.id
        LEFT JOIN crew_members cm ON cm.account_id = c.account_id
       WHERE c.account_id=$1 AND c.alive`, [accountId])).rows[0];
@@ -3384,12 +3471,15 @@ export async function buildServer() {
     if (!body) throw new G.GameError('empty', 'say something');
     const ch = await chatChar(req.user.sub);
     if (!ch) throw new G.GameError('no_character', 'no living street');
+    if (inHole(ch)) throw new G.GameError('hole', "You're in the hole — no calls, no chat.");
+    if (room === 'district' && jailed(ch)) throw new G.GameError('jailed', 'No shouting on the street district wire from lockup.');
     if (room === 'family' && !ch.gang_id) throw new G.GameError('no_gang', 'you need a family for the family room');
     if (room === 'crew' && !ch.crew_id) throw new G.GameError('no_crew', 'you need a crew for the crew room');
     const last = lastChatAt.get(req.user.sub) || 0;
     if (Date.now() - last < 2000) throw new G.GameError('slow_down', 'easy — one line at a time');
     const channel = chatChannel(ch, room);
     const id = crypto.randomUUID();
+    const wakeSleeper = Boolean(ch.sleep_until && new Date(ch.sleep_until).getTime() > Date.now());
     if (typeof pool?.connect === 'function') {
       const lockKey = crypto.createHash('sha256').update(`omerta:chat-brake:${req.user.sub}`).digest().readInt32BE(0);
       const client = await pool.connect();
@@ -3402,12 +3492,18 @@ export async function buildServer() {
         if (recent) throw new G.GameError('slow_down', 'easy — one line at a time');
         await client.query('INSERT INTO chat_messages (id, channel, character_id, name, body) VALUES ($1,$2,$3,$4,$5)',
           [id, channel, ch.id, ch.name, body]);
+        if (wakeSleeper) {
+          await client.query('UPDATE characters SET sleep_until=NULL WHERE id=$1', [ch.id]);
+        }
         await client.query('COMMIT');
       } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
       finally { client.release(); }
     } else {
       await pool.query('INSERT INTO chat_messages (id, channel, character_id, name, body) VALUES ($1,$2,$3,$4,$5)',
         [id, channel, ch.id, ch.name, body]);
+      if (wakeSleeper) {
+        await pool.query('UPDATE characters SET sleep_until=NULL WHERE id=$1', [ch.id]);
+      }
     }
     lastChatAt.set(req.user.sub, Date.now()); capMap(lastChatAt);
     const ev = { type: 'chat', who: ch.name, text: body, at: Date.now() };
@@ -3420,6 +3516,8 @@ export async function buildServer() {
   const readChat = async (req: DomainValue, room = 'city') => {
     const ch = await chatChar(req.user.sub);
     if (!ch) throw new G.GameError('no_character', 'no living street');
+    if (inHole(ch)) throw new G.GameError('hole', "You're in the hole — no calls, no chat.");
+    if (room === 'district' && jailed(ch)) throw new G.GameError('jailed', 'No listening in on the street district wire from lockup.');
     if (room === 'family' && !ch.gang_id) return { messages: [] };
     if (room === 'crew' && !ch.crew_id) return { messages: [] };
     const channel = chatChannel(ch, room);

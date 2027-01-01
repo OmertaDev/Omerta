@@ -1,7 +1,14 @@
 import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE VOUCH (gap #3 — the positive-sum bond between strangers). Discovery finds people and THE CREW binds
 import { GameError, notifyOnce } from './game.ts';
-import { VOUCH, vouchRankOf } from './rules.ts';
+import { VOUCH, vouchRankOf, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
+
+function assertVouchActor(ch: CharacterRecord, label: string) {
+  if (jailed(ch)) throw new GameError('jailed', `Cannot ${label} from lockup.`);
+  if (hospitalized(ch)) throw new GameError('hosp', `Recover from the hospital before you ${label}.`);
+  if (safeHoused(ch)) throw new GameError('safe', `Surface from the safehouse before you ${label}.`);
+  if (witproActive(ch)) throw new GameError('witpro', `Cannot ${label} while in protective custody.`);
+}
 
 const SQL_BATCH = 50;
 const sqlBatches = (values: DomainValue) => Array.from({ length: Math.ceil(values.length / SQL_BATCH) }, (_: DomainValue, index: DomainValue) => {
@@ -21,6 +28,7 @@ const outCount = async (client: PoolClientLike, acct: DomainValue) =>
   Number((await client.query('SELECT COUNT(*) n FROM vouches WHERE voucher_account=$1', [acct])).rows[0].n);
 
 export async function giveVouch(ch: CharacterRecord, targetCharId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertVouchActor(ch, 'vouch for someone');
   if (ch.is_npc || h?.acct?.agent_flag) throw new GameError('agent', 'Only human players can vouch.');
   const t = await resolveTarget(client, targetCharId);
   if (!t) throw new GameError('gone', 'That street is gone.');
@@ -37,6 +45,7 @@ export async function giveVouch(ch: CharacterRecord, targetCharId: DomainValue, 
 }
 
 export async function revokeVouch(ch: CharacterRecord, targetCharId: DomainValue, client: PoolClientLike) {
+  assertVouchActor(ch, 'revoke a vouch');
   const t = await resolveTarget(client, targetCharId, true);
   if (!t) throw new GameError('gone', 'That street is gone.');
   const d = await client.query('DELETE FROM vouches WHERE voucher_account=$1 AND target_account=$2 RETURNING 1', [ch.account_id, t.account_id]);

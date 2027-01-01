@@ -20,6 +20,10 @@ import { deterministicRefCode, resolveReferralCode } from './syndicate.ts';
 
 // ── PATHS (§5.1): first pick free at level ≥5 (+ starter kit & Path Debut overdrive); switching burns PATH_SWITCH_OMR ──
 export async function choosePath(ch: CharacterRecord, pathId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No declaring or changing your path from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before choosing your path.");
+  if (safeHoused(ch)) throw new GameError('safe', "No changing careers while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No changing careers under witness protection.');
   const pt = PATHS.find((x: DomainValue) => x.id === pathId);
   if (!pt) throw new GameError('bad_path', `Pick a real career: ${PATHS.map((x: DomainValue) => x.name).join(', ')}.`);
   if (ch.path === pathId) throw new GameError('same', "That's already your trade.");
@@ -1013,6 +1017,7 @@ export async function onboardBoard(ch: CharacterRecord, h: DomainValue, client: 
 }
 
 export async function claimReferral(ch: CharacterRecord, code: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (h.acct?.agent_flag) throw new GameError('agent', 'Agent accounts cannot claim a referrer.');
   const name = cleanText(String(code ?? '')).slice(0, 40).trim();
   if (!name) throw new GameError('no_code', 'Enter the name of the player who sent you.');
   if (h.acct.referred_by) throw new GameError('already_referred', 'Your referrer is already on record.');
@@ -1201,6 +1206,10 @@ export async function socialBoard(pool: DomainValue, accountId: DomainValue, ch:
 }
 
 export async function claimSocialBoost(ch: CharacterRecord, kind: DomainValue, proof: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No claiming social boosts from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before claiming social boosts.");
+  if (safeHoused(ch)) throw new GameError('safe', "No claiming social boosts while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No claiming social boosts under witness protection.');
   if (!socialRewardsLive()) throw new GameError('social_off', 'Word-of-mouth boosts are not active on this server yet. You can still share the game.');
   if (h.acct.agent_flag) throw new GameError('agent', "Agent accounts don't earn word-of-mouth boosts.");
   const boostId = String(kind || '');
@@ -1255,6 +1264,10 @@ export async function claimSocialBoost(ch: CharacterRecord, kind: DomainValue, p
 }
 
 export async function claimSocial(ch: CharacterRecord, taskId: DomainValue, proof: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No claiming social rewards from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before claiming social rewards.");
+  if (safeHoused(ch)) throw new GameError('safe', "No claiming social rewards while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No claiming social rewards under witness protection.');
   if (!socialRewardsLive()) throw new GameError('social_off', 'Word-of-mouth rewards are not active on this server yet. You can still share the game.');
   if (h.acct.agent_flag) throw new GameError('agent', "Agent accounts don't earn word-of-mouth rewards.");
   const t = SOCIAL_TASKS.TASKS.find((x: DomainValue) => x.id === taskId);

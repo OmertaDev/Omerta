@@ -3,10 +3,12 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import crypto from 'node:crypto';
 import { GameError, ledger, rngLog, notify, track, bus, npcTier } from './game.ts';
 import { bumpHonor } from './honor.ts';
-import { LAW, rapStageOf, bribeCostOf, retainerActive, witproActive, envelopeActive, bustProbOf,
-         cityLawEventOf, dayOf, cityHourOf , HONOR , jailed, safeHoused, levelOf, usd } from './rules.ts';
+import { LAW, M3, rapStageOf, bribeCostOf, retainerActive, witproActive, envelopeActive, bustProbOf,
+         cityLawEventOf, dayOf, cityHourOf, HONOR, jailed, inHole, hospitalized, safeHoused, usd } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { decayedScrutiny } from './business.ts';
+import { rookieShielded } from './social/shared.ts';
+import { assertKnownExcludingOwnBounty } from './social/contracts.ts';
 
 async function familyFoundationTier(client: PoolClientLike, characterId: DomainValue, indictedAt: DomainValue = null) {
   const r = (await client.query(
@@ -94,7 +96,9 @@ async function trimInformantsToExposure(client: PoolClientLike, targetId: Domain
 
 // ── Phase 1 — the bribe (knock the case down a band) ──
 export async function bribe(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no reaching the beat cop from solitary.");
   if (jailed(ch)) throw new GameError('jailed', 'No reaching the beat cop from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before squaring up with the precinct.");
   if (ch.indicted_at) throw new GameError('indicted', 'The case is filed — the beat cop is off it. See a lawyer.');
   if (safeHoused(ch)) throw new GameError('safe', "You won't meet a cop while you're to ground.");
   const exposure = Number(ch.heat_exposure || 0);
@@ -111,6 +115,7 @@ export async function bribe(ch: CharacterRecord, client: PoolClientLike, h: Acti
 
 // ── Phase 1 — the lawyer (a time-boxed retainer that softens the bust) ──
 export async function retainer(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no calling a lawyer from solitary.");
   const cost = LAW.RETAINER_COST;
   if (Number(ch.cash) < cost) throw new GameError('cash', `The retainer is ${usd(cost)}.`);
   ch.cash = Number(ch.cash) - cost;
@@ -123,6 +128,7 @@ export async function retainer(ch: CharacterRecord, client: PoolClientLike, h: A
 
 // ── THE ENVELOPE — the standing graft: pay $OMR to keep the cops burying your file ──
 export async function payEnvelope(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no reaching the precinct from solitary.");
   if (jailed(ch)) throw new GameError('jailed', 'No reaching the precinct from lockup.');
   await spendOmr(client, h, LAW.ENVELOPE_OMR, 'law:envelope'); // gates on h.acct.omr, debits in-memory, ledgers the burn
   const base = envelopeActive(ch) ? new Date(ch.envelope_until).getTime() : Date.now();
@@ -168,6 +174,8 @@ async function resolveBust(client: PoolClientLike, h: DomainValue, ch: DomainVal
   ch.heat_exposure = 0;             // the sheet is spent (they can be built up and busted again)
   const bustBase = Math.max(Date.now(), ch.jail_until ? new Date(ch.jail_until).getTime() : 0);
   ch.jail_until = new Date(bustBase + LAW.BUST_JAIL_S * 1000);
+  ch.safe_until = null;
+  ch.sleep_until = null;
   await notify(client, ch.id, 'busted', { forfeited: total, jailSeconds: LAW.BUST_JAIL_S });
   bus.emit('streets', { type: 'busted', who: ch.name });
   await track(client, ch.account_id, 'rico', { convicted: true, forfeited: total, forced });
@@ -176,6 +184,7 @@ async function resolveBust(client: PoolClientLike, h: DomainValue, ch: DomainVal
 
 // ── Phase 3 — plea: settle for a certain, smaller loss + a short stretch ──
 export async function plea(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no courtroom deals from solitary.");
   if (!ch.indicted_at) throw new GameError('not_indicted', 'No case to settle.');
   const want = Math.floor((Number(ch.cash) + Number(ch.bank)) * LAW.PLEA_FORFEIT_RATE);
   const fromPocket = Math.min(want, Math.floor(Number(ch.cash)));
@@ -192,6 +201,8 @@ export async function plea(ch: CharacterRecord, client: PoolClientLike, h: Actio
   await client.query('DELETE FROM informants WHERE target_character=$1', [ch.id]);
   const pleaBase = Math.max(Date.now(), ch.jail_until ? new Date(ch.jail_until).getTime() : 0);
   ch.jail_until = new Date(pleaBase + LAW.PLEA_JAIL_S * 1000);
+  ch.safe_until = null;
+  ch.sleep_until = null;
   await track(client, ch.account_id, 'rico', { plea: true, forfeited: total });
   return { ok: true, forfeited: total, jailSeconds: LAW.PLEA_JAIL_S };
 }
@@ -199,6 +210,7 @@ export async function plea(ch: CharacterRecord, client: PoolClientLike, h: Actio
 // ── Phase 3 — buy the jury (a $OMR sink, or $75,000 cash at Fixer T3, that cuts conviction odds once) ──
 const JURY_CASH_COST = 75000;
 export async function buyJury(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no reaching the jury from solitary.");
   const useCash = opts?.currency === 'cash';
   if (!ch.indicted_at) throw new GameError('not_indicted', 'No trial to fix.');
   if (ch.jury_bought) throw new GameError('done', 'The jury is already seen to.');
@@ -229,6 +241,7 @@ export async function buyJury(ch: CharacterRecord, client: PoolClientLike, h: Ac
 
 // ── Phase 3 — demand trial now (resolve the indictment immediately, player agency) ──
 export async function demandTrial(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no courtroom appearances from solitary.");
   if (!ch.indicted_at) throw new GameError('not_indicted', 'No case against you.');
   const res = await resolveBust(client, h, ch, { forced: false });
   return { ok: true, ...res };
@@ -236,15 +249,24 @@ export async function demandTrial(ch: CharacterRecord, client: PoolClientLike, h
 
 // ── Phase 4 — the flip: turn state's evidence (two-party — names a rival) ──
 export async function flip(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (victim.loc !== ch.loc) await assertKnownExcludingOwnBounty(client, ch, victim.id, h.owned?.gangId);
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no cutting deals from solitary.");
+  if (safeHoused(ch)) throw new GameError('safe', "Surface from your safehouse before meeting the prosecutors.");
+  if (hospitalized(ch)) throw new GameError('hosp', "Recover from the hospital before cutting a deal.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're already under marshal protection.");
   if (!ch.indicted_at) throw new GameError('not_indicted', "You've nothing to trade — no case against you.");
   if (h.acct.rat) throw new GameError('already_rat', "You've already turned. There's no lower to go.");
   if (victim.is_npc) throw new GameError('npc', 'The prosecutors want a real player, not a nobody.');
   if (witproActive(victim)) throw new GameError('witpro', 'They are already in protective custody — the marshals will not touch them.');
-  if (levelOf(Number(victim.respect || 0)) < 2) throw new GameError('too_weak', 'The feds will not deal for a level-1 nobody.');
+  if (rookieShielded(victim, h.victimAcct)) {
+    throw new GameError('rookie_shield', `Rookies under level ${M3.ROOKIE_SHIELD_LVL} are off-limits unless wanted or flagged as a rat.`);
+  }
   ch.indicted_at = null; ch.heat_exposure = 0; ch.jury_bought = false;
   await client.query('DELETE FROM informants WHERE target_character=$1', [ch.id]);
   const flipBase = Math.max(Date.now(), ch.jail_until ? new Date(ch.jail_until).getTime() : 0);
   ch.jail_until = new Date(flipBase + LAW.FLIP_JAIL_S * 1000);
+  ch.safe_until = null;
+  ch.sleep_until = null;
   h.acct.rat = true; // the permanent badge — follows the bloodline (persistAccount)
   await bumpHonor(client, ch, HONOR.RAT); // #1: the deepest stain there is
   victim.heat_exposure = Number(victim.heat_exposure || 0) + LAW.FLIP_SEED;
@@ -273,7 +295,10 @@ export async function flip(ch: CharacterRecord, victim: CharacterRecord, client:
 // ── Phase 4 — witness protection (a one-time untargetable relocation window) ──
 export async function enterWitpro(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (!h.acct.rat) throw new GameError('not_rat', 'Witness protection is for those who talked.');
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — the marshals collect you when you walk.");
   if (jailed(ch)) throw new GameError('jailed', 'The marshals collect you when you walk, not before.');
+  if (hospitalized(ch)) throw new GameError('hosp', "Recover from the hospital before relocating with the marshals.");
+  if (safeHoused(ch)) throw new GameError('safe', "Surface from your safehouse before entering witness protection.");
   if (ch.witpro_until) throw new GameError('done', "You've already used your relocation.");
   ch.witpro_until = new Date(Date.now() + LAW.WITPRO_MS);
   await notify(client, ch.id, 'witpro', { hours: Math.round(LAW.WITPRO_MS / 3600000) });
@@ -306,8 +331,8 @@ export async function sweepLaw(pool: DbPool, opts: DomainValue = {}) {
       const res = await resolveBust(client, h, ch, { forced: true });
       await client.query(
         `UPDATE characters SET cash=$2, bank=$3, bank_intransit=$4, jail_until=$5,
-           heat_exposure=$6, indicted_at=$7, jury_bought=$8 WHERE id=$1`,
-        [id, ch.cash, ch.bank, ch.bank_intransit ?? 0, ch.jail_until, ch.heat_exposure, ch.indicted_at, ch.jury_bought]);
+           heat_exposure=$6, indicted_at=$7, jury_bought=$8, safe_until=$9, sleep_until=$10 WHERE id=$1`,
+        [id, ch.cash, ch.bank, ch.bank_intransit ?? 0, ch.jail_until, ch.heat_exposure, ch.indicted_at, ch.jury_bought, ch.safe_until ?? null, ch.sleep_until ?? null]);
       await client.query('COMMIT');
       if (res.convicted) { convicted++; seized += res.forfeited; } else acquitted++;
     } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('sweepLaw', id, e?.message || e); }

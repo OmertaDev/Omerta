@@ -127,7 +127,20 @@ const DOMAIN_TOOL_OP_LISTS: Record<string, readonly string[]> = {
   omerta_retainers: ['retainers', 'post_retainer', 'fulfill_retainer', 'cancel_retainer', 'toggle_pause_retainer'],
   omerta_defense: ['manhunt', 'evade_tail', 'arm_decoy', 'rico', 'clear_rico', 'cellblock'],
   omerta_automation: ['directives', 'set_directives', 'cloud_shift', 'start_cloud_shift', 'stop_cloud_shift', 'agent_events', 'list_webhooks', 'register_webhook', 'delete_webhook', 'ping_webhook'],
+  omerta_skills: ['grid', 'mastery', 'diaries', 'equip_seal', 'activate_seal', 'claim_diary', 'pick_trait', 'activate_ability'],
+  omerta_politics: ['commission', 'vote_decree', 'ordinances', 'vote_ordinance', 'ticker', 'vote_ticker', 'referendum', 'vote_referendum', 'landmarks', 'dedicate_landmark', 'seasons'],
+  omerta_family_ops: ['gang', 'charter', 'tribute', 'territory', 'territory_establish', 'territory_upgrade', 'sov_fortify', 'locker_donate', 'locker_forge_ammo', 'megaproject', 'megaproject_cash', 'megaproject_treasury', 'megaproject_materials'],
+  omerta_orderbook: ['wg_board', 'wg_list', 'wg_buy', 'wg_cancel', 'wg_post_order', 'wg_fill_order', 'wg_cancel_order', 'market_board', 'market_post_order'],
 };
+
+const SAFE_PATH_SEGMENT_RE = /^[A-Za-z0-9:_-]{1,120}$/;
+
+function safePathSegment(raw: unknown): string | null {
+  if (!isPrimitiveStringable(raw)) return null;
+  const s = asString(raw).trim();
+  if (!s || !SAFE_PATH_SEGMENT_RE.test(s) || s === '.' || s === '..') return null;
+  return encodeURIComponent(s);
+}
 
 const DOMAIN_TOOL_OPS = new Map<string, ReadonlySet<string>>([
   ...Object.entries(DOMAIN_TOOL_OP_LISTS).map(([k, list]): [string, ReadonlySet<string>] => [k, new Set(list)]),
@@ -320,6 +333,97 @@ const AGENT_TOOLS = Object.freeze([
     },
   },
   {
+    name: 'omerta_skills',
+    description: 'Inspect and operate the 27-Skill Grid, 16 Trade Masteries, Lv 50 Mastery Seals, and 24 District Skill Diaries.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: {
+          type: 'string',
+          enum: ['grid', 'mastery', 'diaries', 'equip_seal', 'activate_seal', 'claim_diary', 'pick_trait', 'activate_ability'],
+          description: 'grid (/v1/skills), mastery (/v1/mastery), diaries (/v1/diaries), equip_seal, activate_seal, claim_diary, pick_trait, or activate_ability.',
+        },
+        trackId: { type: 'string', description: 'Trade track id for equip_seal, activate_seal, or pick_trait (e.g. burglary, smuggling, commerce).' },
+        traitId: { type: 'string', description: 'Mastery trait id for pick_trait.' },
+        district: { type: 'string', description: 'District id for claim_diary (docks, neon, foundry, cathedral, canal, brick).' },
+        tier: { type: 'string', description: 'Diary tier for claim_diary (easy, medium, hard, elite).' },
+        ability: { type: 'string', description: 'Active skill ability id for activate_ability.' },
+        operationId: { type: 'string', description: 'Optional logical idempotency key for mutations.' },
+      },
+      required: ['op'],
+    },
+  },
+  {
+    name: 'omerta_politics',
+    description: 'Commission seats, decrees, ordinances, daily stock ticker ballot, Citywide Street Referendum, District Landmarks, and Season Act / Crown Escalation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: {
+          type: 'string',
+          enum: ['commission', 'vote_decree', 'ordinances', 'vote_ordinance', 'ticker', 'vote_ticker', 'referendum', 'vote_referendum', 'landmarks', 'dedicate_landmark', 'seasons'],
+          description: 'Read or vote across Commission, Referendum, Landmarks, and Season Act / Crown Escalation.',
+        },
+        decree: { type: 'string', description: 'Decree id for vote_decree.' },
+        ordinance: { type: 'string', description: 'Ordinance id for vote_ordinance.' },
+        ticker: { type: 'string', description: 'Stock ticker symbol for vote_ticker.' },
+        proposalId: { type: 'string', description: 'Referendum proposal id for vote_referendum.' },
+        choice: { type: 'string', enum: ['yes', 'no'], description: 'Ballot choice for vote_referendum.' },
+        districtId: { type: 'string', description: 'District id for dedicate_landmark.' },
+        amount: { type: 'number', description: '$OMR dedication amount for dedicate_landmark.' },
+        operationId: { type: 'string', description: 'Optional logical idempotency key for mutations.' },
+      },
+      required: ['op'],
+    },
+  },
+  {
+    name: 'omerta_family_ops',
+    description: 'Family command desk: Charter, Tribute, Territory establish/upgrade/fortify, Family Material Locker & War Foundry, and City Megaproject.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: {
+          type: 'string',
+          enum: ['gang', 'charter', 'tribute', 'territory', 'territory_establish', 'territory_upgrade', 'sov_fortify', 'locker_donate', 'locker_forge_ammo', 'megaproject', 'megaproject_cash', 'megaproject_treasury', 'megaproject_materials'],
+          description: 'Inspect or execute Family Command, Territory, Locker/Foundry, or Megaproject operations.',
+        },
+        gangId: { type: 'string', description: 'Optional gang id when inspecting another family.' },
+        charterId: { type: 'string', description: 'Charter id for op "charter" (free first time).' },
+        districtId: { type: 'string', description: 'District id for territory_establish, territory_upgrade, or sov_fortify.' },
+        kind: { type: 'string', description: 'Territory racket kind for territory_establish (e.g. numbers, chop_shop, protection).' },
+        amount: { type: 'number', description: 'Cash amount for tribute, megaproject_cash, or megaproject_treasury.' },
+        templateId: { type: 'string', description: 'Material template id for locker_donate or megaproject_materials.' },
+        qty: { type: 'number', description: 'Quantity for locker_donate, locker_forge_ammo (steelQty), or megaproject_materials.' },
+        useLocker: { type: 'boolean', description: 'Set true on sov_fortify to spend family locker materials for -35% cost / +2h duration.' },
+        operationId: { type: 'string', description: 'Optional logical idempotency key for mutations.' },
+      },
+      required: ['op'],
+    },
+  },
+  {
+    name: 'omerta_orderbook',
+    description: 'WorldGraph Conserved Material Order Book (listings & escrowed WTB buy orders) and Black Market trade board.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        op: {
+          type: 'string',
+          enum: ['wg_board', 'wg_list', 'wg_buy', 'wg_cancel', 'wg_post_order', 'wg_fill_order', 'wg_cancel_order', 'market_board', 'market_post_order'],
+          description: 'Browse, list, buy, bid, fill, or cancel on the Conserved Material Order Book and Black Market.',
+        },
+        id: { type: 'string', description: 'Listing or order id for wg_buy, wg_cancel, wg_fill_order, or wg_cancel_order.' },
+        templateId: { type: 'string', description: 'Material template id (e.g. material:salvaged_steel, material:hardened_steel, mat:scrap_steel, mat:wire, mat:salvage_parts).' },
+        goodId: { type: 'string', description: 'Trade good id for market_post_order (e.g. gin, cigars, silk).' },
+        qty: { type: 'number', description: 'Quantity to list, bid, or deliver.' },
+        unitPrice: { type: 'number', description: 'Per-unit cash price for wg_post_order or market_post_order.' },
+        price: { type: 'number', description: 'Total listing price for wg_list.' },
+        hours: { type: 'number', description: 'Listing duration in hours for market_post_order (default 12).' },
+        operationId: { type: 'string', description: 'Optional logical idempotency key for mutations.' },
+      },
+      required: ['op'],
+    },
+  },
+  {
     name: 'omerta_request',
     description: 'Make any same-origin HTTP request to the OMERTÀ API (/v1/*, /openapi.json, /agents). Mutations carry a deterministic idempotency key.',
     inputSchema: {
@@ -429,39 +533,58 @@ const ALLOWED_INJECT_METHODS = new Set(['GET', 'POST', 'PUT', 'DELETE']);
 
 function safeInternalPath(rawPath: DomainValue) {
   if (typeof rawPath !== 'string' || !rawPath.startsWith('/') || rawPath.startsWith('//')) return null;
-  let parsed: DomainValue;
+  if (rawPath.includes('#') || rawPath.includes('\\') || /[\x00-\x1f\x7f]/.test(rawPath)) return null;
+  const qIdx = rawPath.indexOf('?');
+  const rawPathname = qIdx >= 0 ? rawPath.slice(0, qIdx) : rawPath;
+  if (!rawPathname || rawPathname.includes('//')) return null;
+  // Block encoded slash, dot, hash, query, backslash, NUL, or double-encoding BEFORE parsing.
+  if (/%(?:2f|2e|23|3f|5c|00|25)/i.test(rawPathname)) return null;
+  const segments = rawPathname.split('/');
+  const decodedSegments: string[] = [];
+  for (const seg of segments) {
+    if (seg === '.' || seg === '..') return null;
+    let decodedSeg: string;
+    try {
+      decodedSeg = decodeURIComponent(seg);
+    } catch {
+      return null;
+    }
+    if (
+      decodedSeg === '.' || decodedSeg === '..'
+      || decodedSeg.includes('/') || decodedSeg.includes('\\')
+      || decodedSeg.includes('#') || decodedSeg.includes('?')
+      || decodedSeg.includes('%') || /[\x00-\x1f\x7f]/.test(decodedSeg)
+    ) {
+      return null;
+    }
+    decodedSegments.push(decodedSeg);
+  }
+  const decodedPathname = decodedSegments.join('/');
+  let parsed: URL;
   try {
     parsed = new URL(rawPath, 'https://omerta.internal');
   } catch {
     return null;
   }
-  if (parsed.origin !== 'https://omerta.internal') return null;
-  let decodedPath: string;
-  try {
-    decodedPath = decodeURIComponent(parsed.pathname);
-  } catch {
-    return null;
+  if (parsed.origin !== 'https://omerta.internal' || parsed.hash !== '' || parsed.pathname !== rawPathname) return null;
+  for (const candidate of [parsed.pathname, decodedPathname]) {
+    const lower = candidate.toLowerCase();
+    if (lower.startsWith('/v1/mod') || lower === '/mcp' || lower.startsWith('/mcp/') || STREAM_PATHS.has(lower) || lower.endsWith('/stream')) {
+      return null;
+    }
   }
-  if (decodedPath.includes('%') || decodedPath.includes('\\') || decodedPath.includes('\0')) return null;
-  let canonical: URL;
-  try {
-    canonical = new URL(decodedPath + parsed.search, 'https://omerta.internal');
-  } catch {
-    return null;
-  }
-  if (canonical.origin !== 'https://omerta.internal') return null;
-  const p = canonical.pathname;
-  if (p.startsWith('/v1/mod') || p === '/mcp' || STREAM_PATHS.has(p) || p.endsWith('/stream')) return null;
-  if (p.startsWith('/v1/') || p === '/openapi.json' || p === '/openapi/core.json'
-      || p === '/openapi/syndicate.json' || p === '/openapi/markets.json'
-      || p === '/agents' || p === '/AGENTS.md' || p === '/llms.txt') {
-    canonical.searchParams.delete('stream');
-    return canonical.pathname + canonical.search;
+  const isAllowedRoute = (p: string) =>
+    p.startsWith('/v1/') || p === '/openapi.json' || p === '/openapi/core.json'
+    || p === '/openapi/syndicate.json' || p === '/openapi/markets.json'
+    || p === '/agents' || p === '/AGENTS.md' || p === '/llms.txt';
+  if (isAllowedRoute(parsed.pathname) && isAllowedRoute(decodedPathname)) {
+    parsed.searchParams.delete('stream');
+    return parsed.pathname + parsed.search;
   }
   return null;
 }
 
-export function registerMcpHttp(app: DomainValue, { security, muse, cacheOpts }: DomainValue) {
+export function registerMcpHttp(app: DomainValue, { pool, security, muse, cacheOpts }: DomainValue) {
   const opts = (cacheOpts && typeof cacheOpts === 'object' ? cacheOpts : {}) as McpCacheOptions;
   const nowFn = typeof opts.now === 'function' ? opts.now : Date.now;
   const mcpTurns = new TtlLruCache<CachedMcpTurn>(
@@ -723,7 +846,11 @@ export function registerMcpHttp(app: DomainValue, { security, muse, cacheOpts }:
         if (isBadOptionalString(args.board)) {
           return textResult({ error: 'invalid_arguments', message: 'board must be a string.' }, true);
         }
-        return apiTextResult(await injectApi('GET', `/v1/leaderboard/${encodeURIComponent(asString(args.board) || 'agents')}`, undefined, { bearer, ...ipCtx }));
+        const boardSeg = safePathSegment(args.board === undefined || args.board === null || args.board === '' ? 'agents' : args.board);
+        if (!boardSeg) {
+          return textResult({ error: 'invalid_arguments', message: 'board must be a valid single path segment.' }, true);
+        }
+        return apiTextResult(await injectApi('GET', `/v1/leaderboard/${boardSeg}`, undefined, { bearer, ...ipCtx }));
       }
       case 'omerta_builder':
       case 'omerta_ops':
@@ -791,18 +918,21 @@ export function registerMcpHttp(app: DomainValue, { security, muse, cacheOpts }:
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'cancel_retainer') {
-          if (isBadOptionalString(args.retainerId)) return textResult({ error: 'invalid_arguments', message: 'retainerId must be a string.' }, true);
-          const res = await injectApi('POST', `/v1/syndicate/retainers/${encodeURIComponent(asString(args.retainerId))}/cancel`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          const seg = safePathSegment(args.retainerId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'retainerId must be a valid identifier.' }, true);
+          const res = await injectApi('POST', `/v1/syndicate/retainers/${seg}/cancel`, {}, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'toggle_pause_retainer') {
-          if (isBadOptionalString(args.retainerId)) return textResult({ error: 'invalid_arguments', message: 'retainerId must be a string.' }, true);
-          const res = await injectApi('POST', `/v1/syndicate/retainers/${encodeURIComponent(asString(args.retainerId))}/toggle-pause`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          const seg = safePathSegment(args.retainerId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'retainerId must be a valid identifier.' }, true);
+          const res = await injectApi('POST', `/v1/syndicate/retainers/${seg}/toggle-pause`, {}, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'fulfill_retainer') {
-          if (isBadOptionalString(args.retainerId)) return textResult({ error: 'invalid_arguments', message: 'retainerId must be a string.' }, true);
-          const res = await injectApi('POST', `/v1/syndicate/retainers/${encodeURIComponent(asString(args.retainerId))}/fulfill`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          const seg = safePathSegment(args.retainerId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'retainerId must be a valid identifier.' }, true);
+          const res = await injectApi('POST', `/v1/syndicate/retainers/${seg}/fulfill`, {}, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'manhunt') {
@@ -851,8 +981,9 @@ export function registerMcpHttp(app: DomainValue, { security, muse, cacheOpts }:
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'standin_heist') {
-          if (isBadOptionalString(args.heistId)) return textResult({ error: 'invalid_arguments', message: 'heistId must be a string.' }, true);
-          const res = await injectApi('POST', `/v1/heists/${encodeURIComponent(asString(args.heistId))}/standin`, {
+          const seg = safePathSegment(args.heistId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'heistId must be a valid identifier.' }, true);
+          const res = await injectApi('POST', `/v1/heists/${seg}/standin`, {
             ...(args.role !== undefined ? { role: args.role } : {}),
             ...(args.openToAgents !== undefined ? { openToAgents: args.openToAgents } : {}),
           }, { bearer, operationId: args.operationId, ...ipCtx });
@@ -882,13 +1013,15 @@ export function registerMcpHttp(app: DomainValue, { security, muse, cacheOpts }:
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'b2b_fill') {
-          if (isBadOptionalString(args.orderId)) return textResult({ error: 'invalid_arguments', message: 'orderId must be a string.' }, true);
-          const res = await injectApi('POST', `/v1/business/b2b/${encodeURIComponent(asString(args.orderId))}/fill`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          const seg = safePathSegment(args.orderId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'orderId must be a valid identifier.' }, true);
+          const res = await injectApi('POST', `/v1/business/b2b/${seg}/fill`, {}, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'b2b_cancel') {
-          if (isBadOptionalString(args.orderId)) return textResult({ error: 'invalid_arguments', message: 'orderId must be a string.' }, true);
-          const res = await injectApi('POST', `/v1/business/b2b/${encodeURIComponent(asString(args.orderId))}/cancel`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          const seg = safePathSegment(args.orderId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'orderId must be a valid identifier.' }, true);
+          const res = await injectApi('POST', `/v1/business/b2b/${seg}/cancel`, {}, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'concessions') {
@@ -896,8 +1029,9 @@ export function registerMcpHttp(app: DomainValue, { security, muse, cacheOpts }:
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'concession_bid') {
-          if (isBadOptionalString(args.concessionId)) return textResult({ error: 'invalid_arguments', message: 'concessionId must be a string.' }, true);
-          const res = await injectApi('POST', `/v1/concessions/${encodeURIComponent(asString(args.concessionId))}/bid`, {
+          const seg = safePathSegment(args.concessionId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'concessionId must be a valid identifier.' }, true);
+          const res = await injectApi('POST', `/v1/concessions/${seg}/bid`, {
             amount: args.price,
           }, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
@@ -914,8 +1048,9 @@ export function registerMcpHttp(app: DomainValue, { security, muse, cacheOpts }:
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'convoy_escort') {
-          if (isBadOptionalString(args.convoyId)) return textResult({ error: 'invalid_arguments', message: 'convoyId must be a string.' }, true);
-          const res = await injectApi('POST', `/v1/convoy/${encodeURIComponent(asString(args.convoyId))}/escort`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          const seg = safePathSegment(args.convoyId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'convoyId must be a valid identifier.' }, true);
+          const res = await injectApi('POST', `/v1/convoy/${seg}/escort`, {}, { bearer, operationId: args.operationId, ...ipCtx });
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         if (op === 'directives') {
@@ -970,13 +1105,15 @@ export function registerMcpHttp(app: DomainValue, { security, muse, cacheOpts }:
           return apiTextResult(res);
         }
         if (op === 'delete_webhook') {
-          if (isBadOptionalString(args.webhookId)) return textResult({ error: 'invalid_arguments', message: 'webhookId must be a string.' }, true);
-          const res = await injectApi('DELETE', `/v1/agent/webhooks/${encodeURIComponent(asString(args.webhookId))}`, undefined, { bearer, operationId: args.operationId, ...ipCtx });
+          const seg = safePathSegment(args.webhookId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'webhookId must be a valid identifier.' }, true);
+          const res = await injectApi('DELETE', `/v1/agent/webhooks/${seg}`, undefined, { bearer, operationId: args.operationId, ...ipCtx });
           return apiTextResult(res);
         }
         if (op === 'ping_webhook') {
-          if (isBadOptionalString(args.webhookId)) return textResult({ error: 'invalid_arguments', message: 'webhookId must be a string.' }, true);
-          const res = await injectApi('POST', `/v1/agent/webhooks/${encodeURIComponent(asString(args.webhookId))}/ping`, {}, { bearer, operationId: args.operationId, ...ipCtx });
+          const seg = safePathSegment(args.webhookId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'webhookId must be a valid identifier.' }, true);
+          const res = await injectApi('POST', `/v1/agent/webhooks/${seg}/ping`, {}, { bearer, operationId: args.operationId, ...ipCtx });
           return apiTextResult(res);
         }
         if (op === 'register_webhook') {
@@ -992,6 +1129,131 @@ export function registerMcpHttp(app: DomainValue, { security, muse, cacheOpts }:
           return textResult(res, res.status >= 400 || res.status === 0);
         }
         return textResult({ error: 'invalid_op', message: `Unsupported op for ${name}.` }, true);
+      }
+      case 'omerta_skills': {
+        if (isBadOptionalString(args.operationId)) return textResult({ error: 'invalid_arguments', message: 'operationId must be a string.' }, true);
+        const op = args.op === undefined ? 'grid' : args.op;
+        if (op === 'grid') return apiTextResult(await injectApi('GET', '/v1/skills', undefined, { bearer, ...ipCtx }));
+        if (op === 'mastery') return apiTextResult(await injectApi('GET', '/v1/mastery', undefined, { bearer, ...ipCtx }));
+        if (op === 'diaries') return apiTextResult(await injectApi('GET', '/v1/diaries', undefined, { bearer, ...ipCtx }));
+        if (op === 'equip_seal') {
+          const seg = safePathSegment(args.trackId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'trackId must be a valid identifier.' }, true);
+          return apiTextResult(await injectApi('POST', `/v1/mastery/seal/${seg}/equip`, {}, { bearer, operationId: args.operationId, ...ipCtx }));
+        }
+        if (op === 'activate_seal') {
+          const seg = safePathSegment(args.trackId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'trackId must be a valid identifier.' }, true);
+          return apiTextResult(await injectApi('POST', `/v1/mastery/seal/${seg}/activate`, {}, { bearer, operationId: args.operationId, ...ipCtx }));
+        }
+        if (op === 'claim_diary') {
+          const distSeg = safePathSegment(args.district);
+          const tierSeg = safePathSegment(args.tier);
+          if (!distSeg || !tierSeg) return textResult({ error: 'invalid_arguments', message: 'district and tier must be valid identifiers.' }, true);
+          return apiTextResult(await injectApi('POST', `/v1/diaries/${distSeg}/${tierSeg}/claim`, {}, { bearer, operationId: args.operationId, ...ipCtx }));
+        }
+        if (op === 'pick_trait') {
+          const seg = safePathSegment(args.trackId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'trackId must be a valid identifier.' }, true);
+          return apiTextResult(await injectApi('POST', `/v1/mastery/trait/${seg}`, { traitId: args.traitId }, { bearer, operationId: args.operationId, ...ipCtx }));
+        }
+        if (op === 'activate_ability') {
+          const seg = safePathSegment(args.ability);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'ability must be a valid identifier.' }, true);
+          return apiTextResult(await injectApi('POST', `/v1/skills/active/${seg}`, {}, { bearer, operationId: args.operationId, ...ipCtx }));
+        }
+        return textResult({ error: 'invalid_op', message: `Unsupported op for omerta_skills: ${asString(op)}` }, true);
+      }
+      case 'omerta_politics': {
+        if (isBadOptionalString(args.operationId)) return textResult({ error: 'invalid_arguments', message: 'operationId must be a string.' }, true);
+        const op = args.op === undefined ? 'commission' : args.op;
+        if (op === 'commission') return apiTextResult(await injectApi('GET', '/v1/commission', undefined, { bearer, ...ipCtx }));
+        if (op === 'vote_decree') return apiTextResult(await injectApi('POST', '/v1/commission/vote', { decree: args.decree }, { bearer, operationId: args.operationId, ...ipCtx }));
+        if (op === 'ordinances') return apiTextResult(await injectApi('GET', '/v1/commission/ordinances', undefined, { bearer, ...ipCtx }));
+        if (op === 'vote_ordinance') return apiTextResult(await injectApi('POST', '/v1/commission/ordinances/vote', { ordinance: args.ordinance }, { bearer, operationId: args.operationId, ...ipCtx }));
+        if (op === 'ticker') return apiTextResult(await injectApi('GET', '/v1/commission/ticker', undefined, { bearer, ...ipCtx }));
+        if (op === 'vote_ticker') return apiTextResult(await injectApi('POST', '/v1/commission/ticker', { ticker: args.ticker }, { bearer, operationId: args.operationId, ...ipCtx }));
+        if (op === 'referendum') return apiTextResult(await injectApi('GET', '/v1/referendum', undefined, { bearer, ...ipCtx }));
+        if (op === 'vote_referendum') return apiTextResult(await injectApi('POST', '/v1/referendum/vote', { proposalId: args.proposalId, choice: args.choice }, { bearer, operationId: args.operationId, ...ipCtx }));
+        if (op === 'landmarks') return apiTextResult(await injectApi('GET', '/v1/landmarks', undefined, { bearer, ...ipCtx }));
+        if (op === 'dedicate_landmark') {
+          const seg = safePathSegment(args.districtId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'districtId must be a valid identifier.' }, true);
+          return apiTextResult(await injectApi('POST', `/v1/landmarks/${seg}`, { amount: args.amount }, { bearer, operationId: args.operationId, ...ipCtx }));
+        }
+        if (op === 'seasons') return apiTextResult(await injectApi('GET', '/v1/seasons', undefined, { bearer, ...ipCtx }));
+        return textResult({ error: 'invalid_op', message: `Unsupported op for omerta_politics: ${asString(op)}` }, true);
+      }
+      case 'omerta_family_ops': {
+        if (isBadOptionalString(args.operationId)) return textResult({ error: 'invalid_arguments', message: 'operationId must be a string.' }, true);
+        const op = args.op === undefined ? 'gang' : args.op;
+        if (op === 'gang') {
+          if (args.gangId !== undefined && args.gangId !== null && args.gangId !== '') {
+            const seg = safePathSegment(args.gangId);
+            if (!seg) return textResult({ error: 'invalid_arguments', message: 'gangId must be a valid identifier.' }, true);
+            return apiTextResult(await injectApi('GET', `/v1/gangs/${seg}`, undefined, { bearer, ...ipCtx }));
+          }
+          return apiTextResult(await injectApi('GET', '/v1/gangs', undefined, { bearer, ...ipCtx }));
+        }
+        if (op === 'charter') {
+          const seg = safePathSegment(args.charterId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'charterId must be a valid identifier.' }, true);
+          return apiTextResult(await injectApi('POST', `/v1/gangs/charter/${seg}`, {}, { bearer, operationId: args.operationId, ...ipCtx }));
+        }
+        if (op === 'tribute') return apiTextResult(await injectApi('POST', '/v1/gangs/tribute', { amount: args.amount }, { bearer, operationId: args.operationId, ...ipCtx }));
+        if (op === 'territory') return apiTextResult(await injectApi('GET', '/v1/territory', undefined, { bearer, ...ipCtx }));
+        if (op === 'territory_establish') {
+          const seg = safePathSegment(args.districtId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'districtId must be a valid identifier.' }, true);
+          return apiTextResult(await injectApi('POST', `/v1/territory/${seg}/establish`, { kind: args.kind }, { bearer, operationId: args.operationId, ...ipCtx }));
+        }
+        if (op === 'territory_upgrade') {
+          const seg = safePathSegment(args.districtId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'districtId must be a valid identifier.' }, true);
+          return apiTextResult(await injectApi('POST', `/v1/territory/${seg}/upgrade`, {}, { bearer, operationId: args.operationId, ...ipCtx }));
+        }
+        if (op === 'sov_fortify') {
+          const seg = safePathSegment(args.districtId);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'districtId must be a valid identifier.' }, true);
+          return apiTextResult(await injectApi('POST', `/v1/sov/${seg}/fortify`, { ...(args.useLocker ? { useLocker: true } : {}) }, { bearer, operationId: args.operationId, ...ipCtx }));
+        }
+        if (op === 'locker_donate') return apiTextResult(await injectApi('POST', '/v1/gangs/locker/donate', { templateId: args.templateId, qty: args.qty ?? 1 }, { bearer, operationId: args.operationId, ...ipCtx }));
+        if (op === 'locker_forge_ammo') return apiTextResult(await injectApi('POST', '/v1/gangs/locker/forge-ammo', { steelQty: args.qty ?? 1 }, { bearer, operationId: args.operationId, ...ipCtx }));
+        if (op === 'megaproject') return apiTextResult(await injectApi('GET', '/v1/megaproject', undefined, { bearer, ...ipCtx }));
+        if (op === 'megaproject_cash') return apiTextResult(await injectApi('POST', '/v1/megaproject/cash', { amount: args.amount }, { bearer, operationId: args.operationId, ...ipCtx }));
+        if (op === 'megaproject_treasury') return apiTextResult(await injectApi('POST', '/v1/megaproject/treasury', { amount: args.amount }, { bearer, operationId: args.operationId, ...ipCtx }));
+        if (op === 'megaproject_materials') return apiTextResult(await injectApi('POST', '/v1/megaproject/materials', { templateId: args.templateId, qty: args.qty ?? 1 }, { bearer, operationId: args.operationId, ...ipCtx }));
+        return textResult({ error: 'invalid_op', message: `Unsupported op for omerta_family_ops: ${asString(op)}` }, true);
+      }
+      case 'omerta_orderbook': {
+        if (isBadOptionalString(args.operationId)) return textResult({ error: 'invalid_arguments', message: 'operationId must be a string.' }, true);
+        const op = args.op === undefined ? 'wg_board' : args.op;
+        if (op === 'wg_board') return apiTextResult(await injectApi('GET', '/v1/market/wg', undefined, { bearer, ...ipCtx }));
+        if (op === 'wg_list') return apiTextResult(await injectApi('POST', '/v1/market/wg/list', { templateId: args.templateId, qty: args.qty ?? 1, price: args.price }, { bearer, operationId: args.operationId, ...ipCtx }));
+        if (op === 'wg_buy') {
+          const seg = safePathSegment(args.id);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'id must be a valid identifier.' }, true);
+          return apiTextResult(await injectApi('POST', `/v1/market/wg/${seg}/buy`, {}, { bearer, operationId: args.operationId, ...ipCtx }));
+        }
+        if (op === 'wg_cancel') {
+          const seg = safePathSegment(args.id);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'id must be a valid identifier.' }, true);
+          return apiTextResult(await injectApi('POST', `/v1/market/wg/${seg}/cancel`, {}, { bearer, operationId: args.operationId, ...ipCtx }));
+        }
+        if (op === 'wg_post_order') return apiTextResult(await injectApi('POST', '/v1/market/wg/order', { templateId: args.templateId, qty: args.qty ?? 1, unitPrice: args.unitPrice }, { bearer, operationId: args.operationId, ...ipCtx }));
+        if (op === 'wg_fill_order') {
+          const seg = safePathSegment(args.id);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'id must be a valid identifier.' }, true);
+          return apiTextResult(await injectApi('POST', `/v1/market/wg/orders/${seg}/fill`, { ...(args.qty != null ? { qty: args.qty } : {}) }, { bearer, operationId: args.operationId, ...ipCtx }));
+        }
+        if (op === 'wg_cancel_order') {
+          const seg = safePathSegment(args.id);
+          if (!seg) return textResult({ error: 'invalid_arguments', message: 'id must be a valid identifier.' }, true);
+          return apiTextResult(await injectApi('POST', `/v1/market/wg/orders/${seg}/cancel`, {}, { bearer, operationId: args.operationId, ...ipCtx }));
+        }
+        if (op === 'market_board') return apiTextResult(await injectApi('GET', '/v1/market', undefined, { bearer, ...ipCtx }));
+        if (op === 'market_post_order') return apiTextResult(await injectApi('POST', '/v1/market/order', { goodId: args.goodId, qty: args.qty ?? 1, price: args.unitPrice ?? args.price, hours: args.hours ?? 12 }, { bearer, operationId: args.operationId, ...ipCtx }));
+        return textResult({ error: 'invalid_op', message: `Unsupported op for omerta_orderbook: ${asString(op)}` }, true);
       }
       case 'omerta_request': {
         if (typeof args.method !== 'string' || !args.method || typeof args.path !== 'string' || !args.path) {
@@ -1162,7 +1424,22 @@ export function registerMcpHttp(app: DomainValue, { security, muse, cacheOpts }:
         } else if (typeof app.jwt?.verify === 'function') {
           try {
             const claims = app.jwt.verify(bearer);
-            if (claims?.sub) rateKey = 'mcp:acct:' + String(claims.sub);
+            if (claims?.sub) {
+              const dbPool = pool || app.pool;
+              let validAccount = false;
+              if (dbPool) {
+                const acctRow = (await dbPool.query(
+                  'SELECT status, token_version FROM accounts WHERE id=$1',
+                  [String(claims.sub)],
+                )).rows[0];
+                validAccount = Boolean(
+                  acctRow
+                  && acctRow.status !== 'banned'
+                  && (claims.tv === undefined || Number(claims.tv) === Number(acctRow.token_version)),
+                );
+              }
+              if (validAccount) rateKey = 'mcp:acct:' + String(claims.sub);
+            }
           } catch { /* invalid JWT falls back to IP bucket */ }
         }
       }

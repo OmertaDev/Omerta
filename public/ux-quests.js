@@ -77,7 +77,7 @@
         if (!reply || reply.code < 200 || reply.code >= 300) error = reply?.body?.message || 'That move was not recorded. Review the current file before trying again.';
         else if (reply.body?.released) { selected = ''; if (board) board = { ...board, instances: list(board.instances).filter(instance => instance.id !== reply.body.instance?.id) }; }
         else if (reply.body?.instance) { selected = 'run:' + reply.body.instance.id; mergeInstance(reply.body.instance); }
-        if (reply?.code >= 200 && reply.code < 300 && path.startsWith('/v1/content/')) { legacy = null; legacyReadAt = districtAttemptAt = 0; }
+        if (reply?.code >= 200 && reply.code < 300 && (path.startsWith('/v1/worldgraph/') || path.startsWith('/v1/content/'))) { legacy = null; legacyReadAt = districtAttemptAt = 0; }
         if (reply?.code >= 400 && reply.body?.instance) mergeInstance(reply.body.instance);
       } catch { if (sameScope(account, character, generation)) error = 'The move could not be confirmed. Refresh the file before trying again.'; }
       finally { if (sameScope(account, character, generation)) { busy = false; paint(); } }
@@ -140,33 +140,37 @@
       else body.append(openFile(chosen.item, chosen.kind === 'lobby'));
       return body;
     }
+    function openFieldworkCase(graphId, viewName = 'mysteries') {
+      navigate?.('fieldwork');
+      document.dispatchEvent(new CustomEvent('omerta:fieldwork-navigate', {
+        detail: viewName === 'operations' ? { view: 'operations', operationId: graphId || '' } : { view: viewName, graphId: graphId || '' },
+      }));
+    }
     function openFile(experience, joining) {
       const root = el('div'), form = el('form', 'quest-form');
       root.append(blockers(experience.blockedBy));
-      const roles = list(joining ? experience.openRoles : experience.roles), role = field('Your role', 'select');
+      const gid = experience.graphId || experience.linkHint?.graphId || experience.namespace || '';
+      const startPath = typeof experience.linkHint?.apiPath === 'string' && experience.linkHint.apiPath.startsWith('/v1/worldgraph/')
+        ? experience.linkHint.apiPath
+        : (gid ? '/v1/worldgraph/mysteries/' + encode(gid) + '/start' : '');
+      if (joining) {
+        root.append(el('p', 'quest-muted', 'Shared crew operations run live in the Fieldwork Operations board.'));
+        root.append(button('Open Crew operations in Fieldwork', () => openFieldworkCase(experience.operationId || '', 'operations')));
+        return root;
+      }
+      const roles = list(experience.roles), role = field('Your role', 'select');
       for (const item of roles) role.input.append(option(item.id, item.title || words(item.id)));
       const scope = field('Play with', 'select');
       for (const item of list(experience.scopes)) scope.input.append(option(item, words(item)));
-      const consent = el('label', 'quest-check'), check = el('input'); check.type = 'checkbox'; check.setAttribute('aria-label', 'Consent to this role');
-      consent.append(check, document.createTextNode('I consent to take this role.'));
-      const agendaConsent = el('label', 'quest-check'), agendaCheck = el('input'); agendaCheck.type = 'checkbox'; agendaCheck.setAttribute('aria-label', 'Opt in to a private agenda');
-      agendaConsent.append(agendaCheck, document.createTextNode('I opt in to a private agenda that may differ from my partners’ objectives.'));
-      const invited = field('Invited account IDs · separate with commas or new lines', 'textarea'); invited.input.maxLength = 1800;
-      const syncRole = () => { const current = roles.find(item => item.id === role.input.value), invitation = (joining ? experience.scopeKind : scope.input.value) === 'invitation'; consent.hidden = !current?.consentRequired && !invitation; agendaConsent.hidden = !current?.agendaConsentRequired; invited.label.hidden = joining || !invitation; }; syncRole(); role.input.onchange = syncRole; scope.input.onchange = syncRole;
-      if (!joining) form.append(scope.label, invited.label); form.append(role.label, consent, agendaConsent);
-      const submit = button(joining ? 'Join this case' : 'Open this case'); submit.type = 'submit';
-      submit.disabled = busy || !roles.length || (!joining && (!list(experience.scopes).length || experience.eligible === false));
+      form.append(scope.label, role.label);
+      const submit = button('Open this case'); submit.type = 'submit';
+      submit.disabled = busy || !startPath || experience.eligible === false;
       form.append(submit);
       form.onsubmit = async event => {
-        event.preventDefault(); const current = roles.find(item => item.id === role.input.value), invitation = (joining ? experience.scopeKind : scope.input.value) === 'invitation';
-        const needsConsent = current?.consentRequired || invitation;
-        if (needsConsent && !check.checked) { if (form.contains(document.activeElement)) document.activeElement.blur(); error = 'This role needs your consent before joining.'; paint(); return; }
-        if (current?.agendaConsentRequired && !agendaCheck.checked) { if (form.contains(document.activeElement)) document.activeElement.blur(); error = 'This role needs your opt-in to its private agenda.'; paint(); return; }
-        const payload = joining ? { expectedRevision: experience.revision, roleId: role.input.value } : { scopeKind: scope.input.value, roleId: role.input.value };
-        if (needsConsent) payload.consent = true;
-        if (current?.agendaConsentRequired) payload.agendaConsent = true;
-        if (invitation && !joining) payload.invitedAccountIds = invited.input.value.split(/[\s,]+/).filter(Boolean);
-        await mutate(joining ? '/v1/content/instances/' + encode(experience.id) + '/join' : '/v1/content/' + encode(experience.namespace) + '/instances', payload, joining ? 'Join case role' : 'Open authored case');
+        event.preventDefault();
+        if (!startPath) { openFieldworkCase(gid, 'mysteries'); return; }
+        const reply = await mutate(startPath, {}, 'Open case in Quest Journal');
+        if (reply?.code >= 200 && reply.code < 300) openFieldworkCase(gid, 'mysteries');
       };
       root.append(form); return root;
     }
@@ -260,32 +264,33 @@
         if (instance.suspicion?.description) meter.append(el('p', '', instance.suspicion.description)); root.append(meter);
       }
       root.append(journal(instance));
-      if (instance.scopeKind !== 'personal') root.append(sharedNotes(instance));
+      if (instance.scopeKind !== 'personal' && instance.scopeKind !== 'solo') root.append(sharedNotes(instance));
+      const gid = instance.graphId || instance.namespace || '';
       if (instance.status === 'completed') {
         root.append(el('p', 'quest-complete', 'Case closed. Your decisions are on the record.'));
         for (const award of list(instance.awards?.mine)) root.append(el('p', '', (award.title || words(award.kind)) + ' · ' + words(award.state)));
-        if (list(instance.awards?.mine).some(award => award.state === 'pending')) root.append(button('Claim my case record', () => mutate('/v1/content/instances/' + encode(instance.id) + '/claim', { expectedRevision: instance.revision }, 'Claim case record')));
+        if (list(instance.awards?.mine).some(award => award.state === 'pending')) root.append(button('View keepsakes in Fieldwork', () => openFieldworkCase('', 'inventory')));
         if (!instance.quality && list(instance.debrief).length) { const debrief = el('div'); for (const entry of instance.debrief) debrief.append(el('p', '', (entry.name || words(entry.roleId)) + ': ' + entry.prompt + ' · ' + (entry.completed ? 'Objective fulfilled' : 'Objective not fulfilled'))); root.append(section(instance.id + ':debrief', 'The party’s private perspectives', debrief)); }
       } else {
         for (const item of list(instance.actions)) root.append(issuedAction(instance, item));
-        if (!list(instance.actions).length) root.append(el('p', 'quest-muted', 'No move is issued to your role yet. Another contribution may be needed.'));
-        if (instance.canReleaseRole) { const release = el('aside', 'quest-release'); release.append(el('p', 'quest-muted', 'Release your seat to make room for a replacement. Your completed contributions and shared notes remain in the file; a replacement receives their own role’s issued information.'), button('Release my seat for a replacement', () => mutate('/v1/content/instances/' + encode(instance.id) + '/release', { expectedRevision: instance.revision }, 'Release my case role'))); root.append(release); }
+        if (!list(instance.actions).length) {
+          root.append(el('p', 'quest-muted', 'Live steps, clues, and branching choices for this case are handled in your Fieldwork Quest Journal.'));
+          if (gid) root.append(button('Continue this case in Fieldwork', () => openFieldworkCase(gid, 'mysteries')));
+        }
+        if (instance.canReleaseRole) { const release = el('aside', 'quest-release'); release.append(el('p', 'quest-muted', 'Manage shared operation seats on the Fieldwork Crew Operations board.'), button('Open Crew operations in Fieldwork', () => openFieldworkCase(instance.operationId || '', 'operations'))); root.append(release); }
       }
       return root;
     }
     function sharedNotes(instance) {
       const content = el('div');
-      content.append(el('p', 'quest-muted', 'Notes are shared with the case participants. Share only information you want the whole party to read.'));
+      content.append(el('p', 'quest-muted', 'Read-only case archive notes. Coordinate live crew handoffs in the Crew Workspace or Fieldwork Operations board.'));
       for (const note of list(instance.notes)) { const article = el('article', 'quest-case-note'); article.append(el('strong', '', note.name || note.author || 'Case participant'), el('p', '', note.text)); content.append(article); }
-      if (instance.status === 'active') {
-        const form = el('form', 'quest-form'), note = field('Shared case handoff', 'textarea'); note.input.required = true; note.input.maxLength = 500;
-        const submit = button('Post shared handoff'); submit.type = 'submit'; submit.disabled = busy; form.append(note.label, submit);
-        form.onsubmit = event => { event.preventDefault(); mutate('/v1/content/instances/' + encode(instance.id) + '/notes', { expectedRevision: instance.revision, text: note.input.value }, 'Post shared case handoff'); }; content.append(form);
-      }
+      content.append(button('Open Crew Workspace', () => navigate?.('crew')));
       return section(instance.id + ':notes', 'Shared case notes · ' + list(instance.notes).length, content);
     }
-    function submitAction(instance, item, payload, label) {
-      return mutate('/v1/content/instances/' + encode(instance.id) + '/act', { expectedRevision: instance.revision, actionId: item.id, ...payload }, label || item.title || 'Continue case');
+    function submitAction(instance) {
+      openFieldworkCase(instance?.graphId || instance?.namespace || '', 'mysteries');
+      return Promise.resolve(null);
     }
     function issuedAction(instance, item) {
       const root = el('section', 'quest-action'); root.dataset.questAction = item.id; if (item.nodeId) root.dataset.questNode = item.nodeId;

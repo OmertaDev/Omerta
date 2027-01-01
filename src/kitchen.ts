@@ -448,17 +448,20 @@ export async function cutStash(ch: CharacterRecord, drugId: DomainValue, client:
   if (witproActive(ch)) throw new GameError('witpro', 'No cutting product under witness protection.');
   const s = h.owned.stash.find((x: DomainValue) => x.drug_id === drugId);
   if (!s || Number(s.qty) < 1) throw new GameError('stash', `No ${d.name} in the stash to cut.`);
+  const curQty = Number(s.qty);
   const curQuality = Number(s.quality);
-  const minCuttableQuality = KITCHEN.CUT_FLOOR / (1 - KITCHEN.CUT_QUALITY);
-  if (curQuality <= KITCHEN.CUT_FLOOR || curQuality < minCuttableQuality)
+  const added = Math.max(1, Math.floor(curQty * KITCHEN.CUT_UNITS));
+  const newQty = curQty + added;
+  const dilutedQuality = Math.min(curQuality * (1 - KITCHEN.CUT_QUALITY), curQuality * (curQty / newQty));
+  if (curQuality <= KITCHEN.CUT_FLOOR || dilutedQuality < KITCHEN.CUT_FLOOR)
     throw new GameError('too_weak', `That ${d.name} is already cut to nothing — step on it more and it's baby powder.`);
-  if (Number(ch.cash) < KITCHEN.CUT_COST) throw new GameError('cash', `A cutting agent runs ${usd(KITCHEN.CUT_COST)}.`);
-  ch.cash = Number(ch.cash) - KITCHEN.CUT_COST;
-  const added = Math.max(1, Math.floor(Number(s.qty) * KITCHEN.CUT_UNITS));
-  s.qty = Number(s.qty) + added;
-  s.quality = Math.max(KITCHEN.CUT_FLOOR, curQuality * (1 - KITCHEN.CUT_QUALITY));
-  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -KITCHEN.CUT_COST, reason: 'kitchen:cut' });
-  return { ok: true, op: 'cut', drug: drugId, name: d.name, added, qty: Number(s.qty), quality: Math.round(s.quality * 100) / 100, cost: KITCHEN.CUT_COST };
+  const cutCost = Math.max(KITCHEN.CUT_COST, Math.floor(added * Number(d.base || 0) * 0.05));
+  if (Number(ch.cash) < cutCost) throw new GameError('cash', `A cutting agent runs ${usd(cutCost)}.`);
+  ch.cash = Number(ch.cash) - cutCost;
+  s.qty = newQty;
+  s.quality = Math.max(KITCHEN.CUT_FLOOR, dilutedQuality);
+  await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cutCost, reason: 'kitchen:cut' });
+  return { ok: true, op: 'cut', drug: drugId, name: d.name, added, qty: Number(s.qty), quality: Math.round(s.quality * 100) / 100, cost: cutCost };
 }
 
 export async function kingpinLeaderboard(pool: DbPool) {

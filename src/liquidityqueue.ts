@@ -11,13 +11,13 @@ const HASH = /^0x[0-9a-f]{64}$/i;
 const fail = (code: DomainValue) => { throw Object.assign(new Error(code), { keeperCode: code }); };
 
 export async function drainLiquidityQueue(pool: DomainValue, { manifest, clients, indexed, keeperResult }: DomainValue = {}) {
-  if (!process.env.VOUCHER_SIGNER_PK || !process.env.CHAIN_ID || !process.env.VOUCHER_CLAIM_ADDRESS)
+  if (!process.env.VOUCHER_SIGNER_PK || !process.env.CHAIN_ID || !(process.env.OMR_CUSTODY_ADDRESS || process.env.VOUCHER_CLAIM_ADDRESS))
     return { enabled: false, signed: 0, reason: 'voucher_signing_dormant' };
   if (indexed?.caughtUp !== true || keeperResult?.alert !== false)
     return { enabled: true, signed: 0, reason: 'liquidity_reconciliation_incomplete' };
   const m = validateLiquidityManifest(manifest), claim = m.contracts.claim, pub = clients?.publicClient;
   if (!claim || !pub) fail('claim_runtime_pin_required');
-  const domain = chainConfig();
+  const domain = chainConfig('omr');
   if (domain.chainId !== m.chainId || lower(domain.verifyingContract) !== claim.address) fail('voucher_manifest_domain_mismatch');
   const rawKey = process.env.VOUCHER_SIGNER_PK;
   const key: DomainValue = rawKey.startsWith('0x') ? rawKey : `0x${rawKey}`;
@@ -48,7 +48,7 @@ export async function drainLiquidityQueue(pool: DomainValue, { manifest, clients
   if (canonical.number == null || BigInt(canonical.number) !== BigInt(block.number) || lower(canonical.hash) !== lower(block.hash)) fail('queue_claim_block_reorg');
   // Configuration is read again at the signing boundary; never temporarily rewrite globals
   // to make a different account/domain fit the already approved manifest.
-  const still = chainConfig();
+  const still = chainConfig('omr');
   if (still.chainId !== domain.chainId || lower(still.verifyingContract) !== lower(domain.verifyingContract)
       || process.env.VOUCHER_SIGNER_PK !== rawKey) fail('voucher_signing_configuration_changed');
   return { enabled: true, ...(await drainQueue(pool, { maxLiveClaimWei: BigInt(balance) })), blockNumber: String(block.number), blockHash: lower(block.hash) };

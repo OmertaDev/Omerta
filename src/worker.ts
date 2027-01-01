@@ -56,7 +56,6 @@ import { settlePrimeTime } from './primetime.ts';
 import { initPush, sweepPush } from './push.ts';
 import { sweepDispatch } from './dispatch.ts';
 import { sweepPaymentReceipts } from './payment-receipts.ts';
-import { sendDailyCashReminders } from './dailyreminder.ts';
 import { spawnNpcConvoys, despawnArrivedNpc, sweepConvoyHauls } from './convoy.ts';
 import { runPopulation, runResidentBehaviour } from './population.ts';
 import { sweepLaw } from './law.ts';
@@ -609,7 +608,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       () => safe('troll box retention', () => chunkedDelete(pool, 'chat_messages', 'at < $1', [new Date(nowMs - 7 * 86400000)])),
       () => safe('cellphone retention', () => chunkedDelete(pool, 'dm_messages', 'at < $1', [new Date(nowMs - 30 * 86400000)])),
       () => safe('results retention', () => chunkedDelete(pool, 'event_results', 'resolved_at < $1', [new Date(nowMs - 7 * 86400000)])),
-      () => safe('duel log retention', () => chunkedDelete(pool, 'duels', 'at < $1', [new Date(nowMs - 60 * 86400000)])),
+      () => safe('duel log retention', () => chunkedDelete(pool, 'duels', 'at < $1', [new Date(nowMs - 100 * 86400000)])),
       () => safe('gala guest retention', () => chunkedDelete(pool, 'gala_guests', 'at < $1', [new Date(nowMs - 7 * 86400000)])),
       () => safe('telemetry retention', () => sweepTelemetry(pool)),
       () => safe('site analytics retention', () => chunkedDelete(pool, 'telemetry', "event='website_count' AND at < $1",
@@ -622,6 +621,14 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
       () => safe('rng audit retention', () => sweepRngAudit(pool, nowMs)),
       () => safe('activity log retention', () => chunkedDelete(
         pool, 'activity_log', 'day < $1', [dayOf() - 120])),
+      () => safe('agent wakeup retention', () => chunkedDelete(
+        pool, 'agent_wakeup_events', 'created_at < $1', [new Date(nowMs - 14 * 86400000)])),
+      () => safe('gateway request retention', () => chunkedDelete(
+        pool, 'agent_gateway_requests', 'created_at < $1', [new Date(nowMs - 30 * 86400000)])),
+      () => safe('gateway preparation retention', () => chunkedDelete(
+        pool, 'agent_gateway_preparations',
+        "(state IN ('completed','canceled','refused') AND created_at < $1) OR (state IN ('pending','executing') AND expires_at < $2)",
+        [new Date(nowMs - 30 * 86400000), new Date(nowMs - 7 * 86400000)])),
     ], 4);
     const gr = await safe('grand-referral reconcile', () => sweepGrandReferrals(pool));
     if (gr?.paid > 0) console.log(`🌳 referral: reconciled ${gr.paid} tier-2 fee(s)`);
@@ -651,9 +658,8 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     const pt = await safe('prime time settle', () => settlePrimeTime(pool));  // pay closed value-rally nights at final turnout
     if (pt?.paid > 0) console.log(`🌃 prime time: paid ${pt.paid} answerer(s) the turnout-scaled rally reward`);
     await safe('web push', () => sweepPush(pool));  // push URGENT undelivered notifications to away players (dormant unless VAPID configured)
-    await safe('daily cash reminders', () => sendDailyCashReminders(pool));
     await safe('payment receipt sweep', () => sweepPaymentReceipts(pool));
-    await safe('email digest sweep', () => sweepDispatch(pool));  // THE DISPATCH — email lapsed opted-in players a "while you were gone" digest (dormant unless EMAIL_API_KEY configured)
+    await safe('email digest sweep', () => sweepDispatch(pool));  // THE DISPATCH — daily cash reminders + email digest for lapsed opted-in players
     const hs = await safe('heist sweep', () => sweepStaleHeists(pool));
     if (hs?.swept > 0) console.log(`🗺  heists: swept ${hs.swept} stale plan(s), stakes refunded to living leaders`);
     const fps = await safe('flashpoint coop settle', () => settleClosedFlashpoints(pool));

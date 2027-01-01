@@ -34,7 +34,7 @@ import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, D
 // already owns `exchange:`, and two systems sharing a reason prefix is exactly how a vocabulary
 // check stops meaning anything.
 import crypto from 'node:crypto';
-import { EXCHANGE, FAMILY_YIELD, exchangeOpen } from './rules.ts';
+import { EXCHANGE, FAMILY_YIELD, exchangeOpen, hospitalized, jailed, safeHoused, witproActive } from './rules.ts';
 import { GameError } from './game.ts';
 import { spendOmr } from './vanity.ts';
 import { activeDecree, seatedGangs } from './commission.ts'; // THE LEVY redirect (no cycle: commission.js imports only game.js + rules.js)
@@ -191,6 +191,10 @@ export async function redeem(ch: CharacterRecord, amount: DomainValue, client: P
   if (!exchangeOpen()) {
     throw new GameError('closed', 'The window is shut. It opens when cash stops buying $OMR.');
   }
+  if (jailed(ch)) throw new GameError('jailed', 'No redeeming at the window from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'No redeeming at the window from a safehouse — come out first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep away from the window.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', 'Finish recovering before visiting the window.');
   const omr = Number(amount);
   if (!(Number.isFinite(omr) && omr >= EXCHANGE.MIN_OMR)) {
     throw new GameError('amount', `The window takes ${EXCHANGE.MIN_OMR} $OMR or more.`);
@@ -263,10 +267,11 @@ export async function redeem(ch: CharacterRecord, amount: DomainValue, client: P
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: cash, reason: 'window:payout' });
 
   // absolute writes from the decayed value (the wash-bucket discipline — never `used = used + n`,
-  // which would re-add what time already forgave)
+  // which would re-add what time already forgave); keep full 6dp precision to avoid sub-cent cap leakage
+  const nextUsed = round6(decayed + omr);
   await client.query('UPDATE account_persistent SET exchange_used=$2, exchange_at=now() WHERE account_id=$1',
-    [h.accountId, round2(decayed + omr)]);
-  h.acct.exchange_used = round2(decayed + omr); h.acct.exchange_at = new Date(now);
+    [h.accountId, nextUsed]);
+  h.acct.exchange_used = nextUsed; h.acct.exchange_at = new Date(now);
 
   return {
     ok: true, burned: burn, familyCut: cut, spent: omr, cash,
@@ -281,6 +286,10 @@ export async function redeem(ch: CharacterRecord, amount: DomainValue, client: P
 // before calling (canonical order: characters -> accounts -> gangs -> singletons).
 export async function redeemGangStipend(actor: DomainValue, recipient: DomainValue, amount: DomainValue, client: PoolClientLike, hActor: DomainValue) {
   if (!exchangeOpen()) throw new GameError('closed', 'The window is shut.');
+  if (jailed(actor)) throw new GameError('jailed', 'No issuing family stipends from lockup.');
+  if (safeHoused(actor)) throw new GameError('safe', 'No issuing family stipends from a safehouse — come out first.');
+  if (witproActive(actor)) throw new GameError('witpro', "You're in protective custody — keep away from the window.");
+  if (hospitalized(actor)) throw new GameError('hosp_self', 'Finish recovering before issuing family stipends.');
   const gangId = hActor?.owned?.gangId;
   if (!gangId) throw new GameError('no_gang', "You're not in a family.");
   if (!['boss', 'underboss'].includes(hActor?.owned?.gangRole))
@@ -343,12 +352,13 @@ export async function redeemGangStipend(actor: DomainValue, recipient: DomainVal
     'UPDATE exchange_pool SET balance = balance - $1, lifetime_paid = lifetime_paid + $1 WHERE id=1', [cash]);
   recipient.cash = num(recipient.cash) + cash;
   await hActor.ledger(client, { characterId: recipient.id, currency: 'cash', amount: cash, reason: 'window:payout', counterparty: gangId });
+  const nextStipendUsed = round6(decayed + omr);
   await client.query(
     'UPDATE account_persistent SET exchange_used=$2, exchange_at=now() WHERE account_id=$1',
-    [recipient.account_id, round2(decayed + omr)],
+    [recipient.account_id, nextStipendUsed],
   );
   if (hActor?.accountId === recipient.account_id && hActor?.acct) {
-    hActor.acct.exchange_used = round2(decayed + omr);
+    hActor.acct.exchange_used = nextStipendUsed;
     hActor.acct.exchange_at = new Date(now);
   }
   return {

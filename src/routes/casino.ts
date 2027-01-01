@@ -52,7 +52,14 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.post('/v1/casino/fight/fix', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.fixFight(ch, req.body?.winner, client, h)));
     app.post('/v1/casino/track', { preHandler: auth }, async (req: DomainValue) => {
-      const runner = parseStrictInt(req.body?.runner, 'runner', 'Pick a valid runner.');
+      const hasRunner = req.body?.runner !== undefined;
+      const hasPost = req.body?.post !== undefined;
+      if (hasRunner && hasPost) {
+        throw new G.GameError('runner', 'Send either 0-indexed runner (0 through 5) or 1-indexed post (1 through 6), not both.');
+      }
+      const runner = hasPost
+        ? parseStrictInt(req.body.post, 'runner', 'Pick a post, 1 through 6.') - 1
+        : parseStrictInt(req.body?.runner, 'runner', 'Pick a runner index 0 through 5 (or post 1 through 6).');
       const amount = parseStrictInt(req.body?.amount, 'amount', 'Enter a whole-dollar amount.');
       return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Casino.betTrack(ch, req.body?.race, runner, amount, client, h));
     });

@@ -91,7 +91,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   const mutComplete = { preHandler: [auth, requireKey, assertStrictBody(['interactionId'])] };
   const mutChoice = { preHandler: [auth, requireKey, assertStrictBody(['optionId', 'interactionId'])] };
   const mutCancel = { preHandler: [auth, requireKey, assertStrictBody(['instanceId'])] };
-  const mutOpOpen = { preHandler: [auth, requireKey, assertStrictBody(['roleId'])] };
+  const mutOpOpen = { preHandler: [auth, requireKey, assertStrictBody(['roleId', 'scope'])] };
 
   app.get('/v1/worldgraph/inventory', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => {
@@ -175,9 +175,54 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     if (!instanceId) {
       throw new G.GameError('mystery_unavailable', 'That mystery instance is unavailable.');
     }
+    const liveChar = (await pool.query(
+      'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+      [req.user.sub],
+    )).rows[0];
+    if (liveChar) {
+      return G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => {
+        const instRow = (await client.query<{ owner_scope: string; owner_id: string }>(
+          `SELECT owner_scope, owner_id FROM mystery_instances
+            WHERE id=$1 AND authority_account_id=$2 AND graph_id=$3 AND status='active'`,
+          [instanceId, req.user.sub, req.params.graphId],
+        )).rows[0];
+        if (!instRow) throw new G.GameError('mystery_unavailable', 'That mystery instance is unavailable.');
+        const isHistoricalDeadOwner = instRow.owner_scope === 'character'
+          && String(instRow.owner_id) !== String(ch.id)
+          && !(await client.query('SELECT 1 FROM characters WHERE id=$1 AND alive', [instRow.owner_id])).rows[0];
+        if (!isHistoricalDeadOwner) {
+          G.assertStreetActor(ch, { msgs: { jailed: 'Cannot abandon a mystery from lockup.' } });
+        }
+        return cancelMysteryInstance(client, req.user.sub, req.params.graphId, instanceId);
+      });
+    }
+    // No living character: only permit dead-character historical escrow recovery, never fresh characterless accounts.
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      const hasDeadChar = (await client.query(
+        'SELECT 1 FROM characters WHERE account_id=$1 AND NOT alive LIMIT 1',
+        [req.user.sub],
+      )).rows[0];
+      if (!hasDeadChar) {
+        throw new G.GameError('no_character', 'Create a character first.');
+      }
+      await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [req.user.sub]);
+      const instRow = (await client.query(
+        `SELECT owner_scope, owner_id FROM mystery_instances
+          WHERE id=$1 AND authority_account_id=$2 AND graph_id=$3 AND status='active' FOR UPDATE`,
+        [instanceId, req.user.sub, req.params.graphId],
+      )).rows[0];
+      if (!instRow) throw new G.GameError('mystery_unavailable', 'That mystery instance is unavailable.');
+      const deadOwner = instRow.owner_scope === 'character'
+        ? (await client.query(
+            'SELECT alive FROM characters WHERE id=$1 AND account_id=$2',
+            [instRow.owner_id, req.user.sub],
+          )).rows[0]
+        : null;
+      if (!deadOwner || deadOwner.alive) {
+        throw new G.GameError('no_character', 'Create a character first.');
+      }
       const res = await cancelMysteryInstance(client, req.user.sub, req.params.graphId, instanceId);
       await client.query('COMMIT');
       return res;
@@ -213,8 +258,8 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   });
 
   app.get('/v1/worldgraph/operations/:operationId/role', { preHandler: auth }, async (req: DomainValue, reply: DomainValue) => {
-    const res = await G.readCharacter(pool, req.user.sub, async (_ch: CharacterRecord, client: PoolClientLike) => ({
-      roleView: await getWorldGraphOperationRoleView(client, String(req.user.sub), req.params.operationId),
+    const res = await G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => ({
+      roleView: await getWorldGraphOperationRoleView(client, String(req.user.sub), req.params.operationId, ch),
     }));
     if (!res.roleView) {
       return reply.code(404).send({ error: 'operation_unavailable', message: 'No active role assignment exists for that operation.' });
@@ -242,11 +287,14 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
             'SELECT id FROM characters WHERE account_id=$1 AND alive',
             [req.user.sub],
           )).rows[0]?.id;
-          const roleCharRows = (await client.query<{ character_id: string }>(
-            'SELECT character_id FROM world_operation_roles WHERE operation_id=$1',
+          const roleCharRows = (await client.query<{ id: string }>(
+            `SELECT c.id
+               FROM world_operation_roles r
+               JOIN characters c ON c.account_id = r.account_id AND c.alive
+              WHERE r.operation_id=$1`,
             [req.params.operationId],
           )).rows;
-          const ids = [...new Set([callerId, ...roleCharRows.map((r) => r.character_id)].filter(Boolean).map(String))].sort();
+          const ids = [...new Set([callerId, ...roleCharRows.map((r) => r.id)].filter(Boolean).map(String))].sort();
           for (const id of ids) {
             await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [id]);
           }
@@ -255,10 +303,48 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     ));
 
   app.post('/v1/worldgraph/operations/:operationId/cancel', mutEmpty, async (req: DomainValue) => {
+    const liveChar = (await pool.query(
+      'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+      [req.user.sub],
+    )).rows[0];
+    if (liveChar) {
+      return G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => {
+        const deadEscrow = (await client.query(
+          `SELECT 1 FROM operation_escrow e
+             JOIN characters c ON c.id = e.depositor_id
+            WHERE e.operation_id=$1 AND e.depositor_scope='character' AND c.account_id=$2 AND NOT c.alive
+            LIMIT 1`,
+          [req.params.operationId, req.user.sub],
+        )).rows[0];
+        if (!deadEscrow) {
+          G.assertStreetActor(ch, { msgs: { jailed: 'Cannot cancel a crew operation from lockup.' } });
+        }
+        return cancelWorldGraphOperation(client, String(req.user.sub), req.params.operationId, deadEscrow ? null : ch);
+      });
+    }
+    // No living character: only permit dead-character historical escrow recovery, never characterless accounts.
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const res = await cancelWorldGraphOperation(client, String(req.user.sub), req.params.operationId);
+      const hasDeadChar = (await client.query(
+        'SELECT 1 FROM characters WHERE account_id=$1 AND NOT alive LIMIT 1',
+        [req.user.sub],
+      )).rows[0];
+      if (!hasDeadChar) {
+        throw new G.GameError('no_character', 'Create a character first.');
+      }
+      await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [req.user.sub]);
+      const deadEscrow = (await client.query(
+        `SELECT 1 FROM operation_escrow e
+           JOIN characters c ON c.id = e.depositor_id
+          WHERE e.operation_id=$1 AND e.depositor_scope='character' AND c.account_id=$2 AND NOT c.alive
+          LIMIT 1`,
+        [req.params.operationId, req.user.sub],
+      )).rows[0];
+      if (!deadEscrow) {
+        throw new G.GameError('no_character', 'Create a character first.');
+      }
+      const res = await cancelWorldGraphOperation(client, String(req.user.sub), req.params.operationId, null);
       await client.query('COMMIT');
       return res;
     } catch (e: unknown) {

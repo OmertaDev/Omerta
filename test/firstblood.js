@@ -49,7 +49,8 @@ const drift0 = (await runLedgerInvariants(pool, { alert: false })).checks.find((
 let stage = Number((await rowOf(player.id)).aha_stage);
 assert.equal(stage, 0, 'stage 0 before any action');
 // a crime is an ordinary authed action → the withCharacter post-commit hook runs startFirstBlood
-for (let i = 0; i < 3 && stage === 0; i++) {
+for (let i = 0; i < 6 && stage === 0; i++) {
+  await seedCh(player.id, 'street_action_at=NULL, jail_until=NULL, nerve=200');
   await call('POST', '/v1/crimes/pick', { token: player.token });
   stage = Number((await rowOf(player.id)).aha_stage);
 }
@@ -142,6 +143,7 @@ assert.equal(vocab.ok, true, 'the reason vocabulary is closed — firstblood: is
   // drive the assignment the ordinary way
   let st = 0;
   for (let i = 0; i < 12 && st !== 1; i++) {
+    await seedCh(p2.id, 'street_action_at=NULL, jail_until=NULL, nerve=200');
     await call('POST', '/v1/crimes/pick', { token: p2.token });
     st = Number((await rowOf(p2.id)).aha_stage);
   }

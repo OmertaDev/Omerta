@@ -7,7 +7,6 @@
 
   const screens = {
     start: 'Command Desk',
-    business: 'Enterprise Desk',
     world: 'Command Center',
     profile: 'My Profile',
     streets: 'The Streets',

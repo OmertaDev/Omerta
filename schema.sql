@@ -2269,8 +2269,9 @@ CREATE INDEX IF NOT EXISTS ix_telemetry_event_at_id ON telemetry (event, at, id)
 
 CREATE INDEX IF NOT EXISTS ix_notif_char_undelivered ON notifications (character_id) WHERE NOT delivered;
 
--- one wallet address binds to at most one account (§4)
+-- one wallet address binds to at most one account (§4), enforced case-insensitively
 CREATE UNIQUE INDEX IF NOT EXISTS ux_wallet_address ON account_persistent (wallet_address) WHERE wallet_address IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_wallet_address_lower ON account_persistent (lower(wallet_address)) WHERE wallet_address IS NOT NULL;
 -- that moment. The next epoch's wage = respect gained since. The epoch stamp is the idempotency
 -- latch (a re-run of the same epoch finds no character stamped epoch-1 and pays nothing twice).
 CREATE TABLE IF NOT EXISTS wage_snapshots (

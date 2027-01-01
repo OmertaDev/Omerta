@@ -33,7 +33,7 @@ import type { DbPool, DomainValue } from './types.ts';
 // retryable `contention` via deadlockToRetry.
 import crypto from 'node:crypto';
 import { GameError, notify, deadlockToRetry } from './game.ts';
-import { WALLET_FORGE, REGIMEN, walletBands, forgeArchetype, forgeBonus, forgeBudgetExtra, rollStats, levelOf, disciplineLvlOf } from './rules.ts';
+import { CONSTANTS, WALLET_FORGE, REGIMEN, walletBands, forgeArchetype, forgeBonus, forgeBudgetExtra, rollStats, levelOf, disciplineLvlOf } from './rules.ts';
 import { addXp } from './regimen.ts';
 
 // ── the feature reader seam (the __setDeliver/__setReader discipline) ──
@@ -134,7 +134,7 @@ export async function forgeCharacter(pool: DbPool, accountId: DomainValue) {
   try {
     await client.query('BEGIN');
     const ch = (await client.query(
-      'SELECT id, respect, forged FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId])).rows[0];
+      'SELECT id, respect, muscle, cunning, speed, forged FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId])).rows[0];
     if (!ch) throw new GameError('no_character', 'Create a character first — the forge shapes a living street.');
     const acct = (await client.query(
       'SELECT wallet_address, reroll_credits FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
@@ -156,20 +156,57 @@ export async function forgeCharacter(pool: DbPool, accountId: DomainValue) {
       'INSERT INTO wallet_rolls (wallet, account_id, archetype, age_tier, vel_tier, bonus, budget) VALUES ($1,$2,$3,$4,$5,$6,$7)',
       [wallet, accountId, arche || 'unknown', tiers.ageTier, tiers.velTier, bonus, budgetExtra]);
 
+    // Preserve gym-trained stat points above the base budget (matching rerollCharacter),
+    // while stripping any prior wallet-forge bonus/budget perk so re-forging never stacks perks.
+    const currentTotal = Number(ch.muscle || 0) + Number(ch.cunning || 0) + Number(ch.speed || 0);
+    let priorForgeExtra = 0;
+    if (ch.forged && ch.forged !== 'unknown') {
+      const aud = (await client.query(
+        "SELECT outcome FROM rng_audit WHERE character_id=$1 AND action='wallet_forge' ORDER BY at DESC LIMIT 1",
+        [ch.id],
+      )).rows[0];
+      const m = aud ? /^[^+]+\+(\d+)\+b(\d+)\b/.exec(String(aud.outcome || '')) : null;
+      if (m) {
+        priorForgeExtra = Number(m[1]) + Number(m[2]);
+      } else {
+        const wr = (await client.query(
+          'SELECT bonus, budget FROM wallet_rolls WHERE account_id=$1 AND archetype=$2 ORDER BY created_at DESC LIMIT 1',
+          [accountId, ch.forged],
+        )).rows[0];
+        if (wr) priorForgeExtra = Number(wr.bonus || 0) + Number(wr.budget || 0);
+      }
+    }
+    const trainedExtra = Math.max(0, currentTotal - CONSTANTS.CREATE_STAT_TOTAL - priorForgeExtra);
+
     let stats: DomainValue, roll = 0, outcome: DomainValue;
+    const keys: Array<'muscle' | 'cunning' | 'speed'> = ['muscle', 'cunning', 'speed'];
     if (arche) {
       const a = WALLET_FORGE.ARCHETYPES[arche];
       stats = { muscle: a.muscle, cunning: a.cunning, speed: a.speed };
       // the BUDGET perk first (founder-directed 2026-08-21): extra whole-budget points spread
       // DETERMINISTICALLY round-robin across the three stats — the wallet widens the build, it
       // never re-aims it (the boost stat is the bonus's job, below).
-      const keys = ['muscle', 'cunning', 'speed'];
       for (let i = 0; i < budgetExtra; i++) stats[keys[i % keys.length]] += 1;
       stats[a.boost] += bonus;                     // the depth-B grant, capped at BONUS_MAX
+      if (trainedExtra > 0) {
+        const weightSum = a.muscle + a.cunning + a.speed;
+        const shares: Array<{ key: 'muscle' | 'cunning' | 'speed'; whole: number; rem: number; boostRank: number; idx: number }> = [];
+        for (let idx = 0; idx < keys.length; idx++) {
+          const k = keys[idx];
+          const exact = (trainedExtra * a[k]) / weightSum;
+          const whole = Math.floor(exact);
+          shares.push({ key: k, whole, rem: exact - whole, boostRank: k === a.boost ? 0 : 1, idx });
+        }
+        let assigned = 0;
+        for (const s of shares) { stats[s.key] += s.whole; assigned += s.whole; }
+        shares.sort((x, y) => (y.rem - x.rem) || (x.boostRank - y.boostRank) || (x.idx - y.idx));
+        for (let i = 0; i < trainedExtra - assigned; i++) stats[shares[i % shares.length].key] += 1;
+      }
       outcome = `${arche}+${bonus}+b${budgetExtra} (deterministic)`; // pure function of the bands
     } else {
       roll = Math.random();                        // an empty wallet earns an honest random roll
       stats = rollStats();
+      for (let i = 0; i < trainedExtra; i++) stats[keys[Math.floor(Math.random() * keys.length)]] += 1;
       outcome = `unknown ${stats.muscle}/${stats.cunning}/${stats.speed}`;
     }
     await client.query('UPDATE characters SET muscle=$2, cunning=$3, speed=$4, forged=$5 WHERE id=$1',

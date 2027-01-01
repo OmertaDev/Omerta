@@ -30,7 +30,6 @@
     };
     const active = () => !destroyed && !!state().me
       && ((state().currentTab === 'map' && media.matches)
-        || state().currentTab === 'territory'
         || (state().currentTab === 'start' && eligibleOnStart()));
     const visibleMap = () => active() && (media.matches || stage?.open);
     const districts = () => {
@@ -213,7 +212,7 @@
 
     function mount() {
       const cur = state().currentTab;
-      const targetTab = cur === 'map' ? 'tab-map' : cur === 'territory' ? 'tab-territory' : 'tab-start';
+      const targetTab = cur === 'map' ? 'tab-map' : 'tab-start';
       const currentPanel = document.getElementById(targetTab);
       if (!currentPanel) return false;
       const desktop = media.matches;

@@ -135,8 +135,17 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
       if (bodyHash && row.body_hash && row.body_hash !== bodyHash) return null;
       return { statusCode: Number(row.status) };
     },
-    dispatch: dispatchOverride || (async ({ url, body, authorization, idempotencyKey }: DomainValue) => {
-      const response = await app.inject({ method: 'POST', url, payload: body, headers: { authorization, 'idempotency-key': idempotencyKey } });
+    dispatch: dispatchOverride || (async ({ url, body, authorization, idempotencyKey, remoteAddress, cfConnectingIp, clientIp }: DomainValue) => {
+      const headers: Record<string, string> = { authorization, 'idempotency-key': idempotencyKey };
+      if (cfConnectingIp) headers['cf-connecting-ip'] = String(cfConnectingIp);
+      if (clientIp) headers['x-forwarded-for'] = String(clientIp);
+      const response = await app.inject({
+        method: 'POST',
+        url,
+        payload: body,
+        headers,
+        remoteAddress: remoteAddress || clientIp || '127.0.0.1',
+      });
       let result: DomainValue;
       try { result = response.json(); } catch { /* ignore non-JSON */ }
       return { statusCode: response.statusCode, ...(typeof result?.error === 'string' ? { error: result.error } : {}) };
@@ -230,10 +239,28 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
   app.get('/v1/gateway/preparations', player, respond((req: DomainValue) => gateway.preparations(req.user.sub)));
   app.get('/v1/gateway/preparations/:id', player, respond((req: DomainValue) => gateway.preparation(req.user.sub, req.params.id)));
   app.delete('/v1/gateway/preparations/:id', player, respond((req: DomainValue) => gateway.cancel(req.user.sub, req.params.id)));
-  app.post('/v1/gateway/preparations/:id/confirm', player, respond((req: DomainValue) => {
+  app.post('/v1/gateway/preparations/:id/confirm', player, respond(async (req: DomainValue, reply: DomainValue) => {
     void req.body?.nonce;
     void req.body?.digest;
-    return gateway.confirm(req.user.sub, req.params.id, req.body, req.headers.authorization);
+    const out = await gateway.confirm(req.user.sub, req.params.id, req.body, req.headers.authorization, {
+      remoteAddress: req.ip,
+      clientIp: req.clientIp,
+      cfConnectingIp: typeof req.headers['cf-connecting-ip'] === 'string' ? req.headers['cf-connecting-ip'] : null,
+    });
+    if (out && !out.result?.ok && (out.state === 'pending' || out.state === 'executing')) {
+      const innerStatus = Number(out.result?.status || 0);
+      const innerError = String(out.result?.error || '');
+      if (innerStatus === 429) {
+        return reply.code(429).header('retry-after', '3').send(out);
+      }
+      if (innerError === 'contention' || innerError === 'in_progress') {
+        return reply.code(409).header('retry-after', '1').send(out);
+      }
+      if (innerStatus >= 500) {
+        return reply.code(503).header('retry-after', '2').send(out);
+      }
+    }
+    return out;
   }));
   app.get('/v1/gateway/capabilities', delegated, observed('gateway.capabilities', async (req: DomainValue) => {
     await noQuery(req);
@@ -352,7 +379,7 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
   app.get('/integrations/muse', respond(async () => muse.manifest()));
   app.get('/integrations/muse/tools', delegated, observed('muse.tools', async (req: DomainValue) => ({ tools: muse.listTools(req.gatewayPrincipal.scopes) })));
   app.post('/integrations/muse/call', delegated, respond((req: DomainValue) => muse.callTool(req.gatewayPrincipal, req.body)));
-  registerMcpHttp(app, { security, muse });
+  registerMcpHttp(app, { pool, security, muse });
   for (const [url, file, type] of [
     ['/consigliere', 'consigliere.html', 'text/html; charset=utf-8'],
     ['/consigliere.js', 'consigliere.js', 'application/javascript; charset=utf-8'],

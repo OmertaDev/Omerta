@@ -352,7 +352,6 @@ async function settleFinish(
 ) {
   if (t._rake > 0) {
     await ledger(client, { currency: 'cash', amount: -t._rake, reason: 'casino:ring:take', counterparty: t.id });
-    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(t._rake / 2)]);
     const turfCut = Math.floor(t._rake * 0.15);
     if (turfCut > 0) {
       const distRow = (await client.query("SELECT holder_gang FROM districts WHERE id='neon'")).rows[0];
@@ -363,6 +362,7 @@ async function settleFinish(
         }
       }
     }
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [Math.floor(t._rake / 2)]);
   }
   if (t._deadPot > 0) await ledger(client, { currency: 'cash', amount: -t._deadPot, reason: 'casino:ring:death', counterparty: t.id });
   const settledPot = Math.floor(Number(t._settledPot || 0));
@@ -410,6 +410,7 @@ export async function sitAt(ch: CharacterRecord, tableId: DomainValue, buyin: Do
 }
 
 export async function leaveTable(ch: CharacterRecord, tableId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertRingActorEligible(ch);
   const t = await lockTable(client, tableId);
   const seats = await seatsOf(client, tableId);
   const mine = seats.find((s: DomainValue) => s.character_id === ch.id);
@@ -525,10 +526,13 @@ export async function actAt(ch: CharacterRecord, tableId: DomainValue, body: Dom
     const liveSeats = inHand(seats);
     const withChips = liveSeats.filter((s: DomainValue) => Number(s.stack) > 0);
     const capPool = withChips.length >= 2 ? withChips : liveSeats;
-    const cap = Math.min(...capPool.map((s: DomainValue) => Number(s.bet_street) + Number(s.stack)));
+    const myMax = myBet + Math.max(0, Number(mine.stack));
+    const minTo = cur > 0 ? cur + Number(t.bb) : Number(t.bb);
+    const coverPool = capPool.filter((s: DomainValue) => Number(s.bet_street) + Number(s.stack) >= minTo);
+    const effectivePool = (myMax >= minTo && coverPool.length >= 2) ? coverPool : capPool;
+    const cap = Math.min(myMax, ...effectivePool.map((s: DomainValue) => Number(s.bet_street) + Number(s.stack)));
     let target = Math.floor(Number(body?.amount) || 0);
     target = Math.min(target, cap);
-    const minTo = cur > 0 ? cur + Number(t.bb) : Number(t.bb);
     if (target < Math.min(minTo, cap)) throw new GameError('amount', `The table minimum raise is to ${usd(Math.min(minTo, cap))}.`);
     if (target <= cur) throw new GameError('amount', 'A raise has to raise.');
     const pay = target - myBet;

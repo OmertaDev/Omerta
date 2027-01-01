@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Query
 // THE UNDERWORLD (design: omerta-underworld-design.md). Four NAMED fixtures, one per loop —
 import { GameError, npcTier, bumpStanding, bestNpc } from './game.ts';
 import { isBleedingOut } from './social/shared.ts';
-import { UNDERWORLD, npcOf, GUNS, dayOf, weekOf, leadTaskOf, taskLabelOf, levelOf, assetEnergyCap, energyCapOf, nerveCapOf, ladderFx , jailed, safeHoused, witproActive, usd } from './rules.ts';
+import { UNDERWORLD, npcOf, GUNS, dayOf, weekOf, leadTaskOf, taskLabelOf, levelOf, assetEnergyCap, energyCapOf, nerveCapOf, ladderFx , jailed, hospitalized, safeHoused, witproActive, usd } from './rules.ts';
 
 export async function underworldBoard(ch: CharacterRecord, client: Queryable, h: DomainValue) {
   const best = bestNpc(h);
@@ -43,6 +43,9 @@ export async function giftNpc(ch: CharacterRecord, npcId: DomainValue, client: P
   const n = npcOf(npcId);
   if (!n) throw new GameError('bad_npc', 'Nobody by that name works this town.');
   if (jailed(ch)) throw new GameError('jailed', 'No social calls from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before making social calls.");
+  if (safeHoused(ch)) throw new GameError('safe', "No social calls while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No social calls under witness protection.');
   const cur = Number(h.owned.npc[npcId] || 0);
   if (cur >= UNDERWORLD.GIFT_CAP)
     throw new GameError('earned', `${n.name} doesn't want your money — the rest is earned.`);
@@ -83,6 +86,16 @@ export async function sellGunBack(ch: CharacterRecord, gunId: DomainValue, clien
   const g = GUNS.find((x: DomainValue) => x.id === gunId);
   if (!g || !h.owned.guns.includes(gunId)) throw new GameError('none', "You don't own that piece.");
   if (jailed(ch)) throw new GameError('jailed', 'No deals from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — no deals from a hospital bed.");
+  if (safeHoused(ch)) throw new GameError('safe', "No selling pieces while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No arms deals under witness protection.');
+  const hl = (await client.query(
+    'SELECT heirloom_gun FROM dynasty_heirlooms WHERE account_id=$1',
+    [ch.account_id],
+  )).rows[0];
+  if (hl?.heirloom_gun && String(hl.heirloom_gun) === String(gunId)) {
+    throw new GameError('heirloom', 'That piece is sealed in your Dynasty Heirloom Vault — unseal it before selling.');
+  }
   const price = Math.floor(g.cash * UNDERWORLD.GUN_BUYBACK);
   await client.query('DELETE FROM character_guns WHERE character_id=$1 AND gun_id=$2', [ch.id, gunId]);
   h.owned.guns = h.owned.guns.filter((x: DomainValue) => x !== gunId);
@@ -98,6 +111,9 @@ export async function payPenance(ch: CharacterRecord, npcId: DomainValue, client
   const n = npcOf(npcId);
   if (!n) throw new GameError('bad_npc', 'Nobody by that name works this town.');
   if (jailed(ch)) throw new GameError('jailed', 'No making amends from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before making amends.");
+  if (safeHoused(ch)) throw new GameError('safe', "No making amends while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No making amends under witness protection.');
   const count = Number(h.owned.grudges?.[npcId] || 0);
   if (!(count > 0)) throw new GameError('clean', `${n.name} holds nothing against you.`);
   const cost = UNDERWORLD.STEP4.PENANCE_COST;
@@ -157,6 +173,9 @@ export async function startErrand(ch: CharacterRecord, npcId: DomainValue, clien
   const n = npcOf(npcId);
   if (!n) throw new GameError('bad_npc', 'Nobody by that name works this town.');
   if (jailed(ch)) throw new GameError('jailed', 'No running errands from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before taking errands.");
+  if (safeHoused(ch)) throw new GameError('safe', "No starting errands while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No starting errands under witness protection.');
   if (npcTier(h, npcId) < 1) throw new GameError('stranger', `${n.name} doesn't hand work to strangers.`);
   const existing = (await client.query('SELECT npc_id, step FROM npc_errands WHERE character_id=$1', [ch.id])).rows[0];
   const day = dayOf();

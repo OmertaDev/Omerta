@@ -63,10 +63,11 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        const updated = await client.query("UPDATE accounts SET status='banned' WHERE id=$1", [accountId]);
+        const updated = await client.query("UPDATE accounts SET status='banned', recovery_code_hash=NULL WHERE id=$1", [accountId]);
         if (!updated.rowCount) throw new G.GameError('not_found', 'No such account.');
         await A.invalidatePendingAuthFlows(client, accountId);
         await client.query('UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL', [accountId]);
+        await client.query('UPDATE agent_cloud_shifts SET enabled=false, updated_at=now() WHERE account_id=$1 AND enabled', [accountId]);
         await client.query('INSERT INTO bans (account_id, kind, reason, by_mod) VALUES ($1,$2,$3,$4)',
           [accountId, 'ban', reason || null, req.modOperator || 'mod']);
         await client.query('COMMIT');
@@ -87,12 +88,14 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
         await client.query('BEGIN');
         const updated = await client.query(
           `UPDATE accounts SET token_version=token_version+1,
-             guest_bootstrap_retired_at=COALESCE(guest_bootstrap_retired_at, now()) WHERE id=$1`,
+             guest_bootstrap_retired_at=COALESCE(guest_bootstrap_retired_at, now()),
+             recovery_code_hash=NULL WHERE id=$1`,
           [accountId],
         );
         if (!updated.rowCount) throw new G.GameError('not_found', 'No such account.');
         await A.invalidatePendingAuthFlows(client, accountId);
         await client.query('UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL', [accountId]);
+        await client.query('UPDATE agent_cloud_shifts SET enabled=false, updated_at=now() WHERE account_id=$1 AND enabled', [accountId]);
         await client.query('COMMIT');
       } catch (e: DomainValue) {
         await client.query('ROLLBACK').catch(() => {});
@@ -238,7 +241,7 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
     app.post('/v1/mod/treasury/buy', { preHandler: modAuth }, async (req: DomainValue) =>
       Treasury.recordStockBuy(pool, { ref: req.body?.ref, ticker: req.body?.ticker,
         units: req.body?.units, ethSpent: req.body?.ethSpent, txHash: modRealTxHash(req),
-        bootstrap: req.body?.bootstrap === true }));
+        bootstrap: req.body?.bootstrap === true, checkBudget: true }));
     app.post('/v1/mod/treasury/distribute', { preHandler: modAuth }, async (req: DomainValue) =>
       Brokers.distributeBuy(pool, { ref: req.body?.ref }));
     app.get('/v1/mod/treasury/deliveries', { preHandler: modAuth }, async () => ({

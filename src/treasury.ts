@@ -4,11 +4,14 @@ import crypto from 'node:crypto';
 import { GameError } from './game.ts';
 import { spendOmr } from './vanity.ts';
 import { recordCommunityRevenue } from './community.ts';
-import { BONDS, PORTFOLIO, SELL_TAX, TREASURY, COMMUNITY, jailed, safeHoused } from './rules.ts';
+import { BONDS, PORTFOLIO, SELL_TAX, TREASURY, COMMUNITY, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 import { readPrimaryOracle } from './oracle.ts';
 
 const round6 = (n: DomainValue) => Math.round(n * 1e6) / 1e6;
 const floor6 = (n: DomainValue) => Math.floor(n * 1e6) / 1e6;
+const MAX_SAFE_BOOK_AMOUNT = 1e15;
+const isBoundedPositive = (raw: number, rounded: number) =>
+  Number.isFinite(raw) && Number.isFinite(rounded) && raw > 0 && rounded > 0 && rounded <= MAX_SAFE_BOOK_AMOUNT;
 
 // ── THE PRICE (primary on-chain TWAP oracle with vig_buyback fallback) ──
 async function ethPrice(db: Queryable) {
@@ -66,28 +69,20 @@ export async function recordStockBuy(pool: DbPool, { ref, ticker, units, ethSpen
   const tk = String(ticker || '').trim().toUpperCase();
   if (!key) throw new GameError('ref', 'A fill needs a ref (txHash:logIndex).');
   if (!tk) throw new GameError('ticker', 'A fill needs a ticker.');
+  if (typeof units === 'boolean' || typeof ethSpent === 'boolean') {
+    throw new GameError('amount', 'units and ethSpent must be positive finite numbers.');
+  }
   const u = Number(units);
   const eth = Number(ethSpent);
-  if (!(Number.isFinite(u) && u > 0 && round6(u) > 0)) throw new GameError('amount', 'units must be > 0');
-  if (!(Number.isFinite(eth) && eth > 0 && round6(eth) > 0)) throw new GameError('amount', 'ethSpent must be > 0');
-  const rate = round6(eth / u);
-  if (!(Number.isFinite(rate) && rate > 0)) throw new GameError('price_sanity', 'price per unit must be > 0');
+  const uRounded = round6(u);
+  const ethRounded = round6(eth);
+  if (!isBoundedPositive(u, uRounded)) throw new GameError('amount', 'units must be a positive finite number within safe bounds.');
+  if (!isBoundedPositive(eth, ethRounded)) throw new GameError('amount', 'ethSpent must be a positive finite number within safe bounds.');
+  const rate = round6(ethRounded / uRounded);
+  if (!(Number.isFinite(rate) && rate > 0 && rate <= MAX_SAFE_BOOK_AMOUNT)) throw new GameError('price_sanity', 'price per unit must be > 0');
   const real = !!txHash;
-  // ── WALL 3 LIVES HERE TOO, for the reason wall 5 does (2026-08-12) ─────────────────────────────
-  {
-    const jump = Number(process.env.STOCK_MAX_PRICE_JUMP) || 10;
-    const ref0 = Number((await pool.query(
-      'SELECT price_eth_per_unit p FROM stock_buys WHERE ticker=$1 AND real ORDER BY created_at DESC LIMIT 1',
-      [tk])).rows[0]?.p || 0);
-    if (ref0 > 0 && (rate > ref0 * jump || rate < ref0 / jump))
-      throw new GameError('price_sanity',
-        `${rate} ETH/unit is outside ${jump}x of the last real ${tk} print (${ref0}). Units bought are the ceiling on what may be delivered — check the fill.`);
-    if (!(ref0 > 0) && real && !bootstrap)
-      throw new GameError('price_unanchored',
-        `No prior real ${tk} print to check this rate against. Seed the first fill deliberately with bootstrap:true.`);
-  }
-  const bookedUnits = real ? round6(u) : 0;
-  const bookedEth = real ? round6(eth) : 0;
+  const bookedUnits = real ? uRounded : 0;
+  const bookedEth = real ? ethRounded : 0;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -97,6 +92,19 @@ export async function recordStockBuy(pool: DbPool, { ref, ticker, units, ethSpen
     if ((await client.query('SELECT 1 FROM stock_buys WHERE ref=$1', [key])).rows[0]) {
       await client.query('COMMIT');
       return { recorded: false, duplicate: true };
+    }
+    // ── WALL 3 LIVES HERE TOO (inside txn after lock to eliminate TOCTOU) ────────────────────────
+    {
+      const jump = Number(process.env.STOCK_MAX_PRICE_JUMP) || 10;
+      const ref0 = Number((await client.query(
+        'SELECT price_eth_per_unit p FROM stock_buys WHERE ticker=$1 AND real ORDER BY created_at DESC LIMIT 1',
+        [tk])).rows[0]?.p || 0);
+      if (ref0 > 0 && (rate > ref0 * jump || rate < ref0 / jump))
+        throw new GameError('price_sanity',
+          `${rate} ETH/unit is outside ${jump}x of the last real ${tk} print (${ref0}). Units bought are the ceiling on what may be delivered — check the fill.`);
+      if (!(ref0 > 0) && real && !bootstrap)
+        throw new GameError('price_unanchored',
+          `No prior real ${tk} print to check this rate against. Seed the first fill deliberately with bootstrap:true.`);
     }
     if (checkBudget && real && bookedEth > 0) {
       const { available } = await heldAndAllocated(client);
@@ -141,12 +149,21 @@ async function runStockBuybackInner(pool: DbPool, { ticker, priceEthPerUnit, max
   const tk = String(ticker || '').trim().toUpperCase();
   if (!tk) throw new GameError('ticker', 'A buy needs a ticker.');
   const price = Number(priceEthPerUnit);
-  if (!(Number.isFinite(price) && price > 0)) throw new GameError('price', 'priceEthPerUnit must be > 0.');
+  if (!(Number.isFinite(price) && price > 0 && price <= MAX_SAFE_BOOK_AMOUNT)) throw new GameError('price', 'priceEthPerUnit must be > 0.');
 
   // ── WALL 4: the root cap. Read the budget, never a looser number derived from `held` alone. ──
   const { spendableEth } = await stockBudget(pool);
-  const want = Number(maxEth);
-  const eth = round6(Math.min(Number.isFinite(want) && want > 0 ? want : spendableEth, spendableEth));
+  let capEth = spendableEth;
+  if (maxEth !== undefined && maxEth !== null && maxEth !== '') {
+    if (typeof maxEth === 'boolean') throw new GameError('amount', 'maxEth must be a positive finite number.');
+    const want = Number(maxEth);
+    const wantRounded = round6(want);
+    if (!isBoundedPositive(want, wantRounded)) {
+      throw new GameError('amount', 'maxEth must be a positive finite number.');
+    }
+    capEth = Math.min(wantRounded, spendableEth);
+  }
+  const eth = round6(capEth);
   if (!(eth > 0)) return { bought: false, reason: 'budget', spendableEth };
 
   // ── WALL 3: continuity against the last REAL print for THIS ticker. ──
@@ -199,9 +216,14 @@ export async function recordSellTax(pool: DbPool, { ref, omrTaxed, priceOmrPerEt
   const key = String(ref || '').trim();
   if (!key) throw new GameError('ref', 'A tax episode needs a ref (txHash:logIndex).');
   const omr = Number(omrTaxed);
+  const omrRounded = round6(omr);
   const price = Number(priceOmrPerEth);
-  if (!(Number.isFinite(omr) && omr > 0)) throw new GameError('amount', 'omrTaxed must be > 0');
-  if (!(Number.isFinite(price) && price > 0)) throw new GameError('price', 'priceOmrPerEth must be > 0 (mainnet: the TWAP the bot realized).');
+  if (typeof omrTaxed === 'boolean' || !isBoundedPositive(omr, omrRounded)) {
+    throw new GameError('amount', 'omrTaxed must be a positive finite number within safe bounds.');
+  }
+  if (typeof priceOmrPerEth === 'boolean' || !(Number.isFinite(price) && price > 0 && price <= MAX_SAFE_BOOK_AMOUNT)) {
+    throw new GameError('price', 'priceOmrPerEth must be > 0 (mainnet: the TWAP the bot realized).');
+  }
   const real = !!txHash;
   {
     const jump = Number(process.env.TAX_MAX_PRICE_JUMP) || 10;
@@ -220,11 +242,17 @@ export async function recordSellTax(pool: DbPool, { ref, omrTaxed, priceOmrPerEt
       throw new GameError('price_unanchored',
         'No prior real print to check this price against. Seed the first episode deliberately with bootstrap:true.');
   }
-  const grossEth = round6(omr / price);
+  const grossEth = round6(omrRounded / price);
+  if (!(Number.isFinite(grossEth) && grossEth > 0 && grossEth <= MAX_SAFE_BOOK_AMOUNT)) {
+    throw new GameError('amount', 'Sell tax gross ETH must be a positive finite amount within safe bounds.');
+  }
   const devEth = real ? floor6(grossEth * SELL_TAX.DEV_BPS / SELL_TAX.BPS) : 0;
   const rwaEth = real ? floor6(grossEth * SELL_TAX.RWA_BPS / SELL_TAX.BPS) : 0;
   const communityEth = real ? floor6(grossEth * COMMUNITY.TAX_BPS() / SELL_TAX.BPS) : 0;
   const lpEth = real ? round6(grossEth - devEth - rwaEth - communityEth) : 0;
+  if (![devEth, rwaEth, communityEth, lpEth].every((v) => Number.isFinite(v) && v >= 0 && v <= MAX_SAFE_BOOK_AMOUNT)) {
+    throw new GameError('amount', 'Sell tax split exceeds safe numeric bounds.');
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -234,7 +262,7 @@ export async function recordSellTax(pool: DbPool, { ref, omrTaxed, priceOmrPerEt
     }
     await client.query(
       'INSERT INTO sell_tax_events (ref, omr_taxed, price_omr_per_eth, gross_eth, dev_eth, rwa_eth, lp_eth, community_eth, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
-      [key, round6(omr), price, grossEth, devEth, rwaEth, lpEth, communityEth, txHash, real]);
+      [key, omrRounded, price, grossEth, devEth, rwaEth, lpEth, communityEth, txHash, real]);
     if (real && rwaEth > 0)
       await client.query("INSERT INTO rwa_revenue (source, ref, rwa_eth) VALUES ('tax',$1,$2)", [key, rwaEth]);
     if (real && communityEth > 0)
@@ -254,9 +282,18 @@ export async function recordHarvestFee(pool: DbPool, { ref, asset, amount, payer
   if (!key) throw new GameError('ref', 'A harvest fee needs a ref (txHash:logIndex).');
   const sym = String(asset || '').trim().toUpperCase();
   if (!sym) throw new GameError('asset', 'A harvest fee needs the asset it was taken in.');
+  if (typeof amount === 'boolean') throw new GameError('amount', 'amount must be a positive finite number.');
   const amt = Number(amount);
-  if (!(Number.isFinite(amt) && amt > 0 && round6(amt) > 0)) throw new GameError('amount', 'amount must be > 0');
+  const amtRounded = round6(amt);
+  if (!isBoundedPositive(amt, amtRounded)) {
+    throw new GameError('amount', 'amount must be a positive finite number within safe bounds.');
+  }
   const real = !!txHash;
+  const commAmt = real ? round6(amtRounded * COMMUNITY.HARVEST_BPS() / 10000) : 0;
+  const treAmt = real ? round6(amtRounded - commAmt) : 0;   // treasury keeps the exact remainder
+  if (![commAmt, treAmt].every((v) => Number.isFinite(v) && v >= 0 && v <= MAX_SAFE_BOOK_AMOUNT)) {
+    throw new GameError('amount', 'Harvest fee split exceeds safe numeric bounds.');
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -264,13 +301,11 @@ export async function recordHarvestFee(pool: DbPool, { ref, asset, amount, payer
       await client.query('COMMIT');
       return { recorded: false, duplicate: true };
     }
-    const commAmt = real ? round6(round6(amt) * COMMUNITY.HARVEST_BPS() / 10000) : 0;
-    const treAmt = real ? round6(round6(amt) - commAmt) : 0;   // treasury keeps the exact remainder
     await client.query(
       'INSERT INTO bank_revenue (source, ref, asset, amount, payer, tx_hash, real) VALUES ($1,$2,$3,$4,$5,$6,$7)',
       ['harvest', key, sym, treAmt, payer, txHash, real]);
     if (commAmt > 0)
-      await recordCommunityRevenue(client, { source: 'harvest', ref: key, currency: sym, gross: round6(amt), amount: commAmt });
+      await recordCommunityRevenue(client, { source: 'harvest', ref: key, currency: sym, gross: amtRounded, amount: commAmt });
     await client.query('COMMIT');
     return { recorded: true, asset: sym, amount: treAmt, communityAmount: commAmt, real };
   } catch (e: DomainValue) {
@@ -325,6 +360,10 @@ export async function claimVaulted(ch: CharacterRecord, omr: DomainValue, client
     throw new GameError('vault_dormant', 'The ETH vault payout rail is dormant pre-launch — no $OMR was burned.');
   if (jailed(ch))
     throw new GameError('jailed', "You can't move money into the vault from a cell.");
+  if (hospitalized(ch))
+    throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (witproActive(ch))
+    throw new GameError('witpro', "You're in protective custody — keep away from the vault.");
   if (!h.acct.minted)
     throw new GameError('mint', 'The vault only opens to a made man — mint your character first.');
   const amt = Math.floor(Number(omr));

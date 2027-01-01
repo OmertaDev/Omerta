@@ -2,6 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE STREAK — the daily-login habit loop (the retention cadence the game structurally lacked).
 import { GameError, notify } from './game.ts';
 import { STREAK, streakReward, streakRankOf, streakMilestonesNew, dayOf } from './rules.ts';
+import { takeAccountDailyClaim } from './accountdaily.ts';
 
 export async function claimStreak(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   const acct = ch.account_id;
@@ -12,16 +13,29 @@ export async function claimStreak(ch: CharacterRecord, client: PoolClientLike, h
   const lastDay = Number(row.login_day || 0);
   if (lastDay === today) throw new GameError('claimed', 'You already checked in today — come back tomorrow.');
   let freezes = Math.max(0, Number(row.streak_freezes || 0));
+  const freezeCoveredToday = Boolean((await client.query(
+    "SELECT 1 FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope='streak_freeze' AND claim_id='used' LIMIT 1",
+    [acct, today],
+  )).rows[0]);
   let freezeUsed = false;
+  let consumedNewFreeze = false;
   let run: number;
   if (lastDay === today - 1) {
     run = Number(row.login_streak || 0) + 1;
-  } else if (lastDay === today - 2 && Number(row.login_streak || 0) > 0 && freezes > 0) {
+  } else if (lastDay === today - 2 && Number(row.login_streak || 0) > 0 && (freezes > 0 || freezeCoveredToday)) {
     run = Number(row.login_streak || 0) + 1;
-    freezes -= 1;
     freezeUsed = true;
+    const dailyShimActive = freezeCoveredToday && h.acct != null
+      && Number(row.streak_freezes || 0) === Number(h.acct.streak_freezes || 0) + 1;
+    if (!freezeCoveredToday || dailyShimActive) {
+      freezes = Math.max(0, freezes - 1);
+      consumedNewFreeze = !freezeCoveredToday;
+    }
   } else {
     run = 1;
+  }
+  if (consumedNewFreeze) {
+    await takeAccountDailyClaim(client, acct, today, 'streak_freeze', 'used');
   }
   const best = Math.max(Number(row.streak_best || 0), run);
   const cash = streakReward(run);
@@ -49,6 +63,7 @@ export async function claimStreak(ch: CharacterRecord, client: PoolClientLike, h
   await client.query(
     'UPDATE account_persistent SET login_streak=$2, login_day=$3, streak_best=$4, streak_milestone=$5, streak_freezes=$6 WHERE account_id=$1',
     [acct, run, today, best, awarded, freezes]);
+  if (h.acct) h.acct.streak_freezes = freezes;
   return { ok: true, streak: run, cash, best, rank: streakRankOf(best).name,
     streakFreezes: freezes,
     ...(freezeUsed ? { freezeUsed: true } : {}),
@@ -63,14 +78,18 @@ export async function streakBoard(ch: CharacterRecord, client: PoolClientLike) {
   const lastDay = Number(acct?.login_day || 0);
   const run = Number(acct?.login_streak || 0);
   const freezes = Math.max(0, Number(acct?.streak_freezes || 0));
+  const freezeCoveredToday = Boolean((await client.query(
+    "SELECT 1 FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope='streak_freeze' AND claim_id='used' LIMIT 1",
+    [ch.account_id, today],
+  )).rows[0]);
   const claimedToday = lastDay === today;
   const nextRun = claimedToday ? run
-    : (lastDay === today - 1 || (lastDay === today - 2 && run > 0 && freezes > 0) ? run + 1 : 1);
+    : (lastDay === today - 1 || (lastDay === today - 2 && run > 0 && (freezes > 0 || freezeCoveredToday)) ? run + 1 : 1);
   const best = Number(acct?.streak_best || 0);
   return {
     streak: run,
     claimedToday,
-    atRisk: !claimedToday && run >= 1 && (lastDay === today - 1 || (lastDay === today - 2 && freezes > 0)),
+    atRisk: !claimedToday && run >= 1 && (lastDay === today - 1 || (lastDay === today - 2 && (freezes > 0 || freezeCoveredToday))),
     streakFreezes: freezes,
     freezeMax: STREAK.FREEZE_MAX,
     todayReward: claimedToday ? 0 : streakReward(nextRun),

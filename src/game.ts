@@ -62,7 +62,7 @@ import { fightersFromRows } from './boxing.ts';
 import { computeEstateBonuses, type EstateBonuses } from './estate.ts';
 import { normalizeClientIp, normalizeClientIpAuthority } from './client-ip.ts';
 import { DEED_BENEFITS_MIN_LEVEL, deedBenefitEligibilityAt, recordDeedBenefitEligibility } from './deedbenefits.ts';
-import { crimeRequiresMinigame, verifyCrimeMinigame, type CrimeSparkResult } from './crime-minigame.ts';
+import { crimeMinigameNonceOf, crimeRequiresMinigame, crimeSparkNonceOf, verifyCrimeMinigame, type CrimeSparkResult } from './crime-minigame.ts';
 import { wearItemDurability } from './items.ts';
 import { heirloomSchoolingMult } from './mastery.ts';
 
@@ -1627,7 +1627,8 @@ export async function withCharacter(pool: DbPool, accountId: DomainValue, fn: Do
       if (acct && !acct.npc_flag) {
         const nowMsAct = Date.now();
         const awayGap = computeAwayDays(acct.last_active_at || null, null, nowMsAct);
-        if (awayGap >= COMEBACK.AWAY_DAYS && !comebackBuffActive(acct, nowMsAct)) {
+        const minAwayDays = Number(COMEBACK.QUICK_AWAY_DAYS || 2);
+        if (awayGap >= minAwayDays && !comebackBuffActive(acct, nowMsAct)) {
           await client.query(
             `UPDATE account_persistent
                 SET comeback_away_days = GREATEST(COALESCE(comeback_away_days, 0), $2),
@@ -1635,6 +1636,7 @@ export async function withCharacter(pool: DbPool, accountId: DomainValue, fn: Do
               WHERE account_id = $1`,
             [accountId, awayGap],
           );
+          acct.comeback_away_days = Math.max(Number(acct.comeback_away_days || 0), awayGap);
         } else {
           await client.query(
             'UPDATE account_persistent SET last_active_at = now() WHERE account_id = $1',
@@ -2651,6 +2653,18 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   } else if (minigame && typeof minigame === 'object' && 'token' in minigame) {
     minigameResult = verifyCrimeMinigame(ch, crimeId, approach, minigame, { isAgent: !!h.acct?.agent_flag });
   }
+  const minigameNonce = crimeMinigameNonceOf(minigameResult);
+  if (minigameNonce) {
+    const claimed = await takeAccountDailyClaim(client, ch.account_id, minigameNonce.day, 'crime_minigame_nonce', minigameNonce.nonce);
+    if (!claimed) {
+      throw new GameError('stale_crime_minigame', 'This job minigame expired or belongs to another attempt. Start it again.');
+    }
+  }
+  const sparkNonce = crimeSparkNonceOf(spark);
+  if (sparkNonce) {
+    const claimed = await takeAccountDailyClaim(client, ch.account_id, sparkNonce.day, 'crime_spark_nonce', sparkNonce.nonce);
+    if (!claimed) spark = null;
+  }
   const puzzleFeedback = puzzle !== undefined
     ? await consumeTaskPuzzle(ch, await taskPuzzleContext(ch, { scope: 'crime', targetId: crimeId }, client), puzzle, client) : null;
   const tactRow = (await client.query(
@@ -2700,6 +2714,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
   );
   await consumeStreetActionCooldown(ch, client, effectiveCdMs);
   await client.query('UPDATE characters SET crime_puzzle_revision=crime_puzzle_revision+1 WHERE id=$1', [ch.id]);
+  ch.crime_puzzle_revision = Number(ch.crime_puzzle_revision || 0) + 1;
   ch.nerve = Number(ch.nerve) - c.nerve;
   const rattledActive = Boolean(tactRow?.rattled_until && new Date(tactRow.rattled_until).getTime() > nowMs);
   const wireRigActive = Boolean(tactRow?.wire_rig_until && new Date(tactRow.wire_rig_until).getTime() > nowMs);
@@ -3267,6 +3282,9 @@ export function quoteCrime(ch: CharacterRecord, h: DomainValue, crime: DomainVal
 export async function train(ch: CharacterRecord, stat: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   if (!['muscle', 'cunning', 'speed'].includes(stat)) throw new GameError('bad_stat', 'No such stat.');
   if (jailed(ch)) throw new GameError('jailed', 'No gym in lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — rest before hitting the gym.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No gym sessions from a safehouse — surface first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep off the gym floor.");
   const reps = opts?.reps != null ? Number(opts.reps) : 1;
   if (!Number.isInteger(reps) || reps < 1 || reps > 3)
     throw new GameError('bad_reps', 'Gym sets run 1 to 3 reps.');
@@ -3549,6 +3567,7 @@ export async function claimSecondWind(ch: CharacterRecord, client: PoolClientLik
 export async function bank(ch: CharacterRecord, dir: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (dir !== 'deposit' && dir !== 'withdraw') throw new GameError('bad_dir', 'Choose deposit or withdraw.');
   if (jailed(ch)) throw new GameError('jailed', 'No banking from lockup.');
+  if (dir === 'deposit' && hospitalized(ch)) throw new GameError('hosp', 'No depositing cash while laid up under the Doc.');
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no banking under marshal cover.");
   if (typeof amount !== 'number' && (typeof amount !== 'string' || !amount.trim())) {
     throw new GameError('amount', 'Positive amounts only.');

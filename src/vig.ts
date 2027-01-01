@@ -3,13 +3,15 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import crypto from 'node:crypto';
 import { parseEther } from 'viem';
 import { GameError, ledger } from './game.ts';
-import { genesisOmrFor, BONDS, SELL_TAX, COMMUNITY, M4 } from './rules.ts';
+import { exactDecimalGte, exactDecimalSub } from './vanity.ts';
+import { genesisOmrFor, BONDS, SELL_TAX, COMMUNITY, M4, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 import { drainQueue, fundReserveInTx, onchainParams } from './chain.ts';
 import { readPrimaryOracle } from './oracle.ts';
 
 const uid = () => crypto.randomUUID();
 const num = (x: DomainValue) => Number(x || 0);
 const round6 = (x: DomainValue) => Math.round(x * 1e6) / 1e6;
+const MAX_SAFE_BOOK_AMOUNT = 1e15;
 
 // ── config (env-overridable, like chain.js; all founder sim + sign-off levers) ──
 export const VIG_BPS = Number(process.env.VIG_BPS || 6000);         // 60% to the Vig (exported: the router derives the waterfall from the LIVE constant)
@@ -24,8 +26,8 @@ export const PLEX_RESPAWN_OMR = Number(process.env.PLEX_RESPAWN_OMR
 export async function plexQuote(db: Queryable, kind: DomainValue) {
   if (kind !== 'respawn') return null;
   const reading = await readPrimaryOracle(db);
-  const oracle = reading.omrPerEth;
-  if (!(oracle && oracle > 0)) return { price: PLEX_RESPAWN_OMR, oracle: null };
+  const oracle = !reading.stale && reading.omrPerEth && reading.omrPerEth > 0 ? reading.omrPerEth : null;
+  if (!oracle) return { price: PLEX_RESPAWN_OMR, oracle: null };
   const price = Math.max(PLEX_RESPAWN_OMR, round6(RESPAWN_FEE_ETH * oracle * PLEX_PREMIUM_BPS / 10000));
   return { price, oracle, source: reading.source };
 }
@@ -34,11 +36,15 @@ export async function payPlex(ch: CharacterRecord, kind: DomainValue, client: Po
   if (kind === 'mint') throw new GameError('retired',
     'The mint is ETH only. Pay the fee on-chain, or earn the credit — the mission ladder grants one outright.');
   if (kind !== 'respawn') throw new GameError('bad_kind', "PLEX pays a 'respawn'.");
+  if (jailed(ch)) throw new GameError('jailed', 'No buying revives from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No buying revives from a safehouse — come out first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const quote = await plexQuote(client, kind);
   if (!quote) throw new GameError('no_price', 'PLEX quote is unavailable.');
   const { price } = quote; // market-linked: fee-ETH × latest buyback price × premium
-  if (Number(h.acct.omr) < price) throw new GameError('omr', `That costs ${price} $OMR at the current rate — earn it, or pay the ETH fee.`);
-  h.acct.omr = Number(h.acct.omr) - price;
+  if (!exactDecimalGte(h.acct.omr, price)) throw new GameError('omr', `That costs ${price} $OMR at the current rate — earn it, or pay the ETH fee.`);
+  h.acct.omr = exactDecimalSub(h.acct.omr, price);
   await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: -price, reason: `plex:${kind}` });
   h.acct.respawn_tokens = Number(h.acct.respawn_tokens || 0) + 1;
   await h.track(client, ch.account_id, 'plex', { kind, omr: price });
@@ -66,16 +72,22 @@ const sumEth = async (pool: DomainValue, table: DomainValue, col: DomainValue, w
 
 // ── the buyback (the bot's accounting half) ──
 export async function runVigBuyback(pool: DbPool, { priceOmrPerEth, maxEth, txHash, markSwapRef = null }: DomainValue = {}) {
+  if (typeof priceOmrPerEth === 'boolean') throw new GameError('price', 'A buyback needs a positive $OMR/ETH price.');
   const price = Number(priceOmrPerEth);
   const normTxHash = txHash ? String(txHash).trim() : null;
   const real = !!normTxHash;
-  if (!(Number.isFinite(price) && price > 0)) throw new GameError('price', 'A buyback needs a positive $OMR/ETH price.');
+  if (!(Number.isFinite(price) && price > 0 && price <= MAX_SAFE_BOOK_AMOUNT)) {
+    throw new GameError('price', 'A buyback needs a positive finite $OMR/ETH price within safe bounds.');
+  }
   let maxEthCap: number | null = null;
   if (maxEth != null) {
+    if (typeof maxEth === 'boolean') throw new GameError('max_eth', 'maxEth must be a positive finite number.');
     maxEthCap = Number(maxEth);
-    if (!Number.isFinite(maxEthCap) || maxEthCap <= 0) {
-      throw new GameError('max_eth', 'maxEth must be a positive finite number.');
+    const roundedCap = round6(maxEthCap);
+    if (!Number.isFinite(maxEthCap) || !Number.isFinite(roundedCap) || !(roundedCap > 0) || roundedCap > MAX_SAFE_BOOK_AMOUNT) {
+      throw new GameError('max_eth', 'maxEth must be a positive finite number within safe bounds.');
     }
+    maxEthCap = roundedCap;
   }
   const client = await pool.connect();
   let spentBooked = 0, boughtBooked = 0, reserveBooked = 0, prizeBooked = 0;
@@ -114,6 +126,9 @@ export async function runVigBuyback(pool: DbPool, { priceOmrPerEth, maxEth, txHa
       return null;
     }
     const omrBought = round6(ethToSpend * price);
+    if (!Number.isFinite(omrBought) || omrBought > MAX_SAFE_BOOK_AMOUNT) {
+      throw new GameError('amount', 'Buyback output exceeds safe numeric bounds.');
+    }
     if (!(omrBought > 0)) {
       if (markSwapRef) await client.query('UPDATE dex_swaps SET booked=true WHERE ref=$1', [String(markSwapRef)]);
       await client.query('COMMIT');
@@ -121,6 +136,9 @@ export async function runVigBuyback(pool: DbPool, { priceOmrPerEth, maxEth, txHa
     }
     const toReserve = round6(omrBought * RESERVE_BPS / 10000);
     const toPrize = round6(omrBought - toReserve);
+    if (![toReserve, toPrize].every((v) => Number.isFinite(v) && v >= 0 && v <= MAX_SAFE_BOOK_AMOUNT)) {
+      throw new GameError('amount', 'Buyback split exceeds safe numeric bounds.');
+    }
     spentBooked = real ? ethToSpend : 0;
     boughtBooked = real ? omrBought : 0;
     reserveBooked = real ? toReserve : 0;
@@ -152,9 +170,10 @@ export async function payPrizes(pool: DbPool, winners: DomainValue) {
     const orderedWinners = [...(winners || [])].sort((a: DomainValue, b: DomainValue) =>
       String(a?.accountId || '').localeCompare(String(b?.accountId || '')));
     for (const w of orderedWinners) {
-      if (!w?.accountId) continue;
-      const omr = round6(Number(w.omr));
-      if (!(omr > 0) || omr > balance) continue;              // never overpay the pool
+      if (!w?.accountId || typeof w.omr === 'boolean') continue;
+      const rawOmr = Number(w.omr);
+      const omr = round6(rawOmr);
+      if (!Number.isFinite(rawOmr) || !Number.isFinite(omr) || !(omr > 0) || omr > MAX_SAFE_BOOK_AMOUNT || omr > balance) continue; // never overpay the pool
       const acct = (await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [w.accountId])).rows[0];
       if (!acct) continue;
       await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [w.accountId, omr]);

@@ -177,8 +177,13 @@ export function register(rawApp: FastifyInstance, { pool, auth, modAuth, welsher
       Auction.bidConsignment(ch, req.params.id, req.body?.amount, client, h, lock.prelocked),
     { beforeCharacterLock: lock.beforeCharacterLock });
   });
-  app.post('/v1/auction/consign/:id/cancel', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Auction.reclaimConsignment(ch, req.params.id, client, h)));
+  app.post('/v1/auction/consign/:id/cancel', { preHandler: auth }, async (req) => {
+    const sub = subOf(req);
+    const lock = lockAuctionBidder('SELECT bidder FROM auction_consignments WHERE id=$1', req.params.id, sub);
+    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Auction.reclaimConsignment(ch, req.params.id, client, h, lock.prelocked),
+    { beforeCharacterLock: lock.beforeCharacterLock });
+  });
 
   // ── The Brokers & Mod Acquisition Budgets ──
   app.get('/v1/brokers', { preHandler: auth }, async (req) =>

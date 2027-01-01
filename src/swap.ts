@@ -457,20 +457,48 @@ export function estimateExactInputSwap(params: {
   };
 }
 
+function isSwapRpcTransportError(err: unknown): boolean {
+  const e = err as { name?: string; message?: string; shortMessage?: string; cause?: { name?: string; message?: string } } | null;
+  const text = `${e?.name || ''} ${e?.message || ''} ${e?.shortMessage || ''} ${e?.cause?.name || ''} ${e?.cause?.message || ''}`;
+  return /HttpRequestError|TimeoutError|WebSocketRequestError|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|fetch failed|network|socket hang up|rpc/i.test(text);
+}
+
+async function swapRpc<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (err) {
+    if (err instanceof GameError) throw err;
+    fail('swap_unavailable', 'Market V2 swap RPC is temporarily unavailable; try again shortly.');
+  }
+}
+
+async function swapSimulate(work: () => Promise<unknown>, revertMessage: string): Promise<void> {
+  try {
+    await work();
+  } catch (err) {
+    if (err instanceof GameError) throw err;
+    if (isSwapRpcTransportError(err)) {
+      fail('swap_unavailable', 'Market V2 swap RPC is temporarily unavailable; try again shortly.');
+    }
+    fail('swap_simulation_failed', revertMessage);
+  }
+}
+
 async function readSwapSnapshot(cfg: ResolvedSwapConfig, walletAddress: `0x${string}` | null, deps: SwapDeps) {
   const pub: SwapPublicClient = deps.publicClient ?? (createPublicClient({
     transport: http(cfg.rpcUrl, { retryCount: 0, timeout: 10_000 }),
     cacheTime: 0,
   }) as unknown as SwapPublicClient);
 
-  const chainId = Number(await pub.getChainId());
+  const chainId = Number(await swapRpc(() => pub.getChainId()));
   if (chainId !== cfg.chainId) fail('swap_unavailable', `RPC chain ID (${chainId}) does not match configured Market V2 chain (${cfg.chainId}).`);
 
-  const head = await pub.getBlock({ blockTag: 'latest' });
+  const head = await swapRpc(() => pub.getBlock({ blockTag: 'latest' }));
   if (head.number == null || !head.hash) fail('swap_unavailable', 'Could not read chain head.');
   const targetNum = head.number > BigInt(cfg.confirmations) ? head.number - BigInt(cfg.confirmations) : head.number;
-  const block = targetNum === head.number ? head : await pub.getBlock({ blockNumber: targetNum });
+  const block = targetNum === head.number ? head : await swapRpc(() => pub.getBlock({ blockNumber: targetNum }));
   if (block.number == null || !HASH_RE.test(block.hash || '')) fail('swap_unavailable', 'Snapshot block unavailable.');
+  const bn: bigint = block.number;
 
   const now = BigInt(deps.nowSec ? deps.nowSec() : Math.floor(Date.now() / 1000));
   if (block.timestamp > now + 15n || now - block.timestamp > BigInt(cfg.maxSnapshotAgeSeconds)) {
@@ -478,23 +506,23 @@ async function readSwapSnapshot(cfg: ResolvedSwapConfig, walletAddress: `0x${str
   }
 
   for (const pin of [cfg.omr, cfg.poolManager, cfg.hook, cfg.router]) {
-    const code = await pub.getCode({ address: pin.address, blockNumber: block.number });
+    const code = await swapRpc(() => pub.getCode({ address: pin.address, blockNumber: bn }));
     if (!code || code === '0x' || lower(keccak256(code as `0x${string}`)) !== pin.runtimeHash) {
       fail('swap_unavailable', `Verified runtime check failed for ${pin.artifact}.`);
     }
   }
 
-  const [policySealed, settlementManager, routerIsOp, managerIsOp, hookInitialized, rawPoolKey, tradeFeeBpsRaw, liveFeeBpsRaw, sellLimitBpsRaw] = await Promise.all([
-    pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'policySealed', blockNumber: block.number }),
-    pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'settlementManager', blockNumber: block.number }),
-    pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'isOperator', args: [cfg.router.address], blockNumber: block.number }),
-    pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'isOperator', args: [cfg.poolManager.address], blockNumber: block.number }),
-    pub.readContract({ address: cfg.hook.address, abi: HOOK_ABI, functionName: 'initialized', blockNumber: block.number }),
-    pub.readContract({ address: cfg.hook.address, abi: HOOK_ABI, functionName: 'poolKey', blockNumber: block.number }),
-    pub.readContract({ address: cfg.poolManager.address, abi: MANAGER_ABI, functionName: 'TRADE_FEE_BPS', blockNumber: block.number }),
-    pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'currentTradeFeeBps', blockNumber: block.number }).catch(() => null),
-    pub.readContract({ address: cfg.router.address, abi: ROUTER_QUOTA_ABI, functionName: 'sellLimitBps', blockNumber: block.number }).catch(() => 3300),
-  ]);
+  const [policySealed, settlementManager, routerIsOp, managerIsOp, hookInitialized, rawPoolKey, tradeFeeBpsRaw, liveFeeBpsRaw, sellLimitBpsRaw] = await swapRpc(() => Promise.all([
+    pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'policySealed', blockNumber: bn }),
+    pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'settlementManager', blockNumber: bn }),
+    pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'isOperator', args: [cfg.router.address], blockNumber: bn }),
+    pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'isOperator', args: [cfg.poolManager.address], blockNumber: bn }),
+    pub.readContract({ address: cfg.hook.address, abi: HOOK_ABI, functionName: 'initialized', blockNumber: bn }),
+    pub.readContract({ address: cfg.hook.address, abi: HOOK_ABI, functionName: 'poolKey', blockNumber: bn }),
+    pub.readContract({ address: cfg.poolManager.address, abi: MANAGER_ABI, functionName: 'TRADE_FEE_BPS', blockNumber: bn }),
+    pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'currentTradeFeeBps', blockNumber: bn }).catch(() => null),
+    pub.readContract({ address: cfg.router.address, abi: ROUTER_QUOTA_ABI, functionName: 'sellLimitBps', blockNumber: bn }).catch(() => 3300),
+  ]));
 
   if (!policySealed || lower(settlementManager) !== lower(cfg.poolManager.address) || !routerIsOp || !managerIsOp || !hookInitialized) {
     fail('swap_unavailable', 'Market V2 pool is not sealed and initialized for trading yet.');
@@ -517,12 +545,12 @@ async function readSwapSnapshot(cfg: ResolvedSwapConfig, walletAddress: `0x${str
   const stateSlot = keccak256(encodeAbiParameters([{ type: 'bytes32' }, { type: 'uint256' }], [poolId, POOLS_SLOT]));
   const liquiditySlot = ('0x' + (BigInt(stateSlot) + LIQUIDITY_OFFSET).toString(16).padStart(64, '0')) as `0x${string}`;
 
-  const [slot0Word, liqWord, pressureTicksRaw, surgeFullTicksRaw] = await Promise.all([
-    pub.readContract({ address: cfg.poolManager.address, abi: MANAGER_ABI, functionName: 'extsload', args: [stateSlot], blockNumber: block.number }),
-    pub.readContract({ address: cfg.poolManager.address, abi: MANAGER_ABI, functionName: 'extsload', args: [liquiditySlot], blockNumber: block.number }),
-    pub.readContract({ address: cfg.hook.address, abi: HOOK_ABI, functionName: 'sellPressureTicks', blockNumber: block.number }).catch(() => 0),
-    pub.readContract({ address: cfg.hook.address, abi: HOOK_ABI, functionName: 'surgeFullTicks', blockNumber: block.number }).catch(() => 100),
-  ]);
+  const [slot0Word, liqWord, pressureTicksRaw, surgeFullTicksRaw] = await swapRpc(() => Promise.all([
+    pub.readContract({ address: cfg.poolManager.address, abi: MANAGER_ABI, functionName: 'extsload', args: [stateSlot], blockNumber: bn }),
+    pub.readContract({ address: cfg.poolManager.address, abi: MANAGER_ABI, functionName: 'extsload', args: [liquiditySlot], blockNumber: bn }),
+    pub.readContract({ address: cfg.hook.address, abi: HOOK_ABI, functionName: 'sellPressureTicks', blockNumber: bn }).catch(() => 0),
+    pub.readContract({ address: cfg.hook.address, abi: HOOK_ABI, functionName: 'surgeFullTicks', blockNumber: bn }).catch(() => 100),
+  ]));
 
   const { sqrtPriceX96, tick } = decodeSlot0(String(slot0Word));
   const liquidity = BigInt(String(liqWord)) & ((1n << 128n) - 1n);
@@ -550,14 +578,14 @@ async function readSwapSnapshot(cfg: ResolvedSwapConfig, walletAddress: `0x${str
   } | null = null;
 
   if (walletAddress) {
-    const [ethBalanceWei, omrBalanceWei, omrAllowanceWei, isRecipient, userCode, rawQuota] = await Promise.all([
-      pub.getBalance({ address: walletAddress, blockNumber: block.number }),
-      pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'balanceOf', args: [walletAddress], blockNumber: block.number }),
-      pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'allowance', args: [walletAddress, cfg.router.address], blockNumber: block.number }),
-      pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'isRecipient', args: [walletAddress], blockNumber: block.number }),
-      pub.getCode({ address: walletAddress, blockNumber: block.number }),
-      pub.readContract({ address: cfg.router.address, abi: ROUTER_QUOTA_ABI, functionName: 'sellQuota', args: [walletAddress], blockNumber: block.number }).catch(() => null),
-    ]);
+    const [ethBalanceWei, omrBalanceWei, omrAllowanceWei, isRecipient, userCode, rawQuota] = await swapRpc(() => Promise.all([
+      pub.getBalance({ address: walletAddress, blockNumber: bn }),
+      pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'balanceOf', args: [walletAddress], blockNumber: bn }),
+      pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'allowance', args: [walletAddress, cfg.router.address], blockNumber: bn }),
+      pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'isRecipient', args: [walletAddress], blockNumber: bn }),
+      pub.getCode({ address: walletAddress, blockNumber: bn }),
+      pub.readContract({ address: cfg.router.address, abi: ROUTER_QUOTA_ABI, functionName: 'sellQuota', args: [walletAddress], blockNumber: bn }).catch(() => null),
+    ]));
     const cleanEoa = isCleanEoaCode(userCode);
     const eip7702 = isEip7702Code(userCode);
     let isApprovedSmartWallet = false;
@@ -757,10 +785,10 @@ export async function prepareSwapTransaction(
     functionName = 'registerWallet';
     data = encodeFunctionData({ abi: TOKEN_ABI, functionName: 'registerWallet', args: [walletAddr] });
     summary = 'Register wallet with OmertaRestrictedOMRV2';
-    await snap.pub.simulateContract({
+    await swapSimulate(() => snap.pub.simulateContract({
       address: to, abi: TOKEN_ABI, functionName: 'registerWallet', args: [walletAddr],
       account: walletAddr, blockNumber: snap.block.number,
-    });
+    }), 'Wallet registration simulation reverted at the verified snapshot.');
   } else if (action === 'approve') {
     const amountInWei = parseAmountWei(body.amount, 'OMR');
     if (amountInWei > w.omrBalanceWei) fail('swap_balance', 'Wallet OMR balance is lower than the requested approval amount.');
@@ -768,10 +796,10 @@ export async function prepareSwapTransaction(
     functionName = 'approve';
     data = encodeFunctionData({ abi: TOKEN_ABI, functionName: 'approve', args: [cfg.router.address, amountInWei] });
     summary = `Approve ${body.amount} OMR for OmertaSwapRouterV2`;
-    await snap.pub.simulateContract({
+    await swapSimulate(() => snap.pub.simulateContract({
       address: to, abi: TOKEN_ABI, functionName: 'approve', args: [cfg.router.address, amountInWei],
       account: walletAddr, blockNumber: snap.block.number,
-    });
+    }), 'Approval simulation reverted at the verified snapshot.');
   } else if (action === 'buy_and_stake') {
     if (body.side !== undefined && body.side !== 'buy') {
       fail('swap_input', 'buy_and_stake only supports side="buy" (ETH -> OMR -> 30-day staking).');
@@ -838,19 +866,15 @@ export async function prepareSwapTransaction(
     });
     summary = `Buy & stake OMR with ${body.amount} ETH via OmertaSwapRouterV2 (30-day lock)`;
 
-    try {
-      await snap.pub.simulateContract({
-        address: cfg.router.address,
-        abi: SWAP_ROUTER_ABI,
-        functionName: 'buyAndStake',
-        args: [snap.poolKey, swapParams, estimate.minOutWei, amountInWei, deadline],
-        account: walletAddr,
-        value: valueWei,
-        blockNumber: snap.block.number,
-      });
-    } catch {
-      fail('swap_simulation_failed', 'buy_and_stake simulation reverted at the verified snapshot.');
-    }
+    await swapSimulate(() => snap.pub.simulateContract({
+      address: cfg.router.address,
+      abi: SWAP_ROUTER_ABI,
+      functionName: 'buyAndStake',
+      args: [snap.poolKey, swapParams, estimate.minOutWei, amountInWei, deadline],
+      account: walletAddr,
+      value: valueWei,
+      blockNumber: snap.block.number,
+    }), 'buy_and_stake simulation reverted at the verified snapshot.');
 
     quoteSummary = {
       side: 'buy',
@@ -913,7 +937,7 @@ export async function prepareSwapTransaction(
       ? `Buy OMR with ${body.amount} ETH via OmertaSwapRouterV2`
       : `Sell ${body.amount} OMR for ETH via OmertaSwapRouterV2`;
 
-    await snap.pub.simulateContract({
+    await swapSimulate(() => snap.pub.simulateContract({
       address: cfg.router.address,
       abi: SWAP_ROUTER_ABI,
       functionName: 'swap',
@@ -921,7 +945,7 @@ export async function prepareSwapTransaction(
       account: walletAddr,
       value: valueWei,
       blockNumber: snap.block.number,
-    });
+    }), 'Swap simulation reverted at the verified snapshot.');
 
     quoteSummary = {
       side,
@@ -936,7 +960,7 @@ export async function prepareSwapTransaction(
   }
 
   // Re-verify canonical block hash after simulation to prevent preparing across a reorg.
-  const recheck = await snap.pub.getBlock({ blockNumber: snap.block.number });
+  const recheck = await swapRpc(() => snap.pub.getBlock({ blockNumber: snap.block.number }));
   if (lower(recheck.hash) !== lower(snap.block.hash)) {
     fail('swap_reorg', 'Chain snapshot reorganized during simulation; prepare again.');
   }

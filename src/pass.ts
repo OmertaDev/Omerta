@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // THE LEDGER — the Season Pass reward track (design omerta-eth-store-design.md deferred item). A
 import { GameError, ledger, deadlockToRetry } from './game.ts';
 import { drainQueue, fundReserveInTx } from './chain.ts';
-import { PASS, passClaimMs, passActive, passPrestigeOf, levelOf, assetEnergyCap, energyCapOf, ladderFx , coolLeft, coolWait } from './rules.ts';
+import { PASS, passClaimMs, passActive, passPrestigeOf, levelOf, assetEnergyCap, energyCapOf, ladderFx, coolLeft, coolWait, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 
 const round6 = (x: DomainValue) => Math.round(x * 1e6) / 1e6;
 const floor6 = (x: DomainValue) => {
@@ -47,6 +47,10 @@ export async function passBoard(pool: DbPool, accountId: DomainValue) {
 }
 
 export async function claimPass(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No claiming the Ledger from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No claiming the Ledger from a safehouse — come out first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const a = h.acct;
   if (!passActive(a)) throw new GameError('no_pass', 'The Ledger is for pass holders — grab a Season Pass in the Store.');
   const tier = Number(a.pass_tier || 0);

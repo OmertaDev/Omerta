@@ -18,6 +18,8 @@ import {
   masteryLvlOf,
   masteryRankOf,
   nerveCapOf,
+  safeHoused,
+  witproActive,
 } from './rules.ts';
 import {
   consumeMaterial,
@@ -32,8 +34,10 @@ import {
 } from './items.ts';
 import { activeDistrictRacketAura } from './territory.ts';
 import { unclaimedCityIntelCountOf } from './syndicate.ts';
-import { takeAccountDailyClaim } from './accountdaily.ts';
+import { takeAccountDailyClaim, takeBoundedAccountDailyClaim } from './accountdaily.ts';
 import { addHotLootPity, rollActivityHotLoot } from './hotloot.ts';
+import { recordDeedBenefitEligibility } from './deedbenefits.ts';
+import { isCarInOpenGrandPrix } from './races.ts';
 
 const safeStr = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
@@ -1475,12 +1479,29 @@ export async function loadMysteryProjection(q: Queryable, accountId: unknown, ch
   const graph = resolveMysteryGraph(graphId, nowMs, { allowHistoricalTimed: true }) as MysteryGraphDef | null;
   if (!graph) throw new GameError('mystery_graph', 'No such mystery graph package.');
   const expiredTimed = graph.season === 'timed' && Boolean(graph.endsAt) && Date.parse(graph.endsAt || '') <= nowMs;
-  const inst = (await q.query<{ id: string; status: string }>(
-    `SELECT id, status FROM mystery_instances
+  const inst = (await q.query<{
+    id: string;
+    status: string;
+    owner_generation: number | string | null;
+    npc_character_id: string | null;
+    npc_generation: number | string | null;
+  }>(
+    `SELECT id, status, owner_generation, npc_character_id, npc_generation FROM mystery_instances
       WHERE owner_scope='character' AND owner_id=$1 AND authority_account_id=$2 AND graph_id=$3 AND graph_version=$4`,
     [ch.id, String(accountId), graph.id, graph.version],
   )).rows[0];
   if (!inst) throw new GameError('mystery_not_started', 'Start this quest before reading its journal.');
+
+  let boundNpcGone = false;
+  if (inst.npc_character_id) {
+    const npcRow = (await q.query<{ alive: boolean; generation: number | string }>(
+      'SELECT alive, generation FROM characters WHERE id=$1',
+      [inst.npc_character_id],
+    )).rows[0];
+    if (!npcRow || !npcRow.alive || (inst.npc_generation != null && Number(npcRow.generation) !== Number(inst.npc_generation))) {
+      boundNpcGone = true;
+    }
+  }
 
   const states = (await q.query<MysteryNodeStateRow>(
     'SELECT node_id, state, completed_at FROM mystery_node_state WHERE instance_id=$1',
@@ -1543,6 +1564,7 @@ export async function loadMysteryProjection(q: Queryable, accountId: unknown, ch
       blockedBy.push({ code: 'excluded' });
     } else if (inst.status === 'active' && status !== 'completed' && node.type !== 'evidence') {
       if (expiredTimed) blockedBy.push({ code: 'expired', endsAt: graph.endsAt });
+      if (boundNpcGone) blockedBy.push({ code: 'npc_gone', npcCharacterId: inst.npc_character_id });
       for (const reqId of node.requires) {
         if (stateMap.get(reqId)?.state !== 'completed') blockedBy.push({ code: 'graph_dependency', required: reqId });
       }
@@ -1718,8 +1740,8 @@ export async function startMysteryInstance(client: PoolClientLike, accountId: un
       );
     }
   } else if (existing.status === 'canceled') {
-    await client.query('DELETE FROM mystery_choices WHERE instance_id=$1', [existing.id]);
-    await client.query('DELETE FROM mystery_node_state WHERE instance_id=$1', [existing.id]);
+    // D3-004: Preserve committed mystery_choices & mystery_node_state across cancel/restart so
+    // permanent branch choices cannot be undone and completed steps cannot be re-farmed.
     await client.query(
       `UPDATE mystery_instances
           SET status='active', canceled_at=NULL, completed_at=NULL, failed_at=NULL,
@@ -1736,6 +1758,25 @@ export async function startMysteryInstance(client: PoolClientLike, accountId: un
     }
   }
   return loadMysteryProjection(client, accountId, ch, graphId);
+}
+
+async function assertMysteryActorBindingAlive(
+  client: Queryable,
+  inst: { owner_generation?: number | string | null; npc_character_id?: string | null; npc_generation?: number | string | null },
+  ch: CharacterRecord,
+): Promise<void> {
+  if (inst.owner_generation != null && Number(inst.owner_generation) !== Math.max(1, Math.floor(Number(ch.generation || 1)))) {
+    throw new GameError('mystery_binding_stale', 'Your bloodline generation changed — cancel and reopen this case.');
+  }
+  if (inst.npc_character_id) {
+    const npcRow = (await client.query<{ alive: boolean; generation: number | string }>(
+      'SELECT alive, generation FROM characters WHERE id=$1',
+      [inst.npc_character_id],
+    )).rows[0];
+    if (!npcRow || !npcRow.alive || (inst.npc_generation != null && Number(npcRow.generation) !== Number(inst.npc_generation))) {
+      throw new GameError('npc_gone', 'The resident contact bound to this case is no longer living — cancel and reopen the case.');
+    }
+  }
 }
 
 async function assertMysteryNodeDependencies(
@@ -1785,12 +1826,19 @@ export async function completeMysteryNode(
   if (node.interactionId && interactionId !== node.interactionId) {
     throw new GameError('explicit_interaction', 'Use the issued interaction for this step.');
   }
-  const inst = (await client.query<{ id: string; status: string }>(
-    `SELECT id, status FROM mystery_instances
+  const inst = (await client.query<{
+    id: string;
+    status: string;
+    owner_generation: number | string | null;
+    npc_character_id: string | null;
+    npc_generation: number | string | null;
+  }>(
+    `SELECT id, status, owner_generation, npc_character_id, npc_generation FROM mystery_instances
       WHERE owner_scope='character' AND owner_id=$1 AND authority_account_id=$2 AND graph_id=$3 AND graph_version=$4 FOR UPDATE`,
     [ch.id, String(accountId), graph.id, graph.version],
   )).rows[0];
   if (!inst || inst.status !== 'active') throw new GameError('mystery_unavailable', 'That mystery instance is unavailable.');
+  await assertMysteryActorBindingAlive(client, inst, ch);
 
   const st = (await client.query<{ state: string }>(
     'SELECT state FROM mystery_node_state WHERE instance_id=$1 AND node_id=$2',
@@ -1852,7 +1900,10 @@ export async function completeMysteryNode(
     await client.query(`UPDATE mystery_instances SET updated_at=now() WHERE id=$1`, [inst.id]);
   }
   if (h) {
-    try { await bumpMastery(client, h, ch, 'espionage', 'worldgraph_mystery'); } catch { /* non-blocking trade XP */ }
+    try {
+      const firstXp = await takeAccountDailyClaim(client, String(accountId), 0, 'wg_mystery_xp', `${graph.id}:${node.id}`);
+      if (firstXp) await bumpMastery(client, h, ch, 'espionage', 'worldgraph_mystery');
+    } catch { /* non-blocking trade XP */ }
   }
   return loadMysteryProjection(client, accountId, ch, graphId);
 }
@@ -1881,12 +1932,19 @@ export async function chooseMysteryOption(
   const option = node.options.find((o) => o.id === optKey);
   if (!option) throw new GameError('bad_choice', 'Select one of the offered choices.');
 
-  const inst = (await client.query<{ id: string; status: string }>(
-    `SELECT id, status FROM mystery_instances
+  const inst = (await client.query<{
+    id: string;
+    status: string;
+    owner_generation: number | string | null;
+    npc_character_id: string | null;
+    npc_generation: number | string | null;
+  }>(
+    `SELECT id, status, owner_generation, npc_character_id, npc_generation FROM mystery_instances
       WHERE owner_scope='character' AND owner_id=$1 AND authority_account_id=$2 AND graph_id=$3 AND graph_version=$4 FOR UPDATE`,
     [ch.id, String(accountId), graph.id, graph.version],
   )).rows[0];
   if (!inst || inst.status !== 'active') throw new GameError('mystery_unavailable', 'That mystery instance is unavailable.');
+  await assertMysteryActorBindingAlive(client, inst, ch);
 
   const st = (await client.query<{ state: string }>(
     'SELECT state FROM mystery_node_state WHERE instance_id=$1 AND node_id=$2',
@@ -1979,7 +2037,10 @@ export async function chooseMysteryOption(
   }
   await client.query(`UPDATE mystery_instances SET updated_at=now() WHERE id=$1`, [inst.id]);
   if (h) {
-    try { await bumpMastery(client, h, ch, 'espionage', 'worldgraph_mystery'); } catch { /* non-blocking trade XP */ }
+    try {
+      const firstXp = await takeAccountDailyClaim(client, String(accountId), 0, 'wg_mystery_xp', `${graph.id}:${node.id}`);
+      if (firstXp) await bumpMastery(client, h, ch, 'espionage', 'worldgraph_mystery');
+    } catch { /* non-blocking trade XP */ }
   }
   const proj = await loadMysteryProjection(client, accountId, ch, graphId);
   return { ...proj, op: 'worldgraph_mystery_choice', choiceId: option.id, heatAdded };
@@ -2056,6 +2117,16 @@ export async function salvageGarageCar(client: PoolClientLike, accountId: Domain
   )).rows[0];
   if (hl?.heirloom_car_id && String(hl.heirloom_car_id) === String(carId)) {
     throw new GameError('heirloom', 'That car is locked as your Dynasty Heirloom — unmark it in Dynasty before salvaging.');
+  }
+  const inConvoy = (await client.query(
+    "SELECT 1 FROM convoy_contracts cc JOIN convoys c ON c.id = cc.convoy_id WHERE cc.lead_car_id=$1 AND c.status IN ('loading','transit') LIMIT 1",
+    [carId],
+  )).rows[0];
+  if (inConvoy) {
+    throw new GameError('convoy_locked', 'That car is running lead escort on an active convoy — collect or cancel it first.');
+  }
+  if (await isCarInOpenGrandPrix(client, carId)) {
+    throw new GameError('unavailable', 'That car is entered in the open Grand Prix — wait until the race settles.');
   }
   const removed = await client.query(
     `DELETE FROM cars
@@ -2140,6 +2211,13 @@ export async function repairDurableTool(
   assertStreetActor(ch, { msgs: { jailed: 'Cannot repair workshop tools from lockup.' } });
   const target = String(itemOrTemplateId || '').trim();
   if (!target) throw new GameError('item_unavailable', 'Select a durable workshop tool to repair.');
+  const atWorkshopDistrict = ch.loc === 'foundry' || ch.loc === 'docks';
+  if (!atWorkshopDistrict) {
+    const homeBonuses = await homeFurnishingBonusesOf(client, String(accountId));
+    if (!(homeBonuses.homeWorkbenchUnlocked && homeBonuses.homeDistrict === ch.loc)) {
+      throw new GameError('location', 'Visit the Foundry or Docks workshop — or use your Deed Home workbench — to repair durable tools.');
+    }
+  }
   const owners = [
     { scope: 'account' as const, id: String(accountId) },
     { scope: 'character' as const, id: String(ch.id) },
@@ -2161,8 +2239,21 @@ export async function repairDurableTool(
   const tplId = String(probe.template_id);
   const spec = durableToolSpecOf(tplId);
   if (!spec) throw new GameError('not_repairable', 'That item does not use workshop tool durability.');
-  const curDur = probe.remaining == null ? spec.maxDurability : Number(probe.remaining);
-  if (curDur >= spec.maxDurability) {
+  let effectiveMaxDur = spec.maxDurability;
+  const maxDurMeta = (await client.query('SELECT props FROM telemetry WHERE id=$1', [`item_max_dur:${probe.id}`])).rows[0];
+  if (maxDurMeta?.props) {
+    try {
+      const parsed = Number(JSON.parse(String(maxDurMeta.props))?.maxDurability || 0);
+      if (Number.isFinite(parsed) && parsed > effectiveMaxDur) {
+        effectiveMaxDur = Math.min(150, Math.floor(parsed));
+      }
+    } catch { /* ignore */ }
+  }
+  if (probe.remaining != null && Number(probe.remaining) > effectiveMaxDur) {
+    effectiveMaxDur = Math.min(150, Math.max(125, Math.floor(Number(probe.remaining))));
+  }
+  const curDur = probe.remaining == null ? effectiveMaxDur : Number(probe.remaining);
+  if (curDur >= effectiveMaxDur) {
     throw new GameError('tool_full', `${ITEM_TEMPLATES[tplId]?.title || tplId} is already at full durability.`);
   }
   const aura = h?.owned?.gangId && ch.loc
@@ -2183,7 +2274,7 @@ export async function repairDurableTool(
   }
   ch.cash = Number(ch.cash) - effectiveCash;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -effectiveCash, reason: 'craft:tool_repair' });
-  const repaired = await repairItemDurability(client, owners, String(probe.id), spec.maxDurability);
+  const repaired = await repairItemDurability(client, owners, String(probe.id), effectiveMaxDur);
   if (!repaired) throw new GameError('item_unavailable', 'Tool could not be repaired.');
   const title = ITEM_TEMPLATES[tplId]?.title || tplId;
   return {
@@ -2198,7 +2289,7 @@ export async function repairDurableTool(
         title,
         durabilityBefore: repaired.durabilityBefore,
         durabilityAfter: repaired.durabilityAfter,
-        maxDurability: spec.maxDurability,
+        maxDurability: effectiveMaxDur,
       },
     },
   };
@@ -2270,6 +2361,14 @@ export async function executeCraftRecipe(client: PoolClientLike, accountId: unkn
           out.templateId,
           out.initialDurability != null ? { initialDurability: out.initialDurability } : {},
         );
+        if (out.initialDurability != null && out.initialDurability > 100) {
+          await client.query(
+            `INSERT INTO telemetry (id, account_id, event, props, at)
+             VALUES ($1, $2, 'item_max_durability', $3, now())
+             ON CONFLICT (id) DO UPDATE SET props=EXCLUDED.props, at=now()`,
+            [`item_max_dur:${minted.id}`, String(accountId), JSON.stringify({ maxDurability: Math.floor(out.initialDurability) })],
+          );
+        }
         created.push({
           ...minted,
           ...(out.initialDurability != null ? { durability: out.initialDurability } : {}),
@@ -2323,7 +2422,7 @@ export const OPERATION_GRAPHS: Readonly<Record<string, OperationGraphDef>> = Obj
     title: 'The Quiet Pier Run',
     description: 'Coordinate lookout, dockhand, and wheelman roles to plan, watch, execute, and slip off Pier Nine under cover of fog.',
     district: 'docks',
-    minimumDistinctAccounts: 1,
+    minimumDistinctAccounts: 3,
     roles: [
       {
         roleId: 'lookout',
@@ -2392,26 +2491,59 @@ interface OperationGroupContext {
   readonly name: string;
 }
 
-async function resolveOperationGroup(db: Queryable, ch: CharacterRecord): Promise<OperationGroupContext> {
-  const crewRow = (await db.query<{ id: string; name: string }>(
-    `SELECT c.id, c.name
-       FROM crew_members m
-       JOIN crews c ON c.id = m.crew_id
-      WHERE m.account_id=$1
-      LIMIT 1`,
-    [ch.account_id],
-  )).rows[0];
-  if (crewRow) return { crewId: String(crewRow.id), scope: 'crew', name: String(crewRow.name) };
-  const gangRow = (await db.query<{ id: string; name: string }>(
-    `SELECT g.id, g.name
-       FROM gang_members gm
-       JOIN gangs g ON g.id = gm.gang_id
-      WHERE gm.character_id=$1
-      LIMIT 1`,
-    [ch.id],
-  )).rows[0];
-  if (gangRow) return { crewId: `family:${gangRow.id}`, scope: 'family', name: String(gangRow.name) };
+async function resolveOperationGroup(
+  db: Queryable,
+  ch: CharacterRecord,
+  requestedScope?: unknown,
+): Promise<OperationGroupContext> {
+  const scopeChoice = safeStr(requestedScope).toLowerCase();
+  if (scopeChoice && scopeChoice !== 'crew' && scopeChoice !== 'family') {
+    throw new GameError('bad_scope', "Operation scope must be 'crew' or 'family'.");
+  }
+  if (!scopeChoice || scopeChoice === 'crew') {
+    const crewRow = (await db.query<{ id: string; name: string }>(
+      `SELECT c.id, c.name
+         FROM crew_members m
+         JOIN crews c ON c.id = m.crew_id
+        WHERE m.account_id=$1
+        LIMIT 1`,
+      [ch.account_id],
+    )).rows[0];
+    if (crewRow) return { crewId: String(crewRow.id), scope: 'crew', name: String(crewRow.name) };
+    if (scopeChoice === 'crew') throw new GameError('no_crew', 'Join a crew before opening a crew-scoped operation.');
+  }
+  if (!scopeChoice || scopeChoice === 'family') {
+    const gangRow = (await db.query<{ id: string; name: string }>(
+      `SELECT g.id, g.name
+         FROM gang_members gm
+         JOIN gangs g ON g.id = gm.gang_id
+        WHERE gm.character_id=$1
+        LIMIT 1`,
+      [ch.id],
+    )).rows[0];
+    if (gangRow) return { crewId: `family:${gangRow.id}`, scope: 'family', name: String(gangRow.name) };
+    if (scopeChoice === 'family') throw new GameError('no_family', 'Join a family before opening a family-scoped operation.');
+  }
   return { crewId: `solo:${ch.account_id}`, scope: 'solo', name: ch.name };
+}
+
+async function isAccountInOperationGroup(db: Queryable, opCrewId: string, accountId: string): Promise<boolean> {
+  if (opCrewId === `solo:${accountId}`) return true;
+  if (opCrewId.startsWith('solo:')) return false;
+  if (opCrewId.startsWith('family:')) {
+    const gangId = opCrewId.slice('family:'.length);
+    return Boolean((await db.query(
+      `SELECT 1 FROM gang_members gm
+         JOIN characters c ON c.id = gm.character_id AND c.alive
+        WHERE gm.gang_id=$1 AND c.account_id=$2
+        LIMIT 1`,
+      [gangId, accountId],
+    )).rows[0]);
+  }
+  return Boolean((await db.query(
+    'SELECT 1 FROM crew_members WHERE crew_id=$1 AND account_id=$2 LIMIT 1',
+    [opCrewId, accountId],
+  )).rows[0]);
 }
 
 async function memberCrewIdsOf(db: Queryable, ch: CharacterRecord): Promise<Set<string>> {
@@ -2552,18 +2684,29 @@ async function buildOperationSharedBoard(
   });
 
   const allStepsDone = (def?.steps || []).length > 0 && (def?.steps || []).every((s) => nodeStateMap.get(s.id)?.state === 'completed');
+  const activeRoleAccounts = new Set<string>();
+  for (const r of roleRows) {
+    if (await isAccountInOperationGroup(db, String(op.crew_id), String(r.account_id))) {
+      activeRoleAccounts.add(String(r.account_id));
+    }
+  }
+  const minAccounts = def?.minimumDistinctAccounts || 1;
   const actions: Array<Record<string, unknown>> = [];
-  if (op.status === 'active' && allStepsDone && (Boolean(myRole) || isOpener)) {
+  if (op.status === 'active' && allStepsDone && canActInGroup && (Boolean(myRole) || isOpener)) {
+    const completeBlocked: Array<Record<string, unknown>> = [];
+    if (activeRoleAccounts.size < minAccounts) {
+      completeBlocked.push({ code: 'insufficient_crew', required: minAccounts, current: activeRoleAccounts.size });
+    }
     actions.push(issuedAction(
       `op:${op.id}:complete`,
       'Complete operation & collect rewards',
       `${base}/complete`,
       {},
-      [],
+      completeBlocked,
       'Closes the completed operation and grants each participating role a Quiet Pier Manifest, +150 respect, and a Hot Loot roll.',
     ));
   }
-  if (isLive && isOpener) {
+  if (isLive && isOpener && canActInGroup) {
     actions.push(issuedAction(
       `op:${op.id}:cancel`,
       'Cancel operation & release escrow',
@@ -2683,7 +2826,13 @@ export async function openWorldGraphOperation(
   if (requestedRoleId && !def.roles.some((r) => r.roleId === requestedRoleId)) {
     throw new GameError('bad_role', `Choose one of: ${def.roles.map((r) => r.roleId).join(', ')}.`);
   }
-  const group = await resolveOperationGroup(client, ch);
+  const group = await resolveOperationGroup(client, ch, opts?.scope);
+  if (def.minimumDistinctAccounts > 1 && group.scope === 'solo') {
+    throw new GameError('no_crew', `Join a crew or family before opening ${def.title} (requires ${def.minimumDistinctAccounts} consenting accounts).`);
+  }
+  if (def.district && ch.loc !== def.district) {
+    throw new GameError('location', `Travel to ${districtName(def.district)} to open ${def.title}.`, { district: def.district });
+  }
 
   const existingLive = (await client.query<WorldOpRow>(
     `SELECT * FROM world_operations
@@ -2746,11 +2895,16 @@ export async function getWorldGraphOperationRoleView(
   db: Queryable,
   accountId: string,
   operationId: unknown,
+  ch: CharacterRecord | null = null,
 ) {
   const id = safeStr(operationId);
   if (!id) return null;
   const op = (await db.query<WorldOpRow>('SELECT * FROM world_operations WHERE id=$1', [id])).rows[0];
   if (!op) return null;
+  const inGroup = ch
+    ? (await memberCrewIdsOf(db, ch)).has(String(op.crew_id))
+    : await isAccountInOperationGroup(db, String(op.crew_id), accountId);
+  if (!inGroup) return null;
   const roleRow = (await db.query<WorldOpRoleRow>(
     'SELECT role_id, account_id, character_id, assigned_at FROM world_operation_roles WHERE operation_id=$1 AND account_id=$2',
     [op.id, accountId],
@@ -2855,6 +3009,9 @@ export async function claimWorldGraphOperationRole(
   const def = resolveOperationDef(op.graph_id);
   const roleDef = def?.roles.find((r) => r.roleId === rId) || null;
   if (!def || !roleDef) throw new GameError('bad_role', 'That role does not exist on this operation.');
+  if (def.district && ch.loc !== def.district) {
+    throw new GameError('location', `Travel to ${districtName(def.district)} to claim a role on ${def.title}.`, { district: def.district });
+  }
 
   const existingAccountRole = (await client.query<{ role_id: string }>(
     'SELECT role_id FROM world_operation_roles WHERE operation_id=$1 AND account_id=$2',
@@ -2868,23 +3025,33 @@ export async function claimWorldGraphOperationRole(
         operationId: op.id,
         roleId: roleDef.roleId,
         operation: await buildOperationSharedBoard(client, op, accountId, true),
-        roleView: await getWorldGraphOperationRoleView(client, accountId, op.id),
+        roleView: await getWorldGraphOperationRoleView(client, accountId, op.id, ch),
       };
     }
     throw new GameError('role_already_claimed', 'Your account already holds another role in this operation.');
   }
 
-  const taken = (await client.query(
-    'SELECT 1 FROM world_operation_roles WHERE operation_id=$1 AND role_id=$2',
+  const taken = (await client.query<{ account_id: string }>(
+    'SELECT account_id FROM world_operation_roles WHERE operation_id=$1 AND role_id=$2',
     [op.id, roleDef.roleId],
   )).rows[0];
-  if (taken) throw new GameError('role_filled', 'That operation role has already been claimed.');
-
-  await client.query(
-    `INSERT INTO world_operation_roles (operation_id, role_id, account_id, character_id)
-     VALUES ($1, $2, $3, $4)`,
-    [op.id, roleDef.roleId, accountId, ch.id],
-  );
+  if (taken) {
+    const holderStillInGroup = await isAccountInOperationGroup(client, String(op.crew_id), String(taken.account_id));
+    if (holderStillInGroup) throw new GameError('role_filled', 'That operation role has already been claimed.');
+    // Reassign in-place to preserve (operation_id, role_id) FK referenced by world_operation_contributions.
+    await client.query(
+      `UPDATE world_operation_roles
+          SET account_id=$3, character_id=$4, assigned_at=now()
+        WHERE operation_id=$1 AND role_id=$2`,
+      [op.id, roleDef.roleId, accountId, ch.id],
+    );
+  } else {
+    await client.query(
+      `INSERT INTO world_operation_roles (operation_id, role_id, account_id, character_id)
+       VALUES ($1, $2, $3, $4)`,
+      [op.id, roleDef.roleId, accountId, ch.id],
+    );
+  }
   await client.query('UPDATE world_operations SET updated_at=now() WHERE id=$1', [op.id]);
   return {
     ok: true,
@@ -2892,9 +3059,11 @@ export async function claimWorldGraphOperationRole(
     operationId: op.id,
     roleId: roleDef.roleId,
     operation: await buildOperationSharedBoard(client, op, accountId, true),
-    roleView: await getWorldGraphOperationRoleView(client, accountId, op.id),
+    roleView: await getWorldGraphOperationRoleView(client, accountId, op.id, ch),
   };
 }
+
+const WORLDGRAPH_OP_STEP_ENERGY = 5;
 
 export async function contributeWorldGraphOperationStep(
   client: PoolClientLike,
@@ -2910,9 +3079,16 @@ export async function contributeWorldGraphOperationStep(
   if (!op || (op.status !== 'forming' && op.status !== 'active')) {
     throw new GameError('operation_unavailable', 'That crew operation is no longer active.');
   }
+  const memberIds = await memberCrewIdsOf(client, ch);
+  if (!memberIds.has(String(op.crew_id))) {
+    throw new GameError('operation_unavailable', 'You are no longer a member of the crew or family running this operation.');
+  }
   const def = resolveOperationDef(op.graph_id);
   const step = def?.steps.find((s) => s.id === stepId) || null;
   if (!def || !step) throw new GameError('operation_step_unavailable', 'No such step on this crew operation.');
+  if (def.district && ch.loc !== def.district) {
+    throw new GameError('location', `Travel to ${districtName(def.district)} to work ${def.title}.`, { district: def.district });
+  }
 
   const myRole = (await client.query<WorldOpRoleRow>(
     'SELECT role_id, account_id, character_id, assigned_at FROM world_operation_roles WHERE operation_id=$1 AND account_id=$2',
@@ -2947,14 +3123,19 @@ export async function contributeWorldGraphOperationStep(
   }
 
   if (step.preferredRole !== myRole.role_id) {
-    const preferredHolder = (await client.query(
-      'SELECT 1 FROM world_operation_roles WHERE operation_id=$1 AND role_id=$2',
+    const preferredHolder = (await client.query<{ account_id: string }>(
+      'SELECT account_id FROM world_operation_roles WHERE operation_id=$1 AND role_id=$2',
       [op.id, step.preferredRole],
     )).rows[0];
-    if (preferredHolder) {
+    if (preferredHolder && await isAccountInOperationGroup(client, String(op.crew_id), String(preferredHolder.account_id))) {
       throw new GameError('role_required', `Only the assigned ${step.preferredRole} can contribute "${step.title}".`);
     }
   }
+
+  if (Number(ch.energy || 0) < WORLDGRAPH_OP_STEP_ENERGY) {
+    throw new GameError('energy', `Contributing to "${step.title}" requires ${WORLDGRAPH_OP_STEP_ENERGY} energy.`);
+  }
+  ch.energy = Number(ch.energy) - WORLDGRAPH_OP_STEP_ENERGY;
 
   if (op.status === 'forming') {
     await client.query(
@@ -3004,16 +3185,36 @@ export async function completeWorldGraphOperation(
   if (!op || op.status !== 'active') {
     throw new GameError('operation_unavailable', 'That crew operation is not ready to complete.');
   }
+  const memberIds = await memberCrewIdsOf(client, ch);
+  if (!memberIds.has(String(op.crew_id))) {
+    throw new GameError('operation_unavailable', 'You are no longer a member of the crew or family running this operation.');
+  }
   const def = resolveOperationDef(op.graph_id);
   if (!def) throw new GameError('operation_unavailable', 'Unknown crew operation package.');
+  if (def.district && ch.loc !== def.district) {
+    throw new GameError('location', `Travel to ${districtName(def.district)} to complete ${def.title}.`, { district: def.district });
+  }
 
-  const roles = (await client.query<WorldOpRoleRow>(
+  const allRoles = (await client.query<WorldOpRoleRow>(
     'SELECT role_id, account_id, character_id, assigned_at FROM world_operation_roles WHERE operation_id=$1 ORDER BY assigned_at ASC',
     [op.id],
   )).rows;
-  const isParticipant = roles.some((r) => String(r.account_id) === accountId) || String(op.opened_by_account_id) === accountId;
-  if (!isParticipant || roles.length === 0) {
+  const activeRoles: WorldOpRoleRow[] = [];
+  for (const r of allRoles) {
+    if (await isAccountInOperationGroup(client, String(op.crew_id), String(r.account_id))) {
+      activeRoles.push(r);
+    }
+  }
+  const isParticipant = activeRoles.some((r) => String(r.account_id) === accountId) || String(op.opened_by_account_id) === accountId;
+  if (!isParticipant || activeRoles.length === 0) {
     throw new GameError('operation_unavailable', 'Only a participating role holder or opener can complete this operation.');
+  }
+  const distinctAccounts = new Set(activeRoles.map((r) => String(r.account_id)));
+  if (distinctAccounts.size < def.minimumDistinctAccounts) {
+    throw new GameError(
+      'insufficient_crew',
+      `${def.title} requires at least ${def.minimumDistinctAccounts} distinct consenting crewmates holding roles.`,
+    );
   }
 
   const doneRows = (await client.query<{ node_id: string }>(
@@ -3026,6 +3227,18 @@ export async function completeWorldGraphOperation(
     throw new GameError('operation_incomplete', `Complete all staged steps first (missing: ${missing.map((m) => m.id).join(', ')}).`);
   }
 
+  const today = dayOf();
+  const eligibleAccountIds = new Set<string>();
+  for (const r of activeRoles) {
+    const pAcctId = String(r.account_id);
+    if (await takeAccountDailyClaim(client, pAcctId, today, 'worldgraph_op', def.graphId)) {
+      eligibleAccountIds.add(pAcctId);
+    }
+  }
+  if (eligibleAccountIds.size === 0) {
+    throw new GameError('daily_cap', `All participating crewmates have already completed ${def.title} today — come back tomorrow.`);
+  }
+
   await client.query(
     `UPDATE world_operations
         SET status='completed', completed_at=now(), close_reason='completed', updated_at=now()
@@ -3034,58 +3247,82 @@ export async function completeWorldGraphOperation(
   );
 
   const rewards: Array<Record<string, unknown>> = [];
-  for (const r of roles) {
+  let callerRespect = 0;
+  for (const r of activeRoles) {
     const pAcctId = String(r.account_id);
-    const pCharId = String(r.character_id);
-    const minted = await mintItem(client, { scope: 'account', id: pAcctId }, 'item:quiet_pier_manifest');
+    const eligible = eligibleAccountIds.has(pAcctId);
+    let targetCharId = String(r.character_id);
+    let grantedRespect = 0;
+    let minted: Record<string, unknown> | null = null;
     let hotLootRoll: Record<string, unknown> | null = null;
-    if (pCharId === ch.id) {
-      gainRespect(h, ch, 150);
-      try {
-        hotLootRoll = await rollActivityHotLoot(client, h, ch, {
-          source: 'worldgraph_op',
-          dropChance: 0.45,
-          pityDelta: 2,
-          minTier: 'uncommon',
-          isHuman: !h?.acct?.agent_flag,
-        }) as Record<string, unknown>;
-      } catch { /* non-blocking */ }
-    } else {
-      const pRow = (await client.query<CharacterRecord>(
-        'SELECT * FROM characters WHERE id=$1 AND alive',
-        [pCharId],
-      )).rows[0];
-      if (pRow) {
-        await client.query('UPDATE characters SET respect = respect + 150 WHERE id=$1 AND alive', [pCharId]);
-        const acctRow = (await client.query<{ agent_flag: boolean }>(
-          'SELECT COALESCE(agent_flag, false) AS agent_flag FROM account_persistent WHERE account_id=$1',
-          [pAcctId],
-        )).rows[0];
+
+    if (eligible) {
+      minted = await mintItem(client, { scope: 'account', id: pAcctId }, 'item:quiet_pier_manifest') as unknown as Record<string, unknown>;
+      if (pAcctId === accountId) {
+        // D3-007: Match caller by accountId so an heir inheriting a dead/retired ancestor's role gets full rewards.
+        targetCharId = String(ch.id);
+        gainRespect(h, ch, 150);
+        grantedRespect = 150;
+        callerRespect = 150;
         try {
-          hotLootRoll = await rollActivityHotLoot(client, null, pRow, {
+          hotLootRoll = await rollActivityHotLoot(client, h, ch, {
             source: 'worldgraph_op',
             dropChance: 0.45,
             pityDelta: 2,
             minTier: 'uncommon',
-            isHuman: !acctRow?.agent_flag,
+            isHuman: !h?.acct?.agent_flag,
           }) as Record<string, unknown>;
         } catch { /* non-blocking */ }
-        await notify(client, pCharId, 'worldgraph_op_complete', {
-          operationId: op.id,
-          title: def.title,
-          roleId: r.role_id,
-          respect: 150,
-          itemTemplateId: 'item:quiet_pier_manifest',
-          itemId: minted.id,
-        });
+      } else {
+        // D3-007: Resolve current living character (heir) for the participating account rather than stale role.character_id.
+        const pRow = (await client.query<CharacterRecord>(
+          'SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+          [pAcctId],
+        )).rows[0];
+        if (pRow) {
+          targetCharId = String(pRow.id);
+          const updatedP = (await client.query<CharacterRecord>(
+            'UPDATE characters SET respect = respect + 150 WHERE id=$1 AND alive RETURNING id, respect, alive',
+            [pRow.id],
+          )).rows[0];
+          if (updatedP) await recordDeedBenefitEligibility(client, updatedP);
+          grantedRespect = 150;
+          const acctRow = (await client.query<{ agent_flag: boolean }>(
+            'SELECT COALESCE(agent_flag, false) AS agent_flag FROM account_persistent WHERE account_id=$1',
+            [pAcctId],
+          )).rows[0];
+          try {
+            hotLootRoll = await rollActivityHotLoot(client, null, pRow, {
+              source: 'worldgraph_op',
+              dropChance: 0.45,
+              pityDelta: 2,
+              minTier: 'uncommon',
+              isHuman: !acctRow?.agent_flag,
+            }) as Record<string, unknown>;
+          } catch { /* non-blocking */ }
+          await notify(client, pRow.id, 'worldgraph_op_complete', {
+            operationId: op.id,
+            title: def.title,
+            roleId: r.role_id,
+            respect: 150,
+            itemTemplateId: 'item:quiet_pier_manifest',
+            itemId: minted.id,
+          });
+        }
+      }
+      if (targetCharId !== String(r.character_id)) {
+        await client.query(
+          'UPDATE world_operation_roles SET character_id=$3 WHERE operation_id=$1 AND role_id=$2',
+          [op.id, r.role_id, targetCharId],
+        );
       }
     }
     rewards.push({
       accountId: pAcctId,
-      characterId: pCharId,
+      characterId: targetCharId,
       roleId: r.role_id,
-      respect: 150,
-      item: minted,
+      respect: grantedRespect,
+      ...(minted ? { item: minted } : { dailyCapped: true }),
       ...(hotLootRoll ? { hotLoot: hotLootRoll } : {}),
     });
   }
@@ -3096,7 +3333,7 @@ export async function completeWorldGraphOperation(
     op: 'worldgraph_op_complete',
     operationId: op.id,
     title: def.title,
-    respect: 150,
+    respect: callerRespect,
     rewards,
     operation: await buildOperationSharedBoard(client, freshOp, accountId, true),
   };
@@ -3106,18 +3343,30 @@ export async function cancelWorldGraphOperation(
   client: PoolClientLike,
   accountId: string,
   operationId: unknown,
+  ch: CharacterRecord | null = null,
 ) {
   const opId = safeStr(operationId);
-  const res = await client.query<{ id: string }>(
-    `UPDATE world_operations
-        SET status='canceled', canceled_at=now(), close_reason='canceled', updated_at=now()
+  const op = (await client.query<WorldOpRow>(
+    `SELECT * FROM world_operations
       WHERE id=$1 AND opened_by_account_id=$2 AND status IN ('forming','active')
-      RETURNING id`,
+      FOR UPDATE`,
     [opId, accountId],
-  );
-  if (!res.rowCount) {
+  )).rows[0];
+  if (!op) {
     throw new GameError('operation_unavailable', 'Only the operation opener can cancel an active or forming crew operation.');
   }
+  if (ch) {
+    const memberIds = await memberCrewIdsOf(client, ch);
+    if (!memberIds.has(String(op.crew_id))) {
+      throw new GameError('operation_unavailable', 'You are no longer a member of the crew or family running this operation.');
+    }
+  }
+  await client.query(
+    `UPDATE world_operations
+        SET status='canceled', canceled_at=now(), close_reason='canceled', updated_at=now()
+      WHERE id=$1`,
+    [opId],
+  );
   const escrows = (await client.query<{
     item_id: string;
     depositor_scope: string;
@@ -3522,7 +3771,14 @@ export async function getHomeInterior(pool: Queryable, ch: CharacterRecord, rawH
           LIMIT 1`,
         [other.name_lc, other.home_authority_token || '', ch.account_id, ch.id],
       )).rows[0];
-      if (other.account_id === ch.account_id || Boolean(invited)) deed = other;
+      if (other.account_id === ch.account_id) {
+        deed = other;
+      } else if (invited) {
+        if (String(ch.loc) !== String(other.district)) {
+          throw new GameError('location', `Travel to ${other.district} to visit ${other.name}.`, { district: other.district });
+        }
+        deed = other;
+      }
     }
   }
   const mine = Boolean(deed && deed.account_id === ch.account_id);
@@ -3666,6 +3922,9 @@ export async function storeHomeItem(
         [ch.account_id],
       )).rows[0];
   if (!deed) throw new GameError('no_deed', 'Claim an in-game street deed first.');
+  if (ch.loc !== deed.district) {
+    throw new GameError('location', `Travel to ${deed.district} to store items in this deed room.`, { district: deed.district });
+  }
   if (!deed.home_authority_token) throw new GameError('home_not_activated', 'Activate your deed home interior first.');
   const room = (await client.query(
     'SELECT * FROM city_home_rooms WHERE home_key=$1 AND authority_token=$2 FOR UPDATE',
@@ -3797,12 +4056,32 @@ export async function updateHomeLayout(ch: CharacterRecord, body: DomainValue, c
         [ch.account_id],
       )).rows[0];
   if (!deed) throw new GameError('no_deed', 'Claim an in-game street deed first.');
+  if (ch.loc !== deed.district) {
+    throw new GameError('location', `Travel to ${deed.district} to remodel this deed room.`, { district: deed.district });
+  }
   if (!deed.home_authority_token) throw new GameError('home_not_activated', 'Activate your deed home interior first.');
   const room = (await client.query(
     'SELECT * FROM city_home_rooms WHERE home_key=$1 AND authority_token=$2 FOR UPDATE',
     [deed.name_lc, deed.home_authority_token],
   )).rows[0];
   if (!room) throw new GameError('home_not_activated', 'Activate your deed home interior first.');
+  const nextBonuses = computeHomeRoomBonuses(furnishings, String(deed.district));
+  const compoundSynergy = await compoundSynergyOf(client, ch.account_id);
+  const deedFootprint = await deedFootprintOf(client, String(ch.account_id), String(deed.district));
+  const nextStorageCap = nextBonuses.storageCapacity
+    + (compoundSynergy.active ? compoundSynergy.extraStorageSlots : 0)
+    + deedFootprint.extraStorageSlots;
+  const storedCount = Number((await client.query<{ n: string }>(
+    `SELECT COUNT(*)::int AS n FROM item_instances
+      WHERE owner_scope='account' AND owner_id=$1 AND state='stored'`,
+    [ch.account_id],
+  )).rows[0]?.n || 0);
+  if (storedCount > nextStorageCap) {
+    throw new GameError(
+      'storage_over_capacity',
+      `Retrieve ${storedCount - nextStorageCap} stored item(s) before removing storage furnishings (${storedCount} stored, new capacity ${nextStorageCap}).`,
+    );
+  }
   const nextRevision = Math.max(1, Number(room.revision || 1)) + 1;
   const nextLayoutRevision = Math.max(1, Number(room.layout_revision || 1)) + 1;
   const layoutJson = JSON.stringify(furnishings);
@@ -3979,19 +4258,24 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
   }
   const actFurnishings = safeParseFurnishings(act.layout_json);
   const actBonuses = computeHomeRoomBonuses(actFurnishings, String(act.district));
+  const today = dayOf();
+  // D3-002: Gate guest progression rewards (nerve, energy, trophy_case respect, Hot Loot pity) behind
+  // !buffAlreadyActive AND a bounded per-account daily cap (3/day) so re-hosting cannot farm infinite progression.
+  const guestRewardEligible = !buffAlreadyActive
+    && await takeBoundedAccountDailyClaim(client, String(ch.account_id), today, 'home_puzzle_guest', String(act.id), 3);
   const lvl = levelOf(Number(ch.respect || 0));
   const maxN = h?.owned
     ? nerveCapOf(lvl, h.owned.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned.curator100?.has?.('crimes') ? 2 : 0)
     : Math.max(Number(ch.nerve || 0), nerveCapOf(lvl));
   const nerveBefore = Number(ch.nerve || 0);
-  const nextNerve = buffAlreadyActive ? nerveBefore : Math.max(nerveBefore, Math.min(maxN, nerveBefore + 4));
+  const nextNerve = guestRewardEligible ? Math.max(nerveBefore, Math.min(maxN, nerveBefore + 4)) : nerveBefore;
   const nerveGained = Math.max(0, Math.round(nextNerve - nerveBefore));
   if (nerveGained > 0) {
     ch.nerve = nextNerve;
     await client.query('UPDATE characters SET nerve=$2 WHERE id=$1', [ch.id, nextNerve]);
   }
   let energyGained = 0;
-  if (actBonuses.guestSolveEnergyBonus > 0 && !buffAlreadyActive) {
+  if (actBonuses.guestSolveEnergyBonus > 0 && guestRewardEligible) {
     const maxE = h?.owned
       ? energyCapOf(lvl, assetEnergyCap(h.owned.assets || []), h.owned.disciplines, ladderFx(h.acct, 'energy'))
       : Math.max(Number(ch.energy || 0), energyCapOf(lvl));
@@ -4004,11 +4288,15 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
     }
   }
   let guestRespectGained = 0;
-  if (actBonuses.solveRespectBonus > 0) {
+  if (actBonuses.solveRespectBonus > 0 && guestRewardEligible) {
     guestRespectGained = actBonuses.solveRespectBonus;
     if (h) gainRespect(h, ch, guestRespectGained);
     else ch.respect = Number(ch.respect || 0) + guestRespectGained;
-    await client.query('UPDATE characters SET respect=$2 WHERE id=$1', [ch.id, Number(ch.respect)]);
+    const updatedGuest = (await client.query<CharacterRecord>(
+      'UPDATE characters SET respect=$2 WHERE id=$1 AND alive RETURNING id, respect, alive',
+      [ch.id, Number(ch.respect)],
+    )).rows[0];
+    if (updatedGuest) await recordDeedBenefitEligibility(client, updatedGuest);
   }
   const sharpUntil = new Date(Math.max(
     ch.city_drill_sharp_until ? new Date(String(ch.city_drill_sharp_until)).getTime() : 0,
@@ -4017,16 +4305,35 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
   ch.city_drill_sharp_until = sharpUntil;
   await client.query('UPDATE characters SET city_drill_sharp_until=$2 WHERE id=$1', [ch.id, sharpUntil]);
   let hotLootPity: unknown = null;
-  if (!buffAlreadyActive) {
+  if (guestRewardEligible) {
     try { hotLootPity = await addHotLootPity(client, ch.id, 2, h?.owned); } catch { /* non-blocking */ }
   }
   // Reward the Deed Home Host (100% §10.4 cash-neutral: respect + energy + Hot Loot pity + notification)
+  // D3-002 + D3-020 + D3-010: Skip host rewards while host is jailed/hosp/safe/witpro, cap host rewards
+  // at 1 payout per guest per day and 2 payouts per day total, and record deed benefit eligibility on L25 crossing.
   let hostReward: Record<string, unknown> | null = null;
-  const hostRow = (await client.query<{ id: string; account_id: string; respect: string | number; energy: string | number }>(
-    'SELECT id, account_id, respect, energy FROM characters WHERE id=$1 AND alive FOR UPDATE',
+  const hostRow = (await client.query<{
+    id: string;
+    account_id: string;
+    respect: string | number;
+    energy: string | number;
+    jail_until: string | Date | null;
+    hosp_until: string | Date | null;
+    safe_until: string | Date | null;
+    witpro_until: string | Date | null;
+  }>(
+    'SELECT id, account_id, respect, energy, jail_until, hosp_until, safe_until, witpro_until FROM characters WHERE id=$1 AND alive FOR UPDATE',
     [act.host_character_id],
   )).rows[0];
-  if (hostRow) {
+  const hostUnavailable = !hostRow
+    || jailed(hostRow)
+    || hospitalized(hostRow)
+    || safeHoused(hostRow)
+    || witproActive(hostRow);
+  const hostRewardEligible = !hostUnavailable
+    && await takeAccountDailyClaim(client, String(hostRow.account_id), today, 'home_puzzle_host_guest', String(ch.account_id))
+    && await takeBoundedAccountDailyClaim(client, String(hostRow.account_id), today, 'home_puzzle_host', `${act.id}:${ch.account_id}`, 2);
+  if (hostRow && hostRewardEligible) {
     const hostRespectGained = 40 + actBonuses.solveRespectBonus;
     const hostDiscRows = (await client.query<{ discipline: string; xp: string | number }>(
       'SELECT discipline, xp FROM character_disciplines WHERE character_id=$1',
@@ -4047,10 +4354,11 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
     const hostEnergyBefore = Number(hostRow.energy || 0);
     const hostNextEnergy = Math.max(hostEnergyBefore, Math.min(hostMaxE, hostEnergyBefore + 6));
     const hostEnergyGained = Math.max(0, Math.round(hostNextEnergy - hostEnergyBefore));
-    await client.query(
-      'UPDATE characters SET respect = respect + $2, energy = $3 WHERE id=$1 AND alive',
+    const updatedHost = (await client.query<CharacterRecord>(
+      'UPDATE characters SET respect = respect + $2, energy = $3 WHERE id=$1 AND alive RETURNING id, respect, alive',
       [hostRow.id, hostRespectGained, hostNextEnergy],
-    );
+    )).rows[0];
+    if (updatedHost) await recordDeedBenefitEligibility(client, updatedHost);
     let hostHotLootPity: unknown = null;
     try { hostHotLootPity = await addHotLootPity(client, hostRow.id, 1); } catch { /* non-blocking */ }
     await notify(client, hostRow.id, 'home_puzzle_host_reward', {
@@ -5048,7 +5356,7 @@ export async function districtStandingOf(
   );
   const keepsakeRes = await db.query<{ template_id: string }>(
     `SELECT template_id FROM item_instances
-      WHERE state='active' AND definition_hash IS NULL AND template_id=$3
+      WHERE state IN ('active', 'stored') AND definition_hash IS NULL AND template_id=$3
         AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))
       LIMIT 1`,
     [ch.account_id, ch.id, `item:district_${id}_keepsake`],
@@ -5091,7 +5399,7 @@ export async function districtStandingBoard(db: Queryable, ch: CharacterRecord) 
   );
   const keepsakeRes = await db.query<{ template_id: string }>(
     `SELECT template_id FROM item_instances
-      WHERE state='active' AND definition_hash IS NULL AND template_id LIKE 'item:district_%_keepsake'
+      WHERE state IN ('active', 'stored') AND definition_hash IS NULL AND template_id LIKE 'item:district_%_keepsake'
         AND ((owner_scope='account' AND owner_id=$1) OR (owner_scope='character' AND owner_id=$2))`,
     [ch.account_id, ch.id],
   );

@@ -2,7 +2,8 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnerRef, Poo
 // Business Empire — the PREMIUM, acquired-later personal front layer. Distinct from the flat
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, characterStatPerks, effectiveStat, skillMult, trunkCap, bumpMastery, masteryFx, withCharacter } from './game.ts';
-import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, SPEAKEASY, deedCornerOwed, deedController, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, weekOf, priceBlock, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, seasonActFx, activeSyndicateSynergies, dynastyCrownPerksOf, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
+import { CONSTANTS, M3, DISTRICTS, districtName, BUSINESSES, SKILLS, BUSINESS_EMPIRE, RIVALS, POPULATION, CRIME_SYNERGY, SPEAKEASY, KITCHEN, deedCornerOwed, deedController, hasActiveInsideTip, bloodlineDoctrineOf, businessOf, businessTierOf, businessMaxTier, businessAssessedValue, launderRankOf, levelOf, dayOf, weekOf, priceBlock, pathFx, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, seasonActFx, activeSyndicateSynergies, dynastyCrownPerksOf, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
+import { takeAccountDailyClaim } from './accountdaily.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { activeOrdinance } from './commission.ts';
 import { recordRival, revengeOwed } from './rivals.ts';
@@ -406,6 +407,7 @@ export async function setBusinessDefiance(ch: CharacterRecord, bizId: DomainValu
 }
 
 export async function collectBusiness(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', "You can't collect from your fronts while in lockup.");
   if (safeHoused(ch)) throw new GameError('safe', "Nobody hands the take to a ghost — collection waits until you surface.");
   if (witproActive(ch)) throw new GameError('witpro', "Nobody hands the take to a ghost in witness protection — surface first.");
   const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY id FOR UPDATE', [ch.id])).rows;
@@ -470,6 +472,7 @@ export async function collectBusiness(ch: CharacterRecord, client: PoolClientLik
 
 export async function sweepSafeBusinesses(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue) {
   const safeOnly = !opts || opts.safeOnly !== false;
+  if (jailed(ch)) throw new GameError('jailed', "You can't collect from your fronts while in lockup.");
   if (safeHoused(ch)) throw new GameError('safe', "Nobody hands the take to a ghost — collection waits until you surface.");
   if (witproActive(ch)) throw new GameError('witpro', "Nobody hands the take to a ghost in witness protection — surface first.");
   const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY id FOR UPDATE', [ch.id])).rows;
@@ -642,6 +645,7 @@ async function settlePad(ch: CharacterRecord, rows: DomainValue, client: PoolCli
 }
 
 export async function payBusinessUpkeep(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, limits: DomainValue = null) {
+  if (jailed(ch)) throw new GameError('jailed', "You can't square the pad from lockup.");
   if (limits && (!Number.isSafeInteger(limits.maxCash) || limits.maxCash < 0
       || !Number.isSafeInteger(limits.minimumReserve) || limits.minimumReserve < 0))
     throw new GameError('business_budget', 'Use bounded upkeep spending limits.');
@@ -763,6 +767,9 @@ async function extortFront(ch: CharacterRecord, victim: CharacterRecord, busines
     throw new GameError('feds_watching', 'The Bureau is parked outside that front — too hot to shake down.');
   }
   const frontDist = r.district || victim.loc || ch.loc;
+  if (ch.loc !== frontDist) {
+    throw new GameError('district', `Be in ${districtName(frontDist)} to lean on that front.`, { district: frontDist });
+  }
   const visitCool = coolLeft(new Date(r.shakedown_at).getTime() + CONSTANTS.SHAKEDOWN_CD_MS);
   if (visitCool)
     throw new GameError('cooldown', `That front just had a visit — let the dust settle for ${coolWait(visitCool)}.`, { cooldownSeconds: visitCool });
@@ -1018,8 +1025,18 @@ export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue
     }
   }
   let drugEntry: DomainValue = null;
+  let drugUnitsNeeded = STOCK_LOT_UNITS;
   if (!goodUsed && !requestedGood && Array.isArray(h.owned.stash)) {
-    drugEntry = h.owned.stash.find((s: DomainValue) => (!requestedDrug || s.drug_id === requestedDrug) && Number(s.qty) >= STOCK_LOT_UNITS) || null;
+    drugEntry = h.owned.stash.find((s: DomainValue) => {
+      if (requestedDrug && s.drug_id !== requestedDrug) return false;
+      const effQ = Math.min(1, Math.max(KITCHEN.CUT_FLOOR, Number(s.quality || 1)));
+      const need = Math.ceil(STOCK_LOT_UNITS / effQ);
+      return Number(s.qty) >= need;
+    }) || null;
+    if (drugEntry) {
+      const effQ = Math.min(1, Math.max(KITCHEN.CUT_FLOOR, Number(drugEntry.quality || 1)));
+      drugUnitsNeeded = Math.ceil(STOCK_LOT_UNITS / effQ);
+    }
   }
   const CONTRABAND_STOCK_BOOK = 2500;
   let usedContraband = false;
@@ -1046,7 +1063,7 @@ export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue
     h.owned.cargo[goodUsed] = left;
     await setCargo(client, ch.id, goodUsed, left);
   } else if (drugEntry) {
-    drugEntry.qty = Math.max(0, Number(drugEntry.qty) - STOCK_LOT_UNITS);
+    drugEntry.qty = Math.max(0, Number(drugEntry.qty) - drugUnitsNeeded);
   } else if (usedContraband) {
     ch.contraband = Math.max(0, Number(ch.contraband || 0) - CONTRABAND_STOCK_BOOK);
     await client.query('UPDATE characters SET contraband=$2 WHERE id=$1', [ch.id, ch.contraband]);
@@ -1067,7 +1084,7 @@ export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue
     kind: r.kind,
     kindName: businessOf(r.kind)?.name || r.kind,
     supplied: goodUsed || drugEntry?.drug_id || 'contraband',
-    qty: usedContraband ? CONTRABAND_STOCK_BOOK : STOCK_LOT_UNITS,
+    qty: usedContraband ? CONTRABAND_STOCK_BOOK : (drugEntry ? drugUnitsNeeded : STOCK_LOT_UNITS),
     collected: banked,
     ...(protectionPaid > 0 ? { protectionPaid } : {}),
     ...(garnished > 0 ? { garnished } : {}),
@@ -1106,8 +1123,18 @@ export async function stockAlliedBusiness(ch: CharacterRecord, ally: CharacterRe
     }
   }
   let drugEntry: DomainValue = null;
+  let drugUnitsNeeded = STOCK_LOT_UNITS;
   if (!goodUsed && !requestedGood && Array.isArray(h.owned.stash)) {
-    drugEntry = h.owned.stash.find((s: DomainValue) => (!requestedDrug || s.drug_id === requestedDrug) && Number(s.qty) >= STOCK_LOT_UNITS) || null;
+    drugEntry = h.owned.stash.find((s: DomainValue) => {
+      if (requestedDrug && s.drug_id !== requestedDrug) return false;
+      const effQ = Math.min(1, Math.max(KITCHEN.CUT_FLOOR, Number(s.quality || 1)));
+      const need = Math.ceil(STOCK_LOT_UNITS / effQ);
+      return Number(s.qty) >= need;
+    }) || null;
+    if (drugEntry) {
+      const effQ = Math.min(1, Math.max(KITCHEN.CUT_FLOOR, Number(drugEntry.quality || 1)));
+      drugUnitsNeeded = Math.ceil(STOCK_LOT_UNITS / effQ);
+    }
   }
   if (!goodUsed && !drugEntry) {
     throw new GameError('no_stock', `Stocking an allied venue requires ${STOCK_LOT_UNITS} units of hospitality cargo or cooked stash.`);
@@ -1117,7 +1144,7 @@ export async function stockAlliedBusiness(ch: CharacterRecord, ally: CharacterRe
     h.owned.cargo[goodUsed] = left;
     await setCargo(client, ch.id, goodUsed, left);
   } else if (drugEntry) {
-    drugEntry.qty = Math.max(0, Number(drugEntry.qty) - STOCK_LOT_UNITS);
+    drugEntry.qty = Math.max(0, Number(drugEntry.qty) - drugUnitsNeeded);
   }
   const chefSignature = ch.path === 'kitchen' && levelOf(Number(ch.respect)) >= 25;
   const durationMs = chefSignature ? 18 * 3600 * 1000 : STOCK_DURATION_MS;
@@ -1138,7 +1165,7 @@ export async function stockAlliedBusiness(ch: CharacterRecord, ally: CharacterRe
     kind: r.kind,
     kindName: businessOf(r.kind)?.name || r.kind,
     supplied: goodUsed || drugEntry?.drug_id,
-    qty: STOCK_LOT_UNITS,
+    qty: drugEntry ? drugUnitsNeeded : STOCK_LOT_UNITS,
     stockedHours: Math.round(durationMs / 3600000),
     kitchenSignature: chefSignature,
   };
@@ -1556,6 +1583,9 @@ async function grantFrontConsumable(client: PoolClientLike, ch: CharacterRecord,
   await client.query('INSERT INTO character_items (character_id, item_id, qty) VALUES ($1,$2,$3)', [ch.id, itemId, cur]);
 }
 
+const FRONT_PRODUCE_ENERGY = 5;
+const FRONT_PRODUCE_DAILY_CAP = 3;
+
 export async function produceAtFrontInTx(
   ch: CharacterRecord,
   businessId: DomainValue,
@@ -1574,6 +1604,7 @@ export async function produceAtFrontInTx(
   const owner: OwnerRef = { scope: 'account', id: String(h.accountId || ch.account_id) };
 
   if (jailed(ch)) throw new GameError('jailed', "Can't run a front workshop from lockup.");
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — can't run a front workshop.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before running a front workshop.');
   if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before running a front workshop.');
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE', [bizId, ch.id])).rows[0];
@@ -1585,7 +1616,13 @@ export async function produceAtFrontInTx(
   if (isCold(r)) throw new GameError('cold', 'Pay the pad before running production at a cold front.');
   if (isTorched(r)) throw new GameError('torched', 'Repair scorched damage before running the back-room workshop.');
 
-  const frontDist = String(r.district || ch.loc || 'docks');
+  const frontDist = String(r.district || 'docks');
+  if (ch.loc !== frontDist) {
+    throw new GameError('district', `Be in ${districtName(frontDist)} to run this front's back-room workshop.`, { district: frontDist });
+  }
+  if (Number(ch.energy || 0) < FRONT_PRODUCE_ENERGY) {
+    throw new GameError('energy', `Running the back-room workshop takes ${FRONT_PRODUCE_ENERGY} energy.`);
+  }
   const pulseRow = (await client.query(
     'SELECT freight_landed FROM district_pulse WHERE district=$1 AND price_block=$2',
     [frontDist, priceBlock()],
@@ -1625,10 +1662,43 @@ export async function produceAtFrontInTx(
   if (!pickCargo) {
     throw new GameError('no_cargo', `Workshop production requires ${prefGoods.length ? `${prefUnits} ${prefGoods.join('/')} or ${stdUnits}` : stdUnits} units of street trade cargo in your trunk.`);
   }
+  const today = dayOf();
+  let produceSlotClaimed = false;
+  for (let slot = 1; slot <= FRONT_PRODUCE_DAILY_CAP; slot++) {
+    if (await takeAccountDailyClaim(client, ch.account_id, today, 'front_produce', `${bizId}:slot_${slot}`)) {
+      produceSlotClaimed = true;
+      break;
+    }
+  }
+  if (!produceSlotClaimed) {
+    throw new GameError('produce_limit', `This front's back-room workshop can run at most ${FRONT_PRODUCE_DAILY_CAP} shifts per day.`);
+  }
+  if (spec.id === 'scrub_papers' || Number(r.scrutiny || 0) >= CONSTANTS.BUSINESS_RAID_THRESHOLD) {
+    const raid = await resolveScrutiny(ch, r, client, h);
+    if (raid.raided) {
+      h.owned.businesses = await businessesOf(client, ch.id);
+      return {
+        ok: true,
+        op: 'business_produce',
+        businessId: bizId,
+        kindName: businessOf(r.kind)?.name || r.kind,
+        product: spec.id,
+        productName: spec.name,
+        raided: true,
+        raid,
+        outputs: [],
+      };
+    }
+  }
+  const curCashAfterRaid = Math.floor(Number(ch.cash || 0));
+  if (curCashAfterRaid < effectiveCashCost) {
+    throw new GameError('cash', `${spec.name} production requires ${usd(effectiveCashCost)} operating cash.`);
+  }
+  ch.energy = Math.max(0, Number(ch.energy || 0) - FRONT_PRODUCE_ENERGY);
   const prevQty = Math.floor(Number(pickCargo.qty));
   const nextQty = prevQty - unitsToConsume;
   const cratesGained = Math.max(0, Number(spec.cratesOut || 0));
-  ch.cash = prevCash - effectiveCashCost;
+  ch.cash = curCashAfterRaid - effectiveCashCost;
   ch.cb = prevCb + cratesGained;
   h.owned.cargo[pickCargo.good_id] = nextQty;
   await setCargo(client, ch.id, pickCargo.good_id, nextQty);
@@ -1938,6 +2008,14 @@ export async function fillB2bOrder(ch: CharacterRecord, orderId: DomainValue, cl
 }
 
 export async function cancelB2bOrder(ch: CharacterRecord, orderId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, {
+    msgs: {
+      jailed: 'Cannot cancel B2B supply orders from lockup.',
+      hosp: "You're laid up under the Doc's care — recover before cancelling B2B supply orders.",
+      safe: 'Surface from the safehouse before cancelling B2B supply orders.',
+      witpro: 'Cannot cancel B2B supply orders from witness protection.',
+    },
+  });
   const order = (await client.query('SELECT * FROM business_b2b_orders WHERE id=$1 FOR UPDATE', [String(orderId || '')])).rows[0];
   if (!order || order.buyer_account !== h.accountId || (order.buyer_character && order.buyer_character !== ch.id)) {
     throw new GameError('not_yours', 'No such B2B supply order under your character.');

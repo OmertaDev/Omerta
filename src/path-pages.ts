@@ -26,7 +26,8 @@ function originOf(value: DomainValue) {
 const money = (amount: DomainValue) => `$${Number(amount).toLocaleString('en-US')}`;
 const days = (milliseconds: DomainValue) => Math.round(Number(milliseconds) / 86_400_000);
 
-function sharedHead({ title, description, canonical, image, accent = '#cda653' }: DomainValue) {
+function sharedHead({ title, description, canonical, image, accent = '#cda653', nonce = '' }: DomainValue) {
+  const nonceAttr = nonce ? ` nonce="${esc(nonce)}"` : '';
   return `<meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>${esc(title)}</title>
@@ -47,7 +48,7 @@ function sharedHead({ title, description, canonical, image, accent = '#cda653' }
 <meta name="twitter:description" content="${esc(description)}">
 <meta name="twitter:image" content="${esc(image)}">
 <link rel="stylesheet" href="/omerta-ui.css?v=20260826">
-<style>:root{--path-accent:${esc(accent)}}</style>`;
+<style${nonceAttr}>:root{--path-accent:${esc(accent)}}</style>`;
 }
 
 function nav({ quiz = false }: DomainValue = {}) {
@@ -155,8 +156,11 @@ function sessionScript() {
 }`;
 }
 
-export function renderPathQuizPage({ baseUrl }: DomainValue = {}) {
+const stylesTag = (nonce = '') => (nonce ? styles.replace('<style>', `<style nonce="${esc(nonce)}">`) : styles);
+
+export function renderPathQuizPage({ baseUrl, nonce = '' }: DomainValue = {}) {
   const origin = originOf(baseUrl);
+  const nonceAttr = nonce ? ` nonce="${esc(nonce)}"` : '';
   const title = 'Which OMERTÀ Path suits you?';
   const description = 'Answer seven questions to find your OMERTÀ Path: Gun, Ledger, Kitchen, Wheel, Shadow, or Ring. Compare each Path’s bonuses, costs, and mastery rates.';
   const canonical = `${origin}/path`;
@@ -167,8 +171,8 @@ export function renderPathQuizPage({ baseUrl }: DomainValue = {}) {
 
   return `<!doctype html>
 <html lang="en"><head>
-${sharedHead({ title, description, canonical, image })}
-${styles}
+${sharedHead({ title, description, canonical, image, nonce })}
+${stylesTag(nonce)}
 </head><body class="public-page" data-page="path-quiz">
 ${nav({ quiz: true })}
 <main id="main" class="path-shell">
@@ -201,7 +205,7 @@ ${nav({ quiz: true })}
   <nav class="path-index" aria-label="Compare all six Paths"><h2>Compare all six Paths</h2><div class="path-index__links">${PATH_MANIFEST.map((path: DomainValue) => `<a href="${path.resultUrl}"><span>${esc(path.archetype)}</span><strong>${esc(path.name)}</strong></a>`).join('')}</div></nav>
 </main>
 <script type="application/json" id="path-questions">${safeJson(questions)}</script>
-<script>
+<script${nonceAttr}>
 ${sessionScript()}
 (function(){
   var questions=JSON.parse(document.getElementById('path-questions').textContent);
@@ -245,10 +249,11 @@ function renderMasteryLane(title: DomainValue, tracks: DomainValue, multiplier: 
 </article>`;
 }
 
-export function renderPathResultPage(id: DomainValue, { baseUrl }: DomainValue = {}) {
+export function renderPathResultPage(id: DomainValue, { baseUrl, nonce = '' }: DomainValue = {}) {
   const path = Object.hasOwn(PATH_BY_ID, id) ? PATH_BY_ID[id] : null;
   if (!path) return null;
   const origin = originOf(baseUrl);
+  const nonceAttr = nonce ? ` nonce="${esc(nonce)}"` : '';
   const title = `${path.copy.resultTitle} | OMERTÀ Path`;
   const canonical = `${origin}${path.resultUrl}`;
   const image = `${origin}${path.shareCard}`;
@@ -257,8 +262,8 @@ export function renderPathResultPage(id: DomainValue, { baseUrl }: DomainValue =
 
   return `<!doctype html>
 <html lang="en"><head>
-${sharedHead({ title, description: path.copy.metaDescription, canonical, image, accent: path.accent })}
-${styles}
+${sharedHead({ title, description: path.copy.metaDescription, canonical, image, accent: path.accent, nonce })}
+${stylesTag(nonce)}
 </head><body class="public-page" data-page="path-result" data-path="${path.id}">
 ${nav()}
 <main id="main" class="path-shell">
@@ -344,7 +349,7 @@ ${nav()}
   <nav class="path-index" aria-label="Compare the other Paths"><h2>Compare the other Paths</h2><div class="path-index__links">${otherPaths.map((other: DomainValue) => `<a href="${other.resultUrl}"><span>${esc(other.archetype)}</span><strong>${esc(other.name)}</strong></a>`).join('')}</div></nav>
 </main>
 <script type="application/json" id="path-result-data">${safeJson({ id: path.id, canonical, shareLine: path.copy.shareLine, pathNames })}</script>
-<script>
+<script${nonceAttr}>
 ${sessionScript()}
 (function(){
   var data=JSON.parse(document.getElementById('path-result-data').textContent);var secondary=new URLSearchParams(location.search).get('secondary');var box=document.querySelector('[data-secondary]');

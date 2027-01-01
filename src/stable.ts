@@ -50,6 +50,36 @@ function parsePacingTactic(raw: unknown): StablePacingTactic {
   throw new GameError('bad_tactic', "Pick a pacing tactic: 'front_run', 'stalk', 'closer', or 'balanced'.");
 }
 
+function parseStoredPacingTactic(raw: unknown): StablePacingTactic {
+  if (raw === 'balanced' || raw === 'front_run' || raw === 'stalk' || raw === 'closer') return raw;
+  return 'balanced';
+}
+
+async function saveRacerDefenseTactic(client: PoolClientLike, racerId: string, tactic: StablePacingTactic | null): Promise<void> {
+  const key = `racer_tactic:${racerId}`;
+  if (!tactic || tactic === 'balanced') {
+    await client.query('DELETE FROM telemetry WHERE id=$1', [key]);
+    return;
+  }
+  const props = JSON.stringify({ tactic });
+  await client.query(
+    `INSERT INTO telemetry (id, account_id, event, props) VALUES ($1, NULL, 'racer_tactic', $2)
+     ON CONFLICT (id) DO UPDATE SET props = EXCLUDED.props, at = now()`,
+    [key, props],
+  );
+}
+
+async function loadRacerDefenseTactic(client: PoolClientLike, racerId: string): Promise<StablePacingTactic> {
+  const row = (await client.query('SELECT props FROM telemetry WHERE id=$1', [`racer_tactic:${racerId}`])).rows[0];
+  if (!row?.props) return 'balanced';
+  try {
+    const parsed = JSON.parse(String(row.props)) as { tactic?: unknown };
+    return parseStoredPacingTactic(parsed.tactic);
+  } catch {
+    return 'balanced';
+  }
+}
+
 function tacticSurfaceMult(tactic: StablePacingTactic, track: StableTrackCondition): number {
   if (tactic === 'balanced') return 1;
   if (tactic === 'front_run') return track === 'sprint_dirt' ? 1.08 : (track === 'mud_clutch' ? 0.96 : 1);
@@ -132,6 +162,7 @@ const racerView = (r: DomainValue) => ({
 // ── BUY a racer — level-gated, one of two kinds, stats rolled in the kind's range. A cash SINK. ──
 export async function buyRacer(ch: CharacterRecord, kind: DomainValue, name: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', "You can't buy stock from a cell.");
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to buy stock.");
   if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (levelOf(Number(ch.respect)) < STABLE.MIN_LEVEL)
@@ -164,6 +195,7 @@ async function myRacer(client: PoolClientLike, ch: CharacterRecord, racerId: Dom
 // ── TRAIN — cash + energy → +1 to a stat, capped. A cash SINK. ──
 export async function trainRacer(ch: CharacterRecord, racerId: DomainValue, stat: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No morning workouts from a cell.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to work the stable.");
   if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const s = String(stat || '').toLowerCase();
@@ -197,16 +229,24 @@ export async function trainRacer(ch: CharacterRecord, racerId: DomainValue, stat
   return { ok: true, id: r.id, name: r.name, stat: s, value: nv, spent: cost, cap, estateMult: estate.stableFormMult, bonusGain, ...(kitUsed ? { cornermanKitUsed: true } : {}) };
 }
 
-export async function listRacer(ch: CharacterRecord, racerId: DomainValue, limit: DomainValue, client: PoolClientLike, _h: ActionContext) {
+export async function listRacer(ch: CharacterRecord, racerId: DomainValue, limit: DomainValue, client: PoolClientLike, _h: ActionContext, tacticInput?: unknown) {
   if (jailed(ch)) throw new GameError('jailed', 'No listing stock from a cell.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to list stock.");
   if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const r = await myRacer(client, ch, racerId);
   const v = parseOptionalInt(limit);
   if (v != null && !(Number.isSafeInteger(v) && v >= STABLE.MIN_STAKE && v <= STABLE.MAX_STAKE))
     throw new GameError('stake', `Match wagers run ${usd(STABLE.MIN_STAKE)}–${usd(STABLE.MAX_STAKE)} (0 clears).`);
+  const defenseTactic = tacticInput !== undefined ? parsePacingTactic(tacticInput) : undefined;
   await client.query('UPDATE racers SET race_limit=$2 WHERE id=$1', [r.id, v]);
-  return { ok: true, id: r.id, name: r.name, raceLimit: v };
+  if (v == null) {
+    await saveRacerDefenseTactic(client, String(r.id), null);
+  } else if (defenseTactic !== undefined) {
+    await saveRacerDefenseTactic(client, String(r.id), defenseTactic);
+  }
+  const activeTactic = v == null ? 'balanced' : (defenseTactic ?? await loadRacerDefenseTactic(client, String(r.id)));
+  return { ok: true, id: r.id, name: r.name, raceLimit: v, tactic: activeTactic };
 }
 
 async function consumeStableTonic(client: PoolClientLike, ch: CharacterRecord, h: ActionContext): Promise<string> {
@@ -333,7 +373,7 @@ export async function matchRace(ch: CharacterRecord, opponent: DomainValue, body
   if (Number(ch.cash) < amt) throw new GameError('cash', 'Not that much in pocket for the wager.');
   if (Number(opponent.cash) < amt) throw new GameError('their_cash', "They can't cover the wager right now.");
   const myTactic = parsePacingTactic(body?.tactic);
-  const theirTactic = parsePacingTactic(body?.opponentTactic);
+  const theirTactic = await loadRacerDefenseTactic(client, String(or.id));
   const trackCondition = trackConditionFromSeed(`match:${dayOf()}`);
   const myEstate = await estateBonusesOf(client, ch.account_id);
   const theirEstate = opponent.account_id ? await estateBonusesOf(client, String(opponent.account_id)) : null;
@@ -374,7 +414,7 @@ export async function matchRace(ch: CharacterRecord, opponent: DomainValue, body
   bus.emit('streets', { type: 'match_race', by: ch.name, racers: `${r.name} v ${or.name}`, amount: pot, win });
   await h.track(client, ch.account_id, 'stable_race', { amt, win, trackCondition, tactic: myTactic });
   return { ok: true, game: 'race', win, wager: amt, rake, net: win ? amt - rake : -amt,
-    trackCondition, trackLabel: TRACK_LABELS[trackCondition], tactic: myTactic,
+    trackCondition, trackLabel: TRACK_LABELS[trackCondition], tactic: myTactic, opponentTactic: theirTactic,
     you: { name: r.name, score: mine }, them: { name: or.name, score: theirs },
     injuredSeconds: win ? 0 : Math.ceil(STABLE.INJURY_MS / 1000),
       circuitCdSeconds: Math.ceil(STABLE.MATCH_CD_MS / 1000),
@@ -401,6 +441,27 @@ export async function breedRacers(ch: CharacterRecord, sireId: DomainValue, damI
   if (!sire || sire.character_id !== ch.id || !dam || dam.character_id !== ch.id)
     throw new GameError('no_racer', 'Both parents must be your own racers.');
   if (sire.kind !== dam.kind) throw new GameError('kind', 'A dog and a horse cannot be bred — match the kind.');
+  if (injured(sire) || injured(dam)) throw new GameError('injured', 'Both parents must be healed before breeding.');
+  const sireCool = coolLeft(sire.stud_at);
+  if (sireCool) throw new GameError('cooldown', `${sire.name} needs ${coolWait(sireCool)} before breeding again.`, { cooldownSeconds: sireCool });
+  const damCool = coolLeft(dam.stud_at);
+  if (damCool) throw new GameError('cooldown', `${dam.name} needs ${coolWait(damCool)} before breeding again.`, { cooldownSeconds: damCool });
+  const activeTrack = (await client.query(
+    'SELECT racer_name FROM track_entries WHERE racer_id IN ($1,$2) AND NOT settled LIMIT 1',
+    [sId, dId],
+  )).rows[0];
+  if (activeTrack) {
+    throw new GameError('entered', `${activeTrack.racer_name} is entered in an unsettled Track card — wait until it settles.`);
+  }
+  const activeFuturity = (await client.query(
+    `SELECT fr.racer_name FROM futurity_runners fr
+       JOIN futurities f ON f.id = fr.futurity_id
+      WHERE fr.racer_id IN ($1,$2) AND f.status='open' LIMIT 1`,
+    [sId, dId],
+  )).rows[0];
+  if (activeFuturity) {
+    throw new GameError('entered', `${activeFuturity.racer_name} is nominated in an open Futurity — wait until it settles.`);
+  }
   if (Number(ch.cash) < STABLE.BREED_COST) throw new GameError('cash', `The stud fee runs ${usd(STABLE.BREED_COST)}.`);
   const k = typeof sire.kind === 'string' ? stableKindOf(sire.kind) : null;
   if (!k) throw new GameError('kind', 'Unknown racer kind.');
@@ -410,6 +471,8 @@ export async function breedRacers(ch: CharacterRecord, sireId: DomainValue, damI
   const stamina = rollPedigreeStat(k, sire.stamina, dam.stamina, parentGen);
   const heart = rollPedigreeStat(k, sire.heart, dam.heart, parentGen);
   ch.cash = Number(ch.cash) - STABLE.BREED_COST;
+  await saveRacerDefenseTactic(client, sId, null);
+  await saveRacerDefenseTactic(client, dId, null);
   await client.query('DELETE FROM racers WHERE id IN ($1,$2)', [sId, dId]); // the parents retire to stud
   const id = crypto.randomUUID();
   await client.query('INSERT INTO racers (id, character_id, kind, name, speed, stamina, heart, generation) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
@@ -427,6 +490,7 @@ const STUD_CD_MS = 12 * 3600 * 1000;
 
 export async function setStudFee(ch: CharacterRecord, racerId: DomainValue, fee: DomainValue, client: PoolClientLike, _h?: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No stud farm business from a cell.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to run the stud barn.");
   if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const r = await myRacer(client, ch, racerId);

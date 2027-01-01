@@ -264,15 +264,22 @@ const addsNoDrift = async (name, action, label) => {
   delete process.env.X_TRUST_USER_TOKEN;
 }
 
-// ═══ FINDING (infra HIGH-1): agent throttle follows the DB flag, not the token ═══
+// ═══ FINDING (infra HIGH-1 + D8-003): agent-key revokes pre-flag JWT AND agent throttle follows the DB flag, not the token ═══
 {
   process.env.RATE_LIMIT = 'on';
   const a = await mk('Sneaky Agent');
   const originalToken = a.token;                                    // pre-flag token, no agent claim
-  await call('POST', '/v1/auth/agent-key', { token: a.token });     // flags the account in the DB
-  // the operator keeps using the ORIGINAL token to try to dodge the harder limit
-  const r1 = await call('POST', '/v1/bank/deposit', { token: originalToken, body: { amount: 1 } });
-  const r2 = await call('POST', '/v1/bank/deposit', { token: originalToken, body: { amount: 1 } });
+  const ak = await call('POST', '/v1/auth/agent-key', { token: a.token });     // flags the account in the DB & rotates token_version
+  assert.equal(ak.code, 200, 'agent-key conversion succeeds');
+  // Pre-conversion human JWT is immediately revoked by token_version rotation (D8-003)
+  const staleTry = await call('POST', '/v1/bank/deposit', { token: originalToken, body: { amount: 1 } });
+  assert.equal(staleTry.code, 401, 'pre-conversion human JWT is revoked after agent-key');
+  // Even a token minted WITHOUT an agent claim still gets throttled by the DB agent_flag
+  const a2 = await mk('Sneaky Flagged');
+  const a2Acct = (await pool.query('SELECT account_id FROM characters WHERE id=$1', [a2.id])).rows[0].account_id;
+  await pool.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [a2Acct]);
+  const r1 = await call('POST', '/v1/bank/deposit', { token: a2.token, body: { amount: 1 } });
+  const r2 = await call('POST', '/v1/bank/deposit', { token: a2.token, body: { amount: 1 } });
   assert.equal(r1.code, 200, 'first agent action allowed');
   assert.equal(r2.code, 429, 'second action within 3s throttled by the DB agent flag, not the token');
   process.env.RATE_LIMIT = 'off';
@@ -285,14 +292,15 @@ const addsNoDrift = async (name, action, label) => {
 {
   const human = await mk('Poller Pete');
   const ag = await mk('Polling Agent');
-  await call('POST', '/v1/auth/agent-key', { token: ag.token }); // flag the agent in the DB
+  const agKey = await call('POST', '/v1/auth/agent-key', { token: ag.token }); // flag the agent in the DB
+  const agToken = agKey.body.token;
   process.env.RATE_LIMIT = 'on';
   const h1 = await call('GET', '/v1/me', { token: human.token });
   const h2 = await call('GET', '/v1/me', { token: human.token });
   assert.equal(h1.code, 200, 'human first GET /v1/me ok');
   assert.equal(h2.code, 200, 'a human is NOT throttled on GETs — console multi-tab loads must not 429');
-  const g1 = await call('GET', '/v1/me', { token: ag.token });
-  const g2 = await call('GET', '/v1/me', { token: ag.token });
+  const g1 = await call('GET', '/v1/me', { token: agToken });
+  const g2 = await call('GET', '/v1/me', { token: agToken });
   assert.equal(g1.code, 200, 'agent first GET /v1/me allowed');
   assert.equal(g2.code, 429, 'agent second GET /v1/me within 3s is throttled — the §10.2 cadence now covers hidden-write reads');
   process.env.RATE_LIMIT = 'off';

@@ -28,6 +28,11 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.post('/v1/races/pinks/:ownerId', { preHandler: auth }, async (req: DomainValue) =>
       G.withTwoCharacters(pool, req.user.sub, req.params.ownerId, (ch: CharacterRecord, opponent: DomainValue, client: PoolClientLike, h: ActionContext) =>
         Races.pinkSlipRace(ch, opponent, { ...(req.body || {}), myCar: req.body?.myCar, theirCar: req.body?.theirCar, nos: req.body?.nos === true }, client, h)));
-    app.post('/v1/races/gp', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Races.enterGrandPrix(ch, req.body?.car, client, h)));
+    app.post('/v1/races/gp', { preHandler: auth }, async (req: DomainValue) => {
+      if (req.body?.nos !== undefined && typeof req.body.nos !== 'boolean') {
+        throw new G.GameError('bad_input', 'The nos flag must be a boolean.');
+      }
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        Races.enterGrandPrix(ch, req.body?.car, client, h, req.body?.nos));
+    });
 }

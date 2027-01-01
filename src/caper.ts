@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { ActionContext, CharacterRecord, PoolClientLike, Queryable } from './types.ts';
-import { GameError, bumpMastery, gainRespect } from './game.ts';
+import { GameError, assertStreetActor, bumpMastery, gainRespect } from './game.ts';
 import { CRIME_FAVOR, DISTRICTS, MARKET_SEED, STREAK, dayOf, districtName, hash01 } from './rules.ts';
 import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 import { activeReferendumEffects } from './referendum.ts';
@@ -427,6 +427,14 @@ export async function startCaperRun(
   client: PoolClientLike,
   h: ActionContext,
 ) {
+  assertStreetActor(ch, {
+    msgs: {
+      jailed: 'No running the Daily Caper from lockup.',
+      hosp: "You're laid up under the Doc's care — recover before running a Caper.",
+      safe: 'Surface from the safehouse before starting a Daily Caper.',
+      witpro: 'No running the Daily Caper under witness protection.',
+    },
+  });
   const today = dayOf();
   const requested = normalizeSeedCode(body.seedCode || body.code);
   let seedCode = dailyCaperSeedOf(today);
@@ -457,9 +465,10 @@ export async function startCaperRun(
     return { ok: true, resumed: true, run: serializeRun(active) };
   }
 
+  const dayStart = new Date(today * 86_400_000);
   const attemptsToday = Number((await client.query(
-    'SELECT COUNT(*) n FROM daily_caper_runs WHERE account_id=$1 AND day=$2',
-    [ch.account_id, today],
+    'SELECT COUNT(*) n FROM daily_caper_runs WHERE account_id=$1 AND started_at >= $2',
+    [ch.account_id, dayStart],
   )).rows[0]?.n || 0);
   if (attemptsToday >= 5) {
     throw new GameError('caper_limit', 'Five caper runs per day — save your nerve for tomorrow’s seed.');
@@ -698,6 +707,14 @@ export async function playCaperStop(
   client: PoolClientLike,
   h: ActionContext,
 ) {
+  assertStreetActor(ch, {
+    msgs: {
+      jailed: 'No running the Daily Caper from lockup.',
+      hosp: "You're laid up under the Doc's care — recover before playing a Caper stop.",
+      safe: 'Surface from the safehouse before playing a Daily Caper stop.',
+      witpro: 'No running the Daily Caper under witness protection.',
+    },
+  });
   const playRaw = String(body.play || body.approach || 'standard').trim().toLowerCase();
   if (playRaw !== 'quiet' && playRaw !== 'standard' && playRaw !== 'loud') {
     throw new GameError('bad_play', "Choose a caper play: 'quiet', 'standard', or 'loud'.");
@@ -877,6 +894,14 @@ export async function pickCaperPerk(
   body: Record<string, unknown>,
   client: PoolClientLike,
 ) {
+  assertStreetActor(ch, {
+    msgs: {
+      jailed: 'No drafting Caper perks from lockup.',
+      hosp: "You're laid up under the Doc's care — recover before drafting Caper perks.",
+      safe: 'Surface from the safehouse before drafting Caper perks.',
+      witpro: 'No drafting Caper perks under witness protection.',
+    },
+  });
   const perkId = String(body.perkId || '').trim();
   const runId = typeof body.runId === 'string' && body.runId.trim() ? body.runId.trim() : null;
   const row = (runId
@@ -928,6 +953,14 @@ export async function cashOutCaper(
   client: PoolClientLike,
   h: ActionContext,
 ) {
+  assertStreetActor(ch, {
+    msgs: {
+      jailed: 'No cashing out a Daily Caper from lockup.',
+      hosp: "You're laid up under the Doc's care — recover before cashing out.",
+      safe: 'Surface from the safehouse before cashing out a Daily Caper.',
+      witpro: 'No cashing out a Daily Caper under witness protection.',
+    },
+  });
   const runId = typeof body.runId === 'string' && body.runId.trim() ? body.runId.trim() : null;
   const row = (runId
     ? await client.query(`SELECT * FROM daily_caper_runs WHERE id=$1 AND account_id=$2 FOR UPDATE`, [runId, ch.account_id])
@@ -938,6 +971,10 @@ export async function cashOutCaper(
 
   if (!row || row.status !== 'active') {
     throw new GameError('no_caper', 'No active Daily Caper run.');
+  }
+  const pendingDraft = safeParseArray<string>(row.draft_json);
+  if (pendingDraft.length > 0) {
+    throw new GameError('draft_pending', 'Pick one of your 3 drafted perks before cashing out.');
   }
   if (Number(row.stop_index) < 2) {
     throw new GameError('too_early', 'Clear at least 2 stops before walking away with the score.');

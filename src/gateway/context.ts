@@ -1564,14 +1564,21 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           if (!good) fail();
           const block = priceBlock();
           if (args.side === 'buy') {
-            const quote = goodsBuyQuote(good.id, ch.loc, args.qty, owned, block);
             const liqRow = (await pool.query(
-              'SELECT price_block, bought, updated_at FROM goods_market_liquidity WHERE good_id=$1 AND district=$2',
+              'SELECT price_block, bought, human_bought, updated_at FROM goods_market_liquidity WHERE good_id=$1 AND district=$2',
               [good.id, ch.loc],
             )).rows[0];
             const bought = liqRow && Number(liqRow.price_block) === block
               ? decayedGoodsCount(liqRow.bought, liqRow.updated_at)
               : 0;
+            const humanBought = liqRow && Number(liqRow.price_block) === block
+              ? decayedGoodsCount(liqRow.human_bought, liqRow.updated_at)
+              : 0;
+            const slippageDepletedBefore = acct?.agent_flag ? bought : Math.min(bought, humanBought);
+            const depletedUnits = slippageDepletedBefore + Math.floor(args.qty / 2);
+            const freightSurge = Boolean((owned?.districtSignals?.pulses || []).some((p: DomainValue) => p.id === 'freight_surge' && p.district === ch.loc));
+            const pulseBuyMult = freightSurge ? 0.97 : 1;
+            const quote = goodsBuyQuote(good.id, ch.loc, args.qty, owned, block, { depletedUnits, pulseBuyMult });
             const stockLimit = acct?.agent_flag
               ? Math.max(0, GOODS_MARKET.STOCK_PER_BLOCK - GOODS_MARKET.HUMAN_RESERVE_UNITS)
               : GOODS_MARKET.STOCK_PER_BLOCK;
@@ -1639,11 +1646,23 @@ export function createContextGateway({ pool }: DomainValue = {}) {
           const ownerLevel = levelOf(Number(ch.respect));
           const nowMs = Date.now();
           const totalUpkeep = bizRows.reduce((sum: number, row: DomainValue) => sum + Math.max(0, Math.floor(Number(upkeepOwed(row, rowPadCount(row, bizRows), nowMs, ownerLevel) || 0))), 0);
-          return { available: bizRows.length > 0 && Number(ch.cash) >= totalUpkeep, action: name, characterId: ch.id, kind: 'business_upkeep', businessCount: bizRows.length, totalUpkeep };
+          return {
+            available: !jailed(ch) && !safeHoused(ch) && !witproActive(ch) && bizRows.length > 0 && Number(ch.cash) >= totalUpkeep,
+            action: name,
+            characterId: ch.id,
+            kind: 'business_upkeep',
+            businessCount: bizRows.length,
+            totalUpkeep,
+          };
         }
         if (args.action === 'syndicate_rounds') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'syndicate_rounds takes no extra parameters.');
-          return { available: true, action: name, characterId: ch.id, kind: 'syndicate_rounds' };
+          return {
+            available: !jailed(ch) && !safeHoused(ch) && !witproActive(ch),
+            action: name,
+            characterId: ch.id,
+            kind: 'syndicate_rounds',
+          };
         }
         if (args.action === 'heal') {
           if (args.amount || args.loanId) fail('gateway_bad_input', 'heal takes no extra parameters.');

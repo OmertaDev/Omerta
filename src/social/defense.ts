@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from '../types.ts';
 // What a marked man can buy — the safehouse and the bodyguard market.
 import { GameError, bus, ledger } from '../game.ts';
-import { M3, CONSTANTS, COMMISSION, HONOR, PACING, levelOf, seasonModOf, usd, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds, witproActive } from '../rules.ts';
+import { M3, CONSTANTS, COMMISSION, HONOR, PACING, levelOf, seasonModOf, usd, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds, witproActive, inHole } from '../rules.ts';
 import { activeDecree } from '../commission.ts';
 import { isMadDog } from '../honor.ts';
 import { fire, npcHit } from './combat.ts';
@@ -10,8 +10,11 @@ import { hospitalized, jailed, now, safeHoused } from './shared.ts';
 
 // ═══════════════════ SAFEHOUSE — EARNABLE DEFENSE (M7 Phase 4) ═══════════════════
 export async function enterSafehouse(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no safehouse reaches solitary.");
   if (jailed(ch)) throw new GameError('jailed', 'No safehouse reaches into lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're already under the Doc's care — recover before going to ground.");
   if (safeHoused(ch)) throw new GameError('safe', "You're already off the grid.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're already under marshal protection — no stacking a safehouse.");
   const cost = Math.max(M3.SAFEHOUSE_COST, Math.floor(Math.max(M3.SAFEHOUSE_COST,
     Math.floor((Number(ch.cash) + Number(ch.bank)) * CONSTANTS.SAFEHOUSE_NW_BPS / 10000))
     * (seasonModOf().safehouseMult || 1)));
@@ -59,14 +62,29 @@ export async function offerBodyguard(ch: CharacterRecord, price: DomainValue, cl
 }
 
 export async function hireBodyguard(ch: CharacterRecord, guard: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no hiring street muscle from solitary.");
   if (jailed(ch)) throw new GameError('jailed', 'Cannot hire a street shadow from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before hiring a bodyguard.");
   if (safeHoused(ch)) throw new GameError('safe', "Cannot hire a bodyguard while you're to ground.");
   if (witproActive(ch)) throw new GameError('witpro', 'No private guards under marshal protection.');
   const price = guard.guard_price != null ? Math.floor(Number(guard.guard_price)) : 0;
   if (!(price > 0)) throw new GameError('not_offering', "They're not in the protection business.");
   if (isMadDog(ch)) throw new GameError('mad_dog', 'No guard alive steps in front of a mad dog. Earn some honor first.');
-  if (ch.guarded_by && ch.guarded_until && new Date(ch.guarded_until) > new Date())
-    throw new GameError('guarded', 'You already have a shadow. One bullet-catcher at a time.');
+  if (ch.guarded_by && ch.guarded_until && new Date(ch.guarded_until) > new Date()) {
+    const curGuard = (await client.query(
+      `SELECT id FROM characters
+        WHERE id=$1 AND alive
+          AND (hosp_until IS NULL OR hosp_until <= now())
+          AND (jail_until IS NULL OR jail_until <= now())
+          AND (safe_until IS NULL OR safe_until <= now())
+          AND (witpro_until IS NULL OR witpro_until <= now())`,
+      [ch.guarded_by],
+    )).rows[0];
+    const curHitsLeft = ch.guard_hits_left != null ? Math.floor(Number(ch.guard_hits_left)) : 1;
+    if (curGuard && curHitsLeft > 0) {
+      throw new GameError('guarded', 'You already have a shadow. One bullet-catcher at a time.');
+    }
+  }
   if (jailed(guard) || hospitalized(guard) || safeHoused(guard) || witproActive(guard))
     throw new GameError('unavailable', "They can't watch your back from where they are.");
   const rawBonus = opts?.hazardBonus != null ? Number(opts.hazardBonus) : 0;
@@ -116,6 +134,38 @@ export async function hireBodyguard(ch: CharacterRecord, guard: DomainValue, cli
     ...(hazardBonus > 0 ? { hazardBonus } : {}),
     until: ch.guarded_until,
     guardSeconds: Math.ceil((ch.guarded_until.getTime() - Date.now()) / 1000),
+  };
+}
+
+export async function dismissBodyguard(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no calls out from solitary.");
+  if (!ch.guarded_by || !ch.guarded_until || new Date(ch.guarded_until) <= new Date()) {
+    throw new GameError('no_guard', 'You have no active bodyguard to dismiss.');
+  }
+  const prevGuardId = String(ch.guarded_by);
+  const priorEsc = (await client.query('SELECT bonus FROM bodyguard_escrow WHERE principal_id=$1 FOR UPDATE', [ch.id])).rows[0] as { bonus?: number | string } | undefined;
+  const priorBonus = Math.max(0, Math.floor(Number(priorEsc?.bonus || 0)));
+  if (priorEsc) {
+    await client.query('DELETE FROM bodyguard_escrow WHERE principal_id=$1', [ch.id]);
+    if (priorBonus > 0) {
+      ch.cash = Number(ch.cash) + priorBonus;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: priorBonus, reason: 'bodyguard:escrow:refund' });
+    }
+  }
+  ch.guarded_by = null;
+  ch.guarded_until = null;
+  ch.guard_hits_left = 0;
+  await client.query('UPDATE characters SET guarded_by=NULL, guarded_until=NULL, guard_hits_left=0 WHERE id=$1', [ch.id]);
+  const prevAlive = (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [prevGuardId])).rows[0];
+  if (prevAlive) {
+    await h.notify(client, prevGuardId, 'bodyguard_dismissed', { by: ch.name }).catch(() => {});
+  }
+  await h.track(client, ch.account_id, 'bodyguard_dismiss', { guard: prevGuardId, escrowRefunded: priorBonus });
+  return {
+    ok: true,
+    op: 'bodyguard_dismiss',
+    releasedGuard: prevGuardId,
+    escrowRefunded: priorBonus,
   };
 }
 

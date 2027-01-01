@@ -54,9 +54,11 @@ export async function goodsLiquidityBoard(client: Queryable, block = priceBlock(
   const humanDepleted = Object.fromEntries(DISTRICTS.map((district: DomainValue) => [district.id,
     Object.fromEntries(GOODS.map((good: DomainValue) => {
       const row = buckets.get(`${district.id}:${good.id}`);
+      const decBought = decayedGoodsCount(row?.bought, row?.updated_at, nowMs);
+      const decSold = decayedGoodsCount(row?.sold, row?.updated_at, nowMs);
       return [good.id, {
-        buy: decayedGoodsCount(row?.human_bought, row?.updated_at, nowMs),
-        sell: decayedGoodsCount(row?.human_sold, row?.updated_at, nowMs),
+        buy: Math.min(decBought, decayedGoodsCount(row?.human_bought, row?.updated_at, nowMs)),
+        sell: Math.min(decSold, decayedGoodsCount(row?.human_sold, row?.updated_at, nowMs)),
       }];
     })),
   ]));
@@ -145,8 +147,8 @@ export async function consumeGoodsLiquidity(client: PoolClientLike, good: Domain
   }
   const depletedBefore = Math.max(0, side === 'buy' ? decBought : decSold);
   const humanDepletedBefore = Math.max(0, side === 'buy' ? decHumanBought : decHumanSold);
-  // Humans pay depth slippage only against human volume so 24/7 agent drainage of 0..210 cannot tax the 40-unit human reserve.
-  const slippageDepletedBefore = opts?.isAgent ? depletedBefore : humanDepletedBefore;
+  // Humans pay depth slippage only against human volume (clamped <= total volume so convoy restocks never invert human advantage).
+  const slippageDepletedBefore = opts?.isAgent ? depletedBefore : Math.min(depletedBefore, humanDepletedBefore);
   const humanDelta = opts?.isAgent ? 0 : qty;
   assertCurrentBlock();
   const taken = qty <= limit ? (side === 'buy' ? await client.query(

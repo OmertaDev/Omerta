@@ -56,13 +56,17 @@ async function signup(name) {
 }
 
 try {
-  // #14: Pre-flag non-agent JWT cannot bypass Consigliere playerOnly once DB agent_flag=true
+  // #14: agent-key rotates token_version (revoking preFlagToken) AND DB agent_flag blocks non-agent JWT on playerOnly gateway routes
   const agentUser = await signup('GatewayAgent');
   const preFlagToken = agentUser.token;
   const agentKeyRes = await call('POST', '/v1/auth/agent-key', { token: preFlagToken, body: {} });
   assert.equal(agentKeyRes.code, 200);
-  const blockedGateway = await call('GET', '/v1/gateway/connections', { token: preFlagToken });
-  assert.equal(blockedGateway.code, 403, 'DB agent_flag blocks pre-flag JWT on playerOnly gateway routes');
+  const revokedPreFlag = await call('GET', '/v1/gateway/connections', { token: preFlagToken });
+  assert.equal(revokedPreFlag.code, 401, 'agent-key rotates token_version and revokes pre-flag JWT');
+  const dbFlagUser = await signup('GatewayDbFlagAgent');
+  await pool.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [dbFlagUser.accountId]);
+  const blockedGateway = await call('GET', '/v1/gateway/connections', { token: dbFlagUser.token });
+  assert.equal(blockedGateway.code, 403, 'DB agent_flag blocks non-agent JWT on playerOnly gateway routes');
   assert.equal(blockedGateway.body.error, 'player_confirmation_required');
 
   // #15 + #16 + #17: Email upgrade requires session/cookie binding, rotates token_version, revokes prior codes, and preserves unverified digest email on login

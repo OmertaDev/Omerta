@@ -1765,7 +1765,6 @@
   // drawn UI icons (the sprite in <body>) — nav chrome only; toasts/options stay text (textContent)
   const ic = (n) => `<svg class="ic" aria-hidden="true"><use href="#i-${n}"/></svg>`;
   let me = null, rules = null, ws = null, session = null;
-  let _businessDesk = null, _businessDeskEpoch = 0;
   let streetActionReadyAt = 0;
   let feedbackUX = null, retroUX = null;
   const uxModules = [];
@@ -4668,7 +4667,6 @@
         $('#action-readiness')?.classList.add('hidden');
       }
       if (['session', 'character', 'player'].includes(kind)) destroyFieldwork();
-      if (['session', 'character'].includes(kind)) destroyBusinessDesk();
       worldChoiceConfirmation?.();
       worldProjection = null; worldFeedback = null;
       worldStatus = 'Refreshing your street…';
@@ -6072,7 +6070,7 @@
   });
   function show(id) {
     if (id !== 'screen-down') downStop();
-    if (id !== 'screen-main') { destroyFieldwork(); destroyBusinessDesk(); clearScopedOperations(); }
+    if (id !== 'screen-main') { destroyFieldwork(); clearScopedOperations(); }
     for (const s of ['screen-auth', 'screen-create', 'screen-main', 'screen-down']) $('#' + s).classList.add('hidden');
     $('#' + id).classList.remove('hidden');
     if (id === 'screen-create') {
@@ -8177,7 +8175,7 @@
   // declarations are hoisted, so this map can name them here.
   const RENDERERS = { start: renderStart, profile: renderProfile, streets: renderStreets, city: renderCity, den: renderDen,
     kitchen: renderKitchen, family: renderFamily, market: renderMarket, pvp: renderPvp, law: renderLaw,
-    garage: renderGarage, empire: renderEmpire, business: renderBusiness, speakeasy: renderSpeakeasy, boxing: renderBoxing,
+    garage: renderGarage, empire: renderEmpire, speakeasy: renderSpeakeasy, boxing: renderBoxing,
     scores: renderScores, loans: renderLoans, portfolio: renderPortfolio, estate: renderEstate,
     life: renderLife, pen: renderPen, wire: renderWire, store: renderStore, races: renderRaces, port: renderPort, stable: renderStable,
     crew: renderCrew, discover: renderDiscover, map: renderMap, deeds: renderDeeds, desk: renderContentDesk, world: renderWorld, fieldwork: renderFieldwork };
@@ -8511,8 +8509,8 @@
         ${role?.consentRequired && mine ? `<div class="desk-consent-control"><span>${mine.consented ? 'Your consent is on the file.' : 'Your role still needs affirmative consent.'}</span><button class="act" type="button" data-desk-consent="${mine.consented ? 'false' : 'true'}">${mine.consented ? 'withdraw consent' : 'give consent'}</button></div>` : ''}</section>` : ''}
       ${instance.status !== 'forming' ? `<section class="desk-section-static"><h3>Evidence and progress</h3>${deskNodeTimeline(instance)}</section>` : ''}
       ${instance.status === 'completed' ? `<section class="desk-section-static"><h3>Your record</h3>${deskList(instance.awards?.mine).length ? `<div class="desk-awards">${instance.awards.mine.map((award) => `<div><span>${esc(award.title || deskWords(award.kind))}</span>${deskStamp(deskWords(award.state), award.state === 'applied' ? 'ready' : 'caution')}</div>`).join('')}</div>` : '<p class="desk-empty-note">This case closed without a personal keepsake.</p>'}
-        ${minePending.length ? '<button class="act prime" type="button" data-desk-claim>claim my case record</button>' : ''}</section>` : deskIssuedActions(instance)}
-      ${instance.status === 'forming' ? `<div class="desk-actions desk-actions--footer"><button class="act risk" type="button" data-desk-leave>${instance.leader ? 'abandon this lobby' : 'leave this lobby'}</button></div>` : ''}
+        ${minePending.length ? '<button class="act prime" type="button" data-desk-claim>view keepsakes in Fieldwork</button>' : ''}</section>` : `${deskIssuedActions(instance)}${(instance.graphId || instance.namespace) ? `<div class="desk-actions"><button class="act prime" type="button" data-desk-open-fieldwork="${esc(instance.graphId || instance.namespace)}">Open live case in Quest Journal →</button></div>` : ''}`}
+      ${instance.status === 'forming' ? `<div class="desk-actions desk-actions--footer"><button class="act risk" type="button" data-desk-leave>open Crew Operations in Fieldwork</button></div>` : ''}
     </article>`;
   }
   function renderDeskCases(board) {
@@ -8572,18 +8570,13 @@
   }
   function deskExchangeDetail(workshop) {
     const exchange = workshop.exchange;
-    const items = deskList(exchange.items);
     const capped = exchange.ownOpenListings >= exchange.maxOpenListingsPerAccount;
-    const canPost = !capped && items.length > 1 && items.some((item) => item.available > 0);
     return `<article class="desk-detail" aria-labelledby="desk-exchange-title">
       <header class="desk-file-head"><div><span class="desk-kicker">Sealed material board · v${fmt(workshop.version)}</span><h2 id="desk-exchange-title">${esc(workshop.title)}</h2></div>${deskStamp(`${fmt(exchange.ownOpenListings)} / ${fmt(exchange.maxOpenListingsPerAccount)} posted`, capped ? 'caution' : 'notice')}</header>
-      <aside class="desk-rule"><b>No cash. No $OMR. Whole lots only.</b><span>Only active-bundle materials named on this board can cross between players. Every fill conserves both sides.</span></aside>
-      <form class="desk-form desk-exchange-form" data-desk-list-exchange>
-        <div class="desk-exchange-builder"><label>You escrow<select name="offeredItemId"${items.length > 1 ? '' : ' disabled'}>${items.map((item) => `<option value="${esc(item.itemId)}" data-available="${fmt(item.available)}">${esc(item.title)} · ${fmt(item.available)} available</option>`).join('')}</select></label><label>Quantity<input type="number" name="offeredQuantity" min="1" max="10000" value="1" inputmode="numeric" required></label><span class="desk-exchange-arrow" aria-hidden="true">for</span><label>You request<select name="requestedItemId"${items.length > 1 ? '' : ' disabled'}>${items.map((item, index) => `<option value="${esc(item.itemId)}"${index === 1 ? ' selected' : ''}>${esc(item.title)}</option>`).join('')}</select></label><label>Quantity<input type="number" name="requestedQuantity" min="1" max="10000" value="1" inputmode="numeric" required></label></div>
-        <div class="desk-actions"><span class="desk-form-note">${canPost ? `Offer remains open for ${fmt(exchange.listingTtlHours)} hours.` : capped ? 'Pull an open offer before posting another.' : 'Collect an exchange-approved lot before posting.'}</span><button class="act prime" type="submit"${canPost ? '' : ' disabled'}>post whole-lot offer</button></div>
-      </form>
+      <aside class="desk-rule"><b>Live Materials Exchange</b><span>List, buy, and cancel salvaged materials directly on the live Fieldwork Materials Exchange (minimum $100 cash listing).</span></aside>
+      <div class="desk-actions"><button class="act prime" type="button" data-desk-open-exchange>Open Materials Exchange in Fieldwork →</button></div>
       <section class="desk-section-static"><div class="desk-section-heading"><h3>Open offers</h3><span>${fmt(deskList(exchange.listings).length)} on the board</span></div>
-        <div class="desk-offers">${deskList(exchange.listings).map((listing) => `<article class="desk-offer"><header><div><span class="desk-kicker">${listing.mine ? 'Your offer' : `Filed by ${esc(listing.seller)}`}</span><b>${esc(deskItemText(listing.offered))} <span aria-hidden="true">for</span> ${esc(deskItemText(listing.requested))}</b></div>${deskStamp(listing.currentVersion ? 'Current bundle' : 'Archived terms', listing.currentVersion ? 'notice' : 'caution')}</header><div class="desk-offer__foot"><span>Expires ${esc(deskWhen(listing.expiresAt))} · ${deskRelative(listing.expiresAt)}</span>${listing.action ? `<button class="act${listing.action.kind === 'fill' ? ' prime' : ''}" type="button" data-desk-exchange-action="${esc(listing.id)}">${listing.action.kind === 'fill' ? 'fill exact barter' : 'cancel and recover'}</button>` : ''}</div>${deskBlockers(listing.blockedBy)}</article>`).join('') || '<div class="desk-empty desk-empty--compact"><b>No live offers.</b><span>Post the first exact-hash material swap for this workshop.</span></div>'}</div>
+        <div class="desk-offers">${deskList(exchange.listings).map((listing) => `<article class="desk-offer"><header><div><span class="desk-kicker">${listing.mine ? 'Your offer' : `Filed by ${esc(listing.seller)}`}</span><b>${esc(deskItemText(listing.offered))} <span aria-hidden="true">for</span> ${esc(deskItemText(listing.requested))}</b></div>${deskStamp(listing.currentVersion ? 'Current bundle' : 'Archived terms', listing.currentVersion ? 'notice' : 'caution')}</header><div class="desk-offer__foot"><span>Expires ${esc(deskWhen(listing.expiresAt))} · ${deskRelative(listing.expiresAt)}</span>${listing.action ? `<button class="act${listing.action.kind === 'fill' ? ' prime' : ''}" type="button" data-desk-exchange-action="${esc(listing.id)}">${listing.action.kind === 'fill' ? 'fill exact barter' : 'cancel and recover'}</button>` : ''}</div>${deskBlockers(listing.blockedBy)}</article>`).join('') || '<div class="desk-empty desk-empty--compact"><b>No live offers.</b><span>Open the Materials Exchange in Fieldwork to post or fill salvaged material listings.</span></div>'}</div>
       </section>
     </article>`;
   }
@@ -8705,67 +8698,61 @@
     panel.querySelectorAll('[data-desk-travel]').forEach((button) => {
       button.onclick = () => travelTo(button.dataset.deskTravel).then(() => reloadContentDesk());
     });
+    const openDeskFieldwork = (graphId = '', view = 'mysteries') => {
+      navigateGameTab('fieldwork', { initialView: view });
+      document.dispatchEvent(new CustomEvent('omerta:fieldwork-navigate', {
+        detail: view === 'operations' ? { view: 'operations', operationId: graphId } : { view, graphId },
+      }));
+    };
+    panel.querySelectorAll('[data-desk-open-fieldwork]').forEach((button) => {
+      button.onclick = () => openDeskFieldwork(button.dataset.deskOpenFieldwork || '', 'mysteries');
+    });
+    panel.querySelectorAll('[data-desk-open-exchange]').forEach((button) => {
+      button.onclick = () => openDeskFieldwork('', 'inventory');
+    });
     const selectedRecord = deskCaseRecords(board).find((record) => record.key === deskState.selectedCase);
     const create = panel.querySelector('[data-desk-create]');
     if (create && selectedRecord?.type === 'experience') {
       deskBindConsent(create);
       create.onsubmit = async (event) => {
         event.preventDefault();
-        const data = new FormData(create);
-        const roleId = String(data.get('roleId') || '');
-        const role = deskRole(selectedRecord.item, roleId);
-        const body = { scopeKind: String(data.get('scopeKind') || ''), roleId };
-        if (role?.consentRequired) body.consent = data.get('consent') === 'on';
-        await deskMutate({ method: 'POST', path: `/v1/content/${encodeURIComponent(selectedRecord.item.namespace)}/instances`, body }, `open ${selectedRecord.item.title}`);
+        const gid = selectedRecord.item.graphId || selectedRecord.item.linkHint?.graphId || selectedRecord.item.namespace;
+        const startPath = typeof selectedRecord.item.linkHint?.apiPath === 'string' && selectedRecord.item.linkHint.apiPath.startsWith('/v1/worldgraph/')
+          ? selectedRecord.item.linkHint.apiPath
+          : (gid ? `/v1/worldgraph/mysteries/${encodeURIComponent(gid)}/start` : '');
+        if (!startPath) { openDeskFieldwork(gid || '', 'mysteries'); return; }
+        const res = await deskMutate({ method: 'POST', path: startPath, body: {} }, `open ${selectedRecord.item.title}`);
+        if (res && res.code < 400) openDeskFieldwork(gid, 'mysteries');
       };
     }
     const join = panel.querySelector('[data-desk-join]');
     if (join && selectedRecord?.type === 'lobby') {
-      deskBindConsent(join);
-      join.onsubmit = async (event) => {
+      join.onsubmit = (event) => {
         event.preventDefault();
-        const data = new FormData(join);
-        const roleId = String(data.get('roleId') || '');
-        const role = deskList(selectedRecord.item.openRoles).find((item) => item.id === roleId);
-        const body = { expectedRevision: selectedRecord.item.revision, roleId };
-        if (role?.consentRequired) body.consent = data.get('consent') === 'on';
-        await deskMutate({ method: 'POST', path: `/v1/content/instances/${encodeURIComponent(selectedRecord.item.id)}/join`, body }, `join ${selectedRecord.item.title}`);
+        openDeskFieldwork(selectedRecord.item.operationId || '', 'operations');
       };
     }
     const instance = selectedRecord?.type === 'instance' ? selectedRecord.item : null;
     if (instance) {
-      const issued = (id) => deskList(instance.actions).find((action) => action.id === id);
+      const gid = instance.graphId || instance.namespace || '';
       panel.querySelectorAll('[data-desk-instance-action]').forEach((button) => {
-        button.onclick = () => deskMutate({ method: 'POST', path: `/v1/content/instances/${encodeURIComponent(instance.id)}/act`, body: { expectedRevision: instance.revision, actionId: button.dataset.deskInstanceAction } }, `start ${instance.title}`);
+        button.onclick = () => openDeskFieldwork(gid, 'mysteries');
       });
       panel.querySelectorAll('[data-desk-solve]').forEach((form) => {
-        form.onsubmit = async (event) => {
+        form.onsubmit = (event) => {
           event.preventDefault();
-          const answer = String(new FormData(form).get('answer') || '').trim();
-          if (!answer) return toast('put an answer on the line first', true);
-          const action = issued(form.dataset.deskSolve);
-          if (!action) return reloadContentDesk();
-          await deskMutate({ method: 'POST', path: `/v1/content/instances/${encodeURIComponent(instance.id)}/act`, body: { expectedRevision: instance.revision, actionId: action.id, answer } }, `answer ${action.title || instance.title}`);
+          openDeskFieldwork(gid, 'mysteries');
         };
       });
       panel.querySelectorAll('[data-desk-choice]').forEach((button) => {
-        button.onclick = async () => {
-          const action = issued(button.dataset.deskChoiceAction);
-          const option = deskList(action?.options).find((item) => item.id === button.dataset.deskChoice);
-          if (!action || !option?.available) return reloadContentDesk();
-          if (!await ask('Put this choice on the permanent record?', option.label, { yes: 'record this choice', no: 'read it again' })) return;
-          await deskMutate({ method: 'POST', path: `/v1/content/instances/${encodeURIComponent(instance.id)}/act`, body: { expectedRevision: instance.revision, actionId: action.id, choiceId: option.id } }, `choose ${option.label}`);
-        };
+        button.onclick = () => openDeskFieldwork(gid, 'mysteries');
       });
       const consent = panel.querySelector('[data-desk-consent]');
-      if (consent) consent.onclick = () => deskMutate({ method: 'POST', path: `/v1/content/instances/${encodeURIComponent(instance.id)}/consent`, body: { expectedRevision: instance.revision, on: consent.dataset.deskConsent === 'true' } }, consent.dataset.deskConsent === 'true' ? 'give story consent' : 'withdraw story consent');
+      if (consent) consent.onclick = () => openDeskFieldwork(instance.operationId || '', 'operations');
       const leave = panel.querySelector('[data-desk-leave]');
-      if (leave) leave.onclick = async () => {
-        if (!await ask(instance.leader ? 'Abandon this lobby?' : 'Leave this lobby?', instance.leader ? 'The forming party closes and every seat is released.' : 'Your seat opens for another member.', { yes: instance.leader ? 'abandon it' : 'leave it', danger: instance.leader })) return;
-        await deskMutate({ method: 'POST', path: `/v1/content/instances/${encodeURIComponent(instance.id)}/leave`, body: { expectedRevision: instance.revision } }, instance.leader ? `abandon ${instance.title}` : `leave ${instance.title}`);
-      };
+      if (leave) leave.onclick = () => openDeskFieldwork(instance.operationId || '', 'operations');
       const claim = panel.querySelector('[data-desk-claim]');
-      if (claim) claim.onclick = () => deskMutate({ method: 'POST', path: `/v1/content/instances/${encodeURIComponent(instance.id)}/claim`, body: { expectedRevision: instance.revision } }, `claim ${instance.title} record`);
+      if (claim) claim.onclick = () => openDeskFieldwork('', 'inventory');
     }
     const workshop = deskWorkshop(board, deskState.view === 'exchange');
     panel.querySelectorAll('[data-desk-work-kind]').forEach((button) => {
@@ -8775,32 +8762,15 @@
         const id = button.dataset.deskWorkId;
         const item = kind === 'active' ? workshop.activeJob
           : deskList(workshop[kind === 'source' ? 'sources' : kind === 'job' ? 'jobs' : kind === 'recipe' ? 'recipes' : 'tools']).find((entry) => entry.id === id);
-        if (!item?.action) return reloadContentDesk();
+        if (!item?.action || String(item.action.path || '').startsWith('/v1/content/')) return reloadContentDesk();
         const verb = kind === 'active' ? `collect ${item.title}` : kind === 'source' ? `collect ${item.title}` : kind === 'job' ? `start ${item.title}` : kind === 'tool' ? `repair ${item.title}` : `craft ${item.title}`;
         return deskMutate(item.action, verb);
       };
     });
-    const listExchange = panel.querySelector('[data-desk-list-exchange]');
-    if (listExchange && workshop?.exchange) {
-      listExchange.onsubmit = async (event) => {
-        event.preventDefault();
-        const data = new FormData(listExchange);
-        const offeredItemId = String(data.get('offeredItemId') || '');
-        const requestedItemId = String(data.get('requestedItemId') || '');
-        const offeredQuantity = Number(data.get('offeredQuantity'));
-        const requestedQuantity = Number(data.get('requestedQuantity'));
-        if (offeredItemId === requestedItemId) return toast('offer and request two different materials', true);
-        const held = deskList(workshop.exchange.items).find((item) => item.itemId === offeredItemId)?.available || 0;
-        if (!Number.isInteger(offeredQuantity) || offeredQuantity < 1 || offeredQuantity > held) return toast(`you only have ${fmt(held)} of that material available`, true);
-        if (!Number.isInteger(requestedQuantity) || requestedQuantity < 1) return toast('request at least one material', true);
-        const body = { expectedContentHash: workshop.contentHash, offeredItemId, offeredQuantity, requestedItemId, requestedQuantity };
-        await deskMutate({ method: 'POST', path: `/v1/content/${encodeURIComponent(workshop.namespace)}/exchange/list`, body }, 'post authored material offer');
-      };
-    }
     panel.querySelectorAll('[data-desk-exchange-action]').forEach((button) => {
       button.onclick = () => {
         const listing = deskList(workshop?.exchange?.listings).find((item) => item.id === button.dataset.deskExchangeAction);
-        if (!listing?.action) return reloadContentDesk();
+        if (!listing?.action || String(listing.action.path || '').startsWith('/v1/content/')) return openDeskFieldwork('', 'inventory');
         return deskMutate(listing.action, listing.action.kind === 'fill' ? `fill ${deskItemText(listing.offered)} barter` : 'cancel authored material offer');
       };
     });
@@ -10015,66 +9985,6 @@
     const rendered = setTab(tab);
     if (gym) Promise.resolve(rendered).then(() => { if (currentTab === tab) spotlight('[data-sect="streets-train"]'); });
     $('#tab-' + tab)?.focus({ preventScroll: true });
-  }
-
-  function destroyBusinessDesk() { _businessDeskEpoch++; _businessDesk?.destroy(); _businessDesk = null; }
-  let _businessRenderSeq = 0;
-  async function renderBusiness() {
-    const seq = ++_businessRenderSeq;
-    const host = $("#tab-business");
-    if (!host || currentTab !== "business") return;
-    await refresh();
-    prefetchGets(['/v1/business', '/v1/catalog', '/v1/syndicate/rounds', '/v1/business/directory', '/v1/business/b2b', '/v1/syndicate/directives']);
-    const frontsReply = await api('GET', '/v1/business');
-    if (seq !== _businessRenderSeq || !me || currentTab !== 'business' || frontsReply.ignored) return;
-    const owned = frontsReply.body?.businesses || [];
-    const totalHr = owned.reduce((a, b) => a + (Number(b.incomePerHr) || 0), 0);
-    const totalPending = owned.reduce((a, b) => a + (Number(b.pending) || 0), 0);
-    const totalUpkeep = owned.reduce((a, b) => a + (Number(b.upkeepOwed) || 0), 0);
-    const coldCount = owned.filter((b) => b.cold).length;
-    const raidCount = owned.filter((b) => b.raidRisk).length;
-    const racketCount = (me.rackets || []).length;
-    host.innerHTML = `<div class="business-desk">
-      <header class="business-mast card">
-        <div><span>FRONTS · RACKETS · DEEDS SUMMARY</span>
-        <h2 style="margin:4px 0 6px">Business Ledger</h2>
-        <p class="d">Live front income, pending envelopes, and upkeep — jump directly into full Empire management or Street Deeds.</p></div>
-      </header>
-      <div class="business-body">
-        <div class="business-summary" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:10px">
-          <div class="card"><span>Owned Fronts</span><div><strong>${fmt(owned.length)}</strong> <span class="d">(${fmt(racketCount)} racket${racketCount === 1 ? '' : 's'})</span></div></div>
-          <div class="card"><span>Earning / hr</span><div><strong>$${fmt(totalHr)}</strong></div></div>
-          <div class="card"><span>Pending / Upkeep</span><div><strong>$${fmt(totalPending)}</strong> <span class="d">· owed $${fmt(totalUpkeep)}</span></div></div>
-        </div>
-        ${coldCount || raidCount ? `<div class="card" style="border-color:var(--warn);margin-bottom:10px"><span class="t" style="color:var(--warn)">⚠ Front attention needed</span>
-          <div class="d">${[coldCount ? `${coldCount} cold front${coldCount === 1 ? '' : 's'} (pay upkeep to resume earning)` : '', raidCount ? `${raidCount} front${raidCount === 1 ? '' : 's'} drawing Bureau scrutiny` : ''].filter(Boolean).join(' · ')}</div></div>` : ''}
-        <div class="card" style="margin-bottom:10px">
-          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
-            ${totalPending > 0 ? `<button type="button" class="act prime" id="business-collect-all"${groundOff('The take')}>Collect all ($${fmt(totalPending)})</button>` : ''}
-            ${totalUpkeep > 0 ? `<button type="button" class="act" id="business-pay-upkeep">Pay upkeep ($${fmt(totalUpkeep)})</button>` : ''}
-            <button type="button" class="act" id="business-open-empire">Empire · Fronts →</button>
-            <button type="button" class="act" id="business-open-rackets">Empire · Rackets →</button>
-            <button type="button" class="act" id="business-open-deeds">Street Deeds →</button>
-          </div>
-        </div>
-        ${owned.length ? `<div class="grid">${owned.map((b) => `<div class="card business-ledger">
-          <span class="t">${esc(b.name)} · tier ${fmt(b.tier)}</span> <span class="chip">📍 ${esc(b.district || 'docks')}</span>
-          ${b.cold ? ' <span class="chip bad">COLD</span>' : ''}${b.raidRisk ? ' <span class="chip bad">FEDS WATCHING</span>' : ''}
-          <div class="d">$${fmt(b.incomePerHr)}/hr · pending $${fmt(b.pending)} · upkeep owed $${fmt(b.upkeepOwed)}</div>
-        </div>`).join('')}</div>`
-          : `<div class="card business-setup"><span class="t">No fronts owned yet</span><div class="d">Open Empire to buy your first passive-income front or rackets, or visit Street Deeds to claim district property.</div></div>`}
-      </div></div>`;
-    const openEmpireAt = (targetSel) => {
-      navigateGameTab('empire');
-      if (targetSel) spotlight(targetSel);
-    };
-    $('#business-open-empire').onclick = () => openEmpireAt('[data-retro-empire-target="fronts"]');
-    $('#business-open-rackets').onclick = () => openEmpireAt('[data-retro-empire-target="rackets"]');
-    $('#business-open-deeds').onclick = () => navigateGameTab('deeds');
-    const colBtn = $('#business-collect-all');
-    if (colBtn) colBtn.onclick = () => act('POST', '/v1/business/collect', {}).then(() => renderBusiness());
-    const upkBtn = $('#business-pay-upkeep');
-    if (upkBtn) upkBtn.onclick = () => act('POST', '/v1/business/upkeep', {}).then(() => renderBusiness());
   }
 
   async function renderMap() {
@@ -12317,7 +12227,7 @@ async function renderStart() {
           <div class="d">${esc(b.desc)}</div>
           <a class="act" href="${b.share}" target="_blank" rel="noopener noreferrer">post on X ↗</a>
           ${b.claimed ? '' : b.eligible ? `<div class="row" style="margin-top:4px"><input class="boost-proof" data-boost="${b.id}" value="${esc(boostDrafts[b.id] || '')}" placeholder="paste your X post link" style="flex:1;min-width:0">
-            <button class="act prime" data-boostclaim="${b.id}">activate overdrive</button></div>`
+            <button class="act prime" data-boostclaim="${b.id}"${groundOff('Claiming an overdrive boost')}>activate overdrive</button></div>`
             : `<div class="d" style="font-size:11px;color:var(--dim);margin-top:4px">${!sw.enabled ? 'Share boosts are inactive on this server.' : b.maxLevel && Number(me?.level || 1) > b.maxLevel ? `For newcomers up to level ${b.maxLevel}.` : 'Unavailable right now.'}</div>`}
         </div>`).join('')}</div>`;
     const activeBoostStartBanner = me?.activeBoost ? `
@@ -12390,7 +12300,7 @@ async function renderStart() {
           <a class="act" href="${s.share}" target="_blank" rel="noopener noreferrer">share ↗</a>
           ${s.state === 'claimed' ? '' : (s.state === 'todo' || s.state === 'ready')
             ? `<div class="row" style="margin-top:4px"><input class="sw-proof" data-for="${s.id}" value="${esc(shareDrafts[s.id] || '')}" placeholder="paste the link to your post${sw.enabled ? ' — needed to pay' : ''}" style="flex:1;min-width:0">
-              <button class="act" data-swclaim="${s.id}">${s.state === 'ready' ? 'collect' : 'I posted — start the clock'}</button></div>`
+              <button class="act" data-swclaim="${s.id}"${groundOff('Claiming a share reward')}>${s.state === 'ready' ? 'collect' : 'I posted — start the clock'}</button></div>`
             : `<button class="act" data-swclaim="${s.id}" disabled>standing…</button>`}</div>`).join('')}</div>
       ${sw.allBonus ? `<div class="d" style="color:var(--dim);font-size:12.5px;margin-top:4px">Do all three in a day for a +$${fmt(sw.allBonus)} bonus. A share pays after it stands ${sw.matureHours || 4} hours — post-and-delete pays nothing.</div>` : ''}
 
@@ -12529,7 +12439,7 @@ async function renderStart() {
       ${waiting.clocks.length ? `<details class="card"><summary>While you wait</summary>
         <p class="d">${waiting.clocks.map(c=>`${esc(c.label)}: ${mins(c.seconds)}`).join(' · ')}</p>
         <p class="d">These screens have other options to review. Each action checks your current resources and status.</p>
-        <div class="row" style="flex-wrap:wrap;gap:6px">${waiting.destinations.map(d=>`<button class="act" data-go-tab="${d.tab}">${esc(d.label)}</button>`).join('')}${typeof Notification !== 'undefined' && Notification.permission === 'default' ? '<button class="act" type="button" onclick="document.getElementById(\'btn-alerts\')?.click()">Alert me when clocks clear</button>' : ''}</div></details>` : ''}
+        <div class="row" style="flex-wrap:wrap;gap:6px">${waiting.destinations.map(d=>`<button class="act" data-go-tab="${d.tab}">${esc(d.label)}</button>`).join('')}${typeof Notification !== 'undefined' && Notification.permission === 'default' ? '<button class="act" type="button" data-open-alerts="1">Alert me when clocks clear</button>' : ''}</div></details>` : ''}
       ${(ob.allDone || ob.gameplayDone || Number(me?.level || 1) >= 4) ? situation : ''}
       <details class="start-tour"><summary>Find your path through the city</summary><div id="start-tour-content"></div></details>
       <div class="start-daily">${returnDigestCard}${flashpointCoopCard}${dilemmaStartCard}${tonightsThreeMovesCard && opsLedgerInner.trim()
@@ -12609,9 +12519,11 @@ async function renderStart() {
       try { localStorage.setItem('omerta_alerts_nudge_dismissed_v1', '1'); } catch {}
       t.querySelector('#start-alerts-nudge')?.remove();
     };
+    t.querySelectorAll('[data-open-alerts]').forEach((b) => { b.onclick = () => $('#btn-alerts')?.click(); });
     t.querySelectorAll('[data-t3-caper]').forEach((b) => {
       b.onclick = () => {
-        const capEl = t.querySelector('[data-ux-progression="caper"], .ux-fl-caper');
+        const sel = b.dataset.caperTarget || '[data-ux-progression="caper"], .ux-fl-caper';
+        const capEl = document.querySelector(sel) || t.querySelector('[data-ux-progression="caper"], .ux-fl-caper');
         if (capEl) {
           capEl.scrollIntoView?.({ behavior: REDUCED ? 'auto' : 'smooth', block: 'center' });
           capEl.querySelector('button.prime, button')?.focus?.({ preventScroll: true });
@@ -12645,8 +12557,11 @@ async function renderStart() {
         collectAllBtn.disabled = true;
         try {
           const res = await act('POST', '/v1/day/collect-all', {});
-          if (res?.totalCash > 0 || res?.kitchenBatches > 0) {
-            toast(`Collected $${fmt(res.totalCash || 0)}${res.kitchenBatches ? ` + ${fmt(res.kitchenBatches)} batch${res.kitchenBatches === 1 ? '' : 'es'}` : ''}.`);
+          const data = res?.body || res || {};
+          const totalCash = Number(data.totalCash || 0);
+          const kitchenBatches = Number(data.kitchenBatches || 0);
+          if (res && !(res.code >= 400) && (totalCash > 0 || kitchenBatches > 0)) {
+            toast(`Collected $${fmt(totalCash)}${kitchenBatches ? ` + ${fmt(kitchenBatches)} batch${kitchenBatches === 1 ? '' : 'es'}` : ''}.`);
           }
           await renderStart();
         } finally {
@@ -13300,7 +13215,7 @@ async function renderStart() {
       <div class="grid" style="margin-top:4px">${gym.drills.map((d) => `
         <div class="card"><span class="t">${d.trainer}</span> <span class="chip${d.claimed ? '' : d.done ? ' good' : ''}">${d.claimed ? 'SCHOOLED TODAY' : d.done ? 'READY' : `${d.progress}/${d.n}`}</span>
           <div class="d">${esc(d.how)} — trains <b>${esc((gym.disciplines.find((x) => x.id === d.discipline) || {}).name || d.discipline)}</b></div>
-          ${d.claimed ? '' : `<button class="act${d.done ? ' prime' : ''}" data-drill="${d.npc}"${d.done ? '' : ' disabled'}>${d.done ? 'collect the schooling' : `do the work first (${d.progress}/${d.n})`}</button>`}</div>`).join('')}</div>`;
+          ${d.claimed ? '' : `<button class="act${d.done ? ' prime' : ''}" data-drill="${d.npc}"${d.done ? groundOff('Collecting trainer schooling') : ' disabled'}>${d.done ? 'collect the schooling' : `do the work first (${d.progress}/${d.n})`}</button>`}</div>`).join('')}</div>`;
     // the Path — declared once you make rank (lvl 5). Shapes how you earn for the rest of the street.
     let quizPathId = null;
     try { quizPathId = JSON.parse(sessionStorage.getItem('omerta_path_interest') || 'null')?.path || null; } catch {}
@@ -15592,7 +15507,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <div class="d">${P.complete ? 'the whole Ledger is claimed this season — buy again next season for a fresh track.'
             : P.claimable ? `next up: <b>${P.track[P.tier].reward}</b>`
             : `next claim in ${mins(P.cooldownSeconds)}`}</div>
-          ${P.claimable ? '<button class="act" id="pass-claim" style="border-color:var(--neon)">claim the next mark</button>' : ''}
+          ${P.claimable ? `<button class="act" id="pass-claim" style="border-color:var(--neon)"${groundOff('Claiming the Ledger mark')}>claim the next mark</button>` : ''}
           <div class="d" style="font-size:11px;margin-top:4px">stipend pool: ${fmt(P.stipendPoolOmr)} $OMR${P.stipendOwed > 0 ? ` · you're owed ${fmt(P.stipendOwed)} $OMR (paid as the pool funds)` : ''}</div>
         </div>
         <div class="grid" style="margin-top:6px">${P.track.map((t) => `
@@ -16620,7 +16535,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           <button class="act" data-heistdo="rat:${my.id}" style="opacity:.55">…talk to the badges</button></div>` : `
         <div class="card" style="margin-top:6px">
           <div class="d" style="color:var(--dim);font-size:13.5px;margin-bottom:8px">plan one (you front the stake) or crew up off the board:</div>
-          ${(hb.jobs || [])[0]?.id ? `<img id="hj-preview" class="ico wide" alt="" src="/v1/art/heist/${(hb.jobs || [])[0]?.id}" onerror="this.style.display='none'" style="max-width:420px;margin-bottom:8px">` : ''}
+          ${(hb.jobs || [])[0]?.id ? `<img id="hj-preview" class="ico wide" alt="" src="/v1/art/heist/${(hb.jobs || [])[0]?.id}" style="max-width:420px;margin-bottom:8px">` : ''}
           <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
             <select id="hj-job" style="flex:1 1 200px;min-width:0;max-width:100%">${(hb.jobs || []).map((jb) => { const lvlOk = (me?.level || 0) >= jb.lvl;
               // TWO gates, not one. `locked` is the notoriety soft-gate; `lvl` is the level wall the server
@@ -16717,6 +16632,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         : '<div class="d" style="color:var(--dim);font-size:12.5px;margin-top:4px">no freight on the roads</div>'}`;
     if (currentTab === 'scores') retroUX?.scores?.(t,hb,cb,me);
     const jobSel = t.querySelector('#hj-job');
+    const hjPrev = t.querySelector('#hj-preview');
+    if (hjPrev) hjPrev.onerror = () => { hjPrev.style.display = 'none'; };
     if (jobSel) {
       const syncRoles = () => {
         const jb = (hb.jobs || []).find((x) => x.id === jobSel.value);

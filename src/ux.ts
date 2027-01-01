@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Query
 // Story Reader, Questing Legacy & Community Mystery Workshop (Wave 23 #63).
 // Read/metadata surfaces only — zero §10.4 currency mutations.
 import crypto from 'node:crypto';
-import { GameError, cleanText, effectiveStat, gainRespect } from './game.ts';
+import { GameError, assertStreetActor, cleanText, effectiveStat, gainRespect } from './game.ts';
 import {
   ASSETS,
   CRIMES,
@@ -59,7 +59,11 @@ const escXml = (v: DomainValue) => String(v ?? '').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c] || c));
 
-const safeStr = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+const safeStr = (v: unknown) => {
+  if (typeof v !== 'string') return '';
+  if (v.includes('\0')) throw new GameError('bad_request', 'Invalid control character in input.');
+  return v.trim();
+};
 
 const safeNum = (v: unknown, fallback = 0) => {
   const n = typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
@@ -731,6 +735,10 @@ async function loadCrewOperations(db: Queryable, ctx: { crew: { id: string; name
 }
 
 // ── 3. CREW / FAMILY PLANNING WORKSPACE (/v1/ux/crew-workspace) ─────────────────────────────────
+const WORKSPACE_SIGNAL_KINDS = new Set(['readiness', 'pledge', 'presence']);
+const MAX_OPEN_WORKSPACE_NOTES_PER_CREW = 40;
+const MAX_OPEN_WORKSPACE_NOTES_PER_MEMBER = 15;
+
 export async function crewWorkspaceBoard(db: Queryable, ch: CharacterRecord, opts: DomainValue = {}) {
   const serverTime = new Date().toISOString();
   const ctx = await loadCrewContext(db, ch, opts?.scope);
@@ -743,47 +751,58 @@ export async function crewWorkspaceBoard(db: Queryable, ch: CharacterRecord, opt
       message: 'Join a crew or family to use its planning room.',
     };
   }
-  const rows = (await db.query(
+  const memberAccounts = new Set(ctx.members.map((m) => m.accountId));
+  const signalRows = (await db.query(
     `SELECT * FROM ux_crew_planning
-      WHERE crew_id=$1 AND status <> 'removed'
+      WHERE crew_id=$1 AND kind IN ('readiness','pledge','presence') AND status = 'open'
         AND (expires_at IS NULL OR expires_at > now())
-      ORDER BY created_at DESC LIMIT 80`,
+      ORDER BY updated_at DESC LIMIT 80`,
+    [ctx.crew.id],
+  )).rows;
+  const noteRows = (await db.query(
+    `SELECT * FROM ux_crew_planning
+      WHERE crew_id=$1 AND kind NOT IN ('readiness','pledge','presence') AND status <> 'removed'
+        AND (expires_at IS NULL OR expires_at > now())
+      ORDER BY (kind IN ('poll','availability') AND status = 'open') DESC, created_at DESC LIMIT 80`,
     [ctx.crew.id],
   )).rows;
 
-  const signalKinds = new Set(['readiness', 'pledge', 'presence']);
   const signals: DomainValue[] = [];
-  const notes: DomainValue[] = [];
-  for (const r of rows) {
+  for (const r of signalRows) {
+    if (!memberAccounts.has(r.account_id)) continue;
     const data = safeJson<DomainValue>(r.data_json, {});
-    if (signalKinds.has(r.kind)) {
-      signals.push({
-        id: r.id,
-        kind: r.kind,
-        subjectId: r.subject_id || 'crew',
-        name: r.author_name,
-        mine: r.account_id === ch.account_id,
-        data,
-        expiresAt: r.expires_at ? new Date(r.expires_at).toISOString() : null,
-        updatedAt: new Date(r.updated_at).toISOString(),
-      });
-    } else {
-      const voteMap = safeJson<Record<string, number>>(r.votes_json, {});
-      const optionList = Array.isArray(data.options) ? data.options : Array.isArray(data.slots) ? data.slots : null;
-      const voteCounts = optionList ? optionList.map((_: DomainValue, i: number) => Object.values(voteMap).filter((v) => v === i).length) : null;
-      notes.push({
-        id: r.id,
-        kind: r.kind,
-        operationId: r.operation_id || null,
-        status: r.status,
-        author: r.author_name,
-        createdAt: new Date(r.created_at).toISOString(),
-        data,
-        votes: voteCounts,
-        myVote: Object.hasOwn(voteMap, ch.account_id) ? voteMap[ch.account_id] : null,
-        canModerate: r.account_id === ch.account_id || ctx.crew.leader,
-      });
-    }
+    signals.push({
+      id: r.id,
+      kind: r.kind,
+      subjectId: r.subject_id || 'crew',
+      name: r.author_name,
+      mine: r.account_id === ch.account_id,
+      data,
+      expiresAt: r.expires_at ? new Date(r.expires_at).toISOString() : null,
+      updatedAt: new Date(r.updated_at).toISOString(),
+    });
+  }
+  const notes: DomainValue[] = [];
+  for (const r of noteRows) {
+    const data = safeJson<DomainValue>(r.data_json, {});
+    const voteMap = safeJson<Record<string, number>>(r.votes_json, {});
+    const activeVoteValues = Object.entries(voteMap)
+      .filter(([acctId]) => memberAccounts.has(acctId))
+      .map(([, v]) => v);
+    const optionList = Array.isArray(data.options) ? data.options : Array.isArray(data.slots) ? data.slots : null;
+    const voteCounts = optionList ? optionList.map((_: DomainValue, i: number) => activeVoteValues.filter((v) => v === i).length) : null;
+    notes.push({
+      id: r.id,
+      kind: r.kind,
+      operationId: r.operation_id || null,
+      status: r.status,
+      author: r.author_name,
+      createdAt: new Date(r.created_at).toISOString(),
+      data,
+      votes: voteCounts,
+      myVote: Object.hasOwn(voteMap, ch.account_id) ? voteMap[ch.account_id] : null,
+      canModerate: r.account_id === ch.account_id || ctx.crew.leader,
+    });
   }
   const operations = await loadCrewOperations(db, ctx);
   return {
@@ -798,12 +817,44 @@ export async function crewWorkspaceBoard(db: Queryable, ch: CharacterRecord, opt
   };
 }
 
+async function assertWorkspaceNoteCapacity(client: PoolClientLike, crewId: string, accountId: string) {
+  const counts = (await client.query(
+    `SELECT
+       COUNT(*)::int AS total_open,
+       COUNT(*) FILTER (WHERE account_id = $2)::int AS mine_open
+       FROM ux_crew_planning
+      WHERE crew_id=$1
+        AND kind NOT IN ('readiness','pledge','presence')
+        AND status = 'open'
+        AND (expires_at IS NULL OR expires_at > now())`,
+    [crewId, accountId],
+  )).rows[0];
+  if (Number(counts?.mine_open || 0) >= MAX_OPEN_WORKSPACE_NOTES_PER_MEMBER) {
+    throw new GameError('note_limit', `You already have ${MAX_OPEN_WORKSPACE_NOTES_PER_MEMBER} open workspace notes — close or remove older ones first.`);
+  }
+  if (Number(counts?.total_open || 0) >= MAX_OPEN_WORKSPACE_NOTES_PER_CREW) {
+    throw new GameError('note_limit', `This workspace already has ${MAX_OPEN_WORKSPACE_NOTES_PER_CREW} open notes — close or remove older ones first.`);
+  }
+}
+
 export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterRecord, body: DomainValue = {}) {
   const ctx = await loadCrewContext(client, ch, body?.scope);
   if (!ctx) throw new GameError('no_crew', 'Join a crew or family before updating its planning room.');
   const type = safeStr(body?.type);
-  const opId = typeof body?.operationId === 'string' && body.operationId.trim() ? body.operationId.trim().slice(0, 80) : null;
+  const rawOpId = body?.operationId;
+  if (typeof rawOpId === 'string' && rawOpId.includes('\0')) {
+    throw new GameError('bad_request', 'Invalid control character in input.');
+  }
+  const opId = typeof rawOpId === 'string' && rawOpId.trim() ? rawOpId.trim().slice(0, 80) : null;
   const subjectId = type === 'presence' ? 'crew' : (opId || 'crew');
+  let validatedOp: DomainValue = null;
+  if (opId && ['readiness', 'pledge', 'plan', 'help', 'poll', 'availability', 'handoff', 'debrief', 'clue'].includes(type)) {
+    const operations = await loadCrewOperations(client, ctx);
+    validatedOp = operations.find((o: DomainValue) => o.id === opId) || null;
+    if (!validatedOp) {
+      throw new GameError('bad_operation', 'Choose a valid crew operation.');
+    }
+  }
 
   if (type === 'readiness') {
     const val = ['ready', 'waiting', 'not_ready'].includes(body?.value) ? body.value : 'ready';
@@ -839,6 +890,7 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
     const title = clampStr(body?.title, 100);
     if (!title) throw new GameError('bad_plan', 'Give the plan a title.');
     const nextStep = clampStr(body?.nextStep, 240);
+    await assertWorkspaceNoteCapacity(client, ctx.crew.id, String(ch.account_id));
     await client.query(
       `INSERT INTO ux_crew_planning (id, crew_id, operation_id, kind, subject_id, account_id, character_id, author_name, status, data_json)
        VALUES ($1,$2,$3,'plan',$4,$5,$6,$7,'open',$8)`,
@@ -849,6 +901,7 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
     const details = clampStr(body?.details, 600);
     const nextStep = clampStr(body?.nextStep, 240);
     if (!title || !details) throw new GameError('bad_help', 'Provide a title and context for your help request.');
+    await assertWorkspaceNoteCapacity(client, ctx.crew.id, String(ch.account_id));
     await client.query(
       `INSERT INTO ux_crew_planning (id, crew_id, operation_id, kind, subject_id, account_id, character_id, author_name, status, data_json)
        VALUES ($1,$2,$3,'help',$4,$5,$6,$7,'open',$8)`,
@@ -860,6 +913,7 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
     if (!title || options.length < 2) throw new GameError('bad_poll', 'Provide a question and 2 to 6 choices.');
     const mins = Math.max(15, Math.min(1440, Math.floor(safeNum(body?.minutes, 60) || 60)));
     const closesAt = new Date(Date.now() + mins * 60_000).toISOString();
+    await assertWorkspaceNoteCapacity(client, ctx.crew.id, String(ch.account_id));
     await client.query(
       `INSERT INTO ux_crew_planning (id, crew_id, operation_id, kind, subject_id, account_id, character_id, author_name, status, data_json)
        VALUES ($1,$2,$3,'poll',$4,$5,$6,$7,'open',$8)`,
@@ -882,18 +936,15 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
     if (slots.length < 2) throw new GameError('bad_availability', 'Provide 2 to 6 valid time options.');
     const timezone = clampStr(body?.timezone, 60) || 'UTC';
     const closesAt = new Date(Date.now() + 24 * 3600_000).toISOString();
+    await assertWorkspaceNoteCapacity(client, ctx.crew.id, String(ch.account_id));
     await client.query(
       `INSERT INTO ux_crew_planning (id, crew_id, operation_id, kind, subject_id, account_id, character_id, author_name, status, data_json)
        VALUES ($1,$2,$3,'availability',$4,$5,$6,$7,'open',$8)`,
       [crypto.randomUUID(), ctx.crew.id, opId, subjectId, ch.account_id, ch.id, ch.name, JSON.stringify({ title, slots, timezone, closesAt })],
     );
   } else if (type === 'handoff' || type === 'debrief' || type === 'clue') {
-    const operations = await loadCrewOperations(client, ctx);
-    const op = opId ? operations.find((o: DomainValue) => o.id === opId) || null : null;
+    const op = validatedOp;
     if ((type === 'debrief' || type === 'clue') && !op) {
-      throw new GameError('bad_operation', 'Choose a valid crew operation.');
-    }
-    if (opId && !op) {
       throw new GameError('bad_operation', 'Choose a valid crew operation.');
     }
     let title = type === 'handoff' ? 'Crew handoff summary' : type === 'debrief' ? 'Operation debrief' : 'Shared lead reference';
@@ -930,6 +981,7 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
       awaitedSteps: op && Array.isArray(op.summary?.awaitedSteps) ? op.summary.awaitedSteps : [],
       ...extra,
     };
+    await assertWorkspaceNoteCapacity(client, ctx.crew.id, String(ch.account_id));
     await client.query(
       `INSERT INTO ux_crew_planning (id, crew_id, operation_id, kind, subject_id, account_id, character_id, author_name, status, data_json)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'open',$9)`,
@@ -952,6 +1004,9 @@ export async function mutateCrewWorkspace(client: PoolClientLike, ch: CharacterR
     const row = (await client.query(`SELECT * FROM ux_crew_planning WHERE id=$1 AND crew_id=$2 FOR UPDATE`, [noteId, ctx.crew.id])).rows[0];
     if (!row || row.status === 'removed') throw new GameError('not_found', 'That planning entry could not be found.');
     if (row.account_id !== ch.account_id && !ctx.crew.leader) throw new GameError('forbidden', 'Only the author or crew leader can moderate that entry.');
+    if (type === 'close' && WORKSPACE_SIGNAL_KINDS.has(String(row.kind))) {
+      throw new GameError('bad_type', 'Use remove to clear an active status signal.');
+    }
     await client.query(`UPDATE ux_crew_planning SET status=$2, updated_at=now() WHERE id=$1`, [row.id, type === 'close' ? 'closed' : 'removed']);
   } else {
     throw new GameError('bad_type', 'Unsupported crew planning action.');
@@ -992,7 +1047,7 @@ export async function crewCommunityBoard(db: Queryable, ch: CharacterRecord, opt
     };
   }
   const docRows = (await db.query(
-    `SELECT * FROM ux_crew_community WHERE crew_id=$1 AND kind IN ('manual','crest') AND status <> 'removed' ORDER BY revision DESC`,
+    `SELECT * FROM ux_crew_community WHERE crew_id=$1 AND kind IN ('manual','crest') AND status = 'open' ORDER BY revision DESC`,
     [ctx.crew.id],
   )).rows;
   const rows = (await db.query(
@@ -1072,11 +1127,33 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
     const text = clampStr(body?.body, 1200);
     if (!title || !text) throw new GameError('bad_thread', 'Provide a title and message for the conversation.');
     const anchorKind = ['question', 'operation', 'plan'].includes(body?.anchorKind) ? body.anchorKind : 'question';
-    const anchorId = typeof body?.anchorId === 'string' && body.anchorId.trim() ? body.anchorId.trim().slice(0, 80) : null;
+    const rawAnchorId = body?.anchorId;
+    if (typeof rawAnchorId === 'string' && rawAnchorId.includes('\0')) {
+      throw new GameError('bad_request', 'Invalid control character in input.');
+    }
+    const anchorId = typeof rawAnchorId === 'string' && rawAnchorId.trim() ? rawAnchorId.trim().slice(0, 80) : null;
+    let anchorTitle = 'Crew question';
+    if (anchorKind === 'question') {
+      if (anchorId) throw new GameError('bad_anchor', 'Crew questions do not take an anchorId.');
+    } else if (anchorKind === 'operation') {
+      if (!anchorId) throw new GameError('bad_anchor', 'Choose a valid crew operation.');
+      const operations = await loadCrewOperations(client, ctx);
+      const matched = operations.find((o: DomainValue) => o.id === anchorId) || null;
+      if (!matched) throw new GameError('bad_anchor', 'Choose a valid crew operation.');
+      anchorTitle = String(matched.title || `operation ${anchorId}`);
+    } else if (anchorKind === 'plan') {
+      if (!anchorId) throw new GameError('bad_anchor', 'Choose a valid crew plan.');
+      const planRow = (await client.query(
+        `SELECT id, data_json FROM ux_crew_planning WHERE id=$1 AND crew_id=$2 AND kind='plan' AND status <> 'removed'`,
+        [anchorId, ctx.crew.id],
+      )).rows[0];
+      if (!planRow) throw new GameError('bad_anchor', 'Choose a valid crew plan.');
+      const pData = safeJson<Record<string, unknown>>(planRow.data_json, {});
+      anchorTitle = String(pData.title || `plan ${anchorId}`);
+    }
     const steps = Array.isArray(body?.steps)
       ? body.steps.map((s: DomainValue, i: number) => ({ id: `step-${i + 1}`, title: clampStr(s, 100) })).filter((s: DomainValue) => s.title).slice(0, 8)
       : [];
-    const anchorTitle = anchorKind === 'question' ? 'Crew question' : `${anchorKind} ${anchorId || ''}`.trim();
     await client.query(
       `INSERT INTO ux_crew_community (id, crew_id, kind, anchor_kind, anchor_id, account_id, character_id, author_name, status, data_json)
        VALUES ($1,$2,'thread',$3,$4,$5,$6,$7,'open',$8)`,
@@ -1222,6 +1299,9 @@ export async function mutateCrewCommunity(client: PoolClientLike, ch: CharacterR
     const row = (await client.query(`SELECT * FROM ux_crew_community WHERE id=$1 AND crew_id=$2 FOR UPDATE`, [entryId, ctx.crew.id])).rows[0];
     if (!row || row.status === 'removed') throw new GameError('not_found', 'That community record could not be found.');
     if (row.account_id !== ch.account_id && !ctx.crew.leader) throw new GameError('forbidden', 'Only the author or crew leader can moderate that record.');
+    if (type === 'close' && (row.kind === 'manual' || row.kind === 'crest')) {
+      throw new GameError('bad_type', 'Manuals and crests cannot be closed; edit or remove them instead.');
+    }
     await client.query(`UPDATE ux_crew_community SET status=$2, updated_at=now() WHERE id=$1`, [row.id, type === 'close' ? 'closed' : 'removed']);
   } else {
     throw new GameError('bad_type', 'Unsupported crew community action.');
@@ -1255,6 +1335,7 @@ export async function crewOperationPlayback(db: Queryable, ch: CharacterRecord, 
   const ctx = await loadCrewContext(db, ch, opts?.scope);
   if (!ctx) throw new GameError('no_crew', 'Crew membership required.');
   const opId = safeStr(operationId).slice(0, 80);
+  if (!opId) throw new GameError('not_found', 'Operation record not found.');
   const operations = await loadCrewOperations(db, ctx);
   const matchedOp = operations.find((o: DomainValue) => o.id === opId) || null;
   const rows = (await db.query(
@@ -1264,11 +1345,20 @@ export async function crewOperationPlayback(db: Queryable, ch: CharacterRecord, 
       ORDER BY created_at ASC LIMIT 50`,
     [ctx.crew.id, opId],
   )).rows;
+  if (!matchedOp && !rows.length) {
+    const foreignHeist = opId.startsWith('heist:');
+    const foreignWorldOp = !foreignHeist && Boolean((await db.query('SELECT 1 FROM world_operations WHERE id=$1 LIMIT 1', [opId])).rows[0]);
+    const foreignPlanOp = !foreignHeist && !foreignWorldOp
+      && Boolean((await db.query('SELECT 1 FROM ux_crew_planning WHERE operation_id=$1 AND crew_id <> $2 LIMIT 1', [opId, ctx.crew.id])).rows[0]);
+    if (foreignHeist || foreignWorldOp || foreignPlanOp) {
+      throw new GameError('not_found', 'Operation record not found for your crew.');
+    }
+  }
   return {
     operation: {
       id: opId,
       title: matchedOp?.title || `Operation ${opId}`,
-      status: matchedOp?.status || (rows.length ? 'recorded' : 'archived'),
+      status: matchedOp?.status || (rows.length ? 'recorded' : 'unknown'),
     },
     events: rows.map((r: DomainValue) => ({
       at: new Date(r.created_at).toISOString(),
@@ -2103,6 +2193,14 @@ export async function submitQuestingPractice(
   ch?: CharacterRecord,
   h?: ActionContext,
 ) {
+  if (ch) {
+    assertStreetActor(ch, { msgs: {
+      jailed: 'No working Archive practice cases from lockup.',
+      hosp: "You're laid up under the Doc's care.",
+      safe: 'Surface from the safehouse before working Archive practice cases.',
+      witpro: 'No working Archive practice cases under witness protection.',
+    } });
+  }
   const exerciseId = safeStr(body?.exerciseId);
   if (exerciseId !== PRACTICE_EXERCISE.id) throw new GameError('bad_exercise', 'Unknown practice exercise.');
   if (body?.ids !== undefined && (!Array.isArray(body.ids) || body.ids.some((x: unknown) => typeof x !== 'string'))) {
@@ -2413,6 +2511,14 @@ export async function solveCommunityMystery(
   ch?: CharacterRecord,
   h?: ActionContext,
 ) {
+  if (ch) {
+    assertStreetActor(ch, { msgs: {
+      jailed: 'No solving workshop mysteries from lockup.',
+      hosp: "You're laid up under the Doc's care.",
+      safe: 'Surface from the safehouse before solving workshop mysteries.',
+      witpro: 'No solving workshop mysteries under witness protection.',
+    } });
+  }
   const row = (await client.query(`SELECT * FROM ux_community_mysteries WHERE id=$1 AND status='published'`, [safeStr(id)])).rows[0];
   if (!row) throw new GameError('not_found', 'Published mystery not found.');
   if (row.author_account_id === accountId) throw new GameError('own_mystery', 'You authored this mystery.');
@@ -2445,7 +2551,15 @@ export async function solveCommunityMystery(
   return { ok: true, solved: false, message: 'That suspect does not match every clue. Re-read the evidence.' };
 }
 
-export async function rateCommunityMystery(client: PoolClientLike, accountId: DomainValue, id: DomainValue, body: DomainValue = {}) {
+export async function rateCommunityMystery(client: PoolClientLike, accountId: DomainValue, id: DomainValue, body: DomainValue = {}, ch?: CharacterRecord) {
+  if (ch) {
+    assertStreetActor(ch, { msgs: {
+      jailed: 'No rating workshop mysteries from lockup.',
+      hosp: "You're laid up under the Doc's care.",
+      safe: 'Surface from the safehouse before rating workshop mysteries.',
+      witpro: 'No rating workshop mysteries under witness protection.',
+    } });
+  }
   const stars = parseStrictInt(body?.stars);
   if (!Number.isInteger(stars) || stars < 1 || stars > 5) throw new GameError('bad_rating', 'Choose a rating between 1 and 5 stars.');
   const row = (await client.query(`SELECT * FROM ux_community_mysteries WHERE id=$1 AND status='published'`, [safeStr(id)])).rows[0];

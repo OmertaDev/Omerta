@@ -96,10 +96,43 @@ export async function requireKnownPlayer(q: Queryable, ch: CharacterRecord, targ
      UNION ALL SELECT 1 FROM consiglieri WHERE (dynasty_account=$1 AND adviser_account=$2)
          OR (dynasty_account=$2 AND adviser_account=$1)
      UNION ALL SELECT 1 FROM characters WHERE id=$4 AND alive AND is_npc AND jail_until>now()
-     UNION ALL SELECT 1 FROM bounties WHERE target_character=$4 AND (expires_at IS NULL OR expires_at>now())
      UNION ALL SELECT 1 FROM characters WHERE ((id=$3 AND guarded_by=$4) OR (id=$4 AND guarded_by=$3))
          AND guarded_until>now() LIMIT 1`, [ch.account_id, target.account_id, ch.id, targetId])).rows.length)
     return true;
+  if (target) {
+    const activeBounties = (await q.query(
+      'SELECT kind, posted_by, posted_by_gang FROM bounties WHERE target_character=$1 AND (expires_at IS NULL OR expires_at>now())',
+      [targetId],
+    )).rows as Array<{ kind: string; posted_by?: string | null; posted_by_gang?: string | null }>;
+    if (activeBounties.length > 0) {
+      const myChars = new Set<string>(
+        (await q.query('SELECT id FROM characters WHERE account_id=$1', [ch.account_id])).rows
+          .map((r) => String((r as { id: string }).id)),
+      );
+      myChars.add(String(ch.id));
+      const myGangRow = (await q.query('SELECT gang_id FROM gang_members WHERE character_id=$1 LIMIT 1', [ch.id])).rows[0] as { gang_id?: string } | undefined;
+      const myGang = myGangRow?.gang_id ? String(myGangRow.gang_id) : null;
+      for (const b of activeBounties) {
+        const contribs = (await q.query(
+          'SELECT contributor, funder_gang FROM bounty_contributors WHERE target_character=$1 AND kind=$2',
+          [targetId, b.kind],
+        )).rows as Array<{ contributor: string; funder_gang?: boolean }>;
+        if (contribs.length > 0) {
+          const hasThirdParty = contribs.some((c) => {
+            const cid = String(c.contributor);
+            if (c.funder_gang) return !myGang || cid !== myGang;
+            if (cid === 'HOUSE') return true;
+            return !myChars.has(cid);
+          });
+          if (hasThirdParty) return true;
+        } else {
+          const byMe = Boolean(b.posted_by && myChars.has(String(b.posted_by)));
+          const byMyGang = Boolean(myGang && b.posted_by_gang && String(b.posted_by_gang) === myGang);
+          if (!byMe && !byMyGang) return true;
+        }
+      }
+    }
+  }
   throw new GameError('unknown_player', 'Meet them or hear about them before investigating.');
 }
 

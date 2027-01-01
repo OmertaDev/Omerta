@@ -39,7 +39,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.post('/v1/boxing/list', { preHandler: auth }, async (req: DomainValue) => {
       const fighter = requireFighterId(req.body?.fighter);
       const stake = parseBoutStake(req.body?.stake);
-      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Boxing.listBout(ch, fighter, stake, client, h));
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Boxing.listBout(ch, fighter, stake, client, h, req.body?.style));
     });
     app.post('/v1/boxing/exhibition', { preHandler: auth }, async (req: DomainValue) => {
       const fighter = requireFighterId(req.body?.fighter);
@@ -48,14 +48,14 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     app.post('/v1/boxing/fight/:opponentId', { preHandler: auth }, async (req: DomainValue) => {
       const myFighter = requireFighterId(req.body?.myFighter);
       const theirFighter = requireFighterId(req.body?.theirFighter);
-      const body = { ...(req.body && typeof req.body === 'object' ? req.body : {}), myFighter, theirFighter, stake: req.body?.stake, style: req.body?.style };
+      const body = { myFighter, theirFighter, stake: req.body?.stake, style: req.body?.style };
       return G.withTwoCharacters(pool, req.user.sub, req.params.opponentId, (ch: CharacterRecord, opponent: DomainValue, client: PoolClientLike, h: ActionContext) =>
         Boxing.fightBout(ch, opponent, body, client, h));
     });
     app.post('/v1/boxing/announce/:opponentId', { preHandler: auth }, async (req: DomainValue) => {
       const myFighter = requireFighterId(req.body?.myFighter);
       const theirFighter = requireFighterId(req.body?.theirFighter);
-      const body = { ...(req.body && typeof req.body === 'object' ? req.body : {}), myFighter, theirFighter };
+      const body = { myFighter, theirFighter, style: req.body?.style };
       return G.withTwoCharacters(pool, req.user.sub, req.params.opponentId, (ch: CharacterRecord, opponent: DomainValue, client: PoolClientLike, h: ActionContext) =>
         Boxing.announceMainEvent(ch, opponent, body, client, h));
     });

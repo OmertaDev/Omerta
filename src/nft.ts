@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from
 // THE RARITY NFTs — economy v3 step 7 (design §7, §9.7).
 import { GameError } from './game.ts';
 import { spendOmr } from './vanity.ts';
-import { RARITY, CARS, PORT, carOf, boatOf, rarityOf, rarityIdx, rarityUtilityBps, nftTokenId, jailed } from './rules.ts';
+import { RARITY, CARS, PORT, carOf, boatOf, rarityOf, rarityIdx, rarityUtilityBps, nftTokenId, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 
 const KINDS: DomainValue = {
   car: {
@@ -72,6 +72,9 @@ export async function nftBoard(ch: CharacterRecord, client: PoolClientLike, h: A
 
 export async function upgradeRarity(ch: CharacterRecord, kind: DomainValue, itemId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No refitting from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No refitting from a safehouse — come out first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const k = nftKind(kind);
   if (!k) throw new GameError('bad_kind', 'Nothing of that sort to upgrade.');
   const row = (await client.query(

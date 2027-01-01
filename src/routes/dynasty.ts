@@ -18,6 +18,14 @@ import * as Collection from '../collection.ts';
 import * as Firsts from '../firsts.ts';
 import * as Shipment from '../shipment.ts';
 import { comebackBoard, claimComeback } from '../comeback.ts';
+import { jailed, hospitalized, safeHoused, witproActive } from '../rules.ts';
+
+function assertRouteActorFree(ch: CharacterRecord, label: string) {
+  if (jailed(ch)) throw new G.GameError('jailed', `Cannot ${label} from lockup.`);
+  if (hospitalized(ch)) throw new G.GameError('hosp', `Recover from the hospital before you ${label}.`);
+  if (safeHoused(ch)) throw new G.GameError('safe', `Surface from the safehouse before you ${label}.`);
+  if (witproActive(ch)) throw new G.GameError('witpro', `Cannot ${label} under witness protection.`);
+}
 
 interface DynastyRouteDeps {
   pool: DbPool;
@@ -104,7 +112,10 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
   app.post('/v1/career/:taskId', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Career.claimCareer(ch, req.params.taskId, client, h)));
   app.post('/v1/referral/claim', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => W.claimReferral(ch, req.body?.code, client, h)));
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      if (h.acct?.agent_flag) throw new G.GameError('agent', 'Agent accounts cannot claim a referrer.');
+      return W.claimReferral(ch, req.body?.code, client, h);
+    }));
   app.get('/v1/profile', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => W.myProfile(ch, client, h)));
   app.post('/v1/identity/bio', { preHandler: auth }, async (req) =>
@@ -127,10 +138,32 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
     G.readCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike) => Dynasty.dynastyBoard(ch, client)));
   app.post('/v1/dynasty/propose/:characterId', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Dynasty.proposeMarriage(ch, req.params.characterId, client, h)));
-  app.post('/v1/dynasty/accept/:accountId', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Dynasty.acceptMarriage(ch, req.params.accountId, client, h)));
-  app.post('/v1/dynasty/divorce', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Dynasty.divorceMarriage(ch, client, h)));
+  app.post('/v1/dynasty/accept/:accountId', { preHandler: auth }, async (req) => {
+    const sub = subOf(req);
+    const fromAccountId = req.params.accountId;
+    if (fromAccountId && fromAccountId !== sub) {
+      const proposer = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [fromAccountId])).rows[0];
+      if (proposer?.id) {
+        return G.withTwoCharacters(
+          pool,
+          sub,
+          String(proposer.id),
+          (ch: CharacterRecord, proposerCh: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+            Dynasty.acceptMarriage(ch, fromAccountId, client, h, proposerCh),
+          { meet: false, requireKnown: false },
+        );
+      }
+    }
+    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Dynasty.acceptMarriage(ch, fromAccountId, client, h, null));
+  });
+  app.post('/v1/dynasty/divorce', { preHandler: auth }, async (req) => {
+    const targetAccountId = typeof req.body?.targetAccountId === 'string'
+      ? req.body.targetAccountId
+      : (typeof req.body?.accountId === 'string' ? req.body.accountId : (req.query?.targetAccountId || null));
+    return G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Dynasty.divorceMarriage(ch, client, h, targetAccountId));
+  });
   app.post('/v1/dynasty/crown', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Dynasty.crownDynasty(ch, client, h)));
   app.post('/v1/dynasty/consigliere/:characterId', { preHandler: auth }, async (req) =>
@@ -150,8 +183,18 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
       Dynasty.inscribeHeirloom(ch, { inscription: req.body?.inscription, text: req.body?.text }, client, h)));
   app.post('/v1/dynasty/retire', { preHandler: auth }, async (req) => {
     const sub = subOf(req);
-    const r = await G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      S.retireElder(ch, { heirName: req.body?.heirName, name: req.body?.name }, client, h));
+    const r = await G.withCharacter(pool, sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      if (safeHoused(ch)) throw new G.GameError('safe', 'Surface from the safehouse before retiring.');
+      if (witproActive(ch)) throw new G.GameError('witpro', 'Cannot retire while under witness protection.');
+      const openMainEvent = (await client.query(
+        "SELECT 1 FROM boxing_bouts WHERE status='booked' AND (a_char=$1 OR b_char=$1) LIMIT 1",
+        [ch.id],
+      )).rows[0];
+      if (openMainEvent) {
+        throw new G.GameError('booked', 'Wait until your booked Main Event settles before retiring.');
+      }
+      return S.retireElder(ch, { heirName: req.body?.heirName, name: req.body?.name }, client, h);
+    });
     closeAccountSockets(sub, 4009, 'retired');
     return r;
   });
@@ -180,17 +223,27 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
   app.post('/v1/secrets/:id/extort', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Secrets.extortSecret(ch, req.params.id, req.body?.demand, client, h)));
   app.post('/v1/secrets/:id/pay', { preHandler: auth }, async (req) => {
-    const s = (await pool.query('SELECT holder_character FROM secrets WHERE id=$1', [req.params.id])).rows[0];
+    const sub = subOf(req);
+    const s = (await pool.query(
+      'SELECT holder_character FROM secrets WHERE id=$1 AND target_account=$2',
+      [req.params.id, sub],
+    )).rows[0];
     if (!s) throw new G.GameError('no_secret', 'That page has already turned.');
-    return G.withTwoCharacters(pool, subOf(req), String(s.holder_character),
+    return G.withTwoCharacters(pool, sub, String(s.holder_character),
       (ch: CharacterRecord, holder: CharacterRecord, client: PoolClientLike, h: ActionContext) => Secrets.payHush(ch, holder, req.params.id, client, h), { meet: false, requireKnown: false });
   });
   app.post('/v1/secrets/:id/expose', { preHandler: auth }, async (req) => {
-    const s = (await pool.query('SELECT target_account FROM secrets WHERE id=$1', [req.params.id])).rows[0];
+    const sub = subOf(req);
+    const me = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [sub])).rows[0];
+    if (!me) throw new G.GameError('no_character', 'Create a character first.');
+    const s = (await pool.query(
+      'SELECT target_account FROM secrets WHERE id=$1 AND holder_character=$2 AND expires_at > now()',
+      [req.params.id, me.id],
+    )).rows[0];
     if (!s) throw new G.GameError('no_secret', 'That page has already turned.');
     const mark = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [s.target_account])).rows[0];
     if (!mark) throw new G.GameError('gone', 'The dirt died with them.');
-    return G.withTwoCharacters(pool, subOf(req), String(mark.id),
+    return G.withTwoCharacters(pool, sub, String(mark.id),
       (ch: CharacterRecord, markCh: CharacterRecord, client: PoolClientLike, h: ActionContext) => Secrets.exposeSecret(ch, markCh, req.params.id, client, h), { meet: false, requireKnown: true });
   });
   app.post('/v1/secrets/:id/sell', { preHandler: auth }, async (req) =>
@@ -214,7 +267,23 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
     return W.socialBoard(pool, sub, me);
   });
   app.post('/v1/social/:taskId/claim', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => W.claimSocial(ch, req.params.taskId, req.body?.proof, client, h)));
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      const mode = (process.env.SOCIAL_VERIFY_MODE || 'off').toLowerCase();
+      if (mode !== 'trust' && mode !== 'live') {
+        throw new G.GameError('social_off', 'Word-of-mouth rewards are not active on this server yet. You can still share the game.');
+      }
+      if (h.acct?.agent_flag) throw new G.GameError('agent', "Agent accounts don't earn word-of-mouth rewards.");
+      assertRouteActorFree(ch, 'claim social rewards');
+      return W.claimSocial(ch, req.params.taskId, req.body?.proof, client, h);
+    }));
   app.post('/v1/social/boost/:kind', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => W.claimSocialBoost(ch, req.params.kind, req.body?.proof, client, h)));
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      const mode = (process.env.SOCIAL_VERIFY_MODE || 'off').toLowerCase();
+      if (mode !== 'trust' && mode !== 'live') {
+        throw new G.GameError('social_off', 'Word-of-mouth boosts are not active on this server yet. You can still share the game.');
+      }
+      if (h.acct?.agent_flag) throw new G.GameError('agent', "Agent accounts don't earn word-of-mouth boosts.");
+      assertRouteActorFree(ch, 'claim social boosts');
+      return W.claimSocialBoost(ch, req.params.kind, req.body?.proof, client, h);
+    }));
 }

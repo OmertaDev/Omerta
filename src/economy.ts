@@ -8,10 +8,13 @@ import { recordSyndicateTributeFromTax } from './syndicate.ts';
 import { logCollect } from './collection.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
 import { recordContact } from './contacts.ts';
-import { grantMaterial, consumeMaterial, consumeSteelMaterial, wearItemDurability } from './items.ts';
+import { grantMaterial, consumeMaterial, consumeSteelMaterial, wearItemDurability, recordConsumedItemAudit } from './items.ts';
+import { aggregateHotLootFx } from './hotloot.ts';
 import { activeDistrictRacketAura } from './territory.ts';
+import { isCarInOpenGrandPrix } from './races.ts';
+import { exactDecimalAdd, exactDecimalGte, exactDecimalSub, floorDecimalMicros } from './vanity.ts';
 import { GameError, assertStreetActor, bumpFamilyTask, characterStatPerks, effectiveStat, masteryFx, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify, withCharacter } from './game.ts';
-import { CONSUMABLES, COMBAT_MODS, combatModOf, SHIPMENT, RACKETS, RACES, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, cityHourOf, matchSecretCombo, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, drugOf, jailed, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, LOADOUT_PRESET_SLOTS, parseLoadoutPresets, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy, type LoadoutPreset, type LoadoutPresetSlot } from './rules.ts';
+import { CONSUMABLES, COMBAT_MODS, combatModOf, SHIPMENT, RACKETS, RACES, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, cityHourOf, matchSecretCombo, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, drugOf, jailed, inHole, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, LOADOUT_PRESET_SLOTS, parseLoadoutPresets, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy, type LoadoutPreset, type LoadoutPresetSlot } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const cargoCount: DomainValue = (cargo: DomainValue) => Object.values(cargo).reduce((a: DomainValue, n: DomainValue) => a + (n || 0), 0);
@@ -176,6 +179,10 @@ export async function consumeOwnedCarForItemMutation(
   if (row.race_limit !== null || row.pink_slip) {
     throw new GameError('race_reserved', "It's reserved on the race board — withdraw it first.");
   }
+  await assertCarNotInActiveConvoy(client, row.id);
+  if (await isCarInOpenGrandPrix(client, row.id)) {
+    throw new GameError('unavailable', 'That car is entered in the open Grand Prix — wait until the race settles.');
+  }
   if (!Array.isArray(graphSelectors) || graphSelectors.length < 1
     || !graphSelectors.every((selector: DomainValue) => carMatchesGraphSelector(row, selector))) {
     throw new GameError('no_car', 'No matching car is available in this garage.');
@@ -214,9 +221,24 @@ async function assertNotHeirloomCar(client: PoolClientLike, accountId: DomainVal
   }
 }
 
+async function assertCarNotInActiveConvoy(client: PoolClientLike, carId: DomainValue) {
+  if (!carId) return;
+  const inConvoy = (await client.query(
+    "SELECT 1 FROM convoy_contracts cc JOIN convoys c ON c.id = cc.convoy_id WHERE cc.lead_car_id=$1 AND c.status IN ('loading','transit') LIMIT 1",
+    [carId],
+  )).rows[0];
+  if (inConvoy) {
+    throw new GameError('convoy_locked', 'That car is running lead escort on an active convoy — collect or cancel it first.');
+  }
+}
+
 export async function meltCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
   await assertNotHeirloomCar(client, ch.account_id, carId);
+  await assertCarNotInActiveConvoy(client, carId);
+  if (await isCarInOpenGrandPrix(client, carId)) {
+    throw new GameError('unavailable', 'That car is entered in the open Grand Prix — wait until the race settles.');
+  }
   const car = findCar(h, carId);
   const quote = carChoiceQuote(car, { yieldMultipliers: [skillMult(h, 'fence_network', SKILLS.FX.FENCE_MULT),
     skillMult(h, 'kingpin', SKILLS.FX.KINGPIN_MULT), ladderFenceMult(h.acct)], inFamily: !!h.owned.gangId });
@@ -250,6 +272,7 @@ export async function meltCar(ch: CharacterRecord, carId: DomainValue, client: P
 
 export async function repairCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
+  await assertCarNotInActiveConvoy(client, carId);
   const car = findCar(h, carId);
   if ((car.dmg || 0) <= 0) throw new GameError('clean', 'Not a scratch on it.');
   const repairQuote = carChoiceQuote(car).repair;
@@ -276,6 +299,10 @@ export async function repairCar(ch: CharacterRecord, carId: DomainValue, client:
 export async function fenceCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
   await assertNotHeirloomCar(client, ch.account_id, carId);
+  await assertCarNotInActiveConvoy(client, carId);
+  if (await isCarInOpenGrandPrix(client, carId)) {
+    throw new GameError('unavailable', 'That car is entered in the open Grand Prix — wait until the race settles.');
+  }
   const car = findCar(h, carId);
   const hasCarCurator = Boolean(h.owned?.curator100?.has?.('cars'));
   const fugitiveActive = Boolean(ch.wanted_until && new Date(ch.wanted_until).getTime() > Date.now());
@@ -302,10 +329,19 @@ export async function batchCars(ch: CharacterRecord, body: DomainValue, client: 
   if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
   const hlRow = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
   const heirloomCarId = hlRow?.heirloom_car_id ? String(hlRow.heirloom_car_id) : null;
-  const eligible = [...(h.owned.cars || [])].filter((c: DomainValue) =>
+  const candidates = [...(h.owned.cars || [])].filter((c: DomainValue) =>
     !c.listed && !c.pledged && !c.minted_onchain && !c.pink_slip && c.race_limit == null
     && !c.run_id && (c.rarity || 'common') === 'common' && Number(c.tune || 0) === 0
     && c.id !== ch.getaway_car_id && String(c.id) !== heirloomCarId && !(carOf(c.model_id)?.rare));
+  const eligible: DomainValue[] = [];
+  for (const c of candidates) {
+    const inConvoy = (await client.query(
+      "SELECT 1 FROM convoy_contracts cc JOIN convoys cv ON cv.id = cc.convoy_id WHERE cc.lead_car_id=$1 AND cv.status IN ('loading','transit') LIMIT 1",
+      [c.id],
+    )).rows[0];
+    if (inConvoy || await isCarInOpenGrandPrix(client, c.id)) continue;
+    eligible.push(c);
+  }
   if (!eligible.length) {
     throw new GameError('none', 'No common untuned cars to clear — rare, tuned, limited-run, staged, and listed rides stay untouched.');
   }
@@ -696,6 +732,9 @@ export async function useItem(ch: CharacterRecord, itemId: DomainValue, client: 
     throw new GameError('passive_mod', 'Combat mods are passive upgrades — already active on your kit.');
   }
   const c = CONSUMABLES.find((x: DomainValue) => x.id === itemId);
+  if (c?.fx?.jail0 && inHole(ch)) {
+    throw new GameError('hole', "You're in solitary confinement — no getaway kit reaches the hole.");
+  }
   const preview = itemEffectPreview(ch, itemId, h.owned, h.acct);
   const isStim = !!(c?.fx?.en || c?.fx?.nv);
   const stimCap = PACING.STIM_MAX_DAY || 0;
@@ -776,6 +815,10 @@ export async function sellGood(ch: CharacterRecord, goodId: DomainValue, qty: Do
   } });
   const g = GOODS.find((x: DomainValue) => x.id === goodId);
   if (!g) throw new GameError('bad_good', 'No such good.');
+  const minLvl = goodMinLevelOf(goodId);
+  if (levelOf(Number(ch.respect)) < minLvl) {
+    throw new GameError('level', `Need level ${minLvl} to move ${g.name}.`);
+  }
   const req = parsePositiveQty(qty);
   const have = h.owned.cargo[goodId] || 0;
   const n = Math.min(req, have);
@@ -924,22 +967,66 @@ export async function swap(..._rest: DomainValue[]) {
 }
 
 // ═══════════════════ STAKING (§7.1 / §5.4) ═══════════════════
-export function stake(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
+const MAX_STAKE_OMR = 1e15;
+const assertStakeActor = (ch: CharacterRecord) => assertStreetActor(ch, {
+  hospCode: 'hosp',
+  msgs: {
+    jailed: 'No moving stakes from lockup.',
+    hosp: "You're laid up under the Doc's care.",
+    safe: 'No staking from a safehouse — come out first.',
+    witpro: "You're in protective custody — keep away from the vault.",
+  },
+});
+
+export async function stake(ch: CharacterRecord, amount: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStakeActor(ch);
+  if (typeof amount === 'boolean' || (typeof amount !== 'number' && (typeof amount !== 'string' || !amount.trim()))) {
+    throw new GameError('omr', 'Positive amount required.');
+  }
   const raw = Number(amount);
-  if (!Number.isFinite(raw) || raw <= 0) throw new GameError('omr', 'Positive amount required.');
-  const a = Math.min(Math.floor(raw * 1e6) / 1e6, Number(h.acct.omr));
-  if (!(a > 0)) throw new GameError('omr', 'Nothing to stake.');
-  h.acct.omr = Math.round((Number(h.acct.omr) - a) * 1e6) / 1e6;
-  h.acct.staked = Math.round((Number(h.acct.staked) + a) * 1e6) / 1e6;
-  return { ok: true, staked: a }; // internal move, no faucet/sink
+  if (!Number.isFinite(raw) || raw <= 0 || raw > MAX_STAKE_OMR) {
+    throw new GameError('omr', 'Positive amount required.');
+  }
+  const reqMicros = floorDecimalMicros(typeof amount === 'string' ? amount.trim() : raw);
+  if (reqMicros <= 0n) throw new GameError('omr', 'Minimum stake is 0.000001 $OMR.');
+  const availMicros = floorDecimalMicros(h.acct.omr);
+  if (availMicros <= 0n || reqMicros > availMicros) {
+    throw new GameError('omr', 'Not that much $OMR.');
+  }
+  const a = Number(reqMicros) / 1e6;
+  const prevStaked = Number(h.acct.staked || 0);
+  h.acct.omr = exactDecimalSub(h.acct.omr, a);
+  h.acct.staked = exactDecimalAdd(h.acct.staked || 0, a);
+
+  const now = Date.now();
+  let lockSeconds: number | undefined;
+  if (stakeLockActive(h.acct, now)) {
+    const curMult = Number(h.acct.stake_lock_mult || 1);
+    const tier = STAKE_LOCKS.TIERS.find((t: DomainValue) => Number(t.mult) === curMult)
+      || STAKE_LOCKS.TIERS[STAKE_LOCKS.TIERS.length - 1];
+    const fullMs = Number(tier.days) * 86400000;
+    const curUntilMs = new Date(h.acct.stake_lock_until).getTime();
+    const remMs = Math.max(0, curUntilMs - now);
+    const totalStaked = prevStaked + a;
+    const weightedRemMs = totalStaked > 0
+      ? Math.ceil((prevStaked * remMs + a * fullMs) / totalStaked)
+      : fullMs;
+    const nextUntil = new Date(now + Math.max(remMs, weightedRemMs));
+    await client.query('UPDATE account_persistent SET stake_lock_until=$2 WHERE account_id=$1', [ch.account_id, nextUntil]);
+    h.acct.stake_lock_until = nextUntil;
+    lockSeconds = Math.ceil((nextUntil.getTime() - now) / 1000);
+  }
+  return { ok: true, staked: a, ...(lockSeconds !== undefined ? { lockSeconds } : {}) }; // internal move, no faucet/sink
 }
 // ═══ THE COMMITMENT (NetNet rec A, 2026-08-21) — lock the staked balance for a published window.
 export async function lockStake(ch: CharacterRecord, tierId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStakeActor(ch);
   const tier = STAKE_LOCKS.TIERS.find((t: DomainValue) => t.id === tierId);
   if (!tier) throw new GameError('bad_tier', 'No such commitment. The windows are: '
     + STAKE_LOCKS.TIERS.map((t: DomainValue) => `${t.id} (${t.days}d, ×${t.mult})`).join(', ') + '.');
   const staked = Number(h.acct.staked || 0);
   if (!(staked > 0)) throw new GameError('none', 'Nothing staked — stake $OMR first, then give your word on it.');
+  if (staked < 1) throw new GameError('min', 'Stake at least 1 $OMR before locking a commitment.');
   const now = Date.now();
   const until = new Date(now + tier.days * 86400000);
   if (stakeLockActive(h.acct, now)) {
@@ -956,6 +1043,7 @@ export async function lockStake(ch: CharacterRecord, tierId: DomainValue, client
     staked, effectiveStake: effectiveStake(h.acct, now) };
 }
 export async function unstake(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertStakeActor(ch);
   const staked = Number(h.acct.staked);
   if (staked <= 0) throw new GameError('none', 'Nothing staked.');
   if (staked > 0 && stakeLockActive(h.acct)) {
@@ -965,10 +1053,19 @@ export async function unstake(ch: CharacterRecord, client: PoolClientLike, h: Ac
       `You gave your word on that stake — it stays put another ${w}. That commitment is what the ladder is paying you for.`,
       { lockSeconds: left });
   }
-  h.acct.unbonding = Number(h.acct.unbonding || 0) + staked;
+  const existingUnbonding = Number(h.acct.unbonding || 0);
+  const existingUnbondAt = h.acct.unbond_at ? new Date(h.acct.unbond_at).getTime() : 0;
+  if (existingUnbonding > 0 && existingUnbondAt > Date.now()) {
+    const left = Math.ceil((existingUnbondAt - Date.now()) / 1000);
+    throw new GameError('unbonding_active',
+      `You already have ${existingUnbonding} $OMR unbonding — wait ${coolWait(left)} for it to clear before starting another unstake.`,
+      { unbonding: existingUnbonding, unbondSeconds: left });
+  }
+  const totalUnbonding = exactDecimalAdd(h.acct.unbonding || 0, h.acct.staked);
+  h.acct.unbonding = totalUnbonding;
   h.acct.unbond_at = new Date(Date.now() + CONSTANTS.UNSTAKE_CD_MS);
   h.acct.staked = 0;
-  return { ok: true, unbonding: staked, unbondSeconds: Math.ceil(CONSTANTS.UNSTAKE_CD_MS / 1000),
+  return { ok: true, unbonding: Number(totalUnbonding), newlyUnbonded: staked, unbondSeconds: Math.ceil(CONSTANTS.UNSTAKE_CD_MS / 1000),
     rewards: 0, stillPending: 0 };
 }
 export async function claimRewards(..._rest: DomainValue[]) {
@@ -1018,8 +1115,8 @@ export async function buyVest(ch: CharacterRecord, vestId: DomainValue, client: 
     if (crates > 0) await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: -crates, reason: 'craft:vest' });
     return { ok: true, vest: vestId, name: v.name, mult: v.mult, omr: 0, cash: v.cash, crates };
   }
-  if (Number(h.acct.omr) < v.omr) throw new GameError('omr', `${art(v.name, 'The')} runs ${v.omr} $OMR.`);
-  h.acct.omr = Number(h.acct.omr) - v.omr;
+  if (!exactDecimalGte(h.acct.omr, v.omr)) throw new GameError('omr', `${art(v.name, 'The')} runs ${v.omr} $OMR.`);
+  h.acct.omr = exactDecimalSub(h.acct.omr, v.omr);
   ch.vest = vestId;
   await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: -v.omr, reason: `vest:${vestId}` });
   return { ok: true, vest: vestId, name: v.name, mult: v.mult, omr: v.omr };
@@ -1045,8 +1142,8 @@ export async function mintGear(ch: CharacterRecord, gearId: DomainValue, client:
   if ((h.owned.gearOnchain || []).includes(gearId)) throw new GameError('extracted', 'You took that piece on-chain — it left play, and the slot went with it.');
   const existingGear = (await client.query('SELECT listed FROM account_gear WHERE account_id=$1 AND gear_id=$2', [h.accountId, gearId])).rows[0];
   if (existingGear) throw new GameError(existingGear.listed ? 'listed' : 'owned', 'You already hold that piece.');
-  if (Number(h.acct.omr) < g.price) throw new GameError('omr', `That mints for ${g.price} $OMR.`);
-  h.acct.omr = Number(h.acct.omr) - g.price;
+  if (!exactDecimalGte(h.acct.omr, g.price)) throw new GameError('omr', `That mints for ${g.price} $OMR.`);
+  h.acct.omr = exactDecimalSub(h.acct.omr, g.price);
   await client.query('INSERT INTO account_gear (account_id, gear_id) VALUES ($1,$2)', [h.accountId, gearId]);
   h.owned.gear.push(gearId);
   h.owned.equippedGear = activeGearOf(h.owned.gear, ch.gear_loadout, 3);
@@ -1189,6 +1286,7 @@ export async function applyLoadoutPreset(ch: CharacterRecord, slotRaw: unknown, 
     [ch.id],
   )).rows;
   h.owned.hotLootEquipped = freshHot;
+  h.owned.hotLootFx = aggregateHotLootFx(freshHot, h.owned.tactical);
 
   return {
     ok: true,
@@ -1258,14 +1356,15 @@ export async function craftSalvageGear(ch: CharacterRecord, gearId: DomainValue,
 }
 
 export async function applyChassisArmorKit(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
+  assertStreetActor(ch);
   const targetId = String(typeof carId === 'object' && carId !== null ? (carId.carId ?? carId.id ?? '') : (carId ?? '')).trim();
+  await assertCarNotInActiveConvoy(client, targetId);
   const car = findCar(h, targetId);
   const prevDmg = Number(car.dmg || 0);
   if (prevDmg <= 0) throw new GameError('clean', 'Not a scratch on it.');
   const accountId = String(h.accountId || ch.account_id);
   const kitRow = (await client.query(
-    `SELECT id FROM item_instances
+    `SELECT id, owner_scope, owner_id FROM item_instances
       WHERE template_id = 'item:chassis_armor_kit'
         AND state = 'active'
         AND definition_hash IS NULL
@@ -1279,6 +1378,11 @@ export async function applyChassisArmorKit(ch: CharacterRecord, carId: DomainVal
     await client.query(
       `UPDATE item_instances SET state='consumed', consumed_at=now(), updated_at=now() WHERE id=$1 AND state='active'`,
       [kitRow.id],
+    );
+    await recordConsumedItemAudit(
+      client,
+      { id: String(kitRow.id), templateId: 'item:chassis_armor_kit', ownerScope: String(kitRow.owner_scope), ownerId: String(kitRow.owner_id) },
+      'garage_armor_kit',
     );
   } else {
     const owner: OwnerRef = { scope: 'account', id: accountId };

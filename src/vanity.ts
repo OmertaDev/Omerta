@@ -1,13 +1,80 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // M8 — the TAILOR & ENGRAVER: the vanity/identity shop. Every purchase here is pure STATUS —
 import { GameError, cleanText } from './game.ts';
-import { VANITY, GANG_SEALS, sealOf, FOUNDATION, foundationOf, carOf, art, levelOf } from './rules.ts';
+import { VANITY, GANG_SEALS, sealOf, FOUNDATION, foundationOf, carOf, art, levelOf, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
+
+function parseDecimal(value: unknown): { coeff: bigint; scale: number } {
+  const s = String(value ?? 0).trim();
+  const match = /^([+-]?)(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(s);
+  if (!match) throw new GameError('amount', 'Invalid $OMR amount.');
+  const sign = match[1] === '-' ? -1n : 1n;
+  const intPart = match[2];
+  const fracPart = match[3] || '';
+  const exp = Number(match[4] || 0);
+  const rawScale = fracPart.length - exp;
+  if (rawScale >= 0) {
+    return { coeff: sign * BigInt(intPart + fracPart), scale: rawScale };
+  }
+  return { coeff: sign * BigInt(intPart + fracPart) * 10n ** BigInt(-rawScale), scale: 0 };
+}
+
+function formatDecimal(coeff: bigint, scale: number): string {
+  if (coeff === 0n) return '0';
+  const neg = coeff < 0n;
+  const abs = neg ? -coeff : coeff;
+  if (scale <= 0) return `${neg ? '-' : ''}${abs.toString()}`;
+  const digits = abs.toString().padStart(scale + 1, '0');
+  const whole = digits.slice(0, -scale);
+  const frac = digits.slice(-scale).replace(/0+$/, '');
+  return `${neg ? '-' : ''}${frac ? `${whole}.${frac}` : whole}`;
+}
+
+export function exactDecimalSub(a: unknown, b: unknown): string {
+  const pa = parseDecimal(a);
+  const pb = parseDecimal(b);
+  const scale = Math.max(pa.scale, pb.scale);
+  const va = pa.coeff * 10n ** BigInt(scale - pa.scale);
+  const vb = pb.coeff * 10n ** BigInt(scale - pb.scale);
+  return formatDecimal(va - vb, scale);
+}
+
+export function exactDecimalAdd(a: unknown, b: unknown): string {
+  const pa = parseDecimal(a);
+  const pb = parseDecimal(b);
+  const scale = Math.max(pa.scale, pb.scale);
+  const va = pa.coeff * 10n ** BigInt(scale - pa.scale);
+  const vb = pb.coeff * 10n ** BigInt(scale - pb.scale);
+  return formatDecimal(va + vb, scale);
+}
+
+export function exactDecimalGte(a: unknown, b: unknown): boolean {
+  const pa = parseDecimal(a);
+  const pb = parseDecimal(b);
+  const scale = Math.max(pa.scale, pb.scale);
+  const va = pa.coeff * 10n ** BigInt(scale - pa.scale);
+  const vb = pb.coeff * 10n ** BigInt(scale - pb.scale);
+  return va >= vb;
+}
+
+export function floorDecimalMicros(value: unknown): bigint {
+  const p = parseDecimal(value);
+  if (p.coeff <= 0n) return 0n;
+  if (p.scale <= 6) return p.coeff * 10n ** BigInt(6 - p.scale);
+  return p.coeff / 10n ** BigInt(p.scale - 6);
+}
+
+function assertGangVanityActor(ch: CharacterRecord) {
+  if (jailed(ch)) throw new GameError('jailed', 'No family business from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No family business from a safehouse — come out first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
+}
 
 export async function spendOmr(client: PoolClientLike, h: ActionContext, cost: DomainValue, reason: DomainValue) {
   if (!(Number.isFinite(cost) && cost > 0)) throw new GameError('amount', 'Invalid amount.');
-  if (Number(h.acct.omr) < cost) throw new GameError('omr', `That costs ${cost} $OMR. Come back flush.`);
-  h.acct.omr = Number(h.acct.omr) - cost;
+  if (!exactDecimalGte(h.acct.omr, cost)) throw new GameError('omr', `That costs ${cost} $OMR. Come back flush.`);
+  h.acct.omr = exactDecimalSub(h.acct.omr, cost);
   await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: -cost, reason });
 }
 
@@ -77,10 +144,12 @@ async function liveGangRole(client: PoolClientLike, gangId: DomainValue, charact
 
 export async function recolorGang(ch: CharacterRecord, color: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (h.owned.gangRole !== 'boss') throw new GameError('rank', 'Only the boss picks the family colors.');
+  assertGangVanityActor(ch);
   const c = String(color || '').trim().toLowerCase();
   if (!/^#[0-9a-f]{6}$/.test(c)) throw new GameError('color', "A crest color is '#rrggbb'.");
-  const g = (await client.query('SELECT id, color FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  const g = (await client.query('SELECT id, color, npc_flag FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (g.npc_flag) throw new GameError('npc', 'Cannot alter an NPC family.');
   if (await liveGangRole(client, g.id, ch.id) !== 'boss') {
     throw new GameError('rank', 'Only the boss picks the family colors.');
   }
@@ -94,8 +163,10 @@ export async function recolorGang(ch: CharacterRecord, color: DomainValue, clien
 
 export async function buySeal(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (h.owned.gangRole !== 'boss') throw new GameError('rank', 'Only the boss commissions the family seal.');
+  assertGangVanityActor(ch);
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (g.npc_flag) throw new GameError('npc', 'Cannot alter an NPC family.');
   if (await liveGangRole(client, g.id, ch.id) !== 'boss') {
     throw new GameError('rank', 'Only the boss commissions the family seal.');
   }
@@ -115,8 +186,10 @@ export async function buySeal(ch: CharacterRecord, client: PoolClientLike, h: Ac
 export async function buyFoundation(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (h.owned.gangRole !== 'boss' && h.owned.gangRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss endows the family foundation.');
+  assertGangVanityActor(ch);
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'No family to endow.');
+  if (g.npc_flag) throw new GameError('npc', 'Cannot alter an NPC family.');
   const liveRole = await liveGangRole(client, g.id, ch.id);
   if (liveRole !== 'boss' && liveRole !== 'underboss')
     throw new GameError('rank', 'Only the boss or underboss endows the family foundation.');
@@ -141,6 +214,7 @@ export async function foundationLeaderboard(pool: DbPool) {
 
 export async function renameGang(ch: CharacterRecord, name: DomainValue, tag: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (h.owned.gangRole !== 'boss') throw new GameError('rank', 'Only the boss renames the family.');
+  assertGangVanityActor(ch);
   const rawName = name != null ? String(name).trim() : '';
   const newName = rawName ? cleanText(rawName).trim() : null; // stored-XSS fix (R6)
   const rawTag = tag != null ? String(tag).trim().toUpperCase() : '';
@@ -151,6 +225,7 @@ export async function renameGang(ch: CharacterRecord, name: DomainValue, tag: Do
   if (newTag != null && !/^[A-Z0-9]{2,4}$/.test(newTag)) throw new GameError('tag', 'Tag must be 2–4 letters or numbers.');
   const g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'That family no longer exists.');
+  if (g.npc_flag) throw new GameError('npc', 'Cannot alter an NPC family.');
   if (await liveGangRole(client, g.id, ch.id) !== 'boss') {
     throw new GameError('rank', 'Only the boss renames the family.');
   }

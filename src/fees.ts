@@ -69,6 +69,44 @@ export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amoun
   const n = validNonceType ? Number(nonce) : NaN;
   if (!Number.isSafeInteger(n) || n < 0) throw new GameError('bad_nonce', 'Bad payment nonce.');
   const weiStr = canonicalWei(amountWei);
+  const grossWei = BigInt(weiStr);
+  const routed = Boolean(routing && routing.route && routing.route !== 'direct');
+  let routedVigWei: bigint | null = null;
+  let routedTreasuryWei: bigint | null = null;
+  let routedCommunityWei: bigint | null = null;
+  if (routing != null) {
+    if (typeof routing !== 'object' || Array.isArray(routing)) {
+      throw new GameError('bad_routing', 'Invalid fee routing metadata.');
+    }
+    const parseOptWei = (val: unknown): bigint | null => {
+      if (val === undefined || val === null) return null;
+      return BigInt(canonicalWei(val));
+    };
+    routedVigWei = parseOptWei(routing.toVig);
+    routedTreasuryWei = parseOptWei(routing.toTreasury);
+    routedCommunityWei = parseOptWei(routing.toCommunity);
+    const routedDevWei = parseOptWei(routing.toDev);
+    if (routed) {
+      const splitSum = (routedVigWei ?? 0n) + (routedTreasuryWei ?? 0n) + (routedCommunityWei ?? 0n) + (routedDevWei ?? 0n);
+      if (splitSum > grossWei) {
+        throw new GameError('bad_routing', 'Fee routing splits exceed gross payment amount.');
+      }
+      if (routedDevWei !== null && splitSum !== grossWei) {
+        throw new GameError('bad_routing', 'Fee routing splits do not sum to gross payment amount.');
+      }
+    } else {
+      if ((routedTreasuryWei ?? 0n) > 0n || (routedCommunityWei ?? 0n) > 0n) {
+        throw new GameError('bad_routing', 'Direct fee routing cannot include treasury or community legs.');
+      }
+      const directSum = (routedVigWei ?? 0n) + (routedDevWei ?? 0n);
+      if (directSum > grossWei) {
+        throw new GameError('bad_routing', 'Fee routing splits exceed gross payment amount.');
+      }
+      if (routedVigWei !== null && routedDevWei !== null && directSum !== grossWei) {
+        throw new GameError('bad_routing', 'Direct fee routing splits do not sum to gross payment amount.');
+      }
+    }
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -98,10 +136,9 @@ export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amoun
     const weiToEth6 = (v: DomainValue) => {
       try { return Math.round(Number(BigInt(v ?? '0')) / 1e18 * 1e6) / 1e6; } catch { return 0; }
     };
-    const routed = routing && routing.route && routing.route !== 'direct';
     if (txHash && kind !== 'mint') {
-      if (routed && routing.toVig != null) {
-        const vigEth = weiToEth6(routing.toVig);
+      if (routed && routedVigWei !== null) {
+        const vigEth = weiToEth6(routedVigWei);
         if (vigEth > 0 && !(await client.query("SELECT 1 FROM vig_revenue WHERE source='fee' AND ref=$1", [String(n)])).rows[0]) {
           await client.query(
             "INSERT INTO vig_revenue (source, ref, kind, gross_eth, vig_eth) VALUES ('fee',$1,$2,$3,$4)",
@@ -119,14 +156,14 @@ export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amoun
     if (txHash && kind !== 'mint') {
       let grossEth = 0;
       try { grossEth = Number(BigInt(weiStr)) / 1e18; } catch { grossEth = 0; }
-      const rwaEth = routed && routing.toTreasury != null
-        ? weiToEth6(routing.toTreasury)
+      const rwaEth = routed && routedTreasuryWei !== null
+        ? weiToEth6(routedTreasuryWei)
         : Math.round(grossEth * TREASURY.FEE_TREASURY_BPS() / 10000 * 1e6) / 1e6;
       if (rwaEth > 0 && !(await client.query(
         "SELECT 1 FROM rwa_revenue WHERE source='fee' AND ref=$1", [String(n)])).rows[0])
         await client.query("INSERT INTO rwa_revenue (source, ref, rwa_eth) VALUES ('fee',$1,$2)", [String(n), rwaEth]);
-      const commEth = routed && routing.toCommunity != null
-        ? weiToEth6(routing.toCommunity)
+      const commEth = routed && routedCommunityWei !== null
+        ? weiToEth6(routedCommunityWei)
         : Math.round(grossEth * COMMUNITY.FEE_BPS() / 10000 * 1e6) / 1e6;
       if (commEth > 0)
         await recordCommunityRevenue(client, { source: 'fee', ref: String(n), currency: 'eth', gross: grossEth, amount: commEth });

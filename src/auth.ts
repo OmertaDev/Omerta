@@ -287,7 +287,11 @@ export async function acknowledgeGuestBootstrap(pool: DbPool, accountId: DomainV
   return { ok: true };
 }
 
-export async function invalidatePendingAuthFlows(db: DomainValue, accountId: DomainValue) {
+export async function invalidatePendingAuthFlows(
+  db: DomainValue,
+  accountId: DomainValue,
+  { preserveRecoveryCode = false }: { preserveRecoveryCode?: boolean } = {},
+) {
   if (!accountId) return;
   await db.query(
     'UPDATE email_auth_codes SET consumed_at=now() WHERE account_id=$1 AND consumed_at IS NULL',
@@ -298,6 +302,16 @@ export async function invalidatePendingAuthFlows(db: DomainValue, accountId: Dom
     'UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL',
     [accountId],
   );
+  await db.query(
+    'UPDATE agent_cloud_shifts SET enabled=false, updated_at=now() WHERE account_id=$1 AND enabled',
+    [accountId],
+  );
+  if (!preserveRecoveryCode) {
+    await db.query(
+      'UPDATE accounts SET recovery_code_hash=NULL, recovery_code_issued_at=NULL WHERE id=$1 AND recovery_code_hash IS NOT NULL',
+      [accountId],
+    );
+  }
 }
 
 export async function upgradeAccount(
@@ -316,7 +330,7 @@ export async function upgradeAccount(
   try {
     upd = await pool.query(
       `UPDATE accounts SET auth_provider=$2, auth_subject=$3,
-         ${rotateToken ? 'token_version = token_version + 1,' : ''}
+         ${rotateToken ? 'token_version = token_version + 1, recovery_code_hash = NULL, recovery_code_issued_at = NULL,' : ''}
          guest_bootstrap_retired_at=COALESCE(guest_bootstrap_retired_at, now())
        WHERE id=$1 AND auth_provider='guest' AND status<>'banned'
        RETURNING token_version`,
@@ -496,7 +510,7 @@ export async function redeemAccountRecoveryCode(pool: DbPool, body: DomainValue)
         RETURNING token_version`,
       [row.id, nextHash, body?.ip || null],
     )).rows[0];
-    await invalidatePendingAuthFlows(client, row.id);
+    await invalidatePendingAuthFlows(client, row.id, { preserveRecoveryCode: true });
     await client.query('COMMIT');
     return {
       accountId: row.id,

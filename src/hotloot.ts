@@ -807,6 +807,9 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
 }
 
 export async function equipHotGear(ch: CharacterRecord, lootId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No swapping Hot Gear from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No swapping Hot Gear from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No swapping Hot Gear under witness protection.');
   const lvl = levelOf(Number(ch.respect || 0));
   const maxSlots = hotLootSlotsOf(lvl);
   const row = (await client.query(
@@ -849,6 +852,9 @@ export async function equipHotGear(ch: CharacterRecord, lootId: DomainValue, cli
 }
 
 export async function unequipHotGear(ch: CharacterRecord, lootId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No swapping Hot Gear from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No swapping Hot Gear from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No swapping Hot Gear under witness protection.');
   const res = await client.query(
     `UPDATE character_hot_loot SET equipped=false
       WHERE id=$1 AND character_id=$2 AND NOT consumed
@@ -860,6 +866,9 @@ export async function unequipHotGear(ch: CharacterRecord, lootId: DomainValue, c
 }
 
 export async function activateHotBurner(ch: CharacterRecord, lootId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No firing Hot Burners from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No firing Hot Burners from a hospital bed.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No firing Hot Burners under witness protection.');
   const nowMs = Date.now();
   const row = (await client.query(
     `SELECT * FROM character_hot_loot
@@ -976,6 +985,11 @@ export async function salvageHotLoot(ch: CharacterRecord, lootId: DomainValue, c
 
   const tier = hotLootTierOf(row.tier);
   const def = hotLootItemOf(row.item_id);
+  const actorLvl = levelOf(Number(ch.respect || 0));
+  const reqLvl = Math.max(Number(def?.minLvl || 1), Number(tier.minLvl || 1));
+  if (String(row.source || '') === 'market' && actorLvl < reqLvl) {
+    throw new GameError('level_locked', `Requires Level ${reqLvl} to salvage market-bought ${def?.name || row.item_id}.`);
+  }
   const pityGain = String(row.source || '') === 'crew_gift' ? 0 : Math.max(1, Number(tier.salvagePity || 1));
   const salvageMaterials = hotLootSalvageMaterialsOf(def, tier.id, row.source);
   await client.query('UPDATE character_hot_loot SET consumed=true, equipped=false WHERE id=$1', [row.id]);
@@ -1029,7 +1043,7 @@ export async function salvageBulkHotLoot(
     throw new GameError('bad_tier', "Bulk salvage supports 'common' or 'uncommon' tiers only.");
   }
   const allowedTiers = tierLimit === 'uncommon' ? ['common', 'uncommon'] : ['common'];
-  const rows = (await client.query(
+  const rawRows = (await client.query(
     `SELECT * FROM character_hot_loot
       WHERE character_id=$1
         AND NOT consumed
@@ -1042,6 +1056,14 @@ export async function salvageBulkHotLoot(
       FOR UPDATE`,
     [ch.id, allowedTiers],
   )).rows;
+  const actorLvl = levelOf(Number(ch.respect || 0));
+  const rows = rawRows.filter((row: DomainValue) => {
+    if (String(row.source || '') !== 'market') return true;
+    const tier = hotLootTierOf(row.tier);
+    const def = hotLootItemOf(row.item_id);
+    const reqLvl = Math.max(Number(def?.minLvl || 1), Number(tier.minLvl || 1));
+    return actorLvl >= reqLvl;
+  });
   if (!rows.length) {
     throw new GameError('none', `No unequipped, unlisted ${tierLimit === 'uncommon' ? 'Common/Uncommon' : 'Common'} Hot Loot pieces to salvage.`);
   }
@@ -1516,6 +1538,19 @@ export async function getHotLootMarket(
   };
 }
 
+const HOT_LOOT_TIER_MAX_PRICE: Readonly<Record<string, number>> = Object.freeze({
+  common: 250_000,
+  uncommon: 750_000,
+  rare: 2_500_000,
+  epic: 10_000_000,
+});
+
+function hotLootMaxPriceFor(tierId: unknown, upgradeLevel: unknown): number {
+  const base = HOT_LOOT_TIER_MAX_PRICE[String(tierId || 'common')] ?? HOT_LOOT_TIER_MAX_PRICE.common;
+  const lvl = Math.max(0, Math.min(HOT_LOOT_UPGRADE.MAX_LEVEL, Number(upgradeLevel || 0)));
+  return Math.min(HOT_LOOT_MARKET.MAX_PRICE, Math.floor(base * (1 + lvl * 0.5)));
+}
+
 export async function listHotLootOnMarket(
   ch: CharacterRecord,
   lootId: DomainValue,
@@ -1525,6 +1560,7 @@ export async function listHotLootOnMarket(
 ) {
   if (jailed(ch)) throw new GameError('jailed', 'No listing Hot Loot from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No listing Hot Loot from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'No listing Hot Loot from a safehouse — come out first.');
   if (witproActive(ch)) throw new GameError('witpro', 'No listing Hot Loot under witness protection.');
   const priceCash = Math.floor(Number(priceCashRaw));
   if (!Number.isFinite(priceCash) || priceCash < HOT_LOOT_MARKET.MIN_PRICE || priceCash > HOT_LOOT_MARKET.MAX_PRICE) {
@@ -1543,6 +1579,16 @@ export async function listHotLootOnMarket(
   if (!row) throw new GameError('not_found', 'That Hot Loot piece is missing or has cooled off.');
   if (row.tier === 'immortal') {
     throw new GameError('immortal_bound', 'Immortal Relics are permanently bound to their finder and cannot be listed.');
+  }
+  if (String(row.source || '') === 'crew_gift') {
+    throw new GameError('crew_gift_bound', 'Crew-gifted Hot Loot pieces are bound to the recipient and cannot be listed on the marketplace.');
+  }
+  const tierMaxPrice = hotLootMaxPriceFor(row.tier, row.upgrade_level);
+  if (priceCash > tierMaxPrice) {
+    throw new GameError(
+      'bad_price',
+      `${hotLootTierOf(row.tier).name} pieces (+${Number(row.upgrade_level || 0)}) cap at $${tierMaxPrice.toLocaleString()} on the marketplace.`,
+    );
   }
   if (row.equipped) throw new GameError('equipped', 'Unequip Hot Gear before listing it on the market.');
   if (row.listed) throw new GameError('already_listed', 'That piece is already listed on the marketplace.');
@@ -1603,9 +1649,11 @@ export async function buyHotLootListing(
   listingId: DomainValue,
   client: PoolClientLike,
   h: ActionContext,
+  opts: { allowHouseLiquidity?: boolean } = {},
 ) {
   if (jailed(ch)) throw new GameError('jailed', 'No buying Hot Loot from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No buying Hot Loot from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'No buying Hot Loot from a safehouse — come out first.');
   if (witproActive(ch)) throw new GameError('witpro', 'No buying Hot Loot under witness protection.');
   const listing = (await client.query(
     `SELECT * FROM hot_loot_listings WHERE id=$1 AND status='open' FOR UPDATE`,
@@ -1623,11 +1671,17 @@ export async function buyHotLootListing(
   }
 
   const sellerRow = (await client.query(
-    'SELECT id, alive FROM characters WHERE id=$1',
+    `SELECT c.id, c.alive, COALESCE(ap.agent_flag, false) AS agent_flag
+       FROM characters c
+       LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
+      WHERE c.id=$1`,
     [listing.seller_character_id],
   )).rows[0];
   if (!sellerRow?.alive) {
     throw new GameError('seller_dead', 'That seller is no longer among the living.');
+  }
+  if (!opts.allowHouseLiquidity && Boolean(h.acct?.agent_flag) !== Boolean(sellerRow.agent_flag)) {
+    throw new GameError('agent_market', 'Agent and human accounts cannot cross-trade on the Hot Loot marketplace.');
   }
 
   const lootRow = (await client.query(
@@ -1689,10 +1743,11 @@ export async function buyHotLootListing(
     houseShare = Math.floor(fee / 2);
   }
 
-  // Transfer item ownership & mark listing sold
+  // Transfer item ownership & mark listing sold (preserve crew_gift non-salvageable provenance)
   await client.query(
     `UPDATE character_hot_loot
-        SET character_id=$2, account_id=$3, equipped=false, listed=false, source='market'
+        SET character_id=$2, account_id=$3, equipped=false, listed=false,
+            source = CASE WHEN source = 'crew_gift' THEN 'crew_gift' ELSE 'market' END
       WHERE id=$1`,
     [lootRow.id, ch.id, ch.account_id],
   );
@@ -1748,6 +1803,7 @@ export async function cancelHotLootListing(
 ) {
   if (jailed(ch)) throw new GameError('jailed', 'No cancelling Hot Loot listings from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No cancelling Hot Loot listings from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'No cancelling Hot Loot listings from a safehouse — come out first.');
   if (witproActive(ch)) throw new GameError('witpro', 'No cancelling Hot Loot listings under witness protection.');
   const listing = (await client.query(
     `SELECT * FROM hot_loot_listings

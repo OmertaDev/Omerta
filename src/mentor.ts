@@ -1,10 +1,19 @@
 import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE MENTOR (omerta-first-contact-and-events-design.md, MOVE 1) — the positive first interaction.
 import { GameError, gainRespect, notify, notifyOnce } from './game.ts';
-import { MENTOR, MENTOR_GRADUATE_BONUS, mentorRankOf, levelOf, usd , coolLeft, coolWait, nerveCapOf, ladderFx } from './rules.ts';
+import { MENTOR, MENTOR_GRADUATE_BONUS, mentorRankOf, levelOf, usd , coolLeft, coolWait, nerveCapOf, ladderFx, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
 import { seekingMentorNewcomers } from './optin-directory.ts';
 import { requireKnownPlayer } from './playerintel.ts';
+
+const MENTOR_GRADUATION_LVL = MENTOR.MILESTONES.find((m: { graduate?: boolean; lvl: number }) => m.graduate)?.lvl ?? 20;
+
+function assertMentorState(ch: CharacterRecord, label: string) {
+  if (jailed(ch)) throw new GameError('jailed', `Cannot ${label} from lockup.`);
+  if (hospitalized(ch)) throw new GameError('hosp', `Recover from the hospital before you ${label}.`);
+  if (safeHoused(ch)) throw new GameError('safe', `Surface from the safehouse before you ${label}.`);
+  if (witproActive(ch)) throw new GameError('witpro', `Cannot ${label} while in protective custody.`);
+}
 
 async function sharedFamilyOrCrewScope(
   client: PoolClientLike,
@@ -93,6 +102,7 @@ const hasMentor = async (client: PoolClientLike, acct: DomainValue) =>
 
 // ── SEEKING A MENTOR — the newcomer flags they're open to a wing (the LFG pattern: a boolean + a
 export async function seekMentor(ch: CharacterRecord, on: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertMentorState(ch, 'seek a mentor');
   if (h?.acct?.agent_flag || ch.is_npc) throw new GameError('no', 'Not available.');
   if (lvlOf(ch.respect) > MENTOR.PROTEGE_MAX_LVL) throw new GameError('too_high', `Only players level ${MENTOR.PROTEGE_MAX_LVL} and under can seek a mentor.`);
   if (await hasMentor(client, ch.account_id)) throw new GameError('have_mentor', 'You already have a mentor.');
@@ -102,7 +112,8 @@ export async function seekMentor(ch: CharacterRecord, on: DomainValue, client: P
 }
 
 // ── OFFER TO MENTOR — a veteran puts a word in for a specific newcomer. A pending offer row (the
-export async function offerMentor(ch: CharacterRecord, targetCharId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function offerMentor(ch: CharacterRecord, targetCharId: DomainValue, client: PoolClientLike, _h: ActionContext) {
+  assertMentorState(ch, 'offer mentorship');
   if (lvlOf(ch.respect) < MENTOR.MIN_LVL) throw new GameError('level', `You must be level ${MENTOR.MIN_LVL} to take on a protégé.`);
   const me = await whoIs(client, ch.id);
   if (!me || !me.human) throw new GameError('no', 'Not available.');   // agents don't mentor
@@ -133,6 +144,7 @@ export async function offerMentor(ch: CharacterRecord, targetCharId: DomainValue
 }
 
 export async function acceptMentor(ch: CharacterRecord, mentorCharId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertMentorState(ch, 'accept a mentor');
   if (h?.acct?.agent_flag || ch.is_npc) throw new GameError('no', 'Not available.');
   if (await hasMentor(client, ch.account_id)) throw new GameError('have_mentor', 'You already have a mentor.');
   if (lvlOf(ch.respect) > MENTOR.PROTEGE_MAX_LVL) throw new GameError('too_high', 'You are past the newcomer window.');
@@ -165,6 +177,7 @@ export async function acceptMentor(ch: CharacterRecord, mentorCharId: DomainValu
 }
 
 export async function claimMentor(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertMentorState(ch, 'claim mentor milestones');
   const ms = (await client.query('SELECT * FROM mentorships WHERE protege_account=$1 FOR UPDATE', [ch.account_id])).rows[0];
   if (!ms) throw new GameError('no_mentor', 'You have no mentor.');
   if (h?.acct?.agent_flag) throw new GameError('agent', 'Machines do not draw a newcomer\'s stake.');
@@ -267,12 +280,18 @@ export async function claimMentor(ch: CharacterRecord, client: PoolClientLike, h
 }
 
 export async function mentorGift(ch: CharacterRecord, protege: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertMentorState(ch, 'send a care package');
   if (h?.acct?.agent_flag || ch.is_npc) throw new GameError('no', 'Not available.');
   if (h?.victimAcct?.agent_flag || protege.is_npc) throw new GameError('not_human', 'You can only send a care package to a real protégé.');
+  if (jailed(protege) || hospitalized(protege) || safeHoused(protege) || witproActive(protege)) {
+    throw new GameError('unavailable', `${protege.name} cannot receive a care package right now.`);
+  }
   const ms = (await client.query('SELECT * FROM mentorships WHERE mentor_account=$1 AND protege_account=$2 FOR UPDATE',
     [ch.account_id, protege.account_id])).rows[0];
   if (!ms) throw new GameError('not_mentor', "They're not your protégé.");
-  if (ms.graduated) throw new GameError('graduated', `${protege.name} has graduated — they're on their own now.`);
+  if (ms.graduated || lvlOf(protege.respect) >= MENTOR_GRADUATION_LVL) {
+    throw new GameError('graduated', `${protege.name} has graduated — they're on their own now.`);
+  }
   const giftCool = coolLeft(new Date(ms.gift_at).getTime() + MENTOR.GIFT_CD_MS);
   if (giftCool) throw new GameError('cooldown', `You sent a care package recently — one a day, ${coolWait(giftCool)} to go.`, { cooldownSeconds: giftCool });
   const amt = MENTOR.GIFT_CASH;
@@ -302,12 +321,18 @@ export async function mentorGift(ch: CharacterRecord, protege: DomainValue, clie
 }
 
 export async function mentorWelcome(ch: CharacterRecord, protege: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertMentorState(ch, 'send a welcome envelope');
   if (h?.acct?.agent_flag || ch.is_npc) throw new GameError('no', 'Not available.');
   if (h?.victimAcct?.agent_flag || protege.is_npc) throw new GameError('not_human', 'You can only welcome a real protégé.');
+  if (jailed(protege) || hospitalized(protege) || safeHoused(protege) || witproActive(protege)) {
+    throw new GameError('unavailable', `${protege.name} cannot receive a welcome envelope right now.`);
+  }
   const ms = (await client.query('SELECT * FROM mentorships WHERE mentor_account=$1 AND protege_account=$2 FOR UPDATE',
     [ch.account_id, protege.account_id])).rows[0];
   if (!ms) throw new GameError('not_mentor', "They're not your protégé.");
-  if (ms.graduated) throw new GameError('graduated', `${protege.name} has graduated — they're on their own now.`);
+  if (ms.graduated || lvlOf(protege.respect) >= MENTOR_GRADUATION_LVL) {
+    throw new GameError('graduated', `${protege.name} has graduated — they're on their own now.`);
+  }
   if (ms.welcome_at) throw new GameError('already', `You already sent ${protege.name} a welcome envelope.`);
   const amt = MENTOR.WELCOME_CASH;
   if (Number(ch.cash) < amt) throw new GameError('cash', `A welcome envelope is ${usd(amt)}.`);
@@ -389,9 +414,9 @@ export async function mentorBoard(ch: CharacterRecord, client: PoolClientLike) {
       charId: r.char_id,
       name: r.name,
       level: lvlOf(r.respect),
-      graduated: !!r.graduated,
-      giftReady: !r.gift_at || Date.now() - new Date(String(r.gift_at)).getTime() >= MENTOR.GIFT_CD_MS,
-      welcomeReady: !r.welcome_at,
+      graduated: !!r.graduated || lvlOf(r.respect) >= MENTOR_GRADUATION_LVL,
+      giftReady: !r.graduated && lvlOf(r.respect) < MENTOR_GRADUATION_LVL && (!r.gift_at || Date.now() - new Date(String(r.gift_at)).getTime() >= MENTOR.GIFT_CD_MS),
+      welcomeReady: !r.graduated && lvlOf(r.respect) < MENTOR_GRADUATION_LVL && !r.welcome_at,
       inMyFamilyOrCrew: Boolean(sharedScope),
       recruitBonusClaimed: recruitClaimedSet.has(pAcct),
     };

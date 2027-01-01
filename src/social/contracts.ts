@@ -1,7 +1,9 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from '../types.ts';
 // The contract board — bounties, family contracts, escrow, and the assassin ladder.
 import { GameError, bus, ledger, track, npcTier, bumpStanding, cleanText } from '../game.ts';
-import { DISTRICTS, M3, M8, LOAN, hitmanRankOf, VENDETTA, LAW, hospitalized, jailed, safeHoused, witproActive, usd, districtName, coolLeft } from '../rules.ts';
+import { DISTRICTS, M3, M8, LOAN, hitmanRankOf, VENDETTA, LAW, hospitalized, inHole, jailed, safeHoused, witproActive, usd, districtName, coolLeft } from '../rules.ts';
+import { hasContact } from '../contacts.ts';
+import { readPlayerIntel, requireKnownPlayer } from '../playerintel.ts';
 import { spendOmr } from '../vanity.ts';
 import { fire, jump } from './combat.ts';
 import { canCommand, gangsAtWar, isBleedingOut, isWanted, now, rookieShielded, takeHouse, uid } from './shared.ts';
@@ -12,6 +14,74 @@ import { pactActive } from '../diplomacy.ts';
 const BKINDS = new Set(['hospitalize', 'kill']);
 
 const bountyReason = (r: DomainValue) => (r ? cleanText(r).replace(/\s+/g, ' ').trim().slice(0, 140) || null : null); // strip HTML-injection chars (stored-XSS fix, R6)
+
+// D5-001: enforce player discovery without allowing a self- or own-gang-posted bounty to unlock an unknown target.
+export async function assertKnownExcludingOwnBounty(
+  q: Queryable,
+  ch: CharacterRecord,
+  targetId: unknown,
+  gangId: unknown = null,
+): Promise<void> {
+  await requireKnownPlayer(q, ch, targetId);
+  if (await readPlayerIntel(q, ch.account_id, targetId)) return;
+  const target = (await q.query('SELECT account_id FROM characters WHERE id=$1', [targetId])).rows[0] as { account_id?: string } | undefined;
+  if (!target?.account_id) return;
+  if (await hasContact(q, ch.account_id, target.account_id)) return;
+  const nonBounty = (await q.query(
+    `SELECT 1 FROM rival_events WHERE victim_account=$1 AND aggressor_account=$2
+     UNION ALL SELECT 1 FROM mentorships WHERE (mentor_account=$1 AND protege_account=$2)
+         OR (mentor_account=$2 AND protege_account=$1)
+     UNION ALL SELECT 1 FROM mentor_offers WHERE (mentor_account=$1 AND protege_account=$2)
+         OR (mentor_account=$2 AND protege_account=$1)
+     UNION ALL SELECT 1 FROM crew_members mine JOIN crew_members theirs ON mine.crew_id=theirs.crew_id
+       WHERE mine.account_id=$1 AND theirs.account_id=$2
+     UNION ALL SELECT 1 FROM gang_members mine JOIN gang_members theirs ON mine.gang_id=theirs.gang_id
+       WHERE mine.character_id=$3 AND theirs.character_id=$4
+     UNION ALL SELECT 1 FROM dynasty_marriages WHERE (account_a=$1 AND account_b=$2)
+         OR (account_a=$2 AND account_b=$1)
+     UNION ALL SELECT 1 FROM consiglieri WHERE (dynasty_account=$1 AND adviser_account=$2)
+         OR (dynasty_account=$2 AND adviser_account=$1)
+     UNION ALL SELECT 1 FROM characters WHERE id=$4 AND alive AND is_npc AND jail_until>now()
+     UNION ALL SELECT 1 FROM characters WHERE ((id=$3 AND guarded_by=$4) OR (id=$4 AND guarded_by=$3))
+         AND guarded_until>now()
+     LIMIT 1`,
+    [ch.account_id, target.account_id, ch.id, targetId],
+  )).rows.length > 0;
+  if (nonBounty) return;
+  const activeBounties = (await q.query(
+    'SELECT kind, posted_by, posted_by_gang FROM bounties WHERE target_character=$1 AND (expires_at IS NULL OR expires_at>now())',
+    [targetId],
+  )).rows as Array<{ kind: string; posted_by?: string | null; posted_by_gang?: string | null }>;
+  if (!activeBounties.length) {
+    throw new GameError('unknown_player', 'Meet them or hear about them before investigating.');
+  }
+  const myChars = new Set<string>(
+    (await q.query('SELECT id FROM characters WHERE account_id=$1', [ch.account_id])).rows
+      .map((r) => String((r as { id: string }).id)),
+  );
+  myChars.add(String(ch.id));
+  const myGang = gangId ? String(gangId) : null;
+  for (const b of activeBounties) {
+    const contribs = (await q.query(
+      'SELECT contributor, funder_gang FROM bounty_contributors WHERE target_character=$1 AND kind=$2',
+      [targetId, b.kind],
+    )).rows as Array<{ contributor: string; funder_gang?: boolean }>;
+    if (contribs.length > 0) {
+      const hasThirdParty = contribs.some((c) => {
+        const cid = String(c.contributor);
+        if (c.funder_gang) return !myGang || cid !== myGang;
+        if (cid === 'HOUSE') return true;
+        return !myChars.has(cid);
+      });
+      if (hasThirdParty) return;
+    } else {
+      const byMe = Boolean(b.posted_by && myChars.has(String(b.posted_by)));
+      const byMyGang = Boolean(myGang && b.posted_by_gang && String(b.posted_by_gang) === myGang);
+      if (!byMe && !byMyGang) return;
+    }
+  }
+  throw new GameError('unknown_player', 'Meet them or hear about them before investigating.');
+}
 
 async function assertNoPendingTruceOffer(client: PoolClientLike, gangId: DomainValue) {
   const row = (await client.query(
@@ -24,7 +94,9 @@ async function assertNoPendingTruceOffer(client: PoolClientLike, gangId: DomainV
 }
 
 export async function postBounty(ch: CharacterRecord, targetCharacterId: DomainValue, amount: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no posting contracts from solitary.");
   if (jailed(ch)) throw new GameError('jailed', 'Cannot post contracts from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before posting contracts.");
   if (safeHoused(ch)) throw new GameError('safe', "Cannot post contracts while you're to ground.");
   if (witproActive(ch)) throw new GameError('witpro', 'Cannot post contracts under witness protection.');
   if (targetCharacterId === ch.id) throw new GameError('self', 'A price on your own head? See the Doc.');
@@ -127,14 +199,21 @@ export async function postBounty(ch: CharacterRecord, targetCharacterId: DomainV
     const { selfRefund } = await refundPot(client, targetCharacterId, kind, ch.id);
     ch.cash = Number(ch.cash) + selfRefund;
   }
+  let finalExpiresAt: Date;
   if (live) {
-    await client.query('UPDATE bounties SET amount = amount + $3 WHERE target_character=$1 AND kind=$2', [targetCharacterId, kind, amt]);
+    const nowMs = Date.now();
+    const requestedExpMs = nowMs + ttlH * 3600 * 1000;
+    const maxExpMs = nowMs + M3.BOUNTY_MAX_TTL_H * 3600 * 1000;
+    const existingMs = existing.expires_at ? new Date(existing.expires_at).getTime() : 0;
+    finalExpiresAt = new Date(Math.min(maxExpMs, Math.max(existingMs, requestedExpMs)));
+    await client.query('UPDATE bounties SET amount = amount + $3, expires_at = $4 WHERE target_character=$1 AND kind=$2', [targetCharacterId, kind, amt, finalExpiresAt]);
   } else {
     if (opts.anon) await spendOmr(client, h, M8.BOARD_ANON_OMR, 'intel:anon');
-    const expiresAt = new Date(Date.now() + ttlH * 3600 * 1000);
+    finalExpiresAt = new Date(Date.now() + ttlH * 3600 * 1000);
     await client.query('INSERT INTO bounties (target_character, kind, amount, posted_by, anon, reason, hitman, opens_at, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-      [targetCharacterId, kind, amt, ch.id, !!opts.anon, bountyReason(opts.reason), hitmanId, opensAt, expiresAt]);
+      [targetCharacterId, kind, amt, ch.id, !!opts.anon, bountyReason(opts.reason), hitmanId, opensAt, finalExpiresAt]);
   }
+  const actualExpiresHours = Math.max(1, Math.round((finalExpiresAt.getTime() - Date.now()) / 3600000));
   const mine = (await client.query('SELECT amount FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3', [targetCharacterId, kind, ch.id])).rows[0];
   if (mine) await client.query('UPDATE bounty_contributors SET amount = amount + $4 WHERE target_character=$1 AND kind=$2 AND contributor=$3', [targetCharacterId, kind, ch.id, amt]);
   else await client.query('INSERT INTO bounty_contributors (target_character, kind, contributor, amount) VALUES ($1,$2,$3,$4)', [targetCharacterId, kind, ch.id, amt]);
@@ -149,7 +228,7 @@ export async function postBounty(ch: CharacterRecord, targetCharacterId: DomainV
   await h.notify(client, targetCharacterId, 'bounty_on_you', { kind, amount: amt }); // the mark can react (lay low, etc.)
   if (hitmanId && !live) await h.notify(client, hitmanId, 'contract_offer', { target: t.name, kind, amount: amt }); // the named hitman is tapped
   await h.track(client, ch.account_id, 'contract_post', { kind, amount: amt, directed: !!hitmanId });
-  return { ok: true, kind, total: (live ? Number(existing.amount) : 0) + amt, take: fee + tax, expiresHours: ttlH, hitman: hitmanId || undefined, ...(activeVendetta ? { vendettaDiscount: true } : {}) };
+  return { ok: true, kind, total: (live ? Number(existing.amount) : 0) + amt, take: fee + tax, expiresHours: actualExpiresHours, hitman: hitmanId || undefined, ...(activeVendetta ? { vendettaDiscount: true } : {}) };
 }
 
 export async function claimBounty(client: PoolClientLike, h: ActionContext, ch: CharacterRecord, victimId: DomainValue, kinds: DomainValue) {
@@ -193,20 +272,27 @@ export async function claimBounty(client: PoolClientLike, h: ActionContext, ch: 
 }
 
 export async function cancelBounty(ch: CharacterRecord, targetCharacterId: DomainValue, kind: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no calls to pull contracts from solitary.");
   const k = kind || 'kill';
   if (!BKINDS.has(k)) throw new GameError('kind', "A contract is 'hospitalize' or 'kill'.");
   if (await isBleedingOut(client, targetCharacterId)) {
     throw new GameError('bleeding', "Target is bleeding out — you can't pull the contract now.");
   }
-  const pot = (await client.query('SELECT amount FROM bounties WHERE target_character=$1 AND kind=$2 AND (expires_at IS NULL OR expires_at > now()) FOR UPDATE', [targetCharacterId, k])).rows[0];
+  const pot = (await client.query('SELECT amount, posted_by, hitman, opens_at FROM bounties WHERE target_character=$1 AND kind=$2 AND (expires_at IS NULL OR expires_at > now()) FOR UPDATE', [targetCharacterId, k])).rows[0];
   if (!pot) throw new GameError('no_contract', 'No open contract of yours there (a lapsed one refunds itself).');
   const mine = (await client.query('SELECT amount FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3 FOR UPDATE', [targetCharacterId, k, ch.id])).rows[0];
   if (!mine || !(Number(mine.amount) > 0)) throw new GameError('no_contract', "You haven't funded that contract.");
   const refund = Math.floor(Number(mine.amount));
   await client.query('DELETE FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3', [targetCharacterId, k, ch.id]);
   const remaining = Number(pot.amount) - refund;
-  if (remaining > 0) await client.query('UPDATE bounties SET amount=$3 WHERE target_character=$1 AND kind=$2', [targetCharacterId, k, remaining]);
-  else await client.query('DELETE FROM bounties WHERE target_character=$1 AND kind=$2', [targetCharacterId, k]);
+  if (remaining > 0) {
+    const dropDirection = Boolean(pot.hitman) && (remaining < M3.DIRECTED_MIN || String(pot.posted_by || '') === String(ch.id));
+    if (dropDirection) {
+      await client.query('UPDATE bounties SET amount=$3, hitman=NULL, opens_at=NULL WHERE target_character=$1 AND kind=$2', [targetCharacterId, k, remaining]);
+    } else {
+      await client.query('UPDATE bounties SET amount=$3 WHERE target_character=$1 AND kind=$2', [targetCharacterId, k, remaining]);
+    }
+  } else await client.query('DELETE FROM bounties WHERE target_character=$1 AND kind=$2', [targetCharacterId, k]);
   ch.cash = Number(ch.cash) + refund;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: refund, reason: 'bounty:refund', counterparty: targetCharacterId });
   return { ok: true, refunded: refund, potRemaining: Math.max(0, remaining) };
@@ -315,14 +401,21 @@ export async function postFamilyContract(ch: CharacterRecord, targetCharacterId:
   const potAnon = live ? !!existing.anon : !!opts.anon;
   if (Number(g.treasury) < amt + fee + tax) throw new GameError('treasury', `That contract takes ${usd(amt + fee + tax)} from the treasury (2% take included).`);
   await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [gangId, amt + fee + tax]);
+  let finalExpiresAt: Date;
   if (live) {
-    await client.query('UPDATE bounties SET amount = amount + $3 WHERE target_character=$1 AND kind=$2', [targetCharacterId, kind, amt]);
+    const nowMs = Date.now();
+    const requestedExpMs = nowMs + ttlH * 3600 * 1000;
+    const maxExpMs = nowMs + M3.BOUNTY_MAX_TTL_H * 3600 * 1000;
+    const existingMs = existing.expires_at ? new Date(existing.expires_at).getTime() : 0;
+    finalExpiresAt = new Date(Math.min(maxExpMs, Math.max(existingMs, requestedExpMs)));
+    await client.query('UPDATE bounties SET amount = amount + $3, expires_at = $4 WHERE target_character=$1 AND kind=$2', [targetCharacterId, kind, amt, finalExpiresAt]);
   } else {
     if (opts.anon) await spendOmr(client, h, M8.BOARD_ANON_OMR, 'intel:anon');
-    const expiresAt = new Date(Date.now() + ttlH * 3600 * 1000);
+    finalExpiresAt = new Date(Date.now() + ttlH * 3600 * 1000);
     await client.query('INSERT INTO bounties (target_character, kind, amount, posted_by, anon, reason, posted_by_gang, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-      [targetCharacterId, kind, amt, ch.id, !!opts.anon, bountyReason(opts.reason), gangId, expiresAt]);
+      [targetCharacterId, kind, amt, ch.id, !!opts.anon, bountyReason(opts.reason), gangId, finalExpiresAt]);
   }
+  const actualExpiresHours = Math.max(1, Math.round((finalExpiresAt.getTime() - Date.now()) / 3600000));
   const mine = (await client.query('SELECT amount FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3', [targetCharacterId, kind, gangId])).rows[0];
   if (mine) await client.query('UPDATE bounty_contributors SET amount = amount + $4 WHERE target_character=$1 AND kind=$2 AND contributor=$3', [targetCharacterId, kind, gangId, amt]);
   else await client.query('INSERT INTO bounty_contributors (target_character, kind, contributor, amount, funder_gang) VALUES ($1,$2,$3,$4,true)', [targetCharacterId, kind, gangId, amt]);
@@ -340,10 +433,11 @@ export async function postFamilyContract(ch: CharacterRecord, targetCharacterId:
   await h.notify(client, targetCharacterId, 'bounty_on_you', { kind, amount: amt });
   const treasury = Number((await client.query('SELECT treasury FROM gangs WHERE id=$1', [gangId])).rows[0].treasury);
   if (h.owned.gang) h.owned.gang.treasury = treasury; // keep the view honest
-  return { ok: true, kind, total: (live ? Number(existing.amount) : 0) + amt, expiresHours: ttlH, treasury };
+  return { ok: true, kind, total: (live ? Number(existing.amount) : 0) + amt, expiresHours: actualExpiresHours, treasury };
 }
 
 export async function cancelFamilyContract(ch: CharacterRecord, targetCharacterId: DomainValue, kind: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no calls to pull family contracts from solitary.");
   if (!canCommand(h)) throw new GameError('rank', 'Only the boss or underboss calls off family business.');
   const gangId = h.owned.gangId;
   const k = kind || 'kill';
@@ -356,7 +450,7 @@ export async function cancelFamilyContract(ch: CharacterRecord, targetCharacterI
   if (liveRole !== 'boss' && liveRole !== 'underboss') {
     throw new GameError('rank', 'Only the boss or underboss calls off family business.');
   }
-  const pot = (await client.query('SELECT amount FROM bounties WHERE target_character=$1 AND kind=$2 AND (expires_at IS NULL OR expires_at > now()) FOR UPDATE', [targetCharacterId, k])).rows[0];
+  const pot = (await client.query('SELECT amount, posted_by_gang, hitman, opens_at FROM bounties WHERE target_character=$1 AND kind=$2 AND (expires_at IS NULL OR expires_at > now()) FOR UPDATE', [targetCharacterId, k])).rows[0];
   if (!pot) throw new GameError('no_contract', 'No open family contract there (a lapsed one refunds itself).');
   const mine = (await client.query('SELECT amount FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3 FOR UPDATE', [targetCharacterId, k, gangId])).rows[0];
   if (!mine || !(Number(mine.amount) > 0)) throw new GameError('no_contract', "The family hasn't funded that contract.");
@@ -364,8 +458,14 @@ export async function cancelFamilyContract(ch: CharacterRecord, targetCharacterI
   await client.query('DELETE FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3', [targetCharacterId, k, gangId]);
       await client.query('DELETE FROM bounty_gang_roster WHERE target_character=$1 AND kind=$2 AND gang_id=$3', [targetCharacterId, k, gangId]);
   const remaining = Number(pot.amount) - refund;
-  if (remaining > 0) await client.query('UPDATE bounties SET amount=$3 WHERE target_character=$1 AND kind=$2', [targetCharacterId, k, remaining]);
-  else await client.query('DELETE FROM bounties WHERE target_character=$1 AND kind=$2', [targetCharacterId, k]);
+  if (remaining > 0) {
+    const dropDirection = Boolean(pot.hitman) && (remaining < M3.DIRECTED_MIN || String(pot.posted_by_gang || '') === String(gangId));
+    if (dropDirection) {
+      await client.query('UPDATE bounties SET amount=$3, hitman=NULL, opens_at=NULL WHERE target_character=$1 AND kind=$2', [targetCharacterId, k, remaining]);
+    } else {
+      await client.query('UPDATE bounties SET amount=$3 WHERE target_character=$1 AND kind=$2', [targetCharacterId, k, remaining]);
+    }
+  } else await client.query('DELETE FROM bounties WHERE target_character=$1 AND kind=$2', [targetCharacterId, k]);
   await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [gangId, refund]);
   await h.ledger(client, { currency: 'cash', amount: refund, reason: 'bounty:refund', counterparty: targetCharacterId });
   if (h.owned.gang) h.owned.gang.treasury = Number(h.owned.gang.treasury) + refund; // keep the view honest
@@ -571,7 +671,9 @@ export async function buyoutContract(ch: CharacterRecord, kind: DomainValue, cli
   if (await isBleedingOut(client, ch.id)) {
     throw new GameError('bleeding', "You're bleeding out — wait for a rescue or the end.");
   }
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no brokering a sit-down from solitary.");
   if (jailed(ch)) throw new GameError('jailed', 'Cannot broker a sit-down buyout from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before sitting down to buy out paper.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before sitting down to buy out paper.');
   if (witproActive(ch)) throw new GameError('witpro', 'Cannot buy out contracts under witness protection.');
   const vend = (await client.query(
@@ -727,7 +829,9 @@ export async function sabotageBoard(db: Queryable, viewerCharId: DomainValue = n
 }
 
 export async function postSabotageContract(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no posting sabotage contracts from solitary.");
   if (jailed(ch)) throw new GameError('jailed', 'Cannot post sabotage contracts from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before posting sabotage contracts.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before posting sabotage contracts.');
   if (witproActive(ch)) throw new GameError('witpro', 'Cannot post sabotage contracts under witness protection.');
   const targetKind = String(body?.targetKind || '').trim();
@@ -744,9 +848,10 @@ export async function postSabotageContract(ch: CharacterRecord, body: DomainValu
   let district = 'docks';
   if (targetKind === 'front') {
     const biz = (await client.query(
-      `SELECT b.id, b.character_id, b.district, gm.gang_id
+      `SELECT b.id, b.character_id, b.district, gm.gang_id, c.account_id, c.wanted_until, ap.rat
          FROM businesses b
          JOIN characters c ON c.id = b.character_id AND c.alive
+         LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
          LEFT JOIN gang_members gm ON gm.character_id = c.id
         WHERE b.id=$1`,
       [targetId],
@@ -754,6 +859,12 @@ export async function postSabotageContract(ch: CharacterRecord, body: DomainValu
     if (!biz) throw new GameError('no_target', 'No such active front.');
     if (biz.character_id === ch.id) throw new GameError('self', 'Cannot post sabotage against your own front.');
     if (h.owned.gangId && biz.gang_id === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
+    if (h.owned.crewId && !biz.rat && !isWanted(biz)) {
+      const tcrew = (await client.query('SELECT crew_id FROM crew_members WHERE account_id=$1', [biz.account_id])).rows[0]?.crew_id;
+      if (tcrew && tcrew === h.owned.crewId) {
+        throw new GameError('crew', "They run with your crew — no sabotage contracts on your own.");
+      }
+    }
     if (h.owned.gangId && biz.gang_id && biz.gang_id !== h.owned.gangId
       && await pactActive(client, h.owned.gangId, biz.gang_id)) {
       throw new GameError('pact', 'A sworn family treaty bars posting sabotage against their fronts — break the pact first.');
@@ -844,6 +955,7 @@ export async function postSabotageContract(ch: CharacterRecord, body: DomainValu
 }
 
 export async function cancelSabotageContract(ch: CharacterRecord, id: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no calls to pull sabotage contracts from solitary.");
   const ownGang = h.owned?.gangId
     ? (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0]
     : null;

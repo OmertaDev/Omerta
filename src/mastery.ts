@@ -5,10 +5,12 @@ import {
   masteryLvlOf, masteryXpFor, masteryRankOf, masteryLegendRankOf, disciplineLvlOf,
   tradeUnlocksOf, skillGridSummary, diaryPerksOf, maxCoatOf, dayOf,
   levelOf, energyCapOf, nerveCapOf, assetEnergyCap, ladderFx,
+  inHole, hospitalized, safeHoused, witproActive,
   type DiaryTierId,
 } from './rules.ts';
-import { GameError, effectiveStat, masteryFx } from './game.ts';
+import { GameError, assertStreetActor, effectiveStat, masteryFx } from './game.ts';
 import { grantMaterial } from './items.ts';
+import { isCarInOpenGrandPrix } from './races.ts';
 
 export function heirloomSchoolingMultOf(legendTotalXp: DomainValue, generation: DomainValue = 1): number {
   if (Number(generation || 1) < 2) return 1;
@@ -119,7 +121,7 @@ export async function chooseTrait(ch: CharacterRecord, trackId: DomainValue, tra
 }
 
 async function ensureSealUnlocked(ch: CharacterRecord, trackId: string, client: PoolClientLike, h: ActionContext) {
-  const sealDef = SKILL_SEALS[trackId];
+  const sealDef = Object.hasOwn(SKILL_SEALS, trackId) ? SKILL_SEALS[trackId] : null;
   if (!sealDef) throw new GameError('bad_track', 'No such trade seal.');
   let row = (await client.query(
     'SELECT account_id, track_id, used_day, equipped FROM account_skill_seals WHERE account_id=$1 AND track_id=$2 FOR UPDATE',
@@ -162,6 +164,21 @@ export async function equipSkillSeal(ch: CharacterRecord, rawTrackId: DomainValu
 export async function activateSkillSeal(ch: CharacterRecord, rawTrackId: DomainValue, client: PoolClientLike, h: ActionContext) {
   const trackId = String(rawTrackId || '').trim();
   const { sealDef, row } = await ensureSealUnlocked(ch, trackId, client, h);
+  if (trackId === 'larceny') {
+    if (inHole(ch)) throw new GameError('hole', "Not even the Master Thief's Seal unlocks solitary confinement.");
+    if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+    if (safeHoused(ch)) throw new GameError('safe', "No activating Skill Seals while you're to ground — surface first.");
+    if (witproActive(ch)) throw new GameError('witpro', 'No activating Skill Seals under witness protection.');
+  } else {
+    assertStreetActor(ch, {
+      msgs: {
+        jailed: `No activating the ${sealDef.name} from lockup.`,
+        hosp: `No activating the ${sealDef.name} from a hospital bed.`,
+        safe: `No activating the ${sealDef.name} from a safehouse — surface first.`,
+        witpro: `No activating the ${sealDef.name} under witness protection.`,
+      },
+    });
+  }
   const today = dayOf();
   if (Number(row?.used_day || 0) === today) {
     throw new GameError('cooldown', `You already activated the ${sealDef.name} today.`);
@@ -208,10 +225,30 @@ export async function activateSkillSeal(ch: CharacterRecord, rawTrackId: DomainV
     case 'wheels': {
       ch.gta_at = null;
       await client.query('UPDATE characters SET gta_at=NULL WHERE id=$1', [ch.id]);
-      const worstCar = (await client.query(
-        'SELECT id, dmg FROM cars WHERE character_id=$1 AND dmg > 0 AND NOT minted_onchain ORDER BY dmg DESC LIMIT 1 FOR UPDATE',
+      const candCars = (await client.query(
+        `SELECT c.id, c.dmg FROM cars c
+          WHERE c.character_id=$1
+            AND c.dmg > 0
+            AND NOT c.minted_onchain
+            AND NOT COALESCE(c.listed, false)
+            AND NOT COALESCE(c.pledged, false)
+            AND c.race_limit IS NULL
+            AND NOT COALESCE(c.pink_slip, false)
+            AND NOT EXISTS (
+              SELECT 1 FROM convoy_contracts cc
+                JOIN convoys cv ON cv.id = cc.convoy_id
+               WHERE cc.lead_car_id = c.id AND cv.status IN ('loading', 'transit')
+            )
+          ORDER BY c.dmg DESC
+          FOR UPDATE OF c`,
         [ch.id],
-      )).rows[0];
+      )).rows;
+      let worstCar: { id: string; dmg: number } | null = null;
+      for (const c of candCars) {
+        if (await isCarInOpenGrandPrix(client, c.id)) continue;
+        worstCar = { id: String(c.id), dmg: Number(c.dmg) };
+        break;
+      }
       if (worstCar) {
         const nextDmg = Math.max(0, Number(worstCar.dmg) - 25);
         await client.query('UPDATE cars SET dmg=$2 WHERE id=$1', [worstCar.id, nextDmg]);
@@ -250,8 +287,9 @@ export async function activateSkillSeal(ch: CharacterRecord, rawTrackId: DomainV
     }
     case 'commerce': {
       const nG = addNerve(15);
-      ch.street_action_at = null;
-      await client.query('UPDATE characters SET street_action_at=NULL WHERE id=$1', [ch.id]);
+      const clearedAt = new Date(Date.now() - 1000);
+      ch.street_action_at = clearedAt;
+      await client.query('UPDATE characters SET street_action_at=$2 WHERE id=$1', [ch.id, clearedAt]);
       detail = `Express Desk — +${nG} nerve & street action cooldown cleared.`;
       break;
     }

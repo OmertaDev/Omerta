@@ -917,7 +917,7 @@ async function territoryActions(db: Queryable, ch: CharacterRecord, owned: Owned
         actions.push(valued({
           id: `gang:charter:${pickCharter.id}`, kind: 'gang_charter',
           label: `Declare free first Family Charter: ${pickCharter.name}`,
-          method: 'POST', path: '/v1/gangs/charter', body: { charter: pickCharter.id }, executable: true,
+          method: 'POST', path: `/v1/gangs/charter/${encodeURIComponent(String(pickCharter.id))}`, body: { charter: pickCharter.id }, executable: true,
           cost: {}, reward: { charter: pickCharter.id }, risk: { level: 'none' },
         }, { respect: 18, inventory: 350, confidence: 1,
           basis: 'First family charter declaration is completely free and immediately unlocks family-wide empire buffs.' }));
@@ -2459,6 +2459,7 @@ export function characterStateFingerprint(
     id: ch.id,
     gen: Number(ch.generation || 1),
     loc: ch.loc,
+    pb: priceBlock(),
     cash: Math.floor(Number(ch.cash || 0)),
     bank: Math.floor(Number(ch.bank || 0)),
     nerve: Math.floor(Number(ch.nerve || 0)),
@@ -2533,6 +2534,8 @@ export function characterStateFingerprint(
       batch: owned.batch ? `${owned.batch.id}:${owned.batch.drug_id}:${owned.batch.qty}` : null,
       crewId: owned.crewId || null,
       gangId: owned.gangId || null,
+      gangRole: owned.gangRole || null,
+      gangCharter: owned.gang?.charter || null,
       hlEq: (owned.hotLootEquipped || []).map((x: { id?: string; upgrade_level?: number }) => `${x.id}:${Number(x.upgrade_level || 0)}`).sort(),
       hlUn: sortedNumericEntries(owned.hotLootUnequipped),
       biz: (owned.businesses || [])
@@ -3275,7 +3278,7 @@ async function hotLootAndActivityActions(
           out.push(valued({
             id: 'primetime:siege:join', kind: 'primetime_siege_join',
             label: `Join Prime Time City Siege (${pt.pt.title || 'Siege'})`,
-            method: 'POST', path: '/v1/primetime/siege/join', body: {}, executable: true,
+            method: 'POST', path: '/v1/primetime/siege', body: {}, executable: true,
             cost: {}, reward: { cash: 2500, respect: 3 }, risk: { level: 'none' },
           }, { cash: 2500, respect: 3, confidence: 0.95,
             basis: 'Joins live Prime Time City Siege window for bonus payout and Tip-Off pity.' }));

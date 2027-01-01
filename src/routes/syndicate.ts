@@ -28,52 +28,74 @@ interface TypedRouteApp {
 
 const subOf = (req: FastifyRequest): string => String((req.user as { sub?: string } | undefined)?.sub || '');
 
+function hasNulByte(val: unknown): boolean {
+  if (typeof val === 'string') return val.includes('\0');
+  if (Array.isArray(val)) return val.some(hasNulByte);
+  if (val && typeof val === 'object') return Object.values(val).some(hasNulByte);
+  return false;
+}
+
+async function rejectNulInput(req: FastifyRequest): Promise<void> {
+  if (hasNulByte(req.params) || hasNulByte(req.query) || hasNulByte(req.body)) {
+    throw new G.GameError('bad_request', 'Invalid control character in input.');
+  }
+}
+
 export function register(
   rawApp: FastifyInstance,
   { pool, auth, baseUrl, syndicateRoundsLockHooks, agentSseStreams, agentSseMaxPerAccount }: SyndicateRouteDeps,
 ) {
   const app = rawApp as unknown as TypedRouteApp;
+  const authed = [auth, rejectNulInput];
 
-  app.get('/v1/syndicate', { preHandler: auth }, async (req) =>
+  app.get('/v1/syndicate', { preHandler: authed }, async (req) =>
     Syndicate.syndicateBoard(pool, subOf(req), { baseUrl }));
-  app.post('/v1/syndicate/claim', { preHandler: auth }, async (req) =>
+  app.post('/v1/syndicate/claim', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.claimSyndicateTribute(ch, client, h)));
-  app.post('/v1/syndicate/warrants', { preHandler: auth }, async (req) => {
+  app.post('/v1/syndicate/warrants', { preHandler: authed }, async (req) => {
     const sub = subOf(req);
     return Syndicate.createSyndicateWarrant(pool, sub, req.body || {}, { baseUrl });
   });
-  app.post('/v1/agent/builder', { preHandler: auth }, async (req) => {
+  app.post('/v1/agent/builder', { preHandler: authed }, async (req) => {
     const sub = subOf(req);
     return Syndicate.setAgentBuilder(pool, sub, req.body || {});
   });
-  app.get('/v1/agent/shift', { preHandler: auth }, async (req) =>
+  app.get('/v1/agent/shift', { preHandler: authed }, async (req) =>
     CloudShift.cloudShiftStatus(pool, subOf(req)));
-  app.post('/v1/agent/shift', { preHandler: auth }, async (req) => {
+  app.post('/v1/agent/shift', { preHandler: authed }, async (req) => {
     const sub = subOf(req);
     if (req.body && req.body.enabled === false) {
       return CloudShift.stopCloudShift(pool, sub);
     }
     return CloudShift.startCloudShift(pool, sub, { ip: req.clientIp });
   });
-  app.delete('/v1/agent/shift', { preHandler: auth }, async (req) =>
+  app.delete('/v1/agent/shift', { preHandler: authed }, async (req) =>
     CloudShift.stopCloudShift(pool, subOf(req)));
-  app.get('/v1/syndicate/rounds', { preHandler: auth }, async (req) =>
+  app.get('/v1/syndicate/rounds', { preHandler: authed }, async (req) =>
     Syndicate.syndicateRoundsQuote(pool, subOf(req)));
-  app.post('/v1/syndicate/rounds', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.runSyndicateRounds(ch, client, h, req.body || {}), syndicateRoundsLockHooks));
-  app.get('/v1/streets/manhunt', { preHandler: auth }, async (req) =>
+  app.post('/v1/syndicate/rounds', { preHandler: authed }, async (req) => {
+    const hooks = syndicateRoundsLockHooks ? Syndicate.createSyndicateRoundsLockHooks() : null;
+    return G.withCharacter(
+      pool,
+      subOf(req),
+      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        Syndicate.runSyndicateRounds(ch, client, h, req.body || {}, { prelockedCharIds: hooks?.prelockedCharIds || null }),
+      hooks,
+    );
+  });
+  app.get('/v1/streets/manhunt', { preHandler: authed }, async (req) =>
     Syndicate.manhuntBoard(pool, subOf(req)));
-  app.post('/v1/streets/manhunt/evade', { preHandler: auth }, async (req) =>
+  app.post('/v1/streets/manhunt/evade', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.evadeManhunt(ch, client, h)));
-  app.post('/v1/streets/manhunt/decoy', { preHandler: auth }, async (req) =>
+  app.post('/v1/streets/manhunt/decoy', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.armManhuntDecoy(ch, client, h)));
-  app.post('/v1/syndicate/will', { preHandler: auth }, async (req) =>
+  app.post('/v1/syndicate/will', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.setUnderworldWill(ch, req.body?.kind, client, h)));
-  app.delete('/v1/syndicate/will', { preHandler: auth }, async (req) =>
+  app.delete('/v1/syndicate/will', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike) => Syndicate.clearUnderworldWill(ch, client)));
-  app.get('/v1/syndicate/retainers', { preHandler: auth }, async (req) =>
+  app.get('/v1/syndicate/retainers', { preHandler: authed }, async (req) =>
     Syndicate.retainerBoard(pool, subOf(req)));
-  app.post('/v1/syndicate/retainers', { preHandler: auth }, async (req) => {
+  app.post('/v1/syndicate/retainers', { preHandler: authed }, async (req) => {
     const res = await G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       Syndicate.postAgentRetainer(ch, {
         ...(req.body || {}),
@@ -92,16 +114,18 @@ export function register(
     }
     return res;
   });
-  app.post('/v1/syndicate/retainers/:id/cancel', { preHandler: auth }, async (req) =>
+  app.post('/v1/syndicate/retainers/:id/cancel', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.cancelAgentRetainer(ch, req.params.id, client, h)));
-  app.post('/v1/syndicate/retainers/:id/toggle-pause', { preHandler: auth }, async (req) =>
+  app.post('/v1/syndicate/retainers/:id/toggle-pause', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.togglePauseAgentRetainer(ch, req.params.id, client, h)));
-  app.post('/v1/syndicate/retainers/:id/fulfill', { preHandler: auth }, async (req) => {
+  app.post('/v1/syndicate/retainers/:id/fulfill', { preHandler: authed }, async (req) => {
     const sub = subOf(req);
-    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.fulfillAgentRetainer(ch, req.params.id, client, h), {
+    const retainerId = String(req.params.id || '');
+    if (retainerId.includes('\0')) throw new G.GameError('bad_request', 'Invalid control character in input.');
+    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.fulfillAgentRetainer(ch, retainerId, client, h), {
       beforeCharacterLock: async (client: PoolClientLike) => {
         const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [sub])).rows[0];
-        const retRow = (await client.query('SELECT employer_account FROM agent_retainers WHERE id=$1', [req.params.id])).rows[0];
+        const retRow = (await client.query('SELECT employer_account FROM agent_retainers WHERE id=$1', [retainerId])).rows[0];
         const empRow = retRow?.employer_account
           ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [retRow.employer_account])).rows[0]
           : null;
@@ -110,9 +134,9 @@ export function register(
       },
     });
   });
-  app.get('/v1/syndicate/directives', { preHandler: auth }, async (req) =>
+  app.get('/v1/syndicate/directives', { preHandler: authed }, async (req) =>
     Syndicate.capoDirectivesBoard(pool, subOf(req)));
-  app.post('/v1/syndicate/directives', { preHandler: auth }, async (req) =>
+  app.post('/v1/syndicate/directives', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       Syndicate.setCapoDirectives(ch, {
         ...(req.body || {}),
@@ -124,41 +148,41 @@ export function register(
         priorityLoop: req.body?.priorityLoop,
         dailySpendCap: req.body?.dailySpendCap,
       }, client, h)));
-  app.get('/v1/syndicate/rico', { preHandler: auth }, async (req) =>
+  app.get('/v1/syndicate/rico', { preHandler: authed }, async (req) =>
     Syndicate.ricoBoard(pool, subOf(req)));
-  app.post('/v1/syndicate/rico/clear', { preHandler: auth }, async (req) =>
+  app.post('/v1/syndicate/rico/clear', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.clearRicoExposure(ch, req.body?.mode, client, h)));
-  app.get('/v1/streets/flashpoint', { preHandler: auth }, async (req) =>
+  app.get('/v1/streets/flashpoint', { preHandler: authed }, async (req) =>
     Syndicate.flashpointBoard(pool, subOf(req)));
-  app.post('/v1/streets/flashpoint/claim', { preHandler: auth }, async (req) =>
+  app.post('/v1/streets/flashpoint/claim', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.takeFlashpointSurge(ch, client, h)));
-  app.post('/v1/syndicate/cellblock', { preHandler: auth }, async (req) =>
+  app.post('/v1/syndicate/cellblock', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.workCellblockAngle(ch, client, h)));
-  app.post('/v1/syndicate/rookie-bail', { preHandler: auth }, async (req) =>
+  app.post('/v1/syndicate/rookie-bail', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.useRookieBail(ch, client, h)));
-  app.post('/v1/syndicate/city-intel', { preHandler: auth }, async (req) =>
+  app.post('/v1/syndicate/city-intel', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.claimCityIntelAdvantage(ch, { sourceId: req.body?.sourceId }, client, h)));
-  app.get('/v1/classifieds', { preHandler: auth }, async (req) =>
+  app.get('/v1/classifieds', { preHandler: authed }, async (req) =>
     Syndicate.classifiedsBoard(pool, subOf(req)));
 
   // ── Path Cloak & Concessions ──
-  app.post('/v1/path/cloak', { preHandler: auth }, async (req) =>
+  app.post('/v1/path/cloak', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike) => Syndicate.activateShadowCloak(ch, client)));
-  app.get('/v1/concessions', { preHandler: auth }, async (req) =>
+  app.get('/v1/concessions', { preHandler: authed }, async (req) =>
     Syndicate.concessionsBoard(pool, subOf(req)));
-  app.post('/v1/concessions/claim-refund', { preHandler: auth }, async (req) =>
+  app.post('/v1/concessions/claim-refund', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.claimConcessionRefund(ch, client, h)));
-  app.post('/v1/concessions/:id/bid', { preHandler: auth }, async (req) =>
+  app.post('/v1/concessions/:id/bid', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.bidConcession(ch, req.params.id, req.body?.amount, client, h)));
 
   // ── Agent Event Feed, SSE Stream & Webhooks ──
-  app.get('/v1/agent/events', { preHandler: auth }, async (req) =>
+  app.get('/v1/agent/events', { preHandler: authed }, async (req) =>
     Syndicate.readAgentEvents(pool, subOf(req), {
       after: req.query?.after,
       limit: req.query?.limit ? Number(req.query.limit) : 50,
       topics: req.query?.topics,
     }));
-  app.get('/v1/agent/events/stream', { preHandler: auth, exposeHeadRoute: false }, async (req, reply) => {
+  app.get('/v1/agent/events/stream', { preHandler: authed, exposeHeadRoute: false }, async (req, reply) => {
     const sub = subOf(req);
     const wantsSse = String(req.headers.accept || '').includes('text/event-stream')
       || String(req.query?.stream || '') === '1';
@@ -267,16 +291,16 @@ export function register(
     }, 25000);
     hb.unref?.();
   });
-  app.get('/v1/agent/webhooks', { preHandler: auth }, async (req) =>
+  app.get('/v1/agent/webhooks', { preHandler: authed }, async (req) =>
     Syndicate.listAgentWebhooks(pool, subOf(req)));
-  app.post('/v1/agent/webhooks', { preHandler: auth }, async (req) =>
+  app.post('/v1/agent/webhooks', { preHandler: authed }, async (req) =>
     Syndicate.registerAgentWebhook(pool, subOf(req), {
       url: req.body?.url,
       topics: req.body?.topics,
       secret: req.body?.secret,
     }));
-  app.delete('/v1/agent/webhooks/:id', { preHandler: auth }, async (req) =>
+  app.delete('/v1/agent/webhooks/:id', { preHandler: authed }, async (req) =>
     Syndicate.deleteAgentWebhook(pool, subOf(req), req.params.id));
-  app.post('/v1/agent/webhooks/:id/ping', { preHandler: auth }, async (req) =>
+  app.post('/v1/agent/webhooks/:id/ping', { preHandler: authed }, async (req) =>
     Syndicate.pingAgentWebhook(pool, subOf(req), req.params.id));
 }

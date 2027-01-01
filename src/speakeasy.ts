@@ -4,11 +4,34 @@ import crypto from 'node:crypto';
 import { GameError, assertStreetActor, bus, cleanText, skillMult, bumpMastery, effectiveStat, masteryFx } from './game.ts';
 import { publicCaperSeedBoard } from './caper.ts';
 import { featuredCommunityCase } from './ux.ts';
-import { SPEAKEASY, DISTRICTS, speakeasyTierOf, speakeasyRoundOf, speakeasyBottleOf, levelOf, renownRankOf, decorStyleOf, styleUnlockOf, assessedValueOf, SKILLS, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, energyCapOf, assetEnergyCap, nerveCapOf, ladderFx, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy, masteryLvlOf } from './rules.ts';
+import { SPEAKEASY, DISTRICTS, MASTERY, dayOf, speakeasyTierOf, speakeasyRoundOf, speakeasyBottleOf, levelOf, renownRankOf, decorStyleOf, styleUnlockOf, assessedValueOf, SKILLS, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, energyCapOf, assetEnergyCap, nerveCapOf, ladderFx, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy, masteryLvlOf } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { pactActive } from './diplomacy.ts';
 import { estateBonusesOf } from './estate.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
+import { takeBoundedAccountDailyClaim } from './accountdaily.ts';
+
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
+
+function assertSpeakeasyActor(ch: CharacterRecord, label: string) {
+  if (jailed(ch)) throw new GameError('jailed', `Cannot ${label} from lockup.`);
+  if (hospitalized(ch)) throw new GameError('hosp', `Recover from the hospital before you ${label}.`);
+  if (safeHoused(ch)) throw new GameError('safe', `Surface from the safehouse before you ${label}.`);
+  if (witproActive(ch)) throw new GameError('witpro', `Cannot ${label} while in protective custody.`);
+}
 
 export type TableBetType = 'classic' | 'high_roller' | 'safe_hand';
 
@@ -125,7 +148,7 @@ async function resolveRaid(ch: CharacterRecord, row: DomainValue, client: PoolCl
 }
 
 export async function openSpeakeasy(ch: CharacterRecord, districtId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', "You can't cut a ribbon from a cell.");
+  assertSpeakeasyActor(ch, 'open a club');
   if (!DISTRICTS.find((d: DomainValue) => d.id === districtId)) throw new GameError('bad_district', 'No such district.');
   if (levelOf(Number(ch.respect)) < SPEAKEASY.MIN_LEVEL)
     throw new GameError('level', `A club of your own opens up at level ${SPEAKEASY.MIN_LEVEL}.`);
@@ -146,8 +169,7 @@ export async function openSpeakeasy(ch: CharacterRecord, districtId: DomainValue
 }
 
 export async function collectSpeakeasy(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
-  if (safeHoused(ch)) throw new GameError('safe', 'The take waits for a man on the floor, not a ghost.');
-  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
+  assertSpeakeasyActor(ch, 'collect club income');
   const row = (await client.query('SELECT * FROM speakeasies WHERE owner_character=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!row) throw new GameError('no_club', "You don't run a house.");
   const raid = await resolveRaid(ch, row, client, h);
@@ -167,9 +189,7 @@ export async function collectSpeakeasy(ch: CharacterRecord, client: PoolClientLi
 }
 
 export async function upgradeSpeakeasy(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', "You can't renovate from a cell.");
-  if (safeHoused(ch)) throw new GameError('safe', 'The take waits for a man on the floor, not a ghost.');
-  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
+  assertSpeakeasyActor(ch, 'renovate your club');
   const row = (await client.query('SELECT * FROM speakeasies WHERE owner_character=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!row) throw new GameError('no_club', "You don't run a house.");
   const next = speakeasyTierOf(Number(row.tier) + 1);
@@ -194,6 +214,7 @@ export async function upgradeSpeakeasy(ch: CharacterRecord, client: PoolClientLi
 }
 
 export async function nameSpeakeasy(ch: CharacterRecord, name: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertSpeakeasyActor(ch, 'name your club');
   const row = (await client.query('SELECT * FROM speakeasies WHERE owner_character=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!row) throw new GameError('no_club', "You don't run a house to name.");
   const n = String(name || '').trim();
@@ -439,9 +460,7 @@ export async function recordNeonDenPatronage(
 }
 
 export async function stockSpeakeasyCellar(ch: CharacterRecord, districtId: DomainValue, goodId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No stocking the cellar from lockup.');
-  if (safeHoused(ch)) throw new GameError('safe', 'The cellar waits until you surface.');
-  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
+  assertSpeakeasyActor(ch, 'stock the cellar');
   const good = String(goodId || '').trim().toLowerCase();
   const isFrontReserve = good === 'courage' || good === 'cellar_reserve';
   const isStash = good === 'stash';
@@ -549,10 +568,11 @@ export async function playTable(
   betTypeInput?: unknown,
 ) {
   const stakeObj = stake && typeof stake === 'object' && !Array.isArray(stake) ? stake as Record<string, unknown> : null;
-  const bet = Math.floor(Number(stakeObj ? stakeObj.bet : stake));
+  const rawBet = stakeObj ? stakeObj.bet : stake;
+  const bet = parseStrictInt(rawBet, 'amount', 'Enter a whole-dollar table bet.');
   const betType = parseTableBetType(betTypeInput ?? stakeObj?.betType);
   const mode = TABLE_BET_MODES[betType];
-  if (!Number.isFinite(bet) || bet < SPEAKEASY.TABLE.MIN_BET) throw new GameError('min', `The table takes ${usd(SPEAKEASY.TABLE.MIN_BET)} minimum.`);
+  if (bet < SPEAKEASY.TABLE.MIN_BET) throw new GameError('min', `The table takes ${usd(SPEAKEASY.TABLE.MIN_BET)} minimum.`);
   if (bet > SPEAKEASY.TABLE.MAX_BET) throw new GameError('max', `The table caps at ${usd(SPEAKEASY.TABLE.MAX_BET)} a spin.`);
   if (jailed(ch)) throw new GameError('jailed', 'No table from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to be out on the town.");
@@ -575,7 +595,18 @@ export async function playTable(
   if (win) { payout = Math.floor(wager * mode.payoutMult); ch.cash = Number(ch.cash) + payout; await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: payout, reason: 'speakeasy:table:win' }); }
   await h.rngLog(client, ch.id, `speakeasy:table:${districtId}`, Math.round(roll * 1e4) / 1e4, win ? `win $${payout} (${betType})` : `loss (${betType})`);
   await chargeNotoriety(client, districtId, row, ch.id, SPEAKEASY.TABLE.NOTORIETY); // gambling draws heat — capped per patron so a rival can't flood a club into a raid (audit HIGH-1)
-  await bumpMastery(client, h, ch, 'gambling', 'speakeasy');
+  const sameFamily = Boolean(h.owned?.gangId && h.victimOwned?.gangId === h.owned.gangId);
+  if (bet >= MASTERY.GAMBLER_MIN_STAKE && !sameFamily) {
+    const xpSlot = await takeBoundedAccountDailyClaim(
+      client,
+      String(ch.account_id),
+      dayOf(),
+      'speakeasy_table_mastery',
+      crypto.randomUUID().slice(0, 12),
+      10,
+    );
+    if (xpSlot) await bumpMastery(client, h, ch, 'gambling', 'speakeasy');
+  }
   await h.bumpDaily(client, ch.id, 'speakeasy', 1);
   bus.emit('streets', { type: 'speakeasy_table', by: ch.name, at: row.name || districtId, win, betType });
   await h.track(client, ch.account_id, 'speakeasy_table', { district: districtId, bet, win, betType });
@@ -596,8 +627,9 @@ async function resetClubToNewOwner(client: PoolClientLike, districtId: DomainVal
 }
 
 export async function listSpeakeasy(ch: CharacterRecord, price: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const p = Math.floor(Number(price));
-  if (!Number.isFinite(p) || p < SPEAKEASY.SALE_MIN) throw new GameError('price', `Ask at least ${usd(SPEAKEASY.SALE_MIN)} for the place.`);
+  assertSpeakeasyActor(ch, 'list your club');
+  const p = parseStrictInt(price, 'price', 'Enter a whole-dollar asking price.');
+  if (p < SPEAKEASY.SALE_MIN) throw new GameError('price', `Ask at least ${usd(SPEAKEASY.SALE_MIN)} for the place.`);
   if (p > SPEAKEASY.SALE_MAX) throw new GameError('price', `The most you can ask is ${usd(SPEAKEASY.SALE_MAX)}.`);
   const row = (await client.query('SELECT district_id FROM speakeasies WHERE owner_character=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!row) throw new GameError('no_club', "You don't run a house to sell.");
@@ -605,7 +637,8 @@ export async function listSpeakeasy(ch: CharacterRecord, price: DomainValue, cli
   await h.track(client, ch.account_id, 'speakeasy_list', { district: row.district_id, price: p });
   return { ok: true, district: row.district_id, salePrice: p };
 }
-export async function unlistSpeakeasy(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+export async function unlistSpeakeasy(ch: CharacterRecord, client: PoolClientLike, _h: ActionContext) {
+  assertSpeakeasyActor(ch, 'unlist your club');
   const row = (await client.query('SELECT district_id, sale_price FROM speakeasies WHERE owner_character=$1 FOR UPDATE', [ch.id])).rows[0];
   if (!row) throw new GameError('no_club', "You don't run a house.");
   if (row.sale_price == null) throw new GameError('not_listed', "The club isn't on the market.");
@@ -662,7 +695,8 @@ async function renownOfChar(client: PoolClientLike, characterId: DomainValue) {
   return renownScore(p.sc, p.so, c.pr);
 }
 
-export async function applyDecor(ch: CharacterRecord, styleId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function applyDecor(ch: CharacterRecord, styleId: DomainValue, client: PoolClientLike, _h: ActionContext) {
+  assertSpeakeasyActor(ch, 'redecorate your club');
   const style = styleId == null || styleId === '' ? null : String(styleId);
   if (style !== null && !decorStyleOf(style)) throw new GameError('bad_style', 'No such decor style.');
   const row = (await client.query('SELECT district_id FROM speakeasies WHERE owner_character=$1 FOR UPDATE', [ch.id])).rows[0];
@@ -921,8 +955,10 @@ export async function toastBackBooth(
   client: PoolClientLike,
   h: ActionContext,
 ) {
+  assertSpeakeasyActor(ch, 'toast the back booth');
   const dist = DISTRICTS.find((d: DomainValue) => d.id === districtId) as { id: string; name: string } | undefined;
   if (!dist) throw new GameError('bad_district', 'No such district.');
+  if (ch.loc !== dist.id) throw new GameError('travel', "You're not in that district — step inside the back booth first.");
   const drinkRaw = String(body.drink || 'rye').trim().toLowerCase();
   const drink = BOOTH_DRINKS.find((d) => d.id === drinkRaw)?.id || 'rye';
   const rawMsg = typeof body.message === 'string' ? cleanText(body.message).trim().slice(0, 120) : '';

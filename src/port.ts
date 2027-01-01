@@ -87,6 +87,9 @@ function supplyState(ch: CharacterRecord) {
 
 export async function buyBoat(ch: CharacterRecord, kind: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before buying vessels.");
+  if (safeHoused(ch)) throw new GameError('safe', "No buying vessels while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No buying vessels under witness protection.');
   if (ch.loc !== PORT.DISTRICT) throw new GameError('district', `The boatyard is at ${districtName(PORT.DISTRICT)} — travel there.`, { district: PORT.DISTRICT });
   if (levelOf(Number(ch.respect)) < PORT.MIN_LEVEL) throw new GameError('level', `The harbormaster deals with level ${PORT.MIN_LEVEL}+.`);
   const spec = boatOf(kind);
@@ -110,6 +113,9 @@ export async function buyBoat(ch: CharacterRecord, kind: DomainValue, client: Po
 
 export async function sellBoat(ch: CharacterRecord, boatId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No dealing from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before selling vessels.");
+  if (safeHoused(ch)) throw new GameError('safe', "No selling vessels while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No selling vessels under witness protection.');
   if (ch.loc !== PORT.DISTRICT) throw new GameError('district', `The boatyard is at ${districtName(PORT.DISTRICT)} — travel there.`, { district: PORT.DISTRICT });
   const boat = (await client.query('SELECT * FROM boats WHERE id=$1 AND character_id=$2 FOR UPDATE', [boatId, ch.id])).rows[0];
   if (!boat) throw new GameError('no_boat', 'No such boat in your fleet.');
@@ -142,6 +148,9 @@ export async function sellBoat(ch: CharacterRecord, boatId: DomainValue, client:
 
 export async function upgradeBoat(ch: CharacterRecord, boatId: DomainValue, part: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No work on the boat from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before refitting vessels.");
+  if (safeHoused(ch)) throw new GameError('safe', "No refitting vessels while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No refitting vessels under witness protection.');
   if (ch.loc !== PORT.DISTRICT) throw new GameError('district', `The dry dock is at ${districtName(PORT.DISTRICT)}.`, { district: PORT.DISTRICT });
   if (part !== 'hull' && part !== 'engine') throw new GameError('bad_part', 'Upgrade the hull or the engine.');
   const boat = (await client.query('SELECT * FROM boats WHERE id=$1 AND character_id=$2 FOR UPDATE', [boatId, ch.id])).rows[0];
@@ -486,6 +495,9 @@ export async function fenceContraband(ch: CharacterRecord, client: PoolClientLik
 
 export async function rentBerth(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No paperwork from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before leasing slips.");
+  if (safeHoused(ch)) throw new GameError('safe', "No leasing slips while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No leasing slips under witness protection.');
   if (ch.loc !== PORT.DISTRICT) throw new GameError('district', `The harbormaster's office is at ${districtName(PORT.DISTRICT)}.`, { district: PORT.DISTRICT });
   const berths = Number(ch.berths) || 0;
   if (berths >= PORT.STEP4.BERTH_MAX) throw new GameError('maxed', `You already lease the max (${PORT.STEP4.BERTH_MAX}) slips.`);
@@ -749,13 +761,22 @@ export async function rendezvous(ch: CharacterRecord, myBoatId: DomainValue, par
   if (atSea(partner)) throw new GameError('partner_busy', 'The receiving boat is already out.');
   const route = portRouteOf(mine.run_route), spec = boatOf(partner.kind);
   if (effSpeed(partner, spec) < (route?.minSpeed || 0)) throw new GameError('partner_slow', `Their boat can't make ${art(route?.name)} (needs ${route?.minSpeed}+ knots).`);
-  if (effHold(partner, spec) < Number(mine.run_hold)) {
-    throw new GameError('partner_hold', `Their boat only holds ${effHold(partner, spec)} units — too small for a ${Number(mine.run_hold)}-unit load.`);
-  }
   const partnerOwner = (await client.query('SELECT id, name, alive, respect FROM characters WHERE id=$1', [partner.character_id])).rows[0];
   if (!partnerOwner || !partnerOwner.alive) throw new GameError('no_partner', 'That captain is no longer on the street.');
   if (levelOf(Number(partnerOwner.respect || 0)) < (route?.minLvl || 0)) {
     throw new GameError('partner_level', `That captain isn't seasoned enough for ${art(route?.name)} (needs level ${route?.minLvl}).`);
+  }
+  const partnerSeamanshipXp = Number((await client.query(
+    "SELECT xp FROM masteries WHERE character_id=$1 AND track_id='seamanship'",
+    [partner.character_id],
+  )).rows[0]?.xp || 0);
+  const partnerBaseHold = effHold(partner, spec);
+  const partnerStormRunner = hasMasteryUnlock({ mastery: { seamanship: partnerSeamanshipXp } }, 'seamanship', 20)
+    ? Math.max(1, Math.floor(partnerBaseHold * 0.10))
+    : 0;
+  const partnerHoldCap = partnerBaseHold + partnerStormRunner;
+  if (partnerHoldCap < Number(mine.run_hold)) {
+    throw new GameError('partner_hold', `Their boat only holds ${partnerHoldCap} units — too small for a ${Number(mine.run_hold)}-unit load.`);
   }
   const offer = (await client.query('SELECT fee, min_hold, route, target_character FROM port_rendezvous_offers WHERE boat_id=$1 FOR UPDATE', [partner.id])).rows[0];
   if (offer) {
