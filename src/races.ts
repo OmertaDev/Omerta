@@ -3,13 +3,14 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, P
 import crypto from 'node:crypto';
 import { recordEventResult } from './events.ts';
 import { GameError, bus, effectiveStat, ledger, notify, rngLog, bumpDaily, bumpMastery, masteryFx, gainRespect } from './game.ts';
-import { RACES, POPULATION, REGIMEN, raceTierOf, raceRankOf, carOf, carPower, carVal, levelOf, disciplineLvlOf, statPerksOf, jailed, hospitalized, safeHoused, witproActive, usd, coolLeft, coolWait, bloodlineDoctrineOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
+import { CONSTANTS, RACES, POPULATION, REGIMEN, raceTierOf, raceRankOf, carOf, carPower, carVal, levelOf, disciplineLvlOf, statPerksOf, jailed, hospitalized, safeHoused, witproActive, usd, coolLeft, coolWait, bloodlineDoctrineOf, hasMasteryUnlock, hasTriadSynergy, ladderFx } from './rules.ts';
 import { logCarCollect } from './collection.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { estateBonusesOf } from './estate.ts';
 import { wearItemDurability } from './items.ts';
 import { districtSpeakeasySportBonus } from './speakeasy.ts';
+import { sleepWindowActive } from './social/shared.ts';
 
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
 const raceCdMs = () => (process.env.RACE_CD_MS != null ? Number(process.env.RACE_CD_MS) : RACES.CD_MS); // TEST-ONLY knob (SEARCH_MS precedent)
@@ -78,12 +79,16 @@ function parseStrictInt(raw: unknown, code: string, msg: string): number {
   throw new GameError(code, msg);
 }
 
-async function assertNotConvoyLeadCar(client: PoolClientLike, carId: unknown): Promise<void> {
+export async function isCarOnActiveConvoy(client: PoolClientLike, carId: unknown): Promise<boolean> {
   const inConvoy = (await client.query(
     "SELECT 1 FROM convoy_contracts cc JOIN convoys c ON c.id = cc.convoy_id WHERE cc.lead_car_id=$1 AND c.status IN ('loading','transit') LIMIT 1",
     [carId],
   )).rows[0];
-  if (inConvoy) {
+  return Boolean(inConvoy);
+}
+
+export async function assertNotConvoyLeadCar(client: PoolClientLike, carId: unknown): Promise<void> {
+  if (await isCarOnActiveConvoy(client, carId)) {
     throw new GameError('convoy_locked', 'That car is running lead escort on an active convoy — collect or cancel it first.');
   }
 }
@@ -263,6 +268,7 @@ export async function pinkSlipList(ch: CharacterRecord, carId: DomainValue, on: 
   if (on !== undefined && typeof on !== 'boolean') throw new GameError('invalid_input', 'pinkSlip must be a boolean.');
   const flag = on !== false; // default on; explicit false pulls it
   if (flag) {
+    await assertNotConvoyLeadCar(client, car.id);
     if (await isCarInOpenGrandPrix(client, car.id)) {
       throw new GameError('unavailable', 'That car is entered in the open Grand Prix — wait until the race settles.');
     }
@@ -295,6 +301,8 @@ export async function raceChallenge(ch: CharacterRecord, opponent: DomainValue, 
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', 'No racing family for money.');
   if (jailed(opponent) || hospitalized(opponent) || safeHoused(opponent) || witproActive(opponent))
     throw new GameError('unavailable', "They can't make the start line right now.");
+  if (sleepWindowActive(opponent, h.victimAcct))
+    throw new GameError('sleeping', "They're off the clock in their home block — wait until they surface.");
   const amt = parseStrictInt(body?.wager, 'wager', 'Enter a whole-dollar wager.');
   if (amt < RACES.WAGER_MIN) throw new GameError('min', `The minimum wager is ${usd(RACES.WAGER_MIN)}.`);
   if (amt > RACES.WAGER_MAX) throw new GameError('max', `The strip caps wagers at ${usd(RACES.WAGER_MAX)}.`);
@@ -323,6 +331,8 @@ export async function raceChallenge(ch: CharacterRecord, opponent: DomainValue, 
   if (await isCarInOpenGrandPrix(client, their.id)) {
     throw new GameError('their_unavailable', 'Their car is entered in the open Grand Prix — wait until the race settles.');
   }
+  await assertNotConvoyLeadCar(client, my.id);
+  await assertNotConvoyLeadCar(client, their.id);
   const limit = their.race_limit != null ? Math.floor(Number(their.race_limit)) : 0;
   if (!(limit > 0)) throw new GameError('not_listed', "Their car isn't taking races.");
   if (amt > limit) throw new GameError('limit', `They race that car up to ${usd(limit)}.`);
@@ -397,6 +407,16 @@ export async function pinkSlipRace(ch: CharacterRecord, opponent: DomainValue, b
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', 'No taking family iron.');
   if (jailed(opponent) || hospitalized(opponent) || safeHoused(opponent) || witproActive(opponent))
     throw new GameError('unavailable', "They can't make the start line right now.");
+  if (sleepWindowActive(opponent, h.victimAcct))
+    throw new GameError('sleeping', "They're off the clock in their home block — wait until they surface.");
+  const myGarageCap = CONSTANTS.GARAGE_CAP + ladderFx(h.acct, 'garage');
+  if ((h.owned.cars || []).length >= myGarageCap) {
+    throw new GameError('full', `Your garage is full (${myGarageCap} cars) — make room before racing for pinks.`);
+  }
+  const theirGarageCap = CONSTANTS.GARAGE_CAP + ladderFx(h.victimAcct, 'garage');
+  if ((h.victimOwned?.cars || []).length >= theirGarageCap) {
+    throw new GameError('their_full', `Their garage is full (${theirGarageCap} cars) — they have no room to take your pink slip.`);
+  }
   const now = new Date();
   const rideCool = coolLeft(ch.race_at, now.getTime());
   if (rideCool) throw new GameError('cooldown', `Your ride needs ${coolWait(rideCool)} to cool down before the next run.`, { cooldownSeconds: rideCool });
@@ -423,6 +443,8 @@ export async function pinkSlipRace(ch: CharacterRecord, opponent: DomainValue, b
   if (await isCarInOpenGrandPrix(client, their.id)) {
     throw new GameError('their_unavailable', 'Their car is entered in the open Grand Prix — wait until the race settles.');
   }
+  await assertNotConvoyLeadCar(client, my.id);
+  await assertNotConvoyLeadCar(client, their.id);
   const myHl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
   if (myHl?.heirloom_car_id && String(myHl.heirloom_car_id) === String(my.id)) {
     throw new GameError('heirloom', 'That car is locked as your Dynasty Heirloom — unmark it in Dynasty before racing for pinks.');

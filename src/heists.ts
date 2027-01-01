@@ -5,7 +5,7 @@ import { GameError, bus, bumpMastery, effectiveStat, gainRespect, withCharacter 
 import { HEIST_JOBS, HEIST_ROLES, heistJobOf, HEIST_PLAN_TTL_MS, HEIST_ASYNC_TTL_MS, HEIST_RAT_BPS, HEIST_LEADER_WEIGHT,
          HEIST_INSIDE_CD_MS, HEIST_CASE_ENERGY, HEIST_CASE_STEP, HEIST_CASE_MAX, heistFenceMultOf,
          HEIST_FENCE_HEAT, HEIST_RANKS, heistRankOf, HEIST_FILL_MAX, HEIST_FILL_FEE, HEIST_STANDIN, SHIPMENT,
-         CONSTANTS, M4, levelOf, jailed, hospitalized, safeHoused, witproActive, usd, businessOf, coolLeft, coolWait, crewRankOf, masteryLvlOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
+         CONSTANTS, M4, levelOf, jailed, inHole, hospitalized, safeHoused, witproActive, usd, businessOf, coolLeft, coolWait, crewRankOf, masteryLvlOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
 import { recordInfrastructureWarPoints, warActive } from './social/shared.ts';
 import { accrued, decayedScrutiny, npcPendingScale } from './business.ts';
 import { hasActivePrecisionLockTool } from './syndicate.ts';
@@ -268,7 +268,14 @@ export async function joinHeist(ch: CharacterRecord, heistId: DomainValue, wantR
   }
   gateJoiner(ch, job, await pulledOf(client, ch.account_id));
   if (await activeMembership(client, ch.id)) throw new GameError('busy', "You're already on a job.");
-  const taken = (await client.query('SELECT role FROM crew_heist_members WHERE heist_id=$1', [cleanHeistId])).rows.map((r: DomainValue) => r.role);
+  const existingMembers = (await client.query(
+    'SELECT character_id, role, COALESCE(ratted, false) AS ratted FROM crew_heist_members WHERE heist_id=$1',
+    [cleanHeistId],
+  )).rows as Array<{ character_id: string; role: string; ratted: boolean }>;
+  if (existingMembers.some((m) => String(m.character_id) === String(row.leader_character) && m.ratted)) {
+    throw new GameError('heist_ratted', 'That heist plan has already been burned.');
+  }
+  const taken = existingMembers.map((r) => r.role);
   if (taken.length >= job.crew) throw new GameError('full', 'The crew is set.');
   if (row.target_business) { // nobody robs their own till from the inside of the crew
     const biz = (await client.query('SELECT character_id FROM businesses WHERE id=$1', [row.target_business])).rows[0];
@@ -446,6 +453,7 @@ export async function standInHeist(ch: CharacterRecord, heistId: DomainValue, bo
 }
 
 export async function setHeistStandby(ch: CharacterRecord, ready: boolean, client: PoolClientLike) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no signaling standby from solitary.");
   const next = Boolean(ready);
   await client.query('UPDATE characters SET heist_standby=$2 WHERE id=$1', [ch.id, next]);
   ch.heist_standby = next;
@@ -537,7 +545,7 @@ export async function recruitFamilyStandbyHeist(
   const candName = picked.name;
   const committedUntil = new Date(Date.now() + ttlOf(row));
   await client.query(
-    'INSERT INTO crew_heist_members (heist_id, character_id, role, hired, family_backup, committed_until) VALUES ($1,$2,$3,false,false,$4)',
+    'INSERT INTO crew_heist_members (heist_id, character_id, role, hired, family_backup, committed_until) VALUES ($1,$2,$3,false,true,$4)',
     [cleanHeistId, candId, role, committedUntil],
   );
   const sync = await syncHeistReadyClock(client, cleanHeistId, job);
@@ -597,7 +605,7 @@ export async function familyBackupHeist(ch: CharacterRecord, heistId: DomainValu
   }
   const members = (await client.query('SELECT role, hired, COALESCE(family_backup, false) AS family_backup FROM crew_heist_members WHERE heist_id=$1', [cleanHeistId])).rows;
   if (members.length >= job.crew) throw new GameError('full', 'The crew is already set.');
-  if (members.some((m: DomainValue) => m.family_backup)) {
+  if (members.some((m: DomainValue) => m.hired && m.family_backup)) {
     throw new GameError('backup_capped', `${job.name} already has a Family specialist assigned.`);
   }
   const fee = Math.max(HEIST_STANDIN.MIN_FEE, Math.round(job.stake * HEIST_STANDIN.STAKE_MULT * 0.90));
@@ -712,6 +720,7 @@ export async function kickHeistMember(ch: CharacterRecord, heistId: DomainValue,
 }
 
 export async function ratHeist(ch: CharacterRecord, heistId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no cutting deals from solitary.");
   if (jailed(ch)) throw new GameError('jailed', 'Too late to cut a deal from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "Not in your condition — see the Doc first.");
   if (safeHoused(ch)) throw new GameError('safe', "No tipping off the law from a safehouse.");
@@ -720,6 +729,18 @@ export async function ratHeist(ch: CharacterRecord, heistId: DomainValue, client
   const row = (await client.query("SELECT * FROM crew_heists WHERE id=$1 AND status='planning' FOR UPDATE", [cleanHeistId])).rows[0];
   if (!row) throw new GameError('no_heist', 'That job is gone.');
   if (stale(row)) throw new GameError('stale', 'That plan went cold.');
+  const members = (await client.query(
+    'SELECT character_id, COALESCE(hired, false) AS hired, COALESCE(family_backup, false) AS family_backup FROM crew_heist_members WHERE heist_id=$1',
+    [cleanHeistId],
+  )).rows as Array<{ character_id: string; hired: boolean; family_backup: boolean }>;
+  const hasStandbyDrafted = members.some((m) => !m.hired && m.family_backup);
+  const otherRealPlayers = members.filter((m) => !m.hired && String(m.character_id) !== String(ch.id));
+  if (row.leader_character === ch.id && (hasStandbyDrafted || otherRealPlayers.length > 0)) {
+    throw new GameError('leader_rat', 'The leader cannot rat out a heist with real crewmates — leave to disband it instead.');
+  }
+  if (hasStandbyDrafted) {
+    throw new GameError('standby_protected', 'Cannot rat out a heist with auto-drafted family standby teammates.');
+  }
   const upd = await client.query('UPDATE crew_heist_members SET ratted=true WHERE heist_id=$1 AND character_id=$2', [cleanHeistId, ch.id]);
   if (!upd.rowCount) throw new GameError('not_crew', "You're not on that job.");
   await client.query('UPDATE heist_automation SET auto_go=false WHERE heist_id=$1', [cleanHeistId]);
@@ -791,7 +812,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
   }
   if (stale(row)) throw new GameError('stale', 'That plan went cold — walk away and start fresh.');
   const job = heistJobOf(row.job);
-  const members = (await client.query('SELECT character_id, ratted, role, cased, hired, committed_until FROM crew_heist_members WHERE heist_id=$1', [heistId])).rows;
+  const members = (await client.query('SELECT character_id, ratted, role, cased, hired, COALESCE(family_backup, false) AS family_backup, committed_until FROM crew_heist_members WHERE heist_id=$1', [heistId])).rows;
   const preIds = members.map((r: DomainValue) => r.character_id);
   const others: DomainRow = {};
   for (const id of preIds.filter((id: DomainValue) => id !== ch.id).sort()) {
@@ -881,10 +902,14 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
   await client.query("UPDATE crew_heists SET status='done' WHERE id=$1", [heistId]);
   await client.query('DELETE FROM heist_automation WHERE heist_id=$1', [heistId]);
 
+  const standbyDraftedIds = new Set(
+    members.filter((m: DomainValue) => !m.hired && m.family_backup).map((m: DomainValue) => String(m.character_id)),
+  );
   const rats = members.filter((m: DomainValue) => m.ratted).map((m: DomainValue) => m.character_id);
   if (rats.length) {
+    const payableRats = rats.filter((id: DomainValue) => String(id) !== String(row.leader_character));
     const payoutTotal = Math.floor(job.stake * HEIST_RAT_BPS / 10000);
-    const share = Math.floor(payoutTotal / rats.length);
+    const share = payableRats.length ? Math.floor(payoutTotal / payableRats.length) : 0;
     const baseJailMs = Date.now() + job.jailS * 2 * 1000;
     for (const m of crewRows) {
       const existingJailMs = m.jail_until ? new Date(m.jail_until).getTime() : 0;
@@ -894,7 +919,11 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
         continue;
       }
       const isRat = rats.includes(m.id);
-      const pay = isRat && share > 0 ? share : 0;
+      if (!isRat && standbyDraftedIds.has(String(m.id))) {
+        await h.notify(client, m.id, 'heist_blown', { job: job.name, standbySpared: true });
+        continue;
+      }
+      const pay = isRat && String(m.id) !== String(row.leader_character) && share > 0 ? share : 0;
       const [nextHeist, keepSolo] = stampCrewClock(m);
       if (m.id === ch.id) {
         ch.heist_at = nextHeist; ch.crew_heist_at = doneAt; ch.solo_heist_at = keepSolo; ch.jail_until = jailTo;
@@ -1225,7 +1254,7 @@ export async function heistBoard(pool: DomainValue, characterId: DomainValue) {
     const autoRow = (await pool.query('SELECT auto_go, ready_since FROM heist_automation WHERE heist_id=$1', [mine.id])).rows[0];
     const isLeader = mine.leader_character === characterId;
     const hiredNow = crew.filter((c: DomainValue) => c.hired && !c.family_backup).length;
-    const familyBackupNow = crew.filter((c: DomainValue) => c.family_backup).length;
+    const familyBackupNow = crew.filter((c: DomainValue) => c.hired && c.family_backup).length;
     const standinFee = Math.max(HEIST_STANDIN.MIN_FEE, Math.round(j.stake * HEIST_STANDIN.STAKE_MULT));
     const familyBackupFee = Math.max(HEIST_STANDIN.MIN_FEE, Math.round(j.stake * HEIST_STANDIN.STAKE_MULT * 0.90));
     const crewReady = !stale(mine) && crew.length === j.crew && crew.every((c: DomainValue) => heistMemberReadiness(c).ready);
@@ -1242,7 +1271,7 @@ export async function heistBoard(pool: DomainValue, characterId: DomainValue) {
       deputyReadySeconds,
       standinFee, standinReady: isLeader && crew.length < j.crew && hiredNow < HEIST_FILL_MAX,
       familyBackupFee, familyBackupReady: isLeader && j.crew >= 4 && crew.length < j.crew && familyBackupNow < 1,
-      crew: crew.map((c: DomainValue) => ({ characterId: c.character_id, name: c.name, role: c.role, cased: !!c.cased, hired: !!c.hired, familyBackup: !!c.family_backup, ...heistMemberReadiness(c) })), crewNeeded: j.crew - crew.length,
+      crew: crew.map((c: DomainValue) => ({ characterId: c.character_id, name: c.name, role: c.role, cased: !!c.cased, hired: !!c.hired, familyBackup: Boolean(c.hired && c.family_backup), standbyDrafted: Boolean(!c.hired && c.family_backup), ...heistMemberReadiness(c) })), crewNeeded: j.crew - crew.length,
       expired: stale(mine),
       crewReady,
       canHire: isLeader && crew.length < j.crew && hiredNow < HEIST_FILL_MAX, fillFee: HEIST_FILL_FEE, fillMax: HEIST_FILL_MAX,

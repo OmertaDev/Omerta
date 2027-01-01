@@ -944,10 +944,14 @@ export async function reclaimExpiredVouchers(pool: DbPool, reader = undefined) {
     try {
       await client.query('BEGIN');
       try {
+        // Canonical chain lock order (account_persistent -> vouchers): lock the account row BEFORE
+        // locking the voucher row on OMR reclaims so concurrent account->voucher writers cannot AB-BA deadlock.
+        if (v.kind === 'omr') {
+          await client.query('SELECT 1 FROM account_persistent WHERE account_id=$1 FOR UPDATE', [v.account_id]);
+        }
         const cur = (await client.query("SELECT status, claimed_onchain FROM vouchers WHERE id=$1 FOR UPDATE", [v.id])).rows[0];
         if (!cur || cur.status !== 'signed' || cur.claimed_onchain) { await client.query('ROLLBACK'); continue; }
         if (v.kind === 'omr') {
-          await client.query('SELECT 1 FROM account_persistent WHERE account_id=$1 FOR UPDATE', [v.account_id]);
           await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [v.account_id, Number(v.amount)]);
           const refundTxId = await ledger(client, { accountId: v.account_id, currency: 'omr', amount: Number(v.amount), reason: 'withdraw:omr' }); // reverses the burn (net 0)
           await client.query('UPDATE transactions SET at = $2 WHERE id = $1', [refundTxId, new Date(0)]);
@@ -1461,24 +1465,57 @@ export async function markDeedExtracted(pool: DbPool, { nonce, tokenId }: Domain
 // never duplicate the legend line or re-notify. Mint transfers (from 0x0) record the FIRST owner —
 // useful, and harmless to the exclusion since that owner IS the extractor's wallet. Burns are skipped
 // here (`to` = 0x0 is the Redeemed stream's business, which re-imports the deed whole).
-export async function recordDeedTransfer(pool: DbPool, { tokenId, to, from }: DomainValue) {
+export async function recordDeedTransfer(pool: DbPool, { tokenId, to, from, blockNumber, logIndex }: DomainValue) {
   if (!tokenId || !to) return { changed: false };
   const owner = String(to).toLowerCase();
   if (owner === '0x0000000000000000000000000000000000000000') return { changed: false }; // a burn — the Redeemed stream's business
+  const positioned = blockNumber != null && logIndex != null;
+  if ((blockNumber != null || logIndex != null) && (!positioned
+    || !/^\d+$/.test(String(blockNumber)) || !/^\d+$/.test(String(logIndex)))) {
+    throw new Error('Street Deed Transfer log position is invalid.');
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    // read-compare-write (NOT `IS DISTINCT FROM` — pg-mem cannot parse it); the FOR UPDATE lock +
-    // the JS comparison give the same replay-safety: a re-delivered event finds the owner already
-    // recorded and changes nothing.
+    // Only touch genuinely on-chain deeds (`account_id LIKE 'onchain:%'`), never state-1 in-game
+    // or state-2 extraction-pending rows from a subsequent lifecycle. Enforce monotonic
+    // (last_transfer_block, last_transfer_log_index) once those watermark columns are present.
     const cur = (await client.query(
-      'SELECT account_id, extracted_by_account, name, name_lc, home_authority_token, onchain_owner FROM street_deeds WHERE onchain_token_id=$1 FOR UPDATE',
+      "SELECT * FROM street_deeds WHERE onchain_token_id=$1 AND account_id LIKE 'onchain:%' FOR UPDATE",
       [String(tokenId)])).rows[0];
-    const row = (cur && String(cur.onchain_owner || '').toLowerCase() !== owner) ? cur : null;
+    if (!cur) {
+      await client.query('COMMIT');
+      return { changed: false };
+    }
+    const hasWatermarkCols = Object.hasOwn(cur, 'last_transfer_block') && Object.hasOwn(cur, 'last_transfer_log_index');
+    if (hasWatermarkCols && cur.last_transfer_block != null) {
+      if (!positioned) throw new Error('A positioned Street Deed requires a canonical Transfer log position.');
+      const block = BigInt(blockNumber), last = BigInt(cur.last_transfer_block);
+      if (block < last || (block === last && BigInt(logIndex) <= BigInt(cur.last_transfer_log_index))) {
+        await client.query('COMMIT');
+        return { changed: false, stale: true };
+      }
+    }
+    const row = String(cur.onchain_owner || '').toLowerCase() !== owner ? cur : null;
     if (row) {
       await client.query(`UPDATE city_home_activities SET status='closed',close_reason='ownership_changed',closed_at=now()
-        WHERE home_key=$1 AND authority_token=$2 AND status='open'`, [row.name_lc,row.home_authority_token]);
-      await client.query('UPDATE street_deeds SET onchain_owner=$2, ownership_since_day=$3, home_authority_token=$4 WHERE onchain_token_id=$1', [String(tokenId), owner, dayOf() + 1, uid()]);
+        WHERE home_key=$1 AND authority_token=$2 AND status='open'`, [row.name_lc, row.home_authority_token]);
+      if (positioned && hasWatermarkCols) {
+        await client.query(
+          "UPDATE street_deeds SET onchain_owner=$2, ownership_since_day=$3, home_authority_token=$4, last_transfer_block=$5, last_transfer_log_index=$6 WHERE onchain_token_id=$1 AND account_id LIKE 'onchain:%'",
+          [String(tokenId), owner, dayOf() + 1, uid(), String(blockNumber), String(logIndex)],
+        );
+      } else {
+        await client.query(
+          "UPDATE street_deeds SET onchain_owner=$2, ownership_since_day=$3, home_authority_token=$4 WHERE onchain_token_id=$1 AND account_id LIKE 'onchain:%'",
+          [String(tokenId), owner, dayOf() + 1, uid()],
+        );
+      }
+    } else if (positioned && hasWatermarkCols) {
+      await client.query(
+        "UPDATE street_deeds SET last_transfer_block=$2, last_transfer_log_index=$3 WHERE onchain_token_id=$1 AND account_id LIKE 'onchain:%'",
+        [String(tokenId), String(blockNumber), String(logIndex)],
+      );
     }
     // a genuine SECONDARY move (not the mint — the mint has no prior owner recorded) goes on the
     // public record: provenance is the deed's value, and a sale is part of its story

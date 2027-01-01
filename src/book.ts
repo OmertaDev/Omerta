@@ -276,9 +276,11 @@ export async function bookBoard(ch: CharacterRecord, client: Queryable, h: Actio
   const mdone = missionsDoneSet(owned);
   const liveBonds = bondsActive();
 
-  const extra: DomainValue = await extraSignals(client, ch).catch(() => ({
-    hustleDone: false, hasRacer: false, boughtShield: false, builtMonument: false,
-  }));
+  const extra: DomainValue = h?.extraSignals
+    ? { ...h.extraSignals }
+    : await extraSignals(client, ch).catch(() => ({
+      hustleDone: false, hasRacer: false, boughtShield: false, builtMonument: false,
+    }));
   if (liveBonds) {
     try {
       const b = await client.query('SELECT 1 FROM bonds WHERE account_id=$1 LIMIT 1', [ch.account_id]);
@@ -372,9 +374,11 @@ export async function claimBookChapter(
   const onboard = parseOnboard(acct);
   const mdone = missionsDoneSet(owned);
   const liveBonds = bondsActive();
-  const extra: DomainValue = await extraSignals(client, ch).catch(() => ({
-    hustleDone: false, hasRacer: false, boughtShield: false, builtMonument: false,
-  }));
+  const extra: DomainValue = h?.extraSignals
+    ? { ...h.extraSignals }
+    : await extraSignals(client, ch).catch(() => ({
+      hustleDone: false, hasRacer: false, boughtShield: false, builtMonument: false,
+    }));
   if (liveBonds) {
     try {
       const b = await client.query('SELECT 1 FROM bonds WHERE account_id=$1 LIMIT 1', [ch.account_id]);

@@ -161,8 +161,11 @@ function configuration(manifest: DomainValue, account: DomainValue) {
       || (policy.vigRecipient !== undefined && (!isAddress(policy.vigRecipient) || same(policy.vigRecipient, ZERO)))
       || (policy.founderRecipient !== undefined && (!isAddress(policy.founderRecipient) || same(policy.founderRecipient, ZERO))))
       fail('invalid_configuration', 'The Route B founder allocation and Safe custody policy is incomplete or differs.');
-    const lpReserve = uint(policy.lpTokenAmountWei);
-    if (lpReserve < ROUTE_B_MIN_LP_RESERVE_WEI || lpReserve + BigInt(approved.saleTokenAmountWei) > BigInt(approved.totalSupplyWei))
+    if (typeof policy.lpTokenAmountWei !== 'string' || policy.lpTokenAmountWei.length > 78
+      || !/^(0|[1-9][0-9]*)$/.test(policy.lpTokenAmountWei))
+      fail('invalid_configuration', 'The Route B LP token reserve must be an unsigned integer string.');
+    const lpReserve = BigInt(policy.lpTokenAmountWei);
+    if (lpReserve > U256 || lpReserve < ROUTE_B_MIN_LP_RESERVE_WEI || lpReserve + BigInt(approved.saleTokenAmountWei) > BigInt(approved.totalSupplyWei))
       fail('invalid_configuration', 'The Route B LP token reserve is outside the approved supply bounds.');
   } else {
     const approved = { totalSupplyWei: '100000000000000000000000000', decimals: 18,

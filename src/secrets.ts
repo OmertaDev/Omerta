@@ -5,6 +5,7 @@ import { GameError, bumpMastery, bus, masteryFx, notify, npcTier } from './game.
 import { LAW, SECRETS, secretKindOf, WIRE, intelCost, spyPerksOf, disinfoActive, jailed, inHole, hospitalized, safeHoused, witproActive, usd , coolLeft, coolWait } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { assertKnownExcludingOwnBounty } from './social/contracts.ts';
+import { sleepWindowActive } from './social/shared.ts';
 
 const uid = () => crypto.randomUUID();
 const spyOps = async (client: PoolClientLike, accountId: DomainValue) => Number((await client.query(
@@ -154,6 +155,7 @@ export async function exposeSecret(ch: CharacterRecord, mark: DomainValue, secre
   if (!s) throw new GameError('no_secret', 'No such dirt in your pocket.');
   if (s.target_account !== mark.account_id) throw new GameError('wrong_mark', "That dirt isn't on them.");
   if (witproActive(mark)) throw new GameError('witpro', 'They are under federal protective custody — the Bureau is not taking tips on them.');
+  if (sleepWindowActive(mark, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — wait until they surface before going to the Bureau.");
   const k = secretKindOf(s.kind);
   if (!k) throw new GameError('bad_secret', 'Unknown secret record.');
   mark.heat_exposure = Number(mark.heat_exposure || 0) + k.exposeHeat;

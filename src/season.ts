@@ -1,7 +1,7 @@
 import type { CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE SEASON HAS AN ENDING — the arc over the 90-day (3-month) season.
 import { SEASON_LEN, SEASON_PHASES, SEASON_ACTS, HALFTIME_CUP_DAY, OPENING_SPRINT_DAYS, seasonPhaseOf, seasonPhaseLeft, seasonActOf, seasonActLeft, seasonDayOf, seasonDaysLeft,
-         seasonIdxOf, seasonModOf, weekOf, weeklyOpsThemeOf, DISTRICTS, M3, LANDMARKS, HOT_LOOT_CATALOG, houseAgentSqlCondition, nonHouseAgentSqlFilter, worldNpcOf } from './rules.ts';
+         seasonIdxOf, seasonModOf, weekOf, weeklyOpsThemeOf, DISTRICTS, M3, LANDMARKS, HOT_LOOT_CATALOG, HOT_LOOT_CONFIG, houseAgentSqlCondition, nonHouseAgentSqlFilter, worldNpcOf } from './rules.ts';
 import { seasonStanding, captureSeasonSnapshots } from './standing.ts';
 import { clearArenaCache, computeSeasonCupWinners, type SeasonCupWinner } from './arena.ts';
 import { activeReferendumEffects } from './referendum.ts';
@@ -807,34 +807,102 @@ export async function weeklyOperationsCupBoard(db: Queryable, week = weekOf()) {
   const since = new Date(weekStartMs);
   const until = new Date(weekEndMs);
 
-  let reasonSql = "t.reason LIKE 'crime:%' OR t.reason LIKE 'heist:%'";
+  // Per-theme realized volume + net non-refunded spend (cancelling/refunding bounties, B2B orders,
+  // escort posts, or heist stakes nets to $0 volume and 0 ops).
+  let realizedWhere = "t.reason LIKE 'crime:%' OR t.reason IN ('heist', 'heist:fence', 'heist:flashpoint', 'heist:hire', 'heist:crew:rat')";
+  let netPairWhere = "t.reason IN ('heist:crew:stake', 'heist:standin')";
+  let netOutCond = 't.amount < 0';
+  let netInCond = 't.amount > 0';
+  let includeGangStipends = false;
+
   if (theme.id === 'cartel_bounties') {
-    reasonSql = "t.reason LIKE 'world:%' OR t.reason LIKE 'bounty:%'";
+    realizedWhere = "t.reason IN ('world:raid', 'world:hire', 'world:invade', 'world:reinforce', 'world:tribute', 'bounty:claim', 'bounty:buyout', 'bounty:buyout:pay')";
+    netPairWhere = "t.reason IN ('bounty:post', 'bounty:wanted', 'bounty:refund', 'bounty:wanted:refund')";
+    netOutCond = "t.reason IN ('bounty:post', 'bounty:wanted')";
+    netInCond = "t.reason IN ('bounty:refund', 'bounty:wanted:refund')";
   } else if (theme.id === 'contraband_run') {
-    reasonSql = "t.reason LIKE 'goods:%' OR t.reason LIKE 'convoy:%' OR t.reason LIKE 'b2b:%'";
+    realizedWhere = "t.reason LIKE 'goods:%' OR t.reason IN ('convoy:payout', 'convoy:ambush', 'convoy:guards', 'convoy:insure', 'convoy:rig', 'convoy:rig:up', 'convoy:toll', 'convoy:escort:pay', 'b2b:pay')";
+    netPairWhere = "t.reason IN ('b2b:post', 'b2b:refund', 'convoy:escort:post', 'convoy:escort:refund')";
+    netOutCond = "t.reason IN ('b2b:post', 'convoy:escort:post')";
+    netInCond = "t.reason IN ('b2b:refund', 'convoy:escort:refund')";
   } else if (theme.id === 'civic_concrete') {
-    reasonSql = "t.reason LIKE 'megaproject:%' OR t.reason = 'gang:tribute' OR t.reason = 'commission:stipend'";
+    realizedWhere = "t.reason IN ('megaproject:cash', 'gang:tribute', 'commission:stipend')";
+    netPairWhere = 'FALSE';
+    includeGangStipends = true;
   }
 
-  const charScores = (await db.query(
-    `SELECT c.id, c.account_id, c.name, COALESCE(ap.agent_flag, false) AS is_agent,
-            COUNT(t.id)::int AS ops_count,
-            COALESCE(SUM(ABS(t.amount)), 0)::bigint AS vol
-       FROM transactions t
-       JOIN characters c ON c.id = t.character_id AND c.alive AND NOT COALESCE(c.is_npc, false)
-       JOIN account_persistent ap ON ap.account_id = c.account_id AND NOT COALESCE(ap.npc_flag, false)
-       JOIN accounts a ON a.id = c.account_id AND COALESCE(a.status, 'active') <> 'banned'
-      WHERE t.currency = 'cash'
-        AND t.at >= $1 AND t.at < $2
-        AND (${reasonSql})
-        AND ${nonHouseAgentSqlFilter('a')}
-      GROUP BY c.id, c.account_id, c.name, ap.agent_flag
-      ORDER BY vol DESC, ops_count DESC, c.id ASC
-      LIMIT 30`,
-    [since, until],
-  ).catch(() => ({ rows: [] }))).rows as Array<{ id: string; account_id: string; name: string; is_agent: boolean; ops_count: number; vol: number | string }>;
+  const stipendBranchSql = includeGangStipends
+    ? `
+      UNION ALL
+      SELECT c.id AS character_id, t.reason, t.amount
+        FROM transactions t
+        JOIN characters c ON c.alive AND NOT COALESCE(c.is_npc, false)
+         AND (
+           (t.account_id IS NOT NULL AND c.account_id = t.account_id)
+           OR (
+             t.account_id IS NULL AND c.id = (
+               SELECT gm.character_id
+                 FROM gang_members gm
+                 JOIN characters bc ON bc.id = gm.character_id AND bc.alive
+                WHERE gm.gang_id = t.counterparty AND gm.role = 'boss'
+                ORDER BY gm.character_id ASC
+                LIMIT 1
+             )
+           )
+         )
+       WHERE t.currency = 'cash'
+         AND t.character_id IS NULL
+         AND t.reason = 'commission:stipend'
+         AND t.at >= $1 AND t.at < $2`
+    : '';
 
-  const toEntry = (r: { id: string; account_id: string; name: string; ops_count: number; vol: number | string }) => ({
+  const charScores = (await db.query(
+    `WITH raw_tx AS (
+       SELECT t.character_id, t.reason, t.amount
+         FROM transactions t
+        WHERE t.currency = 'cash'
+          AND t.character_id IS NOT NULL
+          AND t.at >= $1 AND t.at < $2
+          AND ((${realizedWhere}) OR (${netPairWhere}))
+       ${stipendBranchSql}
+     ),
+     agg AS (
+       SELECT c.id, c.account_id, c.name, COALESCE(ap.agent_flag, false) AS is_agent,
+              COALESCE(SUM(CASE WHEN (${realizedWhere}) THEN ABS(t.amount) ELSE 0 END), 0)::bigint AS realized_vol,
+              COALESCE(SUM(CASE WHEN (${realizedWhere}) THEN 1 ELSE 0 END), 0)::int AS realized_ops,
+              GREATEST(0, COALESCE(SUM(CASE WHEN (${netPairWhere}) THEN -t.amount ELSE 0 END), 0))::bigint AS net_vol,
+              GREATEST(0, COALESCE(SUM(CASE WHEN (${netPairWhere}) AND (${netOutCond}) THEN 1 WHEN (${netPairWhere}) AND (${netInCond}) THEN -1 ELSE 0 END), 0))::int AS net_ops
+         FROM raw_tx t
+         JOIN characters c ON c.id = t.character_id AND c.alive AND NOT COALESCE(c.is_npc, false)
+         JOIN account_persistent ap ON ap.account_id = c.account_id AND NOT COALESCE(ap.npc_flag, false)
+         JOIN accounts a ON a.id = c.account_id AND COALESCE(a.status, 'active') <> 'banned'
+        WHERE ${nonHouseAgentSqlFilter('a')}
+        GROUP BY c.id, c.account_id, c.name, ap.agent_flag
+     ),
+     scored AS (
+       SELECT id, account_id, name, is_agent,
+              (realized_vol + net_vol)::bigint AS vol,
+              (realized_ops + CASE WHEN net_vol > 0 THEN net_ops ELSE 0 END)::int AS ops_count
+         FROM agg
+        WHERE (realized_vol + net_vol) > 0
+     ),
+     ranked AS (
+       SELECT id, account_id, name, is_agent, vol, ops_count,
+              GREATEST(1, FLOOR(SQRT(GREATEST(0, vol))) + ops_count * 10)::bigint AS cup_score,
+              ROW_NUMBER() OVER (
+                PARTITION BY is_agent
+                ORDER BY (FLOOR(SQRT(GREATEST(0, vol))) + ops_count * 10) DESC, vol DESC, ops_count DESC, id ASC
+              ) AS rn
+         FROM scored
+     )
+     SELECT id, account_id, name, is_agent, ops_count, vol, cup_score
+       FROM ranked
+      WHERE rn <= 10
+      ORDER BY is_agent ASC, rn ASC`,
+    [since, until],
+  ).catch(() => ({ rows: [] }))).rows as Array<{ id: string; account_id: string; name: string; is_agent: boolean; ops_count: number; vol: number | string; cup_score: number | string }>;
+
+  const toEntry = (r: { id: string; account_id: string; name: string; ops_count: number; vol: number | string; cup_score?: number | string }) => ({
     characterId: String(r.id),
     accountId: String(r.account_id),
     name: String(r.name),
@@ -901,9 +969,9 @@ export async function settleWeeklyOperationsCup(pool: DbPool, targetWeek = weekO
           );
           await client.query(
             `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
-             VALUES ($1, 2)
-             ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity = LEAST(8, COALESCE(character_tactical_state.hot_loot_pity, 0) + 2)`,
-            [w.characterId],
+             VALUES ($1, LEAST($2, 2))
+             ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity = LEAST($2, COALESCE(character_tactical_state.hot_loot_pity, 0) + 2)`,
+            [w.characterId, HOT_LOOT_CONFIG.PITY_MAX],
           );
           await client.query(
             'INSERT INTO notifications (id, character_id, type, payload) VALUES ($1, $2, $3, $4)',

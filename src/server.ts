@@ -143,6 +143,7 @@ import * as Syndicate from './syndicate.ts';
 import { opportunityBoard } from './opportunities.ts';
 import { arenaBoard, cityBlotterBoard, cityPaperBoard } from './arena.ts';
 import {
+  type AgentActionLockHooks,
   buildAgentActionLockHooks,
   businessCollectLockHooks,
   performAgentAction,
@@ -150,7 +151,7 @@ import {
   territoryBondLockHooks,
   welsherDebtsLockHooks,
 } from './agent-dispatch.ts';
-import { agentTurn, characterStateFingerprint, forgetTurnToken, lookupTurnToken, rememberTurnToken, verifyTurnToken } from './agentturn.ts';
+import { agentTurn, CAPO_DISCRETIONARY_KINDS, characterStateFingerprint, forgetTurnToken, lookupTurnToken, rememberTurnToken, verifyTurnToken } from './agentturn.ts';
 import { cityWireLine, postCityWire } from './citywire.ts';
 import { bulletinPublic } from './bulletin.ts';
 import { rateLimitsEnabled, initRateLimiter, closeRateLimiter, checkRateLimit, checkAuthRateLimit, checkReadLimit, checkPublicRateLimit, checkObservationLimit } from './ratelimit.ts';
@@ -241,10 +242,37 @@ export async function buildServer() {
   });
   app.decorateRequest('clientIp', null);
   app.decorateRequest('clientIpAuthority', null);
-  app.addHook('onRequest', async (req: DomainValue) => {
+  const hasNulByte = (val: unknown, depth = 0): boolean => {
+    if (depth > 20) return false;
+    if (typeof val === 'string') return val.includes('\0');
+    if (Array.isArray(val)) return val.some((v) => hasNulByte(v, depth + 1));
+    if (val && typeof val === 'object') {
+      for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+        if (k.includes('\0') || hasNulByte(v, depth + 1)) return true;
+      }
+    }
+    return false;
+  };
+  const urlHasNulByte = (rawUrl: unknown): boolean => {
+    if (typeof rawUrl !== 'string') return false;
+    if (rawUrl.includes('\0') || /%00/i.test(rawUrl)) return true;
+    try {
+      if (decodeURIComponent(rawUrl).includes('\0')) return true;
+    } catch { /* malformed percent encoding handled downstream */ }
+    return false;
+  };
+  app.addHook('onRequest', async (req: DomainValue, reply: DomainValue) => {
     const clientIp = clientIpContextForRequest(req, { trustRenderProxy, isRender });
     req.clientIp = clientIp.ip;
     req.clientIpAuthority = clientIp.authority;
+    if (urlHasNulByte(req.url)) {
+      return reply.code(400).send({ error: 'invalid_input', message: 'Invalid NUL byte in request.' });
+    }
+  });
+  app.addHook('preValidation', async (req: DomainValue, reply: DomainValue) => {
+    if (urlHasNulByte(req.url) || hasNulByte(req.params) || hasNulByte(req.query) || hasNulByte(req.body)) {
+      return reply.code(400).send({ error: 'invalid_input', message: 'Invalid NUL byte in request.' });
+    }
   });
   Push.initPush();   // WEB PUSH — arm VAPID signing if VAPID_* is configured; dormant otherwise.
 
@@ -1110,6 +1138,56 @@ export async function buildServer() {
     }));
   const pool = await makeDb();
   app.decorate('pool', pool);
+  const BLEED_BLOCKED_DIRECT_POST_ROUTES = new Set([
+    '/v1/character/mint',
+    '/v1/character/reroll',
+    '/v1/character/forge',
+    '/v1/bonds/:id/claim',
+    '/v1/identity/mint',
+  ]);
+  const BUILD_RESHAPE_DIRECT_POST_ROUTES = new Set([
+    '/v1/character/reroll',
+    '/v1/character/forge',
+  ]);
+  app.addHook('onRoute', (r: DomainValue) => {
+    const methods = Array.isArray(r.method) ? r.method : [r.method];
+    if (!methods.includes('POST') || typeof r.handler !== 'function') return;
+    if (r.url === '/v1/streets/:targetId/rescue') {
+      const orig = r.handler;
+      r.handler = function rescueAllowTargetBleedingHandler(this: DomainValue, ...args: DomainValue[]) {
+        return G.runAllowingTargetBleeding(() => orig.apply(this, args));
+      };
+      return;
+    }
+    if (BLEED_BLOCKED_DIRECT_POST_ROUTES.has(r.url)) {
+      const orig = r.handler;
+      const requireStreetActor = BUILD_RESHAPE_DIRECT_POST_ROUTES.has(r.url);
+      r.handler = async function directRouteBleedGateHandler(this: DomainValue, req: DomainValue, reply: DomainValue) {
+        const sub = req?.user?.sub;
+        if (sub) {
+          await G.settleBleedIfDue(pool, sub);
+          await G.assertAccountNotBleeding(pool, sub);
+          if (requireStreetActor) {
+            const chRow = (await pool.query(
+              'SELECT jail_until, hosp_until, safe_until, witpro_until FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+              [sub],
+            )).rows[0];
+            if (chRow) {
+              G.assertStreetActor(chRow as unknown as CharacterRecord, {
+                hospCode: 'hosp',
+                msgs: {
+                  jailed: 'Cannot reshape your build from lockup.',
+                  safe: 'Surface from the safehouse before reshaping your build.',
+                  witpro: 'Cannot reshape your build under witness protection.',
+                },
+              });
+            }
+          }
+        }
+        return orig.call(this, req, reply);
+      };
+    }
+  });
   await app.register(jwt, {
     secret: process.env.JWT_SECRET || 'dev-secret-change-me',
     verify: { algorithms: ['HS256'] },
@@ -1117,6 +1195,9 @@ export async function buildServer() {
 
   app.setErrorHandler((err: DomainValue, req: DomainValue, reply: DomainValue) => {
     if (err instanceof G.GameError) return reply.code(400).send({ error: err.code, message: err.message, ...(err.data || {}) });
+    if (err?.code === '22021') {
+      return reply.code(400).send({ error: 'invalid_input', message: 'Invalid NUL byte in request.' });
+    }
     if (/^(FAST_JWT_|FST_JWT_)/.test(String(err.code || '')) || err.statusCode === 401)
       return reply.code(401).send({ error: 'auth' });
     if (isDbDown(err)) {
@@ -1152,7 +1233,9 @@ export async function buildServer() {
     const incomingId = typeof req.headers['x-request-id'] === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(req.headers['x-request-id'])
       ? req.headers['x-request-id'] : uid();
     req.reqId = incomingId;
-    if (process.env.CSP_NONCE === 'on') {
+    const cspNonceEnabled = process.env.CSP_NONCE === 'on'
+      || (process.env.CSP_ENFORCE === 'on' && process.env.CSP_NONCE !== 'off');
+    if (cspNonceEnabled) {
       req.cspNonce = crypto.randomBytes(16).toString('base64');
     }
     requestLogContext.enterWith({
@@ -2043,6 +2126,10 @@ export async function buildServer() {
         [req.user.sub, Syndicate.deterministicRefCode(req.user.sub)],
       );
       await Store.claimPendingWire(client, req.user.sub, id);
+      {
+        const acctMeta = (await client.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [req.user.sub])).rows[0];
+        await Auction.claimPendingCashAuctionRelics(client, { id, account_id: req.user.sub, name } as CharacterRecord, !acctMeta?.agent_flag);
+      }
       if (req.body?.referralCode) {
         if (typeof req.body.referralCode !== 'string') {
           referral = 'unknown';
@@ -2587,7 +2674,7 @@ export async function buildServer() {
   registerContent(app, { pool, auth, modAuth });
   registerWorldGraph(app, { pool, auth });
   registerCommands(app, { pool, auth });
-  registerGateway(app, { pool, auth });
+  registerGateway(app, { pool, auth, accountSseStreams: agentSseStreams });
   registerDefi(app, { pool, checkPublicRateLimit: (o) => (rateLimitsEnabled() ? checkPublicRateLimit(o) : Promise.resolve(null)) });
   registerUx(app, { pool, auth, modAuth });
   registerCaper(app, { pool, auth });
@@ -2853,11 +2940,12 @@ export async function buildServer() {
     minigame?: DomainValue,
     turnToken?: DomainValue,
     clueAnswer?: string,
+    lockCtx?: AgentActionLockHooks | null,
   ) => {
     const { action, consumedJti, current } = await authorizeAgentAction(client, ch, h, turnId, actionId, turnToken);
     let result: DomainValue;
     try {
-      result = await performAgentAction(action, ch, client, h, lender, current.policy, minigame, clueAnswer);
+      result = await performAgentAction(action, ch, client, h, lender, current.policy, minigame, clueAnswer, { lockCtx });
     } catch (err: DomainValue) {
       if (consumedJti && err instanceof G.GameError) {
         let freshTurn: DomainValue = null;
@@ -2869,6 +2957,17 @@ export async function buildServer() {
         }
       }
       throw err;
+    }
+    const spentCash = Math.max(0, Math.floor(Number(action.cost?.cash || 0)));
+    if (spentCash > 0 && CAPO_DISCRETIONARY_KINDS.has(String(action.kind || ''))) {
+      await client.query(
+        `UPDATE capo_directives
+            SET spent_today = CASE WHEN spent_day = $2 THEN spent_today + $3 ELSE $3 END,
+                spent_day = $2,
+                updated_at = now()
+          WHERE account_id = $1`,
+        [ch.account_id, dayOf(), spentCash],
+      );
     }
     const viralHook = Syndicate.buildViralHook(action, result, { ch, acct: h.acct, baseUrl });
     const blockerCodes = Array.isArray(current.blockerCodes)
@@ -2936,7 +3035,13 @@ export async function buildServer() {
       rescueMatch || duelMatch || (loanMatch && loanMatch[1] !== 'house')
       || loanCollectMatch || loanFundMatch || loanBuyPaperMatch
       || b2bFillMatch || retainerFillMatch || flashpointCoopMatch || favorRunMatch
-      || hotLootMarketBuyMatch || wgMarketBuyMatch || wgMarketToolBuyMatch || stockAllyMatch,
+      || hotLootMarketBuyMatch || wgMarketBuyMatch || wgMarketToolBuyMatch || stockAllyMatch
+      || actionId.startsWith('commission:stipend:')
+      || actionId.startsWith('cash_auction:bid:')
+      || actionId.startsWith('concession:bid:')
+      || actionId.startsWith('loan:bounty:')
+      || actionId.startsWith('wg:market:fill:')
+      || actionId.startsWith('convoy:collect:'),
     );
     if (needsCrossAccountCheck) {
       const preTurn = await readAgentTurn(req.user.sub, { compact });
@@ -2963,10 +3068,10 @@ export async function buildServer() {
         )).rows.length > 0;
         if (activeBleed) {
           result = await G.withTwoCharacters(pool, req.user.sub, rescueMatch[1], async (ch: CharacterRecord, victim: DomainValue, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, victim, req.body?.minigame, turnToken, clueAnswer), { meet: false });
+            executeAgentAction(client, ch, h, turnId, actionId, victim, req.body?.minigame, turnToken, clueAnswer), { meet: false, allowTargetBleeding: true });
         } else {
           result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer), agentActionLocks);
+            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer, agentActionLocks), agentActionLocks);
         }
       } else if (duelMatch) {
         result = await G.withTwoCharacters(pool, req.user.sub, duelMatch[1], async (ch: CharacterRecord, opp: DomainValue, client: PoolClientLike, h: ActionContext) =>
@@ -3038,7 +3143,7 @@ export async function buildServer() {
         }
       } else {
         result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-          executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer), agentActionLocks);
+          executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer, agentActionLocks), agentActionLocks);
       }
     } catch (e: DomainValue) {
       if (!(e instanceof AgentTurnConflict)) throw e;
@@ -3228,11 +3333,11 @@ export async function buildServer() {
     return total;
   };
   const WS_PING_MS = Number(process.env.WS_PING_MS || 30_000); // heartbeat: reap half-open/dead sockets
-  let pendingLocBatch: { ids: Set<string>; promise: Promise<Map<string, string>> } | null = null;
+  let pendingLocBatch: { ids: Set<string>; promise: Promise<Map<string, { loc: string; jail_until: DomainValue; hole_until: DomainValue }>> } | null = null;
   const resolveLiveCharacterLoc = async (charId: string, accountIdForCov?: string) => {
     if (!pendingLocBatch) {
       const ids = new Set<string>();
-      const promise = new Promise<Map<string, string>>((resolve, reject) => {
+      const promise = new Promise<Map<string, { loc: string; jail_until: DomainValue; hole_until: DomainValue }>>((resolve, reject) => {
         queueMicrotask(async () => {
           pendingLocBatch = null;
           const list = [...ids];
@@ -3240,11 +3345,13 @@ export async function buildServer() {
           try {
             const ph = list.map((_, i) => `$${i + 1}`).join(',');
             const rows = (await pool.query(
-              `SELECT id, loc FROM characters WHERE id IN (${ph}) AND alive`,
+              `SELECT id, loc, jail_until, hole_until FROM characters WHERE id IN (${ph}) AND alive`,
               list,
             )).rows;
-            const map = new Map<string, string>();
-            for (const r of rows) map.set(String(r.id), String(r.loc));
+            const map = new Map<string, { loc: string; jail_until: DomainValue; hole_until: DomainValue }>();
+            for (const r of rows) {
+              map.set(String(r.id), { loc: String(r.loc), jail_until: r.jail_until, hole_until: r.hole_until });
+            }
             resolve(map);
           } catch (err) {
             reject(err);
@@ -3255,12 +3362,12 @@ export async function buildServer() {
     }
     pendingLocBatch.ids.add(String(charId));
     const map = await pendingLocBatch.promise;
-    const loc = map.get(String(charId)) || null;
-    if (loc && accountIdForCov) {
+    const state = map.get(String(charId)) || null;
+    if (state?.loc && accountIdForCov) {
       const cov = wsCoverage.get(accountIdForCov);
-      if (cov && cov.characterId === charId) cov.loc = loc;
+      if (cov && cov.characterId === charId) cov.loc = state.loc;
     }
-    return loc;
+    return state;
   };
   let pendingPrivateMemberBatch: { ids: Set<string>; promise: Promise<Map<string, DomainValue>> } | null = null;
   // Wave 35 (#46): Collapse N concurrent privateSend membership checks for one gang/crew broadcast
@@ -3276,7 +3383,7 @@ export async function buildServer() {
           try {
             const ph = list.map((_, i) => `$${i + 1}`).join(',');
             const rows = (await pool.query(
-              `SELECT a.id AS account_id, a.status, a.token_version, c.id AS character_id, gm.gang_id, cm.crew_id
+              `SELECT a.id AS account_id, a.status, a.token_version, c.id AS character_id, c.jail_until, c.hole_until, gm.gang_id, cm.crew_id
                  FROM accounts a
                  LEFT JOIN characters c ON c.account_id = a.id AND c.alive
                  LEFT JOIN gang_members gm ON gm.character_id = c.id
@@ -3349,18 +3456,26 @@ export async function buildServer() {
             && row.character_id === me.id
             && (kind === 'family' ? row.gang_id === groupId : row.crew_id === groupId);
           if (!valid) { try { socket.close(4009, 'membership_changed'); } catch { /* gone */ } return; }
+          if (inHole(row)) return;
           send(channel)(event);
         } catch { /* transient DB blip: drop live frame */ }
       };
+      const chatSend = async (event: DomainValue) => {
+        try {
+          const st = await resolveLiveCharacterLoc(me.id, accountId);
+          if (!st || inHole(st)) return;
+          send('chat')(event);
+        } catch { /* transient DB blip: drop live frame */ }
+      };
       const subs: Array<[string, (...args: DomainValue[]) => void]> = [[`me:${me.id}`, send('me')], ['streets', send('streets')],
-        ['activity', send('activity')], ['chat', send('chat')]]; // the public wire: town-wide action ticker + the troll box
+        ['activity', send('activity')], ['chat', chatSend]]; // the public wire: town-wide action ticker + the troll box
       if (gm?.gang_id) subs.push([`gang:${gm.gang_id}`, privateSend('family', gm.gang_id, 'gang')]);
       if (cm?.crew_id) subs.push([`crew:${cm.crew_id}`, privateSend('crew', cm.crew_id, 'crew')]); // THE CREW ROOM — the small-group live feed
       for (const d of DISTRICTS) {
         subs.push([`district:${d.id}`, async (event: DomainValue) => {
           try {
-            const curLoc = await resolveLiveCharacterLoc(me.id, accountId);
-            if (curLoc === d.id) send('district')(event);
+            const st = await resolveLiveCharacterLoc(me.id, accountId);
+            if (st && st.loc === d.id && !inHole(st) && !jailed(st)) send('district')(event);
           } catch { /* transient DB blip: drop live frame */ }
         }]);
       }

@@ -142,26 +142,36 @@ function showdown(t: DomainValue, seats: DomainValue) {
     ...seats.filter((s: DomainValue) => !s._gone).map((s: DomainValue) => Math.max(0, Math.floor(Number(s.contributed || 0)))),
     ...deadContribs,
   ];
-  const slices: Array<{ eligible: DomainValue[]; amount: number }> = [];
+  const maxLive = levels[levels.length - 1];
+  const boundaryLevels = [...new Set<number>([
+    ...levels,
+    ...allContribs.filter((c) => c > 0 && c <= maxLive),
+  ])].sort((a, b) => a - b);
+  const slices: Array<{ eligible: DomainValue[]; amount: number; contested: boolean }> = [];
   let accounted = 0;
-  for (let i = 0; i < levels.length; i++) {
-    const lo = i === 0 ? 0 : levels[i - 1];
-    const hi = levels[i];
+  for (let i = 0; i < boundaryLevels.length; i++) {
+    const lo = i === 0 ? 0 : boundaryLevels[i - 1];
+    const hi = boundaryLevels[i];
     let amt = 0;
+    let contributors = 0;
     for (const c of allContribs) {
-      amt += Math.max(0, Math.min(c, hi) - lo);
+      const add = Math.max(0, Math.min(c, hi) - lo);
+      if (add > 0) {
+        amt += add;
+        contributors += 1;
+      }
     }
     const eligible = live.filter((s: DomainValue) => Math.floor(Number(s.contributed || 0)) >= hi);
-    slices.push({ eligible, amount: amt });
+    slices.push({ eligible, amount: amt, contested: contributors >= 2 });
     accounted += amt;
   }
-  const maxLive = levels[levels.length - 1];
   let foldedExcess = 0;
   for (const c of allContribs) {
     if (c > maxLive) foldedExcess += (c - maxLive);
   }
   if (foldedExcess > 0) {
     slices[slices.length - 1].amount += foldedExcess;
+    slices[slices.length - 1].contested = true;
     accounted += foldedExcess;
   }
   const rem = pot - accounted;
@@ -177,7 +187,7 @@ function showdown(t: DomainValue, seats: DomainValue) {
   }
 
   const activeSlices = slices.filter((sl) => sl.amount > 0 && sl.eligible.length > 0);
-  const contestedSlices = activeSlices.filter((sl) => sl.eligible.length >= 2);
+  const contestedSlices = activeSlices.filter((sl) => sl.contested);
   const rakeablePot = contestedSlices.reduce((sum, sl) => sum + sl.amount, 0);
   const rake = rakeablePot > 0
     ? Math.min(rakeablePot, Math.floor(rakeablePot * CASINO.RING.RAKE_BPS / 10000), CASINO.RING.RAKE_CAP_BB * Number(t.bb))
@@ -205,7 +215,7 @@ function showdown(t: DomainValue, seats: DomainValue) {
       if (!progressed) break;
     }
   }
-  const rakeBySlice = new Map<{ eligible: DomainValue[]; amount: number }, number>();
+  const rakeBySlice = new Map<{ eligible: DomainValue[]; amount: number; contested: boolean }, number>();
   for (const x of sliceRakes) rakeBySlice.set(x.sl, x.base);
 
   const winnerMap = new Map<number, DomainValue>();
@@ -213,15 +223,15 @@ function showdown(t: DomainValue, seats: DomainValue) {
   let activeTotal = 0;
   for (const sl of activeSlices) {
     activeTotal += sl.amount;
+    const sRake = rakeBySlice.get(sl) || 0;
+    const netSlice = sl.amount - sRake;
     if (sl.eligible.length === 1) {
       const sole = sl.eligible[0];
-      sole.stack = Number(sole.stack) + sl.amount;
+      sole.stack = Number(sole.stack) + netSlice;
       winnerMap.set(Number(sole.seat), sole);
       sidePots.push({ amount: sl.amount, winners: [sole.name] });
       continue;
     }
-    const sRake = rakeBySlice.get(sl) || 0;
-    const netSlice = sl.amount - sRake;
     const eligibleScored = sl.eligible
       .map((s: DomainValue) => ({ s, score: scoreBySeat.get(Number(s.seat)) }))
       .sort((a: DomainValue, b: DomainValue) => cmpHand(b.score, a.score));
@@ -394,6 +404,34 @@ export async function sitAt(ch: CharacterRecord, tableId: DomainValue, buyin: Do
   if ((await client.query('SELECT 1 FROM poker_ring_seats WHERE character_id=$1', [ch.id])).rows[0])
     throw new GameError('seated', "You're already at a table — one game at a time.");
   if (seats.length >= CASINO.RING.SEATS) throw new GameError('full', 'The table is full.');
+  const seatedCharIds = seats.map((s: DomainValue) => String(s.character_id)).filter(Boolean);
+  if (seatedCharIds.length > 0) {
+    const myGangId = h.owned?.gangId
+      || (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1 LIMIT 1', [ch.id])).rows[0]?.gang_id
+      || null;
+    const ph = seatedCharIds.map((_: string, i: number) => `$${i + 2}`).join(',');
+    if (myGangId) {
+      const sameFamily = (await client.query(
+        `SELECT 1 FROM gang_members WHERE gang_id=$1 AND character_id IN (${ph}) LIMIT 1`,
+        [myGangId, ...seatedCharIds],
+      )).rows[0];
+      if (sameFamily) {
+        throw new GameError('family', "They're family — no family action at the same poker table.");
+      }
+    }
+    const sameCrew = (await client.query(
+      `SELECT 1
+         FROM crew_members cm1
+         JOIN crew_members cm2 ON cm2.crew_id = cm1.crew_id
+         JOIN characters c2 ON c2.account_id = cm2.account_id
+        WHERE cm1.account_id=$1 AND c2.id IN (${ph})
+        LIMIT 1`,
+      [ch.account_id, ...seatedCharIds],
+    )).rows[0];
+    if (sameCrew) {
+      throw new GameError('crew', "They're in your crew — no crew action at the same poker table.");
+    }
+  }
   const amt = Math.floor(Number(buyin) || 0);
   const lo = t.bb * CASINO.RING.BUYIN_MIN_BB, hi = t.bb * CASINO.RING.BUYIN_MAX_BB;
   if (!(amt >= lo && amt <= hi)) throw new GameError('buyin', `Buy in for ${usd(lo)}–${usd(hi)} at this table.`);

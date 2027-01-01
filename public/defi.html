@@ -486,6 +486,7 @@
             <button class="control" type="button" id="swap-max-sell-btn" hidden disabled>Max 33% (24h)</button>
             <button class="control" type="button" id="swap-approve-btn" hidden disabled>Approve OMR</button>
             <button class="control primary" type="button" id="swap-prepare-btn" disabled>Prepare swap</button>
+            <button class="control" type="button" id="swap-buy-stake-btn" hidden disabled>Prepare Buy &amp; Stake (30d)</button>
           </div>
           <div class="swap-quote" id="swap-quote-output" role="status" aria-live="polite"></div>
         </div>
@@ -804,11 +805,13 @@
     const maxSellBtn = $('swap-max-sell-btn');
     const approveBtn = $('swap-approve-btn');
     const prepBtn = $('swap-prepare-btn');
+    const buyStakeBtn = $('swap-buy-stake-btn');
     const statusEl = $('swap-desk-status');
     const labelEl = $('swap-amount-label');
     if (!sideEl) return;
     const side = sideEl.value === 'sell' ? 'sell' : 'buy';
     const limitPct = Math.round(Number(projection?.swap?.antiDump?.sellLimitBps || 3300) / 100);
+    const buyAndStakeAvailable = Boolean(available && side === 'buy' && projection?.swap?.buyAndStakeAvailable === true);
     labelEl.textContent = side === 'buy' ? 'ETH amount' : 'OMR amount (max ' + limitPct + '% / 24h)';
     amountEl.placeholder = side === 'buy' ? '0.10' : '1000';
     sideEl.disabled = !available || swapBusy;
@@ -825,11 +828,15 @@
     approveBtn.hidden = !needsApproval;
     approveBtn.disabled = !needsApproval || swapBusy;
     prepBtn.disabled = !available || !activeAddress || swapBusy || needsApproval || Boolean(lastSwapQuote?.wallet?.buyBlockedReason) || Boolean(lastSwapQuote?.wallet?.sellBlockedReason);
+    if (buyStakeBtn) {
+      buyStakeBtn.hidden = !buyAndStakeAvailable;
+      buyStakeBtn.disabled = !buyAndStakeAvailable || !activeAddress || swapBusy || Boolean(lastSwapQuote?.wallet?.buyBlockedReason);
+    }
     statusEl.textContent = !available
       ? 'Dormant until verified Market V2 launch'
       : !activeAddress
-        ? 'Live · ETH-only fees · ' + limitPct + '%/24h anti-dump cap · connect wallet to swap'
-        : 'Live via OmertaSwapRouterV2 (' + shortAddress(projection.swap.router) + ') · ETH-only fees · ' + limitPct + '%/24h sell cap';
+        ? 'Live · ETH-only fees · ' + limitPct + '%/24h anti-dump cap' + (buyAndStakeAvailable ? ' · single-tx Buy & Stake ready' : '') + ' · connect wallet to swap'
+        : 'Live via OmertaSwapRouterV2 (' + shortAddress(projection.swap.router) + ') · ETH-only fees · ' + limitPct + '%/24h sell cap' + (buyAndStakeAvailable ? ' · Buy & Stake (30d lock) available' : '');
   }
 
   async function fetchSwapQuote() {
@@ -897,11 +904,11 @@
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(body?.message || body?.error || 'Could not prepare swap transaction.');
-      const expectedTo = action === 'swap' ? projection?.swap?.router : projection?.swap?.omr;
+      const expectedTo = (action === 'swap' || action === 'buy_and_stake') ? projection?.swap?.router : projection?.swap?.omr;
       if (!expectedTo || String(body.to || '').toLowerCase() !== String(expectedTo).toLowerCase()) {
         throw new Error('Prepared swap target does not match the verified contract directory.');
       }
-      const expectedSel = action === 'swap' ? '0x1293c428' : action === 'approve' ? '0x095ea7b3' : '0x779beedf';
+      const expectedSel = action === 'swap' ? '0x1293c428' : action === 'buy_and_stake' ? '0xff92f807' : action === 'approve' ? '0x095ea7b3' : '0x779beedf';
       if (!String(body.data || '').toLowerCase().startsWith(expectedSel)) {
         throw new Error('Prepared swap calldata selector mismatch.');
       }
@@ -909,22 +916,24 @@
         throw new Error('Prepared swap chain ID mismatch.');
       }
       const valueHex = /^0x[0-9a-f]+$/i.test(String(body.value || '')) ? String(body.value) : '0x0';
-      if (action !== 'swap' || side !== 'buy') {
+      if ((action !== 'swap' && action !== 'buy_and_stake') || side !== 'buy') {
         if (BigInt(valueHex) !== 0n) throw new Error('Unexpected native ETH value on non-buy swap transaction.');
+      } else if (action === 'buy_and_stake' && BigInt(valueHex) <= 0n) {
+        throw new Error('Buy & Stake transaction must send native ETH.');
       }
       const tx = {
         chainId: Number(body.chainId),
         to: String(body.to),
         data: String(body.data),
         value: valueHex,
-        summary: String(body.summary || 'Self-routed swap'),
+        summary: String(body.summary || (action === 'buy_and_stake' ? 'Buy & stake OMR (30-day lock)' : 'Self-routed swap')),
         snapshotBlockNumber: String(body.snapshotBlockNumber),
         validUntil: body.validUntil || null,
       };
       pendingTx = tx;
       pendingActionId = 'swap.' + action;
       showTransactionReview(
-        { title: action === 'approve' ? 'Approve OMR for Swap' : side === 'buy' ? 'Buy OMR (ETH → OMR)' : 'Sell OMR (OMR → ETH)', functionName: body.functionName || action },
+        { title: action === 'approve' ? 'Approve OMR for Swap' : action === 'buy_and_stake' ? 'Buy & Stake OMR (ETH → 30-day Lock)' : side === 'buy' ? 'Buy OMR (ETH → OMR)' : 'Sell OMR (OMR → ETH)', functionName: body.functionName || action },
         { label: tx.summary },
         tx,
       );
@@ -1778,6 +1787,7 @@
   });
   $('swap-approve-btn').addEventListener('click', () => prepareSwap('approve'));
   $('swap-prepare-btn').addEventListener('click', () => prepareSwap('swap'));
+  $('swap-buy-stake-btn')?.addEventListener('click', () => prepareSwap('buy_and_stake'));
   $('wallet-retry').addEventListener('click', () => { if (walletRetryOption) connectProvider(walletRetryOption); });
   $('wallet-dialog').addEventListener('cancel', (event) => { event.preventDefault(); closeDialog($('wallet-dialog')); });
   $('tx-dialog').addEventListener('cancel', (event) => { event.preventDefault(); closeDialog($('tx-dialog')); });

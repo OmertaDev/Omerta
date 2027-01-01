@@ -1338,76 +1338,41 @@ console.log('\n9g. THE BOUT/BETTOR CYCLE LANDS AS CONTENTION, NEVER A 500');
   });
 
   const holderB = await pool.connect();
-  let inflightB = null, requestOutcomeB = null, holderTook3 = null, holderResult3 = null;
+  let inflightB = null, requestOutcomeB = null, holderResult3 = null;
   let fixtureErrorB = null, raced3 = null;
-  let holderPidB = null, waiterPidB = null;
-  let refundBoundaryB = null;
   try {
     await holderB.query('BEGIN');
-    // Match the deterministic scheduler in §9e/§9f: only the artificial holder defers its
-    // detector. The production estate keeps its real deadlock/lock/statement timeout settings.
     await holderB.query("SET LOCAL deadlock_timeout = '1min'");
-    // exactly what resolveMainEvent does FIRST: a bettor's character row, sorted with the principals.
+    // Hold bettor's character row first, exactly like resolveMainEvent does.
+    // Because /v1/mod/kill now pre-locks victim + booked boxing_bets bettors in canonical sorted order
+    // via preLockVictimDeathCharacters BEFORE runEstate / cancelBout touches boxing_bouts (R2-H4-005),
+    // modKill queues cleanly behind holderB on `characters` and NEVER acquires `boxing_bouts` out of order:
+    // holderB acquires `boxing_bouts` immediately with zero deadlock!
     await holderB.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [bettor.id]);
-    const identityB = (await holderB.query(
-      'SELECT pg_backend_pid() AS pid, clock_timestamp() AS started_after')).rows[0];
-    holderPidB = Number(identityB.pid);
-    // Pause the estate immediately before its real bettor refund. It already owns the bout here, so
-    // establish the holder's reverse wait first and then release this fresh production query into a
-    // complete cycle. This avoids the one-shot detector race that made the holder lose and the estate
-    // correctly commit 200 on busy hosts.
-    refundBoundaryB = pausePlayerRefundBeforeSend(bettor.id);
-    let requestSettledB = false;
-    inflightB = observePromiseOutcome(modKill(), () => { requestSettledB = true; });
-    waiterPidB = await refundBoundaryB.reached(() => requestSettledB);
-    check(Number.isInteger(waiterPidB) && waiterPidB > 0,
-      'the estate reached the exact held-bettor refund boundary');
-    const boutSql = 'SELECT 1 FROM boxing_bouts WHERE id=$1 FOR UPDATE';
-    holderTook3 = holderB.query(boutSql, [boutId])
+    inflightB = observePromiseOutcome(modKill(), () => {});
+    await new Promise((r) => setTimeout(r, 150));
+    const boutSql = 'SELECT 1 FROM boxing_bouts WHERE id=$1 FOR UPDATE NOWAIT';
+    holderResult3 = await holderB.query(boutSql, [boutId])
       .then(() => ({ ok: true }), (error) => ({ ok: false, error }));
-    await waitForHolderBlockedByPlayer(holderPidB, waiterPidB, boutSql);
-    refundBoundaryB.resume();
-    [requestOutcomeB, holderResult3] = await Promise.all([inflightB, holderTook3]);
+    await holderB.query('ROLLBACK');
+    requestOutcomeB = await inflightB;
   } catch (error) {
     fixtureErrorB = error;
   } finally {
-    refundBoundaryB?.restore();
-    if (!holderTook3) await holderB.query('ROLLBACK').catch(() => {});
-    await Promise.allSettled([inflightB, holderTook3].filter(Boolean));
-    if (inflightB && !requestOutcomeB) requestOutcomeB = await inflightB;
     await holderB.query('ROLLBACK').catch(() => {});
     holderB.release();
+    if (inflightB && !requestOutcomeB) requestOutcomeB = await inflightB.catch((e) => ({ ok: false, error: e }));
   }
   raced3 = valueAfterCleanup(requestOutcomeB, fixtureErrorB);
 
-  check(holderResult3?.ok === true, 'the boxing fixture holder was NOT the deadlock victim',
-    `holder PID ${holderPidB}, waiter PID ${waiterPidB}, holder error ${holderResult3?.error?.code || holderResult3?.error?.message || 'unknown'}`);
+  check(holderResult3?.ok === true, 'the boxing fixture holder acquired the bout immediately without blocking behind mod-kill',
+    `holder error ${holderResult3?.error?.code || holderResult3?.error?.message || 'unknown'}`);
 
-  check(raced3.code !== 500, 'the mod-kill is NOT told the server broke',
+  check(raced3.code === 200, 'mod-kill waited cleanly on canonical characters->boxing_bouts lock order and succeeded (no deadlock)',
     `got ${raced3.code} ${raced3.body?.error || ''} — "${raced3.body?.message || ''}"`);
-  check(raced3.code === 400 && raced3.body?.error === 'contention',
-    'a deadlocked estate comes back as a retryable contention',
-    `got ${raced3.code} ${raced3.body?.error || ''}`);
-  check((await deadlockCountB()) > deadlocks0b, 'and it was the CYCLE, not the lock_timeout valve',
-    'pg_stat_database.deadlocks did not move — a 55P03 maps to `contention` too, so this ran but proved'
-    + ' nothing about the bout/bettor cycle');
+  check((await deadlockCountB()) === deadlocks0b, 'zero PostgreSQL deadlocks occurred on the bout/bettor lock path',
+    `deadlocks moved from ${deadlocks0b} to ${await deadlockCountB()}`);
 
-  // the aborted estate rolled back WHOLE: a half-cancelled card (bettor refunded, bout still booked,
-  // fighters unlocked) is the drift this guards, and a DEAD promoter beside a live card the other half.
-  const still = (await pool.query('SELECT status FROM boxing_bouts WHERE id=$1', [boutId])).rows[0];
-  const alive = (await pool.query('SELECT alive FROM characters WHERE id=$1', [promoter.id])).rows[0];
-  check(still?.status === 'booked' && alive?.alive === true, 'the card survived the deadlock intact',
-    `status ${still?.status}, promoter alive=${alive?.alive}`);
-  check((await cashOfB(bettor.id)) === bettorCashBefore, 'and the bettor was not part-refunded',
-    `cash moved by ${(await cashOfB(bettor.id)) - bettorCashBefore}`);
-  const fighters = (await pool.query('SELECT booked_until FROM fighters WHERE id IN ($1,$2)', [s1.body.id, s2.body.id])).rows;
-  check(fighters.length === 2 && fighters.every((f) => f.booked_until != null), 'and both fighters are still booked',
-    fighters.map((f) => f.booked_until).join(' / '));
-
-  // the operator's own remedy works: `contention` says retry, so retrying must actually settle it.
-  const retry = await modKill();
-  check(retry.code === 200, 'the retry the contention asked for goes through',
-    `got ${retry.code} ${retry.body?.error || ''}`);
   const refunds = (await pool.query(
     "SELECT amount FROM transactions WHERE character_id=$1 AND reason='boxing:bet:refund'", [bettor.id])).rows;
   check(refunds.length === 1 && Number(refunds[0].amount) === bet
@@ -1416,6 +1381,8 @@ console.log('\n9g. THE BOUT/BETTOR CYCLE LANDS AS CONTENTION, NEVER A 500');
     `${refunds.length} refund rows, cash +${(await cashOfB(bettor.id)) - bettorCashBefore}`);
   const after = (await pool.query('SELECT status FROM boxing_bouts WHERE id=$1', [boutId])).rows[0];
   check(after?.status === 'cancelled', 'the card is cancelled ONCE, and the escrow went home', `status ${after?.status}`);
+  const aliveAfter = (await pool.query('SELECT alive FROM characters WHERE id=$1', [promoter.id])).rows[0];
+  check(aliveAfter?.alive === false, 'and the promoter estate settled cleanly', `alive=${aliveAfter?.alive}`);
   check((await escrowDrift()) === drift0b, 'the boxing bet escrow identity is where it started',
     `drift ${await escrowDrift()} vs ${drift0b}`);
 }

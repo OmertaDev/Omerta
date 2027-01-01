@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // Violence — jumps, the search, the shot, NPC hits, the hunter, and busting.
 import { GameError, assertStreetActor, bumpFamilyTask, bus, effectiveStat, ledger, notify, track, loadOwned, skillMult, npcMult, npcTier, bumpStanding, bumpMastery, masteryFx, trunkCap, gainRespect, bumpCrewObjective, hunterSearchMs, persistAccountFields, ESTATE_ACCOUNT_FIELDS, persistCharacter, persistKitchen, persistAccount, accrueAndLedger, rngLog, bumpDaily, withTwoCharacters } from '../game.ts';
 import { rollActivityHotLoot } from '../hotloot.ts';
-import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW, crewRankOf, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds, endgameMilestonesOf, dynastyCrownPerksOf, statPerksOf } from '../rules.ts';
+import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW, crewRankOf, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds, endgameMilestonesOf, dynastyCrownPerksOf, statPerksOf, goodMinLevelOf } from '../rules.ts';
 import { activeDecree, activeOrdinance } from '../commission.ts';
 import { pactActive } from '../diplomacy.ts';
 import { refundOpenAuctionBidsAtDeath } from '../auction.ts';
@@ -16,13 +16,15 @@ import { logCarCollect } from '../collection.ts';
 import { assertKnownExcludingOwnBounty, awardHitmanRep, claimBounty, postBounty, postFamilyContract, refundPot } from './contracts.ts';
 import { detachFreedInmateFromBreaks } from '../pen.ts';
 import { bodyguardAbsorbs } from './defense.ts';
-import { bearGrudges, collectVictimDeathExternalCharIds, preLockVictimDeathCharacters, runEstate } from './estate.ts';
+import { bearGrudges, cancelQueuedWithdrawalsAtDeath, collectVictimDeathExternalCharIds, preLockVictimDeathCharacters, runEstate } from './estate.ts';
+import { reservedBoxingFighterIds } from '../boxing.ts';
 import { estateBonusesOf } from '../estate.ts';
 import { recordTurfMomentum } from './gangs.ts';
 import { gangsAtWar, hospitalized, isBleedingOut, isWanted, jailed, now, rand, rookieShielded, safeHoused, sleepWindowActive, warActive } from './shared.ts';
 import { activeGuardSoldier } from '../soldiers.ts';
 import { checkpointCasinoRakeback } from '../casinorakeback.ts';
 import { marriedPartnerAccount } from '../dynasty.ts';
+import { isCarInOpenGrandPrix } from '../races.ts';
 
 const resolvingBleed = new AsyncLocalStorage<Set<string>>();
 
@@ -105,6 +107,7 @@ async function eligibleRescuersFor(
   victimOwned: DomainValue,
   killerId: DomainValue,
   killerAccountId: DomainValue,
+  beforeTs: Date | string | null = null,
 ): Promise<string[]> {
   const ids = new Set<string>();
   const addId = (id: DomainValue, acctId?: DomainValue) => {
@@ -114,19 +117,31 @@ async function eligibleRescuersFor(
     ids.add(s);
   };
   if (victimOwned?.gangId) {
-    const rows = (await client.query(
-      `SELECT c.id, c.account_id FROM gang_members gm JOIN characters c ON c.id=gm.character_id
-        WHERE gm.gang_id=$1 AND c.alive`,
-      [victimOwned.gangId],
-    )).rows;
+    const rows = beforeTs
+      ? (await client.query(
+          `SELECT c.id, c.account_id FROM gang_members gm JOIN characters c ON c.id=gm.character_id
+            WHERE gm.gang_id=$1 AND c.alive AND gm.joined_at <= $2`,
+          [victimOwned.gangId, beforeTs],
+        )).rows
+      : (await client.query(
+          `SELECT c.id, c.account_id FROM gang_members gm JOIN characters c ON c.id=gm.character_id
+            WHERE gm.gang_id=$1 AND c.alive`,
+          [victimOwned.gangId],
+        )).rows;
     for (const r of rows) addId(r.id, r.account_id);
   }
   if (victimOwned?.crewId) {
-    const rows = (await client.query(
-      `SELECT c.id, c.account_id FROM crew_members cm JOIN characters c ON c.account_id=cm.account_id
-        WHERE cm.crew_id=$1 AND c.alive`,
-      [victimOwned.crewId],
-    )).rows;
+    const rows = beforeTs
+      ? (await client.query(
+          `SELECT c.id, c.account_id FROM crew_members cm JOIN characters c ON c.account_id=cm.account_id
+            WHERE cm.crew_id=$1 AND c.alive AND cm.joined_at <= $2`,
+          [victimOwned.crewId, beforeTs],
+        )).rows
+      : (await client.query(
+          `SELECT c.id, c.account_id FROM crew_members cm JOIN characters c ON c.account_id=cm.account_id
+            WHERE cm.crew_id=$1 AND c.alive`,
+          [victimOwned.crewId],
+        )).rows;
     for (const r of rows) addId(r.id, r.account_id);
   }
   if (victim.account_id) {
@@ -425,6 +440,7 @@ export async function startSearch(ch: CharacterRecord, targetCharacterId: Domain
 const shootCdMs = () => Number(process.env.SHOOT_CD_MS || CONSTANTS.SHOOT_CD_MS);
 
 export async function callOffSearch(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no calling off street tails from solitary.");
   await client.query('DELETE FROM searches WHERE hunter=$1', [ch.id]);
   if (h?.owned) h.owned.hunt = null; // the sheet ships in this response — don't send back a hunt we just dropped
   return { ok: true, calledOff: 'you', name: null };
@@ -756,6 +772,8 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
       const rescuers = await eligibleRescuersFor(client, victim, h.victimOwned, ch.id, ch.account_id);
       if (rescuers.length > 0) {
         if (bully) killCtx.bullyRecorded = true;
+        // R2-H3-008: Snapshot authorized rescuers at bleed-out creation so mid-bleed marriage/gang/crew joins cannot retroactively rescue.
+        killCtx.eligibleRescuers = rescuers;
         const expiresAt = new Date(Date.now() + bMs);
         const bleedSeconds = Math.ceil(bMs / 1000);
         await client.query(
@@ -1171,9 +1189,29 @@ export async function stealCar(ch: CharacterRecord, victim: CharacterRecord, cli
     ? (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [victim.account_id])).rows[0]
     : null;
   const heirloomCarId = vHl?.heirloom_car_id ? String(vHl.heirloom_car_id) : null;
-  const cars = heirloomCarId
-    ? (await client.query('SELECT * FROM cars WHERE character_id=$1 AND id<>$2 AND NOT listed AND NOT pledged AND NOT minted_onchain ORDER BY id FOR UPDATE', [victim.id, heirloomCarId])).rows
-    : (await client.query('SELECT * FROM cars WHERE character_id=$1 AND NOT listed AND NOT pledged AND NOT minted_onchain ORDER BY id FOR UPDATE', [victim.id])).rows;
+  const rawCars = (await client.query(
+    `SELECT * FROM cars
+      WHERE character_id=$1
+        AND ($2::text IS NULL OR id<>$2)
+        AND NOT listed
+        AND NOT pledged
+        AND NOT minted_onchain
+        AND NOT EXISTS (
+          SELECT 1
+            FROM convoy_contracts cc
+            JOIN convoys cv ON cv.id = cc.convoy_id
+           WHERE cc.lead_car_id = cars.id
+             AND cv.status IN ('loading', 'transit')
+        )
+      ORDER BY id
+      FOR UPDATE`,
+    [victim.id, heirloomCarId],
+  )).rows;
+  const cars: DomainValue[] = [];
+  for (const c of rawCars) {
+    if (await isCarInOpenGrandPrix(client, c.id)) continue;
+    cars.push(c);
+  }
   if (!cars.length) throw new GameError('no_car', 'They keep nothing on the street worth taking.');
   const car = cars[Math.floor(Math.random() * cars.length)];
   ch.energy = Number(ch.energy) - T.ENERGY;
@@ -1246,9 +1284,12 @@ export async function robTrunk(ch: CharacterRecord, victim: CharacterRecord, cli
   if (penSafe(victim) || inHole(victim)) throw new GameError('protected', "They're locked down where you can't reach.");
   if (victim.trunk_robbed_at && Date.now() - new Date(victim.trunk_robbed_at).getTime() < TR.SHIELD_MS)
     throw new GameError('shielded', 'They just got turned over — the freight moved to safe hands for the night.');
-  const lines = (await client.query(
+  const rawLines = (await client.query(
     'SELECT good_id, qty FROM character_cargo WHERE character_id=$1 AND qty > 0', [victim.id])).rows;
-  if (!lines.length) throw new GameError('empty', "They're not carrying freight.");
+  const actorLvl = levelOf(Number(ch.respect));
+  const lines = rawLines.filter((l: DomainValue) => actorLvl >= goodMinLevelOf(l.good_id));
+  if (!rawLines.length) throw new GameError('empty', "They're not carrying freight.");
+  if (!lines.length) throw new GameError('level', 'Their freight is above your level to move.');
   const free = trunkCap(h) - Object.values(h.owned.cargo).reduce((a: DomainValue, n: DomainValue) => a + (n || 0), 0);
   if (free <= 0) throw new GameError('cargo', 'Your own trunk is full — where would you even put it?');
   ch.energy = Number(ch.energy) - TR.ENERGY;
@@ -1343,22 +1384,12 @@ export async function sabotage(ch: CharacterRecord, victim: CharacterRecord, cli
   const racers = (await client.query(
     `SELECT id, name FROM racers WHERE character_id=$1
        AND (injured_until IS NULL OR injured_until < now()) ORDER BY id FOR UPDATE`, [victim.id])).rows;
-  const titleRow = (await client.query('SELECT holder_fighter, callout_fighter FROM boxing_title WHERE id=1')).rows[0];
-  const reservedFighters = new Set<string>();
-  if (titleRow?.callout_fighter) {
-    if (titleRow.holder_fighter) reservedFighters.add(String(titleRow.holder_fighter));
-    reservedFighters.add(String(titleRow.callout_fighter));
-  }
-  const bookedBouts = (await client.query("SELECT a_fighter, b_fighter FROM boxing_bouts WHERE status='booked'")).rows;
-  for (const b of bookedBouts) {
-    if (b.a_fighter) reservedFighters.add(String(b.a_fighter));
-    if (b.b_fighter) reservedFighters.add(String(b.b_fighter));
-  }
-  const fighters = (await client.query(
+  const fightersLocked = (await client.query(
     `SELECT id, name FROM fighters WHERE character_id=$1
        AND (injured_until IS NULL OR injured_until < now())
-       AND (booked_until IS NULL OR booked_until < now()) ORDER BY id FOR UPDATE`, [victim.id])).rows
-    .filter((f: DomainValue) => !reservedFighters.has(String(f.id)));
+       AND (booked_until IS NULL OR booked_until < now()) ORDER BY id FOR UPDATE`, [victim.id])).rows;
+  const reservedFighters = await reservedBoxingFighterIds(client);
+  const fighters = fightersLocked.filter((f: DomainValue) => !reservedFighters.has(String(f.id)));
   const targets = [...racers.map((r: DomainValue) => ({ ...r, what: 'racer' })), ...fighters.map((f: DomainValue) => ({ ...f, what: 'fighter' }))];
   if (!targets.length) throw new GameError('nothing', 'They keep no stable worth wrecking.');
   ch.energy = Number(ch.energy) - SB.ENERGY;
@@ -1435,6 +1466,7 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
     await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -loot, reason: 'whack:loot', counterparty: ch.id });
   }
   await refundOpenAuctionBidsAtDeath(client, victim.account_id, h.victimAcct);
+  await cancelQueuedWithdrawalsAtDeath(client, victim.account_id, h.victimAcct, h);
   const liquid = Number(h.victimAcct.omr), unbonding = Number(h.victimAcct.unbonding || 0);
   const staked = Number(h.victimAcct.staked || 0);
   const idleRate = Math.min(1, M3.OMR_LOOT_IDLE * seasonLootMult);
@@ -1602,9 +1634,16 @@ export async function rescue(ch: CharacterRecord, victim: CharacterRecord, clien
     throw new GameError('not_bleeding', 'No rescue window is open for that target.');
   if (bleed.killer_account === ch.account_id)
     throw new GameError('killer', 'You put them down — you cannot pull them back up.');
-  const rescuers = await eligibleRescuersFor(client, victim, h.victimOwned, bleed.killer_id, bleed.killer_account);
+  let bleedCtx: DomainValue = {};
+  try { bleedCtx = JSON.parse(String(bleed.ctx || '{}')); } catch { bleedCtx = {}; }
+  const snapshotted = Array.isArray(bleedCtx?.eligibleRescuers)
+    ? bleedCtx.eligibleRescuers.map(String)
+    : null;
+  const rescuers = snapshotted !== null
+    ? snapshotted
+    : await eligibleRescuersFor(client, victim, h.victimOwned, bleed.killer_id, bleed.killer_account, bleed.started_at);
   if (!rescuers.includes(String(ch.id)))
-    throw new GameError('not_ally', 'Only a family member, crewmate, spouse, or bodyguard can pull them out.');
+    throw new GameError('not_ally', 'Only a family member, crewmate, spouse, or bodyguard who stood with them when they went down can pull them out.');
 
   await client.query(
     "UPDATE bleed_outs SET status='rescued', rescued_by=$2, resolved_at=now() WHERE victim_id=$1",
@@ -1620,8 +1659,6 @@ export async function rescue(ch: CharacterRecord, victim: CharacterRecord, clien
     [String(victim.id), crippledUntil],
   );
   await bumpHonor(client, ch, HONOR.BODYGUARD_SAVE);
-  let bleedCtx: DomainValue = {};
-  try { bleedCtx = JSON.parse(String(bleed.ctx || '{}')); } catch { bleedCtx = {}; }
   const atkGang = bleedCtx?.attackerGangId;
   const vicGang = bleedCtx?.victimGangId;
   if (atkGang && vicGang && atkGang !== vicGang) {

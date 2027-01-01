@@ -7,7 +7,7 @@ import { LAW, M3, rapStageOf, bribeCostOf, retainerActive, witproActive, envelop
          cityLawEventOf, dayOf, cityHourOf, HONOR, jailed, inHole, hospitalized, safeHoused, usd } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { decayedScrutiny } from './business.ts';
-import { rookieShielded } from './social/shared.ts';
+import { rookieShielded, sleepWindowActive } from './social/shared.ts';
 import { assertKnownExcludingOwnBounty } from './social/contracts.ts';
 
 async function familyFoundationTier(client: PoolClientLike, characterId: DomainValue, indictedAt: DomainValue = null) {
@@ -101,6 +101,7 @@ export async function bribe(ch: CharacterRecord, client: PoolClientLike, h: Acti
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before squaring up with the precinct.");
   if (ch.indicted_at) throw new GameError('indicted', 'The case is filed — the beat cop is off it. See a lawyer.');
   if (safeHoused(ch)) throw new GameError('safe', "You won't meet a cop while you're to ground.");
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no meeting beat cops under marshal cover.");
   const exposure = Number(ch.heat_exposure || 0);
   if (exposure < LAW.WATCH) throw new GameError('clean', "Nothing to bribe away — you're not on anyone's radar.");
   const cost = bribeCostOf(exposure, Number(ch.cash || 0) + Number(ch.bank || 0));
@@ -130,6 +131,9 @@ export async function retainer(ch: CharacterRecord, client: PoolClientLike, h: A
 export async function payEnvelope(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (inHole(ch)) throw new GameError('hole', "You're in the hole — no reaching the precinct from solitary.");
   if (jailed(ch)) throw new GameError('jailed', 'No reaching the precinct from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before paying the precinct.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before dropping an envelope at the precinct.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no precinct envelopes under marshal cover.");
   await spendOmr(client, h, LAW.ENVELOPE_OMR, 'law:envelope'); // gates on h.acct.omr, debits in-memory, ledgers the burn
   const base = envelopeActive(ch) ? new Date(ch.envelope_until).getTime() : Date.now();
   ch.envelope_until = new Date(base + LAW.ENVELOPE_MS);
@@ -258,6 +262,7 @@ export async function flip(ch: CharacterRecord, victim: CharacterRecord, client:
   if (h.acct.rat) throw new GameError('already_rat', "You've already turned. There's no lower to go.");
   if (victim.is_npc) throw new GameError('npc', 'The prosecutors want a real player, not a nobody.');
   if (witproActive(victim)) throw new GameError('witpro', 'They are already in protective custody — the marshals will not touch them.');
+  if (sleepWindowActive(victim, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — prosecutors can't move on them while they're sleeping.");
   if (rookieShielded(victim, h.victimAcct)) {
     throw new GameError('rookie_shield', `Rookies under level ${M3.ROOKIE_SHIELD_LVL} are off-limits unless wanted or flagged as a rat.`);
   }

@@ -15,7 +15,7 @@ import { setCargo } from './economy.ts';
 import { activeGuardSoldier } from './soldiers.ts';
 import { activeDistrictRacketAura } from './territory.ts';
 import { activeDynastyConsigliereOf, marriedPartnerAccount } from './dynasty.ts';
-import { recordInfrastructureWarPoints, warActive } from './social/shared.ts';
+import { recordInfrastructureWarPoints, sleepWindowActive, warActive } from './social/shared.ts';
 import { hasDistrictLandmark } from './landmarks.ts';
 import { activeMonumentPhaseBonus } from './megaproject.ts';
 import { claimMatchingSabotage } from './social/contracts.ts';
@@ -28,6 +28,29 @@ import { deedFootprintOf, hasDistrictInnerCircle } from './worldgraph.ts';
 
 const uid = () => crypto.randomUUID();
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
+
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
+
+function resolvePrelockedCharIds(arg: DomainValue): ReadonlySet<string> | null {
+  if (!arg) return null;
+  if (arg instanceof Set) return arg as ReadonlySet<string>;
+  if (arg.prelockedCharIds instanceof Set) return arg.prelockedCharIds as ReadonlySet<string>;
+  if (arg.prelocked instanceof Set) return arg.prelocked as ReadonlySet<string>;
+  return null;
+}
 
 export const isTorched = (row: DomainValue, now = Date.now()) =>
   !!(row?.torched_until && new Date(row.torched_until).getTime() > now);
@@ -279,6 +302,7 @@ async function settleDistrictProtectionPads(
   collectedRows: Array<{ row: DomainValue; rawInc: number }>,
   client: PoolClientLike,
   h: ActionContext,
+  prelockedCharIds: ReadonlySet<string> | null = null,
 ) {
   if (!collectedRows.length) return 0;
   const dRows = (await client.query('SELECT id, holder_gang, protection_bps FROM districts')).rows;
@@ -319,7 +343,7 @@ async function settleDistrictProtectionPads(
     }
   }
   for (const { holderGang, pad } of settledGangs) {
-    await serviceGangWarBonds(client, holderGang, pad, h.ledger, ch);
+    await serviceGangWarBonds(client, holderGang, pad, h.ledger, ch, prelockedCharIds);
   }
   return protectionPaid;
 }
@@ -360,6 +384,7 @@ export async function buyBusiness(ch: CharacterRecord, kind: DomainValue, client
 
 export async function relocateBusiness(ch: CharacterRecord, bizId: DomainValue, toDistrict: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', "You can't relocate a front from lockup.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before relocating a front.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before relocating a front.');
   if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before relocating a front.');
   const dist = DISTRICTS.find((d: DomainValue) => d.id === String(toDistrict || '').trim())?.id;
@@ -390,6 +415,9 @@ export async function relocateBusiness(ch: CharacterRecord, bizId: DomainValue, 
 
 export async function setBusinessDefiance(ch: CharacterRecord, bizId: DomainValue, refuse: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', "You can't set front policy from lockup.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before changing front policy.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before changing front protection policy.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before changing front protection policy.');
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE', [String(bizId || ''), ch.id])).rows[0];
   if (!r) throw new GameError('not_yours', "That's not your business.");
   const flag = !!refuse;
@@ -406,10 +434,12 @@ export async function setBusinessDefiance(ch: CharacterRecord, bizId: DomainValu
   };
 }
 
-export async function collectBusiness(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+export async function collectBusiness(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, prelockedOrOpts: DomainValue = null) {
   if (jailed(ch)) throw new GameError('jailed', "You can't collect from your fronts while in lockup.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — collection waits until you're on your feet.");
   if (safeHoused(ch)) throw new GameError('safe', "Nobody hands the take to a ghost — collection waits until you surface.");
   if (witproActive(ch)) throw new GameError('witpro', "Nobody hands the take to a ghost in witness protection — surface first.");
+  const prelockedCharIds = resolvePrelockedCharIds(prelockedOrOpts);
   const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY id FOR UPDATE', [ch.id])).rows;
   let padPaid = 0;
   let padHouseTax = 0;
@@ -450,7 +480,7 @@ export async function collectBusiness(ch: CharacterRecord, client: PoolClientLik
   let garnished = 0;
   if (total > 0) {
     total = await creditFrontIncome(ch, total, client, h);
-    protectionPaid = await settleDistrictProtectionPads(ch, collectedRows, client, h);
+    protectionPaid = await settleDistrictProtectionPads(ch, collectedRows, client, h, prelockedCharIds);
     garnished = await garnishWelsherDebt(client, ch, total, h.ledger);
     if (garnished > 0) ch.cash = Number(ch.cash) - garnished;
   }
@@ -470,11 +500,13 @@ export async function collectBusiness(ch: CharacterRecord, client: PoolClientLik
     ...(garnished > 0 ? { garnished } : {}) };
 }
 
-export async function sweepSafeBusinesses(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue) {
+export async function sweepSafeBusinesses(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   const safeOnly = !opts || opts.safeOnly !== false;
   if (jailed(ch)) throw new GameError('jailed', "You can't collect from your fronts while in lockup.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — collection waits until you're on your feet.");
   if (safeHoused(ch)) throw new GameError('safe', "Nobody hands the take to a ghost — collection waits until you surface.");
   if (witproActive(ch)) throw new GameError('witpro', "Nobody hands the take to a ghost in witness protection — surface first.");
+  const prelockedCharIds = resolvePrelockedCharIds(opts);
   const rows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY id FOR UPDATE', [ch.id])).rows;
   let padPaid = 0;
   let padHouseTax = 0;
@@ -506,7 +538,7 @@ export async function sweepSafeBusinesses(ch: CharacterRecord, client: PoolClien
   let garnished = 0;
   if (total > 0) {
     total = await creditFrontIncome(ch, total, client, h);
-    protectionPaid = await settleDistrictProtectionPads(ch, collectedRows, client, h);
+    protectionPaid = await settleDistrictProtectionPads(ch, collectedRows, client, h, prelockedCharIds);
     garnished = await garnishWelsherDebt(client, ch, total, h.ledger);
     if (garnished > 0) ch.cash = Number(ch.cash) - garnished;
     if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'business', 1);
@@ -646,6 +678,9 @@ async function settlePad(ch: CharacterRecord, rows: DomainValue, client: PoolCli
 
 export async function payBusinessUpkeep(ch: CharacterRecord, client: PoolClientLike, h: ActionContext, limits: DomainValue = null) {
   if (jailed(ch)) throw new GameError('jailed', "You can't square the pad from lockup.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before squaring the pad.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before squaring the pad.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before squaring the pad.');
   if (limits && (!Number.isSafeInteger(limits.maxCash) || limits.maxCash < 0
       || !Number.isSafeInteger(limits.minimumReserve) || limits.minimumReserve < 0))
     throw new GameError('business_budget', 'Use bounded upkeep spending limits.');
@@ -660,6 +695,9 @@ export async function payBusinessUpkeep(ch: CharacterRecord, client: PoolClientL
 
 export async function shutterBusiness(ch: CharacterRecord, businessId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', "You can't close up from a cell.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before shuttering a front.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before shuttering a front.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before shuttering a front.');
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE', [businessId, ch.id])).rows[0];
   if (!r) throw new GameError('not_yours', "That's not your business.");
   if (r.kind === 'casino') await checkpointCasinoRakeback(client);
@@ -673,10 +711,12 @@ export async function shutterBusiness(ch: CharacterRecord, businessId: DomainVal
   return { ok: true, shuttered: businessOf(r.kind)?.name || r.kind, kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind, back };
 }
 
-export async function upgradeBusiness(ch: CharacterRecord, businessId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function upgradeBusiness(ch: CharacterRecord, businessId: DomainValue, client: PoolClientLike, h: ActionContext, prelockedOrOpts: DomainValue = null) {
   if (jailed(ch)) throw new GameError('jailed', "You can't run the books from a cell.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before upgrading a front.");
   if (safeHoused(ch)) throw new GameError('safe', "Nobody hands the take to a ghost — the books wait until you surface.");
   if (witproActive(ch)) throw new GameError('witpro', "Nobody hands the take to a ghost in witness protection.");
+  const prelockedCharIds = resolvePrelockedCharIds(prelockedOrOpts);
   const allRows = (await client.query('SELECT * FROM businesses WHERE character_id=$1 ORDER BY id FOR UPDATE', [ch.id])).rows;
   const r = allRows.find((b: DomainValue) => b.id === businessId);
   if (!r) throw new GameError('not_yours', "That's not your business.");
@@ -709,7 +749,7 @@ export async function upgradeBusiness(ch: CharacterRecord, businessId: DomainVal
   if (rawPending > 0) {
     const banked = await creditFrontIncome(ch, rawPending, client, h);
     await addIncomeScrutiny(r, rawPending, client, ch, h.owned);
-    protectionPaid = await settleDistrictProtectionPads(ch, [{ row: r, rawInc: rawPending }], client, h);
+    protectionPaid = await settleDistrictProtectionPads(ch, [{ row: r, rawInc: rawPending }], client, h, prelockedCharIds);
     garnished = await garnishWelsherDebt(client, ch, banked, h.ledger);
     if (garnished > 0) ch.cash = Number(ch.cash) - garnished;
   }
@@ -751,6 +791,7 @@ async function extortFront(ch: CharacterRecord, victim: CharacterRecord, busines
   if (Number(ch.energy) < energy) throw new GameError('energy', `Need ${energy} energy for that.`);
   if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care. Even we have rules.");
   if (safeHoused(victim)) throw new GameError('safe_target', "They've gone to ground and shuttered the street.");
+  if (sleepWindowActive(victim, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — wait until they surface.");
   if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct?.rat) throw new GameError('crew', "They're in your crew.");
@@ -878,6 +919,7 @@ export async function torchBusiness(ch: CharacterRecord, victim: CharacterRecord
   if (Number(ch.nerve) < TORCH_NERVE) throw new GameError('nerve', `Arson takes ${TORCH_NERVE} nerve.`);
   if (hospitalized(victim)) throw new GameError('hosp', "They're under the Doc's care.");
   if (safeHoused(victim)) throw new GameError('safe_target', "They've gone to ground and shuttered the street.");
+  if (sleepWindowActive(victim, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — wait until they surface.");
   if (witproActive(victim)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct?.rat) throw new GameError('crew', "They're in your crew.");
@@ -973,6 +1015,9 @@ export async function torchBusiness(ch: CharacterRecord, victim: CharacterRecord
 
 export async function repairTorchedBusiness(ch: CharacterRecord, businessId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', "You can't hire contractors from lockup.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before hiring contractors.");
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before repairing a front.');
+  if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before repairing a front.');
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE', [businessId, ch.id])).rows[0];
   if (!r) throw new GameError('not_yours', "That's not your business.");
   const cat = businessOf(r.kind), tier = businessTierOf(r.kind, r.tier);
@@ -990,6 +1035,7 @@ export async function repairTorchedBusiness(ch: CharacterRecord, businessId: Dom
 
 export async function specializeBusiness(ch: CharacterRecord, businessId: DomainValue, spec: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', "You can't specialize a front from lockup.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before retooling a front.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before retooling a front.');
   if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before retooling a front.');
   if (typeof spec !== 'string' || !Object.hasOwn(BUSINESS_EMPIRE.SPECS, spec))
@@ -1004,10 +1050,12 @@ export async function specializeBusiness(ch: CharacterRecord, businessId: Domain
   return { ok: true, kind: r.kind, kindName: businessOf(r.kind)?.name || r.kind, spec, name: BUSINESS_EMPIRE.SPECS[spec].name, spent: BUSINESS_EMPIRE.SPEC_OMR };
 }
 
-export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext, prelockedOrOpts: DomainValue = null) {
   if (jailed(ch)) throw new GameError('jailed', "You can't stock a venue from lockup.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before running supplies.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before running supplies.');
   if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before running supplies.');
+  const prelockedCharIds = resolvePrelockedCharIds(prelockedOrOpts);
   const r = (await client.query('SELECT * FROM businesses WHERE id=$1 AND character_id=$2 FOR UPDATE', [businessId, ch.id])).rows[0];
   if (!r) throw new GameError('not_yours', "That's not your business.");
   if (isCold(r)) throw new GameError('cold', 'Pay the pad before stocking a cold front.');
@@ -1054,7 +1102,7 @@ export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue
   if (rawPending > 0) {
     banked = await creditFrontIncome(ch, rawPending, client, h);
     await addIncomeScrutiny(r, rawPending, client, ch, h.owned);
-    protectionPaid = await settleDistrictProtectionPads(ch, [{ row: r, rawInc: rawPending }], client, h);
+    protectionPaid = await settleDistrictProtectionPads(ch, [{ row: r, rawInc: rawPending }], client, h, prelockedCharIds);
     garnished = await garnishWelsherDebt(client, ch, banked, h.ledger);
     if (garnished > 0) ch.cash = Number(ch.cash) - garnished;
   }
@@ -1097,6 +1145,7 @@ export async function stockBusiness(ch: CharacterRecord, businessId: DomainValue
 // Wave 7 — Allied Front Stocking (Marriage Spouses, Family Members, and Kitchen L25+ 18h Chef Signature).
 export async function stockAlliedBusiness(ch: CharacterRecord, ally: CharacterRecord, businessId: DomainValue, body: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', "You can't stock an ally's venue from lockup.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before running supplies.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before running supplies.');
   if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before running supplies.');
   if (ch.id === ally.id) return stockBusiness(ch, businessId, body, client, h);
@@ -1193,6 +1242,7 @@ export async function takeoverBusiness(ch: CharacterRecord, owner: DomainValue, 
   if (levelOf(ch.respect) < BUSINESS_EMPIRE.TAKEOVER.MIN_LEVEL) throw new GameError('level', `Takeovers open at level ${BUSINESS_EMPIRE.TAKEOVER.MIN_LEVEL}.`);
   if (hospitalized(owner)) throw new GameError('hosp', "They're under the Doc's care.");
   if (safeHoused(owner)) throw new GameError('safe_target', "They've gone to ground and shuttered the street.");
+  if (sleepWindowActive(owner, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — wait until they surface.");
   if (witproActive(owner)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family. Omertà.");
   if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId && !h.victimAcct?.rat) throw new GameError('crew', "They're in your crew.");
@@ -1855,6 +1905,7 @@ export async function b2bBoard(pool: Queryable, accountId: DomainValue = null) {
 
 export async function postB2bOrder(ch: CharacterRecord, body: DomainValue = {}, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'Cannot post B2B supply orders from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before posting B2B supply orders.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before escrowing B2B supply orders.');
   if (witproActive(ch)) throw new GameError('witpro', 'Cannot post B2B supply orders from witness protection.');
   if (!(h.owned?.businesses || []).length) {
@@ -1864,12 +1915,14 @@ export async function postB2bOrder(ch: CharacterRecord, body: DomainValue = {}, 
   if (itemKind !== 'stock_any' && !STOCKABLE_GOODS.includes(itemKind)) {
     throw new GameError('bad_good', `Supported B2B goods: ${STOCKABLE_GOODS.join(', ')}, stock_any.`);
   }
-  const qty = Math.floor(Number(body?.qty ?? STOCK_LOT_UNITS));
-  if (!Number.isSafeInteger(qty) || qty < STOCK_LOT_UNITS || qty > 50) {
+  const qty = body?.qty === undefined
+    ? STOCK_LOT_UNITS
+    : parseStrictInt(body.qty, 'bad_qty', `B2B supply lot quantity must be a whole number from ${STOCK_LOT_UNITS} to 50 units.`);
+  if (qty < STOCK_LOT_UNITS || qty > 50) {
     throw new GameError('bad_qty', `B2B supply lot quantity must run ${STOCK_LOT_UNITS} to 50 units.`);
   }
-  const price = Math.floor(Number(body?.price));
-  if (!Number.isSafeInteger(price) || price < 1000 || price > 500000) {
+  const price = parseStrictInt(body?.price, 'amount', `B2B contract price must be a whole dollar amount between ${usd(1000)} and ${usd(500000)}.`);
+  if (price < 1000 || price > 500000) {
     throw new GameError('amount', `B2B contract price must be between ${usd(1000)} and ${usd(500000)}.`);
   }
   const distId = DISTRICTS.find((d: DomainValue) => d.id === (body?.district || ch.loc))?.id;

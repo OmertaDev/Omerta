@@ -361,8 +361,8 @@ try {
     const allyHook = buildAgentActionLockHooks('business:stock-ally:biz-123');
     assert.ok(allyHook && typeof allyHook.beforeCharacterLock === 'function', 'D8-009: business:stock-ally lock hook exists');
     const cmdSrc = readFileSync(new URL('../src/routes/commands.ts', import.meta.url), 'utf8');
-    assert.ok(cmdSrc.includes('Business.collectBusiness(ch, client, h), businessCollectLockHooks'), 'D8-009: bc wired with businessCollectLockHooks');
-    assert.ok(cmdSrc.includes('Territory.collectTerritory(ch, client, h), territoryBondLockHooks'), 'D8-009: tc wired with territoryBondLockHooks');
+    assert.ok(cmdSrc.includes('Business.collectBusiness(ch, client, h, hooks.prelocked || null), hooks'), 'D8-009/R2-H4-010: bc wired with per-call collectWarBondLockHooks + prelocked');
+    assert.ok(cmdSrc.includes('Territory.collectTerritory(ch, client, h, hooks.prelocked || null), hooks'), 'D8-009/R2-H4-010: tc wired with per-call collectWarBondLockHooks + prelocked');
   }
 
   // ── D8-010 (P2 MEDIUM) + D8-012 (P2 MEDIUM): Valid /v1/gangs/charter/:id path & stale_turn on gangRole demotion ──

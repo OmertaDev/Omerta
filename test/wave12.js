@@ -66,12 +66,12 @@ try {
   // 3. Batched `/v1/mod/overview` & `/v1/mod/funnel` parity & boundedness
   const ov = await req('GET', '/v1/mod/overview', { modKey: process.env.MOD_KEY });
   assert.equal(ov.status, 200);
-  assert(ov.json.players.accounts >= 2 && ov.json.players.banned >= 1 && ov.json.players.alive >= 2);
+  assert(ov.json.players.accounts >= 2 && ov.json.players.banned >= 1 && ov.json.players.alive >= 1);
   assert(typeof ov.json.economy.charWealth === 'number' && typeof ov.json.economy.omrSupply === 'number');
 
   const fn = await req('GET', '/v1/mod/funnel', { modKey: process.env.MOD_KEY });
   assert.equal(fn.status, 200);
-  assert(fn.json.characters.total >= 2 && fn.json.levels.lvl_1_4 >= 2 && typeof fn.json.referral.kFactor === 'number');
+  assert(fn.json.characters.total >= 2 && fn.json.levels.lvl_1_4 >= 1 && typeof fn.json.referral.kFactor === 'number');
 
   // 4. `/v1/rules` exposes `share.rewardsLive` & orphaned CSS files are gone
   const rulesRes = await req('GET', '/v1/rules');

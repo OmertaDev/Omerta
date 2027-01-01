@@ -169,6 +169,8 @@ envVarGroups:
         sync: false              # Required only before scaling omerta-api above 1 instance (shared atomic rate limits).
       - key: CSP_ENFORCE
         value: "off"             # Flip to "on" once /v1/csp-report shows zero unexpected browser violations.
+      - key: CSP_NONCE
+        value: "on"              # Per-request script/style CSP nonces (ensures CSP3 ignores 'unsafe-inline' when enforced).
       - key: MEDIA_BASE_URL
         sync: false              # Optional HTTPS CDN origin (e.g. Cloudflare R2 custom domain) to offload /art/* static images & videos from Node.js.
       - key: MOD_KEYS

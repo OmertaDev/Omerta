@@ -258,6 +258,14 @@
     "node test/audit-fix-g7.js",
     "node test/audit-fix-g8.js",
     "node test/audit-fix-g9.js",
-    "node test/audit-fix-g10.js"
+    "node test/audit-fix-g10.js",
+    "node test/audit-r2-f2.js",
+    "node test/audit-r2-f3.js",
+    "node test/audit-r2-f4.js",
+    "node test/audit-r2-f5.js",
+    "node test/audit-r2-f6a.js",
+    "node test/audit-r2-f6b.js",
+    "node test/audit-r2-f7.js",
+    "node test/audit-r2-f8.js"
   ]
 }

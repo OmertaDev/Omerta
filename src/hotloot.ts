@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Queryable } from './types.ts';
-import { GameError, bumpMastery, gainRespect, notify } from './game.ts';
+import { GameError, assertNotBleeding, bumpMastery, gainRespect, notify } from './game.ts';
+import { activeCashAuctionPerksOf } from './auction.ts';
 import { postCityWire } from './citywire.ts';
 import { logCollect } from './collection.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
@@ -51,6 +52,53 @@ function parseFx(raw: DomainValue): Record<string, number> {
   } catch {
     return {};
   }
+}
+
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
+
+// Active personal cash escrows counted toward wealth-scaled Loadout Insurance (R2-H1-014)
+// so parking cash in zero-fee cancellable orders/bids cannot defeat the 1% wealth sink.
+export async function activeEscrowedCashOf(client: Queryable, ch: CharacterRecord): Promise<number> {
+  const charId = String(ch.id || '');
+  const acctId = String(ch.account_id || '');
+  if (!charId && !acctId) return 0;
+  const row = (await client.query(
+    `SELECT (
+       COALESCE((SELECT SUM(escrow_remaining) FROM wg_material_orders WHERE status='open' AND (buyer_character_id=$1 OR buyer_account_id=$2)), 0)
+       + COALESCE((SELECT SUM(qty * price) FROM market_listings WHERE status='live' AND kind='order' AND seller_character=$1), 0)
+       + COALESCE((SELECT SUM(bid) FROM market_listings WHERE status='live' AND bidder=$1), 0)
+       + COALESCE((SELECT SUM(current_bid) FROM cash_auctions WHERE status='live' AND (bidder_character=$1 OR bidder_account=$2)), 0)
+       + COALESCE((SELECT SUM(amount) FROM cash_auction_bids WHERE account_id=$2), 0)
+       + COALESCE((SELECT SUM(price) FROM business_b2b_orders WHERE status='open' AND (buyer_character=$1 OR buyer_account=$2)), 0)
+       + COALESCE((SELECT SUM(amount) FROM bounty_contributors WHERE contributor=$1 AND NOT funder_gang), 0)
+       + COALESCE((SELECT SUM(principal) FROM loans WHERE status='open' AND lender_character=$1), 0)
+       + COALESCE((SELECT SUM(amount) FROM street_deed_offers WHERE status='open' AND (buyer_character=$1 OR buyer_account=$2)), 0)
+       + COALESCE((SELECT SUM(pay) FROM favors WHERE status='open' AND poster_character=$1), 0)
+       + COALESCE((SELECT SUM(reward) FROM sabotage_contracts WHERE status='open' AND poster_character=$1), 0)
+       + COALESCE((SELECT SUM(reward) FROM agent_retainers WHERE status='open' AND (employer_character=$1 OR employer_account=$2)), 0)
+       + COALESCE((SELECT SUM(bonus) FROM bodyguard_escrow WHERE principal_id=$1), 0)
+       + COALESCE((SELECT SUM(fee) FROM port_rendezvous_offers WHERE owner_id=$1), 0)
+       + COALESCE((SELECT SUM(amount) FROM commission_lobby_pots WHERE status='open' AND funder_character=$1), 0)
+       + COALESCE((SELECT SUM(tribute_cash) FROM feud_tribute_escrow WHERE from_account=$2), 0)
+       + COALESCE((SELECT SUM(escort_reward) FROM convoy_contracts WHERE shipper_id=$1), 0)
+       + COALESCE((SELECT SUM(stack) FROM poker_ring_seats WHERE character_id=$1), 0)
+     )::bigint AS escrowed`,
+    [charId, acctId],
+  )).rows[0];
+  return Math.max(0, Number(row?.escrowed || 0));
 }
 
 export interface HotLootMaterialUnit {
@@ -377,9 +425,13 @@ export async function rollActivityHotLoot(
   const step = Math.max(1, Math.floor(Number(pityDelta || 1)));
   const pityReady = prevPity + step >= HOT_LOOT_CONFIG.PITY_MAX;
   const overrideP = process.env.HOT_LOOT_ACTIVITY_DROP_P != null ? Number(process.env.HOT_LOOT_ACTIVITY_DROP_P) : null;
+  let cashPerkLuckMult = 1;
+  if (overrideP == null && ch?.account_id) {
+    try { cashPerkLuckMult = (await activeCashAuctionPerksOf(client, String(ch.account_id))).hotLootLuckMult; } catch { cashPerkLuckMult = 1; }
+  }
   const dropP = overrideP != null
     ? Math.max(0, Math.min(1, overrideP))
-    : (Number(dropChance || 0) >= 1 ? 1 : Math.max(0, Math.min(0.95, Number(dropChance || 0))));
+    : (Number(dropChance || 0) >= 1 ? 1 : Math.max(0, Math.min(0.95, Number(dropChance || 0) * cashPerkLuckMult)));
   const roll = Math.random();
   const dropped = pityReady || (dropP > 0 && roll < dropP);
   if (!dropped) {
@@ -638,7 +690,7 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
     const ser = serializeHotLootRow(r, nowMs);
     const l = myListingByLootId.get(String(r.id));
     const temperRolls = Math.max(0, Math.floor(Number(r.temper_rolls || 0)));
-    const nextTemperCost = temperRolls < HOT_LOOT_OVERCHARGE.MAX_ROLLS ? hotLootTemperCostOf(r.tier, temperRolls) : null;
+    const nextTemperCost = ser.kind === 'gear' && temperRolls < HOT_LOOT_OVERCHARGE.MAX_ROLLS ? hotLootTemperCostOf(r.tier, temperRolls) : null;
     return l
       ? { ...ser, temperRolls, nextTemperCost, listingId: l.id, listedPriceCash: l.priceCash }
       : { ...ser, temperRolls, nextTemperCost, listingId: null, listedPriceCash: null };
@@ -738,7 +790,8 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
 
   const insuredUntilMs = tacRow.loadout_insured_until ? new Date(tacRow.loadout_insured_until).getTime() : 0;
   const loadoutInsuredSeconds = insuredUntilMs > nowMs ? Math.ceil((insuredUntilMs - nowMs) / 1000) : 0;
-  const loadoutInsuranceCost = loadoutInsuranceCostOf(Number(ch.cash || 0) + Number(ch.bank || 0));
+  const escrowedCash = await activeEscrowedCashOf(client, ch);
+  const loadoutInsuranceCost = loadoutInsuranceCostOf(Number(ch.cash || 0) + Number(ch.bank || 0) + escrowedCash);
 
   return {
     level: lvl,
@@ -809,6 +862,7 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
 export async function equipHotGear(ch: CharacterRecord, lootId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No swapping Hot Gear from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No swapping Hot Gear from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before swapping Hot Gear.');
   if (witproActive(ch)) throw new GameError('witpro', 'No swapping Hot Gear under witness protection.');
   const lvl = levelOf(Number(ch.respect || 0));
   const maxSlots = hotLootSlotsOf(lvl);
@@ -854,6 +908,7 @@ export async function equipHotGear(ch: CharacterRecord, lootId: DomainValue, cli
 export async function unequipHotGear(ch: CharacterRecord, lootId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No swapping Hot Gear from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No swapping Hot Gear from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before swapping Hot Gear.');
   if (witproActive(ch)) throw new GameError('witpro', 'No swapping Hot Gear under witness protection.');
   const res = await client.query(
     `UPDATE character_hot_loot SET equipped=false
@@ -868,6 +923,7 @@ export async function unequipHotGear(ch: CharacterRecord, lootId: DomainValue, c
 export async function activateHotBurner(ch: CharacterRecord, lootId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No firing Hot Burners from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No firing Hot Burners from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before firing Hot Burners.');
   if (witproActive(ch)) throw new GameError('witpro', 'No firing Hot Burners under witness protection.');
   const nowMs = Date.now();
   const row = (await client.query(
@@ -972,6 +1028,7 @@ export async function activateHotBurner(ch: CharacterRecord, lootId: DomainValue
 export async function salvageHotLoot(ch: CharacterRecord, lootId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No salvaging Hot Loot from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No salvaging Hot Loot from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before salvaging Hot Loot.');
   if (witproActive(ch)) throw new GameError('witpro', 'No salvaging Hot Loot under witness protection.');
   const row = (await client.query(
     `SELECT * FROM character_hot_loot
@@ -1037,6 +1094,7 @@ export async function salvageBulkHotLoot(
 ) {
   if (jailed(ch)) throw new GameError('jailed', 'No salvaging Hot Loot from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No salvaging Hot Loot from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before salvaging Hot Loot.');
   if (witproActive(ch)) throw new GameError('witpro', 'No salvaging Hot Loot under witness protection.');
   const tierLimit = String(maxTier || 'common').trim().toLowerCase();
   if (tierLimit !== 'common' && tierLimit !== 'uncommon') {
@@ -1128,7 +1186,11 @@ export async function salvageBulkHotLoot(
 }
 
 export async function claimRoadMilestone(ch: CharacterRecord, levelReq: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const targetLvl = Number(levelReq);
+  if (jailed(ch)) throw new GameError('jailed', 'No claiming Road to 30 milestones from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No claiming Road to 30 milestones from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before claiming Road to 30 milestones.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No claiming Road to 30 milestones under witness protection.');
+  const targetLvl = parseStrictInt(levelReq, 'bad_milestone', 'Unknown Road to 30 milestone.');
   const milestone = ROAD_TO_30_MILESTONES.find((m) => m.level === targetLvl);
   if (!milestone) throw new GameError('bad_milestone', 'Unknown Road to 30 milestone.');
   const curLvl = levelOf(Number(ch.respect || 0));
@@ -1185,7 +1247,11 @@ export async function awardCrewHeistLoot(client: PoolClientLike, member: DomainV
 }
 
 export async function claimCodexMilestone(ch: CharacterRecord, countReq: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const targetCount = Number(countReq);
+  if (jailed(ch)) throw new GameError('jailed', 'No claiming Codex milestones from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', 'No claiming Codex milestones from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before claiming Codex milestones.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No claiming Codex milestones under witness protection.');
+  const targetCount = parseStrictInt(countReq, 'bad_milestone', 'Unknown Codex milestone.');
   const milestone = CODEX_MILESTONES.find((m) => m.count === targetCount);
   if (!milestone) throw new GameError('bad_milestone', 'Unknown Codex milestone.');
   const colRes = await client.query(
@@ -1236,6 +1302,7 @@ export async function giftHotLoot(
 ) {
   if (jailed(ch)) throw new GameError('jailed', 'No passing Hot Loot from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No passing Hot Loot from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before passing Hot Loot.');
   if (witproActive(ch)) throw new GameError('witpro', 'No passing Hot Loot under witness protection.');
   const targetId = String(targetCharacterId || '').trim();
   if (!targetId || targetId === String(ch.id)) {
@@ -1334,6 +1401,7 @@ export async function upgradeHotLoot(
 ) {
   if (jailed(ch)) throw new GameError('jailed', 'No forging Hot Gear from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No forging Hot Gear from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before forging Hot Gear.');
   if (witproActive(ch)) throw new GameError('witpro', 'No forging Hot Gear under witness protection.');
   const nowMs = Date.now();
   const row = (await client.query(
@@ -1562,8 +1630,12 @@ export async function listHotLootOnMarket(
   if (hospitalized(ch)) throw new GameError('hosp', 'No listing Hot Loot from a hospital bed.');
   if (safeHoused(ch)) throw new GameError('safe', 'No listing Hot Loot from a safehouse — come out first.');
   if (witproActive(ch)) throw new GameError('witpro', 'No listing Hot Loot under witness protection.');
-  const priceCash = Math.floor(Number(priceCashRaw));
-  if (!Number.isFinite(priceCash) || priceCash < HOT_LOOT_MARKET.MIN_PRICE || priceCash > HOT_LOOT_MARKET.MAX_PRICE) {
+  const priceCash = parseStrictInt(
+    priceCashRaw,
+    'bad_price',
+    `Listing price must be a whole dollar amount between $${HOT_LOOT_MARKET.MIN_PRICE.toLocaleString()} and $${HOT_LOOT_MARKET.MAX_PRICE.toLocaleString()}.`,
+  );
+  if (priceCash < HOT_LOOT_MARKET.MIN_PRICE || priceCash > HOT_LOOT_MARKET.MAX_PRICE) {
     throw new GameError(
       'bad_price',
       `Listing price must be between $${HOT_LOOT_MARKET.MIN_PRICE.toLocaleString()} and $${HOT_LOOT_MARKET.MAX_PRICE.toLocaleString()}.`,
@@ -1680,6 +1752,7 @@ export async function buyHotLootListing(
   if (!sellerRow?.alive) {
     throw new GameError('seller_dead', 'That seller is no longer among the living.');
   }
+  await assertNotBleeding(client, listing.seller_character_id, "They're bleeding out — wait until the street settles.");
   if (!opts.allowHouseLiquidity && Boolean(h.acct?.agent_flag) !== Boolean(sellerRow.agent_flag)) {
     throw new GameError('agent_market', 'Agent and human accounts cannot cross-trade on the Hot Loot marketplace.');
   }
@@ -1836,32 +1909,48 @@ export async function cancelHotLootListing(
 }
 
 export async function sweepExpiredHotLootListings(pool: Queryable) {
-  const expired = await pool.query(
-    `UPDATE hot_loot_listings l
-        SET status = 'cancelled', cancelled_at = now()
-      WHERE l.status = 'open'
-        AND (
-          (l.expires_at IS NOT NULL AND l.expires_at <= now())
-          OR NOT EXISTS (
-            SELECT 1 FROM characters c
-             WHERE c.id = l.seller_character_id AND c.alive
+  // Single atomic statement (R2-H4-011): cancels expired/invalid listings and clears character_hot_loot.listed
+  // in one snapshot + reconciles any previously orphaned listed=true rows with no open listing.
+  const res = await pool.query(
+    `WITH expired AS (
+       UPDATE hot_loot_listings l
+          SET status = 'cancelled', cancelled_at = now()
+        WHERE l.status = 'open'
+          AND (
+            (l.expires_at IS NOT NULL AND l.expires_at <= now())
+            OR NOT EXISTS (
+              SELECT 1 FROM characters c
+               WHERE c.id = l.seller_character_id AND c.alive
+            )
+            OR NOT EXISTS (
+              SELECT 1 FROM character_hot_loot hl
+               WHERE hl.id = l.loot_id AND NOT hl.consumed
+                 AND (hl.expires_at IS NULL OR hl.expires_at > now())
+            )
           )
-          OR NOT EXISTS (
-            SELECT 1 FROM character_hot_loot hl
-             WHERE hl.id = l.loot_id AND NOT hl.consumed
-               AND (hl.expires_at IS NULL OR hl.expires_at > now())
+        RETURNING l.loot_id
+     ),
+     cleared AS (
+       UPDATE character_hot_loot hl
+          SET listed = false
+        WHERE hl.listed
+          AND (
+            hl.id IN (SELECT loot_id FROM expired)
+            OR NOT EXISTS (
+              SELECT 1 FROM hot_loot_listings ol
+               WHERE ol.loot_id = hl.id AND ol.status = 'open'
+            )
           )
-        )
-      RETURNING l.loot_id`,
+        RETURNING hl.id
+     )
+     SELECT (SELECT COUNT(*)::int FROM expired) AS cancelled,
+            (SELECT COUNT(*)::int FROM cleared) AS cleared`,
   );
-  if (expired.rows.length > 0) {
-    const lootIds = expired.rows.map((r: DomainValue) => String(r.loot_id));
-    await pool.query(
-      'UPDATE character_hot_loot SET listed = false WHERE id = ANY($1::text[]) AND listed',
-      [lootIds],
-    );
-  }
-  return { cancelled: expired.rows.length };
+  const row = res.rows[0] || {};
+  return {
+    cancelled: Number(row.cancelled || 0),
+    cleared: Number(row.cleared || 0),
+  };
 }
 
 export async function getHotLootCodex(
@@ -1934,12 +2023,12 @@ export async function getHotLootCodex(
   };
 }
 
-export function pickHotLootItemFromRoll({ isHuman = true, minTier = 'epic', level = 25 }: { isHuman?: boolean; minTier?: string; level?: number } = {}) {
+export function pickHotLootItemFromRoll({ isHuman = true, minTier = 'epic', level = 25, kind = 'gear' }: { isHuman?: boolean; minTier?: string; level?: number; kind?: string | null } = {}) {
   const tierId = rollHotLootTier(level, Math.random(), { isHuman, minTier });
-  return pickHotLootItem(tierId, Math.random(), { level });
+  return pickHotLootItem(tierId, Math.random(), { level, kind });
 }
 
-// Wave 10: Escalating cash-only Hot Loot Overcharge (Temper) — extends expiry +48h and upgrades/grants pity.
+// Wave 10: Escalating cash-only Hot Loot Overcharge (Temper) — extends expiry +48h (capped at 7d) and upgrades/grants pity.
 export async function temperHotLoot(
   ch: CharacterRecord,
   lootId: DomainValue,
@@ -1959,6 +2048,9 @@ export async function temperHotLoot(
   )).rows[0];
   if (!row) throw new GameError('not_found', 'That Hot Loot piece is missing or has cooled off.');
   if (row.listed) throw new GameError('listed', 'Cancel the market listing before tempering this piece.');
+  if (row.kind !== 'gear') {
+    throw new GameError('not_gear', 'Only Hot Gear can be tempered — burners are single-use.');
+  }
   const curRolls = Math.max(0, Math.floor(Number(row.temper_rolls || 0)));
   if (curRolls >= HOT_LOOT_OVERCHARGE.MAX_ROLLS) {
     throw new GameError('max_temper', `That piece has reached maximum temper (${HOT_LOOT_OVERCHARGE.MAX_ROLLS} rolls).`);
@@ -1974,9 +2066,14 @@ export async function temperHotLoot(
   const nextUpgrade = Math.min(HOT_LOOT_UPGRADE.MAX_LEVEL, curUpgrade + 1);
   const nextRolls = curRolls + 1;
   const extendMs = HOT_LOOT_OVERCHARGE.EXTEND_HOURS * 3600 * 1000;
-  const nextExpires = row.expires_at
-    ? new Date(Math.max(nowMs, new Date(row.expires_at).getTime()) + extendMs)
+  const maxCapMs = nowMs + 7 * 86400_000;
+  const prevExpMs = row.expires_at ? Math.max(nowMs, new Date(row.expires_at).getTime()) : null;
+  const nextExpires = prevExpMs != null
+    ? new Date(Math.min(maxCapMs, prevExpMs + extendMs))
     : null;
+  const extendedHours = nextExpires != null && prevExpMs != null
+    ? Math.max(0, Math.round((nextExpires.getTime() - prevExpMs) / 3600000))
+    : 0;
 
   await client.query(
     'UPDATE character_hot_loot SET temper_rolls=$2, upgrade_level=$3, expires_at=$4 WHERE id=$1',
@@ -1997,14 +2094,14 @@ export async function temperHotLoot(
     temperRolls: nextRolls,
     maxTemperRolls: HOT_LOOT_OVERCHARGE.MAX_ROLLS,
     upgradeLevel: nextUpgrade,
-    extendedHours: row.expires_at ? HOT_LOOT_OVERCHARGE.EXTEND_HOURS : 0,
+    extendedHours,
     expiresAt: nextExpires ? nextExpires.toISOString() : null,
     nextCost: nextRolls < HOT_LOOT_OVERCHARGE.MAX_ROLLS ? hotLootTemperCostOf(row.tier, nextRolls) : null,
     ...(bonusRespect > 0 ? { bonusRespect, pityBonus: 1 } : {}),
   };
 }
 
-// Wave 10: Wealth-scaled 24h Loadout & Pocket Insurance (1% of liquid wealth, $25k-$2.5M).
+// Wave 10: Wealth-scaled 24h Loadout & Pocket Insurance (1% of liquid + escrowed wealth, $25k-$2.5M).
 export async function insureLoadout(
   ch: CharacterRecord,
   client: PoolClientLike,
@@ -2012,8 +2109,10 @@ export async function insureLoadout(
 ) {
   if (jailed(ch)) throw new GameError('jailed', 'No writing street insurance from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', 'No writing street insurance from a hospital bed.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before writing street insurance.');
   if (witproActive(ch)) throw new GameError('witpro', 'No street insurance under witness protection.');
-  const liquidWealth = Number(ch.cash || 0) + Number(ch.bank || 0);
+  const escrowedWealth = await activeEscrowedCashOf(client, ch);
+  const liquidWealth = Number(ch.cash || 0) + Number(ch.bank || 0) + escrowedWealth;
   const cost = loadoutInsuranceCostOf(liquidWealth);
   if (Number(ch.cash || 0) < cost) {
     throw new GameError('cash', `24h Loadout Insurance costs ${usd(cost)} in pocket cash.`);

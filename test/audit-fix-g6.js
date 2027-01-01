@@ -131,10 +131,18 @@ try {
     assert.equal(hijack.code, 400);
     assert.equal(hijack.body.error, 'champ_callout', 'D6-004: challenger blocked from forcing $0 Main Event on reigning champ');
 
-    // D6-004 + D6-001 + D6-005: champion-initiated card against listed guest succeeds, persists styles in DB (not process Map)
-    const champCard = await call('POST', `/v1/boxing/announce/${guest.id}`, {
+    // R2-H6-009: champion self-booking announceMainEvent is also rejected (champ_callout)
+    const champSelfBook = await call('POST', `/v1/boxing/announce/${guest.id}`, {
       token: champ.token,
       body: { myFighter: fChamp, theirFighter: fGuest, style: 'counter', opponentStyle: 'brawler' },
+    });
+    assert.equal(champSelfBook.code, 400);
+    assert.equal(champSelfBook.body.error, 'champ_callout', 'R2-H6-009: reigning champ blocked from self-booking Main Event');
+
+    // D6-001 + D6-005: non-champion card against listed guest succeeds, persists styles in DB (not process Map)
+    const champCard = await call('POST', `/v1/boxing/announce/${guest.id}`, {
+      token: scrub.token,
+      body: { myFighter: fScrub, theirFighter: fGuest, style: 'counter', opponentStyle: 'brawler' },
     });
     assert.equal(champCard.code, 200, JSON.stringify(champCard.body));
     assert.equal(champCard.body.opponentStyle, 'outboxer', 'D6-001: announceMainEvent ignores challenger opponentStyle');
@@ -144,13 +152,14 @@ try {
 
     // D6-027: float bet rejected on placeBoutBet
     const floatBet = await call('POST', `/v1/boxing/bout/${champCard.body.bout}/bet`, {
-      token: scrub.token,
-      body: { fighter: fChamp, amount: 5000.99 },
+      token: champ.token,
+      body: { fighter: fScrub, amount: 5000.99 },
     });
     assert.equal(floatBet.code, 400, 'D6-027: float bout bet rejected');
 
     // D6-026: cannot retire while fighter is booked in an open Main Event
-    const retBooked = await call('POST', '/v1/dynasty/retire', { token: champ.token, body: { heirName: 'Junior Champ' } });
+    await pool.query('UPDATE characters SET respect = 100000 WHERE id = $1', [scrub.id]);
+    const retBooked = await call('POST', '/v1/dynasty/retire', { token: scrub.token, body: { heirName: 'Junior Scrub' } });
     assert.equal(retBooked.code, 400);
     assert.equal(retBooked.body.error, 'booked', 'D6-026: retireElder blocked during booked Main Event');
 

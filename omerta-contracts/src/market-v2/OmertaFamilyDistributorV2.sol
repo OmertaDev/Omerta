@@ -44,7 +44,7 @@ struct FamilyMultiSlabLaneV2 {
 contract OmertaFamilyDistributorV2 is EIP712, ReentrancyGuard {
     using SafeERC20 for IERC20;
     uint256 public constant MAX_MEMBERS = 20;
-    uint256 public constant MAX_LANES = 64;
+    uint256 public constant MAX_LANES = 128;
     uint256 public constant MEMBER_PAYOUT_GAS = 200000;
     bytes32 public constant SPLIT_TYPEHASH = keccak256(
         "SplitUpdate(uint64 revision,bytes32 recipientsHash,bytes32 weightsHash,uint64 deadline)");
@@ -286,7 +286,7 @@ contract OmertaFamilyDistributorV2 is EIP712, ReentrancyGuard {
             address(game).staticcall(abi.encodeWithSignature("activeMultiSlabLanes()"));
         if (okMulti && multiData.length >= 64) {
             FamilyMultiSlabLaneV2[] memory multiLanes = abi.decode(multiData, (FamilyMultiSlabLaneV2[]));
-            if (multiLanes.length > MAX_LANES) revert InvalidConfiguration();
+            if (multiLanes.length > MAX_LANES - lanes.length) revert InvalidConfiguration();
             if (multiLanes.length != 0) {
                 (bool okCtrl, bytes memory ctrlData) =
                     address(registry).staticcall(abi.encodeWithSignature("multiSlabController()"));

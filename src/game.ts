@@ -35,6 +35,7 @@ import {
   activeHomePrepBuffOf,
   computeDeedFootprint,
   computeDistrictStandingEntry,
+  computeHomePrepBuffFromRow,
   districtStandingOf,
   keepsakeBonusesFromTemplateIds,
   UNDERWORLD_NPC_BY_DISTRICT,
@@ -59,7 +60,7 @@ import { businessesFromRows } from './business.ts';
 import { bookProgress, isBookGated } from './book.ts';
 import { speakeasyOwnedFromRow } from './speakeasy.ts';
 import { fightersFromRows } from './boxing.ts';
-import { computeEstateBonuses, type EstateBonuses } from './estate.ts';
+import { compoundSynergyOf, computeEstateBonuses, type EstateBonuses } from './estate.ts';
 import { normalizeClientIp, normalizeClientIpAuthority } from './client-ip.ts';
 import { DEED_BENEFITS_MIN_LEVEL, deedBenefitEligibilityAt, recordDeedBenefitEligibility } from './deedbenefits.ts';
 import { crimeMinigameNonceOf, crimeRequiresMinigame, crimeSparkNonceOf, verifyCrimeMinigame, type CrimeSparkResult } from './crime-minigame.ts';
@@ -125,6 +126,73 @@ export function assertStreetActor(ch: CharacterRecord, opts: DomainValue = {}) {
   if (opts.witpro !== false && witproActive(ch)) throw new GameError('witpro', m.witpro || "You're in protective custody — keep your head down.");
   if (hospitalized(ch)) throw new GameError(opts.hospCode || 'hosp_self', m.hosp || "You're laid up under the Doc's care.");
   if (opts.energy != null && Number(ch.energy) < opts.energy) throw new GameError('energy', m.energy || `That takes ${opts.energy} energy.`);
+}
+
+export function parseStrictInt(
+  raw: unknown,
+  opts: { code?: string; message?: string; min?: number; max?: number } = {},
+): number {
+  const code = opts.code || 'args';
+  const message = opts.message || 'Expected an integer value.';
+  if (raw == null || typeof raw === 'boolean' || Array.isArray(raw) || typeof raw === 'object') {
+    throw new GameError(code, message);
+  }
+  let n: number;
+  if (typeof raw === 'number') {
+    if (!Number.isSafeInteger(raw)) throw new GameError(code, message);
+    n = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^[+-]?\d+$/.test(trimmed)) throw new GameError(code, message);
+    n = Number(trimmed);
+    if (!Number.isSafeInteger(n)) throw new GameError(code, message);
+  } else {
+    throw new GameError(code, message);
+  }
+  if (opts.min !== undefined && n < opts.min) throw new GameError(code, message);
+  if (opts.max !== undefined && n > opts.max) throw new GameError(code, message);
+  return n;
+}
+
+const allowTargetBleedingAls = new AsyncLocalStorage<boolean>();
+
+export function runAllowingTargetBleeding<T>(fn: () => T): T {
+  return allowTargetBleedingAls.run(true, fn);
+}
+
+export async function isBleedingOut(db: Queryable, charId: unknown): Promise<boolean> {
+  if (!charId) return false;
+  const row = (await db.query(
+    `SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' LIMIT 1`,
+    [charId],
+  )).rows[0];
+  return Boolean(row);
+}
+
+export async function assertNotBleeding(
+  db: Queryable,
+  charId: unknown,
+  message = "You're bleeding out — wait for a rescue or the end.",
+): Promise<void> {
+  if (await isBleedingOut(db, charId)) {
+    throw new GameError('bleeding', message);
+  }
+}
+
+export async function assertAccountNotBleeding(
+  db: Queryable,
+  accountId: unknown,
+  message = "You're bleeding out — wait for a rescue or the end.",
+): Promise<void> {
+  if (!accountId) return;
+  const row = (await db.query(
+    `SELECT 1 FROM bleed_outs b
+       JOIN characters c ON c.id = b.victim_id AND c.alive
+      WHERE c.account_id=$1 AND b.status='bleeding'
+      LIMIT 1`,
+    [accountId],
+  )).rows[0];
+  if (row) throw new GameError('bleeding', message);
 }
 
 export const cleanText = (s: DomainValue) => (typeof s === 'string' ? s : (typeof s === 'number' ? String(s) : '')).replace(/[<>"\x60\x00-\x1F\x7F]/g, '');
@@ -379,7 +447,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
          WHERE cc.character_id=$1 AND cc.expires_at > now()
          LIMIT 1
       ) t) AS open_call,
-      (SELECT row_to_json(t) FROM (SELECT tier, features, staff_paid_at FROM estates WHERE account_id=$2 LIMIT 1) t) AS estate_row,
+      (SELECT row_to_json(t) FROM (SELECT tier, features, staff_paid_at, gala_until FROM estates WHERE account_id=$2 LIMIT 1) t) AS estate_row,
       COALESCE((SELECT json_agg(t) FROM (SELECT staff_id, hired_at FROM estate_staff WHERE account_id=$2 ORDER BY hired_at) t), '[]'::json) AS estate_staff,
       EXISTS (SELECT 1 FROM gala_guests WHERE guest_account=$2 AND at > now() - interval '2 hours') AS gala_active,
       COALESCE((SELECT json_agg(t.template_id) FROM (
@@ -420,12 +488,24 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
            AND ((owner_scope='account' AND owner_id=$2) OR (owner_scope='character' AND owner_id=$1))
       ) AS cur_district_keepsake,
       (SELECT row_to_json(t) FROM (
-        SELECT b.puzzle_id, b.expires_at, a.layout_json, COALESCE(du.level, 0)::int AS deed_level
+        SELECT b.activity_id, b.puzzle_id, b.expires_at,
+               a.layout_json AS activity_layout_json,
+               sd.district AS home_district,
+               COALESCE((
+                 SELECT MAX(du.level)
+                   FROM deed_upgrades du
+                  WHERE du.deed_name = sd.name
+               ), 0)::int AS deed_level,
+               snap.props AS snapshot_props
           FROM city_home_prep_buffs b
-          LEFT JOIN city_home_activities a ON a.id = b.activity_id
-          LEFT JOIN street_deeds sd ON sd.name_lc = a.home_key AND sd.onchain_token_id IS NULL
-          LEFT JOIN deed_upgrades du ON du.deed_name = sd.name
+          JOIN city_home_activities a ON a.id = b.activity_id
+          JOIN street_deeds sd
+            ON sd.name_lc = a.home_key
+           AND sd.home_authority_token = a.authority_token
+           AND sd.onchain_token_id IS NULL
+          LEFT JOIN telemetry snap ON snap.id = ('home_prep_snap:' || b.character_id || ':' || b.activity_id)
          WHERE b.character_id=$1 AND b.expires_at > now()
+         ORDER BY b.created_at DESC
          LIMIT 1
       ) t) AS cur_home_prep`;
   let bulk: DomainValue;
@@ -682,34 +762,34 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
       underworldStanding: uwStandingPts,
     });
     const rawPrep = tail.cur_home_prep || null;
-    const homePrep = rawPrep ? (() => {
-      let furn: string[] = [];
-      try {
-        const parsed = Array.isArray(rawPrep.layout_json)
-          ? rawPrep.layout_json
-          : JSON.parse(typeof rawPrep.layout_json === 'string' ? rawPrep.layout_json : '[]');
-        furn = Array.isArray(parsed) ? parsed.filter((x: unknown): x is string => typeof x === 'string') : [];
-      } catch { furn = []; }
-      const dlvl = Math.max(0, Math.min(5, Number(rawPrep.deed_level || 0)));
-      const dPrep = computeDeedFootprint(dlvl > 0, dlvl).homePrepBonus;
-      return {
-        active: true,
-        puzzleId: String(rawPrep.puzzle_id || ''),
-        cipherDesk: furn.includes('cipher_desk'),
-        mapTable: furn.includes('map_table'),
-        crimeOddsBonus: Math.round((0.05 + (furn.includes('cipher_desk') ? 0.02 : 0) + dPrep) * 10000) / 10000,
-        heistOddsBonus: Math.round((0.05 + (furn.includes('map_table') ? 0.01 : 0) + dPrep) * 10000) / 10000,
-        deedBuildingLevel: dlvl,
-        expiresAt: new Date(rawPrep.expires_at).toISOString(),
-      };
-    })() : null;
-    return { district: curDistrict, racketAura, pulses, standing, deedFootprint, homePrep };
+    return { district: curDistrict, racketAura, pulses, standing, deedFootprint, rawPrep };
   })();
+  const computedPrep = districtSignals.rawPrep
+    ? computeHomePrepBuffFromRow(
+      districtSignals.rawPrep,
+      await compoundSynergyOf(client, String(ch.account_id || '')),
+    )
+    : null;
+  const homePrep = computedPrep?.active ? {
+    active: true,
+    puzzleId: computedPrep.puzzleId,
+    cipherDesk: computedPrep.furnishings.includes('cipher_desk'),
+    mapTable: computedPrep.furnishings.includes('map_table'),
+    crimeOddsBonus: computedPrep.crimeOddsBonus,
+    crimePuzzleClarityBonus: computedPrep.crimePuzzleClarityBonus,
+    heistOddsBonus: computedPrep.heistOddsBonus,
+    deedBuildingLevel: computedPrep.deedBuildingLevel,
+    deedPrepBonus: computedPrep.deedPrepBonus,
+    expiresAt: computedPrep.expiresAt,
+  } : null;
+  const { rawPrep: _rawPrep, ...districtSignalsOut } = districtSignals;
+  const finalDistrictSignals = { ...districtSignalsOut, homePrep };
   const ownedResult = {
     catchupMult,
     estateBonuses,
+    estateGalaUntil: tail.estate_row?.gala_until || null,
     keepsakeBonuses,
-    districtSignals,
+    districtSignals: finalDistrictSignals,
     completedDistrictStories,
     hotLootEquipped,
     hotLootUnequipped,
@@ -1254,6 +1334,19 @@ export function accrueInMemory(ch: DomainValue, acct: AccountPersistentRecord, o
   }
 }
 
+async function emitIndictmentEffects(client: PoolClientLike, ch: DomainValue) {
+  if (!ch?._indicted) return;
+  delete ch._indicted;
+  await notify(client, ch.id, 'indicted', { graceHours: Math.round(LAW.INDICT_GRACE_MS / 3600000) });
+  await track(client, ch.account_id, 'indicted', { exposure: Math.round(Number(ch.heat_exposure || 0)) });
+  bus.emit('agent:indicted', {
+    accountId: ch.account_id,
+    characterId: ch.id,
+    exposure: Math.round(Number(ch.heat_exposure || 0)),
+    indictedAt: ch.indicted_at ? new Date(ch.indicted_at).toISOString() : new Date().toISOString(),
+  });
+}
+
 export async function accrueAndLedger(client: PoolClientLike, ch: DomainValue, acct: AccountPersistentRecord, owned: OwnedState) {
   const economyBefore = captureAccrualEconomy(ch, owned);
   accrueInMemory(ch, acct, owned);
@@ -1283,17 +1376,7 @@ export async function accrueAndLedger(client: PoolClientLike, ch: DomainValue, a
     await notify(client, ch.id, 'raid', { lost: ch._raid.lost, keptPct: ch._raid.keepPct });
     await track(client, ch.account_id, 'raid', { lost: ch._raid.lost });
   }
-  if (ch._indicted) {
-    await notify(client, ch.id, 'indicted', { graceHours: Math.round(LAW.INDICT_GRACE_MS / 3600000) });
-    await track(client, ch.account_id, 'indicted', { exposure: Math.round(Number(ch.heat_exposure)) });
-    bus.emit('agent:indicted', {
-      accountId: ch.account_id,
-      characterId: ch.id,
-      exposure: Math.round(Number(ch.heat_exposure || 0)),
-      indictedAt: ch.indicted_at ? new Date(ch.indicted_at).toISOString() : new Date().toISOString(),
-    });
-    delete ch._indicted;
-  }
+  await emitIndictmentEffects(client, ch);
 }
 
 const kitchenSnapshotOf = (stash: DomainValue[], makings: DomainRow) => {
@@ -1619,6 +1702,7 @@ export async function withCharacter(pool: DbPool, accountId: DomainValue, fn: Do
 
       const h = { ledger, rngLog, notify, track, bumpDaily, acct, owned, accountId, pool };
       result = await fn(ch, client, h);
+      await emitIndictmentEffects(client, ch);
       if (ch.alive !== false) {
         await persistCharacter(client, ch);
         await persistKitchen(client, ch, owned);
@@ -1809,7 +1893,7 @@ export async function readCharacter(pool: DbPool, accountId: DomainValue, fn: Do
 
 // ═══ THE PERSIST COLUMN LISTS — named columns, never positions ═══════════════════════════════════
 export const ACCOUNT_PERSIST_COLUMNS = [
-  ['omr'], ['staked'], ['rewards', 0], ['prestige'], ['deaths'],
+  ['omr'], ['staked', 0], ['rewards', 0], ['prestige'], ['deaths'],
   ['recruits'], ['checkins_lifetime'], ['checkin_day', 0], ['checkin_streak', 0], ['ref_paid'], ['onboard'], ['wallet_address'],
   ['minted', false], ['mint_credits', 0], ['respawn_tokens', 0], ['season_revives_used', 0], ['hitman_rep', 0], ['kills', 0],
   ['unbonding', 0], ['unbond_at', null], ['rat', false],
@@ -1832,7 +1916,7 @@ export const CHARACTER_PERSIST_COLUMNS = [
   ['sleep_until', null], ['sleep_used_day', 0],
 ];
 export const ESTATE_ACCOUNT_FIELDS = [
-  'prestige', 'deaths', 'omr', 'unbonding', 'unbond_at', 'rewards', 'checkin_day', 'checkin_streak',
+  'prestige', 'deaths', 'omr', 'staked', 'unbonding', 'unbond_at', 'rewards', 'checkin_day', 'checkin_streak',
 ];
 
 const setClauseOf = (cols: DomainValue) => cols.map(([c]: DomainValue, i: DomainValue) => `${c}=$${i + 2}`).join(', ');
@@ -1872,7 +1956,7 @@ export async function persistAccountFields(client: PoolClientLike, accountId: Do
     [accountId, ...valuesOf(cols, a)]);
 }
 
-export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, targetCharacterId: DomainValue, fn: DomainValue, { meet = true, requireKnown = false, allowBleeding = false, beforeCharacterLock = null }: DomainValue = {}) {
+export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, targetCharacterId: DomainValue, fn: DomainValue, { meet = true, requireKnown = false, allowBleeding = false, allowTargetBleeding = allowBleeding, beforeCharacterLock = null }: DomainValue = {}) {
   await settleBleedIfDue(pool, accountId);
   await settleIfDue(pool, accountId);
   const tgt = await pool.query('SELECT account_id FROM characters WHERE id = $1 AND alive', [targetCharacterId]);
@@ -1912,11 +1996,10 @@ export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, ta
       if (!ch) throw new GameError('no_character', 'Create a character first.');
       if (!victim) throw new GameError('no_target', "They're gone — nobody by that name on the streets.");
       if (!allowBleeding) {
-        const bleeding = (await client.query(
-          `SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' LIMIT 1`,
-          [ch.id],
-        )).rows[0];
-        if (bleeding) throw new GameError('bleeding', "You're bleeding out — wait for a rescue or the end.");
+        await assertNotBleeding(client, ch.id);
+      }
+      if (!allowTargetBleeding && !allowTargetBleedingAls.getStore()) {
+        await assertNotBleeding(client, victim.id, "They're bleeding out — wait until the street settles.");
       }
       if (!allowBleeding && ch.sleep_until && new Date(ch.sleep_until).getTime() > Date.now()) {
         ch.sleep_until = null;
@@ -2839,10 +2922,11 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         * (rankLapActive ? RANK_LAP.CASH_MULT : 1)
         * (hotCrimeMatch ? HOT_CRIME.CASH_MULT : 1)
         * (lockPerfectBonus ? 1.10 : 1);
+      const cashAuctionPerks = await (await import('./auction.ts')).activeCashAuctionPerksOf(client, String(ch.account_id));
       let take = Math.floor((c.cash[0] + Math.random() * (c.cash[1] - c.cash[0]))
         * (held.includes('canal') ? 1.1 : 1)                       // Canal Row turf +10%
         * (rIdx >= 1 ? 1.05 : 1) * (rIdx >= 8 ? 1.10 : 1)
-        * roleMultOf(h.owned?.gangRole) * (ev.jobPay || 1) * payM);
+        * roleMultOf(h.owned?.gangRole) * (ev.jobPay || 1) * payM * cashAuctionPerks.crimeTakeMult);
       let fatEnvelope = false;
       if (isHuman) {
         const fatP = process.env.FAT_ENVELOPE_P != null
@@ -2873,7 +2957,8 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       const rep = Math.round(
         c.respect * (ev.crimeRep || 1) * ap.repMult * boostRepMult * Number(hotLootFx.repMult || 1)
         * ptBuff.crimeRepMult * eraBonus.crimeRepMult * crimeEstateBonuses.crimeAndTradePrestigeMult
-        * seasonCrimeRepMult * refCrimeRepMult * synergyRepMult * hairTriggerRepMult * (lockPerfectBonus ? 1.15 : 1),
+        * seasonCrimeRepMult * refCrimeRepMult * synergyRepMult * hairTriggerRepMult * (lockPerfectBonus ? 1.15 : 1)
+        * cashAuctionPerks.crimeRespectMult,
       ) + streakRepBonus;
       let cleanHandsOut: { nailed: boolean; streak: number; best: number; rank: string } | null = null;
       if (sparkNailed || (minigameResult?.completed && !minigameResult?.autoCracked && Number(minigameResult.mistakes) === 0)) {
@@ -3285,9 +3370,9 @@ export async function train(ch: CharacterRecord, stat: DomainValue, client: Pool
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — rest before hitting the gym.");
   if (safeHoused(ch)) throw new GameError('safe', 'No gym sessions from a safehouse — surface first.');
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep off the gym floor.");
-  const reps = opts?.reps != null ? Number(opts.reps) : 1;
-  if (!Number.isInteger(reps) || reps < 1 || reps > 3)
-    throw new GameError('bad_reps', 'Gym sets run 1 to 3 reps.');
+  const reps = opts?.reps != null
+    ? parseStrictInt(opts.reps, { code: 'bad_reps', message: 'Gym sets run 1 to 3 reps.', min: 1, max: 3 })
+    : 1;
   const needEnergy = PACING.TRAIN_ENERGY * reps;
   if (Number(ch.energy) < needEnergy) throw new GameError('energy', `Need ${needEnergy} energy to train${reps > 1 ? ` (${reps}× heavy set)` : ''}.`);
   const trainLvl = levelOf(Number(ch.respect || 0));
@@ -3503,8 +3588,14 @@ export async function pushYourLuck(ch: CharacterRecord, client: PoolClientLike, 
 }
 
 export async function buyDinerCoffee(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No diner runs from lockup.');
-  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  assertStreetActor(ch, {
+    hospCode: 'hosp',
+    msgs: {
+      jailed: 'No diner runs from lockup.',
+      safe: "Can't make diner runs from a safehouse — surface first.",
+      witpro: "You're in protective custody — keep off the counter.",
+    },
+  });
   const today = dayOf();
   const prevUsed = Math.max(
     Number(ch.diner_day || 0) === today ? Number(ch.diner_used || 0) : 0,
@@ -3539,8 +3630,14 @@ export async function buyDinerCoffee(ch: CharacterRecord, client: PoolClientLike
 }
 
 export async function claimSecondWind(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No second wind from lockup.');
-  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  assertStreetActor(ch, {
+    hospCode: 'hosp',
+    msgs: {
+      jailed: 'No second wind from lockup.',
+      safe: "Can't catch a second wind from a safehouse — surface first.",
+      witpro: "You're in protective custody — keep your head down.",
+    },
+  });
   const lvl = levelOf(Number(ch.respect));
   if (lvl > 12) throw new GameError('level', 'Second Wind is a rookie recovery perk for levels 1–12.');
   const today = dayOf();
@@ -3591,7 +3688,12 @@ export async function bank(ch: CharacterRecord, dir: DomainValue, amount: Domain
     ch.bank_intransit_at = new Date();
     if (garnished > 0) {
       const { garnishWelsherDebt } = await import('./loans.ts');
-      await garnishWelsherDebt(client, ch, garnished * 2, h.ledger);
+      const actualGarnished = await garnishWelsherDebt(client, ch, garnished * 2, h.ledger);
+      if (actualGarnished < garnished) {
+        const refund = garnished - actualGarnished;
+        ch.cash = Number(ch.cash) + refund;
+        garnished = actualGarnished;
+      }
     }
   } else {
     if (Number(ch.bank) < amount) throw new GameError('bank', 'Not that much banked.');

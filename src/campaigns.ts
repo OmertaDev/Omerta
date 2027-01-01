@@ -1,12 +1,13 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from './types.ts';
 // ═══ FIVE PILLARS #4 — UNDERWORLD CAMPAIGNS (RuneScape quests × Fable choices) ═══
-import { GameError, bumpStanding, gainRespect } from './game.ts';
+import { GameError, assertStreetActor, bumpStanding, gainRespect } from './game.ts';
 import { CAMPAIGNS, campaignOf, CAMPAIGN_MIN_STANDING, levelOf } from './rules.ts';
 import { bumpHonor } from './honor.ts';
 
 const stepOf = (c: DomainValue, i: DomainValue) => c.steps[i] || null;
 
 export async function startCampaign(ch: CharacterRecord, campaignId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp' });
   const c = campaignOf(campaignId);
   if (!c) throw new GameError('bad_campaign', 'No such story.');
   const standing = Number(h.owned.npc?.[c.npc] || 0);
@@ -21,6 +22,7 @@ export async function startCampaign(ch: CharacterRecord, campaignId: DomainValue
 }
 
 export async function chooseCampaign(ch: CharacterRecord, campaignId: DomainValue, branchId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp' });
   const c = campaignOf(campaignId);
   if (!c) throw new GameError('bad_campaign', 'No such story.');
   const p = (await client.query(
@@ -42,6 +44,7 @@ export async function chooseCampaign(ch: CharacterRecord, campaignId: DomainValu
 }
 
 export async function claimCampaign(ch: CharacterRecord, campaignId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp' });
   const c: DomainValue = campaignOf(campaignId);
   if (!c) throw new GameError('bad_campaign', 'No such story.');
   const p = (await client.query(

@@ -152,7 +152,7 @@ function evalTxWhere(txGroups: TxGroup[], where: string): number | null {
     if (!pred(g.reason)) continue;
     accScaled18 += recent ? g.recentScaled18 : g.totalScaled18;
   }
-  return Number(accScaled18) / 1e18;
+  return Number(accScaled18 / SCALE_18) + Number(accScaled18 % SCALE_18) / 1e18;
 }
 
 async function collectLedgerChecks(pool: DomainValue) {
@@ -338,6 +338,9 @@ async function collectLedgerChecks(pool: DomainValue) {
     }
   } catch { /* fresh test db without checkpoint table yet */ }
   const rawCarRhs = boosts + npcCarGrants + reimportedCars - melts - fences - deathCars - npcCarRetires - salvageCarSinks;
+  const rawCarDrift = carsHeld - rawCarRhs;
+  const historicalPruneSuspected = (melts + fences > boosts + npcCarGrants + reimportedCars + Math.max(0, carCheckpointDrift))
+    || (npcCarRetires > npcCarGrants + Math.max(0, carCheckpointDrift));
   push(
     'car conservation',
     carsHeld,
@@ -352,7 +355,9 @@ async function collectLedgerChecks(pool: DomainValue) {
       npcCarRetires,
       salvageCarSinks,
       reimportedCars,
-      ...(carCheckpointReason ? { checkpointDrift: carCheckpointDrift, checkpointReason: carCheckpointReason, rawDrift: carsHeld - rawCarRhs } : {}),
+      rawDrift: rawCarDrift,
+      ...(historicalPruneSuspected ? { historicalPruneSuspected: true } : {}),
+      ...(carCheckpointReason ? { checkpointDrift: carCheckpointDrift, checkpointReason: carCheckpointReason } : {}),
     },
   );
 
@@ -625,6 +630,34 @@ async function collectLedgerChecks(pool: DomainValue) {
   const retainerDeath = -(await sum(pool, "currency='cash' AND reason='syndicate:retainer:death'"));
   push('agent retainer escrow', openRetainerEscrow, retainerPosted - retainerPaid - retainerCancelled - retainerDeath, 0);
 
+  // R2-H2-007: Syndicate tribute escrow & street_tax cash pool conservation checks.
+  let synPending = 0;
+  let synLifetime = 0;
+  let synInvalidRows = 0;
+  try {
+    synPending = await one(pool, 'SELECT COALESCE(SUM(pending_cash),0) s FROM syndicate_tribute');
+    synLifetime = await one(pool, 'SELECT COALESCE(SUM(lifetime_cash),0) s FROM syndicate_tribute');
+    synInvalidRows = await one(pool, 'SELECT COUNT(*) s FROM syndicate_tribute WHERE pending_cash < 0 OR lifetime_cash < 0 OR pending_cash > lifetime_cash');
+  } catch { /* test db without table */ }
+  const synAccrued = -(await sum(pool, "currency='cash' AND reason='syndicate:accrue'"));
+  const synClaimed = await sum(pool, "currency='cash' AND reason='syndicate:rebate'");
+  const synDeath = -(await sum(pool, "currency='cash' AND reason='syndicate:death'"));
+  const synExpected = synAccrued > 0 ? (synAccrued - synClaimed - synDeath) : (synLifetime - synClaimed - synDeath);
+  push('syndicate tribute escrow', synPending, synExpected, 0, {
+    accrued: synAccrued,
+    lifetimeCash: synLifetime,
+    claimed: synClaimed,
+    death: synDeath,
+    invalidRows: synInvalidRows,
+  });
+  if (synInvalidRows > 0) checks[checks.length - 1].ok = false;
+
+  const streetTaxPool = await one(pool, 'SELECT COALESCE(SUM(pool),0) s FROM street_tax');
+  const streetTaxInvalid = !Number.isFinite(streetTaxPool) || streetTaxPool < 0;
+  push('street_tax cash pool', streetTaxInvalid ? (Number.isFinite(streetTaxPool) ? streetTaxPool : -1) : 0, 0, 0, {
+    pool: Number.isFinite(streetTaxPool) ? streetTaxPool : null,
+  });
+
   const negativeStacks = await one(pool, 'SELECT COUNT(*) s FROM item_stacks WHERE quantity < 0');
   const stackRows = (await pool.query('SELECT owner_scope, owner_id, template_id, quality, quantity FROM item_stacks')).rows;
   const stackEventRows = (await pool.query(
@@ -655,7 +688,68 @@ async function collectLedgerChecks(pool: DomainValue) {
   for (const [k, qty] of stackMap.entries()) {
     if (qty > 0 && !eventSummary.has(k)) stackEventMismatches++;
   }
-  push('world graph stack conservation', negativeStacks + stackEventMismatches, 0, 0, { negativeStacks, stackEventMismatches });
+  let negativeLocker = 0;
+  let lockerOrphans = 0;
+  let lockerOverDonation = 0;
+  try {
+    negativeLocker = await one(pool, 'SELECT COUNT(*) s FROM gang_material_locker WHERE qty < 0');
+    lockerOrphans = await one(
+      pool,
+      'SELECT COUNT(*) s FROM gang_material_locker l WHERE l.qty > 0 AND NOT EXISTS (SELECT 1 FROM gangs g WHERE g.id = l.gang_id)',
+    );
+    lockerOverDonation = await one(
+      pool,
+      `SELECT COUNT(*) s FROM (
+         SELECT l.gang_id,
+                SUM(l.qty) AS held,
+                COALESCE((SELECT SUM(d.total_units) FROM gang_material_donations d WHERE d.gang_id = l.gang_id), 0) AS donated
+           FROM gang_material_locker l
+          GROUP BY l.gang_id
+       ) t WHERE held > donated`,
+    );
+  } catch { /* test db without locker tables */ }
+  let negativeDurability = 0;
+  let escrowOrphans = 0;
+  let unlinkedEscrowedItems = 0;
+  let itemInstanceBadOwner = 0;
+  try {
+    negativeDurability = await one(pool, 'SELECT COUNT(*) s FROM item_durability_states WHERE remaining < 0');
+    escrowOrphans = await one(
+      pool,
+      `SELECT COUNT(*) s
+         FROM operation_escrow oe
+         LEFT JOIN item_instances ii ON ii.id = oe.item_id
+        WHERE ii.id IS NULL OR ii.state <> 'escrowed' OR ii.owner_scope <> 'operation' OR ii.owner_id <> oe.operation_id`,
+    );
+    unlinkedEscrowedItems = await one(
+      pool,
+      `SELECT COUNT(*) s
+         FROM item_instances ii
+        WHERE ii.state = 'escrowed'
+          AND NOT EXISTS (SELECT 1 FROM operation_escrow oe WHERE oe.item_id = ii.id)`,
+    );
+    itemInstanceBadOwner = await one(
+      pool,
+      `SELECT COUNT(*) s
+         FROM item_instances ii
+        WHERE ii.state = 'active' AND ii.owner_scope = 'character'
+          AND NOT EXISTS (SELECT 1 FROM characters c WHERE c.id = ii.owner_id AND c.alive)`,
+    );
+  } catch { /* test db without item_instances tables */ }
+  const wgTotalIssues = negativeStacks + stackEventMismatches
+    + negativeLocker + lockerOrphans + lockerOverDonation
+    + negativeDurability + escrowOrphans + unlinkedEscrowedItems + itemInstanceBadOwner;
+  push('world graph stack conservation', wgTotalIssues, 0, 0, {
+    negativeStacks,
+    stackEventMismatches,
+    negativeLocker,
+    lockerOrphans,
+    lockerOverDonation,
+    negativeDurability,
+    escrowOrphans,
+    unlinkedEscrowedItems,
+    itemInstanceBadOwner,
+  });
 
   const unknownSet = new Set<string>();
   for (const [cur, prefixes] of Object.entries(KNOWN_REASONS)) {
@@ -728,4 +822,44 @@ export function webhookText(kind: DomainValue, failed: DomainValue = []) {
   });
   const body = `${head}\n${lines.join('\n')}`;
   return body.length > 1900 ? `${body.slice(0, 1880)}\n… (truncated)` : body;
+}
+
+export async function validateInvariantCheckpoint(
+  pool: DbPool,
+  name: string,
+  baselineDrift: number,
+  opts: { force?: boolean; reason?: string; modActor?: string } = {},
+): Promise<{ ok: boolean; rawDrift: number; error?: string }> {
+  if (!Number.isSafeInteger(baselineDrift)) {
+    return { ok: false, rawDrift: 0, error: 'baselineDrift must be a safe integer.' };
+  }
+  const inv = await runLedgerInvariants(pool, { alert: false });
+  const check = (inv.checks || []).find((c: DomainValue) => c.name === name);
+  if (!check) {
+    return { ok: false, rawDrift: 0, error: `Unknown invariant check '${name}'.` };
+  }
+  const rawDrift = Number(check.rawDrift !== undefined ? check.rawDrift : check.drift);
+  if (!opts.force && baselineDrift !== rawDrift) {
+    return {
+      ok: false,
+      rawDrift,
+      error: `baselineDrift (${baselineDrift}) must match observed rawDrift (${rawDrift}) unless force=true.`,
+    };
+  }
+  await pool.query(
+    'INSERT INTO telemetry (id, event, props) VALUES ($1,$2,$3)',
+    [
+      crypto.randomUUID(),
+      'invariant_checkpoint_audit',
+      JSON.stringify({
+        name,
+        baselineDrift,
+        rawDrift,
+        force: Boolean(opts.force),
+        reason: String(opts.reason || ''),
+        modActor: opts.modActor || null,
+      }),
+    ],
+  );
+  return { ok: true, rawDrift };
 }

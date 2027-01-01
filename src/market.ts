@@ -1,10 +1,10 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE BLACK MARKET (design: omerta-market-design.md). P2P trade: cars by AUCTION (one standing
 import crypto from 'node:crypto';
-import { GameError, bus, ledger, notify, skillMult, trunkCap, npcTier, bumpStanding, bumpMastery, masteryFx } from './game.ts';
+import { GameError, assertAccountNotBleeding, assertNotBleeding, bus, ledger, notify, skillMult, trunkCap, npcTier, bumpStanding, bumpMastery, masteryFx } from './game.ts';
 import { BLACK_MARKET as MARKET, GOODS, PORT, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, goodMinLevelOf, gunObjOf, drugOf, hospitalized, jailed, safeHoused, witproActive, levelOf, usd, carOf, districtName, dynastyCrownPerksOf, hasMasteryUnlock } from './rules.ts';
 import { logCarCollect, logCollect } from './collection.ts';
-import { consumeMaterial, consumeSteelMaterial, escrowItemForMarket, grantMaterial, isSteelMaterialTemplate, releaseMarketEscrowedItem } from './items.ts';
+import { consumeMaterial, consumeSteelMaterial, escrowItemForMarket, grantMaterial, isSteelMaterialTemplate, releaseMarketEscrowedItem, transferMaterial } from './items.ts';
 import { activeDistrictRacketAura } from './territory.ts';
 
 const uid = () => crypto.randomUUID();
@@ -333,6 +333,10 @@ export async function listItem(ch: CharacterRecord, opts: DomainValue, client: P
 
   // ── goods go FIXED-PRICE, pinned to this dock ──
   if (!GOODS.find((g: DomainValue) => g.id === opts.goodId)) throw new GameError('bad_good', 'No such good.');
+  const minGoodLvl = goodMinLevelOf(opts.goodId);
+  if (levelOf(Number(ch.respect)) < minGoodLvl) {
+    throw new GameError('level', `Need level ${minGoodLvl} to deal ${opts.goodId}.`);
+  }
   const have = h.owned.cargo[opts.goodId] || 0;
   const qty = parseStrictInt(opts.qty);
   if (qty === null || qty < 1 || qty > have) throw new GameError('qty', 'Not that much in the trunk.');
@@ -476,6 +480,11 @@ export async function fillOrder(ch: CharacterRecord, listingId: DomainValue, qty
     "SELECT * FROM market_listings WHERE id=$1 AND kind='order' AND status='live' FOR UPDATE", [listingId])).rows[0];
   if (!l || expired(l)) throw new GameError('no_order', 'No such order on the board.');
   if (l.seller_character === ch.id) throw new GameError('own', 'Filling your own order is just feeding the house 2%.');
+  await assertNotBleeding(client, l.seller_character, "They're bleeding out — wait until the street settles.");
+  const minGoodLvl = goodMinLevelOf(l.good_id);
+  if (levelOf(Number(ch.respect)) < minGoodLvl) {
+    throw new GameError('level', `Need level ${minGoodLvl} to deal ${l.good_id}.`);
+  }
   if (ch.loc !== l.district) throw new GameError('district', `Delivery is at ${districtName(l.district)} — be there.`, { district: l.district });
   const have = h.owned.cargo[l.good_id] || 0;
   const want = parseOptionalQty(qty, have);
@@ -545,6 +554,7 @@ export async function buyListing(
   const l = (await client.query("SELECT * FROM market_listings WHERE id=$1 AND status='live' FOR UPDATE", [listingId])).rows[0];
   if (!l) throw new GameError('no_listing', 'Nothing on the block by that number.');
   if (l.seller_character === ch.id) throw new GameError('own', "It's already yours.");
+  await assertNotBleeding(client, l.seller_character, "They're bleeding out — wait until the street settles.");
   if (expired(l)) throw new GameError('no_listing', 'That listing is gone.');
   if (prelocked) {
     const participants = [l.seller_character, ...(l.kind === 'car' && l.bidder && l.bidder !== ch.id ? [l.bidder] : [])]
@@ -1486,6 +1496,7 @@ export async function buyWgMaterial(
   if (!sellerChar) {
     throw new GameError('again', 'The seller is currently off the streets — try again later.');
   }
+  await assertNotBleeding(client, sellerChar.id, "They're bleeding out — wait until the street settles.");
   if (prelocked && !prelocked.has(String(sellerChar.id))) {
     throw new GameError('again', 'The board moved — try again.');
   }
@@ -1637,6 +1648,7 @@ export async function fillWgMaterialOrder(
   if (String(row.buyer_account_id) === String(ch.account_id)) {
     throw new GameError('own', 'Cannot fill your own material buy order.');
   }
+  await assertAccountNotBleeding(client, row.buyer_account_id, "They're bleeding out — wait until the street settles.");
   const remaining = Math.max(0, Number(row.qty) - Number(row.filled_qty || 0));
   if (remaining <= 0) throw new GameError('no_order', 'That material buy order is already filled.');
   const reqQty = qtyRaw == null ? remaining : parseStrictInt(qtyRaw);
@@ -1646,12 +1658,8 @@ export async function fillWgMaterialOrder(
   const fillQty = Math.min(remaining, reqQty);
   const tpl = String(row.template_id);
   const sellerOwner = { scope: 'account' as const, id: String(ch.account_id) };
-  if (isSteelMaterialTemplate(tpl)) {
-    await consumeSteelMaterial(client, sellerOwner, tpl, fillQty);
-  } else {
-    await consumeMaterial(client, sellerOwner, tpl, fillQty);
-  }
-  await grantMaterial(client, { scope: 'account', id: String(row.buyer_account_id) }, tpl, fillQty);
+  const buyerOwner = { scope: 'account' as const, id: String(row.buyer_account_id) };
+  await transferMaterial(client, sellerOwner, buyerOwner, tpl, fillQty, { allowSteelAlias: true });
 
   const unitPrice = Number(row.unit_price);
   const gross = fillQty * unitPrice;
@@ -1828,6 +1836,7 @@ export async function buyWgTool(
   if (!sellerChar) {
     throw new GameError('again', 'The seller is currently off the streets — try again later.');
   }
+  await assertNotBleeding(client, sellerChar.id, "They're bleeding out — wait until the street settles.");
   if (prelocked && !prelocked.has(String(sellerChar.id))) {
     throw new GameError('again', 'The board moved — try again.');
   }

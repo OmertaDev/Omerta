@@ -7,7 +7,7 @@ import * as Business from '../business.ts';
 interface BusinessRouteDeps {
   pool: DbPool;
   auth: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
-  businessCollectLockHooks: Record<string, unknown>;
+  businessCollectLockHooks?: object;
 }
 
 type RouteReq = FastifyRequest<{ Params: Record<string, string>; Body?: Record<string, unknown> }>;
@@ -19,18 +19,100 @@ interface TypedRouteApp {
 
 const subOf = (req: FastifyRequest): string => String((req.user as { sub?: string } | undefined)?.sub || '');
 
-export function register(rawApp: FastifyInstance, { pool, auth, businessCollectLockHooks }: BusinessRouteDeps) {
+function createBusinessCollectLockHooks() {
+  const prelocked = new Set<string>();
+  return {
+    prelocked,
+    beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+      prelocked.clear();
+      const me = (await client.query(
+        'SELECT id, welsher_debt, welsher_lender FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+        [accountId],
+      )).rows[0] as { id?: string; welsher_debt?: number; welsher_lender?: string | null } | undefined;
+      if (!me?.id) return null;
+      const charIds: string[] = [String(me.id)];
+      if (Number(me.welsher_debt || 0) > 0) {
+        const wdRows = (await client.query(
+          "SELECT DISTINCT lender_id FROM welsher_debts WHERE borrower_id=$1 AND amount > 0 AND lender_id <> 'HOUSE'",
+          [me.id],
+        )).rows as Array<{ lender_id?: string | null }>;
+        for (const r of wdRows) if (r.lender_id) charIds.push(String(r.lender_id));
+        if (me.welsher_lender && me.welsher_lender !== 'HOUSE') charIds.push(String(me.welsher_lender));
+      }
+      const bizRows = (await client.query(
+        'SELECT DISTINCT district FROM businesses WHERE character_id=$1',
+        [me.id],
+      )).rows as Array<{ district?: string | null }>;
+      const dists = bizRows.map((r) => String(r.district || 'docks'));
+      const gangIds = new Set<string>();
+      if (dists.length) {
+        const dRows = (await client.query(
+          'SELECT DISTINCT holder_gang FROM districts WHERE id = ANY($1::text[]) AND holder_gang IS NOT NULL',
+          [dists],
+        )).rows as Array<{ holder_gang?: string | null }>;
+        for (const d of dRows) if (d.holder_gang) gangIds.add(String(d.holder_gang));
+      }
+      if (gangIds.size) {
+        const bonds = (await client.query(
+          "SELECT holder_character, holder_account FROM gang_war_bonds WHERE gang_id = ANY($1::text[]) AND status='active'",
+          [[...gangIds]],
+        )).rows as Array<{ holder_character?: string | null; holder_account?: string | null }>;
+        for (const b of bonds) {
+          if (b.holder_character) {
+            charIds.push(String(b.holder_character));
+          } else if (b.holder_account) {
+            const row = (await client.query(
+              'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+              [b.holder_account],
+            )).rows[0] as { id?: string } | undefined;
+            if (row?.id) charIds.push(String(row.id));
+          }
+        }
+      }
+      const uniqueIds = [...new Set(charIds.filter(Boolean))].sort();
+      for (const cid of uniqueIds) {
+        await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        prelocked.add(cid);
+      }
+      return null;
+    },
+  };
+}
+
+export function register(rawApp: FastifyInstance, { pool, auth, businessCollectLockHooks: _legacyLockHooks }: BusinessRouteDeps) {
   const app = rawApp as unknown as TypedRouteApp;
   app.post('/v1/business/:kind/buy', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.buyBusiness(ch, req.params.kind, client, h)));
-  app.post('/v1/business/collect', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.collectBusiness(ch, client, h), businessCollectLockHooks));
-  app.post('/v1/business/sweep', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.sweepSafeBusinesses(ch, client, h, {}), businessCollectLockHooks));
+  app.post('/v1/business/collect', { preHandler: auth }, async (req) => {
+    const lockHooks = createBusinessCollectLockHooks();
+    return G.withCharacter(
+      pool,
+      subOf(req),
+      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.collectBusiness(ch, client, h, lockHooks.prelocked),
+      { beforeCharacterLock: lockHooks.beforeCharacterLock },
+    );
+  });
+  app.post('/v1/business/sweep', { preHandler: auth }, async (req) => {
+    const lockHooks = createBusinessCollectLockHooks();
+    return G.withCharacter(
+      pool,
+      subOf(req),
+      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        Business.sweepSafeBusinesses(ch, client, h, { prelockedCharIds: lockHooks.prelocked }),
+      { beforeCharacterLock: lockHooks.beforeCharacterLock },
+    );
+  });
   app.post('/v1/business/upkeep', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.payBusinessUpkeep(ch, client, h)));
-  app.post('/v1/business/:id/upgrade', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.upgradeBusiness(ch, req.params.id, client, h), businessCollectLockHooks));
+  app.post('/v1/business/:id/upgrade', { preHandler: auth }, async (req) => {
+    const lockHooks = createBusinessCollectLockHooks();
+    return G.withCharacter(
+      pool,
+      subOf(req),
+      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.upgradeBusiness(ch, req.params.id, client, h, lockHooks.prelocked),
+      { beforeCharacterLock: lockHooks.beforeCharacterLock },
+    );
+  });
   app.delete('/v1/business/:id', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.shutterBusiness(ch, req.params.id, client, h)));
   app.post('/v1/business/:id/launder', { preHandler: auth }, async (req) =>
@@ -61,8 +143,16 @@ export function register(rawApp: FastifyInstance, { pool, auth, businessCollectL
   });
   app.post('/v1/business/:id/repair', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.repairTorchedBusiness(ch, req.params.id, client, h)));
-  app.post('/v1/business/:id/stock', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Business.stockBusiness(ch, req.params.id, { goodId: req.body?.goodId, drugId: req.body?.drugId }, client, h), businessCollectLockHooks));
+  app.post('/v1/business/:id/stock', { preHandler: auth }, async (req) => {
+    const lockHooks = createBusinessCollectLockHooks();
+    return G.withCharacter(
+      pool,
+      subOf(req),
+      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        Business.stockBusiness(ch, req.params.id, { goodId: req.body?.goodId, drugId: req.body?.drugId }, client, h, lockHooks.prelocked),
+      { beforeCharacterLock: lockHooks.beforeCharacterLock },
+    );
+  });
   app.post('/v1/business/:id/stock-ally', { preHandler: auth }, async (req) => {
     const owner = (await pool.query('SELECT character_id FROM businesses WHERE id=$1', [req.params.id])).rows[0];
     if (!owner) throw new G.GameError('bad_business', 'No such front.');

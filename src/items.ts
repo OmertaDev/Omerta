@@ -168,6 +168,72 @@ export function isSteelMaterialTemplate(templateId: string): boolean {
   return templateId === 'mat:scrap_steel' || templateId === 'material:salvaged_steel';
 }
 
+export async function lockMaterialStacksOrdered(
+  client: Queryable,
+  owners: readonly OwnerRef[],
+  templateIds: readonly string[],
+  quality = 'standard',
+): Promise<void> {
+  const normalizedOwners = owners.map((o) => checkOwner(o));
+  const expandedTemplates = new Set<string>();
+  for (const tpl of templateIds) {
+    if (!tpl) continue;
+    if (isSteelMaterialTemplate(tpl)) {
+      expandedTemplates.add(STEEL_MATERIAL_TEMPLATES[0]);
+      expandedTemplates.add(STEEL_MATERIAL_TEMPLATES[1]);
+    } else {
+      expandedTemplates.add(tpl);
+    }
+  }
+  const keyMap = new Map<string, { scope: OwnerRef['scope']; id: string; templateId: string }>();
+  for (const o of normalizedOwners) {
+    for (const tpl of expandedTemplates) {
+      const k = `${o.scope}\0${o.id}\0${tpl}`;
+      if (!keyMap.has(k)) keyMap.set(k, { scope: o.scope, id: o.id, templateId: tpl });
+    }
+  }
+  const tuples = [...keyMap.values()].sort((a, b) =>
+    a.scope.localeCompare(b.scope)
+    || a.id.localeCompare(b.id)
+    || a.templateId.localeCompare(b.templateId),
+  );
+  for (const t of tuples) {
+    await client.query(
+      `INSERT INTO item_stacks (owner_scope, owner_id, template_id, quality, quantity)
+       VALUES ($1, $2, $3, $4, 0)
+       ON CONFLICT (owner_scope, owner_id, template_id, quality) DO NOTHING`,
+      [t.scope, t.id, t.templateId, quality],
+    );
+    await client.query(
+      `SELECT quantity
+         FROM item_stacks
+        WHERE owner_scope=$1 AND owner_id=$2 AND template_id=$3 AND quality=$4
+          FOR UPDATE`,
+      [t.scope, t.id, t.templateId, quality],
+    );
+  }
+}
+
+export async function transferMaterial(
+  client: Queryable,
+  fromOwner: OwnerRef,
+  toOwner: OwnerRef,
+  templateId: string,
+  qty: number,
+  opts: { quality?: string; allowSteelAlias?: boolean } = {},
+): Promise<void> {
+  const quality = opts.quality ?? 'standard';
+  const from = checkOwner(fromOwner);
+  const to = checkOwner(toOwner);
+  await lockMaterialStacksOrdered(client, [from, to], [templateId], quality);
+  if (opts.allowSteelAlias && isSteelMaterialTemplate(templateId)) {
+    await consumeSteelMaterial(client, from, templateId, qty, quality);
+  } else {
+    await consumeMaterial(client, from, templateId, qty, quality);
+  }
+  await grantMaterial(client, to, templateId, qty, quality);
+}
+
 export async function consumeSteelMaterial(
   client: Queryable,
   owner: OwnerRef,

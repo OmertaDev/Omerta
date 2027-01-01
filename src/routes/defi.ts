@@ -84,7 +84,13 @@ const CANONICAL_CHAIN_META: Readonly<Record<number, { name: string; explorerBase
   [INK_CHAIN_ID]: { name: 'Ink', explorerBaseUrl: INK_EXPLORER_URL },
 };
 const HASH_RE = /^0x[0-9a-f]{64}$/i;
+const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
 const ZERO_HASH = '0x' + '0'.repeat(64);
+const CANONICAL_WORK_ESCROW_STABLECOIN: Readonly<Record<number, `0x${string}`>> = {
+  [INK_CHAIN_ID]: '0x2D270e6886d130D724215A266106e6832161EAEd',
+  [ROBINHOOD_CHAIN_ID]: '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168',
+  [ETHEREUM_CHAIN_ID]: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+};
 const DEFI_CACHE_TTL_MS = 10_000;
 const MIN_STAKE_WEI = 10n ** 18n;
 
@@ -180,6 +186,10 @@ const GOVERNANCE_PROBE_ABI = parseAbi([
   'function poolManager() view returns (address)',
   'function manager() view returns (address)',
   'function source() view returns (address)',
+  'function treasury() view returns (address)',
+  'function launchGate() view returns (address)',
+  'function USDC() view returns (address)',
+  'function RESTRICTED_OMR() view returns (address)',
 ]);
 
 const OWNER_ARTIFACTS = new Set([
@@ -208,8 +218,14 @@ const IMMUTABLE_ARTIFACTS = new Set([
   'OmertaSwapRouterV2',
   'OmertaMarketStateV2',
   'OmertaPositionManagerV2',
+  'OmertaPositionDescriptorV2',
+  'OmertaGenesisCoordinatorV2',
+  'OmertaGuardedAuction',
   'OmertaArbitrageV2',
   'OmertaCreate1AnchorV2',
+  'OmertaWorkEscrowV2',
+  'OmertaStreetDeedAccountV2',
+  'OmertaStreetDeedSettlementV2',
 ]);
 
 const PAUSABLE_ARTIFACTS = new Set([
@@ -454,6 +470,7 @@ async function verifyOwnerAtBlock(
   governanceSafe: `0x${string}` | null,
   manifestMap: Map<string, `0x${string}`>,
   blockNumber: bigint,
+  chainId: number | null,
 ): Promise<boolean | null> {
   if (!governanceSafe) return null;
   if (OWNER_ARTIFACTS.has(entry.artifact)) {
@@ -478,7 +495,11 @@ async function verifyOwnerAtBlock(
   }
   if (IMMUTABLE_ARTIFACTS.has(entry.artifact)) {
     // Ownerless immutable contracts: verify immutable wiring against manifest where applicable.
-    if (entry.artifact === 'OmertaHookV2' || entry.artifact === 'OmertaPositionManagerV2') {
+    if (
+      entry.artifact === 'OmertaHookV2'
+      || entry.artifact === 'OmertaPositionManagerV2'
+      || entry.artifact === 'OmertaPositionDescriptorV2'
+    ) {
       const expectedMgr = manifestMap.get('OmertaPoolManagerV2');
       if (!expectedMgr) return true;
       try {
@@ -486,6 +507,69 @@ async function verifyOwnerAtBlock(
           address: entry.address, abi: GOVERNANCE_PROBE_ABI, functionName: 'poolManager', blockNumber,
         }));
         return isAddress(actual) && lower(actual) === lower(expectedMgr);
+      } catch {
+        return false;
+      }
+    }
+    if (entry.artifact === 'OmertaGenesisCoordinatorV2') {
+      try {
+        const actualTreasury = String(await client.readContract({
+          address: entry.address, abi: GOVERNANCE_PROBE_ABI, functionName: 'treasury', blockNumber,
+        }));
+        if (!isAddress(actualTreasury) || lower(actualTreasury) !== lower(governanceSafe)) return false;
+        const expectedMgr = manifestMap.get('OmertaPoolManagerV2');
+        if (!expectedMgr) return true;
+        const actualMgr = String(await client.readContract({
+          address: entry.address, abi: GOVERNANCE_PROBE_ABI, functionName: 'poolManager', blockNumber,
+        }));
+        return isAddress(actualMgr) && lower(actualMgr) === lower(expectedMgr);
+      } catch {
+        return false;
+      }
+    }
+    if (entry.artifact === 'OmertaGuardedAuction') {
+      const expectedCoord = manifestMap.get('OmertaGenesisCoordinatorV2');
+      if (!expectedCoord) return true;
+      try {
+        const actual = String(await client.readContract({
+          address: entry.address, abi: GOVERNANCE_PROBE_ABI, functionName: 'launchGate', blockNumber,
+        }));
+        return isAddress(actual) && lower(actual) === lower(expectedCoord);
+      } catch {
+        return false;
+      }
+    }
+    if (entry.artifact === 'OmertaWorkEscrowV2') {
+      try {
+        const actualUsdc = String(await client.readContract({
+          address: entry.address, abi: GOVERNANCE_PROBE_ABI, functionName: 'USDC', blockNumber,
+        }));
+        if (!isAddress(actualUsdc) || lower(actualUsdc) === ZERO_ADDR) return false;
+        const expectedUsdc = chainId != null ? CANONICAL_WORK_ESCROW_STABLECOIN[chainId] : undefined;
+        return expectedUsdc ? lower(actualUsdc) === lower(expectedUsdc) : true;
+      } catch {
+        return false;
+      }
+    }
+    if (entry.artifact === 'OmertaStreetDeedAccountV2') {
+      // ERC-6551 TBA implementation contract has no NFT footer (address(this) == _SELF), so owner() returns address(0).
+      try {
+        const actual = String(await client.readContract({
+          address: entry.address, abi: GOVERNANCE_PROBE_ABI, functionName: 'owner', blockNumber,
+        }));
+        return isAddress(actual) && lower(actual) === ZERO_ADDR;
+      } catch {
+        return false;
+      }
+    }
+    if (entry.artifact === 'OmertaStreetDeedSettlementV2') {
+      const expectedOmr = manifestMap.get('OmertaRestrictedOMRV2');
+      if (!expectedOmr) return true;
+      try {
+        const actual = String(await client.readContract({
+          address: entry.address, abi: GOVERNANCE_PROBE_ABI, functionName: 'RESTRICTED_OMR', blockNumber,
+        }));
+        return isAddress(actual) && lower(actual) === lower(expectedOmr);
       } catch {
         return false;
       }
@@ -625,7 +709,7 @@ export async function readLiveMarketV2Rpc(options: {
       }
       // 2. Ownership / immutable binding verification pinned to bn
       if (merged.shaVerified && merged.governanceSafe) {
-        contracts[i].ownerVerified = await verifyOwnerAtBlock(client, entry, merged.governanceSafe, manifestByArtifact, bn);
+        contracts[i].ownerVerified = await verifyOwnerAtBlock(client, entry, merged.governanceSafe, manifestByArtifact, bn, merged.chainId);
       }
       // 3. Paused state on pausable contracts
       if (PAUSABLE_ARTIFACTS.has(entry.artifact)) {
@@ -958,7 +1042,7 @@ function assembleDefiSnapshot(params: {
     },
     swap: {
       available: Boolean(swapCfg && isLive),
-      buyAndStakeAvailable: Boolean(swapCfg && isLive && liveRpc?.staking?.active === true && liveRpc?.staking?.paused !== true),
+      buyAndStakeAvailable: Boolean(swapCfg && swapCfg.ethStaking && isLive && liveRpc?.staking?.active === true && liveRpc?.staking?.paused !== true),
       router: swapCfg && isLive ? swapCfg.router.address : null,
       omr: swapCfg && isLive ? swapCfg.omr.address : null,
       quotePath: '/v1/swap/quote',
@@ -1256,10 +1340,9 @@ export async function preparePublicDefiAction(
     }
   }
 
-  const [active, paused, currentEpochRaw, balanceRaw, allowanceRaw, isRecipRaw, operatorRoleRaw, holderHashRaw, userCode] = await defiRpc(() => Promise.all([
+  const [active, paused, balanceRaw, allowanceRaw, isRecipRaw, operatorRoleRaw, holderHashRaw, userCode] = await defiRpc(() => Promise.all([
     client.readContract({ address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'active', blockNumber: bn }),
     client.readContract({ address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'paused', blockNumber: bn }),
-    client.readContract({ address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'currentEpoch', blockNumber: bn }),
     client.readContract({ address: omrEntry.address, abi: TOKEN_ABI, functionName: 'balanceOf', args: [walletAddr], blockNumber: bn }),
     client.readContract({ address: omrEntry.address, abi: TOKEN_ABI, functionName: 'allowance', args: [walletAddr, stakingEntry.address], blockNumber: bn }),
     client.readContract({ address: omrEntry.address, abi: TOKEN_ABI, functionName: 'isRecipient', args: [walletAddr], blockNumber: bn }),
@@ -1270,7 +1353,13 @@ export async function preparePublicDefiAction(
 
   const isActive = Boolean(active);
   const isPaused = Boolean(paused);
-  const currentEpoch = BigInt(String(currentEpochRaw || 0n));
+  // OmertaEthStakingV2.currentEpoch() reverts Inactive() when active == false; gate on isActive
+  // so pre-activation prepare requests reach the 400 defi_paused check instead of 503 defi_unavailable.
+  const currentEpoch = isActive
+    ? BigInt(String(await defiRpc(() => client.readContract({
+      address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'currentEpoch', blockNumber: bn,
+    })) || 0n))
+    : 0n;
   const balance = BigInt(String(balanceRaw || 0n));
   const allowance = BigInt(String(allowanceRaw || 0n));
   const isRecipient = Boolean(isRecipRaw);
@@ -1367,7 +1456,9 @@ export async function preparePublicDefiAction(
     const amountWei = body.amountOmr != null && String(body.amountOmr).trim() !== ''
       ? parseOmrAmountStrict(body.amountOmr)
       : principal;
-    if (amountWei < MIN_STAKE_WEI) throw new GameError('defi_input', 'Minimum stake is 1 OMR.');
+    if (amountWei < MIN_STAKE_WEI && amountWei !== principal) {
+      throw new GameError('defi_input', 'Minimum partial relock is 1 OMR.');
+    }
     if (amountWei > principal) throw new GameError('defi_balance', 'Requested relock exceeds lock principal.');
     functionName = 'relock';
     args = [lockId, amountWei];

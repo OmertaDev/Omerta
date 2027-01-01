@@ -15,8 +15,8 @@ import * as HotLoot from '../hotloot.ts';
 import * as WorldGraph from '../worldgraph.ts';
 import * as Items from '../items.ts';
 import { agentTurn } from '../agentturn.ts';
-import { businessCollectLockHooks, territoryBondLockHooks } from '../agent-dispatch.ts';
-import { DISTRICTS, dayOf, jailed, hospitalized, safeHoused, levelOf } from '../rules.ts';
+import { collectWarBondLockHooks, createConvoyCollectLockHooks } from '../agent-dispatch.ts';
+import { DISTRICTS, dayOf, jailed, hospitalized, safeHoused, witproActive, levelOf } from '../rules.ts';
 import { isDbDown } from '../dbhealth.ts';
 import { reportUnhandledError } from '../observability.ts';
 
@@ -649,7 +649,7 @@ async function buildWorldBoard(
     });
   }
 
-  const actorBlocked = jailed(ch) || hospitalized(ch);
+  const actorBlocked = jailed(ch) || hospitalized(ch) || safeHoused(ch) || witproActive(ch);
   const charStats = (character.stats && typeof character.stats === 'object' ? character.stats : {}) as Record<string, number>;
   // Ensure ready gym training appears if eligible and not already emitted.
   if (!actorBlocked && Number(character.trainSeconds || 0) <= 0 && Number(character.energy || 0) >= 5
@@ -730,7 +730,7 @@ async function buildWorldBoard(
           ...(canComplete && executionId ? { executionIdentity: { executionId } } : {}),
         });
       }
-      if (m.instanceId) {
+      if (m.instanceId && !actorBlocked) {
         const cancelExecId = signExecutionId(accId, charId, 'myx', [gid, String(m.instanceId)], true);
         if (cancelExecId) {
           pushCommand({
@@ -1082,15 +1082,19 @@ async function dispatchSignedCommand(
     case 'hs':
       return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
         Hustle.advanceHustle(ch, client, h, undefined));
-    case 'bc':
+    case 'bc': {
+      const hooks = collectWarBondLockHooks({ includeBusinesses: true, includeWelsher: true });
       return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-        Business.collectBusiness(ch, client, h), businessCollectLockHooks);
+        Business.collectBusiness(ch, client, h, hooks.prelocked || null), hooks);
+    }
     case 'bu':
       return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
         Business.payBusinessUpkeep(ch, client, h));
-    case 'tc':
+    case 'tc': {
+      const hooks = collectWarBondLockHooks({ includeOwnGang: true, includeWelsher: false });
       return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-        Territory.collectTerritory(ch, client, h), territoryBondLockHooks);
+        Territory.collectTerritory(ch, client, h, hooks.prelocked || null), hooks);
+    }
     case 'tu':
       return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
         Territory.payTerritoryUpkeep(ch, client, h));
@@ -1118,9 +1122,17 @@ async function dispatchSignedCommand(
     case 'gs':
       return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
         E.sellGood(ch, strArg(0), intArg(1), client, h));
-    case 'cv':
-      return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-        Convoy.collectConvoy(ch, strArg(0), client, h));
+    case 'cv': {
+      const convoyId = strArg(0);
+      const hooks = createConvoyCollectLockHooks(convoyId);
+      return G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        const ct = (await client.query('SELECT escort_id FROM convoy_contracts WHERE convoy_id=$1', [convoyId])).rows[0] as { escort_id?: string | null } | undefined;
+        if (ct?.escort_id && hooks.prelocked && !hooks.prelocked.has(String(ct.escort_id))) {
+          throw new G.GameError('contention', 'Convoy escort shifted — retry.');
+        }
+        return Convoy.collectConvoy(ch, convoyId, client, h);
+      }, hooks);
+    }
     case 'my0':
       return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike) =>
         WorldGraph.startMysteryInstance(client, accountId, ch, strArg(0)));
@@ -1136,8 +1148,25 @@ async function dispatchSignedCommand(
         WorldGraph.completeMysteryNode(client, accountId, ch, graphId, node.id, node.interactionId));
     }
     case 'myx':
-      return G.withCharacter(pool, accountId, (_ch: CharacterRecord, client: PoolClientLike) =>
-        WorldGraph.cancelMysteryInstance(client, accountId, strArg(0), strArg(1)));
+      return G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike) => {
+        const graphId = strArg(0);
+        const instanceId = strArg(1);
+        const instRow = (await client.query<{ owner_scope: string; owner_id: string }>(
+          `SELECT owner_scope, owner_id FROM mystery_instances
+            WHERE id=$1 AND authority_account_id=$2 AND graph_id=$3 AND status='active'`,
+          [instanceId, accountId, graphId],
+        )).rows[0];
+        const isHistoricalDeadOwner = Boolean(
+          instRow
+          && instRow.owner_scope === 'character'
+          && String(instRow.owner_id) !== String(ch.id)
+          && !(await client.query('SELECT 1 FROM characters WHERE id=$1 AND alive', [instRow.owner_id])).rows[0],
+        );
+        if (!isHistoricalDeadOwner) {
+          G.assertStreetActor(ch, { msgs: { jailed: 'Cannot abandon a mystery from lockup.' } });
+        }
+        return WorldGraph.cancelMysteryInstance(client, accountId, graphId, instanceId);
+      });
     case 'rc':
       return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
         WorldGraph.executeCraftRecipe(client, accountId, ch, h, strArg(0)));

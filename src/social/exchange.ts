@@ -6,8 +6,24 @@ import { takeHouse, uid } from './shared.ts';
 
 // ═══════════════════ THE EXCHANGE (§5.4 — escrowed order book) ═══════════════════
 const KIND_OK = ['cb', 'ammo', 'item'];
-const PG_INT4_MAX = 2147483647;
 const MAX_EXCHANGE_LISTINGS = 10;
+const EXCHANGE_MAX_UNIT_PRICE_AMMO = 250;
+const EXCHANGE_MAX_UNIT_PRICE_CB = 10_000;
+const EXCHANGE_ITEM_PRICE_MULT = 5;
+const EXCHANGE_ITEM_PRICE_FLOOR_CAP = 2_000;
+
+function parseStrictPositiveInt(raw: DomainValue): number | null {
+  if (typeof raw === 'boolean' || Array.isArray(raw) || (typeof raw !== 'number' && typeof raw !== 'string')) return null;
+  if (typeof raw === 'string' && raw.trim() === '') return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n >= 1 ? n : null;
+}
+
+function maxExchangeUnitPriceOf(kind: DomainValue, itemDef: DomainValue): number {
+  if (kind === 'ammo') return EXCHANGE_MAX_UNIT_PRICE_AMMO;
+  if (kind === 'cb') return EXCHANGE_MAX_UNIT_PRICE_CB;
+  return Math.max(EXCHANGE_ITEM_PRICE_FLOOR_CAP, Math.floor(Number(itemDef?.cost || 200) * EXCHANGE_ITEM_PRICE_MULT));
+}
 
 const lotName = (kind: DomainValue, itemId: DomainValue) => kind === 'ammo' ? 'rounds'
   : kind === 'cb' ? 'crates'
@@ -21,13 +37,15 @@ export async function listItem(ch: CharacterRecord, kind: DomainValue, itemId: D
     hosp: 'Finish recovering before listing on the Exchange.',
   } });
   if (!KIND_OK.includes(kind)) throw new GameError('bad_kind', 'Sellable: cb, ammo, item. Product moves on the street, not the board.');
-  const n = Math.floor(Number(qty));
-  if (!Number.isSafeInteger(n) || n < 1) throw new GameError('qty', 'Say how many you are selling.');
-  const price = Math.floor(Number(unitPrice));
-  if (!Number.isSafeInteger(price) || price < 1 || price > PG_INT4_MAX || !Number.isSafeInteger(price * n)) {
-    throw new GameError('price', 'Name a price — at least $1 a unit.');
+  const n = parseStrictPositiveInt(qty);
+  if (n === null) throw new GameError('qty', 'Say how many you are selling.');
+  const itemDef = kind === 'item' ? CONSUMABLES.find((c: DomainValue) => c.id === itemId) : null;
+  if (kind === 'item' && !itemDef) throw new GameError('bad_item', 'No such item.');
+  const maxUnitPrice = maxExchangeUnitPriceOf(kind, itemDef);
+  const price = parseStrictPositiveInt(unitPrice);
+  if (price === null || price > maxUnitPrice || !Number.isSafeInteger(price * n)) {
+    throw new GameError('price', `Unit price must be between $1 and ${usd(maxUnitPrice)} for ${lotName(kind, itemId)}.`);
   }
-  if (kind === 'item' && !CONSUMABLES.find((c: DomainValue) => c.id === itemId)) throw new GameError('bad_item', 'No such item.');
   const openCount = Number((await client.query<{ n: string | number }>(
     'SELECT COUNT(*)::int AS n FROM listings WHERE seller_character=$1',
     [ch.id],

@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // LOAN SHARKING — the Shylock (design omerta-loan-sharking-design.md). The game's first player-to-
 import crypto from 'node:crypto';
-import { GameError, bumpMastery, ledger, notify, bus, track } from './game.ts';
+import { GameError, assertNotBleeding, bumpMastery, ledger, notify, bus, track } from './game.ts';
 import { LOAN, loanVig, loanOwed, paperTake, M3, EXCHANGE, carCollateralValue, levelOf, HONOR, jailed, hospitalized, safeHoused, witproActive, usd } from './rules.ts';
 import { logCarCollect } from './collection.ts';
 import { bumpHonor, sqlHonorDelta } from './honor.ts';
@@ -10,6 +10,52 @@ import { postBounty, refundPot } from './social/contracts.ts';
 const uid = () => crypto.randomUUID();
 const isWanted = (ch: CharacterRecord) => ch.wanted_until && new Date(ch.wanted_until) > new Date();
 const SECURED_LOAN_MAX = Number((LOAN as DomainValue).SECURED_MAX || 25_000_000);
+const MAX_OMR_COLLATERAL_LTV_MULT = 10;
+
+const welsherInheritedKey = (borrowerId: DomainValue, lenderId: DomainValue) =>
+  `welsher_inherited:${String(borrowerId)}:${String(lenderId)}`;
+
+async function isAgentAccount(client: PoolClientLike, accountId: DomainValue): Promise<boolean> {
+  if (!accountId) return false;
+  const r = (await client.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [accountId])).rows[0];
+  return Boolean(r?.agent_flag);
+}
+
+async function readInheritedWelsherAmount(client: PoolClientLike, borrowerId: DomainValue, lenderId: DomainValue): Promise<number> {
+  const row = (await client.query(
+    'SELECT props FROM telemetry WHERE id=$1',
+    [welsherInheritedKey(borrowerId, lenderId)],
+  )).rows[0];
+  if (!row?.props) return 0;
+  try {
+    const parsed = typeof row.props === 'object' ? row.props : JSON.parse(String(row.props));
+    return Math.max(0, Math.floor(Number(parsed?.inheritedAmount || 0)));
+  } catch {
+    return 0;
+  }
+}
+
+async function setInheritedWelsherAmount(client: PoolClientLike, borrowerId: DomainValue, lenderId: DomainValue, amount: number): Promise<void> {
+  const key = welsherInheritedKey(borrowerId, lenderId);
+  const next = Math.max(0, Math.floor(Number(amount || 0)));
+  if (next <= 0) {
+    await client.query('DELETE FROM telemetry WHERE id=$1', [key]);
+    return;
+  }
+  await client.query(
+    `INSERT INTO telemetry (id, account_id, event, props, at)
+     VALUES ($1, NULL, 'welsher_inherited', $2, now())
+     ON CONFLICT (id) DO UPDATE SET props=EXCLUDED.props, at=now()`,
+    [key, JSON.stringify({ borrowerId: String(borrowerId), lenderId: String(lenderId), inheritedAmount: next })],
+  );
+}
+
+async function addInheritedWelsherAmount(client: PoolClientLike, borrowerId: DomainValue, lenderId: DomainValue, delta: number): Promise<void> {
+  const d = Math.max(0, Math.floor(Number(delta || 0)));
+  if (d <= 0) return;
+  const cur = await readInheritedWelsherAmount(client, borrowerId, lenderId);
+  await setInheritedWelsherAmount(client, borrowerId, lenderId, cur + d);
+}
 
 async function isCarOnActiveConvoy(client: PoolClientLike, carId: string): Promise<boolean> {
   return Boolean((await client.query(
@@ -415,6 +461,10 @@ export async function offerLoan(ch: CharacterRecord, body: DomainValue, client: 
   if (hours < LOAN.TERM_MIN_H || hours > LOAN.TERM_MAX_H) throw new GameError('hours', `Terms run ${LOAN.TERM_MIN_H}–${LOAN.TERM_MAX_H} hours.`);
   if (collateralMin > maxCollateral) throw new GameError('collateral', `Collateral tops out at ${usd(maxCollateral)}.`);
   if (collateralOmr > LOAN.COLLATERAL_OMR_MAX) throw new GameError('collateral_omr', `A $OMR pledge demand tops out at ${LOAN.COLLATERAL_OMR_MAX} $OMR.`);
+  if (collateralOmr > 0 && collateralOmr * EXCHANGE.RATE > amount * MAX_OMR_COLLATERAL_LTV_MULT) {
+    const maxOmrForPrincipal = Math.floor((amount * MAX_OMR_COLLATERAL_LTV_MULT) / EXCHANGE.RATE);
+    throw new GameError('collateral_omr', `A $OMR pledge on a ${usd(amount)} loan tops out at ${maxOmrForPrincipal} $OMR (${MAX_OMR_COLLATERAL_LTV_MULT}× principal cap).`);
+  }
   if (amount > LOAN.MAX) {
     const minCollat = Math.ceil(amount * 0.5);
     const collatVal = collateralMin + collateralOmr * EXCHANGE.RATE;
@@ -425,8 +475,14 @@ export async function offerLoan(ch: CharacterRecord, body: DomainValue, client: 
   let offeredTo: DomainValue = null;
   if (body?.to) {
     if (body.to === ch.id) throw new GameError('own', "You can't lend to yourself.");
-    const b = (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [body.to])).rows[0];
+    const b = (await client.query('SELECT id, account_id FROM characters WHERE id=$1 AND alive', [body.to])).rows[0];
     if (!b) throw new GameError('no_borrower', 'No such borrower on the streets.');
+    if (collateralOmr > 0) {
+      const targetIsAgent = await isAgentAccount(client, b.account_id);
+      if (Boolean(h.acct?.agent_flag) !== targetIsAgent) {
+        throw new GameError('agent_collateral', 'Autonomous agents and human accounts cannot pledge $OMR collateral across cohorts.');
+      }
+    }
     offeredTo = b.id;
   }
   if (Number(ch.cash) < amount) throw new GameError('cash', 'You can’t front what you don’t have.');
@@ -463,6 +519,10 @@ export async function requestCollateralLoan(ch: CharacterRecord, body: DomainVal
   }
   if (hours < LOAN.TERM_MIN_H || hours > LOAN.TERM_MAX_H) throw new GameError('hours', `Terms run ${LOAN.TERM_MIN_H}–${LOAN.TERM_MAX_H} hours.`);
   if (collateralOmr > LOAN.COLLATERAL_OMR_MAX) throw new GameError('collateral_omr', `A $OMR pledge tops out at ${LOAN.COLLATERAL_OMR_MAX} $OMR.`);
+  if (collateralOmr > 0 && collateralOmr * EXCHANGE.RATE > principal * MAX_OMR_COLLATERAL_LTV_MULT) {
+    const maxOmrForPrincipal = Math.floor((principal * MAX_OMR_COLLATERAL_LTV_MULT) / EXCHANGE.RATE);
+    throw new GameError('collateral_omr', `A $OMR pledge on a ${usd(principal)} loan request tops out at ${maxOmrForPrincipal} $OMR (${MAX_OMR_COLLATERAL_LTV_MULT}× principal cap).`);
+  }
   if (!carId && collateralOmr <= 0) throw new GameError('collateral', 'Pledge a garage car or liquid $OMR to post a secured loan request.');
   const active = Number((await client.query("SELECT COUNT(*) n FROM loans WHERE borrower_character=$1 AND status='active'", [ch.id])).rows[0].n);
   if (active >= LOAN.MAX_ACTIVE) throw new GameError('maxed', 'Clear the debt you have before requesting another.');
@@ -571,6 +631,12 @@ export async function fundLoanRequest(lender: CharacterRecord, borrower: Charact
   const dueAt = new Date(Date.now() + hours * 3600 * 1000);
   const loanId = uid();
   const pledgeOmr = Math.floor(Number(reqRow.collateral_omr) || 0);
+  if (pledgeOmr > 0) {
+    const borrowerIsAgent = await isAgentAccount(client, borrower.account_id);
+    if (Boolean(h.acct?.agent_flag) !== borrowerIsAgent) {
+      throw new GameError('agent_collateral', 'Autonomous agents and human accounts cannot fund $OMR-collateralized loan requests across cohorts.');
+    }
+  }
   lender.cash = Number(lender.cash) - principal;
   borrower.cash = Number(borrower.cash) + principal;
   await client.query("UPDATE collateral_loan_requests SET status='funded' WHERE id=$1", [requestId]);
@@ -629,6 +695,7 @@ export async function takeLoan(ch: CharacterRecord, loanId: DomainValue, carId: 
   const loan = (await client.query('SELECT * FROM loans WHERE id=$1 FOR UPDATE', [loanId])).rows[0];
   if (!loan || loan.status !== 'open') throw new GameError('gone', 'That offer is off the table.');
   if (loan.lender_character === ch.id) throw new GameError('own', "You can't take your own money.");
+  if (loan.lender_character) await assertNotBleeding(client, loan.lender_character, "They're bleeding out — wait until the street settles.");
   if (loan.offered_to && loan.offered_to !== ch.id) throw new GameError('directed', 'That offer is spoken for — it names another borrower.');
   if (ch.welsher || Number(ch.welsher_debt || 0) > 0) throw new GameError('welsher', 'Nobody lends to a welsher. Square your name first.');
   const active = Number((await client.query("SELECT COUNT(*) n FROM loans WHERE borrower_character=$1 AND status='active'", [ch.id])).rows[0].n);
@@ -652,6 +719,11 @@ export async function takeLoan(ch: CharacterRecord, loanId: DomainValue, carId: 
   }
   const pledgeOmr = Math.floor(Number(loan.collateral_omr) || 0);
   if (pledgeOmr > 0) {
+    const lenderAcctRow = (await client.query('SELECT account_id FROM characters WHERE id=$1', [loan.lender_character])).rows[0];
+    const lenderIsAgent = await isAgentAccount(client, lenderAcctRow?.account_id);
+    if (Boolean(h.acct?.agent_flag) !== lenderIsAgent) {
+      throw new GameError('agent_collateral', 'Autonomous agents and human accounts cannot pledge $OMR collateral across cohorts.');
+    }
     if (Math.floor(Number(h.acct.omr)) < pledgeOmr)
       throw new GameError('omr', `That offer wants a ${pledgeOmr} $OMR pledge — you hold ${Math.floor(Number(h.acct.omr))} liquid.`);
     h.acct.omr = Number(h.acct.omr) - pledgeOmr;
@@ -749,22 +821,61 @@ export async function collectLoan(ch: CharacterRecord, borrower: DomainValue, lo
     await payVig(client, h.ledger, vig); // step 5: the vig splits — half → the buyback pool, half → the house window
   }
   let carSeized: DomainValue = null;
+  let carEstateNet = 0;
   if (loan.collateral_car) {
-    await client.query('UPDATE cars SET character_id=$2, pledged=false, race_limit=NULL, pink_slip=false, nos=0 WHERE id=$1', [loan.collateral_car, ch.id]); // clear race flags on seizure (lender consent)
-    await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [borrower.id, loan.collateral_car]);
-    if (String(borrower.getaway_car_id || '') === String(loan.collateral_car)) borrower.getaway_car_id = null;
-    await logCarCollect(client, ch.id, loan.collateral_car); // THE COLLECTION
-    if (h.victimOwned?.cars) h.victimOwned.cars = h.victimOwned.cars.filter((c: DomainValue) => c.id !== loan.collateral_car);
-    if (h.owned?.cars && !h.owned.cars.some((x: DomainValue) => x.id === loan.collateral_car)) {
-      const row = (await client.query('SELECT * FROM cars WHERE id=$1', [loan.collateral_car])).rows[0];
-      if (row) h.owned.cars.push(row);
+    if (loan.inherited) {
+      // R2-H6-001: Inherited collateral car cannot transfer at 0% estate tax — impound & credit 25% estate-taxed proceeds via fence.
+      const carRow = (await client.query(
+        'SELECT id, model_id, trim_id, dmg FROM cars WHERE id=$1 AND character_id=$2 AND NOT minted_onchain FOR UPDATE',
+        [loan.collateral_car, borrower.id],
+      )).rows[0];
+      if (carRow) {
+        const carVal = carCollateralValue(carRow.model_id, carRow.trim_id, carRow.dmg);
+        carEstateNet = Math.floor(carVal * 0.25);
+        await client.query('DELETE FROM cars WHERE id=$1', [carRow.id]);
+        await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [borrower.id, carRow.id]);
+        if (String(borrower.getaway_car_id || '') === String(carRow.id)) borrower.getaway_car_id = null;
+        if (h.victimOwned?.cars) h.victimOwned.cars = h.victimOwned.cars.filter((c: DomainValue) => c.id !== carRow.id);
+        ch.cash = Number(ch.cash) + carEstateNet;
+        await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: carEstateNet, reason: 'fence', counterparty: borrower.id });
+      }
+    } else {
+      await client.query('UPDATE cars SET character_id=$2, pledged=false, race_limit=NULL, pink_slip=false, nos=0 WHERE id=$1', [loan.collateral_car, ch.id]); // clear race flags on seizure (lender consent)
+      await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [borrower.id, loan.collateral_car]);
+      if (String(borrower.getaway_car_id || '') === String(loan.collateral_car)) borrower.getaway_car_id = null;
+      await logCarCollect(client, ch.id, loan.collateral_car); // THE COLLECTION
+      if (h.victimOwned?.cars) h.victimOwned.cars = h.victimOwned.cars.filter((c: DomainValue) => c.id !== loan.collateral_car);
+      if (h.owned?.cars && !h.owned.cars.some((x: DomainValue) => x.id === loan.collateral_car)) {
+        const row = (await client.query('SELECT * FROM cars WHERE id=$1', [loan.collateral_car])).rows[0];
+        if (row) h.owned.cars.push(row);
+      }
+      carSeized = loan.collateral_car;
     }
-    carSeized = loan.collateral_car;
   }
-  const omrSeized = Math.floor(Number(loan.collateral_omr) || 0);
-  if (omrSeized > 0) {
-    h.acct.omr = Number(h.acct.omr) + omrSeized;
-    await h.ledger(client, { accountId: ch.account_id, currency: 'omr', amount: omrSeized, reason: 'loan:seize:omr', counterparty: borrower.id });
+  const rawOmrSeized = Math.floor(Number(loan.collateral_omr) || 0);
+  let omrSeized = 0;
+  if (rawOmrSeized > 0) {
+    const borrowerIsAgent = await isAgentAccount(client, borrower.account_id);
+    const lenderIsAgent = Boolean(h.acct?.agent_flag);
+    if (borrowerIsAgent !== lenderIsAgent) {
+      // R2-H6-003 defense-in-depth: never transfer $OMR across agent/human cohorts on default — burn escrow cleanly.
+      await h.ledger(client, { accountId: ch.account_id, currency: 'omr', amount: rawOmrSeized, reason: 'loan:seize:omr', counterparty: borrower.id });
+      await h.ledger(client, { accountId: ch.account_id, currency: 'omr', amount: -rawOmrSeized, reason: 'death:duty', counterparty: borrower.id });
+    } else if (loan.inherited) {
+      // R2-H6-001: Apply 75% estate tax burn on inherited $OMR collateral seizure.
+      const omrTax = Math.floor(rawOmrSeized * 0.75);
+      const omrNet = rawOmrSeized - omrTax;
+      h.acct.omr = Number(h.acct.omr) + omrNet;
+      omrSeized = omrNet;
+      await h.ledger(client, { accountId: ch.account_id, currency: 'omr', amount: rawOmrSeized, reason: 'loan:seize:omr', counterparty: borrower.id });
+      if (omrTax > 0) {
+        await h.ledger(client, { accountId: ch.account_id, currency: 'omr', amount: -omrTax, reason: 'death:duty', counterparty: borrower.id });
+      }
+    } else {
+      h.acct.omr = Number(h.acct.omr) + rawOmrSeized;
+      omrSeized = rawOmrSeized;
+      await h.ledger(client, { accountId: ch.account_id, currency: 'omr', amount: rawOmrSeized, reason: 'loan:seize:omr', counterparty: borrower.id });
+    }
   }
   const shortfall = Math.max(0, owed - collected);
   if (shortfall > 0) {
@@ -773,6 +884,9 @@ export async function collectLoan(ch: CharacterRecord, borrower: DomainValue, lo
        ON CONFLICT (borrower_id, lender_id) DO UPDATE SET amount = welsher_debts.amount + EXCLUDED.amount`,
       [borrower.id, ch.id, shortfall],
     );
+    if (loan.inherited) {
+      await addInheritedWelsherAmount(client, borrower.id, ch.id, shortfall);
+    }
     const prevDebt = Math.floor(Number(borrower.welsher_debt || 0));
     const keepLender = prevDebt > 0 && borrower.welsher_lender ? borrower.welsher_lender : ch.id;
     borrower.welsher_debt = prevDebt + shortfall;
@@ -786,11 +900,11 @@ export async function collectLoan(ch: CharacterRecord, borrower: DomainValue, lo
     await client.query('DELETE FROM vouches WHERE (voucher_account=$1 AND target_account=$2) OR target_account=$2', [ch.account_id, borrower.account_id]);
   }
   await client.query("UPDATE loans SET status='collected', for_sale=NULL WHERE id=$1", [loanId]);
-  await h.notify(client, borrower.id, 'loan_collected', { by: ch.name, seized: collected, shortfall, car: !!carSeized, omr: omrSeized, wanted: true });
+  await h.notify(client, borrower.id, 'loan_collected', { by: ch.name, seized: collected, shortfall, car: !!carSeized || carEstateNet > 0, omr: omrSeized, wanted: true });
   try { await bumpMastery(client, h, ch, 'muscle', 'loan_collect'); } catch { /* non-blocking trade XP */ }
   bus.emit('streets', { type: 'welsher', who: borrower.name, by: ch.name });
-  await track(client, ch.account_id, 'loan_collect', { seized: collected, shortfall, car: !!carSeized });
-  return { ok: true, seized: collected, toLender, vig, shortfall, carSeized, omrSeized,
+  await track(client, ch.account_id, 'loan_collect', { seized: collected, shortfall, car: !!carSeized || carEstateNet > 0 });
+  return { ok: true, seized: collected, toLender, vig, shortfall, carSeized, ...(carEstateNet > 0 ? { carEstateNet } : {}), omrSeized,
     welsherDebt: Number(borrower.welsher_debt || 0),
     canPostBounty: shortfall > 0 || Boolean(borrower.welsher),
     wanted: true, wantedSeconds: Math.round(LOAN.WANTED_MS / 1000), hospSeconds: Math.round(LOAN.COLLECT_HOSP_MS / 1000) };
@@ -875,13 +989,18 @@ export async function sellPaper(ch: CharacterRecord, loanId: DomainValue, body: 
   const loan = (await client.query('SELECT * FROM loans WHERE id=$1 FOR UPDATE', [loanId])).rows[0];
   if (!loan || loan.status !== 'active') throw new GameError('no_loan', 'No such debt to sell.');
   if (loan.lender_character !== ch.id) throw new GameError('not_yours', 'That’s not your book to sell.');
+  const owed = loanOwed(loan.principal, loan.rate);
+  const maxPaperPrice = Math.min(LOAN.PAPER_MAX, Math.ceil(owed * 1.25));
+  if (price > maxPaperPrice) {
+    throw new GameError('price', `Paper ask cannot exceed 125% of remaining owed (${usd(maxPaperPrice)}).`);
+  }
   const distressed = Boolean(loan.due_at && new Date(loan.due_at).getTime() <= Date.now());
   await client.query('UPDATE loans SET for_sale=$2 WHERE id=$1', [loanId, price]);
   const borrower = (await client.query('SELECT name FROM characters WHERE id=$1', [loan.borrower_character])).rows[0];
   await h.track(client, ch.account_id, 'loan_paper_list', { price, distressed });
   const baseTake = paperTake(price);
   const take = loan.inherited ? baseTake + Math.floor((price - baseTake) * 0.75) : baseTake;
-  return { ok: true, paper: 'listed', price, net: price - take, owed: loanOwed(loan.principal, loan.rate),
+  return { ok: true, paper: 'listed', price, net: price - take, owed,
     borrower: borrower?.name || null, secured: loan.collateral_car != null, distressed };
 }
 
@@ -906,6 +1025,13 @@ export async function buyPaper(ch: CharacterRecord, seller: DomainValue, loanId:
   if (loan.lender_character !== seller.id) throw new GameError('mismatch', 'The book doesn’t match.');
   if (loan.lender_character === ch.id) throw new GameError('own', 'You already hold that paper.');
   if (loan.borrower_character === ch.id) throw new GameError('own_debt', 'You can’t buy the paper on your own debt.');
+  if (Number(loan.collateral_omr || 0) > 0 && loan.borrower_character) {
+    const bAcctRow = (await client.query('SELECT account_id FROM characters WHERE id=$1', [loan.borrower_character])).rows[0];
+    const borrowerIsAgent = await isAgentAccount(client, bAcctRow?.account_id);
+    if (Boolean(h.acct?.agent_flag) !== borrowerIsAgent) {
+      throw new GameError('agent_collateral', 'Cannot transfer $OMR-collateralized loan paper across agent/human cohorts.');
+    }
+  }
   const distressed = Boolean(loan.due_at && new Date(loan.due_at).getTime() <= Date.now());
   const price = Math.floor(Number(loan.for_sale));
   if (Number(ch.cash) < price) throw new GameError('cash', `That paper costs ${usd(price)}.`);
@@ -971,6 +1097,15 @@ export async function distributeWelsherPayment(
     ...rows.map((r: DomainValue) => String(r.lender_id)),
     ...(ch.welsher_lender ? [String(ch.welsher_lender)] : []),
   ].filter((id) => id && id !== 'HOUSE' && id !== String(ch.id)))].sort();
+  // R2-H6-014: When skipLocked=true, distinguish momentarily locked living lenders from genuinely dead lenders
+  // so lock contention defers garnishment instead of permanently deleting the debt into street_tax.
+  const livingLenders = opts.skipLocked
+    ? new Set<string>(
+      lenderIds.length
+        ? (await client.query('SELECT id FROM characters WHERE id = ANY($1) AND alive', [lenderIds])).rows.map((r: DomainValue) => String(r.id))
+        : [],
+    )
+    : null;
   const lockSql = opts.skipLocked
     ? 'SELECT id FROM characters WHERE id = ANY($1) AND alive ORDER BY id FOR UPDATE SKIP LOCKED'
     : 'SELECT id FROM characters WHERE id = ANY($1) AND alive ORDER BY id FOR UPDATE';
@@ -979,12 +1114,22 @@ export async function distributeWelsherPayment(
       ? (await client.query(lockSql, [lenderIds])).rows.map((r: DomainValue) => String(r.id))
       : [],
   );
+  const isLockedLivingLender = (lid: string | null) =>
+    Boolean(opts.skipLocked && lid && lid !== 'HOUSE' && livingLenders?.has(lid) && !aliveLenders.has(lid));
+
   let remToPay = payTotal;
+  let actualPaid = 0;
   let totalToLender = 0;
   let totalVig = 0;
-  const paySingle = async (lenderId: string | null, amt: number, remainingAfter: number) => {
+  const paySingle = async (lenderId: string | null, amt: number, remainingAfter: number, inheritedSlice = 0) => {
+    actualPaid += amt;
     if (lenderId && lenderId !== 'HOUSE' && aliveLenders.has(lenderId)) {
-      const vig = loanVig(amt);
+      const inhAmt = Math.min(amt, Math.max(0, Math.floor(inheritedSlice)));
+      const normAmt = amt - inhAmt;
+      const normVig = normAmt > 0 ? loanVig(normAmt) : 0;
+      const inhBaseVig = inhAmt > 0 ? loanVig(inhAmt) : 0;
+      const inhVig = inhAmt > 0 ? inhBaseVig + Math.floor((inhAmt - inhBaseVig) * 0.75) : 0;
+      const vig = normVig + inhVig;
       const toLender = amt - vig;
       const paidLender = await client.query(
         'UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id',
@@ -1006,26 +1151,39 @@ export async function distributeWelsherPayment(
     await ledgerFn(client, { characterId: ch.id, currency: 'cash', amount: -amt, reason: 'loan:garnish' });
   };
   let runningRemaining = Math.max(0, Math.floor(Number(ch.welsher_debt || 0)));
+  let skippedAnyRow = false;
   if (rows.length) {
     for (const r of rows) {
       if (remToPay <= 0) break;
       const owedHere = Math.floor(Number(r.amount || 0));
       if (owedHere <= 0) continue;
+      const lid = String(r.lender_id);
+      if (isLockedLivingLender(lid)) {
+        skippedAnyRow = true;
+        continue;
+      }
       const slice = Math.min(remToPay, owedHere);
       const leftHere = owedHere - slice;
+      const inhBefore = Math.min(owedHere, await readInheritedWelsherAmount(client, ch.id, lid));
+      const inhSlice = Math.min(slice, inhBefore);
       if (leftHere <= 0) {
-        await client.query('DELETE FROM welsher_debts WHERE borrower_id=$1 AND lender_id=$2', [ch.id, r.lender_id]);
+        await client.query('DELETE FROM welsher_debts WHERE borrower_id=$1 AND lender_id=$2', [ch.id, lid]);
+        await setInheritedWelsherAmount(client, ch.id, lid, 0);
       } else {
-        await client.query('UPDATE welsher_debts SET amount=$3 WHERE borrower_id=$1 AND lender_id=$2', [ch.id, r.lender_id, leftHere]);
+        await client.query('UPDATE welsher_debts SET amount=$3 WHERE borrower_id=$1 AND lender_id=$2', [ch.id, lid, leftHere]);
+        await setInheritedWelsherAmount(client, ch.id, lid, Math.min(leftHere, inhBefore - inhSlice));
       }
       remToPay -= slice;
       runningRemaining = Math.max(0, runningRemaining - slice);
-      await paySingle(String(r.lender_id), slice, runningRemaining);
+      await paySingle(lid, slice, runningRemaining, inhSlice);
     }
   }
-  if (remToPay > 0) {
-    runningRemaining = Math.max(0, runningRemaining - remToPay);
-    await paySingle(ch.welsher_lender || null, remToPay, runningRemaining);
+  if (remToPay > 0 && !skippedAnyRow) {
+    const fallbackLender = ch.welsher_lender ? String(ch.welsher_lender) : null;
+    if (!isLockedLivingLender(fallbackLender)) {
+      runningRemaining = Math.max(0, runningRemaining - remToPay);
+      await paySingle(fallbackLender, remToPay, runningRemaining, 0);
+    }
   }
   const nextRow = (await client.query(
     'SELECT lender_id FROM welsher_debts WHERE borrower_id=$1 AND amount > 0 ORDER BY created_at ASC, lender_id ASC LIMIT 1',
@@ -1038,7 +1196,7 @@ export async function distributeWelsherPayment(
     'UPDATE characters SET welsher_debt=$2, welsher_lender=$3 WHERE id=$1',
     [ch.id, runningRemaining, nextLender],
   );
-  return { remaining: runningRemaining, toLender: totalToLender, vig: totalVig };
+  return { remaining: runningRemaining, toLender: totalToLender, vig: totalVig, paid: actualPaid };
 }
 
 export async function garnishWelsherDebt(
@@ -1051,8 +1209,8 @@ export async function garnishWelsherDebt(
   if (debt <= 0 || !(grossInflow > 0)) return 0;
   const g = Math.min(debt, Math.floor(grossInflow * 0.5));
   if (g <= 0) return 0;
-  await distributeWelsherPayment(client, ch, g, ledgerFn, null, { skipLocked: true });
-  return g;
+  const res = await distributeWelsherPayment(client, ch, g, ledgerFn, null, { skipLocked: true });
+  return res.paid;
 }
 
 export async function settleWelsherDebt(ch: CharacterRecord, rawAmount: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -1088,6 +1246,7 @@ export async function settleWelsherDebt(ch: CharacterRecord, rawAmount: DomainVa
 
 export async function voidLoansAtDeath(client: PoolClientLike, victimId: DomainValue, h: ActionContext, killerCh: DomainValue = null, lootRate = 0, heirId: DomainValue = null) {
   await client.query('DELETE FROM welsher_debts WHERE borrower_id=$1', [victimId]);
+  await client.query("DELETE FROM telemetry WHERE event='welsher_inherited' AND id LIKE $1", [`welsher_inherited:${String(victimId)}:%`]);
   const openRows = (await client.query(
     "SELECT principal FROM loans WHERE lender_character=$1 AND status='open' FOR UPDATE", [victimId])).rows;
   const openEscrow = openRows.reduce((a: DomainValue, r: DomainValue) => a + Number(r.principal), 0);
@@ -1105,7 +1264,7 @@ export async function voidLoansAtDeath(client: PoolClientLike, victimId: DomainV
   }
   await client.query("DELETE FROM loans WHERE lender_character=$1 AND status='open'", [victimId]);
   const active = (await client.query(
-    "SELECT id, lender_character, borrower_character, collateral_car, collateral_omr FROM loans WHERE (lender_character=$1 OR borrower_character=$1) AND status='active' ORDER BY id FOR UPDATE", [victimId])).rows;
+    "SELECT id, lender_character, borrower_character, collateral_car, collateral_omr, inherited FROM loans WHERE (lender_character=$1 OR borrower_character=$1) AND status='active' ORDER BY id FOR UPDATE", [victimId])).rows;
   let inherited = 0;
   let repossessedCars = 0;
   for (const l of active) {
@@ -1167,14 +1326,32 @@ export async function voidLoansAtDeath(client: PoolClientLike, victimId: DomainV
         lenderOmrLooted = loot;
         lenderOmrReturned = rest;
         if (rest > 0) {
-          if (killerCh && killerCh.id === l.lender_character && h.acct) {
-            h.acct.omr = Number(h.acct.omr) + rest; // the lender IS the killer — in-memory, never SQL
-            await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: rest, reason: 'loan:seize:omr', counterparty: victimId });
-          } else {
-            const lAcct = (await client.query('SELECT account_id FROM characters WHERE id=$1', [l.lender_character])).rows[0];
-            if (lAcct) {
-              await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [lAcct.account_id, rest]);
-              await h.ledger(client, { accountId: lAcct.account_id, currency: 'omr', amount: rest, reason: 'loan:seize:omr', counterparty: victimId });
+          const victimAcctId = h.victimAcct?.account_id
+            || (await client.query('SELECT account_id FROM characters WHERE id=$1', [victimId])).rows[0]?.account_id;
+          const victimIsAgent = h.victimAcct?.agent_flag !== undefined
+            ? Boolean(h.victimAcct.agent_flag)
+            : await isAgentAccount(client, victimAcctId);
+          const lAcct = (killerCh && killerCh.id === l.lender_character && h.acct)
+            ? { account_id: h.accountId, agent_flag: Boolean(h.acct.agent_flag) }
+            : (await client.query(
+              'SELECT c.account_id, ap.agent_flag FROM characters c JOIN account_persistent ap ON ap.account_id=c.account_id WHERE c.id=$1',
+              [l.lender_character],
+            )).rows[0];
+          if (lAcct) {
+            const crossCohort = victimIsAgent !== Boolean(lAcct.agent_flag);
+            const omrTax = crossCohort ? rest : (l.inherited ? Math.floor(rest * 0.75) : 0);
+            const omrNet = rest - omrTax;
+            lenderOmrReturned = omrNet;
+            if (omrNet > 0) {
+              if (killerCh && killerCh.id === l.lender_character && h.acct) {
+                h.acct.omr = Number(h.acct.omr) + omrNet; // the lender IS the killer — in-memory, never SQL
+              } else {
+                await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [lAcct.account_id, omrNet]);
+              }
+            }
+            await h.ledger(client, { accountId: lAcct.account_id, currency: 'omr', amount: rest, reason: 'loan:seize:omr', counterparty: victimId });
+            if (omrTax > 0) {
+              await h.ledger(client, { accountId: lAcct.account_id, currency: 'omr', amount: -omrTax, reason: 'death:duty', counterparty: victimId });
             }
           }
         }
@@ -1371,16 +1548,35 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
         ? (await client.query('SELECT id, model_id, trim_id, dmg FROM cars WHERE id=$1', [loan.collateral_car])).rows[0]
         : null;
       if (car) {
-        await client.query('UPDATE cars SET character_id=$2, pledged=false, race_limit=NULL, pink_slip=false, nos=0 WHERE id=$1', [loan.collateral_car, loan.lender_character]); // clear race flags on forfeit (lender consent)
-        await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [loan.borrower_character, loan.collateral_car]);
-        await logCarCollect(client, loan.lender_character, loan.collateral_car); // THE COLLECTION
-      }
-      const pomr = Math.floor(Number(loan.collateral_omr) || 0);
-      if (pomr > 0) {
-        await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [lenderInfo.account_id, pomr]);
-        await ledger(client, { accountId: lenderInfo.account_id, currency: 'omr', amount: pomr, reason: 'loan:seize:omr', counterparty: loan.borrower_character });
+        if (loan.inherited) {
+          const carNet = Math.floor(carCollateralValue(car.model_id, car.trim_id, car.dmg) * 0.25);
+          await client.query('DELETE FROM cars WHERE id=$1', [loan.collateral_car]);
+          await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [loan.borrower_character, loan.collateral_car]);
+          await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [loan.lender_character, carNet]);
+          await ledger(client, { characterId: loan.lender_character, currency: 'cash', amount: carNet, reason: 'fence', counterparty: loan.borrower_character });
+        } else {
+          await client.query('UPDATE cars SET character_id=$2, pledged=false, race_limit=NULL, pink_slip=false, nos=0 WHERE id=$1', [loan.collateral_car, loan.lender_character]); // clear race flags on forfeit (lender consent)
+          await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [loan.borrower_character, loan.collateral_car]);
+          await logCarCollect(client, loan.lender_character, loan.collateral_car); // THE COLLECTION
+        }
       }
       const borrowerInfo = loan.borrower_character ? locked.get(String(loan.borrower_character)) : null;
+      const pomr = Math.floor(Number(loan.collateral_omr) || 0);
+      let omrNetForLender = pomr;
+      if (pomr > 0) {
+        const lenderIsAgent = await isAgentAccount(client, lenderInfo.account_id);
+        const borrowerIsAgent = borrowerInfo ? await isAgentAccount(client, borrowerInfo.account_id) : false;
+        const crossCohort = lenderIsAgent !== borrowerIsAgent;
+        const omrTax = crossCohort ? pomr : (loan.inherited ? Math.floor(pomr * 0.75) : 0);
+        omrNetForLender = pomr - omrTax;
+        if (omrNetForLender > 0) {
+          await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [lenderInfo.account_id, omrNetForLender]);
+        }
+        await ledger(client, { accountId: lenderInfo.account_id, currency: 'omr', amount: pomr, reason: 'loan:seize:omr', counterparty: loan.borrower_character });
+        if (omrTax > 0) {
+          await ledger(client, { accountId: lenderInfo.account_id, currency: 'omr', amount: -omrTax, reason: 'death:duty', counterparty: loan.borrower_character });
+        }
+      }
       const carValSeized = car ? carCollateralValue(car.model_id, car.trim_id, car.dmg) : 0;
       const omrValSeized = pomr * EXCHANGE.RATE;
       const forfeitShortfall = Math.max(0, loanOwed(loan.principal, loan.rate) - carValSeized - omrValSeized);
@@ -1390,6 +1586,9 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
            ON CONFLICT (borrower_id, lender_id) DO UPDATE SET amount = welsher_debts.amount + EXCLUDED.amount`,
           [loan.borrower_character, loan.lender_character, forfeitShortfall],
         );
+        if (loan.inherited) {
+          await addInheritedWelsherAmount(client, loan.borrower_character, loan.lender_character, forfeitShortfall);
+        }
         await client.query(
           `UPDATE characters
               SET welsher_debt = COALESCE(welsher_debt, 0) + $2,
@@ -1399,7 +1598,7 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
         );
       }
       await client.query("UPDATE loans SET status='collected', for_sale=NULL WHERE id=$1", [id]);
-      await notify(client, loan.lender_character, 'loan_forfeited', { car: !!car, omr: pomr, shortfall: forfeitShortfall });
+      await notify(client, loan.lender_character, 'loan_forfeited', { car: !!car, omr: omrNetForLender, shortfall: forfeitShortfall });
       await notify(client, loan.borrower_character, 'loan_forfeited', { car: !!car, omr: pomr, lost: true, shortfall: forfeitShortfall });
       await client.query('COMMIT'); forfeited++;
     } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); console.error('sweepLoans forfeit', id, e.message); }

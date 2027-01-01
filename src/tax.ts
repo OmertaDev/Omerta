@@ -8,8 +8,11 @@ export async function earlySurcharge(client: PoolClientLike, accountId: DomainVa
   const bps = earlySellTaxBps(), win = freshWindowMs();
   const amt = Number(amount), bal = Number(liquid);
   if (!(bps > 0) || !(amt > 0) || !(win > 0)) return { surcharge: 0, freshSold: 0 };
+  // Exclude externally deposited on-chain OMR principal ('omr:deposit') so bridging external OMR in
+  // and withdrawing unused principal within 48h is not hit by the 50% anti-dump surcharge; newly
+  // earned in-game OMR stays at the top of the LIFO stack and remains fully taxed.
   const rows = (await client.query(
-    "SELECT amount, at FROM transactions WHERE account_id=$1 AND currency='omr' AND at > $2 ORDER BY at ASC",
+    "SELECT amount, at FROM transactions WHERE account_id=$1 AND currency='omr' AND COALESCE(reason, '') <> 'omr:deposit' AND at > $2 ORDER BY at ASC",
     [accountId, new Date(now - win)])).rows;
   const netWindow = rows.reduce((a: DomainValue, r: DomainValue) => a + Number(r.amount), 0);
   const lots: DomainValue[] = [];

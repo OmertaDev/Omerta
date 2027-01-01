@@ -158,6 +158,14 @@ export function legacyV1EnvConflicts(env: DomainValue = process.env): string[] {
     'OMR_V4_ORACLE_ADDRESS',
     'VOUCHER_CLAIM_ADDRESS',
     'UNIVERSAL_ROUTER_ADDRESS',
+    'OMR_ADDRESS',
+    'OMERTA_HOOK_ADDRESS',
+    'POSITION_MANAGER_ADDRESS',
+    'STATE_VIEW_ADDRESS',
+    'DEX_BOT_PK',
+    'POL_BOT_PK',
+    'STOCK_VAULT_ADDRESS',
+    'STOCK_KEEPER_PK',
   ].filter((k) => Boolean(String(env[k] || '').trim()));
   if (env.DEX_BOT_ENABLED === 'on') legacySet.push('DEX_BOT_ENABLED=on');
   if (env.LIQUIDITY_AUTOMATION_ENABLED === 'on') legacySet.push('LIQUIDITY_AUTOMATION_ENABLED=on');

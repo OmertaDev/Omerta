@@ -25,6 +25,35 @@ export function currentFlashpointSlot(): number {
   return flashpointOf().slot;
 }
 
+// Canonical lock-hook helper for Flashpoint Co-op joins (R2-H4-003):
+// ALWAYS acquires pg_advisory_xact_lock('flashpoint_coop:' || slot) BEFORE locking sorted characters,
+// matching settleClosedFlashpoints -> settleSlotInClient across HTTP routes and /v1/agent/act.
+export function createFlashpointCoopLockHooks(accountId?: string, slot = currentFlashpointSlot()) {
+  const lockedIds = new Set<string>();
+  return {
+    slot,
+    lockedIds,
+    beforeCharacterLock: async (client: PoolClientLike, hookAccountId?: string) => {
+      const targetAccountId = String(accountId || hookAccountId || '');
+      lockedIds.clear();
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('flashpoint_coop:' || $1::text))", [String(slot)]);
+      const meRow = targetAccountId
+        ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [targetAccountId])).rows[0] as { id?: string } | undefined
+        : undefined;
+      const peerRows = (await client.query(
+        'SELECT character_id FROM flashpoint_contributions WHERE slot=$1 AND NOT settled',
+        [slot],
+      )).rows as Array<{ character_id?: string }>;
+      const ids = [...new Set([meRow?.id, ...peerRows.map((r) => r.character_id)].filter((x): x is string => Boolean(x)))].sort();
+      for (const cid of ids) {
+        await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        lockedIds.add(cid);
+      }
+      return { slot, lockedIds: ids };
+    },
+  };
+}
+
 interface ContribRow {
   slot: number | string;
   role_id: string;
@@ -116,6 +145,7 @@ async function settleSlotInClient(
   slot: number,
   activeCh: CharacterRecord | null,
   notifyFn?: ActionContext['notify'],
+  prelockedCharIds?: ReadonlySet<string> | null,
 ): Promise<{ settled: boolean; payoutCash: number; payoutRespect: number; paidCount: number }> {
   await client.query("SELECT pg_advisory_xact_lock(hashtext('flashpoint_coop:' || $1::text))", [String(slot)]);
   const rows = (await client.query(
@@ -141,6 +171,9 @@ async function settleSlotInClient(
         charLvlById.set(cid, levelOf(Number(activeCh.respect || 0)));
       }
       continue;
+    }
+    if (prelockedCharIds && !prelockedCharIds.has(cid)) {
+      throw new GameError('contention', 'Flashpoint crew shifted while settling — retry.');
     }
     const cRes = await client.query('SELECT id, respect FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid]);
     if (cRes.rows.length > 0) {
@@ -358,6 +391,7 @@ export async function joinFlashpointCoop(
   roleIdInput: unknown,
   client: PoolClientLike,
   h: ActionContext,
+  opts: { expectedSlot?: number; prelockedCharIds?: ReadonlySet<string> | null } = {},
 ) {
   if (jailed(ch)) throw new GameError('jailed', 'Cannot join a Flashpoint Co-op from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care.");
@@ -373,6 +407,9 @@ export async function joinFlashpointCoop(
   }
 
   const fp = flashpointOf();
+  if (opts.expectedSlot !== undefined && fp.slot !== opts.expectedSlot) {
+    throw new GameError('contention', 'Flashpoint window just rotated — retry.');
+  }
   if (String(ch.loc || '') !== fp.districtId) {
     throw new GameError('district', `Travel to ${fp.districtName} to join the live Flashpoint Co-op.`, { district: fp.districtId });
   }
@@ -423,7 +460,7 @@ export async function joinFlashpointCoop(
   let payoutRespect = 0;
 
   if (filled >= FLASHPOINT_ROLES.length) {
-    const res = await settleSlotInClient(client, fp.slot, ch, h.notify);
+    const res = await settleSlotInClient(client, fp.slot, ch, h.notify, opts.prelockedCharIds || null);
     settled = res.settled;
     payoutCash = res.payoutCash;
     payoutRespect = res.payoutRespect;

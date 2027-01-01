@@ -38,6 +38,8 @@ const TOKEN_ABI = parseAbi([
   'function decimals() view returns (uint8)',
   'function isRecipient(address) view returns (bool)',
   'function isOperator(address) view returns (bool)',
+  'function operatorRole(address) view returns (uint8)',
+  'function contractHolderRuntimeHash(address) view returns (bytes32)',
   'function policySealed() view returns (bool)',
   'function settlementManager() view returns (address)',
   'function currentTradeFeeBps() view returns (uint16)',
@@ -62,6 +64,9 @@ const STAKING_VAULT_BUY_ABI = parseAbi([
   'function active() view returns (bool)',
   'function paused() view returns (bool)',
   'function swapRouter() view returns (address)',
+  'function owner() view returns (address)',
+  'function governanceSafe() view returns (address)',
+  'function distributor() view returns (address)',
 ]);
 
 const ROUTER_QUOTA_ABI = parseAbi([
@@ -149,10 +154,13 @@ export interface ResolvedSwapConfig {
   rpcUrl: string;
   confirmations: number;
   maxSnapshotAgeSeconds: number;
+  governanceSafe: `0x${string}` | null;
   omr: SwapContractEntry;
   poolManager: SwapContractEntry;
   hook: SwapContractEntry;
   router: SwapContractEntry;
+  ethStaking: SwapContractEntry | null;
+  ethRewards: SwapContractEntry | null;
 }
 
 export interface SwapPoolKey {
@@ -204,6 +212,7 @@ interface SellQuotaSnapshot {
 }
 interface RawManifest {
   chainId?: number;
+  governanceSafe?: string;
   gas?: { maxSnapshotAgeSeconds?: number };
   contracts?: Record<string, { address?: string; artifact?: string; runtimeHash?: string }>;
 }
@@ -252,14 +261,22 @@ export function resolveSwapConfig(deps: Pick<SwapDeps, 'env' | 'readFile'> = {})
     'OmertaPoolManagerV2',
     'OmertaHookV2',
     'OmertaSwapRouterV2',
+    'OmertaEthStakingV2',
+    'OmertaEthRewardsV2',
   ]);
   const merged: SwapContractEntry[] = [];
   let chainId: number | null = null;
+  let governanceSafe: `0x${string}` | null = null;
   let maxSnapshotAgeSeconds = 120;
   for (const m of manifests) {
     if (Number.isSafeInteger(m.chainId)) {
       if (chainId != null && chainId !== Number(m.chainId)) return null;
       chainId = Number(m.chainId);
+    }
+    if (m.governanceSafe && isAddress(m.governanceSafe)) {
+      const safeAddr = getAddress(m.governanceSafe);
+      if (governanceSafe && lower(governanceSafe) !== lower(safeAddr)) return null;
+      governanceSafe = safeAddr;
     }
     if (Number.isSafeInteger(m.gas?.maxSnapshotAgeSeconds) && Number(m.gas?.maxSnapshotAgeSeconds) > 0) {
       maxSnapshotAgeSeconds = Math.min(maxSnapshotAgeSeconds, Number(m.gas!.maxSnapshotAgeSeconds));
@@ -292,6 +309,8 @@ export function resolveSwapConfig(deps: Pick<SwapDeps, 'env' | 'readFile'> = {})
   const poolManager = byArtifact('OmertaPoolManagerV2');
   const hook = byArtifact('OmertaHookV2');
   const router = byArtifact('OmertaSwapRouterV2');
+  const ethStaking = byArtifact('OmertaEthStakingV2');
+  const ethRewards = byArtifact('OmertaEthRewardsV2');
   if (!omr || !poolManager || !hook || !router) return null;
 
   const rawRpc = (env.MARKET_V2_RPC_URL || env.CHAIN_RPC_URL || '').trim();
@@ -316,10 +335,13 @@ export function resolveSwapConfig(deps: Pick<SwapDeps, 'env' | 'readFile'> = {})
     rpcUrl: parsedRpc.href,
     confirmations,
     maxSnapshotAgeSeconds,
+    governanceSafe,
     omr,
     poolManager,
     hook,
     router,
+    ethStaking,
+    ethRewards,
   };
 }
 
@@ -810,6 +832,9 @@ export async function prepareSwapTransaction(
       fail('swap_wallet', 'Only undelegated EOAs can use single-tx buy_and_stake.');
     }
     if (amountInWei > w.ethBalanceWei) fail('swap_balance', 'Wallet ETH balance is lower than the buy amount.');
+    if (!cfg.ethStaking) {
+      fail('swap_unavailable', 'OmertaEthStakingV2 is not pinned in the verified manifest.');
+    }
     let boundVault: `0x${string}` | null = null;
     try {
       const rawVault = await snap.pub.readContract({
@@ -818,25 +843,61 @@ export async function prepareSwapTransaction(
       if (typeof rawVault === 'string' && isAddress(rawVault) && lower(rawVault) !== ZERO_ADDR) boundVault = getAddress(rawVault);
     } catch { /* revert below */ }
     if (!boundVault) fail('swap_unavailable', 'Swap router is not bound to OmertaEthStakingV2.');
+    if (lower(boundVault) !== lower(cfg.ethStaking.address)) {
+      fail('swap_unavailable', 'Swap router stakingVault does not match the verified OmertaEthStakingV2 manifest pin.');
+    }
+    const vaultCode = await swapRpc(() => snap.pub.getCode({ address: boundVault, blockNumber: snap.block.number }));
+    if (!vaultCode || vaultCode === '0x' || lower(keccak256(vaultCode as `0x${string}`)) !== cfg.ethStaking.runtimeHash) {
+      fail('swap_unavailable', 'Verified runtime check failed for OmertaEthStakingV2.');
+    }
 
     let vaultActive = false;
     let vaultPaused = true;
     let vaultRouter = '';
+    let vaultOwner = '';
+    let vaultGovSafe = '';
+    let vaultDistributor: string | null = null;
+    let operatorRole = 0;
+    let holderHash = ZERO_HASH;
     try {
-      const [activeRaw, pausedRaw, routerRaw] = await Promise.all([
+      const [activeRaw, pausedRaw, routerRaw, ownerRaw, govSafeRaw, distributorRaw, roleRaw, holderHashRaw] = await Promise.all([
         snap.pub.readContract({ address: boundVault, abi: STAKING_VAULT_BUY_ABI, functionName: 'active', blockNumber: snap.block.number }),
         snap.pub.readContract({ address: boundVault, abi: STAKING_VAULT_BUY_ABI, functionName: 'paused', blockNumber: snap.block.number }),
         snap.pub.readContract({ address: boundVault, abi: STAKING_VAULT_BUY_ABI, functionName: 'swapRouter', blockNumber: snap.block.number }),
+        snap.pub.readContract({ address: boundVault, abi: STAKING_VAULT_BUY_ABI, functionName: 'owner', blockNumber: snap.block.number }),
+        snap.pub.readContract({ address: boundVault, abi: STAKING_VAULT_BUY_ABI, functionName: 'governanceSafe', blockNumber: snap.block.number }),
+        snap.pub.readContract({ address: boundVault, abi: STAKING_VAULT_BUY_ABI, functionName: 'distributor', blockNumber: snap.block.number }).catch(() => cfg.ethRewards?.address ?? null),
+        snap.pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'operatorRole', args: [walletAddr], blockNumber: snap.block.number }),
+        snap.pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'contractHolderRuntimeHash', args: [walletAddr], blockNumber: snap.block.number }),
       ]);
       vaultActive = Boolean(activeRaw);
       vaultPaused = Boolean(pausedRaw);
       vaultRouter = String(routerRaw || '');
+      vaultOwner = String(ownerRaw || '');
+      vaultGovSafe = String(govSafeRaw || '');
+      vaultDistributor = distributorRaw != null ? String(distributorRaw) : null;
+      operatorRole = Number(roleRaw);
+      holderHash = lower(holderHashRaw);
     } catch {
       fail('swap_unavailable', 'Unable to verify OmertaEthStakingV2 readiness for buy_and_stake.');
     }
     if (!vaultActive || vaultPaused) fail('swap_unavailable', 'ETH staking is inactive or paused; buy_and_stake is temporarily unavailable.');
     if (!isAddress(vaultRouter) || lower(vaultRouter) !== lower(cfg.router.address)) {
       fail('swap_unavailable', 'OmertaEthStakingV2 is not bound to this OmertaSwapRouterV2.');
+    }
+    if (cfg.governanceSafe && (!isAddress(vaultOwner) || lower(vaultOwner) !== lower(cfg.governanceSafe)
+      || !isAddress(vaultGovSafe) || lower(vaultGovSafe) !== lower(cfg.governanceSafe))) {
+      fail('swap_unavailable', 'OmertaEthStakingV2 governance ownership verification failed.');
+    }
+    if (cfg.ethRewards && vaultDistributor && isAddress(vaultDistributor)
+      && lower(vaultDistributor) !== lower(cfg.ethRewards.address)) {
+      fail('swap_unavailable', 'OmertaEthStakingV2 distributor does not match the verified OmertaEthRewardsV2 manifest pin.');
+    }
+    const excludedStakers = [vaultOwner, vaultGovSafe, cfg.governanceSafe, vaultDistributor, cfg.ethRewards?.address]
+      .filter((addr): addr is string => Boolean(addr && isAddress(addr)))
+      .map(lower);
+    if (operatorRole !== 0 || holderHash !== ZERO_HASH || excludedStakers.includes(lower(walletAddr))) {
+      fail('swap_wallet', 'This wallet is excluded from ETH staking.');
     }
 
     const estimate = estimateExactInputSwap({

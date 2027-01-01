@@ -7,6 +7,7 @@ import { featuredCommunityCase } from './ux.ts';
 import { SPEAKEASY, DISTRICTS, MASTERY, dayOf, speakeasyTierOf, speakeasyRoundOf, speakeasyBottleOf, levelOf, renownRankOf, decorStyleOf, styleUnlockOf, assessedValueOf, SKILLS, isMade, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, energyCapOf, assetEnergyCap, nerveCapOf, ladderFx, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy, masteryLvlOf } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { pactActive } from './diplomacy.ts';
+import { sleepWindowActive } from './social/shared.ts';
 import { estateBonusesOf } from './estate.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { takeBoundedAccountDailyClaim } from './accountdaily.ts';
@@ -446,16 +447,25 @@ export async function neonSpeakeasyCompOf(
 export async function recordNeonDenPatronage(
   client: PoolClientLike,
 ): Promise<{ active: boolean; clubName: string | null; ownerName: string | null; energyComp: number }> {
-  const info = await neonSpeakeasyCompOf(client);
-  if (!info.active) return { active: false, clubName: null, ownerName: null, energyComp: 0 };
-  await client.query(
-    "UPDATE speakeasies SET prestige = prestige + 1 WHERE district_id='neon' AND cellar_units > 0",
+  const upd = await client.query<{ name?: string | null; owner_character?: string | null }>(
+    `UPDATE speakeasies
+        SET prestige = prestige + 1,
+            cellar_units = cellar_units - 1
+      WHERE district_id = 'neon'
+        AND cellar_units > 0
+        AND (shut_until IS NULL OR shut_until <= now())
+      RETURNING name, owner_character`,
   );
+  const row = upd.rows[0];
+  if (!row) return { active: false, clubName: null, ownerName: null, energyComp: 0 };
+  const ownerRow = row.owner_character
+    ? (await client.query<{ name?: string | null }>('SELECT name FROM characters WHERE id=$1', [row.owner_character])).rows[0]
+    : null;
   return {
     active: true,
-    clubName: info.clubName,
-    ownerName: info.ownerName,
-    energyComp: info.energyComp,
+    clubName: row.name ? String(row.name) : 'Neon Mile Speakeasy',
+    ownerName: ownerRow?.name ? String(ownerRow.name) : null,
+    energyComp: 1,
   };
 }
 
@@ -724,6 +734,7 @@ export async function standoverSpeakeasy(ch: CharacterRecord, owner: DomainValue
     witpro: "You're in protective custody — keep your head down." } });
   if (hospitalized(owner)) throw new GameError('hosp', "They're under the Doc's care — even we have rules."); // audit F1: shakedown parity
   if (safeHoused(owner)) throw new GameError('safe_target', "They've gone to ground and shuttered the street.");
+  if (sleepWindowActive(owner, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — wait until they surface.");
   if (witproActive(owner)) throw new GameError('witpro', 'They vanished into witness protection.');
   if (levelOf(Number(ch.respect)) < SPEAKEASY.MIN_LEVEL) throw new GameError('level', `Standing over a made man's club takes level ${SPEAKEASY.MIN_LEVEL}.`);
   if (!isMade(h.acct)) throw new GameError('made', 'The room only hands a house to a made man. Pay your dues first.');

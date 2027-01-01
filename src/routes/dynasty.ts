@@ -3,6 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, PoolClientLike } from '../
 // Progression, Skills, Mastery, Comeback, Campaigns, Dynasty, Soldiers, Secrets & Collections routes.
 import * as G from '../game.ts';
 import * as S from '../social.ts';
+import { collectVictimDeathExternalCharIds, preLockVictimDeathCharacters } from '../social/estate.ts';
 import * as W from '../growth.ts';
 import * as Skills from '../skills.ts';
 import * as Mastery from '../mastery.ts';
@@ -56,7 +57,7 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
   app.get('/v1/mastery', { preHandler: auth }, async (req) =>
     G.readCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mastery.masteryBoard(ch, client, h)));
   app.post('/v1/mastery/trait/:trackId', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mastery.chooseTrait(ch, req.params.trackId, req.body?.trait, client, h)));
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mastery.chooseTrait(ch, req.params.trackId, req.body?.trait ?? req.body?.traitId, client, h)));
   app.post('/v1/mastery/seal/:trackId/equip', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Mastery.equipSkillSeal(ch, req.params.trackId, client, h)));
   app.post('/v1/mastery/seal/:trackId/activate', { preHandler: auth }, async (req) =>
@@ -183,9 +184,17 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
       Dynasty.inscribeHeirloom(ch, { inscription: req.body?.inscription, text: req.body?.text }, client, h)));
   app.post('/v1/dynasty/retire', { preHandler: auth }, async (req) => {
     const sub = subOf(req);
+    let prelockedChars = new Set<string>();
     const r = await G.withCharacter(pool, sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
       if (safeHoused(ch)) throw new G.GameError('safe', 'Surface from the safehouse before retiring.');
       if (witproActive(ch)) throw new G.GameError('witpro', 'Cannot retire while under witness protection.');
+      if (!prelockedChars.has(String(ch.id))) {
+        throw new G.GameError('contention', 'Character state shifted before lock — retry.');
+      }
+      const liveExternal = await collectVictimDeathExternalCharIds(client, String(ch.id));
+      if (liveExternal.some((cid) => !prelockedChars.has(cid))) {
+        throw new G.GameError('contention', 'External estate counterparties shifted before lock — retry.');
+      }
       const openMainEvent = (await client.query(
         "SELECT 1 FROM boxing_bouts WHERE status='booked' AND (a_char=$1 OR b_char=$1) LIMIT 1",
         [ch.id],
@@ -193,7 +202,18 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
       if (openMainEvent) {
         throw new G.GameError('booked', 'Wait until your booked Main Event settles before retiring.');
       }
-      return S.retireElder(ch, { heirName: req.body?.heirName, name: req.body?.name }, client, h);
+      return S.retireElder(ch, { heirName: req.body?.heirName, name: req.body?.name }, client, h, prelockedChars);
+    }, {
+      beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        const me = (await client.query(
+          'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+          [accountId],
+        )).rows[0];
+        prelockedChars = me?.id
+          ? await preLockVictimDeathCharacters(client, String(me.id))
+          : new Set<string>();
+        return { prelockedChars };
+      },
     });
     closeAccountSockets(sub, 4009, 'retired');
     return r;

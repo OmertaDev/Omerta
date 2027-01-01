@@ -7,6 +7,7 @@ import { estateBonusesOf } from './estate.ts';
 import { wearItemDurability } from './items.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { districtSpeakeasySportBonus } from './speakeasy.ts';
+import { sleepWindowActive } from './social/shared.ts';
 import { STABLE, UNDERWORLD, POPULATION, HOT_LOOT_CONFIG, dayOf, stableKindOf, stableMeetOf, racerRankOf, racerLegendOf, levelOf, statPerksOf, jailed, hospitalized, safeHoused, witproActive, usd, art, coolLeft, coolWait, hasMasteryUnlock } from './rules.ts';
 
 export type StableTrackCondition = 'sprint_dirt' | 'turf_distance' | 'mud_clutch';
@@ -347,6 +348,8 @@ export async function matchRace(ch: CharacterRecord, opponent: DomainValue, body
   if (!(Number.isSafeInteger(amt) && amt >= STABLE.MIN_STAKE)) throw new GameError('min', `The minimum wager is ${usd(STABLE.MIN_STAKE)}.`);
   if (jailed(opponent) || hospitalized(opponent) || safeHoused(opponent) || witproActive(opponent))
     throw new GameError('unavailable', "Their owner can't make a match right now.");
+  if (sleepWindowActive(opponent, h.victimAcct))
+    throw new GameError('sleeping', "Their owner is off the clock in their home block — wait until they surface.");
   const myRacerId = typeof body?.myRacer === 'string' ? body.myRacer.trim() : '';
   const theirRacerId = typeof body?.theirRacer === 'string' ? body.theirRacer.trim() : '';
   if (!myRacerId) throw new GameError('no_racer', 'Pick one of your own racers.');

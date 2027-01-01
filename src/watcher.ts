@@ -278,7 +278,9 @@ export async function syncDeedTransferEvents(pool: DbPool, source: DomainValue, 
   const logs = await source.deedTransferLogs(w.from, w.to);
   let processed = 0;
   for (const l of logs) {
-    if (await isolate('deed_transfer', () => recordDeedTransfer(pool, { tokenId: l.tokenId, to: l.to, from: l.from }))) processed++;
+    if (await isolate('deed_transfer', () => recordDeedTransfer(pool, {
+      tokenId: l.tokenId, to: l.to, from: l.from, blockNumber: l.blockNumber, logIndex: l.logIndex,
+    }))) processed++;
   }
   await setCursor(pool, 'deed_transfer', w.to);
   return { processed, from: w.from, to: w.to };
@@ -633,7 +635,10 @@ export async function makeViemSource({ publicClient }: DomainValue = {}) {
     deedTransferLogs: async (from: DomainValue, to: DomainValue) => {
       if (!streetDeedAddr) return [];
       const logs = await client.getLogs({ address: streetDeedAddr, event: erc721TransferEv, ...range(from, to) });
-      return logs.map((l: DomainValue) => ({ from: l.args.from, to: l.args.to, tokenId: l.args.tokenId?.toString() }));
+      return logs.map((l: DomainValue) => ({
+        from: l.args.from, to: l.args.to, tokenId: l.args.tokenId?.toString(),
+        blockNumber: l.blockNumber?.toString(), logIndex: l.logIndex,
+      }));
     },
     dynastyMintedLogs: async (from: DomainValue, to: DomainValue) => {
       if (!dynastyAddr) return [];

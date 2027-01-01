@@ -209,11 +209,13 @@ assert.equal(pvpRes.body.rounds.length, 3, 'PvP bout returns 3-round summary');
 assert.ok(pvpRes.body.hotLoot, 'title belt win awarded Hot Loot');
 assert.equal(await dailyCounter(host.id, 'boxing'), 2, 'PvP bout bumped daily boxing counter');
 
-// Main Event with style + Hot Loot on resolution
-await pool.query('UPDATE fighters SET exhib_at=NULL, injured_until=NULL WHERE id IN ($1,$2)', [fHost, fGuest]);
+// Main Event with style + Hot Loot on resolution (R2-H6-009: reigning champ must defend via callout/PvP, so book non-champ contender)
+const fHost2 = (await call('POST', '/v1/boxing/recruit', { token: host.token, body: { name: 'Contender Kid' } })).body.id;
+await pool.query('UPDATE fighters SET power=25, chin=25, speed=25 WHERE id=$1', [fHost2]);
+await pool.query('UPDATE fighters SET exhib_at=NULL, injured_until=NULL WHERE id IN ($1,$2)', [fHost2, fGuest]);
 const annRes = await call('POST', `/v1/boxing/announce/${guest.id}`, {
   token: host.token,
-  body: { myFighter: fHost, theirFighter: fGuest, style: 'counter', opponentStyle: 'outboxer' },
+  body: { myFighter: fHost2, theirFighter: fGuest, style: 'counter', opponentStyle: 'outboxer' },
 });
 assert.equal(annRes.code, 200);
 assert.equal(annRes.body.style, 'counter');

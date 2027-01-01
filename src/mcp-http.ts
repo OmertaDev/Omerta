@@ -2,6 +2,7 @@ import type { DomainRow, DomainValue } from './types.ts';
 // Stateless Streamable HTTP Model Context Protocol (MCP) endpoint mounted at /mcp.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { GatewayError } from './gateway/security.ts';
+import { crimeRequiresMinigame } from './crime-minigame.ts';
 import { checkAuthRateLimit, rateLimitsEnabled } from './ratelimit.ts';
 
 const CONSIGLIERE_INSTRUCTIONS = 'Scoped OMERTÀ Consigliere adviser endpoint. Read context with gateway capabilities and prepare player-confirmed actions without autonomous execution.';
@@ -774,7 +775,8 @@ export function registerMcpHttp(app: DomainValue, { pool, security, muse, cacheO
         }
         const opId = asString(args.operationId) || randomUUID();
         let minigame = args.minigame;
-        if (minigame === undefined && args.solveChallenge === true && !action) {
+        let challengeAction: CachedMcpAction | null = action;
+        if (minigame === undefined && args.solveChallenge === true && !challengeAction) {
           const refreshed = await injectApi('GET', '/v1/agent/turn?compact=1', undefined, { bearer, ...ipCtx });
           if (refreshed.status === 200) {
             cacheTurnForBearer(bearer, refreshed.body);
@@ -783,18 +785,29 @@ export function registerMcpHttp(app: DomainValue, { pool, security, muse, cacheO
               turnId = cached.turnId;
               turnToken = cached.turnToken || turnToken;
             }
-            action = cached && cached.turnId === turnId && typeof actionId === 'string'
+            const refreshedAction = cached && typeof actionId === 'string'
               ? (cached.actions.get(actionId) || null)
               : null;
+            action = cached && cached.turnId === turnId ? refreshedAction : null;
+            challengeAction = action || refreshedAction;
+          }
+        }
+        let challengePath: string | null = challengeAction?.minigame?.required && typeof challengeAction.minigame.challengePath === 'string'
+          ? challengeAction.minigame.challengePath
+          : null;
+        if (!challengePath && minigame === undefined && args.solveChallenge === true && typeof actionId === 'string') {
+          const crimeMatch = /^crime:([a-z0-9_-]+):(quiet|standard|loud)$/i.exec(actionId);
+          if (crimeMatch && crimeRequiresMinigame(crimeMatch[1])) {
+            challengePath = `/v1/crimes/${crimeMatch[1]}/challenge?approach=${crimeMatch[2].toLowerCase()}`;
           }
         }
         const challengeCacheKey = `${bearerKey}:${turnId}:${opId}`;
-        if (minigame === undefined && args.solveChallenge === true && action?.minigame?.required && typeof action.minigame.challengePath === 'string') {
+        if (minigame === undefined && args.solveChallenge === true && challengePath) {
           const cachedChal = mcpChallenges.get(challengeCacheKey);
           if (cachedChal) {
             minigame = { token: cachedChal.token, moves: cachedChal.moves };
           } else {
-            const ch = await injectApi('GET', action.minigame.challengePath, undefined, { bearer, ...ipCtx });
+            const ch = await injectApi('GET', challengePath, undefined, { bearer, ...ipCtx });
             if (ch.status !== 200 || !Array.isArray(ch.body?.minigame?.rounds)) {
               return textResult({ step: 'challenge', ...ch, operationId: opId }, true);
             }
@@ -1155,7 +1168,7 @@ export function registerMcpHttp(app: DomainValue, { pool, security, muse, cacheO
         if (op === 'pick_trait') {
           const seg = safePathSegment(args.trackId);
           if (!seg) return textResult({ error: 'invalid_arguments', message: 'trackId must be a valid identifier.' }, true);
-          return apiTextResult(await injectApi('POST', `/v1/mastery/trait/${seg}`, { traitId: args.traitId }, { bearer, operationId: args.operationId, ...ipCtx }));
+          return apiTextResult(await injectApi('POST', `/v1/mastery/trait/${seg}`, { trait: args.trait ?? args.traitId }, { bearer, operationId: args.operationId, ...ipCtx }));
         }
         if (op === 'activate_ability') {
           const seg = safePathSegment(args.ability);

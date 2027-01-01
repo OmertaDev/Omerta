@@ -425,7 +425,10 @@ function poolKey(getAddress: DomainValue) {
 // ════════════════════════════════════════════════════════════════════════════════════════════════
 
 export const lpReaderReady = () =>
-  !!(process.env.CHAIN_RPC_URL && process.env.POSITION_MANAGER_ADDRESS && process.env.STATE_VIEW_ADDRESS
+  String(process.env.CHAIN_ID || '').trim() !== '57073'
+  && !String(process.env.MARKET_V2_MANIFEST_PATH || '').trim()
+  && !String(process.env.ETH_REWARDS_MANIFEST_PATH || '').trim()
+  && !!(process.env.CHAIN_RPC_URL && process.env.POSITION_MANAGER_ADDRESS && process.env.STATE_VIEW_ADDRESS
      && process.env.OMR_ADDRESS && process.env.OMERTA_HOOK_ADDRESS);
 
 const sqrtRatioAtTick = (tick: DomainValue) => Math.pow(1.0001, Number(tick) / 2);

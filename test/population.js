@@ -703,8 +703,8 @@ assert.equal(npcBandOf(0.999).id, 'boss', 'the high roll is the boss band');
   const hRow = (await pool.query('SELECT cash, npc_seed FROM characters WHERE id=$1', [hauler.id])).rows[0];
   assert(Number(hRow.cash) > Number(hRow.npc_seed) * POPULATION.TURNOVER.DRAINED_BPS / 10000,
     'the freight budget keeps the resident clear of the picked-clean line (no self-inflicted turnover)');
-  // …and the player can mug it
-  await pool.query("UPDATE characters SET energy=200, jail_until=NULL, gta_at=NULL, loc=(SELECT loc FROM characters WHERE id='" + hauler.id + "') WHERE id=$1", [player.id]);
+  // …and a level-eligible player can mug it (boss haulers may carry up to L30 trade goods — R2-H6-008)
+  await pool.query("UPDATE characters SET energy=200, respect=GREATEST(respect, 250000), jail_until=NULL, gta_at=NULL, loc=(SELECT loc FROM characters WHERE id='" + hauler.id + "') WHERE id=$1", [player.id]);
   await hearAbout(player.id, hauler.id);
   let mug = null;
   let mugRefused = null;

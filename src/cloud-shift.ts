@@ -2,7 +2,7 @@ import type { DbPool, DomainValue, Queryable } from './types.ts';
 // Bounded 24h renewable server Cloud Shifts for autonomous agents (~90s cadence vs. 3s external AI).
 // Lets non-technical players launch an agent in one click on /play, close their phone/browser tab,
 // and return to live progress — while preserving a 30x cadence edge for external MCP / custom AI bots.
-import { GameError } from './game.ts';
+import { assertNotBleeding, GameError, settleBleedIfDue } from './game.ts';
 import { isHouseAgentAccount } from './rules.ts';
 import { normalizeClientIp } from './client-ip.ts';
 import { executeAutonomousTurnForAccount } from './house-agents.ts';
@@ -69,6 +69,7 @@ export async function startCloudShift(
   accountId: string,
   { ip = null }: { ip?: string | null } = {},
 ) {
+  await settleBleedIfDue(pool, accountId);
   const normIp = normalizeClientIp(ip);
   const maxPerIp = cloudShiftMaxPerIp();
   const maxGlobal = cloudShiftMaxGlobal();
@@ -98,6 +99,7 @@ export async function startCloudShift(
     if (!living) {
       throw new GameError('no_character', 'Create a living character before starting a Cloud Shift.');
     }
+    await assertNotBleeding(client, living.id);
 
     // Expire stale shifts first so freed slots are immediately reusable.
     await client.query(
@@ -121,17 +123,17 @@ export async function startCloudShift(
           'All server Cloud Shift slots are full right now. Keep the browser tab open or connect Claude, Cursor, or terminal autopilot for 3-second turns.',
         );
       }
-      if (normIp) {
-        const ipActive = Number((await client.query(
-          'SELECT COUNT(*)::int AS n FROM agent_cloud_shifts WHERE enabled AND expires_at > now() AND started_ip = $1 AND account_id <> $2',
-          [normIp, accountId],
-        )).rows[0]?.n || 0);
-        if (ipActive >= maxPerIp) {
-          throw new GameError(
-            'cloud_shift_ip_limit',
-            `Up to ${maxPerIp} active Cloud Shifts can run from the same network at once. Pause an older shift or run unlimited turns locally with npx -y omerta-mcp --autopilot --forever.`,
-          );
-        }
+    }
+    if (normIp && (!alreadyActive || String(existing?.started_ip || '') !== normIp)) {
+      const ipActive = Number((await client.query(
+        'SELECT COUNT(*)::int AS n FROM agent_cloud_shifts WHERE enabled AND expires_at > now() AND started_ip = $1 AND account_id <> $2',
+        [normIp, accountId],
+      )).rows[0]?.n || 0);
+      if (ipActive >= maxPerIp) {
+        throw new GameError(
+          'cloud_shift_ip_limit',
+          `Up to ${maxPerIp} active Cloud Shifts can run from the same network at once. Pause an older shift or run unlimited turns locally with npx -y omerta-mcp --autopilot --forever.`,
+        );
       }
     }
 

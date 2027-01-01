@@ -338,7 +338,7 @@ export async function caperBoard(db: Queryable, ch: CharacterRecord, query: Reco
       LIMIT 5`,
     [ch.account_id, seedCode],
   )).rows as CaperRunRow[];
-  const activeRun = myRuns.find((r) => r.status === 'active') || null;
+  const activeRun = myRuns.find((r) => r.status === 'active' && String(r.character_id) === String(ch.id)) || null;
   const bestToday = myRuns.filter((r) => r.status !== 'active').sort((a, b) => Number(b.score) - Number(a.score))[0] || null;
   const acctStats = (await db.query(
     `SELECT caper_best_score, caper_runs_completed, caper_streak, caper_last_day
@@ -458,8 +458,8 @@ export async function startCaperRun(
   }
 
   const active = (await client.query(
-    `SELECT * FROM daily_caper_runs WHERE account_id=$1 AND seed_code=$2 AND status='active' LIMIT 1 FOR UPDATE`,
-    [ch.account_id, seedCode],
+    `SELECT * FROM daily_caper_runs WHERE account_id=$1 AND character_id=$2 AND seed_code=$3 AND status='active' LIMIT 1 FOR UPDATE`,
+    [ch.account_id, ch.id, seedCode],
   )).rows[0] as CaperRunRow | undefined;
   if (active) {
     return { ok: true, resumed: true, run: serializeRun(active) };
@@ -499,6 +499,7 @@ async function finalizeRun(
   h: ActionContext,
 ) {
   const today = dayOf();
+  const isTodaySeed = String(row.seed_code) === dailyCaperSeedOf(today);
   await client.query(
     `UPDATE daily_caper_runs
         SET status=$2, score=$3, draft_json='[]', finished_at=now()
@@ -522,22 +523,28 @@ async function finalizeRun(
   } | undefined;
 
   const prevBest = Number(acctRow?.caper_best_score || 0);
-  const newBest = Math.max(prevBest, finalScore);
+  const newBest = isTodaySeed ? Math.max(prevBest, finalScore) : prevBest;
   const lastDay = Number(acctRow?.caper_last_day || 0);
   const prevStreak = Number(acctRow?.caper_streak || 0);
-  const nextStreak = lastDay === today
-    ? Math.max(1, prevStreak)
-    : (lastDay === today - 1 ? prevStreak + 1 : 1);
+  const qualifiesForDaily = isTodaySeed && finalScore > 0;
+  const nextStreak = qualifiesForDaily
+    ? (lastDay === today
+        ? Math.max(1, prevStreak)
+        : (lastDay === today - 1 ? prevStreak + 1 : 1))
+    : prevStreak;
+  const nextLastDay = qualifiesForDaily ? today : lastDay;
 
-  await client.query(
-    `UPDATE account_persistent
-        SET caper_best_score=$2,
-            caper_runs_completed=caper_runs_completed + 1,
-            caper_streak=$3,
-            caper_last_day=$4
-      WHERE account_id=$1`,
-    [ch.account_id, newBest, nextStreak, today],
-  );
+  if (isTodaySeed) {
+    await client.query(
+      `UPDATE account_persistent
+          SET caper_best_score=$2,
+              caper_runs_completed=caper_runs_completed + 1,
+              caper_streak=$3,
+              caper_last_day=$4
+        WHERE account_id=$1`,
+      [ch.account_id, newBest, nextStreak, nextLastDay],
+    );
+  }
 
   // Bounded once-per-day respect + city handoff rewards + Ghost-Buster & Caper Streak prestige bonuses (zero cash, zero $OMR — §10.4 neutral).
   let respectGained = 0;
@@ -565,7 +572,7 @@ async function finalizeRun(
   const chosenTrack: 'larceny' | 'scores' | 'muscle' = dominantPlay === 'quiet'
     ? 'larceny'
     : (dominantPlay === 'loud' ? 'muscle' : 'scores');
-  if (finalScore > 0) {
+  if (qualifiesForDaily) {
     const claimed = await takeAccountDailyClaim(client, String(ch.account_id), today, 'daily_caper', 'finish');
     if (claimed) {
       const baseRep = Math.min(45, Math.max(15, 15 + stopsCleared * 6));
@@ -695,8 +702,9 @@ async function finalizeRun(
     beatGhostName,
     ...(caperStreakMilestone ? { caperStreakMilestone } : {}),
     personalBest: newBest,
-    isNewBest: finalScore > prevBest,
+    isNewBest: isTodaySeed && finalScore > prevBest,
     caperStreak: nextStreak,
+    practiceReplay: !isTodaySeed,
     handoff,
   };
 }
@@ -723,10 +731,10 @@ export async function playCaperStop(
 
   const runId = typeof body.runId === 'string' && body.runId.trim() ? body.runId.trim() : null;
   const row = (runId
-    ? await client.query(`SELECT * FROM daily_caper_runs WHERE id=$1 AND account_id=$2 FOR UPDATE`, [runId, ch.account_id])
+    ? await client.query(`SELECT * FROM daily_caper_runs WHERE id=$1 AND account_id=$2 AND character_id=$3 FOR UPDATE`, [runId, ch.account_id, ch.id])
     : await client.query(
-        `SELECT * FROM daily_caper_runs WHERE account_id=$1 AND status='active' ORDER BY started_at DESC LIMIT 1 FOR UPDATE`,
-        [ch.account_id],
+        `SELECT * FROM daily_caper_runs WHERE account_id=$1 AND character_id=$2 AND status='active' ORDER BY started_at DESC LIMIT 1 FOR UPDATE`,
+        [ch.account_id, ch.id],
       )).rows[0] as CaperRunRow | undefined;
 
   if (!row || row.status !== 'active') {
@@ -905,10 +913,10 @@ export async function pickCaperPerk(
   const perkId = String(body.perkId || '').trim();
   const runId = typeof body.runId === 'string' && body.runId.trim() ? body.runId.trim() : null;
   const row = (runId
-    ? await client.query(`SELECT * FROM daily_caper_runs WHERE id=$1 AND account_id=$2 FOR UPDATE`, [runId, ch.account_id])
+    ? await client.query(`SELECT * FROM daily_caper_runs WHERE id=$1 AND account_id=$2 AND character_id=$3 FOR UPDATE`, [runId, ch.account_id, ch.id])
     : await client.query(
-        `SELECT * FROM daily_caper_runs WHERE account_id=$1 AND status='active' ORDER BY started_at DESC LIMIT 1 FOR UPDATE`,
-        [ch.account_id],
+        `SELECT * FROM daily_caper_runs WHERE account_id=$1 AND character_id=$2 AND status='active' ORDER BY started_at DESC LIMIT 1 FOR UPDATE`,
+        [ch.account_id, ch.id],
       )).rows[0] as CaperRunRow | undefined;
 
   if (!row || row.status !== 'active') {
@@ -963,10 +971,10 @@ export async function cashOutCaper(
   });
   const runId = typeof body.runId === 'string' && body.runId.trim() ? body.runId.trim() : null;
   const row = (runId
-    ? await client.query(`SELECT * FROM daily_caper_runs WHERE id=$1 AND account_id=$2 FOR UPDATE`, [runId, ch.account_id])
+    ? await client.query(`SELECT * FROM daily_caper_runs WHERE id=$1 AND account_id=$2 AND character_id=$3 FOR UPDATE`, [runId, ch.account_id, ch.id])
     : await client.query(
-        `SELECT * FROM daily_caper_runs WHERE account_id=$1 AND status='active' ORDER BY started_at DESC LIMIT 1 FOR UPDATE`,
-        [ch.account_id],
+        `SELECT * FROM daily_caper_runs WHERE account_id=$1 AND character_id=$2 AND status='active' ORDER BY started_at DESC LIMIT 1 FOR UPDATE`,
+        [ch.account_id, ch.id],
       )).rows[0] as CaperRunRow | undefined;
 
   if (!row || row.status !== 'active') {

@@ -6,6 +6,16 @@ import { PROVENANCE, wardOf } from './rules.ts';
 import { isSolAddress, verifySolSig, normalizeWallet } from './sol.ts';
 
 const num = (v: DomainValue) => Number(v || 0);
+function parseStrictFiniteNumber(v: unknown): number {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : Number.NaN;
+  if (typeof v === 'string') {
+    const trimmed = v.trim();
+    if (!trimmed) return Number.NaN;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : Number.NaN;
+  }
+  return Number.NaN;
+}
 const isWallet = (w: DomainValue) => /^0x[0-9a-f]{40}$/.test(w);
 
 const state = async (client: Queryable) =>
@@ -209,7 +219,7 @@ export async function loadAllocations(pool: DbPool, rows: DomainValue) {
       if (!r || typeof r !== 'object' || Array.isArray(r)) throw new GameError('rows', 'Invalid allocation row.');
       const wallet = normalizeWallet(r.wallet);
       if (!isWallet(wallet) && !isSolAddress(wallet)) throw new GameError('wallet', `Bad wallet address: ${r.wallet}`);
-      const omr = Number(r.omr);
+      const omr = parseStrictFiniteNumber(r.omr);
       if (!Number.isFinite(omr) || omr < 0) throw new GameError('amount', `Bad omr amount for ${wallet}`);
       const communities = JSON.stringify((Array.isArray(r.communities) ? r.communities : [])
         .map((c: DomainValue) => Number(c)).filter(Number.isFinite));

@@ -458,6 +458,13 @@ export async function buyDeed(buyer: DomainValue, seller: DomainValue, client: P
   await client.query(`UPDATE city_home_activities SET status='closed',close_reason='ownership_changed',closed_at=now()
     WHERE home_key=$1 AND authority_token=$2 AND status='open'`, [deed.name_lc, deed.home_authority_token]);
   await client.query(
+    `DELETE FROM city_home_prep_buffs
+      WHERE activity_id IN (
+        SELECT id FROM city_home_activities WHERE home_key=$1 AND authority_token=$2
+      )`,
+    [deed.name_lc, deed.home_authority_token],
+  );
+  await client.query(
     `UPDATE street_deeds SET account_id=$2, sale_price=NULL, controller_account=NULL, control_until=NULL, corner_at=now(), ownership_since_day=$3,
        home_authority_token=$4 WHERE account_id=$1`, [seller.account_id, buyer.account_id, dayOf() + 1, crypto.randomUUID()]);
   await client.query('UPDATE street_deed_history SET account_id=$2 WHERE account_id=$1', [seller.account_id, buyer.account_id]);
@@ -641,6 +648,13 @@ export async function acceptDeedOffer(
   await client.query(
     `UPDATE city_home_activities SET status='closed', close_reason='ownership_changed', closed_at=now()
       WHERE home_key=$1 AND authority_token=$2 AND status='open'`,
+    [deed.name_lc, deed.home_authority_token],
+  );
+  await client.query(
+    `DELETE FROM city_home_prep_buffs
+      WHERE activity_id IN (
+        SELECT id FROM city_home_activities WHERE home_key=$1 AND authority_token=$2
+      )`,
     [deed.name_lc, deed.home_authority_token],
   );
   await client.query(

@@ -30,6 +30,7 @@ import { sweepOverextendedTurf, sweepTurfPayrollAndCartels } from './territory.t
 import { emitAgentWakeup, sweepCapoDirectives, sweepDueConcessions } from './syndicate.ts';
 import { snapshotWeeklyBulletin } from './bulletin.ts';
 import { sweepExpiredDeedOffers } from './deeds.ts';
+import { sweepStaleWorldGraphOperations } from './worldgraph.ts';
 import { sweepExpiredHotLootListings } from './hotloot.ts';
 import { sweepUncreditedFees } from './fees.ts';
 import { sweepGrandReferrals } from './game.ts';
@@ -142,13 +143,15 @@ export async function refillEventFund(pool: DbPool) {
   return total > 0 ? { moved: total, fromDev, fromPrizes: Number(prize?.moved || 0) } : null;
 }
 
-export const TELEMETRY_KEEP_EVENTS = ['death', 'first_week_step', 'broadcast_share', 'screen_open', 'referral_claim_late'];
+export const TELEMETRY_KEEP_EVENTS = ['death', 'first_week_step', 'broadcast_share', 'screen_open', 'referral_claim_late', 'cash_auction_pending_relic', 'welsher_inherited'];
 export async function sweepTelemetry(pool: DbPool) {
   const inList = TELEMETRY_KEEP_EVENTS.map((_: DomainValue, i: DomainValue) => `$${i + 2}`).join(',');
-  const r = await pool.query(
-    `DELETE FROM telemetry WHERE at < $1 AND event NOT IN (${inList})`,
-    [new Date(Date.now() - 180 * 86400000), ...TELEMETRY_KEEP_EVENTS]);
-  return r.rowCount || 0;
+  return chunkedDelete(
+    pool,
+    'telemetry',
+    `at < $1 AND event NOT IN (${inList})`,
+    [new Date(Date.now() - 180 * 86400000), ...TELEMETRY_KEEP_EVENTS],
+  );
 }
 
 // §10.4 car conservation sums all-time gta/npc:car/worldgraph:salvage rows from rng_audit against
@@ -593,6 +596,8 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     });
     const cs = await safe('concession sweep', () => sweepDueConcessions(pool));
     if (cs?.settled > 0) console.log(`🏛️  concessions: settled ${cs.settled} expired charter auction(s)`);
+    const wgOps = await safe('worldgraph ops sweep', () => sweepStaleWorldGraphOperations(pool));
+    if (wgOps?.swept > 0) console.log(`🕸️  worldgraph ops: swept ${wgOps.swept} stale op(s), released ${wgOps.releasedItems || 0} item(s)`);
     await safe('weekly bulletin snapshot', () => snapshotWeeklyBulletin(pool));
     const fs = await safe('fee reconcile', () => sweepUncreditedFees(pool));
     if (fs?.credited > 0) console.log(`💳 fees: reconciled ${fs.credited} stranded payment(s) to linked wallets`);
@@ -914,16 +919,9 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
   const guardedHouseRingTick = async () => {
     if (shuttingDown || houseRingTicking || (process.env.POPULATION_OFF || 'off') === 'on') return;
     houseRingTicking = true;
-    const jobKey = 'house ring';
-    activeJobs.set(jobKey, (activeJobs.get(jobKey) || 0) + 1);
     try {
-      await runHouseAgentRingTurns(pool);
-    } catch (err: DomainValue) {
-      console.error('worker: house ring tick failed', err?.message || err);
+      await safe('house ring', () => runHouseAgentRingTurns(pool), { leaseTtlMs: 30_000 });
     } finally {
-      const nextCount = (activeJobs.get(jobKey) || 0) - 1;
-      if (nextCount <= 0) activeJobs.delete(jobKey);
-      else activeJobs.set(jobKey, nextCount);
       houseRingTicking = false;
     }
   };
@@ -1119,9 +1117,9 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
           if (process.env.STREET_DEED_ADDRESS) {
             const de = await syncSafe('deed extracted sync', () => syncDeedExtractedEvents(pool, tickSource, { startBlock }));
             if (de?.processed) console.log(`🏙️  deed sync: ${de.processed} street(s) extracted on-chain (blocks ${de.from}–${de.to})`);
-            const dr = await syncSafe('deed redeemed sync', () => syncDeedRedeemedEvents(pool, tickSource, { startBlock }));
             const dt = await syncSafe('deed transfer sync', () => syncDeedTransferEvents(pool, tickSource, { startBlock }));
             if (dt?.processed) console.log(`deed transfers: ${dt.processed} ownership move(s) recorded`);
+            const dr = await syncSafe('deed redeemed sync', () => syncDeedRedeemedEvents(pool, tickSource, { startBlock }));
             if (dr?.processed) console.log(`🏙️  deed sync: ${dr.processed} street(s) burned back to the city (blocks ${dr.from}–${dr.to})`);
           }
           if (process.env.STOCK_VAULT_ADDRESS) {

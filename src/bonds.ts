@@ -18,6 +18,16 @@ import { assertGenesisBondsOpen, genesisLaunchStatus } from './genesislaunch.ts'
 const uid = () => crypto.randomUUID();
 const round6 = (x: DomainValue) => Math.round(Number(x) * 1e6) / 1e6;
 const num = (x: DomainValue) => (Number.isFinite(Number(x)) ? Number(x) : NaN);
+function parseStrictFiniteNumber(v: unknown): number {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : Number.NaN;
+  if (typeof v === 'string') {
+    const trimmed = v.trim();
+    if (!trimmed) return Number.NaN;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : Number.NaN;
+  }
+  return Number.NaN;
+}
 const norm = (addr: DomainValue) => { try { return getAddress(addr); } catch { return null; } };
 const MAX_BOND_AMOUNT = 1e15;
 
@@ -97,14 +107,16 @@ async function oraclePrice(db: Queryable) {
 // Idempotent on nonce. Prices the payout, ENFORCES the tranche cap (committed + payout ≤ capacity), splits
 // the ETH (POL + the Vig buyback), and books the vesting bond. account_id null parks it for reconcile-at-link.
 export async function recordBond(pool: DbPool, { nonce, accountId = null, payer = null, principalEth, priceOmrPerEth, discountBps, txHash = null, onchainPayout = null, onchainPol = null, onchainVig = null, onchainDev = null, onchainRwa = null }: DomainValue) {
-  const n = Number(nonce);
+  const n = parseStrictFiniteNumber(nonce);
   if (!Number.isInteger(n) || n < 0) throw new GameError('bad_nonce', 'Bad bond nonce.');
   // the on-chain path supplies the depositing wallet; store it (normalized) so a pre-link bond can be
   // reconciled at wallet-link (the Store precedent). The mod/test path supplies accountId directly.
   const addr = payer == null ? null : norm(payer);
   if (payer != null && !addr) throw new GameError('bad_payer', 'Payer is not a valid EVM address.');
   const onchain = onchainPayout != null;
-  const eth = num(principalEth);
+  const real = !!txHash;
+  if (onchain && !real) throw new GameError('tx_hash', 'On-chain bond records require a transaction hash.');
+  const eth = parseStrictFiniteNumber(principalEth);
   const ethBooked = round6(eth);
   if (!Number.isFinite(eth) || !Number.isFinite(ethBooked) || !(eth >= BONDS.MIN_PRINCIPAL_ETH) || (!onchain && ethBooked > MAX_BOND_AMOUNT)) {
     throw new GameError('min', `A bond takes at least ${BONDS.MIN_PRINCIPAL_ETH} ETH within safe numeric bounds.`);
@@ -114,14 +126,15 @@ export async function recordBond(pool: DbPool, { nonce, accountId = null, payer 
   // the quote's price/discount. So when `onchainPayout` is set (the watcher), BOOK the event's values
   // directly (the chain is the source of truth); store the effective rate (payout/eth) as oracle_price for
   // the record. The mod/simulate path (no onchainPayout) re-derives payout from an explicit price+discount.
-  const price = onchain ? (eth > 0 ? round6(num(onchainPayout) / eth) : 0) : num(priceOmrPerEth);
+  const onchainPayoutNum = onchain ? parseStrictFiniteNumber(onchainPayout) : Number.NaN;
+  const price = onchain ? (eth > 0 ? round6(onchainPayoutNum / eth) : 0) : parseStrictFiniteNumber(priceOmrPerEth);
   if (!onchain && (!Number.isFinite(price) || !(price > 0) || price > MAX_BOND_AMOUNT || !Number.isFinite(round6(price)))) {
     throw new GameError('price', 'A bond needs a live OMR-ETH price within safe numeric bounds.');
   }
-  const disc = discountBps == null ? (onchain ? 0 : BONDS.DISCOUNT_BPS) : Number(discountBps);
+  const disc = discountBps == null ? (onchain ? 0 : BONDS.DISCOUNT_BPS) : parseStrictFiniteNumber(discountBps);
   if (!(Number.isFinite(disc) && disc >= 0 && disc <= BONDS.MAX_DISCOUNT_BPS))
     throw new GameError('discount', `The discount runs 0–${BONDS.MAX_DISCOUNT_BPS} bps.`);
-  const payout = onchain ? round6(num(onchainPayout)) : bondPayout(eth, price, disc);
+  const payout = onchain ? round6(onchainPayoutNum) : bondPayout(eth, price, disc);
   if (!Number.isFinite(payout) || !(payout > 0) || (!onchain && payout > MAX_BOND_AMOUNT)) {
     throw new GameError('payout', 'A bond payout must be a positive finite amount within safe numeric bounds.');
   }
@@ -165,11 +178,11 @@ export async function recordBond(pool: DbPool, { nonce, accountId = null, payer 
     // retired 2026-07-31; the bps and the plumbing are unchanged, only the destination). On the
     // on-chain path every slice comes from the event (the contract is the source of truth); off-chain
     // the remainder rule sits on the VIG slice so the four sum to the principal exactly, no dust.
-    const real = !!txHash;
-    const polEth = onchain ? round6(num(onchainPol) || 0) : (real ? round6(eth * BONDS.POL_BPS / 10000) : 0);
-    const devEth = onchain ? round6(num(onchainDev) || 0) : (real ? round6(eth * BONDS.DEV_BPS / 10000) : 0);
-    const rwaEth = onchain ? round6(num(onchainRwa) || 0) : (real ? round6(eth * BONDS.RWA_BPS / 10000) : 0);
-    const vigEth = onchain ? round6(num(onchainVig) || 0) : (real ? round6(eth - polEth - devEth - rwaEth) : 0);
+    const parseSlice = (v: unknown) => (v == null ? 0 : parseStrictFiniteNumber(v));
+    const polEth = real ? (onchain ? round6(parseSlice(onchainPol)) : round6(eth * BONDS.POL_BPS / 10000)) : 0;
+    const devEth = real ? (onchain ? round6(parseSlice(onchainDev)) : round6(eth * BONDS.DEV_BPS / 10000)) : 0;
+    const rwaEth = real ? (onchain ? round6(parseSlice(onchainRwa)) : round6(eth * BONDS.RWA_BPS / 10000)) : 0;
+    const vigEth = real ? (onchain ? round6(parseSlice(onchainVig)) : round6(eth - polEth - devEth - rwaEth)) : 0;
     // THE QUOTE-SIGNER ENRICHMENT: the Bonded event omits the quote's price/discount (it emits only the
     // resolved payout + POL/Vig split), so the watcher's effective values (payout/eth, disc 0) are a
     // fallback. If the server-signed quote is on file (chain.js:quoteBond persisted it by nonce), recover

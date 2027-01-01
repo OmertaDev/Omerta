@@ -59,12 +59,20 @@ export const CHECKS: DomainValue = {
 };
 
 export async function extraSignals(client: Queryable, ch: CharacterRecord) {
-  const hustle = await client.query('SELECT 1 FROM hustles WHERE character_id=$1 AND step>=3 LIMIT 1', [ch.id]);
-  const racer = await client.query('SELECT 1 FROM racers WHERE character_id=$1 LIMIT 1', [ch.id]);
-  const shield = await client.query(`SELECT 1 FROM transactions WHERE character_id=$1 AND reason IN ('safehouse','bodyguard:hire') AND amount < 0 LIMIT 1`, [ch.id]);
-  const monument = await client.query('SELECT 1 FROM megaproject_contributions WHERE account_id=$1 LIMIT 1', [ch.account_id]);
-  return { hustleDone: !!hustle.rows[0], hasRacer: !!racer.rows[0],
-    boughtShield: !!shield.rows[0], builtMonument: !!monument.rows[0] };
+  const row = (await client.query(
+    `SELECT
+       EXISTS(SELECT 1 FROM hustles WHERE character_id=$1 AND step>=3) AS hustle_done,
+       EXISTS(SELECT 1 FROM racers WHERE character_id=$1) AS has_racer,
+       EXISTS(SELECT 1 FROM transactions WHERE character_id=$1 AND reason IN ('safehouse','bodyguard:hire') AND amount < 0) AS bought_shield,
+       EXISTS(SELECT 1 FROM megaproject_contributions WHERE account_id=$2) AS built_monument`,
+    [ch.id, ch.account_id],
+  )).rows[0];
+  return {
+    hustleDone: Boolean(row?.hustle_done),
+    hasRacer: Boolean(row?.has_racer),
+    boughtShield: Boolean(row?.bought_shield),
+    builtMonument: Boolean(row?.built_monument),
+  };
 }
 
 const claimedSet = async (client: Queryable, accountId: DomainValue) => new Set((await client.query(
@@ -83,7 +91,7 @@ function tierStates(claimed: DomainValue) {
 // ── GET /v1/career — the ladder, server-computed ready/claimed per task ──
 export async function careerBoard(ch: CharacterRecord, client: Queryable, h: DomainValue) {
   const claimed = await claimedSet(client, ch.account_id);
-  const x = await extraSignals(client, ch);
+  const x = h?.extraSignals || await extraSignals(client, ch);
   const states = tierStates(claimed);
   return {
     need: CAREER.NEED,

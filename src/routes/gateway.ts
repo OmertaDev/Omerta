@@ -121,7 +121,7 @@ function eventQuery(query: DomainValue, { stream = false }: DomainValue = {}) {
   return { subscriptionId: query.subscriptionId, after: query.after, ...(stream ? {} : { limit: query.limit === undefined ? 50 : Number(query.limit) }) };
 }
 
-export function register(app: DomainValue, { pool, auth, context: contextOverride, dispatch: dispatchOverride }: DomainValue) {
+export function register(app: DomainValue, { pool, auth, context: contextOverride, dispatch: dispatchOverride, accountSseStreams }: DomainValue) {
   const security = createGatewaySecurity({ pool });
   const context = contextOverride || createContextGateway({ pool });
   const gateway = createAgentGateway({
@@ -162,6 +162,19 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
   const events = createEventGateway({ pool, bus, authorize: security.revalidate });
   const muse = createConsigliereAdapter({ gateway, security, capabilities: CAPABILITIES });
   const streams = new Set<DomainValue>();
+  const registerAccountStream = (accountId: string, closeFn: () => void) => {
+    if (!accountSseStreams || !accountId) return () => {};
+    let bucket = accountSseStreams.get(accountId);
+    if (!bucket) { bucket = new Set(); accountSseStreams.set(accountId, bucket); }
+    bucket.add(closeFn);
+    return () => {
+      const b = accountSseStreams.get(accountId);
+      if (b) {
+        b.delete(closeFn);
+        if (!b.size) accountSseStreams.delete(accountId);
+      }
+    };
+  };
   app.addHook('preClose', async () => { for (const stream of streams) stream.close('server_shutdown'); });
   const respond = (handler: DomainValue) => async (req: DomainValue, reply: DomainValue) => {
     reply.header('cache-control', 'private, no-store').header('referrer-policy', 'no-referrer');
@@ -294,12 +307,22 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
     }
     let stream: DomainValue = null;
     let clientDisconnected = false;
-    const onDisconnect = () => {
-      clientDisconnected = true;
+    let unregisterAccountStream: (() => void) | null = null;
+    const closeAndUnregister = (reason: string) => {
+      if (unregisterAccountStream) {
+        const fn = unregisterAccountStream;
+        unregisterAccountStream = null;
+        fn();
+      }
       if (stream) {
-        stream.close('disconnect');
+        stream.close(reason);
         streams.delete(stream);
       }
+      if (!reply.raw.writableEnded) { try { reply.raw.end(); } catch { /* gone */ } }
+    };
+    const onDisconnect = () => {
+      clientDisconnected = true;
+      closeAndUnregister('disconnect');
     };
     reply.raw.on('close', onDisconnect);
     await gateway.observe(req.gatewayPrincipal, 'events.stream', () => events.read(req.gatewayPrincipal, { ...input, limit: 1 }));
@@ -337,21 +360,27 @@ export function register(app: DomainValue, { pool, auth, context: contextOverrid
         writeSse(`event: cursor\ndata: ${JSON.stringify({ cursor })}\n\n`);
       },
       onClose: () => {
+        if (unregisterAccountStream) {
+          const fn = unregisterAccountStream;
+          unregisterAccountStream = null;
+          fn();
+        }
         if (stream) streams.delete(stream);
         if (!headersSent) { closedBeforeHeaders = true; return; }
         if (!reply.raw.writableEnded) { try { reply.raw.end(); } catch { /* gone */ } }
       },
     });
     if (clientDisconnected || reply.raw.destroyed || reply.raw.writableEnded) {
-      stream.close('disconnect');
-      streams.delete(stream);
+      closeAndUnregister('disconnect');
       reply.hijack();
       return;
     }
     if (stream.closed || closedBeforeHeaders) {
-      streams.delete(stream);
+      closeAndUnregister('failed');
       fail('event_stream_failed', 503);
     }
+    const streamAcctId = String(req.gatewayPrincipal?.accountId || '');
+    unregisterAccountStream = registerAccountStream(streamAcctId, () => closeAndUnregister('account_revoked'));
     reply.hijack();
     try {
       reply.raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'private, no-store',

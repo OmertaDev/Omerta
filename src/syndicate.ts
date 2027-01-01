@@ -5,7 +5,7 @@ import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
-import { GameError, cleanText, ledger, bus as gameBus, withCharacter, withTwoCharacters } from './game.ts';
+import { GameError, assertNotBleeding, cleanText, ledger, bus as gameBus, withCharacter, withTwoCharacters } from './game.ts';
 import {
   CAPO, CONSTANTS, DISTRICTS, LAW, UNDERWORLD, bribeCostOf, capoPerksOf, effectiveCapoRecruits, levelOf, dayOf, weekOf,
   SEASON_LEN, SEASON_RICO_WINDOW_START, seasonIdxOf, seasonDayOf,
@@ -23,6 +23,7 @@ import { districtFavorsOf } from './worldgraph.ts';
 import { isValidIsoDateTime } from './gateway/security.ts';
 import { activeReferendumEffects } from './referendum.ts';
 import { addHotLootPity } from './hotloot.ts';
+import { takeAccountDailyClaim } from './accountdaily.ts';
 
 export const AGENT_POLICIES = Object.freeze([
   'conservative_earner',
@@ -192,6 +193,13 @@ export async function recordSyndicateTributeFromTax(client: PoolClientLike, acct
       [acct.referred_by, rebate],
     );
   }
+  await ledger(client, {
+    characterId: null,
+    currency: 'cash',
+    amount: -rebate,
+    reason: 'syndicate:accrue',
+    counterparty: String(acct.referred_by),
+  });
   return { rebate, houseTax: grossTax - rebate };
 }
 
@@ -988,16 +996,25 @@ export async function runSyndicateRounds(
   };
 }
 
-async function tailDetectionSources(db: DomainValue, ch: DomainValue, owned: DomainValue) {
+async function tailDetectionSources(
+  db: DomainValue,
+  ch: DomainValue,
+  owned: DomainValue,
+  preloaded?: { innerCircleDistricts?: string[]; spouseAccountId?: string | null },
+) {
   const sources: DomainValue[] = [];
   const equippedGear = Array.isArray(owned?.equippedGear) ? owned.equippedGear : activeGearOf(owned?.gear || [], ch.gear_loadout, 3);
   const cunning = effStat(Number(ch.cunning || 0), 'cunning', owned?.assets || [], equippedGear);
   if (cunning >= 25) sources.push('cunning');
   if (wireActive(ch)) sources.push('wire');
-  const innerDistricts = await innerCircleDistrictsOf(db, ch);
+  const innerDistricts = Array.isArray(preloaded?.innerCircleDistricts)
+    ? preloaded.innerCircleDistricts
+    : await innerCircleDistrictsOf(db, ch);
   if (innerDistricts.includes(ch.loc)) sources.push('informant');
   if (ch.account_id) {
-    const spouseAcct = await marriedPartnerAccount(db, ch.account_id);
+    const spouseAcct = preloaded && 'spouseAccountId' in preloaded
+      ? (preloaded.spouseAccountId || null)
+      : await marriedPartnerAccount(db, ch.account_id);
     if (spouseAcct) {
       const sp = (await db.query('SELECT loc, wire_until FROM characters WHERE account_id=$1 AND alive LIMIT 1', [spouseAcct])).rows[0];
       if (sp && (wireActive(sp) || sp.loc === ch.loc)) sources.push('spouse_wire');
@@ -1011,7 +1028,7 @@ async function tailDetectionSources(db: DomainValue, ch: DomainValue, owned: Dom
 export async function manhuntBoard(
   pool: DomainValue,
   accountId: DomainValue,
-  preloaded?: { ch?: DomainValue; owned?: DomainValue },
+  preloaded?: { ch?: DomainValue; owned?: DomainValue; innerCircleDistricts?: string[]; spouseAccountId?: string | null },
 ) {
   const ch = preloaded?.ch
     || (await pool.query('SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
@@ -1023,7 +1040,7 @@ export async function manhuntBoard(
     const guns = (await pool.query('SELECT gun_id FROM character_guns WHERE character_id=$1', [ch.id])).rows.map((r: DomainValue) => r.gun_id);
     ownedCtx = { assets, gear, guns };
   }
-  const sources = await tailDetectionSources(pool, ch, ownedCtx);
+  const sources = await tailDetectionSources(pool, ch, ownedCtx, preloaded);
   if (!sources.length) {
     return {
       tailDetection: false,
@@ -1458,6 +1475,7 @@ export async function fulfillAgentRetainer(ch: CharacterRecord, retainerId: Doma
   const row = (await client.query('SELECT * FROM agent_retainers WHERE id=$1 FOR UPDATE', [cleanId])).rows[0];
   if (!row || row.status !== 'open') throw new GameError('closed', 'That retainer has already been claimed or closed.');
   if (row.employer_account === h.accountId) throw new GameError('self', 'You cannot fulfill your own retainer.');
+  if (row.employer_character) await assertNotBleeding(client, row.employer_character, "They're bleeding out — wait until the street settles.");
   if (row.target_agent_account && row.target_agent_account !== ch.account_id
     && (Date.now() - new Date(row.created_at).getTime() < 30 * 60 * 1000)) {
     throw new GameError('directed_retainer', 'This retainer is reserved for a named syndicate agent.');
@@ -1503,21 +1521,45 @@ export async function fulfillAgentRetainer(ch: CharacterRecord, retainerId: Doma
       }
       employerEffect = '6h anti-arson front shield + −15 Bureau heat';
     } else if (dutyId === 'run_rounds') {
-      const empBiz = (await client.query(
-        'SELECT id, scrutiny, scrutiny_at, spec, upkeep_at, torch_shield_until FROM businesses WHERE character_id = $1 ORDER BY id FOR UPDATE',
-        [empCh.id],
-      )).rows;
-      const capMs = nowMs + 24 * 3600_000;
-      for (const b of empBiz) {
-        const baseUp = b.upkeep_at ? +new Date(b.upkeep_at) : nowMs;
-        const nextUp = new Date(Math.min(capMs, baseUp + 4 * 3600_000));
-        const nextScr = Math.max(0, decayedScrutiny(b, nowMs) - 20);
-        await client.query(
-          'UPDATE businesses SET upkeep_at = $2, scrutiny = $3, scrutiny_at = now() WHERE id = $1',
-          [b.id, nextUp, nextScr],
-        );
+      // R2-H6-004: Never advance businesses.upkeep_at or thaw cold fronts via flat-priced retainers.
+      // Grant a bounded, non-stacking 1/day Bureau scrutiny trim on at most 1 warm business.
+      const claimedDaily = await takeAccountDailyClaim(
+        client,
+        String(row.employer_account),
+        dayOf(),
+        'retainer_run_rounds',
+        'daily',
+      );
+      if (!claimedDaily) {
+        employerEffect = 'Daily courier rounds heat relief already claimed today (upkeep unchanged)';
+      } else {
+        const coldCutoffMs = nowMs - 72 * 3600_000;
+        const empBiz = (await client.query(
+          'SELECT id, district, scrutiny, scrutiny_at, spec, upkeep_at FROM businesses WHERE character_id = $1 ORDER BY id FOR UPDATE',
+          [empCh.id],
+        )).rows;
+        const warmBiz = empBiz.filter((b: DomainValue) => {
+          const upMs = b.upkeep_at ? +new Date(b.upkeep_at) : nowMs;
+          return upMs >= coldCutoffMs;
+        });
+        warmBiz.sort((a: DomainValue, b: DomainValue) => {
+          const aMatch = a.district === row.district ? 0 : 1;
+          const bMatch = b.district === row.district ? 0 : 1;
+          if (aMatch !== bMatch) return aMatch - bMatch;
+          return decayedScrutiny(b, nowMs) - decayedScrutiny(a, nowMs) || String(a.id).localeCompare(String(b.id));
+        });
+        const targetFront = warmBiz[0] || null;
+        if (targetFront) {
+          const nextScr = Math.max(0, decayedScrutiny(targetFront, nowMs) - 12);
+          await client.query(
+            'UPDATE businesses SET scrutiny = $2, scrutiny_at = now() WHERE id = $1',
+            [targetFront.id, nextScr],
+          );
+          employerEffect = '−12 Bureau heat on 1 warm front (1/day cap; upkeep unchanged)';
+        } else {
+          employerEffect = 'No warm front eligible for courier heat relief (cold fronts require real upkeep)';
+        }
       }
-      employerEffect = '+4h rolling pad coverage + −20 Bureau heat';
     } else {
       const capMs = nowMs + 24 * 3600_000;
       const priorTipMs = empCh.inside_tip_district === row.district && empCh.inside_tip_until
@@ -2402,8 +2444,22 @@ export async function emitAgentWakeup(pool: DbPool, { accountId = null, topic, p
       let cursorId = '';
       for (let page = 0; page < 40; page++) {
         const hooks = accountId
-          ? (page === 0 ? (await pool.query('SELECT id, account_id, url, signing_secret, topics_json, failure_count FROM agent_webhooks WHERE active AND account_id=$1 ORDER BY id ASC', [accountId])).rows : [])
-          : (await pool.query('SELECT id, account_id, url, signing_secret, topics_json, failure_count FROM agent_webhooks WHERE active AND id > $1 ORDER BY id ASC LIMIT $2', [cursorId, BATCH_SIZE])).rows;
+          ? (page === 0 ? (await pool.query(
+              `SELECT w.id, w.account_id, w.url, w.signing_secret, w.topics_json, w.failure_count
+                 FROM agent_webhooks w
+                 JOIN accounts a ON a.id = w.account_id AND a.status = 'active'
+                WHERE w.active AND w.account_id=$1
+                ORDER BY w.id ASC`,
+              [accountId],
+            )).rows : [])
+          : (await pool.query(
+              `SELECT w.id, w.account_id, w.url, w.signing_secret, w.topics_json, w.failure_count
+                 FROM agent_webhooks w
+                 JOIN accounts a ON a.id = w.account_id AND a.status = 'active'
+                WHERE w.active AND w.id > $1
+                ORDER BY w.id ASC LIMIT $2`,
+              [cursorId, BATCH_SIZE],
+            )).rows;
         if (!hooks.length) break;
         cursorId = String(hooks[hooks.length - 1].id || '');
         for (let i = 0; i < hooks.length; i += CONCURRENCY) {

@@ -44,15 +44,19 @@ function requiresCounterpartyLock(action: DomainValue) {
   const id = String(action?.id || '');
   if (id.startsWith('organization:crew:')) return true;
   if (id.startsWith('cash_auction:bid:')) return true;
+  if (/^loan:bounty:/.test(id)) return true;
+  if (/^convoy:collect:/.test(id)) return true;
   if (/^b2b:fill:([^:]+)$/.test(id)) return true;
   if (/^retainer:fulfill:([^:]+)$/.test(id)) return true;
   if (/^flashpoint:coop:([a-z]+)$/.test(id)) return true;
   if (/^hotloot:market:buy:([^:]+)$/.test(id)) return true;
   if (/^wg:market:buy:([^:]+)$/.test(id)) return true;
+  if (/^wg:market:tool:buy:([^:]+)$/.test(id)) return true;
+  if (/^business:stock-ally:([^:]+)$/.test(id)) return true;
   if (id === 'bank:deposit') return true;
   if (action?.kind === 'ally_rescue' || /^rescue:([^:]+)$/.test(id)) return true;
   if (action?.kind === 'loan_repay' && action?.path !== '/v1/loans/house/repay') return true;
-  if (action?.kind === 'favor_run' || action?.kind === 'loan_collect' || action?.kind === 'loan_fund_request' || action?.kind === 'loan_buy_paper') return true;
+  if (action?.kind === 'favor_run' || action?.kind === 'loan_collect' || action?.kind === 'loan_fund_request' || action?.kind === 'loan_buy_paper' || action?.kind === 'loan_collection_bounty') return true;
   return false;
 }
 
@@ -1206,7 +1210,7 @@ export async function executeAutonomousTurnForAccount(
       const rescued = await G.withTwoCharacters(pool, accountId, targetId, async (ch: CharacterRecord, ally: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
         const res = await rescue(ch, ally, client, h);
         return { kind: 'ally_rescue', id: String(candidate.id || ''), summary: summarizeAutonomousAction(candidate, res) };
-      }, { meet: false }).catch(() => null);
+      }, { meet: false, allowTargetBleeding: true }).catch(() => null);
       if (rescued?.kind) {
         return { acted: true, actionId: rescued.id, actionKind: rescued.kind, summary: rescued.summary };
       }
@@ -1248,7 +1252,7 @@ export async function executeAutonomousTurnForAccount(
       fresh.policy || null,
       undefined,
       undefined,
-      { autoSolveMinigame: true },
+      { autoSolveMinigame: true, lockCtx: action.id === candidate.id ? locks : null },
     );
     if (!res) return null;
     const blockerCodes = [...new Set(fresh.blockedActions.flatMap((c: DomainValue) =>

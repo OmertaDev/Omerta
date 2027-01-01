@@ -1765,6 +1765,8 @@ CREATE INDEX IF NOT EXISTS ix_street_deeds_token ON street_deeds (onchain_token_
 -- wallet — a deed sold on a secondary market must stop receiving its extractor's allocations, or
 -- account A's stock would land in a vault the buyer now owns.
 ALTER TABLE street_deeds ADD COLUMN IF NOT EXISTS onchain_owner TEXT;
+ALTER TABLE street_deeds ADD COLUMN IF NOT EXISTS last_transfer_block BIGINT;
+ALTER TABLE street_deeds ADD COLUMN IF NOT EXISTS last_transfer_log_index BIGINT;
 -- deed" and push its stock allocation into that deed's ERC-6551 TBA. Cleared on re-import is unneeded
 -- (the resolver filters on `onchain_token_id IS NOT NULL`, so a re-imported deed drops out anyway).
 ALTER TABLE street_deeds ADD COLUMN IF NOT EXISTS extracted_by_account TEXT;

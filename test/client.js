@@ -2536,6 +2536,7 @@ const REVIEWED_NOT_ENFORCED = new Map([
   ['canMentor', 'action gate — mentor "offer to guide" control (renderDiscovery), with eligibility copy.'],
   ['canSeek', 'action gate — "seek a mentor" control (renderDiscovery).'],
   ['canThrow', 'action gate — estate gala control; discloses the tier/Butler/square-book requirement when false.'],
+  ['canThrowCash', 'singleton estate cash-gala gate — renderEstate shows #est-gala-cash when true with gala.cashCost.'],
   ['canPayWagesCash', 'singleton estate cash-wage gate — renderEstate shows the cash wage button (#est-wages-cash) only when all hired staff are Tier 1-3 (Tier 4+ staff remain $OMR-only, disclosed in the household subheading).'],
   ['canClaim', 'action gate — Street Deeds claim control (renderDeeds), shown only when true (one deed per account).'],
   ['canUpgrade', 'singleton deed upgrade gate — renderDeeds disables the control and explains unmet ownership, renown, gameplay or balance requirements; tools/public-ui.js drives both disabled and eligible states.'],
@@ -7131,6 +7132,8 @@ const ACTFNS = new Map();   // route path → the handler names its registration
     ['settlePassStipend', 'an internal settle called from the pass claim, whose own reply carries the line'],
     ['createSyndicateRoundsLockHooks', 'an internal lock-hook factory passed into G.withCharacter; never returned as an HTTP reply'],
     ['createWarBookLockHooks', 'an internal lock-hook factory passed into G.withCharacter; never returned as an HTTP reply'],
+    ['cashAuctionLotOf', 'internal lot-spec helper called inside beforeCharacterLock on /v1/auction/cash/bid; never returned as an HTTP reply'],
+    ['createFlashpointCoopLockHooks', 'an internal lock-hook factory passed into G.withCharacter; never returned as an HTTP reply'],
   ]);
   const muteUsed = new Set();
   const silenceViolations = (entries, used = null) => {

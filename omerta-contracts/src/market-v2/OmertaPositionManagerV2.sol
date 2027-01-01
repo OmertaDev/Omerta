@@ -189,6 +189,7 @@ contract OmertaPositionManagerV2 is PositionManager {
             if and(staticcall(gas(), token, ptr, 36, 0, 32), eq(returndatasize(), 32)) {
                 if iszero(iszero(mload(0))) {
                     mstore(ptr, holderSel)
+                    mstore(add(ptr, 4), account)
                     let okH := and(staticcall(gas(), token, ptr, 36, 0, 32), eq(returndatasize(), 32))
                     isRevocable := or(iszero(okH), iszero(mload(0)))
                 }
@@ -233,7 +234,8 @@ contract OmertaPositionManagerV2 is PositionManager {
 
     function _blockNumber() internal view returns (uint64) {
         if (address(100).code.length != 0) {
-            (bool ok, bytes memory data) = address(100).staticcall(abi.encodeWithSignature("arbBlockNumber()"));
+            (bool ok, bytes memory data) =
+                address(100).staticcall{gas: 50_000}(abi.encodeWithSignature("arbBlockNumber()"));
             if (ok && data.length == 32) return uint64(abi.decode(data, (uint256)));
         }
         return uint64(block.number);

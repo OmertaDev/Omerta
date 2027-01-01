@@ -5,7 +5,7 @@ import { GameError, bus, cleanText, notify } from './game.ts';
 import { BLOODLINE, MARRIAGE, DYNASTY_CROWN, dynastyCrownCost, dynastyCrownPerksOf, levelOf, bloodlineDoctrineOf, bloodlineDoctrinesList, usd, gunObjOf, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 import { bumpHonor, isMadDog } from './honor.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
-import { isCarInOpenGrandPrix } from './races.ts';
+import { isCarInOpenGrandPrix, isCarOnActiveConvoy } from './races.ts';
 
 function assertDynastyActor(ch: CharacterRecord, label: string) {
   if (jailed(ch)) throw new GameError('jailed', `Cannot ${label} from lockup.`);
@@ -143,6 +143,13 @@ export async function proposeMarriage(ch: CharacterRecord, targetCharacterId: Do
   if (isMadDog(ch)) throw new GameError('mad_dog', 'No house weds a mad dog. Earn some honor first.');
   const target = await accountOfCharacter(client, targetCharacterId);
   if (target.account_id === ch.account_id) throw new GameError('self', 'You can\'t marry your own house.');
+  const targetBleeding = (await client.query(
+    "SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' LIMIT 1",
+    [target.id],
+  )).rows[0];
+  if (targetBleeding) {
+    throw new GameError('bleeding', 'That steward is bleeding out — no proposal can be delivered mid-bleed.');
+  }
   const rows = await lockMarriageRows(client, ch.account_id, target.account_id);
   const wedOf = (acct: DomainValue) => rows.find((m: DomainValue) => m.accepted && (m.account_a === acct || m.account_b === acct));
   if (wedOf(ch.account_id)) throw new GameError('married', 'Your house is already wed.');
@@ -194,6 +201,20 @@ export async function acceptMarriage(
     )).rows[0] || null);
   if (!spouse || !spouse.alive) {
     throw new GameError('gone', 'That house has no living steward to seal the marriage.');
+  }
+  const proposerBleeding = (await client.query(
+    "SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' LIMIT 1",
+    [spouse.id],
+  )).rows[0];
+  if (proposerBleeding) {
+    throw new GameError('bleeding', 'That steward is bleeding out — no wedding can be sealed mid-bleed.');
+  }
+  const actorBleeding = (await client.query(
+    "SELECT 1 FROM bleed_outs WHERE victim_id=$1 AND status='bleeding' LIMIT 1",
+    [ch.id],
+  )).rows[0];
+  if (actorBleeding) {
+    throw new GameError('bleeding', "You're bleeding out — wait for a rescue or the end.");
   }
   if (isMadDog(spouse as CharacterRecord)) {
     throw new GameError('mad_dog', 'That house has fallen into mad-dog infamy — no wedding can proceed.');
@@ -526,6 +547,9 @@ export async function setHeirlooms(ch: CharacterRecord, body: DomainValue, clien
       }
       if (await isCarInOpenGrandPrix(client, car.id)) {
         throw new GameError('encumbered', 'That car is entered in the open Grand Prix — wait until the race settles.');
+      }
+      if (await isCarOnActiveConvoy(client, car.id)) {
+        throw new GameError('encumbered', 'That car is running lead escort on an active convoy — collect or cancel it first.');
       }
       nextCar = String(car.id);
     }

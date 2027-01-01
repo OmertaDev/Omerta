@@ -13,6 +13,21 @@ import { pactActive } from '../diplomacy.ts';
 // ═══════════════════ BOUNTIES / THE CONTRACT BOARD (§5.2, M7 Phase 1) ═══════════════════
 const BKINDS = new Set(['hospitalize', 'kill']);
 
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
+
 const bountyReason = (r: DomainValue) => (r ? cleanText(r).replace(/\s+/g, ' ').trim().slice(0, 140) || null : null); // strip HTML-injection chars (stored-XSS fix, R6)
 
 // D5-001: enforce player discovery without allowing a self- or own-gang-posted bounty to unlock an unknown target.
@@ -132,7 +147,7 @@ export async function postBounty(ch: CharacterRecord, targetCharacterId: DomainV
     const tcrew = (await client.query('SELECT crew_id FROM crew_members WHERE account_id=$1', [t.account_id])).rows[0]?.crew_id;
     if (tcrew === h.owned.crewId && !targetRat && !isWanted(t)) throw new GameError('crew', "They run with your crew — no contracts on your own.");
   }
-  const amt = Math.floor(Number(amount) || 0);
+  const amt = parseStrictInt(amount, 'amount', 'Bounty amount must be a whole dollar figure.');
   const activeVendetta = Boolean((await client.query(
     'SELECT 1 FROM vendettas WHERE avenger_account=$1 AND target_account=$2 AND NOT COALESCE(concealed, false) AND expires_at > now()',
     [ch.account_id, t.account_id],
@@ -142,7 +157,12 @@ export async function postBounty(ch: CharacterRecord, targetCharacterId: DomainV
   const fee = (activeVendetta || npcTier(h, 'fixer') >= 2) ? 0 : Math.ceil(amt * 0.01);
   const tax = activeVendetta ? 0 : Math.ceil(amt * 0.01);
   if (Number(ch.cash) < amt + fee + tax) throw new GameError('cash', `That contract costs ${usd(amt + fee + tax)} with the take.`);
-  const ttlH = Math.min(M3.BOUNTY_MAX_TTL_H, Math.max(1, Math.floor(Number(opts.hours) || M3.BOUNTY_DEFAULT_TTL_H)));
+  let ttlH = M3.BOUNTY_DEFAULT_TTL_H;
+  if (opts.hours !== undefined && opts.hours !== null && opts.hours !== '') {
+    const parsedH = parseStrictInt(opts.hours, 'hours', `Contract duration must be a whole number of hours (1–${M3.BOUNTY_MAX_TTL_H}).`);
+    if (parsedH < 1) throw new GameError('hours', `Contract duration must be at least 1 hour.`);
+    ttlH = Math.min(M3.BOUNTY_MAX_TTL_H, parsedH);
+  }
   let hitmanId: DomainValue = null, opensAt: DomainValue = null;
   if (opts.hitman) {
     if (opts.hitman === targetCharacterId) throw new GameError('bad_hitman', "You can't name the mark as the hitman.");
@@ -154,7 +174,13 @@ export async function postBounty(ch: CharacterRecord, targetCharacterId: DomainV
     const welsherWaiver = kind === 'kill' && !!t.welsher;
     if (!vendetta && !ratWaiver && !welsherWaiver && amt < M3.DIRECTED_MIN) throw new GameError('directed_min', `Naming a hitman takes a serious stake — ${usd(M3.DIRECTED_MIN)} minimum.`);
     hitmanId = hm.id;
-    const exH = Math.min(ttlH, M3.DIRECTED_MAX_H, Math.max(1, Math.floor(Number(opts.exclusiveHours) || 24)));
+    let exH = 24;
+    if (opts.exclusiveHours !== undefined && opts.exclusiveHours !== null && opts.exclusiveHours !== '') {
+      const parsedExH = parseStrictInt(opts.exclusiveHours, 'hours', `Exclusive window must be a whole number of hours (1–${M3.DIRECTED_MAX_H}).`);
+      if (parsedExH < 1) throw new GameError('hours', 'Exclusive window must be at least 1 hour.');
+      exH = parsedExH;
+    }
+    exH = Math.min(ttlH, M3.DIRECTED_MAX_H, Math.max(1, exH));
     opensAt = new Date(Date.now() + exH * 3600 * 1000);
   }
   ch.cash = Number(ch.cash) - amt - fee - tax;
@@ -499,6 +525,7 @@ export async function listContracts(pool: DbPool) {
 }
 
 export async function peekContracts(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no word from the street reaches solitary.");
   const pots = (await client.query(
     `SELECT b.kind, b.amount, b.reason, b.expires_at, hm.name AS hitman_name
        FROM bounties b LEFT JOIN characters hm ON hm.id = b.hitman
@@ -840,8 +867,8 @@ export async function postSabotageContract(ch: CharacterRecord, body: DomainValu
   }
   const targetId = String(body?.targetId || '').trim();
   if (!targetId) throw new GameError('bad_target', 'Specify targetId.');
-  const reward = Math.floor(Number(body?.reward));
-  if (!Number.isSafeInteger(reward) || reward < SABOTAGE_MIN_REWARD || reward > SABOTAGE_MAX_REWARD) {
+  const reward = parseStrictInt(body?.reward, 'amount', `Sabotage contract reward must be a whole dollar figure (${usd(SABOTAGE_MIN_REWARD)}–${usd(SABOTAGE_MAX_REWARD)}).`);
+  if (reward < SABOTAGE_MIN_REWARD || reward > SABOTAGE_MAX_REWARD) {
     throw new GameError('amount', `Sabotage contract reward must run ${usd(SABOTAGE_MIN_REWARD)} to ${usd(SABOTAGE_MAX_REWARD)}.`);
   }
 
@@ -887,7 +914,12 @@ export async function postSabotageContract(ch: CharacterRecord, body: DomainValu
     district = rk.district_id;
   }
 
-  const ttlH = Math.min(168, Math.max(1, Math.floor(Number(body?.hours) || 72)));
+  let ttlH = 72;
+  if (body?.hours !== undefined && body?.hours !== null && body?.hours !== '') {
+    const parsedH = parseStrictInt(body.hours, 'hours', 'Sabotage contract duration must be a whole number of hours (1–168).');
+    if (parsedH < 1) throw new GameError('hours', 'Sabotage contract duration must be at least 1 hour.');
+    ttlH = Math.min(168, parsedH);
+  }
   const expiresAt = new Date(Date.now() + ttlH * 3600 * 1000);
   const fromTreasury = Boolean(body?.fromTreasury);
   const id = 'sab_' + uid().replace(/-/g, '').slice(0, 14);
@@ -1125,7 +1157,6 @@ export async function refundTargetedSabotage(
     "SELECT id, poster_character, poster_gang FROM sabotage_contracts WHERE status='open' AND target_kind=$1 AND target_id=$2",
     [targetKind, String(targetId)],
   )).rows;
-  if (!preRows.length) return { cancelled: 0, refunded: 0 };
   const skipChars = new Set<string>([
     ...(opts?.killerCh?.id ? [String(opts.killerCh.id)] : []),
     ...(opts?.skipCharIds || []).map(String),
@@ -1136,9 +1167,13 @@ export async function refundTargetedSabotage(
   for (const cid of charIds) {
     await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
   }
+  const lockedCharSet = new Set<string>([...skipChars, ...charIds]);
   const gangIds = [...new Set(preRows.map((r: DomainValue) => r.poster_gang).filter(Boolean).map(String))].sort();
+  const lockedGangSet = new Set<string>(gangIds);
+  const aliveGangSet = new Set<string>();
   for (const gid of gangIds) {
-    await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [gid]);
+    const g = (await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [gid])).rows[0];
+    if (g) aliveGangSet.add(String(g.id));
   }
   const rows = (await client.query(
     `SELECT * FROM sabotage_contracts
@@ -1146,6 +1181,16 @@ export async function refundTargetedSabotage(
       ORDER BY id ASC FOR UPDATE`,
     [targetKind, String(targetId)],
   )).rows;
+  if (!rows.length) return { cancelled: 0, refunded: 0 };
+  // R2-H4-013: Reject newly-posted contracts whose poster_gang or poster_character was not pre-locked before sabotage_contracts.
+  for (const row of rows) {
+    if (row.poster_gang && !lockedGangSet.has(String(row.poster_gang))) {
+      throw new GameError('contention', 'Sabotage contracts shifted while settling — try again.');
+    }
+    if (row.poster_character && !lockedCharSet.has(String(row.poster_character))) {
+      throw new GameError('contention', 'Sabotage contracts shifted while settling — try again.');
+    }
+  }
   let refunded = 0;
   for (const row of rows) {
     const reward = Math.max(0, Math.floor(Number(row.reward || 0)));
@@ -1153,8 +1198,7 @@ export async function refundTargetedSabotage(
     await client.query("DELETE FROM bounty_gang_roster WHERE target_character=$1 AND kind='sabotage'", [row.id]);
     if (reward <= 0) continue;
     if (row.poster_gang) {
-      const g = (await client.query('SELECT id FROM gangs WHERE id=$1 FOR UPDATE', [row.poster_gang])).rows[0];
-      if (g) {
+      if (aliveGangSet.has(String(row.poster_gang))) {
         await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [row.poster_gang, reward]);
         await ledger(client, { characterId: null, currency: 'cash', amount: reward, reason: 'sabotage:gang:refund', counterparty: row.id });
         refunded += reward;

@@ -1,9 +1,11 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts';
 // THE ESTATE ("the compound") — the deep PERSONAL $OMR sink + a "home" surface that displays your
 import { GameError, cleanText, bus, gainRespect } from './game.ts';
-import { ESTATE, AUCTION, MADE, isMade, estateTierOf, estateFeatureOf, estateStaffOf, carVal, hitmanRankOf, sealOf, collectorRankOf, collectionSetsOf, jailed, hospitalized, safeHoused, witproActive, art, levelOf, energyCapOf, nerveCapOf, assetEnergyCap, ladderFx, usd } from './rules.ts';
+import { ESTATE, AUCTION, MADE, isMade, estateTierOf, estateFeatureOf, estateStaffOf, carVal, hitmanRankOf, sealOf, collectorRankOf, collectionSetsOf, jailed, hospitalized, safeHoused, witproActive, art, levelOf, energyCapOf, nerveCapOf, assetEnergyCap, ladderFx, usd, dayOf } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
+import { activeCashAuctionPerksOf } from './auction.ts';
+import { takeBoundedAccountDailyClaim } from './accountdaily.ts';
 
 export interface EstateBonuses {
   tier: number;
@@ -115,6 +117,7 @@ export async function compoundSynergyOf(
 
 const STAFF_DELINQUENT_MS = 24 * 3600 * 1000;
 const GALA_BUFF_HOURS = 2;
+const GALA_GUEST_REWARD_DAILY_CAP = 2;
 
 const ESTATE_FEATURE_EFFECTS: Record<string, string> = {
   trophy_room: 'Preserves heirlooms and vaults legacy trophies across generations.',
@@ -187,8 +190,43 @@ export async function estateBonusesOf(db: DbPool | PoolClientLike, accountId: st
   const staffRes = await db.query('SELECT staff_id, hired_at FROM estate_staff WHERE account_id=$1 ORDER BY hired_at', [accountId]);
   const galaRes = await db.query("SELECT 1 FROM gala_guests WHERE guest_account=$1 AND at > now() - interval '2 hours' LIMIT 1", [accountId]);
   const est = estRes.rows[0] || { tier: 0, features: '', staff_paid_at: null, gala_until: null };
-  const hostGalaActive = Boolean(est.gala_until && new Date(est.gala_until).getTime() + 20 * 3600 * 1000 > Date.now());
-  return computeEstateBonuses(est, staffRes.rows, Boolean(galaRes.rows[0]) || hostGalaActive);
+  const extraBuffMs = Math.max(0, Number(ESTATE.GALA_CREW_BUFF_HOURS || 24) * 3600 * 1000 - Number(ESTATE.GALA_MS || 4 * 3600 * 1000));
+  const galaCutoff = new Date(Date.now() - extraBuffMs);
+  const hostGalaActive = Boolean(est.gala_until && new Date(est.gala_until).getTime() > galaCutoff.getTime());
+  let galaBuffActive = Boolean(galaRes.rows[0]) || hostGalaActive;
+  if (!galaBuffActive) {
+    const crewGalaRes = await db.query(
+      `SELECT 1
+         FROM crew_members cm1
+         JOIN crew_members cm2 ON cm2.crew_id = cm1.crew_id
+         JOIN estates e ON e.account_id = cm2.account_id
+        WHERE cm1.account_id = $1
+          AND e.gala_until IS NOT NULL
+          AND e.gala_until > $2
+        LIMIT 1`,
+      [accountId, galaCutoff],
+    );
+    if (crewGalaRes.rows[0]) {
+      galaBuffActive = true;
+    } else {
+      const famGalaRes = await db.query(
+        `SELECT 1
+           FROM characters c1
+           JOIN gang_members gm1 ON gm1.character_id = c1.id
+           JOIN gang_members gm2 ON gm2.gang_id = gm1.gang_id
+           JOIN characters c2 ON c2.id = gm2.character_id AND c2.alive
+           JOIN estates e ON e.account_id = c2.account_id
+          WHERE c1.account_id = $1
+            AND c1.alive
+            AND e.gala_until IS NOT NULL
+            AND e.gala_until > $2
+          LIMIT 1`,
+        [accountId, galaCutoff],
+      );
+      if (famGalaRes.rows[0]) galaBuffActive = true;
+    }
+  }
+  return computeEstateBonuses(est, staffRes.rows, galaBuffActive);
 }
 
 const featureSet = (features: DomainValue) => new Set(String(features || '').split(',').filter(Boolean));
@@ -217,9 +255,16 @@ async function spendEstateCash(
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason });
 }
 
-export const bumpPrestige = (client: PoolClientLike, accountId: DomainValue, omr: DomainValue) =>
-  client.query('UPDATE account_persistent SET prestige_sunk = prestige_sunk + $2, season_sunk = season_sunk + $2 WHERE account_id=$1',
-    [accountId, Number(omr)]);
+export const bumpPrestige = async (client: PoolClientLike, accountId: DomainValue, omr: DomainValue) => {
+  const base = Number(omr);
+  let mult = 1;
+  if (base > 0 && accountId) {
+    try { mult = (await activeCashAuctionPerksOf(client, String(accountId))).prestigeMult; } catch { mult = 1; }
+  }
+  const applied = mult > 1 ? Math.round(base * mult * 100) / 100 : base;
+  return client.query('UPDATE account_persistent SET prestige_sunk = prestige_sunk + $2, season_sunk = season_sunk + $2 WHERE account_id=$1',
+    [accountId, applied]);
+};
 
 async function loadEstate(client: PoolClientLike, accountId: DomainValue) {
   return (await client.query('SELECT * FROM estates WHERE account_id=$1', [accountId])).rows[0]
@@ -319,13 +364,16 @@ export async function estateBoard(ch: CharacterRecord, client: PoolClientLike, h
         AND (c.safe_until IS NULL OR c.safe_until <= now())
         AND (c.witpro_until IS NULL OR c.witpro_until <= now())
       ORDER BY e2.gala_until`)).rows;
+  const galaWagesBlocked = staff.length > 0 && !w.walked && w.owed > 0;
   const gala = {
     parties: parties.map((p: DomainValue) => ({ hostId: p.host_id, host: p.host, estate: p.estate || '(an unnamed place)',
       untilSeconds: Math.max(0, Math.ceil((new Date(p.gala_until).getTime() - Date.now()) / 1000)), mine: p.host_id === ch.id })),
     live: !!galaLive, until: galaLive ? e.gala_until : null, guests,
     cost: ESTATE.GALA_OMR * Math.max(tier, ESTATE.GALA_MIN_TIER), minTier: ESTATE.GALA_MIN_TIER,
+    cashCost: Number(ESTATE.GALA_CASH_PER_TIER || 500_000) * Math.max(tier, 1),
     hosted: Number(e.galas_hosted || 0), best: Number(e.gala_best || 0),
-    canThrow: tier >= ESTATE.GALA_MIN_TIER && staff.some((r: DomainValue) => r.staff_id === 'butler') && !galaLive && !w.owed,
+    canThrow: tier >= ESTATE.GALA_MIN_TIER && staff.some((r: DomainValue) => r.staff_id === 'butler') && !galaLive && !galaWagesBlocked,
+    canThrowCash: tier >= 1 && !galaLive && !galaWagesBlocked,
   };
   return {
     household, gala, activeBonuses, compoundSynergy,
@@ -688,40 +736,59 @@ export async function attendGala(ch: CharacterRecord, hostCharacterId: DomainVal
   }
   const hostBonuses = await estateBonusesOf(client, String(host.account_id));
   const guestBonuses = await estateBonusesOf(client, ch.account_id);
-  const lvl = levelOf(Number(ch.respect || 0));
-  const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy')) + guestBonuses.energyCapBonus;
-  const maxN = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
-  const energyBefore = Number(ch.energy || 0);
-  const nerveBefore = Number(ch.nerve || 0);
-  ch.energy = Math.max(energyBefore, Math.min(maxE, energyBefore + 15));
-  ch.nerve = Math.max(nerveBefore, Math.min(maxN, nerveBefore + 10));
-  const energyRestored = Math.max(0, Math.round(Number(ch.energy) - energyBefore));
-  const nerveRestored = Math.max(0, Math.round(Number(ch.nerve) - nerveBefore));
-  const hostEstateTier = Number(e.tier || 0);
-  const respectGain = Math.min(120, Math.max(15, Math.round(35 * (1 + hostEstateTier * 0.15) * hostBonuses.galaRespectMult)));
-  gainRespect(h, ch, respectGain);
+  const galaRewardSlot = await takeBoundedAccountDailyClaim(
+    client,
+    ch.account_id,
+    dayOf(),
+    'gala_guest_reward',
+    `${host.account_id}:${new Date(e.gala_until).toISOString()}`,
+    GALA_GUEST_REWARD_DAILY_CAP,
+  );
+  let energyRestored = 0;
+  let nerveRestored = 0;
+  let respectGain = 0;
   let hotLoot: unknown = null;
-  await client.query('SAVEPOINT estate_gala_visit_hl');
-  try {
-    const hl = await rollActivityHotLoot(client, h, ch, {
-      source: 'estate_gala_visit',
-      dropChance: Math.min(0.95, 0.2 * guestBonuses.hotLootLuckMult),
-      pityDelta: 1,
-      isHuman: !h.acct?.agent_flag,
-    });
-    hotLoot = hl.drop;
-    await client.query('RELEASE SAVEPOINT estate_gala_visit_hl');
-  } catch {
-    await client.query('ROLLBACK TO SAVEPOINT estate_gala_visit_hl').catch(() => {});
+  if (galaRewardSlot) {
+    const lvl = levelOf(Number(ch.respect || 0));
+    const maxE = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy')) + guestBonuses.energyCapBonus;
+    const maxN = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
+    const energyBefore = Number(ch.energy || 0);
+    const nerveBefore = Number(ch.nerve || 0);
+    ch.energy = Math.max(energyBefore, Math.min(maxE, energyBefore + 15));
+    ch.nerve = Math.max(nerveBefore, Math.min(maxN, nerveBefore + 10));
+    energyRestored = Math.max(0, Math.round(Number(ch.energy) - energyBefore));
+    nerveRestored = Math.max(0, Math.round(Number(ch.nerve) - nerveBefore));
+    const hostEstateTier = Number(e.tier || 0);
+    respectGain = Math.min(120, Math.max(15, Math.round(35 * (1 + hostEstateTier * 0.15) * hostBonuses.galaRespectMult)));
+    gainRespect(h, ch, respectGain);
+    await client.query('SAVEPOINT estate_gala_visit_hl');
+    try {
+      const hl = await rollActivityHotLoot(client, h, ch, {
+        source: 'estate_gala_visit',
+        dropChance: Math.min(0.95, 0.2 * guestBonuses.hotLootLuckMult),
+        pityDelta: 1,
+        isHuman: !h.acct?.agent_flag,
+      });
+      hotLoot = hl.drop;
+      await client.query('RELEASE SAVEPOINT estate_gala_visit_hl');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT estate_gala_visit_hl').catch(() => {});
+    }
   }
   await h.notify(client, host.id, 'gala_guest', { guest: ch.name, guests: n });
-  await h.track(client, ch.account_id, 'estate_gala_attend', { host: host.name, respect: respectGain });
+  await h.track(client, ch.account_id, 'estate_gala_attend', { host: host.name, respect: respectGain, capped: !galaRewardSlot });
   return {
     ok: true,
     host: host.name,
     estate: e.name || null,
     guests: n,
-    guestReward: { respect: respectGain, energy: energyRestored, nerve: nerveRestored, buffHours: GALA_BUFF_HOURS },
+    guestReward: {
+      respect: respectGain,
+      energy: energyRestored,
+      nerve: nerveRestored,
+      buffHours: GALA_BUFF_HOURS,
+      ...(!galaRewardSlot ? { capped: true } : {}),
+    },
     ...(hotLoot ? { hotLoot } : {}),
   };
 }
