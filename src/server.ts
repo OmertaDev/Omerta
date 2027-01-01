@@ -2798,6 +2798,8 @@ export async function buildServer() {
     'hospital_heal',
     'bank_deposit',
     'travel',
+    'arbitrage_travel',
+    'retainer_travel',
     'kitchen_cook',
     'kitchen_collect',
     'kitchen_deal',
@@ -2814,6 +2816,7 @@ export async function buildServer() {
     'hotloot_salvage_bulk',
     'hotloot_milestone',
     'hotloot_upgrade',
+    'hotloot_insure',
     'daily_claim',
     'onboard_claim',
     'career_claim',
@@ -2833,11 +2836,40 @@ export async function buildServer() {
     'garage_getaway',
     'garage_manage',
     'boxing_train',
+    'boxing_exhibition',
     'stable_train',
+    'stable_circuit',
     'skill_diary_claim',
     'syndicate_claim',
     'syndicate_rounds',
     'clue_solve',
+    'city_encounter_start',
+    'city_encounter_act',
+    'worldgraph_craft',
+    'worldgraph_repair',
+    'worldgraph_mystery_step',
+    'workshop_craft_mod',
+    'workshop_catalyst',
+    'underworld_errand',
+    'speakeasy_collect',
+    'speakeasy_stock',
+    'territory_collect',
+    'territory_op',
+    'territory_upgrade',
+    'sov_collect',
+    'sov_fortify',
+    'sov_upkeep',
+    'law_bribe',
+    'law_retainer',
+    'dynasty_crown',
+    'estate_upgrade',
+    'estate_gala',
+    'gang_tribute',
+    'heist_standby',
+    'primetime_siege_join',
+    'referendum_vote',
+    'commission_vote',
+    'commission_ordinance',
   ]);
 
   const authorizeAgentAction = async (
@@ -3193,16 +3225,16 @@ export async function buildServer() {
   app.get('/v1/arena', async (req: DomainValue, reply: DomainValue) =>
     sendCachedJson(req, reply, {
       key: `v1:arena:${baseUrl}`,
-      ttlMs: publicCacheTtlMs(15_000),
-      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+      ttlMs: publicCacheTtlMs(45_000),
+      cacheControl: 'public, max-age=45, stale-while-revalidate=120',
       compute: () => arenaBoard(pool, { baseUrl }),
     }));
   app.get('/v1/blotter', async (req: DomainValue, reply: DomainValue) => {
     const normLimit = Math.max(1, Math.min(50, Math.floor(Number(req.query?.limit) || 30)));
     return sendCachedJson(req, reply, {
       key: `v1:blotter:${baseUrl}:${normLimit}`,
-      ttlMs: publicCacheTtlMs(15_000),
-      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+      ttlMs: publicCacheTtlMs(45_000),
+      cacheControl: 'public, max-age=45, stale-while-revalidate=120',
       compute: () => cityBlotterBoard(pool, { baseUrl, limit: normLimit }),
     });
   });

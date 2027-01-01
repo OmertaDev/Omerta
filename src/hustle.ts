@@ -37,10 +37,28 @@ function legworkSatisfied(h: DomainValue, row: DomainValue, counters: DomainValu
 export async function hustleBoard(ch: CharacterRecord, client: PoolClientLike) {
   const day = dayOf();
   const h = hustleOf(ch.id, day);
-  const paid = (await accountDailyClaims(client, ch.account_id, day, 'hustle')).has('payoff');
-  const row = paid ? { step: 3 } : await rowOf(client, ch.id, day);
+  const canParallel = (typeof (client as DomainValue)?.connect === 'function' || (client as DomainValue)?.isSingleClient === false)
+    && typeof (client as DomainValue)?.release !== 'function';
+  let paid: boolean;
+  let row: DomainValue;
+  let counters: DomainValue = null;
+  if (canParallel) {
+    const [claims, hustleRow, ctr] = await Promise.all([
+      accountDailyClaims(client, ch.account_id, day, 'hustle'),
+      rowOf(client, ch.id, day),
+      countersOf(client, ch.id, day),
+    ]);
+    paid = claims.has('payoff');
+    row = paid ? { step: 3 } : hustleRow;
+    counters = ctr;
+  } else {
+    paid = (await accountDailyClaims(client, ch.account_id, day, 'hustle')).has('payoff');
+    row = paid ? { step: 3 } : await rowOf(client, ch.id, day);
+  }
   const cur = stepOf(h, row);
-  const legworkDone = cur.step === 1 ? legworkSatisfied(h, row, await countersOf(client, ch.id, day)) : true;
+  const legworkDone = cur.step === 1
+    ? legworkSatisfied(h, row, counters ?? await countersOf(client, ch.id, day))
+    : true;
   return {
     legworkDone,
     puzzle: cur.step === 1 ? hustlePuzzle() : null,
