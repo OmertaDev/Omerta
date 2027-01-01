@@ -6244,6 +6244,9 @@ CREATE TABLE IF NOT EXISTS weekly_operations_cups (
   PRIMARY KEY (week, bucket, rank)
 );
 
+-- Wave 11: Non-lethal Turf Skirmishes cooldown
+ALTER TABLE characters ADD COLUMN IF NOT EXISTS skirmish_at TIMESTAMPTZ;
+
 
 
 

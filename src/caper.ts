@@ -286,12 +286,53 @@ async function fetchLeaderboard(db: Queryable, seedCode: string, limit = 12) {
   };
 }
 
+export const CAPER_MEDAL_PRESTIGE = 3;
+
+export interface CaperMedalThresholds {
+  readonly bronze: number;
+  readonly silver: number;
+  readonly gold: number;
+}
+
+export interface CaperMedalStatus {
+  tier: 'bronze' | 'silver' | 'gold' | null;
+  label: string | null;
+  emoji: string;
+  nextTier: 'bronze' | 'silver' | 'gold' | null;
+  nextScore: number | null;
+  pointsToNext: number;
+}
+
+export function caperMedalThresholdsOf(stops: readonly CaperStopDef[]): CaperMedalThresholds {
+  const baseSum = (stops || []).reduce((sum, s) => sum + Number(s?.baseReward || 0), 0) || 1500;
+  const round50 = (v: number) => Math.round(v / 50) * 50;
+  const bronze = Math.max(800, round50(baseSum * 0.65));
+  const silver = Math.max(bronze + 400, round50(baseSum * 1.05));
+  const gold = Math.max(silver + 450, round50(baseSum * 1.45));
+  return Object.freeze({ bronze, silver, gold });
+}
+
+export function caperMedalOf(score: number, medals: CaperMedalThresholds): CaperMedalStatus {
+  const s = Math.max(0, Math.floor(Number(score || 0)));
+  if (s >= medals.gold) {
+    return { tier: 'gold', label: 'Gold Medal', emoji: '🥇', nextTier: null, nextScore: null, pointsToNext: 0 };
+  }
+  if (s >= medals.silver) {
+    return { tier: 'silver', label: 'Silver Medal', emoji: '🥈', nextTier: 'gold', nextScore: medals.gold, pointsToNext: medals.gold - s };
+  }
+  if (s >= medals.bronze) {
+    return { tier: 'bronze', label: 'Bronze Medal', emoji: '🥉', nextTier: 'silver', nextScore: medals.silver, pointsToNext: medals.silver - s };
+  }
+  return { tier: null, label: null, emoji: '', nextTier: 'bronze', nextScore: medals.bronze, pointsToNext: Math.max(1, medals.bronze - s) };
+}
+
 export async function publicCaperSeedBoard(db: Queryable, rawCode?: unknown, ghostName?: unknown) {
   const today = dayOf();
   const requested = normalizeSeedCode(rawCode);
   const seedCode = requested || dailyCaperSeedOf(today);
   const matchedDay = dayOfRecentSeedCode(seedCode, today);
   const stops = caperStopsForSeed(seedCode);
+  const medals = caperMedalThresholdsOf(stops);
   const leaderboard = await fetchLeaderboard(db, seedCode, 15);
   let ghost: {
     name: string;
@@ -352,6 +393,7 @@ export async function publicCaperSeedBoard(db: Queryable, rawCode?: unknown, gho
     resetsAt: new Date(nextResetMs).toISOString(),
     totalStops: TOTAL_STOPS,
     doubleDraftActive,
+    medals,
     stops,
     leaderboard,
     ghost,
@@ -436,10 +478,20 @@ export async function caperBoard(db: Queryable, ch: CharacterRecord, query: Reco
     unlocked: claimedStreakMs.has(`d${m.days}`) || curCaperStreak >= m.days,
   }));
 
+  const medalClaimRow = (await db.query(
+    `SELECT 1 AS claimed FROM account_daily_claims
+      WHERE account_id = $1 AND day = $2 AND scope = 'daily_caper_medal' AND claim_id = 'silver_plus'
+      LIMIT 1`,
+    [ch.account_id, today],
+  ).catch(() => ({ rows: [] }))).rows[0];
+  const bestMedal = bestToday ? caperMedalOf(Number(bestToday.score || 0), pub.medals) : null;
+
   return {
     ...pub,
     activeRun: serializeRun(activeRun),
     bestRunToday: bestSerialized,
+    bestMedal,
+    medalClaimed: Boolean(medalClaimRow),
     lastHandoff,
     ghostComparison,
     ghostBusterClaimed: Boolean(ghostClaimRow),
@@ -584,8 +636,10 @@ async function finalizeRun(
   // Bounded once-per-day respect + city handoff rewards + Ghost-Buster & Caper Streak prestige bonuses (zero cash, zero $OMR — §10.4 neutral).
   let respectGained = 0;
   let ghostBusterPrestige = 0;
+  let medalPrestige = 0;
   let beatGhostName: string | null = null;
   let caperStreakMilestone: { days: number; title: string; prestige: number; streakFreeze: number } | null = null;
+  const runMedal = caperMedalOf(finalScore, caperMedalThresholdsOf(caperStopsForSeed(row.seed_code)));
   let masteryTrack: 'larceny' | 'scores' | 'muscle' | null = null;
   const materialsDropped: Array<{ templateId: string; title: string; qty: number }> = [];
   let tacticalFavorAdded = 0;
@@ -678,6 +732,17 @@ async function finalizeRun(
         if (h.acct) h.acct.prestige = Number(h.acct.prestige || 0) + ghostBusterPrestige;
       }
     }
+    if (runMedal.tier === 'silver' || runMedal.tier === 'gold') {
+      const medalClaim = await takeAccountDailyClaim(client, String(ch.account_id), today, 'daily_caper_medal', 'silver_plus');
+      if (medalClaim) {
+        medalPrestige = CAPER_MEDAL_PRESTIGE;
+        await client.query(
+          'UPDATE account_persistent SET prestige = COALESCE(prestige, 0) + $2 WHERE account_id=$1',
+          [ch.account_id, medalPrestige],
+        );
+        if (h.acct) h.acct.prestige = Number(h.acct.prestige || 0) + medalPrestige;
+      }
+    }
     for (const m of CAPER_STREAK_MILESTONES) {
       if (nextStreak < m.days) continue;
       const msClaim = await takeAccountDailyClaim(client, String(ch.account_id), 0, 'caper_streak_ms', `d${m.days}`);
@@ -733,6 +798,8 @@ async function finalizeRun(
   return {
     respectGained,
     ghostBusterPrestige,
+    medalPrestige,
+    medal: runMedal,
     beatGhostName,
     ...(caperStreakMilestone ? { caperStreakMilestone } : {}),
     personalBest: newBest,

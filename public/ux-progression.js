@@ -178,6 +178,14 @@
     }
     const stopsCleared = hist.filter(h => h && h.outcome === 'clean').length;
     const scoreTxt = count(best.score);
+    const medals = cap?.medals;
+    const medalTag = medals && number(best.score) >= number(medals.gold)
+      ? ' · 🥇 Gold'
+      : medals && number(best.score) >= number(medals.silver)
+        ? ' · 🥈 Silver'
+        : medals && number(best.score) >= number(medals.bronze)
+          ? ' · 🥉 Bronze'
+          : '';
     const cmp = cap?.ghostComparison;
     const ghostLine = cmp?.ghostName
       ? (cmp.beatGhost
@@ -187,7 +195,7 @@
     const url = best.sharePath ? `${origin || ''}${best.sharePath}` : '';
     return [
       `OMERTÀ Daily Caper #${seed}`,
-      `${cells.join('')} · ${scoreTxt} pts (${stopsCleared}/${total} clean)`,
+      `${cells.join('')} · ${scoreTxt} pts (${stopsCleared}/${total} clean)${medalTag}`,
       ghostLine,
       url,
     ].filter(Boolean).join('\n');
@@ -935,6 +943,13 @@
           ? `Ghost ${cap.ghost.name}${cap.ghost.isAgent ? ' [AI]' : ''} (${count(cap.ghost.score)} pts) vs Your ${count(cmp.yourScore)} pts — ${cmp.beatGhost ? `Ahead by +${count(cmp.delta)}!` : `${count(Math.abs(cmp.delta))} behind`}${gbNote}`
           : `Featured Ghost: ${cap.ghost.name}${cap.ghost.isAgent ? ' [AI]' : ''} posted ${count(cap.ghost.score)} pts (${cap.ghost.stopsCleared}/5 stops)${gbNote}`));
       }
+      if (cap?.medals) {
+        const md = cap.medals;
+        const medalNote = cap.medalClaimed
+          ? ' · Daily Silver+ Prestige (+3) claimed'
+          : ' · Silver+ pays +3 daily Prestige';
+        root.append(el('p', 'ux-progress-note', `Medals today: 🥉 ${count(md.bronze)} · 🥈 ${count(md.silver)} · 🥇 ${count(md.gold)}${medalNote}`));
+      }
       const run = cap?.activeRun;
       if (run) {
         const split = caperGhostSplit(run, cap?.ghost);
@@ -987,6 +1002,17 @@
             winBanner.style.color = 'var(--neon, #00e5a8)';
             winBanner.style.fontWeight = '700';
             root.append(winBanner);
+          }
+          if (cap?.bestMedal) {
+            const bm = cap.bestMedal;
+            const medalText = bm.tier
+              ? `${bm.emoji} ${bm.label} Cleared${bm.nextTier ? ` · ${count(bm.pointsToNext)} pts to ${bm.nextTier.charAt(0).toUpperCase() + bm.nextTier.slice(1)}` : ' · Top tier locked in!'}`
+              : `${count(bm.pointsToNext)} pts to 🥉 Bronze Medal (${count(bm.nextScore)} pts)`;
+            const medalBanner = el('p', 'ux-fl-medal', medalText);
+            medalBanner.style.fontSize = '12px';
+            medalBanner.style.fontWeight = '600';
+            medalBanner.style.color = bm.tier === 'gold' || bm.tier === 'silver' ? 'var(--neon, #00e5a8)' : 'var(--gold, #e8b34b)';
+            root.append(medalBanner);
           }
           const nextMs = cap?.profile?.nextStreakMilestone;
           if (nextMs) {

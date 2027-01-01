@@ -20,7 +20,7 @@ export const SYSTEMS: DomainValue = {
     'diplomacy_alliance_propose', 'diplomacy_alliance_accept', 'diplomacy_alliance_break',
     'diplomacy_coalition_form', 'diplomacy_coalition_join', 'diplomacy_coalition_leave'],
   'the commission': ['commission_vote', 'commission_veto', 'commission_proposal', 'commission_override', 'commission_stipend', 'ticker_vote', 'ordinance_vote', 'referendum_vote'],
-  'territory': ['territory_raid', 'territory_op', 'territory_specialist', 'sov_income', 'sov_build', 'sov_upgrade', 'sov_siege', 'sov_fortify'],
+  'territory': ['territory_raid', 'territory_op', 'territory_specialist', 'turf_skirmish', 'sov_income', 'sov_build', 'sov_upgrade', 'sov_siege', 'sov_fortify'],
   'the world': ['world_raid', 'world_raid_plan', 'world_raid_join', 'world_raid_hire'],
   'the blood war': ['family_raid', 'family_war_declare', 'gang_war_action'],
   'business empire': ['business_raid'],

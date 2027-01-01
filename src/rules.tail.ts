@@ -5882,5 +5882,46 @@ export function cashAuctionLotOf(cycleId: DomainValue = cashAuctionCycleOf()) {
   };
 }
 
+// ══════════ WAVE 11 — VAULT FATIGUE, WEALTH-BAND ALLOCATOR & NON-LETHAL TURF SKIRMISHES ══════════
+
+export const VAULT_FATIGUE = Object.freeze({
+  MIN_LVL: 80,
+  WINDOW_MS: 4 * 3600 * 1000,
+  STEPS: Object.freeze([1, 0.75, 0.50, 0.30]),
+});
+
+export function vaultFatigueMultOf(recentHits: DomainValue): number {
+  const n = Math.max(0, Math.floor(Number(recentHits || 0)));
+  return VAULT_FATIGUE.STEPS[Math.min(n, VAULT_FATIGUE.STEPS.length - 1)] ?? 0.30;
+}
+
+export function wealthSinkUtility(liquidWealth: DomainValue, cost: DomainValue, priorityWeight = 1): number {
+  const w = Math.max(0, Number(liquidWealth || 0));
+  const c = Math.max(0, Number(cost || 0));
+  const p = Math.max(0.1, Number(priorityWeight || 1));
+  if (w < 2_000_000) return Math.round(Math.min(50_000, c * 0.10) * p);
+  const surplusFactor = Math.min(4.5, Math.log10(w / 1_000_000) * 1.85);
+  const base = Math.max(25_000, Math.min(240_000, c * 0.22 + 35_000));
+  return Math.round(base * surplusFactor * p);
+}
+
+export const TURF_SKIRMISH = Object.freeze({
+  MIN_LVL: 20,
+  ENERGY: 15,
+  AMMO: 10,
+  CD_MS: 30 * 60 * 1000,
+  HOSP_S: 600,
+  GARRISON_CHIP_BPS: 400,
+  GARRISON_CHIP_MIN: 500,
+  GARRISON_CHIP_MAX: 3_000,
+  MOMENTUM_GAIN: 8,
+  BOUNTY_MIN: 5_000,
+  BOUNTY_MAX: 25_000,
+  RESPECT_WIN: 60,
+  RESPECT_DEF: 25,
+  DEF_FORTIFY: 500,
+});
+
+
 
 

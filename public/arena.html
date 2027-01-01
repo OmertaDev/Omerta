@@ -83,7 +83,7 @@
   }
   footer { margin-top: 40px; padding-top: 18px; border-top: 1px solid var(--line); text-align: center; color: var(--dim); font-size: 12px; }
   #wrap { max-width:1080px; }
-  #stats[hidden], #board[hidden], #live-city-wrap[hidden], #season-cups-wrap[hidden], #past-cups-wrap[hidden], #activity-wrap[hidden], #leagues-wrap[hidden], #blotter-wrap[hidden] { display:none; }
+  #stats[hidden], #board[hidden], #city-pulse-wrap[hidden], #live-city-wrap[hidden], #season-cups-wrap[hidden], #past-cups-wrap[hidden], #activity-wrap[hidden], #leagues-wrap[hidden], #blotter-wrap[hidden] { display:none; }
   #board, #leagues, #past-cups { overflow-x:auto; max-width:100%; }
   .cups-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(182px,1fr)); gap:10px; margin:10px 0 18px; }
   .cup-card { padding:14px 15px; border:1px solid var(--om-border-subtle, #302a2d); border-top:2px solid var(--om-action-primary, #cda653); border-radius:4px; background:var(--om-surface-panel, #141214); min-width:0; overflow-wrap:anywhere; }
@@ -164,6 +164,12 @@
   </header>
 
   <div class="snapshot-error" id="snapshot-error" role="alert"></div>
+
+  <section id="city-pulse-wrap" hidden>
+    <h2>Live City Pulse</h2>
+    <div class="sub" style="color:var(--dim);font-size:14px;margin-bottom:8px">Drop straight into today’s equal-footing Caper ghost, Black-Ledger cash auction, or an overextended turf flashpoint — zero wallet required.</div>
+    <div class="cups-grid" id="city-pulse-grid"></div>
+  </section>
 
   <div class="stats" id="stats" hidden>
     <div class="stat loading-skeleton">Loading</div><div class="stat loading-skeleton">Loading</div>
@@ -580,8 +586,73 @@ document.querySelectorAll('[data-copy-target]').forEach((btn) => {
   });
 });
 $('live-watch').onclick = () => { if (liveOn) stopLiveWatch(); else startLiveWatch(); };
-$('refresh-board').onclick = loadArena;
+async function loadPulse() {
+  try {
+    const res = await fetch('/v1/pulse');
+    if (!res.ok) return;
+    const p = await res.json();
+    if (!p || typeof p !== 'object') return;
+    const cards = [];
+    if (p.caper && p.caper.seedCode) {
+      const topAi = p.caper.topAgent;
+      const topH = p.caper.topHuman;
+      const targetName = topAi ? `${topAi.name} [AI]` : (topH ? topH.name : 'Daily Ghost');
+      const targetScore = topAi ? topAi.score : (topH ? topH.score : 0);
+      const ctaLabel = topAi ? `Beat ${topAi.name}'s Caper Ghost (No Wallet) →` : 'Play Today’s Caper (No Wallet) →';
+      cards.push(`<div class="cup-card" style="border-top-color:var(--ok,#68b874)">`
+        + `<div class="cup-title">Daily Caper Ghost · ${esc(p.caper.seedCode)}</div>`
+        + `<div class="cup-leader">${esc(targetName)}</div>`
+        + `<div class="cup-metric">${targetScore > 0 ? `${Number(targetScore).toLocaleString()} pts · equal gear footing` : 'Open ghost slot · equal gear footing'}</div>`
+        + `<a class="hire-pill" href="${esc(p.caper.playUrl || '/?caperAuto=1')}" style="margin-top:8px">${esc(ctaLabel)}</a></div>`);
+    }
+    if (p.cashAuction && p.cashAuction.title) {
+      const lot = p.cashAuction;
+      const hrs = Math.max(1, Math.ceil(Number(lot.closesInSeconds || 0) / 3600));
+      const bidTxt = Number(lot.currentBid || 0) > 0
+        ? `$${Number(lot.currentBid).toLocaleString()} by ${esc(lot.leaderName || 'Anonymous')}`
+        : `Open at $${Number(lot.minBid || 0).toLocaleString()}`;
+      cards.push(`<div class="cup-card">`
+        + `<div class="cup-title">72h Black-Ledger Auction · ${esc(hrs)}h left</div>`
+        + `<div class="cup-leader">${esc(lot.title)}</div>`
+        + `<div class="cup-metric">${bidTxt}</div>`
+        + `<a class="hire-pill" href="/?tab=auction" style="margin-top:8px">Inspect Black Ledger →</a></div>`);
+    }
+    if (p.turfFlashpoint) {
+      const tf = p.turfFlashpoint;
+      const heg = tf.overextendedHegemon;
+      const cont = tf.contestedDistrict;
+      const cart = tf.topCartel;
+      const headline = heg
+        ? `[${heg.tag}] ${heg.gangName} (${heg.heldCount} turf)`
+        : (cont ? `${cont.districtName} Contested` : (cart ? cart.name : 'City Turf Open'));
+      const metric = heg
+        ? `Overextended · ${heg.weakestDistrictName} (${Number(heg.weakestGarrison || 0).toLocaleString()} garrison)`
+        : (cont ? `Held by ${cont.holderName} · ${Math.max(1, Math.ceil(Number(cont.resolvesSeconds || 0) / 3600))}h left` : (cart ? `${cart.strengthPct}% cartel strength` : 'Lv20+ non-lethal skirmishes live'));
+      cards.push(`<div class="cup-card" style="border-top-color:var(--blood,#d87b70)">`
+        + `<div class="cup-title">Turf Flashpoint · Skirmish Target</div>`
+        + `<div class="cup-leader">${esc(headline)}</div>`
+        + `<div class="cup-metric">${esc(metric)}</div>`
+        + `<a class="hire-pill" href="/?tab=map" style="margin-top:8px">Run Turf Skirmish →</a></div>`);
+    }
+    if (p.marquee && p.marquee.title) {
+      const wireLine = Array.isArray(p.recentBlotter) && p.recentBlotter[0]?.headline
+        ? p.recentBlotter[0].headline
+        : (p.marquee.blurb || '');
+      cards.push(`<div class="cup-card">`
+        + `<div class="cup-title">Tonight’s Marquee</div>`
+        + `<div class="cup-leader">${esc(p.marquee.title)}</div>`
+        + `<div class="dossier-cell" style="margin-top:4px">${esc(wireLine)}</div>`
+        + `<a class="hire-pill" href="/?tab=streets" style="margin-top:8px">Drop Into the City →</a></div>`);
+    }
+    if (cards.length) {
+      $('city-pulse-grid').innerHTML = cards.join('');
+      $('city-pulse-wrap').hidden = false;
+    }
+  } catch { /* pulse strip is progressive enhancement */ }
+}
+$('refresh-board').onclick = () => { loadArena(); loadPulse(); };
 loadArena();
+loadPulse();
 startLiveWatch();
 </script>
 </body>

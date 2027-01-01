@@ -22,6 +22,7 @@ import { grantMaterial, releaseMarketEscrowedItem, transferItem } from '../items
 import * as Loans from '../loans.ts';
 import { burnBidsAtDeath } from '../market.ts';
 import * as Ops from '../ops.ts';
+import { economyHealthReport } from '../economy-monitor.ts';
 import { opsEngagement } from '../engagement.ts';
 import * as Treasury from '../treasury.ts';
 import * as StockDeliver from '../stockdeliver.ts';
@@ -486,6 +487,7 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
     });
     app.get('/v1/mod/funnel', { preHandler: modAuth }, async () => W.funnelStats(pool)); // new-player onboarding drop-off
     app.get('/v1/mod/overview', { preHandler: modAuth }, async () => Ops.opsOverview(pool)); // live-ops economy + player snapshot
+    app.get('/v1/mod/economy-health', { preHandler: modAuth }, async () => economyHealthReport(pool)); // Wave 11 1-glance faucet:sink & checkpoints digest
     app.get('/v1/mod/activity', { preHandler: modAuth }, async (req: DomainValue) => Ops.opsActivity(pool, req.query?.limit)); // the live event feed
     app.get('/v1/mod/coach', { preHandler: modAuth }, async () => Ops.opsCoach(pool)); // the live coach census — where every active player is stuck
     app.get('/v1/mod/integrations', { preHandler: modAuth }, async () => Ops.integrationsStatus()); // the dormant retention/funnel wiring: live-vs-off + activation steps (env presence only, no secrets)

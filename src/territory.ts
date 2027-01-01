@@ -8,13 +8,13 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // the character-cash check is untouched and the treasury check reconciles them. The on-chain
 // tradeable-NFT layer (minted_onchain) is dormant/deferred, the M6 pattern.
 import { postPower } from './roster.ts';
-import { GameError, assertStreetActor, bus, effectiveStat, ledger, loadOwned, notify } from './game.ts';
-import { DISTRICTS, TERRITORY_RACKETS, TERRITORY_TYPES, territoryTierOf, territoryTypeOf, territoryBuildCost, territoryFortCost, territoryRankOf, syndicateOf, TERRITORY_SYNDICATE_MIN, levelOf, CONSTANTS, rosterMult, charterFx, M3, SOV, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, dayOf, districtNeighbours, seasonActOf, TURF_PAYROLL, turfPayrollDueOf, worldNpcOf } from './rules.ts';
+import { GameError, assertStreetActor, bus, effectiveStat, gainRespect, ledger, loadOwned, notify } from './game.ts';
+import { DISTRICTS, TERRITORY_RACKETS, TERRITORY_TYPES, TURF_SKIRMISH, territoryTierOf, territoryTypeOf, territoryBuildCost, territoryFortCost, territoryRankOf, syndicateOf, TERRITORY_SYNDICATE_MIN, levelOf, CONSTANTS, rosterMult, charterFx, M3, SOV, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, dayOf, districtNeighbours, seasonActOf, TURF_PAYROLL, turfPayrollDueOf, worldNpcOf } from './rules.ts';
 import { assertNoPendingTruceOffer, canCommand, recordInfrastructureWarPoints } from './social/shared.ts';
 import { claimMatchingSabotage } from './social/contracts.ts';
 import { serviceGangWarBonds, recordTurfMomentum } from './social/gangs.ts';
 import { ALLIANCE_DEFENSE_BONUS, alliesOf, pactActive } from './diplomacy.ts';
-import { rollActivityHotLoot } from './hotloot.ts';
+import { addHotLootPity, rollActivityHotLoot } from './hotloot.ts';
 
 async function liveGangRole(client: PoolClientLike, gangId: DomainValue, characterId: DomainValue): Promise<string | null> {
   if (!gangId) return null;
@@ -306,6 +306,37 @@ export async function sweepTurfPayrollAndCartels(pool: DbPool, opts: { force?: b
         )).rows[0];
         if (boss?.id) {
           await notify(client, boss.id, 'turf_payroll_delinquent', { due, treasury, districts: affected });
+        }
+      }
+      // Wave 11: Auto-open a 24h contest on the weakest unfortified district of any overextended 3+ district hegemon.
+      if (heldRows.length >= 3) {
+        const overext = await empireOverextensionOf(client, g.id, nowMs);
+        if (overext.overextended && overext.unfortifiedDistricts.length > 0) {
+          const unfortSet = new Set(overext.unfortifiedDistricts);
+          const candidate = heldRows
+            .filter((d: DomainValue) => unfortSet.has(String(d.id))
+              && (!d.contest_until || new Date(d.contest_until).getTime() <= nowMs))
+            .sort((a: DomainValue, b: DomainValue) => Number(a.garrison || 0) - Number(b.garrison || 0)
+              || String(a.id).localeCompare(String(b.id)))[0];
+          if (candidate) {
+            await client.query(
+              'UPDATE districts SET contest_until=$2 WHERE id=$1',
+              [candidate.id, new Date(nowMs + TURF_PAYROLL.CONTEST_MS)],
+            );
+            contestsOpened++;
+            const boss = (await client.query(
+              `SELECT c.id FROM gang_members gm JOIN characters c ON c.id = gm.character_id AND c.alive
+                WHERE gm.gang_id=$1 AND gm.role='boss' LIMIT 1`,
+              [g.id],
+            )).rows[0];
+            if (boss?.id) {
+              await notify(client, boss.id, 'turf_overextended_contest', {
+                district: String(candidate.id),
+                builtCount: overext.builtCount,
+                requiredBuilt: overext.requiredBuilt,
+              });
+            }
+          }
         }
       }
       await client.query('COMMIT');
@@ -1071,4 +1102,176 @@ export async function activeDistrictRacketAura(client: Queryable, gangId: Domain
     return { ...none, active: true, kind: 'loansharking', name: territoryTypeOf(r.kind).name, tier, marketFeeMult: 0.80, incomeMult: 1.05 };
   }
   return { ...none, active: true, kind: r.kind, name: territoryTypeOf(r.kind).name, tier };
+}
+
+// Wave 11 — Non-lethal Turf Skirmish: low-barrier Lv20+ street pressure against a rival-held district.
+// Chips garrison, adds turf momentum (+8), and pays a $5k–$25k bounty recycled from the holder's treasury.
+// Losses hospitalize for 10m with zero permadeath and fortify the defender's garrison by +500.
+export async function skirmishDistrict(
+  ch: CharacterRecord,
+  districtId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+) {
+  const distId = String(districtId || '').trim();
+  if (!DISTRICTS.some((d: DomainValue) => String(d.id) === distId)) {
+    throw new GameError('bad_district', 'No such district on the city map.');
+  }
+  assertStreetActor(ch, {
+    hospCode: 'hosp',
+    msgs: {
+      jailed: 'You cannot run a turf skirmish from lockup.',
+      hosp: 'Patch up at the hospital before running another turf skirmish.',
+      safe: 'Surface from the safehouse before probing rival turf.',
+      witpro: 'Cannot run a turf skirmish under witness protection.',
+    },
+  });
+  if (levelOf(Number(ch.respect || 0)) < TURF_SKIRMISH.MIN_LVL) {
+    throw new GameError('rookie', `Turf skirmishes unlock at level ${TURF_SKIRMISH.MIN_LVL}.`);
+  }
+  if (Number(ch.energy || 0) < TURF_SKIRMISH.ENERGY) {
+    throw new GameError('energy', `Need ${TURF_SKIRMISH.ENERGY} energy to run a turf skirmish.`);
+  }
+  if (Number(ch.ammo || 0) < TURF_SKIRMISH.AMMO) {
+    throw new GameError('ammo', `Need ${TURF_SKIRMISH.AMMO} rounds of ammo to run a turf skirmish.`);
+  }
+  const now = Date.now();
+  const cd = ch.skirmish_at ? coolLeft(new Date(ch.skirmish_at).getTime() + TURF_SKIRMISH.CD_MS, now) : 0;
+  if (cd > 0) {
+    throw new GameError('cooldown', `Your crew is still cooling off from the last skirmish — wait ${coolWait(cd)}.`, { cooldownSeconds: cd });
+  }
+
+  // Canonical lock order: districts BEFORE gangs.
+  const d = (await client.query(
+    'SELECT id, holder_gang, garrison, contest_until FROM districts WHERE id=$1 FOR UPDATE',
+    [distId],
+  )).rows[0];
+  if (!d || !d.holder_gang) {
+    throw new GameError('unheld', 'No family holds that district — nothing to skirmish.');
+  }
+  if (h.owned.gangId && String(d.holder_gang) === String(h.owned.gangId)) {
+    throw new GameError('own', 'You cannot skirmish your own family turf.');
+  }
+  if (h.owned.gangId && await pactActive(client, h.owned.gangId, d.holder_gang)) {
+    throw new GameError('pact', 'A sworn family treaty bars skirmishing their turf — break the pact first.');
+  }
+
+  const holderGang = (await client.query(
+    'SELECT id, name, treasury, npc_flag FROM gangs WHERE id=$1 FOR UPDATE',
+    [d.holder_gang],
+  )).rows[0];
+  if (!holderGang) {
+    throw new GameError('unheld', 'That holding family no longer exists.');
+  }
+
+  ch.energy = Number(ch.energy) - TURF_SKIRMISH.ENERGY;
+  ch.ammo = Number(ch.ammo) - TURF_SKIRMISH.AMMO;
+  const nowDate = new Date(now);
+  ch.skirmish_at = nowDate;
+  await client.query('UPDATE characters SET skirmish_at=$2 WHERE id=$1', [ch.id, nowDate]);
+  await h.ledger(client, {
+    characterId: ch.id,
+    currency: 'ammo',
+    amount: -TURF_SKIRMISH.AMMO,
+    reason: 'territory:skirmish',
+    counterparty: distId,
+  });
+
+  const curG = Math.floor(Number(d.garrison || 0));
+  const atkPower = effectiveStat(ch, 'muscle', h.owned, { pvpScale: 1 })
+    + effectiveStat(ch, 'speed', h.owned, { pvpScale: 1 }) * 0.6
+    + effectiveStat(ch, 'cunning', h.owned, { pvpScale: 1 }) * 0.4;
+  const contestedBonus = d.contest_until && new Date(d.contest_until).getTime() > now ? -15 : 0;
+  const defPower = 45 + Math.min(180, Math.sqrt(Math.max(0, curG)) * 0.16) + contestedBonus;
+  const rawP = 0.50 + (atkPower - defPower) / 260;
+  const p = Math.max(0.20, Math.min(0.85, rawP));
+  const pEff = process.env.TURF_SKIRMISH_P != null ? Number(process.env.TURF_SKIRMISH_P) : p;
+  const roll = Math.random();
+  const won = roll < pEff;
+  await h.rngLog(client, ch.id, `territory:skirmish:${distId}`, roll, `${won ? 'won' : 'repelled'} (P ${pEff.toFixed(3)}, G ${curG})`);
+
+  const holderBoss = (await client.query(
+    `SELECT c.id FROM gang_members gm JOIN characters c ON c.id = gm.character_id AND c.alive
+      WHERE gm.gang_id=$1 AND gm.role='boss' LIMIT 1`,
+    [holderGang.id],
+  )).rows[0] as { id?: string } | undefined;
+
+  if (!won) {
+    ch.hosp_until = new Date(now + TURF_SKIRMISH.HOSP_S * 1000);
+    await client.query('UPDATE districts SET garrison = garrison + $2 WHERE id=$1', [distId, TURF_SKIRMISH.DEF_FORTIFY]);
+    if (holderBoss?.id) {
+      await notify(client, holderBoss.id, 'turf_skirmish_repelled', {
+        district: distId,
+        attacker: ch.name,
+        garrisonFortified: TURF_SKIRMISH.DEF_FORTIFY,
+      });
+    }
+    await h.track(client, ch.account_id, 'turf_skirmish', { district: distId, won: false });
+    return {
+      ok: true,
+      op: 'turf_skirmish',
+      won: false,
+      district: distId,
+      holderGang: String(holderGang.name),
+      hospSeconds: TURF_SKIRMISH.HOSP_S,
+      garrisonFortified: TURF_SKIRMISH.DEF_FORTIFY,
+      cooldownSeconds: Math.round(TURF_SKIRMISH.CD_MS / 1000),
+    };
+  }
+
+  const chipTarget = Math.min(
+    TURF_SKIRMISH.GARRISON_CHIP_MAX,
+    Math.max(TURF_SKIRMISH.GARRISON_CHIP_MIN, Math.floor(curG * TURF_SKIRMISH.GARRISON_CHIP_BPS / 10000)),
+  );
+  const nextG = Math.max(TURF_PAYROLL.FLOOR_GARRISON, curG - chipTarget);
+  const garrisonChipped = Math.max(0, curG - nextG);
+  if (garrisonChipped > 0) {
+    await client.query('UPDATE districts SET garrison=$2 WHERE id=$1', [distId, nextG]);
+  }
+
+  let momentumAdded = 0;
+  if (h.owned.gangId) {
+    const mom = await recordTurfMomentum(client, h.owned.gangId, distId, TURF_SKIRMISH.MOMENTUM_GAIN);
+    if (mom > 0) momentumAdded = TURF_SKIRMISH.MOMENTUM_GAIN;
+  }
+
+  // Recycled bounty from holder gang treasury -> attacker cash (zero net cash inflation).
+  const bountyTarget = Math.min(
+    TURF_SKIRMISH.BOUNTY_MAX,
+    Math.max(TURF_SKIRMISH.BOUNTY_MIN, Math.floor(curG * 0.15)),
+  );
+  const holderTreas = Math.floor(Number(holderGang.treasury || 0));
+  const bounty = holderTreas >= bountyTarget ? bountyTarget : 0;
+  if (bounty > 0) {
+    await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [holderGang.id, bounty]);
+    await h.ledger(client, { currency: 'cash', amount: -bounty, reason: 'territory:skirmish', counterparty: holderGang.id });
+    ch.cash = Number(ch.cash) + bounty;
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: bounty, reason: 'territory:skirmish', counterparty: holderGang.id });
+  }
+
+  gainRespect(h, ch, TURF_SKIRMISH.RESPECT_WIN);
+  await addHotLootPity(client, ch.id, 1, h.owned);
+  if (holderBoss?.id) {
+    await notify(client, holderBoss.id, 'turf_skirmish_hit', {
+      district: distId,
+      attacker: ch.name,
+      garrisonChipped,
+      bounty,
+    });
+  }
+  bus.emit(`gang:${holderGang.id}`, { type: 'turf_skirmish_hit', district: distId, attacker: ch.name, garrisonChipped, bounty });
+  await h.track(client, ch.account_id, 'turf_skirmish', { district: distId, won: true, garrisonChipped, bounty });
+  return {
+    ok: true,
+    op: 'turf_skirmish',
+    won: true,
+    district: distId,
+    holderGang: String(holderGang.name),
+    garrisonChipped,
+    garrisonAfter: nextG,
+    bounty,
+    momentumAdded,
+    respect: TURF_SKIRMISH.RESPECT_WIN,
+    cooldownSeconds: Math.round(TURF_SKIRMISH.CD_MS / 1000),
+  };
 }

@@ -27,7 +27,7 @@ export const KNOWN_REASONS = {
     'window:', 'yield:', 'desk:', 'made:', 'rarity:', 'brokers:', 'deed:upgrade', 'drop:', 'omr:deposit',
   ],
   cb: ['crime:', 'craft:', 'gun:buy:', 'jump:', 'death:', 'exchange:', 'onboard:', 'cook:', 'port:', 'business:', 'social:'],
-  ammo: ['melt', 'melt:tithe', 'craft:ammo', 'ammo:buy', 'jump', 'jump:', 'fire', 'death:', 'exchange:', 'gang:dissolved', 'convoy:', 'world:', 'port:', 'contract:', 'family:', 'business:torch'],
+  ammo: ['melt', 'melt:tithe', 'craft:ammo', 'ammo:buy', 'jump', 'jump:', 'fire', 'death:', 'exchange:', 'gang:dissolved', 'convoy:', 'world:', 'port:', 'contract:', 'family:', 'business:torch', 'territory:'],
 };
 
 const knownReasonMatches = (reason: DomainValue, namespace: DomainValue) =>
@@ -207,6 +207,7 @@ async function collectLedgerChecks(pool: DomainValue) {
   const proposalRefund = await sum(pool, "currency='cash' AND reason='commission:refund'");
   const territoryIncome = await sum(pool, "currency='cash' AND reason='territory:income'");
   const territoryOut = -(await sum(pool, "currency='cash' AND reason IN ('territory:establish','territory:upkeep','territory:raid','territory:fortify','territory:payroll')"));
+  const territorySkirmishOut = -(await sum(pool, "currency='cash' AND reason='territory:skirmish' AND character_id IS NULL"));
   const commissionStipendOut = -(await sum(pool, "currency='cash' AND reason='commission:stipend'"));
   const sovOut = -(await sum(pool, "currency='cash' AND reason LIKE 'sov:%' AND reason <> 'sov:income'"));
   const sovIncomeIn = await sum(pool, "currency='cash' AND reason='sov:income'");
@@ -233,7 +234,7 @@ async function collectLedgerChecks(pool: DomainValue) {
   push('gang treasuries', treasuries,
     tributeIn + titheIn + territoryIncome + territoryMuscleIn + tollIn + portTollIn + worldTributeIn + sovIncomeIn + familyTributeIn
     + protectionIn + lobbyGangWin + warBookPurseIn + bondIn - bondOut
-    - warOut - seizeOut - dissolvedCash - contractOut - territoryOut - sovOut - fixOut - worldInvadeOut - worldReinforceOut - familyStipendOut
+    - warOut - seizeOut - dissolvedCash - contractOut - territoryOut - territorySkirmishOut - sovOut - fixOut - worldInvadeOut - worldReinforceOut - familyStipendOut
     - megaTreasuryOut - sabotageGangOut + sabotageGangRefund - lobbyGangOut + lobbyGangRefund - seasonCharterOut - commissionStipendOut
     + treasuryRefunds - proposalOut + proposalRefund - claimOut + claimRefund);
 

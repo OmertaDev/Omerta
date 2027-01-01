@@ -13,18 +13,37 @@ async function countersOf(client: Queryable, chId: DomainValue, day: DomainValue
 export async function cornerBoard(ch: CharacterRecord, client: Queryable) {
   const day = dayOf();
   const tasks = cornerTasksOf(ch.loc, day);
-  const jobs = (await client.query(
-    'SELECT district, slot, claimed, baseline FROM corner_jobs WHERE character_id=$1 AND day=$2', [ch.id, day])).rows;
+  const canParallel = (typeof (client as DomainValue)?.connect === 'function' || (client as DomainValue)?.isSingleClient === false)
+    && typeof (client as DomainValue)?.release !== 'function';
+  let jobs: DomainValue[];
+  let claimedKinds: Set<string>;
+  let counters: DomainValue;
+  let chain: DomainValue;
+  if (canParallel) {
+    const [jobsRes, kindsRes, countersRes, chainRes] = await Promise.all([
+      client.query('SELECT district, slot, claimed, baseline FROM corner_jobs WHERE character_id=$1 AND day=$2', [ch.id, day]),
+      accountDailyClaims(client, ch.account_id, day, 'corner'),
+      countersOf(client, ch.id, day),
+      client.query('SELECT step, last_day FROM corner_chains WHERE character_id=$1 AND district=$2', [ch.id, ch.loc]),
+    ]);
+    jobs = jobsRes.rows;
+    claimedKinds = kindsRes;
+    counters = countersRes;
+    chain = chainRes.rows[0];
+  } else {
+    jobs = (await client.query(
+      'SELECT district, slot, claimed, baseline FROM corner_jobs WHERE character_id=$1 AND day=$2', [ch.id, day])).rows;
+    claimedKinds = await accountDailyClaims(client, ch.account_id, day, 'corner');
+    counters = await countersOf(client, ch.id, day);
+    chain = (await client.query(
+      'SELECT step, last_day FROM corner_chains WHERE character_id=$1 AND district=$2', [ch.id, ch.loc])).rows[0];
+  }
   const here = new Map(jobs.filter((j: DomainValue) => j.district === ch.loc).map((j: DomainValue) => [Number(j.slot), j]));
-  const claimedKinds = await accountDailyClaims(client, ch.account_id, day, 'corner');
   for (const job of jobs.filter((j: DomainValue) => j.claimed)) {
     const kind = cornerTasksOf(job.district, day).find((task: DomainValue) => task.slot === Number(job.slot))?.kind;
     if (kind) claimedKinds.add(kind); // pre-account-latch rows remain authoritative until estate migration
   }
   const claimedToday = claimedKinds.size;
-  const counters = await countersOf(client, ch.id, day);
-  const chain = (await client.query(
-    'SELECT step, last_day FROM corner_chains WHERE character_id=$1 AND district=$2', [ch.id, ch.loc])).rows[0];
   return {
     district: ch.loc, districtName: districtName(ch.loc),
     cash: CORNER.CASH, respect: CORNER.RESPECT,
