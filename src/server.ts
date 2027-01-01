@@ -141,7 +141,7 @@ import { buildOpenApi, buildOpenApiSlice, llmsTxt } from './agentgateway.ts';
 import { canonical as canonicalJson } from './gateway/security.ts';
 import * as Syndicate from './syndicate.ts';
 import { opportunityBoard } from './opportunities.ts';
-import { arenaBoard, cityBlotterBoard, cityPaperBoard } from './arena.ts';
+import { arenaBoard, cityBlotterBoard, cityPaperBoard, cityPulseBoard } from './arena.ts';
 import {
   type AgentActionLockHooks,
   buildAgentActionLockHooks,
@@ -151,7 +151,7 @@ import {
   territoryBondLockHooks,
   welsherDebtsLockHooks,
 } from './agent-dispatch.ts';
-import { agentTurn, CAPO_DISCRETIONARY_KINDS, characterStateFingerprint, forgetTurnToken, lookupTurnToken, rememberTurnToken, verifyTurnToken } from './agentturn.ts';
+import { agentTurn, CAPO_DISCRETIONARY_KINDS, characterStateFingerprint, characterStructuralFingerprint, fastPathResourcesMatch, forgetTurnToken, lookupTurnToken, rememberTurnToken, verifyTurnToken } from './agentturn.ts';
 import { cityWireLine, postCityWire } from './citywire.ts';
 import { bulletinPublic } from './bulletin.ts';
 import { rateLimitsEnabled, initRateLimiter, closeRateLimiter, checkRateLimit, checkAuthRateLimit, checkReadLimit, checkPublicRateLimit, checkObservationLimit } from './ratelimit.ts';
@@ -2838,6 +2838,22 @@ export async function buildServer() {
     'syndicate_claim',
     'syndicate_rounds',
     'clue_solve',
+    'law_bribe',
+    'law_retainer',
+    'dynasty_crown',
+    'estate_upgrade',
+    'estate_gala',
+    'hotloot_insure',
+    'megaproject_cash',
+    'gang_charter',
+    'gang_tribute',
+    'commission_vote',
+    'commission_ordinance',
+    'territory_establish',
+    'territory_upgrade',
+    'world_raid_join',
+    'heist_standby',
+    'turf_skirmish',
   ]);
 
   const authorizeAgentAction = async (
@@ -2884,10 +2900,15 @@ export async function buildServer() {
           throw new AgentTurnConflict();
         }
         const directives = await Syndicate.capoDirectivesBoard(client, ch.account_id);
+        const exactMatch = verified.stateFp === characterStateFingerprint(ch, h.acct, directives, h.owned);
+        const accrualSafeMatch = !exactMatch
+          && Boolean(verified.structuralFp)
+          && verified.structuralFp === characterStructuralFingerprint(ch, h.acct, directives, h.owned)
+          && fastPathResourcesMatch(ch, verified);
         if (
           liveLastId === expectedLastId
           && liveLastAt === expectedLastAt
-          && verified.stateFp === characterStateFingerprint(ch, h.acct, directives, h.owned)
+          && (exactMatch || accrualSafeMatch)
         ) {
           const fastAction = Array.isArray(verified.actions)
             ? verified.actions.find((candidate: DomainValue) => candidate.id === actionId)
@@ -3193,19 +3214,26 @@ export async function buildServer() {
   app.get('/v1/arena', async (req: DomainValue, reply: DomainValue) =>
     sendCachedJson(req, reply, {
       key: `v1:arena:${baseUrl}`,
-      ttlMs: publicCacheTtlMs(15_000),
-      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+      ttlMs: publicCacheTtlMs(30_000),
+      cacheControl: 'public, max-age=30, stale-while-revalidate=60',
       compute: () => arenaBoard(pool, { baseUrl }),
     }));
   app.get('/v1/blotter', async (req: DomainValue, reply: DomainValue) => {
     const normLimit = Math.max(1, Math.min(50, Math.floor(Number(req.query?.limit) || 30)));
     return sendCachedJson(req, reply, {
       key: `v1:blotter:${baseUrl}:${normLimit}`,
-      ttlMs: publicCacheTtlMs(15_000),
-      cacheControl: 'public, max-age=15, stale-while-revalidate=60',
+      ttlMs: publicCacheTtlMs(30_000),
+      cacheControl: 'public, max-age=30, stale-while-revalidate=60',
       compute: () => cityBlotterBoard(pool, { baseUrl, limit: normLimit }),
     });
   });
+  app.get('/v1/pulse', async (req: DomainValue, reply: DomainValue) =>
+    sendCachedJson(req, reply, {
+      key: `v1:pulse:${baseUrl}`,
+      ttlMs: publicCacheTtlMs(30_000),
+      cacheControl: 'public, max-age=30, stale-while-revalidate=60',
+      compute: () => cityPulseBoard(pool, { baseUrl }),
+    }));
   let activeBlotterSse = 0;
   const BLOTTER_SSE_MAX = 150;
   const BLOTTER_SSE_MAX_PER_IP = 3;

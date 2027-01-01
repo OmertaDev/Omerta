@@ -266,6 +266,7 @@
     "node test/audit-r2-f6a.js",
     "node test/audit-r2-f6b.js",
     "node test/audit-r2-f7.js",
-    "node test/audit-r2-f8.js"
+    "node test/audit-r2-f8.js",
+    "node test/wave11-balance-perf-conflict-pulse.js"
   ]
 }

@@ -114,7 +114,8 @@ export type ExtendedAgentDispatchCommand = AgentDispatchCommand
   | { kind: 'gang_tribute'; amount: number }
   | { kind: 'territory_establish'; district: string; racketKind: string }
   | { kind: 'territory_upgrade'; district: string }
-  | { kind: 'megaproject_treasury'; amount: number };
+  | { kind: 'megaproject_treasury'; amount: number }
+  | { kind: 'turf_skirmish'; district: string };
 
 export const welsherDebtsLockHooks = {
   beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
@@ -905,6 +906,8 @@ export function parseAgentDispatchCommand(
       return ok({ kind: 'commission_stipend', amount: Number(action.body?.amount || 0) });
     case 'hotloot_insure':
       return ok({ kind: 'hotloot_insure' });
+    case 'turf_skirmish':
+      return ok({ kind: 'turf_skirmish', district: tail('/v1/districts/').replace(/\/skirmish$/, '') });
     default:
       return err('unsupported_agent_action', 'That issued action is not supported by the turn executor. Refresh the turn.');
   }
@@ -1205,6 +1208,8 @@ export async function performAgentAction(
       return Commission.payCommissionStipend(ch, cmd.amount, client, h);
     case 'hotloot_insure':
       return HotLoot.insureLoadout(ch, client, h);
+    case 'turf_skirmish':
+      return Territory.skirmishDistrict(ch, cmd.district, client, h);
     default:
       return assertNever(cmd);
   }

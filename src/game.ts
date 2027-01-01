@@ -29,7 +29,7 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          HOT_LOOT_CONFIG, ROAD_TO_30_MILESTONES, endgameMilestonesOf, hotDropDistrictOf, hotLootSlotsOf,
          COMEBACK, CLEAN_HANDS, cleanHandsRankOf, activeSyndicateSynergies, statPerksOf, type StatPerks,
          DISCIPLINE_TRICKLE_OF, DISCIPLINE_TRICKLE_XP, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy,
-         maxCoatOf, skillGridSummary, tradeUnlocksOf } from './rules.ts';
+         maxCoatOf, skillGridSummary, tradeUnlocksOf, VAULT_FATIGUE, vaultFatigueMultOf } from './rules.ts';
 import { comebackBuffActive, computeAwayDays } from './comeback.ts';
 import {
   activeHomePrepBuffOf,
@@ -2923,10 +2923,21 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         * (hotCrimeMatch ? HOT_CRIME.CASH_MULT : 1)
         * (lockPerfectBonus ? 1.10 : 1);
       const cashAuctionPerks = await (await import('./auction.ts')).activeCashAuctionPerksOf(client, String(ch.account_id));
+      let vaultFatigueMult = 1;
+      let vaultRepeatCount = 0;
+      if (Number(c.lvl || 0) >= VAULT_FATIGUE.MIN_LVL) {
+        const since = new Date(nowMs - VAULT_FATIGUE.WINDOW_MS);
+        const recentHits = Number((await client.query(
+          "SELECT COUNT(*)::int AS n FROM transactions WHERE character_id=$1 AND currency='cash' AND reason=$2 AND at > $3",
+          [ch.id, `crime:${c.id}`, since],
+        )).rows[0]?.n || 0);
+        vaultFatigueMult = vaultFatigueMultOf(recentHits);
+        vaultRepeatCount = recentHits + 1;
+      }
       let take = Math.floor((c.cash[0] + Math.random() * (c.cash[1] - c.cash[0]))
         * (held.includes('canal') ? 1.1 : 1)                       // Canal Row turf +10%
         * (rIdx >= 1 ? 1.05 : 1) * (rIdx >= 8 ? 1.10 : 1)
-        * roleMultOf(h.owned?.gangRole) * (ev.jobPay || 1) * payM * cashAuctionPerks.crimeTakeMult);
+        * roleMultOf(h.owned?.gangRole) * (ev.jobPay || 1) * payM * cashAuctionPerks.crimeTakeMult * vaultFatigueMult);
       let fatEnvelope = false;
       if (isHuman) {
         const fatP = process.env.FAT_ENVELOPE_P != null
@@ -3207,6 +3218,7 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         ...(insideTip ? { insideTip } : {}),
         ...(crackedUntilIso ? { crackedUntil: crackedUntilIso } : {}),
         ...(fatEnvelope ? { fatEnvelope: true } : {}),
+        ...(vaultFatigueMult < 1 ? { vaultFatigueMult, vaultRepeatCount } : {}),
         ...(hotHand ? { hotHand } : {}),
         ...(rankLapActive ? { rankLap: true } : {}),
         ...(hotCrimeMatch ? { hotCrime: true } : {}),
