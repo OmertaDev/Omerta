@@ -6,6 +6,7 @@ import { standingCacheMs } from './standing.ts';
 import { memo } from './memo.ts';
 import { FLASHPOINT_ROLES } from './flashpoints.ts';
 import { dailyCaperSeedOf } from './caper.ts';
+import { cashAuctionBoard } from './auction.ts';
 import {
   DISTRICTS,
   GOODS,
@@ -18,23 +19,31 @@ import {
   businessOf,
   carVal,
   dayOf,
+  districtName,
   flashpointOf,
   houseAgentSqlCondition,
   levelOf,
+  marqueeOfDay,
   racketUpgradeCost,
   SEASON_LEN,
   seasonDayOf,
   seasonDaysLeft,
   seasonIdxOf,
+  worldNpcOf,
 } from './rules.ts';
 
 const arenaMemoByPool = new WeakMap<DbPool, Map<string, ReturnType<typeof memo>>>();
+const blotterMemoByPool = new WeakMap<DbPool, Map<string, ReturnType<typeof memo>>>();
+const pulseMemoByPool = new WeakMap<DbPool, Map<string, ReturnType<typeof memo>>>();
 
 export function clearArenaCache(pool?: DbPool) {
   if (!pool) return;
   const map = arenaMemoByPool.get(pool);
-  if (!map) return;
-  for (const fn of map.values()) fn.clear();
+  if (map) for (const fn of map.values()) fn.clear();
+  const bmap = blotterMemoByPool.get(pool);
+  if (bmap) for (const fn of bmap.values()) fn.clear();
+  const pmap = pulseMemoByPool.get(pool);
+  if (pmap) for (const fn of pmap.values()) fn.clear();
 }
 
 export function wealthBandOf(n: DomainValue): string {
@@ -1327,6 +1336,25 @@ export async function cityBlotterBoard(pool: DbPool, opts: DomainValue = {}) {
   const rawBaseUrl = String(opts?.baseUrl || '').replace(/\/$/, '');
   const baseUrl = rawBaseUrl === 'https://omerta.fun' ? 'https://www.omerta.fun' : rawBaseUrl;
   const limit = Math.max(1, Math.min(50, Math.floor(Number(opts?.limit) || 30)));
+  const cacheMs = standingCacheMs();
+  if (cacheMs > 0) {
+    let map = blotterMemoByPool.get(pool);
+    if (!map) {
+      map = new Map();
+      blotterMemoByPool.set(pool, map);
+    }
+    const key = `${baseUrl}:${limit}`;
+    let fn = map.get(key);
+    if (!fn) {
+      fn = memo(() => computeCityBlotterBoard(pool, baseUrl, limit), standingCacheMs);
+      map.set(key, fn);
+    }
+    return fn();
+  }
+  return computeCityBlotterBoard(pool, baseUrl, limit);
+}
+
+async function computeCityBlotterBoard(pool: DbPool, baseUrl: string, limit: number) {
   const [items, pulseRes, feudRes] = await Promise.all([
     buildCityBlotterItems(pool, 12),
     pool.query(
@@ -1479,4 +1507,170 @@ export async function cityPaperBoard(pool: Queryable, opts: { day?: number } = {
     return cached();
   }
   return computeCityPaper(pool, day);
+}
+
+// Wave 11: Live Public City Pulse — lightweight, 30s-cached public spectator-to-player digest
+// powering GET /v1/pulse and the /arena drop-in hook strip (zero private state, zero DB writes).
+async function computeCityPulseBoard(pool: DbPool, baseUrl: string) {
+  const today = dayOf();
+  const seedCode = dailyCaperSeedOf(today);
+  const [caperRes, auction, distRes, npcRes, blotter] = await Promise.all([
+    pool.query(
+      `SELECT character_name, is_agent, score, stop_index
+         FROM daily_caper_runs
+        WHERE day = $1 AND status = 'completed'
+        ORDER BY score DESC, finished_at ASC
+        LIMIT 25`,
+      [today],
+    ).catch(() => ({ rows: [] })),
+    cashAuctionBoard(pool, null).catch(() => null),
+    pool.query(
+      `SELECT d.id, d.holder_gang, d.garrison, d.contest_until, d.npc_holder,
+              g.name AS gang_name, g.tag AS gang_tag, COALESCE(g.npc_flag, false) AS npc_flag
+         FROM districts d
+         LEFT JOIN gangs g ON g.id = d.holder_gang`,
+    ).catch(() => ({ rows: [] })),
+    pool.query('SELECT npc_id, strength FROM world_npcs').catch(() => ({ rows: [] })),
+    cityBlotterBoard(pool, { baseUrl, limit: 4 }).catch(() => ({ blotter: [] })),
+  ]);
+
+  let topAgent: { name: string; score: number; stopsCleared: number } | null = null;
+  let topHuman: { name: string; score: number; stopsCleared: number } | null = null;
+  for (const r of caperRes.rows as Array<Record<string, unknown>>) {
+    const nm = String(r.character_name || '');
+    if (!nm || isSyntheticProbeAgentName(nm)) continue;
+    const entry = {
+      name: nm,
+      score: Math.floor(Number(r.score || 0)),
+      stopsCleared: Math.max(0, Math.floor(Number(r.stop_index || 0))),
+    };
+    if (r.is_agent && !topAgent) topAgent = entry;
+    if (!r.is_agent && !topHuman) topHuman = entry;
+    if (topAgent && topHuman) break;
+  }
+
+  const nowMs = Date.now();
+  const heldByGang = new Map<string, { gangId: string; gangName: string; tag: string; districts: Array<{ id: string; garrison: number }> }>();
+  let contestedDistrict: { district: string; districtName: string; holderName: string; garrison: number; resolvesSeconds: number } | null = null;
+  const npcStrengthMap = new Map<string, number>();
+  for (const n of npcRes.rows as Array<Record<string, unknown>>) {
+    npcStrengthMap.set(String(n.npc_id), Number(n.strength || 0));
+  }
+  let topCartel: { npcId: string; name: string; district: string; districtName: string; strengthPct: number } | null = null;
+
+  for (const d of distRes.rows as Array<Record<string, unknown>>) {
+    const id = String(d.id || '');
+    const gar = Math.floor(Number(d.garrison || 0));
+    if (d.holder_gang && !d.npc_flag) {
+      const gid = String(d.holder_gang);
+      const rec = heldByGang.get(gid) || {
+        gangId: gid,
+        gangName: String(d.gang_name || gid),
+        tag: String(d.gang_tag || ''),
+        districts: [],
+      };
+      rec.districts.push({ id, garrison: gar });
+      heldByGang.set(gid, rec);
+    }
+    if (d.holder_gang && d.contest_until) {
+      const resolvesSeconds = Math.max(0, Math.ceil((new Date(String(d.contest_until)).getTime() - nowMs) / 1000));
+      if (resolvesSeconds > 0 && (!contestedDistrict || resolvesSeconds < contestedDistrict.resolvesSeconds)) {
+        contestedDistrict = {
+          district: id,
+          districtName: districtName(id),
+          holderName: String(d.gang_name || 'Rival Family'),
+          garrison: gar,
+          resolvesSeconds,
+        };
+      }
+    }
+    if (d.npc_holder) {
+      const npcId = String(d.npc_holder);
+      const fx = worldNpcOf(npcId);
+      const maxStr = Math.max(1, Number(fx?.max || 1));
+      const str = npcStrengthMap.has(npcId) ? Number(npcStrengthMap.get(npcId)) : maxStr;
+      const strengthPct = Math.max(0, Math.min(100, Math.round((str / maxStr) * 100)));
+      if (!topCartel || strengthPct > topCartel.strengthPct) {
+        topCartel = {
+          npcId,
+          name: String(fx?.name || npcId),
+          district: id,
+          districtName: districtName(id),
+          strengthPct,
+        };
+      }
+    }
+  }
+
+  let overextendedHegemon: {
+    gangId: string;
+    gangName: string;
+    tag: string;
+    heldCount: number;
+    weakestDistrict: string;
+    weakestDistrictName: string;
+    weakestGarrison: number;
+  } | null = null;
+  for (const rec of heldByGang.values()) {
+    if (rec.districts.length < 3) continue;
+    rec.districts.sort((a, b) => a.garrison - b.garrison || a.id.localeCompare(b.id));
+    if (!overextendedHegemon || rec.districts.length > overextendedHegemon.heldCount) {
+      const weak = rec.districts[0];
+      overextendedHegemon = {
+        gangId: rec.gangId,
+        gangName: rec.gangName,
+        tag: rec.tag,
+        heldCount: rec.districts.length,
+        weakestDistrict: weak.id,
+        weakestDistrictName: districtName(weak.id),
+        weakestGarrison: weak.garrison,
+      };
+    }
+  }
+
+  const marquee = marqueeOfDay(today);
+  return {
+    generatedAt: new Date().toISOString(),
+    caper: {
+      day: today,
+      seedCode,
+      topAgent,
+      topHuman,
+      playUrl: `/?caperAuto=1&caper=${encodeURIComponent(seedCode)}`,
+    },
+    cashAuction: auction?.lot || null,
+    marquee,
+    turfFlashpoint: {
+      overextendedHegemon,
+      contestedDistrict,
+      topCartel,
+    },
+    recentBlotter: Array.isArray(blotter?.blotter) ? blotter.blotter.slice(0, 4) : [],
+    links: {
+      arena: `${baseUrl}/arena`,
+      blotter: `${baseUrl}/blotter`,
+      play: `${baseUrl}/play`,
+      console: `${baseUrl}/`,
+    },
+  };
+}
+
+export async function cityPulseBoard(pool: DbPool, opts: DomainValue = {}) {
+  const rawBaseUrl = String(opts?.baseUrl || '').replace(/\/$/, '');
+  const baseUrl = rawBaseUrl === 'https://omerta.fun' ? 'https://www.omerta.fun' : rawBaseUrl;
+  const cacheMs = standingCacheMs();
+  if (cacheMs > 0) {
+    let map = pulseMemoByPool.get(pool);
+    if (!map) {
+      map = new Map();
+      pulseMemoByPool.set(pool, map);
+    }
+    let fn = map.get(baseUrl);
+    if (!fn) {
+      fn = memo(() => computeCityPulseBoard(pool, baseUrl), standingCacheMs);
+      map.set(baseUrl, fn);
+    }
+    return fn();
+  }
+  return computeCityPulseBoard(pool, baseUrl);
 }

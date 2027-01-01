@@ -141,7 +141,7 @@ import { buildOpenApi, buildOpenApiSlice, llmsTxt } from './agentgateway.ts';
 import { canonical as canonicalJson } from './gateway/security.ts';
 import * as Syndicate from './syndicate.ts';
 import { opportunityBoard } from './opportunities.ts';
-import { arenaBoard, cityBlotterBoard, cityPaperBoard } from './arena.ts';
+import { arenaBoard, cityBlotterBoard, cityPaperBoard, cityPulseBoard } from './arena.ts';
 import {
   type AgentActionLockHooks,
   buildAgentActionLockHooks,
@@ -151,7 +151,7 @@ import {
   territoryBondLockHooks,
   welsherDebtsLockHooks,
 } from './agent-dispatch.ts';
-import { agentTurn, CAPO_DISCRETIONARY_KINDS, characterStateFingerprint, forgetTurnToken, lookupTurnToken, rememberTurnToken, verifyTurnToken } from './agentturn.ts';
+import { agentTurn, CAPO_DISCRETIONARY_KINDS, characterStateFingerprint, characterStructuralFingerprint, fastPathResourcesMatch, forgetTurnToken, lookupTurnToken, rememberTurnToken, verifyTurnToken } from './agentturn.ts';
 import { cityWireLine, postCityWire } from './citywire.ts';
 import { bulletinPublic } from './bulletin.ts';
 import { rateLimitsEnabled, initRateLimiter, closeRateLimiter, checkRateLimit, checkAuthRateLimit, checkReadLimit, checkPublicRateLimit, checkObservationLimit } from './ratelimit.ts';
@@ -2855,6 +2855,7 @@ export async function buildServer() {
     'speakeasy_stock',
     'territory_collect',
     'territory_op',
+    'territory_establish',
     'territory_upgrade',
     'sov_collect',
     'sov_fortify',
@@ -2864,12 +2865,17 @@ export async function buildServer() {
     'dynasty_crown',
     'estate_upgrade',
     'estate_gala',
+    'hotloot_insure',
+    'megaproject_cash',
+    'gang_charter',
     'gang_tribute',
+    'world_raid_join',
     'heist_standby',
     'primetime_siege_join',
     'referendum_vote',
     'commission_vote',
     'commission_ordinance',
+    'turf_skirmish',
   ]);
 
   const authorizeAgentAction = async (
@@ -2916,10 +2922,15 @@ export async function buildServer() {
           throw new AgentTurnConflict();
         }
         const directives = await Syndicate.capoDirectivesBoard(client, ch.account_id);
+        const exactMatch = verified.stateFp === characterStateFingerprint(ch, h.acct, directives, h.owned);
+        const accrualSafeMatch = !exactMatch
+          && Boolean(verified.structuralFp)
+          && verified.structuralFp === characterStructuralFingerprint(ch, h.acct, directives, h.owned)
+          && fastPathResourcesMatch(ch, verified);
         if (
           liveLastId === expectedLastId
           && liveLastAt === expectedLastAt
-          && verified.stateFp === characterStateFingerprint(ch, h.acct, directives, h.owned)
+          && (exactMatch || accrualSafeMatch)
         ) {
           const fastAction = Array.isArray(verified.actions)
             ? verified.actions.find((candidate: DomainValue) => candidate.id === actionId)
@@ -3238,6 +3249,13 @@ export async function buildServer() {
       compute: () => cityBlotterBoard(pool, { baseUrl, limit: normLimit }),
     });
   });
+  app.get('/v1/pulse', async (req: DomainValue, reply: DomainValue) =>
+    sendCachedJson(req, reply, {
+      key: `v1:pulse:${baseUrl}`,
+      ttlMs: publicCacheTtlMs(30_000),
+      cacheControl: 'public, max-age=30, stale-while-revalidate=60',
+      compute: () => cityPulseBoard(pool, { baseUrl }),
+    }));
   let activeBlotterSse = 0;
   const BLOTTER_SSE_MAX = 150;
   const BLOTTER_SSE_MAX_PER_IP = 3;

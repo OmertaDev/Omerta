@@ -238,6 +238,8 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.vacatePost(ch, req.params.post, client, h)));
   app.post('/v1/districts/:id/claim', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.stakeClaim(ch, req.params.id, req.body?.amount, client, h)));
+  app.post('/v1/districts/:id/skirmish', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Territory.skirmishDistrict(ch, req.params.id, client, h)));
   app.post('/v1/districts/:id/coalition-contribute', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
       S.contributeCoalitionTurf(ch, req.params.id, req.body?.leadGangId ? { amount: req.body?.amount, leadGangId: req.body?.leadGangId } : req.body?.amount, client, h)));

@@ -218,10 +218,50 @@ export async function runEconomyMonitor(pool: DbPool, options: DomainValue = {})
     }
     catch (error: DomainValue) { notification = 'failed'; deliveryError = error; }
   }
+  const cashBySource = new Map<string, { credits: number; debits: number; net: number; rows: number }>();
+  let cashCredits = 0, cashDebits = 0, omrCredits = 0, omrDebits = 0;
+  for (const g of groups.values()) {
+    if (g.currency === 'cash') {
+      cashCredits += Number(g.credits || 0);
+      cashDebits += Number(g.debits || 0);
+      const src = String(g.source || 'unknown');
+      const cur = cashBySource.get(src) || { credits: 0, debits: 0, net: 0, rows: 0 };
+      cur.credits += Number(g.credits || 0);
+      cur.debits += Number(g.debits || 0);
+      cur.net += Number(g.net || 0);
+      cur.rows += Number(g.rows || 0);
+      cashBySource.set(src, cur);
+    } else if (g.currency === 'omr') {
+      omrCredits += Number(g.credits || 0);
+      omrDebits += Number(g.debits || 0);
+    }
+  }
+  const topFaucets = [...cashBySource.entries()]
+    .filter(([, v]) => v.credits > 0)
+    .sort((a, b) => b[1].credits - a[1].credits)
+    .slice(0, 5)
+    .map(([source, v]) => ({ source, credits: Math.round(v.credits), rows: v.rows }));
+  const topSinks = [...cashBySource.entries()]
+    .filter(([, v]) => v.debits > 0)
+    .sort((a, b) => b[1].debits - a[1].debits)
+    .slice(0, 5)
+    .map(([source, v]) => ({ source, debits: Math.round(v.debits), rows: v.rows }));
+  const flowSummary = {
+    cashCredits: Math.round(cashCredits),
+    cashDebits: Math.round(cashDebits),
+    cashNet: Math.round(cashCredits - cashDebits),
+    faucetToSinkRatio: cashDebits > 0 ? Math.round((cashCredits / cashDebits) * 100) / 100 : (cashCredits > 0 ? null : 0),
+    omrCredits: Math.round(omrCredits * 100) / 100,
+    omrDebits: Math.round(omrDebits * 100) / 100,
+    omrNet: Math.round((omrCredits - omrDebits) * 100) / 100,
+    topFaucets,
+    topSinks,
+  };
   const summary = {
     version: 1, at: now.toISOString(), since: since.toISOString(), complete, ok: complete && issues.length === 0,
     rows: rows.length, dailyRows: dailyRows.length, sourceReceipts: anomalies.length,
     sourceSince: dailySince.toISOString(),
+    flowSummary,
     dailySources, dailyCoverage: 'current-rule-ids-and-fixed-rewards; unknown older IDs are recent-ledger statistics only',
     groupCount: groups.size, groups: [...groups.values()].sort((a: DomainValue, b: DomainValue) => b.credits - a.credits).slice(0, 20),
     issues, issueCount, activeKeys: keys, notifiedKeys, notification,
@@ -232,4 +272,77 @@ export async function runEconomyMonitor(pool: DbPool, options: DomainValue = {})
     [crypto.randomUUID(), 'economy_monitor', JSON.stringify(summary), now]);
   if (deliveryError) throw new Error('Economy monitor alert delivery failed', { cause: deliveryError });
   return summary;
+}
+
+// Wave 11: 1-glance economy health digest for /v1/mod/economy-health (15m + 24h cash/OMR ratios & top flows).
+export async function economyHealthReport(pool: DbPool) {
+  const nowMs = Date.now();
+  const since15m = new Date(nowMs - 15 * 60_000);
+  const since24h = new Date(nowMs - DAY_MS);
+  const summarizeWindow = async (since: Date) => {
+    const rows = (await pool.query(
+      `SELECT currency, reason, COUNT(*)::int AS cnt,
+              COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END), 0)::numeric AS credits,
+              COALESCE(SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END), 0)::numeric AS debits
+         FROM transactions
+        WHERE at >= $1 AND currency IN ('cash', 'omr')
+        GROUP BY currency, reason`,
+      [since],
+    )).rows as Array<{ currency: string; reason: string; cnt: number | string; credits: number | string; debits: number | string }>;
+    let cashCredits = 0, cashDebits = 0, omrCredits = 0, omrDebits = 0;
+    const faucets: Array<{ source: string; credits: number; rows: number }> = [];
+    const sinks: Array<{ source: string; debits: number; rows: number }> = [];
+    for (const r of rows) {
+      const cr = Number(r.credits || 0);
+      const dbAmt = Number(r.debits || 0);
+      if (r.currency === 'cash') {
+        cashCredits += cr;
+        cashDebits += dbAmt;
+        if (cr > 0) faucets.push({ source: String(r.reason), credits: Math.round(cr), rows: Number(r.cnt || 0) });
+        if (dbAmt > 0) sinks.push({ source: String(r.reason), debits: Math.round(dbAmt), rows: Number(r.cnt || 0) });
+      } else if (r.currency === 'omr') {
+        omrCredits += cr;
+        omrDebits += dbAmt;
+      }
+    }
+    faucets.sort((a, b) => b.credits - a.credits);
+    sinks.sort((a, b) => b.debits - a.debits);
+    return {
+      since: since.toISOString(),
+      cashCredits: Math.round(cashCredits),
+      cashDebits: Math.round(cashDebits),
+      cashNet: Math.round(cashCredits - cashDebits),
+      faucetToSinkRatio: cashDebits > 0 ? Math.round((cashCredits / cashDebits) * 100) / 100 : (cashCredits > 0 ? null : 0),
+      omrCredits: Math.round(omrCredits * 100) / 100,
+      omrDebits: Math.round(omrDebits * 100) / 100,
+      omrNet: Math.round((omrCredits - omrDebits) * 100) / 100,
+      topFaucets: faucets.slice(0, 8),
+      topSinks: sinks.slice(0, 8),
+    };
+  };
+  const [window15m, window24h, aucRes, cpRes] = await Promise.all([
+    summarizeWindow(since15m),
+    summarizeWindow(since24h),
+    pool.query("SELECT lot_id, title, current_bid, bidder_name, closes_at FROM cash_auctions WHERE status='live' ORDER BY closes_at ASC LIMIT 1").catch(() => ({ rows: [] })),
+    pool.query('SELECT name, baseline_drift, reason, created_at FROM invariant_checkpoints ORDER BY name ASC').catch(() => ({ rows: [] })),
+  ]);
+  const auc = aucRes.rows[0] || null;
+  return {
+    at: new Date(nowMs).toISOString(),
+    window15m,
+    window24h,
+    liveCashAuction: auc ? {
+      lotId: String(auc.lot_id),
+      title: String(auc.title),
+      currentBid: Math.floor(Number(auc.current_bid || 0)),
+      leaderName: auc.bidder_name ? String(auc.bidder_name) : null,
+      closesAt: auc.closes_at ? new Date(auc.closes_at).toISOString() : null,
+    } : null,
+    invariantCheckpoints: cpRes.rows.map((r: DomainValue) => ({
+      name: String(r.name),
+      baselineDrift: Number(r.baseline_drift || 0),
+      reason: String(r.reason || ''),
+      createdAt: r.created_at ? new Date(r.created_at).toISOString() : null,
+    })),
+  };
 }

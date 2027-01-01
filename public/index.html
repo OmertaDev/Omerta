@@ -3134,6 +3134,10 @@
       return `\u{1F525} Hot Loot tempered (${body.temperRolls}/${body.maxTemperRolls}) — $${fmt(body.cost)} burned${body.extendedHours ? ` · +${body.extendedHours}h expiry` : ''}`;
     if (body && body.ok && body.op === 'hotloot_insure')
       return `\u{1F6E1} 24h Loadout Insurance active — $${fmt(body.cost)} burned (-${body.lootProtectionPct || 35}% PvP cash loss)`;
+    if (body && body.ok && body.op === 'turf_skirmish')
+      return body.won
+        ? `\u{2694} Turf skirmish in ${txt(body.district)} WON — chipped ${fmt(body.garrisonChipped || 0)} garrison${body.bounty ? ` · +$${fmt(body.bounty)} bounty` : ''}${body.momentumAdded ? ` · +${fmt(body.momentumAdded)} momentum` : ''} · +${fmt(body.respect || 0)} rep`
+        : `\u{1F6D1} Turf skirmish in ${txt(body.district)} repelled — 10m hospital (non-lethal) · defender garrison +${fmt(body.garrisonFortified || 500)}`;
     if (body && body.ok && 'title' in body && body.tier === undefined)
       return body.title ? `they call you ${txt(body.title)} now${body.omr ? ` \u00B7 ${fmt(body.omr)} $OMR` : ''}` : 'title dropped — just your name from here, and that costs nothing';
     if (body && body.ok && body.lab && body.cap !== undefined) return `\u{1F9EA} the lab is ${art(body.name || body.lab, 'a')} now — ${body.cap} units a batch${body.cost ? ` · $${fmt(body.cost)}` : ''}${body.omr ? ` + ${fmt(body.omr)} $OMR` : ''}`;
