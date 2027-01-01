@@ -447,7 +447,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
          WHERE cc.character_id=$1 AND cc.expires_at > now()
          LIMIT 1
       ) t) AS open_call,
-      (SELECT row_to_json(t) FROM (SELECT tier, features, staff_paid_at FROM estates WHERE account_id=$2 LIMIT 1) t) AS estate_row,
+      (SELECT row_to_json(t) FROM (SELECT tier, features, staff_paid_at, gala_until FROM estates WHERE account_id=$2 LIMIT 1) t) AS estate_row,
       COALESCE((SELECT json_agg(t) FROM (SELECT staff_id, hired_at FROM estate_staff WHERE account_id=$2 ORDER BY hired_at) t), '[]'::json) AS estate_staff,
       EXISTS (SELECT 1 FROM gala_guests WHERE guest_account=$2 AND at > now() - interval '2 hours') AS gala_active,
       COALESCE((SELECT json_agg(t.template_id) FROM (
@@ -787,6 +787,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
   const ownedResult = {
     catchupMult,
     estateBonuses,
+    estateGalaUntil: tail.estate_row?.gala_until || null,
     keepsakeBonuses,
     districtSignals: finalDistrictSignals,
     completedDistrictStories,

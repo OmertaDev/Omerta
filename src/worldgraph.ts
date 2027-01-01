@@ -1210,20 +1210,17 @@ export async function districtFavorsOf(
     const fav = Math.max(0, Math.min(3, Number(favRaw || 0)));
     if (dist && fav > (out[dist] || 0)) out[dist] = fav;
   };
-  const distRows = (await db.query<{ district: string; favor: number }>(
+  const rows = (await db.query<{ district: string; favor: number }>(
     `SELECT district, favor FROM city_district_favors
-      WHERE owner_character_id=$1 AND owner_generation=$2 AND favor > 0`,
-    [charId, ownerGen],
-  )).rows;
-  for (const r of distRows) bump(r.district, r.favor);
-  const npcRows = (await db.query<{ district: string; favor: number }>(
-    `SELECT c.loc AS district, f.favor
+      WHERE owner_character_id=$1 AND owner_generation=$2 AND favor > 0
+     UNION ALL
+     SELECT c.loc AS district, f.favor
        FROM city_npc_favors f
        JOIN characters c ON c.id = f.npc_character_id AND c.alive AND c.is_npc AND c.generation = f.npc_generation
       WHERE f.owner_character_id=$1 AND f.owner_generation=$2 AND f.favor > 0`,
     [charId, ownerGen],
   )).rows;
-  for (const r of npcRows) bump(r.district, r.favor);
+  for (const r of rows) bump(r.district, r.favor);
   return out;
 }
 

@@ -292,14 +292,29 @@ async function dailyContextFor(pool: DomainValue, characterId: DomainValue, ch?:
   return { lvl, hasLab, accountId, gangId };
 }
 
-export async function getDaily(pool: DomainValue, characterId: DomainValue, day = dayOf()) {
+export async function getDaily(
+  pool: DomainValue,
+  characterId: DomainValue,
+  day = dayOf(),
+  opts?: { ch?: CharacterRecord; h?: ActionContext },
+) {
   const row = (await pool.query('SELECT * FROM daily_progress WHERE character_id=$1 AND day=$2', [characterId, day])).rows[0];
-  const ctx = await dailyContextFor(pool, characterId);
+  const ctx = await dailyContextFor(pool, characterId, opts?.ch, opts?.h);
   const jobs = resolveDailyBoard(row?.board, day, ctx);
   const counters = row ? JSON.parse(row.counters) : {};
   const localClaimed = row ? JSON.parse(row.claimed) : [];
-  const accountRows = ctx.accountId ? await accountDailyClaimRows(pool, ctx.accountId, day, 'daily') : [];
-  const rerolled = ctx.accountId ? await accountDailyClaims(pool, ctx.accountId, day, 'daily_reroll_job') : new Set();
+  let accountRows: DomainValue[] = [];
+  const rerolled = new Set<string>();
+  if (ctx.accountId) {
+    const claimRows = (await pool.query(
+      "SELECT scope, claim_id, slot FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope IN ('daily','daily_reroll_job') ORDER BY slot, claim_id",
+      [ctx.accountId, day],
+    )).rows;
+    accountRows = claimRows.filter((r: DomainValue) => r.scope === 'daily');
+    for (const r of claimRows) {
+      if (r.scope === 'daily_reroll_job') rerolled.add(String(r.claim_id));
+    }
+  }
   const claimed = resolvedBoundedClaimIds(jobs.map((job: DomainValue) => job.id), localClaimed, accountRows);
   return { day, jobs: jobs.map((j: DomainValue) => ({ id: j.id, name: j.name, kind: j.k, goal: j.n, tier: j.tier || 'medium',
     progress: rerolled.has(`${characterId}:${j.id}`) ? j.n : Math.min(counters[j.k] || 0, j.n),

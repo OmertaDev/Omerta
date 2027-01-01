@@ -996,16 +996,25 @@ export async function runSyndicateRounds(
   };
 }
 
-async function tailDetectionSources(db: DomainValue, ch: DomainValue, owned: DomainValue) {
+async function tailDetectionSources(
+  db: DomainValue,
+  ch: DomainValue,
+  owned: DomainValue,
+  preloaded?: { innerCircleDistricts?: string[]; spouseAccountId?: string | null },
+) {
   const sources: DomainValue[] = [];
   const equippedGear = Array.isArray(owned?.equippedGear) ? owned.equippedGear : activeGearOf(owned?.gear || [], ch.gear_loadout, 3);
   const cunning = effStat(Number(ch.cunning || 0), 'cunning', owned?.assets || [], equippedGear);
   if (cunning >= 25) sources.push('cunning');
   if (wireActive(ch)) sources.push('wire');
-  const innerDistricts = await innerCircleDistrictsOf(db, ch);
+  const innerDistricts = Array.isArray(preloaded?.innerCircleDistricts)
+    ? preloaded.innerCircleDistricts
+    : await innerCircleDistrictsOf(db, ch);
   if (innerDistricts.includes(ch.loc)) sources.push('informant');
   if (ch.account_id) {
-    const spouseAcct = await marriedPartnerAccount(db, ch.account_id);
+    const spouseAcct = preloaded && 'spouseAccountId' in preloaded
+      ? (preloaded.spouseAccountId || null)
+      : await marriedPartnerAccount(db, ch.account_id);
     if (spouseAcct) {
       const sp = (await db.query('SELECT loc, wire_until FROM characters WHERE account_id=$1 AND alive LIMIT 1', [spouseAcct])).rows[0];
       if (sp && (wireActive(sp) || sp.loc === ch.loc)) sources.push('spouse_wire');
@@ -1019,7 +1028,7 @@ async function tailDetectionSources(db: DomainValue, ch: DomainValue, owned: Dom
 export async function manhuntBoard(
   pool: DomainValue,
   accountId: DomainValue,
-  preloaded?: { ch?: DomainValue; owned?: DomainValue },
+  preloaded?: { ch?: DomainValue; owned?: DomainValue; innerCircleDistricts?: string[]; spouseAccountId?: string | null },
 ) {
   const ch = preloaded?.ch
     || (await pool.query('SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
@@ -1031,7 +1040,7 @@ export async function manhuntBoard(
     const guns = (await pool.query('SELECT gun_id FROM character_guns WHERE character_id=$1', [ch.id])).rows.map((r: DomainValue) => r.gun_id);
     ownedCtx = { assets, gear, guns };
   }
-  const sources = await tailDetectionSources(pool, ch, ownedCtx);
+  const sources = await tailDetectionSources(pool, ch, ownedCtx, preloaded);
   if (!sources.length) {
     return {
       tailDetection: false,

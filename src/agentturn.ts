@@ -19,7 +19,7 @@ import { crewBoard } from './crew.ts';
 import { marriedPartnerAccount } from './dynasty.ts';
 import { staffWagesOf } from './estate.ts';
 import { getDaily, missionReadiness, onboardBoard } from './growth.ts';
-import { careerBoard } from './career.ts';
+import { careerBoard, extraSignals } from './career.ts';
 import { bookBoard } from './book.ts';
 import { exploreBoard } from './explore.ts';
 import { crimeRequiresMinigame } from './crime-minigame.ts';
@@ -1962,11 +1962,12 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
       }
     }
 
-    const estRow = (await db.query(
-      'SELECT tier, gala_until FROM estates WHERE account_id=$1',
-      [ch.account_id],
-    ).catch(() => ({ rows: [] }))).rows[0] as { tier?: number; gala_until?: string | Date | null } | undefined;
-    const curEstTier = Math.max(0, Math.floor(Number(estRow?.tier || 0)));
+    const curEstTier = roundsSummary?.owned
+      ? Math.max(0, Math.floor(Number(roundsSummary.owned.estateBonuses?.tier ?? roundsSummary.owned.estate?.tier ?? 0)))
+      : Math.max(0, Math.floor(Number((await db.query(
+        'SELECT tier FROM estates WHERE account_id=$1',
+        [ch.account_id],
+      ).catch(() => ({ rows: [] }))).rows[0]?.tier || 0)));
     if (curEstTier < ESTATE.CASH_MAX_TIER) {
       const nextEst = estateTierOf(curEstTier + 1);
       const estCashCost = Number(nextEst?.cashCost || 0);
@@ -1980,7 +1981,10 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
           basis: 'Upgrades compound Estate tier with cash, unlocking Compound Synergy and cash-funded syndicate galas.' }));
       }
     } else if (curEstTier >= 1) {
-      const galaLive = Boolean(estRow?.gala_until && new Date(estRow.gala_until).getTime() > Date.now());
+      const galaUntilRaw = roundsSummary?.owned && 'estateGalaUntil' in roundsSummary.owned
+        ? roundsSummary.owned.estateGalaUntil
+        : (await db.query('SELECT gala_until FROM estates WHERE account_id=$1', [ch.account_id]).catch(() => ({ rows: [] }))).rows[0]?.gala_until;
+      const galaLive = Boolean(galaUntilRaw && new Date(galaUntilRaw).getTime() > Date.now());
       const galaCashCost = Number(ESTATE.GALA_CASH_PER_TIER || 500_000) * curEstTier;
       if (!galaLive && pocketCash >= Math.round(galaCashCost * 2) + megaReserve) {
         const wages = await staffWagesOf(db as DomainValue, ch.account_id).catch(() => ({ staffCount: 0, owed: 0, walked: false }));
@@ -2209,7 +2213,12 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
   const reserve = Number(policy?.cashReserve || POLICY.cashReserve);
   const cashNow = Number(ch.cash || 0);
   if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && cashNow >= reserve) {
-    const mh = await manhuntBoard(db, ch.account_id, { ch, owned: roundsSummary.owned });
+    const mh = await manhuntBoard(db, ch.account_id, {
+      ch,
+      owned: roundsSummary.owned,
+      ...(Array.isArray(roundsSummary.innerCircleDistricts) ? { innerCircleDistricts: roundsSummary.innerCircleDistricts } : {}),
+      ...('spouseAccountId' in roundsSummary ? { spouseAccountId: roundsSummary.spouseAccountId } : {}),
+    });
     if (mh?.tailDetection && (mh.activeTails || []).length > 0) {
       const unEvaded = mh.activeTails.find((t: DomainValue) => !t.evaded);
       const unDecoyed = mh.activeTails.find((t: DomainValue) => !t.decoyArmed);
@@ -2327,10 +2336,12 @@ function careerRewardActions(career: DomainValue) {
     }) : []);
 }
 
-async function rescueActions(db: Queryable, ch: CharacterRecord, owned: OwnedState) {
+async function rescueActions(db: Queryable, ch: CharacterRecord, owned: OwnedState, preloadedSpouseAcct?: string | null) {
   if (jailed(ch) || hospitalized(ch) || safeHoused(ch)) return [];
   if (witproActive(ch)) return [];
-  const spouseAcct = await marriedPartnerAccount(db as DomainValue, ch.account_id).catch(() => null);
+  const spouseAcct = preloadedSpouseAcct !== undefined
+    ? preloadedSpouseAcct
+    : await marriedPartnerAccount(db as DomainValue, ch.account_id).catch(() => null);
   const rows = (await db.query(
     `SELECT b.victim_id, b.expires_at, b.ctx, c.name AS victim_name
        FROM bleed_outs b
@@ -2375,7 +2386,10 @@ async function rescueActions(db: Queryable, ch: CharacterRecord, owned: OwnedSta
 }
 
 async function rewardActions(db: Queryable, ch: CharacterRecord, acct: AccountPersistentRecord, owned: OwnedState) {
-  const h = { accountId: ch.account_id, acct, owned };
+  const sharedExtra = await extraSignals(db, ch).catch(() => ({
+    hustleDone: false, hasRacer: false, boughtShield: false, builtMonument: false,
+  }));
+  const h = { accountId: ch.account_id, acct, owned, extraSignals: sharedExtra };
   const isPool = typeof (db as DomainValue)?.connect === 'function'
     && typeof (db as DomainValue)?.release !== 'function';
   let onboard: DomainValue;
@@ -2385,15 +2399,15 @@ async function rewardActions(db: Queryable, ch: CharacterRecord, acct: AccountPe
   if (isPool) {
     [onboard, daily, career, book] = await Promise.all([
       onboardBoard(ch, h, db),
-      getDaily(db, ch.id),
+      getDaily(db, ch.id, dayOf(), { ch, h: h as DomainValue }),
       careerBoard(ch, db, h),
-      bookBoard(ch, db, h as Parameters<typeof bookBoard>[2]).catch(() => null),
+      bookBoard(ch, db, h as unknown as Parameters<typeof bookBoard>[2]).catch(() => null),
     ]);
   } else {
     onboard = await onboardBoard(ch, h, db);
-    daily = await getDaily(db, ch.id);
+    daily = await getDaily(db, ch.id, dayOf(), { ch, h: h as DomainValue });
     career = await careerBoard(ch, db, h);
-    book = await bookBoard(ch, db, h as Parameters<typeof bookBoard>[2]).catch(() => null);
+    book = await bookBoard(ch, db, h as unknown as Parameters<typeof bookBoard>[2]).catch(() => null);
   }
   const bookClaims = (Array.isArray(book?.chapters) ? book.chapters : [])
     .filter((chapter: { claimable?: boolean; id?: string; reward?: { cash?: number; respect?: number; hotTier?: string; title?: string } | null }) =>
@@ -3855,10 +3869,14 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
       },
     };
   });
+  let spouseAcctForTurn: string | null = null;
   if (isPool) {
     const convoyPromise = convoyBoard(db, ch.id);
     const loanPromise = loanBoard(db, ch);
     const marketPromise = marketBoard(db);
+    const spousePromise = ch.account_id
+      ? marriedPartnerAccount(db as DomainValue, ch.account_id).catch(() => null)
+      : Promise.resolve(null);
     let scalars: { activeBleed: DomainValue; hasDistrictCurator: boolean; actMeta: { lastId: string | null; lastAt: number } };
     [
       scalars,
@@ -3875,6 +3893,7 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
       territoryState,
       directives,
       activityExtras,
+      spouseAcctForTurn,
     ] = await Promise.all([
       loadTurnScalars(),
       activeOrdinance(db),
@@ -3887,12 +3906,13 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
       }),
       crewBoard(ch, db),
       rewardActions(db, ch, acct, owned),
-      rescueActions(db, ch, owned),
+      spousePromise.then((sp) => rescueActions(db, ch, owned, sp)),
       tacticalBridgesOf(db, ch, owned),
       businessActions(db, ch, activePolicy, owned),
       territoryActions(db, ch, owned),
       capoDirectivesBoard(db, ch.account_id),
       hotLootAndActivityActions(db, ch, acct, owned, activePolicy, sharedActivityBoards),
+      spousePromise,
     ]);
     activeBleed = scalars.activeBleed;
     hasDistrictCurator = scalars.hasDistrictCurator;
@@ -3912,7 +3932,10 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     });
     crewBoardState = await crewBoard(ch, db);
     rewards = await rewardActions(db, ch, acct, owned);
-    rescues = await rescueActions(db, ch, owned);
+    spouseAcctForTurn = ch.account_id
+      ? await marriedPartnerAccount(db as DomainValue, ch.account_id).catch(() => null)
+      : null;
+    rescues = await rescueActions(db, ch, owned, spouseAcctForTurn);
     tactics = await tacticalBridgesOf(db, ch, owned);
     businessState = await businessActions(db, ch, activePolicy, owned);
     territoryState = await territoryActions(db, ch, owned);
@@ -3952,6 +3975,8 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     hotFrontCount: businessState.hotFrontCount,
     safeTerritoryPending: territoryState.safeTerritoryPending,
     unclaimedCityIntelCount: tactics?.unclaimedCityIntelCount || 0,
+    innerCircleDistricts: tactics?.innerCircleDistricts,
+    spouseAccountId: spouseAcctForTurn,
     cargo: owned?.cargo || {},
     owned,
     cargoCap: Number(sheet.cargoCap || 0),
