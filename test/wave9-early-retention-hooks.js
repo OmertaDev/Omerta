@@ -18,7 +18,7 @@ import { spawnResident } from '../src/population.ts';
 import { offerStarterCrew } from '../src/crew.ts';
 import { statusNow } from '../src/primetime.ts';
 import { BOOK, CREW, FIRST_SESSION_GRACE, PACING, PRIME_TIME, VANITY, dayOf, primeTimeOf } from '../src/rules.ts';
-import { dailyCaperSeedOf as caperSeedOf } from '../src/caper.ts';
+import { caperMedalOf, caperMedalThresholdsOf, caperStopsForSeed, dailyCaperSeedOf as caperSeedOf } from '../src/caper.ts';
 
 const app = await buildServer();
 const pool = app.pool;
@@ -552,7 +552,90 @@ try {
       `Out of nerve hint points to Daily Caper & Second Wind (got: ${meLowNv.coach?.hint})`);
   }
 
-  // ── 12. §10.4 Zero-Drift Ledger Invariants ──
+  // ── 12. Wave 13: Perf Parallelization, Caper Medals, Blotter Spam Caps, 45s TTL & 1-Tap Create Skip ──
+  {
+    const todaySeed13 = caperSeedOf();
+    const pubCaper = await call('GET', '/v1/caper/public');
+    assert.equal(pubCaper.code, 200);
+    const medals = pubCaper.body.medals;
+    assert.ok(medals && medals.bronze >= 800 && medals.silver > medals.bronze && medals.gold > medals.silver,
+      `public caper exposes ordered bronze/silver/gold medals (got ${JSON.stringify(medals)})`);
+    assert.equal(caperMedalOf(medals.bronze - 1, medals).tier, null);
+    assert.equal(caperMedalOf(medals.bronze, medals).tier, 'bronze');
+    assert.equal(caperMedalOf(medals.silver, medals).tier, 'silver');
+    assert.equal(caperMedalOf(medals.gold, medals).tier, 'gold');
+
+    const sandbox13 = { window: {}, document: {}, location: { origin: 'https://www.omerta.fun', search: '' }, navigator: {} };
+    vm.runInNewContext(uxProgSrc, sandbox13);
+    const medalShare = sandbox13.window.OmertaProgressionModel.formatCaperShareText(
+      {
+        seedCode: todaySeed13,
+        totalStops: 5,
+        score: medals.silver + 25,
+        sharePath: `/caper/${todaySeed13}?ghost=Medal%20Kid`,
+        history: [
+          { play: 'standard', outcome: 'clean' },
+          { play: 'standard', outcome: 'clean' },
+          { play: 'standard', outcome: 'clean' },
+          { play: 'standard', outcome: 'clean' },
+          { play: 'standard', outcome: 'clean' },
+        ],
+      },
+      { medals, leaderboard: { topHuman: null } },
+      'https://www.omerta.fun',
+    );
+    assert.ok(medalShare.includes('🥈 Silver'), `formatCaperShareText includes Silver medal badge (got: ${medalShare})`);
+    assert.ok(uxProgSrc.includes('ux-fl-medal') && uxProgSrc.includes('Medals today:'),
+      'ux-progression.js renders Caper medal benchmarks and earned medal badge');
+    const loaderSrc13 = fs.readFileSync('public/landing-loader.js', 'utf8');
+    assert.ok(loaderSrc13.includes('data.medals?.silver') && loaderSrc13.includes('🥈 Silver'),
+      'landing-loader.js frames Silver medal alongside high-roll AI ghosts');
+
+    // Parallel cornerBoard & hustleBoard over readOnlyClient(pool)
+    const cornerRes = await call('GET', '/v1/corner', { token: pushRival.token });
+    assert.equal(cornerRes.code, 200);
+    assert.ok(Array.isArray(cornerRes.body.tasks) && typeof cornerRes.body.leftToday === 'number',
+      'parallel cornerBoard returns tasks and leftToday');
+    const hustleRes = await call('GET', '/v1/hustle', { token: pushRival.token });
+    assert.equal(hustleRes.code, 200);
+    assert.equal(hustleRes.body.of, 3, 'parallel hustleBoard returns 3-stop chain');
+
+    // Blotter AI front spam cap (<= 2 machine_front rows) + 45s cache TTL
+    const frontBot = await mk('Front Spam Bot');
+    await pool.query('UPDATE account_persistent SET agent_flag=true WHERE account_id=$1', [frontBot.accountId]);
+    for (const [idx, kind] of ['newsstand', 'laundromat', 'restaurant', 'nightclub'].entries()) {
+      await pool.query(
+        `INSERT INTO businesses (id, character_id, kind, tier, acquired_at, last_collect_at, upkeep_at)
+         VALUES ($1,$2,$3,2, now() - ($4::int * interval '1 minute'), now(), now())`,
+        [crypto.randomUUID(), frontBot.id, kind, idx + 1],
+      );
+    }
+    const cappedBlotter = await cityBlotterBoard(pool, { baseUrl: 'https://www.omerta.fun', limit: 30 });
+    const aiFronts = (cappedBlotter.blotter || []).filter((i) => i.kind === 'machine_front');
+    assert.ok(aiFronts.length <= 2, `blotter caps machine_front spam to <=2 (got ${aiFronts.length})`);
+
+    const arenaLive = await app.inject({ method: 'GET', url: '/v1/arena' });
+    assert.equal(arenaLive.statusCode, 200);
+    assert.ok(String(arenaLive.headers['cache-control'] || '').includes('max-age=45'),
+      `GET /v1/arena sets max-age=45 (got ${arenaLive.headers['cache-control']})`);
+    const blotterLive = await app.inject({ method: 'GET', url: '/v1/blotter' });
+    assert.equal(blotterLive.statusCode, 200);
+    assert.ok(String(blotterLive.headers['cache-control'] || '').includes('max-age=45'),
+      `GET /v1/blotter sets max-age=45 (got ${blotterLive.headers['cache-control']})`);
+
+    // AgentTurn parallelization + expanded fast-path + 1-tap create skip
+    const agentTurnSrc13 = fs.readFileSync('src/agentturn.ts', 'utf8');
+    assert.ok(agentTurnSrc13.includes('const runGroup = async'),
+      'syndicateActions parallelizes independent read queries when running on pool');
+    const serverSrc13 = fs.readFileSync('src/server.ts', 'utf8');
+    for (const kind of ['arbitrage_travel', 'territory_collect', 'law_bribe', 'estate_upgrade', 'speakeasy_collect']) {
+      assert.ok(serverSrc13.includes(`'${kind}'`), `CACHED_FAST_PATH_KINDS includes ${kind}`);
+    }
+    assert.ok(indexSrc.includes('id="btn-create-instant"') && indexSrc.includes('1 free rename before Level 5'),
+      'screen-create includes 1-tap instant drop-in button and free-rename assurance');
+  }
+
+  // ── 13. §10.4 Zero-Drift Ledger Invariants ──
   const inv = await runLedgerInvariants(pool, { alert: false });
   assert.deepEqual(inv.checks.filter((c) => !c.ok), [], `zero §10.4 ledger drift (got ${JSON.stringify(inv.checks.filter((c) => !c.ok))})`);
 
