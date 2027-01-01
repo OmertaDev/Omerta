@@ -113,23 +113,25 @@ try {
       // Booking and accepting a title card cannot route around an exhibition rest.
       await pool.query('UPDATE fighters SET exhib_at=NULL,injured_until=NULL');
       await pool.query('UPDATE fighters SET exhib_at=$2 WHERE id=$1', [ids[0], new Date(now + pveRestMs)]);
-      const announce = () => call('POST', `/v1/boxing/announce/${players[1].id}`, players[0].token,
-        { myFighter: ids[0], theirFighter: ids[1] });
-      await refusesWithoutReward(announce);
       await pool.query('UPDATE boxing_title SET callout_fighter=$1,callout_char=$2,callout_deadline=$3 WHERE id=1',
         [ids[1], players[1].id, new Date(now + 86400000)]);
       await refusesWithoutReward(() => call('POST', '/v1/boxing/callout/accept', players[0].token));
       await pool.query('UPDATE boxing_title SET callout_fighter=NULL,callout_char=NULL,callout_deadline=NULL WHERE id=1');
+      // Non-champion Main Event announcement also honors fighter rest (R2-H6-009: reigning champ defends via callout/PvP).
+      await pool.query('UPDATE fighters SET exhib_at=$2 WHERE id=$1', [ids[1], new Date(now + pveRestMs)]);
+      const announce = () => call('POST', `/v1/boxing/announce/${players[2].id}`, players[1].token,
+        { myFighter: ids[1], theirFighter: ids[2] });
+      await refusesWithoutReward(announce);
       await pool.query('UPDATE fighters SET exhib_at=NULL');
       const announced = await announce();
       assert.equal(announced.status, 200, 'boxing: rested fighters can book a card');
       // A pre-existing card might have been booked before the new rest guard: settling it cannot
       // shorten a longer exhibition rest, and a second worker pass cannot award another record.
-      await pool.query('UPDATE fighters SET exhib_at=$2 WHERE id=$1', [ids[0], new Date(now + pveRestMs)]);
+      await pool.query('UPDATE fighters SET exhib_at=$2 WHERE id=$1', [ids[1], new Date(now + pveRestMs)]);
       await pool.query("UPDATE boxing_bouts SET resolves_at=now() - interval '1 minute' WHERE id=$1", [announced.body.bout]);
       await sweepMainEvents(pool);
-      assert.equal(new Date((await pool.query('SELECT exhib_at FROM fighters WHERE id=$1', [ids[0]])).rows[0].exhib_at).getTime(), now + pveRestMs);
-      assert.equal(new Date((await pool.query('SELECT exhib_at FROM fighters WHERE id=$1', [ids[1]])).rows[0].exhib_at).getTime(), now + restMs);
+      assert.equal(new Date((await pool.query('SELECT exhib_at FROM fighters WHERE id=$1', [ids[1]])).rows[0].exhib_at).getTime(), now + pveRestMs);
+      assert.equal(new Date((await pool.query('SELECT exhib_at FROM fighters WHERE id=$1', [ids[2]])).rows[0].exhib_at).getTime(), now + restMs);
       const settled = await snapshot();
       await sweepMainEvents(pool);
       assert.deepEqual(await snapshot(), settled, 'boxing: worker retry awards no duplicate record');
