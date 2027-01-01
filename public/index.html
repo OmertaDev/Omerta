@@ -1787,6 +1787,12 @@
     const _sp = new URLSearchParams(location.search);
     const _r = _sp.get('ref'); if (_r) localStorage.setItem('omerta_ref', _r.slice(0, 40));
     const _ha = _sp.get('hireAgent'); if (_ha) sessionStorage.setItem('omerta_hire_agent', _ha.slice(0, 40));
+    const _tgt = _sp.get('target'); if (_tgt) sessionStorage.setItem('omerta_pvp_target', _tgt.trim().slice(0, 40));
+    const _cc = _sp.get('caseCode');
+    if (_cc) {
+      const _cleanCode = _cc.trim().toUpperCase().replace(/^CASE-/, '').replace(/[^A-Z0-9]/g, '').slice(0, 12);
+      if (_cleanCode) sessionStorage.setItem('omerta_case_code', _cleanCode);
+    }
   } catch {}
   let pushLuckOffer = null;
   let wsRetryTimer = null;
@@ -2431,7 +2437,7 @@
     if (body && body.postName && body.vacated) return `${body.postName} stands down`;
     // THE CHARTER — the toast says BOTH halves, because a charter announced as an upgrade is a lie
     if (body && body.charter && body.charter.good)
-      return `\u{1F4DC} the family runs as ${body.charter.name} — ${body.charter.good}, but ${body.charter.bad}${body.free ? ' (free — the first is on the house)' : ` (${body.cost} $OMR)`}`;
+      return `\u{1F4DC} the family runs as ${body.charter.name} — ${body.charter.good}, but ${body.charter.bad}${body.free ? ' (free — the first is on the house)' : body.currency === 'cash' && body.cashCost ? ` ($${fmt(body.cashCost)} cash)` : ` (${body.cost} $OMR)`}`;
     // THE SEALED BID — a stake is secret, so the toast reports YOUR number and nobody else's.
     // WAVE 72 — the line was fluent and left the load-bearing terms off: the money is the family's
     // TREASURY (the wave-55 pocket-vs-treasury class), a LOSING stake forfeits `lossBps` — the one
@@ -3839,7 +3845,7 @@
     // guest list that feeds the house's turnout record — none of which a figure alone conveys.
     // `hoursOpen` is unique to this reply across the whole of src/.
     if (body.hoursOpen !== undefined && body.cost !== undefined)
-      bits.push(`\u{1F942} the doors are open — ${fmt(body.cost)} $OMR, and the city has ${body.hoursOpen}h to come be seen. Every guest signs the book.`);
+      bits.push(`\u{1F942} the doors are open — ${body.currency === 'cash' ? `$${fmt(body.cost)} cash` : `${fmt(body.cost)} $OMR`}, and the city has ${body.hoursOpen}h to come be seen. Every guest signs the book.`);
     if (body.plate && body.carId) bits.push(`\u{1F516} the plate reads ${txt(body.plate)}${body.car ? ` on ${art(body.car)}` : ''}${body.omr ? ` — ${fmt(body.omr)} $OMR` : ''}`);
     if (body.feature && body.name) bits.push(`built ${art(body.name)}` + (body.currency === 'cash' && body.cash ? ` — $${fmt(body.cash)} cash` : body.omr ? ` — ${fmt(body.omr)} $OMR, ${fmt(body.spent)} sunk into the place all told` : ''));
     // THE BID IS AN ESCROW, not a promise to pay: auction.js debits the account on the spot and
@@ -5249,6 +5255,7 @@
         <b>${esc(receipt.label)}</b><time datetime="${esc(receipt.atIso)}">${esc(receipt.at)}</time></div>
       <div class="operation-receipt__summary">${esc(receipt.summary)}</div>
       <div class="operation-receipt__delta">${esc(receipt.delta)}</div>
+      ${receipt.handoffHtml || ''}
       ${recovery ? `<div class="operation-receipt__recovery"><span>${esc(recovery.text)}</span>
         ${recovery.run ? `<button class="act" data-operation-retry="${receipt.id}">${esc(recovery.label || 'try again')}</button>` : ''}
         ${recovery.tab ? `<button class="act" data-operation-tab="${esc(recovery.tab)}">${esc(recovery.label || 'show me')}</button>` : ''}</div>` : ''}
@@ -5302,6 +5309,8 @@
       feedbackState: failed ? 'error' : changes || questCompletion ? 'confirmed' : 'unknown',
       changes: changes || [], ...(questCompletion ? { questCompletion } : {}),
       summary: describe(result.body, result.code),
+      handoffHtml: !failed && typeof window !== 'undefined' && window.OmertaInterconnect?.renderHandoffStrip && result?.body
+        ? window.OmertaInterconnect.renderHandoffStrip(result.body) : '',
       delta: failed ? 'No state change confirmed.' : operationDelta(before, after),
       at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       atIso: new Date().toISOString(), method, path,
@@ -5680,11 +5689,26 @@
     finally { walletLinkPending = false; }
   }
 
-  async function inventoryBondWallet() {
+  const CHAIN_META = Object.freeze({
+    57073: Object.freeze({ id: 57073, name: 'Ink', explorer: 'https://explorer.inkonchain.com' }),
+    4663: Object.freeze({ id: 4663, name: 'Robinhood Chain', explorer: 'https://robinhoodchain.blockscout.com' }),
+    1: Object.freeze({ id: 1, name: 'Ethereum', explorer: 'https://etherscan.io' }),
+  });
+  function chainMetaOf(chainId) {
+    const id = Number(chainId);
+    const base = Object.hasOwn(CHAIN_META, id)
+      ? CHAIN_META[id]
+      : (Number.isSafeInteger(id) && id > 0
+        ? { id, name: `Chain ${id}`, explorer: 'https://explorer.inkonchain.com' }
+        : CHAIN_META[57073]);
+    return { ...base, hex: `0x${base.id.toString(16)}` };
+  }
+
+  async function inventoryBondWallet(chainId = 57073) {
     const provider = await pickProvider();
     if (!provider) throw Error('A wallet is required.');
     await provider.request({method:'eth_requestAccounts'});
-    await switchCharacterChain(provider, '0x1237');
+    await switchCharacterChain(provider, chainMetaOf(chainId).hex);
     return provider;
   }
 
@@ -5698,16 +5722,17 @@
   const NON_BROADCAST_WALLET_ERRORS = new Set([4001, 4100, -32002, -32602]);
   function playerGenesisHtml() {
     return `<h2>Genesis auction</h2><div class="card" id="player-genesis-card">
-      <p>Own a minted character NFT to participate. Both paid and free-credit mints qualify.</p>
-      <p class="d">One five-day ETH auction for every character NFT holder, with no individual allocation caps. After a successful auction closes, exit your bid and claim your filled tokens.</p>
-      <p class="d">The auction needs at least 10 ETH in accepted bids to succeed. If it does not graduate, bid owners can exit for a full deposit refund.</p>
-      <p class="d">40% of total OMR supply is offered, 20% funds liquidity, and 40% stays in the Safe for future bonds. Half of accepted ETH funds liquidity; the rest goes to the Safe's Family Yield treasury. The pool's opening price follows its funded amounts and can be below the final auction price.</p>
-      <button class="act" data-genesis-action="read">Check my wallet and sale status</button>
+      <p>Open Route B five-day public ETH/OMR auction on Ink (chain 57073; Robinhood Chain 4663 also supported) — no Character NFT gate and no individual allocation caps.</p>
+      <p class="d">Register your wallet with OmertaRestrictedOMRV2 before bidding (or check your wallet status below). After a successful auction closes, exit your bid and claim your filled tokens without waiting for LP migration.</p>
+      <p class="d">The auction needs at least 20 ETH in accepted bids to graduate. If it does not graduate, bid owners can exit for a full deposit refund.</p>
+      <p class="d">From the fixed 100M OMR supply, 60M OMR (60%) is offered in the public auction, at least 30.001M OMR funds the initial Market V2 liquidity reserve, and the remainder stays in the Safe / game custody reserve. Half of accepted ETH funds liquidity; the rest goes to the Safe's Family Yield treasury. The pool's opening price follows its funded amounts and can be below the final auction price.</p>
+      <div class="row" style="gap:6px;flex-wrap:wrap"><button class="act" data-genesis-action="read">Check my wallet and sale status</button>
+      <button class="act" data-genesis-action="registerWallet">Register wallet for OMR</button></div>
       <div id="player-genesis-status" role="status" aria-live="polite">Deployment and funding must be verified before payments open.</div>
       <div class="row" style="margin-top:8px"><input id="genesis-amount" inputmode="decimal" placeholder="ETH to bid" aria-label="ETH amount">
       <input id="genesis-min-omr" inputmode="numeric" placeholder="Minimum OMR per ETH" aria-label="Minimum OMR per ETH">
       <button class="act" data-genesis-action="bid">Review auction bid</button></div>
-      <p class="d">A bid's price limit protects the rate you accept; it does not guarantee a fill. Completed purchases are final. Exits return unused ETH; if the auction fails its 10 ETH minimum raise, exits return the full deposited ETH.</p>
+      <p class="d">A bid's price limit protects the rate you accept; it does not guarantee a fill. Completed purchases are final. Exits return unused ETH; if the auction fails its 20 ETH minimum raise, exits return the full deposited ETH.</p>
       <div class="row"><input id="genesis-bid-id" inputmode="numeric" placeholder="Your bid ID" aria-label="Your bid ID">
       <button class="act" data-genesis-action="exitBid">Exit bid / collect refund</button>
       <button class="act" data-genesis-action="claimBid">Claim auction tokens</button>
@@ -5715,7 +5740,7 @@
       <details><summary>Advanced bid exit hints</summary><p class="d">Normally detected automatically. For a long checkpoint history, enter verified checkpoint blocks from the auction before exiting.</p>
       <input id="genesis-last-full" inputmode="numeric" placeholder="Last fully filled checkpoint" aria-label="Last fully filled checkpoint">
       <input id="genesis-outbid" inputmode="numeric" placeholder="Outbid checkpoint, or 0" aria-label="Outbid checkpoint"></details>
-      <p class="d">Keep your bid ID and transaction hash. Existing refunds and claims remain available after transferring your NFT.</p></div>`;
+      <p class="d">Existing refunds and claims remain available after transferring your NFT. Keep your bid ID and transaction hash for bid exits, refunds, and token claims.</p></div>`;
   }
   function playerGenesisStatus(message) {
     const node = $('#player-genesis-status');
@@ -5725,7 +5750,7 @@
     let key;
     let inFlightAdded = false;
     try {
-      if (!['read', 'pending', 'bid', 'exitBid', 'claimBid'].includes(action)) throw Error('Unsupported genesis action.');
+      if (!['read', 'pending', 'registerWallet', 'bid', 'exitBid', 'claimBid'].includes(action)) throw Error('Unsupported genesis action.');
       playerGenesisStatus('Opening your wallet connection…');
       const provider = await characterCheckoutStep(() => pickProvider(), 'Open and unlock MetaMask to connect.');
       if (!provider) throw Error('Choose your wallet to continue.');
@@ -5733,13 +5758,24 @@
       const from = accounts?.[0];
       const walletLabel = provider?.info?.name || 'your wallet';
       if (!/^0x[0-9a-f]{40}$/i.test(from || '')) throw Error('Connect a valid wallet.');
-      await characterCheckoutStep(() => switchCharacterChain(provider, '0x1237'), 'Switch your wallet to Robinhood Chain.');
-      key = 'omerta:genesis:4663:' + from.toLowerCase();
-      if (!$('#genesis-bid-id')?.value && localStorage.getItem(key + ':lastBidId')) $('#genesis-bid-id').value = localStorage.getItem(key + ':lastBidId');
+      const fromLower = from.toLowerCase();
+      const netOf = (cid) => {
+        const id = [57073, 4663].includes(Number(cid)) ? Number(cid) : 57073;
+        return { id, hex: `0x${id.toString(16)}`, name: id === 57073 ? 'Ink' : 'Robinhood Chain' };
+      };
+      const pendingKeyFor = (cid) => `omerta:genesis:${cid}:${fromLower}`;
       if (action === 'pending') {
+        let pendingKey = [57073, 4663].map(pendingKeyFor).find((k) => Boolean(localStorage.getItem(k)));
+        if (!pendingKey) { playerGenesisStatus('No pending genesis transaction is recorded in this browser.'); return; }
+        key = pendingKey;
         const stored = localStorage.getItem(key);
-        if (!stored) { playerGenesisStatus('No pending genesis transaction is recorded in this browser.'); return; }
         const pending = JSON.parse(stored);
+        const pendingChainId = [57073, 4663].includes(Number(pending.chainId))
+          ? Number(pending.chainId)
+          : (key.includes(':4663:') ? 4663 : 57073);
+        const pendingNet = netOf(pendingChainId);
+        await characterCheckoutStep(() => switchCharacterChain(provider, pendingNet.hex), `Switch your wallet to ${pendingNet.name}.`);
+        if (!$('#genesis-bid-id')?.value && localStorage.getItem(key + ':lastBidId')) $('#genesis-bid-id').value = localStorage.getItem(key + ':lastBidId');
         if (!pending.hash) {
           const clear = await ask('Unconfirmed wallet request',
             `Your earlier wallet request has an unknown outcome (no transaction hash was recorded). Check ${walletLabel} activity first — if no transaction was broadcast, you can clear this stuck state to retry.`,
@@ -5786,8 +5822,8 @@
             confirmedBidId = BigInt(entry.topics[1]).toString();
           }
         }
-        if (BigInt(await characterCheckoutStep(() => provider.request({ method: 'eth_chainId' }), 'Checking the confirmation network…')) !== 4663n
-          || (await characterCheckoutStep(() => provider.request({ method: 'eth_accounts' }), 'Checking the confirmation account…'))[0]?.toLowerCase() !== from.toLowerCase()) throw Error('Wallet changed while verifying the transaction. Switch back and check it again.');
+        if (BigInt(await characterCheckoutStep(() => provider.request({ method: 'eth_chainId' }), 'Checking the confirmation network…')) !== BigInt(pendingChainId)
+          || (await characterCheckoutStep(() => provider.request({ method: 'eth_accounts' }), 'Checking the confirmation account…'))[0]?.toLowerCase() !== fromLower) throw Error('Wallet changed while verifying the transaction. Switch back and check it again.');
         const finalHead = BigInt(await characterCheckoutStep(() => provider.request({ method: 'eth_blockNumber' }), 'Rechecking transaction confirmations…'));
         if (finalHead < BigInt(receipt.blockNumber) + 5n) throw Error('Waiting for five confirmations: ' + pending.hash);
         await verifyCanonicalBlock();
@@ -5800,15 +5836,25 @@
         playerGenesisStatus((BigInt(receipt.status) === 1n ? 'Transaction confirmed.' : 'Transaction reverted; no purchase completed.') + ' Keep this hash: ' + pending.hash);
         return;
       }
+      const bidIdQuery = $('#genesis-bid-id')?.value.trim();
+      const statusRes = await characterCheckoutStep(() => api('GET', '/v1/genesis-auction?account=' + encodeURIComponent(from)
+        + (bidIdQuery && action === 'read' ? '&bidId=' + encodeURIComponent(bidIdQuery) : '')), 'Checking live sale state and network…');
+      if (statusRes.code !== 200) throw Error(statusRes.body?.message || 'Sale state is unavailable.');
+      const activeChainId = [57073, 4663].includes(Number(statusRes.body?.chainId))
+        ? Number(statusRes.body.chainId)
+        : (statusRes.body?.route === 'route-b' ? 57073 : 4663);
+      const activeNet = netOf(activeChainId);
+      await characterCheckoutStep(() => switchCharacterChain(provider, activeNet.hex), `Switch your wallet to ${activeNet.name}.`);
+      key = pendingKeyFor(activeChainId);
+      if (!$('#genesis-bid-id')?.value && localStorage.getItem(key + ':lastBidId')) $('#genesis-bid-id').value = localStorage.getItem(key + ':lastBidId');
       if (action === 'read') {
-        const bidId = $('#genesis-bid-id')?.value.trim();
-        const r = await characterCheckoutStep(() => api('GET', '/v1/genesis-auction?account=' + encodeURIComponent(from)
-          + (bidId ? '&bidId=' + encodeURIComponent(bidId) : '')), 'Checking live sale state and NFT ownership…');
-        if (r.code !== 200) throw Error(r.body?.message || 'Sale state is unavailable.');
-        playerGenesisStatus('Sale phase: ' + r.body.phase.replaceAll('_', ' ') + '. Character NFT: '
-          + (r.body.nftOwned ? 'owned.' : 'required for new bids.')
-          + ' Token claims: ' + (r.body.migration?.claimsOpen ? 'available after your bid exits.' : 'awaiting successful auction closure.')
-          + ' Liquidity: ' + (r.body.migration?.succeeded ? 'created.' : 'pending; it does not delay closure claims.'));
+        const isRouteB = statusRes.body?.route === 'route-b';
+        const eligText = isRouteB
+          ? (' Wallet registration: ' + (statusRes.body.walletRegistered ? 'registered for OMR.' : 'register wallet before bidding.'))
+          : (' Character NFT: ' + (statusRes.body.nftOwned ? 'owned.' : 'required for new bids.'));
+        playerGenesisStatus(`Network: ${activeNet.name} (${activeChainId}). Sale phase: ` + statusRes.body.phase.replaceAll('_', ' ') + '.' + eligText
+          + ' Token claims: ' + (statusRes.body.migration?.claimsOpen ? 'available after your bid exits.' : 'awaiting successful auction closure.')
+          + ' Liquidity: ' + (statusRes.body.migration?.succeeded ? 'created.' : 'pending; it does not delay closure claims.'));
         return;
       }
       if (!navigator.locks) throw Error('Use a current browser with wallet transaction locking.');
@@ -5828,9 +5874,8 @@
       if (action === 'bid') {
         const minimum = $('#genesis-min-omr')?.value.trim();
         if (!/^[1-9][0-9]{0,30}$/.test(minimum || '')) throw Error('Enter your minimum whole OMR per ETH.');
-        const status = await characterCheckoutStep(() => api('GET', '/v1/genesis-auction?account=' + encodeURIComponent(from)), 'Checking the auction price increments…');
-        const tickText = status.body?.auction?.tickSpacingQ96, floorText = status.body?.auction?.floorPriceX96;
-        if (status.code !== 200 || !/^[1-9][0-9]{0,77}$/.test(tickText || '') || !/^[1-9][0-9]{0,77}$/.test(floorText || '')) throw Error('The auction price increments could not be verified. Refresh before bidding.');
+        const tickText = statusRes.body?.auction?.tickSpacingQ96, floorText = statusRes.body?.auction?.floorPriceX96;
+        if (!/^[1-9][0-9]{0,77}$/.test(tickText || '') || !/^[1-9][0-9]{0,77}$/.test(floorText || '')) throw Error('The auction price increments could not be verified. Refresh before bidding.');
         const tick = BigInt(tickText), floor = BigInt(floorText);
         if (tick < 2n || floor % tick !== 0n) throw Error('The auction price settings could not be verified.');
         // Round the maximum ETH/OMR price down to a valid tick, preserving the user's minimum OMR rate.
@@ -5851,13 +5896,14 @@
         const quote = await characterCheckoutStep(() => api('POST', '/v1/genesis-auction/tx', input), 'Verifying and simulating your transaction…');
         if (quote.code !== 200) throw Error(quote.body?.message || 'This transaction is unavailable.');
         const tx = quote.body;
-        if (tx.action !== action || tx.chainId !== 4663 || tx.chainIdHex !== '0x1237' || tx.from?.toLowerCase() !== from.toLowerCase()
+        if (tx.action !== action || Number(tx.chainId) !== activeChainId || String(tx.chainIdHex || '').toLowerCase() !== activeNet.hex
+          || tx.from?.toLowerCase() !== fromLower
           || !/^0x[0-9a-f]{40}$/i.test(tx.to || '') || !/^0x[0-9a-f]*$/i.test(tx.data || '')
           || !/^0x[0-9a-f]+$/i.test(tx.value || '') || !Number.isFinite(Date.parse(tx.validUntil))
           || Date.parse(tx.validUntil) <= Date.now()) throw Error('Transaction verification failed.');
         if (BigInt(tx.value) !== expectedValue) throw Error('The transaction value differs from the ETH amount you entered.');
-        if (!['bid', 'contribute'].includes(action) && BigInt(tx.value) !== 0n) throw Error('Refunds and claims must not request an ETH payment.');
-        const genesisReview = `Review ${action}\nWallet: ${from}\nContract: ${tx.to}\nETH: ${input.amountEth || '0'} plus wallet gas\n${action === 'bid' ? 'Minimum OMR per ETH: ' + reviewMinimum + '\n' : ''}${input.bidId ? 'Bid ID: ' + input.bidId + '\n' : ''}Approve or reject the transaction in ${walletLabel}.`;
+        if (!['bid', 'contribute'].includes(action) && BigInt(tx.value) !== 0n) throw Error('Refunds, claims, and registrations must not request an ETH payment.');
+        const genesisReview = `Review ${action} (${activeNet.name} · chain ${activeChainId})\nWallet: ${from}\nContract: ${tx.to}\nETH: ${input.amountEth || '0'} plus wallet gas\n${action === 'bid' ? 'Minimum OMR per ETH: ' + reviewMinimum + '\n' : ''}${input.bidId ? 'Bid ID: ' + input.bidId + '\n' : ''}Approve or reject the transaction in ${walletLabel}.`;
         const genesisOk = typeof ask === 'function'
           ? await ask(`Confirm genesis ${action}`, genesisReview, { yes: `Continue in ${walletLabel}`, no: 'Cancel', danger: action === 'bid' })
           : confirm(genesisReview);
@@ -5866,9 +5912,9 @@
         if (fresh.code !== 200 || ['from', 'to', 'data', 'value', 'chainIdHex'].some(k => String(fresh.body[k]).toLowerCase() !== String(tx[k]).toLowerCase())) throw Error('Sale state or transaction changed. Review it again.');
         const latest = await characterCheckoutStep(() => provider.request({ method: 'eth_accounts' }), 'Checking your final wallet account…');
         const chain = await characterCheckoutStep(() => provider.request({ method: 'eth_chainId' }), 'Checking your final wallet network…');
-        if (latest[0]?.toLowerCase() !== from.toLowerCase() || BigInt(chain) !== 4663n
+        if (latest[0]?.toLowerCase() !== fromLower || BigInt(chain) !== BigInt(activeChainId)
           || !Number.isFinite(Date.parse(fresh.body.validUntil)) || Date.parse(fresh.body.validUntil) <= Date.now()) throw Error('Wallet or sale state changed. Review it again.');
-        const intent = { from, to: tx.to, value: tx.value, data: tx.data, action };
+        const intent = { from, to: tx.to, value: tx.value, data: tx.data, action, chainId: activeChainId };
         localStorage.setItem(key, JSON.stringify(intent));
         playerGenesisStatus(`Open ${walletLabel} to approve or reject. Do not start another transaction while this request is pending.`);
         let hash;
@@ -5946,7 +5992,7 @@
       }
       const [from] = await characterCheckoutStep(() => provider.request({ method: 'eth_requestAccounts' }), `Open ${walletLabel} and unlock it. Approve the account connection to continue; this does not send a payment.`);
       if (from?.toLowerCase() !== tx.from.toLowerCase()) throw Error('Select the wallet linked to this account.');
-      const characterNetName = Number(tx.chainId) === 1 ? 'Ethereum' : 'Robinhood Chain';
+      const characterNetName = typeof chainMetaOf === 'function' ? chainMetaOf(tx.chainId).name : (Number(tx.chainId) === 57073 ? 'Ink' : Number(tx.chainId) === 4663 ? 'Robinhood Chain' : `Chain ${tx.chainId}`);
       await characterCheckoutStep(() => switchCharacterChain(provider, tx.chainIdHex), `Check your wallet for the ${characterNetName} network request. No payment has been sent.`);
       if (paying) {
         const pendingHash = localStorage.getItem(pendingKey);
@@ -7551,7 +7597,6 @@
       const stripHtml = window.OmertaUiHubs.renderDistrictHudStrip(me, rules);
       dStrip.innerHTML = stripHtml;
       dStrip.classList.toggle('hidden', !stripHtml);
-      dStrip.querySelectorAll('[data-go-tab]').forEach((b) => { b.onclick = () => setTab(b.dataset.goTab); });
     }
     const chips = [];
     // LIVE countdowns (mins() ticks in place) — a short jail reads "0:08" and drains, not a static, wrong "1m"
@@ -8336,6 +8381,7 @@
   const deskState = {
     board: null, loading: false, error: null, request: 0,
     view: 'cases', selectedCase: '', selectedWorkshop: '',
+    sharedCaseCode: '', sharedCase: null, sharedCaseResult: '',
   };
   const deskViews = [
     ['cases', 'Cases'], ['workshop', 'Workshop'], ['exchange', 'Exchange'], ['archive', 'Archive'],
@@ -8602,6 +8648,34 @@
         ${!archivedInventory.length && !archivedSkills.length && !archivedTools.length ? '<p class="desk-empty-note">Your account has no older workshop records.</p>' : ''}</details>
     </div>`;
   }
+  function deskSharedCaseCard() {
+    const code = deskState.sharedCaseCode;
+    if (!code) return '';
+    const sc = deskState.sharedCase;
+    if (!sc) {
+      return `<section class="card" id="desk-shared-case" style="margin:8px 0;border-color:var(--neon)"><span class="t">Shared Player Case · ${esc(code)}</span><div class="d">Loading case file…</div></section>`;
+    }
+    if (!sc.found) {
+      return `<section class="card" id="desk-shared-case" style="margin:8px 0;border-color:var(--warn)"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span class="t">Shared Case · ${esc(code)}</span><button type="button" class="act" id="desk-shared-clear">Dismiss</button></div><div class="d">No published player case matches code <b>${esc(code)}</b>.</div></section>`;
+    }
+    const clues = Array.isArray(sc.clues) ? sc.clues : [];
+    const suspects = Array.isArray(sc.suspects) ? sc.suspects : [];
+    return `<section class="card" id="desk-shared-case" style="margin:8px 0;border-color:var(--neon)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div><span class="chip good">SHARED CASE · ${esc(sc.shareCode || code)}</span> <span class="t">${esc(sc.title || 'Player Mystery')}</span></div>
+        <button type="button" class="act" id="desk-shared-clear">Dismiss</button>
+      </div>
+      <div class="d" style="margin-top:4px">Filed by <b>${esc(sc.authorName || 'Anonymous')}</b> · ${esc(sc.sceneLabel || 'The City')} · ${fmt(sc.solveCount || 0)} solves</div>
+      <p class="d" style="margin:6px 0">${esc(sc.setup || '')}</p>
+      ${clues.length ? `<ul style="margin:4px 0 8px 18px;font-size:12.5px">${clues.map((c) => `<li>${esc(typeof c === 'string' ? c : (c.text || ''))}</li>`).join('')}</ul>` : ''}
+      <div class="d" style="margin-bottom:6px"><b>${esc(sc.question || 'Who is the culprit?')}</b></div>
+      ${suspects.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <select id="desk-shared-suspect">${suspects.map((s) => `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join('')}</select>
+        <button type="button" class="act prime" id="desk-shared-solve"${groundOff('Solving a shared case')}>Submit deduction</button>
+      </div>` : ''}
+      ${deskState.sharedCaseResult ? `<div class="d" style="margin-top:6px;color:var(--gold)" role="status">${esc(deskState.sharedCaseResult)}</div>` : ''}
+    </section>`;
+  }
   function deskShell(board) {
     const activeCases = deskList(board.instances).filter((item) => ['forming', 'active'].includes(item.status)).length;
     const readySources = deskList(board.crafting).reduce((sum, workshop) => sum + deskList(workshop.sources).filter((item) => item.eligible).length, 0);
@@ -8612,6 +8686,7 @@
       : deskState.view === 'archive' ? renderDeskArchive(board) : renderDeskCases(board);
     return `<div class="content-desk${deskState.loading ? ' is-loading' : ''}" aria-busy="${deskState.loading}">
       <header class="desk-mast"><div><span class="desk-kicker">Municipal bureau of unfinished business</span><h1>Content Desk</h1><p>Cases, evidence, restoration work, and the choices that stay on your record.</p></div><button class="act desk-refresh" type="button" data-desk-reload aria-label="Refresh the Content Desk">refresh file</button></header>
+      ${deskSharedCaseCard()}
       <div class="desk-summary" aria-label="Content Desk summary"><div><b>${fmt(activeCases)}</b><span>active cases</span></div><div><b>${fmt(readySources)}</b><span>sources ready</span></div><div><b>${fmt(openOffers)}</b><span>open offers</span></div><div><b>${fmt(archiveCount)}</b><span>archive marks</span></div></div>
       <nav class="desk-nav" aria-label="Content Desk sections">${deskViews.map(([id, label]) => `<button type="button" data-desk-view="${id}" class="${deskState.view === id ? 'on' : ''}" aria-pressed="${deskState.view === id}">${label}</button>`).join('')}</nav>
       ${deskState.error ? `<div class="desk-error" role="alert"><b>The file room did not answer.</b><span>${esc(deskState.error)}</span><button class="act" type="button" data-desk-reload>try again</button></div>` : body}
@@ -8637,11 +8712,27 @@
     const request = ++deskState.request;
     deskState.loading = true;
     deskState.error = null;
+    let pendingCode = '';
+    try { pendingCode = sessionStorage.getItem('omerta_case_code') || ''; } catch {}
+    if (pendingCode && pendingCode !== deskState.sharedCaseCode) {
+      deskState.sharedCaseCode = pendingCode;
+      deskState.sharedCase = null;
+      deskState.sharedCaseResult = '';
+    }
     drawContentDesk();
     const result = await api('GET', '/v1/content');
+    let sharedRes = null;
+    if (deskState.sharedCaseCode && !deskState.sharedCase) {
+      sharedRes = await api('GET', `/v1/quest-workshop/code/${encodeURIComponent(deskState.sharedCaseCode)}`).catch(() => ({ code: 500, body: null }));
+    }
     const payload = result.body;
     if (request !== deskState.request) return;
     deskState.loading = false;
+    if (sharedRes && sharedRes.body && typeof sharedRes.body === 'object') {
+      deskState.sharedCase = sharedRes.body;
+    } else if (sharedRes) {
+      deskState.sharedCase = { found: false, shareCode: deskState.sharedCaseCode };
+    }
     if (result.code >= 400 || !payload || typeof payload !== 'object') {
       deskState.error = describe(payload, result.code);
     } else {
@@ -8681,6 +8772,22 @@
     const board = deskState.board;
     if (!panel) return;
     panel.querySelectorAll('[data-desk-reload]').forEach((button) => { button.onclick = () => reloadContentDesk(); });
+    { const scClear = panel.querySelector('#desk-shared-clear'); if (scClear) scClear.onclick = () => {
+      try { sessionStorage.removeItem('omerta_case_code'); } catch {}
+      deskState.sharedCaseCode = ''; deskState.sharedCase = null; deskState.sharedCaseResult = '';
+      drawContentDesk();
+    }; }
+    { const scSolve = panel.querySelector('#desk-shared-solve'); if (scSolve) scSolve.onclick = async () => {
+      const sc = deskState.sharedCase;
+      const suspectId = panel.querySelector('#desk-shared-suspect')?.value;
+      if (!sc?.id || !suspectId) return;
+      const solveBody = { suspectId };
+      const res = await act('POST', `/v1/quest-workshop/${encodeURIComponent(sc.id)}/solve`, solveBody, { label: `solve case ${sc.shareCode || deskState.sharedCaseCode}` });
+      if (res?.body?.message) {
+        deskState.sharedCaseResult = res.body.message;
+        drawContentDesk();
+      }
+    }; }
     panel.querySelectorAll('[data-desk-quality-case]').forEach((button) => {
       button.onclick = () => document.dispatchEvent(new CustomEvent('omerta:quality-case', { detail: { instanceId: button.dataset.deskQualityCase } }));
     });
@@ -8914,7 +9021,7 @@
       ${me.batch ? `
         <div class="card"><span class="t">${drugName(me.batch.drug)} × ${me.batch.qty}</span>
           <div class="d">${me.batch.readySeconds > 0 ? `ready in ${mins(me.batch.readySeconds)}` : 'DONE — pull it off the heat'}</div>
-          <button class="act" data-do="POST /v1/kitchen/collect">collect</button></div>` : `
+          <button class="act" data-do="POST /v1/kitchen/collect"${groundOff('Pulling a batch off the burner')}>collect</button></div>` : `
         <select id="cook-drug">${unlocked.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select>
         <input id="cook-qty" placeholder="qty (blank = max)" size="14">
         <button class="act" id="cook-go">cook</button>
@@ -9291,8 +9398,13 @@
       <div class="d" style="color:var(--dim);font-size:12.5px">decree in force: <b>${esc(com.decree?.name || com.decree?.id || 'none')}</b>${com.veto ? ` · <span style="color:var(--bad)">VETOED</span>: ${esc(com.veto.decree)} by ${esc(com.veto.family)}` : ''}</div>
       ${com.override ? `<div class="d" style="color:var(--dim);font-size:12px;margin-top:2px">floor override: ${com.override.weight}/${com.override.need} weight ${com.override.restored ? '— <b style="color:var(--ok)">RESTORED</b> (the floor overruled the head)' : `— the head veto stands unless the floor musters ${com.override.need}`}</div>` : ''}
       <div class="grid" style="margin-top:4px">${(com.seats || []).map((s, i) => `
-        <div class="card"><span class="t">#${i + 1} [${esc(s.tag)}] ${esc(s.name)}</span>${s.championStandingBonus ? ' <span class="chip good">CHAMPION +15%</span>' : ''}${s.crownVoteBonus ? ` <span class="chip good">CROWN +${s.crownVoteBonus}w</span>` : ''}<div class="d">standing ${fmt(s.standing)} · weight ${s.weight}</div></div>`).join('')}</div>
+        <div class="card"><span class="t">#${i + 1} [${esc(s.tag)}] ${esc(s.name)}</span>${s.championStandingBonus ? ' <span class="chip good">CHAMPION +15%</span>' : ''}${s.crownVoteBonus ? ` <span class="chip good">CROWN +${s.crownVoteBonus}w</span>` : ''}${s.stipendVoteBonus ? ` <span class="chip good">STIPEND +${s.stipendVoteBonus}w</span>` : ''}<div class="d">standing ${fmt(s.standing)} · weight ${s.weight}</div></div>`).join('')}</div>
       ${(com.proposals || []).length ? `<div class="d" style="margin-top:4px">motions on the table (ONLY these are votable this week): ${com.proposals.map((p) => `<span class="chip">${esc(p.decree)} — ${p.tag ? '[' + esc(p.tag) + '] ' : ''}${esc(p.family)}</span>`).join(' ')}</div>` : ''}
+      ${canCommand ? `<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+        <span class="d" style="font-size:12px">Commission stipend ($100k–$2M treasury/wk · +1 vote weight per $500k, max +3w · +5 statecraft per $100k):</span>
+        <input id="com-stipend-amt" type="number" min="100000" max="2000000" step="100000" value="500000" style="width:115px" placeholder="stipend $">
+        <button type="button" class="act" id="com-stipend-go"${groundOff('Wiring a Commission stipend')}>wire Commission stipend</button>
+      </div>` : ''}
       ${canCommand && mySeat ? `<div style="margin-top:6px">
         <select id="com-decree">${(com.book || []).map((d) => `<option value="${d.id}">${d.id} — ${esc(d.name || d.desc || '')}</option>`).join('')}</select>
         <button class="act" id="com-vote">cast the family's vote</button>
@@ -9337,7 +9449,7 @@
           <div class="d" style="margin-top:3px">${esc(c.blurb)}</div>
           <div style="margin-top:4px"><span class="chip good">${c.good}</span> <span class="chip bad">${c.bad}</span></div>
           <button class="act" style="margin-top:5px" data-do="POST /v1/gangs/charter/${c.id}"
-            data-confirm="Run the family as ${esc(c.name)}?|You take the handicap with the edge${g.charter ? `, and re-founding costs ${g.charter.changeOmr} $OMR from the reserve` : ' — free the first time'}.">${g.charter ? `re-found as ${esc(c.name)}` : `charter as ${esc(c.name)}`}</button></div>`).join('')
+            data-confirm="Run the family as ${esc(c.name)}?|You take the handicap with the edge${g.charter ? `, and re-founding costs ${g.charter.changeOmr} $OMR from the reserve` : ' — free the first time'}.">${g.charter ? `re-found as ${esc(c.name)}` : `charter as ${esc(c.name)}`}</button>${g.charter ? ` <button type="button" class="act prime" style="margin-top:5px" data-do="POST /v1/gangs/charter/${c.id}" data-body='{"currency":"cash"}'${groundOff('Re-founding the family charter')} data-confirm="Re-found the family as ${esc(c.name)} with cash?|You take the handicap with the edge, and re-founding burns $500,000 from the family treasury.">re-found ($500k cash)</button>` : ''}</div>`).join('')
         : '<div class="d" style="margin-top:4px;color:var(--dim)">the boss says what the family is</div>'}`)}
 
       ${sect('fam-regalia', 'Family Regalia', 'status badges bought from the $OMR reserve — the boss\'s call', `
@@ -9485,6 +9597,9 @@
       const mid = mk === 'ordinance' ? t.querySelector('#com-ord')?.value : t.querySelector('#com-decree')?.value;
       act('POST', '/v1/commission/lobby', { motionKind: mk, motionId: mid, amount: Number(t.querySelector('#com-lobby-amt').value) || 50000, fromTreasury: true }).then(() => renderFamily());
     };
+    const comStipBtn = $('#com-stipend-go');
+    if (comStipBtn) comStipBtn.onclick = () =>
+      act('POST', '/v1/commission/stipend', { amount: Number($('#com-stipend-amt')?.value || 500000) }).then(() => renderFamily());
     t.querySelectorAll('[data-policydist]').forEach((b) => b.onclick = () => {
       const id = b.dataset.policydist;
       const body = {};
@@ -9960,6 +10075,12 @@
     if (ready()) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const script = document.createElement('script');
+      const readNonce = (el) => (el && (el.nonce || el.getAttribute?.('nonce'))) || '';
+      const activeNonce = readNonce(document.currentScript)
+        || readNonce(Array.from(document.scripts || []).find((s) => readNonce(s)))
+        || readNonce(document.querySelector?.('script[nonce], style[nonce]'))
+        || '';
+      if (activeNonce) script.nonce = activeNonce;
       const timeout = setTimeout(() => finish(new Error('Module loading timed out')), 12000);
       function finish(error) {
         clearTimeout(timeout);
@@ -10504,13 +10625,6 @@
     const routeLayerEl = t.querySelector('#city-atlas-route-layer');
 
     const wireMapLinks = (rootNode) => {
-      rootNode.querySelectorAll('[data-go-tab]').forEach((btn) => {
-        btn.onclick = () => {
-          setTab(btn.dataset.goTab);
-          const anchor = btn.dataset.goAnchor;
-          if (anchor) setTimeout(() => { document.getElementById(anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 250);
-        };
-      });
       rootNode.querySelectorAll('[data-retro-deed-district], [data-atlas-deed-district]').forEach((button) => {
         button.onclick = () => {
           if (!me?.id || currentTab !== 'map' || !projections.current(stamp) || identity !== cityIdentity()) return;
@@ -11242,7 +11356,6 @@
     };
     $('#deed-atlas-open').onclick = () => openPropertyDistrict(me.loc);
     $('#deed-quests-open').onclick = () => navigateGameTab('fieldwork', { initialView: 'mysteries' });
-    t.querySelectorAll('[data-go-tab]').forEach((btn) => { btn.onclick = () => setTab(btn.dataset.goTab); });
     if (typeof wireDeedHomeDrawer === 'function') wireDeedHomeDrawer(t);
     t.querySelectorAll('[data-deed-district]').forEach(el => el.onclick = () => openPropertyDistrict(el.dataset.deedDistrict));
     { const el = $('#deed-collect'); if (el) el.onclick = () => act('POST', '/v1/deeds/corner').then(() => renderDeeds()); }
@@ -11470,13 +11583,14 @@
     await refresh();
     const actor = `${me?.id}:${me?.generation}`;
     const current = () => !!me && actor === `${me.id}:${me.generation}` && revision === renderMarket.revision;
-    const [boardRes, pricesRes, ptRes, wgRes, oppRes, wgInvRes] = await Promise.all([
+    const [boardRes, pricesRes, ptRes, wgRes, oppRes, wgInvRes, cashAucRes] = await Promise.all([
       api('GET', '/v1/market'),
       api('GET', '/v1/market/prices'),
       api('GET', '/v1/port'),
       api('GET', '/v1/market/wg'),
       api('GET', '/v1/opportunities'),
       api('GET', '/v1/worldgraph/inventory').catch(() => ({ body: {} })),
+      api('GET', '/v1/auction/cash').catch(() => ({ body: {} })),
     ]);
     const board = boardRes.body || {};
     const prices = pricesRes.body || {};
@@ -11484,6 +11598,7 @@
     const wgBoard = wgRes.body || {};
     const opp = oppRes.body || {};
     const wgInv = wgInvRes?.body || {};
+    const cashAuc = cashAucRes?.body || {};
     if (!current()) return;
     const hereAsk = (prices.goodsBuy || prices.goods)?.[me.loc] || {};
     const hereBid = (prices.goodsSell || prices.goods)?.[me.loc] || {};
@@ -11542,14 +11657,31 @@
     const wgOrders = Array.isArray(wgBoard.orders) ? wgBoard.orders : [];
     const wgToolListings = Array.isArray(wgBoard.toolListings) ? wgBoard.toolListings : [];
     const tradeableToolIds = new Set((wgBoard.tradeableTools || []).map((x) => x.id));
-    const myTradeableTools = [...(wgInv.account?.items || []), ...(wgInv.character?.items || [])]
+    const myTradeableTools = [...(wgInv.items || wgInv.account?.items || []), ...(wgInv.currentCharacterItems || wgInv.character?.items || [])]
       .filter((it) => it && it.state === 'active' && !it.escrowed && tradeableToolIds.has(it.templateId));
     const openAuctionLots = Number(opp?.counts?.auctionLots || 0);
+    const cashLot = cashAuc?.lot || null;
+    const cashAucBlocked = me.jailSeconds > 0 || me.hospSeconds > 0 || me.safeSeconds > 0 || (me.law?.witproSeconds || 0) > 0;
+    const cashAucHtml = cashLot && cashLot.lotId ? `<section class="card" id="market-cash-auction" style="margin-bottom:10px;border-color:var(--gold)">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+        <div>
+          <span class="t">🔨 Black-Ledger 72h Cash Auction · ${esc(cashLot.title || 'Cash Prestige Lot')}</span>
+          <span class="chip">${Math.max(1, Math.ceil(Number(cashLot.closesInSeconds || 0) / 3600))}h left</span>
+          ${cashLot.youLead ? '<span class="chip good">YOU LEAD</span>' : ''}
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <input id="mk-cash-auc-amt" type="number" min="${Number(cashLot.minNext || cashLot.minBid || 1)}" value="${Number(cashLot.minNext || cashLot.minBid || 0)}" style="width:120px" placeholder="bid $">
+          <button type="button" class="act prime" id="mk-cash-auc-bid"${cashAucBlocked || cashLot.youLead ? ' disabled' : ''}>${cashLot.youLead ? 'Leading lot' : `Bid $${fmt(cashLot.minNext || cashLot.minBid || 0)}`}</button>
+        </div>
+      </div>
+      <div class="d" style="margin-top:4px">${esc(cashLot.blurb || 'Winning cash bid burns 100%.')} · ${Number(cashLot.currentBid || 0) > 0 ? `Current lead: <b>$${fmt(cashLot.currentBid)}</b> by <b>${esc(cashLot.youLead ? 'You' : (cashLot.leaderName || 'Bidder'))}</b> · Next ≥ $${fmt(cashLot.minNext)}` : `Opening floor: <b>$${fmt(cashLot.minBid)}</b>`}</div>
+    </section>` : '';
     t.innerHTML = `
       ${window.OmertaUiHubs?.renderHubBar ? window.OmertaUiHubs.renderHubBar('market', 'market') : ''}
       ${window.OmertaInterconnect?.renderSignalBanner?.(me, 'market') || ''}
       ${window.OmertaInterconnect?.renderLiveDemandStrip?.(opp) || ''}
       ${window.OmertaInterconnect?.renderCrownEscalationCard?.(opp.crownEscalation) || ''}
+      ${cashAucHtml}
       ${!allListings.length ? coachCard('Trade with other players', 'Auction cars or buy and sell goods at a fixed price. Pick up goods at the seller\'s dock. There are no listings right now; post one below or check back.') : ''}
       <div class="card" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px;border-color:var(--gold)">
         <div><span class="t">🔥 Unified Trading Floor · Hot Loot, Salvage &amp; Auctions</span> <span class="d">Trade Hot Gear (5% vig), bulk-salvage loose Common drops into WorldGraph steel + Artisan XP, or bid on ${openAuctionLots} live Estate auction lot${openAuctionLots === 1 ? '' : 's'}.</span></div>
@@ -11735,6 +11867,9 @@
       act('POST', `/v1/market/wg/tools/${b.dataset.wgtoolbuy}/buy`, {}).then(rerender));
     t.querySelectorAll('[data-wgtoolcancel]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/market/wg/tools/${b.dataset.wgtoolcancel}/cancel`, {}).then(rerender));
+    const cashAucBidBtn = t.querySelector('#mk-cash-auc-bid');
+    if (cashAucBidBtn) cashAucBidBtn.onclick = () =>
+      act('POST', '/v1/auction/cash/bid', { amount: Number(t.querySelector('#mk-cash-auc-amt')?.value || 0) }).then(rerender);
   }
 
   function deepCityMarkup(explore) {
@@ -12726,11 +12861,6 @@ async function renderStart() {
     });
     wireStory(t); // THE SITUATION's nemesis card
     bindDeepCity(t, ex.next || null);
-    t.querySelectorAll('[data-go-tab]').forEach((b) => b.onclick = () => {
-      setTab(b.dataset.goTab);
-      const anchor = b.dataset.goAnchor;
-      if (anchor) setTimeout(() => { document.getElementById(anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 250);
-    });
     t.querySelectorAll('[data-alert-id]').forEach((b) => b.onclick = () => {
       const aid = b.dataset.alertId;
       if (aid === 'fronts_sweep' && !toGround()) return act('POST', '/v1/business/sweep', {}).then(() => renderStart());
@@ -13459,8 +13589,8 @@ async function renderStart() {
     </div>` : '';
     const dinerStrip = `<div class="card" style="margin-bottom:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
       <span class="t">☕ Corner Diner &amp; Pacing</span>
-      <button class="act" type="button" id="st-diner-coffee"${(me?.dinerLeft ?? 2) <= 0 || (me?.jailSeconds || 0) > 0 ? ' disabled' : ''}>☕ Diner Coffee ($400 → +20 en, +4 nv · ${me?.dinerLeft ?? 2}/2 left)</button>
-      ${(me?.level || 1) <= 12 ? `<button class="act prime" type="button" id="st-second-wind"${me?.secondWindReady === false || (me?.jailSeconds || 0) > 0 ? ' disabled' : ''}>⚡ Rookie Second Wind (free +25 en, +6 nv)</button>` : ''}
+      <button class="act" type="button" id="st-diner-coffee"${(me?.dinerLeft ?? 2) <= 0 || (me?.jailSeconds || 0) > 0 || (me?.hospSeconds || 0) > 0 || (me?.safeSeconds || 0) > 0 || (me?.law?.witproSeconds || 0) > 0 ? ' disabled' : ''}>☕ Diner Coffee ($400 → +20 en, +4 nv · ${me?.dinerLeft ?? 2}/2 left)</button>
+      ${(me?.level || 1) <= 12 ? `<button class="act prime" type="button" id="st-second-wind"${me?.secondWindReady === false || (me?.jailSeconds || 0) > 0 || (me?.hospSeconds || 0) > 0 || (me?.safeSeconds || 0) > 0 || (me?.law?.witproSeconds || 0) > 0 ? ' disabled' : ''}>⚡ Rookie Second Wind (free +25 en, +6 nv)</button>` : ''}
       <button class="act" type="button" id="st-safe-rounds"${(me?.jailSeconds || 0) > 0 ? ' disabled' : ''}>🧭 Safe Syndicate Rounds</button>
     </div>`;
     const flaskQty = Number(me?.items?.flaskitem || 0);
@@ -13469,7 +13599,7 @@ async function renderStart() {
       <div class="d">Street nerve refills every minute. Use a free refill or jump into a zero-nerve loop right now:</div>
       <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:6px">
         ${flaskQty > 0 ? `<button class="act prime" type="button" data-do="POST /v1/items/flaskitem/use">🥃 Drink Hip Flask (+3 nerve · ${flaskQty} held)</button>` : ''}
-        ${lvl <= 12 && me?.secondWindReady !== false && !(me?.jailSeconds > 0) ? '<button class="act prime" type="button" id="st-pivot-second-wind">⚡ Rookie Second Wind (free +6 nerve)</button>' : ''}
+        ${lvl <= 12 && me?.secondWindReady !== false && !(me?.jailSeconds > 0) && !(me?.hospSeconds > 0) && !(me?.safeSeconds > 0) && !(me?.law?.witproSeconds > 0) ? '<button class="act prime" type="button" id="st-pivot-second-wind">⚡ Rookie Second Wind (free +6 nerve)</button>' : ''}
         <button class="act prime" type="button" id="st-pivot-caper">🎯 Daily Caper (0 street nerve)</button>
         ${!me?.heistSeconds ? '<button class="act prime" type="button" data-do="POST /v1/heist">💼 Pull Daily Score (0 nerve)</button>' : ''}
         ${!me?.gtaSeconds && Number(me?.energy || 0) >= 10 ? '<button class="act" type="button" data-dailygo="garage">🚗 Boost a Car (uses Energy)</button>' : ''}
@@ -13761,7 +13891,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
                         : `<button type="button" class="act prime" data-hl-equip="${esc(it.id)}">Equip</button>`)
                       : `<button type="button" class="act prime" data-hl-activate="${esc(it.id)}">Activate${it.crew ? ' (Crew)' : ''}</button>`}
                     ${canUpg && it.upgradeCost ? `<button type="button" class="act" data-hl-upgrade-cash="${esc(it.id)}">Upgrade +${upg + 1} ($${fmt(it.upgradeCost)})</button>` : ''}
-                    ${canUpg && matUpgTxt ? `<button type="button" class="act" data-hl-upgrade-mat="${esc(it.id)}" title="Temper using conserved workshop materials at 50% cash">Temper +${upg + 1} (${esc(matUpgTxt)})</button>` : ''}
+                    ${canUpg && matUpgTxt ? `<button type="button" class="act" data-hl-upgrade-mat="${esc(it.id)}" title="Temper using conserved workshop materials at 50% cash">Mat-Temper +${upg + 1} (${esc(matUpgTxt)})</button>` : ''}
+                    ${it.nextTemperCost != null ? `<button type="button" class="act" data-hl-temper="${esc(it.id)}"${groundOff('Overcharging Hot Loot')} title="Cash Overcharge Temper: +1 upgrade (or +150 rep &amp; +1 pity at max) + 48h expiry extension">Overcharge ($${fmt(it.nextTemperCost)} · ${Number(it.temperRolls || 0)}/6)</button>` : ''}
                     ${canUpg && catalysts.length ? `<select data-hl-cat-sel="${esc(it.id)}" style="font-size:12px;padding:3px 6px">${catalysts.slice(0, 12).map((c) => `<option value="${esc(c.id)}">Fuse: ${esc(c.name)} (${esc(c.tierName)})</option>`).join('')}</select><button type="button" class="act" data-hl-upgrade-cat="${esc(it.id)}" data-hl-name="${esc(it.name)}">Fuse +${upg + 1}</button>` : ''}
                     ${!it.equipped && it.tier !== 'immortal' ? `<input type="number" min="500" max="50000000" step="500" placeholder="$ price" data-hl-list-price="${esc(it.id)}" style="width:96px;font-size:12px;padding:3px 6px"><button type="button" class="act" data-hl-list="${esc(it.id)}">List</button>` : ''}
                     ${it.tier !== 'immortal' ? `<button type="button" class="act" data-hl-salvage="${esc(it.id)}" data-hl-name="${esc(it.name)}" data-hl-salvage-mats="${esc(salvageMatTxt)}">Salvage (+${Number(it.salvagePity || 1)} tip-off${esc(salvageMatTxt)})</button>` : ''}
@@ -13772,11 +13903,11 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           : '<div class="d">No Hot Loot yet — Go Loud on a crime to roll your first drop!</div>';
         const msCards = (b.milestones || []).map((m) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)">
           <div><b>L${m.level} · ${esc(m.title)}</b> <span class="d">— ${esc(m.rewardLabel)}</span></div>
-          ${m.claimed ? '<span class="chip">Claimed</span>' : m.claimable ? `<button type="button" class="act prime" data-hl-ms="${m.level}">Claim</button>` : `<span class="d">Unlock at L${m.level}</span>`}
+          ${m.claimed ? '<span class="chip">Claimed</span>' : m.claimable ? `<button type="button" class="act prime" data-hl-ms="${m.level}"${groundOff('Claiming road milestone')}>Claim</button>` : `<span class="d">Unlock at L${m.level}</span>`}
         </div>`).join('');
         const codexMsCards = (b.codexMilestones || []).map((m) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)">
           <div><b>${m.count} Discovered · ${esc(m.title)}</b> <span class="d">— ${esc(m.rewardLabel)}</span></div>
-          ${m.claimed ? '<span class="chip">Claimed</span>' : m.claimable ? `<button type="button" class="act prime" data-hl-codex-ms="${m.count}">Claim</button>` : `<span class="d">${Number(b.discovery?.discovered || 0)}/${m.count}</span>`}
+          ${m.claimed ? '<span class="chip">Claimed</span>' : m.claimable ? `<button type="button" class="act prime" data-hl-codex-ms="${m.count}"${groundOff('Claiming codex milestone')}>Claim</button>` : `<span class="d">${Number(b.discovery?.discovered || 0)}/${m.count}</span>`}
         </div>`).join('');
         const disc = b.discovery || null;
         const claimableCount = (b.milestones || []).filter((m) => m.claimable).length + (b.codexMilestones || []).filter((m) => m.claimable).length;
@@ -13832,6 +13963,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         </div>` : '';
         const dp = b.districtPool || null;
         const districtPoolBar = dp ? `<div class="d" style="margin-bottom:6px">📍 <b>${esc(dp.districtName)}</b> Loot Pool (<b>${Number(dp.weightMult || 2.5)}×</b> drop weight): <b>${esc(dp.label)}</b> — ${(dp.categories || []).map((c) => `[${esc(c)}]`).join(' ')}</div>` : '';
+        const ins = b.loadoutInsurance || null;
+        const insBlocked = Boolean(me.jailSeconds > 0 || me.hospSeconds > 0 || (me.law?.witproSeconds || 0) > 0);
+        const insMaxed = Boolean(ins && Number(ins.insuredSeconds || 0) >= 47 * 3600);
+        const insureBar = ins ? `<div class="card" style="margin:6px 0;padding:7px 10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;border-color:${ins.active ? 'var(--ok, #4a8)' : 'var(--line)'}">
+          <div class="d">🛡 <b>24h Loadout Insurance</b> (−${Number(ins.lootProtectionPct || 35)}% PvP cash loss): ${ins.active ? `<span class="chip good">ACTIVE · ${cd(ins.insuredSeconds, 'expired')}</span>` : '<span class="chip">UNINSURED</span>'} · Cost: <b>$${fmt(ins.cost || 0)}</b> (1% liquid wealth, stacks to 48h)</div>
+          <button type="button" class="act${ins.active ? '' : ' prime'}" id="st-hl-insure"${insBlocked || insMaxed ? ' disabled' : ''}>${insMaxed ? 'Topped up (48h max)' : ins.active ? `Extend +24h ($${fmt(ins.cost || 0)})` : `Insure 24h ($${fmt(ins.cost || 0)})`}</button>
+        </div>` : '';
         const viewBody = view === 'codex'
           ? codexGrid
           : view === 'market'
@@ -13841,7 +13979,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
               : `<div class="grid" style="margin-bottom:10px">${itemCards}</div>`;
         hlDrawer.innerHTML = `
           <div class="d" style="margin-bottom:6px">Go Loud drop chance right now: <b>${Number(b.dropChancePreview || 0)}%</b> · Tip-Off Gauge: <b>${b.pity}/${b.pityMax}</b>${b.activeSet ? ` · Active Set: <b>${esc(b.activeSet.name)}</b> (${esc(b.activeSet.desc)})` : ''}${b.activeBurner ? ` · Active Burner: <b>${esc(b.activeBurner.name)}</b> (${cd(b.activeBurner.remainingSeconds, 'done')})` : ''}${b.crewBurner ? ` · Crew Buff by <b>${esc(b.crewBurner.by)}</b> (${cd(b.crewBurner.remainingSeconds, 'done')})` : ''}</div>
-          ${districtPoolBar}${tabBar}${viewBody}`;
+          ${insureBar}${districtPoolBar}${tabBar}${viewBody}`;
         hlDrawer.querySelectorAll('[data-hl-view]').forEach((el) => el.onclick = () => renderHotLootDrawer({ view: el.dataset.hlView }));
         const cSearch = hlDrawer.querySelector('#st-hl-codex-search');
         const runCodexSearch = () => renderHotLootDrawer({ view: 'codex', codexQuery: hlDrawer.querySelector('#st-hl-codex-q')?.value || '', codexPage: 1 });
@@ -13879,6 +14017,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           act('POST', `/v1/hot-loot/${el.dataset.hlUpgradeCash}/upgrade`, {}).then(() => renderStreets()));
         hlDrawer.querySelectorAll('[data-hl-upgrade-mat]').forEach((el) => el.onclick = () =>
           act('POST', `/v1/hot-loot/${el.dataset.hlUpgradeMat}/upgrade`, { useMaterials: true }).then(() => renderStreets()));
+        hlDrawer.querySelectorAll('[data-hl-temper]').forEach((el) => el.onclick = () =>
+          act('POST', `/v1/hot-loot/${el.dataset.hlTemper}/temper`, {}).then(() => renderStreets()));
+        { const hlInsure = hlDrawer.querySelector('#st-hl-insure'); if (hlInsure) hlInsure.onclick = () =>
+          act('POST', '/v1/hot-loot/insure', {}).then(() => renderHotLootDrawer()); }
         hlDrawer.querySelectorAll('[data-hl-upgrade-cat]').forEach((el) => el.onclick = () => {
           const sel = hlDrawer.querySelector(`[data-hl-cat-sel="${el.dataset.hlUpgradeCat}"]`);
           const catalystLootId = sel?.value;
@@ -13922,7 +14064,6 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     { const sw = t.querySelector('#st-second-wind'); if (sw) sw.onclick = () => act('POST', '/v1/streets/second-wind', {}).then(renderStreets); }
     { const sr = t.querySelector('#st-safe-rounds'); if (sr) sr.onclick = () => act('POST', '/v1/syndicate/rounds', { safeOnly: true }).then(renderStreets); }
     t.querySelectorAll('[data-dailygo]').forEach((b) => b.onclick = () => { setTab(b.dataset.dailygo); spotlight(SPOT[b.dataset.dailygo]); });
-    t.querySelectorAll('[data-go-tab]').forEach((b) => b.onclick = () => setTab(b.dataset.goTab));
     // THE TREASURE TRAIL — arrives WITH the screen now (it rode in its own fetch after the render
     // and patched this slot in a beat late; it is a board in /v1/block like the rest).
     { const slot = t.querySelector('#clue-slot');
@@ -14705,7 +14846,18 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const bookIds = new Set(bookRes.code < 400
       ? (bookRes.body?.contacts || []).map((c) => c.street && c.street.id).filter(Boolean) : []);
     const strangers = streets.filter((s) => !s.name);
-    const knownStreets = streets.filter((s) => s.name);
+    let pvpDeepTarget = '';
+    try { pvpDeepTarget = (sessionStorage.getItem('omerta_pvp_target') || '').trim(); } catch {}
+    const pvpTargetLower = pvpDeepTarget.toLowerCase();
+    const knownStreets = streets.filter((s) => s.name).sort((a, b) => {
+      if (!pvpTargetLower) return 0;
+      const am = String(a.name || '').toLowerCase() === pvpTargetLower ? 1 : 0;
+      const bm = String(b.name || '').toLowerCase() === pvpTargetLower ? 1 : 0;
+      return bm - am;
+    });
+    const matchedTargetStreet = pvpTargetLower
+      ? knownStreets.find((s) => String(s.name || '').toLowerCase() === pvpTargetLower) || null
+      : null;
     const dmBtn = (id) => bookIds.has(id)
       ? `<button class="act" data-dm="${id}" title="ring them on the cell">📱</button>`
       : `<button class="act" data-nodm="1" style="opacity:.45" title="no number — meet them face to face, or put a wire on them">📵</button>`;
@@ -14715,6 +14867,15 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const others = board.filter((c) => c.target.id !== me.id);
     t.innerHTML = `
       ${hubBarOf('pvp', 'blood')}
+      ${pvpDeepTarget ? `<div class="card" id="pvp-deep-target" style="border-color:var(--gold);margin-bottom:10px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="t" style="color:var(--gold)">🎯 Challenge Target: ${esc(pvpDeepTarget)}</span>
+          <button type="button" class="act" id="pvp-clear-target">Clear target</button>
+        </div>
+        <div class="d" style="margin-top:4px">${matchedTargetStreet
+          ? `Pinned to the top of your notebook and pre-selected on the Contract Board below (${matchedTargetStreet.loc ? `last seen in ${esc(matchedTargetStreet.loc)}` : 'whereabouts unknown'}).`
+          : `${esc(pvpDeepTarget)} isn't in your street notebook yet — meet them in the city, check the Dueling Circuit below, or look them up in Find People. <button type="button" class="act" data-go-tab="discover" style="margin-left:4px">Find People →</button>`}</div>
+      </div>` : ''}
       ${decisionCard('Your preparation', [...PlayerExperience.defence(me), `Health: ${me.health ?? 'unknown'}.`, ...PlayerExperience.recovery(me).map(r=>`${r.label}: ${minsTxt(r.seconds)}.`), 'These are your own facts. They do not predict the target or guarantee an outcome.'])}
       ${onMe.length ? `<div class="card threat" style="border-color:var(--blood);margin-bottom:12px">
         <span class="t" style="color:var(--bad)">⚠ THERE IS PAPER OUT ON YOU</span>
@@ -14734,7 +14895,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         : '<span class="d" style="color:var(--dim)">no open contracts — the city is at peace. fix that.</span>'}
 
       <h2 style="margin-top:12px">Put Out a Contract</h2>
-      <select id="ct-target">${knownStreets.map((s) => `<option value="${s.id}">${esc(s.name)}${s.level != null ? ` (last known level ${s.level})` : ''}</option>`).join('')}</select>
+      <select id="ct-target">${knownStreets.map((s) => `<option value="${s.id}"${matchedTargetStreet && matchedTargetStreet.id === s.id ? ' selected' : ''}>${esc(s.name)}${s.level != null ? ` (last known level ${s.level})` : ''}</option>`).join('')}</select>
       <select id="ct-kind"><option value="hospitalize">hospitalize</option><option value="kill">kill</option></select>
       <input id="ct-amt" placeholder="pot $" size="9">
       <label style="font-size:12.5px;color:var(--dim)"><input type="checkbox" id="ct-anon"> anonymous (${rules?.contracts?.anonOmr ?? ''} $OMR)</label>
@@ -14746,7 +14907,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
       ${me.gang && (me.gang.role === 'boss' || me.gang.role === 'underboss') ? `
       <h2 style="margin-top:12px">Family Contract <span class="d" style="font-size:11px">(boss/underboss — funded from the family treasury, posted as the family; rides the same board)</span></h2>
-      <select id="fc-target">${knownStreets.map((s) => `<option value="${s.id}">${esc(s.name)}${s.level != null ? ` (last known level ${s.level})` : ''}</option>`).join('')}</select>
+      <select id="fc-target">${knownStreets.map((s) => `<option value="${s.id}"${matchedTargetStreet && matchedTargetStreet.id === s.id ? ' selected' : ''}>${esc(s.name)}${s.level != null ? ` (last known level ${s.level})` : ''}</option>`).join('')}</select>
       <select id="fc-kind"><option value="kill">kill</option><option value="hospitalize">hospitalize</option></select>
       <input id="fc-amt" placeholder="pot $ from treasury" size="16">
       <button class="act" id="fc-post" style="border-color:var(--bad)"${knownStreets.length ? '' : ' disabled'}>put the family on it</button>` : ''}
@@ -14873,8 +15034,9 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           : s.jailed ? 'in lockup — out of your reach' : null;
         const noBody = away ? ` disabled title="${away}"` : '';                    // them, and what they carry
         const noStuff = s.hospitalized ? ` disabled title="${away}"` : '';         // what they leave behind
+        const isChallengeTarget = Boolean(matchedTargetStreet && matchedTargetStreet.id === s.id);
         return `
-        <div class="card">${av(s.id, 30)}<span class="t">${esc(s.name)}</span> <span class="d">${s.level != null ? `last known level ${s.level}` : 'level unknown'}${s.gangTag ? ' · ' + esc(s.gangTag) : ''}</span>
+        <div class="card"${isChallengeTarget ? ' style="border-color:var(--gold)" data-pvp-target-match="true"' : ''}>${av(s.id, 30)}<span class="t">${esc(s.name)}</span> ${isChallengeTarget ? '<span class="chip good">CHALLENGE TARGET</span> ' : ''}<span class="d">${s.level != null ? `last known level ${s.level}` : 'level unknown'}${s.gangTag ? ' · ' + esc(s.gangTag) : ''}</span>
           ${s.jailed ? '<span class="chip cold">LOCKUP</span>' : ''}${s.hospitalized ? '<span class="chip cold">HOSPITAL</span>' : ''}${s.npc ? '<span class="chip" title="a resident of the city — a real target on every board, but not another player">RESIDENT</span>' : ''}${rivalIds.has(s.id) ? '<span class="chip bad" title="this bloodline has moved against you — the rivals ledger remembers">RIVAL</span>' : ''}
           <div class="d">${s.loc ? `last seen in ${esc(s.loc)}` : 'whereabouts unknown'}${s.observedAt ? ` · ${esc(new Date(s.observedAt).toLocaleString())}` : ''}${s.source === 'gossip' ? ` · heard from ${esc(s.sourceName || 'a contact')}` : ''}${s.guardPrice != null ? ` · guards for ${fmt(s.guardPrice)}` : ''}</div>
           ${s.nearby ? `<button class="act" data-meet="${s.id}">talk again</button>` : ''}
@@ -14909,6 +15071,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
 
     const confirmRisk = async (b, title) => !b.dataset.confirm
       || await ask(title, b.dataset.confirm, { yes: 'do it', no: 'back off', danger: true });
+    { const pct = t.querySelector('#pvp-clear-target'); if (pct) pct.onclick = () => {
+      try { sessionStorage.removeItem('omerta_pvp_target'); } catch {}
+      renderPvp();
+    }; }
     t.querySelectorAll('[data-meet]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/streets/${b.dataset.meet}/meet`, {}).then(() => renderPvp()));
     t.querySelectorAll('[data-psteal]').forEach((b) => b.onclick = async () => {
@@ -15543,7 +15709,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       ${!(me.cars || []).length && !(me.guns || []).length ? coachCard('Your garage &amp; armory', 'Boost cars to fence for cash or melt into ammo. Buy a gun and a vest below before fighting or taking a contract.') : ''}
       ${window.OmertaInterconnect ? window.OmertaInterconnect.renderSignalBanner(me, 'garage') : ''}
       <h2>The Fleet (${(me.cars || []).length}) <button class="act" data-do="POST /v1/garage/boost" style="margin-left:8px">boost a car (GTA)</button>
-        <button class="act" id="cars-batch-fence"${batchableCars.length && !(me.jailSeconds > 0) ? '' : ' disabled'}>fence common (${batchableCars.length})</button>
+        <button class="act" id="cars-batch-fence"${batchableCars.length && !(me.jailSeconds > 0) && !(me.safeSeconds > 0) ? '' : ' disabled'}>fence common (${batchableCars.length})</button>
         <button class="act" id="cars-batch-melt"${batchableCars.length && !(me.jailSeconds > 0) ? '' : ' disabled'}>melt common (${batchableCars.length})</button></h2>
       ${(me.cars || []).length ? `<div class="grid">${me.cars.map((c) => `
         <div class="card">${ico('car', c.model)}<span class="t">${c.model}${c.trim ? ' · ' + c.trim : ''}</span>
@@ -15556,7 +15722,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
             <dt>Repair</dt><dd>${c.choices.repair ? `$${fmt(c.choices.repair.cost)}, ${Math.round(c.choices.repair.chance*100)}% success. You pay even if repair fails.` : 'No repair needed.'}</dd></dl>` : ''}
           ${c.listed || c.pledged ? '' : `<button class="act" data-cardo="repair:${c.id}" title="a repair can botch on badly-damaged iron — you pay either way">repair${c.dmg > 50 ? ' ⚠' : ''}</button>
           ${c.dmg > 0 ? `<button class="act" data-cardo="armor-kit:${c.id}" title="Apply 1 Chassis Armor Kit (−35% damage, never botches)">armor kit</button>` : ''}
-          <button class="act" data-cardo="fence:${c.id}">fence</button>
+          <button class="act" data-cardo="fence:${c.id}"${groundOff('The fence')}>fence</button>
           <button class="act" data-cardo="melt:${c.id}">melt</button>
           <button class="act" data-cardo="salvage:${c.id}" title="Dismantle into World Graph steel, wire &amp; parts">salvage parts</button>
           ${me.getawayCarId === c.id
@@ -16724,7 +16890,6 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       act('POST', '/v1/convoy/rig/upgrade', { track: b.dataset.rigup }).then(() => renderScores()));
     t.querySelectorAll('[data-rigsell]').forEach((b) => b.onclick = () =>
       act('POST', '/v1/convoy/rig/sell', {}, { confirm: { title: 'Sell your convoy rig?', body: 'Sell your rig for a 50% base-cost cash refund. Installed upgrades are cleared.', yes: 'Sell Rig', no: 'Keep Rig', danger: true } }).then(() => renderScores()));
-    t.querySelectorAll('[data-go-tab]').forEach((b) => b.onclick = () => setTab(b.dataset.goTab));
     { const lb = t.querySelector('#cv-lb'); if (lb) lb.onclick = async (e) => { e.preventDefault();
       const b = (await api('GET', '/v1/leaderboard/convoy')).body || {};
       t.querySelector('#cv-lbout').innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">
@@ -16919,7 +17084,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${!identityBody.characterMinted && !identityBody.creditReady && !characterPendingHash ? '<button class="act" data-character-tx="fee">pay character creation fee</button>' : ''}
           ${(identityBody.characterMinted || identityBody.creditReady) && !identityBody.hasPaidPortraitFee && !characterPendingHash ? '<button class="act" data-character-tx="reveal">optional: pay to reveal artwork</button><div class="d">Your trophy claim is free. This optional ETH payment reveals artwork only; it is not required to claim the NFT.</div>' : ''}
           ${characterPendingHash && !identityBody.hasPaidPortraitFee ? `<div class="d">Payment submitted: ${esc(characterPendingHash)}. Waiting for confirmed portrait payment; no second payment is offered.</div><button class="act" data-character-pending="${esc(characterPendingKey)}" data-chain="0x${identity.chainId.toString(16)}">check submitted payment</button>` : ''}
-          ${identityBody.nftToken ? `<div class="d">NFT #${esc(identityBody.nftToken.tokenId)} confirmed${identityBody.nftToken.ownerAddress ? ' · owner ' + esc(identityBody.nftToken.ownerAddress) : ''}.</div><a class="act" href="${esc(identityBody.nftToken.portraitUrl)}" target="_blank" rel="noopener">view portrait</a><a class="act" href="https://robinhoodchain.blockscout.com/address/${encodeURIComponent(identity.nftContract)}" target="_blank" rel="noopener">view NFT contract</a>`
+          ${identityBody.nftToken ? `<div class="d">NFT #${esc(identityBody.nftToken.tokenId)} confirmed${identityBody.nftToken.ownerAddress ? ' · owner ' + esc(identityBody.nftToken.ownerAddress) : ''}.</div><a class="act" href="${esc(identityBody.nftToken.portraitUrl)}" target="_blank" rel="noopener">view portrait</a><a class="act" href="${esc(typeof chainMetaOf === 'function' ? chainMetaOf(identity.chainId).explorer : (Number(identity.chainId) === 57073 ? 'https://explorer.inkonchain.com' : 'https://robinhoodchain.blockscout.com'))}/address/${encodeURIComponent(identity.nftContract)}" target="_blank" rel="noopener">view NFT contract</a>`
             : `<button class="act" data-character-tx="claim">${identityBody.characterMinted || identityBody.creditReady ? 'claim character trophy' : 'check confirmed payment & claim'}</button>`}` : ''}
         <div class="d">Already paid? Wait for confirmed credit, then claim without paying again. Open OMERTÀ in a current browser with your wallet to pay safely. The NFT is a trophy, with no gameplay power. OMR market, bonds and extraction remain subject to their own launch availability below.</div>
       </div>`;
@@ -17315,7 +17480,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <div class="card">
         <span class="t">Inventory bond receipts</span>
         <p class="d">Confirmed on-chain bond receipts vest over time and claim directly to your recorded beneficiary wallet.</p>
-        <details class="d" style="margin-top:4px"><summary>On-chain contract receipt instructions (advanced)</summary><p class="d" style="margin-top:6px">Find your note ID in the Purchased event of your confirmed wallet transaction. On Robinhood Chain, read <code>claimable(bytes32)</code> on the contract that emitted the event. Send <code>claim(bytes32)</code> with that note ID and zero ETH to collect vested OMR. The recorded beneficiary receives the tokens.</p></details>
+        <details class="d" style="margin-top:4px"><summary>On-chain contract receipt instructions (advanced)</summary><p class="d" style="margin-top:6px">Find your note ID in the Purchased event of your confirmed wallet transaction. On the active bond network (Ink or Robinhood Chain), read <code>claimable(bytes32)</code> on the contract that emitted the event. Send <code>claim(bytes32)</code> with that note ID and zero ETH to collect vested OMR. The recorded beneficiary receives the tokens.</p></details>
         ${bd.purchase?.deployment && me.wallet ? `<div class="d">Bond contract: ${esc(bd.purchase.deployment.address)}</div>
           <label>Receipt ID <input id="bond-note-id" size="24" list="bond-saved" placeholder="0x…" maxlength="66"></label><datalist id="bond-saved"></datalist>
           <button class="act" id="bond-note-read">Check receipt</button><button class="act" id="bond-note-claim" hidden>Claim vested OMR in wallet</button>
@@ -17424,6 +17589,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       t.querySelector('#uw-lbout').innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">
         <div style="flex:1;min-width:190px"><div class="d"><b>THE LEAGUE</b></div>${(b.league || []).slice(0, 10).map((e2) => `<div class="d">${e2.financier ? '👑 ' : `#${e2.rank} `}${esc(e2.name)} — ${e2.tier} (${fmt(e2.score)})${e2.charterName ? ` ✦` : ''}</div>`).join('') || '<div class="d">none yet</div>'}</div>
         <div style="flex:1;min-width:190px"><div class="d"><b>THE SYNDICATES</b> (family backing)</div>${(b.syndicate || []).slice(0, 8).map((g) => `<div class="d">#${g.rank} ${esc(g.name)}${g.tag ? ` [${esc(g.tag)}]` : ''} — ${fmt(g.score)} (${g.backers})</div>`).join('') || '<div class="d">none yet</div>'}</div></div>`; }; }
+    const defaultBondChainId = Number(bd.purchase?.deployment?.chainId || identityBody?.chainId || 57073);
     { const bq = $('#bond-quote'); if (bq) {
       const input = $('#bond-eth'), out = $('#bond-quote-out'), buy = $('#bond-submit');
       let quote = null;
@@ -17437,9 +17603,10 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           const intent = reply.body.intent;
           const client = await import('/inventory-bond-client.js');
           if (input.value.trim() !== principalEth) return;
-          client.validateBondQuote(reply.body,bd.purchase.deployment,me.wallet,principalEth);
+          const pin = { ...bd.purchase.deployment, chainId: intent.chainId };
+          client.validateBondQuote(reply.body,pin,me.wallet,principalEth);
           const minDisplay = bondOmr(BigInt(intent.minimumOmr));
-          out.textContent = 'Pay '+principalEth+' ETH for at least '+minDisplay+' OMR. Vesting: '+reply.body.vestingSeconds+' seconds.'
+          out.textContent = 'Pay '+principalEth+' ETH for at least '+minDisplay+' OMR ('+chainMetaOf(intent.chainId).name+'). Vesting: '+reply.body.vestingSeconds+' seconds.'
             +'\nExpires: '+new Date(intent.deadline*1000).toLocaleTimeString()+'\nBond: '+intent.to+'\nYour wallet: '+intent.buyer+'\nNote ID: '+reply.body.noteId;
           quote = reply.body; buy.hidden = false;
         } catch(error) {out.textContent=error?.message || 'Quote unavailable.';}
@@ -17449,11 +17616,13 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
         if (!quote || buy.disabled) return;
         buy.disabled = true; bq.disabled = true; input.disabled = true;
         try {
-          const provider = await inventoryBondWallet();
+          const chainId = Number(quote.intent?.chainId || defaultBondChainId);
+          const pin = { ...bd.purchase.deployment, chainId };
+          const provider = await inventoryBondWallet(chainId);
           const reply = await api('POST','/v1/bond/calldata',quote.intent);
           if (reply.code !== 200) throw Error(describe(reply.body,reply.code) || 'Request a fresh quote.');
           const client = await import('/inventory-bond-client.js');
-          const hash = await client.submitPurchase(provider,bd.purchase.deployment,quote,reply.body,me.wallet,localStorage);
+          const hash = await client.submitPurchase(provider,pin,quote,reply.body,me.wallet,localStorage);
           out.textContent += '\nSubmitted: '+hash+'. Check the receipt after confirmation.';
           $('#bond-note-id').value = quote.noteId;
         } catch (error) { out.textContent += '\n'+(error?.message || 'Purchase unavailable.'); }
@@ -17461,7 +17630,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       };
     } }
     { const input = $('#bond-note-id'); if (input) {
-      const read = $('#bond-note-read'), claim = $('#bond-note-claim'), out = $('#bond-note-out'), pin = bd.purchase.deployment;
+      const read = $('#bond-note-read'), claim = $('#bond-note-claim'), out = $('#bond-note-out');
+      const pin = { ...bd.purchase.deployment, chainId: defaultBondChainId };
       const client = await import('/inventory-bond-client.js');
       try {
         const ids = client.savedBondIds(localStorage,pin,me.wallet);
@@ -17472,7 +17642,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       const handle = async sending => {
         read.disabled = claim.disabled = input.disabled = true; claim.hidden = true;
         try {
-          const id = input.value.trim(), provider = await inventoryBondWallet();
+          const id = input.value.trim(), provider = await inventoryBondWallet(pin.chainId);
           if (sending) out.textContent = 'Claim submitted: '+await client.submitClaim(provider,pin,me.wallet,id)+'. Check the receipt after confirmation.';
           else {
             const note = await client.readBondNote(provider,pin,me.wallet,id);
@@ -17564,7 +17734,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       <h2 style="margin-top:12px">The Gala <span class="d" style="font-size:11px">(open the doors — guests earn +respect, +energy, +nerve &amp; a 2h +5% prestige buff)</span></h2>
       <div class="card">
         ${ga.live ? `<span class="chip good">THE PARTY IS ON</span> <span class="d">guests: ${ga.guests.length ? ga.guests.map(esc).join(', ') : 'the doors just opened'}</span>`
-          : `${ga.canThrow ? `<button class="act" data-do="POST /v1/estate/gala">throw a gala (${ga.cost} $OMR)</button>` : `<span class="d" style="color:var(--dim)">a gala takes a tier-${ga.minTier}+ house, a Butler on staff, and a square wage book.</span>`}`}
+          : `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">${ga.canThrow ? `<button class="act" data-do="POST /v1/estate/gala"${groundOff('Hosting a gala')}>throw a gala (${ga.cost} $OMR)</button>` : ''}${ga.canThrowCash ? `<button type="button" class="act prime" id="est-gala-cash"${groundOff('Hosting a cash gala')}>throw a cash gala ($${fmt(ga.cashCost)})</button>` : ''}${!ga.canThrow && !ga.canThrowCash ? `<span class="d" style="color:var(--dim)">a cash gala takes a tier-1+ house and square staff wages ($${fmt(ga.cashCost || 500000)}); an $OMR gala takes a tier-${ga.minTier}+ house and a Butler.</span>` : (!ga.canThrow ? `<span class="d" style="color:var(--dim)">$OMR gala requires tier-${ga.minTier}+ &amp; Butler.</span>` : '')}</div>`}
         <div class="d">hosted: ${ga.hosted} · best turnout: ${ga.best} · guest reward: +respect / +energy / +nerve + 2h buff (+5% crime &amp; trade prestige)</div>
         ${(ga.parties || []).filter((p) => !p.mine).length ? `<div style="margin-top:6px"><span class="t" style="font-size:12.5px">Parties on tonight</span>
           ${ga.parties.filter((p) => !p.mine).map((p) => `<div class="d">${esc(p.estate)} — ${esc(p.host)}'s place · ${Math.ceil(p.untilSeconds / 3600)}h left
@@ -17665,6 +17835,8 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     if (nbCash) nbCash.onclick = () => act('POST', '/v1/estate/name', { name: $('#est-name').value, currency: 'cash' }).then(() => renderEstate());
     const wCash = $('#est-wages-cash');
     if (wCash) wCash.onclick = () => act('POST', '/v1/estate/wages', { currency: 'cash' }).then(() => renderEstate());
+    const galaCash = $('#est-gala-cash');
+    if (galaCash) galaCash.onclick = () => act('POST', '/v1/estate/gala', { currency: 'cash' }).then(() => renderEstate());
     t.querySelectorAll('[data-estfeat]').forEach((b) => b.onclick = () =>
       act('POST', `/v1/estate/feature/${b.dataset.estfeat}`, {}).then(() => renderEstate()));
     t.querySelectorAll('[data-estfeat-cash]').forEach((b) => b.onclick = () =>
@@ -17808,7 +17980,7 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
           ${c.active && c.need ? `<div class="d">do this: <b>${c.action}</b> ×${c.need} (${c.done}/${c.need})</div>` : ''}
           ${c.active && c.choice ? `<div class="d" style="margin-top:4px">Make the call:</div>${c.choice.map((b) => `<button class="act" data-camchoose="${c.id}" data-branch="${b.id}" style="font-size:11px;padding:3px 6px;display:block;margin-top:3px;text-align:left">${esc(b.label)} ${b.honor ? `<span class="chip ${b.honor > 0 ? 'good' : 'bad'}">honor ${b.honor > 0 ? '+' : ''}${b.honor}</span>` : ''}</button>`).join('')}` : ''}
           ${!c.active && !c.claimed && !c.locked && !c.completed ? `<button class="act" data-camstart="${c.id}">take the job</button>` : ''}
-          ${c.completed && !c.claimed ? `<button class="act" data-camclaim="${c.id}">collect — $${fmt(c.reward.cash)}${c.reward.standing ? ` · +${c.reward.standing} ${c.npc}` : ''}${c.reward.title ? ` · "${esc(c.reward.title)}"` : ''}</button>` : ''}</div>`).join('')}</div>
+          ${c.completed && !c.claimed ? `<button class="act" data-camclaim="${c.id}"${groundOff('Campaign rewards')}>collect — $${fmt(c.reward.cash)}${c.reward.standing ? ` · +${c.reward.standing} ${c.npc}` : ''}${c.reward.title ? ` · "${esc(c.reward.title)}"` : ''}</button>` : ''}</div>`).join('')}</div>
 
       <h2 style="margin-top:12px" data-retro-dossier-target="life-bloodline">The Bloodline <span class="d" style="font-size:11px">(${bl.dynasty ? esc(bl.dynasty) + ' — ' : ''}${esc(bl.steward?.title || '')} · dynasty score ${fmt(bl.score || 0)}${bl.retiredElders ? ` · ${bl.retiredElders} retired elder${bl.retiredElders === 1 ? '' : 's'}` : ''})</span></h2>
       <div class="card">
@@ -18011,9 +18183,21 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const retroFocus = currentTab === 'pen' && retroUX?.pen && t.contains(document.activeElement)
       ? document.activeElement.dataset.retroDossierTarget : null;
     if (!p.inside) {
+      const famInmates = (p.yard || []).filter((y) => me.gang?.id && y.gang === me.gang.id);
+      const gateBlocked = ['toss', 'lockdown'].includes(p.incident?.id || '');
       t.innerHTML = `${hubBarOf('pen', 'blood')}<h2>The Pen</h2><div class="card"><div class="d">You're on the outside. The yard only opens from a cell —
         get busted (or don't) and this tab becomes your world: work the yard, buy contraband, pay the yard boss,
-        bribe the guard… or shank somebody who thought lockup made them safe.</div></div>`;
+        bribe the guard… or shank somebody who thought lockup made them safe.</div></div>
+        ${me.gang?.id ? `<h2 style="margin-top:12px">Family Gate Drops <span class="d" style="font-size:11px">(smuggle a Hacksaw &amp; Rope breakout kit to a jailed family member — $1,500 or $750 w/ Lawyer + 1× Copper Wire)</span></h2>
+          ${gateBlocked ? `<div class="card" style="border-color:var(--cold)"><span class="chip cold">GATE SEALED</span> <span class="d">${esc(p.incident?.name || 'Lockdown')} — no contraband gets past the gate today.</span></div>` : ''}
+          ${famInmates.length ? `<div class="grid">${famInmates.map((y) => `<div class="card">
+            <span class="t">${esc(y.name)}</span> <span class="d">lvl ${y.level ?? '?'}</span>
+            ${y.inHole ? '<span class="chip cold">IN THE HOLE</span>' : ''}
+            <div class="d">Deliver a breakout kit inside so they can attempt Over the Wall.</div>
+            <button type="button" class="act prime" data-pensmuggle="${esc(y.id)}"${y.inHole || gateBlocked ? ` disabled title="${y.inHole ? 'In solitary — no drops reach the hole' : 'Gate sealed today'}"` : groundOff('Smuggling a breakout kit')}>smuggle breakout kit ($1,500 + 1× Wire)</button>
+          </div>`).join('')}</div>` : '<div class="card"><div class="d" style="color:var(--dim)">No family members are currently in lockup. When one gets pinched, you can smuggle a breakout kit through the gate here.</div></div>'}` : ''}`;
+      t.querySelectorAll('[data-pensmuggle]').forEach((btn) => btn.onclick = () =>
+        act('POST', `/v1/pen/smuggle/${btn.dataset.pensmuggle}`, {}).then(() => renderPen()));
       if (currentTab === 'pen') retroUX?.pen?.(t,p,retroFocus);
       return;
     }
@@ -18175,6 +18359,22 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     const inPhone = Boolean(btn.closest('#phone'));
     const res = await act(m, p, body, confirm ? { confirm } : undefined);
     if (inPhone && res && res.code < 400 && !$('#phone')?.classList.contains('hidden')) renderPhone();
+  });
+  // Single global click delegate for [data-go-tab] navigation across all tabs, hub switchers,
+  // 27-Skill Grid, Empire Roll-Up, Estate Synergy, and Interconnectivity handoff strips.
+  document.addEventListener('click', (e) => {
+    const goNode = e.target?.closest?.('[data-go-tab]');
+    if (!goNode || goNode.disabled || goNode.getAttribute('aria-disabled') === 'true') return;
+    const targetTab = goNode.dataset.goTab;
+    if (!targetTab) return;
+    if (goNode.tagName === 'A') e.preventDefault();
+    setTab(targetTab);
+    const anchor = goNode.dataset.goAnchor;
+    if (anchor) {
+      setTimeout(() => {
+        document.getElementById(anchor)?.scrollIntoView({ behavior: REDUCED ? 'auto' : 'smooth', block: 'start' });
+      }, 250);
+    }
   });
 
   // ── the wire (websocket feed) — HUMAN lines only, color-coded by what happened.

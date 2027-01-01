@@ -275,12 +275,13 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) =>
       contributeWorldGraphOperationStep(client, String(req.user.sub), ch, req.params.operationId, req.params.nodeId)));
 
-  app.post('/v1/worldgraph/operations/:operationId/complete', mutEmpty, async (req: DomainValue) =>
-    G.withCharacter(
+  app.post('/v1/worldgraph/operations/:operationId/complete', mutEmpty, async (req: DomainValue) => {
+    let prelockedCharIds = new Set<string>();
+    return G.withCharacter(
       pool,
       req.user.sub,
       (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-        completeWorldGraphOperation(client, String(req.user.sub), ch, h, req.params.operationId),
+        completeWorldGraphOperation(client, String(req.user.sub), ch, h, req.params.operationId, { prelockedCharIds }),
       {
         beforeCharacterLock: async (client: PoolClientLike) => {
           const callerId = (await client.query<{ id: string }>(
@@ -295,12 +296,15 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
             [req.params.operationId],
           )).rows;
           const ids = [...new Set([callerId, ...roleCharRows.map((r) => r.id)].filter(Boolean).map(String))].sort();
+          prelockedCharIds = new Set(ids);
           for (const id of ids) {
             await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [id]);
           }
+          return prelockedCharIds;
         },
       },
-    ));
+    );
+  });
 
   app.post('/v1/worldgraph/operations/:operationId/cancel', mutEmpty, async (req: DomainValue) => {
     const liveChar = (await pool.query(
@@ -308,6 +312,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       [req.user.sub],
     )).rows[0];
     if (liveChar) {
+      let prelockedCharIds = new Set<string>();
       return G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike) => {
         const deadEscrow = (await client.query(
           `SELECT 1 FROM operation_escrow e
@@ -319,7 +324,26 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
         if (!deadEscrow) {
           G.assertStreetActor(ch, { msgs: { jailed: 'Cannot cancel a crew operation from lockup.' } });
         }
-        return cancelWorldGraphOperation(client, String(req.user.sub), req.params.operationId, deadEscrow ? null : ch);
+        return cancelWorldGraphOperation(client, String(req.user.sub), req.params.operationId, deadEscrow ? null : ch, { prelockedCharIds });
+      }, {
+        beforeCharacterLock: async (client: PoolClientLike) => {
+          const callerId = (await client.query<{ id: string }>(
+            'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+            [req.user.sub],
+          )).rows[0]?.id;
+          const escChars = (await client.query<{ depositor_id: string }>(
+            `SELECT DISTINCT depositor_id
+               FROM operation_escrow
+              WHERE operation_id=$1 AND depositor_scope='character'`,
+            [req.params.operationId],
+          )).rows;
+          const ids = [...new Set([callerId, ...escChars.map((r) => r.depositor_id)].filter(Boolean).map(String))].sort();
+          prelockedCharIds = new Set(ids);
+          for (const id of ids) {
+            await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [id]);
+          }
+          return prelockedCharIds;
+        },
       });
     }
     // No living character: only permit dead-character historical escrow recovery, never characterless accounts.
@@ -333,6 +357,18 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       if (!hasDeadChar) {
         throw new G.GameError('no_character', 'Create a character first.');
       }
+      // Canonical order: characters (id ASC) -> account_persistent -> world_operations -> operation_escrow
+      const escChars = (await client.query(
+        `SELECT DISTINCT depositor_id
+           FROM operation_escrow
+          WHERE operation_id=$1 AND depositor_scope='character'`,
+        [req.params.operationId],
+      )).rows as Array<{ depositor_id?: string | null }>;
+      const charIds = [...new Set(escChars.map((r) => String(r.depositor_id || '')).filter(Boolean))].sort();
+      const prelockedCharIds = new Set<string>(charIds);
+      for (const cid of charIds) {
+        await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      }
       await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [req.user.sub]);
       const deadEscrow = (await client.query(
         `SELECT 1 FROM operation_escrow e
@@ -344,7 +380,7 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
       if (!deadEscrow) {
         throw new G.GameError('no_character', 'Create a character first.');
       }
-      const res = await cancelWorldGraphOperation(client, String(req.user.sub), req.params.operationId, null);
+      const res = await cancelWorldGraphOperation(client, String(req.user.sub), req.params.operationId, null, { prelockedCharIds });
       await client.query('COMMIT');
       return res;
     } catch (e: unknown) {

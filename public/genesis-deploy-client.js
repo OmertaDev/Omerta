@@ -1,4 +1,6 @@
-// A reviewed packet reader and five individually approved EOA deployments. No Safe operations.
+// Legacy Route A (Robinhood Chain 4663, 40M/20M/40M/10 ETH) reviewed packet reader and five EOA deployments.
+// Canonical production launch is Ink Route B (chain 57073, 60M OMR sale / 30.001M OMR LP reserve / 20 ETH min raise,
+// open public auction with no Character NFT gate); this browser page stays gated unless explicitly approved.
 import { keccak_256 } from './genesis-deploy-vendor/sha3.js';
 import { TRUSTED_HOOK, TRUSTED_CREATIONS } from './genesis-deploy-artifact.js';
 import { genesisSnapshotRequest } from './genesis-snapshot-rpc.js';
@@ -6,6 +8,15 @@ export const DEPLOYER = '0x5ae54b5555ae5dc9f899e03cb9aac74dccdc4e7e';
 export const SAFE = '0xbe225658718dcb3865902437887a11830e4a9b10';
 export const FACTORY = '0x4e59b44847b379578588920ca78fbf26c0b4956c';
 export const STORAGE_KEY = `omerta:genesis-deploy:4663:${DEPLOYER}`;
+export const ROUTE_B_CANONICAL_TERMS = Object.freeze({
+  chainId: 57073,
+  chainHex: '0xdef1',
+  networkName: 'Ink',
+  saleTokenAmountWei: '60000000000000000000000000',
+  lpTokenReserveMinWei: '30001000000000000000000000',
+  minimumRaiseWei: '20000000000000000000',
+  characterNftGate: false,
+});
 // Set only after the owner-approved native ETH collector and staking vault addresses and runtimes are verified.
 export const APPROVED_ETH_REWARDS = null;
 const ROLES = ['polFunding', 'reserveFunding', 'coordinator', 'hook', 'auction'];
@@ -140,6 +151,9 @@ export async function verifyDeploymentPacket(rawBytes, expectedSha, { now = Date
   const digest = await sha256(rawBytes, cryptoApi);
   check(digest === expectedSha.toLowerCase(), 'Packet bytes differ from the reviewed SHA-256.');
   const p = JSON.parse(new TextDecoder().decode(rawBytes));
+  if (p.chainId === ROUTE_B_CANONICAL_TERMS.chainId) {
+    check(false, 'Ink Route B (chain 57073, 60M OMR sale / 30.001M OMR LP reserve / 20 ETH min raise) uses the Route B deployer, not this legacy Route A 4663 verifier.');
+  }
   check(p.signingReady === true && p.chainId === 4663, 'This packet is not approved for signing on Robinhood Chain.');
   for (const key of ['validUntil', 'deploymentDeadline']) {
     check(typeof p[key] === 'string' && Number.isFinite(Date.parse(p[key])) && (recoveryOnly || Date.parse(p[key]) > now),
@@ -498,29 +512,37 @@ export class GenesisDeploymentClient {
 
 if (typeof document !== 'undefined' && document.getElementById('genesis-deploy-status')) {
   const status = text => { document.getElementById('genesis-deploy-status').textContent = text; };
-  let client;
-  const getClient = () => {
-    check(globalThis.ethereum?.request, 'Open this page in the browser with MetaMask installed.');
-    return client ||= new GenesisDeploymentClient({ provider: globalThis.ethereum, status });
-  };
-  const show = s => status(JSON.stringify(s, null, 2));
-  const bind = (id, action) => {
-    const el = document.getElementById(id);
-    el.addEventListener('click', async () => {
-      if (el.disabled) return;
-      el.disabled = true;
-      try { await action(); } catch (error) { status(error?.message || 'Deployment verification failed.'); }
-      finally { el.disabled = false; }
+  if (!APPROVED_ETH_REWARDS) {
+    status('LEGACY ROUTE A DEPLOYER GATED — Canonical launch is Ink Route B (chain 57073: 60M OMR public auction, 30.001M OMR LP reserve, 20 ETH minimum raise, open public auction with no Character NFT gate). Do not deploy Route B from this legacy Robinhood Chain (4663) 40M/10 ETH browser tool.');
+    for (const id of ['genesis-deploy-load', 'genesis-deploy-connect', 'genesis-deploy-next', 'genesis-deploy-check']) {
+      const btn = document.getElementById(id);
+      if (btn) btn.disabled = true;
+    }
+  } else {
+    let client;
+    const getClient = () => {
+      check(globalThis.ethereum?.request, 'Open this page in the browser with MetaMask installed.');
+      return client ||= new GenesisDeploymentClient({ provider: globalThis.ethereum, status });
+    };
+    const show = s => status(JSON.stringify(s, null, 2));
+    const bind = (id, action) => {
+      const el = document.getElementById(id);
+      el.addEventListener('click', async () => {
+        if (el.disabled) return;
+        el.disabled = true;
+        try { await action(); } catch (error) { status(error?.message || 'Deployment verification failed.'); }
+        finally { el.disabled = false; }
+      });
+    };
+    bind('genesis-deploy-load', async () => {
+      const file = document.getElementById('genesis-deploy-packet').files[0]; check(file, 'Choose the reviewed packet file.');
+      check(file.size <= 4_194_304, 'The reviewed packet file exceeds the size limit.');
+      show(await getClient().load(await file.arrayBuffer(), document.getElementById('genesis-deploy-sha').value.trim()));
     });
-  };
-  bind('genesis-deploy-load', async () => {
-    const file = document.getElementById('genesis-deploy-packet').files[0]; check(file, 'Choose the reviewed packet file.');
-    check(file.size <= 4_194_304, 'The reviewed packet file exceeds the size limit.');
-    show(await getClient().load(await file.arrayBuffer(), document.getElementById('genesis-deploy-sha').value.trim()));
-  });
-  bind('genesis-deploy-connect', async () => {
-    const c = getClient(); await c.provider.request({ method: 'eth_requestAccounts' }); await c.identity(); status('Reviewed account and network connected.');
-  });
-  bind('genesis-deploy-next', async () => show(await getClient().sendNext()));
-  bind('genesis-deploy-check', async () => show(await getClient().checkPending(document.getElementById('genesis-deploy-hash').value)));
+    bind('genesis-deploy-connect', async () => {
+      const c = getClient(); await c.provider.request({ method: 'eth_requestAccounts' }); await c.identity(); status('Reviewed account and network connected.');
+    });
+    bind('genesis-deploy-next', async () => show(await getClient().sendNext()));
+    bind('genesis-deploy-check', async () => show(await getClient().checkPending(document.getElementById('genesis-deploy-hash').value)));
+  }
 }

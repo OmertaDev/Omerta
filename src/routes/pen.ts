@@ -2,6 +2,49 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from
 // The Pen — the yard, the commissary, the shank, the hole and the breakout
 import * as G from '../game.ts';
 import * as Pen from '../pen.ts';
+import { collectVictimDeathExternalCharIds } from '../social/estate.ts';
+
+function penKillLockHooks(targetId: string, includeGuard = false) {
+  let hookRan = false;
+  let prelockedCharIds = new Set<string>();
+  let prelockedAcctIds = new Set<string>();
+  return {
+    beforeCharacterLock: async (client: PoolClientLike, myId: string, lockedTargetId: string) => {
+      hookRan = true;
+      const tid = String(lockedTargetId || targetId);
+      const external = await collectVictimDeathExternalCharIds(client, tid);
+      let guardId: string | null = null;
+      if (includeGuard) {
+        const vic = (await client.query(
+          'SELECT guarded_by FROM characters WHERE id=$1 AND alive LIMIT 1',
+          [tid],
+        )).rows[0];
+        if (vic?.guarded_by) guardId = String(vic.guarded_by);
+      }
+      const extraCharIds = [...new Set([...(guardId ? [guardId] : []), ...external].filter(Boolean).map(String))];
+      const allCharIds = [...new Set([String(myId), tid, ...extraCharIds])];
+      prelockedCharIds = new Set(allCharIds);
+      const acctRows = (await client.query(
+        'SELECT DISTINCT account_id FROM characters WHERE id = ANY($1::text[]) AND alive',
+        [allCharIds],
+      )).rows;
+      prelockedAcctIds = new Set(acctRows.map((r: DomainValue) => String(r.account_id)).filter(Boolean));
+      return { extraCharIds };
+    },
+    assertLocked: async (client: PoolClientLike, ch: CharacterRecord, victim: CharacterRecord) => {
+      if (!hookRan) return { prelockedCharIds: null as Set<string> | null, prelockedAcctIds: null as Set<string> | null };
+      const lockedIds = new Set<string>([String(ch.id), String(victim.id), ...prelockedCharIds]);
+      if (includeGuard && victim.guarded_by && victim.guarded_until && new Date(String(victim.guarded_until)).getTime() > Date.now() && !lockedIds.has(String(victim.guarded_by))) {
+        throw new G.GameError('contention', 'The yard shifted — try again.');
+      }
+      const liveExternal = await collectVictimDeathExternalCharIds(client, String(victim.id));
+      if (liveExternal.some((cid) => !lockedIds.has(cid))) {
+        throw new G.GameError('contention', 'The yard shifted — try again.');
+      }
+      return { prelockedCharIds: lockedIds, prelockedAcctIds };
+    },
+  };
+}
 
 export function register(app: DomainValue, { pool, auth, closeSocketsOnKill }: DomainValue) {
     app.get('/v1/pen', { preHandler: auth }, async (req: DomainValue) =>
@@ -49,12 +92,20 @@ export function register(app: DomainValue, { pool, auth, closeSocketsOnKill }: D
         },
       }));
     app.post('/v1/pen/shank/:targetId', { preHandler: auth }, async (req: DomainValue) => {
-      const r = await G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.shank(ch, victim, client, h), { requireKnown: false });
+      const lock = penKillLockHooks(String(req.params.targetId), false);
+      const r = await G.withTwoCharacters(pool, req.user.sub, req.params.targetId, async (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        const { prelockedCharIds } = await lock.assertLocked(client, ch, victim);
+        return Pen.shank(ch, victim, client, h, { prelockedCharIds });
+      }, { requireKnown: false, beforeCharacterLock: lock.beforeCharacterLock });
       await closeSocketsOnKill(r, req.params.targetId);
       return r;
     });
     app.post('/v1/pen/burner/:targetId', { preHandler: auth }, async (req: DomainValue) => {
-      const r = await G.withTwoCharacters(pool, req.user.sub, req.params.targetId, (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.burnerHit(ch, victim, client, h, req.body?.tier), { meet: false, requireKnown: true });
+      const lock = penKillLockHooks(String(req.params.targetId), true);
+      const r = await G.withTwoCharacters(pool, req.user.sub, req.params.targetId, async (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        const { prelockedCharIds, prelockedAcctIds } = await lock.assertLocked(client, ch, victim);
+        return Pen.burnerHit(ch, victim, client, h, req.body?.tier, { prelockedCharIds, prelockedAcctIds });
+      }, { meet: false, requireKnown: true, beforeCharacterLock: lock.beforeCharacterLock });
       await closeSocketsOnKill(r, req.params.targetId);
       return r;
     });

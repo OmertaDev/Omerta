@@ -17,10 +17,27 @@ const styleCdMs = () => {
 
 const rand = (lo: DomainValue, hi: DomainValue) => lo + Math.random() * (hi - lo);
 
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
+
 export async function pickStyle(ch: CharacterRecord, styleId: DomainValue, client: PoolClientLike) {
   if (inHole(ch)) throw new GameError('hole', "You're in the hole — no stance drills in solitary.");
   if (jailed(ch)) throw new GameError('jailed', 'No changing dueling stance from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No changing dueling stance from a safehouse — surface first.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No changing dueling stance under marshal protection.');
   const s = duelStyleOf(styleId);
   if (!s) throw new GameError('style', 'No such fighting style.');
   const cdMs = styleCdMs();
@@ -53,8 +70,8 @@ export async function listDuel(ch: CharacterRecord, limit: DomainValue, client: 
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to list on the dueling circuit.");
   if (safeHoused(ch)) throw new GameError('safe', 'No listing on the dueling circuit from a safehouse — surface first.');
   if (witproActive(ch)) throw new GameError('witpro', 'No listing on the dueling circuit under marshal protection.');
-  const cap = Math.floor(Number(limit));
-  if (!Number.isFinite(cap) || cap < DUELS.STAKE_MIN)
+  const cap = parseStrictInt(limit, 'amount', `List a whole-dollar stake cap of at least ${usd(DUELS.STAKE_MIN)}.`);
+  if (cap < DUELS.STAKE_MIN)
     throw new GameError('amount', `List a stake cap of at least ${usd(DUELS.STAKE_MIN)}.`);
   if (cap > PG_INT4_MAX) throw new GameError('amount', 'Name a stake cap a person could cover.');
   if (levelOf(Number(ch.respect)) < DUELS.MIN_LVL)
@@ -135,8 +152,8 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
   if (isGrudge) cdMs = Math.floor(cdMs * DUELS.GRUDGE_CD_MULT);
   const limit = opponent.duel_limit != null ? Math.floor(Number(opponent.duel_limit)) : 0;
   if (!(limit > 0)) throw new GameError('not_listed', "They're not taking duels.");
-  const amt = Math.floor(Number(amount));
-  if (!(Number.isFinite(amt) && amt >= DUELS.STAKE_MIN)) throw new GameError('amount', `The minimum stake is ${usd(DUELS.STAKE_MIN)}.`);
+  const amt = parseStrictInt(amount, 'amount', `The minimum stake is ${usd(DUELS.STAKE_MIN)}.`);
+  if (amt < DUELS.STAKE_MIN) throw new GameError('amount', `The minimum stake is ${usd(DUELS.STAKE_MIN)}.`);
   if (amt > limit) throw new GameError('limit', `They take duels up to ${usd(limit)}.`);
   if (Number(ch.cash) < amt) throw new GameError('cash', 'Not enough pocket cash for the stake.');
   if (Number(opponent.cash) < amt) throw new GameError('their_cash', "They can't cover that stake right now.");

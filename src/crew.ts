@@ -2,12 +2,29 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE CREW (omerta-crew-design.md) — the lightweight 2-4 player mutual-aid pact.
 import crypto from 'node:crypto';
 import { GameError, assertStreetActor, cleanText, notify, notifyOnce, bus, gainRespect } from './game.ts';
-import { CREW, DISTRICTS, M3, levelOf, weekOf, crewObjectiveOf, crewRankOf, districtName, jailed, hospitalized, safeHoused, witproActive, coolLeft, coolWait } from './rules.ts';
+import { CREW, DISTRICTS, M3, levelOf, weekOf, crewObjectiveOf, crewRankOf, districtName, jailed, inHole, hospitalized, safeHoused, witproActive, coolLeft, coolWait } from './rules.ts';
 import { playerIntelMap } from './playerintel.ts';
 import { pactActive } from './diplomacy.ts';
 
 const uid = () => crypto.randomUUID();
 const inviteCutoff = () => new Date(Date.now() - CREW.INVITE_TTL_MS);
+
+function assertNotInHole(ch: CharacterRecord, verb: string) {
+  if (inHole(ch)) throw new GameError('hole', `You're in the hole — cannot ${verb} from solitary.`);
+}
+
+async function crewHasBleedingMember(client: Queryable, crewId: DomainValue): Promise<boolean> {
+  const row = (await client.query(
+    `SELECT 1
+       FROM crew_members cm
+       JOIN characters c ON c.account_id = cm.account_id AND c.alive
+       JOIN bleed_outs bo ON bo.victim_id = c.id AND bo.status = 'bleeding'
+      WHERE cm.crew_id = $1
+      LIMIT 1`,
+    [crewId],
+  )).rows[0];
+  return Boolean(row);
+}
 
 function rejectNul(val: DomainValue, code: string, msg: string): string {
   const s = String(val ?? '');
@@ -53,6 +70,7 @@ export function agentActionLockHooks(actionId: DomainValue) {
 
 // ── FORM A CREW ────────────────────────────────────────────────────────────────────────────────
 export async function createCrew(ch: CharacterRecord, name: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertNotInHole(ch, 'form a crew');
   if (await crewIdOf(client, ch.account_id)) throw new GameError('in_crew', "You already run with a crew.");
   if (levelOf(Number(ch.respect)) < CREW.MIN_LEVEL) throw new GameError('level', `Level ${CREW.MIN_LEVEL} to start a crew.`);
   name = cleanText(name).trim();   // strip HTML/control chars — the createGang stored-XSS discipline
@@ -87,6 +105,7 @@ async function scaleCrewObjectiveForMembers(client: PoolClientLike, crewId: stri
 }
 
 export async function inviteToCrew(ch: CharacterRecord, name: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertNotInHole(ch, 'send crew invites');
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const crew = (await client.query('SELECT id, name FROM crews WHERE id=$1 FOR UPDATE', [crewId])).rows[0];
@@ -115,12 +134,16 @@ export async function inviteToCrew(ch: CharacterRecord, name: DomainValue, clien
 }
 
 export async function acceptInvite(ch: CharacterRecord, crewId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertNotInHole(ch, 'accept crew invites');
   const cleanCrewId = rejectNul(crewId, 'no_invite', "You weren't asked to that crew.");
   if (await crewIdOf(client, ch.account_id)) throw new GameError('in_crew', "Leave your current crew first.");
   const inv = (await client.query('SELECT 1 FROM crew_invites WHERE crew_id=$1 AND account_id=$2 AND at >= $3', [cleanCrewId, ch.account_id, inviteCutoff()])).rows[0];
   if (!inv) throw new GameError('no_invite', "You weren't asked to that crew.");
   const crew = (await client.query('SELECT * FROM crews WHERE id=$1 FOR UPDATE', [cleanCrewId])).rows[0];
   if (!crew) throw new GameError('gone', 'That crew no longer exists.');
+  if (await crewHasBleedingMember(client, cleanCrewId)) {
+    throw new GameError('bleeding', 'Cannot join a crew while one of its members is actively bleeding out.');
+  }
   const n = Number((await client.query('SELECT COUNT(*) n FROM crew_members WHERE crew_id=$1', [cleanCrewId])).rows[0].n);
   if (n >= CREW.MAX_MEMBERS) throw new GameError('full', 'That crew filled up.');
   await client.query('INSERT INTO crew_members (crew_id, account_id, name) VALUES ($1,$2,$3)', [cleanCrewId, ch.account_id, ch.name]);
@@ -132,6 +155,7 @@ export async function acceptInvite(ch: CharacterRecord, crewId: DomainValue, cli
 }
 
 export async function declineInvite(ch: CharacterRecord, crewId: DomainValue, client: PoolClientLike) {
+  assertNotInHole(ch, 'decline crew invites');
   const cleanCrewId = rejectNul(crewId, 'no_invite', 'No such invite.');
   const r = await client.query('DELETE FROM crew_invites WHERE crew_id=$1 AND account_id=$2', [cleanCrewId, ch.account_id]);
   if (!r.rowCount) throw new GameError('no_invite', 'No such invite.');
@@ -139,6 +163,7 @@ export async function declineInvite(ch: CharacterRecord, crewId: DomainValue, cl
 }
 
 export async function leaveCrew(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertNotInHole(ch, 'leave a crew');
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   await client.query('SELECT id FROM crews WHERE id=$1 FOR UPDATE', [crewId]);   // serialize a concurrent leave/accept
@@ -152,6 +177,7 @@ export async function leaveCrew(ch: CharacterRecord, client: PoolClientLike, h: 
 
 // ── KICK — the leader only, and never themselves (leaving is how a leader steps down). ──
 export async function kickMember(ch: CharacterRecord, targetCharacterId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertNotInHole(ch, 'kick crew members');
   const cleanTargetId = rejectNul(targetCharacterId, 'no_target', 'No such member.');
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
@@ -174,6 +200,7 @@ export async function kickMember(ch: CharacterRecord, targetCharacterId: DomainV
 }
 
 export async function setRecruiting(ch: CharacterRecord, on: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertNotInHole(ch, 'change crew recruiting');
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const crew = (await client.query('SELECT leader_account, name FROM crews WHERE id=$1', [crewId])).rows[0];
@@ -191,6 +218,7 @@ export async function setRecruiting(ch: CharacterRecord, on: DomainValue, client
 }
 
 export async function requestJoin(ch: CharacterRecord, crewId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertNotInHole(ch, 'request to join a crew');
   const cleanCrewId = rejectNul(crewId, 'gone', 'That crew no longer exists.');
   if (await crewIdOf(client, ch.account_id)) throw new GameError('in_crew', 'Leave your current crew first.');
   const crew = (await client.query('SELECT id, name, leader_account, recruiting FROM crews WHERE id=$1 FOR UPDATE', [cleanCrewId])).rows[0];
@@ -209,14 +237,26 @@ export async function requestJoin(ch: CharacterRecord, crewId: DomainValue, clie
 }
 
 export async function acceptRequest(ch: CharacterRecord, targetCharacterId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertNotInHole(ch, 'accept crew requests');
   const cleanTargetId = rejectNul(targetCharacterId, 'no_request', 'No such player.');
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const crew = (await client.query('SELECT * FROM crews WHERE id=$1 FOR UPDATE', [crewId])).rows[0];
   if (!crew) throw new GameError('no_crew', "You're not in a crew.");
   if (crew.leader_account !== ch.account_id) throw new GameError('not_leader', 'Only the boss lets a man in.');
+  if (await crewHasBleedingMember(client, crewId)) {
+    throw new GameError('bleeding', 'Cannot add crew members while a crewmate is actively bleeding out.');
+  }
   const t = (await client.query('SELECT id, name, account_id FROM characters WHERE id=$1', [cleanTargetId])).rows[0];
   if (!t) throw new GameError('no_request', 'No such player.');
+  const targetBleeding = (await client.query(
+    `SELECT 1 FROM characters c JOIN bleed_outs bo ON bo.victim_id = c.id AND bo.status='bleeding'
+      WHERE c.account_id=$1 AND c.alive LIMIT 1`,
+    [t.account_id],
+  )).rows[0];
+  if (targetBleeding) {
+    throw new GameError('bleeding', 'Cannot accept a player into the crew while they are actively bleeding out.');
+  }
   const req = (await client.query('SELECT from_name FROM crew_requests WHERE crew_id=$1 AND account_id=$2 AND at >= $3', [crewId, t.account_id, inviteCutoff()])).rows[0];
   if (!req) throw new GameError('no_request', 'No such request.');
   const living = (await client.query('SELECT id, name FROM characters WHERE account_id=$1 AND alive LIMIT 1', [t.account_id])).rows[0];
@@ -235,6 +275,7 @@ export async function acceptRequest(ch: CharacterRecord, targetCharacterId: Doma
 }
 
 export async function declineRequest(ch: CharacterRecord, targetCharacterId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertNotInHole(ch, 'decline crew requests');
   const cleanTargetId = rejectNul(targetCharacterId, 'no_request', 'No such player.');
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
@@ -376,6 +417,7 @@ export async function crewBoard(ch: CharacterRecord, client: Queryable, { limit 
 // ── THE CREW HIT (step two) — the leader calls a shared target the whole crew rallies a contract
 const BKINDS = new Set(['kill', 'hospitalize']);
 export async function setCrewTarget(ch: CharacterRecord, name: DomainValue, kind: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertNotInHole(ch, 'call crew targets');
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const crew = (await client.query('SELECT leader_account FROM crews WHERE id=$1', [crewId])).rows[0];
@@ -398,6 +440,7 @@ export async function setCrewTarget(ch: CharacterRecord, name: DomainValue, kind
 }
 
 export async function clearCrewTarget(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertNotInHole(ch, 'clear crew targets');
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const crew = (await client.query('SELECT leader_account FROM crews WHERE id=$1', [crewId])).rows[0];
@@ -503,6 +546,7 @@ async function crewObjective(client: Queryable, crewId: DomainValue, accountId: 
 }
 
 export async function claimObjective(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertNotInHole(ch, 'collect crew objective payouts');
   assertStreetActor(ch, { msgs: {
     jailed: 'No collecting crew objective payouts from lockup.',
     hosp: "You're laid up under the Doc's care.",
@@ -554,6 +598,7 @@ export async function sweepCrewInvites(pool: DbPool) {
 }
 
 export async function pivotCrewObjective(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, _h?: ActionContext) {
+  assertNotInHole(ch, 'pivot the crew objective');
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const crew = (await client.query('SELECT * FROM crews WHERE id=$1 FOR UPDATE', [crewId])).rows[0];
@@ -582,6 +627,7 @@ export async function pivotCrewObjective(ch: CharacterRecord, body: DomainValue,
 }
 
 export async function sapHegemonTurf(ch: CharacterRecord, districtId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertNotInHole(ch, 'sap turf');
   assertStreetActor(ch, { msgs: {
     jailed: 'No sapping turf from lockup.',
     hosp: "You're laid up under the Doc's care.",
@@ -648,6 +694,7 @@ export async function sapHegemonTurf(ch: CharacterRecord, districtId: DomainValu
 
 // ── D1: STARTER CREW OFFER (consent-preserving, opt-out, no auto-join, no AI seats) ─────────────
 export async function setCrewAutoinvite(ch: CharacterRecord, on: DomainValue, client: PoolClientLike) {
+  assertNotInHole(ch, 'change crew invite preferences');
   const optOut = !on;
   await client.query('UPDATE characters SET crew_autoinvite_opt_out=$2 WHERE id=$1', [ch.id, optOut]);
   ch.crew_autoinvite_opt_out = optOut;
@@ -731,6 +778,7 @@ export async function offerStarterCrew(pool: Queryable, accountId: DomainValue) 
 
 // ── D1b: OPT-IN LABELLED [AI CREW] STARTER PACK FALLBACK (cold-start safety net) ──────────────
 export async function joinAiStarterCrew(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertNotInHole(ch, 'form a starter crew');
   if (ch.is_npc || h?.acct?.agent_flag) throw new GameError('no', 'Starter AI crews are for solo human players.');
   if (await crewIdOf(client, ch.account_id)) throw new GameError('in_crew', 'You already run with a crew.');
   const baseTag = `[AI CREW] ${cleanText(ch.name).trim().slice(0, 10) || 'Pack'}`;

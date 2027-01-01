@@ -5806,8 +5806,8 @@ export function loadoutInsuranceCostOf(liquidWealth: DomainValue): number {
 
 export const DAILY_MARQUEE_SCHEDULE = Object.freeze([
   Object.freeze({ dow: 0, id: 'megaproject_push', title: 'Monument Sunday',      tab: 'city',      endpoint: '/v1/megaproject',    blurb: 'Citywide monument bricks & family treasury concrete push.' }),
-  Object.freeze({ dow: 1, id: 'grand_prix',       title: 'Midnight Grand Prix',  tab: 'garage',    endpoint: '/v1/races',          blurb: 'High-stakes street racing & garage tune-ups across the avenues.' }),
-  Object.freeze({ dow: 2, id: 'fight_night',      title: 'Palace Fight Night',   tab: 'arena',     endpoint: '/v1/boxing',         blurb: 'Main-event prize bouts, title defenses, and ringside side-books.' }),
+  Object.freeze({ dow: 1, id: 'grand_prix',       title: 'Midnight Grand Prix',  tab: 'races',     endpoint: '/v1/races',          blurb: 'High-stakes street racing & garage tune-ups across the avenues.' }),
+  Object.freeze({ dow: 2, id: 'fight_night',      title: 'Palace Fight Night',   tab: 'boxing',    endpoint: '/v1/boxing',         blurb: 'Main-event prize bouts, title defenses, and ringside side-books.' }),
   Object.freeze({ dow: 3, id: 'poker_tourney',    title: 'Neon High-Roller Felt',tab: 'den',       endpoint: '/v1/casino',         blurb: 'Scheduled tournament buy-ins and velvet-rope ring poker tables.' }),
   Object.freeze({ dow: 4, id: 'cartel_blitz',     title: 'Cartel Bounty Blitz',  tab: 'world',     endpoint: '/v1/world',          blurb: 'Coordinated raids against Zappa, Moreau, and Volkov strongholds.' }),
   Object.freeze({ dow: 5, id: 'turf_siege',       title: 'Friday Turf Siege',    tab: 'family',    endpoint: '/v1/districts',      blurb: 'Sealed district claims, coalition raids, and citadel fortification.' }),

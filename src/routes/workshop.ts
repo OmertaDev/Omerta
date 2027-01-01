@@ -5,12 +5,13 @@ import * as G from '../game.ts';
 import * as E from '../economy.ts';
 import { aggregateHotLootFx } from '../hotloot.ts';
 import { recordConsumedItemAudit } from '../items.ts';
-import { CONSUMABLES, hospitalized, inHole, jailed, witproActive } from '../rules.ts';
+import { CONSUMABLES, hospitalized, inHole, jailed, safeHoused, witproActive } from '../rules.ts';
 import { goodsTradeBodySchema } from '../schemas.ts';
 
 function assertNotLockedOut(ch: CharacterRecord, verb: string) {
   if (jailed(ch)) throw new G.GameError('jailed', `No ${verb} from lockup.`);
   if (hospitalized(ch)) throw new G.GameError('hosp', `No ${verb} from a hospital bed.`);
+  if (safeHoused(ch)) throw new G.GameError('safe', `Surface from the safehouse before ${verb}.`);
   if (witproActive(ch)) throw new G.GameError('witpro', `No ${verb} under witness protection.`);
 }
 

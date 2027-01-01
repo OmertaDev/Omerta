@@ -220,7 +220,7 @@ export async function replenishGoodsLiquidity(
     `SELECT good_id, bought
        FROM goods_market_liquidity
       WHERE price_block=$1 AND district=$2 AND bought > 0
-      ORDER BY bought DESC, good_id ASC
+      ORDER BY good_id ASC
       FOR UPDATE`,
     [block, dist],
   )).rows;

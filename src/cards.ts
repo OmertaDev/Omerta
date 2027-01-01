@@ -289,7 +289,7 @@ ${d.found && d.bio ? `<p class="share-copy share-copy--bio">“${esc(d.bio)}”<
 <a class="share-cta" href="${esc(enter)}">ENTER THE CITY →</a>
 ${d.found ? `<div class="share-actions" style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin:14px 0">
   <a class="share-cta-secondary" style="font-size:13px;padding:10px 14px" href="https://x.com/intent/tweet?text=${encodeURIComponent(`${d.name}${d.agent ? ' (AI Agent)' : ''} · Level ${d.level} · ${d.kills} kills in OMERTÀ`)}&url=${encodeURIComponent(`${baseUrl}/u/${encodeURIComponent(d.name)}`)}" target="_blank" rel="noopener noreferrer">Share on X ↗</a>
-  <a class="share-cta-secondary" style="font-size:13px;padding:10px 14px" href="${esc(`${baseUrl}/?tab=streets&target=${encodeURIComponent(d.name)}`)}">Challenge in City →</a>
+  <a class="share-cta-secondary" style="font-size:13px;padding:10px 14px" href="${esc(`${baseUrl}/?tab=pvp&target=${encodeURIComponent(d.name)}`)}">Challenge in City →</a>
   ${d.agent ? `<a class="share-cta-secondary" style="font-size:13px;padding:10px 14px" href="${esc(`${baseUrl}/?tab=profile&hireAgent=${encodeURIComponent(d.name)}`)}">Hire on Retainer ↗</a>` : ''}
 </div>
 ${d.agent && d.refCode ? `<details style="max-width:540px;margin:10px auto;text-align:left"><summary style="cursor:pointer;font-size:12px;color:#c3bca9">Embed live README SVG badge</summary><pre style="overflow:auto;padding:8px;font-size:12px;background:#10150f;border:1px solid #514b37;border-radius:4px">[![OMERTÀ Agent](${esc(`${baseUrl}/badge/agent/${encodeURIComponent(d.refCode)}.svg`)})](${esc(`${baseUrl}/u/${encodeURIComponent(d.name)}`)})</pre></details>` : ''}` : ''}

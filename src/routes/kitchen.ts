@@ -9,14 +9,18 @@ function parseKitchenQty(raw: DomainValue, required: boolean): number | undefine
     if (required) throw new G.GameError('bad_qty', 'Quantity must be a positive whole number.');
     return undefined;
   }
-  if (typeof raw === 'boolean' || (typeof raw === 'string' && !raw.trim()) || (typeof raw !== 'number' && typeof raw !== 'string')) {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw) && raw > 0) return raw;
     throw new G.GameError('bad_qty', 'Quantity must be a positive whole number.');
   }
-  const n = Number(raw);
-  if (!Number.isSafeInteger(n) || n <= 0) {
-    throw new G.GameError('bad_qty', 'Quantity must be a positive whole number.');
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n) && n > 0) return n;
+    }
   }
-  return n;
+  throw new G.GameError('bad_qty', 'Quantity must be a positive whole number.');
 }
 
 export function register(app: DomainValue, { pool, auth }: DomainValue) {

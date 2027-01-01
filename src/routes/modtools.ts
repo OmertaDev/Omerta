@@ -2,7 +2,7 @@ import type { DomainValue } from '../types.ts';
 // Mod tools — §10.3 moderation, the ops dashboard reads and the chain/revenue levers
 import crypto from 'node:crypto';
 import { generateInviteCode } from '../invites.ts';
-import { runLedgerInvariants, alertDrift } from '../invariants.ts';
+import { runLedgerInvariants, alertDrift, validateInvariantCheckpoint } from '../invariants.ts';
 import { TAX, withdrawTaxBps } from '../rules.ts';
 import * as A from '../auth.ts';
 import * as Bank from '../bank.ts';
@@ -23,6 +23,9 @@ import { opsEngagement } from '../engagement.ts';
 import * as Treasury from '../treasury.ts';
 import * as StockDeliver from '../stockdeliver.ts';
 import * as S from '../social.ts';
+import { removeMember } from '../social/gangs.ts';
+import { preLockVictimDeathCharacters } from '../social/estate.ts';
+import { wipeSpeakeasyAtDeath } from '../speakeasy.ts';
 import * as Store from '../store.ts';
 import * as Router from '../router.ts';
 import * as Vig from '../vig.ts';
@@ -63,13 +66,80 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
+        // Lock living character first (canonical characters -> accounts order) so ban cleanup never AB-BA deadlocks.
+        const livingChar = (await client.query(
+          'SELECT id, name FROM characters WHERE account_id=$1 AND alive FOR UPDATE',
+          [accountId],
+        )).rows[0] as { id?: string; name?: string } | undefined;
         const updated = await client.query("UPDATE accounts SET status='banned', recovery_code_hash=NULL WHERE id=$1", [accountId]);
         if (!updated.rowCount) throw new G.GameError('not_found', 'No such account.');
         await A.invalidatePendingAuthFlows(client, accountId);
         await client.query('UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL', [accountId]);
         await client.query('UPDATE agent_cloud_shifts SET enabled=false, updated_at=now() WHERE account_id=$1 AND enabled', [accountId]);
+        await client.query('UPDATE agent_webhooks SET active=false WHERE account_id=$1 AND active', [accountId]);
+        await client.query('DELETE FROM push_subscriptions WHERE account_id=$1', [accountId]);
+        await client.query('DELETE FROM alert_channels WHERE account_id=$1', [accountId]);
         await client.query('INSERT INTO bans (account_id, kind, reason, by_mod) VALUES ($1,$2,$3,$4)',
           [accountId, 'ban', reason || null, req.modOperator || 'mod']);
+
+        // Annul active dynasty marriages & consigliere ties without penalizing the innocent partner.
+        await client.query('DELETE FROM dynasty_marriages WHERE account_a=$1 OR account_b=$1', [accountId]);
+        await client.query('DELETE FROM consiglieri WHERE dynasty_account=$1 OR adviser_account=$1', [accountId]);
+
+        // Vacate crew seat & promote successor (or dissolve empty crew).
+        const crewMem = (await client.query('SELECT crew_id FROM crew_members WHERE account_id=$1', [accountId])).rows[0] as { crew_id?: string } | undefined;
+        if (crewMem?.crew_id) {
+          const crewId = String(crewMem.crew_id);
+          const crew = (await client.query('SELECT leader_account, name FROM crews WHERE id=$1 FOR UPDATE', [crewId])).rows[0] as { leader_account?: string; name?: string } | undefined;
+          await client.query('UPDATE crew_logistics_links SET revoked_at=now() WHERE crew_id=$1 AND publisher_account_id=$2 AND revoked_at IS NULL', [crewId, accountId]);
+          await client.query("DELETE FROM ux_crew_planning WHERE crew_id=$1 AND account_id=$2 AND kind IN ('readiness','pledge','presence')", [crewId, accountId]);
+          await client.query('DELETE FROM crew_members WHERE account_id=$1', [accountId]);
+          const rest = (await client.query(
+            'SELECT account_id FROM crew_members WHERE crew_id=$1 ORDER BY joined_at, account_id',
+            [crewId],
+          )).rows as Array<{ account_id: string }>;
+          let dissolve = !rest.length;
+          if (!dissolve && crew && String(crew.name || '').startsWith('[AI CREW]')) {
+            const humanLeft = (await client.query(
+              `SELECT 1 FROM crew_members cm
+                 LEFT JOIN account_persistent ap ON ap.account_id = cm.account_id
+                WHERE cm.crew_id=$1 AND NOT COALESCE(ap.agent_flag, false)
+                LIMIT 1`,
+              [crewId],
+            )).rows[0];
+            if (!humanLeft) dissolve = true;
+          }
+          if (dissolve) {
+            await client.query('UPDATE crew_logistics_links SET revoked_at=now() WHERE crew_id=$1 AND revoked_at IS NULL', [crewId]);
+            await client.query('DELETE FROM crew_members WHERE crew_id=$1', [crewId]);
+            await client.query('DELETE FROM crews WHERE id=$1', [crewId]);
+            await client.query('DELETE FROM crew_invites WHERE crew_id=$1', [crewId]);
+            await client.query('DELETE FROM crew_requests WHERE crew_id=$1', [crewId]);
+            await client.query('DELETE FROM crew_objectives WHERE crew_id=$1', [crewId]);
+            await client.query('DELETE FROM crew_objective_progress WHERE crew_id=$1', [crewId]);
+            await client.query('DELETE FROM crew_targets WHERE crew_id=$1', [crewId]);
+            await client.query('DELETE FROM ux_crew_planning WHERE crew_id=$1', [crewId]);
+            await client.query('DELETE FROM ux_crew_community WHERE crew_id=$1', [crewId]);
+          } else if (crew && crew.leader_account === accountId) {
+            await client.query('UPDATE crews SET leader_account=$2 WHERE id=$1', [crewId, rest[0].account_id]);
+          }
+        }
+        await client.query('DELETE FROM crew_invites WHERE account_id=$1', [accountId]);
+        await client.query('DELETE FROM crew_requests WHERE account_id=$1', [accountId]);
+
+        if (livingChar?.id) {
+          // Vacate family seat & trigger boss succession (or dissolve solo family).
+          const gm = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [livingChar.id])).rows[0] as { gang_id?: string } | undefined;
+          if (gm?.gang_id) {
+            await removeMember(client, gm.gang_id, livingChar.id);
+          }
+          // Release exclusive 1-per-district speakeasy slot.
+          await wipeSpeakeasyAtDeath(client, livingChar.id);
+          await client.query("UPDATE bleed_outs SET status='dead', resolved_at=now() WHERE victim_id=$1 AND status='bleeding'", [livingChar.id]);
+          // Mark character inactive/dead while preserving cash/bank/ammo/cb columns for §10.4 zero-drift ledger conservation.
+          await client.query('UPDATE characters SET alive=false WHERE id=$1', [livingChar.id]);
+        }
+
         await client.query('COMMIT');
       } catch (e: DomainValue) {
         await client.query('ROLLBACK').catch(() => {});
@@ -77,7 +147,7 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       } finally {
         client.release();
       }
-      closeAccountSockets(accountId, 4003, 'banned'); // red-team R4 F1: cut the live intel feed now, not at their leisure
+      closeAccountSockets(accountId, 4003, 'banned'); // red-team R4 F1: cut live WS + Agent SSE + Consigliere SSE now
       return { ok: true };
     });
     app.post('/v1/mod/revoke', { preHandler: modAuth, schema: { body: modRevokeBodySchema } }, async (req: DomainValue) => {
@@ -96,6 +166,7 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
         await A.invalidatePendingAuthFlows(client, accountId);
         await client.query('UPDATE agent_gateway_connections SET revoked_at=COALESCE(revoked_at, now()) WHERE account_id=$1 AND revoked_at IS NULL', [accountId]);
         await client.query('UPDATE agent_cloud_shifts SET enabled=false, updated_at=now() WHERE account_id=$1 AND enabled', [accountId]);
+        await client.query('UPDATE agent_webhooks SET active=false WHERE account_id=$1 AND active', [accountId]);
         await client.query('COMMIT');
       } catch (e: DomainValue) {
         await client.query('ROLLBACK').catch(() => {});
@@ -103,7 +174,7 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       } finally {
         client.release();
       }
-      closeAccountSockets(accountId, 4008, 'token_revoked'); // cut any live socket too
+      closeAccountSockets(accountId, 4008, 'token_revoked'); // cut any live socket + SSE too
       return { ok: true };
     });
     app.post('/v1/mod/kill', { preHandler: modAuth, schema: { body: modKillBodySchema } }, async (req: DomainValue) => {
@@ -112,20 +183,12 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        const bgPrincipals = (await client.query(
-          'SELECT principal_id FROM bodyguard_escrow WHERE guard_id=$1',
-          [characterId],
-        )).rows.map((r: DomainValue) => String(r.principal_id)).filter(Boolean);
-        const lockIds = [...new Set([characterId, ...bgPrincipals])].sort();
-        for (const id of lockIds) {
-          await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [id]);
-        }
-        const lockedSet = new Set(lockIds);
+        const prelockedCharIds = await preLockVictimDeathCharacters(client, characterId);
         const liveBgPrincipals = (await client.query(
           'SELECT principal_id FROM bodyguard_escrow WHERE guard_id=$1 FOR UPDATE',
           [characterId],
         )).rows.map((r: DomainValue) => String(r.principal_id)).filter(Boolean);
-        if (liveBgPrincipals.some((id: string) => !lockedSet.has(id))) {
+        if (liveBgPrincipals.some((id: string) => !prelockedCharIds.has(id))) {
           throw new G.GameError('contention', 'Bodyguard escrow changed while locking target; retry.');
         }
         const victim = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive FOR UPDATE', [characterId])).rows[0];
@@ -134,7 +197,7 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
         if (!victimAcct) throw new G.GameError('no_account', 'Account record unavailable.');
         const victimOwned = await G.loadOwned(client, victim);
         const h = { ledger: G.ledger, notify: G.notify, victimAcct, victimOwned };
-        const estate = await S.runEstate(client, h, victim, 'THE COMMISSION');
+        const estate = await S.runEstate(client, h, victim, 'THE COMMISSION', { prelockedCharIds });
         await G.persistAccountFields(client, victim.account_id, victimAcct, G.ESTATE_ACCOUNT_FIELDS);
         if (reason) await G.track(client, victim.account_id, 'mod_kill_reason', { reason });
         await client.query('COMMIT');
@@ -236,8 +299,8 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
     app.get('/v1/mod/treasury', { preHandler: modAuth }, async () => Treasury.runTreasuryInvariants(pool));
     app.get('/v1/mod/treasury/budget', { preHandler: modAuth }, async () => Treasury.stockBudget(pool));
     app.post('/v1/mod/treasury/keeper', { preHandler: modAuth }, async (req: DomainValue) =>
-      Treasury.runStockBuyback(pool, { ticker: req.body?.ticker, priceEthPerUnit: req.body?.price,
-        maxEth: req.body?.maxEth, ref: req.body?.ref, txHash: modRealTxHash(req) }));
+      Treasury.runStockBuyback(pool, { ticker: req.body?.ticker, priceEthPerUnit: guardNumericInput(req.body?.price, 'price'),
+        maxEth: guardNumericInput(req.body?.maxEth, 'maxEth'), ref: req.body?.ref, txHash: modRealTxHash(req) }));
     app.post('/v1/mod/treasury/buy', { preHandler: modAuth }, async (req: DomainValue) =>
       Treasury.recordStockBuy(pool, { ref: req.body?.ref, ticker: req.body?.ticker,
         units: req.body?.units, ethSpent: req.body?.ethSpent, txHash: modRealTxHash(req),
@@ -261,7 +324,7 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
     app.get('/v1/mod/bank', { preHandler: modAuth }, async () => Bank.runBankInvariants(pool));
     app.post('/v1/mod/bank/buy', { preHandler: modAuth }, async (req: DomainValue) =>
       Bank.recordBankBuy(pool, { ref: req.body?.ref, asset: req.body?.asset,
-        spent: req.body?.spent, omrBought: req.body?.omr,
+        spent: guardNumericInput(req.body?.spent, 'spent'), omrBought: guardNumericInput(req.body?.omr, 'omr'),
         bootstrap: req.body?.bootstrap === true, txHash: modRealTxHash(req) }));
     app.post('/v1/mod/bank/epoch', { preHandler: modAuth }, async (req: DomainValue) => {
       const raw = req.body?.endDay;
@@ -295,7 +358,7 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
     app.post('/v1/mod/bond/fund', { preHandler: modAuth }, async (req: DomainValue) => Bonds.fundBondTranche(pool, guardNumericInput(req.body?.omr, 'omr'))); // top up the tranche
     app.post('/v1/mod/bond/offer', { preHandler: modAuth }, async (req: DomainValue) => Bonds.setBondOffering(pool, guardNumericInput(req.body?.omr, 'omr'), req.body?.day == null ? null : guardNumericInput(req.body.day, 'day')));
     app.post('/v1/mod/bond/simulate', { preHandler: modAuth }, async (req: DomainValue) => // QA/comp until the paywall (the Store precedent)
-      Bonds.recordBond(pool, { nonce: parseNonNegInt(req.body?.nonce, 'nonce'), accountId: req.body?.account, payer: req.body?.payer, principalEth: req.body?.principalEth, priceOmrPerEth: req.body?.price, discountBps: req.body?.discountBps, txHash: modRealTxHash(req) }));
+      Bonds.recordBond(pool, { nonce: parseNonNegInt(req.body?.nonce, 'nonce'), accountId: req.body?.account, payer: req.body?.payer, principalEth: guardNumericInput(req.body?.principalEth, 'principalEth'), priceOmrPerEth: guardNumericInput(req.body?.price, 'price'), discountBps: guardNumericInput(req.body?.discountBps, 'discountBps'), txHash: modRealTxHash(req) }));
     app.post('/v1/mod/reserve/fund', { preHandler: modAuth }, async (req: DomainValue) => Chain.fundReserve(pool, guardNumericInput(req.body?.amount, 'amount')));
     app.get('/v1/mod/reserve', { preHandler: modAuth }, async () => Chain.reserveStatus(pool));
     app.post('/v1/mod/reserve/claimed', { preHandler: modAuth }, async (req: DomainValue) =>
@@ -393,7 +456,11 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
     app.post('/v1/mod/invariants/checkpoint', { preHandler: modAuth }, async (req: DomainValue) => {
       const name = String(req.body?.name || '').trim();
       const reason = String(req.body?.reason || '').trim().slice(0, 240);
-      const baselineDrift = Number(req.body?.baselineDrift);
+      const rawDrift = req.body?.baselineDrift;
+      if (rawDrift == null) {
+        throw new G.GameError('args', 'baselineDrift must be a finite number.');
+      }
+      const baselineDrift = Number(guardNumericInput(rawDrift, 'baselineDrift'));
       if (name !== 'car conservation') {
         throw new G.GameError('bad_checkpoint', 'Only audited car conservation checkpoints are supported.');
       }
@@ -402,6 +469,14 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       }
       if (reason.length < 8) {
         throw new G.GameError('args', 'Provide an explicit audit reason (at least 8 characters).');
+      }
+      const checkValid = await validateInvariantCheckpoint(pool, name, baselineDrift, {
+        force: Boolean(req.body?.force),
+        reason,
+        modActor: String(req.modOperator || ''),
+      });
+      if (!checkValid.ok) {
+        throw new G.GameError('bad_checkpoint', checkValid.error || 'Checkpoint validation failed.');
       }
       await pool.query(
         `INSERT INTO invariant_checkpoints (name, baseline_drift, reason, created_at)

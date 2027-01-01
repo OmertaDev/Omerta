@@ -9,6 +9,16 @@ import { readPrimaryOracle } from './oracle.ts';
 
 const round6 = (n: DomainValue) => Math.round(n * 1e6) / 1e6;
 const floor6 = (n: DomainValue) => Math.floor(n * 1e6) / 1e6;
+function parseStrictFiniteNumber(v: unknown): number {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : Number.NaN;
+  if (typeof v === 'string') {
+    const trimmed = v.trim();
+    if (!trimmed) return Number.NaN;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : Number.NaN;
+  }
+  return Number.NaN;
+}
 const MAX_SAFE_BOOK_AMOUNT = 1e15;
 const isBoundedPositive = (raw: number, rounded: number) =>
   Number.isFinite(raw) && Number.isFinite(rounded) && raw > 0 && rounded > 0 && rounded <= MAX_SAFE_BOOK_AMOUNT;
@@ -69,11 +79,8 @@ export async function recordStockBuy(pool: DbPool, { ref, ticker, units, ethSpen
   const tk = String(ticker || '').trim().toUpperCase();
   if (!key) throw new GameError('ref', 'A fill needs a ref (txHash:logIndex).');
   if (!tk) throw new GameError('ticker', 'A fill needs a ticker.');
-  if (typeof units === 'boolean' || typeof ethSpent === 'boolean') {
-    throw new GameError('amount', 'units and ethSpent must be positive finite numbers.');
-  }
-  const u = Number(units);
-  const eth = Number(ethSpent);
+  const u = parseStrictFiniteNumber(units);
+  const eth = parseStrictFiniteNumber(ethSpent);
   const uRounded = round6(u);
   const ethRounded = round6(eth);
   if (!isBoundedPositive(u, uRounded)) throw new GameError('amount', 'units must be a positive finite number within safe bounds.');
@@ -148,15 +155,14 @@ export async function runStockBuyback(pool: DbPool, opts: DomainValue = {}) {
 async function runStockBuybackInner(pool: DbPool, { ticker, priceEthPerUnit, maxEth, ref, txHash = null }: DomainValue = {}) {
   const tk = String(ticker || '').trim().toUpperCase();
   if (!tk) throw new GameError('ticker', 'A buy needs a ticker.');
-  const price = Number(priceEthPerUnit);
+  const price = parseStrictFiniteNumber(priceEthPerUnit);
   if (!(Number.isFinite(price) && price > 0 && price <= MAX_SAFE_BOOK_AMOUNT)) throw new GameError('price', 'priceEthPerUnit must be > 0.');
 
   // ── WALL 4: the root cap. Read the budget, never a looser number derived from `held` alone. ──
   const { spendableEth } = await stockBudget(pool);
   let capEth = spendableEth;
   if (maxEth !== undefined && maxEth !== null && maxEth !== '') {
-    if (typeof maxEth === 'boolean') throw new GameError('amount', 'maxEth must be a positive finite number.');
-    const want = Number(maxEth);
+    const want = parseStrictFiniteNumber(maxEth);
     const wantRounded = round6(want);
     if (!isBoundedPositive(want, wantRounded)) {
       throw new GameError('amount', 'maxEth must be a positive finite number.');
@@ -215,13 +221,13 @@ export async function recordSellTax(pool: DbPool, { ref, omrTaxed, priceOmrPerEt
   if (SELL_TAX.BPS === 0) throw new GameError('tax_disabled', 'Sell tax is disabled; no tax revenue can be booked.');
   const key = String(ref || '').trim();
   if (!key) throw new GameError('ref', 'A tax episode needs a ref (txHash:logIndex).');
-  const omr = Number(omrTaxed);
+  const omr = parseStrictFiniteNumber(omrTaxed);
   const omrRounded = round6(omr);
-  const price = Number(priceOmrPerEth);
-  if (typeof omrTaxed === 'boolean' || !isBoundedPositive(omr, omrRounded)) {
+  const price = parseStrictFiniteNumber(priceOmrPerEth);
+  if (!isBoundedPositive(omr, omrRounded)) {
     throw new GameError('amount', 'omrTaxed must be a positive finite number within safe bounds.');
   }
-  if (typeof priceOmrPerEth === 'boolean' || !(Number.isFinite(price) && price > 0 && price <= MAX_SAFE_BOOK_AMOUNT)) {
+  if (!(Number.isFinite(price) && price > 0 && price <= MAX_SAFE_BOOK_AMOUNT)) {
     throw new GameError('price', 'priceOmrPerEth must be > 0 (mainnet: the TWAP the bot realized).');
   }
   const real = !!txHash;
@@ -282,8 +288,7 @@ export async function recordHarvestFee(pool: DbPool, { ref, asset, amount, payer
   if (!key) throw new GameError('ref', 'A harvest fee needs a ref (txHash:logIndex).');
   const sym = String(asset || '').trim().toUpperCase();
   if (!sym) throw new GameError('asset', 'A harvest fee needs the asset it was taken in.');
-  if (typeof amount === 'boolean') throw new GameError('amount', 'amount must be a positive finite number.');
-  const amt = Number(amount);
+  const amt = parseStrictFiniteNumber(amount);
   const amtRounded = round6(amt);
   if (!isBoundedPositive(amt, amtRounded)) {
     throw new GameError('amount', 'amount must be a positive finite number within safe bounds.');

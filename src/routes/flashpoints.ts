@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ActionContext, CharacterRecord, DbPool, PoolClientLike } from '../types.ts';
 import * as G from '../game.ts';
-import { currentFlashpointSlot, flashpointCoopBoard, joinFlashpointCoop } from '../flashpoints.ts';
+import { createFlashpointCoopLockHooks, flashpointCoopBoard, joinFlashpointCoop } from '../flashpoints.ts';
 
 interface AuthRequest extends FastifyRequest {
   user: { sub: string };
@@ -39,26 +39,14 @@ export function register(
     const req = rawReq as FlashpointJoinRequest;
     const accountId = req.user.sub;
     const roleId = req.body?.roleId;
-    const slot = currentFlashpointSlot();
+    // Canonical lock order via createFlashpointCoopLockHooks: pg_advisory_xact_lock -> sorted characters.
+    const hooks = createFlashpointCoopLockHooks(accountId);
     return G.withCharacter(
       pool,
       accountId,
-      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => joinFlashpointCoop(ch, roleId, client, h),
-      {
-        beforeCharacterLock: async (client: PoolClientLike) => {
-          await client.query("SELECT pg_advisory_xact_lock(hashtext('flashpoint_coop:' || $1::text))", [String(slot)]);
-          const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
-          const peerRows = (await client.query(
-            'SELECT character_id FROM flashpoint_contributions WHERE slot=$1 AND NOT settled',
-            [slot],
-          )).rows as Array<{ character_id?: string }>;
-          const ids = [...new Set([meRow?.id, ...peerRows.map((r) => r.character_id)].filter((x): x is string => Boolean(x)))].sort();
-          for (const cid of ids) {
-            await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
-          }
-          return { lockedIds: ids };
-        },
-      },
+      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        joinFlashpointCoop(ch, roleId, client, h, { expectedSlot: hooks.slot, prelockedCharIds: hooks.lockedIds }),
+      hooks,
     );
   });
 }

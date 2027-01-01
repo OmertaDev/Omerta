@@ -16,6 +16,23 @@ import { pactActive } from './diplomacy.ts';
 
 const uid = () => crypto.randomUUID();
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
+const SMUGGLE_CUTKIT_MAX = 2;
+const SMUGGLE_CD_MS = 10 * 60 * 1000;
+
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
 const insideOnly = (ch: CharacterRecord) => {
   if (!jailed(ch)) throw new GameError('free', "You're on the outside — the Pen is closed to you.");
   if (inHole(ch)) throw new GameError('hole', "You're in the hole — no yard, no commissary, no calls.");
@@ -249,14 +266,40 @@ export async function yardTalk(ch: CharacterRecord, client: PoolClientLike, h: A
 }
 
 export async function smuggleCutkit(ch: CharacterRecord, inmate: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no running drops from solitary.");
   if (jailed(ch)) throw new GameError('jailed', 'You have to be on the outside to smuggle tools in.');
   if (hospitalized(ch)) throw new GameError('hosp', "Finish recovering before running a prison drop.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before dropping contraband at the gate.');
   if (witproActive(ch)) throw new GameError('witpro', 'No smuggling drops under marshal protection.');
+  const ev = activeYardEvent();
+  if (ev.commissaryClosed) throw new GameError('toss', "Guards are tearing the block apart — no contraband gets past the gate today.");
+  if (ev.shankBlock) throw new GameError('lockdown', "Lockdown — every gate is sealed tight. No smuggling drops today.");
   if (!jailed(inmate)) throw new GameError('free', `${inmate.name} is already on the outside.`);
   if (inHole(inmate)) throw new GameError('hole', `${inmate.name} is in the hole — no drops reach solitary.`);
+  if (hospitalized(inmate)) throw new GameError('hosp', `${inmate.name} is in the infirmary — no smuggling drops reach the hospital wing.`);
+  if (witproActive(inmate)) throw new GameError('witpro', `${inmate.name} is in protective custody — no drops reach marshal lockup.`);
   if (!h.owned?.gangId || h.victimOwned?.gangId !== h.owned.gangId) {
     throw new GameError('family', 'Only made members of the same family can smuggle a breakout kit inside.');
+  }
+  const held = await contrabandOf(client, inmate.id);
+  if ((held.cutkit || 0) >= SMUGGLE_CUTKIT_MAX) {
+    throw new GameError('max_cutkit', `${inmate.name} already has ${SMUGGLE_CUTKIT_MAX} breakout kits stashed — another drop would tip off the guards.`);
+  }
+  const nowMs = Date.now();
+  const smuggleKey = `pen_smuggle_cd:${inmate.id}`;
+  const prevRow = (await client.query('SELECT props FROM telemetry WHERE id=$1 FOR UPDATE', [smuggleKey])).rows[0];
+  let prevUntil = 0;
+  let prevLawyerSentenceEnd = 0;
+  if (prevRow?.props) {
+    try {
+      const parsed = JSON.parse(String(prevRow.props));
+      prevUntil = Number(parsed?.until || 0);
+      prevLawyerSentenceEnd = Number(parsed?.lawyerSentenceEnd || 0);
+    } catch { /* ignore */ }
+  }
+  const smuggleCool = coolLeft(prevUntil, nowMs);
+  if (smuggleCool) {
+    throw new GameError('cooldown', `Gate guards are still watching ${inmate.name}'s block — try another drop in ${coolWait(smuggleCool)}.`, { cooldownSeconds: smuggleCool });
   }
   const hasLawyer = retainerActive(ch);
   const cost = hasLawyer ? 750 : 1500;
@@ -264,18 +307,31 @@ export async function smuggleCutkit(ch: CharacterRecord, inmate: CharacterRecord
   await consumeMaterial(client, { scope: 'account', id: String(ch.account_id) }, 'mat:wire', 1);
   ch.cash = Number(ch.cash) - cost;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: 'pen:smuggle', counterparty: inmate.id });
-  const held = await contrabandOf(client, inmate.id);
   await setContraband(client, inmate.id, 'cutkit', (held.cutkit || 0) + 1);
   let legalCutSeconds = 0;
-  if (hasLawyer && inmate.jail_until) {
-    const leftMs = Math.max(0, new Date(inmate.jail_until).getTime() - Date.now());
+  let nextLawyerSentenceEnd = prevLawyerSentenceEnd;
+  const curJailEndMs = inmate.jail_until ? new Date(inmate.jail_until).getTime() : 0;
+  const sameSentenceAlreadyTrimmed = prevLawyerSentenceEnd > 0 && curJailEndMs > 0 && curJailEndMs <= prevLawyerSentenceEnd + 1000;
+  if (hasLawyer && inmate.jail_until && !sameSentenceAlreadyTrimmed) {
+    const leftMs = Math.max(0, curJailEndMs - nowMs);
     const trimMs = Math.min(leftMs, 60 * 1000);
     if (trimMs > 0) {
-      inmate.jail_until = new Date(Date.now() + Math.max(0, leftMs - trimMs));
+      const newJailEndMs = nowMs + Math.max(0, leftMs - trimMs);
+      inmate.jail_until = new Date(newJailEndMs);
       legalCutSeconds = Math.round(trimMs / 1000);
+      nextLawyerSentenceEnd = newJailEndMs;
       if (!jailed(inmate)) await detachFreedInmateFromBreaks(client, inmate.id);
     }
   }
+  await client.query(
+    `INSERT INTO telemetry (id, account_id, event, props, at)
+     VALUES ($1, $2, 'pen_smuggle_cd', $3, now())
+     ON CONFLICT (id) DO UPDATE SET props = EXCLUDED.props, at = now()`,
+    [smuggleKey, inmate.account_id, JSON.stringify({
+      until: nowMs + SMUGGLE_CD_MS,
+      lawyerSentenceEnd: nextLawyerSentenceEnd,
+    })],
+  );
   await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [cost]); // singleton street_tax LAST
   await h.notify(client, inmate.id, 'pen_smuggle_received', {
     by: ch.name,
@@ -331,7 +387,11 @@ export async function bribeGuard(ch: CharacterRecord, seconds: DomainValue, clie
   const left = jailSecondsLeft(ch);
   let cut: DomainValue;
   if (seconds === undefined || seconds === null || seconds === '') cut = left;
-  else { const n = Math.floor(Number(seconds)); if (!Number.isFinite(n) || n <= 0) throw new GameError('seconds', 'Ask for a positive number of seconds to cut.'); cut = Math.min(left, n); }
+  else {
+    const n = parseStrictInt(seconds, 'seconds', 'Ask for a positive whole number of seconds to cut.');
+    if (n <= 0) throw new GameError('seconds', 'Ask for a positive number of seconds to cut.');
+    cut = Math.min(left, n);
+  }
   const perSecond = Math.round(PEN.BRIBE_PER_S * (activeYardEvent().bribeMult || 1)); // a visit day, the guard takes less
   const cost = cut * perSecond;
   if (Number(ch.cash) < cost) throw new GameError('cash', `Cutting ${cut}s costs ${usd(cost)}.`);
@@ -656,7 +716,18 @@ export async function sweepStaleBreaks(pool: DbPool) {
   } finally { client.release(); }
 }
 
-export async function shank(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+interface PenKillOpts {
+  prelockedCharIds?: ReadonlySet<string> | null;
+  prelockedAcctIds?: ReadonlySet<string> | null;
+}
+
+export async function shank(
+  ch: CharacterRecord,
+  victim: CharacterRecord,
+  client: PoolClientLike,
+  h: ActionContext,
+  opts?: PenKillOpts,
+) {
   insideOnly(ch);
   if (safeHoused(ch)) throw new GameError('safe', "You're off the grid — no shanking from a safehouse.");
   if (penSafe(ch)) throw new GameError('safe', "You're under the yard boss's protection — take it or hunt, not both.");
@@ -735,6 +806,7 @@ export async function shank(ch: CharacterRecord, victim: CharacterRecord, client
     vendetta: true,
     warKillAttackerGangId: (kGangId && vGangId && kGangId !== vGangId) ? kGangId : null,
     warKillVictimGangId: (kGangId && vGangId && kGangId !== vGangId) ? vGangId : null,
+    prelockedCharIds: opts?.prelockedCharIds || null,
   });
   const warKill = Boolean(estate.warKill);
   if (!victim.is_npc) {
@@ -747,7 +819,14 @@ export async function shank(ch: CharacterRecord, victim: CharacterRecord, client
   return { ok: true, op: 'shank', kill: true, bounty, warKill, sentenceSeconds: jailSecondsLeft(ch), estate: { heirId: estate.heirId } };
 }
 
-export async function burnerHit(ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext, tierId: DomainValue) {
+export async function burnerHit(
+  ch: CharacterRecord,
+  victim: CharacterRecord,
+  client: PoolClientLike,
+  h: ActionContext,
+  tierId: DomainValue,
+  opts?: PenKillOpts,
+) {
   insideOnly(ch);
   if (penSafe(ch)) throw new GameError('safe', "You're under the yard boss's protection — take it or hunt, not both.");
   if (jailed(victim) && activeYardEvent().shankBlock) throw new GameError('lockdown', "Lockdown — no moves on anybody inside today.");
@@ -758,7 +837,11 @@ export async function burnerHit(ch: CharacterRecord, victim: CharacterRecord, cl
   }
   const held = await contrabandOf(client, ch.id);
   if (!(held.burner > 0)) throw new GameError('no_burner', 'You need a burner phone to reach the outside.');
-  const res = await npcHit(ch, victim, client, h, tierId, { fromBurner: true }); // jail gate waived for the call
+  const res = await npcHit(ch, victim, client, h, tierId, {
+    fromBurner: true,
+    prelockedCharIds: opts?.prelockedCharIds || null,
+    prelockedAcctIds: opts?.prelockedAcctIds || null,
+  }); // jail gate waived for the call
   await setContraband(client, ch.id, 'burner', held.burner - 1); // one call, then you eat the SIM
   return { ...res, ok: true, burner: true };
 }

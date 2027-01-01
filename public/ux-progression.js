@@ -332,7 +332,10 @@
         if (dayBody.tonight?.marquee) boards.marquee = dayBody.tonight.marquee;
         if (dayBody.tonight?.weeklyCircuit) boards.weeklyCircuit = dayBody.tonight.weeklyCircuit;
         if (dayBody.tonight?.weeklyRival !== undefined) boards.weeklyRival = dayBody.tonight.weeklyRival;
-        if (dayBody.tonight?.cashAuction && !boards.cashAuction) boards.cashAuction = dayBody.tonight.cashAuction;
+        if (dayBody.tonight && Object.hasOwn(dayBody.tonight, 'cashAuction')) {
+          boards.cashAuction = dayBody.tonight.cashAuction || null;
+          loaded.cashAuction = Date.now();
+        }
         if (dayBody.horizons && !boards.horizons) { boards.horizons = dayBody.horizons; loaded.horizons = Date.now(); }
         if (basePath === '/v1/day') return;
       }
@@ -854,6 +857,10 @@
       if (lot && lot.lotId) {
         const minNext = number(lot.minNext || lot.minBid);
         const hrsLeft = Math.max(1, Math.ceil(number(lot.closesInSeconds) / 3600));
+        const blockedBy = number(me?.jailSeconds) > 0 ? 'Jailed'
+          : number(me?.hospSeconds) > 0 ? 'Hospitalized'
+            : number(me?.safeSeconds) > 0 ? 'In Safehouse'
+              : number(me?.law?.witproSeconds) > 0 ? 'Witness Protection' : '';
         const card = el('article', 'ux-fl-card');
         card.append(
           el('span', 'ux-scope-label', `BLACK-LEDGER AUCTION · ${count(hrsLeft)}H LEFT`),
@@ -862,12 +869,25 @@
             ? `Lead: $${count(lot.currentBid)} by ${lot.youLead ? 'You' : (lot.leaderName || 'Bidder')} · Next $${count(minNext)}`
             : `Opening floor $${count(minNext)} · 100% cash burn`),
         );
+        const row = el('div', 'ux-progress-actions');
         if (!lot.youLead && number(me?.cash) >= minNext && minNext > 0) {
-          card.append(button(`Bid $${count(minNext)}`, () =>
-            runPost('/v1/auction/cash/bid', { amount: minNext }, 'Bid Black-Ledger Auction', ['cashAuction'])));
-        } else {
-          card.append(button('View Market', () => go('market')));
+          const bidBtn = button(
+            blockedBy ? `Bid $${count(minNext)} (${blockedBy})` : `Bid $${count(minNext)}`,
+            () => runPost('/v1/auction/cash/bid', { amount: minNext }, 'Bid Black-Ledger Auction', ['cashAuction']),
+          );
+          if (blockedBy) {
+            bidBtn.disabled = true;
+            bidBtn.title = `Cannot bid while ${blockedBy.toLowerCase()}.`;
+          }
+          row.append(bidBtn);
         }
+        row.append(button('Open Black-Ledger', () => go('market', '#market-cash-auction')));
+        row.append(button('Refresh Lot', async () => {
+          loaded.cashAuction = 0;
+          await load('cashAuction');
+          await render();
+        }));
+        card.append(row);
         grid.append(card);
       }
       root.append(grid);

@@ -1,6 +1,6 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from '../types.ts';
 // What a marked man can buy — the safehouse and the bodyguard market.
-import { GameError, bus, ledger } from '../game.ts';
+import { GameError, assertStreetActor, bus, ledger } from '../game.ts';
 import { M3, CONSTANTS, COMMISSION, HONOR, PACING, levelOf, seasonModOf, usd, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds, witproActive, inHole } from '../rules.ts';
 import { activeDecree } from '../commission.ts';
 import { isMadDog } from '../honor.ts';
@@ -46,19 +46,57 @@ export async function enterSafehouse(ch: CharacterRecord, client: PoolClientLike
 
 // ═══════════════════ BODYGUARDS — TWO-PARTY PROTECTION (M7 Phase 4) ═══════════════════
 
-const MAX_BODYGUARD_PRICE = 100_000_000;
+export const MAX_BODYGUARD_PRICE = 1_000_000;
+
+export function maxBodyguardPriceOf(ch: CharacterRecord): number {
+  const lvl = Math.max(1, levelOf(Number(ch.respect || 0)));
+  const enforcerBonus = !ch.is_npc && lvl >= 25 && ch.path === 'gun' ? 150_000 : 0;
+  const combatStats = Math.max(0, Number(ch.muscle || 0)) + Math.max(0, Number(ch.speed || 0));
+  const statBonus = Math.min(100_000, Math.floor(combatStats * 250));
+  return Math.min(MAX_BODYGUARD_PRICE, 50_000 + (lvl - 1) * 10_000 + enforcerBonus + statBonus);
+}
+
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
 
 export async function offerBodyguard(ch: CharacterRecord, price: DomainValue, client: PoolClientLike, h: ActionContext) {
-  const raw = Number(price);
-  if (price !== null && price !== undefined && price !== '' && (!Number.isFinite(raw) || raw > MAX_BODYGUARD_PRICE)) {
-    throw new GameError('price', `Protection rates must be a finite dollar figure up to ${usd(MAX_BODYGUARD_PRICE)}.`);
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no calls to the protection board from solitary.");
+  if (price === null || price === undefined || price === '') {
+    ch.guard_price = null;
+    return { ok: true, offering: false };
   }
-  const p = Math.floor(raw || 0);
-  if (p <= 0) { ch.guard_price = null; return { ok: true, offering: false }; }
-  if (!Number.isSafeInteger(p)) throw new GameError('price', 'Name a real number.'); // Infinity/NaN → NUMERIC write 500
+  const maxPrice = maxBodyguardPriceOf(ch);
+  const p = parseStrictInt(price, 'price', `Protection rates must be a whole dollar figure up to ${usd(maxPrice)}.`);
+  if (p <= 0) {
+    ch.guard_price = null;
+    return { ok: true, offering: false };
+  }
+  assertStreetActor(ch, {
+    msgs: {
+      jailed: 'No advertising bodyguard services from lockup.',
+      hosp: "You're laid up under the Doc's care — recover before offering protection.",
+      safe: 'Surface from the safehouse before offering protection on the board.',
+      witpro: 'No advertising bodyguard services under marshal protection.',
+    },
+  });
   if (p < M3.BODYGUARD_MIN_PRICE) throw new GameError('min', `Nobody stands in front of a bullet for less than ${usd(M3.BODYGUARD_MIN_PRICE)}.`);
+  if (p > maxPrice) {
+    throw new GameError('price', `At your street standing, protection rates cap at ${usd(maxPrice)} (hard ceiling ${usd(MAX_BODYGUARD_PRICE)}).`);
+  }
   ch.guard_price = p;
-  return { ok: true, offering: true, price: p };
+  return { ok: true, offering: true, price: p, maxPrice };
 }
 
 export async function hireBodyguard(ch: CharacterRecord, guard: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
@@ -87,11 +125,18 @@ export async function hireBodyguard(ch: CharacterRecord, guard: DomainValue, cli
   }
   if (jailed(guard) || hospitalized(guard) || safeHoused(guard) || witproActive(guard))
     throw new GameError('unavailable', "They can't watch your back from where they are.");
-  const rawBonus = opts?.hazardBonus != null ? Number(opts.hazardBonus) : 0;
-  if (!Number.isFinite(rawBonus) || rawBonus < 0 || rawBonus > 5_000_000) {
-    throw new GameError('amount', `Hazard escrow bonus must run ${usd(0)} to ${usd(5_000_000)}.`);
+  const guardCap = maxBodyguardPriceOf(guard as CharacterRecord);
+  if (!guard.is_npc && price > guardCap) {
+    throw new GameError('price', `That guard's listed rate exceeds the ${usd(guardCap)} ceiling for their standing.`);
   }
-  const hazardBonus = Math.max(0, Math.floor(rawBonus));
+  const maxHazard = Math.max(50_000, guardCap);
+  let hazardBonus = 0;
+  if (opts?.hazardBonus !== undefined && opts?.hazardBonus !== null && opts?.hazardBonus !== '') {
+    hazardBonus = parseStrictInt(opts.hazardBonus, 'amount', `Hazard escrow bonus must be a whole dollar figure up to ${usd(maxHazard)}.`);
+    if (hazardBonus < 0 || hazardBonus > maxHazard) {
+      throw new GameError('amount', `Hazard escrow bonus must run ${usd(0)} to ${usd(maxHazard)}.`);
+    }
+  }
   const priorEsc = (await client.query('SELECT bonus FROM bodyguard_escrow WHERE principal_id=$1 FOR UPDATE', [ch.id])).rows[0];
   const priorBonus = Math.max(0, Math.floor(Number(priorEsc?.bonus || 0)));
   if (Number(ch.cash) + priorBonus < price + hazardBonus) {

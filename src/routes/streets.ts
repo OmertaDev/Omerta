@@ -12,6 +12,7 @@ import { rescueQuote } from '../rescue-quote.ts';
 import { feudTierOf } from '../rules.ts';
 import { assertKnownExcludingOwnBounty } from '../social/contracts.ts';
 import { dismissBodyguard } from '../social/defense.ts';
+import { collectVictimDeathExternalCharIds } from '../social/estate.ts';
 
 interface StreetsRouteDeps {
   pool: DbPool;
@@ -165,39 +166,41 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeSocketsOnKi
 
   const combatKillLockHooks = (targetId: string) => {
     let hookRan = false;
-    let prelockedExtra = new Set<string>();
+    let prelockedCharIds = new Set<string>();
+    let prelockedAcctIds = new Set<string>();
     return {
-      beforeCharacterLock: async (client: PoolClientLike, _myId: string, lockedTargetId: string) => {
+      beforeCharacterLock: async (client: PoolClientLike, myId: string, lockedTargetId: string) => {
         hookRan = true;
         const tid = String(lockedTargetId || targetId);
         const vic = (await client.query(
           'SELECT guarded_by FROM characters WHERE id=$1 AND alive LIMIT 1',
           [tid],
         )).rows[0];
-        const bidders = (await client.query(
-          "SELECT DISTINCT bidder FROM market_listings WHERE seller_character=$1 AND status='live' AND bidder IS NOT NULL",
-          [tid],
-        )).rows;
+        const deathExternal = await collectVictimDeathExternalCharIds(client, tid);
         const extraCharIds = [...new Set([
           vic?.guarded_by,
-          ...bidders.map((r: { bidder?: string | null }) => r.bidder),
+          ...deathExternal,
         ].filter(Boolean).map(String))];
-        prelockedExtra = new Set(extraCharIds);
+        const allCharIds = [...new Set([String(myId), tid, ...extraCharIds])];
+        prelockedCharIds = new Set(allCharIds);
+        const acctRows = (await client.query(
+          'SELECT DISTINCT account_id FROM characters WHERE id = ANY($1::text[]) AND alive',
+          [allCharIds],
+        )).rows;
+        prelockedAcctIds = new Set(acctRows.map((r: { account_id?: string | null }) => String(r.account_id)).filter(Boolean));
         return { extraCharIds };
       },
       assertLocked: async (client: PoolClientLike, ch: CharacterRecord, victim: CharacterRecord) => {
-        if (!hookRan) return;
-        const lockedIds = new Set<string>([String(ch.id), String(victim.id), ...prelockedExtra]);
+        if (!hookRan) return { prelockedCharIds: null as Set<string> | null, prelockedAcctIds: null as Set<string> | null };
+        const lockedIds = new Set<string>([String(ch.id), String(victim.id), ...prelockedCharIds]);
         if (victim.guarded_by && victim.guarded_until && new Date(String(victim.guarded_until)).getTime() > Date.now() && !lockedIds.has(String(victim.guarded_by))) {
-          throw new G.GameError('again', 'The street shifted — try again.');
+          throw new G.GameError('contention', 'The street shifted — try again.');
         }
-        const liveBidders = (await client.query(
-          "SELECT DISTINCT bidder FROM market_listings WHERE seller_character=$1 AND status='live' AND bidder IS NOT NULL",
-          [victim.id],
-        )).rows;
-        if (liveBidders.some((r: { bidder?: string | null }) => r.bidder && !lockedIds.has(String(r.bidder)))) {
-          throw new G.GameError('again', 'The street shifted — try again.');
+        const liveExternal = await collectVictimDeathExternalCharIds(client, String(victim.id));
+        if (liveExternal.some((cid) => !lockedIds.has(cid))) {
+          throw new G.GameError('contention', 'The street shifted — try again.');
         }
+        return { prelockedCharIds: lockedIds, prelockedAcctIds };
       },
     };
   };
@@ -205,8 +208,8 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeSocketsOnKi
   app.post('/v1/streets/:targetId/npchit', { preHandler: auth }, async (req) => {
     const lock = combatKillLockHooks(req.params.targetId);
     const r = await G.withTwoCharacters(pool, subOf(req), req.params.targetId, async (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
-      await lock.assertLocked(client, ch, victim);
-      return S.npcHit(ch, victim, client, h, req.body?.tier);
+      const { prelockedCharIds, prelockedAcctIds } = await lock.assertLocked(client, ch, victim);
+      return S.npcHit(ch, victim, client, h, req.body?.tier, { prelockedCharIds, prelockedAcctIds });
     }, { meet: false, requireKnown: true, beforeCharacterLock: lock.beforeCharacterLock });
     await closeSocketsOnKill(r, req.params.targetId);
     return r;
@@ -252,8 +255,8 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeSocketsOnKi
   app.post('/v1/streets/:targetId/fire', { preHandler: auth }, async (req) => {
     const lock = combatKillLockHooks(req.params.targetId);
     const r = await G.withTwoCharacters(pool, subOf(req), req.params.targetId, async (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
-      await lock.assertLocked(client, ch, victim);
-      return S.fire(ch, victim, client, h, req.body?.rounds);
+      const { prelockedCharIds, prelockedAcctIds } = await lock.assertLocked(client, ch, victim);
+      return S.fire(ch, victim, client, h, req.body?.rounds, { prelockedCharIds, prelockedAcctIds });
     }, { requireKnown: true, beforeCharacterLock: lock.beforeCharacterLock });
     await closeSocketsOnKill(r, req.params.targetId);
     return r;

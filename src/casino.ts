@@ -213,16 +213,21 @@ export async function playDice(ch: CharacterRecord, amount: DomainValue, client:
   if (amt >= MASTERY.GAMBLER_MIN_STAKE) await bumpMastery(client, h, ch, 'gambling', 'dice'); // the den floor — no min-bet XP farm
   let speakeasyComp: { clubName: string | null; energyGained: number } | null = null;
   if (amt >= MASTERY.GAMBLER_MIN_STAKE) {
-    const compClaim = await takeBoundedAccountDailyClaim(client, ch.account_id, dayOf(), 'den_speakeasy_comp', `d:${crypto.randomUUID().slice(0, 8)}`, 10);
-    if (compClaim) {
-      const pat = await recordNeonDenPatronage(client).catch(() => ({ active: false, clubName: null, ownerName: null, energyComp: 0 }));
-      if (pat.active && pat.energyComp > 0) {
-        const lvlNow = levelOf(Number(ch.respect || 0));
-        const maxE = energyCapOf(lvlNow, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
-        const beforeE = Number(ch.energy || 0);
-        const afterE = Math.max(beforeE, Math.min(maxE, beforeE + pat.energyComp));
-        ch.energy = afterE;
-        speakeasyComp = { clubName: pat.clubName, energyGained: Math.max(0, afterE - beforeE) };
+    const compInfo = await neonSpeakeasyCompOf(client).catch(() => ({ active: false, energyComp: 0 }));
+    if (compInfo.active && compInfo.energyComp > 0) {
+      const lvlNow = levelOf(Number(ch.respect || 0));
+      const maxE = energyCapOf(lvlNow, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+      const beforeE = Number(ch.energy || 0);
+      if (beforeE < maxE) {
+        const compClaim = await takeBoundedAccountDailyClaim(client, ch.account_id, dayOf(), 'den_speakeasy_comp', `d:${crypto.randomUUID().slice(0, 8)}`, 10);
+        if (compClaim) {
+          const pat = await recordNeonDenPatronage(client).catch(() => ({ active: false, clubName: null, ownerName: null, energyComp: 0 }));
+          if (pat.active && pat.energyComp > 0) {
+            const afterE = Math.max(beforeE, Math.min(maxE, beforeE + pat.energyComp));
+            ch.energy = afterE;
+            speakeasyComp = { clubName: pat.clubName, energyGained: Math.max(0, afterE - beforeE) };
+          }
+        }
       }
     }
   }
@@ -1715,9 +1720,19 @@ export async function settleWarBookPool(
       }
     };
 
-    const winSide = (winnerSide && (String(winnerSide) === String(p.side_a) || String(winnerSide) === String(p.side_b)))
+    let winSide = (winnerSide && (String(winnerSide) === String(p.side_a) || String(winnerSide) === String(p.side_b)))
       ? String(winnerSide)
       : null;
+    if (winSide && String(p.event_kind) === 'war') {
+      const loserSide = winSide === String(p.side_a) ? String(p.side_b) : String(p.side_a);
+      const loserExists = Boolean((await client.query('SELECT 1 FROM gangs WHERE id=$1 LIMIT 1', [loserSide])).rows[0]);
+      if (!loserExists) {
+        const hasHistory = Boolean((await client.query('SELECT 1 FROM family_war_history WHERE war_id=$1 LIMIT 1', [String(p.ref_id)])).rows[0]);
+        if (!hasHistory) {
+          winSide = null; // R2-H6-005: void/refund War Book pools terminated via dissolve forfeit (anti shell-gang fixing)
+        }
+      }
+    }
     const winBets = winSide ? liveBets.filter((b: DomainRow) => String(b.side) === winSide) : [];
 
     if (!winSide || winBets.length === 0) {
@@ -1890,8 +1905,8 @@ export async function placeWarBookBet(
     [ch.account_id],
   )).rows[0];
   const myGang = liveGangRow?.gang_id || h.owned?.gangId || null;
-  if (myGang && (myGang === String(p.side_a) || myGang === String(p.side_b)) && chosenSide !== myGang) {
-    throw new GameError('conflict', 'Made family members cannot bet against their own family in a syndicate war.');
+  if (myGang && (myGang === String(p.side_a) || myGang === String(p.side_b))) {
+    throw new GameError('conflict', 'Belligerent family members cannot bet on their own syndicate war.');
   }
   const oppositeBet = (await client.query(
     'SELECT 1 FROM war_book_bets WHERE pool_id=$1 AND account_id=$2 AND side<>$3 LIMIT 1',

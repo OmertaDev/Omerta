@@ -11,10 +11,10 @@ import { recordContact } from './contacts.ts';
 import { grantMaterial, consumeMaterial, consumeSteelMaterial, wearItemDurability, recordConsumedItemAudit } from './items.ts';
 import { aggregateHotLootFx } from './hotloot.ts';
 import { activeDistrictRacketAura } from './territory.ts';
-import { isCarInOpenGrandPrix } from './races.ts';
+import { isCarInOpenGrandPrix, isCarOnActiveConvoy } from './races.ts';
 import { exactDecimalAdd, exactDecimalGte, exactDecimalSub, floorDecimalMicros } from './vanity.ts';
 import { GameError, assertStreetActor, bumpFamilyTask, characterStatPerks, effectiveStat, masteryFx, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify, withCharacter } from './game.ts';
-import { CONSUMABLES, COMBAT_MODS, combatModOf, SHIPMENT, RACKETS, RACES, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, cityHourOf, matchSecretCombo, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, drugOf, jailed, inHole, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, LOADOUT_PRESET_SLOTS, parseLoadoutPresets, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy, type LoadoutPreset, type LoadoutPresetSlot } from './rules.ts';
+import { CONSUMABLES, COMBAT_MODS, combatModOf, SHIPMENT, RACKETS, RACES, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, cityHourOf, matchSecretCombo, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, drugOf, jailed, inHole, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, LOADOUT_PRESET_SLOTS, parseLoadoutPresets, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy, type LoadoutPreset, type LoadoutPresetSlot } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const cargoCount: DomainValue = (cargo: DomainValue) => Object.values(cargo).reduce((a: DomainValue, n: DomainValue) => a + (n || 0), 0);
@@ -223,17 +223,18 @@ async function assertNotHeirloomCar(client: PoolClientLike, accountId: DomainVal
 
 async function assertCarNotInActiveConvoy(client: PoolClientLike, carId: DomainValue) {
   if (!carId) return;
-  const inConvoy = (await client.query(
-    "SELECT 1 FROM convoy_contracts cc JOIN convoys c ON c.id = cc.convoy_id WHERE cc.lead_car_id=$1 AND c.status IN ('loading','transit') LIMIT 1",
-    [carId],
-  )).rows[0];
-  if (inConvoy) {
+  if (await isCarOnActiveConvoy(client, carId)) {
     throw new GameError('convoy_locked', 'That car is running lead escort on an active convoy — collect or cancel it first.');
   }
 }
 
 export async function meltCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No working the garage from lockup.',
+    hosp: "You're laid up under the Doc's care — recover before working the garage.",
+    safe: 'Surface from the safehouse before melting cars.',
+    witpro: 'No working the garage under witness protection.',
+  } });
   await assertNotHeirloomCar(client, ch.account_id, carId);
   await assertCarNotInActiveConvoy(client, carId);
   if (await isCarInOpenGrandPrix(client, carId)) {
@@ -271,7 +272,12 @@ export async function meltCar(ch: CharacterRecord, carId: DomainValue, client: P
 }
 
 export async function repairCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No working the garage from lockup.',
+    hosp: "You're laid up under the Doc's care — recover before working the garage.",
+    safe: 'Surface from the safehouse before repairing cars.',
+    witpro: 'No working the garage under witness protection.',
+  } });
   await assertCarNotInActiveConvoy(client, carId);
   const car = findCar(h, carId);
   if ((car.dmg || 0) <= 0) throw new GameError('clean', 'Not a scratch on it.');
@@ -298,6 +304,9 @@ export async function repairCar(ch: CharacterRecord, carId: DomainValue, client:
 
 export async function fenceCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
+  if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before fencing cars.');
+  if (witproActive(ch)) throw new GameError('witpro', 'No working the garage under witness protection.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before working the garage.");
   await assertNotHeirloomCar(client, ch.account_id, carId);
   await assertCarNotInActiveConvoy(client, carId);
   if (await isCarInOpenGrandPrix(client, carId)) {
@@ -326,7 +335,12 @@ export async function fenceCar(ch: CharacterRecord, carId: DomainValue, client: 
 export async function batchCars(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
   const action = body?.action === 'melt' ? 'melt' : body?.action === 'fence' ? 'fence' : null;
   if (!action) throw new GameError('bad_action', "Choose 'fence' or 'melt' to clear common untuned cars.");
-  if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No working the garage from lockup.',
+    hosp: "You're laid up under the Doc's care — recover before working the garage.",
+    safe: 'Surface from the safehouse before clearing the garage.',
+    witpro: 'No working the garage under witness protection.',
+  } });
   const hlRow = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [ch.account_id])).rows[0];
   const heirloomCarId = hlRow?.heirloom_car_id ? String(hlRow.heirloom_car_id) : null;
   const candidates = [...(h.owned.cars || [])].filter((c: DomainValue) =>
@@ -368,7 +382,12 @@ export async function batchCars(ch: CharacterRecord, body: DomainValue, client: 
 }
 
 export async function stageGetawayCar(ch: CharacterRecord, carId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No working the garage from lockup.');
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No working the garage from lockup.',
+    hosp: "You're laid up under the Doc's care — recover before working the garage.",
+    safe: 'Surface from the safehouse before staging a getaway car.',
+    witpro: 'No working the garage under witness protection.',
+  } });
   const car = findCar(h, carId);
   if (Number(car.dmg || 0) >= 80) {
     throw new GameError('damaged', 'That ride is too beat up for a hot getaway — repair it below 80% damage first.');
@@ -385,6 +404,13 @@ export async function stageGetawayCar(ch: CharacterRecord, carId: DomainValue, c
 }
 
 export async function clearGetawayCar(ch: CharacterRecord, client: PoolClientLike) {
+  if (inHole(ch)) throw new GameError('hole', "You're in solitary confinement — no working the garage from the hole.");
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No working the garage from lockup.',
+    hosp: "You're laid up under the Doc's care — recover before working the garage.",
+    safe: 'Surface from the safehouse before clearing your getaway car.',
+    witpro: 'No working the garage under witness protection.',
+  } });
   await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
   ch.getaway_car_id = null;
   return { ok: true, getawayCarId: null };
@@ -399,8 +425,17 @@ export async function salvageGarageCar(pool: DbPool, accountId: DomainValue, car
   if (!acct || !targetCarId) throw new GameError('bad_request', 'Select a garage car to salvage.');
   const owner: OwnerRef = { scope: 'account', id: acct };
   return withCharacter(pool, acct, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
-    if (jailed(ch)) throw new GameError('jailed', 'No salvaging cars from lockup.');
+    assertStreetActor(ch, { msgs: {
+      jailed: 'No salvaging cars from lockup.',
+      hosp: "You're laid up under the Doc's care — recover before salvaging cars.",
+      safe: 'Surface from the safehouse before salvaging cars.',
+      witpro: 'No salvaging cars under witness protection.',
+    } });
     await assertNotHeirloomCar(client, ch.account_id, targetCarId);
+    await assertCarNotInActiveConvoy(client, targetCarId);
+    if (await isCarInOpenGrandPrix(client, targetCarId)) {
+      throw new GameError('unavailable', 'That car is entered in the open Grand Prix — wait until the race settles.');
+    }
     if (ch.getaway_car_id && String(ch.getaway_car_id) === targetCarId) {
       ch.getaway_car_id = null;
       await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1', [ch.id]);
@@ -467,6 +502,12 @@ const CONSUMABLE_CARGO_INGREDIENTS: Readonly<Record<string, readonly string[]>> 
 });
 
 export async function craft(ch: CharacterRecord, itemId: DomainValue, client: PoolClientLike, h: ActionContext, opts: { useCargo?: boolean; goodId?: string | null } = {}) {
+  assertStreetActor(ch, { hospCode: 'hosp', msgs: {
+    jailed: 'No crafting at the workshop from lockup.',
+    hosp: 'No crafting at the workshop from a hospital bed.',
+    safe: 'Surface from the safehouse before crafting at the workshop.',
+    witpro: 'No crafting at the workshop under witness protection.',
+  } });
   const aura = h?.owned?.gangId && ch.loc ? await activeDistrictRacketAura(client, h.owned.gangId, ch.loc) : null;
   const turfDiscountMult = aura?.active && aura.workshopDiscountMult ? Number(aura.workshopDiscountMult) : 1;
   const cunningCraftMult = characterStatPerks(ch, h.owned).workshopDiscountMult;
@@ -697,6 +738,12 @@ export async function craftKitchenCatalyst(ch: CharacterRecord, body: DomainValu
 }
 
 export async function craftAmmo(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp', msgs: {
+    jailed: 'No rolling ammo from lockup.',
+    hosp: 'No rolling ammo from a hospital bed.',
+    safe: 'Surface from the safehouse before rolling ammo.',
+    witpro: 'No rolling ammo under witness protection.',
+  } });
   if (Number(ch.cb || 0) < 1) throw new GameError('cb', 'Rolling rounds takes 1 crate of contraband.');
   if (Number(ch.cash) < 400) throw new GameError('cash', 'Rolling rounds takes $400 in materials.');
   ch.cb = Number(ch.cb) - 1;
@@ -866,6 +913,12 @@ function assertSlot(ch: CharacterRecord, h: ActionContext) {
 }
 
 export async function buyRacket(ch: CharacterRecord, racketId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No buying rackets from lockup.',
+    hosp: "You're laid up under the Doc's care — recover before running rackets.",
+    safe: 'Surface from the safehouse before buying rackets.',
+    witpro: 'No running rackets under witness protection.',
+  } });
   const r = RACKETS.find((x: DomainValue) => x.id === racketId);
   if (!r) throw new GameError('bad_racket', 'No such racket.');
   if (h.owned.rackets.includes(r.id)) throw new GameError('owned', 'You already run that.');
@@ -883,6 +936,12 @@ export async function buyRacket(ch: CharacterRecord, racketId: DomainValue, clie
 }
 
 export async function retireRacket(ch: CharacterRecord, racketId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No retiring rackets from lockup.',
+    hosp: "You're laid up under the Doc's care — recover before retiring rackets.",
+    safe: 'Surface from the safehouse before retiring rackets.',
+    witpro: 'No retiring rackets under witness protection.',
+  } });
   const r = RACKETS.find((x: DomainValue) => x.id === racketId);
   if (!r) throw new GameError('bad_racket', 'No such racket.');
   if (!h.owned.rackets.includes(r.id)) throw new GameError('none', "You don't run that racket.");
@@ -898,6 +957,12 @@ export async function retireRacket(ch: CharacterRecord, racketId: DomainValue, c
 }
 
 export async function upgradeRacket(ch: CharacterRecord, racketId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No upgrading rackets from lockup.',
+    hosp: "You're laid up under the Doc's care — recover before upgrading rackets.",
+    safe: 'Surface from the safehouse before upgrading rackets.',
+    witpro: 'No upgrading rackets under witness protection.',
+  } });
   const r = RACKETS.find((x: DomainValue) => x.id === racketId);
   if (!r) throw new GameError('bad_racket', 'No such racket.');
   if (!h.owned.rackets.includes(r.id)) throw new GameError('none', "You don't run that racket.");
@@ -925,6 +990,12 @@ export async function tycoonLeaderboard(pool: DbPool) {
 }
 
 export async function buyAsset(ch: CharacterRecord, assetId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No buying assets from lockup.',
+    hosp: "You're laid up under the Doc's care — recover before buying assets.",
+    safe: 'Surface from the safehouse before buying assets.',
+    witpro: 'No buying assets under witness protection.',
+  } });
   const a = ASSETS.find((x: DomainValue) => x.id === assetId);
   if (!a) throw new GameError('bad_asset', 'No such asset.');
   if (h.owned.assets.includes(a.id)) throw new GameError('owned', 'You already own that.');
@@ -942,6 +1013,12 @@ export async function buyAsset(ch: CharacterRecord, assetId: DomainValue, client
 }
 
 export async function sellAsset(ch: CharacterRecord, assetId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { msgs: {
+    jailed: 'No selling assets from lockup.',
+    hosp: "You're laid up under the Doc's care — recover before selling assets.",
+    safe: 'Surface from the safehouse before selling assets.',
+    witpro: 'No selling assets under witness protection.',
+  } });
   const a = ASSETS.find((x: DomainValue) => x.id === assetId);
   if (!a) throw new GameError('bad_asset', 'No such asset.');
   if (!h.owned.assets.includes(a.id)) throw new GameError('none', "You don't own that.");
@@ -1075,6 +1152,12 @@ export async function claimRewards(..._rest: DomainValue[]) {
 
 // ═══════════════════ THE ARMORY (§5.2) ═══════════════════
 export async function buyGun(ch: CharacterRecord, gunId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp', msgs: {
+    jailed: 'No buying firearms from lockup.',
+    hosp: 'No buying firearms from a hospital bed.',
+    safe: 'Surface from the safehouse before buying firearms.',
+    witpro: 'No buying firearms under witness protection.',
+  } });
   const g = GUNS.find((x: DomainValue) => x.id === gunId);
   if (!g) throw new GameError('bad_gun', 'No such piece.');
   if (h.owned.guns.includes(gunId)) throw new GameError('owned', 'You already own that piece.');
@@ -1094,12 +1177,24 @@ export async function buyGun(ch: CharacterRecord, gunId: DomainValue, client: Po
 }
 
 export function equipGun(ch: CharacterRecord, gunId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp', msgs: {
+    jailed: 'No swapping firearms from lockup.',
+    hosp: 'No swapping firearms from a hospital bed.',
+    safe: 'Surface from the safehouse before swapping firearms.',
+    witpro: 'No swapping firearms under witness protection.',
+  } });
   if (gunId && !h.owned.guns.includes(gunId)) throw new GameError('none', "You don't own that piece.");
   ch.gun = gunId || null;
   return { ok: true, gun: ch.gun };
 }
 
 export async function buyVest(ch: CharacterRecord, vestId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp', msgs: {
+    jailed: 'No fitting armor from lockup.',
+    hosp: 'No fitting armor from a hospital bed.',
+    safe: 'Surface from the safehouse before fitting armor.',
+    witpro: 'No fitting armor under witness protection.',
+  } });
   const v: DomainValue = VESTS.find((x: DomainValue) => x.id === vestId);
   if (!v) throw new GameError('bad_vest', 'No such vest.');
   if (ch.vest === vestId) throw new GameError('worn', "You're already wearing it.");
@@ -1123,6 +1218,12 @@ export async function buyVest(ch: CharacterRecord, vestId: DomainValue, client: 
 }
 
 export async function buyAmmo(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp', msgs: {
+    jailed: 'No buying ammunition from lockup.',
+    hosp: 'No buying ammunition from a hospital bed.',
+    safe: 'Surface from the safehouse before buying ammunition.',
+    witpro: 'No buying ammunition under witness protection.',
+  } });
   const hasGunCurator = Boolean(h.owned?.curator100?.has?.('guns'));
   const cost = hasGunCurator ? Math.floor(2000 * 0.95) : 2000;
   if (Number(ch.cash) < cost) throw new GameError('cash', `A box of 50 rounds runs ${usd(cost)}.`);
@@ -1136,6 +1237,12 @@ export async function buyAmmo(ch: CharacterRecord, client: PoolClientLike, h: Ac
 
 // ═══════════════════ NFT GEAR MINT (§5.4) ═══════════════════
 export async function mintGear(ch: CharacterRecord, gearId: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp', msgs: {
+    jailed: 'No minting gear from lockup.',
+    hosp: 'No minting gear from a hospital bed.',
+    safe: 'Surface from the safehouse before minting gear.',
+    witpro: 'No minting gear under witness protection.',
+  } });
   const g = gearOf(gearId);
   if (!g) throw new GameError('bad_gear', 'No such gear.');
   if (h.owned.gear.includes(gearId)) throw new GameError('owned', 'You already hold that piece.');
@@ -1153,6 +1260,12 @@ export async function mintGear(ch: CharacterRecord, gearId: DomainValue, client:
 }
 
 export async function setGearLoadout(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp', msgs: {
+    jailed: 'No swapping gear loadouts from lockup.',
+    hosp: 'No swapping gear loadouts from a hospital bed.',
+    safe: 'Surface from the safehouse before swapping gear loadouts.',
+    witpro: 'No swapping gear loadouts under witness protection.',
+  } });
   const raw = Array.isArray(body) ? body : (body?.gearIds !== undefined ? body.gearIds : body?.loadout);
   if (raw === null || body?.auto === true) {
     await client.query('UPDATE characters SET gear_loadout=NULL WHERE id=$1', [ch.id]);
@@ -1190,6 +1303,12 @@ function parsePresetSlot(raw: unknown): LoadoutPresetSlot {
 }
 
 export async function saveLoadoutPreset(ch: CharacterRecord, slotRaw: unknown, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp', msgs: {
+    jailed: 'No saving kits from lockup.',
+    hosp: 'No saving kits from a hospital bed.',
+    safe: 'Surface from the safehouse before saving kits.',
+    witpro: 'No saving kits under witness protection.',
+  } });
   const slot = parsePresetSlot(slotRaw);
   const currentHot = (await client.query(
     `SELECT id FROM character_hot_loot
@@ -1214,7 +1333,12 @@ export async function saveLoadoutPreset(ch: CharacterRecord, slotRaw: unknown, c
 }
 
 export async function applyLoadoutPreset(ch: CharacterRecord, slotRaw: unknown, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No swapping kits from lockup.');
+  assertStreetActor(ch, { hospCode: 'hosp', msgs: {
+    jailed: 'No swapping kits from lockup.',
+    hosp: 'No swapping kits from a hospital bed.',
+    safe: 'Surface from the safehouse before swapping kits.',
+    witpro: 'No swapping kits under witness protection.',
+  } });
   const slot = parsePresetSlot(slotRaw);
   const presets = parseLoadoutPresets(ch.loadout_presets);
   const preset = presets[slot];
@@ -1304,7 +1428,12 @@ const SALVAGE_GEAR_IDS = Object.freeze(['hshoe', 'loupe', 'blade']);
 const SALVAGE_GEAR_CASH = 15000;
 
 export async function craftSalvageGear(ch: CharacterRecord, gearId: DomainValue, client: PoolClientLike, h: ActionContext) {
-  if (jailed(ch)) throw new GameError('jailed', 'No forging gear from lockup.');
+  assertStreetActor(ch, { hospCode: 'hosp', msgs: {
+    jailed: 'No forging gear from lockup.',
+    hosp: 'No forging gear from a hospital bed.',
+    safe: 'Surface from the safehouse before forging gear.',
+    witpro: 'No forging gear under witness protection.',
+  } });
   const id = String(typeof gearId === 'object' && gearId !== null ? (gearId.gearId ?? gearId.id ?? '') : (gearId ?? '')).trim();
   if (!SALVAGE_GEAR_IDS.includes(id)) {
     throw new GameError('bad_gear', 'Only starter salvage gear (hshoe, loupe, blade) can be forged from scrap.');

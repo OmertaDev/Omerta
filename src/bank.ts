@@ -10,6 +10,16 @@ import { ACTIVITY, activityScore, activityQualifies, dayOf } from './rules.ts';
 
 const num = (x: DomainValue) => Number(x || 0);
 const round6 = (x: DomainValue) => Math.round(x * 1e6) / 1e6;
+function parseStrictFiniteNumber(v: unknown): number {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : Number.NaN;
+  if (typeof v === 'string') {
+    const trimmed = v.trim();
+    if (!trimmed) return Number.NaN;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : Number.NaN;
+  }
+  return Number.NaN;
+}
 const MAX_BANK_AMOUNT = 1e15;
 
 export const CITY_EPOCH_DAYS = 1;
@@ -39,7 +49,7 @@ async function spentByAsset(client: PoolClientLike) {
 export async function recordBankBuy(pool: DbPool, { ref, asset = 'USDC', spent, omrBought, txHash = null, bootstrap = false }: DomainValue = {}) {
   if (!ref) throw new GameError('ref', 'Every buy needs a reference.');
   const assetNorm = String(asset || 'USDC').trim().toUpperCase() || 'USDC';
-  const sp = Number(spent); const got = Number(omrBought);
+  const sp = parseStrictFiniteNumber(spent); const got = parseStrictFiniteNumber(omrBought);
   const spBooked = round6(sp); const gotBooked = round6(got);
   if (!Number.isFinite(sp) || !Number.isFinite(spBooked) || !(spBooked >= 1e-6) || spBooked > MAX_BANK_AMOUNT) {
     throw new GameError('spent', 'Positive amounts only.');

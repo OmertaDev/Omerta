@@ -2546,6 +2546,81 @@ async function isAccountInOperationGroup(db: Queryable, opCrewId: string, accoun
   )).rows[0]);
 }
 
+async function isAccountBanned(db: Queryable, accountId: string): Promise<boolean> {
+  return Boolean((await db.query(
+    `SELECT 1 FROM bans WHERE account_id=$1 AND (until IS NULL OR until > now()) LIMIT 1`,
+    [accountId],
+  )).rows[0]);
+}
+
+async function isOpenerActiveInOperationGroup(db: Queryable, opCrewId: string, openerAccountId: string): Promise<boolean> {
+  if (await isAccountBanned(db, openerAccountId)) return false;
+  if (!await isAccountInOperationGroup(db, opCrewId, openerAccountId)) return false;
+  if (!opCrewId.startsWith('family:') && !opCrewId.startsWith('solo:')) {
+    // For crew operations, verify the opener still has a living character.
+    const alive = (await db.query(
+      'SELECT 1 FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+      [openerAccountId],
+    )).rows[0];
+    if (!alive) return false;
+  }
+  return true;
+}
+
+async function isAccountOperationGroupLeader(db: Queryable, opCrewId: string, accountId: string, ch: CharacterRecord | null = null): Promise<boolean> {
+  if (opCrewId === `solo:${accountId}`) return true;
+  if (opCrewId.startsWith('solo:')) return false;
+  if (opCrewId.startsWith('family:')) {
+    const gangId = opCrewId.slice('family:'.length);
+    const row = ch
+      ? (await db.query<{ role: string }>(
+          'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2 LIMIT 1',
+          [gangId, ch.id],
+        )).rows[0]
+      : (await db.query<{ role: string }>(
+          `SELECT gm.role FROM gang_members gm
+             JOIN characters c ON c.id = gm.character_id AND c.alive
+            WHERE gm.gang_id=$1 AND c.account_id=$2
+            LIMIT 1`,
+          [gangId, accountId],
+        )).rows[0];
+    return row?.role === 'boss' || row?.role === 'underboss';
+  }
+  return Boolean((await db.query(
+    'SELECT 1 FROM crews WHERE id=$1 AND leader_account=$2 LIMIT 1',
+    [opCrewId, accountId],
+  )).rows[0]);
+}
+
+async function operationGroupHasLivingMembers(db: Queryable, opCrewId: string): Promise<boolean> {
+  if (opCrewId.startsWith('solo:')) {
+    const soloAcct = opCrewId.slice('solo:'.length);
+    return Boolean((await db.query(
+      'SELECT 1 FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+      [soloAcct],
+    )).rows[0]);
+  }
+  if (opCrewId.startsWith('family:')) {
+    const gangId = opCrewId.slice('family:'.length);
+    return Boolean((await db.query(
+      `SELECT 1 FROM gang_members gm
+         JOIN characters c ON c.id = gm.character_id AND c.alive
+        WHERE gm.gang_id=$1
+        LIMIT 1`,
+      [gangId],
+    )).rows[0]);
+  }
+  return Boolean((await db.query(
+    `SELECT 1 FROM crew_members cm
+       JOIN characters c ON c.account_id = cm.account_id AND c.alive
+      WHERE cm.crew_id=$1
+      LIMIT 1`,
+    [opCrewId],
+  )).rows[0]);
+}
+
+export const WORLDGRAPH_OP_STALE_MS = 24 * 60 * 60 * 1000;
+
 async function memberCrewIdsOf(db: Queryable, ch: CharacterRecord): Promise<Set<string>> {
   const ids = new Set<string>([`solo:${ch.account_id}`]);
   const crewRows = (await db.query<{ crew_id: string }>('SELECT crew_id FROM crew_members WHERE account_id=$1', [ch.account_id])).rows;
@@ -2706,7 +2781,25 @@ async function buildOperationSharedBoard(
       'Closes the completed operation and grants each participating role a Quiet Pier Manifest, +150 respect, and a Hot Loot roll.',
     ));
   }
-  if (isLive && isOpener && canActInGroup) {
+  let canCancel = false;
+  if (isLive) {
+    if (canActInGroup) {
+      if (isOpener) {
+        canCancel = true;
+      } else if (await isAccountOperationGroupLeader(db, String(op.crew_id), accountId)) {
+        canCancel = true;
+      } else if (!(await isOpenerActiveInOperationGroup(db, String(op.crew_id), String(op.opened_by_account_id)))) {
+        canCancel = true;
+      }
+    } else if (isOpener) {
+      const hasMembers = await operationGroupHasLivingMembers(db, String(op.crew_id));
+      const otherActiveRoles = [...activeRoleAccounts].filter((a) => a !== accountId);
+      if (!hasMembers || (op.status === 'forming' && otherActiveRoles.length === 0)) {
+        canCancel = true;
+      }
+    }
+  }
+  if (canCancel) {
     actions.push(issuedAction(
       `op:${op.id}:cancel`,
       'Cancel operation & release escrow',
@@ -3178,6 +3271,7 @@ export async function completeWorldGraphOperation(
   ch: CharacterRecord,
   h: ActionContext,
   operationId: unknown,
+  opts: { prelockedCharIds?: ReadonlySet<string> | null } = {},
 ) {
   assertStreetActor(ch, { msgs: { jailed: 'Cannot complete a crew operation from lockup.' } });
   const opId = safeStr(operationId);
@@ -3225,6 +3319,23 @@ export async function completeWorldGraphOperation(
   const missing = def.steps.filter((s) => !doneSet.has(s.id));
   if (missing.length > 0) {
     throw new GameError('operation_incomplete', `Complete all staged steps first (missing: ${missing.map((m) => m.id).join(', ')}).`);
+  }
+
+  // R2-H4-008: Verify every living participating role holder was pre-locked BEFORE world_operations to avoid AB-BA deadlocks.
+  const participantChars = new Map<string, CharacterRecord>();
+  for (const r of activeRoles) {
+    const pAcctId = String(r.account_id);
+    if (pAcctId === accountId) continue;
+    const pRow = (await client.query<CharacterRecord>(
+      'SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+      [pAcctId],
+    )).rows[0];
+    if (pRow) {
+      if (opts?.prelockedCharIds && !opts.prelockedCharIds.has(String(pRow.id))) {
+        throw new GameError('contention', 'The operation crew shifted while completing — try again.');
+      }
+      participantChars.set(pAcctId, pRow);
+    }
   }
 
   const today = dayOf();
@@ -3275,11 +3386,14 @@ export async function completeWorldGraphOperation(
         } catch { /* non-blocking */ }
       } else {
         // D3-007: Resolve current living character (heir) for the participating account rather than stale role.character_id.
-        const pRow = (await client.query<CharacterRecord>(
+        const pRow = participantChars.get(pAcctId) || (await client.query<CharacterRecord>(
           'SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1',
           [pAcctId],
         )).rows[0];
         if (pRow) {
+          if (opts?.prelockedCharIds && !opts.prelockedCharIds.has(String(pRow.id))) {
+            throw new GameError('contention', 'The operation crew shifted while completing — try again.');
+          }
           targetCharId = String(pRow.id);
           const updatedP = (await client.query<CharacterRecord>(
             'UPDATE characters SET respect = respect + 150 WHERE id=$1 AND alive RETURNING id, respect, alive',
@@ -3339,34 +3453,12 @@ export async function completeWorldGraphOperation(
   };
 }
 
-export async function cancelWorldGraphOperation(
+async function releaseOperationEscrowOnCancel(
   client: PoolClientLike,
-  accountId: string,
-  operationId: unknown,
-  ch: CharacterRecord | null = null,
+  opId: string,
+  fallbackAccountId: string,
+  prelockedCharIds: ReadonlySet<string> | null = null,
 ) {
-  const opId = safeStr(operationId);
-  const op = (await client.query<WorldOpRow>(
-    `SELECT * FROM world_operations
-      WHERE id=$1 AND opened_by_account_id=$2 AND status IN ('forming','active')
-      FOR UPDATE`,
-    [opId, accountId],
-  )).rows[0];
-  if (!op) {
-    throw new GameError('operation_unavailable', 'Only the operation opener can cancel an active or forming crew operation.');
-  }
-  if (ch) {
-    const memberIds = await memberCrewIdsOf(client, ch);
-    if (!memberIds.has(String(op.crew_id))) {
-      throw new GameError('operation_unavailable', 'You are no longer a member of the crew or family running this operation.');
-    }
-  }
-  await client.query(
-    `UPDATE world_operations
-        SET status='canceled', canceled_at=now(), close_reason='canceled', updated_at=now()
-      WHERE id=$1`,
-    [opId],
-  );
   const escrows = (await client.query<{
     item_id: string;
     depositor_scope: string;
@@ -3381,22 +3473,27 @@ export async function cancelWorldGraphOperation(
       FOR UPDATE`,
     [opId],
   )).rows;
+  if (prelockedCharIds) {
+    for (const esc of escrows) {
+      if (esc.depositor_scope === 'character' && !prelockedCharIds.has(String(esc.depositor_id))) {
+        throw new GameError('contention', 'Operation escrow shifted while cancelling — try again.');
+      }
+    }
+  }
   const releasedItems: Array<{ id: string; templateId: string; ownerScope: 'account' | 'character'; ownerId: string }> = [];
   for (const esc of escrows) {
     let toScope: 'account' | 'character' = esc.depositor_scope === 'character' ? 'character' : 'account';
     let toId = String(esc.depositor_id);
     if (toScope === 'character') {
-      const liveDep = (await client.query<{ account_id: string }>(
-        'SELECT account_id FROM characters WHERE id=$1 AND alive FOR SHARE',
+      const depRow = (await client.query<{ account_id: string; alive: boolean }>(
+        prelockedCharIds
+          ? 'SELECT account_id, alive FROM characters WHERE id=$1'
+          : 'SELECT account_id, alive FROM characters WHERE id=$1 FOR SHARE',
         [toId],
       )).rows[0];
-      if (!liveDep) {
-        const deadOwner = (await client.query<{ account_id: string }>(
-          'SELECT account_id FROM characters WHERE id=$1',
-          [toId],
-        )).rows[0];
+      if (!depRow || !depRow.alive) {
         toScope = 'account';
-        toId = String(deadOwner?.account_id || accountId);
+        toId = String(depRow?.account_id || fallbackAccountId);
       }
     }
     await client.query('DELETE FROM operation_escrow WHERE item_id=$1 AND operation_id=$2', [esc.item_id, opId]);
@@ -3425,13 +3522,144 @@ export async function cancelWorldGraphOperation(
     );
     releasedItems.push({ id: String(esc.item_id), templateId: String(esc.template_id), ownerScope: toScope, ownerId: toId });
   }
+  return releasedItems;
+}
+
+export async function cancelWorldGraphOperation(
+  client: PoolClientLike,
+  accountId: string,
+  operationId: unknown,
+  ch: CharacterRecord | null = null,
+  opts: { prelockedCharIds?: ReadonlySet<string> | null; systemSweep?: boolean; closeReason?: string } = {},
+) {
+  const opId = safeStr(operationId);
+  const op = (await client.query<WorldOpRow>(
+    `SELECT * FROM world_operations
+      WHERE id=$1 AND status IN ('forming','active')
+      FOR UPDATE`,
+    [opId],
+  )).rows[0];
+  if (!op) {
+    throw new GameError('operation_unavailable', 'That crew operation is no longer active or forming.');
+  }
+  const opCrewId = String(op.crew_id);
+  const isOpener = String(op.opened_by_account_id) === accountId;
+  let authorized = Boolean(opts?.systemSweep);
+  if (!authorized) {
+    if (!ch) {
+      // Dead-character historical escrow recovery: opener only (validated by route).
+      authorized = isOpener;
+    } else {
+      const memberIds = await memberCrewIdsOf(client, ch);
+      const inGroup = memberIds.has(opCrewId);
+      if (inGroup) {
+        if (isOpener) {
+          authorized = true;
+        } else if (await isAccountOperationGroupLeader(client, opCrewId, accountId, ch)) {
+          authorized = true;
+        } else if (!(await isOpenerActiveInOperationGroup(client, opCrewId, String(op.opened_by_account_id)))) {
+          authorized = true;
+        }
+      } else if (isOpener) {
+        const groupHasMembers = await operationGroupHasLivingMembers(client, opCrewId);
+        const roleRows = (await client.query<{ account_id: string }>(
+          'SELECT account_id FROM world_operation_roles WHERE operation_id=$1',
+          [op.id],
+        )).rows;
+        let otherActiveRoles = 0;
+        for (const r of roleRows) {
+          const rAcct = String(r.account_id);
+          if (rAcct !== accountId && await isAccountInOperationGroup(client, opCrewId, rAcct)) {
+            otherActiveRoles++;
+          }
+        }
+        const stale = Date.now() - new Date(op.updated_at).getTime() >= WORLDGRAPH_OP_STALE_MS;
+        if (!groupHasMembers || stale || (op.status === 'forming' && otherActiveRoles === 0)) {
+          authorized = true;
+        }
+      }
+    }
+  }
+  if (!authorized) {
+    throw new GameError('operation_unavailable', 'Only the operation opener, crew/family leader, or a remaining member after the opener departs can cancel this operation.');
+  }
+  await client.query(
+    `UPDATE world_operations
+        SET status='canceled', canceled_at=now(), close_reason='canceled', updated_at=now()
+      WHERE id=$1`,
+    [opId],
+  );
+  const releasedItems = await releaseOperationEscrowOnCancel(
+    client,
+    opId,
+    String(op.opened_by_account_id || accountId),
+    opts?.prelockedCharIds || null,
+  );
   return {
     ok: true,
     op: 'worldgraph_op_cancel',
     operationId: opId,
     status: 'canceled',
+    ...(opts?.systemSweep ? { expired: true } : {}),
     ...(releasedItems.length ? { releasedItems } : {}),
   };
+}
+
+export async function sweepStaleWorldGraphOperations(
+  pool: DbPool,
+  ttlMs = WORLDGRAPH_OP_STALE_MS,
+): Promise<{ swept: number; releasedItems: number }> {
+  const cutoff = new Date(Date.now() - Math.max(60_000, Math.floor(ttlMs)));
+  const staleOps = (await pool.query<{ id: string; opened_by_account_id: string }>(
+    `SELECT id, opened_by_account_id
+       FROM world_operations
+      WHERE status IN ('forming','active') AND updated_at <= $1
+      ORDER BY updated_at ASC
+      LIMIT 50`,
+    [cutoff],
+  )).rows;
+  let swept = 0;
+  let releasedItems = 0;
+  for (const row of staleOps) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const escChars = (await client.query<{ depositor_id: string }>(
+        `SELECT DISTINCT depositor_id
+           FROM operation_escrow
+          WHERE operation_id=$1 AND depositor_scope='character'`,
+        [row.id],
+      )).rows;
+      const charIds = [...new Set(escChars.map((r) => String(r.depositor_id)).filter(Boolean))].sort();
+      for (const cid of charIds) {
+        await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+      }
+      const prelockedCharIds = new Set(charIds);
+      const stillStale = (await client.query<{ id: string }>(
+        `SELECT id FROM world_operations WHERE id=$1 AND status IN ('forming','active') AND updated_at <= $2 FOR UPDATE`,
+        [row.id, cutoff],
+      )).rows[0];
+      if (!stillStale) {
+        await client.query('COMMIT');
+        continue;
+      }
+      const res = await cancelWorldGraphOperation(client, String(row.opened_by_account_id), row.id, null, {
+        prelockedCharIds,
+        systemSweep: true,
+      });
+      await client.query('COMMIT');
+      swept++;
+      releasedItems += Array.isArray(res.releasedItems) ? res.releasedItems.length : 0;
+    } catch (e: unknown) {
+      await client.query('ROLLBACK').catch(() => {});
+      if (!(e instanceof GameError && e.code === 'contention')) {
+        console.error('[sweepStaleWorldGraphOperations]', row.id, (e as Error)?.message || e);
+      }
+    } finally {
+      client.release();
+    }
+  }
+  return { swept, releasedItems };
 }
 
 export async function cityOpportunitiesBoard(db: Queryable, ch: CharacterRecord, acct: Record<string, unknown> | null, owned: OwnedState) {
@@ -3658,48 +3886,45 @@ const NEUTRAL_HOME_PREP_BUFF: ActiveHomePrepBuff = Object.freeze({
   furnishings: [],
 });
 
-export async function activeHomePrepBuffOf(
-  db: DbPool | PoolClientLike | Queryable,
-  characterId: string,
-  accountId?: string | null,
+export interface HomePrepBuffRow {
+  readonly activity_id?: string | null;
+  readonly puzzle_id: string;
+  readonly expires_at: string | Date;
+  readonly activity_layout_json?: unknown;
+  readonly layout_json?: unknown;
+  readonly home_district?: string | null;
+  readonly deed_level?: string | number | null;
+  readonly snapshot_props?: string | null;
+}
+
+export function computeHomePrepBuffFromRow(
+  buff: HomePrepBuffRow | null | undefined,
+  compoundSynergy: { active?: boolean; prepCrimeOddsBonus?: number } | null = null,
   nowTs: Date = new Date(),
-): Promise<ActiveHomePrepBuff> {
-  const cid = safeStr(characterId);
-  if (!cid) return NEUTRAL_HOME_PREP_BUFF;
-  const buff = (await db.query<{
-    activity_id: string;
-    puzzle_id: string;
-    expires_at: string | Date;
-    activity_layout_json: unknown;
-    home_district: string | null;
-    deed_level: string | number | null;
-  }>(
-    `SELECT b.activity_id, b.puzzle_id, b.expires_at,
-            a.layout_json AS activity_layout_json,
-            sd.district AS home_district,
-            COALESCE(du.level, 0)::int AS deed_level
-       FROM city_home_prep_buffs b
-       LEFT JOIN city_home_activities a ON a.id = b.activity_id
-       LEFT JOIN street_deeds sd ON sd.name_lc = a.home_key AND sd.onchain_token_id IS NULL
-       LEFT JOIN deed_upgrades du ON du.deed_name = sd.name
-      WHERE b.character_id=$1 AND b.expires_at > $2
-      LIMIT 1`,
-    [cid, nowTs],
-  )).rows[0];
+): ActiveHomePrepBuff {
   if (!buff) return NEUTRAL_HOME_PREP_BUFF;
-  const furnishings = safeParseFurnishings(buff.activity_layout_json);
-  const buffBonuses = computeHomeRoomBonuses(furnishings, buff.home_district ? String(buff.home_district) : null);
-  const compoundSynergy = accountId ? await compoundSynergyOf(db, accountId) : null;
-  const deedLevel = Math.max(0, Math.min(5, Math.floor(Number(buff.deed_level || 0))));
-  const deedPrepBonus = computeDeedFootprint(deedLevel > 0, deedLevel).homePrepBonus;
-  const crimeOddsBonus = Math.round((0.05 + (compoundSynergy?.active ? compoundSynergy.prepCrimeOddsBonus : 0) + deedPrepBonus) * 10000) / 10000;
-  const heistOddsBonus = Math.round((0.05 + buffBonuses.heistPrepBonus + deedPrepBonus) * 10000) / 10000;
   const expiresMs = new Date(buff.expires_at).getTime();
+  if (!Number.isFinite(expiresMs) || expiresMs <= nowTs.getTime()) return NEUTRAL_HOME_PREP_BUFF;
+  const furnishings = safeParseFurnishings(buff.activity_layout_json ?? buff.layout_json);
+  const buffBonuses = computeHomeRoomBonuses(furnishings, buff.home_district ? String(buff.home_district) : null);
+  let resolvedLevel: number | null = null;
+  if (buff.snapshot_props) {
+    try {
+      const parsed = JSON.parse(String(buff.snapshot_props)) as { deedLevel?: unknown };
+      if (typeof parsed?.deedLevel === 'number' && Number.isFinite(parsed.deedLevel)) {
+        resolvedLevel = parsed.deedLevel;
+      }
+    } catch { /* fallback to joined MAX(du.level) */ }
+  }
+  const deedLevel = Math.max(0, Math.min(5, Math.floor(Number(resolvedLevel ?? buff.deed_level ?? 0))));
+  const deedPrepBonus = computeDeedFootprint(deedLevel > 0, deedLevel).homePrepBonus;
+  const crimeOddsBonus = Math.round((0.05 + (compoundSynergy?.active ? Number(compoundSynergy.prepCrimeOddsBonus || 0) : 0) + deedPrepBonus) * 10000) / 10000;
+  const heistOddsBonus = Math.round((0.05 + buffBonuses.heistPrepBonus + deedPrepBonus) * 10000) / 10000;
   return {
     active: true,
-    activityId: String(buff.activity_id),
-    puzzleId: String(buff.puzzle_id),
-    expiresAt: new Date(buff.expires_at).toISOString(),
+    activityId: buff.activity_id ? String(buff.activity_id) : null,
+    puzzleId: String(buff.puzzle_id || ''),
+    expiresAt: new Date(expiresMs).toISOString(),
     remainingSeconds: Math.max(0, Math.ceil((expiresMs - nowTs.getTime()) / 1000)),
     crimeOddsBonus,
     heistOddsBonus,
@@ -3708,6 +3933,41 @@ export async function activeHomePrepBuffOf(
     deedPrepBonus,
     furnishings,
   };
+}
+
+export async function activeHomePrepBuffOf(
+  db: DbPool | PoolClientLike | Queryable,
+  characterId: string,
+  accountId?: string | null,
+  nowTs: Date = new Date(),
+): Promise<ActiveHomePrepBuff> {
+  const cid = safeStr(characterId);
+  if (!cid) return NEUTRAL_HOME_PREP_BUFF;
+  const buff = (await db.query<HomePrepBuffRow>(
+    `SELECT b.activity_id, b.puzzle_id, b.expires_at,
+            a.layout_json AS activity_layout_json,
+            sd.district AS home_district,
+            COALESCE((
+              SELECT MAX(du.level)
+                FROM deed_upgrades du
+               WHERE du.deed_name = sd.name
+            ), 0)::int AS deed_level,
+            t.props AS snapshot_props
+       FROM city_home_prep_buffs b
+       JOIN city_home_activities a ON a.id = b.activity_id
+       JOIN street_deeds sd
+         ON sd.name_lc = a.home_key
+        AND sd.home_authority_token = a.authority_token
+        AND sd.onchain_token_id IS NULL
+       LEFT JOIN telemetry t ON t.id = ('home_prep_snap:' || b.character_id || ':' || b.activity_id)
+      WHERE b.character_id=$1 AND b.expires_at > $2
+      ORDER BY b.created_at DESC
+      LIMIT 1`,
+    [cid, nowTs],
+  )).rows[0];
+  if (!buff) return NEUTRAL_HOME_PREP_BUFF;
+  const compoundSynergy = accountId ? await compoundSynergyOf(db, accountId) : null;
+  return computeHomePrepBuffFromRow(buff, compoundSynergy, nowTs);
 }
 
 export const HOME_PUZZLE_IDS = Object.freeze([
@@ -4256,6 +4516,24 @@ export async function solveHomeActivity(ch: CharacterRecord, activityId: DomainV
       [ch.id, act.id, act.puzzle_id, expiresAt],
     );
   }
+  const snapLvlRow = (await client.query<{ deed_level: string | number }>(
+    `SELECT COALESCE(MAX(du.level), 0)::int AS deed_level
+       FROM street_deeds sd
+       LEFT JOIN deed_upgrades du ON du.deed_name = sd.name
+      WHERE sd.name_lc=$1 AND sd.home_authority_token=$2 AND sd.onchain_token_id IS NULL`,
+    [act.home_key, act.authority_token],
+  )).rows[0];
+  const snapDeedLevel = Math.max(0, Math.min(5, Math.floor(Number(snapLvlRow?.deed_level || 0))));
+  await client.query(
+    `INSERT INTO telemetry (id, account_id, event, props, at)
+     VALUES ($1, $2, 'home_prep_snap', $3, now())
+     ON CONFLICT (id) DO UPDATE SET props=EXCLUDED.props, at=now()`,
+    [
+      `home_prep_snap:${ch.id}:${act.id}`,
+      ch.account_id,
+      JSON.stringify({ deedLevel: snapDeedLevel, authorityToken: act.authority_token }),
+    ],
+  );
   const actFurnishings = safeParseFurnishings(act.layout_json);
   const actBonuses = computeHomeRoomBonuses(actFurnishings, String(act.district));
   const today = dayOf();

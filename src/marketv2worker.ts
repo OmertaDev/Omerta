@@ -57,7 +57,10 @@ export function marketV2WorkerConfig(opts: { readFile?: (p: string) => Buffer } 
   const coreJobs = (manifest.jobs || []).filter((j: { kind?: string }) => typeof j.kind === 'string' && !j.kind.startsWith('eth_'));
   if (!coreJobs.length) throw problem('market_v2_manifest_no_core_jobs');
   if (!/^postgres(?:ql)?:\/\//.test(process.env.DATABASE_URL || '')) throw problem('postgres_required');
-  return { enabled: true as const, manifest };
+  const filteredManifest = process.env.ETH_REWARDS_AUTOMATION_ENABLED === 'on'
+    ? { ...manifest, jobs: coreJobs }
+    : manifest;
+  return { enabled: true as const, manifest: filteredManifest };
 }
 
 export function marketV2WorkerCredentials() {

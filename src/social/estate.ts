@@ -1,13 +1,13 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from '../types.ts';
 // Death — the estate, the grudges it settles, and the blood feuds it swears.
-import { GameError, bus, cleanText, ledger, notify, npcTier, bumpStanding } from '../game.ts';
+import { GameError, assertAccountNotBleeding, bus, cleanText, ledger, notify, npcTier, bumpStanding } from '../game.ts';
 import { checkpointCasinoOwnerRemoval } from '../casinorakeback.ts';
 import { rememberedSkills } from '../skills.ts';
 import { BLOODLINE, CONSTANTS, M3, LOAN, levelOf, dayOf, seasonIdxOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, endgameMilestonesOf, dynastyCrownPerksOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf, hospitalized, jailed, safeHoused, witproActive, usd } from '../rules.ts';
 import { abandonRaidsAtDeath } from '../world.ts';
 import { voidListingsAtDeath, burnBidsAtDeath } from '../market.ts';
 import { voidLoansAtDeath, settleCollateralLoanRequestsAtDeath } from '../loans.ts';
-import { refundOpenAuctionBidsAtDeath } from '../auction.ts';
+import { claimPendingCashAuctionRelics, refundOpenAuctionBidsAtDeath, settleCashAuctionBidsAtDeath } from '../auction.ts';
 import { voidFavorsAtDeath } from '../favors.ts';
 import { wipeSpeakeasyAtDeath } from '../speakeasy.ts';
 import { wipeRingAtDeath } from '../ring.ts';
@@ -123,6 +123,39 @@ export async function clearInboundPointers(client: PoolClientLike, charId: Domai
   await client.query('DELETE FROM npc_hits WHERE payer=$1 OR target=$1', [charId]);
 }
 
+export async function cancelQueuedWithdrawalsAtDeath(
+  client: PoolClientLike,
+  accountId: DomainValue,
+  acct: DomainValue,
+  h: DomainValue,
+): Promise<number> {
+  const peek = (await client.query(
+    "SELECT id FROM vouchers WHERE account_id=$1 AND kind='omr' AND status='queued' LIMIT 1",
+    [accountId],
+  )).rows[0];
+  if (!peek) return 0;
+  await client.query('SELECT id FROM chain_reserve WHERE id=1 FOR UPDATE');
+  const queued = (await client.query(
+    "SELECT id, amount FROM vouchers WHERE account_id=$1 AND kind='omr' AND status='queued' ORDER BY id ASC FOR UPDATE",
+    [accountId],
+  )).rows;
+  let refunded = 0;
+  const ledgerFn = typeof h?.ledger === 'function' ? h.ledger : ledger;
+  for (const v of queued) {
+    const amt = Number(v.amount || 0);
+    await client.query("UPDATE vouchers SET status='cancelled' WHERE id=$1", [v.id]);
+    if (amt > 0) {
+      acct.omr = Number(acct.omr) + amt;
+      refunded += amt;
+      const refundTxId = await ledgerFn(client, { accountId, currency: 'omr', amount: amt, reason: 'withdraw:omr' });
+      if (refundTxId) {
+        await client.query('UPDATE transactions SET at = $2 WHERE id = $1', [refundTxId, new Date(0)]);
+      }
+    }
+  }
+  return refunded;
+}
+
 export async function runEstate(client: PoolClientLike, h: DomainValue, victim: DomainValue, killerName: DomainValue, opts: DomainValue = {}) {
   await checkpointCasinoOwnerRemoval(client, victim.id);
   const originalVictim = (await client.query('SELECT account_id,alive,generation FROM characters WHERE id=$1', [victim.id])).rows[0];
@@ -173,12 +206,34 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   acct.prestige = Number(acct.prestige) + legacy;
   if (!isVoluntaryRetire) acct.deaths = Number(acct.deaths) + 1;
   const estateLootRate = opts.loot ? Math.min(0.5, M3.CASH_LOOT_RATE * (seasonModOf().lootMult || 1) * (opts.bloodOathMult || 1)) : 0;
-  // Wave 27 #37 + Wave 28 #48 + D3-003/D4-001: Refund/settle open collateral_loan_requests and live auction/consignment bids
-  // BEFORE computing violent deathDuty OR voluntary Elder retireDuty so bids cannot shelter $OMR from either sink.
+  // Wave 27 #37 + Wave 28 #48 + D3-003/D4-001 + R2-H1-001/002 + R2-H2-004 + R2-H3-003:
+  // Refund/settle open collateral_loan_requests, live cash_auctions, live auctions/consignments,
+  // and queued unsigned $OMR withdrawal vouchers BEFORE computing killer loot, violent deathDuty,
+  // or voluntary Elder retireDuty/estate tax so none can shelter cash or $OMR across death/retirement.
   await settleCollateralLoanRequestsAtDeath(client, victim.id, h, opts.killerCh, estateLootRate);
+  await settleCashAuctionBidsAtDeath(
+    client,
+    victim,
+    h,
+    isVoluntaryRetire ? null : opts.killerCh,
+    isVoluntaryRetire ? 0 : estateLootRate,
+  );
   await refundOpenAuctionBidsAtDeath(client, victim.account_id, acct);
+  const queuedOmrRefunded = await cancelQueuedWithdrawalsAtDeath(client, victim.account_id, acct, h);
+  if (queuedOmrRefunded > 0 && !isVoluntaryRetire && opts.killerCh && opts.loot && lvl >= (M3.LOOT_MIN_LVL || 0) && h.acct) {
+    const seasonLootMult = seasonModOf().lootMult || 1;
+    const idleRate = Math.min(1, M3.OMR_LOOT_IDLE * seasonLootMult);
+    const queuedLoot = Math.min(Number(acct.omr || 0), Math.floor(queuedOmrRefunded * idleRate));
+    if (queuedLoot > 0) {
+      acct.omr = Number(acct.omr) - queuedLoot;
+      h.acct.omr = Number(h.acct.omr) + queuedLoot;
+      await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: queuedLoot, reason: 'whack:loot', counterparty: victim.id });
+      await h.ledger(client, { accountId: victim.account_id, currency: 'omr', amount: -queuedLoot, reason: 'whack:loot', counterparty: opts.killerCh.id });
+    }
+  }
   let omrDutyPaid = 0;
   if (!isVoluntaryRetire) {
+    // Violent / non-looted death: staked $OMR remains exempt from 25% death:duty per design (docs/WIKI.md:2883).
     const dutyLiquid = Number(acct.omr), dutyUnbond = Number(acct.unbonding || 0);
     const deathDuty = Math.floor((dutyLiquid + dutyUnbond) * (M3.DEATH_DUTY_RATE || 0));
     if (deathDuty > 0) {
@@ -189,14 +244,26 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
       await h.ledger(client, { accountId: victim.account_id, currency: 'omr', amount: -deathDuty, reason: 'death:duty' });
     }
   } else {
-    // Voluntary Elder Retirement pays a reduced 10% $OMR Tribute (vs 25% violent Death Duty) so dynastic retirement
-    // never becomes a permanent zero-burn shelter around the $OMR sink.
-    const dutyLiquid = Number(acct.omr), dutyUnbond = Number(acct.unbonding || 0);
-    const retireDuty = Math.floor((dutyLiquid + dutyUnbond) * (M3.RETIRE_OMR_DUTY_RATE || 0));
+    // Voluntary Elder Retirement (R2-H3-003): include acct.staked in the 10% RETIRE_OMR_DUTY_RATE base
+    // (liquid -> unbonding -> staked) so 0%-fee stake -> retire -> unstake cannot bypass retirement tribute.
+    const dutyLiquid = Number(acct.omr || 0);
+    const dutyUnbond = Number(acct.unbonding || 0);
+    const dutyStaked = Number(acct.staked || 0);
+    const retireDuty = Math.floor((dutyLiquid + dutyUnbond + dutyStaked) * (M3.RETIRE_OMR_DUTY_RATE || 0));
     if (retireDuty > 0) {
-      const fromLiquid = Math.min(dutyLiquid, retireDuty);
+      let rem = retireDuty;
+      const fromLiquid = Math.min(dutyLiquid, rem);
       acct.omr = dutyLiquid - fromLiquid;
-      if (retireDuty > fromLiquid) acct.unbonding = dutyUnbond - (retireDuty - fromLiquid);
+      rem -= fromLiquid;
+      if (rem > 0) {
+        const fromUnbond = Math.min(dutyUnbond, rem);
+        acct.unbonding = dutyUnbond - fromUnbond;
+        rem -= fromUnbond;
+      }
+      if (rem > 0) {
+        const fromStaked = Math.min(dutyStaked, rem);
+        acct.staked = dutyStaked - fromStaked;
+      }
       omrDutyPaid = retireDuty;
       await h.ledger(client, { accountId: victim.account_id, currency: 'omr', amount: -retireDuty, reason: 'death:duty' });
     }
@@ -408,10 +475,17 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     await client.query('DELETE FROM bodyguard_escrow WHERE principal_id=$1', [victim.id]);
     if (bAmt > 0) await h.ledger(client, { characterId: null, currency: 'cash', amount: -bAmt, reason: 'bodyguard:escrow:death', counterparty: victim.id });
   }
+  const prelockedDeathChars: ReadonlySet<string> | null = opts?.prelockedCharIds || null;
   const bgGuarding = (await client.query(
     'SELECT principal_id, bonus FROM bodyguard_escrow WHERE guard_id=$1 ORDER BY principal_id FOR UPDATE',
     [victim.id],
   )).rows;
+  for (const row of bgGuarding) {
+    const pid = String(row.principal_id || '');
+    if (prelockedDeathChars && pid && pid !== String(victim.id) && (!opts.killerCh || pid !== String(opts.killerCh.id)) && !prelockedDeathChars.has(pid)) {
+      throw new GameError('contention', 'Estate bodyguard counterparties shifted — retry.');
+    }
+  }
   for (const row of bgGuarding) {
     const bAmt = Math.max(0, Math.floor(Number(row.bonus || 0)));
     await client.query('DELETE FROM bodyguard_escrow WHERE principal_id=$1', [row.principal_id]);
@@ -566,6 +640,19 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
       WHERE account_id=$1 AND onchain_token_id IS NULL`,
     [victim.account_id, uid()],
   );
+  // Defense-in-depth (R2-H1-016): clear stale home prep buffs belonging to or hosted by the deceased character.
+  await client.query(
+    `DELETE FROM city_home_prep_buffs
+      WHERE character_id=$1
+         OR activity_id IN (SELECT id FROM city_home_activities WHERE host_character_id=$1)`,
+    [victim.id],
+  );
+  // R2-H3-012: terminate any active Daily Caper run belonging to the dying/retiring character.
+  await client.query(
+    `UPDATE daily_caper_runs SET status='busted', finished_at=now()
+      WHERE account_id=$1 AND character_id=$2 AND status='active'`,
+    [victim.account_id, victim.id],
+  );
 
   // Forfeit ALL feud tribute escrows posted by the dying/retiring account (not only the killer pair) so feud escrow cannot act as a death-proof cash vault.
   await client.query(
@@ -648,6 +735,22 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   await clearInboundPointers(client, victim.id, victim.account_id);
   await wipeSpeakeasyAtDeath(client, victim.id);
   await wipeRingAtDeath(client, victim.id, h);
+  if (prelockedDeathChars) {
+    const boutBettors = (await client.query(
+      `SELECT DISTINCT bb.bettor_char
+         FROM boxing_bets bb
+         JOIN boxing_bouts o ON o.id = bb.bout_id
+         JOIN characters c ON c.id = bb.bettor_char AND c.alive
+        WHERE o.status='booked' AND (o.a_char=$1 OR o.b_char=$1)`,
+      [victim.id],
+    )).rows;
+    for (const bb of boutBettors) {
+      const cid = String(bb.bettor_char || '');
+      if (cid && cid !== String(victim.id) && (!opts.killerCh || cid !== String(opts.killerCh.id)) && !prelockedDeathChars.has(cid)) {
+        throw new GameError('contention', 'Booked bout bettors shifted — retry.');
+      }
+    }
+  }
   await cancelMainEventsAtDeath(client, victim.id, opts.killerCh);
   await wipeFighterAtDeath(client, victim.id);
   await client.query('DELETE FROM convoy_ambushes WHERE convoy_id IN (SELECT id FROM convoys WHERE owner_character=$1)', [victim.id]);
@@ -678,15 +781,18 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   for (const e of escrowed)
     await h.ledger(client, { currency: e.item_kind, amount: -Number(e.q), reason: 'death:escrow', counterparty: victim.id });
   await client.query('DELETE FROM listings WHERE seller_character=$1', [victim.id]);
-  // F097: Lock standing market_listings bidders in sorted characters.id ASC order before voidListingsAtDeath locks market_listings.
-  const prelockedDeathChars: ReadonlySet<string> | null = opts?.prelockedCharIds || null;
+  // F097 / R2-H4-005: Verify pre-locked standing market_listings bidders (fail closed on contention when prelockedCharIds provided).
   const openListingBidders = (await client.query(
     "SELECT DISTINCT bidder FROM market_listings WHERE seller_character=$1 AND status IN ('live','expired') AND bidder IS NOT NULL ORDER BY bidder ASC",
     [victim.id],
   )).rows.map((r: { bidder?: unknown }) => String(r.bidder));
   for (const bid of openListingBidders) {
     if (bid === String(victim.id) || (opts.killerCh && bid === String(opts.killerCh.id))) continue;
-    if (!prelockedDeathChars || !prelockedDeathChars.has(bid)) {
+    if (prelockedDeathChars) {
+      if (!prelockedDeathChars.has(bid)) {
+        throw new GameError('contention', 'Market listing bidders shifted — retry.');
+      }
+    } else {
       await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [bid]);
     }
   }
@@ -739,7 +845,11 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     ...(opts.killerCh?.id ? [String(opts.killerCh.id)] : []),
   ]);
   for (const cid of [...externalCharIds].filter((id) => !skipEstateCharIds.has(id)).sort()) {
-    if (!prelockedDeathChars || !prelockedDeathChars.has(cid)) {
+    if (prelockedDeathChars) {
+      if (!prelockedDeathChars.has(cid)) {
+        throw new GameError('contention', 'Estate counterparties shifted — retry.');
+      }
+    } else {
       await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
     }
   }
@@ -953,7 +1063,7 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
       if (!victim.is_npc && gRow && !gRow.npc_flag && mRows.length === 1 && victim.will_business_kind) {
         inheritSoloGangId = gRow.id;
         report.kept.family = gRow.name;
-        // Wave 26 #8: Solo-gang inheritance cannot act as a tax-free death vault for cash, $OMR, or ammo.
+        // Wave 26 #8 + R2-H3-007: Solo-gang inheritance cannot act as a tax-free death/retirement vault for cash, $OMR, or ammo.
         const gCash = Math.max(0, Math.floor(Number(gRow.treasury || 0)));
         const gOmr = Math.max(0, Number(gRow.omr_reserve || 0));
         const gAmmo = Math.max(0, Math.floor(Number(gRow.ammo_bank || 0)));
@@ -961,9 +1071,9 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
           ? Math.floor(gCash * 0.35)
           : Math.max(0, gCash - 250_000);
         const omrBurn = isVoluntaryRetire
-          ? 0
+          ? Math.floor(gOmr * (M3.RETIRE_OMR_DUTY_RATE || 0))
           : Math.floor(gOmr * (M3.DEATH_DUTY_RATE || 0));
-        const ammoBurn = isVoluntaryRetire ? 0 : gAmmo;
+        const ammoBurn = gAmmo;
         if (cashBurn > 0 || omrBurn > 0 || ammoBurn > 0) {
           await client.query(
             'UPDATE gangs SET treasury = treasury - $2, omr_reserve = omr_reserve - $3, ammo_bank = ammo_bank - $4 WHERE id=$1',
@@ -1157,6 +1267,13 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     await h.ledger(client, { characterId: heirId, currency: 'cash', amount: trustCarry, reason: 'death:trust', counterparty: victim.id });
     report.kept.trustBank = trustCarry;
   }
+  if (!victim.is_npc) {
+    const heirRow = (await client.query('SELECT * FROM characters WHERE id=$1', [heirId])).rows[0] as CharacterRecord | undefined;
+    if (heirRow) {
+      const relicRes = await claimPendingCashAuctionRelics(client, heirRow, !acct.agent_flag);
+      if (relicRes.claimed > 0) report.kept.claimedRelicCrates = relicRes.claimed;
+    }
+  }
   const keptImmortal = (await client.query(
     `UPDATE character_hot_loot
         SET character_id=$2, equipped=false, listed=false
@@ -1298,7 +1415,16 @@ function defaultHeirName(currentName: string, nextGen: number): string {
   return `${trimmedBase} ${suffix}`.slice(0, 24);
 }
 
-export async function retireElder(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function retireElder(
+  ch: CharacterRecord,
+  body: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  prelockedArg?: ReadonlySet<string> | { prelockedCharIds?: ReadonlySet<string> | null } | null,
+) {
+  const prelockedCharIds: ReadonlySet<string> | null = prelockedArg instanceof Set
+    ? prelockedArg
+    : (prelockedArg && typeof prelockedArg === 'object' && 'prelockedCharIds' in prelockedArg ? (prelockedArg.prelockedCharIds || null) : null);
   const lvl = levelOf(Number(ch.respect));
   if (lvl < 40) throw new GameError('level', 'Only a made Elder of Level 40 or higher may step down cleanly.');
   if (jailed(ch)) throw new GameError('jailed', 'Cannot retire from lockup.');
@@ -1330,6 +1456,16 @@ export async function retireElder(ch: CharacterRecord, body: DomainValue, client
   )).rows[0];
   if (openMainEvent) {
     throw new GameError('booked', 'Wait until your booked Main Event settles before retiring.');
+  }
+  const pendingWithdraw = (await client.query(
+    `SELECT 1 FROM vouchers
+      WHERE account_id=$1 AND kind='omr'
+        AND (status='queued' OR (status='signed' AND deadline > EXTRACT(EPOCH FROM now())))
+      LIMIT 1`,
+    [ch.account_id],
+  )).rows[0];
+  if (pendingWithdraw) {
+    throw new GameError('pending_withdraw', 'Cancel or settle your pending $OMR withdrawal voucher before retiring.');
   }
 
   const nextGen = Number(ch.generation || 1) + 1;
@@ -1392,12 +1528,14 @@ export async function retireElder(ch: CharacterRecord, body: DomainValue, client
     retireCarry: carry,
     retireTax: estateTax,
     disciplineEchoMult: 0.35,
+    ...(prelockedCharIds ? { prelockedCharIds } : {}),
   });
   await client.query(
-    'UPDATE account_persistent SET retired_elders = COALESCE(retired_elders, 0) + 1, prestige = $2, omr = $3, unbonding = $4 WHERE account_id=$1',
-    [ch.account_id, Number(acct.prestige || 0), Number(acct.omr || 0), Number(acct.unbonding || 0)],
+    'UPDATE account_persistent SET retired_elders = COALESCE(retired_elders, 0) + 1, prestige = $2, omr = $3, unbonding = $4, staked = $5 WHERE account_id=$1',
+    [ch.account_id, Number(acct.prestige || 0), Number(acct.omr || 0), Number(acct.unbonding || 0), Number(acct.staked || 0)],
   );
   bus.emit('streets', { type: 'elder_retired', elder: retiredName, heir: heirName, level: lvl });
+  const totalEstate = res.retireCarry + res.estateTax;
   return {
     ok: true,
     op: 'dynasty_retire',
@@ -1406,8 +1544,8 @@ export async function retireElder(ch: CharacterRecord, body: DomainValue, client
     heirId: res.heirId,
     heirName,
     generation: nextGen,
-    totalEstate: res.retireCarry + res.estateTax,
-    preWillEstate,
+    totalEstate,
+    preWillEstate: Math.max(preWillEstate, totalEstate + (res.willedTaxPaid || 0)),
     ...(res.willedTaxPaid > 0 ? { willedTaxPaid: res.willedTaxPaid } : {}),
     carry: res.retireCarry,
     estateTax: res.estateTax,
@@ -1438,6 +1576,7 @@ const activeFeudBetween = async (client: PoolClientLike, a: DomainValue, b: Doma
 export async function proposePeace(ch: CharacterRecord, targetId: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
   const t = await acctOfTarget(client, targetId);
   if (!t) throw new GameError('no_target', 'Nobody by that name.');
+  await assertAccountNotBleeding(client, t.account_id, "They're bleeding out — wait until the street settles.");
   if (t.account_id === ch.account_id) throw new GameError('self', 'You are not at war with yourself.');
   const rawTribute = opts?.tributeCash !== undefined && opts?.tributeCash !== null ? Number(opts.tributeCash) : 0;
   if (!Number.isFinite(rawTribute) || rawTribute < 0 || rawTribute > 100_000_000) {
@@ -1558,6 +1697,7 @@ export async function acceptPeace(
   if (witproActive(ch)) throw new GameError('witpro', 'Cannot sit down for peace under marshal protection.');
   const t = await acctOfTarget(client, targetId);
   if (!t) throw new GameError('no_target', 'Nobody by that name.');
+  await assertAccountNotBleeding(client, t.account_id, "They're bleeding out — wait until the street settles.");
   if (!(await activeFeudBetween(client, ch.account_id, t.account_id))) {
     throw new GameError('no_feud', 'No active blood feud between your lines to settle.');
   }

@@ -218,10 +218,10 @@ export async function sweepOverextendedTurf(pool: DbPool) {
   return { chipped, notified };
 }
 
-// Wave 10: Daily quadratic Protection Payroll for multi-district hegemony (2+ districts) + Act II/III Cartel counter-raids.
-export async function sweepTurfPayrollAndCartels(pool: DbPool, opts: { force?: boolean } = {}) {
+// Wave 10: Daily quadratic Protection Payroll for multi-district hegemony (2+ districts) + Act II/III/IV Cartel counter-raids.
+export async function sweepTurfPayrollAndCartels(pool: DbPool, opts: { force?: boolean; day?: number } = {}) {
   const nowMs = Date.now();
-  const today = dayOf();
+  const today = opts.day !== undefined ? Math.floor(Number(opts.day)) : dayOf();
   let payrollPaid = 0;
   let payrollBurned = 0;
   let delinquentDecayed = 0;
@@ -258,9 +258,17 @@ export async function sweepTurfPayrollAndCartels(pool: DbPool, opts: { force?: b
       )).rows[0];
       if (!g) { await client.query('COMMIT'); continue; }
       const lastMs = g.turf_payroll_at ? new Date(g.turf_payroll_at).getTime() : 0;
-      if (!opts.force && lastMs > 0 && nowMs - lastMs < 24 * 3600 * 1000) {
-        await client.query('COMMIT');
-        continue;
+      if (!opts.force) {
+        if (lastMs === 0) {
+          // Newly crossed >= MIN_DISTRICTS: grant initial 24h billing grace period before first payroll/decay.
+          await client.query('UPDATE gangs SET turf_payroll_at = now() WHERE id=$1', [g.id]);
+          await client.query('COMMIT');
+          continue;
+        }
+        if (nowMs - lastMs < 24 * 3600 * 1000) {
+          await client.query('COMMIT');
+          continue;
+        }
       }
       const due = turfPayrollDueOf(heldRows.length, g.charter);
       const treasury = Math.floor(Number(g.treasury || 0));
@@ -308,9 +316,9 @@ export async function sweepTurfPayrollAndCartels(pool: DbPool, opts: { force?: b
     }
   }
 
-  // 2) Act II / Act III Cartel Counter-Raids on adjacent unfortified player districts (1x/day)
-  const actId = seasonActOf().id;
-  if (opts.force || actId === 'act2_cartel_surge' || actId === 'act3_blood_reckoning') {
+  // 2) Act II / Act III / Act IV Cartel Counter-Raids on adjacent unfortified player districts (1x/day)
+  const actId = seasonActOf(today).id;
+  if (opts.force || actId === 'act2_cartel_surge' || actId === 'act3_the_squeeze' || actId === 'act4_reckoning') {
     const cartelRows = (await pool.query(
       'SELECT d.id, d.npc_holder, wn.strength FROM districts d LEFT JOIN world_npcs wn ON wn.npc_id = d.npc_holder WHERE d.npc_holder IS NOT NULL',
     )).rows;
@@ -323,7 +331,7 @@ export async function sweepTurfPayrollAndCartels(pool: DbPool, opts: { force?: b
     }
     if (activeCartelDistricts.size > 0) {
       const targets = (await pool.query(
-        `SELECT d.id, d.holder_gang, d.garrison, d.cartel_raid_day
+        `SELECT d.id, d.cartel_raid_day
            FROM districts d
            JOIN gangs g ON g.id = d.holder_gang AND NOT COALESCE(g.npc_flag, false)
           WHERE d.holder_gang IS NOT NULL
@@ -336,13 +344,45 @@ export async function sweepTurfPayrollAndCartels(pool: DbPool, opts: { force?: b
         if (!opts.force && Number(t.cartel_raid_day || 0) === today) continue;
         const nbs = districtNeighbours(t.id);
         if (!nbs.some((nb: string) => activeCartelDistricts.has(nb))) continue;
-        const curG = Math.floor(Number(t.garrison || 0));
-        const nextG = Math.max(TURF_PAYROLL.FLOOR_GARRISON, Math.floor(curG * (1 - TURF_PAYROLL.CARTEL_CHIP_PCT)));
-        await pool.query(
-          'UPDATE districts SET garrison=$2, cartel_raid_day=$3 WHERE id=$1',
-          [t.id, nextG, today],
-        );
-        if (nextG < curG) cartelChipped++;
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const dRow = (await client.query(
+            'SELECT id, holder_gang, garrison, cartel_raid_day FROM districts WHERE id=$1 FOR UPDATE',
+            [t.id],
+          )).rows[0];
+          if (!dRow || !dRow.holder_gang || (!opts.force && Number(dRow.cartel_raid_day || 0) === today)) {
+            await client.query('COMMIT');
+            continue;
+          }
+          const gRow = (await client.query('SELECT npc_flag FROM gangs WHERE id=$1', [dRow.holder_gang])).rows[0];
+          if (!gRow || gRow.npc_flag) {
+            await client.query('COMMIT');
+            continue;
+          }
+          const hasFort = (await client.query(
+            `SELECT 1 FROM sov_structures
+              WHERE district_id=$1 AND gang_id=$2 AND upkeep_at > now() - interval '72 hours'
+              LIMIT 1`,
+            [dRow.id, dRow.holder_gang],
+          )).rows[0];
+          if (hasFort) {
+            await client.query('COMMIT');
+            continue;
+          }
+          const curG = Math.floor(Number(dRow.garrison || 0));
+          const nextG = Math.max(TURF_PAYROLL.FLOOR_GARRISON, Math.floor(curG * (1 - TURF_PAYROLL.CARTEL_CHIP_PCT)));
+          await client.query(
+            'UPDATE districts SET garrison=$2, cartel_raid_day=$3 WHERE id=$1',
+            [dRow.id, nextG, today],
+          );
+          await client.query('COMMIT');
+          if (nextG < curG) cartelChipped++;
+        } catch {
+          await client.query('ROLLBACK').catch(() => {});
+        } finally {
+          client.release();
+        }
       }
     }
   }

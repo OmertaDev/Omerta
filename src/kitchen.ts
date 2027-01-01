@@ -17,6 +17,21 @@ import { estateBonusesOf } from './estate.ts';
 
 const uid = () => crypto.randomUUID();
 
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
+
 const crewPaidThrough = (ch: CharacterRecord, crew: DomainValue, owed: DomainValue, now: DomainValue) => {
   const elapsed = Math.min(Math.max(0, now - new Date(ch.crew_paid_at).getTime()), M4.CREW_WAGE_CAP_MS);
   const paidMs = Math.floor(owed * 3600000 / (crew * M4.CREW_WAGE_PER_HR));
@@ -32,15 +47,15 @@ const MAX_MAKINGS_QTY = 2147483647;
 
 export async function buyMakings(ch: CharacterRecord, drugId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No calling the Supplier from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before calling the Supplier.");
   if (safeHoused(ch)) throw new GameError('safe', "No buying makings while you're to ground — surface first.");
   if (witproActive(ch)) throw new GameError('witpro', 'No buying makings under witness protection.');
   const d = drugOf(drugId);
   if (!d) throw new GameError('bad_drug', 'No such line.');
-  const parsed = Number(qty);
-  if (typeof qty === 'boolean' || qty === null || qty === '' || !Number.isSafeInteger(parsed) || parsed <= 0) {
+  const n = parseStrictInt(qty, 'amount', 'Quantity must be a positive whole number.');
+  if (n <= 0) {
     throw new GameError('amount', 'Quantity must be a positive whole number.');
   }
-  const n = parsed;
   const curHave = Number(h.owned.makings[drugId] || 0);
   if (n > MAX_MAKINGS_QTY || curHave + n > MAX_MAKINGS_QTY) {
     throw new GameError('amount', 'Makings shelf capacity exceeded.');
@@ -65,6 +80,7 @@ export async function buyMakings(ch: CharacterRecord, drugId: DomainValue, qty: 
 // ── LAB LADDER (§5.3): sequential tiers; the top two burn $OMR ──
 export async function upgradeLab(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No fitting out a Kitchen from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before fitting out the Kitchen.");
   if (safeHoused(ch)) throw new GameError('safe', "No expanding the Kitchen while you're to ground — surface first.");
   if (witproActive(ch)) throw new GameError('witpro', 'No expanding the Kitchen under witness protection.');
   const curIdx = ch.lab ? KITCHENS.findIndex((k: DomainValue) => k.id === ch.lab) : -1;
@@ -96,12 +112,13 @@ async function consumeSmuggledPrecursor(client: PoolClientLike, accountId: Domai
 
 // ── COOK (§7.10): rank-gated, batch cap by kitchen, 1 📦/20 units, prod = demo×12 ──
 export async function cook(ch: CharacterRecord, drugId: DomainValue, qty: DomainValue, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'Nothing cooks while you\'re in county.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — nothing cooks while you're in a bed.");
+  if (safeHoused(ch)) throw new GameError('safe', "No firing up the Kitchen while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No cooking under witness protection.');
   const k = kitchenOf(ch.lab);
   if (!k) throw new GameError('no_lab', 'You need a Kitchen first — even a bathtub.');
   if (h.owned.batch) throw new GameError('cooking', "The Kitchen's already working. One batch at a time.");
-  if (jailed(ch)) throw new GameError('jailed', 'Nothing cooks while you\'re in county.');
-  if (safeHoused(ch)) throw new GameError('safe', "No firing up the Kitchen while you're to ground — surface first.");
-  if (witproActive(ch)) throw new GameError('witpro', 'No cooking under witness protection.');
   const d = drugOf(drugId);
   if (!d) throw new GameError('bad_drug', 'No such line.');
   if (tradeRankIdx(Number(ch.trade_rep || 0)) < d.unlock)
@@ -111,8 +128,8 @@ export async function cook(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   const cap = Math.floor(k.cap * (1 + Number(ch.lab_yield || 0) * KITCHEN.MODULES.yield.step));
   let requested = cap;
   if (qty !== undefined && qty !== null && qty !== '') {
-    const parsed = Number(qty);
-    if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    const parsed = parseStrictInt(qty, 'qty', 'Batch quantity must be a positive whole number.');
+    if (parsed <= 0) {
       throw new GameError('qty', 'Batch quantity must be a positive whole number.');
     }
     requested = parsed;
@@ -145,6 +162,8 @@ export async function cook(ch: CharacterRecord, drugId: DomainValue, qty: Domain
 // ── COLLECT (§7.10): fire roll first, then quality; stash merges weighted-average ──
 export async function collect(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No pulling a batch off the burner from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before tending the burner.");
+  if (safeHoused(ch)) throw new GameError('safe', "No pulling a batch off the burner while you're to ground — surface first.");
   if (witproActive(ch)) throw new GameError('witpro', 'No pulling a batch off the burner under witness protection.');
   const b = h.owned.batch;
   const k = kitchenOf(ch.lab);
@@ -198,7 +217,9 @@ export async function deal(ch: CharacterRecord, drugId: DomainValue, qty: Domain
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const s = h.owned.stash.find((x: DomainValue) => x.drug_id === drugId);
   if (!s || Number(s.qty) < 1) throw new GameError('stash', `No ${d.name} in the stash.`);
-  const n = Math.max(1, Math.min(Math.floor(Number(qty) || 0) || 1, Number(s.qty)));
+  const reqQty = parseStrictInt(qty, 'bad_qty', 'Quantity must be a positive whole number.');
+  if (reqQty <= 0) throw new GameError('bad_qty', 'Quantity must be a positive whole number.');
+  const n = Math.min(reqQty, Number(s.qty));
   const pl = (typeof play === 'string' && Object.hasOwn(M4.DEAL_PLAYS, play)) ? M4.DEAL_PLAYS[play] : M4.DEAL_PLAYS.standard;
   const nerveCost = Math.max(1, Math.ceil(n / 10 * pl.nerveMult));
   if (Number(ch.nerve) < nerveCost) throw new GameError('nerve', `Moving ${n} units ${pl.id === 'careful' ? 'quietly ' : ''}takes ${nerveCost} nerve.`);
@@ -290,6 +311,7 @@ export async function deal(ch: CharacterRecord, drugId: DomainValue, qty: Domain
 // ── CREW (§5.3): $50k × (crew+1), max 5 — they sell round the clock via accrual ──
 export async function hireCrew(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No hiring corner hands from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before hiring corner hands.");
   if (safeHoused(ch)) throw new GameError('safe', "No hiring corner hands while you're to ground — surface first.");
   if (witproActive(ch)) throw new GameError('witpro', 'No hiring corner hands under witness protection.');
   const crew = Number(ch.crew || 0);
@@ -324,6 +346,10 @@ export async function hireCrew(ch: CharacterRecord, client: PoolClientLike, h: A
 }
 
 export async function payCrewWages(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No squaring crew wages from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before squaring crew wages.");
+  if (safeHoused(ch)) throw new GameError('safe', "No squaring crew wages while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No squaring crew wages under witness protection.');
   const crew = Number(ch.crew || 0);
   const bankedDebt = Math.max(0, Math.floor(Number(ch.crew_wage_debt || 0)));
   if (crew <= 0 && bankedDebt <= 0) throw new GameError('none', 'You run no crew — no nut to cover.');
@@ -345,6 +371,10 @@ export async function payCrewWages(ch: CharacterRecord, client: PoolClientLike, 
 }
 
 export async function layOffCrew(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No laying off corner hands from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before laying off corner hands.");
+  if (safeHoused(ch)) throw new GameError('safe', "No laying off corner hands while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No laying off corner hands under witness protection.');
   const crew = Number(ch.crew || 0);
   if (crew <= 0) throw new GameError('none', 'You run no crew.');
   const now = Date.now();
@@ -382,6 +412,7 @@ export async function layOffCrew(ch: CharacterRecord, client: PoolClientLike, h:
 // ── HEAT MANAGEMENT (§5.3) ──
 export async function layLow(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No laying low from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before laying low.");
   if (safeHoused(ch)) throw new GameError('safe', "You're already to ground — surface before working the street to cool heat.");
   if (witproActive(ch)) throw new GameError('witpro', 'No laying low under witness protection.');
   if (Number(ch.heat || 0) < 5) throw new GameError('cold', "You're already a ghost.");
@@ -404,6 +435,10 @@ export async function layLow(ch: CharacterRecord, client: PoolClientLike, h: Act
 }
 
 export async function cleanPapers(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  if (jailed(ch)) throw new GameError('jailed', 'No scrubbing papers from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before scrubbing papers.");
+  if (safeHoused(ch)) throw new GameError('safe', "No scrubbing papers while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No scrubbing papers under witness protection.');
   if (Number(ch.heat || 0) < 1) throw new GameError('cold', 'Your papers are already spotless.');
   if (Number(h.acct.omr) < M4.CLEANPAPERS_OMR) throw new GameError('omr', `Clean Papers cost ${M4.CLEANPAPERS_OMR} $OMR.`);
   h.acct.omr = Number(h.acct.omr) - M4.CLEANPAPERS_OMR;
@@ -417,6 +452,7 @@ export async function cleanPapers(ch: CharacterRecord, client: PoolClientLike, h
 
 export async function upgradeModule(ch: CharacterRecord, modId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No upgrading the lab from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before upgrading the lab.");
   if (safeHoused(ch)) throw new GameError('safe', "No upgrading the lab while you're to ground — surface first.");
   if (witproActive(ch)) throw new GameError('witpro', 'No upgrading the lab under witness protection.');
   const mod = Object.hasOwn(KITCHEN.MODULES, modId) ? KITCHEN.MODULES[modId] : null;
@@ -444,6 +480,7 @@ export async function cutStash(ch: CharacterRecord, drugId: DomainValue, client:
   const d = drugOf(drugId);
   if (!d) throw new GameError('bad_drug', 'No such line.');
   if (jailed(ch)) throw new GameError('jailed', "You can't cut product from a cell.");
+  if (hospitalized(ch)) throw new GameError('hosp_self', "You're laid up under the Doc's care — recover before cutting product.");
   if (safeHoused(ch)) throw new GameError('safe', "No cutting product while you're to ground — surface first.");
   if (witproActive(ch)) throw new GameError('witpro', 'No cutting product under witness protection.');
   const s = h.owned.stash.find((x: DomainValue) => x.drug_id === drugId);

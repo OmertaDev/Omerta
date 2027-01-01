@@ -75,11 +75,30 @@ export async function choosePath(ch: CharacterRecord, pathId: DomainValue, clien
   };
 }
 
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
+
 export async function respec(ch: CharacterRecord, alloc: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainValue = {}) {
+  if (jailed(ch)) throw new GameError('jailed', 'No redistributing your stats from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before redistributing your stats.");
+  if (safeHoused(ch)) throw new GameError('safe', "No redistributing stats while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No redistributing stats under witness protection.');
   const want: DomainRow = {};
   for (const s of ['muscle', 'cunning', 'speed']) {
-    want[s] = Math.floor(Number(alloc?.[s]));
-    if (!Number.isFinite(want[s]) || want[s] < M8.RESPEC_STAT_MIN)
+    want[s] = parseStrictInt(alloc?.[s], 'alloc', `Each stat must be a whole number of at least ${M8.RESPEC_STAT_MIN} points.`);
+    if (want[s] < M8.RESPEC_STAT_MIN)
       throw new GameError('alloc', `Each stat needs at least ${M8.RESPEC_STAT_MIN} points.`);
   }
   const total = Number(ch.muscle) + Number(ch.cunning) + Number(ch.speed);
@@ -346,6 +365,9 @@ const HIGH_FRICTION_DAILY_KINDS = new Set(['cook', 'deal', 'jump', 'tribute']);
 
 export async function rerollDaily(ch: CharacterRecord, jobId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No street legwork from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before substituting a contract.");
+  if (safeHoused(ch)) throw new GameError('safe', "No street legwork while you're to ground — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', 'No street legwork under witness protection.');
   const lvl = levelOf(Number(ch.respect));
   if (lvl > 12) throw new GameError('level', 'Rookie daily contract substitution is only available up to level 12.');
   const day = dayOf();

@@ -51,8 +51,9 @@ import * as Underworld from './underworld.ts';
 import * as W from './growth.ts';
 import * as World from './world.ts';
 import { crimeChallenge, crimeRequiresMinigame, verifyCrimeMinigame } from './crime-minigame.ts';
-import { currentFlashpointSlot, joinFlashpointCoop } from './flashpoints.ts';
+import { createFlashpointCoopLockHooks, joinFlashpointCoop } from './flashpoints.ts';
 import { castReferendumVote } from './referendum.ts';
+import { cashAuctionLotOf } from './rules.ts';
 
 export type ExtendedAgentDispatchCommand = AgentDispatchCommand
   | { kind: 'corner_claim'; slot: number }
@@ -138,97 +139,190 @@ export const welsherDebtsLockHooks = {
   },
 };
 
+export interface AgentActionLockHooks {
+  [key: string]: unknown;
+  beforeCharacterLock?: (client: PoolClientLike, accountId: string) => Promise<DomainValue>;
+  afterAccountLock?: (client: PoolClientLike, accountId: string, character: DomainValue, prelockState: DomainValue) => Promise<DomainValue>;
+  prelocked?: Set<string>;
+  flashpointSlot?: number;
+}
+
 export const collectWarBondLockHooks = ({
   includeBusinesses = false,
   includeOwnGang = false,
   includeWelsher = true,
-} = {}) => ({
-  beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
-    const me = (await client.query(
-      'SELECT id, welsher_debt, welsher_lender FROM characters WHERE account_id=$1 AND alive LIMIT 1',
-      [accountId],
-    )).rows[0] as { id?: string; welsher_debt?: number; welsher_lender?: string | null } | undefined;
-    if (!me) return null;
-    const charIds: string[] = [String(me.id)];
-    if (includeWelsher && Number(me.welsher_debt || 0) > 0) {
-      const wdRows = (await client.query(
-        "SELECT DISTINCT lender_id FROM welsher_debts WHERE borrower_id=$1 AND amount > 0 AND lender_id <> 'HOUSE'",
-        [me.id],
-      )).rows as Array<{ lender_id?: string | null }>;
-      for (const r of wdRows) if (r.lender_id) charIds.push(String(r.lender_id));
-      if (me.welsher_lender && me.welsher_lender !== 'HOUSE') charIds.push(String(me.welsher_lender));
-    }
-    const gangIds = new Set<string>();
-    if (includeOwnGang) {
-      const ownGang = (await client.query(
-        'SELECT gang_id FROM gang_members WHERE character_id=$1 LIMIT 1',
-        [me.id],
-      )).rows[0]?.gang_id;
-      if (ownGang) gangIds.add(String(ownGang));
-    }
-    if (includeBusinesses) {
-      const bizRows = (await client.query(
-        'SELECT DISTINCT district FROM businesses WHERE character_id=$1',
-        [me.id],
-      )).rows as Array<{ district?: string | null }>;
-      const dists = bizRows.map((r) => String(r.district || 'docks'));
-      if (dists.length) {
-        const dRows = (await client.query(
-          'SELECT DISTINCT holder_gang FROM districts WHERE id = ANY($1::text[]) AND holder_gang IS NOT NULL',
-          [dists],
-        )).rows as Array<{ holder_gang?: string | null }>;
-        for (const d of dRows) if (d.holder_gang) gangIds.add(String(d.holder_gang));
+} = {}): AgentActionLockHooks => {
+  const prelocked = new Set<string>();
+  return {
+    prelocked,
+    beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+      prelocked.clear();
+      const me = (await client.query(
+        'SELECT id, welsher_debt, welsher_lender FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+        [accountId],
+      )).rows[0] as { id?: string; welsher_debt?: number; welsher_lender?: string | null } | undefined;
+      if (!me) return null;
+      const charIds: string[] = [String(me.id)];
+      if (includeWelsher && Number(me.welsher_debt || 0) > 0) {
+        const wdRows = (await client.query(
+          "SELECT DISTINCT lender_id FROM welsher_debts WHERE borrower_id=$1 AND amount > 0 AND lender_id <> 'HOUSE'",
+          [me.id],
+        )).rows as Array<{ lender_id?: string | null }>;
+        for (const r of wdRows) if (r.lender_id) charIds.push(String(r.lender_id));
+        if (me.welsher_lender && me.welsher_lender !== 'HOUSE') charIds.push(String(me.welsher_lender));
       }
-    }
-    if (gangIds.size) {
-      const bonds = (await client.query(
-        "SELECT holder_character, holder_account FROM gang_war_bonds WHERE gang_id = ANY($1::text[]) AND status='active'",
-        [[...gangIds]],
-      )).rows as Array<{ holder_character?: string | null; holder_account?: string | null }>;
-      for (const b of bonds) {
-        if (b.holder_character) {
-          charIds.push(String(b.holder_character));
-        } else if (b.holder_account) {
-          const row = (await client.query(
-            'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1',
-            [b.holder_account],
-          )).rows[0] as { id?: string } | undefined;
-          if (row?.id) charIds.push(String(row.id));
+      const gangIds = new Set<string>();
+      if (includeOwnGang) {
+        const ownGang = (await client.query(
+          'SELECT gang_id FROM gang_members WHERE character_id=$1 LIMIT 1',
+          [me.id],
+        )).rows[0]?.gang_id;
+        if (ownGang) gangIds.add(String(ownGang));
+      }
+      if (includeBusinesses) {
+        const bizRows = (await client.query(
+          'SELECT DISTINCT district FROM businesses WHERE character_id=$1',
+          [me.id],
+        )).rows as Array<{ district?: string | null }>;
+        const dists = bizRows.map((r) => String(r.district || 'docks'));
+        if (dists.length) {
+          const dRows = (await client.query(
+            'SELECT DISTINCT holder_gang FROM districts WHERE id = ANY($1::text[]) AND holder_gang IS NOT NULL',
+            [dists],
+          )).rows as Array<{ holder_gang?: string | null }>;
+          for (const d of dRows) if (d.holder_gang) gangIds.add(String(d.holder_gang));
         }
       }
-    }
-    const uniqueIds = [...new Set(charIds.filter(Boolean))].sort();
-    if (uniqueIds.length <= 1) return null;
-    for (const cid of uniqueIds) {
-      await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
-    }
-    return null;
-  },
-});
+      if (gangIds.size) {
+        const bonds = (await client.query(
+          "SELECT holder_character, holder_account FROM gang_war_bonds WHERE gang_id = ANY($1::text[]) AND status='active'",
+          [[...gangIds]],
+        )).rows as Array<{ holder_character?: string | null; holder_account?: string | null }>;
+        for (const b of bonds) {
+          if (b.holder_character) {
+            charIds.push(String(b.holder_character));
+          } else if (b.holder_account) {
+            const row = (await client.query(
+              'SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+              [b.holder_account],
+            )).rows[0] as { id?: string } | undefined;
+            if (row?.id) charIds.push(String(row.id));
+          }
+        }
+      }
+      const uniqueIds = [...new Set(charIds.filter(Boolean))].sort();
+      for (const cid of uniqueIds) {
+        await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        prelocked.add(cid);
+      }
+      return { lockedIds: uniqueIds };
+    },
+  };
+};
+
+export function createConvoyCollectLockHooks(convoyId: string): AgentActionLockHooks {
+  const prelocked = new Set<string>();
+  return {
+    prelocked,
+    beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+      prelocked.clear();
+      const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
+      const ctRow = convoyId
+        ? (await client.query('SELECT escort_id FROM convoy_contracts WHERE convoy_id=$1', [convoyId])).rows[0] as { escort_id?: string | null } | undefined
+        : null;
+      const ids = [...new Set([meRow?.id, ctRow?.escort_id].filter((x): x is string => Boolean(x)).map(String))].sort();
+      for (const cid of ids) {
+        await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        prelocked.add(cid);
+      }
+      return { lockedIds: ids };
+    },
+  };
+}
+
+export function createLoanBountyLockHooks(loanId: string): AgentActionLockHooks {
+  const prelocked = new Set<string>();
+  return {
+    prelocked,
+    beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+      prelocked.clear();
+      const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
+      const loanRow = loanId
+        ? (await client.query('SELECT borrower_character FROM loans WHERE id=$1', [loanId])).rows[0] as { borrower_character?: string | null } | undefined
+        : null;
+      const targetId = loanRow?.borrower_character ? String(loanRow.borrower_character) : null;
+      const extra: string[] = [];
+      if (targetId) {
+        extra.push(targetId);
+        const expired = (await client.query(
+          `SELECT DISTINCT bc.contributor
+             FROM bounty_contributors bc
+             JOIN bounties b ON b.target_character = bc.target_character AND b.kind = bc.kind
+            WHERE bc.target_character = $1
+              AND NOT bc.funder_gang
+              AND bc.contributor <> 'HOUSE'
+              AND b.expires_at IS NOT NULL AND b.expires_at <= now()`,
+          [targetId],
+        )).rows as Array<{ contributor?: string | null }>;
+        for (const r of expired) if (r.contributor) extra.push(String(r.contributor));
+      }
+      const ids = [...new Set([meRow?.id, ...extra].filter((x): x is string => Boolean(x)).map(String))].sort();
+      for (const cid of ids) {
+        await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        prelocked.add(cid);
+      }
+      return { lockedIds: ids };
+    },
+  };
+}
 
 export const businessCollectLockHooks = collectWarBondLockHooks({ includeBusinesses: true, includeWelsher: true });
 export const syndicateRoundsLockHooks = collectWarBondLockHooks({ includeBusinesses: true, includeOwnGang: true, includeWelsher: true });
 export const territoryBondLockHooks = collectWarBondLockHooks({ includeOwnGang: true, includeWelsher: false });
 
-export function buildAgentActionLockHooks(actionId: string) {
+export function buildAgentActionLockHooks(actionId: string): AgentActionLockHooks | null {
   const crewHooks = Crew.agentActionLockHooks(actionId);
-  if (crewHooks) return crewHooks;
+  if (crewHooks) return crewHooks as AgentActionLockHooks;
 
   if (actionId.startsWith('cash_auction:bid:')) {
+    const prelocked = new Set<string>();
     return {
+      prelocked,
       beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        prelocked.clear();
         const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
-        const liveLot = (await client.query("SELECT bidder_character FROM cash_auctions WHERE status='live' ORDER BY closes_at DESC LIMIT 1")).rows[0] as { bidder_character?: string } | undefined;
-        const ids = [...new Set([meRow?.id, liveLot?.bidder_character].filter((x): x is string => Boolean(x)))].sort();
-        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        const spec = cashAuctionLotOf();
+        const liveLot = (await client.query(
+          "SELECT bidder_character FROM cash_auctions WHERE lot_id=$1 AND status='live'",
+          [spec.lotId],
+        )).rows[0] as { bidder_character?: string } | undefined;
+        const ids = [...new Set([meRow?.id, liveLot?.bidder_character].filter((x): x is string => Boolean(x)).map(String))].sort();
+        for (const cid of ids) {
+          await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+          prelocked.add(cid);
+        }
+        return { lockedIds: ids };
       },
     };
   }
 
+  const convoyCollectMatch = /^convoy:collect:([^:]+)$/.exec(actionId);
+  if (convoyCollectMatch) {
+    return createConvoyCollectLockHooks(convoyCollectMatch[1]);
+  }
+
+  const loanBountyMatch = /^loan:bounty:([^:]+)$/.exec(actionId);
+  if (loanBountyMatch) {
+    return createLoanBountyLockHooks(loanBountyMatch[1]);
+  }
+
   const b2bFillMatch = /^b2b:fill:([^:]+)$/.exec(actionId);
   if (b2bFillMatch) {
+    const prelocked = new Set<string>();
     return {
+      prelocked,
       beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        prelocked.clear();
         const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
         const ordRow = (await client.query(
           "SELECT buyer_account FROM business_b2b_orders WHERE id=$1 AND status='open' AND buyer_account <> $2",
@@ -237,16 +331,23 @@ export function buildAgentActionLockHooks(actionId: string) {
         const buyerRow = ordRow?.buyer_account
           ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [ordRow.buyer_account])).rows[0] as { id?: string } | undefined
           : null;
-        const ids = [...new Set([meRow?.id, buyerRow?.id].filter((x): x is string => Boolean(x)))].sort();
-        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        const ids = [...new Set([meRow?.id, buyerRow?.id].filter((x): x is string => Boolean(x)).map(String))].sort();
+        for (const cid of ids) {
+          await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+          prelocked.add(cid);
+        }
+        return { lockedIds: ids };
       },
     };
   }
 
   const retainerFillMatch = /^retainer:fulfill:([^:]+)$/.exec(actionId);
   if (retainerFillMatch) {
+    const prelocked = new Set<string>();
     return {
+      prelocked,
       beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        prelocked.clear();
         const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
         const retRow = (await client.query(
           "SELECT employer_account FROM agent_retainers WHERE id=$1 AND status='open' AND employer_account <> $2",
@@ -255,90 +356,121 @@ export function buildAgentActionLockHooks(actionId: string) {
         const empRow = retRow?.employer_account
           ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [retRow.employer_account])).rows[0] as { id?: string } | undefined
           : null;
-        const ids = [...new Set([meRow?.id, empRow?.id].filter((x): x is string => Boolean(x)))].sort();
-        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
-      },
-    };
-  }
-
-  if (/^flashpoint:coop:([a-z]+)$/.test(actionId)) {
-    return {
-      beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
-        const slot = currentFlashpointSlot();
-        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
-        const peerRows = (await client.query(
-          'SELECT character_id FROM flashpoint_contributions WHERE slot=$1 AND NOT settled',
-          [slot],
-        )).rows as Array<{ character_id?: string }>;
-        const ids = [...new Set([meRow?.id, ...peerRows.map((r) => r.character_id)].filter((x): x is string => Boolean(x)))].sort();
-        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        const ids = [...new Set([meRow?.id, empRow?.id].filter((x): x is string => Boolean(x)).map(String))].sort();
+        for (const cid of ids) {
+          await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+          prelocked.add(cid);
+        }
         return { lockedIds: ids };
       },
     };
   }
 
+  if (/^flashpoint:coop:([a-z]+)$/.test(actionId)) {
+    const fp = createFlashpointCoopLockHooks();
+    return {
+      prelocked: fp.lockedIds,
+      flashpointSlot: fp.slot,
+      beforeCharacterLock: fp.beforeCharacterLock,
+    };
+  }
+
   const favorRunMatch = /^favor:run:([^:]+)$/.exec(actionId);
   if (favorRunMatch) {
+    const prelocked = new Set<string>();
     return {
+      prelocked,
       beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        prelocked.clear();
         const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
         const fRow = (await client.query("SELECT poster_character FROM favors WHERE id=$1 AND status='open'", [favorRunMatch[1]])).rows[0] as { poster_character?: string } | undefined;
-        const ids = [...new Set([meRow?.id, fRow?.poster_character].filter((x): x is string => Boolean(x)))].sort();
-        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        const ids = [...new Set([meRow?.id, fRow?.poster_character].filter((x): x is string => Boolean(x)).map(String))].sort();
+        for (const cid of ids) {
+          await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+          prelocked.add(cid);
+        }
+        return { lockedIds: ids };
       },
     };
   }
 
   const hotLootMarketBuyMatch = /^hotloot:market:buy:([^:]+)$/.exec(actionId);
   if (hotLootMarketBuyMatch) {
+    const prelocked = new Set<string>();
     return {
+      prelocked,
       beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        prelocked.clear();
         const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
         const lRow = (await client.query('SELECT seller_character_id FROM hot_loot_listings WHERE id=$1', [hotLootMarketBuyMatch[1]])).rows[0] as { seller_character_id?: string } | undefined;
         const ids = [...new Set([meRow?.id, lRow?.seller_character_id].filter((x): x is string => Boolean(x)).map(String))].sort();
-        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        for (const cid of ids) {
+          await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+          prelocked.add(cid);
+        }
+        return { lockedIds: ids };
       },
     };
   }
 
   const wgMarketBuyMatch = /^wg:market:buy:([^:]+)$/.exec(actionId);
   if (wgMarketBuyMatch) {
+    const prelocked = new Set<string>();
     return {
+      prelocked,
       beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        prelocked.clear();
         const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
         const lRow = (await client.query('SELECT seller_account_id FROM wg_market_listings WHERE id=$1', [wgMarketBuyMatch[1]])).rows[0] as { seller_account_id?: string } | undefined;
         const sellerChar = lRow?.seller_account_id
           ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1', [lRow.seller_account_id])).rows[0] as { id?: string } | undefined
           : null;
         const ids = [...new Set([meRow?.id, sellerChar?.id].filter((x): x is string => Boolean(x)).map(String))].sort();
-        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        for (const cid of ids) {
+          await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+          prelocked.add(cid);
+        }
+        return { lockedIds: ids };
       },
     };
   }
 
   const wgMarketToolBuyMatch = /^wg:market:tool:buy:([^:]+)$/.exec(actionId);
   if (wgMarketToolBuyMatch) {
+    const prelocked = new Set<string>();
     return {
+      prelocked,
       beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        prelocked.clear();
         const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
         const lRow = (await client.query('SELECT seller_account_id FROM wg_tool_listings WHERE id=$1', [wgMarketToolBuyMatch[1]])).rows[0] as { seller_account_id?: string } | undefined;
         const sellerChar = lRow?.seller_account_id
           ? (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1', [lRow.seller_account_id])).rows[0] as { id?: string } | undefined
           : null;
         const ids = [...new Set([meRow?.id, sellerChar?.id].filter((x): x is string => Boolean(x)).map(String))].sort();
-        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        for (const cid of ids) {
+          await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+          prelocked.add(cid);
+        }
+        return { lockedIds: ids };
       },
     };
   }
 
   const stockAllyMatch = /^business:stock-ally:([^:]+)$/.exec(actionId);
   if (stockAllyMatch) {
+    const prelocked = new Set<string>();
     return {
+      prelocked,
       beforeCharacterLock: async (client: PoolClientLike, accountId: string) => {
+        prelocked.clear();
         const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0] as { id?: string } | undefined;
         const bRow = (await client.query('SELECT character_id FROM businesses WHERE id=$1', [stockAllyMatch[1]])).rows[0] as { character_id?: string } | undefined;
         const ids = [...new Set([meRow?.id, bRow?.character_id].filter((x): x is string => Boolean(x)).map(String))].sort();
-        for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        for (const cid of ids) {
+          await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+          prelocked.add(cid);
+        }
         return { lockedIds: ids };
       },
     };
@@ -346,10 +478,14 @@ export function buildAgentActionLockHooks(actionId: string) {
 
   if (actionId === 'bank:deposit') return welsherDebtsLockHooks;
   if (actionId === 'business:collect' || actionId.startsWith('business:upgrade:') || actionId.startsWith('business:stock:')) {
-    return businessCollectLockHooks;
+    return collectWarBondLockHooks({ includeBusinesses: true, includeWelsher: true });
   }
-  if (actionId === 'syndicate:rounds') return syndicateRoundsLockHooks;
-  if (actionId === 'territory:collect' || actionId.startsWith('territory:upgrade:')) return territoryBondLockHooks;
+  if (actionId === 'syndicate:rounds') {
+    return collectWarBondLockHooks({ includeBusinesses: true, includeOwnGang: true, includeWelsher: true });
+  }
+  if (actionId === 'territory:collect' || actionId.startsWith('territory:upgrade:')) {
+    return collectWarBondLockHooks({ includeOwnGang: true, includeWelsher: false });
+  }
   return null;
 }
 
@@ -783,8 +919,9 @@ export async function performAgentAction(
   policy: DomainRow | null = null,
   minigame?: DomainValue,
   clueAnswer?: string,
-  opts: { autoSolveMinigame?: boolean } = {},
+  opts: { autoSolveMinigame?: boolean; lockCtx?: AgentActionLockHooks | null } = {},
 ): Promise<DomainRow> {
+  const lockCtx = opts.lockCtx || null;
   const parsed = parseAgentDispatchCommand(action, policy, minigame, clueAnswer);
   if (!parsed.ok) throw new G.GameError(parsed.error, parsed.message);
   const cmd = parsed.value;
@@ -807,7 +944,7 @@ export async function performAgentAction(
     }
     case 'business_buy': return Business.buyBusiness(ch, cmd.businessKind, client, h);
     case 'business_upkeep': return Business.payBusinessUpkeep(ch, client, h, { maxCash: cmd.maxCash, minimumReserve: cmd.minimumReserve });
-    case 'business_upgrade': return Business.upgradeBusiness(ch, cmd.businessId, client, h);
+    case 'business_upgrade': return Business.upgradeBusiness(ch, cmd.businessId, client, h, lockCtx?.prelocked || null);
     case 'business_stock': return Business.stockBusiness(ch, cmd.businessId, { goodId: cmd.goodId, drugId: cmd.drugId }, client, h);
     case 'business_stock_ally': {
       const bRow = (await client.query(
@@ -837,7 +974,7 @@ export async function performAgentAction(
     case 'megaproject_cash': return Mega.giveCash(ch, cmd.amount, client, h);
     case 'business_produce':
       return Business.produceAtFrontInTx(ch, cmd.businessId, { recipe: cmd.recipe, goodId: cmd.goodId }, client, h);
-    case 'business_collect': return Business.collectBusiness(ch, client, h);
+    case 'business_collect': return Business.collectBusiness(ch, client, h, lockCtx?.prelocked || null);
     case 'market_fill': return Market.fillOrder(ch, cmd.listingId, cmd.qty, client, h);
     case 'goods_buy': return E.buyGood(ch, cmd.goodId, cmd.qty, client, h);
     case 'goods_sell': return E.sellGood(ch, cmd.goodId, cmd.qty, client, h);
@@ -862,7 +999,15 @@ export async function performAgentAction(
     case 'convoy_open': return Convoy.openConvoy(ch, cmd.to, cmd.goodId, cmd.qty, client, h);
     case 'convoy_load': return Convoy.loadConvoy(ch, cmd.goodId, cmd.qty, client, h);
     case 'convoy_depart': return Convoy.departConvoy(ch, cmd.guards, cmd.insure, client, h);
-    case 'convoy_collect': return Convoy.collectConvoy(ch, cmd.convoyId, client, h);
+    case 'convoy_collect': {
+      if (lockCtx?.prelocked) {
+        const ct = (await client.query('SELECT escort_id FROM convoy_contracts WHERE convoy_id=$1', [cmd.convoyId])).rows[0] as { escort_id?: string | null } | undefined;
+        if (ct?.escort_id && !lockCtx.prelocked.has(String(ct.escort_id))) {
+          throw new G.GameError('contention', 'Convoy escort shifted — retry.');
+        }
+      }
+      return Convoy.collectConvoy(ch, cmd.convoyId, client, h);
+    }
     case 'choose_path': return W.choosePath(ch, cmd.pathId, client, h);
     case 'learn_skill': return Skills.learnSkill(ch, cmd.skillId, client, h);
     case 'do_mission': return W.doMission(ch, cmd.missionId, client, h, cmd.puzzle);
@@ -884,20 +1029,25 @@ export async function performAgentAction(
     case 'port_collect_run': return Port.collectRun(ch, cmd.runId, cmd.warehouseOrOpts, client, h);
     case 'port_fence': return Port.fenceContraband(ch, client, h);
     case 'flashpoint_claim': return Syndicate.takeFlashpointSurge(ch, client, h);
-    case 'flashpoint_coop_join': return joinFlashpointCoop(ch, cmd.roleId, client, h);
+    case 'flashpoint_coop_join': return joinFlashpointCoop(ch, cmd.roleId, client, h, {
+      expectedSlot: lockCtx?.flashpointSlot,
+      prelockedCharIds: lockCtx?.prelocked,
+    });
     case 'heist_join': return Heists.joinHeist(ch, cmd.heistId, cmd.role, client, h, { commit: Boolean(action.body?.commit) });
     case 'heist_commit': return Heists.commitHeistRole(ch, cmd.heistId, client, h);
     case 'cellblock_work': return Syndicate.workCellblockAngle(ch, client, h);
     case 'pen_work': return Pen.workYard(ch, client, h);
     case 'pen_cards': return Pen.yardCards(ch, client, h, { risk: cmd.risk || 'safe' });
     case 'syndicate_claim': return Syndicate.claimSyndicateTribute(ch, client, h);
-    case 'syndicate_rounds': return Syndicate.runSyndicateRounds(ch, client, h, cmd.opts);
+    case 'syndicate_rounds': return Syndicate.runSyndicateRounds(ch, client, h, cmd.opts, {
+      prelockedCharIds: lockCtx?.prelocked || null,
+    });
     case 'retainer_fulfill': return Syndicate.fulfillAgentRetainer(ch, cmd.retainerId, client, h);
     case 'bank_deposit': return G.bank(ch, 'deposit', cmd.amount, client, h);
     case 'crew_create': return Crew.createCrew(ch, cmd.name, client, h);
     case 'crew_recruiting': return Crew.setRecruiting(ch, cmd.on, client, h);
     case 'crew_accept': return Crew.acceptRequest(ch, cmd.requestId, client, h);
-    case 'territory_collect': return Territory.collectTerritory(ch, client, h);
+    case 'territory_collect': return Territory.collectTerritory(ch, client, h, lockCtx?.prelocked || null);
     case 'onboard_claim': return W.claimOnboard(ch, cmd.taskId, client, h);
     case 'daily_claim': return W.claimDaily(ch, cmd.jobId, client, h);
     case 'career_claim': return Career.claimCareer(ch, cmd.milestoneId, client, h);
@@ -970,8 +1120,15 @@ export async function performAgentAction(
         catalystLootId: cmd.catalystLootId || null,
         useMaterials: Boolean(cmd.useMaterials),
       }, client, h);
-    case 'hotloot_market_buy':
+    case 'hotloot_market_buy': {
+      if (lockCtx?.prelocked) {
+        const row = (await client.query('SELECT seller_character_id FROM hot_loot_listings WHERE id=$1', [cmd.listingId])).rows[0] as { seller_character_id?: string | null } | undefined;
+        if (row?.seller_character_id && !lockCtx.prelocked.has(String(row.seller_character_id))) {
+          throw new G.GameError('again', 'The board moved — try again.');
+        }
+      }
       return HotLoot.buyHotLootListing(ch, cmd.listingId, client, h);
+    }
     case 'workshop_craft_mod':
       return E.craft(ch, cmd.modId, client, h, {
         useCargo: Boolean(cmd.useCargo),
@@ -994,11 +1151,11 @@ export async function performAgentAction(
     case 'wg_market_list':
       return Market.listWgMaterial(ch, { templateId: cmd.templateId, qty: cmd.qty, price: cmd.price }, client);
     case 'wg_market_buy':
-      return Market.buyWgMaterial(ch, cmd.listingId, client, h);
+      return Market.buyWgMaterial(ch, cmd.listingId, client, h, lockCtx?.prelocked);
     case 'wg_market_tool_list':
       return Market.listWgTool(ch, { itemId: cmd.itemId, price: cmd.price }, client);
     case 'wg_market_tool_buy':
-      return Market.buyWgTool(ch, cmd.listingId, client, h);
+      return Market.buyWgTool(ch, cmd.listingId, client, h, lockCtx?.prelocked);
     case 'wg_market_fill':
       return Market.fillWgMaterialOrder(ch, cmd.orderId, cmd.qty, client, h);
     case 'skill_diary_claim':
@@ -1026,7 +1183,7 @@ export async function performAgentAction(
     case 'territory_establish':
       return Territory.establishRacket(ch, cmd.district, cmd.racketKind, client, h);
     case 'territory_upgrade':
-      return Territory.upgradeRacket(ch, cmd.district, client, h);
+      return Territory.upgradeRacket(ch, cmd.district, client, h, lockCtx?.prelocked || null);
     case 'megaproject_treasury':
       return Mega.giveTreasury(ch, cmd.amount, client, h);
     case 'hustle_advance':
@@ -1043,7 +1200,7 @@ export async function performAgentAction(
     case 'estate_gala':
       return Estate.throwGala(ch, client, h, cmd.currency);
     case 'cash_auction_bid':
-      return Auction.bidCashAuction(ch, cmd.amount, client, h);
+      return Auction.bidCashAuction(ch, cmd.amount, client, h, lockCtx?.prelocked);
     case 'commission_stipend':
       return Commission.payCommissionStipend(ch, cmd.amount, client, h);
     case 'hotloot_insure':

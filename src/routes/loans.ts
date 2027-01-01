@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { ActionContext, CharacterRecord, DbPool, PoolClientLike } from '../types.ts';
+import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from '../types.ts';
 // Credit & Capital Markets routes — Loans, Portfolio, Vault, Bank, Auctions & Brokers.
 import * as G from '../game.ts';
 import * as Loans from '../loans.ts';
@@ -8,14 +8,14 @@ import * as Treasury from '../treasury.ts';
 import * as Bank from '../bank.ts';
 import * as Auction from '../auction.ts';
 import * as Brokers from '../brokers.ts';
-import { dayOf } from '../rules.ts';
+import { cashAuctionLotOf, dayOf } from '../rules.ts';
 import { provisionAgentAcquisitionBudget, sweepHeldAgentReferrals } from '../agentreferrals.ts';
 
 interface LoansRouteDeps {
   pool: DbPool;
   auth: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
   modAuth: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
-  welsherDebtsLockHooks: Record<string, unknown>;
+  welsherDebtsLockHooks: DomainValue;
 }
 
 type RouteReq = FastifyRequest<{ Params: Record<string, string>; Body?: Record<string, unknown> }>;
@@ -51,8 +51,39 @@ export function register(rawApp: FastifyInstance, { pool, auth, modAuth, welsher
     if (!l) throw new G.GameError('no_loan', 'No such debt to collect.');
     return G.withTwoCharacters(pool, subOf(req), String(l.borrower_character), (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.collectLoan(ch, victim, req.params.id, client, h));
   });
-  app.post('/v1/loans/:id/bounty', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.postLoanCollectionBounty(ch, req.params.id, req.body, client, h)));
+  const loanBountyLockHooks = (loanId: string, rawKind: unknown, accountId: string) => ({
+    beforeCharacterLock: async (client: PoolClientLike) => {
+      const kind = rawKind == null || rawKind === '' ? 'kill' : String(rawKind).trim().toLowerCase();
+      if (kind !== 'kill' && kind !== 'hospitalize') return;
+      const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+      const loanRow = (await client.query('SELECT borrower_character FROM loans WHERE id=$1', [String(loanId || '')])).rows[0];
+      const targetId = loanRow?.borrower_character ? String(loanRow.borrower_character) : null;
+      let funderIds: string[] = [];
+      if (targetId) {
+        const prePot = (await client.query(
+          'SELECT expires_at FROM bounties WHERE target_character=$1 AND kind=$2',
+          [targetId, kind],
+        )).rows[0];
+        if (prePot && prePot.expires_at && new Date(prePot.expires_at).getTime() <= Date.now() + 5000) {
+          funderIds = (await client.query(
+            "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang AND contributor <> 'HOUSE'",
+            [targetId, kind],
+          )).rows.map((r: { contributor?: unknown }) => String(r.contributor));
+        }
+      }
+      const ids = [...new Set([meRow?.id, ...funderIds].filter(Boolean).map(String))].sort();
+      for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+    },
+  });
+  app.post('/v1/loans/:id/bounty', { preHandler: auth }, async (req) => {
+    const sub = subOf(req);
+    return G.withCharacter(
+      pool,
+      sub,
+      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.postLoanCollectionBounty(ch, req.params.id, req.body, client, h),
+      loanBountyLockHooks(req.params.id, req.body?.kind, sub),
+    );
+  });
   app.post('/v1/loans/:id/sell', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.sellPaper(ch, req.params.id, req.body, client, h)));
   app.post('/v1/loans/:id/unsell', { preHandler: auth }, async (req) =>
@@ -149,7 +180,11 @@ export function register(rawApp: FastifyInstance, { pool, auth, modAuth, welsher
       beforeCharacterLock: async (client: PoolClientLike) => {
         prelocked.clear();
         const callerId = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [sub])).rows[0]?.id;
-        const liveLot = (await client.query("SELECT bidder_character FROM cash_auctions WHERE status='live' ORDER BY closes_at DESC LIMIT 1")).rows[0];
+        const lotId = cashAuctionLotOf().lotId;
+        const liveLot = (await client.query(
+          "SELECT bidder_character FROM cash_auctions WHERE lot_id=$1 AND status='live'",
+          [lotId],
+        )).rows[0];
         const ids = [...new Set([callerId, liveLot?.bidder_character].filter(Boolean).map(String))].sort();
         for (const cid of ids) {
           await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
@@ -158,6 +193,9 @@ export function register(rawApp: FastifyInstance, { pool, auth, modAuth, welsher
       },
     });
   });
+  app.post('/v1/auction/cash/claim-relic', { preHandler: auth }, async (req) =>
+    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Auction.claimPendingCashAuctionRelics(client, ch, !h.acct?.agent_flag)));
   app.post('/v1/auction/:lotId/bid', { preHandler: auth }, async (req) => {
     const sub = subOf(req);
     const lock = lockAuctionBidder('SELECT bidder FROM auctions WHERE lot_id=$1', req.params.lotId, sub);

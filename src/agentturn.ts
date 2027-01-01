@@ -17,6 +17,7 @@ import { loanBoard } from './loans.ts';
 import { WG_TRADEABLE_MATERIALS, marketBoard, wgMaterialMarketBoard } from './market.ts';
 import { crewBoard } from './crew.ts';
 import { marriedPartnerAccount } from './dynasty.ts';
+import { staffWagesOf } from './estate.ts';
 import { getDaily, missionReadiness, onboardBoard } from './growth.ts';
 import { careerBoard } from './career.ts';
 import { bookBoard } from './book.ts';
@@ -48,7 +49,7 @@ const POLICY = Object.freeze({
 const POLICY_ARCHETYPES: DomainValue = Object.freeze({
   conservative_earner: POLICY,
   syndicate_banker: Object.freeze({
-    cashReserve: 2500, minArbitrageProfit: 25, allowPvP: false, allowBorrowing: false, archetype: 'syndicate_banker',
+    cashReserve: 2500, minArbitrageProfit: 25, allowPvP: false, allowCollectionBounty: true, allowBorrowing: false, archetype: 'syndicate_banker',
   }),
   quartermaster_smuggler: Object.freeze({
     cashReserve: 500, minArbitrageProfit: 15, allowPvP: false, allowBorrowing: false, archetype: 'quartermaster_smuggler',
@@ -1177,31 +1178,33 @@ async function progressionActions(
         basis: 'Shields low-health street from lethal hits while unable to cover the full Doc bill.' }));
     }
   }
-  if (ch.indicted_at) {
-    if (!retainerActive(ch) && cash - LAW.RETAINER_COST >= reserve) {
-      out.push(valued({
-        id: 'law:retainer', kind: 'empire_growth', label: 'Place defense counsel on retainer',
-        method: 'POST', path: '/v1/law/retainer', body: {}, executable: true,
-        cost: { cash: LAW.RETAINER_COST }, reward: { convictionOddsMult: LAW.RETAINER_BUST_MULT }, risk: { level: 'low' },
-      }, { cash: -LAW.RETAINER_COST, liability: (cash + Number(ch.bank || 0)) * LAW.FORFEIT_RATE * 0.35 + LAW.RETAINER_COST, confidence: 0.95,
-        basis: 'Cuts pending RICO trial conviction odds before the grace clock expires.' }));
-    } else if (Date.now() - new Date(ch.indicted_at).getTime() >= LAW.INDICT_GRACE_MS * 0.75) {
-      const pleaCost = Math.floor((cash + Number(ch.bank || 0)) * LAW.PLEA_FORFEIT_RATE);
-      out.push(valued({
-        id: 'law:plea', kind: 'empire_growth', label: 'Enter a negotiated plea bargain',
-        method: 'POST', path: '/v1/law/plea', body: {}, executable: true,
-        cost: { cash: pleaCost }, reward: { avoidsFullForfeiture: true }, risk: { level: 'medium' },
-      }, { cash: -pleaCost, liability: Math.floor((cash + Number(ch.bank || 0)) * LAW.FORFEIT_RATE), confidence: 0.9,
-        basis: 'Caps asset forfeiture below full trial seizure when indictment grace is expiring.' }));
-    }
-  } else if (Number(ch.heat_exposure || 0) >= LAW.WATCH) {
-    const bribeCost = bribeCostOf(Number(ch.heat_exposure || 0), Number(ch.cash || 0) + Number(ch.bank || 0));
+  const exposure = Number(ch.heat_exposure || 0);
+  if ((ch.indicted_at || exposure >= LAW.WATCHED_AT) && !inHole(ch) && !retainerActive(ch) && cash - LAW.RETAINER_COST >= reserve) {
+    out.push(valued({
+      id: 'law:retainer', kind: 'law_retainer',
+      label: `Put defense counsel on retainer ($${LAW.RETAINER_COST.toLocaleString()}) to cut RICO bust risk`,
+      method: 'POST', path: '/v1/law/retainer', body: {}, executable: true,
+      cost: { cash: LAW.RETAINER_COST }, reward: { retainerDays: 3, convictionOddsMult: LAW.RETAINER_BUST_MULT }, risk: { level: 'none' },
+    }, { cash: -LAW.RETAINER_COST, liability: Math.floor((cash + Number(ch.bank || 0)) * LAW.FORFEIT_RATE * 0.35) + LAW.RETAINER_COST, respect: 10, confidence: 0.95,
+      basis: 'Active Federal Scrutiny or indictment; defense counsel retainer cuts pending RICO bust risk and forfeiture.' }));
+  } else if (ch.indicted_at && Date.now() - new Date(ch.indicted_at).getTime() >= LAW.INDICT_GRACE_MS * 0.75) {
+    const pleaCost = Math.floor((cash + Number(ch.bank || 0)) * LAW.PLEA_FORFEIT_RATE);
+    out.push(valued({
+      id: 'law:plea', kind: 'empire_growth', label: 'Enter a negotiated plea bargain',
+      method: 'POST', path: '/v1/law/plea', body: {}, executable: true,
+      cost: { cash: pleaCost }, reward: { avoidsFullForfeiture: true }, risk: { level: 'medium' },
+    }, { cash: -pleaCost, liability: Math.floor((cash + Number(ch.bank || 0)) * LAW.FORFEIT_RATE), confidence: 0.9,
+      basis: 'Caps asset forfeiture below full trial seizure when indictment grace is expiring.' }));
+  }
+  if (!ch.indicted_at && !hospitalized(ch) && !inHole(ch) && exposure >= LAW.INVESTIGATE_AT) {
+    const bribeCost = bribeCostOf(exposure, cash + Number(ch.bank || 0));
     if (bribeCost > 0 && cash - bribeCost >= reserve) {
       out.push(valued({
-        id: 'law:bribe', kind: 'empire_growth', label: 'Bribe beat cops to cool Bureau file',
+        id: `law:bribe:${bribeCost}`, kind: 'law_bribe',
+        label: `Pay $${bribeCost.toLocaleString()} to bury Federal case file (−${LAW.BRIBE_CLEAR} scrutiny)`,
         method: 'POST', path: '/v1/law/bribe', body: {}, executable: true,
         cost: { cash: bribeCost }, reward: { exposureCleared: LAW.BRIBE_CLEAR }, risk: { level: 'none' },
-      }, { cash: -bribeCost, liability: bribeCost * 1.35 + Math.floor((cash + Number(ch.bank || 0)) * 0.08), confidence: 0.95,
+      }, { cash: -bribeCost, liability: bribeCost * 1.35 + Math.floor((cash + Number(ch.bank || 0)) * 0.08), respect: 15, confidence: 0.95,
         basis: 'Clears Bureau investigation exposure before a formal RICO indictment is filed.' }));
     }
   }
@@ -1763,7 +1766,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
         refundable += Math.floor(Number(mb.amount || 0));
       }
     }
-    if (refundable > 0) {
+    if (!witproActive(ch) && refundable > 0) {
       out.push(valued({
         id: 'concession:refund', kind: 'empire_growth', label: `Claim $${refundable} outbid charter refund`,
         method: 'POST', path: '/v1/concessions/claim-refund', body: {}, executable: true,
@@ -1919,64 +1922,70 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
           break;
         }
       }
-      const megaReserve = Number(policy?.cashReserve || 1000);
-      if (Number(ch.cash || 0) >= megaReserve + 150_000 && levelOf(Number(ch.respect)) >= 20) {
-        const buildingMega = (await db.query(
-          "SELECT id, target, progress FROM megaprojects WHERE status='building' LIMIT 1",
-        ).catch(() => ({ rows: [] }))).rows[0] as { id?: string; target?: string | number; progress?: string | number } | undefined;
-        const need = buildingMega ? Math.max(0, Number(buildingMega.target || 0) - Number(buildingMega.progress || 0)) : 0;
-        const brick = Math.min(10_000, Math.floor(need));
-        if (brick >= 1000) {
-          out.push(valued({
-            id: `megaproject:cash:${brick}`, kind: 'megaproject_cash',
-            label: `Contribute $${brick.toLocaleString()} brick to the City Megaproject`,
-            method: 'POST', path: '/v1/megaproject/cash', body: { amount: brick }, executable: true,
-            cost: { cash: brick }, reward: { monumentBrick: brick }, risk: { level: 'none' },
-          }, { cash: -brick, respect: 15, confidence: 0.9,
-            basis: 'Directs bounded surplus pocket cash above reserve into the active City Megaproject for permanent plaque standing.' }));
-        }
-      }
+    }
 
-      // Wave 10: Endgame Cash Sinks — Dynasty Crown, Cash Estates & Galas, Wealth-Scaled RICO Retainer/Bribe,
-      // 72h Black-Ledger Cash Auction, Commission Stipends, and 24h Loadout Insurance.
-      const actorLvl = levelOf(Number(ch.respect || 0));
-      const pocketCash = Number(ch.cash || 0);
-      const bankCash = Number(ch.bank || 0);
-      const curCrown = Math.max(0, Math.floor(Number(acct?.dynasty_crown || 0)));
-      if (actorLvl >= DYNASTY_CROWN.MIN_LVL && curCrown < DYNASTY_CROWN.MAX_TIER) {
-        const crownCost = dynastyCrownCost(curCrown);
-        if (pocketCash >= Math.round(crownCost * 1.35) + megaReserve) {
-          out.push(valued({
-            id: `dynasty:crown:${curCrown + 1}`, kind: 'dynasty_crown',
-            label: `Ascend to Dynasty Crown Tier ${curCrown + 1} ($${crownCost.toLocaleString()})`,
-            method: 'POST', path: '/v1/dynasty/crown', body: {}, executable: true,
-            cost: { cash: crownCost }, reward: { crownTier: curCrown + 1, prestige: DYNASTY_CROWN.PRESTIGE_GAIN }, risk: { level: 'none' },
-          }, { cash: 0, respect: 85, inventory: Math.round(crownCost * 0.2), confidence: 1,
-            basis: 'Converts surplus whale cash into permanent bloodline Dynasty Crown tier, Commission vote bonus, and +25 Prestige.' }));
-        }
+    const megaReserve = Number(policy?.cashReserve || 1000);
+    if (Number(ch.cash || 0) >= megaReserve + 150_000 && levelOf(Number(ch.respect)) >= 20) {
+      const buildingMega = (await db.query(
+        "SELECT id, target, progress FROM megaprojects WHERE status='building' LIMIT 1",
+      ).catch(() => ({ rows: [] }))).rows[0] as { id?: string; target?: string | number; progress?: string | number } | undefined;
+      const need = buildingMega ? Math.max(0, Number(buildingMega.target || 0) - Number(buildingMega.progress || 0)) : 0;
+      const brick = Math.min(10_000, Math.floor(need));
+      if (brick >= 1000) {
+        out.push(valued({
+          id: `megaproject:cash:${brick}`, kind: 'megaproject_cash',
+          label: `Contribute $${brick.toLocaleString()} brick to the City Megaproject`,
+          method: 'POST', path: '/v1/megaproject/cash', body: { amount: brick }, executable: true,
+          cost: { cash: brick }, reward: { monumentBrick: brick }, risk: { level: 'none' },
+        }, { cash: -brick, respect: 15, confidence: 0.9,
+          basis: 'Directs bounded surplus pocket cash above reserve into the active City Megaproject for permanent plaque standing.' }));
       }
+    }
 
-      const estRow = (await db.query(
-        'SELECT tier, gala_until FROM estates WHERE account_id=$1',
-        [ch.account_id],
-      ).catch(() => ({ rows: [] }))).rows[0] as { tier?: number; gala_until?: string | Date | null } | undefined;
-      const curEstTier = Math.max(0, Math.floor(Number(estRow?.tier || 0)));
-      if (curEstTier < ESTATE.CASH_MAX_TIER) {
-        const nextEst = estateTierOf(curEstTier + 1);
-        const estCashCost = Number(nextEst?.cashCost || 0);
-        if (estCashCost > 0 && pocketCash >= Math.round(estCashCost * 1.4) + megaReserve) {
-          out.push(valued({
-            id: `estate:upgrade:cash:${curEstTier + 1}`, kind: 'estate_upgrade',
-            label: `Buy ${nextEst.name} Estate (Tier ${curEstTier + 1}) for $${estCashCost.toLocaleString()} cash`,
-            method: 'POST', path: '/v1/estate/upgrade', body: { currency: 'cash' }, executable: true,
-            cost: { cash: estCashCost }, reward: { estateTier: curEstTier + 1 }, risk: { level: 'none' },
-          }, { cash: 0, respect: 60, inventory: Math.round(estCashCost * 0.15), confidence: 1,
-            basis: 'Upgrades compound Estate tier with cash, unlocking Compound Synergy and cash-funded syndicate galas.' }));
-        }
-      } else if (curEstTier >= 1) {
-        const galaLive = Boolean(estRow?.gala_until && new Date(estRow.gala_until).getTime() > Date.now());
-        const galaCashCost = Number(ESTATE.GALA_CASH_PER_TIER || 500_000) * curEstTier;
-        if (!galaLive && pocketCash >= Math.round(galaCashCost * 2) + megaReserve) {
+    // Wave 10: Endgame Cash Sinks — Dynasty Crown, Cash Estates & Galas,
+    // 72h Black-Ledger Cash Auction, Commission Stipends, and 24h Loadout Insurance.
+    // (law_retainer & law_bribe are emitted canonically in progressionActions without duplication.)
+    const actorLvl = levelOf(Number(ch.respect || 0));
+    const pocketCash = Number(ch.cash || 0);
+    const bankCash = Number(ch.bank || 0);
+    const curCrown = Math.max(0, Math.floor(Number(acct?.dynasty_crown || 0)));
+    if (actorLvl >= DYNASTY_CROWN.MIN_LVL && curCrown < DYNASTY_CROWN.MAX_TIER) {
+      const crownCost = dynastyCrownCost(curCrown);
+      if (pocketCash >= Math.round(crownCost * 1.35) + megaReserve) {
+        out.push(valued({
+          id: `dynasty:crown:${curCrown + 1}`, kind: 'dynasty_crown',
+          label: `Ascend to Dynasty Crown Tier ${curCrown + 1} ($${crownCost.toLocaleString()})`,
+          method: 'POST', path: '/v1/dynasty/crown', body: {}, executable: true,
+          cost: { cash: crownCost }, reward: { crownTier: curCrown + 1, prestige: DYNASTY_CROWN.PRESTIGE_GAIN }, risk: { level: 'none' },
+        }, { cash: 0, respect: 85, inventory: Math.round(crownCost * 0.2), confidence: 1,
+          basis: 'Converts surplus whale cash into permanent bloodline Dynasty Crown tier, Commission vote bonus, and +25 Prestige.' }));
+      }
+    }
+
+    const estRow = (await db.query(
+      'SELECT tier, gala_until FROM estates WHERE account_id=$1',
+      [ch.account_id],
+    ).catch(() => ({ rows: [] }))).rows[0] as { tier?: number; gala_until?: string | Date | null } | undefined;
+    const curEstTier = Math.max(0, Math.floor(Number(estRow?.tier || 0)));
+    if (curEstTier < ESTATE.CASH_MAX_TIER) {
+      const nextEst = estateTierOf(curEstTier + 1);
+      const estCashCost = Number(nextEst?.cashCost || 0);
+      if (estCashCost > 0 && pocketCash >= Math.round(estCashCost * 1.4) + megaReserve) {
+        out.push(valued({
+          id: `estate:upgrade:cash:${curEstTier + 1}`, kind: 'estate_upgrade',
+          label: `Buy ${nextEst.name} Estate (Tier ${curEstTier + 1}) for $${estCashCost.toLocaleString()} cash`,
+          method: 'POST', path: '/v1/estate/upgrade', body: { currency: 'cash' }, executable: true,
+          cost: { cash: estCashCost }, reward: { estateTier: curEstTier + 1 }, risk: { level: 'none' },
+        }, { cash: 0, respect: 60, inventory: Math.round(estCashCost * 0.15), confidence: 1,
+          basis: 'Upgrades compound Estate tier with cash, unlocking Compound Synergy and cash-funded syndicate galas.' }));
+      }
+    } else if (curEstTier >= 1) {
+      const galaLive = Boolean(estRow?.gala_until && new Date(estRow.gala_until).getTime() > Date.now());
+      const galaCashCost = Number(ESTATE.GALA_CASH_PER_TIER || 500_000) * curEstTier;
+      if (!galaLive && pocketCash >= Math.round(galaCashCost * 2) + megaReserve) {
+        const wages = await staffWagesOf(db as DomainValue, ch.account_id).catch(() => ({ staffCount: 0, owed: 0, walked: false }));
+        const wagesBlocked = Number(wages?.staffCount || 0) > 0 && !wages?.walked && Number(wages?.owed || 0) > 0;
+        if (!wagesBlocked) {
           out.push(valued({
             id: `estate:gala:cash:${curEstTier}`, kind: 'estate_gala',
             label: `Host Cash Syndicate Gala ($${galaCashCost.toLocaleString()}) for 24h crew/host buff`,
@@ -1986,81 +1995,66 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
             basis: 'Funds a 24h Syndicate Gala buff and Hot Loot drop roll from surplus pocket cash.' }));
         }
       }
+    }
 
-      const exposure = Number(ch.heat_exposure || 0);
-      if (exposure >= LAW.WATCHED_AT) {
-        if (!retainerActive(ch) && pocketCash >= LAW.RETAINER_COST + megaReserve) {
-          out.push(valued({
-            id: 'law:retainer', kind: 'law_retainer',
-            label: `Put defense counsel on retainer ($${LAW.RETAINER_COST.toLocaleString()}) to cut RICO bust risk`,
-            method: 'POST', path: '/v1/law/retainer', body: {}, executable: true,
-            cost: { cash: LAW.RETAINER_COST }, reward: { retainerDays: 3 }, risk: { level: 'none' },
-          }, { cash: Math.round((pocketCash + bankCash) * 0.02), respect: 10, confidence: 0.95,
-            basis: 'Active Federal Scrutiny is above WATCHED; lawyer retainer protects wealth against RICO seizure.' }));
-        }
-        const bribeCost = bribeCostOf(exposure, pocketCash + bankCash);
-        if (exposure >= LAW.INVESTIGATE_AT && pocketCash >= bribeCost + megaReserve) {
-          out.push(valued({
-            id: `law:bribe:${bribeCost}`, kind: 'law_bribe',
-            label: `Pay $${bribeCost.toLocaleString()} to bury Federal case file (−${LAW.BRIBE_CLEAR} scrutiny)`,
-            method: 'POST', path: '/v1/law/bribe', body: {}, executable: true,
-            cost: { cash: bribeCost }, reward: { exposureCleared: LAW.BRIBE_CLEAR }, risk: { level: 'none' },
-          }, { cash: Math.round((pocketCash + bankCash) * 0.03), respect: 15, confidence: 0.95,
-            basis: 'Federal investigation is active; bribing exposure down prevents indictment and asset freeze.' }));
-        }
+    if (actorLvl >= 20 && pocketCash >= 2_500_000) {
+      const cashAuc = await cashAuctionBoard(db as DomainValue, ch.account_id).catch(() => null);
+      const lot = cashAuc?.lot;
+      if (lot && lot.status === 'live' && Number(lot.closesInSeconds || 0) > 0 && !lot.youLead && pocketCash >= Math.round(lot.minNext * 2.2) + megaReserve) {
+        out.push(valued({
+          id: `cash_auction:bid:${lot.lotId}:${lot.minNext}`, kind: 'cash_auction_bid',
+          label: `Bid $${lot.minNext.toLocaleString()} on 72h Black-Ledger Lot: ${lot.title}`,
+          method: 'POST', path: '/v1/auction/cash/bid', body: { amount: lot.minNext }, executable: true,
+          cost: { cash: lot.minNext }, reward: { perkId: lot.perkId, prestige: 50 }, risk: { level: 'none' },
+        }, { cash: 0, respect: 70, inventory: Math.round(lot.minNext * 0.1), confidence: 0.85,
+          basis: 'Places a high-roller cash bid on the scarce 72-hour Black-Ledger prestige & charter auction.' }));
       }
+    }
 
-      if (actorLvl >= 20 && pocketCash >= 2_500_000) {
-        const cashAuc = await cashAuctionBoard(db as DomainValue, ch.account_id).catch(() => null);
-        const lot = cashAuc?.lot;
-        if (lot && lot.status === 'live' && !lot.youLead && pocketCash >= Math.round(lot.minNext * 2.2) + megaReserve) {
-          out.push(valued({
-            id: `cash_auction:bid:${lot.lotId}:${lot.minNext}`, kind: 'cash_auction_bid',
-            label: `Bid $${lot.minNext.toLocaleString()} on 72h Black-Ledger Lot: ${lot.title}`,
-            method: 'POST', path: '/v1/auction/cash/bid', body: { amount: lot.minNext }, executable: true,
-            cost: { cash: lot.minNext }, reward: { perkId: lot.perkId, prestige: 50 }, risk: { level: 'none' },
-          }, { cash: 0, respect: 70, inventory: Math.round(lot.minNext * 0.1), confidence: 0.85,
-            basis: 'Places a high-roller cash bid on the scarce 72-hour Black-Ledger prestige & charter auction.' }));
-        }
-      }
-
-      const own = roundsSummary?.owned;
-      if (own?.gangId && (own.gangRole === 'boss' || own.gangRole === 'underboss')) {
-        const gTreasury = Number(own?.gang?.treasury || 0);
-        if (gTreasury >= 750_000) {
-          const curStip = (await db.query(
+    const own = roundsSummary?.owned;
+    if (own?.gangId && (own.gangRole === 'boss' || own.gangRole === 'underboss')) {
+      const gTreasury = Number(own?.gang?.treasury || 0);
+      if (gTreasury >= 750_000) {
+        const [curStipRes, trucePendingRes] = await Promise.all([
+          db.query(
             'SELECT amount FROM commission_stipends WHERE week=$1 AND gang_id=$2',
             [weekOf(), own.gangId],
-          ).catch(() => ({ rows: [] }))).rows[0] as { amount?: number } | undefined;
-          if (Number(curStip?.amount || 0) < COMMISSION_STIPEND.STEP_CASH) {
-            const stipAmt = COMMISSION_STIPEND.STEP_CASH;
-            out.push(valued({
-              id: `commission:stipend:${stipAmt}`, kind: 'commission_stipend',
-              label: `Wire $${stipAmt.toLocaleString()} Family Commission Stipend (+1 weekly vote weight)`,
-              method: 'POST', path: '/v1/commission/stipend', body: { amount: stipAmt }, executable: true,
-              cost: { gangTreasury: stipAmt }, reward: { commissionWeightBonus: 1 }, risk: { level: 'none' },
-            }, { cash: 0, respect: 30, inventory: 15_000, confidence: 0.9,
-              basis: 'Secures current-season Commission standing and +1 weekly voting weight from family treasury.' }));
-          }
+          ).catch(() => ({ rows: [] })),
+          db.query(
+            'SELECT 1 FROM family_war_ops WHERE truce_by=$1 AND truce_bps > 0 LIMIT 1',
+            [own.gangId],
+          ).catch(() => ({ rows: [] })),
+        ]);
+        const curStip = curStipRes.rows[0] as { amount?: number } | undefined;
+        const hasPendingTruce = trucePendingRes.rows.length > 0;
+        if (!hasPendingTruce && Number(curStip?.amount || 0) < COMMISSION_STIPEND.STEP_CASH) {
+          const stipAmt = COMMISSION_STIPEND.STEP_CASH;
+          out.push(valued({
+            id: `commission:stipend:${stipAmt}`, kind: 'commission_stipend',
+            label: `Wire $${stipAmt.toLocaleString()} Family Commission Stipend (+1 weekly vote weight)`,
+            method: 'POST', path: '/v1/commission/stipend', body: { amount: stipAmt }, executable: true,
+            cost: { gangTreasury: stipAmt }, reward: { commissionWeightBonus: 1 }, risk: { level: 'none' },
+          }, { cash: 0, respect: 30, inventory: 15_000, confidence: 0.9,
+            basis: 'Secures current-season Commission standing and +1 weekly voting weight from family treasury.' }));
         }
       }
+    }
 
-      if (actorLvl >= 25 && pocketCash + bankCash >= 2_500_000) {
-        const insRow = (await db.query(
-          'SELECT loadout_insured_until FROM character_tactical_state WHERE actor_id=$1',
-          [String(ch.id)],
-        ).catch(() => ({ rows: [] }))).rows[0] as { loadout_insured_until?: string | Date | null } | undefined;
-        const insuredNow = Boolean(insRow?.loadout_insured_until && new Date(insRow.loadout_insured_until).getTime() > Date.now() + 3600_000);
-        const insCost = loadoutInsuranceCostOf(pocketCash + bankCash);
-        if (!insuredNow && pocketCash >= insCost * 4 + megaReserve) {
-          out.push(valued({
-            id: `hotloot:insure:${insCost}`, kind: 'hotloot_insure',
-            label: `Buy 24h Loadout Insurance ($${insCost.toLocaleString()}, −35% PvP loot risk)`,
-            method: 'POST', path: '/v1/hot-loot/insure', body: {}, executable: true,
-            cost: { cash: insCost }, reward: { lootProtectionPct: 35, hours: 24 }, risk: { level: 'none' },
-          }, { cash: Math.round(insCost * 0.5), respect: 10, confidence: 0.85,
-            basis: 'Wealth-scaled 24h street insurance protects liquid cash against PvP hits.' }));
-        }
+    if (actorLvl >= 25 && pocketCash + bankCash >= 2_500_000) {
+      const insRow = (await db.query(
+        'SELECT loadout_insured_until FROM character_tactical_state WHERE actor_id=$1',
+        [String(ch.id)],
+      ).catch(() => ({ rows: [] }))).rows[0] as { loadout_insured_until?: string | Date | null } | undefined;
+      const insuredNow = Boolean(insRow?.loadout_insured_until && new Date(insRow.loadout_insured_until).getTime() > Date.now() + 3600_000);
+      const insCost = loadoutInsuranceCostOf(pocketCash + bankCash);
+      if (!insuredNow && pocketCash >= insCost * 4 + megaReserve) {
+        out.push(valued({
+          id: `hotloot:insure:${insCost}`, kind: 'hotloot_insure',
+          label: `Buy 24h Loadout Insurance ($${insCost.toLocaleString()}, −35% PvP loot risk)`,
+          method: 'POST', path: '/v1/hot-loot/insure', body: {}, executable: true,
+          cost: { cash: insCost }, reward: { lootProtectionPct: 35, hours: 24 }, risk: { level: 'none' },
+        }, { cash: -insCost, liability: Math.round(insCost * 1.5), respect: 10, confidence: 0.85,
+          basis: 'Wealth-scaled 24h street insurance protects liquid cash against PvP hits.' }));
       }
     }
   }
@@ -2214,7 +2208,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
   }
   const reserve = Number(policy?.cashReserve || POLICY.cashReserve);
   const cashNow = Number(ch.cash || 0);
-  if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && cashNow >= reserve) {
+  if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && cashNow >= reserve) {
     const mh = await manhuntBoard(db, ch.account_id, { ch, owned: roundsSummary.owned });
     if (mh?.tailDetection && (mh.activeTails || []).length > 0) {
       const unEvaded = mh.activeTails.find((t: DomainValue) => !t.evaded);
@@ -2237,6 +2231,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
     }
     const rico = await ricoBoard(db, ch.account_id, { ch, acct, owned: roundsSummary.owned, skipConsigliere: true });
     if (rico?.canClear && rico.exposure >= 50) {
+      const counselFee = Math.max(25000, Math.floor(Number(rico.counselFee || 25000)));
       if (rico.hasClueLead) {
         out.push(valued({
           id: 'defense:rico:shred', kind: 'empire_growth', label: 'Shred clue lead to clear RICO exposure',
@@ -2244,12 +2239,12 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
           cost: {}, reward: { exposureCleared: rico.exposure }, risk: { level: 'none' },
         }, { liability: rico.exposure * 250, confidence: 1,
           basis: 'Consumes held clue scroll at zero cash cost to clear elevated RICO sweep exposure.' }));
-      } else if (cashNow - 25000 >= reserve + 5000) {
+      } else if (cashNow - counselFee >= reserve + 5000) {
         out.push(valued({
           id: 'defense:rico:counsel', kind: 'empire_growth', label: 'Retain RICO defense counsel',
           method: 'POST', path: '/v1/syndicate/rico/clear', body: { mode: 'counsel_retainer' }, executable: true,
-          cost: { cash: 25000 }, reward: { exposureCleared: rico.exposure }, risk: { level: 'none' },
-        }, { cash: -25000, liability: Math.max(30000, rico.exposure * 550), confidence: 0.95,
+          cost: { cash: counselFee }, reward: { exposureCleared: rico.exposure }, risk: { level: 'none' },
+        }, { cash: -counselFee, liability: Math.max(counselFee + 5000, rico.exposure * 550), confidence: 0.95,
           basis: 'Retains counsel to defuse high RICO exposure before end-of-season forfeiture.' }));
       }
     }
@@ -2337,7 +2332,7 @@ async function rescueActions(db: Queryable, ch: CharacterRecord, owned: OwnedSta
   if (witproActive(ch)) return [];
   const spouseAcct = await marriedPartnerAccount(db as DomainValue, ch.account_id).catch(() => null);
   const rows = (await db.query(
-    `SELECT b.victim_id, b.expires_at, c.name AS victim_name
+    `SELECT b.victim_id, b.expires_at, b.ctx, c.name AS victim_name
        FROM bleed_outs b
        JOIN characters c ON c.id = b.victim_id AND c.alive
       WHERE b.status = 'bleeding'
@@ -2353,7 +2348,11 @@ async function rescueActions(db: Queryable, ch: CharacterRecord, owned: OwnedSta
       ORDER BY b.expires_at ASC
       LIMIT 3`,
     [ch.account_id, owned?.gangId || null, owned?.crewId || null, spouseAcct || null, ch.id],
-  )).rows;
+  )).rows.filter((row: DomainValue) => {
+    let ctx: DomainRow = {};
+    try { ctx = typeof row.ctx === 'string' ? JSON.parse(row.ctx || '{}') : (row.ctx || {}); } catch { ctx = {}; }
+    return Array.isArray(ctx.eligibleRescuers) ? ctx.eligibleRescuers.includes(String(ch.id)) : true;
+  });
   return rows.map((row: DomainValue) => {
     const secs = Math.max(1, Math.ceil((new Date(row.expires_at).getTime() - Date.now()) / 1000));
     return valued({
@@ -2465,6 +2464,9 @@ export function characterStateFingerprint(
     nerve: Math.floor(Number(ch.nerve || 0)),
     energy: Math.floor(Number(ch.energy || 0)),
     health: Math.floor(Number(ch.health || 0)),
+    muscle: Math.floor(Number(ch.muscle || 0)),
+    cunning: Math.floor(Number(ch.cunning || 0)),
+    speed: Math.floor(Number(ch.speed || 0)),
     rep: Math.floor(Number(ch.respect || 0)),
     heat: Math.floor(Number(ch.heat || 0)),
     heatExp: Math.floor(Number(ch.heat_exposure || 0)),
@@ -2506,6 +2508,7 @@ export function characterStateFingerprint(
     ...(acct ? {
       policy: activePolicy,
       omr: Math.floor(Number(acct.omr || 0)),
+      dynastyCrown: Math.floor(Number(acct.dynasty_crown || 0)),
       minted: Boolean(acct.minted),
       wallet: acct.wallet_address || null,
       passTier: Number(acct.pass_tier || 0),
@@ -2536,6 +2539,14 @@ export function characterStateFingerprint(
       gangId: owned.gangId || null,
       gangRole: owned.gangRole || null,
       gangCharter: owned.gang?.charter || null,
+      gangTreasury: Math.floor(Number(owned.gang?.treasury || 0)),
+      held: [...(owned.held || [])].map(String).sort(),
+      estateTier: Math.floor(Number(owned.estateBonuses?.tier || 0)),
+      galaActive: Boolean(owned.estateBonuses?.galaBuffActive),
+      cars: (owned.cars || [])
+        .map((c: { id?: string; listed?: boolean; pledged?: boolean; dmg?: number }) =>
+          `${c.id || ''}:${c.listed ? 1 : 0}:${c.pledged ? 1 : 0}:${Math.floor(Number(c.dmg || 0))}`)
+        .sort(),
       hlEq: (owned.hotLootEquipped || []).map((x: { id?: string; upgrade_level?: number }) => `${x.id}:${Number(x.upgrade_level || 0)}`).sort(),
       hlUn: sortedNumericEntries(owned.hotLootUnequipped),
       biz: (owned.businesses || [])
@@ -3731,6 +3742,29 @@ async function hotLootAndActivityActions(
   return out;
 }
 
+export const CAPO_DISCRETIONARY_KINDS = new Set([
+  'business_buy',
+  'business_upgrade',
+  'empire_growth',
+  'shop_buy_asset',
+  'shop_buy_gun',
+  'shop_buy_ammo',
+  'dynasty_crown',
+  'estate_upgrade',
+  'estate_gala',
+  'cash_auction_bid',
+  'hotloot_insure',
+  'megaproject_cash',
+  'hotloot_market_buy',
+  'hotloot_upgrade',
+  'wg_market_buy',
+  'wg_market_tool_buy',
+  'loan_offer',
+  'loan_fund_request',
+  'loan_buy_paper',
+  'loan_collection_bounty',
+]);
+
 function applyCapoDirectives(actions: DomainValue[], directives: DomainRow | null, currentLoc: string) {
   if (!directives || !directives.configured) return actions;
   const loop = String(directives.priorityLoop || 'balanced');
@@ -3745,11 +3779,10 @@ function applyCapoDirectives(actions: DomainValue[], directives: DomainRow | nul
     if (loop === 'hotloot') return k.startsWith('hotloot_') || k === 'clue_solve' || (k === 'crime' && a.body?.approach === 'loud');
     return false;
   };
-  const discretionaryKinds = new Set(['business_buy', 'business_upgrade', 'empire_growth', 'shop_buy_asset', 'shop_buy_gun', 'shop_buy_ammo']);
   const out: DomainValue[] = [];
   for (const a of actions) {
     const cashCost = Number(a.cost?.cash || 0);
-    if (cashCost > 0 && discretionaryKinds.has(String(a.kind || '')) && cashCost > remainingCap) {
+    if (cashCost > 0 && CAPO_DISCRETIONARY_KINDS.has(String(a.kind || '')) && cashCost > remainingCap) {
       continue;
     }
     let mult = 1;
@@ -3939,10 +3972,19 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     syndicate = await loadSyndicate();
     progression = await loadProgression();
   }
-  const rawExecutable = [...rescues, ...rewards, ...activityExtras, ...syndicate, ...passive, ...progression, ...marketActions(ch, owned, opportunities.opportunities),
+  const rawExecutableList = [...rescues, ...rewards, ...activityExtras, ...syndicate, ...passive, ...progression, ...marketActions(ch, owned, opportunities.opportunities),
     ...arbitrage.actions, ...kitchen.actions, ...convoy.actions, ...loans.actions,
     ...organization.actions, ...crime.executable]
     .filter((action: DomainValue) => action?.executable);
+  const dedupById = new Map<string, DomainValue>();
+  for (const act of rawExecutableList) {
+    const aid = String(act.id || '');
+    const prev = dedupById.get(aid);
+    if (!prev || Number(act.score || 0) > Number(prev.score || 0)) {
+      dedupById.set(aid, act);
+    }
+  }
+  const rawExecutable = [...dedupById.values()];
   const actions = bleedingUntil
     ? []
     : rankActions(applyCapoDirectives(rawExecutable, directives, ch.loc));

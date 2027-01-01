@@ -201,12 +201,15 @@ export async function claimMentor(ch: CharacterRecord, client: PoolClientLike, h
     postGradHit.push(pm.lvl);
     postGradRespect += pm.respect;
   }
-  const recruitBonus = await maybeAwardMentorRecruitBonus(
-    client,
-    String(ms.mentor_account),
-    String(ch.account_id),
-    String(ch.name || ''),
-  );
+  const isGraduated = Boolean(ms.graduated) || graduated || lvl >= MENTOR_GRADUATION_LVL;
+  const recruitBonus = isGraduated
+    ? await maybeAwardMentorRecruitBonus(
+        client,
+        String(ms.mentor_account),
+        String(ch.account_id),
+        String(ch.name || ''),
+      )
+    : null;
   if (!hit.length && !postGradHit.length && !recruitBonus) {
     throw new GameError('nothing', 'Nothing to claim yet — keep climbing.');
   }
@@ -310,14 +313,7 @@ export async function mentorGift(ch: CharacterRecord, protege: DomainValue, clie
   await h.ledger(client, { characterId: protege.id, currency: 'cash', amount: amt, reason: 'mentor:gift', counterparty: ch.id });
   await client.query('UPDATE mentorships SET gift_at=now() WHERE mentor_account=$1 AND protege_account=$2', [ch.account_id, protege.account_id]);
   await notify(client, protege.id, 'mentor_gift', { from: ch.name, amount: amt }).catch(() => {});
-  const recruitBonus = await maybeAwardMentorRecruitBonus(
-    client,
-    String(ch.account_id),
-    String(protege.account_id),
-    String(protege.name || ''),
-    { mentorCh: ch, mentorH: h },
-  );
-  return { ok: true, gifted: amt, to: protege.name, nerveRestored, ...(recruitBonus ? { familyRecruitBonus: recruitBonus } : {}) };
+  return { ok: true, gifted: amt, to: protege.name, nerveRestored };
 }
 
 export async function mentorWelcome(ch: CharacterRecord, protege: DomainValue, client: PoolClientLike, h: ActionContext) {
@@ -343,14 +339,7 @@ export async function mentorWelcome(ch: CharacterRecord, protege: DomainValue, c
   const respect = gainRespect(h, ch, MENTOR.WELCOME_RESPECT);
   await client.query('UPDATE mentorships SET welcome_at=now() WHERE mentor_account=$1 AND protege_account=$2', [ch.account_id, protege.account_id]);
   await notify(client, protege.id, 'mentor_welcome', { from: ch.name, amount: amt }).catch(() => {});
-  const recruitBonus = await maybeAwardMentorRecruitBonus(
-    client,
-    String(ch.account_id),
-    String(protege.account_id),
-    String(protege.name || ''),
-    { mentorCh: ch, mentorH: h },
-  );
-  return { ok: true, welcomed: amt, to: protege.name, respect, ...(recruitBonus ? { familyRecruitBonus: recruitBonus } : {}) };
+  return { ok: true, welcomed: amt, to: protege.name, respect };
 }
 
 export async function alertMentor(client: PoolClientLike, protegeAccount: DomainValue, protegeName: DomainValue, aggressorName: DomainValue, what: DomainValue) {

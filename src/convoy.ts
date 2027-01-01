@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { postPower } from './roster.ts';
 import { GameError, assertStreetActor, bus, characterStatPerks, effectiveStat, loadOwned, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery } from './game.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
-import { CONVOY, COMMISSION, SKILLS, UNDERWORLD, NOTORIETY, guardTierOf, DISTRICTS, GOODS, goodPriceOf, priceBlock, drugOf, carOf,
+import { CONVOY, COMMISSION, SKILLS, UNDERWORLD, NOTORIETY, guardTierOf, DISTRICTS, GOODS, goodMinLevelOf, goodPriceOf, priceBlock, drugOf, carOf,
   levelOf, weekOf, rigOf, rigUpgradeCost, haulerRankOf, banditRankOf, haulerTierOf, smuggleRepPerks, pathFx, M3 , jailed, hospitalized, safeHoused, witproActive, usd, art,
   REGIMEN, disciplineLvlOf , districtName, CRIME_SYNERGY, flashpointOf, hasActiveInsideTip, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
 import { activeDecree, activeOrdinance } from './commission.ts';
@@ -14,6 +14,8 @@ import { pactActive } from './diplomacy.ts';
 import { recordInfrastructureWarPoints } from './social/shared.ts';
 import { recordCartelWarOps } from './social/gangs.ts';
 import { estateBonusesOf } from './estate.ts';
+import { activeCashAuctionPerksOf } from './auction.ts';
+import { marriedPartnerAccount } from './dynasty.ts';
 import { wearItemDurability } from './items.ts';
 
 async function haulerRep(client: PoolClientLike, accountId: DomainValue) {
@@ -259,8 +261,9 @@ export async function departConvoy(ch: CharacterRecord, guardTier: DomainValue, 
     speed: effectiveStat(ch, 'speed', h.owned),
   };
   const apexWheelmanTimeMult = hasTriadSynergy(effStats, h.owned, 'apex_wheelman') ? 0.90 : 1;
+  const cashAuctionPerks = await activeCashAuctionPerksOf(client, ch.account_id ? String(ch.account_id) : null);
   const rideMs = Math.max(1000, Math.floor(convoyMs() * skillMult(h, 'road_captain', SKILLS.FX.CONVOY_MULT) * (1 - rigSpeedBps / 10000) * openRoads
-    * pathFx(ch, 'convoyTime') * leadCarTimeMult * wheelSignatureMult * statPerks.convoyTimeMult * apexWheelmanTimeMult));
+    * pathFx(ch, 'convoyTime') * leadCarTimeMult * wheelSignatureMult * statPerks.convoyTimeMult * apexWheelmanTimeMult * cashAuctionPerks.convoyTimeMult));
   const arrivesAt = new Date(Date.now() + rideMs);
   const rep = await haulerRep(client, ch.account_id);
   const laneKey = convoyLaneKey(convoy.origin, convoy.destination);
@@ -272,6 +275,14 @@ export async function departConvoy(ch: CharacterRecord, guardTier: DomainValue, 
   const guards = Math.max(0, Math.round(tier.def + rigArmor + vigilanceAdd + leadCarDefAdd + statPerks.convoyGuardBonus + wheelsRiggingAdd + ironSmugglerDefAdd - defCut));
   await client.query("UPDATE convoys SET status='transit', guards=$2, owner_gang=$3, insured=$4, departed_at=now(), arrives_at=$5 WHERE id=$1",
     [convoy.id, guards, h.owned.gangId || null, !!premium, arrivesAt]);
+  if (tier.id === 'none' && !premium && escortReward <= 0) {
+    await client.query(
+      `INSERT INTO telemetry (id, account_id, event, props, at)
+       VALUES ($1, $2, 'convoy_unprotected', '{}', now())
+       ON CONFLICT (id) DO NOTHING`,
+      [`convoy_unprotected:${convoy.id}`, ch.account_id],
+    );
+  }
   await heatLane(client, ch.id, laneKey, rep.decayMult, rep.gainMult);
   const band = valueBand(value);
   bus.emit('streets', { type: 'convoy', from: convoy.origin, to: convoy.destination, band });
@@ -460,6 +471,8 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
   let defenderDef = 0;
   let escortGuardDef = 0;
   let ownerObservatoryEvasion = 0;
+  let armoredPermitActive = false;
+  let shipperAccountId: string | null = null;
   let jammerUsed = false;
   const defenderId = preContract?.escort_id || c.owner_character || null;
   if (defenderId) {
@@ -478,9 +491,15 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
   if (c.owner_character) {
     const ownerRow = (await client.query('SELECT id, account_id FROM characters WHERE id=$1', [c.owner_character])).rows[0];
     if (ownerRow?.account_id) {
-      const ownerEstate = await estateBonusesOf(client, String(ownerRow.account_id));
+      shipperAccountId = String(ownerRow.account_id);
+      const ownerEstate = await estateBonusesOf(client, shipperAccountId);
       ownerObservatoryEvasion = Math.max(0, Math.min(0.25, Number(ownerEstate.ambushEvasionBonus || 0)));
-      const wornAcct = await wearItemDurability(client, { scope: 'account', id: String(ownerRow.account_id) }, 'item:signal_jammer', 25);
+      const ownerCashPerks = await activeCashAuctionPerksOf(client, shipperAccountId);
+      if (ownerCashPerks.armoredConvoyPermit) {
+        armoredPermitActive = true;
+        ownerObservatoryEvasion = Math.min(0.45, Math.max(ownerCashPerks.convoyEvasionBonus, ownerObservatoryEvasion * 2));
+      }
+      const wornAcct = await wearItemDurability(client, { scope: 'account', id: shipperAccountId }, 'item:signal_jammer', 25);
       jammerUsed = wornAcct.worn || (await wearItemDurability(client, { scope: 'character', id: String(ownerRow.id) }, 'item:signal_jammer', 25)).worn;
     }
   }
@@ -490,19 +509,60 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
   const def = guardDef + defenderDef + turfDef + lockdown + qm + (jammerUsed ? 18 : 0) + rand(30);
   await h.rngLog(client, ch.id, `convoy:ambush:${convoyId}`,
     Math.round(atk * 100) / 100,
-    `${atk > def ? 'hijacked' : 'repelled'} (def ${Math.round(def * 100) / 100}${lockdown ? ', lockdown' : ''}${qm ? `, quartermaster +${qm}` : ''}${ownerObservatoryEvasion > 0 ? ', observatory' : ''}${jammerUsed ? ', jammer +18' : ''}${prior ? `, guards worn ${prior}` : ''})`);
+    `${atk > def ? 'hijacked' : 'repelled'} (def ${Math.round(def * 100) / 100}${lockdown ? ', lockdown' : ''}${qm ? `, quartermaster +${qm}` : ''}${ownerObservatoryEvasion > 0 ? ', observatory' : ''}${armoredPermitActive ? ', armored_permit' : ''}${jammerUsed ? ', jammer +18' : ''}${prior ? `, guards worn ${prior}` : ''})`);
 
   if (atk > def) {
     await client.query('UPDATE convoys SET ambushes=$2 WHERE id=$1', [convoyId, prior + 1]);
+    // R2-H6-007: Symmetric 24h per-(shipper, ambusher) pair cooldown + collusion check (same account / same crew / married)
+    // suppresses Cut Swiss Steel, Hot Loot drops/pity, Highwayman legend, and War Ops farming on repeat/collusive ping-pong.
+    const CONVOY_PAIR_CD_MS = 24 * 3600 * 1000;
+    let pairCooldownHit = false;
+    let collusivePair = false;
+    const unprotectedMarker = !c.is_npc && !c.insured
+      ? Boolean((await client.query('SELECT 1 FROM telemetry WHERE id=$1', [`convoy_unprotected:${convoyId}`])).rows[0])
+      : false;
+    const isUnprotectedPlayerRun = !c.is_npc && !c.insured && (unprotectedMarker || Number(c.guards || 0) <= 0);
+    if (!c.is_npc && shipperAccountId && ch.account_id) {
+      const attackerAcct = String(ch.account_id);
+      if (shipperAccountId === attackerAcct) {
+        collusivePair = true;
+      } else {
+        const sameCrew = (await client.query(
+          `SELECT 1 FROM crew_members a JOIN crew_members b ON a.crew_id = b.crew_id
+            WHERE a.account_id=$1 AND b.account_id=$2 LIMIT 1`,
+          [attackerAcct, shipperAccountId],
+        )).rows[0];
+        if (sameCrew) collusivePair = true;
+        if (!collusivePair) {
+          const spouse = await marriedPartnerAccount(client, attackerAcct);
+          if (spouse && String(spouse) === shipperAccountId) collusivePair = true;
+        }
+        const [acctA, acctB] = [attackerAcct, shipperAccountId].sort();
+        const pairKey = `convoy_pair:${acctA}:${acctB}`;
+        const prevPair = (await client.query('SELECT at FROM telemetry WHERE id=$1 FOR UPDATE', [pairKey])).rows[0];
+        if (prevPair?.at && Date.now() - new Date(prevPair.at).getTime() < CONVOY_PAIR_CD_MS) {
+          pairCooldownHit = true;
+        }
+        await client.query(
+          `INSERT INTO telemetry (id, account_id, event, props, at)
+           VALUES ($1, $2, 'convoy_ambush_pair', $3, now())
+           ON CONFLICT (id) DO UPDATE SET props=EXCLUDED.props, at=now()`,
+          [pairKey, attackerAcct, JSON.stringify({ convoyId, attacker: attackerAcct, shipper: shipperAccountId })],
+        );
+      }
+    }
+    const rewardsBlocked = collusivePair || pairCooldownHit;
     const contract = (await client.query('SELECT * FROM convoy_contracts WHERE convoy_id=$1 FOR UPDATE', [convoyId])).rows[0];
     if (contract?.cargo_kind === 'stash') {
       const remStash = Math.floor(Number(contract.drug_qty || 0));
       const grab = Math.min(remStash, Math.max(10, Math.floor(remStash * 0.40)));
-      // Bonded insured freight: half of hijacked cargo is lost/seized in transit so shipper+raider collusion is strictly -EV,
-      // unlocking true risk-pooled insurance payouts without allowing alt-collusion pool draining.
-      const raiderGrab = c.insured ? Math.floor(grab * 0.5) : grab;
+      // Bonded insured freight loses 50%; unprotected ($0) player convoys lose 25% in transit so zero-loss ping-pong is impossible.
+      const raiderGrab = c.insured
+        ? Math.floor(grab * 0.5)
+        : (isUnprotectedPlayerRun ? Math.floor(grab * 0.75) : grab);
       const q = Number(contract.drug_quality || 100) / 100;
       const lossValue = Math.floor((drugOf(contract.drug_id)?.base || 120) * q * grab);
+      const raiderVal = Math.floor((drugOf(contract.drug_id)?.base || 120) * q * raiderGrab);
       if (raiderGrab > 0) {
         const cur = (h.owned.stash || []).find((s: DomainValue) => s.drug_id === contract.drug_id);
         if (cur) {
@@ -518,10 +578,13 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
       }
       if (c.insured && lossValue > 0)
         await client.query('UPDATE convoys SET insured_loss=$2 WHERE id=$1', [convoyId, Number(c.insured_loss || 0) + lossValue]);
-      await bumpFreight(client, ch, 'hijack', c.insured ? Math.floor(lossValue * 0.5) : lossValue);
-      if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'convoy', 1);
+      if (!rewardsBlocked) {
+        await bumpFreight(client, ch, 'hijack', raiderVal);
+        if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'convoy', 1);
+      }
       let hotLootDrop: Record<string, unknown> | null = null;
-      if (raiderGrab > 0) {
+      const hotLootEligible = !rewardsBlocked && raiderGrab > 0 && (!isUnprotectedPlayerRun || raiderVal >= 40_000);
+      if (hotLootEligible) {
         await client.query('SAVEPOINT ambush_stash_hl');
         try {
           const hl = await rollActivityHotLoot(client, h, ch, {
@@ -537,31 +600,41 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
         }
       }
       let warOpsPoints = 0;
-      if (targetGang && h.owned.gangId && targetGang !== h.owned.gangId) {
-        const warNext = await recordInfrastructureWarPoints(client, h.owned.gangId, targetGang, 3, ch.id);
-        if (warNext > 0) warOpsPoints = 3;
+      if (!rewardsBlocked) {
+        if (targetGang && h.owned.gangId && targetGang !== h.owned.gangId) {
+          const warNext = await recordInfrastructureWarPoints(client, h.owned.gangId, targetGang, 3, ch.id);
+          if (warNext > 0) warOpsPoints = 3;
+        }
+        if (warOpsPoints === 0 && h.owned.gangId) {
+          const cWar = await recordCartelWarOps(client, h.owned.gangId, 3, ch.id, ch);
+          if (cWar.added > 0) warOpsPoints = cWar.added;
+        }
       }
-      if (warOpsPoints === 0 && h.owned.gangId) {
-        const cWar = await recordCartelWarOps(client, h.owned.gangId, 3, ch.id, ch);
-        if (cWar.added > 0) warOpsPoints = cWar.added;
-      }
-      const steelBonus = (warOpsPoints > 0 || lossValue >= 40_000) ? 1 : 0;
+      const steelBonus = (!rewardsBlocked && (warOpsPoints > 0 || (lossValue >= 40_000 && !isUnprotectedPlayerRun))) ? 1 : 0;
       if (steelBonus > 0) ch.shipment = Number(ch.shipment || 0) + steelBonus;
       if (c.owner_character) await h.notify(client, c.owner_character, 'convoy_hit', { from: c.origin, to: c.destination, taken: grab, cargoKind: 'stash', bonded: !!c.insured });
       bus.emit('streets', { type: 'convoy_hijacked', by: ch.name, from: c.origin, to: c.destination });
-      await h.track(client, ch.account_id, 'convoy_ambush', { win: true, taken: raiderGrab, cargoKind: 'stash', bonded: !!c.insured });
-      return { ok: true, win: true, cargoKind: 'stash', drug: contract.drug_id, taken: raiderGrab, lostByShipper: grab, bonded: !!c.insured, trunkFull: false, ...(warOpsPoints ? { warOpsPoints } : {}), ...(steelBonus ? { steelBonus } : {}), ...(hotLootDrop ? { hotLootDrop } : {}) };
+      await h.track(client, ch.account_id, 'convoy_ambush', { win: true, taken: raiderGrab, cargoKind: 'stash', bonded: !!c.insured, ...(rewardsBlocked ? { pairCooldown: true } : {}) });
+      return { ok: true, win: true, cargoKind: 'stash', drug: contract.drug_id, taken: raiderGrab, lostByShipper: grab, bonded: !!c.insured, trunkFull: false, ...(rewardsBlocked ? { pairCooldown: true } : {}), ...(warOpsPoints ? { warOpsPoints } : {}), ...(steelBonus ? { steelBonus } : {}), ...(hotLootDrop ? { hotLootDrop } : {}) };
     }
-    // take what the trunk holds — insured freight is bonded (50% seized/destroyed in transit so shipper+raider collusion stays -EV)
+    // take what the trunk holds — insured freight is bonded (50% lost); unprotected ($0) player convoys lose 25% in transit (R2-H6-007);
+    // gated goods above the ambusher's level are skipped (R2-H6-008).
     const manifest = await manifestOf(client, convoyId);
+    const ambusherLvl = levelOf(Number(ch.respect));
     const cap = trunkCap(h);
     let space = Math.max(0, cap - cargoCount(h.owned.cargo));
-    let taken = 0, lostUnits = 0, lossValue = 0, raiderValue = 0;
+    let taken = 0, lostUnits = 0, lossValue = 0, raiderValue = 0, skippedGated = 0;
     for (const m of manifest) {
       if (space <= 0) break;
+      if (ambusherLvl < goodMinLevelOf(m.good_id)) {
+        skippedGated += Number(m.qty || 0);
+        continue;
+      }
       const available = Number(m.qty);
       const grab = c.insured ? Math.min(available, space * 2) : Math.min(available, space);
-      const raiderKeep = c.insured ? Math.min(space, Math.floor(grab * 0.5)) : grab;
+      const raiderKeep = c.insured
+        ? Math.min(space, Math.floor(grab * 0.5))
+        : (isUnprotectedPlayerRun ? Math.min(space, Math.floor(grab * 0.75)) : grab);
       space -= raiderKeep; taken += raiderKeep; lostUnits += grab;
       const unitPrice = goodPriceOf(m.good_id, c.destination);
       lossValue += unitPrice * grab;
@@ -574,10 +647,13 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
     }
     if (c.insured && lossValue > 0)
       await client.query('UPDATE convoys SET insured_loss=$2 WHERE id=$1', [convoyId, Number(c.insured_loss || 0) + lossValue]);
-    await bumpFreight(client, ch, 'hijack', raiderValue); // THE HIGHWAYMAN legend (Tier-4) — the value taken off the road
-    if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'convoy', 1);
+    if (!rewardsBlocked && raiderValue > 0) {
+      await bumpFreight(client, ch, 'hijack', raiderValue); // THE HIGHWAYMAN legend (Tier-4) — the value taken off the road
+      if (h.bumpDaily) await h.bumpDaily(client, ch.id, 'convoy', 1);
+    }
     let hotLootDrop: Record<string, unknown> | null = null;
-    if (taken > 0) {
+    const hotLootEligible = !rewardsBlocked && taken > 0 && (!isUnprotectedPlayerRun || raiderValue >= 40_000);
+    if (hotLootEligible) {
       await client.query('SAVEPOINT ambush_hl');
       try {
         const hl = await rollActivityHotLoot(client, h, ch, {
@@ -593,20 +669,22 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
       }
     }
     let warOpsPoints = 0;
-    if (targetGang && h.owned.gangId && targetGang !== h.owned.gangId) {
-      const warNext = await recordInfrastructureWarPoints(client, h.owned.gangId, targetGang, 3, ch.id);
-      if (warNext > 0) warOpsPoints = 3;
+    if (!rewardsBlocked && lostUnits > 0) {
+      if (targetGang && h.owned.gangId && targetGang !== h.owned.gangId) {
+        const warNext = await recordInfrastructureWarPoints(client, h.owned.gangId, targetGang, 3, ch.id);
+        if (warNext > 0) warOpsPoints = 3;
+      }
+      if (warOpsPoints === 0 && h.owned.gangId) {
+        const cWar = await recordCartelWarOps(client, h.owned.gangId, 3, ch.id, ch);
+        if (cWar.added > 0) warOpsPoints = cWar.added;
+      }
     }
-    if (warOpsPoints === 0 && h.owned.gangId) {
-      const cWar = await recordCartelWarOps(client, h.owned.gangId, 3, ch.id);
-      if (cWar.added > 0) warOpsPoints = cWar.added;
-    }
-    const steelBonus = (warOpsPoints > 0 || lossValue >= 40_000) ? 1 : 0;
+    const steelBonus = (!rewardsBlocked && (warOpsPoints > 0 || (lossValue >= 40_000 && !isUnprotectedPlayerRun))) ? 1 : 0;
     if (steelBonus > 0) ch.shipment = Number(ch.shipment || 0) + steelBonus;
     if (c.owner_character) await h.notify(client, c.owner_character, 'convoy_hit', { from: c.origin, to: c.destination, taken: lostUnits, bonded: !!c.insured }); // NPC convoys have no owner to notify (step three)
     bus.emit('streets', { type: 'convoy_hijacked', by: ch.name, from: c.origin, to: c.destination });
-    await h.track(client, ch.account_id, 'convoy_ambush', { win: true, taken, bonded: !!c.insured });
-    return { ok: true, win: true, taken, lostByShipper: lostUnits, bonded: !!c.insured, trunkFull: space <= 0, ...(warOpsPoints ? { warOpsPoints } : {}), ...(steelBonus ? { steelBonus } : {}), ...(hotLootDrop ? { hotLootDrop } : {}) };
+    await h.track(client, ch.account_id, 'convoy_ambush', { win: true, taken, bonded: !!c.insured, ...(rewardsBlocked ? { pairCooldown: true } : {}) });
+    return { ok: true, win: true, taken, lostByShipper: lostUnits, bonded: !!c.insured, trunkFull: space <= 0, ...(skippedGated > 0 ? { skippedGated } : {}), ...(rewardsBlocked ? { pairCooldown: true } : {}), ...(warOpsPoints ? { warOpsPoints } : {}), ...(steelBonus ? { steelBonus } : {}), ...(hotLootDrop ? { hotLootDrop } : {}) };
   }
   ch.health = Math.max(1, Number(ch.health) - (20 + Math.floor(rand(20))));
   ch.hosp_until = new Date(Date.now() + CONVOY.FAIL_HOSP_MS);

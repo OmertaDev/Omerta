@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // PRIME TIME — the nightly synchronous window (the answer to "nothing draws players to be online at
 import { PRIME_TIME, primeTimeOf, dayOf, levelOf } from './rules.ts';
-import { GameError, ledger, notify, bumpMastery } from './game.ts';
+import { GameError, assertStreetActor, ledger, notify, bumpMastery } from './game.ts';
 import { addHotLootPity } from './hotloot.ts';
 import { accountDailyClaimRows, accountDailyClaims, takeAccountDailyClaim, takeBoundedAccountDailyClaim } from './accountdaily.ts';
 
@@ -197,6 +197,7 @@ export async function primeTimeBoard(client: PoolClientLike, ch: CharacterRecord
 }
 
 export async function answerCall(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp' });
   const s = statusNow();
   if (s.pt.mechanic !== 'rally') throw new GameError('not_rally', 'Tonight is not a rally — check the board for what\'s on.');
   if (!s.live) throw new GameError('closed', 'Prime Time isn\'t live right now. The board shows when tonight\'s window opens.');
@@ -231,6 +232,7 @@ export async function answerCall(ch: CharacterRecord, client: PoolClientLike, h:
 }
 
 export async function buyRound(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp' });
   const s = statusNow();
   if (s.pt.mechanic !== 'happyhour') throw new GameError('not_happy', 'Tonight is not a happy hour — check the board for what\'s on.');
   if (!s.live) throw new GameError('closed', 'Happy Hour isn\'t live right now. The board shows when tonight\'s window opens.');
@@ -268,6 +270,7 @@ export async function buyRound(ch: CharacterRecord, client: PoolClientLike, h: A
 }
 
 export async function joinSiege(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
+  assertStreetActor(ch, { hospCode: 'hosp' });
   const s = statusNow();
   if (s.pt.mechanic !== 'siege') throw new GameError('not_siege', 'Tonight is not a siege — check the board for what\'s on.');
   if (!s.live) throw new GameError('closed', 'The siege isn\'t on right now. The board shows when tonight\'s window opens.');

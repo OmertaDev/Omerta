@@ -4,7 +4,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import crypto from 'node:crypto';
 import { formatEther, getAddress, keccak256, toBytes } from 'viem';
 import { GameError, notify } from './game.ts';
-import { STORE, PASS, PATRON, MAX_REVIVES_PER_SEASON, packageOf, RETIRED_PACKAGES, passActive, patronTierOf, patronTierName, passPrestigeOf, wireActive, wireTierOf, wireSubTier } from './rules.ts';
+import { STORE, PASS, PATRON, MAX_REVIVES_PER_SEASON, packageOf, RETIRED_PACKAGES, passActive, patronTierOf, patronTierName, passPrestigeOf, wireActive, wireTierOf, wireSubTier, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 import { spendOmr } from './vanity.ts'; // the audited $OMR till — gates the balance, debits in-memory, ledgers the burn
 import { readPrimaryOracle } from './oracle.ts';
 
@@ -347,6 +347,10 @@ export async function payPackagePlex(ch: CharacterRecord, sku: DomainValue, clie
     const retired = typeof sku === 'string' && Object.hasOwn(RETIRED_PACKAGES, sku) ? RETIRED_PACKAGES[sku] : null;
     throw new GameError(retired ? 'retired' : 'bad_sku', retired?.why || `Unknown package: ${sku}`);
   }
+  if (jailed(ch)) throw new GameError('jailed', 'No buying store packages from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care.");
+  if (safeHoused(ch)) throw new GameError('safe', 'No buying store packages from a safehouse — come out first.');
+  if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   const g = pkg.grant || {}, now = Date.now();
   // GATE BEFORE THE BURN (walkthrough MED-1, the vig.js:116 precedent): a mint credit bought while
   // already made is DEAD (mintCharacter short-circuits on acct.minted, never spending it), and a pure

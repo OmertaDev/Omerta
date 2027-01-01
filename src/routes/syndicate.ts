@@ -255,7 +255,21 @@ export function register(
       }
     };
     const userExp = (req.user as { exp?: number } | undefined)?.exp;
+    const userTv = (req.user as { tv?: number } | undefined)?.tv;
     const tokenExpMs = typeof userExp === 'number' && Number.isFinite(userExp) ? userExp * 1000 : null;
+    const isAccountStillAuthorized = async () => {
+      try {
+        const row = (await pool.query(
+          'SELECT status, token_version FROM accounts WHERE id=$1',
+          [sub],
+        )).rows[0] as { status?: string; token_version?: number } | undefined;
+        if (!row || row.status !== 'active') return false;
+        if (userTv !== undefined && Number(row.token_version) !== Number(userTv)) return false;
+        return true;
+      } catch {
+        return false;
+      }
+    };
     const writeEvent = (ev: { id?: unknown; topic?: unknown }) => safeWrite(`id: ${ev.id}\nevent: ${ev.topic}\ndata: ${JSON.stringify(ev)}\n\n`);
     if (!safeWrite(': ready\n\n')) return;
     for (const ev of initial.events) { if (!writeEvent(ev)) return; }
@@ -270,6 +284,7 @@ export function register(
           pendingDrain = false;
           if (closed || res.writableEnded) return;
           if (tokenExpMs && Date.now() >= tokenExpMs) { cleanup(); return; }
+          if (!(await isAccountStillAuthorized())) { cleanup(); return; }
           const page = await Syndicate.readAgentEvents(pool, sub, {
             after: cursor,
             limit: 25,
@@ -287,7 +302,10 @@ export function register(
     G.bus.on('agent:wakeup', onWake);
     hb = setInterval(() => {
       if (tokenExpMs && Date.now() >= tokenExpMs) { cleanup(); return; }
-      safeWrite(`: heartbeat ${Date.now()}\n\n`);
+      void isAccountStillAuthorized().then((ok) => {
+        if (!ok) { cleanup(); return; }
+        safeWrite(`: heartbeat ${Date.now()}\n\n`);
+      });
     }, 25000);
     hb.unref?.();
   });

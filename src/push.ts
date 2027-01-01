@@ -1,6 +1,8 @@
 import type { DbPool, DomainRow, DomainValue } from './types.ts';
 // src/push.js — WEB PUSH (so a returning player learns what happened while away, tab closed).
 import dns from 'node:dns/promises';
+import https from 'node:https';
+import type net from 'node:net';
 import webpush from 'web-push';
 import { GameError } from './game.ts';
 import { dailyCaperSeedOf } from './caper.ts';
@@ -130,24 +132,62 @@ function bodyFor(type: DomainValue, p: DomainValue) {
   }
 }
 
-// ── "MAY WE POST TO THIS ENDPOINT?" — ONE implementation, asked TWICE (bulletproof audit, SSRF) ──
-export async function endpointAllowed(endpoint: DomainValue) {
+interface PinnedPushAddr {
+  address: string;
+  family: 4 | 6;
+}
+
+async function resolvePinnedPushEndpoint(endpoint: DomainValue, { requireResolved = false } = {}): Promise<{ host: string; addrs: PinnedPushAddr[] } | null> {
   let host = '';
-  try { const u = new URL(endpoint); if (u.protocol !== 'https:') return false; host = u.hostname; } catch { return false; }
+  try { const u = new URL(endpoint); if (u.protocol !== 'https:') return null; host = u.hostname; } catch { return null; }
   const bare = host.replace(/^\[|\]$/g, '');
   const normalizedHost = bare.toLowerCase().replace(/\.+$/, '');
   const isIpLiteral = bare.includes(':') || /^\d+\.\d+\.\d+\.\d+$/.test(bare);
   if (!normalizedHost || normalizedHost === 'localhost' || normalizedHost.endsWith('.localhost')
-    || normalizedHost.endsWith('.local') || normalizedHost.endsWith('.internal') || normalizedHost.endsWith('.home.arpa')) return false;
-  if (isIpLiteral) return !isPrivateAddr(bare);
-  try {
-    const addrs = await dns.lookup(host, { all: true });
-    if (!addrs.length || addrs.some((a: DomainValue) => isPrivateAddr(a.address))) return false;
-  } catch {
-    if (process.env.NODE_ENV === 'production') return false;
-    /* In dev/test without external DNS (e.g. push.example), fall back to the literal guard */
+    || normalizedHost.endsWith('.local') || normalizedHost.endsWith('.internal') || normalizedHost.endsWith('.home.arpa')) return null;
+  if (isIpLiteral) {
+    if (isPrivateAddr(bare)) return null;
+    return { host: normalizedHost, addrs: [{ address: bare, family: bare.includes(':') ? 6 : 4 }] };
   }
-  return true;
+  try {
+    const rawAddrs = await dns.lookup(host, { all: true });
+    if (!rawAddrs.length || rawAddrs.some((a: DomainValue) => isPrivateAddr(a.address))) return null;
+    const addrs: PinnedPushAddr[] = rawAddrs.map((a: DomainValue) => ({
+      address: String(a.address),
+      family: Number(a.family) === 6 ? 6 : 4,
+    }));
+    return { host: normalizedHost, addrs };
+  } catch {
+    if (process.env.NODE_ENV === 'production' || requireResolved) return null;
+    /* In dev/test without external DNS (e.g. push.example), fall back to the literal guard on subscribe */
+    return { host: normalizedHost, addrs: [] };
+  }
+}
+
+// ── "MAY WE POST TO THIS ENDPOINT?" — ONE implementation, asked TWICE (bulletproof audit, SSRF) ──
+export async function endpointAllowed(endpoint: DomainValue) {
+  return Boolean(await resolvePinnedPushEndpoint(endpoint, { requireResolved: false }));
+}
+
+function createPinnedPushAgent(expectedHost: string, pinnedAddrs: PinnedPushAddr[]): https.Agent {
+  const lookup: net.LookupFunction = (hostname, options, callback) => {
+    const normalized = String(hostname || '').replace(/^\[|\]$/g, '').toLowerCase().replace(/\.+$/, '');
+    if (normalized !== expectedHost || !pinnedAddrs.length) {
+      callback(Object.assign(new Error('Pinned DNS host mismatch'), { code: 'ENOTFOUND' }), '', 4);
+      return;
+    }
+    const opts = typeof options === 'object' && options !== null ? options : {};
+    const matching = opts.family === 4 || opts.family === 6
+      ? pinnedAddrs.filter((a) => a.family === opts.family)
+      : pinnedAddrs;
+    const chosen = matching.length ? matching : pinnedAddrs;
+    if (opts.all) {
+      callback(null, chosen.map((a) => ({ address: a.address, family: a.family })));
+      return;
+    }
+    callback(null, chosen[0].address, chosen[0].family);
+  };
+  return new https.Agent({ keepAlive: false, lookup });
 }
 
 const MAX_PUSH_SUBS_PER_ACCOUNT = 5;
@@ -277,13 +317,18 @@ export async function removeAlertChannel(pool: DbPool, accountId: DomainValue, k
 }
 
 let deliver = async (pool: DbPool, sub: DomainValue, payload: DomainValue) => {
+  const pinned = await resolvePinnedPushEndpoint(sub.endpoint, { requireResolved: true });
+  if (!pinned || !pinned.addrs.length) return false;
+  const agent = createPinnedPushAgent(pinned.host, pinned.addrs);
   try {
-    await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, { timeout: 8_000 });
+    await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, { timeout: 8_000, agent });
     return true;
   } catch (e: DomainValue) {
     const code = e && e.statusCode;
     if (code === 404 || code === 410) await pool.query('DELETE FROM push_subscriptions WHERE endpoint=$1', [sub.endpoint]).catch(() => {});
     return false;
+  } finally {
+    agent.destroy();
   }
 };
 export function __setDeliver(fn: DomainValue) { deliver = fn; }   // test seam only
@@ -296,6 +341,7 @@ let deliverChannel = async (pool: DbPool, channel: DomainValue, title: string, b
       : { content: text, allowed_mentions: { parse: [] } };
     const res = await fetch(channel.endpoint, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'content-type': 'application/json' },
       signal: AbortSignal.timeout(8_000),
       body: JSON.stringify(payload),
@@ -310,6 +356,8 @@ let deliverChannel = async (pool: DbPool, channel: DomainValue, title: string, b
 export function __setChannelDeliver(fn: DomainValue) { deliverChannel = fn; }   // test seam only
 
 async function pushToAccount(pool: DbPool, accountId: DomainValue, title: DomainValue, body: DomainValue, url: DomainValue) {
+  const acct = (await pool.query('SELECT status FROM accounts WHERE id=$1', [accountId])).rows[0] as { status?: string } | undefined;
+  if (!acct || acct.status !== 'active') return 0;
   let sent = 0;
   if (configured) {
     const subs = (await pool.query(
@@ -401,8 +449,8 @@ function digest(claimed: DomainValue) {
   return { title: `${claimed.length} things need you`, body: `${shown}${more}. Open OMERTÀ.` };
 }
 
-const SUBSCRIBED_ACCOUNTS_SQL = `(SELECT DISTINCT account_id FROM push_subscriptions UNION SELECT DISTINCT account_id FROM alert_channels WHERE enabled)`;
-const ALERT_CHANNEL_ACCOUNTS_SQL = `(SELECT DISTINCT account_id FROM alert_channels WHERE enabled)`;
+const SUBSCRIBED_ACCOUNTS_SQL = `(SELECT DISTINCT ps.account_id FROM push_subscriptions ps JOIN accounts a ON a.id = ps.account_id AND a.status = 'active' UNION SELECT DISTINCT ac.account_id FROM alert_channels ac JOIN accounts a ON a.id = ac.account_id AND a.status = 'active' WHERE ac.enabled)`;
+const ALERT_CHANNEL_ACCOUNTS_SQL = `(SELECT DISTINCT ac.account_id FROM alert_channels ac JOIN accounts a ON a.id = ac.account_id AND a.status = 'active' WHERE ac.enabled)`;
 
 export async function enqueueMaturedPullNotifications(
   pool: DbPool,

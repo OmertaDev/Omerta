@@ -64,9 +64,13 @@ async function overrideWeightOf(db: Queryable, week: DomainValue) {
   if (!ov.size) return 0;
   let w = 0;
   if (seats.length > 0) {
+    const stipendMap = Number(week) !== weekOf()
+      ? await stipendWeightBonusMap(db, week, seats.map((s) => String(s.id)))
+      : null;
     for (let i = 0; i < seats.length; i++) {
       if (vetoGangId && String(seats[i].id) === String(vetoGangId)) continue; // exclude the family that cast the veto
-      if (ov.has(String(seats[i].id))) w += (COMMISSION.SEATS - i) + Number(seats[i].crownVoteBonus || 0);
+      const stipendBonus = stipendMap ? (stipendMap[String(seats[i].id)] || 0) : Number(seats[i].stipendVoteBonus || 0);
+      if (ov.has(String(seats[i].id))) w += (COMMISSION.SEATS - i) + Number(seats[i].crownVoteBonus || 0) + stipendBonus;
     }
     return w;
   }
@@ -123,10 +127,26 @@ export async function payCommissionStipend(ch: CharacterRecord, rawAmount: Domai
   if (prevAmt + amount > COMMISSION_STIPEND.MAX_CASH) {
     throw new GameError('cap', `Weekly stipend cap is ${usd(COMMISSION_STIPEND.MAX_CASH)} (${usd(COMMISSION_STIPEND.MAX_CASH - prevAmt)} remaining this week).`);
   }
+  const acctRow = (await client.query(
+    "SELECT COALESCE(slot, 0) AS spent FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope='commission_stipend_week' AND claim_id='spend' FOR UPDATE",
+    [ch.account_id, week],
+  )).rows[0];
+  const prevAcctAmt = Math.max(0, Math.floor(Number(acctRow?.spent || 0)));
+  if (prevAcctAmt + amount > COMMISSION_STIPEND.MAX_CASH) {
+    throw new GameError(
+      'cap',
+      `Weekly account stipend cap is ${usd(COMMISSION_STIPEND.MAX_CASH)} (${usd(Math.max(0, COMMISSION_STIPEND.MAX_CASH - prevAcctAmt))} remaining this week).`,
+    );
+  }
   const nextAmt = prevAmt + amount;
+  const nextAcctAmt = prevAcctAmt + amount;
   const weightBonus = Math.min(COMMISSION_STIPEND.MAX_WEIGHT_BONUS, Math.floor(nextAmt / COMMISSION_STIPEND.STEP_CASH));
+  const maxWeeklyStatecraft = Math.floor(COMMISSION_STIPEND.MAX_CASH / 100_000) * 5;
+  const prevStatecraftEarned = Math.min(maxWeeklyStatecraft, Math.floor(prevAcctAmt / 100_000) * 5);
+  const nextStatecraftEarned = Math.min(maxWeeklyStatecraft, Math.floor(nextAcctAmt / 100_000) * 5);
+  const statecraftDelta = Math.max(0, nextStatecraftEarned - prevStatecraftEarned);
   await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [g.id, amount]);
-  await ledger(client, { currency: 'cash', amount: -amount, reason: 'commission:stipend', counterparty: g.id });
+  await ledger(client, { accountId: ch.account_id, currency: 'cash', amount: -amount, reason: 'commission:stipend', counterparty: g.id });
   await client.query(
     `INSERT INTO commission_stipends (week, season, gang_id, amount, weight_bonus, updated_at)
      VALUES ($1, $2, $3, $4, $5, now())
@@ -134,15 +154,26 @@ export async function payCommissionStipend(ch: CharacterRecord, rawAmount: Domai
        SET amount = $4, weight_bonus = $5, season = $2, updated_at = now()`,
     [week, season, g.id, nextAmt, weightBonus],
   );
-  await bumpStatecraft(client, ch.account_id, Math.max(5, Math.floor(amount / 100_000) * 5));
-  await h.track(client, ch.account_id, 'commission_stipend', { gangId: g.id, week, amount, total: nextAmt, weightBonus });
+  await client.query(
+    `INSERT INTO account_daily_claims (account_id, day, scope, claim_id, slot, claimed_at)
+     VALUES ($1, $2, 'commission_stipend_week', 'spend', $3, now())
+     ON CONFLICT (account_id, day, scope, claim_id) DO UPDATE
+       SET slot = $3, claimed_at = now()`,
+    [ch.account_id, week, nextAcctAmt],
+  );
+  if (statecraftDelta > 0) {
+    await bumpStatecraft(client, ch.account_id, statecraftDelta);
+  }
+  await h.track(client, ch.account_id, 'commission_stipend', { gangId: g.id, week, amount, total: nextAmt, weightBonus, statecraftDelta });
   return {
     ok: true,
     op: 'commission_stipend',
     week,
     amount,
     totalWeekAmount: nextAmt,
+    accountWeekAmount: nextAcctAmt,
     weightBonus,
+    statecraftGained: statecraftDelta,
     treasury: Math.floor(Number(g.treasury || 0)) - amount,
   };
 }
@@ -383,7 +414,7 @@ async function rankedOrdinanceBallots(db: Queryable, week: DomainValue, seats?: 
   const rows = (await db.query(
     'SELECT gang_id, ordinance, standing FROM commission_ordinance_votes WHERE week=$1', [week])).rows
     .map((r: DomainValue) => ({ gang_id: r.gang_id, ordinance: r.ordinance, standing: Number(r.standing) }));
-  return rankSeatIntersectedBallots(db, rows, { isHistorical: Number(week) < weekOf(), seats });
+  return rankSeatIntersectedBallots(db, rows, { isHistorical: Number(week) < weekOf(), seats, stipendWeek: week });
 }
 
 async function tallyOrdinance(db: Queryable, week: DomainValue, { minTotalWeight = 1, seats }: { minTotalWeight?: number; seats?: readonly SeatedGangSummary[] } = {}) {
@@ -401,14 +432,14 @@ export async function activeOrdinance(db: Queryable, week = weekOf()) {
   const priorRows = rows
     .filter((r: DomainValue) => Number(r.week) === Number(week) - 1)
     .map((r: DomainValue) => ({ gang_id: r.gang_id, ordinance: r.ordinance, standing: Number(r.standing) }));
-  const priorBallots = await rankSeatIntersectedBallots(db, priorRows, { isHistorical: true, seats });
+  const priorBallots = await rankSeatIntersectedBallots(db, priorRows, { isHistorical: true, seats, stipendWeek: Number(week) - 1 });
   const prior = resolveOrdinanceFromBallots(priorBallots);
   if (prior) return prior;
   const curRows = rows
     .filter((r: DomainValue) => Number(r.week) === Number(week))
     .map((r: DomainValue) => ({ gang_id: r.gang_id, ordinance: r.ordinance, standing: Number(r.standing) }));
   if (!curRows.length) return null;
-  const curBallots = await rankSeatIntersectedBallots(db, curRows, { isHistorical: Number(week) < weekOf(), seats });
+  const curBallots = await rankSeatIntersectedBallots(db, curRows, { isHistorical: Number(week) < weekOf(), seats, stipendWeek: week });
   const minTotalWeight = seats.length === 1 ? COMMISSION.SEATS : 6;
   return resolveOrdinanceFromBallots(curBallots, { minTotalWeight });
 }
@@ -492,13 +523,15 @@ export async function castOrdinanceVote(ch: CharacterRecord, ordinanceId: Domain
   bus.emit(`gang:${h.owned.gangId}`, { type: 'ordinance_vote', ordinance: ord.id });
   await h.track(client, ch.account_id, 'ordinance_vote', { ordinance: ord.id, week, standing, statesmanRespectGained });
   const crownVoteBonus = Number(seats[seatIdx].crownVoteBonus || 0);
+  const stipendVoteBonus = Number(seats[seatIdx].stipendVoteBonus || 0);
   return {
     ok: true,
     week,
     ordinanceId: ord.id,
     name: ord.name,
-    weight: (COMMISSION.SEATS - seatIdx) + crownVoteBonus,
+    weight: (COMMISSION.SEATS - seatIdx) + crownVoteBonus + stipendVoteBonus,
     ...(crownVoteBonus > 0 ? { crownVoteBonus } : {}),
+    ...(stipendVoteBonus > 0 ? { stipendVoteBonus } : {}),
     statesmanRespectGained,
     takesEffectWeek: provisionalActive ? week : week + 1,
   };
@@ -563,12 +596,14 @@ export async function castVote(ch: CharacterRecord, decreeId: DomainValue, clien
   bus.emit(`gang:${h.owned.gangId}`, { type: 'commission_vote', decree: decreeId });
   await h.track(client, ch.account_id, 'commission_vote', { decree: decreeId, week, standing, statesmanRespectGained });
   const crownVoteBonus = Number(seats[seatIdx].crownVoteBonus || 0);
+  const stipendVoteBonus = Number(seats[seatIdx].stipendVoteBonus || 0);
   return {
     ok: true,
     week,
     decree: decreeId,
-    weight: (COMMISSION.SEATS - seatIdx) + crownVoteBonus,
+    weight: (COMMISSION.SEATS - seatIdx) + crownVoteBonus + stipendVoteBonus,
     ...(crownVoteBonus > 0 ? { crownVoteBonus } : {}),
+    ...(stipendVoteBonus > 0 ? { stipendVoteBonus } : {}),
     statesmanRespectGained,
     takesEffectWeek: week + 1,
   };

@@ -958,7 +958,7 @@ async function handleToolCall(name, args = {}) {
       if (op === 'pick_trait') {
         const seg = safePathSegment(args.trackId);
         if (!seg) return ok({ error: 'invalid_arguments', message: 'trackId must be a valid identifier.' });
-        return ok(await api('POST', `/v1/mastery/trait/${seg}`, { traitId: args.traitId }, { operationId: args.operationId }));
+        return ok(await api('POST', `/v1/mastery/trait/${seg}`, { trait: args.trait ?? args.traitId }, { operationId: args.operationId }));
       }
       if (op === 'activate_ability') {
         const seg = safePathSegment(args.ability);

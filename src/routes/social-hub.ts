@@ -109,11 +109,35 @@ export function register(app: DomainValue, { pool, auth, cluster }: DomainValue)
   app.get('/v1/primetime', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Prime.primeTimeBoard(client, ch, h)));
   app.post('/v1/primetime/answer', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Prime.answerCall(ch, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      G.assertStreetActor(ch, { msgs: {
+        jailed: 'No answering the Prime Time call from lockup.',
+        safe: 'Step out of the safehouse before answering Prime Time.',
+        witpro: 'No Prime Time appearances under witness protection.',
+        hosp: "You're laid up under the Doc's care — recover before answering Prime Time.",
+      } });
+      return Prime.answerCall(ch, client, h);
+    }));
   app.post('/v1/primetime/round', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Prime.buyRound(ch, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      G.assertStreetActor(ch, { msgs: {
+        jailed: 'No buying Happy Hour rounds from lockup.',
+        safe: 'Step out of the safehouse before buying Happy Hour rounds.',
+        witpro: 'No Happy Hour appearances under witness protection.',
+        hosp: "You're laid up under the Doc's care — recover before buying a round.",
+      } });
+      return Prime.buyRound(ch, client, h);
+    }));
   app.post('/v1/primetime/siege', { preHandler: auth }, async (req: DomainValue) =>
-    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Prime.joinSiege(ch, client, h)));
+    G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+      G.assertStreetActor(ch, { msgs: {
+        jailed: 'No storming the gates from lockup.',
+        safe: 'Step out of the safehouse before joining the siege.',
+        witpro: 'No joining the siege under witness protection.',
+        hosp: "You're laid up under the Doc's care — recover before joining the siege.",
+      } });
+      return Prime.joinSiege(ch, client, h);
+    }));
 
   app.get('/v1/vouches', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike) => Vouch.vouchBoard(client, ch)));

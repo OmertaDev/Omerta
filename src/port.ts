@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE PORT — maritime smuggling (omerta-the-port-design.md). Boats are an ownable vessel class (bought
 import crypto from 'node:crypto';
-import { GameError, assertStreetActor, bus, characterStatPerks, effectiveStat, loadOwned, bumpMastery, masteryFx, gainRespect } from './game.ts';
+import { GameError, assertNotBleeding, assertStreetActor, bus, characterStatPerks, effectiveStat, loadOwned, bumpMastery, masteryFx, gainRespect } from './game.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { PORT, COMMISSION, DRUGS, NOTORIETY, boatOf, portRouteOf, boatResale, interdictChance, effHold, effSpeed, boatUpgradeCost, portRankOf, fenceMultOf, levelOf, weekOf, priceBlock, tradeRankIdx, cityHourOf, smugglerTierOf, smuggleRepPerks, notorietyNow, rollRarity, rarityUtilityBps, jailed, hospitalized, safeHoused, witproActive, usd, art, districtName, coolLeft, coolWait, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
 import { logCollect } from './collection.ts';
@@ -763,6 +763,7 @@ export async function rendezvous(ch: CharacterRecord, myBoatId: DomainValue, par
   if (effSpeed(partner, spec) < (route?.minSpeed || 0)) throw new GameError('partner_slow', `Their boat can't make ${art(route?.name)} (needs ${route?.minSpeed}+ knots).`);
   const partnerOwner = (await client.query('SELECT id, name, alive, respect FROM characters WHERE id=$1', [partner.character_id])).rows[0];
   if (!partnerOwner || !partnerOwner.alive) throw new GameError('no_partner', 'That captain is no longer on the street.');
+  await assertNotBleeding(client, partnerOwner.id, "They're bleeding out — wait until the street settles.");
   if (levelOf(Number(partnerOwner.respect || 0)) < (route?.minLvl || 0)) {
     throw new GameError('partner_level', `That captain isn't seasoned enough for ${art(route?.name)} (needs level ${route?.minLvl}).`);
   }
