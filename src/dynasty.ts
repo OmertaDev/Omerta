@@ -6,6 +6,7 @@ import { BLOODLINE, MARRIAGE, DYNASTY_CROWN, dynastyCrownCost, dynastyCrownPerks
 import { bumpHonor, isMadDog } from './honor.ts';
 import { takeAccountDailyClaim } from './accountdaily.ts';
 import { isCarInOpenGrandPrix, isCarOnActiveConvoy } from './races.ts';
+import { recordPlayerIntel } from './playerintel.ts';
 
 function assertDynastyActor(ch: CharacterRecord, label: string) {
   if (jailed(ch)) throw new GameError('jailed', `Cannot ${label} from lockup.`);
@@ -713,9 +714,17 @@ export async function unmaskVendetta(
     [ch.account_id, match.target_account],
   );
   const patron = (await client.query(
-    'SELECT id, name, loc FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+    'SELECT * FROM characters WHERE account_id=$1 AND alive LIMIT 1',
     [match.target_account],
   )).rows[0] || null;
+  const exposed = Boolean(patron) && !safeHoused(patron) && !witproActive(patron);
+  if (patron) {
+    await recordPlayerIntel(client, ch.account_id, patron, {
+      source: 'vendetta',
+      sourceName: match.sworn || ch.name,
+      location: exposed,
+    });
+  }
   await h.track(client, ch.account_id, 'vendetta_unmask', { targetAccount: match.target_account });
   return {
     ok: true,
@@ -726,7 +735,7 @@ export async function unmaskVendetta(
     patronAccount: match.target_account,
     patronCharacterId: patron?.id || null,
     patronName: patron?.name || null,
-    patronDistrict: patron?.loc || null,
+    patronDistrict: exposed ? patron.loc : null,
     cost: UNMASK_VENDETTA_CASH,
     energy: UNMASK_VENDETTA_ENERGY,
   };

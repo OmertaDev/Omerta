@@ -301,7 +301,7 @@
       gp_entry: () => `${d.who} entered the Grand Prix (${d.entrants} on the grid)`,
       gp_result: () => d.place != null
         ? `🏁 Grand Prix: you finished ${d.place} of ${d.of}${d.payout ? ` — ${$c(d.payout)}` : ''}`
-        : `${d.winner} won the Grand Prix — ${$c(d.pool)} pool, ${d.runners} ran`,
+        : `🏁 Grand Prix winner: ${d.winner || 'a racer'} took the ${$c(d.pool)} pool${d.runners ? ` (${d.runners} ran)` : ''}`,
       futurity_result: () => d.place != null
         ? `🐎 Futurity: ${d.racer || 'your runner'} came ${d.place} of ${d.of}${d.won ? ' — WON IT' : ''}`
         : `${d.winner} won the Futurity (${d.runners} ran)`,
@@ -439,8 +439,8 @@
       boxing_main_event: () => (d.card ? `${d.by} booked a main event — ${d.card}`
         : `${d.from} booked ${d.yours} against your ${d.mine} — the crowd's money is on it`),
       boxing_main_result: () => (d.won != null
-        ? `${d.card} — ${d.won ? 'YOUR MAN TOOK IT' : 'your man lost it'}${d.belt ? ' · THE BELT' : ''}${d.purse ? ` · ${$c(d.purse)}` : ''}`
-        : `${d.card} — ${d.winner} took it${d.belt ? ' · THE BELT' : ''}`),
+        ? `🥊 ${d.card || 'Main event'} — ${d.won ? 'YOUR MAN TOOK IT' : 'your man lost it'}${d.belt ? ' · THE BELT' : ''}${d.purse ? ` · ${$c(d.purse)}` : ''}`
+        : `🥊 Main event (${d.card || 'title card'}): ${d.winner || 'winner'} took the win${d.belt ? ' and the belt' : ''}`),
       belt_won_callout: () => `${d.fighter} took the belt off ${d.was} without a punch thrown — they ducked`,
       belt_ducked: () => `you ducked ${d.challenger} — the belt is theirs`,
       belt_stripped: () => `${d.fighter} was stripped${d.defenses != null ? ` after ${d.defenses} defence${d.defenses === 1 ? '' : 's'}` : ''} — the belt is vacant`,
@@ -453,8 +453,8 @@
       gp_refund: () => `the Grand Prix was short a grid — ${$c(d.buyin)} back`,
       stable_race: () => `${d.from} matched ${d.yours} against your ${d.mine} — ${d.theyWon ? 'they took' : 'you took'} ${$c(d.amount)}`,
       stakes_result: () => d.place != null
-        ? `${d.racer} ran ${d.place} of ${d.of} in the Stakes${d.payout ? ` — ${$c(d.payout)}` : ' — nothing'}`
-        : `${d.winner} won the Stakes (${$c(d.pool)} pool, ${d.runners} ran)`,
+        ? `🐎 ${d.racer || 'Your runner'} ran ${d.place} of ${d.of} in the Stakes${d.payout ? ` — ${$c(d.payout)}` : ' — nothing'}`
+        : `🐎 Stakes race winner: ${d.winner || 'a thoroughbred'} took the ${$c(d.pool)} purse${d.runners ? ` (${d.runners} ran)` : ''}`,
       stakes_refund: () => `the Stakes was short a field — ${$c(d.buyin)} back`,
       family_retaliation: () => `${d.family} sent guns back at you`,
       marriage_proposed: () => `${d.from} proposed an alliance between your lines`,
@@ -541,9 +541,6 @@
       ring_big_pot: () => `🃏 High-stakes Ring Poker: ${d.winner || 'a player'} dragged a ${$c(d.pot)} pot at Neon Mile`,
       loan_bounty: () => `🎯 ${d.by || 'A shylock'} put ${d.on || 'a defaulter'}'s loan paper on Wet Work (${$c(d.amount)} ${d.kind || 'kill'})`,
       welsher: () => `💸 ${d.who || 'A debtor'} welshed on ${d.by || 'a shylock'}'s paper — marked WANTED`,
-      boxing_main_result: () => `🥊 Main event (${d.card || 'title card'}): ${d.winner || 'winner'} took the win${d.belt ? ' and the belt' : ''}`,
-      gp_result: () => `🏁 Grand Prix winner: ${d.winner || 'a racer'} took the ${$c(d.pool)} pool`,
-      stakes_result: () => `🐎 Stakes race winner: ${d.winner || 'a thoroughbred'} took the ${$c(d.pool)} purse`,
       speakeasy_standover: () => d.won
         ? `🥃 ${d.by || 'A crew'} shook down ${d.at || 'a speakeasy'}${d.from ? ` (${d.from}'s room)` : ''}`
         : `🥃 ${d.by || 'A crew'} tried to lean on ${d.at || 'a speakeasy'} and bounced off the door`,

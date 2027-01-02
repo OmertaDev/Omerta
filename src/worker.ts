@@ -63,7 +63,8 @@ import { sweepLaw } from './law.ts';
 import { sweepLoans } from './loans.ts';
 import { sweepAuctions, sweepConsignments, sweepCashAuctions } from './auction.ts';
 import { sweepMainEvents, enforceBeltDefense } from './boxing.ts';
-import { sweepTournaments, sweepTrackEntries, sweepFuturity } from './casino.ts';
+import { sweepTournaments, sweepTrackEntries, sweepFuturity, sweepExpiredCasinoTickets } from './casino.ts';
+import { SYSTEM_IDS, SYSTEMS as ENGAGEMENT_SYSTEMS } from './engagement.ts';
 import { stampFairness } from './fairness.ts';
 import { sweepRingTables } from './ring.ts';
 import { sweepGrandPrix } from './races.ts';
@@ -143,14 +144,53 @@ export async function refillEventFund(pool: DbPool) {
   return total > 0 ? { moved: total, fromDev, fromPrizes: Number(prize?.moved || 0) } : null;
 }
 
-export const TELEMETRY_KEEP_EVENTS = ['death', 'first_week_step', 'broadcast_share', 'screen_open', 'referral_claim_late', 'cash_auction_pending_relic', 'welsher_inherited', 'megaproject_gang_contrib', 'referendum_quorum_snapshot'];
+export const TELEMETRY_KEEP_EVENTS = [
+  'death',
+  'first_week_step',
+  'broadcast_share',
+  'screen_open',
+  'referral_claim_late',
+  'cash_auction_pending_relic',
+  'welsher_inherited',
+  'megaproject_gang_contrib',
+  'referendum_quorum_snapshot',
+  'item_max_durability',
+  'fighter_style',
+  'racer_tactic',
+  'invariant_checkpoint_audit',
+  'war_book_roster',
+];
+const EXPLORATION_EVENT_NAMES: string[] = [];
+const EXPLORATION_SYSTEM_IDS: string[] = [];
+for (const [sysName, events] of Object.entries(ENGAGEMENT_SYSTEMS)) {
+  const sysId = SYSTEM_IDS[sysName];
+  if (!sysId || !Array.isArray(events)) continue;
+  for (const ev of events) {
+    EXPLORATION_EVENT_NAMES.push(String(ev));
+    EXPLORATION_SYSTEM_IDS.push(String(sysId));
+  }
+}
 export async function sweepTelemetry(pool: DbPool) {
+  const cutoff = new Date(Date.now() - 180 * 86400000);
+  // R4-H9-008: Snapshot any 40-system exploration coverage from rows about to be pruned so
+  // long-lived players and agents never lose historical exploration completion after 180 days.
+  if (EXPLORATION_EVENT_NAMES.length > 0) {
+    await pool.query(
+      `INSERT INTO account_explored_systems (account_id, system_id)
+       SELECT DISTINCT t.account_id, m.system_id
+         FROM telemetry t
+         JOIN unnest($2::text[], $3::text[]) AS m(event, system_id) ON m.event = t.event
+        WHERE t.at < $1 AND t.account_id IS NOT NULL
+       ON CONFLICT DO NOTHING`,
+      [cutoff, EXPLORATION_EVENT_NAMES, EXPLORATION_SYSTEM_IDS],
+    );
+  }
   const inList = TELEMETRY_KEEP_EVENTS.map((_: DomainValue, i: DomainValue) => `$${i + 2}`).join(',');
   return chunkedDelete(
     pool,
     'telemetry',
     `at < $1 AND event NOT IN (${inList})`,
-    [new Date(Date.now() - 180 * 86400000), ...TELEMETRY_KEEP_EVENTS],
+    [cutoff, ...TELEMETRY_KEEP_EVENTS],
   );
 }
 
@@ -716,6 +756,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     if (trn && trn.resolved > 0) console.log(`🃏 den: settled ${trn.resolved} poker tournament(s)`);
     const trk = await safe('track entries sweep', () => sweepTrackEntries(pool));
     if (trk && trk.settled > 0) console.log(`🏇 track: settled ${trk.settled} card entr${trk.settled === 1 ? 'y' : 'ies'}`);
+    await safe('casino ticket expiry', () => sweepExpiredCasinoTickets(pool));
     const fut = await safe('futurity sweep', () => sweepFuturity(pool));
     if (fut && fut.resolved > 0) console.log(`🏆 futurity: settled ${fut.resolved} race(s)`);
     const gp = await safe('grand prix sweep', () => sweepGrandPrix(pool));
@@ -920,7 +961,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
     if (shuttingDown || houseRingTicking || (process.env.POPULATION_OFF || 'off') === 'on') return;
     houseRingTicking = true;
     try {
-      await safe('house ring', () => runHouseAgentRingTurns(pool), { leaseTtlMs: 30_000 });
+      await safe('house ring', () => runHouseAgentRingTurns(pool), { timeoutMs: 30_000 });
     } finally {
       houseRingTicking = false;
     }
@@ -1117,7 +1158,7 @@ if (process.argv[1] && /worker\.[jt]s$/.test(process.argv[1])) {
           if (process.env.STREET_DEED_ADDRESS) {
             const de = await syncSafe('deed extracted sync', () => syncDeedExtractedEvents(pool, tickSource, { startBlock }));
             if (de?.processed) console.log(`🏙️  deed sync: ${de.processed} street(s) extracted on-chain (blocks ${de.from}–${de.to})`);
-            const dt = await syncSafe('deed transfer sync', () => syncDeedTransferEvents(pool, tickSource, { startBlock }));
+            const dt = await syncSafe('deed transfer sync', () => syncDeedTransferEvents(pool, tickSource, { startBlock, maxBlockFromCursor: 'deed_extracted' }));
             if (dt?.processed) console.log(`deed transfers: ${dt.processed} ownership move(s) recorded`);
             const dr = await syncSafe('deed redeemed sync', () => syncDeedRedeemedEvents(pool, tickSource, { startBlock }));
             if (dr?.processed) console.log(`🏙️  deed sync: ${dr.processed} street(s) burned back to the city (blocks ${dr.from}–${dr.to})`);

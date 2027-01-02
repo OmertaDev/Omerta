@@ -5,6 +5,7 @@ import * as G from '../game.ts';
 import * as Commission from '../commission.ts';
 import * as Landmarks from '../landmarks.ts';
 import { cityPaperBoard } from '../arena.ts';
+import { invalidateCityBoardCache } from '../agentturn.ts';
 import { referendumBoard, castReferendumVote } from '../referendum.ts';
 import { publicCacheTtlMs, sendCachedJson } from '../public-cache.ts';
 import { dayOf, cityEventOf, cityLawEventOf } from '../rules.ts';
@@ -63,20 +64,35 @@ export function register(rawApp: FastifyInstance, { pool, auth, verifyJwtOnce }:
       },
     };
   });
-  app.post('/v1/commission/vote', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Commission.castVote(ch, req.body?.decree, client, h)));
-  app.post('/v1/commission/veto', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Commission.vetoDecree(ch, client, h)));
-  app.post('/v1/commission/propose', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Commission.proposeDecree(ch, req.body?.decree, client, h)));
-  app.post('/v1/commission/override', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Commission.overrideVeto(ch, client, h)));
+  app.post('/v1/commission/vote', { preHandler: auth }, async (req) => {
+    const out = await G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Commission.castVote(ch, req.body?.decree, client, h));
+    invalidateCityBoardCache(pool);
+    return out;
+  });
+  app.post('/v1/commission/veto', { preHandler: auth }, async (req) => {
+    const out = await G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Commission.vetoDecree(ch, client, h));
+    invalidateCityBoardCache(pool);
+    return out;
+  });
+  app.post('/v1/commission/propose', { preHandler: auth }, async (req) => {
+    const out = await G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Commission.proposeDecree(ch, req.body?.decree, client, h));
+    invalidateCityBoardCache(pool);
+    return out;
+  });
+  app.post('/v1/commission/override', { preHandler: auth }, async (req) => {
+    const out = await G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Commission.overrideVeto(ch, client, h));
+    invalidateCityBoardCache(pool);
+    return out;
+  });
   app.get('/v1/commission/ticker', async () => Commission.tickerBallotBoard(pool));
   app.post('/v1/commission/ticker', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Commission.castTickerVote(ch, req.body?.ticker, client, h)));
   app.get('/v1/commission/ordinances', { preHandler: auth }, async () => Commission.ordinanceBoard(pool));
-  app.post('/v1/commission/ordinances/vote', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Commission.castOrdinanceVote(ch, req.body?.ordinance, client, h)));
+  app.post('/v1/commission/ordinances/vote', { preHandler: auth }, async (req) => {
+    const out = await G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Commission.castOrdinanceVote(ch, req.body?.ordinance, client, h));
+    invalidateCityBoardCache(pool, 'commission:ordinance');
+    return out;
+  });
   app.get('/v1/commission/lobby', { preHandler: auth }, async () => Commission.lobbyBoard(pool));
   app.post('/v1/commission/lobby', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
@@ -88,9 +104,12 @@ export function register(rawApp: FastifyInstance, { pool, auth, verifyJwtOnce }:
         amount: req.body?.amount,
         fromTreasury: req.body?.fromTreasury,
       }, client, h)));
-  app.post('/v1/commission/stipend', { preHandler: auth }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      Commission.payCommissionStipend(ch, req.body?.amount, client, h)));
+  app.post('/v1/commission/stipend', { preHandler: auth }, async (req) => {
+    const out = await G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      Commission.payCommissionStipend(ch, req.body?.amount, client, h));
+    invalidateCityBoardCache(pool, 'commission:seats');
+    return out;
+  });
 
   app.get('/v1/referendum', async (req, reply) => {
     let accountId: string | null = null;

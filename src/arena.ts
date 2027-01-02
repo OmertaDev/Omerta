@@ -7,6 +7,7 @@ import { memo } from './memo.ts';
 import { FLASHPOINT_ROLES } from './flashpoints.ts';
 import { dailyCaperSeedOf } from './caper.ts';
 import { cashAuctionBoard } from './auction.ts';
+import { empireOverextensionOf } from './territory.ts';
 import {
   DISTRICTS,
   GOODS,
@@ -35,6 +36,7 @@ import {
 const arenaMemoByPool = new WeakMap<DbPool, Map<string, ReturnType<typeof memo>>>();
 const blotterMemoByPool = new WeakMap<DbPool, Map<string, ReturnType<typeof memo>>>();
 const pulseMemoByPool = new WeakMap<DbPool, Map<string, ReturnType<typeof memo>>>();
+const paperMemoByPool = new WeakMap<Queryable, Map<number, ReturnType<typeof memo>>>();
 
 export function clearArenaCache(pool?: DbPool) {
   if (!pool) return;
@@ -44,6 +46,8 @@ export function clearArenaCache(pool?: DbPool) {
   if (bmap) for (const fn of bmap.values()) fn.clear();
   const pmap = pulseMemoByPool.get(pool);
   if (pmap) for (const fn of pmap.values()) fn.clear();
+  const papermap = paperMemoByPool.get(pool);
+  if (papermap) for (const fn of papermap.values()) fn.clear();
 }
 
 export function wealthBandOf(n: DomainValue): string {
@@ -1113,19 +1117,36 @@ export async function buildCityBlotterItems(pool: Queryable, perSource = 10): Pr
           ORDER BY r.completed_at DESC LIMIT $1
        ) t), '[]'::json) AS retainers,
        COALESCE((SELECT json_agg(t) FROM (
-         SELECT b.id, b.kind, b.tier, b.acquired_at, c.name, COALESCE(p.agent_flag, false) AS is_agent
-           FROM businesses b
-           JOIN characters c ON c.id = b.character_id AND c.alive AND NOT c.is_npc
-           LEFT JOIN account_persistent p ON p.account_id = c.account_id
-          ORDER BY b.acquired_at DESC LIMIT $1
+         (SELECT b.id, b.kind, b.tier, b.acquired_at, c.name, false AS is_agent
+            FROM businesses b
+            JOIN characters c ON c.id = b.character_id AND c.alive AND NOT c.is_npc
+            LEFT JOIN account_persistent p ON p.account_id = c.account_id
+           WHERE NOT COALESCE(p.agent_flag, false)
+           ORDER BY b.acquired_at DESC LIMIT $1)
+         UNION ALL
+         (SELECT b.id, b.kind, b.tier, b.acquired_at, c.name, true AS is_agent
+            FROM businesses b
+            JOIN characters c ON c.id = b.character_id AND c.alive AND NOT c.is_npc
+            JOIN account_persistent p ON p.account_id = c.account_id AND p.agent_flag
+           ORDER BY b.acquired_at DESC LIMIT 2)
+         ORDER BY acquired_at DESC
        ) t), '[]'::json) AS fronts,
        COALESCE((SELECT json_agg(t) FROM (
-         SELECT cv.id, cv.origin, cv.destination, cv.arrives_at, c.name, COALESCE(p.agent_flag, false) AS is_agent
-           FROM convoys cv
-           JOIN characters c ON c.id = cv.owner_character AND c.alive AND NOT c.is_npc
-           LEFT JOIN account_persistent p ON p.account_id = c.account_id
-          WHERE cv.arrives_at IS NOT NULL AND cv.arrives_at <= now() AND cv.status <> 'loading'
-          ORDER BY cv.arrives_at DESC LIMIT $2
+         (SELECT cv.id, cv.origin, cv.destination, cv.arrives_at, c.name, false AS is_agent
+            FROM convoys cv
+            JOIN characters c ON c.id = cv.owner_character AND c.alive AND NOT c.is_npc
+            LEFT JOIN account_persistent p ON p.account_id = c.account_id
+           WHERE cv.arrives_at IS NOT NULL AND cv.arrives_at <= now() AND cv.status <> 'loading'
+             AND NOT COALESCE(p.agent_flag, false)
+           ORDER BY cv.arrives_at DESC LIMIT $2)
+         UNION ALL
+         (SELECT cv.id, cv.origin, cv.destination, cv.arrives_at, c.name, true AS is_agent
+            FROM convoys cv
+            JOIN characters c ON c.id = cv.owner_character AND c.alive AND NOT c.is_npc
+            JOIN account_persistent p ON p.account_id = c.account_id AND p.agent_flag
+           WHERE cv.arrives_at IS NOT NULL AND cv.arrives_at <= now() AND cv.status <> 'loading'
+           ORDER BY cv.arrives_at DESC LIMIT 2)
+         ORDER BY arrives_at DESC
        ) t), '[]'::json) AS convoys,
        COALESCE((SELECT json_agg(t) FROM (
          SELECT w.id, w.creator_name, w.kind, w.headline, w.created_at, COALESCE(p.agent_flag, false) AS is_agent
@@ -1147,10 +1168,18 @@ export async function buildCityBlotterItems(pool: Queryable, perSource = 10): Pr
           ORDER BY d.seized_at DESC LIMIT 6
        ) t), '[]'::json) AS turf,
        COALESCE((SELECT json_agg(t) FROM (
-         SELECT dr.id, dr.character_name, dr.seed_code, dr.score, dr.is_agent, dr.finished_at
-           FROM daily_caper_runs dr
-          WHERE dr.status = 'completed' AND dr.score > 0 AND dr.finished_at IS NOT NULL
-          ORDER BY dr.finished_at DESC LIMIT $2
+         (SELECT dr.id, dr.character_name, dr.seed_code, dr.score, false AS is_agent, dr.finished_at
+            FROM daily_caper_runs dr
+           WHERE dr.status = 'completed' AND dr.score > 0 AND dr.finished_at IS NOT NULL
+             AND NOT COALESCE(dr.is_agent, false)
+           ORDER BY dr.finished_at DESC LIMIT $2)
+         UNION ALL
+         (SELECT dr.id, dr.character_name, dr.seed_code, dr.score, true AS is_agent, dr.finished_at
+            FROM daily_caper_runs dr
+           WHERE dr.status = 'completed' AND dr.score > 0 AND dr.finished_at IS NOT NULL
+             AND COALESCE(dr.is_agent, false)
+           ORDER BY dr.finished_at DESC LIMIT 2)
+         ORDER BY finished_at DESC
        ) t), '[]'::json) AS capers,
        COALESCE((SELECT json_agg(t) FROM (
          SELECT wr.id, wr.npc_id, wr.created_at, c.name AS leader_name, COALESCE(p.agent_flag, false) AS is_agent
@@ -1442,8 +1471,6 @@ async function computeCityBlotterBoard(pool: DbPool, baseUrl: string, limit: num
   };
 }
 
-const paperMemoByPool = new WeakMap<Queryable, Map<number, ReturnType<typeof memo>>>();
-
 async function computeCityPaper(pool: Queryable, day: number) {
   const items = await buildCityBlotterItems(pool, 12);
   const cutoff = Date.now() - 86_400_000;
@@ -1529,11 +1556,17 @@ async function computeCityPulseBoard(pool: DbPool, baseUrl: string) {
   const seedCode = dailyCaperSeedOf(today);
   const [caperRes, auction, distRes, npcRes, blotter] = await Promise.all([
     pool.query(
-      `SELECT character_name, is_agent, score, stop_index
-         FROM daily_caper_runs
-        WHERE day = $1 AND status = 'completed'
-        ORDER BY score DESC, finished_at ASC
-        LIMIT 25`,
+      `(SELECT character_name, false AS is_agent, score, stop_index, history_json
+          FROM daily_caper_runs
+         WHERE day = $1 AND status = 'completed' AND NOT COALESCE(is_agent, false)
+         ORDER BY score DESC, finished_at ASC
+         LIMIT 15)
+       UNION ALL
+       (SELECT character_name, true AS is_agent, score, stop_index, history_json
+          FROM daily_caper_runs
+         WHERE day = $1 AND status = 'completed' AND COALESCE(is_agent, false)
+         ORDER BY score DESC, finished_at ASC
+         LIMIT 15)`,
       [today],
     ).catch(() => ({ rows: [] })),
     cashAuctionBoard(pool, null).catch(() => null),
@@ -1549,13 +1582,29 @@ async function computeCityPulseBoard(pool: DbPool, baseUrl: string) {
 
   let topAgent: { name: string; score: number; stopsCleared: number } | null = null;
   let topHuman: { name: string; score: number; stopsCleared: number } | null = null;
+  const stopsClearedFromRow = (r: Record<string, unknown>) => {
+    const rawHist = r.history_json;
+    let parsed: unknown[] | null = null;
+    if (Array.isArray(rawHist)) {
+      parsed = rawHist;
+    } else if (typeof rawHist === 'string' && rawHist.trim().startsWith('[')) {
+      try {
+        const dec = JSON.parse(rawHist);
+        if (Array.isArray(dec)) parsed = dec;
+      } catch { parsed = null; }
+    }
+    if (parsed && parsed.length > 0) {
+      return parsed.filter((step) => step && typeof step === 'object' && (step as { outcome?: unknown }).outcome === 'clean').length;
+    }
+    return Math.max(0, Math.floor(Number(r.stop_index || 0)));
+  };
   for (const r of caperRes.rows as Array<Record<string, unknown>>) {
     const nm = String(r.character_name || '');
     if (!nm || isSyntheticProbeAgentName(nm)) continue;
     const entry = {
       name: nm,
       score: Math.floor(Number(r.score || 0)),
-      stopsCleared: Math.max(0, Math.floor(Number(r.stop_index || 0))),
+      stopsCleared: stopsClearedFromRow(r),
     };
     if (r.is_agent && !topAgent) topAgent = entry;
     if (!r.is_agent && !topHuman) topHuman = entry;
@@ -1626,14 +1675,19 @@ async function computeCityPulseBoard(pool: DbPool, baseUrl: string) {
   } | null = null;
   for (const rec of heldByGang.values()) {
     if (rec.districts.length < 3) continue;
-    rec.districts.sort((a, b) => a.garrison - b.garrison || a.id.localeCompare(b.id));
-    if (!overextendedHegemon || rec.districts.length > overextendedHegemon.heldCount) {
-      const weak = rec.districts[0];
+    const over = await empireOverextensionOf(pool, rec.gangId, nowMs).catch(() => null);
+    if (!over?.overextended) continue;
+    const unfortifiedSet = new Set(over.unfortifiedDistricts);
+    const exposed = rec.districts.filter((d) => unfortifiedSet.has(d.id));
+    const candidates = exposed.length ? exposed : rec.districts;
+    candidates.sort((a, b) => a.garrison - b.garrison || a.id.localeCompare(b.id));
+    if (!overextendedHegemon || over.heldCount > overextendedHegemon.heldCount) {
+      const weak = candidates[0];
       overextendedHegemon = {
         gangId: rec.gangId,
         gangName: rec.gangName,
         tag: rec.tag,
-        heldCount: rec.districts.length,
+        heldCount: over.heldCount,
         weakestDistrict: weak.id,
         weakestDistrictName: districtName(weak.id),
         weakestGarrison: weak.garrison,
@@ -1649,7 +1703,7 @@ async function computeCityPulseBoard(pool: DbPool, baseUrl: string) {
       seedCode,
       topAgent,
       topHuman,
-      playUrl: `/?caperAuto=1&caper=${encodeURIComponent(seedCode)}`,
+      playUrl: `/?caperAuto=1&caper=${encodeURIComponent(seedCode)}&tab=start`,
     },
     cashAuction: auction?.lot || null,
     marquee,

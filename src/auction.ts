@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE AUCTION HOUSE ("the sit-down") — the COMPETITIVE, RECURRING $OMR sink. Weekly server-drawn lots
 import crypto from 'node:crypto';
-import { GameError, assertStreetActor, bus, ledger, notify } from './game.ts';
+import { GameError, assertAccountNotBleeding, assertNotBleeding, assertStreetActor, bus, ledger, notify } from './game.ts';
 import { AUCTION, CASH_AUCTION, activeGearOf, auctionLotsOf, cashAuctionCycleOf, cashAuctionLotOf, gearOf, houseAgentSqlCondition, weekOf, collectionSetsOf, collectorRankOf, hospitalized, jailed, safeHoused, usd, witproActive } from './rules.ts';
 import { spendOmr } from './vanity.ts';
 import { bumpPrestige, estateBonusesOf, patronOfSeason } from './estate.ts';
@@ -80,6 +80,7 @@ export async function bidAuction(
     witpro: "You're in protective custody — keep away from the sit-down.",
     hosp: 'Finish recovering before bidding at the sit-down.',
   } });
+  await assertNotBleeding(client, ch.id, "You're bleeding out — get patched up before bidding at the sit-down.");
   const week = weekOf();
   const lot = auctionLotsOf(week).find((l: DomainValue) => l.id === lotId);
   if (!lot) throw new GameError('lot', "That lot isn't on this week's block.");
@@ -179,15 +180,19 @@ export async function sweepAuctions(pool: DbPool) {
       if (!row || row.bidder !== preRow.bidder) { await client.query('ROLLBACK'); continue; }
       const bid = Number(row.current_bid);
       if (row.bidder && bid > 0) {
+        const bidderStatus = (await client.query('SELECT status FROM accounts WHERE id=$1', [row.bidder])).rows[0]?.status;
+        const bidderBanned = String(bidderStatus || 'active') === 'banned';
         const lot = auctionLotsOf(row.week).find((l: DomainValue) => l.id === lot_id) || { name: row.archetype, serial: '' };
         await ledger(client, { accountId: row.bidder, currency: 'omr', amount: -bid, reason: 'auction:win' });
-        const winEstate = await estateBonusesOf(client, String(row.bidder));
-        const prestigeCredit = Math.round(bid * Math.max(1, Number(winEstate.marketPrestigeMult || 1)));
-        await bumpPrestige(client, row.bidder, prestigeCredit); // THE COLLECTOR legend — the winner sank the bid (+Gallery prestige bonus)
-        await client.query('INSERT INTO auction_wins (account_id, lot_id, archetype, name, serial, price) VALUES ($1,$2,$3,$4,$5,$6)',
-          [row.bidder, lot_id, row.archetype, lot.name, lot.serial, bid]);
-        const wc = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.bidder])).rows[0];
-        if (wc) await notify(client, wc.id, 'auction_won', { name: lot.name, serial: lot.serial, price: bid });
+        if (!bidderBanned) {
+          const winEstate = await estateBonusesOf(client, String(row.bidder));
+          const prestigeCredit = Math.round(bid * Math.max(1, Number(winEstate.marketPrestigeMult || 1)));
+          await bumpPrestige(client, row.bidder, prestigeCredit); // THE COLLECTOR legend — the winner sank the bid (+Gallery prestige bonus)
+          await client.query('INSERT INTO auction_wins (account_id, lot_id, archetype, name, serial, price) VALUES ($1,$2,$3,$4,$5,$6)',
+            [row.bidder, lot_id, row.archetype, lot.name, lot.serial, bid]);
+          const wc = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.bidder])).rows[0];
+          if (wc) await notify(client, wc.id, 'auction_won', { name: lot.name, serial: lot.serial, price: bid });
+        }
         burned += bid;
       }
       await client.query("UPDATE auctions SET status='settled' WHERE lot_id=$1", [lot_id]);
@@ -315,6 +320,7 @@ export async function bidConsignment(
     witpro: "You're in protective custody — keep away from the sit-down.",
     hosp: 'Finish recovering before bidding at the sit-down.',
   } });
+  await assertNotBleeding(client, ch.id, "You're bleeding out — get patched up before bidding at the sit-down.");
   const amt = parseStrictInt(amount);
   if (amt === null || amt <= 0) throw new GameError('amount', 'Name a real number.');
   let preBidder: string | null = null;
@@ -335,6 +341,20 @@ export async function bidConsignment(
     throw new GameError('contention', 'Another bid just landed on that lot — try again.');
   }
   if (row.seller_account === ch.account_id) throw new GameError('own', "You can't bid on your own consignment.");
+  await assertAccountNotBleeding(client, row.seller_account, "The consignor is bleeding out — wait until the street settles.");
+  const sellerCohortRow = (await client.query(
+    `SELECT ap.agent_flag, COALESCE(a.status, 'active') AS account_status
+       FROM account_persistent ap
+       LEFT JOIN accounts a ON a.id = ap.account_id
+      WHERE ap.account_id=$1`,
+    [row.seller_account],
+  )).rows[0];
+  if (sellerCohortRow?.account_status === 'banned') {
+    throw new GameError('closed', 'That lot is no longer available.');
+  }
+  if (Boolean(sellerCohortRow?.agent_flag) !== Boolean(h.acct?.agent_flag)) {
+    throw new GameError('agent_market', 'Consignment auctions cannot settle across Human and Agent cohorts.');
+  }
   if (row.gear_id) {
     const hasGear = (await client.query('SELECT 1 FROM account_gear WHERE account_id=$1 AND gear_id=$2', [ch.account_id, row.gear_id])).rows[0];
     if (hasGear) throw new GameError('owned', 'You already hold that gear piece.');
@@ -442,7 +462,37 @@ export async function sweepConsignments(pool: DbPool) {
       if (!row || row.bidder !== preRow.bidder || row.seller_account !== preRow.seller_account) { await client.query('ROLLBACK'); continue; }
       const bid = Number(row.current_bid);
       const met = row.bidder && bid >= Number(row.reserve);
+      let cohortOrBanBlocked = false;
+      let sellerBanned = false;
       if (met) {
+        const partyRows = (await client.query(
+          `SELECT ap.account_id, ap.agent_flag, COALESCE(a.status, 'active') AS status
+             FROM account_persistent ap
+             LEFT JOIN accounts a ON a.id = ap.account_id
+            WHERE ap.account_id = ANY($1::text[])`,
+          [[String(row.seller_account), String(row.bidder)]],
+        )).rows;
+        const sRow = partyRows.find((r: DomainValue) => String(r.account_id) === String(row.seller_account));
+        const bRow = partyRows.find((r: DomainValue) => String(r.account_id) === String(row.bidder));
+        sellerBanned = String(sRow?.status || 'active') === 'banned';
+        const bidderBanned = String(bRow?.status || 'active') === 'banned';
+        if (Boolean(sRow?.agent_flag) !== Boolean(bRow?.agent_flag) || sellerBanned || bidderBanned) {
+          cohortOrBanBlocked = true;
+        }
+      }
+      if (met && cohortOrBanBlocked) {
+        await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [row.bidder, bid]);
+        await ledger(client, { accountId: row.bidder, currency: 'omr', amount: bid, reason: 'auction:refund' });
+        if (row.gear_id) {
+          await client.query('UPDATE account_gear SET listed=false WHERE account_id=$1 AND gear_id=$2', [row.seller_account, row.gear_id]);
+        } else {
+          await client.query('UPDATE auction_wins SET listed=false WHERE lot_id=$1 AND account_id=$2', [row.trophy_lot_id, row.seller_account]);
+        }
+        await client.query('UPDATE auction_consignments SET status=$2 WHERE id=$1', [id, sellerBanned ? 'cancelled' : 'unsold']);
+        const rb = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [row.bidder])).rows[0];
+        if (rb) await notify(client, rb.id, 'consign_lost', { name: row.name, cancelled: sellerBanned });
+        unsold++;
+      } else if (met) {
         if (row.gear_id) {
           const sellerGear = (await client.query(
             'SELECT minted_onchain FROM account_gear WHERE account_id=$1 AND gear_id=$2 FOR UPDATE',
@@ -755,6 +805,8 @@ export async function bidCashAuction(
   if (hospitalized(ch)) throw new GameError('hosp', 'No bidding the Black Ledger from a hospital bed.');
   if (safeHoused(ch)) throw new GameError('safe', 'Step out of the safehouse before bidding the Black Ledger.');
   if (witproActive(ch)) throw new GameError('witpro', 'No Black Ledger auctions under witness protection.');
+  if (ch.indicted_at) throw new GameError('indicted', 'Cannot escrow cash in the Black Ledger auction while under federal RICO indictment — settle your case first.');
+  await assertNotBleeding(client, ch.id, "You're bleeding out — get patched up before bidding the Black Ledger.");
 
   const houseRow = (await client.query(
     `SELECT 1 FROM accounts a WHERE a.id=$1 AND ${houseAgentSqlCondition('a')} LIMIT 1`,
@@ -950,4 +1002,74 @@ export async function sweepCashAuctions(pool: DbPool, opts: { forceCycleId?: num
   }
   await ensureCurrentCashAuction(pool).catch(() => {});
   return { settled, burned, deferredRelics, cycleId: cashAuctionCycleOf() };
+}
+
+// Mod-ban cleanup helper (R4-H7-012): cancels banned account's open consignments (refunding innocent bidders)
+// and clears/burns open $OMR & cash auction bids with §10.4 zero-drift ledger rows.
+export async function voidAuctionsAtBan(
+  client: PoolClientLike,
+  accountId: DomainValue,
+  charId: DomainValue = null,
+) {
+  const acctStr = String(accountId);
+  // 1. Cancel open consignments posted by the banned seller (refunding any living bidder cleanly).
+  const sellerLots = (await client.query(
+    "SELECT * FROM auction_consignments WHERE seller_account=$1 AND status='live' ORDER BY id FOR UPDATE",
+    [acctStr],
+  )).rows;
+  for (const c of sellerLots) {
+    const bid = Number(c.current_bid || 0);
+    if (c.bidder && bid > 0) {
+      await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [c.bidder, bid]);
+      await ledger(client, { accountId: c.bidder, currency: 'omr', amount: bid, reason: 'auction:refund' });
+      const ob = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [c.bidder])).rows[0];
+      if (ob) await notify(client, ob.id, 'consign_lost', { name: c.name, cancelled: true });
+    }
+    if (c.gear_id) {
+      await client.query('UPDATE account_gear SET listed=false WHERE account_id=$1 AND gear_id=$2', [acctStr, c.gear_id]);
+    } else {
+      await client.query('UPDATE auction_wins SET listed=false WHERE account_id=$1 AND lot_id=$2', [acctStr, c.trophy_lot_id]);
+    }
+    await client.query("UPDATE auction_consignments SET status='cancelled', current_bid=0, bidder=NULL WHERE id=$1", [c.id]);
+  }
+  // 2. Burn banned account's live $OMR weekly auction bids (so banned account never wins a 1-of-1 lot).
+  const liveAucs = (await client.query(
+    "SELECT lot_id, current_bid FROM auctions WHERE status='live' AND bidder=$1 AND current_bid > 0 ORDER BY lot_id FOR UPDATE",
+    [acctStr],
+  )).rows;
+  for (const a of liveAucs) {
+    const bid = Number(a.current_bid || 0);
+    await client.query('UPDATE auctions SET current_bid=0, bidder=NULL WHERE lot_id=$1', [a.lot_id]);
+    if (bid > 0) {
+      await ledger(client, { accountId: acctStr, currency: 'omr', amount: -bid, reason: 'auction:win' });
+    }
+  }
+  // 3. Clear banned account's standing bids on other players' open consignments (refund to frozen banned acct -> 0-drift).
+  const liveConsBids = (await client.query(
+    "SELECT id, current_bid FROM auction_consignments WHERE status='live' AND bidder=$1 AND current_bid > 0 ORDER BY id FOR UPDATE",
+    [acctStr],
+  )).rows;
+  for (const c of liveConsBids) {
+    const bid = Number(c.current_bid || 0);
+    await client.query('UPDATE auction_consignments SET current_bid=0, bidder=NULL WHERE id=$1', [c.id]);
+    if (bid > 0) {
+      await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [acctStr, bid]);
+      await ledger(client, { accountId: acctStr, currency: 'omr', amount: bid, reason: 'auction:refund' });
+    }
+  }
+  // 4. Burn banned account's live 72h Cash Auction lead bid (so banned account never wins the cash auction perk).
+  const liveCashAucs = (await client.query(
+    "SELECT lot_id, current_bid FROM cash_auctions WHERE status='live' AND (bidder_account=$1 OR ($2::text IS NOT NULL AND bidder_character=$2::text)) AND current_bid > 0 ORDER BY lot_id FOR UPDATE",
+    [acctStr, charId ? String(charId) : null],
+  )).rows;
+  for (const ca of liveCashAucs) {
+    const bid = Math.floor(Number(ca.current_bid || 0));
+    await client.query(
+      'UPDATE cash_auctions SET current_bid=0, bidder_account=NULL, bidder_character=NULL, bidder_name=NULL WHERE lot_id=$1',
+      [ca.lot_id],
+    );
+    if (bid > 0) {
+      await ledger(client, { currency: 'cash', amount: -bid, reason: 'cash_auction:win', counterparty: acctStr });
+    }
+  }
 }

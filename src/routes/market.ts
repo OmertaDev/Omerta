@@ -34,7 +34,8 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
     const hasPaging = req.query?.limit !== undefined || req.query?.offset !== undefined;
     const rawLimit = Number(req.query?.limit);
     const rawOffset = Number(req.query?.offset);
-    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(500, Math.floor(rawLimit)) : 200;
+    const flooredLimit = Math.floor(rawLimit);
+    const limit = Number.isFinite(rawLimit) && flooredLimit >= 1 ? Math.min(500, flooredLimit) : 200;
     const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.min(1_000_000, Math.floor(rawOffset)) : 0;
     const board = await Market.marketBoard(pool, { limit, offset });
     const listings = Array.isArray(board?.listings) ? board.listings : [];
@@ -57,7 +58,8 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
   app.get('/v1/market/wg', { preHandler: auth }, async (req: DomainValue) => {
     const rawLimit = Number(req.query?.limit);
     const rawOffset = Number(req.query?.offset);
-    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, Math.floor(rawLimit)) : 100;
+    const flooredLimit = Math.floor(rawLimit);
+    const limit = Number.isFinite(rawLimit) && flooredLimit >= 1 ? Math.min(200, flooredLimit) : 100;
     const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.min(1_000_000, Math.floor(rawOffset)) : 0;
     const templateId = typeof req.query?.templateId === 'string' ? req.query.templateId : null;
     return Market.wgMaterialMarketBoard(pool, { templateId, limit, offset });
@@ -79,14 +81,14 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
             'SELECT id FROM characters WHERE account_id=$1 AND alive',
             [req.user.sub],
           )).rows[0]?.id;
-          const row = (await client.query<{ seller_account_id: string }>(
-            'SELECT seller_account_id FROM wg_market_listings WHERE id=$1',
+          const row = (await client.query<{ seller_character_id: string }>(
+            'SELECT seller_character_id FROM wg_market_listings WHERE id=$1',
             [req.params.id],
           )).rows[0];
-          const sellerCharId = row?.seller_account_id
+          const sellerCharId = row?.seller_character_id
             ? (await client.query<{ id: string }>(
-                'SELECT id FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1',
-                [row.seller_account_id],
+                'SELECT id FROM characters WHERE id=$1 AND alive LIMIT 1',
+                [row.seller_character_id],
               )).rows[0]?.id
             : null;
           const ids = [...new Set([callerId, sellerCharId].filter(Boolean).map(String))].sort();
@@ -127,14 +129,14 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
             'SELECT id FROM characters WHERE account_id=$1 AND alive',
             [req.user.sub],
           )).rows[0]?.id;
-          const row = (await client.query<{ seller_account_id: string }>(
-            'SELECT seller_account_id FROM wg_tool_listings WHERE id=$1',
+          const row = (await client.query<{ seller_character_id: string }>(
+            'SELECT seller_character_id FROM wg_tool_listings WHERE id=$1',
             [req.params.id],
           )).rows[0];
-          const sellerCharId = row?.seller_account_id
+          const sellerCharId = row?.seller_character_id
             ? (await client.query<{ id: string }>(
-                'SELECT id FROM characters WHERE account_id=$1 AND alive ORDER BY id LIMIT 1',
-                [row.seller_account_id],
+                'SELECT id FROM characters WHERE id=$1 AND alive LIMIT 1',
+                [row.seller_character_id],
               )).rows[0]?.id
             : null;
           const ids = [...new Set([callerId, sellerCharId].filter(Boolean).map(String))].sort();

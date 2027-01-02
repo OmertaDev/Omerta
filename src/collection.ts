@@ -45,11 +45,23 @@ async function maybeCompleteCategory(client: PoolClientLike, accountId: DomainVa
 }
 
 export async function logCarCollect(client: PoolClientLike, characterId: DomainValue, carId: DomainValue) {
+  let useSavepoint = false;
   try {
+    try {
+      await client.query('SAVEPOINT collect_car_log');
+      useSavepoint = true;
+    } catch { useSavepoint = false; }
     const a = (await client.query('SELECT account_id FROM characters WHERE id=$1', [characterId])).rows[0];
     const c = (await client.query('SELECT model_id FROM cars WHERE id=$1', [carId])).rows[0];
     if (a && c) await logCollect(client, a.account_id, 'cars', c.model_id);
-  } catch { /* never blocks the transfer */ }
+    if (useSavepoint) await client.query('RELEASE SAVEPOINT collect_car_log');
+  } catch {
+    if (useSavepoint) {
+      await client.query('ROLLBACK TO SAVEPOINT collect_car_log').catch(() => {});
+      await client.query('RELEASE SAVEPOINT collect_car_log').catch(() => {});
+    }
+    /* never blocks the transfer */
+  }
 }
 
 function formatCollectionCategory(id: string, c: DomainValue, got: Set<string>, claimedSet: Set<string>) {

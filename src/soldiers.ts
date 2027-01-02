@@ -2,7 +2,7 @@ import type { AccountPersistentRecord, ActionContext, CharacterRecord, DbPool, D
 // ═══ NAMED SOLDIERS with PERMADEATH (XCOM — omerta-marriage-soldiers-design.md, Drop B) ═══
 import crypto from 'node:crypto';
 import { GameError } from './game.ts';
-import { SOLDIERS, soldierLevelOf, soldierFxOf, soldierRankOf, commanderRankOf, rollSoldierName, usd, inHole, jailed, hospitalized, witproActive } from './rules.ts';
+import { SOLDIERS, soldierLevelOf, soldierFxOf, soldierRankOf, commanderRankOf, rollSoldierName, usd, inHole, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const fit = (s: DomainValue) => s.alive && (!s.injured_until || new Date(s.injured_until) <= new Date());
@@ -11,6 +11,7 @@ function assertSoldierActor(ch: CharacterRecord) {
   if (inHole(ch)) throw new GameError('hole', "You're in the hole — no managing soldiers from solitary.");
   if (jailed(ch)) throw new GameError('jailed', 'Cannot manage street soldiers from lockup.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before giving orders.");
+  if (safeHoused(ch)) throw new GameError('safe', "Cannot manage soldiers while you're to ground — surface first.");
   if (witproActive(ch)) throw new GameError('witpro', 'Cannot manage private muscle under marshal protection.');
 }
 

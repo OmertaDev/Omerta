@@ -129,6 +129,7 @@ contract DeployMarketV2 is Script {
         address ethStaking;
         address rewardsAnchor;
         address poolManager;
+        address positionDescriptor;
         address positionManager;
         address swapRouter;
         address hook;
@@ -184,6 +185,11 @@ contract DeployMarketV2 is Script {
         ) revert DelegatedEoaDisallowed();
         if (cfg.permit2.code.length == 0 || cfg.create2Factory.code.length == 0) revert InvalidAddress();
         if (cfg.weth9 != address(0) && cfg.weth9.code.length == 0) revert InvalidAddress();
+        if (cfg.positionDescriptor == address(0)) {
+            if (cfg.weth9 == address(0)) revert InvalidAddress();
+        } else if (cfg.positionDescriptor.code.length == 0) {
+            revert InvalidAddress();
+        }
         if (cfg.poolFee != 3000 || cfg.tickSpacing != 60) revert FeePolicyDrift();
     }
 
@@ -287,13 +293,19 @@ contract DeployMarketV2 is Script {
                 || IRestrictedPoolPolicyCheck(out.poolManager).rewardsRecipient() != predictedEthRewards
         ) revert FeePolicyDrift();
 
+        out.positionDescriptor = cfg.positionDescriptor != address(0)
+            ? cfg.positionDescriptor
+            : deployCode(
+                "OmertaPositionDescriptorV2.sol:OmertaPositionDescriptorV2",
+                abi.encode(IPoolManager(out.poolManager), cfg.weth9)
+            );
         out.positionManager = deployCode(
             "OmertaPositionManagerV2.sol:OmertaPositionManagerV2",
             abi.encode(
                 IPoolManager(out.poolManager),
                 IAllowanceTransfer(cfg.permit2),
                 uint256(100_000),
-                IPositionDescriptor(cfg.positionDescriptor),
+                IPositionDescriptor(out.positionDescriptor),
                 IWETH9(cfg.weth9),
                 IOmertaRestrictedOMRV2(out.omr)
             )
@@ -567,6 +579,7 @@ contract DeployMarketV2 is Script {
         console2.log("OmertaReserveFunding(5): ", dep.reserveFunding);
         console2.log("OmertaEthStakingV2:      ", dep.ethStaking);
         console2.log("OmertaPoolManagerV2:     ", dep.poolManager);
+        console2.log("OmertaPositionDescriptor:", dep.positionDescriptor);
         console2.log("OmertaPositionManagerV2: ", dep.positionManager);
         console2.log("OmertaSwapRouterV2:      ", dep.swapRouter);
         console2.log("OmertaHookV2:            ", dep.hook);

@@ -622,14 +622,15 @@ async function finalizeRun(
   const nextLastDay = qualifiesForDaily ? today : lastDay;
 
   if (isTodaySeed) {
+    const completedDelta = finalStatus === 'completed' ? 1 : 0;
     await client.query(
       `UPDATE account_persistent
           SET caper_best_score=$2,
-              caper_runs_completed=caper_runs_completed + 1,
+              caper_runs_completed=caper_runs_completed + $5,
               caper_streak=$3,
               caper_last_day=$4
         WHERE account_id=$1`,
-      [ch.account_id, newBest, nextStreak, nextLastDay],
+      [ch.account_id, newBest, nextStreak, nextLastDay, completedDelta],
     );
   }
 
@@ -666,12 +667,20 @@ async function finalizeRun(
       const baseRep = Math.min(45, Math.max(15, 15 + stopsCleared * 6 + fullRouteBonus));
       respectGained = gainRespect(h, ch, baseRep);
       masteryTrack = chosenTrack;
+      await client.query('SAVEPOINT caper_mastery');
       try {
         await bumpMastery(client, h, ch, chosenTrack, 'caper');
-      } catch { /* non-blocking mastery handoff */ }
+        await client.query('RELEASE SAVEPOINT caper_mastery');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT caper_mastery').catch(() => {});
+      }
+    }
 
-      // City Handoff (completed run with 3+ actual stops cleared): drop 1 conserved crafting material, +1 tactical street favor, & Hot Loot pity bump.
-      if (finalStatus === 'completed' && stopsCleared >= 3 && ch.account_id) {
+    // City Handoff (completed run with 3+ actual stops cleared): gated on its own 'handoff' daily claim
+    // so an earlier busted attempt never burns the day's crafting materials, Hot Loot pity, or tactical favor.
+    if (finalStatus === 'completed' && stopsCleared >= 3 && ch.account_id) {
+      const handoffClaimed = await takeAccountDailyClaim(client, String(ch.account_id), today, 'daily_caper', 'handoff');
+      if (handoffClaimed) {
         const matSpec = dominantPlay === 'quiet'
           ? { templateId: 'mat:wire', title: 'Copper Wire' }
           : (dominantPlay === 'loud'
@@ -690,11 +699,16 @@ async function finalizeRun(
         }
 
         const pityDelta = cleanSweep ? 2 : 1;
+        await client.query('SAVEPOINT caper_pity');
         try {
           await addHotLootPity(client, ch.id, pityDelta, h.owned);
+          await client.query('RELEASE SAVEPOINT caper_pity');
           hotLootPityAdded = pityDelta;
-        } catch { /* non-blocking */ }
+        } catch {
+          await client.query('ROLLBACK TO SAVEPOINT caper_pity').catch(() => {});
+        }
 
+        await client.query('SAVEPOINT caper_tactical');
         try {
           await client.query(
             `INSERT INTO character_tactical_state (actor_id, favor_jobs_left, favor_bonus, favor_max_lvl)
@@ -704,12 +718,15 @@ async function finalizeRun(
                    favor_bonus = GREATEST(COALESCE(character_tactical_state.favor_bonus, 0), $2)`,
             [String(ch.id), CRIME_FAVOR.BONUS],
           );
+          await client.query('RELEASE SAVEPOINT caper_tactical');
           tacticalFavorAdded = 1;
           if (h.owned?.tactical) {
             h.owned.tactical.favorJobsLeft = Math.min(3, Math.max(0, Number(h.owned.tactical.favorJobsLeft || 0)) + 1);
             h.owned.tactical.favorBonus = Math.max(Number(h.owned.tactical.favorBonus || 0), CRIME_FAVOR.BONUS);
           }
-        } catch { /* non-blocking */ }
+        } catch {
+          await client.query('ROLLBACK TO SAVEPOINT caper_tactical').catch(() => {});
+        }
       }
     }
     const rivalGhost = (await client.query(

@@ -30,8 +30,11 @@ import {
   gearStat,
   levelOf,
   rankIdxOf,
+  safeHoused,
   skillOf,
+  witproActive,
 } from './rules.ts';
+import { readPlayerIntel } from './playerintel.ts';
 import { getDaily } from './growth.ts';
 import { hustleBoard } from './hustle.ts';
 import { dailyCaperSeedOf } from './caper.ts';
@@ -1346,13 +1349,7 @@ export async function crewOperationPlayback(db: Queryable, ch: CharacterRecord, 
     [ctx.crew.id, opId],
   )).rows;
   if (!matchedOp && !rows.length) {
-    const foreignHeist = opId.startsWith('heist:');
-    const foreignWorldOp = !foreignHeist && Boolean((await db.query('SELECT 1 FROM world_operations WHERE id=$1 LIMIT 1', [opId])).rows[0]);
-    const foreignPlanOp = !foreignHeist && !foreignWorldOp
-      && Boolean((await db.query('SELECT 1 FROM ux_crew_planning WHERE operation_id=$1 AND crew_id <> $2 LIMIT 1', [opId, ctx.crew.id])).rows[0]);
-    if (foreignHeist || foreignWorldOp || foreignPlanOp) {
-      throw new GameError('not_found', 'Operation record not found for your crew.');
-    }
+    throw new GameError('not_found', 'Operation record not found for your crew.');
   }
   return {
     operation: {
@@ -2114,12 +2111,18 @@ export async function questingBoard(db: Queryable, accountId: DomainValue, ch: C
     : (topRivalRow?.acct ? String(topRivalRow.acct) : null);
 
   if (nemesisAcct) {
-    const liveRival = (await db.query<{ id: string; name: string; loc: string }>(
-      'SELECT id, name, loc FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+    const liveRival = (await db.query<{
+      id: string;
+      name: string;
+      loc: string;
+      safe_until: string | Date | null;
+      witpro_until: string | Date | null;
+    }>(
+      'SELECT id, name, loc, safe_until, witpro_until FROM characters WHERE account_id=$1 AND alive LIMIT 1',
       [nemesisAcct],
     )).rows[0] || null;
-    const lastRival = liveRival || (await db.query<{ id: string; name: string; loc: string }>(
-      'SELECT id, name, loc FROM characters WHERE account_id=$1 ORDER BY created_at DESC LIMIT 1',
+    const lastRival = liveRival || (await db.query<{ id: string; name: string }>(
+      'SELECT id, name FROM characters WHERE account_id=$1 ORDER BY created_at DESC LIMIT 1',
       [nemesisAcct],
     )).rows[0] || null;
     const latestEvt = (await db.query<{ kind: string }>(
@@ -2135,12 +2138,26 @@ export async function questingBoard(db: Queryable, accountId: DomainValue, ch: C
           [acctStr, nemesisAcct],
         )).rows[0]?.n || 0);
     const rivalName = String(lastRival?.name || 'An unnamed rival');
-    const rivalDist = String(liveRival?.loc || ch.loc || 'docks').toLowerCase();
+    // Respect Player Intel, Safehouse, and Witness Protection privacy gates:
+    // never read or leak live characters.loc directly.
+    let intelDist: string | null = null;
+    if (liveRival?.id && !safeHoused(liveRival) && !witproActive(liveRival)) {
+      const intel = await readPlayerIntel(db, acctStr, liveRival.id);
+      if (typeof intel?.loc === 'string' && intel.loc.trim()) {
+        intelDist = String(intel.loc).toLowerCase();
+      }
+    }
+    const fallbackDist = String(ch.loc || 'docks').toLowerCase();
+    const rivalDist = intelDist || fallbackDist;
     const distLabel = (DISTRICTS as Array<{ id: string; name: string }>).find((d) => d.id === rivalDist)?.name || rivalDist;
     const latestKind = latestEvt?.kind ? String(latestEvt.kind).replace(/_/g, ' ') : 'street trouble';
-    const response = vendettaRow
-      ? `A sworn vendetta over ${String(vendettaRow.sworn || 'old blood')} keeps ${rivalName} watching your trail around ${distLabel}.`
-      : `${rivalName} has moved on you ${strikeCount} time${strikeCount === 1 ? '' : 's'} (latest: ${latestKind}) and word puts them near ${distLabel}.`;
+    const response = intelDist
+      ? (vendettaRow
+        ? `A sworn vendetta over ${String(vendettaRow.sworn || 'old blood')} keeps ${rivalName} on your last intel around ${distLabel}.`
+        : `${rivalName} has moved on you ${strikeCount} time${strikeCount === 1 ? '' : 's'} (latest: ${latestKind}) — last known intel put them near ${distLabel}.`)
+      : (vendettaRow
+        ? `A sworn vendetta over ${String(vendettaRow.sworn || 'old blood')} keeps ${rivalName} watching your trail — run a detective search to pin their current district.`
+        : `${rivalName} has moved on you ${strikeCount} time${strikeCount === 1 ? '' : 's'} (latest: ${latestKind}) — their current district is unconfirmed without fresh intel.`);
     nemesis = {
       name: rivalName,
       characterId: liveRival?.id ? String(liveRival.id) : null,

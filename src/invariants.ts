@@ -1,6 +1,7 @@
 import type { DbPool, DomainValue, Queryable } from './types.ts';
 // §10.4 — Ledger & item-custody invariants. Value transfers, it is never minted without an enumerated faucet.
 import crypto from 'node:crypto';
+import { withSavepoint } from './db.ts';
 import { DESK, DESK_RECYCLE_REASON } from './rules.ts';
 
 export const KNOWN_REASONS = {
@@ -306,10 +307,12 @@ async function collectLedgerChecks(pool: DomainValue) {
   const aucTake = -(await sum(pool, "currency='omr' AND reason='auction:take'"));
   push('auction escrow', auctionEscrow, aucBids - aucRefunds - aucWins - aucConsign - aucTake, 0.001);
 
-  let cashAuctionEscrow = 0;
-  try {
-    cashAuctionEscrow = await one(pool, "SELECT COALESCE(SUM(current_bid),0) s FROM cash_auctions WHERE status='live'");
-  } catch { cashAuctionEscrow = 0; }
+  const cashAuctionEscrow = await withSavepoint(
+    pool,
+    'inv_cash_auctions',
+    () => one(pool, "SELECT COALESCE(SUM(current_bid),0) s FROM cash_auctions WHERE status='live'"),
+    0,
+  );
   const cashAucBids = -(await sum(pool, "currency='cash' AND reason='cash_auction:bid'"));
   const cashAucRefunds = await sum(pool, "currency='cash' AND reason='cash_auction:refund'");
   const cashAucWins = -(await sum(pool, "currency='cash' AND reason='cash_auction:win'"));
@@ -330,17 +333,16 @@ async function collectLedgerChecks(pool: DomainValue) {
   const npcCarRetires = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='npc:car' AND outcome='retire'");
   const salvageCarSinks = await one(pool, "SELECT COUNT(*) s FROM rng_audit WHERE action='worldgraph:salvage' AND outcome='salvage'");
   const reimportedCars = await one(pool, "SELECT COALESCE(SUM(amount),0) s FROM nft_reimports WHERE kind='car' AND status='applied'");
-  let carCheckpointDrift = 0;
-  let carCheckpointReason: string | null = null;
-  try {
-    const cp = (await pool.query(
+  const cp = await withSavepoint(
+    pool,
+    'inv_car_checkpoint',
+    async () => (await pool.query(
       "SELECT baseline_drift, reason FROM invariant_checkpoints WHERE name='car conservation'",
-    )).rows[0] as { baseline_drift?: number | string; reason?: string } | undefined;
-    if (cp) {
-      carCheckpointDrift = Number(cp.baseline_drift || 0);
-      carCheckpointReason = cp.reason ? String(cp.reason) : null;
-    }
-  } catch { /* fresh test db without checkpoint table yet */ }
+    )).rows[0] as { baseline_drift?: number | string; reason?: string } | undefined,
+    undefined,
+  );
+  const carCheckpointDrift = cp ? Number(cp.baseline_drift || 0) : 0;
+  const carCheckpointReason: string | null = cp?.reason ? String(cp.reason) : null;
   const rawCarRhs = boosts + npcCarGrants + reimportedCars - melts - fences - deathCars - npcCarRetires - salvageCarSinks;
   const rawCarDrift = carsHeld - rawCarRhs;
   const historicalPruneSuspected = (melts + fences > boosts + npcCarGrants + reimportedCars + Math.max(0, carCheckpointDrift))
@@ -635,14 +637,17 @@ async function collectLedgerChecks(pool: DomainValue) {
   push('agent retainer escrow', openRetainerEscrow, retainerPosted - retainerPaid - retainerCancelled - retainerDeath, 0);
 
   // R2-H2-007: Syndicate tribute escrow & street_tax cash pool conservation checks.
-  let synPending = 0;
-  let synLifetime = 0;
-  let synInvalidRows = 0;
-  try {
-    synPending = await one(pool, 'SELECT COALESCE(SUM(pending_cash),0) s FROM syndicate_tribute');
-    synLifetime = await one(pool, 'SELECT COALESCE(SUM(lifetime_cash),0) s FROM syndicate_tribute');
-    synInvalidRows = await one(pool, 'SELECT COUNT(*) s FROM syndicate_tribute WHERE pending_cash < 0 OR lifetime_cash < 0 OR pending_cash > lifetime_cash');
-  } catch { /* test db without table */ }
+  const synStats = await withSavepoint(
+    pool,
+    'inv_syndicate_tribute',
+    async () => ({
+      synPending: await one(pool, 'SELECT COALESCE(SUM(pending_cash),0) s FROM syndicate_tribute'),
+      synLifetime: await one(pool, 'SELECT COALESCE(SUM(lifetime_cash),0) s FROM syndicate_tribute'),
+      synInvalidRows: await one(pool, 'SELECT COUNT(*) s FROM syndicate_tribute WHERE pending_cash < 0 OR lifetime_cash < 0 OR pending_cash > lifetime_cash'),
+    }),
+    { synPending: 0, synLifetime: 0, synInvalidRows: 0 },
+  );
+  const { synPending, synLifetime, synInvalidRows } = synStats;
   const synAccrued = -(await sum(pool, "currency='cash' AND reason='syndicate:accrue'"));
   const synClaimed = await sum(pool, "currency='cash' AND reason='syndicate:rebate'");
   const synDeath = -(await sum(pool, "currency='cash' AND reason='syndicate:death'"));
@@ -692,72 +697,80 @@ async function collectLedgerChecks(pool: DomainValue) {
   for (const [k, qty] of stackMap.entries()) {
     if (qty > 0 && !eventSummary.has(k)) stackEventMismatches++;
   }
-  let negativeLocker = 0;
-  let lockerOrphans = 0;
-  let lockerOverDonation = 0;
-  try {
-    negativeLocker = await one(pool, 'SELECT COUNT(*) s FROM gang_material_locker WHERE qty < 0');
-    lockerOrphans = await one(
-      pool,
-      'SELECT COUNT(*) s FROM gang_material_locker l WHERE l.qty > 0 AND NOT EXISTS (SELECT 1 FROM gangs g WHERE g.id = l.gang_id)',
-    );
-    lockerOverDonation = await one(
-      pool,
-      `SELECT COUNT(*) s FROM (
-         SELECT l.gang_id,
-                SUM(l.qty) AS held,
-                COALESCE((SELECT SUM(d.total_units) FROM gang_material_donations d WHERE d.gang_id = l.gang_id), 0) AS donated
-           FROM gang_material_locker l
-          GROUP BY l.gang_id
-       ) t WHERE held > donated`,
-    );
-  } catch { /* test db without locker tables */ }
-  let negativeDurability = 0;
-  let escrowOrphans = 0;
-  let unlinkedEscrowedItems = 0;
-  let marketToolEscrowOrphans = 0;
-  let itemInstanceBadOwner = 0;
-  try {
-    negativeDurability = await one(pool, 'SELECT COUNT(*) s FROM item_durability_states WHERE remaining < 0');
-    escrowOrphans = await one(
-      pool,
-      `SELECT COUNT(*) s
-         FROM operation_escrow oe
-         LEFT JOIN item_instances ii ON ii.id = oe.item_id
-        WHERE ii.id IS NULL OR ii.state <> 'escrowed' OR ii.owner_scope <> 'operation' OR ii.owner_id <> oe.operation_id`,
-    );
-    unlinkedEscrowedItems = await one(
-      pool,
-      `SELECT COUNT(*) s
-         FROM item_instances ii
-        WHERE ii.state = 'escrowed'
-          AND NOT EXISTS (SELECT 1 FROM operation_escrow oe WHERE oe.item_id = ii.id)
-          AND NOT EXISTS (
-            SELECT 1 FROM wg_tool_listings tl
-             WHERE tl.item_id = ii.id
-               AND tl.status = 'open'
-               AND ii.owner_scope = 'operation'
-               AND ii.owner_id = ('market_tool:' || tl.id)
-          )`,
-    );
-    try {
-      marketToolEscrowOrphans = await one(
+  const lockerStats = await withSavepoint(
+    pool,
+    'inv_gang_locker',
+    async () => ({
+      negativeLocker: await one(pool, 'SELECT COUNT(*) s FROM gang_material_locker WHERE qty < 0'),
+      lockerOrphans: await one(
+        pool,
+        'SELECT COUNT(*) s FROM gang_material_locker l WHERE l.qty > 0 AND NOT EXISTS (SELECT 1 FROM gangs g WHERE g.id = l.gang_id)',
+      ),
+      lockerOverDonation: await one(
+        pool,
+        `SELECT COUNT(*) s FROM (
+           SELECT l.gang_id,
+                  SUM(l.qty) AS held,
+                  COALESCE((SELECT SUM(d.total_units) FROM gang_material_donations d WHERE d.gang_id = l.gang_id), 0) AS donated
+             FROM gang_material_locker l
+            GROUP BY l.gang_id
+         ) t WHERE held > donated`,
+      ),
+    }),
+    { negativeLocker: 0, lockerOrphans: 0, lockerOverDonation: 0 },
+  );
+  const { negativeLocker, lockerOrphans, lockerOverDonation } = lockerStats;
+  const itemStats = await withSavepoint(
+    pool,
+    'inv_item_instances',
+    async () => {
+      const negativeDurability = await one(pool, 'SELECT COUNT(*) s FROM item_durability_states WHERE remaining < 0');
+      const escrowOrphans = await one(
         pool,
         `SELECT COUNT(*) s
-           FROM wg_tool_listings tl
-           LEFT JOIN item_instances ii ON ii.id = tl.item_id
-          WHERE tl.status = 'open'
-            AND (ii.id IS NULL OR ii.state <> 'escrowed' OR ii.owner_scope <> 'operation' OR ii.owner_id <> ('market_tool:' || tl.id))`,
+           FROM operation_escrow oe
+           LEFT JOIN item_instances ii ON ii.id = oe.item_id
+          WHERE ii.id IS NULL OR ii.state <> 'escrowed' OR ii.owner_scope <> 'operation' OR ii.owner_id <> oe.operation_id`,
       );
-    } catch { /* test db without wg_tool_listings table */ }
-    itemInstanceBadOwner = await one(
-      pool,
-      `SELECT COUNT(*) s
-         FROM item_instances ii
-        WHERE ii.state = 'active' AND ii.owner_scope = 'character'
-          AND NOT EXISTS (SELECT 1 FROM characters c WHERE c.id = ii.owner_id AND c.alive)`,
-    );
-  } catch { /* test db without item_instances tables */ }
+      const unlinkedEscrowedItems = await one(
+        pool,
+        `SELECT COUNT(*) s
+           FROM item_instances ii
+          WHERE ii.state = 'escrowed'
+            AND NOT EXISTS (SELECT 1 FROM operation_escrow oe WHERE oe.item_id = ii.id)
+            AND NOT EXISTS (
+              SELECT 1 FROM wg_tool_listings tl
+               WHERE tl.item_id = ii.id
+                 AND tl.status = 'open'
+                 AND ii.owner_scope = 'operation'
+                 AND ii.owner_id = ('market_tool:' || tl.id)
+            )`,
+      );
+      const marketToolEscrowOrphans = await withSavepoint(
+        pool,
+        'inv_wg_tool_listings',
+        () => one(
+          pool,
+          `SELECT COUNT(*) s
+             FROM wg_tool_listings tl
+             LEFT JOIN item_instances ii ON ii.id = tl.item_id
+            WHERE tl.status = 'open'
+              AND (ii.id IS NULL OR ii.state <> 'escrowed' OR ii.owner_scope <> 'operation' OR ii.owner_id <> ('market_tool:' || tl.id))`,
+        ),
+        0,
+      );
+      const itemInstanceBadOwner = await one(
+        pool,
+        `SELECT COUNT(*) s
+           FROM item_instances ii
+          WHERE ii.state = 'active' AND ii.owner_scope = 'character'
+            AND NOT EXISTS (SELECT 1 FROM characters c WHERE c.id = ii.owner_id AND c.alive)`,
+      );
+      return { negativeDurability, escrowOrphans, unlinkedEscrowedItems, marketToolEscrowOrphans, itemInstanceBadOwner };
+    },
+    { negativeDurability: 0, escrowOrphans: 0, unlinkedEscrowedItems: 0, marketToolEscrowOrphans: 0, itemInstanceBadOwner: 0 },
+  );
+  const { negativeDurability, escrowOrphans, unlinkedEscrowedItems, marketToolEscrowOrphans, itemInstanceBadOwner } = itemStats;
   const wgTotalIssues = negativeStacks + stackEventMismatches
     + negativeLocker + lockerOrphans + lockerOverDonation
     + negativeDurability + escrowOrphans + unlinkedEscrowedItems + marketToolEscrowOrphans + itemInstanceBadOwner;

@@ -148,7 +148,7 @@ import {
   performAgentAction,
   welsherDebtsLockHooks,
 } from './agent-dispatch.ts';
-import { agentTurn, characterStateFingerprint, characterStructuralFingerprint, fastPathResourcesMatch, forgetTurnToken, isCapoSpendCappedKind, lookupTurnToken, rememberTurnToken, verifyTurnToken } from './agentturn.ts';
+import { agentTurn, characterStateFingerprint, characterStructuralFingerprint, fastPathResourcesMatch, forgetTurnToken, invalidateCityBoardCache, lookupTurnToken, recordCapoDirectiveSpend, rememberTurnToken, verifyTurnToken } from './agentturn.ts';
 import { cityWireLine, postCityWire } from './citywire.ts';
 import { bulletinPublic } from './bulletin.ts';
 import { rateLimitsEnabled, initRateLimiter, closeRateLimiter, checkRateLimit, checkAuthRateLimit, checkReadLimit, checkPublicRateLimit, checkObservationLimit } from './ratelimit.ts';
@@ -1552,7 +1552,8 @@ export async function buildServer() {
   app.addHook('preHandler', async (req: DomainValue, reply: DomainValue) => {
     if (!Invites.inviteModeEnabled() || !['GET', 'HEAD'].includes(req.method)) return;
     const path = req.routeOptions?.url || req.url.split('?')[0];
-    const isView = ['/wiki', '/wiki/protocol', '/arena', '/blotter'].includes(path) || /^\/(?:u|beef|rivalry|card|deed)\//.test(path);
+    const isView = ['/wiki', '/wiki/protocol', '/arena', '/blotter', '/paper', '/wire'].includes(path)
+      || /^\/(?:u|beef|rivalry|card|deed|caper|case|skills|warrant|badge)\//.test(path);
     const route = routeRegistry.find((r: DomainValue) => r.method === 'GET' && r.url === path);
     const isBoard = path.startsWith('/v1/') && route && !route.hasAuth && !publicLaunchReads.has(path)
       && !/^\/v1\/(?:auth|access|art|avatar|identity|digest|rwa|deeds\/plate)\//.test(path);
@@ -1560,7 +1561,7 @@ export async function buildServer() {
     req.launchPrivate = true;
     reply.header('Cache-Control', 'private, no-store').header('Vary', 'Cookie, Authorization, Accept-Encoding');
     if (await hasViewAccess(req)) return;
-    if (isView && !/^\/(?:card|deed)\//.test(path)) return invitePage(req, reply);
+    if (isView && !/^\/(?:card|deed|badge)\//.test(path)) return invitePage(req, reply);
     return reply.code(403).send({ error: 'invite_required', message: 'An invite is required to view the city. Sign in to continue.' });
   });
   await initRateLimiter();
@@ -2379,25 +2380,33 @@ export async function buildServer() {
     invariants: await Exchange.runExchangeInvariants(pool),
   }));
 
-  const bountyRefundLockHooks = (targetId: DomainValue, rawKind: DomainValue, accountId: DomainValue) => ({
-    beforeCharacterLock: async (client: PoolClientLike) => {
-      if (rawKind != null && rawKind !== 'kill' && rawKind !== 'hospitalize') return;
-      const kind = rawKind || 'kill';
-      const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
-      const prePot = (await client.query(
-        'SELECT expires_at FROM bounties WHERE target_character=$1 AND kind=$2',
-        [targetId, kind],
-      )).rows[0];
-      const funderIds = prePot && prePot.expires_at && new Date(prePot.expires_at).getTime() <= Date.now() + 5000
-        ? (await client.query(
-          "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang AND contributor <> 'HOUSE'",
+  const bountyRefundLockHooks = (targetId: DomainValue, rawKind: DomainValue, accountId: DomainValue) => {
+    const prelockedCharIds = new Set<string>();
+    return {
+      prelockedCharIds,
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        prelockedCharIds.clear();
+        if (rawKind != null && rawKind !== 'kill' && rawKind !== 'hospitalize') return;
+        const kind = rawKind || 'kill';
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+        const prePot = (await client.query(
+          'SELECT expires_at FROM bounties WHERE target_character=$1 AND kind=$2',
           [targetId, kind],
-        )).rows.map((r: DomainValue) => String(r.contributor))
-        : [];
-      const ids = [...new Set([meRow?.id, ...funderIds].filter(Boolean).map(String))].sort();
-      for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
-    },
-  });
+        )).rows[0];
+        const funderIds = prePot && prePot.expires_at && new Date(prePot.expires_at).getTime() <= Date.now() + 5000
+          ? (await client.query(
+            "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang AND contributor <> 'HOUSE'",
+            [targetId, kind],
+          )).rows.map((r: DomainValue) => String(r.contributor))
+          : [];
+        const ids = [...new Set([meRow?.id, ...funderIds].filter(Boolean).map(String))].sort();
+        for (const cid of ids) {
+          await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+          prelockedCharIds.add(cid);
+        }
+      },
+    };
+  };
 
   // ── M3: family (§5.5) ──
   registerGangs(app, { pool, auth, closeAccountSockets, bountyRefundLockHooks });
@@ -2803,12 +2812,19 @@ export async function buildServer() {
     const { ch, acct, owned } = observed.opportunityContext;
     return opportunityBoard(pool, ch, owned, { isAgent: Boolean(acct?.agent_flag) });
   });
-  const readAgentTurn = async (accountId: DomainValue, { compact = false }: { compact?: boolean } = {}) => {
+  const readAgentTurn = async (
+    accountId: DomainValue,
+    { compact = false, fresh = false }: { compact?: boolean; fresh?: boolean } = {},
+  ) => {
     const observed = await G.readCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => ({
       turnContext: { ch, acct: h.acct, owned: h.owned },
     }));
     const { ch, acct, owned } = observed.turnContext;
-    const turn = await agentTurn(pool, ch, acct, owned, { onlineAccounts: cluster.onlineAccounts(), compact });
+    const turn = await agentTurn(pool, ch, acct, owned, {
+      onlineAccounts: cluster.onlineAccounts(),
+      compact,
+      fresh,
+    });
     if (!compact && turn?.turnId && turn?.turnToken) rememberTurnToken(turn.turnId, turn.turnToken);
     return turn;
   };
@@ -2893,13 +2909,7 @@ export async function buildServer() {
     'megaproject_cash',
     'gang_charter',
     'gang_tribute',
-    'world_raid_join',
     'heist_standby',
-    'primetime_siege_join',
-    'referendum_vote',
-    'commission_vote',
-    'commission_ordinance',
-    'turf_skirmish',
   ]);
 
   const authorizeAgentAction = async (
@@ -2910,7 +2920,6 @@ export async function buildServer() {
     actionId: DomainValue,
     turnToken?: DomainValue,
   ) => {
-    const usedCachedToken = !turnToken;
     const effectiveTurnToken = turnToken || lookupTurnToken(String(turnId || ''));
     if (effectiveTurnToken) {
       const verified = verifyTurnToken(effectiveTurnToken);
@@ -2959,7 +2968,7 @@ export async function buildServer() {
           const fastAction = Array.isArray(verified.actions)
             ? verified.actions.find((candidate: DomainValue) => candidate.id === actionId)
             : null;
-          if (fastAction && (!usedCachedToken || CACHED_FAST_PATH_KINDS.has(String(fastAction.kind || '')))) {
+          if (fastAction && CACHED_FAST_PATH_KINDS.has(String(fastAction.kind || ''))) {
             const costCash = Number(fastAction.cost?.cash || 0);
             const costNerve = Number(fastAction.cost?.nerve || 0);
             const costEnergy = Number(fastAction.cost?.energy || 0);
@@ -3010,6 +3019,7 @@ export async function buildServer() {
     lockCtx?: AgentActionLockHooks | null,
   ) => {
     const { action, consumedJti, current } = await authorizeAgentAction(client, ch, h, turnId, actionId, turnToken);
+    const cashBefore = Number(ch.cash || 0);
     let result: DomainValue;
     try {
       result = await performAgentAction(action, ch, client, h, lender, current.policy, minigame, clueAnswer, { lockCtx });
@@ -3025,17 +3035,14 @@ export async function buildServer() {
       }
       throw err;
     }
-    const spentCash = Math.max(0, Math.floor(Number(action.cost?.cash || 0)));
-    if (spentCash > 0 && isCapoSpendCappedKind(action.kind)) {
-      await client.query(
-        `UPDATE capo_directives
-            SET spent_today = CASE WHEN spent_day = $2 THEN spent_today + $3 ELSE $3 END,
-                spent_day = $2,
-                updated_at = now()
-          WHERE account_id = $1`,
-        [ch.account_id, dayOf(), spentCash],
-      );
-    }
+    const cashDelta = Math.max(0, cashBefore - Number(ch.cash || 0));
+    await recordCapoDirectiveSpend(
+      client,
+      ch.account_id,
+      action.kind,
+      cashDelta,
+      result?.ok === false ? 0 : Number(action.cost?.cash || 0),
+    );
     const viralHook = Syndicate.buildViralHook(action, result, { ch, acct: h.acct, baseUrl });
     const blockerCodes = Array.isArray(current.blockerCodes)
       ? current.blockerCodes
@@ -3073,7 +3080,7 @@ export async function buildServer() {
     if (!turnId || !actionId) throw new G.GameError('invalid_turn', 'Send both turnId and actionId from the latest agent turn.');
     if (!/^turn_[0-9a-f]{64}$/.test(turnId)) {
       let turn: DomainValue = null;
-      try { turn = await readAgentTurn(req.user.sub, { compact }); }
+      try { turn = await readAgentTurn(req.user.sub, { compact, fresh: true }); }
       catch (readError: DomainValue) {
         if (readError instanceof G.GameError && readError.code === 'no_character') throw readError;
         console.error('agent stale-turn refresh (non-fatal)', readError?.code || readError);
@@ -3103,9 +3110,17 @@ export async function buildServer() {
       || loanCollectMatch || loanFundMatch || loanBuyPaperMatch
       || b2bFillMatch || retainerFillMatch || flashpointCoopMatch || favorRunMatch
       || hotLootMarketBuyMatch || wgMarketBuyMatch || wgMarketToolBuyMatch || stockAllyMatch
-      || actionId.startsWith('commission:stipend:')
+      || actionId.startsWith('commission:')
+      || actionId.startsWith('turf:skirmish:')
+      || actionId.startsWith('arbitrage:')
+      || actionId.startsWith('market:')
+      || actionId.startsWith('heist:')
+      || actionId.startsWith('loan:offer')
+      || actionId.startsWith('concession:')
+      || actionId.startsWith('world_raid:')
+      || actionId.startsWith('primetime:siege:')
+      || actionId.startsWith('referendum:')
       || actionId.startsWith('cash_auction:bid:')
-      || actionId.startsWith('concession:bid:')
       || actionId.startsWith('loan:bounty:')
       || actionId.startsWith('wg:market:fill:')
       || /^convoy:[^:]+:collect$/.test(actionId)
@@ -3114,7 +3129,7 @@ export async function buildServer() {
       || actionId.startsWith('gang:war:action:'),
     );
     if (needsCrossAccountCheck) {
-      const preTurn = await readAgentTurn(req.user.sub, { compact });
+      const preTurn = await readAgentTurn(req.user.sub, { compact, fresh: true });
       if (preTurn.turnId !== turnId) {
         return reply.code(409).send({ error: 'stale_turn',
           message: 'That turn was invalidated. Use the replacement turn and choose again.', turn: preTurn });
@@ -3157,7 +3172,7 @@ export async function buildServer() {
             executeAgentAction(client, ch, h, turnId, actionId, borrower, req.body?.minigame, turnToken, clueAnswer), { meet: false });
         } else {
           result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer), agentActionLocks);
+            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer, agentActionLocks), agentActionLocks);
         }
       } else if (loanFundMatch) {
         const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
@@ -3170,7 +3185,7 @@ export async function buildServer() {
             executeAgentAction(client, ch, h, turnId, actionId, borrower, req.body?.minigame, turnToken, clueAnswer), { meet: false });
         } else {
           result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer), agentActionLocks);
+            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer, agentActionLocks), agentActionLocks);
         }
       } else if (loanBuyPaperMatch) {
         const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
@@ -3183,7 +3198,7 @@ export async function buildServer() {
             executeAgentAction(client, ch, h, turnId, actionId, seller, req.body?.minigame, turnToken, clueAnswer), { meet: false });
         } else {
           result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer), agentActionLocks);
+            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer, agentActionLocks), agentActionLocks);
         }
       } else if (loanMatch && loanMatch[1] !== 'house') {
         const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
@@ -3193,10 +3208,10 @@ export async function buildServer() {
         )).rows[0]?.lender_character : null;
         if (lenderId) {
           result = await G.withTwoCharacters(pool, req.user.sub, lenderId, async (ch: CharacterRecord, lender: DomainValue, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, lender, req.body?.minigame, turnToken, clueAnswer));
+            executeAgentAction(client, ch, h, turnId, actionId, lender, req.body?.minigame, turnToken, clueAnswer), { meet: false });
         } else {
           result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer), agentActionLocks);
+            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer, agentActionLocks), agentActionLocks);
         }
       } else if (stockAllyMatch) {
         const meRow = (await pool.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [req.user.sub])).rows[0];
@@ -3209,7 +3224,7 @@ export async function buildServer() {
             executeAgentAction(client, ch, h, turnId, actionId, ally, req.body?.minigame, turnToken, clueAnswer), { meet: false });
         } else {
           result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer), agentActionLocks);
+            executeAgentAction(client, ch, h, turnId, actionId, null, req.body?.minigame, turnToken, clueAnswer, agentActionLocks), agentActionLocks);
         }
       } else {
         result = await G.withCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
@@ -3218,10 +3233,13 @@ export async function buildServer() {
     } catch (e: DomainValue) {
       if (!(e instanceof AgentTurnConflict)) throw e;
       let turn: DomainValue = null;
-      try { turn = await readAgentTurn(req.user.sub, { compact }); }
+      try { turn = await readAgentTurn(req.user.sub, { compact, fresh: true }); }
       catch (readError: DomainValue) { console.error('agent stale-turn refresh (non-fatal)', readError?.code || readError); }
       return reply.code(409).send({ error: 'stale_turn',
         message: 'That turn was invalidated. Use the replacement turn and choose again.', turn });
+    }
+    if (actionId.startsWith('commission:')) {
+      invalidateCityBoardCache(pool);
     }
 
     const { viralHook, _autoExecuteHeistId, ...actionResult } = result;
@@ -3426,9 +3444,12 @@ export async function buildServer() {
   if (!G.bus.listeners('streets').includes(postCityWire)) G.bus.on('streets', postCityWire);
 
   // ── M3: websocket gateway (§5.6) — channels: me, streets, gang:{id} ──
-  await app.register(websocket);
+  // R4-H10-001: /v1/ws is strictly server-push; cap incoming frame buffer at 1 KiB (was ws 100 MiB default).
+  await app.register(websocket, { options: { maxPayload: 1024 } });
   const wsReserving = new Map<DomainValue, DomainValue>(); // accountId -> in-flight connection count (TOCTOU-safe cap)
   const WS_MAX_PER_ACCOUNT = 8; // (red-team R7 DoS) one token can't open unlimited sockets — each adds a
+  const WS_MAX_PER_IP = Math.max(4, Number(process.env.WS_MAX_PER_IP || 32)); // R4-H10-003: per-IP concurrent WS cap
+  const wsByIp = new Map<string, number>(); // ip -> active + reserving socket count (TOCTOU-safe)
   const WS_MAX_CONNECTIONS = Math.max(10, Number(process.env.WS_MAX_CONNECTIONS || 1500));
   const totalWsConnections = () => {
     let total = 0;
@@ -3526,15 +3547,29 @@ export async function buildServer() {
       tokenTv = claims.tv;
       tokenExpMs = typeof claims.exp === 'number' && Number.isFinite(claims.exp) ? claims.exp * 1000 : null;
     } catch { socket.close(4001, 'auth'); return; }
+    const ipKey = String(req.clientIp || req.ip || 'unknown');
     const live = wsClients.get(accountId)?.size || 0;
     const reserving = wsReserving.get(accountId) || 0;
     if (live + reserving >= WS_MAX_PER_ACCOUNT) { socket.close(4008, 'too_many'); return; }
+    if ((wsByIp.get(ipKey) || 0) >= WS_MAX_PER_IP) { socket.close(4008, 'too_many_ip'); return; }
     if (totalWsConnections() >= WS_MAX_CONNECTIONS) { socket.close(4008, 'server_busy'); return; }
     wsReserving.set(accountId, reserving + 1);
+    wsByIp.set(ipKey, (wsByIp.get(ipKey) || 0) + 1);
+    let ipReleased = false;
+    const releaseIpSlot = () => {
+      if (ipReleased) return;
+      ipReleased = true;
+      const cur = (wsByIp.get(ipKey) || 1) - 1;
+      if (cur > 0) wsByIp.set(ipKey, cur);
+      else wsByIp.delete(ipKey);
+    };
+    let promotedToLive = false;
     const releaseReservation = () => { const n = (wsReserving.get(accountId) || 1) - 1; if (n > 0) wsReserving.set(accountId, n); else wsReserving.delete(accountId); };
     let closedEarly = socket.readyState !== 1;
     const onEarlyWsClose = () => { closedEarly = true; };
     socket.on('close', onEarlyWsClose);
+    // R4-H10-001: /v1/ws is strictly read-only server-push; reject unsolicited client payloads immediately.
+    socket.on('message', () => { try { socket.close(1008, 'read_only'); } catch { /* gone */ } });
     try {
       if (closedEarly) return;
       const acct = (await pool.query(
@@ -3567,7 +3602,8 @@ export async function buildServer() {
       const chatSend = async (event: DomainValue) => {
         try {
           const st = await resolveLiveCharacterLoc(me.id, accountId);
-          if (!st || inHole(st)) return;
+          if (!st) { try { socket.close(4009, 'character_dead'); } catch { /* gone */ } return; }
+          if (inHole(st)) return;
           send('chat')(event);
         } catch { /* transient DB blip: drop live frame */ }
       };
@@ -3579,12 +3615,14 @@ export async function buildServer() {
         subs.push([`district:${d.id}`, async (event: DomainValue) => {
           try {
             const st = await resolveLiveCharacterLoc(me.id, accountId);
-            if (st && st.loc === d.id && !inHole(st) && !jailed(st)) send('district')(event);
+            if (!st) { try { socket.close(4009, 'character_dead'); } catch { /* gone */ } return; }
+            if (st.loc === d.id && !inHole(st) && !jailed(st)) send('district')(event);
           } catch { /* transient DB blip: drop live frame */ }
         }]);
       }
       for (const [ev, fn] of subs) G.bus.on(ev, fn);
       let set = wsClients.get(accountId); if (!set) wsClients.set(accountId, set = new Set()); set.add(socket);
+      promotedToLive = true;
       wsCoverage.set(accountId, { accountId, characterId: me.id, loc: me.loc, gangId: gm?.gang_id || null,
         agent: !!acct.agent, npc: !!acct.npc || !!me.is_npc });
       cluster.onPresenceChanged();
@@ -3593,11 +3631,22 @@ export async function buildServer() {
       const hb = setInterval(() => {
         if (tokenExpMs && Date.now() >= tokenExpMs) { try { socket.close(4001, 'token_expired'); } catch { /* gone */ } return; }
         if (!alive) { try { socket.terminate(); } catch { /* gone */ } return; }
-        alive = false; try { socket.ping(); } catch { /* gone */ }
+        alive = false;
+        // R4-H10-002: Periodically re-verify account status, token_version, and living character liveness (batched).
+        void resolvePrivateMembership(String(accountId)).then((row) => {
+          if (!wsSendable(socket)) return;
+          if (!row || row.status !== 'active') { try { socket.close(4003, 'banned'); } catch { /* gone */ } return; }
+          if (tokenTv !== undefined && Number(tokenTv) !== Number(row.token_version)) { try { socket.close(4008, 'token_revoked'); } catch { /* gone */ } return; }
+          if (row.character_id !== me.id) { try { socket.close(4009, 'character_dead'); } catch { /* gone */ } return; }
+          try { socket.ping(); } catch { /* gone */ }
+        }).catch(() => {
+          try { socket.ping(); } catch { /* gone */ }
+        });
       }, WS_PING_MS);
       hb.unref?.();
       socket.on('close', () => {
         clearInterval(hb);
+        releaseIpSlot();
         for (const [ev, fn] of subs) G.bus.off(ev, fn);
         const s = wsClients.get(accountId);
         if (s) {
@@ -3608,6 +3657,7 @@ export async function buildServer() {
       socket.send(JSON.stringify({ channel: 'hello', characterId: me.id }));
     } finally {
       releaseReservation();
+      if (!promotedToLive) releaseIpSlot();
     }
   });
 
@@ -3757,7 +3807,7 @@ export async function buildServer() {
   app.get('/v1/chat/district', { preHandler: auth }, async (req: DomainValue) => readChat(req, 'district'));
 
   // ── Cellphone, Contacts, Favors, Crew & Invites ──
-  registerCrew(app, { pool, auth });
+  registerCrew(app, { pool, auth, closeAccountSockets });
 
   registerSocialHub(app, { pool, auth, cluster });
   registerAlerts(app, { pool, auth });

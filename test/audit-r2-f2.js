@@ -210,7 +210,12 @@ function makeUnifiedInkClient(overrides = {}) {
         if (functionName === 'balanceOf') return 100_000n * E;
         if (functionName === 'allowance') return 50_000n * E;
         if (functionName === 'isRecipient') return true;
-        if (functionName === 'operatorRole') return getAddress(args[0]) === EXCLUDED_OP ? 1 : 0;
+        if (functionName === 'operatorRole') {
+          const target = getAddress(args[0]);
+          if (target === STAKING) return 2;
+          return target === EXCLUDED_OP ? 1 : 0;
+        }
+        if (functionName === 'smartWalletCodehashFrozen') return false;
         if (functionName === 'contractHolderRuntimeHash') return getAddress(args[0]) === EXCLUDED_HOLDER ? H(77) : H(0);
         if (functionName === 'currentTradeFeeBps') return 400;
         if (functionName === 'pendingTradeFeeBps') return 0;
@@ -246,6 +251,7 @@ function makeUnifiedInkClient(overrides = {}) {
       }
       if (addr === STAKING) {
         if (functionName === 'owner' || functionName === 'governanceSafe') return SAFE;
+        if (functionName === 'omr') return OMR;
         if (functionName === 'distributor') return state.stakingDistributor;
         if (functionName === 'swapRouter') return ROUTER;
         if (functionName === 'active') return state.active;
@@ -268,6 +274,8 @@ function makeUnifiedInkClient(overrides = {}) {
       }
       if (addr === REWARDS) {
         if (functionName === 'safe') return SAFE;
+        if (functionName === 'rewardVault') return STAKING;
+        if (functionName === 'omr') return OMR;
         if (functionName === 'healthReady') return true;
         if (functionName === 'healthValidUntil') return nowSec + 5n * 86400n;
         if (functionName === 'paused') return false;

@@ -17,6 +17,40 @@ const SCHEMA = fs.readFileSync(path.join(here, '..', 'schema.sql'), 'utf8');
 const SCHEMA_LOCK_KEY = 918273645;
 const SQL_MIGRATIONS_LOCK_KEY = 918273646;
 
+/**
+ * R4-H9-007: Execute an optional/best-effort SQL callback inside a PostgreSQL SAVEPOINT so a
+ * caught SQL error never leaves an enclosing transaction in 25P02 (aborted) state.
+ * Safe both inside BEGIN blocks and on autocommit pools / minimal mock Queryables.
+ */
+export async function withSavepoint<T>(
+  client: Queryable,
+  name: string,
+  fn: () => Promise<T>,
+  fallback: T,
+): Promise<T> {
+  const safeName = name.replace(/[^a-zA-Z0-9_]/g, '_') || 'sp_opt';
+  let sp = false;
+  try {
+    await client.query(`SAVEPOINT ${safeName}`);
+    sp = true;
+  } catch {
+    /* autocommit pool or mock client without transaction savepoints */
+  }
+  try {
+    const result = await fn();
+    if (sp) await client.query(`RELEASE SAVEPOINT ${safeName}`);
+    return result;
+  } catch {
+    if (sp) {
+      try {
+        await client.query(`ROLLBACK TO SAVEPOINT ${safeName}`);
+        await client.query(`RELEASE SAVEPOINT ${safeName}`);
+      } catch { /* enclosing transaction already aborted or closed */ }
+    }
+    return fallback;
+  }
+}
+
 const newerVersion = (a: DomainValue, b: DomainValue) => {
   const pa = String(a).split('.').map(Number);
   const pb = String(b).split('.').map(Number);

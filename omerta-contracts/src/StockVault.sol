@@ -108,6 +108,7 @@ contract StockVault is Ownable2Step, Pausable, ReentrancyGuard, EIP712 {
         Ownable(owner_)
         EIP712("OMERTA StockVault", "1")
     {
+        require(keeper_ == address(0) || (keeper_ != owner_ && keeper_ != address(this)), "SV: role collision");
         keeper = keeper_; // may be 0 at deploy (deliveries off until the Safe wires the bot)
         defaultDailyCap = defaultDailyCap_;
         emit KeeperSet(keeper_);
@@ -116,7 +117,10 @@ contract StockVault is Ownable2Step, Pausable, ReentrancyGuard, EIP712 {
 
     // ── admin (the Safe) ──
     function setKeeper(address k) external onlyOwner {
-        require(k == address(0) || k != allocationSigner, "SV: role collision");
+        require(
+            k == address(0) || (k != allocationSigner && k != owner() && k != pendingOwner() && k != address(this)),
+            "SV: role collision"
+        );
         keeper = k;
         emit KeeperSet(k);
     }
@@ -124,9 +128,33 @@ contract StockVault is Ownable2Step, Pausable, ReentrancyGuard, EIP712 {
     /// @notice Enable/rotate the activity-allocation attestor. Setting zero is an explicit Safe
     ///         rollback to the legacy keeper-only rail; production should arm this before the keeper.
     function setAllocationSigner(address signer_) external onlyOwner {
-        require(signer_ == address(0) || (signer_ != keeper && signer_ != owner()), "SV: role collision");
+        require(
+            signer_ == address(0)
+                || (signer_ != keeper && signer_ != owner() && signer_ != pendingOwner() && signer_ != address(this)),
+            "SV: role collision"
+        );
         allocationSigner = signer_;
         emit AllocationSignerSet(signer_);
+    }
+
+    /// @notice Preserve Ownable2Step Safe rotation while rejecting zero, self, keeper, and allocationSigner collisions.
+    function transferOwnership(address newOwner) public override onlyOwner {
+        require(newOwner != address(0) && newOwner != address(this), "SV: invalid owner");
+        require(newOwner != allocationSigner && newOwner != keeper, "SV: role collision");
+        super.transferOwnership(newOwner);
+    }
+
+    function _transferOwnership(address newOwner) internal override {
+        require(
+            newOwner == address(0)
+                || (newOwner != address(this) && newOwner != allocationSigner && newOwner != keeper),
+            "SV: role collision"
+        );
+        super._transferOwnership(newOwner);
+    }
+
+    function renounceOwnership() public view override onlyOwner {
+        revert("SV: renounce disabled");
     }
 
     function setDailyCap(address token, uint256 cap) external onlyOwner {

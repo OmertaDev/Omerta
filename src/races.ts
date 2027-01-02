@@ -10,6 +10,8 @@ import { rollActivityHotLoot } from './hotloot.ts';
 import { estateBonusesOf } from './estate.ts';
 import { wearItemDurability } from './items.ts';
 import { districtSpeakeasySportBonus } from './speakeasy.ts';
+import { assertNotColludingPair } from './casino.ts';
+import { recordDeedBenefitEligibility } from './deedbenefits.ts';
 import { sleepWindowActive } from './social/shared.ts';
 
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
@@ -101,6 +103,15 @@ export async function isCarInOpenGrandPrix(client: PoolClientLike, carId: unknow
   return Boolean((await client.query('SELECT 1 FROM telemetry WHERE id=$1', [`gp_car:${g.id}:${carId}`])).rows[0]);
 }
 
+async function assertCarRaceable(client: PoolClientLike, h: ActionContext, carId: DomainValue) {
+  const car = raceable(h, carId);
+  await assertNotConvoyLeadCar(client, car.id);
+  if (await isCarInOpenGrandPrix(client, car.id)) {
+    throw new GameError('unavailable', 'That car is entered in the open Grand Prix — wait until the race settles.');
+  }
+  return car;
+}
+
 async function logHeirloomWin(client: PoolClientLike, accountId: DomainValue, isHeirloom: boolean) {
   if (!accountId || !isHeirloom) return;
   await client.query('UPDATE dynasty_heirlooms SET wins_logged = wins_logged + 1 WHERE account_id=$1', [accountId]);
@@ -126,7 +137,7 @@ export async function raceNpc(ch: CharacterRecord, carId: DomainValue, tierId: D
   const now = new Date();
   const rideCool = coolLeft(ch.race_at, now.getTime());
   if (rideCool) throw new GameError('cooldown', `Your ride needs ${coolWait(rideCool)} to cool down before the next run.`, { cooldownSeconds: rideCool });
-  const car = raceable(h, carId);
+  const car = await assertCarRaceable(client, h, carId);
   if (Number(ch.cash) < tier.fee) throw new GameError('cash', `The buy-in is ${usd(tier.fee)}.`);
   ch.cash = Number(ch.cash) - tier.fee;
   await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -tier.fee, reason: 'race:fee' });
@@ -193,7 +204,7 @@ export async function buyNos(ch: CharacterRecord, carId: DomainValue, client: Po
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to hit the shop.");
   if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
-  const car = raceable(h, carId);
+  const car = await assertCarRaceable(client, h, carId);
   if (Number(car.nos || 0) >= RACES.NOS_MAX) throw new GameError('maxed', `That car already holds ${RACES.NOS_MAX} charges.`);
   if (Number(ch.cash) < RACES.NOS_COST) throw new GameError('cash', `A nitrous charge costs ${usd(RACES.NOS_COST)}.`);
   ch.cash = Number(ch.cash) - RACES.NOS_COST;
@@ -210,7 +221,7 @@ export async function tuneCar(ch: CharacterRecord, carId: DomainValue, client: P
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to hit the shop.");
   if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
-  const car = raceable(h, carId);
+  const car = await assertCarRaceable(client, h, carId);
   if (Number(car.tune) >= RACES.TUNE_MAX) throw new GameError('maxed', `That engine is already maxed (${RACES.TUNE_MAX}).`);
   const tuneCost = Math.floor(RACES.TUNE_COST * masteryFx(h, 'wheels'));
   if (Number(ch.cash) < tuneCost) throw new GameError('cash', `A tune costs ${usd(tuneCost)}.`);
@@ -298,7 +309,14 @@ export async function raceChallenge(ch: CharacterRecord, opponent: DomainValue, 
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (levelOf(Number(ch.respect)) < RACES.MIN_LEVEL) throw new GameError('level', `Racing takes level ${RACES.MIN_LEVEL}.`);
   if (opponent.id === ch.id) throw new GameError('self', "You don't race your own garage.");
-  if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', 'No racing family for money.');
+  if (Boolean(h.acct?.agent_flag) !== Boolean(h.victimAcct?.agent_flag)) {
+    throw new GameError('agent_market', 'Human and agent drivers race on separate strips.');
+  }
+  await assertNotColludingPair(client, ch, opponent as CharacterRecord, h, {
+    family: 'No racing family for money.',
+    crew: 'No racing crewmates for money.',
+    spouse: 'Married spouses cannot wager against each other on the strip.',
+  });
   if (jailed(opponent) || hospitalized(opponent) || safeHoused(opponent) || witproActive(opponent))
     throw new GameError('unavailable', "They can't make the start line right now.");
   if (sleepWindowActive(opponent, h.victimAcct))
@@ -404,7 +422,14 @@ export async function pinkSlipRace(ch: CharacterRecord, opponent: DomainValue, b
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (levelOf(Number(ch.respect)) < RACES.MIN_LEVEL) throw new GameError('level', `Racing takes level ${RACES.MIN_LEVEL}.`);
   if (opponent.id === ch.id) throw new GameError('self', "You don't race your own garage.");
-  if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', 'No taking family iron.');
+  if (Boolean(h.acct?.agent_flag) !== Boolean(h.victimAcct?.agent_flag)) {
+    throw new GameError('agent_market', 'Human and agent drivers cannot race cross-cohort for pink slips.');
+  }
+  await assertNotColludingPair(client, ch, opponent as CharacterRecord, h, {
+    family: 'No taking family iron.',
+    crew: 'No racing crewmates for pink slips.',
+    spouse: 'Married spouses cannot race each other for pink slips.',
+  });
   if (jailed(opponent) || hospitalized(opponent) || safeHoused(opponent) || witproActive(opponent))
     throw new GameError('unavailable', "They can't make the start line right now.");
   if (sleepWindowActive(opponent, h.victimAcct))
@@ -522,11 +547,15 @@ export async function raceBoard(ch: CharacterRecord, client: PoolClientLike, h: 
     raceLimit: c.race_limit != null ? Math.floor(Number(c.race_limit)) : null,
     pinkSlip: !!c.pink_slip, nos: Number(c.nos || 0),
   }));
+  const viewerIsAgent = Boolean(h.acct?.agent_flag);
   const strip = (await client.query(
     `SELECT c.id, c.model_id, c.trim_id, c.tune, c.dmg, c.rarity, c.race_limit, c.pink_slip, c.character_id, o.name owner, o.speed
-       FROM cars c JOIN characters o ON o.id = c.character_id AND o.alive
+       FROM cars c
+       JOIN characters o ON o.id = c.character_id AND o.alive
+       LEFT JOIN account_persistent ap ON ap.account_id = o.account_id
       WHERE (c.race_limit IS NOT NULL OR c.pink_slip) AND c.character_id <> $1 AND NOT c.listed AND NOT c.pledged AND NOT c.minted_onchain
-      ORDER BY c.race_limit DESC NULLS LAST LIMIT 30`, [ch.id])).rows.map((r: DomainValue) => {
+        AND COALESCE(ap.agent_flag, false) = $2
+      ORDER BY c.race_limit DESC NULLS LAST LIMIT 30`, [ch.id, viewerIsAgent])).rows.map((r: DomainValue) => {
     const p = carPower(r.model_id, r.trim_id, r.tune, r.speed, r.dmg, r.rarity);
     return { ownerId: r.character_id, owner: r.owner, carId: r.id, model: r.model_id,
       limit: r.race_limit != null ? Math.floor(Number(r.race_limit)) : null, forPinks: !!r.pink_slip,
@@ -557,6 +586,7 @@ export async function enterGrandPrix(ch: CharacterRecord, carId: unknown, client
   const car = raceable(h, carId); // a car you own, not on the block / pledged
   await assertNotConvoyLeadCar(client, car.id);
   if (car.pink_slip) throw new GameError('unavailable', 'Pull the pink-slip listing before entering the Grand Prix.');
+  if (car.race_limit != null) throw new GameError('unavailable', 'Pull the strip wager listing before entering the Grand Prix.');
   const buyin = RACES.GP.BUYIN;
   if (Number(ch.cash) < buyin) throw new GameError('cash', `The buy-in is ${usd(buyin)}.`);
   const st = (await client.query('SELECT current FROM grand_prix_state WHERE id=1 FOR UPDATE')).rows[0];
@@ -743,7 +773,11 @@ export async function resolveGrandPrix(client: PoolClientLike, gpId: DomainValue
   if (champ) {
     if (champ.account_id) await bumpWheel(client, champ.account_id);
     const gpRep = Math.max(100, 100 + ranked.length * 10);
-    await client.query('UPDATE characters SET respect = respect + $2 WHERE id=$1', [champ.character_id, gpRep]);
+    const updatedChamp = (await client.query(
+      'UPDATE characters SET respect = respect + $2 WHERE id=$1 RETURNING id, alive, respect',
+      [champ.character_id, gpRep],
+    )).rows[0] as CharacterRecord | undefined;
+    if (updatedChamp) await recordDeedBenefitEligibility(client, updatedChamp);
     await logHeirloomWin(client, champ.account_id, Boolean(champ.isHeirloom));
     await bumpDaily(client, champ.character_id, 'race', 1);
     await client.query('SAVEPOINT gp_hl');

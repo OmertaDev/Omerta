@@ -41,6 +41,28 @@ function rejectNulId(val: unknown, code: string, msg: string): string {
   return s;
 }
 
+function parseStrictBool(val: unknown, field: string): boolean {
+  if (typeof val !== 'boolean') {
+    throw new GameError('invalid_input', `${field} must be a boolean.`);
+  }
+  return val;
+}
+
+function parseStrictInt(val: unknown, code: string, msg: string): number {
+  if (typeof val === 'number') {
+    if (Number.isSafeInteger(val)) return val;
+    throw new GameError(code, msg);
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
+
 async function trimInformantsToExposure(client: PoolClientLike, targetId: string, exposure: number): Promise<void> {
   const cap = Math.max(0, Math.floor(Number(exposure || 0)));
   if (cap <= 0) {
@@ -178,21 +200,15 @@ export async function recordSyndicateTributeFromTax(client: PoolClientLike, acct
   }
   const rebate = Math.floor(grossTax * CAPO.TRIBUTE_REBATE_BPS / 10000);
   if (!(rebate > 0)) return { rebate: 0, houseTax: grossTax };
-  const cur = (await client.query(
-    'SELECT pending_cash, lifetime_cash FROM syndicate_tribute WHERE recruiter_account=$1 FOR UPDATE',
-    [acct.referred_by],
-  )).rows[0];
-  if (cur) {
-    await client.query(
-      'UPDATE syndicate_tribute SET pending_cash=$2, lifetime_cash=$3, updated_at=now() WHERE recruiter_account=$1',
-      [acct.referred_by, Number(cur.pending_cash) + rebate, Number(cur.lifetime_cash) + rebate],
-    );
-  } else {
-    await client.query(
-      'INSERT INTO syndicate_tribute (recruiter_account, pending_cash, lifetime_cash, updated_at) VALUES ($1,$2,$2,now())',
-      [acct.referred_by, rebate],
-    );
-  }
+  await client.query(
+    `INSERT INTO syndicate_tribute (recruiter_account, pending_cash, lifetime_cash, updated_at)
+     VALUES ($1, $2, $2, now())
+     ON CONFLICT (recruiter_account) DO UPDATE
+       SET pending_cash = syndicate_tribute.pending_cash + EXCLUDED.pending_cash,
+           lifetime_cash = syndicate_tribute.lifetime_cash + EXCLUDED.lifetime_cash,
+           updated_at = now()`,
+    [acct.referred_by, rebate],
+  );
   await ledger(client, {
     characterId: null,
     currency: 'cash',
@@ -1363,6 +1379,7 @@ export async function postAgentRetainer(ch: CharacterRecord, body: DomainValue =
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before posting retainers.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before escrowing street retainers.');
   if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before escrowing street retainers.');
+  if (ch.indicted_at) throw new GameError('indicted', 'Cannot escrow cash into agent retainers while under federal RICO indictment — settle your case first.');
   const duty = retainerDutyOf(body.duty);
   if (!duty) throw new GameError('bad_duty', `Supported duties: ${RETAINER_DUTIES.map((d: DomainValue) => d.id).join(', ')}.`);
   const dist = DISTRICTS.find((d: DomainValue) => d.id === (body.district || ch.loc));
@@ -1447,6 +1464,7 @@ export async function togglePauseAgentRetainer(ch: CharacterRecord, retainerId: 
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before managing retainers.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before managing street retainers.');
   if (witproActive(ch)) throw new GameError('witpro', 'Surface from witness protection before managing street retainers.');
+  if (ch.indicted_at) throw new GameError('indicted', 'Cannot pause or toggle agent retainers while under federal RICO indictment — settle your case first.');
   const cleanId = rejectNulId(retainerId, 'not_yours', 'No such retainer under your living character.');
   const row = (await client.query('SELECT * FROM agent_retainers WHERE id=$1 FOR UPDATE', [cleanId])).rows[0];
   if (!row || row.employer_account !== h.accountId || (row.employer_character && row.employer_character !== ch.id)) {
@@ -1820,7 +1838,13 @@ export async function flashpointBoard(pool: DbPool, accountId: DomainValue) {
     ch && inDistrict
     && await workedStreetInFlashpointDistrict(pool, String(ch.id), ch.street_action_at, hasStreetWork, fp.startsAt),
   );
-  const alreadyClaimed = Boolean(ch && Number(ch.flashpoint_claimed_slot || 0) >= fp.slot);
+  const acctFpClaimed = accountId
+    ? Boolean((await pool.query(
+      "SELECT 1 FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope='flashpoint_surge' AND claim_id='claim' LIMIT 1",
+      [accountId, fp.slot],
+    )).rows[0])
+    : false;
+  const alreadyClaimed = acctFpClaimed || Boolean(ch && Number(ch.flashpoint_claimed_slot || 0) >= fp.slot);
   const claimReady = Boolean(ch && !jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch) && inDistrict && workedStreet && !alreadyClaimed);
   return {
     ...fp,
@@ -1848,7 +1872,11 @@ export async function takeFlashpointSurge(ch: CharacterRecord, client: PoolClien
     'SELECT flashpoint_claimed_slot, street_action_at, crime_puzzle_revision, trade_rep FROM characters WHERE id=$1',
     [ch.id],
   )).rows[0] || {};
-  if (Number(row.flashpoint_claimed_slot || 0) >= fp.slot) {
+  const acctAlreadyClaimed = Boolean((await client.query(
+    "SELECT 1 FROM account_daily_claims WHERE account_id=$1 AND day=$2 AND scope='flashpoint_surge' AND claim_id='claim' LIMIT 1",
+    [ch.account_id, fp.slot],
+  )).rows[0]);
+  if (acctAlreadyClaimed || Number(row.flashpoint_claimed_slot || 0) >= fp.slot) {
     throw new GameError('already_claimed', 'You already collected the surge cut for this two-hour flashpoint.');
   }
   const streetAt = row.street_action_at || ch.street_action_at;
@@ -1856,6 +1884,11 @@ export async function takeFlashpointSurge(ch: CharacterRecord, client: PoolClien
     || Number(row.trade_rep ?? ch.trade_rep ?? 0) > 0;
   if (!(await workedStreetInFlashpointDistrict(client, String(ch.id), streetAt, hasStreetWork, fp.startsAt))) {
     throw new GameError('work_required', `Run at least one street job in ${fp.districtName} during this flashpoint first.`);
+  }
+  // R4-H7-014: Latch flashpoint surge claim per account_id so heir death/respawn cannot re-claim the same 2h slot.
+  const latched = await takeAccountDailyClaim(client, ch.account_id, fp.slot, 'flashpoint_surge', 'claim');
+  if (!latched) {
+    throw new GameError('already_claimed', 'You already collected the surge cut for this two-hour flashpoint.');
   }
   const lvl = levelOf(Number(ch.respect || 0));
   const pay = Math.min(FLASHPOINT.SURGE_CAP, FLASHPOINT.SURGE_BASE + lvl * FLASHPOINT.SURGE_PER_LVL);
@@ -2809,7 +2842,30 @@ export async function settleConcessionInTxn(client: PoolClientLike, concessionId
     await client.query('UPDATE municipal_concessions SET settled_at=now() WHERE id=$1', [concessionId]);
     return { id: concessionId, winnerAccount: null, winningBid: 0 };
   }
-  const top = bids[0];
+  // R4-H7-012 defense-in-depth: never award weekly municipal concessions to a banned account; burn their bid cleanly (0-drift).
+  const acctIds = [...new Set(bids.map((b: DomainValue) => String(b.account_id)))];
+  const bannedRows = (await client.query(
+    "SELECT id FROM accounts WHERE id = ANY($1::text[]) AND status='banned'",
+    [acctIds],
+  )).rows;
+  const bannedSet = new Set(bannedRows.map((r: DomainValue) => String(r.id)));
+  let top: DomainValue = null;
+  for (const b of bids) {
+    if (bannedSet.has(String(b.account_id))) {
+      const amt = Math.floor(Number(b.amount || 0));
+      await client.query('DELETE FROM cash_auction_bids WHERE concession_id=$1 AND account_id=$2', [concessionId, b.account_id]);
+      if (amt > 0) {
+        await ledger(client, { currency: 'cash', amount: -amt, reason: 'concession:death', counterparty: concessionId });
+      }
+      continue;
+    }
+    top = b;
+    break;
+  }
+  if (!top) {
+    await client.query('UPDATE municipal_concessions SET settled_at=now() WHERE id=$1', [concessionId]);
+    return { id: concessionId, winnerAccount: null, winningBid: 0 };
+  }
   const winAmt = Math.floor(Number(top.amount));
   await client.query('DELETE FROM cash_auction_bids WHERE concession_id=$1 AND account_id=$2', [concessionId, top.account_id]);
   if (winAmt > 0) {
@@ -2950,6 +3006,7 @@ export async function bidConcession(ch: CharacterRecord, rawId: DomainValue, raw
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before bidding on municipal charters.");
   if (safeHoused(ch)) throw new GameError('safe', 'Surface from the safehouse before bidding on municipal charters.');
   if (witproActive(ch)) throw new GameError('witpro', 'No municipal charter bidding from witness protection.');
+  if (ch.indicted_at) throw new GameError('indicted', 'Cannot escrow cash in municipal charter auctions while under federal RICO indictment — settle your case first.');
   const week = weekOf();
   await ensureWeeklyConcessions(client, week);
   if (typeof rawId !== 'string' || !rawId.trim() || rawId.includes('\0')) throw new GameError('not_found', 'No such municipal concession auction.');
@@ -2963,8 +3020,8 @@ export async function bidConcession(ch: CharacterRecord, rawId: DomainValue, raw
   }
   const cat = MUNICIPAL_CONCESSIONS.find((c: DomainValue) => c.kind === conc.kind);
   if (!cat) throw new GameError('not_found', 'Unknown municipal concession charter.');
-  const amount = Math.floor(Number(rawAmount));
-  if (!Number.isSafeInteger(amount) || amount < cat.minBid) {
+  const amount = parseStrictInt(rawAmount, 'amount', `Bid for ${cat.name} must be a whole-dollar integer.`);
+  if (amount < cat.minBid) {
     throw new GameError('min_bid', `Minimum bid for ${cat.name} is ${usd(cat.minBid)}.`);
   }
   const bids = (await client.query(
@@ -3067,6 +3124,11 @@ async function maxCapoDirectiveSpendCap(db: Queryable, accountId: string): Promi
   const baseCap = 5_000_000;
   if (!accountId) return baseCap;
   let bonus = 0;
+  const isTxClient = typeof (db as DomainValue)?.release === 'function';
+  let hasSp = false;
+  if (isTxClient) {
+    try { await db.query('SAVEPOINT sp_capo_spend_cap'); hasSp = true; } catch { /* not in tx */ }
+  }
   try {
     const chRow = (await db.query('SELECT respect FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
     if (chRow) {
@@ -3080,7 +3142,13 @@ async function maxCapoDirectiveSpendCap(db: Queryable, accountId: string): Promi
       [accountId],
     )).rows[0];
     if (Number(deedLvlRow?.lvl || 0) >= 2) bonus += 2_500_000;
-  } catch { /* fallback to base cap */ }
+    if (hasSp) await db.query('RELEASE SAVEPOINT sp_capo_spend_cap').catch(() => {});
+  } catch {
+    if (hasSp) {
+      await db.query('ROLLBACK TO SAVEPOINT sp_capo_spend_cap').catch(() => {});
+      await db.query('RELEASE SAVEPOINT sp_capo_spend_cap').catch(() => {});
+    }
+  }
   return baseCap + bonus;
 }
 
@@ -3117,22 +3185,28 @@ export async function setCapoDirectives(ch: CharacterRecord, body: DomainValue, 
   const cur = (await client.query('SELECT * FROM capo_directives WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0] || null;
   const input = (body && typeof body === 'object' ? body : {}) as DomainRow;
 
-  const autoSafeRounds = input.autoSafeRounds !== undefined ? Boolean(input.autoSafeRounds) : Boolean(cur?.auto_safe_rounds);
+  const autoSafeRounds = input.autoSafeRounds !== undefined
+    ? parseStrictBool(input.autoSafeRounds, 'autoSafeRounds')
+    : Boolean(cur?.auto_safe_rounds);
   let minRoundsTake = Number(cur?.min_rounds_take || 5000);
   if (input.minRoundsTake !== undefined) {
-    const v = Math.floor(Number(input.minRoundsTake));
-    if (!Number.isSafeInteger(v) || v < 1000 || v > 1000000) {
+    const v = parseStrictInt(input.minRoundsTake, 'amount', 'Minimum rounds take must be a whole-dollar integer between $1,000 and $1,000,000.');
+    if (v < 1000 || v > 1000000) {
       throw new GameError('amount', 'Minimum rounds take must be between $1,000 and $1,000,000.');
     }
     minRoundsTake = v;
   }
-  const autoPadUpkeep = input.autoPadUpkeep !== undefined ? Boolean(input.autoPadUpkeep) : Boolean(cur?.auto_pad_upkeep);
-  const autoRepayMarker = input.autoRepayMarker !== undefined ? Boolean(input.autoRepayMarker) : Boolean(cur?.auto_repay_marker);
+  const autoPadUpkeep = input.autoPadUpkeep !== undefined
+    ? parseStrictBool(input.autoPadUpkeep, 'autoPadUpkeep')
+    : Boolean(cur?.auto_pad_upkeep);
+  const autoRepayMarker = input.autoRepayMarker !== undefined
+    ? parseStrictBool(input.autoRepayMarker, 'autoRepayMarker')
+    : Boolean(cur?.auto_repay_marker);
   const autoTerritoryUpkeep = input.autoTerritoryUpkeep !== undefined
-    ? Boolean(input.autoTerritoryUpkeep)
+    ? parseStrictBool(input.autoTerritoryUpkeep, 'autoTerritoryUpkeep')
     : Boolean(cur?.auto_territory_upkeep);
   const autoRepayP2pLoan = input.autoRepayP2pLoan !== undefined
-    ? Boolean(input.autoRepayP2pLoan)
+    ? parseStrictBool(input.autoRepayP2pLoan, 'autoRepayP2pLoan')
     : Boolean(cur?.auto_repay_p2p_loan);
 
   let preferredDistrict: string | null = cur?.preferred_district ? String(cur.preferred_district) : null;
@@ -3160,9 +3234,9 @@ export async function setCapoDirectives(ch: CharacterRecord, body: DomainValue, 
 
   let dailySpendCap = Number(cur?.daily_spend_cap || 100000);
   if (input.dailySpendCap !== undefined) {
-    const cap = Math.floor(Number(input.dailySpendCap));
     const maxCap = await maxCapoDirectiveSpendCap(client, accountId);
-    if (!Number.isSafeInteger(cap) || cap < 10000 || cap > maxCap) {
+    const cap = parseStrictInt(input.dailySpendCap, 'amount', `Daily spend cap must be a whole-dollar integer between $10,000 and ${usd(maxCap)}.`);
+    if (cap < 10000 || cap > maxCap) {
       throw new GameError('amount', `Daily spend cap must be between $10,000 and ${usd(maxCap)}.`);
     }
     dailySpendCap = cap;
@@ -3635,6 +3709,9 @@ export async function useRookieBail(ch: CharacterRecord, client: PoolClientLike,
   if (tac?.rookie_bail_used) {
     throw new GameError('used', 'You already burned your one free rookie fixer bail.');
   }
+  if (!await takeAccountDailyClaim(client, ch.account_id, 0, 'rookie_bail', 'used')) {
+    throw new GameError('used', 'Your bloodline already burned its one free rookie fixer bail.');
+  }
   await client.query(
     `INSERT INTO character_tactical_state (actor_id, rookie_bail_used)
      VALUES ($1, true)
@@ -3645,4 +3722,20 @@ export async function useRookieBail(ch: CharacterRecord, client: PoolClientLike,
   if (h.owned?.tactical) h.owned.tactical.rookieBailUsed = true;
   await h.track(client, h.accountId, 'rookie_bail', { level: lvl });
   return { ok: true, bailed: true, rookieBail: true };
+}
+
+// Mod-ban cleanup helper (R4-H7-012): burns banned account's municipal concession bids with §10.4 zero-drift.
+export async function voidConcessionBidsAtBan(client: PoolClientLike, accountId: DomainValue) {
+  const acctStr = String(accountId);
+  const bids = (await client.query(
+    'SELECT concession_id, amount FROM cash_auction_bids WHERE account_id=$1 ORDER BY concession_id ASC FOR UPDATE',
+    [acctStr],
+  )).rows;
+  for (const b of bids) {
+    const amt = Math.max(0, Math.floor(Number(b.amount || 0)));
+    await client.query('DELETE FROM cash_auction_bids WHERE concession_id=$1 AND account_id=$2', [b.concession_id, acctStr]);
+    if (amt > 0) {
+      await ledger(client, { currency: 'cash', amount: -amt, reason: 'concession:death', counterparty: String(b.concession_id) });
+    }
+  }
 }

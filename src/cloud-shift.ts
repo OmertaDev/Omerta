@@ -11,6 +11,21 @@ export const CLOUD_SHIFT_DURATION_HOURS = 24;
 export const CLOUD_SHIFT_DURATION_MS = CLOUD_SHIFT_DURATION_HOURS * 60 * 60 * 1000;
 const CLOUD_SHIFT_LOCK_KEY = 730192841;
 
+const EXPIRE_STALE_SHIFTS_SQL = `
+  UPDATE agent_cloud_shifts s
+     SET enabled = false, updated_at = now()
+   WHERE s.enabled
+     AND (
+       s.expires_at <= now()
+       OR NOT EXISTS (
+         SELECT 1
+           FROM accounts a
+           JOIN characters c ON c.account_id = a.id AND c.alive
+          WHERE a.id = s.account_id AND a.status <> 'banned'
+       )
+     )
+`;
+
 export function cloudShiftCadenceMs(): number {
   const raw = Number(process.env.AGENT_CLOUD_SHIFT_INTERVAL_MS || 90_000);
   return Math.max(10_000, Number.isFinite(raw) ? Math.floor(raw) : 90_000);
@@ -101,10 +116,8 @@ export async function startCloudShift(
     }
     await assertNotBleeding(client, living.id);
 
-    // Expire stale shifts first so freed slots are immediately reusable.
-    await client.query(
-      'UPDATE agent_cloud_shifts SET enabled=false, updated_at=now() WHERE enabled AND expires_at <= now()',
-    );
+    // Expire stale, dead-character, or banned-account shifts first so freed slots are immediately reusable.
+    await client.query(EXPIRE_STALE_SHIFTS_SQL);
 
     const existing = (await client.query(
       'SELECT * FROM agent_cloud_shifts WHERE account_id=$1 FOR UPDATE',
@@ -114,7 +127,11 @@ export async function startCloudShift(
 
     if (!alreadyActive) {
       const globalActive = Number((await client.query(
-        'SELECT COUNT(*)::int AS n FROM agent_cloud_shifts WHERE enabled AND expires_at > now() AND account_id <> $1',
+        `SELECT COUNT(*)::int AS n
+           FROM agent_cloud_shifts s
+           JOIN accounts a ON a.id = s.account_id AND a.status <> 'banned'
+          WHERE s.enabled AND s.expires_at > now() AND s.account_id <> $1
+            AND EXISTS (SELECT 1 FROM characters c WHERE c.account_id = s.account_id AND c.alive)`,
         [accountId],
       )).rows[0]?.n || 0);
       if (globalActive >= maxGlobal) {
@@ -126,7 +143,11 @@ export async function startCloudShift(
     }
     if (normIp && (!alreadyActive || String(existing?.started_ip || '') !== normIp)) {
       const ipActive = Number((await client.query(
-        'SELECT COUNT(*)::int AS n FROM agent_cloud_shifts WHERE enabled AND expires_at > now() AND started_ip = $1 AND account_id <> $2',
+        `SELECT COUNT(*)::int AS n
+           FROM agent_cloud_shifts s
+           JOIN accounts a ON a.id = s.account_id AND a.status <> 'banned'
+          WHERE s.enabled AND s.expires_at > now() AND s.started_ip = $1 AND s.account_id <> $2
+            AND EXISTS (SELECT 1 FROM characters c WHERE c.account_id = s.account_id AND c.alive)`,
         [normIp, accountId],
       )).rows[0]?.n || 0);
       if (ipActive >= maxPerIp) {
@@ -181,9 +202,7 @@ export async function runCloudShiftAgents(
   if (!force && (process.env.CLOUD_SHIFT_OFF || 'off') === 'on') {
     return { checked: 0, acted: 0, expired: 0, actions: {} as Record<string, number> };
   }
-  const expRes = await pool.query(
-    'UPDATE agent_cloud_shifts SET enabled = false, updated_at = now() WHERE enabled AND expires_at <= now()',
-  );
+  const expRes = await pool.query(EXPIRE_STALE_SHIFTS_SQL);
   const expired = Number(expRes.rowCount || 0);
   const limit = Math.max(1, Math.min(50, Math.floor(Number(maxAgents) || 12)));
   const cutoff = force ? new Date(Date.now() + 86_400_000) : new Date(Date.now() - cloudShiftCadenceMs());

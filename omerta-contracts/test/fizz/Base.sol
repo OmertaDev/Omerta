@@ -114,7 +114,7 @@ abstract contract Base is StringUtils, Clamp, Deployer, Math {
             gearVault.setGearCap(id, 1_000_000);
         }
 
-        stockVault = new StockVault(address(this), address(this), 500_000 * USDC_UNIT);
+        stockVault = new StockVault(address(this), actors[0], 500_000 * USDC_UNIT);
         reserveAsset.mint(address(stockVault), 10_000_000 * USDC_UNIT);
 
         fuzzWeth = new FuzzWETH();

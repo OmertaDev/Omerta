@@ -70,27 +70,51 @@ export function register(app: DomainValue, { pool, auth, closeSocketsOnKill }: D
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.joinBreak(ch, req.params.id, client, h, req.body)));
     app.post('/v1/pen/break/:id/leave', { preHandler: auth }, async (req: DomainValue) =>
       G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.leaveBreak(ch, req.params.id, client, h)));
-    app.post('/v1/pen/break/:id/go', { preHandler: auth }, async (req: DomainValue) =>
-      G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Pen.executeBreak(ch, req.params.id, client, h), {
+    app.post('/v1/pen/break/:id/go', { preHandler: auth }, async (req: DomainValue) => {
+      let prelockedAcctIds: Set<string> | null = null;
+      return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        Pen.executeBreak(ch, req.params.id, client, h, { prelockedAcctIds }), {
         beforeCharacterLock: async (client: PoolClientLike, accountId: DomainValue) => {
-          const me = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
-          const mems = (await client.query('SELECT character_id FROM pen_break_members WHERE break_id=$1', [req.params.id])).rows.map((r: DomainValue) => String(r.character_id));
-          const ids = [...new Set([...(me ? [String(me.id)] : []), ...mems])].sort();
-          for (const cid of ids) {
+          const me = (await client.query('SELECT id, account_id FROM characters WHERE account_id=$1 AND alive', [accountId])).rows[0];
+          const mems = (await client.query(
+            'SELECT m.character_id, c.account_id FROM pen_break_members m LEFT JOIN characters c ON c.id = m.character_id AND c.alive WHERE m.break_id=$1',
+            [req.params.id],
+          )).rows;
+          const charIds = [...new Set([
+            ...(me ? [String(me.id)] : []),
+            ...mems.map((r: DomainValue) => String(r.character_id)),
+          ])].sort();
+          for (const cid of charIds) {
             await client.query('SELECT id FROM characters WHERE id=$1 AND alive FOR UPDATE', [cid]);
           }
-          return new Set(ids);
+          const acctIds = [...new Set([
+            ...(me?.account_id ? [String(me.account_id)] : []),
+            ...mems.map((r: DomainValue) => (r.account_id ? String(r.account_id) : '')).filter(Boolean),
+          ])].sort();
+          for (const aid of acctIds) {
+            await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
+          }
+          prelockedAcctIds = new Set(acctIds);
+          return { chars: new Set(charIds), accts: prelockedAcctIds };
         },
         afterAccountLock: async (client: PoolClientLike, _accountId: DomainValue, ch: CharacterRecord, prelocked: DomainValue) => {
           const brk = (await client.query('SELECT id FROM pen_breaks WHERE id=$1 AND status=$2 FOR UPDATE', [req.params.id, 'planning'])).rows[0];
           if (!brk) return;
-          const current = (await client.query('SELECT character_id FROM pen_break_members WHERE break_id=$1', [req.params.id])).rows.map((r: DomainValue) => String(r.character_id));
-          const lockedSet = prelocked instanceof Set ? prelocked : new Set<string>();
-          if (!lockedSet.has(String(ch.id)) || current.some((cid: string) => !lockedSet.has(cid))) {
+          const current = (await client.query(
+            'SELECT m.character_id, c.account_id FROM pen_break_members m LEFT JOIN characters c ON c.id = m.character_id AND c.alive WHERE m.break_id=$1',
+            [req.params.id],
+          )).rows;
+          const lockedChars = prelocked?.chars instanceof Set ? prelocked.chars : new Set<string>();
+          const lockedAccts = prelocked?.accts instanceof Set ? prelocked.accts : new Set<string>();
+          if (
+            !lockedChars.has(String(ch.id))
+            || current.some((r: DomainValue) => !lockedChars.has(String(r.character_id)) || (r.account_id && !lockedAccts.has(String(r.account_id))))
+          ) {
             throw new G.GameError('contention', 'The breakout crew shifted while lining up — try again.');
           }
         },
-      }));
+      });
+    });
     app.post('/v1/pen/shank/:targetId', { preHandler: auth }, async (req: DomainValue) => {
       const lock = penKillLockHooks(String(req.params.targetId), false);
       const r = await G.withTwoCharacters(pool, req.user.sub, req.params.targetId, async (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => {

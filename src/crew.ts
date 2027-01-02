@@ -201,12 +201,13 @@ export async function kickMember(ch: CharacterRecord, targetCharacterId: DomainV
 
 export async function setRecruiting(ch: CharacterRecord, on: DomainValue, client: PoolClientLike, h: ActionContext) {
   assertNotInHole(ch, 'change crew recruiting');
+  if (typeof on !== 'boolean') throw new GameError('bad_request', 'Pass on as true or false.');
   const crewId = await crewIdOf(client, ch.account_id);
   if (!crewId) throw new GameError('no_crew', "You're not in a crew.");
   const crew = (await client.query('SELECT leader_account, name FROM crews WHERE id=$1', [crewId])).rows[0];
   if (!crew) throw new GameError('no_crew', "You're not in a crew.");
   if (crew.leader_account !== ch.account_id) throw new GameError('not_leader', 'Only the boss opens the crew to new blood.');
-  const flag = !!on;
+  const flag = on;
   if (flag && String(crew.name || '').startsWith('[AI CREW]') && levelOf(Number(ch.respect)) < CREW.MIN_LEVEL) {
     throw new GameError('level', `Reach Level ${CREW.MIN_LEVEL} before opening your starter crew to recruits.`);
   }
@@ -292,13 +293,26 @@ export async function declineRequest(ch: CharacterRecord, targetCharacterId: Dom
 async function settleCrew(client: PoolClientLike, crewId: DomainValue, leftAccount: DomainValue) {
   const crew = (await client.query('SELECT leader_account, name FROM crews WHERE id=$1', [crewId])).rows[0];
   const rest = (await client.query(
-    'SELECT account_id FROM crew_members WHERE crew_id=$1 ORDER BY joined_at, account_id', [crewId])).rows;
+    `SELECT cm.account_id
+       FROM crew_members cm
+       LEFT JOIN account_persistent ap ON ap.account_id = cm.account_id
+       LEFT JOIN accounts a ON a.id = cm.account_id
+      WHERE cm.crew_id=$1
+      ORDER BY CASE WHEN COALESCE(ap.agent_flag, false) THEN 1 ELSE 0 END ASC,
+               CASE WHEN COALESCE(a.auth_subject, '') LIKE 'house_agent:%' THEN 1 ELSE 0 END ASC,
+               cm.joined_at ASC,
+               cm.account_id ASC`,
+    [crewId],
+  )).rows;
   let dissolve = !rest.length;
   if (!dissolve && crew && String(crew.name || '').startsWith('[AI CREW]')) {
     const humanLeft = (await client.query(
       `SELECT 1 FROM crew_members cm
          LEFT JOIN account_persistent ap ON ap.account_id = cm.account_id
-        WHERE cm.crew_id=$1 AND NOT COALESCE(ap.agent_flag, false)
+         LEFT JOIN accounts a ON a.id = cm.account_id
+        WHERE cm.crew_id=$1
+          AND NOT COALESCE(ap.agent_flag, false)
+          AND COALESCE(a.auth_subject, '') NOT LIKE 'house_agent:%'
         LIMIT 1`,
       [crewId],
     )).rows[0];
@@ -695,6 +709,7 @@ export async function sapHegemonTurf(ch: CharacterRecord, districtId: DomainValu
 // ── D1: STARTER CREW OFFER (consent-preserving, opt-out, no auto-join, no AI seats) ─────────────
 export async function setCrewAutoinvite(ch: CharacterRecord, on: DomainValue, client: PoolClientLike) {
   assertNotInHole(ch, 'change crew invite preferences');
+  if (typeof on !== 'boolean') throw new GameError('bad_request', 'Pass on as true or false.');
   const optOut = !on;
   await client.query('UPDATE characters SET crew_autoinvite_opt_out=$2 WHERE id=$1', [ch.id, optOut]);
   ch.crew_autoinvite_opt_out = optOut;

@@ -3128,6 +3128,12 @@
       return `\u{1F4D6} ${txt(body.chapterName || body.chapterId)} chest claimed — $${fmt(body.reward?.cash || 0)} · +${fmt(body.reward?.respect || 0)} rep${body.earnedTitle ? ` · "${txt(body.earnedTitle)}"` : ''}`;
     if (body && body.ok && body.op === 'cash_auction_bid')
       return `\u{1F528} Black-Ledger bid $${fmt(body.bid)} on ${txt(body.title)} — you lead (next $${fmt(body.minNext)})`;
+    if (body && body.claimed !== undefined && body.items !== undefined) {
+      const list = Array.isArray(body.items) ? body.items : [];
+      return Number(body.claimed) > 0
+        ? `\u{1F381} Claimed ${Number(body.claimed)} Black-Ledger Relic Crate${Number(body.claimed) === 1 ? '' : 's'}${list.length ? `: ${list.map((it) => `${txt(it?.name || 'Relic')}${it?.tier ? ` (${txt(it.tier)})` : ''}`).join(', ')}` : ''}`
+        : 'No pending Black-Ledger relic crates to claim.';
+    }
     if (body && body.ok && body.op === 'commission_stipend')
       return `\u{1F3DB} Commission stipend wired — $${fmt(body.amount)} (weekly weight +${fmt(body.weightBonus)})`;
     if (body && body.ok && body.op === 'hotloot_temper')
@@ -3754,6 +3760,8 @@
     // what pressing it DOES to the mark: a beating, a welsher brand (cleared only by squaring their
     // name, or by the street ending — never "for good", squareWanted clears it), and a WANTED window
     // (omertà stripped, NPC hunters rolling). All five figures were already in the reply.
+    if (body.borrowerBanned && body.toLender !== undefined)
+      bits.push(`borrower account is banned or unavailable — loan closed ($${fmt(body.shortfall || 0)} shortfall${body.impoundedCollateral ? '; pledged collateral impounded' : ''})`);
     if (body.seized && body.toLender !== undefined) bits.push(`collected $${fmt(body.seized)}${body.carSeized ? ' + their car' : ''}${body.omrSeized > 0 ? ` + their ${fmt(body.omrSeized)} $OMR pledge` : ''} — $${fmt(body.toLender)} to you after the $${fmt(body.vig)} vig${body.shortfall > 0 ? ` — still $${fmt(body.shortfall)} short` : ''}${body.wanted ? `. Their legs are broken${body.hospSeconds ? ` (${minsTxt(body.hospSeconds)} in a bed)` : ''}, they're branded a welsher until they square their name (it dies with the street too), and they're WANTED${body.wantedSeconds ? ` for ${minsTxt(body.wantedSeconds)}` : ''} — omertà stripped, hunters rolling` : ''}`);
     // `pay` is the generic "what it paid" field, but a FAVOR's pay is the poster's gross — the
     // runner nets it minus the house cut, and the favor branch above already says so. Appending the
@@ -6579,25 +6587,37 @@
     } finally { br.disabled = false; }
   }; }
   const characterForm = $('#character-form');
+  let creatingCharacter = false;
   characterForm?.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (creatingCharacter) return;
     const name = $('#new-name'), error = $('#create-error'), submit = $('#btn-create');
+    const instant = $('#btn-create-instant'), roll = $('#btn-roll-name');
     error.textContent = '';
     if (!characterForm.reportValidity()) return;
+    creatingCharacter = true;
     // a TYPED referrer beats the stashed ?ref link (word-of-mouth recruits finally have a way in);
     // the boot prefill puts the stashed link name IN the field so link arrivals see it working
     const ref = ($('#new-ref')?.value || '').trim() || localStorage.getItem('omerta_ref') || '';
     submit.disabled = true; submit.setAttribute('aria-busy', 'true');
-    const r = await api('POST', '/v1/character', { name: name.value.trim(), ...(ref ? { referralCode: ref } : {}) });
-    submit.disabled = false; submit.removeAttribute('aria-busy');
-    if (r.code < 400) {
-      localStorage.removeItem('omerta_ref');
-      if (r.body?.referral === 'unknown') toast('could not find a street by that name — you can still name your referrer from Start Here in your first days', true);
-      else if (r.body?.referral === 'credited') toast('your referrer gets credit as you come up');
-      boot();
-    } else {
-      error.textContent = r.body?.message || r.body?.error || 'The city could not file that name. Try again.';
-      name.focus();
+    if (instant) { instant.disabled = true; instant.setAttribute('aria-busy', 'true'); }
+    if (roll) roll.disabled = true;
+    try {
+      const r = await api('POST', '/v1/character', { name: name.value.trim(), ...(ref ? { referralCode: ref } : {}) });
+      if (r.code < 400) {
+        localStorage.removeItem('omerta_ref');
+        if (r.body?.referral === 'unknown') toast('could not find a street by that name — you can still name your referrer from Start Here in your first days', true);
+        else if (r.body?.referral === 'credited') toast('your referrer gets credit as you come up');
+        await boot();
+      } else {
+        error.textContent = r.body?.message || r.body?.error || 'The city could not file that name. Try again.';
+        name.focus();
+      }
+    } finally {
+      creatingCharacter = false;
+      submit.disabled = false; submit.removeAttribute('aria-busy');
+      if (instant) { instant.disabled = false; instant.removeAttribute('aria-busy'); }
+      if (roll) roll.disabled = false;
     }
   });
   $('#new-name')?.addEventListener('input', () => { $('#create-error').textContent = ''; });
@@ -6647,6 +6667,7 @@
     };
     const instantCreateBtn = $('#btn-create-instant');
     if (instantCreateBtn) instantCreateBtn.onclick = () => {
+      if (creatingCharacter || instantCreateBtn.disabled) return;
       const inp = $('#new-name');
       if (inp && !inp.value.trim()) inp.value = rollNoirAlias();
       $('#create-error').textContent = '';
@@ -6684,6 +6705,13 @@
         alt: guest ? null : 'everywhere' });
     if (!answer) return;
     const logoutToken = token;
+    try {
+      await Promise.race([
+        disablePush({ silent: true }),
+        new Promise((resolve) => setTimeout(resolve, 2500)),
+      ]);
+    } catch {}
+    if (token !== logoutToken) return;
     projections.setSession(null);
     if (answer === 'alt') {
       // Only clear on a CONFIRMED revoke. Telling a worried player their sessions are dead when the
@@ -6707,7 +6735,7 @@
     if (token !== logoutToken) return;
     if (!clearOk) { boot(); toast('Could not sign out of this browser. Try again.', true); return; }
     token = null; projections.setSession(null);
-    localStorage.removeItem('omerta_token');
+    clearLogoutBrowserStorage();
     show('screen-auth');
     location.reload();
   };
@@ -7242,6 +7270,27 @@
     for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
     return out;
   }
+  function pushEndpointStorageKey() {
+    const acct = session?.accountId || me?.id || '';
+    return acct ? `omerta_push_endpoint:${acct}` : 'omerta_push_endpoint';
+  }
+  function clearLogoutBrowserStorage() {
+    try {
+      const epKey = pushEndpointStorageKey();
+      for (const k of ['omerta_token', 'omerta_push', 'omerta_push_endpoint', epKey, 'omerta_push_asked', 'omerta_recent_tabs', 'omerta_ref']) {
+        if (k) localStorage.removeItem(k);
+      }
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('omerta_push_endpoint:')) localStorage.removeItem(k);
+      }
+    } catch {}
+    try {
+      for (const sk of ['omerta_hire_agent', 'omerta_pvp_target', 'omerta_auto_alias_caper', 'omerta_caper_first_play', 'omerta_post_guest_tab', 'omerta_world_pending']) {
+        sessionStorage.removeItem(sk);
+      }
+    } catch {}
+  }
   async function enablePush({ silent = false } = {}) {
     const key = rules?.push?.publicKey;
     if (!key || !pushSupported()) { if (!silent) toast('alerts aren\'t available here', true); return; }
@@ -7252,11 +7301,23 @@
       await navigator.serviceWorker.ready;
       let sub = await reg.pushManager.getSubscription();
       if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(key) });
-      const lastEndpoint = localStorage.getItem('omerta_push_endpoint');
+      const epKey = pushEndpointStorageKey();
+      const lastEndpoint = localStorage.getItem(epKey);
       if (!silent || !lastEndpoint || sub.endpoint !== lastEndpoint) {
         const subRes = await api('POST', '/v1/push/subscribe', { subscription: sub.toJSON ? sub.toJSON() : sub });
-        if (subRes.code >= 400) throw new Error(describe(subRes.body, subRes.code));
-        if (sub.endpoint) localStorage.setItem('omerta_push_endpoint', sub.endpoint);
+        if (subRes.code >= 400) {
+          try {
+            localStorage.removeItem('omerta_push');
+            localStorage.removeItem('omerta_push_endpoint');
+            localStorage.removeItem(epKey);
+          } catch {}
+          updateAlertsBtn();
+          throw new Error(describe(subRes.body, subRes.code));
+        }
+        if (sub.endpoint) {
+          localStorage.setItem(epKey, sub.endpoint);
+          if (epKey !== 'omerta_push_endpoint') localStorage.removeItem('omerta_push_endpoint');
+        }
       }
       localStorage.setItem('omerta_push', '1');
       updateAlertsBtn();
@@ -7281,13 +7342,34 @@
       { yes: 'alert me', no: 'not now' });
     if (yes) await enablePush();
   }
-  async function disablePush() {
+  async function disablePush({ silent = false } = {}) {
+    const epKey = pushEndpointStorageKey();
+    let sentUnsubscribe = false;
     try {
-      const reg = await navigator.serviceWorker.getRegistration();
-      const sub = reg && await reg.pushManager.getSubscription();
-      if (sub) { await api('POST', '/v1/push/unsubscribe', { endpoint: sub.endpoint }); await sub.unsubscribe(); }
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const sub = reg && reg.pushManager && await reg.pushManager.getSubscription();
+        if (sub) {
+          if (sub.endpoint && token) {
+            try { await api('POST', '/v1/push/unsubscribe', { endpoint: sub.endpoint }); sentUnsubscribe = true; } catch {}
+          }
+          try { await sub.unsubscribe(); } catch {}
+        }
+      }
     } catch {}
-    localStorage.removeItem('omerta_push'); localStorage.removeItem('omerta_push_endpoint'); updateAlertsBtn(); toast('alerts off');
+    if (!sentUnsubscribe && token) {
+      try {
+        const storedEp = localStorage.getItem(epKey) || localStorage.getItem('omerta_push_endpoint');
+        if (storedEp) await api('POST', '/v1/push/unsubscribe', { endpoint: storedEp });
+      } catch {}
+    }
+    try {
+      localStorage.removeItem('omerta_push');
+      localStorage.removeItem('omerta_push_endpoint');
+      if (epKey) localStorage.removeItem(epKey);
+    } catch {}
+    updateAlertsBtn();
+    if (!silent) toast('alerts off');
   }
   function isPushActive() {
     return localStorage.getItem('omerta_push') === '1' && typeof Notification !== 'undefined' && Notification.permission === 'granted';
@@ -8207,12 +8289,19 @@
     applyTabVisibility();
     const jailed = Number(me?.jailSeconds) > 0;
     const rawHash = (location.hash || '').replace(/^#/, '');
-    const hashTab = new URLSearchParams(rawHash).get('tab') || (TABS[rawHash] ? rawHash : '');
+    const rawHashTab = new URLSearchParams(rawHash).get('tab') || (TABS[rawHash] || rawHash === 'auction' ? rawHash : '');
+    const hashTab = rawHashTab === 'auction' ? 'market' : rawHashTab;
     const searchParams = new URLSearchParams(location.search || '');
     const wk = searchParams.get('warrantKind') || '';
     const warrantKindTab = wk === 'crew' ? 'crew' : wk === 'heist' ? 'scores' : wk === 'family' ? 'family' : wk === 'rival' ? 'pvp' : '';
-    const queryTab = searchParams.get('tab') || warrantKindTab || '';
-    const postGuestTab = (() => { try { const v = sessionStorage.getItem('omerta_post_guest_tab') || ''; if (v) sessionStorage.removeItem('omerta_post_guest_tab'); return v; } catch { return ''; } })();
+    const hasCaperDeepLink = searchParams.get('caperAuto') === '1' || Boolean((searchParams.get('caper') || '').trim());
+    const rawQueryTab = searchParams.get('tab') || warrantKindTab || '';
+    const queryTab = rawQueryTab === 'auction' ? 'market'
+      : rawQueryTab || (hasCaperDeepLink ? 'start' : '');
+    if (rawHash === 'market-cash-auction' || rawQueryTab === 'auction' || rawHashTab === 'auction') {
+      _pendingMarketAnchor = '#market-cash-auction';
+    }
+    const postGuestTab = (() => { try { const v = sessionStorage.getItem('omerta_post_guest_tab') || ''; if (v) sessionStorage.removeItem('omerta_post_guest_tab'); return v === 'auction' ? 'market' : v; } catch { return ''; } })();
     const deepTab = (hashTab && TABS[hashTab]) ? hashTab : (queryTab && TABS[queryTab]) ? queryTab : (postGuestTab && TABS[postGuestTab]) ? postGuestTab : '';
     const rookieFirstWeek = Number(me?.level || 1) < 5 && !me?.gang && !me?.wallet && !me?.minted;
     const landingTab = me?.onchainCrafting ? 'garage' : jailed ? 'pen' : (deepTab || (rookieFirstWeek ? 'start' : 'streets'));
@@ -9878,6 +9967,9 @@
   let _mapSelectedDistrict = null;
   let _mapLens = 'turf';
   let _mapActorScope = '';
+  let _skirmishCooldownUntil = 0;
+  let _skirmishCooldownActor = '';
+  let _pendingMarketAnchor = '';
 
   let _fieldwork = null, _fieldworkEpoch = 0, _fieldworkEntryView = 'inventory';
 
@@ -10078,8 +10170,13 @@
   async function renderFieldwork() {
     const host = $('#tab-fieldwork');
     if (!host || currentTab !== 'fieldwork') return;
-    const options = { api, act, refresh, confirm: ask, character: { ...me }, onNavigate: navigateGameTab, initialView: _fieldworkEntryView,
-      isActive: () => currentTab === 'fieldwork' && !$('#screen-main').classList.contains('hidden') };
+    const options = {
+      api, act, refresh, confirm: ask,
+      character: { ...me, ...(session?.accountId ? { accountId: session.accountId } : {}) },
+      accountId: session?.accountId || null,
+      onNavigate: navigateGameTab, initialView: _fieldworkEntryView,
+      isActive: () => currentTab === 'fieldwork' && !$('#screen-main').classList.contains('hidden'),
+    };
     if (_fieldwork) { _fieldwork.update(options); mountFieldworkCity15Drawer(host); return; }
     const epoch = ++_fieldworkEpoch, identity = cityIdentity();
     host.innerHTML = '<div id="fieldwork-world-host"><div class="card" role="status">Opening your inventory and quest journal…</div></div>';
@@ -10164,8 +10261,13 @@
     const districtById = new Map(districts.map((d) => [d.id, d]));
     const distNameOf = (id) => districtById.get(id)?.name || String(id || '');
     const myLoc = b.currentDistrict || me?.loc || districts[0]?.id || '';
+    const queryDistrict = (() => {
+      try { return new URLSearchParams(location.search || '').get('district') || ''; } catch { return ''; }
+    })();
     if (!_mapSelectedDistrict || !districtById.has(_mapSelectedDistrict)) {
-      _mapSelectedDistrict = districtById.has(myLoc) ? myLoc : (districts[0]?.id || null);
+      _mapSelectedDistrict = (queryDistrict && districtById.has(queryDistrict))
+        ? queryDistrict
+        : (districtById.has(myLoc) ? myLoc : (districts[0]?.id || null));
     }
 
     const ATLAS_POS = {
@@ -10191,6 +10293,33 @@
       return '';
     };
     const travelBlocked = travelBlockReason();
+
+    const skirmishCdLeft = (_skirmishCooldownActor === actorKey && _skirmishCooldownUntil > Date.now())
+      ? Math.ceil((_skirmishCooldownUntil - Date.now()) / 1000)
+      : 0;
+    const skirmishBlockReason = () => {
+      if (Number(me?.level || 1) < 20) return 'Turf skirmishes unlock at Level 20';
+      if (Number(me?.jailSeconds || 0) > 0) return `In lockup (${minsTxt(me.jailSeconds)} left)`;
+      if (Number(me?.hospSeconds || 0) > 0) return `Recovering in hospital (${minsTxt(me.hospSeconds)} left)`;
+      if (Number(me?.safeSeconds || 0) > 0) return 'Surface from the safehouse before skirmishing rival turf';
+      if (Number(me?.law?.witproSeconds || 0) > 0) return 'Cannot run a turf skirmish under witness protection';
+      if (skirmishCdLeft > 0) return `Skirmish cooldown: ${minsTxt(skirmishCdLeft)} remaining`;
+      if (Number(me?.energy || 0) < 15) return `Need 15 energy (you have ${fmt(me?.energy || 0)})`;
+      if (Number(me?.ammo || 0) < 10) return `Need 10 ammo (you have ${fmt(me?.ammo || 0)})`;
+      return '';
+    };
+    const skirmishBlocked = skirmishBlockReason();
+    const skirmishBountyEstOf = (d) => Math.min(25000, Math.max(5000, Math.floor(Number(d?.garrison || 0) * 0.15)));
+    const skirmishBtnHtml = (d) => {
+      if (!d?.holder || d.holder.mine) return '';
+      const est = skirmishBountyEstOf(d);
+      const label = skirmishCdLeft > 0
+        ? `⚔ Turf Skirmish (${minsTxt(skirmishCdLeft)} CD)`
+        : `⚔ Turf Skirmish (~$${fmt(est)})`;
+      const tip = skirmishBlocked
+        || `Non-lethal Lv20+ skirmish vs ${d.holder.name || 'rival family'} · 15 en · 10 ammo · 30m CD · up to $${fmt(est)} bounty · 10m hosp on loss`;
+      return `<button type="button" class="act${skirmishBlocked ? '' : ' risk'}" data-skirmish-district="${esc(d.id)}"${skirmishBlocked ? ' disabled' : ''} title="${esc(tip)}">${label}</button>`;
+    };
 
     const shockSignal = (s) => {
       const n = Number(s);
@@ -10492,6 +10621,7 @@
           ${d.isHere
             ? '<button type="button" class="act prime" data-go-tab="streets">Work Block →</button>'
             : `<button type="button" class="act prime" data-do="POST /v1/travel/${esc(d.id)}"${travelBlocked ? ` disabled title="${esc(travelBlocked)}"` : ''}>Travel here ($${fmt(travelFee)} · ${travelEnergy} en)</button>`}
+          ${skirmishBtnHtml(d)}
           <div class="atlas-dossier-subactions">
             <button type="button" class="act" data-atlas-deed-district="${esc(d.id)}">Properties</button>
             <button type="button" class="act" data-go-tab="fieldwork">Fieldwork →</button>
@@ -10504,6 +10634,7 @@
               : '<button type="button" class="act" data-go-tab="streets">Freight →</button>'}
           </div>
         </div>
+        ${d.holder && !d.holder.mine ? `<p class="atlas-travel-note" role="status">⚔ Turf Skirmish (Lv20+ · non-lethal): 15 en · 10 ammo · 30m CD · est. bounty up to <b>$${fmt(skirmishBountyEstOf(d))}</b> · 10m hospital on loss${skirmishBlocked ? ` — <b>${esc(skirmishBlocked)}</b>` : ''}.</p>` : ''}
         ${!d.isHere && travelBlocked ? `<p class="atlas-travel-note" role="status">${esc(travelBlocked)}</p>` : ''}
       </div>`;
     };
@@ -10613,6 +10744,7 @@
             ${d.isHere
               ? '<button type="button" class="act prime" data-go-tab="streets">Work Block →</button>'
               : `<button type="button" class="act" data-do="POST /v1/travel/${esc(d.id)}"${travelBlocked ? ` disabled title="${esc(travelBlocked)}"` : ''}>Travel ($${fmt(travelFee)} · ${travelEnergy} en)</button>`}
+            ${skirmishBtnHtml(d)}
             <button type="button" class="act" data-retro-deed-district="${esc(d.id)}" aria-label="Explore properties in ${esc(d.name)}">Explore properties</button>
             <button type="button" class="act" data-go-tab="fieldwork">Fieldwork →</button>
             <button type="button" class="act" data-go-tab="life" data-go-anchor="life-underworld-heading">Underworld →</button>
@@ -10662,6 +10794,24 @@
       });
       rootNode.querySelectorAll('[data-atlas-focus]').forEach((btn) => {
         btn.onclick = () => selectDistrict(btn.dataset.atlasFocus, { focusCard: false });
+      });
+      rootNode.querySelectorAll('[data-skirmish-district]').forEach((btn) => {
+        btn.onclick = async () => {
+          const did = btn.dataset.skirmishDistrict;
+          if (!did || btn.disabled || currentTab !== 'map') return;
+          btn.disabled = true;
+          try {
+            const r = await act('POST', `/v1/districts/${encodeURIComponent(did)}/skirmish`, {});
+            if (Number(r?.body?.cooldownSeconds || 0) > 0) {
+              _skirmishCooldownActor = actorKey;
+              _skirmishCooldownUntil = Date.now() + Number(r.body.cooldownSeconds) * 1000;
+            }
+          } finally {
+            if (currentTab === 'map' && projections.current(stamp) && identity === cityIdentity()) {
+              renderMap();
+            }
+          }
+        };
       });
       const ambBtn = rootNode.querySelector('[data-atlas-ambience]');
       const ambVid = rootNode.querySelector('.atlas-dossier-video');
@@ -11686,9 +11836,10 @@
       .filter((it) => it && it.state === 'active' && !it.escrowed && tradeableToolIds.has(it.templateId));
     const openAuctionLots = Number(opp?.counts?.auctionLots || 0);
     const cashLot = cashAuc?.lot || null;
+    const pendingRelics = Math.max(0, Number(cashAuc?.pendingRelicCrates || 0));
     const cashAucBlocked = me.jailSeconds > 0 || me.hospSeconds > 0 || me.safeSeconds > 0 || (me.law?.witproSeconds || 0) > 0;
-    const cashAucHtml = cashLot && cashLot.lotId ? `<section class="card" id="market-cash-auction" style="margin-bottom:10px;border-color:var(--gold)">
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+    const cashAucHtml = (cashLot && cashLot.lotId) || pendingRelics > 0 ? `<section class="card" id="market-cash-auction" tabindex="-1" style="margin-bottom:10px;border-color:var(--gold)">
+      ${cashLot && cashLot.lotId ? `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
         <div>
           <span class="t">🔨 Black-Ledger 72h Cash Auction · ${esc(cashLot.title || 'Cash Prestige Lot')}</span>
           <span class="chip">${Math.max(1, Math.ceil(Number(cashLot.closesInSeconds || 0) / 3600))}h left</span>
@@ -11699,7 +11850,11 @@
           <button type="button" class="act prime" id="mk-cash-auc-bid"${cashAucBlocked || cashLot.youLead ? ' disabled' : ''}>${cashLot.youLead ? 'Leading lot' : `Bid $${fmt(cashLot.minNext || cashLot.minBid || 0)}`}</button>
         </div>
       </div>
-      <div class="d" style="margin-top:4px">${esc(cashLot.blurb || 'Winning cash bid burns 100%.')} · ${Number(cashLot.currentBid || 0) > 0 ? `Current lead: <b>$${fmt(cashLot.currentBid)}</b> by <b>${esc(cashLot.youLead ? 'You' : (cashLot.leaderName || 'Bidder'))}</b> · Next ≥ $${fmt(cashLot.minNext)}` : `Opening floor: <b>$${fmt(cashLot.minBid)}</b>`}</div>
+      <div class="d" style="margin-top:4px">${esc(cashLot.blurb || 'Winning cash bid burns 100%.')} · ${Number(cashLot.currentBid || 0) > 0 ? `Current lead: <b>$${fmt(cashLot.currentBid)}</b> by <b>${esc(cashLot.youLead ? 'You' : (cashLot.leaderName || 'Bidder'))}</b> · Next ≥ $${fmt(cashLot.minNext)}` : `Opening floor: <b>$${fmt(cashLot.minBid)}</b>`}</div>` : ''}
+      ${pendingRelics > 0 ? `<div class="row" id="mk-pending-relics" style="${cashLot && cashLot.lotId ? 'margin-top:8px;padding-top:8px;border-top:1px solid var(--line);' : ''}gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+        <span class="d"><span class="chip good">★ ${fmt(pendingRelics)} PENDING RELIC CRATE${pendingRelics === 1 ? '' : 'S'}</span> Your won Black-Ledger Immortal Relic Crate${pendingRelics === 1 ? '' : 's'} ${pendingRelics === 1 ? 'is' : 'are'} ready to claim.</span>
+        <button type="button" class="act prime" id="mk-cash-auc-claim-relic">Claim Pending Relic Crate${pendingRelics === 1 ? '' : `s (${fmt(pendingRelics)})`}</button>
+      </div>` : ''}
     </section>` : '';
     t.innerHTML = `
       ${window.OmertaUiHubs?.renderHubBar ? window.OmertaUiHubs.renderHubBar('market', 'market') : ''}
@@ -11895,6 +12050,19 @@
     const cashAucBidBtn = t.querySelector('#mk-cash-auc-bid');
     if (cashAucBidBtn) cashAucBidBtn.onclick = () =>
       act('POST', '/v1/auction/cash/bid', { amount: Number(t.querySelector('#mk-cash-auc-amt')?.value || 0) }).then(rerender);
+    const cashAucClaimBtn = t.querySelector('#mk-cash-auc-claim-relic');
+    if (cashAucClaimBtn) cashAucClaimBtn.onclick = () =>
+      act('POST', '/v1/auction/cash/claim-relic', {}).then(rerender);
+    if (_pendingMarketAnchor) {
+      const anchorEl = t.querySelector(_pendingMarketAnchor);
+      _pendingMarketAnchor = '';
+      if (anchorEl) {
+        anchorEl.scrollIntoView?.({ block: 'center', behavior: REDUCED ? 'auto' : 'smooth' });
+        anchorEl.classList.add('spotlit');
+        if (typeof anchorEl.focus === 'function') anchorEl.focus({ preventScroll: true });
+        setTimeout(() => anchorEl.classList.remove('spotlit'), 4500);
+      }
+    }
   }
 
   function deepCityMarkup(explore) {
@@ -17182,17 +17350,20 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
     // response and the next request, and the keyless boards genuinely do run in parallel.
     // (D11 2026-08-05: the stock book retired — /v1/portfolio and its boards are tombstones now;
     // this screen is the REAL money arc: made → ladder → wallet → extraction → window → vault → bonds)
-    const [vaultR, deskR, bdR, winR, yldR, wdR, bkR, bkrR, drR, pvR, identityR] = await Promise.all([
+    const [vaultR, deskR, bdR, winR, yldR, wdR, bkR, bkrR, drR, pvR, fgR] = await Promise.all([
       api('GET', '/v1/vault'), api('GET', '/v1/desk'), api('GET', '/v1/bonds'),
       api('GET', '/v1/window'), api('GET', '/v1/yield'),
       api('GET', '/v1/withdraw/status'), api('GET', '/v1/bank'),
       api('GET', '/v1/brokers'), api('GET', '/v1/drop'),
       api('GET', '/v1/provenance'),
-      api('GET', '/v1/identity/readiness'),
+      api('GET', '/v1/forge'),
     ]);
-    const fgR = await api('GET', '/v1/forge');
-    if (navigationRevision !== revision || seq !== renderPortfolio.revision || token !== authSnap || !me || actor !== `${me.id}:${me.generation}` || fgR.ignored || [vaultR, deskR, bdR, winR, yldR, wdR, bkR, bkrR, drR, pvR, identityR].some((x) => x?.ignored) || characterCheckoutOnly) return;
     const fg = fgR.body || {};
+    let identityR = { code: 400, body: { error: 'chain_unconfigured' } };
+    if (fg.available) {
+      identityR = await api('GET', '/v1/identity/readiness');
+    }
+    if (navigationRevision !== revision || seq !== renderPortfolio.revision || token !== authSnap || !me || actor !== `${me.id}:${me.generation}` || fgR.ignored || [vaultR, deskR, bdR, winR, yldR, wdR, bkR, bkrR, drR, pvR, identityR].some((x) => x?.ignored) || characterCheckoutOnly) return;
     const vault = vaultR.body || {}, desk = deskR.body || {}, bd = bdR.body || {};
     const win = winR.body || {}, yld = yldR.body || {};
     const wd = wdR.body || {}, bk = bkR.body || {};
@@ -18992,8 +19163,25 @@ ${decisionCard('Cash exposure', (()=>{const b=PlayerExperience.bank(me);return [
       $('#wire-close').focus();
     } else if (focus) $('#city-feed-toggle').focus();
   }
+  function isAgentSession() {
+    return Boolean(session?.agent);
+  }
+  function syncConsigliereVisibility() {
+    const hide = isAgentSession();
+    $('#btn-consigliere-drawer')?.classList.toggle('hidden', hide);
+    $('#btn-menu-consigliere')?.classList.toggle('hidden', hide);
+    if (hide) $('#consigliere-badge')?.classList.add('hidden');
+  }
   async function refreshConsigliereDrawer(renderBody = false) {
-    if (!token || !me) { $('#consigliere-badge')?.classList.add('hidden'); return; }
+    syncConsigliereVisibility();
+    if (!token || !me || isAgentSession()) {
+      $('#consigliere-badge')?.classList.add('hidden');
+      if (renderBody) {
+        const host = $('#consigliere-main');
+        if (host) host.innerHTML = '<div class="d">Consigliere proposals are available for player sessions only.</div>';
+      }
+      return;
+    }
     const r = await api('GET', '/v1/gateway/preparations');
     const preps = r.body?.preparations || [];
     const badge = $('#consigliere-badge');

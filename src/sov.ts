@@ -439,7 +439,7 @@ export async function siegeSov(ch: CharacterRecord, districtId: DomainValue, cli
     } else {
       await client.query('UPDATE sov_structures SET tier=$2, income_at=now(), siege_cd_until=NULL, breach_until=NULL, breach_gang=NULL WHERE district_id=$1', [districtId, tier - 1]);
     }
-    if (defenderGang) await recordInfrastructureWarPoints(client, g.id, defenderGang, 5);
+    if (defenderGang) await recordInfrastructureWarPoints(client, g.id, defenderGang, 5, ch.id);
     let hotLootDrop: Record<string, unknown> | null = null;
     await client.query('SAVEPOINT sov_siege_hl');
     try {

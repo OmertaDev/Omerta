@@ -303,12 +303,12 @@ try {
     }
     for (let i = 0; i < 5; i++) {
       const r = await req('POST', '/v1/push/subscribe', pusher.token, {
-        endpoint: `https://93.184.216.34/sub-${i}`, keys: { p256dh: `p256-${i}`, auth: `auth-${i}` },
+        endpoint: `https://push.example/sub-${i}`, keys: { p256dh: `p256-${i}`, auth: `auth-${i}` },
       });
       assert.equal(r.status, 200, JSON.stringify(r.json));
     }
     const sixth = await req('POST', '/v1/push/subscribe', pusher.token, {
-      endpoint: 'https://93.184.216.34/sub-5', keys: { p256dh: 'p256-5', auth: 'auth-5' },
+      endpoint: 'https://push.example/sub-5', keys: { p256dh: 'p256-5', auth: 'auth-5' },
     });
     assert.equal(sixth.status, 400);
     assert.equal(sixth.json.error, 'max_subs');

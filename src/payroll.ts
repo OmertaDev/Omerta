@@ -68,14 +68,14 @@ export async function payrollBoard(ch: CharacterRecord, client: PoolClientLike, 
     items.push({
       id: 'household', label: `The household (${hh.staffCount})`, flavor: 'staff wages', tab: 'estate', currency: 'omr',
       perHr: null, perDay: hh.perDay, owed: hh.owed,
-      cold: false, coldCount: 0, coldSeconds: hh.walkInSeconds, coldWord: 'they walk',
+      cold: Boolean(hh.walked), coldCount: hh.walked ? hh.staffCount : 0, coldSeconds: hh.walkInSeconds, coldWord: 'they walk',
       pay: 'POST /v1/estate/wages', how: 'all at once, in $OMR', canPay: true,
     });
   }
 
   if (h.owned.gangId) {
     const canPaySov = ['boss', 'underboss'].includes(h.owned.gangRole);
-    const canPayTerritory = ['boss', 'underboss', 'capo'].includes(h.owned.gangRole);
+    const canPayTerritory = ['boss', 'underboss'].includes(h.owned.gangRole);
     if (ops.length) {
       const owed = ops.reduce((a: DomainValue, o: DomainValue) => a + num(o.upkeepOwed), 0);
       const coldN = ops.filter((o: DomainValue) => o.cold).length;
@@ -84,7 +84,7 @@ export async function payrollBoard(ch: CharacterRecord, client: PoolClientLike, 
         flavor: 'upkeep', tab: 'family', currency: 'treasury',
         perHr: ops.reduce((a: DomainValue, o: DomainValue) => a + num(o.upkeepPerHr), 0), perDay: null, owed,
         cold: coldN > 0, coldCount: coldN, coldSeconds: null, coldWord: 'gone cold',
-        pay: 'POST /v1/territory/upkeep', how: 'from the family treasury (boss/underboss/capo)', canPay: canPayTerritory,
+        pay: 'POST /v1/territory/upkeep', how: 'from the family treasury (boss/underboss)', canPay: canPayTerritory,
       });
     }
     const mine = (sov.structures || []).filter((s: DomainValue) => s.mine && (num(s.upkeepOwed) > 0 || s.crumbling));

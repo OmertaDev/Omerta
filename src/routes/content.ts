@@ -417,12 +417,21 @@ export function register(app: FastifyInstance, { pool, auth }: RegisterContentDe
 
       // 3. Live WorldGraph crafting workbench (recipes + eligible car salvage sources + live Black Market listings).
       const stackMap = new Map<string, number>((acctInv.stacks || []).map((s) => [String(s.templateId), Number(s.qty || 0)]));
-      const recipeViews = WorldGraph.recipeCatalogView(ch, h.owned, acctInv) as RecipeCatalogItem[];
       const ownedExt = h.owned as unknown as { heirloomCarId?: string; heirloom_car_id?: string; cars?: CarRow[] };
-      const lockedHeirloomId = ownedExt?.heirloomCarId ?? ownedExt?.heirloom_car_id ?? null;
+      const { heirloomCarId, homeWorkbenchDistrict, lockedCarIds } = await WorldGraph.loadWorkbenchAndCarLocks(
+        client,
+        accountId,
+        ownedExt?.cars || [],
+      ).catch(() => ({ heirloomCarId: null, homeWorkbenchDistrict: null, homeBonuses: null, lockedCarIds: new Set<string>() }));
+      const lockedHeirloomId = heirloomCarId ?? ownedExt?.heirloomCarId ?? ownedExt?.heirloom_car_id ?? null;
+      const recipeViews = WorldGraph.recipeCatalogView(ch, h.owned, acctInv, lockedHeirloomId, {
+        homeWorkbenchDistrict,
+        lockedCarIds,
+      }) as RecipeCatalogItem[];
       const eligibleCars = (ownedExt?.cars || []).filter((c) =>
         !c.listed && !c.pledged && !c.minted_onchain && c.race_limit == null && !c.pink_slip
-        && (!lockedHeirloomId || String(c.id) !== String(lockedHeirloomId)));
+        && (!lockedHeirloomId || String(c.id) !== String(lockedHeirloomId))
+        && !lockedCarIds.has(String(c.id)));
 
       const inFoundry = ch.loc === 'foundry';
       const sources = eligibleCars.length
@@ -494,6 +503,8 @@ export function register(app: FastifyInstance, { pool, auth }: RegisterContentDe
 
       const heldItems = [...(acctInv.items || []), ...(charInv.items || [])];
       const toolTemplates = Object.keys(WorldGraph.DURABLE_TOOL_SPECS);
+      const atRepairBench = ch.loc === 'foundry' || ch.loc === 'docks'
+        || Boolean(homeWorkbenchDistrict && ch.loc === homeWorkbenchDistrict);
       const tools = toolTemplates.map((tplId) => {
         const spec = WorldGraph.DURABLE_TOOL_SPECS[tplId];
         const matching = heldItems
@@ -506,13 +517,20 @@ export function register(app: FastifyInstance, { pool, auth }: RegisterContentDe
         const needsRepair = Boolean(ownedItem && durRem < spec.maxDurability);
         const missingRepair = spec.repairInputs.filter((inp) => (stackMap.get(inp.templateId) || 0) < inp.quantity);
         const hasCash = Number(ch.cash || 0) >= spec.cashCost;
-        const repairable = Boolean(ownedItem && needsRepair && missingRepair.length === 0 && hasCash);
-        const blockers: Array<{ label: string; message: string }> = [];
+        const repairable = Boolean(ownedItem && needsRepair && atRepairBench && missingRepair.length === 0 && hasCash);
+        const blockers: Array<{ label: string; message: string; location?: { districtId: string; title: string } }> = [];
         if (!ownedItem) {
           blockers.push({ label: 'Craft at the Foundry/Docks bench', message: 'Craft at the Foundry/Docks bench' });
         } else if (!needsRepair) {
           blockers.push({ label: 'Full durability', message: 'Already at full durability.' });
         } else {
+          if (!atRepairBench) {
+            blockers.push({
+              label: 'Visit Foundry, Docks, or Deed Home bench',
+              message: 'Visit the Foundry or Docks workshop — or use your Deed Home workbench — to repair durable tools.',
+              location: { districtId: 'foundry', title: 'Foundry' },
+            });
+          }
           if (!hasCash) blockers.push({ label: `Needs $${spec.cashCost}`, message: `Tool repair requires $${spec.cashCost}.` });
           for (const m of missingRepair) {
             blockers.push({ label: `Needs ${m.quantity}× ${m.title}`, message: `Missing ${m.quantity}× ${m.title}.` });

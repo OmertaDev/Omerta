@@ -30,7 +30,8 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          COMEBACK, CLEAN_HANDS, cleanHandsRankOf, activeSyndicateSynergies, statPerksOf, type StatPerks,
          DISCIPLINE_TRICKLE_OF, DISCIPLINE_TRICKLE_XP, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy,
          maxCoatOf, skillGridSummary, tradeUnlocksOf, VAULT_FATIGUE, HIGH_TIER_FATIGUE, vaultFatigueMultOf, crimeFatigueMultOf, effectiveLevelOf, legendRankOf } from './rules.ts';
-import { comebackBuffActive, computeAwayDays } from './comeback.ts';
+import { comebackBuffActive, COMEBACK_RETURN_GRACE_MS, computeAwayDays } from './comeback.ts';
+import { withSavepoint } from './db.ts';
 import {
   activeHomePrepBuffOf,
   computeDeedFootprint,
@@ -60,7 +61,7 @@ import { businessesFromRows } from './business.ts';
 import { bookProgress, isBookGated } from './book.ts';
 import { speakeasyOwnedFromRow } from './speakeasy.ts';
 import { fightersFromRows } from './boxing.ts';
-import { compoundSynergyOf, computeEstateBonuses, type EstateBonuses } from './estate.ts';
+import { compoundSynergyOf, computeEstateBonuses, GALA_ACTIVE_SQL_EXPR, type EstateBonuses } from './estate.ts';
 import { normalizeClientIp, normalizeClientIpAuthority } from './client-ip.ts';
 import { DEED_BENEFITS_MIN_LEVEL, deedBenefitEligibilityAt, recordDeedBenefitEligibility } from './deedbenefits.ts';
 import { crimeMinigameNonceOf, crimeRequiresMinigame, crimeSparkNonceOf, verifyCrimeMinigame, type CrimeSparkResult } from './crime-minigame.ts';
@@ -386,6 +387,9 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
       GROUP BY kind
     UNION ALL SELECT 'rms', NULL::text, NULL::text, level_req::numeric, NULL::numeric, claimed_at
       FROM character_road_milestones WHERE character_id=$1
+    UNION ALL SELECT 'rms', NULL::text, NULL::text, substring(claim_id FROM 2)::numeric, NULL::numeric, claimed_at
+      FROM account_daily_claims
+      WHERE account_id=$2 AND day=0 AND scope='road_milestone' AND claim_id ~ '^l[0-9]+$'
     UNION ALL SELECT 'diary', district, tier, NULL::numeric, NULL::numeric, claimed_at
       FROM account_skill_diaries WHERE account_id=$2
     UNION ALL SELECT 'seal', track_id, NULL::text, used_day::numeric, CASE WHEN equipped THEN 1 ELSE 0 END::numeric, unlocked_at
@@ -410,7 +414,8 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
         'hotBurnerFx', hot_burner_fx,
         'crewBurnerUntil', crew_burner_until,
         'crewBurnerBy', crew_burner_by,
-        'crewBurnerFx', crew_burner_fx
+        'crewBurnerFx', crew_burner_fx,
+        'loadoutInsuredUntil', loadout_insured_until
       )::text,
       crime_streak::numeric, CASE WHEN rookie_bail_used THEN 1 ELSE 0 END::numeric, buzz_until
       FROM character_tactical_state WHERE actor_id=$1`;
@@ -449,7 +454,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
       ) t) AS open_call,
       (SELECT row_to_json(t) FROM (SELECT tier, features, staff_paid_at, gala_until FROM estates WHERE account_id=$2 LIMIT 1) t) AS estate_row,
       COALESCE((SELECT json_agg(t) FROM (SELECT staff_id, hired_at FROM estate_staff WHERE account_id=$2 ORDER BY hired_at) t), '[]'::json) AS estate_staff,
-      EXISTS (SELECT 1 FROM gala_guests WHERE guest_account=$2 AND at > now() - interval '2 hours') AS gala_active,
+      ${GALA_ACTIVE_SQL_EXPR} AS gala_active,
       COALESCE((SELECT json_agg(t.template_id) FROM (
         SELECT DISTINCT template_id
           FROM item_instances
@@ -571,7 +576,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
       crimeStreak: 0, rookieBailUsed: false, buzzKind: null, buzzUntil: null, cdMult: 1, repMult: 1, cashMult: 1,
       successBonus: 0, nerveMult: 1, jobsLeft: null, favorJobsLeft: 0, favorBonus: 0, favorMaxLvl: null,
       hotLootPity: 0, hotBurnerId: null, hotBurnerUntil: null, hotBurnerJobsLeft: null, hotBurnerFx: null,
-      crewBurnerUntil: null, crewBurnerBy: null, crewBurnerFx: null,
+      crewBurnerUntil: null, crewBurnerBy: null, crewBurnerFx: null, loadoutInsuredUntil: null,
     };
     let parsed: DomainValue = {};
     try { parsed = JSON.parse(tacRow.k2 || '{}'); } catch { parsed = {}; }
@@ -597,6 +602,7 @@ export async function loadOwned(client: Queryable, ch: DomainValue) {
       crewBurnerUntil: parsed.crewBurnerUntil || null,
       crewBurnerBy: parsed.crewBurnerBy || null,
       crewBurnerFx: parsed.crewBurnerFx || null,
+      loadoutInsuredUntil: parsed.loadoutInsuredUntil || null,
     };
   })();
   const hotLootFx = aggregateHotLootFx(hotLootEquipped, tactical);
@@ -1325,7 +1331,8 @@ export function accrueInMemory(ch: DomainValue, acct: AccountPersistentRecord, o
       if (!preview && ch.hosp_until) {
         const hospMs = new Date(ch.hosp_until).getTime();
         if (Number.isFinite(hospMs) && hospMs > nowAfterMs) {
-          const trimMs = Math.floor(dtMs * (eb.hospRecoveryMult - 1));
+          const cappedDtMs = Math.min(dtMs, 3600_000);
+          const trimMs = Math.floor(cappedDtMs * (eb.hospRecoveryMult - 1));
           const nextHospMs = hospMs - trimMs;
           ch.hosp_until = nextHospMs <= nowAfterMs ? null : new Date(nextHospMs);
         }
@@ -1712,15 +1719,32 @@ export async function withCharacter(pool: DbPool, accountId: DomainValue, fn: Do
         const nowMsAct = Date.now();
         const awayGap = computeAwayDays(acct.last_active_at || null, null, nowMsAct);
         const minAwayDays = Number(COMEBACK.QUICK_AWAY_DAYS || 2);
+        const returnedMs = acct.comeback_returned_at ? new Date(acct.comeback_returned_at).getTime() : NaN;
+        const bankedExpired = Number(acct.comeback_away_days || 0) > 0
+          && Number.isFinite(returnedMs)
+          && (nowMsAct - returnedMs) >= COMEBACK_RETURN_GRACE_MS;
         if (awayGap >= minAwayDays && !comebackBuffActive(acct, nowMsAct)) {
           await client.query(
             `UPDATE account_persistent
                 SET comeback_away_days = GREATEST(COALESCE(comeback_away_days, 0), $2),
+                    comeback_returned_at = now(),
                     last_active_at = now()
               WHERE account_id = $1`,
             [accountId, awayGap],
           );
           acct.comeback_away_days = Math.max(Number(acct.comeback_away_days || 0), awayGap);
+          acct.comeback_returned_at = new Date(nowMsAct);
+        } else if (bankedExpired) {
+          await client.query(
+            `UPDATE account_persistent
+                SET comeback_away_days = 0,
+                    comeback_returned_at = NULL,
+                    last_active_at = now()
+              WHERE account_id = $1`,
+            [accountId],
+          );
+          acct.comeback_away_days = 0;
+          acct.comeback_returned_at = null;
         } else {
           await client.query(
             'UPDATE account_persistent SET last_active_at = now() WHERE account_id = $1',
@@ -2037,8 +2061,14 @@ export async function withTwoCharacters(pool: DbPool, accountId: DomainValue, ta
 
       if (meet) {
         await recordMeeting(client, ch.account_id, victim.account_id);
-        const location = ch.loc === victim.loc && !jailed(ch) && !jailed(victim)
-          && !hospitalized(ch) && !hospitalized(victim);
+        const nowMeetMs = Date.now();
+        const location = ch.loc === victim.loc
+          && !jailed(ch) && !jailed(victim)
+          && !hospitalized(ch) && !hospitalized(victim)
+          && !safeHoused(ch) && !safeHoused(victim)
+          && !witproActive(ch) && !witproActive(victim)
+          && !(victim.sleep_until && new Date(victim.sleep_until).getTime() > nowMeetMs)
+          && !(ch.sleep_until && new Date(ch.sleep_until).getTime() > nowMeetMs);
         await recordPlayerIntel(client, ch.account_id, victim, { location });
         await recordPlayerIntel(client, victim.account_id, ch, { location });
       }
@@ -2906,13 +2936,18 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     ...(favorApplies ? { fixerFavor: { applied: true, bonus: favorSuccessBonus, jobsLeft: nextFavorJobsLeft }, successChance: chance } : {}),
   };
   const second = await assignedSoldier(client, ch.id);
-  let markRow: DomainValue = null;
-  try {
-    const r = (await client.query(
-      'SELECT id, name, cash FROM characters WHERE alive AND is_npc AND loc=$1 AND id<>$2 ORDER BY id LIMIT 8',
-      [ch.loc, ch.id])).rows;
-    if (r.length) markRow = r[Math.floor(Math.random() * r.length) % r.length];
-  } catch { /* the mark is never allowed to fail a job */ }
+  const markRow: DomainValue = await withSavepoint(
+    client,
+    'crime_mark_pick',
+    async () => {
+      const r = (await client.query(
+        'SELECT id, name, cash FROM characters WHERE alive AND is_npc AND loc=$1 AND id<>$2 ORDER BY id LIMIT 8',
+        [ch.loc, ch.id],
+      )).rows;
+      return r.length ? r[Math.floor(Math.random() * r.length) % r.length] : null;
+    },
+    null,
+  );
     const mark = markRow ? markRow.name
       : `${SOLDIERS.FIRST[Math.floor(roll * 1000) % SOLDIERS.FIRST.length]} ${SOLDIERS.LAST[Math.floor(roll * 100000) % SOLDIERS.LAST.length]}`;
     if (roll < chance) {
@@ -3158,20 +3193,25 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         }
       } catch { /* the trail is a bonus, never a blocker */ }
       let insideTip: DomainValue = null;
-      try {
-        const fpBonus = process.env.INSIDE_TIP_P == null && ch.loc === flashpointOf().districtId
-          ? FLASHPOINT.INSIDE_TIP_BONUS_P : 0;
-        const tipP = ((process.env.INSIDE_TIP_P != null ? Number(process.env.INSIDE_TIP_P) : CRIME_SYNERGY.INSIDE_TIP_DROP_P) + fpBonus) * quietIntelMult;
-        if ((c.lvl >= CRIME_SYNERGY.INSIDE_TIP_MIN_CRIME_LVL || fireHit) && !hasActiveInsideTip(ch) && (fireHit || Math.random() < tipP)) {
-          const others = DISTRICTS.filter((d: DomainValue) => d.id !== ch.loc);
-          const targetDist = others[Math.floor(Math.random() * others.length)] || DISTRICTS[0];
-          const tipUntil = new Date(Date.now() + CRIME_SYNERGY.INSIDE_TIP_MS);
-          await client.query('UPDATE characters SET inside_tip_district=$2, inside_tip_until=$3 WHERE id=$1', [ch.id, targetDist.id, tipUntil]);
-          ch.inside_tip_district = targetDist.id;
-          ch.inside_tip_until = tipUntil;
-          insideTip = { districtId: targetDist.id, name: targetDist.name, expiresAt: tipUntil.toISOString() };
-        }
-      } catch { /* inside tip is non-blocking */ }
+      await withSavepoint(
+        client,
+        'crime_inside_tip',
+        async () => {
+          const fpBonus = process.env.INSIDE_TIP_P == null && ch.loc === flashpointOf().districtId
+            ? FLASHPOINT.INSIDE_TIP_BONUS_P : 0;
+          const tipP = ((process.env.INSIDE_TIP_P != null ? Number(process.env.INSIDE_TIP_P) : CRIME_SYNERGY.INSIDE_TIP_DROP_P) + fpBonus) * quietIntelMult;
+          if ((c.lvl >= CRIME_SYNERGY.INSIDE_TIP_MIN_CRIME_LVL || fireHit) && !hasActiveInsideTip(ch) && (fireHit || Math.random() < tipP)) {
+            const others = DISTRICTS.filter((d: DomainValue) => d.id !== ch.loc);
+            const targetDist = others[Math.floor(Math.random() * others.length)] || DISTRICTS[0];
+            const tipUntil = new Date(Date.now() + CRIME_SYNERGY.INSIDE_TIP_MS);
+            await client.query('UPDATE characters SET inside_tip_district=$2, inside_tip_until=$3 WHERE id=$1', [ch.id, targetDist.id, tipUntil]);
+            ch.inside_tip_district = targetDist.id;
+            ch.inside_tip_until = tipUntil;
+            insideTip = { districtId: targetDist.id, name: targetDist.name, expiresAt: tipUntil.toISOString() };
+          }
+        },
+        undefined,
+      );
       let hotLootResult: DomainValue = null;
       let turfMomentum = 0;
       let drugPulseSurge = false;
@@ -3182,40 +3222,57 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
         let sovDropBonus = 0;
         let numbersAuraBonus = 0;
         if (h.owned?.gangId && held.includes(ch.loc)) {
-          try {
-            const sovRow = (await client.query(
-              'SELECT tier, upkeep_at FROM sov_structures WHERE district_id=$1 AND gang_id=$2 LIMIT 1',
-              [ch.loc, h.owned.gangId],
-            )).rows[0];
-            if (sovRow && (nowMs - new Date(sovRow.upkeep_at).getTime() <= 3 * 86400_000)) {
-              sovDropBonus = Number(sovRow.tier || 1) >= 4 ? 0.15 : 0.10;
-            }
-          } catch { /* stronghold aura non-blocking */ }
+          await withSavepoint(
+            client,
+            'crime_sov_aura',
+            async () => {
+              const sovRow = (await client.query(
+                'SELECT tier, upkeep_at FROM sov_structures WHERE district_id=$1 AND gang_id=$2 LIMIT 1',
+                [ch.loc, h.owned.gangId],
+              )).rows[0];
+              if (sovRow && (nowMs - new Date(sovRow.upkeep_at).getTime() <= 3 * 86400_000)) {
+                sovDropBonus = Number(sovRow.tier || 1) >= 4 ? 0.15 : 0.10;
+              }
+            },
+            undefined,
+          );
         }
         if (h.owned?.gangId) {
-          try {
-            const trRow = (await client.query(
-              'SELECT kind, upkeep_at FROM territory_rackets WHERE district_id=$1 AND owner_gang=$2 LIMIT 1',
-              [ch.loc, h.owned.gangId],
-            )).rows[0];
-            if (trRow?.kind === 'numbers' && (nowMs - new Date(trRow.upkeep_at).getTime() < CONSTANTS.TERRITORY_UPKEEP_COLD_MS)) {
-              numbersAuraBonus = 0.05;
-            }
-          } catch { /* numbers aura non-blocking */ }
+          await withSavepoint(
+            client,
+            'crime_numbers_aura',
+            async () => {
+              const trRow = (await client.query(
+                'SELECT kind, upkeep_at FROM territory_rackets WHERE district_id=$1 AND owner_gang=$2 LIMIT 1',
+                [ch.loc, h.owned.gangId],
+              )).rows[0];
+              if (trRow?.kind === 'numbers' && (nowMs - new Date(trRow.upkeep_at).getTime() < CONSTANTS.TERRITORY_UPKEEP_COLD_MS)) {
+                numbersAuraBonus = 0.05;
+              }
+            },
+            undefined,
+          );
         }
         let pulseDropBonus = 0;
-        try {
-          const pulseRow = (await client.query(
-            'SELECT drug_dealt FROM district_pulse WHERE district=$1 AND price_block=$2',
-            [ch.loc, priceBlock(nowMs)],
-          )).rows[0];
-          if (Number(pulseRow?.drug_dealt || 0) >= 40) {
-            pulseDropBonus = 0.10;
-            drugPulseSurge = true;
-          }
-        } catch { /* district pulse non-blocking */ }
-        try {
-          hotLootResult = await rollLoudHotLoot(client, h, ch, {
+        await withSavepoint(
+          client,
+          'crime_district_pulse',
+          async () => {
+            const pulseRow = (await client.query(
+              'SELECT drug_dealt FROM district_pulse WHERE district=$1 AND price_block=$2',
+              [ch.loc, priceBlock(nowMs)],
+            )).rows[0];
+            if (Number(pulseRow?.drug_dealt || 0) >= 40) {
+              pulseDropBonus = 0.10;
+              drugPulseSurge = true;
+            }
+          },
+          undefined,
+        );
+        hotLootResult = await withSavepoint(
+          client,
+          'crime_hot_loot',
+          () => rollLoudHotLoot(client, h, ch, {
             level: postCrimeLvl,
             heat: Number(ch.heat || 0),
             crimeStreak: nextStreak,
@@ -3224,8 +3281,9 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
             dropBonus: ptBuff.hotLootDropBonus + eraBonus.districtHotLootBonus + sovDropBonus + numbersAuraBonus + pulseDropBonus + Math.max(0, crimeEstateBonuses.hotLootLuckMult - 1) + endgameFx.hotLootDropBonus + (synergyIds.has('arsonists_alibi') ? 0.25 : 0),
             extraPity: ptBuff.hotLootPityBonus + keepsakePity + endgameFx.hotLootPityBonus + (sparkNailed ? 1 : 0) + (lockPerfectBonus ? 1 : 0),
             nowMs,
-          });
-        } catch { /* hot loot is non-blocking */ }
+          }),
+          null,
+        );
         if (h.owned?.gangId) {
           const mTotal = await recordTurfMomentum(client, h.owned.gangId, ch.loc, 2);
           if (mTotal > 0) turfMomentum = 2;
@@ -3348,18 +3406,23 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
     if (ap.id === 'loud') {
       const keepsakePity = Math.max(0, Math.floor(Number(h.owned?.keepsakeBonuses?.extraHotLootPity || 0)));
       const endgameFx = endgameMilestonesOf(lvl);
-      try {
-        const pr = await rollLoudHotLoot(client, h, ch, {
-          level: lvl,
-          heat: Number(ch.heat || 0),
-          crimeStreak: 0,
-          isHuman,
-          won: false,
-          extraPity: keepsakePity + endgameFx.hotLootPityBonus,
-          nowMs,
-        });
-        hotLootFailPity = { pity: pr.pity, max: pr.pityMax, triggered: false };
-      } catch { /* hot loot pity is non-blocking */ }
+      await withSavepoint(
+        client,
+        'crime_hot_loot_pity',
+        async () => {
+          const pr = await rollLoudHotLoot(client, h, ch, {
+            level: lvl,
+            heat: Number(ch.heat || 0),
+            crimeStreak: 0,
+            isHuman,
+            won: false,
+            extraPity: keepsakePity + endgameFx.hotLootPityBonus,
+            nowMs,
+          });
+          hotLootFailPity = { pity: pr.pity, max: pr.pityMax, triggered: false };
+        },
+        undefined,
+      );
     }
     return { ok: true, success: false, approach: ap.id, jailSeconds: jailS, victim: mark, soldier,
       ...(hotLootFailPity ? { hotLootPity: hotLootFailPity } : {}),
@@ -3756,9 +3819,9 @@ export async function travel(ch: CharacterRecord, district: DomainValue, client:
     [ch.account_id],
   )).rows.length > 0;
   const keepsakeBonuses: WorldGraphKeepsakeBonuses = h.owned?.keepsakeBonuses
-    || await worldGraphKeepsakeBonusesOf(client, String(ch.account_id || '')).catch(() => NEUTRAL_KEEPSAKE_BONUSES);
+    || await withSavepoint(client, 'travel_keepsakes', () => worldGraphKeepsakeBonusesOf(client, String(ch.account_id || '')), NEUTRAL_KEEPSAKE_BONUSES);
   const travelKeepsakeMult = Math.max(0.5, Math.min(1, Number(keepsakeBonuses.travelFareMult || 1)));
-  const destStanding = await districtStandingOf(client, ch, String(district)).catch(() => null);
+  const destStanding = await withSavepoint(client, 'travel_standing', () => districtStandingOf(client, ch, String(district)), null);
   const standingDiscountPct = Math.max(0, Math.min(15, Number(destStanding?.perks?.travelDiscountPct || 0)));
   const standingTravelMult = Math.max(0.85, 1 - standingDiscountPct / 100);
   const fare = Math.max(1, Math.floor(CONSTANTS.TRAVEL_COST * (ord?.travelCostMult ?? 1) * (hasDistrictCurator ? 0.90 : 1) * travelKeepsakeMult * standingTravelMult));

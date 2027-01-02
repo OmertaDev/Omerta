@@ -5,12 +5,16 @@ import { generateInviteCode } from '../invites.ts';
 import { runLedgerInvariants, alertDrift, validateInvariantCheckpoint } from '../invariants.ts';
 import { TAX, withdrawTaxBps } from '../rules.ts';
 import * as A from '../auth.ts';
+import { voidAuctionsAtBan } from '../auction.ts';
 import * as Bank from '../bank.ts';
+import { cancelMainEventsAtDeath, wipeFighterAtDeath } from '../boxing.ts';
 import * as Brokers from '../brokers.ts';
 import * as Bonds from '../bonds.ts';
+import { checkpointCasinoOwnerRemoval } from '../casinorakeback.ts';
 import * as Chain from '../chain.ts';
 import * as ChainParams from '../chainparams.ts';
 import * as Community from '../community.ts';
+import { voidConvoysAtBan } from '../convoy.ts';
 import * as TokenHealth from '../tokenhealth.ts';
 import * as Desk from '../desk.ts';
 import * as DexBot from '../dexbot.ts';
@@ -27,9 +31,12 @@ import { opsEngagement } from '../engagement.ts';
 import * as Treasury from '../treasury.ts';
 import * as StockDeliver from '../stockdeliver.ts';
 import * as S from '../social.ts';
+import { refundPot } from '../social/contracts.ts';
 import { removeMember } from '../social/gangs.ts';
 import { preLockVictimDeathCharacters } from '../social/estate.ts';
+import { wipeRingAtDeath } from '../ring.ts';
 import { wipeSpeakeasyAtDeath } from '../speakeasy.ts';
+import { voidConcessionBidsAtBan } from '../syndicate.ts';
 import * as Store from '../store.ts';
 import * as Router from '../router.ts';
 import * as Vig from '../vig.ts';
@@ -70,7 +77,49 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        // Lock living character first (canonical characters -> accounts order) so ban cleanup never AB-BA deadlocks.
+        // Pre-lock living character + any external counterparties refunded during ban cleanup
+        // (boxing bettors, non-gang bounty contributors, guarded bodyguard principals) in canonical
+        // characters(id ASC) order BEFORE accounts so ban cleanup never AB-BA deadlocks.
+        const peekChar = (await client.query(
+          'SELECT id FROM characters WHERE account_id=$1 AND alive',
+          [accountId],
+        )).rows[0] as { id?: string } | undefined;
+        if (peekChar?.id) {
+          const cid = String(peekChar.id);
+          const [bettorRows, bountyContribRows, guardPrincipalRows, guardedCharRows] = await Promise.all([
+            client.query(
+              `SELECT DISTINCT bb.bettor_char AS cid
+                 FROM boxing_bets bb
+                 JOIN boxing_bouts o ON o.id = bb.bout_id
+                WHERE o.status='booked' AND (o.a_char=$1 OR o.b_char=$1) AND bb.bettor_char IS NOT NULL`,
+              [cid],
+            ),
+            client.query(
+              `SELECT DISTINCT contributor AS cid
+                 FROM bounty_contributors
+                WHERE target_character=$1 AND NOT funder_gang AND contributor <> 'HOUSE'`,
+              [cid],
+            ),
+            client.query(
+              'SELECT DISTINCT principal_id AS cid FROM bodyguard_escrow WHERE guard_id=$1',
+              [cid],
+            ),
+            client.query(
+              'SELECT id AS cid FROM characters WHERE guarded_by=$1 AND alive',
+              [cid],
+            ),
+          ]);
+          const lockCharIds = [...new Set([
+            cid,
+            ...bettorRows.rows.map((r: DomainValue) => String(r.cid)),
+            ...bountyContribRows.rows.map((r: DomainValue) => String(r.cid)),
+            ...guardPrincipalRows.rows.map((r: DomainValue) => String(r.cid)),
+            ...guardedCharRows.rows.map((r: DomainValue) => String(r.cid)),
+          ].filter(Boolean))].sort();
+          for (const lockId of lockCharIds) {
+            await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [lockId]);
+          }
+        }
         const livingChar = (await client.query(
           'SELECT id, name FROM characters WHERE account_id=$1 AND alive FOR UPDATE',
           [accountId],
@@ -85,6 +134,8 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
         await client.query('DELETE FROM alert_channels WHERE account_id=$1', [accountId]);
         await client.query('INSERT INTO bans (account_id, kind, reason, by_mod) VALUES ($1,$2,$3,$4)',
           [accountId, 'ban', reason || null, req.modOperator || 'mod']);
+        // R4-H7-010: Cancel queued $OMR withdrawals immediately at ban time (0-drift §10.4).
+        await Chain.cancelQueuedWithdrawalsForAccount(client, accountId);
 
         // Annul active dynasty marriages, consigliere ties & outbound vouches without penalizing innocent partners.
         await client.query('DELETE FROM dynasty_marriages WHERE account_a=$1 OR account_b=$1', [accountId]);
@@ -207,6 +258,10 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
           await client.query("UPDATE business_b2b_orders SET status='voided' WHERE id=$1", [r.id]);
         }
 
+        // R4-H7-012 / R4-H9-003: Cancel open consignments (refunding innocent bidders) and burn open $OMR/cash auction & concession bids (0-drift §10.4).
+        await voidAuctionsAtBan(client, accountId, livingChar?.id || null);
+        await voidConcessionBidsAtBan(client, accountId);
+
         if (livingChar?.id) {
           // Vacate family seat & trigger boss succession (or dissolve solo family).
           const gm = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [livingChar.id])).rows[0] as { gang_id?: string } | undefined;
@@ -216,6 +271,145 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
           // Release exclusive 1-per-district speakeasy slot.
           await wipeSpeakeasyAtDeath(client, livingChar.id);
           await client.query("UPDATE bleed_outs SET status='dead', resolved_at=now() WHERE victim_id=$1 AND status='bleeding'", [livingChar.id]);
+
+          // R4-H2-001: Purge banned character's open casino tickets & blackjack hands (stakes already booked in den_volume.profit; §10.4 0-drift).
+          await client.query('DELETE FROM numbers_tickets WHERE character_id=$1', [livingChar.id]);
+          await client.query('DELETE FROM fight_bets WHERE character_id=$1', [livingChar.id]);
+          await client.query('DELETE FROM track_bets WHERE character_id=$1', [livingChar.id]);
+          await client.query('DELETE FROM blackjack_hands WHERE character_id=$1', [livingChar.id]);
+
+          // R4-H2-002: Checkpoint casino rakeback index and remove banned character's businesses so living owners are never diluted.
+          await checkpointCasinoOwnerRemoval(client, livingChar.id);
+          await client.query('DELETE FROM businesses WHERE character_id=$1', [livingChar.id]);
+
+          // R4-H2-003: Cancel booked Main Events (refunding living bettors) and wipe banned fighter stable / vacate belt & callout.
+          await cancelMainEventsAtDeath(client, livingChar.id, null);
+          await wipeFighterAtDeath(client, livingChar.id);
+
+          // R4-H2-006: Clear active at-sea boat runs & rendezvous flags so banned boats cannot be farmed via piracy.
+          await client.query('DELETE FROM port_intercepts WHERE boat_id IN (SELECT id FROM boats WHERE character_id=$1)', [livingChar.id]);
+          await client.query(
+            'UPDATE boats SET run_until=NULL, run_route=NULL, run_hold=0, run_cost=0, run_escort=false, rendezvous=false WHERE character_id=$1',
+            [livingChar.id],
+          );
+
+          // R4-H2-009 / R4-H7-012 / R4-H9-003: Vacate/fold Ring Poker seats and burn escrowed stacks cleanly (§10.4 0-drift).
+          await wipeRingAtDeath(client, livingChar.id, { ledger: G.ledger, notify: G.notify } as unknown as DomainValue);
+
+          // R4-H7-012 / R4-H9-003: Forfeit active convoys and burn escrowed convoy_contracts fees (§10.4 0-drift).
+          await voidConvoysAtBan(client, livingChar.id);
+
+          // R4-H7-011 / R4-H9-003: Resolve active collateralized loans & open collateral_loan_requests (burning banned collateral without transferring to accomplices).
+          await Loans.settleLoansAtBan(client, livingChar.id);
+
+          // R4-H9-003: Cancel open Hot Loot listings and clear listed flag so banned items cannot be purchased post-ban.
+          const openHotListings = (await client.query(
+            "SELECT id FROM hot_loot_listings WHERE seller_character_id=$1 AND status='open' ORDER BY id ASC FOR UPDATE",
+            [livingChar.id],
+          )).rows;
+          if (openHotListings.length) {
+            await client.query(
+              "UPDATE hot_loot_listings SET status='cancelled', cancelled_at=now() WHERE seller_character_id=$1 AND status='open'",
+              [livingChar.id],
+            );
+            await client.query('UPDATE character_hot_loot SET listed=false WHERE character_id=$1 AND listed', [livingChar.id]);
+          }
+
+          // R4-H9-003: Forfeit banned principal's bodyguard_escrow and refund innocent principals guarded by the banned character (§10.4 0-drift).
+          const bgOwn = (await client.query('SELECT bonus FROM bodyguard_escrow WHERE principal_id=$1 FOR UPDATE', [livingChar.id])).rows[0];
+          if (bgOwn) {
+            const bAmt = Math.max(0, Math.floor(Number(bgOwn.bonus || 0)));
+            await client.query('DELETE FROM bodyguard_escrow WHERE principal_id=$1', [livingChar.id]);
+            if (bAmt > 0) {
+              await G.ledger(client, { characterId: null, currency: 'cash', amount: -bAmt, reason: 'bodyguard:escrow:death', counterparty: livingChar.id });
+            }
+          }
+          const bgGuarding = (await client.query(
+            'SELECT principal_id, bonus FROM bodyguard_escrow WHERE guard_id=$1 ORDER BY principal_id ASC FOR UPDATE',
+            [livingChar.id],
+          )).rows;
+          for (const row of bgGuarding) {
+            const bAmt = Math.max(0, Math.floor(Number(row.bonus || 0)));
+            await client.query('DELETE FROM bodyguard_escrow WHERE principal_id=$1', [row.principal_id]);
+            if (bAmt <= 0) continue;
+            const paidP = await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive RETURNING id', [row.principal_id, bAmt]);
+            if (paidP.rowCount) {
+              await G.ledger(client, { characterId: row.principal_id, currency: 'cash', amount: bAmt, reason: 'bodyguard:escrow:refund', counterparty: livingChar.id });
+            } else {
+              await G.ledger(client, { characterId: null, currency: 'cash', amount: -bAmt, reason: 'bodyguard:escrow:death', counterparty: livingChar.id });
+            }
+          }
+          await client.query('UPDATE characters SET guarded_by=NULL, guarded_until=NULL, guard_hits_left=0 WHERE guarded_by=$1', [livingChar.id]);
+
+          // Burn banned character's open War Book bets (§10.4 0-drift parity with runEstate).
+          const wbRows = (await client.query(
+            `SELECT b.id, b.amount FROM war_book_bets b
+               JOIN war_book_pools p ON p.id = b.pool_id
+              WHERE b.character_id=$1 AND p.status='open' FOR UPDATE OF b`,
+            [livingChar.id],
+          )).rows;
+          const wbBurn = wbRows.reduce((acc: number, r: DomainValue) => acc + Math.max(0, Math.floor(Number(r.amount || 0))), 0);
+          if (wbBurn > 0) {
+            await G.ledger(client, { characterId: null, currency: 'cash', amount: -wbBurn, reason: 'war_book:death', counterparty: livingChar.id });
+          }
+          for (const r of wbRows) {
+            await client.query('DELETE FROM war_book_bets WHERE id=$1', [r.id]);
+          }
+
+          // R4-H7-012: Refund innocent contributors on bounties targeting the banned player, and burn personal bounties posted by the banned player (§10.4 0-drift).
+          const targetPots = (await client.query(
+            'SELECT kind FROM bounties WHERE target_character=$1 ORDER BY kind ASC FOR UPDATE',
+            [livingChar.id],
+          )).rows;
+          for (const p of targetPots) {
+            await refundPot(client, livingChar.id, p.kind);
+          }
+          const remTargetBounty = Number((await client.query(
+            'SELECT COALESCE(SUM(amount),0) s FROM bounties WHERE target_character=$1',
+            [livingChar.id],
+          )).rows[0].s);
+          if (remTargetBounty > 0) {
+            await G.ledger(client, { currency: 'cash', amount: -remTargetBounty, reason: 'death:bounty', counterparty: livingChar.id });
+          }
+          await client.query('DELETE FROM bounties WHERE target_character=$1', [livingChar.id]);
+          await client.query('DELETE FROM bounty_contributors WHERE target_character=$1', [livingChar.id]);
+          await client.query('DELETE FROM bounty_gang_roster WHERE target_character=$1', [livingChar.id]);
+          await client.query('UPDATE bounties SET hitman=NULL, opens_at=NULL WHERE hitman=$1', [livingChar.id]);
+
+          const postedBounties = (await client.query(
+            `SELECT target_character, kind FROM bounty_contributors
+              WHERE contributor=$1 AND NOT funder_gang
+              ORDER BY target_character ASC, kind ASC`,
+            [livingChar.id],
+          )).rows;
+          for (const pb of postedBounties) {
+            const pot = (await client.query(
+              'SELECT amount FROM bounties WHERE target_character=$1 AND kind=$2 FOR UPDATE',
+              [pb.target_character, pb.kind],
+            )).rows[0];
+            const contrib = (await client.query(
+              'SELECT amount FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3 AND NOT funder_gang FOR UPDATE',
+              [pb.target_character, pb.kind, livingChar.id],
+            )).rows[0];
+            if (!contrib) continue;
+            const burnAmt = Math.max(0, Math.floor(Number(contrib.amount || 0)));
+            await client.query(
+              'DELETE FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND contributor=$3 AND NOT funder_gang',
+              [pb.target_character, pb.kind, livingChar.id],
+            );
+            if (pot) {
+              const rem = Math.max(0, Math.floor(Number(pot.amount || 0)) - burnAmt);
+              if (rem > 0) {
+                await client.query('UPDATE bounties SET amount=$3 WHERE target_character=$1 AND kind=$2', [pb.target_character, pb.kind, rem]);
+              } else {
+                await client.query('DELETE FROM bounties WHERE target_character=$1 AND kind=$2', [pb.target_character, pb.kind]);
+                await client.query('DELETE FROM bounty_gang_roster WHERE target_character=$1 AND kind=$2', [pb.target_character, pb.kind]);
+              }
+              if (burnAmt > 0) {
+                await G.ledger(client, { characterId: null, currency: 'cash', amount: -burnAmt, reason: 'death:bounty', counterparty: pb.target_character });
+              }
+            }
+          }
 
           // R3-H10-001: Forfeit open character-scoped cash & item escrows (0-drift §10.4).
           const openMktOrders = (await client.query(
@@ -566,7 +760,14 @@ export function register(app: DomainValue, { pool, auth, modAuth, closeAccountSo
       Desk.runDeskBuyback(pool, { ref: req.body?.ref, ethToSpend: req.body?.eth,
         priceEthPerOmr: req.body?.price, txHash: modRealTxHash(req) }));
     app.post('/v1/mod/bond/fund', { preHandler: modAuth }, async (req: DomainValue) => Bonds.fundBondTranche(pool, guardNumericInput(req.body?.omr, 'omr'))); // top up the tranche
-    app.post('/v1/mod/bond/offer', { preHandler: modAuth }, async (req: DomainValue) => Bonds.setBondOffering(pool, guardNumericInput(req.body?.omr, 'omr'), req.body?.day == null ? null : guardNumericInput(req.body.day, 'day')));
+    app.post('/v1/mod/bond/offer', { preHandler: modAuth }, async (req: DomainValue) => {
+      const rawDay = req.body?.day;
+      const day = rawDay == null ? null : parseNonNegInt(rawDay, 'day');
+      if (day != null && day > 2147483647) {
+        throw new G.GameError('day', 'day must be a valid INT4 day number.');
+      }
+      return Bonds.setBondOffering(pool, guardNumericInput(req.body?.omr, 'omr'), day);
+    });
     app.post('/v1/mod/bond/simulate', { preHandler: modAuth }, async (req: DomainValue) => // QA/comp until the paywall (the Store precedent)
       Bonds.recordBond(pool, { nonce: parseNonNegInt(req.body?.nonce, 'nonce'), accountId: req.body?.account, payer: req.body?.payer, principalEth: guardNumericInput(req.body?.principalEth, 'principalEth'), priceOmrPerEth: guardNumericInput(req.body?.price, 'price'), discountBps: guardNumericInput(req.body?.discountBps, 'discountBps'), txHash: modRealTxHash(req) }));
     app.post('/v1/mod/reserve/fund', { preHandler: modAuth }, async (req: DomainValue) => Chain.fundReserve(pool, guardNumericInput(req.body?.amount, 'amount')));

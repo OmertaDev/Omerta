@@ -2,56 +2,123 @@ import type { DbPool, DomainRow, DomainValue } from './types.ts';
 // src/push.js — WEB PUSH (so a returning player learns what happened while away, tab closed).
 import dns from 'node:dns/promises';
 import https from 'node:https';
-import type net from 'node:net';
+import net from 'node:net';
 import webpush from 'web-push';
 import { GameError } from './game.ts';
 import { dailyCaperSeedOf } from './caper.ts';
 import { businessOf, heistJobOf, primeTimeOf, weekOf } from './rules.ts';
 import { uid } from './social/shared.ts';
 
-export function isPrivateAddr(ip: DomainValue) {
-  const s = String(ip).toLowerCase().replace(/^\[|\]$/g, '');
-  if (s.includes(':')) {
-    if (s === '::1' || s === '::' || /^fe[89ab][0-9a-f]:/.test(s) || /^fe[cdef][0-9a-f]:/.test(s)
-      || /^f[cd][0-9a-f]{2}:/.test(s) || /^ff[0-9a-f]{2}:/.test(s)
-      || /^64:ff9b(?::[0-9a-f]{0,4})?:/.test(s) || /^2001:0*db8(?::|$)/.test(s)
-      || /^0*100:(?:0{0,4}:){0,3}:/.test(s) || /^0*100:0{1,4}:0{1,4}:0{1,4}:/.test(s)
-      || /^(?:0{1,4}:){5}(?:0{1,4}|ffff):/.test(s)
-      || s.startsWith('fc') || s.startsWith('fd') || s.startsWith('ff')
-      || s.startsWith('::ffff:')) {
-      if (s.startsWith('::ffff:')) {
-        let m = s.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-        if (m) return isPrivateAddr(m[1]);
-        m = s.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-        if (m) {
-          const hi = parseInt(m[1], 16), lo = parseInt(m[2], 16);
-          return isPrivateAddr(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
-        }
-        return true; // unparsed IPv4-mapped prefix fails closed
-      }
-      return true;
-    }
-    // Deprecated IPv4-compatible IPv6 (::/96, e.g. ::127.0.0.1 or ::7f00:1) — check embedded IPv4 or fail closed.
-    let compat = s.match(/^::(\d+\.\d+\.\d+\.\d+)$/);
-    if (compat) return isPrivateAddr(compat[1]);
-    compat = s.match(/^::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-    if (compat) {
-      const hi = parseInt(compat[1], 16), lo = parseInt(compat[2], 16);
-      return isPrivateAddr(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
-    }
-    if (/^0{0,4}(?::0{0,4}){0,5}:/.test(s) && s.startsWith('::')) return true;
-    return false;
+function parseIpv4(raw: string): [number, number, number, number] | null {
+  const parts = raw.split('.');
+  if (parts.length !== 4) return null;
+  const out: number[] = [];
+  for (const part of parts) {
+    if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return null;
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return null;
+    out.push(n);
   }
-  const o = s.split('.').map(Number);
-  if (o.length !== 4 || o.some((n: DomainValue) => !(Number.isInteger(n) && n >= 0 && n <= 255))) return true; // not clean IPv4 → refuse
+  return [out[0], out[1], out[2], out[3]];
+}
+
+function isPrivateIpv4(o: readonly [number, number, number, number]): boolean {
   return o[0] === 0 || o[0] === 127 || o[0] === 10 || o[0] >= 224
-    || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168)
-    || (o[0] === 169 && o[1] === 254) || (o[0] === 100 && o[1] >= 64 && o[1] <= 127)
-    // RFC 6890 special-use / benchmark / documentation ranges
+    || (o[0] === 172 && o[1] >= 16 && o[1] <= 31)
+    || (o[0] === 192 && o[1] === 168)
+    || (o[0] === 169 && o[1] === 254)
+    || (o[0] === 100 && o[1] >= 64 && o[1] <= 127)
+    // RFC 6890 special-use / 6to4 anycast / benchmark / documentation ranges
     || (o[0] === 192 && o[1] === 0 && (o[2] === 0 || o[2] === 2))
+    || (o[0] === 192 && o[1] === 88 && o[2] === 99)
     || (o[0] === 198 && (o[1] === 18 || o[1] === 19))
     || (o[0] === 198 && o[1] === 51 && o[2] === 100)
     || (o[0] === 203 && o[1] === 0 && o[2] === 113);
+}
+
+function parseIpv6ToBigInt(raw: string): bigint | null {
+  if (!raw || raw.includes('%')) return null; // fail closed on empty or zone-qualified IPv6
+  const halves = raw.split('::');
+  if (halves.length > 2) return null;
+  const parseSide = (side: string, allowEmbeddedV4: boolean): number[] | null => {
+    if (!side) return [];
+    const tokens = side.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (!tok) return null;
+      if (tok.includes('.')) {
+        if (!allowEmbeddedV4 || i !== tokens.length - 1) return null;
+        const v4 = parseIpv4(tok);
+        if (!v4) return null;
+        out.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+  let groups: number[];
+  if (halves.length === 1) {
+    const parsed = parseSide(halves[0], true);
+    if (!parsed || parsed.length !== 8) return null;
+    groups = parsed;
+  } else {
+    const left = parseSide(halves[0], false);
+    const right = parseSide(halves[1], true);
+    if (!left || !right || left.length + right.length >= 8) return null;
+    const fill = 8 - left.length - right.length;
+    groups = [...left, ...new Array<number>(fill).fill(0), ...right];
+  }
+  let val = 0n;
+  for (const h of groups) val = (val << 16n) | BigInt(h);
+  return val;
+}
+
+const IPV6_BLOCKED_CIDRS: ReadonlyArray<readonly [bigint, number]> = [
+  [0x00000000000000000000000000000000n, 96],  // ::/96 (covers ::/128, ::1/128, deprecated IPv4-compatible ::w.x.y.z)
+  [0x0000000000000000ffff000000000000n, 96],  // ::ffff:0:0:0/96 (RFC 2765 IPv4-translated)
+  [0x0064ff9b000000000000000000000000n, 96],  // 64:ff9b::/96 (RFC 6052 NAT64 well-known prefix)
+  [0x0064ff9b000100000000000000000000n, 48],  // 64:ff9b:1::/48 (RFC 8215 NAT64 local-use prefix)
+  [0x01000000000000000000000000000000n, 64],  // 100::/64 (RFC 6666 discard-only)
+  [0x20010000000000000000000000000000n, 32],  // 2001::/32 (RFC 4380 Teredo tunneling)
+  [0x20010002000000000000000000000000n, 48],  // 2001:2::/48 (RFC 5180 benchmarking)
+  [0x20010010000000000000000000000000n, 28],  // 2001:10::/28 (RFC 4843 deprecated ORCHID)
+  [0x20010020000000000000000000000000n, 28],  // 2001:20::/28 (RFC 7343 ORCHIDv2)
+  [0x20010db8000000000000000000000000n, 32],  // 2001:db8::/32 (RFC 3849 documentation)
+  [0x20020000000000000000000000000000n, 16],  // 2002::/16 (RFC 3056 6to4 tunneling)
+  [0x3fff0000000000000000000000000000n, 20],  // 3fff::/20 (RFC 9637 documentation)
+  [0xfc000000000000000000000000000000n, 7],   // fc00::/7 (RFC 4193 unique local addresses)
+  [0xfe800000000000000000000000000000n, 10],  // fe80::/10 (RFC 4291 link-local)
+  [0xfec00000000000000000000000000000n, 10],  // fec0::/10 (RFC 3879 deprecated site-local)
+  [0xff000000000000000000000000000000n, 8],   // ff00::/8 (RFC 4291 multicast)
+];
+
+function inCidr6(addr: bigint, prefix: bigint, prefixLen: number): boolean {
+  const shift = BigInt(128 - prefixLen);
+  return (addr >> shift) === (prefix >> shift);
+}
+
+export function isPrivateAddr(ip: DomainValue) {
+  const s = String(ip ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!s) return true;
+  if (s.includes(':')) {
+    const addr = parseIpv6ToBigInt(s);
+    if (addr === null) return true; // malformed IPv6 fails closed
+    // IPv4-mapped IPv6 (::ffff:0:0/96): recurse on embedded IPv4 address
+    if (inCidr6(addr, 0x00000000000000000000ffff00000000n, 96)) {
+      const v4 = Number(addr & 0xffffffffn);
+      return isPrivateIpv4([(v4 >>> 24) & 255, (v4 >>> 16) & 255, (v4 >>> 8) & 255, v4 & 255]);
+    }
+    for (const [prefix, len] of IPV6_BLOCKED_CIDRS) {
+      if (inCidr6(addr, prefix, len)) return true;
+    }
+    return false;
+  }
+  const o = parseIpv4(s);
+  if (!o) return true; // not clean IPv4 -> refuse
+  return isPrivateIpv4(o);
 }
 
 let configured = false;
@@ -139,16 +206,23 @@ interface PinnedPushAddr {
 
 async function resolvePinnedPushEndpoint(endpoint: DomainValue, { requireResolved = false } = {}): Promise<{ host: string; addrs: PinnedPushAddr[] } | null> {
   let host = '';
-  try { const u = new URL(endpoint); if (u.protocol !== 'https:') return null; host = u.hostname; } catch { return null; }
+  try {
+    const u = new URL(endpoint);
+    if (u.protocol !== 'https:') return null;
+    if (u.username || u.password) return null;
+    if (u.port && u.port !== '443') return null;
+    host = u.hostname;
+  } catch { return null; }
   const bare = host.replace(/^\[|\]$/g, '');
   const normalizedHost = bare.toLowerCase().replace(/\.+$/, '');
-  const isIpLiteral = bare.includes(':') || /^\d+\.\d+\.\d+\.\d+$/.test(bare);
-  if (!normalizedHost || normalizedHost === 'localhost' || normalizedHost.endsWith('.localhost')
+  const isIpLiteral = net.isIP(bare) !== 0
+    || bare.includes(':')
+    || /^\d+\.\d+\.\d+\.\d+$/.test(bare)
+    || /^\d+$/.test(normalizedHost)
+    || /^0x[0-9a-f]+$/i.test(normalizedHost);
+  if (isIpLiteral) return null;
+  if (!normalizedHost || !normalizedHost.includes('.') || normalizedHost === 'localhost' || normalizedHost.endsWith('.localhost')
     || normalizedHost.endsWith('.local') || normalizedHost.endsWith('.internal') || normalizedHost.endsWith('.home.arpa')) return null;
-  if (isIpLiteral) {
-    if (isPrivateAddr(bare)) return null;
-    return { host: normalizedHost, addrs: [{ address: bare, family: bare.includes(':') ? 6 : 4 }] };
-  }
   try {
     const rawAddrs = await dns.lookup(host, { all: true });
     if (!rawAddrs.length || rawAddrs.some((a: DomainValue) => isPrivateAddr(a.address))) return null;
@@ -210,10 +284,12 @@ export async function saveSubscription(pool: DbPool, accountId: DomainValue, sub
     if (existing.length >= MAX_PUSH_SUBS_PER_ACCOUNT && !existing.some((r: DomainValue) => r.endpoint === endpoint)) {
       throw new GameError('max_subs', `You can keep at most ${MAX_PUSH_SUBS_PER_ACCOUNT} push devices per account.`);
     }
+    // R4-H8-001: On a shared browser after logout, the Service Worker reuses the device's push
+    // endpoint for the newly signed-in account. Cleanly replace ownership + cryptographic keys so
+    // the prior account stops receiving pushes on this device without leaking cross-account state.
     const saved = (await db.query(
       `INSERT INTO push_subscriptions (id, account_id, endpoint, p256dh, auth) VALUES ($1,$2,$3,$4,$5)
-         ON CONFLICT (endpoint) DO UPDATE SET p256dh=$4, auth=$5
-         WHERE push_subscriptions.account_id=$2
+         ON CONFLICT (endpoint) DO UPDATE SET id=$1, account_id=$2, p256dh=$4, auth=$5, created_at=now()
          RETURNING id`,
       [uid(), accountId, endpoint, p256dh, auth],
     )).rows;

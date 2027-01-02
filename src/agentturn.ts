@@ -1,7 +1,7 @@
-import type { AccountPersistentRecord, CharacterRecord, DomainRow, DomainValue, OwnedState, Queryable } from './types.ts';
+import type { AccountPersistentRecord, CharacterRecord, DomainRow, DomainValue, OwnedState, PoolClientLike, Queryable } from './types.ts';
 // THE AGENT TURN — one compact, personalized observation for an autonomous player. Agent reads share
 import crypto from 'node:crypto';
-import { ASSETS, BLACK_MARKET, BOXING, BUSINESSES, CHARTERS, CLUES, COMBAT_MODS, COMMISSION, COMMISSION_ORDINANCES, COMMISSION_STIPEND, CONSTANTS, CONSUMABLES, CONVOY, CORNER, CRIMES, DISTRICTS, DISTRICT_DIARIES, DRUGS, DUELS, DYNASTY_CROWN, ESTATE, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HIGH_TIER_FATIGUE, HOT_LOOT_CONFIG, HOT_LOOT_UPGRADE, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, RACES, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, TERRITORY_RACKETS, TERRITORY_TYPES, TURF_SKIRMISH, UNDERWORLD, VAULT_FATIGUE, VESTS, WORLD, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, crimeFatigueMultOf, dayOf, disciplineLvlOf, drugOf, dynastyCrownCost, effHold, effSpeed, estateTierOf, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, hotLootUpgradeCostOf, houseAgentSqlCondition, kitchenOf, ladderFx, levelOf, loanOwed, loadoutInsuranceCostOf, makingsPriceOf, masteryLvlOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, territoryTierOf, tradeRankIdx, vaultFatigueMultOf, wealthSinkUtility, weekOf, worldNpcOf, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
+import { ASSETS, BANK_VAULT_FEE, BLACK_MARKET, BOXING, BUSINESSES, CHARTERS, CLUES, COMBAT_MODS, COMMISSION, COMMISSION_ORDINANCES, COMMISSION_STIPEND, CONSTANTS, CONSUMABLES, CONVOY, CORNER, CRIMES, DISTRICTS, DISTRICT_DIARIES, DRUGS, DUELS, DYNASTY_CROWN, ESTATE, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HIGH_TIER_FATIGUE, HOT_LOOT_CONFIG, HOT_LOOT_UPGRADE, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, PRIME_TIME, RACES, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, TERRITORY_RACKETS, TERRITORY_TYPES, TURF_SKIRMISH, UNDERWORLD, VAULT_FATIGUE, VESTS, WORLD, bankVaultFeeOf, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, crimeFatigueMultOf, dayOf, disciplineLvlOf, drugOf, dynastyCrownCost, effHold, effSpeed, estateTierOf, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, hotLootUpgradeCostOf, houseAgentSqlCondition, kitchenOf, ladderFx, levelOf, loanOwed, loadoutInsuranceCostOf, makingsPriceOf, masteryLvlOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, territoryTierOf, tradeRankIdx, vaultFatigueMultOf, wealthSinkUtility, weekOf, worldNpcOf, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
 import { cashAuctionBoard } from './auction.ts';
 import { activeOrdinance, seatedGangs } from './commission.ts';
 import { pactActive } from './diplomacy.ts';
@@ -118,7 +118,15 @@ function extractionState(acct: AccountPersistentRecord) {
 const CITY_BOARD_CACHE_TTL_MS = 5_000;
 const cityBoardCacheByPool = new WeakMap<object, Map<string, { exp: number; val: unknown }>>();
 
-async function cachedCityRead<T>(db: Queryable, key: string, loader: () => Promise<T>): Promise<T> {
+export function invalidateCityBoardCache(pool?: object | null, key?: string) {
+  if (!pool) return;
+  const map = cityBoardCacheByPool.get(pool);
+  if (!map) return;
+  if (key) map.delete(key);
+  else map.clear();
+}
+
+async function cachedCityRead<T>(db: Queryable, key: string, loader: () => Promise<T>, fresh = false): Promise<T> {
   const isPool = typeof (db as DomainValue)?.connect === 'function'
     && typeof (db as DomainValue)?.release !== 'function';
   if (!isPool || process.env.NODE_ENV !== 'production') return loader();
@@ -128,8 +136,10 @@ async function cachedCityRead<T>(db: Queryable, key: string, loader: () => Promi
     cityBoardCacheByPool.set(db as object, map);
   }
   const now = Date.now();
-  const hit = map.get(key);
-  if (hit && hit.exp > now) return hit.val as T;
+  if (!fresh) {
+    const hit = map.get(key);
+    if (hit && hit.exp > now) return hit.val as T;
+  }
   const val = await loader();
   map.set(key, { exp: now + CITY_BOARD_CACHE_TTL_MS, val });
   return val;
@@ -895,7 +905,8 @@ async function territoryActions(db: Queryable, ch: CharacterRecord, owned: Owned
           TURF_SKIRMISH.BOUNTY_MAX,
           Math.max(TURF_SKIRMISH.BOUNTY_MIN, Math.floor(curG * 0.15)),
         );
-        const estBounty = Number(picked.r.treasury || 0) >= bountyTarget ? bountyTarget : 0;
+        const holderTreas = Math.floor(Number(picked.r.treasury || 0));
+        const estBounty = holderTreas >= TURF_SKIRMISH.BOUNTY_MIN ? Math.min(holderTreas, bountyTarget) : 0;
         const isPriority = picked.contested || picked.overextended;
         actions.push(valued({
           id: `turf:skirmish:${picked.r.id}`, kind: 'turf_skirmish',
@@ -2228,7 +2239,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
             'SELECT 1 FROM family_war_ops WHERE truce_by=$1 AND truce_bps > 0 LIMIT 1',
             [own.gangId],
           ).catch(() => ({ rows: [] })),
-          () => cachedCityRead(db, 'commission:seats', () => seatedGangs(db).catch(() => [])),
+          () => cachedCityRead(db, 'commission:seats', () => seatedGangs(db).catch(() => []), Boolean(roundsSummary?.fresh)),
         ] as const);
         const curStip = curStipRes.rows[0] as { amount?: number } | undefined;
         const hasPendingTruce = trucePendingRes.rows.length > 0;
@@ -2695,6 +2706,7 @@ export function characterStateFingerprint(
     cb: Math.floor(Number(ch.cb || 0)),
     ammo: Math.floor(Number(ch.ammo || 0)),
     contraband: Math.floor(Number(ch.contraband || 0)),
+    shipment: Math.floor(Number(ch.shipment || 0)),
     tradeRep: Math.floor(Number(ch.trade_rep || 0)),
     path: ch.path || null,
     gun: ch.gun || null,
@@ -2703,6 +2715,7 @@ export function characterStateFingerprint(
     getaway: ch.getaway_car_id || null,
     will: ch.will_business_kind || null,
     welsher: Boolean(ch.welsher),
+    heistStandby: Boolean(ch.heist_standby),
     fpSlot: Number(ch.flashpoint_claimed_slot || 0),
     tipDist: ch.inside_tip_district || null,
     jail: ts(ch.jail_until),
@@ -2722,12 +2735,14 @@ export function characterStateFingerprint(
     heist: ts(ch.heist_at),
     soloHeist: ts(ch.solo_heist_at),
     crewHeist: ts(ch.crew_heist_at),
+    worldRaid: ts(ch.world_raid_at),
     shootCd: ts(ch.shoot_cd_until),
     cellblock: ts(ch.cellblock_until),
     activeAt: ts(ch.active_at),
     hole: ts(ch.hole_until),
     clueAt: ts(ch.clue_at),
     skirmish: ts(ch.skirmish_at),
+    loadoutInsured: ts((owned as DomainValue)?.tactical?.loadoutInsuredUntil ?? (ch as DomainValue).loadout_insured_until),
     ...(acct ? {
       policy: activePolicy,
       omr: Math.floor(Number(acct.omr || 0)),
@@ -2749,8 +2764,10 @@ export function characterStateFingerprint(
     ...(owned ? {
       skills: [...(owned.skills || [])].map(String).sort(),
       rackets: [...(owned.rackets || [])].map(String).sort(),
+      racketLevels: sortedNumericEntries(owned.racketLevels),
       assets: [...(owned.assets || [])].map(String).sort(),
       guns: [...(owned.guns || [])].map(String).sort(),
+      items: sortedNumericEntries(owned.items),
       cargo: sortedNumericEntries(owned.cargo),
       makings: sortedNumericEntries(owned.makings),
       stash: (owned.stash || [])
@@ -2766,6 +2783,19 @@ export function characterStateFingerprint(
       held: [...(owned.held || [])].map(String).sort(),
       estateTier: Math.floor(Number(owned.estateBonuses?.tier || 0)),
       galaActive: Boolean(owned.estateBonuses?.galaBuffActive),
+      speakeasy: owned.speakeasy
+        ? `${owned.speakeasy.district || ''}:${Number(owned.speakeasy.tier || 0)}:${owned.speakeasy.cellarBoostActive ? 1 : 0}:${Number(owned.speakeasy.cellarUnits || 0)}:${owned.speakeasy.raidRisk ? 1 : 0}:${Number(owned.speakeasy.shutSeconds || 0) > 0 ? 1 : 0}`
+        : null,
+      boats: Array.isArray((owned as DomainValue).boats)
+        ? ((owned as DomainValue).boats as Array<{ id?: string; kind?: string; run_route?: string; run_until?: string | number | Date }>)
+          .map((b) => `${b.id || ''}:${b.kind || ''}:${b.run_route || ''}:${ts(b.run_until)}`)
+          .sort()
+        : [],
+      diaries: Array.isArray(owned.diaries)
+        ? (owned.diaries as Array<{ district?: string; tier?: string }>)
+          .map((d) => `${d.district || ''}:${d.tier || ''}`)
+          .sort()
+        : [],
       cars: (owned.cars || [])
         .map((c: { id?: string; listed?: boolean; pledged?: boolean; dmg?: number }) =>
           `${c.id || ''}:${c.listed ? 1 : 0}:${c.pledged ? 1 : 0}:${Math.floor(Number(c.dmg || 0))}`)
@@ -2773,12 +2803,12 @@ export function characterStateFingerprint(
       hlEq: (owned.hotLootEquipped || []).map((x: { id?: string; upgrade_level?: number }) => `${x.id}:${Number(x.upgrade_level || 0)}`).sort(),
       hlUn: sortedNumericEntries(owned.hotLootUnequipped),
       biz: (owned.businesses || [])
-        .map((b: { id?: string; kind?: string; tier?: number; upkeepOwed?: number; cold?: boolean }) =>
-          `${b.id || b.kind || ''}:${Number(b.tier || 1)}:${Math.floor(Number(b.upkeepOwed || 0))}:${b.cold ? 1 : 0}`)
+        .map((b: { id?: string; kind?: string; tier?: number; upkeepOwed?: number; cold?: boolean; raidRisk?: boolean; torched?: boolean; stocked?: boolean }) =>
+          `${b.id || b.kind || ''}:${Number(b.tier || 1)}:${Math.floor(Number(b.upkeepOwed || 0))}:${b.cold ? 1 : 0}:${b.raidRisk ? 1 : 0}:${b.torched ? 1 : 0}:${b.stocked ? 1 : 0}`)
         .sort(),
       rms: [...(owned.roadMilestonesClaimed || [])].map(Number).sort((a, b) => a - b),
       tac: owned.tactical
-        ? `${owned.tactical.hotBurnerId || ''}:${ts(owned.tactical.hotBurnerUntil)}:${owned.tactical.hotBurnerJobsLeft ?? ''}:${Number(owned.tactical.hotLootPity || 0)}`
+        ? `${owned.tactical.hotBurnerId || ''}:${ts(owned.tactical.hotBurnerUntil)}:${owned.tactical.hotBurnerJobsLeft ?? ''}:${Number(owned.tactical.hotLootPity || 0)}:${ts((owned.tactical as DomainValue).loadoutInsuredUntil)}`
         : '',
     } : {}),
   })).digest('hex').slice(0, 32);
@@ -2812,6 +2842,7 @@ export function characterStructuralFingerprint(
     cb: Math.floor(Number(ch.cb || 0)),
     ammo: Math.floor(Number(ch.ammo || 0)),
     contraband: Math.floor(Number(ch.contraband || 0)),
+    shipment: Math.floor(Number(ch.shipment || 0)),
     tradeRep: Math.floor(Number(ch.trade_rep || 0)),
     path: ch.path || null,
     gun: ch.gun || null,
@@ -2820,6 +2851,7 @@ export function characterStructuralFingerprint(
     getaway: ch.getaway_car_id || null,
     will: ch.will_business_kind || null,
     welsher: Boolean(ch.welsher),
+    heistStandby: Boolean(ch.heist_standby),
     fpSlot: Number(ch.flashpoint_claimed_slot || 0),
     tipDist: ch.inside_tip_district || null,
     jail: ts(ch.jail_until),
@@ -2839,12 +2871,14 @@ export function characterStructuralFingerprint(
     heist: ts(ch.heist_at),
     soloHeist: ts(ch.solo_heist_at),
     crewHeist: ts(ch.crew_heist_at),
+    worldRaid: ts(ch.world_raid_at),
     shootCd: ts(ch.shoot_cd_until),
     cellblock: ts(ch.cellblock_until),
     activeAt: ts(ch.active_at),
     hole: ts(ch.hole_until),
     clueAt: ts(ch.clue_at),
     skirmish: ts(ch.skirmish_at),
+    loadoutInsured: ts((owned as DomainValue)?.tactical?.loadoutInsuredUntil ?? (ch as DomainValue).loadout_insured_until),
     ...(acct ? {
       policy: activePolicy,
       omr: Math.floor(Number(acct.omr || 0)),
@@ -2866,8 +2900,10 @@ export function characterStructuralFingerprint(
     ...(owned ? {
       skills: [...(owned.skills || [])].map(String).sort(),
       rackets: [...(owned.rackets || [])].map(String).sort(),
+      racketLevels: sortedNumericEntries(owned.racketLevels),
       assets: [...(owned.assets || [])].map(String).sort(),
       guns: [...(owned.guns || [])].map(String).sort(),
+      items: sortedNumericEntries(owned.items),
       cargo: sortedNumericEntries(owned.cargo),
       makings: sortedNumericEntries(owned.makings),
       stash: (owned.stash || [])
@@ -2883,6 +2919,19 @@ export function characterStructuralFingerprint(
       held: [...(owned.held || [])].map(String).sort(),
       estateTier: Math.floor(Number(owned.estateBonuses?.tier || 0)),
       galaActive: Boolean(owned.estateBonuses?.galaBuffActive),
+      speakeasy: owned.speakeasy
+        ? `${owned.speakeasy.district || ''}:${Number(owned.speakeasy.tier || 0)}:${owned.speakeasy.cellarBoostActive ? 1 : 0}:${Number(owned.speakeasy.cellarUnits || 0)}:${owned.speakeasy.raidRisk ? 1 : 0}:${Number(owned.speakeasy.shutSeconds || 0) > 0 ? 1 : 0}`
+        : null,
+      boats: Array.isArray((owned as DomainValue).boats)
+        ? ((owned as DomainValue).boats as Array<{ id?: string; kind?: string; run_route?: string; run_until?: string | number | Date }>)
+          .map((b) => `${b.id || ''}:${b.kind || ''}:${b.run_route || ''}:${ts(b.run_until)}`)
+          .sort()
+        : [],
+      diaries: Array.isArray(owned.diaries)
+        ? (owned.diaries as Array<{ district?: string; tier?: string }>)
+          .map((d) => `${d.district || ''}:${d.tier || ''}`)
+          .sort()
+        : [],
       cars: (owned.cars || [])
         .map((c: { id?: string; listed?: boolean; pledged?: boolean; dmg?: number }) =>
           `${c.id || ''}:${c.listed ? 1 : 0}:${c.pledged ? 1 : 0}:${Math.floor(Number(c.dmg || 0))}`)
@@ -2890,12 +2939,12 @@ export function characterStructuralFingerprint(
       hlEq: (owned.hotLootEquipped || []).map((x: { id?: string; upgrade_level?: number }) => `${x.id}:${Number(x.upgrade_level || 0)}`).sort(),
       hlUn: sortedNumericEntries(owned.hotLootUnequipped),
       biz: (owned.businesses || [])
-        .map((b: { id?: string; kind?: string; tier?: number; cold?: boolean }) =>
-          `${b.id || b.kind || ''}:${Number(b.tier || 1)}:${b.cold ? 1 : 0}`)
+        .map((b: { id?: string; kind?: string; tier?: number; cold?: boolean; raidRisk?: boolean; torched?: boolean; stocked?: boolean }) =>
+          `${b.id || b.kind || ''}:${Number(b.tier || 1)}:${b.cold ? 1 : 0}:${b.raidRisk ? 1 : 0}:${b.torched ? 1 : 0}:${b.stocked ? 1 : 0}`)
         .sort(),
       rms: [...(owned.roadMilestonesClaimed || [])].map(Number).sort((a, b) => a - b),
       tac: owned.tactical
-        ? `${owned.tactical.hotBurnerId || ''}:${ts(owned.tactical.hotBurnerUntil)}:${owned.tactical.hotBurnerJobsLeft ?? ''}:${Number(owned.tactical.hotLootPity || 0)}`
+        ? `${owned.tactical.hotBurnerId || ''}:${ts(owned.tactical.hotBurnerUntil)}:${owned.tactical.hotBurnerJobsLeft ?? ''}:${Number(owned.tactical.hotLootPity || 0)}:${ts((owned.tactical as DomainValue).loadoutInsuredUntil)}`
         : '',
     } : {}),
   })).digest('hex').slice(0, 32);
@@ -2918,15 +2967,29 @@ export function fastPathResourcesMatch(ch: CharacterRecord, verified: DomainRow 
   const energyFloor = Number(res.energyFloor || 0);
   const healthFloor = Number(res.healthFloor || 0);
   const heatCeil = Number(res.heatCeil ?? 100);
-  const maxPassiveCash = Math.max(10_000, Math.floor(cashFloor * 0.02));
-  const maxPassiveBankUp = Math.max(5_000, Math.floor(bankFloor * 0.01));
-  const maxVaultFeeDrop = Math.max(2_000, Math.floor(bankFloor * 0.002));
+  const ageMin = ageMs / 60_000;
+  // Bound passive accrual deltas strictly by elapsed time and live vault-fee / regen rules.
+  const maxPassiveCash = Math.ceil(1_000 + 3_000 * (ageMs / 25_000));
+  const effBankPrincipal = Math.min(bankFloor, CONSTANTS.BANK_TAPER_ABOVE)
+    + Math.max(0, bankFloor - CONSTANTS.BANK_TAPER_ABOVE) * CONSTANTS.BANK_TAPER_KEEP;
+  const bankInterestMax = Math.max(
+    0,
+    effBankPrincipal * Math.expm1(CONSTANTS.BANK_RATE * Math.min(25_000, ageMs + 5_000) / CONSTANTS.BANK_PERIOD_MS),
+  );
+  const maxPassiveBankUp = Math.max(250, Math.ceil(bankInterestMax) + 250);
+  const maxVaultFeeDrop = bankFloor > BANK_VAULT_FEE.ABOVE
+    ? Math.ceil(bankVaultFeeOf(bankFloor, Math.min(25_000, ageMs + 5_000), 0)) + 2
+    : 0;
+  const maxPassiveNerveUp = Math.ceil(ageMin * 6) + 2;
+  const maxPassiveEnergyUp = Math.ceil(ageMin * 6) + 2;
+  const maxPassiveHealthUp = Math.ceil(ageMin * 40) + 2;
+  const maxPassiveHeatDown = Math.ceil(ageMin * 6) + 2;
   if (cash < cashFloor || cash > cashFloor + maxPassiveCash) return false;
   if (bank < bankFloor - maxVaultFeeDrop || bank > bankFloor + maxPassiveBankUp) return false;
-  if (nerve < nerveFloor || nerve > nerveFloor + 5) return false;
-  if (energy < energyFloor || energy > energyFloor + 5) return false;
-  if (health < healthFloor) return false;
-  if (heat > heatCeil + 1) return false;
+  if (nerve < nerveFloor || nerve > nerveFloor + maxPassiveNerveUp) return false;
+  if (energy < energyFloor || energy > energyFloor + maxPassiveEnergyUp) return false;
+  if (health < healthFloor || health > healthFloor + maxPassiveHealthUp) return false;
+  if (heat > heatCeil + 1 || heat < heatCeil - maxPassiveHeatDown) return false;
   if (rapStageOf(ch.heat_exposure, ch.indicted_at) !== String(res.lawStage || '')) return false;
   return true;
 }
@@ -3645,24 +3708,30 @@ async function hotLootAndActivityActions(
     return out;
   };
 
-  // 3. Prime Time Siege — join active city siege window once per window (honor nights for agents).
+  // 3. Prime Time Siege — join active city siege window once per account/day (honor nights for agents).
   const loadPrimeTime = async () => {
     const out: DomainValue[] = [];
     if (!blocked && !witproActive(ch)) {
       const pt = primeTimeStatusNow();
       if (pt.live && pt.pt?.mechanic === 'siege' && lvl >= 5 && !(acct?.agent_flag && pt.pt.mode === 'value')) {
         const already = (await db.query(
-          'SELECT 1 FROM primetime_rally WHERE day=$1 AND character_id=$2',
-          [pt.pt.day, ch.id],
+          `SELECT 1 FROM primetime_rally WHERE day=$1 AND character_id=$2
+           UNION ALL
+           SELECT 1 FROM account_daily_claims WHERE account_id=$3 AND day=$1 AND scope='primetime' AND claim_id='siege'
+           LIMIT 1`,
+          [pt.pt.day, ch.id, ch.account_id],
         )).rows.length > 0;
         if (!already) {
+          const siegeCash = pt.pt.mode === 'value' && !acct?.agent_flag ? Number(PRIME_TIME.SIEGE_CASH || 0) : 0;
           out.push(valued({
             id: 'primetime:siege:join', kind: 'primetime_siege_join',
             label: `Join Prime Time City Siege (${pt.pt.title || 'Siege'})`,
             method: 'POST', path: '/v1/primetime/siege', body: {}, executable: true,
-            cost: {}, reward: { cash: 2500, respect: 3 }, risk: { level: 'none' },
-          }, { cash: 2500, respect: 3, confidence: 0.95,
-            basis: 'Joins live Prime Time City Siege window for bonus payout and Tip-Off pity.' }));
+            cost: {}, reward: { cash: siegeCash, respect: 3 }, risk: { level: 'none' },
+          }, { cash: siegeCash, respect: 3, confidence: 0.95,
+            basis: siegeCash > 0
+              ? 'Joins live Prime Time City Siege window for bonus payout and Tip-Off pity.'
+              : 'Joins live Honor Prime Time City Siege window for title prestige, respect, and Tip-Off pity.' }));
         }
       }
     }
@@ -4142,6 +4211,29 @@ export function isCapoSpendCappedKind(kind: unknown): boolean {
   return Boolean(k) && !CAPO_SPEND_EXEMPT_KINDS.has(k);
 }
 
+export async function recordCapoDirectiveSpend(
+  client: PoolClientLike,
+  accountId: string,
+  actionKind: unknown,
+  actualCashSpent: number,
+  fallbackCostCash = 0,
+): Promise<number> {
+  if (!isCapoSpendCappedKind(actionKind)) return 0;
+  const actual = Number.isFinite(actualCashSpent) && actualCashSpent > 0 ? actualCashSpent : 0;
+  const fallback = Number.isFinite(fallbackCostCash) && fallbackCostCash > 0 ? fallbackCostCash : 0;
+  const spent = Math.max(0, Math.floor(actual > 0 ? actual : fallback));
+  if (spent <= 0) return 0;
+  await client.query(
+    `UPDATE capo_directives
+        SET spent_today = CASE WHEN spent_day = $2 THEN spent_today + $3 ELSE $3 END,
+            spent_day = $2,
+            updated_at = now()
+      WHERE account_id = $1`,
+    [accountId, dayOf(), spent],
+  );
+  return spent;
+}
+
 class CapoDiscretionaryKindSet extends Set<string> {
   override has(kind: string): boolean {
     return isCapoSpendCappedKind(kind);
@@ -4222,7 +4314,7 @@ function applyCapoDirectives(actions: DomainValue[], directives: DomainRow | nul
   return out;
 }
 
-export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: AccountPersistentRecord, owned: OwnedState, { onlineAccounts = [], compact = false }: DomainValue = {}) {
+export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: AccountPersistentRecord, owned: OwnedState, { onlineAccounts = [], compact = false, fresh = false }: DomainValue = {}) {
   const sheet = view(ch, acct, owned);
   const activePolicy = policyOf(acct);
   const isPool = typeof (db as DomainValue)?.connect === 'function'
@@ -4328,7 +4420,7 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
       vaultHitCounts,
     ] = await Promise.all([
       loadTurnScalars(),
-      cachedCityRead(db, 'commission:ordinance', () => activeOrdinance(db)),
+      cachedCityRead(db, 'commission:ordinance', () => activeOrdinance(db), Boolean(fresh)),
       convoyPromise,
       loanPromise,
       marketPromise,
@@ -4421,6 +4513,7 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     owned,
     cargoCap: Number(sheet.cargoCap || 0),
     travelFare,
+    fresh: Boolean(fresh),
   });
   const loadProgression = () => progressionActions(db, ch, owned, activePolicy, acct, sheet, hasTimedLoop, travelFare);
   let exploration: DomainValue;

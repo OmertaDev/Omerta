@@ -2,7 +2,8 @@ import type { ActionContext, CharacterRecord, DomainValue, Queryable } from './t
 // Player knowledge belongs to the account; observations describe one character at one moment.
 import { GameError } from './game.ts';
 import { hasContact } from './contacts.ts';
-import { levelOf, jailed, hospitalized } from './rules.ts';
+import { levelOf, jailed, hospitalized, inHole, safeHoused, witproActive } from './rules.ts';
+import { sleepWindowActive } from './social/shared.ts';
 
 function publicIntel(row: DomainValue) {
   if (!row) return null;
@@ -157,11 +158,14 @@ export async function playerIntelBoard(q: Queryable, ch: CharacterRecord) {
     known.set(contact.id, { id: contact.id, name: contact.name, npc: !!contact.is_npc,
       source: 'phone', sourceName: null, observedAt: contact.met_at, learnedAt: contact.met_at });
   }
-  if (!jailed(ch) && !hospitalized(ch)) {
+  if (!jailed(ch) && !hospitalized(ch) && !safeHoused(ch) && !witproActive(ch)) {
     const nearby = (await q.query(
       `SELECT id, is_npc FROM characters WHERE alive AND loc=$1 AND id<>$2
         AND (jail_until IS NULL OR jail_until<=now())
-        AND (hosp_until IS NULL OR hosp_until<=now()) ORDER BY id LIMIT 200`, [ch.loc, ch.id])).rows;
+        AND (hosp_until IS NULL OR hosp_until<=now())
+        AND (safe_until IS NULL OR safe_until<=now())
+        AND (witpro_until IS NULL OR witpro_until<=now())
+        AND (sleep_until IS NULL OR sleep_until<=now()) ORDER BY id LIMIT 200`, [ch.loc, ch.id])).rows;
     for (const stranger of nearby) {
       if (known.has(stranger.id)) known.get(stranger.id).nearby = true;
       else known.set(stranger.id, { id: stranger.id, name: null, npc: !!stranger.is_npc, nearby: true });
@@ -184,6 +188,7 @@ export async function playerIntelBoard(q: Queryable, ch: CharacterRecord) {
 }
 
 export async function sharePlayerIntel(ch: CharacterRecord, recipientId: DomainValue, targetId: DomainValue, q: Queryable, h: ActionContext) {
+  if (inHole(ch)) throw new GameError('hole', "You're in the hole — no sharing intel from solitary.");
   const recipient = (await q.query('SELECT id, account_id FROM characters WHERE id=$1 AND alive', [recipientId])).rows[0];
   if (!recipient) throw new GameError('gone', 'Nobody answers that number.');
   if (recipient.account_id === ch.account_id) throw new GameError('self', 'You already have your own notes.');
@@ -218,11 +223,14 @@ export async function sharePlayerIntel(ch: CharacterRecord, recipientId: DomainV
   return { ok: true, op: 'intel_share', intel: { ...intel, source: 'gossip', sourceName: ch.name } };
 }
 
-export async function meetPlayer(ch: CharacterRecord, victim: CharacterRecord) {
+export async function meetPlayer(ch: CharacterRecord, victim: CharacterRecord, _client?: Queryable, h?: ActionContext) {
   if (ch.id === victim.id) throw new GameError('self', "You already know yourself.");
   if (jailed(ch)) throw new GameError('jailed', 'No introductions from a cell.');
   if (hospitalized(ch)) throw new GameError('hosp', "You're in no shape to meet anyone.");
-  if (!victim.alive || jailed(victim) || hospitalized(victim) || victim.loc !== ch.loc)
+  if (safeHoused(ch)) throw new GameError('safe', "No introductions from a safehouse — surface first.");
+  if (witproActive(ch)) throw new GameError('witpro', "No introductions while under marshal protection.");
+  if (!victim.alive || jailed(victim) || hospitalized(victim) || safeHoused(victim) || witproActive(victim)
+    || sleepWindowActive(victim, h?.victimAcct) || victim.loc !== ch.loc)
     throw new GameError('unavailable', 'They are not here to meet.');
   return { ok: true, op: 'intel_meet', met: observation(victim) };
 }

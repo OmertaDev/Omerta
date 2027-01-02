@@ -4,6 +4,7 @@ import type { DomainValue, PoolClientLike } from './types.ts';
 // Indices are text-serialized rational numbers so neither driver Number coercion nor repeated
 // division can lose fractional claims. The denominator is reduced after every checkpoint.
 import { CASINO } from './rules.ts';
+import { withSavepoint } from './db.ts';
 
 const fraction = (n: DomainValue, d: DomainValue = 1n) => {
   let a = n < 0n ? -n : n, b = d;
@@ -26,7 +27,17 @@ export async function checkpointCasinoRakeback(client: PoolClientLike) {
     'SELECT total, rake_index, rake_checkpoint_volume, rake_legacy_owners FROM den_volume WHERE id=1 FOR UPDATE',
   )).rows[0];
   const volume = Number(row.total);
-  const owners = Number((await client.query("SELECT COUNT(*) n FROM businesses WHERE kind='casino'")).rows[0].n);
+  const liveCount = await withSavepoint(
+    client,
+    'rakeback_live_owners',
+    async () => Number((await client.query(
+      "SELECT COUNT(*) n FROM businesses b JOIN characters c ON c.id = b.character_id AND c.alive WHERE b.kind='casino'",
+    )).rows[0].n),
+    null as number | null,
+  );
+  const owners = liveCount !== null
+    ? liveCount
+    : Number((await client.query("SELECT COUNT(*) n FROM businesses WHERE kind='casino'")).rows[0].n);
   const initialized = row.rake_checkpoint_volume !== null && row.rake_checkpoint_volume !== undefined;
   const previous = initialized ? Number(row.rake_checkpoint_volume) : volume;
   const legacyOwners = initialized ? Number(row.rake_legacy_owners) : owners;

@@ -117,6 +117,7 @@ contract SettlementGasPool is Ownable2Step, Pausable, ReentrancyGuard {
     uint256 public totalCreditsWithdrawn;
 
     error ZeroAddress();
+    error InvalidRecipient();
     error ZeroValue();
     error ZeroId();
     error InvalidOverhead();
@@ -266,6 +267,8 @@ contract SettlementGasPool is Ownable2Step, Pausable, ReentrancyGuard {
     }
 
     receive() external payable {
+        if (msg.value == 0) revert ZeroValue();
+        if (_reentrancyGuardEntered()) revert ReentrancyGuardReentrantCall();
         _recordContribution(bytes32(0));
     }
 
@@ -324,10 +327,12 @@ contract SettlementGasPool is Ownable2Step, Pausable, ReentrancyGuard {
     /// @notice Allows smart-contract executors without receive() to withdraw their own credit safely.
     function withdrawCreditTo(address payable recipient) external nonReentrant returns (uint256 amount) {
         if (recipient == address(0)) revert ZeroAddress();
+        if (recipient == address(this)) revert InvalidRecipient();
         return _withdrawCredit(recipient);
     }
 
     function _withdrawCredit(address payable recipient) private returns (uint256 amount) {
+        if (recipient == address(this)) revert InvalidRecipient();
         amount = credits[msg.sender];
         if (amount == 0) revert NoCredit();
 
@@ -615,6 +620,7 @@ contract SettlementGasPool is Ownable2Step, Pausable, ReentrancyGuard {
 
     function _recordContribution(bytes32 memo) private {
         if (msg.value == 0) revert ZeroValue();
+        if (msg.sender == address(this)) revert InvalidRecipient();
         if (retired) revert PoolRetired();
         emit ContributionReceived(msg.sender, msg.value, memo, address(this).balance, unreservedBalance());
     }

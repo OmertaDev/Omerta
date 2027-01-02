@@ -12,6 +12,7 @@ import * as Callbacks from '../callbacks.ts';
 interface CrewRouteDeps {
   pool: DbPool;
   auth: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+  closeAccountSockets?: (accountId: string, code: number, reason: string) => void;
 }
 
 type RouteReq = FastifyRequest<{ Params: Record<string, string>; Body?: Record<string, unknown> }>;
@@ -37,7 +38,7 @@ async function rejectNulInput(req: FastifyRequest): Promise<void> {
   }
 }
 
-export function register(rawApp: FastifyInstance, { pool, auth }: CrewRouteDeps) {
+export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSockets }: CrewRouteDeps) {
   const app = rawApp as unknown as TypedRouteApp;
   const authed = [auth, rejectNulInput];
 
@@ -116,13 +117,29 @@ export function register(rawApp: FastifyInstance, { pool, auth }: CrewRouteDeps)
   });
   app.post('/v1/crew/decline/:crewId', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike) => Crew.declineInvite(ch, req.params.crewId, client)));
-  app.post('/v1/crew/leave', { preHandler: authed }, async (req) =>
-    G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.leaveCrew(ch, client, h),
-      Crew.CREW_FIRST_CHARACTER_LOCKS));
-  app.delete('/v1/crew/member/:characterId', { preHandler: authed }, async (req) =>
-    G.withCharacter(pool, subOf(req),
+  app.post('/v1/crew/leave', { preHandler: authed }, async (req) => {
+    const sub = subOf(req);
+    const r = await G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.leaveCrew(ch, client, h),
+      Crew.CREW_FIRST_CHARACTER_LOCKS);
+    closeAccountSockets?.(sub, 4009, 'crew_changed');
+    return r;
+  });
+  app.delete('/v1/crew/member/:characterId', { preHandler: authed }, async (req) => {
+    const r = await G.withCharacter(pool, subOf(req),
       (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.kickMember(ch, req.params.characterId, client, h),
-      Crew.CREW_FIRST_CHARACTER_LOCKS));
+      Crew.CREW_FIRST_CHARACTER_LOCKS);
+    try {
+      const tid = req.params.characterId;
+      if (tid && closeAccountSockets) {
+        const acc = (await pool.query('SELECT account_id FROM characters WHERE id=$1', [tid])).rows[0];
+        if (acc?.account_id) closeAccountSockets(String(acc.account_id), 4009, 'crew_changed');
+      }
+    } catch (e: unknown) {
+      const errCode = (e as { code?: unknown } | null)?.code;
+      console.error('crew kick socket-close (post-commit, non-fatal)', errCode || e);
+    }
+    return r;
+  });
   app.post('/v1/crew/target', { preHandler: authed }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Crew.setCrewTarget(ch, req.body?.name, req.body?.kind, client, h)));
   app.delete('/v1/crew/target', { preHandler: authed }, async (req) =>

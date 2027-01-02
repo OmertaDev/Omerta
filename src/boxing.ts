@@ -8,6 +8,7 @@ import { estateBonusesOf } from './estate.ts';
 import { wearItemDurability } from './items.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { districtSpeakeasySportBonus } from './speakeasy.ts';
+import { assertNotColludingPair, collusionReasonBetween } from './casino.ts';
 import { sleepWindowActive } from './social/shared.ts';
 import { BOXING, UNDERWORLD, boxerRankOf, boxerLegendOf, npcBoxerOf, levelOf, pathFx, statPerksOf, jailed, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, hasMasteryUnlock } from './rules.ts';
 
@@ -276,7 +277,15 @@ const bumpLegend = async (client: PoolClientLike, accountId: DomainValue) => {
   return client.query('UPDATE account_persistent SET boxing_wins = boxing_wins + 1 WHERE account_id=$1', [accountId]);
 };
 
-async function applyBeltResult(client: PoolClientLike, winnerF: DomainValue, winnerChar: DomainValue, loserF: DomainValue) {
+const MAIN_EVENT_MIN_QUALIFYING_POT = Math.max(10_000, BOXING.BET_MIN * 2);
+
+async function applyBeltResult(
+  client: PoolClientLike,
+  winnerF: DomainValue,
+  winnerChar: DomainValue,
+  loserF: DomainValue,
+  opts: { allowVacant?: boolean } = {},
+) {
   const title = (await client.query('SELECT * FROM boxing_title WHERE id=1 FOR UPDATE')).rows[0];
   if (!title) return { belt: false, defended: false, holderChar: null };
   if (title.holder_fighter === winnerF.id) { // the champ defended
@@ -284,7 +293,8 @@ async function applyBeltResult(client: PoolClientLike, winnerF: DomainValue, win
       [Number(title.defenses) + 1]);
     return { belt: false, defended: true, holderChar: title.holder_char || null };
   }
-  if (title.holder_fighter == null || title.holder_fighter === loserF.id) { // vacant / beat the champ
+  const canClaimVacant = opts.allowVacant !== false;
+  if ((title.holder_fighter == null && canClaimVacant) || title.holder_fighter === loserF.id) { // vacant (if qualifying) / beat the champ
     await client.query('UPDATE boxing_title SET holder_fighter=$1, holder_char=$2, holder_name=$3, since=now(), defenses=0, last_defense=now(), callout_fighter=NULL, callout_char=NULL, callout_deadline=NULL WHERE id=1',
       [winnerF.id, winnerChar, winnerF.name]);
     return { belt: true, defended: false, holderChar: winnerChar || null };
@@ -297,11 +307,15 @@ function contenderOf(
   beltFighterId: DomainValue,
   beltHolderChar: DomainValue = null,
   holderGangId: DomainValue = null,
+  opts: { holderCrewId?: string | null; holderSpouseAccountId?: string | null; holderAgentFlag?: boolean | null } = {},
 ) {
   return rows.filter((f: DomainValue) =>
     f.id !== beltFighterId
     && (!beltHolderChar || f.character_id !== beltHolderChar)
     && (!holderGangId || !f.gang_id || f.gang_id !== holderGangId)
+    && (!opts.holderCrewId || !f.crew_id || String(f.crew_id) !== String(opts.holderCrewId))
+    && (!opts.holderSpouseAccountId || !f.account_id || String(f.account_id) !== String(opts.holderSpouseAccountId))
+    && (opts.holderAgentFlag == null || Boolean(f.agent_flag) === Boolean(opts.holderAgentFlag))
     && !f.is_npc
     && Number(f.wins) >= 1)
     .sort((a: DomainValue, b: DomainValue) =>
@@ -322,23 +336,48 @@ export async function enforceBeltDefense(pool: DbPool) {
     }
     const t = (await client.query('SELECT * FROM boxing_title WHERE id=1 AND holder_fighter IS NOT NULL FOR UPDATE')).rows[0];
     if (!t) { await client.query('ROLLBACK'); return {}; }
+    const holderRow = t.holder_char
+      ? (await client.query(
+        `SELECT c.alive, c.account_id, COALESCE(ap.agent_flag, false) AS agent_flag
+           FROM characters c
+           LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
+          WHERE c.id=$1`,
+        [t.holder_char],
+      )).rows[0]
+      : null;
+    const holderFighter = t.holder_fighter
+      ? (await client.query('SELECT 1 FROM fighters WHERE id=$1', [t.holder_fighter])).rows[0]
+      : null;
+    if (!holderRow?.alive || !holderFighter) {
+      await client.query('UPDATE boxing_title SET holder_fighter=NULL, holder_char=NULL, holder_name=NULL, since=NULL, defenses=0, last_defense=NULL, callout_fighter=NULL, callout_char=NULL, callout_deadline=NULL WHERE id=1');
+      await client.query('COMMIT');
+      return { stripped: true, vacated: true, reason: 'dead', fighter: t.holder_name };
+    }
     if (t.callout_fighter && t.callout_deadline && Date.now() >= new Date(t.callout_deadline).getTime()) {
       if (t.callout_fighter !== preCallout) { await client.query('ROLLBACK'); return {}; }
-      const chal = (await client.query('SELECT f.*, c.alive FROM fighters f LEFT JOIN characters c ON c.id=f.character_id WHERE f.id=$1', [t.callout_fighter])).rows[0];
+      const chal = (await client.query(
+        `SELECT f.*, c.alive, c.account_id, COALESCE(ap.agent_flag, false) AS agent_flag
+           FROM fighters f
+           LEFT JOIN characters c ON c.id=f.character_id
+           LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
+          WHERE f.id=$1`,
+        [t.callout_fighter],
+      )).rows[0];
       const openBout = chal
         ? (await client.query("SELECT 1 FROM boxing_bouts WHERE status='booked' AND (a_fighter=$1 OR b_fighter=$1) LIMIT 1", [chal.id])).rows[0]
         : null;
-      let sameGang = false;
-      if (chal && t.holder_char && chal.character_id) {
-        const gRows = (await client.query(
-          'SELECT character_id, gang_id FROM gang_members WHERE character_id IN ($1, $2)',
-          [t.holder_char, chal.character_id],
-        )).rows;
-        const hg = gRows.find((r: DomainValue) => r.character_id === t.holder_char)?.gang_id || null;
-        const cg = gRows.find((r: DomainValue) => r.character_id === chal.character_id)?.gang_id || null;
-        sameGang = Boolean(hg && cg && hg === cg);
-      }
-      const unavailable = unavailableCalloutReason(chal) || (openBout ? 'booked' : null) || (sameGang ? 'family' : null);
+      const collusion = (chal && t.holder_char && chal.character_id)
+        ? await collusionReasonBetween(
+          client,
+          { characterId: t.holder_char, accountId: holderRow.account_id },
+          { characterId: chal.character_id, accountId: chal.account_id },
+        )
+        : null;
+      const cohortMismatch = Boolean(chal && Boolean(holderRow.agent_flag) !== Boolean(chal.agent_flag));
+      const unavailable = unavailableCalloutReason(chal)
+        || (openBout ? 'booked' : null)
+        || collusion
+        || (cohortMismatch ? 'agent_market' : null);
       if (!unavailable) { // crown an available challenger — you can't duck the #1 contender
         await client.query('UPDATE boxing_title SET holder_fighter=$1, holder_char=$2, holder_name=$3, since=now(), defenses=0, last_defense=now(), callout_fighter=NULL, callout_char=NULL, callout_deadline=NULL WHERE id=1',
           [chal.id, chal.character_id, chal.name]);
@@ -388,15 +427,50 @@ export async function callOutChamp(ch: CharacterRecord, fighterId: DomainValue, 
   if (!t0 || !t0.holder_fighter) throw new GameError('no_champ', 'There is no champion to call out.');
   if (t0.holder_char === ch.id) throw new GameError('self', "You hold the belt — you can't call yourself out.");
   if (t0.callout_fighter) throw new GameError('callout_exists', "The champ's already been called out.");
-  const holderGangRow = t0.holder_char
-    ? (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [t0.holder_char])).rows[0]
+  const holderInfo0 = t0.holder_char
+    ? (await client.query(
+      `SELECT c.id, c.account_id, c.alive, gm.gang_id, cm.crew_id, COALESCE(ap.agent_flag, false) AS agent_flag
+         FROM characters c
+         LEFT JOIN gang_members gm ON gm.character_id = c.id
+         LEFT JOIN crew_members cm ON cm.account_id = c.account_id
+         LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
+        WHERE c.id=$1`,
+      [t0.holder_char],
+    )).rows[0]
     : null;
-  const holderGangId = holderGangRow?.gang_id || null;
-  if (h.owned.gangId && holderGangId && h.owned.gangId === holderGangId)
-    throw new GameError('family', "They're family — no family matchups.");
+  if (!holderInfo0 || !holderInfo0.alive) {
+    throw new GameError('no_champ', 'The champion is no longer on the street.');
+  }
+  if (Boolean(h.acct?.agent_flag) !== Boolean(holderInfo0.agent_flag)) {
+    throw new GameError('agent_market', 'Human and agent boxing stables compete in separate divisions.');
+  }
+  const preCollusion = await collusionReasonBetween(
+    client,
+    { characterId: ch.id, accountId: ch.account_id, gangId: h.owned.gangId, crewId: h.owned.crewId },
+    { characterId: holderInfo0.id, accountId: holderInfo0.account_id, gangId: holderInfo0.gang_id, crewId: holderInfo0.crew_id },
+  );
+  if (preCollusion === 'family') throw new GameError('family', "They're family — no family matchups.");
+  if (preCollusion === 'crew') throw new GameError('crew', "They're in your crew — no crew matchups.");
+  if (preCollusion === 'spouse') throw new GameError('spouse', 'Married spouses cannot call each other out for the belt.');
+  const holderSpouseRow0 = holderInfo0.account_id
+    ? (await client.query(
+      'SELECT CASE WHEN account_a=$1 THEN account_b ELSE account_a END AS spouse FROM dynasty_marriages WHERE accepted AND (account_a=$1 OR account_b=$1) LIMIT 1',
+      [holderInfo0.account_id],
+    )).rows[0]
+    : null;
   const rows = (await client.query(
-    'SELECT f.*, c.is_npc, gm.gang_id FROM fighters f JOIN characters c ON c.id=f.character_id AND c.alive LEFT JOIN gang_members gm ON gm.character_id=f.character_id')).rows;
-  const top = contenderOf(rows, t0.holder_fighter, t0.holder_char, holderGangId);
+    `SELECT f.*, c.is_npc, c.account_id, gm.gang_id, cm.crew_id, COALESCE(ap.agent_flag, false) AS agent_flag
+       FROM fighters f
+       JOIN characters c ON c.id=f.character_id AND c.alive
+       LEFT JOIN gang_members gm ON gm.character_id=f.character_id
+       LEFT JOIN crew_members cm ON cm.account_id=c.account_id
+       LEFT JOIN account_persistent ap ON ap.account_id=c.account_id`,
+  )).rows;
+  const top = contenderOf(rows, t0.holder_fighter, t0.holder_char, holderInfo0.gang_id || null, {
+    holderCrewId: holderInfo0.crew_id || null,
+    holderSpouseAccountId: holderSpouseRow0?.spouse || null,
+    holderAgentFlag: Boolean(holderInfo0.agent_flag),
+  });
   if (!top || top.character_id !== ch.id || top.id !== String(fighterId)) throw new GameError('not_contender', 'Only the #1 contender can call out the champ.');
   const [first, second] = [top.id, t0.holder_fighter].sort();
   await client.query('SELECT 1 FROM fighters WHERE id=$1 FOR UPDATE', [first]);
@@ -411,14 +485,27 @@ export async function callOutChamp(ch: CharacterRecord, fighterId: DomainValue, 
     throw new GameError('contention', 'The belt changed hands under you — try again.');
   if (!champF || champF.character_id !== title.holder_char)
     throw new GameError('contention', 'The champion changed under you — try again.');
-  const liveGangs = (await client.query(
-    'SELECT character_id, gang_id FROM gang_members WHERE character_id IN ($1, $2)',
-    [ch.id, title.holder_char],
-  )).rows;
-  const myGangLive = liveGangs.find((r: DomainValue) => r.character_id === ch.id)?.gang_id || null;
-  const champGangLive = liveGangs.find((r: DomainValue) => r.character_id === title.holder_char)?.gang_id || null;
-  if (myGangLive && champGangLive && myGangLive === champGangLive)
-    throw new GameError('family', "They're family — no family matchups.");
+  const holderLive = (await client.query(
+    `SELECT c.id, c.account_id, c.alive, COALESCE(ap.agent_flag, false) AS agent_flag
+       FROM characters c
+       LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
+      WHERE c.id=$1`,
+    [title.holder_char],
+  )).rows[0];
+  if (!holderLive || !holderLive.alive) {
+    throw new GameError('no_champ', 'The champion is no longer on the street.');
+  }
+  if (Boolean(h.acct?.agent_flag) !== Boolean(holderLive.agent_flag)) {
+    throw new GameError('agent_market', 'Human and agent boxing stables compete in separate divisions.');
+  }
+  const liveCollusion = await collusionReasonBetween(
+    client,
+    { characterId: ch.id, accountId: ch.account_id },
+    { characterId: holderLive.id, accountId: holderLive.account_id },
+  );
+  if (liveCollusion === 'family') throw new GameError('family', "They're family — no family matchups.");
+  if (liveCollusion === 'crew') throw new GameError('crew', "They're in your crew — no crew matchups.");
+  if (liveCollusion === 'spouse') throw new GameError('spouse', 'Married spouses cannot call each other out for the belt.');
   if (injured(f)) throw new GameError('injured', 'Your fighter is laid up — heal before you call anybody out.');
   if (booked(f)) throw new GameError('booked', 'Your fighter is already on a card.');
   requireRested(f);
@@ -466,20 +553,32 @@ export async function acceptCallout(ch: CharacterRecord, client: PoolClientLike,
     throw new GameError('callout_expired', 'The callout window has closed; the belt worker decides the result.');
   const champF = (await client.query('SELECT * FROM fighters WHERE id=$1', [title.holder_fighter])).rows[0];
   const chalF = (await client.query('SELECT * FROM fighters WHERE id=$1', [title.callout_fighter])).rows[0];
+  const chalChar = title.callout_char
+    ? (await client.query(
+      `SELECT c.id, c.account_id, c.alive, COALESCE(ap.agent_flag, false) AS agent_flag
+         FROM characters c
+         LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
+        WHERE c.id=$1`,
+      [title.callout_char],
+    )).rows[0]
+    : null;
   if (!champF || champF.character_id !== ch.id) throw new GameError('no_fighter', 'You no longer hold the belt.');
-  if (!chalF) { // the challenger's fighter is gone — commit the void instead of rolling back on throw
+  if (!chalF || !chalChar || !chalChar.alive || String(chalF.character_id) !== String(title.callout_char)) { // the challenger or fighter is gone/dead/banned — commit the void instead of rolling back on throw
     await client.query('UPDATE boxing_title SET callout_fighter=NULL, callout_char=NULL, callout_deadline=NULL WHERE id=1');
     return { ok: true, voided: true, reason: 'gone', message: 'The challenger is no longer in the game; callout cleared.' };
   }
-  const liveGangs = (await client.query(
-    'SELECT character_id, gang_id FROM gang_members WHERE character_id IN ($1, $2)',
-    [ch.id, title.callout_char],
-  )).rows;
-  const myGangLive = liveGangs.find((r: DomainValue) => r.character_id === ch.id)?.gang_id || null;
-  const chalGangLive = liveGangs.find((r: DomainValue) => r.character_id === title.callout_char)?.gang_id || null;
-  if (myGangLive && chalGangLive && myGangLive === chalGangLive) {
+  if (Boolean(h.acct?.agent_flag) !== Boolean(chalChar.agent_flag)) {
     await client.query('UPDATE boxing_title SET callout_fighter=NULL, callout_char=NULL, callout_deadline=NULL WHERE id=1');
-    return { ok: true, voided: true, reason: 'family', message: 'You and the challenger are now in the same family; callout cleared.' };
+    return { ok: true, voided: true, reason: 'agent_market', message: 'Cross-cohort callout voided.' };
+  }
+  const acceptCollusion = await collusionReasonBetween(
+    client,
+    { characterId: ch.id, accountId: ch.account_id },
+    { characterId: chalChar.id, accountId: chalChar.account_id },
+  );
+  if (acceptCollusion) {
+    await client.query('UPDATE boxing_title SET callout_fighter=NULL, callout_char=NULL, callout_deadline=NULL WHERE id=1');
+    return { ok: true, voided: true, reason: acceptCollusion, message: 'Callout voided due to shared family, crew, or marriage ties.' };
   }
   if (injured(champF)) throw new GameError('injured', 'Your fighter is laid up — heal before defending.');
   if (injured(chalF)) throw new GameError('challenger_unavailable', 'The challenger is laid up; their callout cannot cost you the belt.');
@@ -712,7 +811,14 @@ export async function fightBout(ch: CharacterRecord, opponent: DomainValue, body
   if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (opponent.id === ch.id) throw new GameError('self', "You don't fight your own stable.");
-  if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family — no family matchups.");
+  if (Boolean(h.acct?.agent_flag) !== Boolean(h.victimAcct?.agent_flag)) {
+    throw new GameError('agent_market', 'Human and agent boxing stables compete in separate divisions.');
+  }
+  await assertNotColludingPair(client, ch, opponent as CharacterRecord, h, {
+    family: "They're family — no family matchups.",
+    crew: "They're in your crew — no crew matchups.",
+    spouse: 'Married spouses cannot fight PvP boxing bouts.',
+  });
   const amt = parseStrictInt(body?.stake, 'stake', 'Purse must be a whole-dollar amount.');
   if (amt < BOXING.MIN_STAKE) throw new GameError('min', `The minimum purse is ${usd(BOXING.MIN_STAKE)}.`);
   if (jailed(opponent) || hospitalized(opponent) || safeHoused(opponent) || witproActive(opponent))
@@ -824,7 +930,14 @@ export async function announceMainEvent(ch: CharacterRecord, opponent: DomainVal
   if (safeHoused(ch)) throw new GameError('safe', "You're supposed to be off the street. Come out first.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (opponent.id === ch.id) throw new GameError('self', "You can't headline your own stable against itself.");
-  if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', "They're family — no family matchups.");
+  if (Boolean(h.acct?.agent_flag) !== Boolean(h.victimAcct?.agent_flag)) {
+    throw new GameError('agent_market', 'Human and agent boxing stables compete in separate divisions.');
+  }
+  await assertNotColludingPair(client, ch, opponent as CharacterRecord, h, {
+    family: "They're family — no family matchups.",
+    crew: "They're in your crew — no crew matchups.",
+    spouse: 'Married spouses cannot book Main Event cards against each other.',
+  });
   if (jailed(opponent) || hospitalized(opponent) || safeHoused(opponent) || witproActive(opponent))
     throw new GameError('unavailable', "Their manager can't make a match right now.");
   if (sleepWindowActive(opponent, h.victimAcct))
@@ -960,7 +1073,10 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
   }
   const fa = (await client.query('SELECT * FROM fighters WHERE id=$1', [bout.a_fighter])).rows[0];
   const fb = (await client.query('SELECT * FROM fighters WHERE id=$1', [bout.b_fighter])).rows[0];
-  if (!fa || !fb) { await cancelBout(client, bout); return { bout: boutId, cancelled: true }; } // a fighter went missing (dead manager)
+  const mgrRows = (await client.query('SELECT id, alive FROM characters WHERE id IN ($1, $2)', [bout.a_char, bout.b_char])).rows;
+  const aAlive = Boolean(mgrRows.find((r: DomainValue) => String(r.id) === String(bout.a_char))?.alive);
+  const bAlive = Boolean(mgrRows.find((r: DomainValue) => String(r.id) === String(bout.b_char))?.alive);
+  if (!fa || !fb || !aAlive || !bAlive) { await cancelBout(client, bout); return { bout: boutId, cancelled: true }; } // a fighter or manager went missing (dead/banned)
   const baseA = bout.a_form != null ? Number(bout.a_form) : form(fa);
   const baseB = bout.b_form != null ? Number(bout.b_form) : form(fb);
   const stylePair = await loadMainEventStyles(client, String(boutId));
@@ -984,21 +1100,7 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
   await client.query('UPDATE fighters SET wins=$2, booked_until=NULL WHERE id=$1', [winF.id, Number(winF.wins) + 1]);
   await client.query('UPDATE fighters SET losses=$2, booked_until=NULL, injured_until=$3 WHERE id=$1',
     [loseF.id, Number(loseF.losses) + 1, new Date(Date.now() + BOXING.INJURY_MS)]);
-  const winnerAcct = (await client.query('SELECT account_id FROM characters WHERE id=$1', [winnerChar])).rows[0]?.account_id;
-  const loserChar = aWon ? bout.b_char : bout.a_char;
-  const loserResp = Number((await client.query('SELECT respect FROM characters WHERE id=$1', [loserChar])).rows[0]?.respect || 0);
-  if (winnerAcct && levelOf(loserResp) >= BOXING.LEGEND_MIN_LVL) {
-    await ensureWeeklyBulletinSnapshot(client, winnerAcct, 'boxing_wins');
-    await client.query('UPDATE account_persistent SET boxing_wins = boxing_wins + 1 WHERE account_id=$1', [winnerAcct]);
-  }
-  const { belt, holderChar } = await applyBeltResult(client, winF, winnerChar, loseF);
-  const champCharId = belt
-    ? winnerChar
-    : (holderChar && chars.includes(holderChar) ? holderChar : null);
-  const champAlive = champCharId
-    ? Boolean((await client.query('SELECT 1 FROM characters WHERE id=$1 AND alive', [champCharId])).rows[0])
-    : false;
-  // ── the SPECTATOR pot (a CASH parimutuel) ──
+  // ── the SPECTATOR pot (a CASH parimutuel) — evaluated before legend/belt/Hot Loot so $0 unbet cards cannot farm rewards ──
   const bets = (await client.query(
     'SELECT b.bettor_char, b.fighter, b.amount, c.alive FROM boxing_bets b LEFT JOIN characters c ON c.id=b.bettor_char WHERE b.bout_id=$1', [boutId])).rows;
   const live: DomainValue[] = [];
@@ -1012,11 +1114,27 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
   const losers = live.filter((b: DomainValue) => b.fighter !== winF.id);
   const totalWin = winners.reduce((a: DomainValue, b: DomainValue) => a + Number(b.amount), 0);
   const totalLose = losers.reduce((a: DomainValue, b: DomainValue) => a + Number(b.amount), 0);
+  const totalPot = totalWin + totalLose;
+  const hasQualifyingAction = totalWin > 0 && totalLose > 0 && totalPot >= MAIN_EVENT_MIN_QUALIFYING_POT;
+  const winnerAcct = (await client.query('SELECT account_id FROM characters WHERE id=$1', [winnerChar])).rows[0]?.account_id;
+  const loserChar = aWon ? bout.b_char : bout.a_char;
+  const loserResp = Number((await client.query('SELECT respect FROM characters WHERE id=$1', [loserChar])).rows[0]?.respect || 0);
+  if (hasQualifyingAction && winnerAcct && levelOf(loserResp) >= BOXING.LEGEND_MIN_LVL) {
+    await ensureWeeklyBulletinSnapshot(client, winnerAcct, 'boxing_wins');
+    await client.query('UPDATE account_persistent SET boxing_wins = boxing_wins + 1 WHERE account_id=$1', [winnerAcct]);
+  }
+  const { belt, holderChar } = await applyBeltResult(client, winF, winnerChar, loseF, { allowVacant: hasQualifyingAction });
+  const champCharId = belt
+    ? winnerChar
+    : (holderChar && chars.includes(holderChar) ? holderChar : null);
+  const champAlive = champCharId
+    ? Boolean((await client.query('SELECT 1 FROM characters WHERE id=$1 AND alive', [champCharId])).rows[0])
+    : false;
   let purse = 0, houseCut = 0, champPurse = 0;
   const headline = `${winF.name} beat ${loseF.name}${belt ? ' for the belt' : ''}`;
   if (totalWin === 0) {
     for (const b of live) {
-      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [b.bettor_char, Number(b.amount)]);
+      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive', [b.bettor_char, Number(b.amount)]);
       await ledger(client, { characterId: b.bettor_char, currency: 'cash', amount: Number(b.amount), reason: 'boxing:bet:refund', counterparty: boutId });
       await notify(client, b.bettor_char, 'event_result', { kind: 'boxing', icon: '🥊', headline, outcome: 'scratched', stake: Number(b.amount), payout: Number(b.amount) });
     }
@@ -1037,13 +1155,13 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
         : Math.floor(distributable * Number(b.amount) / totalWin); // last winner mops up the rounding remainder
       handedOut += share;
       const payout = Number(b.amount) + share;     // their stake back + their pro-rata cut of the losers
-      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [b.bettor_char, payout]);
+      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive', [b.bettor_char, payout]);
       await ledger(client, { characterId: b.bettor_char, currency: 'cash', amount: payout, reason: 'boxing:bet:win', counterparty: boutId });
       await notify(client, b.bettor_char, 'event_result', { kind: 'boxing', icon: '🥊', headline, outcome: 'won', stake: Number(b.amount), payout });
     }
     for (const b of losers) await notify(client, b.bettor_char, 'event_result', { kind: 'boxing', icon: '🥊', headline, outcome: 'lost', stake: Number(b.amount), payout: 0 });
     if (purse > 0) {
-      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [winnerChar, purse]);
+      await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive', [winnerChar, purse]);
       await ledger(client, { characterId: winnerChar, currency: 'cash', amount: purse, reason: 'boxing:purse:main', counterparty: boutId });
     }
     if (houseCut > 0) {
@@ -1053,7 +1171,7 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
         await ledger(client, { currency: 'cash', amount: -houseTake, reason: 'boxing:bet:take', counterparty: boutId });
       }
       if (paidChampPurse > 0) {
-        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [champCharId, paidChampPurse]);
+        await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1 AND alive', [champCharId, paidChampPurse]);
         await ledger(client, { characterId: champCharId, currency: 'cash', amount: paidChampPurse, reason: 'boxing:win', counterparty: boutId });
       }
       if (buybackCut > 0) {
@@ -1062,27 +1180,29 @@ export async function resolveMainEvent(client: PoolClientLike, boutId: DomainVal
     }
   }
   let mainHotLoot: unknown = null;
-  await client.query('SAVEPOINT boxing_main_hl');
-  try {
-    const winnerRow = (await client.query('SELECT * FROM characters WHERE id=$1', [winnerChar])).rows[0];
-    const winnerAcctRow = winnerRow
-      ? (await client.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [winnerRow.account_id])).rows[0]
-      : null;
-    if (winnerRow) {
-      const winnerEstate = await estateBonusesOf(client, String(winnerRow.account_id || ''));
-      const hl = await rollActivityHotLoot(client, null, winnerRow as CharacterRecord, {
-        source: belt ? 'boxing_title' : 'boxing_main',
-        dropChance: Math.min(0.95, (belt ? 0.85 : 0.45) * winnerEstate.hotLootLuckMult),
-        pityDelta: 1,
-        minTier: belt ? 'rare' : 'uncommon',
-        isHuman: !winnerAcctRow?.agent_flag,
-      });
-      mainHotLoot = hl.drop;
-      await bumpDaily(client, winnerChar, 'boxing', 1);
+  if (hasQualifyingAction) {
+    await client.query('SAVEPOINT boxing_main_hl');
+    try {
+      const winnerRow = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive', [winnerChar])).rows[0];
+      const winnerAcctRow = winnerRow
+        ? (await client.query('SELECT agent_flag FROM account_persistent WHERE account_id=$1', [winnerRow.account_id])).rows[0]
+        : null;
+      if (winnerRow) {
+        const winnerEstate = await estateBonusesOf(client, String(winnerRow.account_id || ''));
+        const hl = await rollActivityHotLoot(client, null, winnerRow as CharacterRecord, {
+          source: belt ? 'boxing_title' : 'boxing_main',
+          dropChance: Math.min(0.95, (belt ? 0.85 : 0.45) * winnerEstate.hotLootLuckMult),
+          pityDelta: 1,
+          minTier: belt ? 'rare' : 'uncommon',
+          isHuman: !winnerAcctRow?.agent_flag,
+        });
+        mainHotLoot = hl.drop;
+        await bumpDaily(client, winnerChar, 'boxing', 1);
+      }
+      await client.query('RELEASE SAVEPOINT boxing_main_hl');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT boxing_main_hl').catch(() => {});
     }
-    await client.query('RELEASE SAVEPOINT boxing_main_hl');
-  } catch {
-    await client.query('ROLLBACK TO SAVEPOINT boxing_main_hl').catch(() => {});
   }
   await client.query("UPDATE boxing_bouts SET status='resolved', winner_fighter=$2 WHERE id=$1", [boutId, winF.id]);
   await rngLog(client, winnerChar, `boxing:main:${boutId}`, sa, `${winF.name} beat ${loseF.name} (${sa} vs ${sb})${belt ? ' — TITLE' : ''}`);
@@ -1165,26 +1285,50 @@ export async function fightersOf(pool: DomainValue, characterId: DomainValue) {
 export async function boxingBoard(pool: DbPool, characterId: DomainValue) {
   const title = (await pool.query('SELECT * FROM boxing_title WHERE id=1')).rows[0] || {};
   const beltId = title.holder_fighter || null;
+  const viewerRow = characterId
+    ? (await pool.query(
+      `SELECT COALESCE(ap.agent_flag, false) AS agent_flag
+         FROM characters c
+         LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
+        WHERE c.id=$1`,
+      [characterId],
+    )).rows[0]
+    : null;
+  const viewerIsAgent = Boolean(viewerRow?.agent_flag);
   const rows = (await pool.query(
-    `SELECT f.*, c.name AS manager, c.is_npc, gm.gang_id
+    `SELECT f.*, c.name AS manager, c.is_npc, c.account_id, gm.gang_id, cm.crew_id,
+            COALESCE(ap.agent_flag, false) AS agent_flag
        FROM fighters f
        JOIN characters c ON c.id = f.character_id AND c.alive
-       LEFT JOIN gang_members gm ON gm.character_id = f.character_id`)).rows;
+       LEFT JOIN gang_members gm ON gm.character_id = f.character_id
+       LEFT JOIN crew_members cm ON cm.account_id = c.account_id
+       LEFT JOIN account_persistent ap ON ap.account_id = c.account_id`)).rows;
+  const holderRow = beltId ? rows.find((f: DomainValue) => f.id === beltId || f.character_id === title.holder_char) : null;
+  const holderSpouse = holderRow?.account_id
+    ? (await pool.query(
+      'SELECT CASE WHEN account_a=$1 THEN account_b ELSE account_a END AS spouse FROM dynasty_marriages WHERE accepted AND (account_a=$1 OR account_b=$1) LIMIT 1',
+      [holderRow.account_id],
+    )).rows[0]?.spouse || null
+    : null;
   const circuit = rows.map((f: DomainValue) => ({
     fighterId: f.id, managerId: f.character_id, manager: f.manager, name: f.name, form: form(f),
     record: `${Number(f.wins)}-${Number(f.losses)}`, wins: Number(f.wins), rank: boxerRankOf(f.wins).name,
     mine: f.character_id === characterId, belt: f.id === beltId,
     boutLimit: f.bout_limit == null ? null : Math.floor(Number(f.bout_limit)),
     injured: !!injured(f), booked: !!booked(f),
-    taking: f.bout_limit != null && !injured(f) && !booked(f) && f.character_id !== characterId,
+    taking: f.bout_limit != null && !injured(f) && !booked(f) && f.character_id !== characterId && Boolean(f.agent_flag) === viewerIsAgent,
   })).sort((a: DomainValue, b: DomainValue) => (b.belt - a.belt) || b.wins - a.wins || b.form - a.form);
   return {
     stable: rows.filter((f: DomainValue) => f.character_id === characterId).sort((a: DomainValue, b: DomainValue) => Number(b.wins) - Number(a.wins)).map((f: DomainValue) => fighterView(f, beltId)),
     circuit,
     mainEvents: await openMainEvents(pool, characterId, beltId),
     champion: beltId ? (() => {
-      const holderGangId = rows.find((f: DomainValue) => f.id === beltId || f.character_id === title.holder_char)?.gang_id || null;
-      const c = contenderOf(rows, beltId, title.holder_char, holderGangId); // the #1 contender (top living non-champ outside champ's stable/family)
+      const holderGangId = holderRow?.gang_id || null;
+      const c = contenderOf(rows, beltId, title.holder_char, holderGangId, {
+        holderCrewId: holderRow?.crew_id || null,
+        holderSpouseAccountId: holderSpouse,
+        holderAgentFlag: holderRow ? Boolean(holderRow.agent_flag) : null,
+      }); // the #1 contender (top living non-champ outside champ's stable/family/crew/spouse and same cohort)
       return {
         fighter: title.holder_name, onMe: title.holder_char === characterId,
         heldSeconds: title.since ? Math.floor((Date.now() - new Date(title.since).getTime()) / 1000) : null,

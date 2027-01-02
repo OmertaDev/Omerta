@@ -237,9 +237,10 @@ try {
       'crew', 'R2-H6-002: same-crew player blocked from sitting at same Ring table');
     await call('POST', `/v1/casino/ring/${openT.body.tableId}/leave`, { token: famA.token });
 
-    // Side-pot chip-dump repro: AnteSeat (short $10k all-in), DumpBot ($2M, folds post-flop), HumanWhale ($2M)
+    // Side-pot chip-dump repro: AnteSeat (short $10k all-in), DumpSeat ($2M, folds post-flop), HumanWhale ($2M)
+    // (R4-H7-006 blocks external agents from sitting with humans, so use a same-cohort human fixture to verify R2-H6-002 side-pot rake.)
     const anteSeat = await mk('Ante Seat');
-    const dumpBot = await mk('ChipDump Bot', { agent: true });
+    const dumpBot = await mk('ChipDump Bot');
     const whale = await mk('Human Whale');
     for (const p of [anteSeat, dumpBot, whale]) {
       await setLevel(p.id, 12);

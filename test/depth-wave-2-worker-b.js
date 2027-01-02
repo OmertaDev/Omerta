@@ -210,6 +210,7 @@ assert.ok(pvpRes.body.hotLoot, 'title belt win awarded Hot Loot');
 assert.equal(await dailyCounter(host.id, 'boxing'), 2, 'PvP bout bumped daily boxing counter');
 
 // Main Event with style + Hot Loot on resolution (R2-H6-009: reigning champ must defend via callout/PvP, so book non-champ contender)
+// R4-H2-005: Main Event Hot Loot / legend / vacant-belt awards require genuine two-sided spectator betting action.
 const fHost2 = (await call('POST', '/v1/boxing/recruit', { token: host.token, body: { name: 'Contender Kid' } })).body.id;
 await pool.query('UPDATE fighters SET power=25, chin=25, speed=25 WHERE id=$1', [fHost2]);
 await pool.query('UPDATE fighters SET exhib_at=NULL, injured_until=NULL WHERE id IN ($1,$2)', [fHost2, fGuest]);
@@ -219,6 +220,12 @@ const annRes = await call('POST', `/v1/boxing/announce/${guest.id}`, {
 });
 assert.equal(annRes.code, 200);
 assert.equal(annRes.body.style, 'counter');
+const specA = await mk('Ringside Sharp');
+const specB = await mk('Ringside Underdog');
+await grantCash(specA.id, 50000);
+await grantCash(specB.id, 50000);
+assert.equal((await call('POST', `/v1/boxing/bout/${annRes.body.bout}/bet`, { token: specA.token, body: { fighter: fHost2, amount: 10000 } })).code, 200);
+assert.equal((await call('POST', `/v1/boxing/bout/${annRes.body.bout}/bet`, { token: specB.token, body: { fighter: fGuest, amount: 10000 } })).code, 200);
 await pool.query("UPDATE boxing_bouts SET resolves_at = now() - interval '1 minute' WHERE id=$1", [annRes.body.bout]);
 process.env.HOT_LOOT_ACTIVITY_DROP_P = '1';
 const meClient = await pool.connect();

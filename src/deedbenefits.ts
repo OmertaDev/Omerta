@@ -17,7 +17,17 @@ export async function deedBenefitEligibilityAt(client: Queryable, ch: CharacterR
   return row ? new Date(row.eligible_at) : new Date(now);
 }
 
-export async function recordDeedBenefitEligibility(client: Queryable, ch: CharacterRecord, now = Date.now()) {
+export interface DeedBenefitCharacterRef {
+  id?: string | null;
+  alive?: boolean | null;
+  respect?: number | string | null;
+}
+
+export async function recordDeedBenefitEligibility(
+  client: Queryable,
+  ch: CharacterRecord | DeedBenefitCharacterRef | null | undefined,
+  now = Date.now(),
+) {
   if (ch?.alive !== true || !ch.id) return;
   if (levelOf(Number(ch.respect || 0)) < DEED_BENEFITS_MIN_LEVEL) {
     await client.query('DELETE FROM street_deed_benefit_eligibility WHERE character_id=$1', [ch.id]);
@@ -25,4 +35,17 @@ export async function recordDeedBenefitEligibility(client: Queryable, ch: Charac
   }
   await client.query(`INSERT INTO street_deed_benefit_eligibility (character_id,eligible_at)
     VALUES ($1,$2) ON CONFLICT (character_id) DO NOTHING`, [ch.id, new Date(now)]);
+}
+
+export async function recordDeedBenefitEligibilityById(
+  client: Queryable,
+  characterId: string | null | undefined,
+  now = Date.now(),
+) {
+  if (!characterId) return;
+  const row = (await client.query(
+    'SELECT id, alive, respect FROM characters WHERE id=$1',
+    [characterId],
+  )).rows[0] as DeedBenefitCharacterRef | undefined;
+  if (row) await recordDeedBenefitEligibility(client, row, now);
 }

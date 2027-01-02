@@ -1,11 +1,10 @@
 (() => {
-  const esc = (s) => String(s == null ? '' : s)
-    .replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
+  // Return plain text for textContent / HTML-sink escaping; strip raw HTML tags/angle brackets
+  // without HTML-entity-encoding punctuation like apostrophes or ampersands (avoiding double-escaping).
   const clean = (v, fallback = '') => {
     if (v == null || v === '') return fallback;
-    const s = String(v).trim();
-    return s ? esc(s) : fallback;
+    const s = String(v).replace(/<[^>]*>/g, '').replace(/[<>]/g, '').trim();
+    return s || fallback;
   };
 
   function hash32(str) {

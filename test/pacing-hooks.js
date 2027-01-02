@@ -125,6 +125,7 @@ const withRand = async (val, fn) => {
 
   // Simulate missing 1 day (login_day = today - 2) -> freeze preserves streak to day 8!
   await pool.query('UPDATE account_persistent SET login_day=$2 WHERE account_id=$1', [acct, today - 2]);
+  await pool.query("DELETE FROM account_daily_claims WHERE account_id=$1 AND scope='daily_streak' AND day=$2", [acct, today]);
   const c8 = await call('POST', '/v1/streak/claim', { token: p.token });
   assert.equal(c8.code, 200, `claim with freeze: ${JSON.stringify(c8.body)}`);
   assert.equal(c8.body.streak, 8, '1-day miss preserved by streak freeze');

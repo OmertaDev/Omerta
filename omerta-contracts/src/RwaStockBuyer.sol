@@ -91,6 +91,7 @@ contract RwaStockBuyer is Ownable2Step, Pausable, ReentrancyGuard {
 
     error NotKeeper();
     error ZeroAddress();
+    error InvalidRecipient();
     error ZeroAmount();
     error AdapterDisabled();
     error QuoteOracleDisabled();
@@ -107,6 +108,7 @@ contract RwaStockBuyer is Ownable2Step, Pausable, ReentrancyGuard {
     error InsufficientBalance();
     error InsufficientOutput();
     error EthTransferFailed();
+    error OwnershipRenunciationDisabled();
 
     modifier onlyKeeper() {
         if (msg.sender != keeper || keeper == address(0)) revert NotKeeper();
@@ -279,6 +281,7 @@ contract RwaStockBuyer is Ownable2Step, Pausable, ReentrancyGuard {
     ///         treasury funding. No keeper-accessible withdrawal path exists.
     function sweepEth(address payable to, uint256 amount) external onlyOwner nonReentrant {
         if (to == address(0)) revert ZeroAddress();
+        if (to == address(this)) revert InvalidRecipient();
         if (amount == 0) revert ZeroAmount();
         (bool ok,) = to.call{value: amount}("");
         if (!ok) revert EthTransferFailed();
@@ -286,10 +289,15 @@ contract RwaStockBuyer is Ownable2Step, Pausable, ReentrancyGuard {
     }
 
     /// @notice Recover tokens accidentally sent here. Purchased Stock Tokens go straight to StockVault.
-    function sweepToken(address token, address to, uint256 amount) external onlyOwner {
+    function sweepToken(address token, address to, uint256 amount) external onlyOwner nonReentrant {
         if (token == address(0) || to == address(0)) revert ZeroAddress();
+        if (to == address(this)) revert InvalidRecipient();
         if (amount == 0) revert ZeroAmount();
         IERC20(token).safeTransfer(to, amount);
         emit TokenSwept(token, to, amount);
+    }
+
+    function renounceOwnership() public view override onlyOwner {
+        revert OwnershipRenunciationDisabled();
     }
 }

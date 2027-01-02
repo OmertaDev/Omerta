@@ -242,6 +242,7 @@ export async function recordStorePurchase(pool: DbPool, { nonce, sku, payer, amo
       throw e;
     }
     if (split) await bookStoreRevenue(client, n, weiStr, split);
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('wallet_link:' || LOWER($1::text)))", [addr]);
     const acct = (await client.query('SELECT account_id FROM account_persistent WHERE lower(wallet_address)=lower($1)', [addr])).rows[0];
     let granted = false;
     if (acct) {
@@ -267,13 +268,18 @@ export async function reconcileStore(pool: DbPool, accountId: DomainValue, addre
   let granted = 0;
   try {
     await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('wallet_link:' || LOWER($1::text)))", [addr]);
+    // Canonical lock order (characters -> account_persistent) BEFORE re-verifying wallet ownership
+    // and claiming parked store_payments so concurrent wallet rotation cannot miscredit purchases.
+    await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId]);
+    const acct = (await client.query('SELECT wallet_address FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
+    if (!acct?.wallet_address || String(acct.wallet_address).toLowerCase() !== addr.toLowerCase()) {
+      await client.query('ROLLBACK');
+      return { granted: 0 };
+    }
     const claimed = (await client.query(
       "UPDATE store_payments SET granted=true, account_id=$2 WHERE lower(payer_address)=lower($1) AND NOT granted AND amount_wei <> '0' RETURNING nonce, sku, amount_wei, tx_hash",
       [addr, accountId])).rows;
-    if (claimed.some((r: DomainValue) => positiveWei(r.amount_wei))) {
-      await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId]);
-      await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId]);
-    }
     for (const r of claimed) {
       // real=!!tx_hash — a pay-before-link REAL purchase still bumps patron_spent at reconcile (the risk
       // note: without SELECTing tx_hash here, the entitlement would credit but the patron meter would miss it).

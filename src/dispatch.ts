@@ -102,13 +102,15 @@ export async function setDigestPrefs(pool: DbPool, accountId: DomainValue, { ema
   if (on && (addr === '' || (addr === undefined && !cur.email))) {
     throw new GameError('no_email', 'Add an email address to turn on the digest.');
   }
-  if (on && addr !== undefined && addr !== '' && addr !== cur.email) {
+  const targetEmail = addr !== undefined ? addr : String(cur.email || '').trim().toLowerCase();
+  const curEmailNorm = String(cur.email || '').trim().toLowerCase();
+  if (on && targetEmail !== '' && (!cur.email_verified || targetEmail !== curEmailNorm)) {
     const taken = (await pool.query(
       `SELECT 1 FROM account_persistent WHERE lower(email)=$1 AND email_verified AND account_id <> $2
        UNION ALL
        SELECT 1 FROM accounts WHERE auth_provider='email' AND lower(auth_subject)=$1 AND id <> $2
        LIMIT 1`,
-      [addr, accountId])).rowCount;
+      [targetEmail, accountId])).rowCount;
     if (taken) throw new GameError('email_taken', 'That address is already confirmed on another account.');
   }
   if (addr !== undefined) {

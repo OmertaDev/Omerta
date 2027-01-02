@@ -738,7 +738,7 @@ try {
     assert.equal((await call('POST', `/v1/syndicate/retainers/${retId}/cancel`, { token: human.token })).code, 200);
 
     // D5-005: Wealth-scaled counselFee + trimInformantsToExposure + strict once-per-season
-    await pool.query('UPDATE characters SET heat_exposure = 1500 WHERE id=$1', [human.id]);
+    await pool.query('UPDATE characters SET heat_exposure = 1500, last_accrued_at = now() WHERE id=$1', [human.id]);
     const snitch = await mk('G2Rico Snitch');
     await pool.query(
       'INSERT INTO informants (id, witness_character, witness_account, target_character, target_account, seed) VALUES ($1,$2,$3,$4,$5,1500)',

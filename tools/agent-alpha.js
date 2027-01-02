@@ -15,6 +15,7 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 
 const SESSION_VERSION = 1;
 const MIN_INTERVAL_MS = 3100;
+const IN_PROGRESS_RECONCILE_GRACE_MS = 15_000;
 const POLICY = Object.freeze({
   cashReserve: 1000,
   minArbitrageProfit: 25,
@@ -22,18 +23,31 @@ const POLICY = Object.freeze({
   allowBorrowing: false,
 });
 const ALLOWED_KINDS = new Set([
-  'onboard_claim', 'daily_claim', 'career_claim',
-  'business_collect', 'territory_collect', 'kitchen_collect', 'convoy_collect',
+  'onboard_claim', 'daily_claim', 'career_claim', 'book_claim', 'pass_claim', 'skill_diary_claim',
+  'business_collect', 'territory_collect', 'kitchen_collect', 'convoy_collect', 'speakeasy_collect', 'sov_collect',
   'convoy_travel', 'market_fill', 'arbitrage_buy', 'arbitrage_sell',
-  'arbitrage_travel', 'restock_buy', 'restock_travel', 'loan_repay', 'crew_recruiting', 'crime',
+  'arbitrage_travel', 'restock_buy', 'restock_travel', 'hustle_travel', 'loan_repay', 'crew_recruiting', 'crime',
   'depot_restock', 'depot_receive', 'depot_travel',
-  'business_buy', 'business_upkeep', 'business_upgrade',
+  'business_buy', 'business_upkeep', 'business_upgrade', 'business_stock', 'business_stock_ally', 'business_produce',
   'delivery_accept', 'delivery_buy', 'delivery_depot_buy', 'delivery_travel', 'delivery_deliver',
   'gym_train', 'hospital_heal', 'shop_buy_asset', 'shop_buy_gun', 'shop_buy_ammo',
   'garage_getaway', 'flashpoint_claim', 'flashpoint_coop_join', 'flashpoint_travel', 'syndicate_claim', 'syndicate_rounds',
-  'retainer_fulfill', 'retainer_travel', 'heist_join', 'heist_commit', 'cellblock_work',
-  'kitchen_cook', 'kitchen_deal', 'convoy_depart', 'bank_deposit', 'crew_create', 'crew_accept',
-  'loan_offer', 'garage_manage', 'empire_growth',
+  'retainer_fulfill', 'retainer_travel', 'heist_join', 'heist_commit', 'heist_standby', 'cellblock_work',
+  'pen_work', 'pen_cards', 'kitchen_cook', 'kitchen_deal', 'convoy_depart', 'bank_deposit', 'crew_create', 'crew_accept',
+  'loan_offer', 'loan_collect', 'loan_fund_request', 'loan_buy_paper', 'garage_manage', 'empire_growth',
+  'hotloot_milestone', 'hotloot_equip', 'hotloot_activate', 'hotloot_salvage', 'hotloot_salvage_bulk',
+  'hotloot_upgrade', 'hotloot_market_buy', 'hotloot_insure',
+  'hustle_advance', 'corner_claim', 'turf_skirmish', 'speakeasy_stock',
+  'sov_fortify', 'sov_upkeep', 'territory_op', 'territory_establish', 'territory_upgrade',
+  'law_bribe', 'law_retainer', 'caper_start', 'caper_play', 'caper_cashout',
+  'gang_charter', 'gang_tribute', 'gang_war_action', 'commission_vote', 'commission_ordinance', 'commission_stipend',
+  'referendum_vote', 'megaproject_cash', 'megaproject_treasury', 'dynasty_crown', 'estate_upgrade', 'estate_gala',
+  'cash_auction_bid', 'workshop_craft_mod', 'workshop_catalyst',
+  'worldgraph_craft', 'worldgraph_repair', 'worldgraph_mystery_step',
+  'wg_market_list', 'wg_market_buy', 'wg_market_tool_list', 'wg_market_tool_buy', 'wg_market_fill',
+  'boxing_train', 'boxing_exhibition', 'stable_train', 'stable_circuit',
+  'clue_solve', 'underworld_errand', 'city_encounter_start', 'city_encounter_act',
+  'world_raid_join', 'primetime_siege_join', 'ally_rescue', 'favor_run',
 ]);
 const ACTION_ROLES = {
   general: ALLOWED_KINDS,
@@ -1140,6 +1154,29 @@ async function settlePending({ base, fetchImpl, reportStore, stateStore, session
   } catch (error) {
     const staleTurn = error?.status === 409 && error?.code === 'stale_turn';
     const terminalRejection = error?.status === 400;
+    const inProgress = error?.status === 409 && error?.code === 'in_progress';
+    if (inProgress) {
+      const startedMs = Date.parse(pending.startedAt);
+      const elapsedMs = Number.isFinite(startedMs)
+        ? Math.max(0, Date.now() - startedMs)
+        : IN_PROGRESS_RECONCILE_GRACE_MS;
+      if (elapsedMs < IN_PROGRESS_RECONCILE_GRACE_MS) throw error;
+      // Per AGENTS.md Rule #5: a 409 in_progress persisting past the grace window indicates a server
+      // interruption between commit and receipt persistence; read authoritative state and resume cleanly.
+      const reconciledTurn = await requestJson(fetchImpl, base, '/v1/agent/turn', {
+        token: session.token,
+      }).catch(() => null);
+      session = { ...session, pending: null };
+      await writeIdentityState(stateStore, session);
+      await appendReport(reportStore, {
+        timestamp: new Date().toISOString(),
+        status: 'reconciled',
+        errorCode: 'in_progress',
+        actionId: pending.actionId,
+        ...(actionKind ? { actionKind } : {}),
+      });
+      return { session, status: 'stale', turn: reconciledTurn };
+    }
     if (!staleTurn && !terminalRejection) throw error;
     session = { ...session, pending: null };
     await writeIdentityState(stateStore, session);

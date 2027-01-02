@@ -615,7 +615,7 @@ async function loadPulse() {
         + `<div class="cup-title">72h Black-Ledger Auction · ${esc(hrs)}h left</div>`
         + `<div class="cup-leader">${esc(lot.title)}</div>`
         + `<div class="cup-metric">${bidTxt}</div>`
-        + `<a class="hire-pill" href="/?tab=auction" style="margin-top:8px">Inspect Black Ledger →</a></div>`);
+        + `<a class="hire-pill" href="/?tab=market#market-cash-auction" style="margin-top:8px">Inspect Black Ledger →</a></div>`);
     }
     if (p.turfFlashpoint) {
       const tf = p.turfFlashpoint;
@@ -628,11 +628,13 @@ async function loadPulse() {
       const metric = heg
         ? `Overextended · ${heg.weakestDistrictName} (${Number(heg.weakestGarrison || 0).toLocaleString()} garrison)`
         : (cont ? `Held by ${cont.holderName} · ${Math.max(1, Math.ceil(Number(cont.resolvesSeconds || 0) / 3600))}h left` : (cart ? `${cart.strengthPct}% cartel strength` : 'Lv20+ non-lethal skirmishes live'));
+      const targetDist = (heg && heg.weakestDistrict) || (cont && cont.district) || '';
+      const skirmishHref = targetDist ? `/?tab=map&district=${encodeURIComponent(targetDist)}` : '/?tab=map';
       cards.push(`<div class="cup-card" style="border-top-color:var(--blood,#d87b70)">`
         + `<div class="cup-title">Turf Flashpoint · Skirmish Target</div>`
         + `<div class="cup-leader">${esc(headline)}</div>`
         + `<div class="cup-metric">${esc(metric)}</div>`
-        + `<a class="hire-pill" href="/?tab=map" style="margin-top:8px">Run Turf Skirmish →</a></div>`);
+        + `<a class="hire-pill" href="${esc(skirmishHref)}" style="margin-top:8px">Run Turf Skirmish →</a></div>`);
     }
     if (p.marquee && p.marquee.title) {
       const wireLine = Array.isArray(p.recentBlotter) && p.recentBlotter[0]?.headline

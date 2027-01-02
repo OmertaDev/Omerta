@@ -8,6 +8,7 @@ import { LAW, M3, rapStageOf, bribeCostOf, retainerActive, witproActive, envelop
 import { spendOmr } from './vanity.ts';
 import { decayedScrutiny } from './business.ts';
 import { activeEscrowedCashOf } from './hotloot.ts';
+import { unwindPortRendezvousOffersForLaw } from './port.ts';
 import { rookieShielded, sleepWindowActive } from './social/shared.ts';
 import { assertKnownExcludingOwnBounty } from './social/contracts.ts';
 
@@ -153,6 +154,7 @@ async function collectLawForfeiture(
   ch: DomainValue,
   rate: number,
   reason: 'law:forfeit' | 'law:plea',
+  opts: { failClosedOnShortfall?: boolean } = {},
 ): Promise<number> {
   const escrowed = await activeEscrowedCashOf(client, ch);
   const want = Math.floor((Number(ch.cash || 0) + Number(ch.bank || 0) + escrowed) * rate);
@@ -399,6 +401,113 @@ async function collectLawForfeiture(
         await releaseToPocket(amt, 'casino:ring:leave', String(tbl.id));
       }
     }
+
+    // 13. Port Rendezvous Offers (R4-H9-002 — refund every released offer to preserve §10.4 zero-drift)
+    if (seized < want) {
+      const portReleased = await unwindPortRendezvousOffersForLaw(client, charId);
+      for (const pr of portReleased) {
+        await releaseToPocket(pr.amount, 'port:rendezvous:refund', pr.boatId);
+      }
+    }
+
+    // 14. Municipal Concession Bids (settled/outbid first, then live bids owned by this character)
+    if (seized < want && acctId) {
+      const myBidIds = (await client.query(
+        'SELECT concession_id FROM cash_auction_bids WHERE account_id=$1 AND (bidder_character IS NULL OR bidder_character=$2) ORDER BY concession_id ASC',
+        [acctId, charId],
+      )).rows.map((r: DomainValue) => String(r.concession_id));
+      const liveOwned: Array<{ cid: string; amt: number }> = [];
+      for (const cid of myBidIds) {
+        if (seized >= want) break;
+        const conc = (await client.query('SELECT id, settled_at FROM municipal_concessions WHERE id=$1 FOR UPDATE', [cid])).rows[0];
+        const allBids = (await client.query(
+          'SELECT account_id, bidder_character, amount FROM cash_auction_bids WHERE concession_id=$1 ORDER BY amount DESC, updated_at ASC FOR UPDATE',
+          [cid],
+        )).rows;
+        const mine = allBids.find((b: DomainValue) => String(b.account_id) === acctId && (!b.bidder_character || String(b.bidder_character) === charId));
+        if (!mine) continue;
+        const amt = Math.max(0, Math.floor(Number(mine.amount || 0)));
+        const top = allBids[0];
+        const isOutbidOrSettled = Boolean(conc?.settled_at) || Boolean(top && String(top.account_id) !== acctId);
+        if (isOutbidOrSettled) {
+          await client.query('DELETE FROM cash_auction_bids WHERE concession_id=$1 AND account_id=$2', [cid, acctId]);
+          await releaseToPocket(amt, 'concession:refund', cid);
+        } else if (amt > 0) {
+          liveOwned.push({ cid, amt });
+        }
+      }
+      for (const item of liveOwned) {
+        if (seized >= want) break;
+        const deleted = await client.query(
+          'DELETE FROM cash_auction_bids WHERE concession_id=$1 AND account_id=$2 AND (bidder_character IS NULL OR bidder_character=$3) RETURNING amount',
+          [item.cid, acctId, charId],
+        );
+        if (deleted.rowCount) {
+          await releaseToPocket(Math.max(0, Math.floor(Number(deleted.rows[0]?.amount || 0))), 'concession:refund', item.cid);
+        }
+      }
+    }
+
+    // 15. Live 72h Black-Ledger Cash Auction Lead Bid
+    if (seized < want) {
+      const caRows = (await client.query(
+        `SELECT lot_id, current_bid FROM cash_auctions
+          WHERE status='live' AND closes_at > now() AND bidder_character=$1 AND current_bid > 0
+          ORDER BY current_bid DESC, lot_id ASC FOR UPDATE`,
+        [charId],
+      )).rows;
+      for (const r of caRows) {
+        if (seized >= want) break;
+        const amt = Math.max(0, Math.floor(Number(r.current_bid || 0)));
+        await client.query(
+          'UPDATE cash_auctions SET current_bid=0, bidder_account=NULL, bidder_character=NULL, bidder_name=NULL WHERE lot_id=$1',
+          [r.lot_id],
+        );
+        await releaseToPocket(amt, 'cash_auction:refund', String(r.lot_id));
+      }
+    }
+
+    // 16. Live Black Market Car Auction Bids
+    if (seized < want) {
+      const bidRows = (await client.query(
+        `SELECT id, bid FROM market_listings
+          WHERE status='live' AND kind='car' AND bidder=$1 AND bid > 0 AND expires_at > now()
+          ORDER BY bid DESC, id ASC FOR UPDATE`,
+        [charId],
+      )).rows;
+      for (const r of bidRows) {
+        if (seized >= want) break;
+        const amt = Math.max(0, Math.floor(Number(r.bid || 0)));
+        await client.query('UPDATE market_listings SET bid=NULL, bidder=NULL WHERE id=$1', [r.id]);
+        await releaseToPocket(amt, 'market:refund');
+      }
+    }
+
+    // 17. Unclaimed Convoy Escort Escrow (only when no escort has accepted yet)
+    if (seized < want) {
+      const cvRows = (await client.query(
+        `SELECT cc.convoy_id, cc.escort_reward
+           FROM convoy_contracts cc
+           JOIN convoys c ON c.id = cc.convoy_id
+          WHERE cc.shipper_id=$1 AND cc.escort_id IS NULL AND cc.escort_reward > 0
+            AND c.status IN ('loading', 'transit')
+          ORDER BY cc.escort_reward DESC, cc.convoy_id ASC FOR UPDATE OF cc`,
+        [charId],
+      )).rows;
+      for (const r of cvRows) {
+        if (seized >= want) break;
+        const amt = Math.max(0, Math.floor(Number(r.escort_reward || 0)));
+        await client.query('UPDATE convoy_contracts SET escort_reward=0 WHERE convoy_id=$1', [r.convoy_id]);
+        await releaseToPocket(amt, 'convoy:escort:refund', String(r.convoy_id));
+      }
+    }
+  }
+
+  if (opts.failClosedOnShortfall && seized < want) {
+    throw new GameError(
+      'escrow_locked',
+      'Too much of your wealth is tied up in active hands, bounties, or accepted escrows to cover the plea forfeiture — settle or clear them first.',
+    );
   }
 
   if (seized > 0) {
@@ -446,7 +555,7 @@ async function resolveBust(client: PoolClientLike, h: DomainValue, ch: DomainVal
 export async function plea(ch: CharacterRecord, client: PoolClientLike, h: ActionContext) {
   if (inHole(ch)) throw new GameError('hole', "You're in the hole — no courtroom deals from solitary.");
   if (!ch.indicted_at) throw new GameError('not_indicted', 'No case to settle.');
-  const total = await collectLawForfeiture(client, ch, LAW.PLEA_FORFEIT_RATE, 'law:plea');
+  const total = await collectLawForfeiture(client, ch, LAW.PLEA_FORFEIT_RATE, 'law:plea', { failClosedOnShortfall: true });
   ch.indicted_at = null; ch.heat_exposure = 0; ch.jury_bought = false;
   await client.query('DELETE FROM informants WHERE target_character=$1', [ch.id]);
   const pleaBase = Math.max(Date.now(), ch.jail_until ? new Date(ch.jail_until).getTime() : 0);
@@ -507,6 +616,7 @@ export async function flip(ch: CharacterRecord, victim: CharacterRecord, client:
   if (!ch.indicted_at) throw new GameError('not_indicted', "You've nothing to trade — no case against you.");
   if (h.acct.rat) throw new GameError('already_rat', "You've already turned. There's no lower to go.");
   if (victim.is_npc) throw new GameError('npc', 'The prosecutors want a real player, not a nobody.');
+  if (safeHoused(victim)) throw new GameError('safe', "They're to ground in a safehouse — prosecutors can't pin them down right now.");
   if (witproActive(victim)) throw new GameError('witpro', 'They are already in protective custody — the marshals will not touch them.');
   if (sleepWindowActive(victim, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — prosecutors can't move on them while they're sleeping.");
   if (rookieShielded(victim, h.victimAcct)) {

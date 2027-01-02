@@ -150,13 +150,23 @@ async function setCursor(pool: DbPool, stream: DomainValue, block: DomainValue) 
 // `confirmations` blocks behind head and bounded by MAX_LOG_CHUNK so L2 RPC block-range limits
 // never wedge ingestion after downtime. Returns null when there's nothing safe to process yet.
 const MAX_LOG_CHUNK = Math.max(1, Number(process.env.WATCHER_MAX_LOG_CHUNK || 2000));
-async function windowFor(pool: DbPool, source: DomainValue, stream: DomainValue, confirmations: DomainValue, startBlock: DomainValue, maxChunk = MAX_LOG_CHUNK) {
+async function windowFor(
+  pool: DbPool,
+  source: DomainValue,
+  stream: DomainValue,
+  confirmations: DomainValue,
+  startBlock: DomainValue,
+  maxChunk = MAX_LOG_CHUNK,
+  maxBlock: number | null = null,
+) {
   const head = Number(await source.head());
   const conf = confirmations == null
     ? 0
     : (typeof confirmations === 'string' && confirmations.trim() === '' ? NaN : Number(confirmations));
   if (!Number.isSafeInteger(conf) || conf < 0) return null;
-  const safeHead = head - conf;
+  const rawSafeHead = head - conf;
+  if (!Number.isFinite(rawSafeHead) || rawSafeHead < 0) return null;
+  const safeHead = maxBlock != null ? Math.min(rawSafeHead, maxBlock) : rawSafeHead;
   if (!Number.isFinite(safeHead) || safeHead < 0) return null;
   // first run with no cursor: seed at startBlock when configured (scanning from startBlock + 1),
   // or at safeHead when unset so a fresh deploy starts from chain tip.
@@ -321,7 +331,22 @@ export async function syncDeedRedeemedEvents(pool: DbPool, source: DomainValue, 
 // `source.deedTransferLogs(from,to)` → [{ from, to, tokenId }].
 export async function syncDeedTransferEvents(pool: DbPool, source: DomainValue, opts: DomainValue = {}) {
   const confirmations = opts.confirmations ?? DEFAULT_CONFIRMATIONS;
-  const w = await windowFor(pool, source, 'deed_transfer', confirmations, opts.startBlock);
+  let maxBlock: number | null = null;
+  if (opts.maxBlock != null) {
+    const m = Math.floor(Number(opts.maxBlock));
+    if (!Number.isSafeInteger(m) || m < 0) return { processed: 0 };
+    maxBlock = m;
+  } else {
+    const cursorStream = opts.maxBlockFromCursor || (opts.clampToExtractedCursor ? 'deed_extracted' : null);
+    if (cursorStream) {
+      const curRow = (await pool.query('SELECT last_block FROM chain_cursor WHERE stream=$1', [String(cursorStream)])).rows[0];
+      if (!curRow) return { processed: 0 };
+      const m = Math.floor(Number(curRow.last_block));
+      if (!Number.isSafeInteger(m) || m < 0) return { processed: 0 };
+      maxBlock = m;
+    }
+  }
+  const w = await windowFor(pool, source, 'deed_transfer', confirmations, opts.startBlock, opts.maxChunk, maxBlock);
   if (!w) return { processed: 0 };
   const logs = await source.deedTransferLogs(w.from, w.to);
   let processed = 0;

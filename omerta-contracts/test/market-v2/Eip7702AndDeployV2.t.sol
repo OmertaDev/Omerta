@@ -16,6 +16,8 @@ import {IOmertaRestrictedOMRV2} from "../../src/market-v2/IOmertaRestrictedOMRV2
 import {OmertaSwapRouterV2} from "../../src/market-v2/OmertaSwapRouterV2.sol";
 import {OmertaEthStakingV2} from "../../src/market-v2/OmertaEthStakingV2.sol";
 import {OmertaEthRewardsV2} from "../../src/market-v2/OmertaEthRewardsV2.sol";
+import {OmertaPositionManagerV2} from "../../src/market-v2/OmertaPositionManagerV2.sol";
+import {OmertaPositionDescriptorV2} from "../../src/market-v2/OmertaPositionDescriptorV2.sol";
 import {DeployMarketV2} from "../../script/DeployMarketV2.s.sol";
 import {DeployPermit2} from "permit2/test/utils/DeployPermit2.sol";
 import {GenesisLaunchTreasuryFixture} from "./PlayerGenesisProductionStackV2.t.sol";
@@ -279,6 +281,8 @@ contract Eip7702AndDeployV2Test is Test, DeployPermit2 {
             create2Factory,
             hex"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3"
         );
+        address mockWeth9 = address(0x4200000000000000000000000000000000000006);
+        vm.etch(mockWeth9, hex"00");
 
         DeployMarketV2.FullDeploymentConfig memory cfg = DeployMarketV2.FullDeploymentConfig({
             expectedChainId: block.chainid,
@@ -292,7 +296,7 @@ contract Eip7702AndDeployV2Test is Test, DeployPermit2 {
             permit2: permit2,
             create2Factory: create2Factory,
             poolInitializer: address(poolInit),
-            weth9: address(0),
+            weth9: mockWeth9,
             positionDescriptor: address(0),
             poolFee: 3000,
             tickSpacing: 60,
@@ -322,6 +326,22 @@ contract Eip7702AndDeployV2Test is Test, DeployPermit2 {
 
         DeployMarketV2.FullDeployment memory full = script.deployFull(cfg, address(script));
         assertTrue(full.omr != address(0) && full.poolManager != address(0) && full.positionManager != address(0));
+        assertTrue(full.positionDescriptor != address(0), "position descriptor auto-deployed");
+        assertEq(
+            address(OmertaPositionManagerV2(payable(full.positionManager)).tokenDescriptor()),
+            full.positionDescriptor,
+            "positionManager wired to auto-deployed OmertaPositionDescriptorV2"
+        );
+        assertEq(
+            address(OmertaPositionDescriptorV2(full.positionDescriptor).poolManager()),
+            full.poolManager,
+            "positionDescriptor bound to deployed poolManager"
+        );
+        assertEq(
+            OmertaPositionDescriptorV2(full.positionDescriptor).wrappedNative(),
+            mockWeth9,
+            "positionDescriptor bound to configured weth9"
+        );
         assertTrue(full.swapRouter != address(0) && full.hook != address(0) && full.ethRewards != address(0));
         assertEq(uint160(full.hook) & 0x3FFF, 0x35C4, "hook permission bits mined cleanly");
 

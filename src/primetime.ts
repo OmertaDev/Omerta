@@ -7,6 +7,18 @@ import { accountDailyClaimRows, accountDailyClaims, takeAccountDailyClaim, takeB
 
 const HOUR = 3600000, DAY = 86400000;
 
+async function tryInSavepoint<T>(client: PoolClientLike, spName: string, fn: () => Promise<T>): Promise<T | null> {
+  await client.query(`SAVEPOINT ${spName}`);
+  try {
+    const res = await fn();
+    await client.query(`RELEASE SAVEPOINT ${spName}`);
+    return res;
+  } catch {
+    await client.query(`ROLLBACK TO SAVEPOINT ${spName}`).catch(() => {});
+    return null;
+  }
+}
+
 function windowsOf(day: DomainValue) {
   const pt = primeTimeOf(day);
   const hrs: number[] = Array.isArray(pt.hours) && pt.hours.length ? pt.hours : [pt.hour];
@@ -217,8 +229,7 @@ export async function answerCall(ch: CharacterRecord, client: PoolClientLike, h:
   const heatShaved = Math.min(8, Math.max(0, Math.floor(Number(ch.heat || 0))));
   ch.respect = Number(ch.respect || 0) + respectGain;
   if (heatShaved > 0) ch.heat = Math.max(0, Number(ch.heat || 0) - heatShaved);
-  let hotLootPity: DomainValue = null;
-  try { hotLootPity = await addHotLootPity(client, ch.id, 1, h?.owned); } catch { /* non-blocking */ }
+  const hotLootPity: DomainValue = await tryInSavepoint(client, 'pt_rally_pity', () => addHotLootPity(client, ch.id, 1, h?.owned));
   const turnout = await turnoutOf(client, day);
   if (s.pt.mode === 'honor') {
     ch.title = s.pt.title;              // status — persisted by withCharacter ($30 title slot)
@@ -255,8 +266,7 @@ export async function buyRound(ch: CharacterRecord, client: PoolClientLike, h: A
   const heatShaved = Math.min(3, Math.max(0, Math.floor(Number(ch.heat || 0))));
   ch.respect = Number(ch.respect || 0) + respectGain;
   if (heatShaved > 0) ch.heat = Math.max(0, Number(ch.heat || 0) - heatShaved);
-  let hotLootPity: DomainValue = null;
-  try { hotLootPity = await addHotLootPity(client, ch.id, 1, h?.owned); } catch { /* non-blocking */ }
+  const hotLootPity: DomainValue = await tryInSavepoint(client, 'pt_happy_pity', () => addHotLootPity(client, ch.id, 1, h?.owned));
   if (s.pt.mode === 'value') {
     const cash = PRIME_TIME.HAPPY_CASH;
     ch.cash = Number(ch.cash) + cash;      // paid immediately (persistCharacter commits); the faucet is character_id'd
@@ -291,8 +301,7 @@ export async function joinSiege(ch: CharacterRecord, client: PoolClientLike, h: 
   const heatShaved = Math.min(8, Math.max(0, Math.floor(Number(ch.heat || 0))));
   ch.respect = Number(ch.respect || 0) + respectGain;
   if (heatShaved > 0) ch.heat = Math.max(0, Number(ch.heat || 0) - heatShaved);
-  let hotLootPity: DomainValue = null;
-  try { hotLootPity = await addHotLootPity(client, ch.id, 2, h?.owned); } catch { /* non-blocking */ }
+  const hotLootPity: DomainValue = await tryInSavepoint(client, 'pt_siege_pity', () => addHotLootPity(client, ch.id, 2, h?.owned));
   await notify(client, ch.id, 'primetime_siege', { fighters, damage: dmg, target });
   return { joined: true, fighters, damage: dmg, target, cracked: dmg >= target, pending: true, respectGain, heatShaved,
     mode: s.pt.mode, reward: s.pt.mode === 'value' ? PRIME_TIME.SIEGE_CASH : PRIME_TIME.SIEGE_TITLE,
@@ -311,17 +320,22 @@ export async function settlePrimeTime(pool: DbPool) {
     for (let d = today; d >= today - 3; d--) {
       const wins = windowsOf(d);
       const pt = wins[0].pt;
-      if (d === today) {
-        const anyOpen = wins.some((w) => now >= w.start && now < w.end);
-        const anyClosed = wins.some((w) => now >= w.end);
-        if (anyOpen || !anyClosed) continue;
-      } else {
-        const lastEnd = wins[wins.length - 1].end;
-        if (now < lastEnd) continue;
-      }
       const isRally = pt.mechanic === 'rally' && pt.mode === 'value';
       const isSiege = pt.mechanic === 'siege';
       if (!isRally && !isSiege) continue;
+      const lastEnd = Math.max(...wins.map((w) => w.end));
+      if (now < lastEnd) {
+        // Rally payouts depend on final full-day turnout across all 3 windows — wait until lastEnd.
+        // For Siege, never stamp uncracked rows settled=true while later daily windows remain;
+        // only settle early on the same day if a window has closed, none is open, AND the siege is already cracked.
+        if (!isSiege || d !== today) continue;
+        const anyOpen = wins.some((w) => now >= w.start && now < w.end);
+        const anyClosed = wins.some((w) => now >= w.end);
+        if (anyOpen || !anyClosed) continue;
+        const curTurnout = await turnoutOf(client, d);
+        const curTarget = await persistedSiegeTarget(client, d, false);
+        if (siegeDamage(curTurnout) < curTarget) continue;
+      }
       const rows = (await client.query(
         `SELECT r.character_id, ap.agent_flag, c.alive
            FROM primetime_rally r JOIN characters c ON c.id=r.character_id

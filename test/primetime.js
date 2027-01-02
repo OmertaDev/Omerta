@@ -97,7 +97,10 @@ await pool.query('INSERT INTO primetime_rally (day, character_id, settled) VALUE
 const sameDayStart = await cashOf(sameDay.id);
 const realNow = Date.now;
 const todayPrime = primeTimeOf(today);
-const justClosed = today * 86400000 + (todayPrime.hour + PRIME_TIME.WINDOW_H) * 3600000 + 1000;
+const lastPrimeHour = Array.isArray(todayPrime.hours) && todayPrime.hours.length
+  ? Math.max(...todayPrime.hours)
+  : todayPrime.hour;
+const justClosed = today * 86400000 + (lastPrimeHour + PRIME_TIME.WINDOW_H) * 3600000 + 1000;
 Date.now = () => justClosed;
 try {
   const sameDaySettle = await settlePrimeTime(pool);

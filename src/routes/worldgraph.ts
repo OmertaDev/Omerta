@@ -8,6 +8,7 @@ import {
   decorateInventory,
   recipeCatalogView,
   homeFurnishingBonusesOf,
+  loadWorkbenchAndCarLocks,
   mysteryCatalogForCharacter,
   historicalMysteriesForAccount,
   loadMysteryProjection,
@@ -123,15 +124,18 @@ export function register(app: DomainValue, { pool, auth }: DomainValue) {
 
   app.get('/v1/worldgraph/recipes', { preHandler: auth }, async (req: DomainValue) =>
     G.readCharacter(pool, req.user.sub, async (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
-      const hl = (await client.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [req.user.sub])).rows[0];
-      const homeBonuses = await homeFurnishingBonusesOf(client, String(req.user.sub));
+      const { heirloomCarId, homeWorkbenchDistrict, lockedCarIds } = await loadWorkbenchAndCarLocks(
+        client,
+        String(req.user.sub),
+        (h.owned?.cars || []) as ReadonlyArray<{ id?: unknown }>,
+      );
       return {
         recipes: recipeCatalogView(
           ch,
           h.owned,
           await inventoryBoard(client, { scope: 'account', id: req.user.sub }),
-          hl?.heirloom_car_id || null,
-          { homeWorkbenchDistrict: homeBonuses.homeWorkbenchUnlocked ? homeBonuses.homeDistrict : null },
+          heirloomCarId,
+          { homeWorkbenchDistrict, lockedCarIds },
         ),
       };
     }).then((r: DomainValue) => ({ recipes: r.recipes })));

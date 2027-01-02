@@ -16,6 +16,21 @@ function rejectNulId(val: unknown, code: string, msg: string): string {
   return s;
 }
 
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
+
 async function resolveRoutHoldUpdate(
   client: PoolClientLike,
   liveGang: { id: string; name: string } | null,
@@ -65,7 +80,7 @@ const cooling = (ch: CharacterRecord) => coolLeft(ch.world_raid_at);
 async function verifiedLiveGang(client: PoolClientLike, gangId: DomainValue, characterId: DomainValue): Promise<{ id: string; name: string } | null> {
   if (!gangId) return null;
   const row = (await client.query(
-    'SELECT g.id, g.name FROM gangs g JOIN gang_members m ON m.gang_id = g.id WHERE g.id=$1 AND m.character_id=$2 FOR SHARE OF g',
+    'SELECT g.id, g.name FROM gangs g JOIN gang_members m ON m.gang_id = g.id WHERE g.id=$1 AND m.character_id=$2 AND NOT COALESCE(g.npc_flag, false) FOR NO KEY UPDATE OF g',
     [gangId, characterId],
   )).rows[0];
   return row ? { id: String(row.id), name: String(row.name) } : null;
@@ -872,8 +887,9 @@ export async function invadeOutpost(ch: CharacterRecord, npcId: DomainValue, cli
   const fixture = worldNpcOf(cleanNpcId);
   if (!fixture) throw new GameError('bad_npc', 'No outfit by that name.');
   if (levelOf(Number(ch.respect)) < fixture.minLvl) throw new GameError('level', `Holding ${fixture.name}'s turf takes level ${fixture.minLvl}.`);
-  const g = (await client.query('SELECT treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  const g = (await client.query('SELECT treasury, npc_flag FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'Your family no longer exists.');
+  if (g.npc_flag) throw new GameError('npc', 'NPC families do not march on player frontier outposts.');
   const liveRole = (await client.query('SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2', [h.owned.gangId, ch.id])).rows[0]?.role;
   if (liveRole !== 'boss' && liveRole !== 'underboss') throw new GameError('rank', 'Only the boss or underboss marches on the frontier.');
   await assertNoPendingTruceOffer(client, h.owned.gangId);
@@ -906,10 +922,11 @@ export async function reinforceOutpost(ch: CharacterRecord, npcId: DomainValue, 
   const cleanNpcId = rejectNulId(npcId, 'bad_npc', 'No outfit by that name.');
   const fixture = worldNpcOf(cleanNpcId);
   if (!fixture) throw new GameError('bad_npc', 'No outfit by that name.');
-  const amt = Math.floor(Number(amount));
-  if (!(Number.isFinite(amt) && amt >= WORLD.UPRISING.REINFORCE_MIN)) throw new GameError('amount', `Reinforcing the garrison takes at least ${usd(WORLD.UPRISING.REINFORCE_MIN)}.`);
-  const g = (await client.query('SELECT treasury FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
+  const amt = parseStrictInt(amount, 'amount', `Reinforcing the garrison takes a whole dollar amount of at least ${usd(WORLD.UPRISING.REINFORCE_MIN)}.`);
+  if (amt < WORLD.UPRISING.REINFORCE_MIN) throw new GameError('amount', `Reinforcing the garrison takes at least ${usd(WORLD.UPRISING.REINFORCE_MIN)}.`);
+  const g = (await client.query('SELECT treasury, npc_flag FROM gangs WHERE id=$1 FOR UPDATE', [h.owned.gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'Your family no longer exists.');
+  if (g.npc_flag) throw new GameError('npc', 'NPC families do not reinforce player frontier outposts.');
   const liveRole = (await client.query('SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2', [h.owned.gangId, ch.id])).rows[0]?.role;
   if (liveRole !== 'boss' && liveRole !== 'underboss') throw new GameError('rank', 'Only the boss or underboss funds the garrison.');
   await assertNoPendingTruceOffer(client, h.owned.gangId);

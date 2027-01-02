@@ -1,8 +1,9 @@
 import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike, Queryable } from './types.ts';
 // THE UNDERWORLD (design: omerta-underworld-design.md). Four NAMED fixtures, one per loop —
 import { GameError, npcTier, bumpStanding, bestNpc } from './game.ts';
+import { maxEnergyOf } from './estate.ts';
 import { isBleedingOut } from './social/shared.ts';
-import { UNDERWORLD, npcOf, GUNS, dayOf, weekOf, leadTaskOf, taskLabelOf, levelOf, assetEnergyCap, energyCapOf, nerveCapOf, ladderFx , jailed, hospitalized, safeHoused, witproActive, usd } from './rules.ts';
+import { UNDERWORLD, npcOf, GUNS, dayOf, weekOf, leadTaskOf, taskLabelOf, levelOf, nerveCapOf, ladderFx , jailed, hospitalized, safeHoused, witproActive, usd } from './rules.ts';
 
 export async function underworldBoard(ch: CharacterRecord, client: Queryable, h: DomainValue) {
   const best = bestNpc(h);
@@ -130,6 +131,7 @@ export async function claimFavor(ch: CharacterRecord, npcId: DomainValue, client
   const n = npcOf(npcId);
   if (!n) throw new GameError('bad_npc', 'Nobody by that name works this town.');
   if (jailed(ch)) throw new GameError('jailed', 'Nobody owes a man in lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before calling in favors.");
   if (safeHoused(ch)) throw new GameError('safe', "You're off the street — nobody delivers favors to a safehouse.");
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep your head down.");
   if (npcId === 'fixer') throw new GameError('debts', 'Vinnie deals in debts, not gifts.');
@@ -149,7 +151,7 @@ export async function claimFavor(ch: CharacterRecord, npcId: DomainValue, client
     worst.dmg = 0;
     favor = { repaired: worst.id };
   } else if (npcId === 'harbor') {             // dock hands load for you today
-    const energyMax = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+    const energyMax = maxEnergyOf(ch, h.acct, h.owned);
     ch.energy = Math.max(Number(ch.energy || 0), energyMax);
     favor = { energy: Math.floor(Number(ch.energy)) };
   } else if (npcId === 'cornerman') {          // the corner patches up your whole stable overnight

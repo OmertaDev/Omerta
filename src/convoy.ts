@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // SMUGGLING CONVOYS (design: omerta-convoys-design.md). Bulk goods on a real clock — visible on
 import crypto from 'node:crypto';
 import { postPower } from './roster.ts';
-import { GameError, assertStreetActor, bus, characterStatPerks, effectiveStat, loadOwned, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery } from './game.ts';
+import { GameError, assertStreetActor, bus, characterStatPerks, effectiveStat, ledger, loadOwned, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery } from './game.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
 import { CONVOY, COMMISSION, SKILLS, UNDERWORLD, NOTORIETY, guardTierOf, DISTRICTS, GOODS, goodMinLevelOf, goodPriceOf, priceBlock, drugOf, carOf,
   levelOf, weekOf, rigOf, rigUpgradeCost, haulerRankOf, banditRankOf, haulerTierOf, smuggleRepPerks, pathFx, M3 , jailed, hospitalized, safeHoused, witproActive, usd, art,
@@ -197,6 +197,9 @@ export async function departConvoy(ch: CharacterRecord, guardTier: DomainValue, 
       escortReward = Math.floor(rawEscort);
       if (!Number.isSafeInteger(escortReward) || escortReward < 5000 || escortReward > 500000) {
         throw new GameError('amount', `Convoy escort bounty must run ${usd(5000)} to ${usd(500000)}.`);
+      }
+      if (ch.indicted_at) {
+        throw new GameError('indicted', 'Cannot escrow a convoy escort bounty while under federal RICO indictment — settle your case first.');
       }
     }
   }
@@ -417,6 +420,14 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
   if (!c || c.status !== 'transit') throw new GameError('no_convoy', 'Nothing on that road.');
   if (arrived(c)) throw new GameError('arrived', 'It already reached the docks.');
   if (c.owner_character === ch.id) throw new GameError('own', "It's your own truck.");
+  if (c.owner_character) {
+    const ownerLive = (await client.query(
+      `SELECT c.id FROM characters c LEFT JOIN accounts a ON a.id = c.account_id
+        WHERE c.id=$1 AND c.alive AND COALESCE(a.status, 'active') <> 'banned' LIMIT 1`,
+      [c.owner_character],
+    )).rows[0];
+    if (!ownerLive) throw new GameError('no_convoy', 'Nothing on that road.');
+  }
   if (c.owner_gang && h.owned.gangId === c.owner_gang) throw new GameError('family', "That's the family's freight. Omertà.");
   let targetGang: string | null = c.owner_gang || null;
   if (!targetGang && c.owner_character) {
@@ -606,7 +617,7 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
           if (warNext > 0) warOpsPoints = 3;
         }
         if (warOpsPoints === 0 && h.owned.gangId) {
-          const cWar = await recordCartelWarOps(client, h.owned.gangId, 3, ch.id, ch);
+          const cWar = await recordCartelWarOps(client, h.owned.gangId, 3, ch.id, ch, h.acct);
           if (cWar.added > 0) warOpsPoints = cWar.added;
         }
       }
@@ -675,7 +686,7 @@ export async function ambushConvoy(ch: CharacterRecord, convoyId: DomainValue, c
         if (warNext > 0) warOpsPoints = 3;
       }
       if (warOpsPoints === 0 && h.owned.gangId) {
-        const cWar = await recordCartelWarOps(client, h.owned.gangId, 3, ch.id, ch);
+        const cWar = await recordCartelWarOps(client, h.owned.gangId, 3, ch.id, ch, h.acct);
         if (cWar.added > 0) warOpsPoints = cWar.added;
       }
     }
@@ -1277,4 +1288,24 @@ export async function convoyBoard(pool: DomainValue, characterId: DomainValue, a
     notoriety: { gain: NOTORIETY.GAIN, max: NOTORIETY.MAX, decayPerHr: NOTORIETY.DECAY_PER_HR, defPer: NOTORIETY.CONVOY_DEF_PER, defCap: NOTORIETY.CONVOY_DEF_CAP },
     rig, rigs: CONVOY.RIGS.map((r: DomainValue) => ({ id: r.id, name: r.name, cost: r.cost, minLvl: r.minLvl, armor: r.armor })),
     roadBoss, teamsterOfWeek };
+}
+
+// Mod-ban cleanup helper (R4-H7-012): forfeits active convoys and burns escrowed convoy_contracts fees (§10.4 zero-drift).
+export async function voidConvoysAtBan(client: PoolClientLike, charId: DomainValue) {
+  const cid = String(charId);
+  const contracts = (await client.query(
+    'SELECT convoy_id, escort_reward FROM convoy_contracts WHERE shipper_id=$1 ORDER BY convoy_id FOR UPDATE',
+    [cid],
+  )).rows;
+  for (const ct of contracts) {
+    const reward = Math.max(0, Math.floor(Number(ct.escort_reward || 0)));
+    if (reward > 0) {
+      await ledger(client, { characterId: null, currency: 'cash', amount: -reward, reason: 'convoy:escort:death', counterparty: String(ct.convoy_id) });
+    }
+  }
+  await client.query('DELETE FROM convoy_contracts WHERE shipper_id=$1', [cid]);
+  await client.query('UPDATE convoy_contracts SET escort_id=NULL WHERE escort_id=$1', [cid]);
+  await client.query('DELETE FROM convoy_ambushes WHERE convoy_id IN (SELECT id FROM convoys WHERE owner_character=$1)', [cid]);
+  await client.query('DELETE FROM convoy_cargo WHERE convoy_id IN (SELECT id FROM convoys WHERE owner_character=$1)', [cid]);
+  await client.query("UPDATE convoys SET status='lost' WHERE owner_character=$1 AND status IN ('loading','transit')", [cid]);
 }

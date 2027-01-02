@@ -5,6 +5,7 @@
 //       investigations, hints, investigation-items, story, questing, quest-workshop, and /v1/content/* fail-closed lifecycle)
 //   + Zero-404 static audit across frontend scripts and §10.4 drift-0 verification.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { buildServer } from './server-fixture.js';
 import { runLedgerInvariants } from '../src/invariants.ts';
@@ -197,9 +198,18 @@ try {
   assert.equal(portSvg.status, 200);
   assert.ok(portSvg.json.svg.includes('<svg'));
 
+  const aliceAcctId = (await pool.query('SELECT account_id FROM characters WHERE id=$1', [alice.ch.id])).rows[0].account_id;
+  await pool.query(
+    `INSERT INTO ux_crew_planning (id, crew_id, operation_id, kind, account_id, character_id, author_name, data_json, status)
+     VALUES ($1, $2, 'op-1', 'plan', $3, $4, $5, '{"title":"Pier Recon"}', 'open')`,
+    [crypto.randomUUID(), crewId, aliceAcctId, alice.ch.id, alice.ch.name],
+  );
   const playback = await req('GET', '/v1/ux/community/operations/op-1/playback', alice.token);
   assert.equal(playback.status, 200);
-  assert.ok(Array.isArray(playback.json.events));
+  assert.ok(Array.isArray(playback.json.events) && playback.json.events.length === 1);
+  const playbackMissing = await req('GET', '/v1/ux/community/operations/nonexistent-op-xyz/playback', alice.token);
+  assert.equal(playbackMissing.status, 404);
+  assert.equal(playbackMissing.json.error, 'not_found');
 
   // Mentor subjects
   const mSave = await req('POST', '/v1/ux/mentor-subjects', alice.token, {

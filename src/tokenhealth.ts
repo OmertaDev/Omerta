@@ -19,19 +19,33 @@ export async function tokenHealth(pool: DbPool, { days = 7, now = Date.now() }: 
   const since = new Date(now - windowDays * 24 * 3600 * 1000);
   const one = async (sql: DomainValue, args: DomainValue = []) => num((await pool.query(sql, args)).rows[0]?.s);
 
-  // ── THE FLOAT ─────────────────────────────────────────────────────────────────────────────────
+  // ── THE FLOAT (aligned with canonical OMR buckets in src/invariants.ts) ───────────────────────
   const liquid = await one('SELECT COALESCE(SUM(omr),0) s FROM account_persistent');
   const staked = await one('SELECT COALESCE(SUM(staked),0) s FROM account_persistent');
   const unbonding = await one('SELECT COALESCE(SUM(unbonding),0) s FROM account_persistent');
   const gangReserves = await one('SELECT COALESCE(SUM(omr_reserve),0) s FROM gangs');
+  const loanCollateral = await one("SELECT COALESCE(SUM(collateral_omr),0) s FROM loans WHERE status='active'")
+    + await one("SELECT COALESCE(SUM(collateral_omr),0) s FROM collateral_loan_requests WHERE status='open'");
+  const auctionEscrow = await one("SELECT COALESCE(SUM(current_bid),0) s FROM auctions WHERE status='live'")
+    + await one("SELECT COALESCE(SUM(current_bid),0) s FROM auction_consignments WHERE status='live'");
+  const escrowed = round6(loanCollateral + auctionEscrow);
   const committed = round6(staked + unbonding);
-  const playerFloat = round6(liquid + committed + gangReserves);
+  const playerFloat = round6(liquid + committed + gangReserves + escrowed);
 
   const shelf = await one('SELECT COALESCE(SUM(balance),0) s FROM desk_inventory');
   const familyPot = await one('SELECT COALESCE(SUM(balance),0) s FROM family_yield_pool');
   const eventFund = await one('SELECT COALESCE(SUM(fund),0) s FROM street_tax');
   const devFund = await one('SELECT COALESCE(SUM(omr),0) s FROM dev_fund');
-  const systemPools = round6(shelf + familyPot + eventFund + devFund);
+  const stakePool = await one('SELECT COALESCE(SUM(balance),0) s FROM stake_pool');
+  const ammPool = await one('SELECT COALESCE(SUM(omr_reserve),0) s FROM amm_pool');
+  const rwaDividendPool = await one('SELECT COALESCE(SUM(pool),0) s FROM rwa_dividend_pool');
+  const rwaFamilyDividendPool = await one('SELECT COALESCE(SUM(pool),0) s FROM rwa_family_dividend_pool');
+  const vigPrizePool = await one('SELECT COALESCE(SUM(balance),0) s FROM vig_prize_pool');
+  const bankCityPool = await one('SELECT COALESCE(SUM(balance),0) s FROM bank_city_pool');
+  const systemPools = round6(
+    shelf + familyPot + eventFund + devFund + stakePool + ammPool
+    + rwaDividendPool + rwaFamilyDividendPool + vigPrizePool + bankCityPool,
+  );
 
   // ── SINK VOLUME ───────────────────────────────────────────────────────────────────────────────
   const recycled = await one(
@@ -39,10 +53,37 @@ export async function tokenHealth(pool: DbPool, { days = 7, now = Date.now() }: 
     [DESK_RECYCLE_REASON, since]);
   const notRecycled = DESK.NOT_RECYCLED || ['withdraw:omr'];
   let withdrawn = 0;
-  for (const r of notRecycled)
-    withdrawn += await one(
-      "SELECT COALESCE(SUM(-amount),0) s FROM transactions WHERE currency='omr' AND reason=$1 AND amount < 0 AND at > $2",
-      [r, since]);
+  for (const r of notRecycled) {
+    if (r === 'withdraw:omr') {
+      // R4-H5-011: Count real on-chain extraction volume from signed/claimed OMR vouchers only
+      // (excluding queued, cancelled, and expired/reclaimed vouchers). Also include any legacy or
+      // synthetic unlinked withdraw:omr debits (counterparty IS NULL) that have no corresponding
+      // voucher row in the window.
+      const voucherWithdrawn = await one(
+        "SELECT COALESCE(SUM(amount),0) s FROM vouchers WHERE kind='omr' AND (status='signed' OR claimed_onchain) AND created_at > $1",
+        [since]);
+      const rawUnlinked = await one(
+        "SELECT COALESCE(SUM(-amount),0) s FROM transactions WHERE currency='omr' AND reason='withdraw:omr' AND amount < 0 AND counterparty IS NULL AND at > $1",
+        [since]);
+      let legacyUnlinked = 0;
+      if (rawUnlinked > 0) {
+        const unlinkedVouchers = await one(
+          `SELECT COALESCE(SUM(v.amount),0) s FROM vouchers v
+            WHERE v.kind='omr' AND v.created_at > $1
+              AND NOT EXISTS (
+                SELECT 1 FROM transactions t
+                 WHERE t.currency='omr' AND t.reason='withdraw:omr' AND t.amount < 0 AND t.counterparty = v.id
+              )`,
+          [since]);
+        legacyUnlinked = Math.max(0, round6(rawUnlinked - unlinkedVouchers));
+      }
+      withdrawn = round6(withdrawn + voucherWithdrawn + legacyUnlinked);
+    } else {
+      withdrawn = round6(withdrawn + await one(
+        "SELECT COALESCE(SUM(-amount),0) s FROM transactions WHERE currency='omr' AND reason=$1 AND amount < 0 AND at > $2",
+        [r, since]));
+    }
+  }
   const sinkVolume = round6(recycled + withdrawn);
 
   // ── WHO IS SPENDING — the agent-vs-human composition (the review's angle 5) ────────────────────
@@ -155,9 +196,11 @@ export async function tokenHealth(pool: DbPool, { days = 7, now = Date.now() }: 
     kpis,
     float: {
       player: { liquid: round6(liquid), staked: round6(staked), unbonding: round6(unbonding),
-        gangReserves: round6(gangReserves), total: playerFloat },
+        gangReserves: round6(gangReserves), escrowed, total: playerFloat },
       system: { shelf: round6(shelf), familyPot: round6(familyPot), eventFund: round6(eventFund),
-        devFund: round6(devFund), total: systemPools },
+        devFund: round6(devFund), stakePool: round6(stakePool), ammPool: round6(ammPool),
+        rwaDividendPool: round6(rwaDividendPool), rwaFamilyDividendPool: round6(rwaFamilyDividendPool),
+        vigPrizePool: round6(vigPrizePool), bankCityPool: round6(bankCityPool), total: systemPools },
     },
     sinks: { windowVolume: sinkVolume, recycled: round6(recycled), withdrawn: round6(withdrawn),
       byCohort: cohort, topSinks },

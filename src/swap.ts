@@ -44,6 +44,7 @@ const TOKEN_ABI = parseAbi([
   'function settlementManager() view returns (address)',
   'function currentTradeFeeBps() view returns (uint16)',
   'function approvedSmartWalletCodehash(bytes32) view returns (bool)',
+  'function smartWalletCodehashFrozen(bytes32) view returns (bool)',
   'function registerWallet(address)',
   'function approve(address,uint256) returns (bool)',
 ]);
@@ -612,14 +613,25 @@ async function readSwapSnapshot(cfg: ResolvedSwapConfig, walletAddress: `0x${str
     const eip7702 = isEip7702Code(userCode);
     let isApprovedSmartWallet = false;
     if (!cleanEoa && !eip7702 && userCode && userCode !== '0x') {
+      const codehash = keccak256(userCode as `0x${string}`);
       try {
-        isApprovedSmartWallet = Boolean(await pub.readContract({
-          address: cfg.omr.address,
-          abi: TOKEN_ABI,
-          functionName: 'approvedSmartWalletCodehash',
-          args: [keccak256(userCode as `0x${string}`)],
-          blockNumber: block.number,
-        }));
+        const [approvedRaw, frozenRaw] = await Promise.all([
+          pub.readContract({
+            address: cfg.omr.address,
+            abi: TOKEN_ABI,
+            functionName: 'approvedSmartWalletCodehash',
+            args: [codehash],
+            blockNumber: block.number,
+          }),
+          pub.readContract({
+            address: cfg.omr.address,
+            abi: TOKEN_ABI,
+            functionName: 'smartWalletCodehashFrozen',
+            args: [codehash],
+            blockNumber: block.number,
+          }),
+        ]);
+        isApprovedSmartWallet = Boolean(approvedRaw) && !frozenRaw;
       } catch {
         isApprovedSmartWallet = false;
       }
@@ -866,7 +878,7 @@ export async function prepareSwapTransaction(
         snap.pub.readContract({ address: boundVault, abi: STAKING_VAULT_BUY_ABI, functionName: 'swapRouter', blockNumber: snap.block.number }),
         snap.pub.readContract({ address: boundVault, abi: STAKING_VAULT_BUY_ABI, functionName: 'owner', blockNumber: snap.block.number }),
         snap.pub.readContract({ address: boundVault, abi: STAKING_VAULT_BUY_ABI, functionName: 'governanceSafe', blockNumber: snap.block.number }),
-        snap.pub.readContract({ address: boundVault, abi: STAKING_VAULT_BUY_ABI, functionName: 'distributor', blockNumber: snap.block.number }).catch(() => cfg.ethRewards?.address ?? null),
+        snap.pub.readContract({ address: boundVault, abi: STAKING_VAULT_BUY_ABI, functionName: 'distributor', blockNumber: snap.block.number }),
         snap.pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'operatorRole', args: [walletAddr], blockNumber: snap.block.number }),
         snap.pub.readContract({ address: cfg.omr.address, abi: TOKEN_ABI, functionName: 'contractHolderRuntimeHash', args: [walletAddr], blockNumber: snap.block.number }),
       ]);
@@ -889,8 +901,10 @@ export async function prepareSwapTransaction(
       || !isAddress(vaultGovSafe) || lower(vaultGovSafe) !== lower(cfg.governanceSafe))) {
       fail('swap_unavailable', 'OmertaEthStakingV2 governance ownership verification failed.');
     }
-    if (cfg.ethRewards && vaultDistributor && isAddress(vaultDistributor)
-      && lower(vaultDistributor) !== lower(cfg.ethRewards.address)) {
+    if (!vaultDistributor || !isAddress(vaultDistributor) || lower(vaultDistributor) === ZERO_ADDR) {
+      fail('swap_unavailable', 'OmertaEthStakingV2 distributor verification failed.');
+    }
+    if (cfg.ethRewards && lower(vaultDistributor) !== lower(cfg.ethRewards.address)) {
       fail('swap_unavailable', 'OmertaEthStakingV2 distributor does not match the verified OmertaEthRewardsV2 manifest pin.');
     }
     const excludedStakers = [vaultOwner, vaultGovSafe, cfg.governanceSafe, vaultDistributor, cfg.ethRewards?.address]

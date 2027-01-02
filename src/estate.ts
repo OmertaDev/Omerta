@@ -184,48 +184,108 @@ export function computeEstateBonuses(
   };
 }
 
+export const GALA_BUFF_EXTRA_SECONDS = Math.max(
+  0,
+  Math.floor((Number(ESTATE.GALA_CREW_BUFF_HOURS || 24) * 3600 * 1000 - Number(ESTATE.GALA_MS || 4 * 3600 * 1000)) / 1000),
+);
+
+export const GALA_ACTIVE_SQL_EXPR = `(
+  EXISTS (SELECT 1 FROM gala_guests WHERE guest_account=$2 AND at > now() - interval '2 hours')
+  OR EXISTS (
+    SELECT 1 FROM estates e
+     WHERE e.account_id=$2 AND e.gala_until IS NOT NULL AND e.gala_until > now() - interval '${GALA_BUFF_EXTRA_SECONDS} seconds'
+  )
+  OR EXISTS (
+    SELECT 1
+      FROM crew_members cm1
+      JOIN crew_members cm2 ON cm2.crew_id = cm1.crew_id
+      JOIN estates e ON e.account_id = cm2.account_id
+     WHERE cm1.account_id=$2 AND e.gala_until IS NOT NULL AND e.gala_until > now() - interval '${GALA_BUFF_EXTRA_SECONDS} seconds'
+  )
+  OR EXISTS (
+    SELECT 1
+      FROM characters c1
+      JOIN gang_members gm1 ON gm1.character_id = c1.id
+      JOIN gang_members gm2 ON gm2.gang_id = gm1.gang_id
+      JOIN characters c2 ON c2.id = gm2.character_id AND c2.alive
+      JOIN estates e ON e.account_id = c2.account_id
+     WHERE c1.account_id=$2 AND c1.alive AND e.gala_until IS NOT NULL AND e.gala_until > now() - interval '${GALA_BUFF_EXTRA_SECONDS} seconds'
+  )
+)`;
+
+export function galaBuffCutoff(now = Date.now()): Date {
+  return new Date(now - GALA_BUFF_EXTRA_SECONDS * 1000);
+}
+
+export function estateEnergyCapBonusOf(owned: DomainValue): number {
+  const b = owned && typeof owned === 'object' ? (owned as { estateBonuses?: { energyCapBonus?: unknown } }).estateBonuses : null;
+  return b && typeof b === 'object' && typeof b.energyCapBonus === 'number' && Number.isFinite(b.energyCapBonus)
+    ? b.energyCapBonus
+    : 0;
+}
+
+export function maxEnergyOf(ch: CharacterRecord, acct: DomainValue = null, owned: DomainValue = null): number {
+  const lvl = levelOf(Number(ch?.respect || 0));
+  return energyCapOf(lvl, assetEnergyCap(owned?.assets || []), owned?.disciplines, ladderFx(acct, 'energy'))
+    + estateEnergyCapBonusOf(owned);
+}
+
+export async function isGalaBuffActive(
+  db: DbPool | PoolClientLike,
+  accountId: string,
+  ownGalaUntil?: unknown,
+  now = Date.now(),
+): Promise<boolean> {
+  if (!accountId) return false;
+  const galaCutoff = galaBuffCutoff(now);
+  if (ownGalaUntil && new Date(String(ownGalaUntil)).getTime() > galaCutoff.getTime()) return true;
+  const galaRes = await db.query(
+    "SELECT 1 FROM gala_guests WHERE guest_account=$1 AND at > now() - interval '2 hours' LIMIT 1",
+    [accountId],
+  );
+  if (galaRes.rows[0]) return true;
+  if (ownGalaUntil === undefined) {
+    const hostRes = await db.query(
+      'SELECT 1 FROM estates WHERE account_id=$1 AND gala_until IS NOT NULL AND gala_until > $2 LIMIT 1',
+      [accountId, galaCutoff],
+    );
+    if (hostRes.rows[0]) return true;
+  }
+  const crewGalaRes = await db.query(
+    `SELECT 1
+       FROM crew_members cm1
+       JOIN crew_members cm2 ON cm2.crew_id = cm1.crew_id
+       JOIN estates e ON e.account_id = cm2.account_id
+      WHERE cm1.account_id = $1
+        AND e.gala_until IS NOT NULL
+        AND e.gala_until > $2
+      LIMIT 1`,
+    [accountId, galaCutoff],
+  );
+  if (crewGalaRes.rows[0]) return true;
+  const famGalaRes = await db.query(
+    `SELECT 1
+       FROM characters c1
+       JOIN gang_members gm1 ON gm1.character_id = c1.id
+       JOIN gang_members gm2 ON gm2.gang_id = gm1.gang_id
+       JOIN characters c2 ON c2.id = gm2.character_id AND c2.alive
+       JOIN estates e ON e.account_id = c2.account_id
+      WHERE c1.account_id = $1
+        AND c1.alive
+        AND e.gala_until IS NOT NULL
+        AND e.gala_until > $2
+      LIMIT 1`,
+    [accountId, galaCutoff],
+  );
+  return Boolean(famGalaRes.rows[0]);
+}
+
 export async function estateBonusesOf(db: DbPool | PoolClientLike, accountId: string): Promise<EstateBonuses> {
   if (!accountId) return computeEstateBonuses({ tier: 0, features: '', staff_paid_at: null }, [], false);
   const estRes = await db.query('SELECT tier, features, staff_paid_at, gala_until FROM estates WHERE account_id=$1', [accountId]);
   const staffRes = await db.query('SELECT staff_id, hired_at FROM estate_staff WHERE account_id=$1 ORDER BY hired_at', [accountId]);
-  const galaRes = await db.query("SELECT 1 FROM gala_guests WHERE guest_account=$1 AND at > now() - interval '2 hours' LIMIT 1", [accountId]);
   const est = estRes.rows[0] || { tier: 0, features: '', staff_paid_at: null, gala_until: null };
-  const extraBuffMs = Math.max(0, Number(ESTATE.GALA_CREW_BUFF_HOURS || 24) * 3600 * 1000 - Number(ESTATE.GALA_MS || 4 * 3600 * 1000));
-  const galaCutoff = new Date(Date.now() - extraBuffMs);
-  const hostGalaActive = Boolean(est.gala_until && new Date(est.gala_until).getTime() > galaCutoff.getTime());
-  let galaBuffActive = Boolean(galaRes.rows[0]) || hostGalaActive;
-  if (!galaBuffActive) {
-    const crewGalaRes = await db.query(
-      `SELECT 1
-         FROM crew_members cm1
-         JOIN crew_members cm2 ON cm2.crew_id = cm1.crew_id
-         JOIN estates e ON e.account_id = cm2.account_id
-        WHERE cm1.account_id = $1
-          AND e.gala_until IS NOT NULL
-          AND e.gala_until > $2
-        LIMIT 1`,
-      [accountId, galaCutoff],
-    );
-    if (crewGalaRes.rows[0]) {
-      galaBuffActive = true;
-    } else {
-      const famGalaRes = await db.query(
-        `SELECT 1
-           FROM characters c1
-           JOIN gang_members gm1 ON gm1.character_id = c1.id
-           JOIN gang_members gm2 ON gm2.gang_id = gm1.gang_id
-           JOIN characters c2 ON c2.id = gm2.character_id AND c2.alive
-           JOIN estates e ON e.account_id = c2.account_id
-          WHERE c1.account_id = $1
-            AND c1.alive
-            AND e.gala_until IS NOT NULL
-            AND e.gala_until > $2
-          LIMIT 1`,
-        [accountId, galaCutoff],
-      );
-      if (famGalaRes.rows[0]) galaBuffActive = true;
-    }
-  }
+  const galaBuffActive = await isGalaBuffActive(db, accountId, est.gala_until ?? null);
   return computeEstateBonuses(est, staffRes.rows, galaBuffActive);
 }
 

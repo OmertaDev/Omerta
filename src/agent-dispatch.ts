@@ -1010,13 +1010,26 @@ export async function performAgentAction(
         [cmd.businessId],
       )).rows[0] as { character_id?: string } | undefined;
       if (!bRow?.character_id) throw new G.GameError('bad_business', 'No such front on your ally.');
-      if (lender && String(lender.id) !== String(bRow.character_id)) {
+      const ownerId = String(bRow.character_id);
+      if (lender && String(lender.id) !== ownerId) {
         throw new G.GameError('contention', 'Allied front ownership changed; refresh and retry.');
       }
-      const cRow = (await client.query(
-        'SELECT id, account_id, name FROM characters WHERE id=$1 AND alive FOR UPDATE',
-        [bRow.character_id],
-      )).rows[0] as { id?: string; account_id?: string; name?: string } | undefined;
+      // Enforce canonical lock ordering (characters sorted ascending -> businesses):
+      // never acquire characters FOR UPDATE after businesses FOR UPDATE unless already prelocked.
+      const ownerPrelocked = Boolean(
+        (lender && String(lender.id) === ownerId)
+        || ownerId === String(ch.id)
+        || lockCtx?.prelocked?.has(ownerId),
+      );
+      if (!ownerPrelocked) {
+        throw new G.GameError('contention', 'Allied front owner was not prelocked; refresh and retry.');
+      }
+      const cRow = (lender && String(lender.id) === ownerId)
+        ? { id: String(lender.id), account_id: String(lender.account_id || ''), name: String(lender.name || 'Ally') }
+        : (await client.query(
+            'SELECT id, account_id, name FROM characters WHERE id=$1 AND alive',
+            [ownerId],
+          )).rows[0] as { id?: string; account_id?: string; name?: string } | undefined;
       if (!cRow?.id) throw new G.GameError('bad_business', 'No such front on your ally.');
       const allyRef = lender || ({ id: String(cRow.id), account_id: String(cRow.account_id || ''), name: String(cRow.name || 'Ally') } as CharacterRecord);
       let allyCtx = h;

@@ -167,8 +167,11 @@ assert.equal(await Dispatch.sweepDispatch(pool), 1, 'exactly the ONE proved acco
 // set-time check can be walked past by an account that stored the address before anybody proved it
 assert.equal((await Dispatch.confirmEmail(pool, ring[1].acct, VICTIM, Dispatch.confirmToken(ring[1].acct, VICTIM))).ok, false,
   'a second account cannot confirm an address another account has already proved');
-assert.equal((await call('POST', '/v1/digest', { token: ring[2].token, body: { email: VICTIM, optin: true } })).body.email, VICTIM,
-  'storing a proved address is not itself refused (it was already stored) — the wall is verification, not storage');
+const takenOptin = await call('POST', '/v1/digest', { token: ring[2].token, body: { email: VICTIM, optin: true } });
+assert.equal(takenOptin.code, 400, 'opting into an address already proved by another account is refused (R4-H9-009)');
+assert.equal(takenOptin.body.error, 'email_taken');
+assert.equal((await call('POST', '/v1/digest', { token: ring[2].token, body: { email: VICTIM, optin: false } })).body.email, VICTIM,
+  'storing with optin:false is not refused — the wall is opt-in & verification');
 assert.equal((await call('GET', '/v1/digest', { token: ring[2].token })).body.verified, false, 'but it stays unproved, so it stays undeliverable');
 
 // changing the address DROPS the proof — a new address is a new claim
