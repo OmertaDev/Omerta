@@ -272,6 +272,11 @@ export async function sweepTurfPayrollAndCartels(pool: DbPool, opts: { force?: b
       }
       const due = turfPayrollDueOf(heldRows.length, g.charter);
       const treasury = Math.floor(Number(g.treasury || 0));
+      const bidDistRows = (await client.query(
+        'SELECT DISTINCT district_id FROM district_bids WHERE district_id = ANY($1::text[])',
+        [heldRows.map((d: DomainValue) => String(d.id))],
+      )).rows as Array<{ district_id: string }>;
+      const districtsWithBids = new Set(bidDistRows.map((r) => String(r.district_id)));
       if (due > 0 && treasury >= due) {
         await client.query('UPDATE gangs SET treasury = treasury - $2, turf_payroll_at = now() WHERE id=$1', [g.id, due]);
         await ledger(client, { currency: 'cash', amount: -due, reason: 'territory:payroll', counterparty: g.id });
@@ -283,18 +288,21 @@ export async function sweepTurfPayrollAndCartels(pool: DbPool, opts: { force?: b
         for (const d of heldRows) {
           const curG = Math.floor(Number(d.garrison || 0));
           const nextG = Math.max(TURF_PAYROLL.FLOOR_GARRISON, Math.floor(curG * (1 - TURF_PAYROLL.DECAY_PCT)));
-          let openContest = false;
-          if (nextG <= TURF_PAYROLL.CONTEST_TRIGGER_GARRISON && (!d.contest_until || new Date(d.contest_until).getTime() <= nowMs)) {
-            openContest = true;
-          }
+          const openContest = nextG <= TURF_PAYROLL.CONTEST_TRIGGER_GARRISON
+            && d.contest_until == null
+            && !districtsWithBids.has(String(d.id));
           if (openContest) {
+            const nextContestUntil = new Date(nowMs + TURF_PAYROLL.CONTEST_MS);
             await client.query(
               'UPDATE districts SET garrison=$2, contest_until=$3 WHERE id=$1',
-              [d.id, nextG, new Date(nowMs + TURF_PAYROLL.CONTEST_MS)],
+              [d.id, nextG, nextContestUntil],
             );
+            d.garrison = nextG;
+            d.contest_until = nextContestUntil;
             contestsOpened++;
           } else if (nextG < curG) {
             await client.query('UPDATE districts SET garrison=$2 WHERE id=$1', [d.id, nextG]);
+            d.garrison = nextG;
           }
           delinquentDecayed++;
           affected.push(String(d.id));
@@ -315,14 +323,17 @@ export async function sweepTurfPayrollAndCartels(pool: DbPool, opts: { force?: b
           const unfortSet = new Set(overext.unfortifiedDistricts);
           const candidate = heldRows
             .filter((d: DomainValue) => unfortSet.has(String(d.id))
-              && (!d.contest_until || new Date(d.contest_until).getTime() <= nowMs))
+              && d.contest_until == null
+              && !districtsWithBids.has(String(d.id)))
             .sort((a: DomainValue, b: DomainValue) => Number(a.garrison || 0) - Number(b.garrison || 0)
               || String(a.id).localeCompare(String(b.id)))[0];
           if (candidate) {
+            const nextContestUntil = new Date(nowMs + TURF_PAYROLL.CONTEST_MS);
             await client.query(
               'UPDATE districts SET contest_until=$2 WHERE id=$1',
-              [candidate.id, new Date(nowMs + TURF_PAYROLL.CONTEST_MS)],
+              [candidate.id, nextContestUntil],
             );
+            candidate.contest_until = nextContestUntil;
             contestsOpened++;
             const boss = (await client.query(
               `SELECT c.id FROM gang_members gm JOIN characters c ON c.id = gm.character_id AND c.alive
@@ -823,7 +834,7 @@ export async function raidRivalRacket(ch: CharacterRecord, districtId: DomainVal
   await client.query('UPDATE gangs SET treasury = treasury + $2 WHERE id=$1', [h.owned.gangId, cut]);
   await h.ledger(client, { currency: 'cash', amount: cut, reason: 'territory:muscle', counterparty: h.owned.gangId });
   if (h.owned.gang) h.owned.gang.treasury = Number(g.treasury) + cut;
-  await recordInfrastructureWarPoints(client, h.owned.gangId, r.owner_gang, 2);
+  await recordInfrastructureWarPoints(client, h.owned.gangId, r.owner_gang, 2, ch.id);
   const turfMom = await recordTurfMomentum(client, h.owned.gangId, districtId, 6);
   const sab = await claimMatchingSabotage(client, ch, h, 'racket', String(districtId), String(districtId));
   await h.bumpDaily(client, ch.id, 'territory', 1);
@@ -1241,7 +1252,7 @@ export async function skirmishDistrict(
     Math.max(TURF_SKIRMISH.BOUNTY_MIN, Math.floor(curG * 0.15)),
   );
   const holderTreas = Math.floor(Number(holderGang.treasury || 0));
-  const bounty = holderTreas >= bountyTarget ? bountyTarget : 0;
+  const bounty = holderTreas >= TURF_SKIRMISH.BOUNTY_MIN ? Math.min(holderTreas, bountyTarget) : 0;
   if (bounty > 0) {
     await client.query('UPDATE gangs SET treasury = treasury - $2 WHERE id=$1', [holderGang.id, bounty]);
     await h.ledger(client, { currency: 'cash', amount: -bounty, reason: 'territory:skirmish', counterparty: holderGang.id });

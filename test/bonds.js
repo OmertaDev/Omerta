@@ -108,6 +108,7 @@ const parked = await call('POST', '/v1/mod/bond/simulate', { modkey: mod, body: 
 assert.equal(parked.body.recorded, true, 'a bond from an unlinked wallet still records (committed against the tranche)');
 assert.equal(parked.body.attributed, false, 'but it is PARKED (no account yet)');
 assert.equal((await call('GET', '/v1/bonds', { token: bonder.token })).body.yours.length, 1, 'the parked bond is NOT on the bonder board yet');
+await pool.query('UPDATE account_persistent SET wallet_address=$2 WHERE account_id=$1', [bonder.aid, wallet]);
 const rc = await reconcileBonds(pool, bonder.aid, wallet); // the wallet links → attribute the pre-link bond (walletVerify calls this)
 assert.equal(rc.attributed, 1, 'reconcile-at-link attributes the parked bond to the freshly-linked account');
 const after = (await call('GET', '/v1/bonds', { token: bonder.token })).body.yours;

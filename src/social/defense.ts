@@ -1,6 +1,6 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike, Queryable } from '../types.ts';
 // What a marked man can buy — the safehouse and the bodyguard market.
-import { GameError, assertStreetActor, bus, ledger } from '../game.ts';
+import { GameError, assertStreetActor, bus, ledger, loadOwned, accrueAndLedger, persistCharacter, persistKitchen, persistAccountFields } from '../game.ts';
 import { M3, CONSTANTS, COMMISSION, HONOR, PACING, levelOf, seasonModOf, usd, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds, witproActive, inHole } from '../rules.ts';
 import { activeDecree } from '../commission.ts';
 import { isMadDog } from '../honor.ts';
@@ -210,7 +210,14 @@ export async function dismissBodyguard(ch: CharacterRecord, client: PoolClientLi
   await client.query('UPDATE characters SET guarded_by=NULL, guarded_until=NULL, guard_hits_left=0 WHERE id=$1', [ch.id]);
   const prevAlive = (await client.query('SELECT id FROM characters WHERE id=$1 AND alive', [prevGuardId])).rows[0];
   if (prevAlive) {
-    await h.notify(client, prevGuardId, 'bodyguard_dismissed', { by: ch.name }).catch(() => {});
+    await client.query('SAVEPOINT bg_dismiss_notify');
+    try {
+      await h.notify(client, prevGuardId, 'bodyguard_dismissed', { by: ch.name });
+      await client.query('RELEASE SAVEPOINT bg_dismiss_notify');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT bg_dismiss_notify').catch(() => {});
+      await client.query('RELEASE SAVEPOINT bg_dismiss_notify').catch(() => {});
+    }
   }
   await h.track(client, ch.account_id, 'bodyguard_dismiss', { guard: prevGuardId, escrowRefunded: priorBonus });
   return {
@@ -297,7 +304,7 @@ export async function bodyguardAbsorbs(client: PoolClientLike, h: DomainValue, a
     throw new GameError('contention', 'Bodyguard changed — retry.');
   }
   const gRow = (await client.query(
-    `SELECT id, account_id, name, is_npc, respect, path, health
+    `SELECT *
        FROM characters
       WHERE id=$1 AND alive
         AND (hosp_until IS NULL OR hosp_until <= now())
@@ -310,6 +317,19 @@ export async function bodyguardAbsorbs(client: PoolClientLike, h: DomainValue, a
   if (!gRow) return null; // guard gone/jailed/safehoused/witpro/or already took a bullet this instant
   if (prelockedAccts && gRow.account_id && !prelockedAccts.has(String(gRow.account_id))) {
     throw new GameError('contention', 'Bodyguard account changed — retry.');
+  }
+  // R4-H4-001: Settle guard's pre-hit passive accrual & advance last_accrued_at before writing injury/hosp_until,
+  // so stale idle time cannot instant-heal HP back to 100 or let Private Chapel wipe the new 15m hosp_until.
+  const gAcct = gRow.account_id
+    ? (await client.query(
+        `SELECT * FROM account_persistent WHERE account_id=$1${prelockedAccts ? '' : ' FOR UPDATE'}`,
+        [gRow.account_id],
+      )).rows[0] || null
+    : null;
+  let gOwned: DomainValue = null;
+  if (gAcct) {
+    gOwned = await loadOwned(client, gRow);
+    await accrueAndLedger(client, gRow, gAcct, gOwned);
   }
   const enforcer = !gRow.is_npc && gRow.path === 'gun' && levelOf(Number(gRow.respect || 0)) >= 25;
   const curHitsLeft = victim.guard_hits_left != null
@@ -329,11 +349,20 @@ export async function bodyguardAbsorbs(client: PoolClientLike, h: DomainValue, a
   const stillStanding = enforcer && nextHitsLeft > 0 && Number(gRow.health || 0) > 55;
   const nextHealth = stillStanding ? 45 : 10;
   const nextHosp = stillStanding ? null : new Date(Date.now() + M3.BODYGUARD_HOSP_MS);
+  gRow.health = nextHealth;
+  if (nextHosp) gRow.hosp_until = nextHosp;
+  gRow.last_accrued_at = new Date();
+  if (gAcct && gOwned) {
+    await persistCharacter(client, gRow);
+    await persistKitchen(client, gRow, gOwned);
+    await persistAccountFields(client, gRow.account_id, gAcct, ['omr', 'unbonding', 'unbond_at']);
+  }
   const g = (await client.query(
     `UPDATE characters
         SET health = $2,
             hosp_until = COALESCE($3, hosp_until),
-            honor = LEAST($4, honor + $5)
+            honor = LEAST($4, honor + $5),
+            last_accrued_at = now()
       WHERE id=$1 AND alive
      RETURNING id, account_id, name, is_npc, respect, path, hosp_until, honor`,
     [gRow.id, nextHealth, nextHosp, HONOR.MAX, HONOR.BODYGUARD_SAVE],

@@ -136,6 +136,8 @@ const ETH_STAKING_ABI = parseAbi([
   'function currentEpoch() view returns (uint64)',
   'function owner() view returns (address)',
   'function governanceSafe() view returns (address)',
+  'function omr() view returns (address)',
+  'function distributor() view returns (address)',
   'function stakedBalance(address) view returns (uint256)',
   'function lockCount(address) view returns (uint256)',
   'function lockPosition(address,uint256) view returns (uint256 amount, uint64 lockedAt, uint64 unlocksAt)',
@@ -155,12 +157,15 @@ const ETH_REWARDS_READ_ABI = parseAbi([
   'function active() view returns (bool)',
   'function paused() view returns (bool)',
   'function safe() view returns (address)',
+  'function rewardVault() view returns (address)',
+  'function omr() view returns (address)',
 ]);
 
 const TOKEN_ABI = parseAbi([
   'function balanceOf(address) view returns (uint256)',
   'function allowance(address,address) view returns (uint256)',
   'function isRecipient(address) view returns (bool)',
+  'function isOperator(address) view returns (bool)',
   'function operatorRole(address) view returns (uint8)',
   'function contractHolderRuntimeHash(address) view returns (bytes32)',
   'function policySealed() view returns (bool)',
@@ -1293,6 +1298,22 @@ export async function preparePublicDefiAction(
   }
   const walletAddr = getAddress(rawAddress);
 
+  const rawConf = env.CHAIN_CONFIRMATIONS;
+  const confirmations = Number(rawConf == null || String(rawConf).trim() === '' ? 5 : rawConf);
+  if (!Number.isSafeInteger(confirmations) || confirmations < 1 || confirmations > 100) {
+    throw new GameError('defi_unavailable', 'Invalid CHAIN_CONFIRMATIONS configuration.');
+  }
+  if (!deps.publicClient) {
+    let endpoint: URL;
+    try { endpoint = new URL(rpcUrl); } catch {
+      throw new GameError('defi_unavailable', 'Market V2 RPC endpoint is malformed.');
+    }
+    if (endpoint.protocol !== 'https:' && !(env.NODE_ENV !== 'production' && endpoint.protocol === 'http:'
+      && ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname))) {
+      throw new GameError('defi_unavailable', 'Market V2 RPC endpoint must use HTTPS.');
+    }
+  }
+
   const client: DefiPublicClient = deps.publicClient ?? (createPublicClient({
     transport: http(rpcUrl, { timeout: 8000, retryCount: 0 }),
     cacheTime: 0,
@@ -1317,9 +1338,14 @@ export async function preparePublicDefiAction(
     throw new GameError('defi_unavailable', `RPC chain ID (${rpcChainId}) does not match configured chain (${merged.chainId}).`);
   }
 
-  const block = await defiRpc(() => client.getBlock({ blockTag: 'latest' }));
-  if (block.number == null || !block.hash || !HASH_RE.test(block.hash)) {
-    throw new GameError('defi_unavailable', 'Unable to pin a chain snapshot block.');
+  const head = await defiRpc(() => client.getBlock({ blockTag: 'latest' }));
+  if (head.number == null || BigInt(head.number) < BigInt(confirmations)) {
+    throw new GameError('defi_unavailable', 'Unable to pin a confirmed chain snapshot block.');
+  }
+  const confirmedNumber = BigInt(head.number) - BigInt(confirmations);
+  const block = await defiRpc(() => client.getBlock({ blockNumber: confirmedNumber }));
+  if (block.number !== confirmedNumber || !block.hash || !HASH_RE.test(block.hash)) {
+    throw new GameError('defi_unavailable', 'Unable to pin a confirmed chain snapshot block.');
   }
   const bn: bigint = block.number;
   const nowSec = BigInt(deps.nowSec ? deps.nowSec() : Math.floor(Date.now() / 1000));
@@ -1327,7 +1353,9 @@ export async function preparePublicDefiAction(
     throw new GameError('defi_stale', 'Chain snapshot is stale; refresh and try again.');
   }
 
-  // Verify runtime hashes & Safe ownership at the pinned block before encoding calldata
+  const rewardsEntry = merged.entries.find((e) => e.artifact === 'OmertaEthRewardsV2');
+
+  // Verify runtime hashes & Safe ownership at the pinned confirmed block before encoding calldata
   for (const pin of [omrEntry, stakingEntry]) {
     const code = await defiRpc(() => client.getCode({ address: pin.address, blockNumber: bn }));
     if (!code || code === '0x' || lower(keccak256(code as `0x${string}`)) !== pin.runtimeHash) {
@@ -1339,6 +1367,51 @@ export async function preparePublicDefiAction(
     if (!isAddress(owner) || lower(owner) !== lower(merged.governanceSafe)) {
       throw new GameError('defi_unavailable', `Governance ownership verification failed for ${pin.artifact}.`);
     }
+  }
+  if (rewardsEntry) {
+    if (!rewardsEntry.runtimeHash) {
+      throw new GameError('defi_unavailable', 'Runtime hash missing for OmertaEthRewardsV2.');
+    }
+    const rewardsCode = await defiRpc(() => client.getCode({ address: rewardsEntry.address, blockNumber: bn }));
+    if (!rewardsCode || rewardsCode === '0x' || lower(keccak256(rewardsCode as `0x${string}`)) !== rewardsEntry.runtimeHash) {
+      throw new GameError('defi_unavailable', 'Runtime verification failed for OmertaEthRewardsV2.');
+    }
+  }
+
+  // Parity with src/ethstaking.ts: verify OMR policySealed, vault operator status & role===2,
+  // and full vault <-> token <-> governanceSafe <-> distributor cross-bindings before preparing calldata.
+  const [
+    policySealedRaw,
+    vaultIsOpRaw,
+    vaultOpRoleRaw,
+    vaultOmrRaw,
+    vaultGovSafeRaw,
+    vaultDistributorRaw,
+  ] = await defiRpc(() => Promise.all([
+    client.readContract({ address: omrEntry.address, abi: TOKEN_ABI, functionName: 'policySealed', blockNumber: bn }),
+    client.readContract({ address: omrEntry.address, abi: TOKEN_ABI, functionName: 'isOperator', args: [stakingEntry.address], blockNumber: bn }),
+    client.readContract({ address: omrEntry.address, abi: TOKEN_ABI, functionName: 'operatorRole', args: [stakingEntry.address], blockNumber: bn }),
+    client.readContract({ address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'omr', blockNumber: bn }),
+    client.readContract({ address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'governanceSafe', blockNumber: bn }),
+    client.readContract({ address: stakingEntry.address, abi: ETH_STAKING_ABI, functionName: 'distributor', blockNumber: bn }),
+  ]));
+  const vaultDistributor = String(vaultDistributorRaw || '');
+  if (
+    policySealedRaw !== true
+    || vaultIsOpRaw !== true
+    || Number(vaultOpRoleRaw) !== 2
+    || !isAddress(String(vaultOmrRaw || '')) || lower(vaultOmrRaw) !== lower(omrEntry.address)
+    || !isAddress(String(vaultGovSafeRaw || '')) || lower(vaultGovSafeRaw) !== lower(merged.governanceSafe)
+    || !isAddress(vaultDistributor) || lower(vaultDistributor) === ZERO_ADDR
+    || (rewardsEntry && lower(vaultDistributor) !== lower(rewardsEntry.address))
+  ) {
+    throw new GameError('defi_unavailable', 'Market V2 staking policy or contract cross-binding verification failed.');
+  }
+  const distributorVault = String(await defiRpc(() => client.readContract({
+    address: getAddress(vaultDistributor), abi: ETH_REWARDS_READ_ABI, functionName: 'rewardVault', blockNumber: bn,
+  })));
+  if (!isAddress(distributorVault) || lower(distributorVault) !== lower(stakingEntry.address)) {
+    throw new GameError('defi_unavailable', 'ETH rewards distributor rewardVault binding verification failed.');
   }
 
   const [active, paused, balanceRaw, allowanceRaw, isRecipRaw, operatorRoleRaw, holderHashRaw, userCode] = await defiRpc(() => Promise.all([
@@ -1365,10 +1438,10 @@ export async function preparePublicDefiAction(
   const allowance = BigInt(String(allowanceRaw || 0n));
   const isRecipient = Boolean(isRecipRaw);
   const isCleanEoa = isCleanEoaCode(userCode);
-  const rewardsEntry = merged.entries.find((e) => e.artifact === 'OmertaEthRewardsV2');
   const eligible = Number(operatorRoleRaw) === 0
     && lower(holderHashRaw) === ZERO_HASH
     && (!merged.governanceSafe || lower(walletAddr) !== lower(merged.governanceSafe))
+    && lower(walletAddr) !== lower(vaultDistributor)
     && (!rewardsEntry || lower(walletAddr) !== lower(rewardsEntry.address));
 
   let to: `0x${string}` = stakingEntry.address;
@@ -1521,9 +1594,12 @@ export async function preparePublicDefiAction(
     throw new GameError('defi_simulation_failed', 'Transaction simulation reverted at the verified snapshot.');
   }
 
-  // Re-verify canonical block hash after simulation to prevent preparing across a reorg
-  const recheck = await defiRpc(() => client.getBlock({ blockNumber: bn }));
-  if (lower(recheck.hash) !== lower(block.hash)) {
+  // Re-verify chainId & canonical block hash after simulation to prevent preparing across a reorg
+  const [postChainId, recheck] = await defiRpc(() => Promise.all([
+    client.getChainId(),
+    client.getBlock({ blockNumber: bn }),
+  ]));
+  if (Number(postChainId) !== merged.chainId || lower(recheck.hash) !== lower(block.hash)) {
     throw new GameError('defi_reorg', 'Chain reorganized during transaction simulation; prepare again.');
   }
 

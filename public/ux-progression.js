@@ -862,23 +862,40 @@
         grid.append(card);
       }
       const lot = boards.cashAuction?.lot || boards.cashAuction;
-      if (lot && lot.lotId) {
-        const minNext = number(lot.minNext || lot.minBid);
-        const hrsLeft = Math.max(1, Math.ceil(number(lot.closesInSeconds) / 3600));
+      const pendingRelics = Math.max(0, number(boards.cashAuction?.pendingRelicCrates));
+      if ((lot && lot.lotId) || pendingRelics > 0) {
+        const minNext = number(lot?.minNext || lot?.minBid);
+        const hrsLeft = Math.max(1, Math.ceil(number(lot?.closesInSeconds) / 3600));
         const blockedBy = number(me?.jailSeconds) > 0 ? 'Jailed'
           : number(me?.hospSeconds) > 0 ? 'Hospitalized'
             : number(me?.safeSeconds) > 0 ? 'In Safehouse'
               : number(me?.law?.witproSeconds) > 0 ? 'Witness Protection' : '';
         const card = el('article', 'ux-fl-card');
         card.append(
-          el('span', 'ux-scope-label', `BLACK-LEDGER AUCTION · ${count(hrsLeft)}H LEFT`),
-          el('strong', '', lot.title || 'Cash Prestige Lot'),
-          el('small', '', lot.currentBid > 0
-            ? `Lead: $${count(lot.currentBid)} by ${lot.youLead ? 'You' : (lot.leaderName || 'Bidder')} · Next $${count(minNext)}`
-            : `Opening floor $${count(minNext)} · 100% cash burn`),
+          el('span', 'ux-scope-label', lot?.lotId ? `BLACK-LEDGER AUCTION · ${count(hrsLeft)}H LEFT` : 'BLACK-LEDGER RELIC CRATES'),
+          el('strong', '', lot?.title || 'Immortal Relic Crate Claim'),
+          el('small', '', lot?.lotId
+            ? (lot.currentBid > 0
+              ? `Lead: $${count(lot.currentBid)} by ${lot.youLead ? 'You' : (lot.leaderName || 'Bidder')} · Next $${count(minNext)}`
+              : `Opening floor $${count(minNext)} · 100% cash burn`)
+            : `${count(pendingRelics)} deferred Immortal Relic Crate${pendingRelics === 1 ? '' : 's'} ready to claim.`),
         );
+        if (pendingRelics > 0) {
+          const relicNote = el('p', 'ux-progress-note', `★ ${count(pendingRelics)} pending Immortal Relic Crate${pendingRelics === 1 ? '' : 's'} ready to collect.`);
+          relicNote.style.color = 'var(--neon, #00e5a8)';
+          relicNote.style.fontWeight = '600';
+          card.append(relicNote);
+        }
         const row = el('div', 'ux-progress-actions');
-        if (!lot.youLead && number(me?.cash) >= minNext && minNext > 0) {
+        if (pendingRelics > 0) {
+          const claimBtn = button(
+            `Claim Pending Relic Crate${pendingRelics === 1 ? '' : `s (${count(pendingRelics)})`}`,
+            () => runPost('/v1/auction/cash/claim-relic', {}, 'Claim Black-Ledger Relic Crate', ['cashAuction']),
+            'prime',
+          );
+          row.append(claimBtn);
+        }
+        if (lot?.lotId && !lot.youLead && number(me?.cash) >= minNext && minNext > 0) {
           const bidBtn = button(
             blockedBy ? `Bid $${count(minNext)} (${blockedBy})` : `Bid $${count(minNext)}`,
             () => runPost('/v1/auction/cash/bid', { amount: minNext }, 'Bid Black-Ledger Auction', ['cashAuction']),
@@ -1223,7 +1240,9 @@
         : tab === 'profile' ? ['skills', 'seasons', 'collection', 'mysteries']
         : tab === 'estate' ? ['collection', 'mysteries']
         : ['map', 'city'].includes(tab) ? ['collection'] : [];
-      if (entered) await Promise.all(needs.map(load));
+      if (entered || (tab === 'start' && (initialCaperSeed || initialCaperAuto) && !boards.caper && !failed.caper)) {
+        await Promise.all(needs.map(load));
+      }
       if (requestedScope !== activeScope() || currentRevision !== revision || getState().currentTab !== tab) return;
       mount(document.querySelector('#sheet-body'), 'goal', goalTracker);
       if (tab === 'start') {

@@ -150,12 +150,13 @@ function makeMockClient(overrides = {}) {
         if (functionName === 'balanceOf') return state.omrBalance[getAddress(args[0])] ?? 0n;
         if (functionName === 'allowance') return state.allowance[getAddress(args[0])] ?? 0n;
         if (functionName === 'isRecipient') return Boolean(state.isRecipient[getAddress(args[0])]);
-        if (functionName === 'operatorRole') return 0;
+        if (functionName === 'operatorRole') return getAddress(args[0]) === STAKING ? 2 : 0;
         if (functionName === 'contractHolderRuntimeHash') return H(0);
         if (functionName === 'currentTradeFeeBps') return state.currentTradeFeeBps ?? 400;
         if (functionName === 'pendingTradeFeeBps') return state.pendingTradeFeeBps ?? 0;
         if (functionName === 'tradeFeeExecutableAt') return state.tradeFeeExecutableAt ?? 0n;
         if (functionName === 'approvedSmartWalletCodehash') return false;
+        if (functionName === 'smartWalletCodehashFrozen') return false;
       }
       if (addr === ROUTER) {
         if (functionName === 'sellLimitBps') return state.sellLimitBps ?? 3300;
@@ -186,6 +187,8 @@ function makeMockClient(overrides = {}) {
         }
       }
       if (addr === STAKING) {
+        if (functionName === 'omr') return OMR;
+        if (functionName === 'distributor') return REWARDS;
         if (functionName === 'totalStaked') return 250_000n * E;
         if (functionName === 'totalEthFunded') return 12n * E;
         if (functionName === 'totalEthClaimed') return 3n * E;
@@ -201,6 +204,8 @@ function makeMockClient(overrides = {}) {
         if (functionName === 'claimable') return BigInt(args[1]) < 2n ? 5n * 10n ** 16n : 0n;
       }
       if (addr === REWARDS) {
+        if (functionName === 'rewardVault') return STAKING;
+        if (functionName === 'omr') return OMR;
         if (functionName === 'healthReady') return true;
         if (functionName === 'healthValidUntil') return nowSec + 5n * 86400n;
         if (functionName === 'paused') return false;

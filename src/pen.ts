@@ -1,7 +1,7 @@
 import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, PoolClientLike } from './types.ts';
 // THE PEN — the prison meta-game (design omerta-the-pen-design.md). Turns `jail_until` dead time
 import crypto from 'node:crypto';
-import { GameError, bus, bumpMastery, effectiveStat } from './game.ts';
+import { GameError, bus, bumpMastery, effectiveStat, loadOwned, accrueAndLedger, persistCharacter, persistKitchen, persistAccountFields } from './game.ts';
 import { PEN, CRIME_FAVOR, penContrabandOf, penFactionOf, jailSecondsLeft, penSafe, inHole, levelOf, witproActive, safeHoused, retainerActive,
          yardEventOf, yardEventById, dayOf, yardCharacterOf, MASTERY, disciplineLvlOf, usd , coolLeft, coolWait } from './rules.ts';
 import { consumeMaterial, grantMaterial } from './items.ts';
@@ -238,6 +238,7 @@ export async function yardTalk(ch: CharacterRecord, client: PoolClientLike, h: A
   }
   // Outside-city bridge: daily yard talk slips a street favor lead (or salvage parts if favors are capped).
   let outsideLead: Record<string, unknown> | null = null;
+  await client.query('SAVEPOINT yard_talk_lead');
   try {
     const curFavor = Number((await client.query(
       'SELECT favor_jobs_left FROM character_tactical_state WHERE actor_id=$1',
@@ -261,7 +262,12 @@ export async function yardTalk(ch: CharacterRecord, client: PoolClientLike, h: A
       await grantMaterial(client, { scope: 'account', id: String(ch.account_id) }, 'mat:salvage_parts', 1);
       outsideLead = { kind: 'material', templateId: 'mat:salvage_parts', title: 'Salvage Parts', qty: 1, note: 'Smuggled workshop scrap stashed for your release.' };
     }
-  } catch { /* non-blocking outside lead */ }
+    await client.query('RELEASE SAVEPOINT yard_talk_lead');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT yard_talk_lead').catch(() => {});
+    await client.query('RELEASE SAVEPOINT yard_talk_lead').catch(() => {});
+    /* non-blocking outside lead */
+  }
   return { ...out, ...(outsideLead ? { outsideLead } : {}) };
 }
 
@@ -446,7 +452,15 @@ export async function attemptBreak(ch: CharacterRecord, client: PoolClientLike, 
   ch.wanted_until = new Date(Math.max(fug, ch.wanted_until ? new Date(ch.wanted_until).getTime() : 0));
   await h.notify(client, ch.id, 'escaped', { wantedHours: Math.max(1, Math.round(wantedMs / 3600000)) });
   bus.emit('streets', { type: 'escape', who: ch.name });
-  try { await bumpMastery(client, h, ch, 'muscle', 'pen_break'); } catch { /* non-blocking */ }
+  await client.query('SAVEPOINT break_mastery');
+  try {
+    await bumpMastery(client, h, ch, 'muscle', 'pen_break');
+    await client.query('RELEASE SAVEPOINT break_mastery');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT break_mastery').catch(() => {});
+    await client.query('RELEASE SAVEPOINT break_mastery').catch(() => {});
+    /* non-blocking */
+  }
   let hotLootDrop: Record<string, unknown> | null = null;
   await client.query('SAVEPOINT break_hl');
   try {
@@ -460,6 +474,7 @@ export async function attemptBreak(ch: CharacterRecord, client: PoolClientLike, 
     await client.query('RELEASE SAVEPOINT break_hl');
   } catch {
     await client.query('ROLLBACK TO SAVEPOINT break_hl').catch(() => {});
+    await client.query('RELEASE SAVEPOINT break_hl').catch(() => {});
   }
   await h.track(client, ch.account_id, 'pen_break', { made: true });
   return { ok: true, escaped: true, wantedSeconds: Math.ceil(wantedMs / 1000), fugitiveFenceBonusPct: 10, ...(hotLootDrop ? { hotLootDrop } : {}) };
@@ -512,7 +527,11 @@ export async function joinBreak(ch: CharacterRecord, breakId: DomainValue, clien
   const row = (await client.query("SELECT * FROM pen_breaks WHERE id=$1 AND status='planning' FOR UPDATE", [breakId])).rows[0];
   if (!row) throw new GameError('no_break', 'That break is gone.');
   if (coopStale(row)) throw new GameError('stale', 'That plan went cold.');
-  if (body?.recruitNpc) {
+  const rawRecruitNpc = body?.recruitNpc;
+  if (rawRecruitNpc !== undefined && typeof rawRecruitNpc !== 'boolean') {
+    throw new GameError('bad_request', 'Pass recruitNpc as true or false.');
+  }
+  if (rawRecruitNpc === true) {
     if (row.leader_character !== ch.id) throw new GameError('not_leader', 'Only the break leader recruits a cellmate.');
     const crew = (await client.query('SELECT character_id FROM pen_break_members WHERE break_id=$1', [breakId])).rows;
     if (crew.length >= PEN.COOP_MAX) throw new GameError('full', 'The crew is set — no room on this one.');
@@ -569,7 +588,13 @@ export async function ratBreak(ch: CharacterRecord, breakId: DomainValue, client
   return { ok: true, op: 'breakout', ratted: true, relief: true };
 }
 
-export async function executeBreak(ch: CharacterRecord, breakId: DomainValue, client: PoolClientLike, h: ActionContext) {
+export async function executeBreak(
+  ch: CharacterRecord,
+  breakId: DomainValue,
+  client: PoolClientLike,
+  h: ActionContext,
+  opts?: { prelockedAcctIds?: ReadonlySet<string> | null },
+) {
   insideOnly(ch); // the leader must be inside + out of the hole
   const ev = activeYardEvent();
   if (ev.shankBlock) throw new GameError('lockdown', 'Lockdown — guards on every tier. No wall to go over today.');
@@ -610,7 +635,40 @@ export async function executeBreak(ch: CharacterRecord, breakId: DomainValue, cl
   const rats = (await client.query('SELECT character_id FROM pen_break_members WHERE break_id=$1 AND ratted', [breakId])).rows.map((r: DomainValue) => r.character_id);
   await client.query("UPDATE pen_breaks SET status='done' WHERE id=$1", [breakId]);
   await client.query('DELETE FROM pen_break_members WHERE break_id=$1', [breakId]);
-  const setMemberRat = async (id: DomainValue, cols: DomainValue, params: DomainValue) => client.query(`UPDATE characters SET ${cols} WHERE id=$1`, [id, ...params]);
+  const prelockedAcctIds: ReadonlySet<string> | null = opts?.prelockedAcctIds || null;
+  // R4-H4-001: Accrue & settle each non-leader crewmate's passive state before applying break damage/status
+  // so stale last_accrued_at never instant-heals break injuries on their next request.
+  const otherAccrued = new Map<string, { acct: DomainValue; owned: DomainValue }>();
+  for (const m of Object.values(others)) {
+    if (m.account_id) {
+      if (prelockedAcctIds && !prelockedAcctIds.has(String(m.account_id))) {
+        throw new GameError('contention', 'The breakout crew shifted while lining up — try again.');
+      }
+      const mAcct = (await client.query(
+        `SELECT * FROM account_persistent WHERE account_id=$1${prelockedAcctIds ? '' : ' FOR UPDATE'}`,
+        [m.account_id],
+      )).rows[0] || null;
+      if (mAcct) {
+        const mOwned = await loadOwned(client, m);
+        await accrueAndLedger(client, m, mAcct, mOwned);
+        otherAccrued.set(String(m.id), { acct: mAcct, owned: mOwned });
+      }
+    }
+  }
+  const persistOther = async (m: DomainValue) => {
+    const ctx = otherAccrued.get(String(m.id));
+    m.last_accrued_at = new Date();
+    if (ctx?.acct && ctx?.owned) {
+      await persistCharacter(client, m);
+      await persistKitchen(client, m, ctx.owned);
+      await persistAccountFields(client, m.account_id, ctx.acct, ['omr', 'unbonding', 'unbond_at']);
+    } else {
+      await client.query(
+        'UPDATE characters SET health=$2, jail_until=$3, hole_until=$4, heat=$5, wanted_until=$6, last_accrued_at=now() WHERE id=$1',
+        [m.id, m.health, m.jail_until ?? null, m.hole_until ?? null, m.heat ?? 0, m.wanted_until ?? null],
+      );
+    }
+  };
   if (rats.length) {
     let dmgTook = 0;
     for (const m of crewRows) {
@@ -622,7 +680,11 @@ export async function executeBreak(ch: CharacterRecord, breakId: DomainValue, cl
       const health = isRat ? Number(m.health) : Math.max(1, Number(m.health) - rand(PEN.BREAK_FAIL_DMG[0], PEN.BREAK_FAIL_DMG[1]));
       const heat = isRat ? Number(m.heat || 0) : Math.min(100, Number(m.heat || 0) + PEN.BREAK_HEAT);
       if (m.id === ch.id) { dmgTook = Number(m.health) - health; ch.health = health; ch.jail_until = newJail; ch.hole_until = hole; ch.heat = heat; }
-      else { await setMemberRat(m.id, 'health=$2, jail_until=$3, hole_until=$4, heat=$5', [health, newJail, hole, heat]); await h.notify(client, m.id, 'break_failed', { reason: 'talked' }); }
+      else {
+        m.health = health; m.jail_until = newJail; m.hole_until = hole; m.heat = heat;
+        await persistOther(m);
+        await h.notify(client, m.id, 'break_failed', { reason: 'talked' });
+      }
     }
     await h.rngLog(client, ch.id, 'pen:coopbreak', 0, `blown — somebody talked (crew ${crewRows.length})`);
     bus.emit('streets', { type: 'breakout_foiled', crew: crewRows.length });
@@ -637,15 +699,20 @@ export async function executeBreak(ch: CharacterRecord, breakId: DomainValue, cl
   const roll = Math.random();
   const made = roll < p;
   await h.rngLog(client, ch.id, 'pen:coopbreak', roll, made ? `over the wall (crew ${crewRows.length})` : 'caught at the fence');
-  const setMember = async (id: DomainValue, cols: DomainValue, params: DomainValue) => client.query(`UPDATE characters SET ${cols} WHERE id=$1`, [id, ...params]);
   if (made) {
     const fug = Date.now() + PEN.FUGITIVE_MS;
     for (const m of crewRows) {
       const wanted = new Date(Math.max(fug, m.wanted_until ? new Date(m.wanted_until).getTime() : 0));
       const heat = Math.min(100, Number(m.heat || 0) + PEN.BREAK_HEAT);
       if (m.id === ch.id) { ch.jail_until = null; ch.wanted_until = wanted; ch.heat = heat; }
-      else if (m.is_npc) { await setMember(m.id, 'jail_until=NULL, heat=$2', [heat]); }
-      else { await setMember(m.id, 'jail_until=NULL, wanted_until=$2, heat=$3', [wanted, heat]); await h.notify(client, m.id, 'escaped', { wantedHours: Math.round(PEN.FUGITIVE_MS / 3600000) }); }
+      else if (m.is_npc) {
+        m.jail_until = null; m.heat = heat;
+        await persistOther(m);
+      } else {
+        m.jail_until = null; m.wanted_until = wanted; m.heat = heat;
+        await persistOther(m);
+        await h.notify(client, m.id, 'escaped', { wantedHours: Math.round(PEN.FUGITIVE_MS / 3600000) });
+      }
     }
     bus.emit('streets', { type: 'breakout', crew: crewRows.length });
     await h.track(client, ch.account_id, 'pen_coop_break', { made: true, crew: crewRows.length });
@@ -659,7 +726,11 @@ export async function executeBreak(ch: CharacterRecord, breakId: DomainValue, cl
     const newJail = new Date(new Date(m.jail_until).getTime() + PEN.BREAK_CAUGHT_ADD_S * 1000);
     const hole = new Date(Math.min(Date.now() + PEN.HOLE_MS, newJail.getTime())); // capped at the (extended) sentence
     if (m.id === ch.id) { caughtDmg = Number(m.health) - health; ch.health = health; ch.heat = heat; ch.jail_until = newJail; ch.hole_until = hole; }
-    else { await setMember(m.id, 'health=$2, heat=$3, jail_until=$4, hole_until=$5', [health, heat, newJail, hole]); await h.notify(client, m.id, 'break_failed', { addSeconds: PEN.BREAK_CAUGHT_ADD_S }); }
+    else {
+      m.health = health; m.heat = heat; m.jail_until = newJail; m.hole_until = hole;
+      await persistOther(m);
+      await h.notify(client, m.id, 'break_failed', { addSeconds: PEN.BREAK_CAUGHT_ADD_S });
+    }
   }
   await h.track(client, ch.account_id, 'pen_coop_break', { made: false, crew: crewRows.length });
   return { ok: true, escaped: false, caught: true, crew: crewRows.length, dmg: caughtDmg,

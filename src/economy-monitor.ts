@@ -106,6 +106,89 @@ const dailyKind = (row: DomainValue) => row.reason === 'checkin' && row.currency
   : row.reason?.startsWith('daily:') && row.currency === 'cash' ? 'daily'
   : row.reason === 'corner:job' && row.currency === 'cash' ? 'corner' : null;
 
+// Paired internal/escrow transfer reasons whose matching debit and credit legs represent
+// zero-sum custody or P2P transfers (only their net imbalance, such as house rake/fee, is a sink/faucet).
+const TRANSFER_PAIR_FAMILY: Record<string, string> = {
+  'market:buy': 'market:p2p',
+  'market:sell': 'market:p2p',
+  'market:cancel': 'market:p2p',
+  'hotloot:market:buy': 'hotloot:market:p2p',
+  'hotloot:market:sell': 'hotloot:market:p2p',
+  'wg:market:buy': 'wg:market:p2p',
+  'wg:market:sell': 'wg:market:p2p',
+  'loan:offer': 'loan:principal',
+  'loan:take': 'loan:principal',
+  'loan:refund': 'loan:principal',
+  'bounty:place': 'bounty:escrow',
+  'bounty:claim': 'bounty:escrow',
+  'bounty:refund': 'bounty:escrow',
+  'gang:deposit': 'gang:treasury',
+  'gang:withdraw': 'gang:treasury',
+  'bank:deposit': 'bank:transfer',
+  'bank:withdraw': 'bank:transfer',
+  'transfer:received': 'transfer:internal',
+  'transfer:spent': 'transfer:internal',
+};
+
+function summarizeNetFlows(
+  entries: Iterable<{ currency: string; source: string; credits: number; debits: number; rows: number }>,
+  topLimit: number,
+) {
+  const cashByFlow = new Map<string, { credits: number; debits: number; rows: number }>();
+  const omrByFlow = new Map<string, { credits: number; debits: number; rows: number }>();
+  for (const item of entries) {
+    const cr = Math.max(0, Number(item.credits || 0));
+    const dbAmt = Math.max(0, Number(item.debits || 0));
+    const rows = Math.max(0, Number(item.rows || 0));
+    const rawSource = String(item.source || 'unknown');
+    const flowKey = TRANSFER_PAIR_FAMILY[rawSource] || rawSource;
+    const targetMap = item.currency === 'cash' ? cashByFlow : item.currency === 'omr' ? omrByFlow : null;
+    if (!targetMap) continue;
+    const cur = targetMap.get(flowKey) || { credits: 0, debits: 0, rows: 0 };
+    cur.credits += cr;
+    cur.debits += dbAmt;
+    cur.rows += rows;
+    targetMap.set(flowKey, cur);
+  }
+  let cashCredits = 0, cashDebits = 0, transferVolume = 0;
+  const faucets: Array<{ source: string; credits: number; rows: number }> = [];
+  const sinks: Array<{ source: string; debits: number; rows: number }> = [];
+  for (const [source, v] of cashByFlow.entries()) {
+    const matched = Math.min(v.credits, v.debits);
+    transferVolume += matched;
+    const net = v.credits - v.debits;
+    if (net > 0) {
+      cashCredits += net;
+      faucets.push({ source, credits: Math.round(net), rows: v.rows });
+    } else if (net < 0) {
+      cashDebits += -net;
+      sinks.push({ source, debits: Math.round(-net), rows: v.rows });
+    }
+  }
+  let omrCredits = 0, omrDebits = 0, omrTransferVolume = 0;
+  for (const v of omrByFlow.values()) {
+    omrTransferVolume += Math.min(v.credits, v.debits);
+    const net = v.credits - v.debits;
+    if (net > 0) omrCredits += net;
+    else if (net < 0) omrDebits += -net;
+  }
+  faucets.sort((a, b) => b.credits - a.credits);
+  sinks.sort((a, b) => b.debits - a.debits);
+  return {
+    cashCredits: Math.round(cashCredits),
+    cashDebits: Math.round(cashDebits),
+    cashNet: Math.round(cashCredits - cashDebits),
+    transferVolume: Math.round(transferVolume),
+    faucetToSinkRatio: cashDebits > 0 ? Math.round((cashCredits / cashDebits) * 100) / 100 : (cashCredits > 0 ? null : 0),
+    omrCredits: Math.round(omrCredits * 100) / 100,
+    omrDebits: Math.round(omrDebits * 100) / 100,
+    omrNet: Math.round((omrCredits - omrDebits) * 100) / 100,
+    omrTransferVolume: Math.round(omrTransferVolume * 100) / 100,
+    topFaucets: faucets.slice(0, topLimit),
+    topSinks: sinks.slice(0, topLimit),
+  };
+}
+
 export async function runEconomyMonitor(pool: DbPool, options: DomainValue = {}) {
   const now = options.now == null ? new Date() : new Date(options.now);
   if (!Number.isFinite(+now)) throw new Error('Invalid economy monitor time');
@@ -116,12 +199,28 @@ export async function runEconomyMonitor(pool: DbPool, options: DomainValue = {})
   const netCashWarn = option(options.netCashWarn ?? process.env.ECONOMY_MONITOR_NET_CASH_WARN, 10000000, 'netCashWarn');
   const netOmrWarn = option(options.netOmrWarn ?? process.env.ECONOMY_MONITOR_NET_OMR_WARN, 1000, 'netOmrWarn');
   const since = new Date(+now - windowMs), dailySince = new Date((utcDay(now) - 1) * DAY_MS);
-  const issues: DomainValue[] = []; let issueCount = 0, issueOverflow = false;
+  const issues: DomainValue[] = [];
+  const issuesByKey = new Map<string, DomainValue>();
+  let issueCount = 0, issueOverflow = false;
   let complete = true;
   const add = (issue: DomainValue) => {
+    const key = issueKey(issue);
+    const existing = issuesByKey.get(key);
+    if (existing) {
+      if (typeof issue.observed === 'number' && (typeof existing.observed !== 'number' || issue.observed > existing.observed)) {
+        existing.observed = issue.observed;
+      }
+      existing.occurrences = Number(existing.occurrences || 1) + 1;
+      return;
+    }
     issueCount++;
-    if (issues.length < 99) issues.push(issue);
-    else { issueOverflow = true; complete = false; }
+    if (issues.length < 99) {
+      issuesByKey.set(key, issue);
+      issues.push(issue);
+    } else {
+      issueOverflow = true;
+      complete = false;
+    }
   };
   const previousRows = (await pool.query("SELECT props FROM telemetry WHERE event='economy_monitor' ORDER BY at DESC,id DESC LIMIT 1")).rows;
   let previous: DomainRow = {};
@@ -170,15 +269,8 @@ export async function runEconomyMonitor(pool: DbPool, options: DomainValue = {})
       const found = duplicates.get(duplicate) || { row, count: 0 }; found.count++; duplicates.set(duplicate, found);
     }
   }
-  for (const group of groups.values()) if (group.rows > ledgerRowsWarn)
-    add({ name: 'ledger_row_velocity', accountId: group.accountId, source: group.source, currency: group.currency, observed: group.rows, maximum: ledgerRowsWarn, heuristic: true });
-  for (const account of accounts.values()) {
-    const maximum = account.currency === 'cash' ? netCashWarn : account.currency === 'omr' ? netOmrWarn : null;
-    if (maximum != null && account.net > maximum)
-      add({ name: 'ledger_net_credit_velocity', ...account, observed: account.net, maximum, heuristic: true });
-  }
-  for (const { row, count } of duplicates.values()) if (count > 1)
-    add({ name: 'duplicate_positive_rows', accountId: row.account_id, source: row.reason, currency: row.currency, observed: count, heuristic: true });
+  // Evaluate deterministic critical checks BEFORE heuristic velocity/duplicate checks
+  // so noisy accounts can never consume the 99-issue budget ahead of hard exploit bounds.
   for (const row of dailyRows) {
     const amount = Number(row.amount), kind = dailyKind(row);
     if (!(amount > 0) || !kind) continue;
@@ -190,10 +282,6 @@ export async function runEconomyMonitor(pool: DbPool, options: DomainValue = {})
     if (maximum != null && amount > maximum + tolerance(maximum))
       add({ name: 'daily_reward_amount_bound', accountId: row.account_id, source: row.reason, currency: row.currency, observed: amount, maximum, day });
   }
-  for (const group of daily.values()) {
-    const maximum = group.source === 'daily' ? dailyJobsOf(group.day).length : group.source === 'corner' ? CORNER.MAX_DAY : 1;
-    if (group.count > maximum) add({ name: 'daily_reward_count_bound', ...group, observed: group.count, maximum, heuristic: true });
-  }
   for (const row of anomalies) {
     try {
       const props = parse(row.props);
@@ -202,6 +290,19 @@ export async function runEconomyMonitor(pool: DbPool, options: DomainValue = {})
         source: typeof issue.source === 'string' ? issue.source : 'accrual', receiptId: row.id, issue });
     } catch { add({ name: 'source_receipt_invalid', accountId: row.account_id, receiptId: row.id }); }
   }
+  for (const group of daily.values()) {
+    const maximum = group.source === 'daily' ? dailyJobsOf(group.day).length : group.source === 'corner' ? CORNER.MAX_DAY : 1;
+    if (group.count > maximum) add({ name: 'daily_reward_count_bound', ...group, observed: group.count, maximum, heuristic: true });
+  }
+  for (const group of groups.values()) if (group.rows > ledgerRowsWarn)
+    add({ name: 'ledger_row_velocity', accountId: group.accountId, source: group.source, currency: group.currency, observed: group.rows, maximum: ledgerRowsWarn, heuristic: true });
+  for (const account of accounts.values()) {
+    const maximum = account.currency === 'cash' ? netCashWarn : account.currency === 'omr' ? netOmrWarn : null;
+    if (maximum != null && account.net > maximum)
+      add({ name: 'ledger_net_credit_velocity', ...account, observed: account.net, maximum, heuristic: true });
+  }
+  for (const { row, count } of duplicates.values()) if (count > 1)
+    add({ name: 'duplicate_positive_rows', accountId: row.account_id, source: row.reason, currency: row.currency, observed: count, heuristic: true });
   if (issueOverflow) issues.push({ name: 'monitor_issue_overflow', observed: issueCount, maximum: 99 });
   const keys = [...new Set(issues.map(issueKey))].sort();
   const notifiedBefore = Array.isArray(previous.notifiedKeys) ? previous.notifiedKeys : [];
@@ -214,49 +315,27 @@ export async function runEconomyMonitor(pool: DbPool, options: DomainValue = {})
     try {
       const result = await options.alert(pool, newIssues, 'economy');
       if (result?.webhook === 'failed') throw new Error('Economy webhook delivery exhausted');
-      notifiedKeys = keys; notification = result?.webhook === 'not_configured' ? 'not_configured' : 'recorded';
+      if (result?.webhook === 'not_configured') {
+        // Do not persist keys as webhook-notified when no webhook was configured;
+        // once alerting is enabled, active incidents must still fire.
+        notification = 'not_configured';
+      } else {
+        notifiedKeys = keys;
+        notification = 'recorded';
+      }
     }
     catch (error: DomainValue) { notification = 'failed'; deliveryError = error; }
   }
-  const cashBySource = new Map<string, { credits: number; debits: number; net: number; rows: number }>();
-  let cashCredits = 0, cashDebits = 0, omrCredits = 0, omrDebits = 0;
-  for (const g of groups.values()) {
-    if (g.currency === 'cash') {
-      cashCredits += Number(g.credits || 0);
-      cashDebits += Number(g.debits || 0);
-      const src = String(g.source || 'unknown');
-      const cur = cashBySource.get(src) || { credits: 0, debits: 0, net: 0, rows: 0 };
-      cur.credits += Number(g.credits || 0);
-      cur.debits += Number(g.debits || 0);
-      cur.net += Number(g.net || 0);
-      cur.rows += Number(g.rows || 0);
-      cashBySource.set(src, cur);
-    } else if (g.currency === 'omr') {
-      omrCredits += Number(g.credits || 0);
-      omrDebits += Number(g.debits || 0);
-    }
-  }
-  const topFaucets = [...cashBySource.entries()]
-    .filter(([, v]) => v.credits > 0)
-    .sort((a, b) => b[1].credits - a[1].credits)
-    .slice(0, 5)
-    .map(([source, v]) => ({ source, credits: Math.round(v.credits), rows: v.rows }));
-  const topSinks = [...cashBySource.entries()]
-    .filter(([, v]) => v.debits > 0)
-    .sort((a, b) => b[1].debits - a[1].debits)
-    .slice(0, 5)
-    .map(([source, v]) => ({ source, debits: Math.round(v.debits), rows: v.rows }));
-  const flowSummary = {
-    cashCredits: Math.round(cashCredits),
-    cashDebits: Math.round(cashDebits),
-    cashNet: Math.round(cashCredits - cashDebits),
-    faucetToSinkRatio: cashDebits > 0 ? Math.round((cashCredits / cashDebits) * 100) / 100 : (cashCredits > 0 ? null : 0),
-    omrCredits: Math.round(omrCredits * 100) / 100,
-    omrDebits: Math.round(omrDebits * 100) / 100,
-    omrNet: Math.round((omrCredits - omrDebits) * 100) / 100,
-    topFaucets,
-    topSinks,
-  };
+  const flowSummary = summarizeNetFlows(
+    [...groups.values()].map((g) => ({
+      currency: String(g.currency || ''),
+      source: String(g.source || 'unknown'),
+      credits: Number(g.credits || 0),
+      debits: Number(g.debits || 0),
+      rows: Number(g.rows || 0),
+    })),
+    5,
+  );
   const summary = {
     version: 1, at: now.toISOString(), since: since.toISOString(), complete, ok: complete && issues.length === 0,
     rows: rows.length, dailyRows: dailyRows.length, sourceReceipts: anomalies.length,
@@ -289,35 +368,19 @@ export async function economyHealthReport(pool: DbPool) {
         GROUP BY currency, reason`,
       [since],
     )).rows as Array<{ currency: string; reason: string; cnt: number | string; credits: number | string; debits: number | string }>;
-    let cashCredits = 0, cashDebits = 0, omrCredits = 0, omrDebits = 0;
-    const faucets: Array<{ source: string; credits: number; rows: number }> = [];
-    const sinks: Array<{ source: string; debits: number; rows: number }> = [];
-    for (const r of rows) {
-      const cr = Number(r.credits || 0);
-      const dbAmt = Number(r.debits || 0);
-      if (r.currency === 'cash') {
-        cashCredits += cr;
-        cashDebits += dbAmt;
-        if (cr > 0) faucets.push({ source: String(r.reason), credits: Math.round(cr), rows: Number(r.cnt || 0) });
-        if (dbAmt > 0) sinks.push({ source: String(r.reason), debits: Math.round(dbAmt), rows: Number(r.cnt || 0) });
-      } else if (r.currency === 'omr') {
-        omrCredits += cr;
-        omrDebits += dbAmt;
-      }
-    }
-    faucets.sort((a, b) => b.credits - a.credits);
-    sinks.sort((a, b) => b.debits - a.debits);
+    const summary = summarizeNetFlows(
+      rows.map((r) => ({
+        currency: String(r.currency || ''),
+        source: String(r.reason || 'unknown'),
+        credits: Number(r.credits || 0),
+        debits: Number(r.debits || 0),
+        rows: Number(r.cnt || 0),
+      })),
+      8,
+    );
     return {
       since: since.toISOString(),
-      cashCredits: Math.round(cashCredits),
-      cashDebits: Math.round(cashDebits),
-      cashNet: Math.round(cashCredits - cashDebits),
-      faucetToSinkRatio: cashDebits > 0 ? Math.round((cashCredits / cashDebits) * 100) / 100 : (cashCredits > 0 ? null : 0),
-      omrCredits: Math.round(omrCredits * 100) / 100,
-      omrDebits: Math.round(omrDebits * 100) / 100,
-      omrNet: Math.round((omrCredits - omrDebits) * 100) / 100,
-      topFaucets: faucets.slice(0, 8),
-      topSinks: sinks.slice(0, 8),
+      ...summary,
     };
   };
   const [window15m, window24h, aucRes, cpRes] = await Promise.all([

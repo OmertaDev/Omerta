@@ -28,7 +28,28 @@ export function register(app: DomainValue, { pool, auth, cluster }: DomainValue)
     return G.withCharacter(pool, req.user.sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Discovery.setLfg(ch, on, client, h));
   });
 
-  app.get('/v1/events', async () => cityEventBoard(pool));
+  let eventsCache: { at: number; value: DomainValue; inflight: Promise<DomainValue> | null } = { at: 0, value: null, inflight: null };
+  const EVENTS_CACHE_TTL_MS = 15_000;
+  app.get('/v1/events', async (_req: DomainValue, reply: DomainValue) => {
+    if (process.env.NODE_ENV !== 'production') {
+      return cityEventBoard(pool);
+    }
+    reply.header('cache-control', 'public, max-age=15');
+    const now = Date.now();
+    if (eventsCache.value && now - eventsCache.at < EVENTS_CACHE_TTL_MS) {
+      return eventsCache.value;
+    }
+    if (!eventsCache.inflight) {
+      eventsCache.inflight = Promise.resolve(cityEventBoard(pool))
+        .then((val) => {
+          eventsCache.value = val;
+          eventsCache.at = Date.now();
+          return val;
+        })
+        .finally(() => { eventsCache.inflight = null; });
+    }
+    return eventsCache.inflight;
+  });
   app.get('/v1/results', async () => ({ results: await resultsBoard(pool) }));
   app.get('/v1/fairness', async () => fairnessBoard(pool));
 

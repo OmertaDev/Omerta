@@ -2,7 +2,8 @@ import type { ActionContext, CharacterRecord, DbPool, PoolClientLike } from './t
 import { GameError, bus, ledger } from './game.ts';
 import { flashpointOf, hospitalized, jailed, levelOf, safeHoused, usd, witproActive } from './rules.ts';
 import { activeReferendumEffects } from './referendum.ts';
-import { recordInfrastructureWarPoints, warActive } from './social/shared.ts';
+import { recordDeedBenefitEligibility } from './deedbenefits.ts';
+import { recordInfrastructureWarPoints, warActive, warPairId } from './social/shared.ts';
 
 export interface FlashpointRoleDef {
   readonly id: 'lookout' | 'wheelman' | 'muscle' | 'fixer';
@@ -182,6 +183,7 @@ async function settleSlotInClient(
     }
   }
   if (livingIds.size >= 2) {
+    await client.query('SAVEPOINT fp_gm_lookup');
     try {
       const gmRows = (await client.query(
         'SELECT character_id, gang_id FROM gang_members WHERE character_id = ANY($1::text[])',
@@ -190,7 +192,10 @@ async function settleSlotInClient(
       for (const gm of gmRows) {
         gangCounts.set(gm.gang_id, (gangCounts.get(gm.gang_id) || 0) + 1);
       }
-    } catch { /* non-blocking */ }
+      await client.query('RELEASE SAVEPOINT fp_gm_lookup');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT fp_gm_lookup').catch(() => {});
+    }
   }
 
   let paidCount = 0;
@@ -207,10 +212,13 @@ async function settleSlotInClient(
         activeCh.respect = Number(activeCh.respect || 0) + repAward;
         if (steelAward > 0) activeCh.shipment = Number(activeCh.shipment || 0) + steelAward;
       } else {
-        await client.query(
-          'UPDATE characters SET cash = cash + $2, respect = respect + $3, shipment = COALESCE(shipment, 0) + $4 WHERE id=$1 AND alive',
+        const updatedCh = (await client.query(
+          'UPDATE characters SET cash = cash + $2, respect = respect + $3, shipment = COALESCE(shipment, 0) + $4 WHERE id=$1 AND alive RETURNING id, alive, respect',
           [cid, cashAward, repAward, steelAward],
-        );
+        )).rows[0] as CharacterRecord | undefined;
+        if (updatedCh && repAward > 0) {
+          await recordDeedBenefitEligibility(client, updatedCh);
+        }
       }
       await ledger(client, {
         characterId: cid,
@@ -219,12 +227,18 @@ async function settleSlotInClient(
         reason: 'heist:flashpoint',
         counterparty: `slot:${slot}`,
       });
-      await client.query(
-        `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
-         VALUES ($1, $2)
-         ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity = character_tactical_state.hot_loot_pity + $2`,
-        [cid, pityBonus],
-      ).catch(() => { /* tactical table optional in minimal fixtures */ });
+      await client.query('SAVEPOINT fp_tactical_pity');
+      try {
+        await client.query(
+          `INSERT INTO character_tactical_state (actor_id, hot_loot_pity)
+           VALUES ($1, $2)
+           ON CONFLICT (actor_id) DO UPDATE SET hot_loot_pity = character_tactical_state.hot_loot_pity + $2`,
+          [cid, pityBonus],
+        );
+        await client.query('RELEASE SAVEPOINT fp_tactical_pity');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT fp_tactical_pity').catch(() => {});
+      }
       if (notifyFn) {
         await notifyFn(client, cid, 'flashpoint_coop', {
           slot,
@@ -249,12 +263,26 @@ async function settleSlotInClient(
       [slot, row.role_id, cashAward, repAward],
     );
   }
-  for (const [gid, n] of gangCounts.entries()) {
-    if (n >= 2) {
-      const gRow = (await client.query('SELECT id, war_with, war_until FROM gangs WHERE id=$1', [gid])).rows[0];
-      if (gRow && warActive(gRow) && gRow.war_with) {
-        await recordInfrastructureWarPoints(client, String(gRow.id), String(gRow.war_with), 2).catch(() => {});
-      }
+  const eligibleGangs = [...gangCounts.entries()]
+    .filter(([, n]) => n >= 2)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const warUpdates: Array<{ gangId: string; warWith: string; pairId: string }> = [];
+  for (const [gid] of eligibleGangs) {
+    const gRow = (await client.query('SELECT id, war_with, war_until FROM gangs WHERE id=$1', [gid])).rows[0];
+    if (gRow && warActive(gRow) && gRow.war_with) {
+      const idStr = String(gRow.id);
+      const enemyStr = String(gRow.war_with);
+      warUpdates.push({ gangId: idStr, warWith: enemyStr, pairId: warPairId(idStr, enemyStr) });
+    }
+  }
+  warUpdates.sort((a, b) => (a.pairId < b.pairId ? -1 : a.pairId > b.pairId ? 1 : a.gangId < b.gangId ? -1 : a.gangId > b.gangId ? 1 : 0));
+  for (const wu of warUpdates) {
+    await client.query('SAVEPOINT fp_war_pts');
+    try {
+      await recordInfrastructureWarPoints(client, wu.gangId, wu.warWith, 2);
+      await client.query('RELEASE SAVEPOINT fp_war_pts');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT fp_war_pts').catch(() => {});
     }
   }
 

@@ -236,8 +236,9 @@ export async function giveTreasury(ch: CharacterRecord, amount: DomainValue, cli
   const amt = parseStrictIntAmount(amount);
   if (!Number.isFinite(amt) || amt < MEGAPROJECT.MIN_CASH)
     throw new GameError('amount', `The smallest brick is ${usd(MEGAPROJECT.MIN_CASH)} (whole dollars).`);
-  const g = (await client.query('SELECT id, treasury FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+  const g = (await client.query('SELECT id, treasury, npc_flag FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
   if (!g) throw new GameError('no_gang', 'The family is gone.');
+  if (g.npc_flag) throw new GameError('npc', 'NPC families do not commit treasury funds to player monuments.');
   const liveRole = (await client.query(
     'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2',
     [gangId, ch.id],

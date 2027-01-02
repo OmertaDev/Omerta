@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DomainValue, PoolClientLike } from
 import { GameError, assertStreetActor, notify, bus } from './game.ts';
 import { accountDailyClaimRows, takeBoundedAccountDailyClaim } from './accountdaily.ts';
 import { SHIPMENT, SOV, DISTRICTS, commissionOf, shipmentDistrictOf, shipmentForecast, shipmentCityCap,
-  dayOf, jailed, usd, districtName } from './rules.ts';
+  dayOf, usd, districtName } from './rules.ts';
 import { logCollect } from './collection.ts';
 
 async function strongholdShipmentBonus(client: PoolClientLike, h: ActionContext): Promise<number> {
@@ -133,7 +133,12 @@ export async function takeShipment(ch: CharacterRecord, client: PoolClientLike, 
 export async function commissionPiece(ch: CharacterRecord, id: DomainValue, client: PoolClientLike, h: ActionContext) {
   const c = commissionOf(id);
   if (!c) throw new GameError('bad_piece', 'No craftsman in this city makes that.');
-  if (jailed(ch)) throw new GameError('jailed', 'Not from a cell.');
+  assertStreetActor(ch, { hospCode: 'hosp', msgs: {
+    jailed: 'Not from a cell.',
+    hosp: "You're in no shape to visit the craftsman — see the Doc first.",
+    safe: 'No commissioning bespoke pieces from a safehouse — come out first.',
+    witpro: 'No commissioning bespoke pieces under witness protection.',
+  } });
   if (Number(ch.shipment || 0) < c.units)
     throw new GameError('units', `${c.name} takes ${c.units} of ${SHIPMENT.MATERIAL} — you hold ${Number(ch.shipment || 0)}.`);
   if (Number(ch.cash) < c.cash) throw new GameError('cash', `The craftsman wants ${usd(c.cash)}.`);

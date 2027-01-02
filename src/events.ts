@@ -1,7 +1,7 @@
 import type { DomainValue, PoolClientLike, Queryable } from './types.ts';
 // TONIGHT IN THE CITY (omerta-first-contact-and-events-design.md, MOVE 2) — the live-events aggregator.
 import crypto from 'node:crypto';
-import { HEIST_PLAN_TTL_MS, cityEventOf, cityLawEventOf, dayOf, districtName, heistJobOf, megaMonumentAt } from './rules.ts';
+import { HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, cityEventOf, cityLawEventOf, dayOf, districtName, heistJobOf, megaMonumentAt } from './rules.ts';
 import { primeTimeSummary } from './primetime.ts';   // events.js → primetime.js → game.js is acyclic (game.js imports neither)
 import { cityPaperBoard } from './arena.ts';
 
@@ -73,7 +73,7 @@ export async function cityEventBoard(client: Queryable) {
     "SELECT id, contest_until FROM districts WHERE contest_until > now() ORDER BY contest_until LIMIT 3",
     "SELECT name, war_until FROM gangs WHERE war_with IS NOT NULL AND war_until > now() ORDER BY war_until LIMIT 2",
     "SELECT origin, destination, arrives_at FROM convoys WHERE status='transit' AND arrives_at > now() ORDER BY arrives_at LIMIT 2",
-    "SELECT job, created_at FROM crew_heists WHERE status='planning' AND created_at > now() - interval '2 hours' ORDER BY created_at ASC LIMIT 2",
+    "SELECT job, created_at, COALESCE(async_window, false) AS async_window FROM crew_heists WHERE status='planning' AND ((COALESCE(async_window, false) AND created_at > now() - interval '48 hours') OR (NOT COALESCE(async_window, false) AND created_at > now() - interval '6 hours')) ORDER BY created_at ASC LIMIT 2",
     "SELECT m.district, m.kind, m.closes_at FROM municipal_concessions m WHERE m.closes_at > now() AND m.settled_at IS NULL AND EXISTS (SELECT 1 FROM cash_auction_bids b WHERE b.concession_id = m.id) ORDER BY m.closes_at LIMIT 2",
     "SELECT monument, seq, target, progress FROM megaprojects WHERE status='building' LIMIT 1",
     'SELECT jackpot FROM den_volume WHERE id=1',
@@ -134,7 +134,8 @@ export async function cityEventBoard(client: Queryable) {
     }
   }
   for (const h of heistRows) {
-    const closesSeconds = secsTo(new Date(h.created_at).getTime() + HEIST_PLAN_TTL_MS);
+    const ttlMs = h.async_window ? HEIST_ASYNC_TTL_MS : HEIST_PLAN_TTL_MS;
+    const closesSeconds = secsTo(new Date(h.created_at).getTime() + ttlMs);
     if (closesSeconds > 0) {
       events.push({ kind: 'crew_heist', icon: '🎭', title: 'Crew Heist Forming',
         subtitle: `${heistJobOf(h.job)?.name || h.job} — open seats at Big Scores`, closesSeconds, tab: 'scores' });

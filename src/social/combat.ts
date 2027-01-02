@@ -25,6 +25,7 @@ import { activeGuardSoldier } from '../soldiers.ts';
 import { checkpointCasinoRakeback } from '../casinorakeback.ts';
 import { marriedPartnerAccount } from '../dynasty.ts';
 import { isCarInOpenGrandPrix } from '../races.ts';
+import { takeAccountDailyClaim } from '../accountdaily.ts';
 
 const resolvingBleed = new AsyncLocalStorage<Set<string>>();
 
@@ -351,6 +352,7 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
         await client.query('RELEASE SAVEPOINT jump_hl');
       } catch {
         await client.query('ROLLBACK TO SAVEPOINT jump_hl').catch(() => {});
+        await client.query('RELEASE SAVEPOINT jump_hl').catch(() => {});
       }
     }
     let turfMomentum = 0;
@@ -388,9 +390,10 @@ export async function startSearch(ch: CharacterRecord, targetCharacterId: Domain
   if (targetCharacterId === ch.id) throw new GameError('self', 'You know where you are.');
   await assertKnownExcludingOwnBounty(client, ch, targetCharacterId, h.owned?.gangId);
   const t = (await client.query(
-    `SELECT c.id, c.account_id, c.name, c.respect, c.is_npc, c.wanted_until, a.rat, a.npc_flag FROM characters c JOIN account_persistent a ON a.account_id=c.account_id
+    `SELECT c.id, c.account_id, c.name, c.respect, c.is_npc, c.wanted_until, c.witpro_until, a.rat, a.npc_flag FROM characters c JOIN account_persistent a ON a.account_id=c.account_id
       WHERE c.id=$1 AND c.alive`, [targetCharacterId])).rows[0];
   if (!t) throw new GameError('no_target', 'Nobody by that name on the streets.');
+  if (witproActive(t)) throw new GameError('witpro', 'They vanished into witness protection.');
   const tg = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [targetCharacterId])).rows[0];
   if (tg?.gang_id && tg.gang_id === h.owned.gangId && !t.rat && !isWanted(t)) throw new GameError('family', "They're family. Omertà.");
   if (h.owned.gangId && tg?.gang_id && tg.gang_id !== h.owned.gangId && !t.rat && !isWanted(t)
@@ -532,10 +535,11 @@ async function sackEmpire(client: PoolClientLike, ch: CharacterRecord, victim: C
   const denVol = rake?.volume ?? Number((await client.query('SELECT total FROM den_volume WHERE id=1')).rows[0]?.total || 0);
   await client.query(
     `UPDATE businesses SET character_id=$2, spec=NULL, spec_at=NULL, scrutiny=0, scrutiny_at=now(),
-       last_collect_at=now(), launder_used=0, launder_at=now(), upkeep_at=now(), shakedown_at=NULL, rake_cursor=$3, rake_index_cursor=$4
+       last_collect_at=now(), launder_used=0, launder_at=now(), upkeep_at=now(), shakedown_at=NULL,
+       torched_until=NULL, torch_shield_until=NULL, refuse_protection=false, rake_cursor=$3, rake_index_cursor=$4
      WHERE id=$1`, [best.id, ch.id, denVol, rake?.index ?? null]);
   if (h.victimOwned?.businesses) h.victimOwned.businesses = h.victimOwned.businesses.filter((b: DomainValue) => b.id !== best.id);
-  return { kind: best.kind, tier: best.tier, name: best.name };
+  return { id: best.id, kind: best.kind, tier: best.tier, name: best.name };
 }
 
 type CombatLockOptions = { prelockedCharIds?: ReadonlySet<string> | null; prelockedAcctIds?: ReadonlySet<string> | null };
@@ -815,6 +819,7 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
             from: ch.name, gap, windowMinutes: Math.round(M3.REVENGE_WINDOW_MS / 60000),
           });
         }
+        await client.query('SAVEPOINT bleed_notify');
         try {
           await h.notify(client, victim.id, 'bleeding_out', { from: ch.name, bleedSeconds });
           for (const allyId of rescuers) {
@@ -822,7 +827,12 @@ export async function fire(ch: CharacterRecord, victim: CharacterRecord, client:
               victimId: victim.id, victim: victim.name, from: ch.name, bleedSeconds,
             });
           }
-        } catch { /* non-fatal notifications */ }
+          await client.query('RELEASE SAVEPOINT bleed_notify');
+        } catch {
+          await client.query('ROLLBACK TO SAVEPOINT bleed_notify').catch(() => {});
+          await client.query('RELEASE SAVEPOINT bleed_notify').catch(() => {});
+          /* non-fatal notifications */
+        }
         bus.emit('streets', { type: 'bleeding_out', by: ch.name, victim: victim.name, bleedSeconds });
         return {
           ok: true,
@@ -1443,6 +1453,7 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
     isHeirloomGun = false, bully = false, gap = 0, revWindow = false,
   } = ctx || {};
   const vicLvl = levelOf(Number(victim.respect));
+  const crossCohort = Boolean(h.acct?.agent_flag) !== Boolean(h.victimAcct?.agent_flag);
   const rep = bully ? 0 : Math.max(10, vicLvl * 2);
   const lootable = vicLvl >= (M3.LOOT_MIN_LVL || 0);
   let preservedHeirloomCarId: string | null = null;
@@ -1459,7 +1470,7 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
   const choppableCars = (h.victimOwned.cars || []).filter(
     (c: DomainValue) => !c.pledged && !c.minted_onchain && (!preservedHeirloomCarId || String(c.id) !== preservedHeirloomCarId),
   );
-  const chop = lootable ? Math.floor(fleetValue(choppableCars) * M3.CHOP_RATE) : 0;
+  const chop = (lootable && !crossCohort) ? Math.floor(fleetValue(choppableCars) * M3.CHOP_RATE) : 0;
   if (rep > 0) gainRespect(h, ch, rep);
   if (chop > 0) {
     ch.cash = Number(ch.cash) + chop;
@@ -1468,22 +1479,39 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
   const inTransit = Math.min(Math.floor(Number(victim.bank_intransit || 0)), Math.floor(Number(victim.bank)));
   const seasonLootMult = seasonModOf().lootMult || 1;
   const bloodOath = (await activeDecree(client))?.id === 'blood_oath' ? (COMMISSION.BLOOD_OATH_LOOT_MULT || 1) : 1;
-  const insuredRow = (await client.query(
-    'SELECT loadout_insured_until FROM character_tactical_state WHERE actor_id=$1',
-    [String(victim.id)],
-  ).catch(() => ({ rows: [] }))).rows[0] as { loadout_insured_until?: string | Date | null } | undefined;
+  let insuredRow: { loadout_insured_until?: string | Date | null } | undefined;
+  await client.query('SAVEPOINT kill_insured');
+  try {
+    insuredRow = (await client.query(
+      'SELECT loadout_insured_until FROM character_tactical_state WHERE actor_id=$1',
+      [String(victim.id)],
+    )).rows[0] as { loadout_insured_until?: string | Date | null } | undefined;
+    await client.query('RELEASE SAVEPOINT kill_insured');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT kill_insured').catch(() => {});
+    await client.query('RELEASE SAVEPOINT kill_insured').catch(() => {});
+  }
   const insuredMult = insuredRow?.loadout_insured_until && new Date(insuredRow.loadout_insured_until).getTime() > Date.now() ? 0.65 : 1;
   const cashLootRate = Math.min(0.5, M3.CASH_LOOT_RATE * seasonLootMult * bloodOath * insuredMult);
   const pocketLoot = lootable ? Math.floor(Number(victim.cash) * cashLootRate) : 0;
   const transitLoot = lootable ? Math.floor(inTransit * cashLootRate) : 0;
-  const loot = pocketLoot + transitLoot;
-  if (loot > 0) {
+  const rawLoot = pocketLoot + transitLoot;
+  let loot = 0;
+  let crossCohortLootTax = 0;
+  if (rawLoot > 0) {
     victim.cash = Number(victim.cash) - pocketLoot;
     victim.bank = Number(victim.bank) - transitLoot;
     victim.bank_intransit = Math.max(0, inTransit - transitLoot);
-    ch.cash = Number(ch.cash) + loot;
-    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: loot, reason: 'whack:loot', counterparty: victim.id });
-    await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -loot, reason: 'whack:loot', counterparty: ch.id });
+    if (crossCohort) {
+      // R4-H7-002: Never funnel PvP cash loot across Human/Agent cohorts — route to street_tax after runEstate.
+      crossCohortLootTax = rawLoot;
+      await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -rawLoot, reason: 'whack:loot', counterparty: ch.id });
+    } else {
+      loot = rawLoot;
+      ch.cash = Number(ch.cash) + rawLoot;
+      await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: rawLoot, reason: 'whack:loot', counterparty: victim.id });
+      await h.ledger(client, { characterId: victim.id, currency: 'cash', amount: -rawLoot, reason: 'whack:loot', counterparty: ch.id });
+    }
   }
   await refundOpenAuctionBidsAtDeath(client, victim.account_id, h.victimAcct);
   await cancelQueuedWithdrawalsAtDeath(client, victim.account_id, h.victimAcct, h);
@@ -1493,19 +1521,28 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
   const commRate = Math.min(1, M3.OMR_LOOT_COMMITTED * seasonLootMult);
   const idleLoot = lootable ? Math.floor((liquid + unbonding) * idleRate) : 0;
   const stakeLoot = lootable ? Math.floor(staked * commRate) : 0;
-  const omrLoot = idleLoot + stakeLoot;
-  if (omrLoot > 0) {
+  const rawOmrLoot = idleLoot + stakeLoot;
+  let omrLoot = 0;
+  let omrLootBurned = 0;
+  if (rawOmrLoot > 0) {
     const fromLiquid = Math.min(idleLoot, liquid);
     h.victimAcct.omr = liquid - fromLiquid;
     h.victimAcct.unbonding = unbonding - (idleLoot - fromLiquid);
     h.victimAcct.staked = staked - stakeLoot;
-    h.acct.omr = Number(h.acct.omr) + omrLoot;
-    await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: omrLoot, reason: 'whack:loot', counterparty: victim.id });
-    await h.ledger(client, { accountId: victim.account_id, currency: 'omr', amount: -omrLoot, reason: 'whack:loot', counterparty: ch.id });
+    if (crossCohort) {
+      // R4-H7-002: Burn cross-cohort $OMR death-loot to death:duty instead of crediting killer (mirrors R2-H6-003).
+      omrLootBurned = rawOmrLoot;
+      await h.ledger(client, { accountId: victim.account_id, currency: 'omr', amount: -rawOmrLoot, reason: 'death:duty', counterparty: ch.id });
+    } else {
+      omrLoot = rawOmrLoot;
+      h.acct.omr = Number(h.acct.omr) + rawOmrLoot;
+      await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: rawOmrLoot, reason: 'whack:loot', counterparty: victim.id });
+      await h.ledger(client, { accountId: victim.account_id, currency: 'omr', amount: -rawOmrLoot, reason: 'whack:loot', counterparty: ch.id });
+    }
   }
   let gearLoot: DomainValue = null;
   const gearRoll = Math.random();
-  if (lootable && gearRoll < Number(process.env.GEAR_LOOT_CHANCE ?? M3.GEAR_LOOT_CHANCE)) {
+  if (lootable && !crossCohort && gearRoll < Number(process.env.GEAR_LOOT_CHANCE ?? M3.GEAR_LOOT_CHANCE)) {
     const vg = (await client.query('SELECT gear_id FROM account_gear WHERE account_id=$1 AND NOT minted_onchain AND NOT listed', [victim.account_id])).rows.map((x: DomainValue) => x.gear_id);
     const killerGearRows = (await client.query('SELECT gear_id FROM account_gear WHERE account_id=$1', [h.accountId])).rows;
     const killerHas = new Set([
@@ -1524,7 +1561,7 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
   }
   await h.rngLog(client, ch.id, `gearloot:${victim.id}`, gearRoll, gearLoot ? `looted ${gearLoot}` : 'none');
   let contraLoot = 0;
-  const vContra = lootable ? Math.floor(Number(victim.contraband) || 0) : 0;
+  const vContra = (lootable && !crossCohort) ? Math.floor(Number(victim.contraband) || 0) : 0;
   if (vContra > 0) {
     contraLoot = Math.floor(vContra * PORT.STEP5.CONTRA_LOOT_RATE);
     if (contraLoot > 0) {
@@ -1533,7 +1570,7 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
     }
   }
   let matLoot = 0;
-  const vMat = lootable ? Math.floor(Number(victim.shipment) || 0) : 0;
+  const vMat = (lootable && !crossCohort) ? Math.floor(Number(victim.shipment) || 0) : 0;
   if (vMat > 0) {
     matLoot = Math.floor(vMat * SHIPMENT.LOOT_RATE);
     if (matLoot > 0) {
@@ -1542,7 +1579,7 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
     }
   }
   let hotLoot = 0;
-  const vHot = lootable ? Math.floor(Number(victim.heist_loot) || 0) : 0;
+  const vHot = (lootable && !crossCohort) ? Math.floor(Number(victim.heist_loot) || 0) : 0;
   if (vHot > 0) {
     hotLoot = Math.floor(vHot * HEIST_LOOT_RATE);
     if (hotLoot > 0) {
@@ -1550,7 +1587,13 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
       await client.query('UPDATE characters SET heist_loot = heist_loot + $2 WHERE id=$1', [ch.id, hotLoot]);
     }
   }
-  const empireLoot = await sackEmpire(client, ch, victim, h);
+  const empireLootRaw = crossCohort ? null : await sackEmpire(client, ch, victim, h);
+  const sackedFrontId = (empireLootRaw && !empireLootRaw.salvageOnly && !empireLootRaw.razedOnly && empireLootRaw.id)
+    ? String(empireLootRaw.id)
+    : null;
+  const empireLoot = empireLootRaw
+    ? (() => { const { id: _id, ...pub } = empireLootRaw; return pub; })()
+    : null;
   if (empireLoot && !empireLoot.salvageOnly) {
     await h.notify(client, ch.id, 'sacked', { kind: empireLoot.kind, name: empireLoot.name, from: victim.name });
     bus.emit('streets', { type: 'sacked', by: ch.name, on: victim.name, front: empireLoot.name });
@@ -1579,7 +1622,7 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
       [ch.account_id],
     );
   }
-  const hit = await awardHitmanRep(client, h, ch, victim, vicLvl, directed, !!vend, { noRep: bully });
+  const hit = await awardHitmanRep(client, h, ch, victim, vicLvl, directed, !!vend, { noRep: bully, crossCohort });
   await bumpMastery(client, h, ch, 'wetwork', 'fire');
   await bumpCrewObjective(client, h, ch, { kills: 1 });
   await bumpStanding(client, h, ch, 'fixer', 5, { action: 'kill' });
@@ -1600,17 +1643,22 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
   const estate = await runEstate(client, h, victim, ch.name, {
     killerCh: ch,
     vendetta: true,
-    loot: true,
+    loot: !crossCohort,
     bloodOathMult: bloodOath,
     warKillAttackerGangId: (kGangId && vGangId && kGangId !== vGangId) ? kGangId : null,
     warKillVictimGangId: (kGangId && vGangId && kGangId !== vGangId) ? vGangId : null,
     warKillFired: fired,
+    sackedFrontId,
     prelockedCharIds: ctx?.prelockedCharIds || null,
   });
+  if (crossCohortLootTax > 0) {
+    // Canonical lock order: update singleton street_tax strictly AFTER runEstate's districts -> gangs locks.
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [crossCohortLootTax]);
+  }
   const warKill = Boolean(estate.warKill);
   const warOfficerImpact = estate.warOfficerImpact || null;
   let hotLootDrop: Record<string, unknown> | null = null;
-  if (!bully && vicLvl >= 10) {
+  if (!bully && !crossCohort && vicLvl >= 10) {
     await client.query('SAVEPOINT kill_hl');
     try {
       const hl = await rollActivityHotLoot(client, h, ch, {
@@ -1624,13 +1672,18 @@ async function executeKill(ch: CharacterRecord, victim: CharacterRecord, client:
       await client.query('RELEASE SAVEPOINT kill_hl');
     } catch {
       await client.query('ROLLBACK TO SAVEPOINT kill_hl').catch(() => {});
+      await client.query('RELEASE SAVEPOINT kill_hl').catch(() => {});
     }
   }
   await alertMentor(client, victim.account_id, victim.name, ch.name, 'killed');
   bus.emit('streets', { type: 'kill', by: ch.name, victim: victim.name });
   const fireBreakdown = buildFireBreakdown(fired, effective, btk, gunFp, jammed, decoyArmed, Boolean(soldierIntercept), fireModifiers);
   return {
-    ok: true, kill: true, rep, chop, loot, omrLoot, gearLoot, gearLootName: gearLoot ? (gearOf(gearLoot)?.name || gearLoot) : null,
+    ok: true, kill: true, rep, chop, loot, omrLoot,
+    ...(crossCohort ? { crossCohort: true } : {}),
+    ...(crossCohortLootTax > 0 ? { lootTaxed: crossCohortLootTax } : {}),
+    ...(omrLootBurned > 0 ? { omrLootBurned } : {}),
+    gearLoot, gearLootName: gearLoot ? (gearOf(gearLoot)?.name || gearLoot) : null,
     heat: fireHeat, heatNow: Number(ch.heat || 0), fired, effective, btk, energy: M3.FIRE_ENERGY, lootable,
     contraLoot, matLoot, matLootName: matLoot > 0 ? SHIPMENT.MATERIAL : null, hotLoot,
     ...(hotLootDrop ? { hotLootDrop } : {}),
@@ -1693,10 +1746,16 @@ export async function rescue(ch: CharacterRecord, victim: CharacterRecord, clien
       );
     }
   }
+  await client.query('SAVEPOINT rescue_notify');
   try {
     await h.notify(client, victim.id, 'target_rescued', { by: ch.name, hospSeconds: 1200 });
     await h.notify(client, bleed.killer_id, 'target_rescued', { victim: victim.name, by: ch.name });
-  } catch { /* non-fatal */ }
+    await client.query('RELEASE SAVEPOINT rescue_notify');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT rescue_notify').catch(() => {});
+    await client.query('RELEASE SAVEPOINT rescue_notify').catch(() => {});
+    /* non-fatal */
+  }
   bus.emit('streets', { type: 'rescued', victim: victim.name, by: ch.name });
   return { ok: true, rescued: true, victim: victim.name, hospSeconds: 1200, crippledSeconds: 7200 };
 }
@@ -1738,9 +1797,15 @@ export async function resolveBleedOut(pool: DbPool, victimId: string) {
             ...ctx,
             prelockedCharIds: prelockedBleedChars,
           });
+          await client.query('SAVEPOINT bleed_done_notify');
           try {
             await h.notify(client, ch.id, 'bled_out', { victim: victim.name });
-          } catch { /* non-fatal */ }
+            await client.query('RELEASE SAVEPOINT bleed_done_notify');
+          } catch {
+            await client.query('ROLLBACK TO SAVEPOINT bleed_done_notify').catch(() => {});
+            await client.query('RELEASE SAVEPOINT bleed_done_notify').catch(() => {});
+            /* non-fatal */
+          }
           return res;
         }, {
           meet: false,
@@ -1847,8 +1912,13 @@ export async function enterSleepWindow(ch: CharacterRecord, client: PoolClientLi
         `Your rolling 12h daily shelter budget has ${Math.floor(leftMs / 60000)} min left — short of an 8h Off the Clock block. Refills in ${Math.ceil(wait / 60)}m.`,
         { leftMs, stayMs: SLEEP_WINDOW.MS, capMs: cap, refillSeconds: wait });
     }
+    if (!await takeAccountDailyClaim(client, ch.account_id, today, 'sleep_window', 'used')) {
+      throw new GameError('used', 'Your bloodline already used its free Off the Clock window today.');
+    }
     ch.safehouse_used = used + SLEEP_WINDOW.MS;
     ch.safehouse_at = new Date();
+  } else if (!await takeAccountDailyClaim(client, ch.account_id, today, 'sleep_window', 'used')) {
+    throw new GameError('used', 'Your bloodline already used its free Off the Clock window today.');
   }
   const until = new Date(Date.now() + SLEEP_WINDOW.MS);
   ch.sleep_until = until;

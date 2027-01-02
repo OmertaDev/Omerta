@@ -540,6 +540,126 @@ export async function readLpPositions() {
   return [...byWallet].map(([wallet, liquidityEth]: DomainValue) => ({ wallet, liquidityEth }));
 }
 
+const MODIFY_LIQUIDITY_TOPIC = '0xf208f4912782fd25c7f114ca3723a2d5dd6f3bcc3ac8db5af63baa85f711d5ec';
+const Q96_DEX = 1n << 96n;
+const MAX_UINT256_DEX = (1n << 256n) - 1n;
+
+// Exact BigInt port of Uniswap v4 TickMath.getSqrtPriceAtTick(int24).
+export function getSqrtPriceAtTick(tick: number): bigint {
+  if (!Number.isInteger(tick) || tick < -887272 || tick > 887272) {
+    throw new Error(`dex bot: invalid tick ${tick}`);
+  }
+  const absTick = Math.abs(tick);
+  let price = (absTick & 0x1) !== 0
+    ? 0xfffcb933bd6fad37aa2d162d1a594001n
+    : 0x100000000000000000000000000000000n;
+  if ((absTick & 0x2) !== 0) price = (price * 0xfff97272373d413259a46990580e213an) >> 128n;
+  if ((absTick & 0x4) !== 0) price = (price * 0xfff2e50f5f656932ef12357cf3c7fdccn) >> 128n;
+  if ((absTick & 0x8) !== 0) price = (price * 0xffe5caca7e10e4e61c3624eaa0941cd0n) >> 128n;
+  if ((absTick & 0x10) !== 0) price = (price * 0xffcb9843d60f6159c9db58835c926644n) >> 128n;
+  if ((absTick & 0x20) !== 0) price = (price * 0xff973b41fa98c081472e6896dfb254c0n) >> 128n;
+  if ((absTick & 0x40) !== 0) price = (price * 0xff2ea16466c96a3843ec78b326b52861n) >> 128n;
+  if ((absTick & 0x80) !== 0) price = (price * 0xfe5dee046a99a2a811c461f1969c3053n) >> 128n;
+  if ((absTick & 0x100) !== 0) price = (price * 0xfcbe86c7900a88aedcffc83b479aa3a4n) >> 128n;
+  if ((absTick & 0x200) !== 0) price = (price * 0xf987a7253ac413176f2b074cf7815e54n) >> 128n;
+  if ((absTick & 0x400) !== 0) price = (price * 0xf3392b0822b70005940c7a398e4b70f3n) >> 128n;
+  if ((absTick & 0x800) !== 0) price = (price * 0xe7159475a2c29b7443b29c7fa6e889d9n) >> 128n;
+  if ((absTick & 0x1000) !== 0) price = (price * 0xd097f3bdfd2022b8845ad8f792aa5825n) >> 128n;
+  if ((absTick & 0x2000) !== 0) price = (price * 0xa9f746462d870fdf8a65dc1f90e061e5n) >> 128n;
+  if ((absTick & 0x4000) !== 0) price = (price * 0x70d869a156d2a1b890bb3df62baf32f7n) >> 128n;
+  if ((absTick & 0x8000) !== 0) price = (price * 0x31be135f97d08fd981231505542fcfa6n) >> 128n;
+  if ((absTick & 0x10000) !== 0) price = (price * 0x9aa508b5b7a84e1c677de54f3e99bc9n) >> 128n;
+  if ((absTick & 0x20000) !== 0) price = (price * 0x5d6af8dedb81196699c329225ee604n) >> 128n;
+  if ((absTick & 0x40000) !== 0) price = (price * 0x2216e584f5fa1ea926041bedfe98n) >> 128n;
+  if ((absTick & 0x80000) !== 0) price = (price * 0x48a170391f7dc42444e8fa2n) >> 128n;
+  if (tick > 0) price = MAX_UINT256_DEX / price;
+  return (price + 0xffffffffn) >> 32n;
+}
+
+// Exact BigInt port of Uniswap v4 SqrtPriceMath.getAmount0Delta(..., roundUp).
+export function getAmount0Delta(sqrtPriceAX96: bigint, sqrtPriceBX96: bigint, liquidity: bigint, roundUp = true): bigint {
+  let a = sqrtPriceAX96;
+  let b = sqrtPriceBX96;
+  if (a > b) [a, b] = [b, a];
+  if (a <= 0n || liquidity <= 0n) return 0n;
+  const num1 = liquidity << 96n;
+  const num2 = b - a;
+  if (roundUp) {
+    const step1 = (num1 * num2 + b - 1n) / b;
+    return (step1 + a - 1n) / a;
+  }
+  return ((num1 * num2) / b) / a;
+}
+
+function decodeSignedWord256(hex64: string): bigint {
+  const v = BigInt('0x' + hex64);
+  return v >= (1n << 255n) ? v - (1n << 256n) : v;
+}
+
+// R4-H5-013: Derive exact native ETH (currency0) consumed by our PositionManager mint directly from
+// the confirmed receipt's PoolManager ModifyLiquidity event (+ paired ERC-20 OMR transfer), immune
+// to same-block external ETH inflows into the keeper EOA.
+export function receiptModifyLiquidityEthConsumed(
+  receipt: DomainValue,
+  {
+    poolId,
+    sender,
+    sqrtPriceX96,
+    omrConsumedWei = 0n,
+    poolManager = null,
+  }: {
+    poolId: string;
+    sender: string;
+    sqrtPriceX96: bigint;
+    omrConsumedWei?: bigint;
+    poolManager?: string | null;
+  },
+): bigint {
+  const wantPoolId = String(poolId || '').toLowerCase();
+  const wantSender = String(sender || '').toLowerCase().replace(/^0x/, '').padStart(64, '0');
+  const wantPm = poolManager ? String(poolManager).toLowerCase() : null;
+  const matches: Array<{ tickLower: number; tickUpper: number; liqDelta: bigint }> = [];
+  for (const log of receipt?.logs || []) {
+    if (log?.removed) continue;
+    if (wantPm && String(log?.address || '').toLowerCase() !== wantPm) continue;
+    const topics = log?.topics || [];
+    if (topics.length < 3 || String(topics[0]).toLowerCase() !== MODIFY_LIQUIDITY_TOPIC) continue;
+    if (String(topics[1]).toLowerCase() !== wantPoolId) continue;
+    const topicSender = String(topics[2]).toLowerCase().replace(/^0x/, '').padStart(64, '0');
+    if (topicSender !== wantSender) continue;
+    const hex = String(log.data || '').replace(/^0x/, '');
+    if (hex.length < 192) continue;
+    const tickLower = Number(decodeSignedWord256(hex.slice(0, 64)));
+    const tickUpper = Number(decodeSignedWord256(hex.slice(64, 128)));
+    const liqDelta = decodeSignedWord256(hex.slice(128, 192));
+    if (liqDelta <= 0n || tickLower >= tickUpper) continue;
+    if (!Number.isInteger(tickLower) || !Number.isInteger(tickUpper) || tickLower < -887272 || tickUpper > 887272) continue;
+    matches.push({ tickLower, tickUpper, liqDelta });
+  }
+  if (!matches.length) return 0n;
+  let total = 0n;
+  for (const m of matches) {
+    const sqrtLower = getSqrtPriceAtTick(m.tickLower);
+    const sqrtUpper = getSqrtPriceAtTick(m.tickUpper);
+    let execSqrtP = sqrtPriceX96;
+    // For a single full-range / in-range mint where exact OMR pulled from our wallet is observed
+    // in the same receipt, recover the exact in-tx sqrtPriceX96 from amount1 = ceil(L*(sqrtP - sqrtLower)/Q96)
+    // so even intra-block swaps before/after our tx cannot drift the ETH accounting.
+    if (matches.length === 1 && omrConsumedWei > 0n) {
+      const recovered = sqrtLower + (omrConsumedWei * Q96_DEX) / m.liqDelta;
+      if (recovered > sqrtLower && recovered < sqrtUpper) {
+        execSqrtP = recovered;
+      }
+    }
+    if (execSqrtP <= sqrtLower) {
+      total += getAmount0Delta(sqrtLower, sqrtUpper, m.liqDelta, true);
+    } else if (execSqrtP < sqrtUpper) {
+      total += getAmount0Delta(execSqrtP, sqrtUpper, m.liqDelta, true);
+    }
+  }
+  return total;
+}
+
 // Parse exact ERC-20 Transfer amount into or out of `account` directly from confirmed receipt logs
 // so external dusting or concurrent activity cannot distort swap/pairing accounting.
 export function receiptErc20TransferTotal(receipt: DomainValue, tokenAddress: string, direction: 'in' | 'out', accountAddress: string): bigint {
@@ -648,20 +768,20 @@ async function addLiquidityOnchain({ ethIn, omrIn }: DomainValue) {
   const tickUpper = Math.floor(887272 / ts) * ts;
   // read the live sqrtPrice to derive a liquidity figure for the two amounts
   const stateView = getAddress(process.env.STATE_VIEW_ADDRESS || pm);
+  const { keccak256, encodeAbiParameters: enc } = await import('viem');
+  const poolId = keccak256(enc(
+    [{ type: 'address' }, { type: 'address' }, { type: 'uint24' }, { type: 'int24' }, { type: 'address' }],
+    [key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks]));
+  const slot0Abi = [{ type: 'function', name: 'getSlot0', stateMutability: 'view',
+    inputs: [{ name: 'poolId', type: 'bytes32' }],
+    outputs: [{ type: 'uint160' }, { type: 'int24' }, { type: 'uint24' }, { type: 'uint24' }] }];
   let liquidity: DomainValue;
+  let sqrtP = 0n;
   {
     // L for full-range ≈ min(amount0 / (1/sqrtP − 1/sqrtPmax), amount1 / (sqrtP − sqrtPmin)); with
     // full-range bounds this reduces to ~min(amount0 · sqrtP, amount1 / sqrtP) in Q96 terms.
-    const { keccak256, encodeAbiParameters: enc } = await import('viem');
-    const poolId = keccak256(enc(
-      [{ type: 'address' }, { type: 'address' }, { type: 'uint24' }, { type: 'int24' }, { type: 'address' }],
-      [key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks]));
-    const slot0 = await pub.readContract({ address: stateView,
-      abi: [{ type: 'function', name: 'getSlot0', stateMutability: 'view',
-        inputs: [{ name: 'poolId', type: 'bytes32' }],
-        outputs: [{ type: 'uint160' }, { type: 'int24' }, { type: 'uint24' }, { type: 'uint24' }] }],
-      functionName: 'getSlot0', args: [poolId] });
-    const sqrtP = BigInt(slot0[0]);
+    const slot0 = await pub.readContract({ address: stateView, abi: slot0Abi, functionName: 'getSlot0', args: [poolId] }) as readonly [bigint, ...unknown[]];
+    sqrtP = BigInt(slot0[0]);
     if (sqrtP <= 0n) throw new Error('addLiquidityOnchain: pool uninitialized (sqrtPriceX96=0)');
     const Q96 = 1n << 96n;
     const l0 = (amountEth * sqrtP) / Q96;       // ETH-side liquidity at ~full range
@@ -700,26 +820,37 @@ async function addLiquidityOnchain({ ethIn, omrIn }: DomainValue) {
     functionName: 'modifyLiquidities', args: [unlockData, deadline], value: amountEth });
   const rcpt = await pub.waitForTransactionReceipt({ hash: txHash, timeout: DEX_RECEIPT_TIMEOUT_MS });
   if (rcpt?.status !== 'success') throw new Error(`addLiquidityOnchain reverted (tx ${txHash})`);
-  // Measure ETH consumption pinned to [rcpt.blockNumber - 1, rcpt.blockNumber] and OMR consumption
-  // directly from the confirmed receipt's ERC-20 Transfer(from=me) logs (immune to external dusting).
-  // Never throw after tx confirmation: an external ETH inflow in the same block must not discard
-  // the confirmed txHash and cause runPolPairingInner to double-pair the same pol_eth budget.
+  const omrConsumed = receiptErc20TransferTotal(rcpt, key.currency1, 'out', me);
+  // R4-H5-013: Derive exact native ETH consumed from the confirmed receipt's PoolManager
+  // ModifyLiquidity event & tick-range math (immune to same-block external ETH inflows into the EOA).
   let ethPaired = ethIn;
   try {
-    const preBlock = rcpt.blockNumber > 0n ? rcpt.blockNumber - 1n : 0n;
-    const ethBefore = await pub.getBalance({ address: me, blockNumber: preBlock });
-    const ethAfter = await pub.getBalance({ address: me, blockNumber: rcpt.blockNumber });
-    const gas = BigInt(rcpt.gasUsed) * BigInt(rcpt.effectiveGasPrice ?? 0n);
-    const consumed = ethBefore - ethAfter - gas;
+    let blockSqrtP = sqrtP;
+    if (omrConsumed <= 0n) {
+      try {
+        const postSlot0 = await pub.readContract({
+          address: stateView, abi: slot0Abi, functionName: 'getSlot0', args: [poolId], blockNumber: rcpt.blockNumber,
+        }) as readonly [bigint, ...unknown[]];
+        const s = BigInt(postSlot0[0]);
+        if (s > 0n) blockSqrtP = s;
+      } catch { /* fall back to pre-tx sqrtP */ }
+    }
+    const poolManagerAddr = process.env.POOL_MANAGER_ADDRESS ? getAddress(process.env.POOL_MANAGER_ADDRESS) : null;
+    const consumed = receiptModifyLiquidityEthConsumed(rcpt, {
+      poolId,
+      sender: pm,
+      sqrtPriceX96: blockSqrtP,
+      omrConsumedWei: omrConsumed,
+      poolManager: poolManagerAddr,
+    });
     if (consumed > 0n && consumed <= amountEth) {
       ethPaired = Number(formatEther(consumed));
     } else {
-      console.warn(`[dexbot] addLiquidityOnchain: unexpected ETH balance delta (${consumed.toString()}) for confirmed tx ${txHash}; booking requested ethIn=${ethIn}`);
+      console.warn(`[dexbot] addLiquidityOnchain: ModifyLiquidity ETH derivation returned ${consumed.toString()} for confirmed tx ${txHash}; booking requested ethIn=${ethIn}`);
     }
   } catch (e: DomainValue) {
-    console.warn(`[dexbot] addLiquidityOnchain: balance delta read failed for confirmed tx ${txHash} (${e?.message || e}); booking requested ethIn=${ethIn}`);
+    console.warn(`[dexbot] addLiquidityOnchain: ModifyLiquidity ETH derivation failed for confirmed tx ${txHash} (${e?.message || e}); booking requested ethIn=${ethIn}`);
   }
-  const omrConsumed = receiptErc20TransferTotal(rcpt, key.currency1, 'out', me);
   const omrPaired = omrConsumed > 0n && omrConsumed <= amountOmr ? Number(formatUnits(omrConsumed, 18)) : omrIn;
   return { txHash, ethPaired, omrPaired };
 }

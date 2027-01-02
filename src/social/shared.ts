@@ -73,6 +73,40 @@ export async function gangsAtWar(q: Queryable, gangA: DomainValue, gangB: Domain
 
 export const warPairId = (a: DomainValue, b: DomainValue) => [String(a || ''), String(b || '')].sort().join(':');
 
+export async function recordWarBelligerentAccount(
+  client: PoolClientLike,
+  poolId: string,
+  warId: string,
+  gangId: string,
+  accountId: string,
+  warUntilIso: string | null = null,
+) {
+  if (!poolId || !accountId) return;
+  const key = `war_book_roster:${poolId}:${accountId}`;
+  const props = JSON.stringify({
+    scope: poolId,
+    poolId,
+    refId: warId,
+    warId,
+    gangId,
+    ...(warUntilIso ? { warUntil: warUntilIso } : {}),
+  });
+  await client.query(
+    `INSERT INTO telemetry (id, account_id, event, props)
+     VALUES ($1, $2, 'war_book_roster', $3)
+     ON CONFLICT (id) DO NOTHING`,
+    [key, accountId, props],
+  );
+  if (gangId) {
+    await client.query(
+      `INSERT INTO bounty_gang_roster (target_character, kind, gang_id, character_id)
+       VALUES ($1, 'war_book', $2, $3)
+       ON CONFLICT (target_character, kind, character_id) DO NOTHING`,
+      [poolId, gangId, accountId],
+    );
+  }
+}
+
 export async function recordWarContribution(
   client: PoolClientLike,
   gangId: DomainValue,
@@ -90,6 +124,18 @@ export async function recordWarContribution(
      DO UPDATE SET points = family_war_contributions.points + EXCLUDED.points, updated_at = now()`,
     [wid, String(gangId), String(characterId), add],
   );
+  const openPools = (await client.query(
+    "SELECT id FROM war_book_pools WHERE ref_id=$1 AND event_kind='war' AND status='open'",
+    [wid],
+  )).rows as Array<{ id: string }>;
+  if (openPools.length) {
+    const cRow = (await client.query('SELECT account_id FROM characters WHERE id=$1', [characterId])).rows[0] as { account_id?: string | null } | undefined;
+    if (cRow?.account_id) {
+      for (const op of openPools) {
+        await recordWarBelligerentAccount(client, String(op.id), wid, String(gangId), String(cRow.account_id));
+      }
+    }
+  }
 }
 
 // Wave 7 — Infrastructure War Operations: racket raids (+2), front arson (+2),

@@ -1300,16 +1300,69 @@ export function decorateInventory(board: DomainValue, { assignable = false }: Do
   };
 }
 
+export async function loadWorkbenchAndCarLocks(
+  db: Queryable,
+  accountId: string,
+  ownedCars: ReadonlyArray<{ id?: unknown }> = [],
+): Promise<{
+  heirloomCarId: string | null;
+  homeWorkbenchDistrict: string | null;
+  homeBonuses: Awaited<ReturnType<typeof homeFurnishingBonusesOf>>;
+  lockedCarIds: Set<string>;
+}> {
+  const lockedCarIds = new Set<string>();
+  const carIds = ownedCars.map((c) => String(c?.id || '')).filter(Boolean);
+  const hlRow = accountId
+    ? (await db.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [accountId])).rows[0]
+    : null;
+  const heirloomCarId = hlRow?.heirloom_car_id ? String(hlRow.heirloom_car_id) : null;
+  if (heirloomCarId) lockedCarIds.add(heirloomCarId);
+  const homeBonuses = await homeFurnishingBonusesOf(db, accountId);
+  const homeWorkbenchDistrict = homeBonuses.homeWorkbenchUnlocked ? homeBonuses.homeDistrict : null;
+  if (carIds.length > 0) {
+    const convoyRows = (await db.query(
+      `SELECT cc.lead_car_id
+         FROM convoy_contracts cc
+         JOIN convoys c ON c.id = cc.convoy_id
+        WHERE cc.lead_car_id = ANY($1::text[]) AND c.status IN ('loading', 'transit')`,
+      [carIds],
+    )).rows;
+    for (const r of convoyRows) {
+      if (r.lead_car_id) lockedCarIds.add(String(r.lead_car_id));
+    }
+    const gpState = (await db.query('SELECT current FROM grand_prix_state WHERE id=1')).rows[0];
+    if (gpState?.current) {
+      const gp = (await db.query("SELECT id FROM grand_prix WHERE id=$1 AND status='open'", [gpState.current])).rows[0];
+      if (gp?.id) {
+        const gpKeys = carIds.map((cid) => `gp_car:${gp.id}:${cid}`);
+        const gpRows = (await db.query('SELECT id FROM telemetry WHERE id = ANY($1::text[])', [gpKeys])).rows;
+        const prefix = `gp_car:${gp.id}:`;
+        for (const r of gpRows) {
+          const idStr = String(r.id || '');
+          if (idStr.startsWith(prefix)) lockedCarIds.add(idStr.slice(prefix.length));
+        }
+      }
+    }
+  }
+  return { heirloomCarId, homeWorkbenchDistrict, homeBonuses, lockedCarIds };
+}
+
 export function recipeCatalogView(
   ch: CharacterRecord,
   owned: OwnedState,
   accountInventory: { stacks: ReadonlyArray<{ templateId: string; qty?: number }> },
   heirloomCarId: unknown = null,
-  opts?: { homeWorkbenchDistrict?: string | null },
+  opts?: { homeWorkbenchDistrict?: string | null; lockedCarIds?: ReadonlySet<string> | ReadonlyArray<string> },
 ) {
   const stackMap = new Map(accountInventory.stacks.map((s) => [s.templateId, Number(s.qty || 0)]));
   const lockedHeirloomId = heirloomCarId ?? owned?.heirloomCarId ?? owned?.heirloom_car_id ?? null;
-  const eligibleCars = (owned?.cars || []).filter((c: Record<string, unknown>) => !c.listed && !c.pledged && !c.minted_onchain && c.race_limit == null && !c.pink_slip && (!lockedHeirloomId || String(c.id) !== String(lockedHeirloomId)));
+  const lockedSet = opts?.lockedCarIds
+    ? new Set(Array.from(opts.lockedCarIds, String))
+    : new Set<string>();
+  const eligibleCars = (owned?.cars || []).filter((c: Record<string, unknown>) =>
+    !c.listed && !c.pledged && !c.minted_onchain && c.race_limit == null && !c.pink_slip
+    && (!lockedHeirloomId || String(c.id) !== String(lockedHeirloomId))
+    && !lockedSet.has(String(c.id)));
   const homeWorkbenchDistrict = opts?.homeWorkbenchDistrict || null;
 
   return RECIPES.map((r) => {
@@ -1897,10 +1950,14 @@ export async function completeMysteryNode(
     await client.query(`UPDATE mystery_instances SET updated_at=now() WHERE id=$1`, [inst.id]);
   }
   if (h) {
+    await client.query('SAVEPOINT wg_myst_complete_xp');
     try {
       const firstXp = await takeAccountDailyClaim(client, String(accountId), 0, 'wg_mystery_xp', `${graph.id}:${node.id}`);
       if (firstXp) await bumpMastery(client, h, ch, 'espionage', 'worldgraph_mystery');
-    } catch { /* non-blocking trade XP */ }
+      await client.query('RELEASE SAVEPOINT wg_myst_complete_xp');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT wg_myst_complete_xp').catch(() => {});
+    }
   }
   return loadMysteryProjection(client, accountId, ch, graphId);
 }
@@ -2034,10 +2091,14 @@ export async function chooseMysteryOption(
   }
   await client.query(`UPDATE mystery_instances SET updated_at=now() WHERE id=$1`, [inst.id]);
   if (h) {
+    await client.query('SAVEPOINT wg_myst_choice_xp');
     try {
       const firstXp = await takeAccountDailyClaim(client, String(accountId), 0, 'wg_mystery_xp', `${graph.id}:${node.id}`);
       if (firstXp) await bumpMastery(client, h, ch, 'espionage', 'worldgraph_mystery');
-    } catch { /* non-blocking trade XP */ }
+      await client.query('RELEASE SAVEPOINT wg_myst_choice_xp');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT wg_myst_choice_xp').catch(() => {});
+    }
   }
   const proj = await loadMysteryProjection(client, accountId, ch, graphId);
   return { ...proj, op: 'worldgraph_mystery_choice', choiceId: option.id, heatAdded };
@@ -3749,10 +3810,14 @@ export async function cityOpportunitiesBoard(db: Queryable, ch: CharacterRecord,
   const rawAccountInv = await inventoryBoard(db, { scope: 'account', id: accountId });
   const rawCharInv = await inventoryBoard(db, { scope: 'character', id: String(ch.id) });
   const mysteries = await mysteryCatalogForCharacter(db, accountId, ch);
-  const hl = (await db.query('SELECT heirloom_car_id FROM dynasty_heirlooms WHERE account_id=$1', [accountId])).rows[0];
-  const homeBonuses = await homeFurnishingBonusesOf(db, accountId);
-  const recipes = recipeCatalogView(ch, owned, rawAccountInv, hl?.heirloom_car_id || null, {
-    homeWorkbenchDistrict: homeBonuses.homeWorkbenchUnlocked ? homeBonuses.homeDistrict : null,
+  const { heirloomCarId, homeWorkbenchDistrict, homeBonuses, lockedCarIds } = await loadWorkbenchAndCarLocks(
+    db,
+    accountId,
+    (owned?.cars || []) as ReadonlyArray<{ id?: unknown }>,
+  );
+  const recipes = recipeCatalogView(ch, owned, rawAccountInv, heirloomCarId, {
+    homeWorkbenchDistrict,
+    lockedCarIds,
   });
   const unclaimedIntelCount = await unclaimedCityIntelCountOf(db, accountId, ch);
   const accountInv = decorateInventory(rawAccountInv, { assignable: true });

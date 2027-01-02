@@ -3,10 +3,14 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, OwnedState, P
 import crypto from 'crypto';
 import { GameError, effectiveStat, gainRespect, notify, bumpMastery } from './game.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
+import { assertNotColludingPair } from './casino.ts';
 import { recordRival, revengeOwed } from './rivals.ts';
 import { recordInfrastructureWarPoints, sleepWindowActive } from './social/shared.ts';
+import { recordDeedBenefitEligibility } from './deedbenefits.ts';
 import { wearItemDurability } from './items.ts';
-import { DUELS, duelRankOf, duelDivisionOf, duelStyleOf, duelTitleRankOf, levelOf, dayOf, gunObjOf, gunConcealOf, pathFx, REGIMEN, disciplineLvlOf , jailed, inHole, hospitalized, safeHoused, witproActive, PG_INT4_MAX, usd , coolLeft, coolWait } from './rules.ts';
+import { DUELS, duelRankOf, duelDivisionOf, duelStyleOf, duelTitleRankOf, levelOf, dayOf, gunObjOf, gunConcealOf, pathFx, REGIMEN, disciplineLvlOf, jailed, inHole, hospitalized, safeHoused, witproActive, usd, coolLeft, coolWait } from './rules.ts';
+
+const DUEL_STAKE_MAX = 500_000;
 
 const DUEL_STYLE_CD_MS = 15 * 60 * 1000;
 const styleCdMs = () => {
@@ -73,7 +77,7 @@ export async function listDuel(ch: CharacterRecord, limit: DomainValue, client: 
   const cap = parseStrictInt(limit, 'amount', `List a whole-dollar stake cap of at least ${usd(DUELS.STAKE_MIN)}.`);
   if (cap < DUELS.STAKE_MIN)
     throw new GameError('amount', `List a stake cap of at least ${usd(DUELS.STAKE_MIN)}.`);
-  if (cap > PG_INT4_MAX) throw new GameError('amount', 'Name a stake cap a person could cover.');
+  if (cap > DUEL_STAKE_MAX) throw new GameError('amount', `Stake caps max out at ${usd(DUEL_STAKE_MAX)}.`);
   if (levelOf(Number(ch.respect)) < DUELS.MIN_LVL)
     throw new GameError('level', `The circuit takes duelists at level ${DUELS.MIN_LVL}.`);
   await client.query('UPDATE characters SET duel_limit=$2 WHERE id=$1', [ch.id, cap]);
@@ -83,14 +87,22 @@ export async function listDuel(ch: CharacterRecord, limit: DomainValue, client: 
 
 // ── the board: open duelists, available first then nearest rival (|elo diff|) ──
 export async function duelBoard(pool: DomainValue, ch: CharacterRecord) {
+  const viewerAcct = (await pool.query(
+    'SELECT duel_titles, COALESCE(agent_flag, false) AS agent_flag FROM account_persistent WHERE account_id=$1',
+    [ch.account_id],
+  )).rows[0];
+  const viewerIsAgent = Boolean(viewerAcct?.agent_flag);
   const rows = (await pool.query(
     `SELECT c.id, c.name, c.respect, c.duel_elo, c.duel_limit, c.duel_style,
-            c.jail_until, c.hosp_until, c.safe_until, c.witpro_until, c.sleep_until, c.wanted_until, ap.rat, g.tag
+            c.jail_until, c.hosp_until, c.safe_until, c.witpro_until, c.sleep_until, c.wanted_until,
+            ap.rat, COALESCE(ap.agent_flag, false) AS is_agent, g.tag
        FROM characters c
        LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
        LEFT JOIN gang_members gm ON gm.character_id = c.id
        LEFT JOIN gangs g ON g.id = gm.gang_id
-      WHERE c.alive AND c.duel_limit IS NOT NULL`)).rows;
+      WHERE c.alive AND c.duel_limit IS NOT NULL AND COALESCE(ap.agent_flag, false) = $1`,
+    [viewerIsAgent],
+  )).rows;
   const mine = Number(ch.duel_elo || DUELS.ELO_START);
   const div = (e: DomainValue) => { const d = duelDivisionOf(e); return { name: d.name, tag: d.tag }; };
   const unavailableReasonOf = (r: Record<string, unknown>): string | null => {
@@ -109,22 +121,26 @@ export async function duelBoard(pool: DomainValue, ch: CharacterRecord) {
         elo: Number(r.duel_elo), rank: duelRankOf(r.duel_elo).title, division: div(Number(r.duel_elo)),
         style: r.id === ch.id ? (r.duel_style || null) : null,
         styleHidden: r.id !== ch.id && Boolean(r.duel_style),
-        limit: Number(r.duel_limit), tag: r.tag || null, me: r.id === ch.id,
+        limit: Math.min(Number(r.duel_limit), DUEL_STAKE_MAX), tag: r.tag || null, me: r.id === ch.id,
         available: unavailableReason === null,
         unavailableReason,
       };
     })
     .sort((a: DomainValue, b: DomainValue) => (Number(b.available) - Number(a.available)) || (Math.abs(a.elo - mine) - Math.abs(b.elo - mine)));
   const champ = (await pool.query(
-    `SELECT c.id, c.name, c.duel_elo FROM characters c WHERE c.alive AND c.duel_limit IS NOT NULL
-      ORDER BY c.duel_elo DESC, c.id ASC LIMIT 1`)).rows[0];
-  const titles = Number((await pool.query(
-    'SELECT duel_titles FROM account_persistent WHERE account_id=$1', [ch.account_id])).rows[0]?.duel_titles || 0);
+    `SELECT c.id, c.name, c.duel_elo
+       FROM characters c
+       LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
+      WHERE c.alive AND c.duel_limit IS NOT NULL AND COALESCE(ap.agent_flag, false) = $1
+      ORDER BY c.duel_elo DESC, c.id ASC LIMIT 1`,
+    [viewerIsAgent],
+  )).rows[0];
+  const titles = Number(viewerAcct?.duel_titles || 0);
   return { you: { elo: mine, rank: duelRankOf(mine).title, division: div(mine),
       style: ch.duel_style || null, titles, titleRank: duelTitleRankOf(titles)?.name || null,
-      listed: ch.duel_limit != null, limit: ch.duel_limit != null ? Number(ch.duel_limit) : null },
+      listed: ch.duel_limit != null, limit: ch.duel_limit != null ? Math.min(Number(ch.duel_limit), DUEL_STAKE_MAX) : null },
     belt: champ ? { name: champ.name, elo: Number(champ.duel_elo), mine: champ.id === ch.id } : null,
-    stakeMin: DUELS.STAKE_MIN, rakeBps: DUELS.RAKE_BPS, minLevel: DUELS.MIN_LVL,
+    stakeMin: DUELS.STAKE_MIN, stakeMax: DUEL_STAKE_MAX, rakeBps: DUELS.RAKE_BPS, minLevel: DUELS.MIN_LVL,
     styles: DUELS.STYLES, divisions: DUELS.DIVISIONS, ranks: DUELS.RANKS, duelists };
 }
 
@@ -138,8 +154,14 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
   if (safeHoused(opponent)) throw new GameError('safe', "They've gone to ground — off the circuit for now.");
   if (sleepWindowActive(opponent, h.victimAcct)) throw new GameError('sleeping', "They're off the clock in their home block — off the circuit until they surface.");
   if (witproActive(opponent)) throw new GameError('witpro', "The marshals have them — they're off the circuit.");
-  if (h.owned.gangId && h.victimOwned.gangId === h.owned.gangId) throw new GameError('family', 'No family matchups — spar off the books.');
-  if (h.owned.crewId && h.victimOwned.crewId === h.owned.crewId) throw new GameError('crew', 'No crew matchups — spar off the books.');
+  if (Boolean(h.acct?.agent_flag) !== Boolean(h.victimAcct?.agent_flag)) {
+    throw new GameError('agent_market', 'Human and agent duelists compete on separate circuits.');
+  }
+  await assertNotColludingPair(client, ch, opponent as CharacterRecord, h, {
+    family: 'No family matchups — spar off the books.',
+    crew: 'No crew matchups — spar off the books.',
+    spouse: 'Married spouses cannot duel on the ranked circuit.',
+  });
   if (levelOf(Number(ch.respect)) < DUELS.MIN_LVL || levelOf(Number(opponent.respect)) < DUELS.MIN_LVL)
     throw new GameError('level', `The circuit takes duelists at level ${DUELS.MIN_LVL}.`);
   let cdMs = process.env.DUEL_CD_MS != null ? Number(process.env.DUEL_CD_MS) : DUELS.CHALLENGE_CD_MS;
@@ -150,10 +172,12 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
       ORDER BY at DESC LIMIT 1`, [ch.account_id, opponent.account_id])).rows[0];
   const isGrudge = grudge && grudge.winner_account === opponent.account_id;
   if (isGrudge) cdMs = Math.floor(cdMs * DUELS.GRUDGE_CD_MULT);
-  const limit = opponent.duel_limit != null ? Math.floor(Number(opponent.duel_limit)) : 0;
+  const rawLimit = opponent.duel_limit != null ? Math.floor(Number(opponent.duel_limit)) : 0;
+  const limit = Math.min(rawLimit, DUEL_STAKE_MAX);
   if (!(limit > 0)) throw new GameError('not_listed', "They're not taking duels.");
   const amt = parseStrictInt(amount, 'amount', `The minimum stake is ${usd(DUELS.STAKE_MIN)}.`);
   if (amt < DUELS.STAKE_MIN) throw new GameError('amount', `The minimum stake is ${usd(DUELS.STAKE_MIN)}.`);
+  if (amt > DUEL_STAKE_MAX) throw new GameError('amount', `The maximum duel stake is ${usd(DUEL_STAKE_MAX)}.`);
   if (amt > limit) throw new GameError('limit', `They take duels up to ${usd(limit)}.`);
   if (Number(ch.cash) < amt) throw new GameError('cash', 'Not enough pocket cash for the stake.');
   if (Number(opponent.cash) < amt) throw new GameError('their_cash', "They can't cover that stake right now.");
@@ -243,6 +267,7 @@ export async function challenge(ch: CharacterRecord, opponent: DomainValue, amou
     if (!win) {
       opponent.respect = Number(opponent.respect || 0) + vendettaRepBonus;
       await client.query('UPDATE characters SET respect=$2 WHERE id=$1', [opponent.id, opponent.respect]);
+      await recordDeedBenefitEligibility(client, { id: opponent.id, alive: true, respect: opponent.respect });
     }
   } else if (amt >= 5000 && !loser.is_npc) {
     await recordRival(client, loser.account_id, winner, 'duel', { stake: amt });

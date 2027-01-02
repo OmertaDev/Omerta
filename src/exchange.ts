@@ -87,56 +87,159 @@ export const windowRateOf = (balance: DomainValue) => {
 export const headroomOf = (acct: AccountPersistentRecord, now: DomainValue) =>
   Math.floor(Math.max(0, EXCHANGE.DAILY_CAP_OMR - spentToday(acct, now)) * 100) / 100;
 
-// Exact inversion of windowCashForUnits tiers so displayed till capacity always agrees
+function parseStrictOmrAmount(value: unknown, minOmr = EXCHANGE.MIN_OMR): number {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new GameError('amount', `The window takes ${minOmr} $OMR or more.`);
+    return value;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed || !/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) {
+      throw new GameError('amount', 'Invalid $OMR amount.');
+    }
+    const n = Number(trimmed);
+    if (!Number.isFinite(n)) throw new GameError('amount', 'Invalid $OMR amount.');
+    return n;
+  }
+  throw new GameError('amount', 'Invalid $OMR amount.');
+}
+
+const EULER_GAMMA = 0.5772156649015329;
+
+// O(1) Euler-Maclaurin harmonic number H(n) = sum_{k=1..n} 1/k.
+// Accurate to full IEEE-754 double precision (< 1e-16) for all n >= 32 (and exact for n < 32).
+function harmonicNumber(n: number): number {
+  if (n <= 0) return 0;
+  if (n < 32) {
+    let s = 0;
+    for (let i = 1; i <= n; i++) s += 1 / i;
+    return s;
+  }
+  const inv = 1 / n;
+  const inv2 = inv * inv;
+  return Math.log(n) + EULER_GAMMA + 0.5 * inv
+    - inv2 * (1 / 12 - inv2 * (1 / 120 - inv2 * (1 / 252 - inv2 / 240)));
+}
+
+// Exact O(1) inversion of windowCashForUnits tiers so displayed till capacity always agrees
 // with redemption settlement to the whole OMR unit (above and below DYNAMIC_ABOVE).
 export function poolOmrOf(balance: DomainValue): number {
   const bal = Math.floor(Math.max(0, num(balance)));
-  if (bal < EXCHANGE.RATE) return 0;
+  const baseRate = Math.max(1, EXCHANGE.RATE);
+  if (bal < baseRate) return 0;
   const above = EXCHANGE.DYNAMIC_ABOVE ?? 1000000;
-  if (bal <= above) return Math.floor(bal / EXCHANGE.RATE);
-  let lo = Math.floor(bal / Math.max(1, windowRateOf(bal)));
-  let hi = Math.floor(bal / Math.max(1, EXCHANGE.RATE));
-  while (lo < hi) {
-    const mid = Math.floor((lo + hi + 1) / 2);
-    if (windowCashForUnits(bal, BigInt(mid) * 1000000n) <= bal) lo = mid;
-    else hi = mid - 1;
+  if (bal <= above) return Math.floor(bal / baseRate);
+  const step = Math.max(1, EXCHANGE.DYNAMIC_STEP ?? 2500);
+  const rate0 = windowRateOf(bal);
+  const tierFloor0 = above + (rate0 - baseRate) * step;
+  const effectiveRate0 = bal > tierFloor0 ? rate0 : Math.max(baseRate, rate0 - 1);
+  const effectiveFloor0 = above + (effectiveRate0 - baseRate) * step;
+  const topCashAvail = Math.max(0, bal - effectiveFloor0);
+  const hiRate = effectiveRate0 - 1;
+  const tiersOmr = hiRate >= baseRate
+    ? step * (harmonicNumber(hiRate) - harmonicNumber(baseRate - 1))
+    : 0;
+  const est = topCashAvail / effectiveRate0 + tiersOmr + above / baseRate;
+  let cand = Math.max(0, Math.floor(est));
+  // Refine to exact whole-OMR inverse against windowCashForUnits (typically 1-2 O(1) checks;
+  // binary-search fallback guarantees O(log(bal)) even at extreme float magnitudes).
+  let steps = 0;
+  while (steps < 8 && windowCashForUnits(bal, BigInt(cand + 1) * 1000000n) <= bal) {
+    cand++;
+    steps++;
   }
-  return lo;
+  if (steps >= 8) {
+    let lo = cand;
+    let hi = Math.floor(bal / baseRate);
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi + 1) / 2);
+      if (windowCashForUnits(bal, BigInt(mid) * 1000000n) <= bal) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  }
+  steps = 0;
+  while (steps < 8 && cand > 0 && windowCashForUnits(bal, BigInt(cand) * 1000000n) > bal) {
+    cand--;
+    steps++;
+  }
+  if (steps >= 8) {
+    let lo = Math.floor(bal / Math.max(1, rate0));
+    let hi = cand;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi + 1) / 2);
+      if (windowCashForUnits(bal, BigInt(mid) * 1000000n) <= bal) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  }
+  return cand;
 }
 
-// Integrate downward across DYNAMIC_STEP tiers above DYNAMIC_ABOVE so large single redemptions
-// cannot drain the entire till at the top-of-pool marginal rate.
+// Integrate downward across DYNAMIC_STEP tiers above DYNAMIC_ABOVE in O(1) closed form
+// so large single redemptions cannot drain the entire till at the top-of-pool marginal rate
+// and GET /v1/window never stalls the event loop as exchange_pool grows.
 export function windowCashForUnits(balance: DomainValue, units: bigint): number {
-  let rem = units;
-  let bal = num(balance);
+  if (units <= 0n) return 0;
+  const bal0 = num(balance);
+  const baseRate = Math.max(1, EXCHANGE.RATE);
   const above = EXCHANGE.DYNAMIC_ABOVE ?? 1000000;
   const step = Math.max(1, EXCHANGE.DYNAMIC_STEP ?? 2500);
-  if (bal <= above) return Number(rem * BigInt(EXCHANGE.RATE) / 1000000n);
-  let totalCash = 0;
-  while (rem > 0n && bal > above) {
-    const rate = windowRateOf(bal);
-    const tierFloor = above + (rate - EXCHANGE.RATE) * step;
-    // Strict half-open downward integration: at an exact boundary bal === tierFloor,
-    // every dollar below tierFloor sits in the lower tier (rate - 1).
-    const effectiveRate = bal > tierFloor ? rate : Math.max(EXCHANGE.RATE, rate - 1);
-    const effectiveFloor = above + (effectiveRate - EXCHANGE.RATE) * step;
-    const tierCashAvail = Math.max(1, bal - effectiveFloor);
-    const cashAtRate = Number(rem * BigInt(effectiveRate) / 1000000n);
-    if (cashAtRate <= tierCashAvail) {
-      totalCash += cashAtRate;
-      bal -= cashAtRate;
-      rem = 0n;
-      break;
+  if (bal0 <= above) return Number(units * BigInt(baseRate) / 1000000n);
+
+  const rate0 = windowRateOf(bal0);
+  const tierFloor0 = above + (rate0 - baseRate) * step;
+  // Strict half-open downward integration: at an exact boundary bal === tierFloor,
+  // every dollar below tierFloor sits in the lower tier (rate - 1).
+  const effectiveRate0 = bal0 > tierFloor0 ? rate0 : Math.max(baseRate, rate0 - 1);
+  const effectiveFloor0 = above + (effectiveRate0 - baseRate) * step;
+  const topCashAvail = Math.max(0, bal0 - effectiveFloor0);
+
+  // Fast path: redemption fits entirely inside the top tier (exact BigInt arithmetic).
+  const cashAtTop = Number(units * BigInt(effectiveRate0) / 1000000n);
+  if (cashAtTop <= topCashAvail) return Math.floor(cashAtTop);
+
+  // Drain top partial tier down to effectiveFloor0, then integrate full tiers via harmonic sum.
+  let totalCash = topCashAvail;
+  let remOmr = Number(units) / 1e6 - topCashAvail / effectiveRate0;
+  const hiRate = effectiveRate0 - 1;
+
+  if (remOmr > 0 && hiRate >= baseRate) {
+    const hHi = harmonicNumber(hiRate);
+    const hBase = harmonicNumber(baseRate - 1);
+    const fullOmrAllTiers = step * (hHi - hBase);
+    if (remOmr >= fullOmrAllTiers) {
+      totalCash += (hiRate - baseRate + 1) * step;
+      remOmr -= fullOmrAllTiers;
+    } else {
+      const targetH = hHi - remOmr / step;
+      let m = Math.max(baseRate - 1, Math.min(hiRate, Math.floor(Math.exp(targetH - EULER_GAMMA) - 0.5)));
+      let adj = 0;
+      while (adj < 8 && m < hiRate && step * (hHi - harmonicNumber(m)) > remOmr) { m++; adj++; }
+      while (adj < 16 && m > baseRate - 1 && step * (hHi - harmonicNumber(m - 1)) <= remOmr) { m--; adj++; }
+      if (adj >= 8) {
+        let lo = baseRate - 1;
+        let hi = hiRate;
+        while (lo < hi) {
+          const mid = Math.floor((lo + hi) / 2);
+          if (step * (hHi - harmonicNumber(mid)) <= remOmr) hi = mid;
+          else lo = mid + 1;
+        }
+        m = lo;
+      }
+      const fullTiers = hiRate - m;
+      if (fullTiers > 0) {
+        totalCash += fullTiers * step;
+        remOmr -= step * (hHi - harmonicNumber(m));
+      }
+      if (remOmr > 0) {
+        totalCash += Math.min(step, remOmr * m);
+        remOmr = 0;
+      }
     }
-    const tierUnits = BigInt(Math.max(1, Math.ceil((tierCashAvail * 1e6) / effectiveRate)));
-    const useUnits = tierUnits < rem ? tierUnits : rem;
-    const paid = Number(useUnits * BigInt(effectiveRate) / 1000000n);
-    totalCash += paid;
-    bal -= paid;
-    rem -= useUnits;
   }
-  if (rem > 0n) {
-    totalCash += Number(rem * BigInt(EXCHANGE.RATE) / 1000000n);
+  if (remOmr > 0) {
+    totalCash += remOmr * baseRate;
   }
   return Math.floor(totalCash);
 }
@@ -195,7 +298,7 @@ export async function redeem(ch: CharacterRecord, amount: DomainValue, client: P
   if (safeHoused(ch)) throw new GameError('safe', 'No redeeming at the window from a safehouse — come out first.');
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep away from the window.");
   if (hospitalized(ch)) throw new GameError('hosp_self', 'Finish recovering before visiting the window.');
-  const omr = Number(amount);
+  const omr = parseStrictOmrAmount(amount, EXCHANGE.MIN_OMR);
   if (!(Number.isFinite(omr) && omr >= EXCHANGE.MIN_OMR)) {
     throw new GameError('amount', `The window takes ${EXCHANGE.MIN_OMR} $OMR or more.`);
   }
@@ -294,7 +397,7 @@ export async function redeemGangStipend(actor: DomainValue, recipient: DomainVal
   if (!gangId) throw new GameError('no_gang', "You're not in a family.");
   if (!['boss', 'underboss'].includes(hActor?.owned?.gangRole))
     throw new GameError('rank', 'Only the boss or underboss can issue a family stipend.');
-  const omr = Number(amount);
+  const omr = parseStrictOmrAmount(amount, EXCHANGE.MIN_OMR);
   if (!(Number.isFinite(omr) && omr >= EXCHANGE.MIN_OMR))
     throw new GameError('amount', `Minimum stipend is ${EXCHANGE.MIN_OMR} $OMR.`);
   const member = (await client.query(
@@ -314,8 +417,9 @@ export async function redeemGangStipend(actor: DomainValue, recipient: DomainVal
       : `The recipient has hit today's ${EXCHANGE.DAILY_CAP_OMR} $OMR window cap.`,
     { headroomOmr: left, dailyCapOmr: EXCHANGE.DAILY_CAP_OMR });
   }
-  const gang = (await client.query('SELECT id, omr_reserve FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
+  const gang = (await client.query('SELECT id, omr_reserve, npc_flag FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
   if (!gang) throw new GameError('no_gang', 'That family no longer exists.');
+  if (gang.npc_flag) throw new GameError('npc', 'NPC families do not issue player stipends.');
   const actorMember = (await client.query(
     'SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2', [gangId, actor.id])).rows[0];
   if (!actorMember || !['boss', 'underboss'].includes(actorMember.role))

@@ -148,7 +148,7 @@ export function register(rawApp: FastifyInstance, { pool, auth }: WorkshopRouteD
   app.post('/v1/gear/loadout', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
       assertNotLockedOut(ch, 'swapping gear loadouts');
-      return E.setGearLoadout(ch, { gearIds: req.body?.gearIds, auto: req.body?.auto }, client, h);
+      return E.setGearLoadout(ch, { gearIds: req.body?.gearIds, loadout: req.body?.loadout, auto: req.body?.auto }, client, h);
     }));
   app.post('/v1/gear/presets/:slot/save', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>

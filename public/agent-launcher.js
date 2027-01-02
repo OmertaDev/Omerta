@@ -38,6 +38,7 @@
     handoffTab: 'claude',
     wire: [],
     movesThisSession: 0,
+    resumeBanner: null,
   };
 
   function $(id) { return document.getElementById(id); }
@@ -134,12 +135,17 @@
     if (method !== 'GET' && method !== 'HEAD') {
       headers['idempotency-key'] = opts.idemKey || randomIdemKey();
     }
-    var res = await window.fetch(path, {
-      method: method,
-      headers: headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      credentials: 'omit',
-    });
+    var res;
+    try {
+      res = await window.fetch(path, {
+        method: method,
+        headers: headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        credentials: 'omit',
+      });
+    } catch (_err) {
+      return { status: 0, body: { error: 'network', message: 'Network error — try again.' } };
+    }
     var json = {};
     try { json = await res.json(); } catch (_e) { json = {}; }
     return { status: res.status, body: json };
@@ -313,6 +319,49 @@
     if (cursorLink) cursorLink.setAttribute('href', cursorInstallUrl());
   }
 
+  function renderResumeBanner() {
+    var liveDeck = $('launcher-live');
+    if (!liveDeck) return;
+    var existing = $('launcher-resume-banner');
+    var banner = state.resumeBanner;
+    if (!banner || banner.kind !== 'transient_error') {
+      if (existing) existing.remove();
+      return;
+    }
+    if (!existing) {
+      existing = document.createElement('div');
+      existing.id = 'launcher-resume-banner';
+      existing.className = 'launch-error';
+      existing.setAttribute('role', 'status');
+      existing.style.margin = '0 0 12px';
+      existing.style.display = 'flex';
+      existing.style.flexWrap = 'wrap';
+      existing.style.alignItems = 'center';
+      existing.style.justifyContent = 'space-between';
+      existing.style.gap = '8px';
+      liveDeck.prepend(existing);
+    }
+    existing.textContent = '';
+    var msgSpan = document.createElement('span');
+    msgSpan.textContent = banner.message || 'Could not reach OMERTÀ right now. Your saved 90-day key is intact.';
+    var retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'btn-ghost';
+    retryBtn.id = 'btn-retry-resume';
+    retryBtn.textContent = 'Retry connection';
+    retryBtn.addEventListener('click', function () { void resumeSavedSession(); });
+    existing.appendChild(msgSpan);
+    existing.appendChild(retryBtn);
+  }
+
+  function syncLaunchButtonLabel() {
+    var btn = $('btn-launch-agent');
+    if (!btn || btn.disabled) return;
+    btn.textContent = (state.token && !state.characterName)
+      ? 'RESPAWN AGENT HEIR →'
+      : 'LAUNCH AGENT IN 1 CLICK →';
+  }
+
   function renderLiveConsole() {
     var setupForm = $('launcher-setup');
     var liveDeck = $('launcher-live');
@@ -320,7 +369,13 @@
     var hasAgent = Boolean(state.token && state.characterName);
     setupForm.hidden = hasAgent;
     liveDeck.hidden = !hasAgent;
-    if (!hasAgent) return;
+    syncLaunchButtonLabel();
+    if (!hasAgent) {
+      var oldBanner = $('launcher-resume-banner');
+      if (oldBanner) oldBanner.remove();
+      return;
+    }
+    renderResumeBanner();
 
     var id = (state.turn && state.turn.state && state.turn.state.identity) || {};
     var res = (state.turn && state.turn.state && state.turn.state.resources) || {};
@@ -433,15 +488,41 @@
   }
 
   async function refreshReadOnlyState() {
-    if (!state.token) return false;
+    if (!state.token) return { status: 'unauth', message: 'No saved agent key.' };
     var sess = await api('GET', '/v1/session');
-    if (sess.status !== 200 || !sess.body || !sess.body.authed) return false;
-    if (!sess.body.hasCharacter) return false;
+    if (sess.status === 401 || sess.status === 403) {
+      return {
+        status: 'unauth',
+        message: (sess.body && sess.body.message) || 'Saved agent session expired or was revoked.',
+      };
+    }
+    if (sess.status !== 200 || !sess.body) {
+      return {
+        status: 'transient_error',
+        message: (sess.body && sess.body.message) || 'OMERTÀ is temporarily unreachable (HTTP ' + (sess.status || 'network') + '). Your 90-day agent key is still saved — retry in a moment.',
+      };
+    }
+    var isAuthed = Boolean(sess.body.authed || sess.body.authenticated);
+    if (!isAuthed) {
+      return { status: 'unauth', message: 'Saved agent session is no longer authenticated.' };
+    }
+    if (!sess.body.hasCharacter) {
+      state.characterName = null;
+      state.turn = null;
+      state.shift = null;
+      return {
+        status: 'no_character',
+        message: 'Your 90-day agent key is still signed in, but this account has no living character (e.g. killed in PvP). Pick a name above and respawn an heir on this exact agent account.',
+      };
+    }
     state.characterName = (sess.body.character && sess.body.character.name) || state.characterName;
     var results = await Promise.all([
       api('GET', '/v1/agent/turn?compact=1'),
       api('GET', '/v1/agent/shift'),
     ]);
+    if (results[0].status === 401 || results[0].status === 403 || results[1].status === 401 || results[1].status === 403) {
+      return { status: 'unauth', message: 'Saved agent session expired or was revoked.' };
+    }
     if (results[0].status === 200 && results[0].body) {
       state.turn = results[0].body;
       if (state.turn.policy && state.turn.policy.archetype && ARCHETYPES[state.turn.policy.archetype]) {
@@ -451,8 +532,56 @@
     if (results[1].status === 200 && results[1].body) {
       state.shift = results[1].body;
     }
+    state.resumeBanner = null;
     renderLiveConsole();
-    return true;
+    return { status: 'ok' };
+  }
+
+  async function resumeSavedSession() {
+    try {
+      var res = await refreshReadOnlyState();
+      if (res.status === 'ok') {
+        showLauncherError('');
+        if (state.shift && state.shift.ticksExecuted > 0) {
+          pushWire('info', 'Cloud Shift ran ' + state.shift.ticksExecuted + ' background move(s)' + (state.shift.lastSummary ? ' · Last: ' + state.shift.lastSummary : '.'));
+        }
+      } else if (res.status === 'unauth') {
+        stopAutopilot();
+        state.token = null;
+        state.characterName = null;
+        state.turn = null;
+        state.shift = null;
+        state.resumeBanner = null;
+        clearSavedSession();
+        renderLiveConsole();
+        showLauncherError(res.message || 'Saved agent session expired or was revoked.');
+      } else if (res.status === 'no_character') {
+        stopAutopilot();
+        state.characterName = null;
+        state.resumeBanner = null;
+        renderLiveConsole();
+        showLauncherError(res.message || 'Your saved agent account has no living character. Pick a name above to respawn an heir.');
+      } else {
+        state.resumeBanner = { kind: 'transient_error', message: res.message };
+        if (state.characterName) {
+          renderLiveConsole();
+          pushWire('warn', res.message || 'Temporary connection error — your 90-day agent key is still saved.');
+        } else {
+          renderLiveConsole();
+          showLauncherError(res.message || 'Temporary connection error — your 90-day agent key is still saved.');
+        }
+      }
+    } catch (_err) {
+      var msg = 'Temporary network error — your 90-day agent key is still saved. Try again in a moment.';
+      state.resumeBanner = { kind: 'transient_error', message: msg };
+      if (state.characterName) {
+        renderLiveConsole();
+        pushWire('warn', msg);
+      } else {
+        renderLiveConsole();
+        showLauncherError(msg);
+      }
+    }
   }
 
   async function executeOneTurn(fromLoop) {
@@ -672,7 +801,10 @@
     } catch (err) {
       showLauncherError((err && err.message) || 'Launch failed. Please try again.');
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'LAUNCH AGENT IN 1 CLICK →'; }
+      if (btn) {
+        btn.disabled = false;
+        syncLaunchButtonLabel();
+      }
     }
   }
 
@@ -692,22 +824,29 @@
     if (btn) btn.disabled = true;
     try {
       var sess = await api('GET', '/v1/session', undefined, { token: raw });
-      if (sess.status !== 200 || !sess.body || !sess.body.authed) {
+      if (sess.status === 0 || sess.status === 429 || sess.status >= 500) {
+        throw new Error((sess.body && sess.body.message) || 'Could not reach OMERTÀ right now — try again in a moment.');
+      }
+      if (sess.status !== 200 || !sess.body || !(sess.body.authed || sess.body.authenticated)) {
         throw new Error('That token was rejected or expired.');
       }
-      if (!sess.body.agent) {
+      if (!(sess.body.agent || sess.body.isAgent)) {
         throw new Error('That token belongs to a human account, not an agent account.');
       }
       state.token = raw;
       if (sess.body.hasCharacter && sess.body.character) {
         state.characterName = sess.body.character.name;
         writeSavedSession({ token: raw, characterName: state.characterName, policy: state.policy, builderName: state.builderName });
-        await refreshReadOnlyState();
-        pushWire('ok', 'Restored agent "' + state.characterName + '" into this console.');
-        if (input) input.value = '';
+        await resumeSavedSession();
+        if (state.token && state.characterName) {
+          pushWire('ok', 'Restored agent "' + state.characterName + '" into this console.');
+          if (input) input.value = '';
+        }
       } else {
+        state.characterName = null;
         writeSavedSession({ token: raw, characterName: null, policy: state.policy, builderName: state.builderName });
-        showLauncherError('Agent key loaded — pick a mobster name above and click Launch to create its character.');
+        renderLiveConsole();
+        showLauncherError('Agent key loaded — pick a mobster name above and click Respawn Agent Heir to create its character.');
       }
     } catch (err) {
       showLauncherError((err && err.message) || 'Could not verify that token.');
@@ -732,11 +871,15 @@
           : 'Cloud Shift paused.');
       } else {
         state.shift = Object.assign({}, state.shift || {}, {
-          active: false,
           errorNote: (res.body && res.body.message) || 'Could not update Cloud Shift.',
         });
         pushWire('warn', state.shift.errorNote);
       }
+      renderLiveConsole();
+    } catch (err) {
+      var errMsg = (err && err.message) || 'Network error while updating Cloud Shift.';
+      state.shift = Object.assign({}, state.shift || {}, { errorNote: errMsg });
+      pushWire('warn', errMsg);
       renderLiveConsole();
     } finally {
       if (btn) btn.disabled = false;
@@ -746,16 +889,28 @@
 
   async function switchArchetype(nextPolicy) {
     if (!state.token || !ARCHETYPES[nextPolicy]) return;
-    var res = await api('POST', '/v1/agent/builder', { policy: nextPolicy });
-    if (res.status === 200) {
-      state.policy = nextPolicy;
-      writeSavedSession({ token: state.token, characterName: state.characterName, policy: state.policy, builderName: state.builderName });
-      pushWire('info', 'Playstyle switched to ' + ARCHETYPES[nextPolicy].label + '.');
-      var turnRes = await api('GET', '/v1/agent/turn?compact=1');
-      if (turnRes.status === 200 && turnRes.body) state.turn = turnRes.body;
+    var policySel = $('live-policy-select');
+    if (policySel) policySel.disabled = true;
+    try {
+      var res = await api('POST', '/v1/agent/builder', { policy: nextPolicy });
+      if (res.status === 200) {
+        state.policy = nextPolicy;
+        writeSavedSession({ token: state.token, characterName: state.characterName, policy: state.policy, builderName: state.builderName });
+        pushWire('info', 'Playstyle switched to ' + ARCHETYPES[nextPolicy].label + '.');
+        var turnRes = await api('GET', '/v1/agent/turn?compact=1');
+        if (turnRes.status === 200 && turnRes.body) state.turn = turnRes.body;
+        renderLiveConsole();
+      } else {
+        pushWire('warn', (res.body && res.body.message) || 'Could not switch playstyle.');
+        renderLiveConsole();
+        if (policySel) policySel.value = state.policy;
+      }
+    } catch (err) {
+      pushWire('warn', (err && err.message) || 'Network error while switching playstyle.');
       renderLiveConsole();
-    } else {
-      pushWire('warn', (res.body && res.body.message) || 'Could not switch playstyle.');
+      if (policySel) policySel.value = state.policy;
+    } finally {
+      if (policySel) policySel.disabled = false;
     }
   }
 
@@ -963,8 +1118,10 @@
         state.shift = null;
         state.wire = [];
         state.revealToken = false;
+        state.resumeBanner = null;
         if (nameInput) nameInput.value = randomAlias();
         renderLiveConsole();
+        showLauncherError('');
         setStatus('Cleared browser agent session. Ready to launch a new agent.', false);
       });
     }
@@ -976,18 +1133,9 @@
       state.characterName = saved.characterName || null;
       state.policy = ARCHETYPES[saved.policy] ? saved.policy : 'conservative_earner';
       state.builderName = saved.builderName || '';
-      if (state.characterName) {
+      if (state.token) {
         renderLiveConsole();
-        void refreshReadOnlyState().then(function (ok) {
-          if (!ok) {
-            state.token = null;
-            state.characterName = null;
-            clearSavedSession();
-            renderLiveConsole();
-          } else if (state.shift && state.shift.ticksExecuted > 0) {
-            pushWire('info', 'Cloud Shift ran ' + state.shift.ticksExecuted + ' background move(s)' + (state.shift.lastSummary ? ' · Last: ' + state.shift.lastSummary : '.'));
-          }
-        });
+        void resumeSavedSession();
       }
     }
   }

@@ -3648,9 +3648,9 @@ ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS digest_at TIMESTAMPTZ;
 -- confirmation click is the only thing that sets it.
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT false;
 
-CREATE UNIQUE INDEX IF NOT EXISTS ux_account_persistent_verified_email
-  ON account_persistent (lower(email))
-  WHERE email IS NOT NULL AND email_verified;
+-- NOTE (R4-H9-001): `ux_account_persistent_verified_email` is owned exclusively by
+-- `migrations/0005_verified_email_unique.sql`, which deduplicates legacy duplicate verified
+-- emails first and builds the unique index CONCURRENTLY without blocking writes under SCHEMA_LOCK_KEY.
 
 -- One confirmation per ADDRESS per cooldown, ACROSS accounts. Without this the double opt-in just
 -- moves the abuse one message down: N accounts each trigger a confirmation to the same victim.
@@ -5012,10 +5012,12 @@ ALTER TABLE omr_deposits ALTER COLUMN account_id DROP NOT NULL;
 
 CREATE TABLE IF NOT EXISTS syndicate_tribute (
   recruiter_account TEXT PRIMARY KEY,
-  pending_cash INT NOT NULL DEFAULT 0,
-  lifetime_cash INT NOT NULL DEFAULT 0,
+  pending_cash BIGINT NOT NULL DEFAULT 0,
+  lifetime_cash BIGINT NOT NULL DEFAULT 0,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE syndicate_tribute ALTER COLUMN pending_cash TYPE BIGINT;
+ALTER TABLE syndicate_tribute ALTER COLUMN lifetime_cash TYPE BIGINT;
 
 CREATE TABLE IF NOT EXISTS syndicate_warrants (
   id TEXT PRIMARY KEY,
@@ -5892,6 +5894,15 @@ ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMP
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS comeback_until TIMESTAMPTZ;
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS comeback_claimed_at TIMESTAMPTZ;
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS comeback_away_days INT NOT NULL DEFAULT 0;
+ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS comeback_returned_at TIMESTAMPTZ;
+
+-- R4-H9-008: Durable per-account 40-system exploration coverage preserved across 180-day telemetry pruning.
+CREATE TABLE IF NOT EXISTS account_explored_systems (
+  account_id TEXT NOT NULL,
+  system_id TEXT NOT NULL,
+  first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id, system_id)
+);
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS clean_streak INT NOT NULL DEFAULT 0;
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS clean_streak_best INT NOT NULL DEFAULT 0;
 ALTER TABLE account_persistent ADD COLUMN IF NOT EXISTS caper_best_score INT NOT NULL DEFAULT 0;

@@ -20,7 +20,7 @@ import * as Speakeasy from './speakeasy.ts';
 import * as Stable from './stable.ts';
 import * as Syndicate from './syndicate.ts';
 import { buildAgentActionLockHooks, performAgentAction } from './agent-dispatch.ts';
-import { agentTurn } from './agentturn.ts';
+import { agentTurn, recordCapoDirectiveSpend } from './agentturn.ts';
 import { residentBetMainEvent, seededToday, spawnResident } from './population.ts';
 import { BLACK_MARKET, BOXING, CASINO, DISTRICTS, EXCHANGE, LOAN, POPULATION, RACES, SPEAKEASY, STABLE, carCollateralValue, carVal, dayOf, goodPriceOf, houseAgentSqlCondition, seasonIdxOf, hospitalized, jailed, levelOf, loanOwed, safeHoused, witproActive } from './rules.ts';
 
@@ -42,21 +42,16 @@ const SKIP_KINDS = new Set([
 
 function requiresCounterpartyLock(action: DomainValue) {
   const id = String(action?.id || '');
-  if (id.startsWith('organization:crew:')) return true;
-  if (id.startsWith('cash_auction:bid:')) return true;
-  if (/^loan:bounty:/.test(id)) return true;
-  if (/^convoy:collect:/.test(id) || /^convoy:[^:]+:collect$/.test(id)) return true;
-  if (/^b2b:fill:([^:]+)$/.test(id)) return true;
-  if (/^retainer:fulfill:([^:]+)$/.test(id)) return true;
-  if (/^flashpoint:coop:([a-z]+)$/.test(id)) return true;
-  if (/^hotloot:market:buy:([^:]+)$/.test(id)) return true;
-  if (/^wg:market:buy:([^:]+)$/.test(id)) return true;
-  if (/^wg:market:tool:buy:([^:]+)$/.test(id)) return true;
-  if (/^business:stock-ally:([^:]+)$/.test(id)) return true;
-  if (id === 'bank:deposit') return true;
+  if (buildAgentActionLockHooks(id)) return true;
   if (action?.kind === 'ally_rescue' || /^rescue:([^:]+)$/.test(id)) return true;
   if (action?.kind === 'loan_repay' && action?.path !== '/v1/loans/house/repay') return true;
-  if (action?.kind === 'favor_run' || action?.kind === 'loan_collect' || action?.kind === 'loan_fund_request' || action?.kind === 'loan_buy_paper' || action?.kind === 'loan_collection_bounty') return true;
+  if (
+    action?.kind === 'favor_run'
+    || action?.kind === 'loan_collect'
+    || action?.kind === 'loan_fund_request'
+    || action?.kind === 'loan_buy_paper'
+    || action?.kind === 'loan_collection_bounty'
+  ) return true;
   return false;
 }
 
@@ -1208,8 +1203,24 @@ export async function executeAutonomousTurnForAccount(
     const targetId = rescueMatch?.[1] || candidate.path?.slice('/v1/streets/'.length).replace(/\/rescue$/, '');
     if (targetId) {
       const rescued = await G.withTwoCharacters(pool, accountId, targetId, async (ch: CharacterRecord, ally: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        const fresh = await agentTurn(client, ch, h.acct, h.owned);
+        const action = (fresh.actions || []).find((a: DomainValue) => a.id === candidate.id && a.executable === true);
+        if (!action) return null;
+        const cashBefore = Number(ch.cash || 0);
         const res = await rescue(ch, ally, client, h);
-        return { kind: 'ally_rescue', id: String(candidate.id || ''), summary: summarizeAutonomousAction(candidate, res) };
+        const cashDelta = Math.max(0, cashBefore - Number(ch.cash || 0));
+        await recordCapoDirectiveSpend(client, ch.account_id, action.kind, cashDelta, res?.ok === false ? 0 : Number(action.cost?.cash || 0));
+        const blockerCodes = [...new Set(fresh.blockedActions.flatMap((c: DomainValue) =>
+          (c.blockedBy || []).map((b: DomainValue) => b.code)).filter(Boolean))].sort();
+        await G.track(client, ch.account_id, 'agent_turn_action', {
+          actionKind: action.kind,
+          recommended: fresh.recommendedActionId === action.id,
+          explorationSystemId: fresh.exploration.next?.systemId || null,
+          visited: fresh.exploration.progress.visited,
+          remaining: fresh.exploration.progress.remaining,
+          blockerCodes,
+        });
+        return { kind: 'ally_rescue', id: String(action.id || ''), summary: summarizeAutonomousAction(action, res) };
       }, { meet: false, allowTargetBleeding: true }).catch(() => null);
       if (rescued?.kind) {
         return { acted: true, actionId: rescued.id, actionKind: rescued.kind, summary: rescued.summary };
@@ -1222,8 +1233,29 @@ export async function executeAutonomousTurnForAccount(
     const lenderRow = (await pool.query("SELECT lender_character FROM loans WHERE id=$1 AND status='active'", [loanId])).rows[0];
     if (lenderRow?.lender_character && lenderRow.lender_character !== 'HOUSE') {
       const repaid = await G.withTwoCharacters(pool, accountId, lenderRow.lender_character, async (ch: CharacterRecord, lender: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
+        const lockedLoan = (await client.query(
+          "SELECT lender_character FROM loans WHERE id=$1 AND status='active' AND borrower_character=$2 FOR UPDATE",
+          [loanId, ch.id],
+        )).rows[0];
+        if (!lockedLoan || String(lockedLoan.lender_character) !== String(lender.id)) return null;
+        const fresh = await agentTurn(client, ch, h.acct, h.owned);
+        const action = (fresh.actions || []).find((a: DomainValue) => a.id === candidate.id && a.executable === true);
+        if (!action) return null;
+        const cashBefore = Number(ch.cash || 0);
         const res = await Loans.repayLoan(ch, lender, loanId, client, h);
-        return { kind: 'loan_repay', id: String(candidate.id || ''), summary: summarizeAutonomousAction(candidate, res) };
+        const cashDelta = Math.max(0, cashBefore - Number(ch.cash || 0));
+        await recordCapoDirectiveSpend(client, ch.account_id, action.kind, cashDelta, res?.ok === false ? 0 : Number(action.cost?.cash || 0));
+        const blockerCodes = [...new Set(fresh.blockedActions.flatMap((c: DomainValue) =>
+          (c.blockedBy || []).map((b: DomainValue) => b.code)).filter(Boolean))].sort();
+        await G.track(client, ch.account_id, 'agent_turn_action', {
+          actionKind: action.kind,
+          recommended: fresh.recommendedActionId === action.id,
+          explorationSystemId: fresh.exploration.next?.systemId || null,
+          visited: fresh.exploration.progress.visited,
+          remaining: fresh.exploration.progress.remaining,
+          blockerCodes,
+        });
+        return { kind: 'loan_repay', id: String(action.id || ''), summary: summarizeAutonomousAction(action, res) };
       }, { meet: false }).catch(() => null);
       if (repaid?.kind) {
         return { acted: true, actionId: repaid.id, actionKind: repaid.kind, summary: repaid.summary };
@@ -1243,6 +1275,7 @@ export async function executeAutonomousTurnForAccount(
     if (!action) return null;
     if (action.kind === 'clue_solve' && action.path === '/v1/clues/answer') return null;
     if (action.kind === 'loan_repay' && action.path !== '/v1/loans/house/repay') return null;
+    const cashBefore = Number(ch.cash || 0);
     const res: DomainValue = await performAgentAction(
       action,
       ch,
@@ -1255,6 +1288,14 @@ export async function executeAutonomousTurnForAccount(
       { autoSolveMinigame: true, lockCtx: action.id === candidate.id ? locks : null },
     );
     if (!res) return null;
+    const cashDelta = Math.max(0, cashBefore - Number(ch.cash || 0));
+    await recordCapoDirectiveSpend(
+      client,
+      ch.account_id,
+      action.kind,
+      cashDelta,
+      res?.ok === false ? 0 : Number(action.cost?.cash || 0),
+    );
     const blockerCodes = [...new Set(fresh.blockedActions.flatMap((c: DomainValue) =>
       (c.blockedBy || []).map((b: DomainValue) => b.code)).filter(Boolean))].sort();
     await G.track(client, ch.account_id, 'agent_turn_action', {

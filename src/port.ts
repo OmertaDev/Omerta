@@ -9,7 +9,7 @@ import { activeDecree } from './commission.ts';
 import { laneHeat, heatLane } from './notoriety.ts';
 import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { pactActive } from './diplomacy.ts';
-import { recordInfrastructureWarPoints } from './social/shared.ts';
+import { recordInfrastructureWarPoints, rookieShielded, sleepWindowActive } from './social/shared.ts';
 import { recordCartelWarOps } from './social/gangs.ts';
 import { activeDistrictRacketAura } from './territory.ts';
 import { grantMaterial } from './items.ts';
@@ -28,6 +28,42 @@ const bumpSmuggled = async (client: PoolClientLike, accountId: DomainValue, amt:
 const fleetCapOf = (ch: CharacterRecord) => PORT.FLEET_MAX + (Number(ch.berths) || 0);   // step four: rented berths raise the cap
 
 const RENDEZVOUS_CANCEL_CD_MS = 15 * 60 * 1000;
+
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
+
+export async function unwindPortRendezvousOffersForLaw(
+  client: PoolClientLike,
+  charId: string,
+): Promise<Array<{ boatId: string; amount: number }>> {
+  const rows = (await client.query(
+    `SELECT boat_id, fee FROM port_rendezvous_offers
+      WHERE owner_id=$1
+      ORDER BY fee DESC, boat_id ASC FOR UPDATE`,
+    [charId],
+  )).rows;
+  const released: Array<{ boatId: string; amount: number }> = [];
+  for (const r of rows) {
+    const boatId = String(r.boat_id);
+    const amt = Math.max(0, Math.floor(Number(r.fee || 0)));
+    await client.query('DELETE FROM port_rendezvous_offers WHERE boat_id=$1', [boatId]);
+    await client.query('UPDATE boats SET rendezvous=false WHERE id=$1', [boatId]);
+    if (amt > 0) released.push({ boatId, amount: amt });
+  }
+  return released;
+}
 
 async function effectiveHarborToll(client: Queryable, h: DomainValue) {
   const dRow = (await client.query(
@@ -528,6 +564,28 @@ export async function interceptRun(ch: CharacterRecord, targetBoatId: DomainValu
   if (!boat) throw new GameError('no_target', 'No such boat out there.');
   if (boat.character_id === ch.id) throw new GameError('own', "That's your own boat.");
   if (!outAtSea(boat)) throw new GameError('landed', 'She already made the dock — nothing to take.');
+  const runnerRow = (await client.query(
+    `SELECT c.*, ap.rat, ap.npc_flag
+       FROM characters c
+       LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
+      WHERE c.id=$1 AND c.alive`,
+    [boat.character_id],
+  )).rows[0] as (CharacterRecord & { rat?: boolean; npc_flag?: boolean }) | undefined;
+  if (!runnerRow) {
+    throw new GameError('no_target', 'No such boat out there.');
+  }
+  if (safeHoused(runnerRow)) {
+    throw new GameError('safe', "That captain is off the street in a safehouse — their run is off-limits.");
+  }
+  if (witproActive(runnerRow)) {
+    throw new GameError('witpro', "That captain is under marshal protection — their run is off-limits.");
+  }
+  if (sleepWindowActive(runnerRow, runnerRow)) {
+    throw new GameError('sleeping', "That captain is off the clock in their home block — wait until they surface.");
+  }
+  if (rookieShielded(runnerRow, runnerRow)) {
+    throw new GameError('rookie', 'That captain is under rookie protection — pick on someone your own size.');
+  }
   const rg = (await client.query('SELECT gang_id FROM gang_members WHERE character_id=$1', [boat.character_id])).rows[0];
   if (rg && h.owned.gangId && rg.gang_id === h.owned.gangId) throw new GameError('family', "That's a made man's boat. Omertà.");
   if (rg?.gang_id && h.owned.gangId && rg.gang_id !== h.owned.gangId
@@ -552,15 +610,9 @@ export async function interceptRun(ch: CharacterRecord, targetBoatId: DomainValu
   const route = portRouteOf(boat.run_route), spec = boatOf(boat.kind);
   const pirateStat = effectiveStat(ch, 'muscle', h.owned, { pvpScale: 0.5 })
     + effectiveStat(ch, 'speed', h.owned, { pvpScale: 0.5 }) * 0.5;
-  let runnerStat = 0;
-  if (boat.character_id) {
-    const runnerCh = (await client.query('SELECT * FROM characters WHERE id=$1 AND alive', [boat.character_id])).rows[0] as CharacterRecord | undefined;
-    if (runnerCh) {
-      const runnerOwned = await loadOwned(client, runnerCh);
-      runnerStat = effectiveStat(runnerCh, 'muscle', runnerOwned, { pvpScale: 0.5 }) * 0.35
-        + effectiveStat(runnerCh, 'speed', runnerOwned, { pvpScale: 0.5 }) * 0.45;
-    }
-  }
+  const runnerOwned = await loadOwned(client, runnerRow);
+  const runnerStat = effectiveStat(runnerRow, 'muscle', runnerOwned, { pvpScale: 0.5 }) * 0.35
+    + effectiveStat(runnerRow, 'speed', runnerOwned, { pvpScale: 0.5 }) * 0.45;
   const atk = pirateStat + pursuit * 0.4 + rand(30);
   const def = runnerStat + effSpeed(boat, spec) * 0.6 + (boat.run_escort ? S.ESCORT_VS_PIRATE : 0) + rand(30);
   const win = process.env.PORT_PIRATE_WIN != null ? process.env.PORT_PIRATE_WIN === '1' : atk > def; // TEST-ONLY roll knob
@@ -608,7 +660,7 @@ export async function interceptRun(ch: CharacterRecord, targetBoatId: DomainValu
       }
     }
     if (warOpsPoints === 0 && h.owned.gangId) {
-      const cWar = await recordCartelWarOps(client, h.owned.gangId, 3, ch.id, ch);
+      const cWar = await recordCartelWarOps(client, h.owned.gangId, 3, ch.id, ch, h.acct);
       if (cWar.added > 0) warOpsPoints = cWar.added;
     }
     const steelBonus = (warOpsPoints > 0 || Number(route?.minLvl || 1) >= 20) ? 1 : 0;
@@ -627,8 +679,12 @@ export async function interceptRun(ch: CharacterRecord, targetBoatId: DomainValu
 // optionally escrowing a guaranteed buyout fee (`port_rendezvous_offers`) paid to the incoming runner on handoff.
 export async function setRendezvous(ch: CharacterRecord, boatId: DomainValue, open: DomainValue, client: PoolClientLike, h: ActionContext, opts: DomainRow = {}) {
   if (jailed(ch)) throw new GameError('jailed', 'No radio from lockup.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — no radio handoffs.");
   if (open && (safeHoused(ch) || witproActive(ch))) {
     throw new GameError(safeHoused(ch) ? 'safe' : 'witpro', 'Surface before opening a rendezvous beacon.');
+  }
+  if (open && ch.indicted_at) {
+    throw new GameError('indicted', 'Cannot open a rendezvous beacon while under federal RICO indictment — settle your case first.');
   }
   const boat = (await client.query('SELECT * FROM boats WHERE id=$1 AND character_id=$2 FOR UPDATE', [boatId, ch.id])).rows[0];
   if (!boat) throw new GameError('no_boat', 'No such boat in your fleet.');
@@ -649,8 +705,8 @@ export async function setRendezvous(ch: CharacterRecord, boatId: DomainValue, op
   const rawMinHold = opts?.minHold ?? opts?.min_hold;
   let minHold = 0;
   if (open && rawMinHold != null && rawMinHold !== '') {
-    const parsedMinHold = typeof rawMinHold === 'boolean' ? NaN : Number(rawMinHold);
-    if (!Number.isSafeInteger(parsedMinHold) || parsedMinHold < 0 || parsedMinHold > maxHold) {
+    const parsedMinHold = parseStrictInt(rawMinHold, 'amount', `Minimum cargo hold must be an integer between 0 and this boat's capacity (${maxHold}).`);
+    if (parsedMinHold < 0 || parsedMinHold > maxHold) {
       throw new GameError('amount', `Minimum cargo hold must be an integer between 0 and this boat's capacity (${maxHold}).`);
     }
     minHold = parsedMinHold;
@@ -680,8 +736,8 @@ export async function setRendezvous(ch: CharacterRecord, boatId: DomainValue, op
   }
   let beaconFee = 0;
   if (open && opts?.fee != null && opts.fee !== '') {
-    const rawFee = typeof opts.fee === 'boolean' ? NaN : Number(opts.fee);
-    if (!Number.isSafeInteger(rawFee) || rawFee < 0 || (rawFee > 0 && (rawFee < 5000 || rawFee > 500000))) {
+    const rawFee = parseStrictInt(opts.fee, 'amount', `Rendezvous handoff bounty must run ${usd(5000)} to ${usd(500000)} (or 0 for free handoff).`);
+    if (rawFee < 0 || (rawFee > 0 && (rawFee < 5000 || rawFee > 500000))) {
       throw new GameError('amount', `Rendezvous handoff bounty must run ${usd(5000)} to ${usd(500000)} (or 0 for free handoff).`);
     }
     fee = rawFee;
@@ -761,8 +817,31 @@ export async function rendezvous(ch: CharacterRecord, myBoatId: DomainValue, par
   if (atSea(partner)) throw new GameError('partner_busy', 'The receiving boat is already out.');
   const route = portRouteOf(mine.run_route), spec = boatOf(partner.kind);
   if (effSpeed(partner, spec) < (route?.minSpeed || 0)) throw new GameError('partner_slow', `Their boat can't make ${art(route?.name)} (needs ${route?.minSpeed}+ knots).`);
-  const partnerOwner = (await client.query('SELECT id, name, alive, respect FROM characters WHERE id=$1', [partner.character_id])).rows[0];
+  const partnerOwner = (await client.query(
+    `SELECT c.id, c.name, c.alive, c.respect, c.loc,
+            c.jail_until, c.hosp_until, c.safe_until, c.witpro_until, c.sleep_until, c.wanted_until,
+            ap.rat
+       FROM characters c
+       LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
+      WHERE c.id=$1`,
+    [partner.character_id],
+  )).rows[0];
   if (!partnerOwner || !partnerOwner.alive) throw new GameError('no_partner', 'That captain is no longer on the street.');
+  if (jailed(partnerOwner) || hospitalized(partnerOwner)) {
+    throw new GameError('unavailable', 'That captain cannot receive an offshore handoff right now.');
+  }
+  if (safeHoused(partnerOwner)) {
+    throw new GameError('safe', 'That captain is in a safehouse and cannot receive an offshore handoff.');
+  }
+  if (witproActive(partnerOwner)) {
+    throw new GameError('witpro', 'That captain is under marshal protection and cannot receive an offshore handoff.');
+  }
+  if (sleepWindowActive(partnerOwner, partnerOwner)) {
+    throw new GameError('sleeping', 'That captain is off the clock in their home block — wait until they surface.');
+  }
+  if (partnerOwner.loc !== PORT.DISTRICT) {
+    throw new GameError('district', `That captain is not at ${districtName(PORT.DISTRICT)} to receive the cargo.`);
+  }
   await assertNotBleeding(client, partnerOwner.id, "They're bleeding out — wait until the street settles.");
   if (levelOf(Number(partnerOwner.respect || 0)) < (route?.minLvl || 0)) {
     throw new GameError('partner_level', `That captain isn't seasoned enough for ${art(route?.name)} (needs level ${route?.minLvl}).`);
@@ -868,10 +947,20 @@ export async function portBoard(ch: CharacterRecord, client: Queryable, h: Domai
   });
   const canPirate = levelOf(Number(ch.respect)) >= PORT.STEP2.PIRATE_MIN_LEVEL;
   const seaRows = canPirate ? (await client.query(
-    `SELECT b.id, b.run_route, b.run_hold, b.run_until, c.name AS runner
-       FROM boats b JOIN characters c ON c.id = b.character_id
+    `SELECT b.id, b.run_route, b.run_hold, b.run_until, c.name AS runner,
+            c.respect, c.is_npc, c.safe_until, c.witpro_until, c.sleep_until, c.wanted_until,
+            ap.rat, ap.npc_flag
+       FROM boats b
+       JOIN characters c ON c.id = b.character_id
+       LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
       WHERE b.character_id <> $1 AND b.run_until > now() AND c.alive
-      ORDER BY b.run_until LIMIT 30`, [ch.id])).rows : [];
+      ORDER BY b.run_until LIMIT 60`, [ch.id])).rows
+    .filter((s: DomainValue) =>
+      !safeHoused(s)
+      && !witproActive(s)
+      && !sleepWindowActive(s, s)
+      && !rookieShielded(s, s))
+    .slice(0, 30) : [];
   const seas = seaRows.map((s: DomainValue) => {
     const r = portRouteOf(s.run_route);
     return { boatId: s.id, runner: s.runner, route: s.run_route, routeName: r?.name,

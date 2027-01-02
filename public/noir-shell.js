@@ -52,8 +52,8 @@
   const sectionTabs = {
     start: ['start', 'profile', 'estate', 'store', 'deck'],
     streets: ['streets', 'garage', 'life', 'pvp', 'law', 'pen', 'wire', 'den', 'speakeasy', 'boxing', 'races', 'stable'],
-    map: ['map', 'city', 'world', 'deeds', 'discover', 'desk', 'fieldwork'],
-    family: ['family', 'crew'],
+    map: ['map', 'city', 'world', 'deeds', 'desk', 'fieldwork'],
+    family: ['family', 'crew', 'discover'],
     empire: ['empire', 'kitchen', 'scores', 'market', 'port', 'portfolio', 'loans'],
   };
 
@@ -61,7 +61,7 @@
     start: [['start', 'Overview'], ['profile', 'Profile'], ['estate', 'Estate'], ['store', 'Store']],
     streets: [['streets', 'Streets'], ['garage', 'Garage'], ['life', 'The Life'], ['pvp', 'Wet Work'], ['law', 'The Law'], ['pen', 'The Pen']],
     map: [['map', 'City Map'], ['city', 'City Events'], ['deeds', 'Deeds'], ['fieldwork', 'Quests'], ['world', 'Command']],
-    family: [['family', 'Family'], ['crew', 'Crew'], ['scores', 'Big Scores'], ['discover', 'People']],
+    family: [['family', 'Family'], ['crew', 'Crew'], ['discover', 'People']],
     empire: [['empire', 'Empire'], ['kitchen', 'Kitchen'], ['scores', 'Big Scores'], ['market', 'Market'], ['port', 'Port'], ['loans', 'Loans'], ['portfolio', 'Going Legit']],
   };
 

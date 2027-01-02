@@ -733,7 +733,7 @@ try {
     assert.ok(pushSrc.includes('createPinnedPushAgent') && pushSrc.includes("redirect: 'error'"), 'R2-H7-014: src/push.ts uses pinned DNS agent and redirect:error');
 
     const workerSrc = fs.readFileSync('src/worker.ts', 'utf8');
-    assert.ok(workerSrc.includes("safe('house ring', () => runHouseAgentRingTurns(pool), { leaseTtlMs: 30_000 })"), 'R2-H7-015: guardedHouseRingTick uses safe/withWorkerJobLease');
+    assert.ok(workerSrc.includes("safe('house ring', () => runHouseAgentRingTurns(pool), { timeoutMs: 30_000 })"), 'R2-H7-015: guardedHouseRingTick uses safe/withWorkerJobLease');
     assert.ok(workerSrc.includes('sweepStaleWorldGraphOperations'), 'R2-H3-009: worker wires sweepStaleWorldGraphOperations');
     assert.ok(workerSrc.indexOf('syncDeedTransferEvents(pool') < workerSrc.indexOf('syncDeedRedeemedEvents(pool'), 'R2-H8-005: deed transfers sync before deed redeems');
     const sweptTel = await sweepTelemetry(pool);

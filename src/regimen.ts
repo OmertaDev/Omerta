@@ -6,6 +6,21 @@ import { accountDailyClaims, takeAccountDailyClaim } from './accountdaily.ts';
 
 const DISC_IDS = REGIMEN.DISCIPLINES.map((d: DomainValue) => d.id);
 
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
+
 export async function addXp(client: PoolClientLike, characterId: DomainValue, discipline: DomainValue, xp: DomainValue) {
   const row = (await client.query(
     'SELECT xp FROM character_disciplines WHERE character_id=$1 AND discipline=$2', [characterId, discipline])).rows[0];
@@ -22,8 +37,10 @@ export async function trainDiscipline(ch: CharacterRecord, id: DomainValue, clie
   if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before training.");
   if (safeHoused(ch)) throw new GameError('safe', 'No gym sessions from a safehouse — surface first.');
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — keep off the gym floor.");
-  const setReps = reps === undefined || reps === null ? 1 : Number(reps);
-  if (!Number.isInteger(setReps) || setReps < 1 || setReps > 3) {
+  const setReps = reps === undefined || reps === null
+    ? 1
+    : parseStrictInt(reps, 'bad_reps', 'Pick 1, 2, or 3 training sets.');
+  if (setReps < 1 || setReps > 3) {
     throw new GameError('bad_reps', 'Pick 1, 2, or 3 training sets.');
   }
   const energyCost = REGIMEN.ENERGY * setReps;

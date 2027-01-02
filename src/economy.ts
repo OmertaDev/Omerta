@@ -10,6 +10,7 @@ import { takeAccountDailyClaim } from './accountdaily.ts';
 import { recordContact } from './contacts.ts';
 import { grantMaterial, consumeMaterial, consumeSteelMaterial, wearItemDurability, recordConsumedItemAudit } from './items.ts';
 import { aggregateHotLootFx } from './hotloot.ts';
+import { maxEnergyOf } from './estate.ts';
 import { activeDistrictRacketAura } from './territory.ts';
 import { isCarInOpenGrandPrix, isCarOnActiveConvoy } from './races.ts';
 import { exactDecimalAdd, exactDecimalGte, exactDecimalSub, floorDecimalMicros } from './vanity.ts';
@@ -760,7 +761,7 @@ export function itemEffectPreview(ch: CharacterRecord, itemId: DomainValue, owne
   if (!c) throw new GameError('bad_item', 'No such item.');
   if ((owned.items[itemId] || 0) <= 0) throw new GameError('none', "You don't have that.");
   const lvl = levelOf(Number(ch.respect));
-  const maxEnergy = energyCapOf(lvl, assetEnergyCap(owned.assets || []), owned.disciplines, ladderFx(acct, 'energy'));
+  const maxEnergy = maxEnergyOf(ch, acct, owned);
   const maxNerve = nerveCapOf(lvl, owned.disciplines, ladderFx(acct, 'nerve')) + (owned?.curator100?.has?.('crimes') ? 2 : 0);
   const fx = c.fx || {};
   const next: DomainValue = { health: ch.health, energy: ch.energy, nerve: ch.nerve, heat: ch.heat, jail_until: ch.jail_until };

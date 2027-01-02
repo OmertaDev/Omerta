@@ -69,6 +69,7 @@ contract LiquidityBuybackExecutor is Ownable2Step, Pausable, ReentrancyGuard, IU
     error InvalidCallback();
     error TransferMismatch();
     error RecoveryFailed();
+    error OwnershipRenunciationDisabled();
 
     event KeeperSet(address indexed account, bool allowed);
     event BuybackExecuted(uint256 indexed sequence, uint8 indexed stream, uint256 ethSpent,
@@ -205,5 +206,9 @@ contract LiquidityBuybackExecutor is Ownable2Step, Pausable, ReentrancyGuard, IU
             (bool ok,) = payable(owner()).call{value: amount}("");
             if (!ok) revert RecoveryFailed();
         } else token.safeTransfer(owner(), amount);
+    }
+
+    function renounceOwnership() public view override onlyOwner {
+        revert OwnershipRenunciationDisabled();
     }
 }

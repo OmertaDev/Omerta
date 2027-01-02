@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 import { GameError, assertAccountNotBleeding, bus, cleanText, ledger, notify, npcTier, bumpStanding } from '../game.ts';
 import { checkpointCasinoOwnerRemoval } from '../casinorakeback.ts';
 import { rememberedSkills } from '../skills.ts';
-import { BLOODLINE, CONSTANTS, M3, LOAN, levelOf, dayOf, seasonIdxOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, endgameMilestonesOf, dynastyCrownPerksOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf, hospitalized, jailed, safeHoused, witproActive, usd } from '../rules.ts';
+import { BLOODLINE, CONSTANTS, M3, LOAN, levelOf, dayOf, seasonIdxOf, VENDETTA, feudTierOf, UNDERWORLD, LAW, MASTERY, estateTierOf, endgameMilestonesOf, dynastyCrownPerksOf, HONOR, seasonModOf, cornerTasksOf, CORNER, businessOf, businessTierOf, hospitalized, jailed, safeHoused, witproActive, usd, safehouseSpentToday } from '../rules.ts';
 import { abandonRaidsAtDeath } from '../world.ts';
 import { voidListingsAtDeath, burnBidsAtDeath } from '../market.ts';
 import { voidLoansAtDeath, settleCollateralLoanRequestsAtDeath } from '../loans.ts';
@@ -21,8 +21,23 @@ import { bodyguardAbsorbs } from './defense.ts';
 import { removeMember } from './gangs.ts';
 import { now, uid, warActive, recordInfrastructureWarPoints, recordWarContribution } from './shared.ts';
 import { takeAccountDailyClaim, takeBoundedAccountDailyClaim } from '../accountdaily.ts';
-import { transferItem } from '../items.ts';
+import { grantMaterial, releaseMarketEscrowedItem, transferItem } from '../items.ts';
 import { recordPlayerIntel } from '../playerintel.ts';
+
+function parseStrictInt(raw: unknown, code: string, msg: string): number {
+  if (typeof raw === 'number') {
+    if (Number.isSafeInteger(raw)) return raw;
+    throw new GameError(code, msg);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+  }
+  throw new GameError(code, msg);
+}
 
 export async function bearGrudges(client: PoolClientLike, h: ActionContext, killerCh: DomainValue, victimNpc: DomainValue) {
   const grudges: DomainValue[] = [];
@@ -261,6 +276,9 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     'SELECT 1 FROM pen_talks WHERE character_id=$1 AND day=$2', [victim.id, claimDay])).rowCount;
   if (legacyPenTalk)
     await takeAccountDailyClaim(client, victim.account_id, claimDay, 'pen', 'talk');
+  if (Number(victim.sleep_used_day || 0) === claimDay)
+    await takeAccountDailyClaim(client, victim.account_id, claimDay, 'sleep_window', 'used');
+  const carrySafehouseUsed = victim.is_npc ? 0 : Math.floor(safehouseSpentToday(victim));
   const lvl = levelOf(Number(victim.respect));
   const isVoluntaryRetire = Boolean(opts.voluntaryRetire);
   const legacy = Math.floor(lvl / 2) + (isVoluntaryRetire ? 5 : 0);
@@ -288,9 +306,13 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     const queuedLoot = Math.min(Number(acct.omr || 0), Math.floor(queuedOmrRefunded * idleRate));
     if (queuedLoot > 0) {
       acct.omr = Number(acct.omr) - queuedLoot;
-      h.acct.omr = Number(h.acct.omr) + queuedLoot;
-      await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: queuedLoot, reason: 'whack:loot', counterparty: victim.id });
-      await h.ledger(client, { accountId: victim.account_id, currency: 'omr', amount: -queuedLoot, reason: 'whack:loot', counterparty: opts.killerCh.id });
+      if (Boolean(h.acct?.agent_flag) !== Boolean(acct?.agent_flag)) {
+        await h.ledger(client, { accountId: victim.account_id, currency: 'omr', amount: -queuedLoot, reason: 'death:duty', counterparty: opts.killerCh.id });
+      } else {
+        h.acct.omr = Number(h.acct.omr) + queuedLoot;
+        await h.ledger(client, { accountId: h.accountId, currency: 'omr', amount: queuedLoot, reason: 'whack:loot', counterparty: victim.id });
+        await h.ledger(client, { accountId: victim.account_id, currency: 'omr', amount: -queuedLoot, reason: 'whack:loot', counterparty: opts.killerCh.id });
+      }
     }
   }
   let omrDutyPaid = 0;
@@ -526,6 +548,13 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     );
   }
 
+  const victimTacRow = (await client.query(
+    'SELECT rookie_bail_used FROM character_tactical_state WHERE actor_id=$1',
+    [String(victim.id)],
+  )).rows[0] as { rookie_bail_used?: boolean } | undefined;
+  if (victimTacRow?.rookie_bail_used) {
+    await takeAccountDailyClaim(client, victim.account_id, 0, 'rookie_bail', 'used');
+  }
   await client.query('DELETE FROM character_tactical_state WHERE actor_id=$1', [String(victim.id)]);
   await client.query('DELETE FROM soldier_guard_duties WHERE actor_id=$1', [String(victim.id)]);
   await client.query('DELETE FROM bounty_immunities WHERE target_character=$1 OR poster_key=$1', [victim.id]);
@@ -866,12 +895,14 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
   const fv = await voidFavorsAtDeath(client, victim.id, opts.killerCh, estateLootRate);
   if (opts.killerCh && fv.looted) report.favorLoot = fv.looted;
 
-  // Canonical estate lock ordering (F079, F190):
+  // Canonical estate lock ordering (F079, F190, R4-H9-005):
   // characters (id ASC) -> districts (id ASC) -> district_bids -> gangs (id ASC) -> child tables.
   const doomedFronts = (willedBusiness
     ? await client.query('SELECT id FROM businesses WHERE character_id=$1 AND id<>$2 ORDER BY id ASC', [victim.id, willedBusiness.id])
     : await client.query('SELECT id FROM businesses WHERE character_id=$1 ORDER BY id ASC', [victim.id])).rows;
   const doomedFrontIds = doomedFronts.map((df: { id?: unknown }) => String(df.id));
+  const sackedFrontId = opts?.sackedFrontId ? String(opts.sackedFrontId) : null;
+  const sabFrontIds = [...new Set([...doomedFrontIds, ...(sackedFrontId ? [sackedFrontId] : [])])].sort();
   const refundablePots = (await client.query(
     'SELECT kind FROM bounties WHERE target_character=$1 AND ((hitman IS NOT NULL AND opens_at > now()) OR (expires_at IS NOT NULL AND expires_at <= now())) ORDER BY kind ASC',
     [victim.id],
@@ -880,10 +911,10 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
 
   const externalCharIds = new Set<string>();
   const allEstateGangIds = new Set<string>();
-  if (doomedFrontIds.length) {
+  if (sabFrontIds.length) {
     const sabRows = (await client.query(
       "SELECT poster_character, poster_gang FROM sabotage_contracts WHERE status='open' AND target_kind='front' AND target_id = ANY($1::text[])",
-      [doomedFrontIds],
+      [sabFrontIds],
     )).rows;
     for (const r of sabRows) {
       if (r.poster_character) externalCharIds.add(String(r.poster_character));
@@ -914,6 +945,10 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
       await client.query('SELECT id FROM characters WHERE id=$1 FOR UPDATE', [cid]);
     }
   }
+  const estateLockedCharIds = new Set<string>([
+    ...skipEstateCharIds,
+    ...(prelockedDeathChars ? prelockedDeathChars : externalCharIds),
+  ]);
 
   const lockedDistSet = new Set<string>();
   if (h.victimOwned.gangId) {
@@ -948,6 +983,7 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     allEstateGangIds.add(wkVic);
   }
   const gangIdsToLock = [...allEstateGangIds].sort();
+  const estateLockedGangIds = new Set<string>(gangIdsToLock);
   for (const gid of gangIdsToLock) {
     await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [gid]);
   }
@@ -957,14 +993,20 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
       const maxLocked = gangIdsToLock[gangIdsToLock.length - 1];
       if (!maxLocked || String(gCheck.war_with) > maxLocked) {
         await client.query('SELECT 1 FROM gangs WHERE id=$1 FOR UPDATE', [gCheck.war_with]);
+        estateLockedGangIds.add(String(gCheck.war_with));
       } else {
         throw new GameError('contention', 'Family war state shifted — retry.');
       }
     }
   }
 
-  for (const df of doomedFronts) {
-    await refundTargetedSabotage(client, 'front', df.id, { killerCh: opts.killerCh, skipCharIds: [String(victim.id)] });
+  for (const fid of sabFrontIds) {
+    await refundTargetedSabotage(client, 'front', fid, {
+      killerCh: opts.killerCh,
+      skipCharIds: [String(victim.id)],
+      prelockedCharIds: estateLockedCharIds,
+      prelockedGangIds: estateLockedGangIds,
+    });
   }
   if (willedBusiness) {
     await client.query('DELETE FROM businesses WHERE character_id=$1 AND id<>$2', [victim.id, willedBusiness.id]);
@@ -1311,13 +1353,39 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
     'UPDATE character_hot_loot SET listed=false WHERE character_id=$1 AND listed',
     [victim.id],
   );
+  // R4-H7-003: Cancel open account-scoped WorldGraph material & tool listings on death/retirement,
+  // restoring escrowed stacks/tools cleanly to account custody (§10.4 zero drift) so pre-death
+  // listings cannot settle cash directly into a freshly respawned heir at 0% estate tax.
+  const wgMatListings = (await client.query(
+    "SELECT id, template_id, qty FROM wg_market_listings WHERE seller_account_id=$1 AND status='open' ORDER BY id FOR UPDATE",
+    [victim.account_id],
+  )).rows;
+  for (const ml of wgMatListings) {
+    await client.query(
+      "UPDATE wg_market_listings SET status='cancelled', cancelled_at=now() WHERE id=$1",
+      [ml.id],
+    );
+    await grantMaterial(client, { scope: 'account', id: String(victim.account_id) }, String(ml.template_id), Number(ml.qty));
+  }
+  const wgToolListings = (await client.query(
+    "SELECT id, item_id FROM wg_tool_listings WHERE seller_account_id=$1 AND status='open' ORDER BY id FOR UPDATE",
+    [victim.account_id],
+  )).rows;
+  for (const tl of wgToolListings) {
+    await releaseMarketEscrowedItem(client, String(tl.id), String(victim.account_id), String(tl.item_id), 'market_tool_cancel');
+    await client.query(
+      "UPDATE wg_tool_listings SET status='cancelled', cancelled_at=now() WHERE id=$1",
+      [tl.id],
+    );
+  }
 
   const heirName = opts.heirName ? String(opts.heirName) : victim.name;
   const stake = 500 + 100 * Number(acct.prestige);
   await client.query(
-    'INSERT INTO characters (id, account_id, name, generation, season, cash, minted, honor, is_npc, npc_seed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+    'INSERT INTO characters (id, account_id, name, generation, season, cash, minted, honor, is_npc, npc_seed, safehouse_used, safehouse_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',
     [heirId, victim.account_id, heirName, Number(victim.generation) + 1, seasonIdxOf(), stake, !!acct.minted,
-     Math.round(Number(victim.honor || 0) * HONOR.HEIR_KEEP), !!victim.is_npc, victim.is_npc ? stake : 0]);
+     Math.round(Number(victim.honor || 0) * HONOR.HEIR_KEEP), !!victim.is_npc, victim.is_npc ? stake : 0,
+     carrySafehouseUsed, carrySafehouseUsed > 0 ? new Date() : null]);
   if (stake > 500) await h.ledger(client, { characterId: heirId, currency: 'cash', amount: stake - 500, reason: 'death:legacy' });
   if (isVoluntaryRetire && retireCarry > 0) {
     await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [heirId, retireCarry]);
@@ -1456,6 +1524,7 @@ export async function runEstate(client: PoolClientLike, h: DomainValue, victim: 
       await client.query('RELEASE SAVEPOINT vendetta_intel');
     } catch {
       await client.query('ROLLBACK TO SAVEPOINT vendetta_intel').catch(() => {});
+      await client.query('RELEASE SAVEPOINT vendetta_intel').catch(() => {});
     }
     await h.notify(client, heirId, 'vendetta', { against: killerName, for: victim.name, tier: tier.name,
       days: Math.round(VENDETTA.TTL_MS * tier.ttlMult / 86400000), ...(intelSeeded ? { intelSeeded: true } : {}) });
@@ -1639,15 +1708,18 @@ export async function proposePeace(ch: CharacterRecord, targetId: DomainValue, c
   if (!t) throw new GameError('no_target', 'Nobody by that name.');
   await assertAccountNotBleeding(client, t.account_id, "They're bleeding out — wait until the street settles.");
   if (t.account_id === ch.account_id) throw new GameError('self', 'You are not at war with yourself.');
-  const rawTribute = opts?.tributeCash !== undefined && opts?.tributeCash !== null ? Number(opts.tributeCash) : 0;
-  if (!Number.isFinite(rawTribute) || rawTribute < 0 || rawTribute > 100_000_000) {
+  const tributeCash = (opts?.tributeCash === undefined || opts?.tributeCash === null || opts?.tributeCash === '')
+    ? 0
+    : parseStrictInt(opts.tributeCash, 'amount', `Blood-money reparations must be a whole dollar figure between ${usd(0)} and ${usd(100_000_000)}.`);
+  if (tributeCash < 0 || tributeCash > 100_000_000) {
     throw new GameError('amount', `Blood-money reparations must be between ${usd(0)} and ${usd(100_000_000)}.`);
   }
-  const tributeCash = Math.floor(rawTribute);
   const targetLive = (await client.query(
-    `SELECT c.id, COALESCE(a.status, 'active') AS account_status
+    `SELECT c.id, COALESCE(a.status, 'active') AS account_status,
+            COALESCE(ap.agent_flag, false) AS target_agent_flag
        FROM characters c
        LEFT JOIN accounts a ON a.id = c.account_id
+       LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
       WHERE c.account_id=$1 AND c.alive
       LIMIT 1`,
     [t.account_id],
@@ -1675,6 +1747,9 @@ export async function proposePeace(ch: CharacterRecord, targetId: DomainValue, c
       }
     }
     throw new GameError('no_feud', 'No blood between your lines to settle.');
+  }
+  if (tributeCash > 0 && Boolean(h.acct?.agent_flag) !== Boolean(targetLive.target_agent_flag)) {
+    throw new GameError('agent_market', 'Human and agent accounts cannot transfer blood-money reparations across cohorts (offer $0 to settle the feud).');
   }
   if (tributeCash > 0 && tributeCash < 1000) {
     throw new GameError('amount', `Minimum blood-money offer is ${usd(1000)}.`);
@@ -1768,9 +1843,11 @@ export async function acceptPeace(
   const t = await acctOfTarget(client, targetId);
   if (!t) throw new GameError('no_target', 'Nobody by that name.');
   const targetLive = (await client.query(
-    `SELECT c.id, COALESCE(a.status, 'active') AS account_status
+    `SELECT c.id, COALESCE(a.status, 'active') AS account_status,
+            COALESCE(ap.agent_flag, false) AS target_agent_flag
        FROM characters c
        LEFT JOIN accounts a ON a.id = c.account_id
+       LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
       WHERE c.account_id=$1 AND c.alive
       LIMIT 1`,
     [t.account_id],
@@ -1790,6 +1867,13 @@ export async function acceptPeace(
       ORDER BY from_account, target_account FOR UPDATE`,
     [ch.account_id, t.account_id],
   )).rows;
+  const theirEscrow = escRows.reduce(
+    (sum: number, row: DomainValue) => sum + (row.from_account === t.account_id && row.target_account === ch.account_id ? Number(row.tribute_cash || 0) : 0),
+    0,
+  );
+  if (theirEscrow > 0 && Boolean(h.acct?.agent_flag) !== Boolean(targetLive.target_agent_flag)) {
+    throw new GameError('agent_market', 'Human and agent accounts cannot transfer blood-money reparations across cohorts.');
+  }
   if (opts?.expectedTributeCash !== undefined && opts.expectedTributeCash !== null) {
     if (
       typeof opts.expectedTributeCash === 'boolean'
@@ -1799,10 +1883,6 @@ export async function acceptPeace(
     ) {
       throw new GameError('amount', 'Expected blood-money amount must be a non-negative whole dollar amount.');
     }
-    const theirEscrow = escRows.reduce(
-      (sum: number, row: DomainValue) => sum + (row.from_account === t.account_id && row.target_account === ch.account_id ? Number(row.tribute_cash || 0) : 0),
-      0,
-    );
     if (theirEscrow !== opts.expectedTributeCash) {
       throw new GameError('offer_changed', `The escrowed reparations changed (now ${usd(theirEscrow)}). Refresh before accepting.`);
     }

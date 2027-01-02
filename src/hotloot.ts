@@ -69,8 +69,36 @@ function parseStrictInt(raw: unknown, code: string, msg: string): number {
   throw new GameError(code, msg);
 }
 
-// Active personal cash escrows counted toward wealth-scaled Loadout Insurance (R2-H1-014)
-// so parking cash in zero-fee cancellable orders/bids cannot defeat the 1% wealth sink.
+let hotLootSpSeq = 0;
+async function withOptionalSavepoint<T>(
+  client: PoolClientLike,
+  label: string,
+  fn: () => Promise<T>,
+  fallback: T,
+): Promise<T> {
+  const sp = `sp_hl_${label}_${++hotLootSpSeq}`;
+  let hasSp = false;
+  try {
+    await client.query(`SAVEPOINT ${sp}`);
+    hasSp = true;
+  } catch {
+    // Not inside a transaction block or savepoints unavailable
+  }
+  try {
+    const res = await fn();
+    if (hasSp) await client.query(`RELEASE SAVEPOINT ${sp}`).catch(() => {});
+    return res;
+  } catch {
+    if (hasSp) {
+      await client.query(`ROLLBACK TO SAVEPOINT ${sp}`).catch(() => {});
+      await client.query(`RELEASE SAVEPOINT ${sp}`).catch(() => {});
+    }
+    return fallback;
+  }
+}
+
+// Active personal cash escrows counted toward wealth-scaled Loadout Insurance (R2-H1-014) & RICO forfeiture (R4-H9-002)
+// so parking cash in zero-fee cancellable orders/bids/retainers cannot defeat wealth sinks or forfeiture.
 export async function activeEscrowedCashOf(client: Queryable, ch: CharacterRecord): Promise<number> {
   const charId = String(ch.id || '');
   const acctId = String(ch.account_id || '');
@@ -88,7 +116,7 @@ export async function activeEscrowedCashOf(client: Queryable, ch: CharacterRecor
        + COALESCE((SELECT SUM(amount) FROM street_deed_offers WHERE status='open' AND (buyer_character=$1 OR buyer_account=$2)), 0)
        + COALESCE((SELECT SUM(pay) FROM favors WHERE status='open' AND poster_character=$1), 0)
        + COALESCE((SELECT SUM(reward) FROM sabotage_contracts WHERE status='open' AND poster_character=$1), 0)
-       + COALESCE((SELECT SUM(reward) FROM agent_retainers WHERE status='open' AND (employer_character=$1 OR employer_account=$2)), 0)
+       + COALESCE((SELECT SUM(reward) FROM agent_retainers WHERE status IN ('open', 'paused', 'accepted') AND (employer_character=$1 OR employer_account=$2)), 0)
        + COALESCE((SELECT SUM(bonus) FROM bodyguard_escrow WHERE principal_id=$1), 0)
        + COALESCE((SELECT SUM(fee) FROM port_rendezvous_offers WHERE owner_id=$1), 0)
        + COALESCE((SELECT SUM(amount) FROM commission_lobby_pots WHERE status='open' AND funder_character=$1), 0)
@@ -326,9 +354,7 @@ export async function grantHotLootItem(
      RETURNING *`,
     [id, ch.id, ch.account_id, itemDef.id, tier.id, itemDef.kind, expiresAt, source],
   );
-  try {
-    await logCollect(client, ch.account_id, 'hotloot', itemDef.id);
-  } catch { /* codex log is non-blocking */ }
+  await withOptionalSavepoint(client, 'collect', () => logCollect(client, ch.account_id, 'hotloot', itemDef.id), undefined);
   // Keep inventory tidy: if over cap, auto-salvage lowest-tier, lowest-upgrade, oldest unequipped non-immortal items
   let trimmed: Array<{ id: string; itemId: string; tier: string; upgradeLevel: number }> = [];
   let trimmedPity = 0;
@@ -439,7 +465,12 @@ export async function rollActivityHotLoot(
   const overrideP = process.env.HOT_LOOT_ACTIVITY_DROP_P != null ? Number(process.env.HOT_LOOT_ACTIVITY_DROP_P) : null;
   let cashPerkLuckMult = 1;
   if (overrideP == null && ch?.account_id) {
-    try { cashPerkLuckMult = (await activeCashAuctionPerksOf(client, String(ch.account_id))).hotLootLuckMult; } catch { cashPerkLuckMult = 1; }
+    cashPerkLuckMult = await withOptionalSavepoint(
+      client,
+      'perk',
+      async () => (await activeCashAuctionPerksOf(client, String(ch.account_id))).hotLootLuckMult,
+      1,
+    );
   }
   const dropP = overrideP != null
     ? Math.max(0, Math.min(1, overrideP))
@@ -470,14 +501,13 @@ export async function rollActivityHotLoot(
   });
   const drop = await grantHotLootItem(client, ch, itemDef, { source: pityReady ? `${source}_pity` : source, nowMs });
 
-  let resetPity = 0;
-  try {
+  const resetPity = await withOptionalSavepoint(client, 'act_headstart', async () => {
     const headStart = (await client.query(
       'SELECT 1 FROM account_codex_milestones WHERE account_id=$1 AND count_req=10 LIMIT 1',
       [ch.account_id],
     )).rows[0];
-    if (headStart) resetPity = 1;
-  } catch { /* pre-schema fallback */ }
+    return headStart ? 1 : 0;
+  }, 0);
   const trimmedPity = 'trimmedPity' in drop ? Math.max(0, Number(drop.trimmedPity || 0)) : 0;
   const effectiveResetPity = Math.min(HOT_LOOT_CONFIG.PITY_MAX, resetPity + trimmedPity);
   await client.query(
@@ -490,7 +520,7 @@ export async function rollActivityHotLoot(
   if (h?.rngLog) await h.rngLog(client, ch.id, `${source}:hot_loot`, roll, `${drop.tier}:${drop.itemId}${pityReady ? ' (pity)' : ''}`);
   if (h?.track) await h.track(client, ch.account_id, 'hot_loot_drop', { source, tier: drop.tier, itemId: drop.itemId, kind: drop.kind, pityTriggered: pityReady });
   if (h) {
-    try { await bumpMastery(client, h, ch, 'larceny', 'hot_loot_drop'); } catch { /* non-blocking trade XP */ }
+    await withOptionalSavepoint(client, 'act_mastery', () => bumpMastery(client, h, ch, 'larceny', 'hot_loot_drop'), undefined);
   }
   if (drop.tier === 'immortal') {
     await logCollect(client, ch.account_id, 'immortals', drop.itemId);
@@ -567,14 +597,13 @@ export async function rollLoudHotLoot(
   });
   const drop = await grantHotLootItem(client, ch, itemDef, { source: pityReady ? 'loud_pity' : 'loud', nowMs });
 
-  let resetPity = 0;
-  try {
+  const resetPity = await withOptionalSavepoint(client, 'loud_headstart', async () => {
     const headStart = (await client.query(
       'SELECT 1 FROM account_codex_milestones WHERE account_id=$1 AND count_req=10 LIMIT 1',
       [ch.account_id],
     )).rows[0];
-    if (headStart) resetPity = 1;
-  } catch { /* pre-schema fallback */ }
+    return headStart ? 1 : 0;
+  }, 0);
   const trimmedPity = 'trimmedPity' in drop ? Math.max(0, Number(drop.trimmedPity || 0)) : 0;
   const effectiveResetPity = Math.min(HOT_LOOT_CONFIG.PITY_MAX, resetPity + trimmedPity);
   await client.query(
@@ -587,7 +616,7 @@ export async function rollLoudHotLoot(
 
   await h.rngLog(client, ch.id, 'crime:hot_loot', roll, `${drop.tier}:${drop.itemId}${pityReady ? ' (pity)' : ''}`);
   await h.track(client, ch.account_id, 'hot_loot_drop', { tier: drop.tier, itemId: drop.itemId, kind: drop.kind, pityTriggered: pityReady, inHotDropDistrict });
-  try { await bumpMastery(client, h, ch, 'larceny', 'hot_loot_drop'); } catch { /* non-blocking trade XP */ }
+  await withOptionalSavepoint(client, 'loud_mastery', () => bumpMastery(client, h, ch, 'larceny', 'hot_loot_drop'), undefined);
   if (drop.tier === 'immortal') {
     await logCollect(client, ch.account_id, 'immortals', drop.itemId);
     await notify(client, ch.id, 'hot_loot_immortal', {
@@ -643,6 +672,10 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
       "SELECT id, loot_id, price_cash FROM hot_loot_listings WHERE seller_character_id=$1 AND status='open'",
       [ch.id],
     ),
+    () => client.query(
+      "SELECT claim_id FROM account_daily_claims WHERE account_id=$1 AND day=0 AND scope='road_milestone'",
+      [ch.account_id],
+    ),
   ];
   const isPool = typeof (client as DomainValue)?.connect === 'function'
     && typeof (client as DomainValue)?.release !== 'function';
@@ -653,7 +686,7 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
     results = [];
     for (const q of queries) results.push(await q());
   }
-  const [itemsRes, tacRes, msRes, colRes, codexMsRes, giftRes, myListRes] = results;
+  const [itemsRes, tacRes, msRes, colRes, codexMsRes, giftRes, myListRes, acctRoadRes] = results;
   const myListingByLootId = new Map<string, { id: string; priceCash: number }>(
     myListRes.rows.map((r: DomainValue) => [String(r.loot_id), { id: String(r.id), priceCash: Number(r.price_cash) }]),
   );
@@ -697,7 +730,11 @@ export async function getHotLootBoard(ch: CharacterRecord, client: Queryable, h:
   const hotDrop = hotDropDistrictOf(nowMs);
   const inHotDropDistrict = ch.loc === hotDrop.districtId;
   const tacRow = tacRes.rows[0] || {};
-  const claimedSet = new Set(msRes.rows.map((r: DomainValue) => Number(r.level_req)));
+  const claimedSet = new Set<number>(msRes.rows.map((r: DomainValue) => Number(r.level_req)));
+  for (const r of (acctRoadRes?.rows || [])) {
+    const m = /^l(\d+)$/.exec(String(r.claim_id || ''));
+    if (m) claimedSet.add(Number(m[1]));
+  }
   const items = itemsRes.rows.map((r: DomainValue) => {
     const ser = serializeHotLootRow(r, nowMs);
     const l = myListingByLootId.get(String(r.id));
@@ -1213,14 +1250,23 @@ export async function claimRoadMilestone(ch: CharacterRecord, levelReq: DomainVa
   if (curLvl < milestone.level) {
     throw new GameError('level_locked', `Reach level ${milestone.level} to claim ${milestone.title}.`);
   }
-  const ins = await client.query(
+  // Key Road-to-30 milestones by account_id (surviving heir death/respawn, R4-H7-014) while honoring legacy character rows.
+  const existingCharClaim = (await client.query(
+    'SELECT 1 FROM character_road_milestones WHERE character_id=$1 AND level_req=$2',
+    [ch.id, milestone.level],
+  )).rows[0];
+  if (existingCharClaim) {
+    await takeAccountDailyClaim(client, ch.account_id, 0, 'road_milestone', `l${milestone.level}`);
+    throw new GameError('already_claimed', 'You already claimed that Road to 30 milestone.');
+  }
+  const claimedForAccount = await takeAccountDailyClaim(client, ch.account_id, 0, 'road_milestone', `l${milestone.level}`);
+  if (!claimedForAccount) throw new GameError('already_claimed', 'You already claimed that Road to 30 milestone.');
+  await client.query(
     `INSERT INTO character_road_milestones (character_id, level_req)
      VALUES ($1, $2)
-     ON CONFLICT (character_id, level_req) DO NOTHING
-     RETURNING level_req`,
+     ON CONFLICT (character_id, level_req) DO NOTHING`,
     [ch.id, milestone.level],
   );
-  if (!ins.rows.length) throw new GameError('already_claimed', 'You already claimed that Road to 30 milestone.');
 
   const granted: DomainValue[] = [];
   const mainDef = pickHotLootItem(milestone.tier, Math.random(), { kind: milestone.kind, level: curLvl });

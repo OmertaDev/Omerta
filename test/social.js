@@ -741,7 +741,7 @@ agent.token = combatAgentKey.body.token;
 const donGun = (await pool.query(`SELECT gun FROM characters WHERE id='${don.id}'`)).rows[0].gun;
 await seedCh(agent.id, `gun='${donGun}', muscle=500, speed=500, energy=200, ammo=8000, respect=1000, loc='docks'`);
 const aMark = await mk('Agent Mark'); await seedCh(aMark.id, "respect=1000, muscle=1, hosp_until=NULL, loc='docks'"); // level 11
-await pool.query(`UPDATE account_persistent SET omr=50 WHERE account_id=(SELECT account_id FROM characters WHERE id='${aMark.id}')`);
+await pool.query(`UPDATE account_persistent SET agent_flag=true, omr=50 WHERE account_id=(SELECT account_id FROM characters WHERE id='${aMark.id}')`);
 const agentOmrPre = (await meOf(agent.token)).omr;
 await know(agent, aMark.id);
 await call('POST', `/v1/streets/${aMark.id}/search`, { token: agent.token });
@@ -1720,9 +1720,6 @@ assert.equal(Math.floor(sm.staked), 80, 'the heir inherits the remaining stake â
 // exempts a locked stake from the loot, the retired "staked is safe" harbour is back through the
 // side door, and this assertion is what fails.
 const oath = await mk('Otto Oathbound');
-const oathAgentKey = await call('POST', '/v1/auth/agent-key', { token: oath.token });
-assert.equal(oathAgentKey.code, 200, 'agent accounts can hold the same loot-exposed stake');
-oath.token = oathAgentKey.body.token;
 await seedCh(oath.id, 'respect=1000, cash=0, bank=0'); // clears LOOT_MIN_LVL
 await pool.query(`UPDATE account_persistent SET omr = 100 WHERE account_id=(SELECT account_id FROM characters WHERE id='${oath.id}')`);
 assert.equal((await call('POST', '/v1/stake', { token: oath.token, body: { amount: 100 } })).code, 200, 'staked');

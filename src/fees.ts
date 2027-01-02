@@ -168,7 +168,8 @@ export async function recordFeePayment(pool: DbPool, { nonce, kind, payer, amoun
       if (commEth > 0)
         await recordCommunityRevenue(client, { source: 'fee', ref: String(n), currency: 'eth', gross: grossEth, amount: commEth });
     }
-    const acct = (await client.query('SELECT account_id FROM account_persistent WHERE lower(wallet_address)=lower($1)', [addr])).rows[0];
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('wallet_link:' || LOWER($1::text)))", [addr]);
+    const acct = (await client.query('SELECT account_id FROM account_persistent WHERE lower(wallet_address)=lower($1) FOR UPDATE', [addr])).rows[0];
     let credited = false;
     if (acct) {
       // attribute now; only GRANT the entitlement when the payment carried value
@@ -207,6 +208,12 @@ export async function reconcileFees(pool: DbPool, accountId: DomainValue, addres
   let credited = 0;
   try {
     await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('wallet_link:' || LOWER($1::text)))", [addr]);
+    const acct = (await client.query('SELECT wallet_address FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
+    if (!acct?.wallet_address || String(acct.wallet_address).toLowerCase() !== addr.toLowerCase()) {
+      await client.query('ROLLBACK');
+      return { credited: 0 };
+    }
     // CLAIM-then-credit, atomically: the guarded UPDATE ... WHERE NOT credited RETURNING lets
     // exactly one transaction win each row. Two concurrent links (or a link racing the watcher)
     // can no longer both see the same uncredited row and each grant a token — the loser's UPDATE

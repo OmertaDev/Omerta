@@ -5,6 +5,7 @@ import { MENTOR, MENTOR_GRADUATE_BONUS, mentorRankOf, levelOf, usd , coolLeft, c
 import { takeAccountDailyClaim } from './accountdaily.ts';
 import { seekingMentorNewcomers } from './optin-directory.ts';
 import { requireKnownPlayer } from './playerintel.ts';
+import { recordDeedBenefitEligibility } from './deedbenefits.ts';
 
 const MENTOR_GRADUATION_LVL = MENTOR.MILESTONES.find((m: { graduate?: boolean; lvl: number }) => m.graduate)?.lvl ?? 20;
 
@@ -70,7 +71,11 @@ async function maybeAwardMentorRecruitBonus(
   if (opts.mentorCh && opts.mentorH) {
     awarded = gainRespect(opts.mentorH, opts.mentorCh, baseRep);
   } else {
-    await client.query('UPDATE characters SET respect = respect + $2 WHERE id=$1 AND alive', [mentorChar.id, baseRep]);
+    const updM = (await client.query(
+      'UPDATE characters SET respect = respect + $2 WHERE id=$1 AND alive RETURNING id, alive, respect',
+      [mentorChar.id, baseRep],
+    )).rows[0];
+    if (updM) await recordDeedBenefitEligibility(client, updM);
   }
   await notify(client, mentorChar.id, 'mentor_recruit_bonus', {
     protege: protegeName,
@@ -228,10 +233,11 @@ export async function claimMentor(ch: CharacterRecord, client: PoolClientLike, h
       const mentorRespect = 10 * hit.length;
       if (mentorChar && mentorChar.id !== ch.id && mentorBonus > 0) {
         const paidM = await client.query(
-          'UPDATE characters SET cash = cash + $2, respect = respect + $3 WHERE id=$1 AND alive RETURNING id',
+          'UPDATE characters SET cash = cash + $2, respect = respect + $3 WHERE id=$1 AND alive RETURNING id, alive, respect',
           [mentorChar.id, mentorBonus, mentorRespect],
         );
         if (paidM.rowCount) {
+          await recordDeedBenefitEligibility(client, paidM.rows[0]);
           await h.ledger(client, {
             characterId: mentorChar.id,
             currency: 'cash',
@@ -254,10 +260,11 @@ export async function claimMentor(ch: CharacterRecord, client: PoolClientLike, h
       [ms.mentor_account],
     )).rows[0];
     if (mentorChar && mentorChar.id !== ch.id) {
-      await client.query(
-        'UPDATE characters SET respect = respect + $2 WHERE id=$1 AND alive',
+      const updPgM = (await client.query(
+        'UPDATE characters SET respect = respect + $2 WHERE id=$1 AND alive RETURNING id, alive, respect',
         [mentorChar.id, postGradRespect],
-      );
+      )).rows[0];
+      if (updPgM) await recordDeedBenefitEligibility(client, updPgM);
       await notify(client, mentorChar.id, 'protege_milestone', { protege: ch.name, lvl: Math.max(...postGradHit), respect: postGradRespect }).catch(() => {});
     }
   }

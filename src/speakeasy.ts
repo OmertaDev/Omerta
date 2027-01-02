@@ -544,6 +544,18 @@ export async function bottleService(ch: CharacterRecord, districtId: DomainValue
   const row = (await client.query('SELECT * FROM speakeasies WHERE district_id=$1 FOR UPDATE', [districtId])).rows[0];
   if (!row) throw new GameError('no_club', "There's no club in that district.");
   if (isShut(row)) throw new GameError('shut', 'The place is dark — the Prohibition boys shut it down. Come back later.');
+  const ownerAcct = row.owner_character
+    ? (await client.query(
+      `SELECT COALESCE(ap.agent_flag, false) AS agent_flag
+         FROM characters c
+         LEFT JOIN account_persistent ap ON ap.account_id = c.account_id
+        WHERE c.id = $1`,
+      [row.owner_character],
+    )).rows[0]
+    : null;
+  if (ownerAcct && Boolean(h.acct?.agent_flag) !== Boolean(ownerAcct.agent_flag)) {
+    throw new GameError('agent_market', 'Human and agent accounts cannot run cross-cohort bottle service.');
+  }
   await spendOmr(client, h, bottle.omr, 'vanity:speakeasy'); // a $OMR burn (rides vanity:%)
   const p = await bumpPatron(client, districtId, ch.id, { omr: bottle.omr });
   await client.query('UPDATE speakeasies SET prestige = prestige + $2 WHERE district_id=$1', [districtId, bottle.prestige]);

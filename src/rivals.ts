@@ -1,9 +1,9 @@
 import type { DbPool, DomainValue, PoolClientLike } from './types.ts';
 // THE RIVALS LEDGER — who has shown you malice (omerta-street-rivals-design.md §3).
 import { createHash, randomUUID as uid } from 'node:crypto';
-import { M3, RIVALS, levelOf, weekOf } from './rules.ts';
+import { M3, RIVALS, levelOf, safeHoused, weekOf, witproActive } from './rules.ts';
 import { dailyCaperSeedOf } from './caper.ts';
-import { playerIntelMap } from './playerintel.ts';
+import { playerIntelMap, readPlayerIntel } from './playerintel.ts';
 
 let savepointsWork: DomainValue = null; // null = unprobed
 export async function recordRival(client: PoolClientLike, victimAccountId: DomainValue, aggressorCh: DomainValue, kind: DomainValue, detail: DomainValue = {}) {
@@ -95,7 +95,7 @@ export async function weeklyPeerRivalOf(db: DbPool | PoolClientLike, ch: DomainV
   if (myLvl < 15) return null;
   const week = weekOf();
   const candidates = (await db.query(
-    `SELECT c.id, c.account_id, c.name, c.respect, c.loc,
+    `SELECT c.id, c.account_id, c.name, c.respect, c.safe_until, c.witpro_until,
             COALESCE(ap.agent_flag, false) AS is_agent,
             g.name AS gang_name, g.tag AS gang_tag
        FROM characters c
@@ -124,6 +124,10 @@ export async function weeklyPeerRivalOf(db: DbPool | PoolClientLike, ch: DomainV
   ).catch(() => ({ rows: [] }))).rows[0];
   const rivalRespect = Math.max(0, Number(pick.respect || 0));
   const rivalLvl = levelOf(rivalRespect);
+  const intel = (!safeHoused(pick) && !witproActive(pick))
+    ? await readPlayerIntel(db, ch.account_id, pick.id).catch(() => null)
+    : null;
+  const revealedDistrict = (intel && typeof intel.loc === 'string' && intel.loc) ? intel.loc : null;
   return {
     week,
     characterId: String(pick.id),
@@ -132,7 +136,7 @@ export async function weeklyPeerRivalOf(db: DbPool | PoolClientLike, ch: DomainV
     isAgent: Boolean(pick.is_agent),
     gangName: pick.gang_name ? String(pick.gang_name) : null,
     gangTag: pick.gang_tag ? String(pick.gang_tag) : null,
-    district: String(pick.loc || 'docks'),
+    district: revealedDistrict,
     aheadOfYou: rivalRespect > myRespect,
     respectGap: Math.round(rivalRespect - myRespect),
     caperScoreToday: Math.max(0, Math.floor(Number(caperRow?.best || 0))),

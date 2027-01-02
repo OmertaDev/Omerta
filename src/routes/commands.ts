@@ -78,11 +78,14 @@ interface AgentActionItem {
 
 interface MysteryNodeView {
   id: string;
+  type?: string;
   title?: string;
   description?: string;
   status?: string;
   available?: boolean;
   blockedBy?: BlockerEntry[];
+  options?: Array<{ id: string; title?: string; description?: string; consequence?: string; chosen?: boolean }>;
+  actions?: Array<{ available?: boolean; blockedBy?: BlockerEntry[]; body?: { optionId?: string; interactionId?: string } }>;
   completedAt?: string;
 }
 
@@ -710,25 +713,54 @@ async function buildWorldBoard(
     } | null;
     if (m.started && m.status === 'active') {
       const proj = mysteryProjections.get(gid);
-      const nextNode = (proj?.nodes || []).find((n) => n.status !== 'completed');
+      const nextNode = (proj?.nodes || []).find(
+        (n) => n.status !== 'completed' && n.status !== 'excluded' && n.type !== 'evidence',
+      );
       if (nextNode && graph) {
         const nodeIdx = (graph.nodes || []).findIndex((n) => n.id === nextNode.id);
-        const canComplete = Boolean(nextNode.available) && !actorBlocked && nodeIdx >= 0;
-        const executionId = canComplete ? signExecutionId(accId, charId, 'my1', [gid, nodeIdx]) : null;
-        pushCommand({
-          commandId: `mystery:step:${gid}:${nodeIdx}`,
-          commandType: 'discovery.act',
-          label: `Work lead: ${nextNode.title || nextNode.id}`,
-          description: nextNode.description || m.title || '',
-          availability: canComplete && executionId ? 'AVAILABLE' : 'BLOCKED',
-          blockers: (nextNode.blockedBy || []).map((b) => ({ kind: 'known', message: formatBlockerMessage(b) })).filter((x) => Boolean(x.message)),
-          costs: [],
-          committedResources: [],
-          risk: [],
-          subject: { type: 'mystery', id: gid },
-          confirmation: { required: false },
-          ...(canComplete && executionId ? { executionIdentity: { executionId } } : {}),
-        });
+        if (nextNode.type === 'choice' && Array.isArray(nextNode.options) && nextNode.options.length > 0) {
+          const optActions = Array.isArray(nextNode.actions) ? nextNode.actions : [];
+          for (let optIdx = 0; optIdx < nextNode.options.length; optIdx++) {
+            const opt = nextNode.options[optIdx];
+            const act = optActions.find((a) => a?.body?.optionId === opt.id) || optActions[optIdx];
+            const canChoose = Boolean(act ? act.available : nextNode.available) && !actorBlocked && nodeIdx >= 0;
+            const executionId = canChoose ? signExecutionId(accId, charId, 'myc', [gid, nodeIdx, optIdx], true) : null;
+            const optBlockers = (act?.blockedBy || nextNode.blockedBy || [])
+              .map((b) => ({ kind: 'known', message: formatBlockerMessage(b) }))
+              .filter((x) => Boolean(x.message));
+            pushCommand({
+              commandId: `mystery:choice:${gid}:${nodeIdx}:${opt.id}`,
+              commandType: 'discovery.choice',
+              label: `Choose: ${opt.title || opt.id}`,
+              description: opt.description || nextNode.description || m.title || '',
+              availability: canChoose && executionId ? 'AVAILABLE' : 'BLOCKED',
+              blockers: optBlockers,
+              costs: [],
+              committedResources: [],
+              risk: opt.consequence ? [{ message: opt.consequence }] : [],
+              subject: { type: 'mystery', id: gid },
+              confirmation: { required: true, message: opt.consequence || 'This branch choice is permanent for this investigation.' },
+              ...(canChoose && executionId ? { executionIdentity: { executionId } } : {}),
+            });
+          }
+        } else if (nextNode.type === 'mystery_step' || !nextNode.type) {
+          const canComplete = Boolean(nextNode.available) && !actorBlocked && nodeIdx >= 0;
+          const executionId = canComplete ? signExecutionId(accId, charId, 'my1', [gid, nodeIdx]) : null;
+          pushCommand({
+            commandId: `mystery:step:${gid}:${nodeIdx}`,
+            commandType: 'discovery.act',
+            label: `Work lead: ${nextNode.title || nextNode.id}`,
+            description: nextNode.description || m.title || '',
+            availability: canComplete && executionId ? 'AVAILABLE' : 'BLOCKED',
+            blockers: (nextNode.blockedBy || []).map((b) => ({ kind: 'known', message: formatBlockerMessage(b) })).filter((x) => Boolean(x.message)),
+            costs: [],
+            committedResources: [],
+            risk: [],
+            subject: { type: 'mystery', id: gid },
+            confirmation: { required: false },
+            ...(canComplete && executionId ? { executionIdentity: { executionId } } : {}),
+          });
+        }
       }
       if (m.instanceId && !actorBlocked) {
         const cancelExecId = signExecutionId(accId, charId, 'myx', [gid, String(m.instanceId)], true);
@@ -780,8 +812,17 @@ async function buildWorldBoard(
     }
   }
 
-  // WorldGraph crafting & salvage recipes.
-  const recipeViews = WorldGraph.recipeCatalogView(ch, owned, acctInv) as RecipeCatalogItem[];
+  // WorldGraph crafting & salvage recipes (respecting heirloom, convoy, Grand Prix car locks & Deed Home workbench).
+  const ownedCars = (Array.isArray(owned?.cars) ? owned.cars : []) as CarRow[];
+  const { heirloomCarId, homeWorkbenchDistrict, lockedCarIds } = await WorldGraph.loadWorkbenchAndCarLocks(
+    pool,
+    accId,
+    ownedCars,
+  ).catch(() => ({ heirloomCarId: null, homeWorkbenchDistrict: null, homeBonuses: null, lockedCarIds: new Set<string>() }));
+  const recipeViews = WorldGraph.recipeCatalogView(ch, owned, acctInv, heirloomCarId, {
+    homeWorkbenchDistrict,
+    lockedCarIds,
+  }) as RecipeCatalogItem[];
   const recipes = recipeViews.map((r) => ({
     id: r.id,
     title: r.title,
@@ -789,9 +830,9 @@ async function buildWorldBoard(
     produces: r.outputs || [],
     cashCost: Number(r.cashCost || 0),
   }));
-  const ownedCars = (Array.isArray(owned?.cars) ? owned.cars : []) as CarRow[];
   const eligibleCars = ownedCars.filter((c) =>
-    !c.listed && !c.pledged && !c.minted_onchain && c.race_limit == null && !c.pink_slip);
+    !c.listed && !c.pledged && !c.minted_onchain && c.race_limit == null && !c.pink_slip
+    && !lockedCarIds.has(String(c.id)));
   for (const r of recipeViews) {
     const isSalvage = r.id === 'recipe:car_salvage_basic';
     const targetCar = isSalvage ? eligibleCars[0] : null;
@@ -1011,7 +1052,7 @@ async function buildWorldBoard(
 
   const vehicles = ownedCars.slice(0, 12).map((c) => ({
     id: String(c.id),
-    committed: Boolean(c.listed || c.pledged || c.minted_onchain || c.race_limit != null || c.pink_slip),
+    committed: Boolean(c.listed || c.pledged || c.minted_onchain || c.race_limit != null || c.pink_slip || lockedCarIds.has(String(c.id))),
   }));
 
   const inventory = {
@@ -1147,8 +1188,21 @@ async function dispatchSignedCommand(
       } | null;
       const node = graph?.nodes?.[nodeIdx];
       if (!graph || !node) throw new G.GameError('command_not_found', 'That case step is no longer available.');
-      return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike) =>
-        WorldGraph.completeMysteryNode(client, accountId, ch, graphId, node.id, node.interactionId));
+      return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        WorldGraph.completeMysteryNode(client, accountId, ch, graphId, node.id, node.interactionId, h));
+    }
+    case 'myc': {
+      const graphId = strArg(0);
+      const nodeIdx = intArg(1);
+      const optIdx = intArg(2);
+      const graph = WorldGraph.resolveMysteryGraph(graphId, Date.now(), { allowHistoricalTimed: true }) as {
+        nodes?: Array<{ id: string; type?: string; interactionId?: string; options?: Array<{ id: string }> }>;
+      } | null;
+      const node = graph?.nodes?.[nodeIdx];
+      const option = node?.type === 'choice' ? node.options?.[optIdx] : null;
+      if (!graph || !node || !option) throw new G.GameError('command_not_found', 'That case choice is no longer available.');
+      return G.withCharacter(pool, accountId, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        WorldGraph.chooseMysteryOption(client, accountId, ch, graphId, node.id, option.id, node.interactionId, h));
     }
     case 'myx':
       return G.withCharacter(pool, accountId, async (ch: CharacterRecord, client: PoolClientLike) => {

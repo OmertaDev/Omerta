@@ -546,8 +546,8 @@ const readyOrder = (ctx: DomainValue) => (left: DomainValue, right: DomainValue)
  */
 export async function systemCoverage(db: Queryable, ch: CharacterRecord, acct: DomainValue = {}, owned: DomainValue = {}, options: DomainValue = {}) {
   const { onlineAccounts = [] } = options;
-  // Loose index scan over ix_telemetry_account_event (account_id, event): touches at most
-  // O(distinct events) index entries instead of scanning tens of thousands of rows per turn.
+  // Loose index scan over ix_telemetry_account_event (account_id, event) unioned with durable
+  // account_explored_systems (R4-H9-008): still 1 SQL query per turn, and survives 180-day telemetry pruning.
   const rows = (await db.query(
     `WITH RECURSIVE ev AS (
        (SELECT event FROM telemetry WHERE account_id = $1 ORDER BY event ASC LIMIT 1)
@@ -559,7 +559,9 @@ export async function systemCoverage(db: Queryable, ch: CharacterRecord, acct: D
        )
        FROM ev WHERE ev.event IS NOT NULL
      )
-     SELECT event FROM ev WHERE event IS NOT NULL`,
+     SELECT event, NULL::text AS system_id FROM ev WHERE event IS NOT NULL
+     UNION ALL
+     SELECT NULL::text AS event, system_id FROM account_explored_systems WHERE account_id = $1`,
     [ch.account_id],
   )).rows;
   const telemetry = new Set(
@@ -567,11 +569,16 @@ export async function systemCoverage(db: Queryable, ch: CharacterRecord, acct: D
       .filter((row: DomainValue) => row?.event && (row.count === undefined || num(row.count) > 0))
       .map((row: DomainValue) => String(row.event)),
   );
+  const persistedSystems = new Set(
+    rows
+      .filter((row: DomainValue) => row?.system_id)
+      .map((row: DomainValue) => String(row.system_id)),
+  );
   const ctx = { ch, acct, owned, onlineAccounts, level: levelOf(num(ch.respect)), live: {} };
   const visited = new Map<DomainValue, DomainValue>();
   for (const entry of SYSTEMS) {
     const event = ENGAGEMENT_SYSTEMS[entry.system].find((candidate: DomainValue) => telemetry.has(candidate));
-    if (event) visited.set(entry.systemId, { visited: true, source: 'telemetry' });
+    if (event || persistedSystems.has(entry.systemId)) visited.set(entry.systemId, { visited: true, source: 'telemetry' });
     else {
       const source = entry.state?.(ctx) || null;
       if (source) visited.set(entry.systemId, { visited: true, source });

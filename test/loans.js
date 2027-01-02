@@ -434,6 +434,7 @@ if (debtRem > 0) {
   await seedCh(welch.id, `cash=${debtRem}`);
   assert.equal((await call('POST', '/v1/loans/settle-debt', { token: welch.token, body: {} })).code, 200, 'settling welsher_debt clears the shortfall');
 }
+await seedCh(welch.id, 'hosp_until=NULL'); // R4-H7-019: recover from leg-breaking before taking a new loan
 assert.equal((await call('POST', `/v1/loans/${reOffer}/take`, { token: welch.token })).code, 200, 'a squared and settled name can take a loan again');
 
 // AUDIT: an NPC bounty hunter killing a wanted mark BURNS the HOUSE bounty (death:bounty) — §10.4 clean

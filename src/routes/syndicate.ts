@@ -185,6 +185,45 @@ export function register(
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Syndicate.bidConcession(ch, req.params.id, req.body?.amount, client, h)));
 
   // ── Agent Event Feed, SSE Stream & Webhooks ──
+  const AGENT_SSE_MAX_GLOBAL = Math.max(10, Number(process.env.AGENT_SSE_MAX || 200));
+  const AGENT_SSE_MAX_PER_IP = Math.max(2, Number(process.env.AGENT_SSE_MAX_PER_IP || 8));
+  const agentSseReservingByAcct = new Map<string, number>();
+  const agentSseByIp = new Map<string, number>();
+  let totalAgentSse = 0;
+
+  // Coalesce concurrent broadcast wakeup auth checks into one batched SQL query per microtask tick (R4-H10-003).
+  let pendingAuthBatch: {
+    ids: Set<string>;
+    promise: Promise<Map<string, { status?: string; token_version?: number }>>;
+  } | null = null;
+  const resolveAccountAuth = async (acctId: string) => {
+    if (!pendingAuthBatch) {
+      const ids = new Set<string>();
+      const promise = new Promise<Map<string, { status?: string; token_version?: number }>>((resolve) => {
+        queueMicrotask(async () => {
+          pendingAuthBatch = null;
+          const list = [...ids];
+          if (!list.length) { resolve(new Map()); return; }
+          try {
+            const rows = (await pool.query(
+              'SELECT id, status, token_version FROM accounts WHERE id = ANY($1::text[])',
+              [list],
+            )).rows as Array<{ id: string; status?: string; token_version?: number }>;
+            const map = new Map<string, { status?: string; token_version?: number }>();
+            for (const r of rows) map.set(String(r.id), r);
+            resolve(map);
+          } catch {
+            resolve(new Map());
+          }
+        });
+      });
+      pendingAuthBatch = { ids, promise };
+    }
+    pendingAuthBatch.ids.add(acctId);
+    const map = await pendingAuthBatch.promise;
+    return map.get(acctId) || null;
+  };
+
   app.get('/v1/agent/events', { preHandler: authed }, async (req) =>
     Syndicate.readAgentEvents(pool, subOf(req), {
       after: req.query?.after,
@@ -208,30 +247,63 @@ export function register(
       };
     }
     const acctKey = String(sub);
-    const existingSet = agentSseStreams.get(acctKey);
-    if ((existingSet?.size || 0) >= agentSseMaxPerAccount) {
+    const ipKey = String(req.clientIp || req.ip || 'unknown');
+    const acctCount = (agentSseStreams.get(acctKey)?.size || 0) + (agentSseReservingByAcct.get(acctKey) || 0);
+    if (acctCount >= agentSseMaxPerAccount) {
       return reply.code(429).send({ error: 'too_many_streams', message: 'Too many open agent event streams for this account.' });
     }
+    if ((agentSseByIp.get(ipKey) || 0) >= AGENT_SSE_MAX_PER_IP) {
+      return reply.code(429).send({ error: 'too_many_streams', message: 'Too many open agent event streams from this network.' });
+    }
+    if (totalAgentSse >= AGENT_SSE_MAX_GLOBAL) {
+      return reply.code(503).send({ error: 'busy', message: 'Agent event stream server is at capacity — poll /v1/agent/events instead.' });
+    }
+    // Pre-await slot reservation (R4-H10-003): reserve account, IP, and global slots before awaiting DB I/O.
+    totalAgentSse++;
+    agentSseByIp.set(ipKey, (agentSseByIp.get(ipKey) || 0) + 1);
+    agentSseReservingByAcct.set(acctKey, (agentSseReservingByAcct.get(acctKey) || 0) + 1);
+    let reservationReleased = false;
+    const releaseReservation = () => {
+      if (reservationReleased) return;
+      reservationReleased = true;
+      const curRes = (agentSseReservingByAcct.get(acctKey) || 1) - 1;
+      if (curRes > 0) agentSseReservingByAcct.set(acctKey, curRes);
+      else agentSseReservingByAcct.delete(acctKey);
+    };
+    let slotReleased = false;
+    const releaseGlobalAndIpSlot = () => {
+      if (slotReleased) return;
+      slotReleased = true;
+      totalAgentSse = Math.max(0, totalAgentSse - 1);
+      const curIp = (agentSseByIp.get(ipKey) || 1) - 1;
+      if (curIp > 0) agentSseByIp.set(ipKey, curIp);
+      else agentSseByIp.delete(ipKey);
+    };
+
     let abortedEarly = false;
     const onEarlyClose = () => { abortedEarly = true; };
     req.raw.on('close', onEarlyClose);
-    const initial = await Syndicate.readAgentEvents(pool, sub, {
-      after: req.query?.after,
-      limit: 25,
-      topics: req.query?.topics,
-    });
-    req.raw.off('close', onEarlyClose);
-    if (abortedEarly || req.raw.destroyed || reply.raw.destroyed) return;
-    if ((agentSseStreams.get(acctKey)?.size || 0) >= agentSseMaxPerAccount) {
-      return reply.code(429).send({ error: 'too_many_streams', message: 'Too many open agent event streams for this account.' });
+    let initial: Awaited<ReturnType<typeof Syndicate.readAgentEvents>>;
+    try {
+      initial = await Syndicate.readAgentEvents(pool, sub, {
+        after: req.query?.after,
+        limit: 25,
+        topics: req.query?.topics,
+      });
+    } catch (err) {
+      req.raw.off('close', onEarlyClose);
+      releaseReservation();
+      releaseGlobalAndIpSlot();
+      throw err;
     }
-    reply.hijack();
+    req.raw.off('close', onEarlyClose);
+    if (abortedEarly || req.raw.destroyed || reply.raw.destroyed) {
+      releaseReservation();
+      releaseGlobalAndIpSlot();
+      return;
+    }
+
     const res = reply.raw;
-    res.writeHead(200, {
-      'content-type': 'text/event-stream; charset=utf-8',
-      'cache-control': 'no-cache, no-transform',
-      connection: 'keep-alive',
-    });
     let cursor = initial.nextCursor;
     let closed = false;
     let hb: ReturnType<typeof setInterval> | null = null;
@@ -239,6 +311,8 @@ export function register(
     const cleanup = () => {
       if (closed) return;
       closed = true;
+      releaseReservation();
+      releaseGlobalAndIpSlot();
       if (hb) clearInterval(hb);
       if (onWake) G.bus.off('agent:wakeup', onWake);
       const bucket = agentSseStreams.get(acctKey);
@@ -251,8 +325,23 @@ export function register(
     let bucket = agentSseStreams.get(acctKey);
     if (!bucket) { bucket = new Set(); agentSseStreams.set(acctKey, bucket); }
     bucket.add(cleanup);
+    releaseReservation();
     req.raw.on('close', cleanup);
     res.on('close', cleanup);
+    try {
+      reply.hijack();
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'private, no-store, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+        'x-content-type-options': 'nosniff',
+        'referrer-policy': 'no-referrer',
+      });
+    } catch {
+      cleanup();
+      return;
+    }
     const safeWrite = (chunk: string) => {
       if (closed || res.writableEnded || res.destroyed) { cleanup(); return false; }
       try {
@@ -267,23 +356,18 @@ export function register(
     const userTv = (req.user as { tv?: number } | undefined)?.tv;
     const tokenExpMs = typeof userExp === 'number' && Number.isFinite(userExp) ? userExp * 1000 : null;
     const isAccountStillAuthorized = async () => {
-      try {
-        const row = (await pool.query(
-          'SELECT status, token_version FROM accounts WHERE id=$1',
-          [sub],
-        )).rows[0] as { status?: string; token_version?: number } | undefined;
-        if (!row || row.status !== 'active') return false;
-        if (userTv !== undefined && Number(row.token_version) !== Number(userTv)) return false;
-        return true;
-      } catch {
-        return false;
-      }
+      const row = await resolveAccountAuth(acctKey);
+      if (!row || row.status !== 'active') return false;
+      if (userTv !== undefined && Number(row.token_version) !== Number(userTv)) return false;
+      return true;
     };
     const writeEvent = (ev: { id?: unknown; topic?: unknown }) => safeWrite(`id: ${ev.id}\nevent: ${ev.topic}\ndata: ${JSON.stringify(ev)}\n\n`);
     if (!safeWrite(': ready\n\n')) return;
     for (const ev of initial.events) { if (!writeEvent(ev)) return; }
     let draining = false;
     let pendingDrain = false;
+    const PAGE_LIMIT = 25;
+    const MAX_DRAIN_PAGES = 20;
     const drain = async () => {
       if (closed || res.writableEnded) return;
       if (draining) { pendingDrain = true; return; }
@@ -291,16 +375,20 @@ export function register(
       try {
         do {
           pendingDrain = false;
-          if (closed || res.writableEnded) return;
-          if (tokenExpMs && Date.now() >= tokenExpMs) { cleanup(); return; }
-          if (!(await isAccountStillAuthorized())) { cleanup(); return; }
-          const page = await Syndicate.readAgentEvents(pool, sub, {
-            after: cursor,
-            limit: 25,
-            topics: req.query?.topics,
-          });
-          cursor = page.nextCursor;
-          for (const ev of page.events) { if (!writeEvent(ev)) return; }
+          for (let pageIdx = 0; pageIdx < MAX_DRAIN_PAGES; pageIdx++) {
+            if (closed || res.writableEnded) return;
+            if (tokenExpMs && Date.now() >= tokenExpMs) { cleanup(); return; }
+            if (!(await isAccountStillAuthorized())) { cleanup(); return; }
+            const page = await Syndicate.readAgentEvents(pool, sub, {
+              after: cursor,
+              limit: PAGE_LIMIT,
+              topics: req.query?.topics,
+            });
+            const prevCursor = cursor;
+            cursor = page.nextCursor;
+            for (const ev of page.events) { if (!writeEvent(ev)) return; }
+            if (page.events.length < PAGE_LIMIT || cursor === prevCursor) break;
+          }
         } while (pendingDrain && !closed && !res.writableEnded);
       } catch { /* stream closed or cursor error */ }
       finally { draining = false; }
@@ -309,6 +397,9 @@ export function register(
       if (!msg?.accountId || msg.accountId === sub) void drain();
     };
     G.bus.on('agent:wakeup', onWake);
+    if (initial.events.length >= PAGE_LIMIT) {
+      void drain();
+    }
     hb = setInterval(() => {
       if (tokenExpMs && Date.now() >= tokenExpMs) { cleanup(); return; }
       void isAccountStillAuthorized().then((ok) => {

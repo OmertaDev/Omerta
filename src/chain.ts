@@ -268,7 +268,7 @@ function toVoucherMessage(row: DomainValue) {
 }
 // Gear class id → on-chain uint256. The game's gear are string ids (MARKET table); the
 // on-chain tokenId is their 1-based index (matches "one tokenId per gear class").
-import { MARKET, BONDS, bondPayout, TAX, withdrawTaxBps, nftTokenId, nftDecode, dayOf, DISTRICTS, GEAR_TOKEN_IDS } from './rules.ts';
+import { MARKET, BONDS, bondPayout, TAX, withdrawTaxBps, nftTokenId, nftDecode, dayOf, DISTRICTS, GEAR_TOKEN_IDS, inHole, jailed, safeHoused, witproActive } from './rules.ts';
 import { earlySurcharge, creditTollBuckets, splitToll } from './tax.ts';
 import { nftKind } from './nft.ts';
 // A car/boat voucher stores `<kind>:<catalogId>:<rarity>:<itemId>` in `gear_id` (no schema change).
@@ -395,6 +395,17 @@ export async function requestWithdraw(
     [accountId],
   )).rows[0];
   if (preBleed) throw new GameError('bleeding', "You're bleeding out — wait for a rescue or the end.");
+  const preCh = (await pool.query(
+    'SELECT id, hole_until, jail_until, safe_until, witpro_until, indicted_at FROM characters WHERE account_id=$1 AND alive LIMIT 1',
+    [accountId],
+  )).rows[0];
+  if (preCh) {
+    if (inHole(preCh)) throw new GameError('hole', "You're in the hole — no withdrawing $OMR from solitary.");
+    if (jailed(preCh)) throw new GameError('jailed', 'No withdrawing $OMR from lockup.');
+    if (safeHoused(preCh)) throw new GameError('safe', "Can't withdraw $OMR from a safehouse — surface first.");
+    if (witproActive(preCh)) throw new GameError('witpro', "Can't withdraw $OMR from witness protection — surface first.");
+    if (preCh.indicted_at) throw new GameError('indicted', 'The Bureau froze your accounts under a federal RICO indictment — resolve your case in The Law before withdrawing $OMR.');
+  }
   await verifyRestrictedOmrRecipient(preTo, opts);
   // THE EXIT TOLL (founder-directed): every withdrawal pays a tax that splits DEV revenue + the
   // community buyback/yield pool (stake_pool — the same pool the 12h buyback funds). The player is
@@ -405,12 +416,25 @@ export async function requestWithdraw(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive FOR UPDATE', [accountId]);
+    const liveCh = (await client.query(
+      'SELECT id, hole_until, jail_until, safe_until, witpro_until, indicted_at, sleep_until FROM characters WHERE account_id=$1 AND alive FOR UPDATE',
+      [accountId],
+    )).rows[0];
+    if (liveCh) {
+      if (inHole(liveCh)) throw new GameError('hole', "You're in the hole — no withdrawing $OMR from solitary.");
+      if (jailed(liveCh)) throw new GameError('jailed', 'No withdrawing $OMR from lockup.');
+      if (safeHoused(liveCh)) throw new GameError('safe', "Can't withdraw $OMR from a safehouse — surface first.");
+      if (witproActive(liveCh)) throw new GameError('witpro', "Can't withdraw $OMR from witness protection — surface first.");
+      if (liveCh.indicted_at) throw new GameError('indicted', 'The Bureau froze your accounts under a federal RICO indictment — resolve your case in The Law before withdrawing $OMR.');
+    }
     await assertNotBleeding(client, accountId);
     const acct = (await client.query('SELECT * FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
     if (!acct) throw new GameError('no_account', 'No such account.');
     if (!acct.minted) throw new GameError('not_minted', 'Mint your character with the current ETH fee or an earned mint credit before withdrawing OMR.');
     const to = resolveLinkedWithdrawAddress(acct, toAddress, 'withdrawing $OMR');
+    if (getAddress(to) !== getAddress(preTo)) {
+      throw new GameError('wallet_changed', 'Linked wallet changed during withdrawal verification — retry.');
+    }
     if (Number(acct.omr) < amt) throw new GameError('omr', 'Not that much $OMR.');
 
     // the flat exit toll + THE EARLY-EXIT SURCHARGE (anti-dump): $OMR younger than the fresh
@@ -440,8 +464,12 @@ export async function requestWithdraw(
     // §10.4 shape: the NET is the burn (it leaves the game on-chain); the toll is two TRANSFERS —
     // tax:dev → the dev_fund bucket, tax:buyback → family_yield_pool (both inside omrBuckets, so
     // conservation nets 0; 'tax:' sits in the vocabulary in neither the mint nor the burn term).
+    const id = uid();
+    if (liveCh?.sleep_until && new Date(liveCh.sleep_until).getTime() > Date.now()) {
+      await client.query('UPDATE characters SET sleep_until=NULL WHERE id=$1', [liveCh.id]);
+    }
     await client.query('UPDATE account_persistent SET omr = omr - $2 WHERE account_id=$1', [accountId, amt]);
-    await ledger(client, { accountId, currency: 'omr', amount: -net, reason: 'withdraw:omr' }); // legal §10.4 burn (leaves the game)
+    await ledger(client, { accountId, currency: 'omr', amount: -net, reason: 'withdraw:omr', counterparty: id }); // legal §10.4 burn (leaves the game)
     if (devCut > 0) await ledger(client, { accountId, currency: 'omr', amount: -devCut, reason: 'tax:dev' });
     if (buyCut > 0) await ledger(client, { accountId, currency: 'omr', amount: -buyCut, reason: 'tax:buyback' });
     await creditTollBuckets(client, devCut, buyCut);
@@ -455,7 +483,6 @@ export async function requestWithdraw(
     const committedRaw = (await client.query(
       "SELECT COALESCE(SUM(amount),0) s FROM vouchers WHERE kind='omr' AND (status='signed' OR claimed_onchain)")).rows[0].s;
     const fits = micros(committedRaw) + micros(net) <= micros(res.funded_omr);
-    const id = uid();
     const row = { id, account_id: accountId, kind: 'omr', amount: net, gear_id: null, nonce, to_address: getAddress(to), deadline };
     let payload: DomainValue = null, status = 'queued';
     if (fits) { payload = JSON.stringify(await signVoucher(row)); status = 'signed'; }
@@ -497,7 +524,7 @@ export async function cancelQueuedWithdraw(pool: DbPool, accountId: DomainValue,
     // reverse the burn (net 0): +withdraw:omr credits the $OMR back — the reclaimExpiredVouchers pattern.
     // Stamp outside the fresh early-exit window so cancelling/reclaiming never resets aged or already-taxed OMR to age 0.
     await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [accountId, Number(v.amount)]);
-    const refundTxId = await ledger(client, { accountId, currency: 'omr', amount: Number(v.amount), reason: 'withdraw:omr' });
+    const refundTxId = await ledger(client, { accountId, currency: 'omr', amount: Number(v.amount), reason: 'withdraw:omr', counterparty: String(voucherId) });
     await client.query('UPDATE transactions SET at = $2 WHERE id = $1', [refundTxId, new Date(0)]);
     await client.query("UPDATE vouchers SET status='cancelled' WHERE id=$1", [voucherId]);
     await client.query('COMMIT');
@@ -621,11 +648,93 @@ export async function requestItemWithdraw(pool: DbPool, accountId: DomainValue, 
   finally { client.release(); }
 }
 
+// Cancel all still-queued $OMR withdrawals for an account inside an active DB transaction,
+// refunding the burned net $OMR with exact §10.4 reversal rows (parity with cancelQueuedWithdrawalsAtDeath).
+// Respects canonical lock order (characters -> accounts -> account_persistent -> chain_reserve -> vouchers).
+export async function cancelQueuedWithdrawalsForAccount(
+  client: PoolClientLike,
+  accountId: DomainValue,
+  { lockReserve = true }: { lockReserve?: boolean } = {},
+): Promise<{ cancelled: number; refunded: number }> {
+  const peek = (await client.query(
+    "SELECT id FROM vouchers WHERE account_id=$1 AND kind='omr' AND status='queued' LIMIT 1",
+    [accountId],
+  )).rows[0];
+  if (!peek) return { cancelled: 0, refunded: 0 };
+  await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId]);
+  if (lockReserve) {
+    await client.query('SELECT id FROM chain_reserve WHERE id=1 FOR UPDATE');
+  }
+  const queued = (await client.query(
+    "SELECT id, amount FROM vouchers WHERE account_id=$1 AND kind='omr' AND status='queued' ORDER BY id ASC FOR UPDATE",
+    [accountId],
+  )).rows;
+  let cancelled = 0;
+  let refunded = 0;
+  for (const v of queued) {
+    const amt = Number(v.amount || 0);
+    await client.query("UPDATE vouchers SET status='cancelled' WHERE id=$1", [v.id]);
+    cancelled++;
+    if (amt > 0) {
+      await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [accountId, amt]);
+      const refundTxId = await ledger(client, {
+        accountId,
+        currency: 'omr',
+        amount: amt,
+        reason: 'withdraw:omr',
+        counterparty: String(v.id),
+      });
+      if (refundTxId) {
+        await client.query('UPDATE transactions SET at = $2 WHERE id = $1', [refundTxId, new Date(0)]);
+      }
+      refunded = round6(refunded + amt);
+    }
+  }
+  return { cancelled, refunded };
+}
+
+async function cancelBannedQueuedWithdrawals(pool: DbPool, accountIds: string[]) {
+  if (!accountIds.length || typeof (pool as DomainValue).connect !== 'function') return 0;
+  let cancelled = 0;
+  for (const accountId of accountIds) {
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      const statusRow = (await c.query('SELECT status FROM accounts WHERE id=$1', [accountId])).rows[0];
+      if (statusRow?.status === 'banned') {
+        const r = await cancelQueuedWithdrawalsForAccount(c, accountId, { lockReserve: true });
+        cancelled += r.cancelled;
+      }
+      await c.query('COMMIT');
+    } catch (e: DomainValue) {
+      await c.query('ROLLBACK').catch(() => {});
+      console.error('drainQueue: failed cancelling banned queued withdrawals for', accountId, e?.code || e?.message || e);
+    } finally {
+      c.release();
+    }
+  }
+  return cancelled;
+}
+
 // Drain the queue FIFO after the Safe funds more reserve (or on a timer). Signs
 // queued OMR vouchers oldest-first while the funded tranche still covers them.
 export async function drainQueue(pool: DbPool, { maxLiveClaimWei = null }: DomainValue = {}) {
+  // Defense-in-depth (R4-H7-010): auto-cancel queued OMR vouchers belonging to banned accounts
+  // in canonical lock order (account_persistent -> chain_reserve -> vouchers) before draining FIFO.
+  if (typeof (pool as DomainValue).query === 'function') {
+    const preBanned = (await pool.query(
+      `SELECT DISTINCT v.account_id
+         FROM vouchers v
+         JOIN accounts a ON a.id = v.account_id
+        WHERE v.kind='omr' AND v.status='queued' AND a.status='banned'`,
+    ).catch(() => ({ rows: [] }))).rows
+      .map((r: DomainValue) => String(r.account_id || ''))
+      .filter(Boolean);
+    if (preBanned.length) await cancelBannedQueuedWithdrawals(pool, preBanned);
+  }
   const client = await pool.connect();
   let signed = 0;
+  const bannedSkipped = new Set<string>();
   try {
     await client.query('BEGIN');
     const res = (await client.query('SELECT * FROM chain_reserve WHERE id=1 FOR UPDATE')).rows[0];
@@ -640,7 +749,23 @@ export async function drainQueue(pool: DbPool, { maxLiveClaimWei = null }: Domai
       return { signed: 0, alert: true, reason: 'physical_claim_backing_unavailable' };
     }
     const queued = (await client.query("SELECT * FROM vouchers WHERE kind='omr' AND status='queued' ORDER BY created_at, nonce")).rows;
-    if (queued.length) {
+    const queuedAccountIds = [...new Set(queued.map((r: DomainValue) => r.account_id).filter(Boolean).map(String))];
+    const bannedAccounts = new Set<string>();
+    if (queuedAccountIds.length) {
+      const ph = queuedAccountIds.map((_, i) => `$${i + 1}`).join(',');
+      const acctRows = (await client.query(`SELECT id, status FROM accounts WHERE id IN (${ph})`, queuedAccountIds)).rows;
+      for (const a of acctRows) {
+        if (a?.status === 'banned' && a.id) bannedAccounts.add(String(a.id));
+      }
+    }
+    const eligibleQueued = queued.filter((row: DomainValue) => {
+      if (row.account_id && bannedAccounts.has(String(row.account_id))) {
+        bannedSkipped.add(String(row.account_id));
+        return false;
+      }
+      return true;
+    });
+    if (eligibleQueued.length) {
       try {
         chainConfig();
         signerAccount();
@@ -652,7 +777,7 @@ export async function drainQueue(pool: DbPool, { maxLiveClaimWei = null }: Domai
         throw err;
       }
     }
-    for (const row of queued) {
+    for (const row of eligibleQueued) {
       const amount = micros(row.amount);
       if (outstanding + amount > funded) break; // FIFO stops at the exact reserve edge
       if (physicalCap != null && (liveOutstanding + amount) * 1_000_000_000_000n > physicalCap) break;
@@ -664,9 +789,12 @@ export async function drainQueue(pool: DbPool, { maxLiveClaimWei = null }: Domai
       outstanding += amount; liveOutstanding += amount; signed++;
     }
     await client.query('COMMIT');
-    return { signed };
   } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
+  if (bannedSkipped.size) {
+    await cancelBannedQueuedWithdrawals(pool, [...bannedSkipped]);
+  }
+  return { signed };
 }
 
 // Atomically credit chain_reserve.funded_omr inside an active DB transaction.
@@ -713,6 +841,7 @@ export async function recordOmrDeposit(pool: DbPool, { ref, sender, amountWei, t
   let booked = 0, accountId: DomainValue = null, parked = false, duplicate = false;
   try {
     await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('wallet_link:' || LOWER($1::text)))", [addr]);
     const seen = (await client.query('SELECT id, account_id, amount, real FROM omr_deposits WHERE ref=$1', [key])).rows[0];
     if (seen) {
       await client.query('COMMIT');
@@ -778,8 +907,10 @@ export async function recordOmrDeposit(pool: DbPool, { ref, sender, amountWei, t
       [addr],
     )).rows[0];
     if (linked) {
-      await reconcileOmrDeposits(pool, linked.account_id, addr);
-      return { recorded: true, parked: false, accountId: linked.account_id, amount: booked, real };
+      const rec = await reconcileOmrDeposits(pool, linked.account_id, addr);
+      if (rec.attributed > 0) {
+        return { recorded: true, parked: false, accountId: linked.account_id, amount: booked, real };
+      }
     }
     return { recorded: true, parked: true, accountId: null, amount: booked, real };
   }
@@ -789,13 +920,18 @@ export async function recordOmrDeposit(pool: DbPool, { ref, sender, amountWei, t
 
 // Reconcile any real on-chain $OMR custody deposits parked while this wallet was unlinked.
 export async function reconcileOmrDeposits(pool: DbPool, accountId: DomainValue, address: DomainValue) {
-  if (!address || !isAddress(String(address))) return { credited: 0, omr: 0 };
+  if (!address || !isAddress(String(address))) return { credited: 0, omr: 0, attributed: 0 };
   const addr = getAddress(String(address));
   const client = await pool.connect();
-  let credited = 0, totalOmr = 0;
+  let credited = 0, totalOmr = 0, attributed = 0;
   try {
     await client.query('BEGIN');
-    await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId]);
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('wallet_link:' || LOWER($1::text)))", [addr]);
+    const acct = (await client.query('SELECT wallet_address FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
+    if (!acct?.wallet_address || String(acct.wallet_address).toLowerCase() !== addr.toLowerCase()) {
+      await client.query('ROLLBACK');
+      return { credited: 0, omr: 0, attributed: 0 };
+    }
     const parkedRows = (await client.query(
       'SELECT id, ref, amount, real FROM omr_deposits WHERE account_id IS NULL AND LOWER(sender_address)=LOWER($1) FOR UPDATE',
       [addr],
@@ -803,6 +939,7 @@ export async function reconcileOmrDeposits(pool: DbPool, accountId: DomainValue,
     for (const row of parkedRows) {
       const amt = row.real ? Number(row.amount) : 0;
       await client.query('UPDATE omr_deposits SET account_id=$2 WHERE id=$1', [row.id, accountId]);
+      attributed++;
       if (amt > 0) {
         await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [accountId, amt]);
         await ledger(client, { accountId, currency: 'omr', amount: amt, reason: 'omr:deposit', counterparty: row.ref });
@@ -815,7 +952,7 @@ export async function reconcileOmrDeposits(pool: DbPool, accountId: DomainValue,
   } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
   finally { client.release(); }
   if (totalOmr > 0) await drainQueue(pool);
-  return { credited, omr: totalOmr };
+  return { credited, omr: totalOmr, attributed };
 }
 
 export async function sweepUncreditedOmrDeposits(pool: DbPool) {
@@ -953,7 +1090,7 @@ export async function reclaimExpiredVouchers(pool: DbPool, reader = undefined) {
         if (!cur || cur.status !== 'signed' || cur.claimed_onchain) { await client.query('ROLLBACK'); continue; }
         if (v.kind === 'omr') {
           await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [v.account_id, Number(v.amount)]);
-          const refundTxId = await ledger(client, { accountId: v.account_id, currency: 'omr', amount: Number(v.amount), reason: 'withdraw:omr' }); // reverses the burn (net 0)
+          const refundTxId = await ledger(client, { accountId: v.account_id, currency: 'omr', amount: Number(v.amount), reason: 'withdraw:omr', counterparty: String(v.id) }); // reverses the burn (net 0)
           await client.query('UPDATE transactions SET at = $2 WHERE id = $1', [refundTxId, new Date(0)]);
           omrReclaimed += Number(v.amount);
         } else if (v.kind === 'car' || v.kind === 'boat') {
@@ -1474,6 +1611,7 @@ export async function recordDeedTransfer(pool: DbPool, { tokenId, to, from, bloc
     || !/^\d+$/.test(String(blockNumber)) || !/^\d+$/.test(String(logIndex)))) {
     throw new Error('Street Deed Transfer log position is invalid.');
   }
+  const isMint = !from || String(from).toLowerCase() === '0x0000000000000000000000000000000000000000';
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -1484,6 +1622,24 @@ export async function recordDeedTransfer(pool: DbPool, { tokenId, to, from, bloc
       "SELECT * FROM street_deeds WHERE onchain_token_id=$1 AND account_id LIKE 'onchain:%' FOR UPDATE",
       [String(tokenId)])).rows[0];
     if (!cur) {
+      // Defense-in-depth (R4-H5-002): if a mint Transfer(0x0 -> recipient) arrives while the deed is
+      // still State-2 with an active signed extraction voucher for that exact recipient, Extracted
+      // indexing has not run yet — fail retryably so the watcher holds its cursor instead of dropping
+      // the mint and secondary transfers permanently. Delayed non-mint transfers from a prior life still
+      // return { changed: false } without mutating the State-2 row.
+      if (isMint) {
+        const pendingExtract = (await client.query(
+          `SELECT 1 FROM street_deeds sd
+             JOIN vouchers v ON v.kind='deed' AND v.gear_id=sd.onchain_token_id
+            WHERE sd.onchain_token_id=$1 AND sd.account_id NOT LIKE 'onchain:%'
+              AND v.status='signed' AND NOT v.claimed_onchain AND lower(v.to_address)=$2
+            LIMIT 1`,
+          [String(tokenId), owner],
+        )).rows[0];
+        if (pendingExtract) {
+          throw new Error('Street Deed Extracted provenance is pending; retry this Transfer after extraction indexing.');
+        }
+      }
       await client.query('COMMIT');
       return { changed: false };
     }
@@ -1498,9 +1654,34 @@ export async function recordDeedTransfer(pool: DbPool, { tokenId, to, from, bloc
     }
     const row = String(cur.onchain_owner || '').toLowerCase() !== owner ? cur : null;
     if (row) {
+      // R4-H5-009: preserve ownership_since_day on initial self-extraction mint (from 0x0,
+      // onchain_owner NULL, recipient matches extractor's linked wallet) so extracting an upgraded
+      // Street Deed does not zero its effectiveBonusBps for the active and next 7-day broker epoch.
+      let preserveOwnershipDay = false;
+      if (isMint && cur.onchain_owner == null && cur.extracted_by_account) {
+        const extractorAcct = (await client.query(
+          'SELECT wallet_address FROM account_persistent WHERE account_id=$1',
+          [cur.extracted_by_account],
+        )).rows[0];
+        if (extractorAcct?.wallet_address && String(extractorAcct.wallet_address).toLowerCase() === owner) {
+          preserveOwnershipDay = true;
+        }
+      }
       await client.query(`UPDATE city_home_activities SET status='closed',close_reason='ownership_changed',closed_at=now()
         WHERE home_key=$1 AND authority_token=$2 AND status='open'`, [row.name_lc, row.home_authority_token]);
-      if (positioned && hasWatermarkCols) {
+      if (preserveOwnershipDay) {
+        if (positioned && hasWatermarkCols) {
+          await client.query(
+            "UPDATE street_deeds SET onchain_owner=$2, home_authority_token=$3, last_transfer_block=$4, last_transfer_log_index=$5 WHERE onchain_token_id=$1 AND account_id LIKE 'onchain:%'",
+            [String(tokenId), owner, uid(), String(blockNumber), String(logIndex)],
+          );
+        } else {
+          await client.query(
+            "UPDATE street_deeds SET onchain_owner=$2, home_authority_token=$3 WHERE onchain_token_id=$1 AND account_id LIKE 'onchain:%'",
+            [String(tokenId), owner, uid()],
+          );
+        }
+      } else if (positioned && hasWatermarkCols) {
         await client.query(
           "UPDATE street_deeds SET onchain_owner=$2, ownership_since_day=$3, home_authority_token=$4, last_transfer_block=$5, last_transfer_log_index=$6 WHERE onchain_token_id=$1 AND account_id LIKE 'onchain:%'",
           [String(tokenId), owner, dayOf() + 1, uid(), String(blockNumber), String(logIndex)],
@@ -1519,7 +1700,6 @@ export async function recordDeedTransfer(pool: DbPool, { tokenId, to, from, bloc
     }
     // a genuine SECONDARY move (not the mint — the mint has no prior owner recorded) goes on the
     // public record: provenance is the deed's value, and a sale is part of its story
-    const isMint = !from || String(from).toLowerCase() === '0x0000000000000000000000000000000000000000';
     if (row && !isMint) {
       const { recordDeedEvent } = await import('./deeds.ts');
       await recordDeedEvent(client, row.account_id, 'sold', 'the deed changed hands on-chain');
@@ -1985,6 +2165,7 @@ export async function walletVerify(pool: DbPool, accountId: DomainValue, address
   try {
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('wallet_link:' || LOWER($1::text)))", [addr]);
+    await client.query('SELECT wallet_address FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId]);
     const taken = (await client.query(
       'SELECT account_id FROM account_persistent WHERE lower(wallet_address)=lower($1) AND account_id<>$2',
       [addr, accountId],

@@ -78,10 +78,43 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeSocketsOnKi
   // ── Bounties & Sabotage Contracts ──
   app.post('/v1/streets/:targetId/bounty', { preHandler: auth }, async (req) => {
     const sub = subOf(req);
+    const rawHooks = bountyRefundLockHooks(req.params.targetId, req.body?.kind, sub) as {
+      beforeCharacterLock?: (client: PoolClientLike) => Promise<unknown>;
+      prelockedCharIds?: Set<string> | null;
+    };
+    const hasNativeSet = Boolean(rawHooks && Object.prototype.hasOwnProperty.call(rawHooks, 'prelockedCharIds'));
+    let localPrelocked: Set<string> | null = null;
+    const hooks = hasNativeSet
+      ? rawHooks
+      : {
+          beforeCharacterLock: async (client: PoolClientLike) => {
+            const rawKind = req.body?.kind;
+            if (rawKind != null && rawKind !== 'kill' && rawKind !== 'hospitalize') {
+              localPrelocked = new Set<string>();
+              return;
+            }
+            const kind = rawKind || 'kill';
+            const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [sub])).rows[0];
+            const prePot = (await client.query(
+              'SELECT expires_at FROM bounties WHERE target_character=$1 AND kind=$2',
+              [req.params.targetId, kind],
+            )).rows[0];
+            const funderIds = prePot && prePot.expires_at && new Date(prePot.expires_at).getTime() <= Date.now() + 5000
+              ? (await client.query(
+                "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang AND contributor <> 'HOUSE'",
+                [req.params.targetId, kind],
+              )).rows.map((r: { contributor?: unknown }) => String(r.contributor))
+              : [];
+            const ids = [...new Set([meRow?.id, ...funderIds].filter(Boolean).map(String))].sort();
+            for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+            localPrelocked = new Set(ids);
+          },
+        };
     return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.postBounty(ch, req.params.targetId, req.body?.amount, client, h,
       { kind: req.body?.kind, reason: req.body?.reason, hours: req.body?.hours, anon: req.body?.anon,
-        hitman: req.body?.hitman, exclusiveHours: req.body?.exclusiveHours }),
-    bountyRefundLockHooks(req.params.targetId, req.body?.kind, sub));
+        hitman: req.body?.hitman, exclusiveHours: req.body?.exclusiveHours,
+        prelockedCharIds: hasNativeSet ? (rawHooks.prelockedCharIds || null) : localPrelocked }),
+    hooks);
   });
   app.get('/v1/contracts', { preHandler: auth }, async () => ({ contracts: await S.listContracts(pool) }));
   app.post('/v1/contracts/peek', { preHandler: auth }, async (req) =>
@@ -90,18 +123,27 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeSocketsOnKi
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.cancelBounty(ch, req.params.targetId, req.params.kind, client, h)));
   app.post('/v1/contracts/:kind/buyout', { preHandler: auth }, async (req) => {
     const sub = subOf(req);
-    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.buyoutContract(ch, req.params.kind, client, h), {
+    let prelockedCharIds: Set<string> | null = null;
+    return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+      S.buyoutContract(ch, req.params.kind, client, h, { prelockedCharIds }), {
       beforeCharacterLock: async (client: PoolClientLike) => {
         const k = req.params.kind || 'kill';
-        if (k !== 'kill' && k !== 'hospitalize') return;
+        if (k !== 'kill' && k !== 'hospitalize') {
+          prelockedCharIds = new Set<string>();
+          return;
+        }
         const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [sub])).rows[0];
-        if (!meRow) return;
+        if (!meRow) {
+          prelockedCharIds = new Set<string>();
+          return;
+        }
         const funderRows = (await client.query(
           "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang AND contributor <> 'HOUSE'",
           [meRow.id, k],
         )).rows;
         const ids = [...new Set([meRow.id, ...funderRows.map((r) => r.contributor)].filter(Boolean).map(String))].sort();
         for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+        prelockedCharIds = new Set(ids);
       },
     });
   });

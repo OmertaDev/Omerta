@@ -2,7 +2,8 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 // THE LEDGER — the Season Pass reward track (design omerta-eth-store-design.md deferred item). A
 import { GameError, ledger, deadlockToRetry } from './game.ts';
 import { drainQueue, fundReserveInTx } from './chain.ts';
-import { PASS, passClaimMs, passActive, passPrestigeOf, levelOf, assetEnergyCap, energyCapOf, ladderFx, coolLeft, coolWait, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
+import { PASS, passClaimMs, passActive, passPrestigeOf, coolLeft, coolWait, jailed, hospitalized, safeHoused, witproActive } from './rules.ts';
+import { maxEnergyOf } from './estate.ts';
 
 const round6 = (x: DomainValue) => Math.round(x * 1e6) / 1e6;
 const floor6 = (x: DomainValue) => {
@@ -64,7 +65,7 @@ export async function claimPass(ch: CharacterRecord, client: PoolClientLike, h: 
   if (r.title) { ch.title = r.title; granted.title = r.title; }                          // status (character title slot)
   if (r.respawnTokens) { a.respawn_tokens = Number(a.respawn_tokens || 0) + r.respawnTokens; granted.respawnTokens = r.respawnTokens; } // account (persistAccount commits)
   if (r.energy) {                                                                          // consumable (not §10.4)
-    const maxE = energyCapOf(levelOf(Number(ch.respect)), assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(a, 'energy'));
+    const maxE = maxEnergyOf(ch, a, h.owned);
     ch.energy = Math.max(Number(ch.energy || 0), maxE); granted.energy = ch.energy;
   }
   const owe = r.omr || 0, nt = tier + 1;

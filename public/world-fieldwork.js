@@ -86,7 +86,14 @@
         const lid = String(item.id || '');
         const qty = Number(item.qty ?? item.quantity ?? 1);
         const price = Number(item.price ?? item.totalPrice ?? item.unitPrice ?? 0);
-        const isMine = Boolean(item.mine || (item.sellerCharacterId && item.sellerCharacterId === characterId) || (item.seller && item.seller === options.character?.name));
+        const myAccountId = options.accountId || options.character?.accountId || null;
+        const isMine = Boolean(
+          item.mine
+          || (item.sellerAccountId && myAccountId && String(item.sellerAccountId) === String(myAccountId))
+          || (item.sellerId && characterId && String(item.sellerId) === String(characterId))
+          || (item.sellerCharacterId && characterId && String(item.sellerCharacterId) === String(characterId))
+          || (item.seller && options.character?.name && item.seller === options.character.name)
+        );
         const matName = item.title || words(item.templateId || item.itemId || 'Material');
         const actObj = lid ? (isMine
           ? { method: 'POST', path: '/v1/market/wg/' + encodeURIComponent(lid) + '/cancel', body: {}, available: true, label: 'Cancel Listing', consequence: 'Removes this listing and returns the escrowed material to your account inventory.' }

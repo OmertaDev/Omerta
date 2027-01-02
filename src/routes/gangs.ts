@@ -196,6 +196,14 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
     if (meRow.role !== 'boss' && meRow.role !== 'underboss') {
       throw new G.GameError('rank', 'Only the boss or underboss can issue a family stipend.');
     }
+    const rawAmount = req.body?.amount;
+    if (
+      (typeof rawAmount !== 'number' && typeof rawAmount !== 'string')
+      || (typeof rawAmount === 'number' && !Number.isFinite(rawAmount))
+      || (typeof rawAmount === 'string' && !/^\s*[+-]?\d+(?:\.\d+)?\s*$/.test(rawAmount))
+    ) {
+      throw new G.GameError('amount', 'Invalid $OMR stipend amount.');
+    }
     if (!targetId || targetId === String(meRow.id)) {
       return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {
         assertGangRouteActor(ch, 'issue a family stipend');
@@ -247,9 +255,10 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
   // ── Family contracts & vanity ──
   app.post('/v1/gangs/contract/:targetId', { preHandler: auth }, async (req) => {
     const sub = subOf(req);
+    const hooks = bountyRefundLockHooks(req.params.targetId, req.body?.kind, sub) as Record<string, unknown> & { prelockedCharIds?: Set<string> };
     return G.withCharacter(pool, sub, (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.postFamilyContract(ch, req.params.targetId, req.body?.amount, client, h,
-      { kind: req.body?.kind, reason: req.body?.reason, hours: req.body?.hours, anon: req.body?.anon }),
-    bountyRefundLockHooks(req.params.targetId, req.body?.kind, sub));
+      { kind: req.body?.kind, reason: req.body?.reason, hours: req.body?.hours, anon: req.body?.anon, prelockedCharIds: hooks.prelockedCharIds || null }),
+    hooks);
   });
   app.post('/v1/gangs/contract/:targetId/:kind/cancel', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => {

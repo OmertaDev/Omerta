@@ -197,6 +197,30 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
     }
   }
   if (!c) return null;
+  // R4-H9-004: Pre-lock distinct account_persistent rows in sorted account_id ASC order immediately
+  // after characters (canonical: characters -> account_persistent -> districts -> gangs -> loans)
+  // so OMR collateral returns never invert account_persistent -> loans with withCharacter loan routes.
+  const acctIdsToLock = [...new Set([
+    ...(c.account_id ? [String(c.account_id)] : []),
+    ...[...lockedChars.values()]
+      .map((cr) => (cr?.account_id ? String(cr.account_id) : ''))
+      .filter(Boolean),
+  ])].sort();
+  const lockedAccounts = new Set<string>();
+  for (const aid of acctIdsToLock) {
+    await client.query('SELECT 1 FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
+    lockedAccounts.add(aid);
+  }
+  const safeNotify = async (sp: string, targetId: DomainValue, type: string, payload: DomainValue) => {
+    await client.query(`SAVEPOINT ${sp}`);
+    try {
+      await notify(client, targetId, type, payload);
+      await client.query(`RELEASE SAVEPOINT ${sp}`);
+    } catch {
+      await client.query(`ROLLBACK TO SAVEPOINT ${sp}`).catch(() => {});
+      await client.query(`RELEASE SAVEPOINT ${sp}`).catch(() => {});
+    }
+  };
   if (opts && typeof opts === 'object' && opts.skipActiveLender) {
     const activeLent = (await client.query(
       "SELECT id FROM loans WHERE lender_character=$1 AND status='active' FOR UPDATE",
@@ -357,7 +381,7 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
           await client.query('UPDATE characters SET cash = cash + $2 WHERE id=$1', [ts.poster_character, rew]);
           await ledger(client, { characterId: ts.poster_character, currency: 'cash', amount: rew, reason: 'sabotage:refund', counterparty: ts.id });
         }
-        await notify(client, ts.poster_character, 'sabotage_refunded', { contractId: ts.id, reward: rew, reason: 'target_gone' }).catch(() => {});
+        await safeNotify('retire_sab_notify', ts.poster_character, 'sabotage_refunded', { contractId: ts.id, reward: rew, reason: 'target_gone' });
         continue;
       }
       if (rew > 0) {
@@ -495,13 +519,15 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
       }
       const bAcct = lockedChars.get(bKey);
       if (bAcct?.account_id) {
-        await client.query('SELECT 1 FROM account_persistent WHERE account_id=$1 FOR UPDATE', [bAcct.account_id]);
+        if (!lockedAccounts.has(String(bAcct.account_id))) {
+          throw new GameError('contention', 'Borrower account shifted before retire lock — retry.');
+        }
         await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [bAcct.account_id, pomr]);
         await ledger(client, { accountId: bAcct.account_id, currency: 'omr', amount: pomr, reason: 'loan:pledge:return', counterparty: charId });
       }
     }
     await client.query('DELETE FROM loans WHERE id=$1', [l.id]);
-    if (l.borrower_character) await notify(client, l.borrower_character, 'loan_voided', { reason: 'lender_gone' }).catch(() => {});
+    if (l.borrower_character) await safeNotify('retire_loan_notify', l.borrower_character, 'loan_voided', { reason: 'lender_gone' });
   }
   let held = Number(c.cash) + Number(c.bank) + reclaimed;
   const activeBorrows = (await client.query(
@@ -527,12 +553,12 @@ export async function retireResident(client: PoolClientLike, charId: DomainValue
           await client.query(
             'INSERT INTO transactions (id, character_id, currency, amount, reason, counterparty) VALUES ($1,$2,$3,$4,$5,$6)',
             [uid(), lender.id, 'cash', pay, 'loan:repay', charId]);
-          await notify(client, lender.id, 'loan_repaid', { by: c.name, amount: pay }).catch(() => {});
+          await safeNotify('retire_borrow_notify', lender.id, 'loan_repaid', { by: c.name, amount: pay });
         } else {
-          await notify(client, lender.id, 'loan_voided', { reason: 'borrower_gone' }).catch(() => {});
+          await safeNotify('retire_borrow_notify', lender.id, 'loan_voided', { reason: 'borrower_gone' });
         }
       } else {
-        await notify(client, l.lender_character, 'loan_voided', { reason: 'borrower_gone' }).catch(() => {});
+        await safeNotify('retire_borrow_notify', l.lender_character, 'loan_voided', { reason: 'borrower_gone' });
       }
     }
     await client.query('DELETE FROM loans WHERE id=$1', [l.id]);
@@ -1422,7 +1448,14 @@ export async function settleResidentBorrowerLoans(pool: DbPool) {
       await ledger(client, { characterId: borrower.id, currency: 'cash', amount: -owed, reason: 'loan:repay', counterparty: lender.id });
       await ledger(client, { characterId: lender.id, currency: 'cash', amount: toLender, reason: 'loan:repay', counterparty: borrower.id });
       await payVig(client, ledger, vig);
-      await notify(client, lender.id, 'loan_repaid', { by: 'a local operator', amount: toLender }).catch(() => {});
+      await client.query('SAVEPOINT npc_repay_notify');
+      try {
+        await notify(client, lender.id, 'loan_repaid', { by: 'a local operator', amount: toLender });
+        await client.query('RELEASE SAVEPOINT npc_repay_notify');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT npc_repay_notify').catch(() => {});
+        await client.query('RELEASE SAVEPOINT npc_repay_notify').catch(() => {});
+      }
       await client.query('COMMIT');
       repaid++;
     } catch {
@@ -1514,7 +1547,14 @@ export async function settleResidentSpeakeasyRounds(pool: DbPool) {
         );
       }
       await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [tax]);
-      await notify(client, owner.id, 'speakeasy_round', { from: patron.name, round: round.name, net }).catch(() => {});
+      await client.query('SAVEPOINT npc_speak_notify');
+      try {
+        await notify(client, owner.id, 'speakeasy_round', { from: patron.name, round: round.name, net });
+        await client.query('RELEASE SAVEPOINT npc_speak_notify');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT npc_speak_notify').catch(() => {});
+        await client.query('RELEASE SAVEPOINT npc_speak_notify').catch(() => {});
+      }
       await client.query('COMMIT');
       bought++;
     } catch {

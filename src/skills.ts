@@ -1,7 +1,8 @@
 import type { ActionContext, CharacterRecord, DomainRow, DomainValue, OwnedState, PoolClientLike } from './types.ts';
 // SKILLS & SPECIALIZATIONS (design: omerta-skills-design.md). The character BUILD layer: three
 import { GameError, trunkCap } from './game.ts';
-import { SKILLS, skillOf, activeOf, ultimateOf, grandmasteriesFor, activeCdFor, tier2ActivesList, tier2ActiveOf, energyCapOf, nerveCapOf, ladderFx, levelOf, assetEnergyCap, M8, jailed, hospitalized, safeHoused, witproActive, usd, coolLeft, coolWait } from './rules.ts';
+import { SKILLS, skillOf, activeOf, ultimateOf, grandmasteriesFor, activeCdFor, tier2ActivesList, tier2ActiveOf, nerveCapOf, ladderFx, levelOf, M8, jailed, hospitalized, safeHoused, witproActive, usd, coolLeft, coolWait } from './rules.ts';
+import { maxEnergyOf } from './estate.ts';
 import { spendOmr } from './vanity.ts';
 import { claimFirst } from './firsts.ts';
 
@@ -73,7 +74,7 @@ export async function useActive(ch: CharacterRecord, abilityId: DomainValue, cli
   if (safeHoused(ch)) throw new GameError('safe', "No firing active abilities while you're to ground — surface first.");
   if (witproActive(ch)) throw new GameError('witpro', 'No firing active abilities under witness protection.');
   const lvl = levelOf(Number(ch.respect));
-  const energyMax = energyCapOf(lvl, assetEnergyCap(h.owned?.assets || []), h.owned?.disciplines, ladderFx(h.acct, 'energy'));
+  const energyMax = maxEnergyOf(ch, h.acct, h.owned);
   const nerveMax = nerveCapOf(lvl, h.owned?.disciplines, ladderFx(h.acct, 'nerve')) + (h.owned?.curator100?.has?.('crimes') ? 2 : 0);
   const result: DomainRow = {};
   if (t2) {

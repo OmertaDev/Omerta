@@ -475,6 +475,7 @@ export async function fundLoanHouse(db: DomainValue, amount: DomainValue) {
 
 export async function offerLoan(ch: CharacterRecord, body: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (jailed(ch)) throw new GameError('jailed', 'No running your book from a cell.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before running your book.");
   if (safeHoused(ch)) throw new GameError('safe', 'No fronting money from a safehouse — come out first.');
   if (witproActive(ch)) throw new GameError('witpro', "You're in protective custody — no running your book under marshal cover.");
   const amount = parseStrictInt(body?.amount);
@@ -689,7 +690,13 @@ export async function fundLoanRequest(lender: CharacterRecord, borrower: Charact
   await h.ledger(client, { characterId: lender.id, currency: 'cash', amount: -principal, reason: 'loan:offer', counterparty: borrower.id });
   await h.ledger(client, { characterId: borrower.id, currency: 'cash', amount: principal, reason: 'loan:take', counterparty: lender.id });
   await h.notify(client, borrower.id, 'loan_taken', { by: lender.name, principal, collateral: !!reqRow.collateral_car_id, pledgedOmr: pledgeOmr });
-  try { await bumpMastery(client, h, lender, 'commerce', 'loan_fund'); } catch { /* non-blocking trade XP */ }
+  await client.query('SAVEPOINT loan_fund_mastery');
+  try {
+    await bumpMastery(client, h, lender, 'commerce', 'loan_fund');
+    await client.query('RELEASE SAVEPOINT loan_fund_mastery');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT loan_fund_mastery').catch(() => {});
+  }
   await h.track(client, lender.account_id, 'loan_request_fund', { principal, collateral: !!reqRow.collateral_car_id, pledgedOmr: pledgeOmr });
   return {
     ok: true,
@@ -750,6 +757,7 @@ export async function takeLoan(ch: CharacterRecord, loanId: DomainValue, carId: 
   }
   if (loan.offered_to && loan.offered_to !== ch.id) throw new GameError('directed', 'That offer is spoken for — it names another borrower.');
   if (ch.welsher || Number(ch.welsher_debt || 0) > 0) throw new GameError('welsher', 'Nobody lends to a welsher. Square your name first.');
+  if (hospitalized(ch)) throw new GameError('hosp', "You're laid up under the Doc's care — recover before borrowing on the street.");
   const active = Number((await client.query("SELECT COUNT(*) n FROM loans WHERE borrower_character=$1 AND status='active'", [ch.id])).rows[0].n);
   if (active >= LOAN.MAX_ACTIVE) throw new GameError('maxed', 'Clear the debt you have before taking another.');
   let pledgedCar: DomainValue = null;
@@ -811,9 +819,50 @@ export async function repayLoan(ch: CharacterRecord, lender: DomainValue, loanId
   const loan = (await client.query('SELECT * FROM loans WHERE id=$1 FOR UPDATE', [loanId])).rows[0];
   if (!loan || loan.status !== 'active') throw new GameError('no_loan', 'No such debt to square.');
   if (loan.borrower_character !== ch.id) throw new GameError('not_yours', 'That debt isn’t yours.');
-  if (loan.lender_character !== lender.id) throw new GameError('mismatch', 'The book doesn’t match.');
   const owed = loanOwed(loan.principal, loan.rate);
   if (Number(ch.cash) < owed) throw new GameError('cash', `Squaring it takes ${usd(owed)} in pocket.`);
+
+  // R4-H7-011: When the lender was banned (or died leaving an orphaned active loan), let the innocent living borrower
+  // square their debt into street_tax and reclaim pledged collateral instead of permanently soft-locking with 400 no_target.
+  if (!lender) {
+    const lenderRow = loan.lender_character && loan.lender_character !== 'HOUSE'
+      ? (await client.query(
+        `SELECT c.id, c.alive, COALESCE(a.status, 'active') AS account_status
+           FROM characters c
+           LEFT JOIN accounts a ON a.id = c.account_id
+          WHERE c.id=$1`,
+        [loan.lender_character],
+      )).rows[0]
+      : null;
+    const lenderUnavailable = !lenderRow || !lenderRow.alive || lenderRow.account_status === 'banned';
+    if (!lenderUnavailable) throw new GameError('contention', 'The lender state changed — retry repaying.');
+    ch.cash = Number(ch.cash) - owed;
+    await bumpHonor(client, ch, HONOR.REPAY);
+    await client.query("UPDATE loans SET status='repaid', for_sale=NULL WHERE id=$1", [loanId]);
+    if (loan.collateral_car) {
+      await client.query('UPDATE cars SET pledged=false WHERE id=$1', [loan.collateral_car]);
+      const c = (h.owned.cars || []).find((x: DomainValue) => x.id === loan.collateral_car);
+      if (c) c.pledged = false;
+    }
+    const pledgeBack = Math.floor(Number(loan.collateral_omr) || 0);
+    if (pledgeBack > 0) {
+      h.acct.omr = Number(h.acct.omr) + pledgeBack;
+      await h.ledger(client, { accountId: ch.account_id, currency: 'omr', amount: pledgeBack, reason: 'loan:pledge:return', counterparty: loan.lender_character });
+    }
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -owed, reason: 'loan:repay', counterparty: loan.lender_character });
+    await client.query('UPDATE street_tax SET pool = pool + $1 WHERE id=1', [owed]);
+    await client.query('SAVEPOINT loan_repay_house_mastery');
+    try {
+      await bumpMastery(client, h, ch, 'commerce', 'loan_repay');
+      await client.query('RELEASE SAVEPOINT loan_repay_house_mastery');
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT loan_repay_house_mastery').catch(() => {});
+    }
+    await h.track(client, ch.account_id, 'loan_repay', { paid: owed, vig: owed, settledToHouse: true });
+    return { ok: true, paid: owed, toLender: 0, vig: owed, pledgeReturned: pledgeBack, settledToHouse: true };
+  }
+
+  if (loan.lender_character !== lender.id) throw new GameError('mismatch', 'The book doesn’t match.');
   const baseVig = loanVig(owed);
   const vig = loan.inherited ? baseVig + Math.floor((owed - baseVig) * 0.75) : baseVig;
   const toLender = owed - vig;
@@ -834,7 +883,13 @@ export async function repayLoan(ch: CharacterRecord, lender: DomainValue, loanId
   await h.ledger(client, { characterId: lender.id, currency: 'cash', amount: toLender, reason: 'loan:repay', counterparty: ch.id });
   await payVig(client, h.ledger, vig); // step 5: the vig splits — half → the buyback pool, half → the house window
   await h.notify(client, lender.id, 'loan_repaid', { by: ch.name, amount: toLender });
-  try { await bumpMastery(client, h, ch, 'commerce', 'loan_repay'); } catch { /* non-blocking trade XP */ }
+  await client.query('SAVEPOINT loan_repay_mastery');
+  try {
+    await bumpMastery(client, h, ch, 'commerce', 'loan_repay');
+    await client.query('RELEASE SAVEPOINT loan_repay_mastery');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT loan_repay_mastery').catch(() => {});
+  }
   await h.track(client, ch.account_id, 'loan_repay', { paid: owed, vig });
   return { ok: true, paid: owed, toLender, vig, pledgeReturned: pledgeBack };
 }
@@ -847,9 +902,63 @@ export async function collectLoan(ch: CharacterRecord, borrower: DomainValue, lo
   const loan = (await client.query('SELECT * FROM loans WHERE id=$1 FOR UPDATE', [loanId])).rows[0];
   if (!loan || loan.status !== 'active') throw new GameError('no_loan', 'No such debt to collect.');
   if (loan.lender_character !== ch.id) throw new GameError('not_yours', 'That’s not your book.');
-  if (loan.borrower_character !== borrower.id) throw new GameError('mismatch', 'The book doesn’t match.');
   if (new Date(loan.due_at) > new Date()) throw new GameError('not_due', 'The debt isn’t due yet — give them their time.');
   const owed = loanOwed(loan.principal, loan.rate);
+
+  // R4-H7-011 & R4-H9-003: When the borrower was banned (or dead), allow the living lender to close the overdue book
+  // cleanly without 400 no_target, while NEVER transferring banned borrower cash, cars, or $OMR to accomplice lenders.
+  if (!borrower) {
+    const bRow = loan.borrower_character
+      ? (await client.query(
+        `SELECT c.id, c.alive, c.account_id, COALESCE(a.status, 'active') AS account_status
+           FROM characters c
+           LEFT JOIN accounts a ON a.id = c.account_id
+          WHERE c.id=$1`,
+        [loan.borrower_character],
+      )).rows[0]
+      : null;
+    const borrowerUnavailable = !bRow || !bRow.alive || bRow.account_status === 'banned';
+    if (!borrowerUnavailable) throw new GameError('contention', 'The borrower state changed — retry collecting.');
+    let carImpounded = false;
+    if (loan.collateral_car) {
+      const carRow = (await client.query(
+        'SELECT id, minted_onchain FROM cars WHERE id=$1 FOR UPDATE',
+        [loan.collateral_car],
+      )).rows[0];
+      if (carRow) {
+        if (!carRow.minted_onchain) {
+          await client.query('DELETE FROM cars WHERE id=$1', [carRow.id]);
+          await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [loan.borrower_character, carRow.id]);
+          await h.ledger(client, { characterId: null, currency: 'cash', amount: 0, reason: 'fence', counterparty: loan.borrower_character });
+        } else {
+          await client.query('UPDATE cars SET pledged=false WHERE id=$1', [carRow.id]);
+        }
+        carImpounded = true;
+      }
+    }
+    const rawOmrSeized = Math.floor(Number(loan.collateral_omr) || 0);
+    if (rawOmrSeized > 0) {
+      const burnAcctId = bRow?.account_id || ch.account_id;
+      await h.ledger(client, { accountId: burnAcctId, currency: 'omr', amount: rawOmrSeized, reason: 'loan:seize:omr', counterparty: ch.id });
+      await h.ledger(client, { accountId: burnAcctId, currency: 'omr', amount: -rawOmrSeized, reason: 'death:duty', counterparty: ch.id });
+    }
+    await client.query("UPDATE loans SET status='collected', for_sale=NULL WHERE id=$1", [loanId]);
+    await track(client, ch.account_id, 'loan_collect', { seized: 0, shortfall: owed, car: false, borrowerBanned: true });
+    return {
+      ok: true,
+      seized: 0,
+      toLender: 0,
+      vig: 0,
+      shortfall: owed,
+      carSeized: null,
+      omrSeized: 0,
+      borrowerBanned: true,
+      impoundedCollateral: carImpounded || rawOmrSeized > 0,
+      canPostBounty: false,
+    };
+  }
+
+  if (loan.borrower_character !== borrower.id) throw new GameError('mismatch', 'The book doesn’t match.');
   const inTransit = Math.min(Math.floor(Number(borrower.bank_intransit || 0)), Math.floor(Number(borrower.bank)));
   const pocket = Math.floor(Number(borrower.cash));
   const collected = Math.min(owed, pocket + inTransit);
@@ -953,7 +1062,13 @@ export async function collectLoan(ch: CharacterRecord, borrower: DomainValue, lo
   }
   await client.query("UPDATE loans SET status='collected', for_sale=NULL WHERE id=$1", [loanId]);
   await h.notify(client, borrower.id, 'loan_collected', { by: ch.name, seized: collected, shortfall, car: !!carSeized || carEstateNet > 0, omr: omrSeized, wanted: true });
-  try { await bumpMastery(client, h, ch, 'muscle', 'loan_collect'); } catch { /* non-blocking trade XP */ }
+  await client.query('SAVEPOINT loan_collect_mastery');
+  try {
+    await bumpMastery(client, h, ch, 'muscle', 'loan_collect');
+    await client.query('RELEASE SAVEPOINT loan_collect_mastery');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT loan_collect_mastery').catch(() => {});
+  }
   bus.emit('streets', { type: 'welsher', who: borrower.name, by: ch.name });
   await track(client, ch.account_id, 'loan_collect', { seized: collected, shortfall, car: !!carSeized || carEstateNet > 0 });
   return { ok: true, seized: collected, toLender, vig, shortfall, carSeized, ...(carEstateNet > 0 ? { carEstateNet } : {}), omrSeized,
@@ -1008,6 +1123,7 @@ export async function postLoanCollectionBounty(
     kind,
     reason,
     hours: body?.hours,
+    prelockedCharIds: body?.prelockedCharIds || null,
   });
   bus.emit('streets', {
     type: 'loan_bounty',
@@ -1532,14 +1648,31 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
   // bounty on their head). Per-borrower txn so the bounty posts atomically; each re-checks under the
   // character lock that a STILL-active overdue loan exists (audit TOCTOU: repay has no due gate, so a
   // borrower who squared up after `due_at` but before this pass must keep a clean name).
+  // R4-H7-011: Never auto-welsh an innocent borrower whose lender was banned or is dead.
   const overdue = (await pool.query(
-    "SELECT DISTINCT borrower_character FROM loans WHERE status='active' AND due_at < $1", [now])).rows;
+    `SELECT DISTINCT l.borrower_character
+       FROM loans l
+       LEFT JOIN characters lc ON lc.id = l.lender_character
+       LEFT JOIN accounts la ON la.id = lc.account_id
+      WHERE l.status='active' AND l.due_at < $1
+        AND (l.lender_character = 'HOUSE' OR (lc.alive AND COALESCE(la.status, 'active') <> 'banned'))`,
+    [now],
+  )).rows;
   for (const { borrower_character } of overdue) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       const b = (await client.query('SELECT id, welsher FROM characters WHERE id=$1 AND alive FOR UPDATE', [borrower_character])).rows[0];
-      const still = b && (await client.query("SELECT 1 FROM loans WHERE borrower_character=$1 AND status='active' AND due_at < $2", [borrower_character, now])).rows[0];
+      const still = b && (await client.query(
+        `SELECT 1
+           FROM loans l
+           LEFT JOIN characters lc ON lc.id = l.lender_character
+           LEFT JOIN accounts la ON la.id = lc.account_id
+          WHERE l.borrower_character=$1 AND l.status='active' AND l.due_at < $2
+            AND (l.lender_character = 'HOUSE' OR (lc.alive AND COALESCE(la.status, 'active') <> 'banned'))
+          LIMIT 1`,
+        [borrower_character, now],
+      )).rows[0];
       if (!b || b.welsher || !still) { await client.query('ROLLBACK'); continue; }
       await client.query(`UPDATE characters SET welsher=true, wanted_until=$2, honor = ${sqlHonorDelta(HONOR.WELSH)} WHERE id=$1`, [borrower_character, new Date(now.getTime() + LOAN.WANTED_MS)]);
       await postWantedBounty(client, borrower_character, { ledger });
@@ -1607,20 +1740,83 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
       await client.query('BEGIN');
       const pre = (await client.query("SELECT lender_character, borrower_character FROM loans WHERE id=$1 AND status='active'", [id])).rows[0];
       if (!pre) { await client.query('ROLLBACK'); continue; }
-      const locked = new Map<string, { alive: boolean; account_id: string }>();
+      const locked = new Map<string, { alive: boolean; account_id: string; status: string }>();
       for (const cid of [...new Set([pre.lender_character, pre.borrower_character].filter((x) => x && x !== 'HOUSE'))].sort()) {
-        const r = (await client.query('SELECT id, alive, account_id FROM characters WHERE id=$1 FOR UPDATE', [cid])).rows[0];
-        if (r) locked.set(String(r.id), { alive: Boolean(r.alive), account_id: String(r.account_id) });
+        const r = (await client.query(
+          `SELECT c.id, c.alive, c.account_id, COALESCE(a.status, 'active') AS status
+             FROM characters c LEFT JOIN accounts a ON a.id = c.account_id
+            WHERE c.id=$1 FOR UPDATE OF c`,
+          [cid],
+        )).rows[0];
+        if (r) locked.set(String(r.id), { alive: Boolean(r.alive), account_id: String(r.account_id), status: String(r.status) });
       }
       const lenderInfo = pre.lender_character && pre.lender_character !== 'HOUSE' ? locked.get(String(pre.lender_character)) : null;
-      if (!lenderInfo?.alive) { await client.query('ROLLBACK'); continue; }
-      await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [lenderInfo.account_id]);
+      const borrowerInfo = pre.borrower_character ? locked.get(String(pre.borrower_character)) : null;
+      for (const aid of [...new Set([lenderInfo?.account_id, borrowerInfo?.account_id].filter(Boolean) as string[])].sort()) {
+        await client.query('SELECT account_id FROM account_persistent WHERE account_id=$1 FOR UPDATE', [aid]);
+      }
       const loan = (await client.query("SELECT * FROM loans WHERE id=$1 AND status='active' FOR UPDATE", [id])).rows[0];
       if (!loan || (!loan.collateral_car && !(Number(loan.collateral_omr) > 0)) || new Date(loan.due_at) >= graceCut) { await client.query('ROLLBACK'); continue; }
       if (loan.lender_character !== pre.lender_character || loan.borrower_character !== pre.borrower_character) { await client.query('ROLLBACK'); continue; }
+      const lenderUnavailable = !lenderInfo?.alive || lenderInfo.status === 'banned';
+      const borrowerBanned = Boolean(borrowerInfo && borrowerInfo.status === 'banned');
       const car = loan.collateral_car
-        ? (await client.query('SELECT id, model_id, trim_id, dmg FROM cars WHERE id=$1', [loan.collateral_car])).rows[0]
+        ? (await client.query('SELECT id, model_id, trim_id, dmg, minted_onchain FROM cars WHERE id=$1 FOR UPDATE', [loan.collateral_car])).rows[0]
         : null;
+      const pomr = Math.floor(Number(loan.collateral_omr) || 0);
+
+      // R4-H7-011: If the lender was banned or died, release innocent borrower collateral cleanly instead of stranding it.
+      if (lenderUnavailable) {
+        if (car) {
+          if (borrowerBanned && !car.minted_onchain) {
+            await client.query('DELETE FROM cars WHERE id=$1', [car.id]);
+            await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [loan.borrower_character, car.id]);
+            await ledger(client, { characterId: null, currency: 'cash', amount: 0, reason: 'fence', counterparty: loan.borrower_character });
+          } else {
+            await client.query('UPDATE cars SET pledged=false WHERE id=$1', [car.id]);
+          }
+        }
+        if (pomr > 0 && borrowerInfo?.account_id) {
+          if (borrowerBanned) {
+            await ledger(client, { accountId: borrowerInfo.account_id, currency: 'omr', amount: pomr, reason: 'loan:seize:omr', counterparty: loan.lender_character });
+            await ledger(client, { accountId: borrowerInfo.account_id, currency: 'omr', amount: -pomr, reason: 'death:duty', counterparty: loan.lender_character });
+          } else {
+            await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [borrowerInfo.account_id, pomr]);
+            await ledger(client, { accountId: borrowerInfo.account_id, currency: 'omr', amount: pomr, reason: 'loan:pledge:return', counterparty: loan.lender_character });
+          }
+        }
+        await client.query("UPDATE loans SET status='cancelled', for_sale=NULL WHERE id=$1", [id]);
+        if (borrowerInfo?.alive && !borrowerBanned) {
+          await notify(client, loan.borrower_character, 'loan_voided', { reason: 'lender_banned' });
+        }
+        await client.query('COMMIT'); forfeited++; continue;
+      }
+
+      // R4-H9-003: NEVER transfer a banned borrower's collateral_car or collateral_omr to an accomplice lender — impound/burn cleanly (0-drift).
+      if (borrowerBanned) {
+        if (car) {
+          if (!car.minted_onchain) {
+            await client.query('DELETE FROM cars WHERE id=$1', [car.id]);
+            await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [loan.borrower_character, car.id]);
+            await ledger(client, { characterId: null, currency: 'cash', amount: 0, reason: 'fence', counterparty: loan.borrower_character });
+          } else {
+            await client.query('UPDATE cars SET pledged=false WHERE id=$1', [car.id]);
+          }
+        }
+        if (pomr > 0 && borrowerInfo?.account_id) {
+          await ledger(client, { accountId: borrowerInfo.account_id, currency: 'omr', amount: pomr, reason: 'loan:seize:omr', counterparty: loan.lender_character });
+          await ledger(client, { accountId: borrowerInfo.account_id, currency: 'omr', amount: -pomr, reason: 'death:duty', counterparty: loan.lender_character });
+        }
+        await client.query("UPDATE loans SET status='collected', for_sale=NULL WHERE id=$1", [id]);
+        await notify(client, loan.lender_character, 'loan_forfeited', {
+          car: false,
+          omr: 0,
+          shortfall: loanOwed(loan.principal, loan.rate),
+          bannedBorrower: true,
+        });
+        await client.query('COMMIT'); forfeited++; continue;
+      }
+
       if (car) {
         if (loan.inherited) {
           const carNet = Math.floor(carCollateralValue(car.model_id, car.trim_id, car.dmg) * 0.25);
@@ -1634,8 +1830,6 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
           await logCarCollect(client, loan.lender_character, loan.collateral_car); // THE COLLECTION
         }
       }
-      const borrowerInfo = loan.borrower_character ? locked.get(String(loan.borrower_character)) : null;
-      const pomr = Math.floor(Number(loan.collateral_omr) || 0);
       let omrNetForLender = pomr;
       if (pomr > 0) {
         const lenderIsAgent = await isAgentAccount(client, lenderInfo.account_id);
@@ -1679,4 +1873,77 @@ export async function sweepLoans(pool: DbPool, opts: DomainValue = {}) {
     finally { client.release(); }
   }
   return { refunded, welshed, forfeited, houseCollected, offers: stale.length };
+}
+
+// Mod-ban cleanup helper (R4-H7-011 & R4-H9-003): cleanly resolves active loans & open collateral requests
+// for a banned character (releasing innocent borrowers' collateral; impounding/burning banned borrowers' collateral
+// with §10.4 zero-drift so accomplice lenders cannot extract banned assets post-ban).
+export async function settleLoansAtBan(client: PoolClientLike, bannedCharId: DomainValue) {
+  const cid = String(bannedCharId);
+  const bannedAcctRow = (await client.query('SELECT account_id FROM characters WHERE id=$1', [cid])).rows[0];
+  const bannedAcctId = bannedAcctRow?.account_id ? String(bannedAcctRow.account_id) : null;
+
+  // 1. Cancel open collateral loan requests posted by the banned character.
+  const openReqs = (await client.query(
+    "SELECT * FROM collateral_loan_requests WHERE borrower_id=$1 AND status='open' ORDER BY id FOR UPDATE",
+    [cid],
+  )).rows;
+  for (const rq of openReqs) {
+    if (rq.collateral_car_id) {
+      await client.query('UPDATE cars SET pledged=false WHERE id=$1', [rq.collateral_car_id]);
+    }
+    const pomr = Math.floor(Number(rq.collateral_omr) || 0);
+    if (pomr > 0 && rq.borrower_account) {
+      await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [rq.borrower_account, pomr]);
+      await ledger(client, { accountId: rq.borrower_account, currency: 'omr', amount: pomr, reason: 'loan:pledge:return', counterparty: cid });
+    }
+    await client.query("UPDATE collateral_loan_requests SET status='cancelled' WHERE id=$1", [rq.id]);
+  }
+
+  // 2. Settle active loans where bannedCharId is lender or borrower.
+  const active = (await client.query(
+    "SELECT * FROM loans WHERE (lender_character=$1 OR borrower_character=$1) AND status='active' ORDER BY id FOR UPDATE",
+    [cid],
+  )).rows;
+  for (const l of active) {
+    if (String(l.lender_character) === cid && l.borrower_character) {
+      // Banned lender: release innocent borrower's collateral and void loan cleanly.
+      if (l.collateral_car) {
+        await client.query('UPDATE cars SET pledged=false WHERE id=$1', [l.collateral_car]);
+      }
+      const pomr = Math.floor(Number(l.collateral_omr) || 0);
+      if (pomr > 0) {
+        const bAcct = (await client.query('SELECT account_id FROM characters WHERE id=$1', [l.borrower_character])).rows[0];
+        if (bAcct?.account_id) {
+          await client.query('UPDATE account_persistent SET omr = omr + $2 WHERE account_id=$1', [bAcct.account_id, pomr]);
+          await ledger(client, { accountId: bAcct.account_id, currency: 'omr', amount: pomr, reason: 'loan:pledge:return', counterparty: cid });
+        }
+      }
+      await client.query("UPDATE loans SET status='cancelled', for_sale=NULL WHERE id=$1", [l.id]);
+      await notify(client, l.borrower_character, 'loan_voided', { reason: 'lender_banned' });
+    } else if (String(l.borrower_character) === cid) {
+      // Banned borrower: impound collateral_car (0-drift fence) and 100%-burn collateral_omr (never to accomplice lender).
+      if (l.collateral_car) {
+        const carRow = (await client.query('SELECT id, minted_onchain FROM cars WHERE id=$1 FOR UPDATE', [l.collateral_car])).rows[0];
+        if (carRow) {
+          if (!carRow.minted_onchain) {
+            await client.query('DELETE FROM cars WHERE id=$1', [carRow.id]);
+            await client.query('UPDATE characters SET getaway_car_id=NULL WHERE id=$1 AND getaway_car_id=$2', [cid, carRow.id]);
+            await ledger(client, { characterId: null, currency: 'cash', amount: 0, reason: 'fence', counterparty: cid });
+          } else {
+            await client.query('UPDATE cars SET pledged=false WHERE id=$1', [carRow.id]);
+          }
+        }
+      }
+      const pomr = Math.floor(Number(l.collateral_omr) || 0);
+      if (pomr > 0 && bannedAcctId) {
+        await ledger(client, { accountId: bannedAcctId, currency: 'omr', amount: pomr, reason: 'loan:seize:omr', counterparty: l.lender_character });
+        await ledger(client, { accountId: bannedAcctId, currency: 'omr', amount: -pomr, reason: 'death:duty', counterparty: l.lender_character });
+      }
+      await client.query("UPDATE loans SET status='collected', for_sale=NULL WHERE id=$1", [l.id]);
+      if (l.lender_character && l.lender_character !== 'HOUSE') {
+        await notify(client, l.lender_character, 'loan_forfeited', { car: false, omr: 0, bannedBorrower: true });
+      }
+    }
+  }
 }

@@ -100,10 +100,11 @@ export async function allocateEpoch(pool: DbPool, { endDay: rawEndDay, days: raw
 
     const eligibleMeta = new Map<string, { agent: boolean }>((await client.query(
       `SELECT ap.account_id, COALESCE(ap.agent_flag, false) AS agent_flag, COALESCE(ap.npc_flag, false) AS npc_flag,
-              COALESCE(a.auth_subject, '') AS auth_subject
+              COALESCE(a.auth_subject, '') AS auth_subject, COALESCE(a.status, 'active') AS status
          FROM account_persistent ap
          LEFT JOIN accounts a ON a.id = ap.account_id`)).rows
       .filter((r: DomainValue) => !(ACTIVITY.EXCLUDE_AGENTS && r.agent_flag) && !(ACTIVITY.EXCLUDE_NPC && r.npc_flag)
+        && String(r.status || 'active') !== 'banned'
         && !String(r.auth_subject || '').startsWith('house_agent:'))
       .map((r: DomainValue) => [String(r.account_id), { agent: !!r.agent_flag }]));
     const acts = (await client.query(

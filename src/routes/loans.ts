@@ -42,46 +42,95 @@ export function register(rawApp: FastifyInstance, { pool, auth, modAuth, welsher
   app.post('/v1/loans/:id/cancel', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.cancelLoan(ch, req.params.id, client, h)));
   app.post('/v1/loans/:id/repay', { preHandler: auth }, async (req) => {
-    const l = (await pool.query("SELECT lender_character FROM loans WHERE id=$1 AND status='active'", [req.params.id])).rows[0];
+    const l = (await pool.query(
+      `SELECT l.lender_character, c.alive AS lender_alive, COALESCE(a.status, 'active') AS lender_status
+         FROM loans l
+         LEFT JOIN characters c ON c.id = l.lender_character
+         LEFT JOIN accounts a ON a.id = c.account_id
+        WHERE l.id=$1 AND l.status='active'`,
+      [req.params.id],
+    )).rows[0];
     if (!l) throw new G.GameError('no_loan', 'No such debt to square.');
+    if (l.lender_character === 'HOUSE' || !l.lender_alive || l.lender_status === 'banned') {
+      return G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        Loans.repayLoan(ch, null, req.params.id, client, h));
+    }
     return G.withTwoCharacters(pool, subOf(req), String(l.lender_character), (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.repayLoan(ch, victim, req.params.id, client, h));
   });
   app.post('/v1/loans/:id/collect', { preHandler: auth }, async (req) => {
-    const l = (await pool.query("SELECT borrower_character FROM loans WHERE id=$1 AND status='active'", [req.params.id])).rows[0];
+    const l = (await pool.query(
+      `SELECT l.borrower_character, c.alive AS borrower_alive, COALESCE(a.status, 'active') AS borrower_status
+         FROM loans l
+         LEFT JOIN characters c ON c.id = l.borrower_character
+         LEFT JOIN accounts a ON a.id = c.account_id
+        WHERE l.id=$1 AND l.status='active'`,
+      [req.params.id],
+    )).rows[0];
     if (!l) throw new G.GameError('no_loan', 'No such debt to collect.');
+    if (!l.borrower_alive || l.borrower_status === 'banned') {
+      const sub = subOf(req);
+      return G.withCharacter(
+        pool,
+        sub,
+        (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+          Loans.collectLoan(ch, null, req.params.id, client, h),
+        {
+          beforeCharacterLock: async (client: PoolClientLike) => {
+            const meId = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [sub])).rows[0]?.id;
+            const ids = [...new Set([meId, l.borrower_character].filter(Boolean).map(String))].sort();
+            for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+          },
+        },
+      );
+    }
     return G.withTwoCharacters(pool, subOf(req), String(l.borrower_character), (ch: CharacterRecord, victim: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.collectLoan(ch, victim, req.params.id, client, h));
   });
-  const loanBountyLockHooks = (loanId: string, rawKind: unknown, accountId: string) => ({
-    beforeCharacterLock: async (client: PoolClientLike) => {
-      const kind = rawKind == null || rawKind === '' ? 'kill' : String(rawKind).trim().toLowerCase();
-      if (kind !== 'kill' && kind !== 'hospitalize') return;
-      const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
-      const loanRow = (await client.query('SELECT borrower_character FROM loans WHERE id=$1', [String(loanId || '')])).rows[0];
-      const targetId = loanRow?.borrower_character ? String(loanRow.borrower_character) : null;
-      let funderIds: string[] = [];
-      if (targetId) {
-        const prePot = (await client.query(
-          'SELECT expires_at FROM bounties WHERE target_character=$1 AND kind=$2',
-          [targetId, kind],
-        )).rows[0];
-        if (prePot && prePot.expires_at && new Date(prePot.expires_at).getTime() <= Date.now() + 5000) {
-          funderIds = (await client.query(
-            "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang AND contributor <> 'HOUSE'",
+  const loanBountyLockHooks = (loanId: string, rawKind: unknown, accountId: string) => {
+    const prelockedCharIds = new Set<string>();
+    return {
+      prelockedCharIds,
+      beforeCharacterLock: async (client: PoolClientLike) => {
+        prelockedCharIds.clear();
+        const kind = rawKind == null || rawKind === '' ? 'kill' : String(rawKind).trim().toLowerCase();
+        if (kind !== 'kill' && kind !== 'hospitalize') return;
+        const meRow = (await client.query('SELECT id FROM characters WHERE account_id=$1 AND alive LIMIT 1', [accountId])).rows[0];
+        const loanRow = (await client.query('SELECT borrower_character FROM loans WHERE id=$1', [String(loanId || '')])).rows[0];
+        const targetId = loanRow?.borrower_character ? String(loanRow.borrower_character) : null;
+        let funderIds: string[] = [];
+        if (targetId) {
+          const prePot = (await client.query(
+            'SELECT expires_at FROM bounties WHERE target_character=$1 AND kind=$2',
             [targetId, kind],
-          )).rows.map((r: { contributor?: unknown }) => String(r.contributor));
+          )).rows[0];
+          if (prePot && prePot.expires_at && new Date(prePot.expires_at).getTime() <= Date.now() + 5000) {
+            funderIds = (await client.query(
+              "SELECT contributor FROM bounty_contributors WHERE target_character=$1 AND kind=$2 AND NOT funder_gang AND contributor <> 'HOUSE'",
+              [targetId, kind],
+            )).rows.map((r: { contributor?: unknown }) => String(r.contributor));
+          }
         }
-      }
-      const ids = [...new Set([meRow?.id, ...funderIds].filter(Boolean).map(String))].sort();
-      for (const cid of ids) await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
-    },
-  });
+        const ids = [...new Set([meRow?.id, ...funderIds].filter(Boolean).map(String))].sort();
+        for (const cid of ids) {
+          await client.query('SELECT 1 FROM characters WHERE id=$1 FOR UPDATE', [cid]);
+          prelockedCharIds.add(cid);
+        }
+      },
+    };
+  };
   app.post('/v1/loans/:id/bounty', { preHandler: auth }, async (req) => {
     const sub = subOf(req);
+    const hooks = loanBountyLockHooks(req.params.id, req.body?.kind, sub);
     return G.withCharacter(
       pool,
       sub,
-      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.postLoanCollectionBounty(ch, req.params.id, req.body, client, h),
-      loanBountyLockHooks(req.params.id, req.body?.kind, sub),
+      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => Loans.postLoanCollectionBounty(
+        ch,
+        req.params.id,
+        { ...(req.body && typeof req.body === 'object' ? req.body : {}), prelockedCharIds: hooks.prelockedCharIds },
+        client,
+        h,
+      ),
+      hooks,
     );
   });
   app.post('/v1/loans/:id/sell', { preHandler: auth }, async (req) =>

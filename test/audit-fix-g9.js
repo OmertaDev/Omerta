@@ -589,21 +589,30 @@ try {
       getChainId: async () => 4663,
       getBlock: async ({ blockNumber } = {}) => ({ number: blockNumber ?? 100n, hash: `0x${'aa'.repeat(32)}`, timestamp: nowSec - 5n }),
       getCode: async ({ address }) => ([OMR, STAKING, REWARDS].includes(getAddress(address)) ? CODE : '0x'),
-      readContract: async ({ address, functionName }) => {
+      readContract: async ({ address, functionName, args = [] }) => {
         const addr = getAddress(address);
         if (functionName === 'owner') return SAFE;
         if (addr === STAKING) {
+          if (functionName === 'omr') return OMR;
+          if (functionName === 'governanceSafe') return SAFE;
+          if (functionName === 'distributor') return REWARDS;
           if (functionName === 'active') return true;
           if (functionName === 'paused') return false;
           if (functionName === 'currentEpoch') return 2n;
           if (functionName === 'lockCount') return 1n;
           if (functionName === 'lockPosition') return { amount: 100n * 10n ** 18n, lockedAt: nowSec - 35n * 86400n, unlocksAt: nowSec - 10n };
         }
+        if (addr === REWARDS) {
+          if (functionName === 'rewardVault') return STAKING;
+          if (functionName === 'omr') return OMR;
+        }
         if (addr === OMR) {
+          if (functionName === 'policySealed') return true;
+          if (functionName === 'isOperator') return getAddress(args[0]) === STAKING;
           if (functionName === 'balanceOf') return 1000n * 10n ** 18n;
           if (functionName === 'allowance') return 1000n * 10n ** 18n;
           if (functionName === 'isRecipient') return true;
-          if (functionName === 'operatorRole') return 0;
+          if (functionName === 'operatorRole') return getAddress(args[0]) === STAKING ? 2 : 0;
           if (functionName === 'contractHolderRuntimeHash') return `0x${'00'.repeat(32)}`;
         }
         throw new Error(`Unexpected readContract ${addr}.${functionName}`);

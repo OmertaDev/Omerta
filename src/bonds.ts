@@ -30,6 +30,8 @@ function parseStrictFiniteNumber(v: unknown): number {
 }
 const norm = (addr: DomainValue) => { try { return getAddress(addr); } catch { return null; } };
 const MAX_BOND_AMOUNT = 1e15;
+const MAX_INT4 = 2147483647;
+const MAX_BOND_OFFERING_HORIZON_DAYS = 3650;
 
 function fixedDecimal(value: DomainValue, maxDecimals = 18): string {
   if (typeof value === 'string') {
@@ -247,15 +249,27 @@ export async function claimBond(pool: DbPool, accountId: DomainValue, bondId: Do
 }
 
 // ── reconcile-at-link (the reconcileStore twin) — attribute any PARKED bonds this wallet made BEFORE it was
-// linked, so a pre-link bonder can claim. Case-insensitive address match; claim-then-attribute is a single
-// UPDATE so two concurrent links can't both grab the same parked row. Called from walletVerify. ──
+// linked, so a pre-link bonder can claim. Serialized with walletVerify via the wallet_link advisory lock
+// and locked account_persistent wallet ownership check so concurrent wallet rotation cannot miscredit bonds. ──
 export async function reconcileBonds(pool: DbPool, accountId: DomainValue, address: DomainValue) {
   const addr = norm(address);
   if (!addr) return { attributed: 0 };
-  const claimed = (await pool.query(
-    'UPDATE bonds SET account_id=$2 WHERE lower(payer_address)=lower($1) AND account_id IS NULL RETURNING id',
-    [addr, accountId])).rows;
-  return { attributed: claimed.length };
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('wallet_link:' || LOWER($1::text)))", [addr]);
+    const acct = (await client.query('SELECT wallet_address FROM account_persistent WHERE account_id=$1 FOR UPDATE', [accountId])).rows[0];
+    if (!acct?.wallet_address || String(acct.wallet_address).toLowerCase() !== addr.toLowerCase()) {
+      await client.query('ROLLBACK');
+      return { attributed: 0 };
+    }
+    const claimed = (await client.query(
+      'UPDATE bonds SET account_id=$2 WHERE lower(payer_address)=lower($1) AND account_id IS NULL RETURNING id',
+      [addr, accountId])).rows;
+    await client.query('COMMIT');
+    return { attributed: claimed.length };
+  } catch (e: DomainValue) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+  finally { client.release(); }
 }
 
 // ── the treasury tops up the bond tranche (the budget the protocol will bond out). A treasury act (mod). ──
@@ -504,8 +518,16 @@ export async function setBondOffering(pool: DbPool, omr: DomainValue, day: Domai
       await (await import('./liquiditypolicy.ts')).assertLiquidityBondReady(pool);
     assertGenesisBondsOpen();
   }
-  const d = day == null ? dayOf() : Math.floor(Number(day));
-  if (!Number.isInteger(d) || d < dayOf()) throw new GameError('day', 'Offerings are set for today or a future day — the past is the record.');
+  const today = dayOf();
+  const maxDay = Math.min(MAX_INT4, today + MAX_BOND_OFFERING_HORIZON_DAYS);
+  if (day != null && (typeof day === 'boolean' || (typeof day === 'string' && day.trim() === ''))) {
+    throw new GameError('day', `Offering day must be an integer between ${today} and ${maxDay}.`);
+  }
+  const rawDay = day == null ? today : Number(day);
+  const d = Math.floor(rawDay);
+  if (!Number.isSafeInteger(d) || d !== rawDay || d < today || d > maxDay) {
+    throw new GameError('day', `Offerings are set for today (${today}) through ${maxDay} — past or out-of-range days are rejected.`);
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -527,6 +549,7 @@ export async function setBondOffering(pool: DbPool, omr: DomainValue, day: Domai
 
 export async function offeringOf(db: Queryable, day: DomainValue = null) {
   const d = day == null ? dayOf() : Math.floor(Number(day));
+  if (!Number.isSafeInteger(d) || d < 0 || d > MAX_INT4) return null;
   if (await unlimitedDailyIssuance()) return { day: d, unlimited: true, offeredOmr: null, quotedOmr: null, remainingOmr: null };
   const row = (await db.query('SELECT offered_omr, quoted_omr FROM bond_offerings WHERE day=$1', [d])).rows[0];
   if (!row) return null;

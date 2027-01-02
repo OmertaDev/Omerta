@@ -25,7 +25,10 @@ const mk = async (name) => {
 const acctOf = async (id) => (await pool.query('SELECT account_id a FROM characters WHERE id=$1', [id])).rows[0].a;
 // seed the ACCOUNT streak state (login_day/login_streak are account-level status, not cash) to stand in
 // for "the last claim was N days ago" — the only way to exercise consecutive/gap without warping time
-const setDay = (acct, day, streak) => pool.query('UPDATE account_persistent SET login_day=$2, login_streak=$3 WHERE account_id=$1', [acct, day, streak]);
+const setDay = async (acct, day, streak) => {
+  await pool.query('UPDATE account_persistent SET login_day=$2, login_streak=$3 WHERE account_id=$1', [acct, day, streak]);
+  await pool.query("DELETE FROM account_daily_claims WHERE account_id=$1 AND scope='daily_streak' AND day=$2", [acct, dayOf()]);
+};
 const driftOf = async (name) => Number((await runLedgerInvariants(pool, { alert: false })).checks.find((x) => x.name === name).drift);
 
 const p = await mk('Streak Guy');
@@ -109,6 +112,7 @@ assert.equal(lb.some((x) => x.best === STREAK.MAX_DAY + 1), true, 'the player is
   assert.equal(bd.milestones.find((m) => m.day === 7).unlocked, true, 'the 7-day milestone reads unlocked');
   // NO re-grant: at run 7 / best 7 / milestone 7 already awarded, a fresh claim to run 8 grants nothing
   await pool.query('UPDATE account_persistent SET login_day=$2, login_streak=7, streak_best=7, streak_milestone=7 WHERE account_id=$1', [qA, today - 1]);
+  await pool.query("DELETE FROM account_daily_claims WHERE account_id=$1 AND scope='daily_streak' AND day=$2", [qA, today]);
   const r8 = (await call('POST', '/v1/streak/claim', { token: q.token })).body;
   assert.equal(r8.streak, 8, 'the run climbs to 8');
   assert.equal(r8.milestone, undefined, 'a milestone is never re-granted (monotonic best, once-ever)');

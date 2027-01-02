@@ -3,6 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainRow, DomainValue, Po
 import { GameError, bus, effectiveStat, gainRespect, notify } from './game.ts';
 import { FAMILY_WAR, M3, familyWarRankOf, familyWarWinRankOf, levelOf, jailed, hospitalized, safeHoused, witproActive, penSafe, inHole, usd , coolLeft, coolWait } from './rules.ts';
 import { rollActivityHotLoot } from './hotloot.ts';
+import { recordDeedBenefitEligibility } from './deedbenefits.ts';
 import { assertNoPendingTruceOffer } from './social/shared.ts';
 
 const BLOOD_WAR_WINNER_RESPECT = 250;
@@ -165,10 +166,10 @@ export async function raidFamily(
         g = (await client.query('SELECT * FROM gangs WHERE id=$1 FOR UPDATE', [gangId])).rows[0];
       } else {
         const mine = (await client.query(
-          'SELECT g.id FROM gangs g JOIN gang_members m ON m.gang_id = g.id WHERE g.id=$1 AND m.character_id=$2 FOR SHARE OF g',
+          'SELECT g.id, g.npc_flag FROM gangs g JOIN gang_members m ON m.gang_id = g.id WHERE g.id=$1 AND m.character_id=$2 FOR SHARE OF g',
           [preGang, ch.id],
         )).rows[0];
-        myGang = mine?.id || null;
+        myGang = (mine && !mine.npc_flag) ? mine.id : null;
       }
     }
   } else {
@@ -278,7 +279,13 @@ export async function raidFamily(
     warParticipants = sortedAccounts.length;
     gainRespect(h, ch, BLOOD_WAR_WINNER_RESPECT);
     for (const cid of [...otherParticipantCharIds].sort()) {
-      await client.query('UPDATE characters SET respect = respect + $2 WHERE id=$1 AND alive', [cid, BLOOD_WAR_PARTICIPANT_RESPECT]);
+      const updatedCh = (await client.query(
+        'UPDATE characters SET respect = respect + $2 WHERE id=$1 AND alive RETURNING id, alive, respect',
+        [cid, BLOOD_WAR_PARTICIPANT_RESPECT],
+      )).rows[0] as CharacterRecord | undefined;
+      if (updatedCh) {
+        await recordDeedBenefitEligibility(client, updatedCh);
+      }
       await notify(client, cid, 'family_war_won', { family: g.name, winner: ch.name, respect: BLOOD_WAR_PARTICIPANT_RESPECT });
     }
     await client.query('SAVEPOINT blood_war_hl');
@@ -421,6 +428,7 @@ export async function collectFamilyTribute(ch: CharacterRecord, client: PoolClie
   )).rows;
   const g = lockedGangs.find((r: DomainValue) => String(r.id) === String(h.owned.gangId));
   if (!g) throw new GameError('no_gang', "You're not in a family.");
+  if (g.npc_flag) throw new GameError('npc', 'NPC families do not collect player vassal tribute.');
   const liveMember = (await client.query('SELECT role FROM gang_members WHERE gang_id=$1 AND character_id=$2', [h.owned.gangId, ch.id])).rows[0];
   if (!liveMember) throw new GameError('no_gang', "You're not in a family.");
   const held = lockedGangs.filter((r: DomainValue) => String(r.held_by_gang) === String(h.owned.gangId) && r.npc_flag);
@@ -628,15 +636,50 @@ async function sweepNpcAggressionInner(pool: DbPool) {
       const npc = aggressors[0];
       const tgt = npc ? pickWeightedTarget(shuffle(eligibleTargets.filter((g: DomainValue) => !atPeace(npc.id, g.id))), heldCountByGang) : null;
       if (npc && tgt) {
+        const pairIds = [String(npc.id), String(tgt.id)].sort();
+        let lockedNpc: DomainValue = null;
+        let lockedTgt: DomainValue = null;
+        for (const gid of pairIds) {
+          const row = (await c.query(
+            'SELECT id, name, npc_flag, held_by_gang, npc_aggro_until FROM gangs WHERE id=$1 FOR UPDATE',
+            [gid],
+          )).rows[0];
+          if (gid === String(npc.id)) lockedNpc = row || null;
+          if (gid === String(tgt.id)) lockedTgt = row || null;
+        }
         const now = Date.now();
-        await c.query('INSERT INTO npc_aggression (npc_gang, target_gang, ends_at, next_strike_at) VALUES ($1,$2,$3,$4)',
-          [npc.id, tgt.id, new Date(now + ms), new Date(now + A.STRIKE_EVERY_MS)]);
-        await c.query('UPDATE gangs SET npc_aggro_until=$2 WHERE id=$1', [tgt.id, new Date(now + ms + A.COOLDOWN_MS)]);
-        for (const mem of (await c.query(
-          `SELECT c.id FROM gang_members m JOIN characters c ON c.id=m.character_id AND c.alive AND NOT c.is_npc WHERE m.gang_id=$1`, [tgt.id])).rows)
-          await notify(c, mem.id, 'npc_aggression', { family: npc.name });
-        bus.emit('streets', { type: 'npc_aggression', family: npc.name, target: tgt.name });
-        opened++;
+        const stillEligible = Boolean(
+          lockedNpc && lockedNpc.npc_flag && !lockedNpc.held_by_gang
+          && lockedTgt && !lockedTgt.npc_flag
+          && (lockedTgt.npc_aggro_until == null || new Date(lockedTgt.npc_aggro_until).getTime() <= now),
+        );
+        if (stillEligible) {
+          const tgtMembers = Number((await c.query(
+            'SELECT COUNT(*) n FROM gang_members m JOIN characters ch ON ch.id=m.character_id AND ch.alive AND NOT ch.is_npc WHERE m.gang_id=$1',
+            [lockedTgt.id],
+          )).rows[0]?.n || 0);
+          const activeNow = (await c.query(
+            'SELECT npc_gang, target_gang FROM npc_aggression WHERE ends_at > now()',
+          )).rows;
+          const slotFree = activeNow.length < A.TARGET
+            && !activeNow.some((a: DomainValue) => String(a.npc_gang) === String(lockedNpc.id) || String(a.target_gang) === String(lockedTgt.id));
+          if (tgtMembers >= A.MIN_MEMBERS && slotFree && !(await pactBetween(c, lockedNpc.id, lockedTgt.id))) {
+            // Canonical lock order: gangs (already locked FOR UPDATE above) -> npc_aggression.
+            await c.query('UPDATE gangs SET npc_aggro_until=$2 WHERE id=$1', [lockedTgt.id, new Date(now + ms + A.COOLDOWN_MS)]);
+            await c.query('DELETE FROM npc_aggression WHERE npc_gang=$1 AND ends_at <= now()', [lockedNpc.id]);
+            const ins = await c.query(
+              'INSERT INTO npc_aggression (npc_gang, target_gang, ends_at, next_strike_at) VALUES ($1,$2,$3,$4) ON CONFLICT (npc_gang) DO NOTHING',
+              [lockedNpc.id, lockedTgt.id, new Date(now + ms), new Date(now + A.STRIKE_EVERY_MS)],
+            );
+            if (ins.rowCount) {
+              for (const mem of (await c.query(
+                `SELECT c.id FROM gang_members m JOIN characters c ON c.id=m.character_id AND c.alive AND NOT c.is_npc WHERE m.gang_id=$1`, [lockedTgt.id])).rows)
+                await notify(c, mem.id, 'npc_aggression', { family: lockedNpc.name });
+              bus.emit('streets', { type: 'npc_aggression', family: lockedNpc.name, target: lockedTgt.name });
+              opened++;
+            }
+          }
+        }
       }
       await c.query('COMMIT');
     } catch (e: DomainValue) { await c.query('ROLLBACK').catch(() => {}); console.error('[sweepNpcAggression open]', e?.message || e); } finally { c.release(); }

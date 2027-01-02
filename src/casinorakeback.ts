@@ -26,7 +26,9 @@ export async function checkpointCasinoRakeback(client: PoolClientLike) {
     'SELECT total, rake_index, rake_checkpoint_volume, rake_legacy_owners FROM den_volume WHERE id=1 FOR UPDATE',
   )).rows[0];
   const volume = Number(row.total);
-  const owners = Number((await client.query("SELECT COUNT(*) n FROM businesses WHERE kind='casino'")).rows[0].n);
+  const owners = Number((await client.query(
+    "SELECT COUNT(*) n FROM businesses b JOIN characters c ON c.id = b.character_id AND c.alive WHERE b.kind='casino'",
+  )).rows[0].n);
   const initialized = row.rake_checkpoint_volume !== null && row.rake_checkpoint_volume !== undefined;
   const previous = initialized ? Number(row.rake_checkpoint_volume) : volume;
   const legacyOwners = initialized ? Number(row.rake_legacy_owners) : owners;

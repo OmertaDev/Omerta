@@ -2,7 +2,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // THE BLACK MARKET (design: omerta-market-design.md). P2P trade: cars by AUCTION (one standing
 import crypto from 'node:crypto';
 import { GameError, assertAccountNotBleeding, assertNotBleeding, bus, ledger, notify, skillMult, trunkCap, npcTier, bumpStanding, bumpMastery, masteryFx } from './game.ts';
-import { BLACK_MARKET as MARKET, GOODS, PORT, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, goodMinLevelOf, gunObjOf, drugOf, hospitalized, jailed, safeHoused, witproActive, levelOf, usd, carOf, districtName, dynastyCrownPerksOf, hasMasteryUnlock } from './rules.ts';
+import { BLACK_MARKET as MARKET, GOODS, PORT, SKILLS, UNDERWORLD, bloodlineDoctrineOf, boatOf, coolLeft, coolWait, goodMinLevelOf, gunObjOf, drugOf, hospitalized, jailed, safeHoused, witproActive, levelOf, usd, carOf, districtName, dynastyCrownPerksOf, hasMasteryUnlock } from './rules.ts';
 import { logCarCollect, logCollect } from './collection.ts';
 import { consumeMaterial, consumeSteelMaterial, escrowItemForMarket, grantMaterial, isSteelMaterialTemplate, releaseMarketEscrowedItem, transferMaterial } from './items.ts';
 import { activeDistrictRacketAura } from './territory.ts';
@@ -367,6 +367,9 @@ export async function bidListing(
   prelocked?: Set<string>,
 ) {
   assertMarketActor(ch, 'parking cash on the docks');
+  if (ch.indicted_at) {
+    throw new GameError('indicted', 'Cannot bid cash on car auctions while under federal RICO indictment — settle your case first.');
+  }
   const amt = parseStrictInt(amount);
   if (amt === null || amt < 1) throw new GameError('amount', 'Name a whole-dollar bid.');
   let preBidder: string | null = null;
@@ -846,8 +849,8 @@ export async function marketBoard(
   pool: DomainValue,
   opts: { limit?: number; offset?: number } = {},
 ) {
-  const hasLimit = opts.limit != null && Number.isFinite(Number(opts.limit)) && Number(opts.limit) > 0;
-  const limit = hasLimit ? Math.min(500, Math.floor(Number(opts.limit))) : 500;
+  const flooredLimit = opts.limit != null ? Math.floor(Number(opts.limit)) : NaN;
+  const limit = Number.isFinite(flooredLimit) && flooredLimit >= 1 ? Math.min(500, flooredLimit) : 500;
   const offset = opts.offset != null && Number.isFinite(Number(opts.offset)) && Number(opts.offset) >= 0
     ? Math.min(MAX_BOARD_OFFSET, Math.floor(Number(opts.offset)))
     : 0;
@@ -1203,6 +1206,30 @@ export async function voidListingsAtDeath(client: PoolClientLike, victimId: Doma
       [o.id],
     );
   }
+  // R4-H7-003: Cancel the dying character's open WG material & tool listings (returning conserved items to account custody)
+  // so a respawned Gen-2 heir can never collect 0%-taxed sale proceeds from Gen-1 listings.
+  const wgMatListings = (await client.query(
+    "SELECT id, seller_account_id, template_id, qty FROM wg_market_listings WHERE seller_character_id=$1 AND status='open' ORDER BY id FOR UPDATE",
+    [victimId],
+  )).rows;
+  for (const ml of wgMatListings) {
+    await client.query(
+      "UPDATE wg_market_listings SET status='cancelled', cancelled_at=now() WHERE id=$1",
+      [ml.id],
+    );
+    await grantMaterial(client, { scope: 'account', id: String(ml.seller_account_id) }, String(ml.template_id), Number(ml.qty));
+  }
+  const wgToolListings = (await client.query(
+    "SELECT id, seller_account_id, item_id FROM wg_tool_listings WHERE seller_character_id=$1 AND status='open' ORDER BY id FOR UPDATE",
+    [victimId],
+  )).rows;
+  for (const tl of wgToolListings) {
+    await releaseMarketEscrowedItem(client, String(tl.id), String(tl.seller_account_id), String(tl.item_id), 'market_tool_cancel');
+    await client.query(
+      "UPDATE wg_tool_listings SET status='cancelled', cancelled_at=now() WHERE id=$1",
+      [tl.id],
+    );
+  }
   return { selfRefund, looted };
 }
 export async function burnBidsAtDeath(client: PoolClientLike, victimId: DomainValue) {
@@ -1225,6 +1252,27 @@ export interface WgTradeableMaterialMeta {
 export const WG_MARKET_FEE_BPS = 500;
 const WG_MARKET_MAX_OPEN_PER_ACCOUNT = 10;
 const WG_MARKET_MAX_TOTAL = 1_000_000;
+const WG_MARKET_HEIR_LOCKOUT_MS = 24 * 3600 * 1000;
+
+// Anti-death-wash guard (R4-H7-003, matching R2-H3-007): newly respawned heirs cannot liquidate
+// account-scoped WorldGraph materials or durable tools on the Black Market for 24h after estate settlement.
+async function assertNoRecentHeirWgLiquidation(client: PoolClientLike, ch: CharacterRecord) {
+  if (!ch?.account_id) return;
+  const recentEstate = (await client.query(
+    'SELECT died_at FROM bloodline WHERE account_id=$1 ORDER BY died_at DESC LIMIT 1',
+    [ch.account_id],
+  )).rows[0] as { died_at?: string | Date } | undefined;
+  if (recentEstate?.died_at) {
+    const heirCd = coolLeft(new Date(recentEstate.died_at).getTime() + WG_MARKET_HEIR_LOCKOUT_MS);
+    if (heirCd > 0) {
+      throw new GameError(
+        'heir_cooldown',
+        `A newly settled dynasty heir cannot liquidate WorldGraph materials or tools on the Black Market for ${coolWait(heirCd)}.`,
+        { cooldownSeconds: heirCd },
+      );
+    }
+  }
+}
 
 export const WG_TRADEABLE_MATERIALS: Readonly<Record<string, WgTradeableMaterialMeta>> = Object.freeze({
   'material:salvaged_steel': { id: 'material:salvaged_steel', title: 'Salvaged Steel', maxUnitPrice: 25_000 },
@@ -1297,9 +1345,8 @@ export async function wgMaterialMarketBoard(
   pool: Queryable,
   opts: { templateId?: string | null; limit?: number; offset?: number } = {},
 ) {
-  const limit = opts.limit != null && Number.isFinite(Number(opts.limit)) && Number(opts.limit) > 0
-    ? Math.min(200, Math.floor(Number(opts.limit)))
-    : 100;
+  const flooredLimit = opts.limit != null ? Math.floor(Number(opts.limit)) : NaN;
+  const limit = Number.isFinite(flooredLimit) && flooredLimit >= 1 ? Math.min(200, flooredLimit) : 100;
   const offset = opts.offset != null && Number.isFinite(Number(opts.offset)) && Number(opts.offset) >= 0
     ? Math.min(MAX_BOARD_OFFSET, Math.floor(Number(opts.offset)))
     : 0;
@@ -1435,6 +1482,7 @@ export async function listWgMaterial(
   client: PoolClientLike,
 ) {
   assertMarketActor(ch, 'listing materials');
+  await assertNoRecentHeirWgLiquidation(client, ch);
   const templateId = typeof body?.templateId === 'string' ? body.templateId.trim() : '';
   if (!templateId || !Object.hasOwn(WG_TRADEABLE_MATERIALS, templateId)) {
     throw new GameError('bad_material', 'Choose a tradeable WorldGraph material to list.');
@@ -1510,10 +1558,9 @@ export async function buyWgMaterial(
     `SELECT c.id, c.name, COALESCE(a.status, 'active') AS account_status
        FROM characters c
        LEFT JOIN accounts a ON a.id = c.account_id
-      WHERE c.account_id=$1 AND c.alive
-      ORDER BY c.id
+      WHERE c.id=$1 AND c.account_id=$2 AND c.alive
       LIMIT 1`,
-    [row.seller_account_id],
+    [row.seller_character_id, row.seller_account_id],
   )).rows[0];
   if (!sellerPeek || sellerPeek.account_status === 'banned') {
     throw new GameError('again', 'The seller is currently off the streets — try again later.');
@@ -1674,6 +1721,7 @@ export async function fillWgMaterialOrder(
   h: ActionContext,
 ) {
   assertMarketActor(ch, 'delivering materials');
+  await assertNoRecentHeirWgLiquidation(client, ch);
   const id = typeof orderId === 'string' ? orderId.trim() : '';
   const row = (await client.query<WgOrderRow>(
     `SELECT * FROM wg_material_orders WHERE id=$1 AND status='open' FOR UPDATE`,
@@ -1799,6 +1847,7 @@ export async function listWgTool(
   client: PoolClientLike,
 ) {
   assertMarketActor(ch, 'listing tools');
+  await assertNoRecentHeirWgLiquidation(client, ch);
   const itemId = typeof body?.itemId === 'string' ? body.itemId.trim() : '';
   if (!itemId) throw new GameError('bad_tool', 'Choose a durable workshop tool instance to list.');
   const price = parseStrictInt(body?.price);
@@ -1883,10 +1932,9 @@ export async function buyWgTool(
     `SELECT c.id, c.name, COALESCE(a.status, 'active') AS account_status
        FROM characters c
        LEFT JOIN accounts a ON a.id = c.account_id
-      WHERE c.account_id=$1 AND c.alive
-      ORDER BY c.id
+      WHERE c.id=$1 AND c.account_id=$2 AND c.alive
       LIMIT 1`,
-    [row.seller_account_id],
+    [row.seller_character_id, row.seller_account_id],
   )).rows[0];
   if (!sellerPeek || sellerPeek.account_status === 'banned') {
     throw new GameError('again', 'The seller is currently off the streets — try again later.');
@@ -1922,7 +1970,13 @@ export async function buyWgTool(
       WHERE id=$1`,
     [row.id, String(ch.account_id), String(ch.id)],
   );
-  try { await bumpMastery(client, h, ch, 'commerce', 'fill'); } catch { /* non-blocking */ }
+  await client.query('SAVEPOINT mkt_tool_mastery');
+  try {
+    await bumpMastery(client, h, ch, 'commerce', 'fill');
+    await client.query('RELEASE SAVEPOINT mkt_tool_mastery');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT mkt_tool_mastery').catch(() => {});
+  }
   await takeHouse(client, fee); // singleton street_tax strictly LAST
   const meta = Object.hasOwn(WG_TRADEABLE_TOOLS, row.template_id) ? WG_TRADEABLE_TOOLS[row.template_id] : null;
   await h.notify(client, sellerChar.id, 'market_wg_tool_sold', {

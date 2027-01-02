@@ -15,6 +15,7 @@ import { ensureWeeklyBulletinSnapshot } from './bulletin.ts';
 import { heistMemberReadiness, recommendHeistRole } from './heist-readiness.ts';
 import { aggregateHotLootFx, awardCrewHeistLoot, rollActivityHotLoot } from './hotloot.ts';
 import { activeHomePrepBuffOf } from './worldgraph.ts';
+import { recordDeedBenefitEligibility } from './deedbenefits.ts';
 
 const uid = () => crypto.randomUUID();
 const rand = (a: DomainValue, b: DomainValue) => a + Math.floor(Math.random() * (b - a + 1));
@@ -172,14 +173,21 @@ export async function maybeAutoExecuteHeist(pool: DbPool, heistId: DomainValue) 
         const res: DomainValue = await executeHeist(leaderCh, heistId, client, h, { autoExec: true });
         if (res?.ok) {
           for (const cid of notifyIds) {
-            await h.notify(client, cid, 'heist_auto_done', {
-              job: res.name || res.job,
-              score: Boolean(res.score),
-              blown: Boolean(res.blown),
-              share: cid === String(leaderCh.id) ? Number(res.share || 0) : 0,
-              hot: cid === String(leaderCh.id) ? Number(res.hot || 0) : 0,
-              jailSeconds: Number(res.jailSeconds || 0),
-            }).catch(() => {});
+            await client.query('SAVEPOINT heist_auto_notify');
+            try {
+              await h.notify(client, cid, 'heist_auto_done', {
+                job: res.name || res.job,
+                score: Boolean(res.score),
+                blown: Boolean(res.blown),
+                share: cid === String(leaderCh.id) ? Number(res.share || 0) : 0,
+                hot: cid === String(leaderCh.id) ? Number(res.hot || 0) : 0,
+                jailSeconds: Number(res.jailSeconds || 0),
+              });
+              await client.query('RELEASE SAVEPOINT heist_auto_notify');
+            } catch {
+              await client.query('ROLLBACK TO SAVEPOINT heist_auto_notify').catch(() => {});
+              await client.query('RELEASE SAVEPOINT heist_auto_notify').catch(() => {});
+            }
           }
         }
         return res;
@@ -1104,6 +1112,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     }
   }
   let deedBonus = 0;
+  await client.query('SAVEPOINT heist_deed_bonus');
   try {
     const deedLvlRow = (await client.query(
       `SELECT COALESCE(MAX(du.level), 0) AS lvl
@@ -1114,8 +1123,14 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     )).rows[0];
     const deedLvl = Math.max(0, Math.min(5, Number(deedLvlRow?.lvl || 0)));
     deedBonus = deedLvl * 0.02;
-  } catch { /* pre-schema fallback */ }
+    await client.query('RELEASE SAVEPOINT heist_deed_bonus');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT heist_deed_bonus').catch(() => {});
+    await client.query('RELEASE SAVEPOINT heist_deed_bonus').catch(() => {});
+    /* pre-schema fallback */
+  }
   let espionageBonus = 0;
+  await client.query('SAVEPOINT heist_esp_bonus');
   try {
     const crewIds = realCrew.map((m: DomainValue) => String(m.id)).filter(Boolean);
     if (crewIds.length) {
@@ -1125,7 +1140,12 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
       )).rows[0];
       if (masteryLvlOf(Number(espRows?.xp || 0)) >= 20) espionageBonus = 0.05;
     }
-  } catch { /* defensive */ }
+    await client.query('RELEASE SAVEPOINT heist_esp_bonus');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT heist_esp_bonus').catch(() => {});
+    await client.query('RELEASE SAVEPOINT heist_esp_bonus').catch(() => {});
+    /* defensive */
+  }
   const scoresSkillBonus = hasMasteryUnlock(h.owned, 'scores', 40) ? 0.05 : hasMasteryUnlock(h.owned, 'scores', 20) ? 0.03 : 0;
   const ghostTriadBonus = hasTriadSynergy(
     { muscle: effectiveStat(ch, 'muscle', h.owned), cunning: effectiveStat(ch, 'cunning', h.owned), speed: effectiveStat(ch, 'speed', h.owned) },
@@ -1189,8 +1209,10 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
           gainRespect(h, ch, rep); ch.heist_at = nextHeist; ch.crew_heist_at = doneAt; ch.solo_heist_at = keepSolo;
           await setMember(ch.id, 'crew_heist_at=$2, solo_heist_at=$3', [doneAt, keepSolo]);
         } else {
+          const nextRep = Number(m.respect) + rep;
           await setMember(m.id, 'respect=$2, heist_at=$3, crew_heist_at=$4, solo_heist_at=$5',
-            [Number(m.respect) + rep, nextHeist, doneAt, keepSolo]);
+            [nextRep, nextHeist, doneAt, keepSolo]);
+          await recordDeedBenefitEligibility(client, { ...m, alive: true, respect: nextRep });
           await h.notify(client, m.id, 'heist_score', { job: job.name, hot: shares[m.id] });
         }
       } else {
@@ -1199,8 +1221,10 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
           ch.heist_at = nextHeist; ch.crew_heist_at = doneAt; ch.solo_heist_at = keepSolo;
           await setMember(ch.id, 'crew_heist_at=$2, solo_heist_at=$3', [doneAt, keepSolo]);
         } else {
+          const nextRep = Number(m.respect) + rep;
           await setMember(m.id, 'cash=$2, respect=$3, heist_at=$4, crew_heist_at=$5, solo_heist_at=$6',
-            [Number(m.cash) + shares[m.id], Number(m.respect) + rep, nextHeist, doneAt, keepSolo]);
+            [Number(m.cash) + shares[m.id], nextRep, nextHeist, doneAt, keepSolo]);
+          await recordDeedBenefitEligibility(client, { ...m, alive: true, respect: nextRep });
           await h.notify(client, m.id, 'heist_score', { job: job.name, share: shares[m.id] });
         }
         await h.ledger(client, { characterId: m.id, currency: 'cash', amount: shares[m.id], reason });
@@ -1239,6 +1263,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
         await client.query('RELEASE SAVEPOINT hl_award');
       } catch {
         await client.query('ROLLBACK TO SAVEPOINT hl_award').catch(() => {});
+        await client.query('RELEASE SAVEPOINT hl_award').catch(() => {});
         /* crew heist hot loot bonus is non-blocking */
       }
     }
@@ -1256,6 +1281,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     }
     let familyWarOpsBonus = 0;
     if (!biz && job.lvl >= 40 && realCrew.length >= 2) {
+      await client.query('SAVEPOINT heist_war_ops');
       try {
         const realIds = realCrew.map((m: DomainValue) => String(m.id));
         const inReal = realIds.map((_: string, i: number) => `$${i + 1}`).join(',');
@@ -1271,7 +1297,12 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
             familyWarOpsBonus += 3;
           }
         }
-      } catch { /* non-blocking */ }
+        await client.query('RELEASE SAVEPOINT heist_war_ops');
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT heist_war_ops').catch(() => {});
+        await client.query('RELEASE SAVEPOINT heist_war_ops').catch(() => {});
+        /* non-blocking */
+      }
     }
     await h.track(client, ch.account_id, 'heist_score', { job: job.id, pot, crew: crewRows.length, hot, deputyTrigger });
     bus.emit('streets', { type: 'heist_score', job: job.name, pot, crew: crewRows.length });

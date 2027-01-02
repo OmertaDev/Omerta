@@ -34,6 +34,7 @@ contract KeeperGasVault is Ownable2Step, Pausable, ReentrancyGuard {
     error NothingToRefill();
     error TransferFailed();
     error InvalidAmount();
+    error OwnershipRenunciationDisabled();
 
     constructor(
         address owner_, uint256 periodBudget_, uint256 perRefillCap_,
@@ -96,5 +97,9 @@ contract KeeperGasVault is Ownable2Step, Pausable, ReentrancyGuard {
         (bool ok,) = payable(owner()).call{value: amount}("");
         if (!ok) revert TransferFailed();
         emit Recovered(owner(), amount);
+    }
+
+    function renounceOwnership() public view override onlyOwner {
+        revert OwnershipRenunciationDisabled();
     }
 }

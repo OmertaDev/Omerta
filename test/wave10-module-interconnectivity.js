@@ -12,6 +12,7 @@ import { runLedgerInvariants } from '../src/invariants.ts';
 import { priceBlock } from '../src/rules.ts';
 
 process.env.PUBLIC_READ_CACHE_MS = '0';
+process.env.PEN_YARD_EVENT = 'quiet';
 
 const app = await buildServer();
 const pool = app.pool;

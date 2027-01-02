@@ -110,9 +110,15 @@ contract VoucherClaim is EIP712, Ownable2Step, Pausable, ReentrancyGuard {
     }
 
     /// @notice Tranche management: the Safe can pull unspent OMR back.
-    function sweep(address to, uint256 amount) external onlyOwner {
+    function sweep(address to, uint256 amount) external onlyOwner nonReentrant {
+        require(to != address(0), "VC: zero recipient");
+        require(to != address(this), "VC: self recipient");
         omr.safeTransfer(to, amount);
         emit Swept(to, amount);
+    }
+
+    function renounceOwnership() public view override onlyOwner {
+        revert("VC: renounce disabled");
     }
 
     // ── the claim ──

@@ -98,6 +98,24 @@ async function assertNoRingCollusion(
       }
       seenCrews.add(cid);
     }
+    const cohortRows = (await client.query(
+      `SELECT a.id AS account_id, a.auth_subject, COALESCE(ap.agent_flag, false) AS agent_flag
+         FROM accounts a
+         LEFT JOIN account_persistent ap ON ap.account_id = a.id
+        WHERE a.id IN (${aPh})`,
+      uniqAccts,
+    )).rows;
+    let hasHuman = false;
+    let hasExternalAgent = false;
+    for (const r of cohortRows) {
+      const isHouseAgent = typeof r.auth_subject === 'string' && r.auth_subject.startsWith('house_agent:');
+      const isAgent = Boolean(r.agent_flag);
+      if (isAgent && !isHouseAgent) hasExternalAgent = true;
+      else if (!isAgent) hasHuman = true;
+    }
+    if (hasHuman && hasExternalAgent) {
+      throw new GameError('agent_market', 'Human and external agent accounts cannot sit at the same ring poker table.');
+    }
     const acctSet = new Set(uniqAccts);
     for (const aid of uniqAccts) {
       const spouse = await marriedPartnerAccount(client, aid);
@@ -714,6 +732,28 @@ export async function wipeRingAtDeath(client: PoolClientLike, victimId: DomainVa
 
 export async function sweepRingTables(pool: DbPool) {
   let resolvedStalls = 0, foldedTables = 0;
+  // Reap any seats belonging to dead/banned characters immediately without waiting for IDLE_MS.
+  const deadSeated = (await pool.query(
+    `SELECT DISTINCT s.character_id
+       FROM poker_ring_seats s
+       LEFT JOIN characters c ON c.id = s.character_id
+      WHERE c.id IS NULL OR NOT c.alive
+      ORDER BY s.character_id`,
+  )).rows;
+  for (const { character_id: deadId } of deadSeated) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await wipeRingAtDeath(client, deadId, { ledger } as unknown as ActionContext);
+      await client.query('COMMIT');
+      resolvedStalls++;
+    } catch (e: DomainValue) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[sweepRing dead]', deadId, e?.code || e?.message || e);
+    } finally {
+      client.release();
+    }
+  }
   const stalled = (await pool.query(
     "SELECT id FROM poker_tables WHERE street IS NOT NULL AND act_deadline < now() ORDER BY id")).rows;
   for (const { id } of stalled) {
