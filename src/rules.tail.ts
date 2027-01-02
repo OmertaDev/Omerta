@@ -697,11 +697,11 @@ export const M8 = {
   TRIBUTE_OMR_MIN: 6,  // minimum $OMR tribute into the family reserve
 };
 export const GANG_SEALS = [
-  { tier: 1, id: 'wax',      name: 'Wax Seal',      omr: 50 },
-  { tier: 2, id: 'brass',    name: 'Brass Seal',    omr: 250 },
-  { tier: 3, id: 'silver',   name: 'Silver Seal',   omr: 1200 },
-  { tier: 4, id: 'gold',     name: 'Gold Seal',     omr: 3000 },
-  { tier: 5, id: 'obsidian', name: 'Obsidian Seal', omr: 9000 },
+  { tier: 1, id: 'wax',      name: 'Wax Seal',      omr: 50,   cashCost: 5_000_000 },
+  { tier: 2, id: 'brass',    name: 'Brass Seal',    omr: 250,  cashCost: 12_000_000 },
+  { tier: 3, id: 'silver',   name: 'Silver Seal',   omr: 1200, cashCost: 25_000_000 },
+  { tier: 4, id: 'gold',     name: 'Gold Seal',     omr: 3000, cashCost: 60_000_000 },
+  { tier: 5, id: 'obsidian', name: 'Obsidian Seal', omr: 9000, cashCost: 150_000_000 },
 ];
 export const sealOf = (tier = 0) => GANG_SEALS.find((s: DomainValue) => s.tier === Number(tier)) || null;
 export const VENDETTA = { TTL_MS: 7 * 24 * 3600 * 1000, REP_BONUS: 2,
@@ -759,11 +759,11 @@ export const envelopeActive = (ch: CharacterRecord, now = Date.now()) => !!ch.en
 // ── THE FOUNDATION (the family charity) — a tiered institution the boss buys sequentially from the
 export const FOUNDATION = {
   TIERS: [
-    { tier: 1, name: 'Community Fund', omr: 360,   bustMult: 0.97, bleedMult: 1.15, blurb: 'A soup kitchen, a little goodwill.' },
-    { tier: 2, name: 'Youth League',   omr: 1080,  bustMult: 0.93, bleedMult: 1.30, blurb: 'Ball fields with the family name on them.' },
-    { tier: 3, name: 'City Trust',     omr: 3000,  bustMult: 0.88, bleedMult: 1.50, blurb: 'Grants, ribbons, a friend on the council.' },
-    { tier: 4, name: 'The Institute',  omr: 7200, bustMult: 0.82, bleedMult: 1.75, blurb: 'A wing at the hospital. Judges attend the galas.' },
-    { tier: 5, name: 'The Legacy',     omr: 18000, bustMult: 0.75, bleedMult: 2.00, blurb: 'Pillars of the community. The DA takes the call.' },
+    { tier: 1, name: 'Community Fund', omr: 360,   cashCost: 4_000_000,   bustMult: 0.97, bleedMult: 1.15, blurb: 'A soup kitchen, a little goodwill.' },
+    { tier: 2, name: 'Youth League',   omr: 1080,  cashCost: 10_000_000,  bustMult: 0.93, bleedMult: 1.30, blurb: 'Ball fields with the family name on them.' },
+    { tier: 3, name: 'City Trust',     omr: 3000,  cashCost: 22_000_000,  bustMult: 0.88, bleedMult: 1.50, blurb: 'Grants, ribbons, a friend on the council.' },
+    { tier: 4, name: 'The Institute',  omr: 7200,  cashCost: 50_000_000,  bustMult: 0.82, bleedMult: 1.75, blurb: 'A wing at the hospital. Judges attend the galas.' },
+    { tier: 5, name: 'The Legacy',     omr: 18000, cashCost: 120_000_000, bustMult: 0.75, bleedMult: 2.00, blurb: 'Pillars of the community. The DA takes the call.' },
   ],
 };
 export const foundationOf = (tier: DomainValue) => FOUNDATION.TIERS.find((t: DomainValue) => t.tier === Number(tier)) || null;
@@ -5895,6 +5895,31 @@ export function vaultFatigueMultOf(recentHits: DomainValue): number {
   return VAULT_FATIGUE.STEPS[Math.min(n, VAULT_FATIGUE.STEPS.length - 1)] ?? 0.30;
 }
 
+// Wave 12 — Smooth continuous rolling 4h fatigue across ALL Tier-3+ high-tier crimes (Lv 50+),
+// closing the Lv 76 `customs` arbitrage cliff while preserving Lv 1–49 progression untouched.
+export const HIGH_TIER_FATIGUE = Object.freeze({
+  MIN_LVL: 50,
+  WINDOW_MS: 4 * 3600 * 1000,
+  MID_STEPS: Object.freeze([1, 0.85, 0.65, 0.45, 0.35]),
+  GLOBAL_FREE_HITS: 6,
+  FLOOR: 0.25,
+});
+
+export function crimeFatigueMultOf(crimeLvl: DomainValue, perCrimeHits: DomainValue, totalHighTierHits: DomainValue = 0): number {
+  const lvl = Number(crimeLvl || 0);
+  if (lvl < HIGH_TIER_FATIGUE.MIN_LVL) return 1;
+  const perN = Math.max(0, Math.floor(Number(perCrimeHits || 0)));
+  const perMult = lvl >= VAULT_FATIGUE.MIN_LVL
+    ? vaultFatigueMultOf(perN)
+    : (HIGH_TIER_FATIGUE.MID_STEPS[Math.min(perN, HIGH_TIER_FATIGUE.MID_STEPS.length - 1)] ?? 0.35);
+  const totN = Math.max(perN, Math.floor(Number(totalHighTierHits || 0)));
+  let globalMult = 1;
+  if (totN >= HIGH_TIER_FATIGUE.GLOBAL_FREE_HITS + 8) globalMult = 0.35;
+  else if (totN >= HIGH_TIER_FATIGUE.GLOBAL_FREE_HITS + 4) globalMult = 0.55;
+  else if (totN >= HIGH_TIER_FATIGUE.GLOBAL_FREE_HITS) globalMult = 0.75;
+  return Math.max(HIGH_TIER_FATIGUE.FLOOR, Math.round(perMult * globalMult * 1000) / 1000);
+}
+
 export function wealthSinkUtility(liquidWealth: DomainValue, cost: DomainValue, priorityWeight = 1): number {
   const w = Math.max(0, Number(liquidWealth || 0));
   const c = Math.max(0, Number(cost || 0));
@@ -5914,6 +5939,7 @@ export const TURF_SKIRMISH = Object.freeze({
   GARRISON_CHIP_BPS: 400,
   GARRISON_CHIP_MIN: 500,
   GARRISON_CHIP_MAX: 3_000,
+  CONTEST_TRIGGER_GARRISON: 25_000,
   MOMENTUM_GAIN: 8,
   BOUNTY_MIN: 5_000,
   BOUNTY_MAX: 25_000,
@@ -5921,6 +5947,85 @@ export const TURF_SKIRMISH = Object.freeze({
   RESPECT_DEF: 25,
   DEF_FORTIFY: 500,
 });
+
+// Wave 12 — Dynamic non-lethal Jump steal cap for high-level marks (preserves signed M3.JUMP_STEAL_CAP
+// $25k floor below Lv 50 while giving Lv 50+ non-lethal hits real economic teeth up to $250k).
+export function jumpStealCapOf(victimLvl: DomainValue): number {
+  const lvl = Math.max(1, Math.floor(Number(victimLvl || 1)));
+  if (lvl >= 100) return 250_000;
+  if (lvl >= 75) return 150_000;
+  if (lvl >= 50) return 75_000;
+  return M3.JUMP_STEAL_CAP;
+}
+
+export const HEIST_MERC_WAIT_MS = 60_000;
+export const FLASHPOINT_MERC_FEE = 25_000;
+
+// Wave 13 — Lv 125 Combat/Scaling Soft-Cap & Legend Rank + Centurion Elder Buffs
+export const EFFECTIVE_LEVEL_CAP = 125;
+export const ELDER_CENTURION_MIN_LVL = 100;
+export const ELDER_CENTURION_HEIR_LVL = 15;
+export const ELDER_CENTURION_PRESTIGE_BONUS = 25;
+
+export function effectiveLevelOf(respect: DomainValue): number {
+  return Math.min(EFFECTIVE_LEVEL_CAP, levelOf(Number(respect || 0)));
+}
+
+export function legendRankOf(respect: DomainValue): number {
+  return Math.max(0, levelOf(Number(respect || 0)) - EFFECTIVE_LEVEL_CAP);
+}
+
+// Wave 13 — Consumable Workshop Tactical Conflict Kits (cash + contraband + Swiss Steel sinks).
+export interface TacticalKitDef {
+  readonly id: string;
+  readonly name: string;
+  readonly minLvl: number;
+  readonly cash: number;
+  readonly cb: number;
+  readonly steel: number;
+  readonly maxStack: number;
+  readonly effect: string;
+  readonly desc: string;
+}
+
+export const TACTICAL_KITS: readonly TacticalKitDef[] = Object.freeze([
+  Object.freeze({
+    id: 'kit_breach_charge',
+    name: 'Shaped Breach Charge',
+    minLvl: 20,
+    cash: 45_000,
+    cb: 4,
+    steel: 1,
+    maxStack: 5,
+    effect: '+35% Turf Skirmish garrison chip (auto-consumed on winning skirmish)',
+    desc: 'Packed C4 and Swiss-milled blasting caps. Tears holes through fortified district barricades.',
+  }),
+  Object.freeze({
+    id: 'kit_wire_scrambler',
+    name: 'Federal Wire Scrambler',
+    minLvl: 25,
+    cash: 65_000,
+    cb: 5,
+    steel: 1,
+    maxStack: 5,
+    effect: 'Instantly cuts −25 Heat and −350 Federal Scrutiny (use from inventory)',
+    desc: 'Loops precinct tape decks and scrambles wiretap relays before the DA pulls a warrant.',
+  }),
+  Object.freeze({
+    id: 'kit_bribe_dossier',
+    name: 'Inside Bribe Dossier',
+    minLvl: 35,
+    cash: 90_000,
+    cb: 6,
+    steel: 2,
+    maxStack: 5,
+    effect: '+10% Crew Heist success odds (auto-consumed when leader executes a score)',
+    desc: 'Guard shift logs, vault codes, and one paid-off patrol sergeant.',
+  }),
+]);
+
+export const tacticalKitOf = (id: DomainValue): TacticalKitDef | null =>
+  TACTICAL_KITS.find((k) => k.id === String(id || '')) || null;
 
 
 

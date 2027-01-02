@@ -276,7 +276,7 @@ services:
       # If it needs to go further: the database is still the dial (+50% per doubling, above), and the
       # remaining client win is Home's fan-out itself — 18 boards is the widest in the game.
       - key: PG_POOL_MAX
-        value: "40"
+        value: "30"
       - key: DATABASE_URL
         fromDatabase:
           name: omerta-db
@@ -314,7 +314,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: PG_POOL_MAX
-        value: "12"              # Bounded pool for concurrent worker sweeps (40 api + 12 worker stays comfortably under pro-4gb limits).
+        value: "8"              # Bounded pool for concurrent worker sweeps (40 api + 12 worker stays comfortably under pro-4gb limits).
       - key: DATABASE_URL
         fromDatabase:
           name: omerta-db

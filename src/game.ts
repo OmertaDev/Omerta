@@ -29,7 +29,7 @@ import { CRIMES, DISTRICTS, DRUGS, GOODS, GUNS, RECRUIT_MILESTONES, CONSTANTS, R
          HOT_LOOT_CONFIG, ROAD_TO_30_MILESTONES, endgameMilestonesOf, hotDropDistrictOf, hotLootSlotsOf,
          COMEBACK, CLEAN_HANDS, cleanHandsRankOf, activeSyndicateSynergies, statPerksOf, type StatPerks,
          DISCIPLINE_TRICKLE_OF, DISCIPLINE_TRICKLE_XP, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy,
-         maxCoatOf, skillGridSummary, tradeUnlocksOf, VAULT_FATIGUE, vaultFatigueMultOf } from './rules.ts';
+         maxCoatOf, skillGridSummary, tradeUnlocksOf, VAULT_FATIGUE, HIGH_TIER_FATIGUE, vaultFatigueMultOf, crimeFatigueMultOf, effectiveLevelOf, legendRankOf } from './rules.ts';
 import { comebackBuffActive, computeAwayDays } from './comeback.ts';
 import {
   activeHomePrepBuffOf,
@@ -2290,7 +2290,7 @@ export function view(ch: DomainValue, acct: DomainValue = {}, owned: DomainValue
   const checkinState = checkinStateOf(ch, acct);
   const checkinQuote = checkinQuoteOf(ch, acct, dayOf(), !!owned.checkinClaimed);
   const estateBonuses = estateBonusesFromOwned(owned);
-  return { id: ch.id, name: ch.name, generation: ch.generation, level: lvl, onchainCrafting: false,
+  return { id: ch.id, name: ch.name, generation: ch.generation, level: lvl, effectiveLevel: effectiveLevelOf(ch.respect), legendRank: legendRankOf(ch.respect), onchainCrafting: false,
     respect: Number(ch.respect), energy: Math.floor(Number(ch.energy)), nerve: Math.floor(Number(ch.nerve)),
     health: Math.floor(Number(ch.health)), cash: Math.floor(Number(ch.cash)), bank: Math.floor(Number(ch.bank)),
     omr: Number(acct.omr || 0), staked: Number(acct.staked || 0), rewards: 0,
@@ -2936,14 +2936,24 @@ export async function doCrime(ch: CharacterRecord, crimeId: DomainValue, client:
       const cashAuctionPerks = await (await import('./auction.ts')).activeCashAuctionPerksOf(client, String(ch.account_id));
       let vaultFatigueMult = 1;
       let vaultRepeatCount = 0;
-      if (Number(c.lvl || 0) >= VAULT_FATIGUE.MIN_LVL) {
-        const since = new Date(nowMs - VAULT_FATIGUE.WINDOW_MS);
-        const recentHits = Number((await client.query(
-          "SELECT COUNT(*)::int AS n FROM transactions WHERE character_id=$1 AND currency='cash' AND reason=$2 AND at > $3",
-          [ch.id, `crime:${c.id}`, since],
-        )).rows[0]?.n || 0);
-        vaultFatigueMult = vaultFatigueMultOf(recentHits);
-        vaultRepeatCount = recentHits + 1;
+      if (Number(c.lvl || 0) >= HIGH_TIER_FATIGUE.MIN_LVL) {
+        const since = new Date(nowMs - HIGH_TIER_FATIGUE.WINDOW_MS);
+        const recentRows = (await client.query(
+          "SELECT reason, COUNT(*)::int AS n FROM transactions WHERE character_id=$1 AND currency='cash' AND reason LIKE 'crime:%' AND at > $2 GROUP BY reason",
+          [ch.id, since],
+        )).rows as Array<{ reason?: string; n?: number | string }>;
+        let perCrimeHits = 0;
+        let totalHighTierHits = 0;
+        for (const row of recentRows) {
+          const cid = String(row.reason || '').replace(/^crime:/, '');
+          if (!cid || cid.includes(':')) continue;
+          const cnt = Math.max(0, Number(row.n || 0));
+          if (cid === String(c.id)) perCrimeHits += cnt;
+          const def = CRIMES.find((x: DomainValue) => String(x.id) === cid);
+          if (def && Number(def.lvl || 0) >= HIGH_TIER_FATIGUE.MIN_LVL) totalHighTierHits += cnt;
+        }
+        vaultFatigueMult = crimeFatigueMultOf(c.lvl, perCrimeHits, totalHighTierHits);
+        vaultRepeatCount = perCrimeHits + 1;
       }
       let take = Math.floor((c.cash[0] + Math.random() * (c.cash[1] - c.cash[0]))
         * (held.includes('canal') ? 1.1 : 1)                       // Canal Row turf +10%

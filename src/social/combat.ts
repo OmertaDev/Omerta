@@ -3,7 +3,7 @@ import type { ActionContext, CharacterRecord, DbPool, DomainValue, PoolClientLik
 // Violence — jumps, the search, the shot, NPC hits, the hunter, and busting.
 import { GameError, assertStreetActor, bumpFamilyTask, bus, effectiveStat, ledger, notify, track, loadOwned, skillMult, npcMult, npcTier, bumpStanding, bumpMastery, masteryFx, trunkCap, gainRespect, bumpCrewObjective, hunterSearchMs, persistAccountFields, ESTATE_ACCOUNT_FIELDS, persistCharacter, persistKitchen, persistAccount, accrueAndLedger, rngLog, bumpDaily, withTwoCharacters } from '../game.ts';
 import { rollActivityHotLoot } from '../hotloot.ts';
-import { M3, CONSTANTS, LOAN, levelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW, crewRankOf, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds, endgameMilestonesOf, dynastyCrownPerksOf, statPerksOf, goodMinLevelOf } from '../rules.ts';
+import { M3, CONSTANTS, LOAN, levelOf, effectiveLevelOf, rankIdxOf, cityEventOf, dayOf, btkOf, gunObjOf, gunConcealOf, vestMultOf, fleetValue, npcHitmanOf, VENDETTA, feudTierOf, bloodlineDoctrineOf, COMMISSION, SKILLS, UNDERWORLD, LAW, PORT, witproActive, penSafe, inHole, HONOR, HEIST_LOOT_RATE, BUSINESSES, seasonModOf, MAX_REVIVES_PER_SEASON, pathFx, RIVALS, carVal, carOf, boatOf, gearOf, SHIPMENT, usd , districtName, bustSpentToday, bustAttemptsLeft, bustRefillSeconds , coolLeft, coolWait, SLEEP_WINDOW, crewRankOf, safehouseSpentToday, safehouseLeftMs, safehouseRefillSeconds, endgameMilestonesOf, dynastyCrownPerksOf, statPerksOf, goodMinLevelOf, jumpStealCapOf } from '../rules.ts';
 import { activeDecree, activeOrdinance } from '../commission.ts';
 import { pactActive } from '../diplomacy.ts';
 import { refundOpenAuctionBidsAtDeath } from '../auction.ts';
@@ -230,7 +230,7 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
   const myGang: DomainValue = h.owned.gangId ? (await client.query('SELECT * FROM gangs WHERE id=$1', [h.owned.gangId])).rows[0] : null;
   const war = warActive(myGang) && myGang.war_with === h.victimOwned.gangId;
 
-  const rIdx = rankIdxOf(levelOf(Number(ch.respect)));
+  const rIdx = rankIdxOf(effectiveLevelOf(ch.respect));
   const eff = (s: DomainValue) => effectiveStat(ch, s, h.owned, { pvpScale: 0.5 });
   const vEff = (s: DomainValue) => effectiveStat(victim, s, h.victimOwned, { pvpScale: 0.5 });
   const revenge = await revengeOwed(client, ch.account_id, victim.account_id);
@@ -265,10 +265,11 @@ export async function jump(ch: CharacterRecord, victim: CharacterRecord, client:
 
   if (atk > def) {
     const stealPct = ((war ? 0.25 : 0.15) + (ev.stealAdd || 0)) * it.stealMult;
-    const stolen = Math.min(Math.floor(Number(victim.cash) * stealPct), M3.JUMP_STEAL_CAP);
+    const stealCap = jumpStealCapOf(levelOf(Number(victim.respect || 0)));
+    const stolen = Math.min(Math.floor(Number(victim.cash) * stealPct), stealCap);
     const crates = Math.min(Number(victim.cb) || 0, rand(1, 3));
     const rival = !!(h.victimOwned.gangId && h.owned.gangId && h.victimOwned.gangId !== h.owned.gangId);
-    const atkLvl = levelOf(Number(ch.respect));
+    const atkLvl = effectiveLevelOf(ch.respect);
     const effVicRep = Math.min(Number(victim.respect), Math.max(Number(ch.respect) * 1.5, 500));
     let rep = Math.max(3, Math.floor(effVicRep * 0.01 * (rival ? 1.5 : 1))) + (rival ? 2 : 0);
     if (war) rep *= 2;

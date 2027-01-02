@@ -264,10 +264,10 @@ export function register(rawApp: FastifyInstance, { pool, auth, closeAccountSock
       V.renameGang(ch, req.body?.name, req.body?.tag, client, h)));
   app.post('/v1/gangs/vanity/seal', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      V.buySeal(ch, client, h)));
+      V.buySeal(ch, client, h, req.body?.currency)));
   app.post('/v1/gangs/foundation', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
-      V.buyFoundation(ch, client, h)));
+      V.buyFoundation(ch, client, h, req.body?.currency)));
   app.post('/v1/gangs/charter/:id', { preHandler: auth }, async (req) =>
     G.withCharacter(pool, subOf(req), (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) => S.chooseCharter(ch, req.params.id, client, h, { currency: req.body?.currency })));
 
