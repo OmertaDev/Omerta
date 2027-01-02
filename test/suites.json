@@ -277,6 +277,7 @@
     "node test/audit-r3-f8.js",
     "node test/audit-r3-f9.js",
     "node test/audit-r3-coord.js",
+    "node test/wave12-13-endgame-overhaul.js",
     "node test/audit-r4-f2.js",
     "node test/audit-r4-f3.js",
     "node test/audit-r4-f4.js",

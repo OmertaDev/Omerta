@@ -1328,13 +1328,26 @@ export async function buildCityBlotterItems(pool: Queryable, perSource = 10): Pr
     });
   }
   let megaAdded = 0;
+  let agentMegaAdded = 0;
+  const seenMegaNames = new Set<string>();
   for (const mb of blotterMega.rows) {
-    if (megaAdded >= 5) break;
+    if (megaAdded >= 2) break;
     let parsed: Record<string, unknown> = {};
     try { parsed = typeof mb.props === 'string' ? JSON.parse(mb.props) : (mb.props || {}); } catch { parsed = {}; }
     const val = Number(parsed.value || 0);
-    if (!Number.isFinite(val) || val < 25_000) continue;
+    // Wave 12 blotter hygiene: suppress sub-$1M bot brick spam so /v1/pulse and the paper
+    // surface genuine city drama; human bricks >= $25k remain eligible (max 1 per actor).
+    if (!Number.isFinite(val)) continue;
+    if (mb.is_agent) {
+      if (val < 1_000_000 || agentMegaAdded >= 1) continue;
+    } else if (val < 25_000) {
+      continue;
+    }
+    const actorKey = String(mb.name || '').toLowerCase();
+    if (actorKey && seenMegaNames.has(actorKey)) continue;
+    if (actorKey) seenMegaNames.add(actorKey);
     megaAdded++;
+    if (mb.is_agent) agentMegaAdded++;
     blotterItems.push({
       id: `blotter:mega:${mb.id}`,
       kind: mb.is_agent ? 'machine_megaproject' : 'megaproject_brick',

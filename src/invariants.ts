@@ -18,7 +18,7 @@ export const KNOWN_REASONS = {
     'career:', 'shipment:', 'mentor:', 'streak:', 'primetime:', 'corner:', 'deed:', 'contact:', 'favor:', 'commission:',
     'feud:', 'concession:', 'b2b:', 'vault:', 'hotloot:', 'cash_auction:',
     'respec:', 'protection:', 'sabotage:', 'lobby:', 'war_book:', 'directive:', 'season:',
-    'bond:', 'diner:', 'collection:', 'estate:',
+    'bond:', 'diner:', 'collection:', 'estate:', 'vanity:', 'foundation:',
   ],
   omr: [
     'swap:', 'stake:reward', 'gear:mint:', 'vest:', 'lab:', 'cleanpapers', 'path:', 'mission:',
@@ -229,6 +229,8 @@ async function collectLedgerChecks(pool: DomainValue) {
   const lobbyGangRefund = await sum(pool, "currency='cash' AND reason='lobby:gang:refund'");
   const lobbyGangWin = await sum(pool, "currency='cash' AND reason='lobby:gang:pay'");
   const seasonCharterOut = -(await sum(pool, "currency='cash' AND reason='season:charter'"));
+  const vanityGangCashOut = -(await sum(pool, "currency='cash' AND reason='vanity:gang:seal'"));
+  const foundationCashOut = -(await sum(pool, "currency='cash' AND reason='foundation:tier'"));
   const warBookPurseIn = await sum(pool, "currency='cash' AND reason='war_book:purse'");
   const bondIn = -(await sum(pool, "currency='cash' AND reason='bond:buy'"));
   const bondOut = await sum(pool, "currency='cash' AND reason='bond:redeem'");
@@ -237,6 +239,7 @@ async function collectLedgerChecks(pool: DomainValue) {
     + protectionIn + lobbyGangWin + warBookPurseIn + bondIn - bondOut
     - warOut - seizeOut - dissolvedCash - contractOut - territoryOut - territorySkirmishOut - sovOut - fixOut - worldInvadeOut - worldReinforceOut - familyStipendOut
     - megaTreasuryOut - sabotageGangOut + sabotageGangRefund - lobbyGangOut + lobbyGangRefund - seasonCharterOut - commissionStipendOut
+    - vanityGangCashOut - foundationCashOut
     + treasuryRefunds - proposalOut + proposalRefund - claimOut + claimRefund);
 
   const commissionEscrow = await one(pool, "SELECT COALESCE(SUM(deposit),0) s FROM commission_proposals WHERE status='open'");

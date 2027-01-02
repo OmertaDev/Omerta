@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { GameError, bus, bumpMastery, effectiveStat, gainRespect, withCharacter } from './game.ts';
 import { HEIST_JOBS, HEIST_ROLES, heistJobOf, HEIST_PLAN_TTL_MS, HEIST_ASYNC_TTL_MS, HEIST_RAT_BPS, HEIST_LEADER_WEIGHT,
          HEIST_INSIDE_CD_MS, HEIST_CASE_ENERGY, HEIST_CASE_STEP, HEIST_CASE_MAX, heistFenceMultOf,
-         HEIST_FENCE_HEAT, HEIST_RANKS, heistRankOf, HEIST_FILL_MAX, HEIST_FILL_FEE, HEIST_STANDIN, SHIPMENT,
+         HEIST_FENCE_HEAT, HEIST_RANKS, heistRankOf, HEIST_FILL_MAX, HEIST_FILL_FEE, HEIST_STANDIN, HEIST_MERC_WAIT_MS, SHIPMENT,
          CONSTANTS, M3, M4, levelOf, jailed, inHole, hospitalized, safeHoused, witproActive, usd, businessOf, districtName, coolLeft, coolWait, crewRankOf, masteryLvlOf, hasMasteryUnlock, hasTriadSynergy } from './rules.ts';
 import { recordInfrastructureWarPoints, rookieShielded, sleepWindowActive, warActive } from './social/shared.ts';
 import { accrued, decayedScrutiny, npcPendingScale, rowPadCount, upkeepOwed } from './business.ts';
@@ -506,11 +506,24 @@ export async function standInHeist(ch: CharacterRecord, heistId: DomainValue, bo
   const members = (await client.query('SELECT role, hired, COALESCE(family_backup, false) AS family_backup FROM crew_heist_members WHERE heist_id=$1', [cleanHeistId])).rows;
   if (members.length >= job.crew) throw new GameError('full', 'The crew is already set.');
   const hiredCount = members.filter((m: DomainValue) => m.hired && !m.family_backup).length;
-  if (hiredCount >= HEIST_FILL_MAX)
-    throw new GameError('fill_capped', `${job.name} takes at most ${HEIST_FILL_MAX} hired hand or stand-in — recruit real crew for the remaining seats.`);
-  const fee = Math.max(HEIST_STANDIN.MIN_FEE, Math.round(job.stake * HEIST_STANDIN.STAKE_MULT));
+  const lobbyAgeMs = Math.max(0, Date.now() - new Date(row.created_at).getTime());
+  const mercUnlocked = lobbyAgeMs >= HEIST_MERC_WAIT_MS;
+  const maxStandins = mercUnlocked ? Math.max(HEIST_FILL_MAX, job.crew - 1) : HEIST_FILL_MAX;
+  if (hiredCount >= maxStandins) {
+    const waitLeft = Math.max(1, Math.ceil((HEIST_MERC_WAIT_MS - lobbyAgeMs) / 1000));
+    throw new GameError(
+      'fill_capped',
+      hiredCount < job.crew - 1
+        ? `${job.name} takes at most ${HEIST_FILL_MAX} hired hand immediately — recruit real crew or wait ${waitLeft}s to hire extra Syndicate Mercenaries.`
+        : `${job.name} cannot replace the leader seat with a mercenary.`,
+      { ...(hiredCount < job.crew - 1 ? { mercUnlockSeconds: waitLeft } : {}) },
+    );
+  }
+  const baseFee = Math.max(HEIST_STANDIN.MIN_FEE, Math.round(job.stake * HEIST_STANDIN.STAKE_MULT));
+  const extraMerc = hiredCount >= HEIST_FILL_MAX;
+  const fee = extraMerc ? Math.round(baseFee * 1.5) : baseFee;
   if (Number(ch.cash) < fee) {
-    throw new GameError('cash', `A specialist stand-in demands ${usd(fee)} up front.`);
+    throw new GameError('cash', `${extraMerc ? 'An extra Syndicate Mercenary' : 'A specialist stand-in'} demands ${usd(fee)} up front.`);
   }
   const role = pickRole(job, hasRole ? String(body.role).trim() : undefined, members.map((m: DomainValue) => m.role));
   const free = await freeHeistHand(client, ch.loc);
@@ -1152,7 +1165,19 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     h.owned,
     'ghost_operator',
   ) ? 0.04 : 0;
-  const totalSynergyBonus = crewPactBonus + crewRankBonus + vouchBonus + homePrepBonus + humanCrewBonus + deedBonus + espionageBonus + scoresSkillBonus + ghostTriadBonus;
+  const hasBribeDossier = Number(h.owned?.items?.kit_bribe_dossier || 0) > 0;
+  let bribeDossierBonus = 0;
+  if (hasBribeDossier) {
+    const nextQty = Math.max(0, Number(h.owned.items.kit_bribe_dossier || 0) - 1);
+    h.owned.items.kit_bribe_dossier = nextQty;
+    if (nextQty <= 0) {
+      await client.query('DELETE FROM character_items WHERE character_id=$1 AND item_id=$2', [ch.id, 'kit_bribe_dossier']);
+    } else {
+      await client.query('UPDATE character_items SET qty=$3 WHERE character_id=$1 AND item_id=$2', [ch.id, 'kit_bribe_dossier', nextQty]);
+    }
+    bribeDossierBonus = 0.10;
+  }
+  const totalSynergyBonus = crewPactBonus + crewRankBonus + vouchBonus + homePrepBonus + humanCrewBonus + deedBonus + espionageBonus + scoresSkillBonus + ghostTriadBonus + bribeDossierBonus;
   const p = process.env.HEIST_P != null ? Number(process.env.HEIST_P)
     : Math.min(0.95, Math.max(0.15, job.base + (avgRoleStat * 3 - 30) / 1000 + caseBonus + lockToolBonus + totalSynergyBonus));
   const breakdown = {
@@ -1160,6 +1185,7 @@ export async function executeHeist(ch: CharacterRecord, heistId: DomainValue, cl
     avgRoleStat: Math.round(avgRoleStat),
     caseBonusPct: Math.round(caseBonus * 100),
     lockToolPct: Math.round(lockToolBonus * 100),
+    ...(bribeDossierBonus > 0 ? { bribeDossierPct: Math.round(bribeDossierBonus * 100), bribeDossierUsed: true } : {}),
     deedBonusPct: Math.round(deedBonus * 100),
     homePrepPct: Math.round(homePrepBonus * 1000) / 10,
     homePrepMapTable,
@@ -1378,12 +1404,17 @@ export async function heistBoard(pool: DomainValue, characterId: DomainValue) {
     const deputyReadySeconds = autoRow?.ready_since
       ? Math.max(0, Math.ceil((DEPUTY_TRIGGER_WAIT_MS - readyElapsedMs) / 1000))
       : Math.ceil(DEPUTY_TRIGGER_WAIT_MS / 1000);
+    const lobbyAgeMs = Math.max(0, Date.now() - new Date(mine.created_at).getTime());
+    const mercUnlockSeconds = Math.max(0, Math.ceil((HEIST_MERC_WAIT_MS - lobbyAgeMs) / 1000));
+    const maxStandinsNow = mercUnlockSeconds === 0 ? Math.max(HEIST_FILL_MAX, j.crew - 1) : HEIST_FILL_MAX;
+    const nextStandinFee = hiredNow >= HEIST_FILL_MAX ? Math.round(standinFee * 1.5) : standinFee;
     my = { id: mine.id, job: mine.job, name: j.name, leader: isLeader, fenced: !!row?.fenced,
       openToAgents: !!row?.open_to_agents, autoGoWhenReady: Boolean(autoRow?.auto_go), asyncWindow: !!mine.async_window,
       readySince: autoRow?.ready_since ? new Date(autoRow.ready_since).toISOString() : null,
       deputyTriggerReady: !isLeader && crewReady && myCommitted && deputyReadySeconds === 0,
       deputyReadySeconds,
-      standinFee, standinReady: isLeader && crew.length < j.crew && hiredNow < HEIST_FILL_MAX,
+      standinFee: nextStandinFee, standinReady: isLeader && crew.length < j.crew && hiredNow < maxStandinsNow,
+      mercUnlockSeconds, mercReady: isLeader && crew.length < j.crew && hiredNow >= HEIST_FILL_MAX && mercUnlockSeconds === 0,
       familyBackupFee, familyBackupReady: isLeader && j.crew >= 4 && crew.length < j.crew && familyBackupNow < 1,
       crew: crew.map((c: DomainValue) => ({ characterId: c.character_id, name: c.name, role: c.role, cased: !!c.cased, hired: !!c.hired, familyBackup: Boolean(c.hired && c.family_backup), standbyDrafted: Boolean(!c.hired && c.family_backup), ...heistMemberReadiness(c) })), crewNeeded: j.crew - crew.length,
       expired: stale(mine),

@@ -156,7 +156,7 @@ import { alertDrift } from './invariants.ts';
 import { dayOf, cityEventOf, priceBlock, goodPriceOf, demandOf, makingsPriceOf,
          levelOf, GOODS, DRUGS, DISTRICTS, CONSTANTS, sealOf, CRIMES, GUNS, VESTS, CARS, KITCHENS, CONSUMABLES, TRADE_RANKS, M3, M4, M8, PATHS,
          RANKS,
-         cityLawEventOf, cityForecast, regionShockOf, cityHourOf, ESTATE, AUCTION, MEGAPROJECT, CLUES, DUELS, DUEL_TITLE_RANKS, SEASON_LEN, SEASON_MODS, seasonModOf, seasonIdxOf, seasonDayOf, seasonDaysLeft, SEASON_PHASES, seasonPhaseOf, seasonPhaseLeft, SEASON_ACTS, seasonActOf, seasonActLeft, COMBAT_MODS,
+         cityLawEventOf, cityForecast, regionShockOf, cityHourOf, ESTATE, AUCTION, MEGAPROJECT, CLUES, DUELS, DUEL_TITLE_RANKS, SEASON_LEN, SEASON_MODS, seasonModOf, seasonIdxOf, seasonDayOf, seasonDaysLeft, SEASON_PHASES, seasonPhaseOf, seasonPhaseLeft, SEASON_ACTS, seasonActOf, seasonActLeft, COMBAT_MODS, TACTICAL_KITS, EFFECTIVE_LEVEL_CAP,
          foundationOf, foundationBustMult, foundationBleedMult, CHARTERS, familyCharterOf, FAMILY_CHARTER, FOUNDATION, LAW, WIRE, STORE, PASS, PATRON, BONDS, SPEAKEASY, BOXING, RARITY,
          RACKETS, ASSETS, MARKET, MISSIONS, GANG_SEALS, VANITY, SOCIAL_GAME_URL, SOCIAL_X_HANDLE, territoryRankOf, syndicateOf, TERRITORY_TYPES, TERRITORY_RACKETS,
          worldNpcOf, liberationCost, RACES, PORT, CASINO, rollStats, feudTierOf, STABLE, NOTORIETY, MAP, DISTRICT_ADJ, districtNeighbours,
@@ -2433,6 +2433,10 @@ export async function buildServer() {
     combatMods: COMBAT_MODS.map((m) => ({
       id: m.id, name: m.name, minLvl: m.minLvl, cash: m.cash, cb: m.cb, steel: m.steel, effect: m.effect, desc: m.desc,
     })),
+    tacticalKits: TACTICAL_KITS.map((k) => ({
+      id: k.id, name: k.name, minLvl: k.minLvl, cash: k.cash, cb: k.cb, steel: k.steel, maxStack: k.maxStack, effect: k.effect, desc: k.desc,
+    })),
+    effectiveLevelCap: EFFECTIVE_LEVEL_CAP,
     seasonActs: SEASON_ACTS.map((a) => ({
       id: a.id, name: a.name, from: a.from + 1, to: a.to + 1, blurb: a.blurb,
       cartelRoutPityBonus: a.cartelRoutPityBonus, cartelRoutDropBonus: a.cartelRoutDropBonus,

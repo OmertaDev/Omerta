@@ -394,8 +394,34 @@ export async function tallyWinner(db: Queryable, week: DomainValue) {
   return decreeOf(sorted[0].decree);
 }
 
+const PROVISIONAL_NPC_DECREES = Object.freeze(['open_season', 'amnesty', 'lockdown', 'open_roads', 'blood_oath']);
+
+async function provisionalNpcDecree(db: Queryable, voteWeek: DomainValue) {
+  // Wave 12: When zero player families cast ballots in voteWeek AND NPC families exist in the city,
+  // the three NPC families enact a deterministic weekly provisional decree so the city is never
+  // stuck in permanent Deadlock. Any single player ballot (or tie) takes precedence over NPC voting.
+  const hasAnyVotes = Boolean((await db.query(
+    'SELECT 1 FROM commission_votes WHERE week=$1 LIMIT 1',
+    [voteWeek],
+  )).rows[0]);
+  if (hasAnyVotes) return null;
+  const npcCount = Number((await db.query(
+    'SELECT COUNT(*)::int AS n FROM gangs WHERE npc_flag',
+  )).rows[0]?.n || 0);
+  if (npcCount <= 0) return null;
+  const w = Math.floor(Number(voteWeek || 0));
+  const idx = ((w % PROVISIONAL_NPC_DECREES.length) + PROVISIONAL_NPC_DECREES.length) % PROVISIONAL_NPC_DECREES.length;
+  const base = decreeOf(PROVISIONAL_NPC_DECREES[idx]);
+  if (!base) return null;
+  return {
+    ...base,
+    provisional: true,
+    provisionalBloc: 'NPC Families (Anselmi · Calabrese · Vaccaro)',
+  };
+}
+
 export async function activeDecree(db: Queryable, week = weekOf()) {
-  const winner = await tallyWinner(db, week - 1);
+  const winner = (await tallyWinner(db, week - 1)) || (await provisionalNpcDecree(db, week - 1));
   if (!winner) return null;
   if ((await db.query('SELECT 1 FROM commission_vetoes WHERE week=$1', [week])).rows[0]) {
     if ((await overrideWeightOf(db, week)) < COMMISSION.OVERRIDE_WEIGHT) return null;

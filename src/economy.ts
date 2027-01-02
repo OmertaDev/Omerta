@@ -15,7 +15,7 @@ import { activeDistrictRacketAura } from './territory.ts';
 import { isCarInOpenGrandPrix, isCarOnActiveConvoy } from './races.ts';
 import { exactDecimalAdd, exactDecimalGte, exactDecimalSub, floorDecimalMicros } from './vanity.ts';
 import { GameError, assertStreetActor, bumpFamilyTask, characterStatPerks, effectiveStat, masteryFx, skillMult, trunkCap, npcMult, bumpStanding, bumpMastery, bus, notify, withCharacter } from './game.ts';
-import { CONSUMABLES, COMBAT_MODS, combatModOf, SHIPMENT, RACKETS, RACES, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, cityHourOf, matchSecretCombo, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, drugOf, jailed, inHole, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, LOADOUT_PRESET_SLOTS, parseLoadoutPresets, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy, type LoadoutPreset, type LoadoutPresetSlot } from './rules.ts';
+import { CONSUMABLES, COMBAT_MODS, combatModOf, TACTICAL_KITS, tacticalKitOf, SHIPMENT, RACKETS, RACES, ASSETS, GOODS, GUNS, VESTS, CONSTANTS, SKILLS, UNDERWORLD, LIMITED_RUNS, runOf, limitedRunP, levelOf, cityEventOf, cityHourOf, matchSecretCombo, dayOf, carOf, carVal, carMelt, rollCar, rollTrim, effStat, activeGearOf, cargoCapacity, priceBlock, gearOf, gunObjOf, RACKET_EMPIRE, racketUpgradeCost, racketIncomeLeveled, tycoonRankOf, rollRarity, ladderFx, ladderFenceMult, STAKE_LOCKS, stakeLockActive, effectiveStake, OPERATIONS, opSlotsOf, nextOpSlotLevel, bloodlineDoctrineOf, drugOf, jailed, inHole, hospitalized, safeHoused, witproActive, usd, art , coolLeft, coolWait, PACING, energyCapOf, nerveCapOf, assetEnergyCap, stimSpentToday, stimLeft, stimRefillSeconds, goodMinLevelOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, LOADOUT_PRESET_SLOTS, parseLoadoutPresets, diaryPerksOf, hasMasteryUnlock, hasTriadSynergy, type LoadoutPreset, type LoadoutPresetSlot } from './rules.ts';
 
 const uid = () => crypto.randomUUID();
 const cargoCount: DomainValue = (cargo: DomainValue) => Object.values(cargo).reduce((a: DomainValue, n: DomainValue) => a + (n || 0), 0);
@@ -552,6 +552,39 @@ export async function craft(ch: CharacterRecord, itemId: DomainValue, client: Po
     const masterwork = hasMasteryUnlock(h.owned, 'craft', 30);
     return { ok: true, op: 'craft_mod', item: mod.id, name: mod.name, effect: mod.effect, cost, crates: mod.cb, steel: mod.steel, catalogCount: COMBAT_MODS.length, ...(masterwork ? { masterwork: true } : {}) };
   }
+  const kit = tacticalKitOf(itemId);
+  if (kit) {
+    if (levelOf(Number(ch.respect || 0)) < kit.minLvl) {
+      throw new GameError('level', `${kit.name} unlocks at level ${kit.minLvl}.`);
+    }
+    const curQty = Number(h.owned.items[kit.id] || 0);
+    if (curQty >= kit.maxStack) {
+      throw new GameError('cap', `You already carry the maximum stack (${kit.maxStack}) of ${kit.name}.`);
+    }
+    const cost = Math.floor(kit.cash
+      * ([...(h.owned.held || []), ...(h.owned.deedPerk || [])].includes('foundry') ? 0.75 : 1)
+      * npcMult(h, 'armorer', 2, UNDERWORLD.FX.CRAFT_MULT)
+      * turfDiscountMult
+      * cunningCraftMult
+      * skillCraftMult);
+    if (Number(ch.shipment || 0) < kit.steel) {
+      throw new GameError('units', `${kit.name} requires ${kit.steel} ${SHIPMENT.MATERIAL} (you hold ${Number(ch.shipment || 0)}).`);
+    }
+    if (Number(ch.cb || 0) < kit.cb) throw new GameError('cb', `Need ${kit.cb} crates of contraband.`);
+    if (Number(ch.cash) < cost) throw new GameError('cash', `Not enough pocket cash — ${kit.name} takes ${usd(cost)}.`);
+    ch.shipment = Number(ch.shipment || 0) - kit.steel;
+    ch.cb = Number(ch.cb) - kit.cb;
+    ch.cash = Number(ch.cash) - cost;
+    const nextQty = curQty + 1;
+    h.owned.items[kit.id] = nextQty;
+    await setItem(client, ch.id, kit.id, nextQty);
+    await h.ledger(client, { characterId: ch.id, currency: 'cash', amount: -cost, reason: `craft:${kit.id}` });
+    await h.ledger(client, { characterId: ch.id, currency: 'cb', amount: -kit.cb, reason: `craft:${kit.id}` });
+    await bumpStanding(client, h, ch, 'armorer', 2, { action: 'craft' });
+    await bumpMastery(client, h, ch, 'craft', 'craft');
+    await h.bumpDaily(client, ch.id, 'craft');
+    return { ok: true, op: 'craft_kit', item: kit.id, name: kit.name, effect: kit.effect, qty: nextQty, cost, crates: kit.cb, steel: kit.steel, catalogCount: TACTICAL_KITS.length };
+  }
   const c = CONSUMABLES.find((x: DomainValue) => x.id === itemId);
   if (!c) throw new GameError('bad_item', 'No such craftable.');
   let usedCargoGood: string | null = null;
@@ -778,6 +811,35 @@ export function itemEffectPreview(ch: CharacterRecord, itemId: DomainValue, owne
 export async function useItem(ch: CharacterRecord, itemId: DomainValue, client: PoolClientLike, h: ActionContext) {
   if (combatModOf(itemId)) {
     throw new GameError('passive_mod', 'Combat mods are passive upgrades — already active on your kit.');
+  }
+  const kit = tacticalKitOf(itemId);
+  if (kit) {
+    if (kit.id !== 'kit_wire_scrambler') {
+      throw new GameError('auto_kit', `${kit.name} triggers automatically when you run its operation (${kit.effect}).`);
+    }
+    const haveKit = Number(h.owned.items[kit.id] || 0);
+    if (haveKit <= 0) throw new GameError('no_item', `You don't have a ${kit.name} to deploy.`);
+    const heatBefore = Math.max(0, Number(ch.heat || 0));
+    const expBefore = Math.max(0, Number(ch.heat_exposure || 0));
+    if (heatBefore <= 0 && expBefore <= 0) {
+      throw new GameError('already_clean', 'Your heat and federal exposure are already clean.');
+    }
+    const heatCut = Math.min(heatBefore, 25);
+    const expCut = Math.min(expBefore, 350);
+    ch.heat = Math.max(0, heatBefore - heatCut);
+    ch.heat_exposure = Math.max(0, expBefore - expCut);
+    const rem = haveKit - 1;
+    h.owned.items[kit.id] = rem;
+    await setItem(client, ch.id, kit.id, rem);
+    return {
+      ok: true,
+      op: 'use_tactical_kit',
+      item: kit.id,
+      name: kit.name,
+      heatCut: Math.round(heatCut),
+      exposureCut: Math.round(expCut),
+      remaining: rem,
+    };
   }
   const c = CONSUMABLES.find((x: DomainValue) => x.id === itemId);
   if (c?.fx?.jail0 && inHole(ch)) {

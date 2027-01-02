@@ -1230,13 +1230,41 @@ export async function skirmishDistrict(
     };
   }
 
-  const chipTarget = Math.min(
+  const hasBreachCharge = Number(h.owned?.items?.kit_breach_charge || 0) > 0;
+  let breachChargeUsed = false;
+  const baseChip = Math.min(
     TURF_SKIRMISH.GARRISON_CHIP_MAX,
     Math.max(TURF_SKIRMISH.GARRISON_CHIP_MIN, Math.floor(curG * TURF_SKIRMISH.GARRISON_CHIP_BPS / 10000)),
   );
+  const chipTarget = hasBreachCharge ? Math.floor(baseChip * 1.35) : baseChip;
+  if (hasBreachCharge) {
+    const nextQty = Math.max(0, Number(h.owned.items.kit_breach_charge || 0) - 1);
+    h.owned.items.kit_breach_charge = nextQty;
+    if (nextQty <= 0) {
+      await client.query('DELETE FROM character_items WHERE character_id=$1 AND item_id=$2', [ch.id, 'kit_breach_charge']);
+    } else {
+      await client.query('UPDATE character_items SET qty=$3 WHERE character_id=$1 AND item_id=$2', [ch.id, 'kit_breach_charge', nextQty]);
+    }
+    breachChargeUsed = true;
+  }
   const nextG = Math.max(TURF_PAYROLL.FLOOR_GARRISON, curG - chipTarget);
   const garrisonChipped = Math.max(0, curG - nextG);
-  if (garrisonChipped > 0) {
+  const alreadyContested = Boolean(d.contest_until && new Date(d.contest_until).getTime() > now);
+  let contestTriggered = false;
+  let contestUntilIso: string | null = alreadyContested ? new Date(d.contest_until).toISOString() : null;
+  if (!alreadyContested && nextG <= TURF_SKIRMISH.CONTEST_TRIGGER_GARRISON) {
+    const contestUntil = new Date(now + TURF_PAYROLL.CONTEST_MS);
+    await client.query('UPDATE districts SET garrison=$2, contest_until=$3 WHERE id=$1', [distId, nextG, contestUntil]);
+    contestTriggered = true;
+    contestUntilIso = contestUntil.toISOString();
+    bus.emit('streets', {
+      type: 'turf_contest_opened',
+      district: distId,
+      by: ch.name,
+      holder: String(holderGang.name),
+      garrison: nextG,
+    });
+  } else if (garrisonChipped > 0) {
     await client.query('UPDATE districts SET garrison=$2 WHERE id=$1', [distId, nextG]);
   }
 
@@ -1263,15 +1291,16 @@ export async function skirmishDistrict(
   gainRespect(h, ch, TURF_SKIRMISH.RESPECT_WIN);
   await addHotLootPity(client, ch.id, 1, h.owned);
   if (holderBoss?.id) {
-    await notify(client, holderBoss.id, 'turf_skirmish_hit', {
+    await notify(client, holderBoss.id, contestTriggered ? 'turf_contest_opened' : 'turf_skirmish_hit', {
       district: distId,
       attacker: ch.name,
       garrisonChipped,
       bounty,
+      ...(contestTriggered ? { contestUntil: contestUntilIso } : {}),
     });
   }
-  bus.emit(`gang:${holderGang.id}`, { type: 'turf_skirmish_hit', district: distId, attacker: ch.name, garrisonChipped, bounty });
-  await h.track(client, ch.account_id, 'turf_skirmish', { district: distId, won: true, garrisonChipped, bounty });
+  bus.emit(`gang:${holderGang.id}`, { type: 'turf_skirmish_hit', district: distId, attacker: ch.name, garrisonChipped, bounty, contestTriggered });
+  await h.track(client, ch.account_id, 'turf_skirmish', { district: distId, won: true, garrisonChipped, bounty, contestTriggered });
   return {
     ok: true,
     op: 'turf_skirmish',
@@ -1280,6 +1309,9 @@ export async function skirmishDistrict(
     holderGang: String(holderGang.name),
     garrisonChipped,
     garrisonAfter: nextG,
+    ...(breachChargeUsed ? { breachChargeUsed: true } : {}),
+    contestTriggered,
+    ...(contestUntilIso ? { contestUntil: contestUntilIso } : {}),
     bounty,
     momentumAdded,
     respect: TURF_SKIRMISH.RESPECT_WIN,

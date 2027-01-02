@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ActionContext, CharacterRecord, DbPool, PoolClientLike } from '../types.ts';
 import * as G from '../game.ts';
-import { createFlashpointCoopLockHooks, flashpointCoopBoard, joinFlashpointCoop } from '../flashpoints.ts';
+import { createFlashpointCoopLockHooks, flashpointCoopBoard, hireFlashpointMerc, joinFlashpointCoop } from '../flashpoints.ts';
 
 interface AuthRequest extends FastifyRequest {
   user: { sub: string };
@@ -46,6 +46,19 @@ export function register(
       accountId,
       (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
         joinFlashpointCoop(ch, roleId, client, h, { expectedSlot: hooks.slot, prelockedCharIds: hooks.lockedIds }),
+      hooks,
+    );
+  });
+
+  app.post('/v1/flashpoints/coop/merc', { preHandler: authed }, async (rawReq: FastifyRequest) => {
+    const req = rawReq as FastifyRequest & { user: { sub: string }; body?: { roleId?: string; settleNow?: boolean } };
+    const accountId = req.user.sub;
+    const hooks = createFlashpointCoopLockHooks(accountId);
+    return G.withCharacter(
+      pool,
+      accountId,
+      (ch: CharacterRecord, client: PoolClientLike, h: ActionContext) =>
+        hireFlashpointMerc(ch, { roleId: req.body?.roleId, settleNow: Boolean(req.body?.settleNow) }, client, h, { expectedSlot: hooks.slot, prelockedCharIds: hooks.lockedIds }),
       hooks,
     );
   });

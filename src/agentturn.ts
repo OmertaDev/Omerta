@@ -1,7 +1,7 @@
 import type { AccountPersistentRecord, CharacterRecord, DomainRow, DomainValue, OwnedState, PoolClientLike, Queryable } from './types.ts';
 // THE AGENT TURN — one compact, personalized observation for an autonomous player. Agent reads share
 import crypto from 'node:crypto';
-import { ASSETS, BANK_VAULT_FEE, BLACK_MARKET, BOXING, BUSINESSES, CHARTERS, CLUES, COMBAT_MODS, COMMISSION, COMMISSION_ORDINANCES, COMMISSION_STIPEND, CONSTANTS, CONSUMABLES, CONVOY, CORNER, CRIMES, DISTRICTS, DISTRICT_DIARIES, DRUGS, DUELS, DYNASTY_CROWN, ESTATE, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HOT_LOOT_CONFIG, HOT_LOOT_UPGRADE, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, PRIME_TIME, RACES, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, TERRITORY_RACKETS, TERRITORY_TYPES, TURF_SKIRMISH, UNDERWORLD, VAULT_FATIGUE, VESTS, WORLD, bankVaultFeeOf, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, dayOf, disciplineLvlOf, drugOf, dynastyCrownCost, effHold, effSpeed, estateTierOf, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, hotLootUpgradeCostOf, kitchenOf, ladderFx, levelOf, loanOwed, loadoutInsuranceCostOf, makingsPriceOf, masteryLvlOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, territoryTierOf, tradeRankIdx, vaultFatigueMultOf, wealthSinkUtility, weekOf, worldNpcOf, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
+import { ASSETS, BANK_VAULT_FEE, BLACK_MARKET, BOXING, BUSINESSES, CHARTERS, CLUES, COMBAT_MODS, COMMISSION, COMMISSION_ORDINANCES, COMMISSION_STIPEND, CONSTANTS, CONSUMABLES, CONVOY, CORNER, CRIMES, DISTRICTS, DISTRICT_DIARIES, DRUGS, DUELS, DYNASTY_CROWN, ESTATE, FAVOR, FLASHPOINT, GUNS, HEIST_ASYNC_TTL_MS, HEIST_PLAN_TTL_MS, HIGH_TIER_FATIGUE, HOT_LOOT_CONFIG, HOT_LOOT_UPGRADE, KITCHENS, LAW, LOAN, M3, M4, MISSIONS, OPERATIONS, PACING, PASS, PEN, PORT, PRIME_TIME, RACES, RACKETS, RACKET_EMPIRE, ROAD_TO_30_MILESTONES, SKILLS, SOV, SPEAKEASY, STABLE, TERRITORY_RACKETS, TERRITORY_TYPES, TURF_SKIRMISH, UNDERWORLD, VAULT_FATIGUE, VESTS, WORLD, bankVaultFeeOf, boatOf, bribeCostOf, carOf, cityEventOf, cityHourOf, clueTierOf, crimeFatigueMultOf, dayOf, disciplineLvlOf, drugOf, dynastyCrownCost, effHold, effSpeed, estateTierOf, flashpointOf, goodPriceOf, goodMinLevelOf, gunObjOf, heistJobOf, hotDropDistrictOf, hotLootItemOf, hotLootSlotsOf, hotLootTierOf, hotLootUpgradeCostOf, houseAgentSqlCondition, kitchenOf, ladderFx, levelOf, loanOwed, loadoutInsuranceCostOf, makingsPriceOf, masteryLvlOf, nerveRegenRateOf, npcOf, opSlotsOf, passActive, passClaimMs, racketUpgradeCost, rankIdxOf, rapStageOf, retainerActive, skillOf, territoryTierOf, tradeRankIdx, vaultFatigueMultOf, wealthSinkUtility, weekOf, worldNpcOf, jailed, inHole, hospitalized, safeHoused, coolLeft, priceBlock } from './rules.ts';
 import { cashAuctionBoard } from './auction.ts';
 import { activeOrdinance, seatedGangs } from './commission.ts';
 import { pactActive } from './diplomacy.ts';
@@ -202,7 +202,14 @@ function crimePlan(
     if (witproActive(ch)) blockedBy.push({ code: 'witpro', availableAt: new Date(ch.witpro_until).toISOString() });
     return { executable: [], blocked: [crimeDescriptor(earliest, { executable: false, blockedBy })] };
   }
-  const fatigueFor = (c: DomainValue) => (Number(c.lvl || 0) >= VAULT_FATIGUE.MIN_LVL ? vaultFatigueMultOf(vaultHitCounts[String(c.id)] || 0) : 1);
+  let totalHighTierHits = 0;
+  for (const [cid, cnt] of Object.entries(vaultHitCounts || {})) {
+    const def = CRIMES.find((x: DomainValue) => String(x.id) === cid);
+    if (def && Number(def.lvl || 0) >= HIGH_TIER_FATIGUE.MIN_LVL) totalHighTierHits += Math.max(0, Number(cnt || 0));
+  }
+  const fatigueFor = (c: DomainValue) => (Number(c.lvl || 0) >= HIGH_TIER_FATIGUE.MIN_LVL
+    ? crimeFatigueMultOf(c.lvl, vaultHitCounts[String(c.id)] || 0, totalHighTierHits)
+    : 1);
   const eligible = unlocked.filter((c: DomainValue) => c.nerve <= Number(ch.nerve));
   const best = eligible.sort((a: DomainValue, b: DomainValue) =>
     (((b.cash[0] + b.cash[1]) / 2) * b.base * fatigueFor(b)) - (((a.cash[0] + a.cash[1]) / 2) * a.base * fatigueFor(a)))[0];
@@ -1851,11 +1858,12 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
       ).then((r: DomainValue) => r.rows[0])
       : Promise.resolve(undefined)),
     () => (acct?.agent_flag && actorFreeNoWitpro && pocketCash >= megaReserve + 150_000 && actorLvl >= 20
-      ? db.query("SELECT id, target, progress FROM megaprojects WHERE status='building' LIMIT 1")
-        .then((r: DomainValue) => r.rows[0]).catch(() => undefined)
+      ? cachedCityRead(db, 'megaproject:building', () =>
+        db.query("SELECT id, target, progress FROM megaprojects WHERE status='building' LIMIT 1")
+          .then((r: DomainValue) => r.rows[0]).catch(() => undefined))
       : Promise.resolve(undefined)),
-    () => (acct?.agent_flag && actorFreeNoWitpro && actorLvl >= 20 && pocketCash >= 2_500_000
-      ? cashAuctionBoard(db as DomainValue, ch.account_id).catch(() => null)
+    () => (acct?.agent_flag && actorFreeNoWitpro && actorLvl >= 20 && pocketCash >= 2_500_000 && !roundsSummary?.isHouseAgent
+      ? cachedCityRead(db, 'auction:cash:board', () => cashAuctionBoard(db as DomainValue, ch.account_id).catch(() => null))
       : Promise.resolve(null)),
     () => (acct?.agent_flag && actorFreeNoWitpro && actorLvl >= 25 && pocketCash + bankCash >= 2_500_000
       ? db.query('SELECT loadout_insured_until FROM character_tactical_state WHERE actor_id=$1', [String(ch.id)])
@@ -2121,7 +2129,9 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
       }
     }
 
-    if (pocketCash >= megaReserve + 150_000 && actorLvl >= 20) {
+    const isHouseAgent = Boolean(roundsSummary?.isHouseAgent);
+    const recentHouseMega = Boolean(roundsSummary?.recentHouseMega);
+    if (pocketCash >= megaReserve + 150_000 && actorLvl >= 20 && !(isHouseAgent && recentHouseMega)) {
       const need = buildingMega ? Math.max(0, Number(buildingMega.target || 0) - Number(buildingMega.progress || 0)) : 0;
       const maxBrick = liquidWealth >= 25_000_000 ? 100_000 : liquidWealth >= 5_000_000 ? 25_000 : 10_000;
       const brick = Math.min(maxBrick, Math.floor(need));
@@ -2192,7 +2202,7 @@ async function syndicateActions(db: Queryable, ch: CharacterRecord, policy: Doma
       }
     }
 
-    if (actorLvl >= 20 && pocketCash >= 2_500_000) {
+    if (actorLvl >= 20 && pocketCash >= 2_500_000 && !isHouseAgent) {
       const lot = cashAuc?.lot;
       const alreadyLeading = Boolean(lot?.leaderName && String(lot.leaderName) === String(ch.name));
       if (lot && lot.status === 'live' && Number(lot.closesInSeconds || 0) > 0 && !alreadyLeading && pocketCash >= Math.round(lot.minNext * 2.2) + megaReserve) {
@@ -4327,6 +4337,8 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   let marketBoardState: DomainValue;
   const sharedActivityBoards: { favorBoard?: DomainValue; cornerBoard?: DomainValue } = {};
   const hasCuratorInOwned = Boolean(owned?.curator100?.has?.('districts'));
+  let isHouseAgentForTurn = false;
+  let recentHouseMegaForTurn = false;
   const loadTurnScalars = () => db.query(
     `SELECT
        (SELECT expires_at FROM bleed_outs
@@ -4335,6 +4347,10 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
        (CASE WHEN $3::boolean THEN true ELSE EXISTS(
           SELECT 1 FROM account_collection_claims
            WHERE account_id=$2 AND category='districts' AND tier=100) END) AS has_district_curator,
+       EXISTS(SELECT 1 FROM accounts a WHERE a.id=$2 AND ${houseAgentSqlCondition('a')}) AS is_house_agent,
+       EXISTS(SELECT 1 FROM transactions
+               WHERE character_id=$1 AND currency='cash' AND reason='megaproject:cash'
+                 AND at > now() - interval '60 minutes') AS recent_house_mega,
        lat.id AS last_id,
        lat.at AS last_at
      FROM (SELECT 1) _s
@@ -4349,6 +4365,8 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     return {
       activeBleed: row.bleed_expires_at ? { expires_at: row.bleed_expires_at } : null,
       hasDistrictCurator: Boolean(row.has_district_curator),
+      isHouseAgent: Boolean(row.is_house_agent),
+      recentHouseMega: Boolean(row.recent_house_mega),
       actMeta: {
         lastId: row.last_id ? String(row.last_id) : null,
         lastAt: row.last_at ? new Date(row.last_at).getTime() : 0,
@@ -4358,9 +4376,9 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   let spouseAcctForTurn: string | null = null;
   let vaultHitCounts: Record<string, number> = {};
   const loadVaultHitCounts = async (): Promise<Record<string, number>> => {
-    if (levelOf(Number(ch.respect || 0)) < VAULT_FATIGUE.MIN_LVL) return {};
+    if (levelOf(Number(ch.respect || 0)) < HIGH_TIER_FATIGUE.MIN_LVL) return {};
     try {
-      const since = new Date(Date.now() - VAULT_FATIGUE.WINDOW_MS);
+      const since = new Date(Date.now() - HIGH_TIER_FATIGUE.WINDOW_MS);
       const rows = (await db.query(
         "SELECT reason, COUNT(*)::int AS n FROM transactions WHERE character_id=$1 AND currency='cash' AND reason LIKE 'crime:%' AND at > $2 GROUP BY reason",
         [ch.id, since],
@@ -4378,11 +4396,11 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
   if (isPool) {
     const convoyPromise = convoyBoard(db, ch.id);
     const loanPromise = loanBoard(db, ch);
-    const marketPromise = marketBoard(db);
+    const marketPromise = cachedCityRead(db, 'market:board', () => marketBoard(db));
     const spousePromise = ch.account_id
       ? marriedPartnerAccount(db as DomainValue, ch.account_id).catch(() => null)
       : Promise.resolve(null);
-    let scalars: { activeBleed: DomainValue; hasDistrictCurator: boolean; actMeta: { lastId: string | null; lastAt: number } };
+    let scalars: { activeBleed: DomainValue; hasDistrictCurator: boolean; isHouseAgent: boolean; recentHouseMega: boolean; actMeta: { lastId: string | null; lastAt: number } };
     [
       scalars,
       ord,
@@ -4423,11 +4441,15 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     ]);
     activeBleed = scalars.activeBleed;
     hasDistrictCurator = scalars.hasDistrictCurator;
+    isHouseAgentForTurn = scalars.isHouseAgent;
+    recentHouseMegaForTurn = scalars.recentHouseMega;
     actMeta = scalars.actMeta;
   } else {
     const scalars = await loadTurnScalars();
     activeBleed = scalars.activeBleed;
     hasDistrictCurator = scalars.hasDistrictCurator;
+    isHouseAgentForTurn = scalars.isHouseAgent;
+    recentHouseMegaForTurn = scalars.recentHouseMega;
     actMeta = scalars.actMeta;
     ord = await activeOrdinance(db);
     convoyBoardState = await convoyBoard(db, ch.id);
@@ -4485,6 +4507,8 @@ export async function agentTurn(db: Queryable, ch: CharacterRecord, acct: Accoun
     unclaimedCityIntelCount: tactics?.unclaimedCityIntelCount || 0,
     innerCircleDistricts: tactics?.innerCircleDistricts,
     spouseAccountId: spouseAcctForTurn,
+    isHouseAgent: isHouseAgentForTurn,
+    recentHouseMega: recentHouseMegaForTurn,
     cargo: owned?.cargo || {},
     owned,
     cargoCap: Number(sheet.cargoCap || 0),
